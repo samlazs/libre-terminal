@@ -104,4 +104,18 @@ try:
 finally:
     multpl.fetch_series = saved_fetch
 
+# A partial workbook must leave each series at its last published month.
+from unittest.mock import patch
+
+with patch.object(multpl, "fetch_series", side_effect=c.CompositeError("source unavailable")), patch.object(
+    c, "cached_disk", return_value={"pe_month": [["2026-09-01", 26, False]],
+                                    "shiller_pe_month": [["2026-12-01", 38, False]]}
+):
+    fallback = multpl.chart(today=dt.date(2026, 12, 4))
+    check(all(source["name"] == "Robert Shiller" for source in fallback["sources"]), "actual source in envelope")
+    check([trace["x"][-1] for trace in fallback["data"]] == ["2026-09-01", "2026-12-01"],
+          "missing trailing earnings stays missing")
+    check("Robert Shiller" in fallback["data"][0]["name"] and "(est.)" in fallback["data"][1]["name"],
+          "chart labels show workbook provenance and preliminary current month")
+
 done("test_multpl")

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import math
+from urllib.parse import urljoin, urlsplit
 from html.parser import HTMLParser
 
 import composite as C
@@ -174,6 +176,54 @@ def fetch_series(key: str) -> list[tuple[str, float, bool]]:
     return [(str(r[0]), float(r[1]), bool(r[2])) for r in raw]
 
 
+SHILLER_SITE = "https://shillerdata.com/"
+
+
+class _WorkbookLink(HTMLParser):
+    url = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        link = urlsplit(urljoin(SHILLER_SITE, dict(attrs).get("href") or ""))
+        if (link.scheme == "https" and link.hostname in {"shillerdata.com", "img1.wsimg.com"}
+                and link.path.lower().endswith("/ie_data.xls")):
+            self.url = link.geturl()
+
+
+def _shiller_series():
+    """Read the author's monthly S&P Composite workbook, including pre-500 history."""
+    import xlrd
+
+    page = _WorkbookLink()
+    page.feed(C.fetch(SHILLER_SITE, parse="text"))
+    if not page.url:
+        raise C.CompositeError("Robert Shiller's monthly workbook link is unavailable.", kind="upstream")
+    sheet = xlrd.open_workbook(file_contents=C.fetch(page.url)).sheet_by_name("Data")
+    header = next((i for i in range(min(30, sheet.nrows))
+                   if {"Date", "P", "E", "CAPE"}.issubset(sheet.row_values(i))), None)
+    if header is None:
+        raise C.CompositeError("Unrecognized Shiller workbook columns.", kind="upstream")
+    columns = [sheet.row_values(header).index(k) for k in ("Date", "P", "E", "CAPE")]
+    series = {"pe_month": [], "shiller_pe_month": []}
+    for i in range(header + 1, sheet.nrows):
+        stamp, price, earnings, cape = (sheet.cell_value(i, c) for c in columns)
+        if not isinstance(stamp, float):
+            continue
+        year = int(stamp)
+        month = round((stamp - year) * 100)
+        if not 1 <= month <= 12:
+            continue
+        date = dt.date(year, month, 1).isoformat()
+        if isinstance(price, float) and isinstance(earnings, float) and earnings > 0:
+            series["pe_month"].append([date, price / earnings, False])
+        if isinstance(cape, float) and math.isfinite(cape) and cape > 0:
+            series["shiller_pe_month"].append([date, cape, False])
+    if not all(series.values()):
+        raise C.CompositeError("Missing P/E or CAPE observations in Shiller workbook.", kind="upstream")
+    return series
+
+
 def _parse_keys(series_name) -> list[str]:
     if series_name is None:
         return list(DEFAULT_SERIES)
@@ -232,16 +282,31 @@ def chart(series_name="pe_month,shiller_pe_month", range="50Y", today=None, **_)
     traces = []
     latest_dates = []
     any_est = False
+    sources = []
     for i, key in enumerate(keys):
         label, _, unit, _, _ = SERIES[key]
-        rows = fetch_series(key)
+        try:
+            rows = fetch_series(key)
+            source = static_sources(key)[0]
+        except C.CompositeError:
+            if key not in DEFAULT_SERIES:
+                raise
+            published = C.cached_disk("shiller_monthly_workbook_v1", 12 * 3600, _shiller_series)[key]
+            rows = [(d, value, d[:7] == today_iso[:7]) for d, value, _ in published]
+            label += " · Robert Shiller"
+            detail = ("Monthly average price / trailing four-quarter earnings (interpolated monthly)"
+                      if key == "pe_month" else "Published standard CAPE from the monthly workbook")
+            source = C.src("Robert Shiller", detail, SHILLER_SITE)
         pts = [(d, v, est) for d, v, est in rows if d <= today_iso and (not cutoff or d >= cutoff)]
         if not pts:
             continue
+        sources.append(source)
         last_d, last_v, last_est = pts[-1]
         latest_dates.append(last_d)
         any_est = any_est or any(est for _, _, est in pts)
         suffix = " (est.)" if last_est else ""
+        if source.get("name") == "Robert Shiller":
+            suffix += f" ({last_d[:7]})"
         trace = {
             "type": "scatter",
             "mode": "lines",
@@ -275,7 +340,7 @@ def chart(series_name="pe_month,shiller_pe_month", range="50Y", today=None, **_)
     return {
         "data": traces,
         "layout": lay,
-        "sources": static_sources(",".join(keys)),
+        "sources": sources,
         "as_of": as_of,
         "convention": "; ".join(dict.fromkeys(f"{SERIES[k][0]} ({SERIES[k][2]}): {SERIES[k][4]}" for k in keys)),
         "controls": {"freq": "monthly", "ranges": list(RANGES), "range": rng},
