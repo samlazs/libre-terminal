@@ -1,5 +1,7 @@
 # Top-level packages for the V5 environment. Exact versions are pinned in requirements-v5.lock.txt.
 openbb[routers]>=5.0.0,<6
 openbb-yfinance>=2.1.0
+# FFIEC peer groups and Atlanta/Dallas workbooks were fixed after the 2.0.0 wheel.
+openbb-federal-reserve @ https://github.com/openbq-org/OpenBB/archive/97d575ea360144bafb71e986040f27f9df5d6cef.zip#subdirectory=openbb_platform/providers/federal_reserve
 xlrd>=2.0
 pip
