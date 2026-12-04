@@ -38,6 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT / "terminal"))        # appended, so no module there can shadow one OpenBB imports
+import cboe_history  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
 from redact import redact  # noqa: E402
@@ -6593,6 +6594,15 @@ def install_guard(port: str):
                     raw = b"".join(state["chunks"])
                     start = state["start"]
                     status = start.get("status", 200)
+                    if (status in (400, 403, 500, 502) and scope.get("method") == "GET"
+                            and scope.get("path") in cboe_history.HISTORY_ROUTES):
+                        fallback = await cboe_history.fallback_response(self.app, scope, receive, raw)
+                        if fallback:
+                            replacement, chart = fallback
+                            state["start"] = None
+                            substitute.update(sources="Yahoo Finance", note="Cboe history unavailable", delayed="")
+                            await send2(replacement)
+                            return await send({"type": "http.response.body", "body": chart})
                     ctype = b"".join(v for k, v in start.get("headers") or [] if k.lower() == b"content-type").lower()
                     html_out = False
                     try:
