@@ -332,4 +332,10 @@ if all(p.exists() for p in cat.values()):
     n_inf = sum(len(C.inferred(w)) for p in cat.values() for w in json.loads(p.read_text(encoding="utf-8")).values() if isinstance(w, dict))
     check(n_inf <= INFERRED_MAX, f"tooltip unit inference on backend cards is frozen: {n_inf} <= {INFERRED_MAX}")
 
+for board in ("x_board", "x_watchlist"):
+    fields = {c["field"]: c for c in xw[board]["data"]["table"]["columnsDefs"]}
+    check(fields["spark"]["sparkline"] == {"type": "line"} and fields["spark"]["renderFn"] == "sparkline",
+          board + ": both Workspace and Libre can render the original trend array")
+    check(fields["_fmt"]["hide"], board + ": row formatting stays out of the visible columns")
+
 done("test_columns")

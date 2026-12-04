@@ -101,7 +101,7 @@ def widgets():
         _col("price", "Last", tip="Latest price (today's running bar during market hours). Yields in percent."),
         _col("chg", "Chg", tip="Change from the previous close (yields: in basis points; currencies: + = the named currency gained).", renderFn="greenRed"),
         _pct("chg_pct", "1D %", "Change from the previous close, in percent (yields: see Chg, in basis points)."),
-        _col("spark", "3M trend", "text", "Closing prices over the last three months (currencies: value of the named currency, so up = stronger).", renderFn="sparkline"),
+        _col("spark", "3M trend", "text", "Closing prices over the last three months (currencies: value of the named currency, so up = stronger).", renderFn="sparkline", sparkline={"type": "line"}),
         _pct("w1", "1W", f"Over the last 7 days. {RET_TIP}"),
         _pct("m1", "1M", f"Over the last month. {RET_TIP}"),
         _pct("m3", "3M", f"Over the last three months. {RET_TIP}"),
@@ -109,6 +109,7 @@ def widgets():
         _pct("y1", "1Y", f"Over the last twelve months. {RET_TIP}"),
         _col("range52", "52W range", tip="Where the last price sits between the lowest (0) and highest (100) daily close of the last 52 weeks.", renderFn="range"),
         _col("symbol", "Ticker", "text", "Yahoo Finance symbol. Click to open it (a company opens in Company, anything else in the Markets chart).", **OPEN_SYMBOL),
+        _col("_fmt", "Row formatting", "text", hide=True),
         _col("stale", "Last trade", "text", "Shown when a row's last price is more than 4 days older than the rest of the board (halted, delisted or "
              "market closed): its date. That row's 1D change is left blank.", hide=True, showIfAny=True),
         _col("pair_last", "Last", tip="Currencies board: the market quote and its pair (1.43 USD/CAD = 1.43 Canadian dollars per U.S. dollar).", hide=True),
