@@ -435,7 +435,7 @@ def main(argv=None) -> int:
 
     _, cfg, _ = _http_json(f"{ui_url}/api/config", ui_url)
     _, raw_dash, _ = _http_json(f"{ui_url}/api/dashboards", ui_url)
-    _, wx, _ = _http_json(f"{ui_url}/widgets.json", ui_url)
+    _, wx, _ = _http_json(f"{ui_url}/widgets.json?client=libre", ui_url)
     _, wv5, _ = _http_json(f"{v5_url}/widgets.json", ui_url)
 
     demo_cfg = {

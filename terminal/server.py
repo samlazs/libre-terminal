@@ -482,6 +482,8 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, code: int, body: bytes, ctype: str, cache: str = "no-cache", headers: dict | None = None):
         try:
             h = dict(headers or {})
+            if self.path.partition("?")[0] == "/x/earnings_release":
+                h.setdefault("Vary", "Accept, Accept-Encoding")
             compressible = any(ctype.startswith(p) for p in self._COMPRESS_TYPES)
             if compressible and "Vary" not in h:
                 h["Vary"] = "Accept-Encoding"
@@ -574,10 +576,29 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"detail": "not found"})
         self._send(200, data, ctype, cache, h)
 
-    def _run_view(self, name: str, params: dict):
+    def _run_view(self, name: str, params: dict, workspace: bool = False):
         """Run one view (inside an admission slot) and answer: the envelope on success, the error object otherwise."""
         try:
+            if workspace and name == "earnings_release":
+                params = dict(params, fiscal_label=True)
             result = composite.dispatch(name, params)
+            if workspace and name == "earnings_reports":
+                choices = result["results"]
+                relative = [{"value": "FY0", "label": "FY0 · Latest release this fiscal year"},
+                            {"value": "FQ-1", "label": "FQ-1 · Previous fiscal quarter"}]
+                return self._json(200, choices[:1] + relative + choices[1:])
+            if workspace and name == "earnings_release":
+                if result.get("_message"):
+                    return self._json(404, {"detail": result["_message"]})
+                filing = next((s for s in result.get("sources", []) if re.fullmatch(
+                    r"https://www[.]sec[.]gov/Archives/edgar/data/[0-9]+/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_.-]+",
+                    s.get("url", ""))), None)
+                if not filing:
+                    return self._json(404, {"detail": "No SEC earnings release is available for this selection."})
+                doc = composite.api(composite.V5, "sec/edgar_document_markdown", url=filing["url"])
+                if not isinstance(doc, dict) or not doc.get("content"):
+                    return self._json(404, {"detail": "The filing has no readable document text."})
+                return self._json(200, {"content": doc["content"], "url": filing["url"], "label": filing["detail"]})
         except composite.CompositeError as e:
             # written for the user (or carrying a source's own error). Classified once here (contract.kind_of); the
             # status follows the kind (400 input, 404 not covered, 429, 502 upstream, 504 timeout). The page renders by kind.
@@ -708,7 +729,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, composite.warm_status())
         if path == "/widgets.json":
             self._cors_origin = self._extra_origin()
-            return self._json(200, xwidgets.widgets())
+            widgets = xwidgets.widgets()
+            if self.path != "/widgets.json?client=libre":
+                release = widgets["x_earnings_release"]
+                release["endpoint"] = "http://" + self.headers["Host"] + "/x/earnings_release"
+                release["params"] = [dict(p, optionsEndpoint="/x/workspace_earnings_reports")
+                                     if p["paramName"] == "report" else p for p in release["params"]]
+            return self._json(200, widgets)
         if path == "/api/dashboards":
             try:
                 raw, etag = _dash_cache.get(DASHBOARDS_FILE, _dash_build)
@@ -720,6 +747,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(503, {"detail": "The built-in dashboards (local/dashboards.json) could not be read. Restart the terminal "
                                         "to rebuild them (Start.cmd or start.sh).", "sections": [], "dashboards": []})
             return self._cached_json(raw, etag)
+        if path == "/x/earnings_release" and "text/html" in self.headers.get("Accept", ""):
+            # Navigation gets the public presentation shell. Frame only inside origins trusted by the owner.
+            ancestors = "frame-ancestors 'self' " + " ".join(sorted(EXTRA_ORIGINS))
+            return self._file(STATIC / "earnings-release.html",
+                              headers={"Content-Security-Policy": ancestors, "Vary": "Accept, Accept-Encoding"})
         if path.startswith("/x/"):
             if not self._may_read():
                 return self._json(403, {"detail": "cross-origin request refused"})
@@ -731,6 +763,8 @@ class Handler(BaseHTTPRequestHandler):
                     "unavailable", "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,
                     sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
             try:
+                if name in ("workspace_earnings_reports", "workspace_earnings_release"):
+                    return self._run_view(name.removeprefix("workspace_"), params, workspace=True)
                 return self._run_view(name, params)
             finally:
                 _x_slots.release()

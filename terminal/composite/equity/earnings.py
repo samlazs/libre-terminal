@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import json
 import re
@@ -757,13 +758,88 @@ def _dated(m):
     return {"as_of": m["as_of"]} if m.get("as_of") else {"as_of_na": "No report or price for this company yet."}
 
 
-def earnings_release(symbol="AAPL", report=None, **_):
+def _statement_quarters(sym):
+    """SEC fiscal labels keyed by the period's end month (also the precision of Nasdaq's report calendar)."""
+    rows = C.cached(("release_statement_quarters", sym), 900, lambda: C.api(
+        C.V5, "equity/fundamental/income", provider="sec", symbol=sym, period="quarterly", limit=20))
+    quarters = {}
+    for row in rows or []:
+        end = _iso_date(row.get("period_ending"))
+        quarter = str(row.get("fiscal_period") or "")
+        year = str(row.get("fiscal_year") or "")
+        if end and re.fullmatch(r"Q[1-4]", quarter) and re.fullmatch(r"[0-9]{4}", year):
+            quarters[end[:7]] = (dt.date.fromisoformat(end), int(year), int(quarter[1]))
+    return quarters
+
+
+def _current_quarter(quarters, today):
+    """Use filed ends where available. Project only unambiguous intervals on week-based calendars."""
+    known = sorted(quarters.values())
+    for end, year, quarter in known:
+        if end >= today and (end - today).days < 98:
+            return year, quarter
+    if not known or known[-1][0] >= today:
+        return None
+    end, year, quarter = known[-1]
+    month_ends = len(known) >= 4 and all(d.day == calendar.monthrange(d.year, d.month)[1] for d, _, _ in known[-4:])
+    for step in (1, 2):
+        if month_ends:
+            month = C.minus_months(end, -3 * step)
+            earliest = latest = month.replace(day=calendar.monthrange(month.year, month.month)[1])
+        else:
+            # A 52/53-week issuer can add a week. Avoid assigning a quarter in the ambiguous interval.
+            earliest = end + dt.timedelta(weeks=13 * step)
+            latest = earliest + dt.timedelta(weeks=1)
+        if today <= earliest:
+            index = quarter - 1 + step
+            return year + index // 4, index % 4 + 1
+        if today <= latest:
+            break
+    return None
+
+
+def _relative_release(sym, model, report, quarters, today):
+    current = _current_quarter(quarters, today)
+    if current is None:
+        raise C.CompositeError(f"Cannot establish the current fiscal quarter for {sym}.", kind="not_covered")
+    year, quarter = current
+    previous = (year, quarter - 1) if quarter > 1 else (year - 1, 4)
+    targets = {month for month, (_, fy, fq) in quarters.items()
+               if (fy == year if report == "FY0" else (fy, fq) == previous)}
+    dates = {r["date"] for r in model["history"]} | {model["latest"]["date"]}
+    for date in sorted(dates, reverse=True):
+        if not targets or date[:7] < min(targets):
+            break
+        period = C._report_info(sym, date).get("period")
+        if period in targets and C._earnings_release(sym, date):
+            return date
+        if period not in quarters and C._earnings_release(sym, date):
+            raise C.CompositeError(f"Cannot verify the fiscal period of the {date} release for {sym}.", kind="not_covered")
+    label = f"FY{year}" if report == "FY0" else f"Q{previous[1]} FY{previous[0]}"
+    raise C.CompositeError(f"No verified earnings release for {sym} covering {label}.", kind="not_covered")
+
+
+def earnings_release(symbol="AAPL", report=None, fiscal_label=False, **_):
     """The picked (or latest) report's press release, 8-K exhibit 99.1, in the SEC filing viewer; the 8-K itself when it
     has no 99.1. Answered as {"_frame": viewer path} (the UI server answers the backend viewer's URL and the card's frame loads it) or {"_message": text}."""
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
     C.us_only(sym, "SEC EDGAR earnings releases (Form 8-K)")
     try:
-        m = C._earn_model(sym, report=report, need_implied=False)
+        relative = report in ("FY0", "FQ-1")
+        quarters = {}
+        if relative or fiscal_label is True:
+            try:
+                quarters = _statement_quarters(sym)
+            except C.CompositeError:
+                if relative:
+                    raise
+        m = C._earn_model(sym, report=None if relative else report, need_implied=False)
+        if relative:
+            report = _relative_release(sym, m, report, quarters, C._today())
+            if m["latest"]["date"] != report:
+                m = C._earn_model(sym, report=report, need_implied=False)
+        if (relative or fiscal_label is True) and report and m["latest"]["date"] != report:
+            raise C.CompositeError(f"No release for {sym} on {report}.", kind="not_covered")
     except C.CompositeError as e:
         return {"_message": str(e), "sources": [C.src("SEC", "earnings releases: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")]}
     rel, d = m["latest"]["release"], m["latest"]["date"]
@@ -773,8 +849,13 @@ def earnings_release(symbol="AAPL", report=None, **_):
                 "sources": [C.src("SEC", "earnings releases: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")]}
     docs = C._filing_documents(rel.get("doc") or rel["url"])
     url = next((x["url"] for x in docs if x["type"].startswith("EX-99.1")), None) or rel.get("doc") or rel["url"]
+    detail = f"earnings release of {d}: Form 8-K" + (", exhibit 99.1" if url != (rel.get("doc") or rel["url"]) else "")
+    if fiscal_label is True or relative:
+        period = quarters.get(m["latest"].get("quarter"))
+        label = f"Q{period[2]} FY{period[1]}" if period else "Fiscal quarter unavailable"
+        detail = f"{label} · Filed {rel['date']} · {detail}"
     return {"_frame": "/sec/filing_viewer_app?" + urllib.parse.urlencode({"document_url": url}),
-            "sources": [C.src("SEC", f"earnings release of {d}: Form 8-K" + (", exhibit 99.1" if url != (rel.get("doc") or rel["url"]) else ""), url)]}
+            "sources": [C.src("SEC", detail, url)]}
 
 
 def earnings_history(symbol="AAPL", **_):
