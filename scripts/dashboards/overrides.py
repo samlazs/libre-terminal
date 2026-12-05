@@ -288,6 +288,10 @@ for _st, _st_lab, _swid, _tmx_ep, _yf_ep in (
 for _fn in ("cik_map", "symbol_map", "sic_search", "institutions_search", "filing_headers", "htm_file", "schema_files", "rss_litigation"):
     CONCEPTS["sec." + _fn] = dict(label="SEC " + _fn.replace("_", " "), members=[
         (f"sec/{_fn}", "sec", "SEC", {}), (f"regulators/sec/{_fn}", "sec", "SEC (legacy data service)", {})])
+CONCEPTS["econ.calendar"] = dict(label="Economic calendar", members=[
+    ("x:econ_calendar", None, "Investing.com", {}),
+    ("economy/calendar", "nasdaq", "Nasdaq (dates corrected: it lists releases a day late)", {"dp": ["importance", "window", "day"]}),
+])
 CONCEPTS["index.sp500_multiples"] = dict(label="S&P 500 valuation multiples", members=[
     ("x:sp500_multiples", None, "multpl.com", {}),
     ("index/sp500_multiples", "multpl", "multpl (legacy V4)", {}),
@@ -302,7 +306,8 @@ for _cid in list(CONCEPTS):
 SKIP = {f"tmx/derivatives/options/{k}" for k in OPT_LABELS} | {f"regulators/sec/{f}" for f in ("cik_map", "symbol_map", "sic_search", "filing_headers", "htm_file",
         "schema_files", "rss_litigation")} | {"equity/discovery/latest_financial_reports", "equity/fundamental/filings", "nasdaq/markets/movers", "etf/discovery/losers", "etf/discovery/active",
         "fixedincome/rate/ecb", "fred/economy/release_table", "economy/total_factor_productivity", "equity/estimates/forward_eps", "equity/ownership/institutional",
-        "imf_utils/list_dataflows", "imf_utils/list_tables", "imf_utils/presentation_table", "imf_utils/get_dataflow_dimensions", "index/sp500_multiples"}
+        "imf_utils/list_dataflows", "imf_utils/list_tables", "imf_utils/presentation_table", "imf_utils/get_dataflow_dimensions", "index/sp500_multiples",
+        "economy/calendar"}
 
 
 # Scrapers that no longer return data (blocked or shut down upstream); their widgets are left out.

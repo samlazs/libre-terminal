@@ -947,6 +947,16 @@
           strip.appendChild(el("div", { class: "ptabs" }, [chip(s.label, isOn, function () { if (ctx.setView) ctx.setView(item, s.param, isOn ? s.off : s.on); }, s.tip)]));
           return;
         }
+        if (s.kind === "date") {                    // one day picked on the card (a view choice, like the chips: never an edit)
+          var dv = lastJson && s.controls ? ctl[s.param] : cur[s.param];
+          var also = {};
+          (s.clears || []).forEach(function (k) { also[k] = null; });
+          var din = el("input", { type: "date", class: "strip-date" + (dv ? " on" : ""), value: dv ? String(dv).slice(0, 10) : "", title: s.tip || "Pick a day",
+            onchange: function () { if (ctx.setView) ctx.setView(item, s.param, din.value || null, din.value ? also : null); } });
+          if (i && strip.children.length) strip.appendChild(el("span", { class: "sep" }));
+          strip.appendChild(din);
+          return;
+        }
         if (s.kind === "range") {
           opts = (ctl.ranges || ["1Y", "3Y", "5Y", "10Y", "MAX"]).map(function (r) { return { label: r === "MAX" ? "Max" : r, value: r }; });
           if (lastJson && ctl.ranges && !ctl.ranges.length) return;               // seasonal view: always this year against five
@@ -967,8 +977,10 @@
           var since = cur.since || cur.start;
           if (since) box.appendChild(chip("Since " + String(since).slice(0, 4), true, null, "The card's own start year (set in the settings); pick a range to override it."));
         }
+        var clears = null;                          // picking this chip also drops the choices it replaces (a picked day)
+        (s.clears || []).forEach(function (k) { clears = clears || {}; clears[k] = null; });
         opts.forEach(function (o) {
-          box.appendChild(chip(o.label, String(o.value).toUpperCase() === String(val == null ? "" : val).toUpperCase(), function () { if (ctx.setView) ctx.setView(item, s.param, o.value); }));
+          box.appendChild(chip(o.label, String(o.value).toUpperCase() === String(val == null ? "" : val).toUpperCase(), function () { if (ctx.setView) ctx.setView(item, s.param, o.value, clears); }));
         });
         if (i && strip.children.length) strip.appendChild(el("span", { class: "sep" }));
         strip.appendChild(box);

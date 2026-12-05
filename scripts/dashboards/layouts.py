@@ -22,7 +22,9 @@ def CURVE(symbol, title, w=20, h=16):
              only=["yfinance"])          # the endpoint's Cboe (VX) and Deribit (crypto) curves do not list commodities (review C3)
 
 # The economic calendar people read: event names, consensus, previous, actual; upcoming events first, from today.
-ECON_CAL = dict(provider="nasdaq", sort="date:asc", since="today")
+# Investing.com (terminal/econcal.py); Nasdaq, which lists each day's releases under the next day, stays in the Source menu.
+# The card's Days chips choose the window (the view lists those days only), so no "from today" filter in the page.
+ECON_CAL = dict(sort="date:asc")
 
 
 def M(preset, w=20, h=16, **kw):
@@ -151,12 +153,12 @@ DASHBOARDS = [
             (26, [M("gpr_daily", h=15, since="2019"), M("oil_volatility", h=15, since="2021")]),
         ], rows=[[X("chokepoint_monitor", 24, 16), M("policy_uncertainty", 16, 16, since="2019")]]),
         # earnings and IPO calendars are one click away in Calendars & Events (layout review 1.1)
-        T("News & Calendar", rows=[[NEWS(27, 22, subject="market", mode="monitor", title="Market monitor (newest first)", groups=[]), W("economy/calendar", 13, 22, title="Economic calendar (upcoming)", **ECON_CAL)]]),
+        T("News & Calendar", rows=[[NEWS(27, 22, subject="market", mode="monitor", title="Market monitor (newest first)", groups=[]), W("x:econ_calendar", 13, 22, title="Economic calendar", **ECON_CAL)]]),
     ], groups=[dict(SYMBOL, value="^GSPC")]),
 
     # layout review 1.1: a "what's coming" view for every user, not only equities (id kept: saved state is keyed by it)
     D("eq-calendar", "Calendars & Events", "overview", "The economic calendar, earnings, dividends, splits, IPOs and newly filed reports.", [
-        T("Economic", rows=[[W("economy/calendar", 40, 24, title="Economic calendar (upcoming events)", **ECON_CAL)]],
+        T("Economic", rows=[[W("x:econ_calendar", 40, 24, title="Economic calendar", **ECON_CAL)]],
           auto=["federal_reserve/release_calendar", "usda/report_calendar"]),
         # the week ahead: earnings first (full width, by date), then dividends, splits and IPOs
         T("Corporate", rows=[[W("equity/calendar/earnings", 40, 20, provider="nasdaq", title="Earnings calendar (next 7 days)", sort="report_date:asc")]],

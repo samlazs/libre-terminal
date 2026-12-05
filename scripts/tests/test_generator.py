@@ -321,7 +321,7 @@ else:
           f"Screener & Movers: gainers, losers, most active on top, then the screener builder and screener ({_wids(_sm)[:5]})")
     check("nasdaq_markets_movers_nasdaq_obb" not in [w for t in next(d for d in dashes if d["id"] == "d:markets")["tabs"] for w in _wids(t)],
           "Markets Summary no longer repeats the movers trio")
-    check(_wids(_tab("d:markets", "news-calendar")) == ["x_news", "economy_calendar_nasdaq_obb"], "Markets Summary > News & Calendar: monitor and economic calendar only")
+    check(_wids(_tab("d:markets", "news-calendar")) == ["x_news", "x_econ_calendar"], "Markets Summary > News & Calendar: monitor and economic calendar (Investing.com) only")
     _mk_eq = _tab("d:markets", "equities")
     check([(it["widgetId"], it["params"].get("preset")) for it in _mk_eq["items"][:3]] == [("x_board", "global_indices"), ("x_perf_bars", "us_sectors"), ("x_board", "volatility")]
           and "themes" not in [it["params"].get("preset") for it in _mk_eq["items"]]

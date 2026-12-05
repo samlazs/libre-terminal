@@ -1367,10 +1367,12 @@
     if (typeof s === "string" && s.indexOf("param:") === 0) out.source = s.slice(6);
     return out;
   }
-  function setView(item, param, value) {
+  function setView(item, param, value, also) {
     S.state.viewsel = S.state.viewsel || {};
     var d = S.state.viewsel[S.cur.id] = S.state.viewsel[S.cur.id] || {}, v = d[item.uid] = d[item.uid] || {};
     if (value == null) delete v[param]; else v[param] = value;
+    // other view choices changed in the same pick ({day: null} when a Days chip replaces a picked day): one refresh
+    Object.keys(also || {}).forEach(function (k) { if (also[k] == null) delete v[k]; else v[k] = also[k]; });
     if (!Object.keys(v).length) delete d[item.uid];
     saveNow();
     S.cards.forEach(function (c) {

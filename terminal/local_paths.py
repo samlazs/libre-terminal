@@ -50,7 +50,7 @@ It holds your API keys, saved dashboards and watchlists, Libre Chat keys and his
 Everything outside this folder is the program itself.
 
   api_keys.env      your optional API keys (edit with Setup-Keys.cmd / setup-keys.sh)
-  state/            saved layouts, watchlists and picks (state.json + daily backups)
+  state/            saved layouts, watchlists and picks (state.json + daily backups), chart drawings
   backends/         settings the two data backends write for themselves
   dashboards.json   the built-in dashboards, rebuilt on every start
   chat/             Libre Chat (opt-in): your key and private-room codes (sealed to this Windows account,

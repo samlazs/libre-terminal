@@ -45,6 +45,7 @@ terminal/mcp_server.py       stdlib local MCP stdio server and CLI query helpers
 terminal/version.py          release version constant (VERSION) shared by server.py, /api/config and project_check.py
 terminal/composite/          the terminal's own views, split by topic (core/, markets/, rates/, macro/, geo/, equity/); core/contract.py is the response envelope, error kinds,
                              route budgets and COVERAGE; core/num.py the numeric boundary (num/finite/banded, BANDS); warm.py the two-phase cache warmer
+terminal/chart_drawings.py   TradingView chart drawings saved per ticker (GET/PUT /_terminal/chart_drawings on the V5 backend); chart_drawings.js is the page half
 terminal/news.py             the /x/news view: curated official, wire and regional feeds, subject matching, ranking, duplicate folding
 terminal/banks.py            FDIC BankFind + FFIEC holding-company / RSSD sync views (/x/bank_failures, /x/bank_quality, /x/bank_rssd)
 terminal/bonds.py            FINRA TRACE corporate bond lookup and yield-by-maturity curve (/x/bond_lookup, /x/bond_curve), bond pricer and debt maturity wall (/x/bond_pricer, /x/debt_maturity_wall)
@@ -53,6 +54,7 @@ terminal/cds.py              CFTC swap-repository CDS index levels and history (
 terminal/policy_path.py      CFTC OIS-implied policy paths anchored on BIS policy rates (/x/policy_path, /x/policy_path_table)
 terminal/cryptovol.py        Deribit DVOL against 30-day realised volatility (/x/crypto_vol)
 terminal/links.py            company jump buttons across filings, options, bonds, sector-gated FFIEC bank check and news (/x/company_links)
+terminal/econcal.py          economic calendar from Investing.com in New York time, Nasdaq (lag corrected in run_backend.py) as fallback (/x/econ_calendar)
 terminal/multpl.py           S&P 500 valuation multiples and fundamentals from multpl.com (/x/sp500_multiples)
 terminal/valuation.py        3/5/10-year valuation bands (P/E, EV/EBITDA, EV/Sales, P/S, P/B) from point-in-time SEC (with D&A/share fallbacks) or ADR/FX-scaled Yahoo figures, ROIC and DuPont (/x/valuation_bands, /x/roic_dupont)
 terminal/risk.py             cross-asset correlation, risk statistics and the FX 2-year rate differential (/x/correlation, /x/risk_stats, /x/fx_rate_diff)
@@ -82,7 +84,7 @@ ruff.toml                    static bug-check configuration for terminal/ and sc
 
 Counts from `--report`:
 
-- Default V5-only build: 28 dashboards, 115 tabs, 768 cards, 30 concept families, and 941/941 data functions placed, none by fallback.
+- Default V5-only build: 28 dashboards, 115 tabs, 767 cards, 31 concept families, and 942/942 data functions placed, none by fallback.
 - With `--with-v4`: 807 cards (39 of them legacy) and 43 concept families across the same 115 tabs, with 1,002/1,002 functions placed.
 
 Conventions:
@@ -220,6 +222,14 @@ restores the newest valid daily copy (the page says so), or answers 503 and the 
 Writes go through a temporary file and an atomic replace. In-page cleanups must change `T.S.state` and then save;
 otherwise a pending save overwrites them.
 
+Drawings on the TradingView chart live beside it in `local/state/chart-drawings.json` (`terminal/chart_drawings.py`), one
+entry per ticker with its own revision. The chart page loads a ticker's drawings once its bars are in, again after an
+interval or ticker change inside the chart (which rebuilds it), and saves them a moment after they stop changing, when
+the page is hidden or closed, and before switching ticker. A save from a stale revision gets 409 with what is stored; the
+page merges both sides by drawing id (`_lt`) and saves again, so two charts of one ticker keep each other's work. Writes
+need `Content-Type: application/json` and pass the backend's Origin check; an unreadable file is moved aside as
+`chart-drawings.corrupt-<time>.json`. Limits: 1,000 drawings or 256 KB per ticker, 5,000 tickers.
+
 ## Routing by ticker
 
 For a card in a concept family, `app.js routeItem` picks the member that covers the ticker's market
@@ -246,7 +256,8 @@ Applied in memory at start; no installed file is modified.
   bars, and its header counts from the previous of those closes (`install_fx_chart_fix`).
 - A day's change counts from the previous close wherever it is shown. The TradingView legend printed close - open of
   the bar; its three sites now count from the previous bar's close (`install_tv_legend_change`, `test_day_change.py`,
-  browser half `test_legend_change.py`). Yahoo quotes give funds a last price (Yahoo has no `currentPrice` for an
+  browser half `test_legend_change.py`). Chart drawings are saved per ticker and put back when the chart opens
+  (`install_chart_drawings`, `/_terminal/chart_drawings` inside the guard; see Saved state). Yahoo quotes give funds a last price (Yahoo has no `currentPrice` for an
   ETF, so Snapshot showed none) and every symbol a change and a change percent from one previous close
   (`install_yfinance_quote_regular_market`).
 - Output streams are guarded (no "I/O operation on closed file" crash), and log records are redacted.
@@ -357,7 +368,7 @@ single outbound seam `composite._transport` (used by `http_json` and `_download`
 module's internals. `http_json` turns NaN/Infinity into None and a non-JSON body into a transient `CompositeError`.
 
 A full `test` run reports **9,661 checks across 84 test files**, all passing. The browser suites are `test_frontend.py`
-(875 checks in `frontend_checks.js`), `test_viewing.py` and `test_legend_change.py`. The browser checks are skipped with a notice when no headless Edge or Chrome is installed.
+(875 checks in `frontend_checks.js`), `test_viewing.py`, `test_legend_change.py` and `test_chart_drawings.py`. The browser checks are skipped with a notice when no headless Edge or Chrome is installed.
 Each `test_*.py` runs in its own process with a temporary `local/` folder cleaned up at exit:
 
 | File | Covers |
@@ -390,6 +401,7 @@ Each `test_*.py` runs in its own process with a temporary `local/` folder cleane
 | `test_budget.py` | One route budget table for server and browser, request deadlines cut outbound calls, no unbounded backend wait |
 | `test_coverage.py`, `test_country_monitor.py` | Declared route coverage (global / U.S. only / closed set) with offline cases; Country Monitor periods and partial answers |
 | `test_day_change.py`, `test_legend_change.py` | Day change from the previous close in quotes and the chart legend (Xetra and NYSE, hand-worked values; the legend in a headless browser) |
+| `test_chart_drawings.py` | Chart drawings per ticker: revisions, conflicts, limits, corrupt file, the guarded endpoint, and the page script in a headless browser (restore, save, interval rebuild, ticker switch, merge, delete) |
 | `test_demo.py` | Interactive web preview under `docs/`: relative assets, static mirror identical to `terminal/static/`, frozen packs and frames, headless page load |
 | `test_mcp_cli.py` | Local MCP server and `launcher.py query` / `mcp` against a real UI server with offline view fakes |
 | `test_uid_moves.py` | Card ids across releases: every card of the last release keeps its id or is listed in `MOVED_UIDS` |

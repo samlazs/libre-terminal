@@ -2410,6 +2410,81 @@ window.__fcPromise = (async function (T) {
     }
   })();
 
+  // ---- economic calendar card: coloured text cells, Days chips and a day picker that are view choices (never edits)
+  await (async function () {
+    var eDefs = [{ field: "date", cellDataType: "dateString" },
+      { field: "event", cellDataType: "text", renderFn: "textClass", renderFnParams: { field: "importance", classes: { High: "strong" } } },
+      { field: "importance", cellDataType: "text", renderFn: "textClass", renderFnParams: { classes: { High: "imp-high", Medium: "imp-med", Low: "imp-low", Holiday: "imp-hol" } } },
+      { field: "actual", cellDataType: "text", renderFn: "textClass", renderFnParams: { field: "vs_consensus", classes: { Better: "pos", Worse: "neg" } } },
+      { field: "vs_consensus", cellDataType: "text", hide: true }];
+    var eHost = document.createElement("div");
+    T.table(eHost, { data: [
+      { date: "2026-12-04 08:30", event: "Nonfarm Payrolls (Nov)", importance: "High", actual: "-6K", vs_consensus: "Worse" },
+      { date: "2026-12-04 10:00", event: "Factory Orders", importance: "Medium", actual: "1.0%", vs_consensus: "Better" },
+      { date: "2026-12-05", event: "Russia - Non Trading Day", importance: "Holiday", actual: "", vs_consensus: "" },
+      { date: "2026-12-07 09:00", event: "Odd", importance: "<b>", actual: "1", vs_consensus: "Same" }], colDefs: eDefs, sort: "date:asc" });
+    var eRows = [].map.call(eHost.querySelectorAll("tbody tr"), function (tr) { return [].map.call(tr.children, function (td) { return td.className; }); });
+    ok(/\bimp-high\b/.test(eRows[0][2]) && /\bstrong\b/.test(eRows[0][1]) && /\bneg\b/.test(eRows[0][3]), "calendar: high importance red, its event bold, a worse actual red");
+    ok(/\bimp-med\b/.test(eRows[1][2]) && !/\bstrong\b/.test(eRows[1][1]) && /\bpos\b/.test(eRows[1][3]), "calendar: medium amber, a better actual green");
+    ok(/\bimp-hol\b/.test(eRows[2][2]) && /\bnull\b/.test(eRows[2][3]), "calendar: holiday coloured, a blank actual stays blank");
+    ok(!/imp-|pos|neg|strong/.test(eRows[3].join(" ")), "calendar: values outside the map add no class");
+
+    var origFetch = window.fetch, served = [];
+    window.fetch = function (u, o) {
+      if (String(u).indexOf("/__econcal_strip_test") < 0) return origFetch(u, o);
+      served.push(String(u));
+      var day = /[?&]day=([0-9-]+)/.exec(String(u)), win = /[?&]window=(\w+)/.exec(String(u));
+      return Promise.resolve({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
+        text: function () { return Promise.resolve(JSON.stringify({ results: [{ date: "2026-12-04 08:30", event: "Payrolls" }, { date: "2026-12-04 10:00", event: "Orders" }],
+          controls: { window: day ? "day" : (win ? win[1] : "upcoming"), day: day ? day[1] : "" }, sources: [{ name: "Investing.com", detail: "", url: "" }], as_of: "2026-12-04T08:30" })); } });
+    };
+    var view = {}, edits = 0;
+    var cardDef = {
+      widgetId: "x_econcal_test", name: "Economic Calendar", type: "table", endpoint: "/__econcal_strip_test",
+      params: [{ paramName: "window", value: "upcoming", type: "text", show: false, options: [{ label: "Today", value: "today" }, { label: "Next 7 days", value: "upcoming" }, { label: "Last week", value: "last_week" }] },
+        { paramName: "day", value: null, type: "date", show: false }],
+      strip: [{ param: "window", kind: "param", controls: true, clears: ["day"] }, { param: "day", kind: "date", controls: true, clears: ["window"] }]
+    };
+    var stage = document.createElement("div");
+    document.body.appendChild(stage);
+    var card;
+    var setView = function (it, p, v, also) {
+      if (v == null) delete view[p]; else view[p] = v;
+      Object.keys(also || {}).forEach(function (k) { if (also[k] == null) delete view[k]; else view[k] = also[k]; });
+      card.redrawParams(); card.refresh(false);
+    };
+    card = T.widget({
+      item: { uid: "ec-0", widgetId: "x_econcal_test", backend: "x", params: {} },
+      def: cardDef, backend: { id: "x", url: "http://127.0.0.1:6950" }, scroller: stage,
+      groupOf: function () { return null; }, groupsOf: function () { return []; },
+      overrides: function () { return Object.assign({}, view); }, setView: setView,
+      setGroup: function () {}, broadcast: function () { return false; }, siblings: function () { return []; },
+      alternatives: function () { return []; }, hasFreeOnTab: function () { return false; },
+      onChange: function () { edits++; }, onRemove: function () {}, relayout: function () {}
+    });
+    stage.appendChild(card.node);
+    var wait = function () { return new Promise(function (r) { setTimeout(r, 40); }); };
+    var lit = function () { return [].map.call(card.node.querySelectorAll(".w-strip button.on"), function (b) { return b.textContent; }); };
+    try {
+      card.refresh(true);
+      await wait();
+      var din = card.node.querySelector(".w-strip input.strip-date");
+      ok(din && lit().join() === "Next 7 days" && din.value === "", "calendar card: Days chips and an empty day picker; Next 7 days lit");
+      din.value = "2026-11-20";
+      din.dispatchEvent(new Event("change"));
+      await wait();
+      ok(view.day === "2026-11-20" && !("window" in view) && /[?&]day=2026-11-20/.test(served[served.length - 1]) && lit().length === 0
+         && card.node.querySelector(".w-strip input.strip-date").value === "2026-11-20", "picking a day: asked for that day, no Days chip lit");
+      [].filter.call(card.node.querySelectorAll(".w-strip button"), function (b) { return b.textContent === "Last week"; })[0].click();
+      await wait();
+      ok(view.window === "last_week" && !("day" in view) && !/[?&]day=/.test(served[served.length - 1]) && lit().join() === "Last week"
+         && card.node.querySelector(".w-strip input.strip-date").value === "", "a Days chip clears the picked day");
+      ok(edits === 0, "looking at other days never edits the card");
+    } finally {
+      card.destroy(); stage.remove(); window.fetch = origFetch;
+    }
+  })();
+
   // ---- Libre Chat drawer: off until enabled, lands on the chat list, open/closed chats, rooms and invite codes, never
   // edits the layout, renders untrusted text inertly, failure states read clean.
   // T.request is stubbed for the whole block (no relay or chat call leaves the page) and restored in finally.
@@ -2473,6 +2548,10 @@ window.__fcPromise = (async function (T) {
       if (url === "/api/chat/send") return resp(200, sendReply);
       if (url === "/api/chat/read") return resp(200, { ok: true, unread: { room: 0, dm: 0 }, unread_mentions: 0, rooms: statusNow.rooms || [] });
       if (url === "/api/chat/rooms") return roomsPost(body);
+      if (url === "/api/chat/identity") {
+        if (body && body.action === "profile") statusNow = Object.assign({}, statusNow, { identity: Object.assign({}, statusNow.identity, { name: body.name }) });
+        return resp(200, { ok: true });
+      }
       if (url === "/api/chat/mutes") return resp(200, { mutes: mutesNow });
       if (url === "/api/chat/mute") {
         var mk = body.pubkey ? ["pubkey", body.pubkey] : body.event_id ? ["event", body.event_id] : ["word", String(body.word || "").toLowerCase()];
@@ -2521,9 +2600,9 @@ window.__fcPromise = (async function (T) {
       ok(feedsFor(GID).length === 0 && !seen.some(function (s) { return /feed\?scope=dm/.test(s); }), "chat: landing on the list fetches no chat's history");
       q(".chat-to-settings").click();
       await tick(10);
-      ok(q(".chat-sect-chats").open && !q(".chat-sect-add").open && !q(".chat-sect-muted").open && !q(".chat-sect-profile").open && !q(".chat-sect-relays").open
-        && q(".chat-sect-add .chat-join-name") && q(".chat-sect-profile .chat-name-input") && q(".chat-sect-relays .chat-relay-list") && q(".chat-disable"),
-        "chat: Settings groups Chats (open), Add a room, Muted, Name and key backup, Relays (collapsed) with Disable Chat below");
+      ok(q(".chat-sect-chats").open && !q(".chat-sect-add").open && !q(".chat-sect-muted").open && !q(".chat-sect-key").open && !q(".chat-sect-relays").open
+        && q(".chat-sect-add .chat-join-name") && q(".chat-sect-key .chat-npub-copy") && !q(".chat-settings .chat-name-input") && q(".chat-sect-relays .chat-relay-list") && q(".chat-disable"),
+        "chat: Settings groups Chats (open), Add a room, Muted, Your key, Relays (collapsed) with Disable Chat below; no name field");
       q(".chat-sect-muted").open = true;
       q(".chat-sect-muted").dispatchEvent(new Event("toggle"));
       T.chat.setTab("list"); await tick(5); T.chat.setTab("settings"); await tick(10);
@@ -2731,20 +2810,49 @@ window.__fcPromise = (async function (T) {
       // k. identity missing / locked: compose off, onboarding / unlock shown
       apply(st({ identity: null }));
       ok(q(".chat-generate") && q(".chat-import") && shown(q(".chat-notice-block")) && composeOff(), "chat: no identity shows Generate / Import with the notice and compose disabled");
+      ok(qa(".chat-onboard-name").length === 2 && qa(".chat-onboard-name").every(function (i) { return i.type === "text" && i.maxLength === 64; }), "chat: Generate and Import each take an optional name");
       apply(st({ identity: { pubkey: ME, npub: "npub1test", name: "", locked: true, exists: true } }));
       ok(q(".chat-unlock-btn") && q('.chat-unlock input[type="password"]') && composeOff(), "chat: a locked identity shows the unlock form with compose disabled");
       ok(T.chat.peerHex("npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6") === "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d"
         && T.chat.peerHex("B".repeat(64)) === BOB && T.chat.peerHex("npub1xyz") === "", "chat: start-DM accepts npub or 64-hex and rejects junk");
-      // l. settings: no moderator option and no profile "about"; the name note says where the name shows
-      apply(st());
+      // l. your name lives in a bar under the header (not in Settings); unnamed, its editor opens until saved or "Not now"
+      var keepNow = statusNow;
+      try { localStorage.removeItem("lt-chat-name-asked"); } catch (e) { /* storage blocked */ }
+      statusNow = st(); apply(statusNow);
       T.chat.setTab("settings");
       await tick(20);
-      ok(q(".chat-name-note") && /only to Libre Terminal users/.test(q(".chat-name-note").textContent) && !/moderator/i.test(q(".chat-settings").textContent)
-        && !qa(".chat-settings input").some(function (i) { return i.type === "checkbox" || /about/i.test(i.placeholder); }), "chat: Settings has a display name note and no moderator or About field");
+      ok(!q(".chat-settings .chat-name-input") && q(".chat-sect-key .chat-npub").textContent === "npub1test" && q(".chat-npub-copy") && !/moderator/i.test(q(".chat-settings").textContent)
+        && !qa(".chat-settings input").some(function (i) { return i.type === "checkbox" || /about/i.test(i.placeholder); }), "chat: Settings keeps only Your key (npub + Copy) for the identity, no name, moderator or About field");
+      ok(shown(q(".chat-me")) && /^You are me/.test(q(".chat-me").textContent) && q(".chat-me-edit").textContent === "Change name" && !q(".chat-me").classList.contains("unnamed"),
+        "chat: the bar under the header says who others see and offers Change name");
+      q(".chat-me-edit").click();
+      await tick(10);
+      ok(q(".chat-name-input") && q(".chat-name-input").value === "me" && document.activeElement === q(".chat-name-input") && /only to Libre Terminal users/.test(q(".chat-name-note").textContent),
+        "chat: Change name opens the editor in place, focused, with the note on where the name shows");
+      q(".chat-name-input").value = "  ";
+      submit(q(".chat-me form"));
+      await tick(10);
+      ok(shown(q(".chat-name-err")) && /1 to 64/.test(q(".chat-name-err").textContent) && !lastPost("/api/chat/identity"), "chat: an empty name is refused inline in the editor and nothing is posted");
       q(".chat-name-input").value = "Trader";
-      q(".chat-name-save").click();
-      await tick(20);
-      ok(JSON.stringify(lastPost("/api/chat/identity")) === JSON.stringify({ action: "profile", name: "Trader" }), "chat: Save name posts the name only");
+      submit(q(".chat-me form"));
+      await tick(40);
+      ok(JSON.stringify(lastPost("/api/chat/identity")) === JSON.stringify({ action: "profile", name: "Trader" }) && /^You are Trader/.test(q(".chat-me").textContent) && !q(".chat-name-input"),
+        "chat: saving posts the name only and the bar shows the new name");
+      statusNow = st({ identity: { pubkey: "c".repeat(64), npub: "npub1new", name: "", locked: false, exists: true } }); apply(statusNow);   // another, unnamed key
+      await tick(10);
+      ok(q(".chat-me").classList.contains("unnamed") && q(".chat-name-input") && q(".chat-name-cancel").textContent === "Not now", "chat: with no name the name editor opens by itself (Save / Not now)");
+      q(".chat-name-cancel").focus();
+      q(".chat-name-cancel").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await tick(10);
+      ok(T.chat.isOpen() && !q(".chat-name-input") && /others see you as cccccccc/.test(q(".chat-me").textContent) && q(".chat-me-edit.primary"),
+        "chat: Esc in the name editor (even on its buttons) closes only the editor; the bar keeps a Set your name button");
+      ok(document.activeElement === q(".chat-me-edit"), "chat: closing the name editor puts the focus on Set your name");
+      apply(statusNow);
+      await tick(10);
+      ok(!q(".chat-name-input"), "chat: after Not now the name editor does not reopen by itself");
+      statusNow = keepNow; apply(st());
+      await tick(10);
+      try { localStorage.removeItem("lt-chat-name-asked"); } catch (e) { /* storage blocked */ }
       q(".chat-settings-save").click();
       await tick(20);
       var sp = lastPost("/api/chat/settings");
@@ -2782,6 +2890,63 @@ window.__fcPromise = (async function (T) {
       ok(JSON.stringify(lastPost("/api/chat/settings").relays) === JSON.stringify(["wss://saved.example"]),
         "chat: with every chat closed, Save settings keeps the saved relays (not the empty live list)");
       ok(!shown(q(".chat-banner")), "chat: every chat closed is not shown as disconnected");
+      // m. window: docked (default; the left edge widens it) or floating (move, resize, kept inside); remembered in localStorage
+      try { localStorage.removeItem("lt-chat-layout"); } catch (e) { /* storage blocked */ }
+      T.chat.setMode("dock"); T.chat.close(); T.chat.open();
+      await tick(10);
+      function drag(node, dx, dy) {
+        var r = node.getBoundingClientRect(), x = Math.round(r.left + r.width / 2), y = Math.round(r.top + Math.min(r.height / 2, 8));
+        var o = { bubbles: true, cancelable: true, pointerId: 7, button: 0, isPrimary: true };
+        node.dispatchEvent(new PointerEvent("pointerdown", Object.assign({ clientX: x, clientY: y }, o)));
+        node.dispatchEvent(new PointerEvent("pointermove", Object.assign({ clientX: x + dx, clientY: y + dy }, o)));
+        node.dispatchEvent(new PointerEvent("pointerup", Object.assign({ clientX: x + dx, clientY: y + dy }, o)));
+      }
+      var d0 = T.chat.layout().dockW, w0 = drawer().getBoundingClientRect().width;
+      ok(window.innerWidth >= 700 && T.chat.layout().mode === "dock" && drawer().classList.contains("dock") && /Pop out/.test(q(".chat-mode").title), "chat: the chat opens docked on the right by default, with a Pop out button");
+      drag(q(".chat-grip-dock"), -100, 0);
+      ok(T.chat.layout().dockW === d0 + 100 && Math.round(drawer().getBoundingClientRect().width - w0) === 100 && !document.body.classList.contains("chat-dragging"), "chat: dragging the docked chat's left edge widens it");
+      q(".chat-mode").click();
+      await tick(10);
+      var L1 = T.chat.layout(), r1 = drawer().getBoundingClientRect();
+      ok(L1.mode === "float" && drawer().classList.contains("float") && Math.round(r1.left) === Math.round(L1.x) && r1.right <= window.innerWidth && r1.bottom <= window.innerHeight && /Dock/.test(q(".chat-mode").title),
+        "chat: Pop out floats the chat inside the window, with a Dock button");
+      var sv0 = null;
+      try { sv0 = JSON.parse(localStorage.getItem("lt-chat-layout") || "null"); } catch (e) { sv0 = null; }
+      ok(sv0 && sv0.mode === "float" && sv0.x === null && sv0.y === null, "chat: a window never moved is saved without a position (it opens at its default place next time)");
+      drag(q(".chat-grip-nw"), 5000, 5000);
+      var L2 = T.chat.layout();
+      ok(L2.w === 320 && L2.h === 360 && L2.x + L2.w === L1.x + L1.w && L2.y + L2.h === L1.y + L1.h, "chat: resizing stops at 320 x 360 and keeps the opposite corner");
+      drag(q(".chat-head .chat-title"), -50, -40);
+      var L3 = T.chat.layout();
+      ok(L3.x === L2.x - 50 && L3.y === L2.y - 40 && Math.round(drawer().getBoundingClientRect().top) === Math.round(L3.y), "chat: dragging the title bar moves the floating chat");
+      drag(q(".chat-head .chat-close"), -30, -30);
+      ok(T.chat.layout().x === L3.x && T.chat.isOpen(), "chat: pressing a header button never starts a move");
+      drag(q(".chat-grip-se"), 30, 20);
+      var L4 = T.chat.layout();
+      ok(L4.w === 350 && L4.h === 380 && L4.x === L3.x && L4.y === L3.y, "chat: the bottom-right corner resizes it");
+      drag(q(".chat-head .chat-title"), -99999, -99999);
+      ok(T.chat.layout().x === 0 && T.chat.layout().y === 0, "chat: it cannot be dragged out of the window");
+      var saved = null;
+      try { saved = JSON.parse(localStorage.getItem("lt-chat-layout") || "null"); } catch (e) { saved = null; }
+      ok(saved && saved.mode === "float" && saved.x === 0 && saved.w === 350 && saved.h === 380 && saved.dockW === d0 + 100, "chat: mode, position, size and dock width are kept in this browser");
+      T.chat.close(); T.chat.open();
+      await tick(10);
+      ok(drawer().classList.contains("float") && T.chat.layout().x === 0 && drawer().style.width === "350px", "chat: it reopens where and as large as it was left");
+      var hd = q(".chat-head"), hr = hd.getBoundingClientRect(), po = { bubbles: true, cancelable: true, pointerId: 9, button: 0, isPrimary: true, clientX: Math.round(hr.left + 40), clientY: Math.round(hr.top + 8) };
+      q(".chat-title").dispatchEvent(new PointerEvent("pointerdown", po));
+      ok(document.body.classList.contains("chat-dragging"), "chat: a move in progress marks the page as dragging");
+      T.chat.close();
+      ok(!document.body.classList.contains("chat-dragging") && !drawer().classList.contains("moving"), "chat: closing mid-move ends the drag (charts and frames take the pointer again)");
+      q(".chat-title").dispatchEvent(new PointerEvent("pointermove", Object.assign({}, po, { clientX: po.clientX + 200 })));
+      ok(T.chat.layout().x === 0, "chat: after the drag ended, moving the pointer no longer moves the chat");
+      T.chat.open();
+      await tick(10);
+      q(".chat-head").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      ok(T.chat.layout().mode === "dock" && drawer().classList.contains("dock") && drawer().style.left === "" && drawer().style.width === (d0 + 100) + "px", "chat: double-clicking the title bar docks it again at its docked width");
+      q(".chat-grip-dock").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      ok(T.chat.layout().dockW === 400 && drawer().style.width === "400px", "chat: double-clicking the docked edge restores the default width");
+      T.chat.setMode("dock");
+      try { localStorage.removeItem("lt-chat-layout"); } catch (e) { /* storage blocked */ }
       ok(JSON.stringify(T.S.state) === before && !seen.some(function (s) { return /\/api\/state/.test(s); }), "chat: using the drawer never touches S.state or saves");
       ok(!seen.some(function (s) { return /wss?:|relay/i.test(s.split(" ")[1]) && !/^\/api\/chat\//.test(s.split(" ")[1]); }), "chat: no request outside /api/chat/* came from the drawer");
     } finally {

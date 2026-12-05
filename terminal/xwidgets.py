@@ -3,6 +3,7 @@
 import cds
 import columns
 import cryptovol
+import econcal
 import multpl
 import news
 import policy_path
@@ -16,6 +17,8 @@ CURVE_SOURCE_NAMES = ["Federal Reserve", "ECB", "Bundesbank", "Bank of England",
 # Control strip chips (always visible on the card, remembered per card without editing the tab). "range" options come from
 # the answer's controls (they depend on the frequency of the series shown); a param strip uses the parameter's options.
 RANGE_STRIP = {"param": "range", "kind": "range"}
+# text cells coloured by their value (table.js renderFn "textClass"): the economic calendar's importance
+IMPORTANCE_CLASSES = {"High": "imp-high", "Medium": "imp-med", "Low": "imp-low", "Holiday": "imp-hol"}
 YES_NO = [{"label": "Hide", "value": "no"}, {"label": "Show", "value": "yes"}]
 BOND_PARAMS = [{"paramName": "company", "label": "Company / CUSIP", "value": "AAPL", "type": "text", "optional": True, "show": True,
                 "description": "Ticker, company name or 9-character CUSIP; resolved to FINRA's issuer name through the SEC company name."},
@@ -474,6 +477,29 @@ def widgets():
            "chart", "/x/sp500_multiples",
            [_p("series_name", "Series", "pe_month,shiller_pe_month", "One or more S&P 500 valuation series (up to four, at most two units).", options=multpl.OPTIONS, multiSelect=True)],
            "Valuation", ["multpl.com"], w=40, h=18, raw=True, refetch=3600000, dynamicSource=True, strip=[RANGE_STRIP]),
+        _w("x_econ_calendar", "Economic Calendar", "Scheduled economic releases worldwide, soonest first: actual, consensus and previous as the source "
+           "prints them, and how much each release usually moves markets. Times are New York time. From Investing.com; Nasdaq when it does not answer.",
+           "table", "/x/econ_calendar",
+           [_p("country", "Countries", "", "Countries or currency codes, comma-separated (e.g. United States, Euro Zone, JPY). Empty: all."),
+            _p("importance", "Importance", "all", "Expected market impact.", options=econcal.IMPORTANCE_OPTIONS),
+            _p("window", "Days", "upcoming", "Which days to list (New York days; weeks run Monday to Sunday).", show=False, options=econcal.WINDOW_OPTIONS),
+            _p("day", "Day", None, "One day to list (overrides the Days chips).", typ="date", show=False)],
+           "Economy", ["Investing.com"], w=40, h=22, refetch=600000, dynamicSource=True,
+           strip=[{"param": "window", "kind": "param", "controls": True, "clears": ["day"]},
+                  {"param": "day", "kind": "date", "controls": True, "clears": ["window"], "tip": "Show one day's releases"}],
+           cols=[_col("date", "Date", "dateString", "Release time in New York time; a plain date for all-day, tentative and holiday rows.", pinned="left"),
+                 _col("country", "Country", "text"), _col("currency", "Ccy", "text", "Currency of the country."),
+                 _col("event", "Event", "text", "The release and the period it covers (bold: high importance).",
+                      renderFn="textClass", renderFnParams={"field": "importance", "classes": {"High": "strong"}}),
+                 _col("importance", "Importance", "text", "Investing.com's expected market impact (Low, Medium, High); Holiday = markets closed.",
+                      renderFn="textClass", renderFnParams={"classes": IMPORTANCE_CLASSES}),
+                 _col("actual", "Actual", "text", "As published, with its own unit. Green: better than the consensus for the currency; red: worse (Investing.com's rating).",
+                      renderFn="textClass", renderFnParams={"field": "vs_consensus", "classes": {"Better": "pos", "Worse": "neg"}}),
+                 _col("consensus", "Consensus", "text", "Investing.com's consensus forecast, with its own unit."),
+                 _col("previous", "Previous", "text", "The previous period's value (after any revision)."),
+                 _col("revised_from", "Previous before revision", "text", "The previous period's value as first published, when it was since revised.", hide=True),
+                 _col("vs_consensus", "Vs consensus", "text", "Better or worse than the consensus, as Investing.com rates it for the currency.", hide=True),
+                 _col("time_note", "Time note", "text", "All Day or Tentative when the source gives no release time.", hide=True)]),
         _w("x_data_status", "Data status", "Which data sources are broken upstream right now, which API keys are set and how many cards use each, and the known limits of free data.",
            "markdown", "/x/data_status", [], "Reference", ["Terminal"], w=40, h=20, refetch=3600000),
     ]

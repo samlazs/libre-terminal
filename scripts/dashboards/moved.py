@@ -146,6 +146,15 @@ MOVED_UIDS = {
             "euro-area-6": None,
         },
     },
+    # the economic calendar moved from Nasdaq (a day late) to Investing.com: the Nasdaq card's column and source picks are dropped
+    "1.4": {
+        "d:eq-calendar": {
+            "economic-0": None,
+        },
+        "d:markets": {
+            "news-calendar-1": None,
+        },
+    },
 }
 
 

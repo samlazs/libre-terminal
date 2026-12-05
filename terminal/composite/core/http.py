@@ -81,6 +81,10 @@ PROVIDERS = {
     # Yahoo v8 single-day chart metadata (active futures settlement base): bounded concurrency, no retries
     "yahoo_chart": dict(timeout=8, attempts=1, retry_on=(), max_concurrency=6, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=BROWSER_UA),
+    # Investing.com's calendar service (a page of 200 rows per request): answers 429 to a burst (~13 pages 0.3 s apart,
+    # probed 2026-12-04), so one page at a time, a second apart
+    "investing":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=1.0,
+                        cooldown_on_429=300, down_for=120, ua=BROWSER_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -113,6 +117,8 @@ def provider_of(url: str) -> str:
         return "multpl"
     if host == "news.google.com":
         return "google_news"
+    if host.endswith("investing.com"):
+        return "investing"
     return "default"
 
 

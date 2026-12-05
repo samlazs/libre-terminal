@@ -1,4 +1,5 @@
-/* Libre Chat (opt-in, over Nostr): a slide-over drawer on the right. It talks only to /api/chat/* through T.request, never touches
+/* Libre Chat (opt-in, over Nostr): a drawer docked on the right (width adjustable) or a floating window the user moves
+   and resizes; mode and size stay in this browser (localStorage), never in the saved state. It talks only to /api/chat/* through T.request, never touches
    the dashboard state (no S.state writes, no saves, no edited tabs), builds every node with createElement/textContent
    (message text, names and relay notices are untrusted) and never renders a remote image. */
 window.T = window.T || {};
@@ -8,6 +9,8 @@ window.T = window.T || {};
   var ROOM_NOTE = "Room messages are hidden from other Nostr apps and indexers. The global room and named rooms are open to any Libre Terminal user who knows the name; a private room only to holders of its invite code.";
   var NOTIFY_NOTE = "Notifications for a closed chat still download its messages.";
   var NAME_NOTE = "Shown only to Libre Terminal users, inside your messages. Nothing is published as a profile.";
+  var LAYOUT_KEY = "lt-chat-layout", NAME_ASKED_KEY = "lt-chat-name-asked";
+  var MIN_W = 320, MIN_H = 360, SMALL_W = 700, DOCK_W = 400;
   var INVITE_NOTE = "Anyone holding this code can read and post in the room. Share it privately; to remove someone, create a new room.";
   var NOTIFY_OPTS = [["none", "None"], ["mentions", "Mentions"], ["all", "All"]];
   var REQ_NOTE = "Messages from people who are not in your contacts wait here: no badge, no sound, and nothing is sent back until you accept. Links and cards stay inactive.";
@@ -22,7 +25,7 @@ window.T = window.T || {};
     polling: false, gen: 0, ctl: null, stateGen: 0, replyTo: "", publish: {}, dms: [], draft: "",
     mode: "", note: "", card: null, picking: false, dmDecryptFailed: 0, histCursor: {}, rowsSig: "", mutes: [], sect: {},
     contacts: {}, contactDraft: null, mentions: {}, searchResults: null, searchQuery: "", searchKey: "",
-    requests: [], reqView: false, editing: "", myCard: null, quick: "", cardPeek: null
+    requests: [], reqView: false, editing: "", myCard: null, quick: "", cardPeek: null, nameEdit: false, meSig: "", nameAsked: ""
   };
   var MAX_MENTION_ITEMS = 8, HANDLE_TAIL = "(?![A-Za-z0-9._-])";
   var IMPERSONATION_TIP = "Not a saved contact. The name this sender gives itself matches one of your saved contacts or your own name, but the key is different: it may be an impersonation.";
@@ -48,6 +51,9 @@ window.T = window.T || {};
     i.type = type; i.placeholder = placeholder || ""; i.autocomplete = "off"; i.spellcheck = false;
     return i;
   }
+  /** This browser's chat conveniences (window layout, "name asked"); private mode or blocked storage just forgets them. */
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* kept in memory only */ } }
   function api(method, url, body, opts) {
     var o = Object.assign({ method: method }, opts || {});
     if (body !== undefined) { o.body = JSON.stringify(body); o.headers = { "Content-Type": "application/json" }; }
@@ -333,6 +339,7 @@ window.T = window.T || {};
     root.setAttribute("aria-hidden", "true");
     root.inert = true;
     var head = el("div", "chat-head");
+    refs.head = head;
     head.appendChild(el("span", "chat-title", "Libre Chat"));
     head.appendChild(el("span", "chat-exp", "experimental"));
     var rel = el("span", "chat-relays");
@@ -341,8 +348,12 @@ window.T = window.T || {};
     rel.appendChild(refs.dot); rel.appendChild(refs.relText);
     refs.rel = rel;
     head.appendChild(rel);
+    refs.modeBtn = btn("", "icon-btn chat-mode", function () { setMode(L.mode === "float" ? "dock" : "float"); });
+    head.appendChild(refs.modeBtn);
     head.appendChild(btn("×", "icon-btn chat-close", close, "Close (Esc)"));
     root.appendChild(head);
+    refs.me = el("div", "chat-me hidden");
+    root.appendChild(refs.me);
     refs.banner = el("div", "chat-banner hidden", "Disconnected from all relays — retrying…");
     root.appendChild(refs.banner);
     refs.notice = el("div", "chat-notice", NOTICE);
@@ -350,7 +361,9 @@ window.T = window.T || {};
     refs.body = el("div", "chat-body");
     root.appendChild(refs.body);
     root.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); close(); } });
+    layoutHandles(head);
     document.body.appendChild(root);
+    applyLayout();
     return root;
   }
 
@@ -384,10 +397,85 @@ window.T = window.T || {};
       else renderMain(b);
       refs.notice.classList.toggle("hidden", key.indexOf("main:") !== 0);   // the other views carry it in full
     }
+    renderMe();
     if (refs.list) renderList();
     if (refs.chats) renderChatRows();
     updateCompose();
     updateBadge();
+  }
+
+  // ---------------------------------------------------------------- your name (bar under the header)
+  function myOwnName() { var i = identity(); return String((i && i.name) || ""); }
+  function editName() {
+    if (!unlocked()) return;
+    C.nameEdit = true; C.meSig = ""; renderMe();
+    if (refs.nameInput) { refs.nameInput.focus(); refs.nameInput.select(); }
+  }
+  /** Always visible once the key is unlocked: who others see you as, one click to change it. Unnamed, it opens its
+      editor by itself until the owner saves a name or says "Not now" (remembered in this browser). */
+  function renderMe() {
+    var bar = refs.me;
+    if (!bar) return;
+    var on = enabled() && unlocked(), name = myOwnName(), me = (identity() || {}).pubkey;
+    if (on && !name && !C.nameEdit && C.nameAsked !== me && lsGet(NAME_ASKED_KEY) !== me) C.nameEdit = true;   // once per key
+    if (!on) C.nameEdit = false;
+    var sig = [on, name, C.nameEdit, me].join("|");
+    if (sig === C.meSig) return;
+    C.meSig = sig;
+    while (bar.firstChild) bar.removeChild(bar.firstChild);
+    refs.nameInput = null;
+    bar.classList.toggle("hidden", !on);
+    bar.classList.toggle("unnamed", on && !name);
+    bar.classList.toggle("editing", on && C.nameEdit);
+    if (!on) return;
+    if (!C.nameEdit) {
+      var who = el("span", "chat-me-text");
+      if (name) { who.appendChild(document.createTextNode("You are ")); who.appendChild(el("strong", "chat-me-name", name)); }
+      else who.appendChild(document.createTextNode("No name yet: others see you as " + shortKey(me)));
+      bar.appendChild(who);
+      bar.appendChild(btn(name ? "Change name" : "Set your name", name ? "chat-act chat-me-edit" : "btn primary chat-me-edit", editName, NAME_NOTE));
+      return;
+    }
+    var f = el("form", "chat-name-form");
+    f.appendChild(el("label", "chat-label", name ? "Your name" : "Pick a name others will see"));
+    var row = el("div", "chat-name-row");
+    var nm = stopKeys(input("text", "Your name", "chat-name-input"));
+    nm.value = name; nm.maxLength = 64;
+    f.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); stopEdit(); } });
+    refs.nameInput = nm;
+    row.appendChild(nm);
+    var save = btn("Save", "btn primary chat-name-save");
+    save.type = "submit";
+    row.appendChild(save);
+    row.appendChild(btn(name ? "Cancel" : "Not now", "btn chat-name-cancel", function () { stopEdit(); }));
+    f.appendChild(row);
+    var err = el("div", "small chat-name-err hidden");
+    f.appendChild(err);
+    f.appendChild(el("div", "muted small chat-name-note", NAME_NOTE));
+    f.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var v = nm.value.trim();
+      if (!v || v.length > 64 || /[\u0000-\u001f\u007f]/.test(v)) { err.textContent = "Choose a name of 1 to 64 characters."; err.classList.remove("hidden"); nm.focus(); return; }
+      err.classList.add("hidden");
+      save.disabled = true;
+      saveName(v).then(function (okn) { save.disabled = false; if (okn) say("Name saved."); });
+    });
+    bar.appendChild(f);
+    function stopEdit() {
+      markAsked();
+      var had = bar.contains(document.activeElement);
+      C.nameEdit = false; C.meSig = ""; renderMe();
+      if (had) { var b = bar.querySelector(".chat-me-edit"); if (b) b.focus(); }
+    }
+  }
+  function markAsked() { var pk = String((identity() || {}).pubkey || ""); C.nameAsked = pk; lsSet(NAME_ASKED_KEY, pk); }
+  /** Save the owner's display name; resolves true when saved (the status then carries it). */
+  function saveName(name) {
+    return api("POST", "/api/chat/identity", { action: "profile", name: name }).then(function () {
+      markAsked();
+      C.nameEdit = false; C.meSig = "";
+      return refreshStatus().then(function () { renderMe(); return true; });
+    }).catch(function (err) { say(errText(err, "Could not save the name."), true); return false; });
   }
 
   function renderRelays() {
@@ -494,11 +582,15 @@ window.T = window.T || {};
     standing(v);
     var g = el("div", "chat-form");
     g.appendChild(el("div", "chat-label", "Generate a new key"));
+    var gn = stopKeys(input("text", "Your name, as others will see it (optional)", "chat-onboard-name"));
+    gn.maxLength = 64;
+    g.appendChild(gn);
     var gp = input("password", "Passphrase (optional, recommended)");
     g.appendChild(gp);
     g.appendChild(btn("Generate Key", "btn primary chat-generate", function () {
+      if (!okName(gn.value)) return;
       api("POST", "/api/chat/identity", { action: "generate", passphrase: gp.value || null })
-        .then(function () { gp.value = ""; say(""); refreshStatus(); })
+        .then(function () { gp.value = ""; say(""); return nameAfterKey(gn.value); })
         .catch(function (err) { say(errText(err, "Could not create a key."), true); });
     }));
     v.appendChild(g);
@@ -506,19 +598,36 @@ window.T = window.T || {};
     im.appendChild(el("div", "chat-label", "Import a key"));
     var sec = input("password", "ncryptsec1… or nsec1…");
     var ip = input("password", "Passphrase (for ncryptsec, or to protect an nsec)");
-    im.appendChild(sec); im.appendChild(ip);
+    var iname = stopKeys(input("text", "Your name, as others will see it (optional)", "chat-onboard-name"));
+    iname.maxLength = 64;
+    im.appendChild(sec); im.appendChild(ip); im.appendChild(iname);
     im.appendChild(el("div", "muted small", "An nsec is read once and stored encrypted when you give a passphrase; it is never shown again."));
     im.appendChild(btn("Import Key", "btn chat-import", function () {
       var s = sec.value.trim();
       if (!/^(ncryptsec1|nsec1)/i.test(s)) { say("Paste an ncryptsec1… or nsec1… key.", true); return; }
+      if (!okName(iname.value)) return;
       api("POST", "/api/chat/identity", { action: "import", secret: s, passphrase: ip.value || null })
-        .then(function () { sec.value = ""; ip.value = ""; say(""); refreshStatus(); })
+        .then(function () { sec.value = ""; ip.value = ""; say(""); return nameAfterKey(iname.value); })
         .catch(function (err) { say(errText(err, "Could not import this key."), true); });
     }));
     v.appendChild(im);
     noteLine(v);
     b.appendChild(v);
     composeBox(b);
+  }
+
+  function okName(v) {
+    v = String(v || "").trim();
+    if (v.length > 64 || /[\u0000-\u001f\u007f]/.test(v)) { say("Choose a name of up to 64 characters.", true); return false; }
+    return true;
+  }
+  /** After a key is created or imported: save the optional name, then show the chat either way. */
+  function nameAfterKey(v) {
+    v = String(v || "").trim();
+    if (!v) return refreshStatus();
+    return api("POST", "/api/chat/identity", { action: "profile", name: v })
+      .then(null, function (err) { say(errText(err, "Your key is ready, but the name was not saved."), true); })
+      .then(function () { return refreshStatus(); });
   }
 
   function renderUnlock(b) {
@@ -1737,26 +1846,18 @@ window.T = window.T || {};
     add.appendChild(el("p", "muted small chat-room-note", ROOM_NOTE));
     addRoomForms(add);
     mutedSection(section(v, "muted", "Muted", false));
-    var prof = section(v, "profile", "Name and key backup", false);
+    var prof = section(v, "key", "Your key", false);
     var conn = section(v, "relays", "Relays and spam filter", false);
     var id = identity() || {};
-    // display name (local; it rides inside each message, nothing is published as a profile)
-    var pf = el("div", "chat-form chat-name-form");
-    pf.appendChild(el("div", "chat-label", "Display name"));
+    var kf = el("div", "chat-form chat-key-form");
+    kf.appendChild(el("div", "chat-label", "Your public key"));
     var npub = el("div", "chat-npub small", String(id.npub || ""));
-    npub.title = "Your public key";
-    pf.appendChild(npub);
-    var nm = stopKeys(input("text", "Display name", "chat-name-input")); nm.value = String(id.name || ""); nm.maxLength = 64;
-    pf.appendChild(nm);
-    pf.appendChild(el("div", "muted small chat-name-note", NAME_NOTE));
-    pf.appendChild(btn("Save name", "btn chat-name-save", function () {
-      var name = nm.value.trim();
-      if (name.length > 64 || /[\u0000-\u001f\u007f]/.test(name)) { say("Choose a name of up to 64 characters.", true); return; }
-      api("POST", "/api/chat/identity", { action: "profile", name: name })
-        .then(function () { say("Name saved."); refreshStatus(); })
-        .catch(function (err) { say(errText(err, "Could not save the name."), true); });
-    }));
-    prof.appendChild(pf);
+    kf.appendChild(npub);
+    kf.appendChild(btn("Copy", "btn chat-npub-copy", function () {
+      copyText(npub.textContent).then(function (okc) { say(okc ? "Public key copied." : "Select the key and copy it."); });
+    }, "Copy your npub (public: safe to share)"));
+    kf.appendChild(el("div", "muted small", "Your name is shown at the top of the chat; click it to change it."));
+    prof.appendChild(kf);
     // export
     var ex = el("div", "chat-form");
     ex.appendChild(el("div", "chat-label", "Back up your key (encrypted)"));
@@ -1834,8 +1935,8 @@ window.T = window.T || {};
     row.dataset.id = String(ev.id);
     var head = el("div", "chat-msg-head");
     if (mine) {
-      var who = el("span", "chat-author", "You");
-      who.title = String(ev.pubkey || "");
+      var who = btn("You", "chat-author chat-author-me", function () { editName(); },
+        (myOwnName() ? "Others see \u201c" + myOwnName() + "\u201d" : "Others see " + shortKey(me)) + " · click to change your name");
       head.appendChild(who);
     } else authorNodes(head, ev.pubkey, nameOf(ev.pubkey), "chat-author");
     head.appendChild(el("span", "chat-time", when(ev.created_at)));
@@ -2221,9 +2322,120 @@ window.T = window.T || {};
   }
   function restartPoll() { stopPoll(); startPoll(); }
 
+  // ---------------------------------------------------------------- window layout: dock (right) or float
+  var L = loadLayout();
+  function num(v, d) { if (v == null || v === "") return d; v = +v; return isFinite(v) ? v : d; }
+  function loadLayout() {
+    var j = null;
+    try { j = JSON.parse(lsGet(LAYOUT_KEY) || "null"); } catch (e) { j = null; }
+    j = j && typeof j === "object" ? j : {};
+    return { mode: j.mode === "float" ? "float" : "dock", dockW: num(j.dockW, DOCK_W), x: num(j.x, NaN), y: num(j.y, NaN), w: num(j.w, 440), h: num(j.h, 600) };
+  }
+  function saveLayout() {
+    function r(v) { return isFinite(v) ? Math.round(v) : null; }   // a window never moved keeps its default place
+    lsSet(LAYOUT_KEY, JSON.stringify({ mode: L.mode, dockW: r(L.dockW), x: r(L.x), y: r(L.y), w: r(L.w), h: r(L.h) }));
+  }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function floating() { return L.mode === "float" && window.innerWidth >= SMALL_W; }
+  /** The floating rect as shown: the saved one fitted into the window. A smaller window never changes the saved
+      layout, so the chat comes back to its place when the window grows again. */
+  function fit() {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var w = clamp(L.w, MIN_W, Math.max(MIN_W, vw - 16)), h = clamp(L.h, MIN_H, Math.max(MIN_H, vh - 16));
+    var x = isFinite(L.x) ? L.x : vw - w - 24, y = isFinite(L.y) ? L.y : 56;
+    return { x: clamp(x, 0, Math.max(0, vw - w)), y: clamp(y, 0, Math.max(0, vh - h)), w: w, h: h };
+  }
+  function applyLayout() {
+    if (!root) return;
+    var vw = window.innerWidth, f = floating(), s = root.style;
+    root.classList.toggle("float", f);
+    root.classList.toggle("dock", !f);
+    if (f) {
+      var r = fit();
+      s.left = r.x + "px"; s.top = r.y + "px"; s.width = r.w + "px"; s.height = r.h + "px";
+    } else {
+      s.left = s.top = s.height = "";
+      s.width = vw < SMALL_W ? "" : clamp(L.dockW, MIN_W, Math.max(MIN_W, vw * 0.7)) + "px";
+    }
+    if (refs.modeBtn) {
+      refs.modeBtn.textContent = f ? "\u21E5" : "\u29C9";
+      refs.modeBtn.title = f ? "Dock on the right (double-click the title bar)" : "Pop out into a window you can move and resize (double-click the title bar)";
+      refs.modeBtn.setAttribute("aria-label", f ? "Dock the chat on the right" : "Pop out the chat");
+    }
+  }
+  function setMode(m) {
+    L.mode = m === "float" ? "float" : "dock";
+    applyLayout();
+    saveLayout();
+    return L.mode;
+  }
+  /** Drag the title bar (float), the edges and corners (float) or the left edge (dock). Pointer capture keeps the drag
+      on the handle; while it runs, iframes and charts stop taking the pointer and text is not selected. */
+  var dragEnd = null;                                   // the running drag's cleanup (close() and a lost pointer end it)
+  function dragOn(node, onStart, onMove) {
+    node.addEventListener("pointerdown", function (e) {
+      if (e.button !== 0 || dragEnd || !onStart(e)) return;
+      e.preventDefault();
+      var pid = e.pointerId;
+      try { node.setPointerCapture(pid); } catch (x) { /* synthetic or lost pointer */ }
+      if (floating()) { var f0 = fit(); L.x = f0.x; L.y = f0.y; L.w = f0.w; L.h = f0.h; }   // start from what is shown
+      var x0 = e.clientX, y0 = e.clientY, r0 = { x: L.x, y: L.y, w: L.w, h: L.h, dockW: L.dockW };
+      document.body.classList.add("chat-dragging");
+      root.classList.add("moving");
+      function move(ev) {
+        if (ev.pointerId !== pid) return;
+        onMove(ev.clientX - x0, ev.clientY - y0, r0, ev);
+        if (floating()) { var f1 = fit(); L.x = f1.x; L.y = f1.y; L.w = f1.w; L.h = f1.h; }
+        applyLayout();
+      }
+      function up(ev) { if (ev.pointerId === pid) end(); }
+      function end() {
+        if (dragEnd !== end) return;
+        dragEnd = null;
+        node.removeEventListener("pointermove", move);
+        node.removeEventListener("pointerup", up);
+        node.removeEventListener("pointercancel", up);
+        node.removeEventListener("lostpointercapture", up);
+        document.body.classList.remove("chat-dragging");
+        root.classList.remove("moving");
+        saveLayout();
+      }
+      dragEnd = end;
+      node.addEventListener("pointermove", move);
+      node.addEventListener("pointerup", up);
+      node.addEventListener("pointercancel", up);
+      node.addEventListener("lostpointercapture", up);
+    });
+  }
+  function onControl(e) { return !!(e.target && e.target.closest && e.target.closest("button,input,a,select,textarea,label")); }
+  function layoutHandles(head) {
+    dragOn(head, function (e) { return floating() && !onControl(e); }, function (dx, dy, r) { L.x = r.x + dx; L.y = r.y + dy; });
+    head.addEventListener("dblclick", function (e) { if (!onControl(e) && window.innerWidth >= SMALL_W) setMode(L.mode === "float" ? "dock" : "float"); });
+    var grip = el("div", "chat-grip chat-grip-dock");
+    grip.title = "Drag to widen (double-click: default width)";
+    grip.addEventListener("dblclick", function () { L.dockW = DOCK_W; applyLayout(); saveLayout(); });
+    dragOn(grip, function () { return !floating() && window.innerWidth >= SMALL_W; }, function (dx, dy, r) { L.dockW = clamp(r.dockW - dx, MIN_W, window.innerWidth * 0.7); });
+    root.appendChild(grip);
+    ["n", "s", "e", "w", "ne", "nw", "se", "sw"].forEach(function (d) {
+      var h = el("div", "chat-grip chat-grip-" + d);
+      h.dataset.dir = d;
+      dragOn(h, function () { return floating(); }, function (dx, dy, r) {
+        var x = r.x, y = r.y, w = r.w, hh = r.h;
+        if (d.indexOf("e") >= 0) w = clamp(r.w + dx, MIN_W, window.innerWidth - r.x);
+        if (d.indexOf("s") >= 0) hh = clamp(r.h + dy, MIN_H, window.innerHeight - r.y);
+        if (d.indexOf("w") >= 0) { var rx = r.x + r.w; x = clamp(r.x + dx, 0, rx - MIN_W); w = rx - x; }
+        if (d.indexOf("n") >= 0) { var by = r.y + r.h; y = clamp(r.y + dy, 0, by - MIN_H); hh = by - y; }
+        L.x = x; L.y = y; L.w = w; L.h = hh;
+      });
+      root.appendChild(h);
+    });
+    window.addEventListener("resize", applyLayout);
+  }
+
   // ---------------------------------------------------------------- open / close
   function open() {
     build();
+    applyLayout();
     C.open = true;
     root.classList.add("open");
     root.setAttribute("aria-hidden", "false");
@@ -2237,13 +2449,15 @@ window.T = window.T || {};
   function close() {
     if (!root) return;
     C.open = false;
+    if (dragEnd) dragEnd();                               // a move or resize in progress ends here
+    var b = document.getElementById("btn-chat"), hadFocus = root.contains(document.activeElement);
+    if (b && hadFocus) b.focus();                         // before inert, which would drop the focus to <body>
     root.classList.remove("open");
     root.setAttribute("aria-hidden", "true");
     root.inert = true;
     hideInvite();                                         // an invite code never outlives the open panel
     hideCard(); C.cardPeek = null;
-    var b = document.getElementById("btn-chat");
-    if (b) { b.classList.remove("on"); b.setAttribute("aria-expanded", "false"); if (root.contains(document.activeElement)) b.focus(); }
+    if (b) { b.classList.remove("on"); b.setAttribute("aria-expanded", "false"); }
     if (enabled()) restartPoll();
   }
 
@@ -2262,11 +2476,13 @@ window.T = window.T || {};
     search: runSearch, clearSearch: clearSearch, searchResults: function () { return C.searchResults; },
     exportHistory: exportHistory, openThread: openThread, openContact: openContactForm, setTab: setTab,
     openRequests: openRequests, openRequest: openRequest, requests: function () { return C.requests; }, quick: quickGo,
-    showCard: showCard, startEdit: startEdit, unsend: unsend,
+    showCard: showCard, startEdit: startEdit, unsend: unsend, editName: editName,
+    /** Window layout of this browser: {mode: "dock"|"float", dockW, x, y, w, h}; setMode switches and remembers it. */
+    layout: function () { var r = floating() ? fit() : L; return { mode: L.mode, floating: floating(), dockW: L.dockW, x: r.x, y: r.y, w: r.w, h: r.h }; }, setMode: setMode,
     openRoom: enterRoom, openDms: openDms, showList: showList, rooms: rooms,
     view: function () { return { tab: C.tab, room_id: C.roomId, peer: C.peer }; },
     /** Forget messages and stop polling (tests and a disable). */
-    reset: function () { stopPoll(); hideInvite(); C.events = {}; C.order = []; C.publish = {}; C.profiles = {}; C.cursor = 0; C.histCursor = {}; C.replyTo = ""; C.draft = ""; C.note = ""; C.card = null; C.picking = false; C.tab = "list"; C.roomId = ""; C.peer = ""; C.dms = []; C.requests = []; C.reqView = false; C.editing = ""; C.myCard = null; C.cardPeek = null; C.quick = ""; C.mode = ""; C.rowsSig = ""; C.dmDecryptFailed = 0; C.contacts = {}; C.contactsLoaded = false; C.contactDraft = null; C.mentions = {}; C.mutes = []; clearSearchState(); }
+    reset: function () { stopPoll(); hideInvite(); C.events = {}; C.order = []; C.publish = {}; C.profiles = {}; C.cursor = 0; C.histCursor = {}; C.replyTo = ""; C.draft = ""; C.note = ""; C.card = null; C.picking = false; C.tab = "list"; C.roomId = ""; C.peer = ""; C.dms = []; C.requests = []; C.reqView = false; C.editing = ""; C.myCard = null; C.cardPeek = null; C.quick = ""; C.mode = ""; C.rowsSig = ""; C.dmDecryptFailed = 0; C.contacts = {}; C.contactsLoaded = false; C.contactDraft = null; C.mentions = {}; C.mutes = []; C.nameAsked = ""; C.nameEdit = false; C.meSig = ""; clearSearchState(); }
   };
 
   function init() {

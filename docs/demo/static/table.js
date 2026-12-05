@@ -634,6 +634,13 @@
           s = isDate ? T.fmtDate(s) : s;
           if (s.length > 160) { td.title = s.slice(0, 3000); s = s.slice(0, 160) + "…"; }
           td.textContent = s;
+          // a text cell coloured by its value, or by another field of its row ({field, classes: {value: class}}): the
+          // economic calendar's importance, and its actual green / red as the source rates it against the consensus
+          if (def.renderFn === "textClass" && def.renderFnParams && def.renderFnParams.classes && !c.perRow) {
+            var tcKey = def.renderFnParams.field ? row[def.renderFnParams.field] : v;
+            var tc = Object.prototype.hasOwnProperty.call(def.renderFnParams.classes, String(tcKey)) ? def.renderFnParams.classes[String(tcKey)] : "";
+            if (tc && /^[a-z][a-z0-9-]*$/.test(tc)) cls += " " + tc;
+          }
           if (def.renderFn === "hoverCard" && def.renderFnParams && def.renderFnParams.hoverCard && def.renderFnParams.hoverCard.markdown && !c.perRow) {
             var tip = String(def.renderFnParams.hoverCard.markdown).replace(/\{(\w+)\}/g, function (_, k) { return row[k] == null ? "" : row[k]; }).trim();
             if (tip) td.title = tip;

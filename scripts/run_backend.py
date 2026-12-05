@@ -2255,6 +2255,55 @@ def install_tv_legend_change(applied: list, tvn=None):
     applied.append("TradingView legend change from the previous close (was the bar's open)")
 
 
+def install_chart_drawings(applied: list, tvn=None):
+    """TradingView chart: drawings saved per ticker (local/state/chart-drawings.json) and put back when that ticker's
+    chart opens, also after an interval or ticker change inside the chart (terminal/chart_drawings.py)."""
+    import chart_drawings
+
+    if tvn is None:
+        from openbb_yfinance.utils import tvchart_native as tvn
+    orig_html = tvn.tvchart_widget_html
+    script = chart_drawings.client_script()
+
+    async def tvchart_widget_html(symbol: str = "AAPL", interval: str = "1d", theme: str = "dark") -> str:
+        html = await orig_html(symbol, interval, theme)
+        return html.replace("</body>", script + "</body>", 1) if "</body>" in html else html + script
+
+    tvn.tvchart_widget_html = tvchart_widget_html
+    applied.append("TradingView drawings saved per ticker and restored when the chart opens")
+
+
+async def serve_chart_drawings(scope, receive, send, origin, content_type: str):
+    """GET/PUT /_terminal/chart_drawings inside the request guard (its Host and Origin checks already passed)."""
+    import asyncio
+
+    import chart_drawings
+
+    body, too_big = b"", False
+    if scope.get("method") == "PUT":
+        while True:
+            msg = await receive()
+            if msg.get("type") != "http.request":
+                break
+            if not too_big:
+                body += msg.get("body") or b""
+                too_big = len(body) > chart_drawings.MAX_BODY
+            if not msg.get("more_body"):
+                break
+    if too_big:
+        status, res = 413, {"error": f"at most {chart_drawings.MAX_BODY // 1024} KB per save"}
+    else:
+        status, res = await asyncio.to_thread(chart_drawings.handle, scope.get("method", ""),
+                                              (scope.get("query_string") or b"").decode("latin-1"), body, content_type)
+    out = json.dumps(res, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    hs = [(b"content-type", b"application/json; charset=utf-8"), (b"content-length", str(len(out)).encode()),
+          (b"cache-control", b"no-store")]
+    if origin:
+        hs.extend([(b"vary", b"Origin"), (b"access-control-allow-origin", origin.encode("latin-1"))])
+    await send({"type": "http.response.start", "status": status, "headers": hs})
+    await send({"type": "http.response.body", "body": out})
+
+
 def install_cot_canada(applied: list):
     """The curated COT universe has five currencies and not the Canadian dollar (CME contract 090741)."""
     import openbb_cftc.models.cot_index as ci
@@ -4226,6 +4275,134 @@ def install_nasdaq_etf_fallback(applied: list):
 
     nh.get_nasdaq_data = get_nasdaq_data
     applied.append("Nasdaq quotes, profiles, history and short interest also asked as an ETF when Nasdaq has no such stock")
+
+
+# Nasdaq's economic calendar page for date D lists the releases of D-1 (owner 2026-12-04; probed: ?date=2026-12-05 holds
+# Friday 2026-12-04's payrolls, ?date=2026-12-04 Thursday's jobless claims; nasdaq.com shows the same). The shift is
+# measured, not assumed, so the fix switches itself off the day Nasdaq repairs its calendar.
+NASDAQ_CAL_PATH = "calendar/economicevents?date={}"
+NASDAQ_CAL_RECHECK_S = 6 * 3600
+NASDAQ_CAL_RETRY_S = 600
+_nasdaq_cal_shift = {"days": 1, "next": None, "measured": False}      # 1 until measured: what was probed on 2026-12-04
+_nasdaq_cal_probe = __import__("threading").Lock()                    # one measurement at a time (fetchers run on several loops)
+NASDAQ_CAL_MIN_ROWS = 3                                               # U.S. rows on the weekday side for a weekend to count
+
+
+def _nasdaq_us_rows(payload) -> int:
+    rows = (payload or {}).get("rows") if isinstance(payload, dict) else None
+    return sum(1 for r in rows or [] if isinstance(r, dict) and str(r.get("country", "")).strip().lower() == "united states")
+
+
+def nasdaq_calendar_shift_from(weekends) -> int | None:
+    """Days Nasdaq's pages lag their dates, from [(U.S. rows on a Saturday's page, U.S. rows on the next Monday's page)].
+    U.S. releases never fall on a weekend: a lagging calendar puts Friday's on the Saturday page and none on Monday's,
+    a correct one the reverse. A weekend counts only when one side is empty and the other has NASDAQ_CAL_MIN_ROWS or more
+    (a thin holiday Friday or a stray weekend row tells nothing). None when no weekend tells."""
+    for sat, mon in weekends:
+        if mon == 0 and sat >= NASDAQ_CAL_MIN_ROWS:
+            return 1
+        if sat == 0 and mon >= NASDAQ_CAL_MIN_ROWS:
+            return 0
+    return None
+
+
+async def nasdaq_calendar_shift(get, today=None) -> int:
+    """The measured lag (0 or 1 day), re-measured every 6 hours from the last two weekends' pages."""
+    import time as _t
+    from datetime import date, timedelta
+
+    st = _nasdaq_cal_shift
+    if st["next"] is not None and _t.monotonic() < st["next"]:
+        return st["days"]
+    if not _nasdaq_cal_probe.acquire(blocking=False):                   # another request is measuring: use the last lag
+        return st["days"]
+    try:
+        today = today or date.today()
+        sat = today - timedelta(days=((today.weekday() - 5) % 7) or 7)  # the last Saturday before today
+        weekends = []
+        try:
+            for s in (sat, sat - timedelta(days=7)):
+                a = await get(NASDAQ_CAL_PATH.format(s.isoformat()))
+                b = await get(NASDAQ_CAL_PATH.format((s + timedelta(days=2)).isoformat()))
+                weekends.append((_nasdaq_us_rows(a), _nasdaq_us_rows(b)))
+                if nasdaq_calendar_shift_from(weekends[-1:]) is not None:
+                    break
+        except Exception as e:  # noqa: BLE001  (keep the last known lag; measure again in 10 minutes)
+            st["next"] = _t.monotonic() + NASDAQ_CAL_RETRY_S
+            if _is_nasdaq_rate_limit(e):
+                raise
+            return st["days"]
+        days = nasdaq_calendar_shift_from(weekends)
+        st["next"] = _t.monotonic() + (NASDAQ_CAL_RECHECK_S if days is not None else NASDAQ_CAL_RETRY_S)
+    finally:
+        _nasdaq_cal_probe.release()
+    if days is not None:
+        if st["measured"] and days != st["days"] or not st["measured"] and days != 1:
+            print(f"[fixes] Nasdaq economic calendar lag is now {days} day(s)", flush=True)
+        st.update(days=days, measured=True)
+    return st["days"]
+
+
+def nasdaq_calendar_rows(rows, day: str) -> list:
+    """One Nasdaq page's rows labelled with their own day, as openbb_nasdaq labels them ("All Day"/"Tentative"/"24H" -> 00:00)."""
+    out = []
+    for item in rows or []:
+        t = item.get("gmt", "")
+        stamp = f"{day} 00:00" if t == "All Day" else f"{day} {t}".replace("Tentative", "00:00").replace("24H", "00:00")
+        out.append({**{k: v for k, v in item.items() if k != "gmt"}, "date": stamp})
+    return out
+
+
+def install_nasdaq_calendar_date_fix(applied: list):
+    """economy/calendar (Nasdaq): each day is read from the page that actually holds it (the next day's page while Nasdaq
+    lags), weekends included (Nasdaq's own fetcher skipped them, and with them the Saturday and Sunday releases)."""
+    import inspect
+
+    try:
+        from openbb_nasdaq.models import economic_calendar as ec
+        from openbb_nasdaq.utils import helpers as nh
+    except ImportError:
+        return
+    F = ec.NasdaqEconomicCalendarFetcher
+    orig = F.__dict__.get("aextract_data")
+    fn = getattr(orig, "__func__", orig)
+    if fn is None or getattr(fn, "_terminal_cal_fixed", False):
+        return
+    try:
+        if "calendar/economicevents?date=" not in inspect.getsource(fn):
+            return
+    except (OSError, TypeError):
+        return
+
+    async def aextract_data(query, credentials, **kwargs):
+        import asyncio
+        from datetime import timedelta
+
+        from openbb_core.app.model.abstract.error import OpenBBError
+
+        shift = await nasdaq_calendar_shift(lambda path: nh.get_nasdaq_data(path))
+        days = [query.start_date + timedelta(days=i) for i in range((query.end_date - query.start_date).days + 1)]
+
+        async def one(d):
+            payload = await nh.get_nasdaq_data(NASDAQ_CAL_PATH.format((d + timedelta(days=shift)).isoformat()))
+            return nasdaq_calendar_rows((payload or {}).get("rows") if isinstance(payload, dict) else None, d.isoformat())
+
+        got = await asyncio.gather(*[one(d) for d in days], return_exceptions=True)
+        data = [r for g in got if isinstance(g, list) for r in g]
+        errs = [g for g in got if isinstance(g, BaseException)]
+        if errs:                                # a calendar missing days is not shown as the whole one
+            raise errs[0]
+        if not data:
+            raise OpenBBError("There was an error with the request and it was returned empty.")
+        if query.country:
+            want = query.country.split(",")
+            return [d for d in data if d.get("country", "").lower().replace(" ", "_") in want]
+        return data
+
+    aextract_data._terminal_cal_fixed = True
+    # Fetcher.__init_subclass__ copies aextract_data to extract_data and fetch_data calls extract_data: patch both
+    F.aextract_data = F.extract_data = staticmethod(aextract_data)
+    applied.append("Nasdaq economic calendar: each day read from the page that holds it (Nasdaq lists releases a day late), weekends included")
 
 
 def _iso_days(a, b) -> int:
@@ -6512,6 +6689,8 @@ def install_guard(port: str):
                 return await send({"type": "http.response.body", "body": body})
             if scope["type"] == "websocket":
                 return await self.app(scope, receive, send)
+            if scope.get("path") == "/_terminal/chart_drawings":
+                return await serve_chart_drawings(scope, receive, send, origin, headers.get("content-type", ""))
             if scope.get("path") == "/_terminal/warm_chart":
                 from urllib.parse import parse_qs
 
@@ -6670,6 +6849,7 @@ PATCHES = [
     Patch("fx_session_closes", "Yahoo FX daily closes", install_fx_session_closes, targets=_targets("openbb-yfinance")),
     Patch("montreal_times", "Montreal time for Yahoo intraday bars and Nasdaq Nordic notices", install_montreal_times, targets=_targets("openbb-yfinance", "openbb-nasdaq")),
     Patch("nasdaq_etf_fallback", "Nasdaq ETF fallback for quotes, profiles, history and short interest", install_nasdaq_etf_fallback, targets=_targets("openbb-nasdaq")),
+    Patch("nasdaq_calendar_date_fix", "Nasdaq economic calendar dates (it lists releases a day late)", install_nasdaq_calendar_date_fix, targets=_targets("openbb-nasdaq")),
     Patch("sec_growth_fix", "SEC growth units, adjacent quarters and TTM growth", install_sec_growth_fix, targets=_targets("openbb-sec")),
     Patch("yfinance_price_target_fix", "Yahoo analyst actions order and empty price targets", install_yfinance_price_target_fix, targets=_targets("openbb-yfinance")),
     Patch("yfinance_futures_curve_fix", "Yahoo futures curve prices (one-sided quotes, untraded months)", install_yfinance_futures_curve_fix, targets=_targets("openbb-yfinance")),
@@ -6716,6 +6896,7 @@ PATCHES = [
     Patch("tvchart_fix", "TradingView chart cache & loading indicator", install_tvchart_fix, targets=_targets("openbb-platform-api", "openbb-yfinance")),
     Patch("fx_chart_fix", "TradingView FX closes", install_fx_chart_fix, targets=_targets("openbb-platform-api", "openbb-yfinance")),
     Patch("tv_legend_change", "TradingView legend change from the previous close", install_tv_legend_change, targets=_targets("openbb-yfinance", "pywry")),
+    Patch("chart_drawings", "TradingView drawings saved per ticker", install_chart_drawings, targets=_targets("openbb-yfinance", "pywry")),
     Patch("cot_canada", "COT Canadian dollar", install_cot_canada, targets=_targets("openbb-cftc")),
     Patch("cftc_ois_policy_path_fix", "CFTC OIS policy path periods and fresh pricing", install_cftc_ois_policy_path_fix, targets=_targets("openbb-cftc")),
     Patch("guard", "request guard (Host and Origin checks, redacted errors)", _install_guard_patch, critical=True, targets=_targets("uvicorn")),
