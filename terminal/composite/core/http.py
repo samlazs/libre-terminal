@@ -85,6 +85,10 @@ PROVIDERS = {
     # probed 2026-12-04), so one page at a time, a second apart
     "investing":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=1.0,
                         cooldown_on_429=300, down_for=120, ua=BROWSER_UA),
+    # Robert Shiller's ie_data.xls (shillerdata.com page, file on img1.wsimg.com): the multpl.com fallback; one try,
+    # one download at a time, and an unreachable site is skipped for 2 min
+    "shiller":     dict(timeout=20, attempts=1, retry_on=(), max_concurrency=1, min_interval=0.0,
+                        cooldown_on_429=300, down_for=120, ua=BROWSER_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -119,6 +123,8 @@ def provider_of(url: str) -> str:
         return "google_news"
     if host.endswith("investing.com"):
         return "investing"
+    if host.endswith("shillerdata.com"):
+        return "shiller"
     return "default"
 
 

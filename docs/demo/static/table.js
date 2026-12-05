@@ -376,10 +376,171 @@
     return r;
   };
 
+  // ---------- calendar export (RFC 5545) ----------
+  var ICS_DAY = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/;
+  function icsKind(r) {
+    if (!r || typeof r !== "object" || r._section || r._pin) return null;
+    if (r.report_date && r.symbol) return "earnings";
+    if (r.ex_dividend_date && r.symbol) return "dividend";
+    if (r.date && r.event) return "economic";
+    return null;
+  }
+  function icsEsc(v) { return String(v == null ? "" : v).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r\n|\r|\n/g, "\\n"); }
+  /** Fold a content line at 75 octets (UTF-8), continuation lines start with one space. */
+  function icsFold(line) {
+    var out = [], cur = "", bytes = 0;
+    for (var i = 0; i < line.length; i++) {
+      var ch = line.charAt(i), code = line.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < line.length) { ch += line.charAt(++i); }
+      var b = code < 0x80 ? 1 : code < 0x800 ? 2 : ch.length > 1 ? 4 : 3;
+      if (bytes + b > (out.length ? 74 : 75)) { out.push(cur); cur = ""; bytes = 0; }
+      cur += ch; bytes += b;
+    }
+    out.push(cur);
+    return out.join("\r\n ");
+  }
+  function icsHash(s) {
+    var h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function icsNextDay(y, m, d) {
+    var t = new Date(Date.UTC(y, m - 1, d + 1));
+    return t.getUTCFullYear() + pad2(t.getUTCMonth() + 1) + pad2(t.getUTCDate());
+  }
+  function icsStamp(d) {
+    return d.getUTCFullYear() + pad2(d.getUTCMonth() + 1) + pad2(d.getUTCDate()) + "T" + pad2(d.getUTCHours()) + pad2(d.getUTCMinutes()) + pad2(d.getUTCSeconds()) + "Z";
+  }
+  function icsVal(v) {
+    if (v == null || v === "") return "";
+    if (typeof v === "object" && v.value != null) v = v.value;
+    return typeof v === "number" ? (isFinite(v) ? String(+v.toFixed(6)) : "") : String(v);
+  }
+  /**
+   * Calendar rows (earnings: report_date + symbol; dividends: ex_dividend_date + symbol; economic: date + event) as an
+   * RFC 5545 VCALENDAR: CRLF lines folded at 75 octets, escaped text, a stable UID per event. Rows without a valid
+   * ISO date are skipped. opts: { name, stamp (Date or ISO text for DTSTAMP) }. Returns "" when no row is an event.
+   */
+  T.calendarToICS = function (rows, opts) {
+    opts = opts || {};
+    var st = opts.stamp ? new Date(opts.stamp) : new Date();
+    var stamp = icsStamp(isNaN(st.getTime()) ? new Date() : st);
+    var events = [], timed = false, seen = {};
+    (rows || []).forEach(function (r) {
+      var kind = icsKind(r);
+      if (!kind) return;
+      var raw = String(kind === "earnings" ? r.report_date : kind === "dividend" ? r.ex_dividend_date : r.date);
+      var m = ICS_DAY.exec(raw);
+      if (!m) return;
+      var y = +m[1], mo = +m[2], d = +m[3];
+      var chk = new Date(Date.UTC(y, mo - 1, d));
+      if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== mo - 1 || chk.getUTCDate() !== d) return;
+      var day = m[1] + m[2] + m[3], ev = ["BEGIN:VEVENT"], summary, desc = [], key;
+      if (kind === "economic" && m[4] != null && +m[4] < 24 && +m[5] < 60) {
+        var startMin = +m[4] * 60 + +m[5], endMin = startMin + 30, endDay = day;
+        if (endMin >= 1440) { endMin -= 1440; endDay = icsNextDay(y, mo, d); }
+        ev.push("DTSTART;TZID=America/New_York:" + day + "T" + m[4] + m[5] + (m[6] || "00"));
+        ev.push("DTEND;TZID=America/New_York:" + endDay + "T" + pad2(Math.floor(endMin / 60)) + pad2(endMin % 60) + (m[6] || "00"));
+        timed = true;
+      } else {
+        ev.push("DTSTART;VALUE=DATE:" + day);
+        ev.push("DTEND;VALUE=DATE:" + icsNextDay(y, mo, d));
+      }
+      if (kind === "earnings") {
+        var sym = String(r.symbol).toUpperCase();
+        summary = sym + " Earnings" + (r.name ? " (" + icsVal(r.name) + ")" : "");
+        if (icsVal(r.reporting_time)) desc.push("Reporting time: " + icsVal(r.reporting_time));
+        if (icsVal(r.eps_consensus)) desc.push("EPS consensus: " + icsVal(r.eps_consensus));
+        if (icsVal(r.period_ending)) desc.push("Period ending: " + icsVal(r.period_ending));
+        key = "earn|" + sym + "|" + day;
+      } else if (kind === "dividend") {
+        var dsym = String(r.symbol).toUpperCase(), amt = icsVal(r.amount != null ? r.amount : r.dividend), ccy = icsVal(r.currency);
+        summary = dsym + " Ex-Dividend" + (amt ? " (" + (ccy ? ccy + " " : "") + amt + ")" : "");
+        if (r.name) desc.push(icsVal(r.name));
+        if (icsVal(r.record_date)) desc.push("Record date: " + icsVal(r.record_date));
+        if (icsVal(r.payment_date)) desc.push("Payment date: " + icsVal(r.payment_date));
+        key = "div|" + dsym + "|" + day;
+      } else {
+        var country = icsVal(r.country);
+        summary = (country ? country + ": " : "") + icsVal(r.event);
+        [["Importance", r.importance], ["Consensus", r.consensus], ["Previous", r.previous], ["Actual", r.actual]].forEach(function (p) {
+          var v = icsVal(p[1]);
+          if (v) desc.push(p[0] + ": " + v);
+        });
+        key = "eco|" + raw + "|" + country + "|" + icsVal(r.event);
+      }
+      var uid = kind + "-" + day + "-" + icsHash(key);
+      if (seen[uid]) uid += "-" + (++seen[uid]); else seen[uid] = 1;
+      ev.push("UID:" + uid + "@libre-terminal");
+      ev.push("DTSTAMP:" + stamp);
+      ev.push("SUMMARY:" + icsEsc(summary));
+      if (desc.length) ev.push("DESCRIPTION:" + icsEsc(desc.join("\n")));
+      ev.push("TRANSP:TRANSPARENT");
+      ev.push("END:VEVENT");
+      events.push(ev);
+    });
+    if (!events.length) return "";
+    var lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Libre Terminal//Calendar//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+    if (opts.name) lines.push("X-WR-CALNAME:" + icsEsc(opts.name));
+    if (timed) lines.push("BEGIN:VTIMEZONE", "TZID:America/New_York",
+      "BEGIN:DAYLIGHT", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "TZNAME:EDT", "DTSTART:20070311T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "END:DAYLIGHT",
+      "BEGIN:STANDARD", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "TZNAME:EST", "DTSTART:20071104T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "END:STANDARD",
+      "END:VTIMEZONE");
+    events.forEach(function (ev) { lines = lines.concat(ev); });
+    lines.push("END:VCALENDAR");
+    return lines.map(icsFold).join("\r\n") + "\r\n";
+  };
+  T.isCalendarRow = function (r) { return !!icsKind(r); };
+
+  // comps summary rows (pinned): which statistic a row holds; an older /x/comps sends only the "Peer median" row
+  var STAT_KINDS = { median: 1, mean: 1, high: 1, low: 1 };
+  function statOf(r) {
+    if (!r || !r._pin) return null;
+    if (r._stat && STAT_KINDS[r._stat]) return r._stat;
+    return !r._stat && r.name === "Peer median" ? "median" : null;
+  }
+  function statOver(kind, vals) {
+    if (!vals.length) return null;
+    if (kind === "high") return Math.max.apply(null, vals);
+    if (kind === "low") return Math.min.apply(null, vals);
+    if (kind === "mean") return vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+    var s = vals.slice().sort(function (a, b) { return a - b; }), k = s.length >> 1;
+    return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
+  }
+
   T.table = function (host, opts) {
     var baseRows = T.normalizeRows(opts.data).map(T.rowUnits);
+    // comps: summary rows are recomputed when the owner leaves a peer out, so the table keeps its own copies
+    var hasStats = baseRows.some(function (r) { return statOf(r); });
+    var statRows = [], statOrig = [], peerRows = [], excl = [];
+    if (hasStats) {
+      baseRows = baseRows.map(function (r) { return statOf(r) ? Object.assign({}, r) : r; });
+      statRows = baseRows.filter(function (r) { return statOf(r); });
+      statOrig = statRows.map(function (r) { return Object.assign({}, r); });
+      peerRows = baseRows.filter(function (r) { return r && !r._hl && !r._pin && !r._section; });
+    }
+    function recomputeStats() {
+      if (!excl.length) { statRows.forEach(function (r, i) { Object.keys(r).forEach(function (k) { delete r[k]; }); Object.assign(r, statOrig[i]); }); return; }
+      var kept = peerRows.filter(function (r) { return excl.indexOf(r) < 0; });
+      var fields = {};
+      peerRows.concat(statOrig).forEach(function (r) {
+        Object.keys(r).forEach(function (k) { if (k.charAt(0) !== "_" && typeof r[k] === "number") fields[k] = 1; });
+      });
+      statRows.forEach(function (r, i) {
+        var kind = statOf(statOrig[i]);
+        Object.keys(fields).forEach(function (f) {
+          var vals = [];
+          kept.forEach(function (p) { var v = p[f]; if (typeof v === "number" && isFinite(v)) vals.push(v); });
+          r[f] = statOver(kind, vals);
+        });
+        Object.keys(statOrig[i]).forEach(function (k) {
+          if (statOrig[i][k] === "Peer median") r[k] = "Peer median (" + kept.length + "/" + peerRows.length + ")";
+        });
+      });
+    }
     var baseCols = buildColumns(baseRows, opts.colDefs, opts.spec);
-    var state = { filter: "", sortField: null, sortDir: 0, transposed: false };
+    var state = { filter: "", sortField: null, sortDir: 0, transposed: false, wl: null };
     var view = { rows: [], cols: [] };
     var wrap = el("div", { class: "tv" });
     var table = el("table"), thead = el("thead"), tbody = el("tbody");
@@ -399,6 +560,7 @@
     visCols = pinFirst(visCols);
     // _hl marks the subject row (highlighted); _pin marks summary rows (median...) that stay at the bottom whatever the sort
     var hasMarks = baseRows.some(function (r) { return r && (r._hl || r._pin); });
+    var pinCount = baseRows.filter(function (r) { return r && r._pin; }).length;
     var dataCount = baseRows.filter(function (r) { return !r._section && !r._pin; }).length;
     var special = visCols.some(function (c) { return /sparkline|heat|range/.test(String(c.def.renderFn)); });
     var canTranspose = !opts.noTranspose && !hasSections && !special && baseRows.length >= 1 && baseRows.length <= 60 && visCols.length >= 3;
@@ -477,11 +639,22 @@
       }
     }
 
+    var symField = (baseCols.filter(function (c) { return /^(symbol|ticker)$/i.test(c.field); })[0] || {}).field || null;
+    /** The rows of the active watchlist only ("My list"); summary rows stay, section headers go. */
+    function wlRows(rows) {
+      if (!state.wl) return rows;
+      return rows.filter(function (r) {
+        if (r._section) return false;
+        if (r._pin) return true;
+        var s = r[symField];
+        return s != null && state.wl[String(s).trim().toUpperCase()] === 1;
+      });
+    }
     function filtered() {
       var q = state.filter.trim().toLowerCase();
-      if (!q) return baseRows;
+      if (!q) return wlRows(baseRows);
       var terms = q.split(/\s+/);
-      return baseRows.filter(function (r) {
+      return wlRows(baseRows).filter(function (r) {
         if (r._section) return false;
         if (r._pin) return true;
         var hay = "";
@@ -492,7 +665,7 @@
     }
 
     function compute() {
-      var rows = state.transposed && canTranspose ? baseRows : filtered();
+      var rows = state.transposed && canTranspose ? wlRows(baseRows) : filtered();
       if (state.transposed && canTranspose) {
         var hk = null;
         for (var i = 0; i < HEADER_KEYS.length && !hk; i++) {
@@ -651,6 +824,25 @@
       return td;
     }
 
+    /** Comps: a peer can be left out of the summary rows (median, mean, high, low); a view choice, never a layout edit. */
+    function addExclude(tr, row) {
+      var out = excl.indexOf(row) >= 0;
+      if (out) tr.classList.add("comp-excl");
+      var b = el("button", { type: "button", class: "comp-excl-btn", "aria-pressed": out ? "true" : "false",
+        title: out ? "Include this peer in the summary rows" : "Leave this peer out of the summary rows",
+        "aria-label": out ? "Include peer" : "Exclude peer" }, out ? "○" : "●");
+      b.addEventListener("click", function (e) {
+        e.stopPropagation(); e.preventDefault();
+        var k = excl.indexOf(row);
+        if (k >= 0) excl.splice(k, 1); else excl.push(row);
+        recomputeStats();
+        var top = wrap.scrollTop, left = wrap.scrollLeft;
+        render();
+        wrap.scrollTop = top; wrap.scrollLeft = left;
+      });
+      tr.firstChild.insertBefore(b, tr.firstChild.firstChild);
+    }
+
     function appendChunk() {
       var end = Math.min(rendered + CHUNK, view.rows.length);
       var frag = document.createDocumentFragment();
@@ -661,10 +853,11 @@
           tr.appendChild(el("td", { colspan: view.cols.length }, el("span", null, view.rows[i]._section)));
         } else {
           if (view.rows[i]._hl) tr.className = "hl";
-          else if (view.rows[i]._pin) tr.className = "pinrow";
+          else if (view.rows[i]._pin) tr.className = pinCount === 1 ? "pinrow pin-one" : "pinrow";
           else if (view.rows[i]._em) tr.className = view.rows[i]._em;          // statements: "sub" (subtotal) or "tot" (total)
           for (var j = 0; j < view.cols.length; j++) tr.appendChild(cell(view.rows[i], view.cols[j]));
           if (view.rows[i]._ind && tr.firstChild) tr.firstChild.classList.add("ind");
+          if (hasStats && !view.transposed && tr.firstChild && peerRows.indexOf(view.rows[i]) >= 0) addExclude(tr, view.rows[i]);
         }
         frag.appendChild(tr);
       }
@@ -697,9 +890,13 @@
       });
       thead.appendChild(tr);
       appendChunk();
+      if (state.wl && !wlRows(baseRows).some(function (r) { return !r._section && !r._pin; })) {
+        tbody.insertBefore(el("tr", { class: "wl-empty" }, el("td", { colspan: Math.max(1, view.cols.length) }, "No rows match your active watchlist")), tbody.firstChild);
+      }
       wrap.scrollTop = 0;
       if (opts.onCount) {
-        var total = dataCount, shown = view.transposed ? view.rows.length : view.rows.filter(function (r) { return !r._section && !r._pin; }).length;
+        var isData = function (r) { return !r._section && !r._pin; };
+        var total = dataCount, shown = view.transposed ? (state.wl && !state.filter.trim() ? wlRows(baseRows).filter(isData).length : view.rows.length) : view.rows.filter(isData).length;
         var nAll = baseCols.length, asOf = "";
         // as-of: the latest date in the list's date column (never a future expiry or forecast period end; "updated" is only the fetch time)
         var today = T.marketDate ? T.marketDate() : new Date().toISOString().slice(0, 10);
@@ -707,11 +904,12 @@
         if (dcol && total >= 1) baseRows.forEach(function (r) { var v = String(r[dcol.field] || "").slice(0, 10); if (DATE_RE.test(v) && v <= today && v > asOf) asOf = v; });
         var countText = view.transposed && state.filter.trim()
           ? nf(0, 0, true).format(shown) + " of " + nf(0, 0, true).format(view.totalFields) + " fields"
-          : (state.filter ? nf(0, 0, true).format(shown) + " of " : "") + nf(0, 0, true).format(total) + (total === 1 ? " row" : " rows");
+          : (state.filter || state.wl ? nf(0, 0, true).format(shown) + " of " : "") + nf(0, 0, true).format(total) + (total === 1 ? " row" : " rows");
+        if (state.wl) countText += " · My list";
         // text: the full line (details panel); meta: what a footer shows (the count only when part of the rows show)
         opts.onCount((asOf ? "latest " + asOf + " · " : "") + countText + " · " +
           (visCols.length < nAll ? visCols.length + " of " + nAll + " columns" : visCols.length + " columns"),
-          { countText: countText, partial: !!state.filter.trim() && shown < (view.transposed ? view.totalFields : total), latest: asOf });
+          { countText: countText, partial: !!state.wl || (!!state.filter.trim() && shown < (view.transposed ? view.totalFields : total)), latest: asOf });
       }
     }
 
@@ -743,6 +941,25 @@
       setTranspose: function (b) { state.transposed = !!b; render(); },
       setFilter: function (q) { state.filter = q || ""; render(); },
       filteredRows: filtered,
+      /** "My list": the table has a symbol column; show only the rows of these symbols (null: all rows). Never a layout edit. */
+      hasSymbolCol: function () { return !!symField; },
+      setWatchlistFilter: function (symbols) {
+        if (!symField || !symbols) state.wl = null;
+        else { state.wl = {}; symbols.forEach(function (s) { if (s != null && String(s).trim()) state.wl[String(s).trim().toUpperCase()] = 1; }); }
+        render();
+      },
+      watchlistFilterOn: function () { return !!state.wl; },
+      /** Earnings, dividend and economic calendars export as .ics: the rows shown now (filter and "My list" applied). */
+      canExportICS: function () {
+        return baseRows.some(function (r) {
+          var k = icsKind(r);
+          return !!k && ICS_DAY.test(String(k === "earnings" ? r.report_date : k === "dividend" ? r.ex_dividend_date : r.date));
+        });
+      },
+      toICS: function (title) {
+        compute();
+        return T.calendarToICS(view.transposed ? filtered() : view.rows, { name: title || "" });
+      },
       /** The table as shown (filter, sort, flip), raw values; sep "\t" gives text that pastes into Excel as cells. */
       toCSV: function (sep) {
         compute();

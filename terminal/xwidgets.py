@@ -4,6 +4,8 @@ import cds
 import columns
 import cryptovol
 import econcal
+import heatmap
+import keydev
 import multpl
 import news
 import policy_path
@@ -168,10 +170,30 @@ def widgets():
                options=[{"label": "Candles", "value": "candles"}, {"label": "Volume", "value": "volume"}, {"label": "50-day average", "value": "ma50"},
                         {"label": "200-day average", "value": "ma200"}, {"label": "Log scale", "value": "log"}])],
            "Charts", ["Yahoo Finance", "FRED"], w=28, h=22, raw=True, strip=[PERIOD_STRIP, VIEW_STRIP, SHADE_STRIP], dynamicSource=True),
-        _w("x_comps", "Comparable Companies", "The selected company against its peers: market value, multiples (P/E, forward P/E, EV/EBITDA, EV/Sales, P/B), margins, growth, returns, leverage and yield, with the peer median. Peers are found automatically (same industry, similar size, stocks investors also watch); press Peers to change them.",
+        _w("x_comps", "Comparable Companies", "The selected company against its peers: market value, multiples (P/E, forward P/E, EV/EBITDA, EV/Sales, P/B), margins, growth, returns, leverage and yield, with the peer median, mean, high and low (peers only, the company itself left out). Peers are found automatically (same industry, similar size, stocks investors also watch); press Peers to change them.",
            "table", "/x/comps",
            [_p("symbol", "Symbol", "AAPL", "Subject company (Yahoo Finance ticker)."), {"paramName": "peers", "value": None, "show": False}],
            "Fundamentals", YAHOO, w=40, h=16, cols=comps_cols, symbolList="peers", refetch=3600000),
+        _w("x_key_developments", "Key Developments (8-K)", "Material events from the company's SEC Form 8-K current reports, newest first: each "
+           "filing's item codes decoded (material agreement, earnings, officer or director change, restructuring, auditor change...) and "
+           "tagged Alert, Major or Routine. Filter by category; open the filing on SEC EDGAR. U.S. SEC filers only.",
+           "table", "/x/key_developments",
+           [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."),
+            _p("category", "Category", "all", "Which events: all, alerts only, leadership, deals, earnings or Reg FD presentations.",
+               options=keydev.CATEGORY_OPTIONS)],
+           "Fundamentals", ["SEC EDGAR"], w=24, h=16, refetch=1800000, strip=[{"param": "category", "kind": "param"}],
+           cols=[_col("filing_date", "Filed", "dateString", "Date the 8-K was filed with the SEC.", pinned="left"),
+                 _col("event", "Event", "text", "The filing's items, decoded (exhibits named only when they are the only item). Bold: Alert or Major.",
+                      renderFn="textClass", renderFnParams={"field": "severity", "classes": {"Alert": "strong", "Major": "strong"}}),
+                 _col("severity", "Severity", "text", "Alert: bankruptcy, cybersecurity incident, restructuring, impairment, delisting notice, "
+                      "auditor change, non-reliance on financials, change in control. Major: material agreement entered or ended, acquisition "
+                      "or disposition, earnings, officer or director change, shareholder vote. Routine: the rest.",
+                      renderFn="textClass", renderFnParams={"classes": {"Alert": "neg", "Major": "strong"}}),
+                 _col("items", "Items", "text", "Form 8-K item codes as filed."),
+                 _col("report_date", "Event date", "dateString", "Date of the earliest event reported (the 8-K's period of report)."),
+                 _col("document_url", "Filing", "text", "The filing on SEC EDGAR."),
+                 _col("form", "Form", "text", "8-K, or 8-K/A for an amendment.", hide=True),
+                 _col("description", "Description", "text", "The primary document's description as filed.", hide=True, showIfAny=True)]),
         _w("x_snapshot", "Company Snapshot", "The company on one screen: what it does, price and valuation, profitability and growth, analyst consensus and target, next earnings.",
            "markdown", "/x/snapshot", [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker.")], "Fundamentals", YAHOO, w=24, h=24, refetch=900000),
         _w("x_earnings", "Earnings: expected vs reported", "The latest report (or the one picked) as a desk follows it: EPS and revenue consensus (mean, range, "
@@ -242,6 +264,13 @@ def widgets():
            [_p("preset", "Board", "us_sectors", "Which market to rank.", options=BOARD_OPTIONS),
             _p("period", "Period", "1D", "Return window.", typ="tabs", options=PERIODS)],
            "Performance", YAHOO, w=14, h=16, raw=True, titleParam="preset", titlePrefix="Ranking: ", strip=[PERIOD_STRIP], titlePeriod="period"),
+        _w("x_heatmap", "Market Heatmap", "U.S. large caps as a treemap grouped by GICS sector: tile size = market cap in dollars, colour = return over "
+           "the period (red to green, centred on zero); a sector tile is its members' cap-weighted return. Sector leaders (5 per sector, 55 "
+           "stocks), the 20 largest of them, or the 11 SPDR sector ETFs (equal tiles). Click a sector to zoom in, a stock to open it.",
+           "chart", "/x/heatmap",
+           [_p("universe", "Universe", "leaders", "Which stocks or funds.", options=heatmap.UNIVERSE_OPTIONS),
+            _p("period", "Period", "1D", "Return window.", typ="tabs", options=PERIODS)],
+           "Performance", YAHOO, w=28, h=20, raw=True, strip=[PERIOD_STRIP, {"param": "universe", "kind": "param"}], titlePeriod="period"),
         _w("x_style_box", "U.S. Equity Style Box", "Returns of U.S. large, mid and small caps split into value, core and growth (Russell ETFs).", "table", "/x/style_box",
            [_p("period", "Period", "1D", "Return window.", typ="tabs", options=PERIODS)],
            "Performance", YAHOO, w=10, h=9, strip=[PERIOD_STRIP], titlePeriod="period",

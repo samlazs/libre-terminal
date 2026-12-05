@@ -727,7 +727,7 @@
     var rz = el("div", { class: "w-resize", title: "Resize" });
     node.appendChild(head); node.appendChild(strip); node.appendChild(pbar); node.appendChild(body); node.appendChild(foot); node.appendChild(rz);
 
-    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "";
+    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
     var fileParam = def.params.filter(function (p) { return (p.roles || []).indexOf("fileSelector") >= 0; })[0] || null;
     var lastFileSig = null;          // the other parameters the current document pick was made for
     var isFrame = def.type === "iframe" || def.type === "html";
@@ -1125,6 +1125,11 @@
       } else if (tv) {
         out.push({ label: "Copy table (paste into Excel)", onClick: function () { T.copyText(withSource(tv.toCSV("\t")), "Table"); } });
         out.push({ label: "Download CSV", onClick: function () { T.download(T.fileName(name, "csv"), withSource(tv.toCSV(",")), "text/csv"); } });
+        if (tv.canExportICS && tv.canExportICS()) out.push({ label: "Download calendar (.ics)", onClick: function () {
+          var ics = tv.toICS(name);
+          if (ics) T.download(T.fileName(name, "ics"), ics, "text/calendar");
+          else T.toast("No dated events in the rows shown", true);
+        } });
       } else if (def.type === "markdown" && lastJson != null && body.querySelector(".md")) {
         out.push({ label: "Copy text", onClick: function () { T.copyText(withSource(body.querySelector(".md").innerText), "Text"); } });
       } else if (def.type === "newsfeed" && lastJson != null && body.querySelector(".news")) {
@@ -1138,12 +1143,28 @@
     function tool(text, tip, fn, on) { return el("button", { class: "icon-btn" + (on ? " on" : ""), type: "button", title: tip, onclick: fn }, text); }
     /** Flip, chart/table and the settings bar: a view preference of this card (state.cardview), not a layout edit. */
     function pref(k, v) { if (ctx.setPref) ctx.setPref(item, k, v); else { item[k] = v; ctx.onChange(); } }
+    function watchlistSymbols() {
+      var l = T.lists && T.lists.current ? T.lists.current(item) : null;
+      return l && Array.isArray(l.symbols) ? l.symbols : [];
+    }
     function drawTools() {
       tools.textContent = "";
       var isTable = def.type === "table" || (def.type === "chart" && item.view === "table");
       if (tv && isTable && item.view !== "chart" && !item.compact) {
         var f = el("input", { type: "search", class: "w-filter", placeholder: "filter…", value: filterVal, oninput: T.debounce(function () { filterVal = f.value; tv.setFilter(filterVal); }, 180) });
         tools.appendChild(f);
+        // "My list": rows of the active watchlist only (a view choice, never a layout edit)
+        if (tv.hasSymbolCol && tv.hasSymbolCol() && def.symbolList !== "watchlist" && def.symbolList !== "peers") {
+          var wlBtn = el("button", { class: "icon-btn wl-filter-btn" + (wlFilter ? " on" : ""), type: "button", "aria-pressed": wlFilter ? "true" : "false",
+            title: wlFilter ? "Show all rows" : "Show only the symbols in your active watchlist", onclick: function () {
+              wlFilter = !wlFilter;
+              tv.setWatchlistFilter(wlFilter ? watchlistSymbols() : null);
+              wlBtn.classList.toggle("on", wlFilter);
+              wlBtn.setAttribute("aria-pressed", wlFilter ? "true" : "false");
+              wlBtn.title = wlFilter ? "Show all rows" : "Show only the symbols in your active watchlist";
+            } }, "My list");
+          tools.appendChild(wlBtn);
+        }
       }
       if (def.symbolList === "watchlist") {
         tools.appendChild(tool("Edit", "Create watchlists, add or remove symbols", function () {
@@ -1252,6 +1273,7 @@
         }
       });
       if (item.flip != null && tv.canTranspose) tv.setTranspose(item.flip);
+      if (wlFilter && tv.hasSymbolCol()) tv.setWatchlistFilter(watchlistSymbols());
       if (filterVal) tv.setFilter(filterVal);
       else if (capNote() && item.flip == null) tv.setFilter("");   // repaint so the footer can say the result was capped
       if (!tv.baseRows.length) { message("info", noData()); tv = null; }
@@ -1717,7 +1739,7 @@
     function clearLive(changedParam) {
       var had = Object.keys(live).length > 0;
       live = {};
-      filterVal = "";
+      filterVal = ""; wlFilter = false;
       if (clearDepParams(changedParam, "live")) had = true;
       drawParams(); paintTitle(); paintSource();
       if (had) {

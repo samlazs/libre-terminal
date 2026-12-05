@@ -293,10 +293,24 @@ def comps(symbol="AAPL", peers=None, **_):
         if is_bank((prof.get(s) or {}).get("industry")):
             rows[-1].update({f: None for f in BANK_BLANK})
             rows[-1]["note"] = "; ".join(x for x in (e["note"], "bank: EV, EBITDA and gross margin " + BANK_NA) if x)
-    med = {"name": "Peer median", "symbol": "", "_pin": True}
+    return {"results": rows + peer_stats(rows[1:]), "peers": plist, "auto": not custom}
+
+
+PEER_STATS = (("median", "Peer median"), ("mean", "Peer mean"), ("high", "Peer high"), ("low", "Peer low"))
+
+
+def peer_stats(peers):
+    """Pinned summary rows over the peers only (never the subject): median, mean, high and low of each COMP_FIELDS
+    column, from its finite values; a column no peer has a value for stays blank. _stat names the statistic, so the
+    page can recompute the row when a peer is left out."""
+    out = [{"name": label, "symbol": "", "_pin": True, "_stat": stat} for stat, label in PEER_STATS]
     for f in COMP_FIELDS:
-        vals = sorted(v for r in rows[1:] if (v := C.num(r.get(f))) is not None)
-        if vals:
-            k = len(vals) // 2
-            med[f] = vals[k] if len(vals) % 2 else (vals[k - 1] + vals[k]) / 2
-    return {"results": rows + [med], "peers": plist, "auto": not custom}
+        vals = sorted(v for r in peers if (v := C.num(r.get(f))) is not None)
+        if not vals:
+            continue
+        k = len(vals) // 2
+        got = {"median": vals[k] if len(vals) % 2 else (vals[k - 1] + vals[k]) / 2, "mean": sum(vals) / len(vals),
+               "high": vals[-1], "low": vals[0]}
+        for row in out:
+            row[f] = got[row["_stat"]]
+    return out

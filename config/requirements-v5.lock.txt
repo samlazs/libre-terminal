@@ -119,7 +119,7 @@ openbb-economy==2.0.0
 openbb-equity==2.0.0
 openbb-etf==2.0.0
 openbb-famafrench==2.0.0
-openbb-federal-reserve==2.0.0
+openbb-federal-reserve @ https://github.com/openbq-org/OpenBB/archive/97d575ea360144bafb71e986040f27f9df5d6cef.zip#subdirectory=openbb_platform/providers/federal_reserve
 openbb-finra==2.0.0
 openbb-fixedincome==2.0.0
 openbb-fred==2.0.0

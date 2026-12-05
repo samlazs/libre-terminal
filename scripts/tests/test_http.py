@@ -25,6 +25,15 @@ check(H.PROVIDERS["oecd"]["attempts"] == 1 and H.PROVIDERS["nasdaq"]["attempts"]
 check(429 not in H.PROVIDERS["fred"]["retry_on"] and not any(429 in p["retry_on"] for p in H.PROVIDERS.values()), "no provider retries a 429")
 check(H.PROVIDERS["multpl"]["attempts"] == 1 and H.PROVIDERS["multpl"]["down_for"] == 120,
       "multpl: one try, and an unreachable site is skipped for 2 min (a view asks for several series)")
+check(H.PROVIDERS["shiller"] == dict(timeout=20, attempts=1, retry_on=(), max_concurrency=1, min_interval=0.0,
+                                     cooldown_on_429=300, down_for=120, ua=H.BROWSER_UA),
+      f"shiller (multpl.com fallback): one try, one at a time, skipped 2 min when unreachable ({H.PROVIDERS['shiller']})")
+check(H.provider_of("https://shillerdata.com/") == "shiller" and H.provider_of("https://www.shillerdata.com/x") == "shiller",
+      "provider_of shillerdata.com -> shiller")
+check(H.provider_of("https://img1.wsimg.com/blobby/go/x/downloads/ie_data.xls") == "default",
+      "the ie_data.xls host itself is generic (multpl.py names provider='shiller' explicitly)")
+check(H.provider_of("https://notshillerdata.com.evil.example/") == "default", "only hosts ending in shillerdata.com are shiller")
+check(H.provider_of("https://www.multpl.com/x") == "multpl", "multpl.com still maps to multpl")
 check(H.PROVIDERS["google_news"]["min_interval"] >= 2.5 and H.PROVIDERS["google_news"]["max_concurrency"] == 1, "Google News: one at a time, 2.5 s apart")
 import fred_public as fp  # noqa: E402
 check(H.PROVIDERS["fred"]["timeout"] == fp.TIMEOUTS and H.PROVIDERS["fred"]["ua"] == fp.UA and H.PROVIDERS["fred"]["down_for"] == fp.DOWN_FOR,

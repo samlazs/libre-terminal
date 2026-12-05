@@ -308,8 +308,14 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .mono { font-family: var(--mono); }
 .tv tr.hl td { background: #16263b; color: var(--text); font-weight: 600; }
 .tv tr.hl td.pin { background: #16263b; }
-.tv tr.pinrow td { background: var(--surface-2); color: var(--text); font-weight: 600; border-top: 1px solid var(--axis); position: sticky; bottom: 0; z-index: 1; }
-.tv tr.pinrow td.pin { z-index: 2; }
+.tv tr.pinrow td { background: var(--surface-2); color: var(--text); font-weight: 600; border-top: 1px solid var(--axis); }
+.tv tr.pinrow.pin-one td { position: sticky; bottom: 0; z-index: 1; }
+.tv tr.pinrow.pin-one td.pin { z-index: 2; }
+.tv .comp-excl-btn { background: none; border: none; padding: 0 5px 0 0; margin: 0; cursor: pointer; color: var(--accent); font-size: 10px; line-height: 1; vertical-align: 1px; }
+.tv .comp-excl-btn:hover, .tv .comp-excl-btn:focus-visible { color: var(--text); }
+.tv tr.comp-excl td { opacity: 0.45; text-decoration: line-through; text-decoration-color: var(--muted); }
+.tv tr.comp-excl .comp-excl-btn { color: var(--muted); text-decoration: none; }
+.tv tr.wl-empty td { color: var(--muted); font-style: italic; text-align: center; padding: 10px 6px; }
 .md.snap { padding-top: 4px; }
 .md.snap h3 { margin-top: 6px; }
 .md.snap table { width: 100%; }
@@ -374,6 +380,8 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .help-link:hover { text-decoration: underline; }
 .w-title { min-width: 60px; flex: 0 1 auto; }
 .w-tools .w-filter { width: 92px; }
+.w-tools .wl-filter-btn { font-size: 11px; white-space: nowrap; }
+.w-tools .wl-filter-btn.on { background: var(--surface-3); }
 @media (max-width: 1100px) { .w-tools .w-filter { width: 64px; } }
 /* financial statements: period switch, subtotals and totals, indented detail lines */
 .stmt-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 8px; flex: none; border-bottom: 1px solid var(--hair); }

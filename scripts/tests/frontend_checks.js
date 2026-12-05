@@ -3456,6 +3456,128 @@ window.__fcPromise = (async function (T) {
     }
   })();
 
+  // ---- comps: leave a peer out of the summary rows (median, mean, high, low); a view choice, never a layout edit
+  (function () {
+    var stateBefore = JSON.stringify(T.S.state);
+    var host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      var tv = T.table(host, { curated: true, data: [
+        { name: "Subject", symbol: "SUBJ", pe: 50, _hl: true },
+        { name: "Peer one", symbol: "P1", pe: 10 }, { name: "Peer two", symbol: "P2", pe: 20 }, { name: "Peer three", symbol: "P3", pe: 60 },
+        { name: "Peer median", symbol: "", pe: 20, _pin: true, _stat: "median" }, { name: "Peer mean", symbol: "", pe: 30, _pin: true, _stat: "mean" },
+        { name: "Peer high", symbol: "", pe: 60, _pin: true, _stat: "high" }, { name: "Peer low", symbol: "", pe: 10, _pin: true, _stat: "low" }] });
+      var stat = function (k) { return tv.baseRows.filter(function (r) { return r._stat === k; })[0]; };
+      var pes = function () { return ["median", "mean", "high", "low"].map(function (k) { return stat(k).pe; }).join(","); };
+      var rowOf = function (txt) { return Array.prototype.filter.call(host.querySelectorAll("tbody tr"), function (tr) { return tr.textContent.indexOf(txt) >= 0; })[0]; };
+      ok(pes() === "20,30,60,10" && host.querySelectorAll(".comp-excl-btn").length === 3 && !rowOf("Subject").querySelector(".comp-excl-btn") && !rowOf("Peer mean").querySelector(".comp-excl-btn"),
+        "comps: one exclude toggle per peer (not the subject, not the summary rows); summary as sent");
+      var b3 = rowOf("Peer three").querySelector(".comp-excl-btn");
+      ok(b3.getAttribute("aria-pressed") === "false" && b3.parentNode === rowOf("Peer three").firstChild, "comps: the toggle sits at the start of the first cell, not pressed");
+      var navigated = false; host.addEventListener("click", function () { navigated = true; });
+      b3.click();
+      ok(!navigated, "comps: the toggle never reaches the row or cell click (no navigation)");
+      ok(pes() === "15,15,20,10" && stat("median").name === "Peer median (2/3)" && rowOf("Peer median (2/3)") && rowOf("Peer three").classList.contains("comp-excl")
+        && rowOf("Peer three").querySelector(".comp-excl-btn").getAttribute("aria-pressed") === "true", "comps: excluding a peer recomputes median 15, mean 15, high 20, low 10 and says (2/3)");
+      ok(/Peer median \(2\/3\)[^\r\n]*,15(,|$|\r)/m.test(tv.toCSV(",")) && /Peer high[^\r\n]*,20(,|$|\r)/m.test(tv.toCSV(",")), "comps: CSV writes the recomputed values");
+      rowOf("Peer one").querySelector(".comp-excl-btn").click();
+      rowOf("Peer two").querySelector(".comp-excl-btn").click();
+      var cells = Array.prototype.map.call(rowOf("Peer median (0/3)").querySelectorAll("td"), function (td) { return td.textContent; }).join("|");
+      ok(stat("median").pe === null && stat("mean").pe === null && stat("high").pe === null && stat("low").pe === null && !/NaN|Infinity/.test(host.textContent + tv.toCSV(","))
+        && /–/.test(cells), "comps: with every peer out the summary cells are blank, never NaN");
+      ["Peer one", "Peer two", "Peer three"].forEach(function (t) { rowOf(t).querySelector(".comp-excl-btn").click(); });
+      ok(pes() === "20,30,60,10" && stat("median").name === "Peer median" && !host.querySelector("tr.comp-excl"), "comps: including the peers again restores the summary exactly");
+      ok(JSON.stringify(T.S.state) === stateBefore, "comps: excluding peers never touches the saved state (no tab edit)");
+      var old = T.table(document.createElement("div"), { curated: true, data: [{ name: "S", symbol: "S", pe: 9, _hl: true }, { name: "A", symbol: "A", pe: 4 }, { name: "B", symbol: "B", pe: 8 },
+        { name: "Peer median", symbol: "", pe: 6, _pin: true }] });
+      ok(old.el.querySelectorAll(".comp-excl-btn").length === 2, "comps: a Peer median row without _stat still gets the toggles");
+    } finally { host.remove(); }
+  })();
+
+  // ---- "My list": rows of the active watchlist only; and the calendar as .ics (what is shown)
+  (function () {
+    var stateBefore = JSON.stringify(T.S.state), last = null;
+    var rows = [{ report_date: "2026-12-10", symbol: "AAPL", name: "Apple", eps_consensus: 1.5 }, { report_date: "2026-12-11", symbol: "MSFT", name: "Microsoft" },
+      { report_date: "2026-12-12", symbol: "XOM", name: "Exxon" }, { report_date: "2026-12-13", symbol: "JPM", name: "JPMorgan" }];
+    var tv = T.table(document.createElement("div"), { data: rows, onCount: function (t, m) { last = m; } });
+    var dataRows = function () { return Array.prototype.filter.call(tv.el.querySelectorAll("tbody tr"), function (tr) { return !tr.classList.contains("wl-empty"); }).length; };
+    ok(tv.hasSymbolCol() && !T.table(document.createElement("div"), { data: [{ date: "2026-01-01", value: 1 }] }).hasSymbolCol(), "My list: a table knows whether it has a symbol column");
+    tv.setWatchlistFilter(["aapl", " Msft "]);
+    ok(dataRows() === 2 && last.countText === "2 of 4 rows · My list" && last.partial && tv.filteredRows().length === 2, "My list: only the watchlist's symbols, case-insensitive, with the count");
+    var ics = tv.toICS("Earnings");
+    ok(/SUMMARY:AAPL Earnings/.test(ics) && /SUMMARY:MSFT Earnings/.test(ics) && !/XOM|JPM/.test(ics), "ics: the export holds only the rows shown (My list)");
+    tv.setWatchlistFilter(["ZZZZ"]);
+    ok(dataRows() === 0 && tv.el.querySelector("tr.wl-empty") && /No rows match your active watchlist/.test(tv.el.textContent), "My list: no match says so in the table");
+    tv.setWatchlistFilter(null);
+    ok(dataRows() === 4 && !tv.el.querySelector("tr.wl-empty") && last.countText === "4 rows" && !last.partial, "My list: off shows every row again");
+    ok(tv.canExportICS() && !T.table(document.createElement("div"), { data: [{ symbol: "A", value: 1 }] }).canExportICS(), "ics: offered on calendars only");
+    ok(JSON.stringify(T.S.state) === stateBefore, "My list: toggling never touches the saved state (no tab edit)");
+  })();
+
+  // ---- T.calendarToICS: RFC 5545 text
+  (function () {
+    var stamp = "2026-12-01T12:00:00Z";
+    var ics = T.calendarToICS([
+      { report_date: "2026-12-31", symbol: "acme", name: "Acme, Inc; Holdings", reporting_time: "bmo", eps_consensus: 1.25, period_ending: "2026-09-30" },
+      { ex_dividend_date: "2026-12-15", symbol: "KO", amount: 0.51 },
+      { date: "2026-12-10 08:30", country: "United States", event: "CPI, m/m", importance: "High", consensus: "0.3%", previous: "0.2%", actual: null },
+      { date: "2026-12-11", event: "Holiday\\Closed" },
+      { date: "soon", event: "Nothing" }, { report_date: "2026-02-30", symbol: "BAD" }, { _pin: true, date: "2026-12-01", event: "pinned" }
+    ], { stamp: stamp, name: "Test" });
+    var lines = ics.split("\r\n");
+    ok(ics.indexOf("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Libre Terminal//Calendar//EN\r\n") === 0 && /END:VCALENDAR\r\n$/.test(ics) && !/[^\r]\n/.test(ics),
+      "ics: VCALENDAR header, CRLF line endings only");
+    ok(lines.every(function (l) { return unescape(encodeURIComponent(l)).length <= 75; }), "ics: lines folded at 75 octets");
+    var unf = ics.replace(/\r\n /g, "");
+    ok(/DTSTART;VALUE=DATE:20261231\r\nDTEND;VALUE=DATE:20270101\r\n/.test(unf) && unf.indexOf("SUMMARY:ACME Earnings (Acme\\, Inc\\; Holdings)") >= 0
+      && unf.indexOf("DESCRIPTION:Reporting time: bmo\\nEPS consensus: 1.25\\nPeriod ending: 2026-09-30") >= 0, "ics: earnings all-day, escaped commas and semicolons, details");
+    ok(/DTSTART;VALUE=DATE:20261215\r\n/.test(unf) && unf.indexOf("SUMMARY:KO Ex-Dividend (0.51)") >= 0, "ics: ex-dividend all-day with the amount");
+    ok(T.calendarToICS([{ ex_dividend_date: "2026-12-15", symbol: "RY", amount: 1.42, currency: "CAD" }], { stamp: stamp }).indexOf("SUMMARY:RY Ex-Dividend (CAD 1.42)") >= 0,
+      "ics: ex-dividend includes declared currency when present");
+    ok(unf.indexOf("DTSTART;TZID=America/New_York:20261210T083000\r\nDTEND;TZID=America/New_York:20261210T090000") >= 0 && unf.indexOf("SUMMARY:United States: CPI\\, m/m") >= 0
+      && unf.indexOf("DESCRIPTION:Importance: High\\nConsensus: 0.3%\\nPrevious: 0.2%") >= 0 && unf.indexOf("BEGIN:VTIMEZONE\r\nTZID:America/New_York") >= 0, "ics: timed economic event in New York time, 30 minutes");
+    ok(/DTSTART;VALUE=DATE:20261211\r\n/.test(unf) && unf.indexOf("SUMMARY:Holiday\\\\Closed") >= 0, "ics: undated-time economic event is all-day; backslash escaped");
+    ok((unf.match(/BEGIN:VEVENT/g) || []).length === 4 && !/Nothing|BAD|pinned/.test(unf), "ics: rows without a valid date (or summary rows) are skipped");
+    ok(/DTSTAMP:20261201T120000Z/.test(unf) && T.calendarToICS([{ report_date: "2026-12-31", symbol: "ACME" }], { stamp: stamp }).match(/UID:[^\r]+/)[0] === unf.match(/UID:[^\r]+/)[0],
+      "ics: DTSTAMP from the export time; UID stable for the same event");
+    ok(T.calendarToICS([{ symbol: "A", value: 1 }]) === "", "ics: nothing to export gives empty text");
+  })();
+
+  // ---- layout import: validated before it touches the saved state
+  (function () {
+    var good = { _rev: 7, v: 4, last: "d:x", dashboards: { "user:a": { id: "user:a", source: "user", name: "Mine", tabs: [] }, "d:markets": { id: "d:markets", mode: "overrides", tabs: [] } },
+      watchlists: [{ id: "w1", name: "Tech", symbols: ["AAPL", "MSFT"] }], ui: { collapsed: { a: true } }, peers: { AAPL: ["MSFT"] } };
+    var r = T.validateLayoutImport(JSON.stringify(good));
+    ok(r.ok && JSON.stringify(r.summary) === JSON.stringify({ customDashboards: 1, overrides: 1, watchlists: 1 }) && !("_rev" in r.data) && !("last" in r.data) && !("v" in r.data)
+      && r.data.peers.AAPL[0] === "MSFT", "import: a valid file gives the counts and only the portable sections (no _rev)");
+    ok(!T.validateLayoutImport("{oops").ok && /JSON/.test(T.validateLayoutImport("{oops").error), "import: malformed JSON is refused");
+    ok(!T.validateLayoutImport('{"dashboards":{"__proto__":{"polluted":1}}}').ok && ({}).polluted === undefined, "import: a __proto__ key is refused");
+    var bp = T.validateLayoutImport('{"ui":{"__proto__":{"polluted":1}}}');
+    ok(!bp.ok && /forbidden key.*__proto__/i.test(bp.error), "import: __proto__ is caught by the key walk itself");
+    ok(!T.validateLayoutImport('{"watchlist":123}').ok, "import: watchlist must be a string");
+    ok(!T.validateLayoutImport('{"ui":{"a":{"constructor":{"prototype":{"x":1}}}}}').ok, "import: constructor / prototype keys anywhere are refused");
+    ok(!T.validateLayoutImport("[1,2]").ok && !T.validateLayoutImport('"x"').ok && !T.validateLayoutImport('{"foo":1}').ok, "import: non-object root or no layout data is refused");
+    ok(!T.validateLayoutImport('{"dashboards":{"user:b":{"id":"user:b","source":"user","tabs":[]}}}').ok, "import: a custom dashboard needs a name and tabs");
+    ok(!T.validateLayoutImport('{"watchlists":[{"id":"w","name":"W","symbols":[1]}]}').ok, "import: watchlist symbols must be text");
+    ok(!T.validateLayoutImport("{" + new Array(5 * 1024 * 1024).join(" ") + "}").ok, "import: more than 5 MB is refused");
+    var st = { _rev: 42, dashboards: { "user:z": { id: "user:z" } }, watchlists: [{ id: "w1", name: "Old", symbols: [] }, { id: "w2", name: "Keep", symbols: [] }], ui: { collapsed: {} } };
+    T.mergeLayoutImport(st, r.data);
+    ok(st._rev === 42 && st.dashboards["user:z"] && st.dashboards["user:a"] && st.watchlists.length === 2 && st.watchlists[0].name === "Tech" && st.ui.collapsed.a === true,
+      "import: merge keeps _rev and other entries, replaces same-id watchlists");
+  })();
+
+  // ---- new mnemonics
+  (function () {
+    ["HMAP", "imap"].forEach(function (q) {
+      var m = T.parseMnemonic(q);
+      ok(m && m.cmd && m.dash === "d:markets" && m.tab === "equities" && m.label === q.toUpperCase(), "mnemonic " + q + " -> Markets Summary › Equities");
+    });
+    ["AAPL 8K", "aapl kd", "AAPL DEV"].forEach(function (q) {
+      var m = T.parseMnemonic(q);
+      ok(m && m.jump && m.jump.dash === "d:eq-company" && m.jump.tab === "dividends-events" && m.jump.value === "AAPL" && m.label === q.toUpperCase(), "mnemonic " + q + " -> Company › Dividends & Events");
+    });
+  })();
+
   console.log("frontend checks: " + n + " passed");
   return n;
 })(window.T);

@@ -136,7 +136,7 @@ DASHBOARDS = [
         # Screeners & Movers, the theme ranking and table in Screeners > Themes
         T("Equities", rows=[[X("board", 15, 22, preset="global_indices"), X("perf_bars", 12, 22, preset="us_sectors", period="1M"), X("board", 13, 22, preset="volatility")],
                             [PERF("^GSPC,^STOXX50E,^N225,^HSI,EEM", w=20, h=18, title="Normalized Performance: world equities"),
-                             PERF("^VIX,^MOVE,^OVX", "1Y", w=20, h=18, title="Normalized Performance: volatility")],
+                             X("heatmap", 20, 18, title="Market Heatmap")],
                             [X("perf_bars", 14, 18, preset="global_markets", period="1M"), X("perf_bars", 13, 18, preset="us_industries", period="1M"),
                              X("board", 13, 18, preset="us_factors")]]),          # one horizon per row (review G2)
         # layout review 2.1: what moved in rates and credit; curves, policy-rate history and liquidity live in Rates & Curves
@@ -206,7 +206,8 @@ DASHBOARDS = [
                                          "sec/pay_versus_performance"]),
         T("Shorts & Dark Pool", auto=["equity/shorts/*", "equity/darkpool/otc"]),
         T("Dividends & Events", auto=["yfinance/company_calendar", "equity/fundamental/dividends", "equity/fundamental/historical_splits",
-                                       "equity/fundamental/transcript", "equity/calendar/events"]),
+                                       "equity/fundamental/transcript", "equity/calendar/events",
+                                       X("key_developments", 20, 14, title="Key Developments (8-K)")]),
         T("Options", rows=[[W("derivatives/options/chains", 40, 16, provider="yfinance", groups=["Symbol"])]], auto=["cboe/options/term_structure", "cboe/options/smile", "cboe/options/surface", "cboe/options/stats"]),
         # filings & header drill-down into the viewer first, then overview/MD&A/sections/exhibits, then XBRL & as-filed statements
         T("Filings & SEC Data", rows=[

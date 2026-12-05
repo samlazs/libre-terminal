@@ -23,6 +23,7 @@ refused("debt_maturity_wall", {"company": "SAP.DE"}, "not_covered")
 refused("earnings_release", {"symbol": "7203.T"}, "not_covered")
 refused("etf_overlap", {"symbol": "SPY", "symbol2": "VWRL.L"}, "not_covered")
 refused("gex_strike", {"symbol": "SAP.DE"}, "not_covered")
+refused("key_developments", {"symbol": "SAP.DE"}, "not_covered")
 
 # ---- set: outside the list -> input, no source asked
 m = refused("crypto_vol", {"currency": "DOGE"}, "input")

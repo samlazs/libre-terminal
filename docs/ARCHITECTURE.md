@@ -55,7 +55,9 @@ terminal/policy_path.py      CFTC OIS-implied policy paths anchored on BIS polic
 terminal/cryptovol.py        Deribit DVOL against 30-day realised volatility (/x/crypto_vol)
 terminal/links.py            company jump buttons across filings, options, bonds, sector-gated FFIEC bank check and news (/x/company_links)
 terminal/econcal.py          economic calendar from Investing.com in New York time, Nasdaq (lag corrected in run_backend.py) as fallback (/x/econ_calendar)
-terminal/multpl.py           S&P 500 valuation multiples and fundamentals from multpl.com (/x/sp500_multiples)
+terminal/multpl.py           S&P 500 valuation multiples and fundamentals from multpl.com with Robert Shiller ie_data.xls fallback (/x/sp500_multiples)
+terminal/keydev.py           decoded SEC Form 8-K key developments feed tagged by severity (/x/key_developments)
+terminal/heatmap.py          GICS sector-grouped S&P 500 market-cap heatmap treemap (/x/heatmap)
 terminal/valuation.py        3/5/10-year valuation bands (P/E, EV/EBITDA, EV/Sales, P/S, P/B) from point-in-time SEC (with D&A/share fallbacks) or ADR/FX-scaled Yahoo figures, ROIC and DuPont (/x/valuation_bands, /x/roic_dupont)
 terminal/risk.py             cross-asset correlation, risk statistics and the FX 2-year rate differential (/x/correlation, /x/risk_stats, /x/fx_rate_diff)
 terminal/etfs.py             ETF holdings overlap from SEC N-PORT filings (/x/etf_overlap)
@@ -84,8 +86,8 @@ ruff.toml                    static bug-check configuration for terminal/ and sc
 
 Counts from `--report`:
 
-- Default V5-only build: 28 dashboards, 115 tabs, 767 cards, 31 concept families, and 942/942 data functions placed, none by fallback.
-- With `--with-v4`: 807 cards (39 of them legacy) and 43 concept families across the same 115 tabs, with 1,002/1,002 functions placed.
+- Default V5-only build: 28 dashboards, 115 tabs, 753 cards, 31 concept families, and 944/944 data functions placed, none by fallback.
+- With `--with-v4`: 792 cards (39 of them legacy) and 44 concept families across the same 115 tabs, with 1,005/1,005 functions placed.
 
 Conventions:
 
@@ -367,15 +369,15 @@ for canned answers; `fixture(provider, name)` for the sanitized JSON in `scripts
 single outbound seam `composite._transport` (used by `http_json` and `_download`), so a test needs no knowledge of a
 module's internals. `http_json` turns NaN/Infinity into None and a non-JSON body into a transient `CompositeError`.
 
-A full `test` run reports **9,661 checks across 84 test files**, all passing. The browser suites are `test_frontend.py`
-(875 checks in `frontend_checks.js`), `test_viewing.py`, `test_legend_change.py` and `test_chart_drawings.py`. The browser checks are skipped with a notice when no headless Edge or Chrome is installed.
+A full `test` run reports **10,507 checks across 91 test files**, all passing. The browser suites are `test_frontend.py`
+(990 checks in `frontend_checks.js`), `test_viewing.py`, `test_legend_change.py` and `test_chart_drawings.py`. The browser checks are skipped with a notice when no headless Edge or Chrome is installed.
 Each `test_*.py` runs in its own process with a temporary `local/` folder cleaned up at exit:
 
 | File | Covers |
 |---|---|
-| `test_numbers.py`, `test_fx.py`, `test_returns.py`, `test_rates.py`, `test_ev.py`, `test_peer_ratios.py`, `test_gauges.py` | Number formats, FX direction and closes, returns, rate changes, EV normalization, peer ratios, gauges and country monitor |
+| `test_numbers.py`, `test_fx.py`, `test_returns.py`, `test_rates.py`, `test_ev.py`, `test_peer_ratios.py`, `test_comps_stats.py`, `test_gauges.py` | Number formats, FX direction and closes, returns, rate changes, EV normalization, peer ratios, comps stats, gauges and country monitor |
 | `test_curves.py`, `test_policy_path.py`, `test_cds.py`, `test_bonds.py`, `test_banks.py`, `test_cryptovol.py` | Sovereign curve parsers, policy paths, CDS conventions, TRACE bonds, FDIC/FFIEC banks, Deribit DVOL |
-| `test_earnings.py`, `test_snapshot.py`, `test_sec_quarters.py`, `test_sec_growth.py`, `test_futures.py`, `test_funds.py`, `test_nasdaq_etf.py` | Earnings model, snapshot text, SEC quarters and growth, futures curves, fund multiples, Nasdaq ETF fallback |
+| `test_earnings.py`, `test_snapshot.py`, `test_sec_quarters.py`, `test_sec_growth.py`, `test_futures.py`, `test_funds.py`, `test_nasdaq_etf.py`, `test_keydev.py`, `test_heatmap.py` | Earnings model, snapshot text, SEC quarters and growth, futures curves, fund multiples, Nasdaq ETF fallback, 8-K key developments, market heatmap |
 | `test_columns.py`, `test_sources.py`, `test_trust.py`, `test_timezone.py`, `test_news.py`, `test_fred.py`, `test_links.py`, `test_multpl.py` | Column formats and units, source contract, trust signals, Montreal time, news ranking, FRED CSV, jump links, multpl |
 | `test_medium.py`, `test_low.py`, `test_p4.py` | Cache slicing and eviction, weekly YoY, forecast split, policy history, non-trading-day bases |
 | `test_generator.py` | Routing by ticker, and a full build replayed from the recorded catalogs (coverage, stable ids, V5-only default) |
@@ -393,7 +395,7 @@ Each `test_*.py` runs in its own process with a temporary `local/` folder cleane
 | `test_gate.py` | Release gate: G1 record and tolerance math, log scan, live G4 probes against an in-process server, exit rule, evidence file |
 | `test_harness.py` | Every fault kind through the outbound seam, fixtures, probe CLI and envelope rules |
 | `test_health.py`, `test_workflow.py` | Health runner and redaction, publishable manifest, snapshots, EOL/BOM/hygiene checks |
-| `test_frontend.py` | Runs `frontend_checks.js` (875 browser checks) headless against a temporary UI server |
+| `test_frontend.py` | Runs `frontend_checks.js` (990 browser checks) headless against a temporary UI server |
 | `test_viewing.py` | Every tab of every built-in dashboard in headless Edge: ticker, source, column and range picks leave the saved layout and edited flags unchanged |
 | `test_asof.py`, `test_asof_equity.py`, `test_asof_markets.py`, `test_asof_other.py`, `test_asof_rates.py` | Every `/x` route dates its answer by the newest data point it used (hand-built US and non-US inputs) or declares why it is undated |
 | `test_num.py` | Numeric boundary: finite or None, plausibility bands blank with a note, notes survive caches, strict mode rejects NaN/Inf |

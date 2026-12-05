@@ -50,7 +50,7 @@ COVERAGE = {
                      "earnings_reports", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
-                     "earnings_release", "etf_overlap", "gex_strike"), "us_only"),
+                     "earnings_release", "etf_overlap", "gex_strike", "key_developments"), "us_only"),
     **dict.fromkeys(("bond_pricer", "crypto_vol", "fx_rate_diff", "policy_path", "policy_path_table"), "set"),
 }
 COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair", "cusip")
@@ -294,14 +294,14 @@ DEFAULT_BUDGET_S = 40
 SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC...), files, options chains
 _SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
-               "correlation", "risk_stats", "fx_rate_diff")
+               "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices")
 ROUTE_BUDGETS = {
     "default": DEFAULT_BUDGET_S,
     "files": SLOW_BUDGET_S,
     # /x/<view>
-    "views": {**{v: SLOW_BUDGET_S for v in _SLOW_VIEWS}, "chart": 55, **{v: 25 for v in _FAST_VIEWS}},
+    "views": {**{v: SLOW_BUDGET_S for v in _SLOW_VIEWS}, "chart": 55, "heatmap": 55, **{v: 25 for v in _FAST_VIEWS}},
     # backend routes the page calls directly (first match wins); the regexes are valid in Python and JavaScript
     "backend": [
         (r"/api/v1/(?:cboe/options/|derivatives/options/chains)\b", SLOW_BUDGET_S),

@@ -3,12 +3,21 @@
 Replaces the legacy V4 `openbb_multpl` dependency with an stdlib-only HTML table
 fetcher cached on disk (`C.cached_disk`, 12 h TTL). Units are declared explicitly
 per series (`x`, `%` as percentage points, or `USD`) and never inferred from values.
+
+When multpl.com does not answer, the 16 series Robert Shiller's monthly ie_data.xls can give honestly (P/E, CAPE,
+dividend and earnings yields, E, D, nominal and real price; monthly, and January rows as annual) come from that file
+instead (shillerdata.com, downloaded at most once per 12 h): the answer says so (status "fallback", sources
+"Robert Shiller"). Shiller's footnotes (a month's price that is one day's close, an estimated CPI) mark those
+months as estimates; blank trailing D/E are never carried forward.
 """
 
 from __future__ import annotations
 
+import contextvars
 import datetime as dt
 import html
+import re
+import urllib.parse
 from html.parser import HTMLParser
 
 import composite as C
@@ -56,6 +65,24 @@ SERIES: dict[str, tuple[str, str, str, str, str]] = {
     "sales_growth_year": ("Sales Growth (annual)", "s-p-500-sales-growth/table/by-year", "%", "percent", "Year-over-year S&P 500 sales growth in %"),
     "real_sales_growth_year": ("Real Sales Growth (annual)", "s-p-500-real-sales-growth/table/by-year", "%", "percent", "Inflation-adjusted YoY S&P 500 sales growth in %"),
 }
+
+# Robert Shiller's ie_data.xls (the fallback): what each series is in his monthly rows (P is the monthly average of
+# daily closes, D and E nominal trailing 12-month figures, Real Price and CAPE in CPI-adjusted dollars)
+SHILLER_PAGE = "https://shillerdata.com/"
+SHILLER_NAME = "Robert Shiller"
+SHILLER_FALLBACK = "Robert Shiller (ie_data.xls)"
+SHILLER_BASIS = {
+    "pe": "nominal monthly average price P over nominal trailing 12-month earnings E",
+    "shiller_pe": "CAPE: real (CPI-adjusted) price over the 10-year average of real earnings",
+    "dividend_yield": "nominal trailing 12-month dividends D over nominal monthly average price P, in %",
+    "earnings_yield": "nominal trailing 12-month earnings E over nominal monthly average price P, in %",
+    "earnings": "nominal trailing 12-month earnings per share E (USD)",
+    "dividend": "nominal trailing 12-month dividends per share D (USD)",
+    "real_price": "nominal S&P Composite level P, monthly average of daily closes (USD)",
+    "inflation_adjusted_price": "real (CPI-adjusted) price in dollars of the latest CPI month (USD)",
+}
+SHILLER_SERIES = tuple(f"{b}_{f}" for b in SHILLER_BASIS for f in ("month", "year"))
+_SERVED: contextvars.ContextVar = contextvars.ContextVar("multpl_served", default=None)   # key -> "multpl" | "shiller"
 
 OPTIONS = [{"label": v[0], "value": k} for k, v in SERIES.items()]
 DEFAULT_SERIES = ("pe_month", "shiller_pe_month")
@@ -151,7 +178,7 @@ def parse_table(html_text: str) -> list[tuple[str, float, bool]]:
 
 
 def fetch_series(key: str) -> list[tuple[str, float, bool]]:
-    """Fetch and disk-cache one multpl.com S&P 500 series (12 h TTL)."""
+    """Fetch and disk-cache one multpl.com S&P 500 series (12 h TTL; 10 min for Shiller fallback)."""
     if key not in SERIES:
         raise C.CompositeError(f"Unknown S&P 500 valuation series '{key}'.")
     slug = SERIES[key][1]
@@ -164,14 +191,220 @@ def fetch_series(key: str) -> list[tuple[str, float, bool]]:
             status = getattr(e, "http_status", None)
             msg = f"multpl.com returned HTTP {status} for {key}." if status else (
                 "multpl.com did not answer in time." if e.kind == "timeout" else str(e))
-            raise C.CompositeError(msg, kind=e.kind, retry_after=e.retry_after) from None
+            err = C.CompositeError(msg, kind=e.kind, retry_after=e.retry_after)
+            fb_rows = _shiller_fallback(key, err)
+            return {"source": "shiller", "rows": [[d, v, est] for d, v, est in fb_rows]}
         rows = parse_table(body)
         if not rows:
-            raise C.CompositeError(f"multpl.com returned no table rows for {key}.", kind="upstream")
-        return [[d, v, e] for d, v, e in rows]
+            fb_rows = _shiller_fallback(key, C.CompositeError(f"multpl.com returned no table rows for {key}.", kind="upstream"))
+            return {"source": "shiller", "rows": [[d, v, est] for d, v, est in fb_rows]}
+        return {"source": "multpl", "rows": [[d, v, e] for d, v, e in rows]}
 
-    raw = C.cached_disk(f"multpl_{key}", 12 * 3600, load)
-    return [(str(r[0]), float(r[1]), bool(r[2])) for r in raw]
+    raw = C.cached_disk(
+        f"multpl_{key}",
+        lambda v: 600 if isinstance(v, dict) and v.get("source") == "shiller" else 12 * 3600,
+        load,
+    )
+    if isinstance(raw, dict):
+        src = raw.get("source") or "multpl"
+        rows = raw.get("rows") or []
+    else:
+        src = "multpl"
+        rows = raw
+    _mark(key, src)
+    return [(str(r[0]), float(r[1]), bool(r[2])) for r in rows]
+
+
+def _mark(key: str, source: str):
+    served = _SERVED.get()
+    if served is not None:
+        served[key] = source
+
+
+# ---------------------------------------------------------------- Robert Shiller ie_data.xls (fallback)
+_XLS_HREF = re.compile(r"""href\s*=\s*["']([^"'<>]*?ie_data\.xls(?:[?#][^"'<>]*)?)["']""", re.I)
+_XLS_ANY = re.compile(r"""((?:https?:)?//[^\s"'<>]+?ie_data\.xls(?:\?[^\s"'<>]*)?)(?![\w.])""", re.I)
+_MONTH_RE = re.compile(r"\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|"
+                       r"Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b")
+_MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
+
+
+def discover_shiller_url(html_text) -> str | None:
+    """The ie_data.xls link on shillerdata.com (protocol-relative, relative or absolute), or None."""
+    txt = str(html_text or "")
+    m = _XLS_HREF.search(txt) or _XLS_ANY.search(txt.replace("\\/", "/"))
+    if not m:
+        return None
+    link = html.unescape(m.group(1)).strip()
+    if link.startswith("//"):
+        return "https:" + link
+    return urllib.parse.urljoin(SHILLER_PAGE, link)
+
+
+def parse_shiller_date(raw) -> str | None:
+    """Shiller's YYYY.MM date (a float: 2026.1 is October, 2026.01 January) as 'YYYY-MM-01', or None."""
+    d = C.num(raw)
+    if d is None:
+        return None
+    year = int(d)
+    month = int(round((d - year) * 100))
+    if not (1700 <= year <= 2300 and 1 <= month <= 12):
+        return None
+    return f"{year:04d}-{month:02d}-01"
+
+
+def _norm(x) -> str:
+    return " ".join(x.split()).lower() if isinstance(x, str) else ""
+
+
+def _cell(row, j):
+    return row[j] if j is not None and 0 <= j < len(row) else ""
+
+
+def _shiller_columns(rows) -> tuple[int, dict]:
+    """(header row index, column of each field) from the first row naming Date, P, D, E and CPI."""
+    for i, row in enumerate(rows):
+        cells = [_norm(x) for x in row]
+        if not all(n in cells for n in ("date", "p", "d", "e", "cpi")):
+            continue
+        above = rows[max(0, i - 3):i]
+
+        def label(j, cells=cells, above=above):
+            return " ".join([_norm(_cell(r, j)) for r in above] + [cells[j]]).split()
+
+        cols = {n: cells.index(n) for n in ("date", "p", "d", "e", "cpi")}
+        cols["real"] = next((j for j, c in enumerate(cells)
+                             if c == "real price" or (c == "price" and "real" in label(j) and "total" not in label(j))), None)
+        cols["cape"] = next((j for j, c in enumerate(cells) if c in ("cape", "p/e10")), None)
+        missing = [n for n in ("real", "cape") if cols[n] is None]
+        if missing:
+            raise C.CompositeError("Robert Shiller's ie_data.xls header has no " + " or ".join(
+                {"real": "Real Price", "cape": "CAPE"}[n] for n in missing) + " column.", kind="upstream")
+        return i, cols
+    raise C.CompositeError("Robert Shiller's ie_data.xls has no Date / P / D / E / CPI header row.", kind="upstream")
+
+
+def _footnote_months(cells) -> set[int]:
+    out = set()
+    for c in cells:
+        if isinstance(c, str):
+            out.update(_MONTHS[m[:3]] for m in _MONTH_RE.findall(c))
+    return out
+
+
+def parse_shiller_rows(rows) -> dict[str, list[tuple[str, float, bool]]]:
+    """The 16 Shiller-backed series {key: [(iso, value, is_est)]} from the rows of ie_data.xls's "Data" sheet."""
+    rows = [list(r) for r in (rows or [])]
+    hdr, cols = _shiller_columns(rows)
+    body = rows[hdr + 1:]
+    dated, last = [], -1
+    for n, row in enumerate(body):
+        iso = parse_shiller_date(_cell(row, cols["date"]))
+        if iso is not None:
+            dated.append((iso, row))
+            last = n
+    if not dated:
+        raise C.CompositeError("Robert Shiller's ie_data.xls has no monthly rows.", kind="upstream")
+    # footnotes under the last month ("Dec price is Dec 3rd close", "Nov/Dec CPI estimated") mark recent months
+    foot = body[last + 1:]
+    p_months = _footnote_months(_cell(r, cols["p"]) for r in foot)
+    cpi_months = _footnote_months(_cell(r, cols["cpi"]) for r in foot)
+    newest = max(int(d[:4]) * 12 + int(d[5:7]) for d, _ in dated)
+
+    monthly: dict[str, dict[str, tuple[float, bool]]] = {b: {} for b in SHILLER_BASIS}
+
+    def put(base, iso, val, est):
+        if val is not None and iso not in monthly[base]:
+            monthly[base][iso] = (val, bool(est))
+
+    for iso, row in dated:
+        recent = newest - (int(iso[:4]) * 12 + int(iso[5:7])) < 12
+        p_est = recent and int(iso[5:7]) in p_months
+        real_est = p_est or (recent and int(iso[5:7]) in cpi_months)
+        p, d, e = (C.num(_cell(row, cols[k])) for k in ("p", "d", "e"))
+        real, cape = C.num(_cell(row, cols["real"])), C.num(_cell(row, cols["cape"]))
+        put("pe", iso, p / e if p is not None and e is not None and e > 0 else None, p_est)
+        put("shiller_pe", iso, cape, real_est)
+        put("dividend_yield", iso, d / p * 100 if p is not None and p > 0 and d is not None and d >= 0 else None, p_est)
+        put("earnings_yield", iso, e / p * 100 if p is not None and p > 0 and e is not None else None, p_est)
+        put("earnings", iso, e, False)
+        put("dividend", iso, d, False)
+        put("real_price", iso, p, p_est)
+        put("inflation_adjusted_price", iso, real, real_est)
+
+    out = {}
+    for base, pts in monthly.items():
+        series = [(iso, pts[iso][0], pts[iso][1]) for iso in sorted(pts)]
+        out[f"{base}_month"] = series
+        out[f"{base}_year"] = [pt for pt in series if pt[0][5:7] == "01"]
+    return out
+
+
+def parse_shiller_workbook(raw_bytes) -> dict[str, list[tuple[str, float, bool]]]:
+    """parse_shiller_rows over the "Data" sheet of ie_data.xls (read with xlrd; error and boolean cells read as blank)."""
+    try:
+        import xlrd
+    except ImportError:
+        raise C.CompositeError("Reading Robert Shiller's ie_data.xls needs the xlrd package, which is not installed.",
+                               kind="unavailable") from None
+    keep = (xlrd.XL_CELL_NUMBER, xlrd.XL_CELL_TEXT)
+    try:
+        book = xlrd.open_workbook(file_contents=bytes(raw_bytes or b""))
+        if "Data" not in book.sheet_names():
+            raise C.CompositeError("Robert Shiller's ie_data.xls has no 'Data' sheet.", kind="upstream")
+        sheet = book.sheet_by_name("Data")
+        rows = [[cell.value if cell.ctype in keep else "" for cell in sheet.row(i)] for i in range(sheet.nrows)]
+    except C.CompositeError:
+        raise
+    except Exception as e:  # noqa: BLE001 - xlrd raises many types on a damaged or non-xls file
+        raise C.CompositeError(f"Robert Shiller's ie_data.xls could not be read ({type(e).__name__}).", kind="upstream") from None
+    return parse_shiller_rows(rows)
+
+
+def _shiller_fetch(url: str, parse: str, accept: str):
+    try:
+        return C.fetch(url, provider="shiller", parse=parse, headers={"Accept": accept})
+    except C.CompositeError as e:
+        status = getattr(e, "http_status", None)
+        msg = f"shillerdata.com returned HTTP {status}." if status else (
+            "shillerdata.com did not answer in time." if e.kind == "timeout" else str(e))
+        raise C.CompositeError(msg, kind=e.kind, retry_after=e.retry_after) from None
+
+
+def load_shiller() -> dict[str, list[list]]:
+    """Find ie_data.xls on shillerdata.com, download it and parse every Shiller-backed series."""
+    page = _shiller_fetch(SHILLER_PAGE, "text", "text/html,application/xhtml+xml")
+    url = discover_shiller_url(page)
+    if not url:
+        raise C.CompositeError("shillerdata.com no longer links ie_data.xls.", kind="upstream")
+    series = parse_shiller_workbook(_shiller_fetch(url, "bytes", "application/vnd.ms-excel,*/*"))
+    return {k: [[d, v, est] for d, v, est in pts] for k, pts in series.items()}
+
+
+def shiller_series() -> dict:
+    """Every Shiller-backed series, from one ie_data.xls download cached on disk for 12 h."""
+    return C.cached_disk("shiller_ie_data", 12 * 3600, load_shiller)
+
+
+def _shiller_fallback(key: str, err: C.CompositeError) -> list[tuple[str, float, bool]]:
+    """multpl.com failed for `key`: answer from Shiller's ie_data.xls (noted as a fallback), or raise saying why not."""
+    why = str(err).rstrip(".") or "multpl.com did not answer"
+    label = SERIES[key][0]
+    if key not in SHILLER_SERIES:
+        raise C.CompositeError(f"multpl.com is unavailable ({why}), and Robert Shiller's dataset (the fallback) does not "
+                               f"cover {label}.", kind=err.kind, retry_after=err.retry_after) from None
+    try:
+        data = shiller_series()
+    except C.CompositeError as e2:
+        raise C.CompositeError(f"multpl.com is unavailable ({why}), and the Robert Shiller fallback failed too: {e2}",
+                               kind=err.kind or e2.kind, retry_after=err.retry_after) from None
+    rows = data.get(key) or []
+    if not rows:
+        raise C.CompositeError(f"multpl.com is unavailable ({why}), and Robert Shiller's ie_data.xls has no {label} rows.",
+                               kind="upstream")
+    C.note_fallback(SHILLER_FALLBACK, "multpl.com is unavailable just now")
+    _mark(key, "shiller")
+    return [(str(r[0]), float(r[1]), bool(r[2])) for r in rows]
 
 
 def _parse_keys(series_name) -> list[str]:
@@ -231,15 +464,22 @@ def chart(series_name="pe_month,shiller_pe_month", range="50Y", today=None, **_)
 
     traces = []
     latest_dates = []
+    plotted = []                    # (key, last date) per trace
     any_est = False
-    for i, key in enumerate(keys):
+    served: dict[str, str] = {}
+    token = _SERVED.set(served)
+    try:
+        fetched = [(key, fetch_series(key)) for key in keys]
+    finally:
+        _SERVED.reset(token)
+    for i, (key, rows) in enumerate(fetched):
         label, _, unit, _, _ = SERIES[key]
-        rows = fetch_series(key)
-        pts = [(d, v, est) for d, v, est in rows if d <= today_iso and (not cutoff or d >= cutoff)]
+        pts = [(r[0], r[1], r[2]) for r in rows if r[0] <= today_iso and (not cutoff or r[0] >= cutoff)]
         if not pts:
             continue
         last_d, last_v, last_est = pts[-1]
         latest_dates.append(last_d)
+        plotted.append((key, last_d))
         any_est = any_est or any(est for _, _, est in pts)
         suffix = " (est.)" if last_est else ""
         trace = {
@@ -262,6 +502,12 @@ def chart(series_name="pe_month,shiller_pe_month", range="50Y", today=None, **_)
         raise C.CompositeError("No S&P 500 valuation data fell inside the selected range.")
 
     as_of = max(latest_dates)
+    lagging = []                    # a series that ends before the newest one says where it stops
+    for trace, (key, last_d) in zip(traces, plotted):
+        if last_d[:7] < as_of[:7]:
+            trace["name"] += f" (to {last_d[:7]})"
+            lagging.append(f"{SERIES[key][0]} to {last_d[:7]}")
+    fallback = any(served.get(k) == "shiller" for k in keys)
     lay = C._layout(len(keys) > 1 or len(traces) > 1)
     unit_names = {"x": "multiple (x)", "%": "percent (%)", "USD": "USD"}
     _axis_style(lay["yaxis"], units[0], unit_names.get(units[0], units[0]))
@@ -269,14 +515,25 @@ def chart(series_name="pe_month,shiller_pe_month", range="50Y", today=None, **_)
         y2 = {"overlaying": "y", "side": "right", "showgrid": False, "zeroline": True, "automargin": True}
         _axis_style(y2, units[1], unit_names.get(units[1], units[1]))
         lay["yaxis2"] = y2
-    note = f"S&P 500 · {as_of}" + (" · † current estimate" if any_est else "")
+    note = (f"S&P 500 · {as_of}" + "".join(f" · {x}" for x in lagging) + (" · † current estimate" if any_est else "")
+            + (" · Robert Shiller data (multpl.com unavailable)" if fallback else ""))
     lay["annotations"] = [C._note(note)]
+
+    def source(k):
+        if served.get(k) == "shiller":
+            return C.src(SHILLER_NAME, f"{SERIES[k][0]} — {SHILLER_BASIS[k.rsplit('_', 1)[0]]} (ie_data.xls)", SHILLER_PAGE)
+        return C.src("multpl.com", f"{SERIES[k][0]} — {SERIES[k][4]}", BASE_URL + SERIES[k][1])
+
+    def convention(k):
+        if served.get(k) == "shiller":
+            return f"{SERIES[k][0]} ({SERIES[k][2]}): Robert Shiller ie_data.xls, {SHILLER_BASIS[k.rsplit('_', 1)[0]]}"
+        return f"{SERIES[k][0]} ({SERIES[k][2]}): {SERIES[k][4]}"
 
     return {
         "data": traces,
         "layout": lay,
-        "sources": static_sources(",".join(keys)),
+        "sources": [source(k) for k in keys],
         "as_of": as_of,
-        "convention": "; ".join(dict.fromkeys(f"{SERIES[k][0]} ({SERIES[k][2]}): {SERIES[k][4]}" for k in keys)),
+        "convention": "; ".join(dict.fromkeys(convention(k) for k in keys)),
         "controls": {"freq": "monthly", "ranges": list(RANGES), "range": rng},
     }

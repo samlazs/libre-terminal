@@ -1835,6 +1835,7 @@
     add("VAL MULT GR", "d:eq-company", "growth-ratios", "Symbol", "Valuation bands & ROIC", "Company › Growth & Ratios");
     add("HDS OWN MGMT INS", "d:eq-company", "ownership-insiders", "Symbol", "Ownership & insiders", "Company › Ownership & Insiders");
     add("DVD EVTS CAL", "d:eq-company", "dividends-events", "Symbol", "Dividends & events", "Company › Dividends & Events");
+    add("8K KD DEV", "d:eq-company", "dividends-events", "Symbol", "Key developments (SEC 8-K) & events", "Company › Dividends & Events");
     add("SEG KPI", "d:eq-company", "financials", "Symbol", "Financials, segments & KPIs", "Company › Financials");
     add("FIL SEC", "d:eq-company", "filings-sec-data", "Symbol", "Filings & SEC data", "Company › Filings & SEC Data");
     add("SI SHORT FTD", "d:eq-company", "shorts-dark-pool", "Symbol", "Shorts & dark pool", "Company › Shorts & Dark Pool");
@@ -1861,14 +1862,16 @@
     WFX: ["d:fx", "board", "Currency boards & strength", "FX › Board"],
     CMDTY: ["d:commodities", "board", "Commodities board", "Commodities › Board"],
     RRG: ["d:factors", "live", "Factor & sector rotation", "Factors › Live"],
-    TOP: ["d:news", "markets", "Market news monitor", "News › Markets"]
+    TOP: ["d:news", "markets", "Market news monitor", "News › Markets"],
+    HMAP: ["d:markets", "equities", "Market Heatmap (S&P 500 leaders)", "Markets Summary › Equities"],
+    IMAP: ["d:markets", "equities", "Market Heatmap (S&P 500 leaders)", "Markets Summary › Equities"]
   };
   T.parseMnemonic = function (q) {
     q = String(q || "").trim();
     if (!q) return null;
     var one = Object.prototype.hasOwnProperty.call(MN_ONE, q.toUpperCase()) ? MN_ONE[q.toUpperCase()] : null;
     if (one) return { kind: "Command", label: q.toUpperCase(), name: one[2], where: "→ " + one[3], dash: one[0], tab: one[1], cmd: true };
-    var m = /^([A-Za-z0-9.^=\-]{1,12})\s+([A-Za-z]{1,6})$/.exec(q);
+    var m = /^([A-Za-z0-9.^=\-]{1,12})\s+([A-Za-z0-9]{1,6})$/.exec(q);
     if (!m || MN_STOP.indexOf(m[1].toLowerCase()) >= 0) return null;
     var code = m[2].toUpperCase(), d = Object.prototype.hasOwnProperty.call(MN_SYM, code) ? MN_SYM[code] : null;
     if (!d || (code === "G" && m[1].length < 2)) return null;
@@ -2066,7 +2069,120 @@
     }
     items.push("sep");
     items.push({ label: "Export all my layouts (JSON)", onClick: function () { T.download(T.product.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-layouts.json", JSON.stringify(S.state, null, 1), "application/json"); } });
+    items.push({ label: "Import layouts (JSON)…", onClick: importLayouts });
     T.menu($("btn-more"), items);
+  }
+  // ---------- layout import ----------
+  var IMPORT_MAX = 5 * 1024 * 1024;
+  var IMPORT_OBJ = ["dashboards", "peers", "ui", "cardview", "srcsel", "viewsel", "colsel", "libsel", "groups", "collapsed"];
+  var IMPORT_KEYS = IMPORT_OBJ.concat(["watchlists", "watchlist", "order"]);
+  var BAD_KEYS = ["__proto__", "constructor", "prototype"];
+  function plainObj(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
+  /**
+   * A layout file (what "Export all my layouts" writes) checked before it touches the saved state: JSON only, at most
+   * 5 MB, no prototype keys anywhere, only the portable sections (never _rev), well-formed dashboards and watchlists.
+   * Returns { ok: true, data, summary: { customDashboards, overrides, watchlists } } or { ok: false, error }.
+   */
+  T.validateLayoutImport = function (rawText) {
+    if (typeof rawText !== "string" || !rawText.trim()) return { ok: false, error: "The file is empty." };
+    if (rawText.length > IMPORT_MAX) return { ok: false, error: "The file is larger than 5 MB." };
+    var parsed;
+    try { parsed = JSON.parse(rawText); } catch (e) { return { ok: false, error: "The file is not valid JSON." }; }
+    if (!plainObj(parsed)) return { ok: false, error: "The file does not hold a layout (expected a JSON object)." };
+    var bad = null;
+    (function walk(v, depth) {
+      if (bad) return;
+      if (depth > 64) { bad = "The file is nested too deeply."; return; }
+      if (!v || typeof v !== "object") return;
+      var keys = Object.keys(v);
+      for (var i = 0; i < keys.length && !bad; i++) {
+        if (BAD_KEYS.indexOf(keys[i]) >= 0) { bad = "The file contains a forbidden key (" + keys[i] + ")."; return; }
+        walk(v[keys[i]], depth + 1);
+      }
+    })(parsed, 0);
+    if (bad) return { ok: false, error: bad };
+    var data = {}, found = 0;
+    for (var i = 0; i < IMPORT_KEYS.length; i++) {
+      var k = IMPORT_KEYS[i];
+      if (!Object.prototype.hasOwnProperty.call(parsed, k) || parsed[k] == null) continue;
+      var v = parsed[k];
+      if (IMPORT_OBJ.indexOf(k) >= 0 && !plainObj(v)) return { ok: false, error: "The \"" + k + "\" section is not an object." };
+      if ((k === "watchlists" || k === "order") && !Array.isArray(v)) return { ok: false, error: "The \"" + k + "\" section is not a list." };
+      if (k === "watchlist" && typeof v !== "string") return { ok: false, error: "The \"watchlist\" section must be a string." };
+      data[k] = JSON.parse(JSON.stringify(v));
+      found++;
+    }
+    if (!found) return { ok: false, error: "No layout data found in the file." };
+    var summary = { customDashboards: 0, overrides: 0, watchlists: 0 };
+    var dk = data.dashboards ? Object.keys(data.dashboards) : [];
+    for (var j = 0; j < dk.length; j++) {
+      var d = data.dashboards[dk[j]];
+      if (!plainObj(d) || typeof d.id !== "string" || !d.id) return { ok: false, error: "A dashboard in the file has no id." };
+      if (d.source === "user") {
+        if (typeof d.name !== "string" || !Array.isArray(d.tabs)) return { ok: false, error: "Custom dashboard \"" + d.id + "\" has no name or tabs." };
+        summary.customDashboards++;
+      } else summary.overrides++;
+    }
+    var wl = data.watchlists || [];
+    for (var w = 0; w < wl.length; w++) {
+      var l = wl[w];
+      if (!plainObj(l) || typeof l.id !== "string" || typeof l.name !== "string" || !Array.isArray(l.symbols)
+        || l.symbols.some(function (x) { return typeof x !== "string"; })) return { ok: false, error: "A watchlist in the file is not well formed (id, name, symbols)." };
+    }
+    summary.watchlists = wl.length;
+    return { ok: true, data: data, summary: summary };
+  };
+  /** Merge a validated import into a state object: sections merge key by key, watchlists by id; _rev is never touched. */
+  T.mergeLayoutImport = function (st, data) {
+    Object.keys(data).forEach(function (k) {
+      var v = data[k];
+      if (k === "watchlists") {
+        var cur = Array.isArray(st.watchlists) ? st.watchlists.slice() : [];
+        v.forEach(function (l) {
+          var at = -1;
+          cur.forEach(function (x, i) { if (x && x.id === l.id) at = i; });
+          if (at >= 0) cur[at] = l; else cur.push(l);
+        });
+        st.watchlists = cur;
+      } else if (plainObj(v) && plainObj(st[k])) Object.keys(v).forEach(function (kk) { st[k][kk] = v[kk]; });
+      else st[k] = v;
+    });
+    st.ui = plainObj(st.ui) ? st.ui : {}; st.ui.collapsed = plainObj(st.ui.collapsed) ? st.ui.collapsed : {};
+    return st;
+  };
+  function importLayouts() {
+    if (S.stateBroken) { T.toast("Your saved layout could not be read: nothing can be imported in this window.", true); return; }
+    var inp = el("input", { type: "file", accept: ".json,application/json", style: { display: "none" } });
+    inp.addEventListener("change", function () {
+      var f = inp.files && inp.files[0];
+      if (inp.parentNode) inp.parentNode.removeChild(inp);
+      if (!f) return;
+      if (f.size > IMPORT_MAX) { T.toast("Import failed: the file is larger than 5 MB.", true); return; }
+      var rd = new FileReader();
+      rd.onerror = function () { T.toast("Import failed: the file could not be read.", true); };
+      rd.onload = function () {
+        var res = T.validateLayoutImport(String(rd.result || ""));
+        if (!res.ok) { T.toast("Import failed: " + res.error, true); return; }
+        var n = res.summary;
+        confirmBox("Import " + f.name + "? It holds " + n.customDashboards + " custom dashboard" + (n.customDashboards === 1 ? "" : "s") + ", "
+          + n.overrides + " edited built-in dashboard" + (n.overrides === 1 ? "" : "s") + " and " + n.watchlists + " watchlist" + (n.watchlists === 1 ? "" : "s")
+          + ". Entries with the same id replace yours; everything else is kept.", "Import").then(function (ok) {
+          if (!ok) return;
+          var rev = S.state._rev;
+          T.mergeLayoutImport(S.state, res.data);
+          if (rev !== undefined) S.state._rev = rev;
+          var at = S.cur ? [S.cur.id, S.tabId] : null;
+          S.cur = null;
+          if (!(at && openDashboard(at[0], at[1]))) openDefault();
+          saveNow();
+          T.toast("Imported " + n.customDashboards + " custom dashboard" + (n.customDashboards === 1 ? "" : "s") + ", " + n.overrides + " edited built-in and "
+            + n.watchlists + " watchlist" + (n.watchlists === 1 ? "" : "s"));
+        });
+      };
+      rd.readAsText(f);
+    });
+    document.body.appendChild(inp);
+    inp.click();
   }
   function renameDashboard() {
     if (!S.cur || S.cur.source !== "user") return;
