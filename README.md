@@ -156,7 +156,7 @@ The News dashboard separates curated market headlines (folding duplicate wire st
 | Area | Dashboards and main tabs |
 |---|---|
 | **Overview** | **Markets Summary**: cross-asset quote boards over five return horizons, index and Treasury futures, watchlists, normalized performance, G10 yields, U.S. equity style box, movers, geopolitical risk, shipping chokepoints, news, and calendars, **Calendars & Events** |
-| **Equities** | **Company** (overview, statements, estimates and 8-K releases, peers and comps, growth and ratios with valuation bands, ownership and insiders, dividends, SEC filings, shorts and dark pool, options), **Screeners & Movers**, **Canada (TMX)**, **Nordics (Nasdaq Nordic)** |
+| **Equities** | **Company** (overview, SEC and Yahoo financial statements with LTM/MRQ and declared accounting standards, estimates and 8-K releases, peers and comps, growth and ratios with valuation bands, ownership and insiders, dividends, SEC filings, FINRA daily short volume and weekly ATS/dark-pool charts, options), **Screeners & Movers**, **Canada (TMX)**, **Nordics (Nasdaq Nordic)** |
 | **Indices, ETFs & Factors** | **Indices** (world boards, constituents, S&P 500 valuation multiples back to 1871 including Shiller CAPE, VIX futures curve), **ETFs & Mutual Funds** (holdings, exposures, sector weights, N-PORT filings, holdings overlap between two funds), **Factors & Styles** (factor boards, Relative Rotation Graph, cross-asset correlation and risk statistics, Fama-French factors) |
 | **Rates & Credit** | **Rates & Curves** (global yields, by country, U.S., euro area, money markets, CFTC swaps and OIS, policy expectations, FOMC documents), **Credit** (OAS spreads, CFTC CDS indices, private credit and BDCs, corporate debt, bank lending surveys and stress, FINRA TRACE bond lookup, issuer curve, bond pricer, debt maturity wall), **Government Finance** (public debt, Treasury cash balance, auctions, Fed balance sheet, primary dealer fails) |
 | **Derivatives** | **Equity Options** (chains, stats, term structure, IV smile, 3D surface, gamma exposure and Max Pain, volatility cone, straddles, strangles, spreads, payoff), **Futures & Positioning** (front-month board, VIX term structure, Fed funds implied policy rates, WTI curve, price history, CFTC Commitments of Traders for S&P 500, Nasdaq, Treasury, and currency futures) |
@@ -192,6 +192,19 @@ Libre Chat is an optional chat drawer built on the open Nostr protocol, opened f
 - **Privacy & compliance:** The global room and named rooms are readable by anyone running Libre Terminal or reading its source, and room messages are permanent (deletion requests are advisory only). Relays see your IP address while you are connected. Remote URLs are shown as links and never auto-loaded as images. Do not use this chat for business communications at regulated firms.
 - **Local key storage:** Your key and private-room codes live under `local/chat/` (encrypted via Windows DPAPI at rest, or passphrase-encrypted NIP-49 `ncryptsec` on macOS/Linux and for exported backups). Secret keys never leave the local Python server and never reach the browser or logs. The Windows-protected key opens only under the same Windows account, so before moving to another computer, back it up with **Chat > Settings > Export ncryptsec** and import it there.
 
+<!-- ai-providers-start -->
+## Analyst Workspace
+
+Click **AI** in the top bar (or press `Ctrl+Shift+A`) to open the docked analyst drawer, or expand into the full 40-column **Analyst Workspace**. Nothing in the workspace engine or page script loads until you open it or open a dashboard saved from a workspace, so normal terminal startup adds zero overhead.
+
+- **Grounded answers and inline checks:** Every figure in a reply or analyst brief is verified against the turn's audited tool outputs (`calc`, SEC EDGAR 8-K readings, `/x/financials` LTM/MRQ statements, `/x/short_volume`, and the terminal's `/x/*` views) — untraceable figures are highlighted inline as unverified, and links are restricted to known public-data hosts or exact source URLs returned during the turn.
+- **Data-bound charts, tables, and live cards:** Charts and tables bind directly to recorded tool payloads (`tool_call_id` + column names) rather than handwritten numbers, alongside up to 8 live terminal cards (`x_*` or `v5`). Workspaces live separately in `local/ai/` with undo/redo history and never modify your saved dashboards (`local/state/state.json`) unless you explicitly click **Save as Dashboard**.
+- **Three explicit connection modes (`Keys` / `AI Connection`):**
+  1. **Local CLI (ACP / print mode):** Uses your existing CLI sign-in for Claude Code, Antigravity CLI, Gemini CLI, OpenCode, or Codex ACP inside an empty temporary folder outside the project tree with filesystem/terminal capabilities disabled and only the Libre Terminal MCP tool bridge exposed.
+  2. **Local Model Server:** Connects to Ollama or LM Studio with **Local-Only Private Mode** enabled by default (refusing any non-loopback endpoint so data stays on your machine).
+  3. **Bring Your Own Cloud Key (BYOK):** Connects via HTTPS to OpenRouter, OpenAI, Anthropic, Gemini, Groq, DeepSeek, or a custom `https://` endpoint using API keys sealed locally under your Windows account (DPAPI in `local/ai/keys.sealed`), after accepting an explicit Cloud Privacy Notice.
+<!-- ai-providers-end -->
+
 ## Official sovereign yield curves
 
 **Rates & Curves > By Country** draws each curve from its official source. Daily curves cover eight major sovereign markets with no API key, and monthly OECD rates cover roughly 30 more:
@@ -219,7 +232,7 @@ The opening tab of nearly every dashboard works without any keys. Cards that nee
 | **BLS** | U.S. Bureau of Labor Statistics CPI, PPI, Employment Situation, JOLTS, real earnings, and productivity tables | https://data.bls.gov/registrationEngine/ |
 | **Congress.gov** | U.S. House and Senate bills, votes, amendments, member profiles, and committee reports | https://api.congress.gov/sign-up/ |
 
-To add keys, double-click **`Setup-Keys.cmd`** in your `Libre-Terminal` folder, paste the keys into the file that opens, save, and restart with **`Stop.cmd`** and **`Start.cmd`**. Keys stay in `local/api_keys.env` on your machine. They are never logged or committed, and each key is only sent to its own provider.
+To add keys in the terminal, click **Keys** in the top bar (or double-click **`Setup-Keys.cmd`** in your `Libre-Terminal` folder, paste keys into the file, save, and restart). Data keys stay in `local/api_keys.env` (and apply to `~/.openbb_platform/user_settings.json` with an in-app **Restart data services** banner when needed), while optional BYOK AI keys stay sealed with Windows DPAPI in `local/ai/keys.sealed`. Keys are never logged, committed, or returned after saving, and each key is sent only to its own provider.
 
 ## What to know about the data
 
@@ -236,7 +249,7 @@ To add keys, double-click **`Setup-Keys.cmd`** in your `Libre-Terminal` folder, 
 
 ## Updating and troubleshooting
 
-Everything personal (your watchlists, custom layouts, peer lists, optional API keys, and Libre Chat keys and history if you enable it) lives inside the `local` folder.
+Everything personal (your watchlists, custom layouts, peer lists, optional API keys, Analyst Workspaces and sealed AI keys in `local/ai/`, and Libre Chat keys and history in `local/chat/` if enabled) lives inside the `local` folder.
 
 - **Updating to a newer release:** **`Start.cmd`** checks GitHub for a newer release when it launches. If a newer version exists, it shows what changed and lets you update in place (keeping your `local` folder), skip once, or turn off startup checks (`launcher.py update --enable` turns them back on). If you are already on the latest version, it launches straight away. To update by hand instead: run **`Stop.cmd`** in your old folder, download and extract the new ZIP, copy your old `local` folder into the new `Libre-Terminal` folder, then run **`Install.cmd`** and **`Start.cmd`**.
 - **Backing up or moving computers:** Stop the terminal and copy the `local` folder. If you use Libre Chat, also export your chat key (**Chat > Settings > Export ncryptsec**), because its Windows-protected copy does not open on another computer or account. To start completely fresh, stop the terminal and delete `local`.

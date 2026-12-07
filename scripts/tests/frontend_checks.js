@@ -3578,6 +3578,210 @@ window.__fcPromise = (async function (T) {
     });
   })();
 
+  // ---- the Terminal's own statements (/x/financials): kind per card, LTM / MRQ leftmost, standard, currency and as-of badge
+  (function () {
+    ok(T.statementKind({ endpoint: "/x/financials", widgetId: "x_any", params: [{ paramName: "statement", value: "income" }] }) === "income"
+      && T.statementKind({ endpoint: "/x/financials", widgetId: "x_financials_balance", params: [] }) === "balance"
+      && T.statementKind({ endpoint: "/x/financials", widgetId: "x_financials_cash", params: [] }) === "cash", "/x/financials: statement kind from the card or its statement parameter");
+    function row(end, fp, fy, extra) { return Object.assign({ period_ending: end, fiscal_period: fp, fiscal_year: fy, accounting_standard: "US GAAP", reported_currency: "USD" }, extra); }
+    var inc = [row("2024-09-28", "FY", 2024, { total_revenue: 391e9, net_income: 94e9 }), row("2025-09-27", "FY", 2025, { total_revenue: 416e9, net_income: 112e9 }),
+      row("2025-12-27", "LTM", 2026, { total_revenue: 435e9, net_income: 117e9, is_ltm: true, ltm_formula: "FY2025 + Q1 2026 - Q1 2025" })];
+    var h = document.createElement("div"), tv = T.statement(h, { data: inc, kind: "income", provider: "sec", period: "annual" });
+    ok(tv.periods[0].label === "LTM (Dec 2025)" && tv.periods[1].label === "FY2025" && tv.periods[2].label === "FY2024", "LTM pinned leftmost, then fiscal years newest first");
+    var std = h.querySelector(".stmt-bar .stmt-meta .stmt-std"), meta = h.querySelector(".stmt-meta");
+    ok(std && std.textContent === "US GAAP" && /USD/.test(meta.textContent) && /as of 2025-12-27/.test(meta.textContent), "statement badge: US GAAP · USD · as of the latest period end");
+    var bal = [row("2025-09-27", "FY", 2025, { total_assets: 360e9 }), row("2025-12-27", "MRQ", 2026, { total_assets: 380e9 })];
+    var bh = document.createElement("div"), bv = T.statement(bh, { data: bal, kind: "balance", provider: "sec", period: "annual" });
+    ok(/^MRQ \(Dec 2025\)$/.test(bv.periods[0].label) && bv.periods[1].label === "FY2025", "balance sheet: MRQ pinned leftmost");
+    var plain = document.createElement("div");
+    T.statement(plain, { data: [{ period_ending: "2025-12-31", net_income: 5 }], kind: "income", provider: "yfinance", period: "annual" });
+    ok(!plain.querySelector(".stmt-meta"), "statements that declare no standard show no badge");
+  })();
+
+  // ---- Analyst Workspace: lazy ai.js, DOM-only markdown, drawer and workspace that never edit the layout, Save as
+  // Dashboard as the one explicit save, Settings with masked keys. Every /api/ai and /api/keys call is answered here.
+  await (async function () {
+    ok(!T.ai && !document.querySelector('script[src*="/static/ai.js"]'), "cold start: ai.js is not loaded and has no script tag");
+    var aiBtn = document.getElementById("btn-ai"), keysBtn = document.getElementById("btn-keys");
+    ok(aiBtn && keysBtn && aiBtn.getAttribute("aria-expanded") === "false" && typeof T.loadAI === "function" && typeof T.getScreenContext === "function", "top bar: AI and Keys buttons, lazy loader");
+    function tick(ms) { return new Promise(function (r) { setTimeout(r, ms || 0); }); }
+    async function until(fn, ms) { for (var w = 0; w < (ms || 2000) / 20; w++) { if (fn()) return true; await tick(20); } return !!fn(); }
+    var origFetch = window.fetch, calls = [], posts = {}, statePuts = 0, keepCur = T.S.cur && T.S.cur.id, keepTab = T.S.tabId, keepConfirm = T.confirm;
+    var MD = "## Apple\nRevenue was **$391.0B** and gross margin 46.2% per [SEC](https://www.sec.gov/edgar).";
+    var at = MD.indexOf("46.2%");
+    var brief = { id: "b1", kind: "brief", markdown: MD, verification: { verified: ["$391.0B"], unverified: [{ raw: "46.2%", start: at, end: at + 5, value: 46.2 }], checked: 2 },
+      allowed_urls: ["https://www.sec.gov/edgar"], x: 0, y: 0, w: 20, h: 8 };
+    var chart = { id: "g1", kind: "chart", title: "Revenue <b>bold</b>", chart_type: "bar", x_field: "year", y_fields: ["revenue"], rows: [{ year: "2024", revenue: 391 }, { year: "2025", revenue: 416 }],
+      source_tool: "financials", tool_call_id: "t1", sources: [{ name: "SEC", detail: "10-K" }], as_of: "2025-09-27", currency: "USD", x: 0, y: 8, w: 20, h: 10 };
+    var table = { id: "t1", kind: "table", title: "Margins", columns: ["year", "gross_margin"], rows: [{ year: "2024", gross_margin: 46.2 }, { year: "2025", gross_margin: -1.5 }],
+      sources: [{ name: "SEC" }], as_of: "2025-09-27", currency: "USD", x: 20, y: 12, w: 20, h: 8 };
+    var card = { id: "c1", kind: "card", backend: "x", widgetId: "x_snapshot", params: { symbol: "AAPL" }, title: "Snapshot", coverage: "ok", x: 20, y: 0, w: 20, h: 12 };
+    var ws = { id: "ws1", v: 1, title: "Apple check", created: 1, updated: 2, can_undo: false, can_redo: false, cards: 1, chat: [], items: [brief, card, chart, table] };
+    function wsCopy() { return JSON.parse(JSON.stringify(ws)); }
+    var STATUS = { config: { mode: "local", cli: "local-cli", local_provider: "ollama", local_endpoint: "", local_model: "", private_only: true, byok_provider: "openrouter", byok_model: "", byok_base_url: "", cloud_notice_accepted: false },
+      modes: ["acp", "local", "byok"], clis: [{ id: "local-cli", label: "Local CLI", available: true, command: "local-cli", note: "print mode" }], byok_providers: ["openrouter", "groq", "custom"],
+      local_providers: ["ollama", "lmstudio"], cloud_notice: "Questions go to the provider.", local_note: "Runs on this computer.", active_turns: [],
+      limits: { cards: 8, items: 16, steps: 10, tool_calls: 30, timeout_s: 180 }, keys: [{ provider: "openrouter", label: "OpenRouter", configured: true, last4: "9876" }] };
+    var KEYS = { keys: [
+      { id: "fred", env_name: "FRED_API_KEY", label: "FRED", description: "Free key", signup_url: "https://fred.stlouisfed.org/docs/api/api_key.html", tier: "free", is_secret: true, configured: true, last4: "1234", needs_restart: false },
+      { id: "bad", env_name: "X_API_KEY", label: "X data", description: "", signup_url: "javascript:alert(1)", tier: "paid", is_secret: true, configured: false, last4: "", needs_restart: true },
+      { id: "tt", env_name: "TRADIER_ACCOUNT_TYPE", label: "Tradier account type", description: "", signup_url: "", tier: "paid", is_secret: false, configured: true, last4: "", value: "sandbox", needs_restart: false }],
+      ai_keys: [{ provider: "openrouter", label: "OpenRouter", configured: true, last4: "9876" }, { provider: "groq", label: "Groq", configured: false, last4: "" }], restart_needed: true };
+    var EXPORT_ID = "user:apple-check-ab12";
+    var finalText = "Revenue rose to $416.2B, margin 99.9%. See [docs](https://evil.example/q).";
+    var fAt = finalText.indexOf("99.9%");
+    function sse() {
+      var added = wsCopy(); added.v = 2; added.items.push({ id: "b2", kind: "brief", markdown: "Second brief — ok", verification: { verified: [], unverified: [], checked: 0 }, allowed_urls: [], x: 0, y: 18, w: 40, h: 4 });
+      var text = ": stream open\n\nevent: turn\ndata: " + JSON.stringify({ turn_id: "turn-1", workspace_id: "ws1", mode: "local" }) + "\n\n"
+        + "event: tool\ndata: " + JSON.stringify({ name: "get_financials", status: "running", tool_call_id: "c-1" }) + "\n\n: ping\n\n"
+        + "event: tool\r\ndata: " + JSON.stringify({ name: "get_financials", status: "done", tool_call_id: "c-1" }) + "\r\n\r\n"
+        + "event: workspace\ndata: " + JSON.stringify({ workspace: added }) + "\n\n"
+        + "event: text\ndata: " + JSON.stringify({ delta: "Revenue rose — " }) + "\n\n"
+        + "event: final\ndata: " + JSON.stringify({ text: finalText, verification: { verified: ["$416.2B"], unverified: [{ raw: "99.9%", start: fAt, end: fAt + 5, value: 99.9 }], checked: 2 },
+          allowed_urls: [], links_removed: 0, sources: [{ name: "SEC", detail: "10-K" }], tool_calls: 1, stopped: null, workspace: added }) + "\n\n"
+        + "event: done\ndata: " + JSON.stringify({ turn_id: "turn-1", cancelled: false }) + "\n\n";
+      var bytes = new TextEncoder().encode(text), pos = 0;
+      return new ReadableStream({ pull: function (c) { if (pos >= bytes.length) { c.close(); return; } c.enqueue(bytes.slice(pos, pos + 7)); pos += 7; } });
+    }
+    function json(obj, code) { return Promise.resolve(new Response(JSON.stringify(obj), { status: code || 200, headers: { "Content-Type": "application/json" } })); }
+    window.fetch = function (u, opts) {
+      var su = String(u), m = (opts && opts.method) || "GET", body = opts && typeof opts.body === "string" ? opts.body : null;
+      calls.push(m + " " + su);
+      if (body) posts[su] = body;
+      if (m === "PUT" && su.indexOf("/api/state") === 0) { statePuts++; return json({ rev: T.S.state._rev }); }        // counted, never written
+      if (su.indexOf("/x/snapshot") >= 0) return json("Apple Inc. snapshot");
+      if (su === "/api/ai/status" || su === "/api/ai/status?probe=1") return json(Object.assign({}, STATUS, su.indexOf("probe") > 0 ? { local: { providers: [{ id: "ollama", label: "Ollama", endpoint: "http://127.0.0.1:11434", available: true, models: ["m-small", "m-large"] }], note: "" } } : {}));
+      if (su === "/api/ai/workspaces" && m === "GET") return json({ workspaces: [{ id: "ws1", title: ws.title, updated: 2, items: ws.items.length }] });
+      if (su === "/api/ai/workspaces/ws1") return json({ workspace: wsCopy() });
+      if (su === "/api/ai/workspaces/ws1/update") {
+        var b = JSON.parse(body || "{}");
+        ws.items = ws.items.filter(function (it) { return (b.remove || []).indexOf(it.id) < 0; }); ws.v++; ws.can_undo = true;
+        if (b.title) ws.title = b.title;
+        return json({ ok: true, workspace: wsCopy() });
+      }
+      if (su === "/api/ai/workspaces/ws1/to_dashboard") return json({ ok: true, id: EXPORT_ID, dashboard: { id: EXPORT_ID, name: "Apple check", description: "", source: "user",
+        tabs: [{ id: "main", name: "Workspace", items: [{ uid: "ai-c1", widgetId: "x_snapshot", backend: "x", params: { symbol: "AAPL" }, title: "Snapshot", x: 0, y: 0, w: 20, h: 12, groups: [] }] }],
+        groups: [], aiBlocks: [brief, chart, table], aiWorkspace: "ws1" } });
+      if (su === "/api/ai/chat") return Promise.resolve(new Response(sse(), { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+      if (su === "/api/ai/cancel") return json({ ok: true, cancelled: true });
+      if (su === "/api/keys") return json(m === "POST" ? Object.assign({ ok: true, changed: ["FRED_API_KEY"], ai_changed: [], needs_restart: true }, KEYS) : KEYS);
+      return origFetch(u, opts);
+    };
+    try {
+      await tick(800);                                 // a save scheduled by an earlier check has gone out
+      statePuts = 0;
+      var before = JSON.stringify(T.S.state), cardsBefore = T.S.cards.length;
+      aiBtn.click();
+      ok(await until(function () { return !!(T.ai && document.getElementById("ai-drawer")); }, 4000), "the AI button loads ai.js on demand and opens the drawer");
+      ok(document.querySelectorAll('script[src*="/static/ai.js"]').length === 1 && aiBtn.getAttribute("aria-expanded") === "true", "one script tag after the click; button marked open");
+      var drawer = document.getElementById("ai-drawer");
+      ok(await until(function () { return /4 items · 1 \/ 8 live cards/.test(drawer.querySelector(".ai-preview").textContent); }), "drawer: workspace preview counts items and live cards");
+
+      // DOM-only markdown: hostile input stays text, links only on the allowlist, unverified figures flagged
+      var hostile = "<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n[x](javascript:alert(1))\n![exfil](https://evil.example/a.png)\n[link](https://evil.example/q)\n"
+        + "<iframe src=https://evil.example></iframe>\n[SEC](https://www.sec.gov/edgar) shows 12.5% growth";
+      var ua = hostile.indexOf("12.5%");
+      var node = T.ai.renderMarkdownSafe(hostile, { unverified: [{ raw: "12.5%", start: ua, end: ua + 5 }] }, ["https://www.sec.gov/edgar"]);
+      var links = [].slice.call(node.querySelectorAll("a"));
+      ok(!node.querySelector("script, img, iframe, object, embed, svg"), "markdown: no script, img, iframe, object, embed or svg element");
+      ok(links.length === 1 && links[0].href === "https://www.sec.gov/edgar" && links[0].target === "_blank" && links[0].rel === "noopener noreferrer", "markdown: only the allowlisted https link is a link");
+      ok(!links.some(function (a) { return /^javascript:|evil\.example/.test(a.getAttribute("href")); }) && !/evil\.example/.test(links.map(function (a) { return a.href; }).join()), "markdown: no javascript: or untrusted host links");
+      ok(/<script>alert\(1\)<\/script>/.test(node.textContent) && node.querySelector(".ai-unverified").textContent === "12.5%" && /1 unverified figure flagged/.test(node.textContent), "markdown: tags shown as text; unverified figure highlighted and counted");
+      var md2 = T.ai.renderMarkdownSafe("# Title\n- one **bold**\n- two *it* `code`\n1. first\n\nPara", null, null);
+      ok(md2.querySelector("h3") && md2.querySelectorAll("ul li").length === 2 && md2.querySelector("ol li") && md2.querySelector("strong") && md2.querySelector("em") && md2.querySelector("code") && md2.querySelector("p"), "markdown: headings, lists, bold, italic, code, paragraphs");
+      ok(T.ai._test.safeUrl("http://www.sec.gov/") === null && T.ai._test.safeUrl("https://user:pw@www.sec.gov/") === null && T.ai._test.safeUrl("https://evil.example/", ["https://evil.example/"]) === "https://evil.example/", "safe URL: https only, no credentials, turn allowlist honoured");
+      var evs = [], sp = T.ai._test.sseParser(function (n, d) { evs.push(n + "=" + d); });
+      sp.push("event: a\nda"); sp.push("ta: {\"x\":1}\n\n: ping\n\nevent: b\r"); sp.push("\ndata: 1\r\ndata: 2\r\n\r\n"); sp.end();
+      ok(evs.join("|") === "a={\"x\":1}|b=1\n2", "SSE parser: split chunks, CRLF, comments and multi-line data");
+      T.ai._test.state().ws = { id: "ws-reload", chat: [{ role: "assistant", text: "Revenue was $999bn.", unverified: ["$999bn"] }], items: [] };
+      T.ai._test.state().wsId = "ws-reload"; delete T.ai._test.state().chats["ws-reload"];
+      T.ai._test.state().panels.forEach(function (p) { p.paintChat(); });
+      ok(drawer.querySelector(".ai-msg.bot .ai-unverified") && drawer.querySelector(".ai-msg.bot .ai-unverified").textContent === "$999bn",
+        "reloaded chat keeps unverified highlight from raw array");
+      await T.ai.openWorkspace("ws1").then(function () { T.ai.closeWorkspace(); });
+
+      // a turn through the drawer: tool chips, live workspace, final answer with verification
+      ok(T.getScreenContext().dashboard && JSON.stringify(T.getScreenContext()).search(/api_?key|token/i) < 0, "screen context: dashboard and cards, no secrets");
+      drawer.querySelector(".ai-input").value = "How is Apple doing?";
+      drawer.querySelector(".ai-compose .btn.primary").click();
+      ok(await until(function () { return !T.ai._test.state().turn && /5 items/.test(drawer.querySelector(".ai-preview").textContent); }, 4000), "chat: the turn completes and the workspace update arrives live");
+      var sent = JSON.parse(posts["/api/ai/chat"] || "{}");
+      ok(sent.workspace_id === "ws1" && /^How is Apple doing\?/.test(sent.message) && /\[Active screen context\]/.test(sent.message), "chat: question sent to the workspace with the screen context");
+      var bot = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop();
+      ok(bot && bot.querySelector(".ai-tool-chip.done") && bot.querySelector(".ai-unverified").textContent === "99.9%" && bot.querySelector(".ai-pill.warn") && bot.querySelector(".ai-src-pill"), "chat: tool chip done, unverified figure, verification pill and sources");
+      ok(!bot.querySelector("a"), "chat: a link off the allowlist is plain text");
+
+      // full workspace: four item kinds, real card mounted in isolation
+      await T.ai.openWorkspace("ws1");
+      var wsNode = document.getElementById("ai-ws");
+      ok(await until(function () { return wsNode && wsNode.querySelectorAll(".ai-grid .ai-block").length === 5; }), "workspace: every item rendered on the grid");
+      ok(wsNode.querySelector(".ai-brief .ai-unverified") && wsNode.querySelector(".ai-brief a[href='https://www.sec.gov/edgar']"), "workspace: brief with unverified figure and allowlisted source link");
+      ok(wsNode.querySelector(".ai-card .w .w-title") && T.resolveDef("x", "x_snapshot"), "workspace: the live card mounts the real terminal widget");
+      ok(wsNode.querySelector(".ai-table td.num.neg") && /Source: SEC · as of 2025-09-27 · USD/.test(wsNode.querySelector(".ai-table .ai-foot").textContent), "workspace: table with right-aligned numbers and a source footer");
+      var plot = wsNode.querySelector(".ai-chart .ai-plot");
+      ok(plot && (!window.Plotly || (plot.data && plot.data[0].type === "bar")) && wsNode.querySelector(".ai-chart .ai-block-title").textContent === "Revenue <b>bold</b>", "workspace: data-bound bar chart; title as text");
+      ok(/5 \/ 16 items · 1 \/ 8 live cards/.test(wsNode.querySelector(".ai-count").textContent), "workspace: item and live-card counter");
+      var tableX = wsNode.querySelector(".ai-table .ai-block-head .icon-btn");
+      tableX.click();
+      ok(await until(function () { return !wsNode.querySelector(".ai-table"); }), "workspace: removing an item goes through the workspace update");
+      ok(JSON.parse(posts["/api/ai/workspaces/ws1/update"]).remove[0] === "t1", "workspace: remove sends the item id");
+      ok(!wsNode.querySelector(".ai-ws-bar .btn[title^='Undo']").disabled, "workspace: undo enabled after a change");
+      [].filter.call(wsNode.querySelectorAll(".ai-ws-bar .btn"), function (b) { return b.textContent === "Back to Terminal"; })[0].click();
+      ok(!document.getElementById("ai-ws"), "workspace: Back to Terminal closes the overlay");
+      await tick(800);
+      ok(statePuts === 0 && JSON.stringify(T.S.state) === before && T.S.cards.length === cardsBefore, "drawer, chat and workspace leave the saved layout untouched (" + statePuts + " PUT /api/state)");
+
+      // Save as Dashboard: the one explicit save
+      await T.ai.openWorkspace("ws1");
+      var saveBtn = [].filter.call(document.querySelectorAll("#ai-ws .ai-ws-bar .btn"), function (b) { return b.textContent === "Save as Dashboard"; })[0];
+      saveBtn.click();
+      ok(await until(function () { return T.S.cur && T.S.cur.id === EXPORT_ID; }), "Save as Dashboard opens the exported dashboard");
+      var saved = T.S.state.dashboards[EXPORT_ID];
+      ok(saved && saved.source === "user" && saved.aiBlocks.length === 3 && saved.aiWorkspace === "ws1" && !document.getElementById("ai-ws"), "the exported dashboard is saved with its aiBlocks");
+      var box = document.getElementById("ai-blocks");
+      ok(await until(function () { return box && !box.classList.contains("hidden") && box.querySelector(".ai-brief .ai-unverified") && box.querySelector(".ai-chart") && box.querySelector(".ai-table"); }), "#ai-blocks shows the saved brief, chart and table");
+      ok(box.querySelector(".ai-saved-head .btn") && document.getElementById("empty").classList.contains("hidden"), "saved blocks: source workspace button; the tab is not empty");
+      await tick(800);
+      ok(statePuts >= 1, "Save as Dashboard writes the layout");
+
+      // Settings: masked keys, never pre-filled, restart banner, AI connection modes
+      T.ai.openSettings("keys");
+      var modal = document.querySelector(".ai-settings");
+      ok(await until(function () { return modal.querySelectorAll(".key-row").length === 5; }), "settings: data and AI key rows");
+      ok(/Configured ••••1234/.test(modal.textContent) && /Not set/.test(modal.textContent), "settings: configured keys show only the last four characters");
+      ok([].every.call(modal.querySelectorAll("input[type=password]"), function (i) { return i.value === "" && i.getAttribute("autocomplete") === "off"; }) && modal.querySelectorAll("input[type=password]").length === 4, "settings: secret inputs are masked and empty");
+      ok(modal.querySelector(".key-row select").value === "sandbox", "settings: the account type is a sandbox / live choice");
+      ok(/Restart data services now/.test(modal.querySelector(".ai-banner").textContent), "settings: restart banner when a key needs a restart");
+      ok(!modal.querySelector("a[href^='javascript']") && modal.querySelectorAll("a.key-link").length === 1, "settings: only the https sign-up link is a link");
+      var fredRow = modal.querySelector(".key-row");
+      fredRow.querySelector("input").value = "abcd";
+      fredRow.querySelector(".key-ctl .btn").click();
+      ok(await until(function () { return posts["/api/keys"]; }) && JSON.parse(posts["/api/keys"]).updates.FRED_API_KEY === "abcd", "settings: Save posts only that key");
+      ok(await until(function () { return modal.querySelectorAll(".key-row").length === 5 && modal.querySelector("input[type=password]").value === ""; }), "settings: after saving, the value is not shown again");
+      modal.querySelectorAll(".ai-tab")[1].click();
+      ok(await until(function () { return modal.querySelectorAll(".ai-mode").length === 3 && /m-large/.test(modal.textContent); }), "AI connection: three modes; local models detected");
+      ok(calls.indexOf("GET /api/ai/status?probe=1") >= 0 && modal.querySelector(".ai-check input").checked, "AI connection: probe used; local-only private mode on");
+      modal.querySelector(".ai-mode input[value=byok]").click();
+      ok(await until(function () { return /Cloud Privacy Notice/.test(modal.textContent) && /••••9876/.test(modal.textContent); }), "AI connection: cloud notice and saved-key status for BYOK");
+      modal.querySelector(".ai-save-row .btn").click();
+      ok(!modal.querySelector(".ai-error").classList.contains("hidden") && !posts["/api/ai/config"], "AI connection: BYOK needs the notice accepted before saving");
+      document.querySelector(".modal-bg").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      ok(!document.querySelector(".ai-settings"), "settings: closes on a backdrop click");
+    } finally {
+      window.fetch = origFetch; T.confirm = keepConfirm;
+      if (T.ai) T.ai._test.reset();
+      delete T.S.state.dashboards[EXPORT_ID];
+      if (!(keepCur && T.openDashboard(keepCur, keepTab))) {       // the page was on a check's temporary dashboard: an empty one of the same kind
+        T.S.state.dashboards["user:ai-cleanup"] = { id: "user:ai-cleanup", name: "Cleanup", description: "", source: "user", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };
+        T.openDashboard("user:ai-cleanup");
+        delete T.S.state.dashboards["user:ai-cleanup"];
+      }
+    }
+    var aib = document.getElementById("ai-blocks");
+    ok(!document.getElementById("ai-drawer") && aiBtn.getAttribute("aria-expanded") === "false" && (!aib || aib.classList.contains("hidden")),
+      "cleanup: drawer closed, saved blocks hidden elsewhere");
+  })();
+
   console.log("frontend checks: " + n + " passed");
   return n;
 })(window.T);

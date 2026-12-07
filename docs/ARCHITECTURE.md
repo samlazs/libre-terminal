@@ -42,10 +42,14 @@ scripts/probe.py             stdlib live probe of a running terminal: status cou
 scripts/tests/               offline checks (run_all.py is the parallel entry point), frontend_checks.js / viewing_checks.js (browser),
                              _browser.py (headless runner), _fixtures.py + fixtures/ (fault injection and canned answers),
                              nostr_fake_relay.py (in-process ws://127.0.0.1 Nostr relay for the chat tests)
-terminal/server.py           UI server: static page, dashboards, saved state, service status and restart, /x/* views (see UI server)
-terminal/mcp_server.py       stdlib local MCP stdio server and CLI query helpers wrapping audited /x/* views
+terminal/server.py           UI server: static page, dashboards, saved state, service status and restart, /x/* views, /api/keys, lazy /api/ai/* and /api/chat/* (see UI server)
+terminal/mcp_server.py       stdlib local MCP stdio server and CLI query helpers wrapping audited /x/* views plus turn-scoped workspace_* tools when LT_TURN_TOKEN is set
 terminal/version.py          release version constant (VERSION) shared by server.py, /api/config and project_check.py
-terminal/composite/          the terminal's own views, split by topic (core/, markets/, rates/, macro/, geo/, equity/); core/contract.py is the response envelope, error kinds,
+terminal/expr.py             pure-AST safe arithmetic and financial formula evaluator (min, max, abs, round, avg, sum, cagr, pct_change, ratio, npv)
+terminal/dpapi.py            Windows CryptProtectData/CryptUnprotectData helper and 0600 file sealing elsewhere
+terminal/keys_api.py         strict same-origin GET/POST /api/keys handler and DPAPI-sealed AI key vault (local/ai/keys.sealed)
+terminal/ai/                 Analyst Workspace backend (providers, acp_client, http_client, tools, workspaces, verify, service, http_api; lazy-loaded on first /api/ai/* request)
+terminal/composite/          the terminal's own views, split by topic (core/, markets/, rates/, macro/, geo/, equity/); equity/financials.py (/x/financials SEC/Yahoo + LTM/MRQ) and equity/short_volume.py (/x/short_volume FINRA daily Reg SHO + weekly ATS/OTC); core/contract.py is the response envelope, error kinds,
                              route budgets and COVERAGE; core/num.py the numeric boundary (num/finite/banded, BANDS); warm.py the two-phase cache warmer
 terminal/chart_drawings.py   TradingView chart drawings saved per ticker (GET/PUT /_terminal/chart_drawings on the V5 backend); chart_drawings.js is the page half
 terminal/news.py             the /x/news view: curated official, wire and regional feeds, subject matching, ranking, duplicate folding
@@ -75,9 +79,9 @@ terminal/chat/               Libre Chat, the opt-in Nostr chat (crypto, events, 
 terminal/health.json         data functions broken upstream (shown in Data Explorers > Data status)
 terminal/static/             request.js (T.request: the only fetch() caller, bounded waits; T.httpError and
                              T.renderError: one error renderer keyed on error.kind; T.asOfText), app.js (layout,
-                             state, routing, startup), widgets.js (cards, errors, sources; every card footer shows
+                             state, routing, startup, lazy AI loader), widgets.js (cards, errors, sources; every card footer shows
                              sources, data as-of, status and notes from the envelope), table.js, statements.js
-                             (financial statements), grid.js, controls.js, md.js, securities.js (search), chat.js (opt-in chat drawer), app.css
+                             (financial statements with LTM/MRQ pinning and standard badges), grid.js, controls.js, md.js, securities.js (search), chat.js (opt-in chat drawer), ai.js (lazy-loaded Analyst Workspace, drawer and Settings modal), app.css
 config/                      key template, lock files (requirements-v5/v4), MCP example
 ruff.toml                    static bug-check configuration for terminal/ and scripts/
 ```
@@ -88,8 +92,8 @@ ruff.toml                    static bug-check configuration for terminal/ and sc
 
 Counts from `--report`:
 
-- Default V5-only build: 28 dashboards, 115 tabs, 753 cards, 31 concept families, and 944/944 data functions placed, none by fallback.
-- With `--with-v4`: 792 cards (39 of them legacy) and 44 concept families across the same 115 tabs, with 1,005/1,005 functions placed.
+- Default V5-only build: 28 dashboards, 115 tabs, 755 cards, 31 concept families, and 946/946 data functions placed, none by fallback.
+- With `--with-v4`: 794 cards (39 of them legacy) and 44 concept families across the same 115 tabs, with 1,007/1,007 functions placed.
 
 Conventions:
 
@@ -171,6 +175,8 @@ Standard library only. It serves the page and its static files, the built dashbo
 | `GET /vendor/plotly.min.js` | The Plotly bundle from the installed `plotly` package |
 | `POST /api/services/restart` | Optional JSON body `{"target": "backends"}`, or `"v5"` / `"v4"`. Answers `202` at once, resets the composite runtime caches, runs `launcher.py restart` in the background and warms the views afterwards. The top-bar **Restart** button (`#btn-restart`) calls it. |
 | `POST /api/clientlog` | A card reports an error; it is written to `local/logs/ui.log` under a reference code |
+| `GET`/`POST /api/keys` | In-app data and sealed AI key status and updates (`terminal/keys_api.py`): strict same origin (never extra origins), never takes a `/x/*` slot, 16 KiB body cap, `Cache-Control: no-store`, `HEAD`/`OPTIONS` return 405, secret values never returned after saving |
+| `GET`/`POST /api/ai/*` | Lazy-loaded Analyst Workspace API (`terminal/ai/http_api.py`, imported only on first `/api/ai/*` request): strict same origin, never takes a `/x/*` slot, 64 KiB body cap, `Cache-Control: no-store`, `HEAD`/`OPTIONS` return 405; `POST /api/ai/chat` streams SSE and cancels on socket disconnect; `POST /api/ai/turn/tool` authenticates ephemeral `X-LT-Turn-Token` in constant time |
 | `GET`/`POST /api/chat/*` | Opt-in Libre Chat (status, long-poll feed, DM threads, enable, identity, rooms, send, delete, mute, settings, read, local mutes list, local contacts, local history search, CSV/JSON export with `Cache-Control: no-store`). Same origin only (never extra origins), never takes a `/x/*` slot, `HEAD`/`OPTIONS` return 405, 16 KiB body cap, max 4 concurrent long-pollers; `terminal/chat/` is imported only after `POST /api/chat/enable` in the running process |
 
 Static files and the vendor bundle answer with an ETag (`304` when unchanged). `/api/state`, `/api/dashboards` and eligible text responses are gzip-compressed when the browser accepts gzip.
@@ -199,6 +205,14 @@ Static files and the vendor bundle answer with an ETag (`304` when unchanged). `
 - `service.py`, `http_api.py`, `static/chat.js`: `ChatService` orchestration with `Condition`-backed long-poll, the HTTP route adapter (its module docstring is the route contract), and the DOM-safe drawer (`textContent` only, no auto-loaded remote images), which opens on the chat list rather than inside a room. Live wraps and gift wraps pass a 60-per-second pre-decrypt cap per room (backfill before EOSE is exempt); inner IDs and DM rumor IDs are de-duplicated before the per-author flood cap is charged, which follows the inner author (room) or the seal author (DMs), not the one-time key. Gift wraps that do not decrypt store no row and log nothing: they only increment `dm_decrypt_failed`.
 - **Secrets.** Identity secret keys and room secrets are registered with `redact.register_secret()` at once; `redact.py` also masks `nsec1…`, `ncryptsec1…` and `ltroom1…`, and `scripts/project_check.py` flags them in publishable files. A private room's invite code is returned only by `POST /api/chat/rooms {"action": "invite_code"}` (`Cache-Control: no-store`).
 - Contacts, mentions, search and export: a local nickname (`/api/chat/contacts`) always overrides the name a key sends, and the drawer flags an unsaved key whose name matches a saved nickname or the owner's own name. `@mentions` add NIP-01 `["p", pubkey, ""]` tags (at most 16, inside the room wrap or DM rumor); unread mentions count room messages of others tagging the owner, muted and deleted ones excluded. `/api/chat/search` and `/api/chat/export` read only the local store per room or DM thread, filter muted and deleted rows, and export safe fields only (`timestamp, scope, peer, id, pubkey, author_nickname, author_name, reply_to, content, cards`); CSV cells starting with `=`, `+`, `-`, `@`, tab or carriage return are prefixed with `'`, and downloads are `Cache-Control: no-store` attachments.
+
+<!-- ai-providers-start -->
+### Analyst Workspace (`terminal/ai/`, `terminal/dpapi.py`, `terminal/keys_api.py`, `terminal/static/ai.js`)
+
+- **Zero cold-start cost & strict isolation:** `server.py` imports `terminal/ai` lazily on the first `/api/ai/*` request, and `app.js` loads `terminal/static/ai.js` only when clicking **AI** / **Keys**, pressing `Ctrl+Shift+A`, or opening a dashboard with `aiBlocks`. Workspaces (`local/ai/workspaces/<id>.json`) never write `local/state/state.json` until explicit **Save as Dashboard**.
+- **Confinement & transport rules:** Local CLIs (`claude` stream-json print mode; `agy`, `gemini`, `opencode`, `codex-acp` ACP over stdio) run inside a freshly cleared per-turn directory under `%TEMP%` outside the repo with zero ACP client capabilities (`CLIENT_CAPABILITIES = {}`), auto-denial of non-`libre-terminal` tools, and whole-tree process termination on cancel/timeout/disconnect. Loopback-only Private Mode refuses non-loopback local model endpoints before probing or running turns; BYOK cloud turns require accepting the Cloud Privacy Notice first.
+- **Data-bound outputs & verification:** `tools.py` wraps tool outputs in `<<<UNTRUSTED_DATA>>>` fences with 12 KB SEC 8-K caps (`www.sec.gov`/`data.sec.gov` only). Charts and tables bind by `tool_call_id` + column names or `calc` results (`terminal/expr.py`). `verify.py` traces written figures back to recorded payloads, and `ai.js` renders markdown via DOM `createElement`/`textContent` only (`https://` allowlisted links, no HTML/images/frames) with inline `.ai-unverified` flags.
+<!-- ai-providers-end -->
 
 ## Saved state (`local/state/state.json`)
 
@@ -316,7 +330,7 @@ Applied in memory at start; no installed file is modified.
 Examples use `python` for the environment's interpreter: `.venv-v5\Scripts\python.exe` on Windows, `.venv-v5/bin/python` elsewhere.
 
 ```
-python scripts/launcher.py test [pattern...] [--fast]  # parallel offline checks over 84 files (~50 s; --fast skips the 3 browser suites)
+python scripts/launcher.py test [pattern...] [--fast]  # parallel offline checks (~52 s; --fast skips the 3 browser suites)
 python scripts/launcher.py check                       # BOM/LF/CRLF, AST/JSON, ruff, hygiene/secrets, offline sources, state, notes
 python scripts/launcher.py snapshot [--label NAME]     # zip publishable tree to local/snapshots/ (skips if unchanged)
 python scripts/launcher.py diff [--stat]               # diff working tree against the latest snapshot
@@ -371,8 +385,8 @@ for canned answers; `fixture(provider, name)` for the sanitized JSON in `scripts
 single outbound seam `composite._transport` (used by `http_json` and `_download`), so a test needs no knowledge of a
 module's internals. `http_json` turns NaN/Infinity into None and a non-JSON body into a transient `CompositeError`.
 
-A full `test` run reports **10,507 checks across 91 test files**, all passing. The browser suites are `test_frontend.py`
-(990 checks in `frontend_checks.js`), `test_viewing.py`, `test_legend_change.py` and `test_chart_drawings.py`. The browser checks are skipped with a notice when no headless Edge or Chrome is installed.
+A full `test` run reports **11,570 checks across 99 test files** (`test_lifecycle` requires `--live`), all passing. The browser suites are `test_frontend.py`
+(1,043 checks in `frontend_checks.js`), `test_viewing.py`, `test_legend_change.py` and `test_chart_drawings.py`. The browser checks are skipped with a notice when no headless Edge or Chrome is installed.
 Each `test_*.py` runs in its own process with a temporary `local/` folder cleaned up at exit:
 
 | File | Covers |
@@ -397,7 +411,7 @@ Each `test_*.py` runs in its own process with a temporary `local/` folder cleane
 | `test_gate.py` | Release gate: G1 record and tolerance math, log scan, live G4 probes against an in-process server, exit rule, evidence file |
 | `test_harness.py` | Every fault kind through the outbound seam, fixtures, probe CLI and envelope rules |
 | `test_health.py`, `test_workflow.py` | Health runner and redaction, publishable manifest, snapshots, EOL/BOM/hygiene checks |
-| `test_frontend.py` | Runs `frontend_checks.js` (990 browser checks) headless against a temporary UI server |
+| `test_frontend.py` | Runs `frontend_checks.js` (1,043 browser checks) headless against a temporary UI server |
 | `test_viewing.py` | Every tab of every built-in dashboard in headless Edge: ticker, source, column and range picks leave the saved layout and edited flags unchanged |
 | `test_asof.py`, `test_asof_equity.py`, `test_asof_markets.py`, `test_asof_other.py`, `test_asof_rates.py` | Every `/x` route dates its answer by the newest data point it used (hand-built US and non-US inputs) or declares why it is undated |
 | `test_num.py` | Numeric boundary: finite or None, plausibility bands blank with a note, notes survive caches, strict mode rejects NaN/Inf |
@@ -415,7 +429,9 @@ Each `test_*.py` runs in its own process with a temporary `local/` folder cleane
 | `test_chat_guards.py` | Untrusted-relay and race guards: inbox lists only on their own subscription, no writes after close / leave, wraps received while locked kept for unlock, caps without EOSE, room secrets re-sealed on key change and never overwritten when unreadable |
 | `test_chat_moderation.py`, `test_chat_cards.py`, `test_chat_ib.py` | Local mutes, rate limits, flood caps, PoW; `lt-card` validation; contacts, mentions, local search and CSV/JSON export |
 | `test_chat_http.py` | `/api/chat/*`: no import while disabled, Host/Origin guards, HEAD/OPTIONS refusals, 16 KiB body cap, no `/x/*` slot, long-poll cap, no secret key in any answer or log |
-| `test_install_guard.py`, `test_logs.py`, `test_lifecycle.py`, `test_updater.py` | Install path guard (MAX_PATH), log rotation while running, live lifecycle faults on an isolated instance (`--live`), GitHub auto-updater & Start.cmd self-replacement |
+| `test_install_guard.py`, `test_logs.py`, `test_lifecycle.py`, `test_updater.py`, `test_installer.py` | Install path guard (MAX_PATH), log rotation while running, live lifecycle faults on an isolated instance (`--live`), GitHub auto-updater & Start.cmd self-replacement, Inno Setup / winget / Windows staging manifest |
+| `test_expr.py`, `test_financials_ltm.py`, `test_short_volume.py`, `test_keys_api.py` | Safe expression evaluator (`expr.py`), `/x/financials` SEC/Yahoo LTM & MRQ math, `/x/short_volume` FINRA daily Reg SHO & weekly ATS, DPAPI sealing and `/api/keys` |
+| `test_ai_engine.py`, `test_ai_security.py`, `test_ai_eval.py` | Provider config/Private Mode, SSE loops, ACP/CLI containment & process-tree teardown, workspaces & packing, turn-token bridge, injection/exfiltration & origin guards, offline financial evaluation suite |
 
 `frontend_checks.js` holds the browser-side checks (redaction, error classifier, relative dates, CSV formula
 escaping, v4 per-card override diff/merge/migration, market routing, column formats, statements, view preferences,
@@ -448,6 +464,6 @@ from openbb import obb
 obb.sec.financial_statements(symbol="MSFT").to_df()
 ```
 
-`config/mcp.example.json` shows how to register both Libre Terminal's audited `/x/*` MCP server (`libre-terminal`, running `terminal/mcp_server.py` / `launcher.py mcp` with `sources`, `as_of`, units, and plausibility checks) and OpenBB's raw MCP server (`openbb-mcp`, installed in `.venv-v5`) with an MCP-compatible client: copy it to `.mcp.json` in the project root (git-ignored, it holds an absolute path) and fill in the path.
+`config/mcp.example.json` shows how to register both Libre Terminal's audited `/x/*` MCP server (`libre-terminal`, running `terminal/mcp_server.py` / `launcher.py mcp` with `sources`, `as_of`, units, and plausibility checks — exposing 16 read-only tools standalone and adding 6 turn-scoped `workspace_*` tools when `LT_TURN_TOKEN` is set) and OpenBB's raw MCP server (`openbb-mcp`, installed in `.venv-v5`) with an MCP-compatible client: copy it to `.mcp.json` in the project root (git-ignored, it holds an absolute path) and fill in the path.
 
 The same audited `/x/*` views can also be queried from the shell via `launcher.py query <view> [key=value ...] [--json|--csv|--text]` (or `launcher.py query --list`).

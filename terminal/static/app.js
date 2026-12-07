@@ -1995,7 +1995,7 @@
     $("canvas-wrap").scrollTop = 0;
     var tab = curTab();
     paintTabs(); paintGroups();
-    if (!tab) return paintEmpty();
+    if (!tab) { paintAIBlocks(); return paintEmpty(); }
     tab.items.forEach(function (item) {
       routeItem(item);
       applyPrefs(item);
@@ -2004,15 +2004,36 @@
       S.grid.add(item, card.node, card.head, card.resize);
     });
     S.grid.layout(true);
+    paintAIBlocks();
     paintEmpty();
     remember();
     checkAll();
+  }
+  /** The brief, chart and table blocks of a dashboard saved from an Analyst Workspace, above the first tab's cards.
+   *  ai.js loads only when such a dashboard opens (never on a plain boot, never in the static demo). */
+  var aiSeq = 0;
+  function hasAIBlocks() { return !!(S.cur && Array.isArray(S.cur.aiBlocks) && S.cur.aiBlocks.length && S.cur.tabs[0] && S.cur.tabs[0].id === S.tabId); }
+  function paintAIBlocks() {
+    var seq = ++aiSeq, box = $("ai-blocks");
+    if (S.aiView) { S.aiView.destroy(); S.aiView = null; }
+    if (box) { box.textContent = ""; box.classList.add("hidden"); }
+    if (!hasAIBlocks() || !$("btn-ai")) return;
+    if (!box) {
+      box = el("div", { id: "ai-blocks", class: "ai-blocks hidden" });
+      $("canvas-wrap").insertBefore(box, $("canvas"));
+    }
+    box.classList.remove("hidden");
+    var dash = S.cur;
+    T.loadAI().then(function (ai) {
+      if (seq !== aiSeq || S.cur !== dash) return;
+      S.aiView = ai.renderSavedBlocks(box, dash.aiBlocks, dash.aiWorkspace);
+    }, function () { if (seq === aiSeq) { box.textContent = ""; box.appendChild(el("div", { class: "muted small" }, "The saved analyst blocks could not be shown (ai.js did not load).")); } });
   }
   /** Let each card decide whether it is close enough to the viewport to load. */
   function checkAll() { S.cards.forEach(function (c) { c.check(); }); }
   function paintEmpty() {
     var e = $("empty"), tab = curTab();
-    var isEmpty = !tab || !tab.items.length;
+    var isEmpty = (!tab || !tab.items.length) && !hasAIBlocks();
     e.classList.toggle("hidden", !isEmpty);
     if (!isEmpty) return;
     e.textContent = "";
@@ -2360,6 +2381,56 @@
   }
   T.openSecurity = openSecurity;
   T.openDashboard = openDashboard;
+  // read-only helpers for the Analyst Workspace (ai.js), which never reaches into this file's closures
+  T.resolveDef = resolveDef;
+  T.backendDown = backendDown;
+  /** A dashboard exported from a workspace: saved only when the user clicks "Save as Dashboard", then opened. */
+  T.saveExportedDashboard = function (id, dash) {
+    if (!dash || String(id).indexOf("user:") !== 0) return false;
+    dash = Object.assign({}, dash, { id: id, source: "user" });
+    S.state.dashboards[id] = dash;
+    paintSidebar();
+    saveNow();
+    return openDashboard(id);
+  };
+  /** What is on screen, for an analyst question: dashboard, tab, selections and cards. No keys, no writes. */
+  T.getScreenContext = function () {
+    if (!S.cur) return { dashboard: null, tab: null, params: {}, cards: [] };
+    var tab = curTab(), params = {}, secret = /key|token|secret|pass(word)?|auth/i;
+    (S.cur.groups || []).forEach(function (g) {
+      if (!g || !g.paramName || secret.test(g.paramName) || g.value == null || g.value === "") return;
+      if (!tab || tab.items.some(function (it) { return (it.groups || []).indexOf(g.name) >= 0; })) params[g.paramName] = String(g.value).slice(0, 80);
+    });
+    var cards = S.cards.map(function (c) {
+      var it = c.item || {}, p = {}, src = c.effParams ? c.effParams() : it.params || {};
+      Object.keys(src || {}).forEach(function (k) {
+        var v = src[k];
+        if (secret.test(k) || v == null || v === "" || typeof v === "object" && !Array.isArray(v)) return;
+        p[k] = Array.isArray(v) ? v.slice(0, 10).map(String) : String(v).slice(0, 80);
+      });
+      var t = c.node && c.node.querySelector ? c.node.querySelector(".w-title") : null;
+      return { uid: it.uid, widgetId: it.widgetId, backend: it.backend, title: t ? t.textContent : it.title || "", params: p };
+    });
+    return { dashboard: { id: S.cur.id, name: S.cur.name }, tab: tab ? { id: tab.id, name: tab.name } : null, params: params, cards: cards };
+  };
+  /** ai.js on demand (memoized): the drawer, workspace, saved blocks and Settings modal live there. */
+  var aiLoad = null;
+  T.loadAI = function () {
+    if (T.ai) return Promise.resolve(T.ai);
+    if (aiLoad) return aiLoad;
+    aiLoad = new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = "/static/ai.js" + (T.version ? "?v=" + encodeURIComponent(T.version) : "");
+      s.async = true;
+      s.onload = function () { if (T.ai) resolve(T.ai); else { aiLoad = null; reject(new Error("ai.js loaded without T.ai")); } };
+      s.onerror = function () { aiLoad = null; s.remove(); reject(new Error("ai.js could not be loaded")); };
+      document.head.appendChild(s);
+    });
+    return aiLoad;
+  };
+  function withAI(fn) {
+    T.loadAI().then(fn, function () { T.toast("The Analyst Workspace could not be loaded. Restart the terminal and try again."); });
+  }
   function goTo(e) {
     if (e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember);
     if (e.jump) return jumpTo(e.jump);
@@ -2679,9 +2750,15 @@
     $("btn-collapse").addEventListener("click", function () { $("sidebar").classList.add("collapsed"); $("btn-expand").classList.remove("hidden"); });
     $("btn-expand").addEventListener("click", function () { $("sidebar").classList.remove("collapsed"); $("btn-expand").classList.add("hidden"); });
     $("btn-help").addEventListener("click", openHelp);
+    var aiBtn = $("btn-ai"), keysBtn = $("btn-keys");          // not in the static demo page
+    if (aiBtn) aiBtn.addEventListener("click", function () { withAI(function (ai) { ai.toggleDrawer(); }); });
+    if (keysBtn) keysBtn.addEventListener("click", function () { withAI(function (ai) { ai.openSettings("keys"); }); });
     document.addEventListener("keydown", function (e) {
       var typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "") || (e.target && e.target.isContentEditable);
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector(".modal-bg")) openLibrary(); }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && String(e.key).toLowerCase() === "a" && $("btn-ai")) {
+        if (!document.querySelector(".modal-bg")) { e.preventDefault(); withAI(function (ai) { ai.toggleDrawer(); }); }
+      }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector(".modal-bg")) openLibrary(); }
       else if (e.key === "Escape") { var mx = document.querySelector(".w.max"); if (mx && !document.querySelector(".modal-bg")) { mx.classList.remove("max"); S.grid.layout(false); } }
       else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector(".modal-bg")) {
         if (e.key === "?") { e.preventDefault(); openHelp(); }
