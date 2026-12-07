@@ -534,6 +534,7 @@ def widgets():
     ]
     out.extend(_stage3())
     out.extend(_financials())
+    out.extend(_short_volume())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 
@@ -562,6 +563,22 @@ def _financials():
                    "options": FIN_SOURCES["options"]}],
            "Financials", ["SEC", "Yahoo Finance"], w=40, h=18, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES)
         for wid, st, name, extra in FIN_STATEMENTS]
+
+
+def _short_volume():
+    """FINRA off-exchange volume from /x/short_volume: daily Reg SHO short volume and weekly ATS / non-ATS OTC volume."""
+    return [
+        _w("x_short_volume", "Daily Short Volume (FINRA Reg SHO)", "Off-exchange (TRF/ORF) short and non-short volume per day from FINRA's "
+           "Reg SHO file (published about 6 PM ET), short % of that volume with its 20-day average, and the daily close. Includes "
+           "market-maker short sales: not short interest or net directional positioning. U.S. listings only.",
+           "chart", "/x/short_volume", SYM[:1] + [{"paramName": "mode", "value": "daily", "show": False}],
+           "Shorts & Dark Pool", ["FINRA", "Yahoo Finance"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+        _w("x_darkpool_ats", "Weekly Off-Exchange ATS/OTC Volume (FINRA)", "Shares traded each week on alternative trading systems "
+           "(dark pools) and other OTC venues, from FINRA OTC Transparency, with the week's last close. FINRA publishes these "
+           "weeks with a 2–4 week reporting lag. U.S. listings only.",
+           "chart", "/x/short_volume", SYM[:1] + [{"paramName": "mode", "value": "weekly_ats", "show": False}],
+           "Shorts & Dark Pool", ["FINRA", "Yahoo Finance"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+    ]
 
 
 def _stage3():

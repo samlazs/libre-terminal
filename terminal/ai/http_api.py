@@ -1,0 +1,218 @@
+"""/api/ai/*: the AI settings, workspaces, streamed turns and the MCP turn bridge (called by terminal/server.py).
+
+handle() answers (status, body, headers). POST /api/ai/chat answers a ChatStream instead: the server writes its
+iter_bytes() straight to the socket as Server-Sent Events (": ping" comments keep it alive) and cancels the turn when
+the page goes away. POST /api/ai/turn/tool is the only route a CLI's MCP server uses; its sole credential is the turn
+token in X-LT-Turn-Token. Every JSON answer is Cache-Control: no-store and redacted.
+"""
+
+from __future__ import annotations
+
+import json
+import queue
+import re
+import threading
+from urllib.parse import parse_qs
+
+import redact
+from composite.core.num import finite
+
+from . import providers, service, workspaces
+
+PING_S = 4.0
+NO_STORE = {"Cache-Control": "no-store"}
+TOKEN_HEADER = "X-LT-Turn-Token"
+_WS_ROUTE = re.compile(r"^/api/ai/workspaces/([a-z0-9_-]{4,40})(?:/(update|undo|redo|delete|to_dashboard))?$")
+
+
+def _hget(headers, name: str):
+    if headers is None:
+        return None
+    if isinstance(headers, dict):
+        low = name.lower()
+        return next((v for k, v in headers.items() if str(k).lower() == low), None)
+    return headers.get(name)
+
+
+def _clean(v):
+    if isinstance(v, float):
+        return finite(v)
+    if isinstance(v, dict):
+        return {str(k): _clean(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_clean(x) for x in v]
+    return v
+
+
+def dumps(obj) -> str:
+    return json.dumps(_clean(redact.redact_obj(obj)), ensure_ascii=False, allow_nan=False, default=str)
+
+
+def _ok(obj, code: int = 200):
+    return code, redact.redact_obj(obj), dict(NO_STORE)
+
+
+def _fail(code: int, kind: str, detail: str):
+    return code, {"detail": redact.redact(detail), "code": kind}, dict(NO_STORE)
+
+
+_KIND_CODE = {"input": 400, "not_found": 404, "not_covered": 400, "limit": 409, "conflict": 409, "internal": 500}
+
+
+class ChatStream:
+    """A running turn's events as SSE bytes."""
+
+    def __init__(self, turn):
+        self.turn = turn
+        self.turn_id = turn.id
+        self.q: queue.Queue = queue.Queue()
+        self.thread = None
+
+    def emit(self, event: str, data) -> None:
+        self.q.put((event, data))
+
+    def start(self, message: str, cfg: dict | None = None) -> None:
+        def work():
+            try:
+                service.run_turn(self.turn, message, self.emit, cfg)
+            finally:
+                self.q.put(None)
+        self.thread = threading.Thread(target=work, daemon=True, name=f"ai-{self.turn.id}")
+        self.thread.start()
+
+    def iter_bytes(self, ping_s: float | None = None):
+        """SSE frames until the turn ends; a ': ping' comment whenever nothing happened for ping_s seconds."""
+        wait = PING_S if ping_s is None else ping_s
+        yield b": stream open\n\n"
+        while True:
+            try:
+                item = self.q.get(timeout=wait)
+            except queue.Empty:
+                yield b": ping\n\n"
+                continue
+            if item is None:
+                return
+            event, data = item
+            yield f"event: {event}\ndata: {dumps(data)}\n\n".encode("utf-8")
+
+    def cancel(self) -> None:
+        service.cancel_turn(self.turn_id)
+
+
+def _json_body(body: bytes, headers):
+    ctype = str(_hget(headers, "Content-Type") or "").split(";", 1)[0].strip().lower()
+    if body and ctype != "application/json":
+        raise ValueError("send application/json")
+    if not body:
+        return {}
+    try:
+        obj = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("the body is not valid JSON") from None
+    if not isinstance(obj, dict):
+        raise ValueError("the body must be a JSON object")
+    return obj
+
+
+def _status(query: str) -> dict:
+    cfg = providers.load_config()
+    q = parse_qs(query or "")
+    out = {"config": cfg, "modes": list(providers.MODES), "clis": providers.detect_clis(),
+           "byok_providers": list(providers.BYOK_PROVIDERS), "local_providers": list(providers.LOCAL_PROVIDERS),
+           "cloud_notice": providers.CLOUD_NOTICE, "local_note": providers.LOCAL_NOTE, "active_turns": service.active_turns(),
+           "limits": {"cards": workspaces.MAX_CARDS, "items": workspaces.MAX_ITEMS, "steps": service.MAX_STEPS,
+                      "tool_calls": service.MAX_TOOL_CALLS, "timeout_s": service.TURN_TIMEOUT}}
+    if q.get("probe", [""])[-1] in ("1", "yes", "true"):
+        out["local"] = providers.detect_local_models(cfg)
+    try:
+        import keys_api  # noqa: PLC0415
+        out["keys"] = keys_api.list_ai_keys()
+    except Exception:  # noqa: BLE001
+        out["keys"] = []
+    return out
+
+
+def handle(method: str, path: str, query: str, body: bytes, headers, *, port: int | None = None):
+    """(status, body or ChatStream, headers) for one /api/ai/* request (Host and origin already checked)."""
+    method = (method or "").upper()
+    try:
+        if path == "/api/ai/turn/tool":
+            if method != "POST":
+                return _fail(405, "method_not_allowed", "use POST")
+            token = _hget(headers, TOKEN_HEADER)
+            try:
+                req = _json_body(body, headers)
+                res = service.tool_call(token, req.get("name"), req.get("arguments"), req.get("workspace_id"))
+            except service.AuthError as e:
+                service.audit("bridge_refused", code=e.code, reason=str(e))
+                return _fail(e.code, "unauthorized" if e.code == 401 else "forbidden", str(e))
+            return _ok(res)
+        req = _json_body(body, headers) if method == "POST" else {}
+        if path == "/api/ai/status" and method == "GET":
+            return _ok(_status(query))
+        if path == "/api/ai/config":
+            if method == "GET":
+                return _ok({"config": providers.load_config()})
+            if method == "POST":
+                cfg = providers.save_config(req.get("config", req) if isinstance(req.get("config"), dict) else req)
+                service.audit("config", mode=cfg["mode"], cli=cfg["cli"], byok_provider=cfg["byok_provider"],
+                              private_only=cfg["private_only"])
+                return _ok({"ok": True, "config": cfg})
+        if path == "/api/ai/workspaces":
+            if method == "GET":
+                return _ok({"workspaces": workspaces.list_all()})
+            if method == "POST":
+                ws = workspaces.create(req.get("title") or "")
+                return _ok({"ok": True, "workspace": workspaces.public(ws)})
+        m = _WS_ROUTE.match(path)
+        if m:
+            ws_id, action = m.group(1), m.group(2)
+            if action is None and method == "GET":
+                return _ok({"workspace": workspaces.public(workspaces.get(ws_id))})
+            if action and method == "POST":
+                if action == "update":
+                    ws = workspaces.update(ws_id, req)
+                elif action == "undo":
+                    ws = workspaces.undo(ws_id)
+                elif action == "redo":
+                    ws = workspaces.redo(ws_id)
+                elif action == "delete":
+                    workspaces.delete(ws_id)
+                    return _ok({"ok": True, "deleted": ws_id})
+                else:
+                    exp = workspaces.to_user_dashboard(workspaces.get(ws_id))
+                    return _ok({"ok": True, **exp})
+                return _ok({"ok": True, "workspace": workspaces.public(ws)})
+        if path == "/api/ai/chat" and method == "POST":
+            ws_id, message = req.get("workspace_id"), req.get("message")
+            if not isinstance(message, str) or not message.strip():
+                return _fail(400, "bad_request", "Ask a question (message).")
+            if len(message) > service.MAX_MESSAGE:
+                return _fail(400, "bad_request", f"The question is longer than {service.MAX_MESSAGE} characters.")
+            if not isinstance(ws_id, str) or not ws_id:
+                ws_id = workspaces.create(message[:60])["id"]
+            turn = service.new_turn(workspaces.check_id(ws_id), port)
+            stream = ChatStream(turn)
+            stream.start(message)
+            return 200, stream, {}
+        if path == "/api/ai/cancel" and method == "POST":
+            tid = req.get("turn_id")
+            if not isinstance(tid, str):
+                return _fail(400, "bad_request", "Send {turn_id}.")
+            return _ok({"ok": True, "cancelled": service.cancel_turn(tid)})
+        if path in ("/api/ai/status", "/api/ai/config", "/api/ai/workspaces", "/api/ai/chat", "/api/ai/cancel") or m:
+            return _fail(405, "method_not_allowed", "method not allowed here")
+        return _fail(404, "not_found", "not found")
+    except ValueError as e:
+        if isinstance(e, workspaces.WorkspaceError):
+            return _fail(_KIND_CODE.get(e.kind, 400), e.kind, str(e))
+        return _fail(400, "bad_request", str(e))
+    except service.TurnError as e:
+        return _fail(e.code, e.kind, str(e))
+    except Exception as e:  # noqa: BLE001
+        service.audit("api_error", path=path, error=f"{type(e).__name__}: {e}")
+        return _fail(500, "internal", "The AI request failed inside the terminal (details in local/logs/ai.jsonl).")
+
+
+def shutdown() -> None:
+    service.shutdown()

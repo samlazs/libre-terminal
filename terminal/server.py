@@ -448,6 +448,38 @@ def shutdown_chat() -> None:
         _chat_api.shutdown()
 
 
+# In-app API keys (/api/keys, terminal/keys_api.py): this page only (strict same origin, never an extra origin), never
+# a view slot, 16 KiB bodies, no-store answers. Loaded on the first request.
+KEYS_MAX_BODY = 16 * 1024
+
+# Grounded analyst workspaces (/api/ai/*): this page only, never a view slot, 64 KiB bodies, no-store answers.
+# terminal/ai is imported on the first /api/ai/* request, never before. /api/ai/turn/* is the loopback bridge of a
+# running turn's MCP server: Host and origin checks as for the page, and its turn token is the credential.
+AI_MAX_BODY = 64 * 1024
+_ai_api = None
+_ai_lock = threading.Lock()
+
+
+def _load_keys_api():
+    import keys_api  # noqa: PLC0415
+    return keys_api
+
+
+def _load_ai_api():
+    global _ai_api
+    with _ai_lock:
+        if _ai_api is None:
+            from ai import http_api  # noqa: PLC0415
+            _ai_api = http_api
+        return _ai_api
+
+
+def shutdown_ai() -> None:
+    """Cancel running AI turns and end their subprocesses (no-op when terminal/ai was never loaded)."""
+    if _ai_api is not None:
+        sys.modules["ai"].shutdown_ai()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = f"TerminalUI/{VERSION}"
     protocol_version = "HTTP/1.1"
@@ -675,6 +707,59 @@ class Handler(BaseHTTPRequestHandler):
         code, obj, headers = _load_chat_api().handle(self.command, path, query, body, log=log)
         return self._chat_reply(code, obj, headers)
 
+    def _keys(self):
+        """/api/keys: this page only (strict same origin; TERMINAL_EXTRA_ORIGINS never counts). Called after _guard()."""
+        body = b""
+        if self.command == "POST":
+            body = self._body(KEYS_MAX_BODY)
+            if body is None:
+                self.close_connection = True
+                return self._chat_reply(413, {"detail": "Request body too large.", "code": "too_large"})
+        if not self._same_origin():
+            return self._chat_reply(403, {"detail": "cross-origin request refused", "code": "forbidden"})
+        code, headers, obj = _load_keys_api().handle_request(self.command, self.path, self.headers, self.headers.get("Host"), body)
+        extra = {k: v for k, v in (headers or {}).items() if k not in ("Content-Type", "Cache-Control", "X-Content-Type-Options")}
+        return self._chat_reply(code, obj, extra)
+
+    def _ai(self, path: str):
+        """/api/ai/*: this page (or a turn's loopback MCP bridge), never an extra origin, never a view slot."""
+        if not self._same_origin():
+            return self._chat_reply(403, {"detail": "cross-origin request refused", "code": "forbidden"})
+        body = b""
+        if self.command == "POST":
+            body = self._body(AI_MAX_BODY)
+            if body is None:
+                self.close_connection = True
+                return self._chat_reply(413, {"detail": "Request body too large.", "code": "too_large"})
+        query = self.path.split("?", 1)[1] if "?" in self.path else ""
+        port = int(self.server.server_address[1])
+        code, obj, headers = _load_ai_api().handle(self.command, path, query, body, self.headers, port=port)
+        if hasattr(obj, "iter_bytes"):
+            return self._event_stream(obj)
+        return self._chat_reply(code, obj, {k: v for k, v in (headers or {}).items() if k != "Cache-Control"})
+
+    def _event_stream(self, stream):
+        """Server-Sent Events straight to the socket (no Content-Length, no gzip); the turn is cancelled as soon as the
+        page goes away (a write fails) and the connection closes when the turn ends."""
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache, no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.flush()
+            for chunk in stream.iter_bytes():
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except ABORTS + (TimeoutError, OSError):
+            stream.cancel()
+        finally:
+            if stream.thread is not None and stream.thread.is_alive():
+                stream.cancel()
+
     # ---- routes --------------------------------------------------------
     def do_OPTIONS(self):
         """Only a preflight from an extra origin for a read (/widgets.json, /x/*) is answered; writes stay refused."""
@@ -698,6 +783,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/chat/"):
             return self._chat(path)
+        if path == "/api/keys":
+            return self._keys()
+        if path.startswith("/api/ai/"):
+            return self._ai(path)
         if path in ("/", "/index.html"):
             return self._file(STATIC / "index.html", headers={"Content-Security-Policy": content_security_policy()})
         if path == "/api/config":
@@ -773,6 +862,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self._guard():
                 return None
             return self._json(405, {"detail": "HEAD is not supported for views; use GET."}, headers={"Allow": "GET"})
+        if path == "/api/keys" or path.startswith("/api/ai/"):
+            if not self._guard():
+                return None
+            return self._chat_reply(405, {"detail": "HEAD is not supported here; use GET or POST.", "code": "method_not_allowed"},
+                                    headers={"Allow": "GET, POST"})
         return self.do_GET()
 
     def _body(self, limit: int):
@@ -791,6 +885,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/chat/"):
             return self._chat(path)
+        if path == "/api/keys":
+            return self._keys()
+        if path.startswith("/api/ai/"):
+            return self._ai(path)
         if path == "/api/services/restart":
             if not self._same_origin():
                 return self._json(403, {"detail": "cross-origin request refused"})
@@ -856,6 +954,9 @@ class Handler(BaseHTTPRequestHandler):
                 if is_current:
                     if rc == 0:
                         log(f"data services restart completed (target={target})")
+                        keys_mod = sys.modules.get("keys_api")
+                        if keys_mod is not None:
+                            keys_mod.clear_restart_needed()
                         try:
                             composite.warm(force=True)
                         except Exception:  # noqa: BLE001
@@ -994,6 +1095,7 @@ def main():
     finally:
         prune_stop.set()
         shutdown_chat()
+        shutdown_ai()
         httpd.server_close()
 
 

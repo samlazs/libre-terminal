@@ -89,6 +89,10 @@ PROVIDERS = {
     # one download at a time, and an unreachable site is skipped for 2 min
     "shiller":     dict(timeout=20, attempts=1, retry_on=(), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=BROWSER_UA),
+    # FINRA's public CDN (daily Reg SHO short volume files, ~0.5 MB each): four at a time, one retry; a missing day's
+    # file answers 404 (weekend, holiday, not yet published) and is never retried
+    "finra_cdn":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
+                        cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -125,6 +129,8 @@ def provider_of(url: str) -> str:
         return "investing"
     if host.endswith("shillerdata.com"):
         return "shiller"
+    if host == "cdn.finra.org":
+        return "finra_cdn"
     return "default"
 
 

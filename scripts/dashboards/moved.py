@@ -198,12 +198,16 @@ MOVED_UIDS = {
         },
     },
     # Company > Financials: the three statements are the Terminal's own /x/financials cards (SEC / Yahoo with LTM or MRQ);
-    # settings saved on the former backend statement cards do not carry over
+    # settings saved on the former backend statement cards do not carry over. Company > Shorts & Dark Pool: the FINRA
+    # short volume and weekly ATS/OTC charts open the tab, so the backend cards move two places down
     "1.6": {
         "d:eq-company": {
             "financials-0": None,
             "financials-1": None,
             "financials-2": None,
+            "shorts-dark-pool-0": "shorts-dark-pool-2",
+            "shorts-dark-pool-1": "shorts-dark-pool-3",
+            "shorts-dark-pool-2": "shorts-dark-pool-4",
         },
     },
 }

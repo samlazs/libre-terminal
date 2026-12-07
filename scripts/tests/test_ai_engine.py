@@ -1,0 +1,755 @@
+"""AI workspace engine (terminal/ai/*), offline: providers (config, CLI detection, Private Mode), the streaming HTTP
+adapters (OpenAI-compatible and Anthropic SSE, mocked) and the Cloud Privacy Notice gate, the CLI/ACP client against
+fake agents (empty external working folder, no fs/terminal capability, turn token only in the environment, permission
+auto-deny, whole-tree teardown), workspaces (CRUD, packing, 8-card cap, undo/redo, export without state.json), the
+SSE route with pings, cancel and disconnect, HEAD refusals, lazy import, and the MCP turn-token bridge.
+"""
+
+import http.client
+import json
+import os
+import shutil
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+
+from _common import ROOT, TMP_LOCAL, check, done, make_tmp_dir
+
+SCRATCH_HOME = make_tmp_dir("home-")
+os.environ["USERPROFILE"] = str(SCRATCH_HOME)           # Path.home() -> scratch (keys_api's default settings path)
+os.environ["HOME"] = str(SCRATCH_HOME)
+os.environ.pop("LT_TURN_TOKEN", None)
+
+import composite  # noqa: E402
+import local_paths  # noqa: E402
+import server  # noqa: E402
+
+check("ai" not in sys.modules and "ai.http_api" not in sys.modules, "importing the UI server does not import terminal/ai")
+check("chat" not in sys.modules, "importing the UI server does not import the chat package")
+check(local_paths.AI_DIR.resolve().is_relative_to(TMP_LOCAL.resolve()), "the AI folder is the temporary local/ folder")
+
+import httpx  # noqa: E402
+import mcp_server as M  # noqa: E402
+
+check("ai" not in sys.modules, "importing mcp_server does not import terminal/ai either")
+
+# ---- fixtures: dashboards.json and fake views (strict contract mode is on)
+DASH = {"generated": "2026-12-01", "dashboards": [
+    {"id": "d:equity", "name": "Equity Research", "groups": [{"name": "Symbol", "paramName": "symbol", "value": "AAPL"}], "tabs": [
+        {"id": "overview", "name": "Overview", "items": [
+            {"uid": "o-1", "widgetId": "x_snapshot", "backend": "x", "w": 12, "h": 14, "params": {}, "groups": ["Symbol"], "name": "Snapshot"},
+            {"uid": "o-2", "widgetId": "equity_price_historical_yfinance_obb", "backend": "v5", "w": 20, "h": 12,
+             "params": {"symbol": "AAPL", "interval": "1d"}, "groups": ["Symbol"], "name": "Price history"}]}]}],
+    "titles": {"equity_price_historical_yfinance_obb": "Price history"}}
+local_paths.DASHBOARDS_FILE.parent.mkdir(parents=True, exist_ok=True)
+local_paths.DASHBOARDS_FILE.write_text(json.dumps(DASH), encoding="utf-8")
+
+SEC_SRC = [{"name": "SEC", "detail": "EDGAR XBRL financial statements", "url": "https://www.sec.gov/edgar/search/"}]
+seen = {}
+
+
+def fake_financials(symbol="AAPL", statement="income", period="annual", source="auto", limit=10, **_):
+    seen["financials"] = dict(symbol=symbol, statement=statement, period=period, source=source, limit=limit)
+    rows = [{"period": "FY2024", "date": "2024-09-28", "revenue": 391035.0, "net_income": 93736.0},
+            {"period": "FY2023", "date": "2023-09-30", "revenue": 383285.0, "net_income": 96995.0},
+            {"period": "FY2022", "date": "2022-09-24", "revenue": 394328.0, "net_income": 99803.0}]
+    return {"results": rows, "as_of": "2024-09-28", "currency": "USD", "convention": "USD millions", "sources": SEC_SRC}
+
+
+composite.ROUTES.update({"financials": fake_financials})
+
+
+class Srv(server.ThreadingHTTPServer):
+    daemon_threads = True
+
+
+httpd = Srv(("127.0.0.1", 0), server.Handler)
+port = httpd.server_address[1]
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+HOST = f"127.0.0.1:{port}"
+ORIGIN = f"http://{HOST}"
+
+
+def full(method, path, body=None, headers=None, timeout=30):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    h = {"Host": HOST}
+    h.update(headers or {})
+    if isinstance(body, (dict, list)):
+        body = json.dumps(body).encode("utf-8")
+        h.setdefault("Content-Type", "application/json")
+    try:
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        raw = r.read()
+        return r.status, {k.lower(): v for k, v in r.getheaders()}, raw
+    finally:
+        c.close()
+
+
+def jcall(method, path, body=None, headers=None):
+    code, hs, raw = full(method, path, body, headers)
+    return code, hs, (json.loads(raw) if raw else None)
+
+
+# ---- HEAD and lazy import over HTTP
+for p in ("/api/ai/status", "/api/keys", "/api/ai/workspaces"):
+    code, hs, _ = full("HEAD", p)
+    check(code == 405 and hs.get("allow") == "GET, POST", f"HEAD {p}: 405 with Allow: GET, POST ({code}, {hs.get('allow')})")
+check("ai" not in sys.modules, "HEAD refusals do not load terminal/ai")
+code, hs, st = jcall("GET", "/api/ai/status", headers={"Origin": ORIGIN})
+check(code == 200 and hs.get("cache-control") == "no-store", f"/api/ai/status answers no-store ({code}, {hs.get('cache-control')})")
+check("ai" in sys.modules and "chat" not in sys.modules, "terminal/ai loaded on the first /api/ai/* request, chat still not")
+
+from ai import acp_client, http_api, http_client, providers, service, tools, verify, workspaces  # noqa: E402
+
+check(st["config"]["mode"] == "acp" and st["config"]["private_only"] is True and st["config"]["cloud_notice_accepted"] is False,
+      "default config: CLI mode, Private Mode on, cloud notice not accepted")
+check({c["id"] for c in st["clis"]} == {"claude", "agy", "gemini", "opencode", "codex-acp"}, "status lists the five CLIs")
+check(st["limits"]["cards"] == 8, "status names the 8-card limit")
+
+# ---- providers
+cfg = providers.load_config()
+check(cfg == providers.DEFAULTS, "load_config: defaults when no file")
+cfg = providers.save_config({"mode": "local", "local_provider": "lmstudio", "local_endpoint": "http://localhost:1234", "local_model": "qwen2.5-14b"})
+check(cfg["mode"] == "local" and json.loads(providers.config_path().read_text(encoding="utf-8"))["local_model"] == "qwen2.5-14b",
+      "save_config writes local/ai/config.json")
+check(providers.config_path().resolve().is_relative_to(local_paths.AI_DIR.resolve()), "config lives under local/ai")
+for bad in ({"mode": "cloud"}, {"cli": "bash"}, {"private_only": "no"}, {"nope": 1}, {"local_model": "x\ny"},
+            {"local_endpoint": "http://192.168.1.20:11434"}, {"local_endpoint": "file:///etc/passwd"},
+            {"byok_base_url": "http://api.example.com/v1"}, {"byok_base_url": "https://user:pw@api.example.com/v1"}):
+    try:
+        providers.save_config(bad)
+        check(False, f"save_config refuses {bad}")
+    except ValueError:
+        check(True, f"save_config refuses {bad}")
+check(providers.load_config()["local_model"] == "qwen2.5-14b", "a refused save leaves the config unchanged")
+cfg = providers.save_config({"private_only": False, "local_endpoint": "http://192.168.1.20:11434"})
+check(cfg["local_endpoint"] == "http://192.168.1.20:11434", "a LAN endpoint is allowed only with Private Mode off")
+try:
+    providers.save_config({"private_only": True})
+    check(False, "turning Private Mode on with a LAN endpoint is refused")
+except ValueError:
+    check(True, "turning Private Mode on with a LAN endpoint is refused")
+providers.save_config({"local_endpoint": "http://127.0.0.1:11434", "private_only": True, "local_provider": "ollama"})
+check(providers.is_loopback_url("http://127.0.0.1:1") and providers.is_loopback_url("http://localhost:2")
+      and providers.is_loopback_url("http://[::1]:3") and not providers.is_loopback_url("http://10.0.0.2:4")
+      and not providers.is_loopback_url("http://127.0.0.1.evil.example/"), "loopback detection")
+
+USERS_DIR = "C:" + "\\" + "Us" + "ers" + "\\someone\\AppData\\Roaming\\npm\\"
+fake_paths = {"claude": USERS_DIR + "claude.cmd", "gemini": "/home/someone/.local/bin/gemini"}
+clis = providers.detect_clis(which=lambda exe: fake_paths.get(exe))
+text = json.dumps(clis)
+check([c["id"] for c in clis if c["available"]] == ["claude", "gemini"], "detect_clis: available where found on PATH")
+check("Us" + "ers" not in text and "someone" not in text and "home" not in text, "detect_clis never returns a machine path")
+check(all(set(c) == {"id", "label", "available", "command", "note"} and "/" not in c["command"] and "\\" not in c["command"]
+          for c in clis), "detect_clis rows: id, label, available, bare command, note")
+check("someone" not in json.dumps(st), "the status answer carries no machine path")
+
+asked = []
+
+
+def fake_get(url, timeout):
+    asked.append((url, timeout))
+    if ":11434" in url:
+        return {"models": [{"name": "llama3.1:8b"}, {"name": "qwen2.5:14b"}]}
+    raise OSError("refused")
+
+
+lm = providers.detect_local_models({"local_provider": "ollama", "local_endpoint": "http://127.0.0.1:11434", "private_only": True}, get=fake_get)
+by = {p["id"]: p for p in lm["providers"]}
+check(by["ollama"]["available"] and by["ollama"]["models"] == ["llama3.1:8b", "qwen2.5:14b"], "Ollama models listed")
+check(not by["lmstudio"]["available"] and by["lmstudio"]["models"] == [], "LM Studio not running: not available")
+check({u for u, _ in asked} == {"http://127.0.0.1:11434/api/tags", "http://127.0.0.1:1234/v1/models"}, f"probes: loopback tags/models ({asked})")
+check(all(t <= 2.0 for _, t in asked), "short probe timeouts")
+check("tool" in lm["note"].lower() and "small" in lm["note"].lower(), "honest capability note for small local models")
+asked.clear()
+lm = providers.detect_local_models({"local_provider": "ollama", "local_endpoint": "http://192.168.1.20:11434", "private_only": True}, get=fake_get)
+check(not any("192.168" in u for u, _ in asked), "Private Mode: a LAN endpoint is never contacted")
+check("Private Mode" in {p["id"]: p for p in lm["providers"]}["ollama"].get("error", ""), "the refused endpoint says why")
+asked.clear()
+providers.detect_local_models({"local_provider": "lmstudio", "local_endpoint": "http://127.0.0.1:1234/v1", "private_only": True}, get=fake_get)
+check("http://127.0.0.1:1234/v1/models" in {u for u, _ in asked}, "LM Studio /v1 endpoint does not double /v1")
+
+# ---- http_client: OpenAI-compatible SSE with a tool call, mocked
+
+def sse(*chunks) -> bytes:
+    return "".join(f"data: {json.dumps(c) if not isinstance(c, str) else c}\n\n" for c in chunks).encode("utf-8")
+
+
+reqs = []
+
+
+def openai_handler(request):
+    body = json.loads(request.content)
+    reqs.append((request, body))
+    if len(reqs) == 1:
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+            {"choices": [{"delta": {"content": "Let me compute. "}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_a", "function": {"name": "calc", "arguments": "{\"expr"}}]}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "ession\": \"391035 / 383285 - 1\"}"}}]}}]},
+            {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}, "[DONE]"))
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+        {"choices": [{"delta": {"content": "Revenue grew "}}]}, {"choices": [{"delta": {"content": "2.02%."}}]},
+        {"choices": [{"delta": {}, "finish_reason": "stop"}]}, "[DONE]"))
+
+
+events = []
+executed = []
+
+
+def execute(name, args):
+    executed.append((name, args))
+    payload = tools.calc(args["expression"])
+    return "t1", tools.fence(name, "t1", payload), False
+
+
+target = {"api": "openai", "base_url": "https://openrouter.ai/api/v1", "model": "m", "key": "sk-or-v1-TESTKEY-0123456789abcdef",
+          "provider": "openrouter", "cloud": True}
+res = http_client.run_chat(
+    target, "SYS", [{"role": "user", "content": "growth?"}], tools.tool_specs(True), execute, lambda e, d: events.append((e, d)),
+    threading.Event(), transport=httpx.MockTransport(openai_handler))
+check(res["text"] == "Revenue grew 2.02%." and res["steps"] == 1 and res["stopped"] is None, f"OpenAI-compatible loop ({res})")
+check(executed == [("calc", {"expression": "391035 / 383285 - 1"})], "streamed tool-call arguments reassembled")
+check([d["delta"] for e, d in events if e == "text"] == ["Let me compute. ", "Revenue grew ", "2.02%."], "text deltas streamed")
+r0, b0 = reqs[0]
+check(str(r0.url) == "https://openrouter.ai/api/v1/chat/completions" and r0.headers["authorization"] == "Bearer " + target["key"],
+      "POST /chat/completions with the bearer key")
+check(b0["stream"] is True and b0["messages"][0] == {"role": "system", "content": "SYS"} and len(b0["tools"]) == 22
+      and b0["tools"][0]["type"] == "function", "system prompt and 22 function tools sent")
+tool_msg = reqs[1][1]["messages"][-1]
+check(tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_a" and "<<<UNTRUSTED_DATA tool=calc" in tool_msg["content"],
+      "tool answer sent back fenced as untrusted data")
+check(reqs[1][1]["messages"][-2]["tool_calls"][0]["function"]["name"] == "calc", "assistant tool call echoed")
+
+# ---- Anthropic SSE
+areqs = []
+
+
+def anthropic_handler(request):
+    body = json.loads(request.content)
+    areqs.append((request, body))
+    if len(areqs) == 1:
+        evs = [("message_start", {"type": "message_start", "message": {"id": "m1"}}),
+               ("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+               ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Checking."}}),
+               ("content_block_start", {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "calc", "input": {}}}),
+               ("content_block_delta", {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"expression\": \"2+"}}),
+               ("content_block_delta", {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "2\"}"}}),
+               ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}}), ("message_stop", {"type": "message_stop"})]
+    else:
+        evs = [("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "It is 4."}}),
+               ("message_stop", {"type": "message_stop"})]
+    raw = "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in evs).encode()
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=raw)
+
+
+executed.clear()
+atarget = dict(target, api="anthropic", base_url="https://api.anthropic.com/v1", provider="anthropic", key="sk-ant-TESTKEY-0123456789")
+res = http_client.run_chat(atarget, "SYS", [{"role": "user", "content": "2+2"}], tools.tool_specs(False), execute, lambda e, d: None,
+                           threading.Event(), transport=httpx.MockTransport(anthropic_handler))
+ra, ba = areqs[0]
+check(res["text"] == "It is 4." and executed == [("calc", {"expression": "2+2"})], f"Anthropic loop with input_json_delta ({res})")
+check(str(ra.url) == "https://api.anthropic.com/v1/messages" and ra.headers["x-api-key"] == atarget["key"]
+      and ra.headers["anthropic-version"] == http_client.ANTHROPIC_VERSION, "Anthropic headers")
+check(ba["system"] == "SYS" and "input_schema" in ba["tools"][0] and len(ba["tools"]) == 16, "system and 16 read-only tools (no workspace)")
+blk = areqs[1][1]["messages"]
+check(blk[-2]["content"][-1] == {"type": "tool_use", "id": "toolu_1", "name": "calc", "input": {"expression": "2+2"}}
+      and blk[-1]["content"][0]["tool_use_id"] == "toolu_1", "tool_use / tool_result pairing")
+
+cancel = threading.Event()
+cancel.set()
+res = http_client.run_chat(target, "S", [{"role": "user", "content": "x"}], [], execute, lambda e, d: None, cancel,
+                           transport=httpx.MockTransport(openai_handler))
+check(res["stopped"] == "cancelled", "a cancelled turn stops before any request")
+
+
+def http_error(request):
+    return httpx.Response(401, content=b'{"error": "bad key sk-or-v1-TESTKEY-0123456789abcdef"}')
+
+
+try:
+    http_client.run_chat(target, "S", [{"role": "user", "content": "x"}], [], execute, lambda e, d: None, threading.Event(),
+                         transport=httpx.MockTransport(http_error))
+    check(False, "a 401 raises AIError")
+except http_client.AIError as e:
+    check(e.kind == "input" and "refused" in e.message, "a 401 becomes a typed input error")
+
+# URL rules and the Cloud Privacy Notice gate
+for url, local, priv, ok in (("https://api.example.com/v1", False, True, True), ("http://api.example.com/v1", False, True, False),
+                             ("http://127.0.0.1:11434", True, True, True), ("http://192.168.0.9:11434", True, True, False),
+                             ("http://192.168.0.9:11434", True, False, True), ("https://u:p@x.example/v1", False, True, False)):
+    try:
+        http_client.validate_url(url, local=local, private_only=priv)
+        got = True
+    except http_client.AIError:
+        got = False
+    check(got == ok, f"validate_url({url}, local={local}, private_only={priv}) -> {ok}")
+byok = dict(providers.DEFAULTS, mode="byok", byok_provider="openrouter", byok_model="some/model")
+try:
+    http_client.resolve_target(byok, get_key=lambda p: "sk-or-v1-abcdefghijklmnop")
+    check(False, "cloud turn refused before the notice is accepted")
+except http_client.AIError as e:
+    check(e.kind == "input" and "cloud_notice_required" in e.message, "cloud turn refused until the Cloud Privacy Notice is accepted")
+keys_seen = []
+t = http_client.resolve_target(dict(byok, cloud_notice_accepted=True), get_key=lambda p: keys_seen.append(p) or "sk-or-v1-abcdefghijklmnop")
+check(t["cloud"] and t["base_url"] == "https://openrouter.ai/api/v1" and keys_seen == ["openrouter"], "accepted: key read on use")
+try:
+    http_client.resolve_target(dict(byok, cloud_notice_accepted=True), get_key=lambda p: None)
+    check(False, "missing key refused")
+except http_client.AIError as e:
+    check(e.kind == "input" and "key" in e.message, "missing key: typed input error")
+lt = http_client.resolve_target(dict(providers.DEFAULTS, mode="local", local_model="qwen2.5:14b"))
+check(lt == {"api": "openai", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:14b", "key": None, "provider": "ollama",
+             "cloud": False}, "local target: loopback, no key, no notice needed")
+lt2 = http_client.resolve_target(dict(providers.DEFAULTS, mode="local", local_provider="lmstudio", local_endpoint="http://127.0.0.1:1234/v1",
+                                      local_model="m"))
+check(lt2["base_url"] == "http://127.0.0.1:1234/v1", "resolve_target keeps single /v1 suffix")
+try:
+    http_client.resolve_target(dict(providers.DEFAULTS, mode="local", local_model="m", local_endpoint="http://10.1.2.3:11434"))
+    check(False, "Private Mode refuses a LAN local endpoint at turn time")
+except http_client.AIError as e:
+    check("Private Mode" in e.message, "Private Mode refuses a LAN local endpoint at turn time")
+
+# ---- acp_client
+wd = acp_client.workdir()
+check(not str(wd.resolve()).lower().startswith(str(ROOT.resolve()).lower()) and wd.name.startswith("libre-terminal-ai-workdir-"),
+      "working folder outside the project tree")
+wd.mkdir(parents=True, exist_ok=True)
+(wd / "leftover.txt").write_text("x", encoding="utf-8")
+wd2 = acp_client.prepare_workdir()
+check(wd2 == wd and list(wd.iterdir()) == [], "prepare_workdir empties the folder")
+check(acp_client.CLIENT_CAPABILITIES == {}, "zero client capabilities")
+TOKEN = "lt-test-token-" + "Q" * 30
+fake_which = {"claude": "/opt/bin/claude", "agy": "/opt/bin/agy", "gemini": "/opt/bin/gemini", "opencode": "/opt/bin/opencode",
+              "codex-acp": "/opt/bin/codex-acp"}.get
+cfgp = acp_client.write_mcp_config(wd)
+cfg_text = cfgp.read_text(encoding="utf-8")
+cfg_json = json.loads(cfg_text)
+check(list(cfg_json["mcpServers"]) == ["libre-terminal"] and cfg_json["mcpServers"]["libre-terminal"]["args"][0].endswith("mcp_server.py"),
+      "MCP config: only the Libre Terminal server")
+check("env" not in cfg_json["mcpServers"]["libre-terminal"] and "LT_TURN_TOKEN" not in cfg_text and TOKEN not in cfg_text,
+      "MCP config on disk carries no token and no env")
+argv = acp_client.build_command("claude", cfgp, which=fake_which)
+check(argv[:2] == ["/opt/bin/claude", "-p"] and "--bare" not in argv, "claude print mode, never --bare")
+for flag in ("--strict-mcp-config", "--no-session-persistence", "--include-partial-messages", "--verbose"):
+    check(flag in argv, f"claude argv has {flag}")
+check(argv[argv.index("--tools") + 1] == "" and argv[argv.index("--allowedTools") + 1] == "mcp__libre-terminal__*"
+      and argv[argv.index("--setting-sources") + 1] == "project" and argv[argv.index("--output-format") + 1] == "stream-json",
+      "claude: no built-in tools, only LT MCP tools allowed, project settings only")
+for cid, tail in (("agy", ["acp"]), ("gemini", ["--acp"]), ("opencode", ["acp"]), ("codex-acp", [])):
+    a = acp_client.build_command(cid, which=fake_which)
+    check(a == [fake_which(cid)] + tail, f"{cid} argv {a}")
+try:
+    acp_client.build_command("agy", which=lambda e: None)
+    check(False, "missing CLI raises")
+except RuntimeError:
+    check(True, "missing CLI raises RuntimeError")
+env = acp_client.child_env(TOKEN, port, base={"PATH": "x", "LT_TURN_TOKEN": "stale"})
+check(env["LT_TURN_TOKEN"] == TOKEN and env["TERMINAL_UI_PORT"] == str(port) and env["PATH"] == "x", "token and port only in the child env")
+
+FAKE = make_tmp_dir("agents-") / "fake_agent.py"
+FAKE.write_text(r'''
+import json, os, subprocess, sys, time
+mode, log = sys.argv[1], sys.argv[2]
+def w(obj):
+    sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
+def rec(obj):
+    with open(log, "a", encoding="utf-8") as f: f.write(json.dumps(obj) + "\n")
+def read():
+    line = sys.stdin.readline()
+    if not line: sys.exit(0)
+    return json.loads(line)
+def ask(i, method, params):
+    w({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
+    m = read()
+    rec({"answer": i, "msg": m})
+if mode == "claude":
+    data = sys.stdin.read()
+    rec({"stdin_len": len(data), "head": data[:40], "env_token": os.environ.get("LT_TURN_TOKEN"), "argv": sys.argv, "cwd": os.getcwd()})
+    w({"type": "system", "subtype": "init"})
+    for t in ("Hi ", "there"):
+        w({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": t}}})
+    w({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "mcp__libre-terminal__calc", "input": {}}]}})
+    w({"type": "result", "subtype": "success", "is_error": False, "result": "Hi there"})
+    sys.exit(0)
+while True:
+    m = read()
+    meth = m.get("method")
+    if meth == "initialize":
+        rec({"init": m["params"]}); w({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif meth == "session/new":
+        rec({"new": m["params"], "env_token": os.environ.get("LT_TURN_TOKEN"), "port": os.environ.get("TERMINAL_UI_PORT"),
+             "argv": sys.argv, "cwd": os.getcwd()})
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s1"}})
+    elif meth == "session/prompt":
+        if mode == "hang":
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+            rec({"grandchild": child.pid})
+            time.sleep(120)
+        ask(900, "fs/read_text_file", {"sessionId": "s1", "path": "../../local/state/state.json"})
+        ask(901, "terminal/create", {"sessionId": "s1", "command": "cmd", "args": ["/c", "dir"]})
+        opts = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}]
+        ask(902, "session/request_permission", {"sessionId": "s1", "toolCall": {"toolCallId": "a", "title": "Run shell: del *", "kind": "execute"}, "options": opts})
+        ask(903, "session/request_permission", {"sessionId": "s1", "toolCall": {"toolCallId": "b", "title": "mcp__libre-terminal__company_snapshot", "kind": "fetch"}, "options": opts})
+        ask(904, "session/request_permission", {"sessionId": "s1", "toolCall": {"toolCallId": "c", "title": "mcp__other__read_file", "kind": "read"}, "options": opts})
+        for t in ("Hello ", "world"):
+            w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": t}}}})
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}})
+''', encoding="utf-8")
+
+
+def log_lines(p):
+    return [json.loads(x) for x in Path(p).read_text(encoding="utf-8").splitlines()] if Path(p).exists() else []
+
+
+LOG = make_tmp_dir("acp-") / "log.jsonl"
+deltas, denials = [], []
+res = acp_client.run_acp([sys.executable, str(FAKE), "normal", str(LOG)], "What is AAPL's revenue?", token=TOKEN, port=port,
+                         emit=lambda e, d: deltas.append(d.get("delta")) if e == "text" else None,
+                         log=lambda ev, **f: denials.append((ev, f)), timeout=60)
+lines = log_lines(LOG)
+init = next(x["init"] for x in lines if "init" in x)
+new = next(x for x in lines if "new" in x)
+answers = {x["answer"]: x["msg"] for x in lines if "answer" in x}
+check(res["text"] == "Hello world" and res["stop_reason"] == "end_turn" and res["error"] is None, f"ACP turn text ({res})")
+check(deltas == ["Hello ", "world"], "ACP chunks streamed")
+check(init["clientCapabilities"] == {} and '"fs"' not in json.dumps(init) and '"terminal"' not in json.dumps(init),
+      "initialize advertises no fs / terminal capability")
+srv = new["new"]["mcpServers"]
+check(len(srv) == 1 and srv[0]["name"] == "libre-terminal" and srv[0]["args"][0].endswith("mcp_server.py") and srv[0]["env"] == [],
+      "session/new attaches only the Libre Terminal MCP server, with no env")
+check(new["env_token"] == TOKEN and new["port"] == str(port), "the token reaches the agent through its environment")
+check(TOKEN not in json.dumps(new["argv"]) and TOKEN not in json.dumps(new["new"]) and TOKEN not in json.dumps(init),
+      "the token is never on the command line or in the protocol")
+check(Path(new["cwd"]).resolve() == acp_client.workdir().resolve() == Path(new["new"]["cwd"]).resolve(), "agent runs in the empty working folder")
+check("error" in answers[900] and "error" in answers[901], "fs/* and terminal/* requests answered with an error")
+check(answers[902]["result"]["outcome"] == {"outcome": "selected", "optionId": "no"}, "shell permission auto-denied")
+check(answers[903]["result"]["outcome"] == {"outcome": "selected", "optionId": "yes"}, "Libre Terminal MCP tool allowed")
+check(answers[904]["result"]["outcome"]["optionId"] == "no", "another MCP server's tool denied")
+check({"fs/read_text_file", "terminal/create"} <= set(res["denied"]) and len(res["denied"]) == 4, f"denials reported ({res['denied']})")
+check(len([d for d in denials if d[0] == "acp_denied"]) == 4, "every denial logged")
+
+
+def alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000 | 0x00100000, False, pid)
+        if not h:
+            return False
+        try:
+            return k.WaitForSingleObject(h, 0) == 0x102
+        finally:
+            k.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+LOG2 = make_tmp_dir("acp-") / "log.jsonl"
+cancel = threading.Event()
+procs = []
+out = {}
+th = threading.Thread(target=lambda: out.update(acp_client.run_acp([sys.executable, str(FAKE), "hang", str(LOG2)], "x", token=TOKEN,
+                                                                     port=port, cancel=cancel, timeout=60, on_proc=procs.append)))
+th.start()
+gpid = None
+for _ in range(100):
+    gpid = next((x["grandchild"] for x in log_lines(LOG2) if "grandchild" in x), None)
+    if gpid:
+        break
+    time.sleep(0.1)
+check(gpid and alive(gpid), "the hanging agent started a grandchild process")
+t0 = time.time()
+cancel.set()
+th.join(30)
+check(not th.is_alive() and out.get("stopped") == "cancelled", f"cancel ends the ACP turn ({out.get('stopped')})")
+for _ in range(50):
+    if not alive(gpid) and procs[0].poll() is not None:
+        break
+    time.sleep(0.1)
+check(procs[0].poll() is not None and not alive(gpid), f"cancel ends the whole process tree in {time.time() - t0:.1f}s (no orphan)")
+
+LOG3 = make_tmp_dir("cli-") / "log.jsonl"
+long_prompt = "Q" * 9500 + " end"
+res = acp_client.run_claude([sys.executable, str(FAKE), "claude", str(LOG3)], long_prompt, token=TOKEN, port=port, timeout=60)
+rec = log_lines(LOG3)[0]
+check(res["text"] == "Hi there" and res["error"] is None and res["denied"] == [], f"stream-json turn ({res})")
+check(rec["stdin_len"] == len(long_prompt) and rec["env_token"] == TOKEN and TOKEN not in json.dumps(rec["argv"]),
+      "a 9,500-character prompt goes through stdin; token only in the env")
+
+# ---- workspaces
+ws = workspaces.create("AAPL deep dive")
+wid = ws["id"]
+check(workspaces.ID_RE.match(wid) and (local_paths.AI_DIR / "workspaces" / f"{wid}.json").exists(), "workspace file under local/ai/workspaces")
+check(workspaces.get(wid)["title"] == "AAPL deep dive" and workspaces.list_all()[0]["id"] == wid, "get and list")
+ws, cid = workspaces.add_card(wid, {"widgetId": "x_snapshot", "backend": "x", "params": {"symbol": "AAPL"}})
+check(cid == "c1" and ws["items"][0]["widgetId"] == "x_snapshot" and ws["items"][0]["params"] == {"symbol": "AAPL"}, "add a real /x/ card")
+ws, cid2 = workspaces.add_card(wid, {"widgetId": "equity_price_historical_yfinance_obb", "backend": "v5", "params": {"symbol": "MSFT", "interval": "1d"}})
+check(ws["items"][-1]["backend"] == "v5" and ws["items"][-1]["w"] == 20, "add a real v5 card from dashboards.json (its size kept)")
+for bad, kind in (({"widgetId": "x_nope", "backend": "x"}, "not_found"), ({"widgetId": "x_snapshot", "backend": "v5"}, "not_found"),
+                  ({"widgetId": "x_snapshot", "params": {"evil": "1"}}, "input"), ({"widgetId": "x_snapshot", "params": {"symbol": "AA PL;"}}, "input"),
+                  ({"widgetId": "x_key_developments", "params": {"symbol": "SAP.DE"}}, "not_covered")):
+    try:
+        workspaces.add_card(wid, bad)
+        check(False, f"refused {bad}")
+    except workspaces.WorkspaceError as e:
+        check(e.kind == kind, f"refused {bad} ({e.kind}: {e})")
+ws, _ = workspaces.update_card(wid, cid, {"params": {"symbol": "NVDA"}, "w": 16})
+check(ws["items"][0]["params"]["symbol"] == "NVDA" and ws["items"][0]["w"] == 16, "update a card")
+for sym in ("MSFT", "GOOGL", "AMZN", "META", "TSLA", "NFLX"):
+    workspaces.add_card(wid, {"widgetId": "x_snapshot", "params": {"symbol": sym}})
+ws = workspaces.get(wid)
+check(sum(1 for i in ws["items"] if i["kind"] == "card") == 8, "eight cards added")
+try:
+    workspaces.add_card(wid, {"widgetId": "x_snapshot", "params": {"symbol": "IBM"}})
+    check(False, "ninth card refused")
+except workspaces.WorkspaceError as e:
+    check(e.kind == "limit" and "8" in str(e), "ninth live data card refused")
+items = ws["items"]
+check(all(0 <= i["x"] and i["x"] + i["w"] <= 40 and i["y"] >= 0 for i in items) and not workspaces.overlaps(items), "packed, no overlap")
+check(workspaces.pack_layout(items) == workspaces.pack_layout(items), "packing is deterministic")
+ws, _ = workspaces.remove_item(wid, "c3")
+check(len(ws["items"]) == 7, "remove an item")
+ws = workspaces.undo(wid)
+check(len(ws["items"]) == 8 and any(i["id"] == "c3" for i in ws["items"]), "undo restores it")
+ws = workspaces.redo(wid)
+check(len(ws["items"]) == 7, "redo removes it again")
+for _ in range(40):
+    workspaces.update(wid, {"title": f"t{_}"})
+ws = workspaces.get(wid)
+check(len(ws["undo"]) == workspaces.HISTORY == 25, "undo history bounded at 25")
+ws = workspaces.update(wid, {"title": "AAPL deep dive", "layout": [{"id": "c1", "x": 0, "y": 0, "w": 20, "h": 10}]})
+check(next(i for i in ws["items"] if i["id"] == "c1")["w"] == 20 and not workspaces.overlaps(ws["items"]), "user layout kept, others repacked")
+try:
+    workspaces.update(wid, {"layout": [{"id": "c1", "x": 0, "y": 0, "w": 20, "h": 10}, {"id": "c2", "x": 10, "y": 5, "w": 20, "h": 10}]})
+    check(False, "overlapping layout refused")
+except workspaces.WorkspaceError:
+    check(True, "overlapping layout refused")
+try:
+    workspaces.update(wid, {"layout": [{"id": "c1", "x": 30, "y": 0, "w": 20, "h": 10}]})
+    check(False, "layout past column 40 refused")
+except workspaces.WorkspaceError:
+    check(True, "layout past column 40 refused")
+exp = workspaces.to_user_dashboard(workspaces.get(wid))
+check(exp["id"].startswith("user:aapl-deep-dive") and exp["dashboard"]["id"] == exp["id"] and exp["dashboard"]["source"] == "user"
+      and all(i["widgetId"] for i in exp["dashboard"]["tabs"][0]["items"]), "export to user:<slug> with id and source")
+ws_sv = workspaces.create("Short Volume")
+_, cid_sv = workspaces.add_card(ws_sv["id"], {"widgetId": "x_short_volume", "backend": "x", "params": {"symbol": "AAPL", "range": "3M"}})
+check(cid_sv == "c1", "strip param range accepted on x_short_volume")
+check(verify.sanitize_links("P/E < 15x and <script>x</script>")["text"] == "P/E < 15x and ", "numeric < kept, HTML tag stripped")
+check(server.validate_state({"v": 1, "dashboards": {exp["id"]: exp["dashboard"]}}) is None, "export passes server.validate_state")
+check(not local_paths.STATE_FILE.exists(), "no state.json written by workspaces")
+check(all(workspaces.ID_RE.match(x) is None for x in ("../x", "AB", "a" * 41, "ws/../../e", "")), "workspace id rule")
+for bad in ("../../state/state", "d:markets"):
+    try:
+        workspaces.get(bad)
+        check(False, f"id {bad!r} refused")
+    except workspaces.WorkspaceError:
+        check(True, f"id {bad!r} refused")
+
+# ---- workspace routes over HTTP
+code, hs, j = jcall("POST", "/api/ai/workspaces", {"title": "Rates"})
+check(code == 200 and hs.get("cache-control") == "no-store" and j["workspace"]["title"] == "Rates", "POST /api/ai/workspaces")
+rid = j["workspace"]["id"]
+code, _, j = jcall("GET", f"/api/ai/workspaces/{rid}")
+check(code == 200 and j["workspace"]["id"] == rid and "undo" not in j["workspace"], "GET one workspace (no history blobs)")
+code, _, j = jcall("POST", f"/api/ai/workspaces/{rid}/undo", {})
+check(code == 400 and j["error"]["kind"] == "input", "undo with nothing to undo: 400")
+code, _, j = jcall("POST", f"/api/ai/workspaces/{wid}/to_dashboard", {})
+check(code == 200 and j["id"].startswith("user:") and not local_paths.STATE_FILE.exists(), "to_dashboard route, state.json untouched")
+code, _, j = jcall("POST", "/api/ai/workspaces/nope!/delete", {})
+check(code == 404, "bad workspace path: 404")
+code, _, j = jcall("POST", "/api/ai/config", {"mode": "hack"})
+check(code == 400 and j["error"]["kind"] == "input", "bad config: 400")
+code, _, j = jcall("POST", "/api/ai/config", b"mode=local", {"Content-Type": "application/x-www-form-urlencoded"})
+check(code == 400, "form-encoded config refused")
+
+# ---- SSE: pings, events, cancel, disconnect
+http_api.PING_S = 0.25
+seen_cancel = threading.Event()
+
+
+def slow_runner(turn, message, cfg, emit, system, ws):
+    emit("text", {"delta": "Thinking"})
+    time.sleep(0.8)
+    emit("text", {"delta": " about rates."})
+    return {"text": "Rates are 4.33% per the data.", "stopped": None}
+
+
+def hang_runner(turn, message, cfg, emit, system, ws):
+    emit("text", {"delta": "working"})
+    while not turn.cancel.wait(0.05):
+        pass
+    seen_cancel.set()
+    return {"text": "", "stopped": "cancelled"}
+
+
+def read_stream(body, until=None, timeout=20):
+    s = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+    raw = json.dumps(body).encode()
+    s.sendall(f"POST /api/ai/chat HTTP/1.1\r\nHost: {HOST}\r\nOrigin: {ORIGIN}\r\nContent-Type: application/json\r\n"
+              f"Content-Length: {len(raw)}\r\n\r\n".encode() + raw)
+    buf = b""
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+        if until and until(buf):
+            return s, buf
+    s.close()
+    return None, buf
+
+
+def sse_events(buf: bytes) -> list:
+    body = buf.split(b"\r\n\r\n", 1)[1].decode("utf-8")
+    out = []
+    for block in body.split("\n\n"):
+        ev = next((ln[7:] for ln in block.splitlines() if ln.startswith("event: ")), None)
+        data = next((ln[6:] for ln in block.splitlines() if ln.startswith("data: ")), None)
+        if ev:
+            out.append((ev, json.loads(data)))
+    return out
+
+
+service.RUNNER = slow_runner
+_, buf = read_stream({"workspace_id": rid, "message": "What is the policy rate?"})
+head = buf.split(b"\r\n\r\n", 1)[0].decode().lower()
+check(" 200 " in head.splitlines()[0] and "content-type: text/event-stream; charset=utf-8" in head, "SSE content type")
+check("content-length" not in head and "content-encoding" not in head and "x-accel-buffering: no" in head
+      and "cache-control: no-cache, no-store" in head and "connection: close" in head, "SSE headers: no length, no gzip, no buffering")
+check(b": ping\n\n" in buf, "keep-alive : ping comments while the turn is quiet")
+evs = sse_events(buf)
+names = [e for e, _ in evs]
+check(names[0] == "turn" and names[-1] == "done" and "final" in names, f"events turn ... final, done ({names})")
+fin = dict(evs)["final"]
+check(fin["text"] == "Rates are 4.33% per the data." and [u["raw"] for u in fin["verification"]["unverified"]] == ["4.33%"],
+      "final text checked: a figure no tool returned is unverified")
+check(service.active_turns() == [], "the turn ended and its token was revoked")
+chat = workspaces.get(rid)["chat"]
+check([m["role"] for m in chat] == ["user", "assistant"] and chat[1]["unverified"] == ["4.33%"], "conversation kept in the workspace")
+
+service.RUNNER = hang_runner
+got = {}
+
+
+def until_turn(b):
+    return b"event: turn" in b and b"\n\n" in b.split(b"event: turn", 1)[1]
+
+
+s, buf = read_stream({"workspace_id": rid, "message": "hang"}, until=until_turn)
+turn_id = next(d for e, d in sse_events(buf) if e == "turn")["turn_id"]
+code, _, j = jcall("POST", "/api/ai/workspaces", {"title": "Other"})
+code, _, j = jcall("POST", "/api/ai/chat", {"workspace_id": rid, "message": "again"})
+check(code == 409 and j["code"] == "conflict" and j["error"]["kind"] == "input", "one running turn per workspace")
+code, _, j = jcall("POST", "/api/ai/cancel", {"turn_id": turn_id})
+check(code == 200 and j["cancelled"] is True, "POST /api/ai/cancel")
+rest = b""
+s.settimeout(10)
+while True:
+    chunk = s.recv(65536)
+    if not chunk:
+        break
+    rest += chunk
+s.close()
+evs = sse_events(buf + rest)
+check(seen_cancel.wait(5) and ("error", {"kind": "cancelled", "message": "The turn was cancelled."}) in evs
+      and evs[-1][0] == "done" and evs[-1][1]["cancelled"] is True, "cancelled turn: error cancelled, then done")
+code, _, j = jcall("POST", "/api/ai/cancel", {"turn_id": turn_id})
+check(code == 200 and j["cancelled"] is False, "cancel of an ended turn: false")
+
+seen_cancel.clear()
+s, buf = read_stream({"workspace_id": rid, "message": "hang again"}, until=until_turn)
+s.close()                                           # the page goes away
+check(seen_cancel.wait(10), "a disconnected page cancels its turn")
+for _ in range(50):
+    if not service.active_turns():
+        break
+    time.sleep(0.1)
+check(service.active_turns() == [], "and the turn is gone")
+
+# ---- the MCP turn-token bridge
+service.RUNNER = None
+turn = service.new_turn(wid, port)
+os.environ["LT_TURN_TOKEN"] = turn.token
+try:
+    names = [t["name"] for t in M.tool_list()]
+    check(len(names) == 22 and "workspace_add_chart" in names, "turn mode lists the 6 workspace tools too")
+    r = M.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "company_financials",
+                          "arguments": {"symbol": "AAPL", "statement": "income", "limit": 3}}}, port=port)
+    fin_payload = json.loads(r["result"]["content"][0]["text"])
+    check(not r["result"]["isError"] and fin_payload["tool_call_id"] == "t1" and fin_payload["total_rows"] == 3, "data call through the bridge")
+    check(seen["financials"]["statement"] == "income" and turn.ctx.cache["t1"]["name"] == "company_financials", "recorded in the turn cache")
+    r = M.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "workspace_add_chart",
+                          "arguments": {"tool_call_id": "t1", "x_field": "period", "y_fields": ["revenue", "net_income"], "title": "Revenue"}}}, port=port)
+    ans = json.loads(r["result"]["content"][0]["text"])
+    check(not r["result"]["isError"] and ans["ok"] and ans["item_id"].startswith("g"), "workspace_add_chart bound to t1")
+    chart = next(i for i in workspaces.get(wid)["items"] if i["kind"] == "chart")
+    check(chart["rows"][0] == {"period": "FY2024", "revenue": 391035.0, "net_income": 93736.0} and chart["sources"] == SEC_SRC,
+          "chart rows and sources copied from the recorded answer")
+    r = M.handle_request({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "workspace_add_chart",
+                          "arguments": {"tool_call_id": "t99", "x_field": "period", "y_fields": ["revenue"]}}}, port=port)
+    check(r["result"]["isError"], "chart bound to an unknown tool_call_id refused")
+finally:
+    os.environ.pop("LT_TURN_TOKEN", None)
+    service.end_turn(turn)
+check(len(M.tool_list()) == 16 and "workspace_add_card" not in [t["name"] for t in M.tool_list()], "standalone: 16 read-only tools")
+r = M.handle_request({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "workspace_set_brief", "arguments": {"markdown": "x"}}}, port=port)
+check(r.get("error", {}).get("code") == -32602, "standalone: workspace tools unknown")
+os.environ["LT_TURN_TOKEN"] = turn.token or "revoked-token-" + "z" * 30
+try:
+    r = M.handle_request({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "calc", "arguments": {"expression": "1+1"}}}, port=port)
+    err = json.loads(r["result"]["content"][0]["text"])
+    check(r["result"]["isError"] and err["error"]["status"] == 401, "a revoked token is refused (401)")
+finally:
+    os.environ.pop("LT_TURN_TOKEN", None)
+res = M.call_tool("calc", {"expression": "cagr(100, 146.41, 4)"}, port=port)
+check(res["result"] == 0.1 and res["exact"], "standalone calc runs locally")
+
+# ---- end to end: an HTTP (cloud key) turn with a mocked provider, through /api/ai/chat
+import keys_api  # noqa: E402
+
+KEY = "sk-or-v1-ENGINE-" + "k" * 24
+keys_api.set_ai_key("openrouter", KEY)
+providers.save_config({"mode": "byok", "byok_provider": "openrouter", "byok_model": "test/model", "cloud_notice_accepted": True})
+calls = []
+
+
+def model(request):
+    body = json.loads(request.content)
+    calls.append(body)
+    n = len(calls)
+    if n == 1:
+        tc = [{"index": 0, "id": "c1", "function": {"name": "company_financials", "arguments": json.dumps({"symbol": "AAPL"})}}]
+    elif n == 2:
+        tc = [{"index": 0, "id": "c2", "function": {"name": "workspace_add_table", "arguments": json.dumps({"tool_call_id": "t1", "columns": ["period", "revenue"]})}}]
+    else:
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "FY2024 revenue was $391.0bn vs $383.3bn; margin 99.9%."}}]}, "[DONE]"))
+    return httpx.Response(200, content=sse({"choices": [{"delta": {"tool_calls": tc}}]}, "[DONE]"))
+
+
+service.HTTP_TRANSPORT = httpx.MockTransport(model)
+_, buf = read_stream({"workspace_id": rid, "message": "AAPL revenue trend"})
+evs = sse_events(buf)
+fin = dict(evs).get("final") or {}
+check(fin.get("text", "").startswith("FY2024 revenue was $391.0bn"), f"HTTP turn final text ({[e for e, _ in evs]})")
+check([u["raw"] for u in fin["verification"]["verified"]] == ["$391.0bn", "$383.3bn"] and [u["raw"] for u in fin["verification"]["unverified"]] == ["99.9%"],
+      "scaled figures verified against the USD-millions rows, the invented margin flagged")
+check(any(e == "workspace" for e, _ in evs) and any(i["kind"] == "table" for i in fin["workspace"]["items"]), "workspace event and table item")
+check(calls[1]["messages"][-1]["content"].startswith("<<<UNTRUSTED_DATA tool=company_financials tool_call_id=t1>>>"), "fenced answer in the loop")
+log_text = service.log_path().read_text(encoding="utf-8")
+check(KEY not in log_text and KEY not in buf.decode("utf-8") and '"event": "tool"' in log_text, "audit log written, no key in it or the stream")
+service.HTTP_TRANSPORT = None
+turn_dir = acp_client.prepare_workdir("turn-cleanup")
+acp_client.cleanup_workdir(turn_dir)
+check(not turn_dir.exists(), "per-turn workdir cleaned")
+shutil.rmtree(acp_client.workdir(), ignore_errors=True)
+acp_client.cleanup_workdir()
+check(not acp_client.workdir().exists(), "temp workdir pruned cleanly")
+
+done("test_ai_engine")

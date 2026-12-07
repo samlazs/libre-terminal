@@ -106,6 +106,7 @@ from .equity.financials import (  # noqa: F401
     financials, ltm as financials_ltm, mrq as financials_mrq, line_kind as statement_line_kind,
     static_sources as financials_sources,
 )
+from .equity.short_volume import short_volume, static_sources as short_volume_sources  # noqa: F401
 from .status import BACKEND_NAMES, _patch_status_md, data_status  # noqa: F401
 from .warm import _safe, warm, warm_status  # noqa: F401
 from .core import contract as _contract
@@ -185,6 +186,8 @@ def static_sources(name, params=None):
         return [yahoo_source(_syms(p.get("symbols") or STARTER_WATCHLIST, 80))]
     if name == "financials":
         return financials_sources(p)
+    if name == "short_volume":
+        return short_volume_sources(p)
     if name == "earnings_release":
         return [src("SEC", "earnings releases: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")]
     if name == "consensus" and str(p.get("source") or "").strip().lower() == "nasdaq":
@@ -374,6 +377,6 @@ ROUTES = {
     'policy_path_table': policy_path_table_view, 'cds_indices': cds_indices_view,
     'cds_history': cds_history_view, 'crypto_vol': crypto_vol_view, 'bond_lookup': bond_lookup_view,
     'bond_curve': bond_curve_view, 'company_links': company_links_view,
-    'sp500_multiples': sp500_multiples_view, 'financials': financials,
+    'sp500_multiples': sp500_multiples_view, 'financials': financials, 'short_volume': short_volume,
 }
 ROUTES.update({k: _late(*v) for k, v in LATE_VIEWS.items()})

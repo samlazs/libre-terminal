@@ -93,9 +93,10 @@ check(rpc("tools/call", {"name": "company_snapshot", "arguments": "AAPL"})["erro
 
 tools = rpc("tools/list")["result"]["tools"]
 names = [t["name"] for t in tools]
-check(len(tools) == 12 and len(set(names)) == 12, f"12 tools listed ({names})")
+check(len(tools) == 16 and len(set(names)) == 16, f"16 tools listed ({names})")
 check(set(names) == {"list_views", "query_view", "company_snapshot", "company_comps", "company_consensus", "company_earnings",
-                     "company_valuation", "market_board", "global_yields", "policy_path", "bond_lookup", "market_news"}, "tool names")
+                     "company_valuation", "market_board", "global_yields", "policy_path", "bond_lookup", "market_news",
+                     "find_widgets", "company_financials", "sec_8k", "calc"}, "tool names (read-only: no workspace tools without a turn token)")
 for t in tools:
     s = t["inputSchema"]
     ok = (s.get("type") == "object" and isinstance(s.get("properties"), dict) and set(s.get("required", [])) <= set(s["properties"])
@@ -223,8 +224,23 @@ check("P/E" in txt and "500 points" in txt and "As of: 2025-12-28" in txt, "text
 c = M.compact_payload("x", {"results": list(range(900)), "sources": []}, limit=10_000)
 check(len(c["results"]) == 500 and c["truncated"], "limit clamped to 500")
 
+# ---- the read-only tools answered in this process
+res, cv = call("calc", {"expression": "cagr(100, 146.41, 4)"})
+check(not res["isError"] and cv["result"] == 0.1 and cv["exact"], "calc")
+res, cv = call("calc", {"expression": "__import__('os')"})
+check(res["isError"] and cv["error"]["kind"] == "input", "calc refuses code")
+res, fw = call("find_widgets", {"query": "policy path"})
+check(not res["isError"] and 0 < len(fw["results"]) <= 12 and all(w["widgetId"] and w["backend"] for w in fw["results"]), "find_widgets")
+res, bad = call("calc", {"expression": "1" * 1001})
+check(res["isError"] and "too long" in bad["error"]["message"], "per-argument maxLength")
+res, bad = call("sec_8k", {"symbol": "AAPL", "limit": 99})
+check(res["isError"] and "from 1 to 10" in bad["error"]["message"], "integer bounds checked")
+check(rpc("tools/call", {"name": "workspace_set_brief", "arguments": {"markdown": "x"}})["error"]["code"] == -32602,
+      "workspace tools do not exist without a turn token")
+
 # ---- CLI
 env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
+env.pop("LT_TURN_TOKEN", None)
 LAUNCHER = str(ROOT / "scripts" / "launcher.py")
 
 
@@ -263,7 +279,7 @@ for argv in ([LAUNCHER, "mcp", "--ui-port", str(port)], [str(ROOT / "terminal" /
     p = subprocess.run([sys.executable, *argv], input=feed.encode("utf-8"), capture_output=True, env=env, timeout=120)
     got = [json.loads(x) for x in p.stdout.decode("utf-8").splitlines()]
     check(p.returncode == 0 and [g["id"] for g in got] == [1, 2, 3], f"{argv[0].rsplit(chr(92), 1)[-1]} mcp over stdio ({p.stderr[-300:]!r})")
-    check(len(got[1]["result"]["tools"]) == 12 and not got[2]["result"]["isError"], "tools listed and called over stdio")
+    check(len(got[1]["result"]["tools"]) == 16 and not got[2]["result"]["isError"], "tools listed and called over stdio")
 
 # ---- MCP config example
 cfg = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-8"))
