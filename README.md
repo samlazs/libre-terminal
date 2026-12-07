@@ -34,6 +34,17 @@ If something goes wrong, the window says what to do next; the [troubleshooting t
 
 Everything runs on your own machine. The only traffic that leaves it is the requests to the data providers.
 
+### Windows installer (alternative to the ZIP)
+
+> **[Download `Libre-Terminal-Setup.exe`](https://github.com/samlazs/libre-terminal/releases/latest/download/Libre-Terminal-Setup.exe)**
+
+One file, no extracting: run it, click **Next**, and it installs for your Windows user only (no administrator rights) into `%LOCALAPPDATA%\LibreTerminal`, adds **Libre Terminal**, **Stop Libre Terminal**, and **Open Data Folder** to the Start menu, and sets up Python and the data packages (2 to 5 minutes, internet needed; progress is logged in `local\logs\install.log`). A later in-app update keeps working and **Apps > Installed apps** shows the new version.
+
+- **Coming from the ZIP?** On the optional *Import your data* page, pick your old `Libre-Terminal` folder (or its `local` folder) to bring over watchlists, layouts, and API keys. Nothing is deleted from the old folder.
+- **Uninstall** from **Apps > Installed apps**. It stops the terminal and removes the program; your `local` data folder is kept unless you answer **Yes** when asked.
+- **SmartScreen:** until the installer is code-signed, Windows may show *"Windows protected your PC"*: click **More info**, then **Run anyway**. Each release lists the file's SHA-256 in `SHA256SUMS.txt` so you can check the download.
+- The ZIP above keeps working, and so does updating from inside the terminal. Silent install for IT use: `Libre-Terminal-Setup.exe /VERYSILENT /NORESTART`.
+
 > Unofficial project, not affiliated with OpenBB or any data provider. Built for research only: market data can be delayed, incomplete, or revised, and nothing here is investment advice. See [License and disclaimer](#license-and-disclaimer).
 
 ## Inside the terminal

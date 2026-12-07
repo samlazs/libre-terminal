@@ -40,6 +40,7 @@ PORTS_FILE = RUN_DIR / "ports.json"
 LOGS_DIR = LOCAL / "logs"
 CACHE_DIR = LOCAL / "cache"                     # disk cache of slow or rate-limited sources (OECD, BIS, EIA, ...)
 CHAT_DIR = LOCAL / "chat"                       # opt-in Libre Chat (Nostr): identity, settings, chat.db (created on first use)
+AI_DIR = LOCAL / "ai"                           # AI workspaces, config and sealed AI API keys (created on first use)
 DASHBOARDS_FILE = LOCAL / "dashboards.json"     # rebuilt by scripts/build_dashboards.py on every start
 KEYS_TEMPLATE = PROJECT / "config" / "api_keys.example.env"
 
@@ -56,6 +57,8 @@ Everything outside this folder is the program itself.
   chat/             Libre Chat (opt-in): your key and private-room codes (sealed to this Windows account,
                     passphrase-encrypted elsewhere), settings and history; back the key up from Chat > Settings
                     first when moving computers
+  ai/               AI workspaces and settings, and your AI provider API keys (sealed to this Windows account,
+                    an owner-only file elsewhere)
   cache/, logs/, run/   caches, log files, process ids (safe to delete while stopped)
 
 Backup: copy this whole folder. Restore: stop the terminal, put it back.

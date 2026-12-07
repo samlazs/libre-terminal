@@ -168,7 +168,7 @@
     net_change_in_cash_and_equivalents: "Net change in cash", effect_of_exchange_rate_changes: "Effect of exchange rates",
     income_tax_paid_supplemental_data: "Income taxes paid", interest_paid_supplemental_data: "Interest paid", increase_decrease_in_operating_capital: "Change in working capital"
   };
-  var KEYS = /^(period_ending|period_beginning|fiscal_period|fiscal_year|reported_currency|symbol|cik|filing_date|accepted_date|calendar_year|period|currency|form|url|link|date)$/;
+  var KEYS = /^(period_ending|period_beginning|fiscal_period|fiscal_year|reported_currency|symbol|cik|filing_date|accepted_date|calendar_year|period|currency|form|url|link|date|accounting_standard|source_provider|period_label|is_ltm|ltm_formula|basis|taxonomy)$/;
 
   function parse(spec) {
     var out = [], sec = null;
@@ -194,10 +194,18 @@
   }
   function has(rows, f) { return rows.some(function (r) { var v = r[f]; return typeof v === "number" ? isFinite(v) : v != null && v !== ""; }); }
 
-  /** "income" | "balance" | "cash" for the statement endpoints (any source), else null. */
+  /** "income" | "balance" | "cash" for the statement endpoints (any source) and the Terminal's own /x/financials cards
+   *  (by card: x_financials_balance, x_financials_cash, x_financials; else its statement parameter), else null. */
+  var X_KIND = { x_financials: "income", x_financials_balance: "balance", x_financials_cash: "cash" };
   T.statementKind = function (def) {
-    var m = /\/equity\/fundamental\/(income|balance|cash)$/.exec(String(def && def.endpoint || ""));
-    return m ? m[1] : null;
+    var ep = String(def && def.endpoint || "");
+    var m = /\/equity\/fundamental\/(income|balance|cash)$/.exec(ep);
+    if (m) return m[1];
+    if (!/\/x\/financials$/.test(ep)) return null;
+    if (X_KIND[def.widgetId]) return X_KIND[def.widgetId];
+    var sp = (def.params || []).filter(function (x) { return x && x.paramName === "statement"; })[0];
+    var v = String(sp && sp.value || "");
+    return /^(income|balance|cash)$/.test(v) ? v : "income";
   };
 
   /**
@@ -231,15 +239,25 @@
   /**
    * Column headings: FY2026 (annual), Q3 2026 / Sep 2026 (quarterly), TTM Sep 2026; newest first. SEC's fiscal_year is the
    * year of the filing that last reported the figure (ORCL's FY ending May 2024 carries 2026), so SEC columns are labelled
-   * from the period end.
+   * from the period end. An LTM (last twelve months) or MRQ (latest quarter) column beside the fiscal years is labelled
+   * "LTM (Dec 2025)" / "MRQ (Dec 2025)" and always comes first.
    */
   T.statementPeriods = function (rows, period, provider) {
     var quarterly = /^quarter/.test(String(period || "")), ttm = /^ttm$/i.test(String(period || ""));
     var byEnd = provider === "sec";
-    var list = rows.filter(function (r) { return r && r.period_ending; }).slice().sort(function (a, b) { return String(b.period_ending).localeCompare(String(a.period_ending)); });
+    var lead = function (r) { return /^(LTM|MRQ)$/i.test(String(r.fiscal_period || "")) ? 0 : 1; };
+    var list = rows.filter(function (r) { return r && r.period_ending; }).slice().sort(function (a, b) {
+      return lead(a) - lead(b) || String(b.period_ending).localeCompare(String(a.period_ending));
+    });
     var used = {};
     return list.map(function (r) {
       var d = String(r.period_ending).slice(0, 10), y = d.slice(0, 4), mon = MON[+d.slice(5, 7) - 1] || "", fp = String(r.fiscal_period || "").toUpperCase();
+      if (fp === "LTM" || fp === "MRQ") {
+        var head = fp + " (" + mon + " " + y + ")";
+        used[head] = 1;
+        return { row: r, label: head, lead: true,
+          tip: (fp === "LTM" ? "Last twelve months to " : "Most recent quarter, balances as reported at ") + d + (r.ltm_formula ? ": " + r.ltm_formula : "") };
+      }
       var label = ttm ? "TTM " + mon + " " + y
         : quarterly ? (!byEnd && /^Q[1-4]$/.test(fp) && r.fiscal_year ? fp + " " + r.fiscal_year : mon + " " + y)
         : "FY" + (!byEnd && r.fiscal_year && /^\d{4}$/.test(String(r.fiscal_year)) ? r.fiscal_year : y);
@@ -296,11 +314,12 @@
   T.statement = function (host, opts) {
     var rows = T.normalizeRows(opts.data).filter(function (r) { return r && typeof r === "object"; });
     var declared = (opts.colDefs || []).map(function (d) { return d && d.field; }).filter(Boolean);
-    var periods = T.statementPeriods(rows, opts.period, opts.provider), allPeriods = periods.length;
+    var prov = (rows[0] && rows[0].source_provider) || opts.provider;       // the source that answered, not the one asked
+    var periods = T.statementPeriods(rows, opts.period, prov), allPeriods = periods.length;
     // sources without a limit send decades of quarters: the latest ones first, the rest one click away
     var cap = /^quarter/.test(String(opts.period || "")) ? 12 : 10;
     if (!opts.all && periods.length > cap) periods = periods.slice(0, cap);
-    var lines = T.statementLines(opts.kind, opts.provider, periods.map(function (p) { return p.row; }), declared);
+    var lines = T.statementLines(opts.kind, prov, periods.map(function (p) { return p.row; }), declared);
     var maxMoney = 0, maxShares = 0;
     lines.forEach(function (l) {
       periods.forEach(function (p) {
@@ -313,7 +332,7 @@
     var show = opts.show === "common" || opts.show === "yoy" ? opts.show : "values";
     var bases = periods.map(function (p) { return T.statementBase(opts.kind, p.row); });
     var canCommon = bases.some(function (b) { return b != null && b > 0; });
-    var everyP = T.statementPeriods(rows, opts.period, opts.provider);       // a year-ago period may be past the ones shown
+    var everyP = T.statementPeriods(rows, opts.period, prov);       // a year-ago period may be past the ones shown
     var prior = periods.map(function (p) { return T.statementYearAgo(everyP, p.row); });
     var canYoy = prior.some(Boolean);
     if ((show === "common" && !canCommon) || (show === "yoy" && !canYoy)) show = "values";
@@ -342,7 +361,7 @@
         if (l.kind === "eps") r._fmt["p" + j] = { scale: 0, decimalPlaces: 2 };
         else if (l.kind === "shares") r._fmt["p" + j] = { scale: sunit.scale === 1 ? 0 : sunit.scale, scaleUnit: "", decimalPlaces: sunit.dp };
         // a rate's unit is the source's, never guessed from the value (a 130% tax rate is 1.3 as a fraction); unknown: as delivered
-        else if (l.kind === "rate") r._fmt["p" + j] = RATE_FMT[opts.provider] ? { scale: 0, formatterFn: RATE_FMT[opts.provider], decimalPlaces: 1 } : { scale: 0, decimalPlaces: 4 };
+        else if (l.kind === "rate") r._fmt["p" + j] = RATE_FMT[prov] ? { scale: 0, formatterFn: RATE_FMT[prov], decimalPlaces: 1 } : { scale: 0, decimalPlaces: 4 };
       });
       data.push(r);
     });
@@ -389,6 +408,16 @@
     }
     var kindName = { income: "Income statement", balance: "Balance sheet", cash: "Cash flow" }[opts.kind] || "Statement";
     var what = /^quarter/.test(cur) ? "quarterly" : /^ttm/i.test(cur) ? "trailing twelve months" : "annual";
+    // what the figures are, as the answer declares it: accounting standard, currency and unit, latest period end
+    var std = (rows.filter(function (r) { return r.accounting_standard; })[0] || {}).accounting_standard;
+    var asOf = rows.map(function (r) { return String(r.period_ending || "").slice(0, 10); }).filter(Boolean).sort().pop();
+    if (std) {                                       // the Terminal's own statements (/x/financials) declare these
+      var meta = el("span", { class: "stmt-meta" });
+      meta.appendChild(el("span", { class: "stmt-std", title: std === "Reported" ? "Figures as the source presents them; no accounting standard declared"
+        : "Accounting standard declared by the filing" }, std));
+      meta.appendChild(document.createTextNode(" · " + (ccy || "reporting currency") + " " + (unit.label || "units") + (asOf ? " · as of " + asOf : "")));
+      bar.appendChild(meta);
+    }
     bar.appendChild(el("span", { class: "stmt-note" }, kindName + ", " + what + ", newest first · " + unitText +
       (show !== "values" ? "" : (lines.some(function (l) { return l.kind === "eps"; }) ? " · per-share figures in " + (ccy || "currency units") : "") + " · negatives in (brackets)")));
     host.appendChild(bar);

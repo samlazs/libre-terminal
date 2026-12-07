@@ -72,8 +72,14 @@ check(route("company.filing_viewer", "SAP.DE") is None, "company.filing_viewer: 
 check(route("company.overview", "AAPL") == "SEC (EDGAR)" and route("company.overview", "RY.TO") == "TMX (Canada)", "company.overview: US/CA")
 check(route("company.overview", "VOLV-B.ST") == "Nasdaq Nordic" and route("company.overview", "SAP.DE") == "Yahoo Finance", "company.overview: Nordic/Euro")
 for _scid in ("company.income", "company.balance", "company.cash"):
-    check(route(_scid, "AAPL") == "SEC (EDGAR XBRL)" and route(_scid, "RY.TO") == "TMX (Canada)", f"{_scid}: US/CA")
-    check(route(_scid, "SAP.DE") == "Yahoo Finance" and route(_scid, "VOLV-B.ST") == "Yahoo Finance", f"{_scid}: Euro/Nordic")
+    check(route(_scid, "AAPL") == "SEC / Yahoo (audited + LTM)" and route(_scid, "RY.TO") == "TMX (Canada)", f"{_scid}: US/CA")
+    check(route(_scid, "SAP.DE") == "SEC / Yahoo (audited + LTM)" and route(_scid, "VOLV-B.ST") == "Nasdaq Nordic (fact sheet)", f"{_scid}: Euro/Nordic")
+    _labels = [m[2] for m in bd.CONCEPTS[_scid]["members"]]
+    check({"SEC (EDGAR XBRL)", "SEC (company facts)", "Yahoo Finance"} <= set(_labels), f"{_scid}: the SEC and Yahoo statements stay in the source picker")
+    check(bd.CONCEPTS[_scid]["members"][0][3]["wid"] == {"company.income": "x_financials", "company.balance": "x_financials_balance",
+                                                          "company.cash": "x_financials_cash"}[_scid], f"{_scid}: the statement's own /x/financials card")
+for _ep in ("equity/fundamental/income", "equity/fundamental/balance", "equity/fundamental/cash"):
+    check(_ep in bd.SKIP, f"{_ep} is reached through the statement cards' source picker")
 check(route("own.insiders", "AAPL") == "Yahoo Finance" and route("own.insiders", "RY.TO") == "TMX (Canada)", "own.insiders: US/CA")
 check("equity/fundamental/filings" in bd.SKIP, "equity/fundamental/filings reached via company.filings source picker")
 check(bd.REQUIRED_PARAMS.get("sec/filing_viewer_app") == ["document_url"], "sec/filing_viewer_app requires document_url")
@@ -231,11 +237,13 @@ else:
     check(viewer_co.get("require") == ["document_url"] and not viewer_co.get("params") and viewer_co.get("groups") == ["Symbol"],
           "Company Filing Viewer requires document_url and tracks Symbol for CA/US concept switching")
     stmt_wids = {c: [m["w"] for m in out["concepts"][c]["members"]] for c in ("company.income", "company.balance", "company.cash")}
-    check(stmt_wids["company.income"][:2] == ["sec_income_statement_facts_sec_obb", "tmx_equity_fundamental_income_view_obb"], "company.income resolves SEC income + TMX income_view")
-    check(stmt_wids["company.balance"][:2] == ["sec_balance_sheet_facts_sec_obb", "tmx_equity_fundamental_balance_view_obb"], "company.balance resolves SEC balance + TMX balance_view")
-    check(stmt_wids["company.cash"][:2] == ["sec_cash_flow_facts_sec_obb", "tmx_equity_fundamental_cash_view_obb"], "company.cash resolves SEC cash + TMX cash_view")
-    check(all(bool(m.get("alt")) == (not m["w"].startswith("equity_fundamental_")) for c in ("company.income", "company.balance", "company.cash") for m in out["concepts"][c]["members"][1:]),
-          "TMX / Nordic statement targets are alt; the Financials tab's own cards (Yahoo, SEC company facts) are entry points, so SHEL.L routes off SEC")
+    for _c, _x, _sec, _tmx in (("company.income", "x_financials", "sec_income_statement_facts_sec_obb", "tmx_equity_fundamental_income_view_obb"),
+                               ("company.balance", "x_financials_balance", "sec_balance_sheet_facts_sec_obb", "tmx_equity_fundamental_balance_view_obb"),
+                               ("company.cash", "x_financials_cash", "sec_cash_flow_facts_sec_obb", "tmx_equity_fundamental_cash_view_obb")):
+        check(stmt_wids[_c][:3] == [_x, _tmx, "nasdaq_nordic_fundamentals_nasdaq_obb"] and _sec in stmt_wids[_c],
+              f"{_c} resolves /x/financials, then TMX and Nasdaq Nordic; SEC standardized stays in the picker ({stmt_wids[_c][:4]})")
+    check(all(bool(m.get("alt")) == m["w"].startswith(("tmx_", "nasdaq_")) for c in ("company.income", "company.balance", "company.cash") for m in out["concepts"][c]["members"]),
+          "TMX / Nordic statement targets are alt; the Financials tab's own /x/financials cards and the SEC / Yahoo statements are entry points")
     yf = [m for m in out["concepts"]["company.income"]["members"] if m["w"] == "equity_fundamental_income_yfinance_obb"]
     check(yf and "other" in yf[0]["mk"] and "us" in yf[0]["mk"], "Yahoo statements cover U.S. and other listings (a U.S. ticker keeps Yahoo on Financials)")
     ch = out["concepts"].get("options.chains") or {}
@@ -309,8 +317,8 @@ else:
           and [d["id"] for d in dashes].index("d:eq-calendar") == [d["id"] for d in dashes].index("d:markets") + 1,
           "built: Calendars & Events is in Overview right after Markets Summary")
     _fin = _wids(_tab("d:eq-company", "financials"))
-    check(_fin[:4] == ["equity_fundamental_income_yfinance_obb", "equity_fundamental_balance_yfinance_obb", "equity_fundamental_cash_yfinance_obb",
-                       "sec_segment_revenue_sec_obb"], f"Company > Financials: statements, then segment revenue as the 4th card ({_fin[:4]})")
+    check(_fin[:4] == ["x_financials", "x_financials_balance", "x_financials_cash", "sec_segment_revenue_sec_obb"],
+          f"Company > Financials: statements, then segment revenue as the 4th card ({_fin[:4]})")
     _est = _wids(_tab("d:eq-company", "estimates"))
     check("equity_fundamental_historical_eps_yfinance_obb" not in _est
           and "equity_fundamental_historical_eps_yfinance_obb" not in _wids(_tab("d:eq-company", "dividends-events")),

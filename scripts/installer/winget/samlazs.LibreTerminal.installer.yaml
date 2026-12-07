@@ -1,0 +1,24 @@
+# winget installer manifest (schema 1.6.0).
+# PLACEHOLDER values for release submission: InstallerUrl and InstallerSha256 must be replaced by the published
+# Libre-Terminal-Setup.exe URL and its SHA-256 (from SHA256SUMS.txt) before this is submitted. See README.md.
+PackageIdentifier: samlazs.LibreTerminal
+PackageVersion: 1.5.0
+InstallerLocale: en-US
+MinimumOSVersion: 10.0.17763.0
+InstallerType: inno
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+InstallerSwitches:
+  Silent: /VERYSILENT /NORESTART
+  SilentWithProgress: /SILENT /NORESTART
+UpgradeBehavior: install
+ProductCode: LibreTerminal_is1
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/samlazs/libre-terminal/releases/download/v1.5.0/Libre-Terminal-Setup.exe # PLACEHOLDER: confirm the published asset URL
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000 # PLACEHOLDER: SHA-256 of the published installer
+ManifestType: installer
+ManifestVersion: 1.6.0

@@ -27,12 +27,14 @@ The browser calls the backends directly for their own widgets and calls the UI s
 scripts/launcher.py          install / start / stop / restart / status / logs / keys / smoke / health / dashboards / test / gate / check / snapshot / diff / update / query / mcp / run
 scripts/updater.py           GitHub release check, ZIP verification, staged in-place update with rollback
 scripts/install.ps1          Windows installer behind Install.cmd: refuses a folder path over 83 chars (MAX_PATH), makes sure uv is present, then runs launcher.py install
+scripts/installer/          Windows installer: libre-terminal.iss (Inno Setup 6, per user), build_installer.ps1 (stages exactly the ZIP's files, runs ISCC),
+                             winget/ manifests; not part of Libre-Terminal-Windows.zip; the .github/workflows/installer.yml job builds it
 scripts/run_backend.py       starts a backend with the runtime patches below and the freeze watchdog
 scripts/build_dashboards.py  compact dashboard generator engine -> local/dashboards.json
 scripts/dashboards/          pure dashboard data & spec DSL (overrides.py, layouts.py)
 scripts/apply_keys.py        local/api_keys.env -> ~/.openbb_platform/user_settings.json
 scripts/check_sources.py     source-contract check (--offline or live; checks built-in + v4 saved state)
-scripts/project_check.py     publishable snapshots, snapshot diffs, and encoding/lint/hygiene checks
+scripts/project_check.py     publishable snapshots, snapshot diffs, encoding/lint/hygiene checks, the release ZIP and the installer's file list
 scripts/smoke_test.py        live data checks against the running backends
 scripts/health_check.py      paced live card health runner -> local/notes/health-YYYY-MM-DD.csv & candidates JSON
 scripts/gate.py              release gate G1-G5 (launcher.py gate) -> local/notes/gates-YYYY-MM-DD.json

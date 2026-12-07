@@ -1,0 +1,108 @@
+# Builds the Windows installer (Libre-Terminal-Setup.exe) and the release ZIP as workflow artifacts.
+# It never publishes: attach the artifacts to a GitHub release by hand (or with the release workflow) after checking them.
+#
+# Code signing (optional, off until configured): SignPath Foundation signs open-source projects for free.
+# Once the project is approved there, set the repository variables SIGNPATH_ENABLED=true, SIGNPATH_ORGANIZATION_ID,
+# SIGNPATH_PROJECT_SLUG and SIGNPATH_SIGNING_POLICY_SLUG, and the secret SIGNPATH_API_TOKEN. Until then the installer is
+# built unsigned and Windows SmartScreen shows its usual first-run warning.
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          )
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not ($candidates | Where-Object { Test-Path $_ })) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Installing Inno Setup failed" }
+          }
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+          Write-Host "ISCC.exe: $iscc"
+
+      - name: Build the release ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          python scripts/project_check.py release-zip -o dist/Libre-Terminal-Windows.zip
+          if ($LASTEXITCODE -ne 0) { throw "release-zip failed" }
+
+      - name: Build the installer
+        shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          $extra = @()
+          if ($env:REF_TYPE -eq "tag") { $extra = @("-Version", $env:REF_NAME) }
+          & ./scripts/installer/build_installer.ps1 -OutputDir dist @extra
+          if ($LASTEXITCODE -ne 0) { throw "build_installer.ps1 failed" }
+
+      # --- Optional signing hook (SignPath Foundation); skipped unless repository variable SIGNPATH_ENABLED is 'true' ---
+      - name: Upload unsigned installer for SignPath
+        id: unsigned
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-unsigned
+          path: dist/Libre-Terminal-Setup.exe
+
+      - name: Sign the installer with SignPath
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+
+      - name: Use the signed installer
+        if: vars.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        run: Copy-Item -LiteralPath dist-signed/Libre-Terminal-Setup.exe -Destination dist/Libre-Terminal-Setup.exe -Force
+      # --- end of the signing hook ---
+
+      - name: Write SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $lines = foreach ($name in "Libre-Terminal-Setup.exe", "Libre-Terminal-Windows.zip") {
+            $h = (Get-FileHash -Algorithm SHA256 -LiteralPath "dist/$name").Hash.ToLowerInvariant()
+            "$h  $name"
+          }
+          [IO.File]::WriteAllText("$PWD/dist/SHA256SUMS.txt", (($lines -join "`n") + "`n"))
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: libre-terminal-windows
+          if-no-files-found: error
+          path: |
+            dist/Libre-Terminal-Setup.exe
+            dist/Libre-Terminal-Windows.zip
+            dist/SHA256SUMS.txt

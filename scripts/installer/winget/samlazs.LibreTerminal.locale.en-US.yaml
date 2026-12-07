@@ -1,0 +1,26 @@
+# winget default-locale manifest (schema 1.6.0).
+PackageIdentifier: samlazs.LibreTerminal
+PackageVersion: 1.5.0
+PackageLocale: en-US
+Publisher: samlazs
+PublisherUrl: https://github.com/samlazs
+PublisherSupportUrl: https://github.com/samlazs/libre-terminal/issues
+PackageName: Libre Terminal
+PackageUrl: https://github.com/samlazs/libre-terminal
+License: AGPL-3.0
+LicenseUrl: https://github.com/samlazs/libre-terminal/blob/main/LICENSE
+ShortDescription: Free, open-source market research terminal that runs on your computer and opens in your browser.
+Description: >-
+  Libre Terminal puts equities, options, sovereign yield curves, corporate bonds, credit spreads, FX, commodities,
+  energy, shipping, macro data, SEC filings and news in one place, across 28 dashboards. The data comes from public and
+  official sources through the open-source OpenBB Platform. Most of it works without an account, login or API key.
+Moniker: libre-terminal
+Tags:
+  - finance
+  - markets
+  - research
+  - openbb
+  - terminal
+ReleaseNotesUrl: https://github.com/samlazs/libre-terminal/releases/latest
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

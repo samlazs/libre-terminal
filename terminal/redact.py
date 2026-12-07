@@ -11,7 +11,7 @@ Two layers:
     ~/.openbb_platform/user_settings.json), wherever they appear;
   * Nostr secret keys (nsec1..., ncryptsec1...) and chat room invite codes (ltroom1...) anywhere, and secrets
     registered at run time with register_secret() (e.g. the chat identity and room secrets), masked from the
-    moment they are registered.
+    moment they are registered. invalidate_key_cache() makes the next call re-read the configured keys at once.
 """
 
 from __future__ import annotations
@@ -65,6 +65,13 @@ def register_secret(value: str) -> None:
     with _lock:
         _registered.update((value, quote(value, safe=""), quote_plus(value)))
         _registered_snap[0] = tuple(sorted(_registered, key=len, reverse=True))
+
+
+def invalidate_key_cache() -> None:
+    """Forget the cached key values: the next redact() re-reads api_keys.env and user_settings.json (call it right
+    after a key is saved or removed, instead of waiting up to 5 minutes)."""
+    with _lock:
+        _known_at[0] = 0.0
 
 
 def _key_values() -> list:

@@ -273,18 +273,20 @@ for _fn, _lab in (("list_dataflows", "SDMX dataflows"), ("list_tables", "SDMX ta
         (f"imf/{_fn}", None, "IMF", {"rn": {"dataflow": "dataflow_id", "reference_area": "country"}}),
         (f"oecd/{_oecd}", None, "OECD", {"rn": {"dataflow": "dataflow_id", "reference_area": "country"}}),
         (f"imf_utils/{_fn}", None, "IMF (legacy data service)", {"rn": {"dataflow": "dataflow_id", "reference_area": "country"}})])
-for _st, _st_lab, _swid, _tmx_ep, _yf_ep in (
-    ("income", "Income statement", "sec_income_statement_facts_sec_obb", "tmx/equity/fundamental/income_view", "equity/fundamental/income"),
-    ("balance", "Balance sheet", "sec_balance_sheet_facts_sec_obb", "tmx/equity/fundamental/balance_view", "equity/fundamental/balance"),
-    ("cash", "Cash flow statement", "sec_cash_flow_facts_sec_obb", "tmx/equity/fundamental/cash_view", "equity/fundamental/cash"),
+for _st, _st_lab, _swid, _tmx_ep, _yf_ep, _xwid in (
+    ("income", "Income statement", "sec_income_statement_facts_sec_obb", "tmx/equity/fundamental/income_view", "equity/fundamental/income", "x_financials"),
+    ("balance", "Balance sheet", "sec_balance_sheet_facts_sec_obb", "tmx/equity/fundamental/balance_view", "equity/fundamental/balance", "x_financials_balance"),
+    ("cash", "Cash flow statement", "sec_cash_flow_facts_sec_obb", "tmx/equity/fundamental/cash_view", "equity/fundamental/cash", "x_financials_cash"),
 ):
+    # the Financials tab's own cards (/x/financials: SEC for U.S. filers, Yahoo elsewhere, fiscal years with LTM / MRQ) first;
+    # Canada and the Nordics have their exchange's own statements; every other source stays one pick away
     CONCEPTS["company." + _st] = dict(label=_st_lab, members=[
-        ("sec/standardized_statement", None, "SEC (EDGAR XBRL)", {"mk": ["us"], "p": {"statement_type": _st}, "wid": _swid}),
+        ("x:financials", None, "SEC / Yahoo (audited + LTM)", {"mk": ["us", "other"], "p": {"statement": _st}, "wid": _xwid}),
         (_tmx_ep, None, "TMX (Canada)", {"mk": ["ca"], "sym": "tmx", "dp": ["statement_type", "transform", "transpose"], "alt": True}),
-        # the Financials tab's own cards (Yahoo, or SEC company facts when picked) are entry points too, so SHEL.L routes off SEC
+        ("nasdaq/nordic/fundamentals", "nasdaq", "Nasdaq Nordic (fact sheet)", {"mk": ["nordic"], "sym": "nordic", "dp": ["statement_type", "period", "transform", "transpose", "limit"], "alt": True}),
+        ("sec/standardized_statement", None, "SEC (EDGAR XBRL)", {"mk": ["us"], "p": {"statement_type": _st}, "wid": _swid}),
         (_yf_ep, "sec", "SEC (company facts)", {"mk": ["us"], "dp": ["statement_type", "transform", "transpose"]}),
-        (_yf_ep, "yfinance", "Yahoo Finance", {"mk": ["other", "nordic", "us", "ca"], "dp": ["statement_type", "transform", "transpose"]}),
-        ("nasdaq/nordic/fundamentals", "nasdaq", "Nasdaq Nordic (fact sheet)", {"mk": ["nordic"], "sym": "nordic", "dp": ["statement_type", "period", "transform", "transpose", "limit"], "alt": True})])
+        (_yf_ep, "yfinance", "Yahoo Finance", {"mk": ["other", "nordic", "us", "ca"], "dp": ["statement_type", "transform", "transpose"]})])
 for _fn in ("cik_map", "symbol_map", "sic_search", "institutions_search", "filing_headers", "htm_file", "schema_files", "rss_litigation"):
     CONCEPTS["sec." + _fn] = dict(label="SEC " + _fn.replace("_", " "), members=[
         (f"sec/{_fn}", "sec", "SEC", {}), (f"regulators/sec/{_fn}", "sec", "SEC (legacy data service)", {})])
@@ -307,7 +309,7 @@ SKIP = {f"tmx/derivatives/options/{k}" for k in OPT_LABELS} | {f"regulators/sec/
         "schema_files", "rss_litigation")} | {"equity/discovery/latest_financial_reports", "equity/fundamental/filings", "nasdaq/markets/movers", "etf/discovery/losers", "etf/discovery/active",
         "fixedincome/rate/ecb", "fred/economy/release_table", "economy/total_factor_productivity", "equity/estimates/forward_eps", "equity/ownership/institutional",
         "imf_utils/list_dataflows", "imf_utils/list_tables", "imf_utils/presentation_table", "imf_utils/get_dataflow_dimensions", "index/sp500_multiples",
-        "economy/calendar"}
+        "economy/calendar", "equity/fundamental/income", "equity/fundamental/balance", "equity/fundamental/cash"}
 
 
 # Scrapers that no longer return data (blocked or shut down upstream); their widgets are left out.

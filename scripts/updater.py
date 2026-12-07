@@ -869,6 +869,29 @@ def sync_dependencies(root: Path = ROOT, *, with_v4: bool = False) -> int:
     return subprocess.run(cmd, cwd=root).returncode
 
 
+INNO_UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\LibreTerminal_is1"
+
+
+def _sync_inno_display_version(root: Path, new_version: str) -> None:
+    """After an in-app update, keep the version shown in Windows Apps & features (and read by winget) current.
+    Only for an install made by Libre-Terminal-Setup.exe in this very folder; anything else is left alone, and a
+    registry problem never fails the update."""
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg  # noqa: PLC0415
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INNO_UNINSTALL_KEY, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+            location = str(winreg.QueryValueEx(key, "InstallLocation")[0] or "").strip()
+            if not location:
+                return
+            if os.path.normcase(str(Path(location).resolve())) != os.path.normcase(str(Path(root).resolve())):
+                return
+            winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, str(new_version))
+    except (OSError, ImportError, ValueError):
+        pass
+
+
 def perform_update(
     release: dict,
     *,
@@ -934,6 +957,7 @@ def perform_update(
             new_version=staged["version"],
         )
         apply_done = True
+        _sync_inno_display_version(root, staged["version"])
 
         need_v5 = bool(applied["v5_lock_changed"])
         has_v4 = (root / ".venv-v4").is_dir()

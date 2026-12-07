@@ -533,10 +533,35 @@ def widgets():
            "markdown", "/x/data_status", [], "Reference", ["Terminal"], w=40, h=20, refetch=3600000),
     ]
     out.extend(_stage3())
+    out.extend(_financials())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 
 SYM = [_p("symbol", "Symbol", "AAPL", "Ticker (Yahoo Finance spelling; U.S. filers use SEC figures).")]
+
+
+FIN_SOURCES = {"param": "source", "options": [{"label": "SEC for U.S. filers, Yahoo elsewhere", "value": "auto"},
+                                              {"label": "SEC EDGAR (U.S. filers)", "value": "sec"}, {"label": "Yahoo Finance", "value": "yfinance"}]}
+FIN_STATEMENTS = (("x_financials", "income", "Income statement", "an LTM column (last twelve months: FY + year-to-date - the same "
+                   "period a year earlier, or the last four quarters)"),
+                  ("x_financials_balance", "balance", "Balance sheet", "an MRQ column (the latest quarter as reported; balances are never summed)"),
+                  ("x_financials_cash", "cash", "Cash flow statement", "an LTM column (last twelve months: FY + year-to-date - the same "
+                   "period a year earlier, or the last four quarters)"))
+
+
+def _financials():
+    """The three statements from /x/financials: SEC filings for U.S. filers (Yahoo elsewhere), fiscal years beside LTM / MRQ."""
+    return [
+        _w(wid, name, f"{name} as filed: SEC 10-K / 10-Q figures for U.S. filers, Yahoo Finance for listings elsewhere, in the "
+           f"reporting currency with its accounting standard when the filing declares it. Annual view: the fiscal years with {extra}.",
+           "table", "/x/financials",
+           SYM + [{"paramName": "statement", "value": st, "show": False},
+                  _p("period", "Period", "annual", "Fiscal years (with LTM / MRQ) or quarters.",
+                     options=[{"label": "Annual", "value": "annual"}, {"label": "Quarterly", "value": "quarter"}]),
+                  {"paramName": "source", "label": "Source", "value": "auto", "type": "text", "optional": True, "show": False,
+                   "options": FIN_SOURCES["options"]}],
+           "Financials", ["SEC", "Yahoo Finance"], w=40, h=18, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES)
+        for wid, st, name, extra in FIN_STATEMENTS]
 
 
 def _stage3():

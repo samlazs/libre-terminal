@@ -197,6 +197,15 @@ MOVED_UIDS = {
             "policy-expectations-8": "policy-expectations-10",
         },
     },
+    # Company > Financials: the three statements are the Terminal's own /x/financials cards (SEC / Yahoo with LTM or MRQ);
+    # settings saved on the former backend statement cards do not carry over
+    "1.6": {
+        "d:eq-company": {
+            "financials-0": None,
+            "financials-1": None,
+            "financials-2": None,
+        },
+    },
 }
 
 

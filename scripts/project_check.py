@@ -4,6 +4,7 @@
     python scripts/project_check.py snapshot [--label NAME] [--force]
     python scripts/project_check.py diff [SNAPSHOT] [--stat] [PATH ...]
     python scripts/project_check.py release-zip [-o PATH]
+    python scripts/project_check.py stage-windows DEST
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ EXPECTED_IGNORED_ROOT = {
 }
 SKIP_DIR_PARTS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
 CRLF_EXTS = {".cmd", ".bat", ".ps1"}
-LF_EXTS = {".py", ".js", ".css", ".html", ".json", ".md", ".sh", ".toml", ".in", ".env", ".txt"}
+LF_EXTS = {".py", ".js", ".css", ".html", ".json", ".md", ".sh", ".toml", ".in", ".env", ".txt", ".iss", ".yaml", ".yml"}
 TEXT_EXTS = CRLF_EXTS | LF_EXTS
 
 RELEASE_ZIP_NAME = "Libre-Terminal-Windows.zip"
@@ -78,7 +79,8 @@ WINDOWS_RELEASE_EXCLUDE_FILES = {
     "ruff.toml",
     "README.md",
 }
-WINDOWS_RELEASE_EXCLUDE_PREFIXES = ("docs/", "scripts/tests/", ".github/")
+# scripts/installer/ builds Libre-Terminal-Setup.exe; it stays out of the ZIP so older in-app updaters (1.1-1.5) see the same file set
+WINDOWS_RELEASE_EXCLUDE_PREFIXES = ("docs/", "scripts/tests/", ".github/", "scripts/installer/")
 WINDOWS_README_TEXT = f"""\
 Libre Terminal v{VERSION} - Windows Quick Guide
 ===========================================
@@ -141,11 +143,14 @@ _AI_TERMS = (
     "gem" + "ini",
     "cop" + "ilot",
 )
-_AI_ATTR_RX = re.compile(
-    r"(?i)\b(?:co-" + r"authored-by|generated\s+by\s+(?:ai|llm)|written\s+by\s+(?:ai|llm)|ai[- ](?:generated|assisted|authored)|"
-    + "|".join(_AI_TERMS)
-    + r")\b"
-)
+_AI_AUTH_PATTERNS = r"co-" + r"authored-by|generated\s+by\s+(?:ai|llm)|written\s+by\s+(?:ai|llm)|ai[- ](?:generated|assisted|authored)"
+_AI_TERM_PATTERNS = "|".join(_AI_TERMS)
+# authorship phrases: refused in every publishable file, no exemptions
+_AI_AUTH_RX = re.compile(r"(?i)\b(?:" + _AI_AUTH_PATTERNS + r")\b")
+# provider and tool names: refused except where _allow_ai_line says the product itself names them
+_AI_TERM_RX = re.compile(r"(?i)\b(?:" + _AI_TERM_PATTERNS + r")\b")
+# both together (build_demo.py and the demo test scan with this)
+_AI_ATTR_RX = re.compile(r"(?i)\b(?:" + _AI_AUTH_PATTERNS + "|" + _AI_TERM_PATTERNS + r")\b")
 _PATH_RX = re.compile(r"(?i)(?:C:\\Use" + r"rs\\|/Use" + r"rs/|%TEMP%\\cla" + r"ude)")
 
 
@@ -276,18 +281,27 @@ def build_info(root: Path, rels: list) -> dict:
             "built": dt.datetime.now().astimezone().isoformat(timespec="seconds")}
 
 
-def create_release_zip(root: Path = ROOT, dst: Path | None = None) -> dict:
-    """Package a clean, Windows-focused distribution zip wrapped in Libre-Terminal/."""
-    dst = dst or (local_paths.LOCAL / "releases" / RELEASE_ZIP_NAME)
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    rels = [
+def windows_release_files(root: Path = ROOT) -> list[Path]:
+    """Sorted relative paths packed into the Windows release: the ZIP and the installer take exactly this list."""
+    return [
         rel
         for rel in publishable_files(root)
         if rel.as_posix() not in WINDOWS_RELEASE_EXCLUDE_FILES
         and not rel.as_posix().startswith(WINDOWS_RELEASE_EXCLUDE_PREFIXES)
     ]
+
+
+def _windows_readme_bytes() -> bytes:
+    return WINDOWS_README_TEXT.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
+
+
+def create_release_zip(root: Path = ROOT, dst: Path | None = None) -> dict:
+    """Package a clean, Windows-focused distribution zip wrapped in Libre-Terminal/."""
+    dst = dst or (local_paths.LOCAL / "releases" / RELEASE_ZIP_NAME)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    rels = windows_release_files(root)
     tmp = dst.with_name(f"{dst.name}.{os.getpid()}.tmp")
-    readme_bytes = WINDOWS_README_TEXT.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
+    readme_bytes = _windows_readme_bytes()
     info = build_info(root, rels)
     try:
         with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -304,6 +318,23 @@ def create_release_zip(root: Path = ROOT, dst: Path | None = None) -> dict:
                 pass
     sha256 = hashlib.sha256(dst.read_bytes()).hexdigest()
     return {"path": dst, "files": len(rels) + 2, "bytes": dst.stat().st_size, "sha256": sha256, "build": info}
+
+
+def stage_windows_release(root: Path, dest: Path) -> dict:
+    """Copy the release files (the ZIP's exact list, without the Libre-Terminal/ wrapper) plus READ-ME-FIRST.txt and
+    BUILD-INFO.json into dest, which must not exist yet: scripts/installer/build_installer.ps1 packs that folder."""
+    if dest.exists():
+        raise FileExistsError(f"{dest} already exists")
+    rels = windows_release_files(root)
+    info = build_info(root, rels)
+    dest.mkdir(parents=True)
+    (dest / "READ-ME-FIRST.txt").write_bytes(_windows_readme_bytes())
+    (dest / RELEASE_BUILD_FILE).write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8", newline="\n")
+    for rel in rels:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / rel, target)
+    return {"path": dest, "files": len(rels) + 2, "build": info}
 
 
 def _matches_filter(rel_str: str, filters: list[str] | None) -> bool:
@@ -460,12 +491,23 @@ _NOSTR_SECRET_RX = re.compile(r"(?i)ncryptsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]
                               r"|ltroom1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58,}")
 
 
-def _allow_ai_line(rel_str: str, line: str) -> bool:
+_AI_DOC_START = "<!-- ai-providers-start -->"
+_AI_DOC_END = "<!-- ai-providers-end -->"
+_AI_DOC_FILES = ("README.md", "docs/ARCHITECTURE.md")
+_AI_ALLOWED_FILES = ("terminal/static/ai.js", "terminal/mcp_server.py", "terminal/keys_api.py")
+
+
+def _allow_ai_line(rel_str: str, line: str, in_ai_doc_section: bool = False) -> bool:
+    """True where a provider or tool name (_AI_TERM_RX) is part of the product. Never covers authorship phrases (_AI_AUTH_RX)."""
     if rel_str == ".gitignore" and ("." + "cla" + "ude/") in line:
         return True
     if rel_str == "terminal/news.py" and ('"' + "Ant" + "hropic" + '"') in line and ('"' + "Open" + "AI" + '"') in line:
         return True
-    return False
+    if rel_str in _AI_ALLOWED_FILES or rel_str.startswith("terminal/ai/"):
+        return True
+    if rel_str.startswith("scripts/tests/test_ai_") and rel_str.endswith(".py") and "/" not in rel_str[len("scripts/tests/"):]:
+        return True
+    return in_ai_doc_section and rel_str in _AI_DOC_FILES
 
 
 def check_hygiene(
@@ -485,12 +527,18 @@ def check_hygiene(
         rel_str = rel.as_posix()
         nostr_ok = rel_str.startswith("scripts/tests/")
         txt = (root / rel).read_text(encoding="utf-8", errors="replace")
+        in_ai_doc = False
         for i, line in enumerate(txt.splitlines(), 1):
+            if rel_str in _AI_DOC_FILES:
+                if _AI_DOC_START in line:
+                    in_ai_doc = True
+                elif _AI_DOC_END in line:
+                    in_ai_doc = False
             if not nostr_ok and _NOSTR_SECRET_RX.search(line):
                 issues.append(f"{rel_str}:{i}: contains Nostr secret key")
             if _PATH_RX.search(line) or (user_rx and user_rx.search(line)):
                 issues.append(f"{rel_str}:{i}: personal/machine path")
-            if _AI_ATTR_RX.search(line) and not _allow_ai_line(rel_str, line):
+            if _AI_AUTH_RX.search(line) or (_AI_TERM_RX.search(line) and not _allow_ai_line(rel_str, line, in_ai_doc)):
                 issues.append(f"{rel_str}:{i}: attribution/tool wording")
             for sec in secrets:
                 if sec in line:
@@ -617,7 +665,18 @@ def main(argv=None) -> int:
     rz = sub.add_parser("release-zip", help="build the clean Windows user release zip in local/releases/")
     rz.add_argument("-o", "--output", default="", help="optional output path (defaults to local/releases/Libre-Terminal-Windows.zip)")
 
+    sw = sub.add_parser("stage-windows", help="copy the Windows release files into a new folder for the installer build")
+    sw.add_argument("dest", help="folder to create (must not exist)")
+
     a = ap.parse_args(argv)
+    if a.cmd == "stage-windows":
+        try:
+            res = stage_windows_release(ROOT, Path(a.dest))
+        except FileExistsError as e:
+            print(f"Cannot stage: {e}")
+            return 1
+        print(f"Staged {res['files']} files in {res['path']}")
+        return 0
     if a.cmd == "release-zip":
         res = create_release_zip(ROOT, Path(a.output) if a.output else None)
         print(f"Release zip created: {res['path']} ({res['files']} files, {res['bytes']:,} bytes, sha256={res['sha256']})")

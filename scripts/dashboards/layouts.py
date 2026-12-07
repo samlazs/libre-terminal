@@ -179,9 +179,12 @@ DASHBOARDS = [
                                  [X("comps", 40, 18)], [W("equity/fundamental/metrics", 20, 14), W("equity/price/quote", 20, 14)],
                                  [W("equity/profile", 20, 14, title="Company profile"), W("x:risk_stats", 20, 14, wid="x_peer_risk")]],
           auto=["yfinance/asset_info/view", "equity/price/historical", "equity/compare/peers", "equity/compare/groups", "equity/price/nbbo"]),
-        # the three statements, then segment revenue from SEC filings (keyless, U.S. filers; the former Segments & KPIs tab,
-        # layout review 1.2); the KPI endpoints after it need legacy V4 (FMP / Intrinio)
-        T("Financials", cols=1, h=16, auto=["equity/fundamental/income", "equity/fundamental/balance", "equity/fundamental/cash",
+        # the three statements (SEC filings for U.S. filers, Yahoo elsewhere, with an LTM / MRQ column beside the fiscal years),
+        # then segment revenue from SEC filings (keyless, U.S. filers; the former Segments & KPIs tab, layout review 1.2); the
+        # KPI endpoints after it need legacy V4 (FMP / Intrinio)
+        T("Financials", cols=1, h=16, auto=[W("x:financials", 40, 18, wid="x_financials", title="Income statement"),
+                                            W("x:financials", 40, 18, wid="x_financials_balance", title="Balance sheet"),
+                                            W("x:financials", 40, 18, wid="x_financials_cash", title="Cash flow statement"),
                                             W("sec/section_markdown", 40, 20, wid="sec_segment_revenue_sec_obb", title="Segment revenue (SEC filings)"),
                                             "equity/fundamental/revenue_per_segment", "equity/fundamental/revenue_per_geography", "equity/fundamental/employee_count",
                                             "equity/fundamental/historical_attributes", "equity/fundamental/latest_attributes", "equity/fundamental/search_attributes",
