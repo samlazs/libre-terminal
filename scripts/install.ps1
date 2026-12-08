@@ -77,6 +77,21 @@ if ($syncRoots | Where-Object { $root.StartsWith($_, [StringComparison]::Ordinal
     Write-Host ""
 }
 
+# Antivirus HTTPS scanning (Avast, AVG, Kaspersky, ESET...) and company proxies re-sign web traffic with a certificate
+# that only the Windows certificate store trusts: let uv trust that store too (UV_NATIVE_TLS is the older uv's name).
+if (-not $env:UV_SYSTEM_CERTS) { $env:UV_SYSTEM_CERTS = "1" }
+
+# Windows on ARM: many data packages publish no ARM64 builds, so use the x64 Python (Windows 11 runs it under emulation).
+$osArch = ""
+try { $osArch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() } catch {}
+if (-not $osArch) { $osArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE } }
+$python = "3.12"
+if ($osArch -match "arm64") {
+    $python = "cpython-3.12-windows-x86_64-none"
+    $env:LT_PYTHON = $python
+    Write-Host "Windows on ARM: installing the x64 Python 3.12 (runs under Windows' x64 emulation)." -ForegroundColor Cyan
+}
+
 # uv finds (or downloads) Python 3.12 just to run the installer; the environments themselves are created by the launcher.
-& $uv run --no-project --python 3.12 "$root\scripts\launcher.py" @launcherArgs
+& $uv run --no-project --python $python "$root\scripts\launcher.py" @launcherArgs
 exit $LASTEXITCODE

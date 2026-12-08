@@ -192,7 +192,10 @@ def catalog(category: str | None = None) -> list:
             name = p.get("paramName")
             if not name:
                 continue
-            item = {"name": name, "default": p.get("value"), "description": p.get("description") or ""}
+            desc = (p.get("description") or "").strip()[:80]
+            item = {"name": name, "default": p.get("value")}
+            if desc:
+                item["description"] = desc
             opts = [o.get("value") for o in p.get("options") or [] if isinstance(o, dict)]
             if opts:
                 item["options"] = opts
@@ -202,13 +205,195 @@ def catalog(category: str | None = None) -> list:
             by[view]["params"] += [p for p in params if p["name"] not in have]
             continue
         entry = {"view": view, "name": w.get("name") or view, "category": w.get("subCategory") or w.get("category") or "",
-                 "description": w.get("description") or "", "coverage": contract.COVERAGE.get(view, "general"), "params": params}
+                 "description": (w.get("description") or "").strip()[:120],
+                 "coverage": contract.COVERAGE.get(view, "general"), "params": params}
         by[view] = entry
         out.append(entry)
     if category:
         c = category.strip().lower()
         out = [v for v in out if c in str(v["category"]).lower()]
     return out
+
+
+LIST_VIEWS_LIMIT = 60
+_OPTIONS_MAX = 12
+
+
+def _compact_view(v: dict) -> dict:
+    """A catalog entry cut for a model: short description, params as name / default / first options (no descriptions)."""
+    params = []
+    for p in v.get("params") or []:
+        item = {"name": p.get("name")}
+        if p.get("default") is not None:
+            item["default"] = p["default"]
+        opts = p.get("options") or []
+        if opts:
+            item["options"] = opts[:_OPTIONS_MAX]
+            if len(opts) > _OPTIONS_MAX:
+                item["options_count"] = len(opts)
+        params.append(item)
+    return {"view": v["view"], "name": v["name"], "category": v["category"], "coverage": v["coverage"],
+            "description": (v.get("description") or "")[:80], "params": params}
+
+
+def list_views(args: dict) -> dict:
+    """The catalog filtered by category and keywords, one page of it (offset, limit), compact unless compact=False."""
+    views = catalog(args.get("category"))
+    q = str(args.get("query") or "").strip().lower()
+    if q:
+        def hay(v):
+            return " ".join((v["view"], v["view"].replace("_", " "), str(v["name"]), str(v["category"]),
+                             str(v.get("description") or ""))).lower()
+        words = [w for w in re.split(r"[^a-z0-9]+", q) if w]
+        hit = [v for v in views if q in hay(v) or (words and all(w in hay(v) for w in words))]
+        if not hit and words:                       # no view has every word: rank by the words each has
+            scored = [(sum(w in hay(v) for w in words), i, v) for i, v in enumerate(views)]
+            hit = [v for s, _i, v in sorted(scored, key=lambda t: (-t[0], t[1])) if s > 0]
+        views = hit
+    try:
+        offset = max(0, int(args.get("offset") or 0))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = max(1, min(200, int(args.get("limit") or LIST_VIEWS_LIMIT)))
+    except (TypeError, ValueError):
+        limit = LIST_VIEWS_LIMIT
+    page = views[offset:offset + limit]
+    if args.get("compact", True) is not False:
+        page = [_compact_view(v) for v in page]
+    return {"views": page, "count": len(page), "total": len(views), "offset": offset,
+            "has_more": offset + len(page) < len(views), "sources": []}
+
+
+# ------------------------------------------------------------------ company_financials post-processing
+# Canonical line items across SEC EDGAR and Yahoo rows: (canonical key, raw keys to copy it from, in order). Added to a
+# copy of each row only when the canonical key is absent; never computed, never summed (total_debt and free_cash_flow
+# only as reported).
+FIN_CANON = {
+    "income": (("revenue", ("total_revenue", "operating_revenue")),
+               ("cost_of_revenue", ("total_cost_of_revenue",)),
+               ("gross_profit", ("total_gross_profit",)),
+               ("rd_expense", ("research_and_development_expense",)),
+               ("sga_expense", ("selling_general_and_admin_expense",)),
+               ("operating_income", ("total_operating_income",)),
+               ("pretax_income", ("total_pretax_income", "total_pre_tax_income")),
+               ("tax_expense", ("income_tax_expense", "tax_provision")),
+               ("net_income", ()),
+               ("diluted_eps", ("diluted_earnings_per_share",)),
+               ("basic_eps", ("basic_earnings_per_share",)),
+               ("diluted_shares", ("weighted_ave_diluted_shares_os", "weighted_average_diluted_shares_outstanding")),
+               ("da", ("depreciation_and_amortization", "reconciled_depreciation"))),
+    "balance": (("cash_and_equivalents", ("cash_and_cash_equivalents",)),
+                ("short_term_investments", ()),
+                ("total_current_assets", ()),
+                ("total_assets", ()),
+                ("short_term_debt", ("current_portion_of_long_term_debt", "current_debt")),
+                ("long_term_debt", ()),
+                ("total_debt", ()),
+                ("total_current_liabilities", ("current_liabilities",)),
+                ("total_liabilities", ("total_liabilities_net_minority_interest",)),
+                ("total_equity", ("total_common_equity", "total_equity_non_controlling_interests"))),
+    "cash": (("operating_cash_flow", ("net_cash_from_operating_activities",)),
+             ("capex", ("purchase_of_plant_property_and_equipment", "capital_expenditure")),
+             ("free_cash_flow", ()),
+             ("investing_cash_flow", ("net_cash_from_investing_activities",)),
+             ("financing_cash_flow", ("net_cash_from_financing_activities",)),
+             ("dividends_paid", ("payment_of_dividends", "cash_dividends_paid")),
+             ("buybacks", ("repurchase_of_common_equity",)),
+             ("sbc", ("stock_based_compensation",)),
+             ("da", ("depreciation_and_amortization", "depreciation_amortization_depletion"))),
+}
+FIN_META = ("period", "date", "period_ending", "period_label", "fiscal_year", "fiscal_period", "is_ltm", "ltm_formula",
+            "filing_date", "accepted_date", "symbol", "reported_currency", "currency", "source_provider",
+            "accounting_standard", "taxonomy")
+FIN_KEY_LINES = ("net_interest_income", "total_noninterest_income", "provision_for_credit_losses", "premiums_earned")
+FIN_PROJECT_OVER = 15
+FIN_FIELDS_MAX = 30
+_FIELD_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]{0,79}\Z")
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and v not in (float("inf"), float("-inf"))
+
+
+def canonical_row(row: dict, statement: str) -> dict:
+    """A copy of one statement row with the canonical keys added where the row lacks them (raw keys untouched)."""
+    out = dict(row)
+    for key, alts in FIN_CANON.get(statement, ()):
+        if _is_num(out.get(key)):
+            continue
+        for a in alts:
+            if _is_num(row.get(a)):
+                out[key] = row[a]
+                break
+    return out
+
+
+def parse_fields(fields) -> list:
+    if fields is None or fields == "":
+        return []
+    raw = fields.split(",") if isinstance(fields, str) else fields
+    if not isinstance(raw, list):
+        raise ValueError("fields must be a comma-separated text or a list of names.")
+    out = []
+    for f in raw:
+        f = f.strip() if isinstance(f, str) else f
+        if not f:
+            continue
+        if not isinstance(f, str) or not _FIELD_RE.match(f):
+            raise ValueError(f"Invalid field name {str(f)[:40]!r}.")
+        if f not in out:
+            out.append(f)
+    if len(out) > FIN_FIELDS_MAX:
+        raise ValueError(f"At most {FIN_FIELDS_MAX} fields.")
+    return out
+
+
+def financials_post(data: dict, statement: str = "income", *, compact: bool = True, fields=None) -> tuple:
+    """(answer, available_fields) of company_financials for a model: a new answer whose rows are copies carrying the
+    canonical keys; with `fields` only period metadata and those fields; compact rows with more than 15 numbers cut to
+    metadata, canonical keys and the bank / insurer key lines. The input answer and its rows are never changed."""
+    want = parse_fields(fields)
+    rows = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return data, []
+    statement = statement if statement in FIN_CANON else "income"
+    canon = [k for k, _alts in FIN_CANON[statement]]
+    new_rows, avail, notes = [], [], []
+
+    def remember(r, kept):
+        for k, v in r.items():
+            if k not in kept and v is not None and k not in avail and not k.startswith("_"):
+                avail.append(k)
+    for r in rows:
+        if not isinstance(r, dict):
+            new_rows.append(r)
+            continue
+        c = canonical_row(r, statement)
+        if want:
+            keep = {k: v for k, v in c.items() if k in FIN_META or k in want}
+            remember(c, keep)
+            new_rows.append(keep)
+            continue
+        nums = sum(1 for k, v in c.items() if k not in FIN_META and _is_num(v))
+        if compact and nums > FIN_PROJECT_OVER:
+            keep = {k: v for k, v in c.items() if k in FIN_META or k in canon or k in FIN_KEY_LINES}
+            remember(c, keep)
+            new_rows.append(keep)
+        else:
+            new_rows.append(c)
+    out = dict(data, results=new_rows)
+    if want:
+        missing = [f for f in want if not any(isinstance(r, dict) and f in r for r in new_rows)]
+        if missing:
+            notes.append(f"Not in these rows: {', '.join(missing)} (see available_fields).")
+        else:
+            avail = []
+    elif avail:
+        notes.append("Rows cut to period metadata and standard line items; pass fields=[...] for any of available_fields.")
+    if notes:
+        out["notes"] = list(data.get("notes") or []) + notes
+    return out, avail[:150]
 
 
 # ------------------------------------------------------------------ compaction
@@ -266,9 +451,32 @@ def chart_summary(fig: dict, data: dict | None = None) -> dict:
     return out
 
 
-def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: bool = False) -> dict:
+_NEWS_DROP = ("author", "body")       # the newsfeed contract's copies of source and url
+
+
+def _compact_rows(view: str, rows: list) -> tuple:
+    """(rows, nulls dropped?): dict rows without None / "" values (0, 0.0 and False kept); news rows without author/body."""
+    out, dropped = [], False
+    for r in rows:
+        if not isinstance(r, dict):
+            out.append(r)
+            continue
+        nr = {}
+        for k, v in r.items():
+            if v is None or v == "":
+                dropped = True
+                continue
+            if view == "news" and k in _NEWS_DROP:
+                continue
+            nr[k] = v
+        out.append(nr)
+    return out, dropped
+
+
+def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: bool = False, compact: bool = False) -> dict:
     """An answer cut to what an MCP client needs: the audited fields verbatim, at most `limit` table rows (1..500), the
-    markdown text, and a chart as a short per-trace summary (the whole figure only on request)."""
+    markdown text, and a chart as a short per-trace summary (the whole figure only on request). compact=True also drops
+    None and "" values inside table rows (nulls_omitted: True says so); top-level fields are never dropped."""
     if not isinstance(data, dict):
         data = {"results": data}
     try:
@@ -283,6 +491,10 @@ def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: 
     if isinstance(data.get("results"), list):
         rows = data["results"]
         out["results"] = rows[:limit]
+        if compact:
+            out["results"], dropped = _compact_rows(view, out["results"])
+            if dropped:
+                out["nulls_omitted"] = True
         out["total_rows"] = len(rows)
         out["truncated"] = len(rows) > limit
     if "content" in data:
@@ -417,113 +629,186 @@ def _s(desc: str, **extra) -> dict:
     return {"type": "string", "description": desc, **extra}
 
 
-_SYMBOL = _s("Yahoo Finance ticker, e.g. AAPL, SAP.DE, 7203.T.")
-_LIMIT = {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "description": "Most table rows to return (default 100)."}
-_FIGURE = {"type": "boolean", "description": "Also return the full chart figure (large); by default a chart is summarised."}
+_SYMBOL = _s("Ticker, e.g. AAPL, SAP.DE, 7203.T.")
+_LIMIT = {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "description": "Max table rows."}
+_FIGURE = {"type": "boolean", "description": "Include full chart figure (default: summary only)."}
 _YESNO = {"type": "boolean"}
+_COMPACT = {"type": "boolean", "description": "Drop null/empty row cells (default true)."}
+_OFFSET = {"type": "integer", "minimum": 0, "maximum": 1_000_000, "description": "Character offset (next_offset of the last page)."}
+_MAXCH = {"type": "integer", "minimum": 1000, "maximum": 14000, "description": "Characters per page (default 10000)."}
+_CALC_ITEM = {"type": "object", "properties": {"label": _s("Short label.", maxLength=120),
+                                               "expression": _s("Expression.", maxLength=1000),
+                                               "vars": {"type": "object", "additionalProperties": {"type": ["number", "null"]}}},
+              "required": ["expression"], "additionalProperties": False}
 
 # name -> (view, description, properties, required, {argument: view parameter})
 TOOLS = {
-    "list_views": (None, "List the terminal's audited views (offline): name, category, coverage (global, us_only, set) and "
-                   "parameters with defaults and options. Use with query_view.",
-                   {"category": _s("Optional case-insensitive filter on the category, e.g. Rates, Estimates, Boards.")}, [], {}),
-    "query_view": (None, "Run any audited view by name (see list_views). Answers carry sources, as_of or as_of_na, currency, "
-                   "convention, status and notes; tables are capped at limit rows and charts summarised.",
+    "list_views": (None, "List audited /x/ views (offline): name, category, coverage, params; filter by keywords, page with offset.",
+                   {"category": _s("Optional category filter, e.g. Rates, Estimates, Boards."),
+                    "query": _s("Optional keywords matched on view, name, category, description.", maxLength=120),
+                    "compact": dict(_COMPACT, description="Short entries (default true)."),
+                    "offset": {"type": "integer", "minimum": 0, "maximum": 10_000, "description": "Skip this many views."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Max views (default 60)."}}, [], {}),
+    "query_view": (None, "Run any audited /x/ view by name with sources, as_of, currency and notes.",
                    {"view": _s("View name from list_views, e.g. snapshot, comps, global_yields."),
-                    "params": {"type": "object", "description": "View parameters as name: value (text, numbers or booleans).",
+                    "params": {"type": "object", "description": "View parameters as name: value.",
                                "additionalProperties": {"type": ["string", "number", "boolean"]}},
-                    "limit": _LIMIT, "include_figure": _FIGURE}, ["view"], {}),
-    "company_snapshot": ("snapshot", "Company snapshot: profile, quote, valuation and consensus in one card.",
+                    "limit": _LIMIT, "include_figure": _FIGURE, "compact": _COMPACT}, ["view"], {}),
+    "company_snapshot": ("snapshot", "Company profile, quote, valuation and consensus snapshot.",
                          {"symbol": _SYMBOL}, ["symbol"], {}),
-    "company_comps": ("comps", "Peer comparison table: market cap, EV and valuation multiples in U.S. dollars.",
-                      {"symbol": _SYMBOL, "peers": _s("Optional comma-separated peer tickers (default: chosen peers).")}, ["symbol"], {}),
-    "company_consensus": ("consensus", "Analyst consensus estimates and revisions (EPS and revenue).",
-                          {"symbol": _SYMBOL, "source": _s("Optional consensus source.", enum=["yahoo", "nasdaq"])}, ["symbol"], {}),
-    "company_earnings": ("earnings", "Next and last earnings: dates, estimates, surprises and the implied move.",
-                         {"symbol": _SYMBOL, "report": _s("Optional report to show (as the card's Report choice).")}, ["symbol"], {}),
-    "company_valuation": ("valuation_bands", "Valuation multiple history with mean and standard-deviation bands.",
+    "company_comps": ("comps", "Peer valuation table (USD): market cap, EV and multiples, peer median/mean rows.",
+                      {"symbol": _SYMBOL, "peers": _s("Optional comma-separated peer tickers."),
+                       "exclude": _s("Optional comma-separated tickers to leave out of the peer set.")}, ["symbol"], {}),
+    "company_consensus": ("consensus", "Analyst EPS and revenue consensus estimates and revisions.",
+                          {"symbol": _SYMBOL, "source": _s("Consensus source.", enum=["yahoo", "nasdaq"])}, ["symbol"], {}),
+    "company_earnings": ("earnings", "Earnings dates, estimates, surprises and implied move.",
+                         {"symbol": _SYMBOL, "report": _s("Optional report selection.")}, ["symbol"], {}),
+    "company_valuation": ("valuation_bands", "Historical valuation multiple with mean and std-dev bands.",
                           {"symbol": _SYMBOL, "metric": _s("Multiple.", enum=["pe", "ev_ebitda", "ev_sales", "ps", "pb"]),
-                           "years": {"type": "integer", "enum": [3, 5, 10], "description": "Years of history (default 5)."},
+                           "years": {"type": "integer", "enum": [3, 5, 10], "description": "Years (default 5)."},
                            "include_figure": _FIGURE}, ["symbol"], {"metric": "measure"}),
-    "market_board": ("board", "Market board: last price, changes, returns and 52-week range for a preset or symbols.",
-                     {"preset": _s("Board preset, e.g. us_equity, us_sectors, global_indices, fx (see list_views)."),
-                      "symbols": _s("Optional comma-separated Yahoo tickers instead of a preset.")}, [], {}),
-    "global_yields": ("global_yields", "Government bond yields across countries and maturities.",
+    "market_board": ("board", "Market board: last price, changes, returns and 52-week range.",
+                     {"preset": _s("Preset, e.g. us_equity, us_sectors, global_indices, fx."),
+                      "symbols": _s("Optional comma-separated tickers instead of a preset.")}, [], {}),
+    "global_yields": ("global_yields", "Government bond yields by country and maturity.",
                       {"countries": _s("Optional comma-separated countries, e.g. united_states,germany,japan.")}, [], {}),
-    "policy_path": ("policy_path_table", "Market-implied central bank policy path by meeting, from overnight index swaps.",
-                    {"currency": _s("Central bank by currency.", enum=["USD", "EUR", "GBP", "JPY", "CAD", "AUD"])}, [], {}),
-    "bond_lookup": ("bond_lookup", "U.S. corporate bonds of a company or issuer: coupons, maturities, prices and yields.",
+    "policy_path": ("policy_path_table", "OIS-implied central bank policy path by meeting.",
+                    {"currency": _s("Central bank currency.", enum=["USD", "EUR", "GBP", "JPY", "CAD", "AUD"])}, [], {}),
+    "bond_lookup": ("bond_lookup", "U.S. corporate bonds: coupons, maturities, prices and yields.",
                     {"company": _s("Company ticker or name, e.g. AAPL."), "issuer": _s("Optional exact issuer name."),
-                     "all_types": dict(_YESNO, description="Include all bond types, not only plain fixed-rate notes."),
-                     "include_old": dict(_YESNO, description="Include matured and called bonds.")}, [], {}),
-    "market_news": ("news", "Headlines for the market, a symbol, a country or a commodity, currency or coin.",
-                    {"subject": _s("market, symbol, country, gold, crude, eurusd, ... (see list_views)."),
+                     "all_types": dict(_YESNO, description="Include non-plain fixed-rate bonds."),
+                     "include_old": dict(_YESNO, description="Include matured/called bonds.")}, [], {}),
+    "market_news": ("news", "Market, symbol, country, commodity, FX or crypto headlines.",
+                    {"subject": _s("market, symbol, country, gold, crude, eurusd, etc."),
                      "symbol": _s("Ticker when subject is symbol."),
-                     "mode": _s("top (most important) or monitor (newest first).", enum=["top", "monitor"]),
-                     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Most headlines."}}, [], {}),
-    "find_widgets": (None, "Find real terminal cards (offline) by keywords: widgetId, backend, title, dashboard, tab, parameters "
-                     "and coverage. At most 12 matches; only these ids can go on a workspace (workspace_add_card).",
-                     {"query": _s("Keywords, e.g. 'yield curve', 'insider trades', 'options skew', 'policy path'.", maxLength=200),
-                      "category": _s("Optional filter on the category or dashboard, e.g. Rates, Equity, Credit.", maxLength=80)},
+                     "mode": _s("top or monitor (newest first).", enum=["top", "monitor"]),
+                     "feeds": _s("all or official (central banks, regulators, statistics offices).", enum=["all", "official"]),
+                     "hours": {"type": "integer", "minimum": 1, "maximum": 336, "description": "Look-back window in hours."},
+                     "query": _s("Optional keywords: keep headlines whose title, excerpt or tag mention them.", maxLength=100),
+                     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Max headlines (default 25)."}}, [], {}),
+    "find_widgets": (None, "Search real terminal cards (offline) for workspace_add_card (max 12 matches).",
+                     {"query": _s("Keywords, e.g. 'yield curve', 'insider trades', 'options skew'.", maxLength=200),
+                      "category": _s("Optional category/dashboard filter, e.g. Rates, Equity.", maxLength=80)},
                      ["query"], {}),
-    "company_financials": ("financials", "Income statement, balance sheet or cash flow statement: SEC EDGAR figures for U.S. "
-                           "filers (fiscal years with an LTM / MRQ column, or quarters), Yahoo Finance elsewhere.",
+    "company_financials": ("financials", "Income, balance sheet or cash flow (SEC EDGAR for U.S. filers, Yahoo elsewhere).",
                            {"symbol": _SYMBOL, "statement": _s("Statement (default income).", enum=["income", "balance", "cash"]),
-                            "period": _s("Fiscal years or quarters (default annual).", enum=["annual", "quarter"]),
-                            "source": _s("auto (SEC for U.S. filers, Yahoo elsewhere), sec or yfinance.", enum=["auto", "sec", "yfinance"]),
-                            "limit": {"type": "integer", "minimum": 1, "maximum": 40, "description": "Most periods (default 10)."}},
+                            "period": _s("annual or quarter (default annual).", enum=["annual", "quarter"]),
+                            "source": _s("auto, sec or yfinance.", enum=["auto", "sec", "yfinance"]),
+                            "limit": {"type": "integer", "minimum": 1, "maximum": 40, "description": "Max periods (default 5)."},
+                            "fields": {"type": ["string", "array"], "items": {"type": "string", "maxLength": 80}, "maxItems": 30,
+                                       "maxLength": 1500, "description": "Optional line items to keep (names or canonical keys)."},
+                            "compact": dict(_COMPACT, description="Standard line items only for wide rows (default true).")},
                            ["symbol"], {}),
-    "sec_8k": (None, "A U.S. company's recent Form 8-K current reports (items decoded) and the text of one filing with its "
-               "Exhibit 99.1 press release, read from SEC EDGAR (www.sec.gov only, at most 12,000 characters).",
-               {"symbol": _s("Ticker of a U.S. SEC filer, e.g. AAPL."),
-                "accession": _s("Optional accession number of the filing to read (default: the newest).", maxLength=30),
-                "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "Most filings listed (default 5)."}},
+    "sec_8k": (None, "Recent Form 8-K filings (U.S. filers) and paged text of one filing + Exhibit 99.1.",
+               {"symbol": _s("U.S. SEC filer ticker, e.g. AAPL."),
+                "accession": _s("Optional accession number (default: newest).", maxLength=30),
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "Max filings (default 5)."},
+                "offset": _OFFSET, "max_chars": _MAXCH},
                ["symbol"], {}),
-    "calc": (None, "Exact arithmetic and financial functions (no code): + - * / **, min, max, abs, round, avg, sum, cagr, "
-             "pct_change, ratio, npv, with named variables. Use it for every derived figure instead of computing in your head.",
+    "sec_filing_text": (None, "10-K/10-Q narrative text (U.S. SEC filers): MD&A, risk factors, business, segments, footnotes, legal.",
+                        {"symbol": _s("U.S. SEC filer ticker, e.g. AAPL."),
+                         "section": _s("Section (default mda).", enum=["mda", "risk_factors", "business", "segments", "footnotes", "legal"]),
+                         "year": {"type": "integer", "minimum": 1995, "maximum": 2030, "description": "Optional calendar year."},
+                         "period": _s("Optional quarter (10-Q); omit for the annual report.", enum=["Q1", "Q2", "Q3", "Q4"]),
+                         "query": _s("Optional keywords: keep matching paragraphs (+/-1 paragraph).", maxLength=120),
+                         "offset": _OFFSET, "max_chars": _MAXCH},
+                        ["symbol"], {}),
+    "calc": (None, "Exact math/finance evaluator (+ - * / **, min, max, abs, round, avg, sum, cagr, pct_change, ratio, npv); "
+                   "batch up to 25 with items.",
              {"expression": _s("Expression, e.g. 'cagr(260174, 391035, 5)' or 'net_income / revenue'.", maxLength=1000),
-              "vars": {"type": "object", "description": "Named numbers used by the expression.",
+              "vars": {"type": "object", "description": "Named numbers (shared by items; an item's vars override).",
                        "additionalProperties": {"type": ["number", "null"]}},
-              "label": _s("Optional short label for the result (shown in tables).", maxLength=120)},
-             ["expression"], {}),
+              "label": _s("Optional short label.", maxLength=120),
+              "items": {"type": "array", "items": _CALC_ITEM, "minItems": 1, "maxItems": 25,
+                        "description": "Batch: [{label, expression, vars?}] instead of expression."}},
+             [], {}),
 }
 _POS = {"type": "integer", "minimum": 3, "maximum": 60}
-_ARGS = {"type": "object", "description": "Card parameters as name: value (from find_widgets).",
+_ARGS = {"type": "object", "description": "Card parameters (from find_widgets).",
          "additionalProperties": {"type": ["string", "number", "boolean"]}}
 _COLS = {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 12}
+_PLACE = {"x": {"type": "integer", "minimum": 0, "maximum": 36, "description": "Grid column (0-36; give with y)."},
+          "y": {"type": "integer", "minimum": 0, "maximum": 10_000, "description": "Grid row (give with x)."},
+          "w": {"type": "integer", "minimum": 4, "maximum": 40, "description": "Width (4-40 cols)."},
+          "h": dict(_POS, description="Height (3-60 rows).")}
+_FMT_ENUM = ["number", "int", "usd", "currency", "usd_compact", "bn_usd", "mn_usd", "percent", "fraction_pct", "bp", "multiple"]
+_DELTA_FMT_ENUM = _FMT_ENUM + ["delta_pct", "delta_fraction_pct", "delta_bp"]
+_FMT = _s("Number format: usd_compact = raw dollars, bn_usd/mn_usd = already in billions/millions, percent = already in %, "
+          "fraction_pct = decimal shown as %.", enum=_FMT_ENUM)
+_LABEL = _s("Axis label.", maxLength=60)
+_MATCH = {"type": "object", "description": "Pick the row whose column equals this value.",
+          "properties": {"column": _s("Column.", maxLength=80), "equals": {"type": ["string", "number"]}}}
+_SERIES = {"type": "object", "properties": {"tool_call_id": _s("tool_call_id.", maxLength=40), "x_field": _s("X column.", maxLength=80),
+                                            "y_field": _s("Numeric column.", maxLength=80), "label": _s("Legend label.", maxLength=60),
+                                            "axis": _s("Axis.", enum=["y1", "y2"]), "series_type": _s("Mark.", enum=["line", "bar"])},
+           "required": ["tool_call_id", "x_field", "y_field"]}
+_REF = {"type": "object", "description": "{stat, field?} computed from the chart data, or {calc_call_id, calc_label?}; never a value.",
+        "properties": {"stat": _s("Statistic.", enum=["mean", "median", "plus_1sd", "minus_1sd"]), "field": _s("Y column.", maxLength=80),
+                       "calc_call_id": _s("calc tool_call_id.", maxLength=40), "calc_label": _s("Batch item label.", maxLength=120),
+                       "label": _s("Line label.", maxLength=60), "axis": _s("Axis.", enum=["y1", "y2"])}}
+_JOIN = {"type": "object", "properties": {"tool_call_id": _s("tool_call_id.", maxLength=40), "on": _s("Key column in both answers.", maxLength=80),
+                                          "columns": dict(_COLS, maxItems=8)},
+         "required": ["tool_call_id", "on", "columns"]}
+_TILE = {"type": "object", "description": "{label, tool_call_id, field, row_index|match} or {label, calc_call_id, calc_label?}; "
+                                          "optional format, delta_* binding, delta_format, sub. Never a literal value.",
+         "properties": {"label": _s("Tile label.", maxLength=60), "tool_call_id": _s("tool_call_id.", maxLength=40),
+                        "field": _s("Column.", maxLength=80), "row_index": {"type": "integer", "minimum": -500, "maximum": 499},
+                        "match": _MATCH, "calc_call_id": _s("calc tool_call_id.", maxLength=40),
+                        "calc_label": _s("Batch item label.", maxLength=120), "format": _s("Format.", enum=_FMT_ENUM + ["text"]),
+                        "delta_tool_call_id": _s("tool_call_id.", maxLength=40), "delta_field": _s("Column.", maxLength=80),
+                        "delta_row_index": {"type": "integer", "minimum": -500, "maximum": 499}, "delta_match": _MATCH,
+                        "delta_calc_call_id": _s("calc tool_call_id.", maxLength=40), "delta_calc_label": _s("Label.", maxLength=120),
+                        "delta_format": _s("Delta format.", enum=_DELTA_FMT_ENUM), "sub": _s("Short caption.", maxLength=80)},
+         "required": ["label"]}
 # Only during a workspace turn of the terminal (LT_TURN_TOKEN set): typed changes to the turn's workspace.
 WORKSPACE_TOOLS = {
-    "workspace_add_card": (None, "Add a real terminal card (widgetId and backend from find_widgets) with its parameters to the "
-                           "workspace. At most 8 live data cards.",
+    "workspace_get": (None, "Read the workspace: items with id, kind, title and grid position x, y, w, h (40 columns).", {}, [], {}),
+    "workspace_add_card": (None, "Add a validated terminal card (from find_widgets) to the workspace (max 12 cards).",
                            {"widgetId": _s("Card id from find_widgets.", maxLength=120),
                             "backend": _s("Backend from find_widgets.", enum=["x", "v5"]),
-                            "params": _ARGS, "title": _s("Optional title.", maxLength=120)}, ["widgetId"], {}),
-    "workspace_update_card": (None, "Change a workspace card's parameters, title or size.",
-                              {"card_id": _s("Item id from workspace_add_card.", maxLength=40), "params": _ARGS,
-                               "title": _s("New title.", maxLength=120),
-                               "w": dict(_POS, maximum=40, minimum=4, description="Width in grid columns (of 40)."),
-                               "h": dict(_POS, description="Height in grid rows.")}, ["card_id"], {}),
-    "workspace_remove_card": (None, "Remove an item (card, chart, table or brief) from the workspace.",
+                            "params": _ARGS, "title": _s("Optional title.", maxLength=120), **_PLACE}, ["widgetId"], {}),
+    "workspace_update_card": (None, "Update any item's title or grid position/size (x, y, w, h); a card's params too.",
+                              {"card_id": _s("Item id.", maxLength=40), "params": _ARGS,
+                               "title": _s("New title.", maxLength=120), **_PLACE}, ["card_id"], {}),
+    "workspace_remove_card": (None, "Remove an item from the workspace.",
                               {"card_id": _s("Item id.", maxLength=40)}, ["card_id"], {}),
-    "workspace_set_brief": (None, "Write the workspace brief in markdown (no HTML). Every figure must come from a tool answer "
-                            "of this turn or a calc result; untraceable figures are flagged as unverified.",
-                            {"markdown": _s("The brief, markdown.", maxLength=24000)}, ["markdown"], {}),
-    "workspace_add_chart": (None, "Chart columns of a table returned earlier in this turn: name its tool_call_id, the x column "
-                            "and the numeric y columns (never type numbers yourself).",
-                            {"tool_call_id": _s("tool_call_id of a data tool answer in this turn.", maxLength=40),
-                             "x_field": _s("Column for the x axis.", maxLength=80),
-                             "y_fields": dict(_COLS, maxItems=6, description="Numeric columns to plot."),
-                             "chart_type": _s("line or bar (default line).", enum=["line", "bar"]),
-                             "title": _s("Chart title.", maxLength=120)}, ["tool_call_id", "x_field", "y_fields"], {}),
-    "workspace_add_table": (None, "Show a table returned earlier in this turn (tool_call_id, optional columns) or a list of calc "
-                            "results (calc_call_ids). Never type the values yourself.",
-                            {"tool_call_id": _s("tool_call_id of a data tool answer in this turn.", maxLength=40),
+    "workspace_set_brief": (None, "Set workspace markdown brief (no HTML; figures verified against this turn's tool answers).",
+                            {"markdown": _s("Markdown brief.", maxLength=24000)}, ["markdown"], {}),
+    "workspace_add_chart": (None, "Plot columns of recorded tool answers by tool_call_id (never literal numbers): line, bar, "
+                                  "stacked_bar, combo (bars + y2 lines), scatter; reference lines from the data or calc.",
+                            {"tool_call_id": _s("tool_call_id from this turn.", maxLength=40),
+                             "x_field": _s("X-axis column.", maxLength=80),
+                             "y_fields": dict(_COLS, maxItems=6, description="Numeric Y columns."),
+                             "y2_fields": dict(_COLS, maxItems=4, description="Numeric columns on the right axis."),
+                             "chart_type": _s("Chart type (default line).", enum=["line", "bar", "stacked_bar", "combo", "scatter"]),
+                             "extra_series": {"type": "array", "items": _SERIES, "maxItems": 4,
+                                              "description": "Series from other tool answers of this turn."},
+                             "label_field": _s("Scatter point label column.", maxLength=80),
+                             "size_field": _s("Scatter numeric size column.", maxLength=80),
+                             "x_format": _FMT, "y_format": _FMT, "y2_format": _FMT,
+                             "x_label": _LABEL, "y_label": _LABEL, "y2_label": _LABEL,
+                             "ref_lines": {"type": "array", "items": _REF, "maxItems": 4, "description": "Reference lines."},
+                             "title": _s("Chart title.", maxLength=120), **_PLACE}, ["tool_call_id", "x_field", "y_fields"], {}),
+    "workspace_add_table": (None, "Add a table from a recorded tool_call_id (+ join_calls) or calc_call_ids (never literal values).",
+                            {"tool_call_id": _s("tool_call_id from this turn.", maxLength=40),
                              "columns": dict(_COLS, description="Optional columns to keep."),
-                             "calc_call_ids": dict(_COLS, maxItems=20, description="tool_call_ids of calc results."),
-                             "title": _s("Table title.", maxLength=120)}, [], {}),
+                             "join_calls": {"type": "array", "items": _JOIN, "maxItems": 4,
+                                            "description": "Left-join columns of other answers on a key column."},
+                             "calc_call_ids": dict(_COLS, maxItems=20, description="calc tool_call_ids (single or batch)."),
+                             "column_labels": {"type": "object", "description": "{column: header}.",
+                                               "additionalProperties": {"type": "string"}},
+                             "column_formats": {"type": "object", "description": "{column: format} (" + ", ".join(_DELTA_FMT_ENUM) + ").",
+                                                "additionalProperties": {"type": "string", "enum": _DELTA_FMT_ENUM}},
+                             "sort_by": _s("Sort column.", maxLength=80), "sort_dir": _s("asc or desc.", enum=["asc", "desc"]),
+                             "title": _s("Table title.", maxLength=120), **_PLACE}, [], {}),
+    "workspace_add_kpi_strip": (None, "Add a strip of 1-6 KPI tiles, each bound to a recorded answer cell or calc result.",
+                                {"title": _s("Strip title.", maxLength=120),
+                                 "tiles": {"type": "array", "items": _TILE, "minItems": 1, "maxItems": 6, "description": "Tiles."},
+                                 **_PLACE}, ["tiles"], {}),
 }
 _JSON_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "object": dict, "array": list, "null": type(None)}
-_LOCAL_TOOLS = ("find_widgets", "sec_8k", "calc")      # answered by terminal/ai/tools.py, not by one view
+_LOCAL_TOOLS = ("find_widgets", "sec_8k", "sec_filing_text", "calc")      # answered by terminal/ai/tools.py, not by one view
+_ITEMS_MAX_BYTES = 16_000
 BRIDGE_PATH = "/api/ai/turn/tool"
 BRIDGE_TIMEOUT = 150.0
 
@@ -583,8 +868,15 @@ def _check_args(name: str, args: dict) -> None:
             items = spec.get("items") or {}
             if len(v) > spec.get("maxItems", 50):
                 raise ValueError(f"Argument '{k}' of {name} has too many items.")
+            if len(v) < spec.get("minItems", 0):
+                raise ValueError(f"Argument '{k}' of {name} needs at least {spec['minItems']} item(s).")
             if items.get("type") == "string" and not all(isinstance(x, str) and len(x) <= items.get("maxLength", 500) for x in v):
                 raise ValueError(f"Argument '{k}' of {name} must be a list of short texts.")
+            if items.get("type") == "object":
+                if not all(isinstance(x, dict) for x in v):
+                    raise ValueError(f"Argument '{k}' of {name} must be a list of objects.")
+                if len(json.dumps(v, default=str)) > _ITEMS_MAX_BYTES:
+                    raise ValueError(f"Argument '{k}' of {name} is too large.")
         if isinstance(v, dict) and len(json.dumps(v, default=str)) > 4000:
             raise ValueError(f"Argument '{k}' of {name} is too large.")
 
@@ -633,33 +925,61 @@ def _bridge(name: str, args: dict, token: str, port: int | None = None) -> dict:
     return result
 
 
-def run_tool_local(name: str, args: dict, *, port: int | None = None):
+def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: bool | None = None):
     """Run one read-only tool in this process (no bridge). Arguments must already be checked."""
     if name in _LOCAL_TOOLS:
         from ai import tools as ai_tools  # noqa: PLC0415  (terminal/ai/tools.py: the widget index, SEC reader, calc)
         if name == "find_widgets":
             return ai_tools.find_widgets(args.get("query", ""), args.get("category") or "")
         if name == "calc":
-            return ai_tools.calc(args.get("expression", ""), args.get("vars"), args.get("label"))
-        return ai_tools.sec_8k(args.get("symbol", ""), args.get("accession") or "", args.get("limit") or 5, port=port)
+            return ai_tools.calc(args.get("expression"), args.get("vars"), args.get("label"), items=args.get("items"))
+        if name == "sec_filing_text":
+            return ai_tools.sec_filing_text(args.get("symbol", ""), args.get("section") or "mda", year=args.get("year"),
+                                            period=args.get("period"), query=args.get("query"), offset=args.get("offset") or 0,
+                                            max_chars=args.get("max_chars") or ai_tools.PAGE_CHARS, port=port)
+        return ai_tools.sec_8k(args.get("symbol", ""), args.get("accession") or "", args.get("limit") or 5, port=port,
+                               offset=args.get("offset") or 0, max_chars=args.get("max_chars") or ai_tools.PAGE_CHARS)
     if name not in TOOLS:
         raise ValueError(f"Unknown tool: {name}")
     if name == "list_views":
-        views = catalog(args.get("category"))
-        return {"views": views, "count": len(views)}
+        return list_views(args)
+    in_ai = bool(turn_token()) if ai_mode is None else bool(ai_mode)
+    default_limit = 40 if in_ai else 100
     raw_lim = args.get("limit")
-    limit = 100 if (name != "query_view" or raw_lim is None) else int(raw_lim)
+    limit = default_limit if (name != "query_view" or raw_lim is None) else int(raw_lim)
     include_figure = bool(args.get("include_figure", False))
+    compact = args.get("compact", True) is not False
+    news_q = ""
     if name == "query_view":
         view = check_view(args["view"])
         params = args.get("params") or {}
     else:
         view, mapping = TOOLS[name][0], TOOLS[name][4]
-        params = {mapping.get(k, k): v for k, v in args.items() if k != "include_figure"}
-        if name == "market_news" and params.get("limit") is not None:
-            limit = max(limit, int(params["limit"]))
+        local_args = ("include_figure", "compact", "fields", "query")     # read here, never sent to the view
+        params = {mapping.get(k, k): v for k, v in args.items() if k not in local_args}
+        if name == "market_news":
+            limit = 25 if params.get("limit") is None else max(1, min(200, int(params["limit"])))
+            news_q = " ".join(str(args.get("query") or "").split()).lower()
+            params["limit"] = min(200, max(limit * 4, 100)) if news_q else limit     # filter a wider page
+        elif name == "company_financials":
+            parse_fields(args.get("fields"))                                    # bad names refused before any request
+            if params.get("limit") is None:
+                params["limit"] = 5
     data = query(view, params, port=port)
-    return compact_payload(view, data, limit=limit, include_figure=include_figure)
+    avail = []
+    if name == "company_financials":
+        data, avail = financials_post(data, str(args.get("statement") or "income"), compact=compact, fields=args.get("fields"))
+    if news_q and isinstance(data.get("results"), list):
+        rows = data["results"]
+        keep = [r for r in rows if isinstance(r, dict) and news_q in " ".join(
+            str(r.get(k) or "") if not isinstance(r.get(k), list) else " ".join(map(str, r[k]))
+            for k in ("title", "excerpt", "summary", "tag", "tags")).lower()]
+        note = f"Filtered to headlines mentioning '{news_q[:100]}': {len(keep)} of {len(rows)}."
+        data = dict(data, results=keep, notes=list(data.get("notes") or []) + [note])
+    out = compact_payload(view, data, limit=limit, include_figure=include_figure, compact=compact)
+    if avail:
+        out["available_fields"] = avail
+    return out
 
 
 def _ok(mid, result) -> dict:
@@ -671,7 +991,8 @@ def _err(mid, code: int, message: str) -> dict:
 
 
 def _tool_result(payload: dict, is_error: bool) -> dict:
-    return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, default=str)}], "isError": is_error}
+    return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)}],
+            "isError": is_error}
 
 
 def handle_request(msg, *, port: int | None = None):

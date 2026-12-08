@@ -1013,4 +1013,237 @@ if os.name == "nt":
     check(r_fail.returncode == 1 and "Something did not start" in out_fail and "upd (test) folder\\local\\logs" in out_fail,
           f"Start.cmd failure path displays expanded LOGDIR with spaces & parens (rc={r_fail.returncode}, out={out_fail!r})")
 
+
+# ---- 8. Real 1.5.0 -> 1.6.0 upgrade: the real release zip, the shipped 1.5.0 updater, a GitHub-like release with both assets
+import importlib.util  # noqa: E402
+import re  # noqa: E402
+from unittest import mock  # noqa: E402
+
+import project_check as pc  # noqa: E402
+
+SHIPPED_150 = "e1efc34"          # tag v1.5.0: the updater 1.5.0 users run when they press [Y]
+OLD_VER = "1.5.0"
+NEW_VER = pc.VERSION if updater.is_newer(pc.VERSION, OLD_VER) else "1.6.0"
+TOP = "Libre-Terminal/"
+
+
+def _git_show(spec: str) -> bytes | None:
+    try:
+        r = subprocess.run(["git", "show", spec], cwd=ROOT, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 and r.stdout else None
+
+
+# (a) the real release zip, its version set to NEW_VER inside the zip only (the repository tree is not touched)
+real_dir = make_tmp_dir("upd-real-")
+built = pc.create_release_zip(ROOT, real_dir / "built.zip")
+real_zip = real_dir / updater.ASSET_NAME
+with zipfile.ZipFile(built["path"]) as zin, zipfile.ZipFile(real_zip, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+    for info in zin.infolist():
+        data = zin.read(info)
+        if info.filename == TOP + "terminal/version.py":
+            data = re.sub(rb'VERSION = "[^"]+"', f'VERSION = "{NEW_VER}"'.encode(), data)
+        elif info.filename == TOP + pc.RELEASE_BUILD_FILE:
+            meta = json.loads(data)
+            meta["version"] = NEW_VER
+            data = (json.dumps(meta, indent=2) + "\n").encode("utf-8")
+        zout.writestr(info, data)
+real_bytes = real_zip.read_bytes()
+real_sha = _sha256(real_bytes)
+with zipfile.ZipFile(real_zip) as zf:
+    real_members = {i.filename[len(TOP):]: zf.read(i) for i in zf.infolist() if not i.is_dir()}
+    real_uncompressed = sum(i.file_size for i in zf.infolist())
+check(b'VERSION = "' + NEW_VER.encode() + b'"' in real_members["terminal/version.py"],
+      f"the release zip under test says {NEW_VER}")
+check((ROOT / "terminal" / "version.py").read_text(encoding="utf-8").count(f'"{pc.VERSION}"') == 1, "the repository version.py is untouched")
+check("terminal/static/libre-terminal.ico" in real_members and any(m.startswith("terminal/ai/") for m in real_members),
+      "the real zip carries the app icon and terminal/ai/")
+
+
+# (b) the contract every shipped updater relies on, checked with today's updater and with the real 1.5.0 updater when git has it
+def _load_shipped_updater() -> types.ModuleType | None:
+    src = _git_show(f"{SHIPPED_150}:scripts/updater.py")
+    if src is None:
+        return None
+    home = make_tmp_dir("upd-150-src-") / "scripts"
+    home.mkdir()
+    (home / "updater.py").write_bytes(src)
+    saved_path = list(sys.path)
+    spec = importlib.util.spec_from_file_location("updater_shipped_150", home / "updater.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["updater_shipped_150"] = mod
+    try:
+        spec.loader.exec_module(mod)       # its own imports (local_paths, version) resolve to the modules already loaded
+    finally:
+        sys.path[:] = saved_path
+    return mod
+
+
+upd150 = _load_shipped_updater()
+contract_mods = [("current", updater)] + ([("shipped 1.5.0", upd150)] if upd150 is not None else [])
+if upd150 is None:
+    print(f"  note: git object {SHIPPED_150} is not reachable; the shipped 1.5.0 updater is checked through today's copy only")
+else:
+    check(not hasattr(upd150, "_sync_inno_display_version") and upd150.installed_version.__module__ == "updater_shipped_150",
+          "the isolated module is the 1.5.0 updater, not today's")
+
+for label, mod in contract_mods:
+    check(mod.TOP_DIR == "Libre-Terminal" and mod.ASSET_NAME == "Libre-Terminal-Windows.zip", f"{label}: TOP_DIR and ASSET_NAME unchanged")
+    check(mod.REQUIRED_FILES <= set(real_members), f"{label}: every required file is in the zip ({sorted(mod.REQUIRED_FILES - set(real_members))})")
+    bad = []
+    for rel in real_members:
+        try:
+            mod._validate_rel_path(rel)
+        except mod.UpdateError as e:
+            bad.append(str(e))
+    check(not bad, f"{label}: every member of the real zip is a path the updater accepts ({bad[:3]})")
+    check(len(real_members) <= mod.MAX_ZIP_FILES, f"{label}: {len(real_members)} files <= MAX_ZIP_FILES {mod.MAX_ZIP_FILES}")
+    check(len(real_bytes) <= mod.MAX_ZIP_BYTES, f"{label}: {len(real_bytes)} bytes <= MAX_ZIP_BYTES")
+    check(real_uncompressed <= mod.MAX_UNCOMPRESSED_BYTES, f"{label}: {real_uncompressed} uncompressed bytes within the limit")
+    staged = mod.validate_and_stage_zip(real_zip, make_tmp_dir("upd-real-stage-") / "stage", expected_version=NEW_VER, current_version=OLD_VER)
+    check(staged["version"] == NEW_VER and set(staged["files"]) == set(real_members), f"{label}: validate_and_stage_zip accepts the real zip")
+
+# (c) a GitHub-like releases/latest listing the installer first, then the zip; both with sha256 digests
+setup_bytes = b"MZ fake Libre-Terminal-Setup.exe\x00" * 64
+_REAL = {"listing": {}}
+
+
+class _RealRelHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/repos/samlazs/libre-terminal/releases/latest":
+            data, ctype = json.dumps(_REAL["listing"]).encode("utf-8"), "application/json"
+        elif self.path == "/dl/Libre-Terminal-Windows.zip":
+            data, ctype = real_bytes, "application/zip"
+        elif self.path == "/dl/Libre-Terminal-Setup.exe":
+            data, ctype = setup_bytes, "application/octet-stream"
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_a):
+        pass
+
+
+httpd_real = _ThreadSrv(("127.0.0.1", 0), _RealRelHandler)
+threading.Thread(target=httpd_real.serve_forever, daemon=True).start()
+gh = f"http://127.0.0.1:{httpd_real.server_address[1]}"
+_REAL["listing"] = {
+    "tag_name": f"v{NEW_VER}", "name": f"Libre Terminal {NEW_VER}", "draft": False, "prerelease": False,
+    "html_url": f"{gh}/samlazs/libre-terminal/releases/tag/v{NEW_VER}", "published_at": "2026-12-08T00:00:00Z",
+    "body": "## What's new\n- Single-file Windows installer\n",
+    "assets": [
+        {"name": "Libre-Terminal-Setup.exe", "size": len(setup_bytes), "digest": f"sha256:{_sha256(setup_bytes)}",
+         "browser_download_url": f"{gh}/dl/Libre-Terminal-Setup.exe"},
+        {"name": "Libre-Terminal-Windows.zip", "size": len(real_bytes), "digest": f"sha256:{real_sha}",
+         "browser_download_url": f"{gh}/dl/Libre-Terminal-Windows.zip"},
+        {"name": "SHA256SUMS.txt", "size": 10, "browser_download_url": f"{gh}/dl/SHA256SUMS.txt"},
+    ],
+}
+
+v5_lock_150 = _git_show(f"{SHIPPED_150}:config/requirements-v5.lock.txt") or real_members["config/requirements-v5.lock.txt"]
+lock_changed = v5_lock_150 != real_members["config/requirements-v5.lock.txt"]
+user_files = {
+    "local/state/state.json": b'{"v": 4, "watchlists": {"Main": ["AAPL", "MSFT"]}, "_rev": 42}',
+    "local/api_keys.env": b"FRED_API_KEY=keep-me\n",
+    "local/chat/keep.txt": b"chat history stays\n",
+}
+
+
+def _make_150_install(prefix: str) -> Path:
+    """A folder as a 1.5.0 ZIP user has it: 1.5.0 program files, a V5 environment and their local/ data."""
+    d = make_tmp_dir(prefix)
+    for rel, data in {
+        "terminal/version.py": f'"""Single source of truth for the Libre Terminal release version."""\n\nVERSION = "{OLD_VER}"\n'.encode(),
+        "terminal/server.py": b"# 1.5.0 server\n",
+        "scripts/launcher.py": b"# 1.5.0 launcher\n",
+        "scripts/updater.py": b"# 1.5.0 updater\n",
+        "Start.cmd": b"@echo off\r\necho 1.5.0\r\n",
+        "config/requirements-v5.lock.txt": v5_lock_150,
+        ".venv-v5/sentinel.txt": b"venv stays\n",
+        **user_files,
+    }.items():
+        (d / rel).parent.mkdir(parents=True, exist_ok=True)
+        (d / rel).write_bytes(data)
+    return d
+
+
+UNINSTALL_KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\LibreTerminal_is1"
+
+
+def _fake_winreg(store: dict) -> types.ModuleType:
+    m = types.ModuleType("winreg")
+    m.HKEY_CURRENT_USER, m.KEY_READ, m.KEY_SET_VALUE, m.REG_SZ = "HKCU", 1, 2, 1
+
+    class _Key:
+        def __init__(self, values):
+            self.values = values
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def open_key(root, sub, reserved=0, access=0):
+        if root != "HKCU" or sub not in store:
+            raise FileNotFoundError(sub)
+        return _Key(store[sub])
+
+    def query(key, name):
+        if name not in key.values:
+            raise FileNotFoundError(name)
+        return key.values[name], 1
+
+    def set_value(key, name, reserved, typ, value):
+        key.values[name] = value
+
+    m.OpenKey, m.QueryValueEx, m.SetValueEx = open_key, query, set_value
+    return m
+
+
+# (d) every updater in play picks the zip, updates in place to NEW_VER and keeps local/ byte for byte
+for label, mod in contract_mods:
+    rel = mod.check_for_update(current=OLD_VER, api_url=f"{gh}/repos/samlazs/libre-terminal/releases/latest",
+                               web_url=f"{gh}/samlazs/libre-terminal/releases/latest", quiet=False, allow_local_http=True)
+    check(rel is not None and rel["version"] == NEW_VER, f"{label}: {OLD_VER} sees {NEW_VER} as newer")
+    check(rel["download_url"].endswith("/Libre-Terminal-Windows.zip") and rel["asset_name"] == "Libre-Terminal-Windows.zip",
+          f"{label}: picks the zip although Libre-Terminal-Setup.exe is listed first")
+    check(rel["sha256"] == real_sha and rel["size"] == len(real_bytes), f"{label}: carries the zip's sha256 digest and size")
+
+    app = _make_150_install(f"upd-150-{label.split()[0]}-")
+    events, syncs = [], []
+    store = {UNINSTALL_KEY: {"InstallLocation": str(app) + "\\", "DisplayVersion": OLD_VER}}
+    with mock.patch.dict(sys.modules, {"winreg": _fake_winreg(store)}):
+        res = mod.perform_update(rel, root=app, stop_fn=lambda: events.append("stop"),
+                                 sync_fn=lambda with_v4=False: syncs.append(with_v4) or 0,
+                                 work_dir=app / "local" / "upd" / "test", allow_local_http=True, say_fn=lambda _m="": None)
+    check(res["updated"] and res["version"] == NEW_VER and res["previous_version"] == OLD_VER and not res["sync_failed"],
+          f"{label}: perform_update {OLD_VER} -> {NEW_VER} succeeded")
+    check(mod.installed_version(app) == NEW_VER and events == ["stop"], f"{label}: installed version is {NEW_VER}; services stopped once")
+    diff = [r for r, data in real_members.items() if (app / r).read_bytes() != data]
+    check(not diff, f"{label}: every program file now matches the release zip ({diff[:3]})")
+    for r, data in user_files.items():
+        check((app / r).read_bytes() == data, f"{label}: {r} preserved byte for byte")
+    check((app / ".venv-v5" / "sentinel.txt").read_bytes() == b"venv stays\n", f"{label}: .venv-v5 untouched")
+    check(syncs == ([False] if lock_changed else []), f"{label}: package sync only when the V5 lock file changed ({syncs}, changed={lock_changed})")
+    check(not (app / "local" / "upd").exists(), f"{label}: the update work folder is cleaned up")
+    if hasattr(mod, "_sync_inno_display_version") and sys.platform == "win32":
+        check(store[UNINSTALL_KEY]["DisplayVersion"] == NEW_VER, f"{label}: Apps & features DisplayVersion follows the update")
+    else:
+        check(store[UNINSTALL_KEY]["DisplayVersion"] == OLD_VER, f"{label}: no registry change (1.5.0 had no installer; off Windows never)")
+    man = json.loads((app / "local" / "run" / "installed-files.json").read_text(encoding="utf-8"))
+    check(man["version"] == NEW_VER and set(man["files"]) == set(real_members), f"{label}: manifest lists the new release's files")
+
+# a later in-app update from the updated folder runs the updater the zip just installed
+check(b"_sync_inno_display_version(root" in real_members["scripts/updater.py"], "the installed updater keeps the DisplayVersion sync")
+httpd_real.shutdown()
+sys.modules.pop("updater_shipped_150", None)
+
 done("test_updater")

@@ -10,7 +10,9 @@ turn needs the owner to have accepted the cloud privacy notice first.
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
+import re
 import threading
 import time
 from urllib.parse import urlsplit
@@ -28,10 +30,17 @@ BASE_URLS = {
     "anthropic": "https://api.anthropic.com/v1",
 }
 ANTHROPIC_VERSION = "2023-06-01"
-MAX_TOKENS = 4096
+# Output cap per model call. Current Claude models think before answering (on by default and not switchable on the newest)
+# and the thinking counts against this cap, so 4096 cut answers short. 32000 is the largest every current model accepts;
+# a model with a smaller output limit answers 400 naming max_tokens: the call is repeated with each FALLBACK_MAX_TOKENS
+# in turn, and the cap that worked is kept for the rest of the turn.
+MAX_TOKENS = 32000
+FALLBACK_MAX_TOKENS = (8192, 4096)          # tried in turn when the model's output limit is smaller
 MAX_STEPS = 10
 TURN_TIMEOUT = 180.0
 MAX_CALLS_PER_STEP = 8
+COMPACT_THRESHOLD = 3000
+_FENCE_HDR_RE = re.compile(r"^<<<UNTRUSTED_DATA tool=([^\s>]+) tool_call_id=([^\s>]+)>>>\n")
 
 
 class AIError(Exception):
@@ -108,7 +117,10 @@ def openai_tools(specs: list) -> list:
 
 
 def anthropic_tools(specs: list) -> list:
-    return [{"name": s["name"], "description": s["description"], "input_schema": s["parameters"]} for s in specs]
+    out = [{"name": s["name"], "description": s["description"], "input_schema": s["parameters"]} for s in specs]
+    if out:
+        out[-1]["cache_control"] = {"type": "ephemeral"}
+    return out
 
 
 def sse_events(lines):
@@ -162,9 +174,14 @@ def _stream_openai(client, target, messages, tools, emit, cancel, deadline, clos
     if target.get("key"):
         headers["Authorization"] = f"Bearer {target['key']}"
     body = {"model": target["model"], "messages": messages, "stream": True}
+    if target.get("provider") in ("openai", "openrouter", "groq", "deepseek"):
+        body["stream_options"] = {"include_usage": True}
     if tools:
         body["tools"] = tools
-    text, calls, finish = [], {}, None
+    text, calls, finish, active = [], {}, None, {}
+    reasoning: list[str] = []           # DeepSeek thinking mode: reasoning_content, echoed back on the tool-call message
+    details: list[dict] = []            # OpenRouter: reasoning_details (signed / encrypted reasoning), echoed back unchanged
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
     with client.stream("POST", target["base_url"] + "/chat/completions", json=body, headers=headers) as r:
         closers.append(r.close)
         _raise_for(r)
@@ -178,13 +195,26 @@ def _stream_openai(client, target, messages, tools, emit, cancel, deadline, clos
                 continue
             if isinstance(j.get("error"), dict):
                 raise AIError("upstream", "The model provider reported: " + str(j["error"].get("message") or "an error")[:300])
+            if isinstance(j.get("usage"), dict):
+                u = j["usage"]
+                if isinstance(u.get("prompt_tokens"), int):
+                    usage["input_tokens"] = u["prompt_tokens"]
+                if isinstance(u.get("completion_tokens"), int):
+                    usage["output_tokens"] = u["completion_tokens"]
+                det = u.get("prompt_tokens_details")
+                if isinstance(det, dict) and isinstance(det.get("cached_tokens"), int):
+                    usage["cache_read_input_tokens"] = det["cached_tokens"]
             for ch in j.get("choices") or []:
                 delta = ch.get("delta") or {}
                 if isinstance(delta.get("content"), str) and delta["content"]:
                     text.append(delta["content"])
                     emit("text", {"delta": delta["content"]})
+                if isinstance(delta.get("reasoning_content"), str) and delta["reasoning_content"]:
+                    reasoning.append(delta["reasoning_content"])
+                if isinstance(delta.get("reasoning_details"), list):
+                    _merge_reasoning_details(details, delta["reasoning_details"])
                 for tc in delta.get("tool_calls") or []:
-                    i = tc.get("index", len(calls))
+                    i = _call_slot(calls, active, tc)
                     slot = calls.setdefault(i, {"id": None, "name": "", "arguments": ""})
                     if tc.get("id"):
                         slot["id"] = tc["id"]
@@ -193,21 +223,96 @@ def _stream_openai(client, target, messages, tools, emit, cancel, deadline, clos
                         slot["name"] += fn["name"]
                     if fn.get("arguments"):
                         slot["arguments"] += fn["arguments"]
+                    if isinstance(tc.get("extra_content"), dict):  # Gemini thought_signature: must be echoed back verbatim
+                        slot["extra"] = {**(slot.get("extra") or {}), **tc["extra_content"]}
                 finish = ch.get("finish_reason") or finish
     out_calls = []
     for i in sorted(calls):
         c = calls[i]
-        out_calls.append({"id": c["id"] or f"call_{i}", "name": c["name"], "arguments": c["arguments"]})
-    return {"text": "".join(text), "tool_calls": out_calls, "finish": finish}
+        out = {"id": c["id"] or f"call_{i}", "name": c["name"], "arguments": c["arguments"]}
+        if c.get("extra"):
+            out["extra_content"] = c["extra"]
+        out_calls.append(out)
+    res = {"text": "".join(text), "tool_calls": out_calls, "finish": finish, "usage": usage}
+    if reasoning:
+        res["reasoning_content"] = "".join(reasoning)
+    if details:
+        res["reasoning_details"] = details
+    return res
+
+
+def _call_slot(calls: dict, active: dict, tc: dict) -> int:
+    """The slot a streamed tool-call fragment belongs to. A fragment normally carries its call's index, and only the first
+    carries the id. Some OpenAI-compatible servers leave the index out, or send 0 for every parallel call: a new id then
+    opens a new slot and later fragments of that index follow it (active: incoming index -> slot); a fragment with
+    neither index nor id continues the latest call."""
+    tid = tc.get("id")
+    i = tc.get("index")
+    key = i if isinstance(i, int) else None
+    if tid:
+        for k, c in calls.items():
+            if c.get("id") == tid:
+                active[key] = k
+                return k
+        if key is not None and key not in calls:
+            slot = key
+        elif key is not None and key in calls and not calls[key].get("id") and active.get(key, key) == key:
+            slot = key                      # the id came after the first fragment of this call
+        else:
+            slot = (max(calls) + 1) if calls else 0
+        active[key] = slot
+        return slot
+    if key in active:
+        return active[key]
+    if key is not None:
+        active[key] = key
+        return key
+    return max(calls) if calls else 0
+
+
+def _merge_reasoning_details(acc: list, chunk: list) -> None:
+    """OpenRouter streams reasoning_details as fragments. Consecutive fragments of one block (same type, same explicit
+    index, no conflicting id) are joined: text/summary/data/signature appended, other fields kept. Blocks without an
+    index, or with another id, stay separate, so opaque encrypted blocks are never glued together."""
+    for d in chunk:
+        if not isinstance(d, dict):
+            continue
+        last = acc[-1] if acc else None
+        same = (last is not None and d.get("index") is not None and last.get("type") == d.get("type")
+                and last.get("index") == d.get("index")
+                and (not d.get("id") or not last.get("id") or d.get("id") == last.get("id")))
+        if same:
+            for k, v in d.items():
+                if k in ("text", "summary", "data", "signature") and isinstance(v, str) and isinstance(last.get(k), str):
+                    last[k] += v
+                elif v is not None and k not in ("type", "index"):
+                    last[k] = v
+        else:
+            acc.append(dict(d))
 
 
 def _stream_anthropic(client, target, system, messages, tools, emit, cancel, deadline, closers) -> dict:
+    caps = [MAX_TOKENS, *FALLBACK_MAX_TOKENS]
+    caps = caps[caps.index(target["max_tokens"]):] if target.get("max_tokens") in caps else caps
+    for n, cap in enumerate(caps):
+        try:
+            res = _stream_anthropic_once(client, target, system, messages, tools, emit, cancel, deadline, closers, cap)
+            target["max_tokens"] = cap         # run_chat's own copy of the target: later steps start here
+            return res
+        except AIError as e:
+            if not (e.kind == "input" and "max_tokens" in e.message and n + 1 < len(caps)):    # a smaller output limit
+                raise
+    raise AIError("input", "The model refused every output limit.")
+
+
+def _stream_anthropic_once(client, target, system, messages, tools, emit, cancel, deadline, closers, max_tokens) -> dict:
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream", "x-api-key": target["key"] or "",
                "anthropic-version": ANTHROPIC_VERSION}
-    body = {"model": target["model"], "max_tokens": MAX_TOKENS, "system": system, "messages": messages, "stream": True}
+    body = {"model": target["model"], "max_tokens": max_tokens, "system": system, "messages": messages, "stream": True}
     if tools:
         body["tools"] = tools
     text, blocks, finish = [], {}, None
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
     with client.stream("POST", target["base_url"] + "/messages", json=body, headers=headers) as r:
         closers.append(r.close)
         _raise_for(r)
@@ -220,23 +325,58 @@ def _stream_anthropic(client, target, system, messages, tools, emit, cancel, dea
             kind = j.get("type") or ev
             if kind == "error":
                 raise AIError("upstream", "The model provider reported: " + str((j.get("error") or {}).get("message") or "an error")[:300])
-            if kind == "content_block_start":
+            if kind == "message_start":
+                u = (j.get("message") or {}).get("usage")
+                if isinstance(u, dict):
+                    if isinstance(u.get("input_tokens"), int):
+                        usage["input_tokens"] = u["input_tokens"]
+                    if isinstance(u.get("cache_read_input_tokens"), int):
+                        usage["cache_read_input_tokens"] = u["cache_read_input_tokens"]
+            elif kind == "content_block_start":
                 cb = j.get("content_block") or {}
-                blocks[j.get("index", 0)] = {"type": cb.get("type"), "id": cb.get("id"), "name": cb.get("name"), "json": ""}
+                blocks[j.get("index", 0)] = {"type": cb.get("type"), "id": cb.get("id"), "name": cb.get("name"), "json": "",
+                                             "text": "", "thinking": cb.get("thinking") or "",
+                                             "signature": cb.get("signature") or "", "data": cb.get("data")}
             elif kind == "content_block_delta":
                 d = j.get("delta") or {}
+                idx = j.get("index", 0)
                 if d.get("type") == "text_delta" and d.get("text"):
                     text.append(d["text"])
+                    blocks.setdefault(idx, {"type": "text", "text": ""})["text"] += d["text"]
                     emit("text", {"delta": d["text"]})
                 elif d.get("type") == "input_json_delta":
-                    blocks.setdefault(j.get("index", 0), {"type": "tool_use", "id": None, "name": "", "json": ""})["json"] += d.get("partial_json") or ""
+                    blocks.setdefault(idx, {"type": "tool_use", "id": None, "name": "", "json": ""})["json"] += d.get("partial_json") or ""
+                elif d.get("type") == "thinking_delta":
+                    b = blocks.setdefault(idx, {"type": "thinking", "thinking": "", "signature": ""})
+                    b["thinking"] = (b.get("thinking") or "") + (d.get("thinking") or "")
+                elif d.get("type") == "signature_delta":
+                    b = blocks.setdefault(idx, {"type": "thinking", "thinking": "", "signature": ""})
+                    b["signature"] = (b.get("signature") or "") + (d.get("signature") or "")
             elif kind == "message_delta":
                 finish = (j.get("delta") or {}).get("stop_reason") or finish
+                u = j.get("usage")
+                if isinstance(u, dict) and isinstance(u.get("output_tokens"), int):
+                    usage["output_tokens"] = u["output_tokens"]
             elif kind == "message_stop":
                 break
     calls = [{"id": b["id"] or f"toolu_{i}", "name": b["name"] or "", "arguments": b["json"] or "{}"}
              for i, b in sorted(blocks.items()) if b.get("type") == "tool_use"]
-    return {"text": "".join(text), "tool_calls": calls, "finish": finish}
+    # The assistant content in the order the model wrote it. Current Claude models think before every tool call (on by
+    # default, not switchable on the newest); the thinking blocks must go back unchanged ahead of the tool_use blocks or
+    # the next request is refused (400), the same rule as Gemini's thought signatures.
+    content = []
+    for i, b in sorted(blocks.items()):
+        t = b.get("type")
+        if t == "thinking":
+            content.append({"type": "thinking", "thinking": b.get("thinking") or "", "signature": b.get("signature") or ""})
+        elif t == "redacted_thinking":
+            content.append({"type": "redacted_thinking", "data": b.get("data") or ""})
+        elif t == "text" and (b.get("text") or "").strip():      # a whitespace-only text block is refused (400)
+            content.append({"type": "text", "text": b["text"]})
+        elif t == "tool_use":
+            c = next(c for c in calls if c["id"] == (b["id"] or f"toolu_{i}"))
+            content.append({"type": "tool_use", "id": c["id"], "name": c["name"], "input": _parse_args(c["arguments"]) or {}})
+    return {"text": "".join(text), "tool_calls": calls, "finish": finish, "usage": usage, "content": content}
 
 
 def _parse_args(raw: str):
@@ -247,11 +387,84 @@ def _parse_args(raw: str):
     return v if isinstance(v, dict) else None
 
 
-def run_chat(target: dict, system: str, history: list, tool_specs: list, execute, emit, cancel: threading.Event, *,
-             max_steps: int = MAX_STEPS, timeout: float = TURN_TIMEOUT, transport=None, closers: list | None = None) -> dict:
+def _compact_fenced(content: str) -> str:
+    """Compact an older fenced tool result into structured metadata without slicing raw figures."""
+    if not isinstance(content, str) or len(content) <= COMPACT_THRESHOLD:
+        return content
+    m = _FENCE_HDR_RE.match(content)
+    if not m:
+        return "[Earlier tool result compacted.]"
+    tool_name, tid = m.group(1), m.group(2)
+    rest = content[m.end():]
+    end_marker = f"\n<<<END_UNTRUSTED_DATA tool_call_id={tid}>>>"
+    body = rest.split(end_marker, 1)[0]
+    stub: dict = {"compacted": True, "tool": tool_name, "tool_call_id": tid}
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        for k in ("view", "as_of", "currency", "total_rows"):
+            if k in parsed:
+                stub[k] = parsed[k]
+        rows = parsed.get("results")
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            stub["columns"] = [str(k) for k in list(rows[0].keys())[:20]]
+    stub["note"] = "Earlier step compacted; re-query if exact rows are needed, or bind by tool_call_id in workspace_add_chart/workspace_add_table."
+    compact_body = json.dumps(stub, ensure_ascii=False, separators=(",", ":"), default=str)
+    return f"<<<UNTRUSTED_DATA tool={tool_name} tool_call_id={tid}>>>\n{compact_body}\n<<<END_UNTRUSTED_DATA tool_call_id={tid}>>>"
+
+
+def _compact_old_results(messages: list, tool_steps: list, current_step: int, anthropic: bool) -> None:
+    """Before step >= 5, compact tool results from >= 3 steps earlier whose fenced content > COMPACT_THRESHOLD."""
+    if current_step < 5:
+        return
+    cutoff = current_step - 3
+    for idx, step_num in tool_steps:
+        if step_num > cutoff or idx >= len(messages):
+            continue
+        msg = messages[idx]
+        if anthropic and isinstance(msg.get("content"), list):
+            for blk in msg["content"]:
+                if isinstance(blk, dict) and blk.get("type") == "tool_result" and isinstance(blk.get("content"), str):
+                    if len(blk["content"]) > COMPACT_THRESHOLD:
+                        blk["content"] = _compact_fenced(blk["content"])
+        elif not anthropic and isinstance(msg.get("content"), str) and len(msg["content"]) > COMPACT_THRESHOLD:
+            msg["content"] = _compact_fenced(msg["content"])
+
+
+def _anthropic_cached_messages(messages: list) -> list:
+    """Return a shallow copy with an ephemeral cache breakpoint on the latest user message's final block."""
+    out = [dict(m) for m in messages]
+    for i in range(len(out) - 1, -1, -1):
+        if out[i].get("role") != "user":
+            continue
+        c = out[i].get("content")
+        if isinstance(c, list) and c:
+            blocks = [dict(b) if isinstance(b, dict) else b for b in c]
+            if isinstance(blocks[-1], dict):
+                blocks[-1]["cache_control"] = {"type": "ephemeral"}
+            out[i]["content"] = blocks
+        elif isinstance(c, str) and c:
+            out[i]["content"] = [{"type": "text", "text": c, "cache_control": {"type": "ephemeral"}}]
+        break
+    return out
+
+
+def _fold_history(hist: list) -> list:
+    """Earlier turns as one user message. DeepSeek's thinking mode refuses (400) any earlier assistant message that lacks
+    its reasoning_content once tools are offered; the workspace keeps only the answers, so they are quoted instead."""
+    earlier = "\n".join(f"{m['role']}: {m['content']}" for m in hist[:-1])
+    return [{"role": "user", "content": f"Earlier in this workspace:\n{earlier}\n\n{hist[-1]['content']}"}]
+
+
+def run_chat(target: dict, system: str | list, history: list, tool_specs: list, execute, emit, cancel: threading.Event, *,
+             max_steps: int = MAX_STEPS, timeout: float = TURN_TIMEOUT, transport=None, closers: list | None = None,
+             dynamic_system: str = "") -> dict:
     """The tool loop. history: [{role: user|assistant, content: text}]; execute(name, args) -> (tool_call_id, fenced
-    text, is_error); emit(event, data). Returns {text, steps, stopped: None|cancelled|step_limit}."""
+    text, is_error); emit(event, data). Returns {text, steps, stopped: None|cancelled|step_limit, usage?}."""
     import httpx  # noqa: PLC0415
+    target = dict(target)                     # per-turn settings learned on the way (the Anthropic output cap)
     deadline = time.monotonic() + timeout
     closers = closers if closers is not None else []
     local = not target.get("cloud")
@@ -260,48 +473,101 @@ def run_chat(target: dict, system: str, history: list, tool_specs: list, execute
     closers.append(client.close)
     anthropic = target["api"] == "anthropic"
     if anthropic:
+        if isinstance(system, list):
+            sys_payload = system
+        elif dynamic_system:
+            sys_payload = [
+                {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": dynamic_system},
+            ]
+        else:
+            sys_payload = system
         messages = [{"role": m["role"], "content": m["content"]} for m in history]
         tools = anthropic_tools(tool_specs)
     else:
-        messages = [{"role": "system", "content": system}] + [{"role": m["role"], "content": m["content"]} for m in history]
+        sys_str = system if isinstance(system, str) else "\n\n".join(b.get("text", "") for b in system if isinstance(b, dict))
+        if dynamic_system:
+            sys_str = f"{sys_str}\n\n{dynamic_system}" if sys_str else dynamic_system
+        hist = [{"role": m["role"], "content": m["content"]} for m in history]
+        if target.get("provider") == "deepseek" and len(hist) > 1 and tool_specs:
+            hist = _fold_history(hist)
+        messages = [{"role": "system", "content": sys_str}] + hist
         tools = openai_tools(tool_specs)
-    texts, steps, stopped = [], 0, None
+    texts, steps, stopped, stop_reason, final_text = [], 0, None, None, None
+    thinking_seen = False
+    tool_steps: list[tuple[int, int]] = []
+    usage_total = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
     try:
         while True:
             _check(cancel, deadline)
+            if not thinking_seen:       # editing earlier tool results would invalidate the thinking blocks after them
+                _compact_old_results(messages, tool_steps, steps + 1, anthropic)
             if anthropic:
-                res = _stream_anthropic(client, target, system, messages, tools, emit, cancel, deadline, closers)
+                res = _stream_anthropic(client, target, sys_payload, _anthropic_cached_messages(messages),
+                                        tools, emit, cancel, deadline, closers)
             else:
                 res = _stream_openai(client, target, messages, tools, emit, cancel, deadline, closers)
+            u = res.get("usage") or {}
+            for k in usage_total:
+                usage_total[k] += int(u.get(k) or 0)
             if res["text"]:
                 texts.append(res["text"])
+            if res.get("finish") in ("refusal", "max_tokens", "length"):
+                stop_reason = {"length": "max_tokens"}.get(res["finish"], res["finish"])
+                final_text = res["text"]  # never an earlier step's preamble presented as the answer
             calls = res["tool_calls"][:MAX_CALLS_PER_STEP]
+            if res.get("finish") == "refusal" or (calls and res.get("finish") in ("max_tokens", "length")):
+                break           # a refusal, or tool calls cut off mid-arguments: never run them
             if not calls:
                 break
             steps += 1
             if steps > max_steps:
                 stopped = "step_limit"
                 break
-            results = []
-            for c in calls:
+
+            def _run_one(c):
                 _check(cancel, deadline)
                 args = _parse_args(c["arguments"])
                 if args is None:
-                    results.append((c, "The tool arguments were not a JSON object; call the tool again with valid JSON.", True))
-                    continue
+                    return (c, "The tool arguments were not a JSON object; call the tool again with valid JSON.", True)
                 _tid, fenced, is_error = execute(c["name"], args)
-                results.append((c, fenced, is_error))
+                return (c, fenced, is_error)
+
+            if len(calls) > 1 and all(not c["name"].startswith("workspace_") for c in calls):
+                pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(calls)))
+                try:
+                    futures = [pool.submit(_run_one, c) for c in calls]
+                    pending = set(futures)
+                    while pending:
+                        _check(cancel, deadline)
+                        _done, pending = concurrent.futures.wait(pending, timeout=0.2)
+                    results = [f.result() for f in futures]
+                    pool.shutdown(wait=True)
+                except BaseException:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
+            else:
+                results = [_run_one(c) for c in calls]
             if anthropic:
-                content = ([{"type": "text", "text": res["text"]}] if res["text"] else []) + [
-                    {"type": "tool_use", "id": c["id"], "name": c["name"], "input": _parse_args(c["arguments"]) or {}} for c in calls]
+                kept = {c["id"] for c in calls}
+                content = [b for b in res.get("content") or [] if b.get("type") != "tool_use" or b.get("id") in kept]
+                thinking_seen = thinking_seen or any(b.get("type") in ("thinking", "redacted_thinking") for b in content)
                 messages.append({"role": "assistant", "content": content})
+                tool_steps.append((len(messages), steps))
                 messages.append({"role": "user", "content": [
                     {"type": "tool_result", "tool_use_id": c["id"], "content": fenced, "is_error": bool(err)} for c, fenced, err in results]})
             else:
-                messages.append({"role": "assistant", "content": res["text"] or None, "tool_calls": [
-                    {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
-                    for c in calls]})
+                amsg = {"role": "assistant", "content": res["text"] or None, "tool_calls": [
+                    {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"},
+                     **({"extra_content": c["extra_content"]} if c.get("extra_content") else {})}
+                    for c in calls]}
+                if res.get("reasoning_content") and target.get("provider") == "deepseek":
+                    amsg["reasoning_content"] = res["reasoning_content"]
+                if res.get("reasoning_details") and target.get("provider") == "openrouter":
+                    amsg["reasoning_details"] = res["reasoning_details"]
+                messages.append(amsg)
                 for c, fenced, _err in results:
+                    tool_steps.append((len(messages), steps))
                     messages.append({"role": "tool", "tool_call_id": c["id"], "content": fenced})
     except _Stop:
         stopped = "cancelled"
@@ -320,4 +586,10 @@ def run_chat(target: dict, system: str, history: list, tool_specs: list, execute
             client.close()
         except Exception:  # noqa: BLE001
             pass
-    return {"text": texts[-1] if texts else "", "all_text": "\n\n".join(texts), "steps": steps, "stopped": stopped}
+    text = final_text if final_text is not None else (texts[-1] if texts else "")
+    out = {"text": text, "all_text": "\n\n".join(texts), "steps": steps, "stopped": stopped}
+    if stop_reason and not stopped:
+        out["stop_reason"] = stop_reason
+    if any(usage_total.values()):
+        out["usage"] = usage_total
+    return out

@@ -296,6 +296,20 @@ def _run_restart_command(target: str, ui_port: int) -> tuple[int, str]:
         return 1, str(e)
 
 
+def _spawn_stop(ui_port: int) -> None:
+    """Stop the whole terminal (backends and this page's server) with `launcher.py stop --detach`, which hands the work
+    to a process outside this server's tree and returns at once (see launcher.stop_detached)."""
+    cmd = [sys.executable, str(ROOT.parent / "scripts" / "launcher.py"), "stop", "all", "--detach",
+           "--ui-port", str(ui_port), "--v5-port", str(V5_PORT), "--v4-port", str(V4_PORT)]
+    kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True,
+                    "cwd": str(ROOT.parent)}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(cmd, **kwargs)
+
+
 def service_status() -> dict:
     """Per backend: running (its supervisor's pid file is there), stopped (the supervisor gave up: why), or not started."""
     with _restart_lock:
@@ -889,6 +903,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._keys()
         if path.startswith("/api/ai/"):
             return self._ai(path)
+        if path == "/api/services/stop":
+            if not self._same_origin():
+                return self._json(403, {"detail": "cross-origin request refused"})
+            if self._body(4096) is None:
+                return self._json(413, {"detail": "too large"})
+            ui_port = int(getattr(self.server, "server_port", 6950) or 6950)
+            log("stop requested from the terminal page")
+            try:
+                _spawn_stop(ui_port)        # the stop waits 1.5 s (--delayed), so this answer still goes out
+            except OSError as e:
+                log(f"stop could not be started: {redact(str(e))}")
+                return self._json(500, {"detail": "The stop could not be started; use Stop.cmd."})
+            return self._json(202, {"ok": True, "stopping": True})
         if path == "/api/services/restart":
             if not self._same_origin():
                 return self._json(403, {"detail": "cross-origin request refused"})

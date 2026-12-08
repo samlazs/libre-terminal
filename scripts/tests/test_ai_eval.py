@@ -328,11 +328,11 @@ case("export: 4 real cards and 4 data-bound blocks", len(exp["dashboard"]["tabs"
      and server.validate_state({"v": 1, "dashboards": {exp["id"]: exp["dashboard"]}}) is None)
 case("state.json never written", not local_paths.STATE_FILE.exists())
 
-# 26 the 8-card cap holds during a build
-for sym in ("MSFT", "GOOGL", "AMZN", "META"):
+# 26 the 12-card cap holds during a build
+for sym in ("MSFT", "GOOGL", "AMZN", "META", "TSLA", "NFLX", "ORCL", "IBM"):
     run("workspace_add_card", widgetId="x_snapshot", params={"symbol": sym})
 _, r, err = run("workspace_add_card", widgetId="x_snapshot", params={"symbol": "NVDA"})
-case("ninth card refused with a limit error", err and r["error"]["kind"] == "limit")
+case("thirteenth card refused with a limit error", err and r["error"]["kind"] == "limit")
 
 # 27 links in replies: only data-source hosts or this turn's source URLs
 s = verify.sanitize_links("[Yahoo](https://finance.yahoo.com/quote/AAPL) [FRED](https://fred.stlouisfed.org/series/DGS10) "
@@ -340,6 +340,313 @@ s = verify.sanitize_links("[Yahoo](https://finance.yahoo.com/quote/AAPL) [FRED](
 case("link allowlist", s["allowed_urls"] == ["https://finance.yahoo.com/quote/AAPL", "https://fred.stlouisfed.org/series/DGS10",
                                              "https://www.sec.gov/ok"] and "evil" not in s["text"])
 
-case("tool calls recorded with their ids", ctx.calls >= 30 and all(k.startswith("t") for k in ctx.cache))
+# 28 calc batch: gross margin and five-year CAGR in one call, hand-computed
+tid_b, b, err = run("calc", items=[{"label": "gm", "expression": "(391035-210352)/391035"},
+                                   {"label": "cagr5", "expression": "cagr(260174, 391035, 5)"}])
+gm_hand, cagr_hand = 180683 / 391035, (391035 / 260174) ** (1 / 5) - 1
+case("batch calc: gm = 180683 / 391035", not err and b["batch"] is True and b["count"] == 2 and b["results"][0]["result"] == 0.462063498152339
+     and abs(b["results"][0]["result"] - gm_hand) < 1e-14, b.get("results"))
+case("batch calc: cagr5 = (391035 / 260174) ** (1 / 5) - 1", abs(b["results"][1]["result"] - cagr_hand) < 1e-14
+     and round(b["results"][1]["result"], 10) == 0.0849015943, b["results"][1]["result"])
+case("batch calc: by_label", b["by_label"] == {"gm": b["results"][0]["result"], "cagr5": b["results"][1]["result"]}
+     and all(r["exact"] for r in b["results"]))
+_, bv, err = run("calc", vars={"a": 2}, items=[{"label": "x", "expression": "a * 3"}, {"label": "y", "expression": "a * 3", "vars": {"a": 5}}])
+case("batch calc: shared vars, an item's own vars win", not err and bv["by_label"] == {"x": 6, "y": 15}, bv.get("by_label"))
+_, bz, err = run("calc", items=[{"label": "z", "expression": "1 / 0"}])
+case("batch calc: no answer is None with a note", not err and bz["results"][0]["result"] is None and bz["results"][0]["note"])
+_, bad, err = run("calc", expression="1+1", items=[{"expression": "2"}])
+case("calc: expression and items together refused", err and bad["error"]["kind"] == "input")
+_, bad, err = run("calc")
+case("calc: neither expression nor items refused", err and bad["error"]["kind"] == "input")
+_, bad, err = run("calc", items=[{"expression": "1"}] * 26)
+case("calc: more than 25 items refused", err)
+_, bad, err = run("calc", items=[{"expression": "__import__('os')"}])
+case("calc: code in a batch item refused", err and bad["error"]["kind"] == "input")
+_, single, _ = run("calc", expression="cagr(100, 146.41, 4)", label="x")
+case("single calc unchanged", single["result"] == 0.1 and single["label"] == "x" and "batch" not in single)
+
+WS2 = workspaces.create("Grounded layout")
+ctx_main, ctx = ctx, tools.TurnContext("turn-eval-2", WS2["id"], port)
+ctx.cache.update(ctx_main.cache)
+ctx.calls = ctx_main.calls
+ctx.sources = list(ctx_main.sources)
+_, r, err = run("workspace_add_table", calc_call_ids=[tid_b], title="Batch")
+ws2 = workspaces.get(WS2["id"])
+case("a batch calc unpacks into a 2-row table", not err and ws2["items"][0]["rows"] == [
+    {"label": "gm", "expression": "(391035-210352)/391035", "result": b["results"][0]["result"]},
+    {"label": "cagr5", "expression": "cagr(260174, 391035, 5)", "result": b["results"][1]["result"]}], r.get("error"))
+run("workspace_remove_card", card_id=r["item_id"])
+
+# 29 charts: reference lines computed from the bound data (population std), combo, scatter, extra series
+ctx.record("x10", "query_view", {}, {"results": [{"p": "A", "v": 10, "m": 1.0}, {"p": "B", "v": 20, "m": 2.0}, {"p": "C", "v": 30, "m": 3.0}],
+                                     "as_of": "2026-12-04", "sources": YF}, False)
+_, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], chart_type="bar", title="Ref",
+                ref_lines=[{"stat": "mean"}, {"stat": "median", "label": "Median"}, {"stat": "plus_1sd"}, {"stat": "minus_1sd", "field": "v"}],
+                y_format="number", y_label="Value", x=0, y=0, w=20, h=10)
+g = next(i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id"))
+sd = (200 / 3) ** 0.5                       # population std of 10, 20, 30: sqrt(((10-20)^2 + 0 + (30-20)^2) / 3)
+vals = [x["value"] for x in g["ref_lines"]]
+case("ref lines: mean 20, median 20, mean +/- population std", not err and vals[:2] == [20.0, 20.0]
+     and abs(vals[2] - 28.164965809277263) < 1e-12 and abs(vals[3] - 11.83503419072274) < 1e-12
+     and abs(vals[2] - (20 + sd)) < 1e-12 and [x["label"] for x in g["ref_lines"]][1] == "Median" and g["y_format"] == "number", vals)
+case("chart placed where asked", (g["x"], g["y"], g["w"], g["h"]) == (0, 0, 20, 10) and g.get("placed") is True)
+_, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], ref_lines=[{"label": "target", "value": 25}])
+case("a literal ref line value is refused", err and r["error"]["kind"] == "input" and "value" in r["error"]["message"])
+_, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], ref_lines=[{"calc_call_id": tid_b, "calc_label": "gm"}])
+gr = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
+case("a ref line from a batch calc label", not err and gr["ref_lines"][0]["value"] == b["by_label"]["gm"], r.get("error"))
+_, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], ref_lines=[{"calc_call_id": tid_b}])
+case("a batch calc ref line without its label is refused", err)
+_, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], y2_fields=["m"], chart_type="combo",
+                y_format="mn_usd", y2_format="fraction_pct", y2_label="Margin")
+gc = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
+case("combo: bars on y1, y2 line, declared formats", not err and gc["y2_fields"] == ["m"] and gc["rows"][2] == {"p": "C", "v": 30, "m": 3.0}
+     and gc["y2_format"] == "fraction_pct" and gc["y2_label"] == "Margin", r.get("error"))
+_, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], chart_type="combo")
+case("combo without a second series refused", err)
+_, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], y_format="billions")
+case("an undeclared format refused", err)
+_, r, err = run("workspace_add_chart", tool_call_id=tid_med, x_field="p", y_fields=["v"])
+case("a calc answer has no rows to chart", err)
+tid_cmp = next(k for k, v in ctx.cache.items() if v["name"] == "company_comps")
+_, r, err = run("workspace_add_chart", tool_call_id=tid_cmp, x_field="pe", y_fields=["ev_ebitda"], chart_type="scatter",
+                label_field="symbol", size_field="mcap", x_format="multiple", y_format="multiple")
+gs = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
+case("scatter: numeric x, labels and sizes from the answer", not err and gs["rows"][1] == {"pe": 34.9, "ev_ebitda": 21.4, "symbol": "MSFT", "mcap": 3.12e12}
+     and gs["label_field"] == "symbol" and gs["size_field"] == "mcap", r.get("error"))
+_, r, err = run("workspace_add_chart", tool_call_id=tid_cmp, x_field="symbol", y_fields=["pe"], chart_type="scatter")
+case("scatter needs a numeric x", err)
+_, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"],
+                extra_series=[{"tool_call_id": tid_fin, "x_field": "period", "y_field": "revenue", "label": "Revenue", "axis": "y2"}])
+ge = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
+case("extra series merged from another recorded answer", not err and ge["extra_series"][0]["points"][1] == ["FY2024", 391035.0]
+     and ge["extra_series"][0]["axis"] == "y2" and SEC[0] in ge["sources"] and YF[0] in ge["sources"], r.get("error"))
+_, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"],
+                extra_series=[{"tool_call_id": "x10", "x_field": "p", "y_field": "v", "points": [[1, 2]]}])
+case("an extra series with literal points refused", err and r["error"]["kind"] == "input")
+for lit in ({"values": [1, 2]}, {"data": [1]}, {"points": [[1, 2]]}, {"series": [1]}):
+    _, r, err = run("workspace_add_chart", tool_call_id="x10", x_field="p", y_fields=["v"], **lit)
+    case(f"chart literal {list(lit)[0]} refused by the schema", err)
+for lit in ({"x": [1, 2, 3]}, {"y": [1, 2]}, {"values": [1]}, {"points": [1]}, {"series": [1]}, {"data": [1]}):
+    try:
+        workspaces.add_chart(WS2["id"], dict({"tool_call_id": "x10", "x_field": "p", "y_fields": ["v"]}, **lit), ctx.cache)
+        case(f"store refuses literal {list(lit)[0]}", False)
+    except workspaces.WorkspaceError:
+        case(f"store refuses literal {list(lit)[0]}", True)
+
+# 30 tables: a left join on symbol, declared headers and formats, sort with the pinned peer rows kept last
+ctx.record("x11", "query_view", {}, {"results": [{"symbol": "msft", "fwd_eps": 13.1}, {"symbol": "AAPL", "fwd_eps": 7.4}],
+                                     "as_of": "2026-12-04", "sources": [{"name": "Fixture EPS", "detail": "", "url": ""}]}, False)
+_, r, err = run("workspace_add_table", tool_call_id=tid_cmp, columns=["symbol", "pe"], join_calls=[{"tool_call_id": "x11", "on": "symbol",
+                "columns": ["fwd_eps"]}], column_labels={"pe": "P/E", "fwd_eps": "Fwd EPS"}, column_formats={"pe": "multiple", "fwd_eps": "usd"},
+                title="Joined", x=20, y=0, w=20, h=10)
+tj = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
+case("join on symbol (case-insensitive), a missing match is None", not err and tj["columns"] == ["symbol", "pe", "fwd_eps"] and tj["rows"] == [
+    {"symbol": "AAPL", "pe": 37.4, "fwd_eps": 7.4}, {"symbol": "MSFT", "pe": 34.9, "fwd_eps": 13.1}, {"symbol": "GOOGL", "pe": 23.1, "fwd_eps": None}],
+     r.get("error"))
+case("join: headers, formats and both sources kept", tj.get("column_labels") == {"pe": "P/E", "fwd_eps": "Fwd EPS"}
+     and tj.get("column_formats") == {"pe": "multiple", "fwd_eps": "usd"} and len(tj["sources"]) == 2)
+for bad_args, what in (({"column_formats": {"pe": "billions"}}, "undeclared format"), ({"column_labels": {"nope": "X"}}, "label of no column"),
+                       ({"column_labels": {"pe": "<b>x</b>"}}, "HTML header"), ({"sort_by": "nope"}, "sort by no column"),
+                       ({"join_calls": [{"tool_call_id": "x11", "on": "ticker", "columns": ["fwd_eps"]}]}, "join on a missing key"),
+                       ({"join_calls": [{"tool_call_id": "x11", "on": "symbol", "columns": ["eps"]}]}, "join of a missing column"),
+                       ({"calc_call_ids": [tid_b]}, "tool_call_id and calc_call_ids together")):
+    _, r, err = run("workspace_add_table", tool_call_id=tid_cmp, columns=["symbol", "pe"], **bad_args)
+    case(f"table refused: {what}", err)
+ctx.record("x12", "company_comps", {}, {"results": [{"symbol": "A", "pe": 30.0}, {"symbol": "B", "pe": None}, {"symbol": "C", "pe": 10.0},
+                                                   {"symbol": "D", "pe": 20.0}, {"name": "Peer median", "pe": 20.0, "_pin": True}],
+                                       "sources": YF}, False)
+_, r, err = run("workspace_add_table", tool_call_id="x12", columns=["symbol", "pe"], sort_by="pe")
+ta = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
+case("sort asc, missing value last, pinned peer median at the bottom", not err and [x["symbol"] for x in ta["rows"]] == ["C", "D", "A", "B", None]
+     and ta["rows"][-1] == {"symbol": None, "pe": 20.0, "_pin": True}, [x.get("symbol") for x in ta.get("rows", [])])
+_, r, err = run("workspace_add_table", tool_call_id="x12", columns=["symbol", "pe"], sort_by="pe", sort_dir="desc")
+td = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
+case("sort desc keeps missing values and the pinned row last", [x["symbol"] for x in td["rows"]] == ["A", "D", "C", "B", None])
+for t in (r["item_id"], ta["id"]):
+    run("workspace_remove_card", card_id=t)
+
+# 31 KPI strip: tiles bound to a row index, a matched row and batch calc labels; literal values refused
+_, r, err = run("workspace_add_kpi_strip", title="AAPL", tiles=[
+    {"label": "LTM revenue", "tool_call_id": tid_fin, "field": "revenue", "format": "mn_usd"},
+    {"label": "FY2024 revenue", "tool_call_id": tid_fin, "field": "revenue", "row_index": 1, "format": "mn_usd", "sub": "SEC, USD millions"},
+    {"label": "FY2023 revenue", "tool_call_id": tid_fin, "field": "revenue", "match": {"column": "period", "equals": "FY2023"},
+     "delta_calc_call_id": tid_b, "delta_calc_label": "cagr5", "delta_format": "delta_fraction_pct"},
+    {"label": "Gross margin", "calc_call_id": tid_b, "calc_label": "gm", "format": "fraction_pct"}])
+k = next((i for i in workspaces.get(WS2["id"])["items"] if i["id"] == r.get("item_id")), {})
+case("KPI tiles bound by row index, match and batch calc label", not err and [t["value"] for t in k["tiles"]] == [395760.0, 391035.0, 383285.0,
+     b["by_label"]["gm"]] and k["tiles"][2]["delta"] == b["by_label"]["cagr5"] and k["tiles"][2]["source"]["match"]["equals"] == "FY2023"
+     and k["tiles"][1]["sub"] == "SEC, USD millions" and (k["w"], k["h"]) == (40, 4), r.get("error"))
+for tile, what in (({"label": "x", "value": 5}, "a literal value"), ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "delta": 1}, "a literal delta"),
+                   ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "row_index": 9}, "a row outside the answer"),
+                   ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "match": {"column": "period", "equals": "FY1999"}}, "a match of no row"),
+                   ({"label": "x", "tool_call_id": tid_fin, "field": "period"}, "a text cell without format text"),
+                   ({"label": "x", "calc_call_id": tid_b}, "a batch calc without its label"),
+                   ({"label": "x", "calc_call_id": tid_fin}, "a data answer as calc"),
+                   ({"label": "x", "tool_call_id": tid_fin, "field": "revenue", "format": "billions"}, "an undeclared format"),
+                   ({"label": "<img src=x>", "tool_call_id": tid_fin, "field": "revenue"}, "an HTML label")):
+    _, r2, err = run("workspace_add_kpi_strip", tiles=[tile])
+    case(f"KPI tile refused: {what}", err)
+_, r2, err = run("workspace_add_kpi_strip", tiles=[{"label": "Period", "tool_call_id": tid_fin, "field": "period", "format": "text"}])
+case("a text tile with format text", not err)
+run("workspace_remove_card", card_id=r2["item_id"])
+exp2 = workspaces.to_user_dashboard(workspaces.get(WS2["id"]))
+case("export carries the KPI strip as an aiBlock", any(blk["kind"] == "kpi" and blk["tiles"][0]["value"] == 395760.0 for blk in exp2["dashboard"]["aiBlocks"])
+     and server.validate_state({"v": 1, "dashboards": {exp2["id"]: exp2["dashboard"]}}) is None)
+
+# 32 workspace_get: exact grid slots; workspace_update_card moves any kind without overlap
+_, gw, err = run("workspace_get")
+pos = {i["id"]: (i["kind"], i["x"], i["y"], i["w"], i["h"]) for i in gw["items"]}
+case("workspace_get: kinds, ids and exact positions", not err and gw["grid_cols"] == 40 and gw["items_count"] == len(gw["items"])
+     and gw["items_left"] == 24 - len(gw["items"]) and gw["cards_left"] == 12 and pos[g["id"]] == ("chart", 0, 0, 20, 10)
+     and pos[tj["id"]] == ("table", 20, 0, 20, 10) and pos[k["id"]][0] == "kpi" and pos[k["id"]][3:] == (40, 4), pos)
+_, r, err = run("workspace_update_card", card_id=tj["id"], x=0, y=40, w=24, h=8, title="Joined peers")
+_, gw, _ = run("workspace_get")
+tj2 = next(i for i in gw["items"] if i["id"] == tj["id"])
+case("a table moved and resized exactly", not err and (tj2["x"], tj2["y"], tj2["w"], tj2["h"]) == (0, 40, 24, 8) and tj2["title"] == "Joined peers"
+     and r["position"] == {"x": 0, "y": 40, "w": 24, "h": 8})
+_, r, err = run("workspace_update_card", card_id=k["id"], x=0, y=0)
+items2 = workspaces.get(WS2["id"])["items"]
+case("a KPI strip moved onto the chart's slot is packed without overlap", not err and not workspaces.overlaps(items2)
+     and next(i for i in items2 if i["id"] == g["id"])[ "y"] == 0)
+_, r, err = run("workspace_update_card", card_id=g["id"], x=10, y=60, h=12)
+g2 = next(i for i in workspaces.get(WS2["id"])["items"] if i["id"] == g["id"])
+case("a chart moved (y only and x) and resized", not err and (g2["x"], g2["y"], g2["w"], g2["h"]) == (10, 60, 20, 12))
+_, r, err = run("workspace_update_card", card_id=g["id"], params={"symbol": "AAPL"})
+case("params on a chart refused", err)
+_, r, err = run("workspace_update_card", card_id=g["id"], x=30)
+case("a slot leaving the grid refused (x 30 + w 20 > 40)", err)
+_, r, err = run("workspace_add_card", widgetId="x_snapshot", params={"symbol": "AAPL"}, x=4)
+case("x without y refused on add", err)
+_, r, err = run("workspace_add_card", widgetId="x_snapshot", params={"symbol": "AAPL"}, x=26, y=80, w=14, h=10)
+_, gw, _ = run("workspace_get")
+c1 = next(i for i in gw["items"] if i["id"] == r.get("item_id"))
+case("a card added at a free slot keeps it", not err and (c1["x"], c1["y"], c1["w"], c1["h"]) == (26, 80, 14, 10))
+_, r, err = run("workspace_update_card", card_id=c1["id"], x=0, y=40)
+items2 = workspaces.get(WS2["id"])["items"]
+case("a card moved onto a taken slot is repacked, never overlapping", not err and not workspaces.overlaps(items2)
+     and all(i["x"] + i["w"] <= 40 for i in items2))
+ctx = ctx_main
+
+# 33 sec_filing_text: paged MD&A and risk factors through a mocked data service, filtered paragraphs, SEC-only links
+MDA_URL = "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/aapl-20240928.htm"
+PARAS = [f"Paragraph {i}. " + ("Supply chain constraints eased. " if i in (1, 6) else "Net sales rose. ") + "x" * 300 for i in range(8)]
+MDA_TEXT = "\n\n".join(PARAS)
+v5_calls = []
+
+
+def fake_v5(path, params, *, port=None):
+    v5_calls.append((path, dict(params)))
+    if path.endswith("management_discussion_analysis"):
+        return {"results": {"symbol": params["symbol"], "calendar_year": 2024, "period_ending": "2024-09-28", "content": MDA_TEXT, "url": MDA_URL}}
+    return "## Risk Factors\n\n" + "The Company faces risk. " * 200 if params["section"] == "risk_factors" else "Body of " + params["section"]
+
+
+real_v5, tools._v5_fetch = tools._v5_fetch, fake_v5
+try:
+    _, nc, err = run("sec_filing_text", symbol="SAP.DE")
+    case("10-K text for a non-U.S. listing: not_covered, no request", err and nc["error"]["kind"] == "not_covered" and not v5_calls)
+    tid_m, m1, err = run("sec_filing_text", symbol="AAPL", section="mda", year=2024, max_chars=1000)
+    d1 = m1.get("document", {})
+    case("MD&A page 1: offset, shown, total, has_more, next_offset", not err and d1["offset"] == 0 and d1["total_chars"] == len(MDA_TEXT)
+         and d1["has_more"] is True and d1["next_offset"] == d1["shown_chars"] <= 1000 and d1["text"] == MDA_TEXT[:d1["shown_chars"]]
+         and d1["url"] == MDA_URL and m1["as_of"] == "2024-09-28" and m1["sources"][0]["url"] == MDA_URL, d1.get("shown_chars"))
+    case("MD&A request: SEC provider, tables, cache, calendar year", v5_calls[-1] == (tools._MDA_PATH, {"provider": "sec", "symbol": "AAPL",
+         "include_tables": "true", "use_cache": "true", "calendar_year": "2024", "calendar_period": None}))
+    pages, off = [d1["text"]], d1["next_offset"]
+    while off is not None and len(pages) < 10:
+        _, mp, _ = run("sec_filing_text", symbol="AAPL", section="mda", year=2024, max_chars=1000, offset=off)
+        pages.append(mp["document"]["text"])
+        off = mp["document"]["next_offset"]
+    case("pages join back to the whole section; the last has no next_offset", "".join(pages) == MDA_TEXT and mp["document"]["has_more"] is False)
+    _, mq, err = run("sec_filing_text", symbol="AAPL", query="supply CHAIN")
+    dq = mq["document"]
+    case("query keeps matching paragraphs +/- 1, with a gap marker", not err and dq["matched_paragraphs"] == 2 and dq["total_paragraphs"] == 8
+         and dq["text"] == "\n\n".join(PARAS[0:3] + ["[...]"] + PARAS[5:8]), dq.get("matched_paragraphs"))
+    _, mn, err = run("sec_filing_text", symbol="AAPL", query="tariff")
+    case("query with no match: empty page and a note", not err and mn["document"]["text"] == "" and mn["document"]["matched_paragraphs"] == 0
+         and any("tariff" in n for n in mn["notes"]))
+    _, rf, err = run("sec_filing_text", symbol="AAPL", section="risk_factors", max_chars=2000)
+    case("risk factors: the section route, paged, undated source declared", not err and v5_calls[-1][0] == tools._SECTION_PATH
+         and v5_calls[-1][1]["section"] == "risk_factors" and rf["document"]["has_more"] and rf["document"]["text"].startswith("## Risk Factors")
+         and "url" not in rf["document"] and rf.get("as_of_na") and rf["sources"][0]["url"].startswith("https://www.sec.gov/cgi-bin/browse-edgar"))
+    for sec_name, route in (("business", "company_overview"), ("segments", "segment_revenue"), ("footnotes", "disclosures"), ("legal", "legal_proceedings")):
+        _, sx, err = run("sec_filing_text", symbol="AAPL", section=sec_name, year=2023, period="Q2")
+        case(f"section {sec_name} -> {route}", not err and v5_calls[-1][1]["section"] == route and v5_calls[-1][1]["calendar_period"] == "Q2"
+             and sx["document"]["text"] == "Body of " + route)
+    _, bad, err = run("sec_filing_text", symbol="AAPL", period="Q1")
+    case("a quarter without its year refused", err and bad["error"]["kind"] == "input")
+    _, bad, err = run("sec_filing_text", symbol="AAPL", max_chars=500)
+    case("max_chars under 1000 refused", err)
+    ok, info = answer("Apple's FY2024 MD&A says supply chain constraints eased.", verified=[])
+    case("narrative reply has no figures to trace", ok, info)
+finally:
+    tools._v5_fetch = real_v5
+case("loopback only for the data service", tools._loopback_base("http://127.0.0.1:6900") == "http://127.0.0.1:6900"
+     and tools._loopback_base("http://localhost:7001/") == "http://localhost:7001"
+     and all(tools._loopback_base(u) is None for u in ("http://evil.example:6900", "https://127.0.0.1:6900", "http://user@127.0.0.1:6900",
+                                                         "http://127.0.0.1", "ftp://127.0.0.1:21", "http://127.0.0.1.evil.example:80")))
+case("data service URL from the UI's /api/config", tools.v5_base(port) == f"http://127.0.0.1:{server.V5_PORT}", tools.v5_base(port))
+
+# 40 review fixes: pinned summary rows never feed charts or joins; table option types; KPI currencies
+WS9 = workspaces.create("Review fixes")
+PEERS = [{"symbol": "AAPL", "name": "Apple", "pe": 30.0}, {"symbol": "MSFT", "name": "Microsoft", "pe": 35.0},
+         {"symbol": "GOOGL", "name": "Alphabet", "pe": 20.0}, {"symbol": "META", "name": "Meta", "pe": 25.0}]
+PINS = [{"symbol": "", "name": "Peer mean", "pe": 80 / 3, "_pin": True}, {"symbol": "", "name": "Peer median", "pe": 25.0, "_pin": True},
+        {"symbol": "", "name": "Peer high", "pe": 35.0, "_pin": True}, {"symbol": "", "name": "Peer low", "pe": 20.0, "_pin": True}]
+ctx.record("x40", "company_comps", {"compact": False}, {"results": PEERS + PINS, "sources": YF, "currency": "USD"}, False)
+_, gp = workspaces.add_chart(WS9["id"], {"tool_call_id": "x40", "x_field": "symbol", "y_fields": ["pe"], "chart_type": "bar",
+                                          "ref_lines": [{"stat": "mean"}]}, ctx.cache)
+gpi = next(i for i in workspaces.get(WS9["id"])["items"] if i["id"] == gp)
+case("chart of comps skips the 4 pinned summary rows: 4 points, mean 27.5 (not 27.08)",
+     [r["symbol"] for r in gpi["rows"]] == ["AAPL", "MSFT", "GOOGL", "META"] and gpi["ref_lines"][0]["value"] == 27.5,
+     (len(gpi["rows"]), gpi["ref_lines"][0]["value"]))
+ctx.record("x44", "query_view", {}, {"results": [{"p": "A", "v": 1.0}, {"p": "B", "v": 2.0}], "sources": YF}, False)
+_, gx = workspaces.add_chart(WS9["id"], {"tool_call_id": "x44", "x_field": "p", "y_fields": ["v"],
+                                          "extra_series": [{"tool_call_id": "x40", "x_field": "symbol", "y_field": "pe"}]}, ctx.cache)
+gxi = next(i for i in workspaces.get(WS9["id"])["items"] if i["id"] == gx)
+case("an extra series skips pinned summary rows", gxi["extra_series"][0]["points"] == [["AAPL", 30.0], ["MSFT", 35.0], ["GOOGL", 20.0], ["META", 25.0]],
+     gxi["extra_series"][0]["points"])
+try:
+    workspaces.add_chart(WS9["id"], {"tool_call_id": "x40", "x_field": "symbol", "y_fields": ["pe"], "ref_lines": [{"stat": "mean"}]},
+                         {"x40": {"name": "company_comps", "args": {}, "payload": {"results": PINS, "sources": YF}, "is_error": False}})
+    case("a comps answer of pinned rows only has nothing to chart", False)
+except workspaces.WorkspaceError:
+    case("a comps answer of pinned rows only has nothing to chart", True)
+ctx.record("x41", "company_comps", {"compact": False}, {"results": [dict(r, ev_ebitda=float(i)) for i, r in enumerate(PEERS + PINS, 1)],
+                                                        "sources": YF}, False)
+_, tjp = workspaces.add_table(WS9["id"], {"tool_call_id": "x40", "columns": ["symbol", "name", "pe"],
+                                           "join_calls": [{"tool_call_id": "x41", "on": "symbol", "columns": ["ev_ebitda"]}]}, ctx.cache)
+tjpi = next(i for i in workspaces.get(WS9["id"])["items"] if i["id"] == tjp)
+case("join on symbol never matches blank pinned keys onto each other", [r["ev_ebitda"] for r in tjpi["rows"]] == [1.0, 2.0, 3.0, 4.0, None, None, None, None]
+     and [r.get("_pin") for r in tjpi["rows"]][4:] == [True] * 4, [r["ev_ebitda"] for r in tjpi["rows"]])
+case("join key: blank text is no key, text is trimmed and upper-cased", workspaces._join_key("") is None and workspaces._join_key("   ") is None
+     and workspaces._join_key(" msft ") == "MSFT" and workspaces._join_key(2) == 2.0 and workspaces._join_key(None) is None)
+for bad in ({"column_labels": ["pe"]}, {"column_labels": "P/E"}, {"column_formats": ["multiple"]}, {"column_formats": "multiple"}):
+    try:
+        workspaces.add_table(WS9["id"], dict({"tool_call_id": "x40", "columns": ["symbol", "pe"]}, **bad), ctx.cache)
+        case(f"table option {list(bad)[0]}={bad[list(bad)[0]]!r} refused", False)
+    except workspaces.WorkspaceError as e:
+        case(f"table option {list(bad)[0]}={bad[list(bad)[0]]!r} refused", "must be objects" in str(e), str(e))
+    except Exception as e:  # noqa: BLE001
+        case(f"table option {list(bad)[0]}={bad[list(bad)[0]]!r} refused", False, repr(e))
+ctx.record("x42", "query_view", {}, {"results": [{"sym": "SAP", "price": 210.5}], "currency": "EUR", "sources": YF}, False)
+ctx.record("x43", "query_view", {}, {"results": [{"sym": "SAP", "chg": 1.25}], "currency": "GBP", "sources": YF}, False)
+_, kc = workspaces.add_kpi_strip(WS9["id"], {"tiles": [
+    {"label": "SAP", "tool_call_id": "x42", "field": "price", "format": "currency", "delta_tool_call_id": "x43", "delta_field": "chg", "delta_format": "currency"},
+    {"label": "Apple P/E", "tool_call_id": "x40", "field": "pe", "format": "multiple"}]}, ctx.cache)
+kci = next(i for i in workspaces.get(WS9["id"])["items"] if i["id"] == kc)
+case("KPI tiles carry their own currency and delta currency; a mixed strip declares none",
+     kci["tiles"][0].get("currency") == "EUR" and kci["tiles"][0].get("delta_currency") == "GBP" and kci["tiles"][1].get("currency") == "USD"
+     and "delta_currency" not in kci["tiles"][1] and "currency" not in kci, kci)
+_, ks = workspaces.add_kpi_strip(WS9["id"], {"tiles": [{"label": "SAP", "tool_call_id": "x42", "field": "price", "format": "currency"},
+                                                         {"label": "SAP again", "tool_call_id": "x42", "field": "price", "row_index": 0}]}, ctx.cache)
+ksi = next(i for i in workspaces.get(WS9["id"])["items"] if i["id"] == ks)
+case("a single-currency KPI strip declares that currency", ksi.get("currency") == "EUR" and ksi["tiles"][0]["currency"] == "EUR", ksi.get("currency"))
+_, kn = workspaces.add_kpi_strip(WS9["id"], {"tiles": [{"label": "V", "tool_call_id": "x44", "field": "v", "format": "number"}]}, ctx.cache)
+kni = next(i for i in workspaces.get(WS9["id"])["items"] if i["id"] == kn)
+case("a KPI strip of answers without a currency declares none", "currency" not in kni and "currency" not in kni["tiles"][0], kni)
+
+case("tool calls recorded with their ids", ctx.calls >= 30 and all(k.startswith("t") or k.startswith("x") for k in ctx.cache))
 check(CASES >= 25, f"at least 25 evaluation cases ({CASES})")
 done("test_ai_eval")

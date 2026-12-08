@@ -43,6 +43,31 @@ try:
     check(res[4]["ev_ebitda"] is None, "bank: EV/EBITDA blank")
     check([r["ev_ebitda"] for r in tail] == [9.0, 29 / 3, 12.0, 8.0], f"EV/EBITDA over 8, 12, 9: bank left out ({[r['ev_ebitda'] for r in tail]})")
     check(all(r.get("roe") is None for r in tail), "a column no peer has stays blank")
+    out_all = C.dispatch("comps", {"symbol": "SUBJ", "peers": "P1,P2,P3,BANK"})
+    check(out_all["peer_sectors"]["BANK"] == {"sector": "", "industry": "Banks - Diversified"} and set(out_all["peer_sectors"]) == {"SUBJ", "P1", "P2", "P3", "BANK"}
+          and "excluded" not in out_all, "peer_sectors metadata for every symbol with a profile")
+
+    # ---- exclude: peers with P/E 20, 30, 100 -> median 30, mean 150/3 = 50; leaving out the 100 -> median (20+30)/2 = 25, mean 25
+    MET.update({"Q1": {"pe_ratio": 20.0}, "Q2": {"pe_ratio": 30.0}, "Q3": {"pe_ratio": 100.0}})
+    for s_ in ("Q1", "Q2", "Q3"):
+        MET[s_].update(symbol=s_, currency="USD", market_cap=1e11, enterprise_value=1.1e11)
+    C._cache.clear(); CM._METRICS.clear()
+    full = C.dispatch("comps", {"symbol": "SUBJ", "peers": "Q1,Q2,Q3"})
+    pins = {r["_stat"]: r for r in full["results"] if r.get("_pin")}
+    check(pins["median"]["pe"] == 30.0 and pins["mean"]["pe"] == 50.0, f"all three peers: median 30, mean 50 ({pins['median']['pe']}, {pins['mean']['pe']})")
+    asked = []
+    real_api = C.api
+    C.api = lambda base, path, **kw: asked.append(kw["symbol"]) or real_api(base, path, **kw)
+    C._cache.clear(); CM._METRICS.clear()
+    cut = C.dispatch("comps", {"symbol": "SUBJ", "peers": "Q1,Q2,Q3", "exclude": "q3"})
+    pins = {r["_stat"]: r for r in cut["results"] if r.get("_pin")}
+    check(pins["median"]["pe"] == 25.0 and pins["mean"]["pe"] == 25.0, f"Q3 excluded: median 25, mean 25 ({pins['median']['pe']}, {pins['mean']['pe']})")
+    check([r["symbol"] for r in cut["results"] if not r.get("_pin")] == ["SUBJ", "Q1", "Q2"] and cut["peers"] == ["Q1", "Q2"]
+          and cut["excluded"] == ["Q3"] and "Q3" not in cut["peer_sectors"], "excluded peer left out of rows, peers and sectors")
+    check(all("Q3" not in a.split(",") for a in asked), f"no metrics fetched for the excluded peer ({asked})")
+    C._cache.clear(); CM._METRICS.clear()
+    same = C.dispatch("comps", {"symbol": "SUBJ", "peers": "Q1,Q2", "exclude": "SUBJ"})
+    check(same["results"][0]["symbol"] == "SUBJ", "the subject itself is never excluded")
 finally:
     for k, v in saved.items():
         setattr(C, k, v)

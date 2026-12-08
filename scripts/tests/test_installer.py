@@ -3,9 +3,12 @@ manifests, the release-zip boundary, the scoped hygiene allowlist and the update
 Static checks only: Inno Setup (ISCC.exe) is not needed and nothing is installed."""
 
 import contextlib
+import io
 import json
+import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import types
@@ -62,6 +65,12 @@ for directive in ("PrivilegesRequired=lowest", "AppId=LibreTerminal", "AppName=L
                   "DefaultDirName={code:GetDefaultDir}", "OutputBaseFilename=Libre-Terminal-Setup", "SolidCompression=yes",
                   "Compression=lzma2"):
     check(re.search(rf"^{re.escape(directive)}\s*$", setup, re.M), f"[Setup] has {directive}")
+check(re.search(r"^#if Ver >= EncodeVer\(6, 7, 0\)\s*\n(;.*\n)*RedirectionGuard=no\s*\n#endif", setup, re.M),
+      "RedirectionGuard=no on Inno 6.7+ (the inherited guard blocks uv's Python junctions: os error 448)")
+code = iss.split("[Code]", 1)[1]
+check(not re.search(r"^\s*#(?!(if|ifdef|ifndef|else|elif|endif|define|include)\b)", code, re.M),
+      "no [Code] line starts with # (ISPP reads it as a directive, e.g. a #13#10 continuation line)")
+check(not re.search(r"\{[^}\n]*\{", code), "no { } comment holds a { (the inner } ends the comment early)")
 check("#ifdef SignTool" in iss and "SignTool={#SignTool}" in iss and "SignedUninstaller=yes" in iss,
       "an optional SignTool hook (unsigned builds compile as they are)")
 check(iss.index("#ifdef SignTool") < iss.index("SignTool={#SignTool}") < iss.index("#endif", iss.index("#ifdef SignTool")),
@@ -85,11 +94,127 @@ check(re.search(r"wpSelectDir", iss) and "OneDriveCommercial" in iss and "OneDri
       "directory page: refuses long paths, warns about OneDrive unless silent")
 check("local\\logs\\install.log" in iss and "install.ps1" in iss and "ssPostInstall" in iss and "ResultCode" in iss,
       "install.ps1 runs after the files are copied, logs to local\\logs\\install.log and its exit code is checked")
-check("CreateInputDirPage" in iss and "local" in iss and "robocopy" in iss.lower(), "optional import page copies a previous local folder")
+check("CreateInputQueryPage" in iss and "BrowseForFolder" in iss and "local" in iss and "robocopy" in iss.lower(), "optional import page copies a previous local folder")
 for icon in ('Name: "{group}\\Libre Terminal"', 'Name: "{group}\\Stop Libre Terminal"', 'Name: "{group}\\Open Data Folder"'):
     check(icon in iss, f"Start Menu icon {icon}")
 check('Filename: "{app}\\Start.cmd"' in iss and 'Filename: "{app}\\Stop.cmd"' in iss and 'Filename: "{app}\\local"' in iss, "icons point at Start.cmd, Stop.cmd and local")
-check(re.search(r'Name: "desktopicon".*Flags: unchecked', iss), "the desktop icon is an opt-in task")
+desktop_task = re.search(r'^Name: "desktopicon";.*$', iss, re.M)
+check(desktop_task and "unchecked" not in desktop_task.group(0), "the Desktop shortcut task is ticked by default (one click to untick)")
+for directive in ("SetupIconFile={#StageDir}\\terminal\\static\\libre-terminal.ico", "UninstallDisplayIcon={app}\\terminal\\static\\libre-terminal.ico"):
+    check(re.search(rf"^{re.escape(directive)}\s*$", setup, re.M), f"[Setup] has {directive}")
+icons = iss.split("[Icons]", 1)[1].split("\n[", 1)[0]
+ico_attr = 'IconFilename: "{app}\\terminal\\static\\libre-terminal.ico"'
+for name in ('Name: "{group}\\Libre Terminal";', 'Name: "{autodesktop}\\Libre Terminal";'):
+    line = next((ln for ln in icons.splitlines() if ln.startswith(name)), "")
+    check(ico_attr in line and 'Filename: "{app}\\Start.cmd"' in line, f"{name} uses the app icon and starts Start.cmd")
+check("Tasks: desktopicon" in next(ln for ln in icons.splitlines() if "{autodesktop}" in ln), "the Desktop shortcut follows the task")
+import_proc = iss[iss.index("procedure ImportLocalData("):iss.index("function LogTail(")]
+robo_at = import_proc.index("robocopy.exe")
+robo = import_proc[robo_at:import_proc.index("AppDir, SW_HIDE", robo_at)]
+SCOPED_XD = "' /XD " + " ".join(f"\"' + Source + '\\{d}\"" for d in ("run", "upd", "logs", "cache"))
+SCOPED_XF = "/XF \"' + Source + '\\dashboards.json\"'"
+check(SCOPED_XD in robo and SCOPED_XF in robo and "/XC /XN /XO" in robo and "/XD run upd" not in robo and "/XF dashboards.json" not in robo,
+      "the import copies user data only (top-level run, upd, logs, cache and dashboards.json left behind) and never overwrites")
+check(iss.isascii() and b"\r" not in ISS.read_bytes(), "the Inno Setup script stays pure ASCII with LF line endings")
+if sys.platform == "win32" and Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "robocopy.exe").exists():
+    # the exact robocopy command line ImportLocalData builds, on a real tree: only the top-level names are excluded
+    rtmp = make_tmp_dir("robocopy_import")
+    src, dst = rtmp / "old" / "local", rtmp / "new" / "local"
+    for rel in ("run/app.pid", "upd/x.zip", "logs/a.log", "cache/c.json", "dashboards.json", "ai/cache/keep.json",
+                "chat/run/keep.json", "ai/logs/keep.json", "sub/dashboards.json", "watchlists.json"):
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_text("{}", encoding="utf-8")
+    dst.mkdir(parents=True, exist_ok=True)
+    s_ = str(src)
+    args = [str(Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "robocopy.exe")), s_, str(dst), "/E", "/XC", "/XN", "/XO",
+            "/XD", s_ + "\\run", s_ + "\\upd", s_ + "\\logs", s_ + "\\cache", "/XF", s_ + "\\dashboards.json",
+            "/R:1", "/W:1", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]
+    rc = subprocess.run(args, capture_output=True, text=True, timeout=60).returncode
+    copied = sorted(p.relative_to(dst).as_posix() for p in dst.rglob("*") if p.is_file())
+    check(rc < 8 and copied == ["ai/cache/keep.json", "ai/logs/keep.json", "chat/run/keep.json", "sub/dashboards.json", "watchlists.json"],
+          f"real robocopy: top-level run/upd/logs/cache/dashboards.json excluded, nested ones copied (rc {rc}, {copied})")
+    shutil.rmtree(rtmp, ignore_errors=True)
+run_script = iss[iss.index("procedure RunInstallScript("):iss.index("procedure CurStepChanged(")]
+check("< NUL" in run_script and run_script.index("< NUL") < run_script.index("2>&1"), "install.ps1 gets < NUL so a hidden prompt never hangs Setup")
+check(run_script.index("npbstMarquee") < run_script.index("Exec(") < run_script.index("npbstNormal"), "a marquee bar while install.ps1 runs, normal again after")
+check("finally" in run_script[run_script.index("npbstMarquee"):run_script.index("npbstNormal")], "the bar style is restored even when Exec raises")
+check("function LogTail(" in iss and "LoadStringsFromFile" in iss and "LogTail(LogFile, 10)" in run_script and "LogFile" in run_script.split("LogTail(LogFile, 10)", 1)[1],
+      "a failed install shows the last 10 log lines and the log path")
+
+# ---- 2b. the app icon (Setup, Start Menu, Desktop, Apps & features)
+ICO = ROOT / "terminal" / "static" / "libre-terminal.ico"
+ico = ICO.read_bytes()
+check(ico[:4] == b"\x00\x00\x01\x00", "libre-terminal.ico has an ICO header")
+count = int.from_bytes(ico[4:6], "little")
+check(count >= 4 and 4096 <= len(ico) <= 24576, f"{count} images, {len(ico)} bytes")
+seen_sizes = set()
+for i in range(count):
+    w_, h_, _cc, _res, planes, bpp, size, offset = struct.unpack_from("<BBBBHHII", ico, 6 + 16 * i)
+    frame = ico[offset:offset + size]
+    side = w_ or 256
+    check(offset + size <= len(ico) and planes == 1 and bpp == 32 and (h_ or 256) == side, f"image {i}: {side} px, 32-bit directory entry")
+    if side == 256:
+        pw, ph = struct.unpack(">II", frame[16:24])
+        check(frame[:8] == b"\x89PNG\r\n\x1a\n" and frame[12:16] == b"IHDR" and pw == ph == 256 and frame[24:26] == b"\x08\x06",
+              "the 256 px image is a 32-bit RGBA PNG frame")
+    else:
+        hsize, dw, dh, dplanes, dbits, dcomp = struct.unpack_from("<IiiHHI", frame, 0)
+        stride = ((side + 31) // 32) * 4
+        check(frame[:8] != b"\x89PNG\r\n\x1a\n" and hsize == 40 and dw == side and dh == 2 * side and dplanes == 1 and dbits == 32 and dcomp == 0
+              and size == 40 + side * side * 4 + stride * side, f"the {side} px image is an uncompressed 32-bit BGRA DIB with its AND mask")
+    seen_sizes.add(side)
+check({16, 32, 48, 256} <= seen_sizes, f"16, 32, 48 and 256 px images ({sorted(seen_sizes)})")
+if sys.platform == "win32":
+    # .NET System.Drawing (what shell dialogs and older loaders use) loads each small frame and renders the artwork
+    ps = (
+        "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Drawing; "
+        "foreach ($s in 16, 32, 48) { try { "
+        "$ic = New-Object System.Drawing.Icon($env:LT_ICO, $s, $s); $bm = $ic.ToBitmap(); $d = 0; $b = 0; "
+        "for ($y = 0; $y -lt $bm.Height; $y++) { for ($x = 0; $x -lt $bm.Width; $x++) { $c = $bm.GetPixel($x, $y); "
+        "if ($c.A -eq 255 -and $c.R -eq 13 -and $c.G -eq 13 -and $c.B -eq 13) { $d++ } "
+        "if ($c.A -eq 255 -and $c.R -eq 57 -and $c.G -eq 135 -and $c.B -eq 229) { $b++ } } } "
+        "Write-Output \"$s $($ic.Width) $($bm.Width) $d $b\"; $bm.Dispose(); $ic.Dispose() "
+        "} catch { Write-Output \"$s ERR $($_.Exception.GetType().Name)\" } }")
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True, text=True, timeout=120,
+                       env=dict(os.environ, LT_ICO=str(ICO)))
+    rows = {ln.split()[0]: ln.split()[1:] for ln in r.stdout.splitlines() if ln.strip()}
+    for s in ("16", "32", "48"):
+        got = rows.get(s, [])
+        check(r.returncode == 0 and len(got) == 4 and got[0] == got[1] == s and int(got[2]) >= int(s) * int(s) // 4 and int(got[3]) >= int(s) // 2,
+              f"System.Drawing.Icon loads the {s} px frame with no exception: dark #0d0d0d background and #3987e5 stroke ({got}, {r.stderr.strip()[:200]})")
+check(ICO.suffix not in pc.TEXT_EXTS and "*.ico binary" in (ROOT / ".gitattributes").read_text(encoding="utf-8"), "the icon is a binary file for git and the EOL check")
+check(Path("terminal/static/libre-terminal.ico") in pc.windows_release_files(ROOT), "the icon ships in the release list (ZIP and installer)")
+
+# ---- 2c. Start.cmd closes soon after a good start; `launcher.py shortcut` gives ZIP users the same launch app
+start_cmd = (ROOT / "Start.cmd").read_bytes()
+check(b"timeout /t 4 >nul" in start_cmd and b"timeout /t 15" not in start_cmd, "Start.cmd closes 4 s after a good start")
+check(len(re.findall(rb"(?<!\r)\n", start_cmd)) == 0 and not start_cmd.startswith(b"\xef\xbb\xbf"), "Start.cmd stays CRLF without BOM")
+import launcher  # noqa: E402
+
+sm_dir, dk_dir = make_tmp_dir("sc-start-") / "Libre Terminal", make_tmp_dir("sc-desk-")
+plan = launcher.shortcut_plan(ROOT, sm_dir, dk_dir)
+check([Path(i["path"]).name for i in plan] == ["Libre Terminal.lnk", "Stop Libre Terminal.lnk", "Libre Terminal.lnk"]
+      and plan[0]["target"] == str(ROOT / "Start.cmd") and plan[1]["target"] == str(ROOT / "Stop.cmd")
+      and plan[0]["icon"] == str(ICO) and plan[2]["icon"] == str(ICO) and all(i["cwd"] == str(ROOT) for i in plan),
+      "shortcut plan: Start Menu Start/Stop and Desktop Start, with the app icon")
+check(len(launcher.shortcut_plan(ROOT, sm_dir)) == 2, "no Desktop shortcut unless asked")
+check(launcher._start_menu_dir().parts[-5:] == ("Microsoft", "Windows", "Start Menu", "Programs", "Libre Terminal"), "the per-user Start Menu folder")
+if sys.platform == "win32":
+    with mock.patch.object(launcher, "_start_menu_dir", return_value=sm_dir), mock.patch.object(launcher, "_desktop_dir", return_value=dk_dir), \
+         contextlib.redirect_stdout(io.StringIO()):
+        rc_make = launcher.cmd_shortcut(types.SimpleNamespace(desktop=True, remove=False))
+        made = sorted(p.name for p in sm_dir.iterdir()), sorted(p.name for p in dk_dir.iterdir())
+        ps_read = ("$s = New-Object -ComObject WScript.Shell; $l = $s.CreateShortcut($env:LT_LNK); "
+                   "Write-Output ($l.TargetPath + '|' + $l.IconLocation + '|' + $l.WorkingDirectory)")
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_read], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "LT_LNK": str(dk_dir / "Libre Terminal.lnk")})
+        rc_remove = launcher.cmd_shortcut(types.SimpleNamespace(desktop=False, remove=True))
+    check(rc_make == 0 and made == (["Libre Terminal.lnk", "Stop Libre Terminal.lnk"], ["Libre Terminal.lnk"]), f"shortcut creates the links: {made}")
+    target, icon_loc, cwd = (r.stdout.strip().split("|") + ["", "", ""])[:3]
+    check(target.lower() == str(ROOT / "Start.cmd").lower() and icon_loc.lower() == f"{ICO},0".lower() and cwd.lower() == str(ROOT).lower(),
+          f"the Desktop link starts Start.cmd in the app folder with the app icon: {r.stdout.strip()!r}")
+    check(rc_remove == 0 and not sm_dir.exists() and not any(dk_dir.iterdir()), "shortcut --remove deletes the links and the empty group folder")
 unins = iss.split("[UninstallDelete]", 1)[1].split("\n[", 1)[0]
 check(".venv-v5" in unins and ".venv-v4" in unins, "uninstall removes both environments")
 check("\\local" not in unins, "uninstall never lists local\\ in [UninstallDelete]")
@@ -187,6 +312,7 @@ check(all(n.startswith("Libre-Terminal/") for n in names), "the zip is wrapped i
 inner = {n.split("/", 1)[1] for n in names}
 check(inner == posix | {"READ-ME-FIRST.txt", pc.RELEASE_BUILD_FILE} and res["files"] == len(inner), "the zip holds the release list plus the readme and build info")
 check(not any(n.startswith("scripts/installer/") for n in inner), "the zip has no scripts/installer/")
+check("terminal/static/libre-terminal.ico" in inner, "the zip carries the app icon")
 
 # ---- 5. build_installer.ps1 -StageOnly stages exactly that list
 ps = BUILD_PS1.read_text(encoding="ascii")
@@ -201,6 +327,7 @@ if sys.platform == "win32":
     check(r.returncode == 0, f"-StageOnly exits 0: {(r.stdout + r.stderr)[-400:]}")
     staged = {p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}
     check(staged == inner, f"-StageOnly stages exactly the zip's files (diff {sorted(staged ^ inner)[:5]})")
+    check((stage / "terminal" / "static" / "libre-terminal.ico").read_bytes() == ICO.read_bytes(), "-StageOnly stages the icon SetupIconFile reads")
     check(str(len(staged)) in r.stdout and str(stage) in r.stdout, "-StageOnly prints the file count and the path")
     check(not (stage.parent / "out").exists(), "-StageOnly compiles nothing")
     info = json.loads((stage / pc.RELEASE_BUILD_FILE).read_text(encoding="utf-8"))
@@ -316,6 +443,81 @@ with mock.patch.object(sys, "platform", "linux"):
     with mock.patch.dict(sys.modules, {"winreg": reg}):
         updater._sync_inno_display_version(app, "1.6.0")
     check(reg.opened == [], "off Windows the registry is never touched")
+
+# ---- 7. what fails on other PCs: folder guards, uninstall scope, failed environment install, 64-bit only, TLS, ARM64
+setup2 = iss.split("[Setup]", 1)[1].split("\n[", 1)[0]
+check(re.search(r"^ArchitecturesAllowed=x64compatible\s*$", setup2, re.M) and re.search(r"^ArchitecturesInstallIn64BitMode=x64compatible\s*$", setup2, re.M),
+      "64-bit Windows only (no 32-bit wheels), and Setup runs the native cmd/PowerShell")
+fp = iss[iss.index("function FolderProblem("):iss.index("function IsInsideOneDrive(")]
+check("DirExists(D + '\\.git')" in fp and "FileExists(D + '\\.git')" in fp, "a source checkout (.git folder, or the .git file of a worktree) is refused")
+check("IsAppFolder(D)" in fp and "HoldsOnlyAppFiles(D)" in fp and "Length(D) <= 3" in fp,
+      "only a new folder, an existing Libre Terminal, or one holding only its files (the local folder an uninstall kept) is accepted; never a drive root")
+hoaf = iss[iss.index("function HoldsOnlyAppFiles("):iss.index("function FolderProblem(")]
+check("'local'" in hoaf and "AppDirNames" in hoaf and "AppFileNames" in hoaf and "'unins'" in hoaf,
+      "a reinstall into the folder an uninstall left (local only) is accepted")
+nbc = iss[iss.index("function NextButtonClick("):iss.index("procedure StopServices(")]
+pti = iss[iss.index("function PrepareToInstall("):iss.index("procedure ImportLocalData(")]
+check("FolderProblem(Dir)" in nbc and "FolderProblem(ExpandConstant('{app}'))" in pti, "the folder check runs on the directory page and, for silent installs, before copying")
+inst_del = iss.split("[InstallDelete]", 1)[1].split("\n[", 1)[0]
+del_names = re.findall(r'Name: "\{app\}\\([^"]+)"', inst_del)
+check(del_names == ["terminal", "scripts", "config"], f"an update clears only the release's program folders first: {del_names}")
+check("ExitProcess" not in iss and "Abort;" not in iss.split("procedure RunInstallScript(", 1)[1].split("procedure CurStepChanged(", 1)[0],
+      "a failed environment install neither kills Setup nor relies on Abort (which does nothing after the files are copied)")
+check("function GetCustomSetupExitCode: Integer;" in iss and "InstallFailed := True;" in iss and "Result := 1" in iss.split("function GetCustomSetupExitCode", 1)[1][:200],
+      "a failed environment install ends Setup with exit code 1 (silent installs and winget see the failure)")
+run_line = iss.split("[Run]", 1)[1].split("\n[", 1)[0]
+check("Check: EnvironmentReady" in run_line and "function EnvironmentReady: Boolean;" in iss, "'Start now' is only offered when the environment installed")
+check("wpFinished" in iss and "FinishedLabel.Caption" in iss, "the Finished page says what failed and where the log is")
+dirs_c = re.search(r"AppDirNames = '\|([^']+)\|';", iss).group(1).lower().split("|")
+files_c = re.search(r"AppFileNames = '\|([^']+)\|';", iss).group(1).lower().split("|")
+tops = {Path(p).parts[0] for p in pc.windows_release_files(ROOT)} | {"READ-ME-FIRST.txt", "BUILD-INFO.json"}
+top_dirs = {t for t in tops if (ROOT / t).is_dir()}
+missing = sorted(t for t in tops if t.lower() not in (dirs_c if t in top_dirs else files_c))
+check(not missing, f"the uninstaller removes every top-level name the release installs ({missing or 'all listed'})")
+check("local" not in dirs_c and {".venv-v5", ".venv-v4"} <= set(dirs_c), "the uninstaller removes the environments but never local")
+rpf = iss[iss.index("procedure RemoveProgramFiles("):iss.index("procedure CurUninstallStepChanged(")]
+check("AppDirNames" in rpf and "AppFileNames" in rpf and "CompareText(FindRec.Name, 'local')" not in rpf,
+      "RemoveProgramFiles deletes listed names only (a person's own files in the folder survive)")
+
+ps1b = (ROOT / "scripts" / "install.ps1").read_text(encoding="ascii")
+check('$env:UV_SYSTEM_CERTS = "1"' in ps1b and ps1b.index("UV_SYSTEM_CERTS") < ps1b.index("& $uv run"),
+      "uv trusts the Windows certificate store (antivirus HTTPS scanning, company proxies)")
+check('cpython-3.12-windows-x86_64-none' in ps1b and "$env:LT_PYTHON = $python" in ps1b and '--python $python' in ps1b,
+      "Windows on ARM installs the x64 Python, for the installer run and (LT_PYTHON) the environments")
+check(launcher.PY_REQUEST == (os.environ.get("LT_PYTHON", "").strip() or "3.12")
+      and '"venv", venv, "--python", PY_REQUEST' in (ROOT / "scripts" / "launcher.py").read_text(encoding="utf-8"),
+      "the launcher creates the environments with LT_PYTHON when set")
+
+# the TLS bundle for the services: certifi + Windows server-auth roots, only when nothing was set by the person
+import ssl  # noqa: E402
+
+import certifi  # noqa: E402
+
+CERT, OTHER = (ssl.PEM_cert_to_DER_cert(m) for m in re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+                                                                Path(certifi.where()).read_text(encoding="ascii"), re.S)[:2])
+fake_store = [(CERT, "x509_asn", True), (OTHER, "x509_asn", {"1.3.6.1.5.5.7.3.1"}), (b"x", "pkcs_7_asn", True),
+              (b"codesign-only", "x509_asn", {"1.3.6.1.5.5.7.3.3"}), (CERT, "x509_asn", True),
+              (b"\x30\x03not-a-cert", "x509_asn", True)]
+saved = {k: os.environ.pop(k, None) for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "LT_NO_SYSTEM_CERTS")}
+try:
+    with mock.patch.object(launcher, "WIN", True), mock.patch.object(launcher, "RUN", make_tmp_dir("ca-")):
+        env = launcher.ca_bundle_env(fake_store)
+        bundle = Path(env.get("SSL_CERT_FILE", "")) if env else None
+        text = bundle.read_text(encoding="ascii") if bundle and bundle.exists() else ""
+        check(env.get("CURL_CA_BUNDLE") == env.get("SSL_CERT_FILE") and "REQUESTS_CA_BUNDLE" not in env and text.startswith(Path(certifi.where()).read_text(encoding="ascii").rstrip()),
+              "the bundle starts with certifi's roots; SSL_CERT_FILE and CURL_CA_BUNDLE point at it (not REQUESTS_CA_BUNDLE, which OpenBB copies)")
+        check(text.count("BEGIN CERTIFICATE") == Path(certifi.where()).read_text(encoding="ascii").count("BEGIN CERTIFICATE") + 2,
+              "plus the store's server-auth roots, once each (code-signing-only, non-X.509 and malformed entries skipped)")
+        ssl.create_default_context(cafile=str(bundle))
+        os.environ["REQUESTS_CA_BUNDLE"] = "C:\\corp\\bundle.pem"
+        check(launcher.ca_bundle_env(fake_store) == {}, "a bundle the person set is left alone")
+        os.environ.pop("REQUESTS_CA_BUNDLE")
+    with mock.patch.object(launcher, "WIN", False):
+        check(launcher.ca_bundle_env(fake_store) == {}, "off Windows nothing changes (the system OpenSSL already reads the store)")
+finally:
+    for k, v in saved.items():
+        if v is not None:
+            os.environ[k] = v
 
 with contextlib.suppress(OSError):
     shutil.rmtree(mini, ignore_errors=True)

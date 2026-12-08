@@ -38,7 +38,7 @@ setlocal enabledelayedexpansion
     echo.
     echo You can close this window. The terminal keeps running in the background
     echo until you double-click Stop.cmd or restart the computer.
-    timeout /t 15 >nul 2>nul
+    timeout /t 4 >nul 2>nul
     endlocal & exit /b 0
   )
 )

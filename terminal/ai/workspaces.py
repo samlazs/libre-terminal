@@ -1,13 +1,17 @@
 """AI workspaces: typed canvases stored as local/ai/workspaces/<id>.json, never in the saved layout (state.json).
 
-Items are of four kinds, each checked before it is stored:
+Items are of five kinds, each checked before it is stored:
   card   a real terminal card: its widget id and backend must exist in local/dashboards.json or the /x/ catalog
          (xwidgets.widgets()), its parameters must be ones that card takes, symbols must look like tickers and a
          U.S.-only card is refused for a listing elsewhere (contract.COVERAGE). At most MAX_CARDS live data cards.
   brief  markdown written in the turn, without raw HTML, links limited by verify.sanitize_links.
-  chart  rows copied from one recorded tool answer of the turn (tool_call_id + x_field + y_fields): never numbers
-         the model typed itself.
-  table  rows copied from one recorded tool answer or from calc results of the turn.
+  chart  rows copied from recorded tool answers of the turn (tool_call_id + x_field + y_fields, extra_series from other
+         answers); reference lines computed here from those rows or taken from calc results: never numbers the model
+         typed itself.
+  table  rows copied from one recorded tool answer (optionally left-joined with others) or from calc results.
+  kpi    a strip of 1-6 tiles, each one cell of a recorded answer or one calc result (and an optional bound delta).
+Formats are declared, never inferred from values: usd_compact is raw dollars, bn_usd / mn_usd are figures already in
+billions / millions, percent is already in percent and fraction_pct a decimal shown as a percent.
 Every change keeps an undo snapshot (HISTORY deep); pack_layout() places items on the 40-column grid without overlap.
 to_user_dashboard() exports a user:<slug> dashboard the page can save; this module never writes state.json.
 """
@@ -34,8 +38,8 @@ WIDGET_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
 PARAM_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
 _HTML = re.compile(r"<\s*[A-Za-z!/?]|javascript:|vbscript:|data:text/html", re.I)
 GRID_COLS = 40
-MAX_CARDS = 8
-MAX_ITEMS = 16
+MAX_CARDS = 12
+MAX_ITEMS = 24
 MAX_WORKSPACES = 200
 HISTORY = 25
 MAX_BRIEF = 24_000
@@ -44,9 +48,17 @@ MAX_PARAM = 200
 MAX_CHART_ROWS = 500
 MAX_TABLE_ROWS = 200
 MAX_COLUMNS = 12
+MAX_JOIN_COLUMNS = 20
+MAX_CALC_ROWS = 60
 MAX_CHAT = 20
-KINDS = ("card", "brief", "chart", "table")
-SIZES = {"brief": (GRID_COLS, 10), "chart": (20, 12), "table": (20, 12), "card": (14, 16)}
+MAX_TILES = 6
+KINDS = ("card", "brief", "chart", "table", "kpi")
+SIZES = {"brief": (GRID_COLS, 10), "chart": (20, 12), "table": (20, 12), "card": (14, 16), "kpi": (GRID_COLS, 4)}
+FORMATS = ("number", "int", "usd", "currency", "usd_compact", "bn_usd", "mn_usd", "percent", "fraction_pct", "bp", "multiple")
+DELTA_FORMATS = FORMATS + ("delta_pct", "delta_fraction_pct", "delta_bp")
+CHART_TYPES = ("line", "bar", "stacked_bar", "combo", "scatter")
+REF_STATS = ("mean", "median", "plus_1sd", "minus_1sd")
+_LITERAL_KEYS = ("x", "y", "values", "value", "data", "points", "series", "delta", "rows", "cells")
 SYMBOL_PARAMS = frozenset(contract.COVERAGE_PARAMS) - {"currency", "cusip", "pair"}
 _NON_US = re.compile(r"\.(?:[A-Za-z]{2,4}|[LTFVltfv])$|^\d+\.|^\^|=")     # Yahoo suffixes (SAP.DE, 7203.T, VOD.L), indices, FX
 
@@ -348,6 +360,40 @@ def pack_layout(items: list) -> list:
     return out
 
 
+_GRID_BOUNDS = (("x", 0, GRID_COLS - 4), ("y", 0, 10_000), ("w", 4, GRID_COLS), ("h", 3, 60))
+
+
+def _grid_int(spec: dict, k: str, lo: int, hi: int):
+    v = spec.get(k)
+    if v is None:
+        return None
+    if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+        raise WorkspaceError(f"{k} must be a whole number from {lo} to {hi}.")
+    return v
+
+
+def apply_position(item: dict, spec: dict, *, require_pair: bool = True) -> None:
+    """Copy w / h and an asked-for slot (x and y) from a tool's arguments onto an item. A slot marks the item placed:
+    pack_layout keeps it there when it is free, else packs it elsewhere without overlap."""
+    vals = {k: _grid_int(spec, k, lo, hi) for k, lo, hi in _GRID_BOUNDS}
+    for k in ("w", "h"):
+        if vals[k] is not None:
+            item[k] = vals[k]
+    x, y = vals["x"], vals["y"]
+    if x is None and y is None:
+        return
+    if require_pair and (x is None or y is None):
+        raise WorkspaceError("Give both x and y to place an item (or neither to let the grid place it).")
+    x = item.get("x") if x is None else x
+    y = item.get("y") if y is None else y
+    if not isinstance(x, int) or not isinstance(y, int):
+        raise WorkspaceError("Give both x and y to place this item.")
+    w = item.get("w") if isinstance(item.get("w"), int) else SIZES.get(item.get("kind"), (14, 12))[0]
+    if x + w > GRID_COLS:
+        raise WorkspaceError(f"x {x} + width {w} would leave the {GRID_COLS}-column grid.")
+    item.update(x=x, y=y, placed=True)
+
+
 def overlaps(items: list) -> bool:
     seen: set = set()
     for it in items:
@@ -437,6 +483,7 @@ def validate_card(spec: dict, catalog: dict | None = None) -> dict:
 
 def add_card(ws_id: str, spec: dict, catalog: dict | None = None) -> tuple:
     item = validate_card(spec, catalog)
+    apply_position(item, spec)
 
     def fn(ws):
         _check_room(ws, "card")
@@ -459,23 +506,32 @@ def update_card(ws_id: str, item_id: str, changes: dict, catalog: dict | None = 
     if not isinstance(changes, dict):
         raise WorkspaceError("changes must be an object.")
 
+    unknown = set(changes) - {"params", "title", "x", "y", "w", "h"}
+    if unknown:
+        raise WorkspaceError(f"Cannot change {', '.join(sorted(map(str, unknown)))} of an item.")
+
     def fn(ws):
         it = _find(ws, item_id)
-        if it.get("kind") != "card":
-            raise WorkspaceError("Only a card's parameters, title and size can be changed.")
-        spec = {"widgetId": it["widgetId"], "backend": it["backend"], "params": dict(it.get("params") or {}),
-                "title": it.get("title"), "w": it.get("w"), "h": it.get("h")}
-        if "params" in changes:
-            if not isinstance(changes["params"], dict):
-                raise WorkspaceError("params must be an object.")
-            spec["params"].update(changes["params"])
-        for k in ("title", "w", "h"):
-            if k in changes and changes[k] is not None:
-                spec[k] = changes[k]
-        new = validate_card(spec, catalog)
-        for k in ("params", "title", "w", "h", "coverage"):
-            it[k] = new[k]
-        it.pop("placed", None)
+        pos = {k: changes[k] for k in ("x", "y", "w", "h") if changes.get(k) is not None}
+        if it.get("kind") == "card":
+            spec = {"widgetId": it["widgetId"], "backend": it["backend"], "params": dict(it.get("params") or {}),
+                    "title": it.get("title"), "w": it.get("w"), "h": it.get("h")}
+            if "params" in changes:
+                if not isinstance(changes["params"], dict):
+                    raise WorkspaceError("params must be an object.")
+                spec["params"].update(changes["params"])
+            if changes.get("title") is not None:
+                spec["title"] = changes["title"]
+            new = validate_card(spec, catalog)
+            for k in ("params", "title", "coverage"):
+                it[k] = new[k]
+        else:
+            if changes.get("params") is not None:
+                raise WorkspaceError("Only a card has parameters; a chart, table, KPI strip or brief can change its title, "
+                                     "position and size.")
+            if changes.get("title") is not None:
+                it["title"] = _clean_title(changes["title"], it.get("title") or "") or it.get("title")
+        apply_position(it, pos, require_pair=False)
         return item_id
     return _mutate(ws_id, fn)
 
@@ -529,41 +585,265 @@ def _str_list(v, name: str, limit: int) -> list:
     return list(dict.fromkeys(v))
 
 
+def _refuse_literals(spec: dict, keys, what: str) -> None:
+    """Refuse typed data. x and y as whole numbers are a grid slot (apply_position), anything else is literal data."""
+    for k in keys:
+        if k in ("x", "y") and (spec.get(k) is None or (isinstance(spec[k], int) and not isinstance(spec[k], bool))):
+            continue
+        if k in spec:
+            raise WorkspaceError(f"{what} takes no literal numbers ({k!r}): bind it to a tool_call_id and its column names.")
+
+
+def _recorded(cache: dict, tid, what: str = "tool_call_id") -> dict:
+    if not isinstance(tid, str) or tid not in cache or not isinstance(cache[tid], dict):
+        raise WorkspaceError(f"{what} must name a data tool answer recorded in this turn.", "not_found")
+    if cache[tid].get("is_error"):
+        raise WorkspaceError(f"{tid} is an error answer; it has no data to bind.", "input")
+    return cache[tid]
+
+
+def _table_rows(cache: dict, tid, what: str = "tool_call_id") -> tuple:
+    rec = _recorded(cache, tid, what)
+    payload = rec.get("payload") or {}
+    rows = _rows_of(payload)
+    if not rows or not all(isinstance(r, dict) for r in rows):
+        raise WorkspaceError(f"{tid} has no table rows.")
+    return rec, payload, rows
+
+
+def _is_number(v) -> bool:
+    return not isinstance(v, bool) and finite(v) is not None
+
+
+def _numeric_col(rows: list, field: str, what: str) -> None:
+    if not any(field in r for r in rows):
+        raise WorkspaceError(f"{what} {field[:40]!r} is not a column of that answer.")
+    for r in rows:
+        v = r.get(field)
+        if v is not None and not _is_number(v):
+            raise WorkspaceError(f"{what} {field!r} is not numeric in that answer.")
+
+
+def _short_label(v, name: str, limit: int = 60):
+    if v is None:
+        return None
+    t = _clean_title(v, "")
+    if not t:
+        return None
+    return t[:limit]
+
+
+def _format(v, name: str, allowed=FORMATS):
+    if v is None:
+        return None
+    if v not in allowed:
+        raise WorkspaceError(f"{name} must be one of: {', '.join(allowed)} (declared, never inferred).")
+    return v
+
+
+def _merge_sources(*lists) -> list:
+    out = []
+    for lst in lists:
+        for s in lst:
+            if s not in out and len(out) < 12:
+                out.append(s)
+    return out
+
+
+def _calc_values(cache: dict, cid) -> dict:
+    """{label: result} of one recorded calc call (single or batch), in order."""
+    rec = cache.get(cid) if isinstance(cid, str) else None
+    if not rec or rec.get("name") != "calc" or rec.get("is_error") or not isinstance(rec.get("payload"), dict):
+        raise WorkspaceError(f"{str(cid)[:40]!r} is not a calc result of this turn.", "not_found")
+    p = rec["payload"]
+    if p.get("batch"):
+        return {str(r.get("label")): r.get("result") for r in p.get("results") or [] if isinstance(r, dict)}
+    return {str(p.get("label") or p.get("expression")): p.get("result")}
+
+
+def _calc_rows(cache: dict, cid) -> list:
+    rec = cache.get(cid) if isinstance(cid, str) else None
+    _calc_values(cache, cid)                                    # refuses anything but a calc answer
+    p = rec["payload"]
+    src = p.get("results") if p.get("batch") else [p]
+    return [{"label": r.get("label") or r.get("expression"), "expression": r.get("expression"), "result": r.get("result")}
+            for r in src if isinstance(r, dict)]
+
+
+def _calc_pick(cache: dict, cid, label, what: str):
+    vals = _calc_values(cache, cid)
+    if label is not None:
+        if not isinstance(label, str) or label not in vals:
+            raise WorkspaceError(f"{what}: {str(label)[:40]!r} is not a label of calc {cid}.", "not_found")
+        return vals[label], label
+    if len(vals) != 1:
+        raise WorkspaceError(f"{what}: calc {cid} is a batch; name the item with its calc label.")
+    lab = next(iter(vals))
+    return vals[lab], lab
+
+
+def ref_stat(values: list, stat: str):
+    """mean, median, or mean +/- one population standard deviation of the finite values (None when there are none)."""
+    vals = [float(v) for v in values if _is_number(v)]
+    if not vals:
+        return None
+    n = len(vals)
+    mean = sum(vals) / n
+    if stat == "mean":
+        return mean
+    if stat == "median":
+        s = sorted(vals)
+        k = n // 2
+        return s[k] if n % 2 else (s[k - 1] + s[k]) / 2
+    sd = (sum((v - mean) ** 2 for v in vals) / n) ** 0.5
+    return mean + sd if stat == "plus_1sd" else mean - sd
+
+
+def _chart_ref_lines(spec_lines, rows: list, axis_of: dict, cache: dict) -> list:
+    if spec_lines is None:
+        return []
+    if not isinstance(spec_lines, list) or len(spec_lines) > 4:
+        raise WorkspaceError("ref_lines must be a list of at most 4 objects.")
+    out = []
+    for i, ref in enumerate(spec_lines, 1):
+        if not isinstance(ref, dict):
+            raise WorkspaceError(f"ref_lines {i} must be an object.")
+        bad = set(ref) - {"stat", "field", "calc_call_id", "calc_label", "label", "axis"}
+        if bad:
+            raise WorkspaceError(f"ref_lines {i} takes no {', '.join(sorted(map(str, bad)))}: bind it to a statistic of the chart "
+                                 "data or to a calc_call_id, never a typed value.")
+        axis = ref.get("axis")
+        if axis is not None and axis not in ("y1", "y2"):
+            raise WorkspaceError(f"ref_lines {i}: axis must be y1 or y2.")
+        if ref.get("calc_call_id") is not None:
+            if ref.get("stat") is not None:
+                raise WorkspaceError(f"ref_lines {i}: give stat or calc_call_id, not both.")
+            value, lab = _calc_pick(cache, ref["calc_call_id"], ref.get("calc_label"), f"ref_lines {i}")
+            if not _is_number(value):
+                raise WorkspaceError(f"ref_lines {i}: that calc has no numeric result.")
+            line = {"value": float(value), "calc_call_id": ref["calc_call_id"], "calc_label": lab,
+                    "label": _short_label(ref.get("label"), "label") or lab[:60], "axis": axis or "y1"}
+        else:
+            stat = ref.get("stat")
+            if stat not in REF_STATS:
+                raise WorkspaceError(f"ref_lines {i}: stat must be one of {', '.join(REF_STATS)} (or give calc_call_id).")
+            field = ref.get("field") or next(iter(axis_of))
+            if field not in axis_of:
+                raise WorkspaceError(f"ref_lines {i}: field {str(field)[:40]!r} is not a y or y2 field of this chart.")
+            value = ref_stat([r.get(field) for r in rows], stat)
+            if value is None:
+                raise WorkspaceError(f"ref_lines {i}: {field!r} has no values.")
+            line = {"value": value, "stat": stat, "field": field,
+                    "label": _short_label(ref.get("label"), "label") or f"{field} {stat.replace('_', ' ')}"[:60],
+                    "axis": axis or axis_of[field]}
+        out.append(line)
+    return out
+
+
+def _extra_series(spec_series, cache: dict) -> tuple:
+    if spec_series is None:
+        return [], []
+    if not isinstance(spec_series, list) or len(spec_series) > 4:
+        raise WorkspaceError("extra_series must be a list of at most 4 objects.")
+    out, sources = [], []
+    for i, s in enumerate(spec_series, 1):
+        if not isinstance(s, dict):
+            raise WorkspaceError(f"extra_series {i} must be an object.")
+        bad = set(s) - {"tool_call_id", "x_field", "y_field", "label", "axis", "series_type"}
+        if bad:
+            raise WorkspaceError(f"extra_series {i} takes no {', '.join(sorted(map(str, bad)))}: bind it to a tool_call_id "
+                                 "and its columns, never literal numbers.")
+        rec, payload, rows = _table_rows(cache, s.get("tool_call_id"), f"extra_series {i} tool_call_id")
+        rows = [r for r in rows if not r.get("_pin")]
+        xf, yf = s.get("x_field"), s.get("y_field")
+        if not isinstance(xf, str) or not any(xf in r for r in rows):
+            raise WorkspaceError(f"extra_series {i}: x_field {str(xf)[:40]!r} is not a column of that answer.")
+        if not isinstance(yf, str):
+            raise WorkspaceError(f"extra_series {i}: y_field must be a column name.")
+        _numeric_col(rows, yf, f"extra_series {i} y_field")
+        axis = s.get("axis") or "y1"
+        st = s.get("series_type") or "line"
+        if axis not in ("y1", "y2") or st not in ("line", "bar"):
+            raise WorkspaceError(f"extra_series {i}: axis is y1 or y2, series_type line or bar.")
+        points = [[r.get(xf), r.get(yf)] for r in rows[:MAX_CHART_ROWS]]
+        if not any(p[1] is not None for p in points):
+            raise WorkspaceError(f"extra_series {i}: {yf!r} has no values in that answer.")
+        out.append({"tool_call_id": s["tool_call_id"], "source_tool": rec.get("name"), "x_field": xf, "y_field": yf,
+                    "label": _short_label(s.get("label"), "label") or f"{yf} ({s['tool_call_id']})", "axis": axis,
+                    "series_type": st, "points": points, "as_of": payload.get("as_of")})
+        sources.append(_sources_of(payload))
+    return out, sources
+
+
 def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
-    """A chart bound to one recorded tool answer of this turn: rows of `x_field` and numeric `y_fields` copied from it."""
+    """A chart bound to recorded tool answers of this turn: rows of `x_field` and numeric `y_fields` (and `y2_fields`)
+    copied from one answer, series of other answers, reference lines from the data or from calc results."""
     if not isinstance(spec, dict):
         raise WorkspaceError("A chart must be an object.")
-    for k in ("x", "y", "values", "data", "points", "series"):
-        if k in spec:
-            raise WorkspaceError("A chart takes no literal numbers: bind it to a tool_call_id and its column names.")
+    _refuse_literals(spec, ("x", "y", "values", "value", "data", "points", "series"), "A chart")
     tid = spec.get("tool_call_id")
-    if not isinstance(tid, str) or tid not in cache:
-        raise WorkspaceError("tool_call_id must name a data tool answer recorded in this turn.", "not_found")
-    rows = _rows_of(cache[tid].get("payload"))
-    if not rows or not all(isinstance(r, dict) for r in rows):
-        raise WorkspaceError("That tool answer has no table rows to chart.")
+    rec, payload, rows = _table_rows(cache, tid)
+    rows = [r for r in rows if not r.get("_pin")]
     xf = spec.get("x_field")
     if not isinstance(xf, str) or not any(xf in r for r in rows):
         raise WorkspaceError(f"x_field {str(xf)[:40]!r} is not a column of that answer.")
     yfs = _str_list(spec.get("y_fields"), "y_fields", 6)
-    out_rows = []
-    for r in rows[:MAX_CHART_ROWS]:
-        row = {xf: r.get(xf)}
-        for y in yfs:
-            v = r.get(y)
-            if v is not None and (isinstance(v, bool) or finite(v) is None):
-                raise WorkspaceError(f"y_field {y!r} is not numeric in that answer.")
-            row[y] = v
-        out_rows.append(row)
-    if not any(r.get(y) is not None for r in out_rows for y in yfs):
-        raise WorkspaceError("Those y_fields have no values in that answer.")
+    y2s = _str_list(spec["y2_fields"], "y2_fields", 4) if spec.get("y2_fields") else []
     ctype = spec.get("chart_type") or "line"
-    if ctype not in ("line", "bar"):
-        raise WorkspaceError("chart_type must be line or bar.")
-    payload = cache[tid].get("payload") or {}
+    if ctype not in CHART_TYPES:
+        raise WorkspaceError(f"chart_type must be one of: {', '.join(CHART_TYPES)}.")
+    for y in yfs:
+        _numeric_col(rows, y, "y_field")
+    for y in y2s:
+        if y in yfs:
+            raise WorkspaceError(f"{y!r} is in both y_fields and y2_fields.")
+        _numeric_col(rows, y, "y2_field")
+    lf, sf = spec.get("label_field"), spec.get("size_field")
+    if (lf or sf) and ctype != "scatter":
+        raise WorkspaceError("label_field and size_field are for a scatter chart.")
+    if ctype == "scatter":
+        _numeric_col(rows, xf, "x_field")
+        if lf is not None and (not isinstance(lf, str) or not any(lf in r for r in rows)):
+            raise WorkspaceError(f"label_field {str(lf)[:40]!r} is not a column of that answer.")
+        if sf is not None:
+            if not isinstance(sf, str):
+                raise WorkspaceError("size_field must be a column name.")
+            _numeric_col(rows, sf, "size_field")
+    keep = list(dict.fromkeys([xf] + yfs + y2s + [c for c in (lf, sf) if c]))
+    out_rows = [{c: r.get(c) for c in keep} for r in rows[:MAX_CHART_ROWS]]
+    for r in out_rows:
+        if lf and isinstance(r.get(lf), str) and _HTML.search(r[lf]):
+            raise WorkspaceError("label_field holds markup; it cannot label points.")
+    if not any(r.get(y) is not None for r in out_rows for y in yfs + y2s):
+        raise WorkspaceError("Those y_fields have no values in that answer.")
+    extra, extra_src = _extra_series(spec.get("extra_series"), cache)
+    if ctype == "combo" and not (y2s or extra):
+        raise WorkspaceError("A combo chart needs y2_fields (lines on the right axis) or extra_series.")
+    axis_of = dict({y: "y1" for y in yfs}, **{y: "y2" for y in y2s})
+    refs = _chart_ref_lines(spec.get("ref_lines"), out_rows, axis_of, cache)
     item = {"kind": "chart", "title": _clean_title(spec.get("title"), "Chart") or "Chart", "chart_type": ctype,
-            "x_field": xf, "y_fields": yfs, "rows": out_rows, "source_tool": cache[tid].get("name"), "tool_call_id": tid,
-            "sources": _sources_of(payload), "as_of": payload.get("as_of"), "currency": payload.get("currency")}
+            "x_field": xf, "y_fields": yfs, "rows": out_rows, "source_tool": rec.get("name"), "tool_call_id": tid,
+            "sources": _merge_sources(_sources_of(payload), *extra_src), "as_of": payload.get("as_of"),
+            "currency": payload.get("currency")}
+    if y2s:
+        item["y2_fields"] = y2s
+    if extra:
+        item["extra_series"] = extra
+    if refs:
+        item["ref_lines"] = refs
+    if lf:
+        item["label_field"] = lf
+    if sf:
+        item["size_field"] = sf
+    for k in ("x_format", "y_format", "y2_format"):
+        f = _format(spec.get(k), k)
+        if f:
+            item[k] = f
+    for k in ("x_label", "y_label", "y2_label"):
+        lab = _short_label(spec.get(k), k)
+        if lab:
+            item[k] = lab
+    apply_position(item, spec)
 
     def fn(ws):
         _check_room(ws, "chart")
@@ -573,23 +853,43 @@ def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
     return _mutate(ws_id, fn)
 
 
+def _join_key(v):
+    if isinstance(v, str):
+        v = v.strip()
+        return v.upper() if v else None
+    if _is_number(v):
+        return float(v)
+    return None
+
+
+def _sort_rows(rows: list, col: str, desc: bool) -> list:
+    """Rows sorted by one column (numbers, then text; missing values last either way); _pin summary rows stay last."""
+    body = [r for r in rows if not r.get("_pin")]
+    pins = [r for r in rows if r.get("_pin")]
+    have = [r for r in body if r.get(col) is not None and r.get(col) != ""]
+    none = [r for r in body if r.get(col) is None or r.get(col) == ""]
+    nums = sorted((r for r in have if _is_number(r[col])), key=lambda r: float(r[col]), reverse=desc)
+    texts = sorted((r for r in have if not _is_number(r[col])), key=lambda r: str(r[col]).lower(), reverse=desc)
+    return nums + texts + none + pins
+
+
 def add_table(ws_id: str, spec: dict, cache: dict) -> tuple:
-    """A table from one recorded tool answer (optionally some columns) or from recorded calc results."""
+    """A table from one recorded tool answer (some columns, other answers left-joined on a key) or from recorded calc
+    results (single or batch), with declared headers and formats and an optional sort."""
     if not isinstance(spec, dict):
         raise WorkspaceError("A table must be an object.")
     for k in ("rows", "data", "values", "cells"):
         if k in spec:
             raise WorkspaceError("A table takes no literal values: bind it to a tool_call_id or calc_call_ids.")
-    tid, calc_ids = spec.get("tool_call_id"), spec.get("calc_call_ids")
+    tid, calc_ids, joins = spec.get("tool_call_id"), spec.get("calc_call_ids"), spec.get("join_calls")
     sources: list = []
     payload: dict = {}
+    if tid and calc_ids:
+        raise WorkspaceError("Give tool_call_id (with join_calls) or calc_call_ids, not both.")
+    if joins and not tid:
+        raise WorkspaceError("join_calls need a primary tool_call_id.")
     if tid:
-        if not isinstance(tid, str) or tid not in cache:
-            raise WorkspaceError("tool_call_id must name a data tool answer recorded in this turn.", "not_found")
-        payload = cache[tid].get("payload") or {}
-        rows = _rows_of(payload)
-        if not rows or not all(isinstance(r, dict) for r in rows):
-            raise WorkspaceError("That tool answer has no table rows.")
+        _rec, payload, rows = _table_rows(cache, tid)
         cols = spec.get("columns")
         if cols is not None:
             cols = _str_list(cols, "columns", MAX_COLUMNS)
@@ -597,31 +897,222 @@ def add_table(ws_id: str, spec: dict, cache: dict) -> tuple:
             if missing:
                 raise WorkspaceError(f"Not columns of that answer: {', '.join(missing)}.")
         else:
-            cols = list(dict.fromkeys(k for r in rows[:50] for k in r))[:MAX_COLUMNS]
-        out_rows = [{c: r.get(c) for c in cols} for r in rows[:MAX_TABLE_ROWS]]
-        sources = _sources_of(payload)
+            cols = [k for k in dict.fromkeys(k for r in rows[:50] for k in r) if not k.startswith("_")][:MAX_COLUMNS]
+        out_rows = []
+        for r in rows[:MAX_TABLE_ROWS]:
+            row = {c: r.get(c) for c in cols}
+            if r.get("_pin"):
+                row["_pin"] = True
+            out_rows.append(row)
+        sources = [_sources_of(payload)]
+        if joins is not None:
+            if not isinstance(joins, list) or len(joins) > 4:
+                raise WorkspaceError("join_calls must be a list of at most 4 {tool_call_id, on, columns}.")
+            for i, j in enumerate(joins, 1):
+                if not isinstance(j, dict) or set(j) - {"tool_call_id", "on", "columns"}:
+                    raise WorkspaceError(f"join_calls {i} must be {{tool_call_id, on, columns}}.")
+                _jrec, jpayload, jrows = _table_rows(cache, j.get("tool_call_id"), f"join_calls {i} tool_call_id")
+                on = j.get("on")
+                if not isinstance(on, str) or not any(on in r for r in rows) or not any(on in r for r in jrows):
+                    raise WorkspaceError(f"join_calls {i}: on {str(on)[:40]!r} must be a column of both answers.")
+                jcols = _str_list(j.get("columns"), f"join_calls {i} columns", 8)
+                miss = [c for c in jcols if not any(c in r for r in jrows)]
+                if miss:
+                    raise WorkspaceError(f"join_calls {i}: not columns of {j['tool_call_id']}: {', '.join(miss)}.")
+                index: dict = {}
+                for r in jrows:
+                    key = _join_key(r.get(on))
+                    if key is not None and key not in index:
+                        index[key] = r
+                names = {c: (c if c not in cols else f"{c}_{j['tool_call_id']}") for c in jcols}
+                for src_row, row in zip(rows[:MAX_TABLE_ROWS], out_rows):
+                    hit = index.get(_join_key(src_row.get(on)))
+                    for c, name in names.items():
+                        row[name] = hit.get(c) if hit else None
+                cols = cols + [n for n in names.values() if n not in cols]
+                if len(cols) > MAX_JOIN_COLUMNS:
+                    raise WorkspaceError(f"A table shows at most {MAX_JOIN_COLUMNS} columns.")
+                sources.append(_sources_of(jpayload))
     elif calc_ids:
         ids = _str_list(calc_ids, "calc_call_ids", 20)
         cols = ["label", "expression", "result"]
-        out_rows = []
-        for i in ids:
-            rec = cache.get(i)
-            if not rec or rec.get("name") != "calc" or not isinstance(rec.get("payload"), dict):
-                raise WorkspaceError(f"{i!r} is not a calc result of this turn.", "not_found")
-            p = rec["payload"]
-            out_rows.append({"label": p.get("label") or p.get("expression"), "expression": p.get("expression"), "result": p.get("result")})
+        out_rows = [r for i in ids for r in _calc_rows(cache, i)]
+        if len(out_rows) > MAX_CALC_ROWS:
+            raise WorkspaceError(f"A calc table shows at most {MAX_CALC_ROWS} results.")
     else:
         raise WorkspaceError("A table needs tool_call_id or calc_call_ids.")
     for r in out_rows:
         for v in r.values():
             if isinstance(v, str) and _HTML.search(v):
                 raise WorkspaceError("That answer holds markup; it cannot be shown as a table.")
+    if not isinstance(spec.get("column_labels") or {}, dict) or not isinstance(spec.get("column_formats") or {}, dict):
+        raise WorkspaceError("column_labels and column_formats must be objects.")
+    labels, formats = {}, {}
+    for k, v in (spec.get("column_labels") or {}).items():
+        if k not in cols:
+            raise WorkspaceError(f"column_labels: {str(k)[:40]!r} is not a column of this table.")
+        lab = _short_label(v, "column label")
+        if lab:
+            labels[k] = lab
+    for k, v in (spec.get("column_formats") or {}).items():
+        if k not in cols:
+            raise WorkspaceError(f"column_formats: {str(k)[:40]!r} is not a column of this table.")
+        formats[k] = _format(v, f"column_formats[{k}]", DELTA_FORMATS)
+    sort_by, sort_dir = spec.get("sort_by"), spec.get("sort_dir") or "asc"
+    if sort_dir not in ("asc", "desc"):
+        raise WorkspaceError("sort_dir must be asc or desc.")
+    if sort_by is not None:
+        if sort_by not in cols:
+            raise WorkspaceError(f"sort_by {str(sort_by)[:40]!r} is not a column of this table.")
+        out_rows = _sort_rows(out_rows, sort_by, sort_dir == "desc")
     item = {"kind": "table", "title": _clean_title(spec.get("title"), "Table") or "Table", "columns": cols, "rows": out_rows,
-            "tool_call_id": tid or None, "sources": sources, "as_of": payload.get("as_of"), "currency": payload.get("currency")}
+            "tool_call_id": tid or None, "sources": _merge_sources(*sources), "as_of": payload.get("as_of"),
+            "currency": payload.get("currency")}
+    if labels:
+        item["column_labels"] = labels
+    if formats:
+        item["column_formats"] = formats
+    if sort_by is not None:
+        item.update(sort_by=sort_by, sort_dir=sort_dir)
+    if joins:
+        item["join_calls"] = [{"tool_call_id": j["tool_call_id"], "on": j["on"]} for j in joins]
+    if calc_ids:
+        item["calc_call_ids"] = list(dict.fromkeys(calc_ids))
+    apply_position(item, spec)
 
     def fn(ws):
         _check_room(ws, "table")
         item["id"] = _new_item_id(ws, "t")
+        ws["items"].append(item)
+        return item["id"]
+    return _mutate(ws_id, fn)
+
+
+_TILE_KEYS = frozenset({"label", "tool_call_id", "field", "row_index", "match", "calc_call_id", "calc_label", "format",
+                        "delta_tool_call_id", "delta_field", "delta_row_index", "delta_match", "delta_calc_call_id",
+                        "delta_calc_label", "delta_format", "sub"})
+
+
+def _cell(cache: dict, tid, field, row_index, match, what: str, *, text_ok: bool = False) -> tuple:
+    """(value, binding, payload) of one cell of a recorded answer: a row by index (default 0) or by match."""
+    _rec, payload, rows = _table_rows(cache, tid, f"{what} tool_call_id")
+    if not isinstance(field, str) or not any(field in r for r in rows):
+        raise WorkspaceError(f"{what}: field {str(field)[:40]!r} is not a column of {tid}.")
+    bind = {"tool_call_id": tid, "field": field}
+    if match is not None:
+        if row_index is not None:
+            raise WorkspaceError(f"{what}: give row_index or match, not both.")
+        if not isinstance(match, dict) or set(match) != {"column", "equals"}:
+            raise WorkspaceError(f"{what}: match must be {{column, equals}}.")
+        col, want = match["column"], _join_key(match["equals"])
+        if not isinstance(col, str) or want is None:
+            raise WorkspaceError(f"{what}: match needs a column name and a text or number to equal.")
+        row = next((r for r in rows if _join_key(r.get(col)) == want), None)
+        if row is None:
+            raise WorkspaceError(f"{what}: no row of {tid} has {col} = {str(match['equals'])[:40]}.", "not_found")
+        bind["match"] = {"column": col, "equals": match["equals"]}
+    else:
+        idx = 0 if row_index is None else row_index
+        if isinstance(idx, bool) or not isinstance(idx, int) or not -len(rows) <= idx < len(rows):
+            raise WorkspaceError(f"{what}: row_index {idx} is outside the {len(rows)} rows of {tid}.")
+        row = rows[idx]
+        bind["row_index"] = idx
+    v = row.get(field)
+    if v is not None and not _is_number(v):
+        if not (text_ok and isinstance(v, str) and len(v) <= 60 and not _HTML.search(v)):
+            raise WorkspaceError(f"{what}: {field!r} is not numeric in that row" + ("." if text_ok else " (use format text for words)."))
+    return v, bind, payload
+
+
+def _tile(t, i: int, cache: dict) -> tuple:
+    if not isinstance(t, dict):
+        raise WorkspaceError(f"tile {i} must be an object.")
+    bad = set(t) - _TILE_KEYS
+    if bad:
+        raise WorkspaceError(f"tile {i} takes no {', '.join(sorted(map(str, bad)))}: bind value and delta to a tool_call_id "
+                             "cell or a calc_call_id, never typed numbers.")
+    label = _short_label(t.get("label"), "label")
+    if not label:
+        raise WorkspaceError(f"tile {i} needs a label.")
+    fmt = _format(t.get("format"), f"tile {i} format", FORMATS + ("text",))
+    out = {"label": label}
+    payloads = []
+    if t.get("calc_call_id") is not None:
+        if t.get("tool_call_id") is not None:
+            raise WorkspaceError(f"tile {i}: give tool_call_id or calc_call_id, not both.")
+        v, lab = _calc_pick(cache, t["calc_call_id"], t.get("calc_label"), f"tile {i}")
+        out.update(value=v, source={"calc_call_id": t["calc_call_id"], "calc_label": lab})
+    elif t.get("tool_call_id") is not None:
+        v, bind, payload = _cell(cache, t["tool_call_id"], t.get("field"), t.get("row_index"), t.get("match"), f"tile {i}",
+                                 text_ok=fmt == "text")
+        out.update(value=v, source=bind)
+        payloads.append(payload)
+        if payload.get("as_of"):
+            out["as_of"] = payload["as_of"]
+        if payload.get("currency"):
+            out["currency"] = payload["currency"]
+    else:
+        raise WorkspaceError(f"tile {i} needs tool_call_id + field or calc_call_id.")
+    if out["value"] is None:
+        out["note"] = "Not reported in the bound answer."
+    if fmt:
+        out["format"] = fmt
+    if t.get("delta_calc_call_id") is not None:
+        if t.get("delta_tool_call_id") is not None:
+            raise WorkspaceError(f"tile {i}: give delta_tool_call_id or delta_calc_call_id, not both.")
+        dv, dlab = _calc_pick(cache, t["delta_calc_call_id"], t.get("delta_calc_label"), f"tile {i} delta")
+        out.update(delta=dv, delta_source={"calc_call_id": t["delta_calc_call_id"], "calc_label": dlab})
+    elif t.get("delta_tool_call_id") is not None:
+        dv, dbind, dpayload = _cell(cache, t["delta_tool_call_id"], t.get("delta_field"), t.get("delta_row_index"),
+                                    t.get("delta_match"), f"tile {i} delta")
+        out.update(delta=dv, delta_source=dbind)
+        payloads.append(dpayload)
+        if dpayload.get("currency"):
+            out["delta_currency"] = dpayload["currency"]
+    elif any(t.get(k) is not None for k in ("delta_field", "delta_row_index", "delta_match", "delta_calc_label", "delta_format")):
+        raise WorkspaceError(f"tile {i}: a delta needs delta_tool_call_id + delta_field or delta_calc_call_id.")
+    if "delta" in out:
+        if out["delta"] is not None and not _is_number(out["delta"]):
+            raise WorkspaceError(f"tile {i}: the delta is not a number.")
+        df = _format(t.get("delta_format"), f"tile {i} delta_format", DELTA_FORMATS)
+        if df:
+            out["delta_format"] = df
+    sub = t.get("sub")
+    if sub is not None:
+        if not isinstance(sub, str) or len(sub) > 80:
+            raise WorkspaceError(f"tile {i}: sub must be a short text.")
+        clean = _clean_title(sub, "")
+        if clean:
+            out["sub"] = clean[:80]
+    return out, payloads
+
+
+def add_kpi_strip(ws_id: str, spec: dict, cache: dict) -> tuple:
+    """A strip of 1-6 KPI tiles; every value and delta is one cell of a recorded answer or one calc result."""
+    if not isinstance(spec, dict):
+        raise WorkspaceError("A KPI strip must be an object.")
+    _refuse_literals(spec, _LITERAL_KEYS, "A KPI strip")
+    tiles = spec.get("tiles")
+    if not isinstance(tiles, list) or not 1 <= len(tiles) <= MAX_TILES:
+        raise WorkspaceError(f"tiles must be a list of 1 to {MAX_TILES} tiles.")
+    out, srcs, as_of, currencies = [], [], None, set()
+    for i, t in enumerate(tiles, 1):
+        tile, payloads = _tile(t, i, cache)
+        out.append(tile)
+        for p in payloads:
+            srcs.append(_sources_of(p))
+            as_of = as_of or p.get("as_of")
+            if p.get("currency"):
+                currencies.add(p["currency"])
+    item = {"kind": "kpi", "title": _clean_title(spec.get("title"), "Key figures") or "Key figures", "tiles": out,
+            "sources": _merge_sources(*srcs), "as_of": as_of}
+    if len(currencies) == 1:
+        item["currency"] = next(iter(currencies))
+    apply_position(item, spec)
+
+    def fn(ws):
+        _check_room(ws, "kpi")
+        item["id"] = _new_item_id(ws, "k")
         ws["items"].append(item)
         return item["id"]
     return _mutate(ws_id, fn)
@@ -669,8 +1160,8 @@ def _slug(title: str) -> str:
 
 
 def to_user_dashboard(ws: dict) -> dict:
-    """{"id": "user:<slug>", "dashboard": {...}} with only the validated cards as tab items and the brief, charts and
-    tables (all data-bound) as aiBlocks. The page saves it through its own state save; nothing is written here."""
+    """{"id": "user:<slug>", "dashboard": {...}} with only the validated cards as tab items and the brief, charts,
+    tables and KPI strips (all data-bound) as aiBlocks. The page saves it through its own state save; nothing is written here."""
     cat = widget_catalog()
     items, blocks = [], []
     for it in pack_layout(ws.get("items") or []):
@@ -681,7 +1172,7 @@ def to_user_dashboard(ws: dict) -> dict:
                 continue
             items.append({"uid": f"ai-{it['id']}", "widgetId": ok["widgetId"], "backend": ok["backend"], "params": ok["params"],
                           "title": ok["title"], "x": it["x"], "y": it["y"], "w": it["w"], "h": it["h"], "groups": []})
-        elif it.get("kind") in ("brief", "chart", "table"):
+        elif it.get("kind") in ("brief", "chart", "table", "kpi"):
             blocks.append({k: v for k, v in it.items() if k != "placed"})
     slug = _slug(ws.get("title") or "")
     did = f"user:{slug}-{str(ws.get('id', ''))[-6:]}"

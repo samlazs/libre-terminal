@@ -644,6 +644,7 @@
     var item = ctx.item, def = ctx.def, base = ctx.backend.url;
     item.params = item.params || {};
     var node = el("div", { class: "w" });
+    if (item.uid) node.dataset.uid = String(item.uid);
     var title = el("span", { class: "w-title", title: def.description || def.name }, def.name);
     function paintTitle() {
       var t = item.title || (ctx.conceptTitle && ctx.conceptTitle(item)) || (T.titleOf && T.titleOf(def.widgetId)) || def.name;
@@ -1200,6 +1201,18 @@
       }
       if (def.params.some(function (p) { return p.show !== false && p.paramName && !ctx.groupOf(item, p.paramName) && stripParams().indexOf(p.paramName) < 0; })) {
         more.push({ label: item.compact ? "Show settings" : "Hide settings", onClick: function () { pref("compact", !item.compact); drawParams(); drawTools(); } });
+      }
+      if (item.uid && String(item.uid).indexOf("ai-") !== 0) {
+        var tagOn = !!(T.ai && T.ai.isCardTagged && T.ai.isCardTagged(item.uid));
+        var aiTag = el("button", { class: "icon-btn w-ai-tag" + (tagOn ? " on" : ""), type: "button",
+          title: tagOn ? "Remove card from AI chat context" : "Add card to AI chat context",
+          "aria-pressed": tagOn ? "true" : "false" }, "✦");
+        aiTag.addEventListener("mousedown", function (e) { e.stopPropagation(); });
+        aiTag.addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (T.ai && T.ai.toggleCardContext) T.ai.toggleCardContext(item.uid);
+        });
+        tools.appendChild(aiTag);
       }
       tools.appendChild(tool("↻", "Reload", function () { refresh(true); }));
       if (narrowNow) more.push({ label: "Maximize (Esc to restore)", onClick: toggleMax });
@@ -1793,6 +1806,7 @@
     var down = backend && backend.up !== true;
     var name = item.title || item.name || String(item.widgetId || "Card").replace(/_(obb|custom_obb)$/, "").replace(/_/g, " ").replace(/^\w/, function (c) { return c.toUpperCase(); });
     var node = el("div", { class: "w" });
+    if (item.uid) node.dataset.uid = String(item.uid);
     var head = el("div", { class: "w-head" }, [el("span", { class: "w-title", title: name }, name), el("span", { class: "w-sub" }, down ? "waiting for the data backend" : ""),
       el("div", { class: "w-tools" }, el("button", { class: "icon-btn", type: "button", title: "Remove from dashboard", onclick: onRemove }, "✕"))]);
     node.appendChild(head);

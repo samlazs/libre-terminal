@@ -1546,6 +1546,7 @@ window.__fcPromise = (async function (T) {
   ok(typeof T.getJSON === "function", "T.getJSON is exported");
   ok(document.getElementById("btn-restart") !== null, "index.html contains #btn-restart");
   ok(typeof T.restartServices === "function", "app.js defines and exposes restartServices for #btn-restart");
+  ok(document.getElementById("btn-stop") !== null && typeof T.stopTerminal === "function", "index.html has #btn-stop and app.js exposes stopTerminal");
 
   (function () {
     var pfNode = document.createElement("div");
@@ -3598,12 +3599,13 @@ window.__fcPromise = (async function (T) {
     ok(!plain.querySelector(".stmt-meta"), "statements that declare no standard show no badge");
   })();
 
-  // ---- Analyst Workspace: lazy ai.js, DOM-only markdown, drawer and workspace that never edit the layout, Save as
-  // Dashboard as the one explicit save, Settings with masked keys. Every /api/ai and /api/keys call is answered here.
+  // ---- Agent Workspace: lazy ai.js, DOM-only markdown, drawer and 3-pane workspace that never edit the layout,
+  // Save as Dashboard as the one explicit save, Settings with masked keys. Every /api/ai and /api/keys call is answered here.
   await (async function () {
     ok(!T.ai && !document.querySelector('script[src*="/static/ai.js"]'), "cold start: ai.js is not loaded and has no script tag");
     var aiBtn = document.getElementById("btn-ai"), keysBtn = document.getElementById("btn-keys");
-    ok(aiBtn && keysBtn && aiBtn.getAttribute("aria-expanded") === "false" && typeof T.loadAI === "function" && typeof T.getScreenContext === "function", "top bar: AI and Keys buttons, lazy loader");
+    var wsHumanBtn = document.getElementById("btn-ws-human"), wsAiBtn = document.getElementById("btn-ws-ai");
+    ok(aiBtn && keysBtn && wsHumanBtn && wsAiBtn && wsAiBtn.textContent === "Agent Workspace" && aiBtn.getAttribute("aria-expanded") === "false" && typeof T.loadAI === "function" && typeof T.getScreenContext === "function" && typeof T.getContextTargets === "function", "top bar: Human/Agent Workspace switcher, AI Chat and Keys buttons, lazy loader");
     function tick(ms) { return new Promise(function (r) { setTimeout(r, ms || 0); }); }
     async function until(fn, ms) { for (var w = 0; w < (ms || 2000) / 20; w++) { if (fn()) return true; await tick(20); } return !!fn(); }
     var origFetch = window.fetch, calls = [], posts = {}, statePuts = 0, keepCur = T.S.cur && T.S.cur.id, keepTab = T.S.tabId, keepConfirm = T.confirm;
@@ -3618,7 +3620,8 @@ window.__fcPromise = (async function (T) {
     var card = { id: "c1", kind: "card", backend: "x", widgetId: "x_snapshot", params: { symbol: "AAPL" }, title: "Snapshot", coverage: "ok", x: 20, y: 0, w: 20, h: 12 };
     var ws = { id: "ws1", v: 1, title: "Apple check", created: 1, updated: 2, can_undo: false, can_redo: false, cards: 1, chat: [], items: [brief, card, chart, table] };
     function wsCopy() { return JSON.parse(JSON.stringify(ws)); }
-    var STATUS = { config: { mode: "local", cli: "local-cli", local_provider: "ollama", local_endpoint: "", local_model: "", private_only: true, byok_provider: "openrouter", byok_model: "", byok_base_url: "", cloud_notice_accepted: false },
+    var STATUS = { config: { mode: "local", cli: "local-cli", local_provider: "ollama", local_endpoint: "", local_model: "", private_only: true, byok_provider: "openrouter", byok_model: "", byok_base_url: "", cloud_notice_accepted: false, allowed_providers: ["local:ollama"] },
+      connected: true, active_provider: "local:ollama",
       modes: ["acp", "local", "byok"], clis: [{ id: "local-cli", label: "Local CLI", available: true, command: "local-cli", note: "print mode" }], byok_providers: ["openrouter", "groq", "custom"],
       local_providers: ["ollama", "lmstudio"], cloud_notice: "Questions go to the provider.", local_note: "Runs on this computer.", active_turns: [],
       limits: { cards: 8, items: 16, steps: 10, tool_calls: 30, timeout_s: 180 }, keys: [{ provider: "openrouter", label: "OpenRouter", configured: true, last4: "9876" }] };
@@ -3630,15 +3633,30 @@ window.__fcPromise = (async function (T) {
     var EXPORT_ID = "user:apple-check-ab12";
     var finalText = "Revenue rose to $416.2B, margin 99.9%. See [docs](https://evil.example/q).";
     var fAt = finalText.indexOf("99.9%");
+    var chatTurn = 0;
     function sse() {
+      chatTurn++;
+      if (chatTurn === 2) {
+        var acpText = "event: turn\ndata: " + JSON.stringify({ turn_id: "turn-2", workspace_id: "ws1", mode: "acp" }) + "\n\n"
+          + "event: tool\ndata: " + JSON.stringify({ name: "Run mcp_libre-terminal_market_board", status: "pending", tool_call_id: "acp-1" }) + "\n\n"
+          + "event: tool\ndata: " + JSON.stringify({ name: "market_board", status: "running" }) + "\n\n"
+          + "event: tool\ndata: " + JSON.stringify({ name: "market_board", status: "done", tool_call_id: "t1" }) + "\n\n"
+          + "event: tool\ndata: " + JSON.stringify({ name: "Run mcp_libre-terminal_market_board", status: "completed", tool_call_id: "acp-1" }) + "\n\n"
+          + "event: final\ndata: " + JSON.stringify({ text: "Market board checked.", verification: { verified: [], unverified: [], checked: 0 },
+            allowed_urls: [], links_removed: 0, sources: [], tool_calls: 1, stopped: null }) + "\n\n"
+          + "event: done\ndata: " + JSON.stringify({ turn_id: "turn-2", cancelled: false }) + "\n\n";
+        var b2 = new TextEncoder().encode(acpText), p2 = 0;
+        return new ReadableStream({ pull: function (c) { if (p2 >= b2.length) { c.close(); return; } c.enqueue(b2.slice(p2, p2 + 13)); p2 += 13; } });
+      }
       var added = wsCopy(); added.v = 2; added.items.push({ id: "b2", kind: "brief", markdown: "Second brief — ok", verification: { verified: [], unverified: [], checked: 0 }, allowed_urls: [], x: 0, y: 18, w: 40, h: 4 });
       var text = ": stream open\n\nevent: turn\ndata: " + JSON.stringify({ turn_id: "turn-1", workspace_id: "ws1", mode: "local" }) + "\n\n"
-        + "event: tool\ndata: " + JSON.stringify({ name: "get_financials", status: "running", tool_call_id: "c-1" }) + "\n\n: ping\n\n"
-        + "event: tool\r\ndata: " + JSON.stringify({ name: "get_financials", status: "done", tool_call_id: "c-1" }) + "\r\n\r\n"
+        + "event: tool\ndata: " + JSON.stringify({ name: "Run mcp__libre-terminal__get_financials", status: "in_progress", tool_call_id: "c-1" }) + "\n\n: ping\n\n"
+        + "event: tool\r\ndata: " + JSON.stringify({ name: "mcp__libre-terminal__get_financials", status: "completed", tool_call_id: "c-1" }) + "\r\n\r\n"
+        + "event: tool\ndata: " + JSON.stringify({ name: "get_snapshot", status: "running", tool_call_id: "c-2" }) + "\n\n"
         + "event: workspace\ndata: " + JSON.stringify({ workspace: added }) + "\n\n"
         + "event: text\ndata: " + JSON.stringify({ delta: "Revenue rose — " }) + "\n\n"
         + "event: final\ndata: " + JSON.stringify({ text: finalText, verification: { verified: ["$416.2B"], unverified: [{ raw: "99.9%", start: fAt, end: fAt + 5, value: 99.9 }], checked: 2 },
-          allowed_urls: [], links_removed: 0, sources: [{ name: "SEC", detail: "10-K" }], tool_calls: 1, stopped: null, workspace: added }) + "\n\n"
+          allowed_urls: [], links_removed: 0, sources: [{ name: "SEC", detail: "10-K" }], tool_calls: 2, stopped: null, workspace: added }) + "\n\n"
         + "event: done\ndata: " + JSON.stringify({ turn_id: "turn-1", cancelled: false }) + "\n\n";
       var bytes = new TextEncoder().encode(text), pos = 0;
       return new ReadableStream({ pull: function (c) { if (pos >= bytes.length) { c.close(); return; } c.enqueue(bytes.slice(pos, pos + 7)); pos += 7; } });
@@ -3662,12 +3680,44 @@ window.__fcPromise = (async function (T) {
       if (su === "/api/ai/workspaces/ws1/to_dashboard") return json({ ok: true, id: EXPORT_ID, dashboard: { id: EXPORT_ID, name: "Apple check", description: "", source: "user",
         tabs: [{ id: "main", name: "Workspace", items: [{ uid: "ai-c1", widgetId: "x_snapshot", backend: "x", params: { symbol: "AAPL" }, title: "Snapshot", x: 0, y: 0, w: 20, h: 12, groups: [] }] }],
         groups: [], aiBlocks: [brief, chart, table], aiWorkspace: "ws1" } });
-      if (su === "/api/ai/chat") return Promise.resolve(new Response(sse(), { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+      if (su === "/api/ai/workspaces/ws-dcf1") return json({ workspace: { id: "ws-dcf1", v: 1, title: "AAPL DCF", created: 3, updated: 4, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
+      if (su === "/api/ai/workspaces/ws-dcf2") return json({ workspace: { id: "ws-dcf2", v: 1, title: "MSFT DCF", created: 5, updated: 6, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } });
+      if (su === "/api/ai/chat") {
+        var reqBody = {};
+        try { reqBody = JSON.parse(body || "{}"); } catch (e) {}
+        if (reqBody.message === "trigger-429") return json({ error: { message: "Too many active turns" } }, 429);
+        if (reqBody.message === "dcf-1") {
+          var enc = new TextEncoder();
+          var dcf1Stream = new ReadableStream({ start: function (c) {
+            c.enqueue(enc.encode("event: turn\ndata: " + JSON.stringify({ turn_id: "t-dcf1", workspace_id: "ws-dcf1", mode: "local" }) + "\n\n"));
+            window._finishDcf1 = function () {
+              c.enqueue(enc.encode("event: final\ndata: " + JSON.stringify({ text: "AAPL DCF complete.", verification: { verified: [], unverified: [], checked: 0 }, allowed_urls: [], links_removed: 0, sources: [], tool_calls: 0, stopped: null,
+                workspace: { id: "ws-dcf1", v: 2, title: "AAPL DCF", created: 3, updated: 7, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } }) + "\n\n"));
+              c.enqueue(enc.encode("event: done\ndata: " + JSON.stringify({ turn_id: "t-dcf1", cancelled: false }) + "\n\n"));
+              c.close();
+            };
+          } });
+          return Promise.resolve(new Response(dcf1Stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+        }
+        if (reqBody.message === "dcf-2") {
+          var enc2 = new TextEncoder();
+          var t2 = "event: turn\ndata: " + JSON.stringify({ turn_id: "t-dcf2", workspace_id: "ws-dcf2", mode: "local" }) + "\n\n"
+            + "event: final\ndata: " + JSON.stringify({ text: "MSFT DCF complete.", verification: { verified: [], unverified: [], checked: 0 }, allowed_urls: [], links_removed: 0, sources: [], tool_calls: 0, stopped: null,
+              workspace: { id: "ws-dcf2", v: 2, title: "MSFT DCF", created: 5, updated: 8, can_undo: false, can_redo: false, cards: 0, chat: [], items: [] } }) + "\n\n"
+            + "event: done\ndata: " + JSON.stringify({ turn_id: "t-dcf2", cancelled: false }) + "\n\n";
+          return Promise.resolve(new Response(new ReadableStream({ start: function (c) { c.enqueue(enc2.encode(t2)); c.close(); } }), { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+        }
+        return Promise.resolve(new Response(sse(), { status: 200, headers: { "Content-Type": "text/event-stream" } }));
+      }
       if (su === "/api/ai/cancel") return json({ ok: true, cancelled: true });
       if (su === "/api/keys") return json(m === "POST" ? Object.assign({ ok: true, changed: ["FRED_API_KEY"], ai_changed: [], needs_restart: true }, KEYS) : KEYS);
       return origFetch(u, opts);
     };
+    var TEST_CARD_DASH = "user:ai-card-test";
     try {
+      T.S.state.dashboards[TEST_CARD_DASH] = { id: TEST_CARD_DASH, name: "AI Card Test", description: "", source: "user", groups: [],
+        tabs: [{ id: "main", name: "Main", items: [{ uid: "live-c1", widgetId: "x_snapshot", backend: "x", params: { symbol: "AAPL" }, title: "Apple Snapshot", x: 0, y: 0, w: 20, h: 10, groups: [] }] }] };
+      T.openDashboard(TEST_CARD_DASH, "main");
       await tick(800);                                 // a save scheduled by an earlier check has gone out
       statePuts = 0;
       var before = JSON.stringify(T.S.state), cardsBefore = T.S.cards.length;
@@ -3675,6 +3725,7 @@ window.__fcPromise = (async function (T) {
       ok(await until(function () { return !!(T.ai && document.getElementById("ai-drawer")); }, 4000), "the AI button loads ai.js on demand and opens the drawer");
       ok(document.querySelectorAll('script[src*="/static/ai.js"]').length === 1 && aiBtn.getAttribute("aria-expanded") === "true", "one script tag after the click; button marked open");
       var drawer = document.getElementById("ai-drawer");
+      ok(drawer.parentElement === document.getElementById("app") && !!drawer.querySelector(".ai-grip-dock"), "drawer: mounted inside #app (push layout, not overlay) with resize grip");
       ok(await until(function () { return /4 items · 1 \/ 8 live cards/.test(drawer.querySelector(".ai-preview").textContent); }), "drawer: workspace preview counts items and live cards");
 
       // DOM-only markdown: hostile input stays text, links only on the allowlist, unverified figures flagged
@@ -3693,23 +3744,232 @@ window.__fcPromise = (async function (T) {
       var evs = [], sp = T.ai._test.sseParser(function (n, d) { evs.push(n + "=" + d); });
       sp.push("event: a\nda"); sp.push("ta: {\"x\":1}\n\n: ping\n\nevent: b\r"); sp.push("\ndata: 1\r\ndata: 2\r\n\r\n"); sp.end();
       ok(evs.join("|") === "a={\"x\":1}|b=1\n2", "SSE parser: split chunks, CRLF, comments and multi-line data");
-      T.ai._test.state().ws = { id: "ws-reload", chat: [{ role: "assistant", text: "Revenue was $999bn.", unverified: ["$999bn"] }], items: [] };
+      T.ai._test.state().ws = { id: "ws-reload", chat: [
+        { role: "user", text: "Check revenue", context_label: "Card: Financials" },
+        { role: "assistant", text: "Revenue was $999bn.", unverified: ["$999bn"] }
+      ], items: [] };
       T.ai._test.state().wsId = "ws-reload"; delete T.ai._test.state().chats["ws-reload"];
       T.ai._test.state().panels.forEach(function (p) { p.paintChat(); });
       ok(drawer.querySelector(".ai-msg.bot .ai-unverified") && drawer.querySelector(".ai-msg.bot .ai-unverified").textContent === "$999bn",
         "reloaded chat keeps unverified highlight from raw array");
+      ok(drawer.querySelector(".ai-msg.user .ai-msg-ctx-pill") && drawer.querySelector(".ai-msg.user .ai-msg-ctx-pill").textContent === "Card: Financials" && !/\[Tagged/.test(drawer.querySelector(".ai-msg.user").textContent),
+        "reloaded user message renders clean context_label pill without raw tagged text");
+
+      // rich markdown: GFM table (alignment, exact unverified offsets inside a cell, copy as TSV, hostile cells inert)
+      var TBL = "Peers:\n\n| Ticker | Name | Margin | P/E |\n| :--- | :---: | ---: | --- |\n| **AAPL** | Apple `a\\|b` | 46.2% | 31.5x |\n"
+        + "| <script>alert(1)</script> | [x](javascript:alert(1)) | 12.5% | 24.0x |\n\nAfter.";
+      var tAt = TBL.indexOf("12.5%");
+      var tn = T.ai.renderMarkdownSafe(TBL, { unverified: [{ raw: "12.5%", start: tAt, end: tAt + 5 }] }, null);
+      var tw = tn.querySelector(".ai-md-table-wrap"), mths = tn.querySelectorAll("th"), mtds = tn.querySelectorAll("tbody td");
+      ok(tw && tw.querySelector(".ai-md-table-scroll table") && mths.length === 4 && mtds.length === 8 && mths[0].classList.contains("al-left") && mths[1].classList.contains("al-center")
+        && mths[2].classList.contains("al-right") && mths[3].classList.contains("al-right") && tn.querySelectorAll("p").length === 2, "markdown table: header, cells and :--- / :---: / ---: alignment (numeric column auto-right)");
+      ok(mtds[0].querySelector("strong") && mtds[0].textContent === "AAPL" && mtds[1].querySelector("code") && mtds[1].querySelector("code").textContent === "a|b" && mtds[2].classList.contains("num"),
+        "markdown table: inline formatting, escaped pipe inside code, numeric cells tabular");
+      var mflag = mtds[6].querySelector(".ai-unverified");
+      ok(mflag && mflag.textContent === "12.5%" && tn.querySelectorAll(".ai-unverified").length === 1 && /1 unverified figure flagged/.test(tn.textContent), "markdown table: the unverified figure is flagged at its exact offset inside its cell");
+      ok(!tn.querySelector("script, img, a") && mtds[4].textContent === "<script>alert(1)</script>" && /^x\)?$/.test(mtds[5].textContent), "markdown table: script and javascript: cells stay inert text");
+      var clip = [];
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: function (s) { clip.push(s); return Promise.resolve(); } } });
+      try {
+        var tcopy = tw.querySelector(".ai-md-copy");
+        tcopy.click();
+        await tick(20);
+        var tsv = String(clip[0] || "").split("\n");
+        ok(tsv.length === 3 && tsv[0] === "Ticker\tName\tMargin\tP/E" && tsv[1] === "AAPL\tApple a|b\t46.2%\t31.5x" && tcopy.textContent === "Copied", "markdown table: Copy table puts clean TSV on the clipboard");
+        // blockquote, nested lists, strikethrough, h6, code block, bare URLs
+        var RICH = "> Quoted **view** 7.5%\n> second line\n\n- top\n  - child ~~old~~ new\n    1. deep\n- next\n\n#### Small\n\n```python\nprint('<b>')\n```\n"
+          + "See https://www.sec.gov/edgar/x. and https://evil.example/y";
+        var qAt = RICH.indexOf("7.5%");
+        var rn = T.ai.renderMarkdownSafe(RICH, { unverified: [{ raw: "7.5%", start: qAt, end: qAt + 4 }] }, null);
+        ok(rn.querySelector("blockquote strong") && rn.querySelector("blockquote .ai-unverified") && rn.querySelector("blockquote .ai-unverified").textContent === "7.5%"
+          && rn.querySelectorAll("blockquote br").length === 1 && /second line/.test(rn.querySelector("blockquote").textContent), "markdown: blockquote groups > lines with inline formatting and exact highlight");
+        var topUl = rn.querySelector(".ai-md > ul");
+        ok(topUl && topUl.children.length === 2 && topUl.children[0].querySelector(":scope > ul > li > ol > li") && topUl.children[0].querySelector(":scope > ul > li > ol > li").textContent === "deep"
+          && topUl.children[0].querySelector("del").textContent === "old" && topUl.children[1].textContent === "next", "markdown: nested bullet and ordered lists, strikethrough");
+        var cblock = rn.querySelector(".ai-code-block");
+        ok(rn.querySelector("h6") && cblock && cblock.querySelector(".ai-code-lang").textContent === "python" && cblock.querySelector("pre code").textContent === "print('<b>')" && !cblock.querySelector("b"),
+          "markdown: h6, fenced code block with a safe language label and code as text");
+        cblock.querySelector(".ai-code-copy").click();
+        await tick(20);
+        ok(clip[clip.length - 1] === "print('<b>')" && cblock.querySelector(".ai-code-copy").textContent === "Copied", "markdown: code block Copy button");
+        var bareLinks = rn.querySelectorAll("a");
+        ok(bareLinks.length === 1 && bareLinks[0].href === "https://www.sec.gov/edgar/x" && bareLinks[0].rel === "noopener noreferrer" && /evil\.example\/y/.test(rn.textContent),
+          "markdown: bare https URLs link only when safe; others stay text");
+        var nest = T.ai.renderMarkdownSafe("[see https://www.sec.gov/a and **b**](https://www.sec.gov/edgar) then [](https://www.sec.gov/edgar)", null, null);
+        var nLinks = nest.querySelectorAll("a");
+        ok(nLinks.length === 2 && !nest.querySelector("a a") && nLinks[0].href === "https://www.sec.gov/edgar" && nLinks[0].textContent === "see https://www.sec.gov/a and b"
+          && nLinks[0].querySelector("strong") && nLinks[1].href === "https://www.sec.gov/edgar" && nLinks[1].textContent === "https://www.sec.gov/edgar",
+          "markdown: bare URLs and links inside a link label stay text (no nested <a>); an empty label shows the href itself");
+
+        // live streaming markdown, smart auto-scroll, collapsible tool trace
+        var A0 = T.ai._test.state(), chatLog = drawer.querySelector(".ai-log"), jumpBtn = drawer.querySelector(".ai-jump");
+        var sMsgs = A0.chats["ws-reload"];
+        for (var q = 0; q < 30; q++) sMsgs.push({ role: "user", text: "Question " + q + "\nline two\nline three", tools: [] });
+        var liveMsg = { role: "assistant", text: "**Bold** start\n- item", tools: [{ id: "c1", ids: ["c1"], name: "company_financials", status: "running", detail: "AAPL · income", ms: null }], live: true };
+        sMsgs.push(liveMsg);
+        A0.panels.forEach(function (p) { p.paintChat(); });
+        var liveNode = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop();
+        ok(liveNode.querySelector(".ai-md.streaming strong") && liveNode.querySelector(".ai-md li") && liveNode.querySelector(".ai-stream-dot") && liveNode.querySelector(".ai-tool-chip.running")
+          && /company financials · AAPL · income/.test(liveNode.querySelector(".ai-live-status").textContent), "streaming: live markdown with a pulsing status of the active tool and its detail");
+        ok(chatLog.scrollHeight > chatLog.clientHeight + 100 && chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60 && jumpBtn.classList.contains("hidden"), "auto-scroll: a long chat opens at the bottom");
+        chatLog.scrollTop = 0;
+        chatLog.dispatchEvent(new Event("scroll"));
+        liveMsg.text += "\n\nMore streamed text " + new Array(60).join("word ");
+        T.ai._test.paintLast("ws-reload"); T.ai._test.paintLast("ws-reload");
+        ok(!/More streamed/.test(drawer.textContent), "streaming: repaints are coalesced");
+        await tick(150);
+        ok(/More streamed/.test(drawer.textContent) && chatLog.scrollTop < 5 && !jumpBtn.classList.contains("hidden"), "auto-scroll: reading earlier output is not interrupted; a Latest button appears");
+        jumpBtn.click();
+        ok(chatLog.scrollHeight - chatLog.scrollTop - chatLog.clientHeight < 60 && jumpBtn.classList.contains("hidden"), "auto-scroll: Latest jumps to the bottom");
+        liveMsg.live = false; liveMsg.tools[0].status = "done"; liveMsg.tools[0].ms = 1200;
+        liveMsg.tools.push({ name: "get_quote", status: "error", detail: "MSFT", ms: 600, message: "Upstream timeout" });
+        liveMsg.final = { text: liveMsg.text, verification: null, allowed_urls: [], sources: [] };
+        T.ai._test.paintLast("ws-reload", true);
+        var finNode = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop(), trTog = finNode.querySelector(".ai-trace-toggle"), trBody = finNode.querySelector(".ai-trace-body");
+        ok(trTog && /^2 tools · 1\.8s · 1 failed/.test(trTog.textContent) && trBody.classList.contains("hidden") && !finNode.querySelector(".ai-live-status, .ai-md.streaming"), "trace: a finished turn collapses to '2 tools · 1.8s'");
+        trTog.click();
+        var trRows = trBody.querySelectorAll(".ai-trace-row");
+        ok(!trBody.classList.contains("hidden") && trRows.length === 2 && trRows[0].querySelector(".ai-trace-detail").textContent === "AAPL · income" && trRows[0].querySelector(".ai-trace-ms").textContent === "1.2s"
+          && trRows[1].classList.contains("error") && trRows[1].querySelector(".ai-trace-ms").textContent === "600 ms" && trRows[1].querySelector(".ai-trace-err").textContent === "Upstream timeout", "trace: expands to status, name, detail, duration and error");
+        var cpy = finNode.querySelector(".ai-copy-btn");
+        cpy.click();
+        await tick(20);
+        ok(cpy.textContent === "Copied" && /More streamed/.test(clip[clip.length - 1]), "message actions: Copy shows a Copied confirmation");
+        var errNode = T.ai._test.messageNode({ role: "assistant", text: "", tools: [], error: "Provider failed" }, { onRetry: function () {} });
+        ok(errNode.querySelector(".ai-retry-btn") && !T.ai._test.messageNode({ role: "assistant", text: "ok", tools: [], final: { text: "ok" } }, { onRetry: function () {} }).querySelector(".ai-retry-btn"),
+          "message actions: Retry only on an errored or cancelled answer");
+        ok(T.ai._test.messageNode({ role: "assistant", text: "x", tools: [], final: { text: "x", verification: { checked: 3, verified_n: 3, unverified: [] } } }).querySelector(".ai-pill.ok").textContent === "3 figures traced",
+          "verification pill counts verified_n");
+        // a saved chat: tools, sources, allowed_urls and verification ({checked, verified_n, unverified: [raw]}) come back
+        A0.ws = { id: "ws-hyd", chat: [
+          { role: "user", text: "Margins?" },
+          { role: "assistant", text: "Gross margin was 46.2% and revenue $1.0B per https://www.sec.gov/a.", tools: [{ id: "t9", name: "mcp__libre-terminal__company_financials", detail: "AAPL · income", ms: 900, error: false },
+            { id: "t10", name: "calc", detail: "2 calcs", ms: 300, error: true }], sources: [{ name: "SEC", detail: "10-K" }], allowed_urls: ["https://www.sec.gov/a"],
+            unverified: ["$1.0B"], verification: { checked: 3, verified_n: 2, unverified: ["$1.0B"] } }
+        ], items: [] };
+        A0.wsId = "ws-hyd"; delete A0.chats["ws-hyd"];
+        A0.panels.forEach(function (p) { p.paintChat(); });
+        var hyd = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop();
+        ok(hyd && hyd.querySelector(".ai-unverified") && hyd.querySelector(".ai-unverified").textContent === "$1.0B" && /^1 unverified$/.test(hyd.querySelector(".ai-pill.warn").textContent)
+          && /2 of 3/.test(hyd.querySelector(".ai-pill.warn").title) && hyd.querySelector(".ai-src-pill") && hyd.querySelector("a[href='https://www.sec.gov/a']")
+          && /^2 tools · 1\.2s · 1 failed/.test(hyd.querySelector(".ai-trace-toggle").textContent) && hyd.querySelectorAll(".ai-trace-row").length === 2
+          && /company financials/.test(hyd.querySelector(".ai-trace-row").textContent), "hydrated chat: saved tools, sources, links and verification render like a live answer");
+      } finally {
+        delete navigator.clipboard;
+      }
+      delete T.ai._test.state().chats["ws-hyd"]; delete T.ai._test.state().chats["ws-reload"];
+
+      // canvas blocks: KPI strip, formatted and sortable table, upgraded charts (renderItem and saved blocks)
+      var F = T.ai._test.fmtValue;
+      ok(F(3440, "bn_usd") === "$3,440.0B" && F(391035, "mn_usd") === "$391,035M" && F(391035000000, "usd_compact") === "$391.0B" && F(3.44e12, "usd_compact") === "$3.44T"
+        && F(450.2e6, "usd_compact") === "$450.2M" && F(12400, "usd_compact") === "$12.4K" && F(-1234.5, "usd") === "-$1,234.50" && F(15.3, "percent") === "15.3%"
+        && F(0.153, "fraction_pct") === "15.3%" && F(-25, "bp") === "-25 bp" && F(24.5, "multiple") === "24.5x" && F(5.2, "delta_pct") === "+5.2%" && F(-25, "delta_bp") === "-25 bp"
+        && F(0.012, "delta_fraction_pct") === "+1.2%" && F(12.5, "currency", "EUR") === "€12.50" && F(1234.4, "int") === "1,234" && F(null, "usd") === "—", "fmtValue: declared units, never guessed");
+      var KPI = { id: "k1", kind: "kpi", title: "Apple KPIs", tiles: [
+        { label: "Market cap", value: 3440, format: "bn_usd" },
+        { label: "Revenue", value: 391035000000, format: "usd_compact", delta: 5.2, delta_format: "delta_pct", sub: "FY2024" },
+        { label: "Gross margin", value: 0.25, format: "fraction_pct", delta: -0.012, delta_format: "delta_fraction_pct" },
+        { label: "Dividend", value: null, note: "Not reported in the bound answer." }],
+        sources: [{ name: "SEC" }], as_of: "2025-09-27", x: 0, y: 0, w: 40, h: 4 };
+      var kr = T.ai._test.renderItem(KPI, null, null);
+      var kvals = [].map.call(kr.node.querySelectorAll(".ai-kpi-value"), function (e) { return e.textContent; }).join("|");
+      ok(kr.node.classList.contains("ai-kpi") && kvals === "$3,440.0B|$391.0B|25.0%|—" && kr.node.querySelector(".ai-kpi-delta.pos").textContent === "+5.2%"
+        && kr.node.querySelector(".ai-kpi-delta.neg").textContent === "-1.2%" && /FY2024/.test(kr.node.textContent) && /Not reported/.test(kr.node.textContent)
+        && /Source: SEC · as of 2025-09-27/.test(kr.node.querySelector(".ai-foot").textContent), "kpi strip: declared formats, signed colored deltas, missing value as —, source footer");
+      var KCUR = { id: "k2", kind: "kpi", title: "Mixed", currency: "USD", tiles: [
+        { label: "SAP price", value: 12.5, format: "currency", currency: "EUR", delta: 1.5, delta_format: "currency", delta_currency: "GBP" },
+        { label: "Siemens price", value: 3, format: "currency", currency: "EUR", delta: -2, delta_format: "currency" },
+        { label: "Fallback", value: 7, format: "currency", delta: 1, delta_format: "currency" }], sources: [], x: 0, y: 0, w: 40, h: 4 };
+      var kcr = T.ai._test.renderItem(KCUR, null, null);
+      var kcv = [].map.call(kcr.node.querySelectorAll(".ai-kpi-value"), function (e) { return e.textContent; }).join("|");
+      var kcd = [].map.call(kcr.node.querySelectorAll(".ai-kpi-delta"), function (e) { return e.textContent; }).join("|");
+      ok(kcv === "€12.50|€3.00|$7.00" && kcd === "+£1.50|-€2.00|+$1.00", "kpi strip: per-tile currency and delta_currency win over the strip currency (" + kcv + " / " + kcd + ")");
+      var TB = { id: "t2", kind: "table", title: "Peers", columns: ["ticker", "pe", "chg"], column_labels: { pe: "P/E" }, column_formats: { pe: "multiple", chg: "delta_pct" },
+        rows: [{ ticker: "MSFT", pe: 35.1, chg: 1.2 }, { ticker: "AAPL", pe: 31.5, chg: -0.8 }, { ticker: "GOOGL", pe: 22.4, chg: 0.5 }, { ticker: "Peer median", pe: 31.5, chg: 0.5, _pin: true }],
+        sort_by: "pe", sort_dir: "desc", sources: [{ name: "SEC" }], as_of: "2025-09-27" };
+      var trr = T.ai._test.renderItem(TB, null, null), tths = trr.node.querySelectorAll("th");
+      function firstCol() { return [].map.call(trr.node.querySelectorAll("tbody tr"), function (r) { return r.firstChild.textContent; }).join(","); }
+      ok(tths.length === 3 && tths[1].querySelector(".ai-th-label").textContent === "P/E" && tths[1].classList.contains("sorted") && /▼/.test(tths[1].textContent)
+        && trr.node.querySelector("tbody td:nth-child(2)").textContent === "35.1x" && trr.node.querySelector("td.pos").textContent === "+1.2%" && trr.node.querySelector("td.neg").textContent === "-0.8%"
+        && firstCol() === "MSFT,AAPL,GOOGL,Peer median" && trr.node.querySelector("tbody tr:last-child").classList.contains("pin"), "table: column labels, declared formats, delta colors, stored sort shown");
+      tths[1].click();
+      ok(firstCol() === "GOOGL,AAPL,MSFT,Peer median" && /▲/.test(tths[1].textContent), "table: a header click sorts; the pinned peer row stays last");
+      tths[0].click();
+      ok(firstCol() === "AAPL,GOOGL,MSFT,Peer median" && !/[▲▼]/.test(tths[1].textContent), "table: text column sort keeps the pinned row at the bottom");
+      var CS = T.ai._test.chartSpec;
+      var combo = CS({ kind: "chart", chart_type: "combo", x_field: "year", y_fields: ["revenue"], y2_fields: ["margin"],
+        rows: [{ year: "2023", revenue: 383, margin: 0.44 }, { year: "2024", revenue: 391, margin: 0.46 }], y_format: "bn_usd", y2_format: "fraction_pct", y_label: "Revenue <i>", y2_label: "Margin",
+        extra_series: [{ label: "Peer <b>avg</b>", axis: "y2", series_type: "line", points: [["2023", 0.4], ["2024", 0.41]] }],
+        ref_lines: [{ value: 0.45, label: "Target <script>", axis: "y2" }, { value: 385, label: "Median", axis: "y1" }] });
+      ok(combo.data[0].type === "bar" && !combo.data[0].yaxis && combo.data[1].type === "scatter" && combo.data[1].mode === "lines" && combo.data[1].yaxis === "y2"
+        && combo.layout.yaxis2 && combo.layout.yaxis2.side === "right" && combo.layout.yaxis2.overlaying === "y" && combo.layout.yaxis2.tickformat === ".1~%" && combo.layout.yaxis.ticksuffix === "B",
+        "chart combo: bars on y1, lines on a right y2 axis with declared tick formats");
+      var exTr = combo.data[2];
+      ok(exTr && exTr.name === "Peer bavg/b" && exTr.yaxis === "y2" && exTr.x.join() === "2023,2024" && exTr.y.join() === "0.4,0.41", "chart: extra_series points on their axis; label without tags");
+      var annTxt = combo.layout.annotations.map(function (a) { return a.text; }).join("|");
+      ok(combo.layout.shapes.length === 2 && combo.layout.shapes[0].yref === "y2" && combo.layout.shapes[0].line.dash === "dash" && combo.layout.shapes[1].yref === "y" && combo.layout.annotations[0].yref === "y2"
+        && combo.layout.annotations[0].x === 1 && !/[<>]/.test(annTxt + combo.layout.yaxis.title.text) && /^Target script · 45\.0%\|Median · \$385\.0B$/.test(annTxt), "chart: ref_lines as dashed shapes with right-edge labels, no tags");
+      var stacked = CS({ chart_type: "stacked_bar", x_field: "q", y_fields: ["a", "b"], rows: [{ q: "Q1", a: 1, b: 2 }] });
+      ok(stacked.layout.barmode === "stack" && stacked.data.length === 2 && stacked.data.every(function (t) { return t.type === "bar"; }) && !stacked.layout.yaxis2, "chart: stacked_bar stacks bars");
+      var scat = CS({ chart_type: "scatter", x_field: "pe", y_fields: ["growth"], label_field: "ticker", size_field: "cap", rows: [{ pe: 30, growth: 5, ticker: "AAPL", cap: 3400 }, { pe: 25, growth: 9, ticker: "<b>X</b>", cap: 100 }] });
+      ok(scat.data[0].mode === "markers+text" && scat.data[0].text.join() === "AAPL,bX/b" && Array.isArray(scat.data[0].marker.size) && scat.data[0].marker.size[0] > scat.data[0].marker.size[1] && scat.layout.hovermode === "closest",
+        "chart: scatter with point labels and bubble sizes");
+      var sbox = document.createElement("div");
+      var sview = T.ai.renderSavedBlocks(sbox, [KPI, TB, chart], null);
+      ok(sbox.querySelector(".ai-grid.saved .ai-kpi .ai-kpi-value").textContent === "$3,440.0B" && sbox.querySelector(".ai-table th.sorted") && sbox.querySelector(".ai-chart"), "saved blocks: KPI strip, table and chart render from a saved dashboard");
+      sview.destroy();
       await T.ai.openWorkspace("ws1").then(function () { T.ai.closeWorkspace(); });
 
-      // a turn through the drawer: tool chips, live workspace, final answer with verification
-      ok(T.getScreenContext().dashboard && JSON.stringify(T.getScreenContext()).search(/api_?key|token/i) < 0, "screen context: dashboard and cards, no secrets");
+      // card-level context tagging: default off, card-header tag button, direct card click in pick mode, structured context payload
+      ok(document.body.classList.contains("ai-drawer-open"), "drawer open sets body.ai-drawer-open");
+      ok(T.getScreenContext().dashboard && T.getScreenContext().mode === "screen" && JSON.stringify(T.getScreenContext()).search(/api_?key|token/i) < 0, "screen context: dashboard and cards, no secrets");
+      var targets = T.getContextTargets();
+      ok(targets && targets.dashboard && targets.tab && Array.isArray(targets.cards) && targets.cards.length >= 1, "context targets: lists live cards on the active tab");
+      var firstCard = targets.cards.filter(function (c) { return c.node && c.node.querySelector(".w-ai-tag"); })[0] || targets.cards[0];
+      var cardCtx = T.getScreenContext({ mode: "cards", cardIds: [firstCard.uid] });
+      ok(cardCtx.mode === "cards" && cardCtx.cards.length === 1 && cardCtx.cards[0].uid === firstCard.uid && !cardCtx.cards[0].node, "card-scoped context returns only the tagged card spec without DOM nodes");
+      var fsPill = drawer.querySelector(".ai-ctx-pill");
+      ok(fsPill && /Full screen/.test(fsPill.textContent) && !fsPill.classList.contains("on"), "context defaults to off (no context overdose)");
+      // card-header tag button toggles card context & .ai-tagged class
+      var tagBtn = firstCard.node && firstCard.node.querySelector(".w-ai-tag");
+      ok(!!tagBtn && firstCard.node.dataset.uid === String(firstCard.uid), "live card exposes data-uid and header .w-ai-tag button");
+      tagBtn.click();
+      ok(firstCard.node.classList.contains("ai-tagged") && tagBtn.classList.contains("on") && T.ai._test.state().ctxMode === "cards", "clicking .w-ai-tag tags card and sets .ai-tagged");
+      // direct card click in pick mode untags then re-tags, Escape exits pick mode
+      var pickBtn = drawer.querySelector(".ai-pick-btn");
+      pickBtn.click();
+      ok(document.body.classList.contains("ai-picking") && !drawer.querySelector(".ai-pick-hint").classList.contains("hidden"), "Pick cards enters pick mode with hint");
+      firstCard.node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      ok(!firstCard.node.classList.contains("ai-tagged") && T.ai._test.state().ctxMode === "none", "direct card click in pick mode untags a tagged card");
+      firstCard.node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      ok(firstCard.node.classList.contains("ai-tagged") && T.ai._test.state().ctxMode === "cards", "direct card click in pick mode tags a card");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      ok(!document.body.classList.contains("ai-picking"), "Escape exits pick mode cleanly");
       drawer.querySelector(".ai-input").value = "How is Apple doing?";
       drawer.querySelector(".ai-compose .btn.primary").click();
       ok(await until(function () { return !T.ai._test.state().turn && /5 items/.test(drawer.querySelector(".ai-preview").textContent); }, 4000), "chat: the turn completes and the workspace update arrives live");
       var sent = JSON.parse(posts["/api/ai/chat"] || "{}");
-      ok(sent.workspace_id === "ws1" && /^How is Apple doing\?/.test(sent.message) && /\[Active screen context\]/.test(sent.message), "chat: question sent to the workspace with the screen context");
+      ok(sent.workspace_id === "ws1" && sent.message === "How is Apple doing?" && sent.context && sent.context.mode === "cards" && sent.context.cards.length === 1 && sent.context.cards[0].uid === firstCard.uid,
+        "chat: sends clean message and structured card context separately");
       var bot = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop();
-      ok(bot && bot.querySelector(".ai-tool-chip.done") && bot.querySelector(".ai-unverified").textContent === "99.9%" && bot.querySelector(".ai-pill.warn") && bot.querySelector(".ai-src-pill"), "chat: tool chip done, unverified figure, verification pill and sources");
+      var doneChips = bot ? bot.querySelectorAll(".ai-tool-chip.done") : [];
+      var stuckChips = bot ? bot.querySelectorAll(".ai-tool-chip.running, .ai-tool-chip.pending") : [];
+      ok(bot && doneChips.length === 2 && stuckChips.length === 0 && /get financials/.test(doneChips[0].textContent) && !/mcp__/.test(doneChips[0].textContent),
+        "chat: tool chips normalize completed/in_progress, strip prefixes, and finalize stuck running chips");
+      ok(T.ai._test.normToolStatus("failed") === "error" && T.ai._test.normToolStatus("denied") === "error" && T.ai._test.normToolStatus("completed") === "done",
+        "tool status normalization maps failed/denied to error and completed to done");
+      ok(bot && bot.querySelector(".ai-unverified").textContent === "99.9%" && bot.querySelector(".ai-pill.warn") && bot.querySelector(".ai-src-pill") && bot.querySelector(".ai-copy-btn"),
+        "chat: unverified figure, verification pill, sources and copy button");
       ok(!bot.querySelector("a"), "chat: a link off the allowlist is plain text");
+
+      // ACP + bridge 4-event sequence deduplicates into 1 tool chip
+      drawer.querySelector(".ai-input").value = "Check market board";
+      drawer.querySelector(".ai-compose .btn.primary").click();
+      ok(await until(function () { return !T.ai._test.state().turn && drawer.querySelectorAll(".ai-msg.bot").length >= 2; }, 4000), "chat: second ACP turn completes");
+      var bot2 = [].slice.call(drawer.querySelectorAll(".ai-msg.bot")).pop();
+      var chips2 = bot2 ? bot2.querySelectorAll(".ai-tool-chip") : [];
+      ok(chips2.length === 1 && chips2[0].classList.contains("done") && /market board/.test(chips2[0].textContent),
+        "ACP + bridge 4-event sequence produces exactly 1 done chip (no duplicate)");
 
       // full workspace: four item kinds, real card mounted in isolation
       await T.ai.openWorkspace("ws1");
@@ -3725,9 +3985,40 @@ window.__fcPromise = (async function (T) {
       tableX.click();
       ok(await until(function () { return !wsNode.querySelector(".ai-table"); }), "workspace: removing an item goes through the workspace update");
       ok(JSON.parse(posts["/api/ai/workspaces/ws1/update"]).remove[0] === "t1", "workspace: remove sends the item id");
+      ok(!wsNode.querySelector(".ai-ws-bar select"), "Agent Workspace: top bar has no duplicate dropdown next to title");
+      ok([].some.call(wsNode.querySelectorAll(".ai-ws-bar .ws-tab.on"), function (b) { return b.textContent === "Agent Workspace"; }), "Agent Workspace: active mode tab is labelled Agent Workspace");
+      ok(wsNode.querySelector(".ai-ws-main.mode-split") && wsNode.querySelector(".ai-sb .ai-desk[data-key='ws1']"), "Agent Workspace: 3-pane split mode with Open desk in sidebar");
+      var wsTitle = wsNode.querySelector(".ai-ws-title");
+      wsTitle.value = "AAPL Valuation";
+      wsTitle.dispatchEvent(new Event("change", { bubbles: true }));
+      ok(await until(function () { return posts["/api/ai/workspaces/ws1/update"] && JSON.parse(posts["/api/ai/workspaces/ws1/update"]).title === "AAPL Valuation"; }), "Agent Workspace: inline title edit saves via update");
+      // Settle & Reopen flow + localStorage persistence
+      wsNode.querySelector(".ai-settle-btn").click();
+      ok(await until(function () { return T.ai._test.state().settled.indexOf("ws1") >= 0 && !T.ai._test.state().wsId && !!wsNode.querySelector(".ai-ws-main.mode-empty"); }), "Agent Workspace: Settle moves active desk to Settled and opens a fresh empty desk");
+      ok(wsNode.querySelectorAll(".ai-starter").length === 1 && wsNode.querySelector(".ai-ws-canvas").classList.contains("hidden"), "Agent Workspace: empty desk shows one centered landing starter (no duplicate canvas starter)");
+      wsNode.querySelector(".ai-sb-sec.settled .ai-sb-sec-head.toggle").click();
+      ok(!!wsNode.querySelector(".ai-sb-sec.settled .ai-desk[data-key='ws1']"), "Agent Workspace: Settled section expands to list settled desks");
+      wsNode.querySelector(".ai-sb-sec.settled .ai-desk[data-key='ws1'] .ai-desk-act").click();
+      ok(T.ai._test.state().settled.indexOf("ws1") < 0 && !!wsNode.querySelector(".ai-sb-sec.open .ai-desk[data-key='ws1']"), "Agent Workspace: Reopen moves desk back to Open");
+      // Concurrent drafts + background SSE isolation + 429 draft retention
+      wsNode.querySelector(".ai-sb-new").click();
+      T.ai._test.send("dcf-1", false);
+      ok(await until(function () { return T.ai._test.state().wsId === "ws-dcf1" && !!wsNode.querySelector(".ai-ws-main.mode-chat"); }), "Agent Workspace: first draft promotes to ws-dcf1 in centered chat-only mode");
+      wsNode.querySelector(".ai-sb-new").click();
+      T.ai._test.send("dcf-2", false);
+      ok(await until(function () { return T.ai._test.state().wsId === "ws-dcf2" && !T.ai._test.state().turns["ws-dcf2"]; }), "Agent Workspace: second draft promotes to ws-dcf2 and completes independently");
+      if (window._finishDcf1) window._finishDcf1();
+      ok(await until(function () { return !T.ai._test.state().turns["ws-dcf1"] && !!T.ai._test.state().unread["ws-dcf1"]; }), "Agent Workspace: background turn finishing marks ws-dcf1 unread");
+      ok(T.ai._test.state().wsId === "ws-dcf2", "Agent Workspace: background SSE completion does not hijack active desk");
+      wsNode.querySelector(".ai-sb-new").click();
+      var draftBefore429 = T.ai._test.state()._draftKey;
+      T.ai._test.send("trigger-429", false);
+      ok(await until(function () { return !T.ai._test.state().turns[draftBefore429] && !!wsNode.querySelector(".ai-error"); }), "Agent Workspace: 429 before turn keeps draft and shows error");
+      ok(T.ai._test.state()._draftKey === draftBefore429 && !T.ai._test.state().wsId, "Agent Workspace: 429 draft stays a draft");
+      await T.ai.openWorkspace("ws1");
       ok(!wsNode.querySelector(".ai-ws-bar .btn[title^='Undo']").disabled, "workspace: undo enabled after a change");
-      [].filter.call(wsNode.querySelectorAll(".ai-ws-bar .btn"), function (b) { return b.textContent === "Back to Terminal"; })[0].click();
-      ok(!document.getElementById("ai-ws"), "workspace: Back to Terminal closes the overlay");
+      [].filter.call(wsNode.querySelectorAll(".ai-ws-bar .ws-tab"), function (b) { return b.textContent === "Human Workspace"; })[0].click();
+      ok(!document.getElementById("ai-ws") && wsHumanBtn.classList.contains("on") && !wsAiBtn.classList.contains("on"), "workspace: Human Workspace tab closes the Agent Workspace overlay");
       await tick(800);
       ok(statePuts === 0 && JSON.stringify(T.S.state) === before && T.S.cards.length === cardsBefore, "drawer, chat and workspace leave the saved layout untouched (" + statePuts + " PUT /api/state)");
 
@@ -3759,18 +4050,23 @@ window.__fcPromise = (async function (T) {
       ok(await until(function () { return posts["/api/keys"]; }) && JSON.parse(posts["/api/keys"]).updates.FRED_API_KEY === "abcd", "settings: Save posts only that key");
       ok(await until(function () { return modal.querySelectorAll(".key-row").length === 5 && modal.querySelector("input[type=password]").value === ""; }), "settings: after saving, the value is not shown again");
       modal.querySelectorAll(".ai-tab")[1].click();
-      ok(await until(function () { return modal.querySelectorAll(".ai-mode").length === 3 && /m-large/.test(modal.textContent); }), "AI connection: three modes; local models detected");
-      ok(calls.indexOf("GET /api/ai/status?probe=1") >= 0 && modal.querySelector(".ai-check input").checked, "AI connection: probe used; local-only private mode on");
+      ok(await until(function () { return modal.querySelectorAll(".ai-mode").length === 3; }), "AI connection: three modes rendered");
+      ok(calls.indexOf("GET /api/ai/status?probe=1") < 0 && modal.querySelector(".ai-check input").checked, "AI connection: no auto-probe on open; local-only private mode on");
+      [].filter.call(modal.querySelectorAll(".ai-mode-body .btn"), function (b) { return /Detect local models/.test(b.textContent); })[0].click();
+      ok(await until(function () { return calls.indexOf("GET /api/ai/status?probe=1") >= 0 && /m-large/.test(modal.textContent); }), "AI connection: explicit Detect local models probes and lists models");
+      modal.querySelector(".ai-mode input[value=acp]").click();
+      ok(await until(function () { return modal.querySelectorAll(".ai-mode-body .ai-field").length === 2 && /Effort/.test(modal.textContent); }), "AI connection: CLI mode exposes Model and Effort pickers");
       modal.querySelector(".ai-mode input[value=byok]").click();
       ok(await until(function () { return /Cloud Privacy Notice/.test(modal.textContent) && /••••9876/.test(modal.textContent); }), "AI connection: cloud notice and saved-key status for BYOK");
-      modal.querySelector(".ai-save-row .btn").click();
-      ok(!modal.querySelector(".ai-error").classList.contains("hidden") && !posts["/api/ai/config"], "AI connection: BYOK needs the notice accepted before saving");
+      modal.querySelector(".ai-save-row .btn.primary").click();
+      ok(!modal.querySelector(".ai-error").classList.contains("hidden") && !posts["/api/ai/config"], "AI connection: BYOK needs the notice accepted before connecting");
       document.querySelector(".modal-bg").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
       ok(!document.querySelector(".ai-settings"), "settings: closes on a backdrop click");
     } finally {
       window.fetch = origFetch; T.confirm = keepConfirm;
       if (T.ai) T.ai._test.reset();
       delete T.S.state.dashboards[EXPORT_ID];
+      delete T.S.state.dashboards[TEST_CARD_DASH];
       if (!(keepCur && T.openDashboard(keepCur, keepTab))) {       // the page was on a check's temporary dashboard: an empty one of the same kind
         T.S.state.dashboards["user:ai-cleanup"] = { id: "user:ai-cleanup", name: "Cleanup", description: "", source: "user", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };
         T.openDashboard("user:ai-cleanup");

@@ -24,6 +24,7 @@ Standard library only; works with any Python 3.9 or newer.
   python scripts/launcher.py run {v5,v4,ui}                     one service in the foreground (restarts after any abnormal exit)
   python scripts/launcher.py query VIEW [key=value ...] [--json|--csv|--text]  one audited /x/ view from the running UI (--list: views)
   python scripts/launcher.py mcp                                 local MCP server (stdio) over the audited views, for MCP clients
+  python scripts/launcher.py shortcut [--desktop] [--remove]     Windows: Start Menu (and Desktop) shortcuts to Start.cmd
 
 Ports: --ui-port / --v5-port / --v4-port, or the environment variables TERMINAL_UI_PORT /
 TERMINAL_V5_PORT / TERMINAL_V4_PORT. Defaults 6950 / 6900 / 6901. `start` remembers the
@@ -66,6 +67,8 @@ RUN = local_paths.RUN_DIR
 PORTS_FILE = local_paths.PORTS_FILE
 RESTART_CODE = 75                       # scripts/run_backend.py exits with this when its watchdog sees a freeze
 PY_VERSION = "3.12"
+# install.ps1 asks for the x64 Python on Windows on ARM (no ARM64 builds of several data packages); default: any 3.12
+PY_REQUEST = os.environ.get("LT_PYTHON", "").strip() or PY_VERSION
 DEFAULT_PORTS = {"v5": 6900, "v4": 6901, "ui": 6950}
 ENV_PORT = {"v5": "TERMINAL_V5_PORT", "v4": "TERMINAL_V4_PORT", "ui": "TERMINAL_UI_PORT"}
 ENVS = {"v5": ".venv-v5", "v4": ".venv-v4"}
@@ -145,11 +148,68 @@ def want_v4(a) -> bool:
     return bool(getattr(a, "with_v4", False)) and not bool(getattr(a, "skip_v4", False))
 
 
+_SERVER_AUTH = "1.3.6.1.5.5.7.3.1"
+_ca_env: dict | None = None
+
+
+def ca_bundle_env(store_certs=None) -> dict:
+    """Windows: {SSL_CERT_FILE, CURL_CA_BUNDLE} -> local/run/ca-bundle.pem, the Mozilla roots Python ships (certifi)
+    plus the server-auth roots of the Windows certificate store. requests and httpx trust certifi only, so antivirus
+    HTTPS scanning (Avast, AVG, Kaspersky, ESET...) and company proxies, whose re-signing root is only in the Windows store,
+    failed every request with CERTIFICATE_VERIFY_FAILED (aiohttp and urllib already read the store). Nothing is trusted
+    that Windows does not already trust. requests reads CURL_CA_BUNDLE (REQUESTS_CA_BUNDLE would make OpenBB copy the file
+    beside itself on every request, and fail on a path with a dot such as C:\\Users\\john.doe); httpx, aiohttp and
+    urllib read SSL_CERT_FILE. A bundle the person set is left alone; any failure keeps the defaults ({})."""
+    global _ca_env
+    given = store_certs is not None          # tests pass the store; the real one is read once per process
+    if _ca_env is not None and not given:
+        return _ca_env
+    out: dict = {}
+    if WIN and not any(os.environ.get(k) for k in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "LT_NO_SYSTEM_CERTS")):
+        try:
+            import ssl  # noqa: PLC0415
+
+            import certifi  # noqa: PLC0415  (absent in the bare Python that runs the install: then nothing changes)
+            base = Path(certifi.where()).read_text(encoding="ascii").rstrip() + "\n"
+            if not given:
+                store_certs = ssl.enum_certificates("ROOT")
+            extra, seen = [], set()
+            for der, enc, trust in store_certs:
+                if enc != "x509_asn" or der in seen or not (trust is True or _SERVER_AUTH in (trust or ())):
+                    continue
+                seen.add(der)
+                try:        # one malformed store entry would make OpenSSL refuse the whole file: test each alone
+                    ssl.create_default_context(cadata=der)
+                except (ssl.SSLError, ValueError):
+                    continue
+                extra.append(ssl.DER_cert_to_PEM_cert(der))
+            if extra:
+                text = base + "\n# Windows certificate store (server authentication roots)\n" + "".join(extra)
+                path = RUN / "ca-bundle.pem"
+                try:
+                    current = path.read_text(encoding="ascii")
+                except (OSError, UnicodeDecodeError):
+                    current = None
+                if current != text:
+                    RUN.mkdir(parents=True, exist_ok=True)
+                    tmp = path.with_name(f"ca-bundle.{os.getpid()}.tmp")
+                    tmp.write_text(text, encoding="ascii", newline="\n")
+                    local_paths.replace_file(tmp, path)
+                ssl.create_default_context(cafile=str(path))     # the bundle as a whole must load, or it is not used
+                out = {"SSL_CERT_FILE": str(path), "CURL_CA_BUNDLE": str(path)}
+        except Exception:  # noqa: BLE001  (never stop a start over this)
+            out = {}
+    if not given:
+        _ca_env = out
+    return out
+
+
 def child_env(ports: dict | None = None, with_v4: bool | None = None) -> dict:
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"             # logs and piped output are UTF-8 even on a Windows code page
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
+    env.update(ca_bundle_env())
     if ports:
         for k, v in ports.items():
             env[ENV_PORT[k]] = str(v)
@@ -250,7 +310,7 @@ def cmd_install(a):
             warn(f"{ENVS[env]} exists but is broken or incomplete; recreating it")
             shutil.rmtree(venv, ignore_errors=True)
         if not py.exists():
-            run_step([uv, "venv", venv, "--python", PY_VERSION, "--seed"], f"Setting up Python {PY_VERSION} in {ENVS[env]}", net_hint, note=" (downloaded if needed)")
+            run_step([uv, "venv", venv, "--python", PY_REQUEST, "--seed"], f"Setting up Python {PY_VERSION} in {ENVS[env]}", net_hint, note=" (downloaded if needed)")
         if a.upgrade:
             write_lock(uv, env)
         lock = ROOT / "config" / f"requirements-{env}.lock.txt"
@@ -953,14 +1013,37 @@ def kill_tree(pid: int):
         pass
 
 
+def stop_detached(a) -> int:
+    """`stop --detach`: run the stop in a new background process and return at once. The terminal page's Stop button
+    uses it: the page's own server is among the processes stopped, and `taskkill /T` on its tree would end a stop
+    started as its child halfway. This process exits right away, so the real stop is no longer in that tree."""
+    p = resolve_ports(a)
+    cmd = [str(Path(sys.executable)), str(THIS), "stop", getattr(a, "service", "all") or "all", "--delayed",
+           "--ui-port", str(p["ui"]), "--v5-port", str(p["v5"]), "--v4-port", str(p["v4"])]
+    kw = dict(cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+    if WIN:
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        try:
+            subprocess.Popen(cmd, creationflags=flags | 0x01000000, **kw)       # CREATE_BREAKAWAY_FROM_JOB
+        except OSError:
+            subprocess.Popen(cmd, creationflags=flags, **kw)
+    else:
+        subprocess.Popen(cmd, start_new_session=True, **kw)
+    return 0
+
+
 def cmd_stop(a):
+    if getattr(a, "detach", False):
+        return stop_detached(a)
+    if getattr(a, "delayed", False):
+        time.sleep(1.5)                 # the page's request has its answer and the detaching parent has exited
     p = resolve_ports(a)
     target = getattr(a, "service", "all") or "all"
     targets = resolve_service_targets(target)
     stopped = 0
     # 1. supervisors this launcher started (checked against their command line, so a reused PID is never touched)
     if target == "all":
-        run_files = sorted(RUN.glob("*.json")) if RUN.exists() else []
+        run_files = sorted(RUN.glob("*.json"), key=lambda f: (f.stem == "ui", f.name)) if RUN.exists() else []   # the page last
     else:
         run_files = [pidfile(t) for t in targets if pidfile(t).exists()]
     sups: list[tuple[Path, int]] = []
@@ -1413,6 +1496,105 @@ def cmd_update(a):
     return 0
 
 
+# ------------------------------------------------------------------ Start Menu / Desktop shortcuts (Windows)
+SHORTCUT_GROUP = "Libre Terminal"
+APP_ICON_REL = "terminal/static/libre-terminal.ico"
+_SHORTCUT_PS = r"""$ErrorActionPreference = 'Stop'
+$sh = New-Object -ComObject WScript.Shell
+foreach ($i in (ConvertFrom-Json $env:LT_SHORTCUTS)) {
+  $l = $sh.CreateShortcut($i.path)
+  $l.TargetPath = $i.target
+  $l.WorkingDirectory = $i.cwd
+  $l.Description = $i.desc
+  if ($i.icon) { $l.IconLocation = $i.icon + ',0' }
+  $l.Save()
+}
+"""
+
+
+def _start_menu_dir():
+    """Per-user Start Menu folder for the shortcuts (the same folder Libre-Terminal-Setup.exe uses)."""
+    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / SHORTCUT_GROUP
+
+
+def _desktop_dir():
+    """The user's Desktop, including a Desktop moved into OneDrive."""
+    try:
+        import ctypes  # noqa: PLC0415
+
+        buf = ctypes.create_unicode_buffer(1024)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf) == 0 and buf.value:   # CSIDL_DESKTOPDIRECTORY
+            return Path(buf.value)
+    except (OSError, AttributeError, ValueError):
+        pass
+    return Path(os.environ.get("USERPROFILE") or str(Path.home())) / "Desktop"
+
+
+def shortcut_plan(root, start_dir, desktop_dir=None):
+    """The shortcuts `shortcut` writes: Start Menu Libre Terminal + Stop Libre Terminal, and the Desktop one if asked."""
+    icon = str(root / Path(APP_ICON_REL))
+    start = {"target": str(root / "Start.cmd"), "cwd": str(root), "icon": icon,
+             "desc": "Start Libre Terminal and open it in your browser"}
+    items = [{"path": str(start_dir / "Libre Terminal.lnk"), **start},
+             {"path": str(start_dir / "Stop Libre Terminal.lnk"), "target": str(root / "Stop.cmd"), "cwd": str(root), "icon": "",
+              "desc": "Stop the data backends and the terminal"}]
+    if desktop_dir is not None:
+        items.append({"path": str(desktop_dir / "Libre Terminal.lnk"), **start})
+    return items
+
+
+def cmd_shortcut(a):
+    if not WIN:
+        say("Start Menu and Desktop shortcuts are Windows only. Start the terminal with `sh start.sh`.")
+        return 1
+    start_dir, desktop_dir = _start_menu_dir(), _desktop_dir()
+    if getattr(a, "remove", False):
+        removed = []
+        for item in shortcut_plan(ROOT, start_dir, desktop_dir):
+            p = Path(item["path"])
+            try:
+                p.unlink()
+                removed.append(p)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                warn(f"Could not remove {p}: {e}")
+        with contextlib.suppress(OSError):
+            start_dir.rmdir()      # only when nothing else is left in it
+        for p in removed:
+            ok(f"Removed {p}")
+        if not removed:
+            say("No Libre Terminal shortcuts to remove.")
+        return 0
+    for need in ("Start.cmd", "Stop.cmd", APP_ICON_REL):
+        if not (ROOT / need).is_file():
+            warn(f"{need} is missing from {ROOT}; re-extract Libre Terminal first.")
+            return 1
+    items = shortcut_plan(ROOT, start_dir, desktop_dir if getattr(a, "desktop", False) else None)
+    try:
+        start_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        warn(f"Could not create {start_dir}: {e}")
+        return 1
+    env = {**os.environ, "LT_SHORTCUTS": json.dumps(items)}
+    try:
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", _SHORTCUT_PS],
+                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        warn(f"Could not run PowerShell to create the shortcuts: {e}")
+        return 1
+    missing = [i["path"] for i in items if not Path(i["path"]).is_file()]
+    if r.returncode != 0 or missing:
+        warn("The shortcuts could not all be created." + (f" {(r.stderr or r.stdout).strip()[-400:]}" if (r.stderr or r.stdout) else ""))
+        return 1
+    for i in items:
+        ok(f"Created {i['path']}")
+    say("Open Libre Terminal from the Start Menu" + (" or the Desktop." if len(items) > 2 else ". Add --desktop for a Desktop shortcut too."))
+    return 0
+
+
 # ------------------------------------------------------------------ CLI
 def main():
     ap = argparse.ArgumentParser(description="Install, start and stop the terminal.", formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__.split("\n\n")[2])
@@ -1437,6 +1619,8 @@ def main():
     s.add_argument("--enable", action="store_true", help="re-enable startup update checks after choosing 'don't ask again'")
     s = sub.add_parser("stop", parents=[ports], help="stop all or selected service(s)")
     s.add_argument("service", nargs="?", default="all", choices=["all", "ui", "v5", "v4", "backends"])
+    s.add_argument("--detach", action="store_true", help="stop from a separate background process and return at once (the page's Stop button)")
+    s.add_argument("--delayed", action="store_true", help=argparse.SUPPRESS)
     s = sub.add_parser("restart", parents=[ports], help="restart all or selected service(s) (e.g. restart ui)")
     s.add_argument("service", nargs="?", default="all", choices=["all", "ui", "v5", "v4", "backends"])
     s.add_argument("--no-browser", action="store_true")
@@ -1505,6 +1689,9 @@ def main():
     s.add_argument("--limit", type=int, default=None, help="most rows (default 50 text, 100 JSON, all CSV)")
     s.add_argument("--include-figure", action="store_true", help="with --json: include the full chart figure")
     sub.add_parser("mcp", parents=[ports], help="local MCP server (stdio) over the audited views, for MCP clients")
+    s = sub.add_parser("shortcut", help="Windows: add (or --remove) Start Menu shortcuts for this folder; --desktop adds one on the Desktop")
+    s.add_argument("--desktop", action="store_true", help="also put a Libre Terminal shortcut on the Desktop")
+    s.add_argument("--remove", action="store_true", help="remove the Start Menu and Desktop shortcuts instead")
     a = ap.parse_args()
     # create local/ (or move an old layout into it) before anything reads or writes there; mcp keeps stdout for JSON-RPC
     with contextlib.redirect_stdout(sys.stderr) if a.cmd == "mcp" else contextlib.nullcontext():
@@ -1512,7 +1699,7 @@ def main():
     handler = {"install": cmd_install, "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart, "status": cmd_status,
                "logs": cmd_logs, "keys": cmd_keys, "smoke": cmd_smoke, "health": cmd_health, "dashboards": cmd_dashboards,
                "test": cmd_test, "gate": cmd_gate, "check": cmd_check, "snapshot": cmd_snapshot, "diff": cmd_diff, "run": cmd_run,
-               "update": cmd_update, "query": cmd_query, "mcp": cmd_mcp}[a.cmd]
+               "update": cmd_update, "query": cmd_query, "mcp": cmd_mcp, "shortcut": cmd_shortcut}[a.cmd]
     return handler(a) or 0
 
 

@@ -263,6 +263,7 @@ try:
     st, hs, _ = full("PUT", "/api/state", {**TAURI, "Content-Type": "application/json"}, json.dumps({"v": 2, "dashboards": {}}).encode())
     check(st == 403 and "Access-Control-Allow-Origin" not in hs, "listed origin cannot write the saved layout")
     check(full("POST", "/api/services/restart", TAURI, b"{}")[0] == 403, "listed origin cannot restart services")
+    check(full("POST", "/api/services/stop", TAURI, b"{}")[0] == 403, "listed origin cannot stop the terminal")
     check(full("POST", "/api/clientlog", TAURI, b"{}")[0] == 403, "listed origin cannot write the client log")
     check(full("GET", "/x/macro_chart?preset=nope", {**TAURI, "Host": f"rebind.example:{port}"})[0] == 403, "the Host check still applies")
     # the page itself is unaffected and its answers carry no CORS header
@@ -627,6 +628,39 @@ try:
     check(False, "resolve_ports rejects out-of-range port")
 except SystemExit:
     check(True, "resolve_ports rejects out-of-range port")
+
+# POST /api/services/stop: same origin only; starts `launcher.py stop --detach`, then answers 202 (500 if it cannot start)
+_stop_spawns = []
+_orig_spawn_stop = server._spawn_stop
+server._spawn_stop = lambda ui_port: _stop_spawns.append(ui_port)
+try:
+    st_sx, _ = req("POST", "/api/services/stop", headers={"Origin": "http://evil.example"}, body=b"{}")
+    check(st_sx == 403 and _stop_spawns == [], "POST /api/services/stop rejects cross-origin and stops nothing")
+    st_sbig, _ = req("POST", "/api/services/stop", body=b"{" + b" " * 5000 + b"}")
+    check(st_sbig == 413 and _stop_spawns == [], "POST /api/services/stop rejects bodies > 4096 bytes")
+    st_s, body_s = req("POST", "/api/services/stop", body=b"{}")
+    check(st_s == 202 and json.loads(body_s).get("stopping") is True and len(_stop_spawns) == 1, "POST /api/services/stop answers 202 and starts the stop")
+
+    def _spawn_fails(ui_port):
+        raise OSError("no python")
+    server._spawn_stop = _spawn_fails
+    st_sf, body_sf = req("POST", "/api/services/stop", body=b"{}")
+    check(st_sf == 500 and "Stop.cmd" in json.loads(body_sf).get("detail", ""), "a stop that cannot start answers 500 and names Stop.cmd")
+finally:
+    server._spawn_stop = _orig_spawn_stop
+_popen_calls = []
+_orig_popen = subprocess.Popen
+subprocess.Popen = lambda cmd, **kw: _popen_calls.append((cmd, kw))
+try:
+    server._spawn_stop(7950)
+    rc_det = launcher.cmd_stop(types.SimpleNamespace(service="all", detach=True, delayed=False, ui_port=7950, v5_port=7900, v4_port=7901))
+finally:
+    subprocess.Popen = _orig_popen
+(srv_cmd, srv_kw), (det_cmd, _det_kw) = _popen_calls
+check(srv_cmd[1].endswith("launcher.py") and srv_cmd[2:5] == ["stop", "all", "--detach"] and "--ui-port" in srv_cmd
+      and srv_kw.get("stdin") is subprocess.DEVNULL, f"the page's server asks for a detached stop ({srv_cmd[2:]})")
+check(rc_det == 0 and det_cmd[2:5] == ["stop", "all", "--delayed"] and "--detach" not in det_cmd
+      and det_cmd[det_cmd.index("--ui-port") + 1] == "7950", f"stop --detach starts the real stop in a new process and returns ({det_cmd[2:]})")
 
 # POST /api/services/restart
 st_xo, _ = req("POST", "/api/services/restart", headers={"Origin": "http://evil.example"}, body=b"{}")

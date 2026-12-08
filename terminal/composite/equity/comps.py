@@ -218,11 +218,15 @@ def _ev_figures(m, ccy, fx):
     return out
 
 
-def comps(symbol="AAPL", peers=None, **_):
-    """Comparable-company table for one ticker: valuation, margins, growth, returns, with the peer median."""
+def comps(symbol="AAPL", peers=None, exclude=None, **_):
+    """Comparable-company table for one ticker: valuation, margins, growth, returns, with the peer median. `exclude`
+    leaves tickers out of the peer set before any metric is fetched, so the pinned peer rows are over the rest only."""
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
     custom = [p for p in C._syms(peers, 25) if p != sym]
     plist = custom or C._peers(sym)
+    drop = set(C._syms(exclude, 25)) - {sym}
+    excluded = [p for p in plist if p in drop]
+    plist = [p for p in plist if p not in drop]
     syms = [sym] + plist
 
     # Kept per symbol, and only for symbols Yahoo actually answered: a throttled, partial answer used to be cached whole
@@ -293,7 +297,12 @@ def comps(symbol="AAPL", peers=None, **_):
         if is_bank((prof.get(s) or {}).get("industry")):
             rows[-1].update({f: None for f in BANK_BLANK})
             rows[-1]["note"] = "; ".join(x for x in (e["note"], "bank: EV, EBITDA and gross margin " + BANK_NA) if x)
-    return {"results": rows + peer_stats(rows[1:]), "peers": plist, "auto": not custom}
+    out = {"results": rows + peer_stats(rows[1:]), "peers": plist, "auto": not custom,
+           "peer_sectors": {s: {"sector": p.get("sector") or "", "industry": p.get("industry") or ""}
+                            for s in syms if isinstance(p := prof.get(s), dict) and p}}
+    if excluded:
+        out["excluded"] = excluded
+    return out
 
 
 PEER_STATS = (("median", "Peer median"), ("mean", "Peer mean"), ("high", "Peer high"), ("low", "Peer low"))

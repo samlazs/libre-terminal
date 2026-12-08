@@ -16,9 +16,10 @@ Most of it works straight away, with no account, login, or API key. Optional fre
 
 ## Download and run (Windows 10 / 11)
 
-> **[Download Libre Terminal for Windows (.zip)](https://github.com/samlazs/libre-terminal/releases/latest/download/Libre-Terminal-Windows.zip)** &nbsp;·&nbsp; [Latest release notes](https://github.com/samlazs/libre-terminal/releases/latest)
+> **Easiest: [Download the installer, `Libre-Terminal-Setup.exe`](https://github.com/samlazs/libre-terminal/releases/latest/download/Libre-Terminal-Setup.exe)** (one file: it sets everything up and adds **Libre Terminal** to the Start menu and Desktop; [details below](#windows-installer-one-file))<br>
+> **Portable: [Download Libre Terminal for Windows (.zip)](https://github.com/samlazs/libre-terminal/releases/latest/download/Libre-Terminal-Windows.zip)** (extract anywhere, no installer) &nbsp;·&nbsp; [Latest release notes](https://github.com/samlazs/libre-terminal/releases/latest)
 
-No coding tools, Python, or accounts needed, just an internet connection and about 1 GB of free space:
+No coding tools, Python, or accounts needed, just an internet connection and about 1 GB of free space. With the ZIP:
 
 1. **Download** [`Libre-Terminal-Windows.zip`](https://github.com/samlazs/libre-terminal/releases/latest/download/Libre-Terminal-Windows.zip). On the release page, pick that file, not *Source code (zip)*.
 2. **Extract the ZIP.** Right-click the downloaded file, choose **Extract All...**, and click **Extract**. Files cannot run from inside the ZIP window.
@@ -34,13 +35,13 @@ If something goes wrong, the window says what to do next; the [troubleshooting t
 
 Everything runs on your own machine. The only traffic that leaves it is the requests to the data providers.
 
-### Windows installer (alternative to the ZIP)
+### Windows installer (one file)
 
 > **[Download `Libre-Terminal-Setup.exe`](https://github.com/samlazs/libre-terminal/releases/latest/download/Libre-Terminal-Setup.exe)**
 
-One file, no extracting: run it, click **Next**, and it installs for your Windows user only (no administrator rights) into `%LOCALAPPDATA%\LibreTerminal`, adds **Libre Terminal**, **Stop Libre Terminal**, and **Open Data Folder** to the Start menu, and sets up Python and the data packages (2 to 5 minutes, internet needed; progress is logged in `local\logs\install.log`). A later in-app update keeps working and **Apps > Installed apps** shows the new version.
+One file, no extracting: run it, click **Next**, and it installs for your Windows user only (no administrator rights) into `%LOCALAPPDATA%\LibreTerminal`, adds **Libre Terminal**, **Stop Libre Terminal**, and **Open Data Folder** to the Start menu and a **Libre Terminal** shortcut to the Desktop (untick it on the *Additional tasks* page if you do not want it), and sets up Python and the data packages (2 to 5 minutes, internet needed; progress is logged in `local\logs\install.log`). A later in-app update keeps working and **Apps > Installed apps** shows the new version.
 
-- **Coming from the ZIP?** On the optional *Import your data* page, pick your old `Libre-Terminal` folder (or its `local` folder) to bring over watchlists, layouts, and API keys. Nothing is deleted from the old folder.
+- **Coming from the ZIP?** On the optional *Import your data* page, pick your old `Libre-Terminal` folder (or its `local` folder) to bring over watchlists, layouts, API keys, Agent Workspaces, and Libre Chat keys. Logs, caches, and old dashboard files are left behind, and nothing is deleted from the old folder.
 - **Uninstall** from **Apps > Installed apps**. It stops the terminal and removes the program; your `local` data folder is kept unless you answer **Yes** when asked.
 - **SmartScreen:** until the installer is code-signed, Windows may show *"Windows protected your PC"*: click **More info**, then **Run anyway**. Each release lists the file's SHA-256 in `SHA256SUMS.txt` so you can check the download.
 - The ZIP above keeps working, and so does updating from inside the terminal. Silent install for IT use: `Libre-Terminal-Setup.exe /VERYSILENT /NORESTART`.
@@ -193,12 +194,13 @@ Libre Chat is an optional chat drawer built on the open Nostr protocol, opened f
 - **Local key storage:** Your key and private-room codes live under `local/chat/` (encrypted via Windows DPAPI at rest, or passphrase-encrypted NIP-49 `ncryptsec` on macOS/Linux and for exported backups). Secret keys never leave the local Python server and never reach the browser or logs. The Windows-protected key opens only under the same Windows account, so before moving to another computer, back it up with **Chat > Settings > Export ncryptsec** and import it there.
 
 <!-- ai-providers-start -->
-## Analyst Workspace
+## Agent Workspace
 
-Click **AI** in the top bar (or press `Ctrl+Shift+A`) to open the docked analyst drawer, or expand into the full 40-column **Analyst Workspace**. Nothing in the workspace engine or page script loads until you open it or open a dashboard saved from a workspace, so normal terminal startup adds zero overhead.
+Click **Agent Workspace** in the top bar for full-screen research desks (with open/settled desks and concurrent runs), or click **AI Chat** (or press `Ctrl+Shift+A`) to open the docked chat drawer. Nothing in the workspace engine or page script loads until you open it or open a dashboard saved from a workspace, so normal terminal startup adds zero overhead.
 
 - **Grounded answers and inline checks:** Every figure in a reply or analyst brief is verified against the turn's audited tool outputs (`calc`, SEC EDGAR 8-K readings, `/x/financials` LTM/MRQ statements, `/x/short_volume`, and the terminal's `/x/*` views) — untraceable figures are highlighted inline as unverified, and links are restricted to known public-data hosts or exact source URLs returned during the turn.
-- **Data-bound charts, tables, and live cards:** Charts and tables bind directly to recorded tool payloads (`tool_call_id` + column names) rather than handwritten numbers, alongside up to 8 live terminal cards (`x_*` or `v5`). Workspaces live separately in `local/ai/` with undo/redo history and never modify your saved dashboards (`local/state/state.json`) unless you explicitly click **Save as Dashboard**.
+- **Filings, statements, and exact math:** Reads 10-K and 10-Q narrative sections (MD&A, risk factors, and more, paged and filterable by keyword) alongside 8-K filings and LTM/MRQ statements, and works out ratios, growth rates, and spreads with `calc` (one expression or a batch of up to 25) instead of mental arithmetic.
+- **Data-bound charts, tables, KPI strips, and live cards:** Charts, tables, and KPI strips (1 to 6 headline tiles with optional deltas) bind directly to recorded tool payloads (`tool_call_id` + column names) or `calc` results rather than handwritten numbers, alongside up to 12 live terminal cards (`x_*` or `v5`), 24 items per workspace in all. Chat replies render rich markdown, including aligned tables, with every figure still checked. Workspaces live separately in `local/ai/` with undo/redo history and never modify your saved dashboards (`local/state/state.json`) unless you explicitly click **Save as Dashboard**.
 - **Three explicit connection modes (`Keys` / `AI Connection`):**
   1. **Local CLI (ACP / print mode):** Uses your existing CLI sign-in for Claude Code, Antigravity CLI, Gemini CLI, OpenCode, or Codex ACP inside an empty temporary folder outside the project tree with filesystem/terminal capabilities disabled and only the Libre Terminal MCP tool bridge exposed.
   2. **Local Model Server:** Connects to Ollama or LM Studio with **Local-Only Private Mode** enabled by default (refusing any non-loopback endpoint so data stays on your machine).
@@ -249,9 +251,9 @@ To add keys in the terminal, click **Keys** in the top bar (or double-click **`S
 
 ## Updating and troubleshooting
 
-Everything personal (your watchlists, custom layouts, peer lists, optional API keys, Analyst Workspaces and sealed AI keys in `local/ai/`, and Libre Chat keys and history in `local/chat/` if enabled) lives inside the `local` folder.
+Everything personal (your watchlists, custom layouts, peer lists, optional API keys, Agent Workspaces and sealed AI keys in `local/ai/`, and Libre Chat keys and history in `local/chat/` if enabled) lives inside the `local` folder.
 
-- **Updating to a newer release:** **`Start.cmd`** checks GitHub for a newer release when it launches. If a newer version exists, it shows what changed and lets you update in place (keeping your `local` folder), skip once, or turn off startup checks (`launcher.py update --enable` turns them back on). If you are already on the latest version, it launches straight away. To update by hand instead: run **`Stop.cmd`** in your old folder, download and extract the new ZIP, copy your old `local` folder into the new `Libre-Terminal` folder, then run **`Install.cmd`** and **`Start.cmd`**.
+- **Updating to a newer release:** **`Start.cmd`** checks GitHub for a newer release when it launches. If a newer version exists, it shows what changed and lets you update in place (keeping your `local` folder), skip once, or turn off startup checks (`launcher.py update --enable` turns them back on). If you are already on the latest version, it launches straight away. **Coming from 1.5.0?** Just double-click **`Start.cmd`** as usual and press **`[Y]`**: it updates the folder in place to the new version and keeps your `local` folder, so there is nothing to download or reinstall. For **Libre Terminal** in the Start menu (and on the Desktop), run `.venv-v5\Scripts\python.exe scripts\launcher.py shortcut --desktop` in that folder once (`shortcut --remove` takes them away again), or switch to `Libre-Terminal-Setup.exe` and pick your old folder on its *Import your data* page. To update by hand instead: run **`Stop.cmd`** in your old folder, download and extract the new ZIP, copy your old `local` folder into the new `Libre-Terminal` folder, then run **`Install.cmd`** and **`Start.cmd`**.
 - **Backing up or moving computers:** Stop the terminal and copy the `local` folder. If you use Libre Chat, also export your chat key (**Chat > Settings > Export ncryptsec**), because its Windows-protected copy does not open on another computer or account. To start completely fresh, stop the terminal and delete `local`.
 
 | Problem | What to do |
@@ -266,7 +268,7 @@ Everything personal (your watchlists, custom layouts, peer lists, optional API k
 | Slow first start or blank cards | The first launch takes up to about a minute (90 seconds on a slow machine) while the data services start. If a background service stops or freezes, the terminal restarts it automatically, or you can click **Restart** next to **Refresh** in the top bar to restart stalled data services and clear cached errors from the browser; logs are in `local/logs/`. |
 | A card asks for an API key | Add the free key with **`Setup-Keys.cmd`**, then stop and start the terminal. |
 | Want the default layout back | Click **⋯** on the dashboard and choose **Reset to default layout**. |
-| Uninstall | Run **`Stop.cmd`** and delete the `Libre-Terminal` folder. |
+| Uninstall | Installer: **Apps > Installed apps**. ZIP: run **`Stop.cmd`** (and `launcher.py shortcut --remove` if you added shortcuts), then delete the `Libre-Terminal` folder. |
 
 <details>
 <summary><strong>Advanced options, macOS / Linux, and developers</strong></summary>

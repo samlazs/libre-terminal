@@ -71,10 +71,10 @@ class ChatStream:
     def emit(self, event: str, data) -> None:
         self.q.put((event, data))
 
-    def start(self, message: str, cfg: dict | None = None) -> None:
+    def start(self, message: str, cfg: dict | None = None, context: dict | None = None) -> None:
         def work():
             try:
-                service.run_turn(self.turn, message, self.emit, cfg)
+                service.run_turn(self.turn, message, self.emit, cfg, context=context)
             finally:
                 self.q.put(None)
         self.thread = threading.Thread(target=work, daemon=True, name=f"ai-{self.turn.id}")
@@ -117,7 +117,8 @@ def _json_body(body: bytes, headers):
 def _status(query: str) -> dict:
     cfg = providers.load_config()
     q = parse_qs(query or "")
-    out = {"config": cfg, "modes": list(providers.MODES), "clis": providers.detect_clis(),
+    out = {"config": cfg, "connected": providers.is_allowed(cfg), "active_provider": providers.provider_key(cfg),
+           "modes": list(providers.MODES), "clis": providers.detect_clis(), "cli_efforts": list(providers.CLI_EFFORTS),
            "byok_providers": list(providers.BYOK_PROVIDERS), "local_providers": list(providers.LOCAL_PROVIDERS),
            "cloud_notice": providers.CLOUD_NOTICE, "local_note": providers.LOCAL_NOTE, "active_turns": service.active_turns(),
            "limits": {"cards": workspaces.MAX_CARDS, "items": workspaces.MAX_ITEMS, "steps": service.MAX_STEPS,
@@ -152,12 +153,14 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
             return _ok(_status(query))
         if path == "/api/ai/config":
             if method == "GET":
-                return _ok({"config": providers.load_config()})
+                cfg = providers.load_config()
+                return _ok({"config": cfg, "connected": providers.is_allowed(cfg), "active_provider": providers.provider_key(cfg)})
             if method == "POST":
                 cfg = providers.save_config(req.get("config", req) if isinstance(req.get("config"), dict) else req)
                 service.audit("config", mode=cfg["mode"], cli=cfg["cli"], byok_provider=cfg["byok_provider"],
-                              private_only=cfg["private_only"])
-                return _ok({"ok": True, "config": cfg})
+                              private_only=cfg["private_only"], connected=providers.is_allowed(cfg))
+                return _ok({"ok": True, "config": cfg, "connected": providers.is_allowed(cfg),
+                            "active_provider": providers.provider_key(cfg)})
         if path == "/api/ai/workspaces":
             if method == "GET":
                 return _ok({"workspaces": workspaces.list_all()})
@@ -185,15 +188,21 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                 return _ok({"ok": True, "workspace": workspaces.public(ws)})
         if path == "/api/ai/chat" and method == "POST":
             ws_id, message = req.get("workspace_id"), req.get("message")
+            raw_ctx = req.get("context")
+            if raw_ctx is not None and not isinstance(raw_ctx, dict):
+                return _fail(400, "bad_request", "context must be an object.")
             if not isinstance(message, str) or not message.strip():
                 return _fail(400, "bad_request", "Ask a question (message).")
             if len(message) > service.MAX_MESSAGE:
                 return _fail(400, "bad_request", f"The question is longer than {service.MAX_MESSAGE} characters.")
+            ctx = service.normalize_context(raw_ctx)
+            if not providers.is_allowed(providers.load_config()):
+                return _fail(403, "not_connected", "No AI provider is connected yet. Open Settings → AI Connection and allow a provider before chatting.")
             if not isinstance(ws_id, str) or not ws_id:
                 ws_id = workspaces.create(message[:60])["id"]
             turn = service.new_turn(workspaces.check_id(ws_id), port)
             stream = ChatStream(turn)
-            stream.start(message)
+            stream.start(message, context=ctx)
             return 200, stream, {}
         if path == "/api/ai/cancel" and method == "POST":
             tid = req.get("turn_id")

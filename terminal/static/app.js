@@ -1995,7 +1995,7 @@
     $("canvas-wrap").scrollTop = 0;
     var tab = curTab();
     paintTabs(); paintGroups();
-    if (!tab) { paintAIBlocks(); return paintEmpty(); }
+    if (!tab) { paintAIBlocks(); paintEmpty(); if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange(); return; }
     tab.items.forEach(function (item) {
       routeItem(item);
       applyPrefs(item);
@@ -2008,6 +2008,7 @@
     paintEmpty();
     remember();
     checkAll();
+    if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange();
   }
   /** The brief, chart and table blocks of a dashboard saved from an Analyst Workspace, above the first tab's cards.
    *  ai.js loads only when such a dashboard opens (never on a plain boot, never in the static demo). */
@@ -2393,25 +2394,75 @@
     saveNow();
     return openDashboard(id);
   };
-  /** What is on screen, for an analyst question: dashboard, tab, selections and cards. No keys, no writes. */
-  T.getScreenContext = function () {
-    if (!S.cur) return { dashboard: null, tab: null, params: {}, cards: [] };
-    var tab = curTab(), params = {}, secret = /key|token|secret|pass(word)?|auth/i;
-    (S.cur.groups || []).forEach(function (g) {
-      if (!g || !g.paramName || secret.test(g.paramName) || g.value == null || g.value === "") return;
-      if (!tab || tab.items.some(function (it) { return (it.groups || []).indexOf(g.name) >= 0; })) params[g.paramName] = String(g.value).slice(0, 80);
+  /** Live cards on the active tab for card-level AI chat tagging. No keys, no writes. */
+  var CTX_SECRET = /key|token|secret|pass(word)?|auth/i;
+  function cleanCtxParams(src) {
+    var p = {};
+    Object.keys(src || {}).forEach(function (k) {
+      var v = src[k];
+      if (CTX_SECRET.test(k) || v == null || v === "" || (typeof v === "object" && !Array.isArray(v))) return;
+      p[k] = Array.isArray(v) ? v.slice(0, 10).map(String) : String(v).slice(0, 80);
     });
-    var cards = S.cards.map(function (c) {
-      var it = c.item || {}, p = {}, src = c.effParams ? c.effParams() : it.params || {};
-      Object.keys(src || {}).forEach(function (k) {
-        var v = src[k];
-        if (secret.test(k) || v == null || v === "" || typeof v === "object" && !Array.isArray(v)) return;
-        p[k] = Array.isArray(v) ? v.slice(0, 10).map(String) : String(v).slice(0, 80);
-      });
+    return p;
+  }
+  function ctxViewOf(def) {
+    var ep = def && typeof def.endpoint === "string" ? def.endpoint : "";
+    return ep.indexOf("/x/") === 0 ? ep.slice(3).split("?")[0].replace(/^\/|\/$/g, "") : "";
+  }
+  function liveCardSpecs(withNode) {
+    return S.cards.map(function (c) {
+      var it = c.item || {}, def = c.def || resolveDef(it.backend, it.widgetId);
+      var src = c.effParams ? c.effParams() : it.params || {};
       var t = c.node && c.node.querySelector ? c.node.querySelector(".w-title") : null;
-      return { uid: it.uid, widgetId: it.widgetId, backend: it.backend, title: t ? t.textContent : it.title || "", params: p };
+      var spec = {
+        uid: it.uid,
+        title: t ? t.textContent : it.title || (def && def.name) || "",
+        widgetId: it.widgetId,
+        backend: it.backend,
+        view: ctxViewOf(def),
+        params: cleanCtxParams(src)
+      };
+      if (withNode) spec.node = c.node;
+      return spec;
     });
-    return { dashboard: { id: S.cur.id, name: S.cur.name }, tab: tab ? { id: tab.id, name: tab.name } : null, params: params, cards: cards };
+  }
+  T.getContextTargets = function () {
+    if (!S.cur) return { dashboard: null, tab: null, cards: [] };
+    var tab = curTab();
+    return {
+      dashboard: { id: S.cur.id, name: S.cur.name },
+      tab: tab ? { id: tab.id, name: tab.name || tab.id } : null,
+      cards: liveCardSpecs(true)
+    };
+  };
+  /** What is on screen (or on specific tagged cards), for an analyst question. No keys, no writes. */
+  T.getScreenContext = function (opts) {
+    var mode = opts && opts.mode === "cards" ? "cards" : "screen";
+    if (!S.cur) return { mode: mode, dashboard: null, tab: "", params: {}, cards: [] };
+    var tab = curTab();
+    function groupParamsFor(tabObj) {
+      var out = {};
+      (S.cur.groups || []).forEach(function (g) {
+        if (!g || !g.paramName || CTX_SECRET.test(g.paramName) || g.value == null || g.value === "") return;
+        if (!tabObj || (tabObj.items || []).some(function (it) { return (it.groups || []).indexOf(g.name) >= 0; })) out[g.paramName] = String(g.value).slice(0, 80);
+      });
+      return out;
+    }
+    var specs = liveCardSpecs(false);
+    if (mode === "cards" && Array.isArray(opts.cardIds)) {
+      var byUid = {}, seen = {}, picked = [];
+      specs.forEach(function (s) { if (s.uid) byUid[s.uid] = s; });
+      opts.cardIds.forEach(function (uid) {
+        if (uid && byUid[uid] && !seen[uid]) { seen[uid] = true; picked.push(byUid[uid]); }
+      });
+      return { mode: "cards", dashboard: S.cur.name, tab: tab ? tab.name : "", params: groupParamsFor(tab), cards: picked };
+    }
+    return { mode: "screen", dashboard: S.cur.name, tab: tab ? tab.name : "", params: groupParamsFor(tab), cards: specs };
+  };
+  /** Reflow the grid and charts when a side panel (like AI Chat) changes #main's width. */
+  T.relayout = function () {
+    if (S.grid && S.grid.layout) S.grid.layout(false);
+    try { window.dispatchEvent(new Event("resize")); } catch (e) { /* headless */ }
   };
   /** ai.js on demand (memoized): the drawer, workspace, saved blocks and Settings modal live there. */
   var aiLoad = null;
@@ -2429,7 +2480,7 @@
     return aiLoad;
   };
   function withAI(fn) {
-    T.loadAI().then(fn, function () { T.toast("The Analyst Workspace could not be loaded. Restart the terminal and try again."); });
+    T.loadAI().then(fn, function () { T.toast("The Agent Workspace could not be loaded. Restart the terminal and try again."); });
   }
   function goTo(e) {
     if (e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember);
@@ -2733,6 +2784,37 @@
   }
   T.restartServices = restartServices;
 
+  /** Stop the whole terminal (data services and the page's server), like Stop.cmd. The layout is saved first. */
+  async function stopTerminal() {
+    if (S.stopping) return;
+    var go = await T.confirm("Stop Libre Terminal? The data services and this page stop. Start it again from the Start menu, " +
+      "the Desktop icon or Start.cmd.", "Stop");
+    if (!go) return;
+    S.stopping = true;
+    var btn = $("btn-stop");
+    if (btn) { btn.disabled = true; btn.textContent = "Stopping…"; }
+    putState();
+    var until = Date.now() + 5000;
+    while (saving && Date.now() < until) await new Promise(function (r) { setTimeout(r, 100); });
+    try {
+      var res = await T.request("/api/services/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      if (!res.ok) throw T.httpError(res.status, await res.text().catch(function () { return ""; }));
+    } catch (e) {
+      S.stopping = false;
+      if (btn) { btn.disabled = false; btn.textContent = "Stop"; }
+      T.toast("Stop failed: " + T.userText(e, { source: "The terminal" }) + " Use Stop Libre Terminal in the Start menu (or Stop.cmd).", true);
+      return;
+    }
+    S.backends.forEach(function (b) { stopWatchBackend(b); });
+    var screen = el("div", { class: "stopped-screen", role: "status" }, [
+      el("div", { class: "stopped-box" }, [
+        el("h2", null, "Libre Terminal has stopped"),
+        el("p", null, "The data services and this page are shut down. You can close this tab."),
+        el("p", { class: "muted" }, "To start again, use Libre Terminal in the Start menu, the Desktop icon or Start.cmd.")])]);
+    document.body.appendChild(screen);
+  }
+  T.stopTerminal = stopTerminal;
+
   async function boot() {
     S.grid = T.grid($("canvas"), $("canvas-wrap"), { onChange: function () { touch(); checkAll(); } });
     var lazy = T.debounce(checkAll, 80);
@@ -2742,6 +2824,8 @@
     $("btn-refresh").addEventListener("click", function () { S.cards.forEach(function (c) { c.refresh(true); }); T.toast("Reloading " + S.cards.length + " widgets"); });
     var rstBtn = $("btn-restart");
     if (rstBtn) rstBtn.addEventListener("click", restartServices);
+    var stopBtn = $("btn-stop");
+    if (stopBtn) stopBtn.addEventListener("click", stopTerminal);
     $("btn-more").addEventListener("click", moreMenu);
     initGoto();
     T.lists.changed = function () { S.cards.forEach(function (c) { if (c.def && c.def.symbolList) { c.redrawParams(); c.refresh(false); } }); };
@@ -2751,8 +2835,11 @@
     $("btn-expand").addEventListener("click", function () { $("sidebar").classList.remove("collapsed"); $("btn-expand").classList.add("hidden"); });
     $("btn-help").addEventListener("click", openHelp);
     var aiBtn = $("btn-ai"), keysBtn = $("btn-keys");          // not in the static demo page
+    var wsHumanBtn = $("btn-ws-human"), wsAiBtn = $("btn-ws-ai");
     if (aiBtn) aiBtn.addEventListener("click", function () { withAI(function (ai) { ai.toggleDrawer(); }); });
     if (keysBtn) keysBtn.addEventListener("click", function () { withAI(function (ai) { ai.openSettings("keys"); }); });
+    if (wsAiBtn) wsAiBtn.addEventListener("click", function () { withAI(function (ai) { ai.openWorkspace(); }); });
+    if (wsHumanBtn) wsHumanBtn.addEventListener("click", function () { if (T.ai) T.ai.closeWorkspace(); });
     document.addEventListener("keydown", function (e) {
       var typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "") || (e.target && e.target.isContentEditable);
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && String(e.key).toLowerCase() === "a" && $("btn-ai")) {

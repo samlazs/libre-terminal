@@ -49,12 +49,24 @@ DefaultDirName={code:GetDefaultDir}
 DefaultGroupName=Libre Terminal
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; 64-bit Windows only (x64, or ARM64 with x64 emulation): the data packages have no 32-bit wheels. 64-bit mode makes {cmd}
+; the native cmd.exe, so install.ps1 runs in the native PowerShell instead of the 32-bit one.
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+#if Ver >= EncodeVer(6, 7, 0)
+; Inno 6.7 turns RedirectionGuard on by default and the install/stop scripts inherit it; it then blocks the junctions
+; uv keeps for its Python (uv\python\cpython-3.12-...-none -> cpython-3.12.x-...), failing with os error 448.
+; Setup never elevates (lowest privileges), so the guard protects nothing here.
+RedirectionGuard=no
+#endif
 OutputDir={#OutputDir}
 OutputBaseFilename=Libre-Terminal-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName=Libre Terminal
+SetupIconFile={#StageDir}\terminal\static\libre-terminal.ico
+UninstallDisplayIcon={app}\terminal\static\libre-terminal.ico
 CloseApplications=no
 RestartApplications=no
 #ifdef SignTool
@@ -66,7 +78,7 @@ SignedUninstaller=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Dirs]
 Name: "{app}\local"; Flags: uninsneveruninstall
@@ -75,13 +87,20 @@ Name: "{app}\local"; Flags: uninsneveruninstall
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\Libre Terminal"; Filename: "{app}\Start.cmd"; WorkingDir: "{app}"; Comment: "Start Libre Terminal and open it in your browser"
+Name: "{group}\Libre Terminal"; Filename: "{app}\Start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\terminal\static\libre-terminal.ico"; Comment: "Start Libre Terminal and open it in your browser"
 Name: "{group}\Stop Libre Terminal"; Filename: "{app}\Stop.cmd"; WorkingDir: "{app}"; Comment: "Stop the data backends and the terminal"
 Name: "{group}\Open Data Folder"; Filename: "{app}\local"; Comment: "Watchlists, layouts, API keys and logs"
-Name: "{autodesktop}\Libre Terminal"; Filename: "{app}\Start.cmd"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autodesktop}\Libre Terminal"; Filename: "{app}\Start.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\terminal\static\libre-terminal.ico"; Comment: "Start Libre Terminal and open it in your browser"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Start.cmd"; WorkingDir: "{app}"; Description: "Start Libre Terminal now"; Flags: postinstall nowait skipifsilent shellexec
+Filename: "{app}\Start.cmd"; WorkingDir: "{app}"; Description: "Start Libre Terminal now"; Flags: postinstall nowait skipifsilent shellexec; Check: EnvironmentReady
+
+[InstallDelete]
+; An update replaces the program folders whole, so files a newer version no longer ships do not linger. Only the
+; release's own folders are listed (the folder check in [Code] refuses folders that hold anything else); never local\.
+Type: filesandordirs; Name: "{app}\terminal"
+Type: filesandordirs; Name: "{app}\scripts"
+Type: filesandordirs; Name: "{app}\config"
 
 [UninstallDelete]
 ; The environments and the program folders are made or changed outside Setup (install.ps1, in-app updates), so they are
@@ -98,12 +117,17 @@ const
   DeepestVenvPath = 171;
   MaxPathLimit = 255;
   MaxDirLen = 83;
+  { Everything the release puts at the top of the install folder (project_check.windows_release_files(), checked by
+    scripts\tests\test_installer.py), plus the environments and caches made later. Only these are removed: a file of
+    the person's own in the folder is never deleted, and then the folder itself stays. }
+  AppDirNames = '|terminal|scripts|config|.venv-v5|.venv-v4|.ruff_cache|__pycache__|';
+  AppFileNames = '|BUILD-INFO.json|READ-ME-FIRST.txt|Install.cmd|Start.cmd|Stop.cmd|Setup-Keys.cmd|LICENSE|NOTICE|README.md|install.sh|start.sh|stop.sh|setup-keys.sh|';
 
 var
-  ImportPage: TInputDirWizardPage;
+  ImportPage: TInputQueryWizardPage;
   KeepLocalData: Boolean;
-
-procedure ExitProcess(uExitCode: Integer); external 'ExitProcess@kernel32.dll stdcall';
+  InstallFailed: Boolean;
+  InstallFailCode: Integer;
 
 function LongPathsEnabled: Boolean;
 var
@@ -145,6 +169,58 @@ begin
     'Choose a shorter folder such as C:\LibreTerminal.';
 end;
 
+{ True when Dir holds a Libre Terminal (from this Setup or the ZIP): Setup may update it in place. }
+function IsAppFolder(const Dir: String): Boolean;
+begin
+  Result := FileExists(AddBackslash(Dir) + 'Start.cmd') and FileExists(AddBackslash(Dir) + 'terminal\version.py');
+end;
+
+{ True when every entry in Dir is something Setup or the uninstaller leaves there (local\, program files, unins*):
+  an empty folder, the data kept by an uninstall, or an update interrupted after [InstallDelete]. }
+function HoldsOnlyAppFiles(const Dir: String): Boolean;
+var
+  FindRec: TFindRec;
+  Key: String;
+begin
+  Result := True;
+  if FindFirst(AddBackslash(Dir) + '*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          Key := '|' + Lowercase(FindRec.Name) + '|';
+          if not ((CompareText(FindRec.Name, 'local') = 0) or (CompareText(Copy(FindRec.Name, 1, 5), 'unins') = 0) or
+                  (Pos(Key, Lowercase(AppDirNames)) > 0) or (Pos(Key, Lowercase(AppFileNames)) > 0)) then
+          begin
+            Result := False;
+            Break;
+          end;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+{ '' when Setup may install into Dir, otherwise why not. Setup replaces the program folders and the uninstaller removes
+  them, so it never installs into a folder that holds other files (Documents, the Desktop, a source checkout). }
+function FolderProblem(const Dir: String): String;
+var
+  D: String;
+begin
+  Result := '';
+  D := RemoveBackslashUnlessRoot(Dir);
+  if Length(D) <= 3 then
+    Result := 'Libre Terminal cannot be installed directly in the root of a drive. Choose a folder such as ' + AddBackslash(D) + 'LibreTerminal.'
+  else if DirExists(D + '\.git') or FileExists(D + '\.git') then
+    Result := 'This folder is a source checkout (it has a .git folder). Choose another folder for the installed copy.'
+  else if DirExists(D) and (not IsAppFolder(D)) and (not HoldsOnlyAppFiles(D)) then
+    Result := 'This folder already holds other files:' + #13#10 + D + #13#10#13#10 +
+      'Libre Terminal needs a folder of its own. Choose an empty or new folder, such as ' + D + '\LibreTerminal.';
+end;
+
 function IsInsideOneDrive(const Dir: String): Boolean;
 var
   Roots: array[0..2] of String;
@@ -161,7 +237,7 @@ begin
       Result := True;
 end;
 
-{ The folder to copy into {app}\local: the old Libre-Terminal folder (it holds local\) or the local folder itself. }
+// The folder to copy into the app's local folder: the old Libre-Terminal folder (it holds local\) or the local folder itself.
 function ResolveImportSource(const Picked: String): String;
 var
   Dir: String;
@@ -176,14 +252,35 @@ begin
     Result := Dir;
 end;
 
-procedure InitializeWizard;
+procedure ImportBrowseClick(Sender: TObject);
+var
+  Dir: String;
 begin
-  ImportPage := CreateInputDirPage(wpSelectDir, 'Import your data (optional)', 'Keep your watchlists, layouts and API keys from the ZIP version',
+  Dir := Trim(ImportPage.Values[0]);
+  if BrowseForFolder('Select the old Libre-Terminal folder (or the local folder inside it):', Dir, False) then
+    ImportPage.Values[0] := Dir;
+end;
+
+// A query page, not an input-dir page: Inno's dir page refuses an empty path, and this one is optional.
+procedure InitializeWizard;
+var
+  Browse: TNewButton;
+begin
+  ImportPage := CreateInputQueryPage(wpSelectDir, 'Import your data (optional)', 'Keep your watchlists, layouts and API keys from the ZIP version',
     'If you used the ZIP version before, select its Libre-Terminal folder (or the local folder inside it). ' +
     'Its local folder is copied into the new installation; nothing is changed or deleted in the old one. ' +
-    'Leave this empty to start fresh.', False, '');
-  ImportPage.Add('');
+    'Leave this empty to start fresh.');
+  ImportPage.Add('', False);
   ImportPage.Values[0] := ExpandConstant('{param:ImportFrom|}');
+  Browse := TNewButton.Create(ImportPage);
+  Browse.Parent := ImportPage.Surface;
+  Browse.Caption := SetupMessage(msgButtonWizardBrowse);
+  Browse.Width := ScaleX(75);
+  Browse.Height := WizardForm.NextButton.Height;
+  Browse.Left := ImportPage.SurfaceWidth - Browse.Width;
+  Browse.Top := ImportPage.Edits[0].Top + (ImportPage.Edits[0].Height - Browse.Height) div 2;
+  Browse.OnClick := @ImportBrowseClick;
+  ImportPage.Edits[0].Width := Browse.Left - ScaleX(10) - ImportPage.Edits[0].Left;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -204,9 +301,14 @@ begin
       SuppressibleMsgBox(PathTooLongMessage(Dir), mbError, MB_OK, IDOK);
       Result := False;
     end
+    else if FolderProblem(Dir) <> '' then
+    begin
+      SuppressibleMsgBox(FolderProblem(Dir), mbError, MB_OK, IDOK);
+      Result := False;
+    end
     else if IsInsideOneDrive(Dir) and (not WizardSilent) then
       Result := MsgBox('This folder is inside OneDrive, which will try to upload about 1 GB of program files and can block the install.' +
-        #13#10#13#10 + 'A folder such as C:\LibreTerminal works better. Install here anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+        (#13#10#13#10) + 'A folder such as C:\LibreTerminal works better. Install here anyway?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
   end
   else if (ImportPage <> nil) and (CurPageID = ImportPage.ID) then
   begin
@@ -238,6 +340,9 @@ begin
     Result := PathTooLongMessage(ExpandConstant('{app}'));
     Exit;
   end;
+  Result := FolderProblem(ExpandConstant('{app}'));
+  if Result <> '' then
+    Exit;
   { An update over a running install: its files are in use until the services stop. }
   StopServices(ExpandConstant('{app}'));
 end;
@@ -257,19 +362,52 @@ begin
     Exit;
   ForceDirectories(Dest);
   WizardForm.StatusLabel.Caption := 'Copying your data...';
-  { robocopy: exit codes below 8 are success; files already in the new folder are never overwritten. }
-  if Exec(ExpandConstant('{sys}\robocopy.exe'), '"' + Source + '" "' + Dest + '" /E /XC /XN /XO /R:1 /W:1 /NFL /NDL /NJH /NJS /NP',
+  { robocopy: exit codes below 8 are success; files already in the new folder are never overwritten. Only the user's data
+    is copied: the top-level run (PID files), upd (update work folders), logs and cache stay behind, and so does the
+    top-level dashboards.json, which the new version rebuilds at its first start. Full paths scope the exclusions to the
+    top level, so nested folders of the same name (ai\cache, chat\run) are still copied. }
+  if Exec(ExpandConstant('{sys}\robocopy.exe'), '"' + Source + '" "' + Dest + '" /E /XC /XN /XO' +
+    ' /XD "' + Source + '\run" "' + Source + '\upd" "' + Source + '\logs" "' + Source + '\cache" /XF "' + Source + '\dashboards.json"' +
+    ' /R:1 /W:1 /NFL /NDL /NJH /NJS /NP',
     AppDir, SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode < 8) then
     Log('Imported local data from ' + Source)
   else
     SuppressibleMsgBox('Your old data could not be copied (robocopy code ' + IntToStr(ResultCode) + '). Libre Terminal is installed without it.' +
-      #13#10#13#10 + 'You can copy the old local folder into ' + Dest + ' by hand.', mbInformation, MB_OK, IDOK);
+      (#13#10#13#10) + 'You can copy the old local folder into ' + Dest + ' by hand.', mbInformation, MB_OK, IDOK);
 end;
 
-{ Runs scripts\install.ps1 (the script Install.cmd runs) with its output in {app}\local\logs\install.log. }
+{ The last MaxLines non-empty lines of a log file, for the error dialog ('' when it cannot be read). }
+function LogTail(const FileName: String; MaxLines: Integer): String;
+var
+  Lines: TArrayOfString;
+  I, Taken: Integer;
+  Line: String;
+begin
+  Result := '';
+  if not LoadStringsFromFile(FileName, Lines) then
+    Exit;
+  Taken := 0;
+  for I := GetArrayLength(Lines) - 1 downto 0 do
+  begin
+    Line := TrimRight(Lines[I]);
+    if Trim(Line) = '' then
+      Continue;
+    if Length(Line) > 160 then
+      Line := Copy(Line, 1, 157) + '...';
+    if Result = '' then
+      Result := Line
+    else
+      Result := Line + #13#10 + Result;
+    Taken := Taken + 1;
+    if Taken >= MaxLines then
+      Break;
+  end;
+end;
+
+// Runs scripts\install.ps1 (the script Install.cmd runs) with its output in the app's local\logs\install.log.
 procedure RunInstallScript(const AppDir: String);
 var
-  LogFile, Script, Params, Msg: String;
+  LogFile, Script, Params, Msg, Tail: String;
   ResultCode: Integer;
   Started: Boolean;
 begin
@@ -278,9 +416,16 @@ begin
   Script := AppDir + '\scripts\install.ps1';
   WizardForm.StatusLabel.Caption := 'Installing Python and the data packages (2 to 5 minutes, needs an internet connection)...';
   WizardForm.FilenameLabel.Caption := LogFile;
-  { cmd /S /C "..." strips the outer quotes, so every path inside may keep its own quotes. }
-  Params := '/S /C ""powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "' + Script + '" > "' + LogFile + '" 2>&1"';
-  Started := Exec(ExpandConstant('{cmd}'), Params, AppDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  { cmd /S /C "..." strips the outer quotes, so every path inside may keep its own quotes. < NUL: a prompt in the hidden
+    window reads end-of-input at once instead of waiting forever. }
+  Params := '/S /C ""powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "' + Script + '" < NUL > "' + LogFile + '" 2>&1"';
+  { The step takes minutes with no per-file progress: a moving bar shows that Setup is still working. }
+  WizardForm.ProgressGauge.Style := npbstMarquee;
+  try
+    Started := Exec(ExpandConstant('{cmd}'), Params, AppDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  finally
+    WizardForm.ProgressGauge.Style := npbstNormal;
+  end;
   if Started and (ResultCode = 0) then
   begin
     Log('install.ps1 finished (exit code 0)');
@@ -288,17 +433,44 @@ begin
   end;
   if not Started then
     ResultCode := -1;
+  InstallFailed := True;
+  InstallFailCode := ResultCode;
   Log('install.ps1 failed (exit code ' + IntToStr(ResultCode) + ')');
-  Msg := 'Installing the Python environment failed (exit code ' + IntToStr(ResultCode) + ').' + #13#10#13#10 +
-    'The lines that say why are in:' + #13#10 + LogFile + #13#10#13#10 +
+  Tail := LogTail(LogFile, 10);
+  Msg := 'Installing the Python environment failed (exit code ' + IntToStr(ResultCode) + ').' + #13#10#13#10;
+  if Tail <> '' then
+    Msg := Msg + 'The last lines of the log:' + #13#10 + Tail + #13#10#13#10;
+  Msg := Msg + 'The full log is in:' + #13#10 + LogFile + #13#10#13#10 +
     'The usual causes are a company proxy, firewall, VPN or antivirus blocking the download, or a folder path that is too long. ' +
     'Fix that and run Setup again: it carries on where it stopped.';
   SuppressibleMsgBox(Msg, mbError, MB_OK, IDOK);
-  { Abort ends Setup with a non-zero exit code in interactive mode; ExitProcess ensures silent installs fail cleanly. }
-  if WizardSilent then
-    ExitProcess(1)
+  { Abort would do nothing here (ssPostInstall is past the point Setup can stop): the Finished page says what happened,
+    "Start now" is not offered, and Setup exits with a non-zero code (GetCustomSetupExitCode), silent or not. }
+end;
+
+function EnvironmentReady: Boolean;
+begin
+  Result := not InstallFailed;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if InstallFailed then
+    Result := 1
   else
-    Abort;
+    Result := 0;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and InstallFailed then
+  begin
+    WizardForm.FinishedHeadingLabel.Caption := 'Libre Terminal is not ready yet';
+    WizardForm.FinishedLabel.Caption := 'The program files were copied, but installing Python and the data packages failed (exit code ' +
+      IntToStr(InstallFailCode) + ').' + #13#10#13#10 + 'The log is in ' + ExpandConstant('{app}\local\logs\install.log') + '.' + #13#10#13#10 +
+      'Fix the cause (usually the network) and run Setup again, or double-click Install.cmd in ' +
+      ExpandConstant('{app}') + '. Your data is kept.';
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -310,25 +482,25 @@ begin
   end;
 end;
 
-{ Removes everything in the install folder except local\ (and the running uninstaller). }
+{ Removes the program from the install folder; local\ (and the running uninstaller) stay. }
 procedure RemoveProgramFiles(const AppDir: String);
 var
   FindRec: TFindRec;
-  Path: String;
+  Path, Key: String;
 begin
   if FindFirst(AppDir + '\*', FindRec) then
   begin
     try
       repeat
-        if (FindRec.Name <> '.') and (FindRec.Name <> '..') and (CompareText(FindRec.Name, 'local') <> 0) and
-           (CompareText(Copy(FindRec.Name, 1, 5), 'unins') <> 0) then
+        Key := '|' + Lowercase(FindRec.Name) + '|';
+        Path := AppDir + '\' + FindRec.Name;
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
         begin
-          Path := AppDir + '\' + FindRec.Name;
-          if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-            DelTree(Path, True, True, True)
-          else
-            DeleteFile(Path);
-        end;
+          if Pos(Key, Lowercase(AppDirNames)) > 0 then
+            DelTree(Path, True, True, True);
+        end
+        else if Pos(Key, Lowercase(AppFileNames)) > 0 then
+          DeleteFile(Path);
       until not FindNext(FindRec);
     finally
       FindClose(FindRec);

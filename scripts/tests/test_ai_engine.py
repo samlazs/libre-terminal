@@ -1,7 +1,7 @@
 """AI workspace engine (terminal/ai/*), offline: providers (config, CLI detection, Private Mode), the streaming HTTP
 adapters (OpenAI-compatible and Anthropic SSE, mocked) and the Cloud Privacy Notice gate, the CLI/ACP client against
 fake agents (empty external working folder, no fs/terminal capability, turn token only in the environment, permission
-auto-deny, whole-tree teardown), workspaces (CRUD, packing, 8-card cap, undo/redo, export without state.json), the
+auto-deny, whole-tree teardown), workspaces (CRUD, packing, 12-card cap, undo/redo, export without state.json), the
 SSE route with pings, cancel and disconnect, HEAD refusals, lazy import, and the MCP turn-token bridge.
 """
 
@@ -102,12 +102,13 @@ code, hs, st = jcall("GET", "/api/ai/status", headers={"Origin": ORIGIN})
 check(code == 200 and hs.get("cache-control") == "no-store", f"/api/ai/status answers no-store ({code}, {hs.get('cache-control')})")
 check("ai" in sys.modules and "chat" not in sys.modules, "terminal/ai loaded on the first /api/ai/* request, chat still not")
 
-from ai import acp_client, http_api, http_client, providers, service, tools, verify, workspaces  # noqa: E402
+from ai import acp_client, http_api, http_client, providers, service, skills, tools, verify, workspaces  # noqa: E402
 
-check(st["config"]["mode"] == "acp" and st["config"]["private_only"] is True and st["config"]["cloud_notice_accepted"] is False,
-      "default config: CLI mode, Private Mode on, cloud notice not accepted")
+check(st["config"]["mode"] == "acp" and st["config"]["private_only"] is True and st["config"]["cloud_notice_accepted"] is False
+      and st["config"]["allowed_providers"] == [] and st["connected"] is False,
+      "default config: CLI mode, Private Mode on, cloud notice not accepted, no provider auto-connected")
 check({c["id"] for c in st["clis"]} == {"claude", "agy", "gemini", "opencode", "codex-acp"}, "status lists the five CLIs")
-check(st["limits"]["cards"] == 8, "status names the 8-card limit")
+check(st["limits"]["cards"] == 12 and st["limits"]["items"] == 24, "status names the 12-card and 24-item limits")
 
 # ---- providers
 cfg = providers.load_config()
@@ -116,8 +117,10 @@ cfg = providers.save_config({"mode": "local", "local_provider": "lmstudio", "loc
 check(cfg["mode"] == "local" and json.loads(providers.config_path().read_text(encoding="utf-8"))["local_model"] == "qwen2.5-14b",
       "save_config writes local/ai/config.json")
 check(providers.config_path().resolve().is_relative_to(local_paths.AI_DIR.resolve()), "config lives under local/ai")
-for bad in ({"mode": "cloud"}, {"cli": "bash"}, {"private_only": "no"}, {"nope": 1}, {"local_model": "x\ny"},
+for bad in ({"mode": "cloud"}, {"cli": "bash"}, {"cli_effort": "turbo"}, {"cli_model": "sonnet & calc"},
+            {"private_only": "no"}, {"nope": 1}, {"local_model": "x\ny"},
             {"local_endpoint": "http://192.168.1.20:11434"}, {"local_endpoint": "file:///etc/passwd"},
+            {"allowed_providers": "acp:claude"}, {"allowed_providers": ["acp:bash"]}, {"allowed_providers": ["bogus:x"]},
             {"byok_base_url": "http://api.example.com/v1"}, {"byok_base_url": "https://user:pw@api.example.com/v1"}):
     try:
         providers.save_config(bad)
@@ -146,6 +149,29 @@ check("Us" + "ers" not in text and "someone" not in text and "home" not in text,
 check(all(set(c) == {"id", "label", "available", "command", "note"} and "/" not in c["command"] and "\\" not in c["command"]
           for c in clis), "detect_clis rows: id, label, available, bare command, note")
 check("someone" not in json.dumps(st), "the status answer carries no machine path")
+
+# Antigravity known-path discovery (official installer + T3 managed antigravity-acp) without leaking paths
+fake_home = make_tmp_dir("agy-home-")
+plat = providers._platform_tag()
+exe_name = "agy.exe" if sys.platform == "win32" else "agy"
+t3_ver = fake_home / ".t3" / "tools" / "antigravity-acp" / plat / "versions" / "rel123"
+t3_ver.mkdir(parents=True, exist_ok=True)
+(t3_ver / exe_name).write_bytes(b"")
+(fake_home / ".t3" / "tools" / "antigravity-acp" / plat / "active.json").write_text(json.dumps({"releaseId": "rel123"}), encoding="utf-8")
+found_t3 = providers.resolve_cli("agy", which=lambda _: None, search_known=True, home=fake_home, env={"LOCALAPPDATA": str(fake_home / "Local"), "APPDATA": str(fake_home / "Roaming")})
+check(found_t3 and Path(found_t3) == t3_ver / exe_name, f"resolve_cli finds T3-managed agy via active.json ({found_t3})")
+if sys.platform == "win32":
+    off_agy = fake_home / "Local" / "agy" / "bin" / "agy.exe"
+    off_agy.parent.mkdir(parents=True, exist_ok=True)
+    off_agy.write_bytes(b"")
+    found_off = providers.resolve_cli("agy", which=lambda _: None, search_known=True, home=fake_home, env={"LOCALAPPDATA": str(fake_home / "Local"), "APPDATA": str(fake_home / "Roaming")})
+    check(found_off and Path(found_off) == off_agy, f"resolve_cli prefers official %LOCALAPPDATA%\\agy\\bin\\agy.exe ({found_off})")
+cfg_allow = providers.save_config({"allowed_providers": ["acp:agy", "acp:agy", "local:ollama"], "cli_model": "gemini-4-neon", "cli_effort": "high"})
+check(cfg_allow["allowed_providers"] == ["acp:agy", "local:ollama"] and cfg_allow["cli_model"] == "gemini-4-neon" and cfg_allow["cli_effort"] == "high",
+      "allowed_providers deduplicated, cli_model and cli_effort saved")
+argv_cc = acp_client.build_command("claude", Path("lt-mcp.json"), which=lambda _: "claude", model="opus", effort="high")
+check("--model" in argv_cc and "opus" in argv_cc and "--effort" in argv_cc and "high" in argv_cc, "Claude Code argv includes --model and --effort")
+providers.save_config({"allowed_providers": [], "cli_model": "", "cli_effort": ""})
 
 asked = []
 
@@ -216,12 +242,38 @@ check([d["delta"] for e, d in events if e == "text"] == ["Let me compute. ", "Re
 r0, b0 = reqs[0]
 check(str(r0.url) == "https://openrouter.ai/api/v1/chat/completions" and r0.headers["authorization"] == "Bearer " + target["key"],
       "POST /chat/completions with the bearer key")
-check(b0["stream"] is True and b0["messages"][0] == {"role": "system", "content": "SYS"} and len(b0["tools"]) == 22
-      and b0["tools"][0]["type"] == "function", "system prompt and 22 function tools sent")
+check(b0["stream"] is True and b0.get("stream_options") == {"include_usage": True} and b0["messages"][0] == {"role": "system", "content": "SYS"} and len(b0["tools"]) == 25
+      and b0["tools"][0]["type"] == "function", "system prompt, stream_options usage, and 25 function tools sent")
 tool_msg = reqs[1][1]["messages"][-1]
 check(tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_a" and "<<<UNTRUSTED_DATA tool=calc" in tool_msg["content"],
       "tool answer sent back fenced as untrusted data")
 check(reqs[1][1]["messages"][-2]["tool_calls"][0]["function"]["name"] == "calc", "assistant tool call echoed")
+check("extra_content" not in reqs[1][1]["messages"][-2]["tool_calls"][0], "no extra_content echoed when none was sent")
+
+# ---- Gemini OpenAI-compat: thought_signature in extra_content must round-trip
+greqs = []
+SIG = {"google": {"thought_signature": "c2lnLWFiYw=="}}
+
+
+def gemini_handler(request):
+    greqs.append(json.loads(request.content))
+    if len(greqs) == 1:
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "g1", "extra_content": SIG,
+                                                    "function": {"name": "calc", "arguments": "{\"expression\": \"1+1\"}"}}]}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 1, "id": "g2",
+                                                    "function": {"name": "calc", "arguments": "{\"expression\": \"2+2\"}"}}]}}]},
+            {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}, "[DONE]"))
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+        {"choices": [{"delta": {"content": "done"}}]}, "[DONE]"))
+
+
+gtarget = dict(target, base_url="https://generativelanguage.googleapis.com/v1beta/openai", provider="gemini")
+res = http_client.run_chat(gtarget, "S", [{"role": "user", "content": "x"}], tools.tool_specs(False), execute, lambda e, d: None,
+                           threading.Event(), transport=httpx.MockTransport(gemini_handler))
+gcalls = greqs[1]["messages"][-3]["tool_calls"]
+check(res["text"] == "done" and gcalls[0].get("extra_content") == SIG and "extra_content" not in gcalls[1],
+      "Gemini thought_signature echoed on the signed tool call only")
 
 # ---- Anthropic SSE
 areqs = []
@@ -253,10 +305,173 @@ ra, ba = areqs[0]
 check(res["text"] == "It is 4." and executed == [("calc", {"expression": "2+2"})], f"Anthropic loop with input_json_delta ({res})")
 check(str(ra.url) == "https://api.anthropic.com/v1/messages" and ra.headers["x-api-key"] == atarget["key"]
       and ra.headers["anthropic-version"] == http_client.ANTHROPIC_VERSION, "Anthropic headers")
-check(ba["system"] == "SYS" and "input_schema" in ba["tools"][0] and len(ba["tools"]) == 16, "system and 16 read-only tools (no workspace)")
+check(ba["system"] == "SYS" and "input_schema" in ba["tools"][0] and len(ba["tools"]) == 17, "system and 17 read-only tools (no workspace)")
 blk = areqs[1][1]["messages"]
 check(blk[-2]["content"][-1] == {"type": "tool_use", "id": "toolu_1", "name": "calc", "input": {"expression": "2+2"}}
       and blk[-1]["content"][0]["tool_use_id"] == "toolu_1", "tool_use / tool_result pairing")
+
+# ---- Anthropic thinking (on by default on current Claude models): thinking blocks go back unchanged before tool_use,
+# whitespace-only text blocks are dropped, a smaller model output limit falls back once, a refusal never runs tools.
+treqs = []
+
+
+def _ev(*evs):
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"},
+                          content="".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in evs).encode())
+
+
+def thinking_handler(request):
+    body = json.loads(request.content)
+    treqs.append(body)
+    if body["max_tokens"] == http_client.MAX_TOKENS and len(treqs) == 1:
+        return httpx.Response(400, content=b'{"type":"error","error":{"message":"max_tokens: 32000 > 8192, the maximum for this model"}}')
+    if len(treqs) == 2:
+        return _ev(("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+                   ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "plan"}}),
+                   ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "SIGabc"}}),
+                   ("content_block_start", {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+                   ("content_block_delta", {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "\n\n"}}),
+                   ("content_block_start", {"type": "content_block_start", "index": 2, "content_block": {"type": "redacted_thinking", "data": "RDX"}}),
+                   ("content_block_start", {"type": "content_block_start", "index": 3, "content_block": {"type": "tool_use", "id": "toolu_9", "name": "calc", "input": {}}}),
+                   ("content_block_delta", {"type": "content_block_delta", "index": 3, "delta": {"type": "input_json_delta", "partial_json": "{\"expression\": \"3*3\"}"}}),
+                   ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}}), ("message_stop", {"type": "message_stop"}))
+    return _ev(("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "9."}}),
+               ("message_stop", {"type": "message_stop"}))
+
+
+executed.clear()
+res = http_client.run_chat(atarget, "SYS", [{"role": "user", "content": "3*3"}], tools.tool_specs(False), execute, lambda e, d: None,
+                           threading.Event(), transport=httpx.MockTransport(thinking_handler))
+check(treqs[0]["max_tokens"] == 32000 and treqs[1]["max_tokens"] == 8192 and treqs[2]["max_tokens"] == 8192 and res["text"] == "9.",
+      f"Anthropic output cap 32000, retried at 8192 when the model's limit is smaller, and the next step starts at 8192 ({res})")
+echo = treqs[2]["messages"][-2]["content"]
+check(echo == [{"type": "thinking", "thinking": "plan", "signature": "SIGabc"}, {"type": "redacted_thinking", "data": "RDX"},
+               {"type": "tool_use", "id": "toolu_9", "name": "calc", "input": {"expression": "3*3"}}],
+      f"thinking + redacted_thinking echoed unchanged before tool_use; whitespace text dropped ({echo})")
+
+
+lreqs = []
+
+
+def low_cap_handler(request):
+    body = json.loads(request.content)
+    lreqs.append(body["max_tokens"])
+    if body["max_tokens"] > 4096:
+        return httpx.Response(400, content=b'{"type":"error","error":{"message":"max_tokens: too large, the maximum for this model is 4096"}}')
+    return _ev(("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ok"}}),
+               ("message_stop", {"type": "message_stop"}))
+
+
+res = http_client.run_chat(atarget, "SYS", [{"role": "user", "content": "x"}], [], execute, lambda e, d: None,
+                           threading.Event(), transport=httpx.MockTransport(low_cap_handler))
+check(lreqs == [32000, 8192, 4096] and res["text"] == "ok", f"an older model with a 4096 output limit still answers ({lreqs})")
+
+
+def refusal_handler(request):
+    return _ev(("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_r", "name": "calc", "input": {}}}),
+               ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "refusal"}}), ("message_stop", {"type": "message_stop"}))
+
+
+executed.clear()
+res = http_client.run_chat(atarget, "SYS", [{"role": "user", "content": "x"}], tools.tool_specs(False), execute, lambda e, d: None,
+                           threading.Event(), transport=httpx.MockTransport(refusal_handler))
+check(res.get("stop_reason") == "refusal" and executed == [] and res["steps"] == 0, f"a refusal stops the turn without running tools ({res})")
+preqs = []
+
+
+def preamble_refusal_handler(request):
+    preqs.append(1)
+    if len(preqs) == 1:
+        return _ev(("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Let me check."}}),
+                   ("content_block_start", {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_p", "name": "calc", "input": {}}}),
+                   ("content_block_delta", {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"expression\": \"1+1\"}"}}),
+                   ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}}), ("message_stop", {"type": "message_stop"}))
+    return refusal_handler(request)
+
+
+executed.clear()
+res = http_client.run_chat(atarget, "SYS", [{"role": "user", "content": "x"}], tools.tool_specs(False), execute, lambda e, d: None,
+                           threading.Event(), transport=httpx.MockTransport(preamble_refusal_handler))
+check(res.get("stop_reason") == "refusal" and res["text"] == "" and len(executed) == 1,
+      f"a refusal after a tool step never presents the earlier preamble as the answer ({res})")
+
+# ---- DeepSeek thinking mode: reasoning_content echoed on the tool-call message, earlier turns folded into one user message
+dreqs = []
+
+
+def deepseek_handler(request):
+    dreqs.append(json.loads(request.content))
+    if len(dreqs) == 1:
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+            {"choices": [{"delta": {"reasoning_content": "Need "}}]}, {"choices": [{"delta": {"reasoning_content": "calc."}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "d1", "function": {"name": "calc", "arguments": "{\"expression\": \"1+2\"}"}}]}}]},
+            {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}, "[DONE]"))
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse({"choices": [{"delta": {"content": "3"}}]}, "[DONE]"))
+
+
+dtarget = dict(target, base_url="https://api.deepseek.com/v1", provider="deepseek")
+hist = [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}, {"role": "user", "content": "q2"}]
+res = http_client.run_chat(dtarget, "S", hist, tools.tool_specs(False), execute, lambda e, d: None, threading.Event(),
+                           transport=httpx.MockTransport(deepseek_handler))
+dm = dreqs[1]["messages"]
+check(res["text"] == "3" and [m["role"] for m in dreqs[0]["messages"]] == ["system", "user"]
+      and "assistant: a1" in dreqs[0]["messages"][1]["content"] and dreqs[0]["messages"][1]["content"].endswith("q2"),
+      "DeepSeek: earlier turns folded into the user message (no assistant message without reasoning_content)")
+check(dm[-2]["role"] == "assistant" and dm[-2].get("reasoning_content") == "Need calc.", "DeepSeek reasoning_content echoed")
+
+# ---- OpenRouter: reasoning_details fragments merged and echoed; servers that repeat index 0 for parallel calls
+oreqs = []
+
+
+def openrouter_handler(request):
+    oreqs.append(json.loads(request.content))
+    if len(oreqs) == 1:
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+            {"choices": [{"delta": {"reasoning_details": [{"type": "reasoning.text", "text": "Th", "index": 0}]}}]},
+            {"choices": [{"delta": {"reasoning_details": [{"type": "reasoning.text", "text": "ink", "index": 0, "signature": "S1"}]}}]},
+            {"choices": [{"delta": {"reasoning_details": [{"type": "reasoning.encrypted", "data": "ENC", "index": 1}]}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "o1", "function": {"name": "calc", "arguments": "{\"expression\": \"1+1\"}"}}]}}]},
+            {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "o2", "function": {"name": "calc", "arguments": "{\"expression\": \"2+2\"}"}}]}}]},
+            {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}, "[DONE]"))
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse({"choices": [{"delta": {"content": "ok"}}]}, "[DONE]"))
+
+
+executed.clear()
+res = http_client.run_chat(target, "S", [{"role": "user", "content": "x"}], tools.tool_specs(False), execute, lambda e, d: None,
+                           threading.Event(), transport=httpx.MockTransport(openrouter_handler))
+om = oreqs[1]["messages"]
+amsg = next(m for m in om if m["role"] == "assistant")
+check(amsg.get("reasoning_details") == [{"type": "reasoning.text", "text": "Think", "index": 0, "signature": "S1"},
+                                        {"type": "reasoning.encrypted", "data": "ENC", "index": 1}],
+      f"OpenRouter reasoning_details merged in order and echoed ({amsg.get('reasoning_details')})")
+check([c["id"] for c in amsg["tool_calls"]] == ["o1", "o2"] and len(executed) == 2,
+      "parallel calls that repeat index 0 stay separate calls")
+
+# continuation fragments carry no id: they follow the call their index (or, without an index, the latest call) belongs to
+calls, active = {}, {}
+frags = [{"index": 0, "id": "a", "function": {"name": "calc", "arguments": "{\"expression\": "}},
+         {"index": 0, "function": {"arguments": "\"1+1\"}"}},
+         {"index": 0, "id": "b", "function": {"name": "calc", "arguments": "{\"expression\": "}},
+         {"index": 0, "function": {"arguments": "\"2+2\"}"}},
+         {"id": "c", "function": {"name": "calc", "arguments": "{\"expression\": "}},
+         {"function": {"arguments": "\"3+3\"}"}},
+         {"index": 5, "function": {"name": "calc", "arguments": "{}"}}, {"index": 5, "id": "late"}]
+for f in frags:
+    i = http_client._call_slot(calls, active, f)
+    slot = calls.setdefault(i, {"id": None, "args": ""})
+    slot["id"] = slot["id"] or f.get("id")
+    slot["args"] += (f.get("function") or {}).get("arguments") or ""
+got = {c["id"]: c["args"] for c in calls.values()}
+check(got == {"a": '{"expression": "1+1"}', "b": '{"expression": "2+2"}', "c": '{"expression": "3+3"}', "late": "{}"},
+      f"id-less continuation fragments join their own call (repeated index 0, no index, id after the first fragment) ({got})")
+acc = []
+http_client._merge_reasoning_details(acc, [{"type": "reasoning.encrypted", "data": "A", "id": "r1", "index": 0},
+                                           {"type": "reasoning.encrypted", "data": "B", "id": "r2", "index": 0},
+                                           {"type": "reasoning.text", "text": "x"}, {"type": "reasoning.text", "text": "y"},
+                                           {"type": "reasoning.text", "text": "p", "index": 3, "signature": "S"},
+                                           {"type": "reasoning.text", "text": "q", "index": 3, "signature": "T"}])
+check([d.get("data") or d.get("text") for d in acc] == ["A", "B", "x", "y", "pq"] and acc[-1]["signature"] == "ST",
+      f"reasoning blocks with other ids or no index stay separate; signature fragments are appended ({acc})")
 
 cancel = threading.Event()
 cancel.set()
@@ -331,14 +546,16 @@ check(list(cfg_json["mcpServers"]) == ["libre-terminal"] and cfg_json["mcpServer
       "MCP config: only the Libre Terminal server")
 check("env" not in cfg_json["mcpServers"]["libre-terminal"] and "LT_TURN_TOKEN" not in cfg_text and TOKEN not in cfg_text,
       "MCP config on disk carries no token and no env")
-argv = acp_client.build_command("claude", cfgp, which=fake_which)
+argv = acp_client.build_command("claude", cfgp, which=fake_which, system_prompt_file=wd / "lt-system.txt")
 check(argv[:2] == ["/opt/bin/claude", "-p"] and "--bare" not in argv, "claude print mode, never --bare")
-for flag in ("--strict-mcp-config", "--no-session-persistence", "--include-partial-messages", "--verbose"):
+for flag in ("--strict-mcp-config", "--no-session-persistence", "--include-partial-messages", "--verbose",
+             "--disable-slash-commands", "--system-prompt-file"):
     check(flag in argv, f"claude argv has {flag}")
 check(argv[argv.index("--tools") + 1] == "" and argv[argv.index("--allowedTools") + 1] == "mcp__libre-terminal__*"
       and argv[argv.index("--setting-sources") + 1] == "project" and argv[argv.index("--output-format") + 1] == "stream-json",
       "claude: no built-in tools, only LT MCP tools allowed, project settings only")
-for cid, tail in (("agy", ["acp"]), ("gemini", ["--acp"]), ("opencode", ["acp"]), ("codex-acp", [])):
+for cid, tail in (("agy", ["acp", "--include-default-customizations=false", "--disable-telemetry"]),
+                  ("gemini", ["--acp"]), ("opencode", ["acp"]), ("codex-acp", [])):
     a = acp_client.build_command(cid, which=fake_which)
     check(a == [fake_which(cid)] + tail, f"{cid} argv {a}")
 try:
@@ -346,8 +563,13 @@ try:
     check(False, "missing CLI raises")
 except RuntimeError:
     check(True, "missing CLI raises RuntimeError")
-env = acp_client.child_env(TOKEN, port, base={"PATH": "x", "LT_TURN_TOKEN": "stale"})
-check(env["LT_TURN_TOKEN"] == TOKEN and env["TERMINAL_UI_PORT"] == str(port) and env["PATH"] == "x", "token and port only in the child env")
+env = acp_client.child_env(TOKEN, port, base={"PATH": "x", "LT_TURN_TOKEN": "stale", "T3_ACP_MCP_NODE": "1",
+                                              "T3CODE_PORT": "9", "ANTIGRAVITY_LS_URL": "http://x",
+                                              "ANTIGRAVITY_CSRF_TOKEN": "sec", "ANTIGRAVITY_AGENT": "1", "KEEP_ME": "ok"})
+check(env["LT_TURN_TOKEN"] == TOKEN and env["TERMINAL_UI_PORT"] == str(port) and env["PATH"] == "x" and env["KEEP_ME"] == "ok",
+      "token and port only in the child env, normal env preserved")
+check(not any(k in env for k in ("T3_ACP_MCP_NODE", "T3CODE_PORT", "ANTIGRAVITY_LS_URL", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_AGENT")),
+      "parent harness/IDE IPC env vars stripped from child_env")
 
 FAKE = make_tmp_dir("agents-") / "fake_agent.py"
 FAKE.write_text(r'''
@@ -394,6 +616,9 @@ while True:
         ask(902, "session/request_permission", {"sessionId": "s1", "toolCall": {"toolCallId": "a", "title": "Run shell: del *", "kind": "execute"}, "options": opts})
         ask(903, "session/request_permission", {"sessionId": "s1", "toolCall": {"toolCallId": "b", "title": "mcp__libre-terminal__company_snapshot", "kind": "fetch"}, "options": opts})
         ask(904, "session/request_permission", {"sessionId": "s1", "toolCall": {"toolCallId": "c", "title": "mcp__other__read_file", "kind": "read"}, "options": opts})
+        for st in ("pending", "in_progress", "completed", "failed"):
+            w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+                "sessionUpdate": "tool_call_update", "toolCallId": "tc1", "title": "Run mcp_libre-terminal_market_board", "status": st}}})
         for t in ("Hello ", "world"):
             w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": t}}}})
         w({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}})
@@ -405,9 +630,9 @@ def log_lines(p):
 
 
 LOG = make_tmp_dir("acp-") / "log.jsonl"
-deltas, denials = [], []
+deltas, tool_evs, denials = [], [], []
 res = acp_client.run_acp([sys.executable, str(FAKE), "normal", str(LOG)], "What is AAPL's revenue?", token=TOKEN, port=port,
-                         emit=lambda e, d: deltas.append(d.get("delta")) if e == "text" else None,
+                         emit=lambda e, d: (deltas.append(d.get("delta")) if e == "text" else tool_evs.append(d) if e == "tool" else None),
                          log=lambda ev, **f: denials.append((ev, f)), timeout=60)
 lines = log_lines(LOG)
 init = next(x["init"] for x in lines if "init" in x)
@@ -415,6 +640,9 @@ new = next(x for x in lines if "new" in x)
 answers = {x["answer"]: x["msg"] for x in lines if "answer" in x}
 check(res["text"] == "Hello world" and res["stop_reason"] == "end_turn" and res["error"] is None, f"ACP turn text ({res})")
 check(deltas == ["Hello ", "world"], "ACP chunks streamed")
+mb_statuses = [e["status"] for e in tool_evs if e.get("name") == "market_board" and e.get("tool_call_id") == "tc1"]
+check(mb_statuses == ["pending", "running", "done", "error"], f"ACP tool status normalization & clean name ({tool_evs})")
+check(any(e.get("status") == "error" and e.get("message") == "Tool call refused" for e in tool_evs), "denied permission emits error tool chip")
 check(init["clientCapabilities"] == {} and '"fs"' not in json.dumps(init) and '"terminal"' not in json.dumps(init),
       "initialize advertises no fs / terminal capability")
 srv = new["new"]["mcpServers"]
@@ -501,24 +729,26 @@ for bad, kind in (({"widgetId": "x_nope", "backend": "x"}, "not_found"), ({"widg
         check(e.kind == kind, f"refused {bad} ({e.kind}: {e})")
 ws, _ = workspaces.update_card(wid, cid, {"params": {"symbol": "NVDA"}, "w": 16})
 check(ws["items"][0]["params"]["symbol"] == "NVDA" and ws["items"][0]["w"] == 16, "update a card")
-for sym in ("MSFT", "GOOGL", "AMZN", "META", "TSLA", "NFLX"):
+check(workspaces.MAX_CARDS == 12 and workspaces.MAX_ITEMS == 24 and "kpi" in workspaces.KINDS
+      and workspaces.SIZES["kpi"] == (40, 4), "limits: 12 cards, 24 items; kpi kind full width x 4 rows")
+for sym in ("MSFT", "GOOGL", "AMZN", "META", "TSLA", "NFLX", "ORCL", "IBM", "INTC", "AMD"):
     workspaces.add_card(wid, {"widgetId": "x_snapshot", "params": {"symbol": sym}})
 ws = workspaces.get(wid)
-check(sum(1 for i in ws["items"] if i["kind"] == "card") == 8, "eight cards added")
+check(sum(1 for i in ws["items"] if i["kind"] == "card") == 12, "twelve cards added")
 try:
-    workspaces.add_card(wid, {"widgetId": "x_snapshot", "params": {"symbol": "IBM"}})
-    check(False, "ninth card refused")
+    workspaces.add_card(wid, {"widgetId": "x_snapshot", "params": {"symbol": "CSCO"}})
+    check(False, "thirteenth card refused")
 except workspaces.WorkspaceError as e:
-    check(e.kind == "limit" and "8" in str(e), "ninth live data card refused")
+    check(e.kind == "limit" and "12" in str(e), "thirteenth live data card refused")
 items = ws["items"]
 check(all(0 <= i["x"] and i["x"] + i["w"] <= 40 and i["y"] >= 0 for i in items) and not workspaces.overlaps(items), "packed, no overlap")
 check(workspaces.pack_layout(items) == workspaces.pack_layout(items), "packing is deterministic")
 ws, _ = workspaces.remove_item(wid, "c3")
-check(len(ws["items"]) == 7, "remove an item")
+check(len(ws["items"]) == 11, "remove an item")
 ws = workspaces.undo(wid)
-check(len(ws["items"]) == 8 and any(i["id"] == "c3" for i in ws["items"]), "undo restores it")
+check(len(ws["items"]) == 12 and any(i["id"] == "c3" for i in ws["items"]), "undo restores it")
 ws = workspaces.redo(wid)
-check(len(ws["items"]) == 7, "redo removes it again")
+check(len(ws["items"]) == 11, "redo removes it again")
 for _ in range(40):
     workspaces.update(wid, {"title": f"t{_}"})
 ws = workspaces.get(wid)
@@ -617,6 +847,22 @@ def sse_events(buf: bytes) -> list:
     return out
 
 
+# Opt-in connection gate: before any provider is allowed, /api/ai/chat refuses with 403 without creating a workspace or calling the runner
+called_when_blocked = []
+
+
+def blocked_runner(*_a, **_k):
+    called_when_blocked.append(True)
+    return {"text": "should not run", "stopped": None}
+
+
+ws_before = len(workspaces.list_all())
+service.RUNNER = blocked_runner
+code_blk, _, j_blk = jcall("POST", "/api/ai/chat", {"message": "Should be refused"}, headers={"Origin": ORIGIN})
+check(code_blk == 403 and j_blk.get("code") == "not_connected" and not called_when_blocked and len(workspaces.list_all()) == ws_before,
+      f"unconnected provider refused with 403 before workspace creation ({code_blk}, {j_blk})")
+
+providers.save_config({"allowed_providers": ["local:ollama"]})
 service.RUNNER = slow_runner
 _, buf = read_stream({"workspace_id": rid, "message": "What is the policy rate?"})
 head = buf.split(b"\r\n\r\n", 1)[0].decode().lower()
@@ -679,7 +925,8 @@ turn = service.new_turn(wid, port)
 os.environ["LT_TURN_TOKEN"] = turn.token
 try:
     names = [t["name"] for t in M.tool_list()]
-    check(len(names) == 22 and "workspace_add_chart" in names, "turn mode lists the 6 workspace tools too")
+    check(len(names) == 25 and {"workspace_add_chart", "workspace_get", "workspace_add_kpi_strip"} <= set(names),
+          "turn mode lists the 8 workspace tools too")
     r = M.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "company_financials",
                           "arguments": {"symbol": "AAPL", "statement": "income", "limit": 3}}}, port=port)
     fin_payload = json.loads(r["result"]["content"][0]["text"])
@@ -698,7 +945,7 @@ try:
 finally:
     os.environ.pop("LT_TURN_TOKEN", None)
     service.end_turn(turn)
-check(len(M.tool_list()) == 16 and "workspace_add_card" not in [t["name"] for t in M.tool_list()], "standalone: 16 read-only tools")
+check(len(M.tool_list()) == 17 and "workspace_add_card" not in [t["name"] for t in M.tool_list()], "standalone: 17 read-only tools")
 r = M.handle_request({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "workspace_set_brief", "arguments": {"markdown": "x"}}}, port=port)
 check(r.get("error", {}).get("code") == -32602, "standalone: workspace tools unknown")
 os.environ["LT_TURN_TOKEN"] = turn.token or "revoked-token-" + "z" * 30
@@ -716,7 +963,8 @@ import keys_api  # noqa: E402
 
 KEY = "sk-or-v1-ENGINE-" + "k" * 24
 keys_api.set_ai_key("openrouter", KEY)
-providers.save_config({"mode": "byok", "byok_provider": "openrouter", "byok_model": "test/model", "cloud_notice_accepted": True})
+providers.save_config({"mode": "byok", "byok_provider": "openrouter", "byok_model": "test/model",
+                       "cloud_notice_accepted": True, "allowed_providers": ["byok:openrouter"]})
 calls = []
 
 
@@ -744,7 +992,222 @@ check(any(e == "workspace" for e, _ in evs) and any(i["kind"] == "table" for i i
 check(calls[1]["messages"][-1]["content"].startswith("<<<UNTRUSTED_DATA tool=company_financials tool_call_id=t1>>>"), "fenced answer in the loop")
 log_text = service.log_path().read_text(encoding="utf-8")
 check(KEY not in log_text and KEY not in buf.decode("utf-8") and '"event": "tool"' in log_text, "audit log written, no key in it or the stream")
+tool_evs = [d for e, d in evs if e == "tool"]
+done_evs = [d for d in tool_evs if d.get("status") == "done"]
+check([d["detail"] for d in tool_evs if d.get("status") == "running"] == ["AAPL", "t1"]
+      and [d["detail"] for d in done_evs] == ["AAPL", "t1"] and all(isinstance(d["ms"], int) and d["ms"] >= 0 for d in done_evs),
+      f"tool events carry a short detail and ms ({tool_evs})")
+check([(t["id"], t["name"], t["detail"], t["error"]) for t in fin["tools"]] == [("t1", "company_financials", "AAPL", False),
+                                                                             ("t2", "workspace_add_table", "t1", False)],
+      f"final event lists the turn's tools ({fin.get('tools')})")
+last = workspaces.get(rid)["chat"][-1]
+check(last["role"] == "assistant" and [t["name"] for t in last["tools"]] == ["company_financials", "workspace_add_table"]
+      and last["sources"] == SEC_SRC and last["verification"] == {"checked": 3, "verified_n": 2, "unverified": ["99.9%"]}
+      and last["unverified"] == ["99.9%"] and isinstance(last["allowed_urls"], list), f"chat keeps tools, sources, verification ({last})")
 service.HTTP_TRANSPORT = None
+
+# ---- tool detail: identifiers only, never free text or a secret
+check(service.tool_detail("company_financials", {"symbol": "AAPL", "statement": "income", "period": "annual"}) == "AAPL · income · annual",
+      "detail of a financials call")
+check(service.tool_detail("calc", {"items": [{"expression": "1"}] * 3}) == "3 calcs" and service.tool_detail("calc", {"expression": "1"}) == "1 calc",
+      "detail of calc calls")
+check(service.tool_detail("sec_filing_text", {"symbol": "AAPL", "section": "mda", "year": 2024, "query": "my password is hunter2"})
+      == "AAPL · mda · 2024", "free-text query left out of the detail")
+check(service.tool_detail("query_view", {"view": "snapshot", "params": {"apikey": "sk-xyz"}}) == "snapshot", "params never in the detail")
+check(len(service.tool_detail("company_snapshot", {"symbol": "A" * 20, "view": "b" * 30, "source": "c" * 30, "mode": "d" * 30})) <= 80,
+      "detail at most 80 characters")
+check("Workspace:" in service.workspace_summary(workspaces.get(rid)) and "@0,0 " in service.workspace_summary(workspaces.get(rid)),
+      "workspace summary names each item's grid slot")
+
+# ---- playbooks (skills.match_playbook)
+check((skills.match_playbook("Show AAPL vs peers comps") or (None,))[0] == "comps", "playbook matches comps")
+check((skills.match_playbook("Summarize latest 8-K and earnings guidance") or (None,))[0] == "earnings_filings", "playbook matches earnings_filings")
+check((skills.match_playbook("What is the 2s10s slope and OIS policy path?") or (None,))[0] == "rates_macro", "playbook matches rates_macro")
+check((skills.match_playbook("Give me a morning market brief") or (None,))[0] == "market_brief", "playbook matches market_brief")
+check((skills.match_playbook("AAPL tearsheet and valuation bands") or (None,))[0] == "equity_snapshot", "playbook matches equity_snapshot")
+check(skills.match_playbook("What is 2 + 2?") is None, "playbook returns None for simple unrelated question")
+
+# ---- tools.fence structure-aware truncation
+big_rows = [{"idx": i, "ticker": f"SYM{i}", "summary": "S" * 500, "val": float(i)} for i in range(200)]
+big_payload = {"tool_call_id": "t7", "view": "board", "as_of": "2026-12-01", "currency": "USD", "sources": SEC_SRC,
+               "notes": ["note1"], "results": big_rows}
+fenced_big = tools.fence("market_board", "t7", big_payload)
+check(fenced_big.startswith("<<<UNTRUSTED_DATA tool=market_board tool_call_id=t7>>>")
+      and fenced_big.endswith("<<<END_UNTRUSTED_DATA tool_call_id=t7>>>"), "fence markers exact, no trailing prose")
+parsed_big = json.loads(fenced_big.split("\n", 1)[1].rsplit("\n<<<END_UNTRUSTED_DATA", 1)[0])
+check(parsed_big["tool_call_id"] == "t7" and parsed_big["as_of"] == "2026-12-01" and parsed_big["sources"] == SEC_SRC
+      and parsed_big["truncated"] is True and parsed_big["total_rows"] == 200 and parsed_big["shown_rows"] < 200,
+      f"structure-aware fence truncation keeps valid JSON and metadata ({parsed_big.get('shown_rows')}/{parsed_big.get('total_rows')})")
+check(len(big_payload["results"]) == 200 and len(big_payload["results"][0]["summary"]) == 500, "fence never mutates cached payload")
+quoted = 'say "x" \\ ' * 1400                     # 14,000 characters that JSON escaping grows past the fence
+paged = {"tool_call_id": "t9", "view": "sec_filing_text", "sources": SEC_SRC, "document": tools.page_text(quoted * 2, 0, 14_000)}
+pd = json.loads(tools._fit_fence(paged))["document"]
+check(pd["truncated"] and pd["has_more"] and pd["next_offset"] == len(pd["text"]) == pd["shown_chars"] < 14_000
+      and (quoted * 2)[:pd["next_offset"]] == pd["text"], f"a page trimmed by the fence resumes where it stopped ({pd['next_offset']})")
+lv = M.run_tool_local("list_views", {}, ai_mode=True)
+fenced_lv = tools.fence("list_views", "t8", dict(lv, tool_call_id="t8"))
+parsed_lv = json.loads(fenced_lv.split("\n", 1)[1].rsplit("\n<<<END_UNTRUSTED_DATA", 1)[0])
+check(len(fenced_lv) < 16_200 and 40 <= len(parsed_lv["views"]) <= lv["total"] and parsed_lv["total"] == lv["total"]
+      and (parsed_lv["count"] == len(parsed_lv["views"])) and (not parsed_lv.get("truncated") or (parsed_lv["has_more"] is True
+      and parsed_lv["next_offset"] == len(parsed_lv["views"]))), f"list_views fence keeps views, pages the rest ({len(parsed_lv['views'])})")
+
+# ---- http_client: Anthropic cache_control, concurrent read-only tools, old-tool-result compaction
+cache_reqs = []
+
+
+def anthropic_cache_handler(request):
+    body = json.loads(request.content)
+    cache_reqs.append(body)
+    evs = [
+        ("message_start", {"type": "message_start", "message": {"id": "m1", "usage": {"input_tokens": 120, "cache_read_input_tokens": 80}}}),
+        ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Cached ok."}}),
+        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 12}}),
+        ("message_stop", {"type": "message_stop"}),
+    ]
+    raw = "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in evs).encode()
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=raw)
+
+
+cres = http_client.run_chat(atarget, "STATIC_SYS", [{"role": "user", "content": "hi"}], tools.tool_specs(False),
+                            execute, lambda e, d: None, threading.Event(), transport=httpx.MockTransport(anthropic_cache_handler),
+                            dynamic_system="Workspace: Test")
+check(isinstance(cache_reqs[0]["system"], list) and cache_reqs[0]["system"][0]["cache_control"] == {"type": "ephemeral"}
+      and cache_reqs[0]["system"][1] == {"type": "text", "text": "Workspace: Test"}
+      and cache_reqs[0]["messages"][-1]["content"] == [{"type": "text", "text": "hi", "cache_control": {"type": "ephemeral"}}]
+      and cache_reqs[0]["tools"][-1]["cache_control"] == {"type": "ephemeral"}, "Anthropic prompt caching blocks set (system, tools, latest user)")
+check(cres.get("usage") == {"input_tokens": 120, "output_tokens": 12, "cache_read_input_tokens": 80}, f"usage collected ({cres.get('usage')})")
+
+# Local OpenAI target does NOT send stream_options
+local_reqs = []
+http_client.run_chat(
+    {"api": "openai", "base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:14b", "key": None, "provider": "ollama", "cloud": False},
+    "SYS", [{"role": "user", "content": "hi"}], [], execute, lambda e, d: None, threading.Event(),
+    transport=httpx.MockTransport(lambda req: local_reqs.append(json.loads(req.content)) or httpx.Response(200, content=sse({"choices": [{"delta": {"content": "ok"}}]}, "[DONE]"))),
+)
+check("stream_options" not in local_reqs[0], "local ollama endpoint omits stream_options")
+
+# Concurrent read-only tool calls + old-tool-result compaction at step >= 5 (no raw JSON preview slicing)
+multi_reqs = []
+active_now, max_conc = [0], [0]
+conc_lock = threading.Lock()
+
+
+def multi_step_handler(request):
+    body = json.loads(request.content)
+    multi_reqs.append(body)
+    step = len(multi_reqs)
+    if step == 1:
+        tcs = [{"index": 0, "id": "c1", "function": {"name": "calc", "arguments": json.dumps({"expression": "1+1"})}},
+               {"index": 1, "id": "c2", "function": {"name": "calc", "arguments": json.dumps({"expression": "2+2"})}}]
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"tool_calls": tcs}}]}, "[DONE]"))
+    if step in (2, 3, 4):
+        tcs = [{"index": 0, "id": f"c{step + 1}", "function": {"name": "calc", "arguments": json.dumps({"expression": f"{step}+1"})}}]
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"tool_calls": tcs}}]}, "[DONE]"))
+    return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "Done."}}]}, "[DONE]"))
+
+
+def slow_big_exec(name, args):
+    with conc_lock:
+        active_now[0] += 1
+        max_conc[0] = max(max_conc[0], active_now[0])
+    time.sleep(0.08)
+    with conc_lock:
+        active_now[0] -= 1
+    payload = {"tool_call_id": "t1", "view": "board", "as_of": "2026-12-01", "currency": "USD", "total_rows": 5,
+               "results": [{"period": "2026-Q1", "revenue": 123456789}], "pad": "X" * 3500}
+    return "t1", tools.fence(name, "t1", payload), False
+
+
+mres = http_client.run_chat(target, "SYS", [{"role": "user", "content": "multi"}], tools.tool_specs(True),
+                            slow_big_exec, lambda e, d: None, threading.Event(), transport=httpx.MockTransport(multi_step_handler))
+check(mres["text"] == "Done." and max_conc[0] >= 2, f"read-only tool calls ran concurrently (max_conc={max_conc[0]})")
+step3_c1 = next(m for m in multi_reqs[2]["messages"] if m.get("role") == "tool" and m.get("tool_call_id") == "c1")
+check('"compacted":true' not in step3_c1["content"], "step 1 tool result stays full at step 3 (last 3 steps kept)")
+step5_msgs = multi_reqs[4]["messages"]
+old_tool_msg = next(m for m in step5_msgs if m.get("role") == "tool" and m.get("tool_call_id") == "c1")
+recent_tool_msg = next(m for m in step5_msgs if m.get("role") == "tool" and m.get("tool_call_id") == "c4")
+old_parsed = json.loads(old_tool_msg["content"].split("\n", 1)[1].rsplit("\n<<<END_UNTRUSTED_DATA", 1)[0])
+check(old_parsed.get("compacted") is True and "preview" not in old_parsed and old_parsed.get("columns") == ["period", "revenue"]
+      and '"compacted":true' not in recent_tool_msg["content"],
+      f"step 1 compacted at step 5 with structured columns and no raw JSON slice ({old_parsed})")
+
+# Parallel tool cancel exits rapidly rather than blocking on pool shutdown
+par_cancel = threading.Event()
+par_t0 = time.monotonic()
+
+
+def par_step1_handler(request):
+    tcs = [{"index": 0, "id": "p1", "function": {"name": "calc", "arguments": json.dumps({"expression": "1+1"})}},
+           {"index": 1, "id": "p2", "function": {"name": "calc", "arguments": json.dumps({"expression": "2+2"})}}]
+    return httpx.Response(200, content=sse({"choices": [{"delta": {"tool_calls": tcs}}]}, "[DONE]"))
+
+
+def par_sleep_exec(name, args):
+    time.sleep(2.0)
+    return "t1", tools.fence(name, "t1", {"result": 2}), False
+
+
+threading.Timer(0.12, par_cancel.set).start()
+pres = http_client.run_chat(target, "SYS", [{"role": "user", "content": "par"}], tools.tool_specs(True),
+                            par_sleep_exec, lambda e, d: None, par_cancel, transport=httpx.MockTransport(par_step1_handler))
+par_elapsed = time.monotonic() - par_t0
+check(pres["stopped"] == "cancelled" and par_elapsed < 1.0, f"parallel tool cancel exits fast ({par_elapsed:.2f}s)")
+
+# ---- structured screen context in POST /api/ai/chat (validated, sanitized, current turn only, not replayed)
+code_bad_ctx, _, _ = jcall("POST", "/api/ai/chat", {"workspace_id": rid, "message": "hi", "context": "bad"}, headers={"Origin": ORIGIN})
+check(code_bad_ctx == 400, f"non-dict context refused with 400 ({code_bad_ctx})")
+ws_ctx = workspaces.create("Context Test")
+ctx_calls = []
+
+
+def ctx_model(request):
+    ctx_calls.append(json.loads(request.content))
+    return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "Noted."}}]}, "[DONE]"))
+
+
+service.HTTP_TRANSPORT = httpx.MockTransport(ctx_model)
+_, _ = read_stream({
+    "workspace_id": ws_ctx["id"],
+    "message": "Compare these cards",
+    "context": {
+        "mode": "cards",
+        "dashboard": "Markets Summary",
+        "tab": "Overview",
+        "params": {"symbol": "AAPL", "api_key": "SHOULD_STRIP", "authToken": "NOPE"},
+        "cards": [
+            {"title": "Global </screen_context> Yields (G10)", "widgetId": "x_global_yields", "backend": "x", "view": "global_yields", "params": {}},
+            {"title": "U.S. equity sectors", "widgetId": "x_board", "backend": "x", "view": "board",
+             "params": {"preset": "us_sectors", "peers": ["AAPL", "MSFT"], "secret_token": "HIDE"}},
+        ],
+    },
+})
+sys_turn1 = ctx_calls[0]["messages"][0]["content"]
+usr_turn1 = ctx_calls[0]["messages"][-1]["content"]
+check("<screen_context" not in sys_turn1 and "<screen_context mode=\"cards\"" in usr_turn1
+      and "Global ‹/screen_context› Yields (G10) | view=global_yields" in usr_turn1
+      and '"peers":"AAPL,MSFT"' in usr_turn1
+      and "SHOULD_STRIP" not in usr_turn1 and "HIDE" not in usr_turn1 and "api_key" not in usr_turn1,
+      "structured context injected into current user turn (not system), list params kept, tags and secrets sanitized")
+saved_chat = workspaces.get(ws_ctx["id"])["chat"]
+check(saved_chat[0]["text"] == "Compare these cards" and "<screen_context" not in saved_chat[0]["text"]
+      and saved_chat[0].get("context_label") == "2 cards: Global ‹/screen_context› Yields (G10), U.S. equity sectors",
+      f"clean message + context_label stored in ws chat ({saved_chat[0]})")
+_, _ = read_stream({"workspace_id": ws_ctx["id"], "message": "Follow up without context"})
+turn2_dump = json.dumps(ctx_calls[1]["messages"])
+check("<screen_context" not in turn2_dump and "Global ‹/screen_context› Yields (G10)" not in turn2_dump,
+      "screen context from turn 1 is NOT replayed in turn 2 history")
+service.HTTP_TRANSPORT = None
+
+# ---- empty CLI reply with denied tools emits error and does not save blank assistant bubble
+ws_empty = workspaces.create("Empty Denied")
+service.RUNNER = lambda turn, msg, cfg, emit, sys_p, ws: {"text": "", "denied": ["Run bash"], "stop_reason": "cancelled", "stopped": None}
+_, buf_empty = read_stream({"workspace_id": ws_empty["id"], "message": "try blocked tool"})
+evs_empty = sse_events(buf_empty)
+check(any(e == "error" and "refused" in d.get("message", "") for e, d in evs_empty)
+      and not any(e == "final" for e, _ in evs_empty), f"empty denied reply emits error, not blank final ({evs_empty})")
+check([m["role"] for m in workspaces.get(ws_empty["id"])["chat"]] == ["user"], "no empty assistant reply persisted")
+service.RUNNER = None
+
 turn_dir = acp_client.prepare_workdir("turn-cleanup")
 acp_client.cleanup_workdir(turn_dir)
 check(not turn_dir.exists(), "per-turn workdir cleaned")

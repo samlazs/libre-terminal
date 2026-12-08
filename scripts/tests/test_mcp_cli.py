@@ -47,12 +47,37 @@ def fake_policy(currency="USD", **_):
             "notes": ["Implied from overnight index swaps."]}
 
 
+FIN_SEC = [{"period_ending": "2024-09-28", "fiscal_year": 2024, "fiscal_period": "FY", "total_revenue": 391035.0,
+            "total_operating_income": 123216.0, "diluted_eps": 6.08, "net_income": 93736.0, "source_provider": "sec"}]
+FIN_YF = [{"period_ending": "2024-12-31", "fiscal_year": 2024, "fiscal_period": "FY", "total_revenue": 100000.0,
+           "operating_income": 25000.0, "diluted_earnings_per_share": 3.50, "net_income": None, "source_provider": "yfinance"}]
+# a wide SEC row: 20 numeric line items (more than 15), so compact rows keep metadata + canonical keys only
+FIN_WIDE = [dict({"period_ending": "2024-09-28", "fiscal_period": "FY", "total_revenue": 391035.0, "total_operating_income": 123216.0,
+                  "net_interest_income": 5.0}, **{f"line_{i}": float(i) for i in range(17)})]
+
+
+def fake_financials(symbol="AAPL", statement="income", period="annual", source="auto", limit=10):
+    seen["financials"] = dict(symbol=symbol, statement=statement, period=period, source=source, limit=limit)
+    rows = {"SECX": FIN_SEC, "YFX.DE": FIN_YF, "WIDE": FIN_WIDE}.get(symbol, FIN_SEC)
+    return {"results": rows, "as_of": rows[0]["period_ending"], "currency": "USD", "convention": "USD millions", "sources": SRC}
+
+
+def fake_news(subject="", symbol="", mode="top", feeds="all", hours="", limit="", **_):
+    seen["news"] = dict(subject=subject, feeds=feeds, hours=hours, limit=limit)
+    rows = [{"title": "Fed holds rates", "url": "https://example.org/a", "source": "Fed", "author": "Fed", "body": "https://example.org/a",
+             "tag": "Official", "excerpt": "", "tier": 1, "score": 0.0, "date": "2026-11-27T10:00:00Z"},
+            {"title": "Oil jumps on supply cut", "url": "https://example.org/b", "source": "Wire", "author": "Wire", "body": "",
+             "tag": "", "excerpt": "Also: OPEC", "tier": 2, "score": 1.5, "date": "2026-11-27T09:00:00Z"}]
+    return {"results": rows, "as_of": "2026-11-27", "sources": [{"name": "Terminal news", "detail": "fixture", "url": ""}]}
+
+
 def fake_boom(**_):
     raise composite.CompositeError("Upstream refused https://api.example.org/q?apikey=SECRETSECRET123 (HTTP 500)", kind="upstream")
 
 
 composite.ROUTES.update({"snapshot": fake_snapshot, "consensus": fake_consensus, "valuation_bands": fake_bands,
-                         "policy_path_table": fake_policy, "boom_view": fake_boom})
+                         "policy_path_table": fake_policy, "boom_view": fake_boom, "financials": fake_financials,
+                         "news": fake_news})
 
 
 class Srv(server.ThreadingHTTPServer):
@@ -93,10 +118,14 @@ check(rpc("tools/call", {"name": "company_snapshot", "arguments": "AAPL"})["erro
 
 tools = rpc("tools/list")["result"]["tools"]
 names = [t["name"] for t in tools]
-check(len(tools) == 16 and len(set(names)) == 16, f"16 tools listed ({names})")
+check(len(tools) == 17 and len(set(names)) == 17, f"17 tools listed ({names})")
 check(set(names) == {"list_views", "query_view", "company_snapshot", "company_comps", "company_consensus", "company_earnings",
                      "company_valuation", "market_board", "global_yields", "policy_path", "bond_lookup", "market_news",
-                     "find_widgets", "company_financials", "sec_8k", "calc"}, "tool names (read-only: no workspace tools without a turn token)")
+                     "find_widgets", "company_financials", "sec_8k", "sec_filing_text", "calc"},
+      "tool names (read-only: no workspace tools without a turn token)")
+by_tool = {t["name"]: t for t in tools}
+check(by_tool["calc"]["inputSchema"].get("required") is None and by_tool["calc"]["inputSchema"]["properties"]["items"]["maxItems"] == 25,
+      "calc: expression or items (no required argument), batch of at most 25")
 for t in tools:
     s = t["inputSchema"]
     ok = (s.get("type") == "object" and isinstance(s.get("properties"), dict) and set(s.get("required", [])) <= set(s["properties"])
@@ -124,6 +153,96 @@ check(any(p.get("options") for p in by["policy_path_table"]["params"]), "params 
 check(all(v["category"] and v["name"] for v in views["views"]), "every view has a name and category")
 res, few = call("list_views", {"category": "rates"})
 check(0 < len(few["views"]) < len(views["views"]) and all("rates" in v["category"].lower() for v in few["views"]), "category filter")
+n_all = len(M.catalog())
+check(views["total"] == n_all and views["count"] == len(views["views"]) == min(n_all, 60) and views["offset"] == 0
+      and views["has_more"] is (n_all > 60), f"list_views page: count, total, offset, has_more ({views['count']}/{views['total']})")
+full_size = len(json.dumps(M.list_views({"compact": False}), separators=(",", ":")))
+compact_size = len(json.dumps(views, separators=(",", ":")))
+check(compact_size < 0.65 * full_size, f"compact list_views is much smaller than the full catalog ({compact_size} vs {full_size} chars)")
+check(all("description" not in p for v in views["views"] for p in v["params"]) and all(len(v["description"]) <= 80 for v in views["views"]),
+      "compact: no parameter descriptions, descriptions cut to 80")
+check(all(len(p.get("options", [])) <= 12 and (("options_count" in p) == (p.get("options_count", 0) > 12)) for v in views["views"] for p in v["params"]),
+      "compact: at most 12 options, options_count when there are more")
+long_opts = next(((v, p) for v in M.catalog() for p in v["params"] if len(p.get("options") or []) > 12), None)
+if long_opts:
+    cv = M._compact_view(long_opts[0])
+    cp = next(p for p in cv["params"] if p["name"] == long_opts[1]["name"])
+    check(cp["options"] == long_opts[1]["options"][:12] and cp["options_count"] == len(long_opts[1]["options"]), "options cut to 12 + count")
+check(M._compact_view({"view": "v", "name": "V", "category": "c", "coverage": "general", "description": "d",
+                       "params": [{"name": "a", "default": None, "description": "long"}]})["params"] == [{"name": "a"}], "a None default omitted")
+res, full = call("list_views", {"compact": False, "limit": 2})
+check(full["count"] == 2 and full["has_more"] and any("description" in p for v in M.catalog() for p in v["params"]), "compact=False: full entries")
+res, pg2 = call("list_views", {"offset": 2, "limit": 3})
+check([v["view"] for v in pg2["views"]] == [v["view"] for v in M.catalog()[2:5]] and pg2["offset"] == 2, "offset pages through")
+res, kq = call("list_views", {"query": "policy path"})
+check(kq["views"] and all("policy" in (v["view"] + v["name"] + v["description"]).lower() for v in kq["views"])
+      and any(v["view"] == "policy_path_table" for v in kq["views"]), f"keyword query ({[v['view'] for v in kq['views']]})")
+res, bad = call("list_views", {"limit": 201})
+check(res["isError"], "list_views limit over 200 refused")
+
+# ---- compact rows: None / "" dropped inside rows, 0 and False kept, top level untouched
+cp = M.compact_payload("x", {"results": [{"a": None, "b": "", "c": 0, "d": 0.0, "e": False, "f": "x"}], "as_of_na": None,
+                             "sources": []}, compact=True)
+check(cp["results"] == [{"c": 0, "d": 0.0, "e": False, "f": "x"}] and cp["nulls_omitted"] is True and "as_of_na" in cp,
+      "compact: None and empty text dropped from rows (0, 0.0, False kept), nulls_omitted, top-level None kept")
+cp = M.compact_payload("x", {"results": [{"a": 1}], "sources": []}, compact=True)
+check("nulls_omitted" not in cp, "nothing dropped: no nulls_omitted flag")
+cp = M.compact_payload("x", {"results": [{"a": None}], "sources": []})
+check(cp["results"] == [{"a": None}], "compact_payload default (CLI) keeps rows verbatim")
+res, nw = call("market_news", {})
+check(not res["isError"] and all("author" not in r and "body" not in r for r in nw["results"]) and nw["results"][0]["url"]
+      and nw["results"][0]["source"] == "Fed" and nw["nulls_omitted"] is True, "news compact: author/body dropped, url + source kept")
+res, nw = call("market_news", {"query": "OIL", "feeds": "all", "hours": 48, "limit": 5})
+check(not res["isError"] and [r["title"] for r in nw["results"]] == ["Oil jumps on supply cut"] and seen["news"]["feeds"] == "all"
+      and seen["news"]["hours"] == "48" and seen["news"]["limit"] == "100" and "query" not in seen["news"]
+      and any("Filtered" in n and "1 of 2" in n for n in nw["notes"]), "news query: post-filtered, case-insensitive, noted; feeds/hours passed")
+res, bad = call("market_news", {"feeds": "banks"})
+check(res["isError"], "news feeds outside the enum refused")
+res, bad = call("market_news", {"hours": 400})
+check(res["isError"], "news hours over 336 refused")
+
+# ---- company_financials: canonical keys across SEC and Yahoo rows, raw view untouched
+res, fs = call("company_financials", {"symbol": "SECX"})
+r0 = fs["results"][0]
+check(not res["isError"] and seen["financials"]["limit"] == "5", f"default limit 5 in MCP mode ({seen['financials']})")
+check(r0["revenue"] == 391035.0 and r0["operating_income"] == 123216.0 and r0["diluted_eps"] == 6.08
+      and r0["total_revenue"] == 391035.0 and r0["total_operating_income"] == 123216.0, "SEC row: canonical keys added, raw kept")
+res, fy = call("company_financials", {"symbol": "YFX.DE", "statement": "income", "limit": 3})
+y0 = fy["results"][0]
+check(y0["revenue"] == 100000.0 and y0["operating_income"] == 25000.0 and y0["diluted_eps"] == 3.5
+      and y0["diluted_earnings_per_share"] == 3.5 and "net_income" not in y0 and fy["nulls_omitted"] is True
+      and seen["financials"]["limit"] == "3", "Yahoo row: same canonical keys, a missing number never made up")
+check("revenue" not in FIN_SEC[0] and "diluted_eps" not in FIN_YF[0] and "revenue" not in FIN_YF[0], "fixture rows never mutated")
+raw = M.query("financials", {"symbol": "SECX"}, port=port)
+check("revenue" not in raw["results"][0] and "operating_income" not in raw["results"][0], "/x/financials answers the raw rows")
+res, fw_ = call("company_financials", {"symbol": "WIDE"})
+w0 = fw_["results"][0]
+check(set(w0) == {"period_ending", "fiscal_period", "revenue", "operating_income", "net_interest_income"}
+      and w0["revenue"] == 391035.0 and {"line_3", "total_revenue", "total_operating_income"} <= set(fw_["available_fields"])
+      and "revenue" not in fw_["available_fields"] and any("available_fields" in n for n in fw_["notes"]),
+      f"wide row projected to metadata + canonical + key lines ({sorted(w0)})")
+res, fw2 = call("company_financials", {"symbol": "WIDE", "compact": False})
+check(len(fw2["results"][0]) == 22 + 2 and "available_fields" not in fw2, "compact=False keeps every line item")
+res, ff = call("company_financials", {"symbol": "WIDE", "fields": "revenue, line_3,nope"})
+check(set(ff["results"][0]) == {"period_ending", "fiscal_period", "revenue", "line_3"} and any("nope" in n for n in ff["notes"]),
+      "fields: metadata + asked fields, a missing one named")
+res, ff = call("company_financials", {"symbol": "SECX", "fields": ["revenue", "diluted_eps"]})
+check(set(ff["results"][0]) == {"period_ending", "fiscal_year", "fiscal_period", "source_provider", "revenue", "diluted_eps"}, "fields as a list")
+res, bad = call("company_financials", {"symbol": "SECX", "fields": "a b"})
+check(res["isError"] and "field" in bad["error"]["message"], "bad field name refused")
+res, bad = call("company_financials", {"symbol": "SECX", "fields": [f"f{i}" for i in range(31)]})
+check(res["isError"], "more than 30 fields refused")
+small = [{"period": "FY2024", "revenue": 1.0}]
+out, av = M.financials_post({"results": small, "sources": []}, "income")
+check(out["results"] == small and out["results"][0] is not small[0] and av == [], "simple rows (<= 15 numbers) verbatim, as copies")
+bal = dict({f"line_{i}": float(i) for i in range(20)}, period_ending="2025-09-27", total_equity=None, total_common_equity=62e9)
+check(M.canonical_row(bal, "balance")["total_equity"] == 62e9 and bal["total_equity"] is None,
+      "a null canonical key is filled from its alias (input row untouched)")
+check(M.canonical_row({"total_equity": 70e9, "total_common_equity": 62e9}, "balance")["total_equity"] == 70e9,
+      "a reported canonical value is never overwritten by an alias")
+out, av = M.financials_post({"results": [bal], "sources": []}, "balance")
+check(out["results"][0]["total_equity"] == 62e9 and "line_3" not in out["results"][0] and "total_common_equity" in av,
+      "compact balance rows keep total_equity from total_common_equity when the raw key is null")
 
 # ---- views through the real server
 res, snap = call("company_snapshot", {"symbol": "MSFT"})
@@ -279,7 +398,7 @@ for argv in ([LAUNCHER, "mcp", "--ui-port", str(port)], [str(ROOT / "terminal" /
     p = subprocess.run([sys.executable, *argv], input=feed.encode("utf-8"), capture_output=True, env=env, timeout=120)
     got = [json.loads(x) for x in p.stdout.decode("utf-8").splitlines()]
     check(p.returncode == 0 and [g["id"] for g in got] == [1, 2, 3], f"{argv[0].rsplit(chr(92), 1)[-1]} mcp over stdio ({p.stderr[-300:]!r})")
-    check(len(got[1]["result"]["tools"]) == 16 and not got[2]["result"]["isError"], "tools listed and called over stdio")
+    check(len(got[1]["result"]["tools"]) == 17 and not got[2]["result"]["isError"], "tools listed and called over stdio")
 
 # ---- MCP config example
 cfg = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-8"))

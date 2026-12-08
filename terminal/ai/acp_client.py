@@ -31,6 +31,8 @@ import time
 from pathlib import Path
 
 import local_paths
+import mcp_server
+import redact
 
 from . import providers
 
@@ -41,6 +43,23 @@ ACP_PROTOCOL = 1
 TURN_TIMEOUT = 180.0
 MCP_SERVER = Path(__file__).resolve().parent.parent / "mcp_server.py"
 _DENY_KINDS = frozenset({"edit", "delete", "move", "execute", "switch_mode"})
+_KNOWN_LT_TOOLS = frozenset(mcp_server.TOOLS) | frozenset(mcp_server.WORKSPACE_TOOLS)
+_LT_PREFIXES = (
+    "mcp__libre-terminal__", "mcp_libre-terminal_",
+    "mcp__libre_terminal__", "mcp_libre_terminal_",
+    "libre-terminal/", "libre-terminal:", "libre-terminal__", "libre-terminal.",
+)
+_LT_SERVERS = frozenset({"libre-terminal", "libre_terminal"})
+_FORBIDDEN_INPUT_KEYS = frozenset({"command", "CommandLine", "cmd", "script", "argv", "file_path", "filepath"})
+_VERB_RE = re.compile(r"^(?:run|call|use)\s+", re.I)
+_TRAIL_ARGS_RE = re.compile(r"\s*\([^)]*\)$")
+_ACP_STATUS = {"pending": "pending", "in_progress": "running", "completed": "done", "failed": "error", "cancelled": "error"}
+_STRIP_ENV_PREFIXES = ("T3_ACP_MCP_", "T3CODE_", "ANTIGRAVITY_LS_")
+_STRIP_ENV_EXACT = frozenset({
+    "LT_TURN_TOKEN", "TERMINAL_UI_PORT",
+    "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID",
+    "ANTIGRAVITY_SOURCE_METADATA", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_AGENTAPI_EXE",
+})
 _WIN = sys.platform == "win32"
 
 
@@ -111,28 +130,43 @@ def write_mcp_config(folder: Path) -> Path:
     return p
 
 
-def build_command(cli_id: str, mcp_config: Path | None = None, which=shutil.which) -> list:
-    """The argv of one CLI (resolved on PATH). Raises RuntimeError when it is not installed."""
+def build_command(cli_id: str, mcp_config: Path | None = None, which=None, *, model: str = "", effort: str = "",
+                  system_prompt_file: Path | None = None) -> list:
+    """The argv of one CLI (resolved on PATH or standard install locations). Raises RuntimeError when not installed."""
     spec = providers.CLIS.get(cli_id)
     if spec is None:
         raise RuntimeError(f"Unknown CLI {cli_id!r}.")
-    exe = which(spec["exe"])
+    exe = providers.resolve_cli(cli_id, which=which)
     if not exe:
-        raise RuntimeError(f"{spec['label']} ({spec['exe']}) is not installed or not on PATH.")
+        raise RuntimeError(f"{spec['label']} ({spec['exe']}) is not installed or not found.")
+    model = (model or "").strip()
+    effort = (effort or "").strip()
     if spec["kind"] == "stream-json":
         if mcp_config is None:
             raise RuntimeError("Claude Code needs the MCP config file.")
-        return [exe, "-p", "--output-format", "stream-json", "--verbose",
+        argv = [exe, "-p", "--output-format", "stream-json", "--verbose",
                 "--include-partial-messages", "--strict-mcp-config", "--mcp-config", str(mcp_config), "--tools", "",
-                "--allowedTools", f"{TOOL_PREFIX}*", "--no-session-persistence", "--setting-sources", "project"]
-    return [exe, *spec.get("args", [])]
+                "--allowedTools", f"{TOOL_PREFIX}*", "--no-session-persistence", "--setting-sources", "project",
+                "--disable-slash-commands"]
+        if system_prompt_file is not None:
+            argv += ["--system-prompt-file", str(system_prompt_file)]
+        if model:
+            argv += ["--model", model]
+        if effort:
+            argv += ["--effort", effort]
+        return argv
+    argv = [exe, *spec.get("args", [])]
+    if cli_id == "gemini" and model:
+        argv += ["--model", model]
+    return argv
 
 
 def child_env(token: str, port: int, base: dict | None = None) -> dict:
     """The CLI's environment: the owner's (for its own sign-in), plus the turn token and the UI port."""
     env = dict(os.environ if base is None else base)
     for k in list(env):
-        if k.upper() in ("LT_TURN_TOKEN", "TERMINAL_UI_PORT"):
+        ku = k.upper()
+        if ku in _STRIP_ENV_EXACT or ku.startswith(_STRIP_ENV_PREFIXES):
             env.pop(k)
     env["LT_TURN_TOKEN"] = token
     env["TERMINAL_UI_PORT"] = str(int(port))
@@ -180,19 +214,64 @@ def kill_tree(proc) -> None:
 
 
 # ------------------------------------------------------------------ permissions
+def extract_lt_tool(name, *, allow_verb: bool = False) -> str | None:
+    """Extract a known Libre Terminal MCP tool name from `name`, or None."""
+    s = str(name or "").strip()
+    if not s:
+        return None
+    if allow_verb:
+        s = _VERB_RE.sub("", s)
+        s = _TRAIL_ARGS_RE.sub("", s).strip()
+    for pfx in _LT_PREFIXES:
+        if s.startswith(pfx):
+            core = s[len(pfx):]
+            return core if core in _KNOWN_LT_TOOLS else None
+    return None
+
+
 def is_lt_tool(name) -> bool:
-    n = str(name or "")
-    return n.startswith(TOOL_PREFIX) or n.startswith(f"{MCP_NAME}/") or n.startswith(f"{MCP_NAME}__")
+    return extract_lt_tool(name, allow_verb=False) is not None
+
+
+def clean_tool_name(name) -> str:
+    """Normalize a CLI tool label to the bare Libre Terminal tool name for SSE chips."""
+    extracted = extract_lt_tool(name, allow_verb=True)
+    if extracted:
+        return extracted
+    s = _VERB_RE.sub("", str(name or "").strip())
+    for pfx in _LT_PREFIXES:
+        if s.startswith(pfx):
+            s = s[len(pfx):]
+            break
+    return redact.redact(s)[:120]
 
 
 def permission_decision(params) -> tuple:
     """(allowed, ACP result) for a session/request_permission: only Libre Terminal MCP tools are allowed."""
     params = params if isinstance(params, dict) else {}
     tc = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
-    names = [tc.get("title"), tc.get("name"), (tc.get("rawInput") or {}).get("tool") if isinstance(tc.get("rawInput"), dict) else None]
     meta = tc.get("_meta") if isinstance(tc.get("_meta"), dict) else {}
-    names += [meta.get("toolName"), meta.get("tool_name")]
-    allowed = tc.get("kind") not in _DENY_KINDS and any(is_lt_tool(n) for n in names if n) and not tc.get("locations")
+    raw_input = tc.get("rawInput") if isinstance(tc.get("rawInput"), dict) else None
+    allowed = False
+    if tc.get("kind") not in _DENY_KINDS and not tc.get("locations"):
+        servers = [meta.get(k) for k in ("mcpServer", "serverName", "server") if meta.get(k) not in (None, "")]
+        if not servers or all(str(s) in _LT_SERVERS for s in servers):
+            structured = [tc.get("name"), meta.get("toolName"), meta.get("tool_name"),
+                          raw_input.get("tool") if raw_input else None]
+            present = [n for n in structured if n not in (None, "")]
+            matched = None
+            if present:
+                extracted = [extract_lt_tool(n, allow_verb=False) for n in present]
+                if all(extracted):
+                    matched = extracted[0]
+            else:
+                matched = extract_lt_tool(tc.get("title"), allow_verb=True)
+            if matched:
+                spec = mcp_server._spec(matched)
+                props = spec[2] if spec else {}
+                bad_keys = [k for k in (raw_input or {}) if k in _FORBIDDEN_INPUT_KEYS and k not in props]
+                if not bad_keys:
+                    allowed = True
     opts = [o for o in params.get("options") or [] if isinstance(o, dict)]
     want = ("allow_once",) if allowed else ("reject_once", "reject_always")
     choice = next((o.get("optionId") for o in opts if o.get("kind") in want), None)
@@ -256,7 +335,7 @@ def _noop(*_a, **_k):
 
 
 def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cancel=None, timeout: float = TURN_TIMEOUT,
-            log=_noop, on_proc=_noop, cwd: Path | None = None) -> dict:
+            log=_noop, on_proc=_noop, cwd: Path | None = None, model: str = "", effort: str = "") -> dict:
     """One prompt through an ACP agent. Returns {text, stop_reason, stopped, denied, error}."""
     cwd = cwd or prepare_workdir()
     p = _Proc(argv, child_env(token, port), cwd)
@@ -272,7 +351,14 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
         p.send({"jsonrpc": "2.0", "id": next_id[0], "method": method, "params": params})
         return next_id[0]
 
-    state = {"session": None}
+    state = {"session": None, "pre_prompt": []}
+
+    def send_next_or_prompt():
+        if state["pre_prompt"]:
+            m_name, m_params = state["pre_prompt"].pop(0)
+            request(m_name, m_params)
+        else:
+            request("session/prompt", {"sessionId": state["session"], "prompt": [{"type": "text", "text": prompt}]})
     try:
         request("initialize", {"protocolVersion": ACP_PROTOCOL, "clientCapabilities": CLIENT_CAPABILITIES,
                                "clientInfo": {"name": "libre-terminal", "version": "1"}})
@@ -294,9 +380,16 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
                 if method == "session/request_permission":
                     allowed, result = permission_decision(msg.get("params"))
                     if not allowed:
-                        tc = (msg.get("params") or {}).get("toolCall") or {}
+                        tc = (msg.get("params") or {}).get("toolCall") if isinstance((msg.get("params") or {}).get("toolCall"), dict) else {}
+                        meta = tc.get("_meta") if isinstance(tc.get("_meta"), dict) else {}
                         denied.append(str(tc.get("title") or tc.get("kind") or "tool")[:120])
-                        log("acp_denied", method=method, tool=denied[-1])
+                        log("acp_denied", method=method, tool=denied[-1], kind=tc.get("kind"),
+                            tc_keys=sorted(tc.keys()), meta_keys=sorted(meta.keys()))
+                        ev = {"name": clean_tool_name(tc.get("title") or tc.get("name") or tc.get("kind") or "tool"),
+                              "status": "error", "message": "Tool call refused"}
+                        if tc.get("toolCallId"):
+                            ev["tool_call_id"] = str(tc["toolCallId"])[:80]
+                        emit("tool", ev)
                     p.send({"jsonrpc": "2.0", "id": mid, "result": result})
                 else:
                     denied.append(method[:80])
@@ -312,12 +405,21 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
                     text.append(content["text"])
                     emit("text", {"delta": content["text"]})
                 elif kind in ("tool_call", "tool_call_update"):
-                    emit("tool", {"name": str(upd.get("title") or "")[:120], "status": upd.get("status") or "pending"})
+                    raw_status = str(upd.get("status") or "pending").lower()
+                    ev = {"name": clean_tool_name(upd.get("title") or upd.get("name") or ""),
+                          "status": _ACP_STATUS.get(raw_status, "pending")}
+                    if upd.get("toolCallId"):
+                        ev["tool_call_id"] = str(upd["toolCallId"])[:80]
+                    emit("tool", ev)
                 continue
             if mid is not None and mid in pending:
                 what_req = pending.pop(mid)
                 if "error" in msg:
                     err = msg.get("error") or {}
+                    if what_req in ("session/set_model", "session/set_config_option"):
+                        log("acp_option_ignored", method=what_req, message=str(err.get("message") or err)[:200])
+                        send_next_or_prompt()
+                        continue
                     error = f"The CLI refused {what_req}: {str(err.get('message') or err)[:300]}"
                     break
                 res = msg.get("result") or {}
@@ -326,7 +428,18 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
                         {"name": MCP_NAME, **mcp_server_entry(), "env": []}]})
                 elif what_req == "session/new":
                     state["session"] = res.get("sessionId")
-                    request("session/prompt", {"sessionId": state["session"], "prompt": [{"type": "text", "text": prompt}]})
+                    if (model or "").strip():
+                        state["pre_prompt"].append(("session/set_model", {"sessionId": state["session"], "modelId": model.strip()}))
+                    if (effort or "").strip():
+                        opts = res.get("configOptions") if isinstance(res.get("configOptions"), list) else []
+                        cid = next((o.get("id") for o in opts if isinstance(o, dict)
+                                    and (o.get("category") in ("thought_level", "effort", "reasoning_effort")
+                                         or o.get("id") in ("thought_level", "effort", "reasoning_effort"))), "thought_level")
+                        state["pre_prompt"].append(("session/set_config_option",
+                                                    {"sessionId": state["session"], "configId": cid, "value": effort.strip()}))
+                    send_next_or_prompt()
+                elif what_req in ("session/set_model", "session/set_config_option"):
+                    send_next_or_prompt()
                 elif what_req == "session/prompt":
                     stop_reason = res.get("stopReason") or "end_turn"
                     break
@@ -375,7 +488,7 @@ def run_claude(argv: list, prompt: str, *, token: str, port: int, emit=_noop, ca
                         if not is_lt_tool(name):
                             denied.append(name[:80])
                             log("cli_tool_outside_lt", tool=name[:80])
-                        emit("tool", {"name": name.replace(TOOL_PREFIX, "")[:120], "status": "pending"})
+                        emit("tool", {"name": clean_tool_name(name), "status": "pending"})
             elif t == "result":
                 final = msg.get("result") if isinstance(msg.get("result"), str) else None
                 if msg.get("is_error"):
@@ -393,24 +506,31 @@ def run_claude(argv: list, prompt: str, *, token: str, port: int, emit=_noop, ca
 
 
 def run_cli(cli_id: str, prompt: str, *, token: str, port: int, emit=_noop, cancel=None, timeout: float = TURN_TIMEOUT,
-            log=_noop, on_proc=_noop, which=shutil.which, turn_id: str | None = None) -> dict:
+            log=_noop, on_proc=_noop, which=None, turn_id: str | None = None, model: str = "", effort: str = "",
+            system_prompt: str = "") -> dict:
     """One prompt through the configured CLI, in the empty working folder."""
     cwd = prepare_workdir(turn_id)
     spec = providers.CLIS.get(cli_id) or {}
     mcp_cfg = None
+    sys_file = None
     try:
         if spec.get("kind") == "stream-json":
             mcp_cfg = write_mcp_config(cwd)
-            argv = build_command(cli_id, mcp_cfg, which=which)
+            if system_prompt:
+                sys_file = cwd / "lt-system.txt"
+                sys_file.write_text(system_prompt, encoding="utf-8")
+            argv = build_command(cli_id, mcp_cfg, which=which, model=model, effort=effort, system_prompt_file=sys_file)
             return run_claude(argv, prompt, token=token, port=port, emit=emit, cancel=cancel, timeout=timeout, log=log,
                               on_proc=on_proc, cwd=cwd)
-        argv = build_command(cli_id, which=which)
+        argv = build_command(cli_id, which=which, model=model, effort=effort)
         return run_acp(argv, prompt, token=token, port=port, emit=emit, cancel=cancel, timeout=timeout, log=log,
-                       on_proc=on_proc, cwd=cwd)
+                       on_proc=on_proc, cwd=cwd, model=model, effort=effort)
     finally:
-        if mcp_cfg is not None and not turn_id:
-            try:
-                mcp_cfg.unlink()
-            except OSError:
-                pass
+        if not turn_id:
+            for p in (mcp_cfg, sys_file):
+                if p is not None:
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
         cleanup_workdir(cwd if turn_id else None)
