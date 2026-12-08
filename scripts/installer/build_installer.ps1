@@ -6,7 +6,7 @@
 #   -SignTool "signtool.exe sign /fd sha256 /a $f"
 #                                         Authenticode signing command for ISCC (Inno's $f is the file; use $q for a quote)
 # The staged folder is project_check.windows_release_files() plus READ-ME-FIRST.txt and BUILD-INFO.json: exactly the ZIP.
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$OutputDir = "",
     [string]$StageDir = "",
@@ -15,6 +15,8 @@ param(
     [string]$Version = ""
 )
 $ErrorActionPreference = "Stop"
+# ISCC needs Inno's $f file placeholder in the sign command; refuse anything else before staging
+if ($SignTool -and $SignTool -notlike '*$f*') { throw "-SignTool must contain `$f (Inno Setup's file placeholder): $SignTool" }
 
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
 $iss = Join-Path $PSScriptRoot "libre-terminal.iss"

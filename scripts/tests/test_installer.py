@@ -341,6 +341,19 @@ if sys.platform == "win32":
     r3 = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(BUILD_PS1), "-StageOnly", "-StageDir", str(stage)],
                         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, stdin=subprocess.DEVNULL)
     check(r3.returncode == 0, "a previous stage is replaced")
+    # CI passes the tag as -Version through splatting; a stray positional value must never bind to -StageDir/-SignTool
+    r4 = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(BUILD_PS1), "-StageOnly",
+                         "-StageDir", str(stage), "v" + pc.VERSION],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, stdin=subprocess.DEVNULL)
+    check(r4.returncode != 0, "a positional argument is refused (PositionalBinding off)")
+    ci_call = (f"$extra = @{{ Version = 'v{pc.VERSION}' }}; & '{BUILD_PS1}' -StageOnly -StageDir '{stage}' @extra; exit $LASTEXITCODE")
+    r5 = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ci_call],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, stdin=subprocess.DEVNULL)
+    check(r5.returncode == 0 and str(stage) in r5.stdout, f"the workflow's splatted -Version v<tag> call stages: {(r5.stdout + r5.stderr)[-300:]}")
+    r6 = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(BUILD_PS1), "-StageOnly",
+                         "-StageDir", str(stage), "-SignTool", "v" + pc.VERSION],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, stdin=subprocess.DEVNULL)
+    check(r6.returncode != 0 and "$f" in (r6.stdout + r6.stderr), "-SignTool without $f is refused before ISCC runs")
     shutil.rmtree(stage, ignore_errors=True)
 else:
     res2 = pc.stage_windows_release(ROOT, stage)
@@ -350,6 +363,7 @@ else:
 wf = WORKFLOW.read_text(encoding="utf-8")
 check("workflow_dispatch" in wf and re.search(r"tags:\s*\n\s*-\s*['\"]?v\*", wf), "triggers: manual and v* tags")
 check("runs-on: windows-latest" in wf and "ISCC.exe" in wf and "release-zip" in wf and "build_installer.ps1" in wf, "windows build with Inno Setup")
+check("@{ Version = $env:REF_NAME }" in wf and '@("-Version"' not in wf, "the tag reaches -Version by name (hashtable splatting)")
 check("SHA256SUMS.txt" in wf and "upload-artifact" in wf and "Libre-Terminal-Setup.exe" in wf and "Libre-Terminal-Windows.zip" in wf, "artifacts and checksums")
 check("vars.SIGNPATH_ENABLED == 'true'" in wf and "signpath" in wf.lower(), "SignPath signing is a gated hook")
 check("softprops" not in wf and "gh release" not in wf and "action-gh-release" not in wf and "contents: write" not in wf,
