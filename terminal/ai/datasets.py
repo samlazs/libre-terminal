@@ -44,7 +44,7 @@ STATS = ("last", "chg", "pct_chg", "min", "max", "mean", "median", "std", "pctil
          "corr", "beta")
 PCT_STATS = ("pct_chg", "cagr", "ann_vol", "max_dd")
 _DATE = re.compile(r"\A\d{4}-\d{2}(-\d{2})?")
-_STAT_RE = re.compile(r"\A([a-z_]+)(?:\(\s*([^()]*?)\s*\))?\Z")
+_STAT_RE = re.compile(r"\A([A-Za-z_]+)(?:\(\s*([^()]*?)\s*\))?\Z")
 _RESAMPLE_RE = re.compile(r"\A([WMQY])(?:\s*[:, ]\s*(last|mean|sum))?\Z", re.I)
 _UNITS_NOTE = "Column units are not declared by this view (unit null, never inferred)."
 
@@ -662,10 +662,10 @@ def read(store: DatasetStore, args: dict, new_id: str, soft: bool = False) -> tu
     if stats:
         parsed = []
         for s in stats:
-            m = _STAT_RE.match(str(s).strip().lower())
-            if not m or m.group(1) not in STATS:
+            m = _STAT_RE.match(str(s).strip())        # the stat name is case-free; a column inside corr(...) keeps its case
+            if not m or m.group(1).lower() not in STATS:
                 raise ValueError(f"Unknown stat {str(s)[:40]!r}; stats: {', '.join(STATS)} (pctile(90), corr(t5.close)).")
-            name, arg = m.group(1), m.group(2)
+            name, arg = m.group(1).lower(), m.group(2)
             label = re.sub(r"\W+", "_", f"{name}_{arg}" if arg else name).strip("_")
             parsed.append((label, name, arg))
         num = [c for c in cols if c in ds.numeric()]

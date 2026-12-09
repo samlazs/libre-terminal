@@ -300,6 +300,9 @@ check(abs(cb["corr_b"] - 1.0) < 1e-9 and abs(cb["beta_b"] - 1.6667) < 1e-4 and c
 cal = [(dt.date(2026, 1, 1) + dt.timedelta(days=i)).isoformat() for i in range(30)]
 bus = [d for d in cal if dt.date.fromisoformat(d).weekday() < 5]
 check(datasets._periods_per_year(cal) == 365 and datasets._periods_per_year(bus) == 252, "calendar-daily 365, trading-daily 252")
+put("u5", [{"date": "2024-01-0%d" % (i + 1), "A Close": a, "FRED:X close": b} for i, (a, b) in enumerate([(10.0, 1.0), (11.0, 1.1), (13.2, 1.32)])])
+uc = stat("u5", ["CORR(FRED:X close)"], ["A Close"])["A Close"]
+check(abs(uc["corr_FRED_X_close"] - 1.0) < 1e-9 if "corr_FRED_X_close" in uc else False, f"a mixed-case column inside corr() keeps its case ({uc})")
 put("u4", [{"date": "2024-01-01", "y": -10.0}, {"date": "2024-01-02", "y": -5.0}])
 ng = stat("u4", ["pct_chg", "max_dd", "chg"], ["y"])["y"]
 check(ng["pct_chg"] is None and ng["max_dd"] is None and ng["chg"] == 5.0, f"negative levels: no % change or drawdown, chg +5 ({ng})")
