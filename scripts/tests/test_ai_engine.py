@@ -1102,7 +1102,7 @@ http_client.run_chat(
 )
 check("stream_options" not in local_reqs[0], "local ollama endpoint omits stream_options")
 
-# Concurrent read-only tool calls + old-tool-result compaction at step >= 5 (no raw JSON preview slicing)
+# Concurrent read-only tool calls; below the hard cap the history stays append-only (no step-based compaction)
 multi_reqs = []
 active_now, max_conc = [0], [0]
 conc_lock = threading.Lock()
@@ -1138,14 +1138,55 @@ mres = http_client.run_chat(target, "SYS", [{"role": "user", "content": "multi"}
                             slow_big_exec, lambda e, d: None, threading.Event(), transport=httpx.MockTransport(multi_step_handler))
 check(mres["text"] == "Done." and max_conc[0] >= 2, f"read-only tool calls ran concurrently (max_conc={max_conc[0]})")
 step3_c1 = next(m for m in multi_reqs[2]["messages"] if m.get("role") == "tool" and m.get("tool_call_id") == "c1")
-check('"compacted":true' not in step3_c1["content"], "step 1 tool result stays full at step 3 (last 3 steps kept)")
+check('"cleared":true' not in step3_c1["content"], "step 1 tool result stays full at step 3")
 step5_msgs = multi_reqs[4]["messages"]
 old_tool_msg = next(m for m in step5_msgs if m.get("role") == "tool" and m.get("tool_call_id") == "c1")
-recent_tool_msg = next(m for m in step5_msgs if m.get("role") == "tool" and m.get("tool_call_id") == "c4")
-old_parsed = json.loads(old_tool_msg["content"].split("\n", 1)[1].rsplit("\n<<<END_UNTRUSTED_DATA", 1)[0])
-check(old_parsed.get("compacted") is True and "preview" not in old_parsed and old_parsed.get("columns") == ["period", "revenue"]
-      and '"compacted":true' not in recent_tool_msg["content"],
-      f"step 1 compacted at step 5 with structured columns and no raw JSON slice ({old_parsed})")
+check(old_tool_msg["content"] == step3_c1["content"] and len(step5_msgs) > len(multi_reqs[2]["messages"])
+      and all(json.dumps(a) == json.dumps(b) for a, b in zip(multi_reqs[2]["messages"], step5_msgs)),
+      "below the hard cap the history is append-only: step 5 starts with step 3's messages byte for byte")
+
+# Hard cap: above 200k fenced characters, results older than the last 4 steps become restorable stubs
+hard_reqs = []
+
+
+def hard_handler(request):
+    body = json.loads(request.content)
+    hard_reqs.append(body)
+    step = len(hard_reqs)
+    if step <= 7:
+        tcs = [{"index": 0, "id": f"h{step}", "function": {"name": "query_view", "arguments": json.dumps({"view": "x"})}}]
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"tool_calls": tcs}}]}, "[DONE]"))
+    return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "Done."}}]}, "[DONE]"))
+
+
+hard_n = [0]
+
+
+def hard_exec(name, args):
+    hard_n[0] += 1
+    tid = f"t{hard_n[0]}"
+    payload = {"view": "board", "dataset": tid, "label": f"board {tid}", "as_of": "2026-12-01", "results": [{"v": 1}],
+               "pad": "X" * 45_000}
+    body = json.dumps(payload, separators=(",", ":"))          # a 45k fence (above FENCE_MAX) to reach the cap in 5 steps
+    return tid, f"<<<UNTRUSTED_DATA tool={name} tool_call_id={tid}>>>\n{body}\n<<<END_UNTRUSTED_DATA tool_call_id={tid}>>>", False
+
+
+http_client.run_chat(target, "SYS", [{"role": "user", "content": "hard"}], tools.tool_specs(True), hard_exec,
+                     lambda e, d: None, threading.Event(), transport=httpx.MockTransport(hard_handler))
+
+
+def tool_body(req, cid):
+    m = next(x for x in req["messages"] if x.get("role") == "tool" and x.get("tool_call_id") == cid)
+    return json.loads(m["content"].split("\n", 1)[1].rsplit("\n<<<END_UNTRUSTED_DATA", 1)[0])
+
+
+check(all("pad" in tool_body(hard_reqs[4], f"h{i}") for i in range(1, 5)), "at 180k fenced characters nothing is cleared")
+stub = tool_body(hard_reqs[5], "h1")
+check(stub == {"dataset": "t1", "label": "board t1", "cleared": True, "more": "data_read t1"}
+      and all("pad" in tool_body(hard_reqs[5], f"h{i}") for i in range(2, 6)),
+      f"above 200k the result older than the last 4 steps becomes a stub ({stub})")
+check(tool_body(hard_reqs[7], "h3")["cleared"] is True and "pad" in tool_body(hard_reqs[7], "h4"),
+      "clearing moves with the window (last 4 steps kept)")
 
 # Parallel tool cancel exits rapidly rather than blocking on pool shutdown
 par_cancel = threading.Event()

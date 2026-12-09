@@ -39,7 +39,8 @@ FALLBACK_MAX_TOKENS = (8192, 4096)          # tried in turn when the model's out
 MAX_STEPS = 10
 TURN_TIMEOUT = 180.0
 MAX_CALLS_PER_STEP = 8
-COMPACT_THRESHOLD = 3000
+CLEAR_ABOVE = 200_000                       # fenced characters in the history above which old results are cleared
+CLEAR_KEEP_STEPS = 4                        # ... except those of the last steps
 _FENCE_HDR_RE = re.compile(r"^<<<UNTRUSTED_DATA tool=([^\s>]+) tool_call_id=([^\s>]+)>>>\n")
 
 
@@ -387,50 +388,57 @@ def _parse_args(raw: str):
     return v if isinstance(v, dict) else None
 
 
-def _compact_fenced(content: str) -> str:
-    """Compact an older fenced tool result into structured metadata without slicing raw figures."""
-    if not isinstance(content, str) or len(content) <= COMPACT_THRESHOLD:
-        return content
-    m = _FENCE_HDR_RE.match(content)
+def _clear_fenced(content: str) -> str:
+    """An old fenced result as a restorable stub: {"dataset", "label", "cleared": true, "more": "data_read <id>"} for a
+    data answer (its rows stay in the turn's store), {"tool_call_id", "cleared": true, "more": ...} otherwise."""
+    m = _FENCE_HDR_RE.match(content) if isinstance(content, str) else None
     if not m:
-        return "[Earlier tool result compacted.]"
+        return content
     tool_name, tid = m.group(1), m.group(2)
-    rest = content[m.end():]
-    end_marker = f"\n<<<END_UNTRUSTED_DATA tool_call_id={tid}>>>"
-    body = rest.split(end_marker, 1)[0]
-    stub: dict = {"compacted": True, "tool": tool_name, "tool_call_id": tid}
+    body = content[m.end():].split(f"\n<<<END_UNTRUSTED_DATA tool_call_id={tid}>>>", 1)[0]
     try:
         parsed = json.loads(body)
     except ValueError:
         parsed = None
-    if isinstance(parsed, dict):
-        for k in ("view", "as_of", "currency", "total_rows"):
-            if k in parsed:
-                stub[k] = parsed[k]
-        rows = parsed.get("results")
-        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-            stub["columns"] = [str(k) for k in list(rows[0].keys())[:20]]
-    stub["note"] = "Earlier step compacted; re-query if exact rows are needed, or bind by tool_call_id in workspace_add_chart/workspace_add_table."
-    compact_body = json.dumps(stub, ensure_ascii=False, separators=(",", ":"), default=str)
-    return f"<<<UNTRUSTED_DATA tool={tool_name} tool_call_id={tid}>>>\n{compact_body}\n<<<END_UNTRUSTED_DATA tool_call_id={tid}>>>"
+    parsed = parsed if isinstance(parsed, dict) else {}
+    if parsed.get("cleared"):
+        return content
+    did = parsed.get("dataset") or (tid if isinstance(parsed.get("results"), list) else None)
+    if did:
+        stub = {"dataset": did, "label": parsed.get("label") or parsed.get("view") or tool_name, "cleared": True,
+                "more": f"data_read {did}"}
+    else:
+        stub = {"tool_call_id": tid, "cleared": True, "more": f"call {tool_name} again if needed"}
+    stub_body = json.dumps(stub, ensure_ascii=False, separators=(",", ":"), default=str)
+    return f"<<<UNTRUSTED_DATA tool={tool_name} tool_call_id={tid}>>>\n{stub_body}\n<<<END_UNTRUSTED_DATA tool_call_id={tid}>>>"
 
 
-def _compact_old_results(messages: list, tool_steps: list, current_step: int, anthropic: bool) -> None:
-    """Before step >= 5, compact tool results from >= 3 steps earlier whose fenced content > COMPACT_THRESHOLD."""
-    if current_step < 5:
-        return
-    cutoff = current_step - 3
-    for idx, step_num in tool_steps:
-        if step_num > cutoff or idx >= len(messages):
-            continue
-        msg = messages[idx]
+def _fenced_blocks(messages: list, anthropic: bool):
+    """(holder, key) of every fenced tool result in the history (a block dict or a tool message)."""
+    for msg in messages:
         if anthropic and isinstance(msg.get("content"), list):
             for blk in msg["content"]:
                 if isinstance(blk, dict) and blk.get("type") == "tool_result" and isinstance(blk.get("content"), str):
-                    if len(blk["content"]) > COMPACT_THRESHOLD:
-                        blk["content"] = _compact_fenced(blk["content"])
-        elif not anthropic and isinstance(msg.get("content"), str) and len(msg["content"]) > COMPACT_THRESHOLD:
-            msg["content"] = _compact_fenced(msg["content"])
+                    yield blk, msg
+        elif not anthropic and msg.get("role") == "tool" and isinstance(msg.get("content"), str):
+            yield msg, msg
+
+
+def _clear_old_results(messages: list, tool_steps: list, current_step: int, anthropic: bool) -> int:
+    """Above CLEAR_ABOVE fenced characters, replace the results of steps older than the last CLEAR_KEEP_STEPS with
+    restorable stubs; below it the history stays append-only (the cached prefix holds). Returns the characters cleared."""
+    total = sum(len(h["content"]) for h, _m in _fenced_blocks(messages, anthropic))
+    if total <= CLEAR_ABOVE:
+        return 0
+    cutoff = current_step - CLEAR_KEEP_STEPS
+    old = {id(messages[idx]) for idx, step in tool_steps if step < cutoff and idx < len(messages)}
+    freed = 0
+    for holder, msg in list(_fenced_blocks(messages, anthropic)):
+        if id(msg) in old:
+            new = _clear_fenced(holder["content"])
+            freed += len(holder["content"]) - len(new)
+            holder["content"] = new
+    return freed
 
 
 def _anthropic_cached_messages(messages: list) -> list:
@@ -501,7 +509,7 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
         while True:
             _check(cancel, deadline)
             if not thinking_seen:       # editing earlier tool results would invalidate the thinking blocks after them
-                _compact_old_results(messages, tool_steps, steps + 1, anthropic)
+                _clear_old_results(messages, tool_steps, steps + 1, anthropic)
             if anthropic:
                 res = _stream_anthropic(client, target, sys_payload, _anthropic_cached_messages(messages),
                                         tools, emit, cancel, deadline, closers)

@@ -7,7 +7,9 @@ Items are of five kinds, each checked before it is stored:
   brief  markdown written in the turn, without raw HTML, links limited by verify.sanitize_links.
   chart  rows copied from recorded tool answers of the turn (tool_call_id + x_field + y_fields, extra_series from other
          answers); reference lines computed here from those rows or taken from calc results: never numbers the model
-         typed itself.
+         typed itself. A dataset id (a stored answer of this or a recent turn, or a derived d1) binds every stored row:
+         the item keeps a live binding {view, tool, params, x, y} (raw view) or the recipe (derived), and a snapshot
+         downsampled by LTTB to MAX_SNAPSHOT_POINTS per series (MAX_SNAPSHOT_BYTES of snapshots per workspace).
   table  rows copied from one recorded tool answer (optionally left-joined with others) or from calc results.
   kpi    a strip of 1-6 tiles, each one cell of a recorded answer or one calc result (and an optional bound delta).
 Formats are declared, never inferred from values: usd_compact is raw dollars, bn_usd / mn_usd are figures already in
@@ -45,7 +47,9 @@ HISTORY = 25
 MAX_BRIEF = 24_000
 MAX_TITLE = 120
 MAX_PARAM = 200
-MAX_CHART_ROWS = 500
+MAX_CHART_ROWS = 500            # rows of a chart bound to an answer that is not a stored dataset
+MAX_SNAPSHOT_POINTS = 1_500     # points per series kept in a store-bound chart's persisted snapshot (LTTB)
+MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024    # serialized snapshot rows of store-bound items per workspace
 MAX_TABLE_ROWS = 200
 MAX_COLUMNS = 12
 MAX_JOIN_COLUMNS = 20
@@ -656,9 +660,17 @@ def _calc_values(cache: dict, cid) -> dict:
     if not rec or rec.get("name") != "calc" or rec.get("is_error") or not isinstance(rec.get("payload"), dict):
         raise WorkspaceError(f"{str(cid)[:40]!r} is not a calc result of this turn.", "not_found")
     p = rec["payload"]
-    if p.get("batch"):
-        return {str(r.get("label")): r.get("result") for r in p.get("results") or [] if isinstance(r, dict)}
-    return {str(p.get("label") or p.get("expression")): p.get("result")}
+    if p.get("dataset"):
+        raise WorkspaceError(f"{cid} is a series calc (dataset {p['dataset']}); bind it with tool_call_id and its columns.")
+    pairs = ([(str(r.get("label")), r.get("result")) for r in p.get("results") or [] if isinstance(r, dict)] if p.get("batch")
+             else [(str(p.get("label") or p.get("expression")), p.get("result"))])
+    out = {}
+    for lab, v in pairs:
+        if isinstance(v, dict):                          # several named results (bs_greeks): label.delta, ...
+            out.update({f"{lab}.{k}": x for k, x in v.items()})
+        else:
+            out[lab] = v
+    return out
 
 
 def _calc_rows(cache: dict, cid) -> list:
@@ -765,14 +777,112 @@ def _extra_series(spec_series, cache: dict) -> tuple:
         st = s.get("series_type") or "line"
         if axis not in ("y1", "y2") or st not in ("line", "bar"):
             raise WorkspaceError(f"extra_series {i}: axis is y1 or y2, series_type line or bar.")
-        points = [[r.get(xf), r.get(yf)] for r in rows[:MAX_CHART_ROWS]]
+        ds = rec.get("dataset")
+        bound = rows if ds is not None else rows[:MAX_CHART_ROWS]
+        points = [[r.get(xf), r.get(yf)] for r in bound]
         if not any(p[1] is not None for p in points):
             raise WorkspaceError(f"extra_series {i}: {yf!r} has no values in that answer.")
-        out.append({"tool_call_id": s["tool_call_id"], "source_tool": rec.get("name"), "x_field": xf, "y_field": yf,
-                    "label": _short_label(s.get("label"), "label") or f"{yf} ({s['tool_call_id']})", "axis": axis,
-                    "series_type": st, "points": points, "as_of": payload.get("as_of")})
+        ser = {"tool_call_id": s["tool_call_id"], "source_tool": rec.get("name"), "x_field": xf, "y_field": yf,
+               "label": _short_label(s.get("label"), "label") or f"{yf} ({s['tool_call_id']})", "axis": axis,
+               "series_type": st, "points": points, "as_of": payload.get("as_of")}
+        if ds is not None:
+            ser.update(_store_meta(rec, xf, [yf]), points_total=len(points))
+            desc = getattr(ds, "order", "") == "desc"
+            ser["points"] = [[r.get(xf), r.get(yf)] for r in _downsample(bound, [yf], MAX_SNAPSHOT_POINTS, desc)]
+            ser["_rows"] = bound
+            ser["_desc"] = desc
+        out.append(ser)
         sources.append(_sources_of(payload))
     return out, sources
+
+
+def lttb(values: list, threshold: int) -> list:
+    """Indices kept by Largest-Triangle-Three-Buckets over (position, value) pairs (None values skipped): the first and
+    last point and, per bucket, the point making the largest triangle with its neighbours, so peaks and troughs stay."""
+    pts = [i for i, v in enumerate(values) if _is_number(v)]
+    if threshold >= len(pts) or threshold < 3:
+        return pts if threshold >= len(pts) else pts[:1] + pts[-1:]
+    out = [pts[0]]
+    every = (len(pts) - 2) / (threshold - 2)
+    a = 0
+    for i in range(threshold - 2):
+        lo, hi = int(i * every) + 1, int((i + 1) * every) + 1
+        nlo, nhi = hi, min(int((i + 2) * every) + 1, len(pts))
+        nxt = pts[nlo:nhi] or pts[-1:]
+        ax, ay = pts[a], float(values[pts[a]])
+        cx = sum(nxt) / len(nxt)
+        cy = sum(float(values[j]) for j in nxt) / len(nxt)
+        best, best_area = lo, -1.0
+        for k in range(lo, min(hi, len(pts) - 1)):
+            j = pts[k]
+            area = abs((ax - cx) * (float(values[j]) - ay) - (ax - j) * (cy - ay))
+            if area > best_area:
+                best, best_area = k, area
+        out.append(pts[best])
+        a = best
+    out.append(pts[-1])
+    return out
+
+
+def _downsample(rows: list, fields: list, cap: int, chron_desc: bool) -> list:
+    """rows (stored order) kept for a persisted snapshot: at most cap points per series, LTTB per field on the rows in
+    time order, the union of what each field keeps."""
+    if len(rows) <= cap:
+        return rows
+    seq = rows[::-1] if chron_desc else rows
+    budget = max(3, cap // max(1, len(fields)))
+    keep = set()
+    for f in fields:
+        keep.update(lttb([r.get(f) for r in seq], budget))
+    idx = sorted(keep)
+    if len(idx) > cap:
+        step = len(idx) / cap
+        idx = [idx[int(i * step)] for i in range(cap)]
+    picked = [seq[i] for i in idx]
+    return picked[::-1] if chron_desc else picked
+
+
+def _store_meta(rec: dict, x, ys: list) -> dict:
+    """The persisted binding of a store-bound item: {dataset, binding: {view, tool, params, x, y}} for a raw view's
+    answer, {dataset, recipe: {..., x, y}} for a derived dataset."""
+    ds = rec.get("dataset")
+    b = rec.get("binding") or {}
+    out = {"dataset": getattr(ds, "id", None)}
+    if b.get("recipe"):
+        out["recipe"] = dict(b["recipe"], x=x, y=list(ys))
+    else:
+        out["binding"] = {"view": b.get("view"), "tool": b.get("tool"), "params": b.get("params") or {}, "x": x, "y": list(ys)}
+    return out
+
+
+def _snapshot_bytes(ws: dict) -> int:
+    n = 0
+    for it in ws.get("items") or []:
+        if it.get("dataset"):
+            n += len(json.dumps(it.get("rows") or [], separators=(",", ":")))
+        for s in it.get("extra_series") or []:
+            if s.get("dataset"):
+                n += len(json.dumps(s.get("points") or [], separators=(",", ":")))
+    return n
+
+
+def _fit_snapshot(ws: dict, item: dict, shrink) -> None:
+    """Keep the workspace's store-bound snapshots within MAX_SNAPSHOT_BYTES: halve this item's points until it fits."""
+    if not item.get("dataset") and not any(s.get("dataset") for s in item.get("extra_series") or []):
+        return
+    used = _snapshot_bytes(ws)
+    cap = MAX_SNAPSHOT_POINTS
+    while True:
+        size = len(json.dumps(item.get("rows") or [], separators=(",", ":")) if item.get("dataset") else "") + sum(
+            len(json.dumps(s.get("points") or [], separators=(",", ":"))) for s in item.get("extra_series") or [] if s.get("dataset"))
+        if used + size <= MAX_SNAPSHOT_BYTES:
+            return
+        cap //= 2
+        if cap < 50:
+            raise WorkspaceError(f"The workspace holds {MAX_SNAPSHOT_BYTES // (1024 * 1024)} MB of chart snapshots; remove a "
+                                 "chart or table first.", "limit")
+        shrink(cap)
+        item["downsampled"] = True
 
 
 def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
@@ -810,7 +920,8 @@ def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
                 raise WorkspaceError("size_field must be a column name.")
             _numeric_col(rows, sf, "size_field")
     keep = list(dict.fromkeys([xf] + yfs + y2s + [c for c in (lf, sf) if c]))
-    out_rows = [{c: r.get(c) for c in keep} for r in rows[:MAX_CHART_ROWS]]
+    ds = rec.get("dataset")
+    out_rows = [{c: r.get(c) for c in keep} for r in (rows if ds is not None else rows[:MAX_CHART_ROWS])]
     for r in out_rows:
         if lf and isinstance(r.get(lf), str) and _HTML.search(r[lf]):
             raise WorkspaceError("label_field holds markup; it cannot label points.")
@@ -825,8 +936,23 @@ def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
             "x_field": xf, "y_fields": yfs, "rows": out_rows, "source_tool": rec.get("name"), "tool_call_id": tid,
             "sources": _merge_sources(_sources_of(payload), *extra_src), "as_of": payload.get("as_of"),
             "currency": payload.get("currency")}
+    desc = getattr(ds, "order", "") == "desc"
+    fields = yfs + y2s + ([sf] if sf else [])
+    if ds is not None:
+        item.update(_store_meta(rec, xf, yfs + y2s), points=len(out_rows))
+        if ctype == "scatter" and len(out_rows) > MAX_SNAPSHOT_POINTS:
+            step = len(out_rows) / MAX_SNAPSHOT_POINTS
+            item["rows"] = [out_rows[int(i * step)] for i in range(MAX_SNAPSHOT_POINTS)]
+        else:
+            item["rows"] = _downsample(out_rows, fields, MAX_SNAPSHOT_POINTS, desc)
+        if len(item["rows"]) < len(out_rows):
+            item["downsampled"] = True
+        item["snapshot_as_of"] = payload.get("as_of")
     if y2s:
         item["y2_fields"] = y2s
+    sources_rows = {}
+    for ser in extra:
+        sources_rows[id(ser)] = (ser.pop("_rows", None), ser.pop("_desc", False))
     if extra:
         item["extra_series"] = extra
     if refs:
@@ -845,8 +971,18 @@ def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
             item[k] = lab
     apply_position(item, spec)
 
+    def shrink(cap):
+        if ds is not None and ctype != "scatter":
+            item["rows"] = _downsample(out_rows, fields, cap, desc)
+        for ser in extra:
+            bound, sdesc = sources_rows.get(id(ser), (None, False))
+            if bound is not None:
+                ser["points"] = [[r.get(ser["x_field"]), r.get(ser["y_field"])]
+                                 for r in _downsample(bound, [ser["y_field"]], cap, sdesc)]
+
     def fn(ws):
         _check_room(ws, "chart")
+        _fit_snapshot(ws, item, shrink)
         item["id"] = _new_item_id(ws, "g")
         ws["items"].append(item)
         return item["id"]
@@ -888,6 +1024,7 @@ def add_table(ws_id: str, spec: dict, cache: dict) -> tuple:
         raise WorkspaceError("Give tool_call_id (with join_calls) or calc_call_ids, not both.")
     if joins and not tid:
         raise WorkspaceError("join_calls need a primary tool_call_id.")
+    store_meta = None
     if tid:
         _rec, payload, rows = _table_rows(cache, tid)
         cols = spec.get("columns")
@@ -898,6 +1035,8 @@ def add_table(ws_id: str, spec: dict, cache: dict) -> tuple:
                 raise WorkspaceError(f"Not columns of that answer: {', '.join(missing)}.")
         else:
             cols = [k for k in dict.fromkeys(k for r in rows[:50] for k in r) if not k.startswith("_")][:MAX_COLUMNS]
+        if _rec.get("dataset") is not None:
+            store_meta = dict(_store_meta(_rec, None, cols), rows_total=len(rows))
         out_rows = []
         for r in rows[:MAX_TABLE_ROWS]:
             row = {c: r.get(c) for c in cols}
@@ -978,6 +1117,8 @@ def add_table(ws_id: str, spec: dict, cache: dict) -> tuple:
         item["join_calls"] = [{"tool_call_id": j["tool_call_id"], "on": j["on"]} for j in joins]
     if calc_ids:
         item["calc_call_ids"] = list(dict.fromkeys(calc_ids))
+    if store_meta:
+        item.update(store_meta)
     apply_position(item, spec)
 
     def fn(ws):

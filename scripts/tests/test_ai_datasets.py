@@ -307,4 +307,53 @@ put("u4", [{"date": "2024-01-01", "y": -10.0}, {"date": "2024-01-02", "y": -5.0}
 ng = stat("u4", ["pct_chg", "max_dd", "chg"], ["y"])["y"]
 check(ng["pct_chg"] is None and ng["max_dd"] is None and ng["chg"] == 5.0, f"negative levels: no % change or drawdown, chg +5 ({ng})")
 
+# ---- cross-turn handles: ids unique within a workspace conversation, the last 3 turns readable, older ones restorable
+wsx = workspaces.create("Cross-turn")
+seen_ids, first_tid = [], None
+for n in range(5):
+    tn = service.new_turn(wsx["id"], None)
+    try:
+        if n == 0:
+            r0 = service.tool_call(tn.token, "query_view", {"view": "prices"})
+            first_tid = r0["tool_call_id"]
+            seen_ids.append(first_tid)
+        else:
+            r1 = service.tool_call(tn.token, "calc", {"expression": "1 + 1"})
+            seen_ids.append(r1["tool_call_id"])
+        if n in (1, 2):
+            rd = service.tool_call(tn.token, "data_read", {"dataset": first_tid, "stats": ["last"], "columns": ["close"]})
+            check(not rd["is_error"] and rd["result"]["results"][0]["last"] == 99.0,
+                  f"turn {n + 1} reads {first_tid} of turn 1 ({rd['result']})")
+            seen_ids.append(rd["tool_call_id"])
+        if n == 3:
+            rd = service.tool_call(tn.token, "data_read", {"dataset": first_tid})
+            msg = rd["result"]["error"]["message"]
+            check(rd["is_error"] and msg.startswith("expired: re-run query_view(") and '"view":"prices"' in msg,
+                  f"turn 4: {first_tid} expired, the call is restorable ({msg})")
+            seen_ids.append(rd["tool_call_id"])
+    finally:
+        service.end_turn(tn)
+check(len(seen_ids) == len(set(seen_ids)) and first_tid == "t1" and seen_ids[1] == "t2",
+      f"tool_call ids never repeat across turns of one workspace ({seen_ids})")
+service.end_turn(tn)                                     # idempotent: the conversation does not advance twice
+tn = service.new_turn(wsx["id"], None)
+try:
+    r2 = service.tool_call(tn.token, "calc", {"expression": "2"})
+    check(int(r2["tool_call_id"][1:]) == int(seen_ids[-1][1:]) + 1, f"next turn continues the sequence ({r2['tool_call_id']})")
+finally:
+    service.end_turn(tn)
+other = workspaces.create("Other")
+tn = service.new_turn(other["id"], None)
+try:
+    r3 = service.tool_call(tn.token, "data_read", {"dataset": first_tid})
+    check(r3["tool_call_id"] == "t1" and r3["is_error"] and "not a dataset here" in r3["result"]["error"]["message"],
+          "another workspace neither sees nor shares the handles")
+finally:
+    service.end_turn(tn)
+lru = datasets.DatasetStore(max_bytes=1)
+lru.put(datasets.build("t1", PRICES, {"view": "prices"}, {"tool": "query_view", "args": {"view": "prices"}}))
+lru.put(datasets.build("t2", PRICES, {"view": "prices"}, {"tool": "query_view", "args": {"view": "comps"}}))
+check(lru.get("t1") is None and lru.missing("t1") == 'expired: re-run query_view({"view":"prices"}).',
+      f"an LRU-dropped handle names its call ({lru.missing('t1')})")
+
 done("test_ai_datasets")

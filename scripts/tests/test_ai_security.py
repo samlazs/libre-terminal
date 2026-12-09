@@ -461,7 +461,7 @@ turn = service.new_turn(wid, port)
 tok = turn.token
 call = {"name": "calc", "arguments": {"expression": "2 * 21"}}
 code, hs, j = full("POST", "/api/ai/turn/tool", call, {"X-LT-Turn-Token": tok})
-check(code == 200 and j["result"]["result"] == 42.0 and j["tool_call_id"] == "t1" and hs.get("cache-control") == "no-store", "valid token: the call runs")
+check(code == 200 and j["result"]["result"] == 42.0 and j["tool_call_id"] == f"t{turn.ctx.id_base + 1}" and hs.get("cache-control") == "no-store", "valid token: the call runs")
 for hdrs, want, what in (({}, 401, "no token"), ({"X-LT-Turn-Token": "x" * 43}, 401, "wrong token"),
                          ({"X-LT-Turn-Token": tok[:-1]}, 401, "truncated token"), ({"X-LT-Turn-Token": tok + "A"}, 401, "extended token"),
                          ({"Authorization": f"Bearer {tok}"}, 401, "token in another header")):

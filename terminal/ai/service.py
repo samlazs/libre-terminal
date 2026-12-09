@@ -48,7 +48,7 @@ Output & Tool Efficiency:
 6. Lead with the key takeaway. Use compact bullets or markdown tables. Do not repeat the user's question or echo raw tool JSON.
 7. For 10-K/10-Q narrative (MD&A, risk factors, segments, footnotes) use sec_filing_text (query= narrows paragraphs; page with next_offset); for 8-Ks use sec_8k.
 8. Only call find_widgets or workspace_* tools when the user explicitly asks to build/modify a workspace or requests cards, charts, tables, KPIs, or a workspace brief (max 12 live cards, 24 items). Call workspace_get to see item ids and x, y, w, h on the 40-column grid before moving items. Bind charts, tables and workspace_add_kpi_strip tiles to tool_call_id / calc_call_id, never literal numbers; declare formats (usd_compact = raw dollars, bn_usd = already billions, percent = already %, fraction_pct = decimal) and axis labels.
-9. Large tables arrive as a summary with a dataset id (the tool_call_id): read rows, ranges, resamples or stats with data_read (no data call), compute with calc, chart by that id; quote only figures you were shown.
+9. Large tables arrive as a summary with a dataset id (the tool_call_id): read rows, ranges, resamples or stats with data_read (no data call), compute with calc (vars naming a column, {a: '<id>.close'}, make a series: a new dataset id), chart by any dataset id (also of the last turns); quote only figures you were shown.
 10. Markdown only."""
 
 _SECRET_PARAM_RE = re.compile(r"key|token|secret|pass(?:word)?|auth", re.I)
@@ -87,10 +87,49 @@ class Turn:
         self.ctx = tools.TurnContext(self.id, workspace_id, port, on_change=self._ws_changed)
         self.ctx.max_data, self.ctx.max_all = MAX_TOOL_CALLS, MAX_ALL_CALLS
         self.ctx.max_handle = datasets.HANDLE_CAP
+        self.conv = datasets.conversation(workspace_id, lambda: _used_ids(workspace_id))
+        self.ctx.store, self.ctx.id_base = self.conv.begin()
+        self._conv_open = True
+
+    def close_conversation(self) -> None:
+        """Hand this turn's datasets to the workspace conversation (once): later turns read them, ids continue."""
+        with _lock:
+            if not self._conv_open:
+                return
+            self._conv_open = False
+        self.conv.end(self.ctx.store, self.ctx.calls)
 
     def _ws_changed(self, ws: dict) -> None:
         if callable(self.emit):
             self.emit("workspace", {"workspace": workspaces.public(ws)})
+
+
+_ID_NUM = re.compile(r"\A([td])(\d{1,9})\Z")
+
+
+def _used_ids(workspace_id: str) -> tuple:
+    """(max t number, max d number) named in the workspace file (items and chat tool traces), so a restarted terminal
+    never reissues a handle a chart or an earlier answer already names."""
+    ws = workspaces.get(workspace_id)
+    best = {"t": 0, "d": 0}
+
+    def walk(v, depth=0):
+        if depth > 6:
+            return
+        if isinstance(v, dict):
+            for x in v.values():
+                walk(x, depth + 1)
+        elif isinstance(v, list):
+            for x in v[:400]:
+                walk(x, depth + 1)
+        elif isinstance(v, str):
+            m = _ID_NUM.match(v)
+            if m:
+                best[m.group(1)] = max(best[m.group(1)], int(m.group(2)))
+    walk([{k: it.get(k) for k in ("tool_call_id", "dataset", "extra_series", "join_calls", "calc_call_ids", "tiles", "binding",
+                                  "recipe")} for it in ws.get("items") or [] if isinstance(it, dict)])
+    walk([m.get("tools") for m in ws.get("chat") or [] if isinstance(m, dict)])
+    return best["t"], best["d"]
 
 
 # ------------------------------------------------------------------ audit log
@@ -141,6 +180,7 @@ def end_turn(turn: Turn) -> None:
     """Revoke the token and forget the turn (idempotent)."""
     with _lock:
         _turns.pop(turn.id, None)
+    turn.close_conversation()
     turn.token = ""
     turn.ended.set()
 

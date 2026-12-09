@@ -1517,6 +1517,7 @@
     if (src) foot.appendChild(src); else foot.appendChild(el("span", { class: "muted" }, it.source_tool ? String(it.source_tool) : "tool data"));
     if (it.as_of) foot.appendChild(el("span", null, " · as of " + String(it.as_of).slice(0, 25)));
     if (it.currency) foot.appendChild(el("span", null, " · " + String(it.currency).slice(0, 12)));
+    if (it.downsampled && typeof it.points === "number") foot.appendChild(el("span", { class: "muted" }, " · " + (Array.isArray(it.rows) ? it.rows.length : 0) + " of " + it.points + " points"));
     return foot;
   }
   function blockHead(label, it, extra, onRemove) {

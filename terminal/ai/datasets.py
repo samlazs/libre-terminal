@@ -187,13 +187,25 @@ def build(ds_id: str, rows: list, payload: dict, origin: dict) -> Dataset:
     return ds
 
 
+def expired_message(did, origin) -> str:
+    """The teaching error of a handle no longer held: the call that made it, with its arguments (restorable)."""
+    origin = origin if isinstance(origin, dict) else {}
+    if origin.get("tool"):
+        return f"expired: re-run {origin['tool']}({_dumps(origin.get('args') or {})[:300]})."
+    return f"expired: re-run {did}'s call ({_dumps(origin)[:300]})."
+
+
 class DatasetStore:
     """Thread-safe datasets of one turn (or of the standalone process): least recently used dropped past max_bytes,
-    a dropped id answered "expired: re-run its call" with the call's tool and arguments."""
+    a dropped id answered "expired: re-run <tool>(<args>)". `parents`: the stores of the workspace's previous turns
+    (newest first), read through but never written; `retired`: {id: origin} of turns no longer readable."""
 
-    def __init__(self, max_bytes: int = TURN_BYTES, prefix: str = "s"):
+    def __init__(self, max_bytes: int = TURN_BYTES, prefix: str = "s", parents: list | None = None,
+                 retired: dict | None = None):
         self.max_bytes = max_bytes
         self.prefix = prefix
+        self.parents = list(parents or [])
+        self.retired = retired if retired is not None else {}
         self._sets: OrderedDict = OrderedDict()
         self._expired: dict = {}
         self._bytes = 0
@@ -223,21 +235,109 @@ class DatasetStore:
             ds = self._sets.get(did) if isinstance(did, str) else None
             if ds is not None:
                 self._sets.move_to_end(did)
-            return ds
+                return ds
+        for p in self.parents:
+            ds = p.get(did)
+            if ds is not None:
+                return ds
+        return None
 
     def ids(self) -> list:
+        """Readable ids, oldest turn first."""
+        out = []
+        for p in reversed(self.parents):
+            out += p.ids()
         with self._lock:
-            return list(self._sets)
+            return out + list(self._sets)
+
+    def origin_of(self, did):
+        with self._lock:
+            if isinstance(did, str) and did in self._expired:
+                return self._expired[did]
+        for p in self.parents:
+            o = p.origin_of(did)
+            if o is not None:
+                return o
+        return self.retired.get(did) if isinstance(did, str) else None
 
     def missing(self, did) -> str:
         """The teaching error for a handle this store does not hold."""
-        with self._lock:
-            origin = self._expired.get(did) if isinstance(did, str) else None
-            have = list(self._sets)
+        origin = self.origin_of(did)
         if origin is not None:
-            return f"expired: re-run {did}'s call ({_dumps(origin)[:300]})."
+            return expired_message(did, origin)
+        have = self.ids()
         listed = ", ".join(have[-20:]) if have else "none yet (a data tool answer with table rows makes one)"
         return f"{str(did)[:40]!r} is not a dataset here; datasets: {listed}."
+
+    def origins(self) -> dict:
+        """{id: origin} of every dataset this store held (kept when the turn is no longer readable)."""
+        with self._lock:
+            out = dict(self._expired)
+            out.update({k: v.origin for k, v in self._sets.items()})
+        return out
+
+
+HISTORY_TURNS = 3               # turns of a workspace conversation whose datasets stay readable (this one included)
+MAX_CONVERSATIONS = 8           # workspaces whose turn history is kept in memory (least recently used dropped)
+RETIRED_MAX = 2_000             # origins of no longer readable datasets kept for the "expired: re-run" answer
+
+
+class Conversation:
+    """The datasets of one workspace across turns: tool_call ids (t) and derived ids (d) never repeat, the stores of
+    the last HISTORY_TURNS turns stay readable, older handles answer "expired: re-run <tool>(<args>)"."""
+
+    def __init__(self, seq: int = 0, dseq: int = 0):
+        self.seq, self.dseq = seq, dseq
+        self.stores: list = []            # earlier turns, oldest first
+        self.retired: OrderedDict = OrderedDict()
+        self._lock = threading.Lock()
+
+    def begin(self) -> tuple:
+        """(store of a new turn reading through the earlier ones, first tool_call number - 1)."""
+        with self._lock:
+            store = DatasetStore(prefix="d", parents=self.stores[::-1], retired=self.retired)
+            store._n = self.dseq
+            return store, self.seq
+
+    def end(self, store: DatasetStore, calls: int) -> None:
+        with self._lock:
+            self.seq += max(0, int(calls))
+            self.dseq = max(self.dseq, store._n)
+            store.parents = []
+            self.stores.append(store)
+            while len(self.stores) > HISTORY_TURNS - 1:
+                gone = self.stores.pop(0)
+                self.retired.update(gone.origins())
+            while len(self.retired) > RETIRED_MAX:
+                self.retired.popitem(last=False)
+            for s in self.stores:
+                s.retired = self.retired
+
+
+_CONVERSATIONS: OrderedDict = OrderedDict()
+_CONV_LOCK = threading.Lock()
+
+
+def conversation(workspace_id: str, seed=None) -> Conversation:
+    """The workspace's conversation (created on first use; seed() -> (max t number, max d number) already used, so
+    handles persisted in the workspace before a restart are never reissued)."""
+    with _CONV_LOCK:
+        conv = _CONVERSATIONS.get(workspace_id)
+        if conv is not None:
+            _CONVERSATIONS.move_to_end(workspace_id)
+            return conv
+    seq = dseq = 0
+    if callable(seed):
+        try:
+            seq, dseq = seed()
+        except Exception:  # noqa: BLE001
+            seq = dseq = 0
+    with _CONV_LOCK:
+        conv = _CONVERSATIONS.setdefault(workspace_id, Conversation(seq, dseq))
+        _CONVERSATIONS.move_to_end(workspace_id)
+        while len(_CONVERSATIONS) > MAX_CONVERSATIONS:
+            _CONVERSATIONS.popitem(last=False)
+        return conv
 
 
 PROCESS = DatasetStore()        # standalone MCP / CLI
@@ -720,6 +820,284 @@ def read(store: DatasetStore, args: dict, new_id: str, soft: bool = False) -> tu
     derived = build(new_id, sel, dict(meta), {"tool": "data_read", "args": args})
     derived.label = label
     return M.tidy(ans), recorded, derived
+
+
+# ------------------------------------------------------------------ vector calc
+ALIGNS = ("inner", "ffill", "asof")
+CALC_COLS = 25                  # result columns of one vector calc (its items)
+_REF_RE = re.compile(r"\A([a-z]\d{1,9})\.(.{1,80})\Z", re.S)
+_CONV_MUL = {("pct", 100): "bp", ("fraction", 100): "pct", ("fraction", 10_000): "bp"}
+_CONV_DIV = {("bp", 100): "pct", ("pct", 100): "fraction", ("usd", 1e9): "usd_bn", ("ccy", 1e9): "ccy_bn"}
+_SAME_UNIT = frozenset({"lag", "diff", "abs", "rolling", "ols"})
+_UNIT_OF = {"pct_change": "pct", "cumret": "pct", "rebase": "index", "zscore": "ratio", "corr": "ratio", "beta": "ratio"}
+
+
+def is_ref(v) -> bool:
+    return isinstance(v, str) and _REF_RE.match(v) is not None
+
+
+def has_refs(args: dict) -> bool:
+    """True when calc's vars (shared or an item's) name a dataset column ("t3.close"): a vector calc."""
+    if not isinstance(args, dict):
+        return False
+    pools = [args.get("vars")] + [it.get("vars") for it in args.get("items") or [] if isinstance(it, dict)]
+    return any(isinstance(p, dict) and any(is_ref(v) for v in p.values()) for p in pools)
+
+
+class _Const:
+    def __init__(self, value):
+        self.value = value
+
+
+def _unit(node, units: dict):
+    """The declared unit of an expression's result: a unit name, _Const (a plain number) or None (not computable)."""
+    import ast  # noqa: PLC0415
+    if isinstance(node, ast.Expression):
+        return _unit(node.body, units)
+    if isinstance(node, ast.Constant):
+        return _Const(node.value)
+    if isinstance(node, ast.Name):
+        return units.get(node.id, _Const(None))
+    if isinstance(node, ast.UnaryOp):
+        return _unit(node.operand, units)
+    if isinstance(node, ast.BinOp):
+        a, b = _unit(node.left, units), _unit(node.right, units)
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            if isinstance(a, _Const):
+                return b
+            if isinstance(b, _Const):
+                return a
+            return a if a == b else None
+        if isinstance(node.op, ast.Mult):
+            if isinstance(a, _Const) and isinstance(b, _Const):
+                return _Const(None)
+            if isinstance(a, _Const):
+                a, b = b, a
+            if isinstance(b, _Const) and a is not None:
+                return a if b.value == 1 else _CONV_MUL.get((a, b.value))
+            return None
+        if isinstance(node.op, ast.Div):
+            if isinstance(b, _Const) and not isinstance(a, _Const) and a is not None:
+                return a if b.value == 1 else _CONV_DIV.get((a, b.value))
+            if not isinstance(a, _Const) and a is not None and a == b:
+                return "ratio"
+            return None
+        return None
+    if isinstance(node, ast.Call):
+        name = node.func.id
+        if name in _UNIT_OF:
+            return _UNIT_OF[name]
+        if name in _SAME_UNIT and node.args:
+            u = _unit(node.args[0], units)
+            return None if isinstance(u, _Const) else u
+        return None
+    return None
+
+
+def _aligned(store: DatasetStore, refs: dict, align: str) -> tuple:
+    """(key name, keys, {var: [values]}, {var: Dataset}) of the referenced columns aligned on their datasets' keys."""
+    sets = {}
+    for var, (did, col) in refs.items():
+        ds = store.get(did)
+        if ds is None:
+            raise ValueError(store.missing(did))
+        if col not in ds.numeric():
+            raise ValueError(f"{did}.{col[:60]} is not a numeric column; numeric columns of {did}: {', '.join(ds.numeric())}.")
+        sets[var] = ds
+    ids = {ds.id for ds in sets.values()}
+    keyless = [ds.id for ds in sets.values() if not ds.key]
+    if keyless and len(ids) > 1:
+        raise ValueError(f"{keyless[0]} has no key column, so it aligns only with its own columns.")
+    first = next(iter(sets.values()))
+    if keyless:                                                    # one keyless table: row by row
+        rows = first.chron()
+        return None, list(range(len(rows))), {v: [r.get(refs[v][1]) for r in rows] for v in refs}, sets
+    series = {}
+    for var, ds in sets.items():
+        col = refs[var][1]
+        series[var] = {r.get(ds.key): r.get(col) for r in ds.chron() if r.get(ds.key) is not None}
+    key_name = first.key
+    order = list(refs)
+    if align == "inner":
+        common = set(series[order[0]])
+        for v in order[1:]:
+            common &= set(series[v])
+        keys = sorted(common, key=_sortable)
+        cols = {v: [series[v][k] for k in keys] for v in order}
+    elif align == "ffill":
+        keys = sorted(set().union(*[set(series[v]) for v in order]), key=_sortable)
+        cols = {}
+        for v in order:
+            last, out = None, []
+            for k in keys:
+                if k in series[v] and _num(series[v][k]):
+                    last = series[v][k]
+                out.append(last)
+            cols[v] = out
+    else:                                                          # asof: the first series' keys, others at or before
+        keys = sorted(series[order[0]], key=_sortable)
+        cols = {order[0]: [series[order[0]][k] for k in keys]}
+        for v in order[1:]:
+            mine = sorted(series[v], key=_sortable)
+            out, j, last = [], 0, None
+            for k in keys:
+                while j < len(mine) and _sortable(mine[j]) <= _sortable(k):
+                    if _num(series[v][mine[j]]):
+                        last = series[v][mine[j]]
+                    j += 1
+                out.append(last)
+            cols[v] = out
+    return key_name, keys, cols, sets
+
+
+def _resample_cols(keys: list, cols: dict, spec: str) -> tuple:
+    m = _RESAMPLE_RE.match(str(spec or "").strip())
+    if not m:
+        raise ValueError("resample must be W, M, Q or Y, optionally with :last, :mean or :sum (e.g. 'M:last').")
+    freq, agg = m.group(1).upper(), (m.group(2) or "last").lower()
+    out_keys, out = [], {v: [] for v in cols}
+    i = 0
+    while i < len(keys):
+        b = _bucket(keys[i], freq)
+        j = i
+        while j < len(keys) and _bucket(keys[j], freq) == b:
+            j += 1
+        out_keys.append(keys[j - 1])
+        for v, vals in cols.items():
+            got = [x for x in vals[i:j] if _num(x)]
+            out[v].append(None if not got else got[-1] if agg == "last" else sum(got) / len(got) if agg == "mean" else sum(got))
+        i = j
+    return out_keys, out, f"{freq}:{agg}"
+
+
+def binding_of(ds: Dataset, store: DatasetStore | None = None, depth: int = 0) -> dict:
+    """How a dataset is rebuilt: a raw view's live binding {view, tool, params}, or a derived dataset's recipe (a series
+    calc's, or a data_read of its input's binding)."""
+    origin = ds.origin if isinstance(ds.origin, dict) else {}
+    if origin.get("recipe"):
+        return {"recipe": origin["recipe"]}
+    args = {k: v for k, v in (origin.get("args") or {}).items() if k not in ("detail", "limit", "offset")}
+    if origin.get("tool") == "data_read":
+        src = store.get(args.get("dataset")) if store is not None and depth < 4 else None
+        inp = dict({"dataset": args.get("dataset")}, **(binding_of(src, store, depth + 1) if src is not None else {}))
+        return {"recipe": {"data_read": {k: v for k, v in args.items() if k != "dataset"}, "input": inp}}
+    return {"view": ds.meta.get("view"), "tool": origin.get("tool"), "params": args}
+
+
+def calc_vector(store: DatasetStore, args: dict, new_id: str, context_chars: int = 0) -> tuple:
+    """(answer, recorded payload, derived Dataset) of a calc whose vars name dataset columns: the inputs aligned on their
+    key (inner | ffill | asof), optionally resampled, each expression evaluated elementwise into one column of a new
+    dataset new_id. The answer is the dataset inline when small, else its digest."""
+    import expr  # noqa: PLC0415
+    align = args.get("align") or "inner"
+    if align not in ALIGNS:
+        raise ValueError(f"align must be one of: {', '.join(ALIGNS)}.")
+    if args.get("items") is not None and args.get("expression") not in (None, ""):
+        raise ValueError("Give expression or items, not both.")
+    raw_items = args.get("items") if args.get("items") is not None else [
+        {"label": args.get("label"), "expression": args.get("expression")}]
+    if not isinstance(raw_items, list) or not 1 <= len(raw_items) <= CALC_COLS:
+        raise ValueError(f"items must be a list of 1 to {CALC_COLS} {{label, expression, vars}} objects.")
+    shared = args.get("vars") or {}
+    if not isinstance(shared, dict):
+        raise ValueError("vars must be an object.")
+    items, refs, labels = [], {}, []
+    for i, it in enumerate(raw_items, 1):
+        if not isinstance(it, dict) or not isinstance(it.get("expression"), str) or not it["expression"].strip():
+            raise ValueError(f"Item {i}: give an expression.")
+        merged = dict(shared, **(it.get("vars") or {}))
+        lab = str(it.get("label") or "").strip()[:80] or it["expression"].strip()[:80]
+        if lab in labels:
+            raise ValueError(f"Item {i}: the label {lab!r} is used twice; labels name the result columns.")
+        labels.append(lab)
+        for k, v in merged.items():
+            if is_ref(v):
+                m = _REF_RE.match(v)
+                if k in refs and refs[k] != (m.group(1), m.group(2)):
+                    raise ValueError(f"Variable {k} names two different columns; give each column its own name.")
+                refs[k] = (m.group(1), m.group(2))
+            elif isinstance(v, str):
+                raise ValueError(f"Variable {k}: {v[:60]!r} is not a column reference like t3.close.")
+        items.append((lab, it["expression"], merged))
+    key_name, keys, cols, sets = _aligned(store, refs, align)
+    rs_label = None
+    if args.get("resample"):
+        if key_name is None or any(_col_type(ds.rows[:50], ds.key) != "date" for ds in sets.values()):
+            raise ValueError("resample needs datasets with a date key.")
+        keys, cols, rs_label = _resample_cols(keys, cols, args["resample"])
+    if not keys:
+        rngs = "; ".join(f"{ds.id} {ds.key_range()[0]}..{ds.key_range()[1]}" for ds in sets.values() if ds.key_range())
+        raise ValueError(f"The columns share no {key_name or 'row'} ({align} alignment): {rngs}. Try align ffill or asof.")
+    units = {v: next((c.get("unit") for c in sets[v].columns if c["name"] == refs[v][1]), None) for v in refs}
+    out_cols, fits, unit_notes = {}, {}, []
+    col_meta = []
+    for lab, ex, merged in items:
+        vals = {k: (cols[k] if k in refs else v) for k, v in merged.items()}
+        try:
+            series, info = expr.evaluate_series(ex, vals, len(keys))
+        except expr.ExprError as e:
+            raise expr.ExprError(f"{lab}: {e}") from None
+        out_cols[lab] = series
+        if info["fits"]:
+            fits[lab] = info["fits"][0] if len(info["fits"]) == 1 else info["fits"]
+        u = _unit(expr._parse(ex), {k: units[k] for k in refs if k in merged})
+        u = None if isinstance(u, _Const) else u
+        if u is None:
+            unit_notes.append(f"{lab}: unit null (not computable from the inputs' declared units).")
+        col_meta.append({"name": lab, "type": "num", "unit": u})
+    kname = key_name or "row"
+    rows = [dict({kname: k}, **{lab: out_cols[lab][i] for lab in out_cols}) for i, k in enumerate(keys)]
+    rows = M.tidy(rows)
+    metas = [ds.meta for ds in sets.values()]
+    srcs = []
+    for mt in metas:
+        for src in mt.get("sources") or []:
+            if src not in srcs and len(srcs) < 8:
+                srcs.append(src)
+    meta = {"view": "calc"}
+    asofs = [mt.get("as_of") for mt in metas]
+    if asofs and all(isinstance(a, str) and a for a in asofs):
+        meta["as_of"] = min(asofs)
+    curr = {mt.get("currency") for mt in metas}
+    if len(curr) == 1 and None not in curr:
+        meta["currency"] = curr.pop()
+    meta["sources"] = srcs
+    total = {v: len(sets[v].rows) for v in refs}
+    notes = [f"Aligned {align} on {kname}: {len(keys)} rows from " + ", ".join(f"{refs[v][0]}.{refs[v][1]} ({total[v]})"
+                                                                          for v in refs) + "."]
+    notes += unit_notes
+    meta["notes"] = notes
+    recipe = {"items": [{"label": lab, "expression": ex} for lab, ex, _m in items], "align": align,
+              "inputs": {v: dict({"dataset": refs[v][0], "column": refs[v][1]}, **binding_of(sets[v], store)) for v in refs}}
+    if rs_label:
+        recipe["resample"] = rs_label
+    clean_args = {k: v for k, v in args.items() if k != "detail"}
+    derived = build(new_id, rows, meta, {"tool": "calc", "args": clean_args, "recipe": recipe})
+    derived.columns = ([{"name": kname, "type": "date" if key_name and _col_type(rows[:50], kname) == "date" else
+                         ("num" if key_name is None else _col_type(rows[:50], kname)), "unit": None}] + col_meta)
+    if key_name:
+        derived.columns[0]["unit"] = "date" if derived.columns[0]["type"] == "date" else None
+    derived.notes = [n for n in derived.notes if n != _UNITS_NOTE]
+    derived.label = (", ".join(labels)[:80] + f" ({align} {kname}{', ' + rs_label if rs_label else ''}), "
+                     + (f"{keys[0]}..{keys[-1]}, " if key_name else "") + f"{len(rows)} rows")[:160]
+    if not key_name:
+        derived.key = derived.xcol = None
+    if fits:
+        derived.meta["fit"] = fits
+    rec = dict(derived.meta, dataset=new_id, label=derived.label, results=derived.rows, total_rows=len(derived.rows))
+    if choose(derived, "auto", context_chars) == "inline":
+        ans = dict(derived.meta, dataset=new_id, label=derived.label,
+                   columns=[{k: c[k] for k in ("name", "type", "unit") if k in c} for c in derived.columns],
+                   results=derived.rows, total_rows=len(derived.rows))
+    else:
+        ans = digest(derived)
+    return M.tidy(ans), rec, derived
+
+
+def standalone_calc(args: dict) -> dict:
+    ans, _rec, derived = calc_vector(PROCESS, args, PROCESS.next_id())
+    PROCESS.put(derived)
+    return ans
 
 
 # ------------------------------------------------------------------ standalone MCP / CLI

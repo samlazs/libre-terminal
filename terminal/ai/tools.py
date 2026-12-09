@@ -89,6 +89,7 @@ class TurnContext:
         self.max_all = None
         self.max_handle = None
         self.store = datasets.DatasetStore(prefix="d")
+        self.id_base = 0                   # tool_call numbers used by earlier turns of the workspace (ids never repeat)
         self.shown: list = []              # the answers as handed to the model (what figures are verified against)
         self.context_chars = 0             # characters of every answer handed to the model this turn
         self._lock = threading.Lock()
@@ -115,7 +116,7 @@ class TurnContext:
                 self.data_calls += 1
             if handle:
                 self.handle_calls += 1
-            return f"t{self.calls}"
+            return f"t{self.id_base + self.calls}"
 
     def record(self, tid: str, name: str, args: dict, payload: dict, is_error: bool, shown: bool = True) -> None:
         """Record an answer under tid. shown=True (direct callers): the payload is what the model was handed, so its
@@ -286,6 +287,9 @@ def execute(name: str, args, ctx: TurnContext) -> tuple:
         elif name == "data_read":
             payload, recorded, derived = datasets.read(ctx.store, args, tid, soft=ctx.context_chars > datasets.CONTEXT_SOFT)
             ctx.store.put(derived)
+        elif name == "calc" and datasets.has_refs(args):
+            payload, recorded, derived = datasets.calc_vector(ctx.store, args, ctx.store.next_id(), ctx.context_chars)
+            ctx.store.put(derived)
         elif name in ("find_widgets", "calc"):
             payload = M.run_tool_local(name, args, port=ctx.port, ai_mode=True)
         else:
@@ -342,6 +346,8 @@ def _item_summary(it: dict) -> dict:
     elif kind == "chart":
         out.update(chart_type=it.get("chart_type"), tool_call_id=it.get("tool_call_id"), x_field=it.get("x_field"),
                    y_fields=it.get("y_fields"), rows=len(it.get("rows") or []))
+        if it.get("points"):
+            out["points"] = it["points"]
         if it.get("y2_fields"):
             out["y2_fields"] = it["y2_fields"]
     elif kind == "table":
@@ -363,6 +369,31 @@ def workspace_get(ws_id: str) -> dict:
             "items_left": workspaces.MAX_ITEMS - total, "items": [_item_summary(it) for it in ws["items"]], "sources": []}
 
 
+def _bind_cache(ctx: TurnContext) -> dict:
+    """What workspace items bind to: every recorded answer of this turn and every dataset readable from it (this
+    turn's and the last turns' stored answers, derived d1...), each stored one with its Dataset and binding."""
+    out = {}
+    for did in ctx.store.ids():
+        ds = ctx.store.get(did)
+        if ds is None:
+            continue
+        origin = ds.origin if isinstance(ds.origin, dict) else {}
+        out[did] = {"name": origin.get("tool") or "dataset", "args": origin.get("args") or {}, "is_error": False,
+                    "payload": dict(ds.meta, dataset=did, label=ds.label, results=ds.rows, total_rows=len(ds.rows)),
+                    "dataset": ds, "binding": datasets.binding_of(ds, ctx.store)}
+    with ctx._lock:
+        recs = dict(ctx.cache)
+    for tid, rec in recs.items():
+        rec = dict(rec)
+        p = rec.get("payload") if isinstance(rec.get("payload"), dict) else {}
+        did = p.get("dataset") if rec.get("name") == "calc" else tid
+        ds = None if rec.get("is_error") or not isinstance(did, str) else ctx.store.get(did)
+        if ds is not None and isinstance(p.get("results"), list):
+            rec.update(dataset=ds, binding=datasets.binding_of(ds, ctx.store))
+        out[tid] = rec
+    return out
+
+
 def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
     wid = ctx.workspace_id
     if name == "workspace_get":
@@ -373,7 +404,7 @@ def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
         changes = {k: args[k] for k in ("params", "title", "x", "y", "w", "h") if k in args}
         ws, item_id = workspaces.update_card(wid, args["card_id"], changes)
     elif name == "workspace_add_kpi_strip":
-        ws, item_id = workspaces.add_kpi_strip(wid, args, ctx.cache)
+        ws, item_id = workspaces.add_kpi_strip(wid, args, _bind_cache(ctx))
     elif name == "workspace_remove_card":
         ws, item_id = workspaces.remove_item(wid, args["card_id"])
     elif name == "workspace_set_brief":
@@ -387,9 +418,9 @@ def _workspace_tool(name: str, args: dict, ctx: TurnContext) -> dict:
         _changed(ctx, ws)
         return out
     elif name == "workspace_add_chart":
-        ws, item_id = workspaces.add_chart(wid, args, ctx.cache)
+        ws, item_id = workspaces.add_chart(wid, args, _bind_cache(ctx))
     elif name == "workspace_add_table":
-        ws, item_id = workspaces.add_table(wid, args, ctx.cache)
+        ws, item_id = workspaces.add_table(wid, args, _bind_cache(ctx))
     else:
         raise ValueError(f"Unknown tool: {name}")
     _changed(ctx, ws)
@@ -455,6 +486,7 @@ def find_widgets(query: str, category: str = "", dashboards_path=None) -> dict:
 
 
 # ------------------------------------------------------------------ calc
+_GREEKS_NOTE = "delta per 1 of the underlying, gamma per 1, vega per vol point (0.01), theta per calendar day, rho per rate point."
 _NO_ANSWER = "No answer for these inputs (division by zero, a missing value, or a CAGR of non-positive values)."
 
 
@@ -466,6 +498,8 @@ def _check_vars(vars) -> None:
     for k, v in vars.items():
         if not isinstance(k, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,40}", k):
             raise ValueError(f"Invalid variable name {str(k)[:40]!r}.")
+        if datasets.is_ref(v):
+            raise ValueError(f"Variable {k!r} names a column; give every column variable in vars of the same call.")
         if v is not None and (isinstance(v, bool) or finite(v) is None):
             raise ValueError(f"Variable {k!r} must be a finite number or null.")
 
@@ -495,6 +529,8 @@ def calc_batch(items, vars: dict | None = None) -> dict:
             raise expr.ExprError(f"Item {i}: {e}") from None
         label = str(lab).strip()[:120] if lab and str(lab).strip() else ex[:120]
         row = {"label": label, "expression": ex, "result": result, "exact": result is not None}
+        if isinstance(result, dict):
+            row["note"] = _GREEKS_NOTE
         if merged:
             row["vars"] = merged
         if result is None:
@@ -521,6 +557,8 @@ def calc(expression: str | None = None, vars: dict | None = None, label: str | N
         out["label"] = str(label)[:120]
     if result is None:
         out["note"] = _NO_ANSWER
+    elif isinstance(result, dict):
+        out["note"] = _GREEKS_NOTE
     return out
 
 

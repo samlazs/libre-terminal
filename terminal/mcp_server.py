@@ -767,7 +767,7 @@ _COMPACT = {"type": "boolean", "description": "Drop null/empty row cells (defaul
 _OFFSET = {"type": "integer", "minimum": 0, "maximum": 1_000_000, "description": "next_offset of the last page."}
 _MAXCH = {"type": "integer", "minimum": 1000, "maximum": 14000, "description": "Characters per page (default 10000)."}
 _CALC_ITEM = {"type": "object", "properties": {"label": _t(120), "expression": _t(1000),
-                                               "vars": {"type": "object", "additionalProperties": {"type": ["number", "null"]}}},
+                                               "vars": {"type": "object", "additionalProperties": {"type": ["number", "null", "string"]}}},
               "required": ["expression"], "additionalProperties": False}
 
 # name -> (view, description, properties, required, {argument: view parameter})
@@ -844,14 +844,19 @@ TOOLS = {
                          "query": _s("Optional keywords: keep matching paragraphs (+/-1 paragraph).", maxLength=120),
                          "offset": _OFFSET, "max_chars": _MAXCH},
                         ["symbol"], {}),
-    "calc": (None, "Exact math/finance evaluator (+ - * / **, min, max, abs, round, avg, sum, cagr, pct_change, ratio, npv); "
-                   "batch up to 25 with items.",
-             {"expression": _s("Expression, e.g. 'cagr(260174, 391035, 5)' or 'net_income / revenue'.", maxLength=1000),
-              "vars": {"type": "object", "description": "Named numbers (shared by items; an item's vars override).",
-                       "additionalProperties": {"type": ["number", "null"]}},
-              "label": _s("Optional short label.", maxLength=120),
+    "calc": (None, "Exact math (+ - * / **, min max abs round avg sum log exp cagr pct_change ratio npv irr xirr wacc "
+                   "bond_price bond_yield mod_duration convexity bs_price bs_greeks; rates as fractions); batch <= 25 items. "
+                   "vars naming columns ({a: 't3.close'}) make a series calc: aligned, elementwise, plus lag diff "
+                   "pct_change(%) rolling(x, mean|std|min|max|sum, n) zscore(x, n) rebase(x, 100) cumret corr(y, x, n) "
+                   "beta(y, x, n) ols(y, x...). Returns a number, or a new dataset id (summary) for charts.",
+             {"expression": _s("e.g. 'cagr(260174, 391035, 5)', '(a - b) * 100'.", maxLength=1000),
+              "vars": {"type": "object", "description": "Numbers or column refs (an item's vars override).",
+                       "additionalProperties": {"type": ["number", "null", "string"]}},
+              "label": _s("Short label (series: the column name).", maxLength=120),
               "items": {"type": "array", "items": _CALC_ITEM, "minItems": 1, "maxItems": 25,
-                        "description": "Batch: [{label, expression, vars?}] instead of expression."}},
+                        "description": "Batch: [{label, expression, vars?}]."},
+              "align": _s("Series key alignment (default inner).", enum=["inner", "ffill", "asof"]),
+              "resample": _s("Series: W|M|Q|Y with :last, :mean or :sum.", maxLength=8)},
              [], {}),
     "data_read": (None, "Read a stored dataset (a data answer's tool_call_id; no data call): rows, resample or stats of a "
                         "selection. Returns rows | stats as a new dataset id.",
@@ -886,26 +891,25 @@ _FMT_ENUM = ["number", "int", "usd", "currency", "usd_compact", "bn_usd", "mn_us
 _DELTA_FMT_ENUM = _FMT_ENUM + ["delta_pct", "delta_fraction_pct", "delta_bp"]
 _FMT = _t(enum=_FMT_ENUM)                  # formats are declared in the system rules
 _LABEL = _t(60)
-_MATCH = {"type": "object", "description": "Pick the row whose column equals this value.",
-          "properties": {"column": _s("Column.", maxLength=80), "equals": {"type": ["string", "number"]}}}
-_SERIES = {"type": "object", "properties": {"tool_call_id": _t(40), "x_field": _t(80), "y_field": _t(80), "label": _t(60),
+_ID = _s("Dataset id (t3, d1).", maxLength=40)
+_PLACE_S = {"x": {"type": "integer", "minimum": 0, "maximum": 36}, "y": {"type": "integer", "minimum": 0, "maximum": 10_000},
+            "w": {"type": "integer", "minimum": 4, "maximum": 40}, "h": dict(_POS)}
+_STR = {"type": "string"}                  # inside nested objects (lengths are checked by terminal/ai/workspaces.py)
+_STRS = {"type": "array", "items": _STR}
+_SERIES = {"type": "object", "properties": {"tool_call_id": _STR, "x_field": _STR, "y_field": _STR, "label": _STR,
                                             "axis": _t(enum=["y1", "y2"]), "series_type": _t(enum=["line", "bar"])},
            "required": ["tool_call_id", "x_field", "y_field"]}
-_REF = {"type": "object", "description": "{stat, field?} computed from the chart data, or {calc_call_id, calc_label?}; never a value.",
-        "properties": {"stat": _t(enum=["mean", "median", "plus_1sd", "minus_1sd"]), "field": _t(80),
-                       "calc_call_id": _t(40), "calc_label": _t(120), "label": _t(60), "axis": _t(enum=["y1", "y2"])}}
-_JOIN = {"type": "object", "properties": {"tool_call_id": _t(40), "on": _s("Key column in both answers.", maxLength=80),
-                                          "columns": dict(_COLS, maxItems=8)},
+_REF = {"type": "object", "description": "{stat, field?} or {calc_call_id, calc_label?}.",
+        "properties": {"stat": _t(enum=["mean", "median", "plus_1sd", "minus_1sd"]), "field": _STR,
+                       "calc_call_id": _STR, "calc_label": _STR, "label": _STR, "axis": _t(enum=["y1", "y2"])}}
+_JOIN = {"type": "object", "properties": {"tool_call_id": _STR, "on": _STR, "columns": dict(_STRS, maxItems=8)},
          "required": ["tool_call_id", "on", "columns"]}
-_TILE = {"type": "object", "description": "{label, tool_call_id, field, row_index|match} or {label, calc_call_id, calc_label?}; "
-                                          "optional format, delta_* binding, delta_format, sub. Never a literal value.",
-         "properties": {"label": _t(60), "tool_call_id": _t(40), "field": _t(80),
-                        "row_index": {"type": "integer", "minimum": -500, "maximum": 499},
-                        "match": _MATCH, "calc_call_id": _t(40), "calc_label": _t(120), "format": _t(enum=_FMT_ENUM + ["text"]),
-                        "delta_tool_call_id": _t(40), "delta_field": _t(80),
-                        "delta_row_index": {"type": "integer", "minimum": -500, "maximum": 499}, "delta_match": _MATCH,
-                        "delta_calc_call_id": _t(40), "delta_calc_label": _t(120), "delta_format": _t(enum=_DELTA_FMT_ENUM),
-                        "sub": _s("Short caption.", maxLength=80)},
+_MATCH = {"type": "object", "properties": {"column": _STR, "equals": {"type": ["string", "number"]}}}
+_TILE = {"type": "object", "properties": {"label": _STR, "tool_call_id": _STR, "field": _STR,
+                                          "row_index": {"type": "integer"}, "match": _MATCH,
+                                          "calc_call_id": _STR, "calc_label": _STR,
+                                          "format": _t(enum=_FMT_ENUM + ["text"]), "delta_format": _t(enum=_DELTA_FMT_ENUM),
+                                          "sub": _STR},
          "required": ["label"]}
 # Only during a workspace turn of the terminal (LT_TURN_TOKEN set): typed changes to the turn's workspace.
 WORKSPACE_TOOLS = {
@@ -921,37 +925,29 @@ WORKSPACE_TOOLS = {
                               {"card_id": _s("Item id.", maxLength=40)}, ["card_id"], {}),
     "workspace_set_brief": (None, "Set workspace markdown brief (no HTML; figures verified against this turn's tool answers).",
                             {"markdown": _s("Markdown brief.", maxLength=24000)}, ["markdown"], {}),
-    "workspace_add_chart": (None, "Plot columns of recorded tool answers by tool_call_id (never literal numbers): line, bar, "
-                                  "stacked_bar, combo (bars + y2 lines), scatter; reference lines from the data or calc.",
-                            {"tool_call_id": _s("tool_call_id from this turn.", maxLength=40),
-                             "x_field": _s("X-axis column.", maxLength=80),
-                             "y_fields": dict(_COLS, maxItems=6, description="Numeric Y columns."),
-                             "y2_fields": dict(_COLS, maxItems=4, description="Numeric columns on the right axis."),
-                             "chart_type": _s("Chart type (default line).", enum=["line", "bar", "stacked_bar", "combo", "scatter"]),
-                             "extra_series": {"type": "array", "items": _SERIES, "maxItems": 4,
-                                              "description": "Series from other tool answers of this turn."},
-                             "label_field": _s("Scatter point label column.", maxLength=80),
-                             "size_field": _s("Scatter numeric size column.", maxLength=80),
-                             "x_format": _FMT, "y_format": _FMT, "y2_format": _FMT,
-                             "x_label": _LABEL, "y_label": _LABEL, "y2_label": _LABEL,
-                             "ref_lines": {"type": "array", "items": _REF, "maxItems": 4, "description": "Reference lines."},
-                             "title": _s("Chart title.", maxLength=120), **_PLACE}, ["tool_call_id", "x_field", "y_fields"], {}),
-    "workspace_add_table": (None, "Add a table from a recorded tool_call_id (+ join_calls) or calc_call_ids (never literal values).",
-                            {"tool_call_id": _s("tool_call_id from this turn.", maxLength=40),
-                             "columns": dict(_COLS, description="Optional columns to keep."),
-                             "join_calls": {"type": "array", "items": _JOIN, "maxItems": 4,
-                                            "description": "Left-join columns of other answers on a key column."},
-                             "calc_call_ids": dict(_COLS, maxItems=20, description="calc tool_call_ids (single or batch)."),
-                             "column_labels": {"type": "object", "description": "{column: header}.",
-                                               "additionalProperties": {"type": "string"}},
-                             "column_formats": {"type": "object", "description": "{column: format}.",
-                                                "additionalProperties": {"type": "string", "enum": _DELTA_FMT_ENUM}},
-                             "sort_by": _s("Sort column.", maxLength=80), "sort_dir": _t(enum=["asc", "desc"]),
-                             "title": _s("Table title.", maxLength=120), **_PLACE}, [], {}),
-    "workspace_add_kpi_strip": (None, "Add a strip of 1-6 KPI tiles, each bound to a recorded answer cell or calc result.",
-                                {"title": _s("Strip title.", maxLength=120),
-                                 "tiles": {"type": "array", "items": _TILE, "minItems": 1, "maxItems": 6, "description": "Tiles."},
-                                 **_PLACE}, ["tiles"], {}),
+    "workspace_add_chart": (None, "Chart dataset columns by id (all stored rows, never literal numbers); combo = bars + y2 lines; "
+                                  "scatter: label_field, size_field; x/y2_format as y_format. E.g. {tool_call_id: 'd1', "
+                                  "x_field: 'date', y_fields: ['spread'], y_format: 'bp'}.",
+                            {"tool_call_id": _ID, "x_field": _t(80), "y_fields": dict(_COLS, maxItems=6),
+                             "y2_fields": dict(_COLS, maxItems=4),
+                             "chart_type": _t(enum=["line", "bar", "stacked_bar", "combo", "scatter"]),
+                             "extra_series": {"type": "array", "items": _SERIES, "maxItems": 4},
+                             "label_field": _t(80), "size_field": _t(80), "x_format": _STR, "y_format": _FMT,
+                             "y2_format": _STR, "x_label": _LABEL, "y_label": _LABEL, "y2_label": _LABEL,
+                             "ref_lines": {"type": "array", "items": _REF, "maxItems": 4},
+                             "title": _t(120), **_PLACE_S}, ["tool_call_id", "x_field", "y_fields"], {}),
+    "workspace_add_table": (None, "Table of a dataset by id (+ join_calls on a key) or of calc_call_ids; never literal values. "
+                                  "E.g. {tool_call_id: 't2', columns: ['ticker', 'pe'], sort_by: 'pe'}.",
+                            {"tool_call_id": _ID, "columns": _COLS, "join_calls": {"type": "array", "items": _JOIN, "maxItems": 4},
+                             "calc_call_ids": dict(_COLS, maxItems=20),
+                             "column_labels": {"type": "object", "additionalProperties": {"type": "string"}},
+                             "column_formats": {"type": "object", "additionalProperties": {"type": "string", "enum": _DELTA_FMT_ENUM}},
+                             "sort_by": _t(80), "sort_dir": _t(enum=["asc", "desc"]), "title": _t(120), **_PLACE_S}, [], {}),
+    "workspace_add_kpi_strip": (None, "1-6 tiles: one cell of a dataset (tool_call_id, field, row_index | match) or a calc result "
+                                      "(calc_call_id, calc_label); delta_ + the same keys binds a change. E.g. {tiles: "
+                                      "[{label: '10Y', tool_call_id: 't1', field: 'yield', format: 'percent'}]}.",
+                                {"title": _t(120), "tiles": {"type": "array", "items": _TILE, "minItems": 1, "maxItems": 6},
+                                 **_PLACE_S}, ["tiles"], {}),
 }
 _JSON_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "object": dict, "array": list, "null": type(None)}
 _LOCAL_TOOLS = ("find_widgets", "sec_8k", "sec_filing_text", "calc", "data_read")      # answered by terminal/ai/tools.py, not by one view
@@ -1072,6 +1068,11 @@ def _bridge(name: str, args: dict, token: str, port: int | None = None) -> dict:
     return result
 
 
+def datasets_has_refs(args: dict) -> bool:
+    from ai import datasets  # noqa: PLC0415
+    return datasets.has_refs(args)
+
+
 def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: bool | None = None,
                    rows_out: list | None = None):
     """Run one read-only tool in this process (no bridge). Arguments must already be checked. rows_out receives the
@@ -1083,6 +1084,9 @@ def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: b
         from ai import tools as ai_tools  # noqa: PLC0415  (terminal/ai/tools.py: the widget index, SEC reader, calc)
         if name == "find_widgets":
             return ai_tools.find_widgets(args.get("query", ""), args.get("category") or "")
+        if name == "calc" and datasets_has_refs(args):
+            from ai import datasets  # noqa: PLC0415
+            return datasets.standalone_calc(args)
         if name == "calc":
             return ai_tools.calc(args.get("expression"), args.get("vars"), args.get("label"), items=args.get("items"))
         if name == "sec_filing_text":
