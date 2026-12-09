@@ -818,6 +818,7 @@
   function cleanToolName(name) {
     return String(name || "tool")
       .replace(/^Run\s+/i, "")
+      .replace(/^MCP\s+Tool\s+/i, "")
       .replace(/^mcp__libre-terminal__/i, "")
       .replace(/^mcp_libre-terminal_/i, "")
       .replace(/^mcp_libre_terminal_/i, "")

@@ -43,6 +43,8 @@ ACP_PROTOCOL = 1
 TURN_TIMEOUT = 180.0
 MCP_SERVER = Path(__file__).resolve().parent.parent / "mcp_server.py"
 _DENY_KINDS = frozenset({"edit", "delete", "move", "execute", "switch_mode"})
+_CALL_MCP_DENY_KINDS = frozenset({"edit", "delete", "move", "switch_mode"})
+_CALL_MCP_KEYS = frozenset({"ServerName", "ToolName", "Arguments"})
 _KNOWN_LT_TOOLS = frozenset(mcp_server.TOOLS) | frozenset(mcp_server.WORKSPACE_TOOLS)
 _LT_PREFIXES = (
     "mcp__libre-terminal__", "mcp_libre-terminal_",
@@ -52,6 +54,8 @@ _LT_PREFIXES = (
 _LT_SERVERS = frozenset({"libre-terminal", "libre_terminal"})
 _FORBIDDEN_INPUT_KEYS = frozenset({"command", "CommandLine", "cmd", "script", "argv", "file_path", "filepath"})
 _VERB_RE = re.compile(r"^(?:run|call|use)\s+", re.I)
+_MCP_TITLE_RE = re.compile(r"^MCP\s+Tool\s+", re.I)
+_MCP_SCHEMA_PATH_RE = re.compile(r"/mcp/(?:libre-terminal|libre_terminal)/[A-Za-z0-9_.-]+\.json$", re.I)
 _TRAIL_ARGS_RE = re.compile(r"\s*\([^)]*\)$")
 _ACP_STATUS = {"pending": "pending", "in_progress": "running", "completed": "done", "failed": "error", "cancelled": "error"}
 _STRIP_ENV_PREFIXES = ("T3_ACP_MCP_", "T3CODE_", "ANTIGRAVITY_LS_")
@@ -238,12 +242,64 @@ def clean_tool_name(name) -> str:
     extracted = extract_lt_tool(name, allow_verb=True)
     if extracted:
         return extracted
-    s = _VERB_RE.sub("", str(name or "").strip())
+    s = _MCP_TITLE_RE.sub("", _VERB_RE.sub("", str(name or "").strip()))
     for pfx in _LT_PREFIXES:
         if s.startswith(pfx):
             s = s[len(pfx):]
             break
     return redact.redact(s)[:120]
+
+
+def _extract_call_mcp_tool(tc: dict) -> tuple[str | None, dict | None]:
+    """Validate Antigravity's lazy-MCP wrapper (`call_mcp_tool`) strictly against Libre Terminal's server and tools."""
+    if not isinstance(tc, dict) or tc.get("name") != "call_mcp_tool":
+        return None, None
+    if tc.get("kind") in _CALL_MCP_DENY_KINDS or tc.get("locations"):
+        return None, None
+    meta = tc.get("_meta") if isinstance(tc.get("_meta"), dict) else {}
+    servers = [meta.get(k) for k in ("mcpServer", "serverName", "server") if meta.get(k) not in (None, "")]
+    if servers and not all(str(s) in _LT_SERVERS for s in servers):
+        return None, None
+    raw_input = tc.get("rawInput") if isinstance(tc.get("rawInput"), dict) else None
+    if not raw_input or not set(raw_input).issubset(_CALL_MCP_KEYS):
+        return None, None
+    server = raw_input.get("ServerName")
+    tool = raw_input.get("ToolName")
+    tool_args = raw_input.get("Arguments")
+    if not isinstance(server, str) or server not in _LT_SERVERS:
+        return None, None
+    if not isinstance(tool, str) or tool not in _KNOWN_LT_TOOLS:
+        return None, None
+    if tool_args is not None and not isinstance(tool_args, dict):
+        return None, None
+    args_obj = tc.get("args")
+    if isinstance(args_obj, dict):
+        if not set(args_obj).issubset(_CALL_MCP_KEYS):
+            return None, None
+        if "ServerName" in args_obj and args_obj.get("ServerName") != server:
+            return None, None
+        if "ToolName" in args_obj and args_obj.get("ToolName") != tool:
+            return None, None
+    return tool, (tool_args or {})
+
+
+def _is_internal_mcp_schema_read(upd: dict) -> bool:
+    """True when an ACP agent reads its own cached Libre Terminal MCP schema JSON (internal lazy-tool loading)."""
+    if not isinstance(upd, dict):
+        return False
+    if upd.get("kind") != "read" and upd.get("name") != "read_file":
+        return False
+    candidates = []
+    raw_input = upd.get("rawInput") if isinstance(upd.get("rawInput"), dict) else {}
+    for k in ("Path", "path", "file_path"):
+        if isinstance(raw_input.get(k), str):
+            candidates.append(raw_input[k])
+    for loc in upd.get("locations") or []:
+        if isinstance(loc, dict) and isinstance(loc.get("path"), str):
+            candidates.append(loc["path"])
+    if isinstance(upd.get("title"), str):
+        candidates.append(upd["title"])
+    return any(_MCP_SCHEMA_PATH_RE.search(c.replace("\\", "/")) for c in candidates)
 
 
 def permission_decision(params) -> tuple:
@@ -253,7 +309,14 @@ def permission_decision(params) -> tuple:
     meta = tc.get("_meta") if isinstance(tc.get("_meta"), dict) else {}
     raw_input = tc.get("rawInput") if isinstance(tc.get("rawInput"), dict) else None
     allowed = False
-    if tc.get("kind") not in _DENY_KINDS and not tc.get("locations"):
+    mcp_tool, mcp_args = _extract_call_mcp_tool(tc)
+    if mcp_tool:
+        spec = mcp_server._spec(mcp_tool)
+        props = spec[2] if spec else {}
+        bad_keys = [k for k in (mcp_args or {}) if k in _FORBIDDEN_INPUT_KEYS and k not in props]
+        if not bad_keys:
+            allowed = True
+    elif tc.get("kind") not in _DENY_KINDS and not tc.get("locations"):
         servers = [meta.get(k) for k in ("mcpServer", "serverName", "server") if meta.get(k) not in (None, "")]
         if not servers or all(str(s) in _LT_SERVERS for s in servers):
             structured = [tc.get("name"), meta.get("toolName"), meta.get("tool_name"),
@@ -405,8 +468,11 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
                     text.append(content["text"])
                     emit("text", {"delta": content["text"]})
                 elif kind in ("tool_call", "tool_call_update"):
+                    if _is_internal_mcp_schema_read(upd):
+                        continue
                     raw_status = str(upd.get("status") or "pending").lower()
-                    ev = {"name": clean_tool_name(upd.get("title") or upd.get("name") or ""),
+                    mcp_tool, _ = _extract_call_mcp_tool(upd)
+                    ev = {"name": mcp_tool or clean_tool_name(upd.get("title") or upd.get("name") or ""),
                           "status": _ACP_STATUS.get(raw_status, "pending")}
                     if upd.get("toolCallId"):
                         ev["tool_call_id"] = str(upd["toolCallId"])[:80]

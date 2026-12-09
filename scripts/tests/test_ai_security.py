@@ -351,6 +351,8 @@ for label in (f"mcp__libre-terminal__company_snapshot(symbol=(nested {TOKLIKE}))
     check(TOKLIKE not in chip and redact.MASK in chip, f"a registered secret never reaches a tool chip: {chip[:60]!r}")
 check(acp_client.clean_tool_name("run mcp__libre-terminal__company_snapshot(symbol=AAPL)") == "company_snapshot",
       "a known tool label still cleans to its bare name")
+check(acp_client.clean_tool_name("MCP Tool find_widgets") == "find_widgets",
+      "agy MCP Tool title cleans to bare tool name")
 check(service.tool_detail("query_view", {"view": "snapshot", "apikey": KEY, "token": "abcdefgh"}) == "snapshot",
       "secret-named or long arguments never reach a tool detail")
 
@@ -384,6 +386,36 @@ for tc, ok, what in (({"title": "mcp__libre-terminal__calc", "kind": "other"}, T
                      ({"title": "mcp__libre-terminal__calc", "kind": "read", "locations": [{"path": "C:/x"}]}, False, "LT name with file locations"),
                      ({"title": "Bash", "kind": "execute"}, False, "shell"), ({"title": "Write state.json", "kind": "edit"}, False, "file write"),
                      ({"title": "mcp__libre-terminalX__calc"}, False, "look-alike server"), ({"title": "fetch https://evil.example"}, False, "web fetch"),
+                     ({"name": "call_mcp_tool", "title": "MCP Tool find_widgets", "kind": "execute",
+                       "rawInput": {"ServerName": "libre-terminal", "ToolName": "find_widgets", "Arguments": {"query": "rates"}},
+                       "args": {"ServerName": "libre-terminal", "ToolName": "find_widgets", "Arguments": {"query": "rates"}}},
+                      True, "agy call_mcp_tool execute for known LT tool"),
+                     ({"name": "call_mcp_tool", "title": "MCP Tool market_board", "kind": "execute",
+                       "rawInput": {"ServerName": "libre-terminal", "ToolName": "market_board"}},
+                      True, "agy call_mcp_tool with no Arguments"),
+                     ({"name": "call_mcp_tool", "title": "MCP Tool find_widgets", "kind": "execute",
+                       "rawInput": {"ServerName": "other", "ToolName": "find_widgets", "Arguments": {}}},
+                      False, "call_mcp_tool with foreign ServerName"),
+                     ({"name": "call_mcp_tool", "title": "MCP Tool nope", "kind": "execute",
+                       "rawInput": {"ServerName": "libre-terminal", "ToolName": "nonexistent", "Arguments": {}}},
+                      False, "call_mcp_tool with unknown ToolName"),
+                     ({"name": "call_mcp_tool", "title": "MCP Tool calc", "kind": "execute",
+                       "rawInput": {"ServerName": "libre-terminal", "ToolName": "calc", "Arguments": {"command": "dir"}}},
+                      False, "call_mcp_tool with forbidden shell key in Arguments"),
+                     ({"name": "call_mcp_tool", "title": "MCP Tool calc", "kind": "execute",
+                       "rawInput": {"ServerName": "libre-terminal", "ToolName": "calc", "command": "dir"}},
+                      False, "call_mcp_tool with extra forbidden key in rawInput"),
+                     ({"name": "call_mcp_tool", "title": "MCP Tool calc", "kind": "execute",
+                       "rawInput": {"ServerName": "libre-terminal", "ToolName": "calc"},
+                       "args": {"ServerName": "other", "ToolName": "calc"}},
+                      False, "call_mcp_tool with mismatched args ServerName"),
+                     ({"name": "call_mcp_tool", "title": "MCP Tool calc", "kind": "edit",
+                       "rawInput": {"ServerName": "libre-terminal", "ToolName": "calc"}},
+                      False, "call_mcp_tool with edit kind"),
+                     ({"name": "call_mcp_tool", "title": "MCP Tool calc", "kind": "execute", "locations": [{"path": "C:/x"}],
+                       "rawInput": {"ServerName": "libre-terminal", "ToolName": "calc"}},
+                      False, "call_mcp_tool with file locations"),
+                     ({"title": "MCP Tool find_widgets", "kind": "execute"}, False, "bare MCP Tool title on execute without call_mcp_tool"),
                      ({}, False, "empty tool call")):
     allowed, result = acp_client.permission_decision({"toolCall": tc, "options": opts})
     want = "y" if ok else "n"

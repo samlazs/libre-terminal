@@ -616,6 +616,17 @@ while True:
         ask(902, "session/request_permission", {"sessionId": "s1", "toolCall": {"toolCallId": "a", "title": "Run shell: del *", "kind": "execute"}, "options": opts})
         ask(903, "session/request_permission", {"sessionId": "s1", "toolCall": {"toolCallId": "b", "title": "mcp__libre-terminal__company_snapshot", "kind": "fetch"}, "options": opts})
         ask(904, "session/request_permission", {"sessionId": "s1", "toolCall": {"toolCallId": "c", "title": "mcp__other__read_file", "kind": "read"}, "options": opts})
+        ask(905, "session/request_permission", {"sessionId": "s1", "toolCall": {
+            "toolCallId": "d", "name": "call_mcp_tool", "title": "MCP Tool find_widgets", "kind": "execute",
+            "rawInput": {"ServerName": "libre-terminal", "ToolName": "find_widgets", "Arguments": {"query": "rates"}}}, "options": opts})
+        w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "sread1", "name": "read_file", "kind": "read", "status": "completed",
+            "title": "File /tmp/agy-data/mcp/libre-terminal/find_widgets.json",
+            "rawInput": {"Path": "/tmp/agy-data/mcp/libre-terminal/find_widgets.json"}}}})
+        w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "tc2", "name": "call_mcp_tool", "kind": "execute", "status": "completed",
+            "title": "MCP Tool find_widgets",
+            "rawInput": {"ServerName": "libre-terminal", "ToolName": "find_widgets", "Arguments": {"query": "rates"}}}}})
         for st in ("pending", "in_progress", "completed", "failed"):
             w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
                 "sessionUpdate": "tool_call_update", "toolCallId": "tc1", "title": "Run mcp_libre-terminal_market_board", "status": st}}})
@@ -642,6 +653,10 @@ check(res["text"] == "Hello world" and res["stop_reason"] == "end_turn" and res[
 check(deltas == ["Hello ", "world"], "ACP chunks streamed")
 mb_statuses = [e["status"] for e in tool_evs if e.get("name") == "market_board" and e.get("tool_call_id") == "tc1"]
 check(mb_statuses == ["pending", "running", "done", "error"], f"ACP tool status normalization & clean name ({tool_evs})")
+check(not any("find_widgets.json" in str(e.get("name") or "") or "agy-data" in str(e.get("name") or "") for e in tool_evs),
+      f"internal MCP schema reads are suppressed from tool events ({tool_evs})")
+check(any(e.get("name") == "find_widgets" and e.get("tool_call_id") == "tc2" and e.get("status") == "done" for e in tool_evs),
+      f"call_mcp_tool emits bare LT tool name ({tool_evs})")
 check(any(e.get("status") == "error" and e.get("message") == "Tool call refused" for e in tool_evs), "denied permission emits error tool chip")
 check(init["clientCapabilities"] == {} and '"fs"' not in json.dumps(init) and '"terminal"' not in json.dumps(init),
       "initialize advertises no fs / terminal capability")
@@ -656,6 +671,7 @@ check("error" in answers[900] and "error" in answers[901], "fs/* and terminal/* 
 check(answers[902]["result"]["outcome"] == {"outcome": "selected", "optionId": "no"}, "shell permission auto-denied")
 check(answers[903]["result"]["outcome"] == {"outcome": "selected", "optionId": "yes"}, "Libre Terminal MCP tool allowed")
 check(answers[904]["result"]["outcome"]["optionId"] == "no", "another MCP server's tool denied")
+check(answers[905]["result"]["outcome"] == {"outcome": "selected", "optionId": "yes"}, "agy call_mcp_tool for Libre Terminal allowed")
 check({"fs/read_text_file", "terminal/create"} <= set(res["denied"]) and len(res["denied"]) == 4, f"denials reported ({res['denied']})")
 check(len([d for d in denials if d[0] == "acp_denied"]) == 4, "every denial logged")
 
