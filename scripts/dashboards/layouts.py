@@ -391,7 +391,7 @@ DASHBOARDS = [
                                [M("defense_spending", 20, 16, since="2000"), W("ustreasury/bulletin", 20, 16)]]),      # trade policy uncertainty: Trade & Shipping
         T("Auctions", auto=[W("ustreasury/auction_results", sort="auction_date:desc"), "ustreasury/upcoming_auctions",
                             "ustreasury/weekly_bill_offerings", W("fixedincome/government/treasury_auctions", sort="auction_date:desc"),
-                            X("auction_stress", 40, 18)]),        # backlog 7: dealer takedown, bid-to-cover, tail proxy
+                            X("auction_stress", 40, 24)]),        # backlog 7: dealer takedown, bid-to-cover, tail proxy
         # review H1: dealer fails open as the two totals over time (fails to deliver / to receive; the table is a click away)
         # the Fed balance-sheet chart is in Rates & Curves > Money Markets; this tab is the Fed's holdings and the dealers (layout review 1.6)
         T("Fed Holdings & Primary Dealers", auto=["economy/central_bank_holdings", "economy/primary_dealer_positioning",

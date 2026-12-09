@@ -84,7 +84,8 @@ def ois_curves(currency="USD,EUR", curve_type="par", **_):
         dates += [x["curve_date"] for x in got if x["curve_date"]]
     if not rows:
         raise C.CompositeError(f"No {' or '.join(CURVES[c] for c in ccys)} OIS prints in the CFTC swap repository just now.", kind="upstream")
-    out = {"results": rows, "convention": f"{ct} rates, percent; tenor_years ACT/365F; fixed leg ACT/360 (USD, EUR)"}
+    out = {"results": rows, "sources": [SOURCE],
+           "convention": f"{ct} rates, percent; tenor_years ACT/365F; fixed leg ACT/360 (USD, EUR)"}
     newest = C.newest_date(dates)
     if newest:
         out["as_of"] = newest

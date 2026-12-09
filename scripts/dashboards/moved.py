@@ -211,7 +211,7 @@ MOVED_UIDS = {
         },
     },
     # layout review 2.3-2.5 (cards moved between tabs and dashboards, tabs trimmed)
-    "1.7": {
+    "1.6.9": {
         "d:banking": {  # Money and ECB tabs removed: Money Measures -> Rates > Money Markets, ECB Eligible Assets and Release Viewer -> Data Explorers > ECB, the rest were duplicates
             "ecb-0": None,
             "ecb-1": None,

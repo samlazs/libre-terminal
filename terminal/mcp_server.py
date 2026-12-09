@@ -176,6 +176,17 @@ def query(view: str, params=None, *, port: int | None = None, timeout: float | N
 
 # ------------------------------------------------------------------ offline catalog
 STRIP_HINT = {"range": "Time window, e.g. 6M, 1Y, 3Y, 5Y (the answer's controls list the choices)."}
+EXTRA_VIEWS = (
+    {"view": "ois_curves", "name": "SOFR & ESTR OIS Curves", "category": "Rates",
+     "description": "SOFR (USD) and ESTR (EUR) overnight-index swap par or zero curves by tenor from CFTC swap prints.",
+     "coverage": contract.COVERAGE.get("ois_curves", "set"),
+     "params": [
+         {"name": "currency", "default": "USD,EUR", "description": "USD (SOFR), EUR (ESTR), or both (USD,EUR).",
+          "options": ["USD,EUR", "USD", "EUR"]},
+         {"name": "curve_type", "default": "par", "description": "Par swap rate or annually compounded zero rate.",
+          "options": ["par", "zero"]},
+     ]},
+)
 def catalog(category: str | None = None) -> list:
     """The /x/ views the cards use, with their category, coverage and parameters (no server needed)."""
     import xwidgets  # noqa: PLC0415  (builds the card catalog; only needed here)
@@ -217,6 +228,11 @@ def catalog(category: str | None = None) -> list:
                  "coverage": contract.COVERAGE.get(view, "general"), "params": params}
         by[view] = entry
         out.append(entry)
+    for extra in EXTRA_VIEWS:
+        if extra["view"] not in by:
+            entry = dict(extra, params=[{**p, **({"options": list(p["options"])} if "options" in p else {})} for p in extra["params"]])
+            by[entry["view"]] = entry
+            out.append(entry)
     if category:
         c = category.strip().lower()
         out = [v for v in out if c in str(v["category"]).lower()]

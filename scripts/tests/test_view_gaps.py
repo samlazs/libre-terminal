@@ -152,6 +152,10 @@ V5_OIS = {
 }
 asked_ois = []
 saved = C.api
+import json  # noqa: E402
+import mcp_server as M  # noqa: E402
+from ai import tools as ai_tools  # noqa: E402
+
 try:
     def fake_api(base, path, **kw):
         asked_ois.append((path, kw.get("currency"), kw.get("curve_type")))
@@ -160,6 +164,9 @@ try:
         return [dict(r) for r in V5_OIS[kw["currency"]]]
     C.api = fake_api
     FAIL_EUR = False
+    fresh()
+    direct = OIS.ois_curves(currency="USD")
+    check(direct.get("sources") == [OIS.SOURCE], f"ois_curves() returns sources directly ({direct.get('sources')})")
     fresh()
     o = C.dispatch("ois_curves", {})
     rows = o["results"]
@@ -190,5 +197,19 @@ finally:
 msg = refused("ois_curves", {"currency": "GBP"}, "input")
 check("USD (SOFR) or EUR (ESTR)" in (msg or ""), "a currency without a curve here is an input error naming the two")
 check(OIS.static_sources("ois_curves") == [OIS.SOURCE], "the OIS view names its source without fetching")
+
+ois_q = M.list_views({"query": "ois"})
+ois_by = {v["view"]: v for v in ois_q["views"]}
+check("ois_curves" in ois_by, f"list_views(query='ois') returns ois_curves ({list(ois_by)})")
+ois_entry = ois_by["ois_curves"]
+ois_params = {p["name"]: p for p in ois_entry["params"]}
+check(ois_entry["coverage"] == "set" and "USD" in (ois_params["currency"].get("options") or [])
+      and "EUR" in (ois_params["currency"].get("options") or [])
+      and ois_params["curve_type"].get("options") == ["par", "zero"],
+      f"ois_curves catalog params declare currency USD/EUR and curve_type par/zero ({ois_entry})")
+rates_views = {v["view"] for v in M.list_views({"category": "rates"})["views"]}
+check("ois_curves" in rates_views, "list_views(category='rates') includes ois_curves")
+spec_chars = len(json.dumps(ai_tools.tool_specs(True), separators=(",", ":")))
+check(spec_chars <= 21_500, f"tool-definition char budget <= 21,500 ({spec_chars})")
 
 done("test_view_gaps")

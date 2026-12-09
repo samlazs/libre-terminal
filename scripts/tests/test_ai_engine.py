@@ -624,6 +624,10 @@ while True:
             "title": "File /tmp/agy-data/mcp/libre-terminal/find_widgets.json",
             "rawInput": {"Path": "/tmp/agy-data/mcp/libre-terminal/find_widgets.json"}}}})
         w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "sread2", "name": "read_file", "kind": "read", "status": "completed",
+            "title": "File C:\\agy-data\\mcp\\libre-terminal\\instructions.md",
+            "rawInput": {"Path": "C:\\agy-data\\mcp\\libre-terminal\\instructions.md"}}}})
+        w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
             "sessionUpdate": "tool_call", "toolCallId": "tc2", "name": "call_mcp_tool", "kind": "execute", "status": "completed",
             "title": "MCP Tool find_widgets",
             "rawInput": {"ServerName": "libre-terminal", "ToolName": "find_widgets", "Arguments": {"query": "rates"}}}}})
@@ -653,8 +657,9 @@ check(res["text"] == "Hello world" and res["stop_reason"] == "end_turn" and res[
 check(deltas == ["Hello ", "world"], "ACP chunks streamed")
 mb_statuses = [e["status"] for e in tool_evs if e.get("name") == "market_board" and e.get("tool_call_id") == "tc1"]
 check(mb_statuses == ["pending", "running", "done", "error"], f"ACP tool status normalization & clean name ({tool_evs})")
-check(not any("find_widgets.json" in str(e.get("name") or "") or "agy-data" in str(e.get("name") or "") for e in tool_evs),
-      f"internal MCP schema reads are suppressed from tool events ({tool_evs})")
+check(not any("find_widgets.json" in str(e.get("name") or "") or "instructions.md" in str(e.get("name") or "")
+              or "agy-data" in str(e.get("name") or "") for e in tool_evs),
+      f"internal MCP schema & instructions reads are suppressed from tool events ({tool_evs})")
 check(any(e.get("name") == "find_widgets" and e.get("tool_call_id") == "tc2" and e.get("status") == "done" for e in tool_evs),
       f"call_mcp_tool emits bare LT tool name ({tool_evs})")
 check(any(e.get("status") == "error" and e.get("message") == "Tool call refused" for e in tool_evs), "denied permission emits error tool chip")
@@ -674,6 +679,81 @@ check(answers[904]["result"]["outcome"]["optionId"] == "no", "another MCP server
 check(answers[905]["result"]["outcome"] == {"outcome": "selected", "optionId": "yes"}, "agy call_mcp_tool for Libre Terminal allowed")
 check({"fs/read_text_file", "terminal/create"} <= set(res["denied"]) and len(res["denied"]) == 4, f"denials reported ({res['denied']})")
 check(len([d for d in denials if d[0] == "acp_denied"]) == 4, "every denial logged")
+
+# ---- ACP tool catalog & permission-refusal recovery on the same session
+cat = acp_client.acp_tool_catalog()
+check(all(f"- {name}(" in cat for name in acp_client._KNOWN_LT_TOOLS),
+      "acp_tool_catalog lists every libre-terminal MCP tool")
+check("find_widgets(query*:string" in cat and len(cat) < 4000, f"acp_tool_catalog compact with required markers (len={len(cat)})")
+
+RECOVER = make_tmp_dir("acp-rec-") / "fake_recover.py"
+RECOVER.write_text(r'''
+import json, sys
+mode, logp = sys.argv[1], sys.argv[2]
+def w(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def log(o): open(logp, "a", encoding="utf-8").write(json.dumps(o) + "\n")
+def ask(i, method, params):
+    w({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
+    ans = json.loads(sys.stdin.readline())
+    log({"answer": i, "msg": ans})
+    return ans
+prompts = 0
+opts = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}]
+while True:
+    line = sys.stdin.readline()
+    if not line: break
+    m = json.loads(line)
+    meth = m.get("method")
+    if meth == "initialize":
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1}})
+    elif meth == "session/new":
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s-rec"}})
+    elif meth == "session/prompt":
+        prompts += 1
+        log({"prompt_n": prompts, "sessionId": m["params"].get("sessionId"), "text": m["params"]["prompt"][0]["text"]})
+        if prompts == 1 or mode == "always_deny":
+            if mode == "recover_preamble" and prompts == 1:
+                w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s-rec", "update": {
+                    "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Checking..."}}}})
+            ask(700 + prompts, "session/request_permission", {"sessionId": "s-rec", "toolCall": {
+                "toolCallId": f"cmd{prompts}", "name": "run_command", "kind": "execute",
+                "title": r"Get-ChildItem C:\agy-data\mcp\libre-terminal",
+                "rawInput": {"CommandLine": r"Get-ChildItem C:\agy-data\mcp\libre-terminal"}}, "options": opts})
+            w({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "cancelled"}})
+        else:
+            ask(800, "session/request_permission", {"sessionId": "s-rec", "toolCall": {
+                "toolCallId": "lt1", "name": "call_mcp_tool", "title": "MCP Tool find_widgets", "kind": "execute",
+                "rawInput": {"ServerName": "libre-terminal", "ToolName": "find_widgets", "Arguments": {"query": "canada macro"}}}, "options": opts})
+            w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s-rec", "update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": " Canada macro dashboard built."}}}})
+            w({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}})
+''', encoding="utf-8")
+
+LOG_R1 = make_tmp_dir("acp-rec-") / "r1.jsonl"
+rec_logs = []
+res_r1 = acp_client.run_acp([sys.executable, str(RECOVER), "recover", str(LOG_R1)], "build canada macro", token=TOKEN, port=port,
+                            log=lambda ev, **f: rec_logs.append((ev, f)), timeout=30)
+r1_lines = log_lines(LOG_R1)
+r1_prompts = [x for x in r1_lines if "prompt_n" in x]
+r1_answers = {x["answer"]: x["msg"] for x in r1_lines if "answer" in x}
+check(res_r1["text"].strip() == "Canada macro dashboard built." and res_r1["stop_reason"] == "end_turn" and res_r1["error"] is None,
+      f"ACP recovers after permission refusal on same session ({res_r1})")
+check(len(r1_prompts) == 2 and all(x["sessionId"] == "s-rec" for x in r1_prompts), f"2 prompts on same ACP session ({r1_prompts})")
+check(r1_answers[701]["result"]["outcome"]["optionId"] == "no" and r1_answers[800]["result"]["outcome"]["optionId"] == "yes",
+      "shell Get-ChildItem still refused while follow-up call_mcp_tool allowed")
+check(any(ev == "acp_deny_retry" and f.get("attempt") == 1 for ev, f in rec_logs), f"acp_deny_retry logged ({rec_logs})")
+check(len(res_r1["denied"]) == 1 and "Get-ChildItem" in res_r1["denied"][0], f"denied shell call still recorded ({res_r1['denied']})")
+
+LOG_R2 = make_tmp_dir("acp-rec-") / "r2.jsonl"
+res_r2 = acp_client.run_acp([sys.executable, str(RECOVER), "recover_preamble", str(LOG_R2)], "build canada macro", token=TOKEN, port=port, timeout=30)
+check("Canada macro dashboard built." in res_r2["text"] and res_r2["stop_reason"] == "end_turn",
+      f"ACP recovers even when cancelled after a preamble ({res_r2})")
+
+LOG_R3 = make_tmp_dir("acp-rec-") / "r3.jsonl"
+res_r3 = acp_client.run_acp([sys.executable, str(RECOVER), "always_deny", str(LOG_R3)], "build canada macro", token=TOKEN, port=port, timeout=30)
+r3_prompts = [x for x in log_lines(LOG_R3) if "prompt_n" in x]
+check(len(r3_prompts) == 1 + acp_client.MAX_DENY_RETRIES and res_r3["text"] == "" and len(res_r3["denied"]) == 1 + acp_client.MAX_DENY_RETRIES,
+      f"ACP denial retries capped cleanly ({len(r3_prompts)}, {res_r3})")
 
 
 def alive(pid: int) -> bool:

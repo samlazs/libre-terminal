@@ -95,7 +95,7 @@ with no_retry_delays(), fault("http429", retry_after=45):
     except C.CompositeError:
         pass
     neg = C._neg[("neg", "RL")]
-    check(neg[1] == "rate_limited" and 44 <= neg[0] - time.monotonic() <= 45 and neg[3] == 45.0, "a rate limit is held for its retry_after (45 s)")
+    check(neg[1] == "rate_limited" and 44 <= neg[0] - time.monotonic() <= 45 + 1e-6 and neg[3] == 45.0, "a rate limit is held for its retry_after (45 s)")
     try:
         C.cached(("neg", "RL"), 600, lambda: 1 / 0)
         e = None

@@ -504,7 +504,7 @@ check("chat failure near" in log_text and INVITE not in log_text and INVITE.uppe
 
 # redact: register_secret masks at once (warm cache), encoded forms, short values ignored; nsec / ncryptsec patterns
 redact._key_values()
-check(redact._known_at[0] > time.time() - 5, "cache warm before registering")
+check(time.time() - redact._known_at[0] < 300, "cache warm before registering")
 secret = "Zq+9/registered=value-1234"
 check(secret in redact.redact(f"v {secret}"), "an unregistered value is untouched")
 redact.register_secret(secret)

@@ -389,9 +389,9 @@ def widgets():
                  _col("special", "MTN / conv. / perp.", "text", "Medium-term note programme, convertible or perpetual (hidden unless shown with the toggle)."),
                  _col("ytm", "Yield (ours)", tip="Our yield to maturity from the last-sale price: semiannual, 30/360, settled on the last trade date. Callables to maturity (call ignored). Percent.", decimalPlaces=3, suffix="%"),
                  _col("ytc", "YTC (ours)", tip="Our yield to the first call date, the call at 100 (par); same conventions as our yield. Empty on bullets and where FINRA gives no call date. Percent.", decimalPlaces=3, suffix="%"),
-                 _col("ytw", "YTW (ours)", tip="Our yield to worst: the lower of our yield to maturity and to call (to maturity on a bullet). Percent.", decimalPlaces=3, suffix="%"),
-                 _col("ytw_basis", "YTW basis", "text", "Which redemption gives the yield to worst, or why it is not computed."),
-                 _col("g_spread", "G-spread (bp)", tip="Our yield minus the Fed's par Treasury curve (H.15 constant maturities) of the last trade date, interpolated at the remaining maturity. Basis points.", decimalPlaces=0),
+                 _col("ytw", "YTW (ours)", tip="Our yield to worst: the lower of our yield to maturity and to call (to maturity on a bullet). Percent.", decimalPlaces=3, suffix="%", tipField="ytw_basis"),
+                 _col("ytw_basis", "YTW basis", "text", "Which redemption gives the yield to worst, or why it is not computed.", hide=True),
+                 _col("g_spread", "G-spread (bp)", tip="Our yield minus the Fed's par Treasury curve (H.15 constant maturities) of the last trade date, interpolated at the remaining maturity. Basis points.", decimalPlaces=0, tipField="g_basis"),
                  _col("benchmark_yield", "Benchmark yield", tip="The par Treasury curve (H.15) of the last trade date, interpolated at the remaining maturity: what the G-spread is taken against. Percent.", decimalPlaces=3, suffix="%"),
                  _col("g_basis", "G-spread basis", "text", "How the benchmark yield was taken: interpolated at the maturity, or the curve's end tenor (named) when the maturity lies beyond it.", hide=True),
                  _col("benchmark", "Benchmark", "text", "Nearest on-the-run Treasury tenor to the remaining maturity."),
@@ -690,7 +690,7 @@ def _plumbing():
            "(primary-dealer accepted / competitive accepted, %), bid-to-cover, and high minus median yield in bp, a proxy for the tail "
            "(Fiscal Data has no when-issued yield).",
            "chart", "/x/auction_stress", [_p("term", "Term", "10-Year", "Original term of the security.", typ="tabs", options=pl.TERM_OPTIONS)],
-           "Rates", ["U.S. Treasury Fiscal Data"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "term", "kind": "param"}]),
+           "Rates", ["U.S. Treasury Fiscal Data"], w=20, h=24, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "term", "kind": "param"}]),
         _w("x_ust_leveraged_funds", "Leveraged funds in Treasury futures (CFTC TFF)", "Leveraged funds long minus short in the 2-, 5-, 10-year, "
            "Ultra 10-year, bond and Ultra bond futures, thousands of contracts (futures only, positions as of Tuesday). Below zero = net "
            "short, the futures leg of the cash-futures basis trade.",
@@ -700,7 +700,7 @@ def _plumbing():
 
 def _sec_events():
     """SEC EDGAR ownership feeds (composite/equity/sec_events.py): market-wide insider buys and a company's 13D/13G filings."""
-    link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.")
+    link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")
     return [
         _w("x_insider_buys", "Latest insider buys (Form 4)", "Open-market purchases by officers, directors and 10% owners across all "
            "SEC issuers (Form 4 transaction code P), from the EDGAR daily index of the latest filing days, newest first. Value = shares "
@@ -708,9 +708,9 @@ def _sec_events():
            "a few hundred at a time (SEC fair access), so the first view of a new day can be partial until the next refresh.",
            "table", "/x/insider_buys",
            [_p("min_value", "Min value", "100000", "Smallest purchase value shown, USD.",
-               options=[{"label": lbl, "value": v} for lbl, v in (("$0", "0"), ("$100k", "100000"), ("$250k", "250000"), ("$1M", "1000000"))]),
+               options=[{"label": lbl, "value": v} for lbl, v in (("All", "0"), ("$100k+", "100000"), ("$250k+", "250000"), ("$1M+", "1000000"))]),
             _p("days", "Filing days", "1", "How many of the latest EDGAR filing days to read.",
-               options=[{"label": str(d), "value": str(d)} for d in (1, 2, 3, 5)])],
+               options=[{"label": f"{d}d", "value": str(d)} for d in (1, 2, 3, 5)])],
            "Movers", ["SEC EDGAR"], w=40, h=16, refetch=900000, strip=[{"param": "min_value", "kind": "param"}, {"param": "days", "kind": "param"}],
            cols=[_col("filing_date", "Filed", "dateString", "Day the Form 4 was filed (EDGAR daily index).", pinned="left"),
                  _col("trade_date", "Trade date", "dateString", "Latest purchase date in the filing."),
@@ -718,8 +718,8 @@ def _sec_events():
                  _col("issuer", "Issuer", "text"), _col("insider", "Insider", "text", "Reporting owner(s) as filed."),
                  _col("role", "Role", "text", "Officer title, Director, 10% owner or Other, as filed."),
                  _col("shares", "Shares", tip="Shares bought (code P lots summed).", formatterFn="int", unit="count"),
-                 _col("price", "Price", tip="Share-weighted average price, USD.", decimalPlaces=2, unit="USD"),
-                 _col("value_usd", "Value (USD)", tip="Shares x price summed over the purchase lots, USD.", formatterFn="int", unit="USD"),
+                 _col("price", "Price", tip="Share-weighted average price, USD.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("value_usd", "Value (USD)", tip="Shares x price summed over the purchase lots, USD.", formatterFn="int", prefix="$", unit="USD"),
                  _col("lots", "Lots", tip="Purchase rows in the filing.", formatterFn="int", unit="count", hide=True),
                  _col("security", "Security", "text", "Security title as filed.", hide=True), link]),
         _w("x_schedule_13d", "13D / 13G filings (5%+ holders)", "Schedule 13D (active) and 13G (passive) filings about the company by "
@@ -728,8 +728,11 @@ def _sec_events():
            "table", "/x/schedule_13d", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer.")],
            "Fundamentals", ["SEC EDGAR"], w=20, h=14, refetch=3600000,
            cols=[_col("filing_date", "Filed", "dateString", "Day the schedule was filed.", pinned="left"),
-                 _col("form", "Form", "text", "Form as filed (/A = amendment)."), _col("kind", "Type", "text", "13D: active intent; 13G: passive."),
-                 _col("filer", "Filer", "text", "Reporting person (joint filers counted)."),
+                 _col("form", "Form", "text", "Form as filed (/A = amendment)."),
+                 _col("kind", "Type", "text", "13D: active intent; 13G: passive.",
+                      renderFn="textClass", renderFnParams={"classes": {"13D (active)": "sec-13d", "13G (passive)": "imp-low"}}),
+                 _col("filer", "Filer", "text", "Reporting person (joint filers counted).",
+                      renderFn="textClass", renderFnParams={"field": "kind", "classes": {"13D (active)": "strong"}}),
                  _col("pct_class", "% of class", tip="Percent of the class reported on the cover page.", decimalPlaces=2, suffix="%"),
                  _col("shares", "Shares", tip="Aggregate shares reported on the cover page.", formatterFn="int", unit="count"),
                  _col("event_date", "Event date", "dateString", "Date of the event that required the filing.", hide=True),

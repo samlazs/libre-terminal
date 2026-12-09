@@ -416,6 +416,10 @@ for tc, ok, what in (({"title": "mcp__libre-terminal__calc", "kind": "other"}, T
                        "rawInput": {"ServerName": "libre-terminal", "ToolName": "calc"}},
                       False, "call_mcp_tool with file locations"),
                      ({"title": "MCP Tool find_widgets", "kind": "execute"}, False, "bare MCP Tool title on execute without call_mcp_tool"),
+                     ({"name": "run_command", "kind": "execute",
+                       "title": r"Get-ChildItem C:\agy-data\mcp\libre-terminal",
+                       "rawInput": {"CommandLine": r"Get-ChildItem C:\agy-data\mcp\libre-terminal"}},
+                      False, "shell Get-ChildItem on MCP schema directory strictly refused"),
                      ({}, False, "empty tool call")):
     allowed, result = acp_client.permission_decision({"toolCall": tc, "options": opts})
     want = "y" if ok else "n"

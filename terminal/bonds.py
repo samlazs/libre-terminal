@@ -192,6 +192,12 @@ def yield_to_call(clean, coupon, settle, maturity, call_on):
 
 
 def _call_date(r):
+    raw = str(r.get("call_date") or "").strip()[:10]
+    if raw:
+        try:
+            return dt.date.fromisoformat(raw)
+        except ValueError:
+            pass
     m = _CALL_FROM.search(str(r.get("call_date") or r.get("callable") or ""))
     try:
         return dt.date.fromisoformat(m.group(1)) if m else None

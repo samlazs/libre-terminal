@@ -20,7 +20,7 @@ window.__fcPromise = (async function (T) {
   ok(!!T.S.booted, "the page booted");
   var gen = T.S.generated || [];
   var nTabs = gen.reduce(function (a, d) { return a + d.tabs.length; }, 0);
-  ok(gen.length >= 28 && nTabs >= 115, "the built-in dashboards are loaded (" + gen.length + " dashboards, " + nTabs + " tabs)");
+  ok(gen.length >= 28 && nTabs >= 113, "the built-in dashboards are loaded (" + gen.length + " dashboards, " + nTabs + " tabs)");
   var savedBefore = canon(JSON.parse(T.serializeState()).dashboards);
   var flagsBefore = {};
   gen.forEach(function (d) { flagsBefore[d.id] = flags(d.id); });
@@ -66,7 +66,7 @@ window.__fcPromise = (async function (T) {
     var after = canon(T.diffDashboard(d, T.S.cur, T.S.state.dashboards[d.id]) || null);
     if (after !== before) drift.push(d.id + ": " + firstDiff(before, after));
   }
-  ok(visited >= 115, "every tab was opened (" + visited + ")");
+  ok(visited >= 113, "every tab was opened (" + visited + ")");
   ok(tickers >= 20 && srcPicks > 0 && viewPicks > 0 && colPicks > 0, "ticker changes, source, view and column picks ran (" + [tickers, srcPicks, viewPicks, colPicks].join(", ") + ")");
   ok(!drift.length, "what an edit would save is unchanged by viewing: " + drift.slice(0, 3).join(" ;; "));
   var savedAfter = canon(JSON.parse(T.serializeState()).dashboards);

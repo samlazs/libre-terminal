@@ -842,6 +842,13 @@ def _downsample(rows: list, fields: list, cap: int, chron_desc: bool) -> list:
     return picked[::-1] if chron_desc else picked
 
 
+def _stride(rows: list, cap: int) -> list:
+    if len(rows) <= cap:
+        return rows
+    step = len(rows) / cap
+    return [rows[int(i * step)] for i in range(cap)]
+
+
 def _store_meta(rec: dict, x, ys: list) -> dict:
     """The persisted binding of a store-bound item: {dataset, binding: {view, tool, params, x, y}} for a raw view's
     answer, {dataset, recipe: {..., x, y}} for a derived dataset."""
@@ -940,11 +947,7 @@ def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
     fields = yfs + y2s + ([sf] if sf else [])
     if ds is not None:
         item.update(_store_meta(rec, xf, yfs + y2s), points=len(out_rows))
-        if ctype == "scatter" and len(out_rows) > MAX_SNAPSHOT_POINTS:
-            step = len(out_rows) / MAX_SNAPSHOT_POINTS
-            item["rows"] = [out_rows[int(i * step)] for i in range(MAX_SNAPSHOT_POINTS)]
-        else:
-            item["rows"] = _downsample(out_rows, fields, MAX_SNAPSHOT_POINTS, desc)
+        item["rows"] = _stride(out_rows, MAX_SNAPSHOT_POINTS) if ctype == "scatter" else _downsample(out_rows, fields, MAX_SNAPSHOT_POINTS, desc)
         if len(item["rows"]) < len(out_rows):
             item["downsampled"] = True
         item["snapshot_as_of"] = payload.get("as_of")
@@ -972,8 +975,8 @@ def add_chart(ws_id: str, spec: dict, cache: dict) -> tuple:
     apply_position(item, spec)
 
     def shrink(cap):
-        if ds is not None and ctype != "scatter":
-            item["rows"] = _downsample(out_rows, fields, cap, desc)
+        if ds is not None:
+            item["rows"] = _stride(out_rows, cap) if ctype == "scatter" else _downsample(out_rows, fields, cap, desc)
         for ser in extra:
             bound, sdesc = sources_rows.get(id(ser), (None, False))
             if bound is not None:

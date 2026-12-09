@@ -178,15 +178,23 @@ check(not ex and gx["points"] == 754 and gx["extra_series"][0]["points_total"] =
       and len(gx["extra_series"][0]["points"]) <= 1500 and gx["extra_series"][0]["binding"]["view"] == "fixture_huge",
       "an extra series binds every stored point (snapshot downsampled)")
 old_cap = workspaces.MAX_SNAPSHOT_BYTES
-workspaces.MAX_SNAPSHOT_BYTES = workspaces._snapshot_bytes(workspaces.get(ws["id"])) + 20_000
-_, ac, ec, _ = fenced("workspace_add_chart", {"tool_call_id": th, "x_field": "i", "y_fields": ["v"]}, ctx)
-gc = next(i for i in workspaces.get(ws["id"])["items"] if i["id"] == ac.get("item_id"))
-check(not ec and gc["downsampled"] and len(json.dumps(gc["rows"], separators=(",", ":"))) <= 20_000 and gc["points"] == 4000,
-      f"the workspace snapshot cap halves a new snapshot until it fits ({len(gc.get('rows') or [])} rows)")
-workspaces.MAX_SNAPSHOT_BYTES = workspaces._snapshot_bytes(workspaces.get(ws["id"])) + 100
-_, ac2, ec2, _ = fenced("workspace_add_chart", {"tool_call_id": th, "x_field": "i", "y_fields": ["v"]}, ctx)
-check(ec2 and ac2["error"]["kind"] == "limit" and "MB of chart snapshots" in ac2["error"]["message"], "a full workspace refuses")
-workspaces.MAX_SNAPSHOT_BYTES = old_cap
+try:
+    workspaces.MAX_SNAPSHOT_BYTES = workspaces._snapshot_bytes(workspaces.get(ws["id"])) + 20_000
+    _, ac, ec, _ = fenced("workspace_add_chart", {"tool_call_id": th, "x_field": "i", "y_fields": ["v"]}, ctx)
+    gc = next(i for i in workspaces.get(ws["id"])["items"] if i["id"] == ac.get("item_id"))
+    check(not ec and gc["downsampled"] and len(json.dumps(gc["rows"], separators=(",", ":"))) <= 20_000 and gc["points"] == 4000,
+          f"the workspace snapshot cap halves a new snapshot until it fits ({len(gc.get('rows') or [])} rows)")
+    workspaces.MAX_SNAPSHOT_BYTES = workspaces._snapshot_bytes(workspaces.get(ws["id"])) + 20_000
+    _, ascat, escat, _ = fenced("workspace_add_chart", {"tool_call_id": th, "x_field": "i", "y_fields": ["v"], "chart_type": "scatter"}, ctx)
+    gscat = next(i for i in workspaces.get(ws["id"])["items"] if i["id"] == ascat.get("item_id"))
+    check(not escat and gscat["downsampled"] and gscat["points"] == 4000 and len(gscat["rows"]) < workspaces.MAX_SNAPSHOT_POINTS
+          and len(json.dumps(gscat["rows"], separators=(",", ":"))) <= 20_000,
+          f"scatter chart also shrinks under MAX_SNAPSHOT_BYTES ({len(gscat.get('rows') or [])} rows)")
+    workspaces.MAX_SNAPSHOT_BYTES = workspaces._snapshot_bytes(workspaces.get(ws["id"])) + 100
+    _, ac2, ec2, _ = fenced("workspace_add_chart", {"tool_call_id": th, "x_field": "i", "y_fields": ["v"]}, ctx)
+    check(ec2 and ac2["error"]["kind"] == "limit" and "MB of chart snapshots" in ac2["error"]["message"], "a full workspace refuses")
+finally:
+    workspaces.MAX_SNAPSHOT_BYTES = old_cap
 _, bad, eb2, _ = fenced("workspace_add_table", {"calc_call_ids": [t3]}, ctx)
 check(eb2 and "series calc" in bad["error"]["message"], "a series calc is bound by tool_call_id, not as calc_call_ids")
 _, gk2, _, _ = fenced("calc", {"expression": "bs_greeks(100, 100, 1, 0.05, 0.2)", "label": "atm"}, ctx)

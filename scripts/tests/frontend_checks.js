@@ -2409,6 +2409,48 @@ window.__fcPromise = (async function (T) {
     } finally {
       cCard.destroy(); cardStage.remove(); window.fetch = origFetch;
     }
+
+    // RANGE_STRIP highlights server-returned default controls.range when no user override exists, while preserving "Since YYYY"
+    var origFetchR = window.fetch, rangeReply = "5Y";
+    window.fetch = function (u, o) {
+      if (String(u).indexOf("/__range_strip_test") < 0) return origFetchR(u, o);
+      return Promise.resolve({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
+        text: function () { return Promise.resolve(JSON.stringify({
+          results: [{ date: "2026-12-08", value: 1 }],
+          controls: { freq: "daily", ranges: ["1Y", "3Y", "5Y"], range: rangeReply },
+          sources: [{ name: "FRED" }]
+        })); } });
+    };
+    var rStage = document.createElement("div");
+    document.body.appendChild(rStage);
+    var rCard = T.widget({
+      item: { uid: "rt-0", widgetId: "x_range_strip_test", backend: "x", params: {} },
+      def: {
+        widgetId: "x_range_strip_test", name: "Range strip", type: "table", endpoint: "/__range_strip_test",
+        params: [{ paramName: "since", value: "2015", type: "text" }],
+        strip: [{ param: "range", kind: "range" }]
+      },
+      backend: { id: "x", url: "http://127.0.0.1:6950" }, scroller: rStage,
+      groupOf: function () { return null; }, groupsOf: function () { return []; },
+      overrides: function () { return {}; },
+      setGroup: function () {}, broadcast: function () { return false; }, siblings: function () { return []; },
+      alternatives: function () { return []; }, hasFreeOnTab: function () { return false; },
+      onChange: function () {}, onRemove: function () {}, relayout: function () {}
+    });
+    rStage.appendChild(rCard.node);
+    try {
+      rCard.refresh(true);
+      await new Promise(function (r) { setTimeout(r, 40); });
+      var rOn = [].map.call(rCard.node.querySelectorAll(".w-strip button.on"), function (b) { return b.textContent; });
+      ok(rOn.indexOf("5Y") >= 0 && rOn.indexOf("Since 2015") < 0, "RANGE_STRIP highlights controls.range (5Y) when no override is set");
+      rangeReply = null;
+      rCard.refresh(true);
+      await new Promise(function (r) { setTimeout(r, 40); });
+      var rSince = [].map.call(rCard.node.querySelectorAll(".w-strip button.on"), function (b) { return b.textContent; });
+      ok(rSince.indexOf("Since 2015") >= 0, "RANGE_STRIP falls back to Since YYYY when controls.range is null");
+    } finally {
+      rCard.destroy(); rStage.remove(); window.fetch = origFetchR;
+    }
   })();
 
   // ---- economic calendar card: coloured text cells, Days chips and a day picker that are view choices (never edits)
@@ -2494,7 +2536,7 @@ window.__fcPromise = (async function (T) {
     ok(chatBtn && document.getElementById("chat-badge") && T.chat && typeof T.chat.open === "function", "chat: #btn-chat, #chat-badge and T.chat exist");
     var origReq = T.request, keepStatus = T.chat.state(), keepOpenSec = T.openSecurity, keepConfirm = window.confirm;
     var seen = [], posts = [], statusNow = { enabled: false, identity: null, relays: [], unread: { room: 0, dm: 0 }, cursor: 0, dm_relays: [] }, sendReply = null;
-    var ME = "a".repeat(64), BOB = "b".repeat(64), GID = "f0".repeat(32), NAMED = "ab".repeat(32), PRIV = "cd".repeat(32);
+    var ME = "a".repeat(64), BOB = "b".repeat(64), GID = "f0".repeat(32), NAMED = "ab".repeat(32), PRIV = "cd".repeat(32), PRIV2 = "ce".repeat(32);
     var HID = "9".repeat(64), mutesNow = [{ type: "pubkey", target: BOB, reason: "", updated_at: 3, pubkey: BOB, name: "<b>bob</b>" },
       { type: "event", target: HID, reason: "", updated_at: 2, pubkey: BOB, name: "bob", preview: "buy <img src=x onerror=window.__muteXss=1> now" }];
     var inviteHold = null, INVITE = "ltroom1" + "qpzry9x8".repeat(8), XSSNAME = '<img src=x onerror="window.__roomXss=1">';
@@ -2518,10 +2560,15 @@ window.__fcPromise = (async function (T) {
     function roomsPost(b) {
       var rs = (statusNow.rooms || []).slice(), a = b.action, hit = rs.filter(function (r) { return r.id === b.room_id; })[0], out = null;
       if (a === "invite_code") return inviteHold ? inviteHold.then(function () { return resp(200, { code: INVITE }); }) : resp(200, { code: INVITE });
+      if (a === "members") return resp(200, { ok: true, room_id: b.room_id, owner: ME, is_owner: true, members: [{ pubkey: BOB, npub: "npub1bob", name: "bob", last_ts: 1764000000 }] });
       if (a === "join_name") { out = room(NAMED, "named", String(b.name)); rs.push(out); }
       else if (a === "create_private" || a === "join_invite") { out = room(PRIV, "private", b.name || "Desk"); rs = rs.filter(function (r) { return r.id !== PRIV; }).concat([out]); }
       else if (!hit) return resp(404, { detail: "Unknown room.", code: "unknown_room" });
-      else if (a === "leave" || a === "leave_delete") {
+      else if (a === "remove_member") {
+        rs = rs.map(function (r) { return r.id === hit.id ? Object.assign({}, r, { read_only: true, moved_to: PRIV2 }) : r; });
+        out = room(PRIV2, "private", hit.name, { is_owner: true });
+        rs.push(out);
+      } else if (a === "leave" || a === "leave_delete") {
         if (hit.kind === "global") return resp(400, { detail: "The global room cannot be left; close it instead.", code: "not_removable" });
         rs = rs.filter(function (r) { return r.id !== hit.id; });
       } else {
@@ -2529,7 +2576,7 @@ window.__fcPromise = (async function (T) {
         rs = rs.map(function (r) { return r.id === hit.id ? out : r; });
       }
       statusNow = Object.assign({}, statusNow, { rooms: rs });
-      return resp(200, { ok: true, room: out, rooms: rs });
+      return resp(200, { ok: true, room: out, rooms: rs, failed: [] });
     }
     T.request = function (url, opts) {
       url = String(url); seen.push(((opts && opts.method) || "GET") + " " + url);
@@ -2563,6 +2610,9 @@ window.__fcPromise = (async function (T) {
       if (url === "/api/chat/settings") {
         var patch = {};
         ["dms_open", "dms_notify_closed", "pow_min"].forEach(function (k) { if (k in body) patch[k] = body[k]; });
+        if ("sync_devices" in body && statusNow.identity) {
+          patch.identity = Object.assign({}, statusNow.identity, { sync_devices: !!body.sync_devices });
+        }
         statusNow = Object.assign({}, statusNow, patch);
         return resp(200, statusNow);
       }
@@ -2800,6 +2850,44 @@ window.__fcPromise = (async function (T) {
       ok(!T.chat.rooms().filter(function (r) { return r.id === GID; })[0].removable && posts.every(function (p) { return !(p.body.room_id === GID && /^leave/.test(p.body.action || "")); }),
         "chat: the global room is never left");
 
+      // i2. private room owner: Members / Remove UI (non-owner has no Members; removal moves others and marks old room read-only)
+      statusNow = st({ rooms: [room(GID, "global", "global"), room(PRIV, "private", "Desk", { is_owner: false })] });
+      apply(statusNow);
+      T.chat.openRoom(PRIV);
+      await tick(10);
+      ok(!q(".chat-members-btn"), "chat: non-owner private room hides Members button");
+      T.chat.showList();
+      statusNow = st({ rooms: [room(GID, "global", "global"), room(PRIV, "private", "Desk", { is_owner: true })] });
+      apply(statusNow);
+      T.chat.openRoom(PRIV);
+      await tick(10);
+      ok(q(".chat-members-btn"), "chat: owner private room shows Members button");
+      q(".chat-members-btn").click();
+      await tick(30);
+      ok(JSON.stringify(lastPost("/api/chat/rooms")) === JSON.stringify({ action: "members", room_id: PRIV })
+        && q(".chat-members .chat-member-remove") && q(".chat-members .chat-member-seen"), "chat: Members fetches and lists members with last posted and Remove");
+      q(".chat-members-btn").click();
+      await tick(10);
+      ok(!q(".chat-members"), "chat: clicking Members again toggles the panel closed");
+      q(".chat-members-btn").click();
+      await tick(30);
+      var rmAsked = "";
+      window.confirm = function (m) { rmAsked = String(m); return true; };
+      q(".chat-member-remove").click();
+      await tick(30);
+      window.confirm = keepConfirm;
+      ok(/Remove /.test(rmAsked)
+        && JSON.stringify(lastPost("/api/chat/rooms")) === JSON.stringify({ action: "remove_member", room_id: PRIV, pubkey: BOB })
+        && T.chat.view().room_id === PRIV2, "chat: Remove confirms, posts remove_member and opens the new room");
+      T.chat.openRoom(PRIV);
+      await tick(10);
+      ok(q(".chat-read-only") && q(".chat-moved-btn") && q(".chat-readonly-banner") && q(".chat-moved-inline") && !q(".chat-invite-btn") && !q(".chat-members-btn"),
+        "chat: old private room becomes read-only with banner and Go to the new room");
+      T.chat.showList();
+      await tick(10);
+      ok(row(PRIV) && row(PRIV).querySelector(".chat-row-readonly"), "chat: room list marks read-only room");
+      statusNow = st();
+
       // j. badges: the top-bar total and per-chat counts come from status
       apply(st({ rooms: [room(GID, "global", "global", { unread: 3, mentions: 1 })], unread: { room: 3, dm: 2 }, unread_mentions: 1 }));
       await tick(10);
@@ -2823,7 +2911,23 @@ window.__fcPromise = (async function (T) {
       T.chat.setTab("settings");
       await tick(20);
       ok(!q(".chat-settings .chat-name-input") && q(".chat-sect-key .chat-npub").textContent === "npub1test" && q(".chat-npub-copy") && !/moderator/i.test(q(".chat-settings").textContent)
-        && !qa(".chat-settings input").some(function (i) { return i.type === "checkbox" || /about/i.test(i.placeholder); }), "chat: Settings keeps only Your key (npub + Copy) for the identity, no name, moderator or About field");
+        && !qa(".chat-settings input").some(function (i) { return (i.type === "checkbox" && !i.closest(".chat-sync")) || /about/i.test(i.placeholder); }), "chat: Settings keeps only Your key (npub + Copy) for the identity, no name, moderator or About field");
+      var syncCb = q('.chat-sync input[type="checkbox"]');
+      ok(syncCb && syncCb.checked === true, "chat: sync_devices starts checked in Settings > Your key");
+      syncCb.checked = false;
+      syncCb.dispatchEvent(new Event("change", { bubbles: true }));
+      await tick(20);
+      ok(JSON.stringify(lastPost("/api/chat/settings")) === JSON.stringify({ sync_devices: false })
+        && q('.chat-sync input[type="checkbox"]').checked === false
+        && !q('.chat-sync input[type="checkbox"]').disabled,
+        "chat: toggling sync_devices posts {sync_devices: false}, updates checkbox and keeps it enabled");
+      q('.chat-sync input[type="checkbox"]').checked = true;
+      q('.chat-sync input[type="checkbox"]').dispatchEvent(new Event("change", { bubbles: true }));
+      await tick(20);
+      ok(JSON.stringify(lastPost("/api/chat/settings")) === JSON.stringify({ sync_devices: true })
+        && q('.chat-sync input[type="checkbox"]').checked === true
+        && !q('.chat-sync input[type="checkbox"]').disabled,
+        "chat: toggling sync_devices back to true posts {sync_devices: true} and keeps checkbox enabled");
       ok(shown(q(".chat-me")) && /^You are me/.test(q(".chat-me").textContent) && q(".chat-me-edit").textContent === "Change name" && !q(".chat-me").classList.contains("unnamed"),
         "chat: the bar under the header says who others see and offers Change name");
       q(".chat-me-edit").click();
@@ -3499,6 +3603,37 @@ window.__fcPromise = (async function (T) {
       var trRow = function () { return tr.baseRows.filter(function (r) { return r._stat === "trimmed"; })[0]; };
       Array.prototype.filter.call(trHost.querySelectorAll("tbody tr"), function (r) { return r.textContent.indexOf("Q4") >= 0; })[0].querySelector(".comp-excl-btn").click();
       ok(trRow().pe === 13, "comps: the trimmed-mean row is recomputed when a peer is left out (10, 12, 14, 16 -> 13)");
+
+      // UI polish: linkLabel ("EDGAR ↗"), tipField on numeric & null cells, and pin-first / pin-sub on multi-row pinned footers
+      var uiHost = document.createElement("div");
+      T.table(uiHost, {
+        curated: true,
+        colDefs: [
+          { field: "name", headerName: "Name", cellDataType: "text" },
+          { field: "ytw", headerName: "YTW", cellDataType: "number", suffix: "%", decimalPlaces: 2, tipField: "ytw_basis" },
+          { field: "ytw_basis", headerName: "YTW basis", cellDataType: "text", hide: true },
+          { field: "document_url", headerName: "Filing", cellDataType: "text", linkLabel: "EDGAR" }
+        ],
+        data: [
+          { name: "Bond A", ytw: 4.25, ytw_basis: "to the 2027-01-15 call at 100", document_url: "https://www.sec.gov/Archives/edgar/data/1/0001-26-000001-index.htm" },
+          { name: "Bond B", ytw: null, ytw_basis: "not computed: no call date", document_url: "https://www.sec.gov/Archives/edgar/data/1/0001-26-000002-index.htm" },
+          { name: "Peer median", ytw: 4.25, _pin: true, _stat: "median" },
+          { name: "Peer trimmed mean (20%)", ytw: 4.25, _pin: true, _stat: "trimmed" },
+          { name: "Peer mean", ytw: 4.25, _pin: true, _stat: "mean" },
+          { name: "Peer high", ytw: 4.25, _pin: true, _stat: "high" },
+          { name: "Peer low", ytw: 4.25, _pin: true, _stat: "low" }
+        ]
+      });
+      var uiRows = uiHost.querySelectorAll("tbody tr");
+      var linkA = uiRows[0].querySelector("a"), tipCell0 = uiRows[0].querySelectorAll("td")[1], tipCell1 = uiRows[1].querySelectorAll("td")[1];
+      ok(linkA && linkA.textContent === "EDGAR ↗", "table: linkLabel formats Filing URL link as EDGAR ↗");
+      ok(tipCell0.classList.contains("has-tip") && /2027-01-15 call/.test(tipCell0.title)
+        && tipCell1.classList.contains("has-tip") && /no call date/.test(tipCell1.title),
+        "table: tipField attaches basis tooltips to both numeric and blank cells");
+      ok(uiRows[2].classList.contains("pin-first") && !uiRows[2].classList.contains("pin-sub")
+        && !uiRows[3].classList.contains("pin-first") && !uiRows[3].classList.contains("pin-sub")
+        && uiRows[4].classList.contains("pin-sub") && uiRows[5].classList.contains("pin-sub") && uiRows[6].classList.contains("pin-sub"),
+        "table: multi-row pinned comps rows mark first with pin-first and mean/high/low with pin-sub");
     } finally { host.remove(); }
   })();
 

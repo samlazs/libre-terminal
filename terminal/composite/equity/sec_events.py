@@ -27,6 +27,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import composite as C
+from version import VERSION
 
 ARCHIVES = "https://www.sec.gov/Archives/edgar"
 DAILY_DIR = ARCHIVES + "/daily-index/{y}/QTR{q}/index.json"
@@ -34,7 +35,7 @@ DAILY_FORM = ARCHIVES + "/daily-index/{y}/QTR{q}/form.{d}.idx"
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS = "https://data.sec.gov/submissions/CIK{cik}.json"
 # SEC fair access: a User-Agent naming the tool and a contact; set SEC_USER_AGENT to declare your own.
-SEC_UA = os.environ.get("SEC_USER_AGENT") or "LibreTerminal research-tool contact@example.com"
+SEC_UA = (os.environ.get("SEC_USER_AGENT") or "").strip() or f"LibreTerminal/{VERSION} contact@libre-terminal.org"
 PROVIDER = "sec_edgar"
 # one policy for direct EDGAR requests: 4 in flight, 0.12 s apart (under SEC's 10 requests a second), 10 min pause after a 429
 C.PROVIDERS.setdefault(PROVIDER, dict(timeout=15, attempts=2, retry_on=(500, 502, 503, 504, "net"), max_concurrency=4,
@@ -50,6 +51,15 @@ LIMIT_13D = 20
 _FORM_13 = re.compile(r"^(SC 13[DG]|SCHEDULE 13[DG])(/A)?$")
 _IDX_LINE = re.compile(r"^(?P<form>\S+(?: \S+)*)\s{2,}(?P<name>.*?)\s+(?P<cik>\d+)\s+(?P<date>\d{8})\s+(?P<path>edgar/data/\S+\.txt)\s*$")
 _lock = threading.Lock()
+_file_locks: dict[str, threading.Lock] = {}
+
+
+def _file_lock(key: str) -> threading.Lock:
+    with _lock:
+        lk = _file_locks.get(key)
+        if lk is None:
+            lk = _file_locks[key] = threading.Lock()
+        return lk
 
 SRC_INDEX = C.src("SEC EDGAR", "daily form index and Form 4 filings (ownershipDocument XML), transaction code P", ARCHIVES + "/daily-index/")
 LEGACY_NOTE = "Filed before the structured Schedule 13D/G format (December 2024): percent and shares are in the document only."
@@ -88,7 +98,7 @@ def _strip_ns(root):
 def _xml(text):
     s = str(text or "")
     m = re.search(r"<XML>\s*(.*?)\s*</XML>", s, re.S | re.I)
-    body = (m.group(1) if m else s).strip()
+    body = (m.group(1) if m else s).strip().lstrip("\ufeff").strip()
     if not body.startswith("<"):
         return None
     try:
@@ -213,42 +223,59 @@ def _day_state(d):
 
 def _read_day(d, budget):
     """(the day's Form 4 count, {accession: purchase, None or {"failed": True}}, unread count, read now) after reading at
-    most `budget` documents. A document EDGAR refuses (not a pause or a timeout) is kept as failed and counted in a note."""
-    with _lock:
-        st = _day_state(d)
-    if st.get("filings") is None:
-        text = _get(DAILY_FORM.format(y=d[:4], q=(int(d[4:6]) - 1) // 3 + 1, d=d))
-        st["filings"] = [list(f) for f in parse_index(text)]
-    done = st["v"]
-    todo = [f for f in st["filings"] if f[0] not in done][:max(0, budget)]
-
-    def one(f):
-        acc, cik, filed = f
-        try:
-            txt = _get(f"{ARCHIVES}/data/{int(cik)}/{acc}.txt")
-        except C.CompositeError as e:
-            if C.kind_of(e) in ("rate_limited", "timeout") or getattr(e, "transient", False):
-                return acc, "skip"
-            return acc, {"failed": True}
-        got = parse_form4(txt)
-        return acc, (dict(got, filed=filed, cik=cik) if got else None)
-
+    most `budget` documents. Serialized per day so concurrent requests share saved progress without duplicating EDGAR traffic."""
     stop_at = C.time_left(None)
-    t_end = time.monotonic() + (stop_at - 6 if stop_at is not None else 45)
-    i = read = 0
-    with C.cf.ThreadPoolExecutor(max_workers=WORKERS) as ex:
-        while i < len(todo) and time.monotonic() < t_end:
-            chunk = todo[i:i + WORKERS * 2]
-            i += len(chunk)
-            for acc, v in ex.map(one, chunk):
-                if v != "skip":
-                    done[acc] = v
-                    read += 1
-    st["t"] = st.get("t") or time.time()
-    with _lock:
-        C._write_json(_day_path(d), st)
-    unread = sum(1 for f in st["filings"] if f[0] not in done)
-    return len(st["filings"]), done, unread, read
+    wait_s = max(0.0, stop_at - 6) if stop_at is not None else 45.0
+    lk = _file_lock(f"form4:{d}")
+    if not lk.acquire(timeout=wait_s):
+        with _lock:
+            st = _day_state(d)
+        if st.get("filings") is None:
+            raise C.CompositeError(f"SEC Form 4 filings of {_iso(d)} are still being read; try again shortly.", kind="timeout")
+        done = st["v"]
+        return len(st["filings"]), done, sum(1 for f in st["filings"] if f[0] not in done), 0
+    try:
+        with _lock:
+            st = _day_state(d)
+        dirty = False
+        if st.get("filings") is None:
+            text = _get(DAILY_FORM.format(y=d[:4], q=(int(d[4:6]) - 1) // 3 + 1, d=d))
+            st["filings"] = [list(f) for f in parse_index(text)]
+            dirty = True
+        done = st["v"]
+        todo = [f for f in st["filings"] if f[0] not in done][:max(0, budget)]
+
+        def one(f):
+            acc, cik, filed = f
+            try:
+                txt = _get(f"{ARCHIVES}/data/{int(cik)}/{acc}.txt")
+            except C.CompositeError as e:
+                if C.kind_of(e) in ("rate_limited", "timeout") or getattr(e, "transient", False):
+                    return acc, "skip"
+                return acc, {"failed": True}
+            got = parse_form4(txt)
+            return acc, (dict(got, filed=filed, cik=cik) if got else None)
+
+        rem = C.time_left(None)
+        t_end = time.monotonic() + (rem - 6 if rem is not None else 45.0)
+        i = read = 0
+        if todo:
+            with C.cf.ThreadPoolExecutor(max_workers=WORKERS) as ex:
+                while i < len(todo) and time.monotonic() < t_end:
+                    chunk = todo[i:i + WORKERS * 2]
+                    i += len(chunk)
+                    for acc, v in ex.map(one, chunk):
+                        if v != "skip":
+                            done[acc] = v
+                            read += 1
+        if dirty or read:
+            st["t"] = st.get("t") or time.time()
+            with _lock:
+                C._write_json(_day_path(d), st)
+        unread = sum(1 for f in st["filings"] if f[0] not in done)
+        return len(st["filings"]), done, unread, read
+    finally:
+        lk.release()
 
 
 def insider_buys(min_value=MIN_VALUE, days=1, **_):
@@ -268,14 +295,22 @@ def _buys(lo, n, today):
     days = index_days(today, n)
     if not days:
         raise C.CompositeError("SEC EDGAR lists no daily form index for this quarter or the one before.", kind="upstream")
-    rows, notes, budget, unpriced, total = [], [], READ_CAP, 0, 0
+    rows, notes, budget, unpriced, total, read_days, last_err = [], [], READ_CAP, 0, 0, [], None
     for d in days:
-        count, done, unread, read = _read_day(d, budget)
+        try:
+            count, done, unread, read = _read_day(d, budget)
+        except C.CompositeError as e:
+            if len(days) == 1:
+                raise
+            last_err = e
+            C.partial_from(e, f"SEC Form 4 filings of {_iso(d)}")
+            continue
+        read_days.append(d)
         total += count
         budget -= read
         failed = sum(1 for v in done.values() if v and v.get("failed"))
         if unread:
-            C.note_partial([f"SEC Form 4 filings of {_iso(d)}: {unread} of {count} not read yet (read on the next refresh)"])
+            C.note_partial([f"the remaining {unread} of {count} Form 4 filings of {_iso(d)}"])
         if failed:
             notes.append(f"{failed} Form 4 filing(s) of {_iso(d)} could not be read.")
         for acc, v in done.items():
@@ -290,11 +325,13 @@ def _buys(lo, n, today):
                          "ticker": v.get("ticker") or None, "insider": v.get("insider"), "role": v.get("role") or None,
                          "shares": v.get("shares"), "price": v.get("price"), "value_usd": v.get("value_usd"),
                          "lots": v.get("lots"), "security": v.get("security") or None, "document_url": filing_url(v["cik"], acc)})
+    if not read_days:
+        raise last_err
     rows.sort(key=lambda r: (r["filing_date"] or "", r["value_usd"] or 0), reverse=True)
     if unpriced:
         notes.append(f"{unpriced} purchase filing(s) without a price on every lot left out (value not computed).")
-    out = {"results": rows, "sources": [SRC_INDEX], "currency": "USD", "as_of": _iso(days[0]),
-           "convention": f"Open-market purchases (Form 4 code P) filed on {', '.join(_iso(d) for d in days)}: {total} original Form 4 "
+    out = {"results": rows, "sources": [SRC_INDEX], "currency": "USD", "as_of": _iso(read_days[0]),
+           "convention": f"Open-market purchases (Form 4 code P) filed on {', '.join(_iso(d) for d in read_days)}: {total} original Form 4 "
                          f"filings; value = shares x price summed over the filing's purchase lots; price = value / shares; "
                          f"at least {lo:,.0f} USD. Amendments (4/A) not read."}
     if notes:
@@ -319,6 +356,10 @@ def cik_for(sym):
     return None
 
 
+def _num(s):
+    return C.num(str(s or "").replace(",", "").rstrip("%").strip())
+
+
 def parse_schedule(text):
     """{filer, pct_class, shares, event_date} from a structured Schedule 13D / 13G primary_doc.xml; None when unreadable."""
     root = _xml(text)
@@ -326,15 +367,15 @@ def parse_schedule(text):
         return None
     people = []
     for p in root.iter("reportingPersonInfo"):                          # 13D
-        people.append((_t(p, "reportingPersonName"), C.num(_t(p, "percentOfClass")), C.num(_t(p, "aggregateAmountOwned"))))
+        people.append((_t(p, "reportingPersonName"), _num(_t(p, "percentOfClass")), _num(_t(p, "aggregateAmountOwned"))))
     for p in root.iter("coverPageHeaderReportingPersonDetails"):        # 13G
-        people.append((_t(p, "reportingPersonName"), C.num(_t(p, "classPercent")),
-                       C.num(_t(p, "reportingPersonBeneficiallyOwnedAggregateNumberOfShares"))))
+        people.append((_t(p, "reportingPersonName"), _num(_t(p, "classPercent")),
+                       _num(_t(p, "reportingPersonBeneficiallyOwnedAggregateNumberOfShares"))))
     names = [n for n, _, _ in people if n]
     pct = shares = None
     item4 = root.find(".//items/item4")
-    if item4 is not None and C.num(_t(item4, "classPercent")) is not None:
-        pct, shares = C.num(_t(item4, "classPercent")), C.num(_t(item4, "amountBeneficiallyOwned"))
+    if item4 is not None and _num(_t(item4, "classPercent")) is not None:
+        pct, shares = _num(_t(item4, "classPercent")), _num(_t(item4, "amountBeneficiallyOwned"))
     elif people:
         top = max(people, key=lambda x: (x[1] is not None, x[1] or 0))  # the group total is the largest stake reported
         pct, shares = top[1], top[2]
@@ -399,28 +440,43 @@ def _schedule(sym, n):
         return {"results": [], "sources": [src],
                 "as_of_na": f"No Schedule 13D or 13G filings about {sym} among its latest {len(((sub or {}).get('filings') or {}).get('recent', {}).get('form') or [])} EDGAR filings."}
     path = C.CACHE_DIR / f"sec_13dg_{cik}.json"
-    with _lock:
-        try:
-            saved = json.loads(path.read_text(encoding="utf-8"))
-            saved = saved if isinstance(saved, dict) else {}
-        except (OSError, ValueError):
-            saved = {}
+    stop_at = C.time_left(None)
+    wait_s = max(0.0, stop_at - 6) if stop_at is not None else 45.0
+    lk = _file_lock(f"13dg:{cik}")
+    if not lk.acquire(timeout=wait_s):
+        raise C.CompositeError(f"SEC Schedule 13D / 13G filings for {sym} are still being read; try again shortly.", kind="timeout")
+    try:
+        def read_saved():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+            except (OSError, ValueError):
+                return {}
 
-    def one(f):
-        form, filed, acc, doc = f
-        if acc in saved:
-            return acc, saved[acc]
-        try:
-            return acc, _read_13(cik, form, acc, doc)
-        except C.CompositeError as e:
-            C.partial_from(e, f"SEC filing {acc}")
-            return acc, None
+        with _lock:
+            saved = read_saved()
 
-    with C.cf.ThreadPoolExecutor(max_workers=WORKERS) as ex:
-        got = dict(ex.map(one, found))
-    with _lock:
-        saved.update({k: v for k, v in got.items() if v is not None})
-        C._write_json(path, saved)
+        def one(f):
+            form, _filed, acc, doc = f
+            if acc in saved:
+                return acc, saved[acc], False
+            try:
+                return acc, _read_13(cik, form, acc, doc), True
+            except C.CompositeError as e:
+                C.partial_from(e, f"SEC filing {acc}")
+                return acc, None, False
+
+        with C.cf.ThreadPoolExecutor(max_workers=WORKERS) as ex:
+            res = list(ex.map(one, found))
+        got = {acc: v for acc, v, _ in res}
+        fetched = {acc: v for acc, v, fresh in res if fresh and v is not None}
+        if fetched:
+            with _lock:
+                cur = read_saved()
+                cur.update(fetched)
+                C._write_json(path, cur)
+    finally:
+        lk.release()
     rows = []
     for form, filed, acc, _doc in found:
         v = got.get(acc) or {"filer": None, "pct_class": None, "shares": None, "event_date": None, "note": "Not read just now: open the filing."}

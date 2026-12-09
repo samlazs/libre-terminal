@@ -148,7 +148,8 @@ def sofr_spreads(range="1Y", today=None, **_):
     traces = [_line("SOFR99 - IORB" + _last(vs_iorb, "{:+.0f} bp"), x, vs_iorb, 0, "%{y:+.0f} bp"),
               _line("SOFR99 - SOFR1" + _last(width, "{:+.0f} bp"), x, width, 1, "%{y:+.0f} bp")]
     lay = C._layout(True)
-    lay["yaxis"].update(ticksuffix=" bp", title={"text": "spread, bp", "font": {"size": 10}})
+    lay["yaxis"].update(ticksuffix=" bp", zeroline=True, zerolinecolor=C.INK["muted"], zerolinewidth=1,
+                        title={"text": "spread, bp", "font": {"size": 10}})
     lay["annotations"] = [C._note(f"NY Fed SOFR percentiles; IORB from FRED; same day only · to {as_of}")]
     return {"data": traces, "layout": lay, "sources": [SRC_NYFED, SRC_IORB], "as_of": as_of, "notes": notes, "units": {"spread": "bp"},
             "convention": "SOFR 99th percentile minus IORB, and minus the SOFR 1st percentile, in bp, matched on the same business day",
@@ -156,7 +157,7 @@ def sofr_spreads(range="1Y", today=None, **_):
 
 
 # ---------------------------------------------------------------- 1b. OFR repo segments
-OFR_SEGMENTS = (("DVP", "DVP (FICC, cleared bilateral)"), ("GCF", "GCF (FICC, cleared)"), ("TRI", "Tri-party"))
+OFR_SEGMENTS = (("DVP", "DVP (FICC)"), ("GCF", "GCF (FICC)"), ("TRI", "Tri-party"))
 OFR_VIEWS = {"rates": ("AR", "%", "rate", "overnight/open average rate, %"), "volumes": ("TV", "usd_bn", "volume", "overnight/open transaction volume, USD bn")}
 OFR_VIEW_OPTIONS = [{"label": "Rates", "value": "rates"}, {"label": "Volumes", "value": "volumes"}]
 NCCBR_NOTE = ("The OFR's non-centrally cleared bilateral repo (NCCBR) collection is not published in the Short-term Funding Monitor "
@@ -200,7 +201,7 @@ def ofr_repo(view="rates", range="1Y", today=None, **_):
     if unit == "%":
         lay["yaxis"].update(ticksuffix="%", title={"text": what, "font": {"size": 10}})
     else:
-        lay["yaxis"].update(tickprefix="$", title={"text": what, "font": {"size": 10}})
+        lay["yaxis"].update(tickprefix="$", ticksuffix=" bn", tickformat=",~f", title={"text": what, "font": {"size": 10}})
     as_of = max(newest)
     lay["annotations"] = [C._note(f"OFR repo, preliminary · to {as_of}")]
     return {"data": traces, "layout": lay, "sources": [SRC_OFR], "as_of": as_of, "notes": notes, "units": {key: unit},
@@ -253,12 +254,13 @@ def ndfi_loans(range="5Y", today=None, **_):
     x = [d for d, _ in shown]
     lvl = [_r(v, 1) for _, v in shown]
     yy = [v for _, v in yoy]
-    traces = [_line("Loans to nondepository financial institutions" + _last(lvl, "${:,.0f} bn"), x, lvl, 0, "$%{y:,.0f} bn"),
-              _line("YoY, 52 weeks" + _last(yy, "{:+.1f}%"), [d for d, _ in yoy], yy, 1, "%{y:+.1f}%", yaxis="y2")]
+    traces = [_line("Loans to nondepository" + _last(lvl, "${:,.0f} bn"), x, lvl, 0, "$%{y:,.0f} bn"),
+              _line("YoY (52w)" + _last(yy, "{:+.1f}%"), [d for d, _ in yoy], yy, 1, "%{y:+.1f}%", yaxis="y2")]
     lay = C._layout(True)
-    lay["yaxis"].update(tickprefix="$", title={"text": "USD bn, SA", "font": {"size": 10}})
-    lay["yaxis2"] = {"overlaying": "y", "side": "right", "showgrid": False, "zeroline": True, "automargin": True, "ticksuffix": "%",
-                     "title": {"text": "YoY", "font": {"size": 10}}}
+    lay["margin"]["r"] = 48
+    lay["yaxis"].update(tickprefix="$", ticksuffix=" bn", tickformat=",~f", title={"text": "USD bn, SA", "font": {"size": 10, "color": C.PALETTE[0]}})
+    lay["yaxis2"] = {"overlaying": "y", "side": "right", "showgrid": False, "zeroline": True, "zerolinecolor": C.INK["muted"], "automargin": True,
+                     "ticksuffix": "%", "title": {"text": "YoY", "font": {"size": 10, "color": C.PALETTE[1]}}}
     lay["shapes"] = [{"type": "line", "xref": "x", "yref": "paper", "x0": b, "x1": b, "y0": 0, "y1": 1,
                       "line": {"color": C.INK["muted"], "width": 1, "dash": "dot"}} for b in NDFI_BREAKS if b >= start]
     lay["annotations"] = [C._note(f"H.8, all commercial banks, weekly (Wednesday) · to {x[-1]} · dotted: 2025 reclassification")]
@@ -326,14 +328,14 @@ def auction_stress(term="10-Year", range="5Y", today=None, **_):
         notes.insert(0, f"No {term} auction result after {as_of}: Fiscal Data lists later auctions without results yet (upstream lag).")
     traces = [_line("Primary-dealer takedown" + _last(take, "{:.1f}%"), x, take, 0, "%{y:.1f}% of competitive accepted", kind="bar"),
               _line("Bid-to-cover" + _last(btc, "{:.2f}x"), x, btc, 1, "%{y:.2f}x", yaxis="y2"),
-              _line("High - median yield (tail proxy)" + _last(tail, "{:+.1f} bp"), x, tail, 2, "%{y:+.1f} bp", yaxis="y3", kind="bar")]
+              _line("Tail proxy (high - med)" + _last(tail, "{:+.1f} bp"), x, tail, 2, "%{y:+.1f} bp", yaxis="y3", kind="bar")]
     for t in traces[1:2]:
-        t.update(mode="lines+markers")
+        t.update(mode="lines+markers", marker={"color": C.PALETTE[1], "size": 3.5})
     lay = C._layout(True)
     ax = {"gridcolor": C.INK["grid"], "zerolinecolor": C.INK["axis"], "automargin": True}
-    lay["yaxis"].update(domain=[0.68, 1], ticksuffix="%", title={"text": "dealers", "font": {"size": 10}})
-    lay["yaxis2"] = dict(ax, domain=[0.36, 0.62], ticksuffix="x", title={"text": "bid-to-cover", "font": {"size": 10}})
-    lay["yaxis3"] = dict(ax, domain=[0, 0.30], ticksuffix=" bp", zeroline=True, title={"text": "high - median", "font": {"size": 10}})
+    lay["yaxis"].update(domain=[0.70, 1], ticksuffix="%", title={"text": "dealers", "font": {"size": 10, "color": C.PALETTE[0]}})
+    lay["yaxis2"] = dict(ax, domain=[0.37, 0.63], ticksuffix="x", title={"text": "bid-to-cover", "font": {"size": 10, "color": C.PALETTE[1]}})
+    lay["yaxis3"] = dict(ax, domain=[0, 0.28], ticksuffix=" bp", zeroline=True, zerolinecolor=C.INK["muted"], title={"text": "tail proxy", "font": {"size": 10, "color": C.PALETTE[2]}})
     lay["annotations"] = [C._note(f"{term} nominal auctions incl. reopenings · to {as_of}")]
     return {"data": traces, "layout": lay, "sources": [SRC_FISCAL], "as_of": as_of, "notes": notes,
             "units": {"dealer_takedown": "%", "bid_to_cover": "x", "tail_proxy": "bp"},
@@ -342,8 +344,8 @@ def auction_stress(term="10-Year", range="5Y", today=None, **_):
 
 
 # ---------------------------------------------------------------- 3b. CFTC TFF leveraged funds in Treasury futures
-UST_CONTRACTS = (("042601", "2-year note"), ("044601", "5-year note"), ("043602", "10-year note"), ("043607", "Ultra 10-year"),
-                 ("020601", "Treasury bond"), ("020604", "Ultra bond"))
+UST_CONTRACTS = (("042601", "2-year"), ("044601", "5-year"), ("043602", "10-year"), ("043607", "Ultra 10Y"),
+                 ("020601", "30Y bond"), ("020604", "Ultra bond"))
 
 
 def _tff(start):
@@ -383,7 +385,8 @@ def ust_leveraged_funds(range="3Y", today=None, **_):
         raise C.CompositeError("The CFTC sent no Treasury futures rows in this range.", kind="upstream")
     as_of = max(newest)
     lay = C._layout(True)
-    lay["yaxis"].update(ticksuffix="k", title={"text": "net contracts (thousands), short < 0", "font": {"size": 10}})
+    lay["yaxis"].update(ticksuffix="k", zeroline=True, zerolinecolor=C.INK["muted"], zerolinewidth=1,
+                        title={"text": "net contracts (thousands), short < 0", "font": {"size": 10}})
     lay["annotations"] = [C._note(f"CFTC TFF, futures only, positions as of Tuesday · to {as_of}")]
     return {"data": traces, "layout": lay, "sources": [SRC_TFF], "as_of": as_of,
             "notes": ["Contracts, not risk: one Ultra bond contract carries several times the duration of a 2-year note."],

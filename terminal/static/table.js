@@ -745,7 +745,13 @@
       var type = c.perRow ? (colMeta.type === "number" || typeof v === "number" ? "number" : colMeta.type) : c.type;
       var td = document.createElement("td");
       var cls = c.pin ? "pin" : "";
-      if (v == null || v === "") { td.className = cls + (type === "number" ? " n" : "") + " null"; td.textContent = c.field === "__f" ? "" : "–"; return td; }
+      if (v == null || v === "") {
+        var ntip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
+        td.className = cls + (type === "number" ? " n" : "") + " null" + (ntip ? " has-tip" : "");
+        if (ntip) td.title = ntip;
+        td.textContent = c.field === "__f" ? "" : "–";
+        return td;
+      }
       if (def.renderFn === "sparkline" && Array.isArray(v)) { td.className = cls + " spark"; td.appendChild(sparkline(v, row._fmt && row._fmt.spark && row._fmt.spark.bp, row._fmt && row._fmt.spark && row._fmt.spark.pct)); return td; }
       if (def.renderFn === "range" && typeof v === "number") {
         td.className = cls + " rng";
@@ -766,7 +772,9 @@
         cls += " n";
         td.textContent = (def.signed && v > 0 ? "+" : "") + T.fmtNum(v, def, view.transposed ? 1e6 : 1e9);
         if (def.paren && v < 0) cls += " neg";                  // statements: (1,234) in red
-        td.title = String(v);
+        var ftip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
+        td.title = ftip ? td.textContent + " — " + ftip : String(v);
+        if (ftip) cls += " has-tip";
         var rf = def.renderFn;
         if (rf === "greenRed" || (Array.isArray(rf) && rf.indexOf("greenRed") >= 0)) cls += v > 0 ? " pos" : v < 0 ? " neg" : "";
         if (rf === "columnColor" && def.renderFnParams && def.renderFnParams.colorRules) {
@@ -804,7 +812,7 @@
           var a = document.createElement("a");
           a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
           var tail = url.replace(/[?#].*$/, "").replace(/\/+$/, "").split("/").pop();
-          a.textContent = (tail && tail.length < 40 ? tail : "link") + " ↗";
+          a.textContent = (def.linkLabel || (tail && tail.length < 40 ? tail : "link")) + " ↗";
           a.title = url;
           td.appendChild(a);
         } else {
@@ -829,7 +837,7 @@
       return td;
     }
 
-    /** Comps: a peer can be left out of the summary rows (median, mean, high, low); a view choice, never a layout edit. */
+    /** Comps: a peer can be left out of the summary rows (median, trimmed mean, mean, high, low); a view choice, never a layout edit. */
     function addExclude(tr, row) {
       var out = excl.indexOf(row) >= 0;
       if (out) tr.classList.add("comp-excl");
@@ -858,7 +866,11 @@
           tr.appendChild(el("td", { colspan: view.cols.length }, el("span", null, view.rows[i]._section)));
         } else {
           if (view.rows[i]._hl) tr.className = "hl";
-          else if (view.rows[i]._pin) tr.className = pinCount === 1 ? "pinrow pin-one" : "pinrow";
+          else if (view.rows[i]._pin) {
+            var isFirstPin = i === 0 || !view.rows[i - 1]._pin;
+            var subStat = view.rows[i]._stat === "mean" || view.rows[i]._stat === "high" || view.rows[i]._stat === "low";
+            tr.className = "pinrow" + (pinCount === 1 ? " pin-one" : "") + (isFirstPin ? " pin-first" : "") + (subStat ? " pin-sub" : "");
+          }
           else if (view.rows[i]._em) tr.className = view.rows[i]._em;          // statements: "sub" (subtotal) or "tot" (total)
           for (var j = 0; j < view.cols.length; j++) tr.appendChild(cell(view.rows[i], view.cols[j]));
           if (view.rows[i]._ind && tr.firstChild) tr.firstChild.classList.add("ind");

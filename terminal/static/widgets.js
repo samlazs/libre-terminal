@@ -958,6 +958,7 @@
           strip.appendChild(din);
           return;
         }
+        var p = null;
         if (s.kind === "range") {
           opts = (ctl.ranges || ["1Y", "3Y", "5Y", "10Y", "MAX"]).map(function (r) { return { label: r === "MAX" ? "Max" : r, value: r }; });
           if (lastJson && ctl.ranges && !ctl.ranges.length) return;               // seasonal view: always this year against five
@@ -967,11 +968,11 @@
         } else {
           // a strip the answer drives (x_consensus EPS basis): shown only when the answer names the value it used
           if (s.controls && !(lastJson && ctl[s.param])) return;
-          var p = def.params.filter(function (x) { return x.paramName === s.param; })[0];
+          p = def.params.filter(function (x) { return x.paramName === s.param; })[0];
           opts = (p && p.options) || [];
         }
         var box = el("div", { class: "ptabs" });
-        var val = s.kind === "transform" ? (cur.transform || ctl.transform) : s.kind === "range" ? cur.range : cur[s.param];
+        var val = s.kind === "transform" ? (cur.transform || ctl.transform) : s.kind === "range" ? (cur.range || ctl.range) : cur[s.param];
         // a strip the answer drives shows the value actually rendered (e.g. GAAP fallback on a GAAP-only ticker)
         if (s.controls && !empty(ctl[s.param])) val = ctl[s.param];
         if (s.kind === "range" && empty(val)) {
@@ -981,7 +982,8 @@
         var clears = null;                          // picking this chip also drops the choices it replaces (a picked day)
         (s.clears || []).forEach(function (k) { clears = clears || {}; clears[k] = null; });
         opts.forEach(function (o) {
-          box.appendChild(chip(o.label, String(o.value).toUpperCase() === String(val == null ? "" : val).toUpperCase(), function () { if (ctx.setView) ctx.setView(item, s.param, o.value, clears); }));
+          var tip = o.tip || (p && p.label ? p.label + ": " + o.label : o.label);
+          box.appendChild(chip(o.label, String(o.value).toUpperCase() === String(val == null ? "" : val).toUpperCase(), function () { if (ctx.setView) ctx.setView(item, s.param, o.value, clears); }, tip));
         });
         if (i && strip.children.length) strip.appendChild(el("span", { class: "sep" }));
         strip.appendChild(box);

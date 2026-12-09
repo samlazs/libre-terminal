@@ -186,7 +186,30 @@ dsc, prm = dict(SHORT, coupon=5.0, price=80.0), dict(SHORT, coupon=8.0, price=10
 bonds.enrich([dsc, prm], {})
 check(dsc["ytc"] is not None and dsc["ytc"] > 500 and dsc["ytw"] == dsc["ytm"], f"short call, discount: YTC ~582%, YTW = YTM ({dsc['ytc']}, {dsc['ytw']})")
 check(prm["ytc"] is not None and prm["ytc"] < -60 and prm["ytw"] == prm["ytc"], f"short call, premium: YTW = YTC ~ -68.8% ({prm['ytc']})")
-all_declared("bond_lookup", [plain, call, nodate, disc, six])
+# end-to-end select() -> enrich(): select() sets call_date to plain ISO YYYY-MM-DD (not "from ...")
+raw_finra = [
+    {"issuer_name": "TEST CORP", "coupon_rate": 6.0, "price": 101.881, "maturity_date": "2028-01-15",
+     "last_trade_date": "2026-01-15", "coupon_type": "Fixed Plain Vanilla", "last_sale_yield": 4.07,
+     "is_callable": True, "call_date": "2027-01-15", "cusip": "037833100"},
+    {"issuer_name": "TEST CORP", "coupon_rate": 6.0, "price": 101.881, "maturity_date": "2028-01-15",
+     "last_trade_date": "2026-01-15", "coupon_type": "Fixed Plain Vanilla", "last_sale_yield": 5.00,
+     "is_callable": False, "call_date": None, "cusip": "037833101"},
+    {"issuer_name": "TEST CORP", "coupon_rate": 6.0, "price": 101.881, "maturity_date": "2028-01-15",
+     "last_trade_date": "2026-01-15", "coupon_type": "Fixed Plain Vanilla", "last_sale_yield": 4.07,
+     "is_callable": True, "call_date": None, "cusip": "037833102"},
+]
+kept_finra, _ = bonds.select(raw_finra, today=dt.date(2026, 1, 20))
+bonds.enrich(kept_finra, {})
+by_cusip = {r["cusip"]: r for r in kept_finra}
+c_row, b_row, n_row = by_cusip["037833100"], by_cusip["037833101"], by_cusip["037833102"]
+check(c_row["call_date"] == "2027-01-15" and abs(c_row["ytm"] - 5.0) < 0.0005
+      and abs(c_row["ytc"] - 4.06) <= 0.01 and c_row["ytw"] == c_row["ytc"]
+      and c_row["ytw_basis"] == "to the 2027-01-15 call at 100",
+      f"select()->enrich() callable: YTM 5.000%, YTC/YTW 4.06% ({c_row.get('ytc')}, {c_row.get('ytw')}, {c_row.get('ytw_basis')})")
+check(b_row["ytc"] is None and b_row["ytw"] == b_row["ytm"], "select()->enrich() bullet: ytc None, ytw = ytm")
+check(n_row["ytc"] is None and n_row["ytw"] is None and "no call date" in n_row["ytw_basis"],
+      "select()->enrich() callable without call_date: ytc/ytw None")
+all_declared("bond_lookup", [plain, call, nodate, disc, six] + kept_finra)
 
 # ---- E8 comps: one plausibility rule for every multiple: a real value is kept; blank only what cannot be right (not a
 # finite number, a zero or negative denominator, or outside a band registered for a known source error), always with a

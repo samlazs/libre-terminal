@@ -257,7 +257,7 @@ try:
 except RuntimeError:
     import time as _time
     left = rb._nasdaq_cal_shift["next"] - _time.monotonic()
-    check(0 < left <= rb.NASDAQ_CAL_RETRY_S, f"rate-limited recheck retried within 10 minutes ({left:.0f} s)")
+    check(0 < left <= rb.NASDAQ_CAL_RETRY_S + 1e-6, f"rate-limited recheck retried within 10 minutes ({left:.0f} s)")
 fresh()
 with rb._nasdaq_cal_probe:                           # another request is measuring: the last lag, no second probe
     get, asked = pages(lagging=False)

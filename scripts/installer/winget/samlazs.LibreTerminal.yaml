@@ -1,6 +1,6 @@
 # winget version manifest (schema 1.6.0). Submit all three samlazs.LibreTerminal*.yaml files together; see README.md.
 PackageIdentifier: samlazs.LibreTerminal
-PackageVersion: 1.6.1
+PackageVersion: 1.6.9
 DefaultLocale: en-US
 ManifestType: version
 ManifestVersion: 1.6.0

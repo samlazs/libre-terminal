@@ -478,11 +478,29 @@ def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict
     chat = "\n".join(f"{m['role']}: {m['content']}" for m in _history(ws, message)[:-1])
     dyn = _dynamic_system(ws, message, context)
     cblk = context_block(context)
-    body = ("Use only the libre-terminal MCP tools.\n\n" + dyn
-            + (f"\n\nEarlier in this workspace:\n{chat}" if chat else "")
-            + (f"\n\n{cblk}" if cblk else "")
-            + f"\n\nQuestion: {message}")
-    prompt = body if is_stream else (system + "\n\n" + body)
+    if is_stream:
+        cli_hint = "Use only the libre-terminal MCP tools."
+        body = (cli_hint + "\n\n" + dyn
+                + (f"\n\nEarlier in this workspace:\n{chat}" if chat else "")
+                + (f"\n\n{cblk}" if cblk else "")
+                + f"\n\nQuestion: {message}")
+        prompt = body
+    else:
+        cli_hint = (
+            "CRITICAL — Tool constraints for this session:\n"
+            "- Use ONLY the libre-terminal MCP tools listed below (via call_mcp_tool with "
+            "ServerName \"libre-terminal\" when lazy-loaded).\n"
+            "- NEVER run shell/terminal commands (run_command, PowerShell, Get-ChildItem, ls, bash) "
+            "or list/browse the MCP schema directory — they are strictly refused and will abort the step.\n"
+            "- Every libre-terminal tool signature is provided inline below (* = required), so call them directly "
+            "without inspecting schema files.\n\n"
+            + acp_client.acp_tool_catalog()
+        )
+        body = (dyn
+                + (f"\n\nEarlier in this workspace:\n{chat}" if chat else "")
+                + (f"\n\n{cblk}" if cblk else "")
+                + f"\n\nQuestion: {message}")
+        prompt = cli_hint + "\n\n" + system + "\n\n" + body
     kw = {"which": CLI_WHICH} if CLI_WHICH else {}
     if is_stream:
         kw["system_prompt"] = system

@@ -13,12 +13,16 @@ Filing day 2026-12-03: F  3,000 at 100.00 -> 300,000.
   10.00% (the larger stake is the group's); SC 13G/A (before December 2024) gives the filer from the header, % blank with a note.
 """
 
+import json
 import re
+import threading
+import time
 
 from _common import check, check_as_of, done, refused
 
 import composite as C
 from _fixtures import no_retry_delays, serve
+from composite.core import contract as K
 from composite.equity import sec_events as S
 
 
@@ -102,8 +106,10 @@ def run(view, params, routes, disk=True):
 
 # ---- the outbound policy: SEC fair access (declared User-Agent with a contact, under 10 requests a second, no 429 retry)
 pol = C.PROVIDERS[S.PROVIDER]
-check("@" in pol["ua"] and pol["max_concurrency"] <= 4 and pol["min_interval"] >= 0.1 and 429 not in pol["retry_on"]
+check("@" in pol["ua"] and "example.com" not in pol["ua"] and "LibreTerminal/" in pol["ua"]
+      and pol["max_concurrency"] <= 4 and pol["min_interval"] >= 0.1 and 429 not in pol["retry_on"]
       and pol["cooldown_on_429"] >= 600, f"SEC policy: declared UA, polite rate ({pol})")
+check(K.budget_for("insider_buys") == K.SLOW_BUDGET_S == 65.0, "insider_buys uses the 65 s slow budget")
 
 # ---- parsing by hand
 check(S.parse_index(DAY4) == [("0000000001-26-000001", "111", "2026-12-04"), ("0000000002-26-000002", "222", "2026-12-04"),
@@ -120,6 +126,7 @@ check(S.parse_form4(DOCS["0000000003-26-000003"]) is None, "a sale is no purchas
 e = S.parse_form4(DOCS["0000000005-26-000005"])
 check(e["shares"] == 1000 and e["value_usd"] is None and e["price"] is None, "no price: value blank, never guessed")
 check(S.parse_form4("<html>not a form</html>") is None and S.parse_form4("") is None, "not a Form 4")
+check(S.parse_form4("\ufeff" + DOCS["0000000001-26-000001"])["shares"] == 5000, "Form 4 XML with UTF-8 BOM parses")
 
 try:
     # ---- the view: one filing day, the 100k screen, newest first, value order within a day
@@ -155,7 +162,9 @@ try:
     S.READ_CAP = 2
     try:
         out, rec = run("insider_buys", {}, ROUTES4)
-        check(out.get("status") == "partial" and "3 of 5 not read yet" in str(out), f"unfinished day: partial, 3 of 5 left ({out.get('status')})")
+        check(out.get("status") == "partial" and any("remaining 3 of 5" in n for n in out.get("notes") or [])
+              and ") just now" not in str(out),
+              f"unfinished day: partial, 3 of 5 left ({out.get('status')}, {out.get('notes')})")
         check(sum(1 for u in rec.urls if u.endswith(".txt")) == 2, "at most READ_CAP documents read")
         out, rec = run("insider_buys", {}, ROUTES4, disk=False)
         out, rec = run("insider_buys", {}, ROUTES4, disk=False)
@@ -170,6 +179,54 @@ try:
     out, _ = run("insider_buys", {}, routes)
     check([r["ticker"] for r in out["results"]] == ["ABC"] and any("could not be read" in n for n in out.get("notes") or []),
           f"refused document noted ({out.get('notes')})")
+
+    # ---- concurrency: simultaneous requests serialize per day without duplicating EDGAR reads or clobbering saved state
+    def run_concurrent(params_list):
+        C._cache.clear()
+        clear_disk()
+        routes_slow = dict(ROUTES4)
+        routes_slow[r"/Archives/edgar/data/\d+/\d{10}-\d{2}-\d{6}\.txt$"] = lambda u: (time.sleep(0.02), doc_for(u))[1]
+        got = [None] * len(params_list)
+        errs = []
+
+        def worker(i, p):
+            try:
+                got[i] = C.dispatch("insider_buys", dict(p))
+            except Exception as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        with no_retry_delays(), serve(routes_slow) as rec:
+            ts = [threading.Thread(target=worker, args=(i, p)) for i, p in enumerate(params_list)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        check(not errs, f"concurrent insider_buys raised: {errs}")
+        return got, rec
+
+    got2, rec2 = run_concurrent([{"min_value": "100000"}, {"min_value": "200000"}])
+    txts2 = [u for u in rec2.urls if u.endswith(".txt")]
+    check(len(txts2) == 5 and len(set(txts2)) == 5 and [r["ticker"] for r in got2[0]["results"]] == ["ABC", "BIG"]
+          and [r["ticker"] for r in got2[1]["results"]] == ["ABC"],
+          f"concurrent full day: 5 unique .txt fetches (got {len(txts2)})")
+
+    saved_cap = S.READ_CAP
+    S.READ_CAP = 2
+    try:
+        got_cap, rec_cap = run_concurrent([{"min_value": "100000"}, {"min_value": "0"}])
+        txts_cap = [u for u in rec_cap.urls if u.endswith(".txt")]
+        saved_day = json.loads(S._day_path("20261204").read_text(encoding="utf-8"))
+        check(len(txts_cap) == 4 and len(set(txts_cap)) == 4 and len(saved_day["v"]) == 4,
+              f"concurrent READ_CAP=2: 4 distinct filings fetched and all 4 preserved on disk ({len(txts_cap)}, {len(saved_day['v'])})")
+    finally:
+        S.READ_CAP = saved_cap
+
+    # ---- multi-day partial: one failing day keeps the working day and sets as_of from it
+    routes_p = dict(ROUTES4)
+    routes_p[r"form\.20261203\.idx"] = "http5xx"
+    out_p, _ = run("insider_buys", {"days": "2"}, routes_p)
+    check(out_p.get("status") == "partial" and [r["ticker"] for r in out_p["results"]] == ["ABC", "BIG"]
+          and out_p.get("as_of") == "2026-12-04", f"partial multi-day keeps surviving day ({out_p.get('status')}, {out_p.get('as_of')})")
 
     # ---- bad input
     for bad in ({"days": "4"}, {"min_value": "-5"}):
@@ -222,6 +279,9 @@ check(S.parse_schedule(D13) == {"filer": "Fund LP (+1 joint filer)", "pct_class"
       f"13D: the largest joint stake ({S.parse_schedule(D13)})")
 check(S.parse_header_filer(HDR) == "BERKSHIRE HATHAWAY INC", "legacy filer from the header's FILED-BY, not the subject company")
 check(S.parse_schedule("garbage") is None, "an unreadable document is None")
+G13_PCT = G13.replace("<classPercent>7.48</classPercent>", "<classPercent>7.48%</classPercent>").replace(">1099168953<", ">1,099,168,953<")
+check(S.parse_schedule("\ufeff" + G13_PCT) == {"filer": "Vanguard Capital Management", "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31"},
+      "13G with UTF-8 BOM, % sign and commas parses")
 
 try:
     out, rec = run("schedule_13d", {"symbol": "AAPL"}, ROUTES13)
@@ -253,6 +313,32 @@ try:
     out, _ = run("schedule_13d", {"symbol": "AAPL"}, routes)
     r13g = [r for r in out["results"] if r["form"] == "SCHEDULE 13G"][0]
     check(out.get("status") == "partial" and r13g["pct_class"] is None and "Not read" in r13g["note"], f"a failed document: partial, blank with a note ({out.get('status')})")
+    # ---- concurrency on schedule_13d: different limits on same ticker do not lose updates or duplicate reads
+    C._cache.clear()
+    clear_disk()
+    routes_13_slow = dict(ROUTES13)
+    routes_13_slow[r"000210011926000139/primary_doc\.xml$"] = lambda u: (time.sleep(0.02), G13)[1]
+    routes_13_slow[r"000149315226055367/primary_doc\.xml$"] = lambda u: (time.sleep(0.02), D13)[1]
+    routes_13_slow[r"\.hdr\.sgml$"] = lambda u: (time.sleep(0.02), HDR)[1]
+    got13, errs13 = [None, None], []
+
+    def w13(i, lim):
+        try:
+            got13[i] = C.dispatch("schedule_13d", {"symbol": "AAPL", "limit": str(lim)})
+        except Exception as exc:  # noqa: BLE001
+            errs13.append(exc)
+
+    with no_retry_delays(), serve(routes_13_slow) as rec13:
+        ts13 = [threading.Thread(target=w13, args=(0, 1)), threading.Thread(target=w13, args=(1, 3))]
+        for t in ts13:
+            t.start()
+        for t in ts13:
+            t.join()
+    doc_hits = [u for u in rec13.urls if "primary_doc.xml" in u or u.endswith(".hdr.sgml")]
+    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg_0000320193.json").read_text(encoding="utf-8"))
+    check(not errs13 and len(doc_hits) == 3 and len(set(doc_hits)) == 3 and len(saved_13) == 3
+          and len(got13[0]["results"]) == 1 and len(got13[1]["results"]) == 3,
+          f"concurrent schedule_13d: 3 unique filing fetches and 3 saved ({len(doc_hits)}, {len(saved_13)})")
 finally:
     clear_disk()
     C._cache.clear()
