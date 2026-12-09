@@ -129,6 +129,14 @@ else:
     check(not _nosrc, f"every terminal-view card names its sources before the first answer ({len(_nosrc)} without: {_nosrc[:4]})")
     _mk = next((it for d in dashes if d["id"] == "d:markets" for t in d["tabs"] for it in t["items"] if it["backend"] == "x"), None)
     check(_mk is not None and _mk.get("src"), "Markets Summary (built before any country group) has header sources")
+    # review finding 14 / catalog issue: multi-source cards (several series or several providers) get all their sources, on
+    # the dashboards built before the first country group (Markets Summary, Company, Rates) as on the later ones
+    _src_of = lambda did, uid: next((it.get("src") for d in dashes if d["id"] == did for t in d["tabs"] for it in t["items"] if it["uid"] == uid), None)  # noqa: E731
+    check(len(_src_of("d:rates", "global-0") or []) > 3, "Rates > Global yields names its several providers")
+    check(len(_src_of("d:markets", "rates-credit-0") or []) > 3 and len(_src_of("d:eq-company", "price-peers-4") or []) == 2, "multi-provider cards on Markets and Company keep every source")
+    _macro = {it["params"].get("preset"): it.get("src") for d in dashes for t in d["tabs"] for it in t["items"] if it["widgetId"] == "x_macro"}
+    check(_macro.get("oil_producers") == ["U.S. EIA"] and _macro.get("chokepoint_tankers") == ["IMF PortWatch"] and _macro.get("gpr_daily") == ["Caldara & Iacoviello"]
+          and _macro.get("credit_spreads") == ["FRED"], f"curated multi-series charts name their one provider once ({ {k: _macro.get(k) for k in ('oil_producers', 'chokepoint_tankers', 'gpr_daily', 'credit_spreads')} })")
     for w in out["columns"]:
         check(any(w in defs[b] for b in ("v5", "v4")), f"column preset {w} names a backend widget")
     # stable ids: the same catalog gives the same ids
@@ -229,9 +237,11 @@ else:
     co_fil = next(t for d in dashes if d["id"] == "d:eq-company" for t in d["tabs"] if t["id"] == "filings-sec-data")
     co_wids =[it["widgetId"] for it in co_fil["items"]]
     for req_wid in ("sec_company_filings_sec_obb", "sec_filing_headers_sec_obb", "sec_filing_viewer_sec_obb",
-                    "sec_exhibit_sec_obb", "sec_income_statement_facts_sec_obb", "sec_balance_sheet_facts_sec_obb",
-                    "sec_cash_flow_facts_sec_obb", "sec_financial_statements_sec_obb", "equity_compare_company_facts_sec_obb"):
+                    "sec_exhibit_sec_obb", "sec_financial_statements_sec_obb", "equity_compare_company_facts_sec_obb"):
         check(req_wid in co_wids, f"Company > Filings & SEC Data places {req_wid}")
+    # layout review 2.5: the SEC income / balance / cash flow statements are the Source menu of Financials, not cards here
+    check(not {"sec_income_statement_facts_sec_obb", "sec_balance_sheet_facts_sec_obb", "sec_cash_flow_facts_sec_obb"} & set(co_wids),
+          "Company > Filings & SEC Data: the SEC statements left to the Financials Source menu")
     check("equity_fundamental_filings_yfinance_obb" not in co_wids, "redundant Yahoo-only Filings card replaced by company.filings concept")
     viewer_co = next(it for it in co_fil["items"] if it["widgetId"] == "sec_filing_viewer_sec_obb")
     check(viewer_co.get("require") == ["document_url"] and not viewer_co.get("params") and viewer_co.get("groups") == ["Symbol"],
@@ -260,7 +270,7 @@ else:
           and co_keyless["items"][-1].get("needsKey") == "intrinio_api_key", "keyed Intrinio reported_financials sorted last on Filings & SEC Data")
     co_nov4 = next(t for d in no_v4["dashboards"] if d["id"] == "d:eq-company" for t in d["tabs"] if t["id"] == "filings-sec-data")
     check("equity_fundamental_reported_financials_intrinio_obb" not in [it["widgetId"] for it in co_nov4["items"]]
-          and "sec_income_statement_facts_sec_obb" in [it["widgetId"] for it in co_nov4["items"]], "--skip-v4 preserves Filings & SEC Data")
+          and "sec_company_filings_sec_obb" in [it["widgetId"] for it in co_nov4["items"]], "--skip-v4 preserves Filings & SEC Data")
 
     sr = next(t for d in dashes if d["id"] == "d:filings" for t in d["tabs"] if t["id"] == "search-read")
     sr_wids = [it["widgetId"] for it in sr["items"]]
@@ -312,7 +322,7 @@ else:
     def _wids(t):
         return [it["widgetId"] for it in (t or {}).get("items", [])]
 
-    check(sum(len(d["tabs"]) for d in dashes) == 115, f"115 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
+    check(sum(len(d["tabs"]) for d in dashes) == 113, f"113 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
     check(next(d for d in dashes if d["id"] == "d:eq-calendar").get("section") == "overview"
           and [d["id"] for d in dashes].index("d:eq-calendar") == [d["id"] for d in dashes].index("d:markets") + 1,
           "built: Calendars & Events is in Overview right after Markets Summary")
@@ -357,12 +367,12 @@ else:
           f"Credit > Spreads opens on option-adjusted spreads and CDS; credit ETFs after ({_cs[:8]})")
     _val = _wids(_tab("d:indices", "valuation"))
     check(_val[0] == "x_sp500_multiples" and "economy_share_price_index_oecd_obb" not in _val, f"Indices > Valuation: S&P 500 multiples first, no OECD share prices ({_val})")
-    check("ecb_eligible_assets_ecb_obb" not in _wids(_tab("d:rates", "euro-area")), "Rates > Euro Area: ECB eligible assets left to Money & Banking")
+    check("ecb_eligible_assets_ecb_obb" not in _wids(_tab("d:rates", "euro-area")), "Rates > Euro Area: ECB eligible assets left to Data Explorers > ECB")
     check(not {"economy_survey_bls_search_bls_obb", "economy_survey_bls_series_bls_obb"} & set(_wids(_tab("d:macro-us", "business-surveys"))),
           "U.S. Economy > Business Surveys: BLS explorers left to Data Explorers")
-    _gs = [it["params"].get("preset") or it["widgetId"] for it in _tab("d:energy", "global-supply-geopolitics")["items"]]
-    check(_gs[:4] == ["oil_producers", "world_oil_balance", "chokepoint_tankers", "x_chokepoints"],
-          f"Energy > Global Supply: oil production and balance first, tankers, then the chokepoint monitor ({_gs[:4]})")
+    _gs = [it["params"].get("preset") or it["widgetId"] for it in _tab("d:energy", "global-supply-flows")["items"]]
+    check(_gs[:3] == ["oil_producers", "world_oil_balance", "chokepoint_tankers"] and "x_chokepoints" not in _gs and "gpr_daily" not in _gs and len(_gs) == 5,
+          f"Energy > Global Supply & Flows: oil production, balance and tanker transits, JODI; chokepoints and GPR left to Trade and Economy by Country ({_gs})")
 
 import dashboards as db_pkg  # noqa: E402
 from dashboards import layouts as db_layouts, overrides as db_overrides  # noqa: E402
@@ -405,7 +415,7 @@ for _did, _m in _ren_new.items():
 for _did, _m in bd.RENAMED_TABS.items():
     check(not set(_m) & set(_m.values()), f"{_did}: a renamed-tab target is never itself an old id ({sorted(set(_m) & set(_m.values()))})")
     check(not set(_m) & set(_tids(_did)), f"{_did}: no built tab reuses an old renamed id ({sorted(set(_m) & set(_tids(_did)))})")
-check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 114, f"114 tab definitions after the layout review merges ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
+check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 112, f"112 tab definitions after the layout review merges ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
 _gov, _spd = _spec["govfin"]["desc"], _spec["spending"]["desc"]
 check("Federal Spending" in _gov and "Government Finance" in _spd, "Government Finance and Federal Spending descriptions point to each other")
 for _ep, _t in (("index/available", "Available indices"), ("nasdaq/markets/status", "Market status and trading hours"), ("sec/schema_files", "SEC XBRL schema files"),
