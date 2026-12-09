@@ -23,12 +23,12 @@ jobs:
           python-version: "3.12"
 
       - name: Build macOS DMG
-        run: bash scripts/installer/build_macos_dmg.sh dist
+        run: bash scripts/installer/build_macos_dmg.sh "${{ runner.temp }}/dist"
 
       - name: Smoke-test DMG mount and signature
         run: |
           MOUNT_DIR="$(mktemp -d)"
-          hdiutil attach dist/Libre-Terminal-macOS.dmg -mountpoint "$MOUNT_DIR" -nobrowse -readonly
+          hdiutil attach "${{ runner.temp }}/dist/Libre-Terminal-macOS.dmg" -mountpoint "$MOUNT_DIR" -nobrowse -readonly
           trap 'hdiutil detach "$MOUNT_DIR" -force || true' EXIT
           test -d "$MOUNT_DIR/Libre Terminal.app"
           test -L "$MOUNT_DIR/Applications"
@@ -47,5 +47,5 @@ jobs:
           name: libre-terminal-macos
           if-no-files-found: error
           path: |
-            dist/Libre-Terminal-macOS.dmg
-            dist/SHA256SUMS.txt
+            ${{ runner.temp }}/dist/Libre-Terminal-macOS.dmg
+            ${{ runner.temp }}/dist/SHA256SUMS.txt
