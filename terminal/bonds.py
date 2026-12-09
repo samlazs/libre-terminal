@@ -177,10 +177,10 @@ def yield_to_call(clean, coupon, settle, maturity, call_on):
     _, acc = BM.price(0.05, coupon, settle, maturity)
     target = clean + acc
     f = lambda y: _dirty_to(y, coupon, settle, maturity, call_on) - target  # noqa: E731
-    lo, hi = -0.5, 2.0
+    lo, hi = -1.9, 50.0         # wide: a call weeks away can carry a yield of several hundred percent (or far below zero)
     if f(lo) * f(hi) > 0:
         return None
-    for _ in range(200):
+    for _ in range(300):
         mid = (lo + hi) / 2
         if f(lo) * f(mid) <= 0:
             hi = mid
@@ -221,6 +221,10 @@ def _worst(r, y, settle, mat):
     return round(yc * 100, 3), round(y * 100, 3), f"to maturity (below the yield to the {at})"
 
 
+def _tenor(years):
+    return f"{round(years * 12)}M" if years < 1 else f"{years:g}Y"
+
+
 def enrich(rows, curve=None):
     """Our own yield to maturity from the last-sale price (semiannual 30/360, settled on the last trade date), the yield
     to the first call (at par) and to worst for callables, modified duration, convexity, DV01 (per 100 par) to maturity,
@@ -230,7 +234,7 @@ def enrich(rows, curve=None):
     days = sorted(curve or {})
     for r in rows:
         r.update({"ytm": None, "ytc": None, "ytw": None, "ytw_basis": None, "mod_duration": None, "convexity": None, "dv01": None,
-                  "g_spread": None, "benchmark": None, "benchmark_yield": None, "risk_basis": None})
+                  "g_spread": None, "g_basis": None, "benchmark": None, "benchmark_yield": None, "risk_basis": None})
         try:
             mat, settle = dt.date.fromisoformat(r["maturity"]), dt.date.fromisoformat(r["last_trade"])
         except (TypeError, ValueError):
@@ -250,10 +254,14 @@ def enrich(rows, curve=None):
         r["ytc"], r["ytw"], r["ytw_basis"] = _worst(r, y, settle, mat)
         i = bisect.bisect_right(days, r["last_trade"])
         if i and (settle - dt.date.fromisoformat(days[i - 1])).days <= 7:
-            g = BM.interp(curve[days[i - 1]], left)          # linear between the two par tenors around the maturity
+            pts = sorted(curve[days[i - 1]])
+            g = BM.interp(pts, left)                          # linear between the two par tenors around the maturity
             if g is not None:
                 r["benchmark_yield"] = round(g, 3)
                 r["g_spread"] = round((y * 100 - g) * 100, 1)
+                r["g_basis"] = ("interpolated at the maturity" if pts[0][0] <= left <= pts[-1][0] else
+                                f"vs the {_tenor(pts[-1][0])} yield: the maturity is beyond the curve (not extrapolated)" if left > pts[-1][0] else
+                                f"vs the {_tenor(pts[0][0])} yield: the maturity is inside the shortest tenor (not extrapolated)")
     return rows
 
 

@@ -153,6 +153,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "ytw": ("pct", "computed yield to worst: the lower of ytm and ytc (ytm for a bullet)"),
         "benchmark_yield": ("pct", "U.S. Treasury par curve (H.15) linearly interpolated at the remaining maturity"),
         "g_spread": ("bp", "computed ytm minus benchmark_yield"),
+        "g_basis": ("text", "how benchmark_yield was taken: interpolated, or the curve's end tenor when the maturity lies outside it"),
         "benchmark": ("text", "nearest on-the-run Treasury tenor, for reference only: not the G-spread's benchmark (benchmark_yield is)"),
         "ytw_basis": ("text", "which redemption gives the yield to worst, or why it is not computed"),
         "call_date": ("date", "FINRA's first call date"),

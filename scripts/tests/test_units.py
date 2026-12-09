@@ -174,6 +174,18 @@ check(abs(six["ytm"] - 5.35) < 0.0005 and six["benchmark_yield"] == 4.1 and six[
       f"benchmark 4.10% interpolated between 5Y and 7Y, G-spread 125 bp ({six['benchmark_yield']}, {six['g_spread']})")
 check(six["benchmark"] == "7Y" and "not the G-spread" in K.column_unit("bond_lookup", "benchmark")[1],
       "the nearest tenor (7Y; 7Y alone would give 115 bp) is kept for reference and declared as not the G-spread's benchmark")
+check(six["g_basis"] == "interpolated at the maturity", f"g_basis interpolated ({six['g_basis']})")
+# beyond the curve (40Y bond, curve ends at 30Y): the 30Y yield, said so; never a silent flat extrapolation
+far = {"coupon": 5.5, "price": 100.0, "maturity": "2066-06-15", "last_trade": "2026-06-15", "coupon_type": "Fixed Plain Vanilla", "callable": "no"}
+bonds.enrich([far], {"2026-06-12": [(1 / 12, 4.3), (30.0, 4.8)]})
+check(far["benchmark_yield"] == 4.8 and far["g_spread"] == 70.0 and "beyond the curve" in far["g_basis"] and "30Y" in far["g_basis"],
+      f"40Y bond: vs the 30Y, labelled ({far['g_basis']})")
+# a call a month away: YTC solved (no bracket blank); discount -> worst is maturity, premium -> worst is the call (negative)
+SHORT = {"maturity": "2036-01-15", "last_trade": "2026-01-15", "coupon_type": "Fixed Plain Vanilla", "callable": "yes, from 2026-02-15"}
+dsc, prm = dict(SHORT, coupon=5.0, price=80.0), dict(SHORT, coupon=8.0, price=108.0)
+bonds.enrich([dsc, prm], {})
+check(dsc["ytc"] is not None and dsc["ytc"] > 500 and dsc["ytw"] == dsc["ytm"], f"short call, discount: YTC ~582%, YTW = YTM ({dsc['ytc']}, {dsc['ytw']})")
+check(prm["ytc"] is not None and prm["ytc"] < -60 and prm["ytw"] == prm["ytc"], f"short call, premium: YTW = YTC ~ -68.8% ({prm['ytc']})")
 all_declared("bond_lookup", [plain, call, nodate, disc, six])
 
 # ---- E8 comps: one plausibility rule for every multiple: a real value is kept; blank only what cannot be right (not a
