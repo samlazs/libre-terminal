@@ -231,7 +231,8 @@ def _imf_key(name, code, asked):
 
 
 def _oecd_all(path, start):
-    """One OECD request for every country (kept 12 hours on disk): {oecd country name: [[date, value], ...]}."""
+    """One OECD request for every country (kept 12 hours on disk): {oecd country name: [[date, value], ...]}, plus
+    "_retrieved": the day the request was answered (the vintage of these figures)."""
     def run():
         rows = C.api(C.V5, path, provider="oecd", country="all", start_date=start, end_date=dt.date.today().isoformat())
         out = {}
@@ -246,14 +247,23 @@ def _oecd_all(path, start):
             out[k].sort()
         if not out:
             raise C.CompositeError("OECD returned no data.")
+        out["_retrieved"] = dt.date.today().isoformat()
         return out
     return C.cached_disk("oecd_" + path.replace("/", "_") + "_" + start[:4], 12 * 3600, run)
 
 
+def _oecd_name(series, key):
+    """The OECD country name a Terminal country key matches in an _oecd_all answer, or None."""
+    by = {C._oecd_key(n): n for n in series if not n.startswith("_")}
+    return by.get(C.OECD_ALIAS.get(key, key)) or by.get(key)
+
+
 def _oecd_for(series, key):
-    by = {C._oecd_key(n): n for n in series}
-    name = by.get(C.OECD_ALIAS.get(key, key)) or by.get(key)
-    return series.get(name) or []
+    return series.get(_oecd_name(series, key)) or []
+
+
+# what /economy/unemployment (provider oecd) asks for with no options: the OECD's monthly unemployment-rate dataflow
+UNEMP_SERIES = "OECD DF_IALFS_UNE_M: {}, monthly, not seasonally adjusted, all persons 15+"
 
 
 def country_monitor(**_):
@@ -279,8 +289,10 @@ def country_monitor(**_):
                 row["cpi_yoy"], row["cpi_m"] = c[-1][1] / 100, c[-1][0][:7]
                 dates.append(c[-1][0])
             u = C._oecd_for(une, k)
-            if u:
+            if u:                                         # a fraction (the provider divides the OECD's percent by 100)
                 row["unemp"], row["unemp_m"] = u[-1][1], u[-1][0][:7]
+                row["unemp_series"] = UNEMP_SERIES.format(_oecd_name(une, k))
+                row["unemp_vintage"] = str(une.get("_retrieved") or "")[:10] or None     # older disk copies: not recorded
                 dates.append(u[-1][0])
             ser = pol.get(iso) if iso else None
             if ser:

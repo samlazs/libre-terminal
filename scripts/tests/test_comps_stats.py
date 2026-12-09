@@ -1,4 +1,4 @@
-"""Comparable companies (composite/equity/comps.py): the pinned peer median, mean, high and low, over the peers only,
+"""Comparable companies (composite/equity/comps.py): the pinned peer median, 20% trimmed mean, mean, high and low, over the peers only,
 worked by hand; a bank's blank EV/EBITDA left out of them; a column no peer has stays blank."""
 
 from _common import check, done
@@ -6,20 +6,21 @@ from _common import check, done
 import composite as C
 import composite.equity.comps as CM
 
-STATS = [("Peer median", "median"), ("Peer mean", "mean"), ("Peer high", "high"), ("Peer low", "low")]
+STATS = [("Peer median", "median"), ("Peer trimmed mean (20%)", "trimmed"), ("Peer mean", "mean"), ("Peer high", "high"), ("Peer low", "low")]
 
-# ---- peer_stats on rows: 4 peers, P/E 10, 20, 30, 60 -> median (20+30)/2 = 25, mean 120/4 = 30, high 60, low 10
+# ---- peer_stats on rows: 4 peers, P/E 10, 20, 30, 60 -> median (20+30)/2 = 25, trimmed (floor(0.2 x 4) = 0 cut) = mean 120/4 = 30,
+# high 60, low 10
 peers = [{"symbol": s, "pe": pe, "beta": b} for s, pe, b in (("A", 10, 1.0), ("B", 20, None), ("C", 30, "n/a"), ("D", 60, float("nan")))]
 out = CM.peer_stats(peers)
-check([(r["name"], r["_stat"]) for r in out] == STATS and all(r["_pin"] is True and r["symbol"] == "" for r in out), "four pinned rows, labelled")
-check([r["pe"] for r in out] == [25.0, 30.0, 60, 10], f"P/E median 25, mean 30, high 60, low 10 ({[r['pe'] for r in out]})")
-check([r["beta"] for r in out] == [1.0, 1.0, 1.0, 1.0], "only finite values count (one beta of four)")
+check([(r["name"], r["_stat"]) for r in out] == STATS and all(r["_pin"] is True and r["symbol"] == "" for r in out), "five pinned rows, labelled")
+check([r["pe"] for r in out] == [25.0, 30.0, 30.0, 60, 10], f"P/E median 25, trimmed 30, mean 30, high 60, low 10 ({[r['pe'] for r in out]})")
+check([r["beta"] for r in out] == [1.0, 1.0, 1.0, 1.0, 1.0], "only finite values count (one beta of four)")
 check(all("roe" not in r for r in out), "a column no peer has stays blank")
 # odd count: 3 peers, one without a P/E -> 10 and 30: median 20, mean 20
 odd = CM.peer_stats([{"pe": 10}, {"pe": None}, {"pe": 30}])
-check([r["pe"] for r in odd] == [20.0, 20.0, 30, 10], f"two values of three: median 20, mean 20 ({[r['pe'] for r in odd]})")
+check([r["pe"] for r in odd] == [20.0, 20.0, 20.0, 30, 10], f"two values of three: median 20, trimmed 20, mean 20 ({[r['pe'] for r in odd]})")
 odd3 = CM.peer_stats([{"pe": 10}, {"pe": 40}, {"pe": 30}])
-check(odd3[0]["pe"] == 30 and odd3[1]["pe"] == 80 / 3, "three values: the middle one; mean 80/3")
+check(odd3[0]["pe"] == 30 and odd3[1]["pe"] == 80 / 3 and odd3[2]["pe"] == 80 / 3, "three values: the middle one; trimmed = mean 80/3 (none cut)")
 check(all(set(r) == {"name", "symbol", "_pin", "_stat"} for r in CM.peer_stats([])), "no peers: labels only")
 
 # ---- through comps(): subject P/E 50 never counted; a bank peer's EV/EBITDA is blank and left out
@@ -38,10 +39,10 @@ try:
     res = C.dispatch("comps", {"symbol": "SUBJ", "peers": "P1,P2,P3,BANK"})["results"]
     check(res[0]["symbol"] == "SUBJ" and res[0]["_hl"] and [r["symbol"] for r in res[1:5]] == ["P1", "P2", "P3", "BANK"], "subject first, peers next")
     tail = res[5:]
-    check([(r["name"], r["_stat"]) for r in tail] == STATS and all(r["_pin"] for r in tail), "the four pinned rows last")
-    check([r["pe"] for r in tail] == [25.0, 30.0, 60.0, 10.0], f"P/E over peers only, subject's 50 left out ({[r['pe'] for r in tail]})")
+    check([(r["name"], r["_stat"]) for r in tail] == STATS and all(r["_pin"] for r in tail), "the five pinned rows last")
+    check([r["pe"] for r in tail] == [25.0, 30.0, 30.0, 60.0, 10.0], f"P/E over peers only, subject's 50 left out ({[r['pe'] for r in tail]})")
     check(res[4]["ev_ebitda"] is None, "bank: EV/EBITDA blank")
-    check([r["ev_ebitda"] for r in tail] == [9.0, 29 / 3, 12.0, 8.0], f"EV/EBITDA over 8, 12, 9: bank left out ({[r['ev_ebitda'] for r in tail]})")
+    check([r["ev_ebitda"] for r in tail] == [9.0, 29 / 3, 29 / 3, 12.0, 8.0], f"EV/EBITDA over 8, 12, 9: bank left out ({[r['ev_ebitda'] for r in tail]})")
     check(all(r.get("roe") is None for r in tail), "a column no peer has stays blank")
     out_all = C.dispatch("comps", {"symbol": "SUBJ", "peers": "P1,P2,P3,BANK"})
     check(out_all["peer_sectors"]["BANK"] == {"sector": "", "industry": "Banks - Diversified"} and set(out_all["peer_sectors"]) == {"SUBJ", "P1", "P2", "P3", "BANK"}

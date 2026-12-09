@@ -5,8 +5,9 @@ Data: `fixedincome/corporate/bond_prices` (provider finra), filtered server side
 HTTP 204; a last-sale yield of 999999.99 is a placeholder (shown blank); medium-term-note programmes appear inside the
 issuer name. A company (ticker or name) is resolved to FINRA's name by trying its SEC legal name in FINRA's
 abbreviations, then shorter forms; results are kept only where the tried words appear as whole words.
-Conventions: coupon and yield in percent; price per 100 of par; the yield is FINRA's last-sale yield (yield to worst on
-callable bonds); dates are TRACE dates. Last-sale data, not live quotes.
+Conventions: coupon and yield in percent; price per 100 of par; `yield` is FINRA's reported last-sale yield (yield to
+worst on callable bonds), `ytm` / `ytc` / `ytw` are computed here from the last-sale price (the call at par on FINRA's first
+call date); dates are TRACE dates. Last-sale data, not live quotes. Units per column: composite.core.contract.COLUMNS.
 """
 
 import bisect
@@ -141,6 +142,7 @@ def select(rows, all_types=False, include_old=False, today=None):
         out.append({"issuer": r.get("issuer_name"), "coupon": r.get("coupon_rate"), "maturity": str(r.get("maturity_date") or "")[:10] or None,
                     "rating": _rating(r), "price": r.get("price"), "yield": _yield(r.get("last_sale_yield")), "last_trade": last or None,
                     "callable": ("yes, from " + call if call else "yes") if r.get("is_callable") else "no", "grade": r.get("grade"),
+                    "call_date": call if r.get("is_callable") else None,
                     "cusip": r.get("cusip"), "special": "yes" if special(r) else None,
                     "coupon_type": r.get("coupon_type"), "is_144a": "yes" if r.get("is_144a") else "no",
                     "price_chg": r.get("price_change"), "isin": BM.isin_us(r.get("cusip")),
@@ -149,14 +151,86 @@ def select(rows, all_types=False, include_old=False, today=None):
     return out, hidden
 
 
+_CALL_FROM = re.compile(r"from (\d{4}-\d{2}-\d{2})")
+CALL_PRICE = 100.0            # FINRA gives the first call date but no call price: a call at par is assumed (and said)
+
+
+def _dirty_to(y, coupon, settle, maturity, redeem_on, redeem_at=CALL_PRICE):
+    """Dirty price per 100 par at yield y (decimal) for a bond redeemed at `redeem_at` on `redeem_on` (a call date on or
+    before maturity): the coupons on the bond's own schedule up to that date, then the redemption plus the coupon accrued
+    since the last coupon. Same conventions as bond_math.price (semiannual, 30/360)."""
+    prev, dates = BM.schedule(settle, maturity)
+    c, v, pv, last = coupon / 2, 1 + y / 2, 0.0, prev
+    for d in dates:
+        if d > redeem_on:
+            break
+        pv += c / v ** (BM.d360(settle, d) / 180)
+        last = d
+    accrued = c * BM.d360(last, redeem_on) / 180 if redeem_on > last else 0.0
+    return pv + (redeem_at + accrued) / v ** (BM.d360(settle, redeem_on) / 180)
+
+
+def yield_to_call(clean, coupon, settle, maturity, call_on):
+    """Yield to a call at CALL_PRICE on `call_on` (decimal) from a clean price, by bisection; None when no root."""
+    if not clean or clean <= 0 or not (settle < call_on <= maturity):
+        return None
+    _, acc = BM.price(0.05, coupon, settle, maturity)
+    target = clean + acc
+    f = lambda y: _dirty_to(y, coupon, settle, maturity, call_on) - target  # noqa: E731
+    lo, hi = -0.5, 2.0
+    if f(lo) * f(hi) > 0:
+        return None
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        if f(lo) * f(mid) <= 0:
+            hi = mid
+        else:
+            lo = mid
+        if hi - lo < 1e-12:
+            break
+    return (lo + hi) / 2
+
+
+def _call_date(r):
+    m = _CALL_FROM.search(str(r.get("call_date") or r.get("callable") or ""))
+    try:
+        return dt.date.fromisoformat(m.group(1)) if m else None
+    except ValueError:
+        return None
+
+
+def _worst(r, y, settle, mat):
+    """(ytc, ytw, basis) for one bond at our yield to maturity y (decimal): a bullet's worst is its maturity; a callable's,
+    the lower of the yield to maturity and the yield to its first call at CALL_PRICE (an earlier call date is never worse
+    for a constant call price at par: premium bonds are worst at the first call, discount bonds at maturity)."""
+    if r.get("callable", "no") == "no":
+        return None, round(y * 100, 3), "to maturity (not callable)"
+    call_on = _call_date(r)
+    if call_on is None:
+        return None, None, "not computed: callable with no call date from FINRA"
+    if call_on <= settle:
+        return None, None, f"not computed: callable since {call_on.isoformat()} (no call schedule from FINRA)"
+    if call_on >= mat:
+        return None, round(y * 100, 3), "to maturity (call date at maturity)"
+    yc = yield_to_call(float(r["price"]), float(r["coupon"]), settle, mat, call_on)
+    if yc is None:
+        return None, None, "not computed: no yield to call"
+    at = f"{call_on.isoformat()} call at {CALL_PRICE:g}"
+    if yc <= y:
+        return round(yc * 100, 3), round(yc * 100, 3), f"to the {at}"
+    return round(yc * 100, 3), round(y * 100, 3), f"to maturity (below the yield to the {at})"
+
+
 def enrich(rows, curve=None):
-    """Our own yield to maturity from the last-sale price (semiannual 30/360, settled on the last trade date), modified
-    duration, convexity, DV01 (per 100 par), the nearest on-the-run Treasury tenor and the G-spread against the Fed's par
-    curve (H.15 constant maturities) of the last trade date (or the latest day before it), interpolated at the remaining
-    maturity. Fixed-rate bonds only; callables to maturity (call ignored)."""
+    """Our own yield to maturity from the last-sale price (semiannual 30/360, settled on the last trade date), the yield
+    to the first call (at par) and to worst for callables, modified duration, convexity, DV01 (per 100 par) to maturity,
+    the nearest on-the-run Treasury tenor (for reference) and the G-spread: our YTM minus the Fed's par curve (H.15
+    constant maturities) of the last trade date (or the latest day before it) linearly interpolated at the remaining
+    maturity (benchmark_yield). Fixed-rate bonds only. FINRA's own last-sale `yield` is kept as reported."""
     days = sorted(curve or {})
     for r in rows:
-        r.update({"ytm": None, "mod_duration": None, "convexity": None, "dv01": None, "g_spread": None, "benchmark": None, "risk_basis": None})
+        r.update({"ytm": None, "ytc": None, "ytw": None, "ytw_basis": None, "mod_duration": None, "convexity": None, "dv01": None,
+                  "g_spread": None, "benchmark": None, "benchmark_yield": None, "risk_basis": None})
         try:
             mat, settle = dt.date.fromisoformat(r["maturity"]), dt.date.fromisoformat(r["last_trade"])
         except (TypeError, ValueError):
@@ -173,10 +247,12 @@ def enrich(rows, curve=None):
         k = BM.risk(y, float(r["coupon"]), settle, mat)
         r.update({"ytm": round(y * 100, 3), "mod_duration": round(k["mod_duration"], 2), "convexity": round(k["convexity"], 1), "dv01": round(k["dv01"], 4),
                   "risk_basis": "to maturity; call ignored" if r.get("callable", "no") != "no" else "to maturity"})
+        r["ytc"], r["ytw"], r["ytw_basis"] = _worst(r, y, settle, mat)
         i = bisect.bisect_right(days, r["last_trade"])
         if i and (settle - dt.date.fromisoformat(days[i - 1])).days <= 7:
-            g = BM.interp(curve[days[i - 1]], left)
+            g = BM.interp(curve[days[i - 1]], left)          # linear between the two par tenors around the maturity
             if g is not None:
+                r["benchmark_yield"] = round(g, 3)
                 r["g_spread"] = round((y * 100 - g) * 100, 1)
     return rows
 

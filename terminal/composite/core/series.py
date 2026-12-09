@@ -52,8 +52,9 @@ def _diff_bp(series, key):
 
 def total_return(series, divs):
     """Total-return index from closes and cash distributions on their ex-dates: each distribution is reinvested at the
-    previous close (factor *= 1 + d / previous close; value = close x factor). Same dates as the closes; with no
-    distributions it is the closes themselves. Yahoo closes leave distributions out (HYG fell 77.43 -> 76.89 on the
+    ex-date close, so the ex-date return is (close + d) / previous close - 1 (factor *= 1 + d / ex-date close; value =
+    close x factor). A distribution on the first close kept is ignored (it went to the holder before). Same dates as the
+    closes; with no distributions it is the closes themselves. Yahoo closes leave distributions out (HYG fell 77.43 -> 76.89 on the
     2026-11-02 ex-date of 0.401), so a price return understates a bond fund by its yield."""
     if not divs:
         return series
@@ -62,8 +63,8 @@ def total_return(series, divs):
         if not _is_finite_num(c):
             continue
         x = divs.get(d)
-        if _is_finite_num(x) and _is_finite_num(prev) and prev > 0 and x >= 0:
-            factor *= 1 + x / prev
+        if _is_finite_num(x) and _is_finite_num(prev) and prev > 0 and c > 0 and x >= 0:
+            factor *= 1 + x / c
         out.append((d, c * factor))
         prev = c
     return out

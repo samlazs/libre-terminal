@@ -12,11 +12,11 @@ import composite as c
 ser = [("2026-10-15", 100.0), ("2026-11-02", 99.0), ("2026-11-16", 99.0)]
 tr = c.total_return(ser, {"2026-11-02": 1.0})
 check([d for d, _ in tr] == [d for d, _ in ser], "same dates")
-check(abs(tr[1][1] - 99.99) < 1e-9 and abs(tr[2][1] - 99.99) < 1e-9, "99 x (1 + 1/100) = 99.99 from the ex-date on")
-check(abs((ser[-1][1] / ser[0][1] - 1) - (-0.01)) < 1e-12 and abs((tr[-1][1] / tr[0][1] - 1) - (-0.0001)) < 1e-12, "price -1.00%, total return -0.01%")
+check(abs(tr[1][1] - 100.0) < 1e-9 and abs(tr[2][1] - 100.0) < 1e-9, "99 x (1 + 1/99) = 99 + 1 = 100 from the ex-date on")
+check(abs((ser[-1][1] / ser[0][1] - 1) - (-0.01)) < 1e-12 and abs(tr[-1][1] / tr[0][1] - 1) < 1e-12, "price -1.00%, total return (99 + 1) / 100 - 1 = 0.00%")
 check(c.total_return(ser, {}) == ser and c.total_return(ser, None) == ser, "no distributions: the price series itself")
 two = c.total_return([("a", 50.0), ("b", 50.0), ("c", 40.0), ("d", 44.0)], {"b": 1.0, "d": 2.0})
-check(abs(two[-1][1] - 44.0 * 1.02 * 1.05) < 1e-9, "two distributions compound: 44 x (1 + 1/50) x (1 + 2/40)")
+check(abs(two[-1][1] - 46.92) < 1e-9, "two distributions compound: 50 x (51/50) x (40/50) x (46/40) = 46.92")
 check(c.total_return([("a", 10.0)], {"a": 1.0}) == [("a", 10.0)], "a distribution with no previous close is ignored")
 
 # ---- which instruments have a total return
@@ -50,7 +50,7 @@ try:
     c.history = fake_history({"HYG", "BIL", "IWD"})
     out = c.board(preset="fixed_income")
     row = next(r for r in out["results"] if r.get("symbol") == "HYG")
-    check(abs(row["m1"] - (-0.0001)) < 1e-12 and abs(row["m3"] - (-0.0001)) < 1e-12, "fixed-income board: 1M and 3M are total returns (-0.01%)")
+    check(abs(row["m1"]) < 1e-12 and abs(row["m3"]) < 1e-12, "fixed-income board: 1M and 3M are total returns ((99 + 1) / 100 - 1 = 0.00%)")
     check(row["chg_pct"] == 0.0 and row["price"] == 99.0, "1D % and Last stay on prices")
     check(out["convention"].startswith("Total return"), "the board says its returns are total returns")
     agg = next(r for r in out["results"] if r.get("symbol") == "AGG")
@@ -60,19 +60,19 @@ try:
           "an index board: price change, and says so")
     bars = c.perf_bars(preset="fixed_income", period="1M")
     got = dict(zip(bars["data"][0]["y"], bars["data"][0]["x"]))
-    check(got["High Yield"] == -0.01 and got["Aggregate"] == -1.0, "ranking: HYG -0.01% (total), AGG -1.00%")
+    check(got["High Yield"] == 0.0 and got["Aggregate"] == -1.0, "ranking: HYG 0.00% (total), AGG -1.00%")
     check("Total return" in " ".join(a["text"] for a in bars["layout"]["annotations"]), "ranking says total return")
     pb = c.perf_bars(preset="global_indices", period="1M")
     check("Price return" in " ".join(a["text"] for a in pb["layout"]["annotations"]), "index ranking says price change")
     perf = c.performance(symbols="HYG,AGG", period="1M")
     ys = {t["name"].split()[0]: t["y"][-1] for t in perf["data"]}
-    check(ys == {"HYG": -0.01, "AGG": -1.0}, "performance chart of funds: total return in percent")
+    check(ys == {"HYG": 0.0, "AGG": -1.0}, "performance chart of funds: total return in percent")
     check("Total return" in " ".join(a["text"] for a in perf["layout"]["annotations"]), "performance chart says total return")
     mixed = c.performance(symbols="HYG,^GSPC", period="1M")
     check({t["name"].split()[0]: t["y"][-1] for t in mixed["data"]} == {"HYG": -1.0, "^GSPC": -1.0}, "fund next to an index: both price change")
     check("Price return" in " ".join(a["text"] for a in mixed["layout"]["annotations"]), "mixed chart says price change")
     box = c.style_box(period="1M")
-    check(abs(box["results"][0]["value"] - (-0.0001)) < 1e-12 and abs(box["results"][0]["core"] - (-0.01)) < 1e-12, "style box: IWD total return, IWB price = total (no distribution)")
+    check(abs(box["results"][0]["value"]) < 1e-12 and abs(box["results"][0]["core"] - (-0.01)) < 1e-12, "style box: IWD total return, IWB price = total (no distribution)")
     check(box["convention"].startswith("Total return"), "style box says total return")
 finally:
     c.history = saved

@@ -16,7 +16,8 @@ QTRS = ["2025-07-01", "2025-10-01", "2026-01-01", "2026-04-01", "2026-07-01"]
 GDP = {"United States": list(zip(QTRS, [100.0, 100.5, 101.0, 101.5, 102.0])),        # 102 / 100 - 1 = 2.0%
        "Germany": list(zip(QTRS, [200.0, 200.0, 201.0, 201.0, 202.0])),              # 202 / 200 - 1 = 1.0%
        "Japan": list(zip(QTRS, [500.0, 499.0, 498.0, 497.0, 497.5]))}                # 497.5 / 500 - 1 = -0.5%
-UNE = {"United States": [("2026-09-01", 4.3), ("2026-10-01", 4.4)], "Germany": [("2026-09-01", 3.6)], "Japan": [("2026-10-01", 2.5)]}
+# unemployment as the provider sends it: a fraction (openbb_oecd divides the OECD's percent by 100: 4.4% -> 0.044)
+UNE = {"United States": [("2026-09-01", 0.043), ("2026-10-01", 0.044)], "Germany": [("2026-09-01", 0.036)], "Japan": [("2026-10-01", 0.025)]}
 CPI = {"united_states": [("2026-09-01", 2.9), ("2026-10-01", 3.1)], "germany": [("2026-10-01", 2.3)], "japan": [("2026-09-01", 2.7)]}
 POL = {"US": [("2026-10-29", 3.875), ("2026-11-19", 3.625)], "XM": [("2026-11-12", 2.0)], "JP": [("2026-10-31", 0.5)]}
 GY = [{"key": "united_states", "m3": 3.70, "y10": 4.40, "as_of": "2026-11-21", "freq": "daily"},
@@ -57,7 +58,8 @@ check(round(us["gdp_yoy"], 6) == 0.02 and round(de["gdp_yoy"], 6) == 0.01 and ro
 check(us["gdp_q"] == de["gdp_q"] == jp["gdp_q"] == "2026 Q3", f"GDP period: the quarter of the last level ({us['gdp_q']})")
 check((round(us["cpi_yoy"], 6), us["cpi_m"], round(de["cpi_yoy"], 6), de["cpi_m"], round(jp["cpi_yoy"], 6), jp["cpi_m"]) == (0.031, "2026-10", 0.023, "2026-10", 0.027, "2026-09"),
       "CPI y/y and its month per country")
-check((us["unemp"], us["unemp_m"], de["unemp"], de["unemp_m"], jp["unemp"], jp["unemp_m"]) == (4.4, "2026-10", 3.6, "2026-09", 2.5, "2026-10"), "unemployment and its month")
+check((us["unemp"], us["unemp_m"], de["unemp"], de["unemp_m"], jp["unemp"], jp["unemp_m"]) == (0.044, "2026-10", 0.036, "2026-09", 0.025, "2026-10"),
+      "unemployment (a fraction, as declared) and its month")
 check((us["policy"], us["policy_d"], de["policy"], de["policy_d"], jp["policy"], jp["policy_d"]) == (3.625, "2026-11-19", 2.0, "2026-11-12", 0.5, "2026-10-31"),
       "policy rate and its BIS date (euro area rate for Germany)")
 check((us["slope"], de["slope"], jp["slope"]) == (70, 75, 125) and us["rates_as_of"] == "2026-11-21" and jp["rates_as_of"] == "2026-11-20", "10Y-3M in bp and the rates' date")
@@ -109,6 +111,6 @@ with sources():
     finally:
         C._oecd_all = real_all
 check(out["status"] == "partial" and any("OECD real GDP" in n for n in out["notes"]) and all(r.get("gdp_yoy") is None and r.get("gdp_q") is None for r in out["results"])
-      and out["results"][0]["unemp"] == 4.4, f"OECD real GDP failed: partial, named, GDP blank, unemployment kept ({out.get('notes')})")
+      and out["results"][0]["unemp"] == 0.044, f"OECD real GDP failed: partial, named, GDP blank, unemployment kept ({out.get('notes')})")
 fresh()
 done("test_country_monitor")

@@ -22,9 +22,25 @@ def _clean_comp_error(err: str) -> str:
     return txt
 
 
-def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="candles,volume,ma50,ma200", shade=None, **_):
+RETURN_VIEWS = ("pct", "dd")             # the views basis=total applies to (a price or ratio chart stays on prices)
+
+
+def _total_rows(rows):
+    """OHLC rows with the close replaced by the total-return level (distributions reinvested, core/series.total_return)."""
+    divs = {r[0]: r[6] for r in rows if len(r) > 6 and r[6]}
+    if not divs:
+        return rows
+    tr = dict(C.total_return([(r[0], r[4]) for r in rows], divs))
+    return [r[:4] + [tr.get(r[0], r[4])] + r[5:] for r in rows]
+
+
+def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="candles,volume,ma50,ma200", shade=None, basis="price", **_):
     """Price chart for any Yahoo symbol or FRED series: candles + volume + moving averages, overlays, % change, ratio or spread,
-    drawdown from the running high, log scale, optional U.S. recession shading."""
+    drawdown from the running high, log scale, optional U.S. recession shading. basis=total: the % change and drawdown
+    views use total return (distributions reinvested) for stocks and funds; the answer's `basis` says which was used."""
+    asked = str(basis or "price").strip().lower()
+    if asked not in ("price", "total"):
+        raise C.CompositeError(f"Unknown basis {basis!r}: price or total.", kind="input")
     main = (C._syms(symbol, 1) or ["^GSPC"])[0]
     others = [c for c in C._syms(compare, 7) if c != main]
     view = str(view or "price").lower()
@@ -98,6 +114,13 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             for d, m in pts:
                 table.setdefault(d, {"date": d})[f"{label} {n}{unit[0]} avg"] = round(m, 6)
 
+    basis = "total" if asked == "total" and view in RETURN_VIEWS else "price"
+    if basis == "total":
+        price_only = [s for s in [main] + others if s.startswith("FRED:") or C.is_yield(s) or not C.is_security(s)]
+        series = {s: (rows if s in price_only else _total_rows(rows)) for s, rows in series.items()}
+        notes.append("Total return (distributions reinvested)" + (f"; price only (no distributions): {', '.join(price_only)}" if price_only else ""))
+    elif asked == "total":
+        notes.append("Prices: total return applies to the % change and drawdown views")
     main_rows = series[main]
     if view == "price":
         rows = window(main_rows)
@@ -258,4 +281,4 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         xs = [x for t in traces for x in (t.get("x") or [])]
         if xs:
             used += C.add_recession_shading(lay, min(xs), max(xs))
-    return {"data": traces, "layout": lay, "results": [table[d] for d in sorted(table, reverse=True)], "sources": used}
+    return {"data": traces, "layout": lay, "results": [table[d] for d in sorted(table, reverse=True)], "sources": used, "basis": basis}

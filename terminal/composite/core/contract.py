@@ -54,6 +54,159 @@ COVERAGE = {
     **dict.fromkeys(("bond_pricer", "crypto_vol", "fx_rate_diff", "policy_path", "policy_path_table"), "set"),
 }
 COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair", "cusip")
+
+# ---------------------------------------------------------------- column units and conventions (C5)
+# COLUMNS[view] = {column: (unit, convention)}: what every number column of a view's rows holds, declared by hand from the
+# code that produces it (never inferred from a name or a value). unit is one of UNITS; convention is a short text (scale,
+# basis, quote convention) or None. scripts/tests/test_units.py holds every number column of every /x/* table to it.
+UNITS = ("pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text")
+UNIT_MEANING = {
+    "pct": "percent (5 = 5%)", "fraction": "fraction (0.05 = 5%)", "bp": "basis points", "x": "a multiple (times)",
+    "usd": "U.S. dollars", "usd_bn": "billions of U.S. dollars", "ccy": "the currency the answer or the row names",
+    "ccy_bn": "billions of the currency the answer or the row names", "index": "a level or a dimensionless number",
+    "count": "a count", "days": "days", "years": "years", "ratio": "a dimensionless ratio (beta, Sharpe, convexity)", "date": "an ISO date or period", "text": "text as the source prints it",
+}
+_ROW = "per row: the row's own quote unit (a price in its currency; yield rows in percent, their changes in bp)"
+_RET = "simple return over the horizon; the answer's convention says price or total return"
+_BOARD = {
+    "price": ("ccy", _ROW), "chg": ("ccy", "change from the previous close, " + _ROW), "chg_pct": ("fraction", "change from the previous close"),
+    "w1": ("fraction", _RET), "m1": ("fraction", _RET), "m3": ("fraction", _RET), "ytd": ("fraction", _RET), "y1": ("fraction", _RET),
+    "range52": ("pct", "position between the 52-week low (0) and high (100) close"),
+    "pair_last": ("ccy", "quote currency per one unit of the base currency (USD/CAD 1.43 = 1.43 CAD per USD)"),
+    "pair_pct": ("fraction", "change of the quote as written"), "pair_ytd": ("fraction", "change of the quote as written, this year"),
+    "usd_pct": ("fraction", "the named currency against the U.S. dollar (+ = stronger)"),
+    "usd_ytd": ("fraction", "the named currency against the U.S. dollar this year (+ = stronger)"),
+    "low52": ("ccy", "52-week low close, " + _ROW), "high52": ("ccy", "52-week high close, " + _ROW),
+}
+_RISK = {
+    "vol": ("pct", "annualised standard deviation of simple returns at the stated frequency"),
+    "sharpe": ("ratio", "dimensionless: annualised excess return over the average 3-month T-bill / annualised volatility"),
+    "max_dd": ("pct", "largest fall from a running high in the window (negative)"),
+    "beta": ("ratio", "dimensionless: cov(asset, benchmark) / var(benchmark) on the same returns"),
+    "ret_1y": ("pct", "return over the window on the answer's basis (price or total, see `basis`)"),
+    "periods": ("count", "return periods used"),
+}
+_Y = ("pct", "yield, percent")
+_CHG_BP = ("bp", "change in the yield, basis points")
+_POLICY = "central-bank policy rate (BIS); for the Fed the midpoint of its target range"
+COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
+    "watchlist": _BOARD,
+    "board": _BOARD,
+    "comps": {
+        "mcap_usd": ("usd_bn", "market capitalisation, billions of USD at the latest exchange rate"),
+        "ev_usd": ("usd_bn", "enterprise value, billions of USD at the latest exchange rate"),
+        "pe": ("x", "price / trailing 12-month EPS; blank when earnings are zero or negative"),
+        "fwd_pe": ("x", "price / next fiscal year's consensus EPS; blank when that EPS is zero or negative"),
+        "ev_ebitda": ("x", "EV / trailing EBITDA; blank when EBITDA is zero or negative, or above 200x (a source error)"),
+        "ev_sales": ("x", "EV / trailing revenue; blank when revenue is zero or negative, or above 100x (a source error)"),
+        "pb": ("x", "price / book value; blank when book value is zero or negative, or above 200x (a source error)"),
+        "gross_margin": ("fraction", "trailing 12 months"), "ebitda_margin": ("fraction", "trailing 12 months"),
+        "op_margin": ("fraction", "trailing 12 months"), "net_margin": ("fraction", "trailing 12 months"),
+        "rev_growth": ("fraction", "latest quarter against a year earlier"), "eps_growth": ("fraction", "latest quarter against a year earlier"),
+        "roe": ("fraction", "trailing 12 months"),
+        "nd_ebitda": ("x", "net debt / trailing EBITDA (negative = net cash); blank when EBITDA is zero or negative"),
+        "div_yield": ("fraction", "trailing dividend yield"), "beta": ("ratio", "dimensionless, against the local market (Yahoo)"),
+        "ret_1y": ("fraction", "price return over the last twelve months"),
+    },
+    "earnings_history": {"eps_est": ("ccy", "EPS per share, the answer's currency"), "eps_actual": ("ccy", "EPS per share, the answer's currency"),
+                         "surprise": ("fraction", "(reported - consensus) / consensus"),
+                         "move_2d": ("fraction", "close before the report to the close of the first session after it")},
+    "consensus": {
+        **{k: ("ccy", "per share, the answer's currency") for k in ("eps", "eps_low", "eps_high")},
+        **{k: ("ccy", "whole currency units (not millions), the answer's currency") for k in ("rev", "rev_low", "rev_high")},
+        **{k: ("count", "analysts") for k in ("eps_n", "rev_n", "up_30d", "down_30d", "up_7d", "down_7d")},
+        "eps_growth": ("fraction", "against the same period a year earlier"), "rev_growth": ("fraction", "against the same period a year earlier"),
+        "eps_chg_7d": ("fraction", "change of the EPS consensus over 7 days"), "eps_chg_30d": ("fraction", "change of the EPS consensus over 30 days"),
+        "eps_chg_90d": ("fraction", "change of the EPS consensus over 90 days"),
+    },
+    "style_box": {k: ("fraction", "total return (distributions reinvested)") for k in ("value", "core", "growth")},
+    "global_yields": {"m3": _Y, "y1": _Y, "y2": _Y, "y5": _Y, "y10": _Y, "y30": _Y, "slope_2s10s": ("bp", "10-year minus 2-year yield"),
+                      "y10_chg_1m": _CHG_BP, "y10_chg_1y": _CHG_BP, "policy": ("pct", _POLICY)},
+    "yield_curve_table": {"yield": _Y, **{f"y_{h}": _Y for h in ("1m", "3m", "6m", "1y", "2y", "5y")},
+                          **{f"chg_{h}": _CHG_BP for h in ("1m", "3m", "6m", "1y", "2y", "5y")},
+                          "maturity_years": ("years", "to maturity")},
+    "policy_rates": {"rate": ("pct", _POLICY), "previous": ("pct", "rate before the last move"),
+                     "last_move_bp": ("bp", "size of the most recent change"), "chg_1y": ("bp", "change over twelve months"),
+                     "vs_us": ("bp", "policy rate minus the Fed's")},
+    "policy_path_table": {
+        "rate": ("pct", "expected average overnight rate over the period (EFFR for the Fed: trades near the target-range midpoint, "
+                        "not the upper bound the calendar's Fed consensus quotes)"),
+        "rate_1w": ("pct", "the same, on the path one week ago"), "rate_1m": ("pct", "the same, on the path one month ago"),
+        "step": ("bp", "implied rate minus the previous period's"), "priced": ("pct", "step as a percent of a 25 bp move (+100 = one full hike)"),
+        "cum_bp": ("bp", "cumulative move from the current overnight fixing"), "chg_1w": ("bp", "change against the path one week ago"),
+        "chg_1m": ("bp", "change against the path one month ago"), "vs_policy": ("bp", "implied rate minus the current policy rate (BIS)"),
+        "trades": ("count", "trades for the period over the 14-day window"),
+    },
+    "cds_indices": {
+        **{k: ("bp", "per row: spread in bp, or price per 100 for price-quoted indices (the row's unit column)")
+           for k in ("level", "chg_1d", "chg_1w", "chg_1m", "low", "high")},
+        "trades": ("count", "new trades that day"), "notional_mn": ("ccy", "millions of the row's currency"),
+        "dropped": ("count", "off-market prints left out"),
+    },
+    "bond_lookup": {
+        "coupon": ("pct", "annual coupon rate"),
+        "price": ("usd", "clean price of the last reported sale, per 100 of par"),
+        "price_chg": ("usd", "change against the previous sale, points per 100 of par"),
+        "yield": ("pct", "FINRA's reported last-sale yield (yield to worst on callables), as reported"),
+        "ytm": ("pct", "computed yield to maturity from the last-sale price: semiannual, 30/360, settled on the last trade date"),
+        "ytc": ("pct", "computed yield to the first call date, call at 100 (par), same conventions as ytm"),
+        "ytw": ("pct", "computed yield to worst: the lower of ytm and ytc (ytm for a bullet)"),
+        "benchmark_yield": ("pct", "U.S. Treasury par curve (H.15) linearly interpolated at the remaining maturity"),
+        "g_spread": ("bp", "computed ytm minus benchmark_yield"),
+        "benchmark": ("text", "nearest on-the-run Treasury tenor, for reference only: not the G-spread's benchmark (benchmark_yield is)"),
+        "ytw_basis": ("text", "which redemption gives the yield to worst, or why it is not computed"),
+        "call_date": ("date", "FINRA's first call date"),
+        "mod_duration": ("years", "modified duration, to maturity"), "convexity": ("ratio", "dimensionless, to maturity"),
+        "dv01": ("usd", "price change for a 1 bp yield move, per 100 of par (dirty price)"),
+    },
+    "chokepoint_monitor": {
+        **{k: ("count", "ships per day, average of the latest 30 days") for k in ("total", "tanker", "container", "dry_bulk")},
+        **{k: ("fraction", "change against the same 30 days a year earlier") for k in ("total_1y", "tanker_1y", "container_1y", "dry_bulk_1y")},
+        **{k: ("fraction", "change against the Jan-Oct 2023 average") for k in ("total_pre", "tanker_pre", "container_pre")},
+    },
+    "gpr_table": {"latest": ("index", "Caldara-Iacoviello geopolitical risk index"), "avg_3m": ("index", "3-month average of the index"),
+                  "vs_12m": ("fraction", "latest month against the previous 12 months"),
+                  "vs_long_run": ("fraction", "3-month average against the average since 2000")},
+    "bank_failures": {k: ("usd", "millions of U.S. dollars") for k in ("assets_mn", "deposits_mn", "est_loss_mn")},
+    "rates_by_country": {"overnight": ("pct", "overnight interbank rate"), "m3": ("pct", "3-month interbank rate"), "y10": _Y,
+                         "slope": ("bp", "10-year minus 3-month"), "y10_chg_1m": _CHG_BP, "y10_chg_1y": _CHG_BP},
+    "fx_matrix": {**{c: ("ccy", f"price of one unit of the row currency in {c}") for c in ("USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD", "NZD", "CNY")},
+                  "chg_1d": ("fraction", "row currency against the U.S. dollar since the previous close (+ = stronger)"),
+                  "ytd": ("fraction", "row currency against the U.S. dollar this year (+ = stronger)")},
+    "country_monitor": {
+        "gdp_yoy": ("fraction", "real GDP, quarter against the same quarter a year earlier (OECD)"),
+        "cpi_yoy": ("fraction", "consumer prices, twelve-month change (IMF; euro area HICP)"),
+        "unemp": ("fraction", "unemployment rate as a fraction of the labour force (OECD harmonised, monthly, not seasonally adjusted)"),
+        "policy": ("pct", _POLICY), "m3": ("pct", "3-month bill yield, else 3-month interbank rate"),
+        "y10": ("pct", "10-year government bond yield"), "slope": ("bp", "10-year minus 3-month bill yield"),
+        "gdp_q": ("date", "quarter of the latest GDP level"), "cpi_m": ("date", "month of the latest CPI figure"),
+        "unemp_m": ("date", "month the unemployment figure is for"), "unemp_series": ("text", "the source series the unemployment figure comes from"),
+        "unemp_vintage": ("date", "day the OECD series was retrieved (the release this figure is from)"),
+        "policy_d": ("date", "date of the BIS policy-rate observation"), "rates_as_of": ("date", "date of the 3-month and 10-year rates"),
+    },
+    "risk_stats": _RISK,
+    "etf_overlap": {"weight_a": ("pct", "percent of the first fund's net assets (N-PORT)"),
+                    "weight_b": ("pct", "percent of the second fund's net assets (N-PORT)"),
+                    "overlap": ("pct", "the smaller of the two weights")},
+    "roic_dupont": {"net_margin": ("pct", "net income / revenue"), "asset_turnover": ("x", "revenue / year-end total assets"),
+                    "equity_multiplier": ("x", "year-end total assets / equity"), "roe": ("pct", "net income / year-end equity"),
+                    "tax_rate": ("pct", "income tax / pre-tax income, clipped to 0-35%"),
+                    "nopat": ("ccy", "millions of the reporting currency"), "invested_capital": ("ccy", "millions of the reporting currency"),
+                    "roic": ("pct", "NOPAT / invested capital")},
+    "econ_calendar": {
+        "date": ("date", "New York time"),
+        "actual": ("text", "as the source prints it, with its own unit"),
+        "consensus": ("text", "as the source prints it; for a Fed rate decision the upper bound of the target range "
+                              "(policy_path shows the expected effective rate, near the range midpoint)"),
+        "previous": ("text", "as the source prints it"), "revised_from": ("text", "as the source prints it"),
+        "convention": ("text", "the quote convention of a row whose consensus is not self-explanatory (Fed: upper bound)"),
+    },
+}
+
+
+def column_unit(view: str, column: str) -> tuple[str, str | None] | None:
+    """(unit, convention) declared for a view's column, or None when the view does not declare it."""
+    return (COLUMNS.get(view) or {}).get(column)
 NO_DATE_VIOLATION = "no data date: neither an as_of from the data nor a declared as_of_na reason (contract.UNDATED)"
 _RATE_RE = re.compile(r"\b429\b|too many requests|rate.?limit", re.I)
 _TIMEOUT_RE = re.compile(r"did not answer in time|timed? ?out\b|\btimeout\b|slow to answer the first request", re.I)
