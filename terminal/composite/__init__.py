@@ -390,3 +390,8 @@ ROUTES.update({k: _late(*v) for k, v in PLUMBING_VIEWS.items()})
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
 LATE_VIEWS.update(OIS_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in OIS_VIEWS.items()})
+
+# SEC EDGAR ownership feeds read straight from EDGAR (composite/equity/sec_events.py): market-wide insider buys, 13D/13G filings
+SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d")}
+LATE_VIEWS.update(SEC_EVENT_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in SEC_EVENT_VIEWS.items()})

@@ -544,6 +544,7 @@ def widgets():
     out.extend(_financials())
     out.extend(_short_volume())
     out.extend(_plumbing())
+    out.extend(_sec_events())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 
@@ -694,4 +695,43 @@ def _plumbing():
            "Ultra 10-year, bond and Ultra bond futures, thousands of contracts (futures only, positions as of Tuesday). Below zero = net "
            "short, the futures leg of the cash-futures basis trade.",
            "chart", "/x/ust_leveraged_funds", [], "Positioning", ["CFTC"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+    ]
+
+
+def _sec_events():
+    """SEC EDGAR ownership feeds (composite/equity/sec_events.py): market-wide insider buys and a company's 13D/13G filings."""
+    link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.")
+    return [
+        _w("x_insider_buys", "Latest insider buys (Form 4)", "Open-market purchases by officers, directors and 10% owners across all "
+           "SEC issuers (Form 4 transaction code P), from the EDGAR daily index of the latest filing days, newest first. Value = shares "
+           "x price summed over the filing's purchase lots. Grants, option exercises and sales are left out. A day's filings are read "
+           "a few hundred at a time (SEC fair access), so the first view of a new day can be partial until the next refresh.",
+           "table", "/x/insider_buys",
+           [_p("min_value", "Min value", "100000", "Smallest purchase value shown, USD.",
+               options=[{"label": lbl, "value": v} for lbl, v in (("$0", "0"), ("$100k", "100000"), ("$250k", "250000"), ("$1M", "1000000"))]),
+            _p("days", "Filing days", "1", "How many of the latest EDGAR filing days to read.",
+               options=[{"label": str(d), "value": str(d)} for d in (1, 2, 3, 5)])],
+           "Movers", ["SEC EDGAR"], w=40, h=16, refetch=900000, strip=[{"param": "min_value", "kind": "param"}, {"param": "days", "kind": "param"}],
+           cols=[_col("filing_date", "Filed", "dateString", "Day the Form 4 was filed (EDGAR daily index).", pinned="left"),
+                 _col("trade_date", "Trade date", "dateString", "Latest purchase date in the filing."),
+                 _col("ticker", "Ticker", "text", "Issuer's trading symbol as filed.", **CLICK_SYMBOL),
+                 _col("issuer", "Issuer", "text"), _col("insider", "Insider", "text", "Reporting owner(s) as filed."),
+                 _col("role", "Role", "text", "Officer title, Director, 10% owner or Other, as filed."),
+                 _col("shares", "Shares", tip="Shares bought (code P lots summed).", formatterFn="int", unit="count"),
+                 _col("price", "Price", tip="Share-weighted average price, USD.", decimalPlaces=2, unit="USD"),
+                 _col("value_usd", "Value (USD)", tip="Shares x price summed over the purchase lots, USD.", formatterFn="int", unit="USD"),
+                 _col("lots", "Lots", tip="Purchase rows in the filing.", formatterFn="int", unit="count", hide=True),
+                 _col("security", "Security", "text", "Security title as filed.", hide=True), link]),
+        _w("x_schedule_13d", "13D / 13G filings (5%+ holders)", "Schedule 13D (active) and 13G (passive) filings about the company by "
+           "holders of more than 5% of a class, newest first, from SEC EDGAR. Filer, percent of class and shares come from the "
+           "structured filing (since December 2024); older filings show the filer only, with a note. U.S. SEC filers only.",
+           "table", "/x/schedule_13d", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer.")],
+           "Fundamentals", ["SEC EDGAR"], w=20, h=14, refetch=3600000,
+           cols=[_col("filing_date", "Filed", "dateString", "Day the schedule was filed.", pinned="left"),
+                 _col("form", "Form", "text", "Form as filed (/A = amendment)."), _col("kind", "Type", "text", "13D: active intent; 13G: passive."),
+                 _col("filer", "Filer", "text", "Reporting person (joint filers counted)."),
+                 _col("pct_class", "% of class", tip="Percent of the class reported on the cover page.", decimalPlaces=2, suffix="%"),
+                 _col("shares", "Shares", tip="Aggregate shares reported on the cover page.", formatterFn="int", unit="count"),
+                 _col("event_date", "Event date", "dateString", "Date of the event that required the filing.", hide=True),
+                 _col("note", "Note", "text", "Why a figure is blank."), link]),
     ]

@@ -152,8 +152,8 @@ else:
     scr_nov4 = next(d["tabs"][0] for d in no_v4["dashboards"] if d["id"] == "d:eq-screen")
     check(scr_nov4["id"] == "screener-movers"
           and {i["widgetId"] for i in scr_nov4["items"] if not i["widgetId"].startswith(("equity_discovery_", "equity_market_snapshots_"))}
-          == {"nasdaq_markets_movers_nasdaq_obb", "yfinance_screener_builder_obb", "equity_screener_yfinance_obb"},
-          "Screeners & Movers landing tab: Nasdaq movers, then the screener falling back to V5 Yahoo screener + builder")
+          == {"nasdaq_markets_movers_nasdaq_obb", "yfinance_screener_builder_obb", "equity_screener_yfinance_obb", "x_insider_buys"},
+          "Screeners & Movers landing tab: Nasdaq movers, then the screener falling back to V5 Yahoo screener + builder, then market-wide insider buys")
     etf_nov4 = next(d["tabs"][0] for d in no_v4["dashboards"] if d["id"] == "d:etfs")
     check(len(etf_nov4["items"]) >= 7 and all(not i.get("needsKey") for i in etf_nov4["items"]),
           "ETFs & Mutual Funds landing tab stays complete and keyless in V5-only build")

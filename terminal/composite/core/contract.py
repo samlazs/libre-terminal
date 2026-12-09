@@ -50,7 +50,7 @@ COVERAGE = {
                      "earnings_reports", "financials", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
-                     "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume"), "us_only"),
+                     "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d"), "us_only"),
     **dict.fromkeys(("bond_pricer", "crypto_vol", "fx_rate_diff", "ois_curves", "policy_path", "policy_path_table"), "set"),
 }
 COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair", "cusip")
@@ -215,6 +215,16 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
                     "tax_rate": ("pct", "income tax / pre-tax income, clipped to 0-35%"),
                     "nopat": ("ccy", "millions of the reporting currency"), "invested_capital": ("ccy", "millions of the reporting currency"),
                     "roic": ("pct", "NOPAT / invested capital")},
+    "insider_buys": {
+        "shares": ("count", "shares bought in the filing's open-market purchase lots (Form 4 code P), summed"),
+        "price": ("usd", "share-weighted average purchase price: value_usd / shares"),
+        "value_usd": ("usd", "sum over the filing's purchase lots of shares x price per share"),
+        "lots": ("count", "purchase lots (code P rows) in the filing"),
+    },
+    "schedule_13d": {
+        "pct_class": ("pct", "percent of the class the filer reports owning (cover page); blank before the structured format"),
+        "shares": ("count", "shares the filer reports owning in aggregate (cover page); blank before the structured format"),
+    },
     "econ_calendar": {
         "date": ("date", "New York time"),
         "actual": ("text", "as the source prints it, with its own unit"),

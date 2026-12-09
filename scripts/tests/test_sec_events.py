@@ -1,0 +1,265 @@
+"""SEC EDGAR ownership feeds (composite/equity/sec_events.py), offline. Every expected figure is worked by hand:
+
+/x/insider_buys, filing day 2026-12-04 (daily form index), original Form 4 filings:
+  A  CFO buys 5,000 at 42.10                         -> value 5,000 x 42.10 = 210,500; price 42.10
+  B  director and 10% owner: 10,000 at 10.00 + 5,000 at 11.00
+                                                     -> shares 15,000; value 100,000 + 55,000 = 155,000; price 155,000 / 15,000 = 10.3333...
+  C  a sale (code S) only                            -> no purchase
+  D  50 at 20.00                                     -> value 1,000: under the 100,000 screen, shown with min_value 0
+  E  1,000 bought, no price                          -> value blank: left out, counted in a note
+  a 4/A amendment and a 10-K line are not read; A's line appears twice in the index (two filers) and is read once.
+Filing day 2026-12-03: F  3,000 at 100.00 -> 300,000.
+/x/schedule_13d (AAPL): SCHEDULE 13G 7.48% / 1,099,168,953 shares (item 4); SCHEDULE 13D/A with two joint filers, 27.93% and
+  10.00% (the larger stake is the group's); SC 13G/A (before December 2024) gives the filer from the header, % blank with a note.
+"""
+
+import re
+
+from _common import check, check_as_of, done, refused
+
+import composite as C
+from _fixtures import no_retry_delays, serve
+from composite.equity import sec_events as S
+
+
+def near(a, b, tol=1e-9):
+    return a is not None and b is not None and abs(a - b) <= tol
+
+
+def form4(code_rows, owner="Doe Jane", rel="<isOfficer>1</isOfficer><officerTitle>CFO</officerTitle>", ticker="ABC", issuer="ABC Corp"):
+    lots = "".join(
+        f"<nonDerivativeTransaction><securityTitle><value>Common Stock</value></securityTitle>"
+        f"<transactionDate><value>{d}</value></transactionDate><transactionCoding><transactionFormType>4</transactionFormType>"
+        f"<transactionCode>{c}</transactionCode></transactionCoding><transactionAmounts><transactionShares><value>{sh}</value></transactionShares>"
+        + (f"<transactionPricePerShare><value>{px}</value></transactionPricePerShare>" if px is not None else "<transactionPricePerShare><footnoteId id=\"F1\"/></transactionPricePerShare>")
+        + "<transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode></transactionAmounts></nonDerivativeTransaction>"
+        for c, sh, px, d in code_rows)
+    return (f"<SEC-DOCUMENT>x\n<SEC-HEADER>h</SEC-HEADER>\n<DOCUMENT>\n<TYPE>4\n<TEXT>\n<XML>\n<?xml version=\"1.0\"?>\n<ownershipDocument>"
+            f"<documentType>4</documentType><issuer><issuerCik>0000000999</issuerCik><issuerName>{issuer}</issuerName>"
+            f"<issuerTradingSymbol>{ticker}</issuerTradingSymbol></issuer><reportingOwner><reportingOwnerId><rptOwnerCik>1</rptOwnerCik>"
+            f"<rptOwnerName>{owner}</rptOwnerName></reportingOwnerId><reportingOwnerRelationship>{rel}</reportingOwnerRelationship>"
+            f"</reportingOwner><nonDerivativeTable>{lots}</nonDerivativeTable></ownershipDocument>\n</XML>\n</TEXT>\n</DOCUMENT>\n</SEC-DOCUMENT>")
+
+
+HEAD = ("Description:           Daily Index of EDGAR Dissemination Feed by Form Type\n\n"
+        "Form Type   Company Name                                                  CIK         Date Filed  File Name\n"
+        + "-" * 120 + "\n")
+
+
+def idx_line(form, name, cik, day, acc):
+    return f"{form:<17}{name:<62}{cik:<12}{day:<12}edgar/data/{cik}/{acc}.txt\n"
+
+
+DAY4 = HEAD + "".join([
+    idx_line("10-K", "SOMECO", 500, "20261204", "0000000500-26-000001"),
+    idx_line("4", "ABC Corp", 111, "20261204", "0000000001-26-000001"),
+    idx_line("4", "Doe Jane", 7001, "20261204", "0000000001-26-000001"),          # same filing under its reporting owner
+    idx_line("4", "BIG HOLDINGS INC /DE/", 222, "20261204", "0000000002-26-000002"),
+    idx_line("4", "SELLCO", 333, "20261204", "0000000003-26-000003"),
+    idx_line("4", "TINY INC", 444, "20261204", "0000000004-26-000004"),
+    idx_line("4", "NOPRICE INC", 555, "20261204", "0000000005-26-000005"),
+    idx_line("4/A", "ABC Corp", 111, "20261204", "0000000001-26-000009"),
+])
+DAY3 = HEAD + idx_line("4", "OLDER CO", 666, "20261203", "0000000006-26-000006")
+DOCS = {
+    "0000000001-26-000001": form4([("P", "5000", "42.10", "2026-12-02")]),
+    "0000000002-26-000002": form4([("P", "10000", "10.00", "2026-12-01"), ("P", "5000", "11.00", "2026-12-02"), ("A", "999", "0", "2026-12-02")],
+                                  owner="Big Holder", rel="<isDirector>1</isDirector><isTenPercentOwner>1</isTenPercentOwner>",
+                                  ticker="big", issuer="Big Holdings Inc"),
+    "0000000003-26-000003": form4([("S", "7000", "55.00", "2026-12-03")]),
+    "0000000004-26-000004": form4([("P", "50", "20.00", "2026-12-03")], ticker="TNY"),
+    "0000000005-26-000005": form4([("P", "1000", None, "2026-12-03")], ticker="NOP"),
+    "0000000006-26-000006": form4([("P", "3000", "100.00", "2026-12-02")], ticker="OLD"),
+}
+LISTING = {"directory": {"item": [{"name": "company.20261204.idx"}, {"name": "form.20261203.idx"}, {"name": "form.20261204.idx"},
+                                  {"name": "master.20261204.idx"}]}}
+
+
+def doc_for(url):
+    acc = url.rsplit("/", 1)[-1][:-4]
+    return DOCS.get(acc, "http404")
+
+
+ROUTES4 = {r"daily-index/\d{4}/QTR\d/index\.json": LISTING, r"form\.20261204\.idx": DAY4, r"form\.20261203\.idx": DAY3,
+           r"/Archives/edgar/data/\d+/\d{10}-\d{2}-\d{6}\.txt$": doc_for}
+
+
+def clear_disk():
+    if C.CACHE_DIR.exists():
+        for pat in ("sec_form4_*.json", "sec_13dg_*.json", "sec_company_tickers.json", "sec_submissions_*.json"):
+            for f in C.CACHE_DIR.glob(pat):
+                f.unlink()
+
+
+def run(view, params, routes, disk=True):
+    C._cache.clear()
+    if disk:
+        clear_disk()
+    with no_retry_delays(), serve(routes) as rec:
+        out = C.dispatch(view, dict(params))
+    return out, rec
+
+
+# ---- the outbound policy: SEC fair access (declared User-Agent with a contact, under 10 requests a second, no 429 retry)
+pol = C.PROVIDERS[S.PROVIDER]
+check("@" in pol["ua"] and pol["max_concurrency"] <= 4 and pol["min_interval"] >= 0.1 and 429 not in pol["retry_on"]
+      and pol["cooldown_on_429"] >= 600, f"SEC policy: declared UA, polite rate ({pol})")
+
+# ---- parsing by hand
+check(S.parse_index(DAY4) == [("0000000001-26-000001", "111", "2026-12-04"), ("0000000002-26-000002", "222", "2026-12-04"),
+                              ("0000000003-26-000003", "333", "2026-12-04"), ("0000000004-26-000004", "444", "2026-12-04"),
+                              ("0000000005-26-000005", "555", "2026-12-04")], f"index: Form 4 originals once each ({S.parse_index(DAY4)})")
+a = S.parse_form4(DOCS["0000000001-26-000001"])
+check(a["shares"] == 5000 and near(a["value_usd"], 210_500.0, 1e-6) and near(a["price"], 42.10, 1e-9), f"5,000 x 42.10 = 210,500 ({a})")
+check(a["role"] == "CFO" and a["insider"] == "Doe Jane" and a["ticker"] == "ABC" and a["trade_date"] == "2026-12-02", "owner, role, ticker, date")
+b = S.parse_form4(DOCS["0000000002-26-000002"])
+check(b["shares"] == 15000 and near(b["value_usd"], 155_000.0, 1e-6) and near(b["price"], 155_000 / 15_000) and abs(b["price"] - 10.3333) < 1e-4
+      and b["lots"] == 2, f"two lots: 15,000 shares, 155,000, average 10.3333 (the grant A left out) ({b})")
+check(b["role"] == "Director, 10% owner" and b["ticker"] == "BIG", "roles joined, ticker upper case")
+check(S.parse_form4(DOCS["0000000003-26-000003"]) is None, "a sale is no purchase")
+e = S.parse_form4(DOCS["0000000005-26-000005"])
+check(e["shares"] == 1000 and e["value_usd"] is None and e["price"] is None, "no price: value blank, never guessed")
+check(S.parse_form4("<html>not a form</html>") is None and S.parse_form4("") is None, "not a Form 4")
+
+try:
+    # ---- the view: one filing day, the 100k screen, newest first, value order within a day
+    out, rec = run("insider_buys", {}, ROUTES4)
+    rows = out["results"]
+    check([r["ticker"] for r in rows] == ["ABC", "BIG"], f"purchases of 100,000 USD and more ({[r['ticker'] for r in rows]})")
+    check(near(rows[0]["value_usd"], 210_500.0, 1e-6) and rows[0]["shares"] == 5000 and near(rows[0]["price"], 42.10)
+          and rows[0]["filing_date"] == "2026-12-04" and rows[0]["trade_date"] == "2026-12-02" and rows[0]["role"] == "CFO",
+          f"row A ({rows[0]})")
+    check(rows[0]["document_url"] == "https://www.sec.gov/Archives/edgar/data/111/000000000126000001/0000000001-26-000001-index.htm",
+          f"link to the filing index ({rows[0]['document_url']})")
+    check(near(rows[1]["value_usd"], 155_000.0, 1e-6), "row B value 155,000")
+    check(out.get("status") != "partial" and any("without a price" in n for n in out.get("notes") or []),
+          f"complete; the unpriced purchase is noted ({out.get('status')}, {out.get('notes')})")
+    check(out["sources"][0]["name"] == "SEC EDGAR" and out.get("currency") == "USD", "source and currency")
+    check_as_of("insider_buys", out, "2026-12-04", "one day")
+    check(not any("0000000001-26-000009" in u or "0000000500" in u for u in rec.urls), "4/A and 10-K never read")
+    check(sum(1 for u in rec.urls if u.endswith("0000000001-26-000001.txt")) == 1, "a filing listed twice is read once")
+
+    # ---- saved per day: a second request reads no Form 4 again; min_value 0 shows the small buy
+    out, rec = run("insider_buys", {"min_value": "0"}, ROUTES4, disk=False)
+    check([r["ticker"] for r in out["results"]] == ["ABC", "BIG", "TNY"] and not any(u.endswith(".txt") for u in rec.urls),
+          f"min_value 0 from the saved day, no document read again ({[r['ticker'] for r in out['results']]})")
+
+    # ---- two filing days
+    out, rec = run("insider_buys", {"days": "2"}, ROUTES4)
+    check([(r["filing_date"], r["ticker"]) for r in out["results"]] == [("2026-12-04", "ABC"), ("2026-12-04", "BIG"), ("2026-12-03", "OLD")]
+          and near(out["results"][2]["value_usd"], 300_000.0, 1e-6), f"two days, newest first ({out['results']})")
+    check_as_of("insider_buys", out, "2026-12-04", "two days")
+
+    # ---- a day read a few at a time: partial, then continued where it stopped
+    saved_cap = S.READ_CAP
+    S.READ_CAP = 2
+    try:
+        out, rec = run("insider_buys", {}, ROUTES4)
+        check(out.get("status") == "partial" and "3 of 5 not read yet" in str(out), f"unfinished day: partial, 3 of 5 left ({out.get('status')})")
+        check(sum(1 for u in rec.urls if u.endswith(".txt")) == 2, "at most READ_CAP documents read")
+        out, rec = run("insider_buys", {}, ROUTES4, disk=False)
+        out, rec = run("insider_buys", {}, ROUTES4, disk=False)
+        check(out.get("status") != "partial" and [r["ticker"] for r in out["results"]] == ["ABC", "BIG"],
+              f"continued on later requests until complete ({out.get('status')})")
+    finally:
+        S.READ_CAP = saved_cap
+
+    # ---- a document EDGAR refuses: counted in a note, not shown as data
+    routes = dict(ROUTES4)
+    routes[r"/Archives/edgar/data/\d+/\d{10}-\d{2}-\d{6}\.txt$"] = lambda u: "http404" if "000000000226000002" in u or u.endswith("0000000002-26-000002.txt") else doc_for(u)
+    out, _ = run("insider_buys", {}, routes)
+    check([r["ticker"] for r in out["results"]] == ["ABC"] and any("could not be read" in n for n in out.get("notes") or []),
+          f"refused document noted ({out.get('notes')})")
+
+    # ---- bad input
+    for bad in ({"days": "4"}, {"min_value": "-5"}):
+        try:
+            C.dispatch("insider_buys", bad)
+            check(False, f"{bad} refused")
+        except C.CompositeError as ex:
+            check(C.kind_of(ex) == "input", f"{bad}: input error ({ex})")
+finally:
+    clear_disk()
+    C._cache.clear()
+
+# ================================================================ Schedule 13D / 13G
+G13 = """<?xml version="1.0" encoding="UTF-8"?>
+<edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13g" xmlns:com="http://www.sec.gov/edgar/common"><headerData>
+<submissionType>SCHEDULE 13G</submissionType></headerData><formData><coverPageHeader><securitiesClassTitle>Common Stock</securitiesClassTitle>
+<eventDateRequiresFilingThisStatement>03/31/2026</eventDateRequiresFilingThisStatement></coverPageHeader>
+<coverPageHeaderReportingPersonDetails><reportingPersonName>Vanguard Capital Management</reportingPersonName>
+<reportingPersonBeneficiallyOwnedAggregateNumberOfShares>1099168953</reportingPersonBeneficiallyOwnedAggregateNumberOfShares>
+<classPercent>7.48</classPercent></coverPageHeaderReportingPersonDetails>
+<items><item4><amountBeneficiallyOwned>1099168953</amountBeneficiallyOwned><classPercent>7.48</classPercent></item4></items></formData></edgarSubmission>"""
+D13 = """<?xml version="1.0" encoding="UTF-8"?>
+<edgarSubmission xmlns="http://www.sec.gov/edgar/schedule13D"><formData><coverPageHeader><dateOfEvent>09/23/2026</dateOfEvent></coverPageHeader>
+<reportingPersons><reportingPersonInfo><reportingPersonName>Fund LP</reportingPersonName><aggregateAmountOwned>10826000.00</aggregateAmountOwned>
+<percentOfClass>10.00</percentOfClass></reportingPersonInfo><reportingPersonInfo><reportingPersonName>Robert Carilli</reportingPersonName>
+<aggregateAmountOwned>30237851.00</aggregateAmountOwned><percentOfClass>27.93</percentOfClass></reportingPersonInfo></reportingPersons></formData></edgarSubmission>"""
+HDR = "<SEC-HEADER>x\n<TYPE>SC 13G/A\n<SUBJECT-COMPANY>\n<COMPANY-DATA>\n<CONFORMED-NAME>Apple Inc.\n</COMPANY-DATA>\n</SUBJECT-COMPANY>\n" \
+      "<FILED-BY>\n<COMPANY-DATA>\n<CONFORMED-NAME>BERKSHIRE HATHAWAY INC\n<CIK>0001067983\n</COMPANY-DATA>\n</FILED-BY>\n</SEC-HEADER>\n"
+TICKERS = {"0": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."}, "1": {"cik_str": 789019, "ticker": "MSFT", "title": "Microsoft"},
+           "2": {"cik_str": 1067983, "ticker": "BRK-B", "title": "Berkshire"}}
+
+
+def subs(rows):
+    keys = ("form", "filingDate", "accessionNumber", "primaryDocument")
+    return {"cik": "x", "filings": {"recent": {k: [r[i] for r in rows] for i, k in enumerate(keys)}}}
+
+
+AAPL = subs([("8-K", "2026-11-20", "0000320193-26-000100", "a.htm"),
+             ("SCHEDULE 13G", "2026-04-29", "0002100119-26-000139", "xslSCHEDULE_13G_X02/primary_doc.xml"),
+             ("SCHEDULE 13D/A", "2026-10-02", "0001493152-26-055367", "xslSCHEDULE_13D_X01/primary_doc.xml"),
+             ("SC 13G/A", "2024-02-14", "0001193125-24-036431", "d751537dsc13ga.htm")])
+MSFT = subs([("SC 13G", "2024-01-10", "0000000010-24-000001", "x.htm"), ("10-Q", "2026-10-28", "0000789019-26-000001", "q.htm")])
+BRK = subs([("10-Q", "2026-11-01", "0001067983-26-000001", "q.htm")])
+ROUTES13 = {r"company_tickers\.json": TICKERS, r"CIK0000320193\.json": AAPL, r"CIK0000789019\.json": MSFT, r"CIK0001067983\.json": BRK,
+            r"000210011926000139/primary_doc\.xml$": G13, r"000149315226055367/primary_doc\.xml$": D13, r"\.hdr\.sgml$": HDR}
+
+check(S.parse_schedule(G13) == {"filer": "Vanguard Capital Management", "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31"},
+      f"13G: item 4 ({S.parse_schedule(G13)})")
+check(S.parse_schedule(D13) == {"filer": "Fund LP (+1 joint filer)", "pct_class": 27.93, "shares": 30237851, "event_date": "2026-09-23"},
+      f"13D: the largest joint stake ({S.parse_schedule(D13)})")
+check(S.parse_header_filer(HDR) == "BERKSHIRE HATHAWAY INC", "legacy filer from the header's FILED-BY, not the subject company")
+check(S.parse_schedule("garbage") is None, "an unreadable document is None")
+
+try:
+    out, rec = run("schedule_13d", {"symbol": "AAPL"}, ROUTES13)
+    rows = out["results"]
+    check([(r["filing_date"], r["form"]) for r in rows] == [("2026-10-02", "SCHEDULE 13D/A"), ("2026-04-29", "SCHEDULE 13G"), ("2024-02-14", "SC 13G/A")],
+          f"13D/13G only, newest first ({[(r['filing_date'], r['form']) for r in rows]})")
+    check(rows[0]["pct_class"] == 27.93 and rows[0]["shares"] == 30237851 and rows[0]["kind"] == "13D (active)" and rows[0]["note"] is None, f"13D/A row ({rows[0]})")
+    check(rows[1]["pct_class"] == 7.48 and rows[1]["shares"] == 1099168953 and rows[1]["filer"] == "Vanguard Capital Management"
+          and rows[1]["kind"] == "13G (passive)", f"13G row ({rows[1]})")
+    check(rows[2]["filer"] == "BERKSHIRE HATHAWAY INC" and rows[2]["pct_class"] is None and rows[2]["shares"] is None
+          and "December 2024" in rows[2]["note"], f"legacy row: % blank with a note ({rows[2]})")
+    check(rows[1]["document_url"] == "https://www.sec.gov/Archives/edgar/data/320193/000210011926000139/0002100119-26-000139-index.htm", "link")
+    check(any("320193/000210011926000139/primary_doc.xml" in u for u in rec.urls) and not any("xslSCHEDULE" in u for u in rec.urls),
+          "the raw XML is read, not the rendered page")
+    check_as_of("schedule_13d", out, "2026-10-02", "AAPL")
+    out, rec = run("schedule_13d", {"symbol": "AAPL"}, ROUTES13, disk=False)
+    check(not any("primary_doc" in u or "hdr.sgml" in u for u in rec.urls), "filings saved: not read again")
+    out, _ = run("schedule_13d", {"symbol": "MSFT"}, ROUTES13)
+    check_as_of("schedule_13d", out, "2024-01-10", "MSFT legacy only")
+    out, _ = run("schedule_13d", {"symbol": "BRK.B"}, ROUTES13)
+    check(out["results"] == [] and "No Schedule 13D or 13G" in out.get("as_of_na", "") and out["status"] == "ok", f"none found: a reason ({out.get('as_of_na')})")
+    try:
+        run("schedule_13d", {"symbol": "ZZZZ"}, ROUTES13)
+        check(False, "a ticker EDGAR does not list is refused")
+    except C.CompositeError as ex:
+        check(C.kind_of(ex) == "not_covered", f"unknown ticker: not_covered ({ex})")
+    routes = dict(ROUTES13)
+    routes[r"000210011926000139/primary_doc\.xml$"] = "http5xx"
+    out, _ = run("schedule_13d", {"symbol": "AAPL"}, routes)
+    r13g = [r for r in out["results"] if r["form"] == "SCHEDULE 13G"][0]
+    check(out.get("status") == "partial" and r13g["pct_class"] is None and "Not read" in r13g["note"], f"a failed document: partial, blank with a note ({out.get('status')})")
+finally:
+    clear_disk()
+    C._cache.clear()
+
+refused("schedule_13d", {"symbol": "SAP.DE"}, "not_covered")
+refused("schedule_13d", {"symbol": "7203.T"}, "not_covered")
+check([s["name"] for s in C.static_sources("schedule_13d", {})] == ["SEC EDGAR"] and C.static_sources("insider_buys", {})[0]["name"] == "SEC EDGAR",
+      "static sources")
+check(re.search(r"\$1M", str(__import__("xwidgets").widgets()["x_insider_buys"]["params"])) is not None, "widget: size screen choices")
+done("test_sec_events")

@@ -206,7 +206,8 @@ DASHBOARDS = [
         T("Ownership & Insiders", auto=["yfinance/ownership/major", "yfinance/ownership/institutional", "yfinance/ownership/mutual_fund", "equity/ownership/insider_trading",
                                          "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/institutional", "equity/ownership/major_holders", "sec/beneficial_ownership",
                                          "equity/fundamental/management", "equity/fundamental/management_compensation", "sec/executive_compensation", "sec/management_profiles",
-                                         "sec/pay_versus_performance"]),
+                                         "sec/pay_versus_performance",
+                                         W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)")]),
         T("Shorts & Dark Pool", rows=[[W("x:short_volume", 20, 18, wid="x_short_volume", title="Daily Short Volume (FINRA Reg SHO)"),
                                        W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")]],
           auto=["equity/shorts/*", "equity/darkpool/otc"]),
@@ -231,7 +232,8 @@ DASHBOARDS = [
 
     D("eq-screen", "Screeners & Movers", "equities", "Find stocks: screeners, daily movers, sectors and industries, relative rotation, symbol lookup.", [
         # layout review 1.3: today's movers (an 18-row strip) on top of the screeners, one tab instead of two
-        T("Screener & Movers", rows=[MOVERS(18), [W("yfinance/screener_builder/view", 40, 30)], [W("equity/screener", 40, 20, provider="finviz")]],
+        T("Screener & Movers", rows=[MOVERS(18), [W("yfinance/screener_builder/view", 40, 30)], [W("equity/screener", 40, 20, provider="finviz")],
+                                     [W("x:insider_buys", 40, 18, wid="x_insider_buys", title="Latest insider buys over $100k (Form 4, all companies)")]],
           auto=["re:equity/discovery/(?!filings|latest|gainers|losers|active).*", "equity/market_snapshots"]),
         T("Sectors & Industries", rows=[[X("perf_bars", 13, 18, preset="us_sectors"), X("board", 14, 18, preset="us_sectors"), X("board", 13, 18, preset="us_industries")]],
           auto=["yfinance/sectors/*", "yfinance/industry/*"]),
