@@ -269,6 +269,7 @@ def ndfi_loans(range="5Y", today=None, **_):
 
 
 # ---------------------------------------------------------------- 3. Treasury auction demand stress
+AUCTION_STALE_DAYS = 45        # every coupon term auctions at least monthly (new issue or reopening), the 20Y and 30Y included
 TERMS = ("2-Year", "3-Year", "5-Year", "7-Year", "10-Year", "20-Year", "30-Year")
 TERM_OPTIONS = [{"label": t.replace("-Year", "Y"), "value": t} for t in TERMS]
 AUCTION_FIELDS = ("auction_date,security_type,security_term,original_security_term,inflation_index_security,floating_rate,"
@@ -320,6 +321,9 @@ def auction_stress(term="10-Year", range="5Y", today=None, **_):
     as_of = _newest_dated(x, take, btc, tail)
     if as_of is None:
         raise C.CompositeError(f"Fiscal Data has no {term} auction measures in this range.", kind="not_covered")
+    notes = [TAIL_NOTE]
+    if (today - dt.date.fromisoformat(as_of)).days > AUCTION_STALE_DAYS:
+        notes.insert(0, f"No {term} auction result after {as_of}: Fiscal Data lists later auctions without results yet (upstream lag).")
     traces = [_line("Primary-dealer takedown" + _last(take, "{:.1f}%"), x, take, 0, "%{y:.1f}% of competitive accepted", kind="bar"),
               _line("Bid-to-cover" + _last(btc, "{:.2f}x"), x, btc, 1, "%{y:.2f}x", yaxis="y2"),
               _line("High - median yield (tail proxy)" + _last(tail, "{:+.1f} bp"), x, tail, 2, "%{y:+.1f} bp", yaxis="y3", kind="bar")]
@@ -331,7 +335,7 @@ def auction_stress(term="10-Year", range="5Y", today=None, **_):
     lay["yaxis2"] = dict(ax, domain=[0.36, 0.62], ticksuffix="x", title={"text": "bid-to-cover", "font": {"size": 10}})
     lay["yaxis3"] = dict(ax, domain=[0, 0.30], ticksuffix=" bp", zeroline=True, title={"text": "high - median", "font": {"size": 10}})
     lay["annotations"] = [C._note(f"{term} nominal auctions incl. reopenings · to {as_of}")]
-    return {"data": traces, "layout": lay, "sources": [SRC_FISCAL], "as_of": as_of, "notes": [TAIL_NOTE],
+    return {"data": traces, "layout": lay, "sources": [SRC_FISCAL], "as_of": as_of, "notes": notes,
             "units": {"dealer_takedown": "%", "bid_to_cover": "x", "tail_proxy": "bp"},
             "convention": "takedown = primary_dealer_accepted / comp_accepted (competitive, excl. SOMA and non-competitive); tail proxy = high_yield - avg_med_yield, bp; TIPS and FRNs excluded",
             "controls": {"freq": "auction", "ranges": list(RANGES), "range": rng}}
