@@ -4,7 +4,8 @@ Each turn gets an ephemeral token (secrets.token_urlsafe(32), registered with re
 and workspace. A local CLI's MCP server presents it on /api/ai/turn/tool; it is compared in constant time, refused
 for any other workspace and revoked when the turn ends, whatever way it ends. Every tool answer is recorded in the
 turn context under a tool_call_id (charts and tables bind to these; the final reply's figures are checked against
-them). Limits: MAX_STEPS model rounds, MAX_TOOL_CALLS tool calls, TURN_TIMEOUT seconds; cancel_turn() and shutdown()
+them). Limits: MAX_STEPS model rounds, MAX_TOOL_CALLS data calls (calc, catalog and workspace calls are free) within
+MAX_ALL_CALLS calls in all, TURN_TIMEOUT seconds; cancel_turn() and shutdown()
 stop the model stream and end the CLI's whole process tree. Every event goes to local/logs/ai.jsonl, redacted.
 """
 
@@ -24,7 +25,8 @@ import redact
 from . import acp_client, http_client, providers, skills, tools, verify, workspaces
 
 MAX_STEPS = 10
-MAX_TOOL_CALLS = 30
+MAX_TOOL_CALLS = 40                # calls that reach a data source (views, SEC)
+MAX_ALL_CALLS = 120                # every call, calc, list_views, find_widgets and workspace_* included
 TURN_TIMEOUT = 180.0
 MAX_ACTIVE = 4
 MAX_MESSAGE = 8000
@@ -82,6 +84,7 @@ class Turn:
         self.closers: list = []
         self.emit = None
         self.ctx = tools.TurnContext(self.id, workspace_id, port, on_change=self._ws_changed)
+        self.ctx.max_data, self.ctx.max_all = MAX_TOOL_CALLS, MAX_ALL_CALLS
 
     def _ws_changed(self, ws: dict) -> None:
         if callable(self.emit):
@@ -200,11 +203,12 @@ def tool_call(token, name, args, workspace_id=None) -> dict:
         raise AuthError(403, "This token belongs to another workspace.")
     if t.cancel.is_set():
         raise TurnError(409, "conflict", "The turn was cancelled.")
-    if t.ctx.calls >= MAX_TOOL_CALLS:
-        raise TurnError(429, "rate_limited", f"This turn used its {MAX_TOOL_CALLS} tool calls.")
     if not isinstance(name, str) or not isinstance(args, (dict, type(None))):
         raise TurnError(400, "input", "Send {name, arguments}.")
-    return _run_tool(t, name, args or {})
+    try:
+        return _run_tool(t, name, args or {})
+    except tools.BudgetExceeded as e:
+        raise TurnError(429, "rate_limited", str(e)) from None
 
 
 _DETAIL_WORD = re.compile(r"^[A-Za-z0-9_.^=-]{1,32}$")
@@ -243,7 +247,12 @@ def _run_tool(t: Turn, name: str, args: dict) -> dict:
     detail = tool_detail(name, args)
     if callable(t.emit):
         t.emit("tool", {"name": name, "status": "running", "detail": detail})
-    tid, payload, is_error = tools.execute(name, args, t.ctx)
+    try:
+        tid, payload, is_error = tools.execute(name, args, t.ctx)
+    except tools.BudgetExceeded as e:
+        if callable(t.emit):
+            t.emit("tool", {"name": name, "status": "error", "detail": detail, "ms": 0, "message": str(e)})
+        raise
     ms = int((time.monotonic() - t0) * 1000)
     audit("tool", turn=t.id, tool=name, tool_call_id=tid, args=args, error=is_error,
           error_kind=(payload.get("error") or {}).get("kind") if is_error else None, ms=ms)
@@ -406,7 +415,10 @@ def _http_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dic
     target = http_client.resolve_target(cfg)
 
     def execute(name, args):
-        res = _run_tool(turn, name, args)
+        try:
+            res = _run_tool(turn, name, args)
+        except tools.BudgetExceeded as e:
+            return "", tools.fence(name, "-", {"error": {"kind": "rate_limited", "message": str(e)}, "sources": []}), True
         return res["tool_call_id"], tools.fence(name, res["tool_call_id"], res["result"]), res["is_error"]
     hist = _history(ws, message)
     cblk = context_block(context)
@@ -494,7 +506,7 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         check = verify.verify_numbers(clean["text"], turn.ctx.payloads())
         final = {"text": clean["text"], "verification": check, "allowed_urls": clean["allowed_urls"],
                  "links_removed": len(clean["blocked_urls"]), "sources": turn.ctx.sources[:50],
-                 "tool_calls": turn.ctx.calls, "stopped": res.get("stopped"), "tools": list(turn.ctx.trace),
+                 "tool_calls": turn.ctx.calls, "data_calls": turn.ctx.data_calls, "stopped": res.get("stopped"), "tools": list(turn.ctx.trace),
                  "workspace": workspaces.public(workspaces.get(turn.workspace_id))}
         if res.get("denied"):
             final["denied"] = res["denied"][:20]

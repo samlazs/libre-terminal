@@ -56,6 +56,18 @@ _NO_VERIFY = frozenset({"find_widgets", "list_views"})
 _ACC_RE = re.compile(r"(\d{10})-?(\d{2})-?(\d{6})")
 
 
+_FREE_TOOLS = frozenset({"calc", "find_widgets", "list_views"})
+
+
+def is_free(name: str) -> bool:
+    """True for a call that reaches no data source (calc, the offline catalogs, workspace tools): not in the data budget."""
+    return name in _FREE_TOOLS or name.startswith("workspace_")
+
+
+class BudgetExceeded(Exception):
+    """The turn's call budget is spent: the call was not run."""
+
+
 class TurnContext:
     """One turn's record: tool_call_id -> {name, args, payload, is_error}, and the sources seen."""
 
@@ -68,16 +80,28 @@ class TurnContext:
         self.sources: list = []
         self.trace: list = []              # [{id, name, detail, ms, error}]: what the page shows of the turn's tool calls
         self.calls = 0
+        self.data_calls = 0                # calls that reach a data source (not is_free)
+        self.max_data = None               # budget (service.MAX_TOOL_CALLS / MAX_ALL_CALLS); None = unlimited
+        self.max_all = None
         self._lock = threading.Lock()
 
     def add_trace(self, entry: dict) -> None:
         with self._lock:
-            if len(self.trace) < 60:
+            if len(self.trace) < 120:
                 self.trace.append(dict(entry))
 
-    def next_id(self) -> str:
+    def next_id(self, name: str = "") -> str:
+        """The next tool_call_id; the budget is checked and taken in one step (BudgetExceeded, nothing counted)."""
+        data = bool(name) and not is_free(name)
         with self._lock:
+            if self.max_all is not None and self.calls >= self.max_all:
+                raise BudgetExceeded(f"This turn used its {self.max_all} tool calls.")
+            if data and self.max_data is not None and self.data_calls >= self.max_data:
+                raise BudgetExceeded(f"This turn used its {self.max_data} data calls; calc, list_views, find_widgets "
+                                     "and workspace tools still work.")
             self.calls += 1
+            if data:
+                self.data_calls += 1
             return f"t{self.calls}"
 
     def record(self, tid: str, name: str, args: dict, payload: dict, is_error: bool) -> None:
@@ -220,7 +244,7 @@ def _err(kind: str, message: str, status: int = 0) -> dict:
 def execute(name: str, args, ctx: TurnContext) -> tuple:
     """(tool_call_id, payload, is_error) for one tool call of the turn; the answer is recorded in ctx."""
     args = args if isinstance(args, dict) else {}
-    tid = ctx.next_id()
+    tid = ctx.next_id(name if isinstance(name, str) else "")
     is_error = False
     try:
         if M._spec(name) is None:

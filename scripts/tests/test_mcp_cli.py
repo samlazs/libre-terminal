@@ -189,6 +189,51 @@ cp = M.compact_payload("x", {"results": [{"a": 1}], "sources": []}, compact=True
 check("nulls_omitted" not in cp, "nothing dropped: no nulls_omitted flag")
 cp = M.compact_payload("x", {"results": [{"a": None}], "sources": []})
 check(cp["results"] == [{"a": None}], "compact_payload default (CLI) keeps rows verbatim")
+
+# ---- chart-only answers read as rows; float noise trimmed (>= 8 significant digits, 4 decimals)
+heat = {"data": [{"type": "heatmap", "x": ["SPY", "GLD"], "y": ["SPY", "GLD"], "z": [[1.0, 0.392], [0.392, 1.0]]}], "layout": {},
+        "sources": [], "as_of": "2026-12-08"}
+cp = M.compact_payload("correlation", heat)
+check(cp["results"] == [{"row": "SPY", "column": "SPY", "value": 1.0}, {"row": "SPY", "column": "GLD", "value": 0.392},
+                        {"row": "GLD", "column": "SPY", "value": 0.392}, {"row": "GLD", "column": "GLD", "value": 1.0}]
+      and cp["results_from"] == "figure" and cp["total_rows"] == 4 and "figure" not in cp, "heatmap figure -> long rows")
+xy = {"data": [{"type": "scatter", "name": "IV", "x": [30, 7], "y": [0.21, 0.18]},
+               {"type": "scatter", "name": "IV", "x": [7], "y": [0.2]},
+               {"type": "bar", "name": "ranks", "orientation": "h", "x": [1.5, 2.5], "y": ["A", "B"]},
+               {"type": "candlestick", "name": "^GSPC", "x": ["2026-12-05"], "open": [1.0], "high": [2.0], "low": [0.5], "close": [1.5]}],
+      "layout": {}, "sources": []}
+rows = M.figure_rows(xy)
+check(rows == [{"x": 30, "IV": 0.21}, {"x": 7, "IV": 0.18, "IV (2)": 0.2}, {"x": "A", "ranks": 1.5}, {"x": "B", "ranks": 2.5},
+               {"x": "2026-12-05", "^GSPC open": 1.0, "^GSPC high": 2.0, "^GSPC low": 0.5, "^GSPC close": 1.5}],
+      f"xy/bar(h)/candlestick figure pivoted on x, duplicate names suffixed ({rows})")
+dated = M.figure_rows({"data": [{"name": "a", "x": ["2026-02-01", "2026-01-01"], "y": [2, 1]}]})
+check([r["x"] for r in dated] == ["2026-02-01", "2026-01-01"], "date-keyed figure rows newest first")
+check(M.compact_payload("x", {"results": [], "data": [{"x": [1], "y": [2]}], "layout": {}, "sources": []})["results"] == [],
+      "a real (empty) table is never replaced by figure rows")
+check(M.tidy_number(7235.2900390625) == 7235.29 and M.tidy_number(0.022320000000000003) == 0.02232
+      and M.tidy_number(5.132859116054889) == 5.1328591 and M.tidy_number(195878000000.0) == 195878000000.0
+      and M.tidy_number(1234567890.1234) == 1234567890.1234 and M.tidy_number(0.000123456789) == 0.00012345679
+      and M.tidy_number(-3.875) == -3.875 and M.tidy_number(True) is True, "tidy_number: float noise only")
+cp = M.compact_payload("x", {"results": [{"y": 5.132859116054889}], "sources": [], "last": 0.1 + 0.2})
+check(cp["results"][0]["y"] == 5.1328591 and cp["last"] == 0.3, "compact_payload tidies rows and top-level numbers")
+cv = {v["view"]: v for v in M.catalog()}
+check(any(p["name"] == "range" for p in cv["correlation"]["params"]), "card strip parameters (correlation range) listed by list_views")
+fin = {"results": [{"period_ending": "2024-06-30", "depreciation_expense": 15.2e9, "amortization_expense": 4.8e9,
+                    "depreciation_and_amortization": 20.0e9, "net_cash_from_operating_activities": 118548000000.0}], "sources": []}
+out, _ = M.financials_post(fin, "cash")
+check(out["results"][0]["da"] == 20.0e9 and M.DA_NOTE in out["notes"] and "notes" not in fin, "D&A from note components: noted")
+out, _ = M.financials_post({"results": [{"depreciation_and_amortization": 22.287e9, "depreciation_expense": 15.2e9,
+                                         "amortization_expense": 4.8e9}], "sources": []}, "cash")
+check(M.DA_NOTE not in (out.get("notes") or []), "a reported combined D&A line: no note")
+out, _ = M.financials_post(fin, "cash", fields=["operating_cash_flow"])
+check(M.DA_NOTE not in (out.get("notes") or []), "D&A not in the asked fields: no note")
+out, _ = M.financials_post({"results": [{"depreciation_and_amortization": 0.0, "depreciation_expense": 0.0,
+                                         "amortization_expense": 0.0}], "sources": []}, "cash")
+check(M.DA_NOTE not in (out.get("notes") or []), "zero D&A rows: no note")
+check(M.figure_rows({"data": [{"type": "candlestick", "x": [None, "2026-12-05"], "open": [1, 2], "high": [2, 3], "low": [0.5, 1],
+                               "close": [1.5, 2.5]}]}) == [{"x": "2026-12-05", "series open": 2, "series high": 3,
+                                                            "series low": 1, "series close": 2.5}],
+      "candlestick point without an x skipped, not a crash")
 res, nw = call("market_news", {})
 check(not res["isError"] and all("author" not in r and "body" not in r for r in nw["results"]) and nw["results"][0]["url"]
       and nw["results"][0]["source"] == "Fed" and nw["nulls_omitted"] is True, "news compact: author/body dropped, url + source kept")
@@ -266,7 +311,8 @@ check(not res["isError"] and seen["valuation_bands"]["measure"] == "ev_ebitda" a
 summ = val["chart_summary"]
 check(summ["title"] == "AAPL P/E bands" and summ["traces"][0]["points"] == 500, "chart summarised with point count")
 check(summ["traces"][0]["first"] == ["2025-01-01", 20.0] and summ["traces"][0]["last"][0] == "2025-18-24", "first and last points")
-check("figure" not in val and "data" not in val and len(res["content"][0]["text"]) < 3000, "no raw 500-point arrays without include_figure")
+check("figure" not in val and "data" not in val and val["results_from"] == "figure" and val["total_rows"] == 500
+      and len(val["results"]) == 100 and val["truncated"] is True, "no raw figure without include_figure; its points as 100 rows")
 check(val["symbol"] == "AAPL", "small scalar extras kept")
 res, valf = call("company_valuation", {"symbol": "AAPL", "include_figure": True})
 check(len(valf["figure"]["data"][0]["y"]) == 500 and valf["figure"]["layout"]["title"]["text"] == "AAPL P/E bands", "full figure on request")

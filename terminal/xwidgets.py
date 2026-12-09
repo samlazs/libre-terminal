@@ -539,6 +539,7 @@ def widgets():
 
 
 SYM = [_p("symbol", "Symbol", "AAPL", "Ticker (Yahoo Finance spelling; U.S. filers use SEC figures).")]
+PSYM = [_p("symbol", "Symbol", "AAPL", "Ticker (Yahoo Finance spelling).")]          # cards that use prices or options only
 
 
 FIN_SOURCES = {"param": "source", "options": [{"label": "SEC for U.S. filers, Yahoo elsewhere", "value": "auto"},
@@ -571,12 +572,12 @@ def _short_volume():
         _w("x_short_volume", "Daily Short Volume (FINRA Reg SHO)", "Off-exchange (TRF/ORF) short and non-short volume per day from FINRA's "
            "Reg SHO file (published about 6 PM ET), short % of that volume with its 20-day average, and the daily close. Includes "
            "market-maker short sales: not short interest or net directional positioning. U.S. listings only.",
-           "chart", "/x/short_volume", SYM[:1] + [{"paramName": "mode", "value": "daily", "show": False}],
+           "chart", "/x/short_volume", PSYM + [{"paramName": "mode", "value": "daily", "show": False}],
            "Shorts & Dark Pool", ["FINRA", "Yahoo Finance"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
         _w("x_darkpool_ats", "Weekly Off-Exchange ATS/OTC Volume (FINRA)", "Shares traded each week on alternative trading systems "
            "(dark pools) and other OTC venues, from FINRA OTC Transparency, with the week's last close. FINRA publishes these "
            "weeks with a 2–4 week reporting lag. U.S. listings only.",
-           "chart", "/x/short_volume", SYM[:1] + [{"paramName": "mode", "value": "weekly_ats", "show": False}],
+           "chart", "/x/short_volume", PSYM + [{"paramName": "mode", "value": "weekly_ats", "show": False}],
            "Shorts & Dark Pool", ["FINRA", "Yahoo Finance"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
     ]
 
@@ -605,7 +606,7 @@ def _stage3():
            "Risk", ["Yahoo Finance", "FRED"], w=20, h=18, refetch=3600000, cols=risk_cols),
         _w("x_peer_risk", "Risk vs peers", "The company and its peers (the comps list, or the peers you set there): annualised volatility, Sharpe ratio, "
            "max drawdown, beta vs the S&P 500 and return over the window.", "table", "/x/risk_stats",
-           SYM + [{"paramName": "peers", "value": None, "show": False}, _p("benchmark", "Benchmark", "SPY", "For beta."), rng],
+           PSYM + [{"paramName": "peers", "value": None, "show": False}, _p("benchmark", "Benchmark", "SPY", "For beta."), rng],
            "Risk", ["Yahoo Finance", "FRED"], w=20, h=14, refetch=3600000, cols=risk_cols, symbolList="peers"),
         _w("x_bond_pricer", "Bond pricer", "Price to yield (or yield to price) for the bond clicked above, settled today: accrued interest, yield to maturity, "
            "modified duration, convexity, DV01 and the price after -100, -50, +50 and +100 bp. Semiannual, 30/360, per 100 par; fixed-rate bonds; callables to maturity.",
@@ -627,10 +628,10 @@ def _stage3():
                  _col("overlap", "Overlap", tip="The smaller of the two weights: what both funds hold in common, percent.", decimalPlaces=2, suffix="%")]),
         _w("x_gex_strike", "Gamma exposure by strike", "Net dealer gamma exposure (GEX) per strike ($ millions per 1% move) and options positioning, assuming dealers are long the calls and short the "
            "puts open; Black-Scholes gamma from Yahoo implied volatility. Spot and Max Pain marked. Nearest monthly expiry, or every expiry within 60 days.",
-           "chart", "/x/gex_strike", SYM[:1] + [_p("expiry", "Expiries", "monthly", "Nearest monthly (third Friday) or all expiries within 60 days.", typ="tabs", options=optionsx.EXPIRY_OPTIONS)],
+           "chart", "/x/gex_strike", PSYM + [_p("expiry", "Expiries", "monthly", "Nearest monthly (third Friday) or all expiries within 60 days.", typ="tabs", options=optionsx.EXPIRY_OPTIONS)],
            "Options", YAHOO, w=22, h=16, raw=True, refetch=900000, strip=[VIEW_STRIP | {"param": "expiry"}]),
         _w("x_vol_cone", "Volatility cone", "Realised volatility (RV) cone over 10 to 126 trading days: today's value against the range of the last year (min, quartiles, max), "
-           "with the at-the-money implied volatility (IV) term structure of each expiry on top.", "chart", "/x/vol_cone", SYM[:1],
+           "with the at-the-money implied volatility (IV) term structure of each expiry on top.", "chart", "/x/vol_cone", PSYM,
            "Options", YAHOO, w=18, h=16, raw=True, refetch=900000),
         _w("x_fx_rate_diff", "Spot vs 2-year rate differential", "A currency pair against the 2-year government yield differential (base minus quote, bp): "
            "U.S. H.15 par yields, other legs from the central banks' daily curves (euro: Germany). About one year of daily data; the note gives the "

@@ -62,10 +62,29 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
     traces, table, notes = [], {}, []
     yref = {}
 
+    def regular(dates):
+        """True when the points are daily bars (weekly bars for MAX), so an n-point average is an n-day (n-week) one: the
+        median gap is at most 3 days (5 to 10 days for weekly). FRED series come at their own frequency, never
+        resampled: a monthly series, or a daily one on the weekly MAX chart, gets no average."""
+        ds = sorted({str(d)[:10] for d in dates})
+        if len(ds) < 3:
+            return False
+        try:
+            gaps = sorted((dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days for a, b in zip(ds, ds[1:]))
+        except ValueError:
+            return False
+        med = gaps[len(gaps) // 2]
+        return 5 <= med <= 10 if weekly else med <= 3
+
     def window(rows):
         return [r for r in rows if r[0] >= iso] or rows[-2:]
 
     def add_mas(dates_all, vals_all, label):
+        if not {"ma50", "ma200"} & st:
+            return
+        if not regular(dates_all):
+            notes.append(f"No moving averages for {label}: not a {'weekly' if weekly else 'daily'} series")
+            return
         for key, n, color in (("ma50", 50, "#c98500"), ("ma200", 200, "#9085e9")):
             if key not in st:
                 continue

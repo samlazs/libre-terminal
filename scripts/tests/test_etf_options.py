@@ -88,6 +88,9 @@ try:
     out_vc_cboe = c.dispatch("vol_cone", {"symbol": "TSTO", "today": dt.date(2026, 11, 24)})
     check([s["name"] for s in out_vc_cboe["sources"]] == ["Yahoo Finance", "Cboe"],
           f"vol_cone Cboe-direct attribution: {out_vc_cboe['sources']}")
+    ivt, ivtr = out_vc_cboe.get("iv_term") or [], out_vc_cboe["data"][-1]
+    check(len(ivt) == 1 and ivt[0]["expiry"] == "2026-12-24" and ivt[0]["trading_days"] == 20.7          # 30 days x 252 / 365
+          and ivt[0]["atm_iv_pct"] == ivtr["y"][0], f"vol_cone ATM implied term structure as rows ({ivt})")
 
     ox._chain = lambda sym: (list(raw_zero_oi), "cboe")
     ox._nasdaq_oi = lambda sym: {(EXP_GEX, 100.0, "call"): 1000.0}

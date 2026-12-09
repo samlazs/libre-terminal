@@ -21,6 +21,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import re
 import sys
@@ -174,6 +175,7 @@ def query(view: str, params=None, *, port: int | None = None, timeout: float | N
 
 
 # ------------------------------------------------------------------ offline catalog
+STRIP_HINT = {"range": "Time window, e.g. 6M, 1Y, 3Y, 5Y (the answer's controls list the choices)."}
 def catalog(category: str | None = None) -> list:
     """The /x/ views the cards use, with their category, coverage and parameters (no server needed)."""
     import xwidgets  # noqa: PLC0415  (builds the card catalog; only needed here)
@@ -200,6 +202,12 @@ def catalog(category: str | None = None) -> list:
             if opts:
                 item["options"] = opts
             params.append(item)
+        have = {p["name"] for p in params}
+        for st in w.get("strip") or []:              # chips on the card (range, period, ...) are view parameters too
+            pname = st.get("param") if isinstance(st, dict) else None
+            if pname and pname not in have:
+                have.add(pname)
+                params.append({"name": pname, "default": None, "description": STRIP_HINT.get(st.get("kind"), "")})
         if view in by:                              # the same view behind another card: add parameters it lacks
             have = {p["name"] for p in by[view]["params"]}
             by[view]["params"] += [p for p in params if p["name"] not in have]
@@ -349,6 +357,17 @@ def parse_fields(fields) -> list:
     return out
 
 
+DA_NOTE = ("da (depreciation_and_amortization) equals depreciation_expense + amortization_expense: SEC rows build it "
+           "from those tags when the filing has no combined D&A tag, and filers often round them in the notes (e.g. "
+           "to $0.1B); the cash-flow statement's D&A line can differ (some filers fold other non-cash items into it).")
+
+
+def _da_from_notes(r: dict) -> bool:
+    """True when a row's combined D&A is exactly its depreciation + amortization components (the SEC parent sum)."""
+    da, dep, am = r.get("depreciation_and_amortization"), r.get("depreciation_expense"), r.get("amortization_expense")
+    return all(_is_num(v) for v in (da, dep, am)) and da > 0 and dep > 0 and am > 0 and abs(da - (dep + am)) <= 0.5
+
+
 def financials_post(data: dict, statement: str = "income", *, compact: bool = True, fields=None) -> tuple:
     """(answer, available_fields) of company_financials for a model: a new answer whose rows are copies carrying the
     canonical keys; with `fields` only period metadata and those fields; compact rows with more than 15 numbers cut to
@@ -383,6 +402,9 @@ def financials_post(data: dict, statement: str = "income", *, compact: bool = Tr
         else:
             new_rows.append(c)
     out = dict(data, results=new_rows)
+    if statement in ("income", "cash") and any(_da_from_notes(r) and "da" in n
+                                               for r, n in zip(rows, new_rows) if isinstance(r, dict) and isinstance(n, dict)):
+        notes.append(DA_NOTE)
     if want:
         missing = [f for f in want if not any(isinstance(r, dict) and f in r for r in new_rows)]
         if missing:
@@ -473,6 +495,97 @@ def _compact_rows(view: str, rows: list) -> tuple:
     return out, dropped
 
 
+FIG_TRACES_MAX = 24
+FIG_ROWS_MAX = 5000
+
+
+def _unique(name, seen: set) -> str:
+    base = " ".join(str(name or "series").split())[:60] or "series"
+    out, n = base, 2
+    while out in seen:
+        out, n = f"{base} ({n})", n + 1
+    seen.add(out)
+    return out
+
+
+def figure_rows(fig: dict) -> list:
+    """The numbers of a chart-only answer as a table, read verbatim from its traces (nothing computed): heatmaps as long
+    rows {row, column, value} (plus series when there are several); candlesticks as {x, <name> open/high/low/close};
+    other traces pivoted on their category / x value, one column per trace name (dated rows newest first). [] when no
+    trace has numbers."""
+    traces = [t for t in (fig.get("data") or []) if isinstance(t, dict)][:FIG_TRACES_MAX]
+    heat = [t for t in traces if t.get("type") == "heatmap" and isinstance(t.get("z"), list)]
+    if heat:
+        rows = []
+        for t in heat:
+            xs, ys = t.get("x") or [], t.get("y") or []
+            for i, zr in enumerate(t["z"]):
+                for j, v in enumerate(zr if isinstance(zr, list) else []):
+                    r = {"row": ys[i] if i < len(ys) else i, "column": xs[j] if j < len(xs) else j, "value": v}
+                    if len(heat) > 1:
+                        r = {"series": t.get("name") or "", **r}
+                    rows.append(r)
+        return rows[:FIG_ROWS_MAX]
+    table, seen = {}, set()
+    for t in traces:
+        typ = t.get("type") or "scatter"
+        if typ in ("candlestick", "ohlc"):
+            name = _unique(t.get("name"), seen)
+            xs = t.get("x") if isinstance(t.get("x"), list) else []
+            for k in ("open", "high", "low", "close"):
+                vals = t.get(k) if isinstance(t.get(k), list) else []
+                for i, v in enumerate(vals):
+                    if i < len(xs) and _is_num(v) and isinstance(xs[i], (str, int, float)):
+                        table.setdefault(_key(xs[i]), {"x": xs[i]})[f"{name} {k}"] = v
+            continue
+        if typ == "pie":
+            cats, vals = t.get("labels") or [], t.get("values") or []
+        elif t.get("orientation") == "h":
+            cats, vals = t.get("y") or [], t.get("x") or []
+        else:
+            vals = t.get("y") if isinstance(t.get("y"), list) else []
+            cats = t.get("x") if isinstance(t.get("x"), list) else list(range(len(vals)))
+        if not isinstance(cats, list) or not isinstance(vals, list) or not any(_is_num(v) for v in vals):
+            continue
+        name = _unique(t.get("name"), seen)
+        for c, v in zip(cats, vals):
+            if _is_num(v) and isinstance(c, (str, int, float)):
+                table.setdefault(_key(c), {"x": c})[name] = v
+    rows = list(table.values())
+    if rows and all(isinstance(r["x"], str) and _DATE_RE.match(r["x"]) for r in rows):
+        rows.sort(key=lambda r: r["x"], reverse=True)          # newest first, as the views' own tables
+    return rows[:FIG_ROWS_MAX]
+
+
+def _key(c):
+    return ("s", c) if isinstance(c, str) else ("n", float(c))
+
+
+_DATE_RE = re.compile(r"\A\d{4}-\d{2}(-\d{2})?")
+
+
+def tidy_number(v):
+    """A float without binary noise (7235.2900390625 -> 7235.29, 0.022320000000000003 -> 0.02232): at least 8 significant
+    digits and 4 decimals kept, so no figure a source gave loses a digit that means anything. Other values unchanged."""
+    if not isinstance(v, float) or v != v or v in (float("inf"), float("-inf")) or v == 0 or v.is_integer():
+        return v
+    e = math.floor(math.log10(abs(v)))
+    return round(v, max(4, 7 - e))
+
+
+def tidy(o, depth: int = 0):
+    """tidy_number over the numbers inside dicts and lists (6 levels)."""
+    if isinstance(o, float):
+        return tidy_number(o)
+    if depth > 6:
+        return o
+    if isinstance(o, dict):
+        return {k: tidy(v, depth + 1) for k, v in o.items()}
+    if isinstance(o, list):
+        return [tidy(v, depth + 1) for v in o]
+    return o
+
+
 def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: bool = False, compact: bool = False) -> dict:
     """An answer cut to what an MCP client needs: the audited fields verbatim, at most `limit` table rows (1..500), the
     markdown text, and a chart as a short per-trace summary (the whole figure only on request). compact=True also drops
@@ -488,8 +601,13 @@ def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: 
     for k in META_KEYS[1:]:
         if k in data:
             out[k] = data[k]
-    if isinstance(data.get("results"), list):
-        rows = data["results"]
+    fig = _figure(data)
+    rows = data.get("results")
+    if not isinstance(rows, list) and fig is not None:
+        rows = figure_rows(fig)                 # a chart-only view: its numbers as a table the model can read and bind
+        if rows:
+            out["results_from"] = "figure"
+    if isinstance(rows, list):
         out["results"] = rows[:limit]
         if compact:
             out["results"], dropped = _compact_rows(view, out["results"])
@@ -499,16 +617,16 @@ def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: 
         out["truncated"] = len(rows) > limit
     if "content" in data:
         out["content"] = data["content"]
-    fig = _figure(data)
     if fig is not None:
         out["chart_summary"] = chart_summary(fig, data)
-        if include_figure:
-            out["figure"] = fig
     for k, v in data.items():
         if k in out or k in _BODY_KEYS or k in META_KEYS or k.startswith("_"):
             continue
         if _small(v):
             out[k] = v
+    out = tidy(out)
+    if fig is not None and include_figure:
+        out["figure"] = fig
     return out
 
 
@@ -649,7 +767,9 @@ TOOLS = {
                     "compact": dict(_COMPACT, description="Short entries (default true)."),
                     "offset": {"type": "integer", "minimum": 0, "maximum": 10_000, "description": "Skip this many views."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Max views (default 60)."}}, [], {}),
-    "query_view": (None, "Run any audited /x/ view by name with sources, as_of, currency and notes.",
+    "query_view": (None, "Run any audited /x/ view by name with sources, as_of, currency and notes. Chart-only views answer "
+                          "their numbers as results rows too; view chart takes any FRED series as symbol FRED:<id> "
+                          "(e.g. FRED:UNRATE, compare=FRED:LRUNTTTTCAM156S).",
                    {"view": _s("View name from list_views, e.g. snapshot, comps, global_yields."),
                     "params": {"type": "object", "description": "View parameters as name: value.",
                                "additionalProperties": {"type": ["string", "number", "boolean"]}},

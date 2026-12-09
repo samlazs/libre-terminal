@@ -486,10 +486,27 @@ service.end_turn(turn)
 code, _, j = full("POST", "/api/ai/turn/tool", call, {"X-LT-Turn-Token": tok})
 check(code == 401, "replay after the turn ended: 401 (revoked)")
 turn2 = service.new_turn(ws2["id"], port)
-for _ in range(service.MAX_TOOL_CALLS):
+turn2.ctx.data_calls = service.MAX_TOOL_CALLS
+code, _, j = full("POST", "/api/ai/turn/tool", {"name": "company_snapshot", "arguments": {"symbol": "MSFT"}}, {"X-LT-Turn-Token": turn2.token})
+check(code == 429 and turn2.ctx.calls == 0, "data calls per turn are capped (refused before any request)")
+check(service.tool_call(turn2.token, "calc", {"expression": "1"})["is_error"] is False, "calc is outside the data budget")
+for _ in range(service.MAX_ALL_CALLS - 1):
     service.tool_call(turn2.token, "calc", {"expression": "1"})
 code, _, j = full("POST", "/api/ai/turn/tool", call, {"X-LT-Turn-Token": turn2.token})
-check(code == 429, "tool calls per turn are capped")
+check(code == 429 and turn2.ctx.calls == service.MAX_ALL_CALLS, "every call counts toward the overall cap")
+import concurrent.futures as _cf
+turn3 = service.new_turn(wid, port)
+turn3.ctx.data_calls = service.MAX_TOOL_CALLS - 1
+def _try(_):
+    try:
+        return turn3.ctx.next_id("company_snapshot")
+    except tools.BudgetExceeded:
+        return None
+with _cf.ThreadPoolExecutor(8) as ex:
+    got = list(ex.map(_try, range(8)))
+check(sum(g is not None for g in got) == 1 and turn3.ctx.data_calls == service.MAX_TOOL_CALLS,
+      f"concurrent calls at the edge of the budget: exactly one runs ({got})")
+service.end_turn(turn3)
 service.end_turn(turn2)
 check(redact.contains_secret(tok), "turn tokens are registered with redact")
 

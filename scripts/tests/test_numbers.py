@@ -194,6 +194,30 @@ try:
 finally:
     c._ohlc = saved_ohlc
 
+# ---- moving averages only on daily (weekly for MAX) series: a monthly FRED series gets none, with a note
+saved_fred, saved_ohlc = c._fred_points, c._ohlc
+try:
+    c._fred_points = lambda sid, start: [(f"{2023 + m // 12}-{m % 12 + 1:02d}-01", 5.0 + m / 10) for m in range(46)]
+    c._ohlc = lambda symbol, start, interval: [[(dt.date.today() - dt.timedelta(days=399 - i)).isoformat(), 1, 1, 1, 100.0 + i, 10]
+                                               for i in range(400)]
+    mon = c.chart("FRED:LRUNTTTTCAM156S", period="1Y")
+    names = [t.get("name") for t in mon["data"]]
+    note = " ".join(a.get("text", "") for a in mon["layout"].get("annotations") or [])
+    check(not any("avg" in str(n) for n in names) and "No moving averages for FRED:LRUNTTTTCAM156S" in note
+          and not any(k.endswith("avg") for r in mon["results"] for k in r), f"monthly FRED series: no n-day average ({names})")
+    day = c.chart("^GSPC", period="1Y")
+    check("50-day avg" in [t.get("name") for t in day["data"]], "daily series keeps its 50-day average")
+    c._fred_points = lambda sid, start: [((dt.date(2020, 1, 1) + dt.timedelta(days=i)).isoformat(), 4.0 + i / 1000) for i in range(800)]
+    wk = c.chart("FRED:DGS10", period="MAX")
+    note = " ".join(a.get("text", "") for a in wk["layout"].get("annotations") or [])
+    check(not any("avg" in str(t.get("name")) for t in wk["data"]) and "not a weekly series" in note,
+          "daily FRED series on the weekly MAX chart: no mislabelled n-week average")
+    plain = c.chart("FRED:LRUNTTTTCAM156S", period="1Y", studies="candles")
+    check("No moving averages" not in " ".join(a.get("text", "") for a in plain["layout"].get("annotations") or []),
+          "no averages asked: no note")
+finally:
+    c._fred_points, c._ohlc = saved_fred, saved_ohlc
+
 # ---- L3: a multi-symbol answer missing one symbol refetches that one
 calls = []
 

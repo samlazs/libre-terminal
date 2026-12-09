@@ -122,7 +122,7 @@ def _status(query: str) -> dict:
            "byok_providers": list(providers.BYOK_PROVIDERS), "local_providers": list(providers.LOCAL_PROVIDERS),
            "cloud_notice": providers.CLOUD_NOTICE, "local_note": providers.LOCAL_NOTE, "active_turns": service.active_turns(),
            "limits": {"cards": workspaces.MAX_CARDS, "items": workspaces.MAX_ITEMS, "steps": service.MAX_STEPS,
-                      "tool_calls": service.MAX_TOOL_CALLS, "timeout_s": service.TURN_TIMEOUT}}
+                      "tool_calls": service.MAX_TOOL_CALLS, "all_calls": service.MAX_ALL_CALLS, "timeout_s": service.TURN_TIMEOUT}}
     if q.get("probe", [""])[-1] in ("1", "yes", "true"):
         out["local"] = providers.detect_local_models(cfg)
     try:

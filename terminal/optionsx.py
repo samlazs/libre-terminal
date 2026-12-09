@@ -222,6 +222,9 @@ def cone(closes, windows=WINDOWS, lookback=252):
     return out
 
 
+IV_TERM_MAX = 50                   # nearest expiries listed in iv_term (small enough for an MCP answer's extras)
+
+
 def atm_term(rows, spot, today):
     """[(trading days to expiry, ATM IV %)] per expiry 5 to 260 calendar days out."""
     by = {}
@@ -280,7 +283,10 @@ def vol_cone(symbol="SPY", today=None, **_):
                 "p75": round(c[w][3], 2), "max": round(c[w][4], 2), "today_realised": round(c[w][5], 2)} for w in xs]
     sources = [YAHOO, CBOE] if term and chain_prov == "cboe" else [YAHOO]
     # the last complete session of the price history the cone is built from (the implied-volatility curve is the chain as of now)
-    return {"data": traces, "layout": lay, "sources": sources, "results": results, "convention": conv, "as_of": closes[-1][0]}
+    out = {"data": traces, "layout": lay, "sources": sources, "results": results, "convention": conv, "as_of": closes[-1][0]}
+    if term:      # the ATM implied term structure as numbers too (percent; trading days = calendar days x 252 / 365)
+        out["iv_term"] = [{"expiry": str(t[2]), "trading_days": t[0], "atm_iv_pct": round(t[1], 2)} for t in term[:IV_TERM_MAX]]
+    return out
 
 
 def static_sources(name, p):
