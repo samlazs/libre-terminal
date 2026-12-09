@@ -380,3 +380,8 @@ ROUTES = {
     'sp500_multiples': sp500_multiples_view, 'financials': financials, 'short_volume': short_volume,
 }
 ROUTES.update({k: _late(*v) for k, v in LATE_VIEWS.items()})
+
+# Systemic-stress and market-plumbing views (owner backlog 7): composite/rates/plumbing.py, imported late like the Stage 3 views
+PLUMBING_VIEWS = {v: ("composite.rates.plumbing", v) for v in ("sofr_spreads", "ofr_repo", "ndfi_loans", "auction_stress", "ust_leveraged_funds")}
+LATE_VIEWS.update(PLUMBING_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in PLUMBING_VIEWS.items()})

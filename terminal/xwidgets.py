@@ -535,6 +535,7 @@ def widgets():
     out.extend(_stage3())
     out.extend(_financials())
     out.extend(_short_volume())
+    out.extend(_plumbing())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 
@@ -656,4 +657,33 @@ def _stage3():
                  _col("nopat", "NOPAT (mn)", tip="Operating income x (1 - tax rate), millions of the reporting currency (named under the table).", decimalPlaces=0),
                  _col("invested_capital", "Invested capital (mn)", tip="Debt + equity - cash at the year end, millions of the reporting currency.", decimalPlaces=0),
                  _col("roic", "ROIC", tip="NOPAT / invested capital, percent; blank when invested capital is zero or negative, and for banks.", decimalPlaces=1, suffix="%")]),
+    ]
+
+
+def _plumbing():
+    """Systemic-stress and market-plumbing charts (owner backlog 7): composite/rates/plumbing.py."""
+    from composite.rates import plumbing as pl        # imported late: the module imports composite
+    return [
+        _w("x_sofr_spreads", "SOFR tail vs IORB (bp)", "SOFR 99th percentile minus the interest rate on reserve balances (IORB), and minus the "
+           "SOFR 1st percentile, in basis points. NY Fed SOFR percentiles against FRED IORB, matched on the same business day only: a day "
+           "without an IORB value of its own is left blank, never filled from the day before.",
+           "chart", "/x/sofr_spreads", [], "Rates", ["NY Fed", "FRED"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+        _w("x_ofr_repo", "Repo rates and volumes by segment (OFR)", "OFR Short-term Funding Monitor, U.S. Repo Markets release (preliminary): "
+           "overnight/open average rate (%) or transaction volume (USD bn) in the DVP, GCF and tri-party segments. The non-centrally "
+           "cleared bilateral (NCCBR) collection is not in the public API.",
+           "chart", "/x/ofr_repo", [_p("view", "Show", "rates", "Average rates (%) or transaction volumes (USD bn).", typ="tabs", options=pl.OFR_VIEW_OPTIONS)],
+           "Rates", ["OFR"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_ndfi_loans", "Bank loans to nonbank lenders (H.8)", "Loans to nondepository financial institutions by all U.S. commercial banks "
+           "(H.8, weekly, SA, USD bn) with the change over exactly 52 weeks. 2025 break: the revised Call Report Schedule RC-C "
+           "(Memorandum item 17) reclassified loans; YoY is blank where its window spans the steps.",
+           "chart", "/x/ndfi_loans", [], "Credit", ["FRED"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+        _w("x_auction_stress", "Treasury auction demand stress", "Per nominal coupon auction (reopenings included): primary-dealer takedown "
+           "(primary-dealer accepted / competitive accepted, %), bid-to-cover, and high minus median yield in bp, a proxy for the tail "
+           "(Fiscal Data has no when-issued yield).",
+           "chart", "/x/auction_stress", [_p("term", "Term", "10-Year", "Original term of the security.", typ="tabs", options=pl.TERM_OPTIONS)],
+           "Rates", ["U.S. Treasury Fiscal Data"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "term", "kind": "param"}]),
+        _w("x_ust_leveraged_funds", "Leveraged funds in Treasury futures (CFTC TFF)", "Leveraged funds long minus short in the 2-, 5-, 10-year, "
+           "Ultra 10-year, bond and Ultra bond futures, thousands of contracts (futures only, positions as of Tuesday). Below zero = net "
+           "short, the futures leg of the cash-futures basis trade.",
+           "chart", "/x/ust_leveraged_funds", [], "Positioning", ["CFTC"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
     ]

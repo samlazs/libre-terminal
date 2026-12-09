@@ -322,10 +322,12 @@ DASHBOARDS = [
                               M("euro_spreads", 20, 16, since="2015")]],
           auto=["fixedincome/rate/estr", "fixedincome/rate/ecb", W("ecb/mfi_interest_rates", params={"symbol": "household_loans_for_house_purchase"})], groups=[]),
         # SOFR and fed funds as cards; every other money-market and policy rate in one library card
+        # backlog 7: funding stress (SOFR tail over IORB, percentile width) and repo by segment (OFR), after the existing cards (ids kept)
         T("Money Markets", rows=[[M("policy_corridor", 20, 16, since="2022"), M("fed_liquidity", 20, 16)], [M("fed_balance_sheet", 13, 16), M("cb_balance_sheets", 14, 16, since="2019"), M("money_supply", 13, 16)],
                                  [W("fixedincome/rate/sofr", 13, 18), W("fixedincome/rate/effr", 13, 18),
                                   LIB("Money-market and policy rates", ["fixedincome/rate/*"], 14, 18, first="fixedincome/rate/iorb")]],
-          auto=["fixedincome/corporate/commercial_paper", W("federal_reserve/money_market_funds", title="Money market fund holdings (USD)")], groups=[]),
+          auto=["fixedincome/corporate/commercial_paper", W("federal_reserve/money_market_funds", title="Money market fund holdings (USD)"),
+                X("sofr_spreads", 20, 16), X("ofr_repo", 20, 16)], groups=[]),
         # review G2: the curves open as curves (rate in percent by tenor in years), not as dense tables
         T("Swaps & OIS", auto=[W("cftc/ois_curve", plot={"x": "tenor_years", "ys": ["rate"], "split": "", "type": "line"}),
                                W("cftc/ois_forward_curve", plot={"x": "start_years", "ys": ["forward_rate"], "split": "", "type": "line"}), "cftc/ois_curve_history", W("cftc/ois_policy_path", sort="start_date:asc"), "cftc/swap_summary", "cftc/swap_valuation", "cftc/swap_trades", "cftc/historical_fixings"], groups=[]),
@@ -351,7 +353,8 @@ DASHBOARDS = [
           auto=["fixedincome/bond_indices", W("fixedincome/corporate/hqm", plot={"x": "maturity", "ys": ["rate"], "split": "", "type": "line"}), "fixedincome/corporate/spot_rates", "fixedincome/mortgage_indices", "cftc/cds_index_trades"]),
         T("Private Credit & Loans", groups=[], rows=[[X("board", 15, 26, preset="private_markets"), PERF("BIZD,BKLN,JAAA,HYG,PSP", "3Y", w=25, h=26, title="Normalized Performance: BDCs, loans, CLOs, high yield, listed PE")],
                                           [M("bank_lending", 14, 18), C("alt_managers", "revenue", 13, 18, period="annual"), METRICS("ARCC,OBDC,BXSL,FSK,MAIN,GBDC", "Valuation and yield: BDCs", 13, 18)],
-                                          [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)]]),
+                                          [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)],
+                                          [X("ndfi_loans", 40, 16)]]),       # backlog 7: bank loans to nonbank lenders, level and YoY
         T("Corporate Debt", groups=[], rows=[[M("corporate_yields", 14, 18), M("corporate_debt", 13, 18, since="2000"), C("hyperscalers", "debt", 13, 18)],
                                   [C("megacaps", "interest_expense", 14, 16, period="annual"), C("megacaps", "buybacks", 13, 16, period="ttm"), M("corporate_profits", 13, 16)]]),
         # bank lending and financial stress on one tab: charts first, the source tables in two library cards
@@ -386,7 +389,8 @@ DASHBOARDS = [
                                [M("federal_debt", 13, 16, since="1990"), M("federal_deficit", 14, 16, since="1990"), M("federal_interest_tariffs", 13, 16, since="2000")],
                                [M("defense_spending", 20, 16, since="2000"), W("ustreasury/bulletin", 20, 16)]]),      # trade policy uncertainty: Trade & Shipping
         T("Auctions", auto=[W("ustreasury/auction_results", sort="auction_date:desc"), "ustreasury/upcoming_auctions",
-                            "ustreasury/weekly_bill_offerings", W("fixedincome/government/treasury_auctions", sort="auction_date:desc")]),
+                            "ustreasury/weekly_bill_offerings", W("fixedincome/government/treasury_auctions", sort="auction_date:desc"),
+                            X("auction_stress", 40, 18)]),        # backlog 7: dealer takedown, bid-to-cover, tail proxy
         # review H1: dealer fails open as the two totals over time (fails to deliver / to receive; the table is a click away)
         # the Fed balance-sheet chart is in Rates & Curves > Money Markets; this tab is the Fed's holdings and the dealers (layout review 1.6)
         T("Fed Holdings & Primary Dealers", auto=["economy/central_bank_holdings", "economy/primary_dealer_positioning",
@@ -432,7 +436,8 @@ DASHBOARDS = [
                                                                                                                            "13874A": "13874A · E-mini S&P 500", "209742": "209742 · E-mini Nasdaq-100",
                                                                                                                            "043602": "043602 · 10-year T-note", "099741": "099741 · Euro FX",
                                                                                                                            "097741": "097741 · Japanese yen", "067651": "067651 · WTI crude"}})]],
-          auto=[W("cftc/cot_positioning", plot={"x": "report_date", "ys": ["large_specs_net_pct_oi", "commercials_net_pct_oi", "small_specs_net_pct_oi"], "split": "", "type": "line"})]),
+          auto=[W("cftc/cot_positioning", plot={"x": "report_date", "ys": ["large_specs_net_pct_oi", "commercials_net_pct_oi", "small_specs_net_pct_oi"], "split": "", "type": "line"}),
+                X("ust_leveraged_funds", 40, 16)]),          # backlog 7: leveraged funds net in Treasury futures (basis trade)
     ], more=["derivatives/futures/*", "cftc/*"]),
 
     # ============================================================ FX
@@ -610,7 +615,7 @@ DASHBOARDS = [
                                      plot={"x": "date", "ys": ["CC", "AUTO", "STUDENT LOAN", "MORTGAGE", "HELOC", "ALL"], "split": "", "type": "line"}),
                                    X("bank_failures", 20, 16)]], groups=[]),
         T("Loans & Deposits", rows=[[M("bank_lending", 14, 16, since="2015"), M("bank_funding", 13, 16, since="2015"), M("lending_standards", 13, 16, since="2007")],
-                                    [M("securitization", 20, 16, since="2000"), M("cre_prices", 20, 16, since="2007")]], groups=[]),
+                                    [M("securitization", 13, 16, since="2000"), M("cre_prices", 13, 16, since="2007"), X("ndfi_loans", 14, 16)]], groups=[]),
         # one bank: its own credit quality history (FDIC), its ratios against its peer group (UBPR), the FFIEC executive summary
         T("Bank Lookup", rows=[[X("bank_quality", 20, 18), W("federal_reserve/ffiec/ubpr", 20, 18, title="Ratios against the peer group (UBPR: bank, peer group, percentile)")],
                                [W("federal_reserve/ffiec/executive_summary", 24, 20, title="Executive summary (FFIEC call report, last eight quarters)"),
