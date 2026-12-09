@@ -494,7 +494,7 @@
   T.isCalendarRow = function (r) { return !!icsKind(r); };
 
   // comps summary rows (pinned): which statistic a row holds; an older /x/comps sends only the "Peer median" row
-  var STAT_KINDS = { median: 1, mean: 1, high: 1, low: 1 };
+  var STAT_KINDS = { median: 1, trimmed: 1, mean: 1, high: 1, low: 1 };
   function statOf(r) {
     if (!r || !r._pin) return null;
     if (r._stat && STAT_KINDS[r._stat]) return r._stat;
@@ -506,6 +506,11 @@
     if (kind === "low") return Math.min.apply(null, vals);
     if (kind === "mean") return vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
     var s = vals.slice().sort(function (a, b) { return a - b; }), k = s.length >> 1;
+    if (kind === "trimmed") {   // 20% trimmed mean, as comps.py: floor(0.2 x n) values left out at each end
+      var t = Math.floor(s.length * 0.2), kept = s.slice(t, s.length - t);
+      if (!kept.length) kept = s;
+      return kept.reduce(function (a, b) { return a + b; }, 0) / kept.length;
+    }
     return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
   }
 

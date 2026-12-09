@@ -51,7 +51,7 @@ COVERAGE = {
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
                      "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume"), "us_only"),
-    **dict.fromkeys(("bond_pricer", "crypto_vol", "fx_rate_diff", "policy_path", "policy_path_table"), "set"),
+    **dict.fromkeys(("bond_pricer", "crypto_vol", "fx_rate_diff", "ois_curves", "policy_path", "policy_path_table"), "set"),
 }
 COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair", "cusip")
 
@@ -97,6 +97,8 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "ev_usd": ("usd_bn", "enterprise value, billions of USD at the latest exchange rate"),
         "pe": ("x", "price / trailing 12-month EPS; blank when earnings are zero or negative"),
         "fwd_pe": ("x", "price / next fiscal year's consensus EPS; blank when that EPS is zero or negative"),
+        "peg": ("x", "fwd_pe / (eps_growth x 100), the row's EPS growth (latest quarter against a year earlier) in percent; "
+                     "blank when that growth is zero or negative"),
         "ev_ebitda": ("x", "EV / trailing EBITDA; blank when EBITDA is zero or negative, or above 200x (a source error)"),
         "ev_sales": ("x", "EV / trailing revenue; blank when revenue is zero or negative, or above 100x (a source error)"),
         "pb": ("x", "price / book value; blank when book value is zero or negative, or above 200x (a source error)"),
@@ -107,6 +109,17 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "nd_ebitda": ("x", "net debt / trailing EBITDA (negative = net cash); blank when EBITDA is zero or negative"),
         "div_yield": ("fraction", "trailing dividend yield"), "beta": ("ratio", "dimensionless, against the local market (Yahoo)"),
         "ret_1y": ("fraction", "price return over the last twelve months"),
+    },
+    "snapshot": {
+        "shares_outstanding": ("count", "shares outstanding (Yahoo company profile)"),
+        "beta": ("ratio", "dimensionless, against the local market (Yahoo)"),
+        "market_cap": ("ccy", "whole units of the answer's currency (the trading currency's major unit: GBP for a pence quote)"),
+        "enterprise_value": ("ccy", "market cap + debt - cash, whole units of the answer's currency; Yahoo's figure with net debt "
+                                    "converted from the reporting currency; blank for a bank"),
+        **{k: ("ccy", "analysts' 12-month price target per share, in the row's target_currency as Yahoo names it")
+           for k in ("target_mean", "target_low", "target_high")},
+        "target_upside": ("fraction", "target_mean / last price - 1; blank when the target and the price are in different currencies"),
+        "analysts": ("count", "analysts in the price-target consensus"),
     },
     "earnings_history": {"eps_est": ("ccy", "EPS per share, the answer's currency"), "eps_actual": ("ccy", "EPS per share, the answer's currency"),
                          "surprise": ("fraction", "(reported - consensus) / consensus"),
@@ -159,6 +172,14 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "call_date": ("date", "FINRA's first call date"),
         "mod_duration": ("years", "modified duration, to maturity"), "convexity": ("ratio", "dimensionless, to maturity"),
         "dv01": ("usd", "price change for a 1 bp yield move, per 100 of par (dirty price)"),
+    },
+    "ois_curves": {
+        "rate": ("pct", "par swap rate (zero: annually compounded zero rate), percent; fixed leg ACT/360"),
+        "tenor_years": ("years", "tenor on an ACT/365F basis"), "tenor": ("text", "standard tenor node (1W ... 30Y)"),
+        "maturity": ("date", "maturity implied by the tenor from the day it was priced"),
+        "priced_on": ("date", "dissemination day of the trades that price the tenor"),
+        "staleness_days": ("days", "curve date minus priced_on"), "curve_date": ("date", "the curve's freshest priced day"),
+        "trades": ("count", "trades aggregated into the tenor"), "benchmark": ("text", "overnight index the swaps reference (SOFR, ESTR)"),
     },
     "chokepoint_monitor": {
         **{k: ("count", "ships per day, average of the latest 30 days") for k in ("total", "tanker", "container", "dry_bulk")},

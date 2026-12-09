@@ -141,7 +141,7 @@ def _peers(sym):
     return C.cached_disk("peers_" + re.sub(r"[^A-Za-z0-9]+", "_", sym), 7 * 86400, run)
 
 
-COMP_FIELDS = ["mcap_usd", "ev_usd", "pe", "fwd_pe", "ev_ebitda", "ev_sales", "pb", "gross_margin", "ebitda_margin", "op_margin", "net_margin",
+COMP_FIELDS = ["mcap_usd", "ev_usd", "pe", "fwd_pe", "peg", "ev_ebitda", "ev_sales", "pb", "gross_margin", "ebitda_margin", "op_margin", "net_margin",
                "rev_growth", "eps_growth", "roe", "nd_ebitda", "div_yield", "beta", "ret_1y"]
 
 _METRICS: OrderedDict = OrderedDict()                 # symbol -> (time fetched, Yahoo key metrics); bounded in comps()
@@ -154,11 +154,24 @@ _METRICS_MAX = 512
 # registered band (core/num.py BANDS: EV/EBITDA and P/B above 200x, EV/sales above 100x), a value only a source error gives
 # (pence read as pounds on London listings). P/E and forward P/E have no ceiling: a tiny profit gives a real 900x.
 MULTIPLES = {"pe": ("P/E", "earnings"), "fwd_pe": ("Forward P/E", "forward earnings"), "ev_ebitda": ("EV/EBITDA", "EBITDA"),
-             "ev_sales": ("EV/sales", "revenue"), "pb": ("P/B", "book value")}
+             "ev_sales": ("EV/sales", "revenue"), "pb": ("P/B", "book value"), "peg": ("PEG", "EPS growth")}
 
 
 def _source_error(raw) -> bool:
     return isinstance(raw, (int, float)) and not isinstance(raw, bool) and (not math.isfinite(raw) or raw <= 0)
+
+
+def peg(fwd_pe, eps_growth, what=None):
+    """PEG = forward P/E / EPS growth in percent (18 / 12 = 1.50), with the growth the comps row shows (latest quarter
+    against a year earlier, a fraction), through multiple(). Growth zero or negative: blank with a note. No forward
+    P/E (missing, or blank for negative forward earnings): no PEG, silently (that blank is noted already)."""
+    f, g = C.num(fwd_pe), C.num(eps_growth)
+    if f is None or g is None:
+        return None
+    if g <= 0:
+        C.note_blank(f"PEG{f' for {what}' if what else ''} left blank: EPS growth zero or negative ({g * 100:+.1f}%)")
+        return None
+    return multiple("peg", f / (g * 100), what)
 
 
 def multiple(field, raw, what=None):
@@ -250,8 +263,11 @@ def _ev_figures(m, ccy, fx):
 
 
 def comps(symbol="AAPL", peers=None, exclude=None, **_):
-    """Comparable-company table for one ticker: valuation, margins, growth, returns, with the peer median. `exclude`
-    leaves tickers out of the peer set before any metric is fetched, so the pinned peer rows are over the rest only."""
+    """Comparable-company table for one ticker: valuation, margins, growth, returns, with the peer median. `peers` (a
+    comma-separated list) is taken as given and replaces the automatic set, so peers outside Yahoo's industry can be
+    compared; without it, _peers picks the same Yahoo industry within 50x of the company's size, falling back to the
+    same sector, then to the stocks investors also watch, when the industry gives fewer than five. `exclude` leaves
+    tickers out of the peer set before any metric is fetched, so the pinned peer rows are over the rest only."""
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
     custom = [p for p in C._syms(peers, 25) if p != sym]
     plist = custom or C._peers(sym)
@@ -318,7 +334,8 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         rows.append({
             "name": name, "symbol": s, "currency": ccy,
             "mcap_usd": e["mcap_usd"], "ev_usd": e["ev_usd"],
-            "pe": multiple("pe", m.get("pe_ratio"), s), "fwd_pe": multiple("fwd_pe", m.get("forward_pe"), s),
+            "pe": multiple("pe", m.get("pe_ratio"), s), "fwd_pe": (fpe := multiple("fwd_pe", m.get("forward_pe"), s)),
+            "peg": peg(fpe, m.get("earnings_growth"), s),
             "ev_ebitda": e["ev_ebitda"], "ev_sales": e["ev_sales"], "pb": e["pb"],
             "gross_margin": m.get("gross_margin"), "ebitda_margin": m.get("ebitda_margin"), "op_margin": m.get("operating_margin"), "net_margin": m.get("profit_margin"),
             "rev_growth": m.get("revenue_growth"), "eps_growth": m.get("earnings_growth"), "roe": m.get("return_on_equity"), "nd_ebitda": nd,

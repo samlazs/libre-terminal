@@ -3492,6 +3492,13 @@ window.__fcPromise = (async function (T) {
       var old = T.table(document.createElement("div"), { curated: true, data: [{ name: "S", symbol: "S", pe: 9, _hl: true }, { name: "A", symbol: "A", pe: 4 }, { name: "B", symbol: "B", pe: 8 },
         { name: "Peer median", symbol: "", pe: 6, _pin: true }] });
       ok(old.el.querySelectorAll(".comp-excl-btn").length === 2, "comps: a Peer median row without _stat still gets the toggles");
+      // 20% trimmed mean: peers 10, 12, 14, 16, 100 -> drop one at each end -> 14; leave the 100 out -> four values, none cut -> 13
+      var trHost = document.createElement("div");
+      var tr = T.table(trHost, { curated: true, data: [{ name: "S", symbol: "S", pe: 9, _hl: true }].concat([10, 12, 14, 16, 100].map(function (v, i) {
+        return { name: "Q" + i, symbol: "Q" + i, pe: v }; }), [{ name: "Peer trimmed mean (20%)", symbol: "", pe: 14, _pin: true, _stat: "trimmed" }]) });
+      var trRow = function () { return tr.baseRows.filter(function (r) { return r._stat === "trimmed"; })[0]; };
+      Array.prototype.filter.call(trHost.querySelectorAll("tbody tr"), function (r) { return r.textContent.indexOf("Q4") >= 0; })[0].querySelector(".comp-excl-btn").click();
+      ok(trRow().pe === 13, "comps: the trimmed-mean row is recomputed when a peer is left out (10, 12, 14, 16 -> 13)");
     } finally { host.remove(); }
   })();
 

@@ -385,3 +385,8 @@ ROUTES.update({k: _late(*v) for k, v in LATE_VIEWS.items()})
 PLUMBING_VIEWS = {v: ("composite.rates.plumbing", v) for v in ("sofr_spreads", "ofr_repo", "ndfi_loans", "auction_stress", "ust_leveraged_funds")}
 LATE_VIEWS.update(PLUMBING_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in PLUMBING_VIEWS.items()})
+
+# SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
+OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
+LATE_VIEWS.update(OIS_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in OIS_VIEWS.items()})
