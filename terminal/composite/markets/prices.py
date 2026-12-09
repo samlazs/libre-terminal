@@ -409,7 +409,8 @@ def _usd_rates(currencies):
 
 # ---------------------------------------------------------------- chart
 def _ohlc(symbol, start, interval):
-    """[[date, open, high, low, close, volume], ...] from Yahoo, kept 5 minutes."""
+    """[[date, open, high, low, close, volume, distribution], ...] from Yahoo, kept 5 minutes (distribution: the cash
+    distribution with that ex-date, None on other days)."""
     def run():
         rows = None
         for attempt in range(2):
@@ -425,7 +426,9 @@ def _ohlc(symbol, start, interval):
             d = str(r.get("date") or "")[:10]
             c = _opt_num(r.get("close"))
             if len(d) == 10 and c is not None:
-                out.append([d, _opt_num(r.get("open")), _opt_num(r.get("high")), _opt_num(r.get("low")), c, _opt_num(r.get("volume"))])
+                div = _opt_num(r.get("dividend"))
+                out.append([d, _opt_num(r.get("open")), _opt_num(r.get("high")), _opt_num(r.get("low")), c, _opt_num(r.get("volume")),
+                             div if div is not None and div > 0 else None])
         out.sort(key=lambda x: x[0])
         if not out:
             raise C.CompositeError(f"Yahoo Finance has no price history for {symbol}. Non-U.S. listings need their exchange suffix (7203.T, SHEL.L, RHM.DE).")

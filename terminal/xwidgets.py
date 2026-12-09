@@ -134,6 +134,7 @@ def widgets():
         _col("ev_usd", "EV $bn", tip="Enterprise value in billions of U.S. dollars.", decimalPlaces=1),
         _col("pe", "P/E", tip="Price over trailing 12-month earnings. Empty when earnings are negative.", **mult),
         _col("fwd_pe", "Fwd P/E", tip="Price over next fiscal year's consensus earnings.", **mult),
+        _col("peg", "PEG", tip="Forward P/E over EPS growth in percent (the EPS growth column: latest quarter against a year earlier). Empty when that growth is zero or negative.", decimalPlaces=2, suffix="x"),
         _col("ev_ebitda", "EV/EBITDA", tip="Enterprise value over trailing EBITDA.", **mult),
         _col("ev_sales", "EV/Sales", tip="Enterprise value over trailing revenue.", **mult),
         _col("pb", "P/B", tip="Price over book value.", **mult),
@@ -170,7 +171,7 @@ def widgets():
                options=[{"label": "Candles", "value": "candles"}, {"label": "Volume", "value": "volume"}, {"label": "50-day average", "value": "ma50"},
                         {"label": "200-day average", "value": "ma200"}, {"label": "Log scale", "value": "log"}])],
            "Charts", ["Yahoo Finance", "FRED"], w=28, h=22, raw=True, strip=[PERIOD_STRIP, VIEW_STRIP, SHADE_STRIP], dynamicSource=True),
-        _w("x_comps", "Comparable Companies", "The selected company against its peers: market value, multiples (P/E, forward P/E, EV/EBITDA, EV/Sales, P/B), margins, growth, returns, leverage and yield, with the peer median, mean, high and low (peers only, the company itself left out). Peers are found automatically (same industry, similar size, stocks investors also watch); press Peers to change them.",
+        _w("x_comps", "Comparable Companies", "The selected company against its peers: market value, multiples (P/E, forward P/E, PEG, EV/EBITDA, EV/Sales, P/B), margins, growth, returns, leverage and yield, with the peer median, 20% trimmed mean, mean, high and low (peers only, the company itself left out). Peers are found automatically (same industry and similar size; the same sector, then stocks investors also watch, when the industry is thin); press Peers to type your own list, which is used as given.",
            "table", "/x/comps",
            [_p("symbol", "Symbol", "AAPL", "Subject company (Yahoo Finance ticker)."), {"paramName": "peers", "value": None, "show": False}],
            "Fundamentals", YAHOO, w=40, h=16, cols=comps_cols, symbolList="peers", refetch=3600000),
@@ -387,7 +388,12 @@ def widgets():
                  _col("cusip", "CUSIP", "text", "Click to load this bond's trade history below.", renderFn="cellOnClick", renderFnParams={"groupByParamName": "cusip"}),
                  _col("special", "MTN / conv. / perp.", "text", "Medium-term note programme, convertible or perpetual (hidden unless shown with the toggle)."),
                  _col("ytm", "Yield (ours)", tip="Our yield to maturity from the last-sale price: semiannual, 30/360, settled on the last trade date. Callables to maturity (call ignored). Percent.", decimalPlaces=3, suffix="%"),
-                 _col("g_spread", "G-spread (bp)", tip="Our yield minus the Fed's par Treasury curve (H.15 constant maturities) of the last trade date, interpolated at the remaining maturity. Basis points.", decimalPlaces=0),
+                 _col("ytc", "YTC (ours)", tip="Our yield to the first call date, the call at 100 (par); same conventions as our yield. Empty on bullets and where FINRA gives no call date. Percent.", decimalPlaces=3, suffix="%"),
+                 _col("ytw", "YTW (ours)", tip="Our yield to worst: the lower of our yield to maturity and to call (to maturity on a bullet). Percent.", decimalPlaces=3, suffix="%", tipField="ytw_basis"),
+                 _col("ytw_basis", "YTW basis", "text", "Which redemption gives the yield to worst, or why it is not computed.", hide=True),
+                 _col("g_spread", "G-spread (bp)", tip="Our yield minus the Fed's par Treasury curve (H.15 constant maturities) of the last trade date, interpolated at the remaining maturity. Basis points.", decimalPlaces=0, tipField="g_basis"),
+                 _col("benchmark_yield", "Benchmark yield", tip="The par Treasury curve (H.15) of the last trade date, interpolated at the remaining maturity: what the G-spread is taken against. Percent.", decimalPlaces=3, suffix="%"),
+                 _col("g_basis", "G-spread basis", "text", "How the benchmark yield was taken: interpolated at the maturity, or the curve's end tenor (named) when the maturity lies beyond it.", hide=True),
                  _col("benchmark", "Benchmark", "text", "Nearest on-the-run Treasury tenor to the remaining maturity."),
                  _col("mod_duration", "Mod. duration", tip="Modified duration at our yield (years); to maturity.", decimalPlaces=2),
                  _col("convexity", "Convexity", tip="Convexity at our yield; to maturity.", decimalPlaces=1),
@@ -493,6 +499,8 @@ def widgets():
                  _pct("gdp_yoy", "GDP y/y", "Real GDP, change against the same quarter a year earlier (OECD).", heat=False), _col("gdp_q", "Quarter", "text"),
                  _pct("cpi_yoy", "CPI y/y", "Consumer prices, change over twelve months (IMF; euro area HICP).", heat=False), _col("cpi_m", "Month", "text"),
                  _pct("unemp", "Unemployment", "Unemployment rate (OECD, harmonised). Empty where the OECD has no monthly series.", heat=False), _col("unemp_m", "Month ", "text"),
+                 _col("unemp_series", "Unemp. series", "text", "The OECD series the unemployment figure comes from (dataset, country, frequency, adjustment).", hide=True),
+                 _col("unemp_vintage", "Unemp. vintage", "text", "Day the OECD series was retrieved: the release the unemployment figure is from.", hide=True),
                  _yld("policy", "Policy rate", "Central-bank policy rate (BIS)."), _col("policy_d", "Rate date", "text", "Date of the policy rate shown (BIS series)."),
                  _yld("m3", "3M", "3-month rate: bill yield from the daily curve, else the OECD's 3-month interbank rate."),
                  _yld("y10", "10Y", "10-year government bond yield."), _bp("slope", "10Y-3M", "10-year yield minus 3-month bill yield, in basis points. Only where both come from the daily government curve (a 10-year bond minus an interbank rate is not a curve slope)."),
@@ -535,10 +543,13 @@ def widgets():
     out.extend(_stage3())
     out.extend(_financials())
     out.extend(_short_volume())
+    out.extend(_plumbing())
+    out.extend(_sec_events())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 
 SYM = [_p("symbol", "Symbol", "AAPL", "Ticker (Yahoo Finance spelling; U.S. filers use SEC figures).")]
+PSYM = [_p("symbol", "Symbol", "AAPL", "Ticker (Yahoo Finance spelling).")]          # cards that use prices or options only
 
 
 FIN_SOURCES = {"param": "source", "options": [{"label": "SEC for U.S. filers, Yahoo elsewhere", "value": "auto"},
@@ -571,12 +582,12 @@ def _short_volume():
         _w("x_short_volume", "Daily Short Volume (FINRA Reg SHO)", "Off-exchange (TRF/ORF) short and non-short volume per day from FINRA's "
            "Reg SHO file (published about 6 PM ET), short % of that volume with its 20-day average, and the daily close. Includes "
            "market-maker short sales: not short interest or net directional positioning. U.S. listings only.",
-           "chart", "/x/short_volume", SYM[:1] + [{"paramName": "mode", "value": "daily", "show": False}],
+           "chart", "/x/short_volume", PSYM + [{"paramName": "mode", "value": "daily", "show": False}],
            "Shorts & Dark Pool", ["FINRA", "Yahoo Finance"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
         _w("x_darkpool_ats", "Weekly Off-Exchange ATS/OTC Volume (FINRA)", "Shares traded each week on alternative trading systems "
            "(dark pools) and other OTC venues, from FINRA OTC Transparency, with the week's last close. FINRA publishes these "
            "weeks with a 2–4 week reporting lag. U.S. listings only.",
-           "chart", "/x/short_volume", SYM[:1] + [{"paramName": "mode", "value": "weekly_ats", "show": False}],
+           "chart", "/x/short_volume", PSYM + [{"paramName": "mode", "value": "weekly_ats", "show": False}],
            "Shorts & Dark Pool", ["FINRA", "Yahoo Finance"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
     ]
 
@@ -605,7 +616,7 @@ def _stage3():
            "Risk", ["Yahoo Finance", "FRED"], w=20, h=18, refetch=3600000, cols=risk_cols),
         _w("x_peer_risk", "Risk vs peers", "The company and its peers (the comps list, or the peers you set there): annualised volatility, Sharpe ratio, "
            "max drawdown, beta vs the S&P 500 and return over the window.", "table", "/x/risk_stats",
-           SYM + [{"paramName": "peers", "value": None, "show": False}, _p("benchmark", "Benchmark", "SPY", "For beta."), rng],
+           PSYM + [{"paramName": "peers", "value": None, "show": False}, _p("benchmark", "Benchmark", "SPY", "For beta."), rng],
            "Risk", ["Yahoo Finance", "FRED"], w=20, h=14, refetch=3600000, cols=risk_cols, symbolList="peers"),
         _w("x_bond_pricer", "Bond pricer", "Price to yield (or yield to price) for the bond clicked above, settled today: accrued interest, yield to maturity, "
            "modified duration, convexity, DV01 and the price after -100, -50, +50 and +100 bp. Semiannual, 30/360, per 100 par; fixed-rate bonds; callables to maturity.",
@@ -627,10 +638,10 @@ def _stage3():
                  _col("overlap", "Overlap", tip="The smaller of the two weights: what both funds hold in common, percent.", decimalPlaces=2, suffix="%")]),
         _w("x_gex_strike", "Gamma exposure by strike", "Net dealer gamma exposure (GEX) per strike ($ millions per 1% move) and options positioning, assuming dealers are long the calls and short the "
            "puts open; Black-Scholes gamma from Yahoo implied volatility. Spot and Max Pain marked. Nearest monthly expiry, or every expiry within 60 days.",
-           "chart", "/x/gex_strike", SYM[:1] + [_p("expiry", "Expiries", "monthly", "Nearest monthly (third Friday) or all expiries within 60 days.", typ="tabs", options=optionsx.EXPIRY_OPTIONS)],
+           "chart", "/x/gex_strike", PSYM + [_p("expiry", "Expiries", "monthly", "Nearest monthly (third Friday) or all expiries within 60 days.", typ="tabs", options=optionsx.EXPIRY_OPTIONS)],
            "Options", YAHOO, w=22, h=16, raw=True, refetch=900000, strip=[VIEW_STRIP | {"param": "expiry"}]),
         _w("x_vol_cone", "Volatility cone", "Realised volatility (RV) cone over 10 to 126 trading days: today's value against the range of the last year (min, quartiles, max), "
-           "with the at-the-money implied volatility (IV) term structure of each expiry on top.", "chart", "/x/vol_cone", SYM[:1],
+           "with the at-the-money implied volatility (IV) term structure of each expiry on top.", "chart", "/x/vol_cone", PSYM,
            "Options", YAHOO, w=18, h=16, raw=True, refetch=900000),
         _w("x_fx_rate_diff", "Spot vs 2-year rate differential", "A currency pair against the 2-year government yield differential (base minus quote, bp): "
            "U.S. H.15 par yields, other legs from the central banks' daily curves (euro: Germany). About one year of daily data; the note gives the "
@@ -655,4 +666,75 @@ def _stage3():
                  _col("nopat", "NOPAT (mn)", tip="Operating income x (1 - tax rate), millions of the reporting currency (named under the table).", decimalPlaces=0),
                  _col("invested_capital", "Invested capital (mn)", tip="Debt + equity - cash at the year end, millions of the reporting currency.", decimalPlaces=0),
                  _col("roic", "ROIC", tip="NOPAT / invested capital, percent; blank when invested capital is zero or negative, and for banks.", decimalPlaces=1, suffix="%")]),
+    ]
+
+
+def _plumbing():
+    """Systemic-stress and market-plumbing charts (owner backlog 7): composite/rates/plumbing.py."""
+    from composite.rates import plumbing as pl        # imported late: the module imports composite
+    return [
+        _w("x_sofr_spreads", "SOFR tail vs IORB (bp)", "SOFR 99th percentile minus the interest rate on reserve balances (IORB), and minus the "
+           "SOFR 1st percentile, in basis points. NY Fed SOFR percentiles against FRED IORB, matched on the same business day only: a day "
+           "without an IORB value of its own is left blank, never filled from the day before.",
+           "chart", "/x/sofr_spreads", [], "Rates", ["NY Fed", "FRED"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+        _w("x_ofr_repo", "Repo rates and volumes by segment (OFR)", "OFR Short-term Funding Monitor, U.S. Repo Markets release (preliminary): "
+           "overnight/open average rate (%) or transaction volume (USD bn) in the DVP, GCF and tri-party segments. The non-centrally "
+           "cleared bilateral (NCCBR) collection is not in the public API.",
+           "chart", "/x/ofr_repo", [_p("view", "Show", "rates", "Average rates (%) or transaction volumes (USD bn).", typ="tabs", options=pl.OFR_VIEW_OPTIONS)],
+           "Rates", ["OFR"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_ndfi_loans", "Bank loans to nonbank lenders (H.8)", "Loans to nondepository financial institutions by all U.S. commercial banks "
+           "(H.8, weekly, SA, USD bn) with the change over exactly 52 weeks. 2025 break: the revised Call Report Schedule RC-C "
+           "(Memorandum item 17) reclassified loans; YoY is blank where its window spans the steps.",
+           "chart", "/x/ndfi_loans", [], "Credit", ["FRED"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+        _w("x_auction_stress", "Treasury auction demand stress", "Per nominal coupon auction (reopenings included): primary-dealer takedown "
+           "(primary-dealer accepted / competitive accepted, %), bid-to-cover, and high minus median yield in bp, a proxy for the tail "
+           "(Fiscal Data has no when-issued yield).",
+           "chart", "/x/auction_stress", [_p("term", "Term", "10-Year", "Original term of the security.", typ="tabs", options=pl.TERM_OPTIONS)],
+           "Rates", ["U.S. Treasury Fiscal Data"], w=20, h=24, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "term", "kind": "param"}]),
+        _w("x_ust_leveraged_funds", "Leveraged funds in Treasury futures (CFTC TFF)", "Leveraged funds long minus short in the 2-, 5-, 10-year, "
+           "Ultra 10-year, bond and Ultra bond futures, thousands of contracts (futures only, positions as of Tuesday). Below zero = net "
+           "short, the futures leg of the cash-futures basis trade.",
+           "chart", "/x/ust_leveraged_funds", [], "Positioning", ["CFTC"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+    ]
+
+
+def _sec_events():
+    """SEC EDGAR ownership feeds (composite/equity/sec_events.py): market-wide insider buys and a company's 13D/13G filings."""
+    link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")
+    return [
+        _w("x_insider_buys", "Latest insider buys (Form 4)", "Open-market purchases by officers, directors and 10% owners across all "
+           "SEC issuers (Form 4 transaction code P), from the EDGAR daily index of the latest filing days, newest first. Value = shares "
+           "x price summed over the filing's purchase lots. Grants, option exercises and sales are left out. A day's filings are read "
+           "a few hundred at a time (SEC fair access), so the first view of a new day can be partial until the next refresh.",
+           "table", "/x/insider_buys",
+           [_p("min_value", "Min value", "100000", "Smallest purchase value shown, USD.",
+               options=[{"label": lbl, "value": v} for lbl, v in (("All", "0"), ("$100k+", "100000"), ("$250k+", "250000"), ("$1M+", "1000000"))]),
+            _p("days", "Filing days", "1", "How many of the latest EDGAR filing days to read.",
+               options=[{"label": f"{d}d", "value": str(d)} for d in (1, 2, 3, 5)])],
+           "Movers", ["SEC EDGAR"], w=40, h=16, refetch=900000, strip=[{"param": "min_value", "kind": "param"}, {"param": "days", "kind": "param"}],
+           cols=[_col("filing_date", "Filed", "dateString", "Day the Form 4 was filed (EDGAR daily index).", pinned="left"),
+                 _col("trade_date", "Trade date", "dateString", "Latest purchase date in the filing."),
+                 _col("ticker", "Ticker", "text", "Issuer's trading symbol as filed.", **CLICK_SYMBOL),
+                 _col("issuer", "Issuer", "text"), _col("insider", "Insider", "text", "Reporting owner(s) as filed."),
+                 _col("role", "Role", "text", "Officer title, Director, 10% owner or Other, as filed."),
+                 _col("shares", "Shares", tip="Shares bought (code P lots summed).", formatterFn="int", unit="count"),
+                 _col("price", "Price", tip="Share-weighted average price, USD.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("value_usd", "Value (USD)", tip="Shares x price summed over the purchase lots, USD.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("lots", "Lots", tip="Purchase rows in the filing.", formatterFn="int", unit="count", hide=True),
+                 _col("security", "Security", "text", "Security title as filed.", hide=True), link]),
+        _w("x_schedule_13d", "13D / 13G filings (5%+ holders)", "Schedule 13D (active) and 13G (passive) filings about the company by "
+           "holders of more than 5% of a class, newest first, from SEC EDGAR. Filer, percent of class and shares come from the "
+           "structured filing (since December 2024); older filings show the filer only, with a note. U.S. SEC filers only.",
+           "table", "/x/schedule_13d", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer.")],
+           "Fundamentals", ["SEC EDGAR"], w=20, h=14, refetch=3600000,
+           cols=[_col("filing_date", "Filed", "dateString", "Day the schedule was filed.", pinned="left"),
+                 _col("form", "Form", "text", "Form as filed (/A = amendment)."),
+                 _col("kind", "Type", "text", "13D: active intent; 13G: passive.",
+                      renderFn="textClass", renderFnParams={"classes": {"13D (active)": "sec-13d", "13G (passive)": "imp-low"}}),
+                 _col("filer", "Filer", "text", "Reporting person (joint filers counted).",
+                      renderFn="textClass", renderFnParams={"field": "kind", "classes": {"13D (active)": "strong"}}),
+                 _col("pct_class", "% of class", tip="Percent of the class reported on the cover page.", decimalPlaces=2, suffix="%"),
+                 _col("shares", "Shares", tip="Aggregate shares reported on the cover page.", formatterFn="int", unit="count"),
+                 _col("event_date", "Event date", "dateString", "Date of the event that required the filing.", hide=True),
+                 _col("note", "Note", "text", "Why a figure is blank."), link]),
     ]

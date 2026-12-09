@@ -173,9 +173,9 @@ for ra, want in ((45, 45.0), (5000, 600.0)):
         left = _H._cool.get(_H._cool_key(fp.CSV_URL, "fred"), 0) - c.time.monotonic()      # (the harness clears it on exit)
     check(e1 is not None and e1.kind == "rate_limited" and n == 1, f"429 (Retry-After {ra}): rate_limited after one request, no retry ({n})")
     check("limiting requests" in str(e1) and "did not answer" not in str(e1), f"called a rate limit, not an outage: {e1}")
-    check(rec.calls == 1 and e2 is not None and e2.kind == "rate_limited" and e2.retry_after and e2.retry_after <= want,
+    check(rec.calls == 1 and e2 is not None and e2.kind == "rate_limited" and e2.retry_after and e2.retry_after <= want + 1e-6,
           "during the cooldown the next series asks nothing and is rate limited too")
-    check(want - 2 <= left <= want, f"cooldown honours Retry-After {ra} (capped at 600): {left:.0f} s")
+    check(want - 2 <= left <= want + 1e-6, f"cooldown honours Retry-After {ra} (capped at 600): {left:.0f} s")
 fp.reset()
 saved_obs = fp.observations
 try:

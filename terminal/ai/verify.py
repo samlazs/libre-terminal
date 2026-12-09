@@ -2,7 +2,8 @@
 
 verify_numbers(text, tool_results) finds the figures in a reply or brief (dates, years, filing names such as 10-K,
 8-K, Exhibit 99.1 or Item 2.02, list indices, small counts and digits inside tickers are not figures) and looks each one
-up among every number in the turn's tool answers and calc results, allowing for scale words (bn, mn, k, %, bp, x) and
+up among every number in the turn's tool answers and calc results as they were handed to the model (TurnContext.shown:
+rows kept only in a dataset store never count until data_read shows them), allowing for scale words (bn, mn, k, %, bp, x) and
 for the rounding of the printed decimals (or 0.5 % of the value). What cannot be traced is returned as unverified with
 its position, so the page can flag it inline.
 

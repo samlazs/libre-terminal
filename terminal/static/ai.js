@@ -1517,6 +1517,11 @@
     if (src) foot.appendChild(src); else foot.appendChild(el("span", { class: "muted" }, it.source_tool ? String(it.source_tool) : "tool data"));
     if (it.as_of) foot.appendChild(el("span", null, " · as of " + String(it.as_of).slice(0, 25)));
     if (it.currency) foot.appendChild(el("span", null, " · " + String(it.currency).slice(0, 12)));
+    if (it.downsampled && typeof it.points === "number") {
+      var shownN = Array.isArray(it.rows) ? it.rows.length : 0;
+      foot.appendChild(el("span", { class: "muted", title: "Plotted a sample of the stored dataset for chart speed; calculations use every point." },
+        " · " + shownN.toLocaleString("en-US") + " of " + it.points.toLocaleString("en-US") + " points"));
+    }
     return foot;
   }
   function blockHead(label, it, extra, onRemove) {

@@ -66,14 +66,14 @@ with no_retry_delays():
         except C.CompositeError:
             pass
         left = H._cool["nasdaq"] - time.monotonic()
-    check(590 <= left <= 600, f"Retry-After 5000 s is capped at 600 s ({left:.0f})")
+    check(590 <= left <= 600 + 1e-6, f"Retry-After 5000 s is capped at 600 s ({left:.0f})")
     with fault("http429"):
         try:
             C.fetch("https://api.nasdaq.com/api/x", parse="json")
         except C.CompositeError:
             pass
         left = H._cool["nasdaq"] - time.monotonic()
-    check(110 <= left <= 120, f"no Retry-After: the policy's 120 s ({left:.0f})")
+    check(110 <= left <= 120 + 1e-6, f"no Retry-After: the policy's 120 s ({left:.0f})")
     with fault("http429", retry_after=30) as rec:
         for u in ("https://a.example.org/x", "https://a.example.org/y", "https://b.example.org/x"):
             try:
@@ -166,7 +166,7 @@ try:
         err = outcome(lambda: C.fetch(FRED_URL, provider="fred", parse="text"))
         check(seen == [15, 25] and err.kind == "timeout" and "time budget" not in str(err), f"fred, no view deadline: 15 s then 25 s ({seen})")
         left = H._down["fred"][0] - time.monotonic() if "fred" in H._down else 0
-        check(118 <= left <= 120, f"fred: full timeouts mark it down for down_for = 120 s ({left:.0f})")
+        check(118 <= left <= 120 + 1e-6, f"fred: full timeouts mark it down for down_for = 120 s ({left:.0f})")
         seen.clear()
         C._transport = healthy
         err = outcome(lambda: C.fetch(FRED_URL, provider="fred", parse="text"))

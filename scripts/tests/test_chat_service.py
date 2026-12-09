@@ -323,7 +323,7 @@ def test_settings_store():
     s = st.load_settings()
     check("enabled" not in s and s["relays"] == list(K.DEFAULT_RELAYS), "defaults; enabled is never a setting")
     check(set(s) == {"relays", "dm_relays", "pow_min", "rooms", "dms_open", "dms_notify_closed", "dm_strangers",
-                     "card_epoch"}, f"setting keys {sorted(s)}")
+                     "card_epoch", "sync_devices"} and s["sync_devices"] is True, f"setting keys {sorted(s)}")
     check(s["rooms"] == [{"id": CH, "kind": "global", "name": "Global", "open": True, "notify_closed": "none"}]
           and s["dms_open"] is True and s["dms_notify_closed"] == "none", "fresh install: global room open, DMs open")
     check(not d.exists(), "loading settings creates nothing")

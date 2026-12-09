@@ -40,12 +40,17 @@ Contract (every route but status and enable answers 409 {"code": "disabled"} whi
   POST /api/chat/delete    {id, reason?, room_id?} -> {id, deletion_id, relays} (one of the owner's DMs: an unsend)
   POST /api/chat/mute      {action: mute|unmute|hide, pubkey | event_id | word, reason?} -> {ok, mutes} (local only)
   POST /api/chat/contacts  {action: set|delete, pubkey, nickname?, note?}
-  POST /api/chat/settings  {relays?, dm_relays?, pow_min?, dms_open?, dms_notify_closed?} -> status
-  POST /api/chat/rooms     {action, name?, code?, room_id?, notify_closed?}:
+  POST /api/chat/settings  {relays?, dm_relays?, pow_min?, dms_open?, dms_notify_closed?, dm_strangers?,
+                            sync_devices?} -> status
+  POST /api/chat/rooms     {action, name?, code?, room_id?, notify_closed?, pubkey?}:
                             join_name {name} | create_private {name?} | join_invite {code} | open {room_id} |
                             close {room_id} | notify {room_id, notify_closed} | leave {room_id} |
                             leave_delete {room_id} -> {ok, room?, left?, deleted?, rooms};
                             invite_code {room_id} -> {code} (no-store). leave / leave_delete on the global room -> 400.
+                            members {room_id} -> {ok, room_id, owner, is_owner, members: [{pubkey, npub, name,
+                            last_ts}]} (authors seen posting); remove_member {room_id, pubkey} (owner only) -> {ok,
+                            old_room, room, notified, failed, note, rooms}: a new room replaces it, the old one stays
+                            read-only (sending there -> 400), and the answer never holds a secret or invite code.
                             create_private / join_invite while the sealed room secrets cannot be opened -> 409
                             {"code": "room_secrets_unreadable"} (the file is kept, never overwritten).
 
@@ -75,9 +80,9 @@ MAX_WAIT_SEC = 25.0
 MAX_LIMIT = 200
 MUTE_SOURCE = "self"                 # the owner's own mutes (local only)
 MAX_WORD_CHARS = 64
-_SETTINGS = ("relays", "dm_relays", "pow_min", "dms_open", "dms_notify_closed", "dm_strangers")
+_SETTINGS = ("relays", "dm_relays", "pow_min", "dms_open", "dms_notify_closed", "dm_strangers", "sync_devices")
 _ROOM_ACTIONS = ("join_name", "create_private", "join_invite", "open", "close", "notify", "leave", "leave_delete",
-                 "invite_code")
+                 "invite_code", "members", "remove_member")
 _CARD_ID = re.compile(r"[A-Za-z0-9:_.-]{1,128}")
 _TICKER = cards.TICKER_RE
 NO_STORE = {"Cache-Control": "no-store"}
@@ -255,7 +260,8 @@ def status() -> dict:
     ident = st["identity"]
     identity = None
     if ident["exists"]:
-        identity = {**_identity(svc, ident), "locked": not ident["unlocked"], "exists": True, "format": ident["format"]}
+        identity = {**_identity(svc, ident), "locked": not ident["unlocked"], "exists": True, "format": ident["format"],
+                    "sync_devices": bool(st["settings"]["sync_devices"])}   # this key's other devices kept in step
     s = st["settings"]
     return {"enabled": bool(st["enabled"]), "identity": identity, "rooms": st["rooms"], "dms_open": bool(s["dms_open"]),
             "dms_notify_closed": s["dms_notify_closed"], "relays": _relays(svc), "relay_urls": list(s["relays"]), "unread": _unread(svc),
@@ -775,6 +781,17 @@ def _rooms_route(body: dict) -> tuple:
             room_id = _room_id(svc, body.get("room_id"))
             if action == "invite_code":
                 return 200, {"code": svc.invite_code(room_id)}, dict(NO_STORE)
+            if action == "members":
+                return 200, {"ok": True, **svc.room_members(room_id)}, {}
+            if action == "remove_member":
+                pubkey = _peer_hex(body.get("pubkey"))
+                if pubkey is None:
+                    _err(400, "bad_request", "pubkey must be 64 lowercase hex characters or an npub.")
+                try:
+                    res = svc.remove_member(room_id, pubkey)
+                except ConnectionError:
+                    _err(503, "all_relays_down", "Disconnected from all relays; retrying.")
+                return 200, {"ok": True, **res, "rooms": _rooms(svc)}, {}
             if action in ("leave", "leave_delete"):
                 if room_id == constants.GLOBAL_CHANNEL_ID:
                     _err(400, "not_removable", "The global room cannot be left; close it instead.")

@@ -70,4 +70,79 @@ check(raises("+".join(["1"] * 150)), "more than 200 nodes")
 check(raises("(" * 30 + "1" + ")" * 30 + "+" + "-" * 30 + "1"), "deeper than 25 levels")
 check(issubclass(ExprError, ValueError), "ExprError is a ValueError")
 
+# ---- finance helpers (hand-computed; rates are fractions, prices per 100 face)
+#   irr: -100 + 110 / (1 + r) = 0 -> r = 0.10
+#   xirr: 2024 is a leap year, 366 days -> 1.1 ** (365 / 366) - 1 = 0.099714
+#   bond 6% s.a., 5% yield, 2y: c 3, y 0.025, n 4: 3 * (1 - 1.025 ** -4) / 0.025 + 100 * 1.025 ** -4 = 101.880987;
+#   Macaulay 3.830349 periods / 2 = 1.915175 y; modified 1.915175 / 1.025 = 1.868463; convexity 1922.676 * 1.025 ** -2 / P / 4 = 4.4906
+#   Black-Scholes S 100, K 100, T 1, r 5%, vol 20%: d1 0.35, d2 0.15, call 10.4506, put 5.5735 (parity: C - P = 100 - 100 e^-0.05),
+#   delta N(0.35) = 0.6368
+#   wacc 60 / 100 * 10% + 40 / 100 * 5% * (1 - 25%) = 7.50%
+check(round(evaluate("irr([-100, 110])"), 4) == 0.1 and round(evaluate("irr(-100, 110)"), 4) == 0.1, "irr([-100, 110]) = 10.00%")
+check(round(evaluate("xirr([-100, 110], [20240101, 20250101])"), 6) == 0.099714, "xirr over 366 days = 9.9714%")
+check(round(evaluate("bond_price(0.06, 0.05, 2)"), 3) == 101.881 and round(evaluate("bond_price(0.06, 0.05, 2, 2, 100)"), 3) == 101.881,
+      "bond_price(6%, 5%, 2y, semiannual) = 101.881")
+check(round(evaluate("mod_duration(0.06, 0.05, 2)"), 4) == 1.8685, "mod_duration = 1.8685")
+check(round(evaluate("convexity(0.06, 0.05, 2)"), 4) == 4.4906, "convexity = 4.4906")
+check(round(evaluate("bond_yield(101.880987, 0.06, 2)"), 6) == 0.05, "bond_yield inverts bond_price (5.000%)")
+check(round(evaluate("bs_price(100, 100, 1, 0.05, 0.2)"), 4) == 10.4506 and round(evaluate("bs_price(100, 100, 1, 0.05, 0.2, 1)"), 4) == 10.4506,
+      "Black-Scholes call 10.4506")
+check(round(evaluate("bs_price(100, 100, 1, 0.05, 0.2, -1)"), 4) == 5.5735, "Black-Scholes put 5.5735")
+g = evaluate("bs_greeks(100, 100, 1, 0.05, 0.2)")
+check(isinstance(g, dict) and round(g["delta"], 4) == 0.6368 and set(g) == {"delta", "gamma", "vega", "theta", "rho"},
+      f"bs_greeks call delta 0.6368 ({g})")
+check(round(evaluate("bs_greeks(100, 100, 1, 0.05, 0.2, -1)")["delta"], 4) == -0.3632, "put delta = call delta - 1")
+check(round(evaluate("wacc(60, 40, 0.10, 0.05, 0.25)"), 6) == 0.075, "wacc = 7.50%")
+check(evaluate("irr([100, 110])") is None and evaluate("irr([-100, 230, -132])") is None, "irr: no sign change or two roots -> None")
+check(evaluate("bs_price(100, 100, 0, 0.05, 0.2)") == 0.0 and evaluate("bond_price(0.06, -2, 2)") is None,
+      "Black-Scholes at expiry = intrinsic (0 at the money) / a yield of -100% per period -> None")
+for bad in ("bond_price(0.06, 0.05, 2.3)", "bond_price(0.06, 0.05, 2, 3)", "bs_price(100, 100, 1, 0.05, 0.2, 2)",
+            "xirr([-100, 110], [20240101])", "xirr([-100, 110], [20241301, 20250101])", "bs_greeks(100, 100, 1, 0.05, 0.2) + 1",
+            "rolling(1, mean, 3)", "lag(5)"):
+    check(raises(bad), f"rejected: {bad!r}")
+
+# ---- series (evaluate_series): elementwise with None propagated, windows, units by the caller
+from expr import evaluate_series  # noqa: E402
+
+a_ = [1.0, 2.0, 4.0, None, 8.0]
+b_ = [1.0, 1.0, 1.0, 1.0, 2.0]
+out, info = evaluate_series("a - b", {"a": a_, "b": b_}, 5)
+check(out == [0.0, 1.0, 3.0, None, 6.0], f"a - b elementwise, None propagated ({out})")
+check(evaluate_series("a * 100", {"a": a_}, 5)[0] == [100.0, 200.0, 400.0, None, 800.0], "a scalar broadcasts")
+check(evaluate_series("lag(a)", {"a": a_}, 5)[0] == [None, 1.0, 2.0, 4.0, None], "lag")
+check(evaluate_series("diff(a)", {"a": a_}, 5)[0] == [None, 1.0, 2.0, None, None], "diff")
+check(evaluate_series("pct_change(a)", {"a": a_}, 5)[0] == [None, 100.0, 100.0, None, None], "pct_change in percent")
+check(evaluate_series("rolling(b, sum, 2)", {"b": b_}, 5)[0] == [None, 2.0, 2.0, 2.0, 3.0], "rolling sum")
+check(evaluate_series("rolling(b, max, 3)", {"b": b_}, 5)[0] == [None, None, 1.0, 1.0, 2.0], "rolling max")
+check(evaluate_series("rolling(a, mean, 2)", {"a": a_}, 5)[0] == [None, 1.5, 3.0, None, None], "rolling mean skips windows with a gap")
+sd = evaluate_series("rolling(c, std, 3)", {"c": [2.0, 4.0, 6.0, 8.0]}, 4)[0]
+check(sd[:2] == [None, None] and sd[2] == 2.0 and sd[3] == 2.0, f"rolling sample std ({sd})")
+zs = evaluate_series("zscore(c, 3)", {"c": [2.0, 4.0, 6.0, 8.0]}, 4)[0]
+check(zs == [None, None, 1.0, 1.0], f"rolling zscore ({zs})")
+check(evaluate_series("rebase(c, 100)", {"c": [2.0, 4.0, 6.0]}, 3)[0] == [100.0, 200.0, 300.0], "rebase to 100")
+check(evaluate_series("cumret(r)", {"r": [None, 10.0, 10.0]}, 3)[0] == [None, 10.0, 21.0], "cumret compounds % returns")
+cr = evaluate_series("corr(x, y, 3)", {"x": [1.0, 2.0, 3.0, 4.0], "y": [2.0, 4.0, 6.0, 7.0]}, 4)[0]
+check(cr[:2] == [None, None] and cr[2] == 1.0 and round(cr[3], 6) == 0.981981, f"rolling corr ({cr})")
+bt = evaluate_series("beta(y, x, 3)", {"x": [1.0, 2.0, 3.0, 4.0], "y": [2.0, 4.0, 6.0, 7.0]}, 4)[0]
+check(bt == [None, None, 2.0, 1.5], f"rolling beta of y on x ({bt})")
+fit, info = evaluate_series("ols(y, x)", {"x": [1.0, 2.0, 3.0, 4.0], "y": [3.0, 5.0, 7.0, 9.0]}, 4)
+check(fit == [3.0, 5.0, 7.0, 9.0] and info["fits"][0]["intercept"] == 1.0 and info["fits"][0]["coefs"] == [2.0]
+      and info["fits"][0]["r2"] == 1.0 and info["fits"][0]["n"] == 4, f"ols y = 1 + 2x ({info})")
+check(evaluate_series("abs(log(exp(a)))", {"a": [-1.0, 0.0]}, 2)[0] == [1.0, 0.0], "log / exp / abs elementwise")
+for bad, v in (("a + 1", {"a": 1.0}), ("rolling(a, median, 2)", {"a": a_}), ("rolling(a, mean, 0)", {"a": a_}),
+               ("min(a)", {"a": a_}), ("cagr(a, 2, 3)", {"a": a_})):
+    try:
+        evaluate_series(bad, v, 5)
+        check(False, f"series rejected: {bad!r}")
+    except ExprError:
+        check(True, f"series rejected: {bad!r}")
+
+# review edge cases: a root near 9.8 is seen (two roots -> None), long monthly bond does not overflow, BS limits
+check(evaluate("irr([-1, 11.9, -11.88])") is None, "irr with roots 10% and 980%: two roots -> None")
+check(round(evaluate("bond_yield(100, 0.05, 30, 12)"), 6) == 0.05, "30y monthly par bond: yield 5% (no overflow)")
+check(round(evaluate("bs_price(110, 100, 0, 0.05, 0.2)"), 4) == 10.0 and round(evaluate("bs_price(90, 100, 0, 0.05, 0.2)"), 4) == 0.0,
+      "at expiry: intrinsic value 10 / 0")
+# 100 - 100 e^-0.05 = 4.8771
+check(round(evaluate("bs_price(100, 100, 1, 0.05, 0)"), 4) == 4.8771, "no volatility: S - K e^-rT = 4.8771")
+
 done("test_expr")

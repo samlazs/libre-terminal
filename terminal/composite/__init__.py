@@ -380,3 +380,18 @@ ROUTES = {
     'sp500_multiples': sp500_multiples_view, 'financials': financials, 'short_volume': short_volume,
 }
 ROUTES.update({k: _late(*v) for k, v in LATE_VIEWS.items()})
+
+# Systemic-stress and market-plumbing views (owner backlog 7): composite/rates/plumbing.py, imported late like the Stage 3 views
+PLUMBING_VIEWS = {v: ("composite.rates.plumbing", v) for v in ("sofr_spreads", "ofr_repo", "ndfi_loans", "auction_stress", "ust_leveraged_funds")}
+LATE_VIEWS.update(PLUMBING_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in PLUMBING_VIEWS.items()})
+
+# SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
+OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
+LATE_VIEWS.update(OIS_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in OIS_VIEWS.items()})
+
+# SEC EDGAR ownership feeds read straight from EDGAR (composite/equity/sec_events.py): market-wide insider buys, 13D/13G filings
+SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d")}
+LATE_VIEWS.update(SEC_EVENT_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in SEC_EVENT_VIEWS.items()})

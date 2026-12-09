@@ -141,7 +141,7 @@ def _peers(sym):
     return C.cached_disk("peers_" + re.sub(r"[^A-Za-z0-9]+", "_", sym), 7 * 86400, run)
 
 
-COMP_FIELDS = ["mcap_usd", "ev_usd", "pe", "fwd_pe", "ev_ebitda", "ev_sales", "pb", "gross_margin", "ebitda_margin", "op_margin", "net_margin",
+COMP_FIELDS = ["mcap_usd", "ev_usd", "pe", "fwd_pe", "peg", "ev_ebitda", "ev_sales", "pb", "gross_margin", "ebitda_margin", "op_margin", "net_margin",
                "rev_growth", "eps_growth", "roe", "nd_ebitda", "div_yield", "beta", "ret_1y"]
 
 _METRICS: OrderedDict = OrderedDict()                 # symbol -> (time fetched, Yahoo key metrics); bounded in comps()
@@ -149,12 +149,57 @@ _METRICS_LOCK = threading.Lock()
 _METRICS_MAX = 512
 
 
+# The one plausibility rule for every multiple (audit E8): a real value is kept; only a figure that cannot be right is
+# blanked, with a note naming the symbol: not a finite number, a zero or negative denominator, or, for a multiple with a
+# registered band (core/num.py BANDS: EV/EBITDA and P/B above 200x, EV/sales above 100x), a value only a source error gives
+# (pence read as pounds on London listings). P/E and forward P/E have no ceiling: a tiny profit gives a real 900x.
+MULTIPLES = {"pe": ("P/E", "earnings"), "fwd_pe": ("Forward P/E", "forward earnings"), "ev_ebitda": ("EV/EBITDA", "EBITDA"),
+             "ev_sales": ("EV/sales", "revenue"), "pb": ("P/B", "book value"), "peg": ("PEG", "EPS growth")}
+
+
+def _source_error(raw) -> bool:
+    return isinstance(raw, (int, float)) and not isinstance(raw, bool) and (not math.isfinite(raw) or raw <= 0)
+
+
+def peg(fwd_pe, eps_growth, what=None):
+    """PEG = forward P/E / EPS growth in percent (18 / 12 = 1.50), with the growth the comps row shows (latest quarter
+    against a year earlier, a fraction), through multiple(). Growth zero or negative: blank with a note. No forward
+    P/E (missing, or blank for negative forward earnings): no PEG, silently (that blank is noted already)."""
+    f, g = C.num(fwd_pe), C.num(eps_growth)
+    if f is None or g is None:
+        return None
+    if g <= 0:
+        C.note_blank(f"PEG{f' for {what}' if what else ''} left blank: EPS growth zero or negative ({g * 100:+.1f}%)")
+        return None
+    return multiple("peg", f / (g * 100), what)
+
+
+def multiple(field, raw, what=None):
+    """raw as a float when it can be the multiple MULTIPLES[field] names; None for a missing figure (silently) and for a
+    source error (non-finite, zero or negative denominator, outside the field's band), with a note on the answer."""
+    label, den = MULTIPLES[field]
+    who = f" for {what}" if what else ""
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and not math.isfinite(raw):
+        C.note_blank(f"{label}{who} left blank: not a finite number")
+        return None
+    v = C.num(raw)
+    if v is None:
+        return None
+    if v <= 0:
+        C.note_blank(f"{label}{who} left blank: {den} zero or negative ({v:,.4g}x)")
+        return None
+    return C.banded(field, v, what) if field in C.BANDS else v
+
+
 def _ev_parts(m, ccy, fx, what=None):
-    """_ev_figures with each multiple inside its plausible range (core/num.py BANDS: EV/EBITDA and P/B (0, 200],
-    EV/sales (0, 100]); one outside it is a source error, left blank with a note naming `what` (the symbol)."""
+    """_ev_figures with every multiple through the one rule (multiple()): a figure Yahoo sent as zero, negative,
+    non-finite or outside its band is blank with a note naming `what` (the symbol)."""
     out = C._ev_figures(m, ccy, fx)
-    for f in ("ev_ebitda", "ev_sales", "pb"):
-        out[f] = C.banded(f, out[f], what)
+    for f, key in (("ev_ebitda", "enterprise_to_ebitda"), ("ev_sales", "enterprise_to_revenue"), ("pb", "price_to_book")):
+        if out[f] is not None:
+            out[f] = multiple(f, out[f], what)
+        elif _source_error(m.get(key)):
+            multiple(f, m.get(key), what)            # blank already: say why
     return out
 
 
@@ -180,9 +225,9 @@ def _ev_figures(m, ccy, fx):
     eve, evs, pb = pos(m.get("enterprise_to_ebitda")), pos(m.get("enterprise_to_revenue")), pos(m.get("price_to_book"))
     out = {"mcap_usd": mc * rq / 1e9 if mc and rq else None, "ev_usd": None, "ev_ebitda": None, "ev_sales": None, "pb": None,
            "nd_ebitda": None, "note": None, "ev_q": None}
-    if mc and ev is not None and eve:
-        nd = (ev - mc) / (ev / eve) if ev else None   # net debt and EBITDA are both in the reporting currency: ratio is right as is
-        out["nd_ebitda"] = nd if nd is not None and abs(nd) < 30 else None
+    if mc and ev is not None and eve:                 # EBITDA = ev / eve, kept only when positive (the one multiple rule)
+        nd = (ev - mc) / (ev / eve) if ev and ev / eve > 0 else None   # both in the reporting currency: ratio right as is
+        out["nd_ebitda"] = nd
     if not f or f == q:                              # one currency (or unknown): Yahoo's figures stand, with the old sanity guard
         if mc and ev and not 0.2 < ev / mc < 5:
             out["nd_ebitda"] = None
@@ -205,8 +250,7 @@ def _ev_figures(m, ccy, fx):
         return out
     if whole:
         nd = (ev - mc * k) / (ev / eve) if eve else None
-        out.update(ev_usd=ev * rf / 1e9, ev_q=ev / k, ev_ebitda=eve, ev_sales=evs,
-                   nd_ebitda=nd if nd is not None and abs(nd) < 30 else None,
+        out.update(ev_usd=ev * rf / 1e9, ev_q=ev / k, ev_ebitda=eve, ev_sales=evs, nd_ebitda=nd,
                    note=f"P/B left out: book value is reported in {f}")
         return out
     ev_usd = mc * rq + (ev - mc) * rf                # market cap in dollars + net debt converted from the reporting currency
@@ -219,8 +263,11 @@ def _ev_figures(m, ccy, fx):
 
 
 def comps(symbol="AAPL", peers=None, exclude=None, **_):
-    """Comparable-company table for one ticker: valuation, margins, growth, returns, with the peer median. `exclude`
-    leaves tickers out of the peer set before any metric is fetched, so the pinned peer rows are over the rest only."""
+    """Comparable-company table for one ticker: valuation, margins, growth, returns, with the peer median. `peers` (a
+    comma-separated list) is taken as given and replaces the automatic set, so peers outside Yahoo's industry can be
+    compared; without it, _peers picks the same Yahoo industry within 50x of the company's size, falling back to the
+    same sector, then to the stocks investors also watch, when the industry gives fewer than five. `exclude` leaves
+    tickers out of the peer set before any metric is fetched, so the pinned peer rows are over the rest only."""
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
     custom = [p for p in C._syms(peers, 25) if p != sym]
     plist = custom or C._peers(sym)
@@ -287,7 +334,9 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         rows.append({
             "name": name, "symbol": s, "currency": ccy,
             "mcap_usd": e["mcap_usd"], "ev_usd": e["ev_usd"],
-            "pe": pos(m.get("pe_ratio")), "fwd_pe": pos(m.get("forward_pe")), "ev_ebitda": e["ev_ebitda"], "ev_sales": e["ev_sales"], "pb": e["pb"],
+            "pe": multiple("pe", m.get("pe_ratio"), s), "fwd_pe": (fpe := multiple("fwd_pe", m.get("forward_pe"), s)),
+            "peg": peg(fpe, m.get("earnings_growth"), s),
+            "ev_ebitda": e["ev_ebitda"], "ev_sales": e["ev_sales"], "pb": e["pb"],
             "gross_margin": m.get("gross_margin"), "ebitda_margin": m.get("ebitda_margin"), "op_margin": m.get("operating_margin"), "net_margin": m.get("profit_margin"),
             "rev_growth": m.get("revenue_growth"), "eps_growth": m.get("earnings_growth"), "roe": m.get("return_on_equity"), "nd_ebitda": nd,
             "div_yield": dy / 100 if dy is not None else None,                  # Yahoo now reports the dividend yield in percent
@@ -305,20 +354,29 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
     return out
 
 
-PEER_STATS = (("median", "Peer median"), ("mean", "Peer mean"), ("high", "Peer high"), ("low", "Peer low"))
+PEER_STATS = (("median", "Peer median"), ("trimmed", "Peer trimmed mean (20%)"), ("mean", "Peer mean"), ("high", "Peer high"),
+              ("low", "Peer low"))
+TRIM = 0.2                                            # share of the values left out at each end for the trimmed mean
+
+
+def trimmed_mean(vals, share=TRIM):
+    """Mean of sorted vals without floor(share x n) values at each end (the plain mean below five values at 20%)."""
+    k = int(len(vals) * share)
+    kept = vals[k:len(vals) - k] or vals
+    return sum(kept) / len(kept)
 
 
 def peer_stats(peers):
-    """Pinned summary rows over the peers only (never the subject): median, mean, high and low of each COMP_FIELDS
-    column, from its finite values; a column no peer has a value for stays blank. _stat names the statistic, so the
-    page can recompute the row when a peer is left out."""
+    """Pinned summary rows over the peers only (never the subject): median, 20% trimmed mean, mean, high and low of
+    each COMP_FIELDS column, from its finite values; a column no peer has a value for stays blank. _stat names the
+    statistic, so the page can recompute the row when a peer is left out."""
     out = [{"name": label, "symbol": "", "_pin": True, "_stat": stat} for stat, label in PEER_STATS]
     for f in COMP_FIELDS:
         vals = sorted(v for r in peers if (v := C.num(r.get(f))) is not None)
         if not vals:
             continue
         k = len(vals) // 2
-        got = {"median": vals[k] if len(vals) % 2 else (vals[k - 1] + vals[k]) / 2, "mean": sum(vals) / len(vals),
+        got = {"median": vals[k] if len(vals) % 2 else (vals[k - 1] + vals[k]) / 2, "trimmed": trimmed_mean(vals), "mean": sum(vals) / len(vals),
                "high": vals[-1], "low": vals[0]}
         for row in out:
             row[f] = got[row["_stat"]]

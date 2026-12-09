@@ -112,6 +112,7 @@ RENAMED_TABS = {
     "eq-calendar": {"new-filings": "corporate"},
     "macro-country": {"indicators": "imf-world-data", "world-data-fed": "imf-world-data"},
     "macro-us": {"productivity-costs": "jobs"},
+    "energy": {"global-supply-geopolitics": "global-supply-flows"},
     "banking": {"bank-reports-ffiec": "regulators-reports", "federal-reserve": "regulators-reports", "fed-banks": "regulators-reports"},
     "trade": {"freight-shipping-stocks": "chokepoints"},
     "spending": {"spending": "spending-awards", "recipients": "spending-awards"},

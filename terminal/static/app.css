@@ -187,6 +187,8 @@ body.grid-dragging iframe { pointer-events: none !important; }
 .tv td.imp-med { color: var(--warn); }
 .tv td.imp-low { color: var(--muted); }
 .tv td.imp-hol { color: var(--accent); }
+.tv td.sec-13d { color: var(--warn); font-weight: 600; }
+.tv td.has-tip { cursor: help; }
 .tv td.null { color: var(--axis); }
 .tv td.click { color: var(--accent); cursor: pointer; }
 .tv td.click:hover { text-decoration: underline; }
@@ -313,7 +315,9 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .mono { font-family: var(--mono); }
 .tv tr.hl td { background: #16263b; color: var(--text); font-weight: 600; }
 .tv tr.hl td.pin { background: #16263b; }
-.tv tr.pinrow td { background: var(--surface-2); color: var(--text); font-weight: 600; border-top: 1px solid var(--axis); }
+.tv tr.pinrow td { background: var(--surface-2); color: var(--text); font-weight: 600; border-top: 1px solid var(--hair); }
+.tv tr.pinrow.pin-first td, .tv tr.pinrow.pin-one td { border-top: 1px solid var(--axis); }
+.tv tr.pinrow.pin-sub td { font-weight: 500; color: var(--text-2); }
 .tv tr.pinrow.pin-one td { position: sticky; bottom: 0; z-index: 1; }
 .tv tr.pinrow.pin-one td.pin { z-index: 2; }
 .tv .comp-excl-btn { background: none; border: none; padding: 0 5px 0 0; margin: 0; cursor: pointer; color: var(--accent); font-size: 10px; line-height: 1; vertical-align: 1px; }
@@ -495,6 +499,8 @@ body.chat-dragging iframe, body.chat-dragging .plot, body.chat-dragging canvas {
 #chat-drawer .chat-npub { color: var(--text-2); }
 #chat-drawer .chat-check { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
 #chat-drawer .chat-check input[type=number] { width: 70px; }
+#chat-drawer .chat-sync { align-items: flex-start; cursor: pointer; }
+#chat-drawer .chat-sync input { margin-top: 2px; flex: none; }
 #chat-drawer .chat-note { padding: 2px 12px; }
 #chat-drawer .chat-note.bad { color: var(--down); }
 #chat-drawer .chat-empty { padding: 18px 12px; text-align: center; }
@@ -652,10 +658,22 @@ body.chat-dragging iframe, body.chat-dragging .plot, body.chat-dragging canvas {
 .chat-invite { margin: 6px 0; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--warn); border-radius: 4px; display: flex; flex-direction: column; gap: 4px; }
 .chat-invite-code { font-family: var(--mono); font-size: 11px; word-break: break-all; color: var(--text); user-select: all; }
 .chat-invite-room { flex: none; padding: 0 10px; }
+.chat-members { border-left-color: var(--accent); }
+.chat-member { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--hair); }
+.chat-member-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.chat-member-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-member-seen { font-size: 10.5px; }
+.chat-member-remove { flex: none; padding: 1px 8px; font-size: 11px; color: var(--down); border-color: color-mix(in srgb, var(--down) 45%, transparent); }
+.chat-member-remove:hover:not(:disabled) { background: color-mix(in srgb, var(--down) 12%, transparent); }
+.chat-row.read-only .chat-row-label { color: var(--muted); }
+.chat-row-readonly, .chat-read-only { flex: none; font-size: 10px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; white-space: nowrap; }
 .chat-room-bar { flex-wrap: wrap; }
 .chat-room-bar .chat-room-name { flex: 1; min-width: 80px; }
 .chat-room-acts { display: inline-flex; flex-wrap: wrap; gap: 2px; margin-left: auto; }
+.chat-room-acts .chat-moved-btn { color: var(--accent); font-weight: 600; }
 .chat-room-acts .chat-leave-delete { color: var(--down); }
+.chat-readonly-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 10px; background: var(--surface-2); border-bottom: 1px solid var(--hair); font-size: 11.5px; color: var(--text-2); flex: none; }
+.chat-readonly-banner .btn { padding: 1px 8px; font-size: 11px; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 @media (max-width: 480px) { #chat-drawer { width: 100vw; } }
 
 /* ---------- statement metadata: accounting standard, currency, unit, latest period (statements.js) ---------- */

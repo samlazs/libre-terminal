@@ -1,6 +1,8 @@
 """Cross-asset correlation and risk statistics, and the FX rate differential (Stage 3 3a, 14a).
 
-/x/correlation, /x/risk_stats: Yahoo Finance closes (split-adjusted, price return). Frequency "auto": daily returns on
+/x/correlation, /x/risk_stats: Yahoo Finance closes (split-adjusted). basis=price (default): price return; basis=total:
+stocks and funds with their cash distributions reinvested (core/series.total_return), indices, futures, currencies and
+coins stay on prices (they pay none); the answer's `basis` and convention say which. Frequency "auto": daily returns on
 common dates when every symbol closes in the same market; Friday (week-end) closes when the set mixes time zones, FX or
 24/7 crypto, because daily closes taken hours apart are not simultaneous. Simple returns. Annualised with 252 trading
 days (365 for a crypto-only daily set), 52 weeks or 12 months. Sharpe = (mean excess return per period x periods) /
@@ -26,6 +28,9 @@ FREQ_OPTIONS = [{"label": v, "value": k} for k, v in FREQS.items()]
 PERIODS = {"daily": 252, "weekly": 52, "monthly": 12}
 US_INDICES = {"^GSPC", "^NDX", "^DJI", "^RUT", "^IXIC", "^VIX", "^SPX"}
 YAHOO = C.src("Yahoo Finance", "daily closes (split-adjusted; price return)", "https://finance.yahoo.com/")
+YAHOO_TOTAL = C.src("Yahoo Finance", "daily closes (split-adjusted) with cash distributions reinvested (total return)",
+                    "https://finance.yahoo.com/")
+BASES = ("price", "total")
 TBILL = C.src("FRED", "DGS3MO: 3-month Treasury bill, constant maturity (risk-free rate for the Sharpe ratio)", "https://fred.stlouisfed.org/series/DGS3MO")
 
 
@@ -129,11 +134,35 @@ def _symbols(symbols, symbol=None, peers=None):
     return C._syms(symbols or DEFAULT, 20) or C._syms(DEFAULT, 20)
 
 
-def _load(syms, rng, today):
+def _basis(basis):
+    b = str(basis or "price").strip().lower()
+    if b not in BASES:
+        raise C.CompositeError(f"Unknown basis {basis!r}: price or total.", kind="input")
+    return b
+
+
+def _load(syms, rng, today, basis="price"):
+    """(range, start, {symbol: [(date, close)]}, price-only symbols): on the total basis a stock's or fund's closes carry
+    its distributions reinvested from the first close kept; the rest stay on prices (listed)."""
     rng = rng if rng in RANGES else "1Y"
     start = C.minus_months(today, RANGES[rng])
     hist = C.history(syms, start - dt.timedelta(days=10)) or {}
-    return rng, start, {s: [(d, v) for d, v in (hist.get(s) or []) if v and d >= (start - dt.timedelta(days=7)).isoformat()] for s in syms}
+    series = {s: [(d, v) for d, v in (hist.get(s) or []) if v and d >= (start - dt.timedelta(days=7)).isoformat()] for s in syms}
+    price_only = []
+    if basis == "total":
+        divs = getattr(hist, "divs", {}) or {}
+        for s in syms:
+            if C.is_security(s):
+                series[s] = C.total_return(series[s], divs.get(s))
+            else:
+                price_only.append(s)
+    return rng, start, series, price_only
+
+
+def _basis_text(basis, price_only):
+    if basis == "price":
+        return "price change (distributions not included)"
+    return "total return (distributions reinvested)" + (f"; price only (no distributions): {', '.join(price_only)}" if price_only else "")
 
 
 def _freq(freq, syms):
@@ -149,12 +178,13 @@ def _aligned(series, freq):
     return {s: [r[d] for d in common] for s, r in rets.items()}, common
 
 
-def correlation(symbols=DEFAULT, range="1Y", freq="auto", today=None, **_):
+def correlation(symbols=DEFAULT, range="1Y", freq="auto", today=None, basis="price", **_):
     today = today or dt.date.today()
+    basis = _basis(basis)
     syms = _symbols(symbols)
     if len(syms) < 2:
         raise C.CompositeError("Give at least two symbols.")
-    rng, start, series = _load(syms, range, today)
+    rng, start, series, price_only = _load(syms, range, today, basis)
     f, why = _freq(freq, syms)
     al, dates = _aligned(series, f)
     names = [s for s in syms if s in al]
@@ -171,17 +201,19 @@ def correlation(symbols=DEFAULT, range="1Y", freq="auto", today=None, **_):
     lay["xaxis"] = {"side": "bottom", "automargin": True}
     missing = [s for s in syms if s not in al]
     lay["annotations"] = [C._note(f"Correlation of {why.split(':')[0]} returns, {len(dates)} periods {dates[0]} to {dates[-1]} · {why}"
-                                  + (f" · no prices: {', '.join(missing)}" if missing else ""))]
-    return {"data": [trace], "layout": lay, "sources": [YAHOO], "controls": {"ranges": list(RANGES), "range": rng},
+                                  + f" · {_basis_text(basis, price_only)}" + (f" · no prices: {', '.join(missing)}" if missing else ""))]
+    return {"data": [trace], "layout": lay, "sources": [YAHOO_TOTAL if basis == "total" else YAHOO], "basis": basis,
+            "controls": {"ranges": list(RANGES), "range": rng},
             "as_of": dates[-1]}                  # the last return date every symbol shares
 
 
-def risk_stats(symbols=DEFAULT, benchmark="SPY", range="1Y", freq="auto", symbol=None, peers=None, today=None, **_):
+def risk_stats(symbols=DEFAULT, benchmark="SPY", range="1Y", freq="auto", symbol=None, peers=None, today=None, basis="price", **_):
     today = today or dt.date.today()
+    basis = _basis(basis)
     syms = _symbols(symbols, symbol, peers)
     bench = (C._syms(benchmark, 1) or ["SPY"])[0]
     allsyms = list(dict.fromkeys(syms + [bench]))
-    rng, start, series = _load(allsyms, range, today)
+    rng, start, series, price_only = _load(allsyms, range, today, basis)
     f, why = _freq(freq, allsyms)
     per = PERIODS[f]
     if f == "daily" and all(market_of(s) == "crypto" for s in allsyms):
@@ -223,9 +255,10 @@ def risk_stats(symbols=DEFAULT, benchmark="SPY", range="1Y", freq="auto", symbol
         raise C.CompositeError("Too few common prices to compute risk statistics.")
     n = max((r["periods"] for r in rows), default=0)
     conv = (f"{why}; up to {n} periods; Sharpe vs average 3M T-bill {rf * 100:.2f}%" if rf is not None else f"{why}; Sharpe not computed (3M T-bill not answered)") + \
-        f"; beta vs {bench}; return = price change over the window ({rng})"
+        f"; beta vs {bench}; return = {_basis_text(basis, price_only)} over the window ({rng})"
     # the newest close among the price series the statistics were computed from
-    return {"results": rows, "sources": [YAHOO, TBILL], "convention": conv, "as_of": C.newest_date(series[s][-1][0] for s in rets if series.get(s))}
+    return {"results": rows, "sources": [YAHOO_TOTAL if basis == "total" else YAHOO, TBILL], "convention": conv, "basis": basis,
+            "as_of": C.newest_date(series[s][-1][0] for s in rets if series.get(s))}
 
 
 # ---------------------------------------------------------------- FX: spot vs 2-year yield differential

@@ -172,7 +172,7 @@ window.T = window.T || {};
   /** The chat on screen, if any, and whether a message may be posted to it. */
   function viewRoom() { return C.tab === "room" ? roomOf(C.roomId) : null; }
   function viewCanPost() {
-    if (C.tab === "room") { var r = viewRoom(); return !!(r && r.open && !r.locked); }
+    if (C.tab === "room") { var r = viewRoom(); return !!(r && r.open && !r.locked && !r.read_only); }
     if (C.tab === "dms") return !!C.peer && dmsOpen() && !C.reqView;
     return false;
   }
@@ -501,7 +501,8 @@ window.T = window.T || {};
     if (refs.cardBtn) refs.cardBtn.disabled = !okc;
     refs.compose.classList.toggle("off", !okc);
     refs.input.placeholder = !unlocked() ? "Create or unlock a key to post" : allDown() ? "Waiting for a relay…"
-      : C.tab === "dms" ? "Message " + nameOf(C.peer) + " (end-to-end encrypted)" : r && r.locked ? "Unlock your key to use this room"
+      : C.tab === "dms" ? "Message " + nameOf(C.peer) + " (end-to-end encrypted)"
+      : r && r.read_only ? "Read-only: the owner moved this room to a new one" : r && r.locked ? "Unlock your key to use this room"
       : r && isGlobal(r) ? "Message the lobby (a short proof of work runs before each post)"
       : r ? "Message " + roomLabel(r) : "Open a chat to post";
     if (refs.replyBar) {
@@ -816,7 +817,7 @@ window.T = window.T || {};
     rs.forEach(function (r) {
       var row = chatRow({
         key: r.id, label: roomLabel(r), tag: isGlobal(r) ? "lobby" : r.kind === "private" ? "private" : "named room",
-        room: r, open: !!r.open, locked: !!r.locked, unread: +r.unread || 0, mentions: +r.mentions || 0,
+        room: r, open: !!r.open, locked: !!r.locked, readOnly: !!r.read_only, unread: +r.unread || 0, mentions: +r.mentions || 0,
         enter: function () { enterRoom(r.id, true); }
       });
       if (!matches(roomLabel(r))) row.classList.add("hidden");
@@ -952,7 +953,7 @@ window.T = window.T || {};
     rs.forEach(function (r) {
       list.appendChild(make({
         key: r.id, label: roomLabel(r), tag: r.kind === "private" ? "private" : r.kind === "named" ? "named room" : "",
-        room: r, open: !!r.open, locked: !!r.locked, notify: notifyValue(r.notify_closed), unread: +r.unread || 0, mentions: +r.mentions || 0,
+        room: r, open: !!r.open, locked: !!r.locked, readOnly: !!r.read_only, notify: notifyValue(r.notify_closed), unread: +r.unread || 0, mentions: +r.mentions || 0,
         enter: function () { enterRoom(r.id, true); },
         toggle: function (on) { setRoomOpen(r.id, on); },
         setNotify: function (v) { return api("POST", "/api/chat/rooms", { action: "notify", room_id: r.id, notify_closed: v }).then(function (j) { applyRooms(j); }); }
@@ -968,7 +969,7 @@ window.T = window.T || {};
   }
   /** Chats tab row: the whole row enters the chat; a closed chat is opened first. */
   function chatRow(o) {
-    var row = el("div", "chat-row" + (o.open ? "" : " closed"));
+    var row = el("div", "chat-row" + (o.open ? "" : " closed") + (o.readOnly ? " read-only" : ""));
     row.setAttribute("role", "listitem");
     row.dataset.chat = o.key;
     var top = el("div", "chat-row-top");
@@ -976,6 +977,7 @@ window.T = window.T || {};
     name.appendChild(el("span", "chat-row-label", o.label));
     if (o.locked) name.appendChild(lockMark());
     if (o.tag) name.appendChild(el("span", "chat-row-kind", o.tag));
+    if (o.readOnly) name.appendChild(el("span", "chat-row-readonly", "read-only"));
     if (!o.open) name.appendChild(el("span", "chat-row-state", "closed"));
     top.appendChild(name);
     if (o.unread > 0) {
@@ -993,7 +995,7 @@ window.T = window.T || {};
   }
   /** Settings row: open/closed state switch and notify-while-closed. */
   function manageRow(o) {
-    var row = el("div", "chat-row chat-mrow" + (o.open ? "" : " closed"));
+    var row = el("div", "chat-row chat-mrow" + (o.open ? "" : " closed") + (o.readOnly ? " read-only" : ""));
     row.setAttribute("role", "listitem");
     row.dataset.chat = o.key;
     var top = el("div", "chat-row-top");
@@ -1001,6 +1003,7 @@ window.T = window.T || {};
     name.appendChild(el("span", "chat-row-label", o.label));
     if (o.locked) name.appendChild(lockMark());
     if (o.tag) name.appendChild(el("span", "chat-row-kind", o.tag));
+    if (o.readOnly) name.appendChild(el("span", "chat-row-readonly", "read-only"));
     top.appendChild(name);
     var nl = el("span", "chat-row-notify");
     var sel = el("select", "chat-notify");
@@ -1121,6 +1124,57 @@ window.T = window.T || {};
     slot.appendChild(p);
   }
 
+  // ---------------------------------------------------------------- members of a private room (owner only)
+  function fetchMembers(r) {
+    if (refs.invite && refs.invite.querySelector(".chat-members")) { hideInvite(); return Promise.resolve(null); }
+    var seq = ++inviteSeq, slot = refs.invite;
+    return api("POST", "/api/chat/rooms", { action: "members", room_id: r.id }).then(function (j) {
+      if (seq !== inviteSeq || !C.open || !slot || refs.invite !== slot || !slot.isConnected) return;
+      showMembers(r, j && Array.isArray(j.members) ? j.members : []);
+    }).catch(function (err) { say(errText(err, "Could not list the members."), true); });
+  }
+  function showMembers(r, members) {
+    var slot = refs.invite;
+    if (!slot) return;
+    hideInvite();
+    var p = el("div", "chat-invite chat-members");
+    p.appendChild(el("div", "chat-label", "Members seen posting · " + roomLabel(r)));
+    if (!members.length) p.appendChild(el("div", "muted small", "Nobody else has posted here yet."));
+    members.forEach(function (m) {
+      if (!HEX64.test(String(m.pubkey || ""))) return;
+      var row = el("div", "chat-member");
+      var info = el("div", "chat-member-info");
+      info.appendChild(el("span", "chat-member-name", nameOf(m.pubkey)));
+      if (m.last_ts) info.appendChild(el("span", "chat-member-seen muted small", "last posted " + when(m.last_ts)));
+      row.appendChild(info);
+      row.appendChild(btn("Remove", "btn chat-member-remove", function () { removeMember(r, m.pubkey); }, "Move everyone else to a new room without this member"));
+      p.appendChild(row);
+    });
+    p.appendChild(el("div", "muted small", "Removing someone creates a new room for the others and leaves this one read-only. Members who never posted are not listed and are not moved: send them a fresh invite."));
+    var done = el("div", "chat-contact-btns");
+    done.appendChild(btn("Done", "btn chat-invite-done", hideInvite, "Hide the members"));
+    p.appendChild(done);
+    slot.appendChild(p);
+  }
+  function removeMember(r, pk) {
+    if (!window.confirm("Remove " + nameOf(pk) + " from " + roomLabel(r) + "? Everyone else seen posting moves to a new room; this one becomes read-only.")) return Promise.resolve(null);
+    var btns = refs.invite ? Array.prototype.slice.call(refs.invite.querySelectorAll(".chat-member-remove")) : [];
+    btns.forEach(function (b) { b.disabled = true; });
+    return api("POST", "/api/chat/rooms", { action: "remove_member", room_id: r.id, pubkey: pk }).then(function (j) {
+      applyRooms(j);
+      hideInvite();
+      var moved = j && j.room && j.room.id;
+      var failed = j && Array.isArray(j.failed) ? j.failed.length : 0;
+      if (moved && roomOf(moved)) enterRoom(moved, true); else render();
+      say("Moved to a new room." + (failed ? " " + failed + " member(s) could not be told." : "") + (j && j.note ? " " + j.note : ""), !!failed);
+      return j;
+    }).catch(function (err) {
+      btns.forEach(function (b) { b.disabled = false; });
+      say(errText(err, "Could not remove the member."), true);
+      return null;
+    });
+  }
+
   // ---------------------------------------------------------------- room view bar
   function roomBar(b) {
     var r = viewRoom();
@@ -1129,8 +1183,11 @@ window.T = window.T || {};
     var nm = el("span", "chat-thread-name chat-room-name", roomLabel(r));
     bar.appendChild(nm);
     if (r.locked) bar.appendChild(lockMark());
+    if (r.read_only) bar.appendChild(el("span", "chat-read-only", "read-only"));
     var acts = el("span", "chat-room-acts");
-    if (r.kind === "private") acts.appendChild(btn("Invite code", "chat-act chat-invite-btn", function () { fetchInvite(r); }, "Show this private room's invite code"));
+    if (r.read_only && roomOf(r.moved_to)) acts.appendChild(btn("Go to the new room", "chat-act chat-moved-btn", function () { enterRoom(r.moved_to, true); }, "The owner moved this room's members there"));
+    if (r.kind === "private" && !r.read_only) acts.appendChild(btn("Invite code", "chat-act chat-invite-btn", function () { fetchInvite(r); }, "Show this private room's invite code"));
+    if (r.kind === "private" && r.is_owner && !r.read_only && !r.locked) acts.appendChild(btn("Members", "chat-act chat-members-btn", function () { fetchMembers(r); }, "Members seen posting; remove one"));
     acts.appendChild(btn("Close", "chat-act chat-room-close", function () { setRoomOpen(r.id, false); }, "Close this chat: stop receiving its messages"));
     if (removable(r)) {
       acts.appendChild(btn("Leave", "chat-act chat-leave", function () { leaveRoom(r, false); }, "Remove this room from your list (history stays on this computer)"));
@@ -1138,6 +1195,12 @@ window.T = window.T || {};
     }
     bar.appendChild(acts);
     b.appendChild(bar);
+    if (r.read_only) {
+      var ro = el("div", "chat-readonly-banner");
+      ro.appendChild(el("span", "", "This room is read-only — members moved to a new room."));
+      if (roomOf(r.moved_to)) ro.appendChild(btn("Open new room →", "btn chat-moved-inline", function () { enterRoom(r.moved_to, true); }, "Switch to the new room"));
+      b.appendChild(ro);
+    }
     refs.invite = el("div", "chat-invite-slot chat-invite-room");
     b.appendChild(refs.invite);
   }
@@ -1858,6 +1921,26 @@ window.T = window.T || {};
     }, "Copy your npub (public: safe to share)"));
     kf.appendChild(el("div", "muted small", "Your name is shown at the top of the chat; click it to change it."));
     prof.appendChild(kf);
+    // other devices of this key
+    var sf = el("div", "chat-form chat-sync-form");
+    sf.appendChild(el("div", "chat-label", "Other devices"));
+    var sl = el("label", "chat-check chat-sync");
+    var scb = document.createElement("input"); scb.type = "checkbox"; scb.checked = id.sync_devices !== false;
+    sl.appendChild(scb);
+    sl.appendChild(document.createTextNode(" Keep my other devices in step (contacts, mutes, rooms, request setting, card)"));
+    sf.appendChild(sl);
+    sf.appendChild(el("div", "muted small", "Sent end-to-end encrypted to your own key, like a copy of a message to yourself; only devices holding this key can read it."));
+    scb.addEventListener("change", function () {
+      scb.disabled = true;
+      api("POST", "/api/chat/settings", { sync_devices: scb.checked }).then(function (s2) {
+        say("Saved.");
+        applyState(s2);
+        var cur = identity();
+        scb.checked = !cur || cur.sync_devices !== false;
+        scb.disabled = false;
+      }).catch(function (err) { say(errText(err, "Could not save this setting."), true); render(true); });
+    });
+    prof.appendChild(sf);
     // export
     var ex = el("div", "chat-form");
     ex.appendChild(el("div", "chat-label", "Back up your key (encrypted)"));

@@ -416,6 +416,10 @@ for tc, ok, what in (({"title": "mcp__libre-terminal__calc", "kind": "other"}, T
                        "rawInput": {"ServerName": "libre-terminal", "ToolName": "calc"}},
                       False, "call_mcp_tool with file locations"),
                      ({"title": "MCP Tool find_widgets", "kind": "execute"}, False, "bare MCP Tool title on execute without call_mcp_tool"),
+                     ({"name": "run_command", "kind": "execute",
+                       "title": r"Get-ChildItem C:\agy-data\mcp\libre-terminal",
+                       "rawInput": {"CommandLine": r"Get-ChildItem C:\agy-data\mcp\libre-terminal"}},
+                      False, "shell Get-ChildItem on MCP schema directory strictly refused"),
                      ({}, False, "empty tool call")):
     allowed, result = acp_client.permission_decision({"toolCall": tc, "options": opts})
     want = "y" if ok else "n"
@@ -461,7 +465,7 @@ turn = service.new_turn(wid, port)
 tok = turn.token
 call = {"name": "calc", "arguments": {"expression": "2 * 21"}}
 code, hs, j = full("POST", "/api/ai/turn/tool", call, {"X-LT-Turn-Token": tok})
-check(code == 200 and j["result"]["result"] == 42.0 and j["tool_call_id"] == "t1" and hs.get("cache-control") == "no-store", "valid token: the call runs")
+check(code == 200 and j["result"]["result"] == 42.0 and j["tool_call_id"] == f"t{turn.ctx.id_base + 1}" and hs.get("cache-control") == "no-store", "valid token: the call runs")
 for hdrs, want, what in (({}, 401, "no token"), ({"X-LT-Turn-Token": "x" * 43}, 401, "wrong token"),
                          ({"X-LT-Turn-Token": tok[:-1]}, 401, "truncated token"), ({"X-LT-Turn-Token": tok + "A"}, 401, "extended token"),
                          ({"Authorization": f"Bearer {tok}"}, 401, "token in another header")):
@@ -486,10 +490,27 @@ service.end_turn(turn)
 code, _, j = full("POST", "/api/ai/turn/tool", call, {"X-LT-Turn-Token": tok})
 check(code == 401, "replay after the turn ended: 401 (revoked)")
 turn2 = service.new_turn(ws2["id"], port)
-for _ in range(service.MAX_TOOL_CALLS):
+turn2.ctx.data_calls = service.MAX_TOOL_CALLS
+code, _, j = full("POST", "/api/ai/turn/tool", {"name": "company_snapshot", "arguments": {"symbol": "MSFT"}}, {"X-LT-Turn-Token": turn2.token})
+check(code == 429 and turn2.ctx.calls == 0, "data calls per turn are capped (refused before any request)")
+check(service.tool_call(turn2.token, "calc", {"expression": "1"})["is_error"] is False, "calc is outside the data budget")
+for _ in range(service.MAX_ALL_CALLS - 1):
     service.tool_call(turn2.token, "calc", {"expression": "1"})
 code, _, j = full("POST", "/api/ai/turn/tool", call, {"X-LT-Turn-Token": turn2.token})
-check(code == 429, "tool calls per turn are capped")
+check(code == 429 and turn2.ctx.calls == service.MAX_ALL_CALLS, "every call counts toward the overall cap")
+import concurrent.futures as _cf
+turn3 = service.new_turn(wid, port)
+turn3.ctx.data_calls = service.MAX_TOOL_CALLS - 1
+def _try(_):
+    try:
+        return turn3.ctx.next_id("company_snapshot")
+    except tools.BudgetExceeded:
+        return None
+with _cf.ThreadPoolExecutor(8) as ex:
+    got = list(ex.map(_try, range(8)))
+check(sum(g is not None for g in got) == 1 and turn3.ctx.data_calls == service.MAX_TOOL_CALLS,
+      f"concurrent calls at the edge of the budget: exactly one runs ({got})")
+service.end_turn(turn3)
 service.end_turn(turn2)
 check(redact.contains_secret(tok), "turn tokens are registered with redact")
 

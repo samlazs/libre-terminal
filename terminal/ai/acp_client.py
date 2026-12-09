@@ -41,6 +41,14 @@ TOOL_PREFIX = f"mcp__{MCP_NAME}__"
 CLIENT_CAPABILITIES: dict = {}            # no fs, no terminal: the agent gets nothing of this computer through the client
 ACP_PROTOCOL = 1
 TURN_TIMEOUT = 180.0
+MAX_DENY_RETRIES = 2
+_DENY_RECOVERY_PROMPT = (
+    "Your previous tool call was refused because this client only permits libre-terminal MCP tools "
+    "(shell/terminal commands, directory listing, filesystem access, and external tools are always refused). "
+    "Do not call any shell, filesystem, or non-libre-terminal tool again. "
+    "Answer the user's request directly using only libre-terminal MCP tools "
+    "(via call_mcp_tool with ServerName \"libre-terminal\" and the tool signatures already provided)."
+)
 MCP_SERVER = Path(__file__).resolve().parent.parent / "mcp_server.py"
 _DENY_KINDS = frozenset({"edit", "delete", "move", "execute", "switch_mode"})
 _CALL_MCP_DENY_KINDS = frozenset({"edit", "delete", "move", "switch_mode"})
@@ -55,7 +63,7 @@ _LT_SERVERS = frozenset({"libre-terminal", "libre_terminal"})
 _FORBIDDEN_INPUT_KEYS = frozenset({"command", "CommandLine", "cmd", "script", "argv", "file_path", "filepath"})
 _VERB_RE = re.compile(r"^(?:run|call|use)\s+", re.I)
 _MCP_TITLE_RE = re.compile(r"^MCP\s+Tool\s+", re.I)
-_MCP_SCHEMA_PATH_RE = re.compile(r"/mcp/(?:libre-terminal|libre_terminal)/[A-Za-z0-9_.-]+\.json$", re.I)
+_MCP_SCHEMA_PATH_RE = re.compile(r"/mcp/(?:libre-terminal|libre_terminal)/(?:[A-Za-z0-9_.-]+\.json|instructions\.md)$", re.I)
 _TRAIL_ARGS_RE = re.compile(r"\s*\([^)]*\)$")
 _ACP_STATUS = {"pending": "pending", "in_progress": "running", "completed": "done", "failed": "error", "cancelled": "error"}
 _STRIP_ENV_PREFIXES = ("T3_ACP_MCP_", "T3CODE_", "ANTIGRAVITY_LS_")
@@ -125,6 +133,24 @@ def cleanup_workdir(folder: Path | None = None) -> None:
 def mcp_server_entry() -> dict:
     """How a CLI starts Libre Terminal's MCP server: this Python and terminal/mcp_server.py, no secret anywhere."""
     return {"command": sys.executable, "args": [str(MCP_SERVER)]}
+
+
+def acp_tool_catalog() -> str:
+    """Compact signature list of every libre-terminal MCP tool so lazy-MCP CLIs never need to browse schema files."""
+    lines = ["Available libre-terminal MCP tools (* = required):"]
+    for name in sorted(_KNOWN_LT_TOOLS):
+        spec = mcp_server._spec(name)
+        props, req = (spec[2] or {}), set(spec[3] or ())
+        parts = []
+        for k, v in props.items():
+            t = v.get("type", "")
+            if isinstance(t, list):
+                t = "|".join(str(x) for x in t)
+            enum = v.get("enum")
+            extra = f"({'|'.join(map(str, enum))})" if enum and len(enum) <= 6 else ""
+            parts.append(f"{k}{'*' if k in req else ''}:{t}{extra}")
+        lines.append(f"- {name}({', '.join(parts)})")
+    return "\n".join(lines)
 
 
 def write_mcp_config(folder: Path) -> Path:
@@ -414,7 +440,7 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
         p.send({"jsonrpc": "2.0", "id": next_id[0], "method": method, "params": params})
         return next_id[0]
 
-    state = {"session": None, "pre_prompt": []}
+    state = {"session": None, "pre_prompt": [], "perm_denied_round": 0, "deny_retries": 0}
 
     def send_next_or_prompt():
         if state["pre_prompt"]:
@@ -443,6 +469,7 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
                 if method == "session/request_permission":
                     allowed, result = permission_decision(msg.get("params"))
                     if not allowed:
+                        state["perm_denied_round"] += 1
                         tc = (msg.get("params") or {}).get("toolCall") if isinstance((msg.get("params") or {}).get("toolCall"), dict) else {}
                         meta = tc.get("_meta") if isinstance(tc.get("_meta"), dict) else {}
                         denied.append(str(tc.get("title") or tc.get("kind") or "tool")[:120])
@@ -507,7 +534,17 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
                 elif what_req in ("session/set_model", "session/set_config_option"):
                     send_next_or_prompt()
                 elif what_req == "session/prompt":
-                    stop_reason = res.get("stopReason") or "end_turn"
+                    stop_r = res.get("stopReason") or "end_turn"
+                    if (state["perm_denied_round"] > 0 and state["session"] and state["deny_retries"] < MAX_DENY_RETRIES
+                            and (not "".join(text).strip() or stop_r == "cancelled")
+                            and (cancel is None or not cancel.is_set()) and time.monotonic() < deadline):
+                        state["deny_retries"] += 1
+                        state["perm_denied_round"] = 0
+                        log("acp_deny_retry", attempt=state["deny_retries"], stop_reason=stop_r, denied=denied[-5:])
+                        request("session/prompt", {"sessionId": state["session"],
+                                                   "prompt": [{"type": "text", "text": _DENY_RECOVERY_PROMPT}]})
+                        continue
+                    stop_reason = stop_r
                     break
         if stopped == "cancelled" and state["session"]:
             try:

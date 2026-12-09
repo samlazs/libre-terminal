@@ -177,8 +177,8 @@ DASHBOARDS = [
           rows=[[X("comps", 40, 16, title="Comparable companies")]]),
         T("Price & Peers", rows=[[X("chart", 40, 24, compare="^GSPC", view="pct", period="1Y")],
                                  [X("comps", 40, 18)], [W("equity/fundamental/metrics", 20, 14), W("equity/price/quote", 20, 14)],
-                                 [W("equity/profile", 20, 14, title="Company profile"), W("x:risk_stats", 20, 14, wid="x_peer_risk")]],
-          auto=["yfinance/asset_info/view", "equity/price/historical", "equity/compare/peers", "equity/compare/groups", "equity/price/nbbo"]),
+                                 [W("x:risk_stats", 40, 14, wid="x_peer_risk")]],
+          auto=["equity/price/historical", "equity/compare/peers", "equity/compare/groups", "equity/price/nbbo", W("equity/profile", title="Company profile"), "yfinance/asset_info/view"]),
         # the three statements (SEC filings for U.S. filers, Yahoo elsewhere, with an LTM / MRQ column beside the fiscal years),
         # then segment revenue from SEC filings (keyless, U.S. filers; the former Segments & KPIs tab, layout review 1.2); the
         # KPI endpoints after it need legacy V4 (FMP / Intrinio)
@@ -206,7 +206,8 @@ DASHBOARDS = [
         T("Ownership & Insiders", auto=["yfinance/ownership/major", "yfinance/ownership/institutional", "yfinance/ownership/mutual_fund", "equity/ownership/insider_trading",
                                          "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/institutional", "equity/ownership/major_holders", "sec/beneficial_ownership",
                                          "equity/fundamental/management", "equity/fundamental/management_compensation", "sec/executive_compensation", "sec/management_profiles",
-                                         "sec/pay_versus_performance"]),
+                                         "sec/pay_versus_performance",
+                                         W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)")]),
         T("Shorts & Dark Pool", rows=[[W("x:short_volume", 20, 18, wid="x_short_volume", title="Daily Short Volume (FINRA Reg SHO)"),
                                        W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")]],
           auto=["equity/shorts/*", "equity/darkpool/otc"]),
@@ -225,24 +226,23 @@ DASHBOARDS = [
                 W("sec/section_markdown", wid="sec_disclosures_sec_obb"),
                 W("sec/section_markdown", wid="sec_legal_proceedings_sec_obb"),
             ], w=20, h=16, first="sec_risk_factors_sec_obb"), W("sec/exhibit", 20, 16)],
-            [W("sec/standardized_statement", 20, 16, wid="sec_income_statement_facts_sec_obb"),
-             W("sec/standardized_statement", 20, 16, wid="sec_balance_sheet_facts_sec_obb")],
-            [W("sec/standardized_statement", 20, 16, wid="sec_cash_flow_facts_sec_obb"), W("sec/as_filed_statement", 20, 16)],
+            [W("sec/as_filed_statement", 40, 16)],        # the SEC income, balance and cash flow statements are the Source menu of Financials (layout review 2.5)
         ], auto=[W("nasdaq/equity/filings_viewer", 20, 16), W("equity/compare/company_facts", 20, 16), "equity/fundamental/reported_financials"]),
     ], groups=[SYMBOL, REPORT], more=["equity/fundamental/*"]),
 
     D("eq-screen", "Screeners & Movers", "equities", "Find stocks: screeners, daily movers, sectors and industries, relative rotation, symbol lookup.", [
         # layout review 1.3: today's movers (an 18-row strip) on top of the screeners, one tab instead of two
-        T("Screener & Movers", rows=[MOVERS(18), [W("yfinance/screener_builder/view", 40, 30)], [W("equity/screener", 40, 20, provider="finviz")]],
+        T("Screener & Movers", rows=[MOVERS(18), [W("yfinance/screener_builder/view", 40, 30)], [W("equity/screener", 40, 20, provider="finviz")],
+                                     [W("x:insider_buys", 40, 18, wid="x_insider_buys", title="Latest insider buys over $100k (Form 4, all companies)")]],
           auto=["re:equity/discovery/(?!filings|latest|gainers|losers|active).*", "equity/market_snapshots"]),
         T("Sectors & Industries", rows=[[X("perf_bars", 13, 18, preset="us_sectors"), X("board", 14, 18, preset="us_sectors"), X("board", 13, 18, preset="us_industries")]],
           auto=["yfinance/sectors/*", "yfinance/industry/*"]),
         T("Themes", rows=[[X("perf_bars", 13, 22, preset="themes", period="1M"), X("board", 27, 22, preset="themes")],
                           [X("board", 14, 24, preset="ai_complex"), X("board", 13, 24, preset="datacenter_power"), X("board", 13, 24, preset="private_markets")],
-                          [C("hyperscalers", "capex", 20, 18, period="ttm"), C("hyperscalers", "debt", 20, 18)],
+                          [C("hyperscalers", "capex", 14, 18, period="ttm"), C("hyperscalers", "debt", 13, 18), C("megacaps", "buybacks", 13, 18, period="ttm")],
                           [METRICS(HYPERSCALERS, "Valuation and margins: AI hyperscalers"), METRICS("NVDA,AVGO,AMD,MU,INTC,QCOM,TXN", "Valuation and margins: semiconductors")],
-                          [X("board", 16, 18, preset="defense"), PERF("ITA,EUAD,XAR,SPY", "3Y", w=12, h=18, title="Normalized Performance: defense vs market"), M("defense_spending", 12, 18, since="2005")],
-                          [X("board", 20, 18, preset="banks"), M("tech_investment", 20, 18)]]),
+                          [X("board", 20, 18, preset="defense"), PERF("ITA,EUAD,XAR,SPY", "3Y", w=20, h=18, title="Normalized Performance: defense vs market")],     # defense spending: Government Finance; tech investment: U.S. Economy (layout review 2.5)
+                          [X("board", 40, 18, preset="banks")]]),
         # lookups and the institutional / insider searches: reference tools, all on one tab
         T("Lookup & Reference", auto=[W("equity/search", params={"query": "apple"}), W("yfinance/search", params={"query": "apple"}), W("nasdaq/markets/quotes", params={"symbol": "AAPL,MSFT,NVDA,AMZN,GOOGL"}),
                                        "equity/ownership/form_13f", "sec/institutions_search", "equity/ownership/government_trades", "regulators/sec/institutions_search",
@@ -322,10 +322,12 @@ DASHBOARDS = [
                               M("euro_spreads", 20, 16, since="2015")]],
           auto=["fixedincome/rate/estr", "fixedincome/rate/ecb", W("ecb/mfi_interest_rates", params={"symbol": "household_loans_for_house_purchase"})], groups=[]),
         # SOFR and fed funds as cards; every other money-market and policy rate in one library card
+        # backlog 7: funding stress (SOFR tail over IORB, percentile width) and repo by segment (OFR), after the existing cards (ids kept)
         T("Money Markets", rows=[[M("policy_corridor", 20, 16, since="2022"), M("fed_liquidity", 20, 16)], [M("fed_balance_sheet", 13, 16), M("cb_balance_sheets", 14, 16, since="2019"), M("money_supply", 13, 16)],
                                  [W("fixedincome/rate/sofr", 13, 18), W("fixedincome/rate/effr", 13, 18),
                                   LIB("Money-market and policy rates", ["fixedincome/rate/*"], 14, 18, first="fixedincome/rate/iorb")]],
-          auto=["fixedincome/corporate/commercial_paper", W("federal_reserve/money_market_funds", title="Money market fund holdings (USD)")], groups=[]),
+          auto=["fixedincome/corporate/commercial_paper", W("federal_reserve/money_market_funds", title="Money market fund holdings (USD)"),
+                X("sofr_spreads", 20, 16), X("ofr_repo", 20, 16), "economy/money_measures"], groups=[]),      # Money Measures: from Money & Banking (layout review 2.3)
         # review G2: the curves open as curves (rate in percent by tenor in years), not as dense tables
         T("Swaps & OIS", auto=[W("cftc/ois_curve", plot={"x": "tenor_years", "ys": ["rate"], "split": "", "type": "line"}),
                                W("cftc/ois_forward_curve", plot={"x": "start_years", "ys": ["forward_rate"], "split": "", "type": "line"}), "cftc/ois_curve_history", W("cftc/ois_policy_path", sort="start_date:asc"), "cftc/swap_summary", "cftc/swap_valuation", "cftc/swap_trades", "cftc/historical_fixings"], groups=[]),
@@ -348,15 +350,17 @@ DASHBOARDS = [
         T("Spreads", groups=[], rows=[[M("credit_spreads", 14, 16, since="2019"), M("ig_by_rating", 13, 16, since="2023"), M("hy_by_rating", 13, 16, since="2023")],
                            [X("cds_indices", 14, 16), X("cds_history", 13, 16), M("credit_regions", 13, 16, since="2023")],
                            [X("board", 14, 18, preset="fixed_income"), PERF("LQD,HYG,EMB,BKLN,TLT", "1Y", w=26, h=18, title="Normalized Performance: credit vs Treasuries")]],
-          auto=["fixedincome/bond_indices", W("fixedincome/corporate/hqm", plot={"x": "maturity", "ys": ["rate"], "split": "", "type": "line"}), "fixedincome/corporate/spot_rates", "fixedincome/mortgage_indices", "cftc/cds_index_trades"]),
+          auto=["fixedincome/bond_indices", "fixedincome/mortgage_indices", "cftc/cds_index_trades"]),
         T("Private Credit & Loans", groups=[], rows=[[X("board", 15, 26, preset="private_markets"), PERF("BIZD,BKLN,JAAA,HYG,PSP", "3Y", w=25, h=26, title="Normalized Performance: BDCs, loans, CLOs, high yield, listed PE")],
-                                          [M("bank_lending", 14, 18), C("alt_managers", "revenue", 13, 18, period="annual"), METRICS("ARCC,OBDC,BXSL,FSK,MAIN,GBDC", "Valuation and yield: BDCs", 13, 18)],
-                                          [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)]]),
+                                          [C("alt_managers", "revenue", 20, 18, period="annual"), METRICS("ARCC,OBDC,BXSL,FSK,MAIN,GBDC", "Valuation and yield: BDCs", 20, 18)],      # bank lending: Money & Banking > Loans & Deposits (layout review 2.3)
+                                          [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)],
+                                          [X("ndfi_loans", 40, 16)]]),       # backlog 7: bank loans to nonbank lenders, level and YoY
         T("Corporate Debt", groups=[], rows=[[M("corporate_yields", 14, 18), M("corporate_debt", 13, 18, since="2000"), C("hyperscalers", "debt", 13, 18)],
-                                  [C("megacaps", "interest_expense", 14, 16, period="annual"), C("megacaps", "buybacks", 13, 16, period="ttm"), M("corporate_profits", 13, 16)]]),
-        # bank lending and financial stress on one tab: charts first, the source tables in two library cards
-        T("Lending & Stress", groups=[], rows=[[M("bank_lending", 14, 18), M("lending_standards", 13, 18), M("delinquencies", 13, 18)],
-                                    [M("financial_conditions", 20, 16), W("federal_reserve/ny/corporate_bond_distress", 20, 16, params={"start_date": "2000-01-01"}, title="Corporate bond distress index (NY Fed; 0-1, percentile of history)",
+                                  [C("megacaps", "interest_expense", 14, 16, period="annual"), W("fixedincome/corporate/hqm", 13, 16, plot={"x": "maturity", "ys": ["rate"], "split": "", "type": "line"}),
+                                   W("fixedincome/corporate/spot_rates", 13, 16)]]),     # HQM and spot rates from Spreads; buybacks: Screeners > Themes; profits: U.S. Economy (layout review 2.5)
+        # financial stress on one tab: charts first, the source tables in two library cards
+        # bank lending, lending standards and delinquencies are Money & Banking's; this tab is the stress side (layout review 2.3)
+        T("Lending & Stress", groups=[], rows=[[M("financial_conditions", 20, 16), W("federal_reserve/ny/corporate_bond_distress", 20, 16, params={"start_date": "2000-01-01"}, title="Corporate bond distress index (NY Fed; 0-1, percentile of history)",
                                                                          plot={"x": "date", "ys": ["market", "investment_grade", "high_yield"], "split": "", "type": "line"})],
                                     [LIB("Bank lending surveys and conditions", ["economy/survey/sloos", "federal_reserve/ny/consumer_credit_access", "federal_reserve/dallas/banking_conditions",
                                                                                   "ecb/mfi_interest_rates"], 20, 22),
@@ -386,7 +390,8 @@ DASHBOARDS = [
                                [M("federal_debt", 13, 16, since="1990"), M("federal_deficit", 14, 16, since="1990"), M("federal_interest_tariffs", 13, 16, since="2000")],
                                [M("defense_spending", 20, 16, since="2000"), W("ustreasury/bulletin", 20, 16)]]),      # trade policy uncertainty: Trade & Shipping
         T("Auctions", auto=[W("ustreasury/auction_results", sort="auction_date:desc"), "ustreasury/upcoming_auctions",
-                            "ustreasury/weekly_bill_offerings", W("fixedincome/government/treasury_auctions", sort="auction_date:desc")]),
+                            "ustreasury/weekly_bill_offerings", W("fixedincome/government/treasury_auctions", sort="auction_date:desc"),
+                            X("auction_stress", 40, 24)]),        # backlog 7: dealer takedown, bid-to-cover, tail proxy
         # review H1: dealer fails open as the two totals over time (fails to deliver / to receive; the table is a click away)
         # the Fed balance-sheet chart is in Rates & Curves > Money Markets; this tab is the Fed's holdings and the dealers (layout review 1.6)
         T("Fed Holdings & Primary Dealers", auto=["economy/central_bank_holdings", "economy/primary_dealer_positioning",
@@ -432,7 +437,8 @@ DASHBOARDS = [
                                                                                                                            "13874A": "13874A · E-mini S&P 500", "209742": "209742 · E-mini Nasdaq-100",
                                                                                                                            "043602": "043602 · 10-year T-note", "099741": "099741 · Euro FX",
                                                                                                                            "097741": "097741 · Japanese yen", "067651": "067651 · WTI crude"}})]],
-          auto=[W("cftc/cot_positioning", plot={"x": "report_date", "ys": ["large_specs_net_pct_oi", "commercials_net_pct_oi", "small_specs_net_pct_oi"], "split": "", "type": "line"})]),
+          auto=[W("cftc/cot_positioning", plot={"x": "report_date", "ys": ["large_specs_net_pct_oi", "commercials_net_pct_oi", "small_specs_net_pct_oi"], "split": "", "type": "line"}),
+                X("ust_leveraged_funds", 40, 16)]),          # backlog 7: leveraged funds net in Treasury futures (basis trade)
     ], more=["derivatives/futures/*", "cftc/*"]),
 
     # ============================================================ FX
@@ -457,13 +463,13 @@ DASHBOARDS = [
                          [X("perf_bars", 20, 20, preset="commodities", period="1M"), NEWS(20, 20, subject="gold", title="Commodity news", groups=[])]]),   # YTD bars: the 1M card's period chips
         T("Prices & Curves", rows=[[CURVE("CL", "Crude oil futures curve (WTI)"), CURVE("NG", "Natural gas futures curve (Henry Hub)")],
                                    [CURVE("GC", "Gold futures curve"), CURVE("HG", "Copper futures curve")]],
-          auto=[M("oil_prices", since="2010"), M("gas_europe_us", since="2021"), M("uranium", since="2022"), "commodity/price/spot"]),
+          auto=["commodity/price/spot"]),      # crude spot, gas Europe vs U.S. and uranium are in Energy (layout review 2.5)
         T("Positioning", rows=[[W("cftc/cot_index", 24, 16, params={"asset_class": "hard_commodities"}, title="COT positioning index: energy and metals"),
                                  W("cftc/cot_movers", 16, 16, params={"asset_class": "hard_commodities"}, title="COT largest changes: energy and metals")],   # review F2/H3: was "all"
                                [W("cftc/cot_search", 14, 16, params={"query": "gold"}), W("cftc/cot", 26, 16, params={"code": "088691"}, title="Commitments of Traders report (gold)")]]),
     ], more=["commodity/*"]),
 
-    D("energy", "Energy", "commodities", "Oil, gas, power and uranium: prices, inventories against their seasonal range, refining margins, global supply, shipping chokepoints, geopolitical risk and outlooks.", [
+    D("energy", "Energy", "commodities", "Oil, gas, power and uranium: prices, inventories against their seasonal range, refining margins, global supply and tanker flows, and outlooks. Chokepoints, shipping and geopolitical risk: Trade & Shipping and Economy by Country.", [
         T("Overview", columns=[
             (14, [X("board", h=30, preset="energy")]),
             (13, [M("oil_prices", h=15, since="2020"), M("crack_spreads", h=15, since="2022")]),
@@ -492,12 +498,10 @@ DASHBOARDS = [
                                     W("eia/electricity_grid/generation_by_fuel", 20, 16, title="U.S. lower-48 generation by fuel (hourly, MWh)", params={"respondent": "united_states_lower_48"},
                                       plot={"x": "date", "ys": ["value"], "split": "type_name", "type": "line"})],
                                    [W("eia/nuclear_outages/us_nuclear_outages", 20, 14, title="U.S. nuclear outages")]]),
-        # oil first (layout review 1.5): production and the world balance, tanker transits, then the shipping chokepoints
-        T("Global Supply & Geopolitics", rows=[[M("oil_producers", 14, 16, since="2019"), M("world_oil_balance", 13, 16, since="2019"), M("chokepoint_tankers", 13, 16, since="2023")],
-                                               [X("chokepoint_monitor", 24, 18), M("red_sea_diversion", 16, 18, since="2023")],
-                                               [X("board", 14, 18, preset="shipping"), W("imf/portwatch/disruption_events", 26, 18, title="Current shipping and port disruptions")],
-                                               [W("jodi/oil/production", 14, 16, title="Crude production by country (JODI)"), W("jodi/oil/exports", 13, 16, title="Crude exports by country (JODI)"),
-                                                M("gpr_daily", 13, 16, since="2019")]]),
+        # oil supply only (layout review 2.4): chokepoints, Red Sea, shipping and freight, disruptions and GPR are in Trade & Shipping and
+        # Economy by Country > Geopolitical Risk; the tanker transits stay (oil-specific)
+        T("Global Supply & Flows", rows=[[M("oil_producers", 14, 16, since="2019"), M("world_oil_balance", 13, 16, since="2019"), M("chokepoint_tankers", 13, 16, since="2023")],
+                                         [W("jodi/oil/production", 20, 16, title="Crude production by country (JODI)"), W("jodi/oil/exports", 20, 16, title="Crude exports by country (JODI)")]]),
         T("Outlooks & Reports", rows=[[M("oil_price_forecast", 14, 16, since="2022"), M("oecd_oil_stocks", 13, 16, since="2019"), M("gas_price_forecast", 13, 16, since="2022")]],
           auto=["commodity/short_term_energy_outlook", "eia/aeo", "eia/ieo", "eia/rss_feed", "federal_reserve/dallas/energy_survey", "federal_reserve/dallas/breakeven_prices",
                 "re:federal_reserve/kc/.*energy.*"]),
@@ -563,7 +567,7 @@ DASHBOARDS = [
         T("Overview", rows=[[M("gdpnow", 13, 16, since="2019"), M("inflation", 14, 16, since="2019"), M("unemployment", 13, 16, since="2015")],
                             [M("jobless_claims", 13, 16, since="2021"), M("retail_sales", 14, 16, since="2019"), M("consumer_sentiment", 13, 16, since="2015")],
                             [M("industry", 13, 16, since="2015"), M("corporate_profits", 14, 16, since="2015"), M("policy_uncertainty", 13, 16, since="2019")]]),
-        T("Growth & Activity", rows=[[W("federal_reserve/philadelphia/gdpplus", 20, 16), W("federal_reserve/chicago/national_activity", 20, 16)],
+        T("Growth & Activity", rows=[[W("federal_reserve/philadelphia/gdpplus", 14, 16), W("federal_reserve/chicago/national_activity", 13, 16), M("global_activity", 13, 16, since="2015")],
                                      [M("tech_investment", 20, 16), W("federal_reserve/ny/supply_chain_pressure", 20, 16, params={"start_date": "2015-01-01"}, title="Global supply chain pressure index (NY Fed; standard deviations from average)",
                                                                           plot={"x": "date", "ys": ["gscpi"], "split": "", "type": "line"})],
                                      [LIB("Nowcasts, activity and recession indicators, forecaster surveys", [
@@ -571,14 +575,14 @@ DASHBOARDS = [
                                          "federal_reserve/chicago/brave_butters_kelley", "federal_reserve/ny/supply_chain_pressure", "federal_reserve/sf/news_sentiment",
                                          "re:federal_reserve/philadelphia/(anxious_index|survey_professional_forecasters|livingston_survey|partisan_conflict)",
                                          "federal_reserve/atlanta/business_uncertainty", "federal_reserve/stl/fred_md", "federal_reserve/stl/fred_qd", "economy/total_factor_productivity"], 40, 24)]]),
-        T("Inflation", rows=[[M("inflation", 20, 16, since="2015"), M("breakevens", 20, 16, since="2015")],
+        T("Inflation", rows=[[M("inflation", 14, 16, since="2015"), M("breakevens", 13, 16, since="2015"), M("sticky_cpi", 13, 16, since="2019")],
                              [LIB("CPI release tables (BLS)", ["bls/cpi/*", "economy/retail_prices"], 20, 24, first="bls/cpi/t3_special_aggregates"), LIB("PPI and import/export prices (BLS)", ["bls/ppi/*", "bls/import_export/*"], 20, 24)],
                              [W("federal_reserve/cleveland/inflation_nowcast", 20, 22, params={"frequency": "year"}, sort="date:desc", title="Inflation nowcast, year over year % (Cleveland Fed)",
                                 cols=["date", "CPI Inflation", "Core CPI Inflation", "PCE Inflation", "Core PCE Inflation"]),
                               LIB("Underlying inflation and expectations (regional Feds, surveys)", ["federal_reserve/dallas/trimmed_mean_pce", "economy/pce",
                                  "re:federal_reserve/(cleveland/(inflation_.*|median_cpi.*)|atlanta/(sticky_cpi|business_inflation_expectations)|sf/(cyclical_pce|supply_demand_pce)|ny/core_trend_inflation|minneapolis/regional_cpi)",
                                  "economy/survey/inflation_expectations", "economy/survey/university_of_michigan"], 20, 22, first="federal_reserve/dallas/trimmed_mean_pce")]]),
-        T("Jobs", rows=[[M("unemployment", 20, 16, since="2015"), M("jobless_claims", 20, 16, since="2021")], [M("continuing_claims", 20, 16, since="2021"), M("job_openings", 20, 16, since="2015")],
+        T("Jobs", rows=[[M("unemployment", 14, 16, since="2015"), M("jobless_claims", 13, 16, since="2021"), M("wage_tracker", 13, 16, since="2015")], [M("continuing_claims", 20, 16, since="2021"), M("job_openings", 20, 16, since="2015")],
                         [LIB("Employment Situation tables (BLS)", ["bls/employment_situation/*", "economy/survey/nonfarm_payrolls", "bls/real_earnings/*"], 20, 24, first="bls/employment_situation/summary_establishment"), LIB("Job openings and turnover (JOLTS)", ["bls/jolts/*"], 20, 24, first="bls/jolts/beveridge_curve")],
                         [LIB("Labour-market indicators (regional Feds)", ["federal_reserve/atlanta/wage_growth",
                              "re:federal_reserve/(minneapolis/(job_openings_hiring|labor_force_participation|quits_rate|regional_employment|regional_unemployment)|kc/.*lmci.*|chicago/labor_market|richmond/non_employment_index|ny/consumer_labor_market)"], 20, 24),
@@ -587,13 +591,12 @@ DASHBOARDS = [
                                        [M("mortgage_rates", 13, 16), M("housing_activity", 14, 16), M("home_prices", 13, 16)],
                                        [M("cre_prices", 20, 16), M("delinquencies", 20, 16)],
                                        [LIB("Consumer, household and housing surveys (Fed banks)", ["re:federal_reserve/ny/(consumer_.*|household.*|sce.*)", "re:federal_reserve/.*(housing|home|retail).*"], 40, 24)]]),
-        T("Business Surveys", rows=[[LIB("Manufacturing surveys (regional Feds)", ["re:federal_reserve/.*manufactur.*"], 20, 24),
+        T("Business Surveys", rows=[[M("texas_manufacturing", 40, 16, since="2019")],
+                                    [LIB("Manufacturing surveys (regional Feds)", ["re:federal_reserve/.*manufactur.*"], 20, 24),
                                      LIB("Services, CFO and other business surveys", ["re:federal_reserve/.*(service|business|cfo|survey|outlook|economic_conditions|economic_indicators).*"], 20, 24)]],
           auto=["re:economy/survey/(?!bls_).*"]),          # BLS search and series: Data Explorers > FRED & BLS (layout review 1.5)
-        # gauges whose regional-Fed pages moved or changed layout (parked in Data status), from their FRED copies
-        T("Regional Feds", rows=[[M("sticky_cpi", 10, 16, since="2019"), M("wage_tracker", 10, 16, since="2015"), M("texas_manufacturing", 10, 16, since="2019"),
-                                  M("global_activity", 10, 16, since="2015")],
-                                 [LIB("New York Fed", ["federal_reserve/ny/*"], 20, 22, first="federal_reserve/ny/empire_state_manufacturing"), LIB("Atlanta Fed", ["federal_reserve/atlanta/*"], 20, 22)],
+        # one library card per Fed (a reference tab); the gauges that used to open it are on Inflation, Jobs, Business Surveys and Growth & Activity (layout review 2.5)
+        T("Regional Feds", rows=[[LIB("New York Fed", ["federal_reserve/ny/*"], 20, 22, first="federal_reserve/ny/empire_state_manufacturing"), LIB("Atlanta Fed", ["federal_reserve/atlanta/*"], 20, 22)],
                                  [LIB("Chicago Fed", ["federal_reserve/chicago/*"], 20, 22, first="federal_reserve/chicago/national_activity"),
                                   LIB("Philadelphia Fed", ["federal_reserve/philadelphia/*"], 20, 22, first="federal_reserve/philadelphia/manufacturing_outlook")],
                                  [LIB("Dallas Fed", ["federal_reserve/dallas/*"], 20, 22, first="federal_reserve/dallas/weekly_economic_index"),
@@ -603,14 +606,14 @@ DASHBOARDS = [
                                   LIB("Minneapolis, St. Louis and Boston Feds", ["federal_reserve/minneapolis/*", "federal_reserve/stl/*", "federal_reserve/boston/*"], 20, 22)]]),
     ], more=["bls/*"]),
     # owner 2026-11-19: built around what bank supervisors and credit analysts read; the Bank picker drives the Bank Lookup tab only
-    D("banking", "Money & Banking", "macro", "Bank credit quality, loans and deposits, securitization, one bank against its peers, what bank supervisors publish, money and central-bank balance sheets.", [
+    D("banking", "Money & Banking", "macro", "Bank credit quality, loans and deposits, securitization, one bank against its peers, and what bank supervisors publish. Money, reserves and central-bank balance sheets: Rates & Curves.", [
         T("Credit Quality", rows=[[M("delinquencies", 14, 16, since="2007"), M("charge_offs", 13, 16, since="2007"), M("problem_loans", 13, 16, since="2007")],
                                   [W("federal_reserve/ny/household_debt", 20, 16, params={"table": "flow_into_serious_delinquency_by_loan_type"},
                                      title="Households: % of balances moving into 90+ day delinquency, by loan type (NY Fed, annualized)",
                                      plot={"x": "date", "ys": ["CC", "AUTO", "STUDENT LOAN", "MORTGAGE", "HELOC", "ALL"], "split": "", "type": "line"}),
                                    X("bank_failures", 20, 16)]], groups=[]),
         T("Loans & Deposits", rows=[[M("bank_lending", 14, 16, since="2015"), M("bank_funding", 13, 16, since="2015"), M("lending_standards", 13, 16, since="2007")],
-                                    [M("securitization", 20, 16, since="2000"), M("cre_prices", 20, 16, since="2007")]], groups=[]),
+                                    [M("securitization", 13, 16, since="2000"), M("cre_prices", 13, 16, since="2007"), X("ndfi_loans", 14, 16)]], groups=[]),
         # one bank: its own credit quality history (FDIC), its ratios against its peer group (UBPR), the FFIEC executive summary
         T("Bank Lookup", rows=[[X("bank_quality", 20, 18), W("federal_reserve/ffiec/ubpr", 20, 18, title="Ratios against the peer group (UBPR: bank, peer group, percentile)")],
                                [W("federal_reserve/ffiec/executive_summary", 24, 20, title="Executive summary (FFIEC call report, last eight quarters)"),
@@ -620,9 +623,7 @@ DASHBOARDS = [
                                          W("federal_reserve/release_calendar", 16, 24)],
                                         [LIB("Regional Fed publications", ["federal_reserve/*/regional_publications_download"], 20, 26),
                                          LIB("Bank and holding-company reports (FFIEC)", ["rest:federal_reserve/ffiec/*"], 20, 26, groups=["RSSD"])]], groups=[]),
-        T("Money", rows=[[M("fed_balance_sheet", 20, 16), M("fed_liquidity", 20, 16)], [M("money_supply", 13, 16), M("policy_corridor", 14, 16, since="2022"), M("cb_balance_sheets", 13, 16, since="2019")]],
-          auto=["economy/money_measures", W("federal_reserve/money_market_funds", title="Money market fund holdings (USD)"), "economy/central_bank_holdings"], groups=[]),
-        T("ECB", auto=["ecb/key_interest_rates", "ecb/eligible_assets", "ecb/release_document", "ecb/dataflow_information", W("ecb/mfi_interest_rates", params={"symbol": "household_loans_for_house_purchase"})], groups=[]),
+        # layout review 2.3: money and central-bank balance sheets are in Rates & Curves > Money Markets (Fed holdings: Government Finance), the ECB cards in Rates > Euro Area and Data Explorers > ECB
     ], groups=[{"name": "Bank", "paramName": "symbol", "value": "JPM"},
                {"name": "RSSD", "paramName": "rssd_id", "value": "1039502", "syncFrom": "Bank", "syncUrl": "/x/bank_rssd"}]),
 
@@ -650,7 +651,8 @@ DASHBOARDS = [
                           title="IMF tables: Japan's official reserve assets (any dataflow, table and country in settings)")], [LIB("IMF dataflows, tables and dimensions", ["imf/list_dataflows", "imf/list_tables", "imf/get_dataflow_dimensions", "imf_utils/*"], 40, 22)]]),
         T("OECD", auto=["oecd/*"]),
         T("ECB", rows=[[W("ecb/presentation_table", 40, 22)],
-                       [LIB("ECB dataflows, concepts and tables", ["ecb/list_dataflows", "ecb/search_dataflows", "ecb/topic_dataflows", "ecb/list_concepts", "ecb/list_tables", "ecb/get_dataflow_dimensions", "ecb/dataflow_information"], 40, 22)]]),
+                       [LIB("ECB dataflows, concepts and tables", ["ecb/list_dataflows", "ecb/search_dataflows", "ecb/topic_dataflows", "ecb/list_concepts", "ecb/list_tables", "ecb/get_dataflow_dimensions", "ecb/dataflow_information"], 40, 22)],
+                       [W("ecb/release_document", 20, 22), W("ecb/eligible_assets", 20, 22)]]),      # from Money & Banking (layout review 2.3)
         # EIA's data browsers are in Energy > Data Library
         T("Federal Reserve", auto=["federal_reserve/fed_data", "federal_reserve/list_datasets", "federal_reserve/list_releases"]),
     ], more=["imf/*", "ecb/*"]),

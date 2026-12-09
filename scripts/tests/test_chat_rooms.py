@@ -466,7 +466,7 @@ def test_private_rooms():
               "carol stores nothing of the private room")
         check(entry(carol, rid) is None, "carol does not list it")
         wraps = [e for e in r.events if e.get("kind") == 42 and ["e", rid, "", "root"] in e.get("tags", [])]
-        check(len(wraps) == 2, "two wraps on the relay")
+        check(len(wraps) == 3, "three wraps on the relay (two messages and the owner's lt-room-meta)")
         guesses = [room.derive_room(K.ROOM_SEED, "desk-one"), room.derive_room(K.ROOM_SEED, "global"),
                    room.derive_private_room(hashlib.sha256(b"guess").digest())]
         for g in guesses:
@@ -474,10 +474,12 @@ def test_private_rooms():
                 e = raises(lambda g=g, w=w: room.unwrap_room_event(g, w), ValueError)
                 check(isinstance(e, (room.RoomDecryptError, room.RoomInvalidError)), "a guessed key opens nothing")
         forged = guesses[2]._replace(room_id=rid)
-        check(isinstance(raises(lambda: room.unwrap_room_event(forged, wraps[0]), ValueError), room.RoomDecryptError),
-              "knowing the public room id is not enough")
-        check(room.unwrap_room_event(room.derive_private_room(secret), wraps[0])["inner"]["content"]
-              == "desk secret plan", "the code holder's key opens it")
+        check(all(isinstance(raises(lambda w=w: room.unwrap_room_event(forged, w), ValueError), room.RoomDecryptError)
+                  for w in wraps), "knowing the public room id is not enough")
+        opened = [room.unwrap_room_event(room.derive_private_room(secret), w)["inner"] for w in wraps]
+        check([(i["kind"], i["content"]) for i in opened] == [(K.KIND_ROOM_META, ""), (42, "desk secret plan"),
+                                                            (42, "desk reply")], "the code holder's key opens them")
+        check(room.meta_owner(opened[0]) == alice.status()["identity"]["pubkey"], "the meta names its creator")
 
         # locked secrets: a NIP-44 sealed copy under the identity key opens only once unlocked
         d2 = make_tmp_dir("chat-rooms-nip44-")
@@ -499,7 +501,8 @@ def test_private_rooms():
             check(raises(lambda: s3.invite_code(rid), ValueError) is not None, "no invite code while locked")
             s3.unlock_identity(PASS) if not IS_WIN else s3.unlock_identity(None)
             check(entry(s3, rid)["locked"] is False and s3.room_key(rid).room_id == rid, "unlocked -> the room opens")
-            check(s3.invite_code(rid) == room.encode_invite(secret, "Desk one"), "and its code is available")
+            check(s3.invite_code(rid) == room.encode_invite(secret, "Desk one", owner=PK_A),
+                  "and its code (naming the owner) is available")
         finally:
             s3.shutdown()
         s4 = ChatStore(d2)

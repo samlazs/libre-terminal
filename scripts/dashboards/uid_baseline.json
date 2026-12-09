@@ -288,9 +288,9 @@
    "filings-sec-data-7": "7c5a587c8d",
    "filings-sec-data-8": "48c9dcd924",
    "filings-sec-data-9": "bfefc92638",
-   "financials-0": "609bf7aaa0",
-   "financials-1": "d6ddcd9801",
-   "financials-2": "7ad8e4e5d5",
+   "financials-0": "d4aeab9785",
+   "financials-1": "9e46a2b9fb",
+   "financials-2": "4940ea67bd",
    "financials-3": "32a5e01dcc",
    "growth-ratios-0": "7018cd8be2",
    "growth-ratios-1": "18208fddef",
@@ -330,9 +330,11 @@
    "price-peers-5": "66cc2c7ee9",
    "price-peers-6": "9a70538caa",
    "price-peers-7": "fa1766ed21",
-   "shorts-dark-pool-0": "b7f8e372cb",
-   "shorts-dark-pool-1": "035aef8c3a",
-   "shorts-dark-pool-2": "7941d848b1"
+   "shorts-dark-pool-0": "9192694007",
+   "shorts-dark-pool-1": "30484d462a",
+   "shorts-dark-pool-2": "b7f8e372cb",
+   "shorts-dark-pool-3": "035aef8c3a",
+   "shorts-dark-pool-4": "7941d848b1"
   },
   "d:eq-nordic": {
    "company-0": "c397b4b7c1",
@@ -810,5 +812,5 @@
    "trade-flows-tariffs-6": "4fa1032f28"
   }
  },
- "rev": "1.6"
+ "rev": "1.6.9"
 }

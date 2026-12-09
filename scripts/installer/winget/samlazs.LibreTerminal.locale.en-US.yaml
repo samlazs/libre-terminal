@@ -1,6 +1,6 @@
 # winget default-locale manifest (schema 1.6.0).
 PackageIdentifier: samlazs.LibreTerminal
-PackageVersion: 1.6.1
+PackageVersion: 1.6.9
 PackageLocale: en-US
 Publisher: samlazs
 PublisherUrl: https://github.com/samlazs

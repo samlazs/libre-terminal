@@ -201,6 +201,40 @@ def _fdic_rows(sym):
         return None, False
 
 
+def snapshot_row(sym, p, m, q, st, ccy, bank):
+    """The snapshot's key figures as one table row (results), units in contract.COLUMNS["snapshot"]: shares outstanding,
+    beta, market cap and enterprise value in whole units of `currency` (the trading currency's major unit: GBP for a
+    listing quoted in pence), the analysts' price target per share in `target_currency` as Yahoo names it. A figure
+    whose currency is not named, or that carries no meaning (a bank's EV), is None with a note."""
+    major = MINOR_UNITS.get(ccy, (ccy,))[0] if ccy else ""
+    t_ccy = str(st.get("currency") or "")
+    notes = []
+
+    def pos(v):
+        v = C.num(v)
+        return v if v is not None and v > 0 else None
+    shares = pos(p.get("shares_outstanding"))
+    row = {"symbol": sym, "shares_outstanding": int(shares) if shares is not None else None,
+           "beta": C.num(m.get("beta") if m.get("beta") is not None else p.get("beta")),
+           "market_cap": pos(m.get("market_cap") or p.get("market_cap")), "enterprise_value": C.num(m.get("enterprise_value")),
+           "target_mean": pos(st.get("target_consensus")), "target_low": pos(st.get("target_low")), "target_high": pos(st.get("target_high")),
+           "analysts": int(n) if (n := pos(st.get("number_of_analysts"))) is not None else None, "target_upside": None}
+    if bank and row["enterprise_value"] is not None:
+        row["enterprise_value"] = None
+        notes.append("Enterprise value left blank: it carries no meaning for a bank.")
+    if not major and (row["market_cap"] is not None or row["enterprise_value"] is not None):
+        row["market_cap"] = row["enterprise_value"] = None
+        notes.append("Market cap and enterprise value left blank: Yahoo did not name the trading currency.")
+    if not t_ccy and any(row[k] is not None for k in ("target_mean", "target_low", "target_high")):
+        row.update(target_mean=None, target_low=None, target_high=None)
+        notes.append("Price target left blank: Yahoo did not name its currency.")
+    last = pos(st.get("current_price") or q.get("last_price"))
+    if row["target_mean"] is not None and last is not None and t_ccy == ccy:
+        row["target_upside"] = row["target_mean"] / last - 1
+    row.update(currency=major or None, target_currency=t_ccy or None)
+    return {"results": [row], **({"currency": major} if major else {}), **({"notes": notes} if notes else {})}
+
+
 def snapshot(symbol="AAPL", **_):
     """One-screen company description (Bloomberg DES): what it does, key valuation, profitability, street view, next earnings."""
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
@@ -292,6 +326,7 @@ def snapshot(symbol="AAPL", **_):
                f"| Price target (mean, low – high) | {C._num(tgt)}{(' ' + t_ccy) if t_ccy and tgt is not None else ''}{upside} ({C._num(st.get('target_low'))} – {C._num(st.get('target_high'))}) |",
                f"| Ex-dividend date | {str(cal.get('ex_dividend_date') or '–')[:10]} |"]
         out = {"content": "\n".join(md)}
+        out.update(snapshot_row(sym, p, m, q, st, ccy, bank))
         stamp = C.newest_date([q.get("last_timestamp"), q.get("timestamp"), q.get("date")])          # a quote's own time, when the feed sends one
         if stamp:
             out["as_of"] = stamp

@@ -4,7 +4,8 @@ Each turn gets an ephemeral token (secrets.token_urlsafe(32), registered with re
 and workspace. A local CLI's MCP server presents it on /api/ai/turn/tool; it is compared in constant time, refused
 for any other workspace and revoked when the turn ends, whatever way it ends. Every tool answer is recorded in the
 turn context under a tool_call_id (charts and tables bind to these; the final reply's figures are checked against
-them). Limits: MAX_STEPS model rounds, MAX_TOOL_CALLS tool calls, TURN_TIMEOUT seconds; cancel_turn() and shutdown()
+them). Limits: MAX_STEPS model rounds, MAX_TOOL_CALLS data calls (calc, catalog and workspace calls are free) within
+MAX_ALL_CALLS calls in all (data_read has its own cap, datasets.HANDLE_CAP), TURN_TIMEOUT seconds; cancel_turn() and shutdown()
 stop the model stream and end the CLI's whole process tree. Every event goes to local/logs/ai.jsonl, redacted.
 """
 
@@ -21,10 +22,11 @@ import local_paths
 import mcp_server
 import redact
 
-from . import acp_client, http_client, providers, skills, tools, verify, workspaces
+from . import acp_client, datasets, http_client, providers, skills, tools, verify, workspaces
 
 MAX_STEPS = 10
-MAX_TOOL_CALLS = 30
+MAX_TOOL_CALLS = 40                # calls that reach a data source (views, SEC)
+MAX_ALL_CALLS = 120                # every call, calc, list_views, find_widgets and workspace_* included
 TURN_TIMEOUT = 180.0
 MAX_ACTIVE = 4
 MAX_MESSAGE = 8000
@@ -46,7 +48,8 @@ Output & Tool Efficiency:
 6. Lead with the key takeaway. Use compact bullets or markdown tables. Do not repeat the user's question or echo raw tool JSON.
 7. For 10-K/10-Q narrative (MD&A, risk factors, segments, footnotes) use sec_filing_text (query= narrows paragraphs; page with next_offset); for 8-Ks use sec_8k.
 8. Only call find_widgets or workspace_* tools when the user explicitly asks to build/modify a workspace or requests cards, charts, tables, KPIs, or a workspace brief (max 12 live cards, 24 items). Call workspace_get to see item ids and x, y, w, h on the 40-column grid before moving items. Bind charts, tables and workspace_add_kpi_strip tiles to tool_call_id / calc_call_id, never literal numbers; declare formats (usd_compact = raw dollars, bn_usd = already billions, percent = already %, fraction_pct = decimal) and axis labels.
-9. Markdown only."""
+9. Large tables arrive as a summary with a dataset id (the tool_call_id): read rows, ranges, resamples or stats with data_read (no data call), compute with calc (vars naming a column, {a: '<id>.close'}, make a series: a new dataset id), chart by any dataset id (also of the last turns); quote only figures you were shown.
+10. Markdown only."""
 
 _SECRET_PARAM_RE = re.compile(r"key|token|secret|pass(?:word)?|auth", re.I)
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -82,10 +85,51 @@ class Turn:
         self.closers: list = []
         self.emit = None
         self.ctx = tools.TurnContext(self.id, workspace_id, port, on_change=self._ws_changed)
+        self.ctx.max_data, self.ctx.max_all = MAX_TOOL_CALLS, MAX_ALL_CALLS
+        self.ctx.max_handle = datasets.HANDLE_CAP
+        self.conv = datasets.conversation(workspace_id, lambda: _used_ids(workspace_id))
+        self.ctx.store, self.ctx.id_base = self.conv.begin()
+        self._conv_open = True
+
+    def close_conversation(self) -> None:
+        """Hand this turn's datasets to the workspace conversation (once): later turns read them, ids continue."""
+        with _lock:
+            if not self._conv_open:
+                return
+            self._conv_open = False
+        self.conv.end(self.ctx.store, self.ctx.calls)
 
     def _ws_changed(self, ws: dict) -> None:
         if callable(self.emit):
             self.emit("workspace", {"workspace": workspaces.public(ws)})
+
+
+_ID_NUM = re.compile(r"\A([td])(\d{1,9})\Z")
+
+
+def _used_ids(workspace_id: str) -> tuple:
+    """(max t number, max d number) named in the workspace file (items and chat tool traces), so a restarted terminal
+    never reissues a handle a chart or an earlier answer already names."""
+    ws = workspaces.get(workspace_id)
+    best = {"t": 0, "d": 0}
+
+    def walk(v, depth=0):
+        if depth > 6:
+            return
+        if isinstance(v, dict):
+            for x in v.values():
+                walk(x, depth + 1)
+        elif isinstance(v, list):
+            for x in v[:400]:
+                walk(x, depth + 1)
+        elif isinstance(v, str):
+            m = _ID_NUM.match(v)
+            if m:
+                best[m.group(1)] = max(best[m.group(1)], int(m.group(2)))
+    walk([{k: it.get(k) for k in ("tool_call_id", "dataset", "extra_series", "join_calls", "calc_call_ids", "tiles", "binding",
+                                  "recipe")} for it in ws.get("items") or [] if isinstance(it, dict)])
+    walk([m.get("tools") for m in ws.get("chat") or [] if isinstance(m, dict)])
+    return best["t"], best["d"]
 
 
 # ------------------------------------------------------------------ audit log
@@ -136,6 +180,7 @@ def end_turn(turn: Turn) -> None:
     """Revoke the token and forget the turn (idempotent)."""
     with _lock:
         _turns.pop(turn.id, None)
+    turn.close_conversation()
     turn.token = ""
     turn.ended.set()
 
@@ -200,16 +245,17 @@ def tool_call(token, name, args, workspace_id=None) -> dict:
         raise AuthError(403, "This token belongs to another workspace.")
     if t.cancel.is_set():
         raise TurnError(409, "conflict", "The turn was cancelled.")
-    if t.ctx.calls >= MAX_TOOL_CALLS:
-        raise TurnError(429, "rate_limited", f"This turn used its {MAX_TOOL_CALLS} tool calls.")
     if not isinstance(name, str) or not isinstance(args, (dict, type(None))):
         raise TurnError(400, "input", "Send {name, arguments}.")
-    return _run_tool(t, name, args or {})
+    try:
+        return _run_tool(t, name, args or {})
+    except tools.BudgetExceeded as e:
+        raise TurnError(429, "rate_limited", str(e)) from None
 
 
 _DETAIL_WORD = re.compile(r"^[A-Za-z0-9_.^=-]{1,32}$")
 _DETAIL_KEYS = ("symbol", "view", "statement", "period", "section", "year", "subject", "preset", "currency", "metric",
-                "mode", "source", "chart_type", "widgetId", "card_id", "tool_call_id")
+                "mode", "source", "chart_type", "widgetId", "card_id", "tool_call_id", "dataset", "resample")
 DETAIL_MAX = 80
 
 
@@ -243,7 +289,12 @@ def _run_tool(t: Turn, name: str, args: dict) -> dict:
     detail = tool_detail(name, args)
     if callable(t.emit):
         t.emit("tool", {"name": name, "status": "running", "detail": detail})
-    tid, payload, is_error = tools.execute(name, args, t.ctx)
+    try:
+        tid, payload, is_error = tools.execute(name, args, t.ctx)
+    except tools.BudgetExceeded as e:
+        if callable(t.emit):
+            t.emit("tool", {"name": name, "status": "error", "detail": detail, "ms": 0, "message": str(e)})
+        raise
     ms = int((time.monotonic() - t0) * 1000)
     audit("tool", turn=t.id, tool=name, tool_call_id=tid, args=args, error=is_error,
           error_kind=(payload.get("error") or {}).get("kind") if is_error else None, ms=ms)
@@ -406,7 +457,10 @@ def _http_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dic
     target = http_client.resolve_target(cfg)
 
     def execute(name, args):
-        res = _run_tool(turn, name, args)
+        try:
+            res = _run_tool(turn, name, args)
+        except tools.BudgetExceeded as e:
+            return "", tools.fence(name, "-", {"error": {"kind": "rate_limited", "message": str(e)}, "sources": []}), True
         return res["tool_call_id"], tools.fence(name, res["tool_call_id"], res["result"]), res["is_error"]
     hist = _history(ws, message)
     cblk = context_block(context)
@@ -424,11 +478,29 @@ def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict
     chat = "\n".join(f"{m['role']}: {m['content']}" for m in _history(ws, message)[:-1])
     dyn = _dynamic_system(ws, message, context)
     cblk = context_block(context)
-    body = ("Use only the libre-terminal MCP tools.\n\n" + dyn
-            + (f"\n\nEarlier in this workspace:\n{chat}" if chat else "")
-            + (f"\n\n{cblk}" if cblk else "")
-            + f"\n\nQuestion: {message}")
-    prompt = body if is_stream else (system + "\n\n" + body)
+    if is_stream:
+        cli_hint = "Use only the libre-terminal MCP tools."
+        body = (cli_hint + "\n\n" + dyn
+                + (f"\n\nEarlier in this workspace:\n{chat}" if chat else "")
+                + (f"\n\n{cblk}" if cblk else "")
+                + f"\n\nQuestion: {message}")
+        prompt = body
+    else:
+        cli_hint = (
+            "CRITICAL — Tool constraints for this session:\n"
+            "- Use ONLY the libre-terminal MCP tools listed below (via call_mcp_tool with "
+            "ServerName \"libre-terminal\" when lazy-loaded).\n"
+            "- NEVER run shell/terminal commands (run_command, PowerShell, Get-ChildItem, ls, bash) "
+            "or list/browse the MCP schema directory — they are strictly refused and will abort the step.\n"
+            "- Every libre-terminal tool signature is provided inline below (* = required), so call them directly "
+            "without inspecting schema files.\n\n"
+            + acp_client.acp_tool_catalog()
+        )
+        body = (dyn
+                + (f"\n\nEarlier in this workspace:\n{chat}" if chat else "")
+                + (f"\n\n{cblk}" if cblk else "")
+                + f"\n\nQuestion: {message}")
+        prompt = cli_hint + "\n\n" + system + "\n\n" + body
     kw = {"which": CLI_WHICH} if CLI_WHICH else {}
     if is_stream:
         kw["system_prompt"] = system
@@ -494,7 +566,7 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
         check = verify.verify_numbers(clean["text"], turn.ctx.payloads())
         final = {"text": clean["text"], "verification": check, "allowed_urls": clean["allowed_urls"],
                  "links_removed": len(clean["blocked_urls"]), "sources": turn.ctx.sources[:50],
-                 "tool_calls": turn.ctx.calls, "stopped": res.get("stopped"), "tools": list(turn.ctx.trace),
+                 "tool_calls": turn.ctx.calls, "data_calls": turn.ctx.data_calls, "stopped": res.get("stopped"), "tools": list(turn.ctx.trace),
                  "workspace": workspaces.public(workspaces.get(turn.workspace_id))}
         if res.get("denied"):
             final["denied"] = res["denied"][:20]

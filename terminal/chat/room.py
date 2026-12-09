@@ -11,6 +11,12 @@ key is derived from the author's key and the inner id, so the author (on any of 
 kind-5 deletion of the outer wrap without keeping any state. Removing a member from a private room means creating a new
 room: a room secret cannot be revoked.
 
+Owner and rotation: the creator of a private room is its owner. Invite codes carry the owner's public key (TLV 2;
+earlier versions skip it) and the owner posts a signed inner `lt-room-meta` event (kind KIND_ROOM_META, which earlier
+versions drop) naming itself. When the owner removes a member, the remaining members get the new room's invite
+sealed under the old room secret (seal_rotation), so the new secret is never written in plain anywhere, not even in
+the DM rows that carry it.
+
 A pure library: no networking, no storage. `unwrap_room_event` checks every layer in a fixed order and raises
 `RoomDecryptError` (the payload does not decrypt with this room key) or `RoomInvalidError` (anything else). Neither
 error message ever carries key material or plaintext.
@@ -26,9 +32,10 @@ from .events import is_hex64
 
 __all__ = ["RoomDecryptError", "RoomInvalidError", "RoomKey", "INNER_KINDS", "derive_room", "derive_private_room",
            "new_room_secret", "normalize_slug", "clean_room_name", "encode_invite", "decode_invite",
-           "derive_ephemeral_key", "wrap_room_event", "unwrap_room_event"]
+           "derive_ephemeral_key", "wrap_room_event", "unwrap_room_event", "decode_invite_info", "seal_rotation",
+           "open_rotation", "build_room_meta", "meta_owner"]
 
-INNER_KINDS = frozenset({constants.KIND_CHANNEL_MESSAGE, constants.KIND_DELETE})
+INNER_KINDS = frozenset({constants.KIND_CHANNEL_MESSAGE, constants.KIND_DELETE, constants.KIND_ROOM_META})
 _SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _SPACES = re.compile(r"\s+")
@@ -113,19 +120,30 @@ def derive_private_room(secret: bytes, name: str = "", seed_hex: str = constants
     return RoomKey("", sk, pk, pk.hex(), "private", clean_room_name(name))
 
 
-def encode_invite(secret: bytes, name: str = "") -> str:
-    """The invite code of a private room: bech32 "ltroom" with TLV 0 = secret (32 bytes), 1 = display name."""
+def encode_invite(secret: bytes, name: str = "", *, owner: str | None = None) -> str:
+    """The invite code of a private room: bech32 "ltroom" with TLV 0 = secret (32 bytes), 1 = display name, 2 = the
+    owner's public key (32 bytes; earlier versions skip it)."""
     if not isinstance(secret, (bytes, bytearray)) or len(secret) != 32:
         raise ValueError("room secret must be 32 bytes")
+    if owner is not None and not is_hex64(owner):
+        raise ValueError("owner must be 64 lowercase hex characters")
     data = crypto._tlv(0, bytes(secret))
     clean = clean_room_name(name)
     if clean:
         data += crypto._tlv(1, clean.encode("utf-8"))
+    if owner:
+        data += crypto._tlv(2, bytes.fromhex(owner))
     return crypto._bech32_encode(constants.INVITE_HRP, data)
 
 
 def decode_invite(code) -> tuple[bytes, str]:
     """An invite code -> (secret, display name). ValueError (never echoing the code) when it is not one."""
+    info = decode_invite_info(code)
+    return info["secret"], info["name"]
+
+
+def decode_invite_info(code) -> dict:
+    """An invite code -> {secret, name, owner (hex or None)}. ValueError (never echoing the code) when it is not one."""
     try:
         if not isinstance(code, str):
             raise ValueError
@@ -140,9 +158,59 @@ def decode_invite(code) -> tuple[bytes, str]:
         if len(name_raw) > constants.MAX_ROOM_NAME_BYTES:
             raise ValueError
         name = clean_room_name(name_raw.decode("utf-8"))
+        owner_raw = tlv.get(2, [b""])[0]
+        if owner_raw and len(owner_raw) != 32:
+            raise ValueError
+        owner = owner_raw.hex() if owner_raw else None
+        if owner is not None and crypto._lift_x(int.from_bytes(owner_raw, "big")) is None:
+            raise ValueError
     except (ValueError, TypeError, UnicodeDecodeError):
         raise ValueError("not a valid room invite code") from None
-    return secret, name
+    return {"secret": secret, "name": name, "owner": owner}
+
+
+def _rotation_key(old_secret: bytes) -> bytes:
+    if not isinstance(old_secret, (bytes, bytearray)) or len(old_secret) != 32:
+        raise ValueError("room secret must be 32 bytes")
+    return crypto.hkdf_expand(crypto.hkdf_extract(bytes.fromhex(constants.ROOM_SEED), bytes(old_secret)),
+                              constants.ROOM_ROTATE_INFO, 32)
+
+
+def seal_rotation(old_secret: bytes, invite: str) -> str:
+    """The new room's invite code, NIP-44 encrypted under a key derived from the old room secret (what the rotate DM
+    carries: only members of the old room can open it, and it is never stored in plain)."""
+    decode_invite_info(invite)
+    return crypto.nip44_encrypt(invite, _rotation_key(old_secret))
+
+
+def open_rotation(old_secret: bytes, sealed) -> str:
+    """seal_rotation reversed. ValueError (without key material or plaintext) when it does not open or is no invite."""
+    try:
+        if not isinstance(sealed, str) or len(sealed) > constants.MAX_TAG_ELEM_BYTES:
+            raise ValueError
+        code = crypto.nip44_decrypt(sealed, _rotation_key(old_secret))
+        decode_invite_info(code)
+    except Exception:
+        raise ValueError("not a valid room rotation") from None
+    return code
+
+
+def build_room_meta(owner_sk: bytes, room_id: str, *, created_at: int | None = None) -> dict:
+    """The owner's signed inner meta event of a private room: ["lt-room-meta", owner pubkey] (no text)."""
+    if not is_hex64(room_id):
+        raise ValueError("room id must be 64 lowercase hex characters")
+    pub = crypto.get_public_key(owner_sk).hex()
+    return events.build_event(owner_sk, constants.KIND_ROOM_META, "",
+                              [["e", room_id, "", "root"], [constants.ROOM_META_TAG, pub]], created_at)
+
+
+def meta_owner(inner: dict) -> str | None:
+    """The owner a meta event claims, when the claim is its signer's own (a member cannot name someone else)."""
+    if not isinstance(inner, dict) or inner.get("kind") != constants.KIND_ROOM_META:
+        return None
+    claims = {t[1] for t in inner.get("tags") or []
+              if isinstance(t, list) and len(t) >= 2 and t[0] == constants.ROOM_META_TAG}
+    return inner["pubkey"] if claims == {inner.get("pubkey")} else None
 
 
 def derive_ephemeral_key(author_sk: bytes, inner_id: str) -> bytes:

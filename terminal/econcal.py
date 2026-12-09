@@ -244,6 +244,19 @@ def _nasdaq(start: dt.date, end: dt.date) -> list[dict]:
     return [r for r in out if lo <= r["date"][:10] <= hi]
 
 
+# The Fed sets a target range: a "Fed Interest Rate Decision" row quotes its upper bound (actual, consensus, previous), while
+# /x/policy_path prices the expected effective rate (EFFR, near the range midpoint) and the BIS policy rate is the midpoint.
+FED_DECISION = re.compile(r"\bFed(?:eral Reserve)?\b.*\b(?:Interest Rate Decision|Funds (?:Target )?Rate)\b", re.I)
+FED_UPPER = ("Upper bound of the Fed's target range (policy_path shows the expected effective rate, near the range midpoint; "
+             "the BIS policy rate is the midpoint)")
+
+
+def convention(r: dict) -> str:
+    """The quote convention of a row whose figures are not self-explanatory ("" for every other row)."""
+    us = r.get("currency") == "USD" or r.get("country") == "United States"
+    return FED_UPPER if us and FED_DECISION.search(r.get("event") or "") else ""
+
+
 INVESTING_SRC = C.src("Investing.com", "economic calendar (times in New York time; actual, consensus and previous as published)", PAGE)
 NASDAQ_SRC = C.src("Nasdaq", "economic calendar, each day's releases moved back to their own day (Nasdaq lists them under the next day)", NASDAQ_PAGE)
 
@@ -284,6 +297,6 @@ def calendar(start_date=None, end_date=None, country=None, importance="all", win
     # dated by the newest release with its actual out (never after now); a window still to come, by when it was asked
     out_ = [r["date"] for r in rows if r["actual"] and r["date"] <= now.strftime("%Y-%m-%d %H:%M")]
     as_of = max(out_).replace(" ", "T") if out_ else now.strftime("%Y-%m-%dT%H:%M")
-    return {"results": [{k: v for k, v in r.items() if k != "id"} for r in rows], "sources": sources, "as_of": as_of,
+    return {"results": [dict({k: v for k, v in r.items() if k != "id"}, convention=convention(r)) for r in rows], "sources": sources, "as_of": as_of,
             # the window chip lit is the one this answer used ("day" / "range": none of the chips)
             "controls": {"window": shown, "day": start.isoformat() if shown == "day" else ""}}

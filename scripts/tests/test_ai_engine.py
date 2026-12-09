@@ -242,8 +242,8 @@ check([d["delta"] for e, d in events if e == "text"] == ["Let me compute. ", "Re
 r0, b0 = reqs[0]
 check(str(r0.url) == "https://openrouter.ai/api/v1/chat/completions" and r0.headers["authorization"] == "Bearer " + target["key"],
       "POST /chat/completions with the bearer key")
-check(b0["stream"] is True and b0.get("stream_options") == {"include_usage": True} and b0["messages"][0] == {"role": "system", "content": "SYS"} and len(b0["tools"]) == 25
-      and b0["tools"][0]["type"] == "function", "system prompt, stream_options usage, and 25 function tools sent")
+check(b0["stream"] is True and b0.get("stream_options") == {"include_usage": True} and b0["messages"][0] == {"role": "system", "content": "SYS"} and len(b0["tools"]) == 26
+      and b0["tools"][0]["type"] == "function", "system prompt, stream_options usage, and 26 function tools sent")
 tool_msg = reqs[1][1]["messages"][-1]
 check(tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_a" and "<<<UNTRUSTED_DATA tool=calc" in tool_msg["content"],
       "tool answer sent back fenced as untrusted data")
@@ -305,7 +305,7 @@ ra, ba = areqs[0]
 check(res["text"] == "It is 4." and executed == [("calc", {"expression": "2+2"})], f"Anthropic loop with input_json_delta ({res})")
 check(str(ra.url) == "https://api.anthropic.com/v1/messages" and ra.headers["x-api-key"] == atarget["key"]
       and ra.headers["anthropic-version"] == http_client.ANTHROPIC_VERSION, "Anthropic headers")
-check(ba["system"] == "SYS" and "input_schema" in ba["tools"][0] and len(ba["tools"]) == 17, "system and 17 read-only tools (no workspace)")
+check(ba["system"] == "SYS" and "input_schema" in ba["tools"][0] and len(ba["tools"]) == 18, "system and 18 read-only tools (no workspace)")
 blk = areqs[1][1]["messages"]
 check(blk[-2]["content"][-1] == {"type": "tool_use", "id": "toolu_1", "name": "calc", "input": {"expression": "2+2"}}
       and blk[-1]["content"][0]["tool_use_id"] == "toolu_1", "tool_use / tool_result pairing")
@@ -624,6 +624,10 @@ while True:
             "title": "File /tmp/agy-data/mcp/libre-terminal/find_widgets.json",
             "rawInput": {"Path": "/tmp/agy-data/mcp/libre-terminal/find_widgets.json"}}}})
         w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "sread2", "name": "read_file", "kind": "read", "status": "completed",
+            "title": "File C:\\agy-data\\mcp\\libre-terminal\\instructions.md",
+            "rawInput": {"Path": "C:\\agy-data\\mcp\\libre-terminal\\instructions.md"}}}})
+        w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
             "sessionUpdate": "tool_call", "toolCallId": "tc2", "name": "call_mcp_tool", "kind": "execute", "status": "completed",
             "title": "MCP Tool find_widgets",
             "rawInput": {"ServerName": "libre-terminal", "ToolName": "find_widgets", "Arguments": {"query": "rates"}}}}})
@@ -653,8 +657,9 @@ check(res["text"] == "Hello world" and res["stop_reason"] == "end_turn" and res[
 check(deltas == ["Hello ", "world"], "ACP chunks streamed")
 mb_statuses = [e["status"] for e in tool_evs if e.get("name") == "market_board" and e.get("tool_call_id") == "tc1"]
 check(mb_statuses == ["pending", "running", "done", "error"], f"ACP tool status normalization & clean name ({tool_evs})")
-check(not any("find_widgets.json" in str(e.get("name") or "") or "agy-data" in str(e.get("name") or "") for e in tool_evs),
-      f"internal MCP schema reads are suppressed from tool events ({tool_evs})")
+check(not any("find_widgets.json" in str(e.get("name") or "") or "instructions.md" in str(e.get("name") or "")
+              or "agy-data" in str(e.get("name") or "") for e in tool_evs),
+      f"internal MCP schema & instructions reads are suppressed from tool events ({tool_evs})")
 check(any(e.get("name") == "find_widgets" and e.get("tool_call_id") == "tc2" and e.get("status") == "done" for e in tool_evs),
       f"call_mcp_tool emits bare LT tool name ({tool_evs})")
 check(any(e.get("status") == "error" and e.get("message") == "Tool call refused" for e in tool_evs), "denied permission emits error tool chip")
@@ -674,6 +679,81 @@ check(answers[904]["result"]["outcome"]["optionId"] == "no", "another MCP server
 check(answers[905]["result"]["outcome"] == {"outcome": "selected", "optionId": "yes"}, "agy call_mcp_tool for Libre Terminal allowed")
 check({"fs/read_text_file", "terminal/create"} <= set(res["denied"]) and len(res["denied"]) == 4, f"denials reported ({res['denied']})")
 check(len([d for d in denials if d[0] == "acp_denied"]) == 4, "every denial logged")
+
+# ---- ACP tool catalog & permission-refusal recovery on the same session
+cat = acp_client.acp_tool_catalog()
+check(all(f"- {name}(" in cat for name in acp_client._KNOWN_LT_TOOLS),
+      "acp_tool_catalog lists every libre-terminal MCP tool")
+check("find_widgets(query*:string" in cat and len(cat) < 4000, f"acp_tool_catalog compact with required markers (len={len(cat)})")
+
+RECOVER = make_tmp_dir("acp-rec-") / "fake_recover.py"
+RECOVER.write_text(r'''
+import json, sys
+mode, logp = sys.argv[1], sys.argv[2]
+def w(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+def log(o): open(logp, "a", encoding="utf-8").write(json.dumps(o) + "\n")
+def ask(i, method, params):
+    w({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
+    ans = json.loads(sys.stdin.readline())
+    log({"answer": i, "msg": ans})
+    return ans
+prompts = 0
+opts = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}, {"optionId": "no", "name": "Reject", "kind": "reject_once"}]
+while True:
+    line = sys.stdin.readline()
+    if not line: break
+    m = json.loads(line)
+    meth = m.get("method")
+    if meth == "initialize":
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1}})
+    elif meth == "session/new":
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s-rec"}})
+    elif meth == "session/prompt":
+        prompts += 1
+        log({"prompt_n": prompts, "sessionId": m["params"].get("sessionId"), "text": m["params"]["prompt"][0]["text"]})
+        if prompts == 1 or mode == "always_deny":
+            if mode == "recover_preamble" and prompts == 1:
+                w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s-rec", "update": {
+                    "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Checking..."}}}})
+            ask(700 + prompts, "session/request_permission", {"sessionId": "s-rec", "toolCall": {
+                "toolCallId": f"cmd{prompts}", "name": "run_command", "kind": "execute",
+                "title": r"Get-ChildItem C:\agy-data\mcp\libre-terminal",
+                "rawInput": {"CommandLine": r"Get-ChildItem C:\agy-data\mcp\libre-terminal"}}, "options": opts})
+            w({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "cancelled"}})
+        else:
+            ask(800, "session/request_permission", {"sessionId": "s-rec", "toolCall": {
+                "toolCallId": "lt1", "name": "call_mcp_tool", "title": "MCP Tool find_widgets", "kind": "execute",
+                "rawInput": {"ServerName": "libre-terminal", "ToolName": "find_widgets", "Arguments": {"query": "canada macro"}}}, "options": opts})
+            w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s-rec", "update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": " Canada macro dashboard built."}}}})
+            w({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}})
+''', encoding="utf-8")
+
+LOG_R1 = make_tmp_dir("acp-rec-") / "r1.jsonl"
+rec_logs = []
+res_r1 = acp_client.run_acp([sys.executable, str(RECOVER), "recover", str(LOG_R1)], "build canada macro", token=TOKEN, port=port,
+                            log=lambda ev, **f: rec_logs.append((ev, f)), timeout=30)
+r1_lines = log_lines(LOG_R1)
+r1_prompts = [x for x in r1_lines if "prompt_n" in x]
+r1_answers = {x["answer"]: x["msg"] for x in r1_lines if "answer" in x}
+check(res_r1["text"].strip() == "Canada macro dashboard built." and res_r1["stop_reason"] == "end_turn" and res_r1["error"] is None,
+      f"ACP recovers after permission refusal on same session ({res_r1})")
+check(len(r1_prompts) == 2 and all(x["sessionId"] == "s-rec" for x in r1_prompts), f"2 prompts on same ACP session ({r1_prompts})")
+check(r1_answers[701]["result"]["outcome"]["optionId"] == "no" and r1_answers[800]["result"]["outcome"]["optionId"] == "yes",
+      "shell Get-ChildItem still refused while follow-up call_mcp_tool allowed")
+check(any(ev == "acp_deny_retry" and f.get("attempt") == 1 for ev, f in rec_logs), f"acp_deny_retry logged ({rec_logs})")
+check(len(res_r1["denied"]) == 1 and "Get-ChildItem" in res_r1["denied"][0], f"denied shell call still recorded ({res_r1['denied']})")
+
+LOG_R2 = make_tmp_dir("acp-rec-") / "r2.jsonl"
+res_r2 = acp_client.run_acp([sys.executable, str(RECOVER), "recover_preamble", str(LOG_R2)], "build canada macro", token=TOKEN, port=port, timeout=30)
+check("Canada macro dashboard built." in res_r2["text"] and res_r2["stop_reason"] == "end_turn",
+      f"ACP recovers even when cancelled after a preamble ({res_r2})")
+
+LOG_R3 = make_tmp_dir("acp-rec-") / "r3.jsonl"
+res_r3 = acp_client.run_acp([sys.executable, str(RECOVER), "always_deny", str(LOG_R3)], "build canada macro", token=TOKEN, port=port, timeout=30)
+r3_prompts = [x for x in log_lines(LOG_R3) if "prompt_n" in x]
+check(len(r3_prompts) == 1 + acp_client.MAX_DENY_RETRIES and res_r3["text"] == "" and len(res_r3["denied"]) == 1 + acp_client.MAX_DENY_RETRIES,
+      f"ACP denial retries capped cleanly ({len(r3_prompts)}, {res_r3})")
 
 
 def alive(pid: int) -> bool:
@@ -941,7 +1021,7 @@ turn = service.new_turn(wid, port)
 os.environ["LT_TURN_TOKEN"] = turn.token
 try:
     names = [t["name"] for t in M.tool_list()]
-    check(len(names) == 25 and {"workspace_add_chart", "workspace_get", "workspace_add_kpi_strip"} <= set(names),
+    check(len(names) == 26 and {"workspace_add_chart", "workspace_get", "workspace_add_kpi_strip"} <= set(names),
           "turn mode lists the 8 workspace tools too")
     r = M.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "company_financials",
                           "arguments": {"symbol": "AAPL", "statement": "income", "limit": 3}}}, port=port)
@@ -961,7 +1041,7 @@ try:
 finally:
     os.environ.pop("LT_TURN_TOKEN", None)
     service.end_turn(turn)
-check(len(M.tool_list()) == 17 and "workspace_add_card" not in [t["name"] for t in M.tool_list()], "standalone: 17 read-only tools")
+check(len(M.tool_list()) == 18 and "workspace_add_card" not in [t["name"] for t in M.tool_list()], "standalone: 18 read-only tools")
 r = M.handle_request({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "workspace_set_brief", "arguments": {"markdown": "x"}}}, port=port)
 check(r.get("error", {}).get("code") == -32602, "standalone: workspace tools unknown")
 os.environ["LT_TURN_TOKEN"] = turn.token or "revoked-token-" + "z" * 30
@@ -1102,7 +1182,7 @@ http_client.run_chat(
 )
 check("stream_options" not in local_reqs[0], "local ollama endpoint omits stream_options")
 
-# Concurrent read-only tool calls + old-tool-result compaction at step >= 5 (no raw JSON preview slicing)
+# Concurrent read-only tool calls; below the hard cap the history stays append-only (no step-based compaction)
 multi_reqs = []
 active_now, max_conc = [0], [0]
 conc_lock = threading.Lock()
@@ -1138,14 +1218,55 @@ mres = http_client.run_chat(target, "SYS", [{"role": "user", "content": "multi"}
                             slow_big_exec, lambda e, d: None, threading.Event(), transport=httpx.MockTransport(multi_step_handler))
 check(mres["text"] == "Done." and max_conc[0] >= 2, f"read-only tool calls ran concurrently (max_conc={max_conc[0]})")
 step3_c1 = next(m for m in multi_reqs[2]["messages"] if m.get("role") == "tool" and m.get("tool_call_id") == "c1")
-check('"compacted":true' not in step3_c1["content"], "step 1 tool result stays full at step 3 (last 3 steps kept)")
+check('"cleared":true' not in step3_c1["content"], "step 1 tool result stays full at step 3")
 step5_msgs = multi_reqs[4]["messages"]
 old_tool_msg = next(m for m in step5_msgs if m.get("role") == "tool" and m.get("tool_call_id") == "c1")
-recent_tool_msg = next(m for m in step5_msgs if m.get("role") == "tool" and m.get("tool_call_id") == "c4")
-old_parsed = json.loads(old_tool_msg["content"].split("\n", 1)[1].rsplit("\n<<<END_UNTRUSTED_DATA", 1)[0])
-check(old_parsed.get("compacted") is True and "preview" not in old_parsed and old_parsed.get("columns") == ["period", "revenue"]
-      and '"compacted":true' not in recent_tool_msg["content"],
-      f"step 1 compacted at step 5 with structured columns and no raw JSON slice ({old_parsed})")
+check(old_tool_msg["content"] == step3_c1["content"] and len(step5_msgs) > len(multi_reqs[2]["messages"])
+      and all(json.dumps(a) == json.dumps(b) for a, b in zip(multi_reqs[2]["messages"], step5_msgs)),
+      "below the hard cap the history is append-only: step 5 starts with step 3's messages byte for byte")
+
+# Hard cap: above 200k fenced characters, results older than the last 4 steps become restorable stubs
+hard_reqs = []
+
+
+def hard_handler(request):
+    body = json.loads(request.content)
+    hard_reqs.append(body)
+    step = len(hard_reqs)
+    if step <= 7:
+        tcs = [{"index": 0, "id": f"h{step}", "function": {"name": "query_view", "arguments": json.dumps({"view": "x"})}}]
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"tool_calls": tcs}}]}, "[DONE]"))
+    return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "Done."}}]}, "[DONE]"))
+
+
+hard_n = [0]
+
+
+def hard_exec(name, args):
+    hard_n[0] += 1
+    tid = f"t{hard_n[0]}"
+    payload = {"view": "board", "dataset": tid, "label": f"board {tid}", "as_of": "2026-12-01", "results": [{"v": 1}],
+               "pad": "X" * 45_000}
+    body = json.dumps(payload, separators=(",", ":"))          # a 45k fence (above FENCE_MAX) to reach the cap in 5 steps
+    return tid, f"<<<UNTRUSTED_DATA tool={name} tool_call_id={tid}>>>\n{body}\n<<<END_UNTRUSTED_DATA tool_call_id={tid}>>>", False
+
+
+http_client.run_chat(target, "SYS", [{"role": "user", "content": "hard"}], tools.tool_specs(True), hard_exec,
+                     lambda e, d: None, threading.Event(), transport=httpx.MockTransport(hard_handler))
+
+
+def tool_body(req, cid):
+    m = next(x for x in req["messages"] if x.get("role") == "tool" and x.get("tool_call_id") == cid)
+    return json.loads(m["content"].split("\n", 1)[1].rsplit("\n<<<END_UNTRUSTED_DATA", 1)[0])
+
+
+check(all("pad" in tool_body(hard_reqs[4], f"h{i}") for i in range(1, 5)), "at 180k fenced characters nothing is cleared")
+stub = tool_body(hard_reqs[5], "h1")
+check(stub == {"dataset": "t1", "label": "board t1", "cleared": True, "more": "data_read t1"}
+      and all("pad" in tool_body(hard_reqs[5], f"h{i}") for i in range(2, 6)),
+      f"above 200k the result older than the last 4 steps becomes a stub ({stub})")
+check(tool_body(hard_reqs[7], "h3")["cleared"] is True and "pad" in tool_body(hard_reqs[7], "h4"),
+      "clearing moves with the window (last 4 steps kept)")
 
 # Parallel tool cancel exits rapidly rather than blocking on pool shutdown
 par_cancel = threading.Event()
