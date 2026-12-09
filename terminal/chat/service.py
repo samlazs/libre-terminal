@@ -34,6 +34,17 @@ Edits and unsends travel inside ordinary DM rumors (["lt-edit" | "lt-unsend", id
 rows and change only a DM of the same author in the same thread. Global room wraps carry NIP-13 proof of work
 (constants.GLOBAL_POW_BITS), sent and required. Nothing new is visible to relays: all of it rides inside the wraps.
 
+Multi-device sync (sync.py): contacts, mutes, rooms (private room secrets included), dm_strangers and card_epoch
+travel to the owner's other devices as gift wraps addressed to the owner's own key (they look like DM self-copies);
+a received bundle is applied only when its seal was signed by the owner's key. A ledger in chat.db keeps one stamp per
+entry (never a value, so no room secret is written there); changes go out debounced and the whole bundle once a day,
+from a "chat-sync" thread that runs with the relay pool. Setting `sync_devices` (on by default) turns both sides off.
+
+Private room owner and rotation: the creator of a private room is its owner (recorded in the room entry, carried by
+its invite codes and posted inside the room as a signed lt-room-meta event). The owner's "remove member" creates a
+new room, marks the old one read-only (kept, unsubscribed) and DMs the new invite, sealed under the old room secret,
+to every other member seen posting; a member's client follows such a DM only when its sender owns the old room.
+
 No profile (kind 0), mute list (10000) or moderation kind (43 / 44) is ever published or read: the display name rides
 inside each signed inner room event and DM rumor as ["name", ...], and mutes stay in chat.db.
 """
@@ -49,7 +60,7 @@ from urllib.parse import urlsplit
 
 from websockets.sync.client import connect
 
-from . import blocklist, card, cards, constants, crypto, dm, events, moderation, qr, room
+from . import blocklist, card, cards, constants, crypto, dm, events, moderation, qr, room, sync
 from .events import is_hex64
 from .relay import RelayPool, is_auth_required
 from .store import PRIVATE_ROOM_DEFAULT_NAME, ChatStore
@@ -69,10 +80,16 @@ _HEX64_ANYCASE = re.compile(r"[0-9a-fA-F]{64}")
 _NAME_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩﻿]")
 MAX_MENTIONS = 16
 MAX_QUERY_CHARS = 200
-_SETTING_KEYS = ("relays", "dm_relays", "pow_min", "dms_open", "dms_notify_closed", "dm_strangers")
+_SETTING_KEYS = ("relays", "dm_relays", "pow_min", "dms_open", "dms_notify_closed", "dm_strangers", "sync_devices")
 HELLO_TEXT = "Hi! I added you as a contact from your contact card."
 UNSEND_TEXT = "Unsent a message."               # what a Libre Terminal before 1.5 shows for an unsend
 REQUEST_IGNORED_KEY = "dmreq_ignored:"           # meta: newest created_at of an ignored request, per sender
+SYNC_LEDGER_KEY = "sync_ledger"                  # meta: {entry key: [updated_at, deleted]} (stamps only, no values)
+SYNC_STATE_KEY = "sync_state"                    # meta: {last_full, last_sent} of this device's sync publishes
+ROOM_META_PENDING = "room_meta_pending:"          # meta: a private room whose owner meta event is still to be posted
+ROTATE_TEXT = 'I moved the room "{name}" to a new one; Libre Terminal moves you there automatically.'
+SILENT_MEMBERS_NOTE = ("Members who never posted in this room were not told: send them a fresh invite to the new "
+                       "room.")
 
 
 def room_sub_id(room_id: str) -> str:
@@ -138,8 +155,15 @@ class ChatService:
         self.pre_decrypt_dropped = 0         # live wraps refused by the pre-decrypt caps (room and DM)
         self.dm_decrypt_failed = 0           # gift wraps addressed to the key that did not decrypt (memory only)
         self.errors = 0
+        self.sync_rejected = 0               # sync bundles refused: sealed by another key, or not a bundle
+        self._clock = time.time              # sync stamps and schedule (tests inject a clock)
+        self._sync_lock = threading.Lock()   # one sync publish at a time
+        self._sync_ledger_cache: dict | None = None
+        self._sync_last = {"wraps": 0, "entries": 0}
+        self._sync_thread: threading.Thread | None = None
         self._migrate_store()
         self._load_room_secrets()
+        self._sync_schedule = self._load_sync_schedule()
 
     # ------------------------------------------------------------------ helpers
     def _check_open(self) -> None:
@@ -182,11 +206,15 @@ class ChatService:
     def _emit_secret(self, sk: bytes) -> None:
         self._emit(sk.hex(), crypto.nip19_encode("nsec", sk))
 
-    def _emit_room_secret(self, secret: bytes, name: str = "") -> None:
+    def _emit_room_secret(self, secret: bytes, name: str = "", owner: str | None = None) -> None:
         """Register a private room secret with the redactor: raw hex and the invite codes that carry it."""
         values = [bytes(secret).hex(), room.encode_invite(secret, "")]
         if name:
             values.append(room.encode_invite(secret, name))
+        if owner and is_hex64(owner):
+            values.append(room.encode_invite(secret, "", owner=owner))
+            if name:
+                values.append(room.encode_invite(secret, name, owner=owner))
         self._emit(*values)
 
     def _migrate_store(self) -> None:
@@ -209,8 +237,8 @@ class ChatService:
             else:
                 self._secrets_state = "locked" if self.store.room_secrets_locked(sk) else "unreadable"
             for rid, sec in self._room_secrets.items():
-                name = next((r["name"] for r in self._settings["rooms"] if r["id"] == rid), "")
-                self._emit_room_secret(sec, name)
+                entry = next((r for r in self._settings["rooms"] if r["id"] == rid), {})
+                self._emit_room_secret(sec, entry.get("name", ""), entry.get("owner"))
             self._rebuild_room_keys()
 
     def _rebuild_room_keys(self) -> None:
@@ -249,7 +277,9 @@ class ChatService:
 
     @staticmethod
     def _active(entry: dict) -> bool:
-        """A room entry is subscribed while open, or closed with notifications kept."""
+        """A room entry is subscribed while open, or closed with notifications kept; never once it moved (read-only)."""
+        if entry.get("moved_to"):
+            return False
         return bool(entry["open"]) or entry.get("notify_closed", "none") != "none"
 
     def _active_rooms(self) -> list[room.RoomKey]:
@@ -330,17 +360,22 @@ class ChatService:
                 "dropped": self.dropped, "dm_decrypt_failed": decrypt_failed, "settings": settings}
 
     def list_rooms(self) -> list[dict]:
-        """[{id, kind, name, open, notify_closed, removable, locked, unread, mentions}] in list order; never a room
-        secret. Unread counts follow _room_counts."""
+        """[{id, kind, name, open, notify_closed, removable, locked, unread, mentions, owner, is_owner, read_only,
+        moved_to}] in list order; never a room secret. Unread counts follow _room_counts. owner: the private room's
+        owner key ("" when unknown); read_only / moved_to: the owner moved the members to that room."""
         with self._state_lock:
             rows = [dict(r) for r in self._settings["rooms"]]
             keys = set(self._room_keys)
+            me = self._pubkey
         out = []
         for r in rows:
             unread, mentions = self._room_counts(r, r["id"] in keys)
+            owner = r.get("owner") or ""
             out.append({"id": r["id"], "kind": r["kind"], "name": r["name"], "open": bool(r["open"]),
                         "notify_closed": r["notify_closed"], "removable": r["kind"] != "global",
-                        "locked": r["id"] not in keys, "unread": unread, "mentions": mentions})
+                        "locked": r["id"] not in keys, "unread": unread, "mentions": mentions, "owner": owner,
+                        "is_owner": bool(owner) and owner == me, "read_only": bool(r.get("moved_to")),
+                        "moved_to": r.get("moved_to") or ""})
         return out
 
     def relay_health(self) -> list[dict]:
@@ -407,20 +442,26 @@ class ChatService:
             self._sub_state.clear()
         disp = threading.Thread(target=self._dispatch_loop, args=(pool, halt, epoch), name="chat-dispatch",
                                 daemon=True)
+        syncer = threading.Thread(target=self._sync_loop, args=(halt,), name="chat-sync", daemon=True)
         self._pool, self._dispatcher, self._dispatch_halt, self._pool_epoch = pool, disp, halt, epoch
+        self._sync_thread = syncer
         disp.start()
+        syncer.start()
         pool.set_relays(self._pool_relays())
 
     def _stop_pool(self) -> None:
         with self._state_lock:
             pool, disp, halt, epoch = self._pool, self._dispatcher, self._dispatch_halt, self._pool_epoch
-            self._pool = self._dispatcher = self._dispatch_halt = None
+            syncer = self._sync_thread
+            self._pool = self._dispatcher = self._dispatch_halt = self._sync_thread = None
         if halt is not None:
             halt.set()
         if pool is not None:
             pool.stop(3.0)
         if disp is not None:
             disp.join(3.0)
+        if syncer is not None:
+            syncer.join(3.0)
         self._hook("pool-stopped")
         with self._sub_lock:
             if self._epoch == epoch:        # a pool enable() started meanwhile keeps its subscription state
@@ -660,13 +701,14 @@ class ChatService:
             self._track(relay_url, sub_id, ev["created_at"])
             return
         kind = inner["kind"]
-        if (live and kind in (constants.KIND_CHANNEL_MESSAGE, constants.KIND_DELETE)
-                and not self._flood.allow("room", inner["pubkey"])):
+        if live and not self._flood.allow("room", inner["pubkey"]):
             self._remember(ev["id"], None)
             self.dropped += 1
             return
         if kind == constants.KIND_CHANNEL_MESSAGE:
             accepted = self._on_room_message(inner, rk, res["outer_id"], res["outer_pubkey"], res["reply_to"])
+        elif kind == constants.KIND_ROOM_META:
+            accepted = self._on_room_meta(inner, rk)
         else:
             accepted = self._on_deletion(inner, rk, res["outer_id"], res["outer_pubkey"])
         if accepted is None:            # the room was closed or left meanwhile: nothing stored, nothing remembered
@@ -762,6 +804,7 @@ class ChatService:
         target = self._clean_mute(target_type, target)
         reason = reason[:256] if isinstance(reason, str) else ""
         self.store.set_mute(moderation.MUTE_SOURCE, target_type, target, reason)
+        self._sync_touch(f"mute:{target_type}:{target}")
         self._notify()
         return self.store.list_mutes(moderation.MUTE_SOURCE)
 
@@ -770,6 +813,7 @@ class ChatService:
         self._check_open()
         target = self._clean_mute(target_type, target)
         self.store.remove_mute(moderation.MUTE_SOURCE, target_type, target)
+        self._sync_touch(f"mute:{target_type}:{target}", deleted=True)
         self._notify()
         return self.store.list_mutes(moderation.MUTE_SOURCE)
 
@@ -794,7 +838,7 @@ class ChatService:
         if sk is None:
             return None                         # not final: the same wrap is read once the key is unlocked
         try:
-            res = dm.unwrap_dm(sk, ev)
+            res = dm.unwrap_dm(sk, ev, kinds=(constants.KIND_DM, constants.KIND_SYNC))
         except dm.DMDecryptError:
             with self._state_lock:
                 self.dm_decrypt_failed += 1
@@ -805,6 +849,8 @@ class ChatService:
         hit, _ = self._seen(rumor["id"])
         if hit or self.store.get_event(rumor["id"]) is not None:
             return True
+        if rumor["kind"] == constants.KIND_SYNC:
+            return self._on_sync_rumor(sk, res)
         if live and not self._flood.allow("dm", res["seal_pubkey"]):
             return False
         self._hook("dm")
@@ -817,6 +863,9 @@ class ChatService:
             else:
                 seq = self._file_dm(rumor, res["peer"], res["reply_to"])
         self._remember(rumor["id"], None)
+        rotate = self._rotate_tag(rumor)
+        if rotate is not None:
+            self._on_room_rotate(rumor["pubkey"], *rotate)
         if seq:
             self._notify()
         return True
@@ -878,6 +927,7 @@ class ChatService:
         if blocklist.is_blocked(given):
             given = ""
         self.store.upsert_contact(pubkey, self._free_nickname(pubkey, given), "", origin="hello")
+        self._sync_touch("contact:" + pubkey)
 
     def _file_dm(self, rumor: dict, peer: str, reply_to) -> int | None:
         """Store an unwrapped DM rumor (caller holds the write lock): inbox, request or control row. -> seq or None."""
@@ -1164,6 +1214,8 @@ class ChatService:
         entry = self._room_entry(rid)
         if entry is None:
             raise ValueError("unknown room")
+        if entry.get("moved_to"):
+            raise ValueError("room is read-only: its owner moved it to a new room")
         if not entry["open"]:
             raise ValueError("room is closed")
         rk = self.room_key(rid)
@@ -1185,6 +1237,7 @@ class ChatService:
             raise ConnectionError("Disconnected from all relays")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("empty message")
+        self._post_pending_meta(rk)
         try:
             size = len(content.encode("utf-8"))
         except UnicodeEncodeError:
@@ -1553,6 +1606,7 @@ class ChatService:
             prof = (self.store.get_profiles([peer]).get(peer) or {}).get("name", "")
             nick = nickname.strip() if isinstance(nickname, str) and nickname.strip() else self._free_nickname(peer, prof)
             c = self.store.upsert_contact(peer, nick, "", origin="accepted")
+        self._sync_touch("contact:" + peer)
         with self._write_lock:
             moved = self.store.promote_request(peer)
         self._notify()
@@ -1606,6 +1660,7 @@ class ChatService:
         self._require_sk()
         with self._state_lock:
             self._save_settings({**self._settings, "card_epoch": (self._settings["card_epoch"] + 1) % 2 ** 32})
+        self._sync_touch("setting:card_epoch")
         return self.my_card()
 
     def read_card(self, code: str) -> dict:
@@ -1639,6 +1694,7 @@ class ChatService:
         else:
             nick = self._free_nickname(pk, "" if blocklist.is_blocked(info["name"]) else info["name"])
         c = self.store.upsert_contact(pk, nick, have["note"] if have else "", origin="card")
+        self._sync_touch("contact:" + pk)
         if info["relays"] and self._load_dm_relays(pk) is None:
             self.store.set_meta(f"dm_relays:{pk}", json.dumps({"relays": info["relays"], "updated_at": 0},
                                                              separators=(",", ":")))
@@ -1794,6 +1850,7 @@ class ChatService:
         if not is_hex64(pubkey):
             raise ValueError("pubkey must be 64 lowercase hex characters")
         c = self.store.upsert_contact(pubkey, nickname, note)
+        self._sync_touch("contact:" + pubkey)
         with self._write_lock:
             if self.store.promote_request(pubkey):
                 self._notify()
@@ -1804,7 +1861,10 @@ class ChatService:
         self._check_open()
         if not is_hex64(pubkey):
             raise ValueError("pubkey must be 64 lowercase hex characters")
-        return self.store.delete_contact(pubkey)
+        gone = self.store.delete_contact(pubkey)
+        if gone:
+            self._sync_touch("contact:" + pubkey, deleted=True)
+        return gone
 
     # ------------------------------------------------------------------ local search and export
     @staticmethod
@@ -1918,10 +1978,12 @@ class ChatService:
         rk = room.derive_room(constants.ROOM_SEED, slug)
         if rk.kind == "global":
             return self.set_room_open(rk.room_id, True)
-        return self._add_room({"id": rk.room_id, "kind": "named", "name": rk.slug, "open": True,
-                               "notify_closed": "none"})
+        out = self._add_room({"id": rk.room_id, "kind": "named", "name": rk.slug, "open": True,
+                              "notify_closed": "none"})
+        self._sync_touch("room:" + rk.room_id)
+        return out
 
-    def _keep_secret(self, rk: room.RoomKey, secret: bytes) -> None:
+    def _keep_secret(self, rk: room.RoomKey, secret: bytes, owner: str | None = None) -> None:
         """Seal a private room secret with the others (DPAPI, else under the unlocked identity). Holds the write lock,
         so an identity change that re-seals the secrets cannot drop this one."""
         with self._write_lock, self._state_lock:
@@ -1933,7 +1995,7 @@ class ChatService:
             if len(self._room_secrets) >= constants.MAX_ROOMS and rk.room_id not in self._room_secrets:
                 raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
             secrets_now = {**self._room_secrets, rk.room_id: bytes(secret)}
-            self._emit_room_secret(secret, rk.name)
+            self._emit_room_secret(secret, rk.name, owner)
             self.store.save_room_secrets(secrets_now, sk)
             self._room_secrets = secrets_now
 
@@ -1946,16 +2008,26 @@ class ChatService:
                 raise RoomSecretsUnreadable()
             if len(self._settings["rooms"]) >= constants.MAX_ROOMS:
                 raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
+        with self._state_lock:
+            me = self._pubkey
         secret = room.new_room_secret()
         rk = room.derive_private_room(secret, clean)
-        self._keep_secret(rk, secret)
-        return self._add_room({"id": rk.room_id, "kind": "private", "name": clean, "open": True,
-                               "notify_closed": "none"})
+        self._keep_secret(rk, secret, me or None)
+        entry = {"id": rk.room_id, "kind": "private", "name": clean, "open": True, "notify_closed": "none"}
+        if me:
+            entry.update(owner=me, owner_at=0)
+        out = self._add_room(entry)
+        self._sync_touch("room:" + rk.room_id)
+        if me:
+            self._post_room_meta(rk)
+        return out
 
     def join_invite(self, code: str) -> dict:
-        """Enter (or reopen) a private room from its invite code. -> its public view (never the secret)."""
+        """Enter (or reopen) a private room from its invite code. -> its public view (never the secret). The owner a
+        code names is taken unless the room already has one."""
         self._check_open()
-        secret, name = room.decode_invite(code)
+        info = room.decode_invite_info(code)
+        secret, name = info["secret"], info["name"]
         with self._state_lock:
             if self._secrets_state == "unreadable":
                 raise RoomSecretsUnreadable()
@@ -1966,9 +2038,15 @@ class ChatService:
             with self._state_lock:
                 if len(self._settings["rooms"]) >= constants.MAX_ROOMS:
                     raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
-        self._keep_secret(rk, secret)
-        return self._add_room({"id": rk.room_id, "kind": "private", "name": entry["name"] if entry else clean,
-                               "open": True, "notify_closed": "none"})
+        owner = (entry or {}).get("owner") or info["owner"]
+        self._keep_secret(rk, secret, owner)
+        new = {"id": rk.room_id, "kind": "private", "name": entry["name"] if entry else clean, "open": True,
+               "notify_closed": "none"}
+        out = self._add_room(new)
+        if owner and not (entry or {}).get("owner"):
+            out = self._update_room(rk.room_id, owner=owner, owner_at=0)
+        self._sync_touch("room:" + rk.room_id)
+        return out
 
     def invite_code(self, room_id: str) -> str:
         """The invite code of a private room (the only way its secret ever leaves the store)."""
@@ -1978,11 +2056,13 @@ class ChatService:
             raise ValueError("unknown room")
         if entry["kind"] != "private":
             raise ValueError("only a private room has an invite code")
+        if entry.get("moved_to"):
+            raise ValueError("this room moved to a new room; share the new room's invite")
         with self._state_lock:
             secret = self._room_secrets.get(room_id)
         if secret is None:
             raise ValueError("room is locked: unlock the identity")
-        return room.encode_invite(secret, entry["name"])
+        return room.encode_invite(secret, entry["name"], owner=entry.get("owner"))
 
     def _update_room(self, room_id: str, **changes) -> dict:
         if not is_hex64(room_id):
@@ -2024,6 +2104,11 @@ class ChatService:
             raise ValueError("room_id must be 64 lowercase hex characters")
         if room_id == constants.GLOBAL_CHANNEL_ID:
             raise ValueError("the global room cannot be left; close it instead")
+        out = self._leave_room(room_id, delete_history)
+        self._sync_touch("room:" + room_id, deleted=True)
+        return out
+
+    def _leave_room(self, room_id: str, delete_history: bool = False) -> dict:
         deleted = 0
         with self._write_lock:                  # no row or cursor of the room is written while it is being left
             with self._state_lock:
@@ -2049,7 +2134,8 @@ class ChatService:
 
     # ------------------------------------------------------------------ settings
     def update_settings(self, **changes) -> dict:
-        """Change relays, dm_relays, pow_min, dms_open, dms_notify_closed or dm_strangers. ValueError on bad input."""
+        """Change relays, dm_relays, pow_min, dms_open, dms_notify_closed, dm_strangers or sync_devices. ValueError on
+        bad input."""
         self._check_open()
         unknown = set(changes) - set(_SETTING_KEYS)
         if unknown:
@@ -2081,11 +2167,19 @@ class ChatService:
             if changes["dm_strangers"] not in constants.DM_STRANGERS:
                 raise ValueError("dm_strangers must be requests, drop or allow")
             clean["dm_strangers"] = changes["dm_strangers"]
+        if "sync_devices" in changes:
+            if not isinstance(changes["sync_devices"], bool):
+                raise ValueError("sync_devices must be true or false")
+            clean["sync_devices"] = changes["sync_devices"]
         with self._write_lock, self._state_lock:
             old_relays = self._pool_relays()
             old_dms = self._dms_active()
             old = dict(self._settings)
             settings = self._save_settings({**old, **clean})
+        if settings["dm_strangers"] != old["dm_strangers"]:
+            self._sync_touch("setting:dm_strangers")
+        if settings["sync_devices"] and not old["sync_devices"]:
+            self._sync_schedule.changed(int(self._clock()))     # what changed while it was off goes out
         relays_changed = (settings["relays"] != old["relays"] or settings["dm_relays"] != old["dm_relays"]
                           or self._pool_relays() != old_relays)
         if relays_changed or self._dms_active() != old_dms:
@@ -2093,3 +2187,481 @@ class ChatService:
         else:
             self._notify()
         return settings
+
+    # ------------------------------------------------------------------ private room owner and rotation
+    def _post_room_meta(self, rk: room.RoomKey) -> None:
+        """Post the owner's signed lt-room-meta in a private room; while that is not possible (chat off, no relay)
+        it waits in meta and goes out before the owner's next message there."""
+        try:
+            sk = self._require_sk()
+            with self._state_lock:
+                running = self._pool is not None
+            if not running or not any(h["connected"] for h in self.relay_health()):
+                raise ConnectionError
+            meta = room.build_room_meta(sk, rk.room_id)
+            outer = room.wrap_room_event(rk, sk, meta)
+            self._remember(meta["id"], None)
+            self._remember(outer["id"], outer["created_at"])
+            acks = self._publish(outer)
+            if not any(st["status"] == "ok" for st in acks.values()):
+                raise ConnectionError
+            self.store.set_meta(ROOM_META_PENDING + rk.room_id, None)
+        except (ConnectionError, ValueError, RuntimeError):
+            try:
+                self.store.set_meta(ROOM_META_PENDING + rk.room_id, "1")
+            except (RuntimeError, OSError):
+                pass
+
+    def _post_pending_meta(self, rk: room.RoomKey) -> None:
+        try:
+            pending = self.store.get_meta(ROOM_META_PENDING + rk.room_id)
+        except RuntimeError:
+            return
+        if pending == "1":
+            self._post_room_meta(rk)
+
+    def _on_room_meta(self, ev: dict, rk: room.RoomKey):
+        """An unwrapped lt-room-meta. It names the owner of a private room whose owner is not known yet (joined from
+        an invite code of an earlier version); among such claims the earliest one wins. An owner that came from the
+        room's creation or an invite code (owner_at 0) never changes. Never stored as a message."""
+        claim = room.meta_owner(ev)
+        if claim is None:
+            return False
+        with self._write_lock:
+            if not self._room_live(rk.room_id):
+                return None
+            with self._state_lock:
+                rooms = [dict(r) for r in self._settings["rooms"]]
+                entry = next((r for r in rooms if r["id"] == rk.room_id), None)
+                if entry is None or entry["kind"] != "private":
+                    return True
+                at = max(1, int(ev["created_at"]))
+                if entry.get("owner") and (entry.get("owner_at", 0) == 0 or entry["owner_at"] <= at):
+                    return True
+                entry.update(owner=claim, owner_at=at)
+                self._save_settings({**self._settings, "rooms": rooms})
+        self._sync_touch("room:" + rk.room_id)
+        self._notify()
+        return True
+
+    def room_members(self, room_id: str) -> dict:
+        """Who was seen posting in a room (authors of its stored messages, the owner's own key left out), newest
+        first: {room_id, owner, is_owner, members: [{pubkey, npub, name, last_ts}]}. Members who never posted are
+        not known to anyone."""
+        self._check_open()
+        entry = self._room_entry(room_id) if is_hex64(room_id) else None
+        if entry is None:
+            raise ValueError("unknown room")
+        with self._state_lock:
+            me = self._pubkey
+        rows = self._sql("SELECT pubkey, MAX(created_at) AS last_ts FROM events WHERE scope='room' AND peer=? AND "
+                         "kind=? GROUP BY pubkey ORDER BY last_ts DESC LIMIT ?",
+                         (room_id, constants.KIND_CHANNEL_MESSAGE, constants.RETENTION_ROOM))
+        keys = [r["pubkey"] for r in rows if is_hex64(r["pubkey"]) and r["pubkey"] != me]
+        contacts = self.store.get_contacts(keys) if keys else {}
+        profiles = self.store.get_profiles(keys) if keys else {}
+        last = {r["pubkey"]: r["last_ts"] for r in rows}
+        members = [{"pubkey": k, "npub": crypto.nip19_encode("npub", k),
+                    "name": (contacts.get(k) or {}).get("nickname") or (profiles.get(k) or {}).get("name", ""),
+                    "last_ts": last[k]} for k in keys]
+        owner = entry.get("owner") or ""
+        return {"room_id": room_id, "owner": owner, "is_owner": bool(owner) and owner == me, "members": members}
+
+    def remove_member(self, room_id: str, pubkey: str) -> dict:
+        """The owner removes a member from a private room: a new room (new secret, same name and owner) replaces it,
+        the old one stays read-only, and every other member seen posting gets a DM carrying the new invite sealed
+        under the old room secret. -> {old_room, room, notified, failed, note}; the new secret never leaves the store
+        except inside those DMs."""
+        self._check_open()
+        if not is_hex64(pubkey):
+            raise ValueError("pubkey must be 64 lowercase hex characters")
+        entry = self._room_entry(room_id) if is_hex64(room_id) else None
+        if entry is None:
+            raise ValueError("unknown room")
+        self._require_sk()
+        with self._state_lock:
+            me = self._pubkey
+            running = self._pool is not None
+            old_secret = self._room_secrets.get(room_id)
+            full = len(self._settings["rooms"]) >= constants.MAX_ROOMS
+        if entry["kind"] != "private" or not entry.get("owner") or entry["owner"] != me:
+            raise ValueError("only the room's owner can remove members")
+        if pubkey == me:
+            raise ValueError("the owner cannot remove themselves; leave the room instead")
+        if entry.get("moved_to"):
+            raise ValueError("this room already moved to a new room")
+        if old_secret is None:
+            raise ValueError("room is locked: unlock the identity")
+        if not running:
+            raise ValueError("chat is not enabled")
+        if full:
+            raise ValueError(f"at most {constants.MAX_ROOMS} rooms; leave one first")
+        members = [m["pubkey"] for m in self.room_members(room_id)["members"] if m["pubkey"] != pubkey]
+        name = entry["name"]
+        secret = room.new_room_secret()
+        rk = room.derive_private_room(secret, name)
+        self._keep_secret(rk, secret, me)
+        self._add_room({"id": rk.room_id, "kind": "private", "name": name, "open": True, "notify_closed": "none",
+                        "owner": me, "owner_at": 0})
+        self._update_room(room_id, moved_to=rk.room_id)
+        self._sync_touch("room:" + rk.room_id)
+        self._sync_touch("room:" + room_id)
+        self._post_room_meta(rk)
+        sealed = room.seal_rotation(old_secret, room.encode_invite(secret, name, owner=me))
+        notified, failed = [], []
+        for m in members:
+            try:
+                res = self.send_dm(m, ROTATE_TEXT.format(name=name),
+                                   extra_tags=[[constants.ROOM_ROTATE_TAG, room_id, sealed]])
+                ok = any(st["status"] == "ok" for st in res["relays"].values())
+            except (ValueError, ConnectionError):
+                ok = False
+            (notified if ok else failed).append(m)
+        return {"old_room": room_id, "room": self._public_room(rk.room_id), "notified": notified, "failed": failed,
+                "note": SILENT_MEMBERS_NOTE}
+
+    @staticmethod
+    def _rotate_tag(rumor: dict):
+        """(old room id, sealed invite) of an lt-room-rotate DM, else None."""
+        for t in rumor.get("tags") or []:
+            if (isinstance(t, list) and len(t) >= 3 and t[0] == constants.ROOM_ROTATE_TAG and is_hex64(t[1])
+                    and isinstance(t[2], str)):
+                return t[1], t[2]
+        return None
+
+    def _on_room_rotate(self, sender: str, old_id: str, sealed: str) -> bool:
+        """A DM moving the members of a private room: followed only when its sender owns the old room (as this
+        device knows it) and the sealed invite opens with the old room secret. The old room stays read-only. Only an owner
+        known from the room's creation or its invite code (owner_at 0) moves members: an owner learned from an in-room
+        claim could be a member who backdated the claim, so its rotate DM stays a plain message."""
+        entry = self._room_entry(old_id)
+        if entry is None or entry["kind"] != "private" or entry.get("moved_to"):
+            return False
+        owner = entry.get("owner")
+        if not owner or owner != sender or entry.get("owner_at") != 0:
+            return False
+        with self._state_lock:
+            old_secret = self._room_secrets.get(old_id)
+            full = len(self._settings["rooms"]) >= constants.MAX_ROOMS
+            moved_by_owner = sum(1 for r in self._settings["rooms"] if r.get("moved_to") and r.get("owner") == owner)
+        if moved_by_owner >= constants.ROTATE_MAX_PER_OWNER:
+            return False            # a chain of moves would fill the room list
+        if old_secret is None:
+            return False
+        try:
+            info = room.decode_invite_info(room.open_rotation(old_secret, sealed))
+        except ValueError:
+            return False
+        if info["owner"] not in (None, owner):
+            return False
+        name = info["name"] or entry["name"]
+        rk = room.derive_private_room(info["secret"], name)
+        if rk.room_id == old_id:
+            return False
+        target = self._room_entry(rk.room_id)
+        if target is not None and (target.get("moved_to") or target.get("kind") != "private"):
+            return False            # a room already moved (A -> B -> A would loop) or not a private room
+        try:
+            if target is None:
+                if full:
+                    return False
+                self._keep_secret(rk, info["secret"], owner)
+                self._add_room({"id": rk.room_id, "kind": "private", "name": name, "open": bool(entry["open"]),
+                                "notify_closed": entry["notify_closed"], "owner": owner, "owner_at": 0})
+            self._update_room(old_id, moved_to=rk.room_id)
+        except (ValueError, RuntimeError):
+            return False
+        self._sync_touch("room:" + rk.room_id)
+        self._sync_touch("room:" + old_id)
+        return True
+
+    # ------------------------------------------------------------------ multi-device sync (sync.py)
+    def _load_sync_schedule(self) -> sync.SyncSchedule:
+        try:
+            state = json.loads(self.store.get_meta(SYNC_STATE_KEY) or "{}")
+            last_full, last_sent = int(state.get("last_full", 0)), int(state.get("last_sent", 0))
+        except (ValueError, TypeError, AttributeError, RuntimeError):
+            last_full = last_sent = 0
+        sched = sync.SyncSchedule(last_full=last_full)
+        sched.last_sent = last_sent
+        stamps = [v[0] for v in self._sync_ledger().values()]
+        if stamps and max(stamps) >= last_sent:            # a change that did not go out before the last exit
+            sched.changed(int(self._clock()))
+        return sched
+
+    def _sync_ledger(self) -> dict:
+        """{entry key: [updated_at, deleted]} (cached; stamps only, never a value)."""
+        with self._state_lock:
+            if self._sync_ledger_cache is None:
+                led = {}
+                try:
+                    raw = json.loads(self.store.get_meta(SYNC_LEDGER_KEY) or "{}")
+                except (ValueError, TypeError, RuntimeError):
+                    raw = {}
+                for k, v in raw.items() if isinstance(raw, dict) else ():
+                    if (sync.valid_key(k) and isinstance(v, list) and len(v) == 2 and isinstance(v[0], int)
+                            and v[1] in (0, 1)):
+                        led[k] = [v[0], v[1]]
+                self._sync_ledger_cache = led
+            return self._sync_ledger_cache
+
+    def _sync_record(self, stamps: dict) -> None:
+        """Save stamps {key: (updated_at, deleted)}; tombstones older than SYNC_TOMBSTONE_TTL_SEC are forgotten."""
+        if not stamps:
+            return
+        with self._state_lock:
+            led = self._sync_ledger()
+            for k, (ts, deleted) in stamps.items():
+                led[k] = [int(ts), 1 if deleted else 0]
+            cutoff = int(self._clock()) - constants.SYNC_TOMBSTONE_TTL_SEC
+            for k in [k for k, v in led.items() if v[1] and v[0] < cutoff]:
+                del led[k]
+            data = json.dumps(led, separators=(",", ":"), sort_keys=True)
+        try:
+            self.store.set_meta(SYNC_LEDGER_KEY, data)
+        except (RuntimeError, OSError):
+            pass
+
+    def _sync_touch(self, key: str, *, deleted: bool = False) -> None:
+        """A local change of a synced entry: stamp it (always after its previous stamp) and schedule a publish."""
+        if not sync.valid_key(key):
+            return
+        now = int(self._clock())
+        with self._state_lock:
+            old = self._sync_ledger().get(key)
+            ts = max(now, old[0] + 1) if old else now
+            self._sync_record({key: (ts, deleted)})
+            self._sync_schedule.changed(now)
+
+    def _sync_local(self) -> dict:
+        """Every synced entry as this device holds it ({key: {value, updated_at, deleted}}), tombstones included.
+        Private room secrets are in it (memory only): it is only ever encrypted or compared."""
+        with self._state_lock:
+            led = {k: list(v) for k, v in self._sync_ledger().items()}
+            settings = json.loads(json.dumps(self._settings))
+            room_secrets = dict(self._room_secrets)
+
+        def stamp(key, fallback):
+            v = led.get(key)
+            return v[0] if v and not v[1] else int(fallback or 0)
+
+        out = {}
+        try:
+            contacts = self.store.get_contacts()
+            mutes = self.store.list_mutes(moderation.MUTE_SOURCE)
+        except RuntimeError:
+            contacts, mutes = {}, []
+        for pk, c in contacts.items():
+            key = "contact:" + pk
+            if sync.valid_key(key):
+                out[key] = sync.ledger_entry({"nickname": c["nickname"], "note": c["note"], "origin": c["origin"]},
+                                             stamp(key, c["updated_at"]))
+        for m in mutes:
+            key = f"mute:{m['target_type']}:{m['target']}"
+            if sync.valid_key(key):
+                out[key] = sync.ledger_entry({"reason": (m.get("reason") or "")[:sync.MAX_REASON]},
+                                             stamp(key, m.get("updated_at")))
+        for r in settings["rooms"]:
+            key = "room:" + r["id"]
+            if r["kind"] == "named":
+                value = {"kind": "named", "name": r["name"]}
+            elif r["kind"] == "private" and r["id"] in room_secrets:
+                value = {"kind": "private", "name": r["name"], "secret": room_secrets[r["id"]].hex(),
+                         "owner": r.get("owner"), "moved_to": r.get("moved_to")}
+            else:
+                continue
+            out[key] = sync.ledger_entry(value, stamp(key, 0))
+        for name in sync.SYNCED_SETTINGS:
+            key = "setting:" + name
+            out[key] = sync.ledger_entry(settings[name], stamp(key, 0))
+        for key, (ts, deleted) in led.items():
+            if deleted and key not in out:
+                out[key] = sync.ledger_entry(None, ts, deleted=True)
+        return out
+
+    def _sync_entries(self, kind: str, since: int = 0) -> dict:
+        """The entries a publish carries: all of them ("full"), or those stamped at or after since ("delta")."""
+        entries = self._sync_local()
+        if kind == "delta":
+            entries = {k: e for k, e in entries.items() if e["updated_at"] >= since}
+        return entries
+
+    def _sync_on(self) -> bool:
+        with self._state_lock:
+            return bool(self._settings["sync_devices"])
+
+    def _sync_ready(self) -> bool:
+        with self._state_lock:
+            ready = self._pool is not None and self._sk is not None
+        return ready and any(h["connected"] for h in self.relay_health())
+
+    def _sync_send(self, kind: str, now: int) -> bool:
+        """Publish one bundle as self-addressed gift wraps (to the owner's inbox relays, else the room relays). True
+        when every wrap was accepted by at least one relay."""
+        entries = self._sync_entries(kind, self._sync_schedule.last_sent)
+        self._sync_last = {"wraps": 0, "entries": len(entries)}
+        if kind == "delta" and not entries:
+            return True
+        sk = self._require_sk()
+        with self._state_lock:
+            targets = list(self._settings["dm_relays"]) or list(self._settings["relays"])
+        ok_all = True
+        for chunk in sync.encode_chunks(entries, sync.self_conversation_key(sk)):
+            rumor, wrap = sync.wrap_sync(sk, chunk, now=now)
+            self._remember(rumor["id"], None)
+            self._remember(wrap["id"], None)
+            acks = self._publish_to(wrap, targets)
+            self._sync_last["wraps"] += 1
+            ok_all = ok_all and any(st["status"] == "ok" for st in acks.values())
+        return ok_all
+
+    def _sync_done(self, kind: str, now: int, ok: bool) -> None:
+        if not ok:
+            self._sync_schedule.failed(now)
+            return
+        self._sync_schedule.published(kind, now)
+        state = {"last_full": int(self._sync_schedule.last_full), "last_sent": int(self._sync_schedule.last_sent)}
+        try:
+            self.store.set_meta(SYNC_STATE_KEY, json.dumps(state, separators=(",", ":")))
+        except (RuntimeError, OSError):
+            pass
+
+    def _sync_tick(self):
+        """One pass of the sync schedule. -> the kind published ("delta" or "full"), else None."""
+        if not self._sync_on():
+            return None
+        now = int(self._clock())
+        with self._sync_lock:
+            kind = self._sync_schedule.due(now)
+            if kind is None or not self._sync_ready():
+                return None
+            try:
+                ok = bool(self._sync_send(kind, now))
+            except (ValueError, RuntimeError, ConnectionError):
+                ok = False
+            self._sync_done(kind, now, ok)
+        return kind if ok else None
+
+    def _sync_loop(self, halt: threading.Event) -> None:
+        while not (halt.wait(constants.SYNC_TICK_SEC) or self._stop.is_set()):
+            try:
+                self._sync_tick()
+            except Exception:
+                self.errors += 1
+
+    def sync_now(self, full: bool = True) -> dict:
+        """Publish the bundle now (the whole one, or what changed since the last publish). -> {kind, ok, wraps,
+        entries}. ValueError while sync_devices is off, the chat is off or the key is locked."""
+        self._check_open()
+        if not self._sync_on():
+            raise ValueError("multi-device sync is off")
+        self._require_sk()
+        with self._state_lock:
+            if self._pool is None:
+                raise ValueError("chat is not enabled")
+        if not any(h["connected"] for h in self.relay_health()):
+            raise ConnectionError("Disconnected from all relays")
+        kind = "full" if full else "delta"
+        now = int(self._clock())
+        with self._sync_lock:
+            ok = self._sync_send(kind, now)
+            self._sync_done(kind, now, ok)
+            return {"kind": kind, "ok": ok, **self._sync_last}
+
+    def _on_sync_rumor(self, sk: bytes, res: dict) -> bool:
+        """A sync rumor: applied only when sealed by the owner's own key and sync_devices is on."""
+        rumor = res["rumor"]
+        with self._state_lock:
+            me = self._pubkey
+        if res["seal_pubkey"] != me or rumor["pubkey"] != me:
+            with self._state_lock:
+                self.sync_rejected += 1
+            return False
+        self._remember(rumor["id"], None)
+        if not self._sync_on():
+            return True
+        try:
+            entries = sync.decode_payload(rumor["content"], sync.self_conversation_key(sk),
+                                          now=int(self._clock()))
+        except sync.SyncError:
+            with self._state_lock:
+                self.sync_rejected += 1
+            return False
+        self._sync_apply(entries)
+        return True
+
+    def _sync_apply(self, entries: dict) -> int:
+        """Merge received entries (newest wins per entry) and apply the winners. -> how many were applied. Applying
+        does not schedule a publish: the entries already travel."""
+        wins = sync.merge(self._sync_local(), entries, int(self._clock()))
+        done = {}
+        for key, e in sorted(wins.items()):
+            try:
+                ok = self._sync_apply_one(key, e)
+            except (ValueError, RuntimeError, OSError):
+                ok = False
+            if ok:
+                done[key] = (e["updated_at"], e["deleted"])
+        self._sync_record(done)
+        if done:
+            self._notify()
+        return len(done)
+
+    def _sync_apply_one(self, key: str, e: dict) -> bool:
+        section, _, rest = key.partition(":")
+        v, deleted = e["value"], e["deleted"]
+        if section == "contact":
+            if deleted:
+                self.store.delete_contact(rest)
+            else:
+                self.store.upsert_contact(rest, v["nickname"], v["note"], updated_at=e["updated_at"],
+                                          origin=v["origin"])
+                with self._write_lock:
+                    self.store.promote_request(rest)
+            return True
+        if section == "mute":
+            target_type, _, target = rest.partition(":")
+            if deleted:
+                self.store.remove_mute(moderation.MUTE_SOURCE, target_type, target)
+            else:
+                self.store.set_mute(moderation.MUTE_SOURCE, target_type, target, v["reason"])
+            return True
+        if section == "setting":
+            if not deleted:
+                with self._state_lock:
+                    self._save_settings({**self._settings, rest: v})
+            return True
+        if section != "room":
+            return False
+        entry = self._room_entry(rest)
+        if deleted:
+            if entry is not None:
+                self._leave_room(rest)
+            return True
+        if v["kind"] == "named":
+            if entry is None:
+                self._add_room({"id": rest, "kind": "named", "name": v["name"], "open": True, "notify_closed": "none"})
+            return True
+        owner = (entry or {}).get("owner") or v["owner"]
+        moved_to = (entry or {}).get("moved_to") or v["moved_to"]
+        if entry is None:
+            with self._state_lock:
+                if len(self._settings["rooms"]) >= constants.MAX_ROOMS:
+                    return False
+            secret = bytes.fromhex(v["secret"])
+            self._keep_secret(room.derive_private_room(secret, v["name"]), secret, owner)
+            new = {"id": rest, "kind": "private", "name": v["name"], "open": True, "notify_closed": "none"}
+            if owner:
+                new.update(owner=owner, owner_at=0)
+            if moved_to:
+                new["moved_to"] = moved_to
+            self._add_room(new)
+            return True
+        changes = {}
+        if owner and (entry.get("owner") != owner or entry.get("owner_at", 0)):
+            changes.update(owner=owner, owner_at=0)
+        if moved_to and entry.get("moved_to") != moved_to:
+            changes["moved_to"] = moved_to
+        if changes:
+            self._update_room(rest, **changes)
+        return True

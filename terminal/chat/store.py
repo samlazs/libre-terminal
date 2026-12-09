@@ -58,6 +58,7 @@ DEFAULT_SETTINGS = {
     "dms_notify_closed": "none",
     "dm_strangers": "requests",
     "card_epoch": 0,
+    "sync_devices": True,
 }
 MAX_POW = 32
 MAX_NICKNAME = 64
@@ -190,8 +191,11 @@ def _clean_relays(value, cap: int) -> list[str]:
 
 def _clean_rooms(value) -> list[dict]:
     """The chat list: the global room first (always there, open or closed), then named and private rooms (at most
-    MAX_ROOMS in all), each {id, kind, name, open, notify_closed}. A named room's id is recomputed from its slug; a private room keeps its id (its secret is sealed
-    apart, in rooms.dpapi / rooms.sealed)."""
+    MAX_ROOMS in all), each {id, kind, name, open, notify_closed}; a private room may also carry its owner's key
+    (`owner`; `owner_at` 0 when it came from the creator or an invite code, else the created_at of the signed
+    lt-room-meta it was learned from) and `moved_to` (the owner moved its members to that room: read-only). A named
+    room's id is recomputed from its slug; a private room keeps its id (its secret is sealed apart, in rooms.dpapi /
+    rooms.sealed)."""
     glob, out, seen = None, [], {constants.GLOBAL_CHANNEL_ID}
     for r in value if isinstance(value, list) else []:
         if not isinstance(r, dict):
@@ -218,6 +222,13 @@ def _clean_rooms(value) -> list[dict]:
                 name = ""
             entry = {"id": r["id"], "kind": "private", "name": name or PRIVATE_ROOM_DEFAULT_NAME, "open": is_open,
                      "notify_closed": notify}
+            owner_at = r.get("owner_at")
+            if is_hex64(r.get("owner")):
+                entry["owner"] = r["owner"]
+                ok_at = isinstance(owner_at, int) and not isinstance(owner_at, bool) and owner_at >= 0
+                entry["owner_at"] = owner_at if ok_at else 1      # unreadable: an unverified claim, never trusted
+            if is_hex64(r.get("moved_to")) and r["moved_to"] != r["id"]:
+                entry["moved_to"] = r["moved_to"]
         else:
             continue
         if entry["id"] in seen:
@@ -254,6 +265,8 @@ def sanitize_settings(raw) -> dict:
     epoch = raw.get("card_epoch")
     if isinstance(epoch, int) and not isinstance(epoch, bool) and 0 <= epoch < 2 ** 32:
         s["card_epoch"] = epoch
+    if isinstance(raw.get("sync_devices"), bool):
+        s["sync_devices"] = raw["sync_devices"]
     pow_min = raw.get("pow_min")
     if isinstance(pow_min, int) and not isinstance(pow_min, bool) and 0 <= pow_min <= MAX_POW:
         s["pow_min"] = pow_min

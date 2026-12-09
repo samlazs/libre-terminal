@@ -37,8 +37,25 @@ MAX_REQUEST_MESSAGES = 20              # messages kept per request
 DM_CONTROL_TAGS = ("lt-edit", "lt-unsend")     # inside a DM rumor: edit or unsend one of the author's own messages
 HELLO_TAG = "lt-hello"                 # inside a DM rumor: "I added you from your card" (+ the card's intro code)
 RETENTION_DM_CONTROLS = 2000
+# Multi-device sync (sync.py): a gift wrap addressed to the owner's own key, carrying a rumor of KIND_SYNC whose content
+# is the bundle (NIP-44 under the self conversation key). Relays see one more DM self-copy, nothing else.
+SYNC_TAG = "lt-sync"
+SYNC_DEBOUNCE_SEC = 15                 # quiet time after a change before the changed entries go out
+SYNC_MAX_DELAY_SEC = 120               # a stream of changes still goes out after this long
+SYNC_FULL_EVERY_SEC = 86400            # the whole bundle once a day (a new device backfills 48 h of gift wraps)
+SYNC_RETRY_SEC = 60                    # after a publish no relay accepted
+SYNC_TICK_SEC = 5.0
+SYNC_CHUNK_BYTES = 1400                # bundle bytes per wrap: a wrap stays the size of an ordinary DM self-copy
+SYNC_MAX_PAYLOAD_CHARS = 16384         # a received bundle chunk larger than this is refused unread
+SYNC_MAX_ENTRIES = 2000                # entries read from one received chunk
+SYNC_TOMBSTONE_TTL_SEC = 90 * 86400    # removed entries are remembered (and synced) this long
+# Private room owner and rotation (room.py): the owner's signed inner meta event, and the DM tag that moves members
+ROOM_META_TAG = "lt-room-meta"         # inside a private room: ["lt-room-meta", owner pubkey], signed by the owner
+ROOM_ROTATE_TAG = "lt-room-rotate"     # inside a DM rumor: ["lt-room-rotate", old room id, new invite sealed]
+ROOM_ROTATE_INFO = b"libre-terminal/room-rotate/v1"
 # Global room posts carry NIP-13 proof of work on the outer wrap (read at call time, so tests can lower it)
 GLOBAL_POW_BITS = 16
+ROTATE_MAX_PER_OWNER = 4               # rooms one owner may move this device out of (each move keeps the old room read-only)
 MAX_ROOMS = 12                         # rooms kept in settings (joined, or left with their history)
 MAX_ROOM_NAME_BYTES = 32               # private room display name (UTF-8)
 MAX_PROFILE_NAME_CHARS = 64            # the ["name", ...] tag of inner room events and DM rumors
@@ -66,6 +83,9 @@ KIND_GIFT_WRAP = 1059
 KIND_RELAY_LIST = 10002
 KIND_DM_RELAYS = 10050
 KIND_AUTH = 22242
+# Never published as such (both ride inside encrypted wraps); picked in the ephemeral range, which relays never store
+KIND_SYNC = 21059                      # the rumor of a sync gift wrap
+KIND_ROOM_META = 21042                 # an inner room event naming the room's owner
 
 # Kinds whose content is human text bound by MAX_CONTENT_BYTES
 TEXT_KINDS = frozenset({KIND_DELETE, KIND_DM, KIND_CHANNEL_MESSAGE})

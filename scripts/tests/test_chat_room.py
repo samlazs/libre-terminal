@@ -230,7 +230,7 @@ def test_wrap_round_trip():
         inner_msg(SK_A, "plaintext words here", reply_to=reply_id, reply_pubkey=PK_B, extra_tags=[card]),
         E.build_delete(SK_A, [target], "deleting reason text", channel_id=CH, created_at=NOW - 20),
     ]
-    check(room.INNER_KINDS == {42, 5}, "inner kinds: message and deletion only")
+    check(room.INNER_KINDS == {42, 5, K.KIND_ROOM_META}, "inner kinds: message, deletion and the owner's room meta")
     for kind, tags in ((43, [["e", target]]), (44, [["p", PK_C]])):
         mod = E.build_event(SK_A, kind, '{"reason":"x"}', tags + [["e", CH, "", "root"]], NOW - 20)
         check(raises(lambda m=mod: room.wrap_room_event(ROOM, SK_A, m), ValueError) is not None,

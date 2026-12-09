@@ -219,8 +219,8 @@ try:
     check(not any("moderator" in k for k in j), "no moderator field in the status")
     check([(r["kind"], r["open"], r["removable"], r["notify_closed"]) for r in j["rooms"]] == [("global", True, False, "none")]
           and j["dms_open"] is True and j["dms_notify_closed"] == "none", f"migrated: global room open, DMs open (got {j['rooms']})")
-    check(set(j["rooms"][0]) == {"id", "kind", "name", "open", "notify_closed", "removable", "locked", "unread", "mentions"},
-          "room entry fields")
+    check(set(j["rooms"][0]) == {"id", "kind", "name", "open", "notify_closed", "removable", "locked", "unread", "mentions",
+                                 "owner", "is_owner", "read_only", "moved_to"}, "room entry fields")
     check(set(j["relays"][0]) >= {"url", "state", "connected", "last_error", "last_notice", "eose"}, "relay health fields")
     st, _, j = api("POST", "/api/chat/settings", {"relays": [relay.url], "pow_min": 0, "dms_open": True,
                                                   "dms_notify_closed": "none"})
@@ -274,7 +274,8 @@ try:
     st, _, j = api("GET", "/api/chat/status")
     ident = j["identity"]
     check(ident["pubkey"] == PK and ident["name"] == "tester" and ident["locked"] is False and ident["exists"] is True
-          and ident["format"] in ("dpapi", "ncryptsec") and set(ident) == {"pubkey", "npub", "name", "locked", "exists", "format"},
+          and ident["format"] in ("dpapi", "ncryptsec") and ident["sync_devices"] is True
+          and set(ident) == {"pubkey", "npub", "name", "locked", "exists", "format", "sync_devices"},
           f"status identity (got {ident})")
 
     st, _, j = api("POST", "/api/chat/send", {"scope": "room", "content": "hello $AAPL"})

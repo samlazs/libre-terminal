@@ -139,9 +139,11 @@ def _parse(text: str, what: str) -> dict:
     return obj
 
 
-def unwrap_dm(recipient_sk: bytes, wrap_event: dict, *, now: int | None = None) -> dict:
-    """Open a kind-1059 gift wrap addressed to recipient_sk.
-    -> {"rumor", "peer", "reply_to", "seal_pubkey", "wrap_id"}; peer is the other side of the conversation."""
+def unwrap_dm(recipient_sk: bytes, wrap_event: dict, *, now: int | None = None,
+              kinds=(constants.KIND_DM,)) -> dict:
+    """Open a kind-1059 gift wrap addressed to recipient_sk. kinds: the rumor kinds accepted (a sync rumor, kind
+    KIND_SYNC, only when the caller asks for it). -> {"rumor", "peer", "reply_to", "seal_pubkey", "wrap_id"}; peer is
+    the other side of the conversation."""
     my_pub = crypto.get_public_key(recipient_sk).hex()
     # 1. the wrap: kind, id, signature, addressed to me
     if not isinstance(wrap_event, dict) or wrap_event.get("kind") != constants.KIND_GIFT_WRAP:
@@ -162,7 +164,7 @@ def unwrap_dm(recipient_sk: bytes, wrap_event: dict, *, now: int | None = None) 
     # 4. decrypt the seal
     rumor = _parse(_decrypt(recipient_sk, seal["pubkey"], seal["content"], "seal"), "rumor")
     # 5. the rumor: kind 14, unsigned, written by the seal's signer, id, limits
-    if rumor.get("kind") != constants.KIND_DM or "sig" in rumor:
+    if rumor.get("kind") not in kinds or "sig" in rumor:
         raise DMInvalidError("invalid rumor")
     if rumor.get("pubkey") != seal["pubkey"]:
         raise DMInvalidError("rumor author differs from the seal signer")
