@@ -159,10 +159,20 @@ def _npv_at(rate, flows, times):
     return sum(cf / (1.0 + rate) ** t for cf, t in zip(flows, times))
 
 
+def _sign_changes(flows, times):
+    signs = [1 if f > 0 else -1 for _, f in sorted(zip(times, flows)) if f]
+    return sum(1 for a, b in zip(signs, signs[1:]) if a != b)
+
+
 def _solve_rate(flows, times):
-    """The one rate in (-99%, 1000%) where the cash flows' present value is zero; None when there is none or more
-    than one (several sign changes of the present value on a fine grid)."""
-    grid = [-0.99 + i * 0.01 for i in range(100)] + [0.01 * 1.05 ** i for i in range(1, 160)]
+    """The one rate in (-99%, 1000%] where the cash flows' present value is zero; None when there is none or more
+    than one. One sign change in the flows (in time order) means exactly one root (Descartes' rule of signs, which holds
+    for any real exponents); with several, a fine grid must show exactly one sign change of the present value, else
+    None (two roots closer than one grid cell are the one case a grid cannot see)."""
+    if _sign_changes(flows, times) > 1:
+        grid = [-0.99 + i * 0.002 for i in range(495)] + [0.01 * 1.01 ** i for i in range(1, 700)] + [10.0]
+    else:
+        grid = [-0.99 + i * 0.01 for i in range(100)] + [0.01 * 1.05 ** i for i in range(1, 160)] + [10.0]
     grid = sorted(set(round(g, 12) for g in grid if g <= 10.0))
     vals = []
     for g in grid:
@@ -256,7 +266,10 @@ def _price(cfs, y, freq):
     if y / freq <= -1:
         return None
     v = 1.0 / (1.0 + y / freq)
-    return sum(cf * v ** t for t, cf in enumerate(cfs, 1))
+    try:
+        return sum(cf * v ** t for t, cf in enumerate(cfs, 1))
+    except OverflowError:
+        return math.inf             # a yield near -100% over many periods: the price bound of the search
 
 
 def _bond_price(*a):
@@ -345,7 +358,14 @@ def _bs_args(name, a):
 
 
 def _bs_price(*a):
-    """Black-Scholes(-Merton) price of a European option (continuous rate r and dividend yield q, fractions)."""
+    """Black-Scholes(-Merton) price of a European option (continuous rate r and dividend yield q, fractions). At
+    expiry (T = 0) or with no volatility the price is its limit: max(cp x (S e^-qT - K e^-rT), 0)."""
+    if 5 <= len(a) <= 7 and not any(x is None or isinstance(x, _Seq) for x in a):
+        s_, k, t, r, vol = a[:5]
+        cp = a[5] if len(a) > 5 else 1
+        q = a[6] if len(a) > 6 else 0.0
+        if cp in (1, -1) and s_ > 0 and k > 0 and t >= 0 and vol >= 0 and (t == 0 or vol == 0):
+            return max(cp * (s_ * math.exp(-q * t) - k * math.exp(-r * t)), 0.0)
     p = _bs_args("bs_price", a)
     if p is None:
         return None

@@ -226,4 +226,16 @@ all_defs = len(json.dumps(list(specs.values()), separators=(",", ":")))
 check(ws_defs <= 5_000 and all_defs <= 21_500, f"workspace definitions <= 5,000 ({ws_defs}), all <= 21,500 ({all_defs})")
 print(f"  measured: workspace defs {ws_defs}, all defs {all_defs}")
 
+# ffill / asof never fill past a series' own last date (review)
+_st = datasets.DatasetStore()
+_st.put(datasets.build("a1", [{"date": "2024-01-01", "v": 10.0}, {"date": "2024-01-02", "v": 20.0}, {"date": "2024-01-05", "v": 50.0}],
+                       {"sources": []}, {"tool": "t", "args": {}}))
+_st.put(datasets.build("b1", [{"date": "2024-01-01", "v": 1.0}, {"date": "2024-01-02", "v": 2.0}, {"date": "2024-01-03", "v": 3.0}],
+                       {"sources": []}, {"tool": "t", "args": {}}))
+_k, _keys, _cols, _ = datasets._aligned(_st, {"a": ("a1", "v"), "b": ("b1", "v")}, "ffill")
+check(_keys == ["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-05"] and _cols["a"] == [10.0, 20.0, 20.0, 50.0]
+      and _cols["b"] == [1.0, 2.0, 3.0, None], f"ffill stops at b's last date 01-03 ({_cols})")
+_k, _keys, _cols, _ = datasets._aligned(_st, {"a": ("a1", "v"), "b": ("b1", "v")}, "asof")
+check(_cols["b"] == [1.0, 2.0, None], f"asof: b at 01-05 is past its end -> None ({_cols})")
+
 done("test_ai_workspaces_data")

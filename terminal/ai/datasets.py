@@ -928,24 +928,26 @@ def _aligned(store: DatasetStore, refs: dict, align: str) -> tuple:
         keys = sorted(set().union(*[set(series[v]) for v in order]), key=_sortable)
         cols = {}
         for v in order:
+            end = max((k for k, x in series[v].items() if _num(x)), key=_sortable, default=None)
             last, out = None, []
             for k in keys:
                 if k in series[v] and _num(series[v][k]):
                     last = series[v][k]
-                out.append(last)
+                out.append(last if end is not None and _sortable(k) <= _sortable(end) else None)   # never past its own end
             cols[v] = out
     else:                                                          # asof: the first series' keys, others at or before
         keys = sorted(series[order[0]], key=_sortable)
         cols = {order[0]: [series[order[0]][k] for k in keys]}
         for v in order[1:]:
             mine = sorted(series[v], key=_sortable)
+            end = max((k for k in mine if _num(series[v][k])), key=_sortable, default=None)
             out, j, last = [], 0, None
             for k in keys:
                 while j < len(mine) and _sortable(mine[j]) <= _sortable(k):
                     if _num(series[v][mine[j]]):
                         last = series[v][mine[j]]
                     j += 1
-                out.append(last)
+                out.append(last if end is not None and _sortable(k) <= _sortable(end) else None)   # never past its own end
             cols[v] = out
     return key_name, keys, cols, sets
 

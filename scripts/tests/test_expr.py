@@ -94,8 +94,8 @@ check(isinstance(g, dict) and round(g["delta"], 4) == 0.6368 and set(g) == {"del
 check(round(evaluate("bs_greeks(100, 100, 1, 0.05, 0.2, -1)")["delta"], 4) == -0.3632, "put delta = call delta - 1")
 check(round(evaluate("wacc(60, 40, 0.10, 0.05, 0.25)"), 6) == 0.075, "wacc = 7.50%")
 check(evaluate("irr([100, 110])") is None and evaluate("irr([-100, 230, -132])") is None, "irr: no sign change or two roots -> None")
-check(evaluate("bs_price(100, 100, 0, 0.05, 0.2)") is None and evaluate("bond_price(0.06, -2, 2)") is None,
-      "Black-Scholes at expiry / a yield of -100% per period -> None")
+check(evaluate("bs_price(100, 100, 0, 0.05, 0.2)") == 0.0 and evaluate("bond_price(0.06, -2, 2)") is None,
+      "Black-Scholes at expiry = intrinsic (0 at the money) / a yield of -100% per period -> None")
 for bad in ("bond_price(0.06, 0.05, 2.3)", "bond_price(0.06, 0.05, 2, 3)", "bs_price(100, 100, 1, 0.05, 0.2, 2)",
             "xirr([-100, 110], [20240101])", "xirr([-100, 110], [20241301, 20250101])", "bs_greeks(100, 100, 1, 0.05, 0.2) + 1",
             "rolling(1, mean, 3)", "lag(5)"):
@@ -136,5 +136,13 @@ for bad, v in (("a + 1", {"a": 1.0}), ("rolling(a, median, 2)", {"a": a_}), ("ro
         check(False, f"series rejected: {bad!r}")
     except ExprError:
         check(True, f"series rejected: {bad!r}")
+
+# review edge cases: a root near 9.8 is seen (two roots -> None), long monthly bond does not overflow, BS limits
+check(evaluate("irr([-1, 11.9, -11.88])") is None, "irr with roots 10% and 980%: two roots -> None")
+check(round(evaluate("bond_yield(100, 0.05, 30, 12)"), 6) == 0.05, "30y monthly par bond: yield 5% (no overflow)")
+check(round(evaluate("bs_price(110, 100, 0, 0.05, 0.2)"), 4) == 10.0 and round(evaluate("bs_price(90, 100, 0, 0.05, 0.2)"), 4) == 0.0,
+      "at expiry: intrinsic value 10 / 0")
+# 100 - 100 e^-0.05 = 4.8771
+check(round(evaluate("bs_price(100, 100, 1, 0.05, 0)"), 4) == 4.8771, "no volatility: S - K e^-rT = 4.8771")
 
 done("test_expr")
