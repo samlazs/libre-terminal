@@ -7,12 +7,15 @@ Read-only tools: the /x/ views of terminal/mcp_server.py (list_views, query_view
                  fetched from www.sec.gov / data.sec.gov only, read in pages (offset, max_chars);
   sec_filing_text  10-K / 10-Q narrative sections (MD&A, risk factors, ...) from the main data service on loopback,
                  paged and optionally filtered to the paragraphs that mention a query;
-  calc           terminal/expr.py: exact arithmetic, None when there is no answer (one expression or a batch).
+  calc           terminal/expr.py: exact arithmetic, None when there is no answer (one expression or a batch);
+  data_read      rows, a resample or statistics of a dataset stored in this turn (terminal/ai/datasets.py), no data call.
 Workspace tools change only the turn's own workspace (terminal/ai/workspaces.py); charts and tables bind to a
 tool_call_id recorded in this turn, never to numbers the model typed.
 
 Every answer is recorded under a tool_call_id (t1, t2, ...) in the turn context and handed to the model fenced as
-untrusted data. At most two calls per service run at once.
+untrusted data. A data answer's whole table is stored as a dataset under the same id; the model gets the table inline
+when it is small, else a summary digest (terminal/ai/datasets.py). Figures are verified only against what was actually
+handed to the model (ctx.shown). At most two calls per service run at once.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ from composite.core.num import finite
 from redact import redact, redact_obj
 from version import VERSION
 
-from . import verify, workspaces
+from . import datasets, verify, workspaces
 
 MAX_FIND = 12
 SEC_HOSTS = frozenset({"www.sec.gov", "data.sec.gov"})
@@ -56,7 +59,7 @@ _NO_VERIFY = frozenset({"find_widgets", "list_views"})
 _ACC_RE = re.compile(r"(\d{10})-?(\d{2})-?(\d{6})")
 
 
-_FREE_TOOLS = frozenset({"calc", "find_widgets", "list_views"})
+_FREE_TOOLS = frozenset({"calc", "find_widgets", "list_views", "data_read"})
 
 
 def is_free(name: str) -> bool:
@@ -81,8 +84,13 @@ class TurnContext:
         self.trace: list = []              # [{id, name, detail, ms, error}]: what the page shows of the turn's tool calls
         self.calls = 0
         self.data_calls = 0                # calls that reach a data source (not is_free)
+        self.handle_calls = 0              # data_read calls (own cap, outside the data budget)
         self.max_data = None               # budget (service.MAX_TOOL_CALLS / MAX_ALL_CALLS); None = unlimited
         self.max_all = None
+        self.max_handle = None
+        self.store = datasets.DatasetStore(prefix="d")
+        self.shown: list = []              # the answers as handed to the model (what figures are verified against)
+        self.context_chars = 0             # characters of every answer handed to the model this turn
         self._lock = threading.Lock()
 
     def add_trace(self, entry: dict) -> None:
@@ -93,20 +101,29 @@ class TurnContext:
     def next_id(self, name: str = "") -> str:
         """The next tool_call_id; the budget is checked and taken in one step (BudgetExceeded, nothing counted)."""
         data = bool(name) and not is_free(name)
+        handle = name == "data_read"
         with self._lock:
             if self.max_all is not None and self.calls >= self.max_all:
                 raise BudgetExceeded(f"This turn used its {self.max_all} tool calls.")
             if data and self.max_data is not None and self.data_calls >= self.max_data:
-                raise BudgetExceeded(f"This turn used its {self.max_data} data calls; calc, list_views, find_widgets "
-                                     "and workspace tools still work.")
+                raise BudgetExceeded(f"This turn used its {self.max_data} data calls; data_read, calc, list_views, "
+                                     "find_widgets and workspace tools still work.")
+            if handle and self.max_handle is not None and self.handle_calls >= self.max_handle:
+                raise BudgetExceeded(f"This turn used its {self.max_handle} data_read calls.")
             self.calls += 1
             if data:
                 self.data_calls += 1
+            if handle:
+                self.handle_calls += 1
             return f"t{self.calls}"
 
-    def record(self, tid: str, name: str, args: dict, payload: dict, is_error: bool) -> None:
+    def record(self, tid: str, name: str, args: dict, payload: dict, is_error: bool, shown: bool = True) -> None:
+        """Record an answer under tid. shown=True (direct callers): the payload is what the model was handed, so its
+        figures verify; execute() records the whole stored answer with shown=False and the handed answer by note_shown."""
         with self._lock:
             self.cache[tid] = {"name": name, "args": args, "payload": payload, "is_error": is_error}
+            if shown and not is_error and name not in _NO_VERIFY and not str(name).startswith("workspace_"):
+                self.shown.append(payload)
             if not is_error and isinstance(payload, dict):
                 for s in payload.get("sources") or []:
                     if isinstance(s, dict) and s not in self.sources and len(self.sources) < 200:
@@ -117,11 +134,18 @@ class TurnContext:
                         if isinstance(doc.get(k), str) and doc[k] and {"url": doc[k]} not in self.sources:
                             self.sources.append({"name": "SEC EDGAR", "url": doc[k]})
 
-    def payloads(self) -> list:
-        """The answers numbers may be traced to: data tools and calc results, without errors."""
+    def note_shown(self, name: str, answer: dict, chars: int, is_error: bool) -> None:
+        """Count an answer handed to the model; keep it for verification (data tools, data_read and calc, no errors)."""
         with self._lock:
-            return [r["payload"] for r in self.cache.values()
-                    if not r["is_error"] and r["name"] not in _NO_VERIFY and not r["name"].startswith("workspace_")]
+            self.context_chars += int(chars)
+            if not is_error and name not in _NO_VERIFY and not str(name).startswith("workspace_"):
+                self.shown.append(answer)
+
+    def payloads(self) -> list:
+        """The answers numbers may be traced to: what data tools, data_read and calc handed to the model (never rows
+        kept only in the dataset store), without errors."""
+        with self._lock:
+            return list(self.shown)
 
 
 def tool_specs(include_workspace: bool = True) -> list:
@@ -241,27 +265,44 @@ def _err(kind: str, message: str, status: int = 0) -> dict:
     return {"error": {"kind": kind, "status": status, "message": redact(str(message))}, "sources": []}
 
 
+def _stores_rows(name: str) -> bool:
+    spec = M.TOOLS.get(name)
+    return spec is not None and (spec[0] is not None or name == "query_view")
+
+
 def execute(name: str, args, ctx: TurnContext) -> tuple:
-    """(tool_call_id, payload, is_error) for one tool call of the turn; the answer is recorded in ctx."""
+    """(tool_call_id, answer, is_error) for one tool call of the turn: the answer as handed to the model (a digest for
+    a large table, fitted to the fence). The whole answer (every stored row) is what ctx records for charts."""
     args = args if isinstance(args, dict) else {}
     tid = ctx.next_id(name if isinstance(name, str) else "")
     is_error = False
+    recorded = None
     try:
         if M._spec(name) is None:
             raise ValueError(f"Unknown tool: {str(name)[:60]}")
         M._check_args(name, args)
         if name.startswith("workspace_"):
             payload = _workspace_tool(name, args, ctx)
+        elif name == "data_read":
+            payload, recorded, derived = datasets.read(ctx.store, args, tid, soft=ctx.context_chars > datasets.CONTEXT_SOFT)
+            ctx.store.put(derived)
         elif name in ("find_widgets", "calc"):
             payload = M.run_tool_local(name, args, port=ctx.port, ai_mode=True)
         else:
             sem = _SEMS["sec" if name in _SEC_TOOLS else "views"]
             if not sem.acquire(timeout=SEM_WAIT):
                 raise M.QueryError(503, "unavailable", "The terminal is busy with other tool calls; try again.")
+            rows = [] if _stores_rows(name) else None
             try:
-                payload = M.run_tool_local(name, args, port=ctx.port, ai_mode=True)
+                payload = M.run_tool_local(name, args, port=ctx.port, ai_mode=True, rows_out=rows)
             finally:
                 sem.release()
+            if rows and isinstance(payload, dict):
+                ds = datasets.build(tid, rows, payload, {"tool": name, "args": dict(args)})
+                ctx.store.put(ds)
+                recorded = dict(payload, results=ds.rows, total_rows=len(ds.rows), truncated=ds.truncated_store)
+                payload = datasets.answer(ds, payload, rows, args, ctx.context_chars,
+                                          explicit_limit=args.get("limit") is not None)
     except M.QueryError as e:
         payload, is_error = redact_obj(e.to_dict()), True
     except workspaces.WorkspaceError as e:
@@ -271,7 +312,13 @@ def execute(name: str, args, ctx: TurnContext) -> tuple:
     if not isinstance(payload, dict):
         payload = {"results": payload}
     payload = dict(payload, tool_call_id=tid)
-    ctx.record(tid, name, dict(args), payload, is_error)
+    keep = payload if recorded is None or is_error else dict(recorded, tool_call_id=tid)
+    body = _dumps_compact(payload)
+    if len(body) > FENCE_MAX:                       # hand over exactly what the fence holds (HTTP and bridge alike)
+        body = _fit_fence(payload, FENCE_MAX)
+        payload = json.loads(body)
+    ctx.record(tid, name, dict(args), keep, is_error, shown=False)
+    ctx.note_shown(name, payload, len(body), is_error)
     return tid, payload, is_error
 
 

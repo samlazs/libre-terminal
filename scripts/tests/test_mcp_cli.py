@@ -118,10 +118,10 @@ check(rpc("tools/call", {"name": "company_snapshot", "arguments": "AAPL"})["erro
 
 tools = rpc("tools/list")["result"]["tools"]
 names = [t["name"] for t in tools]
-check(len(tools) == 17 and len(set(names)) == 17, f"17 tools listed ({names})")
+check(len(tools) == 18 and len(set(names)) == 18, f"18 tools listed ({names})")
 check(set(names) == {"list_views", "query_view", "company_snapshot", "company_comps", "company_consensus", "company_earnings",
                      "company_valuation", "market_board", "global_yields", "policy_path", "bond_lookup", "market_news",
-                     "find_widgets", "company_financials", "sec_8k", "sec_filing_text", "calc"},
+                     "find_widgets", "company_financials", "sec_8k", "sec_filing_text", "calc", "data_read"},
       "tool names (read-only: no workspace tools without a turn token)")
 by_tool = {t["name"]: t for t in tools}
 check(by_tool["calc"]["inputSchema"].get("required") is None and by_tool["calc"]["inputSchema"]["properties"]["items"]["maxItems"] == 25,
@@ -444,7 +444,7 @@ for argv in ([LAUNCHER, "mcp", "--ui-port", str(port)], [str(ROOT / "terminal" /
     p = subprocess.run([sys.executable, *argv], input=feed.encode("utf-8"), capture_output=True, env=env, timeout=120)
     got = [json.loads(x) for x in p.stdout.decode("utf-8").splitlines()]
     check(p.returncode == 0 and [g["id"] for g in got] == [1, 2, 3], f"{argv[0].rsplit(chr(92), 1)[-1]} mcp over stdio ({p.stderr[-300:]!r})")
-    check(len(got[1]["result"]["tools"]) == 17 and not got[2]["result"]["isError"], "tools listed and called over stdio")
+    check(len(got[1]["result"]["tools"]) == 18 and not got[2]["result"]["isError"], "tools listed and called over stdio")
 
 # ---- MCP config example
 cfg = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-8"))

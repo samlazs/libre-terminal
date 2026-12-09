@@ -242,8 +242,8 @@ check([d["delta"] for e, d in events if e == "text"] == ["Let me compute. ", "Re
 r0, b0 = reqs[0]
 check(str(r0.url) == "https://openrouter.ai/api/v1/chat/completions" and r0.headers["authorization"] == "Bearer " + target["key"],
       "POST /chat/completions with the bearer key")
-check(b0["stream"] is True and b0.get("stream_options") == {"include_usage": True} and b0["messages"][0] == {"role": "system", "content": "SYS"} and len(b0["tools"]) == 25
-      and b0["tools"][0]["type"] == "function", "system prompt, stream_options usage, and 25 function tools sent")
+check(b0["stream"] is True and b0.get("stream_options") == {"include_usage": True} and b0["messages"][0] == {"role": "system", "content": "SYS"} and len(b0["tools"]) == 26
+      and b0["tools"][0]["type"] == "function", "system prompt, stream_options usage, and 26 function tools sent")
 tool_msg = reqs[1][1]["messages"][-1]
 check(tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_a" and "<<<UNTRUSTED_DATA tool=calc" in tool_msg["content"],
       "tool answer sent back fenced as untrusted data")
@@ -305,7 +305,7 @@ ra, ba = areqs[0]
 check(res["text"] == "It is 4." and executed == [("calc", {"expression": "2+2"})], f"Anthropic loop with input_json_delta ({res})")
 check(str(ra.url) == "https://api.anthropic.com/v1/messages" and ra.headers["x-api-key"] == atarget["key"]
       and ra.headers["anthropic-version"] == http_client.ANTHROPIC_VERSION, "Anthropic headers")
-check(ba["system"] == "SYS" and "input_schema" in ba["tools"][0] and len(ba["tools"]) == 17, "system and 17 read-only tools (no workspace)")
+check(ba["system"] == "SYS" and "input_schema" in ba["tools"][0] and len(ba["tools"]) == 18, "system and 18 read-only tools (no workspace)")
 blk = areqs[1][1]["messages"]
 check(blk[-2]["content"][-1] == {"type": "tool_use", "id": "toolu_1", "name": "calc", "input": {"expression": "2+2"}}
       and blk[-1]["content"][0]["tool_use_id"] == "toolu_1", "tool_use / tool_result pairing")
@@ -941,7 +941,7 @@ turn = service.new_turn(wid, port)
 os.environ["LT_TURN_TOKEN"] = turn.token
 try:
     names = [t["name"] for t in M.tool_list()]
-    check(len(names) == 25 and {"workspace_add_chart", "workspace_get", "workspace_add_kpi_strip"} <= set(names),
+    check(len(names) == 26 and {"workspace_add_chart", "workspace_get", "workspace_add_kpi_strip"} <= set(names),
           "turn mode lists the 8 workspace tools too")
     r = M.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "company_financials",
                           "arguments": {"symbol": "AAPL", "statement": "income", "limit": 3}}}, port=port)
@@ -961,7 +961,7 @@ try:
 finally:
     os.environ.pop("LT_TURN_TOKEN", None)
     service.end_turn(turn)
-check(len(M.tool_list()) == 17 and "workspace_add_card" not in [t["name"] for t in M.tool_list()], "standalone: 17 read-only tools")
+check(len(M.tool_list()) == 18 and "workspace_add_card" not in [t["name"] for t in M.tool_list()], "standalone: 18 read-only tools")
 r = M.handle_request({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "workspace_set_brief", "arguments": {"markdown": "x"}}}, port=port)
 check(r.get("error", {}).get("code") == -32602, "standalone: workspace tools unknown")
 os.environ["LT_TURN_TOKEN"] = turn.token or "revoked-token-" + "z" * 30

@@ -586,10 +586,12 @@ def tidy(o, depth: int = 0):
     return o
 
 
-def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: bool = False, compact: bool = False) -> dict:
+def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: bool = False, compact: bool = False,
+                    rows_out: list | None = None) -> dict:
     """An answer cut to what an MCP client needs: the audited fields verbatim, at most `limit` table rows (1..500), the
     markdown text, and a chart as a short per-trace summary (the whole figure only on request). compact=True also drops
-    None and "" values inside table rows (nulls_omitted: True says so); top-level fields are never dropped."""
+    None and "" values inside table rows (nulls_omitted: True says so); top-level fields are never dropped. rows_out, when
+    given, receives every table row (compacted and tidied the same way, before the limit) for the turn's dataset store."""
     if not isinstance(data, dict):
         data = {"results": data}
     try:
@@ -625,6 +627,11 @@ def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: 
         if _small(v):
             out[k] = v
     out = tidy(out)
+    if rows_out is not None and isinstance(rows, list):
+        if len(rows) > limit:
+            rows_out.extend(tidy(_compact_rows(view, rows)[0] if compact else rows, 1))
+        else:
+            rows_out.extend(out["results"])
     if fig is not None and include_figure:
         out["figure"] = fig
     return out
@@ -747,30 +754,34 @@ def _s(desc: str, **extra) -> dict:
     return {"type": "string", "description": desc, **extra}
 
 
+def _t(max_length: int | None = None, **extra) -> dict:
+    """A string argument whose name says what it is (no description)."""
+    return {"type": "string", **({"maxLength": max_length} if max_length else {}), **extra}
+
+
 _SYMBOL = _s("Ticker, e.g. AAPL, SAP.DE, 7203.T.")
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT, "description": "Max table rows."}
-_FIGURE = {"type": "boolean", "description": "Include full chart figure (default: summary only)."}
+_FIGURE = {"type": "boolean", "description": "Include the full chart figure."}
 _YESNO = {"type": "boolean"}
 _COMPACT = {"type": "boolean", "description": "Drop null/empty row cells (default true)."}
-_OFFSET = {"type": "integer", "minimum": 0, "maximum": 1_000_000, "description": "Character offset (next_offset of the last page)."}
+_OFFSET = {"type": "integer", "minimum": 0, "maximum": 1_000_000, "description": "next_offset of the last page."}
 _MAXCH = {"type": "integer", "minimum": 1000, "maximum": 14000, "description": "Characters per page (default 10000)."}
-_CALC_ITEM = {"type": "object", "properties": {"label": _s("Short label.", maxLength=120),
-                                               "expression": _s("Expression.", maxLength=1000),
+_CALC_ITEM = {"type": "object", "properties": {"label": _t(120), "expression": _t(1000),
                                                "vars": {"type": "object", "additionalProperties": {"type": ["number", "null"]}}},
               "required": ["expression"], "additionalProperties": False}
 
 # name -> (view, description, properties, required, {argument: view parameter})
 TOOLS = {
     "list_views": (None, "List audited /x/ views (offline): name, category, coverage, params; filter by keywords, page with offset.",
-                   {"category": _s("Optional category filter, e.g. Rates, Estimates, Boards."),
-                    "query": _s("Optional keywords matched on view, name, category, description.", maxLength=120),
+                   {"category": _s("Optional category, e.g. Rates, Boards."),
+                    "query": _s("Optional keywords (view, name, category, description).", maxLength=120),
                     "compact": dict(_COMPACT, description="Short entries (default true)."),
                     "offset": {"type": "integer", "minimum": 0, "maximum": 10_000, "description": "Skip this many views."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Max views (default 60)."}}, [], {}),
     "query_view": (None, "Run any audited /x/ view by name with sources, as_of, currency and notes. Chart-only views answer "
-                          "their numbers as results rows too; view chart takes any FRED series as symbol FRED:<id> "
-                          "(e.g. FRED:UNRATE, compare=FRED:LRUNTTTTCAM156S).",
-                   {"view": _s("View name from list_views, e.g. snapshot, comps, global_yields."),
+                          "their numbers as rows too; view chart takes any FRED series as symbol FRED:<id> (e.g. FRED:UNRATE, "
+                          "compare=FRED:DGS10). Returns rows | summary + dataset id (detail).",
+                   {"view": _s("View name from list_views, e.g. comps, global_yields."),
                     "params": {"type": "object", "description": "View parameters as name: value.",
                                "additionalProperties": {"type": ["string", "number", "boolean"]}},
                     "limit": _LIMIT, "include_figure": _FIGURE, "compact": _COMPACT}, ["view"], {}),
@@ -821,7 +832,7 @@ TOOLS = {
                            ["symbol"], {}),
     "sec_8k": (None, "Recent Form 8-K filings (U.S. filers) and paged text of one filing + Exhibit 99.1.",
                {"symbol": _s("U.S. SEC filer ticker, e.g. AAPL."),
-                "accession": _s("Optional accession number (default: newest).", maxLength=30),
+                "accession": _s("Accession number (default newest).", maxLength=30),
                 "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "Max filings (default 5)."},
                 "offset": _OFFSET, "max_chars": _MAXCH},
                ["symbol"], {}),
@@ -842,43 +853,59 @@ TOOLS = {
               "items": {"type": "array", "items": _CALC_ITEM, "minItems": 1, "maxItems": 25,
                         "description": "Batch: [{label, expression, vars?}] instead of expression."}},
              [], {}),
+    "data_read": (None, "Read a stored dataset (a data answer's tool_call_id; no data call): rows, resample or stats of a "
+                        "selection. Returns rows | stats as a new dataset id.",
+                  {"dataset": _s("Dataset id, e.g. t3.", maxLength=40),
+                   "columns": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 20},
+                   "from": {"type": ["string", "number"], "description": "Key >= this (date prefix ok)."},
+                   "to": {"type": ["string", "number"], "description": "Key <= this."},
+                   "match": {"type": "object", "description": "{column: value} rows to keep.",
+                             "additionalProperties": {"type": ["string", "number"]}},
+                   "order": _s("Row order.", enum=["asc", "desc"]),
+                   "offset": {"type": "integer", "minimum": 0, "maximum": 50_000},
+                   "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                   "resample": _s("W|M|Q|Y with :last (default), :mean or :sum.", maxLength=8),
+                   "stats": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 15,
+                             "description": "last chg pct_chg min max mean median std pctile(p) zscore cagr ann_vol max_dd "
+                                            "corr(t5.close) beta(t5.close)."}},
+                  ["dataset"], {}),
 }
+_DETAIL = {"type": "string", "enum": ["auto", "summary", "rows"]}
+for _name, _tool in TOOLS.items():                     # one schema fragment on every data tool
+    if _tool[0] is not None or _name == "query_view":
+        _tool[2]["detail"] = _DETAIL
 _POS = {"type": "integer", "minimum": 3, "maximum": 60}
-_ARGS = {"type": "object", "description": "Card parameters (from find_widgets).",
+_ARGS = {"type": "object", "description": "Card parameters.",
          "additionalProperties": {"type": ["string", "number", "boolean"]}}
 _COLS = {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 12}
-_PLACE = {"x": {"type": "integer", "minimum": 0, "maximum": 36, "description": "Grid column (0-36; give with y)."},
-          "y": {"type": "integer", "minimum": 0, "maximum": 10_000, "description": "Grid row (give with x)."},
-          "w": {"type": "integer", "minimum": 4, "maximum": 40, "description": "Width (4-40 cols)."},
-          "h": dict(_POS, description="Height (3-60 rows).")}
+_PLACE = {"x": {"type": "integer", "minimum": 0, "maximum": 36, "description": "Grid column (with y)."},
+          "y": {"type": "integer", "minimum": 0, "maximum": 10_000, "description": "Grid row (with x)."},
+          "w": {"type": "integer", "minimum": 4, "maximum": 40},
+          "h": dict(_POS)}
 _FMT_ENUM = ["number", "int", "usd", "currency", "usd_compact", "bn_usd", "mn_usd", "percent", "fraction_pct", "bp", "multiple"]
 _DELTA_FMT_ENUM = _FMT_ENUM + ["delta_pct", "delta_fraction_pct", "delta_bp"]
-_FMT = _s("Number format: usd_compact = raw dollars, bn_usd/mn_usd = already in billions/millions, percent = already in %, "
-          "fraction_pct = decimal shown as %.", enum=_FMT_ENUM)
-_LABEL = _s("Axis label.", maxLength=60)
+_FMT = _t(enum=_FMT_ENUM)                  # formats are declared in the system rules
+_LABEL = _t(60)
 _MATCH = {"type": "object", "description": "Pick the row whose column equals this value.",
           "properties": {"column": _s("Column.", maxLength=80), "equals": {"type": ["string", "number"]}}}
-_SERIES = {"type": "object", "properties": {"tool_call_id": _s("tool_call_id.", maxLength=40), "x_field": _s("X column.", maxLength=80),
-                                            "y_field": _s("Numeric column.", maxLength=80), "label": _s("Legend label.", maxLength=60),
-                                            "axis": _s("Axis.", enum=["y1", "y2"]), "series_type": _s("Mark.", enum=["line", "bar"])},
+_SERIES = {"type": "object", "properties": {"tool_call_id": _t(40), "x_field": _t(80), "y_field": _t(80), "label": _t(60),
+                                            "axis": _t(enum=["y1", "y2"]), "series_type": _t(enum=["line", "bar"])},
            "required": ["tool_call_id", "x_field", "y_field"]}
 _REF = {"type": "object", "description": "{stat, field?} computed from the chart data, or {calc_call_id, calc_label?}; never a value.",
-        "properties": {"stat": _s("Statistic.", enum=["mean", "median", "plus_1sd", "minus_1sd"]), "field": _s("Y column.", maxLength=80),
-                       "calc_call_id": _s("calc tool_call_id.", maxLength=40), "calc_label": _s("Batch item label.", maxLength=120),
-                       "label": _s("Line label.", maxLength=60), "axis": _s("Axis.", enum=["y1", "y2"])}}
-_JOIN = {"type": "object", "properties": {"tool_call_id": _s("tool_call_id.", maxLength=40), "on": _s("Key column in both answers.", maxLength=80),
+        "properties": {"stat": _t(enum=["mean", "median", "plus_1sd", "minus_1sd"]), "field": _t(80),
+                       "calc_call_id": _t(40), "calc_label": _t(120), "label": _t(60), "axis": _t(enum=["y1", "y2"])}}
+_JOIN = {"type": "object", "properties": {"tool_call_id": _t(40), "on": _s("Key column in both answers.", maxLength=80),
                                           "columns": dict(_COLS, maxItems=8)},
          "required": ["tool_call_id", "on", "columns"]}
 _TILE = {"type": "object", "description": "{label, tool_call_id, field, row_index|match} or {label, calc_call_id, calc_label?}; "
                                           "optional format, delta_* binding, delta_format, sub. Never a literal value.",
-         "properties": {"label": _s("Tile label.", maxLength=60), "tool_call_id": _s("tool_call_id.", maxLength=40),
-                        "field": _s("Column.", maxLength=80), "row_index": {"type": "integer", "minimum": -500, "maximum": 499},
-                        "match": _MATCH, "calc_call_id": _s("calc tool_call_id.", maxLength=40),
-                        "calc_label": _s("Batch item label.", maxLength=120), "format": _s("Format.", enum=_FMT_ENUM + ["text"]),
-                        "delta_tool_call_id": _s("tool_call_id.", maxLength=40), "delta_field": _s("Column.", maxLength=80),
+         "properties": {"label": _t(60), "tool_call_id": _t(40), "field": _t(80),
+                        "row_index": {"type": "integer", "minimum": -500, "maximum": 499},
+                        "match": _MATCH, "calc_call_id": _t(40), "calc_label": _t(120), "format": _t(enum=_FMT_ENUM + ["text"]),
+                        "delta_tool_call_id": _t(40), "delta_field": _t(80),
                         "delta_row_index": {"type": "integer", "minimum": -500, "maximum": 499}, "delta_match": _MATCH,
-                        "delta_calc_call_id": _s("calc tool_call_id.", maxLength=40), "delta_calc_label": _s("Label.", maxLength=120),
-                        "delta_format": _s("Delta format.", enum=_DELTA_FMT_ENUM), "sub": _s("Short caption.", maxLength=80)},
+                        "delta_calc_call_id": _t(40), "delta_calc_label": _t(120), "delta_format": _t(enum=_DELTA_FMT_ENUM),
+                        "sub": _s("Short caption.", maxLength=80)},
          "required": ["label"]}
 # Only during a workspace turn of the terminal (LT_TURN_TOKEN set): typed changes to the turn's workspace.
 WORKSPACE_TOOLS = {
@@ -917,9 +944,9 @@ WORKSPACE_TOOLS = {
                              "calc_call_ids": dict(_COLS, maxItems=20, description="calc tool_call_ids (single or batch)."),
                              "column_labels": {"type": "object", "description": "{column: header}.",
                                                "additionalProperties": {"type": "string"}},
-                             "column_formats": {"type": "object", "description": "{column: format} (" + ", ".join(_DELTA_FMT_ENUM) + ").",
+                             "column_formats": {"type": "object", "description": "{column: format}.",
                                                 "additionalProperties": {"type": "string", "enum": _DELTA_FMT_ENUM}},
-                             "sort_by": _s("Sort column.", maxLength=80), "sort_dir": _s("asc or desc.", enum=["asc", "desc"]),
+                             "sort_by": _s("Sort column.", maxLength=80), "sort_dir": _t(enum=["asc", "desc"]),
                              "title": _s("Table title.", maxLength=120), **_PLACE}, [], {}),
     "workspace_add_kpi_strip": (None, "Add a strip of 1-6 KPI tiles, each bound to a recorded answer cell or calc result.",
                                 {"title": _s("Strip title.", maxLength=120),
@@ -927,7 +954,7 @@ WORKSPACE_TOOLS = {
                                  **_PLACE}, ["tiles"], {}),
 }
 _JSON_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "object": dict, "array": list, "null": type(None)}
-_LOCAL_TOOLS = ("find_widgets", "sec_8k", "sec_filing_text", "calc")      # answered by terminal/ai/tools.py, not by one view
+_LOCAL_TOOLS = ("find_widgets", "sec_8k", "sec_filing_text", "calc", "data_read")      # answered by terminal/ai/tools.py, not by one view
 _ITEMS_MAX_BYTES = 16_000
 BRIDGE_PATH = "/api/ai/turn/tool"
 BRIDGE_TIMEOUT = 150.0
@@ -1045,8 +1072,13 @@ def _bridge(name: str, args: dict, token: str, port: int | None = None) -> dict:
     return result
 
 
-def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: bool | None = None):
-    """Run one read-only tool in this process (no bridge). Arguments must already be checked."""
+def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: bool | None = None,
+                   rows_out: list | None = None):
+    """Run one read-only tool in this process (no bridge). Arguments must already be checked. rows_out receives the
+    answer's full table (the turn stores it); without it, an explicit detail stores it in the process store."""
+    if name == "data_read":
+        from ai import datasets  # noqa: PLC0415
+        return datasets.standalone_read(args)
     if name in _LOCAL_TOOLS:
         from ai import tools as ai_tools  # noqa: PLC0415  (terminal/ai/tools.py: the widget index, SEC reader, calc)
         if name == "find_widgets":
@@ -1075,7 +1107,7 @@ def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: b
         params = args.get("params") or {}
     else:
         view, mapping = TOOLS[name][0], TOOLS[name][4]
-        local_args = ("include_figure", "compact", "fields", "query")     # read here, never sent to the view
+        local_args = ("include_figure", "compact", "fields", "query", "detail")     # read here, never sent to the view
         params = {mapping.get(k, k): v for k, v in args.items() if k not in local_args}
         if name == "market_news":
             limit = 25 if params.get("limit") is None else max(1, min(200, int(params["limit"])))
@@ -1096,9 +1128,13 @@ def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: b
             for k in ("title", "excerpt", "summary", "tag", "tags")).lower()]
         note = f"Filtered to headlines mentioning '{news_q[:100]}': {len(keep)} of {len(rows)}."
         data = dict(data, results=keep, notes=list(data.get("notes") or []) + [note])
-    out = compact_payload(view, data, limit=limit, include_figure=include_figure, compact=compact)
+    sink = rows_out if rows_out is not None else ([] if args.get("detail") else None)
+    out = compact_payload(view, data, limit=limit, include_figure=include_figure, compact=compact, rows_out=sink)
     if avail:
         out["available_fields"] = avail
+    if rows_out is None and sink is not None and isinstance(out.get("results"), list):
+        from ai import datasets  # noqa: PLC0415
+        out = datasets.standalone_view(name, args, out, sink)
     return out
 
 

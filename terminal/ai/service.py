@@ -5,7 +5,7 @@ and workspace. A local CLI's MCP server presents it on /api/ai/turn/tool; it is 
 for any other workspace and revoked when the turn ends, whatever way it ends. Every tool answer is recorded in the
 turn context under a tool_call_id (charts and tables bind to these; the final reply's figures are checked against
 them). Limits: MAX_STEPS model rounds, MAX_TOOL_CALLS data calls (calc, catalog and workspace calls are free) within
-MAX_ALL_CALLS calls in all, TURN_TIMEOUT seconds; cancel_turn() and shutdown()
+MAX_ALL_CALLS calls in all (data_read has its own cap, datasets.HANDLE_CAP), TURN_TIMEOUT seconds; cancel_turn() and shutdown()
 stop the model stream and end the CLI's whole process tree. Every event goes to local/logs/ai.jsonl, redacted.
 """
 
@@ -22,7 +22,7 @@ import local_paths
 import mcp_server
 import redact
 
-from . import acp_client, http_client, providers, skills, tools, verify, workspaces
+from . import acp_client, datasets, http_client, providers, skills, tools, verify, workspaces
 
 MAX_STEPS = 10
 MAX_TOOL_CALLS = 40                # calls that reach a data source (views, SEC)
@@ -48,7 +48,8 @@ Output & Tool Efficiency:
 6. Lead with the key takeaway. Use compact bullets or markdown tables. Do not repeat the user's question or echo raw tool JSON.
 7. For 10-K/10-Q narrative (MD&A, risk factors, segments, footnotes) use sec_filing_text (query= narrows paragraphs; page with next_offset); for 8-Ks use sec_8k.
 8. Only call find_widgets or workspace_* tools when the user explicitly asks to build/modify a workspace or requests cards, charts, tables, KPIs, or a workspace brief (max 12 live cards, 24 items). Call workspace_get to see item ids and x, y, w, h on the 40-column grid before moving items. Bind charts, tables and workspace_add_kpi_strip tiles to tool_call_id / calc_call_id, never literal numbers; declare formats (usd_compact = raw dollars, bn_usd = already billions, percent = already %, fraction_pct = decimal) and axis labels.
-9. Markdown only."""
+9. Large tables arrive as a summary with a dataset id (the tool_call_id): read rows, ranges, resamples or stats with data_read (no data call), compute with calc, chart by that id; quote only figures you were shown.
+10. Markdown only."""
 
 _SECRET_PARAM_RE = re.compile(r"key|token|secret|pass(?:word)?|auth", re.I)
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -85,6 +86,7 @@ class Turn:
         self.emit = None
         self.ctx = tools.TurnContext(self.id, workspace_id, port, on_change=self._ws_changed)
         self.ctx.max_data, self.ctx.max_all = MAX_TOOL_CALLS, MAX_ALL_CALLS
+        self.ctx.max_handle = datasets.HANDLE_CAP
 
     def _ws_changed(self, ws: dict) -> None:
         if callable(self.emit):
@@ -213,7 +215,7 @@ def tool_call(token, name, args, workspace_id=None) -> dict:
 
 _DETAIL_WORD = re.compile(r"^[A-Za-z0-9_.^=-]{1,32}$")
 _DETAIL_KEYS = ("symbol", "view", "statement", "period", "section", "year", "subject", "preset", "currency", "metric",
-                "mode", "source", "chart_type", "widgetId", "card_id", "tool_call_id")
+                "mode", "source", "chart_type", "widgetId", "card_id", "tool_call_id", "dataset", "resample")
 DETAIL_MAX = 80
 
 
