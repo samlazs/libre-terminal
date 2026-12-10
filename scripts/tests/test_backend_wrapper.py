@@ -475,6 +475,53 @@ finally:
         else:
             sys.modules[k] = v
 
+# ---- SEC company filings: submissions list cached 15 min under its own key, other URLs untouched
+sec_saved = {k: sys.modules.get(k) for k in ("openbb_sec", "openbb_sec.utils", "openbb_sec.utils.cache")}
+try:
+    store, sets, net = {}, [], []
+    fake_cache = types.ModuleType("openbb_sec.utils.cache")
+
+    async def fake_cached_request(url, *, use_cache=True, expire=None, method="GET", **kwargs):
+        net.append((url, use_cache, expire))
+        return {"url": url, "n": len(net)}
+
+    fake_cache.cached_request = fake_cached_request
+    fake_cache._make_key = lambda url, method="GET", suffix="": f"{method.upper()} {url}{suffix}"
+    fake_cache._is_empty = lambda v: v is None or v in ({}, [])
+    fake_cache._cache_get = store.get
+    fake_cache._cache_set = lambda k, v, e: (store.__setitem__(k, v), sets.append((k, e)))
+    store["GET https://data.sec.gov/submissions/CIK0001045810.json"] = {"stale": True}  # provider's 24 h entry
+    sec_utils = types.ModuleType("openbb_sec.utils")
+    sec_utils.cache = fake_cache
+    sys.modules.update({"openbb_sec": types.ModuleType("openbb_sec"), "openbb_sec.utils": sec_utils, "openbb_sec.utils.cache": fake_cache})
+
+    sec_applied = []
+    rb.install_sec_filings_cache_ttl(sec_applied)
+    rb.install_sec_filings_cache_ttl(sec_applied)
+    check(len(sec_applied) == 1 and fake_cache.cached_request is not fake_cached_request, "SEC filings TTL patch installs once")
+    sub = "https://data.sec.gov/submissions/CIK0001045810.json"
+    first = asyncio.run(fake_cache.cached_request(sub, expire=86400))
+    second = asyncio.run(fake_cache.cached_request(sub, expire=86400))
+    check(first == second == {"url": sub, "n": 1} and net == [(sub, False, 86400)], "SEC submissions list skips the stale 24 h entry and fetches once")
+    check(sets == [("GET " + sub + " ::ttl900", 900)], "SEC submissions list stored for 900 s under its own key")
+    hist = "https://data.sec.gov/submissions/CIK0001045810-submissions-001.json"
+    asyncio.run(fake_cache.cached_request(hist, expire=86400))
+    asyncio.run(fake_cache.cached_request(sub, use_cache=False))
+    check(net[1:] == [(hist, True, 86400), (sub, False, None)], "SEC paginated history and use_cache=False pass through unchanged")
+    tok = rb.FORCE_REFRESH.set(True)
+    try:
+        forced = asyncio.run(fake_cache.cached_request(sub, expire=86400))
+    finally:
+        rb.FORCE_REFRESH.reset(tok)
+    check(forced == {"url": sub, "n": 4} and store["GET " + sub + " ::ttl900"] == forced, "Refresh skips the 15-min copy and stores the new list")
+    check(asyncio.run(fake_cache.cached_request(sub)) == forced and len(net) == 4, "after Refresh, plain loads reuse the refreshed list")
+finally:
+    for k, v in sec_saved.items():
+        if v is None:
+            sys.modules.pop(k, None)
+        else:
+            sys.modules[k] = v
+
 # ---- TMX Asset Info in-memory cache + coalescing (complete answers only)
 calls = [0]
 
