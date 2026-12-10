@@ -204,6 +204,8 @@ sh install.sh
 sh start.sh          # opens http://127.0.0.1:6950 ; stop with: sh stop.sh
 ```
 
+An experimental macOS disk image (`Libre-Terminal-macOS.dmg`) is attached to pre-releases tagged `vX.Y.Z-macos.N` on the [Releases page](https://github.com/samlazs/libre-terminal/releases). It is built and smoke-tested automatically but not tested by hand; `README-macOS.txt` inside the image explains the first launch.
+
 Update a git clone by stopping the terminal, running `git pull`, and re-running `Install.cmd` or `sh install.sh` (`local/` is untouched).
 
 ### For contributors
