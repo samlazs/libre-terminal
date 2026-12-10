@@ -684,6 +684,118 @@ def install_tmx_filings_fix(applied: list):
     applied.append("TMX SEDAR+ filings tolerate missing descriptions")
 
 
+def _richmond_sheet_alias(wanted: str, names: list) -> str | None:
+    """The sheet the Richmond Fed renamed `wanted` to: the one sheet whose name is the same without the word
+    "Historical" (Non-Mfg Historical Series -> Non-Mfg Series, 2026-12). None otherwise: any other sheet is never
+    guessed, because the survey parser does not check that the columns belong to the requested survey."""
+    def norm(s):
+        return " ".join(w for w in str(s).lower().split() if w != "historical")
+    hits = [n for n in names if norm(n) == norm(wanted)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def install_richmond_sheet_rename(applied: list):
+    """Every Richmond Fed survey card reads its workbook sheet by exact name (richmond_surveys.parse_survey_records).
+    The Richmond Fed renamed the service-sector sheet "Non-Mfg Historical Series" to "Non-Mfg Series" (seen 2026-12-10),
+    so Richmond Fed Service Sector Survey answered HTTP 422 "Worksheet ... not found". When the named sheet is missing,
+    read the sheet renamed that way only (same 45 columns); anything else keeps the provider's error."""
+    try:
+        from openbb_federal_reserve.utils import richmond_surveys as rs
+    except ImportError:
+        return
+    orig = rs.parse_survey_records
+    if getattr(orig, "_lt_sheet_alias", False):
+        return
+
+    def parse_survey_records(content, sheet, start_date=None, end_date=None):
+        try:
+            return orig(content, sheet, start_date, end_date)
+        except ValueError as e:
+            if "not found" not in str(e) or "orksheet" not in str(e):
+                raise
+            import io
+            import openpyxl
+            wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True)
+            try:
+                names = list(wb.sheetnames)
+            finally:
+                wb.close()
+            alias = _richmond_sheet_alias(sheet, names)
+            if not alias or alias == sheet:
+                raise
+            return orig(content, alias, start_date, end_date)
+
+    parse_survey_records._lt_sheet_alias = True
+    rs.parse_survey_records = parse_survey_records
+    applied.append("Richmond Fed surveys read a renamed workbook sheet")
+
+
+RSS_DEFAULT_FEEDS = {
+    # benzinga.com/markets/feed answers 404 and its other category feeds a Cloudflare challenge (2026-12-10); /feed works
+    "benzinga": "benzinga_main",
+    # theguardian.com/international/rss refuses this client with 403 whatever the user agent (2026-12-10)
+    "brutalist_news": "brutalist_news_bbc",
+}
+RSS_RETIRED_OUTLETS = {"yahoo_finance"}  # finance.yahoo.com/news/rssindex answers 404 (2026-12-10)
+
+
+def _rss_unavailable(host: str, why: str):
+    from openbb_core.app.model.abstract.error import OpenBBError
+    return OpenBBError(f"The {host} feed is not available right now ({why}). Pick another outlet or feed on this card.")
+
+
+def install_rss_feed_errors(applied: list):
+    """openbb_news turns every failed feed download (HTTP 403/404, timeout, an HTML challenge page) into an empty
+    list, so RSS News Feed stayed blank without a word when its default outlet (Benzinga Markets) started refusing
+    requests (2026-12-10). Say why instead, point two outlets at a feed that answers, and drop the retired Yahoo
+    Finance outlet from the outlet list (a saved pick of it now gets the readable error instead of a blank)."""
+    try:
+        from openbb_news import parser as nparser
+        from openbb_news import registry as nreg
+    except ImportError:
+        return
+    orig_fetch = nparser.fetch_feed
+    if getattr(orig_fetch, "_lt_errors", False):
+        return
+
+    async def fetch_feed(session, url):
+        import aiohttp
+        import feedparser
+        host = nparser._host(url) or "news"
+        kwargs = {"timeout": aiohttp.ClientTimeout(total=nparser._FEED_TIMEOUT_SEC)}
+        headers = nparser._HOST_HEADERS.get(nparser._host(url))
+        if headers:
+            kwargs["headers"] = headers
+        try:
+            response = await session.get(url, **kwargs)
+            async with response:
+                if response.status >= 400:      # before reading: a stalled error body must not hide the status
+                    raise _rss_unavailable(host, f"HTTP {response.status}")
+                payload = await response.read()
+        except (aiohttp.ClientError, TimeoutError) as e:
+            raise _rss_unavailable(host, "no answer" if isinstance(e, TimeoutError) else "connection failed") from None
+        parsed = feedparser.parse(payload)
+        if not parsed.entries and not parsed.get("version"):     # "" for HTML/JSON, absent for an empty body
+            raise _rss_unavailable(host, "it sent a web page instead of a feed")
+        return parsed
+
+    fetch_feed._lt_errors = True
+    nparser.fetch_feed = fetch_feed
+
+    feeds = getattr(nreg, "_DEFAULT_FEEDS", None) or nreg.list_feeds()
+    for outlet, key in RSS_DEFAULT_FEEDS.items():
+        if key in feeds:
+            nreg._DEFAULT_FEED_BY_PROVIDER[outlet] = key
+    orig_providers = nreg.list_providers
+
+    def list_providers():
+        # the outlet's feeds stay registered, so a saved pick still reaches fetch_feed and gets the readable error
+        return {k: v for k, v in orig_providers().items() if k not in RSS_RETIRED_OUTLETS}
+
+    nreg.list_providers = list_providers
+    applied.append("RSS news feeds say why a feed failed; Benzinga and Brutalist News default to feeds that answer")
+
+
 SEC_SUBMISSIONS_TTL = 15 * 60
 _SEC_SUBMISSIONS_RE = re.compile(r"/submissions/CIK\d{10}\.json$")
 
@@ -4772,6 +4884,7 @@ VERIFIED = {
     "openbb-fred": ">=2.0,<2.1", "openbb-nasdaq": ">=2.0,<2.1", "openbb-cboe": ">=2.0,<2.1", "openbb-tmx": ">=2.0,<2.1",
     "openbb-sec": ">=2.0,<2.1", "openbb-imf": ">=3.0,<3.1", "openbb-cftc": ">=2.0,<2.1", "openbb-deribit": ">=2.0,<2.1",
     "openbb-government-us": ">=2.0,<2.1", "openbb-federal-reserve": ">=2.0,<2.1", "openbb-congress-gov": ">=2.0,<2.1",
+    "openbb-news": ">=2.0,<2.1",
     "fastapi": ">=0.162,<0.163", "uvicorn": ">=0.54,<0.55", "aiohttp": ">=3.14,<3.15", "pywry": ">=2.0,<2.1",
 }
 
@@ -6880,6 +6993,8 @@ PATCHES = [
     Patch("eia_row_cap", "EIA row cap and retries", install_eia_row_cap, targets=_targets("openbb-us-eia")),
     Patch("imf_arcgis_fix", "IMF PortWatch ArcGIS error checks", install_imf_arcgis_fix, targets=_targets("openbb-imf")),
     Patch("tmx_filings_fix", "TMX SEDAR+ filings missing description coercion", install_tmx_filings_fix, targets=_targets("openbb-tmx")),
+    Patch("richmond_sheet_rename", "Richmond Fed survey renamed workbook sheet", install_richmond_sheet_rename, targets=_targets("openbb-federal-reserve")),
+    Patch("rss_feed_errors", "RSS news feed errors and working default feeds", install_rss_feed_errors, targets=_targets("openbb-news")),
     Patch("yfinance_losers_fix", "Yahoo Finance top losers filter", install_yfinance_losers_fix, targets=_targets("openbb-yfinance")),
     Patch("sec_filings_cache_ttl", "SEC company filings list cached 15 minutes", install_sec_filings_cache_ttl, targets=_targets("openbb-sec")),
     Patch("sec_quarters_fix", "SEC company facts quarters from year-to-date chains", install_sec_quarters_fix, targets=_targets("openbb-sec")),
