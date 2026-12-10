@@ -275,6 +275,130 @@ gcalls = greqs[1]["messages"][-3]["tool_calls"]
 check(res["text"] == "done" and gcalls[0].get("extra_content") == SIG and "extra_content" not in gcalls[1],
       "Gemini thought_signature echoed on the signed tool call only")
 
+# ---- OpenAI's own API: /responses (its reasoning models refuse tools on /chat/completions), reasoning echoed back
+oreqs = []
+RITEM = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "ENC-1"}
+
+
+def responses_handler(request):
+    oreqs.append((request, json.loads(request.content)))
+    if len(oreqs) == 1:
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+            {"type": "response.output_item.done", "item": RITEM},
+            {"type": "response.output_item.done", "item": {"type": "reasoning", "id": "rs_2", "summary": []}},
+            {"type": "response.output_text.delta", "delta": "Checking. "},
+            {"type": "response.output_item.done", "item": {"type": "message", "id": "msg_1", "status": "completed",
+                                                           "role": "assistant", "content": [
+                                                               {"type": "output_text", "text": "Checking. ", "annotations": []}]}},
+            {"type": "response.output_item.done", "item": {"type": "function_call", "id": "fc_1", "call_id": "c1",
+                                                           "status": "completed", "name": "calc",
+                                                           "arguments": "{\"expression\": \"2*3\"}"}},
+            {"type": "response.completed", "response": {"usage": {"input_tokens": 100, "output_tokens": 20,
+                                                                  "input_tokens_details": {"cached_tokens": 40}}}}))
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+        {"type": "response.output_text.delta", "delta": "It is 6."},
+        {"type": "response.completed", "response": {"usage": {"input_tokens": 150, "output_tokens": 5}}}))
+
+
+executed.clear()
+otarget = dict(target, base_url="https://api.openai.com/v1", provider="openai", key="sk-proj-TESTKEY-0123456789abcdef")
+res = http_client.run_chat(otarget, "SYS", [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "ok"},
+                                            {"role": "user", "content": "2*3?"}], tools.tool_specs(False), execute,
+                           lambda e, d: None, threading.Event(), transport=httpx.MockTransport(responses_handler))
+(o0, ob0), (_o1, ob1) = oreqs
+check(str(o0.url) == "https://api.openai.com/v1/responses" and o0.headers["authorization"] == "Bearer " + otarget["key"],
+      "OpenAI: POST /responses with the bearer key")
+check(ob0["instructions"] == "SYS" and ob0["store"] is False and ob0["include"] == ["reasoning.encrypted_content"]
+      and "reasoning_effort" not in ob0 and "reasoning" not in ob0 and "messages" not in ob0
+      and ob0["input"] == [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "ok"},
+                           {"role": "user", "content": "2*3?"}],
+      "OpenAI: system prompt as instructions, history as input items, reasoning left on")
+check(all(t["type"] == "function" and t["strict"] is False and "function" not in t for t in ob0["tools"])
+      and any(t["name"] == "calc" and t["parameters"]["type"] == "object" for t in ob0["tools"]),
+      "OpenAI: flat Responses function tools, non-strict")
+check(executed == [("calc", {"expression": "2*3"})] and res["text"] == "It is 6." and res["steps"] == 1,
+      f"OpenAI: tool call run and final answer returned ({res})")
+MSG1 = {"type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
+        "content": [{"type": "output_text", "text": "Checking. ", "annotations": []}]}
+check(ob1["input"][3:6] == [RITEM, MSG1, {"type": "function_call", "id": "fc_1", "call_id": "c1", "status": "completed",
+                                          "name": "calc", "arguments": "{\"expression\": \"2*3\"}"}]
+      and ob1["input"][6]["type"] == "function_call_output" and ob1["input"][6]["call_id"] == "c1"
+      and "<<<UNTRUSTED_DATA tool=calc" in ob1["input"][6]["output"] and len(ob1["input"]) == 7,
+      "OpenAI: encrypted reasoning, the text and the call echoed verbatim; "
+      "unencrypted reasoning dropped; the fenced answer sent as function_call_output")
+
+# echo rules: a call that will not run is dropped with the reasoning item that leads into it
+FC = [{"type": "function_call", "id": f"fc_{n}", "call_id": f"c{n}", "name": "calc", "arguments": "{}"} for n in range(3)]
+R = [{"type": "reasoning", "id": f"rs_{n}", "encrypted_content": f"E{n}"} for n in range(3)]
+check(http_client._responses_echo([R[0], FC[0], R[1], FC[1], R[2], FC[2]], {"c0", "c1"}) == [R[0], FC[0], R[1], FC[1]],
+      "OpenAI echo: the reasoning item before a dropped call goes with it")
+check(http_client._responses_echo([R[0], {"type": "reasoning", "id": "rs_x"}, FC[0], R[1]], {"c0"}) == [R[0], FC[0]],
+      "OpenAI echo: reasoning without encrypted_content, or leading into nothing, dropped")
+check(res.get("usage") == {"input_tokens": 250, "output_tokens": 25, "cache_read_input_tokens": 40}, f"OpenAI: usage summed ({res.get('usage')})")
+
+def filtered_handler(request):
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+        {"type": "response.output_item.done", "item": {"type": "function_call", "id": "fc_f", "call_id": "cf", "name": "calc",
+                                                       "arguments": "{\"expression\": \"1\"}"}},
+        {"type": "response.incomplete", "response": {"incomplete_details": {"reason": "content_filter"}}}))
+
+
+executed.clear()
+res = http_client.run_chat(otarget, "S", [{"role": "user", "content": "x"}], tools.tool_specs(False), execute, lambda e, d: None,
+                           threading.Event(), transport=httpx.MockTransport(filtered_handler))
+check(res.get("stop_reason") == "refusal" and executed == [] and res["steps"] == 0,
+      f"OpenAI: a reply stopped by the content filter is reported, its tool call never runs ({res})")
+
+# a model without reasoning refuses the encrypted-reasoning include: repeated once without it, kept for the turn
+nreqs = []
+
+
+def no_reasoning_handler(request):
+    nreqs.append(json.loads(request.content))
+    if "include" in nreqs[-1]:
+        return httpx.Response(400, content=b'{"error": {"message": "Encrypted content is not supported with this model.", '
+                                            b'"param": "include"}}')
+    if len(nreqs) == 2:
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+            {"type": "response.output_item.done", "item": {"type": "function_call", "id": "fc_9", "call_id": "c9",
+                                                           "name": "calc", "arguments": "{\"expression\": \"1+1\"}"}},
+            {"type": "response.completed", "response": {}}))
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+        {"type": "response.output_text.delta", "delta": "2"}, {"type": "response.completed", "response": {}}))
+
+
+res = http_client.run_chat(otarget, "S", [{"role": "user", "content": "1+1?"}], tools.tool_specs(False), execute,
+                           lambda e, d: None, threading.Event(), transport=httpx.MockTransport(no_reasoning_handler))
+check(res["text"] == "2" and res["steps"] == 1 and len(nreqs) == 3 and "include" in nreqs[0]
+      and "include" not in nreqs[1] and "include" not in nreqs[2], f"OpenAI: include dropped after its 400, for the turn ({len(nreqs)})")
+
+
+def other_400(request):
+    return httpx.Response(400, content=b'{"error": {"message": "Invalid value for model."}}')
+
+
+try:
+    http_client.run_chat(otarget, "S", [{"role": "user", "content": "x"}], [], execute, lambda e, d: None, threading.Event(),
+                         transport=httpx.MockTransport(other_400))
+    check(False, "OpenAI: another 400 raises")
+except http_client.AIError as e:
+    check(e.kind == "input" and "Invalid value" in e.message, "OpenAI: another 400 is not retried and surfaces as input error")
+
+def groq_error_handler(request):
+    return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse(
+        {"choices": [{"delta": {"content": "Half"}}]},
+        {"choices": [{"delta": {}, "finish_reason": "stop"}], "x_groq": {"id": "r", "error": "over capacity"}}, "[DONE]"))
+
+
+try:
+    http_client.run_chat(dict(target, base_url="https://api.groq.com/openai/v1", provider="groq"), "S",
+                         [{"role": "user", "content": "x"}], [], execute, lambda e, d: None, threading.Event(),
+                         transport=httpx.MockTransport(groq_error_handler))
+    check(False, "Groq x_groq.error raises")
+except http_client.AIError as e:
+    check(e.kind == "upstream" and "over capacity" in e.message, "Groq: a stream stopped early (x_groq.error) is an error, not an answer")
+check(greqs[0].get("stream_options") == {"include_usage": True}, "Gemini: usage asked for in the stream (stream_options)")
+
 # ---- Anthropic SSE
 areqs = []
 
@@ -376,6 +500,20 @@ executed.clear()
 res = http_client.run_chat(atarget, "SYS", [{"role": "user", "content": "x"}], tools.tool_specs(False), execute, lambda e, d: None,
                            threading.Event(), transport=httpx.MockTransport(refusal_handler))
 check(res.get("stop_reason") == "refusal" and executed == [] and res["steps"] == 0, f"a refusal stops the turn without running tools ({res})")
+
+
+def ctx_full_handler(request):
+    return _ev(("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+               ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Partial"}}),
+               ("content_block_start", {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_c", "name": "calc", "input": {}}}),
+               ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "model_context_window_exceeded"}}),
+               ("message_stop", {"type": "message_stop"}))
+
+
+res = http_client.run_chat(atarget, "SYS", [{"role": "user", "content": "x"}], tools.tool_specs(False), execute, lambda e, d: None,
+                           threading.Event(), transport=httpx.MockTransport(ctx_full_handler))
+check(res.get("stop_reason") == "max_tokens" and res["text"] == "Partial" and executed == [] and res["steps"] == 0,
+      f"a reply cut off by a full context window is flagged as truncated and its cut-off tool call never runs ({res})")
 preqs = []
 
 
@@ -797,6 +935,65 @@ for _ in range(50):
         break
     time.sleep(0.1)
 check(procs[0].poll() is not None and not alive(gpid), f"cancel ends the whole process tree in {time.time() - t0:.1f}s (no orphan)")
+
+# ---- ACP model / thinking level: matched against the session's config options (shape probed from agy 2026-12-10)
+AGY_OPTS = [{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "gemini-4-neon",
+             "options": [{"value": "gemini-4-neon", "name": "Gemini 4 Neon"}, {"value": "claude-opus-5-5", "name": "Claude Opus 5.5"}]},
+            {"id": "thought_level", "name": "Thinking Level", "category": "thought_level", "type": "select", "currentValue": "high",
+             "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}, {"value": "high", "name": "High"},
+                         {"value": "xhigh", "name": "Extra"}]}]
+check(acp_client.acp_model_request("s", AGY_OPTS, "Claude Opus 5.5") == (
+    "session/set_config_option", {"sessionId": "s", "configId": "model", "value": "claude-opus-5-5"}), "ACP model by display name -> option value")
+check(acp_client.acp_model_request("s", [], "gemini-3-pro") == ("session/set_model", {"sessionId": "s", "modelId": "gemini-3-pro"}),
+      "ACP model without a model option -> session/set_model")
+check(acp_client.acp_model_request("s", AGY_OPTS, "gemini-4-neon-high")[0] == "session/set_model", "unlisted model id -> session/set_model")
+check(acp_client.acp_effort_request("s", AGY_OPTS, "XHigh") == (
+    "session/set_config_option", {"sessionId": "s", "configId": "thought_level", "value": "xhigh"}), "ACP effort matched ignoring case")
+check(acp_client.acp_effort_request("s", AGY_OPTS, "max")[0] is None, "an effort the agent does not offer is never sent")
+check(acp_client.acp_effort_request("s", [], "high")[0] is None, "no effort option: nothing sent (Gemini CLI)")
+grouped = [{"id": "effort", "category": "thought_level", "type": "select",
+            "options": [{"group": "g", "name": "G", "options": [{"value": "Extra-High", "name": "Extra high"}]}]}]
+check(acp_client.acp_effort_request("s", grouped, "xhigh")[1]["value"] == "Extra-High", "grouped options and the xhigh alias")
+check(acp_client.acp_effort_request("s", [{"id": "effort", "type": "boolean"}, *grouped], "xhigh")[1]["configId"] == "effort"
+      and acp_client._config_option([{"id": "effort", "type": "boolean"}], ("effort",)) is None, "only select options are matched")
+
+OPTS = make_tmp_dir("agents-") / "opts_agent.py"
+OPTS.write_text(r"""
+import json, sys
+log = sys.argv[1]
+opts = json.loads(sys.argv[2])
+def w(o):
+    sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+for line in sys.stdin:
+    m = json.loads(line); meth = m.get("method")
+    if meth != "initialize":
+        open(log, "a", encoding="utf-8").write(json.dumps([meth, m.get("params")]) + "\n")
+    if meth == "initialize":
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 1}})
+    elif meth == "session/new":
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s1", "configOptions": opts}})
+    elif meth == "session/set_config_option" and m["params"]["configId"] == "model":
+        opts[1]["options"].append({"value": "max", "name": "Max"})     # this model offers one more level, announced
+        w({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "config_option_update", "configOptions": opts}}})
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {}})
+    elif meth == "session/set_config_option":
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"configOptions": opts}})
+    elif meth == "session/prompt":
+        w({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}})
+        break
+""", encoding="utf-8")
+for model, effort, want in (("claude-opus-5-5", "max", [["model", "claude-opus-5-5"], ["thought_level", "max"]]),
+                            ("", "max", []), ("", "Medium", [["thought_level", "medium"]])):
+    OLOG = make_tmp_dir("acp-opts-") / "log.jsonl"
+    olog = []
+    res = acp_client.run_acp([sys.executable, str(OPTS), str(OLOG), json.dumps(AGY_OPTS)], "x", token=TOKEN, port=port,
+                             timeout=60, model=model, effort=effort, log=lambda ev, **f: olog.append((ev, f)))
+    sent = [json.loads(x) for x in OLOG.read_text(encoding="utf-8").splitlines()]
+    sets = [[p["configId"], p["value"]] for meth, p in sent if meth == "session/set_config_option"]
+    check(res["error"] is None and sets == want and sent[-1][0] == "session/prompt"
+          and (bool(want) or effort != "max" or any(ev == "acp_option_ignored" for ev, _ in olog)),
+          f"ACP {model or 'default model'} / {effort}: {sets} (levels re-read after the model switch; unknown level logged, not sent)")
 
 LOG3 = make_tmp_dir("cli-") / "log.jsonl"
 long_prompt = "Q" * 9500 + " end"

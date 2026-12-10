@@ -423,6 +423,59 @@ def _noop(*_a, **_k):
     return None
 
 
+_EFFORT_IDS = ("thought_level", "effort", "reasoning_effort")
+_EFFORT_ALIASES = {"xhigh": ("xhigh", "x-high", "extra", "extra high"), "max": ("max", "maximum")}
+
+
+def _config_option(opts, ids: tuple):
+    """The first select config option whose category or id is one of ids (ACP session config options)."""
+    for o in opts or []:
+        if (isinstance(o, dict) and (o.get("category") in ids or o.get("id") in ids) and o.get("id")
+                and o.get("type") in (None, "select") and isinstance(o.get("options"), list)):
+            return o
+    return None
+
+
+def _option_value(opt: dict, want: str, aliases: tuple = ()) -> str | None:
+    """The option's own value matching want (or an alias) by value or display name, ignoring case; options may be
+    grouped. ACP requires a select option to be set to one of its listed values."""
+    names = {want.strip().lower(), *(a.lower() for a in aliases)}
+    stack = list(opt.get("options") or [])
+    while stack:
+        o = stack.pop(0)
+        if not isinstance(o, dict):
+            continue
+        if isinstance(o.get("options"), list):
+            stack[:0] = o["options"]
+            continue
+        v = o.get("value")
+        if isinstance(v, str) and (v.lower() in names or str(o.get("name") or "").strip().lower() in names):
+            return v
+    return None
+
+
+def acp_model_request(session: str, opts, model: str):
+    """(method, params) that selects model: the session's model config option when it lists the model (the stable
+    ACP way), otherwise session/set_model (Gemini CLI's unstable method; a refusal is logged, never fatal)."""
+    opt = _config_option(opts, ("model",))
+    v = _option_value(opt, model) if opt else None
+    if v:
+        return "session/set_config_option", {"sessionId": session, "configId": opt["id"], "value": v}
+    return "session/set_model", {"sessionId": session, "modelId": model}
+
+
+def acp_effort_request(session: str, opts, effort: str):
+    """(method, params) for the effort, or (None, reason) when the agent offers no effort option or not this level:
+    a value the agent does not list is never sent (and never swapped for another level)."""
+    opt = _config_option(opts, _EFFORT_IDS)
+    if not opt:
+        return None, "the agent offers no thinking-level option"
+    v = _option_value(opt, effort, _EFFORT_ALIASES.get(effort.strip().lower(), ()))
+    if not v:
+        return None, f"the agent does not offer thinking level {effort.strip()!r}"
+    return "session/set_config_option", {"sessionId": session, "configId": opt["id"], "value": v}
+
+
 def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cancel=None, timeout: float = TURN_TIMEOUT,
             log=_noop, on_proc=_noop, cwd: Path | None = None, model: str = "", effort: str = "") -> dict:
     """One prompt through an ACP agent. Returns {text, stop_reason, stopped, denied, error}."""
@@ -440,12 +493,18 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
         p.send({"jsonrpc": "2.0", "id": next_id[0], "method": method, "params": params})
         return next_id[0]
 
-    state = {"session": None, "pre_prompt": [], "perm_denied_round": 0, "deny_retries": 0}
+    state = {"session": None, "pre_prompt": [], "perm_denied_round": 0, "deny_retries": 0, "config": []}
 
     def send_next_or_prompt():
-        if state["pre_prompt"]:
+        while state["pre_prompt"]:
             m_name, m_params = state["pre_prompt"].pop(0)
+            if callable(m_params):          # built when its turn comes, from the options the agent reports by then
+                m_name, m_params = m_params()
+                if m_name is None:
+                    log("acp_option_ignored", method="session/set_config_option", message=str(m_params)[:200])
+                    continue
             request(m_name, m_params)
+            return
         else:
             request("session/prompt", {"sessionId": state["session"], "prompt": [{"type": "text", "text": prompt}]})
     try:
@@ -491,7 +550,9 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
                 upd = (msg.get("params") or {}).get("update") or {}
                 kind = upd.get("sessionUpdate")
                 content = upd.get("content") if isinstance(upd.get("content"), dict) else {}
-                if kind == "agent_message_chunk" and content.get("type") == "text" and content.get("text"):
+                if kind == "config_option_update" and isinstance(upd.get("configOptions"), list):
+                    state["config"] = upd["configOptions"]      # e.g. after a model switch that answered without them
+                elif kind == "agent_message_chunk" and content.get("type") == "text" and content.get("text"):
                     text.append(content["text"])
                     emit("text", {"delta": content["text"]})
                 elif kind in ("tool_call", "tool_call_update"):
@@ -521,17 +582,16 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
                         {"name": MCP_NAME, **mcp_server_entry(), "env": []}]})
                 elif what_req == "session/new":
                     state["session"] = res.get("sessionId")
+                    if isinstance(res.get("configOptions"), list):
+                        state["config"] = res["configOptions"]
                     if (model or "").strip():
-                        state["pre_prompt"].append(("session/set_model", {"sessionId": state["session"], "modelId": model.strip()}))
-                    if (effort or "").strip():
-                        opts = res.get("configOptions") if isinstance(res.get("configOptions"), list) else []
-                        cid = next((o.get("id") for o in opts if isinstance(o, dict)
-                                    and (o.get("category") in ("thought_level", "effort", "reasoning_effort")
-                                         or o.get("id") in ("thought_level", "effort", "reasoning_effort"))), "thought_level")
-                        state["pre_prompt"].append(("session/set_config_option",
-                                                    {"sessionId": state["session"], "configId": cid, "value": effort.strip()}))
+                        state["pre_prompt"].append(acp_model_request(state["session"], state["config"], model.strip()))
+                    if (effort or "").strip():      # after the model: a model switch may change the levels on offer
+                        state["pre_prompt"].append(("", lambda: acp_effort_request(state["session"], state["config"], effort)))
                     send_next_or_prompt()
                 elif what_req in ("session/set_model", "session/set_config_option"):
+                    if isinstance(res.get("configOptions"), list):
+                        state["config"] = res["configOptions"]
                     send_next_or_prompt()
                 elif what_req == "session/prompt":
                     stop_r = res.get("stopReason") or "end_turn"
