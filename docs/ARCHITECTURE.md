@@ -28,7 +28,9 @@ scripts/launcher.py          install / start / stop / restart / status / logs / 
 scripts/updater.py           GitHub release check, ZIP verification, staged in-place update with rollback
 scripts/install.ps1          Windows installer behind Install.cmd: refuses a folder path over 83 chars (MAX_PATH), makes sure uv is present, then runs launcher.py install
 scripts/installer/          Windows installer: libre-terminal.iss (Inno Setup 6, per user), build_installer.ps1 (stages exactly the ZIP's files, runs ISCC),
-                             winget/ manifests; not part of Libre-Terminal-Windows.zip; the .github/workflows/installer.yml job builds it
+                             winget/ manifests; not part of Libre-Terminal-Windows.zip; the .github/workflows/installer.yml job builds it.
+                             build_macos_dmg.sh: experimental ad-hoc-signed macOS .dmg (Libre Terminal.app + README-macOS.txt), built and
+                             smoke-tested by .github/workflows/macos-installer.yml on vX.Y.Z-macos.N tags and shipped only as a pre-release
 scripts/run_backend.py       starts a backend with the runtime patches below and the freeze watchdog
 scripts/build_dashboards.py  compact dashboard generator engine -> local/dashboards.json
 scripts/dashboards/          pure dashboard data & spec DSL (overrides.py, layouts.py)
