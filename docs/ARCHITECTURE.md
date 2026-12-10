@@ -256,6 +256,33 @@ For a card in a concept family, `app.js routeItem` picks the member that covers 
 Automatic routing never lands on a paid plan; a source the user picked wins when it covers the ticker. When
 nothing covers it the card says so and names what each source covers.
 
+## Adding a view, a source or a fix
+
+A new `/x/*` view touches these places (the newest comparable view is the best template):
+
+1. A module under `terminal/composite/<area>/` that fetches through `core/http.py`. A new host gets its own `PROVIDERS`
+   entry (timeouts, retries, concurrency, pacing, cooldown, User-Agent), with the probed limits in a comment.
+2. Its route in `ROUTES` (`terminal/composite/__init__.py`). The answer follows the source contract above; number
+   columns declare units (`columns`), and a route that takes a symbol, company or currency declares `contract.COVERAGE`.
+3. Its card definition in `terminal/xwidgets.py` (parameters, columns, chart). The MCP server and the Agent Workspace
+   read the same catalog.
+4. Its placement: `X(view)` in `scripts/dashboards/layouts.py` (plus `TITLES` and `SORTS`). Sources of the same data
+   go in one `CONCEPTS` family (`mk`, `sym`, `paid`) so the card routes by ticker. `build_dashboards.py --report` must
+   still place every function, none by fallback.
+5. An offline test with hand-computed values and a second input (another market, an empty answer, a failure).
+   `test_contract`, `test_sources`, `test_generator` and `test_columns` flag a missed step.
+
+An OpenBB endpoint needs only step 4 (`W(endpoint)`) and its column presets and units.
+
+When a source fails, the fix goes where the failure is:
+
+- Throttling, timeouts or retries: the provider's `PROVIDERS` entry.
+- An OpenBB fetcher on a critical path: a thin, tested fetcher under `terminal/` (OpenBB is a frozen catalogue), or a
+  `Patch` in `scripts/run_backend.py` when the backend itself must change.
+- A long-tail OpenBB endpoint broken upstream: park it in `terminal/health.json` (Data status).
+- A source that is gone, or worse than an alternative: switch the source. An answer from a substitute is always
+  marked (`status: fallback` and a note), never silent.
+
 ## Runtime patches (`scripts/run_backend.py`)
 
 Every fix is one entry of the `PATCHES` registry: `Patch(id, title, install, critical, targets)`. `apply_fixes`
@@ -343,6 +370,7 @@ python scripts/check_sources.py [--offline]            # source-contract check (
 python scripts/probe.py --view snapshot --inputs symbol=AAPL symbol=SAP.DE --concurrent 8 --assert-envelope
 python scripts/launcher.py gate [--only G1,G4] [--offline]  # release gate G1-G5; exit 0 only when no gate failed
 python scripts/probe.py --all-routes --defaults        # every /x/ view in /widgets.json with its default parameters
+python scripts/build_demo.py --static-only             # after editing terminal/static: refresh docs/demo/static (test_demo compares them)
 python scripts/probe.py --backend v5 --url /PATH       # raw /api/v1 calls: status counts and latency per URL
 ```
 

@@ -77,7 +77,8 @@ for name in bd.STATIC_FILES:
     check(dst_p.is_file(), f"docs/demo/static/{name} exists")
     src_norm = src_p.read_bytes().replace(b"\r\n", b"\n")
     dst_bytes = dst_p.read_bytes()
-    check(dst_bytes == src_norm, f"docs/demo/static/{name} is byte-identical (LF) to terminal/static/{name}")
+    check(dst_bytes == src_norm, f"docs/demo/static/{name} is byte-identical (LF) to terminal/static/{name}"
+          + ("" if dst_bytes == src_norm else " (refresh: python scripts/build_demo.py --static-only)"))
 
 demo_total_bytes = sum(p.stat().st_size for p in DEMO.rglob("*") if p.is_file())
 check(demo_total_bytes < 8_000_000, f"docs/demo total raw size < 8.0 MB ({demo_total_bytes / 1e6:.2f} MB)")

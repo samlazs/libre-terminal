@@ -2,6 +2,7 @@
 
 Usage:
     python scripts/build_demo.py [--ui-url http://127.0.0.1:6950] [--v5-url http://127.0.0.1:6900]
+    python scripts/build_demo.py --static-only    after editing terminal/static: refresh docs/demo/static only (offline)
 """
 
 from __future__ import annotations
@@ -419,7 +420,14 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Build the frozen static demo snapshot under docs/ from a running terminal.")
     ap.add_argument("--ui-url", default="http://127.0.0.1:6950", help="Running UI server base URL")
     ap.add_argument("--v5-url", default="http://127.0.0.1:6900", help="Running V5 backend base URL")
+    ap.add_argument("--static-only", action="store_true",
+                    help="only copy terminal/static files to docs/demo/static (no running terminal needed)")
     args = ap.parse_args(argv)
+
+    if args.static_only:
+        _copy_static()
+        print(f"Copied {len(STATIC_FILES)} static files to {STATIC_DST.relative_to(ROOT).as_posix()}")
+        return 0
 
     ui_url = args.ui_url.rstrip("/")
     v5_url = args.v5_url.rstrip("/")
