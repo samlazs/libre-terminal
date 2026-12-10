@@ -684,6 +684,42 @@ def install_tmx_filings_fix(applied: list):
     applied.append("TMX SEDAR+ filings tolerate missing descriptions")
 
 
+SEC_SUBMISSIONS_TTL = 15 * 60
+_SEC_SUBMISSIONS_RE = re.compile(r"/submissions/CIK\d{10}\.json$")
+
+
+def install_sec_filings_cache_ttl(applied: list):
+    """openbb_sec caches each company's EDGAR submissions list (data.sec.gov/submissions/CIK##########.json) for
+    24 h, so a filing made today (NVDA 10-Q, 2026-12-09) stays missing from SEC company filings until the next day.
+    Keep that list for 15 min under its own key, so entries already stored for 24 h are ignored. Older paginated
+    history files keep the provider's cache. Refresh (X-Terminal-Refresh) skips the 15-min copy and stores the new one."""
+    import asyncio
+
+    try:
+        from openbb_sec.utils import cache as sec_cache
+    except ImportError:
+        return
+    orig = sec_cache.cached_request
+    if getattr(orig, "_lt_submissions_ttl", False):
+        return
+
+    async def cached_request(url, *, use_cache=True, expire=None, method="GET", **kwargs):
+        if not use_cache or method.upper() != "GET" or not _SEC_SUBMISSIONS_RE.search(str(url)):
+            return await orig(url, use_cache=use_cache, expire=expire, method=method, **kwargs)
+        key = sec_cache._make_key(url, method) + f" ::ttl{SEC_SUBMISSIONS_TTL}"
+        hit = None if FORCE_REFRESH.get() else await asyncio.to_thread(sec_cache._cache_get, key)
+        if hit is not None:
+            return hit
+        result = await orig(url, use_cache=False, expire=expire, method=method, **kwargs)
+        if not sec_cache._is_empty(result):
+            await asyncio.to_thread(sec_cache._cache_set, key, result, SEC_SUBMISSIONS_TTL)
+        return result
+
+    cached_request._lt_submissions_ttl = True
+    sec_cache.cached_request = cached_request
+    applied.append("SEC company filings list refreshes every 15 minutes")
+
+
 FRED_KEY_MESSAGE = ("Missing credential 'fred_api_key'. This FRED dataset needs the free FRED key (series search, release tables and "
                     "regional maps are not in FRED's public download). Check https://fredaccount.stlouisfed.org/apikeys to get it.")
 
@@ -6845,6 +6881,7 @@ PATCHES = [
     Patch("imf_arcgis_fix", "IMF PortWatch ArcGIS error checks", install_imf_arcgis_fix, targets=_targets("openbb-imf")),
     Patch("tmx_filings_fix", "TMX SEDAR+ filings missing description coercion", install_tmx_filings_fix, targets=_targets("openbb-tmx")),
     Patch("yfinance_losers_fix", "Yahoo Finance top losers filter", install_yfinance_losers_fix, targets=_targets("openbb-yfinance")),
+    Patch("sec_filings_cache_ttl", "SEC company filings list cached 15 minutes", install_sec_filings_cache_ttl, targets=_targets("openbb-sec")),
     Patch("sec_quarters_fix", "SEC company facts quarters from year-to-date chains", install_sec_quarters_fix, targets=_targets("openbb-sec")),
     Patch("fx_session_closes", "Yahoo FX daily closes", install_fx_session_closes, targets=_targets("openbb-yfinance")),
     Patch("montreal_times", "Montreal time for Yahoo intraday bars and Nasdaq Nordic notices", install_montreal_times, targets=_targets("openbb-yfinance", "openbb-nasdaq")),
