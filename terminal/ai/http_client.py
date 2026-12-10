@@ -1,5 +1,6 @@
-"""Streaming model adapters over httpx: OpenAI-compatible Chat Completions (OpenRouter, OpenAI, Gemini's compatible
-endpoint, Groq, DeepSeek, a custom https endpoint, and local Ollama / LM Studio) and the Anthropic Messages API.
+"""Streaming model adapters over httpx: OpenAI-compatible Chat Completions (OpenRouter, Gemini's compatible endpoint,
+Groq, DeepSeek, a custom https endpoint, and local Ollama / LM Studio), OpenAI's own Responses API, and the Anthropic
+Messages API.
 
 run_chat() is the tool loop: stream a reply, run the tool calls it asks for through `execute` (answers come back
 fenced as untrusted data), and repeat until the model answers without tools or a step, time or cancel limit is hit.
@@ -36,6 +37,9 @@ ANTHROPIC_VERSION = "2023-06-01"
 # in turn, and the cap that worked is kept for the rest of the turn.
 MAX_TOKENS = 32000
 FALLBACK_MAX_TOKENS = (8192, 4096)          # tried in turn when the model's output limit is smaller
+# a reply cut short: OpenAI-style length, Anthropic max_tokens, or Anthropic's context window filled mid-reply
+TRUNCATED = ("max_tokens", "length", "model_context_window_exceeded", "incomplete")
+REFUSED = ("refusal", "content_filter")       # the model declined, or the provider's filter stopped the reply
 MAX_STEPS = 10
 TURN_TIMEOUT = 180.0
 MAX_CALLS_PER_STEP = 8
@@ -175,7 +179,7 @@ def _stream_openai(client, target, messages, tools, emit, cancel, deadline, clos
     if target.get("key"):
         headers["Authorization"] = f"Bearer {target['key']}"
     body = {"model": target["model"], "messages": messages, "stream": True}
-    if target.get("provider") in ("openai", "openrouter", "groq", "deepseek"):
+    if target.get("provider") in ("openrouter", "groq", "deepseek", "gemini"):     # local servers: left out on purpose
         body["stream_options"] = {"include_usage": True}
     if tools:
         body["tools"] = tools
@@ -194,6 +198,9 @@ def _stream_openai(client, target, messages, tools, emit, cancel, deadline, clos
                 j = json.loads(data)
             except ValueError:
                 continue
+            xg = j.get("x_groq")
+            if isinstance(xg, dict) and xg.get("error"):          # Groq: a stream stopped early says why here
+                raise AIError("upstream", "The model provider reported: " + str(xg["error"])[:300])
             if isinstance(j.get("error"), dict):
                 raise AIError("upstream", "The model provider reported: " + str(j["error"].get("message") or "an error")[:300])
             if isinstance(j.get("usage"), dict):
@@ -240,6 +247,123 @@ def _stream_openai(client, target, messages, tools, emit, cancel, deadline, clos
     if details:
         res["reasoning_details"] = details
     return res
+
+
+def _responses_input(messages: list) -> tuple[str, list]:
+    """Chat-format messages as Responses API (instructions, input items). An assistant step that came from the Responses
+    API carries its own output items (reasoning with encrypted_content, function calls) under _responses_items: they are
+    echoed back verbatim so the model keeps its reasoning across tool steps; tool answers become function_call_output."""
+    instructions, items = [], []
+    for m in messages:
+        role = m.get("role")
+        if role == "system":
+            if m.get("content"):
+                instructions.append(m["content"])
+        elif role == "tool":
+            items.append({"type": "function_call_output", "call_id": m["tool_call_id"], "output": m.get("content") or ""})
+        elif role == "assistant" and m.get("tool_calls"):
+            if m.get("_responses_items"):
+                items.extend(m["_responses_items"])
+                continue
+            if m.get("content"):
+                items.append({"role": "assistant", "content": m["content"]})
+            for c in m["tool_calls"]:
+                fn = c.get("function") or {}
+                items.append({"type": "function_call", "call_id": c["id"], "name": fn.get("name") or "",
+                              "arguments": fn.get("arguments") or "{}"})
+        elif role in ("user", "assistant"):
+            items.append({"role": role, "content": m.get("content") or ""})
+    return "\n\n".join(instructions), items
+
+
+def _responses_echo(items: list, kept: set) -> list:
+    """Output items as input for the next step, verbatim (ids and assistant phase included, as OpenAI's reasoning guide
+    asks), except: function calls that will not run (a call without an output is refused), reasoning that leads into a
+    dropped item (or into nothing), and reasoning without encrypted_content (with store: false nothing can resolve it)."""
+    keep = [i.get("type") != "function_call" or (i.get("call_id") or i.get("id")) in kept for i in items]
+    nxt = False                                     # whether the next non-reasoning item is kept
+    for n in range(len(items) - 1, -1, -1):
+        if items[n].get("type") == "reasoning":
+            keep[n] = nxt and bool(items[n].get("encrypted_content"))
+        else:
+            nxt = keep[n]
+    return [i for i, k in zip(items, keep) if k]
+
+
+def _stream_openai_responses(client, target, messages, tools, emit, cancel, deadline, closers) -> dict:
+    """OpenAI's own API through /v1/responses. Its reasoning models refuse function tools on /chat/completions unless
+    reasoning is switched off; here reasoning stays on. Stateless (store: false): the encrypted reasoning items are
+    returned and echoed back on the next step instead of being kept on OpenAI's side. A model without reasoning may
+    refuse the encrypted-reasoning include (400): the call is repeated without it and that is kept for the turn."""
+    if not target.get("no_encrypted_reasoning"):
+        try:
+            return _stream_openai_responses_once(client, target, messages, tools, emit, cancel, deadline, closers, True)
+        except AIError as e:
+            if e.kind != "input" or "HTTP 400" not in e.message or not re.search(r"encrypted|include", e.message, re.I):
+                raise
+            target["no_encrypted_reasoning"] = True
+    return _stream_openai_responses_once(client, target, messages, tools, emit, cancel, deadline, closers, False)
+
+
+def _stream_openai_responses_once(client, target, messages, tools, emit, cancel, deadline, closers, encrypted) -> dict:
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream", "Authorization": f"Bearer {target['key']}"}
+    instructions, items = _responses_input(messages)
+    body = {"model": target["model"], "input": items, "stream": True, "store": False}
+    if encrypted:
+        body["include"] = ["reasoning.encrypted_content"]
+    if instructions:
+        body["instructions"] = instructions
+    if tools:
+        body["tools"] = [{"type": "function", "name": t["function"]["name"], "description": t["function"]["description"],
+                          "parameters": t["function"]["parameters"], "strict": False} for t in tools]
+    text, out_items, finish = [], [], None
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
+    with client.stream("POST", target["base_url"] + "/responses", json=body, headers=headers) as r:
+        closers.append(r.close)
+        _raise_for(r)
+        for _ev, data in sse_events(r.iter_lines()):
+            _check(cancel, deadline)
+            if data.strip() == "[DONE]":
+                break
+            try:
+                j = json.loads(data)
+            except ValueError:
+                continue
+            t = j.get("type") or _ev or ""
+            if t == "response.output_text.delta" and isinstance(j.get("delta"), str) and j["delta"]:
+                text.append(j["delta"])
+                emit("text", {"delta": j["delta"]})
+            elif t == "response.refusal.delta" and isinstance(j.get("delta"), str) and j["delta"]:
+                text.append(j["delta"])
+                emit("text", {"delta": j["delta"]})
+                finish = "refusal"
+            elif t == "response.output_item.done" and isinstance(j.get("item"), dict):
+                out_items.append(j["item"])
+            elif t in ("response.completed", "response.incomplete"):
+                resp = j.get("response") or {}
+                u = resp.get("usage") or {}
+                if isinstance(u.get("input_tokens"), int):
+                    usage["input_tokens"] = u["input_tokens"]
+                if isinstance(u.get("output_tokens"), int):
+                    usage["output_tokens"] = u["output_tokens"]
+                det = u.get("input_tokens_details")
+                if isinstance(det, dict) and isinstance(det.get("cached_tokens"), int):
+                    usage["cache_read_input_tokens"] = det["cached_tokens"]
+                if t == "response.incomplete" and finish != "refusal":
+                    reason = (resp.get("incomplete_details") or {}).get("reason")
+                    finish = {"max_output_tokens": "length", "content_filter": "content_filter"}.get(reason, "incomplete")
+                if not out_items and isinstance(resp.get("output"), list):
+                    out_items = [i for i in resp["output"] if isinstance(i, dict)]
+            elif t in ("response.failed", "error"):
+                err = (j.get("response") or {}).get("error") or j.get("error") or j
+                msg = err.get("message") if isinstance(err, dict) else None
+                raise AIError("upstream", "The model provider reported: " + str(msg or "an error")[:300])
+    calls = [{"id": i.get("call_id") or i.get("id") or f"call_{n}", "name": i.get("name") or "",
+              "arguments": i.get("arguments") or ""}
+             for n, i in enumerate(out_items) if i.get("type") == "function_call"]
+    if finish is None:
+        finish = "tool_calls" if calls else "stop"
+    return {"text": "".join(text), "tool_calls": calls, "finish": finish, "usage": usage, "responses_items": out_items}
 
 
 def _call_slot(calls: dict, active: dict, tc: dict) -> int:
@@ -480,6 +604,7 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
                           follow_redirects=False, trust_env=not local)
     closers.append(client.close)
     anthropic = target["api"] == "anthropic"
+    responses = target["api"] == "openai" and target.get("provider") == "openai"
     if anthropic:
         if isinstance(system, list):
             sys_payload = system
@@ -513,6 +638,8 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
             if anthropic:
                 res = _stream_anthropic(client, target, sys_payload, _anthropic_cached_messages(messages),
                                         tools, emit, cancel, deadline, closers)
+            elif responses:
+                res = _stream_openai_responses(client, target, messages, tools, emit, cancel, deadline, closers)
             else:
                 res = _stream_openai(client, target, messages, tools, emit, cancel, deadline, closers)
             u = res.get("usage") or {}
@@ -520,11 +647,11 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
                 usage_total[k] += int(u.get(k) or 0)
             if res["text"]:
                 texts.append(res["text"])
-            if res.get("finish") in ("refusal", "max_tokens", "length"):
-                stop_reason = {"length": "max_tokens"}.get(res["finish"], res["finish"])
+            if res.get("finish") in REFUSED or res.get("finish") in TRUNCATED:
+                stop_reason = "refusal" if res["finish"] in REFUSED else "max_tokens"
                 final_text = res["text"]  # never an earlier step's preamble presented as the answer
             calls = res["tool_calls"][:MAX_CALLS_PER_STEP]
-            if res.get("finish") == "refusal" or (calls and res.get("finish") in ("max_tokens", "length")):
+            if res.get("finish") in REFUSED or (calls and res.get("finish") in TRUNCATED):
                 break           # a refusal, or tool calls cut off mid-arguments: never run them
             if not calls:
                 break
@@ -573,6 +700,10 @@ def run_chat(target: dict, system: str | list, history: list, tool_specs: list, 
                     amsg["reasoning_content"] = res["reasoning_content"]
                 if res.get("reasoning_details") and target.get("provider") == "openrouter":
                     amsg["reasoning_details"] = res["reasoning_details"]
+                if res.get("responses_items"):
+                    amsg["_responses_items"] = _responses_echo(res["responses_items"], {c["id"] for c in calls})
+                    # OpenAI drops the reasoning that follows an edited earlier tool output: stop clearing, as for Anthropic
+                    thinking_seen = thinking_seen or any(i.get("type") == "reasoning" for i in amsg["_responses_items"])
                 messages.append(amsg)
                 for c, fenced, _err in results:
                     tool_steps.append((len(messages), steps))
