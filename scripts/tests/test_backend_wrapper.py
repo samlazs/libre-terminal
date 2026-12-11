@@ -475,6 +475,154 @@ finally:
         else:
             sys.modules[k] = v
 
+# ---- Richmond Fed survey sheet renamed upstream ("Non-Mfg Historical Series" -> "Non-Mfg Series", 2026-12-10)
+check(rb._richmond_sheet_alias("Non-Mfg Historical Series", ["Non-Mfg Series"]) == "Non-Mfg Series", "Richmond alias drops 'Historical'")
+check(rb._richmond_sheet_alias("Non-Mfg Historical Series", ["Readme", "Non-Mfg Series"]) == "Non-Mfg Series", "Richmond alias found among several sheets")
+check(rb._richmond_sheet_alias("Non-Mfg Historical Series", ["Mfg Series"]) is None, "Richmond alias never takes another survey's sheet")
+check(rb._richmond_sheet_alias("MD Historical Series", ["Notice"]) is None, "Richmond alias never guesses a workbook's only, differently named sheet")
+check(rb._richmond_sheet_alias("MD Historical Series", ["A", "B"]) is None, "Richmond alias refuses an ambiguous workbook")
+rs_saved = {k: sys.modules.get(k) for k in ("openbb_federal_reserve", "openbb_federal_reserve.utils", "openbb_federal_reserve.utils.richmond_surveys")}
+try:
+    import io as _io
+    import openpyxl as _oxl
+    import pandas as _pd
+
+    _wb = _oxl.Workbook()
+    _ws = _wb.active
+    _ws.title = "Non-Mfg Series"
+    _ws.append(["date", "nsa_svc_revs_sales_c"])
+    _ws.append(["2026-10-01", 0])
+    _ws.append(["2026-11-01", -5])
+    _buf = _io.BytesIO()
+    _wb.save(_buf)
+    _xlsx = _buf.getvalue()
+    _rs_calls = []
+
+    def _fake_records(content, sheet, start_date=None, end_date=None):
+        _rs_calls.append(sheet)
+        frame = _pd.read_excel(_io.BytesIO(content), engine="openpyxl", sheet_name=sheet)  # raises like the provider
+        return frame.to_dict(orient="records")
+
+    _rs_mod = types.ModuleType("openbb_federal_reserve.utils.richmond_surveys")
+    _rs_mod.parse_survey_records = _fake_records
+    _rs_utils = types.ModuleType("openbb_federal_reserve.utils")
+    _rs_utils.richmond_surveys = _rs_mod
+    sys.modules["openbb_federal_reserve"] = types.ModuleType("openbb_federal_reserve")
+    sys.modules["openbb_federal_reserve.utils"] = _rs_utils
+    sys.modules["openbb_federal_reserve.utils.richmond_surveys"] = _rs_mod
+    _rs_applied = []
+    rb.install_richmond_sheet_rename(_rs_applied)
+    rb.install_richmond_sheet_rename(_rs_applied)
+    check(len(_rs_applied) == 1, "Richmond sheet fix installs once")
+    _rows = _rs_mod.parse_survey_records(_xlsx, "Non-Mfg Historical Series")
+    check([r["nsa_svc_revs_sales_c"] for r in _rows] == [0, -5] and _rs_calls == ["Non-Mfg Historical Series", "Non-Mfg Series"],
+          "Richmond service survey reads the renamed sheet (Nov 2026 revenues -5)")
+    _wb.create_sheet("Other")
+    _buf = _io.BytesIO()
+    _wb.save(_buf)
+    try:
+        _rs_mod.parse_survey_records(_buf.getvalue(), "MD Historical Series")
+        check(False, "an unrelated missing sheet still fails")
+    except ValueError as e:
+        check("not found" in str(e), "an unrelated missing sheet still fails with the provider's error")
+finally:
+    for k, v in rs_saved.items():
+        if v is None:
+            sys.modules.pop(k, None)
+        else:
+            sys.modules[k] = v
+
+# ---- RSS news feeds: a refused feed is an error with a reason, not a silent blank; working default feeds
+news_saved = {k: sys.modules.get(k) for k in ("openbb_news", "openbb_news.parser", "openbb_news.registry")}
+try:
+    import asyncio as _aio
+    import urllib.parse
+
+    class _Resp:
+        def __init__(self, status, body):
+            self.status, self._body = status, body
+
+        async def read(self):
+            return self._body
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    class _Sess:
+        def __init__(self, status, body):
+            self.status, self.body, self.kwargs = status, body, None
+
+        async def get(self, url, **kwargs):
+            self.kwargs = kwargs
+            return _Resp(self.status, self.body)
+
+    _np = types.ModuleType("openbb_news.parser")
+    _np._host = lambda url: urllib.parse.urlsplit(url).hostname.removeprefix("www.")
+    _np._FEED_TIMEOUT_SEC = 5
+    _np._HOST_HEADERS = {"espn.com": {"User-Agent": "Safari"}}
+
+    async def _orig_fetch(session, url):
+        return None
+    _np.fetch_feed = _orig_fetch
+    _nr = types.ModuleType("openbb_news.registry")
+    _nr._DEFAULT_FEED_BY_PROVIDER = {"benzinga": "benzinga_markets", "brutalist_news": "brutalist_news_guardian"}
+    _nr.list_feeds = lambda: {"benzinga_markets": "u1", "benzinga_main": "u2", "brutalist_news_guardian": "u3", "brutalist_news_bbc": "u4"}
+    _nr.list_providers = lambda: {"bbc": "BBC", "benzinga": "Benzinga", "yahoo_finance": "Yahoo Finance"}
+    _npkg = types.ModuleType("openbb_news")
+    _npkg.parser, _npkg.registry = _np, _nr
+    sys.modules.update({"openbb_news": _npkg, "openbb_news.parser": _np, "openbb_news.registry": _nr})
+    _n_applied = []
+    rb.install_rss_feed_errors(_n_applied)
+    rb.install_rss_feed_errors(_n_applied)
+    check(len(_n_applied) == 1, "RSS fix installs once")
+    check(_nr._DEFAULT_FEED_BY_PROVIDER == {"benzinga": "benzinga_main", "brutalist_news": "brutalist_news_bbc"}, "Benzinga and Brutalist News default to feeds that answer")
+    check(list(_nr.list_providers()) == ["bbc", "benzinga"], "retired Yahoo Finance outlet hidden from the outlet list")
+
+    def _err(status, body, url="https://www.benzinga.com/markets/feed"):
+        try:
+            _aio.run(_np.fetch_feed(_Sess(status, body), url))
+        except Exception as e:  # noqa: BLE001
+            return str(e)
+        return ""
+
+    _m = _err(403, b"<!DOCTYPE html><title>Just a moment...</title>")
+    check("benzinga.com feed is not available right now (HTTP 403)" in _m and "https://" not in _m, f"HTTP 403 names the host and status, no URL ({_m})")
+    check("(HTTP 404)" in _err(404, b"<html>gone</html>", "https://finance.yahoo.com/news/rssindex"), "a retired feed (404) says so")
+    check("web page instead of a feed" in _err(200, b"<!doctype html><html><body>challenge</body></html>"), "a 200 HTML challenge page is not an empty feed")
+    _rss = (b'<?xml version="1.0"?><rss version="2.0"><channel><title>T</title>'
+            b"<item><title>A</title><link>https://x/a</link></item><item><title>B</title><link>https://x/b</link></item></channel></rss>")
+    _s = _Sess(200, _rss)
+    _parsed = _aio.run(_np.fetch_feed(_s, "https://www.espn.com/feed"))
+    check([e.title for e in _parsed.entries] == ["A", "B"] and _s.kwargs.get("headers") == {"User-Agent": "Safari"}, "a working feed parses its 2 items with the host's pinned headers")
+    _empty = _aio.run(_np.fetch_feed(_Sess(200, b'<?xml version="1.0"?><rss version="2.0"><channel><title>T</title></channel></rss>'), "https://x.org/f"))
+    check(_empty.entries == [], "a valid feed with no items stays an empty answer")
+    _atom = b'<?xml version="1.0"?><!--' + b"x" * 3000 + b'--><feed xmlns="http://www.w3.org/2005/Atom"><title>T</title></feed>'
+    check(_aio.run(_np.fetch_feed(_Sess(200, _atom), "https://x.org/a")).entries == [], "an empty Atom feed after a 3 KB comment is still a feed")
+    check("web page instead of a feed" in _err(200, b"<html><body><feed-widget></feed-widget></body></html>"), "an HTML page with a <feed-widget> tag is not a feed")
+
+    class _StallResp(_Resp):
+        async def read(self):
+            raise TimeoutError()
+
+    class _StallSess(_Sess):
+        async def get(self, url, **kwargs):
+            return _StallResp(403, b"")
+    try:
+        _aio.run(_np.fetch_feed(_StallSess(0, b""), "https://www.globenewswire.com/x"))
+        _m2 = ""
+    except Exception as e:  # noqa: BLE001
+        _m2 = str(e)
+    check("(HTTP 403)" in _m2, f"a 403 whose body stalls still reports HTTP 403 ({_m2})")
+finally:
+    for k, v in news_saved.items():
+        if v is None:
+            sys.modules.pop(k, None)
+        else:
+            sys.modules[k] = v
+
 # ---- SEC company filings: submissions list cached 15 min under its own key, other URLs untouched
 sec_saved = {k: sys.modules.get(k) for k in ("openbb_sec", "openbb_sec.utils", "openbb_sec.utils.cache")}
 try:
