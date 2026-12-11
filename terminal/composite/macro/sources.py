@@ -1,4 +1,4 @@
-"""FRED, EIA, Yahoo/derived macro series fetchers and source descriptions."""
+"""FRED, EIA, ECB, Yahoo/derived macro series fetchers and source descriptions."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import json
 import os
 import re
 import time
+import csv
+import io
 from pathlib import Path
 import fred_public
 
@@ -85,6 +87,46 @@ def _eia_one(sid):
     return C.cached_disk("eia_" + re.sub(r"[^A-Za-z0-9]+", "_", sid), 3 * 3600, run)
 
 
+ECB_API = "https://data-api.ecb.europa.eu/service/data/"
+ECB_PORTAL = "https://data.ecb.europa.eu/data/datasets/"
+# the ECB dataflows a chart may use, with what they hold and their unit (the data-only CSV carries neither); any other flow
+# is refused, since a unit guessed for it would mislabel the numbers (EXR, exchange rates, would read "1.08%")
+ECB_FLOWS = {"IRS": ("10-year government bond yield, monthly average (long-term interest rate for convergence purposes)", "percent")}
+
+
+def parse_ecb_csv(text):
+    """[[date, value], ...] from an ECB Data Portal CSV (TIME_PERIOD 2026-11 -> 2026-11-01), oldest first; blanks dropped."""
+    pts = []
+    for r in csv.DictReader(io.StringIO(text or "")):
+        d, v = C._period_date(r.get("TIME_PERIOD")), C.num(r.get("OBS_VALUE"))
+        if d and v is not None:
+            pts.append([d, v])
+    return sorted(pts)
+
+
+def _ecb_one(key):
+    """One ECB Data Portal series, e.g. IRS.M.IT.L.L40.CI.0000.EUR.N.Z (flow IRS), keyless, kept 3 hours on disk."""
+    flow, _, rest = key.partition(".")
+    if not flow or not rest:
+        raise C.CompositeError(f"Unknown ECB series '{key}'.", kind="input")
+    if flow not in ECB_FLOWS:
+        raise C.CompositeError(f"ECB dataset {flow} is not supported; supported: {', '.join(sorted(ECB_FLOWS))}.", kind="not_covered")
+    title, units = ECB_FLOWS[flow]
+
+    def run():
+        try:
+            text = C.fetch(f"{ECB_API}{flow}/{rest}?format=csvdata&detail=dataonly", parse="text")
+        except C.CompositeError as e:
+            if getattr(e, "http_status", None) == 404:
+                raise C.CompositeError(f"The ECB has no series {key}.", kind="not_covered") from None
+            raise
+        pts = C.parse_ecb_csv(text)
+        if not pts:
+            raise C.CompositeError(f"The ECB returned no data for {key}.")
+        return {"pts": pts, "meta": {"title": title, "units": units}}
+    return C.cached_disk("ecb_" + re.sub(r"[^A-Za-z0-9]+", "_", key), 3 * 3600, run)
+
+
 CALCS = {   # name -> (Yahoo tickers, formula on their closes)
     "CRACK321": (("RB=F", "HO=F", "CL=F"), lambda rb, ho, cl: (2 * rb * 42 + ho * 42) / 3 - cl),
     "DIESEL_CRACK": (("HO=F", "BZ=F"), lambda ho, bz: ho * 42 - bz),
@@ -110,16 +152,21 @@ def _series(ids, start):
 
     base = {i: i.partition("@")[0] for i in ids}
     plain = [i for i in ids if ":" not in base[i]]
-    diffs = [i for i in ids if base[i].startswith("DIFF:")]          # DIFF:A-B = FRED series A minus B (e.g. BTP-Bund)
-    fred_ids = list(dict.fromkeys([base[i] for i in plain] + [p for i in diffs for p in base[i][5:].split("-", 1)]))
+    diffs = [i for i in ids if base[i].startswith("DIFF:")]          # DIFF:A-B = series A minus B (e.g. BTP-Bund)
+    parts = list(dict.fromkeys(p for i in diffs for p in base[i][5:].split("-", 1)))
+    fred_ids = list(dict.fromkeys([base[i] for i in plain] + [p for p in parts if ":" not in p]))
+    d = {}
     if fred_ids:
         d, m = C._fred_any(fred_ids, start)
         for i in plain:
             put(i, d.get(base[i], []), m.get(base[i]))
-        for i in diffs:
-            a, b = base[i][5:].split("-", 1)
-            mb = dict(d.get(b, []))
-            put(i, [[x, v - mb[x]] for x, v in d.get(a, []) if x in mb])
+    other = [p for p in parts if ":" in p]                        # prefixed legs (ECB:...) through the same dispatch
+    if other:
+        d = dict(d, **C._series(other, start)[0])
+    for i in diffs:
+        a, b = base[i][5:].split("-", 1)
+        mb = dict(d.get(b, []))
+        put(i, [[x, v - mb[x]] for x, v in d.get(a, []) if x in mb])
     yf = [i for i in ids if base[i].startswith("YF:")]
     calc = [i for i in ids if base[i].startswith("CALC:")]
     for i in calc:
@@ -135,6 +182,12 @@ def _series(ids, start):
             maps = [dict(h.get(s, [])) for s in syms]
             dates = sorted(set.intersection(*(set(m) for m in maps))) if all(maps) else []
             put(i, [[d, fn(*(m[d] for m in maps))] for d in dates])
+    ecb = [i for i in ids if base[i].startswith("ECB:")]
+    if ecb:
+        with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
+            got = dict(zip(ecb, ex.map(lambda i: C._ecb_one(base[i][4:]), ecb)))
+        for i in ecb:
+            put(i, got[i]["pts"], got[i]["meta"])
     eia = [i for i in ids if base[i].startswith("EIA:")]
     if eia:
         with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
@@ -199,9 +252,16 @@ def series_source(sid, meta=None):
     if base.startswith("CALC:"):
         syms = CALCS.get(base[5:], ((),))[0]
         return C.src("Yahoo Finance", "calculated from " + ", ".join(syms) + ": " + C.CALC_TEXT.get(base[5:], base[5:]), C.YAHOO_URL)
+    if base.startswith("ECB:"):
+        key = base[4:]
+        flow = key.partition(".")[0]
+        title = title or ECB_FLOWS.get(flow, ("",))[0]
+        return C.src("ECB", key + (f": {title}" if title else "") + ma, f"{ECB_PORTAL}{flow}/{key}")
     if base.startswith("DIFF:"):
         a, _, b = base[5:].partition("-")
-        return C.src("FRED", f"calculated: {a} minus {b}", f"https://fred.stlouisfed.org/series/{a}")
+        leg = C.series_source(a)                               # the source of the legs (both legs share one)
+        short = lambda x: x[4:] if x.startswith("ECB:") else x
+        return C.src(leg["name"], f"calculated: {short(a)} minus {short(b)}", leg["url"])
     if base.startswith("GPR:"):
         return C.src("Caldara & Iacoviello", f"Geopolitical Risk Index ({base[4:]})" + ma, "https://www.matteoiacoviello.com/gpr.htm")
     if base.startswith("PW:"):
