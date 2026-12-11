@@ -45,7 +45,7 @@ def macro_chart(preset="credit_spreads", series=None, since="2015", transform=No
         obs = data.get(sid) or []               # dated by the last observation (the chart's x is a template year)
         return dict(out, sources=[C.series_source(sid, meta.get(sid))], controls=controls,
                     **({"as_of": obs[-1][0]} if obs else {"as_of_na": f"No observations for {sid}."}))
-    traces, table, forecast_shown, last_actual = [], {}, False, []
+    traces, table, forecast_shown, last_actual, ends = [], {}, False, [], []
     for n, (label, sid, mult) in enumerate(items):
         pts = [[d, v * mult] for d, v in data.get(sid, [])]
         if tf == "yoy":
@@ -77,6 +77,8 @@ def macro_chart(preset="credit_spreads", series=None, since="2015", transform=No
         color = C.PALETTE[n % len(C.PALETTE)]
         traces.append({"type": "scatter", "mode": "lines", "name": label_txt, "x": [p[0] for p in ref], "y": [round(p[1], 4) for p in ref],
                        "line": {"width": 2, "color": color}, "connectgaps": True, "hovertemplate": f"%{{y:,.{dec}f}}" + unit + "<extra>" + name + "</extra>"})
+        if actual and not ahead:              # an EIA line split into actual and forecast already names its latest actual month
+            ends.append((traces[-1], ref[-1][0]))
         if ahead and actual:
             joined = actual[-1:] + ahead
             traces.append({"type": "scatter", "mode": "lines", "name": f"{name} (EIA forecast)", "showlegend": False, "x": [p[0] for p in joined],
@@ -86,6 +88,12 @@ def macro_chart(preset="credit_spreads", series=None, since="2015", transform=No
             table.setdefault(d, {"date": d})[name] = round(v, 4)
     if not traces:
         raise C.CompositeError("No observations in the selected period.")
+    # a line that stops four weeks or more before the newest one says so: its legend value is older than the card's date
+    # (euro_10y: the ECB lines run to 2026-11, the U.K. on FRED to 2026-10)
+    newest = max(last_actual, default="")
+    for t, d in ends:
+        if (dt.date.fromisoformat(newest[:10]) - dt.date.fromisoformat(d[:10])).days >= 28:
+            t["name"] += f" (latest {d[:7]})"
     lay = C._layout(len(traces) > 1)
     lay["yaxis"]["ticksuffix"] = unit
     if unit.strip():     # a suffix already names the unit: no SI letter on top (JOLTS 6,000 thousand read "6kk"; review A5)

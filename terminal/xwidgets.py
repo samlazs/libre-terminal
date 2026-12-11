@@ -413,7 +413,7 @@ def widgets():
             _p("series", "Custom FRED IDs", None, "Comma-separated FRED series IDs (for example UNRATE,PAYEMS). Overrides the chart when set.", multiple=True),
             _p("transform", "Show as", None, "Level, year-over-year change, indexed to 100 at the start, or this year against the 5-year range.", options=[{"label": "Level", "value": "level"}, {"label": "Year over year %", "value": "yoy"}, {"label": "Indexed (start = 100)", "value": "index"}, {"label": "Seasonal (vs 5-year range)", "value": "seasonal"}]),
             _p("since", "Since (year)", "2015", "First year shown."), SHADE_PARAM],
-           "Economy", ["FRED", "U.S. EIA", "Yahoo Finance", "IMF PortWatch", "Caldara & Iacoviello"], w=20, h=16, raw=True, refetch=3600000, titleParam="preset",
+           "Economy", ["FRED", "ECB", "U.S. EIA", "Yahoo Finance", "IMF PortWatch", "Caldara & Iacoviello"], w=20, h=16, raw=True, refetch=3600000, titleParam="preset",
            dynamicSource=True, strip=[RANGE_STRIP, TRANSFORM_STRIP, SHADE_STRIP]),
         _w("x_compare", "Company Comparison", "One reported figure (capital expenditure, revenue, debt, buybacks...) across several companies over time, taken from their SEC filings. Pick a peer group or type tickers.",
            "chart", "/x/compare",

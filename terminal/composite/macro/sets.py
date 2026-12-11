@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-# key -> (title, y-axis suffix, default transform, [(label, FRED id, multiplier), ...])
+# key -> (title, y-axis suffix, default transform, [(label, series id, multiplier), ...])
+# A series id is a FRED id, or prefixed: EIA:, YF: (Yahoo close), CALC: (derived from futures), GPR:, PW: (PortWatch),
+# ECB:<flow>.<key> (ECB Data Portal) or DIFF:A-B (A minus B, any two of these); @maN adds an N-day average.
 # Series in one set always share a unit, so the chart needs a single axis.
 MACRO_SETS = {
     # --- credit
@@ -126,11 +128,13 @@ MACRO_SETS.update({
     "credit_regions": ("Corporate spreads by region (OAS)", " bp", None, [("U.S. investment grade", "BAMLC0A0CM", 100), ("U.S. high yield", "BAMLH0A0HYM2", 100), ("Euro high yield", "BAMLHE00EHYIOAS", 100),
                                                                      ("EM corporate", "BAMLEMCBPIOAS", 100), ("EM Asia", "BAMLEMRACRPIASIAOAS", 100), ("EM Latin America", "BAMLEMRLCRPILAOAS", 100),
                                                                      ("EM Europe, Middle East, Africa", "BAMLEMRECRPIEMEAOAS", 100)]),
-    "euro_spreads": ("Euro-area sovereign spreads over Germany, 10-year (monthly)", " bp", None, [("Italy (BTP-Bund)", "DIFF:IRLTLT01ITM156N-IRLTLT01DEM156N", 100),
-                                                                                                  ("France (OAT-Bund)", "DIFF:IRLTLT01FRM156N-IRLTLT01DEM156N", 100),
-                                                                                                  ("Spain (Bonos-Bund)", "DIFF:IRLTLT01ESM156N-IRLTLT01DEM156N", 100)]),
-    "euro_10y": ("European 10-year government yields (monthly)", "%", None, [("Germany", "IRLTLT01DEM156N", 1), ("France", "IRLTLT01FRM156N", 1), ("Italy", "IRLTLT01ITM156N", 1),
-                                                                          ("Spain", "IRLTLT01ESM156N", 1), ("United Kingdom", "IRLTLT01GBM156N", 1)]),
+    # euro-area 10-year yields: the ECB's own convergence-criterion series (IRS), a month fresher than FRED's OECD mirror;
+    # their history starts later (France 1986-01, Germany 1990-01, Italy 1991-03, Spain 1991-11), so "Max" begins there
+    "euro_spreads": ("Euro-area sovereign spreads over Germany, 10-year (monthly)", " bp", None, [("Italy (BTP-Bund)", "DIFF:ECB:IRS.M.IT.L.L40.CI.0000.EUR.N.Z-ECB:IRS.M.DE.L.L40.CI.0000.EUR.N.Z", 100),
+                                                                                                  ("France (OAT-Bund)", "DIFF:ECB:IRS.M.FR.L.L40.CI.0000.EUR.N.Z-ECB:IRS.M.DE.L.L40.CI.0000.EUR.N.Z", 100),
+                                                                                                  ("Spain (Bonos-Bund)", "DIFF:ECB:IRS.M.ES.L.L40.CI.0000.EUR.N.Z-ECB:IRS.M.DE.L.L40.CI.0000.EUR.N.Z", 100)]),
+    "euro_10y": ("European 10-year government yields (monthly)", "%", None, [("Germany", "ECB:IRS.M.DE.L.L40.CI.0000.EUR.N.Z", 1), ("France", "ECB:IRS.M.FR.L.L40.CI.0000.EUR.N.Z", 1), ("Italy", "ECB:IRS.M.IT.L.L40.CI.0000.EUR.N.Z", 1),
+                                                                          ("Spain", "ECB:IRS.M.ES.L.L40.CI.0000.EUR.N.Z", 1), ("United Kingdom", "IRLTLT01GBM156N", 1)]),
     # central banks and currencies
     "cb_balance_sheets": ("Central-bank balance sheets: Fed, ECB, BoJ (indexed)", "", "index", [("Federal Reserve", "WALCL", 1), ("European Central Bank", "ECBASSETSW", 1), ("Bank of Japan", "JPNASSETS", 1)]),
     "reer": ("Real effective exchange rates (BIS, 2020 = 100, up = stronger)", "", None, [("U.S. dollar", "RBUSBIS", 1), ("Euro", "RBXMBIS", 1), ("Yen", "RBJPBIS", 1), ("Sterling", "RBGBBIS", 1),
@@ -154,7 +158,7 @@ for _cat, _keys in (
 
 MACRO_OPTIONS[:] = sorted(({"label": f"{MACRO_CATEGORY.get(k, 'Other')} · {v[0]}", "value": k} for k, v in MACRO_SETS.items()), key=lambda o: o["label"])
 
-SOURCE_NAMES = (("EIA:", "U.S. EIA"), ("YF:", "Yahoo Finance"), ("CALC:", "Yahoo Finance futures"), ("GPR:", "Caldara & Iacoviello GPR"), ("PW:", "IMF PortWatch"))
+SOURCE_NAMES = (("EIA:", "U.S. EIA"), ("YF:", "Yahoo Finance"), ("CALC:", "Yahoo Finance futures"), ("GPR:", "Caldara & Iacoviello GPR"), ("PW:", "IMF PortWatch"), ("ECB:", "ECB"))
 
 CALC_TEXT = {"CRACK321": "3-2-1 crack: (2 × RBOB gasoline + 1 × heating oil) × 42 / 3 − WTI, front-month futures",
              "DIESEL_CRACK": "heating oil × 42 − Brent, front-month futures", "GASOLINE_CRACK": "RBOB gasoline × 42 − Brent, front-month futures",
