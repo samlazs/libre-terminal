@@ -6,6 +6,8 @@ local/
 .mcp.json
 AGENTS.md
 .claude/
+.agents/
+.codex/
 
 # ---- Safety net: a key file left outside local/ is never published ----
 *.env

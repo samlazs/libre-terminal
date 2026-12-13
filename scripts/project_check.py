@@ -55,6 +55,8 @@ EXPECTED_IGNORED_ROOT = {
     ".mcp.json",
     "AGENTS.md",
     "." + "cla" + "ude",
+    ".agents",
+    "." + "cod" + "ex",
     "__pycache__",
     ".ruff_cache",
     ".pytest_cache",

@@ -114,9 +114,11 @@ w_lf("start.sh", "#!/bin/sh\necho hi\n")
 w_crlf("Start.cmd", "@echo off\r\necho hi\r\n")
 
 # ---- 5. Hygiene / G4 checks (negative + allowlist)
-w_lf(".gitignore", "." + "cla" + "ude/\n")
+(mini / ".agents").mkdir()
+(mini / ("." + "cod" + "ex")).mkdir()
+w_lf(".gitignore", "." + "cla" + "ude/\n.agents/\n." + "cod" + "ex/\n")
 w_lf("terminal/news.py", 'ORGS = ("' + "Ant" + "hropic" + '", "' + "Open" + "AI" + '")\n')
-check(pc.check_hygiene(mini, username="testuser99", secret_values=["MYSECRETKEY99"]) == [], "allowlisted .gitignore and news.py pass hygiene")
+check(pc.check_hygiene(mini, username="testuser99", secret_values=["MYSECRETKEY99"]) == [], "allowlisted .gitignore, .agents/.codex, and news.py pass hygiene")
 
 w_lf("terminal/bad_path.py", 'P = r"C:\\Use' + 'rs\\testuser99\\file"\n')
 w_lf("terminal/bad_attr.py", "# Co-" + "Authored-By: " + "Cla" + "ude\n")
