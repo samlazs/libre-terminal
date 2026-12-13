@@ -161,7 +161,7 @@ def dispatch(name, params):
     _contract.enforce(name, out)
     return out
 
-DELAYED_VIEWS = {"board", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps"}
+DELAYED_VIEWS = {"board", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps", "market_scatter"}
 
 DELAYED_YAHOO = "Delayed prices from Yahoo Finance (free feed, not real time)"
 
@@ -184,7 +184,7 @@ def static_sources(name, params=None):
         return [yahoo_source([s for s in FX_MAJORS.values() if s], "currency quotes; closes at 17:00 New York")]
     if name == "watchlist":
         return [yahoo_source(_syms(p.get("symbols") or STARTER_WATCHLIST, 80))]
-    if name == "financials":
+    if name in ("financials", "fundamental_chart"):
         return financials_sources(p)
     if name == "short_volume":
         return short_volume_sources(p)
@@ -340,6 +340,8 @@ LATE_VIEWS = {
     "correlation": ("risk", "correlation"), "risk_stats": ("risk", "risk_stats"), "fx_rate_diff": ("risk", "fx_rate_diff"),
     "econ_calendar": ("econcal", "calendar"), "earnings_calendar": ("earncal", "calendar"),
     "key_developments": ("keydev", "key_developments"), "heatmap": ("heatmap", "heatmap"),
+    "market_scatter": ("composite.equity.scatter", "market_scatter"),
+    "fundamental_chart": ("composite.equity.fundamental_chart", "fundamental_chart"),
 }
 
 

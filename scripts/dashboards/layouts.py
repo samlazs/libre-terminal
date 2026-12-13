@@ -137,11 +137,12 @@ DASHBOARDS = [
                          [X("board", 20, 18, preset="us_equity"), X("board", 20, 18, preset="global_indices")]]),
         # layout review 1.5 / 2.1: world indices, the sector ranking and volatility on the first screen; the movers trio lives in
         # Screeners & Movers, the theme ranking and table in Screeners > Themes
-        T("Equities", rows=[[X("board", 15, 22, preset="global_indices"), X("perf_bars", 12, 22, preset="us_sectors", period="1M"), X("board", 13, 22, preset="volatility")],
-                            [PERF("^GSPC,^STOXX50E,^N225,^HSI,EEM", w=20, h=18, title="Normalized Performance: world equities"),
-                             X("heatmap", 20, 18, title="Market Heatmap")],
-                            [X("perf_bars", 14, 18, preset="global_markets", period="1M"), X("perf_bars", 13, 18, preset="us_industries", period="1M"),
-                             X("board", 13, 18, preset="us_factors")]]),          # one horizon per row (review G2)
+        T("Equities", rows=[[X("board", 15, 14, preset="global_indices"), X("perf_bars", 12, 14, preset="us_sectors", period="1M"), X("board", 13, 14, preset="volatility")],
+                            [PERF("^GSPC,^STOXX50E,^N225,^HSI,EEM", w=20, h=12, title="Normalized Performance: world equities"),
+                             X("heatmap", 20, 12, title="Market Heatmap")],
+                            [X("perf_bars", 14, 12, preset="global_markets", period="1M"), X("perf_bars", 13, 12, preset="us_industries", period="1M"),
+                             X("board", 13, 12, preset="us_factors")],          # one horizon per row (review G2)
+                            [X("market_scatter", 40, 22, title="Market Scatter", groups=[])]]),
         # layout review 2.1: what moved in rates and credit; curves, policy-rate history and liquidity live in Rates & Curves
         T("Rates & Credit", rows=[[X("global_yields", 24, 20), X("policy_rates", 16, 20)],
                                   [X("board", 14, 18, preset="fixed_income"), M("credit_spreads", 13, 18), M("treasury_yields", 13, 18)],
@@ -191,7 +192,7 @@ DASHBOARDS = [
                                             W("sec/section_markdown", 40, 20, wid="sec_segment_revenue_sec_obb", title="Segment revenue (SEC filings)"),
                                             "equity/fundamental/revenue_per_segment", "equity/fundamental/revenue_per_geography", "equity/fundamental/employee_count",
                                             "equity/fundamental/historical_attributes", "equity/fundamental/latest_attributes", "equity/fundamental/search_attributes",
-                                            "equity/fundamental/esg_score"]),
+                                            "equity/fundamental/esg_score", X("fundamental_chart", 40, 22, title="Fundamental Chart")]),
         # Stage 3 8d: where the multiple sits in its own 3/5/10-year history, and what drives the return on equity
         T("Growth & Ratios", rows=[[X("valuation_bands", 24, 16, title="Valuation bands"), X("roic_dupont", 16, 16)]],
           auto=["equity/fundamental/income_growth", "equity/fundamental/balance_growth", "equity/fundamental/cash_growth", "equity/fundamental/ratios",

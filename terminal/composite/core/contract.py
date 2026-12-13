@@ -48,7 +48,7 @@ UNDATED = {
 #   set: a closed list of choices (coins, currency pairs, central banks, CUSIPs); anything else answers an input error.
 COVERAGE = {
     **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "correlation", "earnings", "earnings_history",
-                     "earnings_reports", "financials", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
+                     "earnings_reports", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
                      "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d",
@@ -274,6 +274,21 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "market_cap": ("ccy", "in the row's mcap_currency (USD for U.S. listings, JPY for Japanese ones; blank elsewhere)"),
         "period_ending": ("date", "month the reported fiscal quarter ends (YYYY-MM)"),
     },
+}
+COLUMNS["fundamental_chart"] = {
+    "period_ending": ("date", "end of the reported period"),
+    "period_label": ("text", "fiscal period or latest twelve months"),
+    "currency": ("text", "reporting currency"),
+    **{k: ("ccy", "millions of the reporting currency") for k in ("revenue", "operating_income", "net_income")},
+    "op_margin": ("fraction", "operating income / positive revenue"),
+    "net_margin": ("fraction", "net income / positive revenue"),
+    "revenue_yoy": ("fraction", "revenue change against the same fiscal period a year earlier, excluding LTM"),
+    "revenue_qoq": ("fraction", "revenue change against the preceding contiguous quarter"),
+}
+COLUMNS["market_scatter"] = {
+    "as_of": ("date", "latest local price observation"),
+    "price_return": ("fraction", "local price change over the selected horizon, excluding dividends and FX"),
+    **{k: COLUMNS["comps"][k] for k in ("pe", "fwd_pe", "ev_ebitda", "rev_growth", "op_margin", "net_margin", "roe", "mcap_usd")},
 }
 
 
@@ -520,7 +535,7 @@ DEFAULT_BUDGET_S = 40
 SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC...), files, options chains
 _SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
-               "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials",
+               "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders",
                "bank_ndfi_mix", "bank_securitizations")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
@@ -529,7 +544,7 @@ ROUTE_BUDGETS = {
     "default": DEFAULT_BUDGET_S,
     "files": SLOW_BUDGET_S,
     # /x/<view>
-    "views": {**{v: SLOW_BUDGET_S for v in _SLOW_VIEWS}, "chart": 55, "heatmap": 55, **{v: 25 for v in _FAST_VIEWS}},
+    "views": {**{v: SLOW_BUDGET_S for v in _SLOW_VIEWS}, "chart": 55, "heatmap": 55, "market_scatter": 55, **{v: 25 for v in _FAST_VIEWS}},
     # backend routes the page calls directly (first match wins); the regexes are valid in Python and JavaScript
     "backend": [
         (r"/api/v1/(?:cboe/options/|derivatives/options/chains)\b", SLOW_BUDGET_S),

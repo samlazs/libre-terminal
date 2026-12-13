@@ -10,6 +10,7 @@ import multpl
 import news
 import policy_path
 from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
+from composite.equity import fundamental_chart, scatter
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
@@ -151,6 +152,14 @@ def widgets():
         _pct("ret_1y", "1Y return", "Price return over the last twelve months.", heat=False),
         _col("currency", "Ccy", "text", "Trading currency.", hide=True), _col("note", "Note", "text"),
     ]
+    comp_fields = {c["field"]: c for c in comps_cols}
+    scatter_cols = [
+        _col("symbol", "Ticker", "text", "Click to open Company.", pinned="left", **OPEN_SYMBOL),
+        _col("name", "Company", "text"), _col("sector", "Sector", "text"), _col("currency", "Ccy", "text", "Trading currency."),
+        _col("as_of", "Price date", "date", "Latest local price observation."),
+        _pct("price_return", "Price return", "Local price change over the selected period, excluding dividends and FX."),
+        *(dict(comp_fields[k]) for k in scatter.METRICS), dict(comp_fields["mcap_usd"]), _col("note", "Note", "text"),
+    ]
     out = [
         _w("x_watchlist", "Watchlist", "Your own lists of symbols as a live quote board: last price, change, returns, 3-month trend and 52-week range. Press Edit to create lists and add or remove symbols (search by name or ticker); click a name to chart it.",
            "table", "/x/watchlist",
@@ -272,6 +281,14 @@ def widgets():
            [_p("universe", "Universe", "leaders", "Which stocks or funds.", options=heatmap.UNIVERSE_OPTIONS),
             _p("period", "Period", "1D", "Return window.", typ="tabs", options=PERIODS)],
            "Performance", YAHOO, w=28, h=20, raw=True, strip=[PERIOD_STRIP, {"param": "universe", "kind": "param"}], titlePeriod="period"),
+        _w("x_market_scatter", "Market Scatter", "Compare local price returns (excluding dividends and FX) with undated Yahoo Finance key statistics. "
+           "Bubble area shows market cap in USD billions. Dashed lines mark medians of plotted pairs. Click a ticker to open Company.",
+           "chart", "/x/market_scatter",
+           [_p("universe", "Universe", "megacaps", "Sample of liquid stocks.", options=[{"label": v[0], "value": k} for k, v in scatter.UNIVERSES.items()]),
+            _p("symbols", "Tickers", "", "Enter 2 to 20 distinct equity tickers separated by commas to replace the sample."),
+            _p("x", "Price return", "m3", options=[{"label": v, "value": k} for k, v in scatter.HORIZONS.items()]),
+            _p("y", "Fundamental", "fwd_pe", options=[{"label": v, "value": k} for k, v in scatter.METRICS.items()])],
+           "Performance", YAHOO, w=40, h=22, raw=True, cols=scatter_cols, strip=[{"param": "x", "kind": "param"}]),
         _w("x_style_box", "U.S. Equity Style Box", "Returns of U.S. large, mid and small caps split into value, core and growth (Russell ETFs).", "table", "/x/style_box",
            [_p("period", "Period", "1D", "Return window.", typ="tabs", options=PERIODS)],
            "Performance", YAHOO, w=10, h=9, strip=[PERIOD_STRIP], titlePeriod="period",
@@ -578,6 +595,7 @@ def widgets():
     ]
     out.extend(_stage3())
     out.extend(_financials())
+    out.append(_fundamental_chart())
     out.extend(_short_volume())
     out.extend(_plumbing())
     out.extend(_sec_events())
@@ -611,6 +629,31 @@ def _financials():
                    "options": FIN_SOURCES["options"]}],
            "Financials", ["SEC", "Yahoo Finance"], w=40, h=18, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES)
         for wid, st, name, extra in FIN_STATEMENTS]
+
+
+def _fundamental_chart():
+    """The same symbol and statement sources as Company > Financials."""
+    return _w("x_fundamental_chart", "Fundamental Chart", "Plot two to four income statement metrics. Amounts are in millions "
+              "of reporting currency. Margins and growth use a percentage scale. The latest LTM is separate from fiscal years.",
+              "chart", "/x/fundamental_chart",
+              SYM + [_p("source", "Source", "auto", options=FIN_SOURCES["options"], show=False),
+                     _p("period", "Period", "annual", typ="tabs", options=[{"label": "Annual", "value": "annual"},
+                                                                          {"label": "Quarterly", "value": "quarter"}]),
+                     _p("metrics", "Metrics", "revenue,op_margin", "Choose 2 to 4 income metrics.", multiSelect=True,
+                        options=[{"label": name, "value": k} for k, name in fundamental_chart.METRICS.items()]),
+                     _p("limit", "Periods", "10", "Show 2 to 20 periods. Yahoo supplies up to five."),
+                     _p("include_ltm", "Latest LTM", "yes", "Append the latest twelve months on annual charts when available.",
+                        options=[{"label": "Yes", "value": "yes"}, {"label": "No", "value": "no"}])],
+              "Financials", ["SEC", "Yahoo Finance"], w=40, h=22, raw=True, refetch=3600000, dynamicSource=True,
+              sourceParam=FIN_SOURCES, strip=[PERIOD_STRIP],
+              cols=[_col("period_ending", "Period end", "text"), _col("period_label", "Period", "text", pinned="left"),
+                    _col("currency", "Currency", "text", "Reporting currency."),
+                    *(_col(k, name + " (mn)", tip=name + " in millions of reporting currency.", decimalPlaces=2)
+                      for k, name in fundamental_chart.AMOUNTS.items()),
+                    _pct("op_margin", "Operating margin", "Operating income divided by positive revenue."),
+                    _pct("net_margin", "Net margin", "Net income divided by positive revenue."),
+                    _pct("revenue_yoy", "Revenue YoY", "Revenue growth from the same fiscal period a year earlier."),
+                    _pct("revenue_qoq", "Revenue QoQ", "Revenue growth from the preceding quarter. Blank on annual charts.")])
 
 
 def _short_volume():

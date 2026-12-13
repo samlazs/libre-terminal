@@ -336,6 +336,10 @@ _RISK = {"sharpe": "ratio", "beta": "ratio", "periods": "count"}
 X_UNITS = {
     "x_watchlist": _BOARD,                  # quotes in the instrument's own unit; yield rows in percent with changes in bp
     "x_board": _BOARD,
+    "x_fundamental_chart": {"revenue": "ccy mn", "operating_income": "ccy mn", "net_income": "ccy mn",
+                            "op_margin": "fraction", "net_margin": "fraction", "revenue_yoy": "fraction", "revenue_qoq": "fraction"},
+    "x_market_scatter": {"price_return": "fraction", "rev_growth": "fraction", "op_margin": "fraction",
+                         "net_margin": "fraction", "roe": "fraction", "pe": "x", "fwd_pe": "x", "ev_ebitda": "x", "mcap_usd": "USD bn"},
     "x_comps": {"mcap_usd": "USD bn", "ev_usd": "USD bn", "beta": "ratio"},       # converted at the latest rate (comps.py)
     "x_earnings_history": {"eps_est": "ccy", "eps_actual": "ccy"},                # per share, in the answer's currency
     "x_consensus": {"eps": "ccy", "eps_low": "ccy", "eps_high": "ccy", "rev": "ccy", "rev_low": "ccy", "rev_high": "ccy",

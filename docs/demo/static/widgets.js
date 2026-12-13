@@ -19,6 +19,32 @@
   }
   function pretty(s) { return String(s).replace(/_/g, " ").replace(/\b\w/g, function (c) { return c.toUpperCase(); }); }
 
+  // News providers may tag a story with exact symbols. In prose, require a whole ticker or learned company name.
+  var NAME_TAIL = /[,.]?\s+(inc|corp|corporation|co|company|ltd|limited|plc|holdings?|group|sa|ag|nv|se|class [a-c])\.?$/i;
+  function rxEsc(s) { return s.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); }
+  T.newsForList = function (rows, symbols) {
+    if (!rows || !rows.length || !symbols || !symbols.length) return [];
+    function canonical(s) { return String(s || "").trim().toUpperCase(); }
+    var syms = new Set(symbols.map(canonical).filter(Boolean)), tests = [];
+    syms.forEach(function (s) {
+      // Strip the exchange (.TO, .DE, .L), keeping US share classes like BRK.B and BF-B intact.
+      var base = s.replace(/^\^/, "").replace(/\.(?![A-C]$)[A-Z]{1,4}$/, "");
+      var share = /^([A-Z]{1,5})[.-]([A-C])$/.exec(base);
+      var ticker = share ? share[1] + "[.-]" + share[2] : rxEsc(base);
+      if (base.length >= 2) tests.push(new RegExp("(^|\\W)\\$?" + ticker + "(?!\\w)"));
+      var name = T.sec && T.sec.nameOf ? String(T.sec.nameOf(s) || "").trim() : "";
+      while (NAME_TAIL.test(name)) name = name.replace(NAME_TAIL, "").trim();
+      if (name.length >= 3) tests.push(new RegExp("(^|\\W)" + rxEsc(name) + "(?!\\w)", "i"));
+    });
+    return rows.filter(function (r) {
+      if (!r) return false;
+      var own = [].concat(r.symbol || [], r.symbols || [], r.tickers || []);
+      if (own.some(function (s) { return syms.has(canonical(s)); })) return true;
+      var text = T.plain(r.title || r.headline || "") + "\n" + T.plain(r.excerpt || r.summary || "");
+      return tests.some(function (rx) { return rx.test(text); });
+    });
+  };
+
   /**
    * Relative dates in dashboard defaults, resolved when the card loads (the layout is built once per start, the page
    * may stay open for days): "@days:-90" = 90 days ago, "@bday:-1" = the last business day before today. "Today" is
@@ -640,6 +666,51 @@
     return "Building in the background — checking again automatically in " + delayS + " s (or press ↻ now).";
   };
 
+  // A chart template describes the analysis only. Never copy request parameters or a response into it.
+  var FUNDAMENTAL = "x_fundamental_chart", SCATTER = "x_market_scatter";
+  var CHART_METRICS = ["revenue", "operating_income", "net_income", "op_margin", "net_margin", "revenue_yoy", "revenue_qoq"];
+  var CHART_FIELDS = {
+    x_fundamental_chart: { period: ["annual", "quarter"], metrics: CHART_METRICS, limit: null,
+      include_ltm: ["yes", "no"], source: ["auto", "sec", "yfinance"] },
+    x_market_scatter: { universe: ["megacaps", "semis", "software", "healthcare"], x: ["m1", "m3", "ytd", "y1"],
+      y: ["pe", "fwd_pe", "ev_ebitda", "rev_growth", "op_margin", "net_margin", "roe"] }
+  };
+  var MAX_TEMPLATES = 8;
+  function chartSettings(wid, src) {
+    var out = {};
+    if (!src || typeof src !== "object" || Array.isArray(src)) return out;
+    Object.keys(CHART_FIELDS[wid] || {}).forEach(function (key) {
+      var v = src[key];
+      if (key === "metrics") {
+        if (typeof v === "string") v = v.split(",").map(function (s) { return s.trim(); });
+        if (Array.isArray(v) && v.length >= 2 && v.length <= 4 && new Set(v).size === v.length &&
+            v.every(function (m) { return CHART_METRICS.indexOf(m) >= 0; })) out.metrics = v.slice();
+      } else if (key === "limit") {
+        if (typeof v === "string" && /^\d+$/.test(v)) v = Number(v);
+        if (Number.isInteger(v) && v >= 2 && v <= 20) out.limit = v;
+      } else if (CHART_FIELDS[wid][key].indexOf(v) >= 0) out[key] = v;
+    });
+    return out;
+  }
+  function templateName(name, templates) {
+    name = typeof name === "string" ? name.trim() : "";
+    if (!name || name.length > 40 || templates.some(function (t) { return t.name.toLowerCase() === name.toLowerCase(); })) return "";
+    return name;
+  }
+  T.futureChartPref = function (v) { return v && typeof v.v === "number" && v.v > 1; };
+  T.researchChartPref = function (wid, raw) {
+    var out = { v: 1, active: {}, templates: [] };
+    if ((wid !== FUNDAMENTAL && wid !== SCATTER) || !raw || typeof raw !== "object" || Array.isArray(raw) ||
+        (raw.v !== undefined && raw.v !== 0 && raw.v !== 1)) return out;
+    out.active = chartSettings(wid, raw.v === 1 || raw.active !== undefined ? raw.active : raw);
+    if (Array.isArray(raw.templates)) raw.templates.some(function (t) {
+      var name = templateName(t && t.name, out.templates), settings = chartSettings(wid, t && t.settings);
+      if (name && Object.keys(settings).length) out.templates.push({ name: name, settings: settings });
+      return out.templates.length === MAX_TEMPLATES;
+    });
+    return out;
+  };
+
   T.widget = function (ctx) {
     var item = ctx.item, def = ctx.def, base = ctx.backend.url;
     item.params = item.params || {};
@@ -700,7 +771,12 @@
         box.appendChild(el("div", { class: "src-h" }, "Source for this card"));
         alts.forEach(function (a) {
           var row = el("div", { class: "opt" + (a.current ? " sel" : "") + (a.dim ? " dim" : ""), title: a.note || a.label }, [el("span", { class: "ck" }, a.current ? "✓" : ""), el("span", { class: "nm" }, a.label), a.note ? el("span", { class: "nt" }, a.note) : null]);
-          row.addEventListener("mousedown", function (e) { e.preventDefault(); T.closePop(); if (!a.current) ctx.pickSource(item, a); });
+          row.addEventListener("mousedown", function (e) {
+            e.preventDefault(); T.closePop();
+            if (a.current) return;
+            if (research && a.value.indexOf("param:") === 0) changeChart("source", a.value.slice(6));
+            else ctx.pickSource(item, a);
+          });
           box.appendChild(row);
         });
       }
@@ -758,6 +834,9 @@
     // saved into the layout (viewing must not pin an NVIDIA filing on the Filings tab forever). Cleared when the
     // dashboard's ticker changes.
     var live = {};
+    var research = def.widgetId === FUNDAMENTAL || def.widgetId === SCATTER;
+    var chartPref = research && T.researchChartPref(def.widgetId, item.researchChart);
+    var stagedMetrics = null;
     function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
     function pdef(name) { return def.params.filter(function (x) { return x.paramName === name; })[0]; }
     function cur(name, depth) {                    // the value a parameter has now: a row click, the saved pick, a group
@@ -820,6 +899,10 @@
         }
         out[k] = ov[k];
       });
+      if (research) {
+        Object.assign(out, chartSettings(def.widgetId, chartPref.active));
+        if (def.widgetId === SCATTER && own(live, "symbols")) out.symbols = live.symbols;
+      }
       var m = ctx.member ? ctx.member(item) : null;                      // TMX wants RY for RY.TO, Deribit BTC for BTC-USD
       if (m && m.sym && typeof out.symbol === "string") out.symbol = T.symbolFor(out.symbol, m.sym);
       return out;
@@ -857,8 +940,86 @@
       });
       return changed;
     }
+    function commitChart(next, reload, explicit) {
+      if (!alive) return;
+      chartPref = T.researchChartPref(def.widgetId, next);
+      if (T.futureChartPref(item.researchChart) && !explicit) {
+        T.toast("Newer chart preferences found. Changes are temporary until you save a template or reset.");
+      } else if (ctx.setPref) ctx.setPref(item, "researchChart", next === null ? null : chartPref);
+      if (reload) {
+        slowRetries = 0;
+        drawParams(); paintSource(); refresh(false);
+      }
+    }
+    function changeChart(key, value) {
+      var settings = chartSettings(def.widgetId, eff());
+      settings[key] = value;
+      settings = chartSettings(def.widgetId, settings);
+      if (!own(settings, key)) {
+        if (key === "limit") T.toast("Enter a whole number from 2 to 20.", true);
+        drawParams();
+        return;
+      }
+      if (def.widgetId === SCATTER && key === "universe") delete live.symbols;
+      commitChart({ v: 1, active: settings, templates: chartPref.templates }, true);
+    }
+    function openTemplates(anchor) {
+      var list = el("div", { class: "pop-list" });
+      function action(label, fn, title) {
+        return el("button", { class: "opt", type: "button", title: title || label, onclick: function () {
+          T.closePop(); fn();
+        } }, label);
+      }
+      function storeTemplates(templates) {
+        commitChart({ v: 1, active: chartSettings(def.widgetId, eff()), templates: templates }, false, true);
+      }
+      chartPref.templates.forEach(function (tpl, i) {
+        var apply = action(tpl.name, function () {
+          stagedMetrics = null;
+          commitChart({ v: 1, active: tpl.settings, templates: chartPref.templates }, true);
+        }, "Apply " + tpl.name);
+        var replace = action("Replace", function () {
+          T.confirm('Replace "' + tpl.name + '" with the current chart settings?', "Replace").then(function (ok) {
+            if (!ok || !alive) return;
+            var templates = chartPref.templates.slice();
+            templates[i] = { name: tpl.name, settings: chartSettings(def.widgetId, eff()) };
+            storeTemplates(templates);
+          });
+        });
+        var remove = action("Delete", function () {
+          T.confirm('Delete "' + tpl.name + '"?').then(function (ok) {
+            if (ok && alive) storeTemplates(chartPref.templates.filter(function (_, j) { return i !== j; }));
+          });
+        });
+        list.appendChild(el("div", { class: "template-row" }, [apply, replace, remove]));
+      });
+      list.appendChild(action("Save current…", function () {
+        if (chartPref.templates.length >= MAX_TEMPLATES) return T.toast("Up to 8 templates per card. Replace or delete one first.", true);
+        var prompt = T.futureChartPref(item.researchChart) ? "Saving will replace newer chart preferences. Name this template (1–40 characters)" :
+          "Name this chart template (1–40 characters)";
+        T.ask(prompt, "", "Save").then(function (value) {
+          if (!alive || value == null) return;
+          var name = templateName(value, chartPref.templates);
+          if (!name) return T.toast("Choose a unique template name of 1–40 characters.", true);
+          storeTemplates(chartPref.templates.concat([{ name: name, settings: chartSettings(def.widgetId, eff()) }]));
+        });
+      }));
+      list.appendChild(action("Reset defaults", function () {
+        function reset() { stagedMetrics = null; if (def.widgetId === SCATTER) delete live.symbols; commitChart(null, true, true); }
+        if (!chartPref.templates.length && !T.futureChartPref(item.researchChart)) return reset();
+        T.confirm("Reset chart settings and remove all templates on this card?", "Reset").then(function (ok) { if (ok) reset(); });
+      }));
+      T.popover(anchor, el("div", { class: "menu chart-templates" }, list), { width: 360 });
+    }
     function setParam(p, v) {
       if (typeof v === "string") v = v.trim();
+      if (research && own(CHART_FIELDS[def.widgetId], p.paramName)) return changeChart(p.paramName, v);
+      if (def.widgetId === SCATTER && p.paramName === "symbols") {
+        live.symbols = v || "";
+        slowRetries = 0;
+        refresh(false);
+        return;
+      }
       if (p.paramName === "symbol" && typeof v === "string" && p.type !== "endpoint") v = v.toUpperCase();
       var g = ctx.groupOf(item, p.paramName);
       // a group pick is a preference: saved picks that depended on it are hidden for this view (masked), never deleted
@@ -911,7 +1072,27 @@
         return wrap;
       }
       wrap.appendChild(lab);
-      if (def.symbolList === "watchlist" && p.paramName === "list") {
+      if (def.widgetId === FUNDAMENTAL && p.paramName === "metrics") {
+        var apply = el("button", { class: "icon-btn metric-apply", type: "button", onclick: function () {
+          if (!stagedMetrics || apply.disabled) return;
+          T.closePop();
+          var next = stagedMetrics;
+          stagedMetrics = null;
+          changeChart("metrics", next);
+        } }, "Apply");
+        var feedback = el("span", { class: "metric-feedback", role: "status" });
+        function stage(metrics) {
+          stagedMetrics = metrics;
+          var invalid = metrics && !chartSettings(FUNDAMENTAL, { metrics: metrics }).metrics;
+          apply.disabled = !metrics || !!invalid;
+          feedback.textContent = invalid ? "Select 2–4 metrics (" + metrics.length + " selected)" : "";
+        }
+        c = T.dropdown({ value: stagedMetrics || v, options: p.options, multi: true, onChange: stage });
+        stage(stagedMetrics);
+        wrap.classList.add("chart-metrics");
+        wrap.appendChild(c); wrap.appendChild(apply); wrap.appendChild(feedback);
+        return wrap;
+      } else if (def.symbolList === "watchlist" && p.paramName === "list") {
         c = T.dropdown({ value: T.lists.current(item).id, options: T.lists.options(), width: 280, onChange: function (nv) { if (nv) pickList(nv); } });
       } else if (p.options && p.options.length) {
         c = T.dropdown({ value: v, options: p.options, multi: p.multiSelect === true, placeholder: p.optional === false ? "select…" : "any", width: (p.style && p.style.popupWidth) || 300, onChange: function (nv) { setParam(p, nv); } });
@@ -937,6 +1118,10 @@
     function chip(label, on, fn, tip) { return el("button", { type: "button", class: on ? "on" : "", title: tip || label, onclick: fn }, label); }
     function drawStrip() {
       strip.textContent = "";
+      if (research) {
+        var templates = el("button", { class: "dd-btn template-btn", type: "button", onclick: function () { openTemplates(templates); } }, "Templates");
+        strip.appendChild(templates);
+      }
       if (!def.strip || !def.strip.length) return;
       var cur = eff(), ctl = (lastJson && lastJson.controls) || {};
       def.strip.forEach(function (s, i) {
@@ -983,7 +1168,10 @@
         (s.clears || []).forEach(function (k) { clears = clears || {}; clears[k] = null; });
         opts.forEach(function (o) {
           var tip = o.tip || (p && p.label ? p.label + ": " + o.label : o.label);
-          box.appendChild(chip(o.label, String(o.value).toUpperCase() === String(val == null ? "" : val).toUpperCase(), function () { if (ctx.setView) ctx.setView(item, s.param, o.value, clears); }, tip));
+          box.appendChild(chip(o.label, String(o.value).toUpperCase() === String(val == null ? "" : val).toUpperCase(), function () {
+            if (research && own(CHART_FIELDS[def.widgetId], s.param)) changeChart(s.param, o.value);
+            else if (ctx.setView) ctx.setView(item, s.param, o.value, clears);
+          }, tip));
         });
         if (i && strip.children.length) strip.appendChild(el("span", { class: "sep" }));
         strip.appendChild(box);
@@ -1019,7 +1207,9 @@
     }
 
     // ---------- body states ----------
+    var newsListId = null, visibleNews = null, updateNewsLists = null;
     function clearBody() {
+      visibleNews = null; updateNewsLists = null;
       if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; }
       if (frameHardTimer) { clearTimeout(frameHardTimer); frameHardTimer = null; }
       if (chartMsgHandler) { window.removeEventListener("message", chartMsgHandler); chartMsgHandler = null; }
@@ -1103,10 +1293,12 @@
       if (item.view === "chart" && tv) return tv.toCSV(sep);
       return T.figureCSV(plotNode, sep);
     }
-    function newsRows() {
-      return T.normalizeRows(pick(lastJson, pick(def, "data.dataKey") || "")).map(function (r) {
+    function newsCSV(sep) {
+      var rows = (visibleNews || []).map(function (r) {
         return { date: r.date, title: T.plain(r.title || r.headline || ""), source: T.plain(r.source || r.author || ""), url: r.url || r.link || "" };
       });
+      // Preserve the feed's order even when the provider ranks an older story first.
+      return T.table(el("div"), { data: rows, curated: true }).toCSV(sep);
     }
     /** CSV and clipboard: the data, then a blank line and the source with the date (appended at the end, so pasting into Excel keeps the header row). */
     function withSource(text) {
@@ -1136,8 +1328,8 @@
       } else if (def.type === "markdown" && lastJson != null && body.querySelector(".md")) {
         out.push({ label: "Copy text", onClick: function () { T.copyText(withSource(body.querySelector(".md").innerText), "Text"); } });
       } else if (def.type === "newsfeed" && lastJson != null && body.querySelector(".news")) {
-        out.push({ label: "Copy headlines", onClick: function () { T.copyText(withSource(T.table(el("div"), { data: newsRows() }).toCSV("\t")), "Headlines"); } });
-        out.push({ label: "Download headlines (CSV)", onClick: function () { T.download(T.fileName(name, "csv"), withSource(T.table(el("div"), { data: newsRows() }).toCSV(",")), "text/csv"); } });
+        out.push({ label: "Copy headlines", onClick: function () { T.copyText(withSource(newsCSV("\t")), "Headlines"); } });
+        out.push({ label: "Download headlines (CSV)", onClick: function () { T.download(T.fileName(name, "csv"), withSource(newsCSV(",")), "text/csv"); } });
       }
       return out;
     }
@@ -1182,6 +1374,11 @@
       }
       // the header keeps the title readable: export, reload and maximize stay visible, the rest sits in the "⋯" menu
       var more = [];
+      if (research) more.push({ label: "Copy link", onClick: function () {
+        var link = T.researchLink(def.widgetId, def.widgetId === FUNDAMENTAL ? T.resolveParam(cur("symbol")) : null);
+        if (link) T.copyText(link, "Link");
+        else T.toast("Choose a valid symbol to copy a link.");
+      } });
       if (def.type === "table" && tv && !tv.statement) {
         more.push({ label: (item.view === "chart" ? "✓ " : "") + "Plot this table", onClick: function () { pref("view", item.view === "chart" ? "table" : "chart"); renderData(); } });
         if (tv.canTranspose && item.view !== "chart") more.push({ label: (tv.isTransposed() ? "✓ " : "") + "Flip rows and columns", onClick: function () { pref("flip", !tv.isTransposed()); tv.setTranspose(item.flip); drawTools(); } });
@@ -1323,12 +1520,40 @@
       stamp(pe ? "period ending " + pe : "");
     }
     function renderNews(d) {
-      var rows = T.normalizeRows(d);
+      var rows = T.normalizeRows(d).slice();
       // a terminal news view says what it is about, why it is empty, and whether its order is a ranking (kept) or time
       var meta0 = lastJson && typeof lastJson === "object" && !Array.isArray(lastJson) ? lastJson : {};
       if (!rows.length) return message("info", meta0.empty || "No articles found.");
       if (meta0.order !== "rank") rows.sort(function (a, b) { return String(b.date || "").localeCompare(String(a.date || "")); });
+      // These controls belong to this card only. Keep the rendered stories and their open bodies across list edits.
       var list = el("div", { class: "news" });
+      var toggle = el("button", { class: "icon-btn wl-filter-btn", type: "button", onclick: function () {
+        wlFilter = !wlFilter; applyFilter();
+      } }, "My list");
+      var chooser = el("select", { class: "news-wl-select", "aria-label": "News watchlist", onchange: function () {
+        newsListId = chooser.value; applyFilter();
+      } });
+      var count = el("span", { class: "news-wl-count", "aria-live": "polite" });
+      var noMatch = el("div", { class: "news-item news-wl-empty" }, "No stories match this watchlist.");
+      function applyFilter() {
+        var selected = T.lists.get(newsListId);
+        chooser.title = selected.name;
+        toggle.classList.toggle("on", wlFilter);
+        toggle.setAttribute("aria-pressed", String(wlFilter));
+        toggle.title = wlFilter ? "Show all stories" : "Show only stories about this watchlist";
+        visibleNews = wlFilter ? T.newsForList(rows, selected.symbols) : rows;
+        var keep = new Set(visibleNews);
+        rows.forEach(function (r, i) { list.children[i].hidden = !keep.has(r); });
+        count.textContent = wlFilter ? visibleNews.length + "/" + rows.length + " stories" : "";
+        if (!visibleNews.length) list.appendChild(noMatch); else noMatch.remove();
+      }
+      updateNewsLists = function () {
+        newsListId = (newsListId ? T.lists.get(newsListId) : T.lists.current(item)).id;
+        chooser.textContent = "";
+        T.lists.all().forEach(function (l) { chooser.appendChild(el("option", { value: l.id }, l.name)); });
+        chooser.value = newsListId;
+        applyFilter();
+      };
       rows.forEach(function (r) {
         var bodyBox = null;
         var it = el("div", { class: "news-item" });
@@ -1353,7 +1578,9 @@
         });
         list.appendChild(it);
       });
+      body.appendChild(el("div", { class: "news-wl" }, [toggle, chooser, count]));
       body.appendChild(list);
+      updateNewsLists();
       stamp({ text: [meta0.subject, meta0.order === "rank" ? "most material first" : ""].filter(Boolean).join(" · "),
               details: [rows.length + (meta0.order ? " stories" : " articles")] });
     }
@@ -1754,7 +1981,8 @@
     function clearLive(changedParam) {
       var had = Object.keys(live).length > 0;
       live = {};
-      filterVal = ""; wlFilter = false;
+      filterVal = "";
+      if (def.type !== "newsfeed") wlFilter = false;
       if (clearDepParams(changedParam, "live")) had = true;
       drawParams(); paintTitle(); paintSource();
       if (had) {
@@ -1770,6 +1998,7 @@
     return {
       node: node, head: head, resize: rz, item: item, def: def, isFrame: isFrame,
       refresh: refresh,
+      newsListsChanged: function () { if (updateNewsLists) updateNewsLists(); },
       rerender: function () { if (alive && lastJson !== null && !isFrame) renderData(); else if (alive) refresh(false); },
       ownsFrame: function (win) { var fr = body.querySelector("iframe"); return !!(fr && fr.contentWindow === win); },
       check: check,

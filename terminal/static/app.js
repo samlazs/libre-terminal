@@ -142,6 +142,7 @@
     // view preferences live in state.cardview; the layout keeps the card's own (shipped) view settings
     if (it._vbase) VIEW_KEYS.forEach(function (k) { if (it._vbase[k] === undefined) delete o[k]; else o[k] = it._vbase[k]; });
     Object.keys(o).forEach(function (k) { if (k.charAt(0) === "_" || k === "src") delete o[k]; });
+    delete o.researchChart;
     if (it._orig && !it._orig.needsKey) delete o.needsKey;
     return o;
   }
@@ -174,6 +175,7 @@
   function adoptState(st) {
     S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
     S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
+    sanitizeChartPrefs(S.state);
     saveAgain = false;
     $("save-status").textContent = "Layout updated from another window";
     T.toast("Your layout was changed in another window; showing the latest saved version.");
@@ -217,7 +219,38 @@
   /** A built-in tab whose cards, positions and settings still match the shipped layout is not a user edit. */
   // Flip, chart/table view and the settings bar are view preferences (state.cardview), not layout edits.
   var EDIT_KEYS = ["uid", "widgetId", "backend", "x", "y", "w", "h", "params", "title"];
-  var VIEW_KEYS = ["flip", "view", "compact"];
+  var VIEW_KEYS = ["flip", "view", "compact", "researchChart"];
+  // Resolve card ids against shipped cards (including hidden ones), custom tabs and additions.
+  // A partial import may have only cardview, in which case accept a single unambiguous chart schema.
+  function sanitizeChartPrefs(st) {
+    Object.keys(st.cardview || {}).forEach(function (id) {
+      var cards = st.cardview[id];
+      if (!plainObj(cards)) return;
+      var uids = Object.keys(cards).filter(function (uid) { return plainObj(cards[uid]) && hasOwn(cards[uid], "researchChart"); });
+      if (!uids.length) return;
+      var widgets = Object.create(null);
+      function index(items) {
+        if (Array.isArray(items)) items.forEach(function (it) { if (it && it.widgetId) widgets[it.uid] = it.widgetId; });
+      }
+      function tabs(d) {
+        if (d && Array.isArray(d.tabs)) d.tabs.forEach(function (tab) { if (tab) index(tab.items); });
+      }
+      var d = st.dashboards && st.dashboards[id];
+      tabs(S.generated.find(function (g) { return g.id === id; }));
+      tabs(d);
+      Object.keys(d && d.overrides || {}).forEach(function (tid) { var tab = d.overrides[tid]; if (tab) index(tab.added); });
+      uids.forEach(function (uid) {
+        var p = cards[uid], raw = p.researchChart;
+        if (T.futureChartPref(raw)) return;
+        var types = widgets[uid] ? [widgets[uid]] : ["x_fundamental_chart", "x_market_scatter"];
+        var valid = types.map(function (wid) { return T.researchChartPref(wid, raw); }).filter(function (v) {
+          return Object.keys(v.active).length || v.templates.length;
+        });
+        if (valid.length === 1) p.researchChart = valid[0];
+        else delete p.researchChart;
+      });
+    });
+  }
   function sameAsDefault(tab, dashId, keys) {
     dashId = dashId || (S.cur && S.cur.id);
     if (!dashId || dashId.indexOf("d:") !== 0) return false;
@@ -230,21 +263,38 @@
     function norm(v) { return JSON.stringify(v == null || (typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length) ? null : v); }
     return tab.items.every(function (it, i) { var s = savedItem(it); return (keys || EDIT_KEYS).every(function (k) { return norm(s[k]) === norm(ref[i][k]); }); });
   }
-  /** View preferences of a card (state.cardview[dashboard][card] = {flip, view, compact}), applied over its layout. */
+  function applyPrefValue(item, key, value) {
+    if (value === undefined || (key === "researchChart" && value === null)) delete item[key];
+    // Custom dashboards can share live items with state. Keep templates out of duplicates and JSON exports of the item.
+    else if (key === "researchChart") Object.defineProperty(item, key, {
+      value: cloneVal(value), writable: true, configurable: true, enumerable: false
+    });
+    else item[key] = cloneVal(value);
+  }
+  /** Apply view preferences over a private copy of the layout defaults. */
   function applyPrefs(item, dashId) {
     var d = S.state.cardview && S.state.cardview[dashId || (S.cur && S.cur.id)], p = d && d[item.uid];
-    if (!item._vbase) { item._vbase = {}; VIEW_KEYS.forEach(function (k) { item._vbase[k] = item[k]; }); }
-    VIEW_KEYS.forEach(function (k) { var v = p && Object.prototype.hasOwnProperty.call(p, k) ? p[k] : item._vbase[k]; if (v === undefined) delete item[k]; else item[k] = v; });
+    if (!item._vbase) {
+      item._vbase = {};
+      VIEW_KEYS.forEach(function (k) { item._vbase[k] = cloneVal(item[k]); });
+    }
+    VIEW_KEYS.forEach(function (k) {
+      var v = hasOwn(p, k) ? p[k] : item._vbase[k];
+      applyPrefValue(item, k, v);
+    });
   }
   function setPref(item, key, value) {
     if (!S.cur || VIEW_KEYS.indexOf(key) < 0) return;
     if (!item._vbase) applyPrefs(item);
-    item[key] = value;
-    S.state.cardview = S.state.cardview || {};
-    var d = S.state.cardview[S.cur.id] = S.state.cardview[S.cur.id] || {}, p = d[item.uid] = d[item.uid] || {};
-    if (value === item._vbase[key] || (value == null && item._vbase[key] == null) || (!value && !item._vbase[key] && key === "compact")) delete p[key]; else p[key] = value;
-    if (!Object.keys(p).length) delete d[item.uid];
-    if (!Object.keys(d).length) delete S.state.cardview[S.cur.id];
+    var views = Object.assign({}, S.state.cardview), d = Object.assign({}, views[S.cur.id]), p = Object.assign({}, d[item.uid]);
+    if (key === "researchChart" && value != null) value = T.researchChartPref(item.widgetId, value);
+    applyPrefValue(item, key, value);
+    if ((key === "researchChart" && value == null) || normJson(value) === normJson(item._vbase[key]) ||
+        (key === "compact" && !value && !item._vbase[key])) delete p[key];
+    else p[key] = cloneVal(value);
+    if (Object.keys(p).length) d[item.uid] = p; else delete d[item.uid];
+    if (Object.keys(d).length) views[S.cur.id] = d; else delete views[S.cur.id];
+    S.state.cardview = views;
     saveNow();
   }
   /**
@@ -1495,10 +1545,10 @@
   function findDashboard(id) {
     var t = templates().filter(function (x) { return x.id === id; })[0];
     var saved = S.state.dashboards[id];
-    S.state.groups = S.state.groups || {};
     // Copies made only because a ticker or country was typed (older versions did that) would hide
     // layout updates: keep the choices, drop the copy.
     if (saved && t && saved.mode !== "overrides" && !saved.edited) {
+      S.state.groups = S.state.groups || {};
       var keep = S.state.groups[id] = S.state.groups[id] || {};
       (saved.groups || []).forEach(function (g) { if (!(g.name in keep) && g.value != null) keep[g.name] = g.value; });
       if (id.indexOf("d:") === 0) {
@@ -1523,7 +1573,7 @@
       d = saved || (t ? JSON.parse(JSON.stringify(t)) : null);
     }
     // a remembered pick that is empty (null, "", []) means "no pick": the dashboard's default ticker or country stays
-    if (d && S.state.groups[id]) d.groups.forEach(function (g) {
+    if (d && S.state.groups && S.state.groups[id]) d.groups.forEach(function (g) {
       var v = S.state.groups[id][g.name];
       if (g.name in S.state.groups[id] && v != null && v !== "" && !(Array.isArray(v) && !v.length)) g.value = v;
     });
@@ -1554,7 +1604,7 @@
     return d;
   }
   T.memberOf = memberOf; T.alternatives = alternatives; T.applySource = applySource; T.routeItem = routeItem; T.pickSource = pickSource; T.findDashboard = findDashboard;
-  function openDashboard(id, tabId) {
+  function openDashboard(id, tabId, preserveLast) {
     var d = findDashboard(id);
     if (!d) return false;
     S.cur = d;
@@ -1566,15 +1616,15 @@
     title.appendChild(document.createTextNode(d.name));
     title.title = d.description || d.name;
     paintSidebar();
-    openTab(tabId && d.tabs.some(function (t) { return t.id === tabId; }) ? tabId : d.tabs[0].id);
+    openTab(tabId && d.tabs.some(function (t) { return t.id === tabId; }) ? tabId : d.tabs[0].id, preserveLast);
     return true;
   }
-  function openDefault() {
+  function openDefault(preserveLast) {
     var last = lastSeen();
-    if (last && openDashboard(last.id, last.tab)) return;
-    if (openDashboard(HOME)) return;
+    if (last && openDashboard(last.id, last.tab, preserveLast)) return;
+    if (openDashboard(HOME, null, preserveLast)) return;
     var first = templates()[0] || userDashboards()[0];
-    if (first) openDashboard(first.id); else paintEmpty();
+    if (first) openDashboard(first.id, null, preserveLast); else paintEmpty();
   }
   function curTab() { return S.cur ? S.cur.tabs.filter(function (t) { return t.id === S.tabId; })[0] : null; }
 
@@ -1827,8 +1877,11 @@
     + "corporate compare crypto market central commodity currency country credit equity global world energy yield sector index company federal treasury regional financial economic consumer business earnings options futures housing inflation calendar dividend insider analyst mutual private public gold silver").split(" ");
   var MN_SYM = (function () {
     var out = {};
-    function add(codes, dash, tab, group, desc, dest) { codes.split(" ").forEach(function (c) { out[c] = { dash: dash, tab: tab, group: group, desc: desc, dest: dest }; }); }
+    function add(codes, dash, tab, group, desc, dest, widgetId) {
+      codes.split(" ").forEach(function (c) { out[c] = { dash: dash, tab: tab, group: group, desc: desc, dest: dest, widgetId: widgetId }; });
+    }
     add("DES", "d:eq-company", "overview", "Symbol", "Company overview", "Company › Overview");
+    add("FG", "d:eq-company", "financials", "Symbol", "Fundamental chart", "Company › Financials", "x_fundamental_chart");
     add("FA", "d:eq-company", "financials", "Symbol", "Financial statements", "Company › Financials");
     add("ERN EE ANR", "d:eq-company", "estimates", "Symbol", "Earnings & estimates", "Company › Estimates");
     add("RV COMP COMPS", "d:eq-company", "price-peers", "Symbol", "Price & comparable peers", "Company › Price & Peers");
@@ -1863,6 +1916,7 @@
     CMDTY: ["d:commodities", "board", "Commodities board", "Commodities › Board"],
     RRG: ["d:factors", "live", "Factor & sector rotation", "Factors › Live"],
     TOP: ["d:news", "markets", "Market news monitor", "News › Markets"],
+    MSC: ["d:markets", "equities", "Market scatter", "Markets Summary › Equities", "x_market_scatter"],
     HMAP: ["d:markets", "equities", "Market Heatmap (S&P 500 leaders)", "Markets Summary › Equities"],
     IMAP: ["d:markets", "equities", "Market Heatmap (S&P 500 leaders)", "Markets Summary › Equities"]
   };
@@ -1870,14 +1924,30 @@
     q = String(q || "").trim();
     if (!q) return null;
     var one = Object.prototype.hasOwnProperty.call(MN_ONE, q.toUpperCase()) ? MN_ONE[q.toUpperCase()] : null;
-    if (one) return { kind: "Command", label: q.toUpperCase(), name: one[2], where: "→ " + one[3], dash: one[0], tab: one[1], cmd: true };
+    if (one) return { kind: "Command", label: q.toUpperCase(), name: one[2], where: "→ " + one[3], dash: one[0], tab: one[1], widgetId: one[4], cmd: true };
     var m = /^([A-Za-z0-9.^=\-]{1,12})\s+([A-Za-z0-9]{1,6})$/.exec(q);
-    if (!m || MN_STOP.indexOf(m[1].toLowerCase()) >= 0) return null;
+    if (!m || (m[2].toUpperCase() !== "FG" && MN_STOP.indexOf(m[1].toLowerCase()) >= 0)) return null;
     var code = m[2].toUpperCase(), d = Object.prototype.hasOwnProperty.call(MN_SYM, code) ? MN_SYM[code] : null;
     if (!d || (code === "G" && m[1].length < 2)) return null;
     var sym = m[1].toUpperCase();
-    return { kind: "Command", label: sym + " " + code, name: d.desc, where: "→ " + d.dest, cmd: true, dash: d.dash, tab: d.tab,
+    return { kind: "Command", label: sym + " " + code, name: d.desc, where: "→ " + d.dest, cmd: true, dash: d.dash, tab: d.tab, widgetId: d.widgetId,
       jump: { label: d.desc, dash: d.dash, tab: d.tab, group: d.group, value: sym }, remember: sym };
+  };
+  // Only declared commands can enter through a URL. Check the decoded value before parseMnemonic trims it.
+  function linkCommand(value) {
+    if (!value || value.length > 48 || !/^[A-Za-z0-9.^= -]+$/.test(value)) return null;
+    var entry = T.parseMnemonic(value);
+    if (!entry || (entry.jump && !/^\^?[A-Z0-9]+(?:[.-][A-Z0-9]+)*(?:=[A-Z0-9]+)?$/.test(entry.jump.value))) return null;
+    return entry;
+  }
+  T.parseGotoSearch = function (search) {
+    var values = new URLSearchParams(search).getAll("goto");
+    return values.length === 1 ? linkCommand(values[0]) : null;
+  };
+  T.researchLink = function (widgetId, symbol) {
+    var entry = linkCommand(widgetId === "x_market_scatter" ? "MSC" : (symbol || "") + " FG");
+    if (!entry || entry.widgetId !== widgetId) return null;
+    return location.origin + location.pathname + "?goto=" + encodeURIComponent(entry.label);
   };
   /** A table cell asked to set `param` elsewhere (click a ticker, a country, a filing…). */
   function broadcast(from, param, value, row) {
@@ -1947,7 +2017,7 @@
     return hit;
   }
   T.broadcast = broadcast; T.setGroup = setGroup;
-  T.setView = setView; T.setCols = setCols; T.setPref = setPref;      // exposed for the offline checks (viewing never edits)
+  T.applyPrefs = applyPrefs; T.setView = setView; T.setCols = setCols; T.setPref = setPref;      // exposed for the offline checks (viewing never edits)
 
   /** Some stock dashboards name a widget slightly differently from the backend; find the closest real one. */
   var aliasCache = {};
@@ -1987,7 +2057,7 @@
       relayout: function () { S.grid.layout(false); }
     });
   }
-  function openTab(tabId) {
+  function openTab(tabId, preserveLast) {
     S.tabId = tabId;
     S.cards.forEach(function (c) { c.destroy(); });
     S.cards = [];
@@ -2006,7 +2076,7 @@
     S.grid.layout(true);
     paintAIBlocks();
     paintEmpty();
-    remember();
+    if (!preserveLast) remember();
     checkAll();
     if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange();
   }
@@ -2151,6 +2221,7 @@
       if (!plainObj(l) || typeof l.id !== "string" || typeof l.name !== "string" || !Array.isArray(l.symbols)
         || l.symbols.some(function (x) { return typeof x !== "string"; })) return { ok: false, error: "A watchlist in the file is not well formed (id, name, symbols)." };
     }
+    sanitizeChartPrefs(data);
     summary.watchlists = wl.length;
     return { ok: true, data: data, summary: summary };
   };
@@ -2413,6 +2484,9 @@
     return S.cards.map(function (c) {
       var it = c.item || {}, def = c.def || resolveDef(it.backend, it.widgetId);
       var src = c.effParams ? c.effParams() : it.params || {};
+      // Research preferences and custom samples stay local. Only the Company ticker is shared.
+      if (it.widgetId === "x_market_scatter") src = {};
+      if (it.widgetId === "x_fundamental_chart") src = { symbol: src.symbol };
       var t = c.node && c.node.querySelector ? c.node.querySelector(".w-title") : null;
       var spec = {
         uid: it.uid,
@@ -2482,12 +2556,34 @@
   function withAI(fn) {
     T.loadAI().then(fn, function () { T.toast("The Agent Workspace could not be loaded. Restart the terminal and try again."); });
   }
+  T.openInitialView = function (search) {
+    var entry = T.parseGotoSearch(search);
+    if (entry && S.generated.some(function (d) { return d.id === entry.dash; })) goTo(entry);
+    else openDefault(new URLSearchParams(search).has("goto"));
+  };
   function goTo(e) {
+    // Check overrides before remembering a ticker or resetting dependent groups. Never offer a layout edit here.
+    if (e.widgetId) {
+      var shipped = S.generated.find(function (d) { return d.id === e.dash; });
+      var saved = S.state.dashboards[e.dash];
+      var dest = shipped && saved ? mergeDashboard(shipped, saved) : shipped;
+      var target = dest && dest.tabs.find(function (t) { return t.id === e.tab; });
+      if (!target || !target.items.some(function (it) { return it.widgetId === e.widgetId; })) {
+        if (!S.cur) openDefault(true);
+        T.toast(e.name + " is hidden on " + e.where.slice(2) + ".");
+        return;
+      }
+    }
     if (e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember);
-    if (e.jump) return jumpTo(e.jump);
-    if (e.sec) return openSecurity(e.sec.symbol, e.sec.type, e.sec.name);
-    if (e.ticker) return openSecurity(e.ticker);
-    openDashboard(e.dash, e.tab);
+    if (e.jump) jumpTo(e.jump);
+    else if (e.sec) return openSecurity(e.sec.symbol, e.sec.type, e.sec.name);
+    else if (e.ticker) return openSecurity(e.ticker);
+    else if (!openDashboard(e.dash, e.tab)) return;
+    if (e.widgetId) {
+      var focused = S.cards.find(function (c) { return c.item.widgetId === e.widgetId; });
+      if (focused) showCard(focused);
+      return;
+    }
     if (!e.uid) return;
     // The index lists the shipped layout. Built-in card ids are positional ("policy-expectations-3"), so in a tab the
     // owner edited before a newer layout the same id can be another card: match on what the card is, not its id.
@@ -2828,7 +2924,13 @@
     if (stopBtn) stopBtn.addEventListener("click", stopTerminal);
     $("btn-more").addEventListener("click", moreMenu);
     initGoto();
-    T.lists.changed = function () { S.cards.forEach(function (c) { if (c.def && c.def.symbolList) { c.redrawParams(); c.refresh(false); } }); };
+    T.lists.changed = function () {
+      S.cards.forEach(function (c) {
+        if (!c.def) return;
+        if (c.def.type === "newsfeed") c.newsListsChanged();
+        else if (c.def.symbolList) { c.redrawParams(); c.refresh(false); }
+      });
+    };
     $("dash-filter").addEventListener("input", paintSidebar);
     $("dash-title").addEventListener("dblclick", renameDashboard);
     $("btn-collapse").addEventListener("click", function () { $("sidebar").classList.add("collapsed"); $("btn-expand").classList.remove("hidden"); });
@@ -2941,6 +3043,7 @@
       var m = migrateViewPrefs();
       var m2 = migrateOverrides();
       var m3 = applyUidMoves(converted);
+      sanitizeChartPrefs(S.state);
       T.lastMigration = { viewPrefs: m, overrides: m2, uids: m3 };
       if (m.released.length || m2.migrated.length || m2.released.length || m3.save) saveNow();
     });
@@ -2959,7 +3062,7 @@
       ]);
     }
     S.booted = true;
-    safely(function () { paintSidebar(); openDefault(); pollWarmStatus(); });
+    safely(function () { paintSidebar(); T.openInitialView(window.location.search); pollWarmStatus(); });
   }
   boot();
 })(window.T);

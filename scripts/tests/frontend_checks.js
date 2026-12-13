@@ -2141,6 +2141,8 @@ window.__fcPromise = (async function (T) {
       ok(m && m.cmd === true && m.jump && m.jump.dash === dash && m.jump.tab === tab && m.jump.group === group && m.jump.value === value && m.remember === value,
         "mnemonic " + q + " -> " + dash + " / " + tab + " / " + group + " = " + value);
     };
+    at("NVDA FG", "d:eq-company", "financials", "Symbol", "NVDA");
+    at("SAP.DE FG", "d:eq-company", "financials", "Symbol", "SAP.DE");
     at("NVDA FA", "d:eq-company", "financials", "Symbol", "NVDA");
     at("aapl ern", "d:eq-company", "estimates", "Symbol", "AAPL");
     at("SAP.DE rv", "d:eq-company", "price-peers", "Symbol", "SAP.DE");
@@ -2155,6 +2157,7 @@ window.__fcPromise = (async function (T) {
       var m = T.parseMnemonic(q);
       ok(m && m.cmd === true && !m.jump && m.dash === dash && m.tab === tab && m.label === q.toUpperCase(), "standalone " + q + " -> " + dash + " / " + tab);
     };
+    one("MSC", "d:markets", "equities");
     one("WIRP", "d:rates", "policy-expectations");
     one("wei", "d:indices", "world-indices");
     one("TRACE", "d:credit", "bond-lookup-trace");
@@ -3669,6 +3672,351 @@ window.__fcPromise = (async function (T) {
     ok(dataRows() === 4 && !tv.el.querySelector("tr.wl-empty") && last.countText === "4 rows" && !last.partial, "My list: off shows every row again");
     ok(tv.canExportICS() && !T.table(document.createElement("div"), { data: [{ symbol: "A", value: 1 }] }).canExportICS(), "ics: offered on calendars only");
     ok(JSON.stringify(T.S.state) === stateBefore, "My list: toggling never touches the saved state (no tab edit)");
+  })();
+
+  // ---- News watchlists filter the loaded stories, including exports, without saving card preferences.
+  await (async function () {
+    T.sec.learn("MSFT", "Microsoft Corporation");
+    T.sec.learn("ONON", "On Holding AG");
+    ok(!T.newsForList([{ title: "On the move" }], ["ONON"]).length, "news list: a two-letter company name never matches prose");
+    var symbols = ["aapl", "MSFT", "RY.TO", "A", "NVDA"];
+    var rows = [{ date: "2026-11-29", title: "$AAPL beats estimates" }, { date: "2026-12-01", headline: "microsoft raises its dividend" }, { title: "Oil slips" },
+      { title: "A rally in small caps" }, { title: "Bank earnings", summary: "RY shares rise" },
+      { title: "Instrument update", symbols: ["a"] }, { title: "MSFTX fund launch" }];
+    var matched = T.newsForList(rows, symbols);
+    ok(matched.length === 4 && matched.every(function (r, i) { return r === rows[[0, 1, 4, 5][i]]; }),
+      "news list: ranked hits include a learned name, a listing and structured A, excluding prose A and MSFTX");
+    ok(!T.newsForList(rows, []).length && !T.newsForList([], symbols).length, "news list: empty feed or list");
+    var tagged = [{ symbol: "nvda" }, { tickers: ["aaPL"] }, { symbol: "RY" }, { title: "aapl and $A" }, { title: "Microsoftish" }];
+    var exact = T.newsForList(tagged, symbols);
+    ok(exact.length === 2 && exact[0] === tagged[0] && exact[1] === tagged[1], "news list: exact structured symbols and case-sensitive ticker words");
+    var classes = ["BRK.B rises", "BRK-B rises", "B", "BRK", "BRK.A rises", "BF-B gains", "BF falls", "SAP rallies", "SHEL rallies"];
+    var hits = T.newsForList(classes.map(function (title) { return { title: title }; }), ["BRK.B", "BF.B", "SAP.DE", "SHEL.L"]);
+    ok(hits.map(function (r) { return r.title; }).join("|") === "BRK.B rises|BRK-B rises|BF-B gains|SAP rallies|SHEL rallies",
+      "news list: listing suffixes drop while full share classes match with either separator");
+
+    var saved = { cards: T.S.cards, all: T.lists.all, fetch: window.fetch, menu: T.menu, copy: T.copyText, download: T.download };
+    var before = JSON.stringify(T.S.state), requests = 0, card, menu, copied, csv;
+    var lists = [{ id: "core", name: "Core", symbols: symbols }, { id: "chips", name: "Chips", symbols: ["NVDA"] }];
+    var feed = { results: rows, order: "rank", sources: [{ name: "Fixture" }], as_of: "2026-12-01" };
+    var stage = T.el("div", { style: { position: "fixed", width: "640px", height: "420px", top: "0" } });
+    function q(sel) { return card.node.querySelector(sel); }
+    function shown() { return Array.from(card.node.querySelectorAll(".news-item:not([hidden]) .t"), function (e) { return e.textContent; }); }
+    function checkExports() {
+      csv = copied = null;
+      q('button[title^="Export:"]').click();
+      menu.find(function (x) { return x.label === "Copy headlines"; }).onClick();
+      menu.find(function (x) { return x.label === "Download headlines (CSV)"; }).onClick();
+      function titles(text, sep) {
+        var lines = text.split("\r\n\r\n")[0].split("\r\n"), col = lines.shift().split(sep).indexOf("Title");
+        return lines.map(function (line) { return line.split(sep)[col]; });
+      }
+      ok(JSON.stringify(titles(csv, ",")) === JSON.stringify(shown()) && JSON.stringify(titles(copied, "\t")) === JSON.stringify(shown()),
+        "news list: CSV and clipboard have exactly the visible headlines in order");
+    }
+    async function reload() { card.refresh(true); await new Promise(function (resolve) { setTimeout(resolve, 40); }); }
+    try {
+      document.body.appendChild(stage);
+      T.lists.all = function () { return lists; };
+      window.fetch = function (url, opts) {
+        if (String(url).indexOf("/__news_list_test") < 0) return saved.fetch(url, opts);
+        requests++;
+        return Promise.resolve(new Response(JSON.stringify(feed), { headers: { "Content-Type": "application/json" } }));
+      };
+      T.menu = function (_, items) { menu = items; };
+      T.copyText = function (s) { copied = s; };
+      T.download = function (_, s) { csv = s; };
+      card = T.widget({
+        item: { uid: "news-test", params: {} }, backend: { id: "x", url: "" }, scroller: stage,
+        def: { widgetId: "news_test", type: "newsfeed", name: "News", endpoint: "/__news_list_test", params: [], data: { dataKey: "results" } },
+        groupOf: function () {}, overrides: function () { return {}; }, onChange: function () { throw new Error("news list saved a change"); }
+      });
+      T.S.cards = [card];
+      card.node.style.cssText = "width:640px;height:420px";
+      stage.appendChild(card.node);
+      await reload();
+      var toggle = q(".wl-filter-btn"), select = q(".news-wl-select");
+      ok(toggle && toggle.getAttribute("aria-pressed") === "false" && select.selectedOptions[0].textContent === "Core" && shown().length === 7,
+        "news list: named chooser and all headlines initially");
+      toggle.click();
+      ok(toggle.classList.contains("on") && toggle.getAttribute("aria-pressed") === "true" && q(".news-wl-count").textContent === "4/7 stories" && shown().length === 4,
+        "news list: toggle shows matched and total stories");
+      checkExports();
+      select.value = "chips"; select.dispatchEvent(new Event("change"));
+      ok(q(".news-item.news-wl-empty") && !shown().length && q(".news-wl-count").textContent === "0/7 stories" && requests === 1,
+        "news list: switching to Chips shows an empty filter without a request");
+      checkExports();
+      feed.results = rows.concat({ title: "NVDA report" }); feed.order = "time";
+      card.redrawParams();
+      await reload();
+      ok(q(".news-wl-select").value === "chips" && q(".wl-filter-btn.on") && shown().join() === "NVDA report" && !q(".news-wl-empty"),
+        "news list: refresh reapplies the selected list to new data");
+      checkExports();
+      lists[1].symbols = ["MSFT"]; lists[1].name = "Software";
+      lists.push({ id: "banks", name: "Banks", symbols: ["RY.TO"] });
+      T.lists.changed();
+      ok(shown().join() === rows[1].headline && q(".news-wl-select").options.length === 3 && q(".news-wl-select").selectedOptions[0].textContent === "Software",
+        "news list: symbol edits, renames and new lists update in place");
+      checkExports();
+      lists.splice(1, 1); T.lists.changed();
+      ok(q(".news-wl-select").value === "core" && shown().length === 5, "news list: deleting the chosen list falls back to the first");
+      q(".wl-filter-btn").click();
+      ok(!q(".wl-filter-btn.on") && !q(".news-wl-count").textContent && shown().length === 8 && shown()[0] === rows[1].headline,
+        "news list: off restores all stories in the refreshed feed's chronological order");
+      checkExports();
+      await new Promise(function (resolve) { setTimeout(resolve, 0); });
+      ok(requests === 2, "news list: only explicit refreshes request data");
+      q(".wl-filter-btn").click();
+      feed.results = []; feed.empty = "Provider returned no stories";
+      await reload();
+      ok(!q(".news-wl-empty") && q(".msg").textContent === feed.empty, "news list: provider empty message survives an active filter");
+      ok(JSON.stringify(T.S.state) === before, "news list: saved state stays byte-identical");
+    } finally {
+      if (card) card.destroy();
+      stage.remove(); T.S.cards = saved.cards; T.lists.all = saved.all; window.fetch = saved.fetch;
+      T.menu = saved.menu; T.copyText = saved.copy; T.download = saved.download;
+    }
+  })();
+
+  // Boot links exercise the same Go-To path as the command bar. Use inert cards with unrelated positional ids.
+  await (async function () {
+    var S = T.S, company = "d:eq-company", markets = "d:markets", fg = "x_fundamental_chart", sc = "x_market_scatter";
+    var saved = { state: S.state, generated: S.generated, stateBroken: S.stateBroken, lastSeen: S.lastSeen };
+    var dash = S.cur && S.cur.id, tab = S.tabId, last = localStorage.getItem("terminal.last");
+    var remember = T.sec.remember, toast = T.toast, save = T.saveState, recent = [], message, saves = 0;
+    function fixture(id, tid, wid) {
+      function item(uid, widgetId, y) {
+        return { uid: uid, backend: "fixture", widgetId: widgetId, params: {}, groups: [], x: 0, y: y, w: 20, h: 10 };
+      }
+      return { id: id, name: id, section: "markets", groups: id === company ? [
+        { name: "Symbol", paramName: "symbol", value: "AAPL" },
+        { name: "Report", paramName: "report", resetWith: "Symbol", value: null }
+      ] : [], tabs: [{ id: "home", name: "Home", items: [] },
+        { id: tid, name: tid, items: [item("first", "other", 0), item("second", wid, 10)] }] };
+    }
+    function snapshot() {
+      return JSON.stringify([S.state, S.lastSeen, localStorage.getItem("terminal.last"), recent, saves, S.generated]);
+    }
+    function route(search, id, tid, wid, ticker) {
+      var entry = T.parseGotoSearch(search), count = recent.length;
+      ok(entry && entry.dash === id && entry.tab === tid && entry.widgetId === wid && entry.remember === ticker, "parse " + search);
+      T.openInitialView(search);
+      ok(S.cur.id === id && S.tabId === tid && (!ticker || S.cur.groups[0].value === ticker) &&
+        recent.length === count + (ticker ? 1 : 0) && (!ticker || recent[count] === ticker), "navigate " + search);
+      var focus = S.cards.filter(function (c) { return c.node.classList.contains("flash"); });
+      ok(wid ? focus.length === 1 && focus[0].item.widgetId === wid : !focus.length, "focus only the declared card " + search);
+    }
+    try {
+      S.stateBroken = true;
+      S.generated = [fixture(company, "financials", fg), fixture(markets, "equities", sc)];
+      S.state = { v: 4, dashboards: {}, groups: { "d:eq-company": { Symbol: "AAPL", Report: "prior" } }, last: { id: markets, tab: "home" } };
+      T.sec.remember = function (s) { recent.push(s); };
+      T.toast = function (s) { message = s; };
+      T.saveState = function () { saves++; };
+      route("?goto=NVDA%20FG", company, "financials", fg, "NVDA");
+      ok(S.state.groups[company].Report === null, "FG resets dependent groups when changing ticker");
+      route("?goto=SAP.DE%20FG", company, "financials", fg, "SAP.DE");
+      route("?goto=MSC", markets, "equities", sc);
+      route("?goto=NVDA%20FA", company, "financials", undefined, "NVDA");
+      route("?goto=HMAP", markets, "equities");
+      S.lastSeen = S.state.last;
+      ["https://evil.example", "%3Cscript%3E", "MSC%0A", "%00MSC", "MSC&goto=HMAP", "MSC&%67oto=MSC",
+        "MSC" + "%20".repeat(46), "UNKNOWN", "", "...%20FG", "A..B%20FA", "NVDA%20FG%20extra"].forEach(function (value) {
+        var search = "?goto=" + value, before = snapshot();
+        S.cur = null;
+        T.openInitialView(search);
+        ok(!T.parseGotoSearch(search) && S.cur.id === markets && S.tabId === "home" && before === snapshot(),
+          "invalid goto restores default without changing groups, history or layout: " + search);
+      });
+      ["SAP.DE%20FG", "MSC"].forEach(function (value, i) {
+        var d = S.generated[i], tid = d.tabs[1].id, ov = {};
+        ov[tid] = { hidden: ["second"] };
+        S.state.dashboards[d.id] = { id: d.id, mode: "overrides", overrides: ov };
+        var before = snapshot();
+        message = ""; S.cur = null;
+        T.openInitialView("?goto=" + value);
+        ok(/hidden/.test(message) && before === snapshot() && S.cur && S.tabId === "home" &&
+          T.mergeDashboard(d, S.state.dashboards[d.id]).tabs[1].items.length === 1, "hidden card stays hidden, no edits: " + value);
+      });
+    } finally {
+      // Drain the dependent group's debounced save while state writes are still disabled.
+      await new Promise(function (resolve) { setTimeout(resolve, 750); });
+      T.sec.remember = remember; T.toast = toast; T.saveState = save;
+      Object.assign(S, saved);
+      if (dash) T.openDashboard(dash, tab);
+      S.lastSeen = saved.lastSeen;
+      if (last == null) localStorage.removeItem("terminal.last"); else localStorage.setItem("terminal.last", last);
+    }
+  })();
+
+  // Research charts: test the real controls, preference boundary and portable layout format together.
+  await (async function () {
+    var fg = "x_fundamental_chart", sc = "x_market_scatter", id = "d:research";
+    var future = { v: 99, active: { period: "quarter" }, opaque: [1, 2] };
+    var injected = { period: "quarter", metrics: ["revenue", "net_income"], limit: "12", symbol: "PRIVATE", symbols: "PRIVATE",
+      listId: "PRIVATE", positions: ["PRIVATE"], url: "PRIVATE", snapshot: { arbitrary: "PRIVATE" }, universe: "semis" };
+    var templates = [" One ", "ONE", "", "x".repeat(41), "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
+      .map(function (name) { return { name: name, settings: injected, extra: "PRIVATE" }; });
+    var raw = { v: 0, active: injected, templates: templates, extra: "PRIVATE" }, before = JSON.stringify(raw);
+    var clean = T.researchChartPref(fg, raw);
+    ok(clean.v === 1 && clean.templates.map(function (t) { return t.name; }).join() === "One,Two,Three,Four,Five,Six,Seven,Eight" &&
+      clean.active.limit === 12 && !/PRIVATE|universe/.test(JSON.stringify(clean)) && before === JSON.stringify(raw),
+      "research: legacy migration is pure and enforces names, limits and the fundamental allow-list");
+    ok(T.researchChartPref(sc, injected).active.universe === "semis" &&
+      JSON.stringify(T.researchChartPref(fg, { metrics: ["revenue", "revenue"], source: "bogus", period: "day", limit: 20.5, include_ltm: true }).active) === "{}" &&
+      JSON.stringify(T.researchChartPref(sc, { x: "y5", y: "revenue", universe: "mine", symbols: "PRIVATE" }).active) === "{}" &&
+      !T.researchChartPref(fg, future).active.period && !T.researchChartPref(fg, { v: 1, active: [], templates: [null, {}] }).templates.length,
+      "research: unversioned fields, malformed inputs and unsupported versions render safely");
+    var saved = { state: T.S.state, cur: T.S.cur, cards: T.S.cards, tabId: T.S.tabId, generated: T.S.generated, stateBroken: T.S.stateBroken };
+    var fetch = window.fetch, ask = T.ask, confirm = T.confirm, toast = T.toast, requests = [], card, item, name, notice;
+    var group = { name: "Symbol", paramName: "symbol", value: "AAPL" };
+    var layout = { id: id, name: "Research", tabs: [{ id: "main", name: "Main", items: [
+      { uid: "f", widgetId: fg, backend: "x", params: { limit: "6" }, groups: ["Symbol"] },
+      { uid: "s", widgetId: sc, backend: "x", params: {} }
+    ] }], groups: [group] };
+    var stage = T.el("div", { style: { position: "fixed", width: "760px", height: "400px", top: "0" } });
+    function opts(values) { return values.split(",").map(function (value) { return { label: value, value: value }; }); }
+    function param(key, value, options) { return { paramName: key, value: value, options: options && opts(options) }; }
+    function build(wid) {
+      if (card) { card.destroy(); card.node.remove(); }
+      var fundamental = wid === fg;
+      item = JSON.parse(JSON.stringify(layout.tabs[0].items[fundamental ? 0 : 1]));
+      T.applyPrefs(item);
+      var def = { widgetId: wid, type: "chart", name: wid, endpoint: "/__research_test/" + wid,
+        strip: [{ param: fundamental ? "period" : "x", kind: "param" }],
+        params: fundamental ? [param("symbol", "MSFT"), param("period", "annual", "annual,quarter"),
+          Object.assign(param("metrics", "revenue,op_margin", "revenue,op_margin,net_income,revenue_yoy,net_margin,operating_income"), { multiSelect: true }),
+          param("limit", "10"), param("include_ltm", "yes", "yes,no"), { paramName: "source", value: "auto", show: false }]
+          : [param("universe", "megacaps", "megacaps,semis"), param("symbols", ""), param("x", "m3", "m1,m3"), param("y", "pe", "pe,roe")] };
+      if (fundamental) def.sourceParam = { options: opts("auto,sec,yfinance") };
+      function fail() { throw new Error("A research control edited the layout or used a separate preference"); }
+      card = T.widget({ item: item, def: def, scroller: stage, backend: { id: "x", url: "" },
+        groupOf: function (_, key) { if (key === "symbol") return group; },
+        setPref: T.setPref, alternatives: fundamental ? T.alternatives : null, onChange: fail, setView: fail, pickSource: fail });
+      T.S.cards = [card];
+      card.node.style.cssText = "width:760px;height:400px";
+      stage.appendChild(card.node);
+    }
+    function q(sel) { return card.node.querySelector(sel); }
+    function pref() { return T.S.state.cardview[id][item.uid].researchChart; }
+    function copyLink(expected) {
+      var copy = T.copyText, copied;
+      try {
+        T.copyText = function (value) { copied = value; };
+        q(".w-tools button[title^='More:']").click();
+        Array.from(document.querySelectorAll("#pop-root .menu .opt")).find(function (row) { return row.textContent === "Copy link"; }).click();
+        ok(copied === location.origin + location.pathname + "?goto=" + expected, "Copy link includes only the canonical command " + expected);
+      } finally { T.copyText = copy; }
+    }
+    function press(sel, label) {
+      var row = Array.from(document.querySelectorAll(sel)).find(function (e) { return e.title === label || e.textContent === label; });
+      row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    }
+    function change(value) {
+      var input = q(".w-params input");
+      input.value = value; input.dispatchEvent(new Event("change"));
+    }
+    async function menu(label) {
+      q(".template-btn").click();
+      Array.from(document.querySelectorAll(".chart-templates button")).find(function (b) { return b.textContent === label; }).click();
+      await Promise.resolve();
+    }
+    function tick() { return new Promise(function (resolve) { setTimeout(resolve, 40); }); }
+    try {
+      document.body.appendChild(stage);
+      T.S.generated = [layout]; T.S.cur = layout; T.S.tabId = "main"; T.S.stateBroken = true;
+      var imported = T.validateLayoutImport(JSON.stringify({ cardview: { "d:research": {
+        f: { researchChart: raw, flip: true }, s: { researchChart: { v: 1, active: injected, templates: templates } },
+        other: { researchChart: future }, broken: { researchChart: "bad", compact: true }
+      } } })).data.cardview[id];
+      ok(JSON.stringify(imported.f.researchChart) === JSON.stringify(clean) && imported.f.flip &&
+        imported.s.researchChart.active.universe === "semis" && !/PRIVATE|period/.test(JSON.stringify(imported.s)) &&
+        JSON.stringify(imported.other.researchChart) === JSON.stringify(future) && !imported.broken.researchChart && imported.broken.compact,
+        "research: import sanitizes by card type and keeps opaque future payloads and adjacent preferences");
+      var state = T.S.state = { v: 4, dashboards: { "d:research": { id: id, mode: "overrides", overrides: {
+        main: { hidden: ["hidden"], cards: { other: { x: 2, sig: "unrelated" } } } } } },
+        cardview: { "d:research": { f: { flip: true, compact: false }, s: { view: "chart" } } } };
+      var original = JSON.stringify(state);
+      window.fetch = function (url, cfg) {
+        if (String(url).indexOf("/__research_test/") < 0) return fetch(url, cfg);
+        requests.push(String(url));
+        return Promise.resolve(new Response(JSON.stringify({ results: [], empty: "No fixture rows" }), { headers: { "Content-Type": "application/json" } }));
+      };
+      T.ask = function () { return Promise.resolve(name); };
+      T.confirm = function () { return Promise.resolve(true); };
+      T.toast = function (msg) { notice = msg; };
+      build(fg); card.refresh(true); await tick();
+      ok(requests.length === 1 && JSON.stringify(state) === original && card.effParams().symbol === "AAPL", "research: opening a v4 card writes nothing");
+      q(".chart-metrics .dd-btn").click();
+      function metric(key) { press("#pop-root .opt", key); }
+      metric("op_margin");
+      ok(q(".metric-apply").disabled && /2–4/.test(q(".metric-feedback").textContent), "research: one metric cannot be applied");
+      ["net_income", "net_margin", "revenue_yoy", "operating_income"].forEach(metric);
+      ok(q(".metric-apply").disabled && /5 selected/.test(q(".metric-feedback").textContent) && requests.length === 1 && !pref(),
+        "research: five metrics show feedback without saving or fetching");
+      metric("operating_income");
+      q(".metric-apply").click(); await tick();
+      ok(requests.length === 2 && pref().active.metrics.length === 4 && !q(".metric-feedback").textContent &&
+        new URL(requests[1], location.href).searchParams.get("metrics") === pref().active.metrics.join(), "research: Apply makes one request for the staged metrics");
+      q(".w-strip .ptabs button:last-child").click(); change("12");
+      q(".w-src").click(); press(".src-pop .opt", "sec");
+      name = " Quality "; await menu("Save current…");
+      var first = pref(), settings = first.templates[0].settings;
+      ok(settings.source === "sec" && settings.period === "quarter" && settings.limit === 12 && !/symbol|AAPL/.test(JSON.stringify(first)),
+        "research: source, period and limit live with the template, without the group ticker");
+      state.watchlists = [{ symbols: ["PRIVATE"] }]; state.positions = [{ symbol: "PRIVATE" }];
+      group.value = "nvda"; copyLink("NVDA%20FG");
+      group.value = "SAP.DE"; copyLink("SAP.DE%20FG");
+      group.value = "AAPL";
+      delete state.watchlists; delete state.positions;
+      name = "QUALITY"; await menu("Save current…");
+      ok(pref().templates.length === 1 && /unique/.test(notice), "research: duplicate names rejected on save");
+      name = "a".repeat(41); await menu("Save current…");
+      ok(pref().templates.length === 1, "research: oversize name rejected");
+      change("15");
+      ok(first.active.limit === 12 && pref().active.limit === 15, "research: editing never mutates an earlier preference");
+      build(fg); group.value = "SAP.DE"; card.redrawParams("symbol");
+      item.researchChart.active.metrics.pop();
+      ok(pref().active.metrics.length === 4 && card.effParams().symbol === "SAP.DE" && card.effParams().limit === 15 &&
+        !T.savedItem(item).researchChart && !T.savedItem({ researchChart: first }).researchChart && !item._vbase.researchChart && !/Quality/.test(JSON.stringify(item)),
+        "research: detached preference survives a rebuild and ticker change without leaking into saved items");
+      await tick();
+      var count = requests.length;
+      await menu("Quality"); await tick();
+      ok(requests.length === count + 1 && card.effParams().limit === 12 && card.effParams().symbol === "SAP.DE" &&
+        !/Quality|metrics|quarter/.test(JSON.stringify(T.getScreenContext())), "research: applying refreshes once and screen context excludes preferences");
+      change("19"); await menu("Replace");
+      ok(pref().templates[0].settings.limit === 19, "research: Replace captures the applied settings");
+      await menu("Delete");
+      ok(!pref().templates.length && pref().active.limit === 19, "research: Delete keeps the active settings");
+      await menu("Reset defaults");
+      ok(!pref() && String(card.effParams().limit) === "6" && JSON.stringify(state) === original, "research: Reset restores layout defaults and only removes researchChart");
+      state.cardview[id].f.researchChart = { v: 0, period: "quarter", metrics: "revenue,net_income", symbol: "PRIVATE" };
+      build(fg); change("16");
+      ok(pref().v === 1 && pref().active.period === "quarter" && pref().active.metrics.join() === "revenue,net_income" && !/PRIVATE/.test(JSON.stringify(pref())),
+        "research: first edit upgrades legacy fields to v1 without copying a saved symbol");
+      state.cardview[id].f.researchChart = future;
+      build(fg);
+      ok(card.effParams().period === "annual" && pref() === future, "research: future preferences stay untouched on open");
+      change("17");
+      ok(pref() === future && card.effParams().limit === 17, "research: future versions remain intact during temporary edits");
+      await menu("Reset defaults");
+      build(sc); change("PRIVATE,XYZ"); q(".w-strip .ptabs button:first-child").click();
+      name = "Leaders"; await menu("Save current…");
+      ok(pref().active.x === "m1" && !/PRIVATE|symbols/.test(JSON.stringify(state) + JSON.stringify(T.getScreenContext())) &&
+        card.effParams().symbols === "PRIVATE,XYZ", "research: custom scatter symbols stay local to the live card");
+      copyLink("MSC");
+      change("OTHER,SAMPLE"); await menu("Leaders");
+      ok(card.effParams().symbols === "OTHER,SAMPLE", "research: applying a template cannot replace the current custom sample");
+      build(sc); await menu("Leaders");
+      ok(!card.effParams().symbols && card.effParams().x === "m1", "research: a template never restores a custom sample");
+      await menu("Reset defaults");
+      ok(JSON.stringify(state) === original, "research: all operations preserve hidden cards, overrides and other view choices");
+    } finally {
+      T.closePop(); if (card) card.destroy();
+      stage.remove(); Object.assign(T.S, saved);
+      window.fetch = fetch; T.ask = ask; T.confirm = confirm; T.toast = toast;
+    }
   })();
 
   // ---- T.calendarToICS: RFC 5545 text
