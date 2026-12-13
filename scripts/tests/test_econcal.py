@@ -210,10 +210,12 @@ NONE = {"rows": [{"country": "China", "gmt": "02:00", "eventName": "PMI"}]}
 
 
 def pages(lagging):
-    """A fake Nasdaq: Friday 2026-11-27 and Monday 2026-11-30 have U.S. releases; lagging files each day under the next."""
+    """A fake Nasdaq: weekdays have U.S. releases and weekends have none; lagging files each day under the next."""
     def real(day):
-        return {"2026-11-27": US, "2026-11-30": US, "2026-12-04": {"rows": [{"country": "United States", "gmt": "08:30", "eventName": "Nonfarm Payrolls"},
-                                                                            {"country": "Euro Zone", "gmt": "All Day", "eventName": "Holiday"}]}}.get(day, NONE)
+        if day == "2026-12-04":
+            return {"rows": [{"country": "United States", "gmt": "08:30", "eventName": "Nonfarm Payrolls"},
+                             {"country": "Euro Zone", "gmt": "All Day", "eventName": "Holiday"}]}
+        return US if dt.date.fromisoformat(day).weekday() < 5 else NONE
     asked = []
 
     async def get(path, *a, **k):
