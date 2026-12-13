@@ -26,11 +26,13 @@
    "bank-lookup-1": "afd65a565d",
    "bank-lookup-2": "af3caa7389",
    "bank-lookup-3": "3c5a41a68e",
+   "bank-lookup-4": "2111b9a42e",
    "credit-quality-0": "8a37be17e9",
    "credit-quality-1": "ae6471604c",
    "credit-quality-2": "18a9cf9079",
    "credit-quality-3": "be312a7759",
    "credit-quality-4": "f8f5b95bd7",
+   "credit-quality-5": "c2eb79a06e",
    "loans-deposits-0": "1db952d5a5",
    "loans-deposits-1": "aab29e73eb",
    "loans-deposits-2": "7ace77f8ec",
@@ -93,6 +95,7 @@
    "lending-stress-1": "bf4653be25",
    "lending-stress-2": "9bc2bf310c",
    "lending-stress-3": "9ee2dbc3e6",
+   "lending-stress-4": "397a447bb5",
    "private-credit-loans-0": "47b6179713",
    "private-credit-loans-1": "2ca1cc0f78",
    "private-credit-loans-2": "40e6d3ba42",
@@ -100,6 +103,7 @@
    "private-credit-loans-4": "393d42366c",
    "private-credit-loans-5": "7b51e6322a",
    "private-credit-loans-6": "181e00b363",
+   "private-credit-loans-7": "dfae14919b",
    "spreads-0": "0faa6fec4f",
    "spreads-1": "d27d128d25",
    "spreads-10": "d55e5f8584",
@@ -110,7 +114,14 @@
    "spreads-6": "596d6f55e2",
    "spreads-7": "9142674c32",
    "spreads-8": "6bd788343f",
-   "spreads-9": "815de1495d"
+   "spreads-9": "815de1495d",
+   "structured-credit-0": "71790d2cec",
+   "structured-credit-1": "77a6a78533",
+   "structured-credit-2": "d2733e4668",
+   "structured-credit-3": "601583c1b1",
+   "structured-credit-4": "f88426ffad",
+   "structured-credit-5": "8ab63645a6",
+   "structured-credit-6": "0a730fc347"
   },
   "d:crypto": {
    "board-0": "818870d4a0",
@@ -210,7 +221,7 @@
    "power-uranium-7": "6814fb9149"
   },
   "d:eq-calendar": {
-   "corporate-0": "655e0890d9",
+   "corporate-0": "1adae380f0",
    "corporate-1": "179de81f27",
    "corporate-2": "a119c36e41",
    "corporate-3": "1fd545cdc8",
@@ -264,6 +275,7 @@
    "financials-1": "9e46a2b9fb",
    "financials-2": "4940ea67bd",
    "financials-3": "32a5e01dcc",
+   "financials-4": "1e1f9d358b",
    "growth-ratios-0": "7018cd8be2",
    "growth-ratios-1": "18208fddef",
    "growth-ratios-2": "ec04053afb",
@@ -638,6 +650,7 @@
    "equities-5": "f2778c8e7f",
    "equities-6": "1415cfdee2",
    "equities-7": "646d17341d",
+   "equities-8": "8e8bcd283d",
    "fx-commodities-crypto-0": "71f1c95236",
    "fx-commodities-crypto-1": "b617e18074",
    "fx-commodities-crypto-2": "ee6e12bd1c",
@@ -792,5 +805,5 @@
    "trade-flows-tariffs-6": "4fa1032f28"
   }
  },
- "rev": "1.6.11"
+ "rev": "1.7.1"
 }
