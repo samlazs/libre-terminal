@@ -395,3 +395,8 @@ ROUTES.update({k: _late(*v) for k, v in OIS_VIEWS.items()})
 SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d")}
 LATE_VIEWS.update(SEC_EVENT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SEC_EVENT_VIEWS.items()})
+
+# Structured credit (composite/credit/): holders, dealer positions, ABS-15G pipeline, pool pricer, bank NDFI and RC-S exposure
+from .credit import VIEWS as CREDIT_VIEWS  # noqa: E402
+LATE_VIEWS.update(CREDIT_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in CREDIT_VIEWS.items()})

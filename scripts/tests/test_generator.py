@@ -322,7 +322,7 @@ else:
     def _wids(t):
         return [it["widgetId"] for it in (t or {}).get("items", [])]
 
-    check(sum(len(d["tabs"]) for d in dashes) == 113, f"113 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
+    check(sum(len(d["tabs"]) for d in dashes) == 114, f"114 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
     check(next(d for d in dashes if d["id"] == "d:eq-calendar").get("section") == "overview"
           and [d["id"] for d in dashes].index("d:eq-calendar") == [d["id"] for d in dashes].index("d:markets") + 1,
           "built: Calendars & Events is in Overview right after Markets Summary")
@@ -424,7 +424,7 @@ for _did, _m in _ren_new.items():
 for _did, _m in bd.RENAMED_TABS.items():
     check(not set(_m) & set(_m.values()), f"{_did}: a renamed-tab target is never itself an old id ({sorted(set(_m) & set(_m.values()))})")
     check(not set(_m) & set(_tids(_did)), f"{_did}: no built tab reuses an old renamed id ({sorted(set(_m) & set(_tids(_did)))})")
-check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 112, f"112 tab definitions after the layout review merges ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
+check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 113, f"113 tab definitions after the layout review merges ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
 _gov, _spd = _spec["govfin"]["desc"], _spec["spending"]["desc"]
 check("Federal Spending" in _gov and "Government Finance" in _spd, "Government Finance and Federal Spending descriptions point to each other")
 for _ep, _t in (("index/available", "Available indices"), ("nasdaq/markets/status", "Market status and trading hours"), ("sec/schema_files", "SEC XBRL schema files"),

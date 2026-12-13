@@ -40,6 +40,7 @@ UNDATED = {
     "earnings_release": "A filed document: its date is on the document.",
     "comps": "Yahoo Finance key statistics carry no date: these are Yahoo's current figures (asked again every hour).",
     "consensus": "Yahoo Finance gives its analyst consensus no date: these are its current figures.",
+    "mbs_pricer": "A calculation on the pool and tranche inputs you entered, not market data.",
 }
 # Which inputs a view taking a symbol, company or currency covers (P3-05; test_contract holds every such route to it):
 #   global: any market; offline fixtures for a U.S. input and a non-U.S. one quoted in another currency (EUR, GBp, JPY).
@@ -50,7 +51,8 @@ COVERAGE = {
                      "earnings_reports", "financials", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
-                     "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d"), "us_only"),
+                     "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d",
+                     "bank_ndfi_mix", "bank_securitizations"), "us_only"),
     **dict.fromkeys(("bond_pricer", "crypto_vol", "fx_rate_diff", "ois_curves", "policy_path", "policy_path_table"), "set"),
 }
 COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair", "cusip")
@@ -232,6 +234,34 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
                               "(policy_path shows the expected effective rate, near the range midpoint)"),
         "previous": ("text", "as the source prints it"), "revised_from": ("text", "as the source prints it"),
         "convention": ("text", "the quote convention of a row whose consensus is not self-explanatory (Fed: upper bound)"),
+    },
+    # structured credit (composite/credit/)
+    "bank_ndfi_leaders": {
+        "rank": ("count", "rank by loans to nondepository financial institutions, largest first"),
+        "ndfi_bn": ("usd_bn", "loans to nondepository financial institutions (Call Report RC-C 9.a): consolidated where filed, else "
+                              "domestic offices; FDIC thousands / 1e6"),
+        "ndfi_domestic_bn": ("usd_bn", "the same, domestic offices only; FDIC thousands / 1e6"),
+        "pct_loans": ("pct", "ndfi_bn / net loans and leases (FDIC LNLSNET)"),
+        "pct_equity": ("pct", "ndfi_bn / total equity capital (FDIC EQ)"),
+        "yoy_pct": ("pct", "change against four quarters earlier on the same basis; blank across the 2025 RC-C reclassification"),
+        "date": ("date", "quarter-end report date"),
+    },
+    "bank_ndfi_mix": {
+        "drawn_bn": ("usd_bn", "loans outstanding (RC-C Memorandum 10), whole dollars from the call report / 1e9"),
+        "undrawn_bn": ("usd_bn", "unused commitments (RC-L), whole dollars from the call report / 1e9"),
+        "total_bn": ("usd_bn", "drawn + undrawn"), "share_pct": ("pct", "row total / total over all counterparty types"),
+    },
+    "bank_securitizations": {
+        "principal_bn": ("usd_bn", "outstanding principal sold and securitized with servicing or recourse kept (RC-S); FDIC thousands / 1e6"),
+        "dpd30_89_pct": ("pct", "30-89 days past due, percent of principal"),
+        "dpd90_pct": ("pct", "90 days or more past due, percent of principal"),
+        "chargeoff_ann_pct": ("pct", "net charge-offs (charge-offs - recoveries) year to date, annualized (Q1 x4, Q2 x2, Q3 x4/3), "
+                                     "percent of principal"),
+    },
+    "mbs_pricer": {
+        "price": ("usd", "price per 100 of face"), "yield": ("pct", "bond-equivalent cash-flow yield"),
+        "wal": ("years", "weighted-average life of principal received"), "mod_duration": ("years", "static modified duration"),
+        "convexity": ("ratio", "static convexity"), "loss_pct": ("pct", "principal written off, percent of original face"),
     },
     "earnings_calendar": {
         "report_date": ("date", "the company's reporting day as the source lists it"),
@@ -491,9 +521,10 @@ SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC..
 _SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
                "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials",
-               "short_volume", "insider_buys", "earnings_calendar")
+               "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders",
+               "bank_ndfi_mix", "bank_securitizations")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
-               "fx_trend", "crypto_vol", "cds_indices")
+               "fx_trend", "crypto_vol", "cds_indices", "mbs_pricer")
 ROUTE_BUDGETS = {
     "default": DEFAULT_BUDGET_S,
     "files": SLOW_BUDGET_S,

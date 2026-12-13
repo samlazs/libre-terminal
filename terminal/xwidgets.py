@@ -581,6 +581,7 @@ def widgets():
     out.extend(_short_volume())
     out.extend(_plumbing())
     out.extend(_sec_events())
+    out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 
@@ -773,4 +774,91 @@ def _sec_events():
                  _col("shares", "Shares", tip="Aggregate shares reported on the cover page.", formatterFn="int", unit="count"),
                  _col("event_date", "Event date", "dateString", "Date of the event that required the filing.", hide=True),
                  _col("note", "Note", "text", "Why a figure is blank."), link]),
+    ]
+
+
+def _credit():
+    """Structured credit (composite/credit/): holders, dealer positions, the ABS-15G pipeline, the pool pricer, bank NDFI and RC-S."""
+    from composite.credit import dealers, holders, pipeline      # imported late: the modules import composite
+    usd_bn = dict(decimalPlaces=1, prefix="$", suffix=" bn", unit="USD bn")
+    pct = dict(decimalPlaces=2, suffix="%")
+    num = [("wac", "WAC (%)", "6.5", "Gross coupon of the loans, percent."), ("wam", "WAM (months)", "360", "Remaining term, months."),
+           ("servicing", "Servicing (%)", "0.5", "Servicing and guarantee fee, percent; the investor coupon is WAC minus this."),
+           ("psa", "Speed (PSA)", "150", "Prepayment speed in percent of the PSA benchmark (100 PSA: CPR rising to 6% by month 30)."),
+           ("cdr", "Default rate (CDR %)", "0", "Constant annual default rate, percent of the performing balance."),
+           ("severity", "Loss severity (%)", "35", "Share of a defaulted balance lost (the rest recovered the same month)."),
+           ("wala", "Loan age (months)", "0", "Months since origination: the PSA ramp starts from here."),
+           ("sub_pct", "Sub B (%)", "0", "Subordinate tranche as a percent of the pool; 0 = a plain pass-through."),
+           ("price", "Price", "", "Price per 100 of face; blank = 100."), ("ytm", "Yield (%)", "", "Bond-equivalent yield; overrides the price.")]
+    return [
+        _w("x_credit_holders", "Who holds structured & private credit", "Holder shares (%) or amounts outstanding of private credit loans, "
+           "commercial mortgages, agency and GSE securities, private-label MBS/ABS (Fed Z.1, USD bn, end of quarter) and what U.S. ABS "
+           "issuers hold; or euro-area securitised loans by originator (ECB FVC, EUR bn). Z.1 codes: FL = book value, LM = market value; "
+           "each answer states its basis.", "chart", "/x/credit_holders",
+           [_p("preset", "Market", "private_credit", "Which market's holders.", options=holders.PRESET_OPTIONS),
+            _p("view", "Show", "share", "Share of the holders listed (%) or amounts outstanding (USD bn or EUR bn).", typ="tabs", options=holders.VIEW_OPTIONS)],
+           "Credit", ["Federal Reserve", "ECB"], w=22, h=18, raw=True, refetch=3600000, dynamicSource=True, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_dealer_securitized", "Primary dealer positions in ABS and MBS", "Primary dealers' weekly net positions (long minus short) in asset-backed "
+           "securities by collateral, non-agency RMBS and CMBS, or agency MBS (TBAs, specified pools, agency CMBS), USD bn, as of Wednesday "
+           "(NY Fed Primary Dealer Statistics, millions / 1,000). Below zero = net short.", "chart", "/x/dealer_securitized",
+           [_p("group", "Products", "abs", "Which family of securitized products.", typ="tabs", options=dealers.GROUP_OPTIONS)],
+           "Credit", ["NY Fed"], w=18, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "group", "kind": "param"}]),
+        _w("x_abs_pipeline", "Securitization pipeline (Form ABS-15G)", "Form ABS-15G filings on SEC EDGAR, newest first. Item 2.01 (Rule 15Ga-2): "
+           "third-party due-diligence findings furnished at least five business days before a registered or Rule 144A ABS, CMBS or RMBS "
+           "deal is first sold, an early sign of a new issue. Items 1.01-1.03 (Rule 15Ga-1): repurchase demands on earlier deals. Offshore "
+           "(Cayman) broadly syndicated loan CLOs generally fall outside Rule 15Ga-2. Asset class guessed from the depositor's name.",
+           "table", "/x/abs_pipeline",
+           [_p("days", "Window", "30", "Filing days to read.", typ="tabs", options=[{"label": f"{d}d", "value": str(d)} for d in pipeline.DAY_OPTIONS]),
+            _p("rule", "Filings", "new_issue", "Due diligence before a new issue (Rule 15Ga-2), repurchase demands (Rule 15Ga-1), or all.",
+               options=[{"label": "New issues", "value": "new_issue"}, {"label": "Repurchases", "value": "repurchase"}, {"label": "All", "value": "all"}]),
+            _p("sector", "Asset class", "all", "Keyword guess from the depositor's name.", options=[{"label": v, "value": k} for k, v in pipeline.SECTORS.items()])],
+           "Credit", ["SEC EDGAR"], w=24, h=18, refetch=1800000,
+           strip=[{"param": "days", "kind": "param"}, {"param": "rule", "kind": "param"}, {"param": "sector", "kind": "param"}],
+           cols=[_col("filing_date", "Filed", "dateString", "Day the ABS-15G was filed.", pinned="left"),
+                 _col("depositor", "Depositor / sponsor", "text", "Filer as EDGAR names it (the depositor or securitizer)."),
+                 _col("asset_class", "Asset class", "text", "Keyword guess from the name; Other when the name does not say."),
+                 _col("rule", "Rule", "text", "15Ga-2: due diligence before a new issue (Item 2.01). 15Ga-1: repurchase demands (Items 1.01-1.03)."),
+                 _col("items", "Items", "text", "Form ABS-15G items reported.", hide=True), _col("form", "Form", "text", "ABS-15G, or /A for an amendment."),
+                 _col("accession", "Accession", "text", "EDGAR accession number.", hide=True),
+                 _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")]),
+        _w("x_mbs_pricer", "MBS / ABS pool and tranche pricer", "Price to yield (or yield to price) of a mortgage or ABS pool at a prepayment speed "
+           "(PSA) and a constant default rate (CDR) with loss severity: WAL, bond-equivalent yield, static modified duration and convexity, "
+           "principal loss. With Sub B above 0: a two-tranche sequential-pay split (Senior A paid first, Sub B written down first). Tables: "
+           "price by PSA and yield move; yield and loss by PSA and CDR. A model of the inputs, not a market quote.",
+           "markdown", "/x/mbs_pricer", [_p(k, label, v, d) for k, label, v, d in num], "Credit", ["Terminal"], w=16, h=18, refetch=3600000),
+        _w("x_bank_ndfi_leaders", "Banks lending to nonbank lenders (NDFI loans)", "The 30 U.S. banks with the most loans to nondepository financial "
+           "institutions (private credit funds, BDCs, mortgage and consumer lenders, PE funds), latest FDIC quarter: USD bn, share of net "
+           "loans and of equity, and the change over four quarters (blank across the 2025 Schedule RC-C reclassification).",
+           "table", "/x/bank_ndfi_leaders", [], "Banking", ["FDIC"], w=40, h=18, refetch=3600000,
+           cols=[_col("rank", "#", tip="Rank by NDFI loans.", formatterFn="int", unit="count", pinned="left"),
+                 _col("bank", "Bank", "text", "The FDIC-insured bank (not the holding company).", pinned="left"),
+                 _col("ndfi_bn", "NDFI loans", tip="Loans to nondepository financial institutions, USD bn: consolidated where filed, else domestic offices.", **usd_bn),
+                 _col("pct_loans", "% of loans", tip="NDFI loans / net loans and leases, percent.", **pct),
+                 _col("pct_equity", "% of equity", tip="NDFI loans / total equity capital, percent.", **pct),
+                 _col("yoy_pct", "4Q change", tip="Change against four quarters earlier, percent; blank across the 2025 RC-C reclassification.", renderFn="greenRed", **pct),
+                 _col("ndfi_domestic_bn", "Domestic", tip="NDFI loans of domestic offices only, USD bn.", hide=True, **usd_bn),
+                 _col("basis", "Basis", "text", "Consolidated (all offices) or domestic: a bank without foreign offices files domestic figures only."),
+                 _col("cert", "FDIC cert", "text", "FDIC certificate number.", hide=True), _col("date", "Quarter", "dateString", "Report date.", hide=True)]),
+        _w("x_bank_ndfi_mix", "Bank's NDFI loans by counterparty (call report)", "One U.S. bank's loans to nondepository financial institutions by type "
+           "of borrower (mortgage, business credit incl. CLOs and BDCs, private equity funds, consumer credit, other): drawn (Schedule RC-C "
+           "Memorandum 10) and undrawn commitments (RC-L), USD bn, and each type's share. Consolidated (RCFD) where filed, else domestic offices "
+           "(RCON). The bank that files the call report, not its holding company.",
+           "table", "/x/bank_ndfi_mix", [_p("symbol", "Bank", "JPM", "Ticker of a U.S. bank holding company (JPM, BAC, WFC, C, GS).")],
+           "Banking", ["FFIEC"], w=40, h=14, refetch=3600000,
+           cols=[_col("counterparty", "Borrower type", "text", "Type of nondepository financial institution.", pinned="left"),
+                 _col("drawn_bn", "Drawn", tip="Loans outstanding, USD bn (RC-C Memorandum 10).", **usd_bn),
+                 _col("undrawn_bn", "Undrawn", tip="Unused commitments, USD bn (Schedule RC-L).", **usd_bn),
+                 _col("total_bn", "Total", tip="Drawn + undrawn, USD bn.", **usd_bn),
+                 _col("share_pct", "Share", tip="Share of the bank's drawn + undrawn NDFI exposure, percent.", **pct),
+                 _col("basis", "Basis", "text", "RCFD = consolidated, RCON = domestic offices.")]),
+        _w("x_bank_securitizations", "Bank-securitized loans: size and performance (RC-S)", "Loans U.S. banks sold into securitizations while keeping "
+           "servicing or recourse (Call Report Schedule RC-S), by asset type: principal (USD bn), 30-89 and 90+ days past due and annualized "
+           "net charge-offs (percent of principal). All reporting banks, or the largest bank of one holding company (ticker).",
+           "table", "/x/bank_securitizations", [_p("symbol", "Bank (optional)", "", "Ticker of a U.S. bank holding company; blank = all reporting banks.")],
+           "Banking", ["FDIC"], w=40, h=14, refetch=3600000, dynamicSource=True,
+           cols=[_col("asset", "Asset type", "text", "Schedule RC-S asset type.", pinned="left"),
+                 _col("principal_bn", "Principal", tip="Outstanding principal sold and securitized, USD bn.", **usd_bn),
+                 _col("dpd30_89_pct", "30-89 days", tip="Past due 30-89 days, percent of principal.", **pct),
+                 _col("dpd90_pct", "90+ days", tip="Past due 90 days or more, percent of principal.", **pct),
+                 _col("chargeoff_ann_pct", "Net charge-offs", tip="Charge-offs minus recoveries, year to date annualized, percent of principal.", **pct)]),
     ]

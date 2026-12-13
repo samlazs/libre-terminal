@@ -93,6 +93,19 @@ PROVIDERS = {
     # file answers 404 (weekend, holiday, not yet published) and is never retried
     "finra_cdn":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
+    # Fed Z.1 bulk CSV ZIP (one ~8 MB static file per release, kept on disk 12 h): one download at a time, one retry
+    "fed_z1":      dict(timeout=60, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
+                        cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
+    # NY Fed Markets API, primary dealer statistics (one small JSON per series; down_for=0 so one bad series never blocks the group)
+    "nyfed_pd":    dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
+                        cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
+    # SEC EDGAR full-text search index (efts.sec.gov): SEC fair access, under 10 requests a second; the caller sends the
+    # SEC User-Agent naming the tool and a contact (composite/equity/sec_events.SEC_UA)
+    "sec_efts":    dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
+                        cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
+    # FDIC BankFind Suite API (banks.data.fdic.gov, redirected to api.fdic.gov)
+    "fdic":        dict(timeout=40, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
+                        cooldown_on_429=120, down_for=0, ua=BROWSER_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -131,6 +144,15 @@ def provider_of(url: str) -> str:
         return "shiller"
     if host == "cdn.finra.org":
         return "finra_cdn"
+    path = urllib.parse.urlsplit(low).path if "://" in low else ""
+    if host == "www.federalreserve.gov" and path.startswith("/releases/z1/"):
+        return "fed_z1"
+    if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):
+        return "nyfed_pd"
+    if host == "efts.sec.gov":
+        return "sec_efts"
+    if host in ("banks.data.fdic.gov", "api.fdic.gov"):
+        return "fdic"
     return "default"
 
 

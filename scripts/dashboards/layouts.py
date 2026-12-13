@@ -357,7 +357,12 @@ DASHBOARDS = [
         T("Private Credit & Loans", groups=[], rows=[[X("board", 15, 26, preset="private_markets"), PERF("BIZD,BKLN,JAAA,HYG,PSP", "3Y", w=25, h=26, title="Normalized Performance: BDCs, loans, CLOs, high yield, listed PE")],
                                           [C("alt_managers", "revenue", 20, 18, period="annual"), METRICS("ARCC,OBDC,BXSL,FSK,MAIN,GBDC", "Valuation and yield: BDCs", 20, 18)],      # bank lending: Money & Banking > Loans & Deposits (layout review 2.3)
                                           [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)],
-                                          [X("ndfi_loans", 40, 16)]]),       # backlog 7: bank loans to nonbank lenders, level and YoY
+                                          [X("ndfi_loans", 40, 16)],       # backlog 7: bank loans to nonbank lenders, level and YoY
+                                          [X("bank_ndfi_leaders", 40, 18)]]),     # structured credit: the banks behind those loans (FDIC)
+        # structured credit: who holds it, dealer inventories, survey and spread gauges, the new-issue pipeline and a pool pricer
+        T("Structured Credit", groups=[], rows=[[X("credit_holders", 22, 18), X("dealer_securitized", 18, 18)],
+                                     [M("mortgage_basis", 14, 16, since="2015"), M("scoos_structured_demand", 13, 16), M("scoos_structured_liquidity", 13, 16)],
+                                     [X("abs_pipeline", 24, 18), X("mbs_pricer", 16, 18)]]),
         T("Corporate Debt", groups=[], rows=[[M("corporate_yields", 14, 18), M("corporate_debt", 13, 18, since="2000"), C("hyperscalers", "debt", 13, 18)],
                                   [C("megacaps", "interest_expense", 14, 16, period="annual"), W("fixedincome/corporate/hqm", 13, 16, plot={"x": "maturity", "ys": ["rate"], "split": "", "type": "line"}),
                                    W("fixedincome/corporate/spot_rates", 13, 16)]]),     # HQM and spot rates from Spreads; buybacks: Screeners > Themes; profits: U.S. Economy (layout review 2.5)
@@ -369,7 +374,8 @@ DASHBOARDS = [
                                                                                   "ecb/mfi_interest_rates"], 20, 22),
                                      LIB("Financial stress indices (regional Feds)", ["federal_reserve/kc/financial_stress_index", "federal_reserve/chicago/financial_conditions",
                                                                                        "federal_reserve/cleveland/systemic_risk", "federal_reserve/ny/corporate_bond_distress",
-                                                                                       "federal_reserve/kc/risk_index", "federal_reserve/stl/national_index"], 20, 22)]]),
+                                                                                       "federal_reserve/kc/risk_index", "federal_reserve/stl/national_index"], 20, 22)],
+                                    [M("scoos_dealer_terms", 40, 16)]]),       # structured credit: dealer financing terms to nonbanks (SCOOS)
         # HANDOFF P3-1: company -> FINRA issuer name, filtered and typed (terminal/bonds.py); the raw TRACE card stays last
         # Issuer drives the table and the curve together; clicking a CUSIP (table row or curve point) sets Bond, which drives
         # the trade history; a new issuer clears Bond so the history never shows the previous issuer's bond
@@ -614,13 +620,15 @@ DASHBOARDS = [
                                   [W("federal_reserve/ny/household_debt", 20, 16, params={"table": "flow_into_serious_delinquency_by_loan_type"},
                                      title="Households: % of balances moving into 90+ day delinquency, by loan type (NY Fed, annualized)",
                                      plot={"x": "date", "ys": ["CC", "AUTO", "STUDENT LOAN", "MORTGAGE", "HELOC", "ALL"], "split": "", "type": "line"}),
-                                   X("bank_failures", 20, 16)]], groups=[]),
+                                   X("bank_failures", 20, 16)],
+                                  [X("bank_securitizations", 40, 14)]], groups=[]),       # structured credit: RC-S pools banks still service
         T("Loans & Deposits", rows=[[M("bank_lending", 14, 16, since="2015"), M("bank_funding", 13, 16, since="2015"), M("lending_standards", 13, 16, since="2007")],
                                     [M("securitization", 13, 16, since="2000"), M("cre_prices", 13, 16, since="2007"), X("ndfi_loans", 14, 16)]], groups=[]),
         # one bank: its own credit quality history (FDIC), its ratios against its peer group (UBPR), the FFIEC executive summary
         T("Bank Lookup", rows=[[X("bank_quality", 20, 18), W("federal_reserve/ffiec/ubpr", 20, 18, title="Ratios against the peer group (UBPR: bank, peer group, percentile)")],
                                [W("federal_reserve/ffiec/executive_summary", 24, 20, title="Executive summary (FFIEC call report, last eight quarters)"),
-                                W("federal_reserve/ffiec/large_holding_companies", 16, 20, groups=[], title="Largest U.S. bank holding companies")]], groups=["Bank"]),
+                                W("federal_reserve/ffiec/large_holding_companies", 16, 20, groups=[], title="Largest U.S. bank holding companies")],
+                               [X("bank_ndfi_mix", 40, 14, groups=["Bank"])]], groups=["Bank"]),       # structured credit: NDFI loans by borrower type
         # what supervisors publish (newest first), the Fed release calendar, then the regional Fed and FFIEC report libraries
         T("Regulators & Reports", rows=[[NEWS(24, 24, subject="market", mode="monitor", feeds="banks", title="Bank supervisors: releases, rules and enforcement", groups=[]),
                                          W("federal_reserve/release_calendar", 16, 24)],

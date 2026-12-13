@@ -187,6 +187,6 @@ _ws = xwidgets.widgets()
 w = [x for x in (_ws.values() if isinstance(_ws, dict) else _ws) if x["widgetId"] == "x_news"]
 check(len(w) == 1 and w[0]["type"] == "newsfeed" and w[0]["data"]["dataKey"] == "results", "x_news widget: newsfeed reading results")
 _md = {x["widgetId"]: x["data"]["dataKey"] for x in (_ws.values() if isinstance(_ws, dict) else _ws) if x["type"] == "markdown"}
-check(_md == {"x_snapshot": "content", "x_earnings": "content", "x_data_status": "content", "x_bond_pricer": "content"},
+check(_md == {"x_snapshot": "content", "x_earnings": "content", "x_data_status": "content", "x_bond_pricer": "content", "x_mbs_pricer": "content"},
       "every markdown view declares dataKey 'content' (where its envelope holds the text; issue #5)")
 done("test_news")

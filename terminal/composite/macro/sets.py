@@ -140,12 +140,25 @@ MACRO_SETS.update({
     "reer": ("Real effective exchange rates (BIS, 2020 = 100, up = stronger)", "", None, [("U.S. dollar", "RBUSBIS", 1), ("Euro", "RBXMBIS", 1), ("Yen", "RBJPBIS", 1), ("Sterling", "RBGBBIS", 1),
                                                                                 ("Renminbi", "RBCNBIS", 1), ("Swiss franc", "RBCHBIS", 1), ("Canadian dollar", "RBCABIS", 1)]),
     "fx_reserves": ("Foreign-exchange reserves excluding gold", " $bn", None, [("China", "TRESEGCNM052N", 1e-3), ("Japan", "TRESEGJPM052N", 1e-3), ("India", "TRESEGINM052N", 1e-3)]),
+    # structured credit: the primary mortgage spread (Freddie Mac PMMS weekly, Thursdays, against the 10-year Treasury of that
+    # day) and the Fed's Senior Credit Officer Opinion Survey on dealer financing (SCOOS, quarterly net percentages)
+    "mortgage_basis": ("30-year mortgage rate minus 10-year Treasury (weekly)", " bp", None, [("Mortgage - 10Y Treasury", "DIFF:MORTGAGE30US-DGS10", 100)]),
+    "scoos_structured_demand": ("Dealers: demand for funding of securitized products (SCOOS, net % reporting an increase)", "%", None,
+                                [("CMBS", "EXHE3C2Q71NP", 1), ("Agency RMBS", "EXHE3C3Q63NP", 1), ("Non-agency RMBS", "EXHE3C3Q67NP", 1),
+                                 ("Consumer ABS", "EXHE3C4Q75NP", 1)]),
+    "scoos_structured_liquidity": ("Dealers: liquidity and functioning of securitized markets (SCOOS, net % reporting an improvement)", "%", None,
+                                   [("CMBS", "EXHE3C5Q73NP", 1), ("Agency RMBS", "EXHE3C6Q65NP", 1), ("Non-agency RMBS", "EXHE3C6Q69NP", 1),
+                                    ("Consumer ABS", "EXHE3C6Q77NP", 1)]),
+    "scoos_dealer_terms": ("Dealers tightening price terms to nonbank clients (SCOOS, net %)", "%", None,
+                           [("Hedge funds", "EXHE1C3Q4NP", 1), ("Insurance companies", "EXHE1C4Q23NP", 1), ("Mutual funds", "EXHE1C3Q17NP", 1),
+                            ("Separately managed accounts", "EXHE1C4Q29NP", 1)]),
 })
 
 MACRO_CATEGORY = {}
 
 for _cat, _keys in (
-        ("Credit", "credit_spreads ig_by_rating hy_by_rating credit_regions distressed_spreads corporate_yields corporate_debt bank_lending delinquencies lending_standards financial_conditions"),
+        ("Credit", "credit_spreads ig_by_rating hy_by_rating credit_regions distressed_spreads corporate_yields corporate_debt bank_lending delinquencies lending_standards financial_conditions "
+                   "mortgage_basis scoos_structured_demand scoos_structured_liquidity scoos_dealer_terms"),
         ("Rates & liquidity", "treasury_yields curve_spreads real_yields breakevens policy_corridor fed_balance_sheet cb_balance_sheets fed_liquidity money_supply euro_10y euro_spreads"),
         ("Public finances, trade & FX", "federal_debt federal_deficit federal_interest_tariffs trade_balance dollar reer fx_reserves defense_spending trade_uncertainty"),
         ("Growth, jobs & prices", "gdpnow inflation jobless_claims continuing_claims unemployment job_openings industry tech_investment construction corporate_profits"),

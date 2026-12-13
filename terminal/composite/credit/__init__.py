@@ -1,0 +1,21 @@
+"""Structured credit views: who holds securitized and private credit, dealer inventories, the new-issue pipeline, a pool and
+tranche pricer, and bank exposure to nonbank lenders and securitized pools. Keyless public sources, standard library only.
+
+/x/credit_holders        holders.py   Fed Z.1 (bulk CSV ZIP) holder shares and levels; ECB FVC by originator
+/x/dealer_securitized    dealers.py   NY Fed primary dealer weekly net positions in ABS, non-agency and agency MBS
+/x/abs_pipeline          pipeline.py  SEC EDGAR Form ABS-15G filings (Rule 15Ga-2 due diligence, Rule 15Ga-1 repurchases)
+/x/mbs_pricer            pricer.py    pass-through and two-tranche sequential-pay pricer (terminal/securitized_math.py)
+/x/bank_ndfi_leaders     bank_ndfi.py FDIC BankFind: banks ranked by loans to nondepository financial institutions
+/x/bank_ndfi_mix         bank_ndfi.py FFIEC call report (V5): one bank's NDFI loans by counterparty, drawn and undrawn
+/x/bank_securitizations  bank_ndfi.py FDIC BankFind RC-S: securitized pools banks sold with servicing or recourse kept
+"""
+
+VIEWS = {
+    "credit_holders": ("composite.credit.holders", "credit_holders"),
+    "dealer_securitized": ("composite.credit.dealers", "dealer_securitized"),
+    "abs_pipeline": ("composite.credit.pipeline", "abs_pipeline"),
+    "mbs_pricer": ("composite.credit.pricer", "mbs_pricer"),
+    "bank_ndfi_leaders": ("composite.credit.bank_ndfi", "bank_ndfi_leaders"),
+    "bank_ndfi_mix": ("composite.credit.bank_ndfi", "bank_ndfi_mix"),
+    "bank_securitizations": ("composite.credit.bank_ndfi", "bank_securitizations"),
+}
