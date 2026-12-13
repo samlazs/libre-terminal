@@ -52,20 +52,22 @@ Press `/` or `Ctrl+G` from anywhere to search tickers, company names, CIKs, CUSI
 
 ```text
 NVDA FA       Company financials (SEC LTM/MRQ statements)
+NVDA FG       Multi-metric fundamental chart (revenue, margins, YoY/QoQ)
 AAPL ERN      Earnings scorecard, surprises, and SEC 8-K press release
 JPM BND       Issuer corporate bonds on FINRA TRACE, curve, and pricer
 SAP.DE RV     Relative valuation and editable peer comps
 WIRP          OIS-implied central bank policy paths from CFTC swaps
 HMAP          Cap-weighted S&P 500 sector and stock heatmap
+MSC           Cross-sectional Market Scatter (returns vs. valuation/profitability)
 ```
 
 Daily workflow tools built into every screen:
 
-- **Watchlists & My list:** Track custom lists with five return horizons, 3-month sparklines, and 52-week ranges, then filter any symbol table to your active watchlist with **My list**.
+- **Watchlists & My list:** Track custom lists with five return horizons, 3-month sparklines, and 52-week ranges, then filter any symbol table or news feed to your active watchlist with **My list**.
 - **Editable comps:** Auto-selected peers with USD-converted market cap and EV, peer median/mean/high/low rows, and one-click outlier exclusion.
 - **Compare chart:** Plot up to eight securities or FRED series (`FRED:DGS10`) as price, percent change, ratio, spread, or drawdown, with moving averages, log scale, and NBER recession shading.
 - **Source switching on every card:** Click `Source: SEC` (or any provider badge) in a card header to swap providers or open the original source page. Tickers route automatically to the covering exchange (U.S. options via Yahoo/Nasdaq/Cboe, Canadian via TMX, crypto via Deribit).
-- **Exports, drawings & custom layouts:** Export any table to CSV, calendars to `.ics`, or charts to PNG. TradingView drawings save per ticker locally. Add tabs or dashboards with `+`, import/export layouts as JSON, or restore defaults via **⋯ › Reset to default layout**. Press `?` for shortcuts.
+- **Exports, templates, links & custom layouts:** Export any table to CSV, calendars to `.ics`, or charts to PNG. Save reusable chart templates on Fundamental Chart and Market Scatter, copy direct `?goto=...` deep links from card menus, and keep TradingView drawings per ticker locally. Add tabs or dashboards with `+`, import/export layouts as JSON, or restore defaults via **⋯ › Reset to default layout**. Press `?` for shortcuts.
 
 ## Inside the terminal
 
@@ -113,10 +115,10 @@ Daily workflow tools built into every screen:
 
 | Area | Dashboards and key views |
 |---|---|
-| **Overview** | **Markets Summary** (cross-asset boards, S&P 500 Market Heatmap, watchlists, normalized performance, futures, G10 yields, style box, chokepoints, news), **Calendars & Events** (economic with beat/miss coloring, earnings, dividends, IPOs) |
-| **Equities** | **Company** (overview, SEC/Yahoo financial statements with LTM/MRQ and accounting-standard badge, estimates and 8-K releases, decoded 8-K Key Developments, editable comps, 3/5/10Y valuation bands, ROIC/DuPont, insiders, 13F holders, FINRA daily short volume and weekly ATS/dark pool, extracted 10-K/10-Q sections, options), **Screeners & Movers**, **Canada (TMX)**, **Nordics (Nasdaq Nordic)** |
+| **Overview** | **Markets Summary** (cross-asset boards, S&P 500 Market Heatmap, Market Scatter `MSC`, watchlists, normalized performance, futures, G10 yields, style box, chokepoints, watchlist-filtered news), **Calendars & Events** (economic and earnings with beat/miss coloring, dividends, IPOs) |
+| **Equities** | **Company** (overview, SEC/Yahoo financial statements with LTM/MRQ and accounting-standard badge, multi-metric Fundamental Chart `FG`, estimates and 8-K releases, decoded 8-K Key Developments, editable comps, 3/5/10Y valuation bands, ROIC/DuPont, insiders, 13F holders, FINRA daily short volume and weekly ATS/dark pool, extracted 10-K/10-Q sections, options), **Screeners & Movers**, **Canada (TMX)**, **Nordics (Nasdaq Nordic)** |
 | **Indices, ETFs & Factors** | **Indices** (world boards, constituents, S&P 500 multiples back to 1871 incl. Shiller CAPE, VIX curve), **ETFs & Mutual Funds** (holdings, exposures, N-PORT, fund overlap), **Factors & Styles** (Relative Rotation Graph, correlations, Fama-French) |
-| **Rates & Credit** | **Rates & Curves** (45-country yields matrix, daily official curves for US, Euro area, DE, UK, JP, CA, SE, BR plus ~30 monthly OECD countries, CFTC OIS policy paths for 6 central banks, FOMC documents), **Credit** (ICE BofA OAS, CFTC 5Y CDX/iTraxx, private credit/BDCs, FINRA TRACE bond lookup, issuer curve, pricer, 10-K maturity wall), **Government Finance** (public debt, TGA, auctions, Fed balance sheet, dealer fails) |
+| **Rates & Credit** | **Rates & Curves** (45-country yields matrix, daily official curves for US, Euro area, DE, UK, JP, CA, SE, BR plus ~30 monthly OECD countries, CFTC OIS policy paths for 6 central banks, FOMC documents), **Credit** (ICE BofA OAS, CFTC 5Y CDX/iTraxx, private credit/BDCs, Structured Credit holders via Fed Z.1/ECB FVC, NY Fed ABS/MBS dealer positions, SEC ABS-15G pipeline, MBS/ABS pool & tranche pricer, FINRA TRACE bond lookup, issuer curve, pricer, 10-K maturity wall), **Government Finance** (public debt, TGA, auctions, Fed balance sheet, dealer fails) |
 | **Derivatives** | **Equity Options** (chains, term structure, IV smile, 3D surface, dealer gamma & Max Pain, vol cone, strategy payoffs), **Futures & Positioning** (cross-asset front-month board, VIX/Fed funds/WTI curves, CFTC COT) |
 | **Currencies** | **Currencies** (spot board, 8-major currency strength, cross-rate matrix, 2Y rate differentials, REER, reserves, CFTC FX forwards, implied vol, COT) |
 | **Commodities & Energy** | **Commodities** (boards, WTI/gas/gold/copper curves, COT), **Energy** (crude, refining cracks, TTF vs. Henry Hub, EIA 5Y seasonal stocks, LNG, hourly U.S. grid & nuclear outages, uranium, JODI, STEO), **Agriculture & Food** (grains/softs/livestock curves, WASDE/PSD, USDA) |
@@ -130,7 +132,7 @@ Daily workflow tools built into every screen:
 - **Right or blank with a note.** Every card names its source and latest data date, declares units and currencies per column, and blanks implausible derived figures with a note rather than displaying a guess. Substitutes, cached copies, and partial responses are flagged on the card.
 - **Delayed quotes, no trading.** Market prices come from Yahoo Finance. No real-time tick streaming, order entry, or price alerts.
 - **Credit and rates limits.** CDS covers on-the-run 5-year index CDS from CFTC swap prints; no single-name CDS. Corporate bonds come from FINRA TRACE last-sale reports; individual U.S. Treasury security quotes are not included. Daily official sovereign curves cover the U.S., Euro area, Germany, U.K., Japan, Canada, Sweden, and Brazil; ~30 other countries use monthly 3M/10Y OECD series (so BTP-Bund and OAT-Bund are monthly).
-- **Earnings timing.** **Company › Estimates** uses Yahoo Finance for consistent consensus and reported EPS; the Earnings calendar uses Nasdaq, so figures can differ slightly. The SEC 8-K Exhibit 99.1 press release loads immediately from EDGAR while Yahoo updates. Earnings call transcripts are not included.
+- **Earnings timing.** **Company › Estimates** uses Yahoo Finance for consistent consensus and reported EPS; the Earnings calendar uses Investing.com (Nasdaq fallback), so figures can differ slightly. The SEC 8-K Exhibit 99.1 press release loads immediately from EDGAR while Yahoo updates. Earnings call transcripts are not included.
 - **Total return vs. price return.** Stock-and-ETF-only boards show total return; mixed boards (with indices, futures, FX, or crypto) show price return. Each board's footer states which one it displays.
 - **Macro actuals only.** Macro dashboards show official releases and IMF forecasts, not PMI surveys. Economist consensus appears only on the Economic calendar (Investing.com, Nasdaq fallback).
 - **Geographic scope & upstream fallbacks.** Prices, statements, estimates, holders, and comps work globally; SEC, FINRA TRACE, FINRA short volume, FDIC/FFIEC, and U.S. options analytics apply to U.S. issuers (Canada and Nordics have dedicated dashboards). When upstream feeds throttle or fail, automatic fallbacks kick in (Cboe options → Yahoo chains with local Black-76 Greeks; `multpl.com` → Shiller's `ie_data.xls`), always labelled on the card. Check **Data Explorers › Data status** for live feed health.
