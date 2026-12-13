@@ -537,6 +537,42 @@ def widgets():
                  _col("revised_from", "Previous before revision", "text", "The previous period's value as first published, when it was since revised.", hide=True),
                  _col("vs_consensus", "Vs consensus", "text", "Better or worse than the consensus, as Investing.com rates it for the currency.", hide=True),
                  _col("time_note", "Time note", "text", "All Day or Tentative when the source gives no release time.", hide=True)]),
+        _w("x_earnings_calendar", "Earnings Calendar", "Company earnings reports, soonest first and the largest companies first each day "
+           "(market caps compared within one currency, U.S. dollars first): "
+           "EPS and revenue against the consensus (green: beat, red: miss, as Investing.com rates them), the surprise, reporting time and "
+           "market cap. From Investing.com; Nasdaq (U.S. listings) when it does not answer. Investing.com leaves out some small caps on "
+           "light days, and dates far ahead are projections.",
+           "table", "/x/earnings_calendar",
+           [_p("country", "Countries", "United States", "Countries, comma-separated (e.g. United States, Japan); all = every country."),
+            _p("window", "Days", "upcoming", "Which days to list (New York days; weeks run Monday to Sunday).", show=False, options=econcal.WINDOW_OPTIONS),
+            _p("day", "Day", None, "One day to list (overrides the Days chips).", typ="date", show=False)],
+           "Estimates", ["Investing.com"], w=40, h=22, refetch=600000, dynamicSource=True,
+           strip=[{"param": "window", "kind": "param", "controls": True, "clears": ["day"]},
+                  {"param": "day", "kind": "date", "controls": True, "clears": ["window"], "tip": "Show one day's reports"},
+                  {"param": "country", "kind": "toggle", "on": "all", "off": "United States", "label": "All countries",
+                   "tip": "Every country's reports (off: U.S. listings only)"}],
+           cols=[_col("report_date", "Date", "dateString", "Report date as the source lists it (the company's reporting day).", pinned="left"),
+                 _col("symbol", "Symbol", "text", "Click to open the company. Blank where the source's ticker has no unambiguous Yahoo Finance "
+                      "spelling (listings outside the U.S. and Japan).", pinned="left", **OPEN_SYMBOL),
+                 _col("name", "Company", "text"), _col("country", "Country", "text", "Country of the listing (not always the company's home)."),
+                 _col("reporting_time", "Time", "text", "Before market open or after market close; blank when the source does not say."),
+                 _col("eps_consensus", "EPS est.", tip="Consensus EPS forecast, in Ccy (blank Ccy: as the source publishes it, see the note)."),
+                 _col("eps_actual", "EPS", tip="Reported EPS. Green: beat, red: miss (Investing.com's rating).",
+                      renderFn="textClass", renderFnParams={"field": "eps_result", "classes": {"Beat": "pos", "Miss": "neg"}}),
+                 _pct("eps_surprise", "EPS surprise", "(Reported - consensus) / |consensus|.", heat=False),
+                 _col("revenue_consensus", "Revenue est.", tip="Consensus revenue forecast for the quarter, in Ccy."),
+                 _col("revenue_actual", "Revenue", tip="Reported revenue. Green: beat, red: miss (Investing.com's rating).",
+                      renderFn="textClass", renderFnParams={"field": "revenue_result", "classes": {"Beat": "pos", "Miss": "neg"}}),
+                 _pct("revenue_surprise", "Rev. surprise", "(Reported - consensus) / |consensus|.", heat=False),
+                 _col("currency", "Ccy", "text", "Currency of EPS and revenue, only where checked (Japanese listings: JPY). Blank: the "
+                      "source names none (U.S. listings are mostly in USD, but not all; see the note)."),
+                 _col("market_cap", "Market cap", tip="Market capitalisation in Cap ccy (USD for U.S. listings, JPY for Japanese ones; "
+                      "blank elsewhere)."),
+                 _col("mcap_currency", "Cap ccy", "text", "Currency of the market cap (blank: the source names none, see the note)."),
+                 _col("period_ending", "Period end", "text", "Month the reported fiscal quarter ends."),
+                 _col("eps_result", "EPS beat/miss", "text", "Beat, Miss or In line, as Investing.com rates the reported EPS.", hide=True),
+                 _col("revenue_result", "Revenue beat/miss", "text", "Beat, Miss or In line, as Investing.com rates the reported revenue.", hide=True),
+                 _col("ticker", "Source ticker", "text", "The ticker as the source prints it (HEIa = HEI-A).", hide=True)]),
         _w("x_data_status", "Data status", "Which data sources are broken upstream right now, which API keys are set and how many cards use each, and the known limits of free data.",
            "markdown", "/x/data_status", [], "Reference", ["Terminal"], w=40, h=20, refetch=3600000),
     ]

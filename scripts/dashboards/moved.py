@@ -321,6 +321,13 @@ MOVED_UIDS = {
             "regional-feds-13": "regional-feds-9",
         },
     },
+    # Calendars & Events > Corporate: the Nasdaq earnings calendar replaced in place by the Terminal's own (Investing.com,
+    # Nasdaq in its Source menu); settings saved on the former card do not carry over
+    "1.6.11": {
+        "d:eq-calendar": {
+            "corporate-0": None,
+        },
+    },
 }
 
 

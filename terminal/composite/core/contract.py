@@ -233,6 +233,17 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "previous": ("text", "as the source prints it"), "revised_from": ("text", "as the source prints it"),
         "convention": ("text", "the quote convention of a row whose consensus is not self-explanatory (Fed: upper bound)"),
     },
+    "earnings_calendar": {
+        "report_date": ("date", "the company's reporting day as the source lists it"),
+        "eps_consensus": ("ccy", "per share, in the row's currency; where it is blank the source names none (see the answer's note)"),
+        "eps_actual": ("ccy", "per share, in the row's currency; where it is blank the source names none (see the answer's note)"),
+        "eps_surprise": ("fraction", "(reported - consensus) / |consensus|"),
+        "revenue_consensus": ("ccy", "the quarter, in the row's currency; where it is blank the source names none"),
+        "revenue_actual": ("ccy", "the quarter, in the row's currency; where it is blank the source names none"),
+        "revenue_surprise": ("fraction", "(reported - consensus) / |consensus|"),
+        "market_cap": ("ccy", "in the row's mcap_currency (USD for U.S. listings, JPY for Japanese ones; blank elsewhere)"),
+        "period_ending": ("date", "month the reported fiscal quarter ends (YYYY-MM)"),
+    },
 }
 
 
@@ -480,7 +491,7 @@ SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC..
 _SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
                "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials",
-               "short_volume", "insider_buys")
+               "short_volume", "insider_buys", "earnings_calendar")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices")
 ROUTE_BUDGETS = {

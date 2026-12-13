@@ -777,6 +777,12 @@
         if (ftip) cls += " has-tip";
         var rf = def.renderFn;
         if (rf === "greenRed" || (Array.isArray(rf) && rf.indexOf("greenRed") >= 0)) cls += v > 0 ? " pos" : v < 0 ? " neg" : "";
+        // a figure coloured by another field of its row ({field, classes}): an earnings figure green / red as the source rates it
+        if (rf === "textClass" && def.renderFnParams && def.renderFnParams.field && def.renderFnParams.classes && !c.perRow) {
+          var nKey = String(row[def.renderFnParams.field]);
+          var nc = Object.prototype.hasOwnProperty.call(def.renderFnParams.classes, nKey) ? def.renderFnParams.classes[nKey] : "";
+          if (nc && /^[a-z][a-z0-9-]*$/.test(nc)) cls += " " + nc;
+        }
         if (rf === "columnColor" && def.renderFnParams && def.renderFnParams.colorRules) {
           var rules = def.renderFnParams.colorRules;
           for (var i = 0; i < rules.length; i++) {

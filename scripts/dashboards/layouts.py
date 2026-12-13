@@ -25,6 +25,9 @@ def CURVE(symbol, title, w=20, h=16):
 # Investing.com (terminal/econcal.py); Nasdaq, which lists each day's releases under the next day, stays in the Source menu.
 # The card's Days chips choose the window (the view lists those days only), so no "from today" filter in the page.
 ECON_CAL = dict(sort="date:asc")
+# The earnings calendar the same way: Investing.com (terminal/earncal.py), Nasdaq in the Source menu; largest companies
+# first within a day (as the view sends them).
+EARN_CAL = dict(sort="report_date:asc")
 
 
 def M(preset, w=20, h=16, **kw):
@@ -161,7 +164,7 @@ DASHBOARDS = [
         T("Economic", rows=[[W("x:econ_calendar", 40, 24, title="Economic calendar", **ECON_CAL)]],
           auto=["federal_reserve/release_calendar", "usda/report_calendar"]),
         # the week ahead: earnings first (full width, by date), then dividends, splits and IPOs
-        T("Corporate", rows=[[W("equity/calendar/earnings", 40, 20, provider="nasdaq", title="Earnings calendar (next 7 days)", sort="report_date:asc")]],
+        T("Corporate", rows=[[W("x:earnings_calendar", 40, 22, title="Earnings calendar", **EARN_CAL)]],
           auto=["equity/calendar/dividend", "equity/calendar/splits", "equity/calendar/ipo", "nasdaq/markets/upcoming", "equity/calendar/*",
                 "equity/discovery/latest_financial_reports", "equity/discovery/filings"]),
     ]),

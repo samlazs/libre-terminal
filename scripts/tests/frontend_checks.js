@@ -2471,6 +2471,20 @@ window.__fcPromise = (async function (T) {
     ok(/\bimp-med\b/.test(eRows[1][2]) && !/\bstrong\b/.test(eRows[1][1]) && /\bpos\b/.test(eRows[1][3]), "calendar: medium amber, a better actual green");
     ok(/\bimp-hol\b/.test(eRows[2][2]) && /\bnull\b/.test(eRows[2][3]), "calendar: holiday coloured, a blank actual stays blank");
     ok(!/imp-|pos|neg|strong/.test(eRows[3].join(" ")), "calendar: values outside the map add no class");
+    // earnings calendar: a reported figure (a number) green / red by its row's beat-miss rating
+    var kHost = document.createElement("div");
+    T.table(kHost, { data: [
+      { report_date: "2026-12-10", symbol: "COST", eps_actual: 5.66, eps_result: "Beat" },
+      { report_date: "2026-12-10", symbol: "CIEN", eps_actual: 1.89, eps_result: "Miss" },
+      { report_date: "2026-12-10", symbol: "MITK", eps_actual: 0.19, eps_result: "In line" },
+      { report_date: "2026-12-15", symbol: "HEI", eps_actual: null, eps_result: "" }],
+      colDefs: [{ field: "report_date", cellDataType: "dateString" }, { field: "symbol", cellDataType: "text" },
+        { field: "eps_actual", cellDataType: "number", renderFn: "textClass", renderFnParams: { field: "eps_result", classes: { Beat: "pos", Miss: "neg" } } },
+        { field: "eps_result", cellDataType: "text", hide: true }], sort: "report_date:asc" });
+    var kCells = [].map.call(kHost.querySelectorAll("tbody tr"), function (tr) { return tr.children[2]; });
+    ok(/\bpos\b/.test(kCells[0].className) && kCells[0].textContent === "5.66" && /\bneg\b/.test(kCells[1].className),
+      "earnings calendar: a beat figure green, a miss red, the number as formatted");
+    ok(!/\b(pos|neg)\b/.test(kCells[2].className) && /\bnull\b/.test(kCells[3].className), "earnings calendar: in line uncoloured, no figure blank");
 
     var origFetch = window.fetch, served = [];
     window.fetch = function (u, o) {

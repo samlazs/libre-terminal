@@ -340,6 +340,15 @@ else:
     check("nasdaq_markets_movers_nasdaq_obb" not in [w for t in next(d for d in dashes if d["id"] == "d:markets")["tabs"] for w in _wids(t)],
           "Markets Summary no longer repeats the movers trio")
     check(_wids(_tab("d:markets", "news-calendar")) == ["x_news", "x_econ_calendar"], "Markets Summary > News & Calendar: monitor and economic calendar (Investing.com) only")
+    _corp = _tab("d:eq-calendar", "corporate")
+    _earn_m = (out["concepts"].get("equity.earnings_calendar") or {}).get("members", [])
+    _earn = [(m["b"], m["w"]) for m in _earn_m]
+    check(_wids(_corp)[:1] == ["x_earnings_calendar"] and not any(w.startswith("equity_calendar_earnings") for w in _wids(_corp))
+          and _earn == [("x", "x_earnings_calendar"), ("v5", "equity_calendar_earnings_nasdaq_obb")],
+          f"Calendars & Events > Corporate: the Investing.com earnings calendar first, Nasdaq only in its Source menu ({_wids(_corp)[:3]}, {_earn})")
+    check(len(_earn_m) == 2 and _earn_m[1].get("p") == {"start_date": "@days:0", "end_date": "@days:7"}
+          and set(_earn_m[1].get("dp") or []) >= {"country", "window", "day"},
+          f"Nasdaq picked from the Source menu opens on the next 7 days and drops the Investing.com-only params: {_earn_m[1:]}")
     _mk_eq = _tab("d:markets", "equities")
     check([(it["widgetId"], it["params"].get("preset")) for it in _mk_eq["items"][:3]] == [("x_board", "global_indices"), ("x_perf_bars", "us_sectors"), ("x_board", "volatility")]
           and "themes" not in [it["params"].get("preset") for it in _mk_eq["items"]]
