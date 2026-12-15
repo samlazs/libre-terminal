@@ -2132,7 +2132,7 @@
     agy: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "claude-opus-5-5", "claude-sonnet-5-5"],
     gemini: ["gemini-2.5-pro", "gemini-2.5-flash"],
     opencode: [],
-    "codex-acp": []
+    codex: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
   };
   var EFFORT_LABELS = { "": "CLI default", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
   function aiTab(host, goKeys) {
@@ -2181,7 +2181,7 @@
         sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Model"), cModel, cPick]));
         sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Effort"), cEffort,
           el("span", { class: "muted small" }, "Passed to CLIs that support model / reasoning effort; ignored otherwise.")]));
-        sec.appendChild(el("div", { class: "muted small" }, "Runs the unmodified local CLI over its official protocol (ACP or Claude Code print mode) using your own sign-in. Nothing connects until you allow a provider below."));
+        sec.appendChild(el("div", { class: "muted small" }, "Runs the unmodified local CLI over its official protocol (ACP, Codex app-server or Claude Code print mode) using your own sign-in. Nothing connects until you allow a provider below."));
       } else if (cfg.mode === "local") {
         var prov = el("select", null, (st.local_providers || ["ollama", "lmstudio"]).map(function (p) { return el("option", { value: p }, LOCAL_LABEL[p] || p); }));
         prov.value = cfg.local_provider || "ollama";

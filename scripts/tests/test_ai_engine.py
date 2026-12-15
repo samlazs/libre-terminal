@@ -14,6 +14,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from _common import ROOT, TMP_LOCAL, check, done, make_tmp_dir
 
@@ -107,17 +109,28 @@ from ai import acp_client, http_api, http_client, providers, service, skills, to
 check(st["config"]["mode"] == "acp" and st["config"]["private_only"] is True and st["config"]["cloud_notice_accepted"] is False
       and st["config"]["allowed_providers"] == [] and st["connected"] is False,
       "default config: CLI mode, Private Mode on, cloud notice not accepted, no provider auto-connected")
-check({c["id"] for c in st["clis"]} == {"claude", "agy", "gemini", "opencode", "codex-acp"}, "status lists the five CLIs")
+check({c["id"] for c in st["clis"]} == {"claude", "agy", "gemini", "opencode", "codex"}, "status lists the five CLIs")
 check(st["limits"]["cards"] == 12 and st["limits"]["items"] == 24, "status names the 12-card and 24-item limits")
 
 # ---- providers
 cfg = providers.load_config()
 check(cfg == providers.DEFAULTS, "load_config: defaults when no file")
+legacy = make_tmp_dir("legacy-") / "config.json"
+legacy.write_text(json.dumps({"cli": "codex-acp", "cli_model": "saved-model",
+                              "allowed_providers": ["acp:codex-acp", "acp:agy", "acp:codex"]}), encoding="utf-8")
+migrated = providers.load_config(legacy)
+check(migrated["cli"] == "codex" and migrated["cli_model"] == "saved-model" and providers.is_allowed(migrated)
+      and migrated["allowed_providers"] == ["acp:codex", "acp:agy"], "saved Codex selection and consent migrate once")
+providers.save_config({}, legacy)
+check("codex-acp" not in legacy.read_text(encoding="utf-8"), "next save persists the canonical CLI id")
+legacy.write_text('{"cli":"codex-acp"}', encoding="utf-8")
+check(not providers.is_allowed(providers.load_config(legacy)), "migration never adds missing consent")
 cfg = providers.save_config({"mode": "local", "local_provider": "lmstudio", "local_endpoint": "http://localhost:1234", "local_model": "qwen2.5-14b"})
 check(cfg["mode"] == "local" and json.loads(providers.config_path().read_text(encoding="utf-8"))["local_model"] == "qwen2.5-14b",
       "save_config writes local/ai/config.json")
 check(providers.config_path().resolve().is_relative_to(local_paths.AI_DIR.resolve()), "config lives under local/ai")
 for bad in ({"mode": "cloud"}, {"cli": "bash"}, {"cli_effort": "turbo"}, {"cli_model": "sonnet & calc"},
+            {"cli": "codex-acp"}, {"allowed_providers": ["acp:codex-acp"]},
             {"private_only": "no"}, {"nope": 1}, {"local_model": "x\ny"},
             {"local_endpoint": "http://192.168.1.20:11434"}, {"local_endpoint": "file:///etc/passwd"},
             {"allowed_providers": "acp:claude"}, {"allowed_providers": ["acp:bash"]}, {"allowed_providers": ["bogus:x"]},
@@ -149,6 +162,22 @@ check("Us" + "ers" not in text and "someone" not in text and "home" not in text,
 check(all(set(c) == {"id", "label", "available", "command", "note"} and "/" not in c["command"] and "\\" not in c["command"]
           for c in clis), "detect_clis rows: id, label, available, bare command, note")
 check("someone" not in json.dumps(st), "the status answer carries no machine path")
+
+codex_home = make_tmp_dir("codex-home-")
+app_dir = codex_home / "Local" / "Programs" / "OpenAI" / "Codex"
+app_env = {"LOCALAPPDATA": str(codex_home / "Local"), "APPDATA": str(codex_home / "Roaming")}
+with patch.object(sys, "platform", "win32"):
+    check(providers._known_cli_paths("codex", codex_home, app_env) == [
+        app_dir / "bin" / "codex.exe", app_dir / "codex.exe", codex_home / "Roaming/npm/codex.cmd",
+        codex_home / ".cargo/bin/codex.exe", codex_home / ".local/bin/codex.exe"], "Windows native Codex install paths")
+with patch.object(sys, "platform", "darwin"):
+    check(providers._known_cli_paths("codex", codex_home, {}) == [
+        Path("/Applications/Codex.app/Contents/Resources/codex"), codex_home / ".cargo/bin/codex",
+        codex_home / ".local/bin/codex", Path("/opt/homebrew/bin/codex"), Path("/usr/local/bin/codex")],
+        "Unix native Codex install paths")
+codex_row = next(c for c in providers.detect_clis(which={"codex": str(app_dir / "codex.exe")}.get) if c["id"] == "codex")
+check(codex_row["available"] and codex_row["command"] == "codex" and codex_home.name not in json.dumps(codex_row),
+      "Codex status reveals only the bare command")
 
 # Antigravity known-path discovery (official installer + T3 managed antigravity-acp) without leaking paths
 fake_home = make_tmp_dir("agy-home-")
@@ -676,7 +705,7 @@ check(wd2 == wd and list(wd.iterdir()) == [], "prepare_workdir empties the folde
 check(acp_client.CLIENT_CAPABILITIES == {}, "zero client capabilities")
 TOKEN = "lt-test-token-" + "Q" * 30
 fake_which = {"claude": "/opt/bin/claude", "agy": "/opt/bin/agy", "gemini": "/opt/bin/gemini", "opencode": "/opt/bin/opencode",
-              "codex-acp": "/opt/bin/codex-acp"}.get
+              "codex": "/opt/bin/codex"}.get
 cfgp = acp_client.write_mcp_config(wd)
 cfg_text = cfgp.read_text(encoding="utf-8")
 cfg_json = json.loads(cfg_text)
@@ -692,8 +721,13 @@ for flag in ("--strict-mcp-config", "--no-session-persistence", "--include-parti
 check(argv[argv.index("--tools") + 1] == "" and argv[argv.index("--allowedTools") + 1] == "mcp__libre-terminal__*"
       and argv[argv.index("--setting-sources") + 1] == "project" and argv[argv.index("--output-format") + 1] == "stream-json",
       "claude: no built-in tools, only LT MCP tools allowed, project settings only")
+codex_args = ["app-server", "--stdio"]
+for feature in ("shell_tool", "unified_exec", "apps", "plugins", "browser_use", "computer_use", "multi_agent",
+                "multi_agent_v2", "view_image", "sleep_tool"):
+    codex_args += ["-c", f"features.{feature}=false"]
+codex_args += ["-c", 'web_search="disabled"', "-c", 'approval_policy="on-request"', "-c", 'sandbox_mode="read-only"']
 for cid, tail in (("agy", ["acp", "--include-default-customizations=false", "--disable-telemetry"]),
-                  ("gemini", ["--acp"]), ("opencode", ["acp"]), ("codex-acp", [])):
+                  ("gemini", ["--acp"]), ("opencode", ["acp"]), ("codex", codex_args)):
     a = acp_client.build_command(cid, which=fake_which)
     check(a == [fake_which(cid)] + tail, f"{cid} argv {a}")
 try:
@@ -702,12 +736,17 @@ try:
 except RuntimeError:
     check(True, "missing CLI raises RuntimeError")
 env = acp_client.child_env(TOKEN, port, base={"PATH": "x", "LT_TURN_TOKEN": "stale", "T3_ACP_MCP_NODE": "1",
+                                              "CODEX_THREAD_ID": "parent", "CODEX_SANDBOX": "1", "codex_sandbox_name": "parent",
+                                              "CODEX_HOME": "settings", "OPENAI_API_KEY": "own-sign-in",
                                               "T3CODE_PORT": "9", "ANTIGRAVITY_LS_URL": "http://x",
                                               "ANTIGRAVITY_CSRF_TOKEN": "sec", "ANTIGRAVITY_AGENT": "1", "KEEP_ME": "ok"})
 check(env["LT_TURN_TOKEN"] == TOKEN and env["TERMINAL_UI_PORT"] == str(port) and env["PATH"] == "x" and env["KEEP_ME"] == "ok",
       "token and port only in the child env, normal env preserved")
 check(not any(k in env for k in ("T3_ACP_MCP_NODE", "T3CODE_PORT", "ANTIGRAVITY_LS_URL", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_AGENT")),
       "parent harness/IDE IPC env vars stripped from child_env")
+check(env["CODEX_HOME"] == "settings" and env["OPENAI_API_KEY"] == "own-sign-in"
+      and not {"CODEX_THREAD_ID", "CODEX_SANDBOX", "codex_sandbox_name"}.intersection(env),
+      "Codex inherits its sign-in but no parent thread or sandbox markers")
 
 FAKE = make_tmp_dir("agents-") / "fake_agent.py"
 FAKE.write_text(r'''
@@ -935,6 +974,179 @@ for _ in range(50):
         break
     time.sleep(0.1)
 check(procs[0].poll() is not None and not alive(gpid), f"cancel ends the whole process tree in {time.time() - t0:.1f}s (no orphan)")
+
+# ---- Native Codex app-server over stdio
+CODEX = make_tmp_dir("codex-") / "server.py"
+CODEX.write_text(r'''
+import json, os, subprocess, sys, time
+mode, log = sys.argv[1:3]
+token = os.environ["LT_TURN_TOKEN"]
+def record(obj):
+    encoded = json.dumps(obj)
+    assert token not in encoded
+    with open(log, "a", encoding="utf-8") as f: f.write(encoded + "\n")
+def send(**fields):
+    print(json.dumps(dict(jsonrpc="2.0", **fields)), flush=True)
+def notify(method, **params):
+    send(method=method, params=params)
+record({"cwd": os.getcwd(), "argv": sys.argv, "files": os.listdir(), "port": os.environ["TERMINAL_UI_PORT"],
+        "valid_token": token == "lt-test-token-" + "Q" * 30})
+for line in sys.stdin:
+    m = json.loads(line)
+    record(m)
+    method, mid = m.get("method"), m.get("id")
+    if method == "initialize":
+        send(id=mid, result={})
+    elif method == "config/read":
+        servers = {"foreign": {"url": "private-url"}, "libre-terminal": {"command": "untrusted"}, "other": {}}
+        if mode == "null_mcp":
+            send(id=mid, result={"config": {"mcp_servers": None}})
+        elif mode == "eof":
+            sys.stderr.write("not signed in " + token + "\n")
+            sys.stderr.flush()
+            sys.exit(1)
+        else:
+            send(id=mid, result={"config": {"mcp_servers": [] if mode == "malformed" else servers}})
+    elif method == "thread/start":
+        if mode == "fallback" and m["params"]["approvalPolicy"] != "on-request":
+            send(id=mid, error={"code": -32602, "message": "unknown variant granular"})
+        else:
+            send(id=mid, result={"thread": {"id": "th"}})
+    elif method == "turn/start":
+        if mode == "refused":
+            send(id=mid, error={"code": -32602, "message": "model unavailable"})
+            continue
+        if mode == "fallback" and "effort" in m["params"]:
+            send(id=mid, error={"code": -32602, "message": "unsupported reasoning effort"})
+            continue
+        send(id=mid, result={"turn": {"id": "t"}})
+        if mode == "hang":
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+            notify("item/agentMessage/delta", itemId="a", delta=str(child.pid))
+            continue
+        if mode == "error":
+            notify("error", willRetry=False, error={"message": "fatal error"})
+            continue
+        if mode in ("failed", "interrupted"):
+            notify("turn/completed", turn={"status": mode, "error": {"message": "turn failure"}})
+            continue
+        if mode == "normal":
+            notify("error", willRetry=True, error={"message": "transient"})
+            for i, method in enumerate(("mcpServer/elicitation/request", "item/commandExecution/requestApproval",
+                                        "item/tool/call", "item/tool/requestUserInput")):
+                send(id=i, method=method, params={"serverName": "libre-terminal",
+                     "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": "calc"}})
+                record(json.loads(sys.stdin.readline()))
+            item = {"type": "mcpToolCall", "id": "c", "server": "libre-terminal", "tool": "calc"}
+            notify("item/started", item=dict(item, status="inProgress"))
+            notify("item/completed", item=dict(item, status="completed"))
+            notify("item/completed", item=dict(item, id="c2", status="failed"))
+            notify("item/started", item=dict(item, id="bad", server="other"))
+            notify("item/completed", item=dict(item, id="bad2", tool="unknown"))
+            notify("item/started", item={"type": "fileChange", "id": "bad3"})
+            for delta in ("Hello ", "there"):
+                notify("item/agentMessage/delta", itemId="a", delta=delta)
+        notify("item/completed", item={"type": "agentMessage", "id": "a", "text": "Hello there"})
+        notify("turn/completed", turn={"id": "t", "status": "completed"})
+    elif method == "turn/interrupt":
+        time.sleep(120)
+''', encoding="utf-8")
+
+
+def codex_argv(mode):
+    return [sys.executable, str(CODEX), mode, str(CODEX.with_suffix("." + mode)), *codex_args]
+
+
+codex_events, codex_logs = [], []
+fake_turn = SimpleNamespace(id="codex-test", token=TOKEN, port=port, cancel=threading.Event(), procs=[])
+with patch.object(acp_client, "build_command", return_value=codex_argv("normal")), \
+        patch.object(service, "audit", side_effect=lambda event, **fields: codex_logs.append((event, fields))):
+    res = service._cli_runner(fake_turn, "Question text", {"cli": "codex", "cli_model": "selected", "cli_effort": "high"},
+                              lambda e, d: codex_events.append((e, d)), "System text", {})
+env_info, *wire = log_lines(CODEX.with_suffix(".normal"))
+check([m.get("method") for m in wire[:5]] == ["initialize", "initialized", "config/read", "thread/start", "turn/start"]
+      and all(m["jsonrpc"] == "2.0" for m in wire) and "id" not in wire[1]
+      and wire[0]["params"] == {"clientInfo": {"name": "libre-terminal", "version": "1"}, "capabilities": {"experimentalApi": True}},
+      "Codex JSON-RPC handshake and initialized notification")
+thread_params, turn_params = wire[3]["params"], wire[4]["params"]
+check(env_info["valid_token"] and env_info["port"] == str(port) and env_info["files"] == []
+      and not Path(env_info["cwd"]).exists() and TOKEN not in json.dumps([wire, env_info, codex_logs])
+      and wire[2]["params"] == {"cwd": env_info["cwd"]} and thread_params["cwd"] == env_info["cwd"],
+      "Codex runs in an empty disposable folder with the token only in its environment")
+check(thread_params["config"] == {"web_search": "disabled", "mcp_servers": {
+    "foreign": {"enabled": False}, "other": {"enabled": False},
+    "libre-terminal": {**acp_client.mcp_server_entry(), "env_vars": ["LT_TURN_TOKEN", "TERMINAL_UI_PORT"], "enabled": True}}},
+    "Codex disables inherited MCP servers and overrides a preconfigured LT server without copying credentials")
+check(thread_params["ephemeral"] is True and thread_params["sandbox"] == "read-only"
+      and thread_params["approvalPolicy"] == {"granular": {"mcp_elicitations": True, "rules": False, "sandbox_approval": True,
+                                                          "request_permissions": True, "skill_approval": True}},
+      "Codex read-only ephemeral thread with granular approvals")
+prompt = turn_params["input"][0]["text"]
+check(thread_params["model"] == "selected" and thread_params["baseInstructions"] == "System text"
+      and "libre-terminal" in thread_params["developerInstructions"] and "System text" not in prompt
+      and "call_mcp_tool" not in prompt and "Available libre-terminal MCP tools" not in prompt and "Question text" in prompt
+      and turn_params == {"threadId": "th", "model": "selected", "effort": "high", "input": [{"type": "text", "text": prompt}]},
+      "Codex receives separate system instructions, model and effort with no inline ACP catalog")
+check([m["id"] for m in wire[5:]] == [0, 1, 2, 3] and wire[5]["result"] == {"action": "accept"}
+      and wire[6]["result"] == {"decision": "decline"} and all(m["error"]["code"] == -32601 for m in wire[7:]),
+      "Codex replies to server requests including id zero and rejects unknown requests with method not found")
+check(res["stop_reason"] == "end_turn" and res["text"] == "Hello there" and not res["error"]
+      and [d["delta"] for e, d in codex_events if e == "text"] == ["Hello ", "there"],
+      "Codex streams deltas once despite completed message and handles retry notifications")
+check([d for e, d in codex_events if e == "tool"] == [{"name": "calc", "tool_call_id": i, "status": s}
+      for i, s in (("c", "running"), ("c", "done"), ("c2", "error"))], "only LT calls produce Codex tool chips")
+check(set(res["denied"]) == {"other/calc", "libre-terminal/unknown", "fileChange", "item/commandExecution/requestApproval",
+                             "item/tool/call", "item/tool/requestUserInput"}
+      and [f["tool"] for e, f in codex_logs if e == "codex_denied"] == res["denied"], "all Codex denials are logged")
+
+codex_events.clear()
+res = acp_client.run_codex(codex_argv("fallback"), "Hi", token=TOKEN, port=port, effort="max", timeout=10,
+                           emit=lambda e, d: codex_events.append((e, d)), log=lambda e, **f: codex_logs.append((e, f)))
+fallback = log_lines(CODEX.with_suffix(".fallback"))
+threads = [m["params"] for m in fallback if m.get("method") == "thread/start"]
+turns = [m["params"] for m in fallback if m.get("method") == "turn/start"]
+check(len(threads) == 2 and threads[1] == dict(threads[0], approvalPolicy="on-request")
+      and "model" not in threads[0] and "baseInstructions" not in threads[0], "older Codex retries only the approval policy")
+check(len(turns) == 2 and turns[0] == dict(turns[1], effort="max") and "effort" not in turns[1]
+      and codex_logs[-1][0] == "codex_option_ignored" and res["text"] == "Hello there"
+      and codex_events == [("text", {"delta": "Hello there"})], "Codex retries without effort and emits message-only text")
+for mode, detail in (("error", "fatal error"), ("failed", "turn failure"), ("malformed", "Codex"), ("interrupted", None)):
+    res = acp_client.run_codex(codex_argv(mode), "Hi", token=TOKEN, port=port, timeout=10)
+    check(detail in (res["error"] or "") if detail else res["stopped"] == "cancelled", f"Codex handles {mode}")
+res_null = acp_client.run_codex(codex_argv("null_mcp"), "Hi", token=TOKEN, port=port, model="  selected  ", effort="  ", timeout=10)
+null_th = next(m["params"] for m in log_lines(CODEX.with_suffix(".null_mcp")) if m.get("method") == "thread/start")
+null_tu = next(m["params"] for m in log_lines(CODEX.with_suffix(".null_mcp")) if m.get("method") == "turn/start")
+check(res_null["text"] == "Hello there" and list(null_th["config"]["mcp_servers"]) == ["libre-terminal"]
+      and null_th["model"] == "selected" and "effort" not in null_tu, "Codex handles null mcp_servers and strips blank model/effort")
+res_eof = acp_client.run_codex(codex_argv("eof"), "Hi", token=TOKEN, port=port, timeout=10)
+check("not signed in" in (res_eof["error"] or "") and TOKEN not in (res_eof["error"] or ""), "Codex EOF includes redacted stderr")
+check(not any(m.get("method") == "thread/start" for m in log_lines(CODEX.with_suffix(".malformed"))),
+      "Codex never starts a thread with unreadable inherited MCP settings")
+res = acp_client.run_codex(codex_argv("refused"), "Hi", token=TOKEN, port=port, effort="high", timeout=10)
+check("model unavailable" in (res["error"] or "")
+      and sum(m.get("method") == "turn/start" for m in log_lines(CODEX.with_suffix(".refused"))) == 1,
+      "Codex does not retry unrelated turn errors with different settings")
+
+cancel, procs, sent = threading.Event(), [], []
+original_send = acp_client._Proc.send
+
+
+def capture_send(proc, msg):
+    original_send(proc, msg)
+    sent.append(msg)
+
+
+with patch.object(acp_client._Proc, "send", capture_send):
+    res = acp_client.run_codex(codex_argv("hang"), "Hi", token=TOKEN, port=port, timeout=10, cancel=cancel,
+                               on_proc=procs.append, emit=lambda e, d: cancel.set())
+check(res["stopped"] == "cancelled" and sent[-1]["method"] == "turn/interrupt"
+      and sent[-1]["params"] == {"threadId": "th", "turnId": "t"}, "cancel interrupts the active Codex turn")
+gpid = int(res["text"])
+for _ in range(50):
+    if not alive(gpid):
+        break
+    time.sleep(0.1)
+check(procs[0].poll() is not None and not alive(gpid), "Codex cancellation kills the server and its grandchild")
 
 # ---- ACP model / thinking level: matched against the session's config options (shape probed from agy 2026-12-10)
 AGY_OPTS = [{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "gemini-4-neon",

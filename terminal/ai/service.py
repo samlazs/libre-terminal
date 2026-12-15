@@ -474,11 +474,11 @@ def _http_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dic
 
 def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict, *, context: dict | None = None) -> dict:
     cli_id = cfg.get("cli") or "claude"
-    is_stream = (providers.CLIS.get(cli_id) or {}).get("kind") == "stream-json"
+    separate_system = (providers.CLIS.get(cli_id) or {}).get("kind") in ("stream-json", "codex")
     chat = "\n".join(f"{m['role']}: {m['content']}" for m in _history(ws, message)[:-1])
     dyn = _dynamic_system(ws, message, context)
     cblk = context_block(context)
-    if is_stream:
+    if separate_system:
         cli_hint = "Use only the libre-terminal MCP tools."
         body = (cli_hint + "\n\n" + dyn
                 + (f"\n\nEarlier in this workspace:\n{chat}" if chat else "")
@@ -502,7 +502,7 @@ def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict
                 + f"\n\nQuestion: {message}")
         prompt = cli_hint + "\n\n" + system + "\n\n" + body
     kw = {"which": CLI_WHICH} if CLI_WHICH else {}
-    if is_stream:
+    if separate_system:
         kw["system_prompt"] = system
     try:
         res = acp_client.run_cli(cli_id, prompt, token=turn.token, port=int(turn.port or 0), emit=emit,

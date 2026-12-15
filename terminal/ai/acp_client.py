@@ -1,5 +1,5 @@
 """Workspace turns through an unmodified local CLI: Agent Client Protocol over stdio (agy acp, gemini --acp,
-opencode acp, codex-acp) or Claude Code's stream-json print mode.
+opencode acp), Codex app-server over stdio or Claude Code's stream-json print mode.
 
 Containment:
   * the CLI runs in an empty folder outside the project and install tree (so no .git, AGENTS.md or local/ above it
@@ -66,9 +66,9 @@ _MCP_TITLE_RE = re.compile(r"^MCP\s+Tool\s+", re.I)
 _MCP_SCHEMA_PATH_RE = re.compile(r"/mcp/(?:libre-terminal|libre_terminal)/(?:[A-Za-z0-9_.-]+\.json|instructions\.md)$", re.I)
 _TRAIL_ARGS_RE = re.compile(r"\s*\([^)]*\)$")
 _ACP_STATUS = {"pending": "pending", "in_progress": "running", "completed": "done", "failed": "error", "cancelled": "error"}
-_STRIP_ENV_PREFIXES = ("T3_ACP_MCP_", "T3CODE_", "ANTIGRAVITY_LS_")
+_STRIP_ENV_PREFIXES = ("T3_ACP_MCP_", "T3CODE_", "ANTIGRAVITY_LS_", "CODEX_SANDBOX")
 _STRIP_ENV_EXACT = frozenset({
-    "LT_TURN_TOKEN", "TERMINAL_UI_PORT",
+    "LT_TURN_TOKEN", "TERMINAL_UI_PORT", "CODEX_THREAD_ID",
     "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID",
     "ANTIGRAVITY_SOURCE_METADATA", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_AGENTAPI_EXE",
 })
@@ -369,6 +369,27 @@ def permission_decision(params) -> tuple:
     return allowed, {"outcome": {"outcome": "selected", "optionId": choice}}
 
 
+def _codex_lt_tool(server, tool) -> bool:
+    return isinstance(server, str) and server in _LT_SERVERS and isinstance(tool, str) and tool in _KNOWN_LT_TOOLS
+
+
+def codex_approval_decision(method, params) -> tuple[bool, dict | None]:
+    """Only approve a structured MCP tool approval. Unknown requests get JSON-RPC method not found."""
+    if method == "mcpServer/elicitation/request":
+        params = params if isinstance(params, dict) else {}
+        meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+        allowed = (meta.get("codex_approval_kind") == "mcp_tool_call"
+                   and _codex_lt_tool(params.get("serverName"), meta.get("tool_name")))
+        return allowed, {"action": "accept" if allowed else "decline"}
+    if method in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval"):
+        return False, {"decision": "decline"}
+    if method in ("execCommandApproval", "applyPatchApproval"):
+        return False, {"decision": {"denied": {"rejection": "Only libre-terminal MCP tools are permitted."}}}
+    if method == "item/permissions/requestApproval":
+        return False, {"permissions": {}}
+    return False, None
+
+
 # ------------------------------------------------------------------ the process plumbing
 class _Proc:
     def __init__(self, argv, env, cwd):
@@ -618,6 +639,177 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
     return {"text": "".join(text), "stop_reason": stop_reason, "stopped": stopped, "denied": denied, "error": error}
 
 
+def _codex_thread_params(inherited, cwd, model, system_prompt):
+    """Override inherited MCP servers by name without copying their settings or credentials."""
+    servers = {name: {"enabled": False} for name in inherited}
+    servers[MCP_NAME] = {**mcp_server_entry(), "env_vars": ["LT_TURN_TOKEN", "TERMINAL_UI_PORT"], "enabled": True}
+    params = {
+        "cwd": str(cwd), "ephemeral": True, "sandbox": "read-only",
+        "approvalPolicy": {"granular": {"mcp_elicitations": True, "rules": False, "sandbox_approval": True,
+                                       "request_permissions": True, "skill_approval": True}},
+        "config": {"mcp_servers": servers, "web_search": "disabled"},
+        "developerInstructions": ("Use only the libre-terminal MCP tools. Never run commands, access files, "
+                                  "browse the web or use other tools."),
+    }
+    if system_prompt:
+        params["baseInstructions"] = system_prompt
+    if model:
+        params["model"] = model
+    return params
+
+
+def run_codex(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cancel=None, timeout: float = TURN_TIMEOUT,
+              log=_noop, on_proc=_noop, cwd: Path | None = None, model: str = "", effort: str = "",
+              system_prompt: str = "") -> dict:
+    """One ephemeral app-server turn. Service server requests even while waiting for handshake replies."""
+    cwd = cwd or prepare_workdir()
+    model, effort = (model or "").strip(), (effort or "").strip()
+    p = _Proc(argv, child_env(token, port), cwd)
+    deadline = time.monotonic() + timeout
+    text, denied, streamed = [], [], set()
+    stopped = error = stop_reason = thread_id = turn_id = None
+    request_id = 0
+    pending = None
+    sent = {}
+
+    def request(method, params):
+        # One outstanding client request at a time. Server request ids are independent.
+        nonlocal request_id, pending, sent
+        request_id += 1
+        pending, sent = method, params
+        p.send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+
+    def message(err):
+        detail = err.get("message") if isinstance(err, dict) else err
+        s = str(detail or "Unknown error")
+        return redact.redact(s.replace(token, "[redacted]") if token else s)[:300]
+
+    def report_denial(method, name):
+        denied.append(message(name)[:120])
+        log("codex_denied", method=message(method), tool=denied[-1])
+
+    def stream(delta):
+        if isinstance(delta, str) and delta:
+            text.append(delta)
+            emit("text", {"delta": delta})
+
+    try:
+        on_proc(p.proc)
+        request("initialize", {"clientInfo": {"name": "libre-terminal", "version": "1"},
+                               "capabilities": {"experimentalApi": True}})
+        while True:
+            what, line = p.next_line(cancel, deadline)
+            if what != "line":
+                if what == "eof":
+                    error = "Codex ended before answering." + (f" {message(p.stderr[-1])}" if p.stderr else "")
+                else:
+                    stopped = what
+                break
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            method, mid = msg.get("method"), msg.get("id")
+            params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+            if method and mid is not None:
+                allowed, result = codex_approval_decision(method, params)
+                if not allowed:
+                    report_denial(method, method)
+                reply = {"jsonrpc": "2.0", "id": mid}
+                if result is None:
+                    reply["error"] = {"code": -32601, "message": "Method not available."}
+                else:
+                    reply["result"] = result
+                p.send(reply)
+                continue
+            if not method and mid == request_id and pending:
+                if "error" in msg:
+                    detail = message(msg["error"])
+                    if (pending == "thread/start" and isinstance(sent["approvalPolicy"], dict)
+                            and any(k in detail.lower() for k in ("granular", "approvalpolicy", "approval policy"))):
+                        request(pending, dict(sent, approvalPolicy="on-request"))
+                        continue
+                    if pending == "turn/start" and "effort" in sent and re.search("effort|reasoning", detail, re.I):
+                        log("codex_option_ignored", method=pending, option="effort", message=detail)
+                        request(pending, {k: v for k, v in sent.items() if k != "effort"})
+                        continue
+                    error = f"Codex refused {pending}: {detail}"
+                    break
+                res = msg.get("result") or {}
+                if pending == "initialize":
+                    p.send({"jsonrpc": "2.0", "method": "initialized"})
+                    request("config/read", {"cwd": str(cwd)})
+                elif pending == "config/read":
+                    config = res.get("config")
+                    inherited = config.get("mcp_servers") if isinstance(config, dict) else False
+                    if inherited is None:
+                        inherited = {}
+                    if not isinstance(inherited, dict):
+                        error = "Codex returned unreadable MCP settings. No thread was started."
+                        break
+                    request("thread/start", _codex_thread_params(inherited, cwd, model, system_prompt))
+                elif pending == "thread/start":
+                    thread_id = res["thread"]["id"]
+                    turn = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}]}
+                    if model:
+                        turn["model"] = model
+                    if effort:
+                        turn["effort"] = effort
+                    request("turn/start", turn)
+                elif pending == "turn/start":
+                    turn_id = res["turn"]["id"]
+                    pending = None
+                continue
+            if method == "turn/started":
+                turn_id = params["turn"]["id"]
+            elif method == "item/agentMessage/delta" and params.get("delta"):
+                streamed.add(params.get("itemId"))
+                stream(params["delta"])
+            elif method in ("item/started", "item/completed"):
+                item = params.get("item") or {}
+                kind, iid = item.get("type"), item.get("id")
+                if kind == "mcpToolCall":
+                    server, tool = item.get("server"), item.get("tool")
+                    if not _codex_lt_tool(server, tool):
+                        report_denial(method, f"{server}/{tool}")
+                        continue
+                    status = {"inProgress": "running", "completed": "done", "failed": "error"}.get(item.get("status"))
+                    ev = {"name": tool, "status": status or ("running" if method == "item/started" else "done")}
+                    if iid:
+                        ev["tool_call_id"] = str(iid)[:80]
+                    emit("tool", ev)
+                elif kind == "agentMessage" and method == "item/completed":
+                    if not streamed or (iid and iid not in streamed and None not in streamed):
+                        stream(item.get("text"))
+                elif kind in ("commandExecution", "fileChange", "webSearch", "dynamicToolCall", "collabAgentToolCall",
+                              "imageView", "imageGeneration"):
+                    report_denial(method, kind)
+            elif method == "error" and not params.get("willRetry"):
+                error = "Codex reported an error: " + message(params.get("error"))
+                break
+            elif method == "turn/completed":
+                turn = params.get("turn") or {}
+                if turn.get("status") == "completed":
+                    stop_reason = "end_turn"
+                elif turn.get("status") == "interrupted":
+                    stop_reason = stopped = "cancelled"
+                else:
+                    error = "Codex turn failed: " + message(turn.get("error"))
+                break
+        if stopped == "cancelled" and not stop_reason and thread_id and turn_id:
+            try:
+                request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id})
+            except (OSError, ValueError):
+                pass
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        error = f"Codex could not be driven ({type(e).__name__})."
+    finally:
+        kill_tree(p.proc)
+    return {"text": "".join(text), "stop_reason": stop_reason, "stopped": stopped, "denied": denied, "error": error}
+
+
 def run_claude(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cancel=None, timeout: float = TURN_TIMEOUT,
                log=_noop, on_proc=_noop, cwd: Path | None = None) -> dict:
     """One prompt through Claude Code's print mode (stream-json): the prompt on stdin, text deltas streamed."""
@@ -686,6 +878,9 @@ def run_cli(cli_id: str, prompt: str, *, token: str, port: int, emit=_noop, canc
             return run_claude(argv, prompt, token=token, port=port, emit=emit, cancel=cancel, timeout=timeout, log=log,
                               on_proc=on_proc, cwd=cwd)
         argv = build_command(cli_id, which=which, model=model, effort=effort)
+        if spec.get("kind") == "codex":
+            return run_codex(argv, prompt, token=token, port=port, emit=emit, cancel=cancel, timeout=timeout, log=log,
+                             on_proc=on_proc, cwd=cwd, model=model, effort=effort, system_prompt=system_prompt)
         return run_acp(argv, prompt, token=token, port=port, emit=emit, cancel=cancel, timeout=timeout, log=log,
                        on_proc=on_proc, cwd=cwd, model=model, effort=effort)
     finally:

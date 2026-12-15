@@ -369,6 +369,28 @@ check(p.endswith("aapl-20241031.htm") and ex.endswith("a8-kex991.htm"), "index l
 res = tools.execute("sec_8k", {"symbol": "SAP.DE"}, tools.TurnContext("t", wid, port))
 check(res[2] and res[1]["error"]["kind"] == "not_covered", "sec_8k: a non-U.S. listing is not covered")
 
+# ---- Codex: only a structured approval for a known tool on the LT server may be accepted
+elicitation = "mcpServer/elicitation/request"
+meta = {"codex_approval_kind": "mcp_tool_call", "tool_name": "calc"}
+approval = {"serverName": "libre-terminal", "_meta": meta}
+for server_name in ("libre-terminal", "libre_terminal"):
+    check(acp_client.codex_approval_decision(elicitation, dict(approval, serverName=server_name)) == (True, {"action": "accept"}),
+          f"Codex accepts known LT tool on {server_name}")
+for invalid in (None, {}, {"_meta": meta}, dict(approval, serverName="libre-terminalX"), dict(approval, serverName=["libre-terminal"]),
+                dict(approval, _meta=None), dict(approval, _meta=["calc"]), dict(approval, _meta={"tool_name": "calc"}),
+                dict(approval, _meta=dict(meta, codex_approval_kind="form")), dict(approval, _meta=dict(meta, tool_name="shell")),
+                dict(approval, _meta=dict(meta, tool_name=["calc"])), {"serverName": "libre-terminal", "message": "Run calc"}):
+    check(acp_client.codex_approval_decision(elicitation, invalid) == (False, {"action": "decline"}),
+          f"Codex rejects malformed, spoofed or unrelated elicitation {invalid}")
+legacy_deny = {"decision": {"denied": {"rejection": "Only libre-terminal MCP tools are permitted."}}}
+for method, expected in (("item/commandExecution/requestApproval", {"decision": "decline"}),
+                         ("item/fileChange/requestApproval", {"decision": "decline"}),
+                         ("execCommandApproval", legacy_deny), ("applyPatchApproval", legacy_deny),
+                         ("item/permissions/requestApproval", {"permissions": {}}),
+                         ("item/tool/requestUserInput", None), ("item/tool/call", None), ("future/method", None)):
+    check(acp_client.codex_approval_decision(method, approval) == (False, expected),
+          f"Codex refuses {method} even with valid LT metadata")
+
 # ---- ACP: capability and permission escalation
 check(acp_client.CLIENT_CAPABILITIES == {}, "no fs / terminal capability is ever advertised")
 opts = [{"optionId": "y", "kind": "allow_once"}, {"optionId": "ya", "kind": "allow_always"}, {"optionId": "n", "kind": "reject_once"}]

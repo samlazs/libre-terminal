@@ -34,8 +34,16 @@ CLIS = {
                "note": "Agent Client Protocol over stdio; your own sign-in."},
     "opencode": {"label": "OpenCode", "exe": "opencode", "kind": "acp", "args": ["acp"],
                  "note": "Agent Client Protocol over stdio; your own provider settings."},
-    "codex-acp": {"label": "Codex (ACP adapter)", "exe": "codex-acp", "kind": "acp", "args": [],
-                  "note": "Agent Client Protocol adapter for Codex; your own sign-in."},
+    "codex": {"label": "Codex CLI", "exe": "codex", "kind": "codex",
+              "args": ["app-server", "--stdio",
+                       "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
+                       "-c", "features.apps=false", "-c", "features.plugins=false",
+                       "-c", "features.browser_use=false", "-c", "features.computer_use=false",
+                       "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false",
+                       "-c", "features.view_image=false", "-c", "features.sleep_tool=false",
+                       "-c", 'web_search="disabled"', "-c", 'approval_policy="on-request"',
+                       "-c", 'sandbox_mode="read-only"'],
+              "note": "Native Codex app-server over stdio using your own sign-in."},
 }
 LOCAL_PROVIDERS = {"ollama": ("Ollama", "http://127.0.0.1:11434", "/api/tags"),
                    "lmstudio": ("LM Studio", "http://127.0.0.1:1234", "/v1/models")}
@@ -170,6 +178,11 @@ def load_config(path: Path | None = None) -> dict:
     if not isinstance(raw, dict):
         return _defaults()
     known = {k: v for k, v in raw.items() if k in DEFAULTS}
+    # Only saved settings may use the retired adapter id. Validation also deduplicates the allowlist.
+    if known.get("cli") == "codex-acp":
+        known["cli"] = "codex"
+    if isinstance(known.get("allowed_providers"), list):
+        known["allowed_providers"] = ["acp:codex" if k == "acp:codex-acp" else k for k in known["allowed_providers"]]
     try:
         return validate(known)
     except ValueError:
@@ -267,8 +280,10 @@ def _known_cli_paths(cli_id: str, home: Path | None = None, env: dict | None = N
             return [npm_bin / "gemini.cmd", local_bin / "gemini.exe"]
         if cli_id == "opencode":
             return [home / ".opencode" / "bin" / "opencode.exe", local_bin / "opencode.exe", npm_bin / "opencode.cmd"]
-        if cli_id == "codex-acp":
-            return [npm_bin / "codex-acp.cmd", home / ".cargo" / "bin" / "codex-acp.exe", local_bin / "codex-acp.exe"]
+        if cli_id == "codex":
+            app = local_app / "Programs" / "OpenAI" / "Codex"
+            return [app / "bin" / "codex.exe", app / "codex.exe", npm_bin / "codex.cmd",
+                    home / ".cargo" / "bin" / "codex.exe", local_bin / "codex.exe"]
         return []
     exe = CLIS[cli_id]["exe"]
     common = [home / ".local" / "bin" / exe, Path("/opt/homebrew/bin") / exe, Path("/usr/local/bin") / exe]
@@ -279,8 +294,8 @@ def _known_cli_paths(cli_id: str, home: Path | None = None, env: dict | None = N
         return [home / ".local" / "bin" / "claude", home / ".claude" / "local" / "claude", *common[1:]]
     if cli_id == "opencode":
         return [home / ".opencode" / "bin" / "opencode", *common]
-    if cli_id == "codex-acp":
-        return [home / ".cargo" / "bin" / "codex-acp", *common]
+    if cli_id == "codex":
+        return [Path("/Applications/Codex.app/Contents/Resources/codex"), home / ".cargo" / "bin" / exe, *common]
     return common
 
 

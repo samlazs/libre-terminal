@@ -42,7 +42,7 @@ Nothing connects until you explicitly allow a provider in **Keys › AI Connecti
 | Mode | Supported providers | Where data goes |
 |---|---|---|
 | **Local model** | Ollama, LM Studio | Stays on your PC (**Local-Only Private Mode** is on by default) |
-| **Local CLI** | Claude Code, Gemini CLI, Antigravity CLI, OpenCode, Codex (ACP) | Uses your existing CLI sign-in inside an isolated temp folder with no disk or shell access |
+| **Local CLI** | Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, OpenCode | Uses your existing CLI sign-in inside an isolated temp folder with no disk or shell access |
 | **Own cloud key** | OpenRouter, OpenAI, Anthropic, Gemini, Groq, DeepSeek, custom HTTPS | Sent to your chosen provider under its terms; your key is encrypted locally with your Windows account |
 <!-- ai-providers-end -->
 
