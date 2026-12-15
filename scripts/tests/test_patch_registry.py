@@ -15,7 +15,7 @@ spec.loader.exec_module(rb)
 
 # ---- registry shape
 ids = [p.id for p in rb.PATCHES]
-check(len(ids) == len(set(ids)) == 67, f"67 patches with unique ids ({len(ids)})")
+check(len(ids) == len(set(ids)) == 68, f"68 patches with unique ids ({len(ids)})")
 titles = [p.title for p in rb.PATCHES]
 check(len(titles) == len(set(titles)) and all(t.strip() for t in titles), "titles are unique and non-empty")
 tree = ast.parse((ROOT / "scripts" / "run_backend.py").read_text(encoding="utf-8"))
@@ -27,7 +27,8 @@ crit = {p.id for p in rb.PATCHES if p.critical}
 check(crit == {"thread_offload", "fetch_cache", "blocking_route_offload", "yfinance_crumb_fix", "nasdaq_rate_limit_fix", "guard"},
       f"critical patches: thread offload, fetch cache, route offload, crumb fix, Nasdaq rate limit, guard ({crit})")
 pos = {pid: i for i, pid in enumerate(ids)}
-check(pos["fx_session_closes"] < pos["montreal_times"] and pos["tvchart_fix"] < pos["fx_chart_fix"] and ids[0] == "thread_offload",
+check(pos["fx_session_closes"] < pos["montreal_times"] and pos["tvchart_fix"] < pos["fx_chart_fix"]
+      and pos["cot_canada"] < pos["cot_semiweekly"] and ids[0] == "thread_offload",
       "install order kept where it matters")
 src = (ROOT / "scripts" / "run_backend.py").read_text(encoding="utf-8")
 af = src[src.index("def apply_fixes():"):src.index("def install_blocking_route_offload")]
@@ -98,8 +99,8 @@ code = ("import importlib.util,json,sys\n"
 r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300, cwd=ROOT)
 line = next((ln for ln in reversed((r.stdout or "").splitlines()) if ln.startswith("{")), None)
 res = json.loads(line) if line else {}
-check(res.get("n") == 67 and res.get("failed") == [], f"all 67 patches apply on .venv-v5 ({res}; {(r.stderr or '')[-300:]})")
-check(res.get("applied") == 70, f"70 applied lines (57 before the registry, plus the legend, quote day-change, historical end date, null close, SEC PIT, CFTC OIS policy path, Yahoo EPS estimates basis, shared standard parameter, Nasdaq calendar date, chart drawings, SEC filings cache, Richmond Fed sheet and RSS feed fixes) ({res.get('applied')})")
+check(res.get("n") == 68 and res.get("failed") == [], f"all 68 patches apply on .venv-v5 ({res}; {(r.stderr or '')[-300:]})")
+check(res.get("applied") == 71, f"71 applied lines (57 before the registry, plus the legend, quote day-change, historical end date, null close, SEC PIT, CFTC OIS policy path, Yahoo EPS estimates basis, shared standard parameter, Nasdaq calendar date, chart drawings, SEC filings cache, Richmond Fed sheet, RSS feed and COT semiweekly fixes) ({res.get('applied')})")
 check(res.get("unverified") == [], f"no patch is unverified on .venv-v5 ({res.get('unverified')})")
 
 done("test_patch_registry")

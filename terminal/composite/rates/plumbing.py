@@ -40,7 +40,7 @@ SRC_H8 = C.src("FRED", "H.8 loans to nondepository financial institutions, all c
                "https://fred.stlouisfed.org/series/LNFACBW027SBOG")
 SRC_FISCAL = C.src("U.S. Treasury Fiscal Data", "Treasury securities auctions data (auctions_query): results by auction",
                    "https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/")
-SRC_TFF = C.src("CFTC", "Traders in Financial Futures, futures only (weekly, positions as of Tuesday)",
+SRC_TFF = C.src("CFTC", "Traders in Financial Futures, futures only (CFTC report dates)",
                 "https://publicreporting.cftc.gov/Commitments-of-Traders/TFF-Futures-Only/gpe5-46if")
 
 
@@ -387,12 +387,12 @@ def ust_leveraged_funds(range="3Y", today=None, **_):
     lay = C._layout(True)
     lay["yaxis"].update(ticksuffix="k", zeroline=True, zerolinecolor=C.INK["muted"], zerolinewidth=1,
                         title={"text": "net contracts (thousands), short < 0", "font": {"size": 10}})
-    lay["annotations"] = [C._note(f"CFTC TFF, futures only, positions as of Tuesday · to {as_of}")]
+    lay["annotations"] = [C._note(f"CFTC TFF, futures only · latest report date {as_of}")]
     return {"data": traces, "layout": lay, "sources": [SRC_TFF], "as_of": as_of,
             "notes": ["Contracts, not risk: one Ultra bond contract carries several times the duration of a 2-year note."],
             "units": {"net_position": "contracts_k"},
             "convention": "leveraged funds long minus short, thousands of contracts, futures only, CFTC TFF",
-            "controls": {"freq": "weekly", "ranges": list(RANGES), "range": rng}}
+            "controls": {"freq": "semiweekly", "ranges": list(RANGES), "range": rng}}
 
 
 # ---------------------------------------------------------------- sources without fetching (composite.static_sources)

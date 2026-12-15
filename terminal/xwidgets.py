@@ -772,7 +772,7 @@ def _plumbing():
            "chart", "/x/auction_stress", [_p("term", "Term", "10-Year", "Original term of the security.", typ="tabs", options=pl.TERM_OPTIONS)],
            "Rates", ["U.S. Treasury Fiscal Data"], w=20, h=24, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "term", "kind": "param"}]),
         _w("x_ust_leveraged_funds", "Leveraged funds in Treasury futures (CFTC TFF)", "Leveraged funds long minus short in the 2-, 5-, 10-year, "
-           "Ultra 10-year, bond and Ultra bond futures, thousands of contracts (futures only, positions as of Tuesday). Below zero = net "
+           "Ultra 10-year, bond and Ultra bond futures, thousands of contracts (futures only, on CFTC TFF report dates). Below zero = net "
            "short, the futures leg of the cash-futures basis trade.",
            "chart", "/x/ust_leveraged_funds", [], "Positioning", ["CFTC"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
     ]

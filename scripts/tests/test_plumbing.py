@@ -186,8 +186,20 @@ try:
     # 543,465 - 3,110,381 = -2,566,916; 600,018 - 3,068,482 = -2,468,464 contracts
     check(ten["y"] == [-2566.916, -2468.464], f"10-year net = long - short, thousands of contracts: {ten['y']}")
     check(trace(out, "2-year")["y"] == [-1144.896], "2-year: 577,902 - 1,722,798 = -1,144,896")
-    check(out["units"] == {"net_position": "contracts_k"} and out["as_of"] == "2026-12-01", "unit and as_of (report date, Tuesday)")
+    check(out["units"] == {"net_position": "contracts_k"} and out["as_of"] == "2026-12-01", "unit and as_of (report date)")
+    check(out["controls"]["freq"] == "semiweekly" and "Tuesday" not in str(out), "TFF follows actual report dates")
     check("futures only" in out["convention"], "convention names the report")
+finally:
+    restore(saved)
+
+semiweekly = [dict(TFF[-1], report_date_as_yyyy_mm_dd=f"2026-12-{day}T00:00:00.000", lev_money_positions_long=str(longs))
+              for day, longs in [(14, 600000), (16, 650000)]]
+saved = patched(fake_json({"publicreporting.cftc.gov": semiweekly}))
+try:
+    out = pl.ust_leveraged_funds(range="3Y", today=dt.date(2026, 12, 18))
+    ten = trace(out, "10-year")
+    check(ten["x"] == ["2026-12-14", "2026-12-16"] and ten["y"] == [-2468.482, -2418.482], "TFF retains both reports in one week")
+    check(out["as_of"] == "2026-12-16" and "2026-12-16" in out["layout"]["annotations"][0]["text"], "TFF labels the Wednesday report")
 finally:
     restore(saved)
 

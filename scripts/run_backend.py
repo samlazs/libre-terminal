@@ -2468,6 +2468,12 @@ def install_cot_canada(applied: list):
     applied.append("COT currencies include the Canadian dollar")
 
 
+def install_cot_semiweekly(applied: list):
+    from cot_semiweekly import install
+
+    install(applied)
+
+
 _POLICY_PATH_UNDERLIERS = {
     "USD": ("FEDERAL FUNDS",),
     "EUR": ("EUROSTR", "ESTR"),
@@ -7050,6 +7056,7 @@ PATCHES = [
     Patch("tv_legend_change", "TradingView legend change from the previous close", install_tv_legend_change, targets=_targets("openbb-yfinance", "pywry")),
     Patch("chart_drawings", "TradingView drawings saved per ticker", install_chart_drawings, targets=_targets("openbb-yfinance", "pywry")),
     Patch("cot_canada", "COT Canadian dollar", install_cot_canada, targets=_targets("openbb-cftc")),
+    Patch("cot_semiweekly", "COT calendar windows and report spans", install_cot_semiweekly, targets=_targets("openbb-cftc")),
     Patch("cftc_ois_policy_path_fix", "CFTC OIS policy path periods and fresh pricing", install_cftc_ois_policy_path_fix, targets=_targets("openbb-cftc")),
     Patch("guard", "request guard (Host and Origin checks, redacted errors)", _install_guard_patch, critical=True, targets=_targets("uvicorn")),
 ]
