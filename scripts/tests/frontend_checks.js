@@ -508,6 +508,16 @@ window.__fcPromise = (async function (T) {
     // footer: data as-of from the envelope, generic notes and status
     ok(T.asOfText({ as_of: "2026-01-05" }, "10:00").text === "data as of 2026-01-05", "as_of date in the footer");
     ok(T.asOfText({ as_of: "2026-02-03T15:30:00Z" }, "10:00").text === "data as of 2026-02-03 15:30 UTC", "as_of datetime in UTC");
+    ok(T.asOfText({ as_of: "2026-12-14T10:30-05:00" }, "10:00").text === "data as of 2026-12-14 15:30 UTC", "offset converted to UTC");
+    ok(T.asOfText({ as_of: "2026-01-01 00:15:00+0530" }, "10:00").text === "data as of 2025-12-31 18:45 UTC", "UTC conversion crosses year boundary");
+    ok(T.asOfText({ as_of: "2026-01-01 00:15" }, "10:00").text === "data as of 2026-01-01 00:15", "no timezone invented");
+    var provenance = T.provenance({ as_of: "2026-12-14T10:30-05:00", sources: [{ name: "FRED", detail: "DGS10" }],
+      status: "partial", unit: "bp", notes: ["one leg missing"], convention: "Par yield" }, "2026-12-14T15:31:00Z");
+    var line = T.provenanceLine(provenance);
+    ok(provenance.asOf === "2026-12-14 15:30 UTC" && /FRED .DGS10./.test(line) && /Fetched 2026-12-14T15:31:00Z/.test(line)
+      && /bp/.test(line) && /Par yield/.test(line) && /partial/.test(line) && /one leg missing/.test(line), "provenance carries both dates, units, source and warning");
+    var noDate = T.provenance({ as_of_na: "No observations" }, "2026-12-14T15:31:00Z");
+    ok(noDate.asOf === null && /No observations/.test(T.provenanceLine(noDate)), "no observation date invented from fetch time");
     var na = T.asOfText({ as_of_na: "This answer has no dated data points." }, "10:00");
     ok(na.text === "updated 10:00" && /no dated/.test(na.title), "as_of_na: fetch time, with the reason as the title");
     ok(T.asOfText(null, "10:00").text === "updated 10:00", "a raw backend answer keeps the fetch time");
@@ -936,6 +946,7 @@ window.__fcPromise = (async function (T) {
       && rs.rateLimitKey("/api/v1/economy/gdp/nominal?provider=fred") === "",
       "isRateLimited matches Nasdaq and rateLimitKey separates oecd vs nasdaq");
     var foNorm = rs.fetchOptions(false, ac.signal), foForce = rs.fetchOptions(true, ac.signal);
+    ok(!rs.fetchOptions(true, ac.signal, true).headers, "scheduled card reloads leave provider TTLs in place");
     ok(rs.keepFor === undefined && !foNorm.headers && foForce.headers && foForce.headers["X-Terminal-Refresh"] === "1",
       "browser Cache API retired (no keepFor); forced refresh sends X-Terminal-Refresh: 1 while normal fetches send no extra header");
 
@@ -3713,6 +3724,9 @@ window.__fcPromise = (async function (T) {
       }
       ok(JSON.stringify(titles(csv, ",")) === JSON.stringify(shown()) && JSON.stringify(titles(copied, "\t")) === JSON.stringify(shown()),
         "news list: CSV and clipboard have exactly the visible headlines in order");
+      var tip = q(".as-of").title;
+      ok(/Source: Fixture · Data as of 2026-12-01 · Fetched .*Z/.test(tip) && csv.includes(tip) && copied.includes(tip),
+        "CSV and clipboard share the displayed answer's original provenance");
     }
     async function reload() { card.refresh(true); await new Promise(function (resolve) { setTimeout(resolve, 40); }); }
     try {

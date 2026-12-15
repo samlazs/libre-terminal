@@ -2,6 +2,7 @@
 (function (T) {
   "use strict";
   var el = T.el;
+  var receivedAt = new WeakMap();   // keep the original fetch time when another card reuses this answer
   var dataCache = new Map();   // url -> {t, json}
   var optCache = new Map();    // url -> Promise<options>
   var TTL = 120000, MAX_INLINE_PARAMS = 5;
@@ -253,8 +254,8 @@
     var asOf = ctx.asOf;
     if (asOf) {
       var latest = str0(info.latest), fetched = /^updated /.test(asOf.text);
-      foot.appendChild(el("span", { class: "as-of", title: (latest && fetched ? asOf.text + " · " : "") + (asOf.title || "") },
-        latest && fetched ? "latest " + latest : asOf.text));
+      var tip = ctx.provenance ? T.provenanceLine(ctx.provenance) : (latest && fetched ? asOf.text + " · " : "") + (asOf.title || "");
+      foot.appendChild(el("span", { class: "as-of", title: tip }, latest && fetched ? "latest " + latest : asOf.text));
     }
     if (!foot.childNodes.length) return;
     // the whole footer opens (and closes) the details: by mouse, or Tab then Enter / Space
@@ -290,7 +291,8 @@
     if (str0(info.text)) data.unshift(line("·", info.text));
     if (str0(env.cached)) data.push(line("·", env.cached));
     if (str0(env.delayed)) data.push(line("·", env.delayed));
-    if (ctx.asOf) data.push(line("·", ctx.asOf.text + (ctx.asOf.title ? " · " + ctx.asOf.title : "")));
+    if (ctx.provenance) data.push(line("·", T.provenanceLine(ctx.provenance)));
+    else if (ctx.asOf) data.push(line("·", ctx.asOf.text + (ctx.asOf.title ? " · " + ctx.asOf.title : "")));
     section("Data", data);
     var src = (ctx.sources || []).filter(function (s) { return s && s.name; }).map(function (s) {
       var u = s.url && T.safeUrl(s.url);
@@ -382,9 +384,9 @@
     return "";
   }
   function isRateLimited(url) { return !!rateLimitKey(url); }
-  function fetchOptions(force, signal) {
+  function fetchOptions(force, signal, scheduled) {
     // timeout 0: getJSON and postText bound the wait themselves (T.requestTimeout per route)
-    return force ? { signal: signal, headers: { "X-Terminal-Refresh": "1" }, timeout: 0 } : { signal: signal, timeout: 0 };
+    return force && !scheduled ? { signal: signal, headers: { "X-Terminal-Refresh": "1" }, timeout: 0 } : { signal: signal, timeout: 0 };
   }
   T._reqSlots = { acquire: acquire, release: release, slots: slots, rateLimitKey: rateLimitKey, isRateLimited: isRateLimited, fetchOptions: fetchOptions, max: MAX_PARALLEL };
   // Server CACHE_POLICY is now the sole authoritative persistent cache; remove any legacy browser Cache API store once on boot.
@@ -419,7 +421,7 @@
   }
   T._postText = postText;
 
-  async function getJSON(url, force, outerSignal) {
+  async function getJSON(url, force, outerSignal, scheduled) {
     var c = dataCache.get(url);
     if (!force && c && Date.now() - c.t < TTL) return c.json;
     var rlKey = rateLimitKey(url), slow = !!rlKey;
@@ -435,7 +437,7 @@
     var timer = setTimeout(function () { timedOut = true; ctl.abort(); }, timeoutMs);
     function relay() { ctl.abort(); }
     if (outerSignal) { if (outerSignal.aborted) ctl.abort(); else outerSignal.addEventListener("abort", relay); }
-    var fetchOpts = fetchOptions(force, signal);
+    var fetchOpts = fetchOptions(force, signal, scheduled);
     function throwHttpErr(resp, bodyTxt) {
       var err = T.httpError(resp.status, bodyTxt, errText(resp.status, bodyTxt));
       var subE = resp.headers && resp.headers.get("X-Terminal-Source");
@@ -528,6 +530,7 @@
       if (outerSignal) outerSignal.removeEventListener("abort", relay);
       release(host);
     }
+    if (json && typeof json === "object") receivedAt.set(json, new Date());
     if (json != null) dataCache.set(url, { t: Date.now(), json: json });
     if (dataCache.size > 150) dataCache.delete(dataCache.keys().next().value);
     return json;
@@ -599,6 +602,27 @@
     });
     if (!order.length) return "";
     return "Source: " + order.map(function (n) { var ids = by[n]; return n + (ids.length && ids.length <= 6 ? " (" + ids.join(", ") + ")" : ids.length ? " (" + ids.length + " series)" : ""); }).join(" · ");
+  };
+  /** Shared by the date pill, its details and text exports. Only copy declared fields. */
+  T.provenance = function (env, fetchedAt, sources, info) {
+    env = env || {}; info = info || {};
+    var date = T.asOfText(env, ""), list = sources || env.sources || [];
+    var notes = T.trustItems(env).map(function (i) { return i.text; });
+    var warnings = notes.concat(info.warn || [], env.warning, env.cached, env.delayed).filter(str0);
+    var axis = env.layout && env.layout.yaxis;
+    var unit = str0(env.unit) || str0(env.units) || (axis && !env.layout.yaxis2 && !env.layout.yaxis3 && str0(axis.ticksuffix)) || "";
+    return {
+      asOf: /^data as of /.test(date.text) ? date.text.slice(11) : null, fetchedAt: fetchedAt,
+      source: T.sourceLine(list) || (list.length ? "Source: " + T.sourceLabel(list) : ""),
+      unit: unit.trim(), status: str0(env.status) || (env.stale ? "stale" : env.fallback ? "fallback" : "ok"),
+      warnings: Array.from(new Set(warnings)),
+      meta: { undated: str0(env.as_of_na), currency: str0(env.currency), convention: str0(env.convention) || str0(info.conv) }
+    };
+  };
+  T.provenanceLine = function (p) {
+    return [p.source, p.asOf ? "Data as of " + p.asOf : p.meta.undated, "Fetched " + p.fetchedAt,
+      p.unit && "Unit " + p.unit, p.meta.currency, p.meta.convention, "Status " + p.status]
+      .concat(p.warnings).filter(Boolean).join(" · ").replace(/[\t\r\n]+/g, " ");
   };
   /** Which market a ticker trades in, for choosing a source that covers it. */
   T.marketOf = function (sym) {
@@ -1270,15 +1294,16 @@
     }
     /** Every card type's footer: sources, status and notes from the envelope, and the data's own as-of date. */
     // extra: a short visible text (string), or { text, warn, conv, count, details, latest } (T.renderFooter)
-    var stampEnv = null, stampAt = "", stampInfo = {};
+    var stampEnv = null, stampAt = null, stampInfo = {}, provenance = null;
     function stamp(extra) {
       foot.textContent = "";
       var env = lastEnvelope || lastJson;
       var info = typeof extra === "string" ? { text: extra } : (extra || {});
       // the fetch time is the answer's, not the moment a sort, a filter or a failed refresh redraws the footer
-      if (env !== stampEnv || !stampAt) { stampEnv = env; stampAt = T.mtlNow(); }
+      if (env !== stampEnv || !stampAt) { stampEnv = env; stampAt = receivedAt.get(env) || new Date(); }
       stampInfo = info;
-      T.renderFooter(foot, env, info, { asOf: T.asOfText(env, stampAt), sources: sources() });
+      provenance = T.provenance(env, stampAt.toISOString(), sources(), info);
+      T.renderFooter(foot, env, info, { asOf: T.asOfText(env, T.mtlParts(stampAt).slice(11, 16)), sources: sources(), provenance: provenance });
     }
     /** A footer cleared with the card's body: no details left behind from the previous answer. */
     function clearFoot() {
@@ -1302,8 +1327,8 @@
     }
     /** CSV and clipboard: the data, then a blank line and the source with the date (appended at the end, so pasting into Excel keeps the header row). */
     function withSource(text) {
-      var line = T.sourceLine(sources()) || ("Source: " + T.sourceLabel(sources()));
-      return line && line !== "Source: " ? text + "\r\n\r\n" + T.csvCell(line + "; retrieved " + T.isoDate(new Date()), ",") : text;
+      return provenance && stampEnv === (lastEnvelope || lastJson)
+        ? text + "\r\n\r\n" + T.csvCell(T.provenanceLine(provenance), ",") : text;
     }
     function exportItems() {
       var name = title.textContent || def.name, out = [], srcLine = T.sourceLine(sources());
@@ -1706,7 +1731,8 @@
             // a terminal view picks the document ({frame} or {message}); the frame then loads the backend's viewer directly,
             // since Firefox calls a redirected frame load cross-site and the backend's request guard refuses it
             message("load", "Loading…");
-            var fr = await T.request(frameSrc, { headers: { Accept: "application/json" }, signal: abort.signal, timeout: T.requestTimeout(frameSrc, false) });
+            var frameHeaders = Object.assign({ Accept: "application/json" }, fetchOptions(force, abort.signal, silent).headers);
+            var fr = await T.request(frameSrc, { headers: frameHeaders, signal: abort.signal, timeout: T.requestTimeout(frameSrc, false) });
             var ftxt = await fr.text().catch(function () { return ""; }), fj = null;
             try { fj = JSON.parse(ftxt); } catch (fe) { /* not JSON */ }
             if (my !== seq || !alive) return;
@@ -1844,14 +1870,14 @@
             if (!ft) throw new Error("The source returned nothing for this document. It may have moved; try another one from the list.");
             files = JSON.parse(ft);
           } else {
-            files = await getJSON(endpoint + qs(p), force, abort.signal);
+            files = await getJSON(endpoint + qs(p), force, abort.signal, silent);
           }
           if (my !== seq) return;
           slowRetries = 0;
           clearBody(); renderFiles(files); drawTools();
           return;
         }
-        var json = await getJSON(endpoint + qs(p), force, abort.signal);
+        var json = await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
         lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
         if (json && Array.isArray(json.sources)) answerSources = json.sources;
@@ -1866,7 +1892,7 @@
       } catch (e) {
         if (e && e.name === "AbortError") return;
         if (my !== seq || !alive) return;
-        if (e && Array.isArray(e.sources) && e.sources.length) { answerSources = e.sources; paintSource(); }
+        if (!quiet && e && Array.isArray(e.sources) && e.sources.length) { answerSources = e.sources; paintSource(); }
         var msg = e && e.message || String(e);
         if (quiet) { stamp(Object.assign({}, stampInfo, { warn: ["Auto-refresh failed: showing the previous data"].concat(stampInfo.warn || []) })); return; }
         if (msg === "TOO_LARGE") {

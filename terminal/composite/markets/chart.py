@@ -2,14 +2,33 @@
 
 from __future__ import annotations
 
-import bisect
 import datetime as dt
 import re
 
 import composite as C
 from redact import redact
 
-CHART_VIEWS = {"price", "pct", "ratio", "spread", "dd"}
+from ..core.comparison import Observation, compare as compare_point
+
+CHART_VIEWS = {"price", "pct", "ratio", "spread", "indicative", "dd"}
+
+
+VOL_INDICES = {"^VIX", "^VXN", "^VXD", "^VVIX", "^MOVE", "^VSTOXX"}
+
+
+def _spread_unit(sym, meta):
+    if C.is_yield(sym):
+        return "yield_pct"
+    if sym in C.FUTURES_UNITS:
+        return C.FUTURES_UNITS[sym]
+    if sym.startswith("FRED:"):
+        return ""
+    if sym in VOL_INDICES:
+        return "vol pts"
+    cur = (meta.get(sym) or {}).get("currency") or ""
+    if sym.startswith("^"):
+        return f"{cur} index points" if cur else ""
+    return cur
 
 
 def _clean_comp_error(err: str) -> str:
@@ -48,6 +67,9 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
     period = str(period or "1Y").upper()
     st = {s.lower() for s in C._split(studies)}
     log = "log" in st and view != "dd"
+    indicative = view == "indicative"
+    if indicative:
+        view = "spread"
     if view in ("ratio", "spread") and not others:
         raise C.CompositeError("Type a second symbol in 'Compare with' to plot a ratio or a spread.")
     today = dt.date.today()
@@ -71,9 +93,12 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
                 series[s] = f.result()
             except C.CompositeError as e:
                 errors.append(f"{s}: {e}")
-    if main not in series:
-        raise C.CompositeError("; ".join(errors))
-    others = [s for s in others if s in series]
+    if not series.get(main):
+        raise C.CompositeError("; ".join(errors) or f"No observations for {main}.")
+    if view in ("ratio", "spread") and not series.get(others[0]):
+        raise C.CompositeError(f"Could not load a comparison symbol to plot a {view} against {main}.")
+    others = [s for s in others if series.get(s)]
+    comparison_unit = ""
     unit = "weeks" if weekly else "days"
     traces, table, notes = [], {}, []
     yref = {}
@@ -161,7 +186,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             if before and pts[0][0] > iso:
                 pts = before[-1:] + pts             # base = last close before a non-trading start (as the boards), so the line starts at 0
             base = pts[0][4]
-            if not base:
+            if not base and not C.is_yield(s):
                 continue
             if C.is_yield(s):                     # a yield moves in basis points, not in percent of itself
                 ys = [round((r[4] - base) * 100, 1) for r in pts]
@@ -203,30 +228,37 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             notes.append("No drawdown for " + ", ".join(skipped) + " (not a price)")
         notes.append("Drawdown from the running high within the range")
     else:
-        if not others:
-            raise C.CompositeError(f"Could not load a comparison symbol to plot a {view} against {main}.")
         other = others[0]
-        o_dates = [r[0] for r in series[other]]
-        o_vals = [r[4] for r in series[other]]
+        if view == "spread":
+            need_meta = [s for s in (main, other) if not s.startswith("FRED:") and not C.is_yield(s)
+                         and s not in C.FUTURES_UNITS and s not in VOL_INDICES and (C.is_security(s) or s.startswith("^"))]
+            meta = C._meta(need_meta) if need_meta else {}
+            units = [_spread_unit(s, meta) for s in (main, other)]
+            if not units[0] or units[0] != units[1]:
+                raise C.CompositeError("Spread requires matching known units and quote currencies. Use Price to overlay.", kind="input")
+        else:
+            # A raw quote ratio is explicitly in units of the two named symbols, with no FX conversion.
+            units = ["quote", "quote"]
+            notes.append("Ratio of quoted levels (no currency conversion)")
+        left = {r[0]: Observation(r[4], units[0], r[0]) for r in main_rows}
+        right = {r[0]: Observation(r[4], units[1], r[0]) for r in series[other]}
         dates_all, vals_all = [], []
-        for r in main_rows:
-            j = bisect.bisect_right(o_dates, r[0]) - 1
-            if j < 0 or (dt.date.fromisoformat(r[0]) - dt.date.fromisoformat(o_dates[j])).days > 10:
-                continue
-            o, c4 = C.num(o_vals[j]), C.num(r[4])
-            if c4 is None or o is None:
-                continue
-            if view == "ratio":
-                if not o:
-                    continue
-                v = c4 / o
-            else:
-                v = c4 - o
-            dates_all.append(r[0])
-            vals_all.append(v)
+        for day in sorted(left.keys() & right.keys()):
+            point = compare_point(left[day], right[day], view)
+            if point["status"] == "ok":
+                dates_all.append(day)
+                vals_all.append(point["value"])
+                comparison_unit = point["unit"]
         if not dates_all:
-            raise C.CompositeError(f"{main} and {other} have no dates in common.")
-        name = f"{main} / {other}" if view == "ratio" else f"{main} − {other}"
+            raise C.CompositeError(f"{main} and {other} have no usable dates in common.")
+        name = f"{main} / {other}" if view == "ratio" else f"{main} − {other} ({comparison_unit})"
+        if indicative:
+            latest = compare_point(left[max(left)], right[max(right)], "spread", "indicative")
+            if latest["status"] == "indicative":
+                a, b = latest["inputDates"]
+                notes.append(f"Indicative {latest['value']:+.4g} {latest['unit']} · {main} {a} · {other} {b}")
+            elif latest["status"] == "unavailable":
+                notes.append("Indicative unavailable (more than one missed weekday or 72 hours)")
         pts = [(d, v) for d, v in zip(dates_all, vals_all) if d >= iso] or list(zip(dates_all, vals_all))[-2:]
         traces.append({"type": "scatter", "mode": "lines", "name": name, "x": [p[0] for p in pts], "y": [round(p[1], 6) for p in pts],
                        "line": {"width": 2, "color": C.PALETTE[0]}, "hovertemplate": "%{y:,.4~f}<extra>" + name + "</extra>"})
@@ -249,6 +281,8 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         if yref.get("y2bp"):
             lay["yaxis2"] = {"overlaying": "y", "side": "right", "ticksuffix": " bp", "showgrid": False, "zeroline": False, "automargin": True}
             lay["margin"]["r"] = 52
+    if view == "spread":
+        lay["yaxis"]["ticksuffix"] = " " + comparison_unit
     if view == "dd":
         lay["yaxis"]["ticksuffix"] = "%"
         lay["yaxis"]["zeroline"] = True

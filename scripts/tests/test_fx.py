@@ -217,7 +217,12 @@ try:
     fx_syms = [s for _, rows in c.BOARDS["fx"][1] for _, s in rows]
     base = market({"CAD": 1.01, "EUR": 0.99})
     c.history = lambda syms, start, interval="1d": c.PriceHistory({s: base.get(s) or [(D0, 1.0), (D1, 1.02)] for s in fx_syms})
-    board = {r.get("symbol"): r for r in c.board("fx")["results"] if r.get("symbol")}
+    saved_today = c._today
+    try:
+        c._today = lambda: dt.date.fromisoformat(D1)
+        board = {r.get("symbol"): r for r in c.board("fx")["results"] if r.get("symbol")}
+    finally:
+        c._today = saved_today
     r = board["CAD=X"]
     check(r["pair_pct"] < 0 < r["usd_pct"] and r["_fmt"]["pair_last"]["suffix"] == " USD/CAD", "board: USD/CAD down, CAD up, each in its own column")
     r = board["EURUSD=X"]

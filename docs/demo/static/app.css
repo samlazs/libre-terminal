@@ -215,7 +215,8 @@ body.grid-dragging iframe { pointer-events: none !important; }
 .pop.notes-pop { overflow-y: auto; }
 .w-foot .conv-note { color: var(--muted); }
 .w-foot .count-note { flex: none; white-space: nowrap; }
-.w-foot .as-of { margin-left: auto; flex: none; white-space: nowrap; }
+.w-foot .as-of { margin-left: auto; flex: none; white-space: nowrap; border-radius: 1em; padding: 0 6px; background: var(--surface-2); }
+.w-foot.has-details:hover .as-of { color: var(--text); box-shadow: inset 0 0 0 1px var(--hair); }
 .notes-head { padding: 6px 8px 2px; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .notes-head:first-child { padding-top: 2px; }
 .notes-item a { color: var(--accent); }

@@ -240,7 +240,7 @@ def enrich(rows, curve=None):
     days = sorted(curve or {})
     for r in rows:
         r.update({"ytm": None, "ytc": None, "ytw": None, "ytw_basis": None, "mod_duration": None, "convexity": None, "dv01": None,
-                  "g_spread": None, "g_basis": None, "benchmark": None, "benchmark_yield": None, "risk_basis": None})
+                  "g_spread": None, "g_basis": None, "benchmark": None, "benchmark_yield": None, "benchmark_date": None, "risk_basis": None})
         try:
             mat, settle = dt.date.fromisoformat(r["maturity"]), dt.date.fromisoformat(r["last_trade"])
         except (TypeError, ValueError):
@@ -263,6 +263,7 @@ def enrich(rows, curve=None):
             pts = sorted(curve[days[i - 1]])
             g = BM.interp(pts, left)                          # linear between the two par tenors around the maturity
             if g is not None:
+                r["benchmark_date"] = days[i - 1]
                 r["benchmark_yield"] = round(g, 3)
                 r["g_spread"] = round((y * 100 - g) * 100, 1)
                 r["g_basis"] = ("interpolated at the maturity" if pts[0][0] <= left <= pts[-1][0] else

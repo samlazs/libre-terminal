@@ -113,4 +113,15 @@ with sources():
 check(out["status"] == "partial" and any("OECD real GDP" in n for n in out["notes"]) and all(r.get("gdp_yoy") is None and r.get("gdp_q") is None for r in out["results"])
       and out["results"][0]["unemp"] == 0.044, f"OECD real GDP failed: partial, named, GDP blank, unemployment kept ({out.get('notes')})")
 fresh()
+with sources():
+    old_gdp = GDP
+    try:
+        GDP = {"United States": [("2025-04-01", 99)] + old_gdp["United States"][1:],
+               "Germany": [("2025-09-30", 100), ("2026-07-01", 102)]}
+        rows = {r["key"]: r for r in C.dispatch("country_monitor", {})["results"]}
+        check(rows["united_states"]["gdp_yoy"] is None, "five observations but no prior-year Q3: unavailable")
+        check(round(rows["germany"]["gdp_yoy"], 6) == 0.02, "same calendar quarter despite gaps and differing days")
+    finally:
+        GDP = old_gdp
+
 done("test_country_monitor")

@@ -85,5 +85,8 @@ def chart(currency="BTC", range="1Y", today=None, **_):
         lay["yaxis2"] = {"overlaying": "y", "side": "right", "showgrid": False, "zeroline": True, "automargin": True, "ticksuffix": " pts",
                          "title": {"text": "implied - realised", "font": {"size": 10}}}
     asof = max([p[-1][0] for p in (implied, real) if p])
-    lay["annotations"] = [C._note(f"{name} · UTC daily closes to {asof}")]
-    return {"data": traces, "layout": lay, "sources": SOURCES, "controls": {"freq": "daily", "ranges": list(RANGES), "range": rng}}
+    dates = [f"{label} {pts[-1][0]}" for label, pts in (("implied", implied), ("realised", real), ("gap", gap)) if pts]
+    if implied and real and not gap:
+        dates.append("gap unavailable (no common date)")
+    lay["annotations"] = [C._note(f"{name} · UTC daily closes · " + " · ".join(dates))]
+    return {"as_of": asof, "data": traces, "layout": lay, "sources": SOURCES, "controls": {"freq": "daily", "ranges": list(RANGES), "range": rng}}

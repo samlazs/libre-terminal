@@ -166,6 +166,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "ytm": ("pct", "computed yield to maturity from the last-sale price: semiannual, 30/360, settled on the last trade date"),
         "ytc": ("pct", "computed yield to the first call date, call at 100 (par), same conventions as ytm"),
         "ytw": ("pct", "computed yield to worst: the lower of ytm and ytc (ytm for a bullet)"),
+        "benchmark_date": ("date", "Treasury observation on or before the trade, at most seven calendar days earlier"),
         "benchmark_yield": ("pct", "U.S. Treasury par curve (H.15) linearly interpolated at the remaining maturity"),
         "g_spread": ("bp", "computed ytm minus benchmark_yield"),
         "g_basis": ("text", "how benchmark_yield was taken: interpolated, or the curve's end tenor when the maturity lies outside it"),

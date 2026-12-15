@@ -173,9 +173,10 @@ check(near(r_he["chg"], -3.0) and near(r_he["chg_pct"], -3.0 / 82.88), "closed h
 
 fut_hist = c.PriceHistory({"BZ=F": bz_ser, "NG=F": ng_ser, "HE=F": he_ser})
 fut_hist.prev_close = {"BZ=F": ("2026-11-26", 90.64), "NG=F": ("2026-11-26", 3.658)}
-saved_f = c.history, c._meta
+saved_f = c.history, c._meta, c._today
 try:
     c.reset_runtime_caches()
+    c._today = lambda: dt.date(2026, 11, 26)
     c.history = lambda syms, start, interval="1d": fut_hist
     c._meta = lambda syms: {s: {"name": s, "currency": "USD"} for s in syms}
     bd = c.dispatch("board", {"symbols": "BZ=F,NG=F,HE=F"})
@@ -194,7 +195,7 @@ try:
     pf_map = {t["name"].split()[0]: t["y"][-1] for t in pf["data"]}
     check(pf_map["BZ=F"] == 1.236 and pf_map["NG=F"] == -1.777, f"performance 1D uses roll-free futures moves: {pf_map}")
 finally:
-    c.history, c._meta = saved_f
+    c.history, c._meta, c._today = saved_f
     c.reset_runtime_caches()
 
 # ---- Expired cache refetch keeps previously saved active settlement prev_close on disk (no roll-gap flip after close)

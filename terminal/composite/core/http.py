@@ -17,6 +17,7 @@ import urllib.request
 import composite as C
 
 from . import contract as _contract
+from .cache import REFRESH_SINCE
 
 # Backend ports: the launcher passes TERMINAL_V5_PORT / TERMINAL_V4_PORT when other ports are chosen.
 V5 = f"http://127.0.0.1:{os.environ.get('TERMINAL_V5_PORT') or 6900}/api/v1"
@@ -289,6 +290,8 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
     h = {"User-Agent": ua or pol["ua"], "Accept": "application/json" if parse == "json" else "*/*"}
     if is_local:
         h["X-Terminal-Pool"] = "x"
+        if REFRESH_SINCE.get() is not None and url.startswith(C.V5 + "/"):
+            h["X-Terminal-Refresh"] = "1"
     h.update(headers or {})
     req = urllib.request.Request(url, data=data, headers=h)
     ctx = C._ssl_context() if url.lower().startswith("https://") else None
@@ -323,6 +326,11 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
                     if headers_out is not None and getattr(r, "headers", None) is not None and hasattr(r.headers, "items"):
                         headers_out.update({k.lower(): v for k, v in r.headers.items()})
                     body = r.read()
+                    if is_local and getattr(r, "headers", None):
+                        stale = r.headers.get("X-Terminal-Stale")
+                        if stale:
+                            # A V5 fallback must not be saved as a fresh, complete dataset by an outer cache.
+                            C.note_partial([f"fresh observations ({stale})"])
             finally:
                 if pol["min_interval"]:
                     with _state_lock:

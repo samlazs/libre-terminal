@@ -30,6 +30,10 @@ try:
     c.api = lambda base, path, **kw: dv if path.startswith("deribit") else px
     c.cached = lambda key, ttl, fn: fn()
     out = cv.chart(currency="btc", range="3M", today=TODAY)
+    dv = dv[3:]
+    lag = cv.chart(currency="btc", range="3M", today=TODAY)
+    note = lag["layout"]["annotations"][0]["text"]
+    check(lag["as_of"] == "2026-11-18" and "gap 2026-11-16" in note and "realised 2026-11-18" in note, "gap has its own date")
 finally:
     c.api, c.cached = saved
 names = [t["name"] for t in out["data"]]

@@ -11,6 +11,7 @@ import time
 import urllib.parse
 
 import composite as C
+from ..core.cache import REFRESH_SINCE
 
 # ---------------------------------------------------------------- price history
 class PriceHistory(dict):
@@ -261,6 +262,8 @@ def history(symbols, start: dt.date, interval="1d"):
         bg_start = start_iso
         for s in symbols:
             st, ts, rows, divs, cstart = C._sym_hist_get(s, start_iso, interval)
+            if REFRESH_SINCE.get() is not None and st in ("fresh", "stale"):
+                st = "expired"  # fetch synchronously, keeping the prior close as a labelled failure fallback
             if st == "fresh":
                 out[s] = rows
                 if divs:
@@ -358,7 +361,11 @@ YIELD_SYMBOLS = {"^IRX", "^FVX", "^TNX", "^TYX"}
 
 
 def is_yield(symbol) -> bool:
-    return str(symbol or "").upper() in YIELD_SYMBOLS
+    # Public FRED CSV carries no metadata. Only named percentage-rate families qualify.
+    s = str(symbol or "").upper()
+    return s in YIELD_SYMBOLS or bool(re.fullmatch(
+        r"FRED:(?:D?GS(?:[12346]MO|1|2|3|5|7|10|20|30)|DFII(?:5|7|10|20|30)|"
+        r"IRLTLT01[A-Z]{2}M156N|DFF|FEDFUNDS|EFFR|SOFR|MORTGAGE(?:15|30)US|T10Y2Y|T10Y3M)", s))
 
 
 # FX. Yahoo quotes "JPY=X" as USD/JPY (yen per dollar: up = yen weaker) and "EURUSD=X" as EUR/USD (up = euro stronger).

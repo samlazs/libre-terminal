@@ -200,6 +200,11 @@ try:
     c._fred_points = lambda sid, start: [(f"{2023 + m // 12}-{m % 12 + 1:02d}-01", 5.0 + m / 10) for m in range(46)]
     c._ohlc = lambda symbol, start, interval: [[(dt.date.today() - dt.timedelta(days=399 - i)).isoformat(), 1, 1, 1, 100.0 + i, 10]
                                                for i in range(400)]
+    monthly = c._fred_points
+    c._fred_points = lambda sid, start: [("2026-12-11", 4.0 if sid == "DGS10" else 0.0), ("2026-12-14", 4.25 if sid == "DGS10" else 0.25)]
+    move = c.chart("FRED:DGS10", compare="FRED:DFII5", view="pct", period="MAX")
+    check(move["layout"]["yaxis"]["ticksuffix"] == " bp" and all(t["y"] == [0, 25] for t in move["data"]), "FRED yields: +25 bp including zero base")
+    c._fred_points = monthly
     mon = c.chart("FRED:LRUNTTTTCAM156S", period="1Y")
     names = [t.get("name") for t in mon["data"]]
     note = " ".join(a.get("text", "") for a in mon["layout"].get("annotations") or [])

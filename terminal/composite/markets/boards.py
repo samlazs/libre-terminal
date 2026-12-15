@@ -7,6 +7,8 @@ import datetime as dt
 
 import composite as C
 
+from ..core.comparison import Observation, compare
+
 # ---------------------------------------------------------------- board presets
 # preset -> [(section, [(label, yahoo symbol), ...]), ...]
 BOARDS = {
@@ -230,14 +232,17 @@ def board(preset="us_equity", symbols=None, **_):
 
 def _fx_columns(row, s, ser):
     """Currencies board: the pair as quoted and the currency against the dollar, each in a column that says so."""
-    row.update(pair_last=row["price"], pair_pct=ser[-1][1] / ser[-2][1] - 1, pair_ytd=C._ret(ser, "YTD"), usd_pct=None, usd_ytd=None)
+    last, prev = (Observation(v, "fx", d[:10], series=s) for d, v in (ser[-1], ser[-2]))
+    move = compare(last, prev, "change")["value"]
+    row.update(pair_last=row["price"], pair_pct=move / 100 if move is not None else None, pair_ytd=C._ret(ser, "YTD"), usd_pct=None, usd_ytd=None)
     pair = C.fx_pair(s)
     dp = C.price_decimals(row["price"])
     if 0.1 <= abs(row["price"]) < 1:          # pairs are quoted to the pip (0.6623 AUD/USD): the pair beside it needs the room
         dp = 4
     row["_fmt"]["pair_last"] = {"decimalPlaces": dp, "suffix": " " + C.fx_pair_label(s) if pair else ""}
     if pair and "USD" in pair:          # a cross and the dollar index are not a currency against the dollar
-        row.update(usd_pct=row["chg_pct"], usd_ytd=row["ytd"])
+        own = compare(last, prev, "reciprocal")["value"] if pair[0] == "USD" else move
+        row.update(usd_pct=own / 100 if own is not None else None, usd_ytd=row["ytd"])
 
 
 def null_warning(rows, share=0.5):
@@ -250,16 +255,16 @@ def null_warning(rows, share=0.5):
     return None
 
 
-STALE_ROW_DAYS = 4          # calendar days behind the newest row of the same board: a long weekend still passes
+STALE_ROW_DAYS = 4          # calendar days behind today or the newest row: a long weekend still passes
 
 
 def _mark_stale(rows):
-    """A row whose last bar is more than STALE_ROW_DAYS older than the newest row of its board (halted, delisted or a
+    """A row whose last bar is more than STALE_ROW_DAYS behind today or the newest row of its board (halted, delisted or a
     market on holiday) shows its last trade date in "stale" and no 1D change, which would be weeks old."""
     dates = [r["as_of"][:10] for r in rows if r.get("as_of")]
     if not dates:
         return rows
-    newest = dt.date.fromisoformat(max(dates))
+    newest = max(C._today(), dt.date.fromisoformat(max(dates)))
     for r in rows:
         if r.get("as_of") and (newest - dt.date.fromisoformat(r["as_of"][:10])).days > STALE_ROW_DAYS:
             r.update(stale=r["as_of"][:10], chg=None, chg_pct=None)
@@ -420,7 +425,7 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
             k = bisect.bisect_right([p[0] for p in ser], ref) - 1
             pts = ser[max(k, 0):]
         base = pts[0][1]
-        if not base:
+        if not base and not C.is_yield(s):
             notes.append(s)
             continue
         if C.is_yield(s):                                        # yields: change in basis points, never percent of the yield

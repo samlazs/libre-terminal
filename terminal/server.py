@@ -33,6 +33,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import composite  # noqa: E402
 from composite.core import contract  # noqa: E402
+from composite.core.cache import REFRESH_SINCE  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
 import xwidgets  # noqa: E402
@@ -622,6 +623,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _run_view(self, name: str, params: dict):
         """Run one view (inside an admission slot) and answer: the envelope on success, the error object otherwise."""
+        forced = self.headers.get("X-Terminal-Refresh", "").strip() == "1"
+        token = REFRESH_SINCE.set(time.monotonic_ns() if forced else None)
         try:
             result = composite.dispatch(name, params)
         except composite.CompositeError as e:
@@ -646,6 +649,8 @@ class Handler(BaseHTTPRequestHandler):
             log(f"view {name} failed (ref {ref}): {type(e).__name__}: {e}\n" + redact(traceback.format_exc()))
             return self._json(500, contract.error_body("internal", f"Internal error in the terminal (ref {ref}; details in local/logs/ui.log).",
                                                        sources=_safe_sources(name, params), ref=ref))
+        finally:
+            REFRESH_SINCE.reset(token)
         if isinstance(result, dict) and ("_frame" in result or "_message" in result):
             return self._frame_answer(result)
         return self._json(200, result, view=name)

@@ -197,6 +197,25 @@ _locks: dict = {}
 
 _guard = threading.Lock()
 
+# Only answers refreshed since this request started may satisfy a forced read. A
+# separate stamp lets concurrent clicks share work even for backdated disk TTLs.
+REFRESH_SINCE = contextvars.ContextVar("refresh_since", default=None)
+_refreshed = LRUDict()
+
+
+def _bypass(key):
+    since = REFRESH_SINCE.get()
+    return since is not None and _refreshed.get(key, -1) < since
+
+
+def _store(key, stamp, val):
+    """Called with _guard held. A normal disk read cannot satisfy a manual refresh."""
+    C._cache[key] = (stamp, val)
+    if REFRESH_SINCE.get() is not None:
+        _refreshed[key] = time.monotonic_ns()
+    else:
+        _refreshed.pop(key, None)
+
 
 def _neg_check(key):
     """Raise the remembered failure of `key` while it is fresh (no upstream call)."""
@@ -238,7 +257,7 @@ def cached(key, ttl, fn, partial_ttl=None):
     hold = C.PARTIAL_HOLD if partial_ttl is None else partial_ttl
 
     def fresh(hit):                              # a short Partial is good for at most `hold` seconds after it was fetched
-        return hit and time.monotonic() - hit[0] < (min(ttl, hold) if isinstance(hit[1], Partial) and hit[1].short else ttl)
+        return hit and not _bypass(key) and time.monotonic() - hit[0] < (min(ttl, hold) if isinstance(hit[1], Partial) and hit[1].short else ttl)
 
     with C._guard:
         hit = C._cache.get(key)
@@ -259,7 +278,7 @@ def cached(key, ttl, fn, partial_ttl=None):
             raise
         with C._guard:
             C._neg.pop(key, None)
-            C._cache[key] = (time.monotonic(), val)
+            _store(key, time.monotonic(), val)
             if len(C._cache) > 1200:
                 for k in sorted(C._cache, key=lambda k: C._cache[k][0])[:200]:
                     held = C._locks.get(k)
@@ -370,7 +389,7 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
             good = float(ttl_of(saved["v"]))
-            if now - saved["t"] < good:
+            if REFRESH_SINCE.get() is None and now - saved["t"] < good:
                 with C._guard:
                     C._STALE_SINCE.pop(name, None)
                 v = _from_saved(saved)        # a substitute's answer (or one with blanked figures) says so
@@ -393,7 +412,8 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
             msg = str(e)
             low = msg.lower()
             if (
-                "429" in msg
+                kind_of(e) == "rate_limited"
+                or "429" in msg
                 or "rate limit" in low
                 or "too many requests" in low
                 or "quota" in low
@@ -428,7 +448,7 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
     now = time.monotonic()
     with C._guard:
         hit = C._cache.get(key)
-        if hit and now - hit[0] < mem_ttl:
+        if hit and not _bypass(key) and now - hit[0] < mem_ttl:
             val = hit[1]
             hit_ok = True
         else:
@@ -442,7 +462,7 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
         now = time.monotonic()
         with C._guard:
             hit = C._cache.get(key)
-            if hit and now - hit[0] < mem_ttl:
+            if hit and not _bypass(key) and now - hit[0] < mem_ttl:
                 val = hit[1]
                 hit_ok = True
             else:
@@ -453,7 +473,7 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
         val, eff_ttl = run()
         stored_at = time.monotonic() - max(0.0, float(mem_ttl) - float(eff_ttl))
         with C._guard:
-            C._cache[key] = (stored_at, val)
+            _store(key, stored_at, val)
             if len(C._cache) > 1200:
                 for k in sorted(C._cache, key=lambda k: C._cache[k][0])[:200]:
                     held = C._locks.get(k)
@@ -475,6 +495,7 @@ def reset_runtime_caches() -> dict:
             "negative": len(C._neg),
         }
         C._cache.clear()
+        _refreshed.clear()
         C._backoff.clear()
         C._STALE_SINCE.clear()
         C._neg.clear()

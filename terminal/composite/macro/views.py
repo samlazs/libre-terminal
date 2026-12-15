@@ -7,6 +7,18 @@ import hashlib
 
 import composite as C
 
+def _custom_suffix(sid, units):
+    """Resolve each custom series independently, including keyless FRED downloads."""
+    unit = str(units or "").strip().lower()
+    if unit in ("percent", "%") or (not unit and C.is_yield("FRED:" + sid)):
+        return "%"
+    if unit in ("basis points", "bp"):
+        return " bp"
+    if unit.startswith("percent of "):
+        return "% " + str(units).strip()[8:]
+    return ""
+
+
 def macro_chart(preset="credit_spreads", series=None, since="2015", transform=None, **kw):
     """Curated economic chart: a named set of series (FRED, EIA, Yahoo, PortWatch, GPR), or any FRED series IDs.
     `range` (1Y, 3Y, 5Y, 10Y, 20Y, MAX) from the card's control strip wins over `since` (a year)."""
@@ -27,26 +39,31 @@ def macro_chart(preset="credit_spreads", series=None, since="2015", transform=No
     elif tf == "seasonal":                       # the current year against the five before it, whatever the range
         fetch_from = min(show_from, f"{dt.date.today().year - 6}-01-01")
     data, meta = C._series([i[1] for i in items], fetch_from)
-    if custom and items and all("percent" in str(meta.get(i[1], {}).get("units") or "").lower() for i in items):
-        suffix = "%"                            # custom FRED rates (DGS10, UNRATE): their year-over-year change is in bp
-    unit, level_title, yoy_diff = C.transform_unit(suffix, default_tf, tf, [meta.get(i[1], {}).get("units") for i in items])
+    levels = {sid: meta.get(sid, {}).get("units") for _, sid, _ in items}
+    suffixes = {sid: _custom_suffix(sid, u) if custom else suffix for sid, u in levels.items()}
+    transforms = {sid: C.transform_unit(s, default_tf, tf) for sid, s in suffixes.items()}
+    axis_units = {t[0] for t in transforms.values()}
+    mixed = len(axis_units) > 1 or (custom and tf == "level" and len(set(levels.values())) > 1)
+    axis_unit = "" if mixed else next(iter(axis_units), "")
+    level_title = None
     first = next((data.get(i[1]) for i in items if data.get(i[1])), [])
     freq = C.freq_of(first)
     raw = [v for i in items for _, v in data.get(i[1], [])]
     positive = bool(raw) and min(raw) > 0
-    rate_level = C.yoy_difference(suffix, default_tf) is not None      # rates, ratios, spreads: yoy as a difference, any sign
-    valid = ["level"] + (["yoy"] if positive or rate_level or default_tf == "yoy" else []) + (["index"] if positive else []) \
+    yoy_ok = all(C.yoy_difference(s, default_tf) or all(v > 0 for _, v in data.get(sid, [])) for sid, s in suffixes.items())
+    valid = ["level"] + (["yoy"] if (raw and yoy_ok) or default_tf == "yoy" else []) + (["index"] if positive else []) \
         + (["seasonal"] if len(items) == 1 and freq in ("daily", "weekly", "monthly") else [])
     controls = {"freq": freq, "ranges": C.FREQ_RANGES[freq], "range": rng, "since": since, "transforms": valid, "transform": tf}
     if tf == "seasonal":
         label, sid, mult = items[0]
-        out = C._seasonal(label or sid, [[d, v * mult] for d, v in data.get(sid, [])], unit, source_id=sid)
+        out = C._seasonal(label or sid, [[d, v * mult] for d, v in data.get(sid, [])], transforms[sid][0], source_id=sid)
         controls["ranges"] = []                 # a seasonal chart always shows one year against the previous five
         obs = data.get(sid) or []               # dated by the last observation (the chart's x is a template year)
         return dict(out, sources=[C.series_source(sid, meta.get(sid))], controls=controls,
                     **({"as_of": obs[-1][0]} if obs else {"as_of_na": f"No observations for {sid}."}))
     traces, table, forecast_shown, last_actual, ends = [], {}, False, [], []
     for n, (label, sid, mult) in enumerate(items):
+        unit, _, yoy_diff = transforms[sid]
         pts = [[d, v * mult] for d, v in data.get(sid, [])]
         if tf == "yoy":
             pts = C._yoy(pts, diff=yoy_diff)
@@ -57,6 +74,9 @@ def macro_chart(preset="credit_spreads", series=None, since="2015", transform=No
         if not pts:
             continue
         name = label or (meta.get(sid, {}).get("title") or sid)[:60]
+        if mixed:
+            shown_unit = unit.strip() or levels[sid] or "unit unavailable"
+            name += f" ({shown_unit})"
         # EIA STEO series run to the end of next year: from the current month on they are forecasts (dashed), and the
         # legend shows the latest actual month, never the last forecast
         actual, ahead = (pts, [])
@@ -95,18 +115,16 @@ def macro_chart(preset="credit_spreads", series=None, since="2015", transform=No
         if (dt.date.fromisoformat(newest[:10]) - dt.date.fromisoformat(d[:10])).days >= 28:
             t["name"] += f" (latest {d[:7]})"
     lay = C._layout(len(traces) > 1)
-    lay["yaxis"]["ticksuffix"] = unit
-    if unit.strip():     # a suffix already names the unit: no SI letter on top (JOLTS 6,000 thousand read "6kk"; review A5)
+    lay["yaxis"]["ticksuffix"] = axis_unit
+    if axis_unit.strip():     # a suffix already names the unit: no SI letter on top (JOLTS 6,000 thousand read "6kk"; review A5)
         lay["yaxis"]["tickformat"] = ",~f"
-    if not level_title and not unit.strip():     # no unit suffix: say on the axis what the numbers are
+    if not mixed and not axis_unit.strip():     # no unit suffix: say on the axis what the numbers are
         units = {(meta.get(i[1], {}).get("units") or "").strip() for i in items} - {""}
         level_title = "Index (start = 100)" if tf == "index" else units.pop() if len(units) == 1 else None
     if level_title:
         lay["yaxis"]["title"] = {"text": level_title[:60], "font": {"size": 10}}
-    if custom and not transform:
-        units = {(meta.get(i[1], {}).get("units") or "") for i in items}
-        if len(units) > 1:
-            lay["annotations"] = [C._note("Series use different units; switch to Indexed to compare.")]
+    if mixed:
+        lay["annotations"] = [C._note("Series use different units. See each legend entry.")]
     if forecast_shown:
         lay.setdefault("annotations", []).append(C._note("Dashed: EIA forecast"))
     ice = [d for i in items if str(i[1]).startswith("BAML") for d, _ in data.get(i[1], [])[:1]]
@@ -288,10 +306,15 @@ def country_monitor(**_):
             label, _, _, iso = C.COUNTRIES.get(k, (k.replace("_", " ").title(), None, None, None))
             row = {"country": MONITOR_LABELS.get(k, label), "key": k}
             g = C._oecd_for(gdp, k)
-            g5, g1 = (C.num(g[-5][1]), C.num(g[-1][1])) if len(g) >= 5 else (None, None)
-            if g5 and g1 is not None:
-                row["gdp_yoy"], row["gdp_q"] = C.banded("gdp_yoy_pct", g1 / g5 - 1, k), C._quarter(g[-1][0])     # +-30%
-                dates.append(g[-1][0])
+            if g:
+                quarter = C._quarter(g[-1][0])
+                prior = str(int(quarter[:4]) - 1) + quarter[4:]
+                base = next((C.num(v) for d, v in reversed(g[:-1]) if C._quarter(d) == prior), None)
+                latest = C.num(g[-1][1])
+                row["gdp_yoy"] = C.banded("gdp_yoy_pct", latest / base - 1, k) if base and latest is not None else None
+                if row["gdp_yoy"] is not None:
+                    row["gdp_q"] = quarter
+                    dates.append(g[-1][0])
             c = cpi.get(k) or []
             if c:
                 row["cpi_yoy"], row["cpi_m"] = c[-1][1] / 100, c[-1][0][:7]

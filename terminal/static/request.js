@@ -39,7 +39,15 @@ window.T = window.T || {};
   T.asOfText = function (env, fetchedAt) {
     var a = env && typeof env.as_of === "string" ? env.as_of.trim() : "";
     var m = /^(\d{4}-\d{2}(?:-\d{2})?)(?:[T ](\d{2}:\d{2}))?/.exec(a);
-    if (m) return { text: "data as of " + m[1] + (m[2] ? " " + m[2] + (/Z$|[+-]\d{2}:?\d{2}$/.test(a) ? " UTC" : "") : ""), title: "Fetched " + fetchedAt };
+    if (m && m[2] && /Z$|[+-]\d{2}:?\d{2}$/.test(a)) {
+      var instant = Date.parse(a.replace(" ", "T"));
+      if (Number.isFinite(instant)) {
+        var utc = new Date(instant).toISOString().slice(0, 16).replace("T", " ");
+        return { text: "data as of " + utc + " UTC", title: "Fetched " + fetchedAt };
+      }
+      m = null;
+    }
+    if (m) return { text: "data as of " + m[1] + (m[2] ? " " + m[2] : ""), title: "Fetched " + fetchedAt };
     var na = env && typeof env.as_of_na === "string" ? env.as_of_na : "";
     return { text: "updated " + fetchedAt, title: na || "When this answer was fetched" };
   };

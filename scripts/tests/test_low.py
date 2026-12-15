@@ -102,6 +102,11 @@ pp = c._yoy([["2024-01-01", 118.0], ["2025-01-01", 121.2]], diff=1)
 check(len(pp) == 1 and abs(pp[0][1] - 3.2) < 1e-9, "118.0 -> 121.2 = +3.2 pp (not +2.7%)")
 saved = c._series
 try:
+    c._series = lambda ids, start: ({"DGS10": [["2024-01-01", 4], ["2025-01-01", 4.25]],
+                                   "CPIAUCSL": [["2024-01-01", 100], ["2025-01-01", 102]]}, {"CPIAUCSL": {"units": "Index"}})
+    mixed = c.macro_chart(series="DGS10,CPIAUCSL", transform="yoy", since="2025")
+    check(mixed["results"] == [{"date": "2025-01-01", "DGS10 (bp)": 25, "CPIAUCSL (%)": 2}]
+          and not mixed["layout"]["yaxis"]["ticksuffix"], "mixed keyless FRED rate and index: independent units")
     c._series = lambda ids, start: ({i: [["2024-01-01", 118.0], ["2025-01-01", 121.2]] for i in ids}, {})
     out = c.macro_chart(preset="federal_debt", transform="yoy", since="2025")
     check(out["layout"]["yaxis"]["ticksuffix"] == " pp" and out["data"][0]["name"].endswith("3.20 pp"), "federal debt yoy: +3.20 pp on a pp axis")
@@ -109,17 +114,24 @@ finally:
     c._series = saved
 
 # ---- A17: a board row whose last bar is days older than the rest shows its last trade date and no 1D change
-saved = c.history
+saved, saved_today = c.history, c._today
 try:
+    c._today = lambda: dt.date(2026, 11, 13)
     c.history = lambda syms, start, interval="1d": c.PriceHistory({"AAA": [("2026-11-12", 10.0), ("2026-11-13", 11.0)],
                                                                   "BBB": [("2026-10-17", 20.0), ("2026-10-20", 21.0)]})
     rows = {r["symbol"]: r for r in c.board(symbols="AAA,BBB")["results"]}
     check(rows["BBB"]["stale"] == "2026-10-20" and rows["BBB"]["chg"] is None and rows["BBB"]["chg_pct"] is None, "BBB (24 days behind): last trade date, no 1D change")
     check("stale" not in rows["AAA"] and abs(rows["AAA"]["chg_pct"] - 0.1) < 1e-12, "AAA current: 11 vs 10 = +10%")
     rows = {r["symbol"]: r for r in c.board(symbols="AAA")["results"]}
-    check("stale" not in rows["AAA"], "a board of one is never stale against itself")
+    check("stale" not in rows["AAA"], "a current board of one is fresh")
+    c._today = lambda: dt.date(2026, 11, 17)
+    check("stale" not in c.board(symbols="AAA")["results"][0], "four-day weekend still passes")
+    c._today = lambda: dt.date(2026, 11, 18)
+    for syms in ("AAA", "AAA,BBB"):
+        old = c.board(symbols=syms)["results"]
+        check(all(r["stale"] == r["as_of"] and r["chg_pct"] is None and r["chg"] is None for r in old), "uniformly stale: " + syms)
 finally:
-    c.history = saved
+    c.history, c._today = saved, saved_today
 
 # ---- P1: drawdown and recession shading (chart view "dd", shade "rec"), worked out by hand
 check([round(x, 9) for x in c.drawdown([100, 120, 90, 130, 117])] == [0, 0, -25.0, 0, -10.0], "drawdown: % below the running high (90 vs 120 = -25%, 117 vs 130 = -10%)")

@@ -26,8 +26,10 @@ bonds.enrich(rows, {"2026-06-12": [(2.0, 4.0), (10.0, 4.5)]})
 check(rows[0]["ytm"] == 5.0 and rows[0]["g_spread"] == 81.3 and rows[0]["benchmark"] == "5Y" and rows[0]["risk_basis"] == "to maturity; call ignored",
       "G-spread 5.000 - 4.1875 = 81.3 bp (curve from the last day before the trade); callable flagged: " + str(rows[0]))
 check(rows[1]["ytm"] is None and rows[1]["risk_basis"] == "not fixed rate: not computed", "floating coupon: no yield math")
+check(rows[0]["benchmark_date"] == "2026-06-12" and rows[1]["benchmark_date"] is None, "actual benchmark date only for priced spreads")
 r2 = [dict(rows[0], last_trade="2026-07-15")]
 bonds.enrich(r2, {"2026-06-12": [(2.0, 4.0)]})
+check(r2[0]["benchmark_date"] is None, "no stale benchmark date on reused row")
 check(r2[0]["g_spread"] is None and r2[0]["ytm"] is not None, "no par curve within 7 days of the trade: no G-spread")
 
 # pricer: from a typed yield, the price is recomputed; scenarios move the price the right way
