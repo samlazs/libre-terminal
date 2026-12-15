@@ -191,7 +191,13 @@ UNIT_FORMATS = {
 RAW_NOTE = "Unit not confirmed by the source: shown as delivered."
 # Fields a runtime patch (scripts/run_backend.py) adds to a provider's rows; the widget catalog, built from OpenBB's
 # static reference, does not list them, but the rows carry them.
+_COT_BASIS = {"report_family": "Report Family", "basis": "Basis"}
+_COT_SPANS = {**_COT_BASIS, "delta_days": "Days", "delta_span": "Span", "weekly_anchor_date": "1w Anchor"}
+_COT_INDEX = {**_COT_SPANS, "large_specs_change_1w": "Large Δ1w", "small_specs_change_1w": "Small Δ1w", "commercials_change_1w": "Comm Δ1w"}
+_COT_MOVERS = {**_COT_SPANS, "report_date": "Report Date", "change_1w": "Score Δ1w"}
 PATCH_FIELDS = {"cftc_cds_index_trades_cftc_obb": {"spread_bp"}, "uscongress_search_congress_gov_obb": {"bill_id"},
+                "cftc_cot_index_cftc_obb": set(_COT_INDEX), "cftc_cot_movers_cftc_obb": set(_COT_MOVERS),
+                "cftc_cot_positioning_cftc_obb": set(_COT_BASIS),
                 "deribit_market_ticker_deribit_obb": {"funding_apr"}, "derivatives_futures_curve_yfinance_obb": {"implied_rate"}}
 _TMX_SCREENER_PCT = ("gross_margin", "ebitda_margin", "ebit_margin", "return_on_assets", "return_on_equity", "return_on_capital",
                      "dividend_growth_3y", "dividend_growth_5y", "revenue_growth_3y", "revenue_growth_5y", "income_growth_3y", "income_growth_5y")
@@ -578,7 +584,11 @@ UNIT_HEADERS = {
                               "max_rate": "High (currency per USD)", "as_of_date": "Priced on", "staleness_days": "Days before curve date"},
     "imf/portwatch/disruption_events": {"fromdate": "From", "todate": "To", "eventname": "Event", "eventtype": "Type", "alertlevel": "Alert", "severitytext": "Severity",
                                         "eventid": "Event ID", "country": "Country"},
-    "cftc/cot": {"market_and_exchange_names": "Market", "open_interest_all": "Open interest", "change_in_open_interest_all": "OI chg (1w)",
+    "cftc/cot_index": {**_COT_INDEX, "report_date": "Report Date", "large_specs_change": "Large Δprev",
+                       "small_specs_change": "Small Δprev", "commercials_change": "Comm Δprev"},
+    "cftc/cot_movers": {**_COT_MOVERS, "change": "Score Δprev"},
+    "cftc/cot_positioning": {**_COT_BASIS, "report_date": "Report Date"},
+    "cftc/cot": {"market_and_exchange_names": "Market", "open_interest_all": "Open interest", "change_in_open_interest_all": "OI chg (prev)",
                  "non_commercial_positions_long_all": "Non-comm. long", "non_commercial_positions_short_all": "Non-comm. short",
                  "open_interest_pct_non_commercial_long_all": "Non-comm. long (% OI)",
                  "open_interest_pct_non_commercial_short_all": "Non-comm. short (% OI)",
