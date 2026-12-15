@@ -110,7 +110,8 @@ def is_change(field: str, tip: str = "") -> bool:
 
 
 # column -> parameter its click sets (review D1/D2: TRACE CUSIPs, adviser CRDs and FFIEC RSSD ids were plain text)
-CLICK_FIELDS = {"symbol": "symbol", "ticker": "symbol", "bill_id": "bill_id", "cusip": "cusip", "crd": "crd", "rssd_id": "rssd_id"}
+CLICK_FIELDS = {"symbol": "symbol", "ticker": "symbol", "bill_id": "bill_id", "cusip": "cusip", "crd": "crd", "rssd_id": "rssd_id",
+                "eventid": "eventid", "event_id": "event_id", "cert": "cert"}
 
 
 def classify(col: dict) -> dict:
@@ -122,10 +123,12 @@ def classify(col: dict) -> dict:
     rfn = col.get("renderFn")
     green = rfn == "greenRed" or (isinstance(rfn, list) and "greenRed" in rfn)
     out: dict = {}
-    if not num and field.lower() in CLICK_FIELDS and not rfn:
+    if field.lower() in CLICK_FIELDS and not rfn and (not num or field.lower() in ("rssd_id", "crd", "cert", "eventid", "event_id")):
         # a ticker cell opens that ticker: the cards on the tab that take it, else Company / ETFs (review D1: clicking
         # AAPL in the screener or IAM in Movers did nothing); a bill id drives Bill Info and the Bill Viewer (D2)
         out.update(renderFn="cellOnClick", renderFnParams={"groupByParamName": CLICK_FIELDS[field.lower()]})
+        if num:
+            out.update(kind="id", formatterFn="none")
         return out
     if ID_RE.search(field) and not NOT_ID_RE.search(field):
         if num or fn not in ("none",):

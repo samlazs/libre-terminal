@@ -433,6 +433,7 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 /* Company jump buttons (HANDOFF P3-4) */
 .jumps { display: flex; gap: 4px; align-items: center; }
 .btn.jump { padding: 3px 8px; font-size: 12px; }
+#session-back { border-radius: 999px; max-width: 18vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .stmt-views { display: inline-flex; gap: 4px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--hair); }
 .stmt-bar .chip[disabled] { opacity: .45; cursor: not-allowed; }
 

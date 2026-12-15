@@ -392,6 +392,41 @@ window.__fcPromise = (async function (T) {
     T.S.state = keepS; T.S.generated = keepG;
   }
 
+  (function () {
+    var E = T.entities, origin = { uid: "row-1" };
+    var bond = E.resolve("cusip", "037833100", { isin: "US0378331005", issuer_cik: "0000320193", rssd_id: 123 }, origin);
+    ok(bond.sourceCard === origin.uid && bond.ids.isin === "US0378331005" && Object.keys(bond.ids).length === 2 &&
+      bond.edges[0].relation === "issued_by" && bond.edges[0].target.namespace === "cik", "verified embedded ID only, issuer stays an edge");
+    ok(!E.resolve("cusip", "594918104", { isin: "US0378331005" }).ids.isin &&
+      !E.lookup("ISIN:US0378331006") && !E.lookup("CUSIP:037833101"), "mismatched identities and bad check digits rejected");
+    ok(E.lookup("ISIN:US0378331005").jump.groups.Bond === "037833100" &&
+      E.lookup("CUSIP:037833CJ7").jump.group === "Issuer", "typed Go-To opens TRACE with both groups");
+    ok(E.lookup("fred:dgs10").ticker === "FRED:DGS10" && !E.lookup("FRED:BAD?") && !E.lookup("FRED:"), "Go-To FRED contract");
+    ok(E.lookup("TSXV:ABC").ticker === "ABC.V" && E.lookup("XSTO:VOLV B").ticker === "VOLV-B.ST", "venue-qualified Go-To retains share class");
+    var bank = E.resolve("rssd_id", 123, { parent_rssd_id: 456, cert: 789 });
+    ok(bank.edges[0].target.id === "456" && Object.keys(bank.ids).length === 1, "holding company and subsidiary are distinct");
+    ok(E.resolve("symbol", "SAP.DE", { adr_symbol: "SAP" }).edges[0].relation === "adr" &&
+      E.resolve("symbol", "BTC-USD", { perp_symbol: "BTC-PERP" }).edges[0].target.kind === "perpetual", "ADR and perpetual are relationships");
+    var selected = [], savedOpen = T.openSecurity, savedMenu = T.menu, menu;
+    try {
+      T.openSecurity = function (s, type, name, ref) { selected.push(ref); };
+      T.menu = function (_, actions) { menu = actions; };
+      E.point("__open", { symbol: "NOVO B", exchange: "XCSE", currency: "DKK" }, function (p, v, r) { T.broadcast(origin, p, v, r); });
+      ok(selected[0].id === "NOVO-B.CO" && selected[0].currency === "DKK" && selected[0].venue === "XCSE", "Plotly object retains Nordic venue and quote currency");
+      E.point("cusip", ["037833CJ7", 95], function (p, v) { ok(p === "cusip" && v === "037833CJ7", "Plotly first element stays the ID"); });
+      var host = document.createElement("div"), ids = [];
+      T.table(host, { sourceCard: origin, data: [{ symbol: "BBD.B", exchange: "TSX", currency: "CAD", rssd_id: 1039502 }],
+        colDefs: ["symbol", "rssd_id"].map(function (f) { return { field: f, renderFn: "cellOnClick", renderFnParams: { groupByParamName: f } }; }),
+        onAction: function (p, v) { ids.push([p, v]); return true; } });
+      var cells = host.querySelectorAll("td.click");
+      cells[0].dispatchEvent(new MouseEvent("contextmenu", { cancelable: true }));
+      menu[0].onClick();
+      ok(selected[1].id === "BBD-B.TO" && selected[1].currency === "CAD" && selected[1].sourceCard === origin.uid, "table menu preserves Canadian listing");
+      cells[1].click();
+      ok(ids[0].join() === "rssd_id,1039502", "numeric RSSD click preserves agency identifier");
+    } finally { T.openSecurity = savedOpen; T.menu = savedMenu; }
+  })();
+
   // ---- SEC filings: clickable URL columns, broadcast url -> document_url, fileSelector isolation, ticker clear, non-US & XML errors
   var longSecUrl = "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/" + "a".repeat(90) + ".htm";
   var fDefs = [{ field: "filing_date", cellDataType: "dateString" }, { field: "report_type" }, { field: "c1" }, { field: "c2" },
@@ -490,6 +525,8 @@ window.__fcPromise = (async function (T) {
         ok(box.textContent && !FORBID.test(box.textContent), ty + "/" + fk + ": no raw text in the card (" + box.textContent.slice(0, 100) + ")");
         if (fk !== "raw_html") ok(box.firstChild.getAttribute("data-error-kind") === JSON.parse(FAULTS[fk][1]).error.kind, ty + "/" + fk + ": drawn by error.kind");
         ok(c && c.text, ty + "/" + fk + ": classification returned");
+        if (fk === "http404" || fk === "http5xx") ok(box.firstChild.dataset.empty === (fk === "http404" ? "covered" : "upstream"),
+          ty + " distinguishes coverage from outage");
         drawn++;
       });
     });
@@ -1217,6 +1254,32 @@ window.__fcPromise = (async function (T) {
       pxCard.redrawParams("symbol");
       ok(pxCard.effParams().target_price === 250 && pxCard.effParams().strike === 240 && pxChanges === 0, "back on AAPL, its target price and strike apply again");
       pxCard.destroy();
+      var bond = { name: "Bond", paramName: "cusip", value: "037833100", resetWith: "Issuer" };
+      var scenario = { cusip: bond.value, price: 95, ytm: 5.25 };
+      var pricer = T.widget({
+        item: { uid: "pricing", widgetId: "x_bond_pricer", params: scenario, groups: ["Bond"] },
+        def: { widgetId: "x_bond_pricer", name: "Bond pricer", type: "markdown", endpoint: "/__test_pricer",
+          params: ["cusip", "price", "ytm"].map(function (n) { return { paramName: n, type: "text" }; }) },
+        groupOf: function (_, n) { return n === "cusip" ? bond : null; }, groupsOf: function () { return [bond]; },
+        backend: { id: "x", name: "Test", url: "" }, scroller: stage4, siblings: function () { return []; },
+        onChange: function () {}, onRemove: function () {}, relayout: function () {}
+      });
+      ok(pricer.effParams().price === 95 && pricer.effParams().ytm === 5.25, "scenario matches saved bond");
+      bond.value = "594918104";
+      pricer.redrawParams("cusip");
+      ok(pricer.effParams().price == null && pricer.effParams().ytm == null && scenario.price === 95 &&
+        pricer.head.textContent.includes(bond.value), "new CUSIP uses TRACE sale and retitles without editing saved scenario");
+      bond.value = null;
+      pricer.redrawParams("cusip");
+      ok(pricer.effParams().cusip == null, "issuer reset never revives saved CUSIP");
+      pricer.destroy();
+      [["expiry", "strike"], ["crop", "contract"], ["country", "sovereign"], ["country", "central_bank"],
+        ["rssd_id", "cert"], ["eventid", "spillover"]].forEach(function (pair) {
+        var child = { name: "child", paramName: pair[1], value: "old" };
+        var groups = [{ name: "parent", paramName: pair[0], value: "old" }, child];
+        ok(T.selection.changes(groups, { parent: "new" }).get(child) === null &&
+          T.selection.changes(groups, { parent: "new", child: "paired" }).get(child) === "paired", "atomic reset " + pair.join(" → "));
+      });
       depCard.destroy();
 
       var frIt = { uid: "fr-1", widgetId: "tmx_equity_asset_info_obb", backend: "v5", params: { symbol: "RY", theme: "dark" }, groups: [] };
@@ -1291,6 +1354,7 @@ window.__fcPromise = (async function (T) {
       });
       stage4.appendChild(nkCard.node);
       nkCard.check();
+      ok(!!nkCard.node.querySelector('[data-empty="key"]'), "missing optional key gets its own empty state");
       ok(!nkCard.node.querySelector(".spin") && /Needs the free EIA API key/.test(nkCard.node.textContent || ""),
         "needsKey card renders immediately on check() without waiting on spinner when off-screen");
       var nkHint1 = (nkCard.node.querySelector(".msg .hint") || {}).textContent || "";
@@ -2196,10 +2260,30 @@ window.__fcPromise = (async function (T) {
         tabs: [{ id: "bank-lookup", name: "Bank Lookup", items: [] }]
       }];
       T.S.cur = { id: "d:other", name: "Other", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };
+      T.S.tabId = "main";
       T.saveState = function () {};
-      T.request = function (u) { reqUrls.push(u); return Promise.resolve({ ok: false }); };
+      var syncSignals = [];
+      T.request = function (u, opts) { reqUrls.push(u); syncSignals.push(opts.signal); return Promise.resolve({ ok: false }); };
       T.jumpTo(T.parseMnemonic("BAC BANK").jump);
       ok(reqUrls.indexOf("/x/bank_rssd?symbol=BAC") >= 0, "jumpTo triggers dependent RSSD sync for BAC BANK");
+      var back = document.getElementById("session-back");
+      ok(T.S.cur.groups[1].value == null && back.textContent.includes("Back to Other"), "bank jump masks old RSSD before lookup");
+      T.setGroup(T.S.cur.groups[0], "C");
+      T.setGroup(T.S.cur.groups[0], "C");
+      ok(syncSignals.length === 2 && syncSignals[0].aborted && !syncSignals[1].aborted, "new bank aborts obsolete RSSD lookup");
+      back.click();
+      ok(T.S.cur.groups[0].value === "BAC" && back.textContent.includes("Back to Other"), "one Back per entity jump, no duplicate for same bank");
+      var opened, savedOpen = T.openSecurity;
+      try {
+        T.openSecurity = function (v) { opened = v; };
+        T.S.cur.groups = [];
+        T.S.cards = ["ZS", "KC"].map(function (symbol) {
+          return { item: { params: { symbol: symbol } }, def: {}, hasParam: function () { return true; },
+            setParamValue: function (_, v) { this.item.params.symbol = v; } };
+        });
+        T.broadcast({}, "symbol", "ZC=F");
+        ok(opened === "ZC=F" && T.S.cards.map(function (c) { return c.item.params.symbol; }).join() === "ZS,KC", "corn opens separately from pinned soybean and coffee");
+      } finally { T.openSecurity = savedOpen; T.S.cards = []; }
     } finally {
       T.request = keepReq; T.saveState = keepSave;
       T.S.state = keepS; T.S.generated = keepG; T.S.cur = keepCur; T.S.tabId = keepTab; T.S.cards = keepCards;

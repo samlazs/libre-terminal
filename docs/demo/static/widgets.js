@@ -746,13 +746,13 @@
       if (def.symbolList === "watchlist" && !item.title) t = "Watchlist: " + T.lists.current(item).name;
       if (!item.title && def.titleParam) {
         var tp = def.params.filter(function (p) { return p.paramName === def.titleParam; })[0];
-        var cur = Object.prototype.hasOwnProperty.call(item.params || {}, def.titleParam) ? item.params[def.titleParam] : tp && tp.value;
+        var cur = eff()[def.titleParam];
         var custom = item.params && item.params.symbols;
         var opt = tp && (tp.options || []).filter(function (o) { return String(o.value) === String(cur); })[0];
         t = (def.titlePrefix || "") + (custom && !def.titleParam2 ? String(custom) : opt ? opt.label.replace(/^[^·]+ · /, "") : def.name);
         if (def.titleParam2) {                       // e.g. "Capital expenditure: AI hyperscalers"
           var p2 = def.params.filter(function (p) { return p.paramName === def.titleParam2; })[0];
-          var v2 = Object.prototype.hasOwnProperty.call(item.params || {}, def.titleParam2) ? item.params[def.titleParam2] : p2 && p2.value;
+          var v2 = eff()[def.titleParam2];
           var o2 = p2 && (p2.options || []).filter(function (o) { return String(o.value) === String(v2); })[0];
           t += ": " + (custom ? String(custom) : o2 ? o2.label : v2 || "");
         }
@@ -765,6 +765,15 @@
       if (item.title && item.titleParam) {           // built title + what the card shows now ("Futures price history (CL)")
         var tpv = eff()[item.titleParam.param];
         if (tpv != null && tpv !== "") t += " (" + ((item.titleParam.labels || {})[String(tpv).toUpperCase()] || String(tpv)) + ")";
+      }
+      var identity = def.params.find(function (p) {
+        var n = p.paramName;
+        return T.selection.entity(n) && (own(live, n) || ctx.groupOf(item, n)) &&
+          n !== def.titleParam && !(item.titleParam && item.titleParam.param === n);
+      });
+      if (identity) {
+        var value = eff()[identity.paramName];
+        if (!empty(value) && t.indexOf(String(value)) < 0) t += " · " + value;
       }
       title.textContent = t;
     }
@@ -857,7 +866,7 @@
     // Values set by clicking a row elsewhere on the tab (a filing, a bond): they drive this card for now, but are not
     // saved into the layout (viewing must not pin an NVIDIA filing on the Filings tab forever). Cleared when the
     // dashboard's ticker changes.
-    var live = {};
+    var live = Object.assign({}, ctx.initialLive);
     var research = def.widgetId === FUNDAMENTAL || def.widgetId === SCATTER;
     var chartPref = research && T.researchChartPref(def.widgetId, item.researchChart);
     var stagedMetrics = null;
@@ -865,9 +874,10 @@
     function pdef(name) { return def.params.filter(function (x) { return x.paramName === name; })[0]; }
     function cur(name, depth) {                    // the value a parameter has now: a row click, the saved pick, a group
       var p = pdef(name), g = ctx.groupOf(item, name);
-      if (g && !empty(g.value)) return p && name === "country" ? countryFor(p, g.value) : g.value;
+      if (g && (g.resetWith || g.syncFrom || anchors(name).length || !empty(g.value))) return p && name === "country" && !empty(g.value) ? countryFor(p, g.value) : g.value;
       if (own(live, name)) return live[name];
       if (own(item.params, name) && !masked(name, depth)) return item.params[name];
+      if (masked(name, depth)) return p && p.value != null ? p.value : null;
       return p ? p.value : undefined;
     }
     function same(a, b) {
@@ -881,16 +891,16 @@
     function moved(name, depth) {
       var now = cur(name, depth);
       if (own(item.params, name)) return !same(now, item.params[name]);
+      // A legacy scenario with no saved CUSIP cannot be attributed to a bond.
+      if (name === "cusip" && ctx.groupOf(item, name)) return true;
       if (!own(loaded, name)) loaded[name] = now;
       return !same(now, loaded[name]);
     }
     function anchors(name) {
-      var p = pdef(name), out = PRICE_PARAMS.indexOf(name) >= 0 ? ["symbol"] : [];
-      if (p && p.optionsParams) Object.keys(p.optionsParams).forEach(function (k) {
-        var ref = p.optionsParams[k];
-        if (typeof ref === "string" && ref.charAt(0) === "$" && ref.slice(1) !== name && out.indexOf(ref.slice(1)) < 0) out.push(ref.slice(1));
+      var p = pdef(name);
+      return T.selection.anchors(name, p && p.optionsParams, function (n) {
+        return pdef(n) || own(item.params, n) || ctx.groupOf(item, n);
       });
-      return out;
     }
     function masked(name, depth) {
       depth = (depth || 0) + 1;
@@ -908,7 +918,7 @@
       if (def.symbolList && T.lists) T.lists.inject(def, item, out);      // watchlist symbols / the user's peers, kept in saved state
       var ov = ctx.overrides ? ctx.overrides(item) : {};                 // chart strip and source picks (remembered per card)
       Object.keys(ov).forEach(function (k) {
-        if (empty(ov[k]) || k.charAt(0) === "_") return;               // "_name": a view choice drawn in the page, never sent
+        if (empty(ov[k]) || k.charAt(0) === "_" || masked(k)) return;   // "_name": a view choice drawn in the page, never sent
         // a remembered pick from another source of this card ("quarter" vs "quarterly"): use this source's spelling
         var pd = def.params.filter(function (x) { return x.paramName === k; })[0], opts = pd && Array.isArray(pd.options) && pd.options.length ? pd.options.map(function (o) { return o && typeof o === "object" ? String(o.value) : String(o); }) : null;
         var v = String(ov[k]);
@@ -941,7 +951,7 @@
         if (seen[curParam]) continue;
         seen[curParam] = 1;
         def.params.forEach(function (d) {
-          if (d.optionsParams && Object.keys(d.optionsParams).some(function (k) { return d.optionsParams[k] === "$" + curParam; })) {
+          if (anchors(d.paramName).indexOf(curParam) >= 0) {
             if (Object.prototype.hasOwnProperty.call(item.params, d.paramName) && item.params[d.paramName] != null) cleared = true;
             if (Object.prototype.hasOwnProperty.call(live, d.paramName)) cleared = true;
             if (mode === "null") item.params[d.paramName] = null;
@@ -952,17 +962,6 @@
         });
       }
       return cleared;
-    }
-    // prices of the underlying (a target price, a strike) mean nothing for another symbol: AAPL's target 250 kept for ^SPX
-    // gave +611,011% rows and a Cboe timeout (review B5)
-    var PRICE_PARAMS = ["target_price", "strike"];
-    function dropPriceParams() {
-      var changed = false;
-      PRICE_PARAMS.forEach(function (n) {
-        if (item.params[n] != null && item.params[n] !== "") { delete item.params[n]; changed = true; }
-        delete live[n];
-      });
-      return changed;
     }
     function commitChart(next, reload, explicit) {
       if (!alive) return;
@@ -1047,17 +1046,22 @@
       if (p.paramName === "symbol" && typeof v === "string" && p.type !== "endpoint") v = v.toUpperCase();
       var g = ctx.groupOf(item, p.paramName);
       // a group pick is a preference: saved picks that depended on it are hidden for this view (masked), never deleted
-      if (g) { clearDepParams(p.paramName, "live"); ctx.setGroup(g, v); return; }
-      if (p.paramName === "symbol") dropPriceParams();
+      if (g) { ctx.setGroup(g, v); return; }
       // dependants (options driven by this param) are no longer valid: an edit of this card, so they are cleared in it
-      clearDepParams(p.paramName, "null");
+      if (!same(cur(p.paramName), v)) clearDepParams(p.paramName, "null");
       // a pick that belongs to another value (a strike to its symbol) is saved with the value it belongs to
-      anchors(p.paramName).forEach(function (a) { if (pdef(a) && moved(a)) item.params[a] = cur(a); });
+      var bound = {};
+      anchors(p.paramName).forEach(function (a) {
+        if (!pdef(a)) return;
+        if (ctx.groupOf(item, a) || own(live, a)) bound[a] = cur(a);
+      });
+      Object.keys(bound).forEach(function (a) { if (moved(a)) clearDepParams(a, "null"); });
+      Object.assign(item.params, bound);
       // the settings panel wins over the strip (and over a statement's Annual / Quarterly switch)
       if (ctx.setView && (stripParams().indexOf(p.paramName) >= 0 || (p.paramName === "period" && T.statementKind && T.statementKind(def)))) ctx.setView(item, p.paramName, null);
       delete live[p.paramName];
       item.params[p.paramName] = v;
-      slowRetries = 0;
+      invalidate();
       ctx.onChange();
       drawParams();
       paintTitle();
@@ -1249,13 +1253,14 @@
       var yahoo = (ctx.siblings ? ctx.siblings(item, def) : []).some(function (s) { return /yahoo|yfinance/i.test(s.label) && !s.current; });
       return T.nonUSNote(def, eff().symbol, text, yahoo);
     }
-    function message(kind, text, hint) {
+    function message(kind, text, hint, reason) {
       clearBody();
-      if (kind !== "load") {
+      if (kind !== "load" && (!reason || reason === "covered")) {
         var nu = nonUSNote(text);
-        if (nu) { kind = "info"; text = "Not available for " + String(eff().symbol || "").toUpperCase().split(",")[0] + "."; hint = nu; }
+        if (nu) { kind = "info"; reason = "covered"; text = "Not available for " + String(eff().symbol || "").toUpperCase().split(",")[0] + "."; hint = nu; }
       }
       var m = el("div", { class: "msg " + (kind === "err" ? "err" : "center") });
+      T.emptyReason(m, reason);
       if (kind === "load") m.appendChild(el("div", { class: "spin" }));
       if (kind === "err") m.appendChild(el("b", null, "Could not load"));
       m.appendChild(el("span", null, T.redact(text)));
@@ -1442,7 +1447,12 @@
       if (narrowNow) more.push({ label: "Maximize (Esc to restore)", onClick: toggleMax });
       else tools.appendChild(tool("⤢", "Maximize / restore (double-click header, Esc)", toggleMax));
       more.push("sep", { label: "Remove from dashboard", danger: true, onClick: function () { ctx.onRemove(); } });
-      var moreBtn = tool("⋯", "More: columns, flip, plot, settings, remove", function () { T.menu(moreBtn, more); });
+      var moreBtn = tool("⋯", "More: columns, flip, plot, settings, remove", function () {
+        var field = pdef("cusip") && cur("cusip") ? "cusip" : "symbol";
+        var group = ctx.groupOf(item, field);
+        var entity = group && ctx.groupRef ? ctx.groupRef(group) : T.entities.resolve(field, cur(field), null, item);
+        T.menu(moreBtn, T.entities.actions(entity).concat(more));
+      });
       tools.appendChild(moreBtn);
     }
     /** Pick the columns of a list; the choice is remembered for this card (not a layout edit). */
@@ -1500,7 +1510,7 @@
         data: data, colDefs: pick(def, "data.table.columnsDefs"), dense: ctx.backend.id === "x", sort: item.sort, since: item.since,
         spec: T.colSpec ? T.colSpec(def.widgetId) : null, itemCols: item.cols, cols: ctx.colsel ? ctx.colsel(item) : null,
         curated: ctx.backend.id === "x", calendar: /calendar|upcoming/i.test(def.widgetId || ""),
-        onAction: function (param, value, row) { return ctx.broadcast(item, param, value, row); },
+        sourceCard: item, onAction: function (param, value, row) { return ctx.broadcast(item, param, value, row); },
         onCount: function (t, m) {
           var conv = lastJson && typeof lastJson.convention === "string" ? lastJson.convention : "";   // e.g. total return vs price change
           // a board that came back mostly empty says so (review C4), rather than a table of dashes
@@ -1657,7 +1667,7 @@
           var clickParam = fig && fig.layout && fig.layout.meta && fig.layout.meta.clickParam;
           if (clickParam && plotNode.on) plotNode.on("plotly_click", function (ev) {
             var pt = ev && ev.points && ev.points[0], v = pt && pt.customdata;
-            if (v != null && v !== "") ctx.broadcast(item, clickParam, Array.isArray(v) ? v[0] : v);
+            T.entities.point(clickParam, v, function (param, value, row) { ctx.broadcast(item, param, value, row); });
           });
           stamp(T.chartFooterInfo(Object.assign({}, d, { layout: fig && fig.layout })));
         } else if (def.type === "chart") {
@@ -1697,11 +1707,11 @@
       var p = eff();
       if (item._nocover) {
         drawTools(); clearFoot();
-        return message("info", item._nocover.text, item._nocover.hint);
+        return message("info", item._nocover.text, item._nocover.hint, "covered");
       }
       // a group that waits for a pick from another card (Bond, set by clicking a CUSIP): say how to pick, fetch nothing
-      var waiting = (ctx.groupsOf ? ctx.groupsOf(item) : []).filter(function (g) { return g.prompt && empty(g.value); })[0];
-      if (waiting) { drawTools(); clearFoot(); return message("info", waiting.prompt); }
+      var waiting = (ctx.groupsOf ? ctx.groupsOf(item) : []).filter(function (g) { return (g.prompt || g.syncFrom) && empty(g.value); })[0];
+      if (waiting) { drawTools(); clearFoot(); return message("info", waiting.prompt || "Select a matching " + waiting.name + " for this " + waiting.syncFrom + "."); }
       delete item._keyBlocked;
       if (item.needsKey) {                        // the dashboard builder knows this key is not set: say so without a doomed request
         item._keyBlocked = true;
@@ -1710,7 +1720,7 @@
         });
         var ksh = sibsHint(true);
         drawTools(); clearFoot();
-        return message("info", kc.text, ksh ? kc.hint + " " + ksh : kc.hint);
+        return message("info", kc.text, ksh ? kc.hint + " " + ksh : kc.hint, kc.cls);
       }
       var missing = missingParams(p);
       if (missing.length) {
@@ -1937,7 +1947,7 @@
         if (c.cls === "input" && c.param && item.compact) { item.compact = false; drawParams(); }
         if (c.cls === "bug") reportBug(c);
         var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid" || c.cls === "key") ? sibsHint(c.cls === "paid" || c.cls === "key") : null;
-        message(c.kind, c.text, sh ? c.hint + " " + sh : c.hint);
+        message(c.kind, c.text, sh ? (c.hint || "") + " " + sh : c.hint, c.cls);
       }
     }
     function measure() {
@@ -2004,20 +2014,30 @@
     ro.observe(body);
     if (typeof def.refetchInterval === "number" && def.refetchInterval >= 30000) timer = setInterval(function () { if (visible && !document.hidden) load(true, true); }, def.refetchInterval);
 
-    function clearLive(changedParam) {
+    // A hidden card may defer load() indefinitely. Retire the old request and
+    // response immediately so a late completion cannot repaint the new entity.
+    function invalidate() {
+      ++seq;
+      if (abort) { abort.abort(); abort = null; }
+      if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
+      slowRetries = 0;
+      lastJson = lastEnvelope = answerSources = null;
+      clearFoot();
+      message("load", "Waiting…");
+    }
+    function clearLive(changedParam, filingsOnly) {
+      if (filingsOnly && !own(live, "url") && !own(live, "document_url")) return false;
       var had = Object.keys(live).length > 0;
       live = {};
       filterVal = "";
       if (def.type !== "newsfeed") wlFilter = false;
       if (clearDepParams(changedParam, "live")) had = true;
+      if (had || changedParam) invalidate();
       drawParams(); paintTitle(); paintSource();
-      if (had) {
-        if (abort) { abort.abort(); abort = null; }
-        if (isFrame || lastJson !== null) { lastJson = null; lastEnvelope = null; if (def.strip) drawStrip(); message("load", "Waiting…"); }
-      }
       return had;
     }
 
+    def.params.forEach(function (p) { anchors(p.paramName).forEach(function (a) { moved(a); }); });
     drawParams(); drawTools(); paintTitle(); paintSource();
     message("load", "Loads when scrolled into view…");
 
@@ -2036,6 +2056,7 @@
         clearLive(changedParam);             // saved picks of the old ticker are masked in eff(), the layout is not edited
       },
       clearLive: clearLive,
+      liveParams: function () { return Object.assign({}, live); },
       effParams: function () { return eff(); },    // the parameters the next request sends (checks read them)
       hasParam: function (name) {
         return def.params.some(function (p) {
@@ -2047,8 +2068,10 @@
       /** A row clicked on another card sets this parameter for now (not saved in the layout). */
       setParamValue: function (name, value) {
         var pd = def.params.filter(function (p) { return p.paramName === name; })[0];
+        if (!same(cur(name), value)) clearDepParams(name, "live");
+        invalidate();
         live[name] = pd && pd.multiSelect === true && !Array.isArray(value) ? [value] : value;
-        drawParams();
+        drawParams(); paintTitle(); paintSource();
         if ((isFrame || isFiles) && node.isConnected) load(false); else refresh(false);
       },
       destroy: function () { alive = false; ++seq; if (abort) abort.abort(); ro.disconnect(); if (timer) clearInterval(timer); clearBody(); }

@@ -95,10 +95,16 @@ window.T = window.T || {};
     return c.text + (c.hint && c.kind === "err" ? " " + c.hint : "");
   };
 
-  /**
-   * The one error renderer for any non-2xx answer: classifies by error.kind and, when `target` is an element, draws
-   * the standard error block into it (text, hint). Returns the classification so a card can act on it (retry, key hint).
-   */
+  // A successful empty result has no known cause. Only label classified failures.
+  T.emptyReason = function (box, reason) {
+    var state = { key: "Missing optional API key", upstream: "Upstream failure", covered: "Out-of-coverage instrument" }[reason];
+    if (!state) return;
+    box.dataset.empty = reason;
+    var heading = document.createElement("b");
+    heading.textContent = state;
+    box.appendChild(heading);
+  };
+  /** Render a non-2xx answer by error.kind and return the classification for retry and key hints. */
   T.renderError = function (target, e, ctx) {
     var c = T.classifyFailure(e, ctx);
     if (target && target.appendChild) {
@@ -106,6 +112,7 @@ window.T = window.T || {};
       var box = document.createElement("div");
       box.className = "msg " + (c.kind === "err" ? "err" : "info");
       box.setAttribute("data-error-kind", (e && e.errorKind) || c.cls || "");
+      T.emptyReason(box, c.cls);
       var b = document.createElement("b"); b.textContent = c.text; box.appendChild(b);
       if (c.hint) { var h = document.createElement("div"); h.className = "hint"; h.textContent = c.hint; box.appendChild(h); }
       target.appendChild(box);

@@ -34,6 +34,9 @@ check(C.classify({"field": "symbol", "cellDataType": "text"}) == {"renderFn": "c
 # review D2: the bill id a runtime patch adds to Congressional search rows is clickable (sets bill_id) and shown first
 check(C.classify({"field": "bill_id"}) == {"renderFn": "cellOnClick", "renderFnParams": {"groupByParamName": "bill_id"}}, "bill id cells set bill_id")
 check(all(C.classify({"field": f}).get("renderFnParams") == {"groupByParamName": f} for f in ("cusip", "crd", "rssd_id")), "CUSIP, CRD and RSSD cells set their parameter")
+for identifier in ("rssd_id", "cert", "crd", "eventid"):
+    cell = C.classify({"field": identifier, "cellDataType": "number"})
+    check(cell["renderFnParams"]["groupByParamName"] == identifier and cell["formatterFn"] == "none", f"{identifier} routes without numeric formatting")
 _cs = C.spec({"widgetId": "uscongress_search_congress_gov_obb", "data": {"table": {"columnsDefs": [{"field": "package_id"}, {"field": "title"}]}}}, "uscongress/search")
 check(_cs["f"]["bill_id"]["renderFn"] == "cellOnClick" and _cs["show"][:2] == ["date", "bill_id"], "Congressional search spec: bill_id clickable and shown")
 # review F1: values first on option chains and FRED search

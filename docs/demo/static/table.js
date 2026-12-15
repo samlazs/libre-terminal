@@ -768,6 +768,8 @@
         td.title = String(v);
         return td;
       }
+      // Numeric agency identifiers follow the same click path as text IDs.
+      if (typeof v === "number" && def.renderFn === "cellOnClick") v = String(v);
       if (typeof v === "number") {
         cls += " n";
         td.textContent = (def.signed && v > 0 ? "+" : "") + T.fmtNum(v, def, view.transposed ? 1e6 : 1e9);
@@ -807,12 +809,18 @@
           cls += " click";
           td.textContent = url ? "Open ↗" : s;
           td.title = s;
+          var p = act.groupByParamName || (act.groupBy && act.groupBy.paramName);
+          var vf = act.groupBy && act.groupBy.valueField;
+          var val = vf && !c.perRow ? row[vf] : v;
           td.addEventListener("click", function () {
-            var p = act.groupByParamName || (act.groupBy && act.groupBy.paramName);
-            var vf = act.groupBy && act.groupBy.valueField;
-            var val = vf && !c.perRow ? row[vf] : v;
             var handled = p && opts.onAction ? opts.onAction(p, val, row) : false;
             if (!handled && url) window.open(url, "_blank", "noopener");
+          });
+          if (opts.onAction && !url) td.addEventListener("contextmenu", function (event) {
+            var actions = T.entities.actions(T.entities.resolve(p, val, row, opts.sourceCard));
+            if (!actions.length) return;
+            event.preventDefault();
+            T.menu(td, actions);
           });
         } else if (url) {
           var a = document.createElement("a");

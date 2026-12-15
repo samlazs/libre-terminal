@@ -46,7 +46,8 @@ def _yahoo_profile(sym):
             C.partial_from(e, "Yahoo Finance profile")
             return {}
         r = rows[0] if rows else {}
-        return {"name": r.get("name") or r.get("long_name") or "", "sector": r.get("sector") or "", "industry": r.get("industry_category") or ""}
+        return {"name": r.get("name") or r.get("long_name") or "", "sector": r.get("sector") or "", "industry": r.get("industry_category") or "",
+                "exchange": r.get("stock_exchange") or r.get("exchange"), "currency": r.get("currency")}
     return C.cached(("yahoo_profile", sym), 86400, run)
 
 
@@ -111,6 +112,8 @@ def links(symbol="AAPL", **_):
             if bank:
                 out.append({"key": "bank", "label": "Bank", "dash": "d:banking", "tab": "bank-lookup", "group": "Bank", "value": bank})
         out.append({"key": "news", "label": "News", "dash": "d:news", "tab": "company-regional", "group": "Symbol", "value": sym})
-        return {"results": out, "name": name, "sources": SOURCES, "_partial": partial}
+        # Provider-specific route values can drop the exchange suffix. Keep the listing separate from issuer and bank lookups.
+        identity = {"symbol": sym, "exchange": yprof.get("exchange"), "currency": yprof.get("currency")}
+        return {"results": out, "name": name, "listing": identity, "sources": SOURCES, "_partial": partial}
     got = C.cached_complete(("company_links", sym), 3600, run, short=300)
     return {k: v for k, v in got.items() if k != "_partial"}

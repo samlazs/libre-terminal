@@ -1,7 +1,6 @@
 """HANDOFF P3-4 company jump buttons (terminal/links.py) and the CUSIP rule shared with the go-to box."""
 
 import pathlib
-import re
 
 from _common import check, covered, done
 
@@ -20,6 +19,8 @@ def fake_api(base, path, **p):
     if path == "equity/search":
         return [{"symbol": p["query"], "name": SEC[p["query"]]}] if p["query"] in SEC else [{"symbol": "AAPL.X", "name": "OTHER"}]
     if path == "equity/profile":
+        if p["symbol"] == "RY.TO":
+            return [{"name": "Royal Bank of Canada", "sector": "Financial Services", "stock_exchange": "TSX", "currency": "CAD"}]
         return [{"symbol": p["symbol"], "name": YAHOO[p["symbol"]][0], "sector": YAHOO[p["symbol"]][1]}] if p["symbol"] in YAHOO else []
     if path == "federal_reserve/ffiec/institutions":     # bank holding companies by ticker
         if p.get("ticker") == "BRK.B":
@@ -60,6 +61,7 @@ try:
     r = keys("RY.TO")
     check(list(r) == ["filings", "bank", "news"] and r["filings"]["dash"] == "d:eq-canada" and r["filings"]["value"] == "RY", f"RY.TO: Canadian filings with RY, no bonds found: {r}")
     check(r["bank"] == {"key": "bank", "label": "Bank", "dash": "d:banking", "tab": "bank-lookup", "group": "Bank", "value": "RY"}, f"RY.TO: Bank Lookup with the FFIEC ticker RY: {r['bank']}")
+    check(L.links("RY.TO")["listing"] == {"symbol": "RY.TO", "exchange": "TSX", "currency": "CAD"}, "TMX and bank routes retain the original listing separately")
 
     b = keys("BRK.B")
     check(list(b) == ["options", "bonds", "news"] and b["bonds"]["value"] == "Berkshire Hathaway Inc.", f"BRK.B: U.S. options; not an SEC ticker match; bonds by name: {list(b)}")
@@ -83,7 +85,7 @@ finally:
 js = (pathlib.Path(__file__).resolve().parents[2] / "terminal" / "static" / "app.js").read_text(encoding="utf-8")
 body = js[js.index("function cusipOk(s)"):js.index("T.cusipOk = cusipOk;")]
 check("(10 - total % 10) % 10" in body and "if (i % 2) v *= 2" in body and "ch.charCodeAt(0) - 55" in body, "JS CUSIP rule: double every second digit, A = 10")
-check(re.search(r"/\^FRED:\[A-Za-z0-9_\.\]\+\$/i", js) is not None, "go-to box recognises FRED:<id>")
+check("T.entities.lookup(q)" in js, "go-to uses the typed resolver (FRED and CUSIP behavior checked in test_frontend)")
 check("paintJumps(box);" in js and '"/x/company_links?symbol="' in js, "Company group bar asks /x/company_links")
 
 

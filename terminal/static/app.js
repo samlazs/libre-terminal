@@ -921,7 +921,7 @@
     if (!S.cur) return;
     S.state.groups = S.state.groups || {};
     (S.state.groups[S.cur.id] = S.state.groups[S.cur.id] || {})[g.name] = g.value;
-    saveNow();
+    T.saveState();
   }
   /**
    * Where the user is. Kept in this browser (localStorage) and written to the saved state only together with a real
@@ -1575,7 +1575,7 @@
     // a remembered pick that is empty (null, "", []) means "no pick": the dashboard's default ticker or country stays
     if (d && S.state.groups && S.state.groups[id]) d.groups.forEach(function (g) {
       var v = S.state.groups[id][g.name];
-      if (g.name in S.state.groups[id] && v != null && v !== "" && !(Array.isArray(v) && !v.length)) g.value = v;
+      if (g.name in S.state.groups[id] && (g.syncFrom || g.resetWith || (v != null && v !== "" && !(Array.isArray(v) && !v.length)))) g.value = v;
     });
     var sel = d && S.state.libsel && S.state.libsel[id];
     if (sel) d.tabs.forEach(function (t) {
@@ -1604,11 +1604,58 @@
     return d;
   }
   T.memberOf = memberOf; T.alternatives = alternatives; T.applySource = applySource; T.routeItem = routeItem; T.pickSource = pickSource; T.findDashboard = findDashboard;
-  function openDashboard(id, tabId, preserveLast) {
+  // Only navigation state belongs in a ReturnFrame. Reopen the current layout,
+  // including any edits made since the jump, and restore transient row picks.
+  var returns = [], syncing = new Map(), groupRefs = new WeakMap();
+  function groupRef(g) {
+    return groupRefs.get(g) || T.entities.resolve(g.paramName, g.value);
+  }
+  function pushOrigin() {
+    var tab = curTab();
+    if (!tab) return;
+    var groups = Object.create(null), refs = Object.create(null), live = new Map(), label = S.cur.name + " › " + tab.name;
+    S.cur.groups.forEach(function (g) {
+      groups[g.name] = g.value;
+      refs[g.name] = groupRef(g);
+      if (T.selection.entity(g.paramName) && g.value) label += " · " + (refs[g.name] ? refs[g.name].id : g.value);
+    });
+    S.cards.forEach(function (c) {
+      if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams() });
+    });
+    returns.push({ dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs });
+    if (returns.length > 32) returns.shift();
+    paintBack();
+  }
+  function paintBack() {
+    var b = $("session-back"), last = returns[returns.length - 1];
+    b.classList.toggle("hidden", !last);
+    b.title = b.textContent = last ? "← Back to " + last.label : "";
+    b.onclick = function () {
+      var frame;
+      while ((frame = returns.pop())) {
+        if (openDashboard(frame.dash, frame.tab, false, frame.groups, frame, frame.refs)) break;
+      }
+      paintBack();
+    };
+  }
+  function openDashboard(id, tabId, preserveLast, picks, returning, refs) {
     var d = findDashboard(id);
     if (!d) return false;
-    S.cur = d;
     if (!d.tabs.length) d.tabs.push({ id: "main", name: "Main", items: [] });
+    var target = d.tabs.find(function (t) { return t.id === tabId; });
+    if (returning && !target) return false;
+    tabId = (target || d.tabs[0]).id;
+    var changes = T.selection.changes(d.groups, picks || {});
+    if (!returning && S.cur && (S.cur.id !== id || S.tabId !== tabId ||
+        Array.from(changes.keys()).some(function (g) { return T.selection.entity(g.paramName); }))) pushOrigin();
+    syncing.forEach(function (ctl) { ctl.abort(); });
+    syncing.clear();
+    S.cur = d;
+    changes.forEach(function (value, g) { g.value = value; rememberGroup(g); });
+    d.groups.forEach(function (g) {
+      if (refs && Object.prototype.hasOwnProperty.call(refs, g.name)) groupRefs.set(g, refs[g.name]);
+      else if (changes.has(g)) groupRefs.delete(g);
+    });
     var sec = S.sections.filter(function (s) { return s.id === d.section; })[0];
     var title = $("dash-title");
     title.textContent = "";
@@ -1616,7 +1663,10 @@
     title.appendChild(document.createTextNode(d.name));
     title.title = d.description || d.name;
     paintSidebar();
-    openTab(tabId && d.tabs.some(function (t) { return t.id === tabId; }) ? tabId : d.tabs[0].id, preserveLast);
+    openTab(tabId, preserveLast, true, returning && returning.live);
+    d.groups.forEach(function (g) {
+      if (changes.has(g) || d.groups.some(function (o) { return o.syncFrom === g.name && !o.value; })) syncDependentGroups(g, picks);
+    });
     return true;
   }
   function openDefault(preserveLast) {
@@ -1690,36 +1740,44 @@
   function groupsOf(item) {
     return S.cur ? S.cur.groups.filter(function (g) { return (item.groups || []).indexOf(g.name) >= 0; }) : [];
   }
-  var syncSeq = {};
   function syncDependentGroups(g, skip) {
     if (!S.cur || g.value == null || g.value === "") return;
     S.cur.groups.forEach(function (o) {
-      if (o === g || o.syncFrom !== g.name || !o.syncUrl || (skip && o.name in skip)) return;
-      var mySeq = (syncSeq[o.name] = (syncSeq[o.name] || 0) + 1), dashId = S.cur.id;
-      T.request(o.syncUrl + "?" + encodeURIComponent(g.paramName) + "=" + encodeURIComponent(g.value))
+      if (o === g || o.syncFrom !== g.name || !o.syncUrl || (skip && skip[o.name] != null)) return;
+      var ctl = new AbortController();
+      syncing.set(o, ctl);
+      T.request(o.syncUrl + "?" + encodeURIComponent(g.paramName) + "=" + encodeURIComponent(g.value), { signal: ctl.signal })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
-          if (mySeq !== syncSeq[o.name] || !S.cur || S.cur.id !== dashId) return;
-          if (j && j[o.paramName] != null && String(j[o.paramName]) !== String(o.value || "")) setGroup(o, String(j[o.paramName]));
+          if (syncing.get(o) !== ctl) return;
+          if (j && j[o.paramName] != null && String(j[o.paramName]) !== String(o.value || "")) setGroup(o, String(j[o.paramName]), null, true);
         })
-        .catch(function () {});
+        .catch(function () {})
+        .finally(function () { if (syncing.get(o) === ctl) syncing.delete(o); });
     });
   }
-  function setGroup(g, v, sourceWin) {
+  function setGroup(g, v, sourceWin, automatic, ref) {
     if (typeof v === "string") { v = v.trim(); if (g.paramName === "symbol") v = v.toUpperCase(); }
     if (Array.isArray(v) && !v.length) v = null;
-    g.value = v === "" ? null : v;
-    rememberGroup(g);
-    // a group that belongs to another (Report to Symbol) starts over when that one changes: a new company opens on its latest report
-    var reset = [];
-    if (S.cur) S.cur.groups.forEach(function (o) { if (o !== g && o.resetWith === g.name && o.value != null && o.value !== "") { o.value = null; rememberGroup(o); reset.push(o.name); } });
+    var changes = T.selection.changes(S.cur.groups, { [g.name]: v === "" ? null : v });
+    if (!changes.size) {
+      if (ref) { groupRefs.set(g, ref); paintGroups(); }
+      return;
+    }
+    if (!automatic && T.selection.entity(g.paramName)) pushOrigin();
+    syncing.forEach(function (ctl, child) {
+      if (changes.has(child) || child.syncFrom === g.name) { ctl.abort(); syncing.delete(child); }
+    });
+    changes.forEach(function (value, o) { o.value = value; groupRefs.delete(o); rememberGroup(o); });
+    if (ref) groupRefs.set(g, ref);
     if (S.cur && S.cur.id.indexOf("d:") !== 0 && S.state.dashboards[S.cur.id]) S.state.dashboards[S.cur.id] = S.cur;
     paintGroups();
     syncDependentGroups(g);
     var routed = false;
     S.cards.slice().forEach(function (c) {
-      if (reset.length && (c.item.groups || []).some(function (n) { return reset.indexOf(n) >= 0; }) && (c.item.groups || []).indexOf(g.name) < 0) {
-        if (c.def) { c.redrawParams(); c.refresh(false); }
+      var reset = groupsOf(c.item).find(function (o) { return o !== g && changes.has(o); });
+      if (reset && (c.item.groups || []).indexOf(g.name) < 0) {
+        if (c.def) { c.redrawParams(reset.paramName); c.refresh(false); }
         return;
       }
       var inGrp = (c.item.groups || []).indexOf(g.name) >= 0;
@@ -1728,7 +1786,7 @@
         return !!(co && co.members.some(function (m) { return m.mk; }));
       })();
       if (!inGrp && !routedConcept) {
-        if (g.paramName === "symbol" && c.clearLive && c.clearLive()) c.refresh(false);
+        if (g.paramName === "symbol" && c.clearLive && c.clearLive(null, true)) c.refresh(false);
         return;
       }
       if (sourceWin && c.ownsFrame && c.ownsFrame(sourceWin)) return;
@@ -1781,7 +1839,15 @@
         if (isSym) {
           // names are looked up as you type; Enter takes the best match
           T.sec.suggest(control, {
-            onPick: function (r) { control.value = r.symbol; T.sec.remember(r.symbol, r.name, r.type); control.blur(); if (r.symbol !== g.value) setGroup(g, r.symbol); },
+            onPick: function (r) {
+              var listing = T.entities.resolve("symbol", r.symbol, r), sym = listing ? listing.id : r.symbol;
+              T.sec.remember(sym, r.name, r.type);
+              if (S.cur.id === "d:eq-nordic") sym = T.symbolFor(sym, "nordic");
+              if (S.cur.id === "d:eq-canada") sym = T.symbolFor(sym, "tmx");
+              control.value = sym;
+              setGroup(g, sym, null, false, listing);
+              control.blur();
+            },
             onRaw: function (q) { control.blur(); setGroup(g, q); },
             onCancel: cancelGroupInput
           });
@@ -1792,7 +1858,9 @@
         });
         control.addEventListener("change", function () { var v = control.value.trim(); if ((isSym ? v.toUpperCase() : v) !== (g.value || "")) setGroup(g, v); });
       }
-      box.appendChild(el("div", { class: "group", title: "Drives every linked widget on this dashboard" }, [el("label", null, g.name), control]));
+      var ref = groupRef(g), detail = ref && T.entities.detail(ref);
+      box.appendChild(el("div", { class: "group", title: "Drives every linked widget on this dashboard" },
+        [el("label", null, g.name), control, detail ? el("span", { title: ref.id }, detail) : null]));
     });
     paintJumps(box);
   }
@@ -1815,7 +1883,14 @@
       holder.textContent = "";
       ((j && j.results) || []).forEach(function (l) {
         var b = el("button", { class: "btn jump", type: "button", title: "Open " + l.label + " for " + (l.value || sym) }, l.label + " ↗");
-        b.addEventListener("click", function () { jumpTo(l); });
+        b.addEventListener("click", function () {
+          var context = groupRef(g);
+          if (l.group === "Symbol" && j.listing && j.listing.symbol === sym) {
+            context = T.entities.resolve("symbol", sym, { venue: context && context.venue || j.listing.exchange,
+              currency: context && context.currency || j.listing.currency, name: j.name });
+          }
+          jumpTo(l.group === "Symbol" ? Object.assign({}, l, { entity: context }) : l);
+        });
         holder.appendChild(b);
       });
     }
@@ -1824,23 +1899,7 @@
   }
   function jumpTo(l) {
     if (l.group) {
-      // the value is set before the dashboard opens, so its cards load it straight away (as a ticker search does)
-      S.state.groups = S.state.groups || {};
-      var sg = (S.state.groups[l.dash] = S.state.groups[l.dash] || {}), more = l.groups || {}, before = sg[l.group];
-      sg[l.group] = l.value;
-      Object.keys(more).forEach(function (k) { sg[k] = more[k]; });      // a CUSIP: Issuer and Bond together
-      if (T.saveState) T.saveState();
-      if (!openDashboard(l.dash, l.tab)) return;
-      var g = S.cur.groups.filter(function (x) { return x.name === l.group; })[0];
-      if (g && g.value !== l.value) setGroup(g, l.value);
-      else if (g && before !== l.value) {             // set before opening: a group that starts over with this one does so now
-        S.cur.groups.forEach(function (o) { if (o.resetWith === g.name && !(o.name in more) && o.value != null && o.value !== "") setGroup(o, null); });
-        syncDependentGroups(g, more);
-      }
-      Object.keys(more).forEach(function (k) {
-        var o = S.cur.groups.filter(function (x) { return x.name === k; })[0];
-        if (o && o.value !== more[k]) setGroup(o, more[k]);
-      });
+      openDashboard(l.dash, l.tab, false, Object.assign({ [l.group]: l.value }, l.groups), null, { [l.group]: l.entity });
       return;
     }
     if (!openDashboard(l.dash, l.tab)) return;
@@ -1951,42 +2010,32 @@
   };
   /** A table cell asked to set `param` elsewhere (click a ticker, a country, a filing…). */
   function broadcast(from, param, value, row) {
-    if (param === "__open") { openSecurity(value); return true; }
     if (value == null || value === "") return false;
-    if (param === "symbol" && S.cur && S.cur.id === "d:etfs" && from) {
-      if (/^(etf_holdings_|yfinance_funds_holdings_|etf_nport_disclosure_)/.test(from.widgetId || "")) {
-        var hv = String(value).trim().toUpperCase();
-        if (from.widgetId === "etf_holdings_tmx_obb") {
-          if (/:US$/i.test(hv)) hv = hv.replace(/:US$/i, "");
-          else if (!/\.(TO|V|NE|CN)$/i.test(hv) && hv.indexOf(":") < 0) {
-            var ex = row && row.exchange != null ? String(row.exchange).trim().toUpperCase() : "";
-            var ctry = row && row.country != null ? String(row.country).trim().toUpperCase() : "";
-            if (!row || ctry === "CA" || /^(TSX|TSXV|TOR|AQL|NEO|CNQ)$/.test(ex)) {
-              hv = hv.replace(/\./g, "-") + (ex === "TSXV" ? ".V" : ".TO");
-            }
-          }
-        }
-        T.openSecurity(hv);
+    var ref = T.entities.resolve(param, value, row, from);
+    if (param === "symbol" || param === "__open") {
+      if (!ref) return false;
+      value = ref.id;
+      var desk = S.cur && S.cur.id;
+      var holding = from && /^(etf_holdings_|yfinance_funds_holdings_|etf_nport_disclosure_)/.test(from.widgetId);
+      if (param === "__open" || holding || (desk === "d:eq-nordic" && (ref.kind !== "listing" || /\.OL$/.test(value))) ||
+          (desk === "d:eq-canada" && (ref.kind !== "listing" || ref.market === "nordic")) ||
+          (/^d:(eq-company|etfs|banking|filings)$/.test(desk) && ref.kind !== "listing")) {
+        T.openSecurity(value, null, ref.label, ref);
         return true;
       }
-      if (from.widgetId === "etf_search_tmx_obb") {
-        var tv = String(value).trim().toUpperCase();
-        if (tv && !/\.(TO|V|NE|CN)$/i.test(tv)) value = tv.replace(/\./g, "-") + ".TO";
-      }
+      if (desk === "d:eq-nordic") value = T.symbolFor(value, "nordic");
+      if (desk === "d:eq-canada") value = T.symbolFor(value, "tmx");
     }
     var tab = curTab();
     var gOnTab = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param && tab && tab.items.some(function (it) { return (it.groups || []).indexOf(x.name) >= 0; }); })[0];
-    if (gOnTab) { setGroup(gOnTab, value); T.toast(gOnTab.name + " set to " + value); return true; }
+    if (gOnTab) { setGroup(gOnTab, value, null, false, ref); T.toast(gOnTab.name + " set to " + value); return true; }
     var gOther = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param; })[0];
     if (gOther) {
-      var raw = String(value).trim();
-      if (S.cur.id === "d:eq-nordic" && param === "symbol") {
-        if (/^\^|=X$|=F$|\.OL$/i.test(raw)) { T.openSecurity(raw); return true; }
-        value = T.symbolFor ? T.symbolFor(raw, "nordic") : raw;
-      }
+      // Some destinations live on another tab (e.g. the Nordic company view).
       var dest = (S.cur.tabs || []).filter(function (t) { return (t.items || []).some(function (it) { return (it.groups || []).indexOf(gOther.name) >= 0; }); })[0];
-      setGroup(gOther, value);
-      if (dest && dest !== tab) { openTab(dest.id); T.toast("Opened " + value + " in " + dest.name); }
+      var changed = gOther.value !== value;
+      setGroup(gOther, value, null, false, ref);
+      if (dest && dest !== tab) { openTab(dest.id, false, changed && T.selection.entity(param)); T.toast("Opened " + value + " in " + dest.name); }
       else T.toast(gOther.name + " set to " + value);
       return true;
     }
@@ -1995,13 +2044,15 @@
     var secUrlWidgets = /^(regulators_)?sec_(filing_headers|htm_file|filing_viewer)_sec_obb$/;
     // row picks drive the other cards for now; they are not layout edits, so nothing is saved
     S.cards.forEach(function (c) {
-      if (c.item === from || !c.def) return;
+      // Ungrouped symbols are independent comparisons, never implicit targets.
+      if (c.item === from || !c.def || param === "symbol") return;
       if (param === "url") {
         if (secUrlWidgets.test(c.def.widgetId) && !isSecUrl) return;
         if (c.def.widgetId === "tmx_equity_filings_viewer_obb" && isSecUrl) return;
       }
       var tp = c.hasParam(param) ? param : (param === "url" && c.hasParam("document_url") ? "document_url" : null);
       if (!tp) return;
+      if (!hit && T.selection.entity(tp) && c.effParams && c.effParams()[tp] !== value) pushOrigin();
       c.setParamValue(tp, value);
       hit = true;
       var lbl = c.item.title || (T.titleOf && T.titleOf(c.def.widgetId)) || c.def.name;
@@ -2009,9 +2060,11 @@
     });
     if (hit && targets.length) T.toast((/url$/i.test(param) ? "Opened in " : "Updated ") + (targets.length > 2 ? targets.slice(0, 2).join(", ") + " +" + (targets.length - 2) : targets.join(", ")));
     // nothing on this tab takes the ticker (screeners, movers, calendars): open it as the search box would (review D1)
-    if (!hit && param === "symbol" && /^[A-Za-z0-9^=.\-]{1,15}$/.test(String(value).trim())) { openSecurity(value); return true; }
-    if (!hit && /^(cusip|crd|rssd_id|bill_id)$/.test(param)) {
-      T.toast("No card on this tab takes " + ({ cusip: "a CUSIP", crd: "a CRD number", rssd_id: "an RSSD id", bill_id: "a bill id" })[param] + " (" + value + ")");
+    if (!hit && param === "symbol") { T.openSecurity(value, null, ref.label, ref); return true; }
+    if (!hit && param === "cusip" && ref) { jumpTo(T.entities.bond(ref)); return true; }
+    if (!hit && /^(cusip|crd|rssd_id|bill_id|cert|eventid|event_id)$/.test(param)) {
+      T.toast("No card on this tab takes " + ({ cusip: "a CUSIP", crd: "a CRD number", rssd_id: "an RSSD id", bill_id: "a bill id",
+        cert: "a bank certificate", eventid: "a shipping event", event_id: "a shipping event" })[param] + " (" + value + ")");
       return true;
     }
     return hit;
@@ -2037,7 +2090,7 @@
     aliasCache[key] = found;
     return found ? defs[found] : null;
   }
-  function makeCard(item) {
+  function makeCard(item, initialLive) {
     var b = S.byId[item.backend], def = resolveDef(item.backend, item.widgetId);
     function remove() {
       var tab = curTab();
@@ -2048,8 +2101,8 @@
     }
     if (!def || !b) return T.missingWidget(item, remove, b);
     return T.widget({
-      item: item, def: def, backend: b, scroller: $("canvas-wrap"),
-      groupOf: groupOf, groupsOf: groupsOf, setGroup: setGroup, broadcast: broadcast, siblings: siblings, swapChoice: swapChoice, backendDown: backendDown, setPref: setPref,
+      item: item, def: def, backend: b, scroller: $("canvas-wrap"), initialLive: initialLive,
+      groupOf: groupOf, groupsOf: groupsOf, groupRef: groupRef, setGroup: setGroup, broadcast: broadcast, siblings: siblings, swapChoice: swapChoice, backendDown: backendDown, setPref: setPref,
       alternatives: alternatives, pickSource: pickSource, overrides: overrides, setView: setView, colsel: colsel, setCols: setCols, member: function (it) { var m = memberOf(it); return m ? m.member : null; },
       hasFreeOnTab: function (it) { var tab = curTab(); return !!(tab && (tab.items || []).some(function (o) { return o !== it && !o.needsKey && !o._nocover && !o._keyBlocked; })); },
       conceptTitle: function (it) { var m = memberOf(it); return m ? S.concepts[m.id].title || null : null; },
@@ -2057,7 +2110,8 @@
       relayout: function () { S.grid.layout(false); }
     });
   }
-  function openTab(tabId, preserveLast) {
+  function openTab(tabId, preserveLast, viaDashboard, live) {
+    if (!viaDashboard && tabId !== S.tabId) pushOrigin();
     S.tabId = tabId;
     S.cards.forEach(function (c) { c.destroy(); });
     S.cards = [];
@@ -2069,7 +2123,8 @@
     tab.items.forEach(function (item) {
       routeItem(item);
       applyPrefs(item);
-      var card = makeCard(item);
+      var saved = live && live.get(item.uid);
+      var card = makeCard(item, saved && saved.widgetId === item.widgetId ? saved.params : null);
       S.cards.push(card);
       S.grid.add(item, card.node, card.head, card.resize);
     });
@@ -2431,25 +2486,21 @@
    * "AAPL <GO>": a stock opens in Company, an ETF or fund in ETFs & Funds, an index, currency, future or coin in the
    * Markets Summary chart. Already on that dashboard: stay on the current tab if it follows the ticker.
    */
-  function openSecurity(sym, type, name) {
+  function openSecurity(sym, type, name, ref) {
     sym = String(sym || "").trim().toUpperCase();
     if (!sym) return;
+    ref = ref || T.entities.resolve("symbol", sym, { name: name });
     T.sec.remember(sym, name, type);
     var kind = T.sec.kind(sym, type);
     var target = kind === "market" ? ["d:markets", "chart", "Symbol"] : type === "mutualfund" ? ["d:etfs", "mutual-funds", "Fund"]
       : kind === "fund" ? ["d:etfs", "etf-profile", "Symbol"] : ["d:eq-company", "overview", "Symbol"];
-    if (!S.cur || S.cur.id !== target[0]) {
-      // set the ticker first so the cards load it straight away
-      S.state.groups = S.state.groups || {};
-      (S.state.groups[target[0]] = S.state.groups[target[0]] || {})[target[2]] = sym;
-      saveNow();
-      if (!openDashboard(target[0], target[1])) return;
-    }
+    if (!S.cur || S.cur.id !== target[0]) return openDashboard(target[0], target[1], false, { [target[2]]: sym }, null, { [target[2]]: ref });
     var g = S.cur.groups.filter(function (x) { return x.name === target[2]; })[0] || S.cur.groups.filter(function (x) { return x.paramName === "symbol"; })[0];
     if (!g) return;
     var tab = curTab();
-    if (target[1] && !(tab && tab.items.some(function (it) { return (it.groups || []).indexOf(g.name) >= 0; }))) openTab(target[1]);
-    if (g.value !== sym) setGroup(g, sym);
+    if (target[1] && !(tab && tab.items.some(function (it) { return (it.groups || []).indexOf(g.name) >= 0; })))
+      return openDashboard(target[0], target[1], false, { [g.name]: sym }, null, { [g.name]: ref });
+    setGroup(g, sym, null, false, ref);
   }
   T.openSecurity = openSecurity;
   T.openDashboard = openDashboard;
@@ -2576,8 +2627,8 @@
     }
     if (e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember);
     if (e.jump) jumpTo(e.jump);
-    else if (e.sec) return openSecurity(e.sec.symbol, e.sec.type, e.sec.name);
-    else if (e.ticker) return openSecurity(e.ticker);
+    else if (e.sec) return openSecurity(e.entity ? e.entity.id : e.sec.symbol, e.sec.type, e.sec.name, e.entity);
+    else if (e.ticker) return openSecurity(e.ticker, null, null, e.entity);
     else if (!openDashboard(e.dash, e.tab)) return;
     if (e.widgetId) {
       var focused = S.cards.find(function (c) { return c.item.widgetId === e.widgetId; });
@@ -2639,7 +2690,9 @@
     var input = $("goto"), index = null, shown = [], hl = 0, box = null, secRows = [], secFor = null, seq = 0, wantPick = false;
     function close() { if (box) T.closePop(); box = null; }
     function secEntry(r, kind) {
-      return { kind: kind || r.type_label || "Security", label: r.symbol, name: r.name || "", where: [r.exchange, "→ " + T.sec.where(r.symbol, r.type)].filter(Boolean).join("  "), sec: r };
+      var ref = T.entities.resolve("symbol", r.symbol, r);
+      return { kind: kind || r.type_label || "Security", label: ref ? ref.id : r.symbol, name: r.name || "",
+        where: [ref && T.entities.detail(ref), "→ " + T.sec.where(r.symbol, r.type)].filter(Boolean).join("  "), sec: r, entity: ref };
     }
     function draw() {
       var q = input.value.trim(), ql = q.toLowerCase(), foot;
@@ -2659,11 +2712,8 @@
           return (as < 0) - (bs < 0) || a.rank - b.rank || (as > 0) - (bs > 0) || a.label.length - b.label.length;
         });
         var secs = secFor === q ? secRows.slice(0, 7).map(function (r) { return secEntry(r); }) : [];
-        // FRED:<series id> opens the series on the Markets Summary chart; a check-digit-valid CUSIP opens the bond lookup
-        var mn = T.parseMnemonic(q);
-        var direct = mn ? [mn] : /^FRED:[A-Za-z0-9_.]+$/i.test(q) ? [{ kind: "FRED", label: q.toUpperCase(), name: "FRED series", where: "→ Markets Summary › Chart", ticker: q.toUpperCase() }]
-          : cusipOk(q) ? [{ kind: "CUSIP", label: q.toUpperCase(), name: "bond (FINRA TRACE)", where: "→ Credit › Bond Lookup",
-            jump: { label: "Bond", dash: "d:credit", tab: "bond-lookup-trace", group: "Issuer", value: q.toUpperCase(), groups: { Bond: q.toUpperCase() } } }] : [];
+        var mn = T.parseMnemonic(q), command = mn || T.entities.lookup(q);
+        var direct = command ? [command] : [];
         if (secFor === q && !secs.length && /^[A-Za-z0-9.^=\-]{1,12}$/.test(q)) secs = [{ kind: "Ticker", label: q.toUpperCase(), name: "open as typed", where: "→ " + T.sec.where(q), ticker: q.toUpperCase() }];
         // data first when the words clearly name a dashboard or dataset (cpi, sofr, options), securities first otherwise
         // and when no security matched (only the "open as typed" guess: "wasde") or a phrase is in a dataset's name ("high yield")
@@ -2722,7 +2772,7 @@
       else if (e.key === "Enter") {
         e.preventDefault();
         var q = input.value.trim();
-        if (!q || secFor === q || (shown[hl] && (shown[hl].jump || shown[hl].cmd || /^FRED:/i.test(shown[hl].label)))) { if (shown[hl]) pick(shown[hl]); }
+        if (!q || secFor === q || (shown[hl] && (shown[hl].jump || shown[hl].cmd || shown[hl].entity))) { if (shown[hl]) pick(shown[hl]); }
         else { wantPick = hl === 0; if (!wantPick && shown[hl]) pick(shown[hl]); else lookup(); }   // wait for the lookup, then take the best match
       }
       else if (e.key === "Escape") { input.value = ""; close(); input.blur(); }
@@ -2759,7 +2809,7 @@
           ["s", "Change the Symbol on the current page without jumping to another dashboard"],
           ["Ctrl+K", "Add a widget from the library"],
           ["[  ]", "Previous / next tab"], ["Esc", "Close a maximized card, menu or dialog"], ["?", "This guide"]]),
-        sec("Find things", [["Search", "Type a ticker (AAPL, 7203.T, SHEL.L) or company name (toyota) for Company; an SEC CIK (0000320193) or an equity CUSIP (037833100) for its listing; a topic (cpi, sofr, options) for that card; a bond CUSIP (037833CJ7) for Bond Lookup; or FRED:<series> (FRED:DGS10) for the Compare chart."],
+    sec("Find things", [["Search", "Try a ticker (AAPL, 7203.T, SHEL.L), a venue and ticker (TSX:RY, XSTO:VOLV B), a company name, an SEC CIK or an equity CUSIP. Search topics like cpi or options to find a card. CUSIP:037833CJ7 or a US or Canadian ISIN prefixed with ISIN: opens TRACE lookup. FRED:DGS10 opens the Compare chart."],
           ["Mnemonics", "Type <TICKER> <CODE> (NVDA FA, AAPL ERN, MSFT OMON, JPM BND, SAP.DE RV, SPY GP) or standalone codes (WEI, WIRP, YCRV, ECO, MOST, EQS, TRACE, CDS, COT, RRG) to jump straight there."],
           ["Pickers", "Symbol, Country and Bank boxes at the top drive linked cards. Clicking a ticker, country, CUSIP, CRD, RSSD or bill id in a table fills them too."]]),
         sec("Work with cards", [["Source: X ▾", "Click the header source to switch providers for the same data or open the source's page."],

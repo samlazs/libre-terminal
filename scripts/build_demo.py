@@ -37,6 +37,8 @@ VIRTUAL_V5 = "https://demo.libre-terminal.local"
 STATIC_FILES = (
     "app.css",
     "request.js",
+    "selection.js",
+    "entities.js",
     "md.js",
     "table.js",
     "statements.js",
