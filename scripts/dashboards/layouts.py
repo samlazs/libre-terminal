@@ -409,6 +409,7 @@ DASHBOARDS = [
                                                 # review H1: the newest month, largest holders first
                                                 W("federal_reserve/international_portfolio_investment",
                                                   sort="date:desc,Foreign residents' holdings of total U.S. long-term securities:desc")]),
+        T("Foreign Treasury Holdings", rows=[[X("treasury_monitor", 40, 24)], [X("treasury_monitor_summary", 40, 18)]]),
     ]),
 
     # ============================================================ DERIVATIVES

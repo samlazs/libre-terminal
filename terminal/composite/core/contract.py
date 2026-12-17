@@ -292,6 +292,19 @@ COLUMNS["market_scatter"] = {
 }
 
 
+_SELKIE_TIC_COLUMNS = {
+    "holdings": ("usd_bn", "TIC monthly total Treasury holdings"),
+    "long_term": ("usd_bn", "TIC reported long-term Treasury holdings"),
+    "short_term": ("usd_bn", "TIC reported short-term Treasury holdings"),
+    "share": ("pct", "percentage of total foreign Treasury holdings"),
+    "change_mom": ("usd_bn", "change in holdings over exactly one month; not net purchases"),
+    "change_yoy": ("usd_bn", "change in holdings over exactly twelve months; not net purchases"),
+    "net_sales": ("usd_bn", "reported net US sales to foreign residents"),
+}
+COLUMNS["treasury_monitor"] = _SELKIE_TIC_COLUMNS
+COLUMNS["treasury_monitor_summary"] = _SELKIE_TIC_COLUMNS
+
+
 def column_unit(view: str, column: str) -> tuple[str, str | None] | None:
     """(unit, convention) declared for a view's column, or None when the view does not declare it."""
     return (COLUMNS.get(view) or {}).get(column)
@@ -537,7 +550,7 @@ _SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_tabl
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
                "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders",
-               "bank_ndfi_mix", "bank_securitizations")
+               "bank_ndfi_mix", "bank_securitizations", "treasury_monitor", "treasury_monitor_summary")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices", "mbs_pricer")
 ROUTE_BUDGETS = {

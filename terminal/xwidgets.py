@@ -600,6 +600,7 @@ def widgets():
     out.extend(_plumbing())
     out.extend(_sec_events())
     out.extend(_credit())
+    out.extend(_selkie_treasury())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 
@@ -904,4 +905,36 @@ def _credit():
                  _col("dpd30_89_pct", "30-89 days", tip="Past due 30-89 days, percent of principal.", **pct),
                  _col("dpd90_pct", "90+ days", tip="Past due 90 days or more, percent of principal.", **pct),
                  _col("chargeoff_ann_pct", "Net charge-offs", tip="Charge-offs minus recoveries, year to date annualized, percent of principal.", **pct)]),
+    ]
+
+
+def _selkie_treasury():
+    """Selkie Research: TIC holdings and reported transactions."""
+    groups = [{"label": label, "value": key} for key, label in
+              (("hubs", "European financial centres"), ("global", "Global comparison"), ("regions", "Europe and world"))]
+    metrics = [{"label": label, "value": key} for key, label in
+               (("holdings", "Holdings"), ("share", "Foreign share"), ("change_yoy", "12M holdings change"), ("net_sales", "Reported purchases"))]
+    return [
+        _w("x_treasury_monitor", "Foreign Treasury holdings — Selkie Research",
+           "US Treasury TIC monthly holdings and reported transactions. Custodial country is not ultimate beneficial ownership. Holdings changes are not purchases.",
+           "chart", "/x/treasury_monitor",
+           [_p("group", "Countries", "hubs", typ="tabs", options=groups),
+            _p("metric", "Metric", "holdings", typ="tabs", options=metrics),
+            _p("since", "Start year", "2015")],
+           "Rates", ["U.S. Treasury TIC"], w=40, h=24, raw=True, refetch=3600000,
+           strip=[{"param": "group", "kind": "param"}, {"param": "metric", "kind": "param"}]),
+        _w("x_treasury_monitor_summary", "Foreign Treasury holdings — latest report",
+           "Country and regional positions, holdings changes, share of all reported foreign holdings and reported net purchases, USD billions unless noted.",
+           "table", "/x/treasury_monitor_summary", [], "Rates", ["U.S. Treasury TIC"], w=40, h=18,
+           refetch=3600000, cols=[
+               _col("country", "Reporting location", "text", pinned="left"),
+               _col("date", "Month end", "text"),
+               _col("holdings", "Holdings (USD bn)", decimalPlaces=2),
+               _col("long_term", "Long-term (USD bn)", decimalPlaces=2),
+               _col("short_term", "Short-term (USD bn)", decimalPlaces=2),
+               _col("share", "Foreign share (%)", decimalPlaces=2, suffix="%"),
+               _col("change_mom", "1M change (USD bn)", decimalPlaces=2, renderFn="greenRed"),
+               _col("change_yoy", "12M change (USD bn)", decimalPlaces=2, renderFn="greenRed"),
+               _col("net_sales", "Net purchases (USD bn)", decimalPlaces=2, renderFn="greenRed"),
+           ]),
     ]
