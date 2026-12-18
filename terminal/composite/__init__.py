@@ -334,6 +334,10 @@ def sp500_multiples_view(**params):
 
 # Stage 3 views, imported late (their modules import this one): view name -> (module, function)
 LATE_VIEWS = {
+    "hyperliquid_market": ("composite.markets.hyperliquid", "hyperliquid_market"),
+    "hyperliquid_funding": ("composite.markets.hyperliquid", "hyperliquid_funding"),
+    "hyperliquid_whales": ("composite.markets.hyperliquid", "hyperliquid_whales"),
+    "hyperliquid_positions": ("composite.markets.hyperliquid", "hyperliquid_positions"),
     "treasury_monitor": ("composite.macro.treasury_monitor", "treasury_monitor"),
     "treasury_monitor_summary": ("composite.macro.treasury_monitor", "treasury_monitor_summary"),
     "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),

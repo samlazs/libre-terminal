@@ -601,6 +601,7 @@ def widgets():
     out.extend(_sec_events())
     out.extend(_credit())
     out.extend(_selkie_treasury())
+    out.extend(_selkie_hyperliquid())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 
@@ -936,5 +937,45 @@ def _selkie_treasury():
                _col("change_mom", "1M change (USD bn)", decimalPlaces=2, renderFn="greenRed"),
                _col("change_yoy", "12M change (USD bn)", decimalPlaces=2, renderFn="greenRed"),
                _col("net_sales", "Net purchases (USD bn)", decimalPlaces=2, renderFn="greenRed"),
+           ]),
+    ]
+
+
+def _selkie_hyperliquid():
+    coins = [{"label": coin, "value": coin} for coin in ("BTC", "ETH", "SOL", "HYPE")]
+    coin = [_p("coin", "Coin", "BTC", typ="tabs", options=coins)]
+    source = ["Hyperliquid"]
+    return [
+        _w("x_hyperliquid_market", "Hyperliquid perpetuals — market snapshot",
+           "Direct mainnet market context. Open interest in USD, hourly funding and 24-hour volume.",
+           "table", "/x/hyperliquid_market", [], "Crypto", source, w=40, h=12, refetch=60000, cols=[
+               _col("coin", "Coin", "text", pinned="left"),
+               _col("mark", "Mark (USD)", decimalPlaces=2), _col("oracle", "Oracle (USD)", decimalPlaces=2),
+               _col("oi_usd", "Open interest (USD)"), _col("volume_usd", "24h volume (USD)"),
+               _col("funding_pct", "Hourly funding (%)", decimalPlaces=5, suffix="%"),
+               _col("premium_pct", "Premium (%)", decimalPlaces=4, suffix="%"),
+           ]),
+        _w("x_hyperliquid_funding", "Hyperliquid — 7-day funding history",
+           "Observed hourly funding; positive funding means longs pay shorts.",
+           "chart", "/x/hyperliquid_funding", coin, "Crypto", source, w=40, h=18,
+           raw=True, refetch=300000, strip=[{"param": "coin", "kind": "param"}]),
+        _w("x_hyperliquid_whales", "Hyperliquid — tracked whale cohort",
+           "Defined wallet watchlist only; positions at least USD 1m. Streak is consecutive daily observations, not live continuous exposure.",
+           "table", "/x/hyperliquid_whales", coin, "Crypto", source, w=40, h=12, refetch=300000, cols=[
+               _col("coin", "Coin", "text"), _col("wallets", "Tracked wallets"),
+               _col("long_count", "Long positions"), _col("short_count", "Short positions"),
+               _col("long_usd", "Long notional (USD)"), _col("short_usd", "Short notional (USD)"),
+               _col("net_usd", "Net notional (USD)", renderFn="greenRed"),
+               _col("long_pnl", "Long unrealised PnL (USD)", renderFn="greenRed"),
+               _col("short_pnl", "Short unrealised PnL (USD)", renderFn="greenRed"),
+               _col("observed_short_days", "Observed net-short days"),
+           ]),
+        _w("x_hyperliquid_positions", "Hyperliquid — tracked position risk",
+           "Wallet-level entry, notional, PnL, leverage setting and estimated liquidation price. Not a complete exchange liquidation map.",
+           "table", "/x/hyperliquid_positions", coin, "Crypto", source, w=40, h=18, refetch=300000, cols=[
+               _col("wallet", "Public account", "text", pinned="left"), _col("side", "Side", "text"),
+               _col("notional", "Notional (USD)"), _col("pnl", "Unrealised PnL (USD)", renderFn="greenRed"),
+               _col("entry", "Entry (USD)", decimalPlaces=2), _col("leverage", "Leverage", suffix="x"),
+               _col("liquidation", "Est. liquidation (USD)", decimalPlaces=2),
            ]),
     ]

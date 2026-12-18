@@ -304,6 +304,23 @@ _SELKIE_TIC_COLUMNS = {
 COLUMNS["treasury_monitor"] = _SELKIE_TIC_COLUMNS
 COLUMNS["treasury_monitor_summary"] = _SELKIE_TIC_COLUMNS
 
+# Direct Hyperliquid API: percentages are percentage points, notionals are USD.
+COLUMNS["hyperliquid_market"] = {
+    "mark": ("usd", "mark price"), "oracle": ("usd", "oracle price"),
+    "oi_usd": ("usd", "base open interest times mark price"), "volume_usd": ("usd", "24-hour notional volume"),
+    "funding_pct": ("pct", "hourly funding percent"), "premium_pct": ("pct", "premium index percent"),
+}
+COLUMNS["hyperliquid_funding"] = {"funding_pct": ("pct", "hourly funding percent")}
+COLUMNS["hyperliquid_whales"] = {
+    **{k: ("usd", "tracked cohort only") for k in ("long_usd", "short_usd", "net_usd", "long_pnl", "short_pnl")},
+    **{k: ("count", "tracked cohort only") for k in ("wallets", "long_count", "short_count")},
+    "observed_short_days": ("days", "consecutive observed UTC days; not continuous exposure"),
+}
+COLUMNS["hyperliquid_positions"] = {
+    **{k: ("usd", "reported position value or price") for k in ("notional", "pnl", "entry", "liquidation")},
+    "leverage": ("x", "reported leverage setting"),
+}
+
 
 def column_unit(view: str, column: str) -> tuple[str, str | None] | None:
     """(unit, convention) declared for a view's column, or None when the view does not declare it."""
@@ -550,7 +567,7 @@ _SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_tabl
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
                "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders",
-               "bank_ndfi_mix", "bank_securitizations", "treasury_monitor", "treasury_monitor_summary")
+               "bank_ndfi_mix", "bank_securitizations", "treasury_monitor", "treasury_monitor_summary", "hyperliquid_whales", "hyperliquid_positions")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices", "mbs_pricer")
 ROUTE_BUDGETS = {

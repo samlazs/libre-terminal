@@ -107,6 +107,8 @@ PROVIDERS = {
     "fdic":        dict(timeout=40, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=BROWSER_UA),
     # U.S. Treasury TIC monthly static files: conservative one-request pacing; limits not published.
+    "hyperliquid": dict(timeout=8, attempts=1, retry_on=(), max_concurrency=2, min_interval=0.25,
+                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
     "treasury_tic": dict(timeout=20, attempts=1, retry_on=(), max_concurrency=1, min_interval=1.0,
                          cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
@@ -135,6 +137,8 @@ def provider_of(url: str) -> str:
     if u.startswith((C.V5, C.V4)):
         return "backend"
     host = low.split("/")[2] if "://" in low else ""
+    if host == "api.hyperliquid.xyz":
+        return "hyperliquid"
     if host == "ticdata.treasury.gov":
         return "treasury_tic"
     if host.endswith("stlouisfed.org"):

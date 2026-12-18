@@ -551,6 +551,8 @@ DASHBOARDS = [
         T("Options (Deribit)", auto=["deribit/options/surface", "deribit/options/smile", "deribit/options/term_structure", "deribit/options/stats", "deribit/options/*"]),
         T("Indices & Reference", auto=["deribit/index/*", W("derivatives/futures/info", params={"symbol": "BTC-PERPETUAL"}, title="Perpetual contract details (BTC)"),
                                        W("crypto/search", params={"query": "bitcoin"}), "deribit/reference/*"]),
+        T("Hyperliquid Research", rows=[[X("hyperliquid_market", 40, 12)], [X("hyperliquid_funding", 40, 18)],
+                                       [X("hyperliquid_whales", 40, 12)], [X("hyperliquid_positions", 40, 18)]]),
     ], more=["crypto/*", "deribit/*"]),
 
     # ============================================================ MACRO
