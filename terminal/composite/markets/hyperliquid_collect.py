@@ -20,6 +20,8 @@ ADDRESS = re.compile(r"0x[0-9a-f]{40}")
 
 
 def _db():
+    if H.CLOUD_READ:
+        return sqlite3.connect(H.DB.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     H.DB.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(H.DB, timeout=5)
     db.execute("CREATE TABLE IF NOT EXISTS auto_cohort (coin TEXT PRIMARY KEY, created TEXT, wallets TEXT, candidates INTEGER)")

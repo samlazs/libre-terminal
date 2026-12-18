@@ -38,3 +38,7 @@ Sources:
 - https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint
 - https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions
 - https://hyperliquid.gitbook.io/hyperliquid-docs/historical-data
+
+## Railway deployment
+
+See [Railway worker setup](HYPERLIQUID-RAILWAY.md) for a dedicated container, volume, initial backfill and optional authenticated desktop snapshot sync. Use the same research branch, not upstream or the seasonality bot repository.

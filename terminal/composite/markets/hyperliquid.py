@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import sqlite3
 
@@ -13,7 +14,8 @@ from local_paths import LOCAL
 URL = "https://api.hyperliquid.xyz/info"
 DOCS = "https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals"
 WALLETS = LOCAL / "hyperliquid-wallets.json"
-DB = LOCAL / "hyperliquid-cohort.sqlite3"
+CLOUD_READ = os.environ.get("HL_CLOUD_READ") == "1"
+DB = LOCAL / ("hyperliquid-cloud.sqlite3" if CLOUD_READ else "hyperliquid-cohort.sqlite3")
 COINS = ("BTC", "ETH", "SOL", "HYPE")
 THRESHOLD = 1_000_000  # USD notional, per position
 MAX_WALLETS = 20
@@ -116,7 +118,7 @@ def hyperliquid_funding(coin="BTC"):
 
 
 def wallet_config(coin="BTC"):
-    if not WALLETS.exists():
+    if CLOUD_READ or not WALLETS.exists():
         from composite.markets.hyperliquid_collect import auto_config
         try:
             return auto_config(_coin(coin))
@@ -169,6 +171,8 @@ def cohort_key(wallets, coin):
 
 def record(key, stamp, stats):
     """One latest complete snapshot per UTC day. Different wallet lists never mix."""
+    if CLOUD_READ:
+        raise ValueError("Cloud snapshots are read-only")
     DB.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(DB, timeout=3) as db:
         db.execute("CREATE TABLE IF NOT EXISTS daily (cohort TEXT, day TEXT, stamp TEXT, data TEXT, PRIMARY KEY(cohort, day))")
@@ -201,12 +205,38 @@ def _cohort(wallets, coin):
     return rows, now().isoformat()
 
 
+def _cloud_summary(coin, wallets):
+    notes = ["Downloaded Railway snapshot; not a new local observation.",
+             "Tracked cohort only. Missing days break observed streaks; reconstructed days are excluded."]
+    try:
+        with sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True, timeout=3) as db:
+            exists = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='daily'").fetchone()
+            rows = db.execute("SELECT day, stamp, data FROM daily WHERE cohort=? ORDER BY day DESC LIMIT 730",
+                              (cohort_key(wallets, coin),)).fetchall() if exists else []
+    except sqlite3.Error as err:
+        raise C.CompositeError("Cloud snapshot unavailable.", kind="unavailable") from err
+    if not rows:
+        return {"results": [], "status": "partial", "as_of_na": "No collected cloud snapshot",
+                "sources": static_sources(), "notes": notes}
+    day, stamp, raw = rows[0]
+    history = [(date, json.loads(data)) for date, _, data in rows]
+    age = (now() - dt.datetime.fromisoformat(stamp)).total_seconds()
+    stats = dict(json.loads(raw), coin=coin, wallets=len(wallets),
+                 observed_short_days=short_streak(history, day))
+    if age > 900:
+        notes.append("Downloaded snapshot is older than 15 minutes; sync again for a new observation.")
+    return {"results": [stats], "as_of": stamp, "status": "stale" if age > 900 else "ok",
+            "sources": static_sources(), "notes": notes}
+
+
 def hyperliquid_whales(coin="BTC"):
     coin = _coin(coin)
     wallets = wallet_config(coin)
     if not wallets:
         return {"results": [], "status": "partial", "as_of_na": "No wallet cohort configured",
                 "sources": static_sources(), "notes": ["Run scripts/collect_hyperliquid.py discover or configure local/hyperliquid-wallets.json. No exchange-wide coverage is implied."]}
+    if CLOUD_READ:
+        return _cloud_summary(coin, wallets)
     rows, stamp = C.cache("hl_cohort_v1:" + cohort_key(wallets, coin), 300, lambda: _cohort(wallets, coin))
     stats = aggregate(rows)
     notes = [f"Tracked cohort only: {len(wallets)} configured addresses; positions of at least USD 1 million in selected coin.",
