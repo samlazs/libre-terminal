@@ -317,6 +317,7 @@ COLUMNS["hyperliquid_whales"] = {
     "observed_short_days": ("days", "consecutive observed UTC days; not continuous exposure"),
 }
 COLUMNS["hyperliquid_history"] = {**COLUMNS["hyperliquid_whales"]}
+COLUMNS["hyperliquid_asset"] = {**{k: ("usd", "Perpetual candle price") for k in ("open", "high", "low", "close")}, "volume": ("count", "Base asset units")}
 COLUMNS["hyperliquid_positions"] = {
     **{k: ("usd", "reported position value or price") for k in ("notional", "pnl", "entry", "liquidation")},
     "leverage": ("x", "reported leverage setting"),
@@ -568,7 +569,7 @@ _SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_tabl
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
                "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders",
-               "bank_ndfi_mix", "bank_securitizations", "treasury_monitor", "treasury_monitor_summary", "hyperliquid_whales", "hyperliquid_positions")
+               "bank_ndfi_mix", "bank_securitizations", "treasury_monitor", "treasury_monitor_summary", "hyperliquid_whales", "hyperliquid_positions", "hyperliquid_combined", "hyperliquid_liquidation")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices", "mbs_pricer")
 ROUTE_BUDGETS = {

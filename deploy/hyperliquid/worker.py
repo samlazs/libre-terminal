@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "terminal"))
 from composite.markets import hyperliquid as H
 from composite.markets import hyperliquid_collect as HC
+from composite.markets import hyperliquid_charts as CH, hyperliquid_flow as FLOW
 
 MAX_EXPORT = 32 * 1024 * 1024
 STOP = threading.Event()
@@ -138,11 +139,23 @@ def run():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
     signal.signal(signal.SIGINT, lambda *_: STOP.set())
-    next_discovery = next_backfill = 0
+    next_discovery = next_backfill = next_funding = 0
+    if os.environ.get("HL_CVD_ENABLED", "0") == "1":
+        threading.Thread(target=FLOW.run, args=(STOP, log), daemon=True).start()
     log(worker="started", interval_seconds=interval, backfill_days=days, export_enabled=bool(token))
     try:
         while not STOP.is_set():
             LAST_LOOP = time.monotonic()
+            try:
+                log(market_rows=CH.collect_market())
+            except Exception as err:
+                log(market_error=type(err).__name__)
+            if time.monotonic() >= next_funding:
+                try:
+                    log(funding_days=CH.collect_funding())
+                except Exception as err:
+                    log(funding_error=type(err).__name__)
+                next_funding = time.monotonic() + 21600
             if time.monotonic() >= next_discovery:
                 try:
                     if any(not H.wallet_config(c) for c in H.COINS):

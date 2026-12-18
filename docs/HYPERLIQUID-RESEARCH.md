@@ -42,3 +42,10 @@ Sources:
 ## Railway deployment
 
 See [Railway worker setup](HYPERLIQUID-RAILWAY.md) for a dedicated container, volume, initial backfill and optional authenticated desktop snapshot sync. Use the same research branch, not upstream or the seasonality bot repository.
+
+
+### Asset charts
+
+The Hyperliquid Research dashboard includes native completed daily perpetual candlesticks and base-unit volume; synchronized price, tracked net positioning, observed USD OI and daily funding panels; selectable OI, unrealised P&L and long/short ratio; and a tracked-position liquidation cluster heatmap. A zero short denominator is undefined. Daily OI and P&L history starts when observations are collected, not a backfill. The heatmap uses 2% mark-relative bins of current position notional and estimated liquidation prices, not actual liquidation orders or whole-exchange coverage. Funding is the sum of 24 hourly prints by UTC timestamp date. Missing days stay blank.
+
+Optional native streaming trade flow records complete connected UTC hours only; taker buy USD notional minus taker sell USD notional is accumulated per contiguous block. No replay for missing hours or history before collection. Enable on Railway with `HL_CVD_ENABLED=1`; the first partial hour is excluded. Late or dropped trades remain a limitation. The dashboard reads up to seven days of flow.

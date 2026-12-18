@@ -26,3 +26,8 @@ The exported database is a research snapshot, not an externally available tradin
 ## Indicative running costs
 
 Railway charges for measured RAM, CPU, volume usage and outbound transfer; no live usage has been measured yet. Start with one replica and monitor the incremental cost. See [Railway pricing](https://docs.railway.com/pricing/plans) and [Volumes](https://docs.railway.com/volumes).
+
+
+### Asset chart storage and optional CVD
+
+The worker now records a daily OI snapshot (latest received per UTC date) and periodically persists complete daily funding sums. Existing SQLite volumes migrate additively. Desktop users sync the snapshot as before. CVD is disabled by default; set `HL_CVD_ENABLED=1` to enable the continuous public trade WebSocket for all four assets. It may add CPU, memory and bandwidth usage; monitor Railway metrics before extrapolating cost. Only aggregated complete hourly trade buckets are stored (90-day retention). Do not expect historical OI, observed P&L or CVD before collection, and leave gaps unfilled. No trading keys are required.
