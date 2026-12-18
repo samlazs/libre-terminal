@@ -1,17 +1,40 @@
 # Selkie Research: native Hyperliquid data
 
-Crypto > Hyperliquid Research on the Selkie research branch. No CryptoQuant, API key, trading account or OpenBB calls are needed for the four views. Data comes directly from the documented mainnet info endpoint.
+Crypto > Hyperliquid Research. No CryptoQuant, API key, trading account or OpenBB calls are needed for these views. Data comes directly from the documented mainnet info endpoint.
 
 Market snapshot: BTC, ETH, SOL and HYPE, mark/oracle prices, open interest converted from base units to USD, 24-hour notional volume, hourly funding and premium. Funding chart shows seven days of observed hourly rates, no interpolation.
 
-## Configure a cohort
+## Automatic discovery and continuous collection
 
-Create `local/hyperliquid-wallets.json` (or use the configured TERMINAL_LOCAL_DIR) as a JSON array of up to 20 public main-account addresses. Do not enter private keys or API keys. Only include your intended research cohort and avoid counting both a vault and its beneficiaries as if independent. Duplicate addresses are removed. A qualifying position is USD 1 million or more in the selected coin. The cohort is not representative of the exchange by default.
+Run from the repository root with Python 3.10+ and install the optional WebSocket library in the Python environment used by the collector:
 
-The whale summary records the latest complete observation each UTC day in `local/hyperliquid-cohort.sqlite3` when the summary is requested. Keep the terminal and view running or call its local endpoint daily to build history; no collection occurs while offline. A change to the cohort or selected coin creates an independent history. A missing UTC day breaks a streak. Intraday reversals may not be observed; historical values before collection began are not inferred. No account data is written to GitHub. Estimated position liquidation prices do not constitute an exchange-wide liquidation map.
+```sh
+python -m pip install "websockets>=15,<17"
+python scripts/collect_hyperliquid.py discover --seconds 120
+python scripts/collect_hyperliquid.py run --interval 300
+```
 
-## Remaining work
+Discovery listens to the official public trades feed for BTC, ETH, SOL and HYPE. It keeps up to 40 candidates per coin ranked by the largest observed trade (minimum trade USD 100,000), then queries actual open positions. Up to 20 public accounts with at least USD 1m notional in that coin are selected. This is a trade-activity-selected sample, not the exchange's full whale universe; large inactive whales may be missed. Existing cohorts are frozen, with hourly discovery retries only when any coin still has no cohort. Explicit `discover --refresh` replaces nonempty detected groups; any membership change starts an independent history. An empty discovery never erases a cohort. A partial failed selection is not published.
 
-A complete venue-wide whale universe and historical positioning require a validated address discovery and reconstruction pipeline from official node fills/state data. The official archive uses requester-pays S3; do not download it automatically. Exchange-wide liquidation maps, realized PnL and true realized leverage require further data and validation. No historical whale streak is pre-populated.
+The collector polls every five minutes by default, even with no browser open, and saves the latest complete snapshot per UTC day. Keep it running (or arrange a local scheduled task); no observations while offline. No orders, credentials, or archive downloads. Stop with Ctrl+C. A single pass is `python scripts/collect_hyperliquid.py collect`.
 
-Sources: https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals and https://hyperliquid.gitbook.io/hyperliquid-docs/historical-data
+## Manual override
+
+Optionally create `local/hyperliquid-wallets.json` (or use TERMINAL_LOCAL_DIR) as an array of up to 20 public main-account addresses. When present it overrides automatic discovery for all coins (an empty list intentionally disables tracking). Never enter private keys or API keys. Avoid counting a vault and its beneficiaries as independent whales. Duplicate addresses are removed. A qualifying position is USD 1 million or more in the selected coin.
+
+The local database `hyperliquid-cohort.sqlite3` stores latest daily observations and discovery membership. Streaks count consecutive observed UTC days only: gaps break the streak. Intraday reversals may not be observed. Estimated liquidation prices do not constitute an exchange-wide liquidation map. No account data is written to GitHub.
+
+## Historical reconstruction
+
+```sh
+python scripts/collect_hyperliquid.py backfill --coin BTC --days 90
+```
+
+Queries the documented userFills endpoint (up to 2,000 most recent fills across all assets per wallet) plus completed daily Hyperliquid candles, anchored to a timestamped current clearinghouse position. Replays fills backward using signed position changes, each reported pre-fill position and same-timestamp chain reconciliation. No inference on or before the oldest retained fill; a reconciliation mismatch cuts off earlier days. Days missing from any wallet or without a close are omitted entirely. Notional is estimated at the traded daily close and filtered by the same USD 1m threshold. No historical PnL, no historical liquidation price, no claim of archival completeness. Reconstructed observations are stored separately and never used to extend the observed net-short streak. Historical cohorts are today's surviving selected accounts, not point-in-time whale universes. The new history chart distinguishes observed and reconstructed curves and preserves gaps. Each run replaces the reconstructed series for this cohort, so use the desired history length each time.
+
+A complete venue-wide whale universe and older history require a validated address discovery and reconstruction pipeline from official node fills/state data. The official archive uses requester-pays S3; no automated download has been implemented. Historical exchange-wide liquidation maps, realized PnL and effective leverage require additional data and validation.
+
+Sources:
+- https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint
+- https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/subscriptions
+- https://hyperliquid.gitbook.io/hyperliquid-docs/historical-data

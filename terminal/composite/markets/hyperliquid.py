@@ -115,9 +115,13 @@ def hyperliquid_funding(coin="BTC"):
             "notes": ["Past seven days of observed hourly funding; missing hours are not filled."]}
 
 
-def wallet_config():
+def wallet_config(coin="BTC"):
     if not WALLETS.exists():
-        return ()
+        from composite.markets.hyperliquid_collect import auto_config
+        try:
+            return auto_config(_coin(coin))
+        except (ValueError, OSError, sqlite3.Error) as err:
+            raise C.CompositeError("Local discovered cohort unavailable.", kind="unavailable") from err
     try:
         values = json.loads(WALLETS.read_text(encoding="utf-8"))
         if not isinstance(values, list) or any(not isinstance(v, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", v) for v in values):
@@ -199,10 +203,10 @@ def _cohort(wallets, coin):
 
 def hyperliquid_whales(coin="BTC"):
     coin = _coin(coin)
-    wallets = wallet_config()
+    wallets = wallet_config(coin)
     if not wallets:
         return {"results": [], "status": "partial", "as_of_na": "No wallet cohort configured",
-                "sources": static_sources(), "notes": ["Add public main-account addresses to local/hyperliquid-wallets.json. No exchange-wide whale coverage is implied."]}
+                "sources": static_sources(), "notes": ["Run scripts/collect_hyperliquid.py discover or configure local/hyperliquid-wallets.json. No exchange-wide coverage is implied."]}
     rows, stamp = C.cache("hl_cohort_v1:" + cohort_key(wallets, coin), 300, lambda: _cohort(wallets, coin))
     stats = aggregate(rows)
     notes = [f"Tracked cohort only: {len(wallets)} configured addresses; positions of at least USD 1 million in selected coin.",
@@ -221,10 +225,10 @@ def hyperliquid_whales(coin="BTC"):
 
 def hyperliquid_positions(coin="BTC"):
     coin = _coin(coin)
-    wallets = wallet_config()
+    wallets = wallet_config(coin)
     if not wallets:
         return {"results": [], "status": "partial", "as_of_na": "No wallet cohort configured", "sources": static_sources(),
-                "notes": ["Configure local/hyperliquid-wallets.json first."]}
+                "notes": ["Run the collector discovery or configure local/hyperliquid-wallets.json."]}
     rows, stamp = C.cache("hl_cohort_v1:" + cohort_key(wallets, coin), 300, lambda: _cohort(wallets, coin))
     return {"results": sorted(rows, key=lambda r: r["notional"], reverse=True), "as_of": stamp,
             "sources": static_sources(), "notes": ["Tracked cohort, positions of at least USD 1 million. Leverage is the reported position setting, not effective gross leverage.",

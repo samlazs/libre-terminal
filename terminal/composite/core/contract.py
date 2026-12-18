@@ -316,6 +316,7 @@ COLUMNS["hyperliquid_whales"] = {
     **{k: ("count", "tracked cohort only") for k in ("wallets", "long_count", "short_count")},
     "observed_short_days": ("days", "consecutive observed UTC days; not continuous exposure"),
 }
+COLUMNS["hyperliquid_history"] = {**COLUMNS["hyperliquid_whales"]}
 COLUMNS["hyperliquid_positions"] = {
     **{k: ("usd", "reported position value or price") for k in ("notional", "pnl", "entry", "liquidation")},
     "leverage": ("x", "reported leverage setting"),

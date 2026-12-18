@@ -970,6 +970,10 @@ def _selkie_hyperliquid():
                _col("short_pnl", "Short unrealised PnL (USD)", renderFn="greenRed"),
                _col("observed_short_days", "Observed net-short days"),
            ]),
+        _w("x_hyperliquid_history", "Hyperliquid — tracked positioning history",
+           "Observed snapshots and reconciled recent-fill reconstruction kept separate. Missing days not interpolated.",
+           "chart", "/x/hyperliquid_history", coin, "Crypto", source, w=40, h=20,
+           raw=True, refetch=300000, strip=[{"param": "coin", "kind": "param"}]),
         _w("x_hyperliquid_positions", "Hyperliquid — tracked position risk",
            "Wallet-level entry, notional, PnL, leverage setting and estimated liquidation price. Not a complete exchange liquidation map.",
            "table", "/x/hyperliquid_positions", coin, "Crypto", source, w=40, h=18, refetch=300000, cols=[
