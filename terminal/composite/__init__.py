@@ -334,6 +334,18 @@ def sp500_multiples_view(**params):
 
 # Stage 3 views, imported late (their modules import this one): view name -> (module, function)
 LATE_VIEWS = {
+    "hyperliquid_history": ("composite.markets.hyperliquid_collect", "history"),
+    "hyperliquid_asset": ("composite.markets.hyperliquid_charts", "asset"),
+    "hyperliquid_combined": ("composite.markets.hyperliquid_charts", "combined"),
+    "hyperliquid_metrics": ("composite.markets.hyperliquid_charts", "metrics"),
+    "hyperliquid_liquidation": ("composite.markets.hyperliquid_charts", "liquidation"),
+    "hyperliquid_cvd": ("composite.markets.hyperliquid_flow", "view"),
+    "hyperliquid_market": ("composite.markets.hyperliquid", "hyperliquid_market"),
+    "hyperliquid_funding": ("composite.markets.hyperliquid", "hyperliquid_funding"),
+    "hyperliquid_whales": ("composite.markets.hyperliquid", "hyperliquid_whales"),
+    "hyperliquid_positions": ("composite.markets.hyperliquid", "hyperliquid_positions"),
+    "treasury_monitor": ("composite.macro.treasury_monitor", "treasury_monitor"),
+    "treasury_monitor_summary": ("composite.macro.treasury_monitor", "treasury_monitor_summary"),
     "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),
     "etf_overlap": ("etfs", "etf_overlap"), "gex_strike": ("optionsx", "gex"), "vol_cone": ("optionsx", "vol_cone"),

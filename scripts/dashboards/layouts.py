@@ -409,6 +409,7 @@ DASHBOARDS = [
                                                 # review H1: the newest month, largest holders first
                                                 W("federal_reserve/international_portfolio_investment",
                                                   sort="date:desc,Foreign residents' holdings of total U.S. long-term securities:desc")]),
+        T("Foreign Treasury Holdings", rows=[[X("treasury_monitor", 40, 24)], [X("treasury_monitor_summary", 40, 18)]]),
     ]),
 
     # ============================================================ DERIVATIVES
@@ -550,6 +551,9 @@ DASHBOARDS = [
         T("Options (Deribit)", auto=["deribit/options/surface", "deribit/options/smile", "deribit/options/term_structure", "deribit/options/stats", "deribit/options/*"]),
         T("Indices & Reference", auto=["deribit/index/*", W("derivatives/futures/info", params={"symbol": "BTC-PERPETUAL"}, title="Perpetual contract details (BTC)"),
                                        W("crypto/search", params={"query": "bitcoin"}), "deribit/reference/*"]),
+        T("Hyperliquid Research", rows=[[X("hyperliquid_market", 40, 12)], [X("hyperliquid_funding", 40, 18)],
+                                       [X("hyperliquid_whales", 40, 12)], [X("hyperliquid_positions", 40, 18)], [X("hyperliquid_history", 40, 20)],
+                                       [X("hyperliquid_combined", 40, 36)], [X("hyperliquid_asset", 40, 23)], [X("hyperliquid_metrics", 40, 20)], [X("hyperliquid_liquidation", 40, 18)], [X("hyperliquid_cvd", 40, 20)]]),
     ], more=["crypto/*", "deribit/*"]),
 
     # ============================================================ MACRO
