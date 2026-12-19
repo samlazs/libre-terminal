@@ -77,8 +77,14 @@ _WIN = sys.platform == "win32"
 
 # ------------------------------------------------------------------ the empty working folder
 def workdir() -> Path:
-    """An empty folder under the system temp directory, outside the project and install tree."""
-    h = hashlib.sha256(str(local_paths.PROJECT).encode("utf-8")).hexdigest()[:10]
+    """An empty folder under the system temp directory, outside the project and install tree.
+
+    Keyed by the project and, when it is not the default, the local folder: an isolated test run or worktree
+    never shares (or wipes) the owner's active working folder."""
+    key = str(local_paths.PROJECT)
+    if local_paths.LOCAL != local_paths.DEFAULT_LOCAL:
+        key = f"{local_paths.PROJECT}\0{local_paths.LOCAL}"
+    h = hashlib.sha256(key.encode("utf-8")).hexdigest()[:10]
     return Path(tempfile.gettempdir()) / f"libre-terminal-ai-workdir-{h}"
 
 

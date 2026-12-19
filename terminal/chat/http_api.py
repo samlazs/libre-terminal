@@ -108,23 +108,24 @@ class ApiError(Exception):
 class _Bucket:
     """Token bucket for outgoing messages: `rate` per second, at most `burst` at once."""
 
-    def __init__(self, rate: float, burst: int):
+    def __init__(self, rate: float, burst: int, clock=time.monotonic):
         self.rate, self.burst = rate, burst
+        self._clock = clock
         self._lock = threading.Lock()
         self.reset()
 
     def reset(self) -> None:
         with self._lock:
-            self._tokens, self._at = float(self.burst), time.monotonic()
+            self._tokens, self._at = float(self.burst), self._clock()
 
     def drain(self) -> None:
         with self._lock:
-            self._tokens, self._at = 0.0, time.monotonic()
+            self._tokens, self._at = 0.0, self._clock()
 
     def take(self) -> float:
         """0 when a message may go now (one token used), else the seconds until the next one."""
         with self._lock:
-            now = time.monotonic()
+            now = self._clock()
             self._tokens = min(float(self.burst), self._tokens + (now - self._at) * self.rate)
             self._at = now
             if self._tokens >= 1.0:

@@ -61,8 +61,9 @@ COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair"
 # COLUMNS[view] = {column: (unit, convention)}: what every number column of a view's rows holds, declared by hand from the
 # code that produces it (never inferred from a name or a value). unit is one of UNITS; convention is a short text (scale,
 # basis, quote convention) or None. scripts/tests/test_units.py holds every number column of every /x/* table to it.
-UNITS = ("pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text")
+UNITS = ("tonnes_per_day", "pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text")
 UNIT_MEANING = {
+    "tonnes_per_day": "metric tonnes per day",
     "pct": "percent (5 = 5%)", "fraction": "fraction (0.05 = 5%)", "bp": "basis points", "x": "a multiple (times)",
     "usd": "U.S. dollars", "usd_bn": "billions of U.S. dollars", "ccy": "the currency the answer or the row names",
     "ccy_bn": "billions of the currency the answer or the row names", "index": "a level or a dimensionless number",
@@ -185,6 +186,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "trades": ("count", "trades aggregated into the tenor"), "benchmark": ("text", "overnight index the swaps reference (SOFR, ESTR)"),
     },
     "chokepoint_monitor": {
+        "tanker_tonnes": ("tonnes_per_day", "PortWatch estimated tanker trade volume, average over the latest 30 days"),
         **{k: ("count", "ships per day, average of the latest 30 days") for k in ("total", "tanker", "container", "dry_bulk")},
         **{k: ("fraction", "change against the same 30 days a year earlier") for k in ("total_1y", "tanker_1y", "container_1y", "dry_bulk_1y")},
         **{k: ("fraction", "change against the Jan-Oct 2023 average") for k in ("total_pre", "tanker_pre", "container_pre")},

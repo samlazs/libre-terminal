@@ -3,6 +3,7 @@ profile, history and short-interest call with assetclass=stocks; Nasdaq answers 
 runtime patch asks again as an ETF when Nasdaq has no such stock. Short interest: FINRA first (every U.S. listing)."""
 
 import asyncio
+import contextvars
 import gc
 import importlib.util
 import inspect
@@ -198,14 +199,21 @@ try:
         active = 0
         peak = 0
         entered = []
+        full = asyncio.Event()          # the first 4 hold their slot until all 4 are in: the cap is reached however slow the loop
 
         async def _worker():
             nonlocal active, peak
             async with rb._nasdaq_network_slot():
                 active += 1
                 peak = max(peak, active)
-                entered.append(time.monotonic())
-                await asyncio.sleep(0.5)
+                entered.append(rb._nasdaq_last_start)       # the gate's own start stamp (no other loop uses the gate here)
+                if active == rb.NASDAQ_MAX_CONCURRENCY:
+                    full.set()
+                try:
+                    await asyncio.wait_for(full.wait(), 10)
+                except TimeoutError:
+                    pass
+                await asyncio.sleep(0.01)
                 active -= 1
 
         await asyncio.gather(*[_worker() for _ in range(6)])
@@ -638,13 +646,19 @@ try:
     rb.reset_nasdaq_rate_limit_state()
     peak = [0, 0]
     peak_lock = threading.Lock()
+    all_in = threading.Event()          # set once NASDAQ_MAX_CONCURRENCY are in flight together (across the loops)
 
     async def _one_slot():
         async with rb._nasdaq_network_slot():
             with peak_lock:
                 peak[0] += 1
                 peak[1] = max(peak[1], peak[0])
-            await asyncio.sleep(0.7)
+                if peak[0] == rb.NASDAQ_MAX_CONCURRENCY:
+                    all_in.set()
+            end = time.monotonic() + 5.0
+            while not all_in.is_set() and time.monotonic() < end:
+                await asyncio.sleep(0.005)
+            await asyncio.sleep(0.01)
             with peak_lock:
                 peak[0] -= 1
 
@@ -657,7 +671,7 @@ try:
     for w in workers:
         w.start()
     for w in workers:
-        w.join(timeout=10)
+        w.join(timeout=30)
     check(peak[1] == rb.NASDAQ_MAX_CONCURRENCY, f"cap holds across event loops (peak {peak[1]}, max {rb.NASDAQ_MAX_CONCURRENCY})")
 
     # 9. close_nasdaq_sessions() + closed event loop GC check
@@ -743,19 +757,55 @@ finally:
 
 # ---- P2-04: the gate is fair (arrival order), bounded (no hang), and a 429 stops all traffic until its cooldown ends
 rb.reset_nasdaq_rate_limit_state()
-arrivals, acquired, starts = [], [], []
+arrivals, acquired, started, stamps = [], [], [], []
 inflight = [0, 0]
+held = [0]
 order_lock = threading.Lock()
+release = threading.Event()
+WAITER = contextvars.ContextVar("nasdaq_waiter", default=None)
+
+
+class _StampingLock:
+    """The gate's own lock: notes which waiter it lets start, and its start stamp, inside the gate's critical section
+    (the order and gaps the gate itself decided; a thread preempted after leaving the gate cannot blur them)."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def acquire(self, *a, **kw):
+        return self._inner.acquire(*a, **kw)
+
+    def release(self):
+        self._inner.release()
+
+    def __enter__(self):
+        self._inner.acquire()
+        self._before = rb._nasdaq_last_start
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            who = WAITER.get()
+            if who is not None and rb._nasdaq_last_start != self._before:
+                started.append(who)
+                stamps.append(rb._nasdaq_last_start)
+        finally:
+            self._inner.release()
+
+
+async def _blocker():
+    async with rb._nasdaq_network_slot(30):
+        with order_lock:
+            held[0] += 1
+        while not release.is_set():
+            await asyncio.sleep(0.005)
 
 
 async def _queued(i):
-    await asyncio.sleep(0.01 * i)                       # distinct arrival times, 10 ms apart, across three loops
-    with order_lock:
-        arrivals.append(i)
+    WAITER.set(i)
     async with rb._nasdaq_network_slot(30):
         with order_lock:
             acquired.append(i)
-            starts.append(time.monotonic())
             inflight[0] += 1
             inflight[1] = max(inflight[1], inflight[0])
         await asyncio.sleep(0.05)
@@ -763,33 +813,72 @@ async def _queued(i):
             inflight[0] -= 1
 
 
-def _loop_of(ids):
-    async def _all():
-        await asyncio.gather(*[_queued(i) for i in ids])
-    asyncio.run(_all())
+def _until(pred, timeout=10.0):
+    end = time.monotonic() + timeout
+    while not pred() and time.monotonic() < end:
+        time.sleep(0.002)
+    return pred()
 
 
-loops = [threading.Thread(target=_loop_of, args=(list(range(k, 30, 3)),)) for k in range(3)]
-for t in loops:
-    t.start()
-for t in loops:
-    t.join(timeout=60)
-gaps = [b - a for a, b in zip(starts, starts[1:])]
-check(len(acquired) == 30 and acquired == arrivals, f"30 waiters on 3 loops get slots in arrival order ({acquired[:8]}... vs {arrivals[:8]}...)")
+def _queue_len():
+    with rb._nasdaq_slot_lock:
+        return len(rb._nasdaq_queue)
+
+
+saved_slot_lock = rb._nasdaq_slot_lock
+rb._nasdaq_slot_lock = _StampingLock(saved_slot_lock)
+loops3 = [asyncio.new_event_loop() for _ in range(3)]
+loop_threads = [threading.Thread(target=lp.run_forever, daemon=True) for lp in loops3]
+futs = []
+try:
+    for t in loop_threads:
+        t.start()
+    # every slot held first, so the 30 waiters queue up behind it one at a time, in an order this thread decides
+    futs += [asyncio.run_coroutine_threadsafe(_blocker(), loops3[k % 3]) for k in range(rb.NASDAQ_MAX_CONCURRENCY)]
+    check(_until(lambda: held[0] == rb.NASDAQ_MAX_CONCURRENCY), f"every slot held before the waiters arrive ({held[0]})")
+    for i in range(30):                                 # across three loops: each waiter is in the queue before the next comes
+        n = _queue_len()
+        futs.append(asyncio.run_coroutine_threadsafe(_queued(i), loops3[i % 3]))
+        if not _until(lambda: _queue_len() == n + 1):
+            break
+        arrivals.append(i)
+    release.set()
+    for f in futs:
+        f.result(timeout=60)
+finally:
+    release.set()
+    for lp in loops3:
+        lp.call_soon_threadsafe(lp.stop)
+    for t in loop_threads:
+        t.join(timeout=10)
+    for lp in loops3:
+        if not lp.is_running():
+            lp.close()
+    rb._nasdaq_slot_lock = saved_slot_lock
+gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+check(arrivals == list(range(30)) and started == arrivals, f"30 waiters on 3 loops start in arrival order ({started[:8]}... vs {arrivals[:8]}...)")
+check(sorted(acquired) == list(range(30)), "every waiter got its slot")
 check(inflight[1] <= rb.NASDAQ_MAX_CONCURRENCY, f"peak in flight {inflight[1]} <= {rb.NASDAQ_MAX_CONCURRENCY}")
-# the gate stamps each start under its lock; the test reads the clock a moment later in another thread (10 ms of hand-off)
-check(all(g >= rb.NASDAQ_MIN_GAP_SEC - 0.01 for g in gaps), f"every start gap >= {rb.NASDAQ_MIN_GAP_SEC} s (min {min(gaps):.3f})")
+# the gate's own start stamps, read inside its critical section: each start at least NASDAQ_MIN_GAP_SEC after the previous one
+check(len(gaps) == 29 and all(g >= rb.NASDAQ_MIN_GAP_SEC - 1e-9 for g in gaps), f"every start gap >= {rb.NASDAQ_MIN_GAP_SEC} s (min {min(gaps or [0]):.3f})")
+check(len(stamps) == 30 and stamps[-1] - stamps[0] >= 29 * rb.NASDAQ_MIN_GAP_SEC - 1e-6,
+      f"30 starts span at least 29 gaps ({(stamps[-1] - stamps[0]) if stamps else 0:.2f} s)")
 check(not rb._nasdaq_queue, "the queue is empty afterwards")
 
 
 async def _bounded():
     hold = asyncio.Event()
+    all_in = asyncio.Event()
+    inside = [0]
 
     async def _holder():
         async with rb._nasdaq_network_slot(30):
+            inside[0] += 1
+            if inside[0] == rb.NASDAQ_MAX_CONCURRENCY:
+                all_in.set()
             await hold.wait()
     holders = [asyncio.ensure_future(_holder()) for _ in range(rb.NASDAQ_MAX_CONCURRENCY)]
-    await asyncio.sleep(0.8)                            # every slot taken
+    await asyncio.wait_for(all_in.wait(), 10)          # every slot taken
     t0 = time.monotonic()
     err = None
     try:
@@ -806,31 +895,36 @@ async def _bounded():
 
 rb.reset_nasdaq_rate_limit_state()
 err, took, queued_after = asyncio.run(_bounded())
-check(err is not None and "rate limit" in str(err).lower() and "try again" in str(err).lower() and 0.35 <= took < 1.0,
+check(err is not None and "rate limit" in str(err).lower() and "try again" in str(err).lower() and 0.35 <= took < 3.0,
       f"a slot wait ends at its bound with a rate-limit message and a retry hint ({took:.2f} s: {err})")
 check(queued_after == 0, "a waiter that gave up leaves the queue (it never blocks the ones behind it)")
 
 async def _cancelled_turn():
     """A request cancelled while waiting for its start turn is skipped: the one behind it still starts."""
-    rb._nasdaq_last_start = time.monotonic() + 0.3                # the next start is 0.45 s away
+    rb._nasdaq_last_start = time.monotonic() + 0.6                # the next start is 0.75 s away
     got = []
 
     async def _req(tag):
         async with rb._nasdaq_network_slot(5):
             got.append((tag, time.monotonic()))
+
+    async def _granted(n):                                         # n slots given out (each now waits for its start turn)
+        end = time.monotonic() + 5
+        while rb._nasdaq_seq_next < n and time.monotonic() < end:
+            await asyncio.sleep(0.002)
     a = asyncio.ensure_future(_req("a"))
-    await asyncio.sleep(0.05)
+    await _granted(1)
     b = asyncio.ensure_future(_req("b"))
-    await asyncio.sleep(0.05)
+    await _granted(2)
     a.cancel()
     t0 = time.monotonic()
-    await asyncio.wait_for(b, timeout=3)
+    await asyncio.wait_for(b, timeout=5)
     return got, time.monotonic() - t0, a.cancelled()
 
 
 rb.reset_nasdaq_rate_limit_state()
 got, took, was_cancelled = asyncio.run(_cancelled_turn())
-check(was_cancelled and [g[0] for g in got] == ["b"] and took < 1.0, f"a cancelled waiter does not hold up the next one ({got}, {took:.2f} s)")
+check(was_cancelled and [g[0] for g in got] == ["b"] and took < 3.0, f"a cancelled waiter does not hold up the next one ({got}, {took:.2f} s)")
 rb.reset_nasdaq_rate_limit_state()
 
 upstream = [0]
@@ -855,11 +949,13 @@ async def _after_429():
 
 
 rb.reset_nasdaq_rate_limit_state()
+t_before = time.monotonic()
 msgs = asyncio.run(_after_429())
-left = rb._nasdaq_blocked_until - time.monotonic()
+t_after = time.monotonic()
+left = rb._nasdaq_blocked_until - t_after
 check(upstream[0] == 1, f"after a 429 with Retry-After: 30, no further upstream request ({upstream[0]})")
 check(len(msgs) == 9 and all("rate limit" in m.lower() and "cooling down" in m.lower() for m in msgs), "every caller gets the cooldown message")
-check(28 <= left <= 30, f"cooldown honours Retry-After: 30 ({left:.1f} s left)")
+check(30 - (t_after - t_before) - 1e-3 <= left <= 30 + 1e-6, f"cooldown honours Retry-After: 30 ({left:.3f} s left)")
 rb._nasdaq_blocked_until = time.monotonic() - 1                # the cooldown ends
 asyncio.run(_caller(False))
 check(upstream[0] == 2, "after the cooldown the next request goes upstream")

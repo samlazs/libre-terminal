@@ -42,7 +42,8 @@ def _run_one(test: Path, live: bool = False) -> tuple[Path, int, int, str, list[
     env = dict(os.environ, TERMINAL_LIVE_TESTS="1") if live else {k: v for k, v in os.environ.items() if k != "TERMINAL_LIVE_TESTS"}
     try:
         r = subprocess.run([sys.executable, str(test)], cwd=HERE.parents[1], capture_output=True, text=True,
-                           timeout=LIVE_TIMEOUT if live else 120, env=env)
+                           timeout=LIVE_TIMEOUT if live else (510 if test.name == "test_demo.py" else
+                                                              330 if test.name in BROWSER_TESTS else 120), env=env)
     except subprocess.TimeoutExpired:
         return test, 1, 0, "TIMEOUT", [], time.time() - t
     out = (r.stdout or "") + (r.stderr or "")

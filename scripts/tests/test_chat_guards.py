@@ -23,7 +23,7 @@ os.environ["TERMINAL_CHAT_ALLOW_LOCAL_WS"] = "1"   # the fake relay listens on w
 import local_paths  # noqa: E402,F401  (temporary local/ folder for the HTTP service)
 
 from chat import constants as K  # noqa: E402
-from chat import crypto, dm, room  # noqa: E402
+from chat import crypto, dm, moderation, room  # noqa: E402
 from chat import events as E  # noqa: E402
 from chat import http_api  # noqa: E402
 from chat.service import DM_RELAYS_SUB, DM_SUB, ROOM_SUB, ChatService, room_sub_id  # noqa: E402
@@ -273,9 +273,11 @@ def test_missing_eose():
         r.add_event({"id": hashlib.sha256(f"junk {i}".encode()).hexdigest(), "pubkey": PK_B, "created_at": now - 5,
                      "kind": 42, "tags": [["e", CH, "", "root"]], "content": "x" * 40, "sig": "00" * 64})
     svc, _ = make_service(r, SK_A, dms_open=False)
+    # the same live cap on a frozen clock: its window never rolls over mid-run, however slowly the 700 arrive
+    svc._room_pre_decrypt = moderation.IncomingFloodLimiter(K.ROOM_PRE_DECRYPT_MAX, K.ROOM_PRE_DECRYPT_WINDOW_SEC, clock=lambda: 0.0)
     try:
         svc.enable(PASS)
-        check(wait_until(lambda: svc.dropped >= total, 15.0), f"all {total} handled ({svc.dropped})")
+        check(wait_until(lambda: svc.dropped >= total, 25.0), f"all {total} handled ({svc.dropped})")
         limit = K.REQ_LIMIT + K.BACKFILL_MARGIN
         capped = svc.pre_decrypt_dropped
         check(capped >= total - limit - K.ROOM_PRE_DECRYPT_MAX,

@@ -9,13 +9,12 @@ or without recorded catalogs.
 import json
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
 import threading
 
-from _common import REAL_LOCAL, ROOT, TMP_LOCAL, check, done
+from _common import REAL_LOCAL, ROOT, TMP_LOCAL, browser_server, check, done
 from _browser import CAPTURE, REPORT, find_browser
 
 cat = {b: REAL_LOCAL / "cache" / f"catalog-{b}.json" for b in ("v5", "v4")}
@@ -60,6 +59,10 @@ NO_DATA = {"error": {"kind": "unavailable", "message": "No data in this check.",
 
 
 class Handler(server.Handler):
+    def _list_view(self, name):
+        self._body(65536)
+        return self._json(503, NO_DATA)  # list cards also stay offline when viewing a copy of local state
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/__checks.html":
@@ -81,11 +84,11 @@ class Srv(server.ThreadingHTTPServer):
     daemon_threads = True
 
 
-s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-httpd = Srv(("127.0.0.1", port), Handler)
+httpd = browser_server(Srv, Handler)
+port = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+cmd = [browser, "--headless=new", "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
        f"--user-data-dir={profile}", "--virtual-time-budget=240000", "--dump-dom", f"http://127.0.0.1:{port}/__checks.html"]
 try:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)

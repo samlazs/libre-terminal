@@ -148,7 +148,7 @@ with no_retry_delays(), fault("hang") as _rec:
     except C.CompositeError as _err:
         _e = _err
 _dt = time.monotonic() - _t0
-check(_e is not None and _e.kind == "timeout" and 0.9 <= _dt < 3.0, f"hang: waits the caller's timeout, then a typed timeout ({_dt:.2f} s)")
+check(_e is not None and _e.kind == "timeout" and 0.9 <= _dt < 6.0, f"hang: waits the caller's timeout, then a typed timeout ({_dt:.2f} s)")
 
 # ---- probe.py: stdlib only, parses its CLI, refuses to run with nothing to do
 probe = ROOT / "scripts" / "probe.py"

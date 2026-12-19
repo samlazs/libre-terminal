@@ -23,8 +23,9 @@
   // News providers may tag a story with exact symbols. In prose, require a whole ticker or learned company name.
   var NAME_TAIL = /[,.]?\s+(inc|corp|corporation|co|company|ltd|limited|plc|holdings?|group|sa|ag|nv|se|class [a-c])\.?$/i;
   function rxEsc(s) { return s.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); }
-  T.newsForList = function (rows, symbols) {
-    if (!rows || !rows.length || !symbols || !symbols.length) return [];
+  function newsMatches(rows, symbols) {
+    var matches = new Map();
+    if (!rows || !rows.length || !symbols || !symbols.length) return matches;
     function canonical(s) { return String(s || "").trim().toUpperCase(); }
     var syms = new Set(symbols.map(canonical).filter(Boolean)), tests = [];
     syms.forEach(function (s) {
@@ -37,13 +38,18 @@
       while (NAME_TAIL.test(name)) name = name.replace(NAME_TAIL, "").trim();
       if (name.length >= 3) tests.push(new RegExp("(^|\\W)" + rxEsc(name) + "(?!\\w)", "i"));
     });
-    return rows.filter(function (r) {
-      if (!r) return false;
+    rows.forEach(function (r) {
+      if (!r) return;
       var own = [].concat(r.symbol || [], r.symbols || [], r.tickers || []);
-      if (own.some(function (s) { return syms.has(canonical(s)); })) return true;
+      if (own.some(function (s) { return syms.has(canonical(s)); })) { matches.set(r, "Exact"); return; }
       var text = T.plain(r.title || r.headline || "") + "\n" + T.plain(r.excerpt || r.summary || "");
-      return tests.some(function (rx) { return rx.test(text); });
+      if (tests.some(function (rx) { return rx.test(text); })) matches.set(r, "Heuristic");
     });
+    return matches;
+  }
+  T.newsForList = function (rows, symbols) {
+    var matches = newsMatches(rows, symbols);
+    return (rows || []).filter(function (r) { return matches.has(r); });
   };
 
   /**
@@ -158,6 +164,7 @@
       .replace(/\s*\(?https?:\/\/[^\s)]+\)?/g, "").replace(/\s+/g, " ").trim();
     return !t || TECH_TEXT.test(t) || t.length > 300 ? null : t;
   };
+  T.bankReport = function (id) { return /^ffiec_(ubpr|executive_summary)_/.test(id); };
   function waitText(secs, fallbackMin) {
     if (!(secs > 0)) return fallbackMin + " minutes";
     return secs < 90 ? Math.round(secs) + " seconds" : Math.ceil(secs / 60) + " minutes";
@@ -370,7 +377,7 @@
   T.requestTimeout = function (url, isFiles) {
     if (!budgets) return REQUEST_TIMEOUT;
     if (isFiles) return budgets.files;
-    var u = String(url || ""), m = /\/x\/([A-Za-z0-9_]+)/.exec(u);
+    var u = String(url || ""), m = /\/(?:x|api\/list-view)\/([A-Za-z0-9_]+)/.exec(u);
     if (m && Object.prototype.hasOwnProperty.call(budgets.views, m[1])) return +budgets.views[m[1]];
     for (var i = 0; i < budgets.pats.length; i++) if (budgets.pats[i][0].test(u)) return budgets.pats[i][1];
     return budgets.def;
@@ -421,8 +428,8 @@
   }
   T._postText = postText;
 
-  async function getJSON(url, force, outerSignal, scheduled) {
-    var c = dataCache.get(url);
+  async function getJSON(url, force, outerSignal, scheduled, listBody) {
+    var c = !listBody && dataCache.get(url);
     if (!force && c && Date.now() - c.t < TTL) return c.json;
     var rlKey = rateLimitKey(url), slow = !!rlKey;
     var limKey = rlKey === "nasdaq" ? "nasdaq|" + url : rlKey;
@@ -438,6 +445,11 @@
     function relay() { ctl.abort(); }
     if (outerSignal) { if (outerSignal.aborted) ctl.abort(); else outerSignal.addEventListener("abort", relay); }
     var fetchOpts = fetchOptions(force, signal, scheduled);
+    if (listBody) {
+      fetchOpts.method = "POST";
+      fetchOpts.headers = Object.assign({ "Content-Type": "application/json" }, fetchOpts.headers);
+      fetchOpts.body = JSON.stringify(listBody);
+    }
     function throwHttpErr(resp, bodyTxt) {
       var err = T.httpError(resp.status, bodyTxt, errText(resp.status, bodyTxt));
       var subE = resp.headers && resp.headers.get("X-Terminal-Source");
@@ -517,7 +529,7 @@
       if (subH && json && typeof json === "object") {       // a list answer carries it too
         var subNote = (r.headers && r.headers.get("X-Terminal-Fallback")) || "";
         json.sources = T.substituteSources(subH, subNote);
-        json.fallback = subNote;
+        json.fallback = subNote.replace(" ET - Spot AH.", " ET · Spot AH.");
       }
       var lateH = r.headers && r.headers.get("X-Terminal-Delayed");
       if (lateH && json && typeof json === "object" && !Array.isArray(json) && json.delayed == null) json.delayed = lateH;
@@ -531,7 +543,7 @@
       release(host);
     }
     if (json && typeof json === "object") receivedAt.set(json, new Date());
-    if (json != null) dataCache.set(url, { t: Date.now(), json: json });
+    if (!listBody && json != null) dataCache.set(url, { t: Date.now(), json: json });
     if (dataCache.size > 150) dataCache.delete(dataCache.keys().next().value);
     return json;
   }
@@ -775,6 +787,9 @@
         var value = eff()[identity.paramName];
         if (!empty(value) && t.indexOf(String(value)) < 0) t += " · " + value;
       }
+      if (live.symbol && /^economy_(fred_series_fred|survey_bls_series_bls)_obb$/.test(def.widgetId))
+        t = (/bls/.test(def.widgetId) ? "BLS" : "FRED") + " · " + live.symbol;
+      if (T.bankReport(def.widgetId) && live.rssd_id) t += " · FDIC-insured bank RSSD " + live.rssd_id;
       title.textContent = t;
     }
     // Where the data comes from: the answer's own "sources" (terminal views), else the widget definition. Before the first
@@ -867,7 +882,7 @@
     // saved into the layout (viewing must not pin an NVIDIA filing on the Filings tab forever). Cleared when the
     // dashboard's ticker changes.
     var live = Object.assign({}, ctx.initialLive);
-    var research = def.widgetId === FUNDAMENTAL || def.widgetId === SCATTER;
+    var research = def.widgetId === FUNDAMENTAL || def.widgetId === SCATTER, scatterList = false;
     var chartPref = research && T.researchChartPref(def.widgetId, item.researchChart);
     var stagedMetrics = null;
     function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -915,7 +930,6 @@
       Object.keys(item.params).forEach(function (k) { if (!(k in out) && !empty(item.params[k]) && !masked(k)) out[k] = T.resolveParam(item.params[k]); });
       Object.keys(live).forEach(function (k) { if (!(k in out) && !empty(live[k])) out[k] = live[k]; });
       (ctx.groupsOf ? ctx.groupsOf(item) : []).forEach(function (g) { if (!(g.paramName in out) && !empty(g.value)) out[g.paramName] = g.value; });
-      if (def.symbolList && T.lists) T.lists.inject(def, item, out);      // watchlist symbols / the user's peers, kept in saved state
       var ov = ctx.overrides ? ctx.overrides(item) : {};                 // chart strip and source picks (remembered per card)
       Object.keys(ov).forEach(function (k) {
         if (empty(ov[k]) || k.charAt(0) === "_" || masked(k)) return;   // "_name": a view choice drawn in the page, never sent
@@ -939,6 +953,9 @@
       }
       var m = ctx.member ? ctx.member(item) : null;                      // TMX wants RY for RY.TO, Deribit BTC for BTC-USD
       if (m && m.sym && typeof out.symbol === "string") out.symbol = T.symbolFor(out.symbol, m.sym);
+      if (def.symbolList === "watchlist") { delete out.list; delete out.symbols; }
+      if (T.bankReport(def.widgetId) && live.rssd_id) delete out.symbol;
+      if (def.symbolList === "peers") delete out.peers;
       return out;
     }
     function stripParams() { return (def.strip || []).map(function (s) { return s.param; }); }
@@ -983,7 +1000,7 @@
         drawParams();
         return;
       }
-      if (def.widgetId === SCATTER && key === "universe") delete live.symbols;
+      if (def.widgetId === SCATTER && key === "universe") { scatterList = false; delete live.symbols; }
       commitChart({ v: 1, active: settings, templates: chartPref.templates }, true);
     }
     function openTemplates(anchor) {
@@ -1028,7 +1045,7 @@
         });
       }));
       list.appendChild(action("Reset defaults", function () {
-        function reset() { stagedMetrics = null; if (def.widgetId === SCATTER) delete live.symbols; commitChart(null, true, true); }
+        function reset() { stagedMetrics = null; scatterList = false; if (def.widgetId === SCATTER) delete live.symbols; commitChart(null, true, true); }
         if (!chartPref.templates.length && !T.futureChartPref(item.researchChart)) return reset();
         T.confirm("Reset chart settings and remove all templates on this card?", "Reset").then(function (ok) { if (ok) reset(); });
       }));
@@ -1038,6 +1055,7 @@
       if (typeof v === "string") v = v.trim();
       if (research && own(CHART_FIELDS[def.widgetId], p.paramName)) return changeChart(p.paramName, v);
       if (def.widgetId === SCATTER && p.paramName === "symbols") {
+        scatterList = false;
         live.symbols = v || "";
         slowRetries = 0;
         refresh(false);
@@ -1061,13 +1079,25 @@
       if (ctx.setView && (stripParams().indexOf(p.paramName) >= 0 || (p.paramName === "period" && T.statementKind && T.statementKind(def)))) ctx.setView(item, p.paramName, null);
       delete live[p.paramName];
       item.params[p.paramName] = v;
+      if (p.paramName === "currency" && /^x_policy_path(_table)?$/.test(def.widgetId) && T.S.cur && T.S.cur.id === "d:rates") {
+        var first = Array.isArray(v) ? v[0] : String(v || "").split(",")[0];
+        T.S.cards.forEach(function (c) {
+          if (first && c.item !== item && c.def && /^x_policy_path(_table)?$/.test(c.def.widgetId)) c.setParamValue("currency", first);
+        });
+      }
       invalidate();
       ctx.onChange();
       drawParams();
       paintTitle();
       refresh(false);
     }
-    function pickList(id) { T.lists.select(item, id); drawParams(); paintTitle(); refresh(false); }
+    function pickList(id) { T.lists.select(item, id); newsListId = null; listsChanged(); }
+    function listsChanged() {
+      if (updateNewsLists) updateNewsLists();
+      if (tv && wlFilter && tv.hasSymbolCol()) tv.setWatchlistFilter(watchlistSymbols());
+      if (def.symbolList || scatterList) { invalidate(); drawParams(); paintTitle(); refresh(false); }
+      drawTools();
+    }
     function optionsFetcher(p) {
       return function () {
         var q = T.optionsQuery(p.optionsParams, eff());
@@ -1121,7 +1151,9 @@
         wrap.appendChild(c); wrap.appendChild(apply); wrap.appendChild(feedback);
         return wrap;
       } else if (def.symbolList === "watchlist" && p.paramName === "list") {
-        c = T.dropdown({ value: T.lists.current(item).id, options: T.lists.options(), width: 280, onChange: function (nv) { if (nv) pickList(nv); } });
+        var pin = T.lists.pin(item), follow = "Active · " + T.research.active().name;
+        c = T.dropdown({ value: pin ? pin.id : "", placeholder: follow, options: [{ label: follow, value: "" }].concat(T.lists.options()),
+          width: 280, onChange: pickList });
       } else if (p.options && p.options.length) {
         c = T.dropdown({ value: v, options: p.options, multi: p.multiSelect === true, placeholder: p.optional === false ? "select…" : "any", width: (p.style && p.style.popupWidth) || 300, onChange: function (nv) { setParam(p, nv); } });
       } else if (p.type === "endpoint" && p.optionsEndpoint) {
@@ -1276,6 +1308,7 @@
     }
     /** Report a card error the classifier calls our bug, so local/logs/ui.log has the detail under the shown ref. */
     function reportBug(c) {
+      if (def.symbolList || def.widgetId === SCATTER) return;  // errors and display titles may contain private list details
       try {
         var where = (T.S && T.S.cur ? T.S.cur.name + " › " + T.S.tabId + " › " : "") + (title.textContent || def.name) + " (" + def.widgetId + ")";
         var blob = new Blob([JSON.stringify({ ref: c.ref, where: where, detail: T.redact(c.detail).slice(0, 2000) })], { type: "application/json" });
@@ -1284,6 +1317,8 @@
     }
     /** Says which source answered empty (P4: a blank copper curve read as a fault here, not "Yahoo has no copper curve"). */
     function noData() {
+      if (def.widgetId === "economy_shipping_port_info_imf_obb") return "IMF PortWatch returned no port records. Check country or continent and retry. Empty coverage does not mean zero traffic.";
+      if (def.widgetId === "imf_portwatch_disruption_sankey_imf_obb") return "No spillover edges for event " + eff().event_id + ".";
       var pn = T.providerName(def);
       return (pn ? pn + " returned no data" : "No data returned") + " for these settings.";
     }
@@ -1336,7 +1371,7 @@
         ? text + "\r\n\r\n" + T.csvCell(T.provenanceLine(provenance), ",") : text;
     }
     function exportItems() {
-      var name = title.textContent || def.name, out = [], srcLine = T.sourceLine(sources());
+      var name = def.symbolList === "watchlist" ? "Watchlist" : title.textContent || def.name, out = [], srcLine = T.sourceLine(sources());
       var attrOn = T.pngAttribution ? T.pngAttribution() : true;
       var chartShown = plotNode && ((def.type === "chart" && item.view !== "table") || item.view === "chart");
       if (chartShown) {
@@ -1379,7 +1414,7 @@
         var f = el("input", { type: "search", class: "w-filter", placeholder: "filter…", value: filterVal, oninput: T.debounce(function () { filterVal = f.value; tv.setFilter(filterVal); }, 180) });
         tools.appendChild(f);
         // "My list": rows of the active watchlist only (a view choice, never a layout edit)
-        if (tv.hasSymbolCol && tv.hasSymbolCol() && def.symbolList !== "watchlist" && def.symbolList !== "peers") {
+        if (tv.hasSymbolCol && tv.hasSymbolCol() && !def.symbolList && def.widgetId !== SCATTER) {
           var wlBtn = el("button", { class: "icon-btn wl-filter-btn" + (wlFilter ? " on" : ""), type: "button", "aria-pressed": wlFilter ? "true" : "false",
             title: wlFilter ? "Show all rows" : "Show only the symbols in your active watchlist", onclick: function () {
               wlFilter = !wlFilter;
@@ -1404,12 +1439,53 @@
       }
       // the header keeps the title readable: export, reload and maximize stay visible, the rest sits in the "⋯" menu
       var more = [];
+      if (/^x_policy_path(_table)?$/.test(def.widgetId)) {
+        var fxSeen = {};
+        String(eff().currency || "").split(",").forEach(function (currency) {
+          var pair = T.fxPair(currency);
+          if (pair && !fxSeen[pair]) { fxSeen[pair] = true; more.push({ label: "FX · " + pair, onClick: function () { T.openFxPair(pair); } }); }
+        });
+      }
+      if (def.widgetId === "commodity_psd_data_usda_obb") Object.keys(T.psdCrops).forEach(function (crop) {
+        more.push({ label: "U.S. PSD · " + T.psdCrops[crop], onClick: function () {
+          invalidate();
+          Object.assign(live, { commodity: crop, country: "US", report_id: null, aggregate_regions: false,
+            attribute: ["exports", "domestic_consumption", "ending_stocks"], start_year: new Date().getFullYear() - 5, end_year: null });
+          drawParams(); paintTitle(); refresh(false);
+        } });
+      });
+      if (T.bankReport(def.widgetId)) more.push({ label: "FDIC-insured bank by CERT…", onClick: async function () {
+        var cert = await T.ask("FDIC certificate · changes UBPR and executive summary only. Holding company stays separate.", "", "Look up");
+        if (cert) T.insuredBank(cert.trim());
+      } });
+      if (def.widgetId === SCATTER) {
+        tools.appendChild(tool("My list", scatterList ? "Return to the selected sample" : "Plot this card’s list (2–20 equity tickers)", function () {
+          scatterList = !scatterList; invalidate(); drawTools(); refresh(false);
+        }, scatterList));
+      }
+      if (def.symbolList === "watchlist" || def.widgetId === "x_key_developments") {
+        more.push({ label: "Review list filings…", onClick: function () { T.research.review(item); } });
+      }
+      if (!def.symbolList && (def.widgetId === SCATTER || def.type === "newsfeed" || (tv && tv.hasSymbolCol()))) {
+        more.push({ label: "Pin research list…", onClick: function () {
+          var pin = T.lists.pin(item);
+          T.menu(moreBtn, [{ label: (pin ? "" : "✓ ") + "Follow active list", onClick: function () { pickList(""); } }].concat(
+            T.lists.all().map(function (l) {
+              return { label: (pin && pin.id === l.id ? "✓ " : "") + l.name, onClick: function () { pickList(l.id); } };
+            })));
+        } });
+      }
       if (research) more.push({ label: "Copy link", onClick: function () {
         var link = T.researchLink(def.widgetId, def.widgetId === FUNDAMENTAL ? T.resolveParam(cur("symbol")) : null);
         if (link) T.copyText(link, "Link");
         else T.toast("Choose a valid symbol to copy a link.");
       } });
       if (def.type === "table" && tv && !tv.statement) {
+        if (/^economy_(fred_series_fred|survey_bls_series_bls)_obb$/.test(def.widgetId)) {
+          tools.appendChild(tool(item.view === "chart" ? "Table" : "Chart", "Switch series view", function () {
+            pref("view", item.view === "chart" ? "table" : "chart"); renderData();
+          }));
+        }
         more.push({ label: (item.view === "chart" ? "✓ " : "") + "Plot this table", onClick: function () { pref("view", item.view === "chart" ? "table" : "chart"); renderData(); } });
         if (tv.canTranspose && item.view !== "chart") more.push({ label: (tv.isTransposed() ? "✓ " : "") + "Flip rows and columns", onClick: function () { pref("flip", !tv.isTransposed()); tv.setTranspose(item.flip); drawTools(); } });
       }
@@ -1503,7 +1579,13 @@
         if (!tv.baseRows.length) { message("info", noData()); tv = null; }
         return;
       }
-      var noUpcoming = "";
+      var noUpcoming = "", balanceNote = "";
+      if (def.widgetId === "commodity_psd_data_usda_obb" && T.psdCrops[eff().commodity] && eff().country === "US") {
+        var balance = T.psdBalance(data, eff().commodity);
+        balanceNote = balance !== data ? "U.S. marketing year · stocks / (domestic consumption + exports), %. Blank if incomplete or zero use." :
+          "Stocks-to-use unavailable without matching U.S. stocks, domestic consumption and exports in 1,000 tonnes.";
+        data = balance;
+      }
       tv = T.table(body, {
         narrow: slimTier,
         onNoUpcoming: function (last) { noUpcoming = "No upcoming date in the source: the latest it lists is " + last + " (not updated since)"; },
@@ -1512,7 +1594,7 @@
         curated: ctx.backend.id === "x", calendar: /calendar|upcoming/i.test(def.widgetId || ""),
         sourceCard: item, onAction: function (param, value, row) { return ctx.broadcast(item, param, value, row); },
         onCount: function (t, m) {
-          var conv = lastJson && typeof lastJson.convention === "string" ? lastJson.convention : "";   // e.g. total return vs price change
+          var conv = balanceNote || (lastJson && typeof lastJson.convention === "string" ? lastJson.convention : "");
           // a board that came back mostly empty says so (review C4), rather than a table of dashes
           var warn = [lastJson && typeof lastJson.warning === "string" ? lastJson.warning : "", noUpcoming, capNote()];
           // the row count shows only when the table shows part of its rows (a filter); the rest is in the details
@@ -1529,6 +1611,13 @@
       var holder = el("div", { style: { display: "none" } });
       tv = T.table(holder, { data: data, colDefs: pick(def, "data.table.columnsDefs"), spec: T.colSpec ? T.colSpec(def.widgetId) : null });   // declared units, as in the table
       if (!tv.baseRows.length) { message("info", noData()); tv = null; return; }
+      if (live.symbol && /^economy_(fred_series_fred|survey_bls_series_bls)_obb$/.test(def.widgetId)) {
+        var cfg = T.guessChart(tv.cols, tv.baseRows);
+        if (/bls/.test(def.widgetId)) cfg = { x: "date", ys: ["value"], split: "", type: "line" };
+        plotNode = T.quickChart(body, tv, cfg, function () {}).plot;
+        stamp({ details: [tv.baseRows.length.toLocaleString() + " rows"] });
+        return;
+      }
       if (!item.chart) { item.chart = T.guessChart(tv.cols, tv.baseRows); item._guessedChart = true; }
       var qc = T.quickChart(body, tv, item.chart, function () { delete item._guessedChart; ctx.onChange(); });
       plotNode = qc.plot;
@@ -1571,22 +1660,27 @@
       var count = el("span", { class: "news-wl-count", "aria-live": "polite" });
       var noMatch = el("div", { class: "news-item news-wl-empty" }, "No stories match this watchlist.");
       function applyFilter() {
-        var selected = T.lists.get(newsListId);
+        var selected = T.lists.all().find(function (l) { return l.id === newsListId; }) || T.lists.current(item);
+        chooser.value = selected.id;
         chooser.title = selected.name;
         toggle.classList.toggle("on", wlFilter);
         toggle.setAttribute("aria-pressed", String(wlFilter));
         toggle.title = wlFilter ? "Show all stories" : "Show only stories about this watchlist";
-        visibleNews = wlFilter ? T.newsForList(rows, selected.symbols) : rows;
-        var keep = new Set(visibleNews);
-        rows.forEach(function (r, i) { list.children[i].hidden = !keep.has(r); });
+        var matches = wlFilter ? newsMatches(rows, selected.symbols) : new Map();
+        visibleNews = wlFilter ? rows.filter(function (r) { return matches.has(r); }) : rows;
+        rows.forEach(function (r, i) {
+          var story = list.children[i], badge = story.querySelector(".news-match"), match = matches.get(r);
+          story.hidden = wlFilter && !match;
+          badge.hidden = !match; badge.textContent = match || "";
+          badge.title = match === "Exact" ? "Provider ticker tag" : "Ticker or company name found in text";
+        });
         count.textContent = wlFilter ? visibleNews.length + "/" + rows.length + " stories" : "";
         if (!visibleNews.length) list.appendChild(noMatch); else noMatch.remove();
       }
       updateNewsLists = function () {
-        newsListId = (newsListId ? T.lists.get(newsListId) : T.lists.current(item)).id;
+        if (!T.lists.all().some(function (l) { return l.id === newsListId; })) newsListId = null;
         chooser.textContent = "";
         T.lists.all().forEach(function (l) { chooser.appendChild(el("option", { value: l.id }, l.name)); });
-        chooser.value = newsListId;
         applyFilter();
       };
       rows.forEach(function (r) {
@@ -1598,6 +1692,7 @@
         var meta = el("div", { class: "m" }, [r.tag ? el("span", { class: "news-tag", title: r.tag === "Official" ? "Primary source: the institution's own release" : "Shown as a driver of the subject: " + r.tag }, T.plain(r.tag)) : null,
           r.date ? el("span", null, T.fmtDate(r.date)) : null, r.author || r.source ? el("span", null, T.plain(r.author || r.source)) : null]);
         if (url) meta.appendChild(el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "open ↗"));
+        meta.appendChild(el("span", { class: "news-tag news-match", hidden: true }));
         it.appendChild(t); it.appendChild(meta);
         var ex = T.plain(r.excerpt || r.summary || r.text || "");
         if (ex) it.appendChild(el("div", { class: "e" }, ex));
@@ -1646,7 +1741,13 @@
         }
       }
       list.forEach(function (f, i) { bar.appendChild(el("button", { type: "button", onclick: function () { show(i); } }, (f.data_format && f.data_format.filename) || "Document " + (i + 1))); });
-      if (list.length > 1) body.appendChild(bar);
+      if (fileParam && def.widgetId === "uscongress_bill_text_congress_gov_obb") {
+        var params = eff(), urls = params[fileParam.paramName];
+        [].concat(urls || []).forEach(function (url) {
+          if (T.billDocument(params.bill_id, url)) bar.appendChild(el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, params.bill_id + " PDF ↗"));
+        });
+      }
+      if (bar.children.length > 1) body.appendChild(bar);
       body.appendChild(view);
       show(0);
       stamp({ details: [list.length + (list.length === 1 ? " document" : " documents")] });
@@ -1679,6 +1780,10 @@
         } else {
           var key = pick(def, "data.dataKey");
           var data = key ? pick(d, key) : (d && !Array.isArray(d) && d.results !== undefined ? d.results : d);
+          if (def.widgetId === "imf_portwatch_disruption_sankey_imf_obb" && Array.isArray(data) &&
+              data.some(function (r) { return String(r.eventid) !== String(eff().event_id); })) {
+            clearFoot(); return message("info", "Spillover response does not match the selected event.");
+          }
           if (item.view === "chart") renderQuickChart(data); else renderTable(data);
         }
       } catch (e) {
@@ -1705,6 +1810,12 @@
       if (abort) abort.abort();
       abort = new AbortController();
       var p = eff();
+      if (def.widgetId === "imf_portwatch_disruption_sankey_imf_obb" && !/^[1-9]\d*$/.test(p.event_id)) {
+        clearFoot(); return message("info", "Select a disruption event to show its spillover. Latest is not used automatically.");
+      }
+      if (/^ustreasury_award(_info)?_us_treasury_obb$/.test(def.widgetId) && !p.award_id) {
+        clearFoot(); return message("info", "Select a USAspending award ID for details.");
+      }
       if (item._nocover) {
         drawTools(); clearFoot();
         return message("info", item._nocover.text, item._nocover.hint, "covered");
@@ -1737,6 +1848,22 @@
           var unsup = T.frameUnsupported(def, p);
           if (unsup) { clearBody(); drawTools(); clearFoot(); return message("info", unsup.text, unsup.hint); }
           var frameSrc = endpoint + qs(p);
+          // Cross-origin frame load events do not expose HTTP errors. Read the
+          // award summary once and isolate its formatting script in an opaque origin.
+          if (!T.DEMO && def.widgetId === "ustreasury_award_info_us_treasury_obb") {
+            message("load", "Loading award summary…");
+            var summary = await T.request(frameSrc, Object.assign(fetchOptions(force, abort.signal, silent),
+              { timeout: T.requestTimeout(frameSrc, false) }));
+            var html = await summary.text();
+            if (my !== seq || !alive) return;
+            if (!summary.ok) throw T.httpError(summary.status, html);
+            clearBody();
+            var frame = el("iframe", { title: def.name, sandbox: "allow-scripts allow-popups", referrerpolicy: "no-referrer" });
+            frame.srcdoc = html;
+            body.appendChild(frame);
+            drawTools(); stamp();
+            return;
+          }
           if (ctx.backend.id === "x") {
             // a terminal view picks the document ({frame} or {message}); the frame then loads the backend's viewer directly,
             // since Firefox calls a redirected frame load cross-site and the backend's request guard refuses it
@@ -1811,6 +1938,7 @@
             window.removeEventListener("message", onChartMsg);
             if (chartMsgHandler === onChartMsg) chartMsgHandler = null;
             if (!alive || my !== seq) return;
+            if (expectedOrigin && T.discoveryFrame(def.widgetId)) fr2.contentWindow.postMessage("lt:select", expectedOrigin);
             if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; }
             if (frameHardTimer) { clearTimeout(frameHardTimer); frameHardTimer = null; }
             if (waitBox.parentNode) waitBox.parentNode.removeChild(waitBox);
@@ -1875,6 +2003,9 @@
             }
             var selList = (Array.isArray(sel) ? sel : [sel]).filter(function (v) { return v != null && v !== ""; });
             if (!selList.length) return message("info", "No documents available for these settings.");
+            if (def.widgetId === "uscongress_bill_text_congress_gov_obb" &&
+                !selList.every(function (url) { return T.billDocument(p.bill_id, url); }))
+              return message("info", "No verified PDF for this bill ID.");
             var bodyObj = {}; bodyObj[fileParam.paramName] = selList;
             var ft = await postText(endpoint, bodyObj, abort.signal);
             if (!ft) throw new Error("The source returned nothing for this document. It may have moved; try another one from the list.");
@@ -1887,7 +2018,16 @@
           clearBody(); renderFiles(files); drawTools();
           return;
         }
-        var json = await getJSON(endpoint + qs(p), force, abort.signal, silent);
+        var list = def.symbolList && T.lists && T.lists.request(def, item, p);
+        if (def.widgetId === SCATTER && (scatterList || p.symbols)) {
+          var sample = scatterList ? watchlistSymbols().join(",") : String(p.symbols);
+          if (!sample.trim()) {
+            drawTools(); return message("info", "Choose a list of 2 to 20 equity tickers.");
+          }
+          list = { url: "/api/list-view/market_scatter", body: { symbols: sample, x: p.x, y: p.y } };
+        }
+        var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
+          : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
         lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
         if (json && Array.isArray(json.sources)) answerSources = json.sources;
@@ -1905,6 +2045,9 @@
         if (!quiet && e && Array.isArray(e.sources) && e.sources.length) { answerSources = e.sources; paintSource(); }
         var msg = e && e.message || String(e);
         if (quiet) { stamp(Object.assign({}, stampInfo, { warn: ["Auto-refresh failed: showing the previous data"].concat(stampInfo.warn || []) })); return; }
+        if (def.widgetId === "ustreasury_award_info_us_treasury_obb" && e.status === 400) {
+          clearFoot(); return message("info", "USAspending rejected this award summary (400).", "Use Award detail for the same ID or pick another award.");
+        }
         if (msg === "TOO_LARGE") {
           clearFoot(); drawTools();
           if (item.compact) { item.compact = false; drawParams(); }
@@ -1969,7 +2112,7 @@
         return;
       }
       pendingForce = false;
-      load(force);
+      return load(force);
     }
 
     // Lazy loading: only fetch once the card is near the viewport (checked by the app on layout / scroll).
@@ -2044,9 +2187,12 @@
     return {
       node: node, head: head, resize: rz, item: item, def: def, isFrame: isFrame,
       refresh: refresh,
-      newsListsChanged: function () { if (updateNewsLists) updateNewsLists(); },
+      listsChanged: listsChanged,
       rerender: function () { if (alive && lastJson !== null && !isFrame) renderData(); else if (alive) refresh(false); },
-      ownsFrame: function (win) { var fr = body.querySelector("iframe"); return !!(fr && fr.contentWindow === win); },
+      ownsFrame: function (win, origin) {
+        var fr = body.querySelector("iframe");
+        return !!(alive && win && fr && fr.contentWindow === win && (!origin || new URL(fr.src, location.href).origin === origin));
+      },
       check: check,
       /** Reload only if the last attempt failed (used when a backend comes back). */
       retryIfFailed: function () { if (failed && alive) { failed = false; pending = true; check(); } },
@@ -2066,6 +2212,12 @@
         });
       },
       /** A row clicked on another card sets this parameter for now (not saved in the layout). */
+      chartSeries: function (symbol, category) {
+        if (category) live.category = category;
+        pref("view", "chart");
+        this.setParamValue("symbol", symbol);
+        node.scrollIntoView({ block: "center" });
+      },
       setParamValue: function (name, value) {
         var pd = def.params.filter(function (p) { return p.paramName === name; })[0];
         if (!same(cur(name), value)) clearDepParams(name, "live");

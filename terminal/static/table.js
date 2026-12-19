@@ -752,6 +752,28 @@
         td.textContent = c.field === "__f" ? "" : "–";
         return td;
       }
+      var wid = opts.sourceCard && opts.sourceCard.widgetId || "";
+      if (wid === "imf_portwatch_disruption_events_imf_obb" && /^(eventid|eventname)$/.test(c.field)) {
+        def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "event_id", valueField: "eventid" } } };
+      }
+      if ((wid === "economy_shipping_port_info_imf_obb" && /^(port_name|port_code)$/.test(c.field)) ||
+          (wid === "imf_portwatch_disruption_sankey_imf_obb" && /^(source|target)_port(_id)?$/.test(c.field))) {
+        var portField = c.field.startsWith("port_") ? "port_code" : c.field.split("_")[0] + "_port_id";
+        if (row[portField]) def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "port_code", valueField: portField } } };
+      }
+      if (wid === "ustreasury_recipient_search_us_treasury_obb" && c.field === "name")
+        def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "recipient_id", valueField: "recipient_id" } } };
+      if (/^ustreasury_(award_search|recipient_awards)_/.test(wid) && /^(award_number|award_id)$/.test(c.field))
+        def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "award_id", valueField: "award_id" } } };
+      if ((wid === "economy_fred_search_fred_obb" && c.field === "series_id") ||
+          (wid === "economy_survey_bls_search_bls_obb" && c.field === "symbol")) {
+        td.className = cls + " click"; td.textContent = v + " · Chart ↗";
+        td.addEventListener("click", function () { opts.onAction("chart_series", v, row); });
+        return td;
+      }
+      if (c.field === "expiration" && /^(derivatives_options_chains_(yfinance|cboe)|cboe_options_(straddle|strangle|spreads))_/.test(wid)) {
+        def = { renderFn: "cellOnClick", renderFnParams: { groupByParamName: "option_expiration" } };
+      }
       if (def.renderFn === "sparkline" && Array.isArray(v)) { td.className = cls + " spark"; td.appendChild(sparkline(v, row._fmt && row._fmt.spark && row._fmt.spark.bp, row._fmt && row._fmt.spark && row._fmt.spark.pct)); return td; }
       if (def.renderFn === "range" && typeof v === "number") {
         td.className = cls + " rng";
@@ -767,6 +789,9 @@
         td.textContent = (v > 0 ? "+" : "") + T.fmtNum(v, def);
         td.title = String(v);
         return td;
+      }
+      if (opts.sourceCard && opts.sourceCard.widgetId === "x_key_developments" && c.field === "exhibit" && row.exhibit) {
+        td.appendChild(T.research.exhibit(row)); return td;
       }
       // Numeric agency identifiers follow the same click path as text IDs.
       if (typeof v === "number" && def.renderFn === "cellOnClick") v = String(v);

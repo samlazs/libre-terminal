@@ -7,6 +7,7 @@ from _common import check, done, make_tmp_dir
 
 import composite as c
 import cds
+import xwidgets
 
 TODAY = dt.date(2026, 11, 19)
 NEW = "2031-12-20"
@@ -163,6 +164,20 @@ try:
     only = cds.history(family="CDX.NA.HY", range="bogus", today=TODAY)
     check("yaxis" not in only["data"][0] and only["layout"]["yaxis"]["ticksuffix"] == "" and only["controls"]["range"] == "3M",
           "price only: one axis in points, unknown range -> 3M")
+
+    widgets = xwidgets.widgets()
+    cols = {col["field"]: col for col in widgets["x_cds_indices"]["data"]["table"]["columnsDefs"]}
+    check(cols["index"]["renderFnParams"]["groupBy"] == {"paramName": "family", "valueField": "family"},
+          "clicking a CDS row sends its family and never the display label")
+    selected = cds.history(family=["CDX.NA.HY"], today=TODAY)
+    check(len(selected["data"]) == 1 and selected["data"][0]["name"].startswith("CDX HY") and selected["as_of"] == "2026-11-18",
+          "a family click preserves its exact series and observation date")
+    check(any("BOGUS" in note for note in hist["notes"]), "unrecognized selections are disclosed")
+    try:
+        cds.history(family="UNKNOWN", today=TODAY)
+        check(False, "invalid family must never become CDX IG")
+    except c.CompositeError as exc:
+        check(exc.kind == "input", "unknown family rejected before requesting swaps")
 
     # ---- stale and errors
     st = cds.table(today=dt.date(2026, 12, 1))

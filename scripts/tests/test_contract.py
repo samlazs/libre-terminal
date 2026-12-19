@@ -4,7 +4,6 @@ defect inside the view, through the real UI server handler; parameter checks; on
 import http.client
 import json
 import os
-import socket
 import threading
 
 from _common import check, done
@@ -79,12 +78,10 @@ def fixed(symbol="AAPL"):
 check("unexpected keyword" in (K.bad_params(fixed, {"bogus": "1"}) or ""), "an unknown parameter is reported")
 
 # ---- through the real handler: every route x {success, CompositeError, defect}
-s = socket.socket()
-s.bind(("127.0.0.1", 0))
-port = s.getsockname()[1]
-s.close()
 server.log = lambda _msg: None                 # the defect case logs a traceback by design
-srv = server.ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
+srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)      # port 0: the OS picks a free one, no race
+srv.daemon_threads = True
+port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 HOST = f"127.0.0.1:{port}"
 

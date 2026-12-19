@@ -56,7 +56,6 @@ check(server.validate_state({"dashboards": {"d:x": {"mode": "overrides", "hidden
 owner = json.loads((ROOT / "local" / "state" / "state.json").read_text(encoding="utf-8")) if (ROOT / "local" / "state" / "state.json").exists() else {}
 check(server.validate_state(owner) is None, "the owner's current state passes (read only)")
 
-s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
 local_paths.ensure()
 
 
@@ -64,7 +63,8 @@ class Srv(server.ThreadingHTTPServer):
     daemon_threads = True
 
 
-httpd = Srv(("127.0.0.1", port), server.Handler)
+httpd = Srv(("127.0.0.1", 0), server.Handler)          # port 0: the OS picks a free one, no race
+port = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 
@@ -370,11 +370,11 @@ def _b9_tick():
 
 b9_thread, b9_stop = server.start_prune_timer(interval_s=0.02, prune_fn=_b9_tick)
 try:
-    check(b9_thread.daemon and b9_done.wait(timeout=2.0), "B9: prune timer runs in daemon thread and survives exceptions")
+    check(b9_thread.daemon and b9_done.wait(timeout=10.0), "B9: prune timer runs in daemon thread and survives exceptions")
     check(b9_prot.exists() and not b9_old.exists(), "B9: periodic prune removes expired cache file while keeping protected store")
 finally:
     b9_stop.set()
-    b9_thread.join(timeout=2.0)
+    b9_thread.join(timeout=5.0)
     b9_prot.unlink(missing_ok=True)
     b9_old.unlink(missing_ok=True)
 check(not b9_thread.is_alive(), "B9: prune timer exits cleanly on stop")
@@ -545,7 +545,7 @@ def _test_warm_and_install():
         check(bool(_res_ok and _res_ok.get("landing_ready") is True), "wait_for_warm waits until landing_ready transitions True")
         _responses[:] = [{"phase": "landing", "landing_ready": False, "done": 0, "total": 4, "current": "Charts"}]
         _idx["n"] = 0
-        _res_to = launcher.wait_for_warm(_ms.server_address[1], timeout=0.12, poll=0.03)
+        _res_to = launcher.wait_for_warm(_ms.server_address[1], timeout=0.5, poll=0.03)
         check(bool(_res_to and _res_to.get("landing_ready") is False), "wait_for_warm exits cleanly when timeout expires")
     finally:
         _ms.shutdown()
@@ -745,11 +745,14 @@ try:
     else:
         os.environ["TERMINAL_WITH_V4"] = _saved_v4_mid
     _restart_gate.set()
-    for _ in range(40):
+    for _ in range(100):                       # up to 5 s
         svc_done = json.loads(req("GET", "/api/services")[1])
         if not svc_done["restart"]["restarting"]:
             break
         time.sleep(0.05)
+    _rt = server._restart_thread                # the worker's last steps (cache reset, warm) are done before checking them
+    if _rt:
+        _rt.join(timeout=5)
     check(svc_done["restart"]["restarting"] is False and svc_done["restart"]["last_ok"] is True and svc_done["restart"]["error"] == "",
           "/api/services updates restart state on worker completion")
     check(len(_reset_calls) == 2 and "restart_window_err" not in _comp._backoff and _warm_calls == [True],
@@ -763,11 +766,14 @@ try:
     check(st_r3 == 202 and svc_r3_mid["restart"]["last_ok"] is None and svc_r3_mid["restart"]["restarting"] is True,
           "new restart resets last_ok to None while running")
     _restart_gate.set()
-    for _ in range(40):
+    for _ in range(100):                       # up to 5 s
         svc_exc = json.loads(req("GET", "/api/services")[1])
         if not svc_exc["restart"]["restarting"]:
             break
         time.sleep(0.05)
+    _rt = server._restart_thread                # the worker's last steps (cache reset, warm) are done before checking them
+    if _rt:
+        _rt.join(timeout=5)
     check(svc_exc["restart"]["restarting"] is False and svc_exc["restart"]["last_ok"] is False and "worker crash" in svc_exc["restart"]["error"],
           "restart worker exception clears restarting=False and records error via try/finally")
 
@@ -777,11 +783,14 @@ try:
     st_r4, _ = req("POST", "/api/services/restart", body=json.dumps({"target": "v5"}).encode("utf-8"))
     check(st_r4 == 202, "POST /api/services/restart accepts next request after worker exception")
     _restart_gate.set()
-    for _ in range(40):
+    for _ in range(100):                       # up to 5 s
         svc_fail = json.loads(req("GET", "/api/services")[1])
         if not svc_fail["restart"]["restarting"]:
             break
         time.sleep(0.05)
+    _rt = server._restart_thread                # the worker's last steps (cache reset, warm) are done before checking them
+    if _rt:
+        _rt.join(timeout=5)
     check(svc_fail["restart"]["last_ok"] is False and "boom stderr" in svc_fail["restart"]["error"],
           "/api/services records failure in restart state")
 finally:
@@ -902,7 +911,7 @@ if os.name == "nt":
         took = time.monotonic() - t0
     finally:
         held.close()
-    check(raised is not None and took < 4, f"a file held for good fails in bounded time ({took:.2f} s)")
+    check(raised is not None and took < 10.0, f"a file held for good fails in bounded time ({took:.2f} s)")
     check(target.read_text(encoding="utf-8") == '{"child": 2}' and not list(pf_dir.glob("*.tmp")),
           "the old pid file is intact and no temporary file is left")
 

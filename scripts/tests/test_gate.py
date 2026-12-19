@@ -5,7 +5,6 @@ import datetime as dt
 import http.server
 import json
 import os
-import socket
 import subprocess
 import sys
 import threading
@@ -26,14 +25,6 @@ def fig(i, region="US", **kw):
             "expected": 100.0, "tol_pct": 1.0, "independent_source": {"name": "exchange page", "url": "https://example.org"}}
     base.update(kw)
     return base
-
-
-def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
 
 
 # ---- G1 record validation
@@ -92,8 +83,9 @@ class FakeUI(http.server.BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
-fport = free_port()
-fake = http.server.ThreadingHTTPServer(("127.0.0.1", fport), FakeUI)
+fake = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeUI)      # port 0: the OS picks a free one, no race
+fake.daemon_threads = True
+fport = fake.server_address[1]
 threading.Thread(target=fake.serve_forever, daemon=True).start()
 ctx = G.Ctx(False, fport, 1)
 notes = TMP_LOCAL / "notes"
@@ -124,8 +116,9 @@ check(G.scan_logs(logs) == ["v5.log:2"], f"a key in a URL is found with its line
 check(G.scan_logs(TMP_LOCAL / "nope") == [], "no logs folder -> nothing found")
 
 # ---- live G4 probes against the real UI server handler
-uport = free_port()
-srv = server.ThreadingHTTPServer(("127.0.0.1", uport), server.Handler)
+srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+srv.daemon_threads = True
+uport = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 res = G.live_g4_probes(f"http://127.0.0.1:{uport}", f"127.0.0.1:{uport}")
 check(len(res) == 4 and all(ok for ok, _ in res), f"real UI server passes the G4 probes: {[w for ok, w in res if not ok]}")
@@ -143,8 +136,9 @@ class Leaky(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"{}")
 
 
-lport = free_port()
-leaky = http.server.ThreadingHTTPServer(("127.0.0.1", lport), Leaky)
+leaky = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Leaky)
+leaky.daemon_threads = True
+lport = leaky.server_address[1]
 threading.Thread(target=leaky.serve_forever, daemon=True).start()
 res = G.live_g4_probes(f"http://127.0.0.1:{lport}", f"127.0.0.1:{lport}")
 check(not any(ok for ok, _ in res), "a server without Host/Origin/CSP guards fails every G4 probe")

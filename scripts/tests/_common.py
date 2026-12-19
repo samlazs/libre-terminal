@@ -6,7 +6,9 @@ None of them needs the backends, the network or the owner's local/ folder (a tem
 """
 
 import atexit
+import errno
 import os
+import secrets
 import shutil
 import sys
 import tempfile
@@ -25,6 +27,17 @@ for p in (ROOT / "terminal", ROOT / "scripts"):
         sys.path.insert(0, str(p))
 
 _count = [0]
+
+
+def browser_server(server_type, handler):
+    """Bind directly in a high range outside Chromium's restricted service ports."""
+    for _ in range(32):
+        try:
+            return server_type(("127.0.0.1", 20000 + secrets.randbelow(29000)), handler)
+        except OSError as exc:
+            if exc.errno not in (errno.EADDRINUSE, errno.EACCES):
+                raise
+    raise OSError("No free browser test port")
 
 
 def make_tmp_dir(prefix: str = "tmp-") -> Path:

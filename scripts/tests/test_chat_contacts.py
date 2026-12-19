@@ -47,7 +47,7 @@ SECRETS = [SK_A.hex(), SK_B.hex(), SK_C.hex()]
 PASS = None if os.name == "nt" else "test passphrase"
 
 
-def wait_until(fn, timeout=8.0, step=0.02):
+def wait_until(fn, timeout=15.0, step=0.02):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         v = fn()
@@ -64,11 +64,19 @@ def make_service(relays, sk, **settings):
     return svc
 
 
-def connected(svc, urls, timeout=8.0):
+def connected(svc, urls, timeout=15.0):
     def ok():
         h = {x["url"]: x for x in svc.relay_health()}
         return all(h.get(u, {}).get("connected") and h.get(u, {}).get("eose") for u in urls)
     return wait_until(ok, timeout)
+
+
+def room_sub_open(r, rid, clients=2):
+    """The room's own subscription ("room-" + 16 hex of its id) is open on the relay for `clients` connections."""
+    sid = f"room-{rid[:16]}"
+    with r.lock:
+        n = sum(1 for c in r._clients.values() if sid in c.subs)
+    return sid in r.live_subs() and n >= clients
 
 
 def rows(svc, scope, peer=""):
@@ -497,7 +505,7 @@ def test_edit_unsend():
         bob.join_named_room("desk")
         rid = R.derive_room(K.ROOM_SEED, "desk").room_id
         alice.join_named_room("desk")
-        check(connected(alice, [r.url]) and connected(bob, [r.url]), "both in the room")
+        check(wait_until(lambda: room_sub_open(r, rid)), "both in the room (its subscription open for each)")
         rm = alice.send_room_message("room text", room_id=rid)
         check(wait_until(lambda: bob.store.get_event(rm["event"]["id"])), "room message arrives")
         _rumor, w = _ctl_wrap(SK_A, PK_B, "edited room", [["lt-edit", rm["event"]["id"]]])
@@ -612,7 +620,7 @@ def test_global_pow():
         check(wait_until(lambda: (bob.store.get_event(res["event"]["id"]) or {}).get("deleted")), "and is honoured")
         rid = alice.join_named_room("pit")["id"]
         bob.join_named_room("pit")
-        check(connected(alice, [r.url]) and connected(bob, [r.url]), "both in a named room")
+        check(wait_until(lambda: room_sub_open(r, rid)), "both in a named room (its subscription open for each)")
         nr = alice.send_room_message("named room", room_id=rid)
         check(not any(t[0] == "nonce" for t in nr["outer"]["tags"]), "named rooms carry no nonce")
         check(wait_until(lambda: by_text(bob, "room", "named room")), "named room messages need no work")
@@ -712,6 +720,6 @@ if __name__ == "__main__":
     test_http()
     leaked = wait_until(lambda: not [t for t in threading.enumerate() if t not in BASELINE_THREADS and t.is_alive()]
                         or None, 10)
-    check(leaked is not False and not [t for t in threading.enumerate() if t not in BASELINE_THREADS and t.is_alive()],
-          "no leaked threads")
+    extra = [t for t in threading.enumerate() if t not in BASELINE_THREADS and t.is_alive()]
+    check(leaked is not False and not extra, f"no leaked threads {[t.name for t in extra]}")
     done("test_chat_contacts")

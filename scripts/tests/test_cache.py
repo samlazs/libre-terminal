@@ -73,6 +73,7 @@ def caller():
 
 
 with no_retry_delays(), fault("http404") as rec:
+    t_before = time.monotonic()
     ts = [threading.Thread(target=caller) for _ in range(20)]
     for t in ts:
         t.start()
@@ -80,8 +81,9 @@ with no_retry_delays(), fault("http404") as rec:
         t.join()
     check(upstream[0] == 1 and rec.calls == 1, f"20 concurrent callers -> 1 upstream call ({upstream[0]} fn, {rec.calls} requests)")
     check(len(errors) == 20 and all(e.kind == "not_covered" for e in errors), "every caller gets the same typed failure")
-    left = C._neg[("neg", "ZZZZQ9")][0] - time.monotonic()
-    check(9 <= left <= 10, f"held for the default 10 s ({left:.1f})")
+    t_after = time.monotonic()
+    left = C._neg[("neg", "ZZZZQ9")][0] - t_after
+    check(left > 0 and 10 - (t_after - t_before) - 1e-3 <= left <= 10 + 1e-6, f"held for the default 10 s ({left:.3f})")
     C._neg[("neg", "ZZZZQ9")] = (time.monotonic() - 1,) + C._neg[("neg", "ZZZZQ9")][1:]      # 10 s later
     try:
         C.cached(("neg", "ZZZZQ9"), 600, failing)
@@ -90,12 +92,16 @@ with no_retry_delays(), fault("http404") as rec:
     check(upstream[0] == 2 and rec.calls == 2, "after the window the source is asked again")
 
 with no_retry_delays(), fault("http429", retry_after=45):
+    t_before = time.monotonic()
     try:
         C.cached(("neg", "RL"), 600, lambda: C.http_json(URL.replace("ZZZZQ9", "RL"), timeout=5))
     except C.CompositeError:
         pass
     neg = C._neg[("neg", "RL")]
-    check(neg[1] == "rate_limited" and 44 <= neg[0] - time.monotonic() <= 45 + 1e-6 and neg[3] == 45.0, "a rate limit is held for its retry_after (45 s)")
+    t_after = time.monotonic()
+    left = neg[0] - t_after
+    check(neg[1] == "rate_limited" and left > 0 and 45 - (t_after - t_before) - 1e-3 <= left <= 45 + 1e-6 and neg[3] == 45.0,
+          f"a rate limit is held for its retry_after (45 s; {left:.3f} left)")
     try:
         C.cached(("neg", "RL"), 600, lambda: 1 / 0)
         e = None

@@ -546,7 +546,10 @@ DASHBOARDS = [
         T("Board", rows=[[X("board", 16, 20, preset="crypto"), PERF("BTC-USD,ETH-USD,SOL-USD,XRP-USD", "1Y", w=24, h=20, title="Normalized Performance: major coins")],
                          [W("crypto/price/historical", 24, 20, chart=True, params={"symbol": "BTCUSD"}, title="Bitcoin price chart"), NEWS(16, 20, subject="btc", title="Crypto news", groups=[])]],
           auto=[X("crypto_vol", 20, 18), "deribit/volatility/*", "deribit/rates/*"]),     # review H4: DVOL against realised
-        T("Market (Deribit)", auto=["deribit/market/ticker", "deribit/market/book_summary", "deribit/market/order_book", "deribit/market/trades", "deribit/market/*"]),
+        T("Market (Deribit)", auto=["deribit/market/ticker", "deribit/market/book_summary", "deribit/market/order_book", "deribit/market/trades",
+                                    "deribit/market/block_rfq_trades",
+                                    W("deribit/market/settlements", manual="Deribit disabled public settlement history by currency and instrument (13025). Retry if service resumes."),
+                                    "deribit/market/*"]),
         T("Options (Deribit)", auto=["deribit/options/surface", "deribit/options/smile", "deribit/options/term_structure", "deribit/options/stats", "deribit/options/*"]),
         T("Indices & Reference", auto=["deribit/index/*", W("derivatives/futures/info", params={"symbol": "BTC-PERPETUAL"}, title="Perpetual contract details (BTC)"),
                                        W("crypto/search", params={"query": "bitcoin"}), "deribit/reference/*"]),

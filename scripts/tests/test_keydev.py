@@ -16,6 +16,19 @@ check(K.event_label(["6.03"]) == "Item 6.03" and K.event_label(["8.01", "6.03"])
 check(K.event_label([]) == "Current report", "a filing with no items is still listed")
 check(len(K.ITEMS) == 25 and K.ITEMS["1.05"] == "Cybersecurity Incident" and K.ITEMS["4.02"] == "Non-Reliance on Financials", "the item list")
 
+primary = "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/main.htm"
+for code in ("2.02", "7.01"):
+    check(K.decode({"items": code, "report_url": primary})["primary_url"] == primary, code + " offers EX-99.1")
+docs = K.C._filing_documents
+try:
+    K.C._filing_documents = lambda url: [{"type": "EX-99.10", "url": primary},
+                                        {"type": "EX-99.1", "url": primary.replace("123/", "124/")}]
+    check(not K.exhibit(primary)["url"], "reject similar exhibit numbers and different accessions")
+    K.C._filing_documents = lambda url: [{"type": "EX-99.1", "url": primary.replace("main", "ex991")}]
+    check(K.exhibit(primary)["url"].endswith("ex991.htm"), "same accession and exact exhibit type")
+finally:
+    K.C._filing_documents = docs
+
 # ---- severity: the highest of the filing's items
 check(K.severity(["4.02", "9.01"]) == "Alert" and K.severity(["1.05"]) == "Alert" and K.severity(["5.01", "5.02"]) == "Alert", "Alert items")
 check(K.severity(["2.02", "9.01"]) == "Major" and K.severity(["5.07"]) == "Major" and K.severity(["1.02", "7.01"]) == "Major", "Major items")
@@ -37,11 +50,43 @@ RAW = [
 rows = K.feed(RAW, "all", 25)
 check([r["filing_date"] for r in rows] == ["2026-11-20", "2026-11-20", "2026-10-30", "2026-09-02", "2026-08-01"], "newest first, 10-Q left out")
 check(rows[0]["event"] == "Reg FD / Presentation" and rows[0]["form"] == "8-K/A", "same day: the later acceptance first")
-check(rows[1] == {"filing_date": "2026-11-20", "event": "Officer / Director Change", "severity": "Major", "items": "5.02", "report_date": "2026-11-18",
+check(rows[1] == {"filing_date": "2026-11-20", "accepted_date": "2026-11-20 08:00:00",
+                  "event": "Officer / Director Change", "severity": "Major", "items": "5.02", "report_date": "2026-11-18",
                   "form": "8-K", "description": "", "document_url": "https://www.sec.gov/Archives/edgar/data/320193/b.htm"}, f"a row's fields ({rows[1]})")
 check(rows[2]["event"] == "Earnings / Results" and rows[2]["items"] == "2.02, 9.01" and rows[2]["document_url"].endswith("a-index.htm"), "earnings row")
 check(rows[4]["severity"] == "Alert" and rows[4]["event"] == "Non-Reliance on Financials", "4.02 is an Alert")
 check(len(K.feed(RAW, "all", 2)) == 2, "limit")
+check(rows[4]["accepted_date"] is None, "missing acceptance is not fabricated from filing date")
+saved_full = C.api_full
+try:
+    answer = {"results": RAW[:5]}
+    seen_kw = []
+
+    def fake_full(*args, **kwargs):
+        seen_kw.append(kwargs)
+        return answer
+
+    C.api_full = fake_full
+    review = K.review_filings("aapl")
+    check(review == {"symbol": "AAPL", "results": rows, "complete": True, "total": 5} and "start_date" in seen_kw[-1],
+          "complete review uses bounded start_date and retains every decoded row")
+    answer = {"results": []}
+    quiet = K.review_filings("AAPL", since="2026-11-20")
+    check(quiet == {"symbol": "AAPL", "results": [], "complete": True, "total": 0}
+          and seen_kw[-1]["start_date"] == "2026-11-13",
+          "since window adds 7-day overlap and accepts empty quiet-period responses")
+    for answer in ({"results": RAW}, {"results": RAW[:1] * K.REVIEW_LIMIT}, {"results": RAW[:1], "extra": {"truncated": True}},
+                   {"results": RAW[:1], "total": 2}, {"results": [{"report_type": "8-K"}]},
+                   {"results": [{**RAW[0], "accepted_date": "bad"}]}, {"results": RAW[:1], "warnings": ["partial"]}):
+        check(not K.review_filings("AAPL")["complete"], "capped, partial, malformed or skipped rows block review")
+    for answer in ({"results": None}, {"results": []}, {"error": "unavailable"}, {"results": [None]}):
+        try:
+            K.review_filings("AAPL")
+            check(False, "unverified response must fail")
+        except C.CompositeError as error:
+            check(error.kind == "upstream", "missing or broken SEC response fails closed")
+finally:
+    C.api_full = saved_full
 
 # ---- category filters
 check([r["items"] for r in K.feed(RAW, "alert", 25)] == ["4.02"], "alert")

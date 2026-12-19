@@ -329,10 +329,14 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
             continue
         ccy = q.get("currency")
         e = C._ev_parts(m, ccy, fx, s)                    # EV rebuilt in one currency (ADRs, dollar reporters listed abroad)
+        reporting = m.get("currency")
+        if not ccy or not reporting:
+            e.update(ev_usd=None, ev_ebitda=None, ev_sales=None, pb=None, nd_ebitda=None,
+                     note="EV, leverage and P/B omitted: missing trading or reporting currency")
         nd = e["nd_ebitda"]
         dy = C.num(m.get("dividend_yield"))
         rows.append({
-            "name": name, "symbol": s, "currency": ccy,
+            "name": name, "symbol": s, "currency": ccy, "report_currency": reporting,
             "mcap_usd": e["mcap_usd"], "ev_usd": e["ev_usd"],
             "pe": multiple("pe", m.get("pe_ratio"), s), "fwd_pe": (fpe := multiple("fwd_pe", m.get("forward_pe"), s)),
             "peg": peg(fpe, m.get("earnings_growth"), s),
@@ -346,7 +350,8 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         if is_bank((prof.get(s) or {}).get("industry")):
             rows[-1].update({f: None for f in BANK_BLANK})
             rows[-1]["note"] = "; ".join(x for x in (e["note"], "bank: EV, EBITDA and gross margin " + BANK_NA) if x)
-    out = {"results": rows + peer_stats(rows[1:]), "peers": plist, "auto": not custom,
+    out = {"convention": "Trailing 12-month P/E, EV/sales and EV/EBITDA. Forward P/E is consensus. Amounts in USD billions.",
+           "results": rows + peer_stats(rows[1:]), "peers": plist, "auto": not custom,
            "peer_sectors": {s: {"sector": p.get("sector") or "", "industry": p.get("industry") or ""}
                             for s in syms if isinstance(p := prof.get(s), dict) and p}}
     if excluded:

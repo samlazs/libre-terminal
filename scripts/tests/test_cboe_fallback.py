@@ -222,6 +222,8 @@ async def installed():
         if symbol == "DOWN":
             raise TimeoutError("slow")
         later = chain(expiry=date(2099, 12, 18))
+        if symbol == "AH":
+            return later, 100.0, friday, True, session
         return pd.concat([chain(expiry=date(2099, 11, 20)), later], ignore_index=True), 100.0, friday
 
     CboeOptionsChainsFetcher.fetch_data = refused
@@ -412,6 +414,32 @@ async def installed():
           and "(OTM parity IV)" not in raw_all.chart.fig.layout.title.text,
           "OTM parity IV label appears only on SubstituteChain otm=False smile")
 
+    # The post-market quote must never reprice a closed chain, even if
+    # the provider is still returning two-sided quotes and a numeric IV.
+    info = {"quoteType": "EQUITY", "postMarketTime": friday.timestamp() + 900, "postMarketPrice": 107.0}
+    session = rb._option_session(info, friday)
+    check(session == "Options closed 16:00 ET · Spot AH", "16:15 ET spot after the 16:00 equity close")
+    check(not rb._option_session(dict(info, postMarketTime=friday.timestamp() - 100), friday), "previous session AH quote ignored")
+    check("closed 16:00" not in rb._option_session(dict(info, quoteType="ETF"), friday), "no assumed ETF close")
+    ah = await data_handler.load_symbol("AH")
+    check("ET - Spot AH" in box["note"] and "Greeks" in box["note"], "session mismatch reaches the card")
+    check(ah.dataframe["implied_volatility"].notna().any() and ah.dataframe[["delta", "gamma", "GEX", "DEX", "Breakeven"]].isna().all().all(),
+          "dated IV survives but no mixed-session Greeks, exposure or strategy breakeven")
+    check(not any(v is not None for v in ah._views["all"].delta), "raw response omits live delta")
+    try:
+        ah.strategies(days=-1)
+        check(False, "strategies cannot be priced after hours")
+    except OpenBBError as exc:
+        check(session in str(exc), "strategy refusal explains the session mismatch")
+    try:
+        await data_handler.get_chain_marks("AH", "2099-12-18")
+        check(False, "payoff cannot use AH marks")
+    except OpenBBError as exc:
+        check(session in str(exc), "payoff refusal explains the session mismatch")
+    direct = {"underlying": {"last_price": 107.0, "close": 100.0}, "chains": [{"underlying_price": 107.0}]}
+    rb._regular_chain_spot(direct)
+    check(direct["chains"][0]["underlying_price"] == direct["underlying"]["last_price"] == 100 and "Spot AH" in box["note"],
+          "the Yahoo route uses its regular-session spot, never the post-market price")
     check(len(got[0].strategies(days=-1)) == 2, "a straddle for each expiry")
     try:
         await data_handler.load_symbol("NONE")

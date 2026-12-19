@@ -170,6 +170,16 @@ check([r["cftc_contract_market_code"] for r in rb.cot_pin_first(_rows, ["067651"
       and rb.cot_pin_first(_rows, []) == _rows, "pinned contracts first, the rest in CFTC order")
 # review H4: funding APR from the 8-hour rate in percent (BTC 0.000198 -> 0.2168; ETH -0.0015 -> -1.6425)
 check(rb.funding_apr(0.000198) == 0.2168 and rb.funding_apr(-0.0015) == -1.6425 and rb.funding_apr(None) is None, "funding APR = 8h x 3 x 365")
+# Deribit returns fractions. The OpenBB adapter converts to percent once.
+from openbb_deribit.models.funding_rate_history import DeribitFundingRateHistoryFetcher  # noqa: E402
+
+rb.install_deribit_funding_apr([])
+rate, missing = DeribitFundingRateHistoryFetcher.transform_data(None, [
+    {"symbol": "BTC-PERPETUAL", "timestamp": 1700000000000, "interest_8h": 0.0001, "interest_1h": 0.0001},
+    {"symbol": "ETH-PERPETUAL", "timestamp": 1700000000000, "interest_8h": -0.0001},
+])
+check(rate.funding_apr_8h == 10.95 and rate.funding_apr_1h == 87.6, "0.01% x 3 or 24 periods per day x 365")
+check(missing.funding_apr_8h == -10.95 and missing.funding_apr_1h is None, "hourly APR never inferred from a trailing eight-hour rate")
 # review G2: order book as a ladder per instrument (source order: bids then asks, level 1 = best)
 _book = [{"symbol": s, "side": sd, "price": p} for s, sd, p in
          [("BTC", "bid", 100.0), ("BTC", "bid", 99.5), ("BTC", "ask", 100.5), ("BTC", "ask", 101.0), ("ETH", "bid", 3.0), ("ETH", "ask", 3.1)]]

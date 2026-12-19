@@ -256,6 +256,8 @@ def static_sources(name, params=None):
     if name == "bank_failures":
         return [src("FDIC", "BankFind Suite API (failures, institutions, quarterly financials)", "https://banks.data.fdic.gov/docs/")]
     if name == "bank_rssd":
+        if p.get("cert") is not None:
+            return static_sources("bank_failures")
         return [src("FFIEC NIC", "holding company identified by ticker (RSSD id)", "https://www.ffiec.gov/npw")]
     if name == "bank_quality":
         return [src("FFIEC NIC", "holding company identified by ticker (RSSD id)", "https://www.ffiec.gov/npw"),

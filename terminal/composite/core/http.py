@@ -317,9 +317,11 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
             raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout")
         try:
             if pol["min_interval"]:
-                with _state_lock:
-                    wait = _pace.get(pname, 0.0) - time.monotonic()
-                if wait > 0:
+                while True:             # re-check: a sleep may wake early (Windows), and min_interval must still hold
+                    with _state_lock:
+                        wait = _pace.get(pname, 0.0) - time.monotonic()
+                    if wait <= 0:
+                        break
                     time.sleep(wait)
             try:
                 with C._transport(req, this_timeout, ctx) as r:

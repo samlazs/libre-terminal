@@ -571,6 +571,13 @@ def install_thread_offload(applied: list):
 CURVE_TTL = 120          # seconds a Yahoo futures curve is reused (quotes are delayed snapshots already)
 
 
+def copper_candidates(today):
+    """Bound discovery to the current and next 12 COMEX delivery months. No implied prices."""
+    months = "FGHJKMNQUVXZ"
+    return [f"HG{months[m % 12]}{(today.year + m // 12) % 100:02d}.CMX"
+            for m in range(today.month - 1, today.month + 12)]
+
+
 def install_futures_curve_fix(applied: list):
     """openbb_yfinance's curve builder redirects output around an await and runs a blocking download loop on the
     event loop. Run it in its own thread and event loop (at most two at a time), so it neither interleaves
@@ -601,7 +608,7 @@ def install_futures_curve_fix(applied: list):
                     return hit[1].copy()
             with gate:
                 res = asyncio.run(orig(*a, **k))
-            if res is not None and len(res):                 # an empty or failed curve is never kept
+            if res is not None and len(res) and not res.attrs.get("partial_chain"):  # no empty or incomplete curves
                 with meta:
                     kept[key] = (time.time(), res.copy())
                     kept.move_to_end(key)
@@ -1318,8 +1325,22 @@ def yahoo_retry(read, pause: float = 1.0):
     return None
 
 
+def _option_session(info, quoted_at):
+    """Flag a later Yahoo post-market observation, never a prior evening's cached quote."""
+    post = _safe_finite_float(info.get("postMarketTime"))
+    price = _safe_finite_float(info.get("postMarketPrice"))
+    if not price or price <= 0 or post is None or post <= quoted_at.timestamp():
+        return ""
+    # Only claim the close on a known regular-session boundary for a stock.
+    # Funds and indices can trade later and a last trade need not be the close.
+    at = quoted_at.tz_convert("America/New_York")
+    if info.get("quoteType") == "EQUITY" and at.strftime("%H:%M") == "16:00":
+        return "Options closed 16:00 ET · Spot AH"
+    return f"Regular spot {at:%H:%M} ET · Spot AH"
+
+
 def yahoo_chain(symbol: str):
-    """(rows, regular-session price, its time, session_closed) or None without listed options. The regular price and its time, not the
+    """(rows, regular-session price, its time, session_closed, session note) or None without listed options. The regular price and its time, not the
     after-hours ones OpenBB's fetcher keeps: the option quotes stop at the close."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -1382,7 +1403,8 @@ def yahoo_chain(symbol: str):
     keep = ["contract_symbol", "expiration", "strike", "option_type", "bid", "ask", "last_trade_price", "last_trade_time",
             "open_interest", "volume"]
     session_closed = str((info or {}).get("marketState") or "").upper() in CLOSED_MARKET_STATES
-    return rows[keep], float(spot), pd.Timestamp(int(stamp), unit="s", tz="UTC").tz_convert("America/New_York"), session_closed
+    quoted_at = pd.Timestamp(int(stamp), unit="s", tz="UTC").tz_convert("America/New_York")
+    return rows[keep], float(spot), quoted_at, session_closed, _option_session(info, quoted_at)
 
 
 _BILL_RATE = {"at": 0.0, "rate": None}
@@ -1421,12 +1443,15 @@ def build_substitute_chain(symbol: str, fetched, rate, today):
     class SubstituteChain(base_chain):
         _frame = PrivateAttr(default=None)
         _views = PrivateAttr(default_factory=dict)
+        _session_note = PrivateAttr(default="")
 
         @property
         def dataframe(self):        # OpenBB's version turns an all-blank ask column into a failure that loses DEX and GEX
             return self._frame.copy()
 
         def strategies(self, *args, **kwargs):
+            if self._session_note:
+                raise OpenBBError(self._session_note + ". Live strategy prices unavailable.")
             if not self._frame["ask"].notna().any():
                 raise OpenBBError(f"Yahoo Finance has no bid/ask quotes for {symbol} right now, so strategies cannot be "
                                   "priced. They return in market hours.")
@@ -1437,6 +1462,13 @@ def build_substitute_chain(symbol: str, fetched, rate, today):
     df, basis = option_math.analyse_chain(rows, spot, quoted_at, rate or 0.0, today, session_closed=session_closed)
     if df.empty:
         return None
+    session = rest[1] if len(rest) > 1 else ""
+    if session:
+        # The IV smile is still a dated regular-session snapshot. Never turn
+        # missing post-close Greeks or exposures into zeros on the raw chain.
+        for col in (*option_math.CALCULATED, "DEX", "GEX", "Breakeven"):
+            if col != "implied_volatility":
+                df[col] = float("nan")
     df["underlying_symbol"] = symbol
     fields = ("underlying_symbol", "underlying_price", "contract_symbol", "expiration", "dte", "strike", "option_type",
               "open_interest", "volume", "last_trade_price", "bid", "ask", *option_math.CALCULATED)
@@ -1446,6 +1478,7 @@ def build_substitute_chain(symbol: str, fetched, rate, today):
         values = part[list(fields)].astype(object)
         obj = SubstituteChain.model_validate(values.where(values.notna(), None).to_dict("list"))
         obj._frame = part
+        obj._session_note = session
         return obj
 
     chain = model(df[df["main"]])
@@ -1456,6 +1489,8 @@ def build_substitute_chain(symbol: str, fetched, rate, today):
     method = "mids" if basis == "mid" else "last trades"       # short: the footer also has to fit the Source line
     note = (f"Cboe blocked; Yahoo {quoted_at:%Y-%m-%d %H:%M} ET, IV calculated from {method}"
             + ("" if rate is not None else " at 0% rate"))
+    if session:
+        note = session.replace(" · ", " - ") + ". Live Greeks and P&L unavailable. " + note
     return chain, note
 
 
@@ -1771,6 +1806,11 @@ def install_cboe_options_fallback(applied: list, fetch=yahoo_chain, get_rate=bil
         return orig_forward([r for r in records if r.get("theoretical_price") == r.get("theoretical_price")])    # no NaN
 
     async def get_chain_marks(symbol, expiration):
+        # The upstream marks helper catches OpenBBError and silently supplies
+        # an empty book. Refuse a mixed-session optimizer payoff before that.
+        chain = await load_symbol(symbol)
+        if getattr(chain, "_session_note", ""):
+            raise OpenBBError(chain._session_note + ". Live payoff marks unavailable.")
         marks = await orig_marks(symbol, expiration)
         box = SUBSTITUTE.get()
         if box:                                     # the payoff's prices are Cboe's optimizer, its marks the substitute's
@@ -1794,6 +1834,9 @@ def install_cboe_options_fallback(applied: list, fetch=yahoo_chain, get_rate=bil
         orig = getattr(mod, module)
 
         def builder(data, *args, **kwargs):
+            if (module == "create_surface" and getattr(data, "_session_note", "")
+                    and kwargs.get("metric", args[1] if len(args) > 1 else "implied_volatility") != "implied_volatility"):
+                raise OpenBBError(data._session_note + ". Live Greeks unavailable.")
             name = pick(kwargs)
             return orig(view_of(data, name) if name else data, *args, **kwargs)
 
@@ -3033,32 +3076,46 @@ def install_sec_pit_facts(applied: list):
     applied.append("SEC company facts: point_in_time=true preserves as-reported and restated filing versions")
 
 
-def funding_apr(funding_8h):
-    """Simple annualised funding in percent from the 8-hour rate in percent (x 3 periods a day x 365), not compounded."""
-    return None if funding_8h is None else round(funding_8h * 3 * 365, 4)
+def funding_apr(funding_8h, interval_hours=8):
+    """OpenBB converts Deribit's funding fractions to percent before this step."""
+    from composite.core.comparison import funding_apr as annualize
+
+    apr = annualize(funding_8h, "percent", interval_hours)
+    return None if apr is None else round(apr, 4)
 
 
 def install_deribit_funding_apr(applied: list):
-    from openbb_deribit.models.ticker import DeribitTickerData as D, DeribitTickerFetcher as F
+    from openbb_deribit.models.funding_rate_history import DeribitFundingRateHistoryData, DeribitFundingRateHistoryFetcher
+    from openbb_deribit.models.ticker import DeribitTickerData, DeribitTickerFetcher
     from pydantic.fields import FieldInfo
 
-    if "funding_apr" not in D.model_fields:
-        D.__annotations__["funding_apr"] = float | None
-        D.model_fields["funding_apr"] = FieldInfo(annotation=float | None, default=None, title="Funding APR",
-                                                  description="Funding 8H x 3 x 365, in percent: simple annual rate, not compounded.",
-                                                  json_schema_extra={"x-unit_measurement": "percent", "x-widget_config": {"headerName": "Funding APR"}})
-        D.model_rebuild(force=True)
-    orig = F.transform_data
+    def install(model, fetcher, fields):
+        for name, _, hours in fields:
+            if name not in model.model_fields:
+                title = f"Funding APR ({hours}h)"
+                model.__annotations__[name] = float | None
+                model.model_fields[name] = FieldInfo(
+                    annotation=float | None, default=None, title=title,
+                    description=f"Trailing {hours}-hour funding in percent x {24 // hours} x 365. Simple annual rate.",
+                    json_schema_extra={"x-unit_measurement": "percent", "x-widget_config": {"headerName": title}},
+                )
+        model.model_rebuild(force=True)
+        orig = fetcher.transform_data
 
-    def transform_data(query, data, _orig=orig, **kwargs):
-        out = _orig(query, data, **kwargs)
-        for r in getattr(out, "result", out) or []:
-            r.funding_apr = funding_apr(r.funding_8h)
-        return out
+        def transform_data(query, data, **kwargs):
+            out = orig(query, data, **kwargs)
+            for r in getattr(out, "result", out) or []:
+                for name, source, hours in fields:
+                    setattr(r, name, funding_apr(getattr(r, source, None), hours))
+            return out
 
-    F.transform_data = staticmethod(transform_data)
-    F._terminal_cache_rev = "funding_apr"
-    applied.append("Deribit perpetuals carry Funding APR (8-hour funding x 3 x 365)")
+        fetcher.transform_data = staticmethod(transform_data)
+        fetcher._terminal_cache_rev = "funding_cadence"
+
+    install(DeribitTickerData, DeribitTickerFetcher, [("funding_apr", "funding_8h", 8)])
+    install(DeribitFundingRateHistoryData, DeribitFundingRateHistoryFetcher,
+            [("funding_apr_1h", "interest_1h", 1), ("funding_apr_8h", "interest_8h", 8)])
+    applied.append("Deribit funding APR uses each trailing rate interval (1h or 8h)")
 
 
 def book_ladder(rows, get=getattr):
@@ -3288,6 +3345,30 @@ def install_tmx_asset_info_escape_fix(applied: list):
 
     tai._stat = _stat
     applied.append("TMX Asset Info escapes values once")
+
+
+def install_tmx_etf_weights(applied: list):
+    """The provider treats 0% as missing, failing the entire fund (e.g. XIU Other)."""
+    from openbb_tmx.models.etf_countries import TmxEtfCountriesData, TmxEtfCountriesFetcher
+    from openbb_tmx.models.etf_sectors import TmxEtfSectorsData, TmxEtfSectorsFetcher
+    from pydantic import field_validator
+
+    def install(fetcher, model):
+        class Weights(model):
+            @field_validator("weight", mode="before")
+            @classmethod
+            def _normalize_percent(cls, v):
+                number = _safe_finite_float(v)
+                return number / 100 if number is not None else None
+
+        def transform_data(query, data, **kwargs):
+            return [Weights.model_validate(row) for row in data]
+
+        fetcher.transform_data = staticmethod(transform_data)
+
+    install(TmxEtfCountriesFetcher, TmxEtfCountriesData)
+    install(TmxEtfSectorsFetcher, TmxEtfSectorsData)
+    applied.append("TMX ETF country and sector weights retain zero allocations")
 
 
 def install_tmx_holdings_currency_fix(applied: list):
@@ -4148,7 +4229,28 @@ def install_yfinance_futures_curve_fix(applied: list):
         rows = futures_curve_points([d.model_dump() for d in data or ()], yh.get_expiration_month)
         return DataFrame(rows, columns=["expiration", "price", "basis"] + (["implied_rate"] if any("implied_rate" in r for r in rows) else []))
 
+    orig = yh.get_futures_curve
+
+    async def curve(symbol, date=None):
+        if symbol != "HG" or date:
+            return await orig(symbol, date)
+        # Yahoo can omit the HG chain while individual dated contracts still quote.
+        # Discovery is bounded and every leg still passes the usual volume and price gates.
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        listed = yh.get_futures_symbols(symbol)
+        if listed:
+            return await yh.get_futures_quotes(listed)
+        today = datetime.now(ZoneInfo("America/New_York")).date()
+        data = await yh.get_futures_quotes(copper_candidates(today))
+        data.attrs["partial_chain"] = True
+        if len(data):
+            note_substitute("Yahoo Finance", "No HG chain. Quoted COMEX months only, up to 12 months ahead.", "delayed")
+        return data
+
     yh.get_futures_quotes = get_futures_quotes
+    yh.get_futures_curve = curve
     applied.append("Yahoo futures curves: traded months only, mid or previous close (labelled), no 0.00 or half prices")
 
 
@@ -4936,6 +5038,30 @@ PATCH_RESULTS: list = []
 _GUARD_PORT = ["6900"]
 
 
+def install_selection_bridge(applied):
+    """Add row/point selection only to the three local discovery frames."""
+    from openbb_tmx.utils import screener_iframe as tmx
+    from openbb_yfinance.utils import relative_rotation as rotation, screener_iframe as yahoo
+
+    script = (ROOT / "terminal" / "frame_selection.js").read_text(encoding="utf-8")
+
+    def inject(html):
+        return html + "<script>" + script + "</script>"
+
+    def wrap(build):
+        return lambda *a, **kw: inject(build(*a, **kw))
+
+    original = rotation.rrg_widget_html
+
+    async def graph(*a, **kw):
+        return inject(await original(*a, **kw))
+
+    yahoo.build_screener_builder_html = wrap(yahoo.build_screener_builder_html)
+    tmx.build_screener_builder_html = wrap(tmx.build_screener_builder_html)
+    rotation.rrg_widget_html = graph
+    applied.append("Screener and rotation graph selection")
+
+
 def _install_guard_patch(applied: list):
     install_guard(_GUARD_PORT[0])
 
@@ -5653,6 +5779,24 @@ def install_yfinance_crumb_fix(applied: list):
     applied.append("Yahoo Finance requests guard against poisoned crumbs and recover from 401 Invalid Crumb")
 
 
+def _regular_chain_spot(res):
+    """OpenBB's Yahoo adapter prefers postMarketPrice and drops its timestamp.
+    Always align contracts to the regular quote. A different price proves a
+    substitution but cannot tell us the exchange close time.
+    """
+    meta = res["underlying"]
+    last = _safe_finite_float(meta.get("last_price"))
+    regular = _safe_finite_float(meta.get("close"))
+    if last is None or last == regular:
+        return
+    regular = regular if regular and regular > 0 else None
+    meta["last_price"] = regular
+    for row in res["chains"]:
+        row["underlying_price"] = regular
+    note_substitute("Yahoo Finance", "Regular spot - Spot AH. Live Greeks and P&L unavailable. " + ("Using regular-session spot." if regular else "Regular spot unavailable."),
+                    "Delayed prices from Yahoo Finance (free feed, not real time)")
+
+
 def install_yfinance_options_fix(applied: list):
     """Turn Yahoo crumb 401 errors into a crumb refresh + single retry, and missing/empty chains into EmptyDataError."""
     import contextlib
@@ -5675,6 +5819,7 @@ def install_yfinance_options_fix(applied: list):
                 res = await orig(query, credentials, **kwargs)
                 if not res or not res.get("chains") or res.get("underlying") is None:
                     raise EmptyDataError(f"No options found for {sym}")
+                _regular_chain_spot(res)
                 return res
             except Exception as exc:  # noqa: BLE001
                 low = str(exc).lower()
@@ -5704,6 +5849,7 @@ def install_yfinance_options_fix(applied: list):
                     raise EmptyDataError(f"No options found for {sym}") from exc
                 raise
 
+    yf_opt.YFinanceOptionsChainsFetcher._terminal_cache_rev = "regular_spot"
     aextract_data._terminal_opt_fixed = True
     yf_opt.YFinanceOptionsChainsFetcher.aextract_data = staticmethod(aextract_data)
     yf_opt.YFinanceOptionsChainsFetcher.extract_data = staticmethod(aextract_data)
@@ -6562,6 +6708,25 @@ def install_user_settings_cache(applied: list):
     applied.append("OpenBB user_settings.json reads memoized by file mtime")
 
 
+def install_imf_map_coordinates(applied: list):
+    """PortWatch returns latitude/longitude, but its Scattergeo renderer reads lat/long."""
+    from openbb_imf.views import port_watch_charts as charts
+
+    build = charts.build_disruptions_map
+
+    def mapped(disruptions, theme="dark"):
+        points = []
+        for row in disruptions or ():
+            lat = _safe_finite_float(row.get("latitude", row.get("lat")))
+            lon = _safe_finite_float(row.get("longitude", row.get("long")))
+            if lat is not None and lon is not None and abs(lat) <= 90 and abs(lon) <= 180:
+                points.append(dict(row, lat=lat, long=lon))
+        return build(points, theme=theme)
+
+    charts.build_disruptions_map = mapped
+    applied.append("IMF PortWatch map uses published event coordinates")
+
+
 def install_imf_arcgis_fix(applied: list):
     """IMF PortWatch's ArcGIS FeatureServer returns quota/rate-limit errors (code 429) as HTTP 200 JSON with an
     ``error`` object and no ``features`` key. The stock pagination loop only checks HTTP status != 200, so a 429 on
@@ -6993,10 +7158,13 @@ def install_guard(port: str):
 PATCHES = [
     Patch("thread_offload", "sync fetchers off the event loop", install_thread_offload, critical=True, targets=_targets("openbb-core")),
     Patch("fetch_cache", "disk cache for slow sources", install_fetch_cache, critical=True, targets=_targets("openbb-core")),
+    # Wrap discovery before applying the thread, single-flight and cache safeguards.
+    Patch("yfinance_futures_curve_fix", "Yahoo futures curve prices and copper discovery", install_yfinance_futures_curve_fix, targets=_targets("openbb-yfinance")),
     Patch("futures_curve_fix", "futures curves in their own thread", install_futures_curve_fix, targets=_targets("openbb-yfinance")),
     Patch("fred_keyless", "FRED series without a key", install_fred_keyless, targets=_targets("openbb-fred")),
     Patch("oecd_fail_fast", "OECD fails fast on rate limit", install_oecd_fail_fast, targets=_targets("openbb-oecd")),
     Patch("eia_row_cap", "EIA row cap and retries", install_eia_row_cap, targets=_targets("openbb-us-eia")),
+    Patch("imf_map_coordinates", "IMF disruption map coordinates", install_imf_map_coordinates, targets=_targets("openbb-imf")),
     Patch("imf_arcgis_fix", "IMF PortWatch ArcGIS error checks", install_imf_arcgis_fix, targets=_targets("openbb-imf")),
     Patch("tmx_filings_fix", "TMX SEDAR+ filings missing description coercion", install_tmx_filings_fix, targets=_targets("openbb-tmx")),
     Patch("richmond_sheet_rename", "Richmond Fed survey renamed workbook sheet", install_richmond_sheet_rename, targets=_targets("openbb-federal-reserve")),
@@ -7010,13 +7178,13 @@ PATCHES = [
     Patch("nasdaq_calendar_date_fix", "Nasdaq economic calendar dates (it lists releases a day late)", install_nasdaq_calendar_date_fix, targets=_targets("openbb-nasdaq")),
     Patch("sec_growth_fix", "SEC growth units, adjacent quarters and TTM growth", install_sec_growth_fix, targets=_targets("openbb-sec")),
     Patch("yfinance_price_target_fix", "Yahoo analyst actions order and empty price targets", install_yfinance_price_target_fix, targets=_targets("openbb-yfinance")),
-    Patch("yfinance_futures_curve_fix", "Yahoo futures curve prices (one-sided quotes, untraded months)", install_yfinance_futures_curve_fix, targets=_targets("openbb-yfinance")),
     Patch("yfinance_quote_regular_market", "Yahoo quote last price for funds and day change", install_yfinance_quote_regular_market, targets=_targets("openbb-yfinance")),
     Patch("yfinance_historical_end_date", "Yahoo historical default end date across time zones", install_yfinance_historical_end_date, targets=_targets("openbb-yfinance")),
     Patch("yfinance_null_close_fix", "Yahoo daily bar trailing null close recovery", install_yfinance_null_close_fix, targets=_targets("yfinance", "openbb-yfinance")),
     Patch("yfinance_fund_multiples_fix", "Yahoo fund multiples", install_yfinance_fund_multiples_fix, targets=_targets("openbb-yfinance")),
     Patch("yfinance_recommendations_months", "Yahoo recommendations readable months", install_yfinance_recommendations_months, targets=_targets("openbb-yfinance")),
     Patch("yfinance_estimates_meta", "Yahoo EPS estimates period end and accounting basis", install_yfinance_estimates_meta, targets=_targets("yfinance", "openbb-yfinance")),
+    Patch("tmx_etf_weights", "TMX ETF zero allocations", install_tmx_etf_weights, targets=_targets("openbb-tmx")),
     Patch("tmx_holdings_currency_fix", "TMX ETF holdings currency", install_tmx_holdings_currency_fix, targets=_targets("openbb-tmx")),
     Patch("tmx_asset_info_escape_fix", "TMX Asset Info escaping", install_tmx_asset_info_escape_fix, targets=_targets("openbb-tmx")),
     Patch("congress_search_bill_id", "Congressional search bill id", install_congress_search_bill_id, targets=_targets("openbb-congress-gov")),
@@ -7051,6 +7219,7 @@ PATCHES = [
     Patch("user_settings_cache", "user_settings.json mtime cache", install_user_settings_cache, targets=_targets("openbb-core")),
     Patch("tmx_movers_fix", "TMX market movers ranking", install_tmx_movers_fix, targets=_targets("openbb-tmx")),
     Patch("tmx_asset_info_cache", "TMX asset info cache", install_tmx_asset_info_cache, targets=_targets("openbb-tmx")),
+    Patch("selection_bridge", "Screener and rotation graph selection", install_selection_bridge, targets=_targets("openbb-yfinance", "openbb-tmx")),
     Patch("tvchart_fix", "TradingView chart cache & loading indicator", install_tvchart_fix, targets=_targets("openbb-platform-api", "openbb-yfinance")),
     Patch("fx_chart_fix", "TradingView FX closes", install_fx_chart_fix, targets=_targets("openbb-platform-api", "openbb-yfinance")),
     Patch("tv_legend_change", "TradingView legend change from the previous close", install_tv_legend_change, targets=_targets("openbb-yfinance", "pywry")),

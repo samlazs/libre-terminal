@@ -353,6 +353,14 @@ def load_catalogs(ports: dict[str, int], skip_v4: bool = False, timeout: float =
     return D, {"v5": w5, "v4": w4, "x": wx}, v4_up
 
 
+TMX_PROBES = {
+    "etf_holdings_tmx_obb": "XIU.TO",
+    "etf_sectors_tmx_obb": "XIU.TO",
+    "etf_countries_tmx_obb": "XIU.TO",
+    "tmx_derivatives_options_covered_calls_tmx_obb": "RY.TO",
+}
+
+
 def cards(
     D: dict,
     W: dict[str, dict],
@@ -442,7 +450,16 @@ def cards(
                         row.update(url=None, note="definition missing", missing_kind="missing-def", endpoint="", ep_key="", dataKey=None)
                     else:
                         member = members.get((backend, wid))
-                        url, note, _, mkind = request_for(v, df, backend, groups, bases, member=member, now=now)
+                        # The UI routes these Canada-only members away from U.S. defaults.
+                        # Probe a real TSX listing instead of a U.S. symbol's unrelated Canadian namesake.
+                        probe_groups = groups
+                        if member and member.get("mk") == ["ca"] and wid in TMX_PROBES:
+                            group = group_of(v, "symbol", groups)
+                            if group and group.get("value") in ("SPY", "AAPL"):
+                                sample = TMX_PROBES[wid]
+                                row["title"] += f" (probe: {sample})"
+                                probe_groups = [dict(g, value=sample) if g is group else g for g in groups]
+                        url, note, _, mkind = request_for(v, df, backend, probe_groups, bases, member=member, now=now)
                         ep = df.get("endpoint") or ""
                         row.update(
                             url=url,

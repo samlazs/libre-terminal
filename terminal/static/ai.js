@@ -1351,6 +1351,22 @@
       } else if (A.ctxMode === "none" && !A.picking) {
         chips.appendChild(el("span", { class: "muted small" }, "No screen context"));
       }
+      if (A.ctxMode !== "none") {
+        chips.appendChild(el("button", { type: "button", class: "ai-ctx-pill", title: "See exactly which screen details the next question includes",
+          onclick: function () {
+            var ctx = buildContext();
+            postJSON("/api/ai/context-preview", { context: ctx.obj }).then(function (j) {
+              var box = el("div", { class: "panel" }), modal;
+              box.appendChild(el("h3", null, "Screen context for this question"));
+              box.appendChild(el("p", null, "Selections and card references only. Tool calls may fetch data after you send."));
+              var pre = el("pre", null, j.evidence || "No screen context");
+              pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto";
+              box.appendChild(pre);
+              box.appendChild(el("button", { type: "button", class: "btn", onclick: function () { modal.close(); } }, "Close"));
+              modal = T.modal(box);
+            }, function (e) { T.toast(errText(e)); });
+          } }, "Preview context"));
+      }
       hint.classList.toggle("hidden", !A.picking);
       if (popOpen) paintPop();
     }
@@ -1517,6 +1533,8 @@
     if (src) foot.appendChild(src); else foot.appendChild(el("span", { class: "muted" }, it.source_tool ? String(it.source_tool) : "tool data"));
     if (it.as_of) foot.appendChild(el("span", null, " · as of " + String(it.as_of).slice(0, 25)));
     if (it.currency) foot.appendChild(el("span", null, " · " + String(it.currency).slice(0, 12)));
+    if (it.binding || it.recipe) foot.appendChild(el("span", { class: "muted" },
+      it.refetched ? " · Refetched" : it.refreshFailed ? " · Refresh unavailable · Saved snapshot" : " · Saved snapshot"));
     if (it.downsampled && typeof it.points === "number") {
       var shownN = Array.isArray(it.rows) ? it.rows.length : 0;
       foot.appendChild(el("span", { class: "muted", title: "Plotted a sample of the stored dataset for chart speed; calculations use every point." },

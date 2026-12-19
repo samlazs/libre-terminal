@@ -4,7 +4,7 @@
   var el = T.el;
   var found = {};          // query -> Promise<rows>
   var names = {};          // symbol -> name, from searches and boards (labels only)
-  function st() { return T.S.state; }
+  function st() { return T.privateState(); }
   function save() { if (T.saveState) T.saveState(); }
 
   // ---------- lookup ----------
@@ -123,18 +123,40 @@
   T.lists.options = function () { return T.lists.all().map(function (l) { return { label: l.name + " (" + l.symbols.length + ")", value: l.id }; }); };
   // Which list a card shows is remembered per card without turning the tab into a private copy (like library picks).
   function selKey(item) { return (T.S.cur ? T.S.cur.id : "") + ":" + item.uid; }
-  T.lists.current = function (item) { return T.lists.get((st().wlsel || {})[selKey(item)] || (item.params || {}).list); };
-  T.lists.select = function (item, id) { st().wlsel = st().wlsel || {}; st().wlsel[selKey(item)] = id; save(); };
-  /** Put the list's symbols into a card's request (the server keeps no lists; the URL changes when the list does). */
-  T.lists.inject = function (def, item, out) {
-    if (def.symbolList === "watchlist") {
-      var l = T.lists.current(item);
-      out.list = l.id;
-      out.symbols = l.symbols.join(",");
-    } else if (def.symbolList === "peers") {
-      var p = (st().peers || {})[String(out.symbol || "").toUpperCase()];
-      out.peers = p && p.length ? p.join(",") : null;
+  T.research = {
+    shortlist: function (symbol) {
+      own();
+      var list = T.research.active();
+      if (list.symbols.indexOf(symbol) < 0) {
+        list.symbols.push(symbol); save(); T.lists.changed();
+      }
+      T.toast(symbol + " · " + list.name);
+    },
+    active: function () { return T.lists.get(st().watchlist); },
+    activate: function (id) {
+      if (!T.lists.all().some(function (l) { return l.id === id; })) return;
+      st().watchlist = id; save(); T.lists.changed();
     }
+  };
+  T.lists.pin = function (item) {
+    var picks = st().wlsel || {}, key = selKey(item);
+    var id = Object.prototype.hasOwnProperty.call(picks, key) ? picks[key] : (item.params || {}).list;
+    return T.lists.all().find(function (l) { return l.id === id; });
+  };
+  T.lists.current = function (item) { return T.lists.pin(item) || T.research.active(); };
+  T.lists.select = function (item, id) { st().wlsel = st().wlsel || {}; st().wlsel[selKey(item)] = id || ""; save(); };
+  /** Only the local list-view POST sees the symbols. Never inject a list into reusable card parameters. */
+  T.lists.request = function (def, item, params) {
+    if (def.symbolList === "watchlist") {
+      return { url: "/api/list-view/watchlist", body: { symbols: T.lists.current(item).symbols.join(",") } };
+    }
+    if (def.symbolList !== "peers") return null;
+    var sym = String(params.symbol || "").toUpperCase(), peers = (st().peers || {})[sym];
+    if (!peers || !peers.length) return null;
+    var risk = def.widgetId === "x_peer_risk", body = { symbol: sym, peers: peers.join(",") };
+    if (risk && params.range) body.range = String(params.range);
+    if (risk && params.benchmark) body.benchmark = String(params.benchmark);
+    return { url: "/api/list-view/" + (risk ? "risk_stats" : "comps"), body: body };
   };
   T.lists.changed = function () {};      // set by the app: refresh the cards that show lists
 
@@ -189,6 +211,112 @@
   }
   function confirmBox(text, ok) { return T.confirm ? T.confirm(text, ok) : Promise.resolve(window.confirm(text)); }
 
+  // Compare instants only with an explicit offset. Keep ambiguous dates across the
+  // UTC / New York boundary visible instead of silently dropping a late filing.
+  T.research.filingStatus = function (row, symbol, checkpoint) {
+    if (!checkpoint) return "First review";
+    if (checkpoint.reviewed_symbols.indexOf(symbol) < 0) return "Added since review";
+    var stamp = String(row.accepted_date || "").replace(" ", "T"), since = Date.parse(checkpoint.reviewed_at_utc);
+    if (/T.*(Z|[+-]\d\d:?\d\d)$/.test(stamp) && Number.isFinite(Date.parse(stamp))) {
+      return Date.parse(stamp) >= since ? "Since review" : "";
+    }
+    var day = (stamp || row.filing_date).slice(0, 10);
+    return day >= new Date(since - 5 * 3600000).toISOString().slice(0, 10) ? "Check date · time uncertain" : "";
+  };
+  T.research.exhibit = function (row) {
+    var btn = el("button", { class: "btn", onclick: async function () {
+      btn.disabled = true;
+      try {
+        var res = await T.requestJSON("/api/list-view/exhibit", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: row.primary_url }) });
+        if (!res.url || !/^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\//.test(res.url)) {
+          btn.textContent = "No verified EX-99.1"; return;
+        }
+        btn.replaceWith(el("a", { href: res.url, target: "_blank", rel: "noopener noreferrer" }, "EX-99.1 ↗"));
+      } catch (e) { btn.textContent = "Retry EX-99.1"; }
+      finally { btn.disabled = false; }
+    } }, row.exhibit);
+    return btn;
+  };
+  T.research.review = async function (item) {
+    function current() { return item ? T.lists.current(item) : T.research.active(); }
+    var list = current(), id = list.id, symbols = list.symbols.slice(), state = st();
+    var previous = (state.checkpoints || {})[id], started = new Date().toISOString();
+    var controller = new AbortController(), next = 0, done = 0, issues = [], skipped = [], rows = [];
+    var sinceDay = previous && typeof previous.reviewed_at_utc === "string" ? previous.reviewed_at_utc.slice(0, 10) : null;
+    var status = el("span", { class: "muted small", role: "status" }, "Reading SEC filings…");
+    var body = el("div", { class: "le-rows" });
+    var mark = el("button", { class: "btn primary", type: "button", disabled: true, onclick: function () {
+      // Check again after the user has read the results. An old tab, a concurrent
+      // review or a changed list must never mark a different set of tickers read.
+      if (mark.disabled || controller.signal.aborted || !unchanged()) {
+        mark.disabled = true; status.textContent = "List or saved state changed. Reopen the review."; return;
+      }
+      state.checkpoints = state.checkpoints || {};
+      state.checkpoints[id] = { reviewed_at_utc: started, reviewed_symbols: symbols };
+      save(); modal.close();
+    } }, "Mark reviewed");
+    var modal = dialog(el("b", null, "SEC 8-K review · " + list.name), {
+      head: [el("div", { class: "muted small" }, previous ? "Last reviewed " + previous.reviewed_at_utc : "No previous review")],
+      body: body
+    }, [status, mark, el("button", { class: "btn", type: "button", onclick: function () { modal.close(); } }, "Close")],
+    function () { controller.abort(); });
+    function unchanged() {
+      return !T.S.stateBroken && state === st() && current().id === id &&
+        JSON.stringify(current().symbols) === JSON.stringify(symbols) && (state.checkpoints || {})[id] === previous &&
+        (!previous || started > previous.reviewed_at_utc);
+    }
+    async function read() {
+      while (!controller.signal.aborted && next < symbols.length) {
+        var symbol = symbols[next++];
+        if (T.marketOf && T.marketOf(symbol) !== "us") {
+          skipped.push(symbol + " · non-U.S. listing (SEC 8-K not applicable)");
+          status.textContent = ++done + "/" + symbols.length + " issuers read";
+          continue;
+        }
+        try {
+          var payload = { symbol: symbol };
+          if (sinceDay && previous && previous.reviewed_symbols.indexOf(symbol) >= 0) payload.since = sinceDay;
+          var data = await T.requestJSON("/api/list-view/filings", { method: "POST", signal: controller.signal,
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+          if (!data || data.symbol !== symbol.trim().toUpperCase() || !Array.isArray(data.results) ||
+              (!data.results.length && !payload.since)) throw Error();
+          if (data.complete !== true || data.truncated || data.capped || data.error || data.total !== data.results.length) {
+            issues.push(symbol + " · incomplete or capped");
+          }
+          data.results.forEach(function (row) {
+            if (!row || !row.filing_date || !row.event) throw Error();
+            var label = T.research.filingStatus(row, symbol, previous);
+            if (label) rows.push({ symbol: symbol, row: row, label: label });
+          });
+        } catch (e) {
+          if (e && e.status === 404) skipped.push(symbol + " · not SEC 8-K covered");
+          else issues.push(symbol + " · unavailable");
+        }
+        status.textContent = ++done + "/" + symbols.length + " issuers read";
+      }
+    }
+    await Promise.all([read(), read()]);
+    if (controller.signal.aborted) return;
+    issues.concat(skipped).forEach(function (msg) { body.appendChild(el("div", { class: "le-row muted small" }, msg)); });
+    rows.sort(function (a, b) { return b.row.filing_date.localeCompare(a.row.filing_date); });
+    rows.forEach(function (entry) {
+      var r = entry.row, url = T.safeUrl(r.document_url);
+      var line = el("div", { class: "le-row" }, [el("b", null, entry.symbol),
+        el("div", null, [el("div", null, r.event), el("div", { class: "muted small" },
+          entry.label + " · " + (r.accepted_date ? "Accepted " + r.accepted_date : "Filed " + r.filing_date))])]);
+      if (url && /^https:\/\/(?:www\.)?sec\.gov\//i.test(url)) {
+        line.appendChild(el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, r.form || "8-K"));
+      }
+      if (r.exhibit) line.appendChild(T.research.exhibit(r));
+      body.appendChild(line);
+    });
+    mark.disabled = !symbols.length || skipped.length === symbols.length || !!issues.length || !unchanged();
+    status.textContent = (!symbols.length || skipped.length === symbols.length) ? "Add U.S. SEC tickers to this list first." : issues.length ?
+      "Incomplete SEC coverage. Review unchanged." : mark.disabled ? "List or saved state changed. Review unchanged." :
+      rows.length ? rows.length + " filings to review" : "No filings since review.";
+  };
+
   /** Watchlist editor: pick, create, rename, delete lists; add and remove symbols. onDone(listId) when closed. */
   T.lists.editWatchlist = function (listId, onDone) {
     var cur = T.lists.get(listId).id, m, dirty = false;
@@ -202,6 +330,10 @@
       dd.classList.add("le-dd");
       pickBox.appendChild(el("label", { class: "muted small" }, "List"));
       pickBox.appendChild(dd);
+      if (cur === T.research.active().id) pickBox.appendChild(el("span", { class: "muted small" }, "Active"));
+      else pickBox.appendChild(el("button", { class: "btn", type: "button", onclick: function () {
+        T.research.activate(cur); paintBar();
+      } }, "Make active"));
       // a new list is named in place, in this window (no second dialog on top of it)
       pickBox.appendChild(el("button", { class: "btn", type: "button", onclick: function () {
         pickBox.textContent = "";
@@ -233,7 +365,10 @@
         confirmBox('Delete the watchlist "' + list().name + '" and its ' + list().symbols.length + " symbols?").then(function (ok) {
           if (!ok) return;
           own(); st().watchlists = own().filter(function (x) { return x.id !== cur; });
-          cur = st().watchlists[0].id; commit(); paintBar(); ed.paint();
+          if (st().checkpoints) delete st().checkpoints[cur];
+          if (st().watchlist === cur) st().watchlist = st().watchlists[0].id;
+          Object.keys(st().wlsel || {}).forEach(function (k) { if (st().wlsel[k] === cur) st().wlsel[k] = ""; });
+          cur = T.research.active().id; commit(); paintBar(); ed.paint();
         });
       } }, "Delete"));
     }

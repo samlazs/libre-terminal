@@ -170,7 +170,7 @@
     return jsonResp({ results: hits.slice(0, 12) }, 200);
   }
 
-  async function resolveRoute(url, opts) {
+  async function resolveRoute(url, opts, privateSymbols) {
     var m = await loadManifest();
     var exact = canonicalKey(url, opts, false);
     var packName = (m.routes && m.routes[exact]) || null;
@@ -185,9 +185,9 @@
     }
 
     // Starter watchlist fallback: if user edits/removes symbols in demo mode, filter captured starter rows
-    if (!packName && exact.indexOf("GET /x/watchlist?") === 0 && m.watchlist_default_key && m.routes[m.watchlist_default_key]) {
+    if (!packName && (privateSymbols !== undefined || exact.indexOf("GET /x/watchlist?") === 0) && m.watchlist_default_key && m.routes[m.watchlist_default_key]) {
       var u = new URL(stripOrigin(url), "https://local.invalid");
-      var syms = String(u.searchParams.get("symbols") || "").split(",").map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
+      var syms = String(privateSymbols !== undefined ? privateSymbols : u.searchParams.get("symbols") || "").split(",").map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
       var wlPack = await loadPack(m.routes[m.watchlist_default_key]);
       var wlEntry = wlPack && wlPack.entries && wlPack.entries[m.watchlist_default_key];
       if (wlEntry && wlEntry.body && Array.isArray(wlEntry.body.results)) {
@@ -264,6 +264,14 @@
     if (path === "/api/state") {
       if (method === "PUT") return Promise.resolve(saveDemoState(opts.body));
       return loadManifest().then(function (m) { return jsonResp(getDemoState(m), 200); });
+    }
+    // A frozen preview must never forward private list requests to the hosting server.
+    if (path.indexOf("/api/list-view/") === 0) {
+      if (path === "/api/list-view/watchlist" && method === "POST") {
+        var symbols = JSON.parse(opts.body).symbols;
+        if (typeof symbols === "string") return resolveRoute(path, {}, symbols);
+      }
+      return Promise.resolve(jsonResp(DEMO_ERR, 404));
     }
     if (path === "/x/search") return loadManifest().then(function (m) { return searchDemo(url, m); });
     if (path.indexOf("/x/") === 0 || path.indexOf("/api/v1/") === 0) return resolveRoute(url, opts);

@@ -5,9 +5,11 @@ auto-deny, whole-tree teardown), workspaces (CRUD, packing, 12-card cap, undo/re
 SSE route with pings, cancel and disconnect, HEAD refusals, lazy import, and the MCP turn-token bridge.
 """
 
+import hashlib
 import http.client
 import json
 import os
+import platform
 import shutil
 import socket
 import sys
@@ -18,6 +20,18 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from _common import ROOT, TMP_LOCAL, check, done, make_tmp_dir
+
+# platform.uname() (behind platform.machine(), which providers._platform_tag() calls) asks WMI on Windows through CPython's
+# _wmi module; on a heavily loaded machine that native query times out and its worker thread crashes the interpreter
+# (access violation in _wmi.pyd). platform reads the same CPU architecture from the environment when WMI is unavailable:
+# the tests never start a WMI query.
+
+
+def _no_wmi(*_a, **_k):
+    raise OSError("WMI is not queried in the tests")
+
+
+platform._wmi_query = _no_wmi
 
 SCRATCH_HOME = make_tmp_dir("home-")
 os.environ["USERPROFILE"] = str(SCRATCH_HOME)           # Path.home() -> scratch (keys_api's default settings path)
@@ -698,6 +712,11 @@ except http_client.AIError as e:
 wd = acp_client.workdir()
 check(not str(wd.resolve()).lower().startswith(str(ROOT.resolve()).lower()) and wd.name.startswith("libre-terminal-ai-workdir-"),
       "working folder outside the project tree")
+default_wd = "libre-terminal-ai-workdir-" + hashlib.sha256(str(local_paths.PROJECT).encode("utf-8")).hexdigest()[:10]
+check(local_paths.LOCAL != local_paths.DEFAULT_LOCAL and wd.name != default_wd,
+      f"an isolated local/ folder gets its own working folder, never the owner's ({wd.name})")
+check(not wd.resolve().is_relative_to(ROOT.resolve()) and not wd.resolve().is_relative_to(TMP_LOCAL.resolve()),
+      "the working folder is outside both the project and the local/ folder")
 wd.mkdir(parents=True, exist_ok=True)
 (wd / "leftover.txt").write_text("x", encoding="utf-8")
 wd2 = acp_client.prepare_workdir()
@@ -936,7 +955,14 @@ check(len(r3_prompts) == 1 + acp_client.MAX_DENY_RETRIES and res_r3["text"] == "
 def alive(pid: int) -> bool:
     if os.name == "nt":
         import ctypes
-        k = ctypes.windll.kernel32
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)      # its own handle: typed prototypes, no shared windll state
+        k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        k.WaitForSingleObject.restype = wintypes.DWORD
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        k.CloseHandle.restype = wintypes.BOOL
         h = k.OpenProcess(0x1000 | 0x00100000, False, pid)
         if not h:
             return False
@@ -959,7 +985,8 @@ th = threading.Thread(target=lambda: out.update(acp_client.run_acp([sys.executab
                                                                      port=port, cancel=cancel, timeout=60, on_proc=procs.append)))
 th.start()
 gpid = None
-for _ in range(100):
+_end = time.monotonic() + 45                 # two Python start-ups (agent, then grandchild): slow on a loaded machine
+while time.monotonic() < _end:
     gpid = next((x["grandchild"] for x in log_lines(LOG2) if "grandchild" in x), None)
     if gpid:
         break
@@ -969,7 +996,8 @@ t0 = time.time()
 cancel.set()
 th.join(30)
 check(not th.is_alive() and out.get("stopped") == "cancelled", f"cancel ends the ACP turn ({out.get('stopped')})")
-for _ in range(50):
+_end = time.monotonic() + 15
+while time.monotonic() < _end:
     if not alive(gpid) and procs[0].poll() is not None:
         break
     time.sleep(0.1)
@@ -1418,7 +1446,8 @@ seen_cancel.clear()
 s, buf = read_stream({"workspace_id": rid, "message": "hang again"}, until=until_turn)
 s.close()                                           # the page goes away
 check(seen_cancel.wait(10), "a disconnected page cancels its turn")
-for _ in range(50):
+_end = time.monotonic() + 15
+while time.monotonic() < _end:
     if not service.active_turns():
         break
     time.sleep(0.1)
@@ -1595,6 +1624,7 @@ check("stream_options" not in local_reqs[0], "local ollama endpoint omits stream
 multi_reqs = []
 active_now, max_conc = [0], [0]
 conc_lock = threading.Lock()
+two_at_once = threading.Event()        # step 1's two calls wait for each other (10 s at most): run in parallel, they meet
 
 
 def multi_step_handler(request):
@@ -1615,7 +1645,9 @@ def slow_big_exec(name, args):
     with conc_lock:
         active_now[0] += 1
         max_conc[0] = max(max_conc[0], active_now[0])
-    time.sleep(0.08)
+        if active_now[0] >= 2:
+            two_at_once.set()
+    two_at_once.wait(10.0)
     with conc_lock:
         active_now[0] -= 1
     payload = {"tool_call_id": "t1", "view": "board", "as_of": "2026-12-01", "currency": "USD", "total_rows": 5,
@@ -1679,7 +1711,10 @@ check(tool_body(hard_reqs[7], "h3")["cleared"] is True and "pad" in tool_body(ha
 
 # Parallel tool cancel exits rapidly rather than blocking on pool shutdown
 par_cancel = threading.Event()
-par_t0 = time.monotonic()
+par_release = threading.Event()        # the tools stay busy until the end of the check (10 s at most)
+both_running = threading.Event()
+par_in = [0]
+par_lock = threading.Lock()
 
 
 def par_step1_handler(request):
@@ -1689,15 +1724,29 @@ def par_step1_handler(request):
 
 
 def par_sleep_exec(name, args):
-    time.sleep(2.0)
+    with par_lock:
+        par_in[0] += 1
+        if par_in[0] == 2:
+            both_running.set()
+    par_release.wait(10.0)
     return "t1", tools.fence(name, "t1", {"result": 2}), False
 
 
-threading.Timer(0.12, par_cancel.set).start()
-pres = http_client.run_chat(target, "SYS", [{"role": "user", "content": "par"}], tools.tool_specs(True),
-                            par_sleep_exec, lambda e, d: None, par_cancel, transport=httpx.MockTransport(par_step1_handler))
-par_elapsed = time.monotonic() - par_t0
-check(pres["stopped"] == "cancelled" and par_elapsed < 1.0, f"parallel tool cancel exits fast ({par_elapsed:.2f}s)")
+def par_cancel_when_running():
+    both_running.wait(10.0)                # cancel once both tools are really running in parallel
+    par_cancel.set()
+
+
+threading.Thread(target=par_cancel_when_running, daemon=True).start()
+par_t0 = time.monotonic()
+try:
+    pres = http_client.run_chat(target, "SYS", [{"role": "user", "content": "par"}], tools.tool_specs(True),
+                                par_sleep_exec, lambda e, d: None, par_cancel, transport=httpx.MockTransport(par_step1_handler))
+    par_elapsed = time.monotonic() - par_t0
+finally:
+    par_release.set()                      # the pool workers finish now, well before the interpreter exits
+check(both_running.is_set() and pres["stopped"] == "cancelled" and par_elapsed < 3.0,
+      f"parallel tool cancel exits fast, without waiting for the busy tools ({par_elapsed:.2f}s)")
 
 # ---- structured screen context in POST /api/ai/chat (validated, sanitized, current turn only, not replayed)
 code_bad_ctx, _, _ = jcall("POST", "/api/ai/chat", {"workspace_id": rid, "message": "hi", "context": "bad"}, headers={"Origin": ORIGIN})
@@ -1761,4 +1810,6 @@ shutil.rmtree(acp_client.workdir(), ignore_errors=True)
 acp_client.cleanup_workdir()
 check(not acp_client.workdir().exists(), "temp workdir pruned cleanly")
 
+httpd.shutdown()
+httpd.server_close()
 done("test_ai_engine")

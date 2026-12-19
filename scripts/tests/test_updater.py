@@ -277,11 +277,11 @@ try:
 
     # 3f. Timeout & connection refused fail fast and return None in quiet mode
     _STATE["api_status"] = 200
-    _STATE["delay"] = 0.6
+    _STATE["delay"] = 3.0
     t0 = time.monotonic()
-    res_to = updater.check_for_update(current="1.0.0", api_url=f"{base}/api/latest", web_url=f"{base}/web/latest", timeout=0.15, quiet=True, allow_local_http=True)
+    res_to = updater.check_for_update(current="1.0.0", api_url=f"{base}/api/latest", web_url=f"{base}/web/latest", timeout=0.25, quiet=True, allow_local_http=True)
     dt_to = time.monotonic() - t0
-    check(res_to is None and dt_to < 1.0, f"timeout returns None quickly ({dt_to:.2f} s)")
+    check(res_to is None and dt_to < 2.0, f"timeout returns None well before the 3 s answer ({dt_to:.2f} s)")
     _STATE["delay"] = 0.0
     res_ref = updater.check_for_update(current="1.0.0", api_url="http://127.0.0.1:1/api/latest", web_url="http://127.0.0.1:1/web/latest", timeout=0.5, quiet=True, allow_local_http=True)
     check(res_ref is None, "connection refused returns None in quiet mode")

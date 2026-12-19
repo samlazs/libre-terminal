@@ -69,6 +69,11 @@ try:
     C._cache.clear(); CM._METRICS.clear()
     same = C.dispatch("comps", {"symbol": "SUBJ", "peers": "Q1,Q2", "exclude": "SUBJ"})
     check(same["results"][0]["symbol"] == "SUBJ", "the subject itself is never excluded")
+    C._cache.clear(); CM._METRICS.clear()
+    MET["Q1"]["currency"] = None
+    incomplete = C.dispatch("comps", {"symbol": "SUBJ", "peers": "Q1,Q2"})["results"]
+    check(incomplete[1]["ev_usd"] is None and "currency" in incomplete[1]["note"] and incomplete[2]["ev_usd"] == 110,
+          "an unknown reporting currency suppresses only the affected peer's EV")
 finally:
     for k, v in saved.items():
         setattr(C, k, v)

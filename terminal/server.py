@@ -13,6 +13,7 @@ Usage: python terminal/server.py [--port 6950] [--host 127.0.0.1]
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import gzip
 import hashlib
 import importlib.util
@@ -144,9 +145,13 @@ def _parse_state(path: Path):
         obj = json.loads(path.read_text(encoding="utf-8"))
     except OSError as e:
         return None, f"cannot be read ({e.strerror or e})"
-    except (ValueError, UnicodeDecodeError) as e:
-        return None, f"is not valid JSON ({str(e)[:120]})"
-    problem = validate_state(obj)
+    except (ValueError, RecursionError):
+        return None, "is not valid JSON"
+    problem = validate_state(obj, stored=True)
+    # An unsupported schema is not evidence of corruption. Never roll back a newer
+    # state or an unrecognized legacy private section to yesterday's backup.
+    if path == STATE_FILE and problem in UNSUPPORTED_STATE:
+        raise StateUnreadable("The saved state uses unsupported fields. The original file is untouched.")
     return (None, problem) if problem else (obj, None)
 
 
@@ -187,7 +192,7 @@ def load_state():
         aside = STATE_DIR / f"state.corrupt-{time.strftime('%Y%m%d-%H%M%S')}.json"
         os.replace(STATE_FILE, aside)
         atomic_write(STATE_FILE, json.dumps(good))
-        log(f"state.json {problem}: kept aside as {aside.name}, restored from {bak.name}")
+        log(f"invalid state.json kept aside as {aside.name}, restored from {bak.name}")
         return good, (f"Your saved layout file {problem}. It was kept as local/state/{aside.name} and the copy from "
                       f"{bak.name[6:14]} (local/state/{bak.name}) was restored; changes made after that copy are not in it.")
     raise StateUnreadable(f"Your saved layout (local/state/state.json) {problem}, and no daily copy (state.YYYYMMDD.bak.json) "
@@ -355,26 +360,110 @@ PLOTLY_JS = _plotly_js()
 
 ABORTS = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)
 
-# Top-level keys of the saved state and the JSON type each must have (anything else is refused, see validate_state).
-STATE_SHAPE = {"v": int, "_rev": int, "dashboards": dict, "last": (dict, type(None)), "ui": dict, "groups": dict, "libsel": dict,
-               "recent": list, "peers": dict, "watchlists": list, "wlsel": dict,
-               "srcsel": dict, "viewsel": dict,      # per-card source picks and chart-strip choices (not layout edits)
-               "colsel": dict,                       # per-card column picks on lists (not layout edits)
-               "cardview": dict}                     # per-card view preferences: flip, chart/table, settings bar (not layout edits)
+# Keep in step with the page's layout / private projections. Layout versions and UID
+# revisions describe dashboard edits only. Private data evolves independently.
+LAYOUT_SHAPE = {"dashboards": dict, "ui": dict, "groups": dict, "libsel": dict, "srcsel": dict,
+                "viewsel": dict, "colsel": dict, "cardview": dict, "collapsed": dict, "order": list}
+PRIVATE_SHAPE = {"watchlists": list, "watchlist": str, "wlsel": dict, "recent": list, "peers": dict,
+                 "notes": dict, "checkpoint": (dict, type(None)), "checkpoints": dict}
+STATE_SHAPE = {**LAYOUT_SHAPE, **PRIVATE_SHAPE, "private": dict, "v": int, "uidrev": str,
+               "_rev": int, "last": (dict, type(None))}
+REVIEW_KEYS = {"reviewed_at_utc", "reviewed_symbols"}
+LOCAL_KEYS = set(PRIVATE_SHAPE) | REVIEW_KEYS | {"private", "checkpoints", "research", "activeListId"}
+UNSUPPORTED_STATE = {"forbidden or misplaced state field", "invalid legacy state", "invalid private state", "'private' has the wrong type"}
+FORBIDDEN_KEYS = {"__proto__", "constructor", "prototype"}
 
 
-def validate_state(obj) -> str | None:
-    """None when `obj` is a state the page can load, else the reason it is refused (a bad save must never brick the UI)."""
+def migrate_state(obj):
+    """Normalize validated state without touching the source or advancing the layout migration."""
+    out = dict(obj)
+    private = {"v": 1, **out.pop("private", {})}
+    for key in PRIVATE_SHAPE:
+        if key in out:
+            private.setdefault(key, out.pop(key))
+    if "watchlists" in private:
+        private["watchlists"] = [{"id": f"legacy-{i}", **w} for i, w in enumerate(private["watchlists"])]
+    out["private"] = private
+    return out
+
+
+def _safe_tree(value, layout=False, depth=0):
+    if depth > 64:
+        return False
+    if isinstance(value, list):
+        return all(_safe_tree(x, layout, depth + 1) for x in value)
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in FORBIDDEN_KEYS:
+                return False
+            if layout and k in LOCAL_KEYS and not (k == "research" and isinstance(v, bool)):  # collapsed sidebar section
+                return False
+            if not _safe_tree(v, layout, depth + 1):
+                return False
+    return True
+
+
+def _valid_private(p):
+    def strings(v):
+        return isinstance(v, list) and all(isinstance(s, str) for s in v)
+
+    if type(p.get("v")) is not int or p["v"] != 1:
+        return False
+    if any(k != "v" and (k not in PRIVATE_SHAPE or not isinstance(v, PRIVATE_SHAPE[k])) for k, v in p.items()):
+        return False
+    ids = set()
+    for w in p.get("watchlists", []):
+        if (not isinstance(w, dict) or set(w) != {"id", "name", "symbols"} or not isinstance(w["id"], str)
+                or not w["id"] or w["id"] in FORBIDDEN_KEYS or w["id"] in ids
+                or not isinstance(w["name"], str) or not strings(w["symbols"])):
+            return False
+        ids.add(w["id"])
+    for r in p.get("recent", []):
+        if (not isinstance(r, dict) or "s" not in r or set(r) - {"s", "n", "t"}
+                or not all(isinstance(v, str) for v in r.values())):
+            return False
+    if not all(strings(v) for v in p.get("peers", {}).values()):
+        return False
+    if not all(isinstance(v, str) for k in ("wlsel", "notes") for v in p.get(k, {}).values()):
+        return False
+    checks = list(p.get("checkpoints", {}).values())
+    if p.get("checkpoint") is not None:
+        checks.append(p["checkpoint"])
+    for c in checks:
+        if not isinstance(c, dict) or set(c) != REVIEW_KEYS or not strings(c["reviewed_symbols"]):
+            return False
+        stamp = c["reviewed_at_utc"]
+        if not isinstance(stamp, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z", stamp):
+            return False
+        try:
+            dt.datetime.fromisoformat(stamp[:-1])
+        except ValueError:
+            return False
+    return True
+
+
+def validate_state(obj, *, stored=False) -> str | None:
+    """Refuse unknown writes. Keep opaque sections already on disk across a downgrade."""
     if not isinstance(obj, dict):
         return "state must be an object"
     for k, v in obj.items():
+        if k in FORBIDDEN_KEYS:
+            return "forbidden or misplaced state field"
         want = STATE_SHAPE.get(k)
         if want is None:
-            if not isinstance(k, str) or len(k) > 40:
-                return f"unexpected key {str(k)[:40]!r}"
-            continue                                # a newer page may add a section; keep it
+            if stored and len(k) <= 40:
+                continue
+            return "unexpected state section"
         if not isinstance(v, want) or (want is int and isinstance(v, bool)):
             return f"'{k}' has the wrong type"
+        if not _safe_tree(v, k in LAYOUT_SHAPE):
+            return "forbidden or misplaced state field"
+    if "private" in obj and not _valid_private(obj["private"]):
+        return "invalid private state"
+    if any(k in obj for k in PRIVATE_SHAPE):
+        legacy = {k: obj[k] for k in PRIVATE_SHAPE if k in obj}
+        if any(not isinstance(w, dict) for w in legacy.get("watchlists", [])) or not _valid_private(migrate_state(legacy)["private"]):
+            return "invalid legacy state"
     for did, d in (obj.get("dashboards") or {}).items():
         if not isinstance(d, dict) or not isinstance(d.get("tabs", []), list) or not isinstance(d.get("groups", []), list):
             return f"dashboard {str(did)[:60]!r} is malformed"
@@ -404,9 +493,6 @@ def validate_state(obj) -> str | None:
                 return f"a tab of dashboard {str(did)[:60]!r} is malformed"
             if any(not isinstance(it, dict) for it in t.get("items") or []):
                 return f"a card of dashboard {str(did)[:60]!r} is malformed"
-    for w in obj.get("watchlists") or []:
-        if not isinstance(w, dict) or not isinstance(w.get("symbols", []), list):
-            return "a watchlist is malformed"
     return None
 
 
@@ -471,6 +557,7 @@ KEYS_MAX_BODY = 16 * 1024
 # terminal/ai is imported on the first /api/ai/* request, never before. /api/ai/turn/* is the loopback bridge of a
 # running turn's MCP server: Host and origin checks as for the page, and its turn token is the credential.
 AI_MAX_BODY = 64 * 1024
+AI_CHAT_MAX_BODY = 256 * 1024  # long UTF-8 questions plus bounded card context
 _ai_api = None
 _ai_lock = threading.Lock()
 
@@ -621,12 +708,57 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"detail": "not found"})
         self._send(200, data, ctype, cache, h)
 
-    def _run_view(self, name: str, params: dict):
+    def _admit_view(self, name, params, *, private=False):
+        if not _x_slots.acquire(timeout=X_WAIT):
+            return self._json(503, contract.error_body(
+                "unavailable", "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,
+                sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
+        try:
+            return self._run_view(name, params, private=private)
+        finally:
+            _x_slots.release()
+
+    def _list_view(self, name):
+        """Only the symbols needed for quotes or comparisons, never list metadata or saved state."""
+        if not self._same_origin():
+            return self._json(403, {"detail": "cross-origin request refused"})
+        fields = {"watchlist": {"symbols"}, "comps": {"symbol", "peers"}, "filings": {"symbol", "since"}, "exhibit": {"url"},
+                  "market_scatter": {"symbols", "x", "y"},
+                  "risk_stats": {"symbol", "peers", "range", "benchmark"}}
+        if name not in fields:
+            return self._json(404, {"detail": "not found"})
+        if self.headers.get_content_type() != "application/json":
+            return self._json(415, {"detail": "expected JSON"})
+        raw = self._body(65536)
+        if raw is None:
+            return self._json(413, {"detail": "too large"})
+        try:
+            params = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            params = None
+        required = "peers" if name in ("comps", "risk_stats") else "symbol" if name == "filings" else "symbols"
+        if name == "exhibit":
+            required = "url"
+        if (not isinstance(params, dict) or required not in params or set(params) - fields[name]
+                or not all(isinstance(v, str) for v in params.values())
+                or (name == "market_scatter" and not params["symbols"].strip())):
+            return self._json(400, {"detail": "invalid list parameters"})
+        return self._admit_view(name, params, private=True)
+
+    def _run_view(self, name: str, params: dict, *, private=False):
         """Run one view (inside an admission slot) and answer: the envelope on success, the error object otherwise."""
-        forced = self.headers.get("X-Terminal-Refresh", "").strip() == "1"
+        review = private and name == "filings"
+        forced = review or self.headers.get("X-Terminal-Refresh", "").strip() == "1"
         token = REFRESH_SINCE.set(time.monotonic_ns() if forced else None)
         try:
-            result = composite.dispatch(name, params)
+            if private and name == "exhibit":
+                from keydev import exhibit
+                result = exhibit(params["url"])
+            elif review:
+                from keydev import review_filings
+                result = review_filings(params["symbol"], since=params.get("since"))
+            else:
+                result = composite.dispatch(name, params)
         except composite.CompositeError as e:
             # written for the user (or carrying a source's own error). Classified once here (contract.kind_of); the
             # status follows the kind (400 input, 404 not covered, 429, 502 upstream, 504 timeout). The page renders by kind.
@@ -646,14 +778,15 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             # A TypeError/ValueError raised inside a view is a defect: logged with a ref.
             ref = hashlib.sha1(f"{name}{time.time()}".encode()).hexdigest()[:6]
-            log(f"view {name} failed (ref {ref}): {type(e).__name__}: {e}\n" + redact(traceback.format_exc()))
+            detail = "" if private else f": {e}\n" + redact(traceback.format_exc())
+            log(f"view {name} failed (ref {ref}): {type(e).__name__}{detail}")
             return self._json(500, contract.error_body("internal", f"Internal error in the terminal (ref {ref}; details in local/logs/ui.log).",
                                                        sources=_safe_sources(name, params), ref=ref))
         finally:
             REFRESH_SINCE.reset(token)
         if isinstance(result, dict) and ("_frame" in result or "_message" in result):
             return self._frame_answer(result)
-        return self._json(200, result, view=name)
+        return self._json(200, result, view=None if private else name)
 
     def _host_ok(self) -> bool:
         """Only requests addressed to this computer by name are answered (blocks DNS-rebinding pages)."""
@@ -746,7 +879,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._chat_reply(403, {"detail": "cross-origin request refused", "code": "forbidden"})
         body = b""
         if self.command == "POST":
-            body = self._body(AI_MAX_BODY)
+            body = self._body(AI_CHAT_MAX_BODY if path == "/api/ai/chat" else AI_MAX_BODY)
             if body is None:
                 self.close_connection = True
                 return self._chat_reply(413, {"detail": "Request body too large.", "code": "too_large"})
@@ -834,14 +967,7 @@ class Handler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "", keep_blank_values=False)
             params = {k: v[-1] for k, v in query.items()}
             name = path[3:].strip("/")
-            if not _x_slots.acquire(timeout=X_WAIT):
-                return self._json(503, contract.error_body(
-                    "unavailable", "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,
-                    sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
-            try:
-                return self._run_view(name, params)
-            finally:
-                _x_slots.release()
+            return self._admit_view(name, params)
         if path == "/api/state":
             if not self._same_origin():
                 return self._json(403, {"detail": "cross-origin request refused"})
@@ -898,10 +1024,11 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(length)
 
     def do_POST(self):
-        """Handle /api/clientlog and /api/services/restart."""
         if not self._guard():
             return None
         path = self.path.split("?", 1)[0]
+        if path.startswith("/api/list-view/"):
+            return self._list_view(path.removeprefix("/api/list-view/"))
         if path.startswith("/api/chat/"):
             return self._chat(path)
         if path == "/api/keys":
@@ -1034,11 +1161,11 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             obj = json.loads(raw.decode("utf-8"), parse_constant=_reject_const)
-        except (ValueError, UnicodeDecodeError) as e:
-            return self._json(400, {"detail": f"invalid JSON: {e}"})
+        except (ValueError, RecursionError):
+            return self._json(400, {"detail": "invalid state JSON"})
         problem = validate_state(obj)
         if problem:
-            log(f"refused a state save: {problem}")
+            log("refused a malformed state save")
             return self._json(400, {"detail": f"Layout not saved: {problem}."})
         with _state_lock:
             try:
@@ -1048,7 +1175,7 @@ class Handler(BaseHTTPRequestHandler):
                     old, problem = _parse_state(STATE_FILE)
                     if old is None:
                         # never overwrite a file we cannot read: the page that sent this was built without it
-                        log(f"refused a state save: state.json {problem}")
+                        log("refused a state save: unreadable state.json")
                         return self._json(503, {"detail": f"Not saved: the saved layout file {problem}. Reload the page.", "state_unreadable": True})
                     # keep one rolling backup per day (only of a file that is valid, so a backup can always restore)
                     bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
@@ -1060,10 +1187,14 @@ class Handler(BaseHTTPRequestHandler):
                 rev = old.get("_rev", 0) if isinstance(old.get("_rev"), int) else 0
                 if old and obj.get("_rev", 0) != rev:
                     return self._json(409, {"detail": "The saved layout changed in another window.", "state": old})
-                # A page from before a section existed (watchlists, peers, recent tickers...) keeps the saved one.
-                obj = dict({k: v for k, v in old.items() if k not in obj}, **obj)
+                # Merge only after the revision check. Normalize both sides so an older
+                # page can edit a list without deleting a newer checkpoint or restoring stale aliases.
+                previous, incoming = migrate_state(old), migrate_state(obj)
+                obj = {**previous, **incoming, "private": {**previous["private"], **incoming["private"]}}
                 obj["_rev"] = rev + 1
                 atomic_write(STATE_FILE, json.dumps(self._clean_json(obj), allow_nan=False))
+            except StateUnreadable as e:
+                return self._json(503, {"detail": str(e), "state_unreadable": True})
             except OSError as e:
                 log(f"state.json write failed: {e}")
                 return self._json(503, {"detail": f"Not saved: could not write layout file ({e.strerror or e})."})

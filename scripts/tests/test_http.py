@@ -1,14 +1,34 @@
 """The one outbound client (composite/core/http.py fetch + PROVIDERS): policies per provider, 429 cooldowns that send
 nothing, Retry-After cap, per-provider concurrency, Google News pacing, no-retry providers, outage gate."""
 
+import contextlib
 import threading
 import time
+import types
 
 from _common import ROOT, check, done
 from _fixtures import FakeResponse, fault, no_retry_delays, serve
 
 import composite as C
+from composite.core import contract as K
 from composite.core import http as H
+
+CLOCK = [1000.0]        # the fake clock fake_clock() gives http.py (and the view deadline in contract.py)
+
+
+@contextlib.contextmanager
+def fake_clock(start: float = 1000.0):
+    """http.py and contract.py read CLOCK instead of the real monotonic clock (a sleep advances it), so cooldown,
+    outage and deadline values are exact and never depend on how loaded the machine is."""
+    CLOCK[0] = start
+    fake = types.SimpleNamespace(monotonic=lambda: CLOCK[0], sleep=lambda s: CLOCK.__setitem__(0, CLOCK[0] + max(0.0, s)),
+                                 time=time.time)
+    saved_h, saved_k = H.time, K.time
+    H.time = K.time = fake
+    try:
+        yield CLOCK
+    finally:
+        H.time, K.time = saved_h, saved_k
 
 # ---- provider of a URL
 for url, want in ((C.V5 + "/equity/price/quote?symbol=AAPL&provider=yfinance", "backend"),
@@ -44,7 +64,7 @@ hits = [f"{p.relative_to(ROOT)}:{n}" for p in (ROOT / "terminal").rglob("*.py") 
         if "urlopen(" in line]
 check(hits and all(h.replace("\\", "/").startswith("terminal/composite/core/http.py:") for h in hits), f"urlopen( only in core/http.py ({hits})")
 
-with no_retry_delays():
+with no_retry_delays(), fake_clock():
     # ---- 429: cooldown honours Retry-After, sends nothing while it lasts, is scoped to the upstream provider
     yf = C.V5 + "/equity/price/quote?symbol=AAPL&provider=yfinance"
     with fault("http429", retry_after=30) as rec:
@@ -54,7 +74,7 @@ with no_retry_delays():
             except C.CompositeError as e:
                 last = e
         check(rec.calls == 1, f"one 429, then nothing sent during the cooldown ({rec.calls} requests)")
-        check(last.kind == "rate_limited" and 28 <= last.retry_after <= 30 and "~" in str(last), f"cooldown answer: rate_limited, ~30 s left ({last.retry_after})")
+        check(last.kind == "rate_limited" and last.retry_after == 30 and "~" in str(last), f"cooldown answer: rate_limited, 30 s left ({last.retry_after})")
         try:
             C.http_json(C.V5 + "/equity/price/quote?symbol=AAPL&provider=fmp", timeout=5)
         except C.CompositeError:
@@ -65,15 +85,15 @@ with no_retry_delays():
             C.fetch("https://api.nasdaq.com/api/x", parse="json")
         except C.CompositeError:
             pass
-        left = H._cool["nasdaq"] - time.monotonic()
-    check(590 <= left <= 600 + 1e-6, f"Retry-After 5000 s is capped at 600 s ({left:.0f})")
+        left = H._cool["nasdaq"] - CLOCK[0]
+    check(left == 600, f"Retry-After 5000 s is capped at 600 s ({left})")
     with fault("http429"):
         try:
             C.fetch("https://api.nasdaq.com/api/x", parse="json")
         except C.CompositeError:
             pass
-        left = H._cool["nasdaq"] - time.monotonic()
-    check(110 <= left <= 120 + 1e-6, f"no Retry-After: the policy's 120 s ({left:.0f})")
+        left = H._cool["nasdaq"] - CLOCK[0]
+    check(left == 120, f"no Retry-After: the policy's 120 s ({left})")
     with fault("http429", retry_after=30) as rec:
         for u in ("https://a.example.org/x", "https://a.example.org/y", "https://b.example.org/x"):
             try:
@@ -110,7 +130,6 @@ with no_retry_delays():
 # ---- a timeout cut short by a view's own deadline is not an outage (gatekeeper P1-a). Hand-computed: set_deadline(2.5)
 # leaves time_left = 2.5 - DEADLINE_RESERVE_S (1.0) = 1.5 s, so FRED's first attempt gets ~1.49 s instead of its own 15 s;
 # that timeout says nothing about FRED, so the next view (FRED healthy) must be answered, not refused for 120 s.
-from composite.core import contract as K  # noqa: E402
 import http.client  # noqa: E402
 
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10"
@@ -144,7 +163,7 @@ def outcome(fn):
 
 saved = C._transport
 try:
-    with no_retry_delays():
+    with no_retry_delays(), fake_clock():
         for pname, url in (("fred", FRED_URL), ("multpl", "https://www.multpl.com/s-p-500-pe-ratio/table/by-month")):
             C.reset_outbound()
             seen.clear()
@@ -152,7 +171,7 @@ try:
             err = outcome(lambda: in_view(2.5, lambda: C.fetch(url, provider=pname, parse="text")))
             check(isinstance(err, C.CompositeError) and err.kind == "timeout" and "time budget" in str(err),
                   f"{pname}: a view-deadline timeout is a timeout naming the budget ({err})")
-            check(len(seen) == H.PROVIDERS[pname]["attempts"] and all(1.0 <= t <= 1.5 for t in seen),
+            check(len(seen) == H.PROVIDERS[pname]["attempts"] and all(t == 1.5 for t in seen),
                   f"{pname}: each attempt got the view's ~1.5 s, not the policy's own timeout ({seen})")
             check(pname not in H._down, f"{pname}: not marked down by a timeout the view cut short")
             seen.clear()
@@ -165,8 +184,8 @@ try:
         C._transport = times_out
         err = outcome(lambda: C.fetch(FRED_URL, provider="fred", parse="text"))
         check(seen == [15, 25] and err.kind == "timeout" and "time budget" not in str(err), f"fred, no view deadline: 15 s then 25 s ({seen})")
-        left = H._down["fred"][0] - time.monotonic() if "fred" in H._down else 0
-        check(118 <= left <= 120 + 1e-6, f"fred: full timeouts mark it down for down_for = 120 s ({left:.0f})")
+        left = H._down["fred"][0] - CLOCK[0] if "fred" in H._down else 0
+        check(left == 120, f"fred: full timeouts mark it down for down_for = 120 s ({left})")
         seen.clear()
         C._transport = healthy
         err = outcome(lambda: C.fetch(FRED_URL, provider="fred", parse="text"))
@@ -207,7 +226,6 @@ try:
     # its full 25 s: a real outage is never called "this request's time budget ran out", and _down keeps the outage's text
     # A fake clock for http.py only: each attempt uses up its whole timeout and the pause really passes (15 + 0.4 s), as
     # a real outage does; the old budget (15 + 25 = 40 s) then left attempt 2 only 24.6 s and called it "time budget"
-    import types  # noqa: E402
     clock = [1000.0]
 
     def times_out_slowly(req, timeout, context=None):
@@ -251,13 +269,18 @@ finally:
 # ---- concurrency: 20 fetches to a provider capped at 4 -> at most 4 in flight
 state = {"now": 0, "peak": 0}
 lock = threading.Lock()
+four_in = threading.Event()         # set once 4 are in flight together: the first 4 hold their slot until then, so the
+                                    # peak reaches 4 however the threads are scheduled (and a 5th in flight still shows)
 
 
 def slow(req, timeout, context=None):
     with lock:
         state["now"] += 1
         state["peak"] = max(state["peak"], state["now"])
-    time.sleep(0.05)
+        if state["now"] >= 4:
+            four_in.set()
+    four_in.wait(10)
+    time.sleep(0.005)
     with lock:
         state["now"] -= 1
     return FakeResponse(b"DATE,DGS10\n2026-01-02,4.18\n")
@@ -274,7 +297,7 @@ try:
         t.join()
 finally:
     C._transport = saved
-check(state["peak"] == 4, f"peak in flight for max_concurrency 4 is 4 ({state['peak']})")
+check(four_in.is_set() and state["peak"] == 4, f"peak in flight for max_concurrency 4 is 4 ({state['peak']})")
 
 # ---- pacing: one Google News query at a time, min_interval between one's end and the next one's start
 spans = []
@@ -304,6 +327,30 @@ finally:
 spans.sort()
 gaps = [b[0] - a[1] for a, b in zip(spans, spans[1:])]
 check(len(spans) == 3 and all(g >= 0.24 for g in gaps), f"Google News requests spaced by min_interval ({[round(g, 3) for g in gaps]})")
+
+# ---- pacing survives a sleep that wakes early (Windows): the wait is re-checked until min_interval has really passed.
+# Fake clock: each sleep of s > 0.01 s advances it by only s / 2; a single sleep would start the next query 1.25 s early
+starts, naps = [], []
+
+
+def stamp(req, timeout, context=None):
+    starts.append(CLOCK[0])
+    return FakeResponse(b"<rss/>")
+
+
+C._transport = stamp
+C.reset_outbound()
+try:
+    with fake_clock():
+        H.time.sleep = lambda s: (naps.append(s), CLOCK.__setitem__(0, CLOCK[0] + (s / 2 if s > 0.01 else s)))
+        for _ in range(2):
+            C.fetch("https://news.google.com/rss/search?q=x", parse="bytes")
+finally:
+    C._transport = saved
+    C.reset_outbound()
+gap = H.PROVIDERS["google_news"]["min_interval"]
+check(len(starts) == 2 and starts[1] - starts[0] >= gap and len(naps) > 1 and naps[0] == gap,
+      f"pacing waits the full {gap} s despite early wakeups ({starts}, {len(naps)} sleeps)")
 
 # ---- the modules that used to open their own connections go through fetch (UA and parse mode from the policy)
 with serve({r"fred\.stlouisfed\.org": "DATE,DGS10\n2026-01-02,4.18\n2026-01-05,.\n", r"multpl\.com": "<table></table>",

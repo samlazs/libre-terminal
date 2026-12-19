@@ -15,7 +15,7 @@ spec.loader.exec_module(rb)
 
 # ---- registry shape
 ids = [p.id for p in rb.PATCHES]
-check(len(ids) == len(set(ids)) == 68, f"68 patches with unique ids ({len(ids)})")
+check(len(ids) == len(set(ids)) == 71, f"71 patches with unique ids ({len(ids)})")
 titles = [p.title for p in rb.PATCHES]
 check(len(titles) == len(set(titles)) and all(t.strip() for t in titles), "titles are unique and non-empty")
 tree = ast.parse((ROOT / "scripts" / "run_backend.py").read_text(encoding="utf-8"))
@@ -99,8 +99,8 @@ code = ("import importlib.util,json,sys\n"
 r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300, cwd=ROOT)
 line = next((ln for ln in reversed((r.stdout or "").splitlines()) if ln.startswith("{")), None)
 res = json.loads(line) if line else {}
-check(res.get("n") == 68 and res.get("failed") == [], f"all 68 patches apply on .venv-v5 ({res}; {(r.stderr or '')[-300:]})")
-check(res.get("applied") == 71, f"71 applied lines (57 before the registry, plus the legend, quote day-change, historical end date, null close, SEC PIT, CFTC OIS policy path, Yahoo EPS estimates basis, shared standard parameter, Nasdaq calendar date, chart drawings, SEC filings cache, Richmond Fed sheet, RSS feed and COT semiweekly fixes) ({res.get('applied')})")
+check(res.get("n") == 71 and res.get("failed") == [], f"all 71 patches apply on .venv-v5 ({res}; {(r.stderr or '')[-300:]})")
+check(res.get("applied") == 74, f"74 applied lines ({res.get('applied')})")
 check(res.get("unverified") == [], f"no patch is unverified on .venv-v5 ({res.get('unverified')})")
 
 done("test_patch_registry")

@@ -6,7 +6,7 @@ import datetime as dt
 
 import composite as C
 
-# vessels_*: ships per day; capacity_tanker: estimated tanker cargo in metric tons per day (openbb_imf model, audit C10), not ships: kept for a tonnage view, shown nowhere yet
+# vessels_*: ships per day; capacity_tanker: estimated tanker cargo in metric tons per day (openbb_imf model, audit C10), separate from vessel counts
 PORTWATCH_FIELDS = ("vessels_total", "vessels_tanker", "vessels_container", "vessels_dry_bulk", "capacity_tanker")
 
 
@@ -58,5 +58,13 @@ def chokepoint_monitor(**_):
                 pre = avg("2022-12-31", "2023-10-31")
                 row[lab + "_pre"] = (now / pre - 1) if now is not None and pre else None
             row["as_of"] = max(row.get("as_of") or "", pts[-1][0])     # the newest series of the row, not the last one read
+        tonnes = c.get(f"{n}:capacity_tanker", [])
+        if tonnes:
+            end = dt.date.fromisoformat(tonnes[-1][0])
+            start = (end - dt.timedelta(days=30)).isoformat()
+            values = [v for d, v in tonnes if d > start]
+            row["tanker_tonnes"] = round(sum(values) / len(values), 1)
+            row["tonnes_as_of"] = end.isoformat()
+            row["as_of"] = max(row.get("as_of") or "", row["tonnes_as_of"])
         rows.append(row)
     return {"results": rows}

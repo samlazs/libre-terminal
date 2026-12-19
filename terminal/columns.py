@@ -201,6 +201,7 @@ _COT_MOVERS = {**_COT_SPANS, "report_date": "Report Date", "change_1w": "Score Î
 PATCH_FIELDS = {"cftc_cds_index_trades_cftc_obb": {"spread_bp"}, "uscongress_search_congress_gov_obb": {"bill_id"},
                 "cftc_cot_index_cftc_obb": set(_COT_INDEX), "cftc_cot_movers_cftc_obb": set(_COT_MOVERS),
                 "cftc_cot_positioning_cftc_obb": set(_COT_BASIS),
+                "deribit_rates_funding_history_deribit_obb": {"funding_apr_1h", "funding_apr_8h"},
                 "deribit_market_ticker_deribit_obb": {"funding_apr"}, "derivatives_futures_curve_yfinance_obb": {"implied_rate"}}
 _TMX_SCREENER_PCT = ("gross_margin", "ebitda_margin", "ebit_margin", "return_on_assets", "return_on_equity", "return_on_capital",
                      "dividend_growth_3y", "dividend_growth_5y", "revenue_growth_3y", "revenue_growth_5y", "income_growth_3y", "income_growth_5y")
@@ -261,10 +262,14 @@ UNITS = {
     "derivatives_options_chains_deribit_obb": {"implied_volatility": "percent", "bid_iv": "percent", "ask_iv": "percent"},   # BTC median 57.46
     # openbb_deribit sends funding in percent (exchange fraction x 100): BTC-PERPETUAL 0.000198 per 8 h on 2026-11-18,
     # "0.00%" at two decimals (review H4); the APR is a runtime-patch field (8-hour rate x 3 x 365)
+    "deribit_rates_funding_history_deribit_obb": {"interest_1h": "percent4", "interest_8h": "percent4",
+                                                "funding_apr_1h": "percent", "funding_apr_8h": "percent"},
     "deribit_market_ticker_deribit_obb": {"funding_8h": "percent4", "current_funding": "percent4", "funding_apr": "percent"},
 }
 # Headers that depend on the source of one widget (UNIT_HEADERS is per route, shared by every provider of it)
 WIDGET_HEADERS = {
+    "deribit_market_ticker_deribit_obb": {"funding_apr": "Funding APR (8h)"},
+    "deribit_rates_funding_history_deribit_obb": {"funding_apr_1h": "Funding APR (1h)", "funding_apr_8h": "Funding APR (8h)"},
     "etf_info_yfinance_obb": {"return_ytd": "YTD total return (to last month-end)"},
     "derivatives_futures_curve_yfinance_obb": {"implied_rate": "Implied rate (100 - price)"},
     # Deribit quotes BTC/ETH options in the coin; openbb_deribit carries prices to USD at the index level of the quote
@@ -332,7 +337,7 @@ X_UNIT_KINDS = {
     "index": "an index level",
     "score": "a position on a 0-100 scale",
     "per100": "price or price change per 100 of par",
-    "ships/day": "ships per day",
+    "ships/day": "ships per day", "tonnes/day": "metric tonnes per day",
     "ccy": "an amount in the currency the answer names (EPS, revenue)",
     "ccy mn": "millions of the currency the answer or the row names",
     "row": "set per row: the row's own quote unit, its unit column or its row format (_fmt)",
@@ -359,7 +364,7 @@ X_UNITS = {
                       "trades": "count", "notional_mn": "ccy mn", "dropped": "count"},
     "x_bond_lookup": {"price": "per100", "price_chg": "per100", "dv01": "per100", "g_spread": "bp", "mod_duration": "years",
                       "convexity": "number"},
-    "x_chokepoints": {"total": "ships/day", "tanker": "ships/day", "container": "ships/day", "dry_bulk": "ships/day"},
+    "x_chokepoints": {"tanker_tonnes": "tonnes/day", "total": "ships/day", "tanker": "ships/day", "container": "ships/day", "dry_bulk": "ships/day"},
     "x_gpr_table": {"latest": "index", "avg_3m": "index"},                        # Caldara-Iacoviello GPR index
     "x_fx_matrix": {c: c for c in ("USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD", "NZD", "CNY")},   # price in that currency
     "x_risk_stats": _RISK,
@@ -467,6 +472,7 @@ PRESETS: dict[str, list[str]] = {
     "cftc/fx_forward_trades": ["execution_timestamp", "pair", "product_type", "exchange_rate", "notional_1", "notional_currency_1", "expiration_date",
                                "days_to_expiry", "venue"],
     "nasdaq/nordic/screener": ["symbol", "name", "sector", "currency", "last_price", "change", "change_percent", "volume", "turnover"],
+    "deribit/rates/funding_history": ["date", "symbol", "interest_1h", "funding_apr_1h", "interest_8h", "funding_apr_8h", "index_price", "prev_index_price"],
     "deribit/market/ticker": ["symbol", "last_price", "mark_price", "index_price", "change_percent", "volume_usd", "open_interest", "funding_8h",
                               "funding_apr", "current_funding", "implied_volatility"],
     # review H4: the identifiers people quote first (ID columns are otherwise hidden by default)
@@ -537,7 +543,8 @@ PRESETS: dict[str, list[str]] = {
     "fixedincome/bond_indices": ["date", "us", "europe", "emerging", "corporate", "high_yield", "aaa", "bbb", "ccc"],
     "equity/price/performance": ["symbol", "one_day", "one_week", "one_month", "three_month", "six_month", "ytd", "one_year", "three_year", "five_year",
                                  "volatility_month", "price"],
-    "imf/portwatch/disruption_events": ["fromdate", "eventname", "eventtype", "alertlevel", "country", "severitytext", "todate"],
+    "imf/portwatch/disruption_sankey": ["eventid", "source_port", "target_port", "perc_disaster_capacity", "source_port_id", "target_port_id"],
+    "imf/portwatch/disruption_events": ["fromdate", "eventname", "eventtype", "alertlevel", "country", "severitytext", "todate", "eventid"],
     "cftc/ois_policy_path": ["start_date", "end_date", "rate", "min_rate", "max_rate", "num_trades"],
     "sec/company_filings": _FILINGS,
     "equity/fundamental/filings": _FILINGS,

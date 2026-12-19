@@ -13,6 +13,7 @@ call date); dates are TRACE dates. Last-sale data, not live quotes. Units per co
 import bisect
 import datetime as dt
 import re
+from zoneinfo import ZoneInfo
 
 import bond_math as BM
 import composite as C
@@ -23,7 +24,7 @@ FINRA_URL = "https://www.finra.org/finra-data/fixed-income"
 SOURCE_FINRA = C.src("FINRA", "TRACE corporate bonds: last reported sale (price, yield, date), ratings", FINRA_URL)
 SOURCE_SEC = C.src("SEC", "company name for the issuer lookup (company search)", "https://www.sec.gov/edgar/search/")
 DELAYED = "TRACE last-sale data, not live quotes"
-SOURCE_PAR = C.src("FRED", "H.15 Treasury constant maturities (par curve) for the G-spread", "https://www.federalreserve.gov/releases/h15/")
+SOURCE_PAR = C.src("FRED", "H.15 Treasury constant maturities (par curve) for the nominal YTM spread", "https://www.federalreserve.gov/releases/h15/")
 # FINRA's abbreviations of common words in issuer names (as seen in TRACE: FORD MTR CO, BANK AMER CORP)
 ABBREV = {"MOTOR": "MTR", "MOTORS": "MTRS", "AMERICA": "AMER", "AMERICAN": "AMERN", "CREDIT": "CR", "CORPORATION": "CORP",
           "COMPANY": "CO", "INTERNATIONAL": "INTL", "FINANCIAL": "FINL", "HOLDINGS": "HLDGS", "HOLDING": "HLDG",
@@ -269,6 +270,8 @@ def enrich(rows, curve=None):
                 r["g_basis"] = ("interpolated at the maturity" if pts[0][0] <= left <= pts[-1][0] else
                                 f"vs the {_tenor(pts[-1][0])} yield: the maturity is beyond the curve (not extrapolated)" if left > pts[-1][0] else
                                 f"vs the {_tenor(pts[0][0])} yield: the maturity is inside the shortest tenor (not extrapolated)")
+                if r["benchmark_date"] != r["last_trade"]:
+                    r["g_basis"] += f" · earlier benchmark {r['benchmark_date']} vs trade {r['last_trade']}"
     return rows
 
 
@@ -298,7 +301,9 @@ def lookup(company="AAPL", issuer="", cusip="", all_types="no", include_old="no"
     if not kept:
         raise C.CompositeError(f"{how}: {len(rows)} bonds, none shown ({_hidden_text(hidden)}). Use the toggles to show them.")
     enrich(kept, _par_curve())
-    return {"results": kept, "sources": [SOURCE_FINRA, SOURCE_SEC, SOURCE_PAR], "delayed": DELAYED}
+    return {"results": kept, "sources": [SOURCE_FINRA, SOURCE_SEC, SOURCE_PAR], "delayed": DELAYED,
+            "convention": "Nominal YTM Spread (ignores call optionality), bp vs Treasury par yield. "
+                          "Last-sale analytics use trade-date settlement. See benchmark and trade dates."}
 
 
 def curve(company="AAPL", issuer="", cusip="", all_types="no", include_old="no", today=None, **_):
@@ -339,24 +344,81 @@ def _num_in(v):
         return None
 
 
-def pricer(cusip="", price="", ytm="", today=None, **_):
-    """Price <-> yield for one fixed-rate bond (the one clicked in the lookup), settled today, with its risk measures and the
+def _good_friday(year):
+    """Two days before Gregorian Easter (Meeus/Jones/Butcher)."""
+    a = year % 19
+    b, c = divmod(year, 100)
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    k = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    month, day = divmod(h + k - 7 * ((a + 11 * h + 22 * k) // 451) + 114, 31)
+    return dt.date(year, month, day + 1) - dt.timedelta(days=2)
+
+
+def _settlement_day(day):
+    """Regular US corporate settlement calendar: market and bank closures, excluding unscheduled events."""
+    if day.weekday() >= 5 or day == _good_friday(day.year):
+        return False
+    # Monday holidays plus the fourth Thursday of November.
+    m, d = day.month, day.day
+    if day.weekday() == 0 and ((m in (1, 2) and 15 <= d <= 21) or (m == 5 and d >= 25)
+                               or (m == 9 and d <= 7) or (m == 10 and 8 <= d <= 14)):
+        return False
+    if m == 11 and day.weekday() == 3 and 22 <= d <= 28:
+        return False
+    # No preceding Friday closure for a Saturday New Year or bank-only Veterans Day.
+    for month, date in ((1, 1), (6, 19), (7, 4), (11, 11), (12, 25)):
+        if m != month or (m == 6 and day.year < 2022):
+            continue
+        holiday = dt.date(day.year, month, date)
+        if holiday.weekday() == 6:
+            holiday += dt.timedelta(days=1)
+        elif holiday.weekday() == 5 and m not in (1, 11):
+            holiday -= dt.timedelta(days=1)
+        if holiday == day:
+            return False
+    return True
+
+
+def _settlement(today, override):
+    value = str(override or "").strip()
+    if value:
+        try:
+            chosen = dt.date.fromisoformat(value)
+            if chosen.year >= 1900 and chosen.isoformat() == value and _settlement_day(chosen):
+                return chosen
+        except ValueError:
+            pass
+        raise C.CompositeError("Use a US business day for settlement (YYYY-MM-DD).", kind="input")
+    if not isinstance(today, dt.date):
+        raise C.CompositeError("Use the settlement field for a custom date.", kind="input")
+    day = today + dt.timedelta(days=1)
+    while not _settlement_day(day):
+        day += dt.timedelta(days=1)
+    return day
+
+
+def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
+    """Price <-> yield for one fixed-rate bond, settled T+1 by default, with its risk measures and the
     price after parallel yield moves of -100, -50, +50 and +100 bp."""
     cu = str(cusip or "").strip().upper()
     if not cu:
         raise C.CompositeError("Click a bond's CUSIP in the table or the curve above (or type a CUSIP in the settings).")
     if not cusip_ok(cu):                         # an ISIN or a typo: TRACE knows 9-character CUSIPs with a valid check digit
         raise C.CompositeError(f"Enter a 9-character CUSIP with a valid check digit ('{cu[:20]}' is not one; TRACE covers U.S. bonds).", kind="input")
+    settle = _settlement(today or dt.datetime.now(ZoneInfo("America/New_York")).date(), settlement)
     rows = _prices(cusip=cu)
     if not rows:
         raise C.CompositeError(f"No TRACE bond with CUSIP {cu}.")
     r = rows[0]
+    if r.get("cusip") and str(r["cusip"]).strip().upper() != cu:
+        raise C.CompositeError(f"TRACE returned a different security for {cu}.", kind="upstream")
     coupon, mat = r.get("coupon_rate"), str(r.get("maturity_date") or "")[:10]
     if not str(r.get("coupon_type") or "").startswith("Fixed") or not isinstance(coupon, (int, float)) or not mat:
         raise C.CompositeError(f"{cu} is {r.get('coupon_type') or 'not a plain fixed-rate bond'}: the pricer handles fixed-rate bonds only.")
-    settle, mat = today or dt.date.today(), dt.date.fromisoformat(mat)
+    mat = dt.date.fromisoformat(mat)
     if mat <= settle:
-        raise C.CompositeError(f"{cu} matured on {mat}.")
+        raise C.CompositeError(f"Settlement {settle} must be before {cu} matures on {mat}.", kind="input")
+    basis = "override" if str(settlement or "").strip() else "T+1, regular US business days"
     y_in, p_in = _num_in(ytm), _num_in(price)
     _, acc = BM.price(0.05, coupon, settle, mat)
     if y_in is not None:
@@ -374,7 +436,7 @@ def pricer(cusip="", price="", ytm="", today=None, **_):
     left = BM.years_between(settle, mat)
     call = " · **callable: computed to maturity, call ignored**" if r.get("is_callable") else ""
     md = [f"### {r.get('issuer_name')} {coupon:g}% {mat.isoformat()}  `{cu}`",
-          f"Settlement {settle.isoformat()} · {left:.2f} years to maturity · semiannual, 30/360, per 100 par · {how}{call}", "",
+          f"Settlement {settle.isoformat()} ({basis}) · {left:.2f} years to maturity · semiannual, 30/360, per 100 par · {how}{call}", "",
           "| Measure | Value |", "|---|---:|",
           f"| Clean price | {clean:,.3f} |", f"| Accrued interest | {acc:,.4f} |", f"| Dirty price | {clean + acc:,.3f} |",
           f"| Yield to maturity | {y * 100:.3f}% |", f"| Modified duration | {k['mod_duration']:.2f} |", f"| Convexity | {k['convexity']:.1f} |",
@@ -382,7 +444,11 @@ def pricer(cusip="", price="", ytm="", today=None, **_):
     for bp in (-100, -50, 50, 100):
         p = BM.price(y + bp / 10000, coupon, settle, mat)[0] - acc
         md.append(f"| {bp:+d} bp | {y * 100 + bp / 100:.3f}% | {p:,.3f} | {p - clean:+,.3f} |")
-    return {"content": "\n".join(md), "sources": [SOURCE_FINRA]}
+    out = {"content": "\n".join(md), "sources": [SOURCE_FINRA]}
+    if y_in is None and p_in is None:
+        out["as_of"] = str(r.get("last_trade_date") or "")[:10] or None
+        out["delayed"] = DELAYED
+    return out
 
 
 # ---------------------------------------------------------------- debt maturity wall (latest 10-K)

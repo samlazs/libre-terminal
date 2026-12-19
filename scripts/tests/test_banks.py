@@ -4,6 +4,7 @@ from _common import check, done
 
 import composite as c
 import banks
+import xwidgets
 import news
 
 # ---- FDIC failures: thousands of dollars -> $ millions, M/D/YYYY -> ISO, newest first
@@ -76,6 +77,38 @@ try:
         check("No U.S. bank holding company found for 'AAPL'" in str(e), "bank_rssd non-bank error")
 finally:
     c.api, c.cached_disk = saved
+
+# An FDIC certificate belongs to an insured subsidiary, not its top holder.
+cols = {col["field"]: col for col in xwidgets.widgets()["x_bank_ndfi_leaders"]["data"]["table"]["columnsDefs"]}
+check(cols["bank"]["renderFnParams"]["groupBy"] == {"paramName": "cert", "valueField": "cert"},
+      "bank click uses the certificate, never a guessed ticker")
+saved = banks._fdic, c.cached_disk
+try:
+    c.cached_disk = lambda name, ttl, fn: fn()
+    record = {"NAME": "Bank, NA", "CERT": 628, "ACTIVE": 1, "FED_RSSD": "852218", "RSSDHCR": "1039502",
+              "NAMEHCR": "Holding Co", "ASSET": 2500, "REPDTE": "09/30/2026"}
+    banks._fdic = lambda path, **p: [record] if path == "institutions" and p["filters"] == "CERT:628 AND ACTIVE:1" else []
+    got = banks.bank_rssd(cert="628")
+    check(got["cert"] == "628" and got["rssd_id"] == "852218" and got["holding_rssd_id"] == "1039502" and
+          got["entity_type"] == "insured_bank" and got["name"] == "Bank, NA", "subsidiary and holding RSSDs are separate")
+    check(got["assets_mn"] == 2.5 and got["as_of"] == "2026-09-30" and got["sources"] == [banks.FDIC_SRC],
+          "2,500 thousand dollars = $2.5 million at the reported date")
+    check(c.static_sources("bank_rssd", {"cert": "628"}) == [banks.FDIC_SRC], "certificate lookup uses FDIC")
+    for changed in ({"CERT": 629}, {"ACTIVE": 0}, {"FED_RSSD": None}, {"FED_RSSD": "0"}):
+        banks._fdic = lambda path, **p: [dict(record, **changed)]
+        try:
+            banks.bank_rssd(cert=628)
+            check(False, "a missing or mismatched bank must not resolve to the parent")
+        except c.CompositeError:
+            check(True, "unverified subsidiary refused")
+    for args in ({"cert": "628 OR *"}, {"cert": ""}, {"cert": "628", "symbol": "JPM"}):
+        try:
+            banks.bank_rssd(**args)
+            check(False, "invalid or ambiguous lookup must fail")
+        except c.CompositeError as exc:
+            check(exc.kind == "input", "invalid or ambiguous identifier is an input error")
+finally:
+    banks._fdic, c.cached_disk = saved
 
 # ---- bank supervisors' monitor: its own feed set, kept out of the general official monitor, every line shown
 check(set(news.BANK_REGULATORS) == {"fed_bankreg", "fed_enforce", "occ", "fsb", "ecb_ssm", "eba"} and not set(news.BANK_REGULATORS) & set(news.OFFICIAL), "regulator feeds")

@@ -6,6 +6,43 @@ import datetime as dt
 import hashlib
 
 import composite as C
+from ..core.comparison import Observation, compare
+
+_COMMERCIAL = "EIA:PET.WCESTUS1.W"
+
+
+def _weekly_crude(points):
+    """Commercial crude excluding SPR. Compare Friday-to-Friday changes in the same ISO week, prior five years."""
+    stocks = {dt.date.fromisoformat(d): v for d, v in points}
+    changes = {}
+    for day, stock in stocks.items():
+        previous = stocks.get(day - dt.timedelta(days=7))
+        if previous is not None:
+            changes[day.isocalendar()] = (stock - previous) / 1000  # EIA thousand barrels -> million barrels
+    out = {}
+    for day in stocks:
+        year, week, weekday = day.isocalendar()
+        delta = changes.get((year, week, weekday))
+        sample = [changes[(y, week, weekday)] for y in range(year - 5, year) if (y, week, weekday) in changes]
+        avg = sum(sample) / len(sample) if sample else None
+        detail = {"unit": "mn bbl", "date": day.isoformat(), "period": f"W{week:02}", "series": "commercial_crude_ex_spr"}
+        diff = compare(Observation(delta, **detail), Observation(avg, **detail), "seasonal")["value"]
+        out[day.isoformat()] = {"week_ending": day.isoformat(), "change_mn_bbl": round(delta, 3) if delta is not None else None,
+                                "seasonal_change_mn_bbl": round(avg, 3) if avg is not None else None, "change_sample_n": len(sample),
+                                "vs_seasonal_mn_bbl": round(diff, 3) if diff is not None else None}
+    return out
+
+
+def _show_crude(out, changes):
+    last = changes[max(changes)]
+    delta, diff = last["change_mn_bbl"], last["vs_seasonal_mn_bbl"]
+    move = f"{delta:+.2f} mn bbl" if delta is not None else "unavailable"
+    gap = f"{diff:+.2f} mn bbl" if diff is not None else "unavailable"
+    note = f"Ex-SPR · {last['week_ending']} · 1W {move}<br>vs seasonal {gap} (n={last['change_sample_n']}/5)"
+    out["layout"].setdefault("annotations", []).append(C._note(note))
+    out["convention"] = ("Commercial crude excluding SPR, million barrels. Weekly change minus the mean change for the same "
+                         "ISO week in the prior five years, with exact seven-day pairs only.")
+
 
 def _custom_suffix(sid, units):
     """Resolve each custom series independently, including keyless FRED downloads."""
@@ -38,7 +75,11 @@ def macro_chart(preset="credit_spreads", series=None, since="2015", transform=No
         fetch_from = f"{int(show_from[:4]) - 1}{show_from[4:]}"
     elif tf == "seasonal":                       # the current year against the five before it, whatever the range
         fetch_from = min(show_from, f"{dt.date.today().year - 6}-01-01")
+    crude = not custom and preset in ("crude_stocks", "crude_stocks_seasonal") and tf in ("level", "seasonal")
+    if crude and tf == "level":
+        fetch_from = f"{max(1, int(show_from[:4]) - 6):04d}-01-01"
     data, meta = C._series([i[1] for i in items], fetch_from)
+    changes = _weekly_crude(data.get(_COMMERCIAL, [])) if crude else {}
     levels = {sid: meta.get(sid, {}).get("units") for _, sid, _ in items}
     suffixes = {sid: _custom_suffix(sid, u) if custom else suffix for sid, u in levels.items()}
     transforms = {sid: C.transform_unit(s, default_tf, tf) for sid, s in suffixes.items()}
@@ -57,6 +98,17 @@ def macro_chart(preset="credit_spreads", series=None, since="2015", transform=No
     if tf == "seasonal":
         label, sid, mult = items[0]
         out = C._seasonal(label or sid, [[d, v * mult] for d, v in data.get(sid, [])], transforms[sid][0], source_id=sid)
+        if changes:
+            # Week 53 folds into 52 only for the level chart. Keep the actual ISO week for the comparison.
+            current = C.seasonal_bucket(max(changes), False)[0]
+            by_period = {}
+            for d in sorted(changes):
+                year, week = C.seasonal_bucket(d, False)
+                if year == current:
+                    by_period[f"Week {week}"] = changes[d]
+            for row in out["results"]:
+                row.update(by_period.get(row["period"], {}))
+            _show_crude(out, changes)
         controls["ranges"] = []                 # a seasonal chart always shows one year against the previous five
         obs = data.get(sid) or []               # dated by the last observation (the chart's x is a template year)
         return dict(out, sources=[C.series_source(sid, meta.get(sid))], controls=controls,
@@ -139,6 +191,10 @@ def macro_chart(preset="credit_spreads", series=None, since="2015", transform=No
         used += C.add_recession_shading(lay, min(xs), max(xs))
     out = {"data": traces, "layout": lay, "results": [table[d] for d in sorted(table, reverse=True)],
            "sources": used, "controls": controls, "as_of": C.newest_date(last_actual)}
+    if changes and max(changes) in table:
+        for row in out["results"]:
+            row.update(changes.get(row["date"], {}))
+        _show_crude(out, changes)
     cut = [meta.get(i[1], {}).get("truncated") for i in items if meta.get(i[1], {}).get("truncated")]
     if cut:
         out["truncated"] = "; ".join(dict.fromkeys(cut))
@@ -184,7 +240,7 @@ def _seasonal(name, pts, unit, years=5, source_id=None):
         {"type": "scatter", "mode": "lines", "x": X, "y": lo, "line": {"width": 0}, "fill": "tonexty", "fillcolor": "rgba(137,135,129,0.22)", "name": f"5-year range ({rng})",
          "hovertemplate": "%{y:,.1f}" + unit + "<extra>5-yr low</extra>"},
         {"type": "scatter", "mode": "lines", "x": X, "y": [round(v, 3) for v in avg], "line": {"width": 1.5, "dash": "dot", "color": C.INK["text2"]}, "name": "5-year average",
-         "hovertemplate": "%{y:,.1f}" + unit + "<extra>5-yr average</extra>"},
+         "customdata": [len(v) for _, v in band], "hovertemplate": "%{y:,.1f}" + unit + "<extra>5-yr average · n=%{customdata}</extra>"},
     ]
     for y, color, width in ((cur - 1, C.PALETTE[1], 1.5), (cur, C.PALETTE[0], 2.5)):
         if y in by_year:
@@ -198,7 +254,7 @@ def _seasonal(name, pts, unit, years=5, source_id=None):
     rows = []
     for b, vals in band:
         rows.append({"period": ("Month " if monthly else "Week ") + str(b), f"{cur}": by_year.get(cur, {}).get(b), f"{cur - 1}": by_year.get(cur - 1, {}).get(b),
-                     "avg_5y": round(sum(vals) / len(vals), 3), "min_5y": min(vals), "max_5y": max(vals)})
+                     "sample_n": len(vals), "avg_5y": round(sum(vals) / len(vals), 3), "min_5y": min(vals), "max_5y": max(vals)})
     return {"data": traces, "layout": lay, "results": rows}
 
 

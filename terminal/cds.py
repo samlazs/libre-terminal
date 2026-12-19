@@ -231,8 +231,11 @@ def history(family="CDX.NA.IG,CDX.NA.HY", range="3M", today=None, **_):
     """Daily on-the-run level per index; spread-quoted indices in bp on the left axis, price-quoted in points on the
     right. The line breaks where the on-the-run maturity changes (a roll to a new series)."""
     today = today or dt.datetime.now(dt.timezone.utc).date()
-    fams = [f.upper() for f in C._split(family) if f.upper() in FAMILIES] or ["CDX.NA.IG"]
-    fams = list(dict.fromkeys(fams))
+    requested = list(dict.fromkeys(f.upper() for f in C._split(family)))
+    fams = [f for f in requested if f in FAMILIES]
+    if not fams:
+        raise C.CompositeError("Select a supported index CDS family: " + ", ".join(FAMILIES), kind="input")
+    notes = ["Unknown CDS family: " + f[:50] for f in requested if f not in FAMILIES]
     rng = str(range or "3M").upper()
     rng = rng if rng in RANGES else "3M"
     last = today - dt.timedelta(days=1)
@@ -251,6 +254,7 @@ def history(family="CDX.NA.IG,CDX.NA.HY", range="3M", today=None, **_):
             if cur:
                 pts.append((d, cur["level"], mat))
         if not pts:
+            notes.append(f"No {name} prints in the selected range.")
             continue
         xs, ys, prev = [], [], None
         for d, v, mat in pts:
@@ -276,4 +280,5 @@ def history(family="CDX.NA.IG,CDX.NA.HY", range="3M", today=None, **_):
         lay["yaxis2"] = {"overlaying": "y", "side": "right", "showgrid": False, "zeroline": False, "automargin": True,
                          "title": {"text": "price, points (HY, EM)", "font": {"size": 10}}}
     lay["annotations"] = [C._note("5Y on-the-run; gap = series roll")]
-    return {"data": traces, "layout": lay, "sources": [SOURCE], "controls": {"freq": "daily", "ranges": list(RANGES), "range": rng}}
+    return {"data": traces, "layout": lay, "sources": [SOURCE], "as_of": max(tr["x"][-1] for tr in traces),
+            "notes": notes, "controls": {"freq": "daily", "ranges": list(RANGES), "range": rng}}

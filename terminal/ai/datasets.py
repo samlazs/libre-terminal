@@ -388,7 +388,7 @@ def digest(ds: Dataset, payload: dict | None = None) -> dict:
         meta["notes"] = notes
     num = ds.numeric()
     stat_cols, others = num[:STATS_COLS], num[STATS_COLS:]
-    budget = SUMMARY_MAX - 40
+    budget = SUMMARY_MAX - 180
 
     def make(stat_cols, others, row_cols, n_rows, cols_full=True):
         out = dict(meta)
@@ -445,6 +445,7 @@ def _fit_rows(base: dict, rows: list, offset: int, limit: int, total: int) -> di
     """base + a page of rows[offset:offset+limit] that fits ROWS_FENCE, with has_more and next_offset."""
     def page(n):
         out = dict(base, results=rows[offset:offset + n], total_rows=total)
+        out.update(returned=n, total=total, truncated=offset > 0 or n < total, range=[offset, offset + n])
         out["has_more"] = offset + n < total
         if out["has_more"]:
             out["next_offset"] = offset + n
@@ -493,6 +494,17 @@ def choose(ds: Dataset, detail, context_chars: int = 0) -> str:
 def answer(ds: Dataset, payload: dict, rows: list, args: dict, context_chars: int = 0, explicit_limit: bool = False) -> dict:
     """The model-facing answer of a stored data tool call (payload: the row-limited answer compact_payload built)."""
     mode = choose(ds, args.get("detail"), context_chars)
+    result = _present(ds, payload, rows, args, context_chars, explicit_limit, mode)
+    n = len(result.get("results") or result.get("rows") or [])
+    total = payload.get("total_rows", len(rows))
+    result.update(returned=n, total=total, truncated=ds.truncated_store or n < total,
+                  range=ds.key_range() if ds.key else None)
+    if "more" in result:
+        result["more"] = result.pop("more")
+    return result
+
+
+def _present(ds, payload, rows, args, context_chars, explicit_limit, mode):
     if mode == "inline":
         if payload.get("truncated") and not explicit_limit and len(rows) <= INLINE_ROWS:
             out = dict(payload, results=rows, total_rows=len(rows), truncated=False)

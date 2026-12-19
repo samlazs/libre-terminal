@@ -12,6 +12,7 @@ filings, so it is named only when it is the filing's only item. An item code out
 "Item X.XX". U.S. SEC filers only: a listing elsewhere answers not_covered before anything is fetched.
 """
 
+import datetime as dt
 import re
 
 import composite as C
@@ -81,6 +82,21 @@ def severity(items) -> str:
     return "Alert" if s & ALERT else "Major" if s & MAJOR else "Routine"
 
 
+_DOC = re.compile(r"(https://www\.sec\.gov/Archives/edgar/data/\d{1,10}/\d{18}/)[A-Za-z0-9_][\w.-]*\.(?:html?|pdf)", re.ASCII)
+
+
+def exhibit(url):
+    """Look up on demand, never issue hundreds of SEC requests for a review."""
+    match = _DOC.fullmatch(url)
+    if not match:
+        raise C.CompositeError("Invalid filing document.", kind="input")
+    for doc in C._filing_documents(url):
+        link = doc.get("url") or ""
+        if doc.get("type") == "EX-99.1" and link.startswith(match[1]) and _DOC.fullmatch(link):
+            return {"url": link}
+    return {"url": None}
+
+
 def decode(r) -> dict:
     """One filing (OpenBB SEC filings row) as a feed row."""
     items = parse_items(r.get("items"))
@@ -92,8 +108,10 @@ def decode(r) -> dict:
         "report_date": str(r.get("report_date") or "")[:10] or None,
         "form": str(r.get("report_type") or r.get("form_type") or "8-K"),
         "description": str(r.get("primary_doc_description") or r.get("description") or "").strip(),
+        **({"exhibit": "Find EX-99.1", "primary_url": r["report_url"]}
+           if set(items) & {"2.02", "7.01"} and _DOC.fullmatch(r.get("report_url") or "") else {}),
         "document_url": r.get("filing_detail_url") or r.get("report_url") or "",
-        "_accepted": str(r.get("accepted_date") or ""),
+        "accepted_date": str(r.get("accepted_date") or "") or None,
     }
 
 
@@ -111,10 +129,54 @@ def feed(raw_rows, category="all", limit=25) -> list:
         if want is not None and not (set(parse_items(r.get("items"))) & want):
             continue
         rows.append(row)
-    rows.sort(key=lambda x: (x["filing_date"], x["_accepted"]), reverse=True)
-    for row in rows:
-        row.pop("_accepted", None)
+    rows.sort(key=lambda x: (x["filing_date"], x["accepted_date"] or ""), reverse=True)
     return rows[:limit]
+
+
+# A private review must see every returned filing, including amendments. Never infer
+# completeness from the public card's filtered, cached, 25-row display.
+REVIEW_LIMIT = 500
+
+
+def review_filings(symbol, since=None):
+    """One fresh issuer read. Neither the list nor its previous review is available here."""
+    sym = symbol.strip().upper()
+    if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,14}", sym):
+        raise C.CompositeError("Enter one U.S. SEC ticker.", kind="input")
+    C.us_only(sym, "SEC EDGAR 8-K review")
+    if since is not None:
+        since_s = str(since).strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", since_s):
+            raise C.CompositeError("Use YYYY-MM-DD for review start date.", kind="input")
+        try:
+            anchor = dt.date.fromisoformat(since_s)
+        except ValueError:
+            raise C.CompositeError("Use YYYY-MM-DD for review start date.", kind="input") from None
+        start_date = (anchor - dt.timedelta(days=7)).isoformat()
+    else:
+        start_date = (dt.date.today() - dt.timedelta(days=365)).isoformat()
+    answer = C.api_full(C.V5, "equity/fundamental/filings", symbol=sym, form_type="8-K", provider="sec",
+                        start_date=start_date, limit=REVIEW_LIMIT)
+    raw = answer.get("results")
+    if (not isinstance(raw, list) or answer.get("error") or any(not isinstance(r, dict) for r in raw)
+            or (not raw and since is None)):
+        raise C.CompositeError("No verifiable 8-K response.", kind="upstream")
+    rows = feed(raw, limit=REVIEW_LIMIT)
+    complete = len(rows) == len(raw) < REVIEW_LIMIT
+    for meta in (answer, answer.get("extra"), answer.get("metadata")):
+        if not isinstance(meta, dict):
+            continue
+        if (any(meta.get(k) for k in ("truncated", "capped", "partial", "has_more", "error", "warnings"))
+                or meta.get("status", "ok") != "ok" or meta.get("total", len(raw)) != len(raw)):
+            complete = False
+    for row in rows:
+        try:
+            dt.date.fromisoformat(row["filing_date"])
+            if row["accepted_date"]:
+                dt.datetime.fromisoformat(row["accepted_date"].replace("Z", "+00:00"))
+        except ValueError:
+            complete = False
+    return {"symbol": sym, "results": rows, "complete": complete, "total": len(raw)}
 
 
 def key_developments(symbol="AAPL", category="all", limit=25, **_):

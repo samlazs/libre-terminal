@@ -16,6 +16,16 @@ CHART_VIEWS = {"price", "pct", "ratio", "spread", "indicative", "dd"}
 VOL_INDICES = {"^VIX", "^VXN", "^VXD", "^VVIX", "^MOVE", "^VSTOXX"}
 
 
+def _energy_delivery(symbol):
+    """NYMEX month codes identify delivery, not the (often earlier) last trading day."""
+    match = re.fullmatch(r"(CL|NG|RB|HO)([FGHJKMNQUVXZ])([0-9]{2})(?:\.NYM)?", symbol)
+    if not match:
+        return None
+    root, code, year = match.groups()
+    month = "FGHJKMNQUVXZ".index(code) + 1
+    return root, f"20{year}-{month:02d}"
+
+
 def _spread_unit(sym, meta):
     if C.is_yield(sym):
         return "yield_pct"
@@ -72,9 +82,19 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         view = "spread"
     if view in ("ratio", "spread") and not others:
         raise C.CompositeError("Type a second symbol in 'Compare with' to plot a ratio or a spread.")
+    delivery = None
+    if view == "spread":
+        near, far = _energy_delivery(main), _energy_delivery(others[0])
+        if near or far:
+            if not near or not far or near[0] != far[0] or near[1] >= far[1]:
+                raise C.CompositeError("Use two NYMEX deliveries of the same contract, nearer first (e.g. CLG27 and CLH27).", kind="input")
+            delivery = near, far
+            main = main.split(".")[0] + ".NYM"
+            others[0] = others[0].split(".")[0] + ".NYM"
     today = dt.date.today()
-    weekly = period == "MAX"
-    start = dt.date(1970, 1, 1) if weekly else C.horizon_date(today, period)
+    # Weekly labels can conceal closes from different days. Contract spreads use daily bars even on Max.
+    weekly = period == "MAX" and not delivery
+    start = dt.date(1970, 1, 1) if period == "MAX" else C.horizon_date(today, period)
     want_ma = view not in ("pct", "dd") and bool({"ma50", "ma200"} & st)
     lead = 0 if weekly else 420 if (want_ma and "ma200" in st) else 120 if want_ma else 10
     fetch_start = (start - dt.timedelta(days=lead)).isoformat()
@@ -229,7 +249,11 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         notes.append("Drawdown from the running high within the range")
     else:
         other = others[0]
-        if view == "spread":
+        if delivery:
+            root = delivery[0][0]
+            units = [C.FUTURES_UNITS[root + "=F"].replace("$", "USD")] * 2
+            notes.append(f"{root} {delivery[0][1]} − {delivery[1][1]} · common daily bars")
+        elif view == "spread":
             need_meta = [s for s in (main, other) if not s.startswith("FRED:") and not C.is_yield(s)
                          and s not in C.FUTURES_UNITS and s not in VOL_INDICES and (C.is_security(s) or s.startswith("^"))]
             meta = C._meta(need_meta) if need_meta else {}
@@ -240,11 +264,18 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             # A raw quote ratio is explicitly in units of the two named symbols, with no FX conversion.
             units = ["quote", "quote"]
             notes.append("Ratio of quoted levels (no currency conversion)")
-        left = {r[0]: Observation(r[4], units[0], r[0]) for r in main_rows}
-        right = {r[0]: Observation(r[4], units[1], r[0]) for r in series[other]}
+
+        def leg(rows, index):
+            extra = {}
+            if delivery:
+                root, month = delivery[index]
+                extra = {"currency": "USD", "series": root, "period": month}
+            return {r[0]: Observation(r[4], units[index], r[0], **extra) for r in rows}
+
+        left, right = leg(main_rows, 0), leg(series[other], 1)
         dates_all, vals_all = [], []
         for day in sorted(left.keys() & right.keys()):
-            point = compare_point(left[day], right[day], view)
+            point = compare_point(left[day], right[day], "calendar_spread" if delivery else view)
             if point["status"] == "ok":
                 dates_all.append(day)
                 vals_all.append(point["value"])
@@ -252,18 +283,24 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         if not dates_all:
             raise C.CompositeError(f"{main} and {other} have no usable dates in common.")
         name = f"{main} / {other}" if view == "ratio" else f"{main} − {other} ({comparison_unit})"
-        if indicative:
+        if indicative and not delivery:
             latest = compare_point(left[max(left)], right[max(right)], "spread", "indicative")
             if latest["status"] == "indicative":
                 a, b = latest["inputDates"]
                 notes.append(f"Indicative {latest['value']:+.4g} {latest['unit']} · {main} {a} · {other} {b}")
             elif latest["status"] == "unavailable":
                 notes.append("Indicative unavailable (more than one missed weekday or 72 hours)")
-        pts = [(d, v) for d, v in zip(dates_all, vals_all) if d >= iso] or list(zip(dates_all, vals_all))[-2:]
-        traces.append({"type": "scatter", "mode": "lines", "name": name, "x": [p[0] for p in pts], "y": [round(p[1], 6) for p in pts],
+        pts = [(d, v) for d, v in zip(dates_all, vals_all) if d >= iso]
+        if not pts and delivery:
+            raise C.CompositeError("No common delivery contract prices in this range.", kind="not_covered")
+        pts = pts or list(zip(dates_all, vals_all))[-2:]
+        precision = 4 if delivery else 6   # NYMEX energy quotes use at most four decimal places
+        traces.append({"type": "scatter", "mode": "lines", "name": name, "x": [p[0] for p in pts], "y": [round(p[1], precision) for p in pts],
                        "line": {"width": 2, "color": C.PALETTE[0]}, "hovertemplate": "%{y:,.4~f}<extra>" + name + "</extra>"})
         for d, v in pts:
-            table.setdefault(d, {"date": d})[name] = round(v, 6)
+            table.setdefault(d, {"date": d})[name] = round(v, precision)
+            if delivery:
+                table[d].update({main: round(left[d].value, precision), other: round(right[d].value, precision)})
         add_mas(dates_all, vals_all, name)
         if len(others) > 1:
             notes.append(f"{view.title()} uses the first comparison symbol only ({other}).")

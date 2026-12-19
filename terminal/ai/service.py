@@ -29,7 +29,7 @@ MAX_TOOL_CALLS = 40                # calls that reach a data source (views, SEC)
 MAX_ALL_CALLS = 120                # every call, calc, list_views, find_widgets and workspace_* included
 TURN_TIMEOUT = 180.0
 MAX_ACTIVE = 4
-MAX_MESSAGE = 8000
+MAX_MESSAGE = 32_768
 LOG_MAX_BYTES = 5 * 1024 * 1024
 HISTORY_MESSAGES = 6
 
@@ -47,11 +47,11 @@ Grounding & Safety:
 Output & Tool Efficiency:
 6. Lead with the key takeaway. Use compact bullets or markdown tables. Do not repeat the user's question or echo raw tool JSON.
 7. For 10-K/10-Q narrative (MD&A, risk factors, segments, footnotes) use sec_filing_text (query= narrows paragraphs; page with next_offset); for 8-Ks use sec_8k.
-8. Only call find_widgets or workspace_* tools when the user explicitly asks to build/modify a workspace or requests cards, charts, tables, KPIs, or a workspace brief (max 12 live cards, 24 items). Call workspace_get to see item ids and x, y, w, h on the 40-column grid before moving items. Bind charts, tables and workspace_add_kpi_strip tiles to tool_call_id / calc_call_id, never literal numbers; declare formats (usd_compact = raw dollars, bn_usd = already billions, percent = already %, fraction_pct = decimal) and axis labels.
+8. Use find_widgets for FRED series or readable cards. Only call workspace_* tools when the user explicitly asks to build/modify a workspace or requests cards, charts, tables, KPIs, or a workspace brief (max 12 live cards, 24 items). Call workspace_get to see item ids and x, y, w, h on the 40-column grid before moving items. Bind charts, tables and workspace_add_kpi_strip tiles to tool_call_id / calc_call_id, never literal numbers; declare formats (usd_compact = raw dollars, bn_usd = already billions, percent = already %, fraction_pct = decimal) and axis labels.
 9. Large tables arrive as a summary with a dataset id (the tool_call_id): read rows, ranges, resamples or stats with data_read (no data call), compute with calc (vars naming a column, {a: '<id>.close'}, make a series: a new dataset id), chart by any dataset id (also of the last turns); quote only figures you were shown.
 10. Markdown only."""
 
-_SECRET_PARAM_RE = re.compile(r"key|token|secret|pass(?:word)?|auth", re.I)
+_SECRET_PARAM_RE = re.compile(r"key|token|secret|pass(?:word)?|auth|watchlist|reviewed|checkpoint|portfolio|private|notes", re.I)
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 _lock = threading.RLock()

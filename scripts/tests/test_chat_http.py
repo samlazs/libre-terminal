@@ -242,7 +242,7 @@ try:
     st, _, j = api("POST", "/api/chat/identity", {"action": "generate", "passphrase": PASS})
     check(st == 409 and code_of(j) == "identity_exists", f"generate again without replace -> 409 (got {st} {j})")
     redact._key_values()                                     # warm the 300 s cache: registration must not wait for it
-    check(redact._known_at[0] > time.time() - 5, "the key cache is warm")
+    check(time.time() - redact._known_at[0] < 300, "the key cache is warm (inside its 300 s window)")
     st, _, j = api("POST", "/api/chat/identity", {"action": "import", "secret": SK_HEX, "passphrase": PASS, "replace": True})
     check(st == 200 and j["pubkey"] == PK and set(j) == {"pubkey", "npub", "name"}, f"import 64-hex (got {st} {j})")
     check(SK_HEX not in redact.redact(f"key {SK_HEX} here") and redact.MASK in redact.redact(SK_HEX),
@@ -381,13 +381,18 @@ try:
     check(st == 400 and code_of(j) == "bad_request", "delete with a bad id -> 400")
 
     # rate limit: room sends 1 per 2 s, burst 5
-    http_api._room_bucket.drain()
-    st, hs, j = api("POST", "/api/chat/send", {"scope": "room", "content": "too fast"})
-    check(st == 429 and code_of(j) == "rate_limited" and int(hs.get("retry-after", "0")) >= 1, f"send over the rate -> 429 + Retry-After (got {st} {j})")
-    http_api._room_bucket.reset()
+    http_api._room_bucket._clock = lambda: 0.0          # frozen: no token refills between the drain and the send, however slow
+    try:
+        http_api._room_bucket.drain()
+        st, hs, j = api("POST", "/api/chat/send", {"scope": "room", "content": "too fast"})
+        check(st == 429 and code_of(j) == "rate_limited" and int(hs.get("retry-after", "0")) >= 1, f"send over the rate -> 429 + Retry-After (got {st} {j})")
+    finally:
+        http_api._room_bucket._clock = time.monotonic
+        http_api._room_bucket.reset()
 
     # ---- c. chat never uses a view slot
     taken = 0
+    saved_x_wait, server.X_WAIT = server.X_WAIT, 10.0        # a chat route that waited for a view slot would take this long
     try:
         while server._x_slots.acquire(blocking=False):
             taken += 1
@@ -399,6 +404,7 @@ try:
         check((st1, st2, st3) == (200, 200, 200) and time.monotonic() - t0 < server.X_WAIT,
               f"status, feed and send answer while every view slot is taken (got {st1} {st2} {st3} {j3})")
     finally:
+        server.X_WAIT = saved_x_wait
         for _ in range(taken):
             server._x_slots.release()
 
@@ -408,7 +414,7 @@ try:
     finished: list = []
 
     def poll():
-        res = api("GET", f"/api/chat/feed?cursor={latest}&wait=10", timeout=30)
+        res = api("GET", f"/api/chat/feed?cursor={latest}&wait=15", timeout=30)
         finished.append(time.monotonic())
         results.append(res)
 
@@ -416,18 +422,18 @@ try:
     for t in pollers:
         t.start()
     check(http_api.MAX_POLLERS == 4, "four pollers at most")
-    check(wait_until(lambda: http_api._pollers._value == 0, timeout=5), "four long-polls are held")
+    check(wait_until(lambda: http_api._pollers._value == 0, timeout=10), "four long-polls are held")
     t0 = time.monotonic()
-    st, hs, j = api("GET", f"/api/chat/feed?cursor={latest}&wait=10")
-    check(st == 429 and code_of(j) == "poll_limit" and time.monotonic() - t0 < 2, f"a fifth poll -> 429 poll_limit at once (got {st} {j})")
+    st, hs, j = api("GET", f"/api/chat/feed?cursor={latest}&wait=15")
+    check(st == 429 and code_of(j) == "poll_limit" and time.monotonic() - t0 < 5.0, f"a fifth poll -> 429 poll_limit, not after its 15 s wait (got {st} {j})")
     check(not finished, "the four polls are still waiting")
     t0 = time.monotonic()
     server.shutdown_chat()
     for t in pollers:
-        t.join(5)
-    check(len(finished) == 4 and max(finished) - t0 < 1.0, f"shutdown_chat wakes all four within 1 s ({[round(f - t0, 2) for f in finished]})")
+        t.join(10)
+    check(len(finished) == 4 and max(finished) - t0 < 5.0, f"shutdown_chat wakes all four 15 s polls at once ({[round(f - t0, 2) for f in finished]})")
     check(all(r[0] == 200 and r[2]["events"] == [] for r in results), "the woken polls answer empty")
-    check(wait_until(lambda: http_api._pollers._value == 4, timeout=2), "poll permits returned")
+    check(wait_until(lambda: http_api._pollers._value == 4, timeout=5), "poll permits returned")
     st, _, j = api("GET", "/api/chat/status")
     check(st == 200 and j["enabled"] is False and j["identity"]["exists"] is True,
           f"D1: a fresh service after shutdown_chat starts off (enabled is never saved) (got {j})")

@@ -75,10 +75,10 @@ check(n == 3, "the harness carries pywry's three sites and all three are rewritt
 tmp = make_tmp_dir("legend-")
 (tmp / "legend.html").write_text(page, encoding="utf-8")
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+cmd = [browser, "--headless=new", "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
        f"--user-data-dir={profile}", "--dump-dom", (tmp / "legend.html").as_uri()]
 try:
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
 finally:
     shutil.rmtree(profile, ignore_errors=True)
 m = re.search(r"<pre id=\"out\">([^<]*)</pre>", r.stdout or "")

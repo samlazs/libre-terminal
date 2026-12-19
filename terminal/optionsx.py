@@ -16,7 +16,9 @@ per expiry, days to expiry converted to trading days x 252/365) on top.
 import datetime as dt
 import math
 
+from columns import UNITS
 import composite as C
+from composite.core.comparison import as_percent
 
 EXPIRY_OPTIONS = [{"label": "Nearest monthly", "value": "monthly"}, {"label": "All expiries within 60 days", "value": "60d"}]
 WINDOWS = [10, 21, 42, 63, 126]
@@ -27,17 +29,25 @@ _INDEX_ROOTS = {"SPX", "GSPC", "NDX", "RUT", "VIX", "VIXW", "XSP", "OEX", "DJX"}
 
 
 def _unpack_chain(res):
-    if isinstance(res, tuple) and len(res) == 2:
-        return res
-    return res, "yahoo"
+    if isinstance(res, tuple):
+        return res if len(res) == 3 else (*res, "")
+    return res, "yahoo", ""
+
+
+def _session_note(headers):
+    note = str(headers.get("x-terminal-fallback") or "")
+    if " - Spot AH." in note:
+        return note.split(". ", 1)[0].replace(" - Spot AH", " · Spot AH")
+    return ""
 
 
 def _chain(sym):
     def _yf():
-        rows = C.api(C.V5, "derivatives/options/chains", provider="yfinance", symbol=sym, _timeout=60) or []
+        hdrs = {}
+        rows = C.api(C.V5, "derivatives/options/chains", provider="yfinance", symbol=sym, _timeout=60, _headers_out=hdrs) or []
         if not rows:
             raise C.CompositeError(f"Yahoo Finance has no option chain for {sym}.")
-        return rows, "yahoo"
+        return rows, "yahoo", _session_note(hdrs)
 
     def run():
         hdrs = {}
@@ -45,7 +55,7 @@ def _chain(sym):
             rows = C.api(C.V5, "derivatives/options/chains", provider="cboe", symbol=sym, _timeout=60, _headers_out=hdrs) or []
             if rows:
                 prov = "yahoo_sub" if "yahoo" in str(hdrs.get("x-terminal-source") or "").lower() else "cboe"
-                return rows, prov
+                return rows, prov, _session_note(hdrs)
             return _yf()
         except C.CompositeError:
             return _yf()
@@ -117,13 +127,16 @@ def gex_by_strike(rows, spot, today):
     return dict(sorted(out.items()))
 
 
-def _rows(raw):
+def _rows(raw, provider):
+    source = {"yahoo": "yfinance", "yahoo_sub": "yfinance"}.get(provider, provider)
+    iv_unit = UNITS.get(f"derivatives_options_chains_{source}_obb", {}).get("implied_volatility")
     out = []
     for r in raw:
         k, t = r.get("strike"), str(r.get("option_type") or "").lower()
         if isinstance(k, (int, float)) and t in ("call", "put") and r.get("expiration"):
+            iv_pct = as_percent(r.get("implied_volatility"), iv_unit)
             out.append({"strike": float(k), "type": t, "oi": float(r.get("open_interest") or 0),
-                        "vol": float(r.get("volume") or 0), "iv": r.get("implied_volatility"),
+                        "vol": float(r.get("volume") or 0), "iv": None if iv_pct is None else iv_pct / 100,
                         "expiration": str(r["expiration"])[:10], "traded": r.get("last_trade_time")})
     return out
 
@@ -132,12 +145,14 @@ def gex(symbol="SPY", expiry="monthly", today=None, **_):
     sym = (C._syms(symbol, 1) or ["SPY"])[0]
     C.us_only(sym, "The U.S. option chain")
     today = today or dt.date.today()
-    raw, prov = _unpack_chain(_chain(sym))
+    raw, prov, session = _unpack_chain(_chain(sym))
+    if session:
+        raise C.CompositeError(f"{session}. Live gamma exposure unavailable.", kind="unavailable")
     chain_src = CBOE if prov == "cboe" else YAHOO
     spot = next((r.get("underlying_price") for r in raw if isinstance(r.get("underlying_price"), (int, float))), None)
     if not spot:
         raise C.CompositeError(f"The {sym} chain carries no underlying price.")
-    rows = _rows(raw)
+    rows = _rows(raw, prov)
     mode = expiry if expiry in ("monthly", "60d") else "monthly"
     exps = pick_expiries([r["expiration"] for r in rows], mode, today)
     if not exps:
@@ -262,12 +277,14 @@ def vol_cone(symbol="SPY", today=None, **_):
     note_iv = ""
     chain_prov = "yahoo"
     try:
-        raw, chain_prov = _unpack_chain(_chain(sym))
+        raw, chain_prov, session = _unpack_chain(_chain(sym))
+        if session:
+            note_iv = f" · {session} · regular-session IV"
         spot = next((r.get("underlying_price") for r in raw if isinstance(r.get("underlying_price"), (int, float))), None)
         if not spot:
             spot = closes[-1][1]
             C.note_fallback("the last daily close", "the options chain has no underlying price for the ATM implied volatility")
-        term = atm_term(_rows(raw), spot, today)
+        term = atm_term(_rows(raw, chain_prov), spot, today)
     except C.CompositeError as e:
         term, note_iv = [], f" · no implied volatility ({e})"
     if term:

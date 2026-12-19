@@ -159,6 +159,8 @@ saved = patched(fake_json({"auctions_query": AUCTIONS}))
 try:
     out = pl.auction_stress(term="10-Year", range="5Y", today=TODAY)
     check(trace(out, "Primary-dealer takedown")["x"] == ["2026-08-12"], "TIPS and unresulted auctions excluded")
+    check(out["data"][2]["name"].startswith("High–Median Spread (Tail Proxy)") and out["data"][2]["customdata"][0][0] == "10-Year",
+          "auction label and original term retained")
     check(any("proxy" in t["name"].lower() for t in out["data"]) and any("when-issued" in n for n in out["notes"]), "tail labelled a proxy")
     check(any("upstream lag" in n and "2026-08-12" in n for n in out["notes"]), "2026-08-12 is 118 days before 2026-12-08: a staleness note")
     check(out["units"] == {"dealer_takedown": "%", "bid_to_cover": "x", "tail_proxy": "bp"} and out["as_of"] == "2026-08-12", "units and as_of")

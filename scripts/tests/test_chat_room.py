@@ -416,6 +416,7 @@ def test_garbage_dropped():
 def test_dedupe_and_flood():
     r = FakeRelay().start()
     alice, _ = make_service([r], sk=SK_A)
+    alice._flood = moderation.IncomingFloodLimiter(10, 10.0, clock=lambda: 0.0)     # one 10 s window, however slow the run
     try:
         alice.enable()
         check(connected(alice, [r.url]), "alice connected")
@@ -442,6 +443,7 @@ def test_dedupe_and_flood():
     # fifteen rapid messages over fifteen one-time keys: the limiter follows the inner author
     r = FakeRelay().start()
     alice, _ = make_service([r], sk=SK_A)
+    alice._flood = moderation.IncomingFloodLimiter(10, 10.0, clock=lambda: 0.0)     # one 10 s window, however slow the run
     try:
         alice.enable()
         check(connected(alice, [r.url]), "alice connected")
@@ -560,6 +562,7 @@ def test_deletion_paths():
 def test_dm_flood_and_cap():
     r = FakeRelay().start()
     alice, _ = make_service([r], sk=SK_A)
+    alice._flood = moderation.IncomingFloodLimiter(10, 10.0, clock=lambda: 0.0)     # one 10 s window, however slow the run
     try:
         alice.enable()
         check(connected(alice, [r.url]), "alice connected")

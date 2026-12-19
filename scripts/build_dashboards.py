@@ -212,6 +212,14 @@ def load():
             # The legacy backend is optional (opt-in via --with-v4): build without its sources.
             print(f"Optional legacy V4 backend not running at {url}: building V5-only dashboards")
             defs[bid] = {}
+    from ai import cards  # noqa: PLC0415
+    try:
+        with urllib.request.urlopen(BACKENDS["v5"] + "/openapi.json", timeout=10) as r:
+            paths = json.load(r)["paths"]
+        reads = cards.schemas(defs["v5"], paths)
+    except (OSError, KeyError, ValueError):
+        reads = {}  # No GET proof, no live card binding.
+    load.reads = reads
     return defs
 
 
@@ -729,6 +737,7 @@ def build(report=False):
     # no release key either with the legacy backend: the page must not record 1.3 as applied on ids the map does not describe
     result = {"generated": stamp, "layoutRev": "" if defs.get("v4") else layout_rev(), "sections": [{"id": s, "name": n} for s, n in SECTIONS], "dashboards": out, "concepts": concepts, "columns": colspecs, "titles": titles,
               "status": {"generated": stamp, "broken": broken_rows, "keys": keys}}
+    result["cardReads"] = {k: v for k, v in getattr(load, "reads", {}).items() if ("v5", k) in wid_ep}
     local_paths.ensure()
     tmp = OUT.with_name(f"{OUT.name}.{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:

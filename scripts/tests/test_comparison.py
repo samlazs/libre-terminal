@@ -1,5 +1,6 @@
 """Offline acceptance cases for typed arithmetic and independently dated overlays."""
 
+import datetime as dt
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -81,5 +82,56 @@ crude = Observation(444 - 450, "mb", mon, period="W50", series="commercial_crude
 seasonal = replace(crude, value=-2)
 check(compare(crude, seasonal, "seasonal")["value"] == -4, "ex-SPR draw versus seasonal")
 check(compare(crude, replace(seasonal, series="total_crude"), "seasonal")["value"] is None, "different coverage suppressed")
+
+# Explicit delivery codes, preserving the two daily contract histories independently.
+bars = {"CLG27.NYM": [[fri, None, None, None, 75, None], [mon, None, None, None, 77, None]],
+        "CLH27.NYM": [[fri, None, None, None, 73, None]]}
+with patch.object(C, "_ohlc", side_effect=lambda s, start, interval: bars.get(s, [])), patch.object(C, "_meta", return_value={}):
+    delivered = C.dispatch("chart", dict(symbol="CLG27", compare="CLH27", view="indicative", period="MAX", studies=""))
+    check(delivered["as_of"] == fri and delivered["data"][0]["y"] == [2] and delivered["data"][0]["x"] == [fri],
+          "CL February 75 minus March 73 = +2 for the common date only")
+    check(delivered["layout"]["yaxis"]["ticksuffix"] == " USD/bbl" and "CLG27.NYM" in delivered["data"][0]["name"],
+          "declared unit and actual contract identifiers")
+    check("Indicative" not in str(delivered["layout"].get("annotations")), "no cross-session carry between deliveries")
+    for a, b in (("CLH27", "CLG27"), ("CLG27", "NGH27.NYM"), ("CLG27", "CL=F"), ("CLG27", "CLH27.CMX")):
+        try:
+            C.chart(a, b, view="spread")
+            check(False, f"reject mismatched contracts {a}/{b}")
+        except C.CompositeError as exc:
+            check(exc.kind == "input", f"reject wrong delivery pair before requesting {a}/{b}")
+    bars["NGG27.NYM"] = [[fri, None, None, None, 3.114, None]]
+    bars["NGH27.NYM"] = [[fri, None, None, None, 2.319, None]]
+    gas = C.chart("NGG27.NYM", "NGH27.NYM", view="spread", period="MAX", studies="")
+    check(gas["data"][0]["y"] == [0.795] and gas["layout"]["yaxis"]["ticksuffix"] == " USD/MMBtu",
+          "gas carries its own NYMEX unit")
+    bars["CLH27.NYM"] = []
+    try:
+        C.chart("CLG27.NYM", "CLH27.NYM", view="spread")
+        check(False, "missing contract must not be replaced by another month")
+    except C.CompositeError:
+        check(True, "missing delivery leg suppressed")
+
+# Friday-ending EIA weekly data in thousands of barrels. A missing prior Friday is not a one-week change.
+crude_id, spr_id = "EIA:PET.WCESTUS1.W", "EIA:PET.WCSSTUS1.W"
+inventory = []
+for y in range(2021, 2027):
+    for w in range(44, 51):
+        if (y, w) == (2024, 49):
+            continue
+        value = 450000 if w < 50 else (444000 if y == 2026 else 448000)
+        inventory.append([dt.date.fromisocalendar(y, w, 5).isoformat(), value])
+with patch.object(C, "_series", return_value=({crude_id: inventory, spr_id: [[fri, 777000]]}, {})):
+    for preset in ("crude_stocks", "crude_stocks_seasonal"):
+        report = C.dispatch("macro_chart", dict(preset=preset, since="2021"))
+        latest = next(r for r in report["results"] if r.get("week_ending") == fri)
+        check(latest["change_mn_bbl"] == -6 and latest["seasonal_change_mn_bbl"] == -2 and latest["vs_seasonal_mn_bbl"] == -4,
+              f"{preset}: commercial ex-SPR draw of 6 vs a usual draw of 2")
+        check(latest["change_sample_n"] == 4 and "4/5" in report["layout"]["annotations"][-1]["text"],
+              "missing week excluded from the matched seasonal change mean")
+    check(latest["sample_n"] == 5, "seasonal level and change can have different sample counts")
+    inventory.pop(-2)
+    latest = C.dispatch("macro_chart", dict(preset="crude_stocks", since="2021"))["results"][0]
+    check(latest["change_mn_bbl"] is None and latest["vs_seasonal_mn_bbl"] is None,
+          "missing prior week suppresses both comparisons")
 
 done("test_comparison")

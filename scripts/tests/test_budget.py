@@ -67,13 +67,15 @@ for pkg, (_ttl, bound, _att, label) in policy.items():
 
 # ---- the deadline: time_left, nesting, and fetch refusing to start with no time left
 check(contract.time_left() is None and contract.time_left(7) == 7, "no deadline: callers keep their own timeouts")
+t0 = time.monotonic()
 tok = contract.set_deadline(10)
 try:
     left = contract.time_left()
-    check(8.5 < left <= 9.0, f"10 s budget leaves ~9 s for calls (1 s kept to answer): {left:.2f}")
+    t1 = time.monotonic()
+    check(9.0 - (t1 - t0) - 1e-3 <= left <= 9.0 + 1e-6, f"10 s budget leaves 9 s for calls (1 s kept to answer): {left:.3f}")
     check(contract.time_left(3) == 3, "a shorter cap wins")
     inner = contract.set_deadline(60)
-    check(contract.time_left() <= 9.0, "a nested deadline never extends the running one")
+    check(contract.time_left() <= 9.0 + 1e-6, "a nested deadline never extends the running one")
     contract._DEADLINE.reset(inner)
 finally:
     contract._DEADLINE.reset(tok)

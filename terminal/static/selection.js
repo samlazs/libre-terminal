@@ -38,5 +38,35 @@
     });
     return result;
   }
+  // The U.S. crop balance sheet uses exports plus domestic consumption.
+  // Work only with the exact US PSD observations and units, keyed by marketing year.
+  T.psdCrops = { corn: "Corn", wheat: "Wheat", oilseed_soybean: "Oilseed, Soybean" };
+  T.psdBalance = function (rows, crop) {
+    var name = T.psdCrops[crop];
+    if (!Array.isArray(rows) || !name || rows.length !== 3 || rows.some(function (r) {
+      return r.country !== "United States" || r.commodity !== name || r.unit !== "1000 MT";
+    })) return rows;
+    var inputs = ["Ending Stocks", "Domestic Consumption", "Exports"].map(function (a) {
+      return rows.find(function (r) { return r.attribute === a; });
+    });
+    if (inputs.some(function (r) { return !r; })) return rows;
+    var ratio = { country: "United States", commodity: name, attribute: "Stocks / (domestic use + exports)", unit: "%" };
+    Object.keys(inputs[0]).forEach(function (year) {
+      var m = /^(\d{4})\/(\d{4})$/.exec(year);
+      if (!m || +m[2] !== +m[1] + 1) return;
+      var v = inputs.map(function (r) { return r[year]; });
+      if (v.every(function (x) { return Number.isFinite(x) && x >= 0; }) && v[1] + v[2] > 0)
+        ratio[year] = Math.round(10000 * v[0] / (v[1] + v[2])) / 100;
+    });
+    return rows.concat([ratio]);
+  };
+
+  T.billDocument = function (id, url) {
+    var parts = /^([1-9]\d{0,2})-(hr|s|hjres|sjres|hconres|sconres|hres|sres)-([1-9]\d{0,6})$/i.exec(id);
+    if (!parts || typeof url !== "string") return false;
+    var key = parts[1] + parts[2] + parts[3], pkg = "BILLS-" + key + "[a-z]+[0-9]*";
+    return new RegExp("^https://www\\.govinfo\\.gov/content/pkg/(" + pkg + ")/pdf/\\1\\.pdf$", "i").test(url) ||
+      new RegExp("^https://www\\.congress\\.gov/" + parts[1] + "/bills/" + parts[2] + parts[3] + "/" + pkg + "\\.pdf$", "i").test(url);
+  };
   T.selection = { anchors: anchors, entity: entity, changes: changes };
 })(window.T = window.T || {});

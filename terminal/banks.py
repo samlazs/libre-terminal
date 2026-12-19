@@ -7,6 +7,7 @@
 """
 
 import datetime as dt
+import re
 import urllib.parse
 
 import composite as C
@@ -116,8 +117,43 @@ def holding_company(symbol="JPM"):
     return inst[0]
 
 
-def bank_rssd(symbol="JPM", **_):
-    """Resolve a bank holding company ticker to its FFIEC RSSD identifier."""
+def _cert_rssd(cert):
+    """BankFind FED_RSSD identifies the insured bank. RSSDHCR is a separate relationship."""
+    cert = str(cert).strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", cert):
+        raise C.CompositeError("Enter an FDIC certificate number.", kind="input")
+
+    def run():
+        rows = _fdic("institutions", filters=f"CERT:{cert} AND ACTIVE:1",
+                     fields="NAME,CERT,ACTIVE,FED_RSSD,RSSDHCR,NAMEHCR,ASSET,REPDTE", limit=2)
+        if len(rows) != 1 or str(rows[0].get("CERT")) != cert or str(rows[0].get("ACTIVE")) != "1":
+            raise C.CompositeError(f"No unique active bank for FDIC certificate {cert}.", kind="not_covered")
+        row = rows[0]
+        rssd = str(row.get("FED_RSSD") or "").strip()
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", rssd):
+            raise C.CompositeError(f"FDIC certificate {cert} has no verified bank RSSD.", kind="not_covered")
+        parent = str(row.get("RSSDHCR") or "").strip()
+        if parent == rssd or not re.fullmatch(r"[1-9][0-9]{0,9}", parent):
+            parent = None
+        assets = C.num(row.get("ASSET"))
+        as_of = _date_us(row.get("REPDTE"))
+        return {"cert": cert, "entity_type": "insured_bank", "name": row.get("NAME"), "rssd_id": rssd,
+                "parent_rssd_id": parent, "holding_rssd_id": parent, "holding_name": row.get("NAMEHCR") if parent else None,
+                "assets_mn": assets / 1000 if as_of and assets is not None and assets >= 0 else None,
+                "as_of": as_of, "convention": "Insured bank assets in USD millions, from FDIC thousands. Holding RSSD is separate."}
+
+    got = C.cached_disk("bank_cert_rssd_" + cert, 12 * 3600, run)
+    return dict(got, sources=[FDIC_SRC])
+
+
+def bank_rssd(symbol=None, cert=None, **_):
+    """Resolve a ticker via FFIEC NIC or an insured bank certificate via FDIC, never mix the two."""
+    if cert is not None:
+        if symbol is not None:
+            raise C.CompositeError("Choose a bank ticker or an FDIC certificate, not both.", kind="input")
+        return _cert_rssd(cert)
+    if symbol is None:
+        symbol = "JPM"
     sym = str(symbol or "").strip().upper().split(",")[0]
     if not sym:
         raise C.CompositeError("Enter a bank ticker (for example JPM, BAC, WFC, C, RY).")

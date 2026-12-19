@@ -22,7 +22,7 @@ from . import providers, service, workspaces
 PING_S = 4.0
 NO_STORE = {"Cache-Control": "no-store"}
 TOKEN_HEADER = "X-LT-Turn-Token"
-_WS_ROUTE = re.compile(r"^/api/ai/workspaces/([a-z0-9_-]{4,40})(?:/(update|undo|redo|delete|to_dashboard))?$")
+_WS_ROUTE = re.compile(r"^/api/ai/workspaces/([a-z0-9_-]{4,40})(?:/(update|undo|redo|delete|to_dashboard|refresh))?$")
 
 
 def _hget(headers, name: str):
@@ -149,6 +149,9 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                 return _fail(e.code, "unauthorized" if e.code == 401 else "forbidden", str(e))
             return _ok(res)
         req = _json_body(body, headers) if method == "POST" else {}
+        if path == "/api/ai/context-preview" and method == "POST":
+            ctx = service.normalize_context(req.get("context"))
+            return _ok({"evidence": service.context_block(ctx)})
         if path == "/api/ai/status" and method == "GET":
             return _ok(_status(query))
         if path == "/api/ai/config":
@@ -173,6 +176,12 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
             if action is None and method == "GET":
                 return _ok({"workspace": workspaces.public(workspaces.get(ws_id))})
             if action and method == "POST":
+                if action == "refresh":
+                    items = workspaces.get(ws_id)["items"]
+                    item = next((it for it in items if it["id"] == req.get("item_id")), None)
+                    if not item:
+                        return _fail(404, "not_found", "Unknown workspace item.")
+                    return _ok({"data": workspaces.refresh_item(item, port)})
                 if action == "update":
                     ws = workspaces.update(ws_id, req)
                 elif action == "undo":

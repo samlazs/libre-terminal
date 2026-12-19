@@ -153,29 +153,39 @@ finally:
     c._fred, c._fred_csv = saved
 
 # ---- P2-04: a 429 from the public download is a rate limit: one request, no retry, a cooldown that honours Retry-After
-from _fixtures import fault, no_retry_delays  # noqa: E402
+import time as _time  # noqa: E402
+import types as _types  # noqa: E402
 
-for ra, want in ((45, 45.0), (5000, 600.0)):
-    fp.reset()
-    with no_retry_delays(), fault("http429", retry_after=ra) as rec:
-        try:
-            fp.observations("DGS10", start="2026-01-01")
-            e1 = None
-        except fp.FredPublicError as e:
-            e1 = e
-        n = rec.calls
-        try:
-            fp.observations("DGS2", start="2026-01-01")
-            e2 = None
-        except fp.FredPublicError as e:
-            e2 = e
-        from composite.core import http as _H  # noqa: E402
-        left = _H._cool.get(_H._cool_key(fp.CSV_URL, "fred"), 0) - c.time.monotonic()      # (the harness clears it on exit)
-    check(e1 is not None and e1.kind == "rate_limited" and n == 1, f"429 (Retry-After {ra}): rate_limited after one request, no retry ({n})")
-    check("limiting requests" in str(e1) and "did not answer" not in str(e1), f"called a rate limit, not an outage: {e1}")
-    check(rec.calls == 1 and e2 is not None and e2.kind == "rate_limited" and e2.retry_after and e2.retry_after <= want + 1e-6,
-          "during the cooldown the next series asks nothing and is rate limited too")
-    check(want - 2 <= left <= want + 1e-6, f"cooldown honours Retry-After {ra} (capped at 600): {left:.0f} s")
+from _fixtures import fault, no_retry_delays  # noqa: E402
+from composite.core import http as _H  # noqa: E402
+
+_clock = [1000.0]           # http.py reads this fake clock here, so the cooldown left is exact on a loaded machine
+_saved_time = _H.time
+_H.time = _types.SimpleNamespace(monotonic=lambda: _clock[0], sleep=lambda s: _clock.__setitem__(0, _clock[0] + max(0.0, s)),
+                                 time=_time.time)
+try:
+    for ra, want in ((45, 45.0), (5000, 600.0)):
+        fp.reset()
+        with no_retry_delays(), fault("http429", retry_after=ra) as rec:
+            try:
+                fp.observations("DGS10", start="2026-01-01")
+                e1 = None
+            except fp.FredPublicError as e:
+                e1 = e
+            n = rec.calls
+            try:
+                fp.observations("DGS2", start="2026-01-01")
+                e2 = None
+            except fp.FredPublicError as e:
+                e2 = e
+            left = _H._cool.get(_H._cool_key(fp.CSV_URL, "fred"), 0) - _clock[0]      # (the harness clears it on exit)
+        check(e1 is not None and e1.kind == "rate_limited" and n == 1, f"429 (Retry-After {ra}): rate_limited after one request, no retry ({n})")
+        check("limiting requests" in str(e1) and "did not answer" not in str(e1), f"called a rate limit, not an outage: {e1}")
+        check(rec.calls == 1 and e2 is not None and e2.kind == "rate_limited" and e2.retry_after == want,
+              f"during the cooldown the next series asks nothing and is rate limited too ({getattr(e2, 'retry_after', None)})")
+        check(left == want, f"cooldown honours Retry-After {ra} (capped at 600): {left} s")
+finally:
+    _H.time = _saved_time
 fp.reset()
 saved_obs = fp.observations
 try:

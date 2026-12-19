@@ -110,6 +110,11 @@ def _dashboards_index(path: Path) -> dict:
                 for g in d.get("groups") or []:
                     if isinstance(g, dict) and g.get("paramName") and g.get("name") in (it.get("groups") or []):
                         e["params"].add(str(g["paramName"]))
+    for wid, spec in (data.get("cardReads") or {}).items() if isinstance(data, dict) else ():
+        e = out.get(("v5", wid))
+        if e and isinstance(spec, dict):
+            e["read"] = spec
+            e["param_specs"] = [dict(rule, name=name) for name, rule in spec["params"].items()]
     return out
 
 
@@ -860,6 +865,52 @@ def _store_meta(rec: dict, x, ys: list) -> dict:
     else:
         out["binding"] = {"view": b.get("view"), "tool": b.get("tool"), "params": b.get("params") or {}, "x": x, "y": list(ys)}
     return out
+
+
+def refresh_item(item: dict, port: int | None) -> dict:
+    """Re-run a stored raw binding for display only. Recipes and joins stay dated snapshots."""
+    import mcp_server as mcp  # noqa: PLC0415
+    from . import datasets  # noqa: PLC0415
+
+    binding = item.get("binding") or {}
+    name, args = binding.get("tool"), binding.get("params")
+    if (name not in mcp.TOOLS or (name != "query_view" and not mcp.TOOLS[name][0]) or
+            not isinstance(args, dict) or item.get("kind") not in ("table", "chart") or
+            any(item.get(k) for k in ("recipe", "join_calls", "extra_series", "ref_lines"))):
+        raise WorkspaceError("This item has no single live data source.")
+    mcp._check_args(name, args)
+    rows = []
+    try:
+        data = mcp.run_tool_local(name, args, port=port, rows_out=rows)
+    except mcp.QueryError:
+        raise WorkspaceError("The source is unavailable. Showing the saved snapshot.") from None
+    if not rows or data.get("status") in ("partial", "error") or data.get("stale"):
+        raise WorkspaceError("No complete current answer. Showing the saved snapshot.")
+    fields = list(binding["y"])
+    if item["kind"] == "chart":
+        rows = [r for r in rows if not r.get("_pin")]
+        for y in fields:
+            _numeric_col(rows, y, "y_field")
+        fields += [binding["x"]] + [item[k] for k in ("label_field", "size_field") if item.get(k)]
+    if not all(any(r.get(k) is not None for r in rows) for k in fields):
+        raise WorkspaceError("Source columns changed.")
+    projected = [{k: r.get(k) for k in fields} for r in rows]
+    if any(_HTML.search(v) for r in projected for v in r.values() if isinstance(v, str)):
+        raise WorkspaceError("This answer contains markup.")
+    if item["kind"] == "table":
+        shown = projected[:MAX_TABLE_ROWS]
+        if item.get("sort_by"):
+            shown = _sort_rows(shown, item["sort_by"], item.get("sort_dir") == "desc")
+    elif item.get("chart_type") == "scatter":
+        shown = _stride(projected, MAX_SNAPSHOT_POINTS)
+    else:
+        desc = datasets.build("live", projected, data, {}).order == "desc"
+        shown = _downsample(projected, binding["y"], MAX_SNAPSHOT_POINTS, desc)
+    if len(json.dumps(shown).encode()) > MAX_SNAPSHOT_BYTES:
+        raise WorkspaceError("Refreshed data exceeds display limits.")
+    return {"rows": shown, "as_of": data.get("as_of"), "currency": data.get("currency"),
+            "sources": _sources_of(data), "points": len(projected), "rows_total": len(projected),
+            "downsampled": len(shown) < len(projected), "refetched": True}
 
 
 def _snapshot_bytes(ws: dict) -> int:

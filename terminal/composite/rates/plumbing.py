@@ -274,7 +274,7 @@ def ndfi_loans(range="5Y", today=None, **_):
 AUCTION_STALE_DAYS = 45        # every coupon term auctions at least monthly (new issue or reopening), the 20Y and 30Y included
 TERMS = ("2-Year", "3-Year", "5-Year", "7-Year", "10-Year", "20-Year", "30-Year")
 TERM_OPTIONS = [{"label": t.replace("-Year", "Y"), "value": t} for t in TERMS]
-AUCTION_FIELDS = ("auction_date,security_type,security_term,original_security_term,inflation_index_security,floating_rate,"
+AUCTION_FIELDS = ("auction_date,security_type,security_term,original_security_term,reopening,inflation_index_security,floating_rate,"
                   "high_yield,avg_med_yield,bid_to_cover_ratio,primary_dealer_accepted,comp_accepted,total_accepted")
 TAIL_NOTE = ("High minus median yield is a proxy for the auction tail: the tail proper is the high yield against the when-issued yield "
              "at 1 PM, which Fiscal Data does not publish.")
@@ -292,6 +292,7 @@ def auction_row(r):
     if total is None and btc is None and high is None:
         return None
     return {"date": str(r.get("auction_date"))[:10], "term": r.get("security_term"),
+            "original_term": r.get("original_security_term"), "reopening": r.get("reopening"),
             "dealer_takedown_pct": round(pd_acc / comp * 100, 2) if pd_acc is not None and comp else None,
             "bid_to_cover": _r(btc), "tail_proxy_bp": spread_bp(high, med)}
 
@@ -328,14 +329,17 @@ def auction_stress(term="10-Year", range="5Y", today=None, **_):
         notes.insert(0, f"No {term} auction result after {as_of}: Fiscal Data lists later auctions without results yet (upstream lag).")
     traces = [_line("Primary-dealer takedown" + _last(take, "{:.1f}%"), x, take, 0, "%{y:.1f}% of competitive accepted", kind="bar"),
               _line("Bid-to-cover" + _last(btc, "{:.2f}x"), x, btc, 1, "%{y:.2f}x", yaxis="y2"),
-              _line("Tail proxy (high - med)" + _last(tail, "{:+.1f} bp"), x, tail, 2, "%{y:+.1f} bp", yaxis="y3", kind="bar")]
+              _line("High–Median Spread (Tail Proxy)" + _last(tail, "{:+.1f} bp"), x, tail, 2, "%{y:+.1f} bp", yaxis="y3", kind="bar")]
+    for trace in traces:
+        trace["customdata"] = [[a["original_term"] or term, a["term"] or "—", a["reopening"] or "—"] for a in rows]
+        trace["hovertemplate"] = "Original %{customdata[0]} · Term %{customdata[1]} · Reopening %{customdata[2]}<br>" + trace["hovertemplate"]
     for t in traces[1:2]:
         t.update(mode="lines+markers", marker={"color": C.PALETTE[1], "size": 3.5})
     lay = C._layout(True)
     ax = {"gridcolor": C.INK["grid"], "zerolinecolor": C.INK["axis"], "automargin": True}
     lay["yaxis"].update(domain=[0.70, 1], ticksuffix="%", title={"text": "dealers", "font": {"size": 10, "color": C.PALETTE[0]}})
     lay["yaxis2"] = dict(ax, domain=[0.37, 0.63], ticksuffix="x", title={"text": "bid-to-cover", "font": {"size": 10, "color": C.PALETTE[1]}})
-    lay["yaxis3"] = dict(ax, domain=[0, 0.28], ticksuffix=" bp", zeroline=True, zerolinecolor=C.INK["muted"], title={"text": "tail proxy", "font": {"size": 10, "color": C.PALETTE[2]}})
+    lay["yaxis3"] = dict(ax, domain=[0, 0.28], ticksuffix=" bp", zeroline=True, zerolinecolor=C.INK["muted"], title={"text": "High–Median (bp)", "font": {"size": 10, "color": C.PALETTE[2]}})
     lay["annotations"] = [C._note(f"{term} nominal auctions incl. reopenings · to {as_of}")]
     return {"data": traces, "layout": lay, "sources": [SRC_FISCAL], "as_of": as_of, "notes": notes,
             "units": {"dealer_takedown": "%", "bid_to_cover": "x", "tail_proxy": "bp"},

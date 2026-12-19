@@ -8,6 +8,29 @@ window.__fcPromise = (async function (T) {
   "use strict";
   var n = 0;
   function ok(cond, what) { if (!cond) throw new Error("FAILED: " + what); n++; }
+  ok(T.discoveryFrame("yfinance_rrg_obb") && T.discoveryFrame("tmx_equity_screener_builder_obb") &&
+    !T.discoveryFrame("unknown_obb"), "only discovery frames offer shortlist actions");
+  ok(T.payoffExpiry("2027-01-15") && !T.payoffExpiry("2027-02-29") && !T.payoffExpiry("monthly"), "payoff uses real expiry dates");
+  ok(T.bankReport("ffiec_ubpr_federal_reserve_obb") && !T.bankReport("ffiec_bhcpr_federal_reserve_obb"), "CERT never drives holding reports");
+  ok(T.policyCurrency("germany") === "EUR" && T.policyCurrency("united_states") === "USD" &&
+    !T.policyCurrency("sweden"), "only covered OIS currencies, Germany maps to the ECB");
+  ok(T.pinnedCurve({ widgetId: "derivatives_futures_curve_yfinance_obb", params: { symbol: "CL" } }), "fixed WTI curve stays independent");
+  var billPdf = "https://www.govinfo.gov/content/pkg/BILLS-119hr1enr/pdf/BILLS-119hr1enr.pdf";
+  ok(T.billDocument("119-hr-1", billPdf) && !T.billDocument("119-hr-2", billPdf) &&
+    !T.billDocument("119-hr-1", billPdf.replace(".gov/", ".gov.example/")), "bill PDF must match package, bill ID and origin");
+  Object.keys(T.psdCrops).forEach(function (crop) {
+    var balance = ["Domestic Consumption", "Exports", "Ending Stocks"].map(function (attr, i) {
+      return { commodity: T.psdCrops[crop], country: "United States", attribute: attr, unit: "1000 MT",
+        "2024/2025": [80, 20, 10][i], "2025/2026": i === 1 ? null : 10, "2023/2024": 0, "2024": 2 };
+    });
+    var ratio = T.psdBalance(balance, crop)[3];
+    ok(ratio["2024/2025"] === 10 && ratio["2025/2026"] == null && ratio["2023/2024"] == null && ratio["2024"] == null,
+      crop + " stock/use needs complete, matching marketing years and positive total use");
+    balance[0].unit = "MT";
+    ok(T.psdBalance(balance, crop) === balance, "no mixed-unit ratio for " + crop);
+  });
+  ok(T.fxPair(T.policyCurrency("germany")) === "EURUSD" && T.fxPair("JPY") === "USDJPY" && !T.fxPair("SOFR"),
+    "policy to FX uses the selected currency, never a rate index");
   function cls(msg, ctx) { return T.classifyError(msg, 500, ctx || { source: "FMP", provider: "fmp" }); }
 
   // ---- redaction (H2)
@@ -648,6 +671,26 @@ window.__fcPromise = (async function (T) {
     var nasdaqIt = { uid: "sec-3", widgetId: "nasdaq_equity_filings_viewer_custom_obb", backend: "v5", params: { document_url: ["https://pdf.example/aapl.pdf"] }, groups: ["Symbol"] };
     T.S.cur = { id: "d:test-sec", name: "Test SEC", groups: [symG], tabs: [{ id: "t", name: "Filings", items: [filingsIt, headersIt, viewerIt, nasdaqIt] }] };
     T.S.tabId = "t";
+    function linkCard(id, param) {
+      return { item: { widgetId: id }, def: { widgetId: id }, node: document.createElement("div"),
+        hasParam: function (n) { return n === param; }, setParamValue: function (_, v) { this.value = v; } };
+    }
+    var spill = linkCard("imf_portwatch_disruption_sankey_imf_obb", "event_id");
+    var volume = linkCard("economy_shipping_port_volume_imf_obb", "port_code");
+    var awards = linkCard("ustreasury_recipient_awards_us_treasury_obb", "recipient_id");
+    var detail = linkCard("ustreasury_award_info_us_treasury_obb", "award_id");
+    T.S.cards = [spill, volume, awards, detail];
+    T.broadcast({}, "eventid", 324);
+    T.broadcast({}, "eventid", "LATEST");
+    ok(spill.value === "324", "spillover preserves the event and refuses a silent latest");
+    T.broadcast({}, "port_code", "port1114");
+    T.broadcast({}, "port_code", "Port of Singapore");
+    ok(volume.value === "port1114", "port selection uses the source identifier only");
+    var awardId = "CONT_IDV_15F06724A0000314_1549", recipientId = "ab4b0d9e-2a56-a67b-1fb7-b54a68b680ed-P";
+    T.broadcast({}, "award_id", awardId);
+    ok(detail.value === awardId, "USAspending award ID reaches detail");
+    T.broadcast({}, "recipient_id", recipientId);
+    ok(awards.value === recipientId && detail.value === null, "new recipient clears previous award");
     var wCtx = function (it, def) {
       return {
         item: it, def: def, backend: { id: "v5", name: "Test", url: "" }, scroller: secStage,
@@ -657,6 +700,20 @@ window.__fcPromise = (async function (T) {
         onChange: function () {}, onRemove: function () {}, relayout: function () {}
       };
     };
+    var oldAwardRequest = T.request;
+    var awardCard = T.widget(wCtx({ widgetId: detail.def.widgetId, params: { award_id: awardId }, groups: [] },
+      { widgetId: detail.def.widgetId, name: "Award summary", type: "html", endpoint: "/__award",
+        params: [{ paramName: "award_id", type: "text" }] }));
+    try {
+      awardCard.node.classList.add("max");
+      T.request = async function () { return { ok: false, status: 400, text: async function () { return "bad award"; } }; };
+      await awardCard.refresh(true);
+      ok(awardCard.node.textContent.includes("USAspending rejected") && !awardCard.node.querySelector("iframe"), "award 400 points to Award detail");
+      T.request = async function () { return { ok: true, text: async function () { return "<p>Summary</p>"; } }; };
+      await awardCard.refresh(true);
+      var awardFrame = awardCard.node.querySelector("iframe");
+      ok(awardFrame && awardFrame.srcdoc.includes("Summary") && !awardFrame.sandbox.contains("allow-same-origin"), "HTML award summary is isolated");
+    } finally { T.request = oldAwardRequest; awardCard.destroy(); awardCard.node.remove(); }
     var filingsDef = { widgetId: "sec_company_filings_sec_obb", name: "Company Filings", type: "table", endpoint: "/__test_filings",
       params: [{ paramName: "symbol", type: "text", show: true }], source: ["SEC"] };
     var headersDef = { widgetId: "sec_filing_headers_sec_obb", name: "Filing Headers", type: "table", endpoint: "/__test_headers",
@@ -1255,11 +1312,11 @@ window.__fcPromise = (async function (T) {
       ok(pxCard.effParams().target_price === 250 && pxCard.effParams().strike === 240 && pxChanges === 0, "back on AAPL, its target price and strike apply again");
       pxCard.destroy();
       var bond = { name: "Bond", paramName: "cusip", value: "037833100", resetWith: "Issuer" };
-      var scenario = { cusip: bond.value, price: 95, ytm: 5.25 };
+      var scenario = { cusip: bond.value, price: 95, ytm: 5.25, settlement: "2026-12-21" };
       var pricer = T.widget({
         item: { uid: "pricing", widgetId: "x_bond_pricer", params: scenario, groups: ["Bond"] },
         def: { widgetId: "x_bond_pricer", name: "Bond pricer", type: "markdown", endpoint: "/__test_pricer",
-          params: ["cusip", "price", "ytm"].map(function (n) { return { paramName: n, type: "text" }; }) },
+          params: ["cusip", "price", "ytm", "settlement"].map(function (n) { return { paramName: n, type: "text" }; }) },
         groupOf: function (_, n) { return n === "cusip" ? bond : null; }, groupsOf: function () { return [bond]; },
         backend: { id: "x", name: "Test", url: "" }, scroller: stage4, siblings: function () { return []; },
         onChange: function () {}, onRemove: function () {}, relayout: function () {}
@@ -1267,7 +1324,7 @@ window.__fcPromise = (async function (T) {
       ok(pricer.effParams().price === 95 && pricer.effParams().ytm === 5.25, "scenario matches saved bond");
       bond.value = "594918104";
       pricer.redrawParams("cusip");
-      ok(pricer.effParams().price == null && pricer.effParams().ytm == null && scenario.price === 95 &&
+      ok(pricer.effParams().price == null && pricer.effParams().ytm == null && pricer.effParams().settlement === scenario.settlement && scenario.price === 95 &&
         pricer.head.textContent.includes(bond.value), "new CUSIP uses TRACE sale and retitles without editing saved scenario");
       bond.value = null;
       pricer.redrawParams("cusip");
@@ -1650,6 +1707,8 @@ window.__fcPromise = (async function (T) {
       stageF.appendChild(wIframe.node);
       wIframe.refresh(true);
       var fr2 = wIframe.node.querySelector("iframe");
+      ok(wIframe.ownsFrame(fr2.contentWindow, new URL(fr2.src).origin) && !wIframe.ownsFrame(window, new URL(fr2.src).origin) &&
+        !wIframe.ownsFrame(fr2.contentWindow, "https://untrusted.invalid"), "frame selection requires both ownership and the exact origin");
       ok(fr2 && wIframe.node.querySelector(".frame-wait") !== null, "iframe card renders loading waitBox before ready message");
       window.dispatchEvent(new MessageEvent("message", { data: { type: "openbb-chart-ready" }, origin: "http://evil.example", source: fr2.contentWindow }));
       ok(wIframe.node.querySelector(".frame-wait") !== null, "onChartMsg rejects postMessage from unexpected origin");
@@ -3839,6 +3898,8 @@ window.__fcPromise = (async function (T) {
       toggle.click();
       ok(toggle.classList.contains("on") && toggle.getAttribute("aria-pressed") === "true" && q(".news-wl-count").textContent === "4/7 stories" && shown().length === 4,
         "news list: toggle shows matched and total stories");
+      ok(Array.from(card.node.querySelectorAll(".news-match:not([hidden])"), function (b) { return b.textContent; }).join() === "Heuristic,Heuristic,Heuristic,Exact",
+        "news list: only provider tags count as exact, prose and learned names are heuristic");
       checkExports();
       select.value = "chips"; select.dispatchEvent(new Event("change"));
       ok(q(".news-item.news-wl-empty") && !shown().length && q(".news-wl-count").textContent === "0/7 stories" && requests === 1,
@@ -4036,7 +4097,7 @@ window.__fcPromise = (async function (T) {
         cardview: { "d:research": { f: { flip: true, compact: false }, s: { view: "chart" } } } };
       var original = JSON.stringify(state);
       window.fetch = function (url, cfg) {
-        if (String(url).indexOf("/__research_test/") < 0) return fetch(url, cfg);
+        if (String(url).indexOf("/__research_test/") < 0 && url !== "/api/list-view/market_scatter") return fetch(url, cfg);
         requests.push(String(url));
         return Promise.resolve(new Response(JSON.stringify({ results: [], empty: "No fixture rows" }), { headers: { "Content-Type": "application/json" } }));
       };
@@ -4102,7 +4163,8 @@ window.__fcPromise = (async function (T) {
       build(sc); change("PRIVATE,XYZ"); q(".w-strip .ptabs button:first-child").click();
       name = "Leaders"; await menu("Save current…");
       ok(pref().active.x === "m1" && !/PRIVATE|symbols/.test(JSON.stringify(state) + JSON.stringify(T.getScreenContext())) &&
-        card.effParams().symbols === "PRIVATE,XYZ", "research: custom scatter symbols stay local to the live card");
+        card.effParams().symbols === "PRIVATE,XYZ" && !requests.some(function (url) { return url.includes("PRIVATE"); }),
+        "research: custom scatter symbols stay local to the live card and out of URLs");
       copyLink("MSC");
       change("OTHER,SAMPLE"); await menu("Leaders");
       ok(card.effParams().symbols === "OTHER,SAMPLE", "research: applying a template cannot replace the current custom sample");
@@ -4152,7 +4214,7 @@ window.__fcPromise = (async function (T) {
       watchlists: [{ id: "w1", name: "Tech", symbols: ["AAPL", "MSFT"] }], ui: { collapsed: { a: true } }, peers: { AAPL: ["MSFT"] } };
     var r = T.validateLayoutImport(JSON.stringify(good));
     ok(r.ok && JSON.stringify(r.summary) === JSON.stringify({ customDashboards: 1, overrides: 1, watchlists: 1 }) && !("_rev" in r.data) && !("last" in r.data) && !("v" in r.data)
-      && r.data.peers.AAPL[0] === "MSFT", "import: a valid file gives the counts and only the portable sections (no _rev)");
+      && !("peers" in r.data) && r.data.private.peers.AAPL[0] === "MSFT", "import: valid legacy counts and peers isolated from layout (no _rev)");
     ok(!T.validateLayoutImport("{oops").ok && /JSON/.test(T.validateLayoutImport("{oops").error), "import: malformed JSON is refused");
     ok(!T.validateLayoutImport('{"dashboards":{"__proto__":{"polluted":1}}}').ok && ({}).polluted === undefined, "import: a __proto__ key is refused");
     var bp = T.validateLayoutImport('{"ui":{"__proto__":{"polluted":1}}}');
@@ -4165,8 +4227,83 @@ window.__fcPromise = (async function (T) {
     ok(!T.validateLayoutImport("{" + new Array(5 * 1024 * 1024).join(" ") + "}").ok, "import: more than 5 MB is refused");
     var st = { _rev: 42, dashboards: { "user:z": { id: "user:z" } }, watchlists: [{ id: "w1", name: "Old", symbols: [] }, { id: "w2", name: "Keep", symbols: [] }], ui: { collapsed: {} } };
     T.mergeLayoutImport(st, r.data);
-    ok(st._rev === 42 && st.dashboards["user:z"] && st.dashboards["user:a"] && st.watchlists.length === 2 && st.watchlists[0].name === "Tech" && st.ui.collapsed.a === true,
+    ok(st._rev === 42 && st.dashboards["user:z"] && st.dashboards["user:a"] && !st.watchlists && st.private.watchlists.length === 2 && st.private.watchlists[0].name === "Tech" && st.ui.collapsed.a === true,
       "import: merge keeps _rev and other entries, replaces same-id watchlists");
+  })();
+
+  // A mixed legacy file, a private backup and a portable layout have different trust boundaries.
+  await (async function () {
+    var S = T.S, saved = { state: S.state, cur: S.cur, cards: S.cards, tabId: S.tabId };
+    var fetch = window.fetch, download = T.download, menu = T.menu, calls = [], card, actions, filename;
+    var stage = T.el("div", { style: { position: "fixed", width: "640px", height: "420px", top: "0" } });
+    var checkpoint = { reviewed_at_utc: "2031-09-17T11:22:33.123Z", reviewed_symbols: ["ANCHOR"] };
+    var legacy = { v: 3, _rev: 9, dashboards: { "user:a": { id: "user:a", source: "user", name: "Mine", tabs: [] } },
+      watchlist: "CANARY", watchlists: [{ id: "CANARY", name: "SECRET", symbols: ["XLIST"] }], wlsel: { "d:x:w": "CANARY" },
+      peers: { IBM: ["XPEER"] }, recent: [{ s: "RECENT", n: "Hidden", t: "stock" }], notes: { A: "NOTE" }, checkpoint: checkpoint };
+    var leak = /CANARY|SECRET|ANCHOR|2031-09|XLIST|XPEER|RECENT|NOTE|reviewed_|checkpoint|watchlists|wlsel/;
+    try {
+      S.state = legacy;
+      var mixed = T.validateLayoutImport(JSON.stringify(legacy)), restoredLegacy = { dashboards: {}, _rev: 11 };
+      T.mergeLayoutImport(restoredLegacy, mixed.data);
+      var p = T.migratePrivateState(legacy), once = JSON.stringify(legacy);
+      ok(restoredLegacy._rev === 11 && restoredLegacy.dashboards["user:a"].name === "Mine" &&
+        JSON.stringify(restoredLegacy.private) === JSON.stringify(p), "private: mixed legacy import round-trips the complete private payload");
+      ok(p.v === 1 && legacy.v === 3 && legacy._rev === 9 && !legacy.watchlists && T.migratePrivateState(legacy) === p &&
+        JSON.stringify(legacy) === once && T.sec.recent()[0].s === "RECENT", "private: idempotent migration preserves layout version, revision and recent symbols");
+      legacy.unknown = "SECRET";
+      var local = JSON.parse(T.serializeState());
+      ok(!local.unknown && local.private.notes.A === "NOTE" && local.private.checkpoint.reviewed_symbols[0] === "ANCHOR" &&
+        local.private.watchlists[0].symbols[0] === "XLIST", "private: local save projects all private sections and drops unknown root fields");
+      legacy.ui = { collapsed: { research: true }, private: { checkpoint: checkpoint } };
+      legacy.cardview = { "d:x": { w: { flip: true, checkpoint: checkpoint } } };
+      var portable = JSON.stringify(T.portableLayouts()), backup = JSON.stringify(T.privateBackup());
+      var layout = T.validateLayoutImport(portable), restore = T.validateLayoutImport(backup, true);
+      ok(!leak.test(portable) && layout.ok && layout.data.ui.collapsed.research && layout.data.cardview["d:x"].w.flip && !layout.data.private && !layout.data._rev && restore.ok && !restore.data.dashboards &&
+        !T.validateLayoutImport(backup).ok && !T.validateLayoutImport(portable, true).ok, "private: exports are disjoint and require matching import actions");
+      var target = { _rev: 17, dashboards: {}, private: { v: 1, notes: { B: "keep" } } };
+      T.mergeLayoutImport(target, layout.data);
+      ok(target.dashboards["user:a"].name === "Mine" && target.private.notes.B === "keep" && !target.private.watchlists,
+        "private: portable import leaves local data alone");
+      T.mergeLayoutImport(target, restore.data);
+      var merged = JSON.stringify(target);
+      T.mergeLayoutImport(target, restore.data);
+      ok(merged === JSON.stringify(target) && target._rev === 17 && target.private.notes.B === "keep" &&
+        Object.keys(p).every(function (k) { return k === "notes" ? target.private.notes.A === p.notes.A : JSON.stringify(target.private[k]) === JSON.stringify(p[k]); }),
+        "private: repeat restore round-trips every section, replaces whole checkpoint and retains unrelated entries");
+      ok(!T.validateLayoutImport(JSON.stringify({ ui: legacy.ui })).ok &&
+        !T.validateLayoutImport(JSON.stringify({ format: JSON.parse(portable).format, dashboards: {}, notes: {} })).ok &&
+        !T.validateLayoutImport(backup.replace('"v":1', '"v":9'), true).ok &&
+        !T.validateLayoutImport(backup.replace('"ANCHOR"', '3'), true).ok &&
+        !T.validateLayoutImport(backup.replace("2031-09-17", "2031-02-31"), true).ok,
+        "private: reject misplaced fields, unknown versions and malformed review anchors");
+      S.cur = { id: "d:x", name: "Fixture", groups: [], tabs: [{ id: "main", items: [] }] }; S.tabId = "main";
+      document.body.appendChild(stage);
+      window.fetch = function (url, opts) {
+        if (!/watchlist/.test(String(url))) return fetch(url, opts);
+        calls.push({ url: String(url), method: opts.method, body: opts.body });
+        return Promise.resolve(new Response(JSON.stringify({ results: [{ symbol: "XLIST", price: 10 }] }), { headers: { "Content-Type": "application/json" } }));
+      };
+      T.menu = function (_, items) { actions = items; };
+      T.download = function (name) { filename = name; };
+      card = T.widget({ item: { uid: "w", widgetId: "x_watchlist", backend: "x", params: {} }, backend: { id: "x", url: "" }, scroller: stage,
+        def: { widgetId: "x_watchlist", type: "table", name: "Watchlist", endpoint: "/x/watchlist", params: [], symbolList: "watchlist", data: { dataKey: "results" } },
+        groupOf: function () {}, overrides: function () { return {}; }, onChange: function () { throw new Error("list saved a change"); } });
+      S.cards = [card]; card.node.style.cssText = "width:640px;height:420px"; stage.appendChild(card.node);
+      card.refresh(true); await new Promise(function (resolve) { setTimeout(resolve, 60); });
+      ok(calls.length === 1 && calls[0].url === "/api/list-view/watchlist" && calls[0].method === "POST" &&
+        calls[0].body === '{"symbols":"XLIST"}' && card.node.textContent.includes("SECRET"), "private: quote card keeps name local and sends only symbols by same-origin POST");
+      var peers = T.lists.request({ symbolList: "peers", widgetId: "x_comps" }, {}, { symbol: "IBM", notes: "NOTE" });
+      ok(peers.url === "/api/list-view/comps" && JSON.stringify(peers.body) === '{"symbol":"IBM","peers":"XPEER"}',
+        "private: comparison request includes only subject and selected peer symbols");
+      ok(!leak.test(JSON.stringify([card.effParams(), T.getScreenContext(), T.getScreenContext({ mode: "cards", cardIds: ["w"] }),
+        T.researchLink("x_fundamental_chart", "IBM")])), "private: no list data in reusable parameters, screen, tagged AI context or Go-To");
+      card.node.querySelector('button[title^="Export:"]').click();
+      actions.find(function (a) { return a.label === "Download CSV"; }).onClick();
+      ok(filename && !leak.test(filename), "private: CSV filename never contains the personal list name");
+    } finally {
+      if (card) card.destroy();
+      stage.remove(); Object.assign(S, saved); window.fetch = fetch; T.menu = menu; T.download = download;
+    }
   })();
 
   // ---- new mnemonics

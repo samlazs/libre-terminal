@@ -17,6 +17,11 @@ rows, w, n = etfs.overlap(A, B)
 check(n == 3 and w == 10.0 and [r[0] for r in rows] == ["Y Corp", "Xco Inc", "Foo Inc"], "matched by CUSIP, ISIN, then name; overlap = 4 + 5 + 1 = 10%: " + str(rows))
 check(etfs._ident("000000000", 9) is None and etfs._ident("N/A", 3) is None, "placeholder identifiers never match")
 
+iv_row = {"expiration": "2027-01-15", "option_type": "call", "strike": 100, "implied_volatility": 0.25}
+check(ox._rows([iv_row], "cboe")[0]["iv"] == ox._rows([dict(iv_row, implied_volatility=25)], "deribit")[0]["iv"] == 0.25,
+      "source-declared IV is a fraction in analytics regardless of the input scale")
+check(ox._rows([iv_row], "deribit")[0]["iv"] == 0.0025 and ox._rows([iv_row], "unknown")[0]["iv"] is None,
+      "small percentage IV stays small and undeclared units stay blank")
 g = ox.bs_gamma(100, 100, 1.0, 0.2)
 check(abs(g - 0.0198476) < 1e-6, f"Black-Scholes gamma S=K=100, 20%, 1y: phi(0.1)/(100 x 0.2) = 0.0198476, got {g:.7f}")
 T0 = dt.date(2026, 11, 23)
@@ -77,6 +82,15 @@ try:
           f"gex with existing OI skips _nasdaq_oi ({nasdaq_called[0]}) and keeps Yahoo Finance only")
 
     # Cboe-direct chain attribution on gex_strike and vol_cone (+ Cboe omitted OI -> Nasdaq)
+    ah_note = ox._session_note({"x-terminal-fallback": "Options closed 16:00 ET - Spot AH. Live Greeks and P&L unavailable."})
+    direct_ah = ox._session_note({"x-terminal-fallback": "Regular spot - Spot AH. Live Greeks and P&L unavailable. Using regular-session spot."})
+    check(direct_ah == "Regular spot · Spot AH", f"direct Yahoo AH header triggers _session_note ({direct_ah})")
+    ox._chain = lambda sym: (list(raw_with_oi), "yahoo_sub", ah_note)
+    try:
+        ox.gex("TSTO", today=T0)
+        check(False, "GEX must not recompute suppressed gamma")
+    except c.CompositeError as exc:
+        check("Options closed 16:00 ET · Spot AH" in str(exc), "GEX discloses the mismatch")
     ox._chain = lambda sym: (list(raw_with_oi), "cboe")
     out_cboe = c.dispatch("gex_strike", {"symbol": "TSTO", "today": T0})
     check([s["name"] for s in out_cboe["sources"]] == ["Cboe"] and "Cboe IV" in out_cboe["convention"],

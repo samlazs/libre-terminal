@@ -478,7 +478,8 @@ def find_widgets(query: str, category: str = "", dashboards_path=None) -> dict:
         params = e.get("param_specs") or [{"name": p} for p in sorted(e.get("params") or ())]
         rows.append({"backend": e["backend"], "widgetId": e["widgetId"], "title": e.get("title") or e["widgetId"],
                      "dashboard": e.get("dashboard") or "", "tab": e.get("tab") or "", "category": e.get("category") or "",
-                     "view": e.get("view"), "coverage": e.get("coverage", "general"), "params": params,
+                     "view": e.get("view"), "readable": bool(e.get("read")), "units": e.get("units"),
+                     "coverage": e.get("coverage", "general"), "params": params,
                      "description": (e.get("description") or "")[:240], "score": round(score, 1)})
     return {"view": "find_widgets", "query": query[:200], "results": rows, "total_rows": len(scored), "catalog_size": len(cat),
             "truncated": len(scored) > MAX_FIND, "sources": [],

@@ -131,9 +131,11 @@ def widgets():
     comps_cols = [
         _col("name", "Company", "text", "Click a company to make it the subject of this dashboard.", pinned="left", **CLICK_SYMBOL),
         _col("symbol", "Ticker", "text", "Yahoo Finance symbol."),
+        _col("currency", "Quote CCY", "text", "Trading currency for this listing."),
+        _col("report_currency", "Report CCY", "text", "Currency of this issuer's financial statements."),
         _col("mcap_usd", "Mkt cap $bn", tip="Market capitalisation in billions of U.S. dollars (converted at the latest exchange rate).", decimalPlaces=1),
         _col("ev_usd", "EV $bn", tip="Enterprise value in billions of U.S. dollars.", decimalPlaces=1),
-        _col("pe", "P/E", tip="Price over trailing 12-month earnings. Empty when earnings are negative.", **mult),
+        _col("pe", "P/E TTM", tip="Price over trailing 12-month earnings. Empty when earnings are negative.", **mult),
         _col("fwd_pe", "Fwd P/E", tip="Price over next fiscal year's consensus earnings.", **mult),
         _col("peg", "PEG", tip="Forward P/E over EPS growth in percent (the EPS growth column: latest quarter against a year earlier). Empty when that growth is zero or negative.", decimalPlaces=2, suffix="x"),
         _col("ev_ebitda", "EV/EBITDA", tip="Enterprise value over trailing EBITDA.", **mult),
@@ -169,7 +171,8 @@ def widgets():
         _w("x_chart", "Chart", "Chart any Yahoo Finance symbol (stocks worldwide, indices, FX, futures, crypto) or FRED series (FRED:DGS10): candles with volume and 50/200-day averages, several symbols on one chart, percent change from the start, the ratio or spread of two symbols, log scale.",
            "chart", "/x/chart",
            [_p("symbol", "Symbol", "^GSPC", "Main symbol: a Yahoo Finance ticker (AAPL, 7203.T, ^GSPC, EURUSD=X, CL=F, BTC-USD) or FRED:<series id>."),
-            _p("compare", "Compare with", None, "Other symbols, comma-separated (for example ^NDX,GLD or FRED:DGS10). Ratio and Spread use the first one.", multiple=True),
+            _p("compare", "Compare with", None, "Other symbols, comma-separated (for example ^NDX,GLD or FRED:DGS10). Ratio and Spread use the first one. "
+               "For a NYMEX calendar spread, enter two deliveries of CL, NG, RB or HO, nearer first (e.g. CLG27 and CLH27).", multiple=True),
             _p("view", "Show", "price", "Price overlays keep native dates. Ratios and spreads use common dates only. Indicative adds a dated spread note within one missed weekday and 72 hours. Choose percent change "
                "or the drawdown: percent below the running high within the range (prices only).", typ="tabs",
                options=[{"label": "Price", "value": "price"}, {"label": "% change", "value": "pct"}, {"label": "Ratio", "value": "ratio"}, {"label": "Spread", "value": "spread"},
@@ -201,6 +204,8 @@ def widgets():
                       renderFn="textClass", renderFnParams={"classes": {"Alert": "neg", "Major": "strong"}}),
                  _col("items", "Items", "text", "Form 8-K item codes as filed."),
                  _col("report_date", "Event date", "dateString", "Date of the earliest event reported (the 8-K's period of report)."),
+                 _col("exhibit", "Exhibit", "text", "Look up EX-99.1 for results and Regulation FD disclosures.", hide=True, showIfAny=True),
+                 _col("primary_url", "Primary document", "text", hide=True),
                  _col("document_url", "Filing", "text", "The filing on SEC EDGAR."),
                  _col("form", "Form", "text", "8-K, or 8-K/A for an amendment.", hide=True),
                  _col("description", "Description", "text", "The primary document's description as filed.", hide=True, showIfAny=True)]),
@@ -362,7 +367,8 @@ def widgets():
         _w("x_cds_indices", "CDS Indices", "Credit default swap indices (CDX IG, HY, EM; iTraxx Main, Crossover), 5-year on-the-run: the day's notional-weighted level "
            "from swap-repository prints, with its range, trade count and changes. Index CDS only; no single-name CDS.", "table", "/x/cds_indices",
            [], "Credit", ["CFTC"], w=20, h=14, refetch=1800000,
-           cols=[_col("index", "Index", "text", pinned="left"),
+           cols=[_col("index", "Index", "text", "Click for this CDS family's history.", pinned="left", renderFn="cellOnClick",
+                      renderFnParams={"actionType": "groupBy", "groupBy": {"paramName": "family", "valueField": "family"}}),
                  _col("level", "Level", tip="Notional-weighted average of the day's new trades in the on-the-run series (the 5Y maturity with the most notional). "
                       "Spread in basis points for IG, iTraxx Main and Crossover; price in points of par for HY and EM (never shown in bp).", decimalPlaces=2),
                  _col("unit", "Unit", "text", "bp = spread in basis points; points = price per 100 of notional."),
@@ -408,10 +414,10 @@ def widgets():
                  _col("ytc", "YTC (ours)", tip="Our yield to the first call date, the call at 100 (par); same conventions as our yield. Empty on bullets and where FINRA gives no call date. Percent.", decimalPlaces=3, suffix="%"),
                  _col("ytw", "YTW (ours)", tip="Our yield to worst: the lower of our yield to maturity and to call (to maturity on a bullet). Percent.", decimalPlaces=3, suffix="%", tipField="ytw_basis"),
                  _col("ytw_basis", "YTW basis", "text", "Which redemption gives the yield to worst, or why it is not computed.", hide=True),
-                 _col("g_spread", "G-spread (bp)", tip="Nominal YTM spread (ignores call optionality). Trade-date settlement. Treasury par yield on or up to seven days before the trade, interpolated at the remaining maturity.", decimalPlaces=0, tipField="g_basis"),
+                 _col("g_spread", "Nominal YTM Spread (ignores call optionality) (bp)", tip="Nominal YTM spread (ignores call optionality). Trade-date settlement. Treasury par yield on or up to seven days before the trade, interpolated at the remaining maturity.", decimalPlaces=0, tipField="g_basis"),
                  _col("benchmark_yield", "Benchmark yield", tip="Treasury par curve (H.15) on the benchmark date, interpolated at the remaining maturity. Percent.", decimalPlaces=3, suffix="%"),
                  _col("benchmark_date", "Benchmark date", "date", "Treasury observation used for the nominal spread, on or up to seven calendar days before the last trade."),
-                 _col("g_basis", "G-spread basis", "text", "How the benchmark yield was taken: interpolated at the maturity, or the curve's end tenor (named) when the maturity lies beyond it.", hide=True),
+                 _col("g_basis", "Nominal spread basis", "text", "How the benchmark yield was taken: interpolated at the maturity, or the curve's end tenor (named) when the maturity lies beyond it.", hide=True),
                  _col("benchmark", "Benchmark", "text", "Nearest on-the-run Treasury tenor to the remaining maturity."),
                  _col("mod_duration", "Mod. duration", tip="Modified duration at our yield (years); to maturity.", decimalPlaces=2),
                  _col("convexity", "Convexity", tip="Convexity at our yield; to maturity.", decimalPlaces=1),
@@ -447,6 +453,8 @@ def widgets():
            "table", "/x/chokepoint_monitor", [], "Shipping", ["IMF PortWatch"], w=24, h=18, refetch=3600000,
            cols=[_col("chokepoint", "Chokepoint", "text", pinned="left"), _col("total", "All ships/day", decimalPlaces=1), _pct("total_1y", "vs 1Y ago", "All ships: change against the same 30 days a year earlier."),
                  _pct("total_pre", "vs 2023", "All ships: change against Jan-Oct 2023, before the Red Sea attacks."), _col("tanker", "Tankers/day", decimalPlaces=1),
+                 _col("tanker_tonnes", "Est. tanker tonnes/day", tip="IMF PortWatch estimated trade volume in metric tonnes per day, mean of observations in the latest 30 days.", decimalPlaces=0),
+                 _col("tonnes_as_of", "Tonnes through", "dateString", "Last date with an estimated tanker volume."),
                  _pct("tanker_1y", "Tankers vs 1Y", "Tankers: change against a year earlier."), _pct("tanker_pre", "Tankers vs 2023", "Tankers: change against Jan-Oct 2023."),
                  _col("container", "Containers/day", decimalPlaces=1), _pct("container_1y", "Containers vs 1Y", "Container ships: change against a year earlier."),
                  _col("dry_bulk", "Dry bulk/day", decimalPlaces=1), _pct("dry_bulk_1y", "Dry bulk vs 1Y", "Dry bulk: change against a year earlier."),
@@ -699,11 +707,12 @@ def _stage3():
            "max drawdown, beta vs the S&P 500 and return over the window.", "table", "/x/risk_stats",
            PSYM + [{"paramName": "peers", "value": None, "show": False}, _p("benchmark", "Benchmark", "SPY", "For beta."), rng],
            "Risk", ["Yahoo Finance", "FRED"], w=20, h=14, refetch=3600000, cols=risk_cols, symbolList="peers"),
-        _w("x_bond_pricer", "Bond pricer", "Price to yield (or yield to price) for the bond clicked above, settled today: accrued interest, yield to maturity, "
+        _w("x_bond_pricer", "Bond pricer", "Price to yield (or yield to price) for the bond clicked above, settled T+1 by default: accrued interest, yield to maturity, "
            "modified duration, convexity, DV01 and the price after -100, -50, +50 and +100 bp. Semiannual, 30/360, per 100 par; fixed-rate bonds; callables to maturity.",
            "markdown", "/x/bond_pricer",
            [_p("cusip", "CUSIP", None, "The bond (a click on a CUSIP above sets it)."), _p("price", "Clean price", None, "Price per 100 par; blank = last TRACE sale."),
-            _p("ytm", "Yield (%)", None, "Yield to maturity in percent; overrides the price.")],
+            _p("ytm", "Yield (%)", None, "Yield to maturity in percent; overrides the price."),
+            _p("settlement", "Settlement", None, "YYYY-MM-DD. Blank uses the next regular US business day from today in New York.")],
            "Credit", ["FINRA"], w=16, h=16, refetch=900000),
         _w("x_debt_maturity_wall", "Debt maturity wall", "Long-term debt principal due in each of the next five fiscal years and after, from the issuer's latest "
            "10-K (SEC XBRL), including debt schedule and principal maturities. U.S. filers only. The source menu links to its 10-K and 424B prospectus filings on EDGAR.",
@@ -768,7 +777,7 @@ def _plumbing():
            "(Memorandum item 17) reclassified loans; YoY is blank where its window spans the steps.",
            "chart", "/x/ndfi_loans", [], "Credit", ["FRED"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
         _w("x_auction_stress", "Treasury auction demand stress", "Per nominal coupon auction (reopenings included): primary-dealer takedown "
-           "(primary-dealer accepted / competitive accepted, %), bid-to-cover, and high minus median yield in bp, a proxy for the tail "
+           "(primary-dealer accepted / competitive accepted, %), bid-to-cover, and High–Median Spread (Tail Proxy) in bp "
            "(Fiscal Data has no when-issued yield).",
            "chart", "/x/auction_stress", [_p("term", "Term", "10-Year", "Original term of the security.", typ="tabs", options=pl.TERM_OPTIONS)],
            "Rates", ["U.S. Treasury Fiscal Data"], w=20, h=24, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "term", "kind": "param"}]),
@@ -875,7 +884,8 @@ def _credit():
            "loans and of equity, and the change over four quarters (blank across the 2025 Schedule RC-C reclassification).",
            "table", "/x/bank_ndfi_leaders", [], "Banking", ["FDIC"], w=40, h=18, refetch=3600000,
            cols=[_col("rank", "#", tip="Rank by NDFI loans.", formatterFn="int", unit="count", pinned="left"),
-                 _col("bank", "Bank", "text", "The FDIC-insured bank (not the holding company).", pinned="left"),
+                 _col("bank", "Bank", "text", "Click to look up the insured bank by FDIC certificate.", pinned="left",
+                      renderFn="cellOnClick", renderFnParams={"actionType": "groupBy", "groupBy": {"paramName": "cert", "valueField": "cert"}}),
                  _col("ndfi_bn", "NDFI loans", tip="Loans to nondepository financial institutions, USD bn: consolidated where filed, else domestic offices.", **usd_bn),
                  _col("pct_loans", "% of loans", tip="NDFI loans / net loans and leases, percent.", **pct),
                  _col("pct_equity", "% of equity", tip="NDFI loans / total equity capital, percent.", **pct),

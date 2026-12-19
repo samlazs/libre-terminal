@@ -347,14 +347,14 @@ def test_no_moderator_and_deletions():
 def test_flood_cap():
     with FakeRelay() as r:
         svc = make_service([r])
+        # the same 10 per 10 s rule on a frozen clock: all 15 fall inside one window however slowly they arrive
+        svc._flood = moderation.IncomingFloodLimiter(10, 10.0, clock=lambda: 0.0)
         try:
             burst = [msg(SK_B, f"flood {i}", created_at=NOW - 100 + i) for i in range(15)]
             dropped0 = svc.dropped
             wraps = [w(ev) for ev in burst]
-            t0 = time.monotonic()
             for ev in wraps:
                 r.add_event(ev)
-            check(time.monotonic() - t0 < 1.0, "15 messages sent within one second")
             check(wait_until(lambda: svc.dropped >= dropped0 + 5), "five dropped")
             time.sleep(0.3)
             ids = stored_ids(svc)
@@ -455,15 +455,19 @@ def test_http():
         check(st == 200 and j["pubkey"] == PK_A, f"identity imported (got {st})")
         check(wait_until(lambda: api("GET", "/api/chat/status")[2]["relays"][0]["connected"]), "connected")
         from chat import http_api
-        http_api._room_bucket.reset()
-        codes = []
-        for i in range(6):
-            st, hs, j = api("POST", "/api/chat/send", {"scope": "room", "content": f"rapid {i}"})
-            codes.append(st)
-        check(codes[:5] == [200] * 5, f"five rapid sends pass (got {codes})")
-        check(codes[5] == 429 and j["code"] == "rate_limited" and int(hs.get("retry-after", "0")) >= 1,
-              f"the sixth -> 429 rate_limited with Retry-After (got {codes[5]} {j})")
-        http_api._room_bucket.reset()
+        http_api._room_bucket._clock = lambda: 0.0      # frozen: no refill between the sends, however slowly they go
+        try:
+            http_api._room_bucket.reset()
+            codes = []
+            for i in range(6):
+                st, hs, j = api("POST", "/api/chat/send", {"scope": "room", "content": f"rapid {i}"})
+                codes.append(st)
+            check(codes[:5] == [200] * 5, f"five rapid sends pass (got {codes})")
+            check(codes[5] == 429 and j["code"] == "rate_limited" and int(hs.get("retry-after", "0")) >= 1,
+                  f"the sixth -> 429 rate_limited with Retry-After (got {codes[5]} {j})")
+        finally:
+            http_api._room_bucket._clock = time.monotonic
+            http_api._room_bucket.reset()
 
         n_sent = len(relay.received_events)
         st, _, j = api("POST", "/api/chat/mute", {"action": "hide", "event_id": "ab" * 32})

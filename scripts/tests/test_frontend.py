@@ -6,14 +6,13 @@ The page is the real index.html with every script, plus frontend_checks.js at th
 
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
 import threading
 
 from _browser import CAPTURE, REPORT, find_browser
-from _common import ROOT, check, done
+from _common import ROOT, browser_server, check, done
 
 
 browser = find_browser()
@@ -54,16 +53,16 @@ class Srv(server.ThreadingHTTPServer):
     daemon_threads = True
 
 
-s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
-httpd = Srv(("127.0.0.1", port), Handler)
+httpd = browser_server(Srv, Handler)
+port = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+cmd = [browser, "--headless=new", "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
        "--enable-precise-memory-info", "--js-flags=--expose-gc",      # heap figures for the long-session check
        f"--user-data-dir={profile}", "--virtual-time-budget=30000", "--dump-dom", f"http://127.0.0.1:{port}/__checks.html"]
 try:
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
     dom = r.stdout or ""
 finally:
     httpd.shutdown()

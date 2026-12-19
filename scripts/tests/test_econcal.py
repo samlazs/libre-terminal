@@ -253,13 +253,16 @@ async def limited(path, *a, **k):
     raise RuntimeError("Nasdaq rate limit active (HTTP 429). Cooling down for ~120s.")
 fresh()
 rb._nasdaq_cal_shift.update(measured=True)          # a 6-hour recheck that meets a rate limit: tried again in 10 minutes, not 6 hours
+import time as _time  # noqa: E402
+t_before = _time.monotonic()
 try:
     asyncio.run(rb.nasdaq_calendar_shift(limited, TODAY))
     check(False, "rate limit raised")
 except RuntimeError:
-    import time as _time
-    left = rb._nasdaq_cal_shift["next"] - _time.monotonic()
-    check(0 < left <= rb.NASDAQ_CAL_RETRY_S + 1e-6, f"rate-limited recheck retried within 10 minutes ({left:.0f} s)")
+    t_after = _time.monotonic()
+    left = rb._nasdaq_cal_shift["next"] - t_after
+    check(rb.NASDAQ_CAL_RETRY_S - (t_after - t_before) - 1e-3 <= left <= rb.NASDAQ_CAL_RETRY_S + 1e-6,
+          f"rate-limited recheck retried in 10 minutes ({left:.3f} s)")
 fresh()
 with rb._nasdaq_cal_probe:                           # another request is measuring: the last lag, no second probe
     get, asked = pages(lagging=False)

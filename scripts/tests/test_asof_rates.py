@@ -7,7 +7,7 @@ fixture is correct but whose view may answer another date (see the report of the
 import contextlib
 import datetime as dt
 
-from _common import check_as_of, done, make_tmp_dir
+from _common import check, check_as_of, done, make_tmp_dir
 
 import cds
 import composite as C
@@ -243,6 +243,9 @@ def pw(name, end, fields=("total", "tanker", "container", "dry_bulk"), ends=None
     return {f"{name}:vessels_{f}": daily((ends or {}).get(f, end), 40, 20.0) for f in fields}
 
 
+o = run("chokepoint_monitor", {}, _chokepoints=lambda: {**pw("Suez Canal", "2026-11-23"), "Suez Canal:capacity_tanker": daily("2026-11-22", 40, 150000.0)})
+r = o["results"][0]
+check(r["tanker"] == 20.2 and r["tanker_tonnes"] == 150000.2 and r["tonnes_as_of"] == "2026-11-22", "estimates dated separately from tanker counts")
 o = run("chokepoint_monitor", {}, _chokepoints=lambda: dict(pw("Strait of Hormuz", "2026-11-23"), **pw("Suez Canal", "2026-11-22")))
 check_as_of("chokepoint_monitor", o, "2026-11-23", "Hormuz is the newest")
 o = run("chokepoint_monitor", {}, _chokepoints=lambda: dict(pw("Panama Canal", "2026-11-21"), **pw("Malacca Strait", "2026-11-19")))

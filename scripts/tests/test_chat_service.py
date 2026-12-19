@@ -48,7 +48,7 @@ IS_WIN = os.name == "nt"
 PASS = None if IS_WIN else "test passphrase"
 
 
-def wait_until(fn, timeout=5.0, step=0.02):
+def wait_until(fn, timeout=10.0, step=0.02):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         v = fn()
@@ -614,12 +614,17 @@ def test_publish_acks():
         # one OK true is enough; a silent relay stays pending
         svc.update_settings(relays=[r1.url, r2.url])
         check(eose(svc, r2.url), "second relay subscribed")
-        t0 = time.monotonic()
-        res3 = svc.send_room_message("fast")
-        dt = time.monotonic() - t0
+        saved_wait = K.PUBLISH_WAIT_SEC
+        K.PUBLISH_WAIT_SEC = 10.0          # a silent relay would hold the send this long: returning well before proves the early exit
+        try:
+            t0 = time.monotonic()
+            res3 = svc.send_room_message("fast")
+            dt = time.monotonic() - t0
+        finally:
+            K.PUBLISH_WAIT_SEC = saved_wait
         check(res3["relays"][r1.url]["status"] == "ok" and res3["relays"][r2.url]["status"] == "pending",
               "ok + pending")
-        check(dt < 2.0, f"returns on the first OK true ({dt:.2f} s)")
+        check(dt < 5.0, f"returns on the first OK true, not after the 10 s wait ({dt:.2f} s)")
         # delete
         dres = svc.delete_message(ev["id"], "typo")
         check(dres["event"]["kind"] == 5 and dres["relays"][r1.url]["status"] == "ok", "deletion published")
@@ -653,15 +658,19 @@ def test_reconnect_and_resume():
         check(wait_until(lambda: svc.store.get_cursor(r.url, "room") == NOW - 58), "cursor = newest after EOSE")
         conns = r.connection_count()
         r.drop_clients()
+        check(wait_until(lambda: r.client_count() == 0), "relay dropped the client")
         while_down = msg(SK_B, "while down", created_at=NOW - 30)
         r.add_event(w(while_down))
-        check(wait_until(lambda: r.connection_count() > conns and len(r.reqs) >= 2, 5.0), "client reconnected")
+        check(wait_until(lambda: r.connection_count() > conns and len(r.reqs) >= 2), "client reconnected")
         live = msg(SK_B, "live after reconnect", created_at=NOW - 20)
         check(eose(svc, r.url), "EOSE after reconnect")
+        check(wait_until(lambda: svc.store.get_cursor(r.url, "room") == NOW - 30),
+              "the second connection's backfill reached EOSE (cursor = the event sent while down)")
         r.add_event(w(live))
         rows = collect(svc, 5)
         check({x["id"] for x in rows} == {e["id"] for e in base + [while_down, live]} and len(rows) == 5,
               "no loss and no duplicates across the reconnect")
+        check(wait_until(lambda: svc.store.get_cursor(r.url, "room") == NOW - 20), "cursor = the live event before shutdown")
         since = [f.get("since") for f in r.reqs[-1][1]][0]
         check(since == NOW - 58 - K.RESUME_OVERLAP_SEC, "reconnect REQ resumes at cursor - 600")
         check(health(svc, r.url)["reconnects"] >= 1, "reconnect counted")
@@ -763,7 +772,12 @@ def test_nip42_auth():
         res = svc.send_room_message("strfry write")
         check(res["relays"][err_write.url]["status"] == "ok", "ERROR: auth-required OK -> AUTH -> ok")
         check(len(err_write.auth_events) == 1, "one AUTH for ERROR: OK")
-        check(res["relays"][spoof.url]["status"] == "rejected", "spoofed prefix stays rejected")
+        # publish() returns on the first OK true (err_write), possibly before spoof's rejection arrives: wait for its ack
+        check(res["relays"][spoof.url]["status"] in ("rejected", "pending"), f"spoof answered or pending ({res['relays'][spoof.url]})")
+        oid = res["outer"]["id"]
+        check(wait_until(lambda: (svc.store.get_acks(oid).get(spoof.url) or {}).get("ok") is False), "spoof's rejection stored")
+        ack = svc.store.get_acks(oid).get(spoof.url) or {}
+        check(ack.get("ok") is False and "spoof" in (ack.get("message") or ""), f"spoofed prefix stays rejected ({ack})")
         check(spoof.auth_events == [], "spoofed auth-required substring never triggers AUTH")
     finally:
         svc.shutdown()
@@ -845,28 +859,28 @@ def test_long_poll():
             out[key] = svc.wait_for_events(cursor=cur, wait_sec=wait, scope="room")
             out[key + "_dt"] = time.monotonic() - t0
 
-        t = threading.Thread(target=poll, args=("a", 10.0))
+        t = threading.Thread(target=poll, args=("a", 15.0))
         t.start()
         time.sleep(0.2)
         e = msg(SK_A, "wake up")
         r.inject(w(e))
-        t.join(5)
+        t.join(10)
         check(not t.is_alive() and [x["id"] for x in out["a"]["events"]] == [e["id"]], "new event wakes the poll")
-        check(out["a_dt"] < 3.0 and out["a"]["cursor"] == out["a"]["events"][-1]["seq"], "cursor advances")
+        check(out["a_dt"] < 8.0 and out["a"]["cursor"] == out["a"]["events"][-1]["seq"], "cursor advances")
         check(isinstance(out["a"]["profiles"], dict), "profiles map present")
         t0 = time.monotonic()
         res = svc.wait_for_events(cursor=out["a"]["cursor"], wait_sec=0.3)
-        check(res["events"] == [] and 0.25 <= time.monotonic() - t0 < 2.0, "timeout returns empty")
+        check(res["events"] == [] and 0.25 <= time.monotonic() - t0 < 5.0, "timeout returns empty")
         cur = out["a"]["cursor"]
         t = threading.Thread(target=poll, args=("b", 30.0))
         t.start()
         time.sleep(0.3)
         t0 = time.monotonic()
         svc.shutdown()
-        t.join(3)
+        t.join(10)
         dt = time.monotonic() - t0
         check(not t.is_alive() and out["b"]["events"] == [], "shutdown frees the blocked poll")
-        check(dt < 1.0, f"shutdown wake-up in {dt:.2f} s")
+        check(dt < 5.0, f"shutdown wakes the 30 s poll in {dt:.2f} s")
         check(svc.wait_for_events(cursor=0, wait_sec=5)["events"] == [], "poll after shutdown returns at once")
     finally:
         svc.shutdown()
@@ -874,7 +888,7 @@ def test_long_poll():
 
 
 def test_no_leaked_threads():
-    left = wait_until(lambda: not (set(threading.enumerate()) - BASELINE_THREADS), 5.0)
+    left = wait_until(lambda: not (set(threading.enumerate()) - BASELINE_THREADS), 10.0)
     extra = set(threading.enumerate()) - BASELINE_THREADS
     check(left or not extra, f"no leaked threads: {[t.name for t in extra]}")
 

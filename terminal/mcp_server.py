@@ -633,6 +633,7 @@ def compact_payload(view: str, data: dict, *, limit: int = 100, include_figure: 
                 out["nulls_omitted"] = True
         out["total_rows"] = len(rows)
         out["truncated"] = len(rows) > limit
+        out.update(returned=len(out["results"]), total=len(rows), range=None)
     if "content" in data:
         out["content"] = data["content"]
     if fig is not None:
@@ -794,13 +795,11 @@ TOOLS = {
                     "compact": dict(_COMPACT, description="Short entries (default true)."),
                     "offset": {"type": "integer", "minimum": 0, "maximum": 10_000, "description": "Skip this many views."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Max views (default 60)."}}, [], {}),
-    "query_view": (None, "Run any audited /x/ view by name with sources, as_of, currency and notes. Chart-only views answer "
-                          "their numbers as rows too; view chart takes any FRED series as symbol FRED:<id> (e.g. FRED:UNRATE, "
-                          "compare=FRED:DGS10). Returns rows | summary + dataset id (detail).",
-                   {"view": _s("View name from list_views, e.g. comps, global_yields."),
+    "query_view": (None, "Give one view (chart supports FRED:<id>) or readable V5 card ID. Never infer global extrema from a slice.",
+                   {"card": _s("Readable widgetId.", maxLength=120), "view": _s("Name from list_views."),
                     "params": {"type": "object", "description": "View parameters as name: value.",
                                "additionalProperties": {"type": ["string", "number", "boolean"]}},
-                    "limit": _LIMIT, "include_figure": _FIGURE, "compact": _COMPACT}, ["view"], {}),
+                    "limit": _LIMIT, "include_figure": _FIGURE, "compact": _COMPACT}, [], {}),
     "company_snapshot": ("snapshot", "Company profile, quote, valuation and consensus snapshot.",
                          {"symbol": _SYMBOL}, ["symbol"], {}),
     "company_comps": ("comps", "Peer valuation table (USD): market cap, EV and multiples, peer median/mean rows.",
@@ -833,8 +832,8 @@ TOOLS = {
                      "hours": {"type": "integer", "minimum": 1, "maximum": 336, "description": "Look-back window in hours."},
                      "query": _s("Optional keywords: keep headlines whose title, excerpt or tag mention them.", maxLength=100),
                      "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Max headlines (default 25)."}}, [], {}),
-    "find_widgets": (None, "Search real terminal cards (offline) for workspace_add_card (max 12 matches).",
-                     {"query": _s("Keywords, e.g. 'yield curve', 'insider trades', 'options skew'.", maxLength=200),
+    "find_widgets": (None, "Search cards or FRED series.",
+                     {"query": _s("Keywords.", maxLength=200), "kind": _s("Default cards.", enum=["cards", "series"]),
                       "category": _s("Optional category/dashboard filter, e.g. Rates, Equity.", maxLength=80)},
                      ["query"], {}),
     "company_financials": ("financials", "Income, balance sheet or cash flow (SEC EDGAR for U.S. filers, Yahoo elsewhere).",
@@ -1099,6 +1098,9 @@ def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: b
     if name in _LOCAL_TOOLS:
         from ai import tools as ai_tools  # noqa: PLC0415  (terminal/ai/tools.py: the widget index, SEC reader, calc)
         if name == "find_widgets":
+            if args.get("kind") == "series":
+                from ai import cards  # noqa: PLC0415
+                return cards.series(args.get("query"))
             return ai_tools.find_widgets(args.get("query", ""), args.get("category") or "")
         if name == "calc" and datasets_has_refs(args):
             from ai import datasets  # noqa: PLC0415
@@ -1123,7 +1125,9 @@ def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: b
     compact = args.get("compact", True) is not False
     news_q = ""
     if name == "query_view":
-        view = check_view(args["view"])
+        if ("card" in args) == ("view" in args):
+            raise ValueError("query_view needs exactly one view or card.")
+        view = "card" if "card" in args else check_view(args["view"])
         params = args.get("params") or {}
     else:
         view, mapping = TOOLS[name][0], TOOLS[name][4]
@@ -1137,7 +1141,11 @@ def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: b
             parse_fields(args.get("fields"))                                    # bad names refused before any request
             if params.get("limit") is None:
                 params["limit"] = 5
-    data = query(view, params, port=port)
+    if "card" in args:
+        from ai import cards  # noqa: PLC0415
+        data = cards.read(args["card"], params)
+    else:
+        data = query(view, params, port=port)
     avail = []
     if name == "company_financials":
         data, avail = financials_post(data, str(args.get("statement") or "income"), compact=compact, fields=args.get("fields"))

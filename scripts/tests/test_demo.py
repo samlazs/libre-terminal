@@ -15,7 +15,6 @@ import http.server
 import json
 import re
 import shutil
-import socket
 import socketserver
 import subprocess
 import sys
@@ -24,7 +23,7 @@ import threading
 from pathlib import Path
 
 from _browser import CAPTURE, REPORT, find_browser
-from _common import ROOT, check, done
+from _common import ROOT, browser_server, check, done
 
 import build_demo as bd  # noqa: E402
 import project_check as pc  # noqa: E402
@@ -435,11 +434,8 @@ class Srv(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
-sock = socket.socket()
-sock.bind(("127.0.0.1", 0))
-port = sock.getsockname()[1]
-sock.close()
-httpd = Srv(("127.0.0.1", port), DemoHandler)
+httpd = browser_server(Srv, DemoHandler)
+port = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
 
@@ -448,7 +444,7 @@ def _run_edge(url_suffix: str, width: int, height: int, budget_ms: int) -> tuple
     cmd = [
         browser,
         "--headless=new",
-        "--disable-gpu",
+        "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling",
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-extensions",
@@ -459,7 +455,7 @@ def _run_edge(url_suffix: str, width: int, height: int, budget_ms: int) -> tuple
         f"http://127.0.0.1:{port}/libre-terminal/{url_suffix}",
     ]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
         dom = r.stdout or ""
         tail = (r.stderr or "").strip().splitlines()
     finally:

@@ -6,6 +6,7 @@ from _common import check, done
 
 import bond_math as bm
 import bonds
+import xwidgets
 import composite as c
 
 D = dt.date
@@ -32,17 +33,48 @@ bonds.enrich(r2, {"2026-06-12": [(2.0, 4.0)]})
 check(r2[0]["benchmark_date"] is None, "no stale benchmark date on reused row")
 check(r2[0]["g_spread"] is None and r2[0]["ytm"] is not None, "no par curve within 7 days of the trade: no G-spread")
 
+# 5.25% at par minus the 4.10% Treasury rate = 115 bp, even on a callable.
+widgets = xwidgets.widgets()
+cols = {col["field"]: col for col in widgets["x_bond_lookup"]["data"]["table"]["columnsDefs"]}
+check("Nominal YTM Spread (ignores call optionality)" in cols["g_spread"]["headerName"], "nominal spread label is visible")
+check(any(p["paramName"] == "settlement" for p in widgets["x_bond_pricer"]["params"]), "settlement is overridable")
+callable_row = dict(rows[0], coupon=5.25)
+bonds.enrich([callable_row], {"2026-06-12": [(2, 4.1), (10, 4.1)]})
+check(callable_row["g_spread"] == 115 and "2026-06-12" in callable_row["g_basis"] and "2026-06-15" in callable_row["g_basis"],
+      "nominal spread flags a prior benchmark, names both dates and ignores call optionality")
+
 # pricer: from a typed yield, the price is recomputed; scenarios move the price the right way
 saved = bonds._prices
 try:
     bonds._prices = lambda **kw: [{"issuer_name": "TEST CO", "coupon_rate": 5.0, "maturity_date": "2031-06-15", "coupon_type": "Fixed Plain Vanilla",
                                    "price": 100.0, "last_trade_date": "2026-06-10", "is_callable": False}]
-    md = bonds.pricer(cusip="123456AB1", today=D(2026, 6, 15))["content"]
+    for trade, settle in (("2026-06-12", "2026-06-15"), ("2026-06-18", "2026-06-22"), ("2026-07-02", "2026-07-06"),
+                          ("2026-04-02", "2026-04-06"), ("2026-11-10", "2026-11-12"), ("2026-12-31", "2027-01-04")):
+        out = bonds.pricer(cusip="123456AB1", today=D.fromisoformat(trade))
+        check("Settlement " + settle in out["content"] and "T+1" in out["content"], f"{trade}: T+1 is {settle}")
+        check(out["as_of"] == "2026-06-10", "price date remains the TRACE observation, never future settlement")
+    md = bonds.pricer(cusip="123456AB1", today=D(2026, 6, 12))["content"]
     check("| Clean price | 100.000 |" in md and "| Yield to maturity | 5.000% |" in md and "| Accrued interest | 0.0000 |" in md, "pricer from the last sale")
+    accrued = bonds.pricer(cusip="123456AB1", today=D(2026, 6, 15))["content"]
+    check("Settlement 2026-06-16" in accrued and "| Accrued interest | 0.0139 |" in accrued,
+          "one accrual day at 5% on 100 par: 2.50 / 180 = 0.0139")
     up = [line for line in md.splitlines() if line.startswith("| +100 bp")][0]
     check("-" in up.split("|")[4] and "6.000%" in up, "+100 bp: price down: " + up)
-    md2 = bonds.pricer(cusip="123456AB1", ytm="5", today=D(2026, 6, 15))["content"]
+    md2 = bonds.pricer(cusip="123456AB1", ytm="5", today=D(2026, 6, 15), settlement="2026-06-15")["content"]
+    check("Settlement 2026-06-15" in md2 and "override" in md2, "explicit settlement overrides T+1")
+    for invalid in ("2026-02-29", "2026-06-19", "2026-06-20", "2031-06-16", "yesterday"):
+        try:
+            bonds.pricer(cusip="123456AB1", settlement=invalid)
+            check(False, f"reject invalid settlement {invalid}")
+        except c.CompositeError as exc:
+            check("settlement" in str(exc).lower(), f"settlement error names the field: {invalid}")
     check("| Clean price | 100.000 |" in md2, "typed yield 5% -> price 100")
+    bonds._prices = lambda **kw: [{"cusip": "345370CR9"}]
+    try:
+        bonds.pricer(cusip="123456AB1")
+        check(False, "mismatched instrument must not be priced")
+    except c.CompositeError as exc:
+        check(exc.kind == "upstream", "provider CUSIP mismatch is an upstream error")
 finally:
     bonds._prices = saved
 

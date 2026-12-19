@@ -4,7 +4,6 @@ layer and through the real UI server; Retry-After reaches the answer; the server
 import email.utils
 import http.client
 import json
-import socket
 import threading
 import time
 
@@ -80,11 +79,9 @@ check(C.CompositeError("x", transient=True).transient and not C.CompositeError("
       "transient is derived from the kind when there is one")
 
 # ---- through the real UI server: status and error.kind per fault
-s = socket.socket()
-s.bind(("127.0.0.1", 0))
-port = s.getsockname()[1]
-s.close()
-srv = server.ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
+srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)      # port 0: the OS picks a free one, no race
+srv.daemon_threads = True
+port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
@@ -114,10 +111,20 @@ try:
     with no_retry_delays():
         for fk, want in TABLE.items():
             kw = {"retry_after": 30} if fk == "http429" else {"match": "symbol=ZZZZQ9"} if fk == "partial" else {}
+            timeouts = []
             t0 = time.monotonic()
             with fault(fk, **kw):
+                inner = C._transport
+
+                def recorded(req, timeout, context=None, _inner=inner):
+                    timeouts.append(timeout)
+                    return _inner(req, timeout, context)
+                C._transport = recorded
                 status, body = get("/x/snapshot?symbol=AAPL")
-            check(time.monotonic() - t0 < 3.5, f"{fk}: answered within the view's 3 s budget ({time.monotonic() - t0:.1f} s)")
+            took = time.monotonic() - t0
+            check(took < 8.0, f"{fk}: answered under the view's 3 s budget, far below the 45 s default ({took:.1f} s)")
+            if fk == "hang":
+                check(timeouts and max(timeouts) <= 2.5, f"hang: the source was given at most the view's budget less the reserve ({timeouts})")
             check(status == STATUS[want], f"{fk}: /x/ status {STATUS[want]} (got {status})")
             if want:
                 check(body["error"]["kind"] == want and body["error"]["retryable"] == (want in K.RETRYABLE_KINDS) and body["sources"],

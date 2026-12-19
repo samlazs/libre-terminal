@@ -117,12 +117,17 @@
     if (Array.isArray(d.tabs)) d = Object.assign({}, d, { tabs: d.tabs.map(function (t) { return Object.assign({}, t, { items: (t.items || []).map(savedItem) }); }) });
     return d;
   }
-  function serializeState() {
-    var out = Object.assign({}, S.state), dash = {};
+  function savedDashboards() {
+    var dash = {};
     Object.keys(S.state.dashboards || {}).forEach(function (id) {
       dash[id] = serializeDash(id, S.state.dashboards[id]);
     });
-    out.dashboards = dash;
+    return dash;
+  }
+  function serializeState() {
+    var out = pickSections(S.state, LAYOUT_KEYS.concat(["v", "uidrev", "_rev", "last"]));
+    out.dashboards = savedDashboards();
+    out.private = T.privateState();
     var last = lastSeen();
     if (last) out.last = last;
     return JSON.stringify(out);
@@ -174,6 +179,7 @@
   var saveNow = T.debounce(putState, 700);
   function adoptState(st) {
     S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
+    T.migratePrivateState(S.state);
     S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
     sanitizeChartPrefs(S.state);
     saveAgain = false;
@@ -1310,6 +1316,7 @@
   function validSource(item, value) {
     var i = value.indexOf(":"), b = value.slice(0, i), w = value.slice(i + 1);
     if (i <= 0) return false;
+    if (item.srcOnly && !item.srcOnly.some(function (p) { return w.includes("_" + p + "_"); })) return false;
     var mo = memberOf(item);
     if (mo && (S.concepts[mo.id].members || []).some(function (m) { return m.b + ":" + m.w === value; })) return true;
     var od = resolveDef(item.backend, item.widgetId), nd = resolveDef(b, w);
@@ -1367,7 +1374,7 @@
   function routeItem(item, onGroupChange) {
     var mo = memberOf(item), had = !!item._nocover;
     delete item._nocover;
-    if (!mo) return had;
+    if (!mo || T.pinnedCurve(item)) return had;
     var c = S.concepts[mo.id];
     if (!c.members.some(function (m) { return m.mk; })) return had;
     var sym = symbolOf(item, resolveDef(item.backend, item.widgetId));
@@ -1764,6 +1771,7 @@
       if (ref) { groupRefs.set(g, ref); paintGroups(); }
       return;
     }
+    if (g.name === "Bank") ++certRequest;
     if (!automatic && T.selection.entity(g.paramName)) pushOrigin();
     syncing.forEach(function (ctl, child) {
       if (changes.has(child) || child.syncFrom === g.name) { ctl.abort(); syncing.delete(child); }
@@ -1781,7 +1789,7 @@
         return;
       }
       var inGrp = (c.item.groups || []).indexOf(g.name) >= 0;
-      var routedConcept = !inGrp && g.paramName === "symbol" && !groupOf(c.item, g.paramName) && (function () {
+      var routedConcept = !inGrp && !T.pinnedCurve(c.item) && g.paramName === "symbol" && !groupOf(c.item, g.paramName) && (function () {
         var mo = memberOf(c.item), co = mo && S.concepts[mo.id];
         return !!(co && co.members.some(function (m) { return m.mk; }));
       })();
@@ -1871,7 +1879,40 @@
    * serve the company (a button it leaves out is not drawn). Opening one is navigation, never a layout edit.
    */
   var jumpCache = {};
+  T.pinnedCurve = function (item) {
+    return /^derivatives_futures_curve_/.test(item.widgetId) && !!(item.params && item.params.symbol) && !groupOf(item, "symbol");
+  };
+  T.policyCurrency = function (country) {
+    if (/^(euro_area|germany|france|italy|spain|netherlands|belgium|austria|portugal|ireland|greece|finland|slovakia|slovenia|estonia|latvia|lithuania|cyprus|malta|luxembourg|croatia)$/.test(country)) return "EUR";
+    return new Map([["united_states", "USD"], ["united_kingdom", "GBP"], ["canada", "CAD"], ["australia", "AUD"], ["japan", "JPY"]]).get(country);
+  };
+  T.fxPair = function (currency) {
+    return new Map([["USD", "EURUSD"], ["EUR", "EURUSD"], ["GBP", "GBPUSD"], ["CAD", "USDCAD"], ["JPY", "USDJPY"], ["AUD", "AUDUSD"]]).get(currency);
+  };
+  T.openFxPair = function (pair) {
+    if (!openDashboard("d:fx", "history-reference")) return;
+    var chart = S.cards.find(function (c) { return c.def && /^currency_price_historical_/.test(c.def.widgetId) && c.hasParam("symbol"); });
+    if (chart) chart.setParamValue("symbol", pair);
+    else T.openSecurity(pair + "=X");
+  };
   function paintJumps(box) {
+    if (S.cur && /^(d:macro-country|d:rates)$/.test(S.cur.id)) {
+      var group = S.cur.groups.find(function (g) { return g.name === "Country"; });
+      var country = group && group.value, currency = T.policyCurrency(country);
+      var pair = T.fxPair(currency);
+      function link(label, fn) { box.appendChild(el("button", { class: "btn jump", type: "button", onclick: fn }, label + " ↗")); }
+      if (country && S.cur.id === "d:macro-country") link("Rates", function () {
+        openDashboard("d:rates", "by-country", false, { Country: country });
+      });
+      if (currency && S.tabId === "by-country") link("Policy · " + (currency === "EUR" ? "ECB" : currency === "USD" ? "Fed (EFFR)" : currency), function () {
+        openDashboard("d:rates", "policy-expectations");
+        S.cards.forEach(function (c) {
+          if (c.def && /^x_policy_path(_table)?$/.test(c.def.widgetId)) c.setParamValue("currency", currency);
+        });
+      });
+      if (pair && S.tabId === "by-country") link("FX · " + pair, function () { T.openFxPair(pair); });
+      return;
+    }
     if (!S.cur || S.cur.id !== "d:eq-company") return;
     var g = S.cur.groups.filter(function (x) { return x.paramName === "symbol"; })[0];
     var sym = g && typeof g.value === "string" ? g.value.trim().toUpperCase() : "";
@@ -2009,14 +2050,97 @@
     return location.origin + location.pathname + "?goto=" + encodeURIComponent(entry.label);
   };
   /** A table cell asked to set `param` elsewhere (click a ticker, a country, a filing…). */
+  T.discoveryFrame = function (id) {
+    return /^(yfinance_(screener_builder|rrg)|tmx_equity_screener_builder)_obb$/.test(id);
+  };
+  T.payoffExpiry = function (date) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
+      new Date(date).toISOString().slice(0, 10) === date;
+  };
+
+  var certRequest = 0;
+  T.insuredBank = async function (cert) {
+    var request = ++certRequest, origin = S.cur, tab = S.tabId;
+    if (!/^[1-9]\d{0,5}$/.test(cert)) return T.toast("Enter an FDIC certificate number.");
+    try {
+      var bank = await T.requestJSON("/x/bank_rssd?cert=" + cert);
+      if (request !== certRequest || S.cur !== origin || tab !== S.tabId) return;
+      if (bank.entity_type !== "insured_bank" || bank.cert !== String(cert) || !/^[1-9]\d*$/.test(bank.rssd_id)) throw Error();
+      if (tab !== "bank-lookup" || S.cur.id !== "d:banking") openDashboard("d:banking", "bank-lookup");
+      var cards = S.cards.filter(function (c) { return c.def && T.bankReport(c.def.widgetId) && c.hasParam("rssd_id"); });
+      if (!cards.length) return T.toast("No insured-bank reports on this tab.");
+      cards.forEach(function (c) { c.setParamValue("rssd_id", bank.rssd_id); });
+      T.toast("FDIC-insured bank " + bank.name + " · CERT " + cert + " · RSSD " + bank.rssd_id +
+        (bank.holding_name ? " · Holding company " + bank.holding_name + " · RSSD " + bank.parent_rssd_id : ""));
+    } catch (e) { if (request === certRequest) T.toast("No verified active bank for CERT " + cert); }
+  };
+
   function broadcast(from, param, value, row) {
+    if (param === "cert" && S.cur && (S.cur.id === "d:banking" || (from && from.widgetId === "x_bank_ndfi_leaders"))) { T.insuredBank(value); return true; }
+    if (from && /^index_constituents_/.test(from.widgetId) && (param === "symbol" || param === "__open")) {
+      var listing = T.entities.resolve("symbol", value, row, from);
+      if (listing && listing.kind === "listing" && /\.(TO|V|NE|CN|ST|CO|HE|IC)$/.test(listing.id))
+        T.openSecurity(listing.id, null, listing.label, listing);
+      else T.toast("Index constituent · verify its exchange and listing in search.");
+      return true;
+    }
+    if (param === "bill_id" && !/^[1-9]\d{0,2}-(hr|s|hjres|sjres|hconres|sconres|hres|sres)-[1-9]\d{0,6}$/i.test(value)) {
+      T.toast("No validated congressional bill ID."); return true;
+    }
+    if (param === "eventid" || param === "event_id") {
+      if (!/^[1-9]\d*$/.test(value)) { T.toast("Select a numbered disruption event."); return true; }
+      param = "event_id"; value = String(value);
+    }
+    if (param === "port_code") {
+      if (!/^port[1-9]\d*$/i.test(value)) { T.toast("No verified IMF port ID."); return true; }
+      if (S.cur.id === "d:trade" && S.tabId === "disruptions") openDashboard("d:trade", "ports-trade-volumes");
+    }
+    if ((param === "recipient_id" && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}-[PCR]$/i.test(value)) ||
+        (param === "award_id" && !/^(CONT|ASST)_[A-Z0-9_.-]{1,200}$/i.test(value))) {
+      T.toast("No validated USAspending identifier."); return true;
+    }
+    if (param === "chart_series") {
+      var bls = from.widgetId === "economy_survey_bls_search_bls_obb";
+      var search = S.cards.find(function (c) { return c.item === from; });
+      var target = S.cards.find(function (c) {
+        return c.def && c.def.widgetId === (bls ? "economy_survey_bls_series_bls_obb" : "economy_fred_series_fred_obb");
+      });
+      if (!target || !search || !/^[A-Za-z0-9_.-]{1,64}$/.test(value)) { T.toast("No matching series card or valid series ID."); return true; }
+      target.chartSeries(value, bls && search.effParams().category);
+      return true;
+    }
+    if (param === "option_expiration") {
+      var source = S.cards.find(function (c) { return c.item === from; });
+      var symbol = source && source.effParams().symbol;
+      if (!symbol || !T.payoffExpiry(value) || !/^[A-Z^][A-Z0-9.-]*$/.test(symbol) || T.marketOf(symbol) !== "us") {
+        T.toast("Select a U.S. chain with a valid expiry for Cboe strategies."); return true;
+      }
+      if (S.cur.id !== "d:options" || S.tabId !== "strategies") openDashboard("d:options", "strategies", false, { Symbol: symbol });
+      var hitPayoff = false;
+      S.cards.forEach(function (c) {
+        if (!c.def || !/^cboe_options_(payoff|trade_optimizer)_/.test(c.def.widgetId) ||
+            !c.hasParam("expiration") || c.effParams().symbol !== symbol) return;
+        c.setParamValue("expiration", value);
+        if (/payoff/.test(c.def.widgetId)) { hitPayoff = true; c.node.scrollIntoView({ block: "center" }); }
+      });
+      T.toast(hitPayoff ? symbol + " · " + value + " · strategy expiry only" : "No matching Cboe payoff card.");
+      return true;
+    }
     if (value == null || value === "") return false;
     var ref = T.entities.resolve(param, value, row, from);
     if (param === "symbol" || param === "__open") {
       if (!ref) return false;
       value = ref.id;
       var desk = S.cur && S.cur.id;
+      if (from && /^equity_compare_peers_/.test(from.widgetId) && ref.kind === "listing") {
+        jumpTo({ dash: "d:eq-company", tab: "price-peers", group: "Symbol", value: value, entity: ref });
+        return true;
+      }
       var holding = from && /^(etf_holdings_|yfinance_funds_holdings_|etf_nport_disclosure_)/.test(from.widgetId);
+      if ((desk !== "d:etfs" && from && /^etf_search_/.test(from.widgetId)) || (holding && /^(ETF|EXCHANGE TRADED FUND)$/i.test(row && (row.type || row.asset_type || row.quote_type)))) {
+        jumpTo({ dash: "d:etfs", tab: "etf-profile", group: "Symbol", value: value, entity: ref });
+        return true;
+      }
       if (param === "__open" || holding || (desk === "d:eq-nordic" && (ref.kind !== "listing" || /\.OL$/.test(value))) ||
           (desk === "d:eq-canada" && (ref.kind !== "listing" || ref.market === "nordic")) ||
           (/^d:(eq-company|etfs|banking|filings)$/.test(desk) && ref.kind !== "listing")) {
@@ -2046,6 +2170,11 @@
     S.cards.forEach(function (c) {
       // Ungrouped symbols are independent comparisons, never implicit targets.
       if (c.item === from || !c.def || param === "symbol") return;
+      if (param === "port_code" && c.def.widgetId !== "economy_shipping_port_volume_imf_obb") return;
+      if (param === "event_id" && c.def.widgetId !== "imf_portwatch_disruption_sankey_imf_obb") return;
+      if (param === "recipient_id" && /^ustreasury_award(_info)?_us_treasury_obb$/.test(c.def.widgetId)) {
+        c.setParamValue("award_id", null); return;
+      }
       if (param === "url") {
         if (secUrlWidgets.test(c.def.widgetId) && !isSecUrl) return;
         if (c.def.widgetId === "tmx_equity_filings_viewer_obb" && isSecUrl) return;
@@ -2058,6 +2187,15 @@
       var lbl = c.item.title || (T.titleOf && T.titleOf(c.def.widgetId)) || c.def.name;
       if (lbl && targets.indexOf(lbl) < 0) targets.push(lbl);
     });
+    if (hit && /^(recipient_id|award_id|event_id|port_code|bill_id)$/.test(param)) {
+      var destCard = S.cards.find(function (c) {
+        return c.item !== from && c.def && c.hasParam(param) &&
+          (param !== "recipient_id" || /recipient_awards/.test(c.def.widgetId)) &&
+          (param !== "port_code" || /port_volume/.test(c.def.widgetId)) &&
+          (param !== "bill_id" || /bill_text/.test(c.def.widgetId));
+      });
+      if (destCard) destCard.node.scrollIntoView({ block: "center" });
+    }
     if (hit && targets.length) T.toast((/url$/i.test(param) ? "Opened in " : "Updated ") + (targets.length > 2 ? targets.slice(0, 2).join(", ") + " +" + (targets.length - 2) : targets.join(", ")));
     // nothing on this tab takes the ticker (screeners, movers, calendars): open it as the search box would (review D1)
     if (!hit && param === "symbol") { T.openSecurity(value, null, ref.label, ref); return true; }
@@ -2183,6 +2321,17 @@
   }
   function moreMenu() {
     var d = S.cur, items = [{ label: "New dashboard…", onClick: newDashboard }];
+    var company = d && d.id === "d:eq-company" && d.groups.find(function (g) { return g.paramName === "symbol"; });
+    if (company && company.value) items.push({ label: "★ Watchlist · " + company.value, onClick: function () {
+      T.research.shortlist(company.value);
+    } });
+    items.push({ label: "Active list · " + T.research.active().name, onClick: function () {
+      T.menu($("btn-more"), T.lists.all().map(function (list) {
+        return { label: (T.research.active().id === list.id ? "✓ " : "") + list.name,
+          onClick: function () { T.research.activate(list.id); } };
+      }).concat(["sep", { label: "Manage lists…", onClick: function () { T.lists.editWatchlist(T.research.active().id); } }]));
+    } });
+    items.push({ label: "Review list filings…", onClick: function () { T.research.review(); } });
     if (d) {
       items.push({ label: "Duplicate as my dashboard…", onClick: function () {
         ask("Name for the copy", d.name + " (mine)", "Duplicate").then(function (v) {
@@ -2215,22 +2364,94 @@
       }
     }
     items.push("sep");
-    items.push({ label: "Export all my layouts (JSON)", onClick: function () { T.download(T.product.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-layouts.json", JSON.stringify(S.state, null, 1), "application/json"); } });
-    items.push({ label: "Import layouts (JSON)…", onClick: importLayouts });
+    function download(suffix, data) {
+      T.download(T.product.toLowerCase().replace(/[^a-z0-9]+/g, "-") + suffix, JSON.stringify(data), "application/json");
+    }
+    items.push({ label: "Export all my layouts (JSON)", onClick: function () { download("-layouts.json", T.portableLayouts()); } });
+    items.push({ label: "Import layouts (JSON)…", onClick: function () { importLayouts(false); } });
+    items.push({ label: "Back up private data (JSON)…", onClick: function () {
+      confirmBox("This unencrypted file contains your lists, peers, recent searches, notes and review checkpoint. Keep it private.", "Download private backup")
+        .then(function (ok) { if (ok) download("-private.json", T.privateBackup()); });
+    } });
+    items.push({ label: "Restore private backup (JSON)…", onClick: function () { importLayouts(true); } });
     T.menu($("btn-more"), items);
   }
   // ---------- layout import ----------
   var IMPORT_MAX = 5 * 1024 * 1024;
-  var IMPORT_OBJ = ["dashboards", "peers", "ui", "cardview", "srcsel", "viewsel", "colsel", "libsel", "groups", "collapsed"];
-  var IMPORT_KEYS = IMPORT_OBJ.concat(["watchlists", "watchlist", "order"]);
+  var LAYOUT_KEYS = ["dashboards", "ui", "cardview", "srcsel", "viewsel", "colsel", "libsel", "groups", "collapsed", "order"];
+  var PRIVATE_KEYS = ["watchlists", "watchlist", "wlsel", "recent", "peers", "notes", "checkpoint", "checkpoints"];
+  var RESERVED = PRIVATE_KEYS.concat(["private", "reviewed_at_utc", "reviewed_symbols", "research", "activeListId"]);
+  var LAYOUT_FORMAT = "libre-terminal-layouts-v1", BACKUP_FORMAT = "libre-terminal-private-v1";
   var BAD_KEYS = ["__proto__", "constructor", "prototype"];
   function plainObj(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
-  /**
-   * A layout file (what "Export all my layouts" writes) checked before it touches the saved state: JSON only, at most
-   * 5 MB, no prototype keys anywhere, only the portable sections (never _rev), well-formed dashboards and watchlists.
-   * Returns { ok: true, data, summary: { customDashboards, overrides, watchlists } } or { ok: false, error }.
-   */
-  T.validateLayoutImport = function (rawText) {
+  function privateField(key, value) {
+    // "research" also identifies a collapsible sidebar section.
+    return RESERVED.indexOf(key) >= 0 && !(key === "research" && typeof value === "boolean");
+  }
+  function pickSections(st, keys) {
+    var out = {};
+    keys.forEach(function (k) { if (hasOwn(st, k)) out[k] = st[k]; });
+    return out;
+  }
+  // The layout version drives the pre-existing view/override migrations. Move private
+  // sections independently, in memory only until a real save, including after a 409.
+  T.migratePrivateState = function (st) {
+    var p = st.private || { v: 1 };
+    if (p.v !== 1) throw new Error("Unsupported private state version.");
+    PRIVATE_KEYS.forEach(function (k) {
+      if (!hasOwn(st, k)) return;
+      if (!hasOwn(p, k)) p[k] = st[k];
+      delete st[k];
+    });
+    if (Array.isArray(p.watchlists)) p.watchlists.forEach(function (w, i) {
+      if (plainObj(w) && !hasOwn(w, "id")) w.id = "legacy-" + i;
+    });
+    st.private = p;
+    return p;
+  };
+  T.privateState = function () { return S.state.private || T.migratePrivateState(S.state); };
+  T.privateBackup = function () {
+    return { format: BACKUP_FORMAT, private: cloneVal(pickSections(T.privateState(), ["v"].concat(PRIVATE_KEYS))) };
+  };
+  T.portableLayouts = function () {
+    var out = pickSections(S.state, LAYOUT_KEYS);
+    if (out.ui) out.ui = pickSections(out.ui, ["collapsed", "pngAttribution"]);
+    out.format = LAYOUT_FORMAT;
+    out.dashboards = savedDashboards();
+    // Do not carry runtime fields, legacy list pins, or private subtrees smuggled into preferences.
+    return JSON.parse(JSON.stringify(out, function (k, v) {
+      if (privateField(k, v) || BAD_KEYS.indexOf(k) >= 0 || k === "list") return undefined;
+      if (k === "params" && this.widgetId === "x_watchlist") return {};
+      return v;
+    }));
+  };
+  function validPrivate(p) {
+    function strings(v) { return Array.isArray(v) && v.every(function (s) { return typeof s === "string"; }); }
+    function fields(v, keys) { return plainObj(v) && Object.keys(v).every(function (k) { return keys.indexOf(k) >= 0; }); }
+    function mapOf(v, check) { return plainObj(v) && Object.keys(v).every(function (k) { return check(v[k]); }); }
+    function text(v) { return typeof v === "string"; }
+    if (!fields(p, ["v"].concat(PRIVATE_KEYS)) || p.v !== 1) return false;
+    if (hasOwn(p, "watchlist") && !text(p.watchlist)) return false;
+    if (hasOwn(p, "watchlists") && (!Array.isArray(p.watchlists) || !p.watchlists.every(function (w) {
+      return fields(w, ["id", "name", "symbols"]) && text(w.id) && w.id && BAD_KEYS.indexOf(w.id) < 0 && text(w.name) && strings(w.symbols);
+    }))) return false;
+    if (p.watchlists && new Set(p.watchlists.map(function (w) { return w.id; })).size !== p.watchlists.length) return false;
+    if (hasOwn(p, "recent") && (!Array.isArray(p.recent) || !p.recent.every(function (r) {
+      return fields(r, ["s", "n", "t"]) && text(r.s) && mapOf(r, text);
+    }))) return false;
+    if (hasOwn(p, "peers") && !mapOf(p.peers, strings)) return false;
+    if (hasOwn(p, "wlsel") && !mapOf(p.wlsel, text)) return false;
+    if (hasOwn(p, "notes") && !mapOf(p.notes, text)) return false;
+    return (p.checkpoint == null || validCheckpoint(p.checkpoint)) &&
+      (!hasOwn(p, "checkpoints") || mapOf(p.checkpoints, validCheckpoint));
+    function validCheckpoint(c) {
+      if (!fields(c, ["reviewed_at_utc", "reviewed_symbols"]) || !strings(c.reviewed_symbols)) return false;
+      var stamp = c.reviewed_at_utc;
+      return text(stamp) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(stamp) &&
+        isFinite(Date.parse(stamp)) && new Date(stamp).toISOString().slice(0, 19) === stamp.slice(0, 19);
+    }
+  }
+  T.validateLayoutImport = function (rawText, restorePrivate) {
     if (typeof rawText !== "string" || !rawText.trim()) return { ok: false, error: "The file is empty." };
     if (rawText.length > IMPORT_MAX) return { ok: false, error: "The file is larger than 5 MB." };
     var parsed;
@@ -2248,18 +2469,35 @@
       }
     })(parsed, 0);
     if (bad) return { ok: false, error: bad };
-    var data = {}, found = 0;
-    for (var i = 0; i < IMPORT_KEYS.length; i++) {
-      var k = IMPORT_KEYS[i];
-      if (!Object.prototype.hasOwnProperty.call(parsed, k) || parsed[k] == null) continue;
-      var v = parsed[k];
-      if (IMPORT_OBJ.indexOf(k) >= 0 && !plainObj(v)) return { ok: false, error: "The \"" + k + "\" section is not an object." };
-      if ((k === "watchlists" || k === "order") && !Array.isArray(v)) return { ok: false, error: "The \"" + k + "\" section is not a list." };
-      if (k === "watchlist" && typeof v !== "string") return { ok: false, error: "The \"watchlist\" section must be a string." };
-      data[k] = JSON.parse(JSON.stringify(v));
-      found++;
+    var backup = parsed.format === BACKUP_FORMAT, portable = parsed.format === LAYOUT_FORMAT;
+    if (backup !== !!restorePrivate || (!backup && !portable && hasOwn(parsed, "format"))) {
+      return { ok: false, error: "Choose a matching layout or private backup file." };
     }
-    if (!found) return { ok: false, error: "No layout data found in the file." };
+    var data = pickSections(parsed, LAYOUT_KEYS), legacy = pickSections(parsed, PRIVATE_KEYS);
+    if (backup && (!validPrivate(parsed.private) || Object.keys(parsed).some(function (k) { return k !== "format" && k !== "private"; }))) {
+      return { ok: false, error: "Invalid private backup." };
+    }
+    if (!backup && (hasOwn(parsed, "private") || (portable && Object.keys(legacy).length))) {
+      return { ok: false, error: "Private backups must be restored separately." };
+    }
+    if (backup) data.private = parsed.private;
+    if (!portable && Object.keys(legacy).length) {
+      data.private = T.migratePrivateState(legacy);
+      if (!validPrivate(data.private)) return { ok: false, error: "Invalid legacy private data." };
+    }
+    if (!Object.keys(data).length) return { ok: false, error: "No layout data found in the file." };
+    function misplaced(v) {
+      return v && typeof v === "object" && Object.keys(v).some(function (key) {
+        return privateField(key, v[key]) || misplaced(v[key]);
+      });
+    }
+    for (var i = 0; i < LAYOUT_KEYS.length; i++) {
+      var k = LAYOUT_KEYS[i];
+      if (!hasOwn(data, k)) continue;
+      if ((k === "order" ? !Array.isArray(data[k]) : !plainObj(data[k])) || misplaced(data[k])) {
+        return { ok: false, error: "Invalid layout section (" + k + ")." };
+      }
+    }
     var summary = { customDashboards: 0, overrides: 0, watchlists: 0 };
     var dk = data.dashboards ? Object.keys(data.dashboards) : [];
     for (var j = 0; j < dk.length; j++) {
@@ -2270,35 +2508,34 @@
         summary.customDashboards++;
       } else summary.overrides++;
     }
-    var wl = data.watchlists || [];
-    for (var w = 0; w < wl.length; w++) {
-      var l = wl[w];
-      if (!plainObj(l) || typeof l.id !== "string" || typeof l.name !== "string" || !Array.isArray(l.symbols)
-        || l.symbols.some(function (x) { return typeof x !== "string"; })) return { ok: false, error: "A watchlist in the file is not well formed (id, name, symbols)." };
-    }
+    var wl = (data.private && data.private.watchlists) || [];
     sanitizeChartPrefs(data);
     summary.watchlists = wl.length;
     return { ok: true, data: data, summary: summary };
   };
-  /** Merge a validated import into a state object: sections merge key by key, watchlists by id; _rev is never touched. */
+  /** Merge only validated sections. An old mixed export needs explicit confirmation in the dialog. */
   T.mergeLayoutImport = function (st, data) {
-    Object.keys(data).forEach(function (k) {
-      var v = data[k];
-      if (k === "watchlists") {
-        var cur = Array.isArray(st.watchlists) ? st.watchlists.slice() : [];
-        v.forEach(function (l) {
-          var at = -1;
-          cur.forEach(function (x, i) { if (x && x.id === l.id) at = i; });
-          if (at >= 0) cur[at] = l; else cur.push(l);
-        });
-        st.watchlists = cur;
-      } else if (plainObj(v) && plainObj(st[k])) Object.keys(v).forEach(function (kk) { st[k][kk] = v[kk]; });
-      else st[k] = v;
-    });
+    function merge(target, src, keys) {
+      keys.forEach(function (k) {
+        if (!hasOwn(src, k)) return;
+        var v = cloneVal(src[k]);
+        if (k === "watchlists") {
+          var cur = (target.watchlists || []).slice();
+          v.forEach(function (l) {
+            var at = cur.findIndex(function (x) { return x.id === l.id; });
+            if (at >= 0) cur[at] = l; else cur.push(l);
+          });
+          target.watchlists = cur;
+        } else if (k !== "checkpoint" && plainObj(v) && plainObj(target[k])) Object.assign(target[k], v);
+        else target[k] = v;
+      });
+    }
+    merge(st, data, LAYOUT_KEYS);
+    if (data.private) merge(T.migratePrivateState(st), data.private, PRIVATE_KEYS);
     st.ui = plainObj(st.ui) ? st.ui : {}; st.ui.collapsed = plainObj(st.ui.collapsed) ? st.ui.collapsed : {};
     return st;
   };
-  function importLayouts() {
+  function importLayouts(restorePrivate) {
     if (S.stateBroken) { T.toast("Your saved layout could not be read: nothing can be imported in this window.", true); return; }
     var inp = el("input", { type: "file", accept: ".json,application/json", style: { display: "none" } });
     inp.addEventListener("change", function () {
@@ -2309,12 +2546,13 @@
       var rd = new FileReader();
       rd.onerror = function () { T.toast("Import failed: the file could not be read.", true); };
       rd.onload = function () {
-        var res = T.validateLayoutImport(String(rd.result || ""));
+        var res = T.validateLayoutImport(String(rd.result || ""), restorePrivate);
         if (!res.ok) { T.toast("Import failed: " + res.error, true); return; }
         var n = res.summary;
         confirmBox("Import " + f.name + "? It holds " + n.customDashboards + " custom dashboard" + (n.customDashboards === 1 ? "" : "s") + ", "
           + n.overrides + " edited built-in dashboard" + (n.overrides === 1 ? "" : "s") + " and " + n.watchlists + " watchlist" + (n.watchlists === 1 ? "" : "s")
-          + ". Entries with the same id replace yours; everything else is kept.", "Import").then(function (ok) {
+          + (res.data.private ? ". This file includes private data. Matching lists, peer selections, notes, recent searches and review checkpoints in the file will replace yours."
+            : ". Matching layout entries will replace yours. Your private data will stay unchanged."), "Import").then(function (ok) {
           if (!ok) return;
           var rev = S.state._rev;
           T.mergeLayoutImport(S.state, res.data);
@@ -2517,12 +2755,12 @@
     return openDashboard(id);
   };
   /** Live cards on the active tab for card-level AI chat tagging. No keys, no writes. */
-  var CTX_SECRET = /key|token|secret|pass(word)?|auth/i;
+  var CTX_SECRET = /key|token|secret|pass(word)?|auth|watchlist|reviewed|checkpoint|portfolio|private|notes/i;
   function cleanCtxParams(src) {
     var p = {};
     Object.keys(src || {}).forEach(function (k) {
       var v = src[k];
-      if (CTX_SECRET.test(k) || v == null || v === "" || (typeof v === "object" && !Array.isArray(v))) return;
+      if (RESERVED.indexOf(k) >= 0 || CTX_SECRET.test(k) || v == null || v === "" || (typeof v === "object" && !Array.isArray(v))) return;
       p[k] = Array.isArray(v) ? v.slice(0, 10).map(String) : String(v).slice(0, 80);
     });
     return p;
@@ -2536,12 +2774,14 @@
       var it = c.item || {}, def = c.def || resolveDef(it.backend, it.widgetId);
       var src = c.effParams ? c.effParams() : it.params || {};
       // Research preferences and custom samples stay local. Only the Company ticker is shared.
-      if (it.widgetId === "x_market_scatter") src = {};
+      var listCard = it.widgetId === "x_watchlist" || (def && def.symbolList === "watchlist");
+      if (listCard || it.widgetId === "x_market_scatter") src = {};
+      if (it.widgetId === "x_comps" || it.widgetId === "x_peer_risk" || (def && def.symbolList === "peers")) src = { symbol: src.symbol };
       if (it.widgetId === "x_fundamental_chart") src = { symbol: src.symbol };
       var t = c.node && c.node.querySelector ? c.node.querySelector(".w-title") : null;
       var spec = {
         uid: it.uid,
-        title: t ? t.textContent : it.title || (def && def.name) || "",
+        title: listCard ? "Watchlist" : t ? t.textContent : it.title || (def && def.name) || "",
         widgetId: it.widgetId,
         backend: it.backend,
         view: ctxViewOf(def),
@@ -2568,7 +2808,7 @@
     function groupParamsFor(tabObj) {
       var out = {};
       (S.cur.groups || []).forEach(function (g) {
-        if (!g || !g.paramName || CTX_SECRET.test(g.paramName) || g.value == null || g.value === "") return;
+        if (!g || !g.paramName || RESERVED.indexOf(g.paramName) >= 0 || CTX_SECRET.test(g.paramName) || g.value == null || g.value === "") return;
         if (!tabObj || (tabObj.items || []).some(function (it) { return (it.groups || []).indexOf(g.name) >= 0; })) out[g.paramName] = String(g.value).slice(0, 80);
       });
       return out;
@@ -2977,8 +3217,7 @@
     T.lists.changed = function () {
       S.cards.forEach(function (c) {
         if (!c.def) return;
-        if (c.def.type === "newsfeed") c.newsListsChanged();
-        else if (c.def.symbolList) { c.redrawParams(); c.refresh(false); }
+        if (c.listsChanged) c.listsChanged();
       });
     };
     $("dash-filter").addEventListener("input", paintSidebar);
@@ -3046,14 +3285,30 @@
           try { return new URL(b.url).origin === event.origin; } catch (e) { return false; }
         });
         if (!okOrigin || !S.cur || !Array.isArray(S.cur.groups)) return;
-        var sym = String(d.params.symbol).trim().toUpperCase();
+        var owner = S.cards.find(function (c) { return c.ownsFrame && c.ownsFrame(event.source, event.origin); });
+        if (!owner || typeof d.params.symbol !== "string") return;
+        var sym = d.params.symbol.trim().toUpperCase();
+        if (!/^[A-Z0-9^][A-Z0-9.=^-]{0,30}(:US)?$/.test(sym)) return;
+        if (T.discoveryFrame(owner.item.widgetId)) {
+          var ref = T.entities.resolve("symbol", sym, { exchange: d.params.exchange }, owner.item);
+          if (!ref) return;
+          if (/^tmx_/.test(owner.item.widgetId) && !ref.venue && !/:US$/.test(sym)) {
+            T.toast("No verified TMX venue. Select the listing in search."); return;
+          }
+          T.menu(owner.node.querySelector(".w-tools") || owner.node, [
+            { label: "Open " + ref.id + " · " + T.sec.where(ref.id), onClick: function () { T.openSecurity(ref.id, null, null, ref); } },
+            { label: "★ Watchlist · " + ref.id, onClick: function () { T.research.shortlist(ref.id); } }
+          ]);
+          return;
+        }
         var tab = curTab();
         var g = S.cur.groups.filter(function (x) { return x.paramName === "symbol" && tab && tab.items.some(function (it) { return (it.groups || []).indexOf(x.name) >= 0; }); })[0]
           || S.cur.groups.filter(function (x) { return x.paramName === "symbol"; })[0];
         if (sym && g && g.value !== sym) setGroup(g, sym, event.source);
       });
       if (!sr.ok) stateUnusable(st && st.detail);                                  // 503: unreadable, nothing restored
-      else if (st && st.dashboards) S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
+      else if (plainObj(st)) S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
+      T.migratePrivateState(S.state);
       var restored = sr.headers.get("X-State-Notice");
       if (restored) { try { notice(decodeURIComponent(restored)); } catch (e) { /* malformed header */ } }
       S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};

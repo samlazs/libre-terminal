@@ -8,7 +8,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -326,11 +325,8 @@ class Srv(server.ThreadingHTTPServer):
     daemon_threads = True
 
 
-sock = socket.socket()
-sock.bind(("127.0.0.1", 0))
-port = sock.getsockname()[1]
-sock.close()
-httpd = Srv(("127.0.0.1", port), Handler)
+httpd = Srv(("127.0.0.1", 0), Handler)          # port 0: the OS picks a free one, no race
+port = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
 cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",

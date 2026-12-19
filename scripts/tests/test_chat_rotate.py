@@ -40,7 +40,7 @@ PK_A, PK_B, PK_C, PK_D = (crypto.get_public_key(k).hex() for k in (SK_A, SK_B, S
 PASS = None if os.name == "nt" else "test passphrase"
 
 
-def wait_until(fn, timeout=8.0, step=0.02):
+def wait_until(fn, timeout=15.0, step=0.02):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         v = fn()
@@ -57,7 +57,7 @@ def make_service(relays, sk, **settings):
     return svc
 
 
-def connected(svc, urls, timeout=8.0):
+def connected(svc, urls, timeout=15.0):
     def ok():
         h = {x["url"]: x for x in svc.relay_health()}
         return all(h.get(u, {}).get("connected") and h.get(u, {}).get("eose") for u in urls)
@@ -160,9 +160,25 @@ def test_rotation():
         # a rotate DM from a non-owner is ignored
         evil = R.new_room_secret()
         evil_code = R.encode_invite(evil, "Desk", owner=PK_C)
+        # Filing the DM precedes processing its rotation tag. Wait for the
+        # latter before changing the trust fixture, and for the async self-copy
+        # before counting wraps destined for the removed member.
+        processed = threading.Event()
+        on_rotate = bob._on_room_rotate
+
+        def observed_rotate(*args):
+            result = on_rotate(*args)
+            processed.set()
+            return result
+
+        bob._on_room_rotate = observed_rotate
+        prior = len(wraps_to(r, PK_C))
         carol.send_dm(PK_B, "we moved", extra_tags=[[K.ROOM_ROTATE_TAG, rid, R.seal_rotation(secret, evil_code)]])
         check(wait_until(lambda: by_text(bob, "dmreq", "we moved") or by_text(bob, "dm", "we moved")),
               "carol's DM arrives")
+        check(processed.wait(15), "bob processed the non-owner rotation")
+        bob._on_room_rotate = on_rotate
+        check(wait_until(lambda: len(wraps_to(r, PK_C)) > prior), "relay has carol's self-copy")
         evil_id = R.derive_private_room(evil, "Desk").room_id
         check(entry(bob, evil_id) is None and not entry(bob, rid)["read_only"], "a rotation from a non-owner is ignored")
         # an owner learned only from an in-room claim (owner_at > 0) never moves anyone: the claim could be backdated
@@ -228,7 +244,6 @@ def test_rotation():
         check(old_sub in [sid for sid, _f in dave._build_subscriptions(r.url)], "a member who was not moved still is")
         check(wait_until(lambda: r.closes.count(old_sub) >= 2), "the moved members CLOSE the old room's REQ")
 
-        time.sleep(0.3)
         check(len(wraps_to(r, PK_C)) == carol_wraps, "the removed member receives no rotate DM")
         check(entry(carol, new_id) is None, "carol is not in the new room")
         check(entry(dave, new_id) is None and not entry(dave, rid)["read_only"],
@@ -309,6 +324,6 @@ if __name__ == "__main__":
     test_http()
     leaked = wait_until(lambda: not [t for t in threading.enumerate() if t not in BASELINE_THREADS and t.is_alive()]
                         or None, 10)
-    check(leaked is not False and not [t for t in threading.enumerate() if t not in BASELINE_THREADS and t.is_alive()],
-          "no leaked threads")
+    extra = [t for t in threading.enumerate() if t not in BASELINE_THREADS and t.is_alive()]
+    check(leaked is not False and not extra, f"no leaked threads {[t.name for t in extra]}")
     done("test_chat_rotate")

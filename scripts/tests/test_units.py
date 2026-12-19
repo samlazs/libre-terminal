@@ -9,7 +9,7 @@ import xwidgets
 from composite.core import contract as K
 
 # ---- the registry: shape, closed units, real views
-check(K.UNITS == ("pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text"),
+check(K.UNITS == ("tonnes_per_day", "pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text"),
       "the closed unit list")
 check(set(K.UNIT_MEANING) == set(K.UNITS), "every unit has its meaning written out")
 bad = [(v, c, d) for v, cols in K.COLUMNS.items() for c, d in cols.items()
@@ -36,7 +36,7 @@ check(num_cols >= 195 and len(seen_views) >= 21, f"the lint saw the /x/* number 
 
 # ---- the registry agrees with what each table's format already says (a fraction is never declared percent, or back)
 FORMAT_UNIT = {"fraction": "fraction", "percent": "pct", "bp": "bp", "x": "x"}
-X_KIND_UNIT = {"USD bn": "usd_bn", "USD mn": "usd", "count": "count", "ccy": "ccy", "ccy mn": "ccy", "index": "index", "per100": "usd"}
+X_KIND_UNIT = {"tonnes/day": "tonnes_per_day", "USD bn": "usd_bn", "USD mn": "usd", "count": "count", "ccy": "ccy", "ccy mn": "ccy", "index": "index", "per100": "usd"}
 clash = []
 for wid, w in xw.items():
     view = str(w.get("endpoint") or "").split("/x/")[-1]
@@ -174,7 +174,7 @@ check(abs(six["ytm"] - 5.35) < 0.0005 and six["benchmark_yield"] == 4.1 and six[
       f"benchmark 4.10% interpolated between 5Y and 7Y, G-spread 125 bp ({six['benchmark_yield']}, {six['g_spread']})")
 check(six["benchmark"] == "7Y" and "not the G-spread" in K.column_unit("bond_lookup", "benchmark")[1],
       "the nearest tenor (7Y; 7Y alone would give 115 bp) is kept for reference and declared as not the G-spread's benchmark")
-check(six["g_basis"] == "interpolated at the maturity", f"g_basis interpolated ({six['g_basis']})")
+check(six["g_basis"] == "interpolated at the maturity · earlier benchmark 2026-06-12 vs trade 2026-06-15", f"g_basis interpolated ({six['g_basis']})")
 # beyond the curve (40Y bond, curve ends at 30Y): the 30Y yield, said so; never a silent flat extrapolation
 far = {"coupon": 5.5, "price": 100.0, "maturity": "2066-06-15", "last_trade": "2026-06-15", "coupon_type": "Fixed Plain Vanilla", "callable": "no"}
 bonds.enrich([far], {"2026-06-12": [(1 / 12, 4.3), (30.0, 4.8)]})

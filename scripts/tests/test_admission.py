@@ -3,7 +3,6 @@ and state never wait for a slot, HEAD never runs a view, /api/services reports t
 
 import http.client
 import json
-import socket
 import threading
 import time
 
@@ -13,12 +12,9 @@ import composite as C
 import server
 
 server.log = lambda _msg: None
-s = socket.socket()
-s.bind(("127.0.0.1", 0))
-port = s.getsockname()[1]
-s.close()
-srv = server.ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
+srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)      # port 0: the OS picks a free one, no race
 srv.daemon_threads = True
+port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 HOST = f"127.0.0.1:{port}"
 
@@ -65,19 +61,26 @@ def slow_view(**_):
 
 saved = dict(C.ROUTES)
 C.ROUTES["board"] = slow_view
-server.X_WAIT = 1.5                       # same rule, shorter wait for the test
+server.X_WAIT = 3.0                       # same rule, shorter wait for the test
 results = []
 
 
-def call():
-    results.append(req("GET", "/x/board?symbols=" + str(time.time())))
+def call(i):
+    r = req("GET", f"/x/board?symbols={i}")
+    with lock:
+        results.append(r)
 
 
-ts = [threading.Thread(target=call) for _ in range(40)]
+ts = [threading.Thread(target=call, args=(i,)) for i in range(40)]
 try:
     for t in ts:
         t.start()
-    time.sleep(0.5)
+    end = time.monotonic() + 10           # wait until the 24 slots are taken (however slowly the threads get going)
+    while time.monotonic() < end:
+        with lock:
+            if running[0] == 24 and threading.active_count() >= 40:
+                break
+        time.sleep(0.02)
     with lock:
         now_running = running[0]
     t0 = time.perf_counter()
@@ -88,11 +91,16 @@ try:
     st_svc, svc, _ = req("GET", "/api/services")
     st_page, _, _ = req("GET", "/")
     ms_rest = (time.perf_counter() - t0) * 1000
+    with lock:
+        still_running = running[0]
     check(now_running == 24, f"24 views run at once ({now_running})")
-    check(st_state in (200, 503) and ms_state < 300, f"GET /api/state answers in {ms_state:.0f} ms with 40 views in flight")
-    check(st_cfg == 200 and st_svc == 200 and st_page == 200 and ms_rest < 900, f"config, services and the page answer at once ({ms_rest:.0f} ms)")
+    check(still_running == 24, f"the 24 views still hold their slots while the page and state answer ({still_running})")
+    wait_ms = server.X_WAIT * 1000
+    check(st_state in (200, 503) and ms_state < 2500 < wait_ms, f"GET /api/state answers in {ms_state:.0f} ms with 40 views in flight (no slot wait)")
+    check(st_cfg == 200 and st_svc == 200 and st_page == 200 and ms_rest < 2500 < wait_ms,
+          f"config, services and the page answer without waiting for a slot ({ms_rest:.0f} ms)")
     check(isinstance(svc.get("ui_threads"), int) and svc["ui_threads"] >= 40 and svc["x_slots"]["max"] == 24, f"/api/services reports ui_threads ({svc.get('ui_threads')})")
-    deadline = time.monotonic() + 15      # the 16 waiting past X_WAIT answer 503 (each 1.5 s after it arrived)
+    deadline = time.monotonic() + 20      # the 16 waiting past X_WAIT answer 503 (each 3 s after it arrived)
     while time.monotonic() < deadline:
         with lock:
             n503 = sum(1 for r in results if r[0] == 503)
