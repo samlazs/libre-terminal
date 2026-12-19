@@ -679,6 +679,7 @@ def _stage3():
     import optionsx
     import risk
     import valuation
+    import stress_test as stress
     rng = _p("range", "Window", "1Y", "Look-back window.", typ="tabs", options=[{"label": k, "value": k} for k in risk.RANGES])
     frq = _p("freq", "Frequency", "auto", "Auto: daily when every symbol closes in the same market, else Friday closes (mixed time zones, FX, crypto).", options=risk.FREQ_OPTIONS)
     risk_cols = [_col("symbol", "Symbol", "text", pinned="left", **OPEN_SYMBOL),
@@ -689,6 +690,20 @@ def _stage3():
                  _col("ret_1y", "Return", tip="Price change over the window (distributions not included), percent.", decimalPlaces=1, suffix="%"),
                  _col("periods", "Periods", tip="Return periods used (common dates).", formatterFn="int", hide=True)]
     return [
+        _w("x_portfolio_stress", "Selkie Portfolio Stress Test", "Historical normalized investment paths, drawdowns, correlations and portfolio risk. Choose up to 60 tickers; weights and dates are shared across analysis modes.", "chart", "/x/portfolio_stress",
+           [_p("symbols", "Tickers", "SPY,BTC-USD", "Comma-separated Yahoo tickers (up to 60). The first ticker is the rolling-correlation benchmark."),
+            _p("weights", "Weights (%)", "", "Blank = equal weight; otherwise one percentage per ticker, totaling 100."),
+            _p("scenario", "Scenario", "covid", options=stress.PRESET_OPTIONS),
+            _p("start", "Start override", None, "Override preset start; required for Custom.", typ="date"),
+            _p("end", "End override", None, "Override preset end; required for Custom.", typ="date"),
+            _p("baseline", "Baseline start", None, "Pre-crisis start; blank = three years before scenario.", typ="date"),
+            _p("capital", "Initial value", "100"),
+            _p("rebalance", "Rebalance", "hold", options=[{"label":"Buy and hold","value":"hold"},{"label":"Monthly","value":"monthly"},{"label":"Every period","value":"each"}]),
+            _p("basis", "Return basis", "price", options=[{"label":"Price","value":"price"},{"label":"Total return","value":"total"}]),
+            _p("freq", "Frequency", "daily", options=[{"label":"Daily common closes","value":"daily"},{"label":"Weekly common closes","value":"weekly"}]),
+            _p("analysis", "Analysis", "performance", options=[{"label":v,"value":k} for k,v in stress.MODES.items()]),
+            _p("rolling", "Rolling periods", "30", options=[{"label":v,"value":v} for v in ("30","60","90")])],
+           "Risk", YAHOO, w=40, h=32, raw=True, refetch=3600000, runButton=True),
         _w("x_correlation", "Cross-asset correlation", "Correlation of returns between the symbols over the window: daily on common dates when all close in one market, "
            "else Friday closes (mixed time zones, FX, crypto), as the note says.", "chart", "/x/correlation",
            [_p("symbols", "Symbols", risk.DEFAULT, "Yahoo Finance tickers, comma separated (up to 20)."), frq],

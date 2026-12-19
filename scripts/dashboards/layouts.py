@@ -719,5 +719,6 @@ DASHBOARDS = [
                         # Stage 3 3a: how the main assets move together, and their risk over the same window (the former Correlation & Risk tab)
                         [X("correlation", 20, 18), W("x:risk_stats", 20, 18, wid="x_risk_stats")]]),
         T("Fama-French", auto=["famafrench/factors", "famafrench/us_portfolio_returns", "famafrench/*"]),
+        T("Portfolio Stress Test", rows=[[X("portfolio_stress", 40, 32)]]),
     ]),
 ]

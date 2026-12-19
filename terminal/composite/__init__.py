@@ -349,6 +349,7 @@ LATE_VIEWS = {
     "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),
     "etf_overlap": ("etfs", "etf_overlap"), "gex_strike": ("optionsx", "gex"), "vol_cone": ("optionsx", "vol_cone"),
+    "portfolio_stress": ("stress_test", "stress_test"),
     "correlation": ("risk", "correlation"), "risk_stats": ("risk", "risk_stats"), "fx_rate_diff": ("risk", "fx_rate_diff"),
     "econ_calendar": ("econcal", "calendar"), "earnings_calendar": ("earncal", "calendar"),
     "key_developments": ("keydev", "key_developments"), "heatmap": ("heatmap", "heatmap"),
