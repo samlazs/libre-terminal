@@ -20,6 +20,7 @@ import concurrent.futures as _cf
 import contextvars
 import datetime as dt
 import email.utils
+import functools
 import html
 import math
 import re
@@ -119,7 +120,7 @@ LOW = ("tikr", "stocktwits", "blockspace", "motley fool", "fool.com", "zacks", "
        "coinpedia", "u.today", "stock traders daily", "traders union", "beincrypto", "moneycheck", "aktiencheck", "finanztrends", "der aktionär", "deraktionaer", "boerse-express")
 LOW_DOMAINS = ("fool.com", "247wallst.com", "simplywall.st", "insidermonkey.com", "stocktwits.com", "blockspace.media",
                "tipranks.com", "thestreet.com", "zacks.com", "tikr.com", "marketbeat.com", "seekingalpha.com")
-OFFICIAL_DOMAINS = ("gov", "ecb.europa.eu", "europa.eu", "bankofengland.co.uk", "boj.or.jp", "bankofcanada.ca", "snb.ch", "riksbank.se",
+OFFICIAL_DOMAINS = ("ecb.europa.eu", "europa.eu", "bankofengland.co.uk", "boj.or.jp", "bankofcanada.ca", "snb.ch", "riksbank.se",
                     "bundesbank.de", "destatis.de", "ons.gov.uk", "opec.org", "iea.org", "imf.org", "bis.org", "statcan.gc.ca", "mof.go.jp")
 
 
@@ -129,6 +130,9 @@ _FEED_FAIL = C.LRUDict()           # url -> monotonic time of the last failure (
 _FEED_ERR = C.LRUDict()            # url -> last error text
 _lock = threading.Lock()
 _pool = _cf.ThreadPoolExecutor(max_workers=12, thread_name_prefix="news")
+# Isolate the optional blocking client so a stalled request cannot consume the feed pool.
+_yahoo_pool = _cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="ticker-news")
+_YAHOO_TIMEOUT = 3.0
 
 
 def _ptime(s):
@@ -257,12 +261,13 @@ def gnews_url(q, lang="en-US", country="US"):
 def _publisher_tier(name, url=""):
     n = (name or "").lower()
     try:
-        host = (urllib.parse.urlsplit(url or "").hostname or "").rstrip(".")
+        parsed = urllib.parse.urlsplit(url or "")
+        host = (parsed.hostname or "").rstrip(".") if parsed.scheme in ("http", "https") else ""
     except ValueError:
         host = ""
     if any(p in n for p in LOW) or any(host == d or host.endswith("." + d) for d in LOW_DOMAINS):
         return 4
-    if any(host == d or host.endswith("." + d) for d in OFFICIAL_DOMAINS):
+    if host.endswith(".gov") or any(host == d or host.endswith("." + d) for d in OFFICIAL_DOMAINS):
         return 1
     if any(p in n for p in PRESS):
         return 2
@@ -514,7 +519,7 @@ def equity_subject(sym):
         if key == prof.get("sector") or key.lower() in str(prof.get("industry") or "").lower():
             drivers.insert(0, (label, ts, False))
     feeds = WIRES + home[3]
-    query_name = (names or identity["terms"] or [base])[0]
+    query_name = (identity["terms"] or [name or full])[0]
     q = f'"{query_name}"'
     if base in identity["case_terms"] and base != query_name.upper():
         q += " OR " + base
@@ -522,13 +527,11 @@ def equity_subject(sym):
     queries = [(q, home[1], home[2])]
     display = (names[0] if names else base) + f" ({full})"
 
-    def primary():
-        out = []
-        if home[0] == "us" and not suf:
-            out += _sec_8k(base)
-        if home[0] == "ca":
-            out += _tmx_releases(base)
-        return out + _yahoo_ticker(full)
+    primary = None
+    if home[0] == "us" and not suf:
+        primary = functools.partial(_sec_8k, base)
+    elif home[0] == "ca":
+        primary = functools.partial(_tmx_releases, base)
     return Subject("eq:" + full, display, **identity,
                    drivers=drivers, feeds=feeds, queries=queries, primary=primary, home=home[0])
 
@@ -634,10 +637,23 @@ YAHOO_UNKNOWN = "Yahoo Finance · publisher unavailable"
 
 def _yahoo_ticker(sym):
     """Prefer attributed ticker stories. RSS remains available without the optional client."""
-    def run():
+    def stories():
         import yfinance as yf
+        ticker = yf.Ticker(sym)
+        try:
+            return ticker.get_news(count=30)
+        except (AttributeError, TypeError):  # older clients expose only the property
+            return ticker.news
+
+    def run():
+        future = _yahoo_pool.submit(stories)
+        try:
+            rows = future.result(timeout=max(0.05, C.time_left(_YAHOO_TIMEOUT)))
+        except Exception as exc:  # noqa: BLE001 - use the composite negative cache before RSS fallback
+            future.cancel()
+            raise C.CompositeError("Yahoo ticker news unavailable", transient=True) from exc
         items = []
-        for row in yf.Ticker(sym).news or []:
+        for row in rows or []:
             story = row.get("content") or row
             title = _text(story.get("title"))
             date = _ptime(story.get("pubDate"))
@@ -694,6 +710,10 @@ def _clean_title(t, publisher):
 def collect(subj, feed_ids, queries=True):
     """Every item from the subject's feeds, primary sources and Google News queries, tagged with its source and tier."""
     jobs = {}
+    if subj.primary:
+        jobs[_submit(subj.primary)] = "issuer"
+    if subj.equity:
+        jobs[_submit(_yahoo_ticker, subj.key.removeprefix("eq:"))] = "yahoo"
     for fid in feed_ids:
         f = FEEDS.get(fid)
         if f:
@@ -701,7 +721,6 @@ def collect(subj, feed_ids, queries=True):
     if queries:
         for q, lang, gl in subj.queries:
             jobs[_submit(fetch, gnews_url(q, lang, gl), 900, True)] = "gnews"
-    prim = _submit(subj.primary) if subj.primary else None
     out, used = [], set()
     deadline = time.monotonic() + max(0.1, C.time_left(30.0))       # never past the view's own budget
     try:
@@ -713,6 +732,10 @@ def collect(subj, feed_ids, queries=True):
                 print(f"[news] feed {fid} failed: {type(e).__name__}", file=sys.stderr)
                 continue
             for it in items:
+                if fid in ("issuer", "yahoo"):
+                    out.append(it)
+                    used.add(it["feed"])
+                    continue
                 if fid == "gnews":
                     tier = _publisher_tier(it["publisher"], it["publisher_url"])
                     pub = it["publisher"] or "Google News"
@@ -727,13 +750,6 @@ def collect(subj, feed_ids, queries=True):
         pending = [jobs[f] for f in jobs if not f.done()]
         if pending:
             print(f"[news] feeds timed out: {', '.join(sorted(set(pending)))}", file=sys.stderr)
-    if prim is not None:
-        try:
-            for it in prim.result(timeout=max(0.1, deadline - time.monotonic())):
-                out.append(it)
-                used.add(it.get("feed"))
-        except Exception as e:  # noqa: BLE001
-            print(f"[news] primary feed failed: {type(e).__name__}", file=sys.stderr)
     if subj.equity:
         # Google often lists a syndicated story under Yahoo itself. Use exact titles only,
         # so the same mill cannot re-enter as an unidentified tier-3 copy.

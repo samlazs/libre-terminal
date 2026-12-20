@@ -2,6 +2,7 @@
 
 import datetime as dt
 import math
+import threading
 from unittest.mock import Mock, patch
 
 from _common import check, done
@@ -126,11 +127,14 @@ check(all(news._publisher_tier("", u) == 1 for u in ("https://sec.gov/a", "https
       "official host or subdomain")
 check(all(news._publisher_tier("", u) == 3 for u in ("https://badimf.org", "https://sec.gov.example.org", "https://imf.org@evil.test",
       "https://example.org/a.gov?next=imf.org", "https://[bad")), "a substring or malformed URL cannot confer official status")
+check(all(news._publisher_tier("", u) == 3 for u in ("https://gov", "ftp://sec.gov", "//imf.org", "file://ecb.europa.eu")),
+      "official attribution requires an HTTP(S) host and a domain below .gov")
 with patch.dict("sys.modules", {"yfinance": None}), patch.object(news, "fetch", return_value=news.parse_feed(rss)):
     via_rss = news._yahoo_ticker("EXAMPLE")
 check([(i["publisher"], i["tier"]) for i in via_rss] == [("Reuters", 2), ("Yahoo Finance · publisher unavailable", 3)],
       "Yahoo RSS source retained, missing publisher disclosed")
 ticker = Mock()
+ticker.return_value = Mock(spec=["news"])
 with patch.dict("sys.modules", {"yfinance": Mock(Ticker=ticker)}):
     ticker.return_value.news = [{"content": {"title": "AAPL stock earnings " + str(i), "provider": {"displayName": p},
                                 "pubDate": NOW.isoformat(), "canonicalUrl": {"url": "https://example.org/story"}}}
@@ -139,7 +143,7 @@ with patch.dict("sys.modules", {"yfinance": Mock(Ticker=ticker)}):
 check(len(via_yf) == 11 and via_yf[0]["publisher"] == "Reuters" and via_yf[0]["tier"] == 2 and via_yf[0]["date"] == NOW,
       "ticker feed recovers provider, tier and date")
 relay = [dict(it(i["title"], "Yahoo Finance", 3, 1), publisher_url="https://finance.yahoo.com") for i in via_yf]
-with patch.object(apple, "primary", return_value=via_yf), patch.object(news, "fetch", return_value=relay):
+with patch.object(apple, "primary", return_value=[]), patch.object(news, "_yahoo_ticker", return_value=via_yf), patch.object(news, "fetch", return_value=relay):
     combined, _ = news.collect(apple, [])
 check(all(r["tier"] == 4 for r in combined if r["title"] == via_yf[1]["title"]), "recovered tier follows a Yahoo reprint through Google")
 check(news._publisher_tier("", "https://www.tikr.com/news/story") == 4, "an unattributed mill cannot hide behind its URL")
@@ -152,6 +156,34 @@ for mode in ("top", "monitor"):
     for topic in (mkt, apple):
         clean = news.rank(topic, via_yf, mode=mode, now=NOW)
         check(len(clean) == 1 and clean[0]["source"] == "Reuters", f"{mode} {topic.key}: mills excluded before clustering")
+client = Mock()
+client.get_news.return_value = ticker.return_value.news
+with patch.dict("sys.modules", {"yfinance": Mock(Ticker=Mock(return_value=client))}), patch.object(news, "fetch", return_value=[]):
+    history = news._yahoo_ticker("HISTORY")
+    check(client.get_news.call_args == ((), {"count": 30}) and history == via_yf, "request 30 stories for older reprints")
+    client.get_news.side_effect = RuntimeError("provider down")
+    for _ in range(2):
+        news._yahoo_ticker("BACKOFF")
+    check(client.get_news.call_count == 2, "negative cache suppresses repeated provider failures")
+
+with patch.object(news._yahoo_pool, "submit") as submit, patch.object(news, "fetch", return_value=[]) as fallback:
+    submit.return_value.result.side_effect = TimeoutError
+    news._yahoo_ticker("TIMEOUT")
+    news._yahoo_ticker("TIMEOUT")
+    check(0 < submit.return_value.result.call_args.kwargs["timeout"] <= 3 and submit.call_count == 1 and fallback.call_count == 2,
+          "bounded wait with RSS fallback and timeout backoff")
+
+for symbol, issuer in (("SLOW", "_sec_8k"), ("SLOW.TO", "_tmx_releases")):
+    release = threading.Event()
+    filing = it("Issuer release", "Issuer", 1, 1, issuer)
+    with patch.object(news, issuer, return_value=[filing]), patch.object(composite, "time_left", return_value=0.15), \
+            patch.object(news, "_yahoo_ticker", side_effect=lambda sym: release.wait(2) and []):
+        try:
+            collected, used = news.collect(news.equity_subject(symbol), [], queries=False)
+            check(collected == [filing] and issuer in used, f"{issuer} survives a stalled ticker feed")
+        finally:
+            release.set()
+
 eur = news.resolve("eurusd")
 er = news.rank(eur, [it("The dollar and the euro fell slightly in Armenia", "NEWS.am", 3, 1, "gnews"), it("EUR/USD slides to 1.09", "FXStreet", 2, 1, "fxstreet"),
                      it("Euro weakens against the dollar after ECB comments", "Bloomberg", 2, 2)], hours=48, now=NOW)

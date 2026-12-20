@@ -38,6 +38,19 @@ for sym, ticker in (("BRK-B", "BRK.B"), ("BRK.B", "BRK-B"), ("BBD-B.TO", "TSX:BB
     check(share.match(ticker)[0] == 2 and not share.match(ticker[:-1] + "A")[0], f"{sym} class punctuation")
 check(equity("7203.T", "Toyota Motor Corporation").match("Toyota Motor raises guidance")[0] == 2, "international name")
 
+for sym, name, expected in (("ARM", "Arm Holdings plc", "Arm Holdings"), ("BOX", "Box, Inc.", "Box, Inc."),
+                            ("V", "Visa Inc.", "Visa Inc"), ("LOW", "Lowe's Companies, Inc.", "Lowe's")):
+    subject = equity(sym, name)
+    check(subject.queries[0][0].startswith(f'"{expected}"') and subject.match(expected + " reports results")[0] == 2,
+          f"{sym} distinctive query and shortened legal name")
+check(not equity("ARM", "Arm Holdings plc").match("Arm strength exercises")[0], "no bare Arm")
+check(equity("7203.T", "Toyota Motor Corporation").match("Toyota raises guidance")[0] == 2, "distinctive first word")
+for first in "Core First United National American General Royal Global Capital Standard Digital Northern".split():
+    check(not equity("EXM", first + " Industries").match(first + " shares rise")[0], f"no generic {first} alias")
+sap = equity("SAP.DE", "SAP SE")
+check(not sap.match("Higher rates sap investor confidence")[0] and sap.match("SAP reports results")[0] == 2,
+      "short ticker alias requires capitals")
+
 apple = equity("AAPL", "Apple Inc.")
 oil = equity("XOM", "Exxon Mobil", "Energy")
 check(apple.confidence("$AAPL")[0] > apple.confidence("Apple Inc")[0] > apple.confidence("Apple iPhone")[0]
