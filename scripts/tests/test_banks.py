@@ -111,6 +111,25 @@ with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()), pat
         except c.CompositeError as exc:
             check(exc.kind == "input", "reject invalid certificate or two identifiers")
 
+with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()):
+    cohort = [{"REPDTE": "20260930"}] * 8 + [{"REPDTE": "20260630"}] * 9
+    with patch.object(banks, "_fdic", side_effect=[cohort, [key]]):
+        check(banks.bank_stress_board()["as_of"] == "2026-09-30", "one bank dropping below $500bn allows a new quarter")
+
+    blank = dict(CERT=17534, NAME="NO RATIOS", REPDTE="20261231")
+    sparse = [blank, key, dict(blank, REPDTE="20260630"), dict(key, REPDTE="20260331")]
+    with patch.object(banks, "_fdic", return_value=sparse):
+        chart = banks.bank_stress(cert=17534)
+        check(chart["as_of"] == "2026-09-30" and "2026-09-30" in chart["layout"]["annotations"][0]["text"],
+              "the most recent plotted quarter dates both the annotation and history")
+        check(chart["data"][0]["y"] == [-4.42, None, -4.42, None] and "markers" in chart["data"][0]["mode"],
+              "isolated quarters remain visible on both sides of a gap")
+
+    for company in ({}, {"rssd_id": None}, {"rssd_id": " "}):
+        with patch.object(banks, "holding_company", return_value=company), patch.object(banks, "lead_bank") as lookup:
+            refused("bank_stress", {"symbol": "KEY"}, "upstream")
+            check(not lookup.called, "missing RSSD never reaches FDIC")
+
 refused("bank_stress", {"symbol": "7203.T"}, "not_covered")
 with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()), patch.object(banks, "_fdic", return_value=[]) as empty:
     try:

@@ -258,7 +258,7 @@ def stress_row(report):
     assets = C.num(report.get("ASSET"))
     t1, t2 = C.num(report.get("RBCT1J")), C.num(report.get("RBCT2"))
     sc, cost, fair, afs_cost = (C.num(report.get(k)) for k in ("SC", "SCHA", "SCHF", "SCAA"))
-    # SC carries HTM at cost and AFS at fair value. SCMV - SC therefore measures HTM alone.
+    # SC carries HTM at cost and AFS at fair value. SCHF - SCHA measures HTM fair value less cost.
     htm = fair - cost if None not in (fair, cost) else None
     afs = sc - cost - afs_cost if None not in (sc, cost, afs_cost) else None
     uninsured = C.num(report.get("DEPUNINS")) if assets is not None and assets >= 1_000_000 else None
@@ -285,7 +285,8 @@ def bank_stress_board(**_):
         if not quarters:
             raise C.CompositeError("FDIC has no reporting quarter for the largest banks.", kind="upstream")
         quarter = quarters[0]
-        if len(quarters) > 1 and dates.count(quarter) < dates.count(quarters[1]):
+        # Allow changes in the $500bn cohort while requiring at least 80% of the prior count.
+        if len(quarters) > 1 and dates.count(quarter) < 0.8 * dates.count(quarters[1]):
             quarter = quarters[1]
         reports = _fdic("financials", filters=f"REPDTE:{quarter}", fields=STRESS_FIELDS,
                         sort_by="ASSET", sort_order="DESC", limit=30)
@@ -314,7 +315,10 @@ def bank_stress(symbol=None, cert=None, **_):
         C.us_only(sym, "FDIC call reports")
 
         def resolve():
-            bank = lead_bank(holding_company(sym)["rssd_id"])
+            rssd = str(holding_company(sym).get("rssd_id") or "").strip()
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", rssd):
+                raise C.CompositeError(f"FFIEC returned no valid holding company RSSD ID for {sym}.", kind="upstream")
+            bank = lead_bank(rssd)
             if not bank:
                 raise C.CompositeError(f"{sym} has no FDIC-insured bank (FDIC BankFind).")
             return _certificate(bank["CERT"])
@@ -332,15 +336,13 @@ def bank_stress(symbol=None, cert=None, **_):
     traces = []
     for i, (field, (label, _tip)) in enumerate(C.BANK_STRESS_RATIOS.items()):
         values = [r[field] for r in rows]
-        count = sum(v is not None for v in values)
-        if count:
-            mode = "lines" if count > 1 else "markers"
-            traces.append({"type": "scatter", "mode": mode, "name": label, "x": [r["date"] for r in rows],
+        if any(v is not None for v in values):
+            traces.append({"type": "scatter", "mode": "lines+markers", "name": label, "x": [r["date"] for r in rows],
                            "y": values, "line": {"color": C.PALETTE[i], "width": 2},
                            "hovertemplate": "%{y:.2f}%<extra>" + label + "</extra>"})
     if not traces:
         raise C.CompositeError(f"FDIC has no stress ratios for certificate {cert}.", kind="not_covered")
-    last = rows[-1]
+    last = next(r for r in reversed(rows) if any(r[k] is not None for k in C.BANK_STRESS_RATIOS))
     lay = C._layout(True)
     lay["yaxis"]["ticksuffix"] = "%"
     lay["annotations"] = [C._note(f"{last['bank']} (FDIC cert {cert}), quarter ended {last['date']}.")]
