@@ -153,7 +153,7 @@ def provider_of(url: str) -> str:
         return "fed_z1"
     if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):
         return "nyfed_pd"
-    if host == "www.financialresearch.gov":
+    if host == "www.financialresearch.gov" and path.startswith("/financial-stress-index/"):
         return "ofr_fsi"
     if host == "efts.sec.gov":
         return "sec_efts"

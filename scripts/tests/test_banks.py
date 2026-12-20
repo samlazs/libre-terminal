@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 
-from _common import check, done, refused
+from _common import check, check_as_of, done, refused
 
 import composite as c
 import banks
@@ -86,7 +86,8 @@ def reports(path, **params):
 
 with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()), patch.object(banks, "_fdic", reports):
     board = c.dispatch("bank_stress_board", {})
-    check(board["as_of"] == "2026-09-30" and board["sources"] == c.static_sources("bank_stress_board") == [banks.FDIC_SRC],
+    check_as_of("bank_stress_board", board, "2026-09-30", "early next-quarter filing")
+    check(board["sources"] == c.static_sources("bank_stress_board") == [banks.FDIC_SRC],
           "peer quarter anchored to major bank filings, FDIC only")
     check("prior quarter" in board["notes"][0], "explain incomplete major bank filings")
     check([r["cert"] for r in board["results"]] == ["628", "17534", "2270"], "FDIC certificate preserved")
@@ -96,12 +97,14 @@ with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()), pat
     check([r["uninsured_global_pct"] for r in board["results"]] == [70.75, None, None]
           and board["results"][0]["assets_bn"] == 4174.631, "foreign deposits added only for global share, assets in USD bn")
     history = c.dispatch("bank_stress", {"cert": "17534"})
-    check(history["as_of"] == "2026-09-30" and history["sources"] == c.static_sources("bank_stress", {"cert": "17534"})
+    check_as_of("bank_stress", history, "2026-09-30", "certificate")
+    check(history["sources"] == c.static_sources("bank_stress", {"cert": "17534"})
           == [banks.FDIC_SRC], "direct certificate bypasses FFIEC")
     check(history["data"][0]["x"] == ["2026-06-30", "2026-09-30"] and history["data"][0]["y"] == [0, -4.42]
           and history["layout"]["yaxis"]["ticksuffix"] == "%", "chart preserves zero and plots quarter ends in order")
     with patch.object(banks, "holding_company", return_value={"rssd_id": "1"}), patch.object(banks, "lead_bank", return_value=key):
         ticker = c.dispatch("bank_stress", {"symbol": "KEY"})
+        check_as_of("bank_stress", ticker, "2026-09-30", "ticker")
         check(ticker["data"] == history["data"] and ticker["sources"] == c.static_sources("bank_stress")
               == [banks.FFIEC_SRC, banks.FDIC_SRC], "ticker resolves to the same insured bank")
     for params in ({"cert": "628 OR *"}, {"cert": "628", "symbol": "KEY"}):
@@ -114,7 +117,8 @@ with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()), pat
 with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()):
     cohort = [{"REPDTE": "20260930"}] * 8 + [{"REPDTE": "20260630"}] * 9
     with patch.object(banks, "_fdic", side_effect=[cohort, [key]]):
-        check(banks.bank_stress_board()["as_of"] == "2026-09-30", "one bank dropping below $500bn allows a new quarter")
+        check_as_of("bank_stress_board", c.dispatch("bank_stress_board", {}), "2026-09-30",
+                    "one bank dropping below $500bn allows a new quarter")
 
     blank = dict(CERT=17534, NAME="NO RATIOS", REPDTE="20261231")
     sparse = [blank, key, dict(blank, REPDTE="20260630"), dict(key, REPDTE="20260331")]

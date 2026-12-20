@@ -29,29 +29,27 @@ def _download():
             raise ValueError
         for record in reader:
             day = dt.date.fromisoformat(record["Date"]).isoformat()
-            if day in rows or None in record:
+            if day in rows or None in record or any(record[k] is None for k in required):
                 raise ValueError
             level = C.num(record["OFR FSI"])
-            if level is None:
-                C.note_partial(["some OFR index observations"])
-                continue
             row = {"date": day, "level": level}
             for group, names in GROUPS.items():
                 values = [C.num(record[name]) for name in names]
                 # A partial stack would imply a misleading total. Test each breakdown independently.
-                if None in values:
-                    C.note_partial(["some OFR contributions"])
-                if None in values or abs(sum(values) - level) > 0.005:
+                if level is None or None in values or abs(sum(values) - level) > 0.005:
                     values = [None] * len(names)
                 row[group] = values
             rows[day] = row
     except (csv.Error, TypeError, ValueError):
         raise C.CompositeError("OFR returned an invalid Financial Stress Index CSV.", kind="upstream") from None
-    if not rows:
-        raise C.CompositeError("OFR returned no Financial Stress Index observations.", kind="upstream")
     history = [rows[day] for day in sorted(rows)]
-    # A numeric disagreement in old published data (e.g. 2018-11-01 regions) is a historical gap.
-    # Retry incomplete current releases instead of storing them for six hours.
+    # Preserve historical gaps, but date the answer by the last published level and retry incomplete releases.
+    while history and history[-1]["level"] is None:
+        history.pop()
+    if not history:
+        raise C.CompositeError("OFR returned no Financial Stress Index observations.", kind="upstream")
+    if len(history) < len(rows):
+        C.note_partial(["latest OFR index observations"])
     if any(history[-1][group][0] is None for group in GROUPS):
         C.note_partial(["latest OFR contributions"])
     return history
@@ -62,7 +60,7 @@ def _change(rows, period):
     target = C.horizon_date(dt.date.fromisoformat(rows[-1]["date"]), period)
     cutoff = target.isoformat()
     for row in reversed(rows):
-        if row["date"] <= cutoff:
+        if row["date"] <= cutoff and row["level"] is not None:
             if (target - dt.date.fromisoformat(row["date"])).days <= 4:
                 return round(rows[-1]["level"] - row["level"], 3)
             break
@@ -85,7 +83,7 @@ def ofr_fsi(view="categories", range="5Y", **_):
     notes = []
     if gaps:
         when = gaps[0] if len(gaps) == 1 else f"{len(gaps)} dates beginning {gaps[0]}"
-        notes.append(f"OFR contributions omitted on {when} because they are incomplete or do not sum to the index.")
+        notes.append(f"OFR contributions omitted on {when} because the index or contributions are missing or disagree.")
     traces = [{"type": "bar", "name": name, "x": dates, "y": [r[view][i] for r in rows],
                "marker": {"color": C.PALETTE[i]}, "hovertemplate": "%{y:.3f}<extra>" + name + "</extra>"}
               for i, name in enumerate(GROUPS[view])]

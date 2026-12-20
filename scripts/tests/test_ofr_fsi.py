@@ -18,6 +18,8 @@ WEEK = "2026-12-09,-1.728,-0.777,-0.356,-0.306,-0.238,-0.052,-0.953,-0.333,-0.44
 LAST = "2026-12-16,-1.294,-0.677,-0.273,-0.309,-0.131,0.096,-0.621,-0.25,-0.423\n"
 
 check(c.provider_of(URL) == "ofr_fsi", "the FSI download has its own HTTP policy")
+check(c.provider_of("https://www.financialresearch.gov/other/data.csv") == "default",
+      "unrelated OFR downloads use the default policy")
 with patch.object(c, "fetch", return_value="\ufeff" + HEADER + LAST + PEAK + MONTH + WEEK) as fetch, \
         patch.object(c, "cached_disk", wraps=c.cached_disk) as cache:
     default = c.dispatch("ofr_fsi", {})
@@ -41,7 +43,8 @@ with patch.object(c, "fetch", return_value="\ufeff" + HEADER + LAST + PEAK + MON
     check(fetch.call_count == 1 and fetch.call_args.args[0] == URL and cache.call_args.args[1] == 6 * 3600,
           "one six-hour disk cache shared across ranges and views")
 
-for broken in ("", "<html>unavailable</html>", HEADER, HEADER + LAST.replace("-1.294", "NaN"), HEADER + "broken,row\n"):
+for broken in ("", "<html>unavailable</html>", HEADER, HEADER + LAST.replace("-1.294", "NaN"), HEADER + "broken,row\n",
+               HEADER + PEAK + "2026-12-16,-1.294\n"):
     c.reset_runtime_caches()
     with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(c, "fetch", return_value=broken):
         try:
@@ -59,6 +62,25 @@ for bad in ("", "bad", "inf", "8.5"):
               "blank the incomplete stack while preserving the published composite")
         check(out["summary"]["chg_1w"] is None and out["summary"]["chg_1m"] is None, "no changes against a years-old print")
         check(c.dispatch("ofr_fsi", {"view": "regions"})["data"][0]["y"][-1] == -0.621, "unaffected regions survive")
+
+c.reset_runtime_caches()
+gaps = HEADER + LAST + MONTH.replace("-0.904", "") + WEEK.replace("-1.728", "bad")
+with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(c, "fetch", return_value=gaps) as fetch, \
+        patch.object(c, "cached_disk", wraps=c.cached_disk) as cache:
+    recent = c.dispatch("ofr_fsi", {})
+    check(recent["status"] == "ok" and cache.call_args.args[1] == 6 * 3600, "historical gaps keep the six-hour TTL")
+    c._cache.clear()
+    history = c.dispatch("ofr_fsi", {"range": "MAX"})
+    check(fetch.call_count == 1 and history["status"] == "ok", "historical gaps survive a disk cache hit")
+    check(history["data"][0]["y"] == [None, None, -0.677] and history["data"][-1]["y"] == [-1.555, None, -1.294],
+          "leave missing historical levels and unreconciled stacks blank")
+    check(history["summary"]["chg_1w"] is None and history["summary"]["chg_1m"] == 0.261, "changes need valid levels")
+
+c.reset_runtime_caches()
+with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(c, "fetch", return_value=HEADER + WEEK + LAST.replace("-1.294", "")):
+    prior = c.dispatch("ofr_fsi", {"view": "regions"})
+    check_as_of("ofr_fsi", prior, "2026-12-09", "missing latest index level")
+    check(prior["status"] == "partial" and not list(c.CACHE_DIR.glob("*.json")), "retry missing latest index level")
 
 # The published regional figures for 2018-11-01 sum to -1.731, versus a composite of -1.623.
 mismatch = "2018-11-01,-1.623,-0.256,0.377,-0.138,-0.511,-1.095,-0.837,-0.84,-0.054\n"
