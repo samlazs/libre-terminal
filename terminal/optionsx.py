@@ -221,11 +221,15 @@ def gex_by_strike(rows, spot, today=None):
 
 
 def _oi_date(value):
+    import pandas as pd
     from option_math import quote_time_et
 
     try:
-        return quote_time_et(value).date().isoformat()
-    except (ValueError, OverflowError):
+        if not value:
+            return None
+        ts = quote_time_et(value)
+        return None if pd.isna(ts) else ts.date().isoformat()
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

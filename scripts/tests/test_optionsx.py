@@ -88,6 +88,10 @@ for r in small:
 small_fill = view(small, [contract("SPY", 100, "put", 500, as_of=QUOTE)], "SPY")
 check(small_fill["results"][0]["gex_mn"] == 0.099 and small_fill["summary"]["oi_coverage_pct"] == 100,
       "missing OI can be filled even without a volume signal")
+for missing in ("", None, "NaT", float("nan")):
+    undated_fill = view(small, [contract("SPY", 100, "put", 500, as_of=missing)], "SPY")
+    check(ox._oi_date(missing) is None and undated_fill["summary"]["oi_coverage_pct"] == 100,
+          f"missing Nasdaq vintage {missing!r} cannot create a spurious date mismatch")
 anonymous = dict(contract("SPY", 100, "put", 500), contract_symbol=None)
 for suspect in ([anonymous, contract("SPY1", 100, "put", 800)], [dict(anonymous, underlying_symbol="AAPL")],
                 [dict(anonymous, as_of="2026-12-17")], [dict(anonymous, contract_symbol="SPY271217P00100000")]):
