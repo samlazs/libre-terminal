@@ -295,6 +295,21 @@ def _src_riks():
     return C._curve_fetch("riks", 6 * 3600, run)
 
 
+def _unsaved_start(key, lo):
+    """A YieldStore refresh starts 14 days before the last saved session, bounded by Jan 1."""
+    from . import yield_store
+
+    start = dt.date.fromisoformat(lo)
+    name = C.disk_name("", "_".join(key.feed) + f"_{key.tenor}Y")
+    path = C.CACHE_DIR / f"yields-v{yield_store.VERSION}" / name / f"tail-{start.year}.json"
+    saved = yield_store._read(path, key, start.year)
+    if saved:
+        last = dt.date.fromisoformat(saved.series.as_of)
+        if start == max(dt.date(start.year, 1, 1), last - dt.timedelta(days=14)):
+            return last + dt.timedelta(days=1)
+    return start
+
+
 def _xlsx_rows(zf, sheet_name):
     """[(row number, {column letters: value})] of one sheet of an .xlsx (standard library only)."""
     ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main", "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
@@ -304,7 +319,7 @@ def _xlsx_rows(zf, sheet_name):
     names = (sheet_name,) if isinstance(sheet_name, str) else sheet_name
     sid = next((s.get("{%s}id" % ns["r"]) for s in wb.find("m:sheets", ns) if s.get("name") in names), None)
     if not sid:
-        raise C.CompositeError(f"Sheet '{sheet_name}' not found.")
+        raise C.CompositeError(f"Sheet '{sheet_name}' not found.", kind="upstream")
     path = "xl/" + target[sid].lstrip("/").replace("xl/", "")
     strings = []
     if "xl/sharedStrings.xml" in zf.namelist():
@@ -333,7 +348,8 @@ def _excel_date(value):
 
 def _boe_sheet(zf, name, wanted):
     rows = C._xlsx_rows(zf, name)
-    years = next((cells for n, cells in rows if (cells.get("A") or "").strip().lower() == "years:"), {})
+    header, years = next(((n, cells) for n, cells in rows
+                          if (cells.get("A") or "").strip().lower() == "years:"), (0, {}))
     cols = {}
     for col, v in years.items():
         y = C._num_or_none(v)
@@ -341,6 +357,8 @@ def _boe_sheet(zf, name, wanted):
             cols[col] = round(y * 4) / 4 if y >= 1 else round(y, 2)
     out = {}
     for n, cells in rows:
+        if n <= header:
+            continue
         iso = _excel_date(cells.get("A"))
         if iso is None:
             continue

@@ -3,12 +3,13 @@
 import datetime as dt
 import io
 import zipfile
+import zlib
 from unittest.mock import patch
 
 from _common import check, done
 
 import composite as C
-from composite.rates import curve_sources, yield_store
+from composite.rates import curve_sources, gilts, yield_store
 from composite.rates.sovereign import Observation, YieldKey, load_yield
 
 
@@ -98,6 +99,44 @@ with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 14)), \
         check(not get.called, "unsupported par tenor rejected before dispatch")
     else:
         check(False, "no UK2Y par")
+
+    warm = load_yield("YIELD:UK2Y", "2026-11-30", day, source="official", convention="zero-coupon",
+                      store=yield_store.YieldStore(tail_ttl=0))
+    check(not warm.stale and warm.rows == two.rows[-3:] and get.call_count == 1
+          and get.call_args.args[0].endswith(gilts._LATEST), "warm overlap bridges saved November without archive")
+    check(list(gilts.daily(two.key, dates[0], dates[2])) == list(two.rows[:3]), "multi-year spot window")
+    check(list(gilts.daily(YieldKey("boe", "par", "UK", 10), "1993-11-01", day)) ==
+          [Observation("1993-11-01", 7.0536), Observation("2026-12-10", 5.0741)], "multi-year par window")
+    C._cache.clear()
+
+jan = packed({"Nominal daily.xlsx": workbook(new, [(46024, 4.2, 4.1)])})
+with patch.object(yield_store, "today", return_value=dt.date(2026, 1, 5)), \
+        patch.object(C, "_download", return_value=jan) as get:
+    check(list(gilts.daily(two.key, "2026-01-01", "2026-01-05")) == [Observation("2026-01-02", 4.1)]
+          and get.call_count == 1 and get.call_args.args[0].endswith(gilts._LATEST), "January starts after holiday")
+    C._cache.clear()
+
+missing = packed({"Nominal daily.xlsx": workbook("other", [(46367, 5, 4)])})
+with patch.object(C, "_download", return_value=missing):
+    try:
+        gilts._spot(gilts._LATEST)
+    except C.CompositeError as exc:
+        check(exc.kind == "upstream", "missing spot sheet is a provider error")
+    else:
+        check(False, "missing sheet rejected")
+
+for error in (zlib.error("invalid deflate"), EOFError()):
+    with patch.object(C, "_download", return_value=latest), patch.object(zipfile.ZipFile, "read", side_effect=error):
+        try:
+            gilts._spot(gilts._LATEST)
+        except C.CompositeError as exc:
+            check(exc.kind == "upstream" and exc.__cause__ is error, "corrupt compressed data is upstream")
+        else:
+            check(False, "corruption rejected")
+
+with patch.object(C, "_xlsx_rows", return_value=[(1, {"A": "1", "B": "2"}), (4, {"A": "years:", "B": "2"}),
+                                                 (5, {"A": "46367", "B": "4.5583"})]):
+    check(curve_sources._boe_sheet(None, new, {2}) == {day: [(2, 4.5583)]}, "skip pre-header numeric rows")
 
 # A malformed refresh must leave the saved spot tail usable and dated.
 with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 15)), \

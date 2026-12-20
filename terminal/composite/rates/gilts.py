@@ -7,11 +7,12 @@ import datetime as dt
 import io
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 import composite as C
 
 from . import yield_store
-from .curve_sources import _boe_sheet
+from .curve_sources import _boe_sheet, _unsaved_start
 from .sovereign import TENORS, Observation
 
 _CURVES = "https://www.bankofengland.co.uk/-/media/boe/files/statistics/yield-curves/"
@@ -43,7 +44,8 @@ def _spot(file):
                         raise ValueError("Ambiguous BoE spot yields")
         if not by_year:
             raise ValueError("Missing BoE nominal workbooks")
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError, zipfile.BadZipFile, ET.ParseError) as exc:
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, zipfile.BadZipFile,
+            zlib.error, EOFError, ET.ParseError) as exc:
         raise C.CompositeError("Unexpected Bank of England spot workbook.", kind="upstream") from exc
     return by_year
 
@@ -74,25 +76,37 @@ def _par():
     return by_year
 
 
+def _needs_archive(key, lo, first):
+    """An overlap may start before this month's file even when no sessions are missing."""
+    if lo >= first:
+        return False
+    start = _unsaved_start(key, lo)
+    # New Year's Day (or its substitute Monday) and weekends are not gilt sessions.
+    holiday = dt.date(start.year, 1, 1)
+    while holiday.weekday() >= 5:
+        holiday += dt.timedelta(days=1)
+    while start.weekday() >= 5 or start == holiday:
+        start += dt.timedelta(days=1)
+    return start.isoformat() < first
+
+
 def daily(key, lo, hi):
-    """YieldStore requests one year or a tail overlap. Only its partitions persist on disk."""
-    year = lo[:4]
-    if key.convention == "par":
-        if hi < "1993-11-01":
-            return
-        rows = C.cached(("boe", "par"), 300, _par).get(year, {})
-    else:
-        if hi < "1979-01-02":
-            return
-        now = yield_store.today()
-        latest = {}
-        # The current-month file may still contain December during January rollover.
-        if int(year) == now.year or (now.month == 1 and int(year) == now.year - 1):
-            latest = C.cached(("boe", _LATEST), 300, lambda: _spot(_LATEST)).get(year, {})
-        rows = latest
-        if not latest or lo < min(latest):
-            archive = C.cached(("boe", _ARCHIVE), 3600, lambda: _spot(_ARCHIVE))
-            rows = archive.get(year, {}) | latest
-    for day, points in rows.items():
-        if lo <= day <= hi and (value := C.banded("yield_pct", points.get(key.tenor))) is not None:
-            yield Observation(day, value)
+    """Load an inclusive window, sharing each parsed workbook across years and tenors."""
+    lo = max(lo, "1993-11-01" if key.convention == "par" else "1979-01-02")
+    if lo > hi:
+        return
+    now = yield_store.today()
+    for year in range(int(lo[:4]), int(hi[:4]) + 1):
+        if key.convention == "par":
+            rows = C.cached(("boe", "par"), 300, _par).get(str(year), {})
+        else:
+            rows = {}
+            # The current-month file may still contain December during January rollover.
+            if year == now.year or (now.month == 1 and year == now.year - 1):
+                rows = C.cached(("boe", _LATEST), 300, lambda: _spot(_LATEST)).get(str(year), {})
+            if not rows or _needs_archive(key, max(lo, f"{year}-01-01"), min(rows)):
+                archive = C.cached(("boe", _ARCHIVE), 3600, lambda: _spot(_ARCHIVE))
+                rows = archive.get(str(year), {}) | rows
+        for day, points in sorted(rows.items()):
+            if lo <= day <= hi and (value := C.banded("yield_pct", points.get(key.tenor))) is not None:
+                yield Observation(day, value)
