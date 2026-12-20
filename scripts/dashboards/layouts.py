@@ -155,7 +155,8 @@ DASHBOARDS = [
         T("Risk & Geopolitics", columns=[
             (14, [X("board", h=30, preset="risk_monitor")]),
             (26, [M("gpr_daily", h=15, since="2019"), M("oil_volatility", h=15, since="2021")]),
-        ], rows=[[X("chokepoint_monitor", 24, 16), M("policy_uncertainty", 16, 16, since="2019")]]),
+        ], rows=[[X("chokepoint_monitor", 24, 16), M("policy_uncertainty", 16, 16, since="2019")],
+                 [X("ofr_fsi", 40, 16)]]),
         # earnings and IPO calendars are one click away in Calendars & Events (layout review 1.1)
         T("News & Calendar", rows=[[NEWS(27, 22, subject="market", mode="monitor", title="Market monitor (newest first)", groups=[]), W("x:econ_calendar", 13, 22, title="Economic calendar", **ECON_CAL)]]),
     ], groups=[dict(SYMBOL, value="^GSPC")]),

@@ -357,6 +357,7 @@ _contract.COLUMNS["bank_stress_board"] = {
 
 # Stage 3 views, imported late (their modules import this one): view name -> (module, function)
 LATE_VIEWS = {
+    "ofr_fsi": ("composite.macro.ofr_fsi", "ofr_fsi"),
     "bank_stress": ("banks", "bank_stress"), "bank_stress_board": ("banks", "bank_stress_board"),
     "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),

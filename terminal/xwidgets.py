@@ -766,6 +766,11 @@ def _plumbing():
            "SOFR 1st percentile, in basis points. NY Fed SOFR percentiles against FRED IORB, matched on the same business day only: a day "
            "without an IORB value of its own is left blank, never filled from the day before.",
            "chart", "/x/sofr_spreads", [], "Rates", ["NY Fed", "FRED"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+        _w("x_ofr_fsi", "OFR Financial Stress Index", "Daily financial stress and contributions by category or region in index points. "
+           "Positive levels indicate above-average stress. OFR publishes with a 2-business-day lag.",
+           "chart", "/x/ofr_fsi", [_p("view", "Attribution", "categories", "Group contributions by category or region.", typ="tabs",
+                                       options=[{"label": "Categories", "value": "categories"}, {"label": "Regions", "value": "regions"}])],
+           "Risk", ["OFR"], w=40, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
         _w("x_ofr_repo", "Repo rates and volumes by segment (OFR)", "OFR Short-term Funding Monitor, U.S. Repo Markets release (preliminary): "
            "overnight/open average rate (%) or transaction volume (USD bn) in the DVP, GCF and tri-party segments. The non-centrally "
            "cleared bilateral (NCCBR) collection is not in the public API.",
