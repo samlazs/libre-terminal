@@ -1,3 +1,3 @@
 """Single source of truth for the Libre Terminal release version."""
 
-VERSION = "1.8.1"
+VERSION = "1.8.2"
