@@ -31,6 +31,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 
 import composite as C
+import news_rank
 from news_entities import Confidence, aliases_from_name, company_terms
 
 # ------------------------------------------------------------------ feeds
@@ -279,15 +280,15 @@ MATERIAL = [   # (pattern, weight, kind)
      r"\bminutes\b|\bmonetary policy\b|\bpolicy (decision|statement|meeting)\b|\bFOMC\b|\bLeitzins|\bZinsentscheid|\bZinserhöhung|\bZinssenkung", 2.5, "policy"),
     (r"\b(CPI|PCE|PPI|inflation|payrolls|jobs report|jobless|unemployment|GDP|PMI|retail sales|industrial production|housing starts|trade balance|"
      r"trade deficit|consumer confidence|Inflation|Arbeitslos|Konjunktur|BIP|Ifo|ZEW|Tankan|core prices)\b", 2.0, "data"),
-    (r"\b(results|earnings|quarterly|profit|revenue|sales|guidance|outlook|forecast|beats?|misses|tops estimates|"
-     r"profit warning|warns|Quartal|Gewinn|Umsatz|Prognose|Gewinnwarnung|Ergebnis)\b", 1.8, "results"),
-    (r"\b(acquire[sd]?|acquisition|merger|merge|takeover|buyout|bid for|to buy|deal to|stake in|divest|spin[- ]?off|Übernahme|Fusion)\b", 2.0, "deal"),
+    (r"\b(results|earnings|EPS|quarterly|profit|revenue|sales|guidance|outlook|forecast|beats?|misses|tops estimates|"
+     r"profit warning|Quartal|Gewinn|Umsatz|Prognose|Gewinnwarnung|Ergebnis)\b", 1.8, "results"),
+    (r"\b(M&A|acquire[sd]?|acquisition|merger|merge|takeover|buyout|bid for|to buy|deal to|stake in|divest|spin[- ]?off|Übernahme|Fusion)\b", 2.0, "deal"),
     (r"\b(downgrades?|upgrades?|downgraded|upgraded|credit rating|outlook (to )?negative|outlook (to )?positive|Moody's|Fitch|price target)\b", 1.4, "rating"),
     (r"\b(sanctions?|tariffs?|embargo|export (ban|controls?|curbs?)|price cap|Zölle?)\b", 1.6, "policy-trade"),
     (r"\b(outage|strike|halt(s|ed)?|shut(s|down)?|explosion|fire at|attack(s|ed)?|disruption|blockade|recall|hack(ed)?|breach|default(s|ed)?|"
      r"bankruptcy|insolvency|leak|spill|Insolvenz|Streik)\b", 1.6, "disruption"),
-    (r"\b(lawsuit|probe|investigation|charged|fine[sd]?|settle(s|ment)?|antitrust|SEC charges|Klage|Ermittlung)\b", 1.2, "legal"),
-    (r"\b(OPEC\+?|output (cut|increase)|production (cut|quota)|inventor(y|ies)|stockpiles?|crude stocks?)\b", 1.6, "supply"),
+    (r"\b(lawsuits?|sues?|sued|probe|investigation|charged|fine[sd]?|settle(s|ment)?|antitrust|SEC charges|Klage|Ermittlung)\b", 1.2, "legal"),
+    (r"\b(OPEC\+?|supply (cuts?|shortages?|chain)|output (cuts?|increase)|production (cuts?|quota)|inventor(y|ies)|stockpiles?|crude stocks?)\b", 1.6, "supply"),
     (r"\b(plunges?|plummets?|surges?|soars?|tumbles?|slumps?|sinks?|jumps?|crash(es)?|sell-?off|rout|record high|record low|worst (day|week)|best (day|week)|"
      r"all-time high|bricht ein|Kurssturz|Rekordhoch)\b", 1.0, "move"),
     (r"\b(dividend|buyback|share repurchase|IPO|listing|delisting|Dividende|Aktienrückkauf|Börsengang)\b", 1.0, "capital"),
@@ -623,7 +624,8 @@ def _sec_8k(sym):
             when = _ptime(str(r.get("accepted_date") or "").replace(" ", "T")) or _ptime(str(r.get("filing_date") or "")[:10] + "T12:00:00")
             title = f"{sym} files Form 8-K: {what}" + (" (earnings release)" if "2.02" in items else "")
             out.append({"title": title, "url": r.get("filing_detail_url") or r.get("report_url") or "", "date": when, "publisher": "SEC EDGAR (8-K)",
-                        "tier": 1, "feed": "sec_8k", "boost": 1.5 if set(items) & {"1.01", "1.03", "2.01", "2.02", "4.02", "5.01", "5.02"} else 0.3})
+                        "tier": 1, "feed": "sec_8k", "accession_number": r.get("accession_number") or r.get("accession"),
+                        "boost": 1.5 if set(items) & {"1.01", "1.03", "2.01", "2.02", "4.02", "5.01", "5.02"} else 0.3})
         return out
     try:
         return C.cached(("news_8k", sym), 900, run)
@@ -693,14 +695,7 @@ def _tmx_releases(sym):
         return []
 
 
-# ------------------------------------------------------------------ ranking and clustering
-STOP = set("a an the of to in on for and or at by with from as is are was be it its this that after over amid into new says say said vs us u.s. -".split())
-
-
-def _tokens(title):
-    return {w for w in re.findall(r"[a-z0-9äöüß]+", title.lower()) if w not in STOP and len(w) > 1}
-
-
+# ------------------------------------------------------------------ collection
 def _clean_title(t, publisher):
     if publisher and t.endswith(" - " + publisher):
         return t[: -len(publisher) - 3].strip()
@@ -774,7 +769,11 @@ def read_link(publisher, url):
 
 
 def _direct(row):
-    return row["tag"] in ("", "Official")
+    return not row["is_driver"]
+
+
+def _stamp(date):
+    return date.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=True):
@@ -815,63 +814,38 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
                 continue                             # listicles and buy/sell opinion are not news about the subject
             if hit == 1 and (mat == 0 or tier > 2):
                 continue                             # a driver counts only when material and from a primary or press source
-        kept.append({"it": it, "tier": min(tier, 3), "mat": mat + it.get("boost", 0), "kinds": kinds, "label": label, "hit": hit, "opinion": opinion,
-                     "tok": _tokens(t)})
-    # cluster: same story in several feeds -> one line, best source shown, count kept
-    kept.sort(key=lambda k: (k["tier"], k["it"]["date"]))
-    clusters = []
-    index: dict = {}
-    for k in kept:
-        cand = set()
-        for w in k["tok"]:
-            cand.update(index.get(w, ()))
-        best = None
-        for ci in cand:
-            c = clusters[ci]
-            inter = len(k["tok"] & c["tok"])
-            if inter >= 3 and inter / max(1, min(len(k["tok"]), len(c["tok"]))) >= 0.6:
-                best = ci
-                break
-        if best is None:
-            best = len(clusters)
-            clusters.append({"lead": k, "tok": set(k["tok"]), "pubs": [], "first": k["it"]["date"], "last": k["it"]["date"], "mat": k["mat"]})
-            for w in k["tok"]:
-                index.setdefault(w, []).append(best)
-        c = clusters[best]
-        if k["it"]["publisher"] not in c["pubs"]:
-            c["pubs"].append(k["it"]["publisher"])
-        c["first"] = min(c["first"], k["it"]["date"])
-        c["last"] = max(c["last"], k["it"]["date"])
-        c["mat"] = max(c["mat"], k["mat"])
-        if k["hit"] > c["lead"]["hit"]:
-            c["lead"] = dict(k, tier=min(k["tier"], c["lead"]["tier"]))
+        kept.append(news_rank.candidate(it, hit, label, opinion, mat, kinds, subj.equity))
     rows = []
-    for c in clusters:
-        k = c["lead"]
-        age_h = max(0.0, (now - c["last"]).total_seconds() / 3600)
-        score = TIER_W[k["tier"]] + 1.2 * c["mat"] + 1.5 * math.log2(len(c["pubs"])) + 3.0 * math.exp(-age_h / 12)
-        if k["opinion"]:
+    for cluster in news_rank.clusters(kept):
+        lead = cluster.lead
+        it = lead.item
+        if mode != "monitor" and subj.market and lead.opinion:
+            continue
+        n = len(cluster.publishers)
+        age_h = max(0.0, (now - cluster.updated_at).total_seconds() / 3600)
+        score = TIER_W[lead.tier] + 1.2 * lead.materiality + 1.5 * math.log2(min(n, 3)) + 3.0 * math.exp(-age_h / 12)
+        if lead.opinion:
             score -= 4
-        if k["it"]["title"].rstrip().endswith("?"):
-            score -= 1.5                             # questions are features and opinion more often than news
-        if k["hit"] == 1:
-            score *= 0.6                             # a driver explains the subject; it does not outrank news about it
-        if subj.market and c["mat"] == 0 and k["tier"] > 1:
+        if it["title"].rstrip().endswith("?"):
+            score -= 1.5
+        if lead.label:
+            score *= 0.6
+        if subj.market and lead.materiality == 0 and lead.tier > 1:
             score -= 2
-        it = k["it"]
-        n = len(c["pubs"])
         src = it["publisher"] + (f" +{n - 1}" if n > 1 else "")
-        # author and body are the OpenBB newsfeed contract's fields (publisher, and something to open) for third-party clients
-        rows.append({"title": it["title"], "url": it.get("url") or "", "date": c["first"].strftime("%Y-%m-%dT%H:%M:%SZ"),
+        others = [pub for key, pub in cluster.publishers.items() if key != it["publisher"].casefold()]
+        updated = _stamp(cluster.updated_at)
+        rows.append({"title": it["title"], "url": it.get("url") or "", "date": updated,
+                     "first_seen": _stamp(cluster.anchor.date), "published_at": _stamp(lead.date), "updated_at": updated,
                      "source": src, "author": src, "body": read_link(it["publisher"], it.get("url")),
-                     "tag": k["label"] or ("Official" if k["tier"] == 1 else ""),
-                     "excerpt": ("Also: " + ", ".join(c["pubs"][1:6])) if n > 1 else "", "tier": k["tier"], "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or "",
-                     "_opinion": k["opinion"]})
-    if mode == "monitor":
-        rows.sort(key=lambda r: r["date"], reverse=True)
-    else:
-        rows = [r for r in rows if not (subj.market and r["_opinion"])]
-        rows.sort(key=lambda r: (-r["score"], r["date"]))
+                     "tag": lead.label or ("Official" if lead.tier == 1 else ""), "is_driver": bool(lead.label),
+                     "event_type": lead.event, "stage": lead.stage,
+                     "excerpt": "Also: " + ", ".join(others[:5]) if others else "", "tier": lead.tier,
+                     "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or ""})
+    # Stable ties follow the deterministic cluster order, never feed completion order.
+    rows.sort(key=lambda r: r["updated_at"], reverse=True)
+    if mode != "monitor":
+        rows.sort(key=lambda r: r["score"], reverse=True)
     if subj.equity or mode != "monitor":
         # One sector driver per four company stories. Other subjects keep their top-ten cap.
         budget = min(sum(map(_direct, rows)) // 4, limit // 5) if subj.equity else len(rows)
@@ -884,8 +858,6 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
                 drv += 1
             out.append(r)
         rows = out
-    for r in rows:
-        r.pop("_opinion", None)
     return rows[:limit]
 
 

@@ -74,7 +74,7 @@ check(news.materiality("Apple pie recipes")[0] == 0, "nothing material")
 
 # ---- ranking: hand-built items, fixed clock
 def it(title, pub, tier, hours_ago, feed="bloomberg"):
-    return {"title": title, "url": "https://x/" + title[:8], "date": NOW - dt.timedelta(hours=hours_ago), "publisher": pub, "tier": tier, "feed": feed, "summary": ""}
+    return {"title": title, "url": "https://x/" + pub + "/" + title, "date": NOW - dt.timedelta(hours=hours_ago), "publisher": pub, "tier": tier, "feed": feed, "summary": ""}
 
 
 mkt = news.market_subject()
@@ -93,7 +93,8 @@ check(r0["source"] == "Bloomberg +1" and r0["sources_n"] == 2 and r0["excerpt"] 
 check(abs(r0["score"] - (2.0 + 1.2 * 2.5 + 1.5 * math.log2(2) + 3.0)) < 0.01 and r0["score"] == 9.5, "score = tier 2 + 1.2 x 2.5 + 1.5 x log2(2) + 3 x e^0 = 9.5")
 check(r0["date"] == "2026-11-19T12:00:00Z" and r0["tag"] == "", "first report time, no label")
 # OpenBB newsfeed contract (title, date, author, excerpt, body): author = source, body = link to the lead article (issue #5)
-check(r0["author"] == "Bloomberg +1" and r0["body"] == "[Read at Bloomberg](https://x/Fed%20rais)" and r0["url"] == "https://x/Fed rais",
+check(r0["author"] == "Bloomberg +1" and r0["url"] == "https://x/Bloomberg/Fed raises interest rates by 25 basis points"
+      and r0["body"] == "[Read at Bloomberg](https://x/Bloomberg/Fed%20raises%20interest%20rates%20by%2025%20basis%20points)",
       "contract fields: author is the source line, body links the lead article (space escaped), url kept")
 check(news.read_link("Les Échos [FR]", "https://e.fr/a_(b)") == "[Read at Les Échos FR](https://e.fr/a_%28b%29)", "read_link: brackets dropped, parens escaped")
 check(news.read_link("X", "") == "" and news.read_link("X", "javascript:alert(1)") == "" and news.read_link("", "http://a.b/c") == "[Read at source](http://a.b/c)",
@@ -213,6 +214,15 @@ with patch.object(news, "collect", return_value=([it("XOM results", "SEC", 1, 25
     clock.now.return_value = NOW
     check(not news.news(subject="symbol", symbol="XOM", mode="monitor", feeds="official", hours="24")["results"],
           "official monitor cannot widen an explicit company window")
+
+# A throttled search degrades once and leaves independent issuer items available.
+with patch.object(news, "_get", side_effect=composite.CompositeError("HTTP 429", transient=True)) as get, \
+        patch.object(apple, "primary", return_value=[it("AAPL files 8-K", "SEC", 1, 1, "sec_8k")]), \
+        patch.object(news, "_yahoo_ticker", return_value=[]), patch.object(composite, "note_partial") as partial:
+    for _ in range(2):
+        stories, used = news.collect(apple, [])
+        check(used == {"sec_8k"} and len(stories) == 1, "issuer survives Google throttling")
+    check(get.call_count == 1 and partial.call_count == 2, "Google 429 backoff and partial coverage")
 
 # ---- the view: empty beats filler; sources named
 news.collect = lambda subj, feed_ids, queries=True: ([], set())
