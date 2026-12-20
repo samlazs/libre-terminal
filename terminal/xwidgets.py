@@ -94,9 +94,8 @@ def _p(name, label, value, desc="", typ="text", **kw):
     return d
 
 
-RET_TIP = ("The line under the table says which: 'Total return' = distributions reinvested on the ex-date (boards of stocks and "
-           "funds only); 'Price return' = distributions left out (any board with an index, future, currency or coin). "
-           "Yields: change in basis points.")
+RET_TIP = ("Price returns exclude distributions. Total returns reinvest distributions. Gross TR indices reinvest dividends "
+           "before tax. Check the row basis on mixed boards. Yield changes are in basis points.")
 
 
 def widgets():
@@ -832,6 +831,7 @@ def _sec_events():
 
 def _credit():
     """Structured credit (composite/credit/): holders, dealer positions, the ABS-15G pipeline, the pool pricer, bank NDFI and RC-S."""
+    from composite import BANK_STRESS_RATIOS
     from composite.credit import dealers, holders, pipeline      # imported late: the modules import composite
     usd_bn = dict(decimalPlaces=1, prefix="$", suffix=" bn", unit="USD bn")
     pct = dict(decimalPlaces=2, suffix="%")
@@ -879,6 +879,20 @@ def _credit():
            "principal loss. With Sub B above 0: a two-tranche sequential-pay split (Senior A paid first, Sub B written down first). Tables: "
            "price by PSA and yield move; yield and loss by PSA and CDR. A model of the inputs, not a market quote.",
            "markdown", "/x/mbs_pricer", [_p(k, label, v, d) for k, label, v, d in num], "Credit", ["Terminal"], w=16, h=18, refetch=3600000),
+        _w("x_bank_stress", "Bank Balance-Sheet Stress", "Quarterly unrealized securities gains and losses relative to Tier 1 capital, "
+           "uninsured deposit shares and non-owner-occupied commercial real estate loans relative to total capital. "
+           "Category I/II banks include AOCI in capital. Category III/IV banks can opt out.",
+           "chart", "/x/bank_stress", [_p("symbol", "Bank", "JPM", "Holding company ticker for its largest FDIC-insured bank.")],
+           "Banking", ["FDIC", "FFIEC NIC"], w=40, h=18, raw=True, refetch=3600000),
+        _w("x_bank_stress_board", "U.S. Bank Balance-Sheet Stress Monitor", "Compare the 30 largest FDIC-insured banks by assets "
+           "in the latest quarter with major bank filings. Negative securities marks are unrealized losses.",
+           "table", "/x/bank_stress_board", [], "Banking", ["FDIC"], w=40, h=18, refetch=3600000,
+           cols=[_col("bank", "Bank", "text", "Click for the insured bank's FFIEC reports.", pinned="left",
+                      renderFn="cellOnClick", renderFnParams={"actionType": "groupBy", "groupBy": {"paramName": "cert", "valueField": "cert"}}),
+                 _col("assets_bn", "Assets", tip="Total assets in USD billions.", **usd_bn),
+                 *[_col(k, label, tip=tip, **pct) for k, (label, tip) in BANK_STRESS_RATIOS.items()],
+                 _col("cert", "FDIC cert", "text", "FDIC certificate number.", hide=True),
+                 _col("date", "Quarter", "dateString", "Call Report quarter end.")]),
         _w("x_bank_ndfi_leaders", "Banks lending to nonbank lenders (NDFI loans)", "The 30 U.S. banks with the most loans to nondepository financial "
            "institutions (private credit funds, BDCs, mortgage and consumer lenders, PE funds), latest FDIC quarter: USD bn, share of net "
            "loans and of equity, and the change over four quarters (blank across the 2025 Schedule RC-C reclassification).",

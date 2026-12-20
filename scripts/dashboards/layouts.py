@@ -625,14 +625,16 @@ DASHBOARDS = [
                                      title="Households: % of balances moving into 90+ day delinquency, by loan type (NY Fed, annualized)",
                                      plot={"x": "date", "ys": ["CC", "AUTO", "STUDENT LOAN", "MORTGAGE", "HELOC", "ALL"], "split": "", "type": "line"}),
                                    X("bank_failures", 20, 16)],
-                                  [X("bank_securitizations", 40, 14)]], groups=[]),       # structured credit: RC-S pools banks still service
+                                  [X("bank_securitizations", 40, 14)],
+                                  [X("bank_stress_board", 40, 18)]], groups=[]),
         T("Loans & Deposits", rows=[[M("bank_lending", 14, 16, since="2015"), M("bank_funding", 13, 16, since="2015"), M("lending_standards", 13, 16, since="2007")],
                                     [M("securitization", 13, 16, since="2000"), M("cre_prices", 13, 16, since="2007"), X("ndfi_loans", 14, 16)]], groups=[]),
         # one bank: its own credit quality history (FDIC), its ratios against its peer group (UBPR), the FFIEC executive summary
         T("Bank Lookup", rows=[[X("bank_quality", 20, 18), W("federal_reserve/ffiec/ubpr", 20, 18, title="Ratios against the peer group (UBPR: bank, peer group, percentile)")],
                                [W("federal_reserve/ffiec/executive_summary", 24, 20, title="Executive summary (FFIEC call report, last eight quarters)"),
                                 W("federal_reserve/ffiec/large_holding_companies", 16, 20, groups=[], title="Largest U.S. bank holding companies")],
-                               [X("bank_ndfi_mix", 40, 14, groups=["Bank"])]], groups=["Bank"]),       # structured credit: NDFI loans by borrower type
+                               [X("bank_ndfi_mix", 40, 14, groups=["Bank"])],
+                               [X("bank_stress", 40, 18, groups=["Bank"])]], groups=["Bank"]),
         # what supervisors publish (newest first), the Fed release calendar, then the regional Fed and FFIEC report libraries
         T("Regulators & Reports", rows=[[NEWS(24, 24, subject="market", mode="monitor", feeds="banks", title="Bank supervisors: releases, rules and enforcement", groups=[]),
                                          W("federal_reserve/release_calendar", 16, 24)],
