@@ -678,6 +678,12 @@ def _short_volume():
            "weeks with a 2–4 week reporting lag. U.S. listings only.",
            "chart", "/x/short_volume", PSYM + [{"paramName": "mode", "value": "weekly_ats", "show": False}],
            "Shorts & Dark Pool", ["FINRA", "Yahoo Finance"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+        _w("x_short_interest_chart", "Consolidated Short Interest (FINRA)", "Twice-monthly short positions in shares, "
+           "change since the previous settlement and days to cover. Separate from daily Reg SHO volume. U.S. listings only.",
+           "chart", "/x/short_interest_chart", PSYM, "Shorts & Dark Pool", ["FINRA"], w=20, h=18, raw=True, refetch=3600000),
+        _w("x_sec_ftd", "Fails to Deliver (SEC)", "Daily outstanding fail balances in shares and USD across the latest "
+           "four SEC files. Balances cannot be added across dates. Published with a 15–30 day lag. U.S. listings only.",
+           "chart", "/x/sec_ftd", PSYM, "Shorts & Dark Pool", ["SEC"], w=20, h=18, raw=True, refetch=3600000),
     ]
 
 

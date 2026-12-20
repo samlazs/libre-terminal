@@ -345,6 +345,9 @@ LATE_VIEWS = {
     "market_scatter": ("composite.equity.scatter", "market_scatter"),
     "fundamental_chart": ("composite.equity.fundamental_chart", "fundamental_chart"),
 }
+SHORTS_VIEWS = {v: ("composite.equity.shorts", v) for v in ("short_interest_chart", "sec_ftd")}
+LATE_VIEWS.update(SHORTS_VIEWS)
+_contract.COVERAGE.update(dict.fromkeys(SHORTS_VIEWS, "us_only"))
 
 
 def _late(module, fn):

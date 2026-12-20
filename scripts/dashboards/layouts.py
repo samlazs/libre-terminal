@@ -214,7 +214,7 @@ DASHBOARDS = [
                                          W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)")]),
         T("Shorts & Dark Pool", rows=[[W("x:short_volume", 20, 18, wid="x_short_volume", title="Daily Short Volume (FINRA Reg SHO)"),
                                        W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")]],
-          auto=["equity/shorts/*", "equity/darkpool/otc"]),
+          auto=["equity/shorts/*", "equity/darkpool/otc", X("short_interest_chart", 20, 18), X("sec_ftd", 20, 18)]),
         T("Dividends & Events", auto=["yfinance/company_calendar", "equity/fundamental/dividends", "equity/fundamental/historical_splits",
                                        "equity/fundamental/transcript", "equity/calendar/events",
                                        X("key_developments", 20, 14, title="Key Developments (8-K)")]),
