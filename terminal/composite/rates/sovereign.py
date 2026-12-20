@@ -32,8 +32,8 @@ TENORS = {
     ("official", "current issues", "DE"): _BENCHMARKS,
     ("bbssy", "current issues", "DE"): _BENCHMARKS,
     ("bbsis", "zero-coupon", "DE"): (*range(1, 11), 12, 15, 20, 25, 30),
-    ("boe", "zero-coupon", "UK"): (1, 2, 3, 5, 7, 10, 15, 20, 25, 30, 40),
-    ("boe", "par", "UK"): (5, 10, 20),
+    **{(name, "zero-coupon", "UK"): (1, 2, 3, 5, 7, 10, 15, 20, 25, 30, 40) for name in ("boe", "official")},
+    **{(name, "par", "UK"): (5, 10, 20) for name in ("boe", "official")},
     ("boc", "benchmark", "CA"): (2, 3, 5, 7, 10, 30),  # 30 denotes the long benchmark
     ("mof", "constant maturity", "JP"): (*range(1, 11), 15, 20, 25, 30, 40),
     ("riks", "benchmark", "SE"): (2, 5, 7, 10),
@@ -209,10 +209,18 @@ def _de_daily(key, start, end):
     return daily(key, start, end)
 
 
+def _uk_daily(key, start, end):
+    from .gilts import daily
+
+    return daily(key, start, end)
+
+
 LOADERS: dict[tuple[str, str, str], Loader] = {
     **{(name, "par", "US"): _us_daily for name in ("treasury", "fed", "fred")},
     ("bbssy", "current issues", "DE"): _de_daily,
     ("bbsis", "zero-coupon", "DE"): _de_daily,
+    ("boe", "zero-coupon", "UK"): _uk_daily,
+    ("boe", "par", "UK"): _uk_daily,
 }
 
 
@@ -228,9 +236,16 @@ def _de_official(key, start, end, store):
     return official(key, start, end, store)
 
 
+def _uk_official(key, start, end, store):
+    feed = YieldKey("boe", key.convention, key.country, key.tenor)
+    return store.history(feed, start, end, _uk_daily)
+
+
 OFFICIAL_LOADERS = {
     ("official", "par", "US"): _us_official,
     ("official", "current issues", "DE"): _de_official,
+    ("official", "zero-coupon", "UK"): _uk_official,
+    ("official", "par", "UK"): _uk_official,
 }
 
 

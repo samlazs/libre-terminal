@@ -301,7 +301,8 @@ def _xlsx_rows(zf, sheet_name):
     wb = ET.fromstring(zf.read("xl/workbook.xml"))
     rels = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
     target = {r.get("Id"): r.get("Target") for r in rels}
-    sid = next((s.get("{%s}id" % ns["r"]) for s in wb.find("m:sheets", ns) if s.get("name") == sheet_name), None)
+    names = (sheet_name,) if isinstance(sheet_name, str) else sheet_name
+    sid = next((s.get("{%s}id" % ns["r"]) for s in wb.find("m:sheets", ns) if s.get("name") in names), None)
     if not sid:
         raise C.CompositeError(f"Sheet '{sheet_name}' not found.")
     path = "xl/" + target[sid].lstrip("/").replace("xl/", "")
@@ -321,29 +322,38 @@ def _xlsx_rows(zf, sheet_name):
     return out
 
 
+def _excel_date(value):
+    """Whole-day serial in Excel's 1900 system. Serial 60 is the fictitious 1900-02-29."""
+    serial = C.num(value)
+    if serial is None or not serial.is_integer() or not 1 <= serial <= 2958465 or serial == 60:
+        return None
+    epoch = dt.date(1899, 12, 31) if serial < 60 else dt.date(1899, 12, 30)
+    return (epoch + dt.timedelta(days=int(serial))).isoformat()
+
+
+def _boe_sheet(zf, name, wanted):
+    rows = C._xlsx_rows(zf, name)
+    years = next((cells for n, cells in rows if (cells.get("A") or "").strip().lower() == "years:"), {})
+    cols = {}
+    for col, v in years.items():
+        y = C._num_or_none(v)
+        if col != "A" and y is not None and any(abs(y - w) < 1e-3 for w in wanted):
+            cols[col] = round(y * 4) / 4 if y >= 1 else round(y, 2)
+    out = {}
+    for n, cells in rows:
+        iso = _excel_date(cells.get("A"))
+        if iso is None:
+            continue
+        pts = [(y, v) for col, y in cols.items() if (v := C._num_or_none(cells.get(col))) is not None]
+        if pts and out.setdefault(iso, pts) != pts:
+            raise ValueError("Conflicting BoE spot rows")
+    return out
+
+
 def _src_boe():
     """United Kingdom: Bank of England nominal spot (zero-coupon) gilt curve, daily, from its current-month file;
     earlier dates come from the saved history and, for 5, 10 and 20 years, from the Bank's statistical database."""
     want_short, want_long = {0.25, 0.5}, {1, 2, 3, 5, 7, 10, 15, 20, 25, 30, 40}
-
-    def sheet(zf, name, wanted):
-        rows = C._xlsx_rows(zf, name)
-        years = next((cells for n, cells in rows if (cells.get("A") or "").strip().lower() == "years:"), {})
-        cols = {}
-        for col, v in years.items():
-            y = C._num_or_none(v)
-            if col != "A" and y is not None and any(abs(y - w) < 1e-3 for w in wanted):
-                cols[col] = round(y * 4) / 4 if y >= 1 else round(y, 2)
-        out = {}
-        for n, cells in rows:
-            serial = C._num_or_none(cells.get("A"))
-            if serial is None or serial < 30000:
-                continue
-            iso = (dt.date(1899, 12, 30) + dt.timedelta(days=int(serial))).isoformat()
-            pts = [(y, v) for col, y in cols.items() if (v := C._num_or_none(cells.get(col))) is not None]
-            if pts:
-                out[iso] = pts
-        return out
 
     def run():
         out = {}
@@ -360,7 +370,7 @@ def _src_boe():
         z = zipfile.ZipFile(io.BytesIO(C._download("https://www.bankofengland.co.uk/-/media/boe/files/statistics/yield-curves/latest-yield-curve-data.zip", 60)))
         name = next(n for n in z.namelist() if "Nominal daily" in n)
         x = zipfile.ZipFile(io.BytesIO(z.read(name)))
-        short, long_ = sheet(x, "3. spot, short end", want_short), sheet(x, "4. spot curve", want_long)
+        short, long_ = _boe_sheet(x, "3. spot, short end", want_short), _boe_sheet(x, "4. spot curve", want_long)
         for d in set(short) | set(long_):
             out[d] = sorted(dict(short.get(d, []) + long_.get(d, [])).items())
         if not out:
