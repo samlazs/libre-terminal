@@ -88,4 +88,26 @@ for mode in ("monitor", "top"):
     check(len(rows) == 10 and sum(r["tag"] == "Official" for r in rows) == 8, f"{mode} preserves direct tagged rows")
     check(rank(ties, mode) == rank(ties[::-1], mode) and rank(copies, mode) == rank(copies[::-1], mode), f"{mode} deterministic ties")
 
+tracked = "HTTPS://EXAMPLE.org/item/?z=2&utm_source=a&fbclid=b&gclid=c&ref=d&oc=e&guccounter=1&guce_referrer_sig=a&cmpid=f&mod=g&sref=h&a=1#top"
+rows = rank([dict(old, url=tracked), dict(wire, url=url + "?a=1&z=2")])
+check(len(rows) == 1 and rows[0]["source"] == "Reuters" and rows[0]["first_seen"] == rows[0]["updated_at"] == "2026-11-19T07:00:00Z",
+      "canonical identity keeps the best publisher and original clock without corroboration")
+check(len(rank([dict(old, url=tracked), dict(fresh, url=url + "?z=3&a=1")])) == 2, "retain identifying query parameters")
+rows = rank([filing, dict(fresh, publisher="SEC", tier=1, accession_number="0000000123-26-000456")])
+check(len(rows) == 1 and rows[0]["source"] == "SEC" and rows[0]["first_seen"] == "2026-11-17T20:00:00Z", "accession upgrades attribution")
+check(rank([dict(driver, url=url), dict(direct, url=url)])[0]["source"] == "Blog", "identity prefers direct hit over tier")
+rows = rank([story("Acme updates revenue guidance", 2, "Primary", 1), story("Acme updates annual revenue guidance", 0, "Relay", 3)])
+check(len(rows) == 1 and rows[0]["stage"] == "reported" and rows[0]["source"] == "Primary +1"
+      and rows[0]["updated_at"] == "2026-11-19T10:00:00Z", "ordinary updates verb is not a wire update")
+for prefix in ("UPDATE 2 - ", "CORRECTED-", "REFILE-", "RPT-"):
+    check(rank([story(prefix + release)])[0]["stage"] == "update", prefix + "wire marker")
+check(len(rank([story("Fed raises interest rates"), story("UPDATE 2\u2014Fed raises interest rates again")], subject=MARKET)) == 1,
+      "wire markers preserve the market subject across em dashes")
+rows = rank([story(preview, 2, url=url), story(release, url=url)])
+check(len(rows) == 1 and rows[0]["title"] == release and rows[0]["updated_at"] == "2026-11-19T12:00:00Z", "same URL advances from preview to results")
+for short, long in (("Fed", "Federal Reserve"), ("ECB", "European Central Bank"), ("BoE", "Bank of England"),
+                    ("BoJ", "Bank of Japan"), ("BoC", "Bank of Canada")):
+    rows = rank([story(name + " raises interest rates by 25 basis points", pub=name) for name in (short, long)], subject=MARKET)
+    check(len(rows) == 1 and rows[0]["sources_n"] == 2, short + " policy synonyms")
+
 done("test_news_rank")
