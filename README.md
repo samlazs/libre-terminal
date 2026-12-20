@@ -4,7 +4,7 @@
 
 A free, open-source market research terminal with built-in AI chat, running locally on your computer and opening in your browser.
 
-**New in 1.6:** AI Chat answers from SEC filings and the terminal's live screens, with every number checked against its source — [see AI Chat and Agent Workspace](#ai-chat-and-agent-workspace).
+**New in 1.8:** Connected cross-desk workflows with typed entity routing and one-click session Back, cache-bypassing Refresh with export provenance and typed comparisons, separated private research lists with SEC 8-K morning review, and read-only catalog card queries with screen-context preview in [AI Chat and Agent Workspace](#ai-chat-and-agent-workspace).
 
 28 dashboards covering equities, options, sovereign yield curves, TRACE corporate bonds, credit spreads, FX, commodities, energy, maritime shipping, macro data, SEC filings, and news. Data comes from public and official sources (Federal Reserve, ECB, BIS, IMF, OECD, SEC, FINRA, CFTC, EIA, FDIC, Yahoo Finance, Nasdaq, TMX, and Deribit) via the [OpenBB Platform](https://github.com/OpenBB-finance/OpenBB). Most screens work immediately with no account, login, or API key.
 
