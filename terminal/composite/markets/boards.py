@@ -235,7 +235,7 @@ def _quote_output(rows, syms, basis, show_basis=False):
         s = row.get("symbol")
         if not s:
             continue
-        if show_basis or basis == "mixed":
+        if (show_basis or basis == "mixed") and not C.is_yield(s):
             row["basis"] = "Gross TR" if INDEX_BASIS.get(s, "price") == "gross_tr" else "Price"
         if is_crypto(s) and row.get("price") is not None and row.get("note"):
             warnings.append(f"{s} {row['note']}")

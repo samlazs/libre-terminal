@@ -62,6 +62,10 @@ with patch.object(C, "history", history):
         watch = C.watchlist(symbols="OBX.OL,^NDX,BTC-USD")
         check([r.get("basis") for r in watch["results"]] == ["Gross TR", "Price", "Price"], "mixed watchlist labels")
         check(all(word in watch.get("warning", "") for word in ("Mixed", "BTC-USD", "52W", "3M")), "watchlist combines both warnings")
+        mixed = C.watchlist(symbols="^GDAXI,^GSPC,^TNX")
+        check([r.get("basis") for r in mixed["results"]] == ["Gross TR", "Price", None], "watchlist yields have no price basis")
+    risk = C.board(preset="risk_monitor")
+    check([r.get("basis") for r in risk["results"] if r.get("symbol") == "^TNX"] == [None], "risk monitor omits yield basis")
     board = C.board(preset="global_indices")
     rows = {r["symbol"]: r for r in board["results"] if "symbol" in r}
     for s, row in rows.items():

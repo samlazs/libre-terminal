@@ -59,4 +59,21 @@ with patch.object(etfs, "holdings", side_effect=funds.__getitem__):
     result = etfs.etf_overlap()
     check(result["metadata"]["date_delta_days"] is None and "None" not in result["convention"], "missing date is unknown")
 
+    funds["QQQ"]["meta"]["period_ending"] = "  2026-06-30T00:00:00Z "
+    check(etfs.etf_overlap()["metadata"]["date_delta_days"] == 91, "strip spaces before slicing the reporting date")
+    funds["SPY"]["rows"] = [lot("Shared", 7), lot("Hedge", -5), lot("Opposite", 5), lot("Long", 10), lot("Short", -10),
+                            lot("Flat", 2), lot("Flat", -2 + 1e-11)]
+    funds["QQQ"]["rows"] = [lot("Shared", 3), lot("Hedge", -2), lot("Opposite", -2), lot("Flat", 8)]
+    result = etfs.etf_overlap()
+    check(result["results"] == [{"name": "Shared", "weight_a": 7, "weight_b": 3, "overlap": 3}],
+          "opposite signs, common shorts and net-zero lots never contribute to overlap")
+    check(all(t in result["convention"].lower() for t in ("1 common", "33% of spy's 3", "50% of qqq's 2", "short")),
+          "long counts only and short exclusion disclosed")
+    meta = result["metadata"]
+    check((meta["unmatched_weight_a_pct"], meta["unmatched_weight_b_pct"]) == (15, 8),
+          "opposite and flat counterparts leave longs unmatched and shorts cannot cancel them")
+    funds["SPY"]["rows"] = [lot("Short", -5)]
+    result = etfs.etf_overlap()
+    check(not result["results"] and "0 common" in result["convention"], "no division by zero without long positions")
+
 done("test_etfs")

@@ -2,7 +2,7 @@
 
 /x/etf_overlap: the latest N-PORT portfolio of each fund (backend `etf/nport_disclosure`, provider sec). Holdings are
 aggregated by CUSIP/ISIN, or by normalised name only for holdings without either ID. Weight overlap sums the smaller
-weight for each shared position. Unmatched weight sums positions absent from the other fund after aggregation.
+weight for each shared net long. Unmatched weight sums net longs with no corresponding long in the other fund.
 N-PORT is quarterly and made public about 60 days after the quarter: the period end is stated, never today's portfolio.
 """
 
@@ -65,7 +65,8 @@ def _portfolios(a_rows, b_rows):
             key = (c, i) if c or i else _name(row.get("name")) or object()
             name, weight = positions.get(key, (None, 0))
             positions[key] = (name or row.get("name") or c or i, weight + row["weight"])
-        return positions
+        # Net lots before filtering: both overlap and unmatched weight use only net longs.
+        return {key: pos for key, pos in positions.items() if pos[1] >= 1e-9}
 
     left, right = identify(a_rows), identify(b_rows)
     return aggregate(left), aggregate(right)
@@ -88,7 +89,7 @@ def _unmatched(positions, other):
 
 def _period(fund):
     try:
-        return dt.date.fromisoformat(str(fund["meta"].get("period_ending"))[:10])
+        return dt.date.fromisoformat(str(fund["meta"].get("period_ending")).strip()[:10])
     except ValueError:
         return None
 
@@ -102,7 +103,10 @@ def etf_overlap(symbol="SPY", symbol2="QQQ", **_):
         ha, hb = ex.map(holdings, (a, b))
     left, right = _portfolios(ha["rows"], hb["rows"])
     rows, w, n = _common(left, right)
-    na, nb = len(left), len(right)
+
+    def share(symbol, positions):
+        return f"{n / len(positions) * 100:.0f}% of {symbol}'s {len(positions)}" if positions else f"{symbol} has no long holdings"
+
     ua, ub = _unmatched(left, right), _unmatched(right, left)
     pa, pb = _period(ha), _period(hb)
     delta = (pb - pa).days if pa and pb else None
@@ -113,9 +117,10 @@ def etf_overlap(symbol="SPY", symbol2="QQQ", **_):
         asof = f"unequal reporting dates ({a} {pa}, {b} {pb}, {b} vs {a} {delta:+d} days)"
     else:
         asof = f"as of {pa}"
-    conv = (f"{a} vs {b}: weight overlap {w:.1f}% · {n} common holdings ({n / na * 100:.0f}% of {a}'s {na}, {n / nb * 100:.0f}% of {b}'s {nb}) · "
+    conv = (f"{a} vs {b}: weight overlap {w:.1f}% · {n} common holdings ({share(a, left)}, {share(b, right)}) · "
             f"Unmatched weight: {a} {ua:.1f}%, {b} {ub:.1f}% · SEC N-PORT {asof} "
             "(quarterly, public about 60 days after the quarter; filing date not in the feed). "
+            "Net long holdings only; short and flat positions excluded. "
             "Reported weights may include cash and derivatives. Derivative weights do not measure underlying exposure.")
     res = {"results": out, "sources": [SOURCE], "convention": conv, "columns": {"weight_a": f"{a} weight", "weight_b": f"{b} weight"},
            "metadata": {"unmatched_weight_a_pct": ua, "unmatched_weight_b_pct": ub, "date_delta_days": delta}}
