@@ -1,12 +1,15 @@
 """Offline company descriptions and recommendation edges for peer discovery."""
 
+import datetime as dt
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from _common import check, done
 
 import composite as C
 from composite.equity import comps as CM
 from composite.equity import peer_selection as P
+from composite.equity import sec_events as SE
 
 
 def profile(industry, text="", **kw):
@@ -109,5 +112,111 @@ with patch.object(CM, "_peer_reasons", side_effect=AssertionError("unexpected au
     manual = CM.comps("JPM", peers="KO,V", exclude="V")
     check(manual["peers"] == ["KO"] and not manual["auto"] and manual["excluded"] == ["V"], "manual input and exclusions bypass gates")
     CM._METRICS.clear()
+
+# Orthogonal, zero-mean components. After fitting SPY, A=e and B=3e+4f, hence rho=3/5.
+def closes(n, weekly=False):
+    out = {s: [] for s in ("A", "B", "SPY", "NEG")}
+    start = dt.date(2025, 1, 3)  # Friday
+    for i in range(n + 1):
+        day = start + dt.timedelta(days=7 * i if weekly else i + 2 * ((i + 4) // 5))
+        m, e, f = ((1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1))[i % 4]
+        for s, r in (("A", 2*m + e), ("B", -m + 3*e + 4*f), ("SPY", m), ("NEG", m - e)):
+            price = out[s][-1][1] * (1 + r / 1000) if i else 100
+            if weekly:
+                out[s].append(((day - dt.timedelta(days=1)).isoformat(), price * (1 + e / 100)))
+            out[s].append((day.isoformat(), price))
+    return out
+
+
+def rho(data, b="B", weekly=False):
+    return P.residual_signal(data["A"], data[b], data["SPY"], weekly=weekly)
+
+
+daily = closes(180)
+check(abs(rho(daily) - .6) < 1e-10 and rho(daily, "NEG") == 0, "OLS residuals, positive only")
+check(abs(rho(closes(60)) - .2) < 1e-10 and rho(closes(59)) is None, "60 sessions to 180 reliability ramp")
+long_history = closes(256)
+long_history["B"][0] = (long_history["B"][0][0], 10)
+check(abs(rho(long_history) - .6) < 1e-10, "only the latest 252 aligned daily returns enter the fit")
+check(rho(closes(25)) is None and P.residual_signal([], daily["B"], daily["SPY"]) is None, "IPO or missing history omitted")
+check(P.residual_signal(daily["SPY"], daily["B"], daily["SPY"]) is None, "no residual variation is not evidence")
+check(rho(closes(25, True), weekly=True) is None and rho(closes(26, True), weekly=True) is not None,
+      "weekly overlap starts at 26 Friday returns")
+with patch.object(C, "history", return_value=closes(52, True)):
+    mixed = CM._residuals("A", ["B"], {"A": {"exchange": "NMS"}, "B": {"exchange": "GER"}})
+    check(abs(mixed["B"] - .6) < 1e-10, "different closes use last weekly prices before computing returns")
+with patch.object(C, "history", return_value=closes(25)):
+    ipo = CM._residuals("A", ["B"], {"A": {}, "B": {}})
+    check(not ipo, "short IPO history contributes no residual weight")
+with patch.object(C, "history", return_value=daily):
+    same = CM._residuals("A", ["B"], {"A": {"exchange": "NMS"}, "B": {"exchange": "NYQ"}})
+    check(abs(same["B"] - .6) < 1e-10, "NYSE and Nasdaq share a close")
+
+issuer = dict(profiles["CRWV"], name="CoreWeave, Inc.", cik="0001769628")
+mapping = {"CRWV": "1769628", "ALIAS": "1769628", "CORZ": "1", "CORZW": "1", "LEND": "2", "APLD": "3"}
+mapping.update({f"Z{i}": str(i) for i in range(4, 20)})
+hits = [{"_source": {"ciks": [str(i).zfill(10)], "form": "10-K"}} for i in [1769628, 9876, *range(1, 20)]]
+with patch.object(SE, "_tickers", return_value=mapping), patch.object(C, "fetch", return_value={"hits": {"hits": hits}}) as fetch, \
+     patch.object(C, "_today", return_value=dt.date(2026, 12, 20)):
+    for generic in ("Target Corporation", "AI Inc.", "Global Holdings Ltd", "United States Corp", "Apple Inc."):
+        check(not CM._filings("TEST", {"name": generic}), "skip ambiguous " + generic)
+    filings = CM._filings("CRWV", issuer)
+    check(len(filings) == 12 and list(filings)[:3] == ["CORZ", "LEND", "APLD"], "distinct listed CIKs only, excluding self and alternate listings")
+    check(CM._filings("CRWV", issuer) == filings and fetch.call_count == 1, "one bounded query and complete result reused")
+    params = parse_qs(urlsplit(fetch.call_args.args[0]).query)
+    check(params["q"][0].lower() == '"coreweave"' and params["forms"] == ["10-K,20-F,S-1"]
+          and params["startdt"] == ["2025-06-20"] and params["enddt"] == ["2026-12-20"]
+          and fetch.call_args.kwargs["provider"] == "sec_efts" and fetch.call_args.kwargs["ua"] == SE.SEC_UA,
+          "quoted distinctive SEC search over eighteen months")
+    candidates = P.candidate_pool("CRWV", first + [rec("CRWD", .05), rec("PANW", .04)], {}, [], filings)
+    scores = P.select("CRWV", profiles, candidates, residuals=dict(NBIS=.767, CORZ=.660, IREN=.586, APLD=.582, CRWD=.037, PANW=.027))
+    check(set(list(scores)[:4]) == {"NBIS", "CORZ", "IREN", "APLD"} and "LEND" not in scores
+          and scores["CORZ"]["signals"]["filing"] == 1, "filings add business peers without promoting lenders or security vendors")
+
+with patch.object(SE, "_tickers", return_value=mapping), patch.object(C, "fetch", side_effect=[
+    C.CompositeError("filing timeout"), {"timed_out": True, "hits": {"hits": hits[:3]}}, {"hits": {"hits": hits}},
+]) as retry_fetch:
+    def request_filings():
+        return CM._filings("OTHER", issuer)
+
+    failed = C._collect(request_filings)
+    partial = C._collect(request_filings)
+    check(failed.short and not failed.value and partial.short and list(partial.value) == ["CORZ"],
+          "failed and incomplete filing searches propagate their status and allow immediate retry")
+    check(request_filings() == filings and retry_fetch.call_count == 3, "only a complete filing search persists")
+
+space = "space launch vehicles and spacecraft systems for lunar missions"
+rocket = {"RKLB": profile("Aerospace", space), "ASTS": profile("Telecom", "satellite spacecraft systems for space missions"),
+          "LUNR": profile("Aerospace", "space systems for lunar missions"), "RDW": profile("Aerospace", "space launch vehicles"),
+          "IONQ": profile("Technology", "quantum computing")}
+rocket_pool = P.candidate_pool("RKLB", [rec("ASTS"), rec("IONQ")], {}, [], {"LUNR": 1, "RDW": 1})
+check(set(P.select("RKLB", rocket, rocket_pool)) == {"ASTS", "LUNR", "RDW"}, "rocket peers across listings and filings")
+
+with patch.object(C, "time_left", return_value=.2), patch.object(C, "fetch") as fetch, patch.object(C, "history") as hist, \
+     patch.object(C, "_profiles", side_effect=lambda syms: {s: issuer if s == "SLOW" else profiles[s] for s in syms}), \
+     patch.object(C, "_yahoo_recs", return_value=[rec("NBIS")]), patch.object(C, "api", return_value=[{"symbol": "NBIS"}]):
+    slow = C._collect(lambda: CM._peer_reasons("SLOW"))
+    check(isinstance(slow, C.Partial) and list(slow.value) == ["NBIS"] and not fetch.called and not hist.called,
+          "low deadline preserves eligible Yahoo peers and skips both optional providers")
+    with patch.object(C, "time_left", return_value=20), patch.object(CM, "_filings", return_value={}):
+        hist.side_effect = C.CompositeError("history timeout")
+        retry = C._collect(lambda: CM._peer_reasons("SLOW"))
+        check(hist.called and retry.short and "residual" not in retry.value["NBIS"]["signals"],
+              "partial selection is retried immediately and price failure omitted")
+        hist.side_effect = None
+        hist.return_value = {"SLOW": daily["A"], "NBIS": daily["B"], "SPY": daily["SPY"]}
+        complete = CM._peer_reasons("SLOW")
+        check(abs(complete["NBIS"]["signals"]["residual"] - .6) < 1e-10 and CM._peer_reasons("SLOW") == complete
+              and hist.call_count == 2, "complete selection cached and degraded history retried")
+
+large_pool = {f"Q{i:02d}": {"rank": i + 1, "raw_score": .3 - i / 100} for i in range(20)}
+with patch.object(CM, "_candidate_pool", return_value=(profile(infra, cloud), large_pool)), \
+     patch.object(C, "_profiles", return_value={s: profile(infra, cloud) for s in large_pool}), \
+     patch.object(C, "history", return_value={}) as fetch_prices:
+    thin = C._collect(lambda: CM._peer_reasons("LARGE"))
+    check(fetch_prices.call_args.args[0] == ["LARGE", "SPY", *list(large_pool)[:16]] and fetch_prices.call_count == 1,
+          "one price batch for subject, SPY and top sixteen eligible issuers")
+    check(thin.short and len(thin.value) == 10 and "residual" not in thin.value["Q00"]["signals"],
+          "empty prices leave the original top ten available without caching")
 
 done("test_peer_selection")

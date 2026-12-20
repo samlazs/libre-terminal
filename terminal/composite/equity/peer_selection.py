@@ -1,5 +1,6 @@
 """Bounded peer discovery and ranking. All evidence is supplied by the caller."""
 
+import datetime as dt
 import math
 import re
 from collections import Counter
@@ -43,6 +44,77 @@ def normalized_name(name):
     while LEGAL_SUFFIX.search(name):
         name = LEGAL_SUFFIX.sub("", name).strip()
     return name.removeprefix("the ")
+
+
+GENERIC_NAMES = STOP | set("""
+    capital financial trust technology technologies international bank asset management energy resources
+    investments investment partners first national american common general industries development systems
+    united universal health digital enterprise enterprises network networks power acquisition new york
+    apple amazon target visa meta block shell discovery alphabet ford oracle paramount broad
+""".split())
+
+
+def search_name(name):
+    """Require at least one distinctive word. A ticker alone is a poor full-text query."""
+    phrase = normalized_name(name)
+    words = [w for w in phrase.split() if w not in GENERIC_NAMES and w.isalpha()]
+    if any(len(w) >= 5 for w in words) or sum(map(len, words)) >= 7:
+        return phrase
+    return None
+
+
+def _returns(rows, weekly):
+    # Use exactly matching start/end sessions across all three series. A missing
+    # session must not pair a two-day stock return with a one-day market move.
+    prices = {}
+    for day, raw in rows:
+        close = num(raw)
+        if close is None or close <= 0:
+            continue
+        try:
+            day = dt.date.fromisoformat(day)
+        except (TypeError, ValueError):
+            continue
+        key = day + dt.timedelta(days=(4 - day.weekday()) % 7) if weekly else day
+        if key not in prices or day > prices[key][0]:
+            prices[key] = day, close
+    dates = sorted(prices)
+    return {(a, b): prices[b][1] / prices[a][1] - 1 for a, b in zip(dates, dates[1:])
+            if not weekly or (b - a).days == 7}
+
+
+def residual_signal(subject, peer, spy, *, weekly=False):
+    """Positive correlation after removing each stock's fitted SPY exposure on the same sample."""
+    series = [_returns(rows, weekly) for rows in (subject, peer, spy)]
+    periods = sorted(series[0].keys() & series[1].keys() & series[2].keys())[-(52 if weekly else 252):]
+    n = len(periods)
+    if n < (26 if weekly else 60):
+        return None
+
+    def centered(returns):
+        mean = sum(returns[p] for p in periods) / n
+        return [returns[p] - mean for p in periods]
+
+    def dot(x, y):
+        return sum(a * b for a, b in zip(x, y))
+
+    market = centered(series[2])
+    variance = dot(market, market)
+    if variance < 1e-20:
+        return None
+
+    def residuals(returns):
+        values = centered(returns)
+        beta = dot(values, market) / variance
+        return [r - beta * m for r, m in zip(values, market)]
+
+    x, y = map(residuals, series[:2])
+    xx, yy = dot(x, x), dot(y, y)
+    if min(xx, yy) < 1e-20:
+        return None
+    rho = dot(x, y) / math.sqrt(xx * yy)
+    reliability = min(1, n / (36 if weekly else 180))
+    return max(0, min(rho, 1)) * reliability
 
 
 def issuer_keys(profile):
@@ -150,7 +222,7 @@ def _affinity(edge):
     return None
 
 
-def select(sym, profiles, pool, caps=None, residuals=None):
+def select(sym, profiles, pool, caps=None, residuals=None, *, limit=10):
     """Rank eligible issuers. Caps use one currency. Optional filing and residual evidence is on [0, 1]."""
     base = profiles[sym]
     caps = caps or {}
@@ -206,7 +278,7 @@ def select(sym, profiles, pool, caps=None, residuals=None):
         keys = issuer_keys(eligible[s])
         if not seen.intersection(keys):
             result[s] = ranked[s]
-            if len(result) == 10:
+            if len(result) == limit:
                 break
         seen.update(keys)
     return result

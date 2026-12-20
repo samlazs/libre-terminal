@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import re
@@ -12,6 +13,7 @@ import urllib.parse
 
 import composite as C
 
+from ..core import contract
 from . import peer_selection
 from .peer_selection import is_bank, normalized_name as _norm_name  # noqa: F401
 
@@ -79,7 +81,121 @@ def _yahoo_recs(sym):
     return C.cached_disk(C.disk_name("recs_v2_", sym), 7 * 86400, run)
 
 
-def _candidate_pool(sym, filings=None):
+class _Incomplete(Exception):
+    """Carry an uncached selection out of cached_disk, including its source notes."""
+
+
+def _complete_day(key, fn):
+    # Even the normal short in-memory Partial hold would let a tight request
+    # suppress optional evidence for a subsequent request with a full budget.
+    def run():
+        value = C._collect(fn)
+        if isinstance(value, C.Partial):
+            raise _Incomplete(value)
+        return value
+
+    try:
+        return C.cached_disk(key, 86400, run)
+    except _Incomplete as exc:
+        return C._serve(exc.args[0])
+
+
+def _optional(label, reserve, fn, *args):
+    """Set a shorter deadline for the whole stage, including retries and worker threads."""
+    budget = min(5.0, C.time_left(25) - reserve)
+    if budget < 1:
+        C.note_partial([label])
+        return {}
+    token = contract.set_deadline(budget + contract.DEADLINE_RESERVE_S)
+    try:
+        return fn(*args)
+    except (C.CompositeError, TimeoutError):
+        C.note_partial([label])
+        return {}
+    finally:
+        contract._DEADLINE.reset(token)
+
+
+def _filings(sym, subject):
+    """One bounded page of full-text hits. One vote per other listed filer, regardless of exhibit count."""
+    from . import sec_events
+
+    name = peer_selection.search_name(subject.get("name"))
+    if not name:
+        return {}
+
+    def run():
+        tickers = sec_events._tickers()
+        if not tickers:
+            raise C.CompositeError("SEC issuer map unavailable.")
+        own = {str(c).lstrip("0") for c in (subject.get("cik"), tickers.get(sym), tickers.get(sym.replace(".", "-"))) if c}
+        listed = {}
+        for ticker, cik in tickers.items():
+            key = str(cik).lstrip("0")
+            if ticker and key.isdigit() and key not in own:
+                listed.setdefault(key, ticker)
+
+        end = C._today()
+        query = urllib.parse.urlencode(dict(q=f'"{name}"', forms="10-K,20-F,S-1", dateRange="custom",
+                                           startdt=C.minus_months(end, 18), enddt=end))
+        data = C.fetch("https://efts.sec.gov/LATEST/search-index?" + query,
+                       provider="sec_efts", parse="json", ua=sec_events.SEC_UA, timeout=4)
+        page = data.get("hits") if isinstance(data, dict) else None
+        if not isinstance(page, dict) or not isinstance(page.get("hits"), list):
+            raise C.CompositeError("Invalid SEC filing search response.")
+        hits = page["hits"][:100]
+        total = page.get("total")
+        count = total.get("value") if isinstance(total, dict) else total
+        shards = data.get("_shards") or {}
+        if (data.get("timed_out") or not isinstance(shards, dict) or shards.get("failed")
+                or (isinstance(count, int) and len(hits) < min(count, 100))):
+            C.note_partial(["SEC filing search"])
+        filings = {}
+        for hit in hits:
+            source = hit.get("_source") if isinstance(hit, dict) else None
+            if not isinstance(source, dict) or not isinstance(source.get("ciks"), list) or not source["ciks"]:
+                C.note_partial(["SEC filing search"])
+                continue
+            if source.get("form") and source["form"] not in ("10-K", "20-F", "S-1"):
+                continue
+            for cik in source["ciks"]:
+                ticker = listed.get(str(cik).lstrip("0"))
+                if ticker and ticker != sym:
+                    filings[ticker] = 1
+                    if len(filings) == 12:
+                        return filings
+        return filings
+
+    key = C.disk_name("peer_efts_", f"{sym}|{name}|{subject.get('cik')}")
+    return _complete_day(key, lambda: _optional("SEC filing search", 13, run))
+
+
+def _us_close(symbol, profile):
+    # The trading venue matters here, not the issuer's headquarters (e.g. ADRs).
+    venue = (profile.get("exchange") or "").strip().upper()
+    if venue:
+        return venue.startswith(("NASDAQ", "NYSE")) or venue in {
+            "NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "BTS", "AMEX", "TOR", "VAN", "PNK", "OQX", "OQB"}
+    return "." not in symbol or symbol.endswith((".TO", ".V"))
+
+
+def _residuals(sym, shortlist, profiles):
+    symbols = list(dict.fromkeys([sym, "SPY", *shortlist]))
+    history = C.history(symbols, C._today() - dt.timedelta(days=400)) or {}
+    if any(not history.get(s) for s in symbols) or getattr(history, "partial", False):
+        C.note_partial(["Yahoo Finance peer price history"])
+    scores = {}
+    for s in shortlist:
+        # SPY closes in New York, so an overseas pair also needs weekly alignment.
+        weekly = not (_us_close(sym, profiles[sym]) and _us_close(s, profiles[s]))
+        signal = peer_selection.residual_signal(history.get(sym) or [], history.get(s) or [],
+                                                history.get("SPY") or [], weekly=weekly)
+        if signal is not None:
+            scores[s] = signal
+    return scores
+
+
+def _candidate_pool(sym):
     def recs(s):
         return C._safe(C._yahoo_recs, s, missing="Yahoo Finance recommendations") or []
 
@@ -90,11 +206,13 @@ def _candidate_pool(sym, filings=None):
             C.note_partial(["Yahoo Finance sector lists"])
         return [r["symbol"] for r in rows if r.get("symbol")][:20]
 
-    with C.cf.ThreadPoolExecutor(max_workers=7) as ex:
+    with C.cf.ThreadPoolExecutor(max_workers=8) as ex:
         first = ex.submit(recs, sym)
         subj = C._profiles([sym]).get(sym)
         if not subj:
             raise C.CompositeError(f"No profile for {sym}. Press Peers on the card to type them.")
+        # Run alongside the Yahoo requests, leaving time for candidate profiles and the table.
+        filing_task = ex.submit(_filings, sym, subj)
         sector, industry = C._slug(subj.get("sector")), C._slug(subj.get("industry"))
         lists = []
         if sector and industry:
@@ -105,11 +223,11 @@ def _candidate_pool(sym, filings=None):
         direct = first.result()[:8]
         via = [row["symbol"] for row in direct[:4]]
         second = dict(zip(via, ex.map(recs, via)))
-    return subj, peer_selection.candidate_pool(sym, direct, second, [f.result() for f in lists], filings)
+    return subj, peer_selection.candidate_pool(sym, direct, second, [f.result() for f in lists], filing_task.result())
 
 
 def _peer_reasons(sym):
-    """Ranked, JSON-safe evidence. Partial sources propagate through the cache for a short retry."""
+    """Ranked, JSON-safe evidence. Only complete selections persist for a day."""
     def run():
         subj, pool = _candidate_pool(sym)
         profiles = {sym: subj, **C._profiles(pool)}
@@ -121,11 +239,16 @@ def _peer_reasons(sym):
             if mc and rate:
                 # Yahoo reports cap in the major unit even for a price quoted in pence.
                 caps[s] = mc * rate / C.MINOR_UNITS.get(ccy, (ccy, 1))[1]
-        reasons = peer_selection.select(sym, profiles, pool, caps=caps)
+        shortlist = peer_selection.select(sym, profiles, pool, caps=caps, limit=16)
+        reasons = dict(list(shortlist.items())[:10])
+        if shortlist:
+            residuals = _optional("Yahoo Finance peer price history", 8, _residuals, sym, shortlist, profiles)
+            if residuals:
+                reasons = peer_selection.select(sym, profiles, pool, caps=caps, residuals=residuals)
         if not reasons:
             raise C.CompositeError(f"No peers found for {sym}. Press Peers on the card to type them.")
         return reasons
-    return C.cached_disk(C.disk_name("peer_reasons_", sym), 86400, run)
+    return _complete_day(C.disk_name("peer_reasons_v2_", sym), run)
 
 
 def _peers(sym):
@@ -349,6 +472,13 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         out["convention"] += " Manual peers."
     else:
         out["convention"] += " Auto peers require business overlap or corroborated industry similarity."
+        signals = [reason["signals"] for reason in reasons.values()]
+        out["sources"] = [C.src("Yahoo Finance", "company profiles, recommendations, prices and valuation", C.YAHOO_URL)]
+        if any("residual" in s for s in signals):
+            out["convention"] += " Return similarity uses positive SPY-residual correlation, weekly for different closes."
+        if any("filing" in s for s in signals):
+            out["sources"].append(C.src("SEC EDGAR", "10-K, 20-F and S-1 mentions", "https://www.sec.gov/edgar/search/"))
+            out["convention"] += " A filing mention can indicate a relationship without establishing that the filer is a competitor."
         for row in rows[1:]:
             reason = reasons[row["symbol"]]["reason"]
             row["note"] = "; ".join(filter(None, (row.get("note"), reason)))
