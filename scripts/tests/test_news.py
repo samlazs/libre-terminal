@@ -2,6 +2,7 @@
 
 import datetime as dt
 import math
+from unittest.mock import Mock, patch
 
 from _common import check, done
 
@@ -44,7 +45,10 @@ check(apple.name == "Apple (AAPL)" and apple.home == "us", "AAPL subject from th
 check(apple.match("Apple pie recipes for the holidays")[0] == 0, "'Apple' without context is not Apple Inc.")
 check(apple.match("Apple unveils a new iPhone")[0] == 3, "'Apple' with a product word: ambiguous-name hit")
 check(apple.match("AAPL slides in late trading")[0] == 2 and apple.match("Pineapple prices jump")[0] == 0, "ticker hit; no match inside a word")
-check(apple.match("Federal Reserve raises rates by 25 basis points") == (1, "Fed"), "home central bank is a labelled driver")
+check(apple.match("Federal Reserve raises rates by 25 basis points") == (0, "") and "fed" not in apple.feeds,
+      "an equity has no blanket home central bank driver or feed")
+check(news.country_subject("united_states").match("Federal Reserve raises rates by 25 basis points")[0] == 2,
+      "the central bank remains direct country news")
 check(apple.match("Indian rupee hits roadblock after rally amid fears of back-to-back Federal Reserve hikes")[0] == 0,
       "a driver mentioned late in a headline about something else does not count")
 xom = news.resolve(symbol="XOM")
@@ -104,13 +108,79 @@ drv = [it(t, "Bloomberg", 2, i) for i, t in enumerate(["Federal Reserve raises r
       [it("Apple unveils a new iPhone", "Bloomberg", 2, 1), it("AAPL results beat estimates", "CNBC", 2, 2),
        it("Apple pie sales soar", "Food Weekly", 3, 0), it("Apple unveils iPad", "Unknown Blog", 3, 0)]
 ar = news.rank(apple, drv, hours=48, now=NOW)
-check(sum(1 for r in ar if r["tag"] == "Fed") == 3 and len(ar) == 6 and ar[0]["title"] == "AAPL results beat estimates",
-      "subject: at most three driver lines; results first; Apple pie dropped")
+check(len(ar) == 3 and ar[0]["title"] == "AAPL results beat estimates" and not any(r["tag"] for r in ar)
+      and {r["title"] for r in ar} == {"Apple unveils a new iPhone", "AAPL results beat estimates", "Apple unveils iPad"},
+      "equity: zero Fed lines, results first, Apple pie dropped")
+oil = [it(t, "Reuters", 2, 0) for t in ("Brent surges", "OPEC cuts output", "WTI plunges", "Crude inventories jump")]
+direct = [it("XOM " + event, "Reuters", 2, 2) for event in
+          ("results", "buyback", "resigns", "exploration", "LNG", "pipeline", "CEO", "drilling", "strike", "acquisition")]
+for mode in ("top", "monitor"):
+    check(not news.rank(xom, oil, mode=mode, now=NOW), f"{mode}: sector drivers alone cannot fill a company feed")
+    mixed = news.rank(xom, oil + direct, mode=mode, now=NOW, limit=10)
+    check(len(mixed) == 10 and sum(r["tag"] == "oil" for r in mixed) <= 2, f"{mode}: at most two oil drivers in ten lines")
+
+# Yahoo syndication does not change a publisher's tier.
+mills = ["TIKR", "Simply Wall St.", "Insider Monkey", "TipRanks", "Stocktwits", "Blockspace", "24/7 Wall St.", "TheStreet", "Zacks", "Motley Fool"]
+check(all(news._publisher_tier(p) == 4 for p in mills), "all observed content mills are tier 4")
+check(all(news._publisher_tier("", u) == 1 for u in ("https://sec.gov/a", "https://www.ECB.europa.eu:443/a", "https://imf.org")),
+      "official host or subdomain")
+check(all(news._publisher_tier("", u) == 3 for u in ("https://badimf.org", "https://sec.gov.example.org", "https://imf.org@evil.test",
+      "https://example.org/a.gov?next=imf.org", "https://[bad")), "a substring or malformed URL cannot confer official status")
+with patch.dict("sys.modules", {"yfinance": None}), patch.object(news, "fetch", return_value=news.parse_feed(rss)):
+    via_rss = news._yahoo_ticker("EXAMPLE")
+check([(i["publisher"], i["tier"]) for i in via_rss] == [("Reuters", 2), ("Yahoo Finance · publisher unavailable", 3)],
+      "Yahoo RSS source retained, missing publisher disclosed")
+ticker = Mock()
+with patch.dict("sys.modules", {"yfinance": Mock(Ticker=ticker)}):
+    ticker.return_value.news = [{"content": {"title": "AAPL stock earnings " + str(i), "provider": {"displayName": p},
+                                "pubDate": NOW.isoformat(), "canonicalUrl": {"url": "https://example.org/story"}}}
+                                for i, p in enumerate(["Reuters"] + mills)]
+    via_yf = news._yahoo_ticker("AAPL")
+check(len(via_yf) == 11 and via_yf[0]["publisher"] == "Reuters" and via_yf[0]["tier"] == 2 and via_yf[0]["date"] == NOW,
+      "ticker feed recovers provider, tier and date")
+relay = [dict(it(i["title"], "Yahoo Finance", 3, 1), publisher_url="https://finance.yahoo.com") for i in via_yf]
+with patch.object(apple, "primary", return_value=via_yf), patch.object(news, "fetch", return_value=relay):
+    combined, _ = news.collect(apple, [])
+check(all(r["tier"] == 4 for r in combined if r["title"] == via_yf[1]["title"]), "recovered tier follows a Yahoo reprint through Google")
+check(news._publisher_tier("", "https://www.tikr.com/news/story") == 4, "an unattributed mill cannot hide behind its URL")
+check(not news.rank(apple, [it(t, "Yahoo Finance", 3, 2) for t in ("Apple Inc. (AAPL) Options Chain - Yahoo Finance",
+                      "AAPL270219C00014000 Interactive Stock Chart | AAPL Feb 2027 14.000 call Stock")], now=NOW),
+      "an option quote page cannot count towards the direct story threshold")
+check(news.rank(news.equity_subject("ON"), [it("ON files Form 8-K: results", "SEC", 1, 1, "sec_8k")], now=NOW),
+      "a verified issuer filing survives the ambiguous symbol filter")
+for mode in ("top", "monitor"):
+    for topic in (mkt, apple):
+        clean = news.rank(topic, via_yf, mode=mode, now=NOW)
+        check(len(clean) == 1 and clean[0]["source"] == "Reuters", f"{mode} {topic.key}: mills excluded before clustering")
 eur = news.resolve("eurusd")
 er = news.rank(eur, [it("The dollar and the euro fell slightly in Armenia", "NEWS.am", 3, 1, "gnews"), it("EUR/USD slides to 1.09", "FXStreet", 2, 1, "fxstreet"),
                      it("Euro weakens against the dollar after ECB comments", "Bloomberg", 2, 2)], hours=48, now=NOW)
 check(sorted(r["title"] for r in er) == ["EUR/USD slides to 1.09", "Euro weakens against the dollar after ECB comments"],
       "EUR/USD: an ambiguous 'euro' hit counts only from a wire or press source")
+
+# ---- equity window counts surviving direct stories before the display limit, with no weekend extension
+def window(ages, expected, hours="", limit=10):
+    corpus = [it("XOM " + title, "Reuters", 2, age) for age, title in zip(ages, ("LNG expansion", "pipeline", "results", "drilling", "strike"))]
+    corpus += oil + [it("XOM guidance", "TIKR", 4, 0), it("XOM LNG expansion", "CNBC", 2, 1)]
+    with patch.object(news, "collect", return_value=(corpus, {"gnews"})) as collect, patch.object(news, "_window", side_effect=lambda h: h + 48), \
+            patch.object(news, "rank", wraps=news.rank) as ranked, patch.object(news.dt, "datetime", wraps=dt.datetime) as clock:
+        clock.now.return_value = NOW
+        result = news.news(symbol="XOM", hours=hours, limit=limit)
+    check(collect.call_count == 1 and len(xom.queries) == 1 and "when:7d" in xom.queries[0][0], "one seven-day collection")
+    check([c.kwargs["hours"] for c in ranked.call_args_list] == expected, f"windows {expected}, explicit hours={hours}")
+    return result["results"]
+
+
+check(len(window([1, 4, 47, 60], [48], limit=1)) == 1, "small display limit does not trigger expansion")
+window([1, 4, 60, 120], [48, 96])
+week = window([1, 4, 120, 169], [48, 96, 168])
+check({r["title"] for r in week if not r["tag"]} == {"XOM LNG expansion", "XOM pipeline", "XOM results"}, "week cutoff and distinct direct stories")
+check([r["title"] for r in window([1, 25, 60], [24], "24") if not r["tag"]] == ["XOM LNG expansion"], "explicit hours are exact")
+with patch.object(news, "collect", return_value=([it("XOM results", "SEC", 1, 25)], {"sec_8k"})), \
+        patch.object(news.dt, "datetime", wraps=dt.datetime) as clock:
+    clock.now.return_value = NOW
+    check(not news.news(subject="symbol", symbol="XOM", mode="monitor", feeds="official", hours="24")["results"],
+          "official monitor cannot widen an explicit company window")
 
 # ---- the view: empty beats filler; sources named
 news.collect = lambda subj, feed_ids, queries=True: ([], set())
