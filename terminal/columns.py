@@ -387,9 +387,13 @@ def format_unit(col: dict) -> str | None:
 
 
 def stamp_x_units(widgets: dict) -> dict:
-    """Set "unit" on every number column of the Terminal's own tables: declared here (X_UNITS) or by the column's format."""
+    """Declare units and the optional return basis on the Terminal's own tables."""
     for wid, w in widgets.items():
-        for c in (((w or {}).get("data") or {}).get("table") or {}).get("columnsDefs") or []:
+        cols = (((w or {}).get("data") or {}).get("table") or {}).get("columnsDefs") or []
+        if wid == "x_board" and not any(c.get("field") == "basis" for c in cols):
+            cols.insert(1, {"field": "basis", "headerName": "Basis", "cellDataType": "text", "hide": True, "showIfAny": True,
+                            "headerTooltip": "Gross TR includes reinvested dividends. Price excludes dividends."})
+        for c in cols:
             if c.get("cellDataType") == "number" and "unit" not in c:
                 u = X_UNITS.get(wid, {}).get(str(c.get("field") or "")) or format_unit(c)
                 if u:

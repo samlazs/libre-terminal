@@ -8,6 +8,7 @@ import datetime as dt
 import composite as C
 
 from ..core.comparison import Observation, compare
+from .prices import INDEX_BASIS, is_crypto
 
 # ---------------------------------------------------------------- board presets
 # preset -> [(section, [(label, yahoo symbol), ...]), ...]
@@ -209,12 +210,16 @@ def board(preset="us_equity", symbols=None, **_):
     hist = C.history(syms, dt.date.today() - dt.timedelta(days=410))
     basis, divs = C.returns_basis(syms), getattr(hist, "divs", {})
     prev_closes = getattr(hist, "prev_close", {})
-    rows = []
+    rows, partial = [], []
     for title, items in sections:
         if title:
             rows.append({"_section": title})
         for label, s in items:
             row = C._quote_row(label, s, hist.get(s) or [], divs.get(s) if basis == "total" else None, prev_closes.get(s))
+            if preset == "global_indices" and s in INDEX_BASIS:
+                row["basis"] = "Gross TR" if INDEX_BASIS[s] == "gross_tr" else "Price"
+            if is_crypto(s) and row.get("price") is not None and row.get("note"):
+                partial.append(f"{s} {row['note']}")
             if preset == "fx" and not symbols and row.get("price") is not None:
                 _fx_columns(row, s, hist[s])
             rows.append(row)
@@ -224,9 +229,9 @@ def board(preset="us_equity", symbols=None, **_):
         days = [r["as_of"][:10] for r in rows if r.get("as_of")]
         if days:
             out["convention"] = f"Closes at 17:00 New York, to {max(days)}"
-    warn = C.null_warning(rows)
-    if warn:
-        out["warning"] = warn
+    warnings = [C.null_warning(rows), out.get("warning"), *partial]
+    if any(warnings):
+        out["warning"] = "; ".join(filter(None, warnings))
     return out
 
 
@@ -276,6 +281,8 @@ def _with_convention(out, syms, basis, short=False):
     """Say which return convention the view's horizon columns use (nothing for a board of yields: those are bp)."""
     if not all(C.is_yield(s) for s in syms):
         out["convention"] = (C.CONVENTION_SHORT if short else C.CONVENTION)[basis]
+        if basis == "mixed":
+            out["warning"] = "Mixed return bases. Gross TR includes reinvested dividends. Price returns exclude them."
     return out
 
 
@@ -327,6 +334,21 @@ def _day_prev(ser, prev_close=None):
     return ser[-2][1]
 
 
+def _quote_windows(symbol, ser):
+    """Start offsets for the range and sparkline, counting the last close as day one."""
+    if not is_crypto(symbol):
+        return -253, -63, None
+    last = dt.date.fromisoformat(ser[-1][0])
+    year = (last - dt.timedelta(days=364)).isoformat()
+    quarter = (last - dt.timedelta(days=89)).isoformat()
+    dates = [d for d, _ in ser]
+    note = None
+    if dates[0] > year:
+        windows = "52W and 3M" if dates[0] > quarter else "52W"
+        note = f"incomplete {windows} history (starts {dates[0]})"
+    return bisect.bisect_left(dates, year), bisect.bisect_left(dates, quarter), note
+
+
 def _quote_row(label, s, ser, divs=None, prev_close=None):
     """One board line: last, change, returns over five horizons, 3-month sparkline, 52-week range (from closes).
 
@@ -339,31 +361,34 @@ def _quote_row(label, s, ser, divs=None, prev_close=None):
         return {"name": label, "symbol": s, "price": None, "note": "no data"}
     last, prev = ser[-1][1], C._day_prev(ser, prev_close)
     pair = C.fx_pair_label(s)
+    year_start, spark_start, note = _quote_windows(s, ser)
+    year = [c for _, c in ser[year_start:]]
+    lo, hi = min(year), max(year)
     if C.is_yield(s):
-        year = [c for _, c in ser[-253:]]
-        lo, hi = min(year), max(year)
         row = {"name": label, "symbol": s, "price": last, "chg": round((last - prev) * 100, 1), "chg_pct": None,
-               **{f: C._diff_bp(ser, k) for f, k in HORIZONS}, "spark": [round(c, 6) for _, c in ser[-63:]],
+               **{f: C._diff_bp(ser, k) for f, k in HORIZONS}, "spark": [round(c, 6) for _, c in ser[spark_start:]],
                "range52": round((last - lo) / (hi - lo) * 100, 1) if hi > lo else None, "low52": lo, "high52": hi, "as_of": ser[-1][0],
                "_fmt": {"chg": BP_FMT, **{f: BP_FMT for f, _ in HORIZONS}, "spark": {"bp": True}}}
         return row
     inverted = C.currency_view(label, s)
     view = C._invert(ser) if inverted else ser
     vl, vp = (view[-1][1], view[-2][1]) if inverted else (last, prev)
-    year = [c for _, c in ser[-253:]]
-    lo, hi = min(year), max(year)
-    vyear = [c for _, c in view[-253:]]          # the 52-week position is of what the row measures (the currency's own value)
-    vlo, vhi = min(vyear), max(vyear)
+    vlo, vhi = lo, hi
+    if inverted:          # position in the currency's own range, not the market quote's
+        vyear = [c for _, c in view[year_start:]]
+        vlo, vhi = min(vyear), max(vyear)
     horizon = C.total_return(view, divs) if divs and not inverted else view
     row = {
         "name": label, "symbol": s, "price": last,
         "chg": None if inverted else last - prev,
         "chg_pct": vl / vp - 1 if vp else None,
         **{f: C._ret(horizon, k) for f, k in HORIZONS},
-        "spark": [round(c, 8) for _, c in view[-63:]],
+        "spark": [round(c, 8) for _, c in view[spark_start:]],
         "range52": round((vl - vlo) / (vhi - vlo) * 100, 1) if vhi > vlo else None,
         "low52": lo, "high52": hi, "as_of": ser[-1][0],
     }
+    if note:
+        row["note"] = note
     if pair:
         row["quote"] = pair
     # one precision per instrument: 2 decimals for indices, futures and USD/JPY, 4 for EUR/USD, more for sub-dollar coins
