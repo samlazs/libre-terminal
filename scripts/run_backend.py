@@ -5894,10 +5894,9 @@ NASDAQ_MIN_GAP_SEC = 0.15
 NASDAQ_COOLDOWN_SEC = 120.0
 NASDAQ_RETRY_AFTER_MIN = 30.0
 NASDAQ_RETRY_AFTER_MAX = 600.0
-_NASDAQ_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
+# Akamai on api.nasdaq.com tarpits a Chrome User-Agent sent without Sec-Fetch-* headers (probed 2026-12-20);
+# use the same stable non-browser token as terminal/composite/core/http.py PROVIDERS["nasdaq"]["ua"].
+_NASDAQ_USER_AGENT = "openbb-terminal-ui"
 # Only an explicit block/throttle page trips the cooldown; an ordinary HTML 404/500 page (which also loads Akamai assets) does not.
 _NASDAQ_BLOCK_MARKERS = (
     "access denied",

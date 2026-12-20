@@ -288,6 +288,9 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
         raise _fail(down[1], kind="upstream")
 
     h = {"User-Agent": ua or pol["ua"], "Accept": "application/json" if parse == "json" else "*/*"}
+    if pname == "nasdaq" and not is_local:
+        # api.nasdaq.com (Akamai) silently tarpits direct urllib requests that omit Accept-Language (probed 2026-12-20).
+        h["Accept-Language"] = "en-US,en;q=0.9"
     if is_local:
         h["X-Terminal-Pool"] = "x"
         if REFRESH_SINCE.get() is not None and url.startswith(C.V5 + "/"):

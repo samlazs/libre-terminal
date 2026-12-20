@@ -185,7 +185,10 @@ try:
 
     # 1. Stable User-Agent & idempotency
     ua1, ua2 = nh.get_random_agent(), nh.get_random_agent()
-    check(ua1 == ua2 == rb._NASDAQ_USER_AGENT, "stable UA constant returned across calls")
+    check(ua1 == ua2 == rb._NASDAQ_USER_AGENT == "openbb-terminal-ui", "stable non-Chrome UA constant returned across calls")
+    hdrs = nh.get_headers("json")
+    check(hdrs.get("User-Agent") == "openbb-terminal-ui" and bool(hdrs.get("Accept-Language")),
+          f"Nasdaq JSON headers carry stable UA and Accept-Language ({hdrs})")
     applied_rl_2 = []
     rb.install_nasdaq_rate_limit_fix(applied_rl_2)
     check(nh.get_random_agent() == rb._NASDAQ_USER_AGENT, "install_nasdaq_rate_limit_fix is idempotent")

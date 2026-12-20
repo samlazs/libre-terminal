@@ -371,4 +371,29 @@ check("no table rows" in str(merr) and merr.kind == "upstream", "multpl through 
 check(sum("fred" in u for u in rec.urls) == 1 and sum("multpl" in u for u in rec.urls) == 1 and sum("news.google" in u for u in rec.urls) == 1,
       "each module made exactly one request through the seam")
 
+# ---- direct api.nasdaq.com calls carry Accept-Language (Akamai tarpits urllib requests without it); local V5 calls do not
+seen_hdrs = []
+saved_t = C._transport
+
+
+def cap_hdrs(req, timeout, context=None):
+    seen_hdrs.append((req.full_url, dict(req.header_items())))
+    return FakeResponse(b'{"data": {}}')
+
+
+C._transport = cap_hdrs
+C.reset_outbound()
+try:
+    C.fetch("https://api.nasdaq.com/api/analyst/AAPL/earnings-forecast", provider="nasdaq", parse="json")
+    C.fetch("https://api.nasdaq.com/api/analyst/AAPL/earnings-forecast", provider="nasdaq", parse="json",
+            headers={"Accept-Language": "en-CA"})
+    C.fetch(C.V5 + "/equity/calendar/earnings?provider=nasdaq", parse="json")
+finally:
+    C._transport = saved_t
+    C.reset_outbound()
+check(seen_hdrs[0][1].get("Accept-language") == "en-US,en;q=0.9" and seen_hdrs[0][1].get("User-agent") == "openbb-terminal-ui",
+      f"direct Nasdaq fetch sends Accept-Language + stable UA ({seen_hdrs[0][1]})")
+check(seen_hdrs[1][1].get("Accept-language") == "en-CA", f"caller Accept-Language overrides default ({seen_hdrs[1][1]})")
+check("Accept-language" not in seen_hdrs[2][1], f"local backend Nasdaq call omits Accept-Language ({seen_hdrs[2][1]})")
+
 done("test_http")
