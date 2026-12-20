@@ -29,6 +29,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+# Alias __main__ so helpers importing `mcp_server` share the exact QueryError class under direct stdio runs.
+if __name__ == "__main__":
+    sys.modules.setdefault("mcp_server", sys.modules[__name__])
+
 import local_paths
 from composite.core import contract
 from redact import redact, redact_obj
@@ -1100,7 +1104,7 @@ def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: b
         if name == "find_widgets":
             if args.get("kind") == "series":
                 from ai import cards  # noqa: PLC0415
-                return cards.series(args.get("query"))
+                return cards.series(args.get("query"), ui_port=port)
             return ai_tools.find_widgets(args.get("query", ""), args.get("category") or "")
         if name == "calc" and datasets_has_refs(args):
             from ai import datasets  # noqa: PLC0415
@@ -1143,7 +1147,7 @@ def run_tool_local(name: str, args: dict, *, port: int | None = None, ai_mode: b
                 params["limit"] = 5
     if "card" in args:
         from ai import cards  # noqa: PLC0415
-        data = cards.read(args["card"], params)
+        data = cards.read(args["card"], params, ui_port=port)
     else:
         data = query(view, params, port=port)
     avail = []

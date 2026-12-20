@@ -114,7 +114,7 @@ def _dashboards_index(path: Path) -> dict:
         e = out.get(("v5", wid))
         if e and isinstance(spec, dict):
             e["read"] = spec
-            e["param_specs"] = [dict(rule, name=name) for name, rule in spec["params"].items()]
+            e["param_specs"] = [dict(rule, name=name) for name, rule in spec["params"].items() if name != "provider"]
     return out
 
 

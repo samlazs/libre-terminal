@@ -201,4 +201,82 @@ finally:
     fp.observations = saved_obs
     c.reset_runtime_caches()
 
+# ---- _fred_points: empty keyed range and keyless 404/429 never lie "no FRED key is set"
+saved_fred, saved_csv = c._fred, c._fred_csv
+try:
+    c._fred = lambda ids, start: ({ids[0]: []}, {})
+    c._fred_csv = lambda sid, start: (_ for _ in ()).throw(AssertionError("keyed empty range must not fall back to keyless"))
+    try:
+        c._fred_points("RTFPNACAA632NRUG", "2025-12-09")
+        check(False, "empty keyed range should raise not_covered")
+    except c.CompositeError as e:
+        check(e.kind == "not_covered" and "no observations since 2025-12-09" in str(e) and "no FRED key" not in str(e),
+              f"keyed empty range reports lagged/discontinued honestly ({e})")
+
+    c._fred = lambda ids, start: (_ for _ in ()).throw(c.CompositeError("Missing credential fred_api_key"))
+    c._fred_csv = lambda sid, start: (_ for _ in ()).throw(c.CompositeError(f"FRED has no series '{sid}'.", kind="not_covered"))
+    try:
+        c._fred_points("BADSERIES", "2025-01-01")
+        check(False, "missing series should raise not_covered")
+    except c.CompositeError as e:
+        check(e.kind == "not_covered" and "FRED has no series 'BADSERIES'" in str(e) and "no FRED key" not in str(e),
+              f"keyless 404 keeps not_covered instead of blaming missing key ({e})")
+
+    c._fred_csv = lambda sid, start: (_ for _ in ()).throw(c.CompositeError("FRED rate limited", kind="rate_limited", retry_after=30))
+    try:
+        c._fred_points("DGS10", "2025-01-01")
+        check(False, "rate limit should raise rate_limited")
+    except c.CompositeError as e:
+        check(e.kind == "rate_limited" and "no FRED key" not in str(e), f"keyless 429 keeps rate_limited ({e})")
+finally:
+    c._fred, c._fred_csv = saved_fred, saved_csv
+
+# ---- fred_public.observations distinguishes empty date range (header-only 200) from nonexistent series
+saved_get = fp._get
+try:
+    fp._get = lambda url: "observation_date,RTFPNACAA632NRUG\n"
+    try:
+        fp.observations("RTFPNACAA632NRUG", start="2025-01-01")
+        check(False, "empty range should raise FredPublicError")
+    except fp.FredPublicError as e:
+        check(not e.missing and e.kind == "not_covered" and "no observations in the requested date range" in str(e),
+              f"header-only CSV with start date says empty range, not nonexistent series ({e})")
+finally:
+    fp._get = saved_get
+
+# ---- Real _fred / _fred_csv cutoff + chart() metadata preservation (not_covered & rate_limited)
+saved_api_full, saved_obs2 = c.api_full, fp.observations
+try:
+    c.reset_runtime_caches()
+    c.api_full = lambda *a, **kw: {"results": []}
+    try:
+        c._fred(["RTFPNACAA632NRUG"], "2025-12-09")
+        check(False, "real _fred empty response must raise not_covered")
+    except c.CompositeError as e:
+        check(e.kind == "not_covered" and "no observations" in str(e), f"real _fred empty response is not_covered ({e})")
+
+    c.reset_runtime_caches()
+    fp.observations = lambda sid, start=None: [("2025-01-01", 1.0)]
+    try:
+        c._fred_csv("RTFPNACAA632NRUG", "2025-12-09")
+        check(False, "real _fred_csv empty after cutoff must raise not_covered")
+    except c.CompositeError as e:
+        check(e.kind == "not_covered" and "no observations since 2025-12-09" in str(e),
+              f"real _fred_csv cutoff empty raises not_covered ({e})")
+
+    saved_pts = c._fred_points
+    try:
+        c._fred_points = lambda sid, start: (_ for _ in ()).throw(c.CompositeError("rate limited", kind="rate_limited", retry_after=45.0))
+        try:
+            c.chart("FRED:DGS10", period="1Y")
+            check(False, "chart should propagate rate_limited")
+        except c.CompositeError as e:
+            check(e.kind == "rate_limited" and e.retry_after == 45.0,
+                  f"chart preserves FRED rate_limited kind and retry_after ({e.kind}, {e.retry_after})")
+    finally:
+        c._fred_points = saved_pts
+finally:
+    c.api_full, fp.observations = saved_api_full, saved_obs2
+    c.reset_runtime_caches()
+
 done("test_fred")

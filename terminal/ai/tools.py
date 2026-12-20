@@ -118,6 +118,13 @@ class TurnContext:
                 self.handle_calls += 1
             return f"t{self.id_base + self.calls}"
 
+    def refund_data(self, name: str) -> None:
+        """Return a data-budget slot when local argument validation failed before any backend call."""
+        if name and not is_free(name):
+            with self._lock:
+                if self.data_calls > 0:
+                    self.data_calls -= 1
+
     def record(self, tid: str, name: str, args: dict, payload: dict, is_error: bool, shown: bool = True) -> None:
         """Record an answer under tid. shown=True (direct callers): the payload is what the model was handed, so its
         figures verify; execute() records the whole stored answer with shown=False and the handed answer by note_shown."""
@@ -312,6 +319,7 @@ def execute(name: str, args, ctx: TurnContext) -> tuple:
     except workspaces.WorkspaceError as e:
         payload, is_error = _err(e.kind, str(e)), True
     except (ValueError, expr.ExprError) as e:
+        ctx.refund_data(name if isinstance(name, str) else "")
         payload, is_error = _err("input", str(e)), True
     if not isinstance(payload, dict):
         payload = {"results": payload}
@@ -813,6 +821,8 @@ def _v5_fetch(path: str, params: dict, *, port: int | None = None):
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": f"libre-terminal-mcp/{VERSION}"})
     try:
         with M._OPENER.open(req, timeout=V5_TIMEOUT) as r:
+            if getattr(r, "status", 200) == 204:
+                return {"results": []}
             raw = r.read(16 * 1024 * 1024)
     except urllib.error.HTTPError as e:
         kind = {400: "input", 404: "not_covered", 422: "input", 429: "rate_limited"}.get(e.code, "upstream")
@@ -821,6 +831,8 @@ def _v5_fetch(path: str, params: dict, *, port: int | None = None):
         if "timed out" in str(getattr(e, "reason", e)).lower():
             raise M.QueryError(504, "timeout", "The filing text did not arrive in time; try again.") from None
         raise M.QueryError(503, "unavailable", "The main data service is not running; start the terminal first.") from None
+    if not raw or not raw.strip():
+        return {"results": []}
     try:
         return json.loads(raw.decode("utf-8"))
     except ValueError:

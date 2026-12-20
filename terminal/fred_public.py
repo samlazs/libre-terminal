@@ -112,7 +112,12 @@ def observations(sid, start=None, end=None, units=None, freq=None, agg=None):
         raise FredPublicError("FRED's public download does not offer this transformation.")
     rows = parse_csv(_get(csv_url(sid, start, end, units, freq, agg)))
     if not rows:
-        raise FredPublicError(f"FRED has no series '{sid}'.", missing=True)
+        if start or end:
+            raise FredPublicError(
+                f"FRED series '{sid}' has no observations in the requested date range (try period='MAX').",
+                missing=False, kind="not_covered",
+            )
+        raise FredPublicError(f"FRED has no series '{sid}'.", missing=True, kind="not_covered")
     return rows
 
 

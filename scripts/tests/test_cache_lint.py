@@ -16,7 +16,6 @@ TERMINAL = Path(__file__).resolve().parents[2] / "terminal"
 ALLOWED = {
     "composite/core/figures.py::add_recession_shading": "the chart says so in a visible note ('Recession shading unavailable')",
     "composite/equity/earnings.py::_options_chain": "provider chain (Nasdaq -> Yahoo -> Cboe); a miss on every provider is held 1 minute",
-    "composite/macro/sources.py::_fred_points": "falls back to FRED's public CSV on the next line; that failure raises",
     "composite/markets/prices.py::_fetch_history": "retried symbol by symbol below; history() reports symbols still missing",
     "composite/markets/prices.py::_ohlc.run": "retried once; an empty result raises below",
     "valuation.py::bands": "SEC figures fall back to Yahoo; the basis used is named in the answer",

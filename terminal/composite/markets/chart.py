@@ -105,7 +105,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             return [[d, None, None, None, v, None] for d, v in C._fred_points(s[5:], fetch_start)]
         return C._ohlc(s, fetch_start, "1W" if weekly else "1d")
 
-    series, errors = {}, []
+    series, errors, main_err = {}, [], None
     with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
         futs = {s: ex.submit(load, s) for s in [main] + others}
         for s, f in futs.items():
@@ -113,8 +113,12 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
                 series[s] = f.result()
             except C.CompositeError as e:
                 errors.append(f"{s}: {e}")
+                if s == main:
+                    main_err = e
     if not series.get(main):
-        raise C.CompositeError("; ".join(errors) or f"No observations for {main}.")
+        raise C.CompositeError("; ".join(errors) or f"No observations for {main}.",
+                               kind=getattr(main_err, "kind", None),
+                               retry_after=getattr(main_err, "retry_after", None))
     if view in ("ratio", "spread") and not series.get(others[0]):
         raise C.CompositeError(f"Could not load a comparison symbol to plot a {view} against {main}.")
     others = [s for s in others if series.get(s)]

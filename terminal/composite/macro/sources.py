@@ -33,7 +33,10 @@ def _fred(ids, start):
                 if vf is not None:
                     out[i].append([d, vf])
         if not any(out.values()):
-            raise C.CompositeError("FRED returned no data for: " + ", ".join(ids))
+            raise C.CompositeError(
+                f"FRED has no observations since {start[:4]}-01-01 for: {', '.join(ids)} (discontinued or lagged series — try period='MAX').",
+                kind="not_covered",
+            )
         meta = (j.get("extra") or {}).get("results_metadata") or {}
         return {"series": out, "meta": {i: {k: (meta.get(i) or {}).get(k) for k in ("title", "units", "frequency")} for i in ids}}
     got = C.cached_disk(name, 3 * 3600, run)
@@ -281,17 +284,38 @@ def _fred_csv(sid, start):
                                    kind="not_covered" if e.missing else e.kind, retry_after=e.retry_after) from None
         return [[d, x] for d, v in rows if (x := C.num(v)) is not None]
     pts = C.cached_disk("fredcsv_" + re.sub(r"[^A-Za-z0-9]+", "_", sid) + "_" + start[:4], 3 * 3600, run)
-    return [p for p in pts if p[0] >= start[:10]]
+    cut = [p for p in pts if p[0] >= start[:10]]
+    if not cut:
+        raise C.CompositeError(
+            f"FRED series {sid} has no observations since {start[:10]} (discontinued or lagged series — try period='MAX').",
+            kind="not_covered",
+        )
+    return cut
 
 
 def _fred_points(sid, start):
+    first_err = None
     try:
         d, _ = C._fred([sid], start)
         if d.get(sid):
             return d[sid]
-    except C.CompositeError:
-        pass
+        raise C.CompositeError(
+            f"FRED series {sid} has no observations since {start[:10]} (discontinued or lagged series — try period='MAX').",
+            kind="not_covered",
+        )
+    except C.CompositeError as e:
+        if e.kind == "not_covered":
+            raise
+        first_err = e
     try:
         return C._fred_csv(sid, start)
-    except C.CompositeError:
-        raise C.CompositeError(f"FRED series {sid} could not be loaded: no FRED key is set and FRED's public download did not answer. Add the free FRED key with Setup-Keys.cmd (or setup-keys.sh).") from None
+    except C.CompositeError as e:
+        if e.kind in ("not_covered", "rate_limited"):
+            raise
+        keyless = first_err is not None and ("Missing credential" in str(first_err) or "api_key" in str(first_err))
+        if keyless:
+            raise C.CompositeError(
+                f"FRED series {sid} could not be loaded: no FRED key is set and FRED's public download did not answer ({e}). "
+                "Add the free FRED key with Setup-Keys.cmd (or setup-keys.sh)."
+            ) from None
+        raise first_err from None
