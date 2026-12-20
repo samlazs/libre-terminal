@@ -6,8 +6,8 @@ from unittest.mock import patch
 from _common import check, done
 
 import composite as C
-from composite.rates.sovereign import Observation, load_yield
-from composite.rates.treasury import treasury_curve
+from composite.rates.sovereign import Observation, YieldKey, load_yield
+from composite.rates.treasury import daily, treasury_curve
 from composite.rates.yield_store import YieldStore
 from composite.core.cache import REFRESH_SINCE
 
@@ -117,5 +117,34 @@ with patch("composite.rates.yield_store.today", return_value=dt.date.fromisoform
         check(not recovered.stale and recovered.rows[-1].yield_pct == 4.87, "forced recovery refreshes the annual CSV")
     finally:
         REFRESH_SINCE.reset(token)
+
+with patch.dict(C._neg, {}, clear=True), \
+        patch.object(C, "_download", side_effect=[b"Date,5 Yr\n12/29/2000,5.1\n", b"Date,5 Yr\n01/02/2001,5.2\n"]):
+    key = YieldKey("treasury", "par", "US", 5)
+    check(tuple(daily(key, "2000-12-29", "2001-01-02")) ==
+          (Observation("2000-12-29", 5.1), Observation("2001-01-02", 5.2)), "direct loader spans both years")
+
+with patch.object(C, "api", return_value=[{"date": "1976-06-01", "year_2": 0.0726}]), \
+        patch("composite.rates.treasury.fred_treasury_rates", side_effect=unavailable) as fred:
+    for lo, hi in (("1976-01-01", "1976-05-31"), ("1976-07-04", "1976-07-04")):
+        check(load(2, lo, hi).rows == () and not fred.called, "healthy H.15 gap needs no FRED fallback")
+
+with patch("composite.rates.yield_store.today", return_value=dt.date.fromisoformat(mon)), \
+        patch.object(C, "_download", side_effect=unavailable), patch.object(C, "api", side_effect=unavailable), \
+        patch("composite.rates.treasury.fred_treasury_rates", side_effect=unavailable), \
+        patch.dict(C._cache, {}, clear=True), patch.dict(C._neg, {}):
+    token = REFRESH_SINCE.set(3)
+    try:
+        empty = C._collect(lambda: load(10, "2026-12-12", "2026-12-13"))
+        check(empty.value.stale and not empty.value.rows and empty.stale == [empty.value.saved_at],
+              "stale partition outside visible sessions still dates the answer")
+    finally:
+        REFRESH_SINCE.reset(token)
+
+with patch.object(C, "api", return_value=[{"date": "1986-01-02", "year_5": 0.091}]), \
+        patch("composite.rates.treasury.fred_treasury_rates", return_value=[("1985-01-02", 10.5)]) as fred:
+    history = load(5, "1985-01-01", "1986-01-02")
+    check(history.rows == (Observation("1985-01-02", 10.5), Observation("1986-01-02", 9.1))
+          and fred.call_count == 1, "H.15 batch missing an entire year uses FRED for that partition only")
 
 done("Treasury")

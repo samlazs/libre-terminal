@@ -225,4 +225,41 @@ with patch("composite.rates.yield_store.today", return_value=today):
     failed = force(lambda: store.history(fred, mon, mon, incomplete))
     check(failed.stale and failed.rows == (new,), "short partial cannot replace good data")
 
+    key = YieldKey("fred", "par", "US", 5)
+    early = Observation("2026-05-01", 4.25)
+    saved = store.history(key, early.date, mon, lambda *_: [early, new])
+
+    for reason in ("short", "bounds", "regression", "write"):
+        def rejected(*args):
+            C.note_fallback("discarded", "bad fetch")
+            C.note_blank("discarded blank")
+            if reason == "short":
+                C.note_partial(["discarded missing"])
+                C._note_stale_ts(123)
+            if reason == "bounds":
+                return [early, new]
+            if reason == "regression":
+                return [old]
+            return [Observation(mon, 9)]
+
+        with patch.dict(C._neg, {}), patch("composite.rates.yield_store._write", return_value=False) as write:
+            answer = C._collect(lambda: force(lambda: store.history(key, early.date, mon, rejected)))
+            check(answer.value.rows == saved.rows and answer.stale == [saved.saved_at]
+                  and not (answer.missing or answer.fallbacks or answer.blanked),
+                  f"{reason} only replays notes from the selected partition")
+            check(write.called == (reason == "write"), f"{reason} validates before write")
+
+    def incremental(*args):
+        C.note_fallback("second source", "updated close")
+        C.note_blank("second blank")
+        return [Observation(mon, 4.12)]
+
+    key = YieldKey("fred", "par", "US", 7)
+    store.history(key, early.date, mon, lambda *_: [early, *annotated()])
+    refreshed = force(lambda: C._collect(lambda: store.history(key, early.date, mon, incremental)))
+    restarted = C._collect(lambda: YieldStore().history(key, early.date, mon, incremental))
+    for answer in (refreshed, restarted):
+        check(answer.value.rows == (early, Observation(mon, 4.12)) and len(answer.fallbacks) == 2
+              and answer.blanked == ["blank cell", "second blank"], "retained and refreshed notes survive disk")
+
 done("yield store")

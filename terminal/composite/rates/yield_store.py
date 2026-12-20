@@ -154,6 +154,10 @@ class YieldStore:
             raise
 
         merged = {r.date: r for r in saved.series.rows} if saved else {}
+        # Notes are partition-wide. Keep them while any saved session survives the merge.
+        if saved and merged.keys() - {r.date for r in fresh.rows}:
+            fb = tuple(dict.fromkeys(saved.fallbacks + fb))
+            bn = tuple(dict.fromkeys(saved.blanked + bn))
         merged.update((r.date, r) for r in fresh.rows)
         series = YieldSeries(key, tuple(merged.values()), time.time())
         entry = _Partition(series, time.monotonic(), time.monotonic_ns() if since is not None else -1, hi, fb, bn)
@@ -166,7 +170,7 @@ class YieldStore:
         with C._guard:
             C._neg.pop(failure_key, None)
             self._memory[path] = entry
-        return series
+        return entry.serve()
 
     @staticmethod
     def _fetch(key, lo, hi, fetch):
@@ -175,7 +179,7 @@ class YieldStore:
             fb = bn = ()
             if isinstance(result, C.Partial):
                 partial = result
-                result = C._serve(partial)
+                result = partial.value
                 if partial.short:
                     raise C.CompositeError("Incomplete sovereign yield refresh.", kind="upstream")
                 fb, bn = tuple(partial.fallbacks), tuple(partial.blanked)

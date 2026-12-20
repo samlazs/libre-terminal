@@ -84,21 +84,20 @@ def treasury_curve(year):
 
 def _points(key, start, end):
     if key.source == "treasury":
-        year = int(start[:4])
-        if year < 1990:
-            return ()
-        rows = _treasury_rows(year)
         column = f"{key.tenor} Yr"
-        if column not in rows[0][1]:
-            raise C.CompositeError("Missing Treasury tenor column.", kind="upstream")
-        return ((d, r[column]) for d, r in rows)
-    if key.source == "fed":
+        for year in range(max(1990, int(start[:4])), int(end[:4]) + 1):
+            rows = _treasury_rows(year)
+            if column not in rows[0][1]:
+                raise C.CompositeError("Missing Treasury tenor column.", kind="upstream")
+            yield from ((d, r[column]) for d, r in rows)
+    elif key.source == "fed":
         rows = fed_treasury_rates(start, end)
         column = f"year_{key.tenor}"
         if not any(column in r for r in rows):
             raise C.CompositeError("Missing H.15 tenor column.", kind="upstream")
-        return ((str(r.get("date"))[:10], r.get(column)) for r in rows)
-    return fred_treasury_rates(key.tenor, start)
+        yield from ((str(r.get("date"))[:10], r.get(column)) for r in rows)
+    else:
+        yield from fred_treasury_rates(key.tenor, start)
 
 
 def daily(key, lo, hi, *, batch=None):
@@ -107,9 +106,11 @@ def daily(key, lo, hi, *, batch=None):
     if int(hi[:4]) < first:
         return
     start, end = batch or (lo, hi)
+    covered = False
     for date, raw in _points(key, start, end):
         if not lo <= date <= hi:
             continue
+        covered = True
         value = C.num(raw)
         if value is None:
             if raw is not None and str(raw).strip().upper() not in ("", "N/A", "NA", "ND", "."):
@@ -120,6 +121,9 @@ def daily(key, lo, hi, *, batch=None):
         value = C.banded("yield_pct", value)
         if value is not None:
             yield Observation(date, value)
+    # A truncated multi-year batch can omit a whole partition. Missing cells still count as coverage.
+    if batch and key.source == "fed" and not covered:
+        raise C.CompositeError("H.15 history omitted the requested year.", kind="upstream")
 
 
 def _partition(key, lo, hi, store, batch):
@@ -141,13 +145,13 @@ def _partition(key, lo, hi, store, batch):
         if series.stale:
             stale = stale or answer
             continue
-        if not series.rows and source == "fed":
-            continue
-        if source != feeds[0] and series.rows:
+        # A healthy H.15 partition can have no sessions in the requested window.
+        if not series.rows:
+            return C._serve(stale if stale is not None else answer)
+        if source != feeds[0]:
             C.note_fallback("Fed H.15" if source == "fed" else f"FRED DGS{key.tenor}",
                             "Treasury par data unavailable" if feeds[0] == "treasury" else "H.15 unavailable")
-        if series.rows or stale is None:
-            return C._serve(answer)
+        return C._serve(answer)
     if stale is not None:
         return C._serve(stale)
     if error is not None:
@@ -162,12 +166,14 @@ def official(key, start, end, store):
         raise ValueError("Start is after end")
     first_year = max(first.year, _FIRST.get(key.tenor, 1962))
     last_year = min(last.year, yield_store.today().year)
-    parts = []
+    parts, stale_times = [], []
     for year in range(first_year, last_year + 1):
         lo, hi = max(start, f"{year}-01-01"), min(end, f"{year}-12-31")
         # Share one H.15 request across earlier years, but still cache each year independently.
         batch = (f"{first_year}-01-01", f"{min(last_year, 1989)}-12-31") if year < 1990 else None
         part = _partition(key, lo, hi, store, batch)
+        if part.stale:
+            stale_times.append(part.saved_at)
         if part.rows:
             parts.append(part)
 
@@ -177,6 +183,5 @@ def official(key, start, end, store):
         stale = [p.saved_at for p in group if p.stale]
         segments.append(YieldSeries(feed, tuple(r for p in group for r in p.rows),
                                     min(stale, default=group[-1].saved_at), bool(stale)))
-    stale = [p.saved_at for p in segments if p.stale]
-    saved = min(stale, default=segments[-1].saved_at if segments else None)
-    return OfficialSeries(key, tuple(r for p in segments for r in p.rows), saved, bool(stale), tuple(segments))
+    saved = min(stale_times, default=segments[-1].saved_at if segments else None)
+    return OfficialSeries(key, tuple(r for p in segments for r in p.rows), saved, bool(stale_times), tuple(segments))
