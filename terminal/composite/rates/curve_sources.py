@@ -91,6 +91,52 @@ def curve_source(code, country_label=""):
     return C.src(CURVE_SHORT.get(code, code), detail, CURVE_URLS.get(code, ""))
 
 
+def fed_treasury_rates(start, end):
+    """H.15 daily constant maturities. Only the V5 response uses fractional yields."""
+    def run():
+        rows = C.api(C.V5, "fixedincome/government/treasury_rates", provider="federal_reserve",
+                     start_date=start, end_date=end)
+        if not isinstance(rows, list) or not rows or any(not isinstance(r, dict) for r in rows):
+            raise C.CompositeError("No daily H.15 rates returned.", kind="upstream")
+        return rows
+
+    return C.cached(("h15", start, end), 60, run)
+
+
+def _dgs_table(sid):
+    """FRED's keyless series table splits the first 1,000 rows from the rest."""
+    page = C.fetch(f"https://fred.stlouisfed.org/data/{sid}.txt", provider="fred", parse="text")
+    dates = re.search(r"<td>(\d{4}-\d\d-\d\d) to (\d{4}-\d\d-\d\d)</td>", page)
+    if not dates or not all(f"<td>{text}</td>" in page for text in (sid, "Daily", "Percent")):
+        return None
+    rows = re.findall(r"<th\b[^>]*>(\d{4}-\d\d-\d\d)</th>\s*<td\b[^>]*>\s*([^<\s]+)\s*</td>", page)
+    rows.extend(re.findall(r"#(\d{4}-\d\d-\d\d)\|[ \t]*(\S+)", page))
+    if not rows or (rows[0][0], rows[-1][0]) != dates.groups():
+        return None
+    return rows
+
+
+def fred_treasury_rates(tenor, start):
+    """FRED returns percentage points, including through its public CSV fallback."""
+    sid = next(sid for sid, years in FRED_CURVE if years == tenor)
+
+    def run():
+        # FRED's public table also serves the full archive when dated CSV downloads fail.
+        if start < "1990":
+            try:
+                rows = _dgs_table(sid)
+            except C.CompositeError as exc:
+                if exc.kind == "rate_limited":
+                    raise
+            else:
+                if rows:
+                    return rows
+        series, _ = C._fred_any([sid], start)
+        return series.get(sid, ())
+
+    return C.cached(("dgs", sid, start), 60, run)
+
+
 def _src_fred_us():
     """U.S. Treasury curve from FRED's constant-maturity series (the Fed's H.15 numbers): the alternative to the Fed route."""
     ser, _ = C._fred([i for i, _ in FRED_CURVE], C._curve_since().isoformat())

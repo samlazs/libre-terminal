@@ -25,6 +25,7 @@ _US = (1, 2, 3, 5, 7, 10, 20, 30)
 _BENCHMARKS = (2, 5, 10, 30)
 # Only whole-year instruments. A symbol may exist on one feed and be absent on another.
 TENORS = {
+    ("official", "par", "US"): _US,
     ("treasury", "par", "US"): _US,
     ("fed", "par", "US"): _US,
     ("fred", "par", "US"): _US,
@@ -193,7 +194,26 @@ def bp_change(series: YieldSeries, old_session: str, new_session: str) -> float 
 
 # Each adapter returns the complete requested inclusive window in percentage points.
 Loader = Callable[[YieldKey, str, str], Iterable[Observation]]
-LOADERS: dict[tuple[str, str, str], Loader] = {}
+
+
+def _us_daily(key, start, end):
+    from .treasury import daily
+
+    return daily(key, start, end)
+
+
+LOADERS: dict[tuple[str, str, str], Loader] = {
+    (name, "par", "US"): _us_daily for name in ("treasury", "fed", "fred")
+}
+
+
+def _us_official(key, start, end, store):
+    from .treasury import official
+
+    return official(key, start, end, store)
+
+
+OFFICIAL_LOADERS = {("official", "par", "US"): _us_official}
 
 
 def load_yield(symbol: str, start: str, end: str, *, source: str, convention: str, store=None) -> YieldSeries:
@@ -202,6 +222,8 @@ def load_yield(symbol: str, start: str, end: str, *, source: str, convention: st
 
     parsed = parse_yield_symbol(symbol)
     key = YieldKey(source, convention, parsed.country, parsed.tenor)
+    if key.feed in OFFICIAL_LOADERS:
+        return OFFICIAL_LOADERS[key.feed](key, start, end, store or HISTORY)
     loader = LOADERS.get(key.feed)
     if loader is None:
         raise C.CompositeError("No daily loader for this sovereign feed.", kind="not_covered")
