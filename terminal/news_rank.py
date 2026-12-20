@@ -161,8 +161,6 @@ class Cluster:
         # A new headline on the same link can turn a preview into a result.
         transition = previous is not None and previous.stage == "preview" and story.stage == "reported"
         changed = transition or (story.stage == "update" and story.tokens not in self.versions)
-        if changed:
-            self.updated_at = story.date
         if previous is None or story.priority < previous.priority or (changed and story.quality == previous.quality):
             self.representatives[identity] = story
         # A syndicated copy of an older version must not displace an update.
@@ -170,6 +168,8 @@ class Cluster:
                  and previous is not self.lead and story.hit <= self.lead.hit and not changed)
         if not stale and (story.quality < self.lead.quality or (changed and story.quality == self.lead.quality)):
             self.lead = story
+            if changed:
+                self.updated_at = story.date
         self.versions.add(story.tokens)
 
 

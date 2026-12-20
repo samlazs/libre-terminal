@@ -21,6 +21,13 @@ NON_OPERATING = re.compile(
     r"\b(?:business development compan(?:y|ies)|bdcs?|closed[- ]end(?:ed)? (?:management )?(?:investment )?(?:fund|company)|"
     r"exchange[- ]traded fund|etfs?|spacs?|special purpose acquisition compan(?:y|ies)|blank[- ]check compan(?:y|ies)|"
     r"shell companies|mutual fund)\b", re.I)
+# A product list or a past SPAC merger says nothing about the issuer's own mandate.
+MANDATE = re.compile(
+    r"^\s*(?:(?:\S+\s+){1,12}(?:is|operates as|has elected to be regulated as)\s+)?an?\s+"
+    r"(?:(?:externally|internally)\s+managed\s+)?(?:business development company|bdc|"
+    r"closed[- ]end(?:ed)? (?:management )?(?:investment )?(?:fund|company)|registered investment company|"
+    r"exchange[- ]traded fund|etf|mutual fund|spac|special purpose acquisition company|blank[- ]check company)\b"
+    r"(?! (?:manager|provider|sponsor|advis[eo]r|platform|operator)\b)", re.I)
 LEGAL_SUFFIX = re.compile(
     r"\b(?:incorporated|inc|corp(?:oration)?|co|company|plc|ag|se|sa|nv|n v|ltd|limited|class [a-z]|ord|"
     r"adr|ads|sponsored|american depositary (?:shares?|receipts?))$")
@@ -50,12 +57,13 @@ def issuer_keys(profile):
 
 
 def operating(profile):
-    if (profile.get("type") or "").upper() not in ("", "EQUITY", "STOCK", "ADR"):
+    if (profile.get("type") or profile.get("issue_type") or "").upper() not in ("", "EQUITY", "STOCK", "ADR"):
         return False
     name = profile.get("name") or ""
     if re.search(r"\b(?:warrants?|fund|acquisition corp(?:oration)?)\b", name, re.I):
         return False
-    return not NON_OPERATING.search(" ".join(profile.get(k) or "" for k in ("name", "industry", "long_description")))
+    return not (NON_OPERATING.search(name) or NON_OPERATING.search(profile.get("industry") or "")
+                or MANDATE.match(profile.get("long_description") or ""))
 
 
 def candidate_pool(sym, direct, second, lists, filings=None):

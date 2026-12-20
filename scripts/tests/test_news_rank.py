@@ -55,6 +55,11 @@ check(rows[0]["title"] == fresh["title"] and rows[1]["source"] == "Reuters +1" a
 check(rows[1]["first_seen"] == rows[1]["updated_at"] == "2026-11-19T07:00:00Z" and rows[1]["published_at"] == "2026-11-19T12:00:00Z",
       "first observation, representative publication and update clocks")
 update = story("UPDATE 1 - " + release + " by 20 percent", 1)
+rows = rank([dict(old, tier=2), fresh, dict(update, tier=3)], "monitor")
+check(len(rows) == 2 and rows[0]["title"] == fresh["title"] and rows[1]["title"] == release
+      and rows[1]["updated_at"] == "2026-11-19T07:00:00Z", "lower-tier UPDATE cannot refresh the wire lead")
+check(rank([dict(old, tier=2), dict(update, tier=3), dict(wire, tier=1)])[0]["tier"] == 1,
+      "rejected UPDATE cannot block a better source as stale")
 rows = rank([old, fresh, update, story(update["title"], 0, "Relay")], "monitor")
 check(len(rows) == 2 and rows[0]["stage"] == "update" and rows[0]["updated_at"] == "2026-11-19T11:00:00Z",
       "a substantive update advances the cluster exactly once")

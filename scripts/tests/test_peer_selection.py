@@ -75,6 +75,19 @@ check(not peers("IPO", profile(infra, cloud), {"CEF": profile(infra, "A closed-e
 check(not peers("IPO", profile(infra, cloud), {s: profile(infra, cloud, name=s) for s in
                                               ("AI ETF", "AI Closed-End Fund", "AI Warrants", "AI SPAC", "AI BDC")}),
       "funds, warrants, blank checks and lenders excluded even with matching text")
+for ticker, desc in {
+    "BLK": "BlackRock manages mutual funds and ETFs.",
+    "SCHW": "Schwab offers exchange-traded funds and mutual fund trading.",
+    "RKLB": "Rocket Lab launched satellites after merging with a SPAC.",
+}.items():
+    check(P.operating(profile("Capital Markets", desc, name=ticker, type="EQUITY")), ticker + " operates despite product or merger references")
+for ticker, desc in {
+    "ARCC": "Ares Capital Corporation is a business development company specializing in loans.",
+    "MAIN": "Main Street Capital Corporation is a private equity firm that operates as a business development company.",
+    "OBDC": "Blue Owl Capital Corporation is an externally managed business development company.",
+    "NEW": "New Ventures Inc. is a blank check company.",
+}.items():
+    check(not P.operating(profile("Asset Management", desc, name=ticker)), ticker + " identifies its own mandate")
 base = profile(infra, cloud, name="Example Long Registered Business North, Inc.", company_url="https://www.example.com/", cik="000123")
 aliases = {"CIK": profile(infra, cloud, cik=123), "HOST": profile(infra, cloud, company_url="EXAMPLE.COM/about"),
            "NAME": profile(infra, cloud, name="Example Long Registered Business North ADR"),
