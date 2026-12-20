@@ -29,6 +29,7 @@ TENORS = {
     ("treasury", "par", "US"): _US,
     ("fed", "par", "US"): _US,
     ("fred", "par", "US"): _US,
+    ("official", "current issues", "DE"): _BENCHMARKS,
     ("bbssy", "current issues", "DE"): _BENCHMARKS,
     ("bbsis", "zero-coupon", "DE"): (*range(1, 11), 12, 15, 20, 25, 30),
     ("boe", "zero-coupon", "UK"): (1, 2, 3, 5, 7, 10, 15, 20, 25, 30, 40),
@@ -202,8 +203,16 @@ def _us_daily(key, start, end):
     return daily(key, start, end)
 
 
+def _de_daily(key, start, end):
+    from .bundesbank import daily
+
+    return daily(key, start, end)
+
+
 LOADERS: dict[tuple[str, str, str], Loader] = {
-    (name, "par", "US"): _us_daily for name in ("treasury", "fed", "fred")
+    **{(name, "par", "US"): _us_daily for name in ("treasury", "fed", "fred")},
+    ("bbssy", "current issues", "DE"): _de_daily,
+    ("bbsis", "zero-coupon", "DE"): _de_daily,
 }
 
 
@@ -213,7 +222,16 @@ def _us_official(key, start, end, store):
     return official(key, start, end, store)
 
 
-OFFICIAL_LOADERS = {("official", "par", "US"): _us_official}
+def _de_official(key, start, end, store):
+    from .bundesbank import official
+
+    return official(key, start, end, store)
+
+
+OFFICIAL_LOADERS = {
+    ("official", "par", "US"): _us_official,
+    ("official", "current issues", "DE"): _de_official,
+}
 
 
 def load_yield(symbol: str, start: str, end: str, *, source: str, convention: str, store=None) -> YieldSeries:

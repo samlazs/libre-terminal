@@ -177,6 +177,18 @@ def _curve_fetch(code, ttl, run):
     return C.cached_disk(f"curve_{code}", ttl, guarded)
 
 
+def buba_current_issues(start, end, *, store=None):
+    """German benchmark bonds in years and percent, separate from the Svensson curve."""
+    from .sovereign import TENORS, load_yield
+
+    out = {}
+    for years in TENORS["bbssy", "current issues", "DE"]:
+        series = load_yield(f"YIELD:DE{years}Y", start, end, source="official", convention="current issues", store=store)
+        for row in series.rows:
+            out.setdefault(row.date, []).append((years, row.yield_pct))
+    return out
+
+
 def _src_buba():
     """Germany: Bundesbank daily Svensson zero-coupon curve for listed Federal securities (0.5 to 30 years)."""
     keep = {0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30}
