@@ -218,33 +218,105 @@ def _src_buba():
     return C._curve_fetch("buba", 6 * 3600, run)
 
 
+_MOF_URL = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/"
+_MOF_ARCHIVE = "historical/jgbcme_all.csv"
+_MOF_CURRENT = "jgbcme.csv"
+
+
+def _mof_file(file, since=""):
+    """Read JGB percentage yields by year. Only snapshots supply a rolling cutoff."""
+    raw = C._download(_MOF_URL + file, 60)
+    by_year = {}
+    columns = {}
+    try:
+        # The current file includes a Japanese footnote after the final session.
+        for row in csv.reader(io.StringIO(raw.decode("utf-8-sig", "replace")), strict=True):
+            if not row:
+                continue
+            if row[0] == "Date":
+                columns = {int(h[:-1]): i for i, h in enumerate(row) if re.fullmatch(r"[0-9]+Y", h)}
+                if not columns or len(columns) != len(row) - 1:
+                    raise ValueError("Missing or duplicate JGB tenors")
+                continue
+            if not re.fullmatch(r"[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}", row[0]):
+                continue
+            day = dt.date(*map(int, row[0].split("/"))).isoformat()
+            if day < since:
+                continue
+            if not columns or len(row) != len(columns) + 1:
+                raise ValueError("Unexpected JGB row width")
+            points = {y: float(row[i]) for y, i in columns.items() if row[i].strip() not in ("", "-")}
+            year = by_year.setdefault(day[:4], {})
+            if any(C.num(v) is None for v in points.values()) or year.setdefault(day, points) != points:
+                raise ValueError("Invalid or conflicting JGB yields")
+        if not columns or (not since and not by_year):
+            raise ValueError("Empty JGB file")
+    except (csv.Error, ValueError) as exc:
+        raise C.CompositeError("Unexpected Japan Ministry of Finance yield CSV.", kind="upstream") from exc
+    return columns, by_year
+
+
+def _mof_needs_archive(key, start, recent):
+    if not recent:
+        return True
+    first = min(recent)
+    if start >= first:
+        return False
+    day = _unsaved_start(key, start)
+    # The first JGB publication after January 1-3 may follow a weekend.
+    while day.weekday() >= 5 or (day.month == 1 and day.day <= 3):
+        day += dt.timedelta(days=1)
+    return day.isoformat() < first
+
+
+def _mof_daily(key, lo, hi):
+    """MoF semiannual constant-maturity yields. A new point replaces only its own tenor."""
+    from . import yield_store
+    from .sovereign import Observation
+
+    lo = max(lo, "1986-01-01" if key.tenor == 10 else "1974-01-01")
+    if lo > hi:
+        return
+    now = yield_store.today()
+    current = {}
+    # At a month boundary the current file can still be the previous month's.
+    previous = now.replace(day=1) - dt.timedelta(days=1)
+    if hi[:7] >= previous.isoformat()[:7]:
+        columns, current = C.cached(("mof", _MOF_CURRENT), 300, lambda: _mof_file(_MOF_CURRENT))
+        if key.tenor not in columns:
+            raise C.CompositeError("Missing current JGB tenor.", kind="upstream")
+    for year in range(int(lo[:4]), int(hi[:4]) + 1):
+        recent = current.get(str(year), {})
+        start = max(lo, f"{year}-01-01")
+        history = {}
+        if _mof_needs_archive(key, start, recent):
+            columns, archive = C.cached(("mof", _MOF_ARCHIVE), 3600, lambda: _mof_file(_MOF_ARCHIVE))
+            if key.tenor not in columns:
+                raise C.CompositeError("Missing historical JGB tenor.", kind="upstream")
+            history = archive.get(str(year), {})
+        for day in sorted(history.keys() | recent.keys()):
+            if lo <= day <= hi:
+                raw = recent.get(day, {}).get(key.tenor, history.get(day, {}).get(key.tenor))
+                if (value := C.banded("yield_pct", raw)) is not None:
+                    yield Observation(day, value)
+
+
 def _src_mof():
     """Japan: Ministry of Finance JGB yields by maturity (1 to 40 years), daily."""
     def run():
         out = {}
-        base = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/"
         since = C._curve_since().isoformat()
-        for url in (base + "historical/jgbcme_all.csv", base + "jgbcme.csv"):
+        for file in (_MOF_ARCHIVE, _MOF_CURRENT):
             try:
-                text = C._download(url, 60).decode("utf-8", "replace")
+                _, years = _mof_file(file, since)
             except C.CompositeError:
-                if url.endswith("all.csv"):
+                if file == _MOF_ARCHIVE:
                     continue
                 raise
-            head = None
-            for r in csv.reader(io.StringIO(text)):
-                if r and r[0] == "Date":
-                    head = [float(h[:-1]) if h.endswith("Y") and h[:-1].isdigit() else None for h in r]
-                    continue
-                if not head or not r or not re.match(r"\d{4}/\d{1,2}/\d{1,2}$", r[0]):
-                    continue
-                y, m, d = (int(x) for x in r[0].split("/"))
-                iso = dt.date(y, m, d).isoformat()
-                if iso < since:
-                    continue
-                pts = [(head[i], v) for i in range(1, min(len(r), len(head))) if head[i] and (v := C._num_or_none(r[i])) is not None]
-                if pts:
-                    out[iso] = sorted(pts)
+            for rows in years.values():
+                for day, points in rows.items():
+                    if points:
+                        out[day] = sorted(points.items())
         if not out:
             raise C.CompositeError("Japan's Ministry of Finance returned no JGB yields.")
         return C._curve_store("mof", out)
@@ -255,10 +327,39 @@ BOC_SERIES = {"V80691342": 1 / 12, "V80691344": 0.25, "V80691345": 0.5, "V806913
               "BD.CDN.5YR.DQ.YLD": 5.0, "BD.CDN.7YR.DQ.YLD": 7.0, "BD.CDN.10YR.DQ.YLD": 10.0, "BD.CDN.LONG.DQ.YLD": 30.0}
 
 
+_VALET = "https://www.bankofcanada.ca/valet/observations/"
+
+
+def _boc_daily(key, lo, hi):
+    """Request only the designated benchmark, with no T-bill carry or snapshot clipping."""
+    from .sovereign import Observation
+
+    lo = max(lo, "2001-01-01")
+    if lo > hi:
+        return
+    code = next(s for s, tenor in BOC_SERIES.items() if tenor == key.tenor)
+    raw = C._download(f"{_VALET}{code}/json?start_date={lo}&end_date={hi}", 60)
+    try:
+        rows = json.loads(raw)["observations"]
+        if not isinstance(rows, list):
+            raise ValueError("Expected Valet observations")
+        for row in rows:
+            day = row["d"]
+            cell = row[code]["v"]
+            if cell in ("", None):
+                continue
+            if not lo <= day <= hi or C.num(cell) is None:
+                raise ValueError("Invalid Valet observation")
+            if (value := C.banded("yield_pct", cell)) is not None:
+                yield Observation(day, value)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise C.CompositeError("Unexpected Bank of Canada benchmark response.", kind="upstream") from exc
+
+
 def _src_boc():
     """Canada: Bank of Canada Valet API, Government of Canada T-bills (1M-1Y) and benchmark bonds (2Y-long)."""
     def run():
-        j = json.loads(C._download("https://www.bankofcanada.ca/valet/observations/" + ",".join(BOC_SERIES) + f"/json?start_date={C._curve_since().isoformat()}", 60))
+        j = json.loads(C._download(_VALET + ",".join(BOC_SERIES) + f"/json?start_date={C._curve_since().isoformat()}", 60))
         out, bills = {}, {}
         for o in sorted(j.get("observations") or [], key=lambda o: o["d"]):
             pts = {y: v for s, y in BOC_SERIES.items() if (v := C._num_or_none((o.get(s) or {}).get("v"))) is not None}

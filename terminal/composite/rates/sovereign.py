@@ -13,6 +13,8 @@ from typing import ClassVar
 
 import composite as C
 
+from .curve_sources import _boc_daily, _mof_daily
+
 # The BIS policy area in curve_sources.COUNTRIES is not a country identifier (e.g. XM).
 COUNTRY_KEYS = {
     "US": "united_states", "DE": "germany", "UK": "united_kingdom", "CA": "canada", "JP": "japan",
@@ -34,8 +36,10 @@ TENORS = {
     ("bbsis", "zero-coupon", "DE"): (*range(1, 11), 12, 15, 20, 25, 30),
     **{(name, "zero-coupon", "UK"): (1, 2, 3, 5, 7, 10, 15, 20, 25, 30, 40) for name in ("boe", "official")},
     **{(name, "par", "UK"): (5, 10, 20) for name in ("boe", "official")},
-    ("boc", "benchmark", "CA"): (2, 3, 5, 7, 10, 30),  # 30 denotes the long benchmark
-    ("mof", "constant maturity", "JP"): (*range(1, 11), 15, 20, 25, 30, 40),
+    **{(name, kind, "CA"): (2, 3, 5, 7, 10, 30)
+       for name in ("boc", "official") for kind in ("bond yields", "benchmark")},
+    **{(name, kind, "JP"): (*range(1, 11), 15, 20, 25, 30, 40)
+       for name in ("mof", "official") for kind in ("bond yields", "constant maturity")},
     ("riks", "benchmark", "SE"): (2, 5, 7, 10),
     ("tec", "constant maturity", "FR"): (1, 2, 3, 5, 7, 10, 15, 20, 25, 30),
     ("norges", "generic", "NO"): (3, 5, 7, 10),
@@ -112,6 +116,15 @@ class YieldKey:
             raise ValueError("Expected a source, convention and country code")
         if type(self.tenor) is not int or self.tenor not in TENORS.get(self.feed, ()):
             raise ValueError("Unsupported sovereign feed, convention or tenor")
+
+    @property
+    def label(self):
+        """Name the instrument behind the tenor alias, including the non-fixed Canadian long."""
+        if self.country == "CA" and self.source in ("boc", "official"):
+            return "long benchmark" if self.tenor == 30 else "benchmark"
+        if self.country == "JP" and self.source in ("mof", "official"):
+            return "semiannual constant maturity"
+        return self.convention
 
     @property
     def feed(self):
@@ -221,6 +234,8 @@ LOADERS: dict[tuple[str, str, str], Loader] = {
     ("bbsis", "zero-coupon", "DE"): _de_daily,
     ("boe", "zero-coupon", "UK"): _uk_daily,
     ("boe", "par", "UK"): _uk_daily,
+    ("boc", "bond yields", "CA"): _boc_daily,
+    ("mof", "bond yields", "JP"): _mof_daily,
 }
 
 
@@ -241,11 +256,19 @@ def _uk_official(key, start, end, store):
     return store.history(feed, start, end, _uk_daily)
 
 
+def _bond_official(key, start, end, store):
+    source = {"CA": "boc", "JP": "mof"}[key.country]
+    feed = YieldKey(source, "bond yields", key.country, key.tenor)
+    return store.history(feed, start, end, LOADERS[feed.feed])
+
+
 OFFICIAL_LOADERS = {
     ("official", "par", "US"): _us_official,
     ("official", "current issues", "DE"): _de_official,
     ("official", "zero-coupon", "UK"): _uk_official,
     ("official", "par", "UK"): _uk_official,
+    ("official", "bond yields", "CA"): _bond_official,
+    ("official", "bond yields", "JP"): _bond_official,
 }
 
 
@@ -255,6 +278,9 @@ def load_yield(symbol: str, start: str, end: str, *, source: str, convention: st
 
     parsed = parse_yield_symbol(symbol)
     key = YieldKey(source, convention, parsed.country, parsed.tenor)
+    # Existing benchmark and constant-maturity names share the bond-yield partitions.
+    if (key.country, key.convention) in (("CA", "benchmark"), ("JP", "constant maturity")):
+        key = YieldKey(source, "bond yields", parsed.country, parsed.tenor)
     if key.feed in OFFICIAL_LOADERS:
         return OFFICIAL_LOADERS[key.feed](key, start, end, store or HISTORY)
     loader = LOADERS.get(key.feed)
