@@ -131,6 +131,7 @@ class Cluster:
 
     def __post_init__(self):
         self.lead = self.anchor
+        self.versions.add(self.anchor.tokens)
         self.updated_at = self.anchor.date
 
     @property
@@ -170,7 +171,7 @@ class Cluster:
             self.lead = story
             if changed:
                 self.updated_at = story.date
-        self.versions.add(story.tokens)
+            self.versions.add(story.tokens)
 
 
 def clusters(candidates):

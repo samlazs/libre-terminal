@@ -182,7 +182,8 @@ def _us_close(symbol, profile):
 def _residuals(sym, shortlist, profiles):
     symbols = list(dict.fromkeys([sym, "SPY", *shortlist]))
     history = C.history(symbols, C._today() - dt.timedelta(days=400)) or {}
-    if any(not history.get(s) for s in symbols) or getattr(history, "partial", False):
+    # A complete price bundle can be marked partial while it refreshes in the background.
+    if getattr(history, "missing", None) or getattr(history, "stale_ts", None) or any(not history.get(s) for s in symbols):
         C.note_partial(["Yahoo Finance peer price history"])
     scores = {}
     for s in shortlist:

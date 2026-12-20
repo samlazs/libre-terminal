@@ -219,4 +219,31 @@ with patch.object(CM, "_candidate_pool", return_value=(profile(infra, cloud), la
     check(thin.short and len(thin.value) == 10 and "residual" not in thin.value["Q00"]["signals"],
           "empty prices leave the original top ten available without caching")
 
+now = 1_800_000_000
+prices = C.PriceHistory(A=daily["A"], B=daily["B"], SPY=daily["SPY"])
+prices.partial, prices.missing, prices.swr_ts = True, [], now - 600
+expired = C.PriceHistory(prices)
+expired.stale_ts = now - 90000
+flagged = C.PriceHistory(prices)
+flagged.missing = ["Yahoo Finance prices for B"]
+company = profile(infra, cloud, currency="USD")
+metrics = [dict(symbol=s, currency="USD", market_cap=1e9) for s in ("A", "B")]
+with patch.object(CM, "_candidate_pool", return_value=(company, {"B": {"rank": 1, "raw_score": .3}})), \
+     patch.object(C, "_profiles", return_value={"A": company, "B": company}), patch.object(C, "_meta", return_value={}), \
+     patch.object(C, "api", return_value=metrics), patch.object(C, "history") as hist, \
+     patch("time.time", return_value=now) as clock:
+    for reason, data in (("empty symbol", dict(prices, B=[])), ("reported gap", flagged), ("expired fallback", expired)):
+        hist.return_value = data
+        check(C.dispatch("comps", {"symbol": "A"})["status"] == "partial", f"{reason} marks peer history partial")
+    check(hist.call_count == 3, "each incomplete selection is retried immediately")
+    hist.reset_mock()
+    hist.return_value = prices
+    out = C.dispatch("comps", {"symbol": "A"})
+    check(out["status"] == "ok" and hist.call_count == 1, "complete prices refreshing in the background keep comps ok")
+    for age, calls in ((86399, 1), (86400, 2)):
+        clock.return_value = now + age
+        with patch.dict(C._cache, clear=True):
+            check(CM._peer_reasons("A") == out["peer_reasons"] and hist.call_count == calls,
+                  f"peer selection from refreshing prices respects the daily disk cache at {age}s")
+
 done("test_peer_selection")

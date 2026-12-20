@@ -60,6 +60,9 @@ check(len(rows) == 2 and rows[0]["title"] == fresh["title"] and rows[1]["title"]
       and rows[1]["updated_at"] == "2026-11-19T07:00:00Z", "lower-tier UPDATE cannot refresh the wire lead")
 check(rank([dict(old, tier=2), dict(update, tier=3), dict(wire, tier=1)])[0]["tier"] == 1,
       "rejected UPDATE cannot block a better source as stale")
+rows = rank([story(release, 5), dict(update, publisher="Blog", tier=3), story(update["title"], 0, "Reuters")], "monitor")
+check(len(rows) == 1 and rows[0]["title"] == update["title"] and rows[0]["tier"] == 2
+      and rows[0]["updated_at"] == "2026-11-19T12:00:00Z", "rejected UPDATE cannot consume the later wire revision")
 rows = rank([old, fresh, update, story(update["title"], 0, "Relay")], "monitor")
 check(len(rows) == 2 and rows[0]["stage"] == "update" and rows[0]["updated_at"] == "2026-11-19T11:00:00Z",
       "a substantive update advances the cluster exactly once")
