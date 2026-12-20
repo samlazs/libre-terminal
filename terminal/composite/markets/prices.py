@@ -338,9 +338,11 @@ def history(symbols, start: dt.date, interval="1d"):
 
 PRICE_ONLY = {"000001.SS", "FTSEMIB.MI", "OBX.OL"}          # indices that Yahoo lists without a caret
 
-# Published levels for the world index board. DAX and Ibovespa already reinvest dividends.
+# Gross total return indices already reinvest dividends in their published levels.
 INDEX_BASIS = {
-    "^GDAXI": "gross_tr", "^BVSP": "gross_tr",
+    "^GDAXI": "gross_tr", "^BVSP": "gross_tr", "OBX.OL": "gross_tr", "^TA125.TA": "gross_tr",
+    "^NDX": "price", "^DJI": "price", "^IXIC": "price", "^RUT": "price", "^MID": "price",
+    "^OMXC25": "price", "^OMXH25": "price",
     "^GSPC": "price", "^GSPTSE": "price", "^MXX": "price", "^STOXX50E": "price",
     "^FTSE": "price", "^FCHI": "price", "^IBEX": "price", "FTSEMIB.MI": "price",
     "^SSMI": "price", "^AEX": "price", "^OMX": "price", "^N225": "price", "^HSI": "price",

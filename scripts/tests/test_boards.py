@@ -7,6 +7,7 @@ from _common import check, done
 
 import composite as C
 import xwidgets
+from composite.markets.prices import INDEX_BASIS
 
 # Sunday 31 March 2024 ends 365 daily closes from 2 April 2023 and 90 from 2 January 2024.
 # Omit a February close so a fixed row count would reach back a day too far in both windows.
@@ -39,7 +40,9 @@ with patch.object(C, "history", return_value={"BTC-USD": bars[-30:]}):
     warning = C.board(symbols="BTC-USD").get("warning", "")
     check(all(key in warning for key in ("BTC-USD", "52W", "3M")), "short history is visible outside the hidden Note column")
 
-for symbol in ("^GDAXI", "^BVSP"):
+for symbol in ("^NDX", "^DJI", "^IXIC", "^RUT", "^MID", "^OMXC25", "^OMXH25"):
+    check(INDEX_BASIS.get(symbol) == "price", f"{symbol} has an explicit price basis")
+for symbol in ("^GDAXI", "^BVSP", "OBX.OL", "^TA125.TA"):
     check(C.returns_basis([symbol]) == "gross_tr", f"{symbol} embeds gross dividends")
 for symbol in ("^GSPC", "^N225", "^FTSE", "^STOXX50E", "^FCHI", "^HSI", "FTSEMIB.MI", "000001.SS"):
     check(C.returns_basis([symbol]) == "price", f"{symbol} excludes dividends")
@@ -52,6 +55,13 @@ def history(symbols, start, interval="1d"):
 
 
 with patch.object(C, "history", history):
+    custom = C.board(symbols="^GDAXI,^GSPC,^NDX,AAPL")
+    check([r.get("basis") for r in custom["results"]] == ["Gross TR", "Price", "Price", "Price"], "custom mixed board labels")
+    check("basis" not in C.board(preset="global_indices", symbols="SPY")["results"][0], "custom symbols override preset")
+    with patch.object(C, "_meta", return_value={}):
+        watch = C.watchlist(symbols="OBX.OL,^NDX,BTC-USD")
+        check([r.get("basis") for r in watch["results"]] == ["Gross TR", "Price", "Price"], "mixed watchlist labels")
+        check(all(word in watch.get("warning", "") for word in ("Mixed", "BTC-USD", "52W", "3M")), "watchlist combines both warnings")
     board = C.board(preset="global_indices")
     rows = {r["symbol"]: r for r in board["results"] if "symbol" in r}
     for s, row in rows.items():
@@ -62,6 +72,10 @@ with patch.object(C, "history", history):
         chart = view(symbols="^GDAXI,^GSPC", period="1M")
         note = chart["layout"]["annotations"][0]["text"].lower()
         check(all(word in note for word in ("mixed", "price", "gross")), f"{view.__name__} identifies mixed returns")
+        check("mixed" in chart.get("warning", "").lower(), f"{view.__name__} warns outside the chart")
+        labels = chart["data"][0]["y"] if view is C.perf_bars else [t["name"] for t in chart["data"]]
+        check(any("^GDAXI (TR)" in label for label in labels) and sum("(TR)" in label for label in labels) == 1,
+              f"{view.__name__} marks only the gross return series")
         moves = chart["data"][0]["x"] if view is C.perf_bars else [trace["y"][-1] for trace in chart["data"]]
         check(moves == [10, 10], f"{view.__name__} uses both published levels without dividend adjustments")
     gross = C.board(symbols="^GDAXI,^BVSP")
@@ -72,7 +86,8 @@ with patch.object(C, "history", return_value={"^GSPC": bars}):
     warning = C.board(preset="global_indices").get("warning", "")
     check("mixed" in warning.lower() and "no price" in warning, "mixed basis and missing prices both disclosed")
 
-cols = xwidgets.widgets()["x_board"]["data"]["table"]["columnsDefs"]
-check(any(c["field"] == "basis" and c["headerName"] == "Basis" and c["hide"] and c["showIfAny"] for c in cols),
-      "show the Basis column only for boards supplying it")
+for wid in ("x_board", "x_watchlist"):
+    cols = xwidgets.widgets()[wid]["data"]["table"]["columnsDefs"]
+    check(any(c["field"] == "basis" and c["headerName"] == "Basis" and c["hide"] and c["showIfAny"] for c in cols),
+          f"{wid} shows the Basis column only when supplied")
 done("test_boards")

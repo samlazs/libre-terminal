@@ -210,26 +210,35 @@ def board(preset="us_equity", symbols=None, **_):
     hist = C.history(syms, dt.date.today() - dt.timedelta(days=410))
     basis, divs = C.returns_basis(syms), getattr(hist, "divs", {})
     prev_closes = getattr(hist, "prev_close", {})
-    rows, partial = [], []
+    rows = []
     for title, items in sections:
         if title:
             rows.append({"_section": title})
         for label, s in items:
             row = C._quote_row(label, s, hist.get(s) or [], divs.get(s) if basis == "total" else None, prev_closes.get(s))
-            if preset == "global_indices" and s in INDEX_BASIS:
-                row["basis"] = "Gross TR" if INDEX_BASIS[s] == "gross_tr" else "Price"
-            if is_crypto(s) and row.get("price") is not None and row.get("note"):
-                partial.append(f"{s} {row['note']}")
             if preset == "fx" and not symbols and row.get("price") is not None:
                 _fx_columns(row, s, hist[s])
             rows.append(row)
-    out = C._with_convention({"results": C._mark_stale(rows), "sources": [C.yahoo_source(syms)]}, syms, basis)
-    _dated(out, [r.get("as_of") for r in rows], "No price history for these symbols right now.")
+    out = _quote_output(rows, syms, basis, preset == "global_indices" and not symbols)
     if preset == "fx" and not symbols:          # no distributions to speak of: say which closes the changes run between
         days = [r["as_of"][:10] for r in rows if r.get("as_of")]
         if days:
             out["convention"] = f"Closes at 17:00 New York, to {max(days)}"
-    warnings = [C.null_warning(rows), out.get("warning"), *partial]
+    return out
+
+
+def _quote_output(rows, syms, basis, show_basis=False):
+    out = C._with_convention({"results": C._mark_stale(rows), "sources": [C.yahoo_source(syms)]}, syms, basis)
+    _dated(out, [r.get("as_of") for r in rows], "No price history for these symbols right now.")
+    warnings = [C.null_warning(rows), out.get("warning")]
+    for row in rows:
+        s = row.get("symbol")
+        if not s:
+            continue
+        if show_basis or basis == "mixed":
+            row["basis"] = "Gross TR" if INDEX_BASIS.get(s, "price") == "gross_tr" else "Price"
+        if is_crypto(s) and row.get("price") is not None and row.get("note"):
+            warnings.append(f"{s} {row['note']}")
     if any(warnings):
         out["warning"] = "; ".join(filter(None, warnings))
     return out
@@ -277,12 +286,15 @@ def _mark_stale(rows):
     return rows
 
 
+MIXED_WARNING = "Mixed return bases. Gross TR includes reinvested dividends. Price returns exclude them."
+
+
 def _with_convention(out, syms, basis, short=False):
     """Say which return convention the view's horizon columns use (nothing for a board of yields: those are bp)."""
     if not all(C.is_yield(s) for s in syms):
         out["convention"] = (C.CONVENTION_SHORT if short else C.CONVENTION)[basis]
         if basis == "mixed":
-            out["warning"] = "Mixed return bases. Gross TR includes reinvested dividends. Price returns exclude them."
+            out["warning"] = MIXED_WARNING
     return out
 
 
@@ -412,6 +424,12 @@ def _labels(preset, symbols):
     return {s: label for _, items in C._resolve_board(preset, symbols) for label, s in items}
 
 
+def _series_label(label, symbol, basis):
+    if basis == "mixed" and INDEX_BASIS.get(symbol.upper()) == "gross_tr":
+        return label + " (TR)"
+    return label
+
+
 def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
     """Normalised performance (percent change from the start of the period)."""
     period = str(period or "YTD").upper()
@@ -459,6 +477,7 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
             if not all_yields:
                 tr.update(yaxis="y2", line={"width": 2, "dash": "dot", "color": C.PALETTE[i % len(C.PALETTE)]})
         else:
+            name = _series_label(name, s, basis)
             ys = [round((c / base - 1) * 100, 3) for _, c in pts]
             tr = {"name": f"{name}  {ys[-1]:+.1f}%", "hovertemplate": "%{y:+.2f}%<extra>" + name + "</extra>"}
         data.append(dict({"type": "scatter", "mode": "lines", "x": [d for d, _ in pts], "y": ys, "line": {"width": 2, "color": C.PALETTE[i % len(C.PALETTE)]}}, **tr))
@@ -473,7 +492,10 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
     text = "; ".join(([] if all_yields else [C.CONVENTION_SHORT[basis]]) + (["No data: " + ", ".join(notes)] if notes else []))
     if text:
         lay["annotations"] = [C._note(text)]
-    return _dated({"data": data, "layout": lay}, [t["x"][-1] for t in data], "No price history for this choice.")
+    out = {"data": data, "layout": lay}
+    if basis == "mixed":
+        out["warning"] = MIXED_WARNING
+    return _dated(out, [t["x"][-1] for t in data], "No price history for this choice.")
 
 
 def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
@@ -505,7 +527,7 @@ def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
                 r = C._ret(C._invert(ser) if inv else C.total_return(ser, divs.get(s)) if basis == "total" else ser, period)
             r = None if r is None else r * 100
         if r is not None:
-            vals.append((label, r))
+            vals.append((_series_label(label, s, basis), r))
             last_bars.append(ser[-1][0])
     if not vals:
         raise C.CompositeError("No price history returned.")
@@ -529,12 +551,15 @@ def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
     fmt = (lambda v: f"{v:+.0f} bp") if bp else (lambda v: f"{v:+.2f}%")
     longest = max(abs(v) for _, v in vals)          # currencies: the longest bars carry their value inside, clear of the names
     where = ["inside" if longest and abs(v) >= 0.75 * longest else "outside" for _, v in vals] if vs_usd else "outside"
-    return {"data": [{
+    out = {"data": [{
         "type": "bar", "orientation": "h", "y": [v[0] for v in vals], "x": [round(v[1], 2) for v in vals],
         "marker": {"color": [C.UP if v[1] >= 0 else C.DOWN for v in vals]},
         "text": [fmt(v[1]) for v in vals], "textposition": where, "textfont": {"color": C.INK["text2"], "size": 11}, "cliponaxis": False,
         "hovertemplate": "%{y}: %{x:+.2f}" + unit + "<extra></extra>",
     }], "layout": lay, "as_of": C.newest_date(last_bars)}
+    if basis == "mixed":
+        out["warning"] = MIXED_WARNING
+    return out
 
 
 STYLE_BOX = [("Large", ("IWD", "IWB", "IWF")), ("Mid", ("IWS", "IWR", "IWP")), ("Small", ("IWN", "IWM", "IWO"))]
@@ -576,7 +601,7 @@ def watchlist(symbols=None, list=None, **_):  # noqa: A002
         row = C._quote_row(C.fx_pair_label(s) or m.get("name") or BOARD_LABELS.get(s) or s, s, hist.get(s) or [], divs.get(s) if basis == "total" else None, prev_closes.get(s))
         row["currency"] = m.get("currency")
         rows.append(row)
-    return _dated(C._with_convention({"results": C._mark_stale(rows)}, syms, basis), [r.get("as_of") for r in rows], "No price history for these symbols right now.")
+    return _quote_output(rows, syms, basis)
 
 
 # ---------------------------------------------------------------- currency cross matrix (Bloomberg FXC)

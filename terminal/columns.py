@@ -390,7 +390,7 @@ def stamp_x_units(widgets: dict) -> dict:
     """Declare units and the optional return basis on the Terminal's own tables."""
     for wid, w in widgets.items():
         cols = (((w or {}).get("data") or {}).get("table") or {}).get("columnsDefs") or []
-        if wid == "x_board" and not any(c.get("field") == "basis" for c in cols):
+        if wid in ("x_board", "x_watchlist") and not any(c.get("field") == "basis" for c in cols):
             cols.insert(1, {"field": "basis", "headerName": "Basis", "cellDataType": "text", "hide": True, "showIfAny": True,
                             "headerTooltip": "Gross TR includes reinvested dividends. Price excludes dividends."})
         for c in cols:
