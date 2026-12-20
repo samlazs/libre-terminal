@@ -12,7 +12,7 @@ import zlib
 import composite as C
 
 from . import yield_store
-from .curve_sources import _boe_sheet, _unsaved_start
+from .curve_sources import _boe_sheet
 from .sovereign import TENORS, Observation
 
 _CURVES = "https://www.bankofengland.co.uk/-/media/boe/files/statistics/yield-curves/"
@@ -76,11 +76,14 @@ def _par():
     return by_year
 
 
-def _needs_archive(key, lo, first):
+def _needs_archive(key, lo, rows):
     """An overlap may start before this month's file even when no sessions are missing."""
+    first = min((d for d, points in rows.items() if key.tenor in points), default=None)
+    if first is None or any(lo <= d < first for d in rows):
+        return True
     if lo >= first:
         return False
-    start = _unsaved_start(key, lo)
+    start = yield_store.archive_start(key, lo)
     # New Year's Day (or its substitute Monday) and weekends are not gilt sessions.
     holiday = dt.date(start.year, 1, 1)
     while holiday.weekday() >= 5:
@@ -104,9 +107,10 @@ def daily(key, lo, hi):
             # The current-month file may still contain December during January rollover.
             if year == now.year or (now.month == 1 and year == now.year - 1):
                 rows = C.cached(("boe", _LATEST), 300, lambda: _spot(_LATEST)).get(str(year), {})
-            if not rows or _needs_archive(key, max(lo, f"{year}-01-01"), min(rows)):
+            if _needs_archive(key, max(lo, f"{year}-01-01"), rows):
                 archive = C.cached(("boe", _ARCHIVE), 3600, lambda: _spot(_ARCHIVE))
-                rows = archive.get(str(year), {}) | rows
+                history = archive.get(str(year), {})
+                rows = history | {day: history.get(day, {}) | points for day, points in rows.items()}
         for day, points in sorted(rows.items()):
             if lo <= day <= hi and (value := C.banded("yield_pct", points.get(key.tenor))) is not None:
                 yield Observation(day, value)

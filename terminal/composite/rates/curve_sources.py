@@ -257,12 +257,14 @@ def _mof_file(file, since=""):
 
 
 def _mof_needs_archive(key, start, recent):
-    if not recent:
+    from .yield_store import archive_start
+
+    first = min((d for d, points in recent.items() if key.tenor in points), default=None)
+    if first is None or any(start <= d < first for d in recent):
         return True
-    first = min(recent)
     if start >= first:
         return False
-    day = _unsaved_start(key, start)
+    day = archive_start(key, start)
     # The first JGB publication after January 1-3 may follow a weekend.
     while day.weekday() >= 5 or (day.month == 1 and day.day <= 3):
         day += dt.timedelta(days=1)
@@ -394,21 +396,6 @@ def _src_riks():
             raise C.CompositeError("Riksbank returned no yields.")
         return C._curve_store("riks", out)
     return C._curve_fetch("riks", 6 * 3600, run)
-
-
-def _unsaved_start(key, lo):
-    """A YieldStore refresh starts 14 days before the last saved session, bounded by Jan 1."""
-    from . import yield_store
-
-    start = dt.date.fromisoformat(lo)
-    name = C.disk_name("", "_".join(key.feed) + f"_{key.tenor}Y")
-    path = C.CACHE_DIR / f"yields-v{yield_store.VERSION}" / name / f"tail-{start.year}.json"
-    saved = yield_store._read(path, key, start.year)
-    if saved:
-        last = dt.date.fromisoformat(saved.series.as_of)
-        if start == max(dt.date(start.year, 1, 1), last - dt.timedelta(days=14)):
-            return last + dt.timedelta(days=1)
-    return start
 
 
 def _xlsx_rows(zf, sheet_name):

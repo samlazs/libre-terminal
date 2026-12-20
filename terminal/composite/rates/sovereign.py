@@ -256,10 +256,38 @@ def _uk_official(key, start, end, store):
     return store.history(feed, start, end, _uk_daily)
 
 
+def _batch_years(loader, end, earliest):
+    """Load once on the first cache miss. YieldStore still seals and refreshes each year separately."""
+    from . import yield_store
+
+    years = {}
+    error = None
+    loaded = False
+
+    def partition(key, lo, hi):
+        nonlocal loaded, error
+        if hi < earliest:
+            return ()
+        if error is not None:
+            raise error
+        if not loaded:
+            through = min(end[:4] + "-12-31", yield_store.today().isoformat())
+            try:
+                for row in loader(key, max(lo, earliest), through):
+                    years.setdefault(row.date[:4], []).append(row)
+            except C.CompositeError as exc:
+                error = exc
+                raise
+            loaded = True
+        return (row for row in years.get(lo[:4], ()) if lo <= row.date <= hi)
+
+    return partition
+
+
 def _bond_official(key, start, end, store):
     source = {"CA": "boc", "JP": "mof"}[key.country]
     feed = YieldKey(source, "bond yields", key.country, key.tenor)
-    return store.history(feed, start, end, LOADERS[feed.feed])
+    return _history(feed, start, end, store)
 
 
 OFFICIAL_LOADERS = {
@@ -283,7 +311,13 @@ def load_yield(symbol: str, start: str, end: str, *, source: str, convention: st
         key = YieldKey(source, "bond yields", parsed.country, parsed.tenor)
     if key.feed in OFFICIAL_LOADERS:
         return OFFICIAL_LOADERS[key.feed](key, start, end, store or HISTORY)
+    return _history(key, start, end, store or HISTORY)
+
+
+def _history(key, start, end, store):
     loader = LOADERS.get(key.feed)
     if loader is None:
         raise C.CompositeError("No daily loader for this sovereign feed.", kind="not_covered")
-    return (store or HISTORY).history(key, start, end, loader)
+    if key.source == "boc":
+        loader = _batch_years(loader, end, "2001-01-01")
+    return store.history(key, start, end, loader)

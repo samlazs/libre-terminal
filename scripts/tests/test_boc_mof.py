@@ -2,12 +2,14 @@
 
 import datetime as dt
 import json
+import time
 from unittest.mock import patch
 
 from _common import check, done
 
 import composite as C
-from composite.rates import yield_store
+from composite.core.cache import REFRESH_SINCE
+from composite.rates import curve_sources, gilts, yield_store
 from composite.rates.sovereign import Observation, YieldKey, bp_change, load_yield
 
 
@@ -36,6 +38,22 @@ with patch.object(C, "_download", side_effect=valet) as get:
     check(ca.key.label == "long benchmark", "CA30Y is the designated long benchmark")
     check(load("CA30Y", "2001-01-01", "2001-02-01", "boc") == ca and get.call_count == 6, "sealed Valet reuse")
 
+def multi_valet(url, *args):
+    code = "BD.CDN.5YR.DQ.YLD"
+    check(url.endswith(f"/{code}/json?start_date=2002-01-01&end_date=2026-12-15"), "batch whole missing years")
+    return json.dumps({"observations": [{"d": day, code: {"v": value}} for day, value in (
+        ("2002-01-02", "5.51"), ("2003-02-03", ""), ("2003-02-04", None),
+        ("2003-02-05", "3.93"), ("2026-12-14", "3.35"))]}).encode()
+
+
+with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 15)), \
+        patch.object(C, "_download", side_effect=multi_valet) as get:
+    batch = load("CA5Y", "2001-01-01", "2026-12-15")
+    check(batch.rows[2:] == (Observation("2002-01-02", 5.51), Observation("2003-02-05", 3.93),
+                             Observation("2026-12-14", 3.35)), "skip null and empty Valet values")
+    check(load("CA5Y", "2003-01-01", "2003-12-31", "boc").rows == batch.rows[3:4] and get.call_count == 1,
+          "multi-year Valet request seals individual years")
+
 header = b"Interest Rate,,,\r\nDate,10Y,2Y,40Y\r\n"
 archive = header + (b"1974/9/24,-,9.362,-\r\n1986/7/5,5.103,4.913,-\r\n"
                     b"2026/11/30,-0.02,1.8,4.05\r\n2026/12/1,0.01,1.81,4.09\r\n")
@@ -62,6 +80,8 @@ with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 15)), \
     check(ten.rows == (Observation("1986-07-05", 5.103), Observation("2026-11-30", -0.02),
                        Observation("2026-12-01", 0.03), Observation("2026-12-14", 2.591)),
           "10Y archive, current correction and non-overlapping sessions")
+    check(load_yield("YIELD:JP10Y", "1974-01-01", "2026-12-15", source="official",
+                     convention="constant maturity") == ten, "constant maturity shares JGB history")
     check(bp_change(ten, "2026-11-30", "2026-12-01") == 5.0, "negative to positive in basis points")
     check(load("JP40Y", "2026-12-01", "2026-12-01").rows == (Observation("2026-12-01", 4.09),),
           "missing current point preserves archive tenor")
@@ -96,5 +116,44 @@ with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 16)), \
     stale = load("JP10Y", "2026-11-30", "2026-12-15", ttl=0)
     check(get.call_count == 1 and stale.stale and stale.rows == fresh.rows and stale.saved_at == fresh.saved_at,
           "malformed current JGB file keeps the dated saved tail")
+
+C._neg.clear()
+C._cache.clear()
+with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 16)), \
+        patch.object(C, "_download", side_effect=mof) as get:
+    check(list(curve_sources._mof_daily(ten.key, "2026-11-30", "2026-12-14")) == list(ten.rows[1:]),
+          "standalone exact overlap still requests November")
+    check(list(curve_sources._mof_daily(YieldKey("mof", "bond yields", "JP", 40), "2026-12-01", "2026-12-01"))
+          == [Observation("2026-12-01", 4.09)], "first session missing only requested JGB tenor")
+    archive = archive.replace(b"-0.02", b"-0.01")
+    get.reset_mock()
+    token = REFRESH_SINCE.set(time.monotonic_ns())
+    try:
+        revised = load("JP10Y", "2026-11-30", "2026-12-15")
+        check(revised.rows[0] == Observation("2026-11-30", -0.01) and get.call_count == 2,
+              "manual refresh revisits previous month inside overlap")
+    finally:
+        REFRESH_SINCE.reset(token)
+
+C._cache.clear()
+spot = YieldKey("boe", "zero-coupon", "UK", 10)
+books = {gilts._LATEST: {"2026": {"2026-12-01": {2: 4.1}, "2026-12-02": {10: 4.2}}},
+         gilts._ARCHIVE: {"2026": {"2026-12-01": {10: 4.3}}}}
+with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 16)), \
+        patch.object(gilts, "_spot", side_effect=books.__getitem__):
+    check(list(gilts.daily(spot, "2026-12-01", "2026-12-01")) == [Observation("2026-12-01", 4.3)],
+          "first session missing only requested gilt tenor")
+
+# A sparse December tail can have a January as-of, colliding with the full-year grace window.
+C._cache.clear()
+with patch.object(yield_store, "today", return_value=dt.date(2025, 12, 30)):
+    yield_store.YieldStore().history(spot, "2025-01-01", "2025-12-31",
+                                     lambda *_: [Observation("2025-01-10", 4.1)])
+books = {gilts._LATEST: {"2025": {"2025-01-13": {10: 4.2}}},
+         gilts._ARCHIVE: {"2025": {"2025-01-02": {10: 4.3}}}}
+with patch.object(yield_store, "today", return_value=dt.date(2026, 1, 5)), \
+        patch.object(gilts, "_spot", side_effect=books.__getitem__):
+    grace = yield_store.YieldStore().history(spot, "2025-01-01", "2025-12-31", gilts.daily)
+    check(grace.rows[0] == Observation("2025-01-02", 4.3), "January grace fetch covers the whole previous year")
 
 done("BoC and MoF")

@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import threading
 import time
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 
 import composite as C
@@ -16,6 +17,17 @@ from .sovereign import Loader, Observation, YieldKey, YieldSeries, session_date
 VERSION = 1
 today = dt.date.today
 _APAC = {"AU", "CN", "JP", "KR", "NZ", "SG"}
+
+
+# Only an ordinary incremental tail may skip an archive covering already saved sessions.
+_OVERLAP = ContextVar("yield_overlap", default=None)
+
+
+def archive_start(key, lo):
+    overlap = _OVERLAP.get()
+    if overlap and overlap[:2] == (key, lo):
+        return session_date(overlap[2]) + dt.timedelta(days=1)
+    return session_date(lo)
 
 
 @dataclass(frozen=True)
@@ -146,7 +158,12 @@ class YieldStore:
             first = max(first, session_date(saved.series.as_of) - dt.timedelta(days=14))
         lo = first.isoformat()
         try:
-            fresh, fb, bn = self._fetch(key, lo, hi, fetch)
+            incremental = overlap and not grace and since is None
+            token = _OVERLAP.set((key, lo, saved.series.as_of) if incremental else None)
+            try:
+                fresh, fb, bn = self._fetch(key, lo, hi, fetch)
+            finally:
+                _OVERLAP.reset(token)
             if saved and (not fresh.rows or fresh.as_of < saved.series.as_of):
                 raise C.CompositeError("Refresh omitted the latest saved yield.", kind="upstream")
             if not fresh.rows:
