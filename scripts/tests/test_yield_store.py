@@ -105,18 +105,24 @@ with patch.dict(LOADERS, {("treasury", "par", "US"): fetch}), patch("composite.r
     check(YieldStore().history(us, fri, fri, fetch).rows == corrected.rows[:1] and fetch.call_count == 2,
           "cold disk range is inclusive")
 
+    with patch("time.time", return_value=corrected.saved_at - 60):
+        check(YieldStore().history(us, fri, mon, fetch) == corrected and fetch.call_count == 2,
+              "small backward clock step keeps the saved copy")
     fetch.return_value = [Observation(mon, 9)]
     ages = []
     token = C._STALE_NOTES.set(ages)
     try:
+        before = fetch.call_count
         with patch.object(C, "_write_json", return_value=None), patch("time.time", return_value=corrected.saved_at + 65):
             failed = force(recent)
             check(failed.stale and failed.age_seconds == 65 and failed.as_of == mon, "silent write failure retains age")
             check(failed.rows == corrected.rows and ages == [corrected.saved_at], "last-good data and stale footer")
+            check(force(recent) == failed and fetch.call_count == before + 1, "disk failure backs off across clicks")
     finally:
         C._STALE_NOTES.reset(token)
     check(YieldStore().history(us, fri, mon, fetch).rows == corrected.rows, "failed write did not replace disk")
 
+    C._neg.clear()  # isolate the provider cooldown from the simulated disk failure
     fetch.side_effect = C.CompositeError("slow down", kind="rate_limited", retry_after=60)
     before = fetch.call_count
     for _ in range(2):
@@ -175,6 +181,48 @@ with patch("composite.rates.yield_store.today", return_value=dt.date(2027, 1, 4)
     check([call.args[1:] for call in probe.call_args_list] == [("2026-01-01", final.date), ("2027-01-01", jan.date)],
           "archive and tail are fetched independently")
     check(YieldStore().history(de, mon, final.date, probe).rows == rolled.rows[1:3] and probe.call_count == 2,
+          "grace tail survives restart")
+    check(not list(C.CACHE_DIR.rglob("2026.json")), "no early archive")
+    revised = Observation(final.date, 0.03)
+    probe = Mock(return_value=[revised])
+    check(force(lambda: store.history(de, mon, final.date, probe)).rows[-1] == revised, "late December correction")
+
+with patch("composite.rates.yield_store.today", return_value=dt.date(2027, 1, 22)):
+    probe = Mock(return_value=[revised])
+    sealed = store.history(de, fri, final.date, probe)
+    check(probe.call_args.args[1:] == ("2026-01-01", final.date), "full fetch seals after January grace")
+    check(force(lambda: YieldStore().history(de, fri, final.date, probe)) == sealed and probe.call_count == 1,
           "sealed archive survives restart")
+
+with patch("composite.rates.yield_store.today", return_value=dt.date(2026, 12, 31)):
+    jp = YieldKey("mof", "constant maturity", "JP", 10)
+    ahead = Observation("2027-01-01", 2.1)
+    probe = Mock(return_value=[ahead])
+    check(store.history(jp, ahead.date, ahead.date, probe).rows == (ahead,), "next local date across year end")
+    check(probe.call_args.args[2] == ahead.date, "limit APAC to one day ahead")
+    probe.return_value = [Observation("2027-01-02", 2)]
+    check(force(lambda: store.history(jp, ahead.date, ahead.date, probe)).stale, "reject two days ahead")
+
+with patch("composite.rates.yield_store.today", return_value=today):
+    fred = YieldKey("fred", "par", "US", 10)
+
+    def annotated(*args):
+        C.note_fallback("FRED CSV", "key not set")
+        C.note_blank("blank cell")
+        return [new]
+
+    probe = Mock(side_effect=annotated)
+    for cache in (store, store, YieldStore()):
+        answer = C._collect(lambda: cache.history(fred, mon, mon, probe))
+        check(not answer.short and answer.value.rows == (new,) and answer.fallbacks and answer.blanked,
+              "complete substitution and blank notes survive memory and disk")
+    check(probe.call_count == 1, "cache complete keyless data")
+
+    def incomplete(*args):
+        C.note_partial(["missing data"])
+        return [Observation(mon, 9)]
+
+    failed = force(lambda: store.history(fred, mon, mon, incomplete))
+    check(failed.stale and failed.rows == (new,), "short partial cannot replace good data")
 
 done("yield store")

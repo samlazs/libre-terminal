@@ -15,6 +15,7 @@ from .sovereign import Loader, Observation, YieldKey, YieldSeries, session_date
 
 VERSION = 1
 today = dt.date.today
+_APAC = {"AU", "CN", "JP", "KR", "NZ", "SG"}
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,14 @@ class _Partition:
     series: YieldSeries
     stamp: float
     refreshed: int = -1
+    through: str = ""
+    fallbacks: tuple = ()
+    blanked: tuple = ()
+
+    def serve(self):
+        if self.fallbacks or self.blanked:
+            return C._serve(C.Partial(self.series, fallbacks=self.fallbacks, blanked=self.blanked))
+        return self.series
 
 
 def _read(path, key, year):
@@ -30,19 +39,22 @@ def _read(path, key, year):
         if data["version"] != VERSION or data["key"] != asdict(key):
             return None
         stamp = data["saved_at"]
-        if type(stamp) not in (int, float) or not 0 < stamp <= time.time():
+        if type(stamp) not in (int, float) or not 0 < stamp <= time.time() + 60:
             return None
         rows = tuple(Observation(**r) for r in data["rows"])
         if not rows or any(int(r.date[:4]) != year for r in rows):
             return None
-        return _Partition(YieldSeries(key, rows, stamp), C._mono(stamp))
+        return _Partition(YieldSeries(key, rows, stamp), C._mono(stamp), through=data.get("through", ""),
+                          fallbacks=tuple(data.get("fb", ())), blanked=tuple(data.get("bn", ())))
     except (OSError, KeyError, TypeError, ValueError, OverflowError):
         return None
 
 
-def _write(path, series):
+def _write(path, entry):
+    series = entry.series
     # _write_json is best effort and swallows OSError. Only promote a confirmed write.
     data = {"version": VERSION, "key": asdict(series.key), "saved_at": series.saved_at,
+            "through": entry.through, "fb": list(entry.fallbacks), "bn": list(entry.blanked),
             "rows": [{k: v for k, v in asdict(row).items() if v is not None} for row in series.rows]}
     try:
         C._write_json(path, data)
@@ -52,7 +64,7 @@ def _write(path, series):
 
 
 class YieldStore:
-    """Completed calendar years are immutable. Refresh the current year's tail with overlap.
+    """Keep the previous year refreshable through January 21 for publication lags.
 
     A former tail remains a fallback until a full fetch seals that year on its next read.
     Locks are striped to bound memory even when many different year ranges are requested.
@@ -68,12 +80,13 @@ class YieldStore:
         if first > last:
             raise ValueError("Start is after end")
         now = today()
+        horizon = now + dt.timedelta(days=1) if key.country in _APAC else now
         folder = C.CACHE_DIR / f"yields-v{VERSION}" / C.disk_name("", "_".join(key.feed) + f"_{key.tenor}Y")
         rows, stale_times = [], []
         saved_at = None
-        for year in range(first.year, min(last, now).year + 1):
+        for year in range(first.year, min(last, horizon).year + 1):
             with self._locks[hash((folder, year)) % len(self._locks)]:
-                part = self._year(folder, key, year, now, fetch)
+                part = self._year(folder, key, year, now, horizon, fetch)
             visible = [r for r in part.rows if start <= r.date <= end]
             if visible:
                 rows.extend(visible)
@@ -82,8 +95,10 @@ class YieldStore:
                 stale_times.append(part.saved_at)
         return YieldSeries(key, tuple(rows), min(stale_times, default=saved_at), bool(stale_times))
 
-    def _year(self, folder, key, year, now, fetch):
-        tail = year == now.year
+    def _year(self, folder, key, year, now, horizon, fetch):
+        grace = year == now.year - 1 and now.month == 1 and now.day <= 21
+        tail = year >= now.year or grace
+        hi = min(horizon, dt.date(year, 12, 31)).isoformat()
         tail_path = folder / f"tail-{year}.json"
         path = tail_path if tail else folder / f"{year}.json"
         with C._guard:
@@ -94,18 +109,18 @@ class YieldStore:
                 with C._guard:
                     self._memory[path] = saved
         if not tail and saved:
-            return saved.series
+            return saved.serve()
         if not tail:
             saved = _read(tail_path, key, year)
 
         def stale():
             # A forced failure invalidates freshness even if the original TTL outlasts the cooldown.
             C._note_stale_ts(saved.series.saved_at)
-            series = replace(saved.series, stale=True)
+            entry = replace(saved, series=replace(saved.series, stale=True))
             if tail:
                 with C._guard:
-                    self._memory[path] = replace(saved, series=series)
-            return series
+                    self._memory[path] = entry
+            return entry.serve()
 
         # Share the core negative cache, including Retry-After, across manual clicks.
         failure_key = ("yield", path)
@@ -116,16 +131,18 @@ class YieldStore:
                 return stale()
             raise
         since = REFRESH_SINCE.get()
-        if saved and tail and not saved.series.stale and time.monotonic() - saved.stamp < self.tail_ttl:
+        # First January read requests the entire prior year, even if December's tail is warm.
+        overlap = saved and tail and (not grace or saved.through == hi)
+        if overlap and not saved.series.stale and time.monotonic() - saved.stamp < self.tail_ttl:
             if since is None or saved.refreshed >= since:
-                return saved.series
+                return saved.serve()
 
         first = dt.date(year, 1, 1)
-        if saved and tail:
+        if overlap:
             first = max(first, session_date(saved.series.as_of) - dt.timedelta(days=14))
-        lo, hi = first.isoformat(), (now if tail else dt.date(year, 12, 31)).isoformat()
+        lo = first.isoformat()
         try:
-            fresh = self._fetch(key, lo, hi, fetch)
+            fresh, fb, bn = self._fetch(key, lo, hi, fetch)
             if saved and (not fresh.rows or fresh.as_of < saved.series.as_of):
                 raise C.CompositeError("Refresh omitted the latest saved yield.", kind="upstream")
             if not fresh.rows:
@@ -139,12 +156,13 @@ class YieldStore:
         merged = {r.date: r for r in saved.series.rows} if saved else {}
         merged.update((r.date, r) for r in fresh.rows)
         series = YieldSeries(key, tuple(merged.values()), time.time())
-        if not _write(path, series):
+        entry = _Partition(series, time.monotonic(), time.monotonic_ns() if since is not None else -1, hi, fb, bn)
+        if not _write(path, entry):
+            _neg_store(failure_key, C.CompositeError("Could not save yield history."))
             if saved:
                 return stale()
             # A first fetch still has useful data even without a writable cache.
             return fresh
-        entry = _Partition(series, time.monotonic(), time.monotonic_ns() if since is not None else -1)
         with C._guard:
             C._neg.pop(failure_key, None)
             self._memory[path] = entry
@@ -154,12 +172,16 @@ class YieldStore:
     def _fetch(key, lo, hi, fetch):
         try:
             result = C._collect(lambda: YieldSeries(key, tuple(fetch(key, lo, hi))))
+            fb = bn = ()
             if isinstance(result, C.Partial):
-                C._serve(result)
-                raise C.CompositeError("Incomplete sovereign yield refresh.", kind="upstream")
+                partial = result
+                result = C._serve(partial)
+                if partial.short:
+                    raise C.CompositeError("Incomplete sovereign yield refresh.", kind="upstream")
+                fb, bn = tuple(partial.fallbacks), tuple(partial.blanked)
             if any(not lo <= r.date <= hi for r in result.rows):
                 raise ValueError("Observation outside requested window")
-            return result
+            return result, fb, bn
         except (OSError, TypeError, ValueError, OverflowError) as exc:
             raise C.CompositeError("Invalid sovereign yield response.", kind="upstream") from exc
 
