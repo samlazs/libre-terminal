@@ -280,13 +280,15 @@ def gex(symbol="SPY", expiry="monthly", today=None, **_):
     rows = _rows(raw, prov, sym)
     mode = expiry if expiry in ("monthly", "60d") else "monthly"
     remaining = {r["expiration"] for r in rows}
-    as_of = _latest_time(rows, "quote") or _latest_time(rows, "traded")
+    # A trade in a later expiry can settle a quiet front month.
+    quote = _latest_time(rows, "quote")
+    quoted_at = quote or _latest_time(rows, "traded") or fallback
     while True:
         exps = pick_expiries(remaining, mode, today)
         if not exps:
             raise C.CompositeError(f"No unsettled {sym} expiry in the {chain_src['name']} chain.")
         selected = [r for r in rows if r["expiration"] in exps]
-        use = list(_live_rows(selected, as_of or fallback))
+        use = list(_live_rows(selected, quoted_at))
         if use:
             exps = sorted({r["expiration"] for r in use})
             break
@@ -345,6 +347,7 @@ def gex(symbol="SPY", expiry="monthly", today=None, **_):
     out = {"data": traces, "layout": lay, "sources": sources, "results": results, "convention": conv,
            "summary": {"spot": spot, "max_pain": mp, "net_gex_mn": round(total, 1), "expiries": exps,
                        "oi_coverage_pct": coverage, "oi_sources": counts}}
+    as_of = quote or C.newest_date(r["traded"] for r in use) or C.newest_date(r["traded"] for r in rows)
     if as_of:
         out["as_of"] = as_of
     else:
