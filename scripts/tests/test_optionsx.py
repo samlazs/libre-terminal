@@ -7,6 +7,7 @@ from _common import check, done
 
 import composite as C
 import optionsx as ox
+from option_math import quote_time_et
 
 DAY = dt.date(2026, 12, 18)
 EXP = "2027-12-18"
@@ -104,5 +105,26 @@ with patch.object(C, "api", side_effect=substitute), patch.object(C, "cached", s
     header = C.dispatch("gex_strike", {"symbol": "SPY", "today": DAY})
     check(header["as_of"] == "2026-12-18 15:00" and header["results"][0]["gex_mn"] == 18.669,
           "Yahoo substitute uses the quote clock in its response header, one hour to settlement")
+
+for root, after in (("SPX", "14:31"), ("NDX", "14:31"), ("RUT", "14:31"), ("VIX", "14:31"), ("SPY", "21:01")):
+    later = f"2026-12-18T{after}:00Z"
+    rolled = view([contract(root, 90, "put", 20, today, last_trade_time="2026-12-18T14:00:00Z"),
+                   contract(root, 100, "call", 10, "2027-01-15", last_trade_time=later)], [], root)
+    check(rolled["summary"]["expiries"] == ["2027-01-15"] and rolled["as_of"] == later,
+          f"{root} rolls on a newer trade outside the quiet front month")
+
+for ticker in ("BRK-B", "BRK.B"):
+    parsed = ox._rows([contract("BRKB", 100, "call", 100, underlying_symbol="BRK-B"),
+                       contract("BRKB1", 105, "put", 500)], "yahoo", ticker)
+    check([r["root"] for r in parsed] == ["BRKB"], f"{ticker} admits only the standard OCC root")
+
+evening = view(small, [contract("SPY", 100, "put", 500, as_of="2026-12-19T01:00:00Z")], "SPY")
+check(evening["summary"]["oi_coverage_pct"] == 100, "UTC evening fill matches the prior New York date")
+padded = view([contract("SPY", 90, "put", 20, today, quoted_at=" 2026-12-18 "),
+               contract("SPY", 100, "call", 10, "2027-01-15", quoted_at=" 2026-12-18 ")], [], "SPY")
+check(padded["summary"]["expiries"] == ["2027-01-15"], "padded session dates denote the close")
+
+check(quote_time_et("2026-03-08 02:15").isoformat() == "2026-03-08T03:00:00-04:00", "shift DST gap forward")
+check(quote_time_et("2026-11-01 01:15").isoformat() == "2026-11-01T01:15:00-04:00", "choose first DST fold")
 
 done("test_optionsx")

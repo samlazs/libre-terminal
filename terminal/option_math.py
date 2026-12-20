@@ -80,7 +80,9 @@ def parity_forward(strikes, calls, puts, discount) -> float:
 def quote_time_et(quoted_at):
     """Normalize a chain timestamp to New York time, assuming ET for a naive feed."""
     ts = pd.Timestamp(quoted_at)
-    return ts.tz_convert("America/New_York") if ts.tzinfo else ts.tz_localize("America/New_York")
+    if ts.tzinfo:
+        return ts.tz_convert("America/New_York")
+    return ts.tz_localize("America/New_York", ambiguous=True, nonexistent="shift_forward")
 
 
 def years_to_expiry(expiration, root: str, quoted_at, session_closed: bool = False) -> float:

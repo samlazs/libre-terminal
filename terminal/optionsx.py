@@ -70,12 +70,16 @@ def _chain(sym):
     return C.cached(("options_chain", sym), 900, run)
 
 
+def _occ_root(symbol):
+    return symbol.upper().lstrip("^").replace("-", "").replace(".", "")
+
+
 def _standard_root(row, sym, exp, k, side):
     """Require a standard deliverable and an OCC series consistent with the advertised contract."""
-    root = sym.lstrip("^")
+    root = _occ_root(sym)
     if root == "GSPC":
         root = "SPX"
-    underlying = str(row.get("underlying_symbol") or sym).upper().lstrip("^")
+    underlying = _occ_root(str(row.get("underlying_symbol") or sym))
     if root not in _INDEX_ROOTS and underlying != root:
         return None
     for size in (row.get("contract_size"), row.get("multiplier")):
@@ -85,7 +89,7 @@ def _standard_root(row, sym, exp, k, side):
     if not code:
         return root
     suffix = exp[2:].replace("-", "") + side[0].upper() + f"{round(k * 1000):08d}"
-    actual = code[:-15].strip().lstrip("^")
+    actual = _occ_root(code[:-15].strip())
     if not code.endswith(suffix):
         return None
     if actual == root or (root, actual) in {("SPX", "SPXW"), ("NDX", "NDXP"), ("RUT", "RUTW"), ("VIX", "VIXW")}:
@@ -187,8 +191,10 @@ def _live_rows(rows, quoted_at):
     from option_math import years_to_expiry
 
     # A historical date without a clock denotes that session's close.
-    if isinstance(quoted_at, str) and len(quoted_at) == 10:
-        quoted_at = dt.date.fromisoformat(quoted_at)
+    if isinstance(quoted_at, str):
+        quoted_at = quoted_at.strip()
+        if len(quoted_at) == 10:
+            quoted_at = dt.date.fromisoformat(quoted_at)
     if isinstance(quoted_at, dt.date) and not isinstance(quoted_at, dt.datetime):
         quoted_at = dt.datetime.combine(quoted_at, dt.time(16))
     years = {}
@@ -214,7 +220,17 @@ def gex_by_strike(rows, spot, today=None):
     return dict(sorted(out.items()))
 
 
+def _oi_date(value):
+    from option_math import quote_time_et
+
+    try:
+        return quote_time_et(value).date().isoformat()
+    except (ValueError, OverflowError):
+        return None
+
+
 def _rows(raw, provider, sym=None):
+    vintages = {None: None}
     source = {"yahoo": "yfinance", "yahoo_sub": "yfinance"}.get(provider, provider)
     iv_unit = UNITS.get(f"derivatives_options_chains_{source}_obb", {}).get("implied_volatility")
     out = []
@@ -235,9 +251,11 @@ def _rows(raw, provider, sym=None):
                 continue
             quote = r.get("quoted_at") or r.get("quote_time") or r.get("as_of")
             vintage = r.get("open_interest_date") or r.get("oi_as_of") or r.get("as_of")
+            if vintage not in vintages:
+                vintages[vintage] = _oi_date(vintage)
             oi = C.num(r.get("open_interest"))
             out.append({"strike": k, "type": t, "oi": max(oi or 0, 0), "missing_oi": oi is None,
-                        "root": root, "quote": quote, "oi_date": str(vintage)[:10] if vintage else None,
+                        "root": root, "quote": quote, "oi_date": vintages[vintage],
                         "vol": C.num(r.get("volume")) or 0, "iv": None if iv_pct is None else iv_pct / 100,
                         "expiration": exp, "traded": r.get("last_trade_time")})
     return out
@@ -258,13 +276,12 @@ def gex(symbol="SPY", expiry="monthly", today=None, **_):
     rows = _rows(raw, prov, sym)
     mode = expiry if expiry in ("monthly", "60d") else "monthly"
     remaining = {r["expiration"] for r in rows}
+    as_of = _latest_time(rows, "quote") or _latest_time(rows, "traded")
     while True:
         exps = pick_expiries(remaining, mode, today)
         if not exps:
             raise C.CompositeError(f"No unsettled {sym} expiry in the {chain_src['name']} chain.")
         selected = [r for r in rows if r["expiration"] in exps]
-        as_of = (_latest_time(selected, "quote") or _latest_time(rows, "quote")
-                 or _latest_time(selected, "traded") or _latest_time(rows, "traded"))
         use = list(_live_rows(selected, as_of or fallback))
         if use:
             exps = sorted({r["expiration"] for r in use})
