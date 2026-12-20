@@ -211,6 +211,17 @@ with patch("composite.rates.yield_store.today", return_value=today):
         C.note_blank("blank cell")
         return [new]
 
+    for rows in ([], [new]):
+        def uncached(*args):
+            annotated()
+            return rows
+
+        with patch.dict(C._neg, {}), patch("composite.rates.yield_store._write", return_value=False):
+            answer = C._collect(lambda: store.history(fred, mon, mon, uncached))
+            check(isinstance(answer, C.Partial) and answer.value.rows == tuple(rows)
+                  and answer.fallbacks and answer.blanked == ["blank cell"],
+                  "empty and unwritable first fetches replay source and blank notes")
+
     probe = Mock(side_effect=annotated)
     for cache in (store, store, YieldStore()):
         answer = C._collect(lambda: cache.history(fred, mon, mon, probe))

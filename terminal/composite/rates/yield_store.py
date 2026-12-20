@@ -28,9 +28,13 @@ class _Partition:
     blanked: tuple = ()
 
     def serve(self):
-        if self.fallbacks or self.blanked:
-            return C._serve(C.Partial(self.series, fallbacks=self.fallbacks, blanked=self.blanked))
-        return self.series
+        return _serve(self.series, self.fallbacks, self.blanked)
+
+
+def _serve(series, fb, bn):
+    if fb or bn:
+        return C._serve(C.Partial(series, fallbacks=fb, blanked=bn))
+    return series
 
 
 def _read(path, key, year):
@@ -146,7 +150,7 @@ class YieldStore:
             if saved and (not fresh.rows or fresh.as_of < saved.series.as_of):
                 raise C.CompositeError("Refresh omitted the latest saved yield.", kind="upstream")
             if not fresh.rows:
-                return fresh
+                return _serve(fresh, fb, bn)
         except C.CompositeError as exc:
             _neg_store(failure_key, exc)
             if saved:
@@ -166,7 +170,7 @@ class YieldStore:
             if saved:
                 return stale()
             # A first fetch still has useful data even without a writable cache.
-            return fresh
+            return _serve(fresh, fb, bn)
         with C._guard:
             C._neg.pop(failure_key, None)
             self._memory[path] = entry
