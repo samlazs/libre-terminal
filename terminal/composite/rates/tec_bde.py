@@ -58,25 +58,28 @@ def parse_columns(rows, header, codes, day_of, missing="", footer=(), number=C.n
     return table
 
 
+def _covers(rows, lo, hi):
+    """A cut file would otherwise seal an incomplete year. lo is never before the launch, publishers lag by days."""
+    if not rows or len({row.date for row in rows}) != len(set(rows)):
+        return False
+    dates = [row.date for row in rows]
+    return min(dates) <= lo and max(dates) >= (session_date(hi) - dt.timedelta(days=31)).isoformat()
+
+
 def column(name, source, url, parse, code, lo, hi):
     """Share one parsed export between tenors. An unusable column fails alone and is asked again after NEG_TTL."""
     def run():
         raw = C._download(url, 60)
         try:
-            table = parse(raw)
-        except (ValueError, csv.Error) as exc:
+            return parse(raw)
+        except (KeyError, ValueError, csv.Error) as exc:
             raise C.CompositeError(f"Unexpected {source} yield export.", kind="upstream") from exc
-        if any(rows is None for rows in table.values()):
-            C.note_partial([source])
-        return table
 
-    # The partial note shortens this cache's life. It must not mark the healthy tenors incomplete.
-    result = C._collect(lambda: C.cached(("sovereign-csv", name), 60, run, partial_ttl=C.NEG_TTL))
-    rows = (result.value if isinstance(result, C.Partial) else result)[code]
-    # lo is never before the series launch, so a later first session means the publisher cut the history.
-    if not rows or min(row.date for row in rows) > lo:
-        raise C.CompositeError(f"The {source} export does not cover this tenor and period.", kind="upstream")
-    return (row for row in rows if lo <= row.date <= hi)
+    for ttl in (60, C.NEG_TTL):
+        rows = C.cached(("sovereign-csv", name), ttl, run)[code]
+        if _covers(rows, lo, hi):
+            return (row for row in rows if lo <= row.date <= hi)
+    raise C.CompositeError(f"The {source} export does not cover this tenor and period.", kind="upstream")
 
 
 def _parse_tec(raw):

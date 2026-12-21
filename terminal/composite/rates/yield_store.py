@@ -101,8 +101,16 @@ class YieldStore:
         rows, stale_times = [], []
         saved_at = None
         for year in range(first.year, min(last, horizon).year + 1):
-            with self._locks[hash((folder, year)) % len(self._locks)]:
-                part = self._year(folder, key, year, now, horizon, fetch)
+            try:
+                with self._locks[hash((folder, year)) % len(self._locks)]:
+                    part = self._year(folder, key, year, now, horizon, fetch)
+            except C.CompositeError:
+                # Until its first session is saved, a failing new year must not hide the saved ones.
+                if not rows or year < now.year or year == now.year and (now.month > 1 or now.day > 21):
+                    raise
+                C._note_stale_ts(saved_at)
+                stale_times.append(saved_at)
+                continue
             visible = [r for r in part.rows if start <= r.date <= end]
             if visible:
                 rows.extend(visible)

@@ -3,7 +3,7 @@
 import datetime as dt
 from unittest.mock import patch
 
-from _common import check, done
+from _common import check, done, make_tmp_dir
 
 import composite as C
 from composite.core.cache import REFRESH_SINCE
@@ -89,12 +89,13 @@ with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 21)), \
     url = NO + "GOVT_GENERIC_RATES/B.5Y.GBON"
     row = ("2019-01-02", 1.3)
     for label, body in {
-        "wrong tenor": norges(3, [row]), "late start": norges(5, [("2019-06-03", 1.3)]), "HTML": b"<html></html>",
-        "bad value": norges(5, [row, ("2026-12-18", "x")]), "bad date": norges(5, [row, ("18-12-2026", 4)]),
-        "no rows": norges(5, []), "zero-coupon layout": norges(5, [row], False),
-        "conflicting day": norges(5, [row, ("2019-01-02", 1.4)]),
+        "wrong tenor": norges(3, [row, ("2026-12-18", 4)]), "late start": norges(5, [("2019-06-03", 1.3), ("2026-12-18", 4)]), "HTML": b"<html></html>",
+        "bad value": norges(5, [row, ("2026-12-18", "x")]), "bad date": norges(5, [row, ("18-12-2026", 4), ("2026-12-18", 4)]),
+        "no rows": norges(5, []), "zero-coupon layout": norges(5, [row, ("2026-12-18", 4)], False),
+        "early end": norges(5, [row, ("2020-06-12", 1.4)]),
+        "conflicting day": norges(5, [row, ("2019-01-02", 1.4), ("2026-12-18", 4)]),
     }.items():
-        C._neg.clear()
+        C.reset_runtime_caches()
         files[url] = body
         fails(lambda: load("NO5Y", "generic"), "upstream", "Norges " + label)
     C.reset_runtime_caches()
@@ -105,5 +106,28 @@ with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 21)), \
         check(load("AU2Y", "benchmark", "2026-01-01").rows[-1] == Observation("2026-12-16", 4.46), "2Y still refreshes")
     finally:
         REFRESH_SINCE.reset(token)
+
+# Early January: the new year has no saved session yet. An outage must not hide the saved years.
+C.reset_runtime_caches()
+C.CACHE_DIR = make_tmp_dir()
+files[RBA] = f2
+with patch.object(yield_store, "today", side_effect=lambda: day[0]), \
+        patch.object(C, "_download", side_effect=lambda url, *_: files[url.split("?")[0]]) as get:
+    day = [dt.date(2026, 12, 21)]
+    saved = load("AU10Y", "benchmark", "2026-01-01")
+    load("NO10Y", "generic", "2026-01-01")
+    C.reset_runtime_caches()
+    day[0] = dt.date(2027, 1, 4)
+    before = get.call_count
+    for _ in range(3):
+        load("NO10Y", "generic", "2026-01-01", "2027-01-04")
+    check(get.call_count == before + 1, "an empty new year does not download on every read")
+    C.reset_runtime_caches()
+    get.side_effect = C.CompositeError("down", kind="upstream")
+    january = load("AU10Y", "benchmark", "2026-01-01", "2027-01-04")
+    check(january.stale and january.rows == saved.rows and january.saved_at == saved.saved_at, "dated copy in January")
+    day[0] = dt.date(2027, 1, 22)
+    C.reset_runtime_caches()
+    fails(lambda: load("AU10Y", "benchmark", "2026-01-01", "2027-01-22"), "upstream", "a missing new year is an outage later")
 
 done("RBA and Norges Bank")

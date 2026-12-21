@@ -137,12 +137,13 @@ with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 14)), \
 names = [f"FM.D.FR.EUR.FR2.BB.FRMOYTEC{t}.HSTA" for t in (1, 2, 3, 5, 7, 10, 15, 20, 25, 30)]
 
 
-def export(codes, cells, day="2004-11-03"):
-    return ("Code série :;" + ";".join(codes) + f"\n{day};" + ";".join(cells) + "\n").encode("utf-8-sig")
+def export(codes, cells, *days):
+    body = "".join(f"{day};{';'.join(cells)}\n" for day in days or ("2004-11-03", "2026-12-14"))
+    return ("Code série :;" + ";".join(codes) + "\n" + body).encode("utf-8-sig")
 
 
-def raw_column(tenor, lo="2004-11-03"):
-    return tuple(tec_bde.daily(YieldKey("tec", "constant maturity", "FR", tenor), lo, "2026-12-14"))
+def raw_column(tenor, lo="2004-11-03", hi="2026-12-14"):
+    return tuple(tec_bde.daily(YieldKey("tec", "constant maturity", "FR", tenor), lo, hi))
 
 
 good = ["1,5"] * 10
@@ -151,6 +152,9 @@ broken = {
     "repeated": export(names[:5] + [names[5]] * 2 + names[7:], good),
     "unreadable": export(names, good[:5] + ["n.d."] + good[6:]),
     "empty": export(names, good[:5] + ["-"] + good[6:]),
+    "conflicting": export(names, good) + ("2026-12-14;" + ";".join(good[:5] + ["1,6"] + good[6:])).encode(),
+    "early cut": export(names, good).replace(b"2004-11-03;1,5;1,5;1,5;1,5;1,5;1,5", b"2004-11-03;1,5;1,5;1,5;1,5;1,5;-"),
+    "late cut": export(names, good).replace(b"2026-12-14;1,5;1,5;1,5;1,5;1,5;1,5", b"2026-12-14;1,5;1,5;1,5;1,5;1,5;-"),
 }
 now = [5000.0]
 for label, body in broken.items():
@@ -159,25 +163,25 @@ for label, body in broken.items():
     with patch.object(C, "_download", side_effect=lambda *_, answers=answers: answers.pop(0)) as get, \
             patch("composite.core.cache.time.monotonic", side_effect=lambda: now[0]):
         healthy = C._collect(lambda: raw_column(2))
-        check(healthy == (Observation("2004-11-03", 1.5),), f"{label} 10Y leaves 2Y whole and without a partial note")
+        check(not isinstance(healthy, C.Partial) and healthy[0] == Observation("2004-11-03", 1.5),
+              f"{label} 10Y leaves 2Y whole, without a partial note")
         try:
             raw_column(10)
             check(False, f"{label} column must fail")
         except C.CompositeError as exc:
             check(exc.kind == "upstream" and get.call_count == 1, f"{label} column fails alone")
-        if label == "empty":
-            continue
         now[0] += C.NEG_TTL + 1
-        check(raw_column(10) == healthy and get.call_count == 2, f"{label} column recovers after NEG_TTL")
+        check(len(raw_column(10)) == 2 and get.call_count == 2, f"{label} column recovers after NEG_TTL")
         now[0] += 40
-        check(raw_column(2) == healthy and get.call_count == 2, "a complete export is shared for its minute")
+        check(len(raw_column(2)) == 2 and get.call_count == 2, "a complete export is shared for its minute")
 C.reset_runtime_caches()
-with patch.object(C, "_download", return_value=export(names, good, "2010-01-04")):
-    check(len(raw_column(2, "2010-01-04")) == 1, "tail window inside a shortened history")
-    try:
-        raw_column(2)
-        check(False, "a cut history must not seal early years as empty")
-    except C.CompositeError as exc:
-        check(exc.kind == "upstream", "a cut history is reported")
+with patch.object(C, "_download", return_value=export(names, good, "2010-01-04", "2020-06-12")):
+    check(len(raw_column(2, "2010-01-04", "2020-07-13")) == 2, "window inside a shortened history, one month of lag")
+    for lo, hi in (("2004-11-03", "2020-06-12"), ("2010-01-04", "2020-12-31")):
+        try:
+            raw_column(2, lo, hi)
+            check(False, "a cut history must not seal years as complete")
+        except C.CompositeError as exc:
+            check(exc.kind == "upstream", "a cut history is reported")
 
 done("France TEC and Spain BdE")
