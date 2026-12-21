@@ -22,7 +22,8 @@ Source :;Euronext;Euronext;Euronext;Euronext;Euronext
 2026-12-13;-;-;-;-;-
 2026-12-12;;;;;
 2025-11-03;3,55;0;-0,123;4,01;4,12
-2006-10-24;3,82;3,41;3,60;4,05;4,09
+2006-10-24;3,82;3,41;3,60;4,04;4,09
+2006-10-02;3,70;3,40;3,55;-;3,96
 2004-11-03;3,97;2,27;2,49;-;-
 """.encode("utf-8-sig")
 bde = '''"CÓDIGO DE LA SERIE",DPUDTGH000VR,DPUG0B1F0ZQ,DPUG0B1F0ZP,DPUDTES00U7,DPUG0B1F0ZO,DPUG0B1F0ZR,DPUG0B1F0ZN
@@ -58,23 +59,24 @@ def refresh(symbol):
 files = {FR: tec, ES: bde}
 with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 14)), \
         patch.object(C, "_download", side_effect=lambda url, *_: files[url]) as get, \
-        patch.object(tec_bde, "_parse_export", wraps=tec_bde._parse_export) as parse_spy:
+        patch.object(tec_bde, "_parse_tec", wraps=tec_bde._parse_tec) as parse_tec, \
+        patch.object(tec_bde, "_parse_bde", wraps=tec_bde._parse_bde) as parse_bde:
     check(not load("FR2Y", end="2003-12-31").rows and not load("ES10Y", end="1999-12-31").rows
           and not get.called, "no download before the first year")
     check(not load("FR25Y", end="2005-12-31").rows and not load("FR30Y", end="2005-12-31").rows
           and not get.called, "no download before FR25Y/FR30Y 2006 launch")
     fr = load("FR2Y")
     check(fr.key == YieldKey("tec", "constant maturity", "FR", 2) and fr.rows == (
-        Observation("2004-11-03", 2.49), Observation("2006-10-24", 3.6),
-        Observation("2025-11-03", -0.123), Observation("2026-12-14", 3.417)),
+        Observation("2004-11-03", 2.49), Observation("2006-10-02", 3.55),
+        Observation("2006-10-24", 3.6), Observation("2025-11-03", -0.123), Observation("2026-12-14", 3.417)),
         "TEC decimal commas, descending dates and absent cells")
     check(load("FR10Y", "2026-12-14").rows == (Observation("2026-12-14", 4.424),), "distinct TEC 10Y column")
     check(load("FR1Y", "2025-01-01", "2025-12-31").rows == (Observation("2025-11-03", 0),), "zero survives")
     fr25 = load("FR25Y")
     fr30 = load("FR30Y")
-    check(fr25.rows[0] == Observation("2006-10-24", 4.05) and fr30.rows[0] == Observation("2006-10-24", 4.09),
-          "FR25Y and FR30Y start at 2006 launch")
-    check(get.call_count == 1 and parse_spy.call_count == 1 and get.call_args.args[0] == FR,
+    check(fr25.rows[0] == Observation("2006-10-24", 4.04) and fr30.rows[:2] == (
+        Observation("2006-10-02", 3.96), Observation("2006-10-24", 4.09)), "FR25Y and FR30Y own launch dates")
+    check(get.call_count == 1 and parse_tec.call_count == 1 and get.call_args.args[0] == FR,
           "one TEC download and one parse across years and tenors")
 
     es = load("ES10Y")
@@ -85,15 +87,15 @@ with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 14)), \
         check(load(f"ES{tenor}Y", "2026-12-10").rows == (Observation("2026-12-10", expected),),
               f"BdE {tenor}Y by sequential number")
     check(load("ES1Y", "2026-12-10").key.label == "12-month Treasury bill", "identify the 1Y bill")
-    check(get.call_count == 2 and parse_spy.call_count == 2 and get.call_args.args[0] == ES,
+    check(get.call_count == 2 and parse_bde.call_count == 1 and get.call_args.args[0] == ES,
           "one BdE download and one parse across years and tenors")
 
     with patch.object(C, "cached", side_effect=AssertionError("expected a disk hit")):
-        for symbol, source, row in (("FR2Y", "tec", fr.rows[2:3]), ("ES10Y", "bde", es.rows[1:2])):
+        for symbol, source, row in (("FR2Y", "tec", fr.rows[3:4]), ("ES10Y", "bde", es.rows[1:2])):
             check(load(symbol, "2025-01-01", "2025-12-31", source).rows == row,
                   f"{source} sealed year shared with official")
         check(load("FR25Y", "1999-01-01", "2006-12-31").rows == fr25.rows[:1]
-              and load("FR30Y", "1999-01-01", "2006-12-31").rows == fr30.rows[:1],
+              and load("FR30Y", "1999-01-01", "2006-12-31").rows == fr30.rows[:2],
               "FR25Y and FR30Y full-history sealed reads never re-fetch pre-2006 empty years")
     files[FR] = tec.replace(b"3,417", b"3,420")
     check(refresh("FR2Y").rows == (Observation("2026-12-14", 3.42),), "manual refresh corrects the TEC tail")
@@ -130,5 +132,52 @@ with patch.object(yield_store, "today", return_value=dt.date(2026, 12, 14)), \
                            store=fresh_store, convention="constant maturity")
     check(recovered.rows == (Observation("2026-12-14", 3.417),) and get.call_count == 2,
           "bad export is not positively cached for 60s and recovers immediately after NEG_TTL")
+
+# One unusable column fails alone, is asked again after NEG_TTL, and never shortens a complete export's minute.
+names = [f"FM.D.FR.EUR.FR2.BB.FRMOYTEC{t}.HSTA" for t in (1, 2, 3, 5, 7, 10, 15, 20, 25, 30)]
+
+
+def export(codes, cells, day="2004-11-03"):
+    return ("Code série :;" + ";".join(codes) + f"\n{day};" + ";".join(cells) + "\n").encode("utf-8-sig")
+
+
+def raw_column(tenor, lo="2004-11-03"):
+    return tuple(tec_bde.daily(YieldKey("tec", "constant maturity", "FR", tenor), lo, "2026-12-14"))
+
+
+good = ["1,5"] * 10
+broken = {
+    "missing": export(names[:5] + ["OTHER"] + names[6:], good),
+    "repeated": export(names[:5] + [names[5]] * 2 + names[7:], good),
+    "unreadable": export(names, good[:5] + ["n.d."] + good[6:]),
+    "empty": export(names, good[:5] + ["-"] + good[6:]),
+}
+now = [5000.0]
+for label, body in broken.items():
+    C.reset_runtime_caches()
+    answers = [body, export(names, good)]
+    with patch.object(C, "_download", side_effect=lambda *_, answers=answers: answers.pop(0)) as get, \
+            patch("composite.core.cache.time.monotonic", side_effect=lambda: now[0]):
+        healthy = C._collect(lambda: raw_column(2))
+        check(healthy == (Observation("2004-11-03", 1.5),), f"{label} 10Y leaves 2Y whole and without a partial note")
+        try:
+            raw_column(10)
+            check(False, f"{label} column must fail")
+        except C.CompositeError as exc:
+            check(exc.kind == "upstream" and get.call_count == 1, f"{label} column fails alone")
+        if label == "empty":
+            continue
+        now[0] += C.NEG_TTL + 1
+        check(raw_column(10) == healthy and get.call_count == 2, f"{label} column recovers after NEG_TTL")
+        now[0] += 40
+        check(raw_column(2) == healthy and get.call_count == 2, "a complete export is shared for its minute")
+C.reset_runtime_caches()
+with patch.object(C, "_download", return_value=export(names, good, "2010-01-04")):
+    check(len(raw_column(2, "2010-01-04")) == 1, "tail window inside a shortened history")
+    try:
+        raw_column(2)
+        check(False, "a cut history must not seal early years as empty")
+    except C.CompositeError as exc:
+        check(exc.kind == "upstream", "a cut history is reported")
 
 done("France TEC and Spain BdE")
