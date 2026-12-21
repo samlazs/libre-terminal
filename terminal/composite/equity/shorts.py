@@ -13,6 +13,8 @@ import composite as C
 from . import sec_events
 
 FINRA = "https://api.finra.org/data/group/otcMarket/name/consolidatedShortInterest"
+FINRA_PAGE_SIZE = 1000
+FINRA_MAX_PAGES = 5
 SEC_INDEX = "https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data"
 SOURCES = {
     "short_interest_chart": C.src("FINRA", "Consolidated Short Interest", FINRA),
@@ -56,13 +58,24 @@ def _history(name, rows, label, second, right, convention, note):
                 units="shares and USD" if dollars else "shares, percent and days", convention=convention)
 
 
+def _interest_records(sym):
+    query = {"domainFilters": [{"fieldName": "symbolCode", "values": [sym]}],
+             "sortFields": ["-settlementDate"], "limit": FINRA_PAGE_SIZE}
+    for page in range(FINRA_MAX_PAGES):
+        query["offset"] = page * FINRA_PAGE_SIZE
+        records = C.fetch(FINRA, parse="json", data=json.dumps(query).encode(), headers={"Content-Type": "application/json"})
+        if records == {"results": []}:  # fetch normalizes HTTP 204 to an empty envelope
+            return
+        if not isinstance(records, list):
+            raise C.CompositeError("FINRA returned an unreadable short interest response.", kind="upstream")
+        yield from records
+        if len(records) < FINRA_PAGE_SIZE:
+            return
+
+
 def _interest(sym):
-    query = {"domainFilters": [{"fieldName": "symbolCode", "values": [sym]}], "limit": 1000}
-    records = C.fetch(FINRA, parse="json", data=json.dumps(query).encode(), headers={"Content-Type": "application/json"})
-    if not isinstance(records, list):
-        raise C.CompositeError("FINRA returned an unreadable short interest response.", kind="upstream")
     by_day = {}
-    for item in records:
+    for item in _interest_records(sym):
         if not isinstance(item, dict) or item.get("symbolCode") != sym:
             continue
         try:
@@ -74,9 +87,11 @@ def _interest(sym):
             continue
         prev = C.num(item.get("previousShortPositionQuantity"))
         days = C.num(item.get("daysToCoverQuantity"))
-        if day not in by_day or item.get("revisionFlag"):
-            by_day[day] = dict(settlement_date=day, shares=int(shares),
-                               change_pct=100 * (shares - prev) / prev if prev and prev > 0 else None,
+        revised = str(item.get("revisionFlag")).strip().upper() in {"R", "Y", "1", "TRUE"}
+        split = str(item.get("stockSplitFlag")).strip().upper() in {"S", "Y", "1", "TRUE"}
+        if day not in by_day or revised:
+            by_day[day] = dict(settlement_date=day, shares=int(shares), stock_split=split,
+                               change_pct=100 * (shares - prev) / prev if not split and prev and prev > 0 else None,
                                days_to_cover=days if days is not None and days >= 0 else None)
     if not by_day:
         raise C.CompositeError(f"FINRA has no consolidated short interest for {sym}.", kind="not_covered")
@@ -88,8 +103,9 @@ def short_interest_chart(symbol="AAPL"):
     rows = C.cache(("finra_si", sym), 6 * 3600, lambda: _interest(sym))
     return _history("short_interest_chart", rows, "Short interest", "days_to_cover", "Days to cover",
                     "FINRA consolidated short interest is the open short position in shares at twice-monthly "
-                    "settlements. Change (%) uses FINRA’s previous position. Days to cover are as reported by "
-                    "FINRA. Daily Reg SHO short volume measures trading activity, not open positions.",
+                    "settlements. Change (%) uses FINRA’s previous position and is omitted on split dates. "
+                    "Days to cover are as reported by FINRA. Daily Reg SHO short volume measures trading activity, "
+                    "not open positions.",
                     f"{sym} · twice monthly · settlement date")
 
 
@@ -107,8 +123,8 @@ def _files(page):
 
 
 def _read_half(raw, index):
-    """Stream a single pipe file directly from the in-memory ZIP, dropping CUSIP and description."""
-    count = 0
+    """Count each CUSIP once per symbol and settlement, keeping only balances and prices in the index."""
+    seen = set()
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             member = next(n for n in archive.namelist() if n.lower().endswith(".txt"))
@@ -119,7 +135,7 @@ def _read_half(raw, index):
                     fields = line.rstrip(b"\r\n").split(b"|")
                     if len(fields) != 6:
                         continue
-                    date, _, ticker, quantity, _, price = fields
+                    date, cusip, ticker, quantity, _, price = fields
                     sym = ticker.decode("ascii", errors="replace").strip().upper()
                     if not sym or len(date) != 8 or not date.isdigit() or not quantity.isdigit():
                         continue
@@ -128,11 +144,16 @@ def _read_half(raw, index):
                     except ValueError:
                         continue
                     px = C.num(price.decode("ascii", errors="replace"))
-                    index.setdefault(sym, {})[day] = (int(quantity), px if px and px > 0 else None)
-                    count += 1
+                    balances = index.setdefault(sym, {})
+                    shares, prior_px = balances.get(day, (0, None))
+                    key = (sym, day, cusip)
+                    if key not in seen:
+                        shares += int(quantity)
+                        seen.add(key)
+                    balances[day] = (shares, prior_px or (px if px and px > 0 else None))
     except (ValueError, StopIteration, zipfile.BadZipFile, zlib.error, EOFError) as exc:
         raise C.CompositeError("SEC returned an unreadable fails-to-deliver archive.", kind="upstream") from exc
-    if not count:
+    if not seen:
         raise C.CompositeError("SEC returned an empty fails-to-deliver file.", kind="upstream")
 
 
@@ -153,7 +174,7 @@ def _ftd_index():
 
 def sec_ftd(symbol="AAPL"):
     sym = _symbol(symbol, "SEC fails to deliver")
-    index = C.cached_disk("sec_ftd_v1", 24 * 3600, _ftd_index)
+    index = C.cached_disk("sec_ftd_v2", 24 * 3600, _ftd_index)
     if sym not in index:
         raise C.CompositeError(f"SEC reports no fails for {sym} in the latest four files.", kind="not_covered")
     days = json.loads(zlib.decompress(base64.b64decode(index[sym])))
@@ -162,7 +183,7 @@ def sec_ftd(symbol="AAPL"):
         rows.append(dict(settlement_date=day, shares=shares, price_usd=price,
                          notional_usd=round(shares * price, 2) if price is not None else None))
     return _history("sec_ftd", rows, "Outstanding fails", "notional_usd", "Notional (USD)",
-                    "SEC quantity is the daily cumulative outstanding fail balance in shares, never summed across "
+                    "SEC cumulative fail balances combine shares across CUSIPs for each symbol, never across "
                     "dates. Only reported settlements are shown. USD notional = shares × SEC file price when available. "
                     "Fails can arise from long or short sales. Publication lag is 15–30 days.",
                     f"{sym} · outstanding balance · 15–30 day lag")

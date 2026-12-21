@@ -76,6 +76,18 @@ check(rank(copies)[0]["sources_n"] == 4 and rank(copies)[0]["score"] == rank(cop
 url = "https://example.org/item"
 check(rank([dict(old, url=url), dict(wire, url=url)])[0]["sources_n"] == 1, "same URL gives no corroboration")
 check(len(rank([dict(old, url=url), dict(fresh, url=url)])) == 1, "same URL before fuzzy matching")
+landing = story(release, 40, url=url + "?utm_source=wire")
+check(len(rank([landing, dict(fresh, url=url)])) == 2, "a reused landing page keeps unrelated headlines days apart")
+check(len(rank([landing, story(release + " by 20 percent", url=url)])) == 1, "matching titles still identify a late copy")
+check(len(rank([landing, story("Acme opens new factory", 20, url=url), story(release, url=url)])) == 2,
+      "an intervening landing page headline does not hide an older match")
+check(len(rank([landing, dict(fresh, url=url, accession_number="0000000123-26-000456")])) == 2,
+      "a later filing cannot lend its accession to unrelated landing page headlines")
+linked_filing = story("Acme files 8-K", 5, url=url, accession_number="0000000123-26-000456")
+check(len(rank([story(release, 10, url=url), linked_filing, dict(fresh, date=NOW, url=url)])) == 2,
+      "a linked filing cannot extend the six-hour window for stories without an accession")
+check(len(rank([story(release, 6, url=url), dict(fresh, date=NOW, url=url)])) == 1,
+      "same-link title edits still merge at the inclusive six-hour boundary")
 filing = story("Acme files 8-K", 40, url="https://www.sec.gov/Archives/edgar/data/123/000000012326000456/a.htm")
 check(len(rank([filing, dict(fresh, accession_number="0000000123-26-000456")])) == 1, "SEC accession normalizes across feeds")
 

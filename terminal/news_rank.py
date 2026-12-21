@@ -119,6 +119,18 @@ def candidate(item, hit, label, opinion, mat, kinds, equity):
                      frozenset(PERIOD.findall(normalized)), accession(item))
 
 
+def _title_overlap(a, b):
+    if a.tokens == b.tokens:
+        return 1
+    common = len(a.tokens & b.tokens)
+    return common / min(len(a.tokens), len(b.tokens)) if common >= 3 else 0
+
+
+def _same_link_story(a, b):
+    # A release index can serve unrelated headlines on successive days.
+    return abs(a.date - b.date) <= SPAN or _title_overlap(a, b) >= 0.6
+
+
 @dataclass
 class Cluster:
     anchor: Candidate
@@ -150,10 +162,7 @@ class Cluster:
             return 0
         if STAGE_WEIGHT[story.stage] != STAGE_WEIGHT[a.stage]:
             return 0
-        if story.tokens == a.tokens:
-            return 1
-        common = len(story.tokens & a.tokens)
-        return common / min(len(story.tokens), len(a.tokens)) if common >= 3 else 0
+        return _title_overlap(a, story)
 
     def add(self, story, identity):
         self.periods = self.periods or story.periods
@@ -178,14 +187,22 @@ def clusters(candidates):
     """Chronological anchors keep the six-hour bound independent of arrival order and lead changes."""
     groups = []
     index = {}
-    identities = {}
+    filing_groups = {}
+    url_groups = {}
     ordered = [(s, canonical_url(s.item)) for s in sorted(candidates, key=lambda s: (s.date, s.priority))]
     # A feed may supply the accession only on a later copy of an existing link.
-    filings = {url: s.accession for s, url in ordered if url and s.accession}
+    filings = {url: s for s, url in ordered if url and s.accession}
     for n, (story, url) in enumerate(ordered):
-        filing = story.accession or filings.get(url)
+        filing = story.accession
+        if not filing and url in filings and _same_link_story(filings[url], story):
+            linked = filings[url].accession
+            if linked not in filing_groups or _same_link_story(filing_groups[linked].anchor, story):
+                filing = linked
         identity = ("filing", filing) if filing else ("url", url) if url else ("item", n)
-        group = identities.get(identity)
+        if filing:
+            group = filing_groups.get(filing)
+        else:
+            group = next((g for g in reversed(url_groups.get(url, ())) if _same_link_story(g.anchor, story)), None)
         if group is None:
             matches = {i for token in story.tokens for i in index.get(token, ())}
             similarity, idx = max(((groups[i].similarity(story), i) for i in matches), default=(0, -1))
@@ -196,6 +213,9 @@ def clusters(candidates):
                     index.setdefault(token, []).append(len(groups))
                 group = Cluster(story)
                 groups.append(group)
-            identities[identity] = group
+            if filing:
+                filing_groups[filing] = group
+            elif url:
+                url_groups.setdefault(url, []).append(group)
         group.add(story, identity)
     return groups

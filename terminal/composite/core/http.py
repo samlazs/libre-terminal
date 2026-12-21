@@ -94,6 +94,9 @@ PROVIDERS = {
     # file answers 404 (weekend, holiday, not yet published) and is never retried
     "finra_cdn":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
+    # FINRA consolidated short interest uses the query API, separate from the daily volume CDN.
+    "finra_api":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=2, min_interval=0.1,
+                        cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
     # Fed Z.1 bulk CSV ZIP (one ~8 MB static file per release, kept on disk 12 h): one download at a time, one retry
     "fed_z1":      dict(timeout=60, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
@@ -146,6 +149,8 @@ def provider_of(url: str) -> str:
     if host == "cdn.finra.org":
         return "finra_cdn"
     path = urllib.parse.urlsplit(low).path if "://" in low else ""
+    if host == "api.finra.org" and path.startswith("/data/group/otcmarket/name/consolidatedshortinterest"):
+        return "finra_api"
     if host == "www.federalreserve.gov" and path.startswith("/releases/z1/"):
         return "fed_z1"
     if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):

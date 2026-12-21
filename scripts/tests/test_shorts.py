@@ -1,14 +1,15 @@
 """Settlement snapshots from FINRA and SEC. All fixtures are local and figures hand-computed."""
 
 import io
+import json
 import zipfile
 from unittest.mock import patch
 
 from _common import check, check_as_of, done, refused
-from _fixtures import serve
+from _fixtures import FakeResponse, serve
 
 import composite as C
-from composite.equity import sec_events
+from composite.equity import sec_events, shorts
 
 SI = "short_interest_chart"
 FTD = "sec_ftd"
@@ -39,6 +40,36 @@ with serve({"consolidatedShortInterest": [revised, dict(revised, revisionFlag=No
 check_as_of("short_interest_chart", cls, "2026-11-30", "share class")
 check(len(cls["results"]) == 1 and cls["results"][0]["change_pct"] == 50, "prefer revised settlement to original")
 
+with patch.object(C, "_transport", return_value=FakeResponse(b"", status=204)):
+    try:
+        C.dispatch(SI, {"symbol": "EMPTY"})
+    except C.CompositeError as exc:
+        check(exc.kind == "not_covered", "FINRA 204 is a clean miss")
+    else:
+        check(False, "FINRA 204 cannot produce a chart")
+
+check(C.provider_of(shorts.FINRA) == "finra_api" and C.provider_of("https://api.finra.org/other") == "default",
+      "FINRA API policy limited to consolidated short interest")
+original = position("2026-11-30", 100, 100, 2)
+for flag in ("R", "Y", "1"):
+    revision = dict(original, revisionFlag=flag, stockSplitFlag="S", currentShortPositionQuantity=500)
+    stale = [dict(original, revisionFlag=f) for f in ("N", "false", "0")]
+    with serve({"consolidatedShortInterest": [original, revision, *stale]}):
+        row = shorts._interest("JPM")[0]
+    check(row["shares"] == 500, f"only affirmative revision flags supersede a settlement ({flag})")
+    check(row["change_pct"] is None and row["stock_split"], "split settlement suppresses the mechanical change")
+
+with patch.object(C, "fetch", side_effect=[[original] * 1000, positions]) as fetch:
+    history = shorts._interest("JPM")
+    queries = [json.loads(call.kwargs["data"]) for call in fetch.call_args_list]
+check([q.get("offset") for q in queries] == [0, 1000] and all(q["sortFields"] == ["-settlementDate"] for q in queries),
+      "FINRA walks full pages newest first and stops on a short page")
+check([r["shares"] for r in history] == [100, 100, 80, 100], "FINRA combines pages by settlement")
+
+with patch.object(C, "fetch", return_value=[original] * 1000) as fetch:
+    history = shorts._interest("JPM")
+    check(fetch.call_count == shorts.FINRA_MAX_PAGES and len(history) == 1, "bounded requests if FINRA repeats a page")
+
 
 def archive(*rows):
     buf = io.BytesIO()
@@ -47,6 +78,13 @@ def archive(*rows):
                    + "\n".join(rows) + "\nTrailer total quantity of shares 999\n")
     return buf.getvalue()
 
+
+balances = {}
+shorts._read_half(archive("20261117|123|SPY|4|Fund|7.25", "20261117|456|SPY|6|Fund|.",
+                          "20261116|123|SPY|8|Fund|.", "20261116|456|SPY|1|Fund|6.50",
+                          "20261117|123|SPY|4|Fund|7.25"), balances)
+check(balances["SPY"] == {"2026-11-17": (10, 7.25), "2026-11-16": (9, 6.50)},
+      "concurrent CUSIPs add only within a settlement and retain the available price")
 
 page = "".join(f'<a href="/files/data/fails-deliver-data/cnsfails{half}.zip">data</a>'
                for half in ("202609b", "202610b", "202611a", "202610a", "202611b", "202611a"))
