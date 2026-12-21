@@ -271,9 +271,20 @@ with patch.object(C, "_ohlc", ohlc):
     seen.clear()
     out = chart("YIELD:US10Y", period="MAX", compare="^GSPC", studies="ma200")
     check(seen == [("1970-01-01", "1d")] and out["data"][-1]["yaxis"] == "y3" and out["delayed"], "daily bars beside a yield, never before 1970")
+    lay = out["layout"]
+    check(lay["yaxis"]["domain"] == [0, 1 - 0.045 * (note(out).count("<br>") + 1)] and lay["annotations"][0]["yanchor"] == "top", "the chart's text has a band above the lines")
+    check("domain" not in chart("^GSPC", period="MAX", studies="ma200")["layout"]["yaxis"], "a chart without yields keeps its layout")
 check(C.is_yield("YIELD:US10Y") and not C.is_security("YIELD:US10Y") and C.is_yield("^TNX") and C.is_security("AAPL"), "a yield, not a security")
 names = [s["name"] for s in C.static_sources("chart", {"symbol": "YIELD:US10Y", "compare": "AAPL,FRED:DGS10", "source": "auto"})]
 check(names == ["Yahoo Finance", "FRED", "CNBC", "US Treasury"], f"sources of a failed card ({names})")
 check([s["name"] for s in C.static_sources("chart", {"symbol": "YIELD:US10Y"})] == ["US Treasury"], "official by default")
 
+# ---- the card and the command box offer what the view can draw
+import xwidgets  # noqa: E402
+
+card = xwidgets.widgets()["x_chart"]
+params = {p["paramName"]: p for p in card["params"]}
+check(params["source"]["value"] == "auto" and not params["source"]["show"], "the card asks for market yields")
+check([o["value"] for o in card["sourceParam"]["options"]] == ["auto", "official"] and card["sourceParam"]["param"] == "source", "source choices")
+check("2Y" in [o["value"] for o in params["period"]["options"]] and C.horizon_date(dt.date(2026, 12, 21), "2Y") == dt.date(2024, 12, 21), "2Y range")
 done("test_yield_chart")

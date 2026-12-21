@@ -50,6 +50,10 @@ US_CURVE_SOURCES = {"param": "source", "options": [{"label": "Official curves + 
                             "Market yields are shown apart and never enter a change."}
 GLOBAL_YIELD_SOURCES = {"param": "source", "options": [{"label": "Official yields + CNBC 10Y market yield", "value": "auto"}, {"label": "Official yields only", "value": "official"}],
                         "note": "The market yield has its own columns and never enters an official change or slope."}
+# offered only while the card draws a YIELD: symbol; every other symbol has one source
+CHART_SOURCES = {"param": "source", "onlyFor": "YIELD:", "options": [{"label": "Yields: CNBC market, official where CNBC has gaps", "value": "auto"},
+                                                                     {"label": "Yields: official closes only", "value": "official"}],
+                 "note": "The line's name says which yield it draws. CNBC keeps about two years of daily bars; longer ranges and gaps use the official source."}
 SRC_PARAM = {"paramName": "source", "value": "auto", "show": False}
 CONSENSUS_SOURCES = {"param": "source", "options": [{"label": "Yahoo Finance (2Q + 2FY, EPS & revenue, global)", "value": "yahoo"},
                                                      {"label": "Nasdaq / Zacks (5Q + 4FY, EPS, U.S.)", "value": "nasdaq"}]}
@@ -176,21 +180,23 @@ def widgets():
            [_p("list", "List", "", "Which of your watchlists this card shows."),
             {"paramName": "symbols", "value": None, "show": False}],
            "Boards", YAHOO, w=14, h=16, cols=watch_cols, symbolList="watchlist"),
-        _w("x_chart", "Chart", "Chart any Yahoo Finance symbol (stocks worldwide, indices, FX, futures, crypto) or FRED series (FRED:DGS10): candles with volume and 50/200-day averages, several symbols on one chart, percent change from the start, the ratio or spread of two symbols, log scale.",
+        _w("x_chart", "Chart", "Chart any Yahoo Finance symbol (stocks worldwide, indices, FX, futures, crypto), FRED series (FRED:DGS10) or daily sovereign yield (YIELD:US10Y): candles with volume and 50/200-day averages, several symbols on one chart, percent change from the start, the ratio or spread of two symbols, log scale.",
            "chart", "/x/chart",
-           [_p("symbol", "Symbol", "^GSPC", "Main symbol: a Yahoo Finance ticker (AAPL, 7203.T, ^GSPC, EURUSD=X, CL=F, BTC-USD) or FRED:<series id>."),
-            _p("compare", "Compare with", None, "Other symbols, comma-separated (for example ^NDX,GLD or FRED:DGS10). Ratio and Spread use the first one. "
+           [_p("symbol", "Symbol", "^GSPC", "Main symbol: a Yahoo Finance ticker (AAPL, 7203.T, ^GSPC, EURUSD=X, CL=F, BTC-USD), FRED:<series id>, or a government yield by country and maturity (YIELD:US10Y, YIELD:DE2Y, YIELD:JP10Y)."),
+            _p("compare", "Compare with", None, "Other symbols, comma-separated (for example ^NDX,GLD, FRED:DGS10 or YIELD:DE10Y). Ratio and Spread use the first one. "
                "For a NYMEX calendar spread, enter two deliveries of CL, NG, RB or HO, nearer first (e.g. CLG27 and CLH27).", multiple=True),
             _p("view", "Show", "price", "Price overlays keep native dates. Ratios and spreads use common dates only. Indicative adds a dated spread note within one missed weekday and 72 hours. Choose percent change "
                "or the drawdown: percent below the running high within the range (prices only).", typ="tabs",
                options=[{"label": "Price", "value": "price"}, {"label": "% change", "value": "pct"}, {"label": "Ratio", "value": "ratio"}, {"label": "Spread", "value": "spread"},
                         {"label": "Indicative spread", "value": "indicative"}, {"label": "Drawdown", "value": "dd"}]),
             SHADE_PARAM,
-            _p("period", "Range", "1Y", "Time range.", typ="tabs", options=[{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")] + [{"label": "Max", "value": "MAX"}]),
+            _p("period", "Range", "1Y", "Time range.", typ="tabs", options=[{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "2Y", "3Y", "5Y", "10Y")] + [{"label": "Max", "value": "MAX"}]),
+            SRC_PARAM,
             _p("studies", "Studies", "candles,volume,ma50,ma200", "Candles, volume, moving averages and log scale.", multiSelect=True,
                options=[{"label": "Candles", "value": "candles"}, {"label": "Volume", "value": "volume"}, {"label": "50-day average", "value": "ma50"},
                         {"label": "200-day average", "value": "ma200"}, {"label": "Log scale", "value": "log"}])],
-           "Charts", ["Yahoo Finance", "FRED"], w=28, h=22, raw=True, strip=[PERIOD_STRIP, VIEW_STRIP, SHADE_STRIP], dynamicSource=True),
+           "Charts", ["Yahoo Finance", "FRED", "CNBC", "Central banks and treasuries"], w=28, h=22, raw=True,
+           strip=[PERIOD_STRIP, VIEW_STRIP, SHADE_STRIP], dynamicSource=True, sourceParam=CHART_SOURCES),
         _w("x_comps", "Comparable Companies", "The selected company against its peers: market value, multiples (P/E, forward P/E, PEG, EV/EBITDA, EV/Sales, P/B), margins, growth, returns, leverage and yield, with the peer median, 20% trimmed mean, mean, high and low (peers only, the company itself left out). Peers are found automatically (same industry and similar size; the same sector, then stocks investors also watch, when the industry is thin); press Peers to type your own list, which is used as given.",
            "table", "/x/comps",
            [_p("symbol", "Symbol", "AAPL", "Subject company (Yahoo Finance ticker)."), {"paramName": "peers", "value": None, "show": False}],

@@ -78,8 +78,8 @@ def _cnbc_key(symbol):
 def sources_for(symbol, source):
     """The sources a line may come from, without asking any of them."""
     try:
-        parsed = parse(symbol)
-    except C.CompositeError:
+        parsed = parse_yield_symbol(symbol)
+    except ValueError:                                 # the chart request itself says why
         return []
     feed = official_feed(parsed)
     return [_cnbc_source(symbol)] * bool(source == "auto" and _cnbc_key(parsed)) + \

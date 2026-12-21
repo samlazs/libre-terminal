@@ -65,6 +65,9 @@ def _total_rows(rows):
     return [r[:4] + [tr.get(r[0], r[4])] + r[5:] for r in rows]
 
 
+NOTE_LINE = 0.045            # height of one line of the chart's own text, as a share of the plot
+
+
 def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="candles,volume,ma50,ma200", shade=None, basis="price", source="official", **_):
     """Price chart for any Yahoo symbol, FRED series or sovereign yield (YIELD:US10Y): candles + volume + moving averages, overlays, % change, ratio or spread,
     drawdown from the running high, log scale, optional U.S. recession shading. basis=total: the % change and drawdown
@@ -409,6 +412,9 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
     text = [Y.quote_line(lines[s].name, m) for s, m in list(quotes.items())[:3]] + yield_notes[:3] + ([" · ".join(notes)] if notes else [])
     if text:
         lay["annotations"] = [dict(C._note("<br>".join(text)), y=1, yanchor="top", align="right")]
+        if yields:                               # several lines of text: a band of their own above the lines, never over them
+            for axis in [v for k, v in lay.items() if k.startswith("yaxis") and v.get("domain", [0, 1])[1] == 1]:
+                axis["domain"] = [axis.get("domain", [0, 1])[0], 1 - NOTE_LINE * len(text)]
     yahoo = [s for s in all_syms if not s.startswith("FRED:") and s not in lines]
     used = ([C.yahoo_source(yahoo)] if yahoo else []) + [C.series_source(s[5:]) for s in all_syms if s.startswith("FRED:")] \
         + [x for s in all_syms if s in lines for x in lines[s].sources]
