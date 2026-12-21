@@ -197,6 +197,36 @@ try:
 finally:
     reset()
 
+# ---- today's curve stands when an earlier one is missing (nothing that far back) or fails (named, and asked again soon)
+SG = {"2026-12-18": [(2.0, 1.80), (10.0, 2.19)]}
+try:
+    with patch.object(c, "_today", lambda: dt.date(2026, 12, 21)):
+        with patch.object(c, "_src_feed", lambda code, dates=None: SG):
+            reset()
+            got = c._collect(lambda: c.yield_curve_table(country="singapore", compare="1Y"))
+            rows = (got.value if isinstance(got, c.Partial) else got)["results"]
+            check(not isinstance(got, c.Partial) and [(r["maturity"], r["yield"], r.get("chg_1y")) for r in rows] == [("2Y", 1.8, None), ("10Y", 2.19, None)],
+                  "Singapore, 1Y: the page starts in 2026, so blank comparisons and no fault")
+            check([t["name"] for t in c.yield_curves(country="singapore", compare="1Y")["data"]] == ["Singapore (2026-12-18, dealer bid)"], "Singapore chart, 1Y")
+        with patch.object(c, "_src_feed", lambda code, dates=None: down() if dates else SG), patch.object(c, "_oecd_latest", lambda d: {}):
+            reset()
+            got = c._collect(lambda: c.yield_curve_table(country="singapore", compare="1Y"))
+            check(len(got.value["results"]) == 2 and got.missing == ["the earlier curves"] and not got.fallbacks, f"a failed comparison is named ({got.missing})")
+        with patch.object(c, "_src_feed", lambda code, dates=None: down() if dates else SG), patch.object(c, "_oecd_latest", lambda d: MONTHLY[d]):
+            reset()
+            got = c._collect(lambda: c.yield_curves(country="france", compare="1M"))
+            check(len(got.value["data"]) == 1 and got.missing == ["Banque de France for the earlier dates"] and not got.fallbacks,
+                  f"OECD's month is not said to replace a curve that it is not compared with ({got.missing}, {got.fallbacks})")
+    with patch.object(c, "_oecd_latest", lambda d: {"Italy": [["2026-10-01", 2.8 if d == "short" else 4.68]] + ([["2026-11-01", 2.9]] if d == "short" else [])}):
+        check(c._src_oecd("italy") == {"2026-10-01": [(0.25, 2.8), (10.0, 4.68)]}, "OECD: a month without its 10-year yield yet does not replace the last whole one")
+    now, old = {"2026-12-18": [(0.25, 4.4), (0.5, 4.5), (1.0, 4.7), (2.0, 4.8), (10.0, 5.0)]}, {"2025-12-19": [(1.5 / 12, 3.7), (10.0, 4.16)]}
+    with patch.object(c, "curves", lambda k, dates=None, us_source="auto": {"united_states": old if dates else now, "__src__": {"united_states": "fred" if dates else "treasury"}}):
+        out = c.yield_curves(country="united_states", compare="1Y")
+        check(out["data"][1]["name"] == "United States 1Y ago (2025-12-19) (1.5M, 10Y only)" and [s["name"] for s in out["sources"]] == ["US Treasury", "FRED"], "the earlier curve names its tenors and source")
+        check([s["name"] for s in c.yield_curve_table(country="united_states", compare="1Y")["sources"]] == ["US Treasury", "FRED"], "table: both sources")
+finally:
+    reset()
+
 # ---- ChinaBond asks only for the months around a date; MAS keeps the sessions it has shown
 months = []
 try:
@@ -243,6 +273,7 @@ with patch.object(c, "curves", one_curve), patch.object(c, "_today", lambda: NOW
               and extra["customdata"] == ["2026-12-21 17:05 EST"] * 2, "market yields: own markers, no 30Y that failed, no 5Y of three weeks ago")
         check(out["as_of"] == "2026-12-21" and out["yield_as_of"] == "2026-12-18" and out["sources"][-1]["name"] == "CNBC"
               and "CNBC" in out["layout"]["annotations"][0]["text"], "the newest figure and the newest official curve are dated apart")
+        check(out["notes"] == ["Newest official yield: 2026-12-18"], "the footer date is the quote's: a note gives the curve's")
         rows = {r["maturity"]: r for r in c.yield_curve_table(country="switzerland", compare="1Y", source="auto")["results"]}
         check((rows["10Y"]["yield"], rows["10Y"]["market"], rows["10Y"]["chg_1y"], rows["10Y"]["market_at"]) == (5.0, 5.016, 80.0, "2026-12-21 17:05 EST"),
               "5.00 - 4.20 = 80 bp, from official yields only")

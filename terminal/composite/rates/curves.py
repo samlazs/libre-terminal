@@ -22,9 +22,12 @@ def _within(seconds, fn):
         K._DEADLINE.reset(token)
 
 
+EARLIER = " for the earlier dates"         # a source that fails for a comparison only says nothing about today's curve
+
+
 def _us_curve(dates, us_source):
     """(source, curves): Treasury, then the same par yields as the Federal Reserve and FRED republish them."""
-    why = []
+    why, when = [], EARLIER if dates else ""
     if us_source != "fred":
         for code, load in (("treasury", lambda: C._nearest(C._src_treasury(dates), dates)), ("fed", lambda: C._backend_curve("fed", dates))):
             try:
@@ -34,10 +37,10 @@ def _us_curve(dates, us_source):
                 continue
             if got:
                 if why:
-                    C.note_fallback("the Federal Reserve's H.15 yields", why[0])
+                    C.note_fallback("the Federal Reserve's H.15 yields" + when, why[0])
                 return code, got
             why.append(f"{C.CURVE_SHORT[code]} had no curve")
-        C.note_fallback("FRED's Treasury yields", ", ".join(why))
+        C.note_fallback("FRED's Treasury yields" + when, ", ".join(why))
     return "fred", C._nearest(C._src_fred_us(), dates)
 
 
@@ -52,6 +55,9 @@ def _feed_curve(code, country, dates):
         monthly = C._nearest(C._src_oecd(country), dates, max_gap=45)
         if not monthly:
             raise
+        if dates:       # used only when today's curve is OECD's too: see _same_kind
+            C.partial_from(e, C.CURVE_SHORT[code] + EARLIER)
+            return "oecd", monthly
         C.note_fallback(f"OECD's monthly rates for {C.COUNTRIES[country][0]}", f"{C.CURVE_SHORT[code]} did not answer ({C.kind_of(e).replace('_', ' ')})")
         return "oecd", monthly
 
@@ -60,7 +66,8 @@ def curves(countries, dates=None, us_source="auto", benchmarks=False):
     """{country: {iso_date: [(maturity_years, rate_pct), ...]}} ; dates=None means latest.
     out["__src__"] = {country: source code actually used} (the U.S. falls back from Treasury to the Fed route and FRED,
     or uses FRED when us_source="fred"; a daily feed that fails falls back to OECD's monthly rates).
-    benchmarks=True reads Germany's current issues (2, 5, 10 and 30 years) instead of its fitted zero-coupon curve."""
+    benchmarks=True reads Germany's current issues (2, 5, 10 and 30 years) instead of its fitted zero-coupon curve.
+    With dates, a source that answered but has nothing near them leaves its country empty: that is not a failure."""
     countries = [c for c in dict.fromkeys(countries) if c in C.COUNTRIES]
     if not countries:
         raise C.CompositeError("Choose at least one country: " + ", ".join(C.COUNTRIES))
@@ -69,7 +76,7 @@ def curves(countries, dates=None, us_source="auto", benchmarks=False):
     key = ("curves", tuple(sorted(countries)), tuple(d.isoformat() for d in dates) if dates else None, us_source, bool(benchmarks))
 
     def run():
-        out, errors = {c: {} for c in countries}, []
+        out, errors, kinds = {c: {} for c in countries}, [], []
         used = {c: C.COUNTRIES[c][1] for c in countries}
 
         def one(c):
@@ -94,13 +101,23 @@ def curves(countries, dates=None, us_source="auto", benchmarks=False):
                     out[c] = {d: [tuple(p) for p in pts] for d, pts in (f.result() or {}).items()}
                 except C.CompositeError as e:
                     errors.append(f"{C.COUNTRIES[c][0]}: {e}")
+                    kinds.append(C.kind_of(e))
                     C.partial_from(e, C.COUNTRIES[c][0])     # the others are served; held a minute, not 15
-        if not any(out.values()):
-            raise C.CompositeError("No yield-curve data returned. " + "; ".join(errors))
+        if not any(out.values()) and (errors or not dates):
+            raise C.CompositeError("No yield-curve data returned. " + "; ".join(errors), kind=kinds[0] if len(set(kinds)) == 1 else "upstream")
         out["__src__"] = used
         return out
 
     return C.cached(key, 900, run)
+
+
+def _earlier_curves(countries, dates, source):
+    """curves() around earlier dates. When it fails, today's curves stand and the answer says what it lacks."""
+    try:
+        return C.curves(countries, dates, us_source=source)
+    except C.CompositeError as e:
+        C.partial_from(e, "the earlier curves")
+        return {}
 
 
 def comparison_date(avail, target, latest, max_gap):
@@ -187,7 +204,7 @@ def yield_curves(country="united_states,euro_area,united_kingdom,japan", compare
         # monthly curves count back from their own latest month (compare_target): fetch those dates too
         want = sorted({C.compare_target(c, C._latest(latest.get(c, {}))[0], today, h, latest["__src__"].get(c)) for c in countries if c in C.COUNTRIES for h in horizons} |
                       {C.horizon_date(today, h) for h in horizons})
-        past = C.curves(countries, want, us_source=source)
+        past = _earlier_curves(countries, want, source)
     data, i, used, missing, kinds, drawn, colors = [], 0, [], [], set(), [], {}
     for c in countries:
         if c not in C.COUNTRIES:
@@ -208,7 +225,8 @@ def yield_curves(country="united_states,euro_area,united_kingdom,japan", compare
             near = C.comparison_date(sorted(past.get(c, {})), C.compare_target(c, d, today, h, code), d, C._max_gap(c, code))
             if near:
                 ppts = past[c][near]
-                part = "" if sparse or len(ppts) >= len(pts) - 2 else " (" + ", ".join(f"{int(y)}Y" for y, _ in ppts) + " only)"
+                part = "" if sparse or len(ppts) >= len(pts) - 2 else " (" + ", ".join(_tenor_label(y) for y, _ in ppts) + " only)"
+                used.append(C.curve_source(past.get("__src__", {}).get(c, code), label))
                 series.append((f"{label} {h} ago ({near}){part}", ppts, "dot"))
         for name, pts, dash in series:
             if not pts or len(data) >= 10:
@@ -246,12 +264,19 @@ def yield_curves(country="united_states,euro_area,united_kingdom,japan", compare
     if notes:
         lay.setdefault("annotations", []).append(C._note("<br>".join(notes)))
     sessions = [q.observation.date for by_tenor in quotes.values() for q in by_tenor.values()]
-    out = {"data": data, "layout": lay, "sources": C.uniq_sources(used), "as_of": C.newest_date(drawn + sessions), "yield_as_of": C.newest_date(drawn)}
-    if covered and not quotes:
-        out["notes"] = [NO_MARKET]
+    out = _dated({"data": data, "layout": lay, "sources": C.uniq_sources(used)}, drawn, sessions, [NO_MARKET] if covered and not quotes else [])
     if C._us_fallback(latest, source):
         out["fallback"] = C._us_fallback(latest, source)
     return out
+
+
+def _dated(out, yields, others, notes=()):
+    """`out` dated by its newest figure (as_of) and by its newest official yield (yield_as_of). A note gives the second
+    when it is older, so that a quote or a policy rate never hides yields that stopped."""
+    official = C.newest_date(yields)
+    newest = C.newest_date([official, *others])
+    notes = [*notes, *([f"Newest official yield: {official}"] if official and newest[:10] > official[:10] else [])]
+    return {**out, **({"notes": notes} if notes else {}), **({"as_of": newest, "yield_as_of": official} if newest else {})}
 
 
 def _same_kind(past, country, code):
@@ -297,22 +322,20 @@ def yield_curve_table(country="united_states", compare="1M,1Y", source="official
         except C.CompositeError:
             missing.append(C.COUNTRIES[c][0])
             continue
-        if c == "united_states" and source != "fred" and s.get("name") == "FRED":
+        if c == "united_states" and source != "fred" and s[0].get("name") == "FRED":
             fallback = C.FALLBACK_US_CURVE
         _add_market(r, quotes.get(c, {}))
         shown.append(c)
         rows += [dict({"country": C.COUNTRIES[c][0]}, **x) for x in r] if len(cs) > 1 else r
-        sources.append(s)
+        sources += s
     if not rows:
         raise C.CompositeError("No curve data for " + ", ".join(missing) + ".")
     dates = [r["as_of"] for r in rows]
     quotes = {c: quotes[c] for c in shown if c in quotes}
     if quotes:
         sources.append(_market_source(quotes))
-    out = {"results": rows, "sources": sources, "yield_as_of": C.newest_date(dates),
-           "as_of": C.newest_date(dates + [q.observation.date for by_tenor in quotes.values() for q in by_tenor.values()])}
-    if covered and not quotes:
-        out["notes"] = [NO_MARKET]
+    out = _dated({"results": rows, "sources": C.uniq_sources(sources)}, dates, [q.observation.date for by_tenor in quotes.values() for q in by_tenor.values()],
+                 [NO_MARKET] if covered and not quotes else [])
     if missing:
         out["note"] = "No curve data for " + ", ".join(missing) + "."
     if fallback:
@@ -321,13 +344,15 @@ def yield_curve_table(country="united_states", compare="1M,1Y", source="official
 
 
 def _curve_table(c, horizons, source):
+    """(rows, sources): today's curve of one country with its earlier values, and who published each of them."""
     today = dt.date.today()
     got = C.curves([c], us_source=source)
     d0, now = C._latest(got.get(c, {}))
     if not now:
         raise C.CompositeError(f"No curve data for {C.COUNTRIES[c][0]}.")
     used = got["__src__"].get(c, C.COUNTRIES[c][1])
-    past = C.curves([c], [C.compare_target(c, d0, today, h, used) for h in horizons], us_source=source) if horizons else {}
+    past = _earlier_curves([c], [C.compare_target(c, d0, today, h, used) for h in horizons], source) if horizons else {}
+    earlier = past.get("__src__", {}).get(c, used)
     past = past.get(c, {}) if _same_kind(past, c, used) else {}
     cols = []
     for h in horizons:
@@ -346,7 +371,7 @@ def _curve_table(c, horizons, source):
             row[f"chg_{h.lower()}"] = round((rate - old) * 100, 1) if old is not None else None
             row[f"d_{h.lower()}"] = near if old is not None else None      # the date actually compared against
         rows.append(row)
-    return rows, C.curve_source(used, C.COUNTRIES[c][0])
+    return rows, [C.curve_source(code, C.COUNTRIES[c][0]) for code in dict.fromkeys([used] + [earlier] * bool(cols))]
 
 
 G10_KEYS = ["united_states", "euro_area", "germany", "united_kingdom", "japan", "canada", "switzerland", "australia", "new_zealand", "sweden", "norway"]
@@ -519,13 +544,6 @@ def global_yields(countries="", source="official", **_):
             out = dict(out, results=rows, sources=out["sources"] + [_market_source({c: {10: q} for c, q in quotes.items()})])
         elif _market_covered([r["key"] for r in rows]):
             notes.append(NO_MARKET)
-    # dated by the newest figure shown: a curve or monthly rate (row as_of), a policy rate (its BIS date) or a quote.
-    # yield_as_of is the newest official yield alone, so that neither of the others hides bonds that stopped.
-    yields = C.newest_date([r.get("as_of") for r in out["results"]])
-    policy = C.newest_date([r.get("policy_as_of") for r in out["results"]])
-    newest = C.newest_date([yields, policy] + [q.observation.date for q in quotes.values()])
-    if yields and policy and policy[:10] > yields[:10]:
-        notes.append(f"Policy rates run to {policy}, official yields only to {yields}")
-    if notes:
-        out = dict(out, notes=notes)
-    return dict(out, as_of=newest, yield_as_of=yields) if newest else out
+    # dated by the newest figure shown: a curve or monthly rate (row as_of), a policy rate (its BIS date) or a quote
+    return _dated(out, [r.get("as_of") for r in out["results"]],
+                  [r.get("policy_as_of") for r in out["results"]] + [q.observation.date for q in quotes.values()], notes)

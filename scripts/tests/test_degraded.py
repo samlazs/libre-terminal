@@ -117,12 +117,12 @@ try:
     C._backend_curve = lambda src, dates: {"2026-11-19": [(1.0, 4.0), (10.0, 4.2)]}
     C.reset_runtime_caches()
     got, miss, fb, _ = run(lambda: C.curves(["united_states"], [TODAY]))
-    check(not miss and fb == ["the Federal Reserve's H.15 yields used instead: US Treasury did not answer (upstream)"] and got["__src__"]["united_states"] == "fed",
+    check(not miss and fb == ["the Federal Reserve's H.15 yields for the earlier dates used instead: US Treasury did not answer (upstream)"] and got["__src__"]["united_states"] == "fed",
           f"Treasury outage: the Federal Reserve route is named with its reason: {fb}")
     C._backend_curve = down
     C._src_fred_us = lambda: {}
     C.reset_runtime_caches()
-    got, miss, fb, _ = run(lambda: C.curves(["united_states"], [TODAY]))
+    got, miss, fb, _ = run(lambda: C.curves(["united_states"]))
     check(len(fb) == 1 and fb[0].startswith("FRED's Treasury yields used instead") and fb[0].count("upstream") == 2 and got["__src__"]["united_states"] == "fred",
           f"FRED switch flagged with its reason: {fb}")
 finally:

@@ -518,7 +518,9 @@ def _src_oecd(country):
     for y, ser in ((0.25, short.get(name) or []), (10.0, long_.get(name) or [])):
         for d, v in ser:
             out.setdefault(d, []).append((y, v))
-    return {d: sorted(p) for d, p in out.items()}
+    # The newest month can have its 3-month rate weeks before its 10-year yield.
+    whole = any(len(p) == 2 for p in out.values())
+    return {d: sorted(p) for d, p in out.items() if not whole or p[-1][0] == 10.0}
 
 
 HIST_SOURCES = {"buba": _src_buba, "mof": _src_mof, "boc": _src_boc, "riks": _src_riks, "boe": _src_boe, "tesouro": _src_tesouro}
