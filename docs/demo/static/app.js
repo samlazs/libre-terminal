@@ -1290,7 +1290,8 @@
   /** Every source a card can switch to: its parameter-driven sources, its concept siblings, and same-route providers. */
   function alternatives(item, def, cur) {
     var out = [], seen = {};
-    if (def.sourceParam) {
+    var only = def.sourceParam && def.sourceParam.onlyFor;                // a choice that matters for some symbols only
+    if (def.sourceParam && (!only || ("," + (cur.symbol || "") + "," + (cur.compare || "")).replace(/\s/g, "").toUpperCase().indexOf("," + only) >= 0)) {
       def.sourceParam.options.forEach(function (o) { out.push({ label: o.label, value: "param:" + o.value, current: String(cur.source || "auto") === String(o.value), note: def.sourceParam.note || "" }); });
       return out;
     }
@@ -1434,7 +1435,7 @@
     saveNow();
     S.cards.forEach(function (c) {
       if (c.item !== item) return;
-      if (param.charAt(0) === "_" && c.rerender) c.rerender();
+      if (param.charAt(0) === "_" && param !== "_yield" && c.rerender) c.rerender();
       else { c.redrawParams(); c.refresh(false); }
     });
   }
@@ -1844,10 +1845,19 @@
           T.closePop();
           control.blur();
         }
+        // a government yield is drawn by the Compare chart only, whichever dashboard asked for it
+        function takeYield(v) {
+          if (!T.sec.yieldOf(v)) return false;
+          cancelGroupInput();
+          if (T.sec.yieldOf(v).symbol !== g.value) openSecurity(v);
+          return true;
+        }
         if (isSym) {
           // names are looked up as you type; Enter takes the best match
           T.sec.suggest(control, {
+            yields: true,
             onPick: function (r) {
+              if (takeYield(r.symbol)) return;
               var listing = T.entities.resolve("symbol", r.symbol, r), sym = listing ? listing.id : r.symbol;
               T.sec.remember(sym, r.name, r.type);
               if (S.cur.id === "d:eq-nordic") sym = T.symbolFor(sym, "nordic");
@@ -1856,7 +1866,7 @@
               setGroup(g, sym, null, false, listing);
               control.blur();
             },
-            onRaw: function (q) { control.blur(); setGroup(g, q); },
+            onRaw: function (q) { if (takeYield(q)) return; control.blur(); setGroup(g, q); },
             onCancel: cancelGroupInput
           });
         }
@@ -1864,7 +1874,7 @@
           if (e.key === "Enter") control.blur();
           else if (e.key === "Escape") { cancelGroupInput(); e.stopPropagation(); }
         });
-        control.addEventListener("change", function () { var v = control.value.trim(); if ((isSym ? v.toUpperCase() : v) !== (g.value || "")) setGroup(g, v); });
+        control.addEventListener("change", function () { var v = control.value.trim(); if (isSym && takeYield(v)) return; if ((isSym ? v.toUpperCase() : v) !== (g.value || "")) setGroup(g, v); });
       }
       var ref = groupRef(g), detail = ref && T.entities.detail(ref);
       box.appendChild(el("div", { class: "group", title: "Drives every linked widget on this dashboard" },
@@ -2020,15 +2030,28 @@
     HMAP: ["d:markets", "equities", "Market Heatmap (S&P 500 leaders)", "Markets Summary › Equities"],
     IMAP: ["d:markets", "equities", "Market Heatmap (S&P 500 leaders)", "Markets Summary › Equities"]
   };
+  /** The Go-To entry of a government yield: the Compare chart, as a plain level or candle chart. */
+  function yieldEntry(text) {
+    var y = T.sec.yieldOf(text);
+    return y && { kind: "Yield", label: y.label, name: y.name, where: "→ Markets Summary › Chart", cmd: true, dash: "d:markets", tab: "chart", widgetId: "x_chart",
+      jump: { label: y.name, dash: "d:markets", tab: "chart", group: "Symbol", value: y.symbol }, remember: y.symbol, yield: y.symbol };
+  }
+  /** Typed again, a yield starts from the plain chart: forget the view and overlays picked on it earlier. */
+  function plainYield(e) {
+    var views = S.state.viewsel && S.state.viewsel[e.dash] || {};
+    Object.keys(views).forEach(function (uid) { if (views[uid]) delete views[uid]._yield; if (views[uid] && !Object.keys(views[uid]).length) delete views[uid]; });
+  }
   T.parseMnemonic = function (q) {
     q = String(q || "").trim();
     if (!q) return null;
+    var y = yieldEntry(q.replace(/\s+(G|GP|CHART)$/i, ""));                // DE10Y, YIELD:JP10Y, DE10Y GP
+    if (y) return y;
     var one = Object.prototype.hasOwnProperty.call(MN_ONE, q.toUpperCase()) ? MN_ONE[q.toUpperCase()] : null;
     if (one) return { kind: "Command", label: q.toUpperCase(), name: one[2], where: "→ " + one[3], dash: one[0], tab: one[1], widgetId: one[4], cmd: true };
     var m = /^([A-Za-z0-9.^=\-]{1,12})\s+([A-Za-z0-9]{1,6})$/.exec(q);
     if (!m || (m[2].toUpperCase() !== "FG" && MN_STOP.indexOf(m[1].toLowerCase()) >= 0)) return null;
     var code = m[2].toUpperCase(), d = Object.prototype.hasOwnProperty.call(MN_SYM, code) ? MN_SYM[code] : null;
-    if (!d || (code === "G" && m[1].length < 2)) return null;
+    if (!d || (code === "G" && m[1].length < 2) || T.sec.yieldOf(m[1])) return null;       // DE10Y FA: a yield has no statements
     var sym = m[1].toUpperCase();
     return { kind: "Command", label: sym + " " + code, name: d.desc, where: "→ " + d.dest, cmd: true, dash: d.dash, tab: d.tab, widgetId: d.widgetId,
       jump: { label: d.desc, dash: d.dash, tab: d.tab, group: d.group, value: sym }, remember: sym };
@@ -2727,6 +2750,7 @@
   function openSecurity(sym, type, name, ref) {
     sym = String(sym || "").trim().toUpperCase();
     if (!sym) return;
+    if (T.sec.yieldOf(sym)) return goTo(yieldEntry(sym));
     ref = ref || T.entities.resolve("symbol", sym, { name: name });
     T.sec.remember(sym, name, type);
     var kind = T.sec.kind(sym, type);
@@ -2861,11 +2885,12 @@
       var target = dest && dest.tabs.find(function (t) { return t.id === e.tab; });
       if (!target || !target.items.some(function (it) { return it.widgetId === e.widgetId; })) {
         if (!S.cur) openDefault(true);
-        T.toast(e.name + " is hidden on " + e.where.slice(2) + ".");
+        T.toast((e.yield ? "The Compare chart" : e.name) + " is hidden on " + e.where.slice(2) + ".");
         return;
       }
     }
-    if (e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember);
+    if (e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember, e.yield && e.name);
+    if (e.yield) plainYield(e);
     if (e.jump) jumpTo(e.jump);
     else if (e.sec) return openSecurity(e.entity ? e.entity.id : e.sec.symbol, e.sec.type, e.sec.name, e.entity);
     else if (e.ticker) return openSecurity(e.ticker, null, null, e.entity);
@@ -2929,6 +2954,7 @@
   function initGoto() {
     var input = $("goto"), index = null, shown = [], hl = 0, box = null, secRows = [], secFor = null, seq = 0, wantPick = false;
     function close() { if (box) T.closePop(); box = null; }
+    function yielded(q) { var m = T.parseMnemonic(q); return !!(m && m.yield); }
     function secEntry(r, kind) {
       var ref = T.entities.resolve("symbol", r.symbol, r);
       return { kind: kind || r.type_label || "Security", label: ref ? ref.id : r.symbol, name: r.name || "",
@@ -2951,10 +2977,10 @@
           var as = at(a), bs = at(b);
           return (as < 0) - (bs < 0) || a.rank - b.rank || (as > 0) - (bs > 0) || a.label.length - b.label.length;
         });
-        var secs = secFor === q ? secRows.slice(0, 7).map(function (r) { return secEntry(r); }) : [];
+        var secs = !yielded(q) && secFor === q ? secRows.slice(0, 7).map(function (r) { return secEntry(r); }) : [];
         var mn = T.parseMnemonic(q), command = mn || T.entities.lookup(q);
         var direct = command ? [command] : [];
-        if (secFor === q && !secs.length && /^[A-Za-z0-9.^=\-]{1,12}$/.test(q)) secs = [{ kind: "Ticker", label: q.toUpperCase(), name: "open as typed", where: "→ " + T.sec.where(q), ticker: q.toUpperCase() }];
+        if (!yielded(q) && secFor === q && !secs.length && /^[A-Za-z0-9.^=\-]{1,12}$/.test(q)) secs = [{ kind: "Ticker", label: q.toUpperCase(), name: "open as typed", where: "→ " + T.sec.where(q), ticker: q.toUpperCase() }];
         // data first when the words clearly name a dashboard or dataset (cpi, sofr, options), securities first otherwise
         // and when no security matched (only the "open as typed" guess: "wasde") or a phrase is in a dataset's name ("high yield")
         var fallbackOnly = secs.length === 1 && !!secs[0].ticker;
@@ -2966,7 +2992,7 @@
         var dataMatchesPhrase = mn && mn.jump && hits.some(function (e) { return at(e) >= 0; });
         shown = equityCusip ? secs.concat(direct, local) : dataMatchesPhrase ? local.concat(direct, secs)
           : direct.concat(dataFirst ? local.concat(secs) : secs.concat(local));
-        foot = (secFor === q ? "" : "Looking up securities… · ") + hits.length + " dashboards and datasets · ↑↓ move · Enter opens";
+        foot = (secFor === q || yielded(q) ? "" : "Looking up securities… · ") + hits.length + " dashboards and datasets · ↑↓ move · Enter opens";
       }
       if (hl >= shown.length) hl = 0;
       var list = el("div", { class: "pop-list goto-list" });
@@ -2983,7 +3009,7 @@
     }
     function lookup() {
       var q = input.value.trim(), my = ++seq;
-      if (!q) return;
+      if (!q || yielded(q)) return;                              // DE10Y names a yield: no company search
       T.sec.search(q).then(function (rows) {
         if (my !== seq || input.value.trim() !== q) return;
         secRows = rows; secFor = q;
@@ -3049,7 +3075,7 @@
           ["s", "Change the Symbol on the current page without jumping to another dashboard"],
           ["Ctrl+K", "Add a widget from the library"],
           ["[  ]", "Previous / next tab"], ["Esc", "Close a maximized card, menu or dialog"], ["?", "This guide"]]),
-    sec("Find things", [["Search", "Try a ticker (AAPL, 7203.T, SHEL.L), a venue and ticker (TSX:RY, XSTO:VOLV B), a company name, an SEC CIK or an equity CUSIP. Search topics like cpi or options to find a card. CUSIP:037833CJ7 or a US or Canadian ISIN prefixed with ISIN: opens TRACE lookup. FRED:DGS10 opens the Compare chart."],
+    sec("Find things", [["Search", "Try a ticker (AAPL, 7203.T, SHEL.L), a venue and ticker (TSX:RY, XSTO:VOLV B), a company name, an SEC CIK or an equity CUSIP. Search topics like cpi or options to find a card. CUSIP:037833CJ7 or a US or Canadian ISIN prefixed with ISIN: opens TRACE lookup. FRED:DGS10 opens the Compare chart, and so does a government yield by country and maturity (US10Y, DE2Y, YIELD:JP10Y)."],
           ["Mnemonics", "Type <TICKER> <CODE> (NVDA FA, AAPL ERN, MSFT OMON, JPM BND, SAP.DE RV, SPY GP) or standalone codes (WEI, WIRP, YCRV, ECO, MOST, EQS, TRACE, CDS, COT, RRG) to jump straight there."],
           ["Pickers", "Symbol, Country and Bank boxes at the top drive linked cards. Clicking a ticker, country, CUSIP, CRD, RSSD or bill id in a table fills them too."]]),
         sec("Work with cards", [["Source: X ▾", "Click the header source to switch providers for the same data or open the source's page."],
@@ -3060,7 +3086,7 @@
           ["⋯ menu", "Plot a table, flip rows and columns (compact tables up to 60 rows), show settings, or remove the card. Drag header to move, double-click header (or ⤢) to maximize, drag corner to resize."]]),
         sec("Desks & comparisons", [["Watchlist & Comps", "Markets Summary › Overview watchlists (click a name to chart); Company › Overview peer comps with peer median."],
           ["Valuation & Risk", "Company › Growth & Ratios (Valuation bands over 3/5/10Y across P/E, EV/EBITDA, EV/Sales, P/S, P/B, plus DuPont ROE & ROIC) and Company › Price & Peers (risk vs peers)."],
-          ["Compare chart", "Markets Summary › Chart and Company › Price & Peers: overlay tickers or FRED: series as % change, ratio or spread, with moving averages."],
+          ["Compare chart", "Markets Summary › Chart and Company › Price & Peers: overlay tickers, FRED: series or YIELD: government yields as % change, ratio or spread, with moving averages."],
           ["Credit & Rates", "Credit › Bond Lookup (TRACE by issuer, ticker or CUSIP), Credit › Spreads (CFTC index CDS & OAS), Rates & Curves › Policy Expectations (OIS-implied policy paths)."],
           ["News & Banking", "News › Markets situation room (newest-first monitor & official releases); Money & Banking (credit quality, FDIC failures, FFIEC Bank Lookup); Indices › Valuation (S&P 500 multiples)."]]),
         sec("API keys & services", [["Keyless & free keys", "Runs keyless by default on the main V5 data service. Optional free FRED, BLS, EIA and Congress.gov keys unlock extra cards (Setup-Keys.cmd or local/api_keys.env, then restart)."],

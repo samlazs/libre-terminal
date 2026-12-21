@@ -2,6 +2,8 @@
 
 import contextlib
 import datetime as dt
+import pathlib
+import re
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -10,7 +12,7 @@ from _common import check, done
 import composite as C
 from composite.core import http
 from composite.rates import cnbc, oecd, yield_chart as Y
-from composite.rates.sovereign import Observation, YieldKey, YieldSeries
+from composite.rates.sovereign import TENORS, Observation, YieldKey, YieldSeries
 
 TODAY = dt.date(2026, 12, 21)                   # Monday
 
@@ -287,4 +289,11 @@ params = {p["paramName"]: p for p in card["params"]}
 check(params["source"]["value"] == "auto" and not params["source"]["show"], "the card asks for market yields")
 check([o["value"] for o in card["sourceParam"]["options"]] == ["auto", "official"] and card["sourceParam"]["param"] == "source", "source choices")
 check("2Y" in [o["value"] for o in params["period"]["options"]] and C.horizon_date(dt.date(2026, 12, 21), "2Y") == dt.date(2024, 12, 21), "2Y range")
+script = (pathlib.Path(__file__).resolve().parents[2] / "terminal/static/securities.js").read_text(encoding="utf-8")
+listed = {c: {int(n) for n in years.split()} for c, years in re.findall(r'([A-Z]{2}): \["[^"]+", "([0-9 ]+)"\]', script)}
+known = {}
+for (_, _, cc), years in TENORS.items():
+    known.setdefault(cc, set()).update(years)
+check(listed == known, f"the page's yield names match the feeds ({ {c: listed.get(c, set()) ^ known.get(c, set()) for c in listed.keys() | known.keys()} })")
+
 done("test_yield_chart")

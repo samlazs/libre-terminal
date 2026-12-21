@@ -691,11 +691,19 @@
 
   T.frameUnsupported = function (def, params) {
     var ep = String((def && def.endpoint) || ""), sym = String((params && params.symbol) || "").trim();
-    if (/tv_widget/.test(ep) && /^FRED:/i.test(sym)) {
-      return { text: "TradingView charts market tickers only (not FRED series).", hint: "Use the Compare chart card on this dashboard to plot " + sym.toUpperCase() + "." };
+    if (/tv_widget/.test(ep) && /^(FRED|YIELD):/i.test(sym)) {
+      return { text: "TradingView charts market tickers only (not " + (/^F/i.test(sym) ? "FRED series" : "government yields") + ").", hint: "Use the Compare chart card on this dashboard to plot " + sym.toUpperCase() + "." };
     }
     return null;
   };
+
+  var YIELD_CHART = { compare: "", view: "price", studies: "candles,ma50,ma200" };
+  /** "US10Y, ^GSPC" -> "YIELD:US10Y,^GSPC": a yield typed without its prefix in a chart box. */
+  function withYields(v) {
+    if (Array.isArray(v)) return v.map(withYields);
+    if (typeof v !== "string") return v;
+    return v.split(",").map(function (s) { var y = T.sec.yieldOf(s); return y ? y.symbol : s; }).join(",");
+  }
 
   T.SLOW_RETRY_DELAYS = [15, 20, 25, 30];
   T.slowRetryMessage = function (delayS) {
@@ -947,6 +955,7 @@
         }
         out[k] = ov[k];
       });
+      if (onYield(out.symbol)) Object.assign(out, YIELD_CHART, yieldPicks(out.symbol));
       if (research) {
         Object.assign(out, chartSettings(def.widgetId, chartPref.active));
         if (def.widgetId === SCATTER && own(live, "symbols")) out.symbols = live.symbols;
@@ -957,6 +966,24 @@
       if (T.bankReport(def.widgetId) && live.rssd_id) delete out.symbol;
       if (def.symbolList === "peers") delete out.peers;
       return out;
+    }
+    // The Compare chart on a yield picked for the dashboard: the overlays, view and studies set up for shares do not
+    // apply. What the user picks on that yield is remembered for it alone (view preference "_yield"), never in the layout.
+    function onYield(symbol) { return def.widgetId === "x_chart" && /^YIELD:/i.test(String(symbol || "")) && !!ctx.groupOf(item, "symbol"); }
+    function yieldPicks(symbol) {
+      var saved = (ctx.overrides ? ctx.overrides(item) : {})._yield, out = {};
+      if (saved && typeof saved === "object" && saved.symbol === symbol) Object.keys(YIELD_CHART).forEach(function (k) { if (own(saved, k)) out[k] = saved[k]; });
+      return out;
+    }
+    /** Keep a pick made while the card shows a yield; false when it shows anything else. */
+    function pickOnYield(name, value) {
+      var symbol = cur("symbol");
+      if (!own(YIELD_CHART, name) || !onYield(symbol) || !ctx.setView) return false;
+      var picks = yieldPicks(symbol);
+      picks[name] = Array.isArray(value) ? value.join(",") : value == null ? "" : value;
+      invalidate();
+      ctx.setView(item, "_yield", Object.assign(picks, { symbol: symbol }));
+      return true;
     }
     function stripParams() { return (def.strip || []).map(function (s) { return s.param; }); }
     function clearDepParams(paramName, mode) {
@@ -1062,6 +1089,8 @@
         return;
       }
       if (p.paramName === "symbol" && typeof v === "string" && p.type !== "endpoint") v = v.toUpperCase();
+      if (def.widgetId === "x_chart" && /^(symbol|compare)$/.test(p.paramName)) v = withYields(v);
+      if (pickOnYield(p.paramName, v)) return;
       var g = ctx.groupOf(item, p.paramName);
       // a group pick is a preference: saved picks that depended on it are hidden for this view (masked), never deleted
       if (g) { ctx.setGroup(g, v); return; }
@@ -1230,7 +1259,7 @@
           var tip = o.tip || (p && p.label ? p.label + ": " + o.label : o.label);
           box.appendChild(chip(o.label, String(o.value).toUpperCase() === String(val == null ? "" : val).toUpperCase(), function () {
             if (research && own(CHART_FIELDS[def.widgetId], s.param)) changeChart(s.param, o.value);
-            else if (ctx.setView) ctx.setView(item, s.param, o.value, clears);
+            else if (!pickOnYield(s.param, o.value) && ctx.setView) ctx.setView(item, s.param, o.value, clears);
           }, tip));
         });
         if (i && strip.children.length) strip.appendChild(el("span", { class: "sep" }));
