@@ -16,7 +16,8 @@ PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
 COMPARE = [{"label": p + " ago", "value": p} for p in ("1M", "3M", "6M", "1Y", "2Y", "5Y")]
 YAHOO = ["Yahoo Finance"]
-CURVE_SOURCE_NAMES = ["Federal Reserve", "ECB", "Bundesbank", "Bank of England", "Japan MoF", "Bank of Canada", "Riksbank", "Tesouro Direto", "OECD"]
+CURVE_SOURCE_NAMES = ["US Treasury", "Federal Reserve", "ECB", "Bundesbank", "Banque de France", "Banco de España", "Bank of England", "SNB", "Japan MoF",
+                      "Bank of Canada", "RBA", "Riksbank", "Norges Bank", "ChinaBond", "MAS", "Tesouro Direto", "OECD", "CNBC"]
 # Control strip chips (always visible on the card, remembered per card without editing the tab). "range" options come from
 # the answer's controls (they depend on the frequency of the series shown); a param strip uses the parameter's options.
 RANGE_STRIP = {"param": "range", "kind": "range"}
@@ -40,8 +41,10 @@ SHADE_STRIP = {"param": "shade", "kind": "toggle", "on": "rec", "off": "none", "
 SHADE_PARAM = {"paramName": "shade", "value": "none", "show": False}
 RATE_SOURCES = {"param": "source", "options": [{"label": "OECD (FRED if OECD refuses)", "value": "auto"}, {"label": "OECD only", "value": "oecd"},
                                                 {"label": "FRED (OECD series republished)", "value": "fred"}]}
-US_CURVE_SOURCES = {"param": "source", "options": [{"label": "Federal Reserve (FRED if it fails)", "value": "auto"}, {"label": "FRED (H.15 constant maturities)", "value": "fred"}],
-                    "note": "Applies to the U.S. curve; other countries use their official source."}
+US_CURVE_SOURCES = {"param": "source", "options": [{"label": "Official curves + CNBC market yields", "value": "auto"}, {"label": "Official curves only", "value": "official"},
+                                                   {"label": "Official only, U.S. from FRED (H.15)", "value": "fred"}],
+                    "note": "The U.S. curve is the Treasury's (Federal Reserve, then FRED if it fails); other countries use their official source. "
+                            "Market yields are shown apart and never enter a change."}
 SRC_PARAM = {"paramName": "source", "value": "auto", "show": False}
 CONSENSUS_SOURCES = {"param": "source", "options": [{"label": "Yahoo Finance (2Q + 2FY, EPS & revenue, global)", "value": "yahoo"},
                                                      {"label": "Nasdaq / Zacks (5Q + 4FY, EPS, U.S.)", "value": "nasdaq"}]}
@@ -313,15 +316,18 @@ def widgets():
                                                    "monthly averages. Par and zero-coupon yields differ by tens of basis points at the long end of a steep curve."),
                  _col("note", "Note", "text"), _col("key", "Key", "text", hide=True)]),
         _w("x_yield_curves", "Yield Curves by Country", "Government yield curves for the countries you pick, optionally against the same curves at earlier dates (dotted). "
-           "Daily official curves for the U.S., euro area, Germany, U.K., Japan, Canada, Sweden and Brazil; other countries show the OECD's monthly 3-month and 10-year rates as two points.", "chart", "/x/yield_curves",
+           "Daily official curves for the U.S., euro area, Germany, France, Spain, U.K., Japan, Canada, Australia, Sweden, Norway, China, Singapore and Brazil, and a daily 10-year point for Switzerland; "
+           "other countries show the OECD's monthly 3-month and 10-year rates as two points. Open diamonds are CNBC's latest market yields, a different convention from the official curve.", "chart", "/x/yield_curves",
            [_p("country", "Countries", "united_states,euro_area,united_kingdom,japan", "One or more countries.", options=COUNTRY_OPTIONS, multiSelect=True),
             _p("compare", "Compare with", "", "Add the curve as it was this long ago.", options=COMPARE, multiSelect=True), SRC_PARAM],
            "Rates", CURVE_SOURCE_NAMES, w=24, h=18, raw=True, refetch=900000, dynamicSource=True, sourceParam=US_CURVE_SOURCES),
-        _w("x_yield_curve_table", "Yield Curve Table", "One country's curve by maturity: today, earlier dates, and the change in basis points.", "table", "/x/yield_curve_table",
+        _w("x_yield_curve_table", "Yield Curve Table", "One country's curve by maturity: today, earlier dates, and the change in basis points, with CNBC's latest market yield beside it.", "table", "/x/yield_curve_table",
            [_p("country", "Country", "united_states", "Country.", options=COUNTRY_OPTIONS),
             _p("compare", "Compare with", "1M,1Y", "Earlier dates to compare against.", options=COMPARE, multiSelect=True), SRC_PARAM],
            "Rates", CURVE_SOURCE_NAMES, w=16, h=18, refetch=900000, dynamicSource=True, sourceParam=US_CURVE_SOURCES,
            cols=[_col("maturity", "Maturity", "text", pinned="left"), _col("yield", "Yield", decimalPlaces=3, suffix="%"),
+                 _col("market", "Market", decimalPlaces=3, suffix="%", tip="CNBC's latest market yield for this tenor. Its convention differs from the official yield, so the gap between them is not a move."),
+                 _col("market_at", "Quoted", "text", "Time of the market yield, Montreal time."),
                  *[c for h in ("1m", "3m", "6m", "1y", "2y", "5y") for c in (_col(f"y_{h}", f"{h.upper()} ago", decimalPlaces=3, suffix="%", headerTooltip=f"Yield on the curve closest to {h.upper()} ago (date in the next column but one); left out when no curve lies within 20 days (45 for monthly data)."),
                                                                              _bp(f"chg_{h}", f"Chg {h.upper()}", f"Change versus {h.upper()} ago, in basis points."),
                                                                              _col(f"d_{h}", f"{h.upper()} date", "text", f"Date of the curve used as '{h.upper()} ago'."))],

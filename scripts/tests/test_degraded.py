@@ -103,22 +103,30 @@ finally:
     C.api = saved_api
     meta_file.unlink(missing_ok=True)
 
-# ---- 4. Curves: the U.S. data-service curve -> FRED switch is flagged; a working data service is not
-saved_bc, saved_fu, saved_near = C._backend_curve, C._src_fred_us, C._nearest
+# ---- 4. Curves: Treasury -> data service -> FRED, each switch flagged; a working Treasury is not
+saved_bc, saved_fu, saved_near, saved_ust = C._backend_curve, C._src_fred_us, C._nearest, C._src_treasury
 try:
+    C._src_treasury = lambda dates=None: {"2026-11-20": [(1.0, 4.2), (10.0, 4.4)]}
+    C._backend_curve = down
+    C.reset_runtime_caches()
+    got, miss, fb, _ = run(lambda: C.curves(["united_states"]))
+    check(not fb and not miss and got["__src__"]["united_states"] == "treasury" and got["united_states"] == {"2026-11-20": [(1.0, 4.2), (10.0, 4.4)]},
+          "U.S. curve from Treasury: no note")
+    C._src_treasury = down
     C._nearest = lambda src, dates, max_gap=20: {"2026-11-19": [(1.0, 4.1), (10.0, 4.3)]}
     C._backend_curve = lambda src, dates: {"2026-11-19": [(1.0, 4.0), (10.0, 4.2)]}
     C.reset_runtime_caches()
-    _, miss, fb, _ = run(lambda: C.curves(["united_states"], [TODAY]))
-    check(not fb and not miss, "U.S. curve from the data service: no note")
+    got, miss, fb, _ = run(lambda: C.curves(["united_states"], [TODAY]))
+    check(not miss and fb == ["the Federal Reserve's H.15 yields used instead: US Treasury did not answer (upstream)"] and got["__src__"]["united_states"] == "fed",
+          f"Treasury outage: the Federal Reserve route is named with its reason: {fb}")
     C._backend_curve = down
     C._src_fred_us = lambda: {}
     C.reset_runtime_caches()
     got, miss, fb, _ = run(lambda: C.curves(["united_states"], [TODAY]))
-    check(len(fb) == 1 and fb[0].startswith("FRED's Treasury yields used instead") and "upstream" in fb[0] and got["__src__"]["united_states"] == "fred",
+    check(len(fb) == 1 and fb[0].startswith("FRED's Treasury yields used instead") and fb[0].count("upstream") == 2 and got["__src__"]["united_states"] == "fred",
           f"FRED switch flagged with its reason: {fb}")
 finally:
-    C._backend_curve, C._src_fred_us, C._nearest = saved_bc, saved_fu, saved_near
+    C._backend_curve, C._src_fred_us, C._nearest, C._src_treasury = saved_bc, saved_fu, saved_near, saved_ust
     C.reset_runtime_caches()
 
 # ---- 5. News: a failed feed's old items are flagged stale; a failed feed with none is a missing part

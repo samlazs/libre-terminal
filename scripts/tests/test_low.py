@@ -77,9 +77,9 @@ try:
     check("country" not in one[0], "one country: no country column")
     # review F3: monthly OECD curves count "1Y ago" back from their own latest month; daily curves from today
     _d = dt.date(2026, 11, 18)
-    check(c.compare_target("france", "2026-10-01", _d, "1Y") == dt.date(2025, 10, 1) and c.compare_target("france", "2026-10-01", _d, "1M") == dt.date(2026, 9, 1),
+    check(c.compare_target("italy", "2026-10-01", _d, "1Y") == dt.date(2025, 10, 1) and c.compare_target("italy", "2026-10-01", _d, "1M") == dt.date(2026, 9, 1),
           "OECD monthly: Oct 2026 -> Oct 2025 / Sep 2026")
-    check(c.compare_target("united_states", "2026-11-17", _d, "1Y") == dt.date(2025, 11, 18) and c.compare_target("france", None, _d, "1Y") == dt.date(2025, 11, 18),
+    check(c.compare_target("united_states", "2026-11-17", _d, "1Y") == dt.date(2025, 11, 18) and c.compare_target("italy", None, _d, "1Y") == dt.date(2025, 11, 18),
           "daily curve (or no latest): from today")
     # review G2: Global Yields filtered to the G10 (Overview) or a list; unfiltered by default
     _sc = c.cached

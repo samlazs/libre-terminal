@@ -17,7 +17,7 @@ import composite as C
 # Daily official curves where a keyless official source exists; everywhere else the OECD's monthly 3-month and 10-year
 # rates, shown as two points and labelled as such (no curve is drawn through them).
 COUNTRIES = {
-    "united_states": ("United States", "fed", None, "US"),
+    "united_states": ("United States", "treasury", None, "US"),
     "euro_area": ("Euro area (AAA govt)", "ecb", None, "XM"),
     "germany": ("Germany", "buba", None, "XM"),
     "united_kingdom": ("United Kingdom", "boe", None, "GB"),
@@ -25,9 +25,9 @@ COUNTRIES = {
     "canada": ("Canada", "boc", None, "CA"),
     "sweden": ("Sweden", "riks", None, "SE"),
     "brazil": ("Brazil", "tesouro", None, "BR"),
-    "france": ("France", "oecd", None, "XM"),
+    "france": ("France", "tec", None, "XM"),
     "italy": ("Italy", "oecd", None, "XM"),
-    "spain": ("Spain", "oecd", None, "XM"),
+    "spain": ("Spain", "bde", None, "XM"),
     "netherlands": ("Netherlands", "oecd", None, "XM"),
     "belgium": ("Belgium", "oecd", None, "XM"),
     "austria": ("Austria", "oecd", None, "XM"),
@@ -35,16 +35,17 @@ COUNTRIES = {
     "ireland": ("Ireland", "oecd", None, "XM"),
     "greece": ("Greece", "oecd", None, "XM"),
     "finland": ("Finland", "oecd", None, "XM"),
-    "switzerland": ("Switzerland", "oecd", None, "CH"),
-    "norway": ("Norway", "oecd", None, "NO"),
+    "switzerland": ("Switzerland", "snb", None, "CH"),
+    "norway": ("Norway", "norges", None, "NO"),
     "denmark": ("Denmark", "oecd", None, "DK"),
     "poland": ("Poland", "oecd", None, "PL"),
     "czech_republic": ("Czechia", "oecd", None, "CZ"),
     "hungary": ("Hungary", "oecd", None, "HU"),
-    "australia": ("Australia", "oecd", None, "AU"),
+    "australia": ("Australia", "rba", None, "AU"),
     "new_zealand": ("New Zealand", "oecd", None, "NZ"),
     "south_korea": ("South Korea", "oecd", None, "KR"),
-    "china": ("China", "oecd", None, "CN"),
+    "china": ("China", "chinabond", None, "CN"),
+    "singapore": ("Singapore", "mas", None, "SG"),
     "india": ("India", "oecd", None, "IN"),
     "mexico": ("Mexico", "oecd", None, "MX"),
     "chile": ("Chile", "oecd", None, "CL"),
@@ -56,23 +57,41 @@ COUNTRIES = {
 CURVE_SOURCES = {"fed": "Federal Reserve (Treasury par curve)", "ecb": "ECB (AAA-rated euro-area government curve)", "buba": "Deutsche Bundesbank (Bund curve, Svensson)",
                  "boe": "Bank of England (gilt nominal spot curve)", "mof": "Japan Ministry of Finance (JGB yields)", "boc": "Bank of Canada (benchmark bonds and T-bills)",
                  "riks": "Sveriges Riksbank (T-bills and government bonds)", "tesouro": "Tesouro Direto (fixed-rate bonds, buy rates)", "oecd": "OECD (monthly 3-month and 10-year rates)",
-                 "fred": "FRED (Treasury constant-maturity yields, Fed H.15)"}
+                 "fred": "FRED (Treasury constant-maturity yields, Fed H.15)", "treasury": "US Treasury (daily par yield curve)",
+                 "bbssy": "Deutsche Bundesbank (current benchmark issues)", "tec": "Banque de France (TEC constant maturities)",
+                 "bde": "Banco de España (benchmark bonds)", "rba": "Reserve Bank of Australia (interpolated benchmarks, table F2)",
+                 "norges": "Norges Bank (generic government bond yields)", "snb": "Swiss National Bank (10-year spot rate, last year only)",
+                 "chinabond": "ChinaBond (fitted government curve, 2Y rounded to 0.01)", "mas": "Monetary Authority of Singapore (SGS benchmark dealer bids)"}
 
 CURVE_URLS = {"fed": "https://www.federalreserve.gov/releases/h15/", "ecb": "https://data.ecb.europa.eu/data/datasets/YC",
               "buba": "https://www.bundesbank.de/en/statistics/money-and-capital-markets/interest-rates-and-yields/term-structure-of-interest-rates",
               "boe": "https://www.bankofengland.co.uk/statistics/yield-curves", "mof": "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/index.htm",
               "boc": "https://www.bankofcanada.ca/rates/interest-rates/", "riks": "https://www.riksbank.se/en-gb/statistics/interest-rates-and-exchange-rates/",
-              "tesouro": "https://www.tesourodireto.com.br/", "oecd": "https://data-explorer.oecd.org/", "fred": "https://fred.stlouisfed.org/series/DGS10"}
+              "tesouro": "https://www.tesourodireto.com.br/", "oecd": "https://data-explorer.oecd.org/", "fred": "https://fred.stlouisfed.org/series/DGS10",
+              "treasury": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve",
+              "bbssy": "https://www.bundesbank.de/en/statistics/money-and-capital-markets/interest-rates-and-yields",
+              "tec": "https://webstat.banque-france.fr/en/", "bde": "https://www.bde.es/webbe/en/estadisticas/",
+              "rba": "https://www.rba.gov.au/statistics/tables/", "norges": "https://www.norges-bank.no/en/topics/statistics/",
+              "snb": "https://www.snb.ch/public/rates/interestRates", "chinabond": "https://yield.chinabond.com.cn/",
+              "mas": "https://eservices.mas.gov.sg/statistics/fdanet/SgsBenchmarkIssuePrices.aspx"}
 
 CURVE_SHORT = {"fed": "Federal Reserve", "ecb": "ECB", "buba": "Bundesbank", "boe": "Bank of England", "mof": "Japan MoF", "boc": "Bank of Canada",
-               "riks": "Riksbank", "tesouro": "Tesouro Direto", "oecd": "OECD", "fred": "FRED"}
+               "riks": "Riksbank", "tesouro": "Tesouro Direto", "oecd": "OECD", "fred": "FRED", "treasury": "US Treasury",
+               "bbssy": "Bundesbank", "tec": "Banque de France", "bde": "Banco de España", "rba": "RBA", "norges": "Norges Bank", "snb": "SNB",
+               "chinabond": "ChinaBond", "mas": "MAS"}
 
 # What each curve is: par yields and zero-coupon (spot) yields differ by tens of bp at the long end of a steep curve, so a
 # chart mixing them says so. Fed and FRED: Treasury par curve (H.15). ECB: spot rates (the backend's default
 # yield_curve_type). Bundesbank BBSIS ZST: "method by Svensson", a fitted zero-coupon curve. BoE: nominal spot curve.
 # The rest are yields of actual bonds (MoF JGB, benchmark bonds, Tesouro buy rates); OECD: monthly averages.
 CURVE_KIND = {"fed": "par", "fred": "par", "ecb": "zero-coupon", "buba": "zero-coupon", "boe": "zero-coupon", "mof": "bond yields",
-              "boc": "bond yields", "riks": "bond yields", "tesouro": "bond yields", "oecd": "monthly averages"}
+              "boc": "bond yields", "riks": "bond yields", "tesouro": "bond yields", "oecd": "monthly averages",
+              "treasury": "par", "bbssy": "current issues", "tec": "constant maturity", "bde": "benchmark bonds", "rba": "interpolated benchmark",
+              "norges": "generic", "snb": "zero-coupon", "chinabond": "fitted government curve", "mas": "dealer bid"}
+
+# Daily feeds read tenor by tenor from sovereign.py. Sweden, Brazil and the others above have a whole-curve source.
+CURVE_FEEDS = {"bbssy": ("DE", "current issues"), "tec": ("FR", "constant maturity"), "bde": ("ES", "benchmark"), "rba": ("AU", "benchmark"),
+               "norges": ("NO", "generic"), "snb": ("CH", "zero-coupon"), "chinabond": ("CN", "government"), "mas": ("SG", "dealer bid")}
 
 
 def curve_label(code):
@@ -147,7 +166,8 @@ def _src_fred_us():
     return {d: sorted(p) for d, p in out.items() if len(p) >= 6}
 
 
-COUNTRY_OPTIONS = [{"label": v[0] + (" (monthly, 3M and 10Y only)" if v[1] == "oecd" else ""), "value": k} for k, v in COUNTRIES.items()]
+_COVERAGE = {"oecd": " (monthly, 3M and 10Y only)", "snb": " (10Y only)"}
+COUNTRY_OPTIONS = [{"label": v[0] + _COVERAGE.get(v[1], ""), "value": k} for k, v in COUNTRIES.items()]
 
 PLAIN_COUNTRY_OPTIONS = [{"label": "Euro area" if k == "euro_area" else v[0], "value": k} for k, v in COUNTRIES.items()]
 
@@ -502,6 +522,76 @@ def _src_oecd(country):
 
 
 HIST_SOURCES = {"buba": _src_buba, "mof": _src_mof, "boc": _src_boc, "riks": _src_riks, "boe": _src_boe, "tesouro": _src_tesouro}
+
+
+def _src_treasury(dates=None):
+    """US Treasury par curves of the years that can hold the nearest session to each date, or the latest ones."""
+    from .treasury import treasury_curve
+
+    today, week = C._today(), dt.timedelta(days=7)
+    years = {(d + gap).year for d in dates for gap in (-week, week)} if dates else {(today - week).year, today.year}
+    out = {}
+    for year in sorted(y for y in years if y <= today.year):
+        try:
+            out.update(treasury_curve(year))
+        except C.CompositeError:
+            # A new year's file is empty until its first session, January 2 to 4.
+            if not out or year != today.year or (today.month, today.day) > (1, 4):
+                raise
+    return out
+
+
+def _feed_points(code, spans):
+    """{date: [(years, pct)]}. A tenor missing on a session stays missing, never taken from another one."""
+    from .chinabond_mas import _windows
+    from .sovereign import TENORS as FEED_TENORS, YieldKey, load_yield
+
+    country, convention = CURVE_FEEDS[code]
+
+    def load(job):
+        years, (lo, hi) = job
+        try:
+            if code == "chinabond":     # by month, because load_yield completes whole years first
+                rows, failed = _windows(YieldKey(code, convention, country, years), lo, hi)
+                if failed and not rows:
+                    raise next(iter(failed.values()))
+                C.note_partial(f"ChinaBond {month}" for month in failed)
+                return [(r.date, v) for r in rows if (v := C.banded("yield_pct", r.yield_pct)) is not None]
+            series = load_yield(f"YIELD:{country}{years}Y", lo, hi, source=code, convention=convention)
+            return [(r.date, r.yield_pct) for r in series.rows]
+        except C.CompositeError as exc:
+            return exc
+
+    jobs = [(years, span) for years in FEED_TENORS[code, convention, country] for span in spans]
+    with C.cf.ThreadPoolExecutor(max_workers=4) as pool:
+        parts = list(pool.map(load, jobs))
+    out, failed = {}, []
+    for (years, _), part in zip(jobs, parts):
+        if isinstance(part, C.CompositeError):
+            failed.append((years, part))
+            continue
+        for day, value in part:
+            out.setdefault(day, {})[float(years)] = value
+    if failed and not out:
+        raise failed[0][1]
+    for years, exc in failed:
+        C.partial_from(exc, f"{CURVE_SHORT[code]} {years}Y")
+    # Tenors are requested apart, so the newest session can briefly lack the main one.
+    whole = any(10.0 in points for points in out.values())
+    return {day: sorted(points.items()) for day, points in out.items() if 10.0 in points or not whole}
+
+
+def _src_feed(code, dates=None):
+    """Curves of a CURVE_FEEDS source around each date, or its latest ones. No market pauses for ten days."""
+    today, near = C._today(), dt.timedelta(days=10)
+    spans = [((d - near).isoformat(), (d + near).isoformat()) for d in dates or ()]
+    # Slow publishers and a stale saved copy still show their last session. ChinaBond costs two requests per month.
+    last = [((today - dt.timedelta(days=20 if code == "chinabond" else 60)).isoformat(), (today + dt.timedelta(days=1)).isoformat())]
+    if code == "mas":        # the page shows about six sessions: keep the ones seen, as for the Bank of England
+        return C._curve_fetch(code, 3600, lambda: C._curve_store(code, _feed_points(code, last)))
+    if code == "chinabond" and not dates:
+        return C._curve_fetch(code, 3600, lambda: _feed_points(code, last))
+    return _feed_points(code, spans or last)
 
 
 def _backend_curve(source, dates):

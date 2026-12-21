@@ -58,11 +58,11 @@ from .rates.curve_sources import (  # noqa: F401
     COUNTRIES, CURVE_SOURCES, CURVE_URLS, CURVE_SHORT, CURVE_KIND, curve_label, FRED_CURVE, curve_source,
     _src_fred_us, COUNTRY_OPTIONS, PLAIN_COUNTRY_OPTIONS, TENORS, CURVE_DAYS, _curve_since, _curve_fetch,
     _src_buba, _src_mof, BOC_SERIES, _src_boc, RIKS_SERIES, _src_riks, _xlsx_rows, _src_boe,
-    _src_tesouro, _src_oecd, HIST_SOURCES, _backend_curve,
+    _src_tesouro, _src_oecd, HIST_SOURCES, _backend_curve, CURVE_FEEDS, _src_treasury, _src_feed,
 )
 from .rates.curves import (  # noqa: F401
     curves, comparison_date, _max_gap, compare_target, _us_fallback, yield_curves, yield_curve_table,
-    _curve_table, G10_KEYS, global_yields,
+    _curve_table, G10_KEYS, global_yields, market_quotes, quote_time,
 )
 from .rates.policy import (  # noqa: F401
     ISO_NAMES, POLICY_OPTIONS, EURO_MEMBERS, BIS_SOURCE, _bis_rates, _bis_policy, _bis_policy_daily,
@@ -211,7 +211,7 @@ def static_sources(name, params=None):
     if name in ("yield_curves", "yield_curve_table"):
         cs = _split(p.get("country") or ("united_states,euro_area,united_kingdom,japan" if name == "yield_curves" else "united_states"))
         cs = cs[:4] if name == "yield_curve_table" else cs
-        return uniq_sources(curve_source("fred" if (COUNTRIES[c][1] == "fed" and p.get("source") == "fred") else COUNTRIES[c][1], COUNTRIES[c][0]) for c in cs if c in COUNTRIES)
+        return uniq_sources(curve_source("fred" if (COUNTRIES[c][1] == "treasury" and p.get("source") == "fred") else COUNTRIES[c][1], COUNTRIES[c][0]) for c in cs if c in COUNTRIES)
     if name == "global_yields":
         return [curve_source(c) for c in CURVE_SHORT if c != "fred"] + [BIS_SOURCE]
     if name in ("policy_rates", "policy_rate_history"):
