@@ -407,6 +407,10 @@ def _history(key, start, end, store):
         from .nordic_swiss import snb_history
 
         return snb_history(key, start, end, store)
+    if key.source == "cnbc":
+        from .cnbc import history
+
+        return history(key, start, end)
     if key.source in ("chinabond", "mas"):
         from .chinabond_mas import china_history, mas_history
 

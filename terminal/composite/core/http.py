@@ -111,6 +111,9 @@ PROVIDERS = {
     # Anonymous SWEA group and single-series requests draw from the same two rolling quotas.
     "riksbank":    dict(timeout=60, attempts=1, retry_on=(), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
+    # CNBC quotes and daily yield bars (two hosts, undocumented): one shared policy, so a 429 on either stops both
+    "cnbc":        dict(timeout=10, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=2, min_interval=0.1,
+                        cooldown_on_429=300, down_for=0, ua=DEFAULT_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -174,6 +177,10 @@ def provider_of(url: str) -> str:
         return "fed_z1"
     if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):
         return "nyfed_pd"
+    # by path: CNBC's news feeds keep the default policy
+    if (host == "quote.cnbc.com" and path.startswith("/quote-html-webservice/")
+            or host == "ts-api.cnbc.com" and path.startswith("/harmony/app/charts/")):
+        return "cnbc"
     if host == "efts.sec.gov":
         return "sec_efts"
     if host in ("banks.data.fdic.gov", "api.fdic.gov"):

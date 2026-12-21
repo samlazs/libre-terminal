@@ -36,6 +36,11 @@ for url, want in ((C.V5 + "/equity/price/quote?symbol=AAPL&provider=yfinance", "
                   (C.V5 + "/oecd/nominal", "oecd"), ("https://sdmx.oecd.org/public/rest/data/x", "oecd"),
                   ("https://api.nasdaq.com/api/calendar/earnings", "nasdaq"), (C.V5 + "/equity/calendar/earnings?provider=nasdaq", "nasdaq"),
                   ("https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10", "fred"), ("https://www.multpl.com/s-p-500-pe-ratio/table/by-month", "multpl"),
+                  ("https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol?symbols=US10Y", "cnbc"),
+                  ("https://ts-api.cnbc.com/harmony/app/charts/1Y.json?symbol=US10Y", "cnbc"),
+                  ("https://search.cnbc.com/rs/search/combinedcms/view.xml?id=1", "default"),
+                  ("https://quote.cnbc.com/news", "default"), ("https://ts-api.cnbc.com/other", "default"),
+                  ("https://quote.cnbc.com.evil.example/quote-html-webservice/x", "default"),
                   ("https://news.google.com/rss/search?q=x", "google_news"), ("https://www.ecb.europa.eu/rss/press.html", "default")):
     check(H.provider_of(url) == want, f"provider_of {url[:60]} -> {want}")
 FIELDS = {"timeout", "attempts", "retry_on", "max_concurrency", "min_interval", "cooldown_on_429", "down_for", "ua"}
