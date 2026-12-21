@@ -48,8 +48,8 @@ TENORS = {
     **{(name, "benchmark", "AU"): (2, 3, 5, 10) for name in ("rba", "official")},
     **{(name, "benchmark", "ES"): (1, 3, 5, 10, 15, 30) for name in ("bde", "official")},
     **{(name, "zero-coupon", "CH"): (10,) for name in ("snb", "official")},
-    ("chinabond", "government", "CN"): (1, 2, 3, 5, 7, 10, 30),
-    ("mas", "dealer bid", "SG"): (2, 5, 10, 15, 20, 30, 50),
+    **{(name, "government", "CN"): (1, 2, 3, 5, 7, 10, 30) for name in ("chinabond", "official")},
+    **{(name, "dealer bid", "SG"): (2, 5, 10, 15, 20, 30, 50) for name in ("mas", "official")},
     **{("cnbc", "market", cc): _BENCHMARKS for cc in ("US", "CA", "UK", "JP", "DE", "FR", "IT", "ES")},
     **{("cnbc", "market", cc): (2, 5, 10) for cc in ("AU", "NZ")},
     **{("cnbc", "market", cc): (2, 10) for cc in ("CH", "CN", "BR", "SE", "NL")},
@@ -129,6 +129,8 @@ class YieldKey:
             return "12-month Treasury bill"
         if self.country == "AU" and self.source in ("rba", "official"):
             return "interpolated benchmark"
+        if self.country == "CN" and self.source in ("chinabond", "official"):
+            return "fitted government curve" + (", rounded to 0.01" if self.tenor == 2 else "")
         return self.convention
 
     @property
@@ -359,7 +361,7 @@ def _batch_years(loader, end, earliest):
 
 def _single_official(key, start, end, store):
     source = {"CA": "boc", "JP": "mof", "SE": "riks", "CH": "snb", "FR": "tec", "ES": "bde", "AU": "rba",
-              "NO": "norges"}[key.country]
+              "NO": "norges", "CN": "chinabond", "SG": "mas"}[key.country]
     feed = YieldKey(source, key.convention, key.country, key.tenor)
     return _history(feed, start, end, store)
 
@@ -378,6 +380,8 @@ OFFICIAL_LOADERS = {
     ("official", "benchmark", "AU"): _single_official,
     ("official", "generic", "NO"): _single_official,
     ("official", "zero-coupon", "NO"): _single_official,
+    ("official", "government", "CN"): _single_official,
+    ("official", "dealer bid", "SG"): _single_official,
 }
 
 
@@ -403,6 +407,10 @@ def _history(key, start, end, store):
         from .nordic_swiss import snb_history
 
         return snb_history(key, start, end, store)
+    if key.source in ("chinabond", "mas"):
+        from .chinabond_mas import china_history, mas_history
+
+        return (china_history if key.source == "chinabond" else mas_history)(key, start, end, store)
     loader = LOADERS.get(key.feed)
     if loader is None:
         raise C.CompositeError("No daily loader for this sovereign feed.", kind="not_covered")

@@ -57,13 +57,17 @@ def _snb_window(key):
 
 
 def snb_history(key, start, end, store):
+    return rolling_history("yields_v1_snb_r10", key, start, end, store, _snb_window)
+
+
+def rolling_history(name, key, start, end, store, window_of):
     """Replace the entire rolling window. Sealing or merging years would retain expired sessions."""
     if session_date(start) > session_date(end):
         raise ValueError("Start is after end")
     end = min(end, yield_store.today().isoformat())
     if start > end:
         return YieldSeries(key, ())
-    result = C._collect(lambda: C.cached_disk("yields_v1_snb_r10", store.tail_ttl, lambda: _snb_window(key)))
+    result = C._collect(lambda: C.cached_disk(name, store.tail_ttl, lambda: window_of(key)))
     stale = isinstance(result, C.Partial) and bool(result.stale)
     window = C._serve(result)
     rows = tuple(Observation(d, value) for d, value in window["rows"] if start <= d <= end)
