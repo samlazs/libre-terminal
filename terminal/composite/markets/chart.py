@@ -1,4 +1,4 @@
-"""Multi-symbol equity and FRED comparison chart view."""
+"""Comparison chart of Yahoo symbols, FRED series and daily sovereign yields."""
 
 from __future__ import annotations
 
@@ -9,10 +9,12 @@ import composite as C
 from redact import redact
 
 from ..core.comparison import Observation, compare as compare_point
+from ..rates import yield_chart as Y
 
 CHART_VIEWS = {"price", "pct", "ratio", "spread", "indicative", "dd"}
 
 
+NO_DRAWDOWN = "Drawdown is shown for prices only (not for yields or FRED series)."
 VOL_INDICES = {"^VIX", "^VXN", "^VXD", "^VVIX", "^MOVE", "^VSTOXX"}
 
 
@@ -63,11 +65,16 @@ def _total_rows(rows):
     return [r[:4] + [tr.get(r[0], r[4])] + r[5:] for r in rows]
 
 
-def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="candles,volume,ma50,ma200", shade=None, basis="price", **_):
-    """Price chart for any Yahoo symbol or FRED series: candles + volume + moving averages, overlays, % change, ratio or spread,
+def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="candles,volume,ma50,ma200", shade=None, basis="price", source="official", **_):
+    """Price chart for any Yahoo symbol, FRED series or sovereign yield (YIELD:US10Y): candles + volume + moving averages, overlays, % change, ratio or spread,
     drawdown from the running high, log scale, optional U.S. recession shading. basis=total: the % change and drawdown
-    views use total return (distributions reinvested) for stocks and funds; the answer's `basis` says which was used."""
+    views use total return (distributions reinvested) for stocks and funds; the answer's `basis` says which was used.
+    source is for YIELD: symbols: "official" reads official daily closes only. "auto", which the card sends, draws CNBC's
+    daily market bars where they cover the range and gives its last quote apart (rates/yield_chart.py)."""
     asked = str(basis or "price").strip().lower()
+    source = str(source or "official").strip().lower()
+    if source not in ("auto", "official"):
+        raise C.CompositeError(f"Unknown source {source!r}: auto or official.", kind="input")
     if asked not in ("price", "total"):
         raise C.CompositeError(f"Unknown basis {basis!r}: price or total.", kind="input")
     main = (C._syms(symbol, 1) or ["^GSPC"])[0]
@@ -91,10 +98,17 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             delivery = near, far
             main = main.split(".")[0] + ".NYM"
             others[0] = others[0].split(".")[0] + ".NYM"
-    today = dt.date.today()
-    # Weekly labels can conceal closes from different days. Contract spreads use daily bars even on Max.
-    weekly = period == "MAX" and not delivery
-    start = dt.date(1970, 1, 1) if period == "MAX" else C.horizon_date(today, period)
+    yields = [s for s in [main] + others if Y.is_yield_symbol(s)]
+    extra = len(others) > 1
+    if yields and view in ("ratio", "spread"):
+        others = others[:1]                      # the only leg used: another yield must not decide its source
+        yields = [s for s in yields if s in (main, others[0])]
+    if view == "dd" and len(yields) > len(others):
+        raise C.CompositeError(NO_DRAWDOWN, kind="input")       # before any source is asked
+    today = C._today()
+    # Weekly labels can conceal closes from different days. Contract spreads and yields use daily bars even on Max.
+    weekly = period == "MAX" and not delivery and not yields
+    start = C.horizon_date(today, period) if period != "MAX" else dt.date.fromisoformat(Y.FIRST_DAY) if yields else dt.date(1970, 1, 1)
     want_ma = view not in ("pct", "dd") and bool({"ma50", "ma200"} & st)
     lead = 0 if weekly else 420 if (want_ma and "ma200" in st) else 120 if want_ma else 10
     fetch_start = (start - dt.timedelta(days=lead)).isoformat()
@@ -103,16 +117,23 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
     def load(s):
         if s.startswith("FRED:"):
             return [[d, None, None, None, v, None] for d, v in C._fred_points(s[5:], fetch_start)]
-        return C._ohlc(s, fetch_start, "1W" if weekly else "1d")
+        return C._ohlc(s, max(fetch_start, "1970-01-01") if yields else fetch_start, "1W" if weekly else "1d")
 
     series, errors, main_err = {}, [], None
+    lines, refused, markets, yield_notes = {}, {}, {}, []
     with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
-        futs = {s: ex.submit(load, s) for s in [main] + others}
-        for s, f in futs.items():
+        futs = {s: ex.submit(load, s) for s in [main] + others if s not in yields}
+        if yields:
+            lines, refused, markets, yield_notes = Y.chart_yields(yields, iso, fetch_start, source, same_kind=view in ("ratio", "spread"))
+            series.update({s: line.rows for s, line in lines.items()})
+        for s in [main] + others:
             try:
-                series[s] = f.result()
+                if s in refused:
+                    raise refused[s]
+                if s in futs:
+                    series[s] = futs[s].result()
             except C.CompositeError as e:
-                errors.append(f"{s}: {e}")
+                errors.append(str(e) if s in refused and Y.short_name(s) in str(e) else f"{s}: {e}")
                 if s == main:
                     main_err = e
     if not series.get(main):
@@ -161,7 +182,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             traces.append({"type": "scatter", "mode": "lines", "name": name, "x": [p[0] for p in pts], "y": [round(p[1], 6) for p in pts],
                            "line": {"width": 1.4, "color": color}, "hovertemplate": "%{y:,.4~f}<extra>" + name + "</extra>"})
             for d, m in pts:
-                table.setdefault(d, {"date": d})[f"{label} {n}{unit[0]} avg"] = round(m, 6)
+                table.setdefault(d, {"date": d})[col(label, f"{n}{unit[0]} avg")] = round(m, 6)
 
     basis = "total" if asked == "total" and view in RETURN_VIEWS else "price"
     if basis == "total":
@@ -171,32 +192,50 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
     elif asked == "total":
         notes.append("Prices: total return applies to the % change and drawdown views")
     main_rows = series[main]
+
+    def shown(s):
+        """A yield is named with its source and convention, since the same tenor differs by tens of basis points."""
+        return f"{lines[s].name} · {lines[s].label}" if s in lines else s
+
+    def col(s, what):
+        """A table column's name: a yield says its unit."""
+        return f"{lines[s].name} {what} %" if s in lines else f"{s} {what}"
+
     if view == "price":
         rows = window(main_rows)
-        has_ohlc = all(r[1] is not None and r[2] is not None and r[3] is not None for r in rows)
+        pct = "%" if main in lines else ""           # every yield is in percent
+        whole = [r for r in rows if r[1] is not None and r[2] is not None and r[3] is not None]
+        # a few market sessions keep only their close (rates/cnbc.py): drawn as points between the candles, never as flat candles
+        has_ohlc = len(whole) == len(rows) or main in lines and len(whole) > len(rows) / 2
         if "candles" in st and has_ohlc:
-            traces.append({"type": "candlestick", "name": main, "x": [r[0] for r in rows], "open": [r[1] for r in rows], "high": [r[2] for r in rows],
-                           "low": [r[3] for r in rows], "close": [r[4] for r in rows],
+            traces.append({"type": "candlestick", "name": shown(main), "x": [r[0] for r in whole], "open": [r[1] for r in whole], "high": [r[2] for r in whole],
+                           "low": [r[3] for r in whole], "close": [r[4] for r in whole],
                            "increasing": {"line": {"color": C.UP, "width": 1}, "fillcolor": C.UP}, "decreasing": {"line": {"color": C.DOWN, "width": 1}, "fillcolor": C.DOWN}})
+            alone = [r for r in rows if r not in whole]
+            if alone:
+                traces.append({"type": "scatter", "mode": "markers", "name": f"{lines[main].name} close only", "showlegend": False, "x": [r[0] for r in alone], "y": [r[4] for r in alone],
+                               "marker": {"size": 5, "color": C.PALETTE[0]}, "hovertemplate": "%{y:,.4~f}%<extra>" + lines[main].name + " close only</extra>"})
         else:
-            traces.append({"type": "scatter", "mode": "lines", "name": main, "x": [r[0] for r in rows], "y": [r[4] for r in rows],
-                           "line": {"width": 2, "color": C.PALETTE[0]}, "hovertemplate": "%{y:,.4~f}<extra>" + main + "</extra>"})
+            traces.append({"type": "scatter", "mode": "lines", "name": shown(main), "x": [r[0] for r in rows], "y": [r[4] for r in rows],
+                           "line": {"width": 2, "color": C.PALETTE[0]}, "hovertemplate": "%{y:,.4~f}" + pct + "<extra>" + main + "</extra>"})
         for r in rows:
             row = table.setdefault(r[0], {"date": r[0]})
             if has_ohlc:
-                row.update({f"{main} open": r[1], f"{main} high": r[2], f"{main} low": r[3]})
-            row[f"{main} close"] = r[4]
+                row.update({col(main, "open"): r[1], col(main, "high"): r[2], col(main, "low"): r[3]})
+            row[col(main, "close")] = r[4]
             if r[5] is not None:
                 row[f"{main} volume"] = r[5]
         add_mas([r[0] for r in main_rows], [r[4] for r in main_rows], main)
         for i, s in enumerate(others):
             pts = window(series[s])
-            traces.append({"type": "scatter", "mode": "lines", "name": s + " (right)", "x": [r[0] for r in pts], "y": [r[4] for r in pts], "yaxis": "y3",
-                           "line": {"width": 1.6, "color": C.PALETTE[(i + 1) % len(C.PALETTE)]}, "hovertemplate": "%{y:,.4~f}<extra>" + s + "</extra>"})
+            same = main in lines and s in lines          # two yields share the left axis: their levels compare
+            tr = {"type": "scatter", "mode": "lines", "name": shown(s) + ("" if same else " (right)"), "x": [r[0] for r in pts], "y": [r[4] for r in pts],
+                  "line": {"width": 1.6, "color": C.PALETTE[(i + 1) % len(C.PALETTE)]}, "hovertemplate": "%{y:,.4~f}" + ("%" if s in lines else "") + "<extra>" + s + "</extra>"}
+            traces.append(tr if same else dict(tr, yaxis="y3"))
             for r in pts:
-                table.setdefault(r[0], {"date": r[0]})[f"{s} close"] = r[4]
-        if others:
-            yref["y3"] = True
+                table.setdefault(r[0], {"date": r[0]})[col(s, "close")] = r[4]
+            if not same:
+                yref["y3"] = True
         if "volume" in st and any(r[5] for r in rows):
             traces.append({"type": "bar", "name": "Volume", "x": [r[0] for r in rows], "y": [r[5] for r in rows], "yaxis": "y2", "showlegend": False,
                            "marker": {"color": [C.UP if (r[1] is None or r[4] >= r[1]) else C.DOWN for r in rows], "opacity": 0.45},
@@ -214,19 +253,19 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
                 continue
             if C.is_yield(s):                     # a yield moves in basis points, not in percent of itself
                 ys = [round((r[4] - base) * 100, 1) for r in pts]
-                tr = {"name": f"{s}  {ys[-1]:+.0f} bp", "hovertemplate": "%{y:+.0f} bp<extra>" + s + "</extra>"}
+                tr = {"name": f"{shown(s)}  {ys[-1]:+.1f} bp" if s in lines else f"{s}  {ys[-1]:+.0f} bp", "hovertemplate": "%{y:+.0f} bp<extra>" + s + "</extra>"}
                 if not all_y:
                     tr["yaxis"] = "y2"
                     yref["y2bp"] = True
-                col = s + " (bp)"
+                column = Y.short_name(s) + " (bp)"
             else:
                 ys = [round((r[4] / base) * 100 if log else (r[4] / base - 1) * 100, 4) for r in pts]
                 last = (pts[-1][4] / base - 1) * 100
                 tr = {"name": f"{s}  {last:+.1f}%", "hovertemplate": ("%{y:,.1f}" if log else "%{y:+.2f}%") + "<extra>" + s + "</extra>"}
-                col = s + (" (start = 100)" if log else " %")
+                column = s + (" (start = 100)" if log else " %")
             traces.append(dict({"type": "scatter", "mode": "lines", "x": [r[0] for r in pts], "y": ys, "line": {"width": 2, "color": C.PALETTE[i % len(C.PALETTE)]}}, **tr))
             for r, y in zip(pts, ys):
-                table.setdefault(r[0], {"date": r[0]})[col] = y
+                table.setdefault(r[0], {"date": r[0]})[column] = y
         if all_y:
             log = False
     elif view == "dd":
@@ -247,7 +286,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             for r, y in zip(pts, ys):
                 table.setdefault(r[0], {"date": r[0]})[s + " drawdown %"] = y
         if not traces:
-            raise C.CompositeError("Drawdown is shown for prices only (not for yields or FRED series).")
+            raise C.CompositeError(NO_DRAWDOWN, kind="input")
         if skipped:
             notes.append("No drawdown for " + ", ".join(skipped) + " (not a price)")
         notes.append("Drawdown from the running high within the range")
@@ -286,12 +325,15 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
                 comparison_unit = point["unit"]
         if not dates_all:
             raise C.CompositeError(f"{main} and {other} have no usable dates in common.")
-        name = f"{main} / {other}" if view == "ratio" else f"{main} − {other} ({comparison_unit})"
+        a, b = Y.short_name(main), Y.short_name(other)
+        name = f"{a} / {b}" if view == "ratio" else f"{a} − {b} ({comparison_unit})"
+        if lines:
+            yield_notes.insert(0, f"{shown(main)} {'/' if view == 'ratio' else '−'} {shown(other)}")
         if indicative and not delivery:
             latest = compare_point(left[max(left)], right[max(right)], "spread", "indicative")
             if latest["status"] == "indicative":
-                a, b = latest["inputDates"]
-                notes.append(f"Indicative {latest['value']:+.4g} {latest['unit']} · {main} {a} · {other} {b}")
+                first, second = latest["inputDates"]
+                notes.append(f"Indicative {latest['value']:+.4g} {latest['unit']} · {a} {first} · {b} {second}")
             elif latest["status"] == "unavailable":
                 notes.append("Indicative unavailable (more than one missed weekday or 72 hours)")
         pts = [(d, v) for d, v in zip(dates_all, vals_all) if d >= iso]
@@ -306,13 +348,14 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             if delivery:
                 table[d].update({main: round(left[d].value, precision), other: round(right[d].value, precision)})
         add_mas(dates_all, vals_all, name)
-        if len(others) > 1:
+        if extra:
             notes.append(f"{view.title()} uses the first comparison symbol only ({other}).")
         if view == "spread" and log:
             log = False
             notes.append("Log scale is off for a spread.")
 
-    lay = C._layout(len([t for t in traces if t.get("showlegend") is not False]) > 1)
+    # the legend names a yield's source and convention, also when it is alone
+    lay = C._layout(bool(yields) or len([t for t in traces if t.get("showlegend") is not False]) > 1)
     lay["xaxis"]["rangeslider"] = {"visible": False}
     lay["xaxis"]["type"] = "date"
     if view == "pct":
@@ -327,6 +370,11 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
     if view == "dd":
         lay["yaxis"]["ticksuffix"] = "%"
         lay["yaxis"]["zeroline"] = True
+    if view == "price" and main in lines:
+        lay["yaxis"]["ticksuffix"] = "%"
+    if log and yields and any(y is not None and y <= 0 for t in traces if t.get("yaxis") != "y2" for y in (t.get("y") or t.get("low") or [])):
+        log = False
+        notes.append("Log scale is off: a yield is zero or negative in this range.")
     if log:
         lay["yaxis"]["type"] = "log"
     if yref.get("y2"):
@@ -348,12 +396,29 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         notes.append(msg)
     if weekly:
         notes.append("Weekly bars")
-    if notes:
-        lay["annotations"] = [dict(C._note(" · ".join(notes)), y=1, yanchor="top")]
-    used = ([C.yahoo_source([s for s in all_syms if not s.startswith("FRED:")])] if any(not s.startswith("FRED:") for s in all_syms) else []) \
-        + [C.series_source(s[5:]) for s in all_syms if s.startswith("FRED:")]
+    # CNBC's last quotes stand beside the lines and enter no figure of them
+    quotes = {s: markets[s] for s in all_syms if s in markets and markets[s].quote} if view in ("price", "pct") else {}
+    text = [Y.quote_line(lines[s].name, m) for s, m in list(quotes.items())[:3]] + yield_notes[:3] + ([" · ".join(notes)] if notes else [])
+    if text:
+        lay["annotations"] = [dict(C._note("<br>".join(text)), y=1, yanchor="top", align="right")]
+    yahoo = [s for s in all_syms if not s.startswith("FRED:") and s not in lines]
+    used = ([C.yahoo_source(yahoo)] if yahoo else []) + [C.series_source(s[5:]) for s in all_syms if s.startswith("FRED:")] \
+        + [x for s in all_syms if s in lines for x in lines[s].sources]
+    if any(lines[s].official for s in quotes):
+        used += [x for s in quotes for x in Y.sources_for(s, "auto")[:1]]
     if str(shade or "").lower() == "rec":
         xs = [x for t in traces for x in (t.get("x") or [])]
         if xs:
             used += C.add_recession_shading(lay, min(xs), max(xs))
-    return {"data": traces, "layout": lay, "results": [table[d] for d in sorted(table, reverse=True)], "sources": used, "basis": basis}
+    out = {"data": traces, "layout": lay, "results": [table[d] for d in sorted(table, reverse=True)], "sources": C.uniq_sources(used), "basis": basis}
+    if yields:
+        out["notes"] = list(dict.fromkeys(yield_notes))
+    if quotes:
+        out["quotes"] = [Y.quote_row(lines[s].name, m) for s, m in quotes.items()]
+        drawn = C.newest_date(d for d in table)
+        out["as_of"] = C.newest_date([drawn, *(m.quote.observation.date for m in quotes.values())])
+        official = C.newest_date(lines[s].rows[-1][0] for s in lines if lines[s].official)
+        if official and official < out["as_of"][:10]:
+            out["yield_as_of"] = official
+            out["notes"].append(f"Newest official yield: {official}")
+    return out

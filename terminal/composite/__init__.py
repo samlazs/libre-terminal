@@ -74,6 +74,7 @@ from .rates.oecd import (  # noqa: F401
     _fred_mei, FALLBACK_OECD, FALLBACK_US_CURVE, DAILY_10Y, _daily_10y, rate_history, _month_ago, STALE_MONTHS, LEG_NAMES,
     _rate_rows, rates_by_country,
 )
+from .rates.yield_chart import sources_for as yield_sources_for  # noqa: F401
 from .macro.sets import MACRO_SETS, MACRO_CATEGORY, MACRO_OPTIONS, SOURCE_NAMES, CALC_TEXT  # noqa: F401
 from .macro.sources import (  # noqa: F401
     _fred, _fred_csv, _fred_points, _eia_key, _eia_one, CALCS, _series, _fred_any, _eia_url,
@@ -152,7 +153,7 @@ def dispatch(name, params):
         out = dict(out, stale=stale_text(notes))
     elif isinstance(out, dict) and swr_notes:
         out = dict(out, cached=cached_text(swr_notes))
-    if isinstance(out, dict) and name in DELAYED_VIEWS and "delayed" not in out and not str(params.get("symbol") or "").upper().startswith("FRED:"):
+    if isinstance(out, dict) and name in DELAYED_VIEWS and "delayed" not in out and _asks_yahoo(name, params):
         out = dict(out, delayed=DELAYED_YAHOO)          # HANDOFF P2: live prices from a free feed say they are delayed
     _contract.enforce_finite(name, out)                 # strict mode: a NaN/Inf reaching the serializer is a defect
     if "_frame" in out or "_message" in out:            # a frame card's answer: server.py shapes it
@@ -164,6 +165,13 @@ def dispatch(name, params):
 DELAYED_VIEWS = {"board", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps", "market_scatter"}
 
 DELAYED_YAHOO = "Delayed prices from Yahoo Finance (free feed, not real time)"
+
+def _chart_symbols(p):
+    return _syms(p.get("symbol") or "^GSPC", 1) + _syms(p.get("compare"), 7)
+
+def _asks_yahoo(name, params):
+    """A chart of FRED series or sovereign yields only has no Yahoo price to call delayed."""
+    return name != "chart" or any(not s.startswith(("FRED:", "YIELD:")) for s in _chart_symbols(params))
 
 def static_sources(name, params=None):
     """The sources a view uses for these parameters, worked out without fetching anything (for a card whose request failed,
@@ -199,9 +207,10 @@ def static_sources(name, params=None):
     if name in ("comps", "snapshot", "search"):
         return [src("Yahoo Finance", "company profile, quote, valuation and consensus" if name != "search" else "symbol search", YAHOO_URL)]
     if name == "chart":
-        syms = _syms(p.get("symbol") or "^GSPC", 1) + _syms(p.get("compare"), 7)
-        out = [yahoo_source([s for s in syms if not s.startswith("FRED:")])] if any(not s.startswith("FRED:") for s in syms) else []
-        return out + [series_source(s[5:]) for s in syms if s.startswith("FRED:")]
+        syms = _chart_symbols(p)
+        yahoo = [s for s in syms if not s.startswith(("FRED:", "YIELD:"))]
+        return ([yahoo_source(yahoo)] if yahoo else []) + [series_source(s[5:]) for s in syms if s.startswith("FRED:")] + \
+            uniq_sources(x for s in syms if s.startswith("YIELD:") for x in yield_sources_for(s, p.get("source")))
     if name == "macro_chart":
         custom = _split(p.get("series"))
         ids = [s if ":" in s else s.upper() for s in custom[:8]] if custom else [i[1] for i in MACRO_SETS.get(p.get("preset") or "credit_spreads", (0, 0, 0, []))[3]]

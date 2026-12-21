@@ -9,7 +9,7 @@ import composite as C
 from composite.core import contract as K
 
 from .curve_sources import CURVE_FEEDS
-from .sovereign import COUNTRY_KEYS, load_yield
+from .sovereign import COUNTRY_KEYS, TENORS, load_yield
 
 
 def _oecd_series(duration):
@@ -98,7 +98,7 @@ DAILY_10Y = {"united_states": ("treasury", "US", "par"), "united_kingdom": ("boe
 def _spans(code, lo, hi):
     """[(first, last day)], newest first. Treasury and the Bundesbank take one request a year, so these load side by side,
     four years each (before 1990 one request answers for every U.S. year). Other feeds answer for all years at once."""
-    if code not in ("treasury", "bbssy"):
+    if code not in ("treasury", "bbssy", "bbsis"):
         return [(lo, hi)]
     out, first, year = [], int(lo[:4]), int(hi[:4])
     while year >= first:
@@ -108,42 +108,50 @@ def _spans(code, lo, hi):
     return out
 
 
-def _daily_10y(keys, start):
-    """{key: ([[date, pct], ...], [feeds used]) or the error}: each country's official daily 10-year yield since `start`.
-    When older years fail or run out of time, the newer ones are served and the gap is named."""
+def official_daily(code, convention, cc, tenor, start):
+    """[YieldSeries, ...], oldest first: one official daily yield since `start`. When older years fail or run out of
+    time, the newer ones are served and the gap is named."""
     today = C._today()
+    # ChinaBond answers month by month: a first load of twenty years would take minutes.
+    lo = max(start, f"{today.year - 1}-01-01") if code == "chinabond" else start
+    source = "official" if ("official", convention, cc) in TENORS else code
+    name = C.CURVE_SHORT.get(code, "Bundesbank")
+    token = K.set_deadline(40)      # leaves time for the rates that stand in
 
+    def part(span):
+        try:
+            return load_yield(f"YIELD:{cc}{tenor}Y", *span, source=source, convention=convention)
+        except C.CompositeError as e:
+            return e
+    try:
+        spans, out = _spans(code, lo, (today + dt.timedelta(days=1)).isoformat()), []
+        with C.cf.ThreadPoolExecutor(max_workers=4) as pool:
+            parts = list(pool.map(part, spans))
+    finally:
+        K._DEADLINE.reset(token)
+    for span, got in zip(spans, parts):
+        if isinstance(got, C.CompositeError):
+            if not out:
+                raise got
+            C.partial_from(got, f"{name} before {int(span[1][:4]) + 1}")
+            break
+        if got.rows:
+            out.insert(0, got)
+    if not out:
+        raise C.CompositeError(f"{name} has no {tenor}-year yields since {lo[:4]}.", kind="upstream")
+    return out
+
+
+def _daily_10y(keys, start):
+    """{key: ([[date, pct], ...], [feeds used]) or the error}: each country's official daily 10-year yield since `start`."""
     def load(key):
         code, cc, convention = DAILY_10Y[key]
-        # ChinaBond answers month by month: a first load of twenty years would take minutes.
-        lo = max(start, f"{today.year - 1}-01-01") if code == "chinabond" else start
-        token = K.set_deadline(40)      # leaves time for the monthly rates that stand in
-        rows, codes = [], []
-
-        def part(span):
-            try:
-                return load_yield(f"YIELD:{cc}10Y", *span, source="official", convention=convention)
-            except C.CompositeError as e:
-                return e
         try:
-            spans = _spans(code, lo, (today + dt.timedelta(days=1)).isoformat())
-            with C.cf.ThreadPoolExecutor(max_workers=4) as pool:
-                parts = list(pool.map(part, spans))
-            for span, got in zip(spans, parts):
-                if isinstance(got, C.CompositeError):
-                    if not rows:
-                        raise got
-                    C.partial_from(got, f"{C.CURVE_SHORT[code]} before {int(span[1][:4]) + 1}")
-                    break
-                rows = [[r.date, r.yield_pct] for r in got.rows] + rows
-                codes = ([s.key.source for s in getattr(got, "segments", ())] or [code] * bool(got.rows)) + codes
-            if not rows:
-                raise C.CompositeError(f"{C.CURVE_SHORT[code]} has no 10-year yields since {lo[:4]}.", kind="upstream")
-            return key, (rows, codes)
+            parts = official_daily(code, convention, cc, 10, start)
         except C.CompositeError as e:
             return key, e
-        finally:
-            K._DEADLINE.reset(token)
+        return key, ([[r.date, r.yield_pct] for got in parts for r in got.rows],
+                     [s for got in parts for s in ([p.key.source for p in getattr(got, "segments", ())] or [code])])
     with C.cf.ThreadPoolExecutor(max_workers=8) as pool:
         return dict(pool.map(load, [k for k in keys if k in DAILY_10Y]))
 
