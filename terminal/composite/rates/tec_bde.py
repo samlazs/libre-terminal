@@ -61,12 +61,15 @@ def parse_columns(rows, header, codes, day_of, missing="", footer=(), number=C.n
 
 def _covers(rows, lo, hi):
     """A cut file would otherwise seal an incomplete year. lo is never before the launch, and only the last month
-    may still lack sessions, because publishers lag by days."""
+    may still lack sessions, because publishers lag by days. YieldStore seals the previous year after January 21."""
     if not rows or len({row.date for row in rows}) != len(set(rows)):
         return False
     dates = [row.date for row in rows]
-    settled = (yield_store.today() - dt.timedelta(days=31)).isoformat()
-    return min(dates) <= lo and max(dates) >= min(hi, settled)
+    now = yield_store.today()
+    settled = now - dt.timedelta(days=31)
+    if (now.month, now.day) > (1, 21):
+        settled = max(settled, dt.date(now.year - 1, 12, 31))
+    return min(dates) <= lo and max(dates) >= min(hi, settled.isoformat())
 
 
 def column(name, source, url, parse, code, lo, hi):

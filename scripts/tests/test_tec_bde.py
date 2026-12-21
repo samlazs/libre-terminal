@@ -179,7 +179,8 @@ C.reset_runtime_caches()
 with patch.object(C, "_download", return_value=export(names, good, "2010-01-04", "2020-12-02")), \
         patch.object(yield_store, "today", return_value=dt.date(2021, 1, 2)) as clock:
     check(len(raw_column(2, "2010-01-04", "2020-12-31")) == 2, "window inside a shortened history, one month of lag")
-    for lo, hi, now_ in (("2004-11-03", "2020-12-02", "2021-01-02"), ("2010-01-04", "2020-12-31", "2021-12-21")):
+    for lo, hi, now_ in (("2004-11-03", "2020-12-02", "2021-01-02"), ("2010-01-04", "2020-12-31", "2021-12-21"),
+                         ("2010-01-04", "2021-01-02", "2021-01-22")):
         clock.return_value = dt.date.fromisoformat(now_)
         try:
             raw_column(2, lo, hi)

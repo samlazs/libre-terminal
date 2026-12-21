@@ -211,7 +211,7 @@ with patch.object(yield_store, "today", side_effect=lambda: today[0]), \
     today[0] = dt.date(2026, 12, 22)
     check(click(lambda: load("SG10Y", "2020-01-01", "2026-12-22")).rows == (Observation("2026-12-22", 2.17),),
           "rolling window replaced")
-    for label, body in {"HTML": b"<html></html>", "older page": mas(page), "nested table": b"<table><tr><td>x<table></table></td>",
+    for label, body in {"HTML": b"<html></html>", "future row": mas([("22 Dec 2027", page[1][1])]), "older page": mas(page), "nested table": b"<table><tr><td>x<table></table></td>",
                         "conflicting day": mas([("22 Dec 2026", page[0][1]), ("22 Dec 2026", page[1][1])]), "no sessions": mas([]), "lost column": mas(page, labels[:-1]),
                         "repeated tenor": mas(page, labels[:-1] + ["10-Year"]), "bad bid": mas([("22 Dec 2026", ["x"] * 7)]),
                         "swapped cells": mas(page, kinds=KINDS.replace("Price", "Bid"))}.items():

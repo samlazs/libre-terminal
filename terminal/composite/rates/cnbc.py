@@ -40,15 +40,19 @@ class Quote:
 
     key: YieldKey
     observation: Observation
-    previous_pct: float | None
     name: str
     issue_id: str
 
-    @property
-    def change_bp(self):
-        if self.previous_pct is None:
+    def change(self, bars):
+        """(session, bp) against the last daily close before the quote's session, or None when that is over a week old.
+
+        CNBC's own previous close is not used: after the market closes it becomes the current session's close.
+        """
+        day = self.observation.date
+        old = next((row for row in reversed(bars.rows) if row.date < day), None)
+        if bars.key != self.key or old is None or session_date(day) - session_date(old.date) > dt.timedelta(days=7):
             return None
-        return float(100 * (Decimal(str(self.observation.yield_pct)) - Decimal(str(self.previous_pct))))
+        return old.date, float(100 * (Decimal(str(self.observation.yield_pct)) - Decimal(str(old.yield_pct))))
 
     @property
     def age_seconds(self):
@@ -79,6 +83,30 @@ def _session(moment, country):
     return day + dt.timedelta(days={5: -1, 6: 1}.get(day.weekday(), 0))
 
 
+def _closed(country, day):
+    """Weekends and the main fixed closures, on which CNBC still files stray prints. One-off holidays are not listed."""
+    if day.weekday() > 4:
+        return True
+    from bonds import _good_friday, _settlement_day
+
+    friday = _good_friday(day.year)
+    if country == "US":  # the Treasury market can open on Good Friday
+        return day != friday and not _settlement_day(day)
+    fixed, monday = (day.month, day.day), day.weekday() == 0
+    euro = country in ("DE", "FR", "IT", "ES", "NL")
+    if fixed == (1, 1) or fixed == (12, 25) and country not in ("JP", "CN"):
+        return True
+    if day == friday:
+        return country not in ("JP", "CN", "KR")
+    if day == friday + dt.timedelta(days=3) or fixed == (12, 26):
+        return euro or country in ("UK", "CH", "SE", "AU", "NZ")
+    if country == "UK":
+        return monday and (day.month == 5 and (day.day <= 7 or day.day >= 25) or day.month == 8 and day.day >= 25)
+    if country == "SE" and day.month == 6 and day.weekday() == 4 and 19 <= day.day <= 25:
+        return True
+    return fixed == (5, 1) and (euro or country == "SE")
+
+
 def _parse_quote(key, item):
     if not instrument_ok(key.country, key.tenor, item):
         raise ValueError("Different instrument")
@@ -92,7 +120,7 @@ def _parse_quote(key, item):
         ohl = [None] * 3
     observation = Observation(day, last, *ohl, quote_ts=moment.isoformat(),
                               delay_seconds=0 if item.get("realTime") == "true" else None)
-    return Quote(key, observation, _pct(item.get("previous_day_closing")), item["name"], str(item["issue_id"]))
+    return Quote(key, observation, item["name"], str(item["issue_id"]))
 
 
 def _all_quotes():
@@ -136,15 +164,17 @@ def _clean(key, bars, last):
     days = sorted(good)
     if not days:
         raise ValueError("No usable bars")
-    # Wide enough for the real extremes of April 2025. An isolated close needs less, since it has to reverse too.
+    # Wide enough for the real reversals and extremes of April 2025 (2.4 usual ranges at AU10Y, 3.2 at US2Y).
     usual = statistics.median(good[day][1] - good[day][2] for day in days)
-    limit, wick = max(0.2, 3 * usual), max(0.25, 4 * usual)
+    limit, wick = max(0.15, 2.6 * usual), max(0.25, 4 * usual)
     closes = [good[day][3] for day in days] + [last]
     rows, stray = [], 0
     for i, day in enumerate(days):
         open_, high, low, close = good[day]
         gaps = [close - closes[j] for j in (i - 1, i + 1) if j >= 0]
-        if min(gaps) > limit or max(gaps) < -limit:
+        isolated = min(gaps) > limit or max(gaps) < -limit
+        # A move that mostly lasts is news, not a stray print.
+        if isolated and abs(gaps[0] - gaps[-1]) < 0.5 * abs(gaps[0]):
             continue
         if high - max(open_, close) > wick or min(open_, close) - low > wick:
             stray += 1
@@ -164,8 +194,11 @@ def _clean(key, bars, last):
 
 def _check_sessions(days, filed, latest):
     first, last = days[0], days[-1]
+    if first == last:
+        raise ValueError("Implausible coverage")
     weekdays = sum((first + dt.timedelta(days=i)).weekday() < 5 for i in range((last - first).days + 1))
-    if (last - first).days < 300 or len(days) < 0.85 * weekdays or (latest - last).days > 10:
+    longest = max((b - a).days for a, b in zip(days, days[1:]))  # eleven around the Lunar New Year
+    if (last - first).days < 300 or len(days) < 0.85 * weekdays or longest > 14 or (latest - last).days > 10:
         raise ValueError("Implausible coverage")
     # New Zealand sessions are often filed under the previous day, which fills Sunday and empties Friday.
     if sum(day.weekday() == 6 and day - dt.timedelta(days=2) not in filed for day in filed) > 5:
@@ -177,8 +210,8 @@ def _daily(key):
     data = C.fetch(_BARS + _code(key), parse="json")
     latest = session_date(q.observation.date)
     try:
-        chart = data["barData"]
-        if chart.get("status") == "ERROR" or not chart["priceBars"]:
+        chart = data.get("barData") or {}
+        if chart.get("status") == "ERROR" or not chart.get("priceBars"):
             raise ValueError("No bars")
         # The bars carry no type or country. They must name the very issue whose quote passed that check.
         if str(chart["symbol"]) != q.issue_id or chart["companyName"].casefold() != q.name.casefold():
@@ -190,7 +223,7 @@ def _daily(key):
                 raise ValueError("Not a daily bar")
             day = dt.date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))
             filed.add(day)
-            if day.weekday() > 4 or day > latest:
+            if day > latest or _closed(key.country, day):
                 continue
             prices = tuple(C.num(bar[name]) for name in ("open", "high", "low", "close"))
             if bars.setdefault(day.isoformat(), prices) != prices:

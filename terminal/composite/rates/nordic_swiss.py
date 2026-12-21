@@ -69,8 +69,9 @@ def rolling_history(name, key, start, end, store, window_of):
             saved = json.loads((C.CACHE_DIR / f"{name}.json").read_text(encoding="utf-8"))["v"]["rows"][-1][0]
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             saved = ""
-        if window["rows"][-1][0] < saved:
-            raise C.CompositeError("Refresh omitted the latest saved yield.", kind="upstream")
+        last, limit = window["rows"][-1][0], (yield_store.today() + dt.timedelta(days=1)).isoformat()
+        if last > limit or last < saved <= limit:
+            raise C.CompositeError("Refresh omitted the latest saved yield or has a future one.", kind="upstream")
         return window
 
     if session_date(start) > session_date(end):

@@ -355,10 +355,18 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
             if pol["min_interval"]:
                 while True:             # re-check: a sleep may wake early (Windows), and min_interval must still hold
                     with _state_lock:
-                        wait = _pace.get(pname, 0.0) - time.monotonic()
-                    if wait <= 0:
-                        break
+                        now = time.monotonic()
+                        wait = _pace.get(pname, 0.0) - now
+                        if wait <= 0:   # taken at once, so requests in other slots keep the interval too
+                            _pace[pname] = now + pol["min_interval"]
+                            break
                     time.sleep(wait)
+            if sem is not None:         # a request that waited for its slot must see a 429 received meanwhile
+                with _state_lock:
+                    left = _cool.get(ckey, 0.0) - time.monotonic()
+                if left > 0:
+                    raise _fail(f"{label} is limiting requests; try again in ~{int(left) + 1} s.", kind="rate_limited",
+                                retry_after=left)
             try:
                 with C._transport(req, this_timeout, ctx) as r:
                     if headers_out is not None and getattr(r, "headers", None) is not None and hasattr(r.headers, "items"):
