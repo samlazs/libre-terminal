@@ -34,7 +34,7 @@ BASE_YEARS = ("2017", "2019")
 # Every column is rounded to 0.01 on its own. The most a complete month was off, 1960 to October 2026 (802 months):
 # 0.01 for the estimate minus its average, 0.03 for the three sectors, 0.09 for the six parts.
 GAP_TOL = 0.02
-AVERAGE_SPAN = 0.05                 # the estimate minus the gap spans 0.01 in the right order, 0.29 or more in any other
+AVERAGE_SPAN = 0.05                 # the estimate minus the gap spans 0.01 in the right order; 0.28 or more in the orders the band check lets by
 STACK_TOL = {"sectors": 0.05, "common": 0.12}
 
 
@@ -79,7 +79,7 @@ def parse(text):
             day = dt.date.fromisoformat(record[1].strip())
         except (IndexError, ValueError):
             raise _bad("has a row without a readable date") from None
-        if day.day != 1 or day.isoformat() in rows or len(record) != len(HEADER) + 1:
+        if day.day != 1 or day > dt.date.today() or day.isoformat() in rows or len(record) != len(HEADER) + 1:
             raise _bad("has a repeated, incomplete or misdated month")
         values = [C.num(v) for v in record[2:]]
         row = {"date": day.isoformat(), **dict(zip(FIELDS, values))}
@@ -190,9 +190,10 @@ def mct_inflation(view="trend", range="10Y", **_):
         band = f" (68% band {last['lower']:.2f}–{last['upper']:.2f}%)" if None not in (last["lower"], last["upper"]) else ""
         moves = [f"{label} {summary[key]:+.2f} pp" for label, key in (("1M", "chg_1m"), ("12M", "chg_12m")) if summary[key] is not None]
         text = " | ".join([f"{month}  MCT {last['mct']:.2f}%{band}", *moves])
-        when = _when(rows, lambda r: None in (r["lower"], r["mct"], r["upper"]))
-        if when:
-            notes.append(f"The file has no estimate or band for {when}: left blank.")
+        for what, keys in (("estimate or band", ("lower", "mct", "upper")), ("12-month PCE inflation", ("headline", "core"))):
+            when = _when(rows, lambda r, keys=keys: any(r[k] is None for k in keys))
+            if when:
+                notes.append(f"The file has no {what} for {when}: left blank.")
     else:
         traces = _stack(rows, dates, view)
         layout.update(barmode="relative", bargap=0)

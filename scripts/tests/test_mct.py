@@ -135,6 +135,11 @@ check(prior["summary"]["mct"] == 3.15 and prior["summary"]["chg_1m"] is None and
       "no change without the month it counts from")
 check("The file has no estimate or band for 2 months from 2025-09: left blank." in prior["notes"] and at(prior, "MCT", "2026-08-01") is None
       and not any(t["connectgaps"] for t in prior["data"]), "months the file skips are blank and named, never drawn through")
+holed, _ = ask(FULL.replace("3.83,7.22,5.3,", "3.83,7.22,,"))
+check(holed["notes"] == ["The file has no 12-month PCE inflation for 2022-06: left blank."] and holed["status"] == "ok"
+      and at(holed, "MCT", "2022-06-01") == 5.65, "a month without PCE inflation is named")
+newest, saved = ask(FULL.replace("1.51,3.84,3.26,", "1.51,3.84,,"))
+check(newest["status"] == "partial" and saved == 0, "the newest month without core PCE is asked for again")
 bandless, saved = ask(FULL.replace("2.96,3.34,3.73", ",3.34,"))
 check(bandless["status"] == "partial" and saved == 0 and bandless["summary"]["mct"] == 3.34
       and "band 2" not in bandless["layout"]["annotations"][0]["text"], "an estimate without its band is asked for again")
@@ -176,6 +181,8 @@ for order in itertools.permutations(range(4)):
 upstream(FULL + OCT26, "a month listed twice")
 upstream(FULL.replace("2026-10-01", "10/1/2026"), "another date format")
 upstream(FULL.replace("2026-10-01", "2026-10-15"), "a date inside the month")
+for far in ("2099-10-01", "9999-12-01"):
+    upstream(FULL.replace("2026-10-01", far), f"a month in the future ({far})")
 upstream(FULL.replace("0.2,-0.13\n", "0.2\n"), "a short row")
 
 refused("mct_inflation", {"view": "supercore"}, "input")
