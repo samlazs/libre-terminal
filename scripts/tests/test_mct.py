@@ -1,5 +1,6 @@
 """Offline checks of the New York Fed core trend inflation view against months copied from the published file."""
 
+import itertools
 from unittest.mock import patch
 
 from _common import check, check_as_of, done, make_tmp_dir, refused
@@ -20,9 +21,38 @@ JUN22 = ",2022-06-01,5.33,5.65,5.99,3.83,7.22,5.3,1.27,1.62,0.92,1.25,0,1.21,0.4
 OCT25 = ",2025-10-01,2.18,2.48,2.79,0.66,2.66,2.7,0.41,0.46,-0.22,0.17,0.23,0.19,0.27,0.08,-0.3\n"
 SEP26 = ",2026-09-01,2.83,3.15,3.5,1.32,3.67,3.14,0.67,0.61,0.04,0.36,0.28,0.39,0.21,0.16,-0.13\n"
 OCT26 = ",2026-10-01,2.96,3.34,3.73,1.51,3.84,3.26,0.75,0.68,0.07,0.44,0.28,0.47,0.19,0.2,-0.13\n"
-# 36 flat months standing in for 2017-2019, whose published average is 1.83
-BASE = "".join(f",{y}-{m:02d}-01,1.5,1.83,2.1,0,2,1.8,0,0,0,0,0,0,0,0,0\n" for y in (2017, 2018, 2019) for m in range(1, 13))
-FULL = HEAD + NOV74 + BASE + JUN22 + OCT25 + SEP26 + OCT26
+REAL = {row[1:11]: row for row in (NOV74, JUN22, OCT25, SEP26, OCT26)}
+
+
+def flat(day):
+    """A month at the published 2017-2019 average, 1.83, so with no gap and no contributions."""
+    return f",{day},1.5,1.83,2.1,0,2,1.8,0,0,0,0,0,0,0,0,0\n"
+
+
+def months(first, last="2026-10"):
+    return [f"{y}-{m:02d}-01" for y in range(1974, 2027) for m in range(1, 13) if first <= f"{y}-{m:02d}" <= last]
+
+
+# every month from November 1974, the published ones as they are and flat ones between them
+ROWS = {day: REAL.get(day) or flat(day) for day in months("1974-11")}
+FULL = HEAD + "".join(ROWS.values())
+
+
+def at(chart, name, day):
+    """A series' value in one month."""
+    trace = next(t for t in chart["data"] if t["name"] == name)
+    return trace["y"][trace["x"].index(day)]
+
+
+def swap(text, order):
+    """The same file with its four MCT columns (low, estimate, high, gap = 0 1 2 3) listed in another order."""
+    head, body = text[:len(HEAD)], text[len(HEAD):].splitlines()
+    out = []
+    for line in body:
+        cells = line.split(",")
+        cells[2:6] = [cells[2 + i] for i in order]
+        out.append(",".join(cells) + "\n")
+    return head + "".join(out)
 
 
 def ask(text, params=None):
@@ -62,9 +92,9 @@ check((by_name["68% band"]["y"][-1], by_name["MCT"]["y"][-1], by_name["68% band,
       and by_name["68% band"]["fill"] == "tonexty" and trend["data"][1]["name"] == "68% band", "the band is filled from low to high")
 check((by_name["Headline PCE, 12-month"]["y"][-1], by_name["Core PCE, 12-month"]["y"][-1]) == (3.84, 3.26), "12-month PCE inflation")
 check(trend["controls"] == {"freq": "monthly", "ranges": c.MONTHLY_RANGES, "range": "10Y"}
-      and by_name["MCT"]["x"][0] == "2017-01-01", "ten years by default")
+      and by_name["MCT"]["x"][0] == "2016-10-01" and len(by_name["MCT"]["x"]) == 121, "ten years by default, both ends included")
 check(trend["units"]["mct"] == "pct" and trend["units"]["gap"] == trend["units"]["contributions"] == "pp"
-      and "not a 12-month rate" in trend["convention"] and "2017–2019" in trend["convention"], "units and basis are stated")
+      and "annual rate (not a 12-month rate)" in trend["convention"] and "2017–2019" in trend["convention"], "units and basis are stated")
 check(trend["sources"] == c.static_sources("mct_inflation") and trend["sources"][0]["name"] == "NY Fed", "attribution")
 check("3.34%" in trend["layout"]["annotations"][0]["text"] and "2.96–3.73%" in trend["layout"]["annotations"][0]["text"], "latest figures")
 
@@ -76,11 +106,12 @@ for view, names in (("sectors", mct.SECTORS), ("common", mct.PARTS)):
           and chart["layout"]["barmode"] == "relative", f"{view}: contributions stack above and below zero")
     check(line["name"] == "MCT minus 2017–2019 average" and line["x"][0] == "1974-11-01"
           and (line["y"][0], line["y"][-1]) == (7.9, 1.51), f"{view}: the gap is overlaid")
-    for i in (0, -1, -2, -3, -4):
-        check(abs(sum(b["y"][i] for b in bars) - line["y"][i]) <= mct.STACK_TOL[view], f"{view} add up on {line['x'][i]}")
+    for day, gap in (("1974-11-01", 7.9), ("2022-06-01", 3.83), ("2025-10-01", 0.66), ("2026-10-01", 1.51)):
+        i = line["x"].index(day)
+        check(line["y"][i] == gap and abs(sum(b["y"][i] for b in bars) - gap) <= 0.1, f"{view} add up on {day}")
 sectors, _ = ask(FULL, {"view": "sectors", "range": "3y"})
-check([b["y"][-1] for b in sectors["data"][:3]] == [0.75, 0.68, 0.07] and sectors["data"][2]["y"][0] == -0.22
-      and sectors["data"][0]["x"] == ["2025-10-01", "2026-09-01", "2026-10-01"], "October 2026: 0.75 + 0.68 + 0.07 = 1.50 of 1.51")
+check([b["y"][-1] for b in sectors["data"][:3]] == [0.75, 0.68, 0.07] and at(sectors, "Housing", "2025-10-01") == -0.22
+      and sectors["data"][0]["x"] == months("2023-10"), "October 2026: 0.75 + 0.68 + 0.07 = 1.50 of 1.51")
 common, _ = ask(FULL, {"view": "common", "range": "3Y"})
 check([b["y"][-1] for b in common["data"][:6]] == [0.44, 0.28, 0.47, 0.19, 0.2, -0.13], "parts in the published order")
 check([b["marker"]["color"] for b in common["data"][:6:2]] == [b["marker"]["color"] for b in sectors["data"][:3]]
@@ -97,25 +128,40 @@ with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(c, "fetch", retu
     check(fetch.call_count == 1 and fetch.call_args.args[0] == mct.URL and cache.call_args.args[1] == 6 * 3600, "one file, six hours")
 
 # ---- a newer row without an estimate does not date the answer; the change needs the exact month
-prior, saved = ask(HEAD + BASE + OCT25 + SEP26 + ",2026-10-01" + "," * 15 + "\n")
+prior, saved = ask(FULL.replace(OCT26, ",2026-10-01" + "," * 15 + "\n").replace(ROWS["2026-08-01"], "").replace(ROWS["2025-09-01"], ""))
 check_as_of("mct_inflation", prior, "2026-09-01", "newest month still empty")
 check(prior["status"] == "partial" and saved == 0, "an unfinished month is asked for again")
 check(prior["summary"]["mct"] == 3.15 and prior["summary"]["chg_1m"] is None and prior["summary"]["chg_12m"] is None,
       "no change without the month it counts from")
+check("The file has no estimate or band for 2 months from 2025-09: left blank." in prior["notes"] and at(prior, "MCT", "2026-08-01") is None
+      and not any(t["connectgaps"] for t in prior["data"]), "months the file skips are blank and named, never drawn through")
+bandless, saved = ask(FULL.replace("2.96,3.34,3.73", ",3.34,"))
+check(bandless["status"] == "partial" and saved == 0 and bandless["summary"]["mct"] == 3.34
+      and "band 2" not in bandless["layout"]["annotations"][0]["text"], "an estimate without its band is asked for again")
 
 # ---- a breakdown that does not add up, or lacks a part, is blank for that month only
 off, _ = ask(FULL.replace("3.84,3.26,0.75,", "3.84,3.26,0.95,"), {"view": "sectors"})
-check([b["y"][-1] for b in off["data"][:3]] == [None] * 3 and off["data"][0]["y"][-2] == 0.67 and off["data"][3]["y"][-1] == 1.51
+check([b["y"][-1] for b in off["data"][:3]] == [None] * 3 and at(off, "Goods", "2026-09-01") == 0.67 and off["data"][3]["y"][-1] == 1.51
       and off["status"] == "partial" and "2026-10" in off["notes"][0], "sectors 0.2 off the gap are not drawn")
+off, _ = ask(FULL.replace("0.44,0.28,0.47", "0.64,0.28,0.47"), {"view": "common"})
+check([b["y"][-1] for b in off["data"][:6]] == [None] * 6 and at(off, "Goods: Common", "2026-09-01") == 0.36, "nor are parts 0.24 off")
 hole, saved = ask(FULL.replace("5.3,1.27,1.62,", "5.3,1.27,,"), {"view": "sectors"})
-check(hole["status"] == "ok" and saved == 1 and "2022-06" in hole["notes"][0] and hole["data"][0]["y"][-4] is None
+check(hole["status"] == "ok" and saved == 1 and "2022-06" in hole["notes"][0] and at(hole, "Goods", "2022-06-01") is None
       and hole["data"][0]["y"][-1] == 0.75, "an old gap is disclosed and the file is still saved")
 check(not ask(FULL.replace("5.3,1.27,1.62,", "5.3,1.27,,"), {"view": "common"})[0].get("notes"), "the other breakdown is unaffected")
 
 # ---- a gap measured from another average is not labelled 2017-2019
-for text, what in ((FULL.replace(BASE, BASE.replace("1.83", "2.03")), "another average"),
-                   (FULL.replace(",2018-05-01,1.5,1.83,2.1,0,2,1.8,0,0,0,0,0,0,0,0,0\n", ""), "a month of 2017-2019 missing")):
-    moved, saved = ask(text, {"view": "sectors", "range": "3Y"})
+def higher(row, by=0.2):
+    """The row with its gap and its goods contribution counted from an average this much lower."""
+    cells = row.split(",")
+    for i in (5, 8):
+        cells[i] = f"{float(cells[i]) + by:.2f}"
+    return ",".join(cells)
+
+
+shifted = HEAD + "".join(map(higher, ROWS.values()))
+for text, what in ((shifted, "another average"), (FULL.replace(ROWS["2018-05-01"], ""), "a month of 2017-2019 missing")):
+    moved, saved = ask(text, {"view": "sectors"})
     check(moved["status"] == "partial" and saved == 0 and moved["summary"]["gap"] is None
           and all(v is None for t in moved["data"] for v in t["y"]) and moved["summary"]["mct"] == 3.34, f"{what}: no contributions")
 
@@ -124,9 +170,12 @@ upstream("", "an empty file")
 upstream("<html>unavailable</html>", "a web page")
 upstream(HEAD, "headings only")
 upstream(FULL.replace("Goods,Services ex. housing,Housing,", "Services ex. housing,Goods,Housing,"), "reordered sectors")
-upstream(FULL.replace("2.96,3.34,3.73,1.51", "3.34,3.73,2.96,1.51"), "reordered band")
+for order in itertools.permutations(range(4)):
+    if order != (0, 1, 2, 3):
+        upstream(swap(FULL, order), f"MCT columns in the order {order}")
 upstream(FULL + OCT26, "a month listed twice")
 upstream(FULL.replace("2026-10-01", "10/1/2026"), "another date format")
+upstream(FULL.replace("2026-10-01", "2026-10-15"), "a date inside the month")
 upstream(FULL.replace("0.2,-0.13\n", "0.2\n"), "a short row")
 
 refused("mct_inflation", {"view": "supercore"}, "input")

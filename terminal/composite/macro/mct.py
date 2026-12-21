@@ -6,8 +6,9 @@
                   common:  the same contributions, each split into its common and its sector-specific part.
 
 The file heads four columns with the same name, "MCT": the low end of the band, the estimate, the high end, and the
-estimate minus its 2017-2019 average. They are told apart by their order and checked by their arithmetic on every
-download, so a reordered file is refused instead of being drawn under the wrong names.
+estimate minus its 2017-2019 average. They are told apart by their order and checked on every download: the estimate lies
+inside the band, and minus the fourth column it gives the same average every month. A reordered file fails one of the two
+and is refused instead of being drawn under the wrong names.
 """
 
 import csv
@@ -33,6 +34,7 @@ BASE_YEARS = ("2017", "2019")
 # Every column is rounded to 0.01 on its own. The most a complete month was off, 1960 to October 2026 (802 months):
 # 0.01 for the estimate minus its average, 0.03 for the three sectors, 0.09 for the six parts.
 GAP_TOL = 0.02
+AVERAGE_SPAN = 0.05                 # the estimate minus the gap spans 0.01 in the right order, 0.29 or more in any other
 STACK_TOL = {"sectors": 0.05, "common": 0.12}
 
 
@@ -44,9 +46,24 @@ def _bad(what):
     return C.CompositeError(f"The New York Fed's core trend inflation file {what}.", kind="upstream")
 
 
+def _months(rows):
+    """Every month from the first to the last one listed, ISO."""
+    if not rows:
+        return []
+    day, last, out = dt.date.fromisoformat(min(rows)), dt.date.fromisoformat(max(rows)), []
+    while day <= last:
+        out.append(day.isoformat())
+        day = C.minus_months(day, -1)
+    return out
+
+
+def _blank(day):
+    return {"date": day, **dict.fromkeys(FIELDS), **{group: [None] * len(names) for group, names in GROUPS.items()}}
+
+
 def parse(text):
     """CSV text -> months in date order: {date, lower, mct, upper, gap, headline, core, sectors: [3], common: [6]}.
-    A breakdown that does not add up to the published gap is blanked for that month."""
+    A breakdown that does not add up to the published gap is blanked for that month; a month the file skips is a blank row."""
     try:
         table = list(csv.reader(io.StringIO(text.lstrip("\ufeff")), strict=True))
     except csv.Error:
@@ -70,7 +87,10 @@ def parse(text):
         if None not in (row["lower"], row["mct"], row["upper"]) and not row["lower"] <= row["mct"] <= row["upper"]:
             raise _bad("no longer lists the band around the estimate in the usual order")
         rows[row["date"]] = row
-    history = [rows[day] for day in sorted(rows)]
+    implied = [r["mct"] - r["gap"] for r in rows.values() if None not in (r["mct"], r["gap"])]
+    if implied and max(implied) - min(implied) > AVERAGE_SPAN:
+        raise _bad("no longer lists the estimate and its gap from the average in the usual order")
+    history = [rows.get(day) or _blank(day) for day in _months(rows)]
     base = [r["mct"] for r in history if BASE_YEARS[0] <= r["date"][:4] <= BASE_YEARS[1]]
     average = sum(base) / 36 if len(base) == 36 and None not in base else None
     for r in history:
@@ -98,6 +118,12 @@ def _download():
     if any(None in last[group] for group in GROUPS):
         C.note_partial(["the newest sector contributions"])
     return history
+
+
+def _when(rows, missing):
+    """"2024-03" or "3 months from 2024-03": the rows for which missing(row) holds (None when none do)."""
+    months = [r["date"][:7] for r in rows if missing(r)]
+    return None if not months else months[0] if len(months) == 1 else f"{len(months)} months from {months[0]}"
 
 
 def _change(rows, months):
@@ -164,20 +190,22 @@ def mct_inflation(view="trend", range="10Y", **_):
         band = f" (68% band {last['lower']:.2f}–{last['upper']:.2f}%)" if None not in (last["lower"], last["upper"]) else ""
         moves = [f"{label} {summary[key]:+.2f} pp" for label, key in (("1M", "chg_1m"), ("12M", "chg_12m")) if summary[key] is not None]
         text = " | ".join([f"{month}  MCT {last['mct']:.2f}%{band}", *moves])
+        when = _when(rows, lambda r: None in (r["lower"], r["mct"], r["upper"]))
+        if when:
+            notes.append(f"The file has no estimate or band for {when}: left blank.")
     else:
         traces = _stack(rows, dates, view)
         layout.update(barmode="relative", bargap=0)
         layout["yaxis"].update(ticksuffix=" pp", zeroline=True, zerolinecolor=C.INK["muted"])
         text = f"{month}  MCT {last['mct']:.2f}%" + (f", {last['gap']:+.2f} pp from its 2017–2019 average" if last["gap"] is not None else "")
-        gaps = [r["date"][:7] for r in rows if None in r[view]]
-        if gaps:
-            when = gaps[0] if len(gaps) == 1 else f"{len(gaps)} months from {gaps[0]}"
+        when = _when(rows, lambda r: None in r[view])
+        if when:
             notes.append(f"Contributions left blank for {when}: missing, or they do not add up to the published gap.")
     layout["annotations"] = [C._note(text)]
     return {"data": traces, "layout": layout, "summary": summary, "notes": notes, "sources": [SOURCE], "as_of": last["date"],
             "units": {**dict.fromkeys(("mct", "lower", "upper", "headline", "core"), "pct"),
                       **dict.fromkeys(("gap", "chg_1m", "chg_12m", "contributions"), "pp")},
-            "convention": "MCT: the persistent part of monthly core PCE inflation, percent (not a 12-month rate). Contributions: percentage "
-                          "points of the MCT minus its 2017–2019 average. The whole history is re-estimated at each release, so changes "
-                          "compare months within the latest estimate.",
+            "convention": "MCT: the persistent part of monthly core PCE inflation, percent at an annual rate (not a 12-month rate). "
+                          "Contributions: percentage points of the MCT minus its 2017–2019 average. The whole history is re-estimated at "
+                          "each release, so changes compare months within the latest estimate.",
             "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": rng}}

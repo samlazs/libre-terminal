@@ -779,8 +779,8 @@ def _plumbing():
            "chart", "/x/ofr_fsi", [_p("view", "Attribution", "categories", "Group contributions by category or region.", typ="tabs",
                                        options=[{"label": "Categories", "value": "categories"}, {"label": "Regions", "value": "regions"}])],
            "Risk", ["OFR"], w=40, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
-        _w("x_mct_inflation", "Core trend inflation (NY Fed MCT)", "Multivariate Core Trend: the persistent part of monthly core PCE inflation, percent, "
-           "with its 68% probability band beside 12-month headline and core PCE. Sector views show what goods, services ex. housing and housing add to the "
+        _w("x_mct_inflation", "Core trend inflation (NY Fed MCT)", "Multivariate Core Trend: the persistent part of monthly core PCE inflation, percent "
+           "at an annual rate, with its 68% probability band beside 12-month headline and core PCE. Sector views show what goods, services ex. housing and housing add to the "
            "gap from the 2017–2019 average, in percentage points. Monthly, the business day after the PCE release; the whole history is re-estimated each "
            "time. Not an official estimate of the New York Fed or the FOMC.",
            "chart", "/x/mct_inflation", [_p("view", "View", "trend", "The trend with its band, contributions by sector, or each sector split into its "
