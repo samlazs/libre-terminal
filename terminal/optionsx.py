@@ -347,7 +347,7 @@ def gex(symbol="SPY", expiry="monthly", today=None, **_):
     out = {"data": traces, "layout": lay, "sources": sources, "results": results, "convention": conv,
            "summary": {"spot": spot, "max_pain": mp, "net_gex_mn": round(total, 1), "expiries": exps,
                        "oi_coverage_pct": coverage, "oi_sources": counts}}
-    as_of = quote or C.newest_date(r["traded"] for r in use) or C.newest_date(r["traded"] for r in rows)
+    as_of = quote or _latest_time(use, "traded") or _latest_time(rows, "traded")
     if as_of:
         out["as_of"] = as_of
     else:

@@ -53,6 +53,8 @@ with patch.object(C, "fetch", side_effect=fetch) as download, patch.object(C, "c
           "inclusive ranks count tied VVIX and the longer SKEW history")
     check(tail["data"][1]["x"][0] == "1990-01-02" and tail["data"][1]["yaxis"] == "y2"
           and tail["layout"]["yaxis2"]["side"] == "right", "independent tail histories and scales")
+    check(tail["layout"]["margin"]["r"] == 48 and tail["layout"]["yaxis"]["tickfont"]["color"] == C.PALETTE[0]
+          and tail["layout"]["yaxis2"]["tickfont"]["color"] == C.PALETTE[1], "tail axis space and tick colors")
     check(tail["units"] == {"vvix": "index", "skew": "index", "vvix_pct": "pct", "skew_pct": "pct"}, "tail units")
     check(tail["sources"] == C.static_sources("vol_regime", {"view": "tail"}) and download.call_count == 6,
           "fetch and cite only the two tail indices")
@@ -63,12 +65,66 @@ for close, regime in (("30", "Backwardation"), ("20.29", "Flat"), ("20.291", "Ba
             patch.dict(FILES, VIX=FILES["VIX"].replace("17.39", close)):
         check(C.dispatch("vol_regime", {})["summary"]["regime"] == regime, "classify before rounding")
 
+
+def outage(url, *, parse):
+    if url == f"{BASE}{missing}_History.csv":
+        raise C.CompositeError("Cboe unavailable", kind="upstream")
+    return fetch(url, parse=parse)
+
+
+for view, missing, expected in (("term", "VIX6M", ["VIX/VIX3M", "VIX9D/VIX"]),
+                                ("term", "VIX", ["VIX3M/VIX6M"]),
+                                ("tail", "SKEW", ["VVIX"]), ("tail", "VVIX", ["SKEW"])):
+    C.reset_runtime_caches()
+    with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=outage):
+        result = C.dispatch("vol_regime", {"view": view})
+        check(result["status"] == "partial" and f"Cboe {missing}" in " ".join(result["notes"]),
+              f"identify the missing {missing} history")
+        check([t["name"] for t in result["data"]] == expected, f"keep usable traces without {missing}")
+        check(not list(C.CACHE_DIR.glob("*.json")), "never persist partial prices")
+        if view == "tail":
+            check(result["layout"]["yaxis"]["title"]["text"] == expected[0] and "yaxis2" not in result["layout"],
+                  "a lone tail series uses its own scale")
+        elif missing == "VIX":
+            check("regime" not in result["summary"] and result["data"][0]["mode"] == "markers",
+                  "a secondary ratio alone does not determine the regime")
+        else:
+            check(result["summary"]["regime"] == "Contango", "the primary slope survives a VIX6M outage")
+
+C.reset_runtime_caches()
+with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=fetch), \
+        patch.dict(FILES, VVIX="DATE,VVIX\n12/17/2026,90\n"):
+    point = C.dispatch("vol_regime", {"view": "tail"})
+    check(point["data"][0]["mode"] == "markers" and point["data"][0]["y"] == [90]
+          and point["summary"]["vvix_pct"] == 100, "single close visible with inclusive rank")
+
+C.reset_runtime_caches()
+with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=fetch), \
+        patch.dict(FILES, VIX=FILES["VIX"].replace("12/18/2026", "12/15/2026")):
+    staggered = C.dispatch("vol_regime", {"range": "MAX"})
+    check_as_of("vol_regime", staggered, "2026-12-18")
+    check(staggered["status"] == "partial" and not list(C.CACHE_DIR.glob("*.json")), "retry staggered histories")
+    check([t["x"][-1] for t in staggered["data"]] == ["2020-03-16", "2026-12-17", "2026-12-18"]
+          and staggered["summary"]["regime"] == "Backwardation"
+          and "2020-03-16 | Backwardation" in staggered["layout"]["annotations"][0]["text"], "date each latest same-day ratio")
+
+C.reset_runtime_caches()
+with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=fetch), \
+        patch.dict(FILES, SKEW=FILES["SKEW"] + "2026-12-18,145\n"):
+    staggered = C.dispatch("vol_regime", {"view": "tail"})
+    check_as_of("vol_regime", staggered, "2026-12-18")
+    check(staggered["status"] == "partial" and staggered["summary"]["vvix"] == 90
+          and staggered["summary"]["skew"] == 145 and not list(C.CACHE_DIR.glob("*.json")),
+          "tail indicators keep their own latest closes during staggered releases")
+
+# With neither VIX nor VIX3M usable, no ratio can be computed.
 for bad in ("", "<html>busy</html>", OHLC, "DATE,OPEN\n12/18/2026,12\n", OHLC + "02/30/2026,1,2,1,2\n",
             FILES["VIX"] + "12/19/2026,20,21\n", FILES["VIX"] + "12/18/2026,21,22,17,18\n",
             FILES["VIX"].replace("17.39", "NaN"), FILES["VIX"].replace("17.39", "0"),
-            FILES["VIX"].replace("12/18/2026", "12/15/2026"), FILES["VIX"].replace("03/16/2020", "03/16/20")):
+            FILES["VIX"].replace("03/16/2020", "03/16/20")):
     C.reset_runtime_caches()
-    with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=fetch), patch.dict(FILES, VIX=bad):
+    with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=fetch), \
+            patch.dict(FILES, VIX=bad, VIX3M=""):
         try:
             C.dispatch("vol_regime", {})
             check(False, "reject invalid prices")
@@ -78,7 +134,7 @@ for bad in ("", "<html>busy</html>", OHLC, "DATE,OPEN\n12/18/2026,12\n", OHLC + 
 
 C.reset_runtime_caches()
 with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=fetch), \
-        patch.dict(FILES, SKEW=FILES["SKEW"].replace("DATE,SKEW", "DATE,VVIX")):
+        patch.dict(FILES, VVIX="", SKEW=FILES["SKEW"].replace("DATE,SKEW", "DATE,VVIX")):
     try:
         C.dispatch("vol_regime", {"view": "tail"})
         check(False, "reject a mislabeled tail series")

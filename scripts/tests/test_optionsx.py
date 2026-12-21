@@ -65,6 +65,12 @@ for root in ("SPX", "NDX", "RUT", "VIX", "VIXW", "SPY"):
     expected = 7.056 if root == "SPY" else 26.403
     check(timed["results"][0]["gex_mn"] == expected, f"{root} settles at its own ET clock")
 
+intraday = [contract("SPY", 100, "call", 1000, today, last_trade_time="2026-12-18T19:30:00+00:00"),
+            contract("SPY", 100, "put", 500, today, last_trade_time="2026-12-18T15:00:00-05:00")]
+for ordered in (intraday, intraday[::-1]):
+    check(view(ordered, [], "SPY")["as_of"] == "2026-12-18T15:00:00-05:00",
+          "latest displayed trade uses the instant across offsets regardless of contract order")
+
 mixed = [contract("SPX", 90, "put", 50000, today), contract("SPXW", 100, "call", 1000, today)]
 mixed[0]["last_trade_time"] = "2026-12-18T09:00:00"
 mixed[1]["last_trade_time"] = "2026-12-18T14:30:00+00:00"
