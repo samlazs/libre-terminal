@@ -42,11 +42,11 @@ TENORS = {
     **{(name, kind, "JP"): (*range(1, 11), 15, 20, 25, 30, 40)
        for name in ("mof", "official") for kind in ("bond yields", "constant maturity")},
     **{(name, "benchmark", "SE"): (2, 5, 7, 10) for name in ("riks", "official")},
-    ("tec", "constant maturity", "FR"): (1, 2, 3, 5, 7, 10, 15, 20, 25, 30),
+    **{(name, "constant maturity", "FR"): (1, 2, 3, 5, 7, 10, 15, 20, 25, 30) for name in ("tec", "official")},
     ("norges", "generic", "NO"): (3, 5, 7, 10),
     ("norges", "zero-coupon", "NO"): (2, 10),
     ("rba", "benchmark", "AU"): (2, 3, 5, 10),
-    ("bde", "benchmark", "ES"): (1, 3, 5, 10, 15, 30),
+    **{(name, "benchmark", "ES"): (1, 3, 5, 10, 15, 30) for name in ("bde", "official")},
     **{(name, "zero-coupon", "CH"): (10,) for name in ("snb", "official")},
     ("chinabond", "government", "CN"): (1, 2, 3, 5, 7, 10, 30),
     ("mas", "dealer bid", "SG"): (2, 5, 10, 15, 20, 30, 50),
@@ -125,6 +125,8 @@ class YieldKey:
             return "long benchmark" if self.tenor == 30 else "benchmark"
         if self.country == "JP" and self.source in ("mof", "official"):
             return "semiannual constant maturity"
+        if self.country == "ES" and self.source in ("bde", "official") and self.tenor == 1:
+            return "12-month Treasury bill"
         return self.convention
 
     @property
@@ -255,6 +257,12 @@ def _se_daily(key, start, end):
     return swea_daily(key, start, end)
 
 
+def _tec_bde_daily(key, start, end):
+    from .tec_bde import daily
+
+    return daily(key, start, end)
+
+
 LOADERS: dict[tuple[str, str, str], Loader] = {
     **{(name, "par", "US"): _us_daily for name in ("treasury", "fed", "fred")},
     ("bbssy", "current issues", "DE"): _de_daily,
@@ -264,6 +272,8 @@ LOADERS: dict[tuple[str, str, str], Loader] = {
     ("boc", "bond yields", "CA"): _valet_batch,
     ("mof", "bond yields", "JP"): _mof_daily,
     ("riks", "benchmark", "SE"): _se_daily,
+    ("tec", "constant maturity", "FR"): _tec_bde_daily,
+    ("bde", "benchmark", "ES"): _tec_bde_daily,
 }
 
 
@@ -315,7 +325,7 @@ def _batch_years(loader, end, earliest):
 
 
 def _single_official(key, start, end, store):
-    source = {"CA": "boc", "JP": "mof", "SE": "riks", "CH": "snb"}[key.country]
+    source = {"CA": "boc", "JP": "mof", "SE": "riks", "CH": "snb", "FR": "tec", "ES": "bde"}[key.country]
     feed = YieldKey(source, key.convention, key.country, key.tenor)
     return _history(feed, start, end, store)
 
@@ -329,6 +339,8 @@ OFFICIAL_LOADERS = {
     ("official", "bond yields", "JP"): _single_official,
     ("official", "benchmark", "SE"): _single_official,
     ("official", "zero-coupon", "CH"): _single_official,
+    ("official", "constant maturity", "FR"): _single_official,
+    ("official", "benchmark", "ES"): _single_official,
 }
 
 
@@ -357,8 +369,7 @@ def _history(key, start, end, store):
     loader = LOADERS.get(key.feed)
     if loader is None:
         raise C.CompositeError("No daily loader for this sovereign feed.", kind="not_covered")
-    if key.source == "boc":
-        loader = _batch_years(loader, end, "2001-01-01")
-    elif key.source == "riks":
-        loader = _batch_years(loader, end, "1987-01-01")
+    earliest = {"boc": "2001-01-01", "riks": "1987-01-01", "tec": "2004-11-03", "bde": "2000-01-03"}
+    if key.source in earliest:
+        loader = _batch_years(loader, end, earliest[key.source])
     return store.history(key, start, end, loader)
