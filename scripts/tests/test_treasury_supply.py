@@ -115,6 +115,10 @@ kind, msg = failed(ts.build_ladder, [dict(r, record_date="2026-10-31") if r["sec
 check(kind == "upstream" and "2026-10-31" in msg, f"mixed statement dates are refused ({kind}: {msg})")
 kind, msg = failed(ts.build_ladder, [r for r in ROWS if r["security_class2_desc"] != "Total Treasury TIPS"], "2026-11-30")
 check(kind == "upstream" and "TIPS" in msg, f"partial subtotals missing one class are refused ({kind}: {msg})")
+kind, msg = failed(ts.build_ladder, [r for r in ROWS if r["security_class1_desc"] != BONDS], "2026-11-30")
+check(kind == "upstream" and "Bonds" in msg, f"dropping an entire class + its subtotal is refused ({kind}: {msg})")
+kind, msg = failed(ts.build_ladder, [dict(r, outstanding_amt="7800.4") if r["security_class1_desc"] == "Total Marketable" else r for r in ROWS], "2026-11-30")
+check(kind == "upstream" and "Total Marketable" in msg, f"an unreconciled Total Marketable gap is refused ({kind}: {msg})")
 kind, msg = failed(ts.build_ladder, ROWS + [row("Perpetuals", "P1", "2099-01-01", "5")], "2026-11-30")
 check(kind == "upstream" and "Perpetuals" in msg, f"an unknown class is not dropped silently ({kind}: {msg})")
 check(failed(ts.build_ladder, SUBTOTALS, "2026-11-30")[0] == "upstream", "subtotals alone are not securities")
@@ -157,13 +161,13 @@ with serve(mspd("2026-11-30", ROWS, 6, total_count=len(ROWS) + 5)):
 check(kind == "upstream" and "expected rows" in msg, f"truncated MSPD pagination refused ({kind}: {msg})")
 
 fresh()
-oct_rows = [r for r in ROWS if r["security_class2_desc"] != "BILL30" and not r["security_class1_desc"].startswith("Bills")] + [
-    row(BILLS, "BILLO", "2026-10-31", "800"), row(BILLS, "Total Unmatured Treasury Bills", "null", "800"), row(BILLS, "Total Treasury Bills", "null", "800")]
+oct_rows = [r for r in ROWS if r["security_class2_desc"] != "BILL30" and not r["security_class1_desc"].startswith("Bills") and r["security_class1_desc"] != "Total Marketable"] + [
+    row(BILLS, "BILLO", "2026-10-31", "800"), row(BILLS, "Total Unmatured Treasury Bills", "null", "800"), row(BILLS, "Total Treasury Bills", "null", "800"),
+    row("Total Marketable", "null", "null", "6400.0")]
 with serve(mspd("2026-10-31", oct_rows, 5)):
     out = C.dispatch("treasury_maturity_wall", {})
 check_as_of("treasury_maturity_wall", out, "2026-10-31", "statement of October")
-# 5500 of the other classes + 800; parts 800 + 5500 + 50 matured + 50 FFB = 6400 against the fixture's 7100.4: said, not hidden
-check(out["metrics"]["total_unmatured_bn"] == 6.3 and any("+0.700 bn unexplained" in n for n in out["notes"]), "a gap to Total Marketable is stated")
+check(out["metrics"]["total_unmatured_bn"] == 6.3 and out["reconciliation"]["difference_bn"] == 0.0, "reconciled October statement")
 
 for body, what in (("html_body", "a web page"), ({"error": "Invalid Query Param"}, "an error object"), ({"data": []}, "no rows"), ("http5xx", "HTTP 5xx")):
     fresh()
@@ -188,7 +192,7 @@ T3_HEAD = [("Table 3: U.S. Treasury Securities Held by Foreign Residents 1/",), 
            ("Country", "Country Code", "Date", "Holdings"), ("country", "country_code", "date") + ts.TIC3_FIELDS]
 T3_ROWS = [
     ("Japan", "42609", "2026-10", "1094000", "11365", "1065079", "14817", "17690", "28921", "-3452"),
-    ("Japan", "42609", "2026-09", "1063100", "1", "2", "3", "4", "5", "6"),
+    ("Nippon", "42609", "2026-09", "1063100", "1", "2", "3", "4", "5", "6"),                                # renamed prior month, same code 42609
     ("Japan", "42609", "2025-10", "1199967", "8655", "1064882", "6747", "560", "135085", "1908"),
     ("Japan", "42609", "2025-09", "999999", "1", "2", "3", "4", "5", "6"),                                  # 13 months back: not used
     ("United Kingdom", "13005", "2026-10", "944946", "-15659", "830524", "-24514", "16354", "114422", "8855"),
@@ -271,7 +275,19 @@ for body, what in (("http5xx", "down"), (tsv(*T3_HEAD, *[r for r in T3_ROWS if l
     jp = out["results"][0]
     check(jp["holdings_bn"] == 1094.0 and jp["share_pct"] == 11.73 and jp["net_bn"] is None and jp["st_holdings_bn"] is None
           and any(n.startswith("Flows, valuation changes") for n in out["notes"]), f"table 3 {what}: flows blank with a note")
-    check(what != "down" or out["status"] == "partial", f"table 3 {what}: status {out['status']}")
+    check(out["status"] == "partial", f"table 3 {what}: status {out['status']}")
+
+# table 5 Grand Total n.a. falls back per-month to table 3 code 99996 in Totals tab; summary with zero aggregates fails
+fresh()
+with serve({r"slt_table5\.txt": T5.replace("Grand Total\t9326.0", "Grand Total\tn.a."), r"slt_table3\.txt": T3}):
+    s_fb = C.dispatch("tic_foreign_holders", {"view": "summary"})
+check(s_fb["results"][0]["country"] == "Grand Total" and s_fb["results"][0]["holdings_bn"] == 9326.013, "Totals tab falls back per month to table 3 99996")
+fresh()
+t5_no_agg = tsv(*T5_HEAD, T5_ROWS[0], T5_ROWS[1])
+t3_no_agg = tsv(*T3_HEAD, T3_ROWS[0])
+with serve({r"slt_table5\.txt": t5_no_agg, r"slt_table3\.txt": t3_no_agg}):
+    kind, _ = failed(C.dispatch, "tic_foreign_holders", {"view": "summary"})
+check(kind == "upstream", f"summary with zero aggregate rows refused ({kind})")
 
 # no Grand Total: shares blank; a changed unit or layout, a web page or an outage: an error, never misread figures
 fresh()

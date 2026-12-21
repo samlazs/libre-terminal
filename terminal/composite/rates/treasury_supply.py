@@ -138,16 +138,19 @@ def build_ladder(rows, record_date):
         said = unmatured.get(cls)
         said = whole if said is None else said               # TIPS and most months' FRNs have one total line only
         if said is None:
-            if has_any_subtotal and amt > 0:
+            if has_any_subtotal:
                 raise C.CompositeError(f"The public debt statement of {asof} is missing its {cls} subtotal.", kind="upstream")
             unchecked.append(cls)
             continue
-        if abs(said - amt) > RECONCILE_MN:
+        if abs(said - amt) > RECONCILE_MN + 1e-6:
             raise C.CompositeError(f"The {cls} of {asof} add up to ${amt / 1e3:,.1f} bn, not the ${said / 1e3:,.1f} bn the statement "
                                    "gives: the month looks incomplete.", kind="upstream")
         if whole is not None:
             matured += whole - said
     gap = None if grand is None or ffb is None or unchecked else grand - total - matured - ffb
+    if gap is not None and abs(gap) > RECONCILE_MN + 1e-6:
+        raise C.CompositeError(f"The public debt statement of {asof} does not reconcile to Total Marketable (off by ${gap / 1e3:+,.3f} bn).",
+                               kind="upstream")
     bn = lambda v: None if v is None else round(v / 1e3, 3)  # noqa: E731
     return {
         "as_of": asof_iso, "cusips": len(seen),
@@ -329,13 +332,16 @@ def parse_table3(text, keep=13):
         raise C.CompositeError("TIC table 3 has no rows right now.", kind="upstream")
     newest = max(ln[2] for ln in data)
     oldest = months_before(newest, keep - 1)
-    rows = {}
+    by_code = {}
     for ln in data:
         if ln[2] >= oldest:
             code = ln[1]
-            canon = SUMMARY_CODES.get(code) or _name(ln[0])
-            r = rows.setdefault(canon, {"code": code, "months": {}})
-            r["months"][ln[2]] = {f: tic_num(ln[i]) for f, i in pos.items()}
+            rec = by_code.setdefault(code, {"code": code, "name": "", "name_month": "", "months": {}})
+            if ln[2] >= rec["name_month"]:
+                rec["name"] = SUMMARY_CODES.get(code) or _name(ln[0])
+                rec["name_month"] = ln[2]
+            rec["months"][ln[2]] = {f: tic_num(ln[i]) for f, i in pos.items()}
+    rows = {rec["name"]: {"code": rec["code"], "months": rec["months"]} for rec in by_code.values() if rec["name"]}
     return {"month": newest, "rows": rows}
 
 
@@ -381,6 +387,7 @@ def tic_foreign_holders(view="major"):
             notes.append("Flows, valuation changes and the short-term split are blank: TIC table 3 did not answer.")
         flows = {n: (r["months"].get(month) or {}) for n, r in t3.items()}
         if t3 and not any(flows.values()):
+            C.note_partial([f"TIC table 3 ({month} flows)"])
             notes.append(f"Flows, valuation changes and the short-term split are blank: TIC table 3 has no figures for {month} yet.")
         names = [n for n in held if not _AGGREGATE.match(n)]
         sources = [SRC_TIC5, SRC_TIC3]
@@ -396,15 +403,19 @@ def tic_foreign_holders(view="major"):
         whole = _bn((t3[GRAND]["months"].get(month) or {}).get("for_treas_pos"))
     rows = sorted((_tic_row(n, held[n], flows.get(n, {}), whole, month) for n in names),
                   key=lambda r: (r["holdings_bn"] is None, -(r["holdings_bn"] or 0), r["country"]))
-    if not any(r["holdings_bn"] is not None for r in rows):
-        raise C.CompositeError(f"TIC gives no country holdings for {month}.", kind="upstream")
     summary = []
     for n in (GRAND, ALL_COUNTRIES, OFFICIAL, OTHER):
-        h = held.get(n) or {m: _bn(f["for_treas_pos"]) for m, f in (t3.get(n) or {"months": {}})["months"].items()}
+        t3_h = {m: _bn(f["for_treas_pos"]) for m, f in (t3.get(n) or {"months": {}})["months"].items()}
+        h = dict(t3_h)
+        for m, val in (held.get(n) or {}).items():
+            if val is not None:
+                h[m] = val
         if h.get(month) is not None:
             summary.append(_tic_row(n, h, flows.get(n, {}), whole, month))
 
     out_rows = summary if v == "summary" else rows
+    if not any(r["holdings_bn"] is not None for r in out_rows):
+        raise C.CompositeError(f"TIC gives no {'summary totals' if v == 'summary' else 'country holdings'} for {month}.", kind="upstream")
     by = {r["country"]: r["holdings_bn"] for r in summary}
     if whole is None:
         notes.append(f"Shares are blank: TIC gives no Grand Total for {month}.")
@@ -421,7 +432,7 @@ def tic_foreign_holders(view="major"):
     if any(r["holdings_bn"] is None for r in out_rows):
         notes.append("Blank = TIC gives n.a. (not zero): some countries have long-term figures only, so their total and share are blank and they are listed last.")
     return {"results": out_rows, "summary": summary, "sources": sources, "as_of": month, "view": v, "notes": notes,
-            "convention": "USD bn, end of month" + (" (holdings from table 5, $0.1 bn steps; flows from table 3, millions / 1,000)" if v in ("major", "summary") else " (table 3, millions / 1,000)")
+            "convention": "USD bn, end of month" + (" (holdings from table 5, $0.1 bn steps, with table 3 fallback where blank; flows from table 3, millions / 1,000)" if v in ("major", "summary") else " (table 3, millions / 1,000)")
                           + "; share of the Grand Total incl. international organizations; net purchases by foreigners > 0"}
 
 
