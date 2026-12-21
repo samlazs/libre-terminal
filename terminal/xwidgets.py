@@ -62,8 +62,8 @@ def _pct(field, name, tip, heat=True):
     return _col(field, name, tip=tip, formatterFn="normalizedPercent", renderFn="heat" if heat else "greenRed")
 
 
-def _bp(field, name, tip):
-    return _col(field, name, tip=tip, formatterFn="int", suffix=" bp", renderFn="greenRed")
+def _bp(field, name, tip, tenths=False):
+    return _col(field, name, tip=tip, suffix=" bp", renderFn="greenRed", **({"decimalPlaces": 1} if tenths else {"formatterFn": "int"}))
 
 
 def _yld(field, name, tip):
@@ -310,11 +310,11 @@ def widgets():
            cols=[_col("country", "Country", "text", "Click a country to load it in the country widgets on this dashboard.", pinned="left", **CLICK_COUNTRY),
                  _yld("m3", "3M", "3-month government (bill) yield from the daily curve. Rows marked monthly show the OECD's 3-month interbank rate instead (see Note): not a government yield."), _yld("y1", "1Y", "1-year yield."), _yld("y2", "2Y", "2-year yield."), _yld("y5", "5Y", "5-year yield."),
                  _yld("y10", "10Y", "10-year yield."), _yld("y30", "30Y", "30-year yield."),
-                 _bp("slope_2s10s", "2s10s", "10-year minus 2-year yield, in basis points."),
-                 _bp("y10_chg_1m", "10Y 1M chg", "Change in the 10-year yield over one month, in basis points."),
-                 _bp("y10_chg_1y", "10Y 1Y chg", "Change in the 10-year yield over one year, in basis points."),
+                 _bp("slope_2s10s", "2s10s", "10-year minus 2-year yield, in basis points.", tenths=True),
+                 _bp("y10_chg_1m", "10Y 1M chg", "Change in the 10-year yield over one month, in basis points.", tenths=True),
+                 _bp("y10_chg_1y", "10Y 1Y chg", "Change in the 10-year yield over one year, in basis points.", tenths=True),
                  _yld("market10", "10Y mkt", "CNBC's latest 10-year market yield. Its convention differs from the official 10Y, so the gap between them is not a move."),
-                 _bp("market10_chg", "Mkt chg", "Change of the market yield since CNBC's last completed close (date in 'Mkt vs'), in basis points."),
+                 _bp("market10_chg", "Mkt chg", "Change of the market yield since CNBC's last completed close (date in 'Mkt vs'), in basis points.", tenths=True),
                  _yld("policy", "Policy rate", "Central-bank policy rate (BIS)."),
                  _col("as_of", "As of", "text", "Session of the official yields."), _col("market10_at", "Mkt quoted", "text", "Time of the market yield, Montreal time."),
                  _col("market10_vs", "Mkt vs", "text", "Session of the close the market change is measured from."),

@@ -58,6 +58,7 @@ def _feed_curve(code, country, dates):
         if dates:       # used only when today's curve is OECD's too: see _same_kind
             C.partial_from(e, C.CURVE_SHORT[code] + EARLIER)
             return "oecd", monthly
+        C.partial_from(e, C.CURVE_SHORT[code])       # asked again within a minute, not in 15
         C.note_fallback(f"OECD's monthly rates for {C.COUNTRIES[country][0]}", f"{C.CURVE_SHORT[code]} did not answer ({C.kind_of(e).replace('_', ' ')})")
         return "oecd", monthly
 
@@ -378,8 +379,11 @@ G10_KEYS = ["united_states", "euro_area", "germany", "united_kingdom", "japan", 
 
 
 # Sessions a feed may be behind before its row says "older data": two by default (today's is not out yet and publishers
-# take a day). More where the publisher is slower, or where long holidays are missing from cnbc._closed.
-LATE_SESSIONS = {"bde": 4, "rba": 7, "norges": 4, "tesouro": 4, "mof": 6, "chinabond": 9, "mas": 4}
+# take a day). More where the publisher is slower, or where single holidays are missing from cnbc._closed.
+LATE_SESSIONS = {"boe": 3, "boc": 3, "riks": 3, "bde": 4, "rba": 7, "norges": 4, "tesouro": 4, "mof": 3, "chinabond": 3, "mas": 4}
+# The same around the long holidays (first and last month-day), which close these markets for up to seven weekdays.
+LONG_HOLIDAYS = {"chinabond": (9, ("01-20", "03-05"), ("05-01", "05-08"), ("10-01", "10-12")),
+                 "mof": (6, ("01-01", "01-08"), ("04-29", "05-10"), ("09-17", "09-28"), ("12-30", "12-31"))}
 _CODES = {name: cc for cc, name in COUNTRY_KEYS.items()} | {"euro_area": "DE"}
 
 
@@ -388,6 +392,13 @@ def sessions_behind(country, day, today):
     last = dt.date.fromisoformat(day)
     days = (last + dt.timedelta(days=i) for i in range(1, (today - last).days + 1))
     return sum(not cnbc._closed(_CODES.get(country, ""), d) for d in days)
+
+
+def is_late(src, country, day, today):
+    """Whether a feed is further behind than its publisher normally is."""
+    most, *spans = LONG_HOLIDAYS.get(src, (0,))
+    usual = LATE_SESSIONS.get(src, 2)
+    return C.sessions_behind(country, day, today) > (most if any(a <= today.isoformat()[5:] <= b for a, b in spans) else usual)
 
 
 def _bp(new, old):
@@ -407,7 +418,9 @@ def _with_market(rows):
             # _collect keeps the cleaning notes of two years of bars off a board that shows none of them
             bars = C._collect(lambda: cnbc.history(q.key, (today - dt.timedelta(days=30)).isoformat(), (today + dt.timedelta(days=1)).isoformat()))
             return country, q.change(bars.value if isinstance(bars, C.Partial) else bars)
-        except C.CompositeError:
+        except C.CompositeError as e:
+            if q.key.country != "NZ":       # its closes carry ambiguous dates and are always refused: no use asking again
+                C.partial_from(e, "CNBC's daily closes (market changes)")
             return country, None      # the quote stands without a change
 
     def run():
@@ -431,19 +444,19 @@ def global_yields(countries="", source="official", **_):
     def run():
         today = C._today()
         keys = [k for k, v in C.COUNTRIES.items() if v[1] != "oecd"]          # the rest come from the OECD block below
-        # Beside the curves, so that one slow source cannot use up the time of all the others.
-        with C.cf.ThreadPoolExecutor(max_workers=2) as ex:
-            policy, monthly = ex.submit(C._policy_series), ex.submit(C.rates_by_country)
-            latest = C.curves(keys, benchmarks=True)
         past = {}
-        for h in ("1M", "1Y"):        # one date per call: each source then returns its curve closest to that date
-            try:
-                old = C.curves(keys, [C.horizon_date(today, h)], benchmarks=True)
-                for c in keys:
-                    if _same_kind(old, c, latest.get("__src__", {}).get(c, C.COUNTRIES[c][1])):
-                        past.setdefault(c, {}).update(old.get(c, {}))
-            except C.CompositeError as e:
-                C.partial_from(e, f"curves of {h} ago (change columns)")
+        # Policy and monthly rates load beside all the curves, so that a slow one of them cannot use up their time.
+        with C.cf.ThreadPoolExecutor(max_workers=2) as ex:
+            policy, monthly = (ex.submit(_within, 40, fn) for fn in (C._policy_series, C.rates_by_country))
+            latest = C.curves(keys, benchmarks=True)
+            for h in ("1M", "1Y"):        # one date per call: each source then returns its curve closest to that date
+                try:
+                    old = C.curves(keys, [C.horizon_date(today, h)], benchmarks=True)
+                    for c in keys:
+                        if _same_kind(old, c, latest.get("__src__", {}).get(c, C.COUNTRIES[c][1])):
+                            past.setdefault(c, {}).update(old.get(c, {}))
+                except C.CompositeError as e:
+                    C.partial_from(e, f"curves of {h} ago (change columns)")
         try:
             pol = policy.result()                # daily where current: a decision this month is the rate shown
         except C.CompositeError as e:
@@ -475,7 +488,7 @@ def global_yields(countries="", source="official", **_):
             if ser:
                 row["policy"], row["policy_as_of"] = ser[-1][1], ser[-1][0]      # the BIS series date of that rate
             row["age"] = (today - dt.date.fromisoformat(d)).days
-            row["_late"] = C.sessions_behind(c, d, today) > LATE_SESSIONS.get(src, 2)
+            row["_late"] = is_late(src, c, d, today)
             row["freq"] = "daily" + (" (interpolated)" if src == "tesouro" else "")
             rows.append(row)
         # Countries with no daily curve, or one that stopped before the newest month: fall back to the monthly OECD 3M / 10Y rates.
@@ -537,6 +550,9 @@ def global_yields(countries="", source="official", **_):
     want = G10_KEYS if str(countries or "").strip().lower() == "g10" else C._split(countries)
     if want:
         out = dict(out, results=[r for r in out["results"] if r["key"] in want])
+        if not out["results"]:
+            known = [C.COUNTRIES[k][0] for k in want if k in C.COUNTRIES]
+            raise C.CompositeError(f"No yields for {', '.join(known)} just now." if known else "Unknown country: " + ", ".join(want), kind="upstream" if known else "input")
     notes, quotes = [], {}
     if source == "auto":
         rows, quotes = _with_market(out["results"])

@@ -185,7 +185,8 @@ try:
             check(got.value["france"] == {"2026-11-01": [(0.25, 2.3), (10.0, 4.7)]} and got.value["__src__"]["france"] == "oecd"
                   and got.fallbacks == ["OECD's monthly rates for France used instead: Banque de France did not answer (upstream)"],
                   f"a failed feed: OECD's month under its own name ({got.fallbacks})")
-            check(not got.value["singapore"] and got.missing == ["Singapore"], "no monthly rates for Singapore: a missing part")
+            check(not got.value["singapore"] and set(got.missing) == {"Banque de France", "Singapore"} and got.short,
+                  "both are asked again soon, not in 15 minutes")
             out = c.yield_curves(country="france", compare="1M")
             check([t["name"] for t in out["data"]] == ["France (monthly 2026-11: 3M and 10Y only)", "France 1M ago (2026-10-01)"] and out["data"][0]["mode"] == "markers",
                   "the fallback counts back from its own month and draws no line")

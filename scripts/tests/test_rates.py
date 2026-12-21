@@ -2,6 +2,8 @@
 months, and Global Yields ages monthly rows by their real date. All expected values below are worked out by hand."""
 
 import datetime as dt
+import threading
+import time
 
 from _common import check, done
 
@@ -92,13 +94,18 @@ finally:
 # ---- Global Yields: daily rows against their own calendar, German current issues, dates and CNBC kept apart
 from unittest.mock import patch  # noqa: E402
 
-from composite.rates import cnbc  # noqa: E402
+from composite.rates import cnbc, curves  # noqa: E402
 from composite.rates.sovereign import Observation, YieldSeries  # noqa: E402
 
 MON = dt.date(2026, 12, 21)
 check(c.sessions_behind("united_states", "2026-12-18", MON) == 1, "Friday to Monday: one session")
 check(c.sessions_behind("germany", "2026-04-02", dt.date(2026, 4, 7)) == 1, "Thursday to the Tuesday after Easter: one session")
 check(c.sessions_behind("norway", "2026-12-16", MON) == 3 and c.sessions_behind("japan", "2026-12-22", MON) == 0, "Wednesday to Monday: three. A date ahead of here: none")
+
+late = lambda src, country, day, now=MON: curves.is_late(src, country, day, now)  # noqa: E731
+check(not late("treasury", "united_states", "2026-12-17") and late("treasury", "united_states", "2026-12-16"), "two sessions behind is usual, three is not")
+check(not late("boe", "united_kingdom", "2026-12-17", dt.date(2026, 12, 22)) and not late("boc", "canada", "2026-10-08", dt.date(2026, 10, 13)), "Bank of England on Tuesday, Canada after Thanksgiving")
+check(late("chinabond", "china", "2026-12-08") and not late("chinabond", "china", "2026-09-30", dt.date(2026, 10, 9)), "China: nine sessions are late in December, not after the October holiday")
 
 NOW = {"united_states": ("treasury", "2026-12-18", {2: 4.81, 10: 4.98}), "germany": ("bbssy", "2026-12-18", {2: 3.03, 10: 3.2, 30: 3.66}),
        "switzerland": ("snb", "2026-12-16", {10: 0.57}), "spain": ("bde", "2026-12-15", {5: 3.186, 10: 3.661}),
@@ -143,6 +150,28 @@ try:
         check(g["united_states"]["policy_as_of"] == "2026-12-15" and out["yield_as_of"] == "2026-12-18", "yield and policy dates apart")
         out = world("switzerland,italy", policy="2026-12-19")
         check((out["as_of"], out["yield_as_of"]) == ("2026-12-16", "2026-12-16"), "dates after the filter: the U.S. figures no longer count")
+        for asked, kind in (("atlantis", "input"), ("italy", "upstream")):
+            try:
+                world(asked)
+                raise AssertionError("an empty board passed for an answer")
+            except c.CompositeError as e:
+                check(c.kind_of(e) == kind, f"{asked}: {kind}")
+        slow = threading.Event()
+
+        def hang(**_):
+            slow.wait(5)
+            raise c.CompositeError("OECD timed out", kind="timeout")
+
+        def past_first(countries, dates=None, us_source="auto", benchmarks=False):
+            if dates and dates[0] == dt.date(2025, 12, 21):
+                slow.set()          # the monthly rates answer only after the last of the curves was asked for
+            return book(countries, dates, us_source, benchmarks)
+        c.reset_runtime_caches()
+        with patch.object(c, "rates_by_country", hang), patch.object(c, "curves", past_first), patch.object(c, "_policy_series", bank):
+            started = time.monotonic()
+            got = c._collect(lambda: c.global_yields())
+            check(time.monotonic() - started < 4 and {r["key"]: r for r in got.value["results"]}["united_states"]["y10_chg_1y"] == 82
+                  and got.missing == ["monthly rates (OECD)"], "OECD hangs: the change columns are there and the answer says what is not")
 
         def quote(key):
             if key.country == "ES":
@@ -162,6 +191,10 @@ try:
                   "5.016 - 4.980 = 3.6 bp since Friday's close, not today's own bar")
             check((us["y10"], us["slope_2s10s"], us["y10_chg_1y"]) == (4.98, 17, 82), "official figures are untouched by the quote")
             check("market10" not in m["spain"] and m["switzerland"]["market10"] == 5.016 and "market10_chg" not in m["switzerland"], "a missing quote or change stays blank")
+            c.reset_runtime_caches()
+            with patch.object(c, "_policy_series", bank):
+                got = c._collect(lambda: c.global_yields(source="auto"))
+            check(got.missing == ["CNBC's daily closes (market changes)"], "and the answer says why the change is missing")
             check((out["as_of"], out["yield_as_of"]) == ("2026-12-21", "2026-12-18") and out["sources"][-1]["name"] == "CNBC", "the quote dates the answer, not the yields")
         with patch.object(cnbc, "quote", side_effect=c.CompositeError("down", kind="upstream")):
             out = world(source="auto")

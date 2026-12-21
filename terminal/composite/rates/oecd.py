@@ -186,14 +186,14 @@ def _rate_rows(imm, short, long_):
         l, s = fresh.get("y10"), fresh.get("m3")
         if l and s:
             if abs((dt.date.fromisoformat(l[-1][0][:10]) - dt.date.fromisoformat(s[-1][0][:10])).days) <= 45:
-                row["slope"] = round((l[-1][1] - s[-1][1]) * 100)
+                row["slope"] = round((l[-1][1] - s[-1][1]) * 100, 1)
             else:
                 notes.append("no slope: 10Y and 3M from different months")
         if l:
             for field, months in (("y10_chg_1y", 12), ("y10_chg_1m", 1)):
                 old = C._month_ago(l, months)      # by date, so a gap in the series cannot shift it
                 if old is not None:
-                    row[field] = round((l[-1][1] - old) * 100)
+                    row[field] = round((l[-1][1] - old) * 100, 1)
         row["note"] = "; ".join(notes)
         rows.append(row)
     return rows
