@@ -175,7 +175,9 @@ def run_path(route, params, paths, fixings, policy):
     saved = pp._fred_last
     try:
         pp._fred_last = fixings.get
-        with patch(C, api=api, _policy_series=lambda: policy):
+        calendars = {"USD": [("2026-10-29", "2026-12-10"), ("2026-12-10", "2027-01-28"), ("2027-01-28", "2027-03-18")],
+                     "GBP": [("2026-11-05", "2026-12-17"), ("2026-12-17", "2027-02-04"), ("2027-02-04", "2027-03-19")]}
+        with patch(C, api=api, _policy_series=lambda: policy), patch(pp.ois_calendar, periods=calendars.__getitem__):
             return C.dispatch(route, dict(params, today=TODAY))
     finally:
         pp._fred_last = saved
