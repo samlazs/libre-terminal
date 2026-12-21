@@ -105,6 +105,29 @@ with patch.object(yield_store, "today", return_value=today), patch.object(C, "_t
     limited(calls[0], 90)
 
 
+def check_year_notes(read):
+    batch = C._collect(lambda: read("2018-01-01", "2019-12-31"))
+    check(isinstance(batch, C.Partial) and len(batch.blanked) == 1 and len(batch.value.rows) == 2,
+          "one implausible yield across two years")
+    first = C._collect(lambda: read("2018-01-01", "2018-12-31"))
+    second = C._collect(lambda: read("2019-01-01", "2019-12-31"))
+    check(not isinstance(first, C.Partial) and first.rows == batch.value.rows[:1],
+          "the first sealed year carries no later blanking note")
+    check(isinstance(second, C.Partial) and second.blanked == batch.blanked
+          and second.value.rows == batch.value.rows[1:], "the affected year retains its own note on disk")
+
+
+samples = [("2018-01-03", 0.2), ("2019-01-03", 55), ("2019-01-04", 0.4)]
+with patch.object(C, "fetch", return_value=[{"date": d, "value": v} for d, v in samples]) as get:
+    check_year_notes(lambda lo, hi: load("SE5Y", lo, hi))
+    check(get.call_count == 1, "one SWEA response across both years")
+valet = {"observations": [{"d": d, "BD.CDN.5YR.DQ.YLD": {"v": str(v)}} for d, v in samples]}
+with patch.object(C, "_download", return_value=json.dumps(valet).encode()) as get:
+    check_year_notes(lambda lo, hi: load_yield("YIELD:CA5Y", lo, hi, source="official", convention="benchmark",
+                                               store=yield_store.YieldStore()))
+    check(get.call_count == 1, "one Valet response across both years")
+
+
 def stamp(day):
     return (dt.date.fromisoformat(day) - dt.date(1970, 1, 1)).days * 86400000
 
@@ -124,11 +147,18 @@ with patch.object(yield_store, "today", return_value=today), patch.object(C, "fe
         Observation("2025-12-15", -0.01), Observation("2026-12-14", 0.485)), "only actual r10 sessions")
     check(not load("CH10Y", end="2025-12-14", source="snb").rows and fetch.call_count == 1
           and fetch.call_args.args[0] == SNB, "no invented back history")
+    fetch.return_value = {"r10": spot + [[stamp(f"2026-12-0{i}"), float(v)]
+                                         for i, v in enumerate(("nan", "inf", "-inf"), 1)]}
+    clean = force(lambda: load("CH10Y"))
+    check(not clean.stale and clean.rows == ch.rows and fetch.call_count == 2,
+          "non-finite SNB spots leave valid sessions intact")
     fetch.return_value = {"r10": [spot[0]]}
     rolled = force(lambda: load("CH10Y"))
     check(rolled.rows == ch.rows[1:], "expired dates leave the rolling window on refresh")
     fetch.return_value = {"sarh": spot}
     stale = force(lambda: load("CH10Y"))
     check(stale.stale and stale.rows == rolled.rows and stale.saved_at == rolled.saved_at, "dated SNB fallback")
+    empty = load("CH10Y", end="2025-12-14")
+    check(empty.stale and not empty.rows and empty.saved_at == rolled.saved_at, "empty stale range keeps its age")
 
 done("Nordic and Swiss")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 import re
 import time
@@ -13,7 +14,7 @@ from typing import ClassVar
 
 import composite as C
 
-from .curve_sources import _boc_daily, _mof_daily
+from .curve_sources import BOC_SERIES, _mof_daily, _VALET
 
 # The BIS policy area in curve_sources.COUNTRIES is not a country identifier (e.g. XM).
 COUNTRY_KEYS = {
@@ -228,6 +229,26 @@ def _uk_daily(key, start, end):
     return daily(key, start, end)
 
 
+def _valet_batch(key, lo, hi):
+    """Keep outliers dated until the corresponding year collects its own notes."""
+    code = next(s for s, tenor in BOC_SERIES.items() if tenor == key.tenor)
+    raw = C._download(f"{_VALET}{code}/json?start_date={lo}&end_date={hi}", 60)
+    try:
+        rows = json.loads(raw)["observations"]
+        if not isinstance(rows, list):
+            raise ValueError("Expected Valet observations")
+        for row in rows:
+            day, cell = row["d"], row[code]["v"]
+            if cell in ("", None):
+                continue
+            value = C.num(cell)
+            if not lo <= day <= hi or value is None:
+                raise ValueError("Invalid Valet observation")
+            yield Observation(day, value)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise C.CompositeError("Unexpected Bank of Canada benchmark response.", kind="upstream") from exc
+
+
 def _se_daily(key, start, end):
     from .nordic_swiss import swea_daily
 
@@ -240,7 +261,7 @@ LOADERS: dict[tuple[str, str, str], Loader] = {
     ("bbsis", "zero-coupon", "DE"): _de_daily,
     ("boe", "zero-coupon", "UK"): _uk_daily,
     ("boe", "par", "UK"): _uk_daily,
-    ("boc", "bond yields", "CA"): _boc_daily,
+    ("boc", "bond yields", "CA"): _valet_batch,
     ("mof", "bond yields", "JP"): _mof_daily,
     ("riks", "benchmark", "SE"): _se_daily,
 }
@@ -286,7 +307,9 @@ def _batch_years(loader, end, earliest):
                 error = exc
                 raise
             loaded = True
-        return (row for row in years.get(lo[:4], ()) if lo <= row.date <= hi)
+        # Band inside this year's YieldStore._fetch so its notes travel only with that partition.
+        return (row for row in years.get(lo[:4], ())
+                if lo <= row.date <= hi and C.banded("yield_pct", row.yield_pct) is not None)
 
     return partition
 

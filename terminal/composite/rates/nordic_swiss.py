@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 import time
 
 import composite as C
@@ -25,10 +26,10 @@ def swea_daily(key, lo, hi):
             day = row["date"]
             session_date(day)
             if lo <= day <= hi and row["value"] is not None:
-                if C.num(row["value"]) is None:
+                value = C.num(row["value"])
+                if value is None:
                     raise ValueError("Invalid SWEA yield")
-                if (value := C.banded("yield_pct", row["value"])) is not None:
-                    yield Observation(day, value)
+                yield Observation(day, value)
     except (TypeError, ValueError, KeyError) as exc:
         raise C.CompositeError("Unexpected Riksbank benchmark response.", kind="upstream") from exc
 
@@ -41,7 +42,7 @@ def _snb_window(key):
             if type(stamp) is not int or stamp % 86400000:
                 raise ValueError("Expected a UTC midnight in milliseconds")
             day = dt.date(1970, 1, 1) + dt.timedelta(days=stamp // 86400000)
-            if raw is None:
+            if raw is None or (isinstance(raw, float) and not math.isfinite(raw)):
                 continue
             if C.num(raw) is None:
                 raise ValueError("Invalid SNB spot yield")
@@ -66,4 +67,4 @@ def snb_history(key, start, end, store):
     stale = isinstance(result, C.Partial) and bool(result.stale)
     window = C._serve(result)
     rows = tuple(Observation(d, value) for d, value in window["rows"] if start <= d <= end)
-    return YieldSeries(key, rows, window["saved_at"] if rows else None, stale)
+    return YieldSeries(key, rows, window["saved_at"] if rows or stale else None, stale)
