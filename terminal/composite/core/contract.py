@@ -47,7 +47,7 @@ UNDATED = {
 #   us_only: U.S. sources (SEC, FINRA, FDIC/FFIEC, N-PORT, the Yahoo option chain); a non-U.S. listing answers not_covered.
 #   set: a closed list of choices (coins, currency pairs, central banks, CUSIPs); anything else answers an input error.
 COVERAGE = {
-    **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "correlation", "earnings", "earnings_history",
+    **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "correlation", "portfolio_stress", "earnings", "earnings_history",
                      "earnings_reports", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
@@ -295,6 +295,43 @@ COLUMNS["market_scatter"] = {
 }
 
 
+_SELKIE_TIC_COLUMNS = {
+    "holdings": ("usd_bn", "TIC monthly total Treasury holdings"),
+    "long_term": ("usd_bn", "TIC reported long-term Treasury holdings"),
+    "short_term": ("usd_bn", "TIC reported short-term Treasury holdings"),
+    "share": ("pct", "percentage of total foreign Treasury holdings"),
+    "change_mom": ("usd_bn", "change in holdings over exactly one month; not net purchases"),
+    "change_yoy": ("usd_bn", "change in holdings over exactly twelve months; not net purchases"),
+    "net_sales": ("usd_bn", "reported net US sales to foreign residents"),
+}
+COLUMNS["treasury_monitor"] = _SELKIE_TIC_COLUMNS
+COLUMNS["treasury_monitor_summary"] = _SELKIE_TIC_COLUMNS
+
+# Direct Hyperliquid API: percentages are percentage points, notionals are USD.
+COLUMNS["hyperliquid_market"] = {
+    "mark": ("usd", "mark price"), "oracle": ("usd", "oracle price"),
+    "oi_usd": ("usd", "base open interest times mark price"), "volume_usd": ("usd", "24-hour notional volume"),
+    "funding_pct": ("pct", "hourly funding percent"), "premium_pct": ("pct", "premium index percent"),
+}
+COLUMNS["hyperliquid_funding"] = {"funding_pct": ("pct", "hourly funding percent")}
+COLUMNS["hyperliquid_whales"] = {
+    **{k: ("usd", "tracked cohort only") for k in ("long_usd", "short_usd", "net_usd", "long_pnl", "short_pnl")},
+    **{k: ("count", "tracked cohort only") for k in ("wallets", "long_count", "short_count")},
+    "observed_short_days": ("days", "consecutive observed UTC days; not continuous exposure"),
+}
+COLUMNS["hyperliquid_history"] = {**COLUMNS["hyperliquid_whales"]}
+COLUMNS["portfolio_stress"] = {
+    **{k: ("pct", "Stress-window percent or historical loss percentage") for k in ("return_pct", "max_dd", "vol", "cagr", "var95", "es95", "contribution")},
+    **{k: ("ratio", "Dimensionless stress-window statistic") for k in ("sharpe", "sortino", "calmar", "correlation")},
+    "trough": ("date", "Maximum drawdown trough close"), "recovery_days": ("days", "Calendar days from peak to recovery"),
+}
+COLUMNS["hyperliquid_asset"] = {**{k: ("usd", "Perpetual candle price") for k in ("open", "high", "low", "close")}, "volume": ("count", "Base asset units")}
+COLUMNS["hyperliquid_positions"] = {
+    **{k: ("usd", "reported position value or price") for k in ("notional", "pnl", "entry", "liquidation")},
+    "leverage": ("x", "reported leverage setting"),
+}
+
+
 def column_unit(view: str, column: str) -> tuple[str, str | None] | None:
     """(unit, convention) declared for a view's column, or None when the view does not declare it."""
     return (COLUMNS.get(view) or {}).get(column)
@@ -538,9 +575,9 @@ DEFAULT_BUDGET_S = 40
 SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC...), files, options chains
 _SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
-               "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
+               "correlation", "portfolio_stress", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders",
-               "bank_ndfi_mix", "bank_securitizations")
+               "bank_ndfi_mix", "bank_securitizations", "treasury_monitor", "treasury_monitor_summary", "hyperliquid_whales", "hyperliquid_positions", "hyperliquid_combined", "hyperliquid_liquidation")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices", "mbs_pricer")
 ROUTE_BUDGETS = {

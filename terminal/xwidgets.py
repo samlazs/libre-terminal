@@ -609,6 +609,8 @@ def widgets():
     out.extend(_plumbing())
     out.extend(_sec_events())
     out.extend(_credit())
+    out.extend(_selkie_treasury())
+    out.extend(_selkie_hyperliquid())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 
@@ -686,6 +688,7 @@ def _stage3():
     import optionsx
     import risk
     import valuation
+    import stress_test as stress
     rng = _p("range", "Window", "1Y", "Look-back window.", typ="tabs", options=[{"label": k, "value": k} for k in risk.RANGES])
     frq = _p("freq", "Frequency", "auto", "Auto: daily when every symbol closes in the same market, else Friday closes (mixed time zones, FX, crypto).", options=risk.FREQ_OPTIONS)
     risk_cols = [_col("symbol", "Symbol", "text", pinned="left", **OPEN_SYMBOL),
@@ -696,6 +699,20 @@ def _stage3():
                  _col("ret_1y", "Return", tip="Price change over the window (distributions not included), percent.", decimalPlaces=1, suffix="%"),
                  _col("periods", "Periods", tip="Return periods used (common dates).", formatterFn="int", hide=True)]
     return [
+        _w("x_portfolio_stress", "Selkie Portfolio Stress Test", "Historical normalized investment paths, drawdowns, correlations and portfolio risk. Choose up to 60 tickers; weights and dates are shared across analysis modes.", "chart", "/x/portfolio_stress",
+           [_p("symbols", "Tickers", "SPY,BTC-USD", "Comma-separated Yahoo tickers (up to 60). The first ticker is the rolling-correlation benchmark."),
+            _p("weights", "Weights (%)", "", "Blank = equal weight; otherwise one percentage per ticker, totaling 100."),
+            _p("scenario", "Scenario", "covid", options=stress.PRESET_OPTIONS),
+            _p("start", "Start override", None, "Override preset start; required for Custom.", typ="date"),
+            _p("end", "End override", None, "Override preset end; required for Custom.", typ="date"),
+            _p("baseline", "Baseline start", None, "Pre-crisis start; blank = three years before scenario.", typ="date"),
+            _p("capital", "Initial value", "100"),
+            _p("rebalance", "Rebalance", "hold", options=[{"label":"Buy and hold","value":"hold"},{"label":"Monthly","value":"monthly"},{"label":"Every period","value":"each"}]),
+            _p("basis", "Return basis", "price", options=[{"label":"Price","value":"price"},{"label":"Total return","value":"total"}]),
+            _p("freq", "Frequency", "daily", options=[{"label":"Daily common closes","value":"daily"},{"label":"Weekly common closes","value":"weekly"}]),
+            _p("analysis", "Analysis", "performance", options=[{"label":v,"value":k} for k,v in stress.MODES.items()]),
+            _p("rolling", "Rolling periods", "30", options=[{"label":v,"value":v} for v in ("30","60","90")])],
+           "Risk", YAHOO, w=40, h=32, raw=True, refetch=3600000, runButton=True),
         _w("x_correlation", "Cross-asset correlation", "Correlation of returns between the symbols over the window: daily on common dates when all close in one market, "
            "else Friday closes (mixed time zones, FX, crypto), as the note says.", "chart", "/x/correlation",
            [_p("symbols", "Symbols", risk.DEFAULT, "Yahoo Finance tickers, comma separated (up to 20)."), frq],
@@ -915,4 +932,95 @@ def _credit():
                  _col("dpd30_89_pct", "30-89 days", tip="Past due 30-89 days, percent of principal.", **pct),
                  _col("dpd90_pct", "90+ days", tip="Past due 90 days or more, percent of principal.", **pct),
                  _col("chargeoff_ann_pct", "Net charge-offs", tip="Charge-offs minus recoveries, year to date annualized, percent of principal.", **pct)]),
+    ]
+
+
+def _selkie_treasury():
+    """Selkie Research: TIC holdings and reported transactions."""
+    groups = [{"label": label, "value": key} for key, label in
+              (("hubs", "European financial centres"), ("global", "Global comparison"), ("regions", "Europe and world"))]
+    metrics = [{"label": label, "value": key} for key, label in
+               (("holdings", "Holdings"), ("share", "Foreign share"), ("change_yoy", "12M holdings change"), ("net_sales", "Reported purchases"))]
+    return [
+        _w("x_treasury_monitor", "Foreign Treasury holdings — Selkie Research",
+           "US Treasury TIC monthly holdings and reported transactions. Custodial country is not ultimate beneficial ownership. Holdings changes are not purchases.",
+           "chart", "/x/treasury_monitor",
+           [_p("group", "Countries", "hubs", typ="tabs", options=groups),
+            _p("metric", "Metric", "holdings", typ="tabs", options=metrics),
+            _p("since", "Start year", "2015")],
+           "Rates", ["U.S. Treasury TIC"], w=40, h=24, raw=True, refetch=3600000,
+           strip=[{"param": "group", "kind": "param"}, {"param": "metric", "kind": "param"}]),
+        _w("x_treasury_monitor_summary", "Foreign Treasury holdings — latest report",
+           "Country and regional positions, holdings changes, share of all reported foreign holdings and reported net purchases, USD billions unless noted.",
+           "table", "/x/treasury_monitor_summary", [], "Rates", ["U.S. Treasury TIC"], w=40, h=18,
+           refetch=3600000, cols=[
+               _col("country", "Reporting location", "text", pinned="left"),
+               _col("date", "Month end", "text"),
+               _col("holdings", "Holdings (USD bn)", decimalPlaces=2),
+               _col("long_term", "Long-term (USD bn)", decimalPlaces=2),
+               _col("short_term", "Short-term (USD bn)", decimalPlaces=2),
+               _col("share", "Foreign share (%)", decimalPlaces=2, suffix="%"),
+               _col("change_mom", "1M change (USD bn)", decimalPlaces=2, renderFn="greenRed"),
+               _col("change_yoy", "12M change (USD bn)", decimalPlaces=2, renderFn="greenRed"),
+               _col("net_sales", "Net purchases (USD bn)", decimalPlaces=2, renderFn="greenRed"),
+           ]),
+    ]
+
+
+def _selkie_hyperliquid():
+    coins = [{"label": coin, "value": coin} for coin in ("BTC", "ETH", "SOL", "HYPE")]
+    coin = [_p("coin", "Coin", "BTC", typ="tabs", options=coins)]
+    source = ["Hyperliquid"]
+    return [
+        _w("x_hyperliquid_market", "Hyperliquid perpetuals — market snapshot",
+           "Direct mainnet market context. Open interest in USD, hourly funding and 24-hour volume.",
+           "table", "/x/hyperliquid_market", [], "Crypto", source, w=40, h=12, refetch=60000, cols=[
+               _col("coin", "Coin", "text", pinned="left"),
+               _col("mark", "Mark (USD)", decimalPlaces=2), _col("oracle", "Oracle (USD)", decimalPlaces=2),
+               _col("oi_usd", "Open interest (USD)"), _col("volume_usd", "24h volume (USD)"),
+               _col("funding_pct", "Hourly funding (%)", decimalPlaces=5, suffix="%"),
+               _col("premium_pct", "Premium (%)", decimalPlaces=4, suffix="%"),
+           ]),
+        _w("x_hyperliquid_funding", "Hyperliquid — 7-day funding history",
+           "Observed hourly funding; positive funding means longs pay shorts.",
+           "chart", "/x/hyperliquid_funding", coin, "Crypto", source, w=40, h=18,
+           raw=True, refetch=300000, strip=[{"param": "coin", "kind": "param"}]),
+        _w("x_hyperliquid_whales", "Hyperliquid — tracked whale cohort",
+           "Defined wallet watchlist only; positions at least USD 1m. Streak is consecutive daily observations, not live continuous exposure.",
+           "table", "/x/hyperliquid_whales", coin, "Crypto", source, w=40, h=12, refetch=300000, cols=[
+               _col("coin", "Coin", "text"), _col("wallets", "Tracked wallets"),
+               _col("long_count", "Long positions"), _col("short_count", "Short positions"),
+               _col("long_usd", "Long notional (USD)"), _col("short_usd", "Short notional (USD)"),
+               _col("net_usd", "Net notional (USD)", renderFn="greenRed"),
+               _col("long_pnl", "Long unrealised PnL (USD)", renderFn="greenRed"),
+               _col("short_pnl", "Short unrealised PnL (USD)", renderFn="greenRed"),
+               _col("observed_short_days", "Observed net-short days"),
+           ]),
+        _w("x_hyperliquid_history", "Hyperliquid — tracked positioning history",
+           "Observed snapshots and reconciled recent-fill reconstruction kept separate. Missing days not interpolated.",
+           "chart", "/x/hyperliquid_history", coin, "Crypto", source, w=40, h=20,
+           raw=True, refetch=300000, strip=[{"param": "coin", "kind": "param"}]),
+        _w("x_hyperliquid_positions", "Hyperliquid — tracked position risk",
+           "Wallet-level entry, notional, PnL, leverage setting and estimated liquidation price. Not a complete exchange liquidation map.",
+           "table", "/x/hyperliquid_positions", coin, "Crypto", source, w=40, h=18, refetch=300000, cols=[
+               _col("wallet", "Public account", "text", pinned="left"), _col("side", "Side", "text"),
+               _col("notional", "Notional (USD)"), _col("pnl", "Unrealised PnL (USD)", renderFn="greenRed"),
+               _col("entry", "Entry (USD)", decimalPlaces=2), _col("leverage", "Leverage", suffix="x"),
+               _col("liquidation", "Est. liquidation (USD)", decimalPlaces=2),
+           ]),
+        _w("x_hyperliquid_combined", "Hyperliquid — Synchronized price, whale positioning, OI and funding",
+           "Four aligned UTC panels; observed and reconstructed positioning are distinct.", "chart", "/x/hyperliquid_combined", coin, "Crypto", source, w=40, h=36,
+           raw=True, refetch=300000, strip=[{"param":"coin","kind":"param"}]),
+        _w("x_hyperliquid_asset", "Hyperliquid — Perpetual price and volume",
+           "Completed native daily OHLCV candles.", "chart", "/x/hyperliquid_asset", coin, "Crypto", source, w=40, h=23,
+           raw=True, refetch=300000, strip=[{"param":"coin","kind":"param"}]),
+        _w("x_hyperliquid_metrics", "Hyperliquid — Whale P&L, long/short ratio and OI",
+           "Select a metric; gaps reflect missing observations.", "chart", "/x/hyperliquid_metrics", coin + [_p("metric", "Metric", "oi", typ="tabs", options=[{"label":"OI","value":"oi"},{"label":"P&L","value":"pnl"},{"label":"Long/short","value":"ratio"}])], "Crypto", source, w=40, h=20,
+           raw=True, refetch=300000, strip=[{"param":"coin","kind":"param"}]),
+        _w("x_hyperliquid_liquidation", "Hyperliquid — Tracked liquidation clusters",
+           "Estimated liquidation prices for tracked positions only; not a venue-wide map.", "chart", "/x/hyperliquid_liquidation", coin, "Crypto", source, w=40, h=18,
+           raw=True, refetch=300000, strip=[{"param":"coin","kind":"param"}]),
+        _w("x_hyperliquid_cvd", "Hyperliquid — Trade flow / CVD",
+           "Native hourly taker USD volume delta. Optional continuous collector; gaps reset cumulative series.", "chart", "/x/hyperliquid_cvd", coin, "Crypto", source, w=40, h=20,
+           raw=True, refetch=300000, strip=[{"param":"coin","kind":"param"}]),
     ]

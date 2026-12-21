@@ -348,6 +348,7 @@ _SUFFIX_UNITS = {"%": "percent", "bp": "bp", "pp": "pp", "x": "x"}
 _BOARD = {"price": "row", "chg": "row", "range52": "score", "pair_last": "row", "low52": "row", "high52": "row"}
 _RISK = {"sharpe": "ratio", "beta": "ratio", "periods": "count"}
 X_UNITS = {
+    "x_treasury_monitor_summary": {"holdings": "USD bn", "long_term": "USD bn", "short_term": "USD bn", "change_mom": "USD bn", "change_yoy": "USD bn", "net_sales": "USD bn", "share": "percent"},
     "x_watchlist": _BOARD,                  # quotes in the instrument's own unit; yield rows in percent with changes in bp
     "x_board": _BOARD,
     "x_fundamental_chart": {"revenue": "ccy mn", "operating_income": "ccy mn", "net_income": "ccy mn",
