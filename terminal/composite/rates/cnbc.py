@@ -78,9 +78,13 @@ def _pct(text):
 
 
 def _session(moment, country):
-    """Local date. A late Friday print and an early Monday one can carry a weekend date."""
-    day = moment.astimezone(ZoneInfo(_ZONES[country])).date()
-    return day + dt.timedelta(days={5: -1, 6: 1}.get(day.weekday(), 0))
+    """Local session. North America trades overnight into its next day. Elsewhere a print before 07:00, or on a
+    weekend, still belongs to the last session."""
+    local = moment.astimezone(ZoneInfo(_ZONES[country]))
+    if country in ("US", "CA"):
+        return local.date() + dt.timedelta(days={5: -1, 6: 1}.get(local.weekday(), 0))
+    day = (local - dt.timedelta(hours=7)).date()
+    return day - dt.timedelta(days=max(0, day.weekday() - 4))
 
 
 def _closed(country, day):
@@ -95,6 +99,9 @@ def _closed(country, day):
     fixed, monday = (day.month, day.day), day.weekday() == 0
     euro = country in ("DE", "FR", "IT", "ES", "NL")
     if fixed == (1, 1) or fixed == (12, 25) and country not in ("JP", "CN"):
+        return True
+    if country in ("UK", "AU", "NZ") and (  # substitutes for a holiday on a weekend
+            monday and day.month == 1 and day.day <= 3 or day.weekday() < 2 and fixed in ((12, 27), (12, 28))):
         return True
     if day == friday:
         return country not in ("JP", "CN", "KR")
@@ -172,9 +179,11 @@ def _clean(key, bars, last):
     for i, day in enumerate(days):
         open_, high, low, close = good[day]
         gaps = [close - closes[j] for j in (i - 1, i + 1) if j >= 0]
-        isolated = min(gaps) > limit or max(gaps) < -limit
+        # The last bar is only followed by a session still trading, which confirms no reversal unless it is extreme.
+        bound = 3 * limit if i == len(days) - 1 else limit
+        isolated = min(gaps) > bound or max(gaps) < -bound
         # A move that mostly lasts is news, not a stray print.
-        if isolated and abs(gaps[0] - gaps[-1]) < 0.5 * abs(gaps[0]):
+        if isolated and (gaps[0] - gaps[-1]) / gaps[0] < 0.5:
             continue
         if high - max(open_, close) > wick or min(open_, close) - low > wick:
             stray += 1

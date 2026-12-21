@@ -156,6 +156,12 @@ with patch.object(C, "_transport", side_effect=transport), patch.object(C, "_ssl
     with patch.object(cnbc.time, "time", return_value=NOW.timestamp() + 86400):
         for symbol, day in (("JP10Y", "2026-12-22"), ("CN10Y", "2026-12-21"), ("AU10Y", "2026-12-18"), ("US30Y", "2026-12-21")):
             check(cnbc.quote(key(symbol)).observation.date == day, f"{symbol} local session {day}")
+    for cc, stamp, day in (("JP", "2026-12-22T03:26:16+09:00", "2026-12-21"), ("JP", "2026-12-19T03:05:00+09:00", "2026-12-18"),
+                           ("JP", "2026-12-21T03:05:00+09:00", "2026-12-18"), ("DE", "2026-12-22T00:10:00+01:00", "2026-12-21"),
+                           ("UK", "2026-12-20T18:00:00+00:00", "2026-12-18"), ("AU", "2026-12-22T08:06:00+10:00", "2026-12-22"),
+                           ("US", "2026-12-22T03:00:00-05:00", "2026-12-22"), ("UK", "2026-07-01T07:30:00+01:00", "2026-07-01"),
+                           ("NZ", "2026-12-21T20:19:38+00:00", "2026-12-22")):
+        check(cnbc._session(dt.datetime.fromisoformat(stamp), cc).isoformat() == day, f"{cc} {stamp} is session {day}")
 
     # ---- daily bars
     reset()
@@ -201,9 +207,20 @@ with patch.object(C, "_transport", side_effect=transport), patch.object(C, "_ssl
     check(late.isoformat() in {r.date for r in rows.rows} and not notes, "a spike that mostly lasts is kept")
     rows, notes = with_bars("UK10Y", {late: bar(late, 2.99, 3.2, 3.21, 2.99)})
     check(late.isoformat() not in {r.date for r in rows.rows} and notes, "a 21 bp close that reverses at once is dropped")
+    rows, notes = with_bars("UK30Y", {late: bar(late, 3.0, 3.2, 3.21, 2.99), after: bar(after, 3.3, 3.0, 3.31, 2.99)})
+    check(late.isoformat() not in {r.date for r in rows.rows} and notes, "a reversal that overshoots is still a reversal")
+    # April 9 2025 at AU10Y: 4.206, 4.421, then 4.235 while trading. The completed close stays.
+    quotes["AU5Y"] = item("AU5Y", last="4.235%", open="4.421%", high="4.421%", low="4.23%")
+    rows, notes = with_bars("AU5Y", {d: bar(d, 4.206, 4.2, 4.22, 4.16) for d in days[:-1]}
+                            | {days[-1]: bar(days[-1], 4.421, 4.206, 4.421, 4.176)})
+    quotes["AU5Y"]["last_time"] = "2026-12-22T09:00:00.000+1100"
+    C.reset_runtime_caches()
+    check(rows.as_of == "2026-12-21" and not notes and cnbc.quote(key("AU5Y")).change(rows) == ("2026-12-21", -18.6),
+          "4.235 - 4.421 = -18.6 bp against a genuine close")
     rows, notes = with_bars("AU10Y", {late: bar(late, 3.34, 3.2, 3.34, 3.18)})
     check(late.isoformat() in {r.date for r in rows.rows} and not notes, "a 14 bp reversal is a market move")
-    for cc, closed, open_ in (("UK", "2025-08-25 2025-05-05 2025-05-26 2025-04-18 2025-04-21", "2025-05-01 2025-08-18"),
+    for cc, closed, open_ in (("UK", "2025-08-25 2025-05-05 2025-05-26 2025-04-18 2025-04-21 2026-12-28 2027-12-27 2027-12-28 2022-12-27 2022-01-03",
+                               "2025-05-01 2025-08-18 2025-12-29 2026-12-29 2026-01-05"),
                               ("DE", "2025-04-18 2025-04-21 2025-05-01 2025-12-26", "2025-08-25 2025-10-03"),
                               ("SE", "2025-04-18 2025-06-20", "2025-06-27"), ("US", "2025-11-27 2025-07-04", "2025-04-18 2025-12-26"),
                               ("JP", "2025-01-01", "2025-12-25 2025-04-18"), ("CN", "2025-01-01", "2025-12-25"),
