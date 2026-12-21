@@ -507,7 +507,7 @@ def global_yields(countries="", source="official", **_):
             month = str(o.get("as_of") or "")[:7]
             if o.get("y10") is None or have and have["as_of"][:7] >= month:
                 if have and have.get("m3") is None and o.get("m3") is not None:      # a daily curve without bills
-                    have.update(m3=o["m3"], _m3_kind="interbank", _m3_month=month)
+                    have.update(m3=o["m3"], _m3_kind="interbank", _m3_month=str(o.get("_m3_month") or month))
                 continue
                        # YYYY-MM: aged from the first of that month, never assumed recent
             try:
@@ -533,7 +533,9 @@ def global_yields(countries="", source="official", **_):
             age, late = r.pop("age"), r.pop("_late", False)
             notes = ["older data"] if late or r["freq"] == "monthly" and age > 75 else []
             if r.get("_m3_kind") == "interbank" and r.get("m3") is not None:
-                month = r.pop("_m3_month", "")
+                month = r.get("_m3_month", "")
+                if month and (C._today() - dt.date.fromisoformat(month + "-01")).days > 75:
+                    notes.append("older 3M data")
                 notes.append(f"3M = interbank rate, monthly {month}" if month else "3M = interbank rate")
             r["note"] = "; ".join(notes)
         if not rows:

@@ -71,6 +71,10 @@ with sources():
                                                {"key": "germany", "m3": 2.1, "y10": 2.65, "as_of": "2026-11-20", "freq": "daily", "_m3_kind": "interbank", "note": "3M = interbank rate, monthly 2026-10", "source": "Bundesbank (current issues)"},
                                                {"key": "japan", "m3": 0.4, "y10": 1.6, "as_of": "2026-08", "freq": "monthly", "_m3_kind": "interbank", "note": "older data; 3M = interbank rate", "source": "OECD (monthly averages)"}]}
     old = C.dispatch("country_monitor", {})
+    fresh()
+    C.global_yields = lambda **_: {"results": [{"key": "japan", "m3": 2.1, "y10": 2.9, "as_of": "2026-11-20", "freq": "daily", "_m3_kind": "interbank", "_m3_month": "2026-08",
+                                                "note": "older 3M data; 3M = interbank rate, monthly 2026-08"}]}
+    check(C.dispatch("country_monitor", {})["notes"] == ["Older 3-month and 10-year rates: Japan 3M 2026-08"], "an old 3M beside a daily 10Y is named too")
 o_us, o_de, o_jp = ({r["key"]: r for r in old["results"]}[k] for k in ("united_states", "germany", "japan"))
 check((o_us["rates_src"], o_us["rates_basis"], o_us["slope"]) == ("daily", "US Treasury (par)", 70), "a daily row: its basis, and a slope from a bill yield")
 check((o_de["rates_src"], o_de["rates_basis"]) == ("daily (3M = interbank rate, monthly 2026-10)", "Bundesbank (current issues)") and "slope" not in o_de, "a monthly interbank 3M is named and gives no slope")

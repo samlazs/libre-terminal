@@ -132,10 +132,10 @@ o = run("rate_history", {"country": "united_kingdom", "duration": "long", "sourc
         _fred_mei=lambda keys, duration, start: {"united_kingdom": ("IRLTLT01GBM156N", monthly("2024-01", "2026-09", 4.0))})
 check_as_of("rate_history", o, "2026-09-01", "OECD refused: FRED's copy, its last month")
 o = run("rate_history", {"country": "germany,italy", "start": "2024"}, _oecd_series=lambda duration: dict(OECD_LONG, Italy=monthly("2024-01", "2026-10", 3.0)),
-        _daily_10y=lambda keys, start: {"germany": ([["2024-01-02", 2.0], ["2026-11-20", 2.7]], ["bbssy"])})
+        _daily_10y=lambda keys, start: {"germany": ([["2024-01-02", 2.0], ["2026-11-20", 2.7]], ["bbssy"])}, _today=lambda: dt.date(2026, 11, 23))
 check_as_of("rate_history", o, "2026-11-20", "Germany by day, Italy by month: the newest session")
 check(o["data"][0]["name"] == "Germany  2.70% (2026-11-20, current issues)" and o["data"][1]["name"].endswith("% (monthly, 2026-10)"), "each line gives its own date")
-o = run("rate_history", {"country": "japan", "start": "2024"}, _oecd_series=busy, _daily_10y=lambda keys, start: {"japan": ([["2024-01-04", 0.6], ["2026-11-17", 1.7]], ["mof"])})
+o = run("rate_history", {"country": "japan", "start": "2024"}, _oecd_series=busy, _daily_10y=lambda keys, start: {"japan": ([["2024-01-04", 0.6], ["2026-11-17", 1.7]], ["mof"])}, _today=lambda: dt.date(2026, 11, 18))
 check_as_of("rate_history", o, "2026-11-17", "Japan by day: no monthly rate is needed")
 
 # ---------------------------------------------------------------- rates_by_country

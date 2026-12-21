@@ -94,7 +94,7 @@ finally:
 # ---- Global Yields: daily rows against their own calendar, German current issues, dates and CNBC kept apart
 from unittest.mock import patch  # noqa: E402
 
-from composite.rates import cnbc, curves  # noqa: E402
+from composite.rates import cnbc, curves, oecd  # noqa: E402
 from composite.rates.sovereign import Observation, YieldKey, YieldSeries  # noqa: E402
 
 MON = dt.date(2026, 12, 21)
@@ -125,7 +125,8 @@ def bank(policy="2026-12-15"):
 
 
 monthly = {"results": [{"country": "France", "m3": 2.3, "y10": 4.7, "as_of": "2026-11"}, {"country": "Norway", "m3": 4.4, "y10": 4.3, "as_of": "2026-11"},
-                       {"country": "Spain", "m3": 2.3, "y10": 3.9, "as_of": "2026-11"}], "sources": [c.oecd_source("long")]}
+                       {"country": "Spain", "m3": 2.3, "y10": 3.9, "as_of": "2026-09", "_m3_month": "2026-11"},
+                       {"country": "Germany", "m3": 2.1, "y10": 2.9, "as_of": "2026-08", "_m3_month": "2026-08"}], "sources": [c.oecd_source("long")]}
 
 
 def world(countries="", source="official", policy="2026-12-15"):
@@ -143,7 +144,7 @@ try:
         check(g["germany"]["source"] == "Bundesbank (current issues)" and g["germany"]["slope_2s10s"] == 17 and "y10_chg_1y" not in g["germany"],
               "Germany: 3.20 - 3.03 = 17 bp, and no change against a fitted zero-coupon curve")
         check(g["switzerland"]["y10_chg_1y"] == 19.9 and g["switzerland"]["y2"] is None and "slope_2s10s" not in g["switzerland"], "one tenor: 0.570 - 0.371 = 19.9 bp, no slope")
-        check([g[k]["note"] for k in ("united_states", "germany", "switzerland", "spain")] == ["", "", "older data", "3M = interbank rate, monthly 2026-11"],
+        check([g[k]["note"] for k in ("united_states", "germany", "switzerland", "spain")] == ["", "older 3M data; 3M = interbank rate, monthly 2026-08", "older data", "3M = interbank rate, monthly 2026-11"],
               "Friday is current on Monday, Wednesday is not. Spain publishes two sessions later")
         check((g["spain"]["m3"], g["spain"]["as_of"], g["spain"]["freq"], "slope_2s10s" in g["spain"]) == (2.3, "2026-12-15", "daily", False) and g["united_states"]["m3"] is None,
               "a daily curve without bills shows OECD's monthly 3M under its own month")
@@ -253,9 +254,36 @@ try:
         check((dots["x"], dots["line"]["dash"], dots["line"]["color"]) == (["2004-10-01"], "dot", lines["France  4.54% (2026-12-18, constant maturity)"]["line"]["color"]),
               "France before November 2004: OECD's months, dotted, and none beside the daily yields")
         check([s["name"] for s in out["sources"]] == ["US Treasury", "Banque de France", "OECD"] and out["controls"]["freq"] == "daily" and not isinstance(got, c.Partial), "sources in the order drawn")
-        check(asked and all(a[1:] == ("2000-01-01", "official") for a in asked), "the official feeds, from the year asked")
+        check(asked and all(a[2] == "official" for a in asked) and min(a[1] for a in asked) == "2000-01-01", "the official feeds, from the year asked")
+        check(sorted(a[1][:4] for a in asked if a[0] == "US") == ["2000", "2003", "2007", "2011", "2015", "2019", "2023"], "Treasury's years in blocks")
+        check(oecd._spans("treasury", "1950-01-01", "1994-05-02") == [("1991-01-01", "1994-05-02"), ("1990-01-01", "1990-12-31"), ("1950-01-01", "1989-12-31")]
+              and oecd._spans("tec", "1950-01-01", "2026-12-22") == [("1950-01-01", "2026-12-22")], "one request before 1990, and one for a feed that answers for all years")
+        real = one_feed
+
+        def slow_before_2012(symbol, start, end, **k):
+            if start < "2012":
+                raise c.CompositeError("timed out", kind="timeout")
+            return real(symbol, start, end, **k)
+        with patch("composite.rates.oecd.load_yield", slow_before_2012), patch.dict(BOOK, {"US": (("2016-01-04", 2.24), ("2026-12-18", 4.98))}):
+            out, lines, got = history(country="united_states")
+            check([len(t["x"]) for t in lines.values()] == [1, 2] and got.missing == ["US Treasury before 2015"], "older years that time out: the newer ones stand, OECD fills in, the gap is named")
+        with patch.dict(BOOK, {"NO": (("2019-01-02", 1.8), ("2026-09-10", 4.0))}), patch.dict(LONG, {"Norway": [["2018-12-01", 1.9], ["2026-09-01", 4.1], ["2026-11-01", 4.3]]}):
+            out, lines, _ = history(country="norway")
+            check(lines["Norway (OECD monthly average)"]["y"] == [1.9, None, 4.3] and "Norway  4.00% (2026-09-10, generic, older data)" in lines, "a feed that stopped: OECD's later months follow it, and the legend says so")
+        with patch.dict(BOOK, {"SG": (("2026-12-14", 2.2), ("2026-12-21", 2.15))}):
+            check("Shorter daily history: Singapore from 2026-12-14" in history(country="singapore")[0]["layout"]["annotations"][0]["text"], "a short history is explained")
+        for p, kind in (({"country": "united_states", "start": "2027"}, "input"), ({"country": "atlantis"}, "input"), ({"country": "singapore", "duration": "short"}, "not_covered"),
+                        ({"country": "spain", "source": "fred"}, "upstream")):
+            try:
+                history(**p)
+                raise AssertionError(f"{p}: no error")
+            except c.CompositeError as e:
+                check(c.kind_of(e) == kind, f"{p}: {kind}, not {c.kind_of(e)}")
+        check(len(history(country="united_states", start="0000")[1]) == 1, "an impossible year is read as the earliest one")
+        with patch.object(c, "_fred_mei", lambda keys, duration, start: {k: ("ID", [["2018-06-01", 7.0]]) for k in keys}):
+            check(list(history(country="india", duration="short")[1]) == ["India  7.00% (last 2018-06)"], "a series that ended on FRED is still measured against OECD's newest month")
         out, lines, got = history(country="spain,italy")
-        check(list(lines) == ["Italy  4.68% (monthly, 2026-10)"] and got.missing == ["Banco de España"] and "No series: Spain" in out["layout"]["annotations"][0]["text"], "Spain failed and OECD lacks it: said twice")
+        check(list(lines) == ["Italy  4.68% (monthly, 2026-10)"] and got.missing == ["Banco de España"] and "No answer just now: Spain" in out["layout"]["annotations"][0]["text"], "Spain failed and OECD lacks it: said twice")
         with patch.dict(LONG, {"Spain": [["2026-10-01", 3.9]]}):
             out, lines, got = history(country="spain")
             check(list(lines) == ["Spain  3.90% (monthly, 2026-10)"] and got.missing == ["Banco de España"]
@@ -272,7 +300,9 @@ try:
     with patch("composite.rates.oecd.load_yield", one_feed), patch.object(c, "_oecd_series", side_effect=c.CompositeError("OECD limits requests", kind="rate_limited")), \
             patch.object(c, "_fred_mei", lambda *a: {}), patch.object(c, "_today", lambda: MON):
         out, lines, got = history(country="france")
-        check(len(lines) == 1 and got.missing == ["monthly rates (OECD) before the daily yields"], "OECD refuses: the daily line stands and the gap is named")
+        check(len(lines) == 1 and got.missing == ["monthly rates (OECD) for France"], "OECD refuses: the daily line stands and the gap is named")
+        out, lines, got = history(country="france,italy", start="2010")
+        check(len(lines) == 1 and got.missing == ["monthly rates (OECD) for France, Italy"] and "No answer just now: Italy" in out["layout"]["annotations"][0]["text"], "an outage is not called a missing series")
 finally:
     c.reset_runtime_caches()
 check([s["name"] for s in c.static_sources("rate_history", {"country": "germany,italy"})] == ["Bundesbank", "OECD"]

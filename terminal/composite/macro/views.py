@@ -394,6 +394,8 @@ def country_monitor(**_):
                 dates.append(y.get("as_of"))
                 if "older data" in str(y.get("note")):
                     late.append(f"{row['country']} {y.get('as_of')}")
+                if "older 3M data" in str(y.get("note")):
+                    late.append(f"{row['country']} 3M {y.get('_m3_month')}")
                 # a sovereign slope needs a bill yield, not an interbank rate
                 if y.get("_m3_kind") != "interbank" and row["m3"] is not None and row["y10"] is not None:
                     row["slope"] = round((row["y10"] - row["m3"]) * 100)
