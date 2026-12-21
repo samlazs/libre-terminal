@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import re
+import urllib.error
 import zipfile
 from unittest.mock import patch
 
@@ -49,12 +50,13 @@ def pack(rows, head=HEAD, member="soi.tsv"):
 M = 1_000_000
 ALPHA = filing("111", "ALPHA LENDING CORP", "2026-09-30", "2026-11-05", "0000000111-26-000009", [
     line("Acme Inc. | First lien senior secured loan", 90 * M, 100 * M, 101 * M, 0.05, "2028-09-30"),
-    line("Beta LLC | Second lien term loan", 40 * M, 50 * M, 50 * M, 0.09, "2031-09-30"),
+    line("Beta LLC | Second lien term loan ($2,450 unfunded commitment) (0.50% on unfunded)", 40 * M, 50 * M, 50 * M, 0.09, "2031-09-30"),
     line("Beta LLC | Common equity", 30 * M, 10 * M),
     line("Gamma Holdings | First lien senior secured loan", 40 * M, 40 * M, 40 * M, 0.06, "2030-09-30"),
     # none of these is one more investment of its own
     line("Total Investments", 200 * M, 200 * M),
     line("Delta Corp | First lien loan - unfunded commitment", 5 * M, 5 * M),
+    line("Epsilon LLC | First lien - Undrawn", 2 * M, 2 * M),
     line("Interest rate swap | Bank", 7 * M, 7 * M),
     {B.ID: "Beta LLC | Affiliated Issuer", B.FAIR: str(70 * M)},                               # affiliate roll-forward: no cost
     line("Acme Inc. | First lien senior secured loan", 95 * M, 100 * M, ddate="2025-12-31"),   # the previous year-end
@@ -136,7 +138,9 @@ check(near(c["mark_pct"], 80) and near(c["schedule_pct"], 50) and all(c[k] is No
 s = rows["All 3 BDCs"]
 check(near(s["fair_value_bn"], 0.7) and near(s["cost_bn"], 0.745) and near(s["mark_pct"], 100 * 700 / 745) and near(s["first_lien_pct"], (65 * 200 + 90 * 400) / 600)
       and s["top10_pct"] is None, "all: sums of the reported totals; mix by fair value over the two that show one")
-check(any("total: 1." in n for n in out["notes"]) and any("2 BDCs (86% of fair value)" in n for n in out["notes"]) and any("1 older" in n for n in out["notes"]),
+check(s["spread_pct"] is None and s["maturity_years"] is None and s["due_3y_pct"] is None, "spread and maturity known for 200 of 700: no figure for all")
+check(any("total: 1." in n for n in out["notes"]) and any("(2 BDCs)" in n and "top 10 86%, mix 86%, spread 29%, maturity 29%" in n
+                                                              for n in out["notes"]) and any("1 older" in n for n in out["notes"]),
       f"left out, covered and older companies are counted ({out['notes']})")
 check(out["currency"] == "USD" and len(out["sources"]) == 2, "currency and both sources")
 got = [(u, r) for u, r, _ in asked if u.endswith(".zip")]
@@ -161,6 +165,15 @@ with sec(ranges=False, zips=dict(ZIPS, **{"2026_11": pack([]), "2026_10": pack([
 check_as_of("bdc_soi", out, "2026-06-30", "second quarter, whole files")
 check([round(r["fair_value_bn"], 3) for r in out["results"]] == [0.8, 0.5, 0.3], "both older filings, read whole")
 
+# ---- an amendment that repeats one line does not replace the filing; alone it is used
+reset()
+amended = filing("111", "ALPHA LENDING CORP", "2026-09-30", "2026-11-20", "0000000111-26-000011", [line("Acme Inc. | First lien loan", 9 * M, 9 * M)], form="10-Q/A")
+only = filing("666", "ZETA BDC", "2026-09-30", "2026-11-20", "0000000666-26-000001", [line("Xi | First lien loan", 9 * M, 9 * M)], form="10-Q/A")
+with sec(zips=dict(ZIPS, **{"2026_11": pack(amended + ALPHA + only)}), totals={**TOTALS, ("666", "2026-09-30"): (9, 9)}):
+    rows = {r["bdc"]: r for r in C.dispatch("bdc_soi", {})["results"]}
+check(rows["ALPHA LENDING CORP"]["form"] == "10-Q" and rows["ALPHA LENDING CORP"]["holdings"] == 4 and rows["ZETA BDC"]["form"] == "10-Q/A",
+      "the original schedule is kept over a partial amendment")
+
 # ---- failures: typed, and nothing half-read is saved
 for what, kw in (("a file replaced between two ranges", {"tamper": lambda a, n: n + (a > 0)}), ("no soi.tsv", {"zips": dict(ZIPS, **{"2026_11": pack([], member="x.tsv")})}),
                  ("not a ZIP", {"zips": dict(ZIPS, **{"2026_11": b"<html>" * 99})}), ("other columns", {"zips": dict(ZIPS, **{"2026_11": pack([], HEAD[1:])})}),
@@ -172,6 +185,19 @@ for what, kw in (("a file replaced between two ranges", {"tamper": lambda a, n: 
             check(False, what)
         except C.CompositeError as e:
             check(K.kind_of(e) == "upstream" and not list(C.CACHE_DIR.glob("credit_bdc_soi*")), f"{what}: an upstream error, nothing saved")
+for quarter, ok in ((3, False), (2, True)):
+    reset()
+    with sec() as wire:
+        real_answer = wire.side_effect
+        wire.side_effect = lambda req, timeout, ctx: (real_answer(req, timeout, ctx) if f"Cost/USD/CY2026Q{quarter}I" not in req.full_url
+                                                      else (_ for _ in ()).throw(urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)))
+        # one filer only at the second quarter: its frame is the lesser one
+        try:
+            with patch.object(B, "_drop_renamed", side_effect=lambda f: f):
+                got = len(C.dispatch("bdc_soi", {})["results"]) == 4
+        except C.CompositeError:
+            got = False
+    check(got == ok and bool(list(C.CACHE_DIR.glob("credit_bdc_soi*"))) == ok, f"no cost totals for Q{quarter}: {'left out' if ok else 'an error, nothing saved'}")
 reset()
 with fault("http429", retry_after=30):
     try:
@@ -193,6 +219,15 @@ keep, gap = B.reconcile(lines(*real), 100, 110)
 check(len(keep) == 2 and gap < 1e-12, "a borrower called Total ... stays when the sums agree")
 heads = [("Software", 100, 110, None), ("Software - Sigma Inc. - Term Loan", 60, 60, None), ("Software - Tau LLC - Common Stock", 40, 50, None)]
 check([x[0] for x in B.reconcile(lines(*heads), 100, 110)[0]] == [h[0] for h in heads[1:]], "an industry heading's subtotal is dropped")
+prefix = [("Tau | Loan, PIK Interest 2.30%", 73, 73, None), ("Tau | Loan, PIK Interest 2.30%, 3.75% Exit Fee", 44, 44, None), ("Phi | Loan", 5000, 5000, None)]
+check(len(B.reconcile(lines(*prefix), 5085, 5085)[0]) == 3, "a loan whose text begins another loan's is not a heading")
+nested = [("A", 100, 110, None), ("A - B", 100, 110, None), ("A - B - Sigma", 60, 60, None), ("A - B - Tau", 40, 50, None)]
+check(len(B.reconcile(lines(*nested), 100, 110)[0]) == 2, "headings inside headings are dropped, not summed twice")
+expert = [("Total Expert, Inc. | Loan", 7.397, 7.397, None), ("Federated Government Obligations Fund", 7.402, 7.402, None), ("Phi | Loan", 393, 393, None)]
+keep, gap = B.reconcile(lines(*expert), 400.397, 400.397)
+check([x[0][:5] for x in keep] == ["Total", "Phi |"] and gap < 1e-9, "the fund is dropped, not the borrower called Total of nearly the same size")
+near_enough = [("Total Safety U.S. | Loan", 6, 6, None), ("Rho | Loan", 1000, 1000, None)]
+check(len(B.reconcile(lines(*near_enough), 999, 999)[0]) == 2, "within tolerance nothing more is dropped to get closer")
 venture = [*real, ("Pi | Loan | Emerald JV LP", 30, 30, None), ("Emerald JV LP | LP interest", 10, 10, None)]
 keep, gap = B.reconcile(lines(*venture), 110, 120)
 check(len(keep) == 3 and gap < 1e-12 and keep[-1][0].startswith("Emerald JV LP"), "a venture's loan is dropped, the stake in the venture kept")
@@ -205,6 +240,10 @@ check(B._mix([("first", 80), ("equity", 5), (None, 15)], 100) is None and B._mix
 check(B._class("Preferred Freezer LLC - Term Loan", 5) is None and B._class("NMFC Senior Loan Program III LLC | Membership Interest", None) == "equity"
       and B._class("Debt Securities and Equity Securities") is None and B._class("Joint Venture [Member]") == "equity",
       "a loan to a borrower with 'Preferred' in its name is not equity; a stake in a loan fund is")
+check(B._class("NEWCRED Senior Loan Program I LLC | Membership Interest | Non-Affiliated Issuer", 72) == "equity"
+      and B._class("Preferred Freezer LLC | Term Loan | Affiliated Issuer", 5) is None and B._class("Acme | First lien | Affiliated Issuer", 5) == "first"
+      and B._class("First American Treasury Obligations Fund - Class Z Shares", None) is None and B._class("Liquidity T-Fund Institutional Shares", None) is None,
+      "what is held decides, with or without an affiliation after it; a money-market fund is not equity")
 check([B._class(t) for t in ("Second Lien Senior Secured", "One Stop 3", "Debt Securities, First Lien [Member]", "Preferred Stock", "Secured Debt")]
       == ["junior", "first", "first", "equity", None], "plain 'secured debt' is not called first lien")
 check([B.quarter_of(d) for d in ("2026-09-30", "2026-08-31", "2026-02-28", "2026-12-31", "2027-01-31", "2026-10-31")]

@@ -9,8 +9,8 @@ Two SEC sources, joined on CIK and period:
 A filing tags one investment on several axes and also tags its subtotals, a joint venture's own holdings, money-market funds,
 affiliate roll-forwards and the previous year-end. Rows count only when they are at the filing's own period, name an investment
 and carry both cost and fair value; unfunded commitments and derivatives never count. What remains must add up to the reported
-cost and fair value within RECONCILE: rows of the kinds listed in _kinds are dropped only when that makes the sums agree. Fair
-value, cost and the mark always come from the reported totals; the mix columns are blank for a schedule that does not add up.
+cost and fair value within RECONCILE: rows of the kinds listed in _kinds are dropped only as far as that needs. Fair value, cost
+and the mark always come from the reported totals; the mix columns are blank for a schedule that does not add up.
 """
 
 from __future__ import annotations
@@ -36,8 +36,11 @@ BLOCK = 4 * 1024 * 1024             # bytes per range request
 MEMBER_MAX = 600 * 1024 * 1024      # an soi.tsv longer than this is not read (113 MB in November 2026)
 DISK_TTL = 3 * 86400                # the files are monthly
 RECONCILE = 0.02
+EXACT = 0.0005                      # a gap this small is rounding: the lines are the portfolio
+SUMS = 0.005                        # a heading's subtotal equals the lines under it within this
 CLASSED = 0.90                      # share of fair value a mix column must cover
 SPREAD_COVER = 0.50                 # floating-rate share of the debt a mean spread needs
+SECTOR_COVER = 0.75                 # share of all fair value the companies behind a figure of the "All" row must hold
 FRAME_QUARTERS = 3
 
 SRC_SOI = C.src("SEC", "BDC Data Sets: schedules of investments (soi.tsv) of 10-Q and 10-K filings", INDEX)
@@ -52,17 +55,20 @@ SPREAD, MATURITY, NAV_PCT = "Investment, Basis Spread, Variable Rate", "Investme
 NEEDED = ("adsh", "cik", "name", "ddate", "qtrs", "form", "filed", "period", ID, TYPE, FAIR, COST, PRINCIPAL, SPREAD, MATURITY, NAV_PCT)
 
 _FILE = re.compile(r"/files/datastandardsinnovation/data/(?:[\w-]+/)*(\d{4})_(0[1-9]|1[0-2])_bdc\.zip", re.ASCII)
+# "First Lien Debt ($2,450 unfunded commitment)" and "Unfunded Fee Rate 0.5%" describe a funded loan
+_ASIDE = re.compile(r"(?i)\([^()]*\b(?:unfunded|undrawn|unused)\b[^()]*\)|\b(?:unfunded|undrawn|unused) fees?\b")
 _NEVER = re.compile(r"(?i)\bunfunded\b|\bundrawn\b|\bunused\b.*\bcommitment|\bforward\b.*\b(?:contract|currency)|"
                     r"\b(?:interest rate|total return|currency|credit default) swap")
 _TOTAL = re.compile(r"(?i)\b(?:sub-?\s?)?total\b(?! return)")
-_CASH = re.compile(r"(?i)cash equivalents?|money market|treasury (?:bill|fund|sweep|portfolio|obligation)|U\.?S\.? treasury|"
-                   r"government (?:fund|portfolio|money)|cash management|liquidity fund|short[- ]term invest|liquid reserves")
+_CASH = re.compile(r"(?i)cash equivalents?|money market|treasury (?:bill|fund|sweep|portfolio|obligation|money)|U\.?S\.? treasury|"
+                   r"government (?:fund|portfolio|money|obligation)|cash management|liquidity (?:t-)?fund|short[- ]term invest|liquid reserves")
 _VENTURE = re.compile(r"(?i)\b(?:JV|joint venture|loan fund|SLF|SDLP|senior loan)\b")
 _CHILD = re.compile(r"\s*[-|,–:]\s")
 _FIRST = re.compile(r"(?i)\b(?:first|1st)[- ]lien|firstlien|\b1L\b|\bFLSD|unitranche|\bone stop\b")
 _JUNIOR = re.compile(r"(?i)\b(?:second|2nd|third)[- ]lien|secondlien|\b2L\b|\bSLSD|subordinated|mezzanine|unsecured|\bjunior\b")
 _EQUITY = re.compile(r"(?i)\b(?:equity|common|preferred|warrants?|units?|shares?|stock|membership|partnership|"
                      r"(?:LLC|LP|L\.P\.|member|limited partner) interests?|joint ventures?)\b")
+_AFFILIATE = re.compile(r"(?i)\s*\|[^|]*\baffiliated? [^|]*$")          # "... | Membership Interest | Non-Affiliated Issuer"
 _DEBT = re.compile(r"(?i)\b(?:debt|loans?|revolver|notes?|bonds?)\b")
 
 
@@ -151,7 +157,7 @@ def read_zip(raw, best):
 
 
 def read_soi(lines, best):
-    """Rows of soi.tsv -> best[cik] = {key, name, form, lines, types}, for the filing with the latest (period, filing date)."""
+    """Rows of soi.tsv -> best[cik] = {key, name, form, lines, types}, for the filing with the latest period, an original before its amendments."""
     rows = csv.reader(lines, delimiter="\t")
     head = next(rows, [])
     if set(NEEDED) - set(head):
@@ -167,7 +173,7 @@ def read_soi(lines, best):
         adsh, cik, name, ddate, qtrs, form, filed, period, ident, kind, fair, cost, principal, spread, maturity, pct = (r[i] for i in pick)
         if not cik.isdigit() or not form.startswith(("10-Q", "10-K")) or not _date(period):
             continue
-        key = (period, filed, adsh)
+        key = (period, not form.endswith("/A"), filed, adsh)      # an amendment may repeat only a part: used when it is all there is
         got = best.get(cik)
         if got is None or key > got["key"]:
             got = best[cik] = {"key": key, "name": name, "form": form, "lines": [], "types": []}
@@ -176,7 +182,7 @@ def read_soi(lines, best):
         if ddate != period or qtrs != "0":
             continue
         fv, cv = C.num(fair), C.num(cost)
-        if ident and fv is not None and cv is not None and not _NEVER.search(ident) and not any(r[i] for i in others):
+        if ident and fv is not None and cv is not None and not _NEVER.search(_ASIDE.sub("", ident)) and not any(r[i] for i in others):
             got["lines"].append((ident, fv, cv, C.num(principal), C.num(spread), _date(maturity), C.num(pct)))
         elif kind and fv is not None and not any(r[i] for i in not_type):
             got["types"].append((kind, fv))
@@ -196,9 +202,14 @@ def _kinds(lines):
     n = len(ids)
     parent = [False] * n
     order = sorted(range(n), key=ids.__getitem__)
-    for a, b in zip(order, order[1:]):                 # "Software" before "Software - Acme Inc. - Term Loan": a heading's subtotal
-        if ids[b].startswith(ids[a]) and _CHILD.match(ids[b][len(ids[a]):]):
-            parent[a] = True
+    for at in range(n - 1, -1, -1):                    # "Software" before "Software - Acme Inc. - Term Loan": a heading's subtotal,
+        a, under = order[at], []                       # if it is the sum of the lines under it; inner headings come first
+        for b in order[at + 1:]:
+            if not ids[b].startswith(ids[a]):
+                break
+            if not parent[b] and _CHILD.match(ids[b][len(ids[a]):]):
+                under.append(lines[b])
+        parent[a] = bool(under) and all(abs(sum(x[k] for x in under) - lines[a][k]) <= SUMS * abs(lines[a][k]) for k in (1, 2))
     tail = [i.rsplit("|", 1)[1] if i.count("|") else "" for i in ids]
     piped = sum(1 for i in ids if "|" in i) > 0.9 * n
     # percent of net assets: a joint venture's holdings are stated against the venture's net assets, not the company's
@@ -222,17 +233,24 @@ def _kinds(lines):
 
 
 def reconcile(lines, fair, cost):
-    """(lines of the company's own portfolio, worst relative gap to the reported totals): the fewest kinds of _kinds dropped that
-    bring both sums to the reported ones, never more than needed."""
-    best = (lines, _gap(lines, fair, cost), 0)
-    kinds = _kinds(lines) if best[1] > 0.001 else {}
+    """(lines of the company's own portfolio, worst relative gap to the reported totals). The fewest kinds of _kinds are dropped that
+    make both sums EXACT, else the fewest that bring them within RECONCILE; among as many kinds, those that leave the smallest gap."""
+    start = _gap(lines, fair, cost)
+    if start <= EXACT:
+        return lines, start
+    kinds = _kinds(lines)
+    tried = [(start, 0, lines)]
     for n in range(1, len(kinds) + 1):
         for combo in itertools.combinations(kinds, n):
             keep = [x for i, x in enumerate(lines) if not any(kinds[k][i] for k in combo)]
-            gap = _gap(keep, fair, cost)
-            if gap < best[1] - 0.001:
-                best = (keep, gap, n)
-    return best[:2]
+            tried.append((_gap(keep, fair, cost), n, keep))
+    for limit in (EXACT, RECONCILE):
+        near = [t for t in tried if t[0] <= limit]
+        if near:
+            gap, _, keep = min(near, key=lambda t: (t[1], t[0]))
+            return keep, gap
+    gap, _, keep = min(tried, key=lambda t: (t[0], t[1]))
+    return keep, gap
 
 
 def _gap(lines, fair, cost):
@@ -240,13 +258,20 @@ def _gap(lines, fair, cost):
 
 
 def _class(text, owed=True):
-    """first | junior | equity, or None: text naming both a loan and shares ("Preferred Freezer LLC - Term Loan") is equity only
-    when nothing is owed on it."""
+    """first | junior | equity, or None. The last part of "Senior Loan Program I LLC | Membership Interest" says what is held; the
+    whole text decides when it does not."""
+    last = _AFFILIATE.sub("", text).rsplit("|", 1)[-1]
+    return (_named(last, owed) if last != text else None) or _named(text, owed)
+
+
+def _named(text, owed):
+    """Text naming both a loan and shares ("Preferred Freezer LLC - Term Loan") is equity only when nothing is owed on it; a
+    money-market fund's shares are cash."""
     if _FIRST.search(text):
         return "first"
     if _JUNIOR.search(text):
         return "junior"
-    return "equity" if _EQUITY.search(text) and not (owed and _DEBT.search(text)) else None
+    return "equity" if _EQUITY.search(text) and not _CASH.search(text) and not (owed and _DEBT.search(text)) else None
 
 
 def _mix(classed, total):
@@ -262,7 +287,7 @@ def _mix(classed, total):
 
 def company_row(cik, filing, reported):
     """One table row, or None without a reported fair value and cost for the filing's period."""
-    period, filed, adsh = filing["key"]
+    period, _, filed, adsh = filing["key"]
     fair, cost = reported.get("InvestmentOwnedAtFairValue"), reported.get("InvestmentOwnedAtCost")
     if not fair or not cost or fair <= 0 or cost <= 0:
         return None
@@ -310,12 +335,12 @@ def _reported(filings):
     """{(cik, period): {tag: USD}} for the filings' own period ends."""
     quarters = Counter(quarter_of(f["key"][0]) for f in filings.values())
     out: dict = {}
-    for y, q in [k for k, _ in quarters.most_common(FRAME_QUARTERS)]:
+    for at, (y, q) in enumerate(k for k, _ in quarters.most_common(FRAME_QUARTERS)):
         for tag in ("InvestmentOwnedAtFairValue", "InvestmentOwnedAtCost"):
             try:
                 got = C.fetch(FRAME.format(tag=tag, y=y, q=q), provider=sec_events.PROVIDER, parse="json", ua=sec_events.SEC_UA)
             except C.CompositeError as e:
-                if getattr(e, "http_status", None) == 404:       # no filer reported that tag for the quarter yet
+                if at and getattr(e, "http_status", None) == 404:       # no frame for a quarter few filings are at
                     continue
                 raise
             for x in (got.get("data") if isinstance(got, dict) else None) or []:
@@ -352,15 +377,21 @@ def _load():
 
 def sector_row(rows):
     """Every company added up: sums of fair value and cost; mix, spread and maturity as means by fair value of the companies that
-    show them."""
+    show them, blank when those hold less than SECTOR_COVER of all fair value."""
     fair, cost = sum(r["fair_value_bn"] for r in rows), sum(r["cost_bn"] for r in rows)
     out = dict.fromkeys(rows[0])
     out.update(bdc=f"All {len(rows)} BDCs", period=max(r["period"] for r in rows), fair_value_bn=fair, cost_bn=cost, mark_pct=100 * fair / cost,
                unrealized_bn=fair - cost)
     for k in ("first_lien_pct", "junior_pct", "equity_pct", "spread_pct", "maturity_years", "due_3y_pct"):
-        got = [(r[k], r["fair_value_bn"]) for r in rows if r[k] is not None]
-        out[k] = sum(v * w for v, w in got) / sum(w for _, w in got) if got else None
+        if _share(rows, k) >= SECTOR_COVER:
+            got = [(r[k], r["fair_value_bn"]) for r in rows if r[k] is not None]
+            out[k] = sum(v * w for v, w in got) / sum(w for _, w in got)
     return out
+
+
+def _share(rows, column):
+    """Part of all fair value held by the companies that show `column`."""
+    return sum(r["fair_value_bn"] for r in rows if r[column] is not None) / sum(r["fair_value_bn"] for r in rows)
 
 
 def bdc_soi(**_):
@@ -370,14 +401,15 @@ def bdc_soi(**_):
     as_of = max(r["period"] for r in rows)
     typical = statistics.mode(r["period"] for r in rows)
     late = sum(r["period"] < typical for r in rows)
-    shown = [r for r in rows if r["holdings"]]
-    share = 100 * sum(r["fair_value_bn"] for r in shown) / sum(r["fair_value_bn"] for r in rows)
+    shown = sum(r["holdings"] is not None for r in rows)
+    share = {k: f"{_share(rows, k):.0%}" for k in ("top10_pct", "first_lien_pct", "spread_pct", "maturity_years")}
     notes = [
         f"Fair value, cost and the mark are the totals each BDC reports for its latest quarter ({typical} for most; {late} older). Filings "
-        "arrive six weeks or more after the quarter ends and the SEC publishes them monthly, so these marks lag the market.",
-        f"Mix, top 10, spread and maturity come from the tagged schedule and are shown for {len(shown)} BDCs ({share:.0f}% of fair value) "
-        f"whose lines add up to the reported cost and fair value within {RECONCILE:.0%}; otherwise, or where a filer does not tag "
-        "the field, they are blank.",
+        "arrive about one to two months after the quarter ends and the SEC publishes them in monthly files, so these marks lag the market.",
+        f"Mix, top 10, spread and maturity need a tagged schedule whose lines add up to the reported cost and fair value within "
+        f"{RECONCILE:.0%} ({shown} BDCs) and the field tagged or named on enough of it. Share of all fair value covered: top 10 "
+        f"{share['top10_pct']}, mix {share['first_lien_pct']}, spread {share['spread_pct']}, maturity {share['maturity_years']}. The All row "
+        f"averages the BDCs that show a figure and is blank below {SECTOR_COVER:.0%}.",
         "Top 10 counts schedule lines: two loans to one borrower are two lines. A BDC's stake in a joint venture is one line, not its "
         "loans. PIK interest and non-accrual status are not shown: filers tag them too differently to compare.",
     ]
