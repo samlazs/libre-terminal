@@ -90,11 +90,10 @@ def exhibit(url):
     match = _DOC.fullmatch(url)
     if not match:
         raise C.CompositeError("Invalid filing document.", kind="input")
-    for doc in C._filing_documents(url):
-        link = doc.get("url") or ""
-        if doc.get("type") == "EX-99.1" and link.startswith(match[1]) and _DOC.fullmatch(link):
-            return {"url": link}
-    return {"url": None}
+    docs = [d for d in C._filing_documents(url)
+            if (d.get("url") or "").startswith(match[1]) and _DOC.fullmatch(d["url"])]
+    doc = C.release_exhibit(docs, url)
+    return {"url": doc["url"], "type": doc["type"]} if doc else {"url": None, "type": None}
 
 
 def decode(r) -> dict:
@@ -108,7 +107,7 @@ def decode(r) -> dict:
         "report_date": str(r.get("report_date") or "")[:10] or None,
         "form": str(r.get("report_type") or r.get("form_type") or "8-K"),
         "description": str(r.get("primary_doc_description") or r.get("description") or "").strip(),
-        **({"exhibit": "Find EX-99.1", "primary_url": r["report_url"]}
+        **({"exhibit": "Find exhibit 99", "primary_url": r["report_url"]}
            if set(items) & {"2.02", "7.01"} and _DOC.fullmatch(r.get("report_url") or "") else {}),
         "document_url": r.get("filing_detail_url") or r.get("report_url") or "",
         "accepted_date": str(r.get("accepted_date") or "") or None,

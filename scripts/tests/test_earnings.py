@@ -7,6 +7,7 @@ Expected values are worked out by hand."""
 
 import datetime as dt
 import os
+import urllib.parse
 
 from _common import check, done
 
@@ -169,6 +170,19 @@ try:
     try:
         out = c.earnings_release(symbol="NVDA")
         check(out["_frame"].startswith("/sec/filing_viewer_app?document_url=") and "q3fy27pr.htm" in out["_frame"], "latest report: the viewer opens exhibit 99.1")
+        check(out["sources"][0]["detail"].endswith("exhibit 99.1"), "the source names the exhibit shown")
+        base = "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/"
+
+        def shown(*docs):
+            c._filing_documents = lambda url: [{"type": "8-K", "url": url}] + [{"type": t, "url": n if "/" in n else base + n} for t, n in docs]
+            o = c.earnings_release(symbol="NVDA")
+            return urllib.parse.unquote(o["_frame"]).rsplit("/", 1)[1], o["sources"][0]["detail"].split("Form 8-K")[1]
+        check(shown(("EX-99", "c.htm"), ("EX-99.01", "b.htm"), ("EX-99.1", "a.htm")) == ("a.htm", ", exhibit 99.1")
+              and shown(("EX-99", "c.htm"), ("EX-99.10", "x.htm"), ("EX-99.01", "b.htm")) == ("b.htm", ", exhibit 99.01")
+              and shown(("EX-99.2", "x.htm"), ("EX-99", "c.htm")) == ("c.htm", ", exhibit 99"), "99.1, then 99.01, then a bare 99")
+        own = shown()[0]
+        check(shown(("EX-99.10", "x.htm"), ("EX-99.2", "y.htm")) == (own, "")
+              and shown(("EX-99.1", base.replace("088/", "099/z.htm"))) == (own, ""), "99.10, 99.2 or another accession: the 8-K itself")
         out = c.earnings_release(symbol="NVDA", report="2026-05-20")
         check("_frame" not in out and "No SEC earnings release" in out["_message"], "no release for that report: a message, not someone else's release")
     finally:

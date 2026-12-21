@@ -255,6 +255,33 @@ check(p8["offset"] == d8["next_offset"] and p8b["has_more"] is False and p8b["ne
 ex_at = d8["sections"][1]["offset"]
 whole = tools.read_filing(INDEX, 0, 14_000)["text"]
 check(whole[ex_at:].startswith("[Exhibit 99.1]"), "section offsets point at each document's start")
+IDX = "https://www.sec.gov/Archives/edgar/data/19617/000001961726000500/0000019617-26-000500-index.htm"
+
+
+def index_page(*docs, folder="000001961726000500"):
+    """An EDGAR index table: Seq, Description, Document, Type, Size."""
+    return "<table>" + "".join(f'<tr><td>{i}</td><td>{desc}</td><td><a href="/Archives/edgar/data/19617/{folder}/d{i}.htm">d{i}.htm</a></td>'
+                               f"<td>{kind}</td><td>4096</td></tr>" for i, (desc, kind) in enumerate(docs)) + "</table>"
+
+
+def picked(*docs, **kw):
+    primary, ex = tools._filing_links(index_page(("8-K", "8-K"), *docs, **kw), IDX)
+    return ex and (ex["type"], ex["url"].rsplit("/", 1)[1])
+
+
+check(picked(("", "EX-99"), ("", "EX-99.01"), ("", "EX-99.1")) == ("EX-99.1", "d3.htm")
+      and picked(("", "EX-99"), ("", "EX-99.10"), ("", "EX-99.01")) == ("EX-99.01", "d3.htm")
+      and picked(("", "EX-99.2"), ("", "EX-99")) == ("EX-99", "d2.htm"), "8-K exhibit: 99.1, then 99.01, then a bare 99")
+check(picked(("", "EX-99.10"), ("", "EX-99.2")) is None and picked(("EX-99.1", "EX-99.2")) is None
+      and picked(("", "EX-99.1"), folder="000001961726000501") is None, "never 99.10, 99.2, a described type or another accession")
+saved_fetch = tools.sec_fetch
+tools.sec_fetch = lambda u: index_page(("8-K", "8-K"), ("SLIDES", "EX-99")) if u == IDX else "<p>text</p>"
+try:
+    deck = tools.read_filing(IDX)
+finally:
+    tools.sec_fetch = saved_fetch
+check(deck["exhibit_type"] == "EX-99" and [x["label"] for x in deck["sections"]] == ["Form 8-K", "Exhibit 99"],
+      "a bare EX-99 is labelled Exhibit 99, not 99.1")
 for bad_page in ({"max_chars": 999}, {"max_chars": 14_001}, {"offset": -1}):
     _, bp, berr = tools.execute("sec_8k", dict({"symbol": "AAPL"}, **bad_page), tools.TurnContext("t-p", wid, port))
     check(berr and bp["error"]["kind"] == "input", f"sec_8k page bounds checked ({bad_page})")
@@ -365,7 +392,7 @@ for url in ("https://evil.example/a.htm", "http://www.sec.gov/a.htm", "https://w
     except M.QueryError as e:
         check(e.kind == "input", f"sec_fetch refuses {url} before any request")
 p, ex = tools._filing_links(PAGES[INDEX], INDEX)
-check(p.endswith("aapl-20241031.htm") and ex.endswith("a8-kex991.htm"), "index links resolved on www.sec.gov only")
+check(p.endswith("aapl-20241031.htm") and ex["url"].endswith("a8-kex991.htm"), "index links resolved on www.sec.gov only")
 res = tools.execute("sec_8k", {"symbol": "SAP.DE"}, tools.TurnContext("t", wid, port))
 check(res[2] and res[1]["error"]["kind"] == "not_covered", "sec_8k: a non-U.S. listing is not covered")
 
