@@ -107,6 +107,9 @@ PROVIDERS = {
     # Cboe daily volatility index histories, up to four files for a spot curve
     "cboe_cdn":    dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
+    # New York Fed core trend inflation (one ~70 KB CSV per monthly release)
+    "nyfed_mct":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
+                        cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
     # Treasury Office of Financial Research daily Financial Stress Index CSV
     "ofr_fsi":     dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
@@ -158,6 +161,8 @@ def provider_of(url: str) -> str:
         return "fed_z1"
     if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):
         return "nyfed_pd"
+    if host == "www.newyorkfed.org" and path.startswith("/medialibrary/research/interactives/data/mct/"):
+        return "nyfed_mct"
     if host == "www.financialresearch.gov" and path.startswith("/financial-stress-index/"):
         return "ofr_fsi"
     if host == "efts.sec.gov":

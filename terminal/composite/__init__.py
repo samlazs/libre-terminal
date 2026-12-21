@@ -359,6 +359,7 @@ _contract.COLUMNS["bank_stress_board"] = {
 LATE_VIEWS = {
     "vol_regime": ("vol_regime", "vol_regime"),
     "ofr_fsi": ("composite.macro.ofr_fsi", "ofr_fsi"),
+    "mct_inflation": ("composite.macro.mct", "mct_inflation"),
     "bank_stress": ("banks", "bank_stress"), "bank_stress_board": ("banks", "bank_stress_board"),
     "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),

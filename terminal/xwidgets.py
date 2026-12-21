@@ -761,7 +761,8 @@ def _stage3():
 
 def _plumbing():
     """Systemic-stress and market-plumbing charts (owner backlog 7): composite/rates/plumbing.py."""
-    from composite.rates import plumbing as pl        # imported late: the module imports composite
+    from composite.macro import mct                   # imported late: the modules import composite
+    from composite.rates import plumbing as pl
     return [
         _w("x_sofr_spreads", "SOFR tail vs IORB (bp)", "SOFR 99th percentile minus the interest rate on reserve balances (IORB), and minus the "
            "SOFR 1st percentile, in basis points. NY Fed SOFR percentiles against FRED IORB, matched on the same business day only: a day "
@@ -778,6 +779,13 @@ def _plumbing():
            "chart", "/x/ofr_fsi", [_p("view", "Attribution", "categories", "Group contributions by category or region.", typ="tabs",
                                        options=[{"label": "Categories", "value": "categories"}, {"label": "Regions", "value": "regions"}])],
            "Risk", ["OFR"], w=40, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_mct_inflation", "Core trend inflation (NY Fed MCT)", "Multivariate Core Trend: the persistent part of monthly core PCE inflation, percent, "
+           "with its 68% probability band beside 12-month headline and core PCE. Sector views show what goods, services ex. housing and housing add to the "
+           "gap from the 2017–2019 average, in percentage points. Monthly, the business day after the PCE release; the whole history is re-estimated each "
+           "time. Not an official estimate of the New York Fed or the FOMC.",
+           "chart", "/x/mct_inflation", [_p("view", "View", "trend", "The trend with its band, contributions by sector, or each sector split into its "
+                                            "common and sector-specific part.", typ="tabs", options=mct.VIEW_OPTIONS)],
+           "Economy", ["NY Fed"], w=40, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
         _w("x_ofr_repo", "Repo rates and volumes by segment (OFR)", "OFR Short-term Funding Monitor, U.S. Repo Markets release (preliminary): "
            "overnight/open average rate (%) or transaction volume (USD bn) in the DVP, GCF and tri-party segments. The non-centrally "
            "cleared bilateral (NCCBR) collection is not in the public API.",
