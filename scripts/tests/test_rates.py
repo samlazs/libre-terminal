@@ -70,7 +70,7 @@ last_month = c.minus_months(today, 1).strftime("%Y-%m")
 saved = c.curves, c._policy_series, c.rates_by_country
 try:
     c._cache.clear()
-    c.curves = lambda keys, dates=None, us_source="auto": {}
+    c.curves = lambda keys, dates=None, us_source="auto", benchmarks=False: {}
     c._policy_series = lambda: {}
     c.rates_by_country = lambda **_: {"results": [
         {"country": "Indonesia", "m3": 5.0, "y10": 6.5, "as_of": "2024-12"},
@@ -88,6 +88,86 @@ try:
 finally:
     c.curves, c._policy_series, c.rates_by_country = saved
     c._cache.clear()
+
+# ---- Global Yields: daily rows against their own calendar, German current issues, dates and CNBC kept apart
+from unittest.mock import patch  # noqa: E402
+
+from composite.rates import cnbc  # noqa: E402
+from composite.rates.sovereign import Observation, YieldSeries  # noqa: E402
+
+MON = dt.date(2026, 12, 21)
+check(c.sessions_behind("united_states", "2026-12-18", MON) == 1, "Friday to Monday: one session")
+check(c.sessions_behind("germany", "2026-04-02", dt.date(2026, 4, 7)) == 1, "Thursday to the Tuesday after Easter: one session")
+check(c.sessions_behind("norway", "2026-12-16", MON) == 3 and c.sessions_behind("japan", "2026-12-22", MON) == 0, "Wednesday to Monday: three. A date ahead of here: none")
+
+NOW = {"united_states": ("treasury", "2026-12-18", {2: 4.81, 10: 4.98}), "germany": ("bbssy", "2026-12-18", {2: 3.03, 10: 3.2, 30: 3.66}),
+       "switzerland": ("snb", "2026-12-16", {10: 0.57}), "spain": ("bde", "2026-12-15", {5: 3.186, 10: 3.661}),
+       "france": ("oecd", "2026-11-01", {0.25: 2.3, 10: 4.7}), "norway": ("norges", "2026-09-18", {10: 4.1})}
+OLD = {"united_states": ("fed", "2025-12-19", {2: 3.48, 10: 4.16}), "germany": ("buba", "2025-12-19", {2: 2.1, 10: 2.95}), "switzerland": ("snb", "2025-12-19", {10: 0.371})}
+
+
+def book(countries, dates=None, us_source="auto", benchmarks=False):
+    check(benchmarks, "Global Yields asks for Germany's current issues")
+    src = NOW if dates is None else OLD if dates[0] == dt.date(2025, 12, 21) else {}
+    return {**{k: {src[k][1]: sorted((float(y), v) for y, v in src[k][2].items())} if k in src else {} for k in countries},
+            "__src__": {k: src[k][0] if k in src else c.COUNTRIES[k][1] for k in countries}}
+
+
+def bank(policy="2026-12-15"):
+    return {"US": [(policy, 4.125)], "CH": [("2026-12-10", 0.25)]}
+
+
+monthly = {"results": [{"country": "France", "m3": 2.3, "y10": 4.7, "as_of": "2026-11"}, {"country": "Norway", "m3": 4.4, "y10": 4.3, "as_of": "2026-11"},
+                       {"country": "Spain", "m3": 2.3, "y10": 3.9, "as_of": "2026-11"}], "sources": [c.oecd_source("long")]}
+
+
+def world(countries="", source="official", policy="2026-12-15"):
+    c.reset_runtime_caches()
+    with patch.object(c, "_policy_series", lambda: bank(policy)):
+        return c.dispatch("global_yields", {"countries": countries, "source": source})
+
+
+try:
+    with patch.object(c, "curves", book), patch.object(c, "rates_by_country", lambda **_: monthly), patch.object(c, "_today", lambda: MON):
+        with patch.object(cnbc, "quote", side_effect=AssertionError("CNBC asked")):
+            out = world()
+        g = {r["key"]: r for r in out["results"]}
+        check(g["united_states"]["slope_2s10s"] == 17 and g["united_states"]["y10_chg_1y"] == 82, "U.S.: 4.98 - 4.81 = 17 bp, 4.98 - 4.16 = 82 bp (H.15 is the same par yield)")
+        check(g["germany"]["source"] == "Bundesbank (current issues)" and g["germany"]["slope_2s10s"] == 17 and "y10_chg_1y" not in g["germany"],
+              "Germany: 3.20 - 3.03 = 17 bp, and no change against a fitted zero-coupon curve")
+        check(g["switzerland"]["y10_chg_1y"] == 19.9 and g["switzerland"]["y2"] is None and "slope_2s10s" not in g["switzerland"], "one tenor: 0.570 - 0.371 = 19.9 bp, no slope")
+        check([g[k]["note"] for k in ("united_states", "germany", "switzerland", "spain")] == ["", "", "older data", ""],
+              "Friday is current on Monday, Wednesday is not. Spain publishes two sessions later")
+        check((g["france"]["freq"], g["france"]["as_of"], g["france"]["source"]) == ("monthly", "2026-11", "OECD (monthly averages)"), "a failed feed is a labelled monthly row")
+        check((g["norway"]["freq"], g["norway"]["y10"]) == ("monthly", 4.3) and g["spain"]["freq"] == "daily", "a feed that stopped in September gives way to November's average")
+        check(g["united_states"]["policy_as_of"] == "2026-12-15" and out["yield_as_of"] == "2026-12-18", "yield and policy dates apart")
+        out = world("switzerland,italy", policy="2026-12-19")
+        check((out["as_of"], out["yield_as_of"]) == ("2026-12-16", "2026-12-16"), "dates after the filter: the U.S. figures no longer count")
+
+        def quote(key):
+            if key.country == "ES":
+                raise c.CompositeError("No quote", kind="upstream")
+            return cnbc.Quote(key, Observation("2026-12-21", 5.016, quote_ts="2026-12-21T17:05:00-05:00"), "Test", "1")
+
+        def bars(key, start, end):
+            if key.country == "CH":
+                raise c.CompositeError("No bars", kind="upstream")
+            return YieldSeries(key, (Observation("2026-12-17", 4.9), Observation("2026-12-18", 4.98), Observation("2026-12-21", 5.01)))
+
+        with patch.object(cnbc, "quote", quote), patch.object(cnbc, "history", bars):
+            out = world(source="auto")
+            m = {r["key"]: r for r in out["results"]}
+            us = m["united_states"]
+            check((us["market10"], us["market10_chg"], us["market10_vs"], us["market10_at"]) == (5.016, 3.6, "2026-12-18", "2026-12-21 17:05 EST"),
+                  "5.016 - 4.980 = 3.6 bp since Friday's close, not today's own bar")
+            check((us["y10"], us["slope_2s10s"], us["y10_chg_1y"]) == (4.98, 17, 82), "official figures are untouched by the quote")
+            check("market10" not in m["spain"] and m["switzerland"]["market10"] == 5.016 and "market10_chg" not in m["switzerland"], "a missing quote or change stays blank")
+            check((out["as_of"], out["yield_as_of"]) == ("2026-12-21", "2026-12-18") and out["sources"][-1]["name"] == "CNBC", "the quote dates the answer, not the yields")
+        with patch.object(cnbc, "quote", side_effect=c.CompositeError("down", kind="upstream")):
+            out = world(source="auto")
+            check(out["notes"] == ["CNBC market yields are not available just now: official yields only"] and out["as_of"] == "2026-12-18", "CNBC down: official yields and a note")
+finally:
+    c.reset_runtime_caches()
 
 # ---- Rate History: a series that ended long ago says so in its legend instead of passing for today's level
 saved = c._oecd_series

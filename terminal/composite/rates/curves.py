@@ -44,7 +44,7 @@ def _us_curve(dates, us_source):
 def _feed_curve(code, country, dates):
     """(source, curves) of a daily feed. OECD's monthly rates stand in, under their own name, when it fails."""
     try:
-        got = _within(40, lambda: C._nearest(C._src_feed(code, dates), dates))
+        got = _within(25, lambda: C._nearest(C._src_feed(code, dates), dates))
         if got or dates:
             return code, got
         raise C.CompositeError(f"{C.CURVE_SHORT[code]} has no recent yields.", kind="upstream")
@@ -56,23 +56,24 @@ def _feed_curve(code, country, dates):
         return "oecd", monthly
 
 
-def curves(countries, dates=None, us_source="auto"):
+def curves(countries, dates=None, us_source="auto", benchmarks=False):
     """{country: {iso_date: [(maturity_years, rate_pct), ...]}} ; dates=None means latest.
     out["__src__"] = {country: source code actually used} (the U.S. falls back from Treasury to the Fed route and FRED,
-    or uses FRED when us_source="fred"; a daily feed that fails falls back to OECD's monthly rates)."""
+    or uses FRED when us_source="fred"; a daily feed that fails falls back to OECD's monthly rates).
+    benchmarks=True reads Germany's current issues (2, 5, 10 and 30 years) instead of its fitted zero-coupon curve."""
     countries = [c for c in dict.fromkeys(countries) if c in C.COUNTRIES]
     if not countries:
         raise C.CompositeError("Choose at least one country: " + ", ".join(C.COUNTRIES))
     dates = sorted(set(dates)) if dates else None
     us_source = "fred" if us_source == "fred" else "auto"
-    key = ("curves", tuple(sorted(countries)), tuple(d.isoformat() for d in dates) if dates else None, us_source)
+    key = ("curves", tuple(sorted(countries)), tuple(d.isoformat() for d in dates) if dates else None, us_source, bool(benchmarks))
 
     def run():
         out, errors = {c: {} for c in countries}, []
         used = {c: C.COUNTRIES[c][1] for c in countries}
 
         def one(c):
-            src = C.COUNTRIES[c][1]
+            src = "bbssy" if benchmarks and c == "germany" else C.COUNTRIES[c][1]
             if src == "treasury":
                 used[c], got = _us_curve(dates, us_source)
                 return got
@@ -85,7 +86,7 @@ def curves(countries, dates=None, us_source="auto"):
                 return C._nearest(C._src_oecd(c), dates, max_gap=45)
             return C._nearest(C.HIST_SOURCES[src](), dates)
 
-        with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
+        with C.cf.ThreadPoolExecutor(max_workers=8) as ex:
             futs = {ex.submit(one, c): c for c in countries}
             for f in C.cf.as_completed(futs):
                 c = futs[f]
@@ -351,24 +352,75 @@ def _curve_table(c, horizons, source):
 G10_KEYS = ["united_states", "euro_area", "germany", "united_kingdom", "japan", "canada", "switzerland", "australia", "new_zealand", "sweden", "norway"]
 
 
-def global_yields(countries="", **_):
-    """Sovereign yields by country and maturity, with slope, 10Y changes and the policy rate. countries="g10" (or a
-    list of keys) keeps those rows: the Overview card showed 42 rows and pushed Market News down to two headlines (review G2)."""
+# Sessions a feed may be behind before its row says "older data": two by default (today's is not out yet and publishers
+# take a day). More where the publisher is slower, or where long holidays are missing from cnbc._closed.
+LATE_SESSIONS = {"bde": 4, "rba": 7, "norges": 4, "tesouro": 4, "mof": 6, "chinabond": 9, "mas": 4}
+_CODES = {name: cc for cc, name in COUNTRY_KEYS.items()} | {"euro_area": "DE"}
+
+
+def sessions_behind(country, day, today):
+    """Sessions after `day` up to today: weekdays, less the main closures of that market."""
+    last = dt.date.fromisoformat(day)
+    days = (last + dt.timedelta(days=i) for i in range(1, (today - last).days + 1))
+    return sum(not cnbc._closed(_CODES.get(country, ""), d) for d in days)
+
+
+def _bp(new, old):
+    return round((new - old) * 100, 1)
+
+
+def _with_market(rows):
+    """(rows, quotes): CNBC's 10-year yield and its change since the last completed close, in columns of their own."""
+    shown = {r["key"] for r in rows}
+    keys = {COUNTRY_KEYS[cc]: YieldKey(source, kind, cc, 10) for (source, kind, cc) in FEED_TENORS if source == "cnbc" and COUNTRY_KEYS[cc] in shown}
+    quotes = {c: q[10] for c, q in C.market_quotes(list(keys)).items() if 10 in q}
+    today = C._today()
+
+    def move(item):
+        country, q = item
+        try:
+            # _collect keeps the cleaning notes of two years of bars off a board that shows none of them
+            bars = C._collect(lambda: cnbc.history(q.key, (today - dt.timedelta(days=30)).isoformat(), (today + dt.timedelta(days=1)).isoformat()))
+            return country, q.change(bars.value if isinstance(bars, C.Partial) else bars)
+        except C.CompositeError:
+            return country, None      # the quote stands without a change
+
     def run():
-        today = dt.date.today()
+        with C.cf.ThreadPoolExecutor(max_workers=4) as pool:
+            return dict(pool.map(move, quotes.items()))
+    moves, out = _within(12, run), []
+    for r in rows:
+        q = quotes.get(r["key"])
+        if q:
+            r = dict(r, market10=q.observation.yield_pct, market10_at=C.quote_time(q))
+            if moves.get(r["key"]):
+                r["market10_vs"], r["market10_chg"] = moves[r["key"]][0], round(moves[r["key"]][1], 1)
+        out.append(r)
+    return out, quotes
+
+
+def global_yields(countries="", source="official", **_):
+    """Sovereign yields by country and maturity, with slope, 10Y changes and the policy rate. countries="g10" (or a
+    list of keys) keeps those rows: the Overview card showed 42 rows and pushed Market News down to two headlines (review G2).
+    source="auto", which the cards send, adds CNBC's 10-year market yield. No official figure is computed with it."""
+    def run():
+        today = C._today()
         keys = [k for k, v in C.COUNTRIES.items() if v[1] != "oecd"]          # the rest come from the OECD block below
-        latest = C.curves(keys)
+        # Beside the curves, so that one slow source cannot use up the time of all the others.
+        with C.cf.ThreadPoolExecutor(max_workers=2) as ex:
+            policy, monthly = ex.submit(C._policy_series), ex.submit(C.rates_by_country)
+            latest = C.curves(keys, benchmarks=True)
         past = {}
         for h in ("1M", "1Y"):        # one date per call: each source then returns its curve closest to that date
             try:
-                old = C.curves(keys, [C.horizon_date(today, h)])
+                old = C.curves(keys, [C.horizon_date(today, h)], benchmarks=True)
                 for c in keys:
                     if _same_kind(old, c, latest.get("__src__", {}).get(c, C.COUNTRIES[c][1])):
                         past.setdefault(c, {}).update(old.get(c, {}))
             except C.CompositeError as e:
                 C.partial_from(e, f"curves of {h} ago (change columns)")
         try:
-            pol = C._policy_series()             # daily where current: a decision this month is the rate shown
+            pol = policy.result()                # daily where current: a decision this month is the rate shown
         except C.CompositeError as e:
             C.partial_from(e, "policy rates (BIS)")
             pol = {}
@@ -388,56 +440,58 @@ def global_yields(countries="", **_):
             if row.get("y30") is None and src == "boc":
                 row["y30"] = C._pick(pts, 30)
             if row.get("y10") is not None and row.get("y2") is not None:
-                row["slope_2s10s"] = round((row["y10"] - row["y2"]) * 100)
+                row["slope_2s10s"] = _bp(row["y10"], row["y2"])
             for h, field in (("1M", "y10_chg_1m"), ("1Y", "y10_chg_1y")):
                 near = C.comparison_date(sorted(past.get(c, {})), C.horizon_date(today, h), d, 20) if row.get("y10") is not None else None
                 old = pick(sorted(past[c][near]), 10) if near else None
                 if old is not None:
-                    row[field] = round((row["y10"] - old) * 100)
+                    row[field] = _bp(row["y10"], old)
             ser = pol.get(iso) if iso else None
             if ser:
                 row["policy"], row["policy_as_of"] = ser[-1][1], ser[-1][0]      # the BIS series date of that rate
-            row["age"] = (today - dt.date.fromisoformat(d)).days if d else 9999
+            row["age"] = (today - dt.date.fromisoformat(d)).days
+            row["_late"] = C.sessions_behind(c, d, today) > LATE_SESSIONS.get(src, 2)
             row["freq"] = "daily" + (" (interpolated)" if src == "tesouro" else "")
             rows.append(row)
-        # Countries with no fresh daily curve: fall back to the monthly OECD 3M / 10Y rates.
+        # Countries with no daily curve, or one that stopped before the newest month: fall back to the monthly OECD 3M / 10Y rates.
         try:
-            rbc = C.rates_by_country()
+            rbc = monthly.result()
             oecd = {r["country"]: r for r in rbc["results"]}
             monthly_src = [s for s in rbc.get("sources", []) if "immediate" not in s["detail"].lower() and "overnight" not in s["detail"].lower()]
-        except C.CompositeError:
+        except C.CompositeError as e:
+            C.partial_from(e, "monthly rates (OECD)")
             oecd, monthly_src = {}, []
         alias = {"Korea": "south_korea", "China (People's Republic of)": "china", "Euro area (20 countries)": "euro_area", "Czechia": "czech_republic", "Türkiye": "turkey"}
         by_key = {r["key"]: r for r in rows}
         for name, o in oecd.items():
             key = alias.get(name, name.lower().replace(" ", "_"))
             have = by_key.get(key)
-            if have and have["age"] <= 45:
+            month = str(o.get("as_of") or "")[:7]
+            if o.get("y10") is None or have and have["as_of"][:7] >= month:
                 continue
-            if o.get("y10") is None:
-                continue
-            month = str(o.get("as_of") or "")[:7]             # YYYY-MM: aged from the first of that month, never assumed recent
+                       # YYYY-MM: aged from the first of that month, never assumed recent
             try:
                 age = (today - dt.date.fromisoformat(month + "-01")).days if len(month) == 7 else 9999
             except ValueError:
                 age = 9999
             new = {"country": C.COUNTRIES[key][0] if key in C.COUNTRIES else name, "key": key, "as_of": month, "m3": o.get("m3"), "y10": o.get("y10"),
                    "y10_chg_1m": o.get("y10_chg_1m"), "y10_chg_1y": o.get("y10_chg_1y"), "freq": "monthly", "age": age, "source": C.curve_label("oecd"),
-                   "policy": have.get("policy") if have else None, "_m3_kind": "interbank"}
+                   "policy": have.get("policy") if have else None, "policy_as_of": have.get("policy_as_of") if have else None, "_m3_kind": "interbank"}
             if have:
                 rows[rows.index(have)] = new
             else:
                 iso = "XM" if name in C.EURO_MEMBERS else next((k for k, v in C.ISO_NAMES.items() if v == name), None)
                 if iso and pol.get(iso):
-                    new["policy"] = pol[iso][-1][1]
+                    new["policy_as_of"], new["policy"] = pol[iso][-1]
                 rows.append(new)
         rows = [r for r in rows if r["age"] <= 400]
         order = ["united_states", "euro_area", "germany", "france", "italy", "spain", "netherlands", "united_kingdom", "switzerland", "japan", "canada", "australia", "new_zealand",
-                 "sweden", "norway", "denmark", "china", "south_korea", "india", "brazil", "mexico", "south_africa", "poland"]
+                 "sweden", "norway", "denmark", "china", "singapore", "south_korea", "india", "brazil", "mexico", "south_africa", "poland"]
         rows.sort(key=lambda r: (order.index(r["key"]) if r["key"] in order else len(order), r["country"]))
         for r in rows:
-            # a monthly average is normally 1-2 months old when published: "older data" after 75 days, daily after 45
-            notes = ["older data"] if r.pop("age") > (75 if r.get("freq") == "monthly" else 45) else []
+            # a monthly average is normally 1-2 months old when published: "older data" after 75 days
+            age, late = r.pop("age"), r.pop("_late", False)
+            notes = ["older data"] if late or r["freq"] == "monthly" and age > 75 else []
             if r.get("_m3_kind") == "interbank" and r.get("m3") is not None:
                 notes.append("3M = interbank rate")
             r["note"] = "; ".join(notes)
@@ -458,6 +512,20 @@ def global_yields(countries="", **_):
     want = G10_KEYS if str(countries or "").strip().lower() == "g10" else C._split(countries)
     if want:
         out = dict(out, results=[r for r in out["results"] if r["key"] in want])
-    # dated by the newest figure shown: a curve or monthly rate (row as_of) or a policy rate (its BIS date)
-    newest = C.newest_date([r.get("as_of") for r in out["results"]] + [r.get("policy_as_of") for r in out["results"]])
-    return dict(out, as_of=newest) if newest else out
+    notes, quotes = [], {}
+    if source == "auto":
+        rows, quotes = _with_market(out["results"])
+        if quotes:
+            out = dict(out, results=rows, sources=out["sources"] + [_market_source({c: {10: q} for c, q in quotes.items()})])
+        elif _market_covered([r["key"] for r in rows]):
+            notes.append(NO_MARKET)
+    # dated by the newest figure shown: a curve or monthly rate (row as_of), a policy rate (its BIS date) or a quote.
+    # yield_as_of is the newest official yield alone, so that neither of the others hides bonds that stopped.
+    yields = C.newest_date([r.get("as_of") for r in out["results"]])
+    policy = C.newest_date([r.get("policy_as_of") for r in out["results"]])
+    newest = C.newest_date([yields, policy] + [q.observation.date for q in quotes.values()])
+    if yields and policy and policy[:10] > yields[:10]:
+        notes.append(f"Policy rates run to {policy}, official yields only to {yields}")
+    if notes:
+        out = dict(out, notes=notes)
+    return dict(out, as_of=newest, yield_as_of=yields) if newest else out

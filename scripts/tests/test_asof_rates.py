@@ -71,7 +71,7 @@ FR_MONTHLY = [(0.25, 2.40), (10.0, 3.10)]
 
 
 def fake_curves(data):
-    def curves(countries, dates=None, us_source="auto"):
+    def curves(countries, dates=None, us_source="auto", benchmarks=False):
         out = {c: dict(data.get(c, {})) for c in countries}
         out["__src__"] = {c: C.COUNTRIES[c][1] for c in countries}
         return out
@@ -312,5 +312,9 @@ check_as_of("chokepoint_monitor", o, "2026-11-24", "dry bulk stopped on 2026-11-
 # global_yields: the policy rate shown in a row is a data point of the answer
 o = run("global_yields", {}, curves=fake_curves({"united_states": {"2026-11-20": US_CURVE}}), _policy_series=lambda: {"US": [("2026-11-24", 3.875)]}, rates_by_country=no_rates)
 check_as_of("global_yields", o, "2026-11-24", "the policy rate of 2026-11-24 is newer than the curve of 2026-11-20")
+check(o["yield_as_of"] == "2026-11-20" and "Policy rates run to 2026-11-24, official yields only to 2026-11-20" in o["notes"], "a newer policy rate does not hide older bonds")
+o = run("global_yields", {"countries": "japan"}, curves=fake_curves({"united_states": {"2026-11-20": US_CURVE}, "japan": {"2026-11-17": JP_CURVE}}),
+        _policy_series=lambda: {"US": [("2026-11-24", 3.875)], "JP": [("2026-11-13", 0.75)]}, rates_by_country=no_rates)
+check_as_of("global_yields", o, "2026-11-17", "Japan alone: its own yield date")
 
 done("test_asof_rates")

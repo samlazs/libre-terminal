@@ -62,7 +62,7 @@ from .rates.curve_sources import (  # noqa: F401
 )
 from .rates.curves import (  # noqa: F401
     curves, comparison_date, _max_gap, compare_target, _us_fallback, yield_curves, yield_curve_table,
-    _curve_table, G10_KEYS, global_yields, market_quotes, quote_time,
+    _curve_table, G10_KEYS, global_yields, market_quotes, quote_time, sessions_behind,
 )
 from .rates.policy import (  # noqa: F401
     ISO_NAMES, POLICY_OPTIONS, EURO_MEMBERS, BIS_SOURCE, _bis_rates, _bis_policy, _bis_policy_daily,
@@ -213,7 +213,7 @@ def static_sources(name, params=None):
         cs = cs[:4] if name == "yield_curve_table" else cs
         return uniq_sources(curve_source("fred" if (COUNTRIES[c][1] == "treasury" and p.get("source") == "fred") else COUNTRIES[c][1], COUNTRIES[c][0]) for c in cs if c in COUNTRIES)
     if name == "global_yields":
-        return [curve_source(c) for c in CURVE_SHORT if c != "fred"] + [BIS_SOURCE]
+        return [curve_source(c) for c in CURVE_SHORT if c not in ("fred", "fed", "buba")] + [BIS_SOURCE]
     if name in ("policy_rates", "policy_rate_history"):
         return [BIS_SOURCE]
     if name == "rate_history":

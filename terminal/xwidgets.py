@@ -45,6 +45,8 @@ US_CURVE_SOURCES = {"param": "source", "options": [{"label": "Official curves + 
                                                    {"label": "Official only, U.S. from FRED (H.15)", "value": "fred"}],
                     "note": "The U.S. curve is the Treasury's (Federal Reserve, then FRED if it fails); other countries use their official source. "
                             "Market yields are shown apart and never enter a change."}
+GLOBAL_YIELD_SOURCES = {"param": "source", "options": [{"label": "Official yields + CNBC 10Y market yield", "value": "auto"}, {"label": "Official yields only", "value": "official"}],
+                        "note": "The market yield has its own columns and never enters an official change or slope."}
 SRC_PARAM = {"paramName": "source", "value": "auto", "show": False}
 CONSENSUS_SOURCES = {"param": "source", "options": [{"label": "Yahoo Finance (2Q + 2FY, EPS & revenue, global)", "value": "yahoo"},
                                                      {"label": "Nasdaq / Zacks (5Q + 4FY, EPS, U.S.)", "value": "nasdaq"}]}
@@ -302,17 +304,23 @@ def widgets():
            "Performance", YAHOO, w=10, h=9, strip=[PERIOD_STRIP], titlePeriod="period",
            cols=[_col("size", "", "text", pinned="left"), _pct("value", "Value", "Russell value ETF total return (distributions reinvested)."), _pct("core", "Core", "Russell broad ETF total return (distributions reinvested)."),
                  _pct("growth", "Growth", "Russell growth ETF total return (distributions reinvested).")]),
-        _w("x_global_yields", "Global Yields", "Government bond yields by country and maturity, with the 2s10s slope, the change in the 10-year yield and the central-bank policy rate. Daily curves where available, monthly OECD rates elsewhere.",
-           "table", "/x/global_yields", [{"paramName": "countries", "value": "", "show": False}], "Rates", CURVE_SOURCE_NAMES + ["BIS"], w=24, h=18, refetch=900000, dynamicSource=True,
+        _w("x_global_yields", "Global Yields", "Government bond yields by country and maturity, with the 2s10s slope, the change in the 10-year yield, the central-bank policy rate and CNBC's latest 10-year market yield. Daily official yields where available, monthly OECD rates elsewhere.",
+           "table", "/x/global_yields", [{"paramName": "countries", "value": "", "show": False}, SRC_PARAM], "Rates", CURVE_SOURCE_NAMES + ["BIS"], w=24, h=18, refetch=900000, dynamicSource=True,
+           sourceParam=GLOBAL_YIELD_SOURCES,
            cols=[_col("country", "Country", "text", "Click a country to load it in the country widgets on this dashboard.", pinned="left", **CLICK_COUNTRY),
                  _yld("m3", "3M", "3-month government (bill) yield from the daily curve. Rows marked monthly show the OECD's 3-month interbank rate instead (see Note): not a government yield."), _yld("y1", "1Y", "1-year yield."), _yld("y2", "2Y", "2-year yield."), _yld("y5", "5Y", "5-year yield."),
                  _yld("y10", "10Y", "10-year yield."), _yld("y30", "30Y", "30-year yield."),
                  _bp("slope_2s10s", "2s10s", "10-year minus 2-year yield, in basis points."),
                  _bp("y10_chg_1m", "10Y 1M chg", "Change in the 10-year yield over one month, in basis points."),
                  _bp("y10_chg_1y", "10Y 1Y chg", "Change in the 10-year yield over one year, in basis points."),
+                 _yld("market10", "10Y mkt", "CNBC's latest 10-year market yield. Its convention differs from the official 10Y, so the gap between them is not a move."),
+                 _bp("market10_chg", "Mkt chg", "Change of the market yield since CNBC's last completed close (date in 'Mkt vs'), in basis points."),
                  _yld("policy", "Policy rate", "Central-bank policy rate (BIS)."),
-                 _col("as_of", "As of", "text", "Date of the curve."), _col("freq", "Data", "text", "daily = full curve from an official source; monthly = OECD 3M and 10Y only."),
-                 _col("source", "Source", "text", "Where the curve comes from and what it is: par yields, zero-coupon (spot) yields, yields of actual bonds, or "
+                 _col("as_of", "As of", "text", "Session of the official yields."), _col("market10_at", "Mkt quoted", "text", "Time of the market yield, Montreal time."),
+                 _col("market10_vs", "Mkt vs", "text", "Session of the close the market change is measured from."),
+                 _col("policy_as_of", "Policy date", "text", "Date of the policy rate (BIS series)."),
+                 _col("freq", "Data", "text", "daily = official daily yields; monthly = OECD 3M and 10Y only."),
+                 _col("source", "Source", "text", "Where the yields come from and what they are: par, zero-coupon (spot), constant maturity, yields of actual bonds, or "
                                                    "monthly averages. Par and zero-coupon yields differ by tens of basis points at the long end of a steep curve."),
                  _col("note", "Note", "text"), _col("key", "Key", "text", hide=True)]),
         _w("x_yield_curves", "Yield Curves by Country", "Government yield curves for the countries you pick, optionally against the same curves at earlier dates (dotted). "
