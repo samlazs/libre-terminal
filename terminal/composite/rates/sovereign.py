@@ -370,6 +370,8 @@ def _history(key, start, end, store):
     if loader is None:
         raise C.CompositeError("No daily loader for this sovereign feed.", kind="not_covered")
     earliest = {"boc": "2001-01-01", "riks": "1987-01-01", "tec": "2004-11-03", "bde": "2000-01-03"}
+    tec_starts = {25: "2006-10-24", 30: "2006-10-02"}
     if key.source in earliest:
-        loader = _batch_years(loader, end, earliest[key.source])
+        first = tec_starts.get(key.tenor, earliest[key.source]) if key.source == "tec" else earliest[key.source]
+        loader = _batch_years(loader, end, first)
     return store.history(key, start, end, loader)

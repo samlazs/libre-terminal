@@ -332,32 +332,6 @@ BOC_SERIES = {"V80691342": 1 / 12, "V80691344": 0.25, "V80691345": 0.5, "V806913
 _VALET = "https://www.bankofcanada.ca/valet/observations/"
 
 
-def _boc_daily(key, lo, hi):
-    """Request only the designated benchmark, with no T-bill carry or snapshot clipping."""
-    from .sovereign import Observation
-
-    lo = max(lo, "2001-01-01")
-    if lo > hi:
-        return
-    code = next(s for s, tenor in BOC_SERIES.items() if tenor == key.tenor)
-    raw = C._download(f"{_VALET}{code}/json?start_date={lo}&end_date={hi}", 60)
-    try:
-        rows = json.loads(raw)["observations"]
-        if not isinstance(rows, list):
-            raise ValueError("Expected Valet observations")
-        for row in rows:
-            day = row["d"]
-            cell = row[code]["v"]
-            if cell in ("", None):
-                continue
-            if not lo <= day <= hi or C.num(cell) is None:
-                raise ValueError("Invalid Valet observation")
-            if (value := C.banded("yield_pct", cell)) is not None:
-                yield Observation(day, value)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise C.CompositeError("Unexpected Bank of Canada benchmark response.", kind="upstream") from exc
-
-
 def _src_boc():
     """Canada: Bank of Canada Valet API, Government of Canada T-bills (1M-1Y) and benchmark bonds (2Y-long)."""
     def run():
