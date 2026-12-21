@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 
 import composite as C
 
@@ -107,6 +108,9 @@ PROVIDERS = {
     # FDIC BankFind Suite API (banks.data.fdic.gov, redirected to api.fdic.gov)
     "fdic":        dict(timeout=40, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=BROWSER_UA),
+    # Anonymous SWEA group and single-series requests draw from the same two rolling quotas.
+    "riksbank":    dict(timeout=60, attempts=1, retry_on=(), max_concurrency=1, min_interval=0.0,
+                        cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -116,6 +120,24 @@ _cool: dict = {}                    # cooldown key -> monotonic time the provide
 _down: dict = {}                    # provider -> (monotonic time it may be asked again, message)
 _sems: dict = {}                    # provider -> BoundedSemaphore
 _pace: dict = {}                    # provider -> monotonic time the next request may start
+
+
+# Quota usage survives cache invalidation and manual refresh. Only the last day's cap can matter.
+_riks_calls = deque(maxlen=1000)
+
+
+def _reserve_riks_call():
+    """Count attempts, including failures. Recheck a preceding request's 429 after taking the slot."""
+    with _state_lock:
+        now = time.monotonic()
+        until = _cool.get("riksbank", 0.0)
+        if len(_riks_calls) >= 5:
+            until = max(until, _riks_calls[-5] + 60)
+        if len(_riks_calls) == _riks_calls.maxlen:
+            until = max(until, _riks_calls[0] + 86400)
+        if until > now:
+            raise _fail("Riksbank request limit reached.", kind="rate_limited", retry_after=until - now)
+        _riks_calls.append(now)
 
 
 def _no_retry(url: str) -> bool:
@@ -133,6 +155,8 @@ def provider_of(url: str) -> str:
     if u.startswith((C.V5, C.V4)):
         return "backend"
     host = low.split("/")[2] if "://" in low else ""
+    if host == "api.riksbank.se":
+        return "riksbank"
     if host.endswith("stlouisfed.org"):
         return "fred"
     if host.endswith("multpl.com"):
@@ -319,6 +343,8 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
         if sem is not None and not sem.acquire(timeout=max(0.1, rem)):
             raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout")
         try:
+            if pname == "riksbank":
+                _reserve_riks_call()
             if pol["min_interval"]:
                 while True:             # re-check: a sleep may wake early (Windows), and min_interval must still hold
                     with _state_lock:
@@ -340,6 +366,8 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
                 if pol["min_interval"]:
                     with _state_lock:
                         _pace[pname] = time.monotonic() + pol["min_interval"]
+        except CompositeError:
+            raise
         except urllib.error.HTTPError as e:
             raw = b""
             try:

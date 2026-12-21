@@ -378,6 +378,7 @@ def _src_boc():
     return C._curve_fetch("boc", 6 * 3600, run)
 
 
+SWEA = "https://api.riksbank.se/swea/v1/Observations/"
 RIKS_SERIES = {"SETB1MBENCHC": 1 / 12, "SETB3MBENCH": 0.25, "SETB6MBENCH": 0.5, "SETB12MBENCH": 1.0, "SEGVB2YC": 2.0, "SEGVB5YC": 5.0, "SEGVB7YC": 7.0, "SEGVB10YC": 10.0}
 
 
@@ -385,9 +386,9 @@ def _src_riks():
     """Sweden: Riksbank SWEA API, Treasury bills (1M-12M) and government bonds (2Y-10Y)."""
     def run():
         by_date = {}
-        since = (dt.date.today() - dt.timedelta(days=364)).isoformat()      # the API serves at most one year per call
-        for group in (6, 7):                               # two calls: the keyless API allows only a few per minute
-            for r in json.loads(C._download(f"https://api.riksbank.se/swea/v1/Observations/ByGroup/{group}/{since}", 60)) or []:
+        since = (dt.date.today() - dt.timedelta(days=364)).isoformat()  # ByGroup allows one year
+        for group in (6, 7):
+            for r in C.fetch(f"{SWEA}ByGroup/{group}/{since}", provider="riksbank", parse="json") or []:
                 y = RIKS_SERIES.get(r.get("seriesId"))
                 if y is not None and r.get("value") is not None:
                     by_date.setdefault(r["date"], []).append((y, float(r["value"])))

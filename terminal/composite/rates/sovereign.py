@@ -40,13 +40,13 @@ TENORS = {
        for name in ("boc", "official") for kind in ("bond yields", "benchmark")},
     **{(name, kind, "JP"): (*range(1, 11), 15, 20, 25, 30, 40)
        for name in ("mof", "official") for kind in ("bond yields", "constant maturity")},
-    ("riks", "benchmark", "SE"): (2, 5, 7, 10),
+    **{(name, "benchmark", "SE"): (2, 5, 7, 10) for name in ("riks", "official")},
     ("tec", "constant maturity", "FR"): (1, 2, 3, 5, 7, 10, 15, 20, 25, 30),
     ("norges", "generic", "NO"): (3, 5, 7, 10),
     ("norges", "zero-coupon", "NO"): (2, 10),
     ("rba", "benchmark", "AU"): (2, 3, 5, 10),
     ("bde", "benchmark", "ES"): (1, 3, 5, 10, 15, 30),
-    ("snb", "zero-coupon", "CH"): (10,),
+    **{(name, "zero-coupon", "CH"): (10,) for name in ("snb", "official")},
     ("chinabond", "government", "CN"): (1, 2, 3, 5, 7, 10, 30),
     ("mas", "dealer bid", "SG"): (2, 5, 10, 15, 20, 30, 50),
     **{("cnbc", "market", cc): _BENCHMARKS for cc in ("US", "CA", "UK", "JP", "DE", "FR", "IT", "ES")},
@@ -228,6 +228,12 @@ def _uk_daily(key, start, end):
     return daily(key, start, end)
 
 
+def _se_daily(key, start, end):
+    from .nordic_swiss import swea_daily
+
+    return swea_daily(key, start, end)
+
+
 LOADERS: dict[tuple[str, str, str], Loader] = {
     **{(name, "par", "US"): _us_daily for name in ("treasury", "fed", "fred")},
     ("bbssy", "current issues", "DE"): _de_daily,
@@ -236,6 +242,7 @@ LOADERS: dict[tuple[str, str, str], Loader] = {
     ("boe", "par", "UK"): _uk_daily,
     ("boc", "bond yields", "CA"): _boc_daily,
     ("mof", "bond yields", "JP"): _mof_daily,
+    ("riks", "benchmark", "SE"): _se_daily,
 }
 
 
@@ -284,9 +291,9 @@ def _batch_years(loader, end, earliest):
     return partition
 
 
-def _bond_official(key, start, end, store):
-    source = {"CA": "boc", "JP": "mof"}[key.country]
-    feed = YieldKey(source, "bond yields", key.country, key.tenor)
+def _single_official(key, start, end, store):
+    source = {"CA": "boc", "JP": "mof", "SE": "riks", "CH": "snb"}[key.country]
+    feed = YieldKey(source, key.convention, key.country, key.tenor)
     return _history(feed, start, end, store)
 
 
@@ -295,8 +302,10 @@ OFFICIAL_LOADERS = {
     ("official", "current issues", "DE"): _de_official,
     ("official", "zero-coupon", "UK"): _uk_official,
     ("official", "par", "UK"): _uk_official,
-    ("official", "bond yields", "CA"): _bond_official,
-    ("official", "bond yields", "JP"): _bond_official,
+    ("official", "bond yields", "CA"): _single_official,
+    ("official", "bond yields", "JP"): _single_official,
+    ("official", "benchmark", "SE"): _single_official,
+    ("official", "zero-coupon", "CH"): _single_official,
 }
 
 
@@ -304,6 +313,9 @@ def load_yield(symbol: str, start: str, end: str, *, source: str, convention: st
     """Validate before dispatch. Chart selection and fallback are separate from single-feed loading."""
     from .yield_store import HISTORY
 
+    if (source in ("official", "snb") and isinstance(symbol, str) and symbol != "YIELD:CH10Y"
+            and re.fullmatch(r"YIELD:CH[1-9][0-9]?Y", symbol)):
+        raise C.CompositeError("SNB publishes only the 10Y spot in this feed.", kind="not_covered")
     parsed = parse_yield_symbol(symbol)
     key = YieldKey(source, convention, parsed.country, parsed.tenor)
     # Existing benchmark and constant-maturity names share the bond-yield partitions.
@@ -315,9 +327,15 @@ def load_yield(symbol: str, start: str, end: str, *, source: str, convention: st
 
 
 def _history(key, start, end, store):
+    if key.source == "snb":
+        from .nordic_swiss import snb_history
+
+        return snb_history(key, start, end, store)
     loader = LOADERS.get(key.feed)
     if loader is None:
         raise C.CompositeError("No daily loader for this sovereign feed.", kind="not_covered")
     if key.source == "boc":
         loader = _batch_years(loader, end, "2001-01-01")
+    elif key.source == "riks":
+        loader = _batch_years(loader, end, "1987-01-01")
     return store.history(key, start, end, loader)

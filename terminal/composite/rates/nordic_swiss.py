@@ -1,0 +1,69 @@
+"""Daily Swedish government benchmarks and the SNB rolling ten-year spot window."""
+
+from __future__ import annotations
+
+import datetime as dt
+import time
+
+import composite as C
+
+from . import yield_store
+from .curve_sources import RIKS_SERIES, SWEA
+from .sovereign import Observation, YieldSeries, session_date
+
+_SNB = "https://www.snb.ch/public/rates/interestRates"
+
+
+def swea_daily(key, lo, hi):
+    """Single-series observations have no ByGroup one-year restriction."""
+    code = next(code for code, tenor in RIKS_SERIES.items() if tenor == key.tenor)
+    rows = C.fetch(f"{SWEA}{code}/1980-01-01", provider="riksbank", parse="json")
+    try:
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("Missing SWEA observations")
+        for row in rows:
+            day = row["date"]
+            session_date(day)
+            if lo <= day <= hi and row["value"] is not None:
+                if C.num(row["value"]) is None:
+                    raise ValueError("Invalid SWEA yield")
+                if (value := C.banded("yield_pct", row["value"])) is not None:
+                    yield Observation(day, value)
+    except (TypeError, ValueError, KeyError) as exc:
+        raise C.CompositeError("Unexpected Riksbank benchmark response.", kind="upstream") from exc
+
+
+def _snb_window(key):
+    data = C.fetch(_SNB, parse="json")
+    rows = []
+    try:
+        for stamp, raw in data["r10"]:
+            if type(stamp) is not int or stamp % 86400000:
+                raise ValueError("Expected a UTC midnight in milliseconds")
+            day = dt.date(1970, 1, 1) + dt.timedelta(days=stamp // 86400000)
+            if raw is None:
+                continue
+            if C.num(raw) is None:
+                raise ValueError("Invalid SNB spot yield")
+            if (value := C.banded("yield_pct", raw)) is not None:
+                rows.append(Observation(day.isoformat(), value))
+        if not rows:
+            raise ValueError("Empty SNB window")
+        series = YieldSeries(key, tuple(rows))
+        return {"saved_at": time.time(), "rows": [[r.date, r.yield_pct] for r in series.rows]}
+    except (TypeError, ValueError, KeyError, OverflowError) as exc:
+        raise C.CompositeError("Unexpected SNB spot response.", kind="upstream") from exc
+
+
+def snb_history(key, start, end, store):
+    """Replace the entire rolling window. Sealing or merging years would retain expired sessions."""
+    if session_date(start) > session_date(end):
+        raise ValueError("Start is after end")
+    end = min(end, yield_store.today().isoformat())
+    if start > end:
+        return YieldSeries(key, ())
+    result = C._collect(lambda: C.cached_disk("yields_v1_snb_r10", store.tail_ttl, lambda: _snb_window(key)))
+    stale = isinstance(result, C.Partial) and bool(result.stale)
+    window = C._serve(result)
+    rows = tuple(Observation(d, value) for d, value in window["rows"] if start <= d <= end)
+    return YieldSeries(key, rows, window["saved_at"] if rows else None, stale)
