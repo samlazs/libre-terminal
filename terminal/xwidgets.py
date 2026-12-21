@@ -606,6 +606,7 @@ def widgets():
     out.append(_fundamental_chart())
     out.extend(_short_volume())
     out.extend(_plumbing())
+    out.extend(_treasury_supply())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -795,6 +796,36 @@ def _plumbing():
            "Ultra 10-year, bond and Ultra bond futures, thousands of contracts (futures only, on CFTC TFF report dates). Below zero = net "
            "short, the futures leg of the cash-futures basis trade.",
            "chart", "/x/ust_leveraged_funds", [], "Positioning", ["CFTC"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+    ]
+
+
+def _treasury_supply():
+    """Treasury maturity wall (MSPD) and foreign holders (TIC): composite/rates/treasury_supply.py."""
+    from composite.rates import treasury_supply as ts      # imported late: the module imports composite
+    bn = dict(decimalPlaces=1, unit="USD bn")
+    flow = dict(bn, renderFn="greenRed")
+    return [
+        _w("x_treasury_maturity_wall", "Treasury maturity wall (marketable debt)", "Unmatured marketable Treasury debt by time left to maturity "
+           "(six buckets counted from the statement date) and security class: Bills, Notes, Bonds, TIPS, FRNs, USD bn. Latest Monthly Statement of the "
+           "Public Debt. With the weighted average maturity (WAM) of all of it and the average coupon (WAC) of nominal Notes and Bonds only. "
+           "A static schedule of existing debt: no future issuance or refinancing is assumed.",
+           "chart", "/x/treasury_maturity_wall", [], "Rates", ["U.S. Treasury Fiscal Data"], w=40, h=18, raw=True, refetch=3600000),
+        _w("x_tic_foreign_holders", "Foreign holders of Treasuries (TIC)", "Foreign holdings of U.S. Treasury securities by country, latest month: total, share of all "
+           "foreign holdings, changes, net purchases, valuation change and the short-term part, USD bn. By place of custody: Belgium, Luxembourg, the Cayman "
+           "Islands, the UK and Ireland hold for owners elsewhere. Flows and valuation changes start in February 2023 (expanded TIC Form SLT).",
+           "table", "/x/tic_foreign_holders", [_p("view", "Show", "major", "Major holders, every reported country, or overlapping summary totals.", typ="tabs", options=ts.VIEW_OPTIONS)],
+           "Rates", ["U.S. Treasury TIC"], w=40, h=18, refetch=3600000, strip=[VIEW_STRIP],
+           cols=[_col("country", "Country", "text", "Country where the holdings are booked (custody), not the ultimate owner's.", pinned="left"),
+                 _col("holdings_bn", "Total Holdings ($bn)", tip="Treasury securities held at the end of the month, USD bn.", **bn),
+                 _col("share_pct", "Foreign Share", tip="Share of the foreign total: total holdings / Grand Total of all foreign holders, percent.", decimalPlaces=1, suffix="%"),
+                 _col("chg_1m_bn", "1M Chg ($bn)", tip="Total holdings minus the month before, USD bn.", **flow),
+                 _col("chg_12m_bn", "12M Chg ($bn)", tip="Total holdings minus the same month a year before, USD bn.", **flow),
+                 _col("net_bn", "Net Purch. ($bn)", tip="Net purchases by foreigners in the month, long and short term, USD bn (+ = bought).", **flow),
+                 _col("lt_net_bn", "LT Net Purch. ($bn)", tip="Net purchases of long-term Treasuries (notes and bonds) in the month, USD bn.", **flow),
+                 _col("lt_valchg_bn", "LT Val. Chg ($bn)", tip="Price change of the long-term holdings in the month, USD bn.", **flow),
+                 _col("st_holdings_bn", "ST Holdings ($bn)", tip="Short-term Treasuries (bills) held at the end of the month, USD bn.", **bn),
+                 _col("st_net_bn", "ST Net ($bn)", tip="Change in short-term holdings in the month (Treasury's estimate of net purchases), USD bn.", **flow),
+                 _col("lt_holdings_bn", "LT Holdings ($bn)", tip="Long-term Treasuries held at the end of the month, USD bn.", hide=True, **bn)]),
     ]
 
 

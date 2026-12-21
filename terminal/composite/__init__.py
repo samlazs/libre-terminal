@@ -414,6 +414,11 @@ PLUMBING_VIEWS = {v: ("composite.rates.plumbing", v) for v in ("sofr_spreads", "
 LATE_VIEWS.update(PLUMBING_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in PLUMBING_VIEWS.items()})
 
+# Treasury supply and foreign demand (composite/rates/treasury_supply.py): MSPD maturity wall, TIC foreign holders
+SUPPLY_VIEWS = {v: ("composite.rates.treasury_supply", v) for v in ("treasury_maturity_wall", "tic_foreign_holders")}
+LATE_VIEWS.update(SUPPLY_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in SUPPLY_VIEWS.items()})
+
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
 LATE_VIEWS.update(OIS_VIEWS)

@@ -400,7 +400,8 @@ DASHBOARDS = [
         T("Debt & Cash", rows=[[W("ustreasury/debt_to_penny", 20, 14), W("ustreasury/daily_statement", 20, 14, title="Treasury cash (TGA closing balance, Daily Treasury Statement)",
                                                                                      plot={"x": "date", "ys": ["Treasury General Account (TGA) Closing Balance (Open Today)"], "split": "", "type": "line"})],
                                [M("federal_debt", 13, 16, since="1990"), M("federal_deficit", 14, 16, since="1990"), M("federal_interest_tariffs", 13, 16, since="2000")],
-                               [M("defense_spending", 20, 16, since="2000"), W("ustreasury/bulletin", 20, 16)]]),      # trade policy uncertainty: Trade & Shipping
+                               [M("defense_spending", 20, 16, since="2000"), W("ustreasury/bulletin", 20, 16)],
+                               [X("treasury_maturity_wall", 40, 18)]]),      # trade policy uncertainty: Trade & Shipping
         T("Auctions", auto=[W("ustreasury/auction_results", sort="auction_date:desc"), "ustreasury/upcoming_auctions",
                             "ustreasury/weekly_bill_offerings", W("fixedincome/government/treasury_auctions", sort="auction_date:desc"),
                             X("auction_stress", 40, 24)]),        # backlog 7: dealer takedown, bid-to-cover, tail proxy
@@ -410,7 +411,8 @@ DASHBOARDS = [
                                                 W("economy/primary_dealer_fails", plot={"x": "date", "ys": ["FTD Total", "FTR Total"], "split": "", "type": "line"}),
                                                 # review H1: the newest month, largest holders first
                                                 W("federal_reserve/international_portfolio_investment",
-                                                  sort="date:desc,Foreign residents' holdings of total U.S. long-term securities:desc")]),
+                                                  sort="date:desc,Foreign residents' holdings of total U.S. long-term securities:desc"),
+                                                X("tic_foreign_holders", 40, 18)]),
     ]),
 
     # ============================================================ DERIVATIVES
