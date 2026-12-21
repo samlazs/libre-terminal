@@ -58,7 +58,12 @@ def _add(table, tenor, day, cell):
     value = C.num(cell)
     if value is None:
         raise ValueError("Invalid daily yield")
-    table.setdefault(tenor, []).append(Observation(day, value))
+    if table.setdefault(tenor, {}).setdefault(day, value) != value:
+        raise ValueError("Conflicting yields for one session")
+
+
+def _rows(table):
+    return {tenor: tuple(Observation(day, value) for day, value in days.items()) for tenor, days in table.items()}
 
 
 def _parse_pbc(raw):
@@ -77,7 +82,7 @@ def _parse_pbc(raw):
 
 def _parse_mof(raw):
     data = json.loads(raw)
-    rows = data["heList"]
+    rows = data["heList"] or []  # null when the window has no session
     if not isinstance(rows, list) or data["flag"] != ("0" if rows else "1"):
         raise ValueError("Unexpected ChinaBond answer")
     table = {}
@@ -89,8 +94,8 @@ def _parse_mof(raw):
 
 
 def _month(two_year, first):
-    """One calendar month of every tenor. A finished month always has sessions near both ends, even around the
-    Lunar New Year and October holidays, so an empty or cut one is a failure."""
+    """One calendar month of every tenor. No holiday, not even the Lunar New Year or October one, leaves twelve days
+    without a session at either end, so an empty or cut month is a failure once it is that old."""
     now = yield_store.today()
     last = (first + dt.timedelta(days=31)).replace(day=1) - dt.timedelta(days=1)
 
@@ -98,16 +103,17 @@ def _month(two_year, first):
         end = min(last, now + dt.timedelta(days=1))
         raw = C._download((_MOF if two_year else _PBC).format(first, end), 60)
         try:
-            table = (_parse_mof if two_year else _parse_pbc)(raw)
+            table = _rows((_parse_mof if two_year else _parse_pbc)(raw))
             if any(not first.isoformat() <= row.date <= end.isoformat() for rows in table.values() for row in rows):
                 raise ValueError("ChinaBond session outside the window")
-        except (KeyError, TypeError, ValueError) as exc:
+        except (IndexError, KeyError, TypeError, ValueError) as exc:
             raise C.CompositeError("Unexpected ChinaBond yield response.", kind="upstream") from exc
-        if last < now:
-            early, late = (first + dt.timedelta(days=12)).isoformat(), (last - dt.timedelta(days=12)).isoformat()
+        early = first + dt.timedelta(days=12)
+        if early <= now:
+            late = (min(last, now) - dt.timedelta(days=12)).isoformat()
             for tenor in (2,) if two_year else (1, 3, 5, 7, 10, 30):
                 days = [row.date for row in table.get(tenor, ())]
-                if not days or min(days) > early or max(days) < late:
+                if not days or min(days) > early.isoformat() or max(days) < late:
                     raise C.CompositeError(f"ChinaBond returned incomplete yields for {first:%Y-%m}.", kind="upstream")
         return table
 
@@ -151,7 +157,8 @@ def china_history(key, start, end, store):
     start = max(start, _CN_FIRST.isoformat())
     end = min(end, (yield_store.today() + dt.timedelta(days=1)).isoformat())
     rows, ages, gaps, error, saved_at = [], [], [], None, None
-    for year in range(int(start[:4]), int(end[:4]) + 1):
+    # Newest first, so a view that runs out of time on a first load still shows the current yield.
+    for year in range(int(end[:4]), int(start[:4]) - 1, -1):
         lo, hi = max(start, f"{year}-01-01"), min(end, f"{year}-12-31")
         if lo > hi:
             continue
@@ -164,15 +171,15 @@ def china_history(key, start, end, store):
                 gaps += [f"ChinaBond {month}" for month in failed]
             good = [row for row in good if C.banded("yield_pct", row.yield_pct) is not None]
             rows += good
-            saved_at = time.time() if good else saved_at
+            saved_at = saved_at or (time.time() if good else None)
             continue
         rows += part.rows
-        saved_at = part.saved_at or saved_at
+        saved_at = saved_at or part.saved_at
         if part.stale:
             ages.append(part.saved_at)
     if error and not rows:
         raise error
-    C.note_partial(gaps)
+    C.note_partial(sorted(gaps))
     return YieldSeries(key, tuple(rows), min(ages, default=saved_at), bool(ages))
 
 
@@ -204,8 +211,8 @@ def _mas_window(key):
     def run():
         raw = C._download(_MAS, 60)
         try:
-            return _parse_mas(raw)
-        except ValueError as exc:
+            return _rows(_parse_mas(raw))
+        except (IndexError, ValueError) as exc:
             raise C.CompositeError("Unexpected MAS benchmark response.", kind="upstream") from exc
 
     rows = [row for row in C.cached(("mas-sgs",), 60, run).get(key.tenor, ())

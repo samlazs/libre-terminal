@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 import time
 
@@ -62,12 +63,22 @@ def snb_history(key, start, end, store):
 
 def rolling_history(name, key, start, end, store, window_of):
     """Replace the entire rolling window. Sealing or merging years would retain expired sessions."""
+    def refresh():
+        window = window_of(key)
+        try:
+            saved = json.loads((C.CACHE_DIR / f"{name}.json").read_text(encoding="utf-8"))["v"]["rows"][-1][0]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            saved = ""
+        if window["rows"][-1][0] < saved:
+            raise C.CompositeError("Refresh omitted the latest saved yield.", kind="upstream")
+        return window
+
     if session_date(start) > session_date(end):
         raise ValueError("Start is after end")
     end = min(end, yield_store.today().isoformat())
     if start > end:
         return YieldSeries(key, ())
-    result = C._collect(lambda: C.cached_disk(name, store.tail_ttl, lambda: window_of(key)))
+    result = C._collect(lambda: C.cached_disk(name, store.tail_ttl, refresh))
     stale = isinstance(result, C.Partial) and bool(result.stale)
     window = C._serve(result)
     rows = tuple(Observation(d, value) for d, value in window["rows"] if start <= d <= end)

@@ -161,6 +161,7 @@ for label, body in broken.items():
     C.reset_runtime_caches()
     answers = [body, export(names, good)]
     with patch.object(C, "_download", side_effect=lambda *_, answers=answers: answers.pop(0)) as get, \
+            patch.object(yield_store, "today", return_value=dt.date(2026, 12, 14)), \
             patch("composite.core.cache.time.monotonic", side_effect=lambda: now[0]):
         healthy = C._collect(lambda: raw_column(2))
         check(not isinstance(healthy, C.Partial) and healthy[0] == Observation("2004-11-03", 1.5),
@@ -175,9 +176,11 @@ for label, body in broken.items():
         now[0] += 40
         check(len(raw_column(2)) == 2 and get.call_count == 2, "a complete export is shared for its minute")
 C.reset_runtime_caches()
-with patch.object(C, "_download", return_value=export(names, good, "2010-01-04", "2020-06-12")):
-    check(len(raw_column(2, "2010-01-04", "2020-07-13")) == 2, "window inside a shortened history, one month of lag")
-    for lo, hi in (("2004-11-03", "2020-06-12"), ("2010-01-04", "2020-12-31")):
+with patch.object(C, "_download", return_value=export(names, good, "2010-01-04", "2020-12-02")), \
+        patch.object(yield_store, "today", return_value=dt.date(2021, 1, 2)) as clock:
+    check(len(raw_column(2, "2010-01-04", "2020-12-31")) == 2, "window inside a shortened history, one month of lag")
+    for lo, hi, now_ in (("2004-11-03", "2020-12-02", "2021-01-02"), ("2010-01-04", "2020-12-31", "2021-12-21")):
+        clock.return_value = dt.date.fromisoformat(now_)
         try:
             raw_column(2, lo, hi)
             check(False, "a cut history must not seal years as complete")

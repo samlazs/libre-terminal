@@ -8,6 +8,7 @@ import io
 
 import composite as C
 
+from . import yield_store
 from .sovereign import Observation, session_date
 
 _TEC = "https://webstat.banque-france.fr/export/csv-columns/fr/selection/5385693"
@@ -59,11 +60,13 @@ def parse_columns(rows, header, codes, day_of, missing="", footer=(), number=C.n
 
 
 def _covers(rows, lo, hi):
-    """A cut file would otherwise seal an incomplete year. lo is never before the launch, publishers lag by days."""
+    """A cut file would otherwise seal an incomplete year. lo is never before the launch, and only the last month
+    may still lack sessions, because publishers lag by days."""
     if not rows or len({row.date for row in rows}) != len(set(rows)):
         return False
     dates = [row.date for row in rows]
-    return min(dates) <= lo and max(dates) >= (session_date(hi) - dt.timedelta(days=31)).isoformat()
+    settled = (yield_store.today() - dt.timedelta(days=31)).isoformat()
+    return min(dates) <= lo and max(dates) >= min(hi, settled)
 
 
 def column(name, source, url, parse, code, lo, hi):

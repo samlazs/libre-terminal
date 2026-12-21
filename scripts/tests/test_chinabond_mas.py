@@ -36,7 +36,7 @@ def pbc(rows, flag=None, curve=CURVE):
 
 def mof(rows):
     return json.dumps({"heList": [{"workTime": d, "twoYear": f"{v - .4:.2f}", "tenYear": f"{v:.2f}", "twentyYear": None,
-                                   "qxmc": CURVE} for d, v in rows], "flag": "0" if rows else "1"}).encode()
+                                   "qxmc": CURVE} for d, v in rows] or None, "flag": "0" if rows else "1"}).encode()
 
 
 def serve(url, *_):
@@ -116,6 +116,9 @@ with patch.object(yield_store, "today", side_effect=lambda: today[0]), patch.obj
                         "HTML": b"<html>maintenance</html>", "no rows without flag": pbc([], ""),
                         "other curve": full.replace(CURVE, "ChinaBond CP&Note Yield Curve (AAA)").encode(),
                         "bad value": full.replace("2.0000", "n/a").encode(),
+                        "conflicting day": full.replace("</table>", f"<tr><td>{CURVE}</td><td>2010-05-31</td>" + "<td>1</td>" * 8
+                                                        + "</tr></table>").encode(),
+                        "nested table": b"<table><tr><td>Maintenance<table></table></td></tr></table>",
                         "outside window": full.replace("2010-05-31", "2010-06-01").encode()}.items():
         fresh()
         broken["2010-05"] = body
@@ -153,6 +156,28 @@ with patch.object(yield_store, "today", side_effect=lambda: today[0]), patch.obj
     broken["2027-01"] = pbc([])
     holiday = C._collect(lambda: load("CN10Y", "2026-12-01", "2027-01-02"))
     check(not isinstance(holiday, C.Partial) and holiday.as_of == "2026-12-31", "open month may still be empty")
+    # The Ministry of Finance answers null for a window without sessions, as on the last day of a month.
+    broken.clear()
+    for day, last in (("2026-10-31", "2026-10-30"), ("2026-10-03", "2026-09-30")):
+        today[0] = dt.date.fromisoformat(day)
+        if day == "2026-10-03":
+            broken["2026-10"] = mof([])
+        fresh()
+        got = C._collect(lambda: load("CN2Y", "2026-09-01", day))
+        check(not isinstance(got, C.Partial) and not got.stale and got.as_of == last, f"CN2Y on {day}")
+    today[0] = dt.date(2026, 12, 21)
+    broken.clear()
+    broken["2026-12"] = pbc([])
+    fresh()
+    gone = C._collect(lambda: load("CN10Y", "2026-11-01"))
+    check(isinstance(gone, C.Partial) and gone.missing == ["ChinaBond 2026-12"], "an open month empty after three weeks is a gap")
+    broken.clear()
+    # A deadline during a long first load keeps the newest years.
+    fresh()
+    with patch.object(C, "_download", side_effect=lambda url, *_: serve(url) if len(calls) < 24 else (_ for _ in ()).throw(
+            C.CompositeError("no time left", kind="timeout"))):
+        short = C._collect(lambda: load("CN10Y", "2020-01-01"))
+    check(short.value.as_of == "2026-12-21" and short.missing[0] == "ChinaBond 2020-01", "newest years load first")
 today[0] = dt.date(2026, 12, 21)
 
 labels = ["6-Mth", "1-Year", "2-Year", "5-Year", "10-Year", "15-Year", "20-Year", "30-Year", "50-Year"]
@@ -186,7 +211,8 @@ with patch.object(yield_store, "today", side_effect=lambda: today[0]), \
     today[0] = dt.date(2026, 12, 22)
     check(click(lambda: load("SG10Y", "2020-01-01", "2026-12-22")).rows == (Observation("2026-12-22", 2.17),),
           "rolling window replaced")
-    for label, body in {"HTML": b"<html></html>", "no sessions": mas([]), "lost column": mas(page, labels[:-1]),
+    for label, body in {"HTML": b"<html></html>", "older page": mas(page), "nested table": b"<table><tr><td>x<table></table></td>",
+                        "conflicting day": mas([("22 Dec 2026", page[0][1]), ("22 Dec 2026", page[1][1])]), "no sessions": mas([]), "lost column": mas(page, labels[:-1]),
                         "repeated tenor": mas(page, labels[:-1] + ["10-Year"]), "bad bid": mas([("22 Dec 2026", ["x"] * 7)]),
                         "swapped cells": mas(page, kinds=KINDS.replace("Price", "Bid"))}.items():
         C.reset_runtime_caches()
