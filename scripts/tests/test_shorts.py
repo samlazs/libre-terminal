@@ -70,6 +70,15 @@ with patch.object(C, "fetch", return_value=[original] * 1000) as fetch:
     history = shorts._interest("JPM")
     check(fetch.call_count == shorts.FINRA_MAX_PAGES and len(history) == 1, "bounded requests if FINRA repeats a page")
 
+capped = dict(original, symbolCode="CAP")
+with patch.object(C, "fetch", side_effect=[[capped] * shorts.FINRA_PAGE_SIZE] * shorts.FINRA_MAX_PAGES + [[capped]]), \
+        patch.object(C, "PARTIAL_HOLD", 0):
+    truncated = C.dispatch(SI, {"symbol": "CAP"})
+    retry = C.dispatch(SI, {"symbol": "CAP"})
+check(truncated["status"] == "partial" and any("older FINRA short interest history" in n for n in truncated["notes"]),
+      "a full last page discloses potentially missing history")
+check(retry["status"] == "ok", "capped history expires on the partial hold, then a short page clears the warning")
+
 
 def archive(*rows):
     buf = io.BytesIO()
@@ -83,13 +92,15 @@ balances = {}
 shorts._read_half(archive("20261117|123|SPY|4|Fund|7.25", "20261117|456|SPY|6|Fund|.",
                           "20261116|123|SPY|8|Fund|.", "20261116|456|SPY|1|Fund|6.50",
                           "20261117|123|SPY|4|Fund|7.25"), balances)
-check(balances["SPY"] == {"2026-11-17": (10, 7.25), "2026-11-16": (9, 6.50)},
+check(balances["SPY"] == {"2026-11-17": (10, 7.25, 29), "2026-11-16": (9, 6.50, 6.50)},
       "concurrent CUSIPs add only within a settlement and retain the available price")
 
 page = "".join(f'<a href="/files/data/fails-deliver-data/cnsfails{half}.zip">data</a>'
                for half in ("202609b", "202610b", "202611a", "202610a", "202611b", "202611a"))
+concurrent = ["20261117|123|ABC|4|Fund|7.25", "20261117|456|ABC|6|Fund|8.50", "20261117|789|ABC|2|Fund|."]
 files = {"fails-deliver-data$": page,
          "202611b.zip": archive("20261117|123|SPY|4|Fund|7.25", "20261116|123|SPY|10|Fund|6.50",
+                                 *concurrent, concurrent[0], *(r.replace("|ABC|", "|XYZ|") for r in reversed(concurrent)),
                                  "20261119|456|AAPL|800|Apple|100", "20261118|123|SPY|bad|Fund|30"),
          "202611a.zip": archive("20261103|123|SPY|12|Fund|."),
          "202610b.zip": archive("20261016|456|AAPL|7|Apple|10"),
@@ -97,6 +108,10 @@ files = {"fails-deliver-data$": page,
 with serve(files) as hits, patch.object(C, "fetch", wraps=C.fetch) as fetch:
     ftd = C.dispatch(FTD, {"symbol": "SPY"})
     apple = C.dispatch(FTD, {"symbol": "AAPL"})
+    for ticker in ("ABC", "XYZ"):
+        balance = C.dispatch(FTD, {"symbol": ticker})["results"][0]
+        check(balance["shares"] == 12 and balance["price_usd"] == 8 and balance["notional_usd"] == 80,
+              f"{ticker} sums 29 + 51 USD over ten priced shares regardless of CUSIP order, duplicates or missing prices")
     check(hits.calls == 5, "one index and four distinct latest files shared across symbols")
     check(all(c.kwargs.get("provider") == sec_events.PROVIDER for c in fetch.call_args_list),
           "SEC requests share EDGAR pacing and declared user agent")

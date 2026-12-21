@@ -7,6 +7,7 @@ import json
 import re
 import zipfile
 import zlib
+from decimal import Decimal
 from urllib.parse import urljoin, urlsplit
 
 import composite as C
@@ -71,6 +72,7 @@ def _interest_records(sym):
         yield from records
         if len(records) < FINRA_PAGE_SIZE:
             return
+    C.note_partial(["older FINRA short interest history"])
 
 
 def _interest(sym):
@@ -123,8 +125,9 @@ def _files(page):
 
 
 def _read_half(raw, index):
-    """Count each CUSIP once per symbol and settlement, keeping only balances and prices in the index."""
-    seen = set()
+    """Count each CUSIP once and value only the shares with a reported price."""
+    unpriced_shares = {}
+    totals = {}
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             member = next(n for n in archive.namelist() if n.lower().endswith(".txt"))
@@ -144,17 +147,25 @@ def _read_half(raw, index):
                     except ValueError:
                         continue
                     px = C.num(price.decode("ascii", errors="replace"))
-                    balances = index.setdefault(sym, {})
-                    shares, prior_px = balances.get(day, (0, None))
                     key = (sym, day, cusip)
-                    if key not in seen:
-                        shares += int(quantity)
-                        seen.add(key)
-                    balances[day] = (shares, prior_px or (px if px and px > 0 else None))
+                    shares, priced, dollars = totals.get((sym, day), (0, 0, 0))
+                    if key not in unpriced_shares:
+                        unpriced_shares[key] = int(quantity)
+                        shares += unpriced_shares[key]
+                    # A duplicate may supply a missing price, but never value a CUSIP twice.
+                    if unpriced_shares[key] and px is not None and px > 0:
+                        priced += unpriced_shares[key]
+                        dollars += unpriced_shares[key] * Decimal(str(px))
+                        unpriced_shares[key] = 0
+                    totals[sym, day] = shares, priced, dollars
     except (ValueError, StopIteration, zipfile.BadZipFile, zlib.error, EOFError) as exc:
         raise C.CompositeError("SEC returned an unreadable fails-to-deliver archive.", kind="upstream") from exc
-    if not seen:
+    if not unpriced_shares:
         raise C.CompositeError("SEC returned an empty fails-to-deliver file.", kind="upstream")
+    for (sym, day), (shares, priced, dollars) in totals.items():
+        price = float(dollars / priced) if priced else None
+        notional = float(round(dollars, 2)) if priced else None
+        index.setdefault(sym, {})[day] = (shares, price, notional)
 
 
 def _ftd_index():
@@ -174,16 +185,16 @@ def _ftd_index():
 
 def sec_ftd(symbol="AAPL"):
     sym = _symbol(symbol, "SEC fails to deliver")
-    index = C.cached_disk("sec_ftd_v2", 24 * 3600, _ftd_index)
+    index = C.cached_disk("sec_ftd_v3", 24 * 3600, _ftd_index)
     if sym not in index:
         raise C.CompositeError(f"SEC reports no fails for {sym} in the latest four files.", kind="not_covered")
     days = json.loads(zlib.decompress(base64.b64decode(index[sym])))
     rows = []
-    for day, (shares, price) in sorted(days.items(), reverse=True):
-        rows.append(dict(settlement_date=day, shares=shares, price_usd=price,
-                         notional_usd=round(shares * price, 2) if price is not None else None))
+    for day, (shares, price, notional) in sorted(days.items(), reverse=True):
+        rows.append(dict(settlement_date=day, shares=shares, price_usd=price, notional_usd=notional))
     return _history("sec_ftd", rows, "Outstanding fails", "notional_usd", "Notional (USD)",
                     "SEC cumulative fail balances combine shares across CUSIPs for each symbol, never across "
-                    "dates. Only reported settlements are shown. USD notional = shares × SEC file price when available. "
+                    "dates. Only reported settlements are shown. USD notional sums shares × SEC price for priced "
+                    "CUSIPs only. Price is share-weighted over those CUSIPs. "
                     "Fails can arise from long or short sales. Publication lag is 15–30 days.",
                     f"{sym} · outstanding balance · 15–30 day lag")

@@ -126,9 +126,23 @@ def _title_overlap(a, b):
     return common / min(len(a.tokens), len(b.tokens)) if common >= 3 else 0
 
 
-def _same_link_story(a, b):
-    # A release index can serve unrelated headlines on successive days.
-    return abs(a.date - b.date) <= SPAN or _title_overlap(a, b) >= 0.6
+def _same_link_story(a, b, *, title_only=False):
+    # A release index can serve similar headlines for different quarters.
+    if not title_only and abs(a.date - b.date) <= SPAN:
+        return True
+    return not (a.periods and b.periods and a.periods != b.periods) and _title_overlap(a, b) >= 0.6
+
+
+def _link_matches(story, entries, anchor):
+    # Prefer a late copy of an older headline over a recent, unrelated use of this URL.
+    recent = []
+    for entry in reversed(entries):
+        other = anchor(entry)
+        if _same_link_story(other, story, title_only=True):
+            yield entry
+        elif abs(other.date - story.date) <= SPAN:
+            recent.append(entry)
+    yield from recent
 
 
 @dataclass
@@ -191,18 +205,23 @@ def clusters(candidates):
     url_groups = {}
     ordered = [(s, canonical_url(s.item)) for s in sorted(candidates, key=lambda s: (s.date, s.priority))]
     # A feed may supply the accession only on a later copy of an existing link.
-    filings = {url: s for s, url in ordered if url and s.accession}
+    filings = {}
+    for s, url in ordered:
+        if url and s.accession:
+            filings.setdefault(url, []).append(s)
     for n, (story, url) in enumerate(ordered):
         filing = story.accession
-        if not filing and url in filings and _same_link_story(filings[url], story):
-            linked = filings[url].accession
-            if linked not in filing_groups or _same_link_story(filing_groups[linked].anchor, story):
-                filing = linked
+        if not filing and url in filings:
+            for linked in _link_matches(story, filings[url], lambda s: s):
+                existing = filing_groups.get(linked.accession)
+                if existing is None or _same_link_story(existing.anchor, story):
+                    filing = linked.accession
+                    break
         identity = ("filing", filing) if filing else ("url", url) if url else ("item", n)
         if filing:
             group = filing_groups.get(filing)
         else:
-            group = next((g for g in reversed(url_groups.get(url, ())) if _same_link_story(g.anchor, story)), None)
+            group = next(_link_matches(story, url_groups.get(url, ()), lambda g: g.anchor), None)
         if group is None:
             matches = {i for token in story.tokens for i in index.get(token, ())}
             similarity, idx = max(((groups[i].similarity(story), i) for i in matches), default=(0, -1))

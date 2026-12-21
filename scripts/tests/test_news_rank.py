@@ -81,9 +81,18 @@ check(len(rank([landing, dict(fresh, url=url)])) == 2, "a reused landing page ke
 check(len(rank([landing, story(release + " by 20 percent", url=url)])) == 1, "matching titles still identify a late copy")
 check(len(rank([landing, story("Acme opens new factory", 20, url=url), story(release, url=url)])) == 2,
       "an intervening landing page headline does not hide an older match")
+rows = rank([landing, dict(fresh, url=url), story(release, 0, "Primary", 1, url=url)])
+check(len(rows) == 2 and {r["title"]: r["source"] for r in rows} == {release: "Primary", fresh["title"]: "Wire"},
+      "late copy upgrades its matching title before a newer unrelated same-link story within six hours")
+check(len(rank([landing, story(release.replace("Q3", "Q4"), url=url)])) == 2,
+      "similar headlines for different quarters on a reused link stay separate beyond six hours")
 check(len(rank([landing, dict(fresh, url=url, accession_number="0000000123-26-000456")])) == 2,
       "a later filing cannot lend its accession to unrelated landing page headlines")
 linked_filing = story("Acme files 8-K", 5, url=url, accession_number="0000000123-26-000456")
+rows = rank([dict(landing, accession_number="0000000123-26-000455"), linked_filing,
+             story(release, 20, "Primary", 1, url=url)])
+check(len(rows) == 2 and any(r["source"] == "Primary" and r["first_seen"] == "2026-11-17T20:00:00Z" for r in rows),
+      "a reused URL retains the earlier accession for a matching copy without an accession")
 check(len(rank([story(release, 10, url=url), linked_filing, dict(fresh, date=NOW, url=url)])) == 2,
       "a linked filing cannot extend the six-hour window for stories without an accession")
 check(len(rank([story(release, 6, url=url), dict(fresh, date=NOW, url=url)])) == 1,
