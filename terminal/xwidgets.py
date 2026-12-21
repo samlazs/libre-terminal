@@ -9,7 +9,7 @@ import keydev
 import multpl
 import news
 import policy_path
-from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
+from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, CURVE_SHORT, DAILY_10Y, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
 from composite.equity import fundamental_chart, scatter
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
@@ -41,6 +41,9 @@ SHADE_STRIP = {"param": "shade", "kind": "toggle", "on": "rec", "off": "none", "
 SHADE_PARAM = {"paramName": "shade", "value": "none", "show": False}
 RATE_SOURCES = {"param": "source", "options": [{"label": "OECD (FRED if OECD refuses)", "value": "auto"}, {"label": "OECD only", "value": "oecd"},
                                                 {"label": "FRED (OECD series republished)", "value": "fred"}]}
+RATE_HISTORY_SOURCES = {"param": "source", "options": [{"label": "10-year: daily national yields, OECD monthly elsewhere", "value": "auto"}, {"label": "OECD monthly only", "value": "oecd"},
+                                                       {"label": "FRED (OECD monthly series republished)", "value": "fred"}],
+                        "note": "Overnight and 3-month rates are always OECD's monthly averages."}
 US_CURVE_SOURCES = {"param": "source", "options": [{"label": "Official curves + CNBC market yields", "value": "auto"}, {"label": "Official curves only", "value": "official"},
                                                    {"label": "Official only, U.S. from FRED (H.15)", "value": "fred"}],
                     "note": "The U.S. curve is the Treasury's (Federal Reserve, then FRED if it fails); other countries use their official source. "
@@ -506,12 +509,13 @@ def widgets():
            "charge-offs (shown), leverage ratio and return on assets (in the legend), quarterly from the call reports, in percent.",
            "chart", "/x/bank_quality", [_p("symbol", "Bank", "JPM", "Ticker of a U.S. bank holding company or of a foreign bank with U.S. operations (JPM, WFC, PNC, RY).")],
            "Banking", ["FDIC", "FFIEC NIC"], w=20, h=18, raw=True, refetch=3600000),
-        _w("x_rate_history", "Rate History by Country", "Monthly history of overnight, 3-month or 10-year rates for the countries you pick. Read from a local copy refreshed twice a day, so changing country is instant.",
+        _w("x_rate_history", "Rate History by Country", "History of 10-year, 3-month or overnight rates for the countries you pick. 10-year yields are daily where the country publishes them (legend: last date and kind of yield) and OECD monthly averages elsewhere. "
+           "3-month and overnight rates are OECD monthly averages.",
            "chart", "/x/rate_history",
-           [_p("country", "Countries", "united_states", "One or more countries (OECD members and partners).", options=COUNTRY_OPTIONS, multiSelect=True),
+           [_p("country", "Countries", "united_states", "One or more countries (OECD members and partners).", options=PLAIN_COUNTRY_OPTIONS, multiSelect=True),
             _p("duration", "Rate", "long", "Which rate.", typ="tabs", options=[{"label": "Overnight", "value": "immediate"}, {"label": "3-month", "value": "short"}, {"label": "10-year", "value": "long"}]),
             _p("start", "Since (year)", "2000", "First year shown."), SRC_PARAM],
-           "Rates", ["OECD"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, sourceParam=RATE_SOURCES, strip=[RANGE_STRIP]),
+           "Rates", list(dict.fromkeys(CURVE_SHORT[v[0]] for v in DAILY_10Y.values())) + ["OECD"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, sourceParam=RATE_HISTORY_SOURCES, strip=[RANGE_STRIP]),
         _w("x_rates_by_country", "Interest Rates by Country", "Overnight, 3-month and 10-year rates for about 45 countries, with the 10Y-3M slope and 10-year changes (monthly).", "table", "/x/rates_by_country",
            [SRC_PARAM], "Rates", ["OECD"], w=20, h=18, refetch=3600000, dynamicSource=True, sourceParam=RATE_SOURCES,
            cols=[_col("country", "Country", "text", pinned="left"), _yld("overnight", "Overnight", "Immediate (overnight interbank) rate."), _yld("m3", "3M", "3-month interbank rate."),

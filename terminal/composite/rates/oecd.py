@@ -6,6 +6,11 @@ import datetime as dt
 import re
 
 import composite as C
+from composite.core import contract as K
+
+from .curve_sources import CURVE_FEEDS
+from .sovereign import COUNTRY_KEYS, load_yield
+
 
 def _oecd_series(duration):
     """{country: [[iso_date, rate_pct], ...]} since 2000 for every OECD country.
@@ -83,12 +88,115 @@ FALLBACK_OECD = "OECD did not answer: FRED's copies of the same OECD series are 
 FALLBACK_US_CURVE = "U.S. curve: the Federal Reserve route did not answer, FRED's H.15 constant maturities are shown"
 
 
+OECD_FROM = "2000-01-01"
+# The countries whose official 10-year yield is read day by day: {key: (feed, sovereign.py country, convention)}
+DAILY_10Y = {"united_states": ("treasury", "US", "par"), "united_kingdom": ("boe", "UK", "zero-coupon"), "japan": ("mof", "JP", "bond yields"),
+             "canada": ("boc", "CA", "bond yields"), "sweden": ("riks", "SE", "benchmark"),
+             **{COUNTRY_KEYS[cc]: (code, cc, convention) for code, (cc, convention) in CURVE_FEEDS.items()}}
+
+
+def _daily_10y(keys, start):
+    """{key: ([[date, pct], ...], [feeds used]) or the error}: each country's official daily 10-year yield since `start`."""
+    today = C._today()
+
+    def load(key):
+        code, cc, convention = DAILY_10Y[key]
+        # ChinaBond answers month by month: a first load of twenty years would take minutes.
+        lo = max(start, f"{today.year - 1}-01-01") if code == "chinabond" else start
+        token = K.set_deadline(40)      # leaves time for the monthly rates that stand in
+        try:
+            got = load_yield(f"YIELD:{cc}10Y", lo, (today + dt.timedelta(days=1)).isoformat(), source="official", convention=convention)
+            if not got.rows:
+                raise C.CompositeError(f"{C.CURVE_SHORT[code]} has no 10-year yields since {lo[:4]}.", kind="upstream")
+            return key, ([[r.date, r.yield_pct] for r in got.rows], [s.key.source for s in getattr(got, "segments", ())] or [code])
+        except C.CompositeError as e:
+            return key, e
+        finally:
+            K._DEADLINE.reset(token)
+    with C.cf.ThreadPoolExecutor(max_workers=8) as pool:
+        return dict(pool.map(load, [k for k in keys if k in DAILY_10Y]))
+
+
 def rate_history(country="united_states", duration="long", start="2000", source="auto", **kw):
-    """Monthly rate history for the chosen countries: OECD overnight, 3-month or 10-year rates, or FRED's copies of the same
-    series (source="fred"; with "auto" FRED fills in when OECD refuses or lacks a country)."""
+    """Rate history for the chosen countries. 10-year yields are each country's official daily yield where there is one
+    (DAILY_10Y) and OECD's monthly average elsewhere, before the daily one starts (dotted) and when it fails. Overnight and
+    3-month rates are OECD's, monthly. source="oecd" or "fred" (its copies of the OECD series) reads monthly rates only;
+    with "auto" FRED fills in when OECD refuses or lacks a country."""
     duration = duration if duration in DURATIONS else "long"
     source = source if source in ("oecd", "fred") else "auto"
     start = C.range_start(kw.get("range"), start, "2000")
+    keys = list(dict.fromkeys(c.strip().lower().replace(" ", "_") for c in C._split(country)))[:8]
+    by_day = source == "auto" and duration == "long"
+    daily = C._daily_10y(keys, start) if by_day else {}
+    failed = {k: v for k, v in daily.items() if isinstance(v, C.CompositeError)}
+    daily = {k: v for k, v in daily.items() if k not in failed}
+    for k, e in failed.items():
+        C.partial_from(e, C.CURVE_SHORT[DAILY_10Y[k][0]])
+    # monthly rates: the countries without daily ones, and the years before a daily history starts
+    since = C.minus_months(dt.date.fromisoformat(max(start, OECD_FROM)), -1).isoformat()
+    try:
+        found, missing, fred_ids, oecd_err = _monthly([k for k in keys if k not in daily or daily[k][0][0][0] > since], duration, start, source)
+    except C.CompositeError as e:
+        if not daily:
+            raise
+        C.partial_from(e, "monthly rates (OECD)")
+        found, missing, fred_ids, oecd_err = {}, [], [], None
+    if oecd_err and any(k in daily for k in missing):
+        C.partial_from(oecd_err, "monthly rates (OECD) before the daily yields")
+    # the legend shows each series' last value: one that stopped (Russia's 10Y ends 2018-06) says when, as in rates_by_country
+    lasts = [v[3] for v in found.values()]
+    cutoff = C.minus_months(dt.date.fromisoformat(max(lasts)), STALE_MONTHS).isoformat() if lasts else ""
+    traces, used, kinds = [], [], set()
+    for i, key in enumerate(k for k in keys if k in daily or k in found):
+        label = C.COUNTRIES[key][0] if key in daily else found[key][0]
+        line = {"width": 2, "color": C.PALETTE[i % len(C.PALETTE)]}
+        if key in daily:
+            pts, codes = daily[key]
+            kinds.add(C.CURVE_KIND[codes[-1]])
+            used += [C.curve_source(code, f"{label} 10Y") for code in dict.fromkeys(reversed(codes))]
+            older = [p for p in found[key][1] if p[0][:7] < pts[0][0][:7]] if key in found else []
+            if older:
+                traces.append({"type": "scatter", "mode": "lines", "name": f"{label} (OECD monthly average)", "legendgroup": key, "showlegend": False, "x": [p[0] for p in older],
+                               "y": [p[1] for p in older], "line": dict(line, dash="dot"), "hovertemplate": "%{y:.2f}%<extra>" + label + " (OECD monthly average)</extra>"})
+            else:
+                found.pop(key, None)
+            tag = f" ({pts[-1][0]}, {C.CURVE_KIND[codes[-1]]})"
+        else:
+            pts = found[key][1]
+            if key in failed:
+                C.note_fallback(f"OECD's monthly rates for {label}", f"{C.CURVE_SHORT[DAILY_10Y[key][0]]} did not answer ({C.kind_of(failed[key]).replace('_', ' ')})")
+            last = pts[-1][0][:7]
+            tag = f" (last {last})" if pts[-1][0][:10] < cutoff else f" (monthly, {last})" if by_day else ""
+        traces.append({"type": "scatter", "mode": "lines" if len(pts) > 20 else "lines+markers", "name": f"{label}  {pts[-1][1]:.2f}%{tag}", "legendgroup": key, "x": [p[0] for p in pts],
+                       "y": [p[1] for p in pts], "line": line, "hovertemplate": "%{y:.2f}%<extra>" + label + "</extra>"})
+    missing = [C.COUNTRIES[k][0] if k in C.COUNTRIES else k for k in missing if k not in daily]
+    if not traces:
+        if oecd_err or failed:
+            raise oecd_err or next(iter(failed.values()))
+        raise C.CompositeError(f"No {DURATIONS[duration]} rate series for: " + ", ".join(missing) + ". OECD and FRED cover OECD members plus a few partners.", kind="not_covered")
+    lay = C._layout(by_day or len(traces) > 1)      # the legend says which lines are monthly, also when there is only one
+    lay["yaxis"]["ticksuffix"] = "%"
+    notes = (["No series: " + ", ".join(missing)] if missing else []) + \
+        (["Dotted: OECD monthly averages, before the daily yields start"] if any(t["line"].get("dash") for t in traces) else []) + \
+        (["Zero-coupon and other yields are not directly comparable"] if "zero-coupon" in kinds and len(kinds) > 1 else [])
+    if notes:
+        lay["annotations"] = [C._note("<br>".join(notes))]
+    if any(v[2] == "oecd" for v in found.values()):
+        used.append(C.oecd_source(duration))
+    for key, sid in fred_ids:
+        if key in found:
+            used.append(C.src("FRED", f"{sid} (OECD series republished by FRED)" + (" — OECD did not answer" if oecd_err else ""), f"https://fred.stlouisfed.org/series/{sid}"))
+    freq = "daily" if daily else "monthly"
+    out = {"data": traces, "layout": lay, "sources": C.uniq_sources(used), "controls": {"freq": freq, "ranges": C.FREQ_RANGES[freq], "range": kw.get("range")}}
+    if oecd_err and any(key in found for key, _ in fred_ids):                     # HANDOFF P2: the footer says the source changed, not only the source panel
+        out["fallback"] = FALLBACK_OECD
+    return out
+
+
+def _monthly(keys, duration, start, source):
+    """({key: (label, points, "oecd" or "fred", newest month of that source)}, keys without a series, [(key, FRED id)], OECD's error)."""
+    if not keys:
+        return {}, [], [], None
     series, oecd_err = {}, None
     if source != "fred":
         try:
@@ -98,13 +206,13 @@ def rate_history(country="united_states", duration="long", start="2000", source=
                 raise
             oecd_err = e
     by_key = {C._oecd_key(n): n for n in series}
-    keys = [c.strip().lower().replace(" ", "_") for c in C._split(country)[:8]]
+    newest = max((s[-1][0][:10] for s in series.values() if s), default="")
     found, need_fred = {}, []
     for key in keys:
         name = by_key.get(OECD_ALIAS.get(key, key)) or by_key.get(key)
         pts = [p for p in series.get(name, []) if p[0] >= start] if name else []
         if pts:
-            found[key] = (re.sub(r"\s*\(.*?\)", "", name), pts, "oecd")
+            found[key] = (re.sub(r"\s*\(.*?\)", "", name), pts, "oecd", newest)
         elif source != "oecd":
             need_fred.append(key)
     fred_ids = []
@@ -112,38 +220,9 @@ def rate_history(country="united_states", duration="long", start="2000", source=
         for key, (sid, pts) in C._fred_mei(need_fred, duration, start).items():
             pts = [p for p in pts if p[0] >= start]
             if pts:
-                found[key] = (C.COUNTRIES[key][0] if key in C.COUNTRIES else key.replace("_", " ").title(), pts, "fred")
-                fred_ids.append(sid)
-    traces, missing = [], []
-    # the legend shows each series' last value: one that stopped (Russia's 10Y ends 2018-06) says when, as in rates_by_country
-    lasts = [s[-1][0][:10] for s in series.values() if s] + [v[1][-1][0][:10] for v in found.values()]
-    cutoff = C.minus_months(dt.date.fromisoformat(max(lasts)), STALE_MONTHS).isoformat() if lasts else ""
-    for key in keys:
-        if key not in found:
-            missing.append(C.COUNTRIES[key][0] if key in C.COUNTRIES else key)
-            continue
-        label, pts, _s = found[key]
-        i = len(traces)
-        ended = f" (last {pts[-1][0][:7]})" if pts[-1][0][:10] < cutoff else ""
-        traces.append({"type": "scatter", "mode": "lines", "name": f"{label}  {pts[-1][1]:.2f}%{ended}", "x": [p[0] for p in pts], "y": [p[1] for p in pts],
-                       "line": {"width": 2, "color": C.PALETTE[i % len(C.PALETTE)]}, "hovertemplate": "%{y:.2f}%<extra>" + label + "</extra>"})
-    if not traces:
-        if oecd_err and not need_fred:
-            raise oecd_err
-        raise C.CompositeError(f"No {DURATIONS[duration]} rate series for: " + ", ".join(missing) + ". OECD and FRED cover OECD members plus a few partners.")
-    lay = C._layout(len(traces) > 1)
-    lay["yaxis"]["ticksuffix"] = "%"
-    if missing:
-        lay["annotations"] = [C._note("No series: " + ", ".join(missing))]
-    used = []
-    if any(v[2] == "oecd" for v in found.values()):
-        used.append(C.oecd_source(duration))
-    for sid in fred_ids:
-        used.append(C.src("FRED", f"{sid} (OECD series republished by FRED)" + (" — OECD did not answer" if oecd_err else ""), f"https://fred.stlouisfed.org/series/{sid}"))
-    out = {"data": traces, "layout": lay, "sources": used, "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": kw.get("range")}}
-    if oecd_err and fred_ids:                     # HANDOFF P2: the footer says the source changed, not only the source panel
-        out["fallback"] = FALLBACK_OECD
-    return out
+                found[key] = (C.COUNTRIES[key][0] if key in C.COUNTRIES else key.replace("_", " ").title(), pts, "fred", pts[-1][0][:10])
+                fred_ids.append((key, sid))
+    return found, [k for k in keys if k not in found], fred_ids, oecd_err
 
 
 def _month_ago(series, months, tolerance=20):

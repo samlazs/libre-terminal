@@ -95,7 +95,7 @@ finally:
 from unittest.mock import patch  # noqa: E402
 
 from composite.rates import cnbc, curves  # noqa: E402
-from composite.rates.sovereign import Observation, YieldSeries  # noqa: E402
+from composite.rates.sovereign import Observation, YieldKey, YieldSeries  # noqa: E402
 
 MON = dt.date(2026, 12, 21)
 check(c.sessions_behind("united_states", "2026-12-18", MON) == 1, "Friday to Monday: one session")
@@ -207,11 +207,73 @@ saved = c._oecd_series
 try:
     c._cache.clear()
     c._oecd_series = lambda duration: {"Russia": ser("2018-06", 7.5, 7.62), "Germany": ser(last_month, 2.6, 2.7)}
-    names = [t["name"] for t in c.rate_history(country="russia,germany", duration="long", start="2018")["data"]]
+    names = [t["name"] for t in c.rate_history(country="russia,germany", duration="long", start="2018", source="oecd")["data"]]
     check(names[0].startswith("Russia") and "last 2018-06" in names[0], "stale series: legend says when it ended")
     check("last" not in names[1] and "2.70%" in names[1], "current series: legend shows the level only")
 finally:
     c._oecd_series = saved
     c._cache.clear()
+
+# ---- Rate History, 10-year: each country's daily official yield. OECD's months stand before it (dotted) or for it (labelled)
+asked = []
+BOOK = {"US": (("1999-12-31", 6.44), ("2000-01-03", 6.58), ("2026-12-18", 4.98)), "FR": (("2004-11-03", 4.03), ("2026-12-18", 4.54)),
+        "UK": (("2000-01-04", 5.4), ("2026-12-17", 5.04)), "CN": (("2025-01-02", 1.61), ("2026-12-21", 1.52))}
+LONG = {"France": [["2004-10-01", 4.1], ["2004-11-01", 4.0], ["2026-11-01", 4.7]], "Italy": [["2000-01-01", 5.6], ["2026-10-01", 4.68]], "United States": [["2000-01-01", 6.7], ["2026-11-01", 4.9]],
+        "China (People's Republic of)": [["2024-11-01", 2.1], ["2026-11-01", 1.65]]}
+
+
+def one_feed(symbol, start, end, *, source, convention, store=None):
+    cc = symbol[6:8]
+    asked.append((cc, start, source))
+    if cc not in BOOK:
+        raise c.CompositeError("down", kind="timeout")
+    rows = tuple(Observation(d, v) for d, v in BOOK[cc] if start <= d <= end)
+    return YieldSeries(YieldKey(source, convention, cc, 10), rows)
+
+
+def history(**p):
+    c.reset_runtime_caches()
+    asked.clear()
+    got = c._collect(lambda: c.rate_history(**p))
+    out = got.value if isinstance(got, c.Partial) else got
+    return out, {t["name"]: t for t in out["data"]}, got
+
+
+try:
+    with patch("composite.rates.oecd.load_yield", one_feed), patch.object(c, "_oecd_series", lambda duration: LONG), \
+            patch.object(c, "_fred_mei", lambda *a: {}), patch.object(c, "_today", lambda: MON):
+        out, lines, got = history(country="united_states,france,italy")
+        check(list(lines) == ["United States  4.98% (2026-12-18, par)", "France (OECD monthly average)", "France  4.54% (2026-12-18, constant maturity)", "Italy  4.68% (monthly, 2026-10)"],
+              f"daily where there is one, each with its date and kind ({list(lines)})")
+        check(history(country="italy")[0]["layout"]["showlegend"] and not history(country="italy", source="oecd")[0]["layout"]["showlegend"], "one country: the legend still says that it is monthly")
+        out, lines, got = history(country="united_states,france,italy")
+        dots = lines["France (OECD monthly average)"]
+        check((dots["x"], dots["line"]["dash"], dots["line"]["color"]) == (["2004-10-01"], "dot", lines["France  4.54% (2026-12-18, constant maturity)"]["line"]["color"]),
+              "France before November 2004: OECD's months, dotted, and none beside the daily yields")
+        check([s["name"] for s in out["sources"]] == ["US Treasury", "Banque de France", "OECD"] and out["controls"]["freq"] == "daily" and not isinstance(got, c.Partial), "sources in the order drawn")
+        check(asked and all(a[1:] == ("2000-01-01", "official") for a in asked), "the official feeds, from the year asked")
+        out, lines, got = history(country="spain,italy")
+        check(list(lines) == ["Italy  4.68% (monthly, 2026-10)"] and got.missing == ["Banco de España"] and "No series: Spain" in out["layout"]["annotations"][0]["text"], "Spain failed and OECD lacks it: said twice")
+        with patch.dict(LONG, {"Spain": [["2026-10-01", 3.9]]}):
+            out, lines, got = history(country="spain")
+            check(list(lines) == ["Spain  3.90% (monthly, 2026-10)"] and got.missing == ["Banco de España"]
+                  and got.fallbacks == ["OECD's monthly rates for Spain used instead: Banco de España did not answer (timeout)"], "a failed feed: OECD's month, labelled and asked again soon")
+        out, lines, _ = history(country="china")
+        check(asked == [("CN", "2025-01-01", "official")] and list(lines) == ["China (OECD monthly average)", "China  1.52% (2026-12-21, fitted government curve)"],
+              "ChinaBond is asked for two years at most, OECD's months stand before them")
+        out, _, _ = history(country="united_states,united_kingdom")
+        check("Zero-coupon and other yields are not directly comparable" in out["layout"]["annotations"][0]["text"], "unlike conventions are named")
+        for p in ({"source": "oecd"}, {"source": "fred"}, {"duration": "short"}, {"duration": "immediate"}):
+            with patch.object(c, "_fred_mei", lambda keys, duration, start: {k: ("ID", [["2026-11-01", 4.9]]) for k in keys}):
+                out, lines, _ = history(country="united_states", **p)
+            check(not asked and list(lines) == ["United States  4.90%"] and out["controls"]["freq"] == "monthly", f"{p}: monthly as before, no daily request")
+    with patch("composite.rates.oecd.load_yield", one_feed), patch.object(c, "_oecd_series", side_effect=c.CompositeError("OECD limits requests", kind="rate_limited")), \
+            patch.object(c, "_fred_mei", lambda *a: {}), patch.object(c, "_today", lambda: MON):
+        out, lines, got = history(country="france")
+        check(len(lines) == 1 and got.missing == ["monthly rates (OECD) before the daily yields"], "OECD refuses: the daily line stands and the gap is named")
+finally:
+    c.reset_runtime_caches()
+check([s["name"] for s in c.static_sources("rate_history", {"country": "germany,italy"})] == ["Bundesbank", "OECD"]
+      and [s["name"] for s in c.static_sources("rate_history", {"country": "germany", "duration": "short"})] == ["OECD"], "sources named without a request")
 
 done("test_rates")

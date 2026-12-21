@@ -21,7 +21,7 @@ try:
         raise c.CompositeError("OECD rate limit reached (HTTP 429)")
     c._oecd_series = refuse
     c._fred = lambda ids, start: ({ids[0]: [["2026-01-01", 2.5], ["2026-02-01", 2.6]]}, {})
-    out = c.rate_history(country="germany", duration="long", start="2025")
+    out = c.rate_history(country="germany", duration="short", start="2025")
     check(out.get("fallback") == c.FALLBACK_OECD, "rate history: OECD refused, FRED used, footer marker set")
 finally:
     c._oecd_series, c._fred = saved

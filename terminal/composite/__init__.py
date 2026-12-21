@@ -71,7 +71,7 @@ from .rates.policy import (  # noqa: F401
 )
 from .rates.oecd import (  # noqa: F401
     _oecd_series, _oecd_latest, OECD_ALIAS, DURATIONS, _oecd_key, FRED_MEI, FRED_MEI_PREFIX, oecd_source,
-    _fred_mei, FALLBACK_OECD, FALLBACK_US_CURVE, rate_history, _month_ago, STALE_MONTHS, LEG_NAMES,
+    _fred_mei, FALLBACK_OECD, FALLBACK_US_CURVE, DAILY_10Y, _daily_10y, rate_history, _month_ago, STALE_MONTHS, LEG_NAMES,
     _rate_rows, rates_by_country,
 )
 from .macro.sets import MACRO_SETS, MACRO_CATEGORY, MACRO_OPTIONS, SOURCE_NAMES, CALC_TEXT  # noqa: F401
@@ -220,7 +220,8 @@ def static_sources(name, params=None):
         d = p.get("duration") if p.get("duration") in DURATIONS else "long"
         if p.get("source") == "fred":
             return [src("FRED", f"{FRED_MEI_PREFIX[d]}xxM156N (OECD series republished by FRED)", "https://fred.stlouisfed.org/")]
-        return [oecd_source(d)]
+        cs = _split(p.get("country") or "united_states")[:8] if d == "long" and p.get("source") != "oecd" else []
+        return [curve_source(DAILY_10Y[c][0], f"{COUNTRIES[c][0]} 10Y") for c in cs if c in DAILY_10Y] + ([oecd_source(d)] if not cs or set(cs) - set(DAILY_10Y) else [])
     if name == "rates_by_country":
         return [src("FRED", "OECD interest-rate series republished by FRED", "https://fred.stlouisfed.org/")] if p.get("source") == "fred" else [oecd_source(d) for d in DURATIONS]
     if name == "compare":
