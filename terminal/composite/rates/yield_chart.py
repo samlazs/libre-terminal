@@ -14,6 +14,8 @@ from .sovereign import TENORS, YieldKey, parse_yield_symbol
 
 FIRST_DAY = "1962-01-01"            # the oldest daily yield of any feed (Federal Reserve H.15)
 EDGE_DAYS = 7                       # a line may start this long after the range asked (weekend, holidays) without a note
+# official feeds that do not give their whole history here
+ROLLING = {"CH": "the SNB publishes the last year only", "SG": "MAS publishes its last sessions only", "CN": "older ChinaBond years are left out, they take minutes to load"}
 _OFFICIAL = {cc: [(code, convention)] for code, cc, convention in DAILY_10Y.values()}
 _OFFICIAL["DE"].append(("bbsis", "zero-coupon"))        # maturities without a current issue
 _OFFICIAL["NO"].append(("norges", "zero-coupon"))       # 2Y
@@ -52,7 +54,8 @@ def short_name(symbol):
     return symbol[6:] if is_yield_symbol(symbol) else symbol
 
 
-def _parse(symbol):
+def parse(symbol):
+    """The symbol checked against every feed, before any of them is asked."""
     try:
         return parse_yield_symbol(symbol)
     except ValueError as exc:
@@ -75,7 +78,7 @@ def _cnbc_key(symbol):
 def sources_for(symbol, source):
     """The sources a line may come from, without asking any of them."""
     try:
-        parsed = _parse(symbol)
+        parsed = parse(symbol)
     except C.CompositeError:
         return []
     feed = official_feed(parsed)
@@ -111,19 +114,26 @@ def _market(key, today):
     return out
 
 
-def _uncovered(rows, start, today):
+# Weekdays that may lack a bar: (share of the range, longest closure). cnbc._closed knows the main closures of most
+# markets, but not the national holidays of these. In December 2026 several European tenors lacked 4 or 5 real sessions
+# of the last month, which the official feeds have.
+_HOLIDAYS = {"CA": (0.045, 3), "CN": (0.06, 8), "JP": (0.08, 6), "KR": (0.08, 6), "BR": (0.05, 4)}
+
+
+def _uncovered(country, rows, start, today):
     """Why the bars cannot draw the visible range, or ''."""
-    seen = [r.date for r in rows if r.date >= start]
     first, last = dt.date.fromisoformat(rows[0].date), dt.date.fromisoformat(rows[-1].date)
-    begin = max(first, dt.date.fromisoformat(start))
     if (first - dt.date.fromisoformat(start)).days > EDGE_DAYS:
         return f"CNBC's daily bars start {first}"
     if (today - last).days > 10:
         return f"CNBC's daily bars stop {last}"
-    weekdays = sum((begin + dt.timedelta(days=i)).weekday() < 5 for i in range((last - begin).days + 1))
-    if len(seen) < 0.6 * weekdays:          # the longest holidays close a market for a third of a month
-        return "CNBC's daily bars have gaps in this range"
-    return ""
+    begin = max(first, dt.date.fromisoformat(start))
+    have = {r.date for r in rows}
+    days = [begin + dt.timedelta(days=i) for i in range((last - begin).days + 1)]
+    days = [d for d in days if not cnbc._closed(country, d)]
+    missing = sum(d.isoformat() not in have for d in days)
+    share, closure = _HOLIDAYS.get(country, (0.03, 2))
+    return f"{missing} of {len(days)} sessions have no CNBC bar" if missing > closure + share * len(days) else ""
 
 
 def _unusable(error):
@@ -198,23 +208,22 @@ def _no_yields(symbol, market, official, source):
     return C.CompositeError(text, kind="not_covered" if _unusable(error) else C.kind_of(error), retry_after=getattr(error, "retry_after", None))
 
 
-def chart_yields(symbols, start, fetch_start, source, same_kind=False):
+def chart_yields(symbols, start, fetch_start, source, same_kind=False, beside=()):
     """({symbol: YieldLine}, {symbol: error}, {symbol: _Market}, [notes]) for the visible range from `start` (rows from
     `fetch_start`, for averages). source="official" never asks CNBC. With "auto" CNBC's bars draw every line when they
     cover the range. Otherwise all the lines that have an official feed switch to it together, and a note says why.
-    same_kind (a spread or a ratio): all from CNBC or all official, never one of each."""
+    same_kind (a spread or a ratio): all from CNBC or all official, never one of each. beside: "market" or "official" for
+    each yield drawn with them from Yahoo or FRED, which decides the source of a spread too."""
     today, lines, errors, markets, notes = C._today(), {}, {}, {}, []
     parsed = {}
     for s in symbols:
         try:
-            parsed[s] = _parse(s)
+            parsed[s] = parse(s)
         except C.CompositeError as exc:
             errors[s] = exc
     if source == "auto":
         keys = {s: key for s, p in parsed.items() if (key := _cnbc_key(p))}
         markets = _within(12, lambda: _pool(lambda s: _market(keys[s], today), keys))
-        if keys and not any(m.quote for m in markets.values()):
-            notes.append(NO_MARKET)
     bars = {s: m for s, m in markets.items() if m.rows}
     recent = start >= C.horizon_date(today, "2Y").isoformat()
     why, failed = {}, {}
@@ -225,8 +234,10 @@ def chart_yields(symbols, start, fetch_start, source, same_kind=False):
             why[s] = "CNBC keeps about two years of daily bars"
         elif s not in bars:
             why[s] = failed[s] = f"CNBC has {_failed(markets[s].error)} for {short_name(s)}"
-        elif gap := _uncovered(bars[s].rows, start, today):
+        elif gap := _uncovered(parsed[s].country, bars[s].rows, start, today):
             why[s] = f"{gap} ({short_name(s)})"
+        elif same_kind and "official" in beside:
+            why[s] = "the other yield is official"
 
     def load(names):
         return _pool(lambda s: _official(parsed[s], fetch_start), names)
@@ -249,8 +260,11 @@ def chart_yields(symbols, start, fetch_start, source, same_kind=False):
         good = {}
     for s in alive:
         lines[s] = _official_line(parsed[s], good[s], today) if s in good else _market_line(parsed[s], bars[s])
-        if s not in good and isinstance(official.get(s), C.CompositeError):
-            C.partial_from(official[s], f"{short_name(s)} official yields")
+        if s not in good:
+            if isinstance(official.get(s), C.CompositeError):
+                C.partial_from(official[s], f"{short_name(s)} official yields")
+            if gap := _uncovered(parsed[s].country, bars[s].rows, max(start, bars[s].rows[0].date), today):
+                notes.append(f"{short_name(s)}: {gap}")
         notes += lines[s].notes
     late = {}
     for s, line in lines.items():
@@ -260,25 +274,30 @@ def chart_yields(symbols, start, fetch_start, source, same_kind=False):
         elif (dt.date.fromisoformat(first) - dt.date.fromisoformat(start)).days > EDGE_DAYS:
             late.setdefault(first, []).append(line.name)
     notes += [f"{', '.join(names)}: daily yields from {first}" for first, names in late.items()]
-    if any(line.official and s.startswith("YIELD:CN") and start < line.rows[0][0][:4] for s, line in lines.items()):
-        notes.append("Older ChinaBond years are left out: they take minutes to load")
+    notes += [f"{line.name}: {why_short}" for s, line in lines.items() if line.official and start < line.rows[0][0][:4]
+              and (why_short := ROLLING.get(parsed[s].country))]
     if good:
-        if failed:
-            C.note_fallback("Official closes", "; ".join(failed.values()))
-        reasons = list(dict.fromkeys(why[s] for s in why if why[s] and s not in failed))
+        switched = {s: failed[s] for s in failed if s in good}
+        if switched:
+            C.note_fallback("Official closes", "; ".join(switched.values()))
+        reasons = list(dict.fromkeys(why[s] for s in why if s in good and why[s] and s not in failed))
         if reasons:
             notes.insert(0, "Official closes: " + "; ".join(reasons))
-    kinds = {line.kind for line in lines.values()}
-    if len(kinds) > 1 and ("market" in kinds or "zero-coupon" in kinds):
-        notes.append(("Market and official yields" if "market" in kinds else "Zero-coupon and other yields") + " are not directly comparable")
+    if markets and not any(m.quote for m in markets.values()):
+        notes.append(NO_MARKET if all(line.official for line in lines.values()) else "CNBC has no quote from the last week")
+    kinds = {"official" if line.official else "market" for line in lines.values()} | set(beside)
+    if len(kinds) > 1:
+        notes.append("Market and official yields are not directly comparable")
+    elif len({line.kind for line in lines.values()}) > 1 and any(line.kind == "zero-coupon" for line in lines.values()):
+        notes.append("Zero-coupon and other yields are not directly comparable")
     return lines, errors, markets, notes
 
 
 def quote_line(name, market):
-    """'US10Y 4.512% · +3.2 bp from the 2026-12-18 close · CNBC 2026-12-21 17:05 EST'"""
+    """'CNBC US10Y 4.512% (2026-12-21 17:05 EST), +3.2 bp from its 2026-12-18 close'"""
     q = market.quote
-    move = f" · {market.move[1]:+.1f} bp from the {market.move[0]} close" if market.move else ""
-    return f"{name} {q.observation.yield_pct:.3f}%{move} · CNBC {quote_time(q)}"
+    move = f", {market.move[1]:+.1f} bp from its {market.move[0]} close" if market.move else ""
+    return f"CNBC {name} {q.observation.yield_pct:.3f}% ({quote_time(q)}){move}"
 
 
 def quote_row(name, market):

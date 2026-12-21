@@ -105,6 +105,8 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         yields = [s for s in yields if s in (main, others[0])]
     if view == "dd" and len(yields) > len(others):
         raise C.CompositeError(NO_DRAWDOWN, kind="input")       # before any source is asked
+    for s in yields if view in ("ratio", "spread") else [main] if main in yields else []:
+        Y.parse(s)
     today = C._today()
     # Weekly labels can conceal closes from different days. Contract spreads and yields use daily bars even on Max.
     weekly = period == "MAX" and not delivery and not yields
@@ -121,10 +123,11 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
 
     series, errors, main_err = {}, [], None
     lines, refused, markets, yield_notes = {}, {}, {}, []
+    beside = {"market" if s in C.YIELD_SYMBOLS else "official" for s in [main] + others if s not in yields and C.is_yield(s)}
     with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
         futs = {s: ex.submit(load, s) for s in [main] + others if s not in yields}
         if yields:
-            lines, refused, markets, yield_notes = Y.chart_yields(yields, iso, fetch_start, source, same_kind=view in ("ratio", "spread"))
+            lines, refused, markets, yield_notes = Y.chart_yields(yields, iso, fetch_start, source, same_kind=view in ("ratio", "spread"), beside=beside)
             series.update({s: line.rows for s, line in lines.items()})
         for s in [main] + others:
             try:
@@ -141,7 +144,9 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
                                kind=getattr(main_err, "kind", None),
                                retry_after=getattr(main_err, "retry_after", None))
     if view in ("ratio", "spread") and not series.get(others[0]):
-        raise C.CompositeError(f"Could not load a comparison symbol to plot a {view} against {main}.")
+        why = refused.get(others[0])
+        raise C.CompositeError(f"Could not load a comparison symbol to plot a {view} against {main}." + (f" {why}" if why else ""),
+                               kind=getattr(why, "kind", None), retry_after=getattr(why, "retry_after", None))
     others = [s for s in others if series.get(s)]
     comparison_unit = ""
     unit = "weeks" if weekly else "days"
@@ -185,7 +190,10 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
                 table.setdefault(d, {"date": d})[col(label, f"{n}{unit[0]} avg")] = round(m, 6)
 
     basis = "total" if asked == "total" and view in RETURN_VIEWS else "price"
-    if basis == "total":
+    if basis == "total" and len(lines) == len(series):
+        basis = "price"
+        notes.append("Yields have no total return")
+    elif basis == "total":
         price_only = [s for s in [main] + others if s.startswith("FRED:") or C.is_yield(s) or not C.is_security(s)]
         series = {s: (rows if s in price_only else _total_rows(rows)) for s, rows in series.items()}
         notes.append("Total return (distributions reinvested)" + (f"; price only (no distributions): {', '.join(price_only)}" if price_only else ""))
@@ -211,7 +219,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             traces.append({"type": "candlestick", "name": shown(main), "x": [r[0] for r in whole], "open": [r[1] for r in whole], "high": [r[2] for r in whole],
                            "low": [r[3] for r in whole], "close": [r[4] for r in whole],
                            "increasing": {"line": {"color": C.UP, "width": 1}, "fillcolor": C.UP}, "decreasing": {"line": {"color": C.DOWN, "width": 1}, "fillcolor": C.DOWN}})
-            alone = [r for r in rows if r not in whole]
+            alone = [r for r in rows if len(whole) < len(rows) and None in r[1:4]]
             if alone:
                 traces.append({"type": "scatter", "mode": "markers", "name": f"{lines[main].name} close only", "showlegend": False, "x": [r[0] for r in alone], "y": [r[4] for r in alone],
                                "marker": {"size": 5, "color": C.PALETTE[0]}, "hovertemplate": "%{y:,.4~f}%<extra>" + lines[main].name + " close only</extra>"})

@@ -106,7 +106,7 @@ check(candle["type"] == "candlestick" and "CNBC market yield" in candle["name"] 
       and candle["high"][-1] == 4.53, "auto draws CNBC's own bars")
 check((q["yield_pct"], q["change_bp"], q["change_from"], q["quoted_at"]) == (4.512, 3.2, "2026-12-18", "2026-12-21" + close),
       f"4.512 - 4.480 = +3.2 bp from the 2026-12-18 close ({q})")
-check("US10Y 4.512% · +3.2 bp from the 2026-12-18 close · CNBC 2026-12-21 17:05 EST" in note(out), "dated quote on the chart")
+check("CNBC US10Y 4.512% (2026-12-21 17:05 EST), +3.2 bp from its 2026-12-18 close" in note(out), "dated quote on the chart")
 check(out["status"] == "ok" and out["as_of"] == "2026-12-21" and "delayed" not in out and [s["name"] for s in out["sources"]] == ["CNBC"]
       and out["sources"][0]["url"] == "https://www.cnbc.com/quotes/US10Y", "sources name what was drawn, with no Yahoo label")
 check(out["layout"]["yaxis"]["ticksuffix"] == "%" and not any("volume" in k for k in out["results"][0])
@@ -131,7 +131,7 @@ line = out["data"][0]
 check((line["x"][0], line["x"][-1], line["y"][-1]) == ("1979-01-02", "2026-12-11", 4.5583) and 4.7381 not in line["y"], "MAX: BoE spot only")
 check(out["quotes"][0]["change_bp"] == 0.19 and "zero-coupon" in line["name"] and "UK2Y: 1979-01-02 to 2026-12-11" in out["notes"],
       f"the quote moves against CNBC's close: 4.7400 - 4.7381 = 0.19 bp ({out['quotes']})")
-check(abs((4.7381 - 4.5583) * 100 - 17.98) < 1e-9 and "17.98" not in repr(out) and "+18" not in repr(out), "the gap is never reported as a move")
+check("17.98" not in repr(out) and "+18" not in repr(out), "the gap is never reported as a move")
 
 # ---- official only: no CNBC request at all, through the real transport
 calls = []
@@ -165,13 +165,17 @@ market["DE10Y"] = (market["DE10Y"][0], bars(last="2026-12-04", level=3.0))
 check("stop 2026-12-04" in note(chart("YIELD:DE10Y", period="1Y")), "bars that stopped are not drawn")
 hole = set(weekdays("2026-11-30", "2026-12-14"))
 market["DE10Y"] = (market["DE10Y"][0], bars(level=3.0, skip=hole))
-check("gaps" in note(chart("YIELD:DE10Y", period="1M")), "a month with half its sessions is not drawn")
+check("11 of 21 sessions" in note(chart("YIELD:DE10Y", period="1M")), "a month with half its sessions is not drawn")
+market["DE10Y"] = (market["DE10Y"][0], bars(level=3.0, skip=set(weekdays("2026-12-07", "2026-12-08"))))
+check(chart("YIELD:DE10Y", period="1M")["data"][0]["type"] == "candlestick", "two missing sessions are still CNBC's line")
+market["DE10Y"] = (market["DE10Y"][0], bars(level=3.0, skip=set(weekdays("2026-12-07", "2026-12-09"))))
+check("3 of 21 sessions" in note(chart("YIELD:DE10Y", period="1M")), "three are not")
 
 # ---- negative yields: 100 x (new - old) bp, no log scale, no drawdown or total return
 market["JP10Y"] = ((0.031, "2026-12-21T15:00:00+09:00"), bars(level=0.01, d2025_12_19=-0.02, d2026_12_21=0.03))
 out = chart("YIELD:JP10Y", view="pct", basis="total")
-check(out["data"][0]["y"][-1] == 5.0 and out["data"][0]["y"][0] == 0 and out["layout"]["yaxis"]["ticksuffix"] == " bp" and out["basis"] == "total"
-      and "price only" in note(out), "-0.02% -> +0.03% = +5 bp")
+check(out["data"][0]["y"][-1] == 5.0 and out["data"][0]["y"][0] == 0 and out["layout"]["yaxis"]["ticksuffix"] == " bp" and out["basis"] == "price"
+      and "no total return" in note(out), "-0.02% -> +0.03% = +5 bp")
 official["DE10Y"] = closes("2016-01-04", "2026-12-18", 0.4, d2021_12_21=-0.5, d2026_12_18=-0.42)
 out = chart("YIELD:DE10Y", view="pct", period="5Y")
 check(out["data"][0]["y"][-1] == 8.0, "-0.50% -> -0.42% = +8 bp")
@@ -192,6 +196,14 @@ check(rows[-3].date not in out["data"][0]["x"] and (out["data"][1]["x"], out["da
 out = chart("YIELD:IT10Y", period="5Y")
 check(out["data"][0]["x"][0] == "2024-12-23" and "IT10Y: daily yields from 2024-12-23" in out["notes"] and out["status"] == "ok",
       "Italy has no official daily feed: CNBC's two years, and the gap said")
+good_bars = market["IT10Y"][1]
+market["IT10Y"] = ((3.31, "2026-12-16T17:00:00+01:00"), bars(last="2026-12-04", level=3.3))
+check(any("stop 2026-12-04" in n for n in chart("YIELD:IT10Y")["notes"]), "bars that stopped, with nothing official instead, say so")
+market["IT10Y"] = ((3.31, "2026-12-11T17:00:00+01:00"), bars(last="2026-12-11", level=3.3, skip=set(weekdays("2026-11-16", "2026-11-27"))))
+out = chart("YIELD:IT10Y", period="3M")
+check(any("sessions have no CNBC bar" in n for n in out["notes"]) and "quotes" not in out and any("no quote from the last week" in n for n in out["notes"])
+      and not any("official yields only" in n for n in out["notes"]), "gaps and an old quote are said, without naming an official line")
+market["IT10Y"] = ((3.31, "2026-12-21T17:00:00+01:00"), good_bars)
 fails("not_covered", ["IT10Y", "source: auto"], "YIELD:IT10Y", source="official")
 check("cnbc" not in asked, "official only stays so when it has nothing")
 market["NZ10Y"] = ((4.74, "2026-12-21T16:00:00+13:00"), unusable)
@@ -229,6 +241,19 @@ out = chart("YIELD:IT10Y", compare="YIELD:NO10Y")
 check(len(out["data"]) == 3 and any("not directly comparable" in n for n in out["notes"]), "overlaid with the two kinds named")
 out = chart("YIELD:US10Y", compare="YIELD:NZ10Y")
 check(out["data"][0]["type"] == "candlestick" and "NZ10Y" in note(out), "a comparison without data leaves the main line on CNBC")
+
+fails("not_covered", ["NZ10Y", "FRED:IRLTLT01NZM156N"], "YIELD:US10Y", compare="YIELD:NZ10Y", view="spread")
+fails("rate_limited", ["NL2Y"], "YIELD:US10Y", compare="YIELD:NL2Y", view="ratio")
+fails("input", ["YIELD:US010Y"], "YIELD:US10Y", compare="YIELD:US010Y", view="spread")
+check(not asked, "both legs are validated before any request")
+with patch.object(C, "_fred_points", lambda sid, start: [(d, 4.31) for d in weekdays("2025-12-01", "2026-12-18")]):
+    out = chart("YIELD:US10Y", compare="FRED:DGS10", view="spread")
+    check("US Treasury par" in note(out) and out["data"][0]["y"][-1] == 16.0 and out["data"][0]["y"][0] == -1.0 and "directly comparable" not in note(out),
+          "beside an official FRED yield the other leg is official too: 4.47 - 4.31 = 16 bp")
+    out = chart("YIELD:US10Y", compare="FRED:DGS10")
+    check(out["data"][0]["type"] == "candlestick" and any("Market and official" in n for n in out["notes"]), "an overlay of the two kinds says so")
+    out = chart("YIELD:IT10Y", compare="FRED:DGS10", view="spread")
+    check(any("Market and official" in n for n in out["notes"]), "no official Italian yield: the difference is named")
 
 # ---- Yahoo: weekly MAX and its 1970 start are unchanged, and a yield beside it brings both to daily bars
 seen = []
