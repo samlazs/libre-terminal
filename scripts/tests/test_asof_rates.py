@@ -241,6 +241,9 @@ o = monitor({"Germany": GDP_Q(QTRS)}, {"Germany": monthly("2025-01", "2026-10", 
             {"XM": [("2026-11-12", 2.0)], "JP": [("2026-10-31", 0.5)]},
             [{"key": "germany", "m3": 2.0, "y10": 2.7, "as_of": "2026-11-21", "freq": "daily"}, {"key": "japan", "m3": 0.4, "y10": 1.7, "as_of": "2026-10", "freq": "monthly"}])
 check_as_of("country_monitor", o, "2026-11-21", "Germany/Japan: Germany's yield curve is the newest point")
+o = monitor({}, {}, {}, {}, [{"key": "italy", "m3": 2.8, "y10": 4.7, "as_of": "2026-08", "freq": "monthly", "note": "older data"}])
+check_as_of("country_monitor", o, "2026-08", "Italy's August yields alone")
+check("Older 3-month and 10-year rates: Italy 2026-08" in o["notes"], "a stopped series is named")
 
 # ---------------------------------------------------------------- gpr_table (C._gpr) and chokepoint_monitor (C._chokepoints)
 o = run("gpr_table", {}, _gpr=lambda: {"M_GPR": monthly("2024-01", "2026-10", 100), "M_GPRC_USA": monthly("2024-01", "2026-10", 90), "M_GPRC_DEU": monthly("2024-01", "2026-08", 80)})

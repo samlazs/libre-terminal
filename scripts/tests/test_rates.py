@@ -143,8 +143,10 @@ try:
         check(g["germany"]["source"] == "Bundesbank (current issues)" and g["germany"]["slope_2s10s"] == 17 and "y10_chg_1y" not in g["germany"],
               "Germany: 3.20 - 3.03 = 17 bp, and no change against a fitted zero-coupon curve")
         check(g["switzerland"]["y10_chg_1y"] == 19.9 and g["switzerland"]["y2"] is None and "slope_2s10s" not in g["switzerland"], "one tenor: 0.570 - 0.371 = 19.9 bp, no slope")
-        check([g[k]["note"] for k in ("united_states", "germany", "switzerland", "spain")] == ["", "", "older data", ""],
+        check([g[k]["note"] for k in ("united_states", "germany", "switzerland", "spain")] == ["", "", "older data", "3M = interbank rate, monthly 2026-11"],
               "Friday is current on Monday, Wednesday is not. Spain publishes two sessions later")
+        check((g["spain"]["m3"], g["spain"]["as_of"], g["spain"]["freq"], "slope_2s10s" in g["spain"]) == (2.3, "2026-12-15", "daily", False) and g["united_states"]["m3"] is None,
+              "a daily curve without bills shows OECD's monthly 3M under its own month")
         check((g["france"]["freq"], g["france"]["as_of"], g["france"]["source"]) == ("monthly", "2026-11", "OECD (monthly averages)"), "a failed feed is a labelled monthly row")
         check((g["norway"]["freq"], g["norway"]["y10"]) == ("monthly", 4.3) and g["spain"]["freq"] == "daily", "a feed that stopped in September gives way to November's average")
         check(g["united_states"]["policy_as_of"] == "2026-12-15" and out["yield_as_of"] == "2026-12-18", "yield and policy dates apart")

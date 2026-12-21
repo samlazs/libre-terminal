@@ -506,6 +506,8 @@ def global_yields(countries="", source="official", **_):
             have = by_key.get(key)
             month = str(o.get("as_of") or "")[:7]
             if o.get("y10") is None or have and have["as_of"][:7] >= month:
+                if have and have.get("m3") is None and o.get("m3") is not None:      # a daily curve without bills
+                    have.update(m3=o["m3"], _m3_kind="interbank", _m3_month=month)
                 continue
                        # YYYY-MM: aged from the first of that month, never assumed recent
             try:
@@ -531,12 +533,13 @@ def global_yields(countries="", source="official", **_):
             age, late = r.pop("age"), r.pop("_late", False)
             notes = ["older data"] if late or r["freq"] == "monthly" and age > 75 else []
             if r.get("_m3_kind") == "interbank" and r.get("m3") is not None:
-                notes.append("3M = interbank rate")
+                month = r.pop("_m3_month", "")
+                notes.append(f"3M = interbank rate, monthly {month}" if month else "3M = interbank rate")
             r["note"] = "; ".join(notes)
         if not rows:
             raise C.CompositeError("No sovereign yield data returned.")
         used = [C.curve_source(c) for c in dict.fromkeys(r.pop("_src") for r in rows if r.get("_src"))]
-        if any(r.get("freq") == "monthly" for r in rows):
+        if any(r.get("_m3_kind") == "interbank" for r in rows):
             used += monthly_src
         if any(r.get("policy") is not None for r in rows):
             used.append(C.BIS_SOURCE)

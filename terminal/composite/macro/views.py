@@ -357,7 +357,7 @@ def country_monitor(**_):
         cpi = C._safe(C._imf_cpi, MONITOR, start, missing="IMF consumer prices") or {}
         pol = C._safe(C._policy_series, missing="policy rates (BIS)") or {}
         gy = {r["key"]: r for r in (C._safe(C.global_yields, missing="3-month and 10-year rates") or {}).get("results", [])}
-        rows, dates = [], []                              # dates: every data point shown, for the answer's as_of
+        rows, late, dates = [], [], []                    # dates: every data point shown, for the answer's as_of
         for k in MONITOR:
             label, _, _, iso = C.COUNTRIES.get(k, (k.replace("_", " ").title(), None, None, None))
             row = {"country": MONITOR_LABELS.get(k, label), "key": k}
@@ -387,15 +387,19 @@ def country_monitor(**_):
                 dates.append(ser[-1][0])
             y = gy.get(k)
             if y:
-                row["m3"], row["y10"], row["rates_as_of"], row["rates_src"] = y.get("m3"), y.get("y10"), y.get("as_of"), y.get("freq")
+                row["m3"], row["y10"], row["rates_as_of"] = y.get("m3"), y.get("y10"), y.get("as_of")
+                # what Global Yields says of the row: "older data", or whose 3-month rate it is
+                row["rates_src"] = str(y.get("freq") or "") + (f" ({y['note']})" if y.get("note") else "")
+                row["rates_basis"] = y.get("source")      # who publishes the yields, and what kind they are
                 dates.append(y.get("as_of"))
-                if y.get("_m3_kind") == "interbank":
-                    row["rates_src"] = "monthly (3M interbank)"
-                elif row["m3"] is not None and row["y10"] is not None:          # a sovereign slope needs a bill yield, not an interbank rate
+                if "older data" in str(y.get("note")):
+                    late.append(f"{row['country']} {y.get('as_of')}")
+                # a sovereign slope needs a bill yield, not an interbank rate
+                if y.get("_m3_kind") != "interbank" and row["m3"] is not None and row["y10"] is not None:
                     row["slope"] = round((row["y10"] - row["m3"]) * 100)
             rows.append(row)
         newest = C.newest_date(str(d) for d in dates if d)
-        return {"results": rows, **({"as_of": newest} if newest else {"as_of_na": "No country figure answered just now."})}
+        return {"results": rows, **({"notes": ["Older 3-month and 10-year rates: " + ", ".join(late)]} if late else {}), **({"as_of": newest} if newest else {"as_of_na": "No country figure answered just now."})}
     return C.cached(("country_monitor",), 1800, run)
 
 
