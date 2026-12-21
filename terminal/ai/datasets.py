@@ -441,10 +441,22 @@ def digest(ds: Dataset, payload: dict | None = None) -> dict:
     return out
 
 
+def _clip_row(row: dict, cap: int) -> tuple:
+    """(row with every text or nested value cut to `cap` characters, {column: full length} of the cut ones)."""
+    out, cut = {}, {}
+    for k, v in row.items():
+        text = v if isinstance(v, str) else _dumps(v) if isinstance(v, (dict, list, tuple)) else ""
+        if len(text) > cap:
+            v, cut[k] = text[:max(0, cap - 3)] + "...", len(text)
+        out[k] = v
+    return out, cut
+
+
 def _fit_rows(base: dict, rows: list, offset: int, limit: int, total: int) -> dict:
-    """base + a page of rows[offset:offset+limit] that fits ROWS_FENCE, with has_more and next_offset."""
-    def page(n):
-        out = dict(base, results=rows[offset:offset + n], total_rows=total)
+    """base + a page of rows[offset:offset+limit] that fits ROWS_FENCE, with has_more and next_offset. A row too long for a
+    page of its own is given alone with its long values cut and named in `trimmed`, so paging always moves on."""
+    def page(n, cells=None):
+        out = dict(base, results=rows[offset:offset + n] if cells is None else cells, total_rows=total)
         out.update(returned=n, total=total, truncated=offset > 0 or n < total, range=[offset, offset + n])
         out["has_more"] = offset + n < total
         if out["has_more"]:
@@ -460,7 +472,35 @@ def _fit_rows(base: dict, rows: list, offset: int, limit: int, total: int) -> di
             best, lo = mid, mid + 1
         else:
             hi = mid - 1
-    return page(best)
+    if best or n < 1:
+        return page(best)
+    full = rows[offset]
+
+    def clipped(cap, ncols=None):
+        ncols = len(full) if ncols is None else ncols
+        row, cut = _clip_row(dict(list(full.items())[:ncols]), cap)
+        out = page(1, [row])
+        out["truncated"] = True
+        out["trimmed"] = dict(sorted(cut.items(), key=lambda kv: -kv[1])[:STATS_COLS])
+        if ncols < len(full):
+            out["columns_omitted"] = len(full) - ncols
+        return out
+
+    def largest(make, lo, hi):
+        """make(x) for the largest x in lo..hi that fits, make(lo) when none does."""
+        ans = make(lo)
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            cand = make(mid)
+            if len(_dumps(cand)) <= ROWS_FENCE:
+                ans, lo = cand, mid + 1
+            else:
+                hi = mid - 1
+        return ans
+    out = largest(clipped, CELL_MAX, ROWS_FENCE)
+    if len(_dumps(out)) > ROWS_FENCE:                      # too many columns even with short values: the first ones
+        out = largest(lambda k: clipped(CELL_MAX, k), 1, len(full))
+    return out
 
 
 def page_limit(limit, soft: bool) -> int:
@@ -497,7 +537,7 @@ def answer(ds: Dataset, payload: dict, rows: list, args: dict, context_chars: in
     result = _present(ds, payload, rows, args, context_chars, explicit_limit, mode)
     n = len(result.get("results") or result.get("rows") or [])
     total = payload.get("total_rows", len(rows))
-    result.update(returned=n, total=total, truncated=ds.truncated_store or n < total,
+    result.update(returned=n, total=total, truncated=ds.truncated_store or n < total or "trimmed" in result,
                   range=ds.key_range() if ds.key else None)
     if "more" in result:
         result["more"] = result.pop("more")
