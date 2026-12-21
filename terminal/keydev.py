@@ -82,7 +82,7 @@ def severity(items) -> str:
     return "Alert" if s & ALERT else "Major" if s & MAJOR else "Routine"
 
 
-_DOC = re.compile(r"(https://www\.sec\.gov/Archives/edgar/data/\d{1,10}/\d{18}/)[A-Za-z0-9_][\w.-]*\.(?:html?|pdf)", re.ASCII)
+_DOC = re.compile(r"(https://www\.sec\.gov/Archives/edgar/data/\d{1,10}/\d{18}/)[A-Za-z0-9_][\w.-]*\.(?:html?|pdf|txt)", re.ASCII)
 
 
 def exhibit(url):
@@ -90,7 +90,10 @@ def exhibit(url):
     match = _DOC.fullmatch(url)
     if not match:
         raise C.CompositeError("Invalid filing document.", kind="input")
-    docs = [d for d in C._filing_documents(url)
+    docs = C._filing_documents(url)
+    if not docs:                          # a filing always has its primary document: the lookup itself failed
+        raise C.CompositeError("SEC EDGAR did not list this filing's documents.", kind="upstream")
+    docs = [d for d in docs
             if (d.get("url") or "").startswith(match[1]) and _DOC.fullmatch(d["url"])]
     doc = C.release_exhibit(docs, url)
     return {"url": doc["url"], "type": doc["type"]} if doc else {"url": None, "type": None}

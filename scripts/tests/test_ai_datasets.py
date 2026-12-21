@@ -371,7 +371,7 @@ def fit(rows, offset=0, limit=200, base=None):
 
 p = fit([{"speech": "x" * LONG}])
 check(p["returned"] == len(p["results"]) == 1 and p["truncated"] is True and p["has_more"] is False and "next_offset" not in p
-      and p["trimmed"] == {"speech": LONG}, "a single 20,000-character row: one row, truncated, its full length named, no next page")
+      and p["trimmed"] == ["speech"], "a single 20,000-character row: one row, truncated, its cut column named, no next page")
 check(len(p["results"][0]["speech"]) > 15_000 and p["results"][0]["speech"].endswith("x..."), "the text fills the page and ends in ...")
 p = fit([{"speech": "x" * LONG}, {"speech": "tail"}])
 check(p["returned"] == 1 and p["truncated"] and p["has_more"] and p["next_offset"] == 1 and p["range"] == [0, 1], "a long first row advances next_offset")
@@ -384,12 +384,31 @@ check(seen == [0, 1, 2, 3, 4, 5] and hops == 4, f"every row once, in order, thro
 check(turns[5]["speech"] == "z" * LONG, "the stored row keeps its whole text")
 p = fit([{"id": 7, "a": "x" * LONG, "b": "y" * 12_000, "n": 1.5}, {}])
 check(list(p["results"][0]) == ["id", "a", "b", "n"] and p["results"][0]["n"] == 1.5 and "columns_omitted" not in p
-      and p["trimmed"] == {"a": LONG, "b": 12_000}, "several long columns are cut, none dropped, numbers untouched")
+      and p["trimmed"] == ["a", "b"], "several long columns are cut, none dropped, numbers untouched")
 p = fit([{"id": 7, "items": [{"k": "v" * 50}] * 400}, {}])
-check(p["returned"] == 1 and p["next_offset"] == 1 and set(p["trimmed"]) == {"items"} and isinstance(p["results"][0]["items"], str),
+check(p["returned"] == 1 and p["next_offset"] == 1 and p["trimmed"] == ["items"] and isinstance(p["results"][0]["items"], str),
       "a long nested value is cut as text")
 p = fit([{f"c{i}": 1.25 for i in range(3000)}, {}])
 check(p["returned"] == 1 and p["next_offset"] == 1 and p["columns_omitted"] == 3000 - len(p["results"][0]) > 0, "too many columns: the first ones, the rest counted")
+wide = dict({f"c{i}": "t" * 70 for i in range(300)}, date="2026-11-30")
+p = fit([wide, {}], base={"dataset": "t1", "key": "date"})
+check(p["results"][0]["date"] == "2026-11-30" and p["columns_omitted"] > 0, "the key column is kept when columns are left out")
+for text in ("revenue was $987,654,321.55 and ", "sales rose 1.25 million units, "):
+    body = text * 800
+    for pad in range(len(text)):
+        cell = datasets._cut("x" * pad + " " + body, 15_000)
+        nums = set(verify.data_numbers([{"t": cell}]))
+        check(nums <= {987654321.55, 1.25, 1250000.0}, f"a cut never leaves part of a number behind ({sorted(nums)[:4]})")
+check(set(verify.data_numbers([{"t": datasets._cut("[" + "12345678.5," * 3000, 15_000)}])) <= {12345678.5}, "nor in a list without spaces")
+_, paged, err, body = run(fit_ctx := tools.TurnContext("t-long", None, None), "calc", expression="1")
+fit_ctx.store.put(datasets.build("t99", turns, {"view": "v"}, {"tool": "query_view", "args": {}}))
+got, off = [], 0
+while off is not None and len(got) < 20:
+    _, paged, err, body = run(fit_ctx, "data_read", dataset="t99", offset=off, order="asc")
+    check(not err and len(body) <= tools.FENCE_MAX and paged["results"] and "shown_rows" not in paged, f"the fenced page at {off} keeps its rows")
+    got += [r["turn"] for r in paged["results"]]
+    off = paged.get("next_offset")
+check(got == [0, 1, 2, 3, 4, 5], f"through the tool: every row once ({got})")
 plain = [{"x": i, "t": "w" * 100} for i in range(300)]
 p = fit(plain)
 check(p["returned"] > 50 and p["results"] == plain[:p["returned"]] and p["next_offset"] == p["returned"] and "trimmed" not in p, "normal pages are unchanged")
@@ -400,6 +419,6 @@ check(ans["returned"] == ans["total"] == 1 and ans["truncated"] is True, "detail
 store = datasets.DatasetStore()
 store.put(datasets.build("t1", turns, {"view": "v"}, {"tool": "query_view", "args": {}}))
 ans, _, kept = datasets.read(store, {"dataset": "t1", "offset": 2, "order": "asc"}, "t2")
-check(ans["results"][0]["turn"] == 2 and ans["next_offset"] == 3 and ans["trimmed"]["speech"] == LONG and len(kept.rows[2]["speech"]) == LONG,
+check(ans["results"][0]["turn"] == 2 and ans["next_offset"] == 3 and ans["trimmed"] == ["speech"] and len(kept.rows[2]["speech"]) == LONG,
       f"data_read moves past a long row and the dataset keeps its text ({ans.get('trimmed')})")
 done("test_ai_datasets")

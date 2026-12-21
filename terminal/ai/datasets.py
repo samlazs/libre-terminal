@@ -441,13 +441,22 @@ def digest(ds: Dataset, payload: dict | None = None) -> dict:
     return out
 
 
+def _cut(text: str, cap: int) -> str:
+    """The start of `text` in at most `cap` characters, never ending inside a word or a number: "$98,765.40" cut to "$98" or
+    "1.2 million" cut to "1.2" would read as a figure of its own."""
+    head = text[:max(0, cap - 3)]
+    head = head[:-40] + re.sub(r"\S+\Z", "", head[-40:])
+    return head.rstrip("0123456789., +-\u2212$\u20ac\u00a3\u00a5") + "..."
+
+
 def _clip_row(row: dict, cap: int) -> tuple:
-    """(row with every text or nested value cut to `cap` characters, {column: full length} of the cut ones)."""
-    out, cut = {}, {}
+    """(row with every text or nested value cut to `cap` characters, names of the cut columns)."""
+    out, cut = {}, []
     for k, v in row.items():
         text = v if isinstance(v, str) else _dumps(v) if isinstance(v, (dict, list, tuple)) else ""
         if len(text) > cap:
-            v, cut[k] = text[:max(0, cap - 3)] + "...", len(text)
+            v = _cut(text, cap)
+            cut.append(k)
         out[k] = v
     return out, cut
 
@@ -474,14 +483,18 @@ def _fit_rows(base: dict, rows: list, offset: int, limit: int, total: int) -> di
             hi = mid - 1
     if best or n < 1:
         return page(best)
-    full = rows[offset]
+    full = dict(rows[offset])
+    for k, v in full.items():                              # serialized once: too long to stay nested at any cut
+        if isinstance(v, (dict, list, tuple)) and len(text := _dumps(v)) > ROWS_FENCE:
+            full[k] = text
+    order = sorted(full, key=lambda k: k != base.get("key"))      # the key column first: the last one to be left out
 
     def clipped(cap, ncols=None):
         ncols = len(full) if ncols is None else ncols
-        row, cut = _clip_row(dict(list(full.items())[:ncols]), cap)
+        row, cut = _clip_row(full if ncols == len(full) else {k: full[k] for k in order[:ncols]}, cap)
         out = page(1, [row])
         out["truncated"] = True
-        out["trimmed"] = dict(sorted(cut.items(), key=lambda kv: -kv[1])[:STATS_COLS])
+        out["trimmed"] = cut
         if ncols < len(full):
             out["columns_omitted"] = len(full) - ncols
         return out

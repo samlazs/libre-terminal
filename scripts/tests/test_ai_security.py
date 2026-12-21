@@ -273,6 +273,7 @@ check(picked(("", "EX-99"), ("", "EX-99.01"), ("", "EX-99.1")) == ("EX-99.1", "d
       and picked(("", "EX-99"), ("", "EX-99.10"), ("", "EX-99.01")) == ("EX-99.01", "d3.htm")
       and picked(("", "EX-99.2"), ("", "EX-99")) == ("EX-99", "d2.htm"), "8-K exhibit: 99.1, then 99.01, then a bare 99")
 check(picked(("", "EX-99.10"), ("", "EX-99.2")) is None and picked(("EX-99.1", "EX-99.2")) is None
+      and picked(("EX-99.1", "EX-99.A")) is None and picked(("EX-99.1", "")) is None
       and picked(("", "EX-99.1"), folder="000001961726000501") is None, "never 99.10, 99.2, a described type or another accession")
 saved_fetch = tools.sec_fetch
 tools.sec_fetch = lambda u: index_page(("8-K", "8-K"), ("SLIDES", "EX-99")) if u == IDX else "<p>text</p>"

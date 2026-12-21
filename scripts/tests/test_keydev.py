@@ -32,7 +32,16 @@ try:
         return K.exhibit(primary)["type"]
     check(pick("EX-99", "EX-99.01", "EX-99.2", "EX-99.1") == "EX-99.1" and pick("EX-99", "EX-99.10", "EX-99.01") == "EX-99.01"
           and pick("8-K", "EX-99.2", "EX-99") == "EX-99", "EX-99.1, then EX-99.01, then a bare EX-99, whatever the filed order")
-    check(pick("EX-99.2", "EX-99.10", "EX-99.11", "EX-99.02", "EX-10.1") is None and pick() is None, "never another exhibit")
+    check(pick("EX-99.2", "EX-99.10", "EX-99.11", "EX-99.02", "EX-10.1") is None, "never another exhibit")
+    K.C._filing_documents = lambda url: []
+    try:
+        K.exhibit(primary)
+        check(False, "a failed document lookup raises")
+    except K.C.CompositeError as e:
+        check(e.kind == "upstream", "a failed document lookup is a source error (retry), not a missing exhibit")
+    K.C._filing_documents = lambda url: [{"type": "EX-99", "url": primary.replace("main", "deck")},
+                                        {"type": "EX-99.1", "url": primary.replace("main.htm", "pr.txt")}]
+    check(K.exhibit(primary)["type"] == "EX-99.1", "a text-file EX-99.1 still outranks a bare EX-99")
     K.C._filing_documents = lambda url: [{"type": "EX-99.1", "url": primary.replace("123/main", "124/other")},
                                         {"type": "EX-99", "url": primary.replace("main", "deck")}]
     check(K.exhibit(primary) == {"url": primary.replace("main", "deck"), "type": "EX-99"},

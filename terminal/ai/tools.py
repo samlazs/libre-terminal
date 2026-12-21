@@ -645,8 +645,9 @@ def _filing_links(index_html: str, base: str) -> tuple:
         if not re.search(r"(?i)\.(?:htm|html|txt)$", href) or href.lower().endswith("-index.htm"):
             continue
         cells = [html_to_text(c) for c in re.findall(r"(?is)<td\b[^>]*>(.*?)</td>", row)]
-        # the Type column follows the free-text Description, which may name another exhibit: the last match is the type
-        kind = next((c for c in reversed(cells) if re.fullmatch(r"(?i)(?:8-K(?:/A)?|EX-\d+(?:\.\d+)?)", c)), "").upper()
+        # EDGAR's columns: Seq, Description (free text, may name another exhibit), Document, Type, Size
+        typed = cells[3:4] if len(cells) >= 5 else reversed(cells)
+        kind = next((c for c in typed if re.fullmatch(r"(?i)(?:8-K(?:/A)?|EX-\d+(?:\.\d+)?)", c)), "").upper()
         url = urljoin(base, href)
         if not _sec_ok(url):
             continue
