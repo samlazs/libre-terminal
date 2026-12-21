@@ -104,6 +104,9 @@ PROVIDERS = {
     # SEC User-Agent naming the tool and a contact (composite/equity/sec_events.SEC_UA)
     "sec_efts":    dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
                         cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
+    # Cboe daily volatility index histories, up to four files for a spot curve
+    "cboe_cdn":    dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
+                        cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
     # Treasury Office of Financial Research daily Financial Stress Index CSV
     "ofr_fsi":     dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
@@ -149,6 +152,8 @@ def provider_of(url: str) -> str:
     if host == "cdn.finra.org":
         return "finra_cdn"
     path = urllib.parse.urlsplit(low).path if "://" in low else ""
+    if host == "cdn.cboe.com" and path.startswith("/api/global/us_indices/daily_prices/"):
+        return "cboe_cdn"
     if host == "www.federalreserve.gov" and path.startswith("/releases/z1/"):
         return "fed_z1"
     if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):

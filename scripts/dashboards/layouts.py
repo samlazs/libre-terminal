@@ -286,7 +286,8 @@ DASHBOARDS = [
           auto=["economy/risk_premium"]),
         T("Volatility", rows=[[X("board", 16, 16, preset="volatility"), PERF("^VIX,^VVIX,^MOVE", "1Y", w=24, h=16, title="Normalized Performance: volatility indices")],
                               [W("derivatives/futures/curve", 20, 16, provider="cboe", params={"symbol": "VX"}, title="VIX futures curve", plot={"x": "expiration", "ys": ["price"], "split": "", "type": "line"}),
-                               W("cboe/futures/settlement_prices", 20, 16)]]),
+                               W("cboe/futures/settlement_prices", 20, 16)],
+                              [X("vol_regime", 40, 18)]]),
     ], more=["index/*"]),
 
     D("etfs", "ETFs & Mutual Funds", "funds", "ETF profiles, holdings, exposures and flows; mutual-fund analytics; fund regulatory filings.", [
