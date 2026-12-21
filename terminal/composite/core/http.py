@@ -107,6 +107,10 @@ PROVIDERS = {
     # SEC User-Agent naming the tool and a contact (composite/equity/sec_events.SEC_UA)
     "sec_efts":    dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
                         cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
+    # SEC BDC Data Sets (www.sec.gov monthly ZIPs, read by byte ranges of up to 4 MB): one request at a time; the caller sends the
+    # SEC User-Agent. Only that folder: EDGAR and the rest of www.sec.gov keep their own policy
+    "sec_bdc":     dict(timeout=45, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=1, min_interval=0.12,
+                        cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
     # FDIC BankFind Suite API (banks.data.fdic.gov, redirected to api.fdic.gov)
     "fdic":        dict(timeout=40, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=BROWSER_UA),
@@ -157,6 +161,8 @@ def provider_of(url: str) -> str:
         return "nyfed_pd"
     if host == "efts.sec.gov":
         return "sec_efts"
+    if host == "www.sec.gov" and path.startswith("/files/datastandardsinnovation/data/") and path.endswith("_bdc.zip"):
+        return "sec_bdc"
     if host in ("banks.data.fdic.gov", "api.fdic.gov"):
         return "fdic"
     return "default"

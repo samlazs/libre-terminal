@@ -580,7 +580,7 @@ for prov in ("fed_z1", "nyfed_pd", "sec_efts", "fdic"):
 
 import xwidgets  # noqa: E402
 ws = xwidgets.widgets()                                    # {widgetId: card}
-for wid, typ, grid in (("x_credit_holders", "chart", (22, 18)), ("x_dealer_securitized", "chart", (18, 18)), ("x_abs_pipeline", "table", (24, 18)),
+for wid, typ, grid in (("x_bdc_soi", "table", (40, 20)), ("x_credit_holders", "chart", (22, 18)), ("x_dealer_securitized", "chart", (18, 18)), ("x_abs_pipeline", "table", (24, 18)),
                        ("x_mbs_pricer", "markdown", (16, 18)), ("x_bank_ndfi_leaders", "table", None), ("x_bank_ndfi_mix", "table", None),
                        ("x_bank_securitizations", "table", None)):
     w = ws.get(wid) or {}
@@ -610,7 +610,7 @@ check([[card(s) for s in row] for row in sc["rows"]] == [["credit_holders", "dea
 check([sum(s["w"] for s in row) for row in sc["rows"]] == [40, 40, 40] and sc["rows"][1][0]["params"].get("since") == "2015", "rows fill the width; the basis from 2015")
 names = [t["name"] for t in next(d for d in L.DASHBOARDS if d["id"] == "credit")["tabs"]]
 check(names[names.index("Private Credit & Loans") + 1] == "Structured Credit", "Structured Credit follows Private Credit & Loans")
-check(card(tab("credit", "Private Credit & Loans")["rows"][-1][0]) == "bank_ndfi_leaders", "NDFI leaders appended to Private Credit & Loans")
+check([card(r[0]) for r in tab("credit", "Private Credit & Loans")["rows"][-2:]] == ["bank_ndfi_leaders", "bdc_soi"], "NDFI leaders, then BDC marks, end Private Credit & Loans")
 check(card(tab("credit", "Lending & Stress")["rows"][-1][0]) == "M:scoos_dealer_terms", "SCOOS dealer terms appended to Lending & Stress")
 check(card(tab("banking", "Credit Quality")["rows"][-1][0]) == "bank_securitizations", "securitized pools appended to Banking > Credit Quality")
 mix = tab("banking", "Bank Lookup")["rows"][-1][0]

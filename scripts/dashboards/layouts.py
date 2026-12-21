@@ -359,7 +359,8 @@ DASHBOARDS = [
                                           [C("alt_managers", "revenue", 20, 18, period="annual"), METRICS("ARCC,OBDC,BXSL,FSK,MAIN,GBDC", "Valuation and yield: BDCs", 20, 18)],      # bank lending: Money & Banking > Loans & Deposits (layout review 2.3)
                                           [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)],
                                           [X("ndfi_loans", 40, 16)],       # backlog 7: bank loans to nonbank lenders, level and YoY
-                                          [X("bank_ndfi_leaders", 40, 18)]]),     # structured credit: the banks behind those loans (FDIC)
+                                          [X("bank_ndfi_leaders", 40, 18)],
+                                          [X("bdc_soi", 40, 20)]]),     # structured credit: the banks behind those loans (FDIC)
         # structured credit: who holds it, dealer inventories, survey and spread gauges, the new-issue pipeline and a pool pricer
         T("Structured Credit", groups=[], rows=[[X("credit_holders", 22, 18), X("dealer_securitized", 18, 18)],
                                      [M("mortgage_basis", 14, 16, since="2015"), M("scoos_structured_demand", 13, 16), M("scoos_structured_liquidity", 13, 16)],

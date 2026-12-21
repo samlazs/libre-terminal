@@ -840,7 +840,9 @@ def _credit():
     """Structured credit (composite/credit/): holders, dealer positions, the ABS-15G pipeline, the pool pricer, bank NDFI and RC-S."""
     from composite.credit import dealers, holders, pipeline      # imported late: the modules import composite
     usd_bn = dict(decimalPlaces=1, prefix="$", suffix=" bn", unit="USD bn")
+    usd_bn3 = dict(decimalPlaces=3, prefix="$", suffix=" bn", unit="USD bn")
     pct = dict(decimalPlaces=2, suffix="%")
+    pct1 = dict(decimalPlaces=1, suffix="%")
     num = [("wac", "WAC (%)", "6.5", "Gross coupon of the loans, percent."), ("wam", "WAM (months)", "360", "Remaining term, months."),
            ("servicing", "Servicing (%)", "0.5", "Servicing and guarantee fee, percent; the investor coupon is WAC minus this."),
            ("psa", "Speed (PSA)", "150", "Prepayment speed in percent of the PSA benchmark (100 PSA: CPR rising to 6% by month 30)."),
@@ -899,6 +901,28 @@ def _credit():
                  _col("ndfi_domestic_bn", "Domestic", tip="NDFI loans of domestic offices only, USD bn.", hide=True, **usd_bn),
                  _col("basis", "Basis", "text", "Consolidated (all offices) or domestic: a bank without foreign offices files domestic figures only."),
                  _col("cert", "FDIC cert", "text", "FDIC certificate number.", hide=True), _col("date", "Quarter", "dateString", "Report date.", hide=True)]),
+        _w("x_bdc_soi", "BDC loan marks (SEC schedules of investments)", "Business development companies, the public window on private credit: "
+           "portfolio fair value against cost at the latest filed quarter, unrealized gain or loss, first-lien, junior and equity mix, ten "
+           "largest holdings, mean loan spread and maturity. From SEC BDC data sets and reported XBRL totals; six weeks or more behind the "
+           "quarter end. Mix columns are blank where a filer's schedule does not add up to its reported totals.",
+           "table", "/x/bdc_soi", [], "Credit", ["SEC"], w=40, h=20, refetch=3600000,
+           cols=[_col("bdc", "BDC", "text", "The company; the first row adds up all of them.", pinned="left"),
+                 _col("fair_value_bn", "Fair value", tip="Total investments at fair value as reported, USD bn.", **usd_bn3),
+                 _col("cost_bn", "Cost", tip="Total investments at amortized cost as reported, USD bn.", **usd_bn3),
+                 _col("mark_pct", "FV / cost", tip="Fair value / cost, percent: below 100 the portfolio is marked under cost.", **pct),
+                 _col("unrealized_bn", "Unrealized", tip="Fair value - cost, USD bn.", renderFn="greenRed", **usd_bn3),
+                 _col("first_lien_pct", "First lien", tip="First-lien and unitranche loans, percent of fair value.", **pct1),
+                 _col("junior_pct", "Junior debt", tip="Second-lien, subordinated and unsecured debt, percent of fair value.", **pct1),
+                 _col("equity_pct", "Equity", tip="Common, preferred, warrants, fund and joint venture interests, percent of fair value.", **pct1),
+                 _col("top10_pct", "Top 10", tip="Ten largest schedule lines, percent of fair value (lines, not borrowers).", **pct1),
+                 _col("spread_pct", "Spread", tip="Mean contractual spread over SOFR, Prime or another base rate, percentage points, by fair value.", **pct),
+                 _col("maturity_years", "Maturity", tip="Mean years to maturity of the debt, by fair value.", decimalPlaces=1, unit="years"),
+                 _col("due_3y_pct", "Due in 3Y", tip="Debt maturing within three years of the period end, percent.", **pct1),
+                 _col("holdings", "Lines", tip="Schedule lines used.", formatterFn="int", unit="count"),
+                 _col("schedule_pct", "Schedule", tip="Schedule lines / reported fair value, percent; the mix is shown within 2% of 100.", hide=True, **pct1),
+                 _col("period", "Quarter", "dateString", "Period end."), _col("form", "Form", "text", "10-Q or 10-K.", hide=True),
+                 _col("filed", "Filed", "dateString", "Filing date.", hide=True), _col("cik", "CIK", "text", "SEC company number.", hide=True),
+                 _col("filing_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")]),
         _w("x_bank_ndfi_mix", "Bank's NDFI loans by counterparty (call report)", "One U.S. bank's loans to nondepository financial institutions by type "
            "of borrower (mortgage, business credit incl. CLOs and BDCs, private equity funds, consumer credit, other): drawn (Schedule RC-C "
            "Memorandum 10) and undrawn commitments (RC-L), USD bn, and each type's share. Consolidated (RCFD) where filed, else domestic offices "
