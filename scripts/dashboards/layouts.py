@@ -734,7 +734,7 @@ DASHBOARDS = [
             [W("sec/latest_financial_reports", 20, 14), W("sec/filing_headers", 20, 14)],
             [W("sec/filing_viewer_app", 40, 24)],
             [W("sec/exhibit", 20, 16), W("sec/htm_file", 20, 16)],
-        ], auto=[W("sec/section_markdown", 40, 16, wid="sec_disclosures_sec_obb"), "https://www.sec.gov/edgar/search/", X("late_filings", 40, 16)]),
+        ], auto=[W("sec/section_markdown", 40, 16, wid="sec_disclosures_sec_obb"), "https://www.sec.gov/edgar/search/", X("late_filings", 40, 16), X("deals_activism", 40, 18)]),
         T("Enforcement & Advisers", auto=["sec/rss_litigation", "regulators/sec/rss_litigation", "sec/adviser_*"], groups=[]),
     ], groups=[SYMBOL], more=["sec/*", "regulators/*"]),
     D("factors", "Factors & Styles", "funds",          # review G2: beside indices and ETFs, not under News & Research

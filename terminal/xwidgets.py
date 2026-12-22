@@ -1201,8 +1201,9 @@ def _form_13f():
 
 def _offerings():
     """Prospectus supplements and late-filing notices from EDGAR full-text search (composite/equity/offerings.py)."""
-    from composite.equity import offerings as of        # imported late: the module imports composite
+    from composite.equity import deals_activism as da, offerings as of        # imported late: the modules import composite
     link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")
+    acc = _col("accession", "Accession", "text", "The filing's number on SEC EDGAR.", hide=True)
     return [
         _w("x_offerings", "Registered offerings (424B5, 424B2)", "Prospectus supplements filed with the SEC in the last days: shares, corporate debt, "
            "asset-backed deals and structured notes, each under its own type. The type and the securities are read from the cover page of each filing. "
@@ -1218,7 +1219,7 @@ def _offerings():
                  _col("security", "Securities offered", "text", "As printed on the cover page. A preliminary prospectus can leave amounts and rates blank."),
                  _col("method", "Method", "text", "At the market: sold over time at market prices. Sale by holders: the company receives nothing from their part."),
                  _col("stage", "Stage", "text", "Preliminary (terms not set yet) or Final."),
-                 _col("form", "Form", "text"), link]),
+                 _col("form", "Form", "text"), link, acc]),
         _w("x_late_filings", "Late-filing notices (NT 10-K, NT 10-Q)", "Companies that told the SEC an annual or quarterly report will be late, and the report filed since "
            "for the same period. Days run from the notice to the report, or to today while none is found. The list does not say whether a company is within "
            "the extra time the rule gives.",
@@ -1235,6 +1236,20 @@ def _offerings():
                  _col("report_date", "Report filed", "dateString", "Day the report was filed."),
                  _col("report_url", "Report", "text", "The report on SEC EDGAR.", linkLabel="Report"),
                  dict(link, headerName="Notice"), _col("note", "Note", "text")]),
+        _w("x_deals_activism", "Deal and activist filings", "Tender offers, merger proxies, target responses and proxy material filed by someone other than the company, "
+           "of all companies that file with the SEC, newest first. Names, forms and links only: no price is read, and a filing is not a completed deal. "
+           "Merger communications (Form 425), more than all the others together, are left out unless picked.",
+           "table", "/x/deals_activism",
+           [_p("kind", "Type", "all", "Which filings to list.", options=[{"label": n, "value": k} for k, n in da.KINDS.items()]),
+            _p("days", "Window", "30", "Filings of the last days.", options=[{"label": f"{d} days", "value": d} for d in da.DAY_OPTIONS])],
+           "Filings", ["SEC EDGAR"], w=40, h=18, refetch=1800000, strip=[{"param": "kind", "kind": "param"}, {"param": "days", "kind": "param"}],
+           cols=[_col("filing_date", "Filed", "dateString", "Day the document was filed.", pinned="left"),
+                 _col("ticker", "Ticker", "text", "Of the company the filing is about; blank when EDGAR lists none.", **CLICK_TICKER),
+                 _col("company", "Company", "text", "The company the filing is about: the target of an offer, the one whose holders vote."),
+                 _col("type", "Type", "text", "Tender offer: SC TO-T, by a third party. Merger proxy: PREM14A or DEFM14A, for a vote on a merger or sale. Target's response: "
+                      "SC 14D9. Outside proxy material: DFAN14A, from an activist holder or a bidder. Merger communication: 425."),
+                 _col("filed_by", "Filed by", "text", "The bidder, holder or other party that filed it, or the company itself."),
+                 _col("form", "Form", "text", "/A is an amendment."), link, acc]),
     ]
 
 

@@ -326,8 +326,9 @@ else:
     _own = _tab("d:eq-company", "ownership-insiders")["items"]
     check([it["widgetId"] for it in _own][-3:] == ["x_schedule_13d", "x_holders_13f", "x_form_144"] and [it["uid"] for it in _own] == [f"ownership-insiders-{i}" for i in range(len(_own))],
           f"Ownership & Insiders stays one tab and new cards come last ({[it['uid'] for it in _own]})")
-    check([_wids(t)[-1] for t in (_tab("d:eq-calendar", "corporate"), _tab("d:filings", "search-read"))] == ["x_offerings", "x_late_filings"],
-          "offerings and late-filing notices come last on their tabs, so the cards before keep their ids")
+    check([_wids(t)[-1] for t in (_tab("d:eq-calendar", "corporate"), _tab("d:filings", "search-read"))] == ["x_offerings", "x_deals_activism"]
+          and _wids(_tab("d:filings", "search-read"))[-2] == "x_late_filings",
+          "offerings, late-filing notices and deal filings come last on their tabs, so the cards before keep their ids")
     check(next(d for d in dashes if d["id"] == "d:eq-calendar").get("section") == "overview"
           and [d["id"] for d in dashes].index("d:eq-calendar") == [d["id"] for d in dashes].index("d:markets") + 1,
           "built: Calendars & Events is in Overview right after Markets Summary")
