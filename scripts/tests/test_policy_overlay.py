@@ -167,7 +167,7 @@ with patch.multiple(C, **gy):
     check({"BIS", "NY Fed", "ECB"} <= set(names(out)) and not any(k.startswith("_") for r in out["results"] for k in r), "global yields: three policy sources, nothing internal")
     out, _, _ = ask("global_yields", ecb_body=DOWN)
     check("ECB" not in names(out) and out["status"] == "fallback" and "the ECB" in out["notes"][0], f"global yields, ECB down: {out.get('notes')}")
-monitor = dict(gy, _oecd_all=lambda *_: {}, _imf_cpi=lambda *_: {})
+monitor = dict(gy, _eurostat_latest=lambda *_: {}, _oecd_all=lambda *_: {}, _imf_cpi=lambda *_: {})
 with patch.multiple(C, **monitor):
     out, _, _ = ask("country_monitor")
     got = {r["key"]: (r.get("policy"), r.get("policy_d")) for r in out["results"]}

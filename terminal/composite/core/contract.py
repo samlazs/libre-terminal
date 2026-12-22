@@ -206,14 +206,17 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
                   "chg_1d": ("fraction", "row currency against the U.S. dollar since the previous close (+ = stronger)"),
                   "ytd": ("fraction", "row currency against the U.S. dollar this year (+ = stronger)")},
     "country_monitor": {
-        "gdp_yoy": ("fraction", "real GDP, quarter against the same quarter a year earlier (OECD)"),
-        "cpi_yoy": ("fraction", "consumer prices, twelve-month change (IMF; euro area HICP)"),
-        "unemp": ("fraction", "unemployment rate as a fraction of the labour force (OECD harmonised, monthly, not seasonally adjusted)"),
+        "gdp_yoy": ("fraction", "real GDP, quarter against the same quarter a year earlier (Eurostat, else OECD)"),
+        "cpi_yoy": ("fraction", "national consumer price index, twelve-month change (IMF)"),
+        "hicp_yoy": ("fraction", "harmonised index of consumer prices, twelve-month change (Eurostat; euro area: IMF when Eurostat has none)"),
+        "unemp": ("fraction", "unemployment rate as a fraction of the labour force (Eurostat, else OECD harmonised; monthly, seasonally adjusted)"),
         "policy": ("pct", _POLICY), "m3": ("pct", "3-month bill yield, else 3-month interbank rate"),
         "y10": ("pct", "10-year government bond yield"), "slope": ("bp", "10-year minus 3-month bill yield"),
-        "gdp_q": ("date", "quarter of the latest GDP level"), "cpi_m": ("date", "month of the latest CPI figure"),
+        "gdp_q": ("date", "quarter of the latest GDP growth figure"), "cpi_m": ("date", "month of the latest CPI figure"),
+        "hicp_m": ("date", "month of the latest HICP figure"), "gdp_series": ("text", "the source series the GDP figure comes from"),
+        "hicp_series": ("text", "the source series the HICP figure comes from"),
         "unemp_m": ("date", "month the unemployment figure is for"), "unemp_series": ("text", "the source series the unemployment figure comes from"),
-        "unemp_vintage": ("date", "day the OECD series was retrieved (the release this figure is from)"),
+        "unemp_vintage": ("date", "the release this figure is from: day Eurostat updated the series, or the OECD series was retrieved"),
         "policy_d": ("date", "date of the policy rate"), "rates_as_of": ("date", "date of the 10-year yield, and of the 3-month one unless rates_src says otherwise"),
         "rates_src": ("text", "daily or monthly; in brackets, older data or a 3-month interbank rate"), "rates_basis": ("text", "publisher and kind of the 10-year yield"),
     },
@@ -348,6 +351,18 @@ COLUMNS["fx_carry"] = {
     "spot": ("ratio", "the median trade's spot, in the pair's own quote"), "forward": ("ratio", "the median trade's forward, in the pair's own quote"),
     "days": ("days", "from the pair's spot date to the forward's date, median trade"),
     "trades": ("count", "distinct trades of the term"),
+}
+COLUMNS["customs_duties"] = {
+    "month": ("date", "month of the Monthly Treasury Statement"),
+    "gross_bn": ("usd_bn", "customs duties received in the month"),
+    "refunds_bn": ("usd_bn", "customs duties refunded in the month"),
+    "net_bn": ("usd_bn", "gross receipts minus refunds in the month"),
+    "fytd_gross_bn": ("usd_bn", "gross receipts since 1 October"),
+    "fytd_refunds_bn": ("usd_bn", "refunds since 1 October"),
+    "fytd_net_bn": ("usd_bn", "net receipts since 1 October"),
+    "prior_fytd_net_bn": ("usd_bn", "net receipts over the same months of the fiscal year before"),
+    "fytd_net_yoy": ("pct", "net receipts of the fiscal year to date against the same months a year before; blank unless both are above zero"),
+    "fytd_gross_yoy": ("pct", "gross receipts of the fiscal year to date against the same months a year before"),
 }
 _COT_POSITION = {
     "net": ("count", "long - short contracts of the group, spread positions in neither side"),
@@ -610,7 +625,7 @@ def bad_params(fn, params: dict) -> str | None:
 CLIENT_MARGIN_S = 5
 DEFAULT_BUDGET_S = 40
 SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC...), files, options chains
-_SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
+_SLOW_VIEWS = ("global_yields", "country_monitor", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
                "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders", "bdc_soi",

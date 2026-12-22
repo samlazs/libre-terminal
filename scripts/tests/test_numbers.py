@@ -106,11 +106,12 @@ wk1 = next(r for r in out["results"] if r["period"] == "Week 1")
 check(wk1["2025"] == 100.0 and wk1["max_5y"] == 100.0, "week 1 holds early-January values, not 29-31 December")
 
 # ---- M10 + missing tests: country_monitor (interbank vs sovereign slope), _rolling, CALCS, chokepoint_monitor
-_saved_cm = c._oecd_all, c._imf_cpi, c._policy_series, c.global_yields
+_saved_cm = c._oecd_all, c._eurostat_latest, c._imf_cpi, c._policy_series, c.global_yields
 try:
     c._cache.clear()
     _gdp = {"united_states": [["2025-04-01", 100.0], ["2025-07-01", 101.0], ["2025-10-01", 102.0], ["2026-01-01", 103.0], ["2026-04-01", 105.0]]}
     _une = {"united_states": [["2026-10-01", 0.041]]}
+    c._eurostat_latest = lambda kind: {}
     c._oecd_all = lambda path, start: _gdp if "gdp" in path else _une
     c._imf_cpi = lambda keys, start: {"united_states": [["2026-10-01", 2.5]]}
     c._policy_series = lambda: {"US": [["2026-11-01", 4.0]]}
@@ -125,7 +126,7 @@ try:
           and us_row["policy"] == 4.0 and us_row["slope"] == 45, "country_monitor computes GDP/CPI/unemp/policy/slope")
     check(fr_row["rates_src"] == "monthly (3M = interbank rate)" and "slope" not in fr_row, "M10: monthly OECD 3M interbank rate gives no sovereign slope")
 finally:
-    c._oecd_all, c._imf_cpi, c._policy_series, c.global_yields = _saved_cm
+    c._oecd_all, c._eurostat_latest, c._imf_cpi, c._policy_series, c.global_yields = _saved_cm
     c._cache.clear()
 
 _roll_in = [["2026-01-01", 1.0], ["2026-01-08", 2.0], ["2026-01-15", 3.0], ["2026-01-22", 4.0], ["2026-01-29", 5.0]]

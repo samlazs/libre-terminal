@@ -84,6 +84,7 @@ from .macro.views import (  # noqa: F401
     seasonal_bucket, _seasonal, macro_chart, MONITOR, MONITOR_LABELS, _imf_cpi, IMF_ISO3, _imf_key,
     _oecd_all, _oecd_for, country_monitor, IMF_CPI_SOURCE, cpi_history,
 )
+from .macro.eurostat import SOURCES as EUROSTAT_SOURCES, latest as _eurostat_latest  # noqa: F401
 from .geo.gpr import _gpr, GPR_NAMES, gpr_table  # noqa: F401
 from .geo.shipping import PORTWATCH_FIELDS, _chokepoints, CHOKEPOINT_ORDER, chokepoint_monitor  # noqa: F401
 from .equity.lookup import TYPE_NAMES, MINOR_UNITS, _syms, non_us_listing, us_only, search, META_TTL, _meta, _first, snapshot  # noqa: F401
@@ -249,7 +250,7 @@ def static_sources(name, params=None):
     if name == "cpi_history":
         return [IMF_CPI_SOURCE]
     if name == "country_monitor":
-        return [src("OECD", "real GDP and unemployment, latest actuals", "https://data-explorer.oecd.org/"), IMF_CPI_SOURCE, BIS_SOURCE, FED_SOURCE, ECB_SOURCE] + static_sources("global_yields")[:-3]
+        return [src("OECD", "real GDP and unemployment, latest actuals", "https://data-explorer.oecd.org/"), *EUROSTAT_SOURCES.values(), IMF_CPI_SOURCE, BIS_SOURCE, FED_SOURCE, ECB_SOURCE] + static_sources("global_yields")[:-3]
     if name == "company_links":
         import links as _links                    # imported late: links.py imports this module
         return _links.SOURCES
@@ -372,6 +373,7 @@ LATE_VIEWS = {
     "vol_regime": ("vol_regime", "vol_regime"),
     "ofr_fsi": ("composite.macro.ofr_fsi", "ofr_fsi"),
     "mct_inflation": ("composite.macro.mct", "mct_inflation"),
+    "customs_duties": ("composite.macro.customs", "customs_duties"),
     "bank_stress": ("banks", "bank_stress"), "bank_stress_board": ("banks", "bank_stress_board"),
     "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),
@@ -459,6 +461,17 @@ ROUTES.update({k: _late(*v) for k, v in CURVE_VIEWS.items()})
 # Annualized FX forward carry against the dollar (composite/markets/fx_carry.py)
 LATE_VIEWS["fx_carry"] = ("composite.markets.fx_carry", "fx_carry")
 ROUTES["fx_carry"] = _late(*LATE_VIEWS["fx_carry"])
+
+# BIS statistics (composite/macro/bis_macro.py): offshore credit in dollars, euros and yen; broad effective exchange
+# rates; credit gaps, debt service and real house prices
+BIS_VIEWS = {v: ("composite.macro.bis_macro", v) for v in ("bis_global_liquidity", "bis_eer", "bis_credit_cycle")}
+LATE_VIEWS.update(BIS_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in BIS_VIEWS.items()})
+
+# IMF World Economic Outlook, government debt and budget balance with projections (composite/macro/imf_fiscal.py)
+IMF_VIEWS = {"imf_fiscal": ("composite.macro.imf_fiscal", "imf_fiscal")}
+LATE_VIEWS.update(IMF_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in IMF_VIEWS.items()})
 
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}

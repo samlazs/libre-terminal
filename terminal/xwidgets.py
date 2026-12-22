@@ -559,13 +559,17 @@ def widgets():
            "Performance", YAHOO, w=20, h=20, raw=True, strip=[PERIOD_STRIP], titlePeriod="period"),
         _w("x_country_monitor", "Country Monitor", "Latest actuals for the main economies (like Bloomberg ECST, without consensus): real GDP growth, consumer-price inflation, unemployment, "
            "policy rate, 3-month and 10-year rates. Click a country to load it in the country widgets on this dashboard.",
-           "table", "/x/country_monitor", [], "Economy", ["OECD", "IMF", "BIS", "NY Fed", "ECB"], w=40, h=16, refetch=3600000, dynamicSource=True,
+           "table", "/x/country_monitor", [], "Economy", ["Eurostat", "OECD", "IMF", "BIS", "NY Fed", "ECB"], w=40, h=16, refetch=3600000, dynamicSource=True,
            cols=[_col("country", "Country", "text", "Click a country to load it in the country widgets on this dashboard.", pinned="left", **CLICK_COUNTRY),
-                 _pct("gdp_yoy", "GDP y/y", "Real GDP, change against the same quarter a year earlier (OECD).", heat=False), _col("gdp_q", "Quarter", "text"),
-                 _pct("cpi_yoy", "CPI y/y", "Consumer prices, change over twelve months (IMF; euro area HICP).", heat=False), _col("cpi_m", "Month", "text"),
-                 _pct("unemp", "Unemployment", "Unemployment rate (OECD, harmonised). Empty where the OECD has no monthly series.", heat=False), _col("unemp_m", "Month ", "text"),
-                 _col("unemp_series", "Unemp. series", "text", "The OECD series the unemployment figure comes from (dataset, country, frequency, adjustment).", hide=True),
-                 _col("unemp_vintage", "Unemp. vintage", "text", "Day the OECD series was retrieved: the release the unemployment figure is from.", hide=True),
+                 _pct("gdp_yoy", "GDP y/y", "Real GDP, change against the same quarter a year earlier: Eurostat for the euro area, its members listed, Sweden and Switzerland, else the OECD.", heat=False), _col("gdp_q", "Quarter", "text"),
+                 _col("gdp_series", "GDP series", "text", "The series the GDP figure comes from, and Eurostat's flag when it is provisional or estimated.", hide=True),
+                 _pct("cpi_yoy", "CPI y/y", "National consumer price index, change over twelve months (IMF). The euro area has none: see HICP.", heat=False), _col("cpi_m", "Month", "text"),
+                 _pct("hicp_yoy", "HICP y/y", "Harmonised index of consumer prices, change over twelve months (Eurostat): one definition across the EU, the ECB's measure. "
+                      "Shown for the euro area, its members listed, Sweden and Switzerland; Eurostat has none for the others. It can differ from the national index by several tenths of a point.", heat=False), _col("hicp_m", "HICP month", "text"),
+                 _col("hicp_series", "HICP series", "text", "The series the HICP figure comes from.", hide=True),
+                 _pct("unemp", "Unemployment", "Unemployment rate, seasonally adjusted (Eurostat for its countries, else the OECD's harmonised rate). Empty where neither has a monthly series.", heat=False), _col("unemp_m", "Month ", "text"),
+                 _col("unemp_series", "Unemp. series", "text", "The series the unemployment figure comes from (dataset, country, frequency, adjustment).", hide=True),
+                 _col("unemp_vintage", "Unemp. vintage", "text", "The release the unemployment figure is from: the day Eurostat updated the series, or the OECD's was retrieved.", hide=True),
                  _yld("policy", "Policy rate", "Central-bank policy rate: the Federal Reserve's from the New York Fed (midpoint of the target range), the ECB's deposit facility rate from the ECB, the others from BIS."), _col("policy_d", "Rate date", "text", "Date of the policy rate shown."),
                  _yld("m3", "3M", "3-month rate: bill yield from the daily curve, else the OECD's 3-month interbank rate."),
                  _yld("y10", "10Y", "10-year government bond yield."), _bp("slope", "10Y-3M", "10-year yield minus 3-month bill yield, in basis points. Only where both come from the daily government curve (a 10-year bond minus an interbank rate is not a curve slope)."),
@@ -653,6 +657,9 @@ def widgets():
     out.extend(_curve_rv())
     out.extend(_tips_ops())
     out.extend(_fx_carry())
+    out.extend(_bis())
+    out.extend(_imf())
+    out.extend(_customs())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -1051,6 +1058,60 @@ def _cot():
            "chart", "/x/cot_history", [_p("code", "Contract", "13874A", "Futures contract (CFTC contract market code).", options=ce.CODE_OPTIONS), basis],
            "Positioning", ["CFTC"], w=20, h=18, raw=True, refetch=3600000, titleParam="code",
            titlePrefix="Net positions by type of trader: ", strip=[RANGE_STRIP, {"param": "basis", "kind": "param"}]),
+    ]
+
+
+def _bis():
+    """BIS statistics: composite/macro/bis_macro.py."""
+    from composite.macro import bis_macro as bis      # imported late: the module imports composite
+    return [
+        _w("x_bis_global_liquidity", "Global liquidity: offshore dollar, euro and yen credit (BIS)", "Bank loans and debt securities in U.S. dollars, euros and yen "
+           "owed by non-bank borrowers outside each currency's home area: growth against a year earlier, or the amount of one currency split into loans and "
+           "securities, in trillions of that currency. Quarterly, published several months after the quarter ends.",
+           "chart", "/x/bis_global_liquidity", [_p("view", "Show", "growth", "Growth of the three currencies, or the amount of one.", typ="tabs",
+                                                   options=[{"label": v, "value": k} for k, v in bis.GLI_VIEWS.items()])],
+           "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_bis_eer", "Effective exchange rates, 64 economies (BIS)", "Trade-weighted value of a currency against the BIS broad basket of 64 economies, monthly average, "
+           "2020 = 100 (up = stronger): real (adjusted for relative consumer prices) or nominal. Up to eight countries.",
+           "chart", "/x/bis_eer", [_p("country", "Countries", bis.EER_DEFAULT, "One or more of 64 economies.", options=bis.COUNTRY_OPTIONS, multiSelect=True),
+                                   _p("view", "Basis", "real", "Adjusted for relative consumer prices, or not.", typ="tabs",
+                                      options=[{"label": v[1], "value": k} for k, v in bis.EER_VIEWS.items()])],
+           "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_bis_credit_cycle", "Credit and property cycles (BIS)", "Three BIS measures of a country's financial cycle: the credit-to-GDP gap (private credit against "
+           "its Basel III long-run trend, percentage points), the private debt service ratio (percent of income) and real house prices (2010 = 100). "
+           "Quarterly, published several months after the quarter ends. Up to eight countries.",
+           "chart", "/x/bis_credit_cycle", [_p("country", "Countries", bis.CYCLE_DEFAULT, "One or more countries; BIS covers {gap} for the gap, {dsr} for debt service and "
+                                               "{property} for house prices.".format(**{k: len(v) for k, v in bis.COVERED.items()}), options=bis.COUNTRY_OPTIONS, multiSelect=True),
+                                            _p("view", "Show", "gap", "Credit-to-GDP gap, debt service ratio or real house prices.", typ="tabs",
+                                               options=[{"label": v, "value": k} for k, v in bis.CYCLE_VIEWS.items()])],
+           "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _customs():
+    """Customs duties in the Monthly Treasury Statement: composite/macro/customs.py."""
+    from composite.macro import customs     # imported late: the module imports composite
+    return [
+        _w("x_customs_duties", "Customs duties: receipts and refunds (Treasury)", "U.S. customs duties as cash, from the Monthly Treasury Statement: gross receipts, refunds and net "
+           "receipts by month, or each fiscal year's net receipts to date against the years before, USD bn. Published around the eighth business day of the next month, history from "
+           "March 2015. Cash, not the tariff rate in law nor the effective rate (duties over the value of imports).",
+           "chart", "/x/customs_duties", [_p("view", "Show", "monthly", "Each month, or the fiscal year to date.", typ="tabs",
+                                             options=[{"label": v, "value": k} for k, v in customs.VIEWS.items()])],
+           "Economy", ["U.S. Treasury Fiscal Data"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _imf():
+    """IMF World Economic Outlook: composite/macro/imf_fiscal.py."""
+    from composite.macro import imf_fiscal as imf     # imported late: the module imports composite
+    return [
+        _w("x_imf_fiscal", "Government debt and budget balance (IMF)", "General government gross debt, or net lending and borrowing (the budget balance), in percent of GDP: "
+           "history as a solid line, then IMF World Economic Outlook estimates and projections as a dashed line. Published in April and October. Up to eight countries.",
+           "chart", "/x/imf_fiscal", [_p("country", "Countries", imf.DEFAULT, f"One or more of {len(imf.ECONOMIES) - 1} economies, or the euro area.",
+                                         options=imf.COUNTRY_OPTIONS, multiSelect=True),
+                                      _p("view", "Show", "debt", "Gross debt or the budget balance.", typ="tabs",
+                                         options=[{"label": v, "value": k} for k, v in imf.VIEWS.items()])],
+           "Economy", ["IMF"], w=20, h=16, raw=True, refetch=3600000, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
     ]
 
 
