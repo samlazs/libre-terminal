@@ -341,9 +341,9 @@ PRICE_ONLY = {"000001.SS", "FTSEMIB.MI", "OBX.OL"}          # indices that Yahoo
 
 def is_security(symbol) -> bool:
     """A stock or fund: its holders receive distributions, so it has a total return. Indices (^GSPC is a price index),
-    futures (=F), currencies (=X), coins (-USD) and the dollar index (DX-Y.NYB) are price-only."""
+    futures (=F), currencies (=X), coins (-USD), the dollar index (DX-Y.NYB) and sovereign yields (YIELD:US10Y) are price-only."""
     s = str(symbol or "").upper()
-    return bool(s) and not (s.startswith("^") or s.endswith(("=F", "=X", ".NYB")) or re.search(r"-(USD|USDT|EUR|GBP|BTC)$", s) or s in PRICE_ONLY)
+    return bool(s) and not (s.startswith(("^", "YIELD:")) or s.endswith(("=F", "=X", ".NYB")) or re.search(r"-(USD|USDT|EUR|GBP|BTC)$", s) or s in PRICE_ONLY)
 
 
 def returns_basis(symbols) -> str:
@@ -363,7 +363,7 @@ YIELD_SYMBOLS = {"^IRX", "^FVX", "^TNX", "^TYX"}
 def is_yield(symbol) -> bool:
     # Public FRED CSV carries no metadata. Only named percentage-rate families qualify.
     s = str(symbol or "").upper()
-    return s in YIELD_SYMBOLS or bool(re.fullmatch(
+    return s in YIELD_SYMBOLS or s.startswith("YIELD:") or bool(re.fullmatch(
         r"FRED:(?:D?GS(?:[12346]MO|1|2|3|5|7|10|20|30)|DFII(?:5|7|10|20|30)|"
         r"IRLTLT01[A-Z]{2}M156N|DFF|FEDFUNDS|EFFR|SOFR|MORTGAGE(?:15|30)US|T10Y2Y|T10Y3M)", s))
 

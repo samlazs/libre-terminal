@@ -2268,6 +2268,78 @@ window.__fcPromise = (async function (T) {
     }
   })();
 
+  // ---- government yields: DE10Y in the command box opens the Compare chart as a plain level chart
+  await (async function () {
+    [["DE10Y", "YIELD:DE10Y"], [" us2y ", "YIELD:US2Y"], ["YIELD:JP10Y", "YIELD:JP10Y"], ["yield:de10y gp", "YIELD:DE10Y"], ["DE10Y CHART", "YIELD:DE10Y"]].forEach(function (c) {
+      var m = T.parseMnemonic(c[0]);
+      ok(m && m.kind === "Yield" && m.cmd && m.widgetId === "x_chart" && m.jump.dash === "d:markets" && m.jump.tab === "chart" && m.jump.group === "Symbol" && m.jump.value === c[1],
+        "yield command " + c[0] + " -> " + c[1]);
+    });
+    ["US4Y", "YIELD:US4Y", "ZZ10Y", "DE10", "10Y", "DE10Y FA", "YIELD:FRED", "constructor"].forEach(function (q) { ok(T.parseMnemonic(q) === null, "not a yield command: " + q); });
+    ok(T.parseMnemonic("AAPL GP").kind === "Command" && T.sec.kind("AAPL") === "company", "a share keeps its own route");
+    ok(T.sec.kind("YIELD:DE10Y") === "market" && T.sec.where("YIELD:DE10Y") === "Markets chart", "a yield belongs to the markets chart");
+    ok(T.parseGotoSearch("?goto=DE10Y") === null && T.parseGotoSearch("?goto=YIELD%3ADE10Y") === null, "yields are typed, not linked");
+    var frame = T.frameUnsupported({ endpoint: "/api/v1/yfinance/tv_widget/view" }, { symbol: "YIELD:DE10Y" });
+    ok(frame && /not government yields/.test(frame.text) && /YIELD:DE10Y/.test(frame.hint), "no TradingView frame for a yield");
+
+    var S = T.S, keep = {}, box = document.getElementById("goto"), urls = [];
+    ["state", "generated", "cur", "tabId", "cards", "widgets", "byId"].forEach(function (k) { keep[k] = S[k]; });
+    var keepRequest = T.request, keepSave = T.saveState;
+    function opts(s) { return s.split(",").map(function (v) { return { label: v, value: v }; }); }
+    var chart = { widgetId: "x_chart", type: "chart", name: "Chart", endpoint: "/x/chart", raw: true, strip: [{ param: "period", kind: "param" }, { param: "view", kind: "param" }],
+      sourceParam: { param: "source", onlyFor: "YIELD:", options: opts("auto,official") },
+      params: [{ paramName: "symbol", value: "^GSPC" }, { paramName: "compare", value: null, multiple: true }, { paramName: "view", value: "price", options: opts("price,pct,spread") },
+        { paramName: "period", value: "1Y", options: opts("1Y,2Y") }, { paramName: "source", value: "auto", show: false }, { paramName: "studies", value: "candles,volume,ma50,ma200", multiSelect: true, options: opts("candles,volume,ma50,ma200") }] };
+    function card() { return S.cards.filter(function (c) { return c.item.widgetId === "x_chart"; })[0]; }
+    function shown() { var p = card().effParams(); return [p.symbol, p.compare || "", p.view, p.studies].join("|"); }
+    function chip(label) { Array.from(card().node.querySelectorAll(".w-strip button")).filter(function (b) { return b.textContent === label; })[0].click(); }
+    function type(q) {
+      box.value = q; box.dispatchEvent(new Event("input"));
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    }
+    try {
+      T.saveState = function () {};
+      T.request = function (u) { urls.push(u); return Promise.resolve({ ok: /api.state/.test(u), status: 503, json: function () { return Promise.resolve({}); } }); };
+      S.state = { v: 4, dashboards: {}, groups: {}, viewsel: { "d:markets": { "c-0": { view: "spread" } } } };
+      S.widgets = Object.assign({}, S.widgets, { x: { x_chart: chart } });
+      S.byId = Object.assign({}, S.byId, { x: { id: "x", url: "", up: true, name: "Terminal" } });
+      S.generated = [{ id: "d:markets", name: "Markets Summary", section: "overview", groups: [{ name: "Symbol", paramName: "symbol", value: "^GSPC" }],
+        tabs: [{ id: "overview", name: "Overview", items: [] }, { id: "chart", name: "Chart", items: [{ uid: "c-0", backend: "x", widgetId: "x_chart", title: "Compare chart",
+          groups: ["Symbol"], params: { compare: "^NDX,^RUT", view: "pct", studies: "ma50,ma200" }, x: 0, y: 0, w: 28, h: 22 }] }] },
+        { id: "d:eq-company", name: "Company", section: "equities", groups: [{ name: "Symbol", paramName: "symbol", value: "MSFT" }], tabs: [{ id: "overview", name: "Overview", items: [] }] }];
+      T.openDashboard("d:markets", "overview");
+      type("DE10Y");
+      ok(S.tabId === "chart" && shown() === "YIELD:DE10Y||price|candles,ma50,ma200", "DE10Y opens a plain level chart without the layout's share overlays (" + shown() + ")");
+      ok(!urls.some(function (u) { return /\/x\/search/.test(u); }), "no company search for a yield");
+      ok(T.sec.recent()[0].s === "YIELD:DE10Y" && /Germany 10-year/.test(T.sec.recent()[0].n), "the yield is remembered by name");
+      ok(T.alternatives(card().item, chart, card().effParams()).map(function (o) { return o.value; }).join() === "param:auto,param:official", "market or official yields can be picked");
+      chip("pct");
+      ok(shown() === "YIELD:DE10Y||pct|candles,ma50,ma200", "a view picked on the yield applies (" + shown() + ")");
+      chip("2Y");
+      ok(card().effParams().period === "2Y" && S.state.viewsel["d:markets"]["c-0"].view === "spread", "the range applies and the view picked for shares is kept");
+      ok(!S.state.dashboards["d:markets"], "nothing here edits the layout");
+      T.setGroup(S.cur.groups[0], "YIELD:JP10Y");
+      ok(shown() === "YIELD:JP10Y||price|candles,ma50,ma200", "picks on one yield do not follow to the next");
+      T.setGroup(S.cur.groups[0], "^GSPC");
+      ok(shown() === "^GSPC|^NDX,^RUT|spread|ma50,ma200", "an index gets its overlays and view back (" + shown() + ")");
+      ok(!T.alternatives(card().item, chart, card().effParams()).length, "no yield source choice on an index");
+      T.setGroup(S.cur.groups[0], "YIELD:DE10Y");
+      chip("spread");
+      type("YIELD:DE10Y");
+      ok(shown() === "YIELD:DE10Y||price|candles,ma50,ma200", "typed again, the yield starts from the plain chart");
+      T.openSecurity("AAPL");
+      ok(S.cur.id === "d:eq-company" && S.cur.groups[0].value === "AAPL", "AAPL opens Company afterwards");
+      T.openSecurity("us10y");
+      ok(S.cur.id === "d:markets" && shown().indexOf("YIELD:US10Y||price") === 0, "a yield opened from anywhere reaches the chart");
+      await new Promise(function (r) { setTimeout(r, 750); });                   // let the picks' delayed save land here
+    } finally {
+      T.request = keepRequest; T.saveState = keepSave; T.closePop();
+      S.cards.forEach(function (c) { c.destroy(); c.node.remove(); });
+      Object.keys(keep).forEach(function (k) { S[k] = keep[k]; });
+      box.value = "";
+    }
+  })();
+
   // ---- mnemonic commands in the Go-To box: <TICKER> <CODE> and standalone codes
   (function () {
     var at = function (q, dash, tab, group, value) {

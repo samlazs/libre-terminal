@@ -47,8 +47,8 @@ try:
         raise c.CompositeError("OECD rate limit reached (HTTP 429)")
     c._oecd_series = refuse
     c._fred = lambda ids, start: ({ids[0]: [["2026-01-01", 2.5], ["2026-02-01", 2.6]]}, {})
-    out = c.rate_history(country="germany", duration="long", start="2025")
-    check(out["sources"][0]["name"] == "FRED" and "IRLTLT01DEM156N" in out["sources"][0]["detail"], "OECD refuses: FRED fills in and says so")
+    out = c.rate_history(country="italy", duration="long", start="2025")
+    check(out["sources"][0]["name"] == "FRED" and "IRLTLT01ITM156N" in out["sources"][0]["detail"], "OECD refuses: FRED fills in and says so")
 finally:
     c._oecd_series, c._fred = saved
 

@@ -7,10 +7,12 @@ import contextlib
 import datetime as dt
 import math
 
-from _common import check_as_of, covered, done
+from _common import check, check_as_of, covered, done
 
 import composite as C
 import risk
+from composite.rates import cnbc, yield_chart as Y
+from composite.rates.sovereign import Observation, YieldKey, YieldSeries
 
 TODAY = dt.date(2026, 11, 25)
 
@@ -54,7 +56,7 @@ def patched(**attrs):
     saved = {}
     for dotted, val in attrs.items():
         mod, name = dotted.split("__")
-        obj = {"C": C, "risk": risk}[mod]
+        obj = {"C": C, "risk": risk, "Y": Y, "cnbc": cnbc}[mod]
         saved[dotted] = (obj, name, getattr(obj, name))
         setattr(obj, name, val)
     try:
@@ -182,5 +184,30 @@ covered("chart", "jpy", out)
 out = run("chart", {"symbol": "SHEL.L", "compare": "SPY", "view": "ratio", "period": "3M"},
           C___ohlc=lambda s, start, interval="1d": ohlc({"SHEL.L": "2026-11-20", "SPY": "2026-11-24"}[s], BASE[s]))
 check_as_of("chart", out, "2026-11-20", "ratio runs on the main symbol's dates; SPY's later bars are not used")
+
+
+# a sovereign yield: a newer quote dates the answer and the official line keeps its own date
+def official(code, convention, cc, tenor, start):
+    last = {"UK": "2026-11-20", "US": "2026-11-23"}[cc]
+    return [YieldSeries(YieldKey(code, convention, cc, tenor), tuple(Observation(d, 4.5) for d in bdays(last)))]
+
+
+def quote(key):
+    return cnbc.Quote(key, Observation("2026-11-24", 4.75, quote_ts="2026-11-24T16:30:00+00:00"), "UK 2 Year", "1")
+
+
+def no_bars(*_):
+    raise C.CompositeError("CNBC daily bars for UK2Y are not usable (No bars).", kind="upstream")
+
+
+seams = {"C___today": lambda: TODAY, "Y__official_daily": official, "cnbc__quote": quote, "cnbc__history": no_bars}
+out = run("chart", {"symbol": "YIELD:UK2Y", "source": "auto", "period": "3M"}, **seams)
+check_as_of("chart", out, "2026-11-24", "CNBC's quote is newer than the Bank of England's last spot yield")
+check(out["yield_as_of"] == "2026-11-20", "the official yield's own date")
+covered("chart", "gbp", out)
+out = run("chart", {"symbol": "YIELD:US10Y", "period": "3M"}, **seams)
+check_as_of("chart", out, "2026-11-23", "official closes only")
+out = run("chart", {"symbol": "YIELD:US10Y", "compare": "YIELD:UK10Y", "view": "spread", "period": "3M"}, **seams)
+check_as_of("chart", out, "2026-11-20", "a spread is dated by the last common session")
 
 done("test_asof_markets")

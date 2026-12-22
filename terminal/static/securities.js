@@ -29,10 +29,27 @@
   };
   T.sec.nameOf = function (sym) { return names[sym] || ""; };
   T.sec.learn = function (sym, name) { if (sym && name && name !== sym) names[sym] = name; };
-  /** Where a symbol opens: "company" (a stock), "fund" (ETF, mutual fund) or "market" (index, FX, future, crypto, FRED series). */
+  // Government yields the Compare chart can draw (the years of TENORS in terminal/composite/rates/sovereign.py).
+  T.sec.YIELDS = {
+    US: ["United States", "1 2 3 5 7 10 20 30"], DE: ["Germany", "1 2 3 4 5 6 7 8 9 10 12 15 20 25 30"],
+    UK: ["United Kingdom", "1 2 3 5 7 10 15 20 25 30 40"], CA: ["Canada", "2 3 5 7 10 30"],
+    JP: ["Japan", "1 2 3 4 5 6 7 8 9 10 15 20 25 30 40"], SE: ["Sweden", "2 5 7 10"],
+    FR: ["France", "1 2 3 5 7 10 15 20 25 30"], NO: ["Norway", "2 3 5 7 10"], AU: ["Australia", "2 3 5 10"],
+    ES: ["Spain", "1 2 3 5 10 15 30"], CH: ["Switzerland", "2 10"], CN: ["China", "1 2 3 5 7 10 30"],
+    SG: ["Singapore", "2 5 10 15 20 30 50"], IT: ["Italy", "2 5 10 30"], NZ: ["New Zealand", "2 5 10"],
+    BR: ["Brazil", "2 10"], NL: ["Netherlands", "2 10"], KR: ["South Korea", "5 10"]
+  };
+  /** "de10y" or "YIELD:DE10Y" -> { symbol, label, name }; null for anything else, and for a maturity no feed has. */
+  T.sec.yieldOf = function (text) {
+    var m = /^(?:YIELD:)?([A-Z]{2})(\d{1,2})Y$/.exec(String(text == null ? "" : text).trim().toUpperCase());
+    var c = m && Object.prototype.hasOwnProperty.call(T.sec.YIELDS, m[1]) ? T.sec.YIELDS[m[1]] : null;
+    if (!c || c[1].split(" ").indexOf(m[2]) < 0) return null;
+    return { symbol: "YIELD:" + m[1] + m[2] + "Y", label: m[1] + m[2] + "Y", name: c[0] + " " + m[2] + "-year government yield" };
+  };
+  /** Where a symbol opens: "company" (a stock), "fund" (ETF, mutual fund) or "market" (index, FX, future, crypto, FRED series, yield). */
   T.sec.kind = function (sym, type) {
     if (type) return type === "equity" ? "company" : type === "etf" || type === "mutualfund" ? "fund" : "market";
-    return /^\^|=X$|=F$|-(USD|EUR|USDT|BTC)$|^FRED:/i.test(String(sym)) ? "market" : "company";
+    return /^\^|=X$|=F$|-(USD|EUR|USDT|BTC)$|^(FRED|YIELD):/i.test(String(sym)) ? "market" : "company";
   };
   T.sec.where = function (sym, type) { var k = T.sec.kind(sym, type); return k === "company" ? "Company" : k === "fund" ? "ETFs & Funds" : "Markets chart"; };
   T.sec.recent = function () { return (st().recent || []).slice(); };
@@ -45,13 +62,16 @@
   };
 
   /**
-   * Search-as-you-type on a text input. opts: { onPick(row), onRaw(text) (Enter with nothing found), recents: bool, width }.
+   * Search-as-you-type on a text input. opts: { onPick(row), onRaw(text) (Enter with nothing found), recents: bool, width,
+   * yields: bool (DE10Y is a government yield: offered at once, without a company search) }.
    * Enter picks the highlighted match; if the search has not answered yet it waits for it.
    */
   T.sec.suggest = function (input, opts) {
     var shown = [], shownFor = null, hl = 0, seq = 0, open = false, wantPick = false, popBox = null;
     function close() { if (open) { T.closePop(); open = false; popBox = null; } }
     function rowsFor(q) {
+      var y = q && opts.yields && T.sec.yieldOf(q);
+      if (y) return [{ symbol: y.symbol, name: y.name, type_label: "Yield", exchange: "" }];
       if (q) return null;
       return opts.recents ? T.sec.recent().map(function (r) { return { symbol: r.s, name: r.n, type: r.t, type_label: "Recent", exchange: "" }; }) : [];
     }
@@ -83,7 +103,11 @@
     function run() {
       var q = input.value.trim(), my = ++seq;
       var direct = rowsFor(q);
-      if (direct) { shownFor = q; hl = 0; return draw(direct); }
+      if (direct) {
+        shownFor = q; hl = 0;
+        if (wantPick) { wantPick = false; if (direct[0]) return pick(direct[0]); }
+        return draw(direct);
+      }
       T.sec.search(q).then(function (rows) {
         if (my !== seq) return;
         shownFor = q; hl = 0;

@@ -313,7 +313,7 @@ DASHBOARDS = [
         T("Global", rows=[[X("global_yields", 24, 22), X("yield_curves", 16, 22)],
                           [X("policy_rates", 14, 20), X("policy_rate_history", 13, 20), X("rates_by_country", 13, 20)]], groups=[]),
         T("By Country", rows=[[X("yield_curves", 24, 20, compare="1M,1Y", title="Yield curve: now and earlier"), X("yield_curve_table", 16, 20)],
-                              [W("x:policy_rate_history", 20, 16, params={"start": "2005"}, compact=True, title="Policy rate history"), X("rate_history", 20, 16, duration="long", title="10-Year Yield History (monthly)")],
+                              [W("x:policy_rate_history", 20, 16, params={"start": "2005"}, compact=True, title="Policy rate history"), X("rate_history", 20, 16, duration="long", title="10-Year Yield History")],
                               [X("rate_history", 20, 14, duration="short", title="3-Month Rate History (monthly)"),
                                X("cpi_history", 20, 14, start="2015", title="Consumer Prices (year over year, IMF)")]], groups=["Country"]),
         T("United States", rows=[[W("fixedincome/government/yield_curve", 22, 18, chart=True, provider="federal_reserve"), W("fixedincome/government/treasury_rates", 18, 18)],
@@ -322,7 +322,7 @@ DASHBOARDS = [
           # auctions live once, in Government Finance > Auctions
           auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve", "fixedincome/spreads/*"], groups=[]),
         T("Euro Area", rows=[[W("fixedincome/government/yield_curve", 22, 18, chart=True, provider="ecb"), W("ecb/key_interest_rates", 18, 18)],
-                             [X("rate_history", 20, 16, country="germany,france,italy,spain", duration="long", start="2015", title="Euro-area 10-year yields (monthly, OECD)", groups=[]),
+                             [X("rate_history", 20, 16, country="germany,france,italy,spain", duration="long", start="2015", title="Euro-area 10-year yields", groups=[]),
                               M("euro_spreads", 20, 16, since="2015")]],
           auto=["fixedincome/rate/estr", "fixedincome/rate/ecb", W("ecb/mfi_interest_rates", params={"symbol": "household_loans_for_house_purchase"})], groups=[]),
         # SOFR and fed funds as cards; every other money-market and policy rate in one library card
@@ -560,7 +560,7 @@ DASHBOARDS = [
         # ECST-style: every main economy on one screen first (keyless, one OECD request per 12 hours), then the picked countries
         T("Country Monitor", rows=[[X("country_monitor", 40, 16, groups=[])],
                                    [X("cpi_history", 20, 16, start="2018", title="Consumer prices, y/y % (IMF)"), W("x:policy_rate_history", 20, 16, params={"start": "2018"}, compact=True, title="Policy rate history")],
-                                   [X("yield_curves", 20, 16, compare="1Y", title="Government yield curve: now and a year ago"), X("rate_history", 20, 16, duration="long", start="2010", title="10-year yields (monthly, OECD)")],
+                                   [X("yield_curves", 20, 16, compare="1Y", title="Government yield curve: now and a year ago"), X("rate_history", 20, 16, duration="long", start="2010", title="10-year yields")],
                                    [W("economy/indicators", 24, 16, provider="imf", params={"symbol": "WEO::NGDP_RPCH"}, title="Real GDP growth with IMF forecasts (World Economic Outlook, annual)"),
                                     NEWS(16, 16, subject="country", title="Country news")]]),
         T("Snapshot", auto=["economy/gdp/real", "economy/gdp/nominal", "economy/gdp/forecast", "economy/cpi", "economy/unemployment", "economy/interest_rates",

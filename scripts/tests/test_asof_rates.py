@@ -71,7 +71,7 @@ FR_MONTHLY = [(0.25, 2.40), (10.0, 3.10)]
 
 
 def fake_curves(data):
-    def curves(countries, dates=None, us_source="auto"):
+    def curves(countries, dates=None, us_source="auto", benchmarks=False):
         out = {c: dict(data.get(c, {})) for c in countries}
         out["__src__"] = {c: C.COUNTRIES[c][1] for c in countries}
         return out
@@ -120,13 +120,23 @@ o = run("rate_history", {"country": "germany,japan", "duration": "long", "source
 check_as_of("rate_history", o, "2026-09-01", "Germany and Japan asked: the newer U.S. month is not used")
 
 
+def no_days(keys, start):
+    return {k: C.CompositeError("down", kind="upstream") for k in keys}
+
+
 def busy(duration):
     raise C.CompositeError("OECD limits requests per hour", kind="upstream")
 
 
-o = run("rate_history", {"country": "united_kingdom", "duration": "long", "source": "auto", "start": "2024"}, _oecd_series=busy,
+o = run("rate_history", {"country": "united_kingdom", "duration": "long", "source": "auto", "start": "2024"}, _oecd_series=busy, _daily_10y=no_days,
         _fred_mei=lambda keys, duration, start: {"united_kingdom": ("IRLTLT01GBM156N", monthly("2024-01", "2026-09", 4.0))})
 check_as_of("rate_history", o, "2026-09-01", "OECD refused: FRED's copy, its last month")
+o = run("rate_history", {"country": "germany,italy", "start": "2024"}, _oecd_series=lambda duration: dict(OECD_LONG, Italy=monthly("2024-01", "2026-10", 3.0)),
+        _daily_10y=lambda keys, start: {"germany": ([["2024-01-02", 2.0], ["2026-11-20", 2.7]], ["bbssy"])}, _today=lambda: dt.date(2026, 11, 23))
+check_as_of("rate_history", o, "2026-11-20", "Germany by day, Italy by month: the newest session")
+check(o["data"][0]["name"] == "Germany  2.70% (2026-11-20, current issues)" and o["data"][1]["name"].endswith("% (monthly, 2026-10)"), "each line gives its own date")
+o = run("rate_history", {"country": "japan", "start": "2024"}, _oecd_series=busy, _daily_10y=lambda keys, start: {"japan": ([["2024-01-04", 0.6], ["2026-11-17", 1.7]], ["mof"])}, _today=lambda: dt.date(2026, 11, 18))
+check_as_of("rate_history", o, "2026-11-17", "Japan by day: no monthly rate is needed")
 
 # ---------------------------------------------------------------- rates_by_country
 ALL = {"United States": monthly("2025-06", "2026-10", 4.0), "Germany": monthly("2025-06", "2026-09", 2.0)}
@@ -231,6 +241,9 @@ o = monitor({"Germany": GDP_Q(QTRS)}, {"Germany": monthly("2025-01", "2026-10", 
             {"XM": [("2026-11-12", 2.0)], "JP": [("2026-10-31", 0.5)]},
             [{"key": "germany", "m3": 2.0, "y10": 2.7, "as_of": "2026-11-21", "freq": "daily"}, {"key": "japan", "m3": 0.4, "y10": 1.7, "as_of": "2026-10", "freq": "monthly"}])
 check_as_of("country_monitor", o, "2026-11-21", "Germany/Japan: Germany's yield curve is the newest point")
+o = monitor({}, {}, {}, {}, [{"key": "italy", "m3": 2.8, "y10": 4.7, "as_of": "2026-08", "freq": "monthly", "note": "older data"}])
+check_as_of("country_monitor", o, "2026-08", "Italy's August yields alone")
+check("Older 3-month and 10-year rates: Italy 2026-08" in o["notes"], "a stopped series is named")
 
 # ---------------------------------------------------------------- gpr_table (C._gpr) and chokepoint_monitor (C._chokepoints)
 o = run("gpr_table", {}, _gpr=lambda: {"M_GPR": monthly("2024-01", "2026-10", 100), "M_GPRC_USA": monthly("2024-01", "2026-10", 90), "M_GPRC_DEU": monthly("2024-01", "2026-08", 80)})
@@ -312,5 +325,9 @@ check_as_of("chokepoint_monitor", o, "2026-11-24", "dry bulk stopped on 2026-11-
 # global_yields: the policy rate shown in a row is a data point of the answer
 o = run("global_yields", {}, curves=fake_curves({"united_states": {"2026-11-20": US_CURVE}}), _policy_series=lambda: {"US": [("2026-11-24", 3.875)]}, rates_by_country=no_rates)
 check_as_of("global_yields", o, "2026-11-24", "the policy rate of 2026-11-24 is newer than the curve of 2026-11-20")
+check(o["yield_as_of"] == "2026-11-20" and o["notes"] == ["Newest official yield: 2026-11-20"], "a newer policy rate does not hide older bonds")
+o = run("global_yields", {"countries": "japan"}, curves=fake_curves({"united_states": {"2026-11-20": US_CURVE}, "japan": {"2026-11-17": JP_CURVE}}),
+        _policy_series=lambda: {"US": [("2026-11-24", 3.875)], "JP": [("2026-11-13", 0.75)]}, rates_by_country=no_rates)
+check_as_of("global_yields", o, "2026-11-17", "Japan alone: its own yield date")
 
 done("test_asof_rates")

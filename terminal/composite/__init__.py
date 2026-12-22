@@ -58,11 +58,11 @@ from .rates.curve_sources import (  # noqa: F401
     COUNTRIES, CURVE_SOURCES, CURVE_URLS, CURVE_SHORT, CURVE_KIND, curve_label, FRED_CURVE, curve_source,
     _src_fred_us, COUNTRY_OPTIONS, PLAIN_COUNTRY_OPTIONS, TENORS, CURVE_DAYS, _curve_since, _curve_fetch,
     _src_buba, _src_mof, BOC_SERIES, _src_boc, RIKS_SERIES, _src_riks, _xlsx_rows, _src_boe,
-    _src_tesouro, _src_oecd, HIST_SOURCES, _backend_curve,
+    _src_tesouro, _src_oecd, HIST_SOURCES, _backend_curve, CURVE_FEEDS, _src_treasury, _src_feed,
 )
 from .rates.curves import (  # noqa: F401
     curves, comparison_date, _max_gap, compare_target, _us_fallback, yield_curves, yield_curve_table,
-    _curve_table, G10_KEYS, global_yields,
+    _curve_table, G10_KEYS, global_yields, market_quotes, quote_time, sessions_behind, is_late,
 )
 from .rates.policy import (  # noqa: F401
     ISO_NAMES, POLICY_OPTIONS, EURO_MEMBERS, BIS_SOURCE, _bis_rates, _bis_policy, _bis_policy_daily,
@@ -71,9 +71,10 @@ from .rates.policy import (  # noqa: F401
 )
 from .rates.oecd import (  # noqa: F401
     _oecd_series, _oecd_latest, OECD_ALIAS, DURATIONS, _oecd_key, FRED_MEI, FRED_MEI_PREFIX, oecd_source,
-    _fred_mei, FALLBACK_OECD, FALLBACK_US_CURVE, rate_history, _month_ago, STALE_MONTHS, LEG_NAMES,
+    _fred_mei, FALLBACK_OECD, FALLBACK_US_CURVE, DAILY_10Y, _daily_10y, rate_history, _month_ago, STALE_MONTHS, LEG_NAMES,
     _rate_rows, rates_by_country,
 )
+from .rates.yield_chart import sources_for as yield_sources_for  # noqa: F401
 from .macro.sets import MACRO_SETS, MACRO_CATEGORY, MACRO_OPTIONS, SOURCE_NAMES, CALC_TEXT  # noqa: F401
 from .macro.sources import (  # noqa: F401
     _fred, _fred_csv, _fred_points, _eia_key, _eia_one, CALCS, _series, _fred_any, _eia_url,
@@ -152,7 +153,7 @@ def dispatch(name, params):
         out = dict(out, stale=stale_text(notes))
     elif isinstance(out, dict) and swr_notes:
         out = dict(out, cached=cached_text(swr_notes))
-    if isinstance(out, dict) and name in DELAYED_VIEWS and "delayed" not in out and not str(params.get("symbol") or "").upper().startswith("FRED:"):
+    if isinstance(out, dict) and name in DELAYED_VIEWS and "delayed" not in out and _asks_yahoo(name, params):
         out = dict(out, delayed=DELAYED_YAHOO)          # HANDOFF P2: live prices from a free feed say they are delayed
     _contract.enforce_finite(name, out)                 # strict mode: a NaN/Inf reaching the serializer is a defect
     if "_frame" in out or "_message" in out:            # a frame card's answer: server.py shapes it
@@ -164,6 +165,13 @@ def dispatch(name, params):
 DELAYED_VIEWS = {"board", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps", "market_scatter"}
 
 DELAYED_YAHOO = "Delayed prices from Yahoo Finance (free feed, not real time)"
+
+def _chart_symbols(p):
+    return _syms(p.get("symbol") or "^GSPC", 1) + _syms(p.get("compare"), 7)
+
+def _asks_yahoo(name, params):
+    """A chart of FRED series or sovereign yields only has no Yahoo price to call delayed."""
+    return name != "chart" or any(not s.startswith(("FRED:", "YIELD:")) for s in _chart_symbols(params))
 
 def static_sources(name, params=None):
     """The sources a view uses for these parameters, worked out without fetching anything (for a card whose request failed,
@@ -199,9 +207,10 @@ def static_sources(name, params=None):
     if name in ("comps", "snapshot", "search"):
         return [src("Yahoo Finance", "company profile, quote, valuation and consensus" if name != "search" else "symbol search", YAHOO_URL)]
     if name == "chart":
-        syms = _syms(p.get("symbol") or "^GSPC", 1) + _syms(p.get("compare"), 7)
-        out = [yahoo_source([s for s in syms if not s.startswith("FRED:")])] if any(not s.startswith("FRED:") for s in syms) else []
-        return out + [series_source(s[5:]) for s in syms if s.startswith("FRED:")]
+        syms = _chart_symbols(p)
+        yahoo = [s for s in syms if not s.startswith(("FRED:", "YIELD:"))]
+        return ([yahoo_source(yahoo)] if yahoo else []) + [series_source(s[5:]) for s in syms if s.startswith("FRED:")] + \
+            uniq_sources(x for s in syms if s.startswith("YIELD:") for x in yield_sources_for(s, p.get("source")))
     if name == "macro_chart":
         custom = _split(p.get("series"))
         ids = [s if ":" in s else s.upper() for s in custom[:8]] if custom else [i[1] for i in MACRO_SETS.get(p.get("preset") or "credit_spreads", (0, 0, 0, []))[3]]
@@ -211,16 +220,17 @@ def static_sources(name, params=None):
     if name in ("yield_curves", "yield_curve_table"):
         cs = _split(p.get("country") or ("united_states,euro_area,united_kingdom,japan" if name == "yield_curves" else "united_states"))
         cs = cs[:4] if name == "yield_curve_table" else cs
-        return uniq_sources(curve_source("fred" if (COUNTRIES[c][1] == "fed" and p.get("source") == "fred") else COUNTRIES[c][1], COUNTRIES[c][0]) for c in cs if c in COUNTRIES)
+        return uniq_sources(curve_source("fred" if (COUNTRIES[c][1] == "treasury" and p.get("source") == "fred") else COUNTRIES[c][1], COUNTRIES[c][0]) for c in cs if c in COUNTRIES)
     if name == "global_yields":
-        return [curve_source(c) for c in CURVE_SHORT if c != "fred"] + [BIS_SOURCE]
+        return [curve_source(c) for c in CURVE_SHORT if c not in ("fred", "fed", "buba")] + [BIS_SOURCE]
     if name in ("policy_rates", "policy_rate_history"):
         return [BIS_SOURCE]
     if name == "rate_history":
         d = p.get("duration") if p.get("duration") in DURATIONS else "long"
         if p.get("source") == "fred":
             return [src("FRED", f"{FRED_MEI_PREFIX[d]}xxM156N (OECD series republished by FRED)", "https://fred.stlouisfed.org/")]
-        return [oecd_source(d)]
+        cs = [c.strip().lower().replace(" ", "_") for c in _split(p.get("country") or "united_states")][:8] if d == "long" and p.get("source") != "oecd" else []
+        return [curve_source(DAILY_10Y[c][0], f"{COUNTRIES[c][0]} 10Y") for c in cs if c in DAILY_10Y] + ([oecd_source(d)] if not cs or set(cs) - set(DAILY_10Y) else [])
     if name == "rates_by_country":
         return [src("FRED", "OECD interest-rate series republished by FRED", "https://fred.stlouisfed.org/")] if p.get("source") == "fred" else [oecd_source(d) for d in DURATIONS]
     if name == "compare":

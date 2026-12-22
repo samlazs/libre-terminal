@@ -116,14 +116,14 @@ try:
     c._policy_series = lambda: {"US": [["2026-11-01", 4.0]]}
     c.global_yields = lambda: {"results": [
         {"key": "united_states", "m3": 4.20, "y10": 4.65, "as_of": "2026-11-20", "freq": "daily"},
-        {"key": "france", "m3": 2.50, "y10": 3.10, "as_of": "2026-10", "freq": "monthly", "_m3_kind": "interbank"},
+        {"key": "france", "m3": 2.50, "y10": 3.10, "as_of": "2026-10", "freq": "monthly", "_m3_kind": "interbank", "note": "3M = interbank rate"},
     ]}
     cm = {r["key"]: r for r in c.country_monitor()["results"]}
     us_row, fr_row = cm["united_states"], cm["france"]
     check(abs(us_row["gdp_yoy"] - 0.05) < 1e-9 and us_row["gdp_q"] == "2026 Q2"
           and abs(us_row["cpi_yoy"] - 0.025) < 1e-9 and abs(us_row["unemp"] - 0.041) < 1e-9
           and us_row["policy"] == 4.0 and us_row["slope"] == 45, "country_monitor computes GDP/CPI/unemp/policy/slope")
-    check(fr_row["rates_src"] == "monthly (3M interbank)" and "slope" not in fr_row, "M10: monthly OECD 3M interbank rate gives no sovereign slope")
+    check(fr_row["rates_src"] == "monthly (3M = interbank rate)" and "slope" not in fr_row, "M10: monthly OECD 3M interbank rate gives no sovereign slope")
 finally:
     c._oecd_all, c._imf_cpi, c._policy_series, c.global_yields = _saved_cm
     c._cache.clear()

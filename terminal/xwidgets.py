@@ -9,14 +9,15 @@ import keydev
 import multpl
 import news
 import policy_path
-from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
+from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, CURVE_SHORT, DAILY_10Y, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
 from composite.equity import fundamental_chart, scatter
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
 COMPARE = [{"label": p + " ago", "value": p} for p in ("1M", "3M", "6M", "1Y", "2Y", "5Y")]
 YAHOO = ["Yahoo Finance"]
-CURVE_SOURCE_NAMES = ["Federal Reserve", "ECB", "Bundesbank", "Bank of England", "Japan MoF", "Bank of Canada", "Riksbank", "Tesouro Direto", "OECD"]
+CURVE_SOURCE_NAMES = ["US Treasury", "Federal Reserve", "ECB", "Bundesbank", "Banque de France", "Banco de España", "Bank of England", "SNB", "Japan MoF",
+                      "Bank of Canada", "RBA", "Riksbank", "Norges Bank", "ChinaBond", "MAS", "Tesouro Direto", "OECD", "CNBC"]
 # Control strip chips (always visible on the card, remembered per card without editing the tab). "range" options come from
 # the answer's controls (they depend on the frequency of the series shown); a param strip uses the parameter's options.
 RANGE_STRIP = {"param": "range", "kind": "range"}
@@ -40,8 +41,19 @@ SHADE_STRIP = {"param": "shade", "kind": "toggle", "on": "rec", "off": "none", "
 SHADE_PARAM = {"paramName": "shade", "value": "none", "show": False}
 RATE_SOURCES = {"param": "source", "options": [{"label": "OECD (FRED if OECD refuses)", "value": "auto"}, {"label": "OECD only", "value": "oecd"},
                                                 {"label": "FRED (OECD series republished)", "value": "fred"}]}
-US_CURVE_SOURCES = {"param": "source", "options": [{"label": "Federal Reserve (FRED if it fails)", "value": "auto"}, {"label": "FRED (H.15 constant maturities)", "value": "fred"}],
-                    "note": "Applies to the U.S. curve; other countries use their official source."}
+RATE_HISTORY_SOURCES = {"param": "source", "options": [{"label": "10-year: daily national yields, OECD monthly elsewhere", "value": "auto"}, {"label": "OECD monthly only", "value": "oecd"},
+                                                       {"label": "FRED (OECD monthly series republished)", "value": "fred"}],
+                        "note": "Overnight and 3-month rates are always OECD's monthly averages."}
+US_CURVE_SOURCES = {"param": "source", "options": [{"label": "Official curves + CNBC market yields", "value": "auto"}, {"label": "Official curves only", "value": "official"},
+                                                   {"label": "Official only, U.S. from FRED (H.15)", "value": "fred"}],
+                    "note": "The U.S. curve is the Treasury's (Federal Reserve, then FRED if it fails); other countries use their official source. "
+                            "Market yields are shown apart and never enter a change."}
+GLOBAL_YIELD_SOURCES = {"param": "source", "options": [{"label": "Official yields + CNBC 10Y market yield", "value": "auto"}, {"label": "Official yields only", "value": "official"}],
+                        "note": "The market yield has its own columns and never enters an official change or slope."}
+# offered only while the card draws a YIELD: symbol; every other symbol has one source
+CHART_SOURCES = {"param": "source", "onlyFor": "YIELD:", "options": [{"label": "Yields: CNBC market, official where CNBC has gaps", "value": "auto"},
+                                                                     {"label": "Yields: official closes only", "value": "official"}],
+                 "note": "The line's name says which yield it draws. CNBC keeps about two years of daily bars; longer ranges and gaps use the official source."}
 SRC_PARAM = {"paramName": "source", "value": "auto", "show": False}
 CONSENSUS_SOURCES = {"param": "source", "options": [{"label": "Yahoo Finance (2Q + 2FY, EPS & revenue, global)", "value": "yahoo"},
                                                      {"label": "Nasdaq / Zacks (5Q + 4FY, EPS, U.S.)", "value": "nasdaq"}]}
@@ -57,8 +69,8 @@ def _pct(field, name, tip, heat=True):
     return _col(field, name, tip=tip, formatterFn="normalizedPercent", renderFn="heat" if heat else "greenRed")
 
 
-def _bp(field, name, tip):
-    return _col(field, name, tip=tip, formatterFn="int", suffix=" bp", renderFn="greenRed")
+def _bp(field, name, tip, tenths=False):
+    return _col(field, name, tip=tip, suffix=" bp", renderFn="greenRed", **({"decimalPlaces": 1} if tenths else {"formatterFn": "int"}))
 
 
 def _yld(field, name, tip):
@@ -168,21 +180,23 @@ def widgets():
            [_p("list", "List", "", "Which of your watchlists this card shows."),
             {"paramName": "symbols", "value": None, "show": False}],
            "Boards", YAHOO, w=14, h=16, cols=watch_cols, symbolList="watchlist"),
-        _w("x_chart", "Chart", "Chart any Yahoo Finance symbol (stocks worldwide, indices, FX, futures, crypto) or FRED series (FRED:DGS10): candles with volume and 50/200-day averages, several symbols on one chart, percent change from the start, the ratio or spread of two symbols, log scale.",
+        _w("x_chart", "Chart", "Chart any Yahoo Finance symbol (stocks worldwide, indices, FX, futures, crypto), FRED series (FRED:DGS10) or daily sovereign yield (YIELD:US10Y): candles with volume and 50/200-day averages, several symbols on one chart, percent change from the start, the ratio or spread of two symbols, log scale.",
            "chart", "/x/chart",
-           [_p("symbol", "Symbol", "^GSPC", "Main symbol: a Yahoo Finance ticker (AAPL, 7203.T, ^GSPC, EURUSD=X, CL=F, BTC-USD) or FRED:<series id>."),
-            _p("compare", "Compare with", None, "Other symbols, comma-separated (for example ^NDX,GLD or FRED:DGS10). Ratio and Spread use the first one. "
+           [_p("symbol", "Symbol", "^GSPC", "Main symbol: a Yahoo Finance ticker (AAPL, 7203.T, ^GSPC, EURUSD=X, CL=F, BTC-USD), FRED:<series id>, or a government yield by country and maturity (YIELD:US10Y, YIELD:DE2Y, YIELD:JP10Y)."),
+            _p("compare", "Compare with", None, "Other symbols, comma-separated (for example ^NDX,GLD, FRED:DGS10 or YIELD:DE10Y). Ratio and Spread use the first one. "
                "For a NYMEX calendar spread, enter two deliveries of CL, NG, RB or HO, nearer first (e.g. CLG27 and CLH27).", multiple=True),
             _p("view", "Show", "price", "Price overlays keep native dates. Ratios and spreads use common dates only. Indicative adds a dated spread note within one missed weekday and 72 hours. Choose percent change "
                "or the drawdown: percent below the running high within the range (prices only).", typ="tabs",
                options=[{"label": "Price", "value": "price"}, {"label": "% change", "value": "pct"}, {"label": "Ratio", "value": "ratio"}, {"label": "Spread", "value": "spread"},
                         {"label": "Indicative spread", "value": "indicative"}, {"label": "Drawdown", "value": "dd"}]),
             SHADE_PARAM,
-            _p("period", "Range", "1Y", "Time range.", typ="tabs", options=[{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")] + [{"label": "Max", "value": "MAX"}]),
+            _p("period", "Range", "1Y", "Time range.", typ="tabs", options=[{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "2Y", "3Y", "5Y", "10Y")] + [{"label": "Max", "value": "MAX"}]),
+            SRC_PARAM,
             _p("studies", "Studies", "candles,volume,ma50,ma200", "Candles, volume, moving averages and log scale.", multiSelect=True,
                options=[{"label": "Candles", "value": "candles"}, {"label": "Volume", "value": "volume"}, {"label": "50-day average", "value": "ma50"},
                         {"label": "200-day average", "value": "ma200"}, {"label": "Log scale", "value": "log"}])],
-           "Charts", ["Yahoo Finance", "FRED"], w=28, h=22, raw=True, strip=[PERIOD_STRIP, VIEW_STRIP, SHADE_STRIP], dynamicSource=True),
+           "Charts", ["Yahoo Finance", "FRED", "CNBC", "Central banks and treasuries"], w=28, h=22, raw=True,
+           strip=[PERIOD_STRIP, VIEW_STRIP, SHADE_STRIP], dynamicSource=True, sourceParam=CHART_SOURCES),
         _w("x_comps", "Comparable Companies", "The selected company against its peers: market value, multiples (P/E, forward P/E, PEG, EV/EBITDA, EV/Sales, P/B), margins, growth, returns, leverage and yield, with the peer median, 20% trimmed mean, mean, high and low (peers only, the company itself left out). Peers are found automatically (same industry and similar size; the same sector, then stocks investors also watch, when the industry is thin); press Peers to type your own list, which is used as given.",
            "table", "/x/comps",
            [_p("symbol", "Symbol", "AAPL", "Subject company (Yahoo Finance ticker)."), {"paramName": "peers", "value": None, "show": False}],
@@ -299,29 +313,38 @@ def widgets():
            "Performance", YAHOO, w=10, h=9, strip=[PERIOD_STRIP], titlePeriod="period",
            cols=[_col("size", "", "text", pinned="left"), _pct("value", "Value", "Russell value ETF total return (distributions reinvested)."), _pct("core", "Core", "Russell broad ETF total return (distributions reinvested)."),
                  _pct("growth", "Growth", "Russell growth ETF total return (distributions reinvested).")]),
-        _w("x_global_yields", "Global Yields", "Government bond yields by country and maturity, with the 2s10s slope, the change in the 10-year yield and the central-bank policy rate. Daily curves where available, monthly OECD rates elsewhere.",
-           "table", "/x/global_yields", [{"paramName": "countries", "value": "", "show": False}], "Rates", CURVE_SOURCE_NAMES + ["BIS"], w=24, h=18, refetch=900000, dynamicSource=True,
+        _w("x_global_yields", "Global Yields", "Government bond yields by country and maturity, with the 2s10s slope, the change in the 10-year yield, the central-bank policy rate and CNBC's latest 10-year market yield. Daily official yields where available, monthly OECD rates elsewhere.",
+           "table", "/x/global_yields", [{"paramName": "countries", "value": "", "show": False}, SRC_PARAM], "Rates", CURVE_SOURCE_NAMES + ["BIS"], w=24, h=18, refetch=900000, dynamicSource=True,
+           sourceParam=GLOBAL_YIELD_SOURCES,
            cols=[_col("country", "Country", "text", "Click a country to load it in the country widgets on this dashboard.", pinned="left", **CLICK_COUNTRY),
-                 _yld("m3", "3M", "3-month government (bill) yield from the daily curve. Rows marked monthly show the OECD's 3-month interbank rate instead (see Note): not a government yield."), _yld("y1", "1Y", "1-year yield."), _yld("y2", "2Y", "2-year yield."), _yld("y5", "5Y", "5-year yield."),
+                 _yld("m3", "3M", "3-month government (bill) yield from the daily curve. Where the Note says so it is the OECD's monthly 3-month interbank rate instead: not a government yield."), _yld("y1", "1Y", "1-year yield."), _yld("y2", "2Y", "2-year yield."), _yld("y5", "5Y", "5-year yield."),
                  _yld("y10", "10Y", "10-year yield."), _yld("y30", "30Y", "30-year yield."),
-                 _bp("slope_2s10s", "2s10s", "10-year minus 2-year yield, in basis points."),
-                 _bp("y10_chg_1m", "10Y 1M chg", "Change in the 10-year yield over one month, in basis points."),
-                 _bp("y10_chg_1y", "10Y 1Y chg", "Change in the 10-year yield over one year, in basis points."),
+                 _bp("slope_2s10s", "2s10s", "10-year minus 2-year yield, in basis points.", tenths=True),
+                 _bp("y10_chg_1m", "10Y 1M chg", "Change in the 10-year yield over one month, in basis points.", tenths=True),
+                 _bp("y10_chg_1y", "10Y 1Y chg", "Change in the 10-year yield over one year, in basis points.", tenths=True),
+                 _yld("market10", "10Y mkt", "CNBC's latest 10-year market yield. Its convention differs from the official 10Y, so the gap between them is not a move."),
+                 _bp("market10_chg", "Mkt chg", "Change of the market yield since CNBC's last completed close (date in 'Mkt vs'), in basis points.", tenths=True),
                  _yld("policy", "Policy rate", "Central-bank policy rate (BIS)."),
-                 _col("as_of", "As of", "text", "Date of the curve."), _col("freq", "Data", "text", "daily = full curve from an official source; monthly = OECD 3M and 10Y only."),
-                 _col("source", "Source", "text", "Where the curve comes from and what it is: par yields, zero-coupon (spot) yields, yields of actual bonds, or "
+                 _col("as_of", "As of", "text", "Session of the official yields."), _col("market10_at", "Mkt quoted", "text", "Time of the market yield, Montreal time."),
+                 _col("market10_vs", "Mkt vs", "text", "Session of the close the market change is measured from."),
+                 _col("policy_as_of", "Policy date", "text", "Date of the policy rate (BIS series)."),
+                 _col("freq", "Data", "text", "daily = official daily yields; monthly = OECD 3M and 10Y only."),
+                 _col("source", "Source", "text", "Where the yields come from and what they are: par, zero-coupon (spot), constant maturity, yields of actual bonds, or "
                                                    "monthly averages. Par and zero-coupon yields differ by tens of basis points at the long end of a steep curve."),
                  _col("note", "Note", "text"), _col("key", "Key", "text", hide=True)]),
         _w("x_yield_curves", "Yield Curves by Country", "Government yield curves for the countries you pick, optionally against the same curves at earlier dates (dotted). "
-           "Daily official curves for the U.S., euro area, Germany, U.K., Japan, Canada, Sweden and Brazil; other countries show the OECD's monthly 3-month and 10-year rates as two points.", "chart", "/x/yield_curves",
+           "Daily official curves for the U.S., euro area, Germany, France, Spain, U.K., Japan, Canada, Australia, Sweden, Norway, China, Singapore and Brazil, and a daily 10-year point for Switzerland; "
+           "other countries show the OECD's monthly 3-month and 10-year rates as two points. Open diamonds are CNBC's latest market yields, a different convention from the official curve.", "chart", "/x/yield_curves",
            [_p("country", "Countries", "united_states,euro_area,united_kingdom,japan", "One or more countries.", options=COUNTRY_OPTIONS, multiSelect=True),
             _p("compare", "Compare with", "", "Add the curve as it was this long ago.", options=COMPARE, multiSelect=True), SRC_PARAM],
            "Rates", CURVE_SOURCE_NAMES, w=24, h=18, raw=True, refetch=900000, dynamicSource=True, sourceParam=US_CURVE_SOURCES),
-        _w("x_yield_curve_table", "Yield Curve Table", "One country's curve by maturity: today, earlier dates, and the change in basis points.", "table", "/x/yield_curve_table",
+        _w("x_yield_curve_table", "Yield Curve Table", "One country's curve by maturity: today, earlier dates, and the change in basis points, with CNBC's latest market yield beside it.", "table", "/x/yield_curve_table",
            [_p("country", "Country", "united_states", "Country.", options=COUNTRY_OPTIONS),
             _p("compare", "Compare with", "1M,1Y", "Earlier dates to compare against.", options=COMPARE, multiSelect=True), SRC_PARAM],
            "Rates", CURVE_SOURCE_NAMES, w=16, h=18, refetch=900000, dynamicSource=True, sourceParam=US_CURVE_SOURCES,
            cols=[_col("maturity", "Maturity", "text", pinned="left"), _col("yield", "Yield", decimalPlaces=3, suffix="%"),
+                 _col("market", "Market", decimalPlaces=3, suffix="%", tip="CNBC's latest market yield for this tenor. Its convention differs from the official yield, so the gap between them is not a move."),
+                 _col("market_at", "Quoted", "text", "Time of the market yield, Montreal time."),
                  *[c for h in ("1m", "3m", "6m", "1y", "2y", "5y") for c in (_col(f"y_{h}", f"{h.upper()} ago", decimalPlaces=3, suffix="%", headerTooltip=f"Yield on the curve closest to {h.upper()} ago (date in the next column but one); left out when no curve lies within 20 days (45 for monthly data)."),
                                                                              _bp(f"chg_{h}", f"Chg {h.upper()}", f"Change versus {h.upper()} ago, in basis points."),
                                                                              _col(f"d_{h}", f"{h.upper()} date", "text", f"Date of the curve used as '{h.upper()} ago'."))],
@@ -492,17 +515,18 @@ def widgets():
            "charge-offs (shown), leverage ratio and return on assets (in the legend), quarterly from the call reports, in percent.",
            "chart", "/x/bank_quality", [_p("symbol", "Bank", "JPM", "Ticker of a U.S. bank holding company or of a foreign bank with U.S. operations (JPM, WFC, PNC, RY).")],
            "Banking", ["FDIC", "FFIEC NIC"], w=20, h=18, raw=True, refetch=3600000),
-        _w("x_rate_history", "Rate History by Country", "Monthly history of overnight, 3-month or 10-year rates for the countries you pick. Read from a local copy refreshed twice a day, so changing country is instant.",
+        _w("x_rate_history", "Rate History by Country", "History of 10-year, 3-month or overnight rates for the countries you pick. 10-year yields are daily where the country publishes them (legend: last date and kind of yield) and OECD monthly averages elsewhere. "
+           "3-month and overnight rates are OECD monthly averages.",
            "chart", "/x/rate_history",
-           [_p("country", "Countries", "united_states", "One or more countries (OECD members and partners).", options=COUNTRY_OPTIONS, multiSelect=True),
+           [_p("country", "Countries", "united_states", "One or more countries (OECD members and partners).", options=PLAIN_COUNTRY_OPTIONS, multiSelect=True),
             _p("duration", "Rate", "long", "Which rate.", typ="tabs", options=[{"label": "Overnight", "value": "immediate"}, {"label": "3-month", "value": "short"}, {"label": "10-year", "value": "long"}]),
             _p("start", "Since (year)", "2000", "First year shown."), SRC_PARAM],
-           "Rates", ["OECD"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, sourceParam=RATE_SOURCES, strip=[RANGE_STRIP]),
+           "Rates", list(dict.fromkeys(CURVE_SHORT[v[0]] for v in DAILY_10Y.values())) + ["OECD"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, sourceParam=RATE_HISTORY_SOURCES, strip=[RANGE_STRIP]),
         _w("x_rates_by_country", "Interest Rates by Country", "Overnight, 3-month and 10-year rates for about 45 countries, with the 10Y-3M slope and 10-year changes (monthly).", "table", "/x/rates_by_country",
            [SRC_PARAM], "Rates", ["OECD"], w=20, h=18, refetch=3600000, dynamicSource=True, sourceParam=RATE_SOURCES,
            cols=[_col("country", "Country", "text", pinned="left"), _yld("overnight", "Overnight", "Immediate (overnight interbank) rate."), _yld("m3", "3M", "3-month interbank rate."),
-                 _yld("y10", "10Y", "10-year government bond yield."), _bp("slope", "10Y-3M", "10-year minus 3-month, in basis points."),
-                 _bp("y10_chg_1m", "10Y 1M chg", "Change in the 10-year yield over one month."), _bp("y10_chg_1y", "10Y 1Y chg", "Change in the 10-year yield over one year."),
+                 _yld("y10", "10Y", "10-year government bond yield."), _bp("slope", "10Y-3M", "10-year minus 3-month, in basis points.", tenths=True),
+                 _bp("y10_chg_1m", "10Y 1M chg", "Change in the 10-year yield over one month.", tenths=True), _bp("y10_chg_1y", "10Y 1Y chg", "Change in the 10-year yield over one year.", tenths=True),
                  _col("as_of", "As of", "text", "Month of the oldest rate shown in the row."),
                  _col("note", "Note", "text", "A rate whose series stopped more than 3 months before the newest month is left blank and named here with its last month.")]),
         _w("x_fx_matrix", "Currency Cross Rates", "Cross rates of the major currencies (like Bloomberg FXC): each row is one unit of that currency priced in the column currency, with its change against the dollar today and this year.",
@@ -530,7 +554,8 @@ def widgets():
                  _yld("policy", "Policy rate", "Central-bank policy rate (BIS)."), _col("policy_d", "Rate date", "text", "Date of the policy rate shown (BIS series)."),
                  _yld("m3", "3M", "3-month rate: bill yield from the daily curve, else the OECD's 3-month interbank rate."),
                  _yld("y10", "10Y", "10-year government bond yield."), _bp("slope", "10Y-3M", "10-year yield minus 3-month bill yield, in basis points. Only where both come from the daily government curve (a 10-year bond minus an interbank rate is not a curve slope)."),
-                 _col("rates_as_of", "Rates as of", "text"), _col("rates_src", "Rates data", "text", "daily = official daily curve; monthly = OECD."), _col("key", "Key", "text", hide=True)]),
+                 _col("rates_as_of", "Rates as of", "text"), _col("rates_src", "Rates data", "text", "daily = official daily yields; monthly = OECD averages. In brackets: older data, or a 3M that is the OECD's monthly interbank rate."),
+                 _col("rates_basis", "Rates source", "text", "Who publishes the 10-year yield and what it is: par, zero-coupon, constant maturity, yields of actual bonds or monthly averages."), _col("key", "Key", "text", hide=True)]),
         _w("x_cpi_history", "Inflation by Country", "Consumer-price inflation (year over year) for the countries you pick, from the IMF; the euro area is the harmonised index (HICP).",
            "chart", "/x/cpi_history",
            [_p("country", "Countries", "united_states,euro_area,united_kingdom,japan", "One or more countries.", options=PLAIN_COUNTRY_OPTIONS, multiSelect=True),
