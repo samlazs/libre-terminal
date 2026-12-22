@@ -302,9 +302,10 @@ def eps(did, name):
     return [s["ep"] if isinstance(s, dict) else s for s in t["auto"]]
 
 
-check(eps("futures", "Positioning (COT)")[-2:] == ["x:tff_positions", "x:cot_history"] and eps("rates", "United States")[-1] == "x:tff_positions"
-      and all(eps(*t)[-2:] == ["x:tff_positions", "x:cot_history"] for t in (("fx", "Forwards, Vol & Positioning"), ("crypto", "Board"))),
-      "placed last on their tabs, so the ids of the cards before them do not move")
+check(eps("futures", "Positioning (COT)")[-2:] == eps("crypto", "Board")[-2:] == ["x:tff_positions", "x:cot_history"]
+      and eps("rates", "United States")[-2:] == ["x:tff_positions", "x:tips_curve"]
+      and eps("fx", "Forwards, Vol & Positioning")[-3:] == ["x:tff_positions", "x:cot_history", "x:fx_carry"],
+      "last on their tabs, only later cards after them, so the ids of the cards before them do not move")
 check(all(eps(*t)[-2:] == ["x:disagg_positions", "x:cot_history"] for t in (("commodities", "Positioning"), ("energy", "Oil"), ("agri", "Markets")))
       and eps("energy", "Natural Gas & LNG")[-1] == "x:cot_history", "commodity positions last on their tabs")
 done("test_cot_engine")
