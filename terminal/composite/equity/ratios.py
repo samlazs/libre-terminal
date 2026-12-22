@@ -1,0 +1,362 @@
+"""Financial ratios of one company, period by period, worked out from its own statements.
+
+All three statements come from one source (financials.statement_set: SEC EDGAR, or Yahoo Finance where the SEC has no full
+set), in one currency, and are joined by the exact day a period ends. Annual: the last twelve months when newer than the
+fiscal year, then up to five fiscal years. Quarterly: the last twelve months, then up to eight quarters, whose margins and
+growth are the quarter's own while returns, turnover and leverage use the twelve months to that quarter.
+
+  growth                against the same period a year earlier; NM when that one is zero or negative
+  returns, turnover     over the average of the balance at the start and at the end of the twelve months
+  EBITDA                operating income + depreciation and amortization
+  free cash flow        operating cash flow - capital expenditure; blank when the source names no capital expenditure
+  debt                  borrowings, short and long term, without leases; never taken as zero because a line is missing
+  invested capital      debt + equity (with minority interests and redeemable stock) - cash and equivalents
+  net income            the part of the company's own shareholders, before preferred dividends
+
+A cell is a number, None (the source lacks a line it needs) or NM (the ratio means nothing: a denominator at or below zero)."""
+
+from __future__ import annotations
+
+import itertools
+import math
+
+import composite as C
+
+from . import financials as F
+
+NM = "NM"
+ANNUAL_COLUMNS, QUARTER_COLUMNS = 5, 8
+MAX_TAX = 0.35
+SAME = 0.05                         # two statements that give one line may differ by this much
+EPS_OFF = 0.10                      # reported EPS against net income / shares: beyond it the EPS is on other shares
+SHARE_STEP = math.log(1.35)         # most the share count may move in a period besides a split
+SPLIT = 1.2                         # smaller steps in Yahoo's list are spin-offs and stock dividends, which past figures are not restated for
+
+# line -> the source's own fields, first one present
+LINES = {
+    "sec": {
+        "income": {"revenue": ("total_revenue",), "gross": ("total_gross_profit",), "cogs": ("total_cost_of_revenue",), "ebit": ("total_operating_income",),
+                   "pretax": ("total_pretax_income",), "tax": ("income_tax_expense",), "interest": ("total_interest_expense",), "all_income": ("net_income",),
+                   "minority": ("net_income_to_noncontrolling_interest",), "ni_common": ("net_income_to_common",), "eps": ("diluted_eps",),
+                   "shares": ("weighted_ave_diluted_shares_os",), "da_income": ("depreciation_and_amortization",)},
+        "cash": {"ocf": ("net_cash_from_operating_activities",), "capex_signed": ("purchase_of_plant_property_and_equipment",), "da_cash": ("depreciation_and_amortization",)},
+        "balance": {"assets": ("total_assets",), "current_assets": ("total_current_assets",), "current_liabilities": ("total_current_liabilities",), "inventory": ("net_inventory",),
+                    "cash": ("cash_and_equivalents",), "equity": ("total_equity",), "common_equity": ("total_common_equity",), "minority_equity": ("noncontrolling_interests",),
+                    "all_equity": ("total_equity_and_noncontrolling_interests",), "redeemable": ("temporary_equity",), "long_debt": ("long_term_debt",)},
+    },
+    "yfinance": {
+        "income": {"revenue": ("total_revenue",), "gross": ("gross_profit",), "cogs": ("cost_of_revenue",), "ebit": ("total_operating_income_as_reported", "operating_income"),
+                   "pretax": ("total_pre_tax_income",), "tax": ("tax_provision",), "interest": ("interest_expense", "interest_expense_non_operating"), "ni": ("net_income",),
+                   "ni_common": ("net_income_attributable_to_common_shareholders",), "eps": ("diluted_earnings_per_share",), "shares": ("weighted_average_diluted_shares_outstanding",),
+                   "da_income": ("reconciled_depreciation",), "operating_revenue": ("operating_revenue",)},
+        "cash": {"ocf": ("operating_cash_flow",), "capex_signed": ("capital_expenditure",), "da_cash": ("depreciation_and_amortization", "depreciation_amortization_depletion")},
+        "balance": {"assets": ("total_assets",), "current_assets": ("total_current_assets",), "current_liabilities": ("current_liabilities",), "inventory": ("inventories",),
+                    "cash": ("cash_and_cash_equivalents",), "equity": ("total_common_equity", "common_stock_equity"), "common_equity": ("common_stock_equity",), "minority_equity": ("minority_interest",),
+                    "all_equity": ("total_equity_non_controlling_interests",), "redeemable": ("preferred_securities_outside_stock_equity",), "long_debt": ("long_term_debt",),
+                    "shares_end": ("ordinary_shares_number",)},
+    },
+}
+CURRENT_DEBT = {"sec": ("short_term_debt", "current_portion_of_long_term_debt"), "yfinance": ("current_debt",)}
+
+# key -> (section, label, unit, how it is worked out). Units: pct, x, ccy (per share, reporting currency)
+METRICS = {
+    "revenue_yoy": ("Growth", "Revenue YoY", "pct", "revenue / revenue a year earlier - 1"),
+    "ebit_yoy": ("Growth", "Operating income YoY", "pct", "operating income / the same a year earlier - 1"),
+    "eps_yoy": ("Growth", "Diluted EPS YoY", "pct", "diluted EPS / the same a year earlier - 1, on the same shares"),
+    "ocf_yoy": ("Growth", "Operating cash flow YoY", "pct", "operating cash flow / the same a year earlier - 1"),
+    "fcf_yoy": ("Growth", "Free cash flow YoY", "pct", "free cash flow / the same a year earlier - 1"),
+    "gross_margin": ("Profitability", "Gross margin", "pct", "gross profit / revenue"),
+    "ebitda_margin": ("Profitability", "EBITDA margin", "pct", "(operating income + depreciation and amortization) / revenue"),
+    "operating_margin": ("Profitability", "Operating margin", "pct", "operating income / revenue"),
+    "net_margin": ("Profitability", "Net margin", "pct", "net income of the company's shareholders / revenue"),
+    "fcf_margin": ("Profitability", "FCF margin", "pct", "(operating cash flow - capital expenditure) / revenue"),
+    "roic": ("Capital efficiency", "ROIC", "pct", "operating income x (1 - tax rate, 0 to 35%) / average of debt + equity - cash"),
+    "roe": ("Capital efficiency", "ROE", "pct", "net income of the company's shareholders / their average equity"),
+    "roa": ("Capital efficiency", "ROA", "pct", "net income of the company's shareholders / average assets"),
+    "asset_turnover": ("Capital efficiency", "Asset turnover", "x", "revenue / average assets"),
+    "inventory_turnover": ("Capital efficiency", "Inventory turnover", "x", "cost of revenue / average inventory"),
+    "net_debt_ebitda": ("Financial health", "Net debt / EBITDA", "x", "(debt without leases - cash and equivalents) / EBITDA of twelve months; below 0: more cash than debt"),
+    "debt_equity": ("Financial health", "Debt / equity", "x", "debt without leases / equity of the company's shareholders"),
+    "interest_coverage": ("Financial health", "Interest coverage", "x", "operating income / interest expense, twelve months"),
+    "current_ratio": ("Financial health", "Current ratio", "x", "current assets / current liabilities"),
+    "quick_ratio": ("Financial health", "Quick ratio", "x", "(current assets - inventory) / current liabilities"),
+    "eps": ("Cash flow and per share", "Diluted EPS", "ccy", "as reported, on the shares of the latest period shown"),
+    "fcf_share": ("Cash flow and per share", "FCF / share", "ccy", "free cash flow / diluted shares"),
+    "book_share": ("Cash flow and per share", "Book value / share", "ccy", "common equity / shares outstanding at the end of the period"),
+    "capex_revenue": ("Cash flow and per share", "CapEx / revenue", "pct", "capital expenditure / revenue"),
+}
+
+
+# ---------------------------------------------------------------- arithmetic
+def ratio(a, b, scale=1.0):
+    """a / b x scale; None when either is missing, NM when b is zero or negative."""
+    if a is None or b is None:
+        return None
+    return NM if b <= 0 else C.num(a / b * scale)
+
+
+def growth(now, before):
+    r = ratio(now, before, 100.0)
+    return r if r is None or r == NM else r - 100.0
+
+
+def add(*v):
+    return None if any(x is None for x in v) else sum(v)
+
+
+def mean(a, b):
+    return None if a is None or b is None else (a + b) / 2
+
+
+def tax_rate(tax, pretax):
+    """Tax expense / pre-tax income between 0 and 35%; 0 in a year without a profit. None when either is missing."""
+    if tax is None or pretax is None:
+        return None
+    return min(max(tax / pretax, 0.0), MAX_TAX) if pretax > 0 else 0.0
+
+
+# ---------------------------------------------------------------- one source's rows -> the lines above
+def _pick(row, names):
+    return next((v for n in names if (v := C.num((row or {}).get(n))) is not None), None)
+
+
+def flows(provider, income, cash):
+    """The flow lines of one period from its income statement and cash flow rows."""
+    f = {k: _pick(income, n) for k, n in LINES[provider]["income"].items()} | {k: _pick(cash, n) for k, n in LINES[provider]["cash"].items()}
+    if provider == "yfinance" and f["revenue"] is None:         # its operating revenue can leave other revenue out
+        f["revenue"] = add(f["gross"], f["cogs"]) if f["gross"] is not None and f["cogs"] is not None else f["operating_revenue"]
+    if provider == "sec":           # the filing's bottom line is with minority interests; ni_minority_unknown is settled with the balance
+        f["ni"] = None if f["all_income"] is None else f["all_income"] - (f["minority"] or 0.0)
+        f["ni_minority_unknown"] = f["minority"] is None
+    a, b = f["da_income"], f["da_cash"]
+    f["da"] = b if a is None else a if b is None else b if abs(a - b) <= SAME * max(abs(a), abs(b)) else None      # they disagree: neither
+    f["ebitda"] = add(f["ebit"], f["da"])
+    f["capex"] = -f["capex_signed"] if f["capex_signed"] is not None and f["capex_signed"] <= 0 else None           # an outflow is negative in both sources
+    f["fcf"] = None if f["capex"] is None or f["ocf"] is None else f["ocf"] - f["capex"]
+    t = tax_rate(f["tax"], f["pretax"])
+    f["tax_rate"], f["nopat"] = t, None if t is None or f["ebit"] is None else f["ebit"] * (1 - t)
+    ni, sh = f["ni_common"] if f["ni_common"] is not None else f["ni"], f["shares"]
+    if f["eps"] is not None and ni is not None and sh and abs(f["eps"] - ni / sh) > max(0.03, EPS_OFF * abs(f["eps"])):
+        f["eps"] = None             # an EPS worked out across a split, or on another share class
+    return f
+
+
+def current_debt_lines(provider, rows):
+    """The current-debt lines this source has ever named for the company with an amount."""
+    return {n for r in rows for n in CURRENT_DEBT[provider] if C.num(r.get(n))}
+
+
+def balances(provider, row, named, whole=None):
+    """The balance lines of one day. named: current_debt_lines of the whole history: a line named on other days and
+    missing on this one leaves the debt unknown, unless the filing also gives its long-term debt with the part due within
+    a year (whole). Debt that names no current part at all is flagged ("long_only")."""
+    b = {k: _pick(row, n) for k, n in LINES[provider]["balance"].items()}
+    parts = {n: C.num((row or {}).get(n)) for n in CURRENT_DEBT[provider]}
+    due = "current_portion_of_long_term_debt"
+    if provider == "sec" and whole is not None and due in named and parts[due] is None and b["long_debt"] is not None and whole >= b["long_debt"] * (1 - SAME):
+        parts[due] = max(0.0, whole - b["long_debt"])
+    known = [v for v in parts.values() if v is not None]
+    b["debt"], b["long_only"] = None, False
+    total, leases = (C.num((row or {}).get(k)) for k in ("total_debt", "capital_lease_obligations"))
+    if b["long_debt"] is not None and (known or not named) and not any(parts[n] is None for n in named):
+        b["debt"], b["long_only"] = b["long_debt"] + sum(known), not known
+    elif provider == "yfinance" and total is not None and total - (leases or 0.0) >= max(sum(known), b["long_debt"] or 0.0):
+        b["debt"] = total - (leases or 0.0)                     # Yahoo's own total says what the missing part is
+    if b["all_equity"] is None:
+        b["all_equity"] = None if b["equity"] is None else b["equity"] + (b["minority_equity"] or 0.0)
+    b["invested"] = None if None in (b["debt"], b["all_equity"], b["cash"]) else b["debt"] + b["all_equity"] + (b["redeemable"] or 0.0) - b["cash"]
+    b["net_debt"] = None if None in (b["debt"], b["cash"]) else b["debt"] - b["cash"]
+    return b
+
+
+# ---------------------------------------------------------------- periods
+def _gap(a, b):
+    return (F._d(a) - F._d(b)).days
+
+
+def year_ago(end, ends):
+    """The day in `ends` that lies a year before `end` (52 or 53 weeks count), or None."""
+    near = [e for e in ends if F.YEAR_AGO[0] <= _gap(end, e) <= F.YEAR_AGO[1]]
+    return min(near, key=lambda e: abs(_gap(end, e) - 365)) if near else None
+
+
+class Statements:
+    """One company's rows by statement and by the day a period ends."""
+
+    def __init__(self, got):
+        self.provider, self.annual, self.interim = got["provider"], got["annual"], got["interim"]
+        self.years = [r["period_ending"] for r in self.annual["income"]]
+        self.pool = {r["period_ending"]: r for r in [*self.interim["balance"], *self.annual["balance"]]}
+        self.named = current_debt_lines(self.provider, self.pool.values())
+        self.ends = sorted({r["period_ending"] for rows in (self.annual, self.interim) for s in ("income", "cash") for r in rows[s]})
+        self.whole_debt = {}        # {day: long-term debt with the part due within a year}, asked for only where it settles a gap
+        self.quarters = {s: {p.end.isoformat(): p.row for p in F._periods(self.interim[s]) if F._is_quarter(p)} for s in ("income", "cash")}
+
+    def _whole_year(self, statement, row):
+        """Does this fiscal-year row cover twelve months? A change of year end leaves a shorter one."""
+        begin, end = row.get("period_beginning"), row["period_ending"]
+        if begin:
+            return F.YEAR_AGO[0] <= _gap(end, begin) + 1 <= F.YEAR_AGO[1]
+        before = max((r["period_ending"] for r in self.annual[statement] if r["period_ending"] < end), default=None)
+        return before is None or _gap(end, before) >= F.YEAR_AGO[0]
+
+    def _twelve(self, statement, end):
+        row = next((r for r in self.annual[statement] if r["period_ending"] == end), None)
+        if row is not None:
+            return row if self._whole_year(statement, row) else None
+        base = next((r for r in self.annual[statement] if r["period_ending"] < end), None)
+        got = F.ltm(base, [r for r in self.interim[statement] if r["period_ending"] <= end])[0] if base else None
+        return got if got and got["period_ending"] == end else None
+
+    def year(self, end):
+        """The flows of the twelve months to `end`: the fiscal year, or quarters and half years that cover them; {} without."""
+        income, cash = (self._twelve(s, end) if end else None for s in ("income", "cash"))
+        return self._settle(flows(self.provider, income, cash), end) if income else {}
+
+    def quarter(self, end):
+        income, cash = (self.quarters[s].get(end) for s in ("income", "cash"))
+        return self._settle(flows(self.provider, income, cash), end) if income else {}
+
+    def _settle(self, f, end):
+        """Net income that may still hold the minority's part is left blank: the filing names minority interests in the
+        balance sheet and none in the income statement."""
+        if f.get("ni_minority_unknown") and C.num(self.pool.get(end, {}).get("noncontrolling_interests")):
+            f["ni"] = None
+        return f
+
+    def balance(self, end):
+        return balances(self.provider, self.pool[end], self.named, self.whole_debt.get(end)) if end in self.pool else {}
+
+
+def share_factors(periods, splits):
+    """{end: new shares per share of that period}, to restate per-share figures on the shares of the latest one.
+    periods: [(end, share count)], latest first. A source restates some of its past years after a split and not others, so
+    whether one is restated is read from its share count. None from the point where that cannot be told."""
+    out, factor = {}, 1.0
+    for i, (end, shares) in enumerate(periods):
+        if i and factor is not None:
+            newer = periods[i - 1][1]
+            after = [r for d, r in splits or [] if d > end and r > 0 and max(r, 1 / r) >= SPLIT][:6]
+            step = math.log(newer / shares) if newer and shares and newer > 0 and shares > 0 else None
+            if splits is None:
+                factor = factor if step is not None and abs(step) < SHARE_STEP else None
+            elif after:
+                tries = {math.prod(t) for n in range(len(after) + 1) for t in itertools.combinations(after, n)}
+                best = min(tries, key=lambda f: abs(step - math.log(f))) if step is not None else None
+                factor = factor * best if best is not None and abs(step - math.log(best)) < SHARE_STEP else None
+        out[end] = factor
+    return out
+
+
+# ---------------------------------------------------------------- one column
+def column(now, before, year, bal, bal0, factor=1.0, factor0=1.0):
+    """{metric: number, None or NM}. now, before: flows of the period and of the same one a year earlier; year: flows of the
+    twelve months to the same day; bal, bal0: balances at its end and a year earlier; factors: share_factors of both."""
+    g, n, p, y, b, b0 = growth, now.get, before.get, year.get, bal.get, bal0.get
+    eps, eps0 = (None if v is None or not f else v / f for v, f in ((n("eps"), factor), (p("eps"), factor0)))
+    shares = None if n("shares") is None or not factor else n("shares") * factor
+    net = ratio(b("net_debt"), y("ebitda"))
+    return {
+        "revenue_yoy": g(n("revenue"), p("revenue")), "ebit_yoy": g(n("ebit"), p("ebit")), "eps_yoy": g(eps, eps0), "ocf_yoy": g(n("ocf"), p("ocf")), "fcf_yoy": g(n("fcf"), p("fcf")),
+        "gross_margin": ratio(n("gross"), n("revenue"), 100), "ebitda_margin": ratio(n("ebitda"), n("revenue"), 100), "operating_margin": ratio(n("ebit"), n("revenue"), 100),
+        "net_margin": ratio(n("ni"), n("revenue"), 100), "fcf_margin": ratio(n("fcf"), n("revenue"), 100),
+        "roic": ratio(y("nopat"), mean(b("invested"), b0("invested")), 100), "roe": ratio(y("ni"), mean(b("equity"), b0("equity")), 100),
+        "roa": ratio(y("ni"), mean(b("assets"), b0("assets")), 100), "asset_turnover": ratio(y("revenue"), mean(b("assets"), b0("assets"))),
+        "inventory_turnover": ratio(y("cogs"), mean(b("inventory"), b0("inventory"))),
+        "net_debt_ebitda": net, "debt_equity": ratio(b("debt"), b("equity")), "interest_coverage": ratio(y("ebit"), y("interest")),
+        "current_ratio": ratio(b("current_assets"), b("current_liabilities")),
+        "quick_ratio": ratio(None if None in (b("current_assets"), b("inventory")) else b("current_assets") - b("inventory"), b("current_liabilities")),
+        "eps": eps, "fcf_share": ratio(n("fcf"), shares), "book_share": ratio(b("common_equity"), b("shares_end")), "capex_revenue": ratio(n("capex"), n("revenue"), 100),
+    }
+
+
+def columns(st, period):
+    """[{"key", "label", "end", "now", "before", "year", "bal", "bal0"}], latest first."""
+    newest = max(st.years[0], max((r["period_ending"] for r in st.interim["income"]), default=""))
+    plan = []
+    if period == "quarter":
+        ends = sorted(st.quarters["income"], reverse=True)[:QUARTER_COLUMNS]
+        plan = [("LTM", ends[0], st.year)] + [(e, e, st.quarter) for e in ends] if ends else []
+    else:
+        plan = ([("LTM", newest, st.year)] if newest > st.years[0] else []) + [(e, e, st.year) for e in st.years[:ANNUAL_COLUMNS]]
+    out = []
+    for key, end, of in plan:
+        now = of(end)
+        if now.get("revenue") is None and now.get("ni") is None:
+            continue                # Yahoo's oldest year is often an empty column
+        ago = year_ago(end, st.ends)
+        out.append({"key": key, "label": f"{'LTM to ' if key == 'LTM' else 'FY ' if period == 'annual' else 'Q '}{end}", "end": end, "ago": ago, "now": now, "before": of(ago),
+                    "year": now if of == st.year else st.year(end), "bal": st.balance(end), "bal0": st.balance(year_ago(end, st.pool))})
+    return out
+
+
+def _whole_debt(sym, st):
+    """The SEC's own total of long-term debt by day, when a balance sheet shown leaves out the part due within a year that
+    others of the same company name; {} when none does."""
+    due = "current_portion_of_long_term_debt"
+    if st.provider != "sec" or due not in st.named or not any(r.get(due) is None and r.get("long_term_debt") is not None for r in st.pool.values()):
+        return {}
+    import valuation                # imported late: valuation.py imports composite
+    try:
+        return {r["end"]: r["value"] for r in valuation._sec_rows(sym, ["LongTermDebt"], True, cache_key="debt_whole") if r["span"] == "instant"}
+    except C.CompositeError as e:
+        return C.partial_from(e, "SEC EDGAR long-term debt") or {}
+
+
+def _splits(sym):
+    import valuation                # imported late: valuation.py imports composite
+    try:
+        return [(d, f) for d, f in valuation._splits(sym) if d <= C._today().isoformat()]
+    except C.CompositeError as e:
+        C.partial_from(e, "Yahoo Finance stock splits")
+        return None
+
+
+def engine(sym, period="annual", source="auto"):
+    """(statement set, Statements, columns with their "cells", notes): every ratio of every period shown."""
+    got = F.statement_set(sym, source)
+    st = Statements(got)
+    st.whole_debt = _whole_debt(sym, st)
+    cols = columns(st, period)
+    if not cols:
+        raise C.CompositeError(f"{F.LABELS[st.provider]} has no {'quarterly' if period == 'quarter' else 'annual'} income statements for {sym}"
+                               + (": it reports by half year. Choose annual." if period == "quarter" and st.interim["income"] else "."), kind="not_covered")
+    # twelve-month and quarterly share counts are averages over different spans, but a split moves both alike
+    counts = {}
+    for c in cols:
+        for end, f in ((c["end"], c["now"]), (c["ago"], c["before"])):
+            if end and f and counts.get(end) is None:
+                counts[end] = f.get("shares")
+    factors = share_factors(sorted(counts.items(), reverse=True), _splits(sym) if any(c["now"].get("eps") is not None for c in cols) else [])
+    for c in cols:
+        c["cells"] = column(c["now"], c["before"], c["year"], c["bal"], c["bal0"], factors.get(c["end"]), factors.get(c["ago"]))
+    notes = []
+    if any(c["bal"].get("long_only") for c in cols):
+        notes.append("The balance sheets name no short-term debt: debt is the long-term debt they give.")
+    if not any(c["key"] == "LTM" for c in cols) and st.interim["income"] and max(r["period_ending"] for r in st.interim["income"]) > st.years[0]:
+        notes.append("The last twelve months cannot be put together from the interim statements the source has.")
+    if any(f not in (None, 1.0) for f in factors.values()):
+        notes.append("Per-share figures from before a stock split are restated on the shares of the latest period shown.")
+    return got, st, cols, notes
+
+
+def ratios(symbol="AAPL", period="annual", source="auto", **_):
+    """The ratio grid: one row a metric, one value a period, latest first (a backend engine; no route of its own yet)."""
+    sym = (C._syms(symbol, 1) or [""])[0]
+    if not sym:
+        raise C.CompositeError("Enter a ticker.", kind="input", status=400)
+    period = "quarter" if str(period).strip().lower() in ("quarter", "quarterly") else str(period).strip().lower()
+    if period not in ("annual", "quarter"):
+        raise C.CompositeError("Choose a period: annual or quarter.", kind="input", status=400)
+    if source not in F.SOURCES:
+        raise C.CompositeError(f"Choose a source: {', '.join(F.SOURCES)}.", kind="input", status=400)
+    if source == "sec":
+        C.us_only(sym, "SEC EDGAR")
+    got, _st, cols, notes = engine(sym, period, source)
+
+    def shown(v):
+        return round(v, 4) if isinstance(v, float) else v
+    rows = [{"key": k, "section": m[0], "label": m[1], "unit": m[2], "formula": m[3], "values": [shown(c["cells"][k]) for c in cols]} for k, m in METRICS.items()]
+    return {"symbol": sym, "period": period, "source_provider": got["provider"], "currency": got["currency"], "accounting_standard": got["standard"],
+            "columns": [{"key": c["key"], "label": c["label"], "period_ending": c["end"], "is_ltm": c["key"] == "LTM"} for c in cols], "rows": rows, "notes": notes,
+            "as_of": cols[0]["end"], "sources": [F.SEC_SRC if got["provider"] == "sec" else F.YAHOO_SRC]}

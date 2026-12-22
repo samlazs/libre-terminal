@@ -331,6 +331,82 @@ def _compute(sym, statement, period, source, limit):
     return _build(sym, statement, period, limit, "yfinance")
 
 
+# ---------------------------------------------------------------- one source for all three statements (ratios.py)
+SET_YEARS = {"sec": 6, "yfinance": YAHOO_MAX_LIMIT}         # five fiscal years and the one before them, for growth and averages
+STALE_YEAR = 520                        # days since the latest fiscal year end after which a source has stopped following the company
+
+
+def _set_of(sym, provider):
+    """The three statements of one company from one source, on one currency and one accounting standard:
+    {"provider", "currency", "standard", "annual": {statement: rows}, "interim": {statement: rows}}, rows newest first.
+    A statement the source lacks is the set's failure: it is never filled from the other source."""
+    label = LABELS[provider]
+    with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
+        year = {s: ex.submit(_attempt, _get, sym, s, provider, "annual", SET_YEARS[provider]) for s in STATEMENTS}
+        part = {s: ex.submit(_attempt, _get, sym, s, provider, "quarter", SEC_INTERIM_LIMIT if provider == "sec" else YAHOO_MAX_LIMIT) for s in STATEMENTS}
+        meta = ex.submit(C._first, "equity/fundamental/metrics", sym, provider="yfinance") if provider == "yfinance" else None
+        annual, extras = {}, {}
+        for s in STATEMENTS:
+            got, err = year[s].result()
+            if err is not None and C.kind_of(err) not in ("not_covered", "input"):
+                raise err
+            annual[s], extras[s] = got or ([], {})
+            if not annual[s]:
+                raise C.CompositeError(f"{label} has no annual {NAMES[s]} for {sym}.", kind="not_covered")
+        interim = {}
+        for s in STATEMENTS:
+            got, err = part[s].result()
+            if err is not None:
+                C.partial_from(err, f"{label} quarterly {NAMES[s]}")
+            interim[s] = got[0] if got else []
+        info = (meta.result() if meta is not None else None) or {}
+    standards = {_standard(extras[s])[0] for s in STATEMENTS} - {"Reported"} if provider == "sec" else set()
+    if len(standards) > 1:
+        raise C.CompositeError(f"{label} gives the statements of {sym} on different accounting standards.", kind="upstream")
+    named = annual["income"][0].get("reported_currency") if provider == "sec" else info.get("currency")
+    ccy = str(named or "").upper()
+    if not _ISO_CCY.match(ccy):
+        raise C.CompositeError(f"{label} does not name the reporting currency of {sym}.", kind="not_covered")
+
+    def same(rows):                     # a year reported in another currency is no part of the series
+        return [{k: v for k, v in r.items() if v is not None} for r in rows if str(r.get("reported_currency") or r.get("currency") or ccy).upper() == ccy]
+    return {"provider": provider, "currency": ccy, "standard": next(iter(standards), "Reported"),
+            "annual": {s: same(annual[s]) for s in STATEMENTS}, "interim": {s: same(interim[s]) for s in STATEMENTS}}
+
+
+def _set_auto(sym):
+    try:
+        got, err = _set_of(sym, "sec"), None
+    except C.CompositeError as e:
+        got, err = None, e
+    if got is not None and (C._today() - _d(got["annual"]["income"][0]["period_ending"])).days <= STALE_YEAR:
+        return got
+    try:
+        other = _set_of(sym, "yfinance")
+    except C.CompositeError as e:
+        if got is None:
+            raise e if C.kind_of(err) in ("not_covered", "input") else err from None
+        return got
+    if got is None:
+        why = f"SEC EDGAR has no full set of XBRL statements for {sym}" if C.kind_of(err) in ("not_covered", "input") else \
+            f"SEC EDGAR did not answer just now ({C.kind_of(err).replace('_', ' ')})"
+    elif other["annual"]["income"][0]["period_ending"] > got["annual"]["income"][0]["period_ending"]:
+        why = f"SEC EDGAR's XBRL statements of {sym} stop at {got['annual']['income'][0]['period_ending']}"
+    else:
+        return got
+    C.note_fallback("Yahoo Finance statements", why)
+    return other
+
+
+def statement_set(sym, source="auto"):
+    """Income statement, balance sheet and cash flow of one company, all from one source (see _set_of). auto: SEC EDGAR for
+    U.S. filers when it answers all three and still follows the company, else Yahoo Finance for all three."""
+    if source == "auto" and C.non_us_listing(sym):
+        source = "yfinance"
+    key = ("statement_set", sym, source)
+    return C.cache(key, TTL, lambda: _set_auto(sym) if source == "auto" else _set_of(sym, source), disk=C.disk_name("finset_", repr(key)))
+
+
 def _bad(msg):
     return C.CompositeError(msg, kind="input", status=400)
 

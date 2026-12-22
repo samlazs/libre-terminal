@@ -348,7 +348,7 @@ def _splits(sym, ttl=7 * 86400):
         try:
             rows = C.api(C.V5, "equity/fundamental/historical_splits", provider="yfinance", symbol=sym) or []
         except C.CompositeError as e:
-            if C.kind_of(e) not in ("not_covered", "input"):
+            if C.kind_of(e) not in ("not_covered", "input") and "no split data" not in str(e).lower():     # Yahoo: a company that never split
                 raise                                 # a failed fetch is never saved as "no splits" (the saved list is served)
             rows = []
         return [(str(r.get("date"))[:10], float(r["numerator"]) / float(r["denominator"])) for r in rows
