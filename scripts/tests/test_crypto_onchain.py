@@ -95,6 +95,10 @@ check_as_of("stablecoin_supply", out, "2026-12-21", "USDC a day behind")
 text = out["layout"]["annotations"][0]["text"]
 check(out["layout"]["annotations"][0]["yanchor"] == "top" and out["layout"]["yaxis"]["domain"] == [0, 0.8], "three lines of figures have their own room above the curves")
 check(out["summary"]["total_bn"] == 242.0 and "Total 242.0 bn, 30D" in text and text.count("(to 2026-12-20)") == 2, f"the total ends with the shorter series, and says so ({text})")
+check(out["summary"]["total_as_of"] == "2026-12-20" == out["summary"]["usdc_as_of"] and "usdt_as_of" not in out["summary"] and out["units"]["total_as_of"] == "date" and out["status"] == "ok", "a figure of another day than the answer's carries it; one day behind is no gap")
+out, _ = ask("stablecoin_supply", {**STABLE, "usdc": STABLE["usdc"][:-4]})
+check(told(out, "CoinMetrics USDC SplyCur after 2026-12-17"), "four days behind: said")
+check(ask("stablecoin_supply", {**STABLE, "usdc": STABLE["usdc"][:-3]})[0]["status"] == "ok", "three days behind: not yet")
 hole = {**STABLE, "usdt": rows("usdt", 120, skip=(30,), SplyCur=lambda i: USDT.get(i, 180e9), CapMrktCurUSD=180e9)}
 out, _ = ask("stablecoin_supply", hole)
 check("usdt_net_30d_bn" not in out["summary"] and "total_net_30d_bn" not in out["summary"] and out["summary"]["usdt_net_90d_bn"] == -12.09, "no figure 30 days before: blank, never the nearest day")
@@ -135,7 +139,16 @@ out, _ = ask("onchain_metrics", {**COIN, "btc": DOWN})
 check_as_of("onchain_metrics", out, "2026-12-20", "ether alone")
 check(told(out, "CoinMetrics BTC") and {r["coin"] for r in out["results"]} == {"ETH"}, "bitcoin down: ether alone, and said")
 
+stalled = {**COIN, "btc": [{**x, "FlowInExUSD": None} if x["time"][:10] > "2026-12-01" else x for x in COIN["btc"]]}
+out, _ = ask("onchain_metrics", stalled)
+check(told(out, "CoinMetrics BTC FlowInExUSD after 2026-12-01") and "HashRate" not in str(out["notes"]), "a measure that stopped is said; ether's hash rate is no gap")
+
 # ================================================================ the chart
+check(told(ask("onchain_history", stalled, metric="netflow")[0], "CoinMetrics BTC FlowInExUSD after 2026-12-01"), "its chart says so")
+check(ask("onchain_history", stalled, metric="mvrv")[0]["status"] == "ok", "another measure's chart is whole")
+tiny = {**COIN, "btc": [{**x, "FlowInExUSD": "1000000", "FlowOutExUSD": "1300000"} for x in COIN["btc"]]}
+out, _ = ask("onchain_history", tiny, metric="netflow")
+check(str(out["summary"]["latest"]) == "0.0" and "-0" not in out["layout"]["annotations"][0]["text"].replace("2026-12-21", "") and "-0.0" not in str(out["data"][0]["y"]), "-0.3 mn is shown as 0, not -0")
 out, _ = ask("onchain_history", COIN, metric="netflow", range="1Y")
 check_as_of("onchain_history", out, "2026-12-21", "bitcoin")
 check(trace(out, "Daily")["2026-12-20"] == -700 and trace(out, "7-day average")["2026-12-21"] == -600 and out["summary"]["inflow"] == 1165 and out["summary"]["outflow"] == 1164, "bars and their average")

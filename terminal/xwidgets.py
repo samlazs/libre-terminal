@@ -1050,7 +1050,7 @@ def _crypto_onchain():
     row = "in the row's unit."
     return [
         _w("x_stablecoin_supply", "Stablecoin supply and net issuance (USDT, USDC)", "Tokens of the two largest dollar stablecoins outstanding, together and apart, and how many were "
-           "issued net of those burned over 30 or 90 days: dollars entering or leaving the crypto market.",
+           "issued net of those burned over 30 or 90 days, the issuers' own stock included.",
            "chart", "/x/stablecoin_supply", [_p("view", "Show", "supply", "Supply, or its change over 30 or 90 days.", typ="tabs", options=choices(co.VIEWS))],
            "Crypto", ["CoinMetrics"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
         _w("x_onchain_history", "On-chain history: bitcoin and ether", "Daily network data of bitcoin or ether: market value against the price coins last moved at (MVRV), dollars moving "

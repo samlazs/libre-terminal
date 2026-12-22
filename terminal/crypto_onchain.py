@@ -6,7 +6,7 @@
 /x/onchain_metrics    all of them for both coins: the latest day, averages, and where the latest day stands in its own year.
 
 SplyCur counts every token on the chains CoinMetrics follows, the issuer's own unsold stock included, and not every chain is
-followed: issuers and other counters give other figures (checked 2026-12-22). MVRV = market value of the supply / its value at the
+followed: issuers and other counters give other figures, at times a change of the other sign (checked 2026-12-22). MVRV = market value of the supply / its value at the
 price each coin last moved at. Net flow = sent to exchanges - withdrawn from them, by the exchange addresses known today;
 CoinMetrics marks flows "flash" (preliminary) and revises them. Hash rate is in TH/s at the source (EH/s here); ether has none since
 it stopped being mined on 15 September 2022. Only metrics the free API serves are asked for: CapRealUSD and FeeTotUSD answer 403."""
@@ -19,6 +19,7 @@ import composite as C
 
 API = "https://community-api.coinmetrics.io/v4/timeseries/asset-metrics"
 TTL = 3 * 3600                      # one new day appears each night (UTC)
+LAG = 3                             # days a series may end before the newest one; further behind, the answer says it is missing
 STABLE = {"USDT": "2018-01-01", "USDC": "2018-10-01"}
 COINS = {"BTC": "Bitcoin", "ETH": "Ether"}
 STABLE_METRICS = ("SplyCur", "CapMrktCurUSD")
@@ -40,7 +41,7 @@ VIEWS = {"supply": "Supply", "net30": "Net issuance 30D", "net90": "Net issuance
 LICENCE = "community data, CC BY-NC 4.0"
 STABLE_SOURCE = C.src("CoinMetrics", f"USDT and USDC supply and market value, daily ({LICENCE})", "https://docs.coinmetrics.io/asset-metrics/supply/splycur")
 NETWORK_SOURCE = C.src("CoinMetrics", f"Bitcoin and ether network data, daily ({LICENCE})", "https://coinmetrics.io/community-network-data/")
-FLOW_NOTE = ("Exchange flows are preliminary: CoinMetrics revises them as it identifies addresses, and a very large day can be coins moving between an exchange's own wallets.")
+FLOW_NOTE = ("Exchange flows are preliminary: CoinMetrics revises them as it identifies addresses, and a very large day can be coins moving to or from wallets of an exchange that it has not identified yet.")
 
 
 def static_sources(name, params=None):
@@ -76,6 +77,13 @@ def _lost(asset, data):
     return [f"CoinMetrics {asset} {m}" for m, s in data.items() if not s and (asset, m) != ("ETH", "HashRate")]
 
 
+def _behind(data):
+    """The metrics of {asset: series} that stopped more than LAG days before the newest of them all, with their last day."""
+    ends = {(a, m): max(s) for a, g in data.items() for m, s in g.items() if s and (a, m) != ("ETH", "HashRate")}
+    floor = _before(max(ends.values()), LAG) if ends else ""
+    return [f"CoinMetrics {a} {m} after {day}" for (a, m), day in ends.items() if day < floor]
+
+
 def _both(assets, metrics, since):
     """{asset: series}; what did not come is named as missing. Raises when nothing did."""
     def one(asset):
@@ -89,8 +97,13 @@ def _both(assets, metrics, since):
     good = {a: g for a, g in got.items() if not isinstance(g, C.CompositeError)}
     if not good:
         raise next(iter(got.values()))
-    C.note_partial([m for a, g in good.items() for m in _lost(a, g)])
+    C.note_partial([m for a, g in good.items() for m in _lost(a, g)] + _behind(good))
     return good
+
+
+def _r(v, digits):
+    """Rounded, and never minus zero."""
+    return round(v, digits) + 0.0
 
 
 def _before(day, n):
@@ -124,13 +137,13 @@ def _range(rng, last):
 def _line(name, series, start, color, digits, unit, **extra):
     days = sorted(d for d in series if d >= start)
     line = {"color": color, "width": extra.pop("width", 2)}
-    return {"type": "scatter", "mode": "lines" if len(days) > 1 else "markers", "name": name, "x": days, "y": [round(series[d], digits) for d in days], "line": line,
+    return {"type": "scatter", "mode": "lines" if len(days) > 1 else "markers", "name": name, "x": days, "y": [_r(series[d], digits) for d in days], "line": line,
             "hovertemplate": f"%{{y:,.{digits}f}}{unit}<extra>{name}</extra>", **extra}
 
 
 def _bars(name, series, start, color, digits, unit, **extra):
     days = sorted(d for d in series if d >= start)
-    return {"type": "bar", "name": name, "x": days, "y": [round(series[d], digits) for d in days], "marker": {"color": color, "line": {"width": 0}},
+    return {"type": "bar", "name": name, "x": days, "y": [_r(series[d], digits) for d in days], "marker": {"color": color, "line": {"width": 0}},
             "hovertemplate": f"%{{y:+,.{digits}f}}{unit}<extra>{name}</extra>", **extra}
 
 
@@ -161,12 +174,14 @@ def stablecoin_supply(view="supply", range="3Y", **_):
             continue
         day, key = max(s), a.lower()
         summary[f"{key}_bn"], units[f"{key}_bn"] = round(s[day], 3), "count"
+        if day < last:
+            summary[f"{key}_as_of"], units[f"{key}_as_of"] = day, "date"
         text = f"{a} {s[day]:,.1f} bn"
         moves = {n: change(s, n).get(day) for n in (30, 90)}
         for n, v in moves.items():
             if v is not None:
-                summary[f"{key}_net_{n}d_bn"], units[f"{key}_net_{n}d_bn"] = round(v, 3), "count"
-        text += "".join(f", {n}D {v:+,.1f}" for n, v in moves.items() if v is not None)
+                summary[f"{key}_net_{n}d_bn"], units[f"{key}_net_{n}d_bn"] = _r(v, 3), "count"
+        text += "".join(f", {n}D {_r(v, 1):+,.1f}" for n, v in moves.items() if v is not None)
         cap = data[a]["CapMrktCurUSD"].get(day) if a in data else None
         if cap:
             summary[f"{key}_price"], units[f"{key}_price"] = round(cap / data[a]["SplyCur"][day], 4), "usd"
@@ -189,7 +204,8 @@ def stablecoin_supply(view="supply", range="3Y", **_):
         raise C.CompositeError("CoinMetrics' stablecoin history is too short for that view.", kind="upstream")
     return {"data": traces, "layout": layout, "summary": summary, "units": units, "as_of": last, "sources": static_sources("stablecoin_supply"),
             "convention": "Tokens outstanding at the end of each UTC day, one token issued at one dollar. Net issuance is the change in supply over 30 or 90 calendar days: new tokens minus burned ones",
-            "notes": ["CoinMetrics counts every token on the chains it follows, the issuer's own unsold stock included; it does not follow every chain, so the issuers' figures differ."],
+            "notes": ["CoinMetrics counts every token on the chains it follows, the issuer's own unsold stock included; it does not follow every chain, so the issuers' figures differ.",
+                      "Net issuance therefore also moves when an issuer mints or burns its own stock, or when the chains followed change: it is not money flowing into or out of crypto."],
             "controls": {"freq": "daily", "ranges": C.DAILY_RANGES, "range": rng}}
 
 
@@ -215,18 +231,18 @@ def onchain_metrics(**_):
                 continue
             day = max(s)
             fmt = {"decimalPlaces": digits, "signed": key == "netflow"}
-            row = {"coin": asset, "measure": name, "unit": unit, "latest": round(s[day], digits), "rank_1y": rank(s, day), "date": day,
+            row = {"coin": asset, "measure": name, "unit": unit, "latest": _r(s[day], digits), "rank_1y": rank(s, day), "date": day,
                    "_fmt": dict.fromkeys(("latest", "avg_7d", "avg_30d", "avg_1y"), fmt)}
             for col, n in (("avg_7d", 7), ("avg_30d", 30), ("avg_1y", 365)):
                 v = average(s, day, n)
-                row[col] = None if v is None else round(v, digits) + 0.0
+                row[col] = None if v is None else _r(v, digits)
             row["rank_1y"] = None if row["rank_1y"] is None else round(row["rank_1y"], 1)
             rows.append(row)
     if not rows:
         raise C.CompositeError("CoinMetrics sent no network data.", kind="upstream")
     return {"results": rows, "as_of": max(r["date"] for r in rows), "sources": static_sources("onchain_metrics"),
             "notes": [FLOW_NOTE, "Ether has no hash rate: it has not been mined since 15 September 2022."],
-            "convention": "UTC days. MVRV = market value of the supply / its value at the price each coin last moved at. Net flow = sent to exchanges - withdrawn from them, "
+            "convention": "UTC days. MVRV = market value of the supply / its value at the price each coin last moved at. Net flow = sent to exchanges - withdrawn from them, moves between exchanges left out, "
                           "positive when coins move onto exchanges. Rank = percent of the last 365 days at or below the latest"}
 
 
@@ -239,7 +255,10 @@ def onchain_history(currency="BTC", metric="mvrv", range="3Y", **_):
     _range(range, "2026-01-01")
     if (asset, metric) == ("ETH", "hashrate"):
         raise C.CompositeError("Ether has no hash rate: it has not been mined since 15 September 2022.", kind="not_covered")
-    got = _measures(asset, _daily(asset, NETWORK_METRICS, SINCE))
+    raw = _daily(asset, NETWORK_METRICS, SINCE)
+    used = ("FlowInExUSD", "FlowOutExUSD") if metric == "netflow" else (FIELDS[metric],)
+    C.note_partial([b for b in _behind({asset: raw}) if b.split()[2] in used])
+    got = _measures(asset, raw)
     s = got.get(metric)
     if not s:
         raise C.CompositeError(f"CoinMetrics sent no {MEASURES[metric][0]} of {COINS[asset]}.", kind="upstream")
@@ -250,7 +269,7 @@ def onchain_history(currency="BTC", metric="mvrv", range="3Y", **_):
     sign = "+" if metric == "netflow" else ""
     layout, notes = C._layout(True), []
     layout["yaxis"]["title"] = {"text": "ratio" if unit == "x" else unit, "font": {"size": 10}}
-    summary, units = {"latest": round(s[last], digits), "rank_1y": rank(s, last)}, {"latest": "ratio" if unit == "x" else "count", "rank_1y": "pct"}
+    summary, units = {"latest": _r(s[last], digits), "rank_1y": rank(s, last)}, {"latest": "ratio" if unit == "x" else "count", "rank_1y": "pct"}
     if metric == "mvrv":
         traces = [_line(name, s, start, C.PALETTE[0], digits, suffix)]
         layout["shapes"] = [{"type": "line", "xref": "paper", "x0": 0, "x1": 1, "y0": 1, "y1": 1, "line": {"color": C.INK["text2"], "width": 1, "dash": "dash"}}]
@@ -261,12 +280,12 @@ def onchain_history(currency="BTC", metric="mvrv", range="3Y", **_):
         if week:
             traces.append(_line("7-day average", week, start, C.PALETTE[1] if metric == "netflow" else C.PALETTE[0], digits, suffix))
             if last in week:
-                summary["avg_7d"], units["avg_7d"] = round(week[last], digits), "count"
+                summary["avg_7d"], units["avg_7d"] = _r(week[last], digits), "count"
         layout["bargap"] = 0
     summary = {k: v for k, v in summary.items() if v is not None}
-    text = f"{COINS[asset]} · {last} · {name} {s[last]:{sign},.{digits}f}{suffix}"
+    text = f"{COINS[asset]} · {last} · {name} {summary['latest']:{sign},.{digits}f}{suffix}"
     if "avg_7d" in summary:
-        text += f" · 7-day average {week[last]:{sign},.{digits}f}"
+        text += f" · 7-day average {summary['avg_7d']:{sign},.{digits}f}"
     if "rank_1y" in summary:
         text += f" · 1-year rank {summary['rank_1y']:.0f}%"
         summary["rank_1y"] = round(summary["rank_1y"], 1)
@@ -277,7 +296,7 @@ def onchain_history(currency="BTC", metric="mvrv", range="3Y", **_):
         notes = [FLOW_NOTE]
     _caption(layout, text)
     meaning = {"mvrv": "Market value of the supply / its value at the price each coin last moved at. Below 1 (dashed), coins are on average held at a loss",
-               "netflow": "USD sent to exchange addresses minus USD withdrawn from them, by UTC day. Positive: coins moving onto exchanges",
+               "netflow": "USD sent to exchange addresses minus USD withdrawn from them, by UTC day; moves between exchanges are left out. Positive: coins moving onto exchanges",
                "addresses": "Addresses that sent or received that UTC day, each counted once",
                "hashrate": "Mean rate estimated from the blocks found that UTC day, so single days are noisy",
                "issuance": "New coins created that UTC day, in dollars of the day"}[metric]
