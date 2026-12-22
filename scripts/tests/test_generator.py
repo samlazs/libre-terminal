@@ -224,7 +224,7 @@ else:
     # after it; redundant standalone Reported EPS history is removed (remains in More estimates) while EPS surprise history spans full width
     co_est = next(t for d in dashes if d["id"] == "d:eq-company" for t in d["tabs"] if t["name"] == "Estimates")
     est_items = co_est["items"]
-    check(len(est_items) == 8, f"Company > Estimates holds 8 cards ({len(est_items)})")
+    check(len(est_items) == 9 and est_items[8]["widgetId"] == "x_consensus_revisions", f"Company > Estimates holds 9 cards, the consensus chart last ({len(est_items)})")
     check(est_items[2]["widgetId"] == "x_earnings_history" and est_items[2]["w"] == 40,
           f"Company > Estimates card #2 is full-width EPS surprise history ({est_items[2]['widgetId']}, w={est_items[2]['w']})")
     check(est_items[5]["widgetId"] == "x_consensus" and est_items[5].get("params", {}).get("source") == "nasdaq",

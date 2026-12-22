@@ -47,7 +47,7 @@ UNDATED = {
 #   us_only: U.S. sources (SEC, FINRA, FDIC/FFIEC, N-PORT, the Yahoo option chain); a non-U.S. listing answers not_covered.
 #   set: a closed list of choices (coins, currency pairs, central banks, CUSIPs); anything else answers an input error.
 COVERAGE = {
-    **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "correlation", "earnings", "earnings_history",
+    **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "consensus_revisions", "correlation", "earnings", "earnings_history",
                      "earnings_reports", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
@@ -221,11 +221,11 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
     "etf_overlap": {"weight_a": ("pct", "percent of the first fund's net assets (N-PORT)"),
                     "weight_b": ("pct", "percent of the second fund's net assets (N-PORT)"),
                     "overlap": ("pct", "the smaller of the two weights")},
-    "roic_dupont": {"net_margin": ("pct", "net income / revenue"), "asset_turnover": ("x", "revenue / year-end total assets"),
-                    "equity_multiplier": ("x", "year-end total assets / equity"), "roe": ("pct", "net income / year-end equity"),
+    "roic_dupont": {"net_margin": ("pct", "net income / revenue"), "asset_turnover": ("x", "revenue / average total assets"),
+                    "equity_multiplier": ("x", "average total assets / average equity"), "roe": ("pct", "net income / average equity"),
                     "tax_rate": ("pct", "income tax / pre-tax income, clipped to 0-35%"),
-                    "nopat": ("ccy", "millions of the reporting currency"), "invested_capital": ("ccy", "millions of the reporting currency"),
-                    "roic": ("pct", "NOPAT / invested capital")},
+                    "nopat": ("ccy", "millions of the reporting currency"), "invested_capital": ("ccy", "average of the start and the end of the year, millions of the reporting currency"),
+                    "roic": ("pct", "NOPAT / average invested capital")},
     "insider_buys": {
         "shares": ("count", "shares bought in the filing's open-market purchase lots (Form 4 code P), summed"),
         "price": ("usd", "share-weighted average purchase price: value_usd / shares"),
@@ -326,6 +326,28 @@ COLUMNS["tic_foreign_holders"] = {
     "st_holdings_bn": ("usd_bn", "short-term Treasuries held at the end of the month"),
     "st_net_bn": ("usd_bn", "change in short-term holdings in the month, Treasury's estimate of net purchases"),
     "lt_holdings_bn": ("usd_bn", "long-term Treasuries held at the end of the month"),
+}
+COLUMNS["curve_butterflies"] = {
+    "fly_bp": ("bp", "2 x middle yield - short yield - long yield"),
+    "chg_1w_bp": ("bp", "change over a calendar week"), "chg_1m_bp": ("bp", "change over a calendar month"),
+    "z_1y": ("ratio", "(latest - average) / sample standard deviation, daily figures of 1 year"), "z_3y": ("ratio", "the same over 3 years"),
+    "short_pct": ("pct", "yield of the first maturity"), "belly_pct": ("pct", "yield of the middle maturity"), "long_pct": ("pct", "yield of the last maturity"),
+}
+COLUMNS["curve_carry"] = {
+    "yield_pct": ("pct", "yield at the maturity"),
+    **{f"roll_{h}_bp": ("bp", f"yield at the maturity - yield {h[:-1]} months shorter on the same curve") for h in ("3m", "12m")},
+    **{f"carry_{h}_bp": ("bp", f"(yield - the curve's 1-year yield) x {h[:-1]} months / modified duration left") for h in ("3m", "12m")},
+    **{f"total_{h}_bp": ("bp", f"roll-down + carry over {h[:-1]} months") for h in ("3m", "12m")},
+    "roll_z_1y": ("ratio", "12-month roll-down against its own year of daily figures"), "roll_z_3y": ("ratio", "the same over 3 years"),
+}
+COLUMNS["fx_carry"] = {
+    "carry": ("pct", "a year, long the currency against the dollar: -(F - S) / F (dollars per unit) or +(F - S) / F (units per dollar) x 360 or 365 / days"),
+    "low": ("pct", "a year, lower bound of the middle half of the trades"), "high": ("pct", "a year, upper bound of the middle half of the trades"),
+    "ois_carry": ("pct", "a year, the same formula on the forward covered interest parity gives from the two overnight index swap rates of the term"),
+    "gap_bp": ("bp", "carry - OIS-implied carry"),
+    "spot": ("ratio", "the median trade's spot, in the pair's own quote"), "forward": ("ratio", "the median trade's forward, in the pair's own quote"),
+    "days": ("days", "from the pair's spot date to the forward's date, median trade"),
+    "trades": ("count", "distinct trades of the term"),
 }
 _COT_POSITION = {
     "net": ("count", "long - short contracts of the group, spread positions in neither side"),

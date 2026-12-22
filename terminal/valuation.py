@@ -12,9 +12,10 @@ band of that window and today's percentile.
   listing trades in another currency (said in the note).
 - Market cap = close x shares; EV = market cap + debt - cash; EBITDA = operating income + depreciation & amortization.
   Earnings, EBITDA or book value <= 0: no multiple (a gap), never a negative one. Banks: P/E and P/B only.
-/x/roic_dupont: per fiscal year, ROE = net margin x asset turnover x equity multiplier (year-end balances) and
-  ROIC = NOPAT / (debt + equity - cash), NOPAT = operating income x (1 - tax rate), tax rate = tax expense / pre-tax income
-  clipped to [0, 35%] (0 when pre-tax income <= 0). Banks: DuPont only.
+/x/roic_dupont: per fiscal year, ROE = net margin x asset turnover x equity multiplier and ROIC = NOPAT /
+  (debt + equity - cash), over the average of the balances at the start and the end of the year, NOPAT = operating income x (1 - tax rate), tax rate = tax expense / pre-tax income
+  clipped to [0, 35%] (0 when pre-tax income <= 0). Same statements and same figures as the ratio engine (composite/equity/ratios.py). A line the
+  source leaves out leaves its cell blank: debt is never taken as 0. Banks and mortgage REITs: DuPont only.
 """
 
 import bisect
@@ -40,9 +41,6 @@ TAGS = {
     "operating_income": ["OperatingIncomeLoss"],
     "da": ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet"],
     "shares": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"],
-    "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
-               "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
-    "tax": ["IncomeTaxExpenseBenefit"],
 }
 NET_INCOME_FALLBACK = ["ProfitLoss"]
 DA_DEP_TAGS = ["Depreciation"]
@@ -50,7 +48,6 @@ DA_AMORT_TAGS = ["AmortizationOfIntangibleAssets"]
 INSTANT_SHARES_TAGS = ["CommonStockSharesOutstanding"]
 INSTANT = {
     "equity": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
-    "assets": ["Assets"],
     "debt": ["DebtLongtermAndShorttermCombinedAmount", "LongTermDebt", "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"],
     "cash": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
 }
@@ -279,8 +276,9 @@ def _parse_sec_tag_rows(rows, instant, point_in_time):
     return tag_rows
 
 
-def _sec_rows(sym, tags, instant=False, cache_key=None, point_in_time=False):
-    """[{span, end, begin, value, filed, form}] for one line item; 12 hours on disk."""
+def _sec_rows(sym, tags, instant=False, cache_key=None, point_in_time=False, strict=False):
+    """[{span, end, begin, value, filed, form}] for one line item; 12 hours on disk. strict: a request that failed with nothing
+    to show for it is raised, not kept as an empty answer."""
     def run():
         merged, seen_keys, by_tag, err = {}, set(), [], None
         single_tag = (tags == INSTANT["debt"])
@@ -330,7 +328,7 @@ def _sec_rows(sym, tags, instant=False, cache_key=None, point_in_time=False):
                     merged[key] = list(vers.values())
                     covered.add(key[1])
                 cov_sorted = sorted(covered)
-        if not merged and err is not None and "CIK" in str(err):
+        if not merged and err is not None and (strict or "CIK" in str(err)):
             raise err
         flat = [rec for vers in merged.values() for rec in vers]
         return sorted(flat, key=lambda r: (r["end"], r["span"], r["filed"]))
@@ -343,17 +341,17 @@ class SplitsUnavailable(C.CompositeError):
     per-share figure (and every band built on it) is left blank with this note instead of being drawn on a wrong basis."""
 
 
-def _splits(sym):
+def _splits(sym, ttl=7 * 86400):
     def run():
         try:
             rows = C.api(C.V5, "equity/fundamental/historical_splits", provider="yfinance", symbol=sym) or []
         except C.CompositeError as e:
-            if C.kind_of(e) not in ("not_covered", "input"):
+            if C.kind_of(e) not in ("not_covered", "input") and "no split data" not in str(e).lower():     # Yahoo: a company that never split
                 raise                                 # a failed fetch is never saved as "no splits" (the saved list is served)
             rows = []
         return [(str(r.get("date"))[:10], float(r["numerator"]) / float(r["denominator"])) for r in rows
                 if r.get("numerator") and r.get("denominator")]
-    return C.cached_disk(C.disk_name("splits_", sym), 7 * 86400, run)
+    return C.cached_disk(C.disk_name("splits_", sym), ttl, run)
 
 
 def _fill_da(sym, da_ttm, oi_rows, point_in_time=True):
@@ -484,12 +482,12 @@ def yahoo_figures(sym, rate=1.0):
     inc, bal = _yahoo(sym, "income"), _yahoo(sym, "balance")
     if not inc and not bal:
         raise C.CompositeError(f"Yahoo Finance has no annual statements for {sym}.")
-    out = {k: [] for k in ("net_income", "operating_income", "da", "ebitda", "equity", "debt", "cash", "shares", "assets", "revenue", "pretax", "tax")}
+    out = {k: [] for k in ("net_income", "operating_income", "da", "ebitda", "equity", "debt", "cash", "shares", "revenue")}
     for rows, fields in ((inc, {"net_income": ("net_income_common_stockholders", "net_income"), "operating_income": ("operating_income", "ebit"),
                                 "da": ("reconciled_depreciation",), "ebitda": ("ebitda", "normalized_ebitda"),
-                                "revenue": ("total_revenue", "operating_revenue"), "pretax": ("total_pre_tax_income",), "tax": ("tax_provision",)}),
+                                "revenue": ("total_revenue", "operating_revenue")}),
                          (bal, {"equity": ("common_stock_equity", "stockholders_equity"), "debt": ("total_debt",), "cash": ("cash_and_cash_equivalents",),
-                                "assets": ("total_assets",), "shares": ("ordinary_shares_number", "share_issued")})):
+                                "shares": ("ordinary_shares_number", "share_issued")})):
         for r in rows:
             end = str(r.get("period_ending") or "")[:10]
             if not end:
@@ -751,10 +749,6 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
     return out
 
 
-def _annual(pts):
-    return {e: v for e, v, _ in pts}
-
-
 def _round4(v):
     """Floats rounded to 4 places, NaN/Inf floats as None; anything that is not a float is left as it is."""
     if not isinstance(v, float):
@@ -763,72 +757,48 @@ def _round4(v):
     return None if x is None else round(x, 4)
 
 
-def dupont_rows(f, bank=False, years=YEARS):
-    """{name: {fiscal-year end: value}} annual figures -> rows newest first (ratios in percent / times)."""
-    ends = sorted(f["net_income"])[-years:]
-    no_debt = not f.get("debt")
+def dupont_rows(cols, bank=False):
+    """Fiscal-year columns of the ratio engine (composite.equity.ratios) -> rows newest first, in percent, times and units
+    of currency. The ratios are the engine's own, so this card and the ratio grid cannot differ; None where it says NM."""
+    from composite.equity import ratios as R    # imported late: it imports this module
+
+    def num(v):
+        return None if v == R.NM else v
     rows = []
-    for e in reversed(ends):
-        ni, rev, assets, eq = (f[k].get(e) for k in ("net_income", "revenue", "assets", "equity"))
-        r = {"fiscal_year_end": e, "net_margin": None, "asset_turnover": None, "equity_multiplier": None, "roe": None,
-             "tax_rate": None, "nopat": None, "invested_capital": None, "roic": None}
-        if ni is not None and rev and rev > 0:
-            r["net_margin"] = ni / rev * 100
-        if rev is not None and assets and assets > 0:
-            r["asset_turnover"] = rev / assets
-        if assets is not None and eq and eq > 0:
-            r["equity_multiplier"] = assets / eq
-            r["roe"] = ni / eq * 100 if ni is not None else None
-        oi, pre, tax, debt, cash = (f[k].get(e) for k in ("operating_income", "pretax", "tax", "debt", "cash"))
-        if not bank and oi is not None and tax is not None and pre is not None:
-            t = min(max(tax / pre, 0.0), 0.35) if pre > 0 else 0.0
-            r["tax_rate"] = t * 100
-            r["nopat"] = oi * (1 - t)
-            d_val = 0.0 if (debt is None and no_debt) else debt
-            if eq is not None and cash is not None and d_val is not None:
-                ic = d_val + eq - cash
-                r["invested_capital"] = ic
-                r["roic"] = r["nopat"] / ic * 100 if ic > 0 else None
-        rows.append({k: _round4(v) for k, v in r.items()})
+    for c in cols:
+        x, year, bal, bal0 = c["cells"], c["year"], c["bal"], c["bal0"]
+        t = year.get("tax_rate")
+        row = {"fiscal_year_end": c["end"], "net_margin": x["net_margin"], "asset_turnover": x["asset_turnover"],
+               "equity_multiplier": R.ratio(R.mean(bal.get("assets"), bal0.get("assets")), R.mean(bal.get("equity"), bal0.get("equity"))), "roe": x["roe"],
+               "tax_rate": None if bank or t is None else t * 100, "nopat": None if bank else year.get("nopat"),
+               "invested_capital": None if bank else R.mean(bal.get("invested"), bal0.get("invested")), "roic": None if bank else x["roic"]}
+        rows.append({k: _round4(num(v)) for k, v in row.items()})
     return rows
 
 
 def roic_dupont(symbol="AAPL", **_):
-    sym, prof, bank = _subject(symbol)
-    if "." not in sym and not sym.startswith("^"):
-        try:
-            names = list(TAGS) + list(INSTANT)
-            with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
-                got = dict(zip(names, ex.map(lambda k: _sec_rows(sym, INSTANT.get(k) or TAGS[k], k in INSTANT), names)))
-            f = {k: {r["end"]: r["value"] for r in got[k] if r["span"] == ("instant" if k in INSTANT else "annual")} for k in names}
-            ni_end = max(f["net_income"], default="")
-            other_end = max((max(f[k]) for k in f if k != "net_income" and f[k]), default="")
-            pl_used = False
-            if not ni_end or (other_end and (_d(other_end) - _d(ni_end)).days > 180):
-                pl_rows = _sec_rows(sym, NET_INCOME_FALLBACK, cache_key="net_income_pl")
-                pl_ann = {r["end"]: r["value"] for r in pl_rows if r["span"] == "annual"}
-                if pl_ann and max(pl_ann) > ni_end:
-                    f["net_income"] = pl_ann
-                    pl_used = True
-            # balances at the fiscal year end only (a 10-K instant matches an annual flow's end)
-            if f["net_income"] and (dt.date.today() - _d(max(f["net_income"]))).days <= MAX_AGE:
-                basis = "SEC 10-K figures (USD; net income incl. noncontrolling interests via ProfitLoss)" if pl_used else "SEC 10-K figures (USD)"
-                return _dupont_out(sym, dupont_rows(f, bank), bank, basis, [SEC_SRC], "USD")
-        except C.CompositeError as e:
-            _sec_failed(e)
-    y = yahoo_figures(sym)
-    f = {k: _annual(v) for k, v in y.items()}
-    ccy = (C._first("equity/fundamental/metrics", sym, provider="yfinance") or {}).get("currency")
-    return _dupont_out(sym, dupont_rows(f, bank), bank, f"Yahoo annual statements ({ccy or 'currency not named'})", [YAHOO_FIN_SRC], ccy)
+    from composite.equity import financials as F    # imported late: composite imports this module
+    from composite.equity import ratio_rules
+    from composite.equity import ratios as R
+    sym = (C._syms(symbol, 1) or ["AAPL"])[0]
+    kind = R.company_kind(sym)
+    lender = not ratio_rules.invested_capital_means_something(kind)
+    got, _st, cols, _notes = R.engine(sym, "annual", "auto", kind, per_share=False)
+    cols = [c for c in cols if c["key"] != "LTM"]
+    sec = got["provider"] == "sec"
+    basis = f"{'SEC EDGAR' if sec else 'Yahoo Finance'} annual statements ({got['currency']})"
+    extra = [R.LONG_ONLY] if not lender and any(c["bal"].get("long_only") for c in cols) else []
+    return _dupont_out(sym, dupont_rows(cols, lender), lender, basis, [F.SEC_SRC if sec else F.YAHOO_SRC], got["currency"], extra)
 
 
-def _dupont_out(sym, rows, bank, basis, sources, ccy=None):
+def _dupont_out(sym, rows, lender, basis, sources, ccy=None, extra=()):
     if not rows:
         raise C.CompositeError(f"No annual net income figures for {sym}.")
     rows = [dict(r, **{k: None if r[k] is None else round(r[k] / 1e6, 1) for k in ("nopat", "invested_capital")}) for r in rows]   # millions
-    note = (f"{sym} · {basis} · ROE = net margin x asset turnover x equity multiplier (year-end balances)"
-            + (" · bank: ROIC not computed (deposits are not invested capital)" if bank else
-               " · ROIC = operating income x (1 - tax rate) / (debt + equity - cash); tax rate clipped to 0-35%"))
+    note = (f"{sym} · {basis} · ROE = net margin x asset turnover x equity multiplier, on the average of the balances at the start and the end of the year"
+            + (" · lender: ROIC not computed (deposits and borrowings are its trade, not invested capital)" if lender else
+               " · ROIC = operating income x (1 - tax rate) / average (debt + equity - cash), debt without leases where the source tells them apart; tax rate clipped to 0-35%")
+            + "".join(f" · {x}" for x in extra))
     return {"results": rows, "sources": sources, "note": note, "convention": note, **({"currency": ccy} if ccy else {}),
             "as_of": C.newest_date(r["fiscal_year_end"] for r in rows)}      # the latest fiscal year shown
 

@@ -10,7 +10,7 @@ import multpl
 import news
 import policy_path
 from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, CURVE_SHORT, DAILY_10Y, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
-from composite.equity import fundamental_chart, scatter
+from composite.equity import fundamental_chart, revisions, scatter
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
@@ -280,6 +280,17 @@ def widgets():
                  _col("note", "Note", "text", "Short flags: no estimate on this basis, unreliable EPS trend (changes blank), thin coverage, the other source's figure "
                       "when the two differ by over 20%, a quarter one source skips.",
                       hide=True, showIfAny=True)]),
+        _w("x_consensus_revisions", "EPS consensus over time", "How analysts' EPS consensus for one fiscal period has moved: Yahoo Finance's points of 7, 30, 60 and 90 days "
+           "ago, then every day this terminal asked, with the range of estimates. The history is kept on this computer and grows with use. One accounting basis and one "
+           "currency per line, never mixed with Nasdaq / Zacks. The line is broken at a stock split instead of being rescaled.",
+           "chart", "/x/consensus_revisions",
+           [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker."),
+            _p("period", "Period", "0y", "Fiscal period of the forecast.", options=revisions.PERIOD_OPTIONS),
+            {"paramName": "basis", "label": "EPS basis", "value": "", "type": "text", "optional": True, "show": False,
+             "description": "Yahoo's EPS accounting basis: GAAP or Non-GAAP (empty: Yahoo's headline basis for the ticker).",
+             "options": [{"label": "GAAP", "value": "gaap"}, {"label": "Non-GAAP", "value": "nongaap"}]}],
+           "Estimates", YAHOO, w=40, h=16, raw=True, refetch=900000,
+           strip=[{"param": "period", "kind": "param"}, {"param": "basis", "kind": "param", "controls": True}]),
         _w("x_board", "Market Board", "Quote board for a market: last price, daily change, returns over five horizons, a 3-month sparkline and the 52-week range. Pick a ready-made board or type your own tickers.",
            "table", "/x/board",
            [_p("preset", "Board", "us_equity", "Which market to show.", options=BOARD_OPTIONS),
@@ -639,6 +650,9 @@ def widgets():
     out.extend(_treasury_supply())
     out.extend(_futures_curves())
     out.extend(_cot())
+    out.extend(_curve_rv())
+    out.extend(_tips_ops())
+    out.extend(_fx_carry())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -783,17 +797,18 @@ def _stage3():
                                                  _p("years", "Window", "5", "Look-back window in years.", typ="tabs", options=valuation.WINDOW_OPTIONS)],
            "Valuation", ["SEC", "Yahoo Finance"], w=24, h=16, raw=True, refetch=3600000, dynamicSource=True, strip=[VIEW_STRIP | {"param": "measure"}, VIEW_STRIP | {"param": "years"}]),
         _w("x_roic_dupont", "ROE (DuPont) and ROIC", "Per fiscal year: ROE DuPont decomposition (net margin x asset turnover x equity multiplier) and return on invested "
-           "capital (ROIC) = operating income x (1 - tax rate) / (debt + equity - cash), tax rate clipped to 0-35%. Banks: DuPont only.",
+           "capital (ROIC) = operating income x (1 - tax rate) / (debt + equity - cash), tax rate clipped to 0-35%. Balances are the average of the start and the end "
+           "of the year; a line the statements leave out leaves its cell blank. Banks and mortgage REITs: DuPont only.",
            "table", "/x/roic_dupont", SYM, "Valuation", ["SEC", "Yahoo Finance"], w=16, h=16, refetch=3600000, dynamicSource=True,
            cols=[_col("fiscal_year_end", "Fiscal year end", "text", pinned="left"),
                  _col("net_margin", "Net margin", tip="Net income / revenue, percent.", decimalPlaces=1, suffix="%"),
-                 _col("asset_turnover", "Asset turnover", tip="Revenue / year-end total assets, times.", decimalPlaces=2, suffix="x"),
-                 _col("equity_multiplier", "Equity multiplier", tip="Year-end total assets / equity, times.", decimalPlaces=2, suffix="x"),
-                 _col("roe", "ROE", tip="Net income / year-end equity = the three columns before multiplied, percent.", decimalPlaces=1, suffix="%"),
+                 _col("asset_turnover", "Asset turnover", tip="Revenue / average total assets, times.", decimalPlaces=2, suffix="x"),
+                 _col("equity_multiplier", "Equity multiplier", tip="Average total assets / average equity, times.", decimalPlaces=2, suffix="x"),
+                 _col("roe", "ROE", tip="Net income / average equity = the three columns before multiplied, percent; blank when the average equity is zero or negative.", decimalPlaces=1, suffix="%"),
                  _col("tax_rate", "Tax rate", tip="Income tax expense / pre-tax income, clipped to 0-35% (0 when pre-tax income is negative), percent.", decimalPlaces=1, suffix="%"),
                  _col("nopat", "NOPAT (mn)", tip="Operating income x (1 - tax rate), millions of the reporting currency (named under the table).", decimalPlaces=0),
-                 _col("invested_capital", "Invested capital (mn)", tip="Debt + equity - cash at the year end, millions of the reporting currency.", decimalPlaces=0),
-                 _col("roic", "ROIC", tip="NOPAT / invested capital, percent; blank when invested capital is zero or negative, and for banks.", decimalPlaces=1, suffix="%")]),
+                 _col("invested_capital", "Average invested capital (mn)", tip="Debt (without leases where the source tells them apart) + equity with minority interests - cash, average of the start and the end of the year, millions of the reporting currency.", decimalPlaces=0),
+                 _col("roic", "ROIC", tip="NOPAT / average invested capital, percent; blank when that is zero or negative or a line is missing, and for banks and mortgage REITs.", decimalPlaces=1, suffix="%")]),
     ]
 
 
@@ -903,6 +918,97 @@ def _futures_curves():
     ]
 
 
+def _curve_rv():
+    """Butterflies, roll-down and carry of five government curves: composite/rates/curve_analytics.py."""
+    from composite.rates import curve_analytics as ca      # imported late: the module imports composite
+    names = ["US Treasury", "Bundesbank", "Bank of England", "Bank of Canada", "Japan MoF"]
+    bp = {"decimalPlaces": 1, "signed": True, "unit": "bp"}
+    z = {"decimalPlaces": 2, "signed": True, "unit": "ratio"}
+    pct = {"decimalPlaces": 2, "suffix": "%"}
+    who = [_col("country", "Country", "text", "Issuer of the bonds.", pinned="left")]
+    basis = _col("basis", "Basis", "text", "The kind of yield the publisher gives. Every figure of a row stays inside that one curve.")
+    day = _col("date", "Session", "date", "Session of the yields used.")
+    return [
+        _w("x_curve_butterflies", "Yield curve butterflies and z-scores", "2s5s10s and 2s10s30s of the U.S., German, UK, Canadian and Japanese government curves: twice the middle "
+           "yield minus the two wings, basis points, with the change over a week and a month and z-scores against one and three years of daily figures. "
+           "Each country stays on one published curve. Positive: the middle of the curve is cheap to its wings.",
+           "table", "/x/curve_butterflies", [], "Rates", names, w=18, h=14, refetch=3600000, dynamicSource=True, cols=[
+               *who, _col("structure", "Structure", "text", "Short, middle and long maturity."),
+               _col("fly_bp", "Butterfly (bp)", tip="2 x middle yield - short yield - long yield.", **bp),
+               _col("z_1y", "Z 1Y", tip="Standard deviations from the average of one year of daily figures.", **z),
+               _col("z_3y", "Z 3Y", tip="Standard deviations from the average of three years of daily figures.", **z),
+               _col("chg_1w_bp", "1W (bp)", tip="Change over a calendar week.", **bp),
+               _col("chg_1m_bp", "1M (bp)", tip="Change over a calendar month.", **bp),
+               _col("short_pct", "Short", tip="Yield of the first maturity.", hide=True, **pct), _col("belly_pct", "Middle", tip="Yield of the middle maturity.", hide=True, **pct),
+               _col("long_pct", "Long", tip="Yield of the last maturity.", hide=True, **pct), basis, day]),
+        _w("x_curve_carry", "Curve carry and roll-down", "What a bond held for 3 or 12 months earns if the curve does not move, at 2, 5, 10 and 30 years, as basis points of yield: "
+           "roll-down along its own curve, and carry over the curve's 1-year yield. Their sum is how far the yield may rise before the position loses. "
+           "Estimates from official curves; funding at a repo rate would differ.",
+           "table", "/x/curve_carry", [], "Rates", names, w=22, h=14, refetch=3600000, dynamicSource=True, cols=[
+               *who, _col("maturity", "Maturity", "text", "Years to maturity."), _col("yield_pct", "Yield", tip="Latest yield at the maturity.", **pct),
+               _col("roll_12m_bp", "Roll 12M (bp)", tip="Yield at the maturity minus the yield one year shorter, on the same curve.", **bp),
+               _col("carry_12m_bp", "Carry 12M (bp)", tip="Yield over the curve's 1-year yield, spread over the duration left after 12 months.", **bp),
+               _col("total_12m_bp", "Total 12M (bp)", tip="Roll-down plus carry: how far the yield may rise in 12 months before the position loses.", **bp),
+               _col("roll_z_1y", "Roll Z 1Y", tip="12-month roll-down, standard deviations from its average of one year.", **z),
+               _col("roll_z_3y", "Roll Z 3Y", tip="12-month roll-down, standard deviations from its average of three years.", **z),
+               _col("roll_3m_bp", "Roll 3M (bp)", tip="The same over 3 months, a straight line between published maturities.", **bp),
+               _col("carry_3m_bp", "Carry 3M (bp)", tip="The same over 3 months, funded at the 1-year yield.", **bp),
+               _col("total_3m_bp", "Total 3M (bp)", tip="Roll-down plus carry over 3 months.", **bp), basis, day]),
+        _w("x_curve_rv_history", "Butterfly and roll-down history", "One butterfly, or the 12-month roll-down at one maturity, day by day in basis points, with its rolling one-year average, "
+           "a band of two standard deviations and, below, the z-score. All inside one official curve.",
+           "chart", "/x/curve_rv_history", [_p("country", "Country", "united_states", "Government curve.", options=ca.COUNTRY_OPTIONS),
+                                            _p("measure", "Figure", "fly_2s5s10s", "Butterfly or roll-down.", options=ca.MEASURE_OPTIONS)],
+           "Rates", names, w=40, h=18, raw=True, refetch=3600000, dynamicSource=True,
+           strip=[{"param": "country", "kind": "param"}, {"param": "measure", "kind": "param"}, RANGE_STRIP]),
+    ]
+
+
+def _tips_ops():
+    """Fitted TIPS curves and the NY Fed's repo operations: composite/rates/tips_ops.py."""
+    from composite.rates import tips_ops as to      # imported late: the module imports composite
+    return [
+        _w("x_tips_curve", "TIPS curve: breakevens, real yields and 5Y5Y", "Federal Reserve staff curves fitted to TIPS, daily since 1999, percent: par breakevens or "
+           "par real yields at 5, 10 and 20 years with the five-year rate five years forward, or the whole 2- to 20-year curve now, a month and a year ago. "
+           "A breakeven includes risk and liquidity premiums, so it is not an inflation forecast. Staff research, about a week behind.",
+           "chart", "/x/tips_curve", [_p("view", "Show", "breakeven", "Breakevens, real yields, or the curves by maturity.", typ="tabs", options=to.TIPS_VIEW_OPTIONS)],
+           "Rates", ["Federal Reserve"], w=40, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_fed_operations", "Fed repo and reverse repo operations", "USD bn the New York Fed's Desk accepted each day in overnight repo (the standing repo facility, by "
+           "collateral) and overnight reverse repo, with the operation rate. Apart, by week: primary credit and central bank swap lines, H.4.1 balances on "
+           "Wednesdays. Daily operations are flows, H.4.1 figures are amounts outstanding.",
+           "chart", "/x/fed_operations", [_p("view", "Show", "repo", "Repo by collateral, reverse repo, or weekly H.4.1 balances.", typ="tabs", options=to.OPS_VIEW_OPTIONS)],
+           "Rates", ["NY Fed", "FRED"], w=40, h=16, raw=True, refetch=900000, dynamicSource=True, strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _fx_carry():
+    """Annualized FX forward carry: composite/markets/fx_carry.py."""
+    from composite.markets import fx_carry as fc      # imported late: the module imports composite
+    pct = {"decimalPlaces": 2, "suffix": "%"}
+    return [
+        _w("x_fx_carry", "FX forward carry vs the dollar (annualized)", "What holding each currency through a 1- or 3-month forward earns or costs a year against the "
+           "U.S. dollar if spot does not move, from forwards reported to the U.S. swap data repository over five weekdays, each set against spot at its own minute. "
+           "Beside it, the carry that overnight index swaps of the same term imply. Medians of reported trades, not dealer quotes.",
+           "table", "/x/fx_carry", [_p("tenor", "Term", "3M", "Forward term.", typ="tabs", options=fc.TENOR_OPTIONS)],
+           "Currencies", ["CFTC", "Yahoo Finance"], w=40, h=14, refetch=3600000, strip=[{"param": "tenor", "kind": "param"}],
+           titleParam="tenor", titlePrefix="FX forward carry vs the dollar (annualized): ", cols=[
+               _col("name", "Currency", "text", "Currency held against the U.S. dollar.", pinned="left"),
+               _col("currency", "Code", "text", "Currency code.", hide=True),
+               _col("pair", "Pair", "text", "The market's quote: EUR/USD is dollars per euro, USD/JPY yen per dollar."),
+               _col("carry", "Carry /yr", tip="Long the currency through the forward, spot unchanged, percent a year. Positive earns, negative costs.", renderFn="greenRed", signed=True, **pct),
+               _col("low", "Low", tip="Lower bound of the middle half of the trades.", signed=True, **pct),
+               _col("high", "High", tip="Upper bound of the middle half of the trades.", signed=True, **pct),
+               _col("ois_carry", "OIS-Implied", tip="The carry two overnight index swaps of the same term imply (covered interest parity). Blank without a swap of the term.", signed=True, **pct),
+               _col("gap_bp", "Gap (bp)", tip="Carry minus OIS-implied carry.", decimalPlaces=0, signed=True, unit="bp"),
+               _col("spot", "Spot", tip="Spot at the minute of the median trade, in the pair's own quote.", decimalPlaces=5, unit="row"),
+               _col("forward", "Forward", tip="The median trade's forward rate, in the pair's own quote.", decimalPlaces=5, unit="row"),
+               _col("days", "Days", tip="From the pair's spot date to the forward's date.", formatterFn="int", unit="count"),
+               _col("basis", "Day Count", "text", "Year used to annualize."),
+               _col("trades", "Trades", tip="Distinct trades of the term over five weekdays. Fewer than 3: figures left blank.", formatterFn="int", unit="count"),
+               _col("trade_date", "Last Trade", "date", "Day of the newest trade used."),
+           ]),
+    ]
+
+
 def _cot():
     """CFTC positioning by type of trader: composite/rates/cot_engine.py."""
     from composite.rates import cot_engine as ce      # imported late: the module imports composite
@@ -993,7 +1099,7 @@ def _sec_events():
 def _credit():
     """Structured credit (composite/credit/): holders, dealer positions, the ABS-15G pipeline, the pool pricer, bank NDFI and RC-S."""
     from composite import BANK_STRESS_RATIOS
-    from composite.credit import dealers, holders, pipeline      # imported late: the modules import composite
+    from composite.credit import cycle_flows, dealers, holders, pipeline      # imported late: the modules import composite
     usd_bn = dict(decimalPlaces=1, prefix="$", suffix=" bn", unit="USD bn")
     usd_bn3 = dict(decimalPlaces=3, prefix="$", suffix=" bn", unit="USD bn")
     pct = dict(decimalPlaces=2, suffix="%")
@@ -1019,6 +1125,18 @@ def _credit():
            "(NY Fed Primary Dealer Statistics, millions / 1,000). Below zero = net short.", "chart", "/x/dealer_securitized",
            [_p("group", "Products", "abs", "Which family of securitized products.", typ="tabs", options=dealers.GROUP_OPTIONS)],
            "Credit", ["NY Fed"], w=18, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "group", "kind": "param"}]),
+        _w("x_dealer_transactions", "Primary dealer trading in ABS and MBS", "What primary dealers bought and sold during each week ended Wednesday, USD bn: "
+           "asset-backed securities and non-agency RMBS and CMBS, or agency pass-throughs with TBA cash trades, TBA dollar rolls and specified "
+           "pools apart (NY Fed Primary Dealer Statistics, millions / 1,000). Volumes, not positions.", "chart", "/x/dealer_transactions",
+           [_p("group", "Products", "credit", "Credit products, or agency TBAs and specified pools.", typ="tabs", options=cycle_flows.GROUP_OPTIONS)],
+           "Credit", ["NY Fed"], w=40, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "group", "kind": "param"}]),
+        _w("x_credit_cycle", "Corporate credit cycle: GZ spread and excess bond premium", "Federal Reserve staff estimates since 1973, monthly, bp: the "
+           "Gilchrist-Zakrajšek spread of U.S. nonfinancial corporate bonds over matched Treasuries, and the excess bond premium, the part expected "
+           "default does not explain (above zero = tight credit). Or the chance of a recession starting within 12 months that the premium implies. "
+           "A different measure from the ICE BofA option-adjusted spreads.", "chart", "/x/credit_cycle",
+           [_p("view", "Show", "spread", "Spread and premium (bp), or the recession probability (%).", typ="tabs", options=cycle_flows.VIEW_OPTIONS),
+            dict(SHADE_PARAM, value="rec")],
+           "Credit", ["Federal Reserve"], w=40, h=16, raw=True, refetch=3600000, dynamicSource=True, strip=[RANGE_STRIP, VIEW_STRIP, SHADE_STRIP]),
         _w("x_abs_pipeline", "Securitization pipeline (Form ABS-15G)", "Form ABS-15G filings on SEC EDGAR, newest first. Item 2.01 (Rule 15Ga-2): "
            "third-party due-diligence findings furnished at least five business days before a registered or Rule 144A ABS, CMBS or RMBS "
            "deal is first sold, an early sign of a new issue. Items 1.01-1.03 (Rule 15Ga-1): repurchase demands on earlier deals. Offshore "

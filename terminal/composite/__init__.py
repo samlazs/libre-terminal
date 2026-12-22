@@ -98,6 +98,7 @@ from .equity.earnings import (  # noqa: F401
     earnings_call_link, earnings, earnings_reports, earnings_release, earnings_history, consensus,
     _parse_fiscal_month, _nasdaq_forecast, _count, _iso_date, _fmt_month_year, _period_key, _yahoo_period_label,
     _yahoo_history_basis, _yahoo_q0_stale, _cross_check_consensus, _nasdaq_peer, _peek_yahoo_est, _nasdaq_rows,
+    _named_ccy, _pick_basis, _trend_off, _yahoo_basis_figures,
 )
 from .equity.filings import (  # noqa: F401
     COMPARE_GROUPS, GROUP_OPTIONS, FACTS, FACT_OPTIONS, _facts, DERIVED, MEASURES, MEASURE_OPTIONS,
@@ -201,7 +202,7 @@ def static_sources(name, params=None):
         return [src("SEC", "earnings releases: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")]
     if name == "consensus" and str(p.get("source") or "").strip().lower() == "nasdaq":
         return [src("Nasdaq", "Zacks consensus EPS forecast (up to 4 fiscal years and 5 quarters)", "https://www.nasdaq.com/market-activity/earnings")]
-    if name in ("earnings", "earnings_history", "consensus", "earnings_reports"):
+    if name in ("earnings", "earnings_history", "consensus", "consensus_revisions", "earnings_reports"):
         return [src("Yahoo Finance", "consensus estimates, reported EPS and revenue, prices", YAHOO_URL)] + \
             ([src("Nasdaq", "report timing and fiscal quarter (earnings calendar)", "https://www.nasdaq.com/market-activity/earnings"),
               src("SEC", "earnings release: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")] if name == "earnings" else [])
@@ -380,6 +381,7 @@ LATE_VIEWS = {
     "key_developments": ("keydev", "key_developments"), "heatmap": ("heatmap", "heatmap"),
     "market_scatter": ("composite.equity.scatter", "market_scatter"),
     "fundamental_chart": ("composite.equity.fundamental_chart", "fundamental_chart"),
+    "consensus_revisions": ("composite.equity.revisions", "consensus_revisions"),
 }
 SHORTS_VIEWS = {v: ("composite.equity.shorts", v) for v in ("short_interest_chart", "sec_ftd")}
 LATE_VIEWS.update(SHORTS_VIEWS)
@@ -434,6 +436,16 @@ SUPPLY_VIEWS = {v: ("composite.rates.treasury_supply", v) for v in ("treasury_ma
 LATE_VIEWS.update(SUPPLY_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SUPPLY_VIEWS.items()})
 
+# Fitted TIPS curves and the NY Fed's repo operations (composite/rates/tips_ops.py)
+TIPS_OPS_VIEWS = {v: ("composite.rates.tips_ops", v) for v in ("tips_curve", "fed_operations")}
+LATE_VIEWS.update(TIPS_OPS_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in TIPS_OPS_VIEWS.items()})
+
+# Butterflies, roll-down and carry of five government curves (composite/rates/curve_analytics.py)
+CURVE_RV_VIEWS = {v: ("composite.rates.curve_analytics", v) for v in ("curve_butterflies", "curve_carry", "curve_rv_history")}
+LATE_VIEWS.update(CURVE_RV_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in CURVE_RV_VIEWS.items()})
+
 # CFTC positioning by type of trader (composite/rates/cot_engine.py): one table per report family, one history chart
 COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "disagg_positions", "cot_history")}
 LATE_VIEWS.update(COT_VIEWS)
@@ -443,6 +455,10 @@ ROUTES.update({k: _late(*v) for k, v in COT_VIEWS.items()})
 CURVE_VIEWS = {"futures_term_structure": ("composite.markets.curves_comm", "futures_term_structure")}
 LATE_VIEWS.update(CURVE_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in CURVE_VIEWS.items()})
+
+# Annualized FX forward carry against the dollar (composite/markets/fx_carry.py)
+LATE_VIEWS["fx_carry"] = ("composite.markets.fx_carry", "fx_carry")
+ROUTES["fx_carry"] = _late(*LATE_VIEWS["fx_carry"])
 
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}

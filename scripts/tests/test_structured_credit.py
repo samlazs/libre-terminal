@@ -606,8 +606,8 @@ def card(s):
 sc = tab("credit", "Structured Credit")
 check([[card(s) for s in row] for row in sc["rows"]] == [["credit_holders", "dealer_securitized"],
                                                          ["M:mortgage_basis", "M:scoos_structured_demand", "M:scoos_structured_liquidity"],
-                                                         ["abs_pipeline", "mbs_pricer"]], "Credit > Structured Credit: three rows")
-check([sum(s["w"] for s in row) for row in sc["rows"]] == [40, 40, 40] and sc["rows"][1][0]["params"].get("since") == "2015", "rows fill the width; the basis from 2015")
+                                                         ["abs_pipeline", "mbs_pricer"], ["dealer_transactions"]], "Credit > Structured Credit: four rows")
+check([sum(s["w"] for s in row) for row in sc["rows"]] == [40, 40, 40, 40] and sc["rows"][1][0]["params"].get("since") == "2015", "rows fill the width; the basis from 2015")
 names = [t["name"] for t in next(d for d in L.DASHBOARDS if d["id"] == "credit")["tabs"]]
 check(names[names.index("Private Credit & Loans") + 1] == "Structured Credit", "Structured Credit follows Private Credit & Loans")
 check([card(r[0]) for r in tab("credit", "Private Credit & Loans")["rows"][-2:]] == ["bank_ndfi_leaders", "bdc_soi"], "NDFI leaders, then BDC marks, end Private Credit & Loans")

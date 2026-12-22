@@ -207,7 +207,8 @@ DASHBOARDS = [
             [X("consensus", 20, 14, source="nasdaq", title="Extended EPS consensus (4FY / 5Q)",
                cols=["period", "eps", "eps_low", "eps_high", "eps_n", "eps_growth", "up_30d", "down_30d", "note"]),
              W("yfinance/estimates/eps_revisions", 20, 14, title="EPS estimate revisions: analysts raising vs cutting (7 and 30 days)")],
-            [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps"], w=40, h=12)]]),
+            [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps"], w=40, h=12)],
+            [X("consensus_revisions", 40, 16)]]),
         T("Ownership & Insiders", auto=["yfinance/ownership/major", "yfinance/ownership/institutional", "yfinance/ownership/mutual_fund", "equity/ownership/insider_trading",
                                          "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/institutional", "equity/ownership/major_holders", "sec/beneficial_ownership",
                                          "equity/fundamental/management", "equity/fundamental/management_compensation", "sec/executive_compensation", "sec/management_profiles",
@@ -313,7 +314,8 @@ DASHBOARDS = [
     # ============================================================ RATES & CREDIT
     D("rates", "Rates & Curves", "rates", "Government yield curves by country, policy rates, money markets, swaps and policy expectations.", [
         T("Global", rows=[[X("global_yields", 24, 22), X("yield_curves", 16, 22)],
-                          [X("policy_rates", 14, 20), X("policy_rate_history", 13, 20), X("rates_by_country", 13, 20)]], groups=[]),
+                          [X("policy_rates", 14, 20), X("policy_rate_history", 13, 20), X("rates_by_country", 13, 20)],
+                          [X("curve_butterflies", 18, 14), X("curve_carry", 22, 14)], [X("curve_rv_history", 40, 18)]], groups=[]),
         T("By Country", rows=[[X("yield_curves", 24, 20, compare="1M,1Y", title="Yield curve: now and earlier"), X("yield_curve_table", 16, 20)],
                               [W("x:policy_rate_history", 20, 16, params={"start": "2005"}, compact=True, title="Policy rate history"), X("rate_history", 20, 16, duration="long", title="10-Year Yield History")],
                               [X("rate_history", 20, 14, duration="short", title="3-Month Rate History (monthly)"),
@@ -323,7 +325,7 @@ DASHBOARDS = [
                                  [X("board", 20, 14, preset="us_rates"), W("fixedincome/government/tips_yields", 20, 14)]],
           # auctions live once, in Government Finance > Auctions
           auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve", "fixedincome/spreads/*",
-                X("tff_positions", 40, 14, group="rates")], groups=[]),
+                X("tff_positions", 40, 14, group="rates"), X("tips_curve", 40, 18)], groups=[]),
         T("Euro Area", rows=[[W("fixedincome/government/yield_curve", 22, 18, chart=True, provider="ecb"), W("ecb/key_interest_rates", 18, 18)],
                              [X("rate_history", 20, 16, country="germany,france,italy,spain", duration="long", start="2015", title="Euro-area 10-year yields", groups=[]),
                               M("euro_spreads", 20, 16, since="2015")]],
@@ -334,7 +336,7 @@ DASHBOARDS = [
                                  [W("fixedincome/rate/sofr", 13, 18), W("fixedincome/rate/effr", 13, 18),
                                   LIB("Money-market and policy rates", ["fixedincome/rate/*"], 14, 18, first="fixedincome/rate/iorb")]],
           auto=["fixedincome/corporate/commercial_paper", W("federal_reserve/money_market_funds", title="Money market fund holdings (USD)"),
-                X("sofr_spreads", 20, 16), X("ofr_repo", 20, 16), "economy/money_measures"], groups=[]),      # Money Measures: from Money & Banking (layout review 2.3)
+                X("sofr_spreads", 20, 16), X("ofr_repo", 20, 16), "economy/money_measures", X("fed_operations", 40, 16)], groups=[]),      # Money Measures: from Money & Banking (layout review 2.3)
         # review G2: the curves open as curves (rate in percent by tenor in years), not as dense tables
         T("Swaps & OIS", auto=[W("cftc/ois_curve", plot={"x": "tenor_years", "ys": ["rate"], "split": "", "type": "line"}),
                                W("cftc/ois_forward_curve", plot={"x": "start_years", "ys": ["forward_rate"], "split": "", "type": "line"}), "cftc/ois_curve_history", W("cftc/ois_policy_path", sort="start_date:asc"), "cftc/swap_summary", "cftc/swap_valuation", "cftc/swap_trades", "cftc/historical_fixings"], groups=[]),
@@ -357,7 +359,7 @@ DASHBOARDS = [
         T("Spreads", groups=[], rows=[[M("credit_spreads", 14, 16, since="2019"), M("ig_by_rating", 13, 16, since="2023"), M("hy_by_rating", 13, 16, since="2023")],
                            [X("cds_indices", 14, 16), X("cds_history", 13, 16), M("credit_regions", 13, 16, since="2023")],
                            [X("board", 14, 18, preset="fixed_income"), PERF("LQD,HYG,EMB,BKLN,TLT", "1Y", w=26, h=18, title="Normalized Performance: credit vs Treasuries")]],
-          auto=["fixedincome/bond_indices", "fixedincome/mortgage_indices", "cftc/cds_index_trades"]),
+          auto=["fixedincome/bond_indices", "fixedincome/mortgage_indices", "cftc/cds_index_trades", X("credit_cycle", 40, 16)]),
         T("Private Credit & Loans", groups=[], rows=[[X("board", 15, 26, preset="private_markets"), PERF("BIZD,BKLN,JAAA,HYG,PSP", "3Y", w=25, h=26, title="Normalized Performance: BDCs, loans, CLOs, high yield, listed PE")],
                                           [C("alt_managers", "revenue", 20, 18, period="annual"), METRICS("ARCC,OBDC,BXSL,FSK,MAIN,GBDC", "Valuation and yield: BDCs", 20, 18)],      # bank lending: Money & Banking > Loans & Deposits (layout review 2.3)
                                           [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)],
@@ -367,7 +369,8 @@ DASHBOARDS = [
         # structured credit: who holds it, dealer inventories, survey and spread gauges, the new-issue pipeline and a pool pricer
         T("Structured Credit", groups=[], rows=[[X("credit_holders", 22, 18), X("dealer_securitized", 18, 18)],
                                      [M("mortgage_basis", 14, 16, since="2015"), M("scoos_structured_demand", 13, 16), M("scoos_structured_liquidity", 13, 16)],
-                                     [X("abs_pipeline", 24, 18), X("mbs_pricer", 16, 18)]]),
+                                     [X("abs_pipeline", 24, 18), X("mbs_pricer", 16, 18)],
+                                     [X("dealer_transactions", 40, 16)]]),
         T("Corporate Debt", groups=[], rows=[[M("corporate_yields", 14, 18), M("corporate_debt", 13, 18, since="2000"), C("hyperscalers", "debt", 13, 18)],
                                   [C("megacaps", "interest_expense", 14, 16, period="annual"), W("fixedincome/corporate/hqm", 13, 16, plot={"x": "maturity", "ys": ["rate"], "split": "", "type": "line"}),
                                    W("fixedincome/corporate/spot_rates", 13, 16)]]),     # HQM and spot rates from Spreads; buybacks: Screeners > Themes; profits: U.S. Economy (layout review 2.5)
@@ -472,7 +475,7 @@ DASHBOARDS = [
           auto=["currency/reference_rates", "currency/snapshots", "currency/search"]),
         T("Forwards, Vol & Positioning", rows=[[W("cftc/cot_index", 40, 16, params={"asset_class": "currencies"}, title="Positioning: currencies (COT index, high = long the named currency)")]],
           auto=["cftc/fx_forward_curve", "cftc/fx_forward_points", "cftc/fx_implied_vol", "cftc/fx_forward_trades", "cftc/fx_option_trades",
-                X("tff_positions", 40, 14, group="fx"), X("cot_history", 40, 18, code="099741")]),
+                X("tff_positions", 40, 14, group="fx"), X("cot_history", 40, 18, code="099741"), X("fx_carry", 40, 14)]),
     ], more=["currency/*"]),
 
     # ============================================================ COMMODITIES

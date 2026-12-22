@@ -1072,7 +1072,7 @@ def extract_yahoo_earnings_estimates(symbol: str, payload: dict) -> list[dict]:
 
 
 # What each of Yahoo's per-basis modules (earningsTrendGaap / earningsTrendNonGaap) gives per period, prefixed gaap_ / nongaap_
-BASIS_ESTIMATE_FIELDS = ("mean", "low", "high", "n", "growth", "trend_current", "trend_7d", "trend_30d", "trend_90d",
+BASIS_ESTIMATE_FIELDS = ("mean", "low", "high", "n", "growth", "trend_current", "trend_7d", "trend_30d", "trend_60d", "trend_90d",
                          "up_7d", "down_7d", "up_30d", "down_30d")
 
 
@@ -1095,7 +1095,8 @@ def yahoo_basis_estimates(module) -> dict:
             "mean": _yahoo_raw_value(e.get("avg")), "low": _yahoo_raw_value(e.get("low")), "high": _yahoo_raw_value(e.get("high")),
             "n": int(round(n)) if n is not None and n >= 0 else None, "growth": _yahoo_raw_value(e.get("growth")),
             "trend_current": _yahoo_raw_value(t.get("current")), "trend_7d": _yahoo_raw_value(t.get("7daysAgo")),
-            "trend_30d": _yahoo_raw_value(t.get("30daysAgo")), "trend_90d": _yahoo_raw_value(t.get("90daysAgo")),
+            "trend_30d": _yahoo_raw_value(t.get("30daysAgo")), "trend_60d": _yahoo_raw_value(t.get("60daysAgo")),
+            "trend_90d": _yahoo_raw_value(t.get("90daysAgo")),
             "up_7d": count("upLast7days"), "down_7d": count("downLast7days"), "up_30d": count("upLast30days"), "down_30d": count("downLast30days")}
     return out
 
@@ -2655,6 +2656,27 @@ def build_ois_policy_path(records: _OisWindow, fisn: str, currency: str, curve_d
     return nodes
 
 
+_SLICE_FISN = _contextvars.ContextVar("slice_fisn", default=None)
+
+
+def _iter_slice(self):
+    """SliceRecords.__iter__ that drops other products before unpacking when _SLICE_FISN names one. A day's rates file holds
+    about 20,000 prints and a currency's swaps are a few hundred of them: unpacking them all took most of a policy path's time."""
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+    from openbb_cftc.utils.store import RECORD_ROW_GROUP_SIZE
+
+    want = _SLICE_FISN.get()
+    parquet = pq.ParquetFile(self.path)
+    try:
+        for batch in parquet.iter_batches(RECORD_ROW_GROUP_SIZE):
+            if want and "UPI FISN" in batch.schema.names:
+                batch = batch.filter(pc.equal(pc.utf8_trim_whitespace(batch.column("UPI FISN")), want))
+            yield from batch.to_pylist()
+    finally:
+        parquet.close()
+
+
 def install_cftc_ois_policy_path_fix(applied: list):
     """Fix CFTC OIS policy path underlier filtering, inter-meeting period caps, grouping, imminent meetings, and fresh pricing."""
     try:
@@ -2668,10 +2690,18 @@ def install_cftc_ois_policy_path_fix(applied: list):
     orig_td = opp.CftcOisPolicyPathFetcher.transform_data
     if not getattr(orig_td, "_policy_path_effr", False):
         import asyncio
+
+        from openbb_cftc.utils.constants import ois_fisn
+        from openbb_cftc.utils.store import SliceRecords
         original_extract = opp.CftcOisPolicyPathFetcher.aextract_data
+        SliceRecords.__iter__ = _iter_slice
 
         async def aextract_data(query, credentials, **kwargs):
-            records, day = await original_extract(query, credentials, **kwargs)
+            token = _SLICE_FISN.set(ois_fisn(query.currency))
+            try:
+                records, day = await original_extract(query, credentials, **kwargs)
+            finally:
+                _SLICE_FISN.reset(token)
             return await asyncio.to_thread(_ois_window, records, query.currency), day
 
         # Fetcher binds the alias at class creation. Both entry points must prepare the same payload.
@@ -3109,6 +3139,48 @@ def install_sec_pit_facts(applied: list):
     F.aextract_data = F.extract_data = staticmethod(aextract_data)
     F._terminal_cache_rev = "sec_pit2"
     applied.append("SEC company facts: point_in_time=true preserves as-reported and restated filing versions")
+
+
+SEC_FACT_FAILURES = __import__("contextvars").ContextVar("sec_fact_failures", default=None)
+
+
+def install_sec_fact_failures(applied: list):
+    """SEC compare/company_facts for a company: a request that failed (timeout, HTTP 403/429/5xx) is an error. The fetcher
+    took every failure for a tag the company never used, so an outage was answered, and kept, as "no data". The SEC says
+    that a tag was never used with HTTP 404, which stays no data. Installed after sec_pit_facts: it covers both readers."""
+    from openbb_core.app.model.abstract.error import OpenBBError
+    from openbb_core.provider.utils.errors import EmptyDataError
+    from openbb_sec.models.compare_company_facts import SecCompareCompanyFactsFetcher as F
+    from openbb_sec.utils import frames
+
+    orig_fetch, orig = frames.fetch_data, F.aextract_data
+
+    async def fetch_data(url, use_cache, persist):
+        try:
+            return await orig_fetch(url, use_cache, persist)
+        except Exception as e:
+            failures = SEC_FACT_FAILURES.get()
+            if failures is not None and "HTTP 404" not in str(e):
+                failures.append(e)
+            raise
+
+    async def aextract_data(query, credentials, _orig=orig, **kwargs):
+        failures = []
+        token = SEC_FACT_FAILURES.set(failures)
+        try:
+            return await _orig(query, credentials, **kwargs)
+        except EmptyDataError:
+            if not failures:
+                raise
+            e = failures[0]
+            why = "timed out" if isinstance(e, TimeoutError) else f"failed ({str(e)[:200] or type(e).__name__})"
+            raise OpenBBError(f"SEC EDGAR company facts request {why}.") from e
+        finally:
+            SEC_FACT_FAILURES.reset(token)
+
+    frames.fetch_data = fetch_data
+    F.aextract_data = F.extract_data = staticmethod(aextract_data)
+    applied.append("SEC company facts: a failed request is an error, not a tag without data")
 
 
 def funding_apr(funding_8h, interval_hours=8):
@@ -7235,6 +7307,7 @@ PATCHES = [
     Patch("cot_search_aliases", "COT search aliases", install_cot_search_aliases, targets=_targets("openbb-cftc")),
     Patch("sec_fact_any_tag", "SEC company facts tags", install_sec_fact_any_tag, targets=_targets("openbb-sec")),
     Patch("sec_pit_facts", "SEC company facts point-in-time filing versions", install_sec_pit_facts, targets=_targets("openbb-sec")),
+    Patch("sec_fact_failures", "SEC company facts failures told from missing tags", install_sec_fact_failures, targets=_targets("openbb-sec")),
     Patch("deribit_funding_apr", "Deribit funding APR", install_deribit_funding_apr, targets=_targets("openbb-deribit")),
     Patch("deribit_book_ladder", "Deribit order book ladder", install_deribit_book_ladder, targets=_targets("openbb-deribit")),
     Patch("eia_aeo_identified", "EIA AEO unnamed rows", install_eia_aeo_identified, targets=_targets("openbb-us-eia")),
