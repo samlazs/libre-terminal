@@ -397,9 +397,12 @@ def _settlement(today, override):
     return day
 
 
+SHOCKS_BP = (-200, -100, -50, 50, 100, 200)
+
+
 def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
     """Price <-> yield for one fixed-rate bond, settled T+1 by default, with its risk measures and the
-    price after parallel yield moves of -100, -50, +50 and +100 bp."""
+    price after parallel yield moves (SHOCKS_BP). A move down that would take the yield below 0% is left blank and said."""
     cu = str(cusip or "").strip().upper()
     if not cu:
         raise C.CompositeError("Click a bond's CUSIP in the table or the curve above (or type a CUSIP in the settings).")
@@ -441,9 +444,17 @@ def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
           f"| Clean price | {clean:,.3f} |", f"| Accrued interest | {acc:,.4f} |", f"| Dirty price | {clean + acc:,.3f} |",
           f"| Yield to maturity | {y * 100:.3f}% |", f"| Modified duration | {k['mod_duration']:.2f} |", f"| Convexity | {k['convexity']:.1f} |",
           f"| DV01 (per 100 par) | {k['dv01']:.4f} |", "", "| Yield move | Yield | Clean price | Change |", "|---:|---:|---:|---:|"]
-    for bp in (-100, -50, 50, 100):
+    below = []
+    for bp in SHOCKS_BP:
+        moved = round(y + bp / 10000, 9) + 0.0       # the solved yield is a hair off a round one: 2% less 200 bp is 0%, not -0%
+        if bp < 0 and moved < 0:
+            below.append(f"{bp:+d}")
+            md.append(f"| {bp:+d} bp | below 0% | – | – |")
+            continue
         p = BM.price(y + bp / 10000, coupon, settle, mat)[0] - acc
-        md.append(f"| {bp:+d} bp | {y * 100 + bp / 100:.3f}% | {p:,.3f} | {p - clean:+,.3f} |")
+        md.append(f"| {bp:+d} bp | {moved * 100:.3f}% | {p:,.3f} | {p - clean:+,.3f} |")
+    if below:
+        md += ["", f"{' and '.join(below) if len(below) < 3 else ', '.join(below)} bp would take the yield below 0%: no price shown."]
     out = {"content": "\n".join(md), "sources": [SOURCE_FINRA]}
     if y_in is None and p_in is None:
         out["as_of"] = str(r.get("last_trade_date") or "")[:10] or None
