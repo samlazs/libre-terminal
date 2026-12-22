@@ -366,16 +366,18 @@ REGION_OPTIONS = [{"label": "By listing", "value": "auto"}] + [{"label": v, "val
 REGION_OF = {**dict.fromkeys(("TO", "V", "CN", "NE"), "north_america"), "T": "japan", **dict.fromkeys(("AX", "HK", "NZ", "SI"), "asia_pacific_ex_japan"),
              **dict.fromkeys(("L", "IL", "DE", "F", "BE", "DU", "HM", "MU", "SG", "PA", "AS", "BR", "MI", "MC", "LS", "SW", "ST", "OL", "CO", "HE", "IR", "VI", "AT"), "europe"),
              **dict.fromkeys(("SA", "SN", "SS", "SZ", "PR", "BD", "NS", "BO", "JK", "KL", "MX", "WA", "QA", "SR", "JO", "KS", "KQ", "TW", "TWO", "BK", "IS", "AE", "CA"), "emerging")}
-INDEX_REGION = {**dict.fromkeys(US_INDICES, "america"), "^GSPTSE": "north_america", "^N225": "japan",
+INDEX_REGION = {**dict.fromkeys((*US_INDICES, "^SP500TR", "^OEX", "^MID", "^SP600", "^RUI", "^RUA"), "america"), "^GSPTSE": "north_america", "^N225": "japan",
                 **dict.fromkeys(("^STOXX50E", "^STOXX", "^GDAXI", "^FTSE", "^FCHI", "^IBEX", "^SSMI", "^AEX", "^OMX", "^OMXC25", "^OMXH25"), "europe"),
                 **dict.fromkeys(("^HSI", "^AXJO", "^STI"), "asia_pacific_ex_japan"), **dict.fromkeys(("^BVSP", "^MXX", "^KS11", "^TWII", "^BSESN", "^NSEI"), "emerging")}
 QUOTED_IN_USD = ("EUR", "GBP", "AUD", "NZD")       # Yahoo quotes these as XXXUSD=X; the others per dollar, as XXX=X
-MONTH_END_DAYS = 10                                # a month's last close this far before the month's end or more is no month-end price
+MONTH_END_DAYS = 12                                # a month's last close this far before the month's end or more is no month-end price (Lunar New Year: 10)
+FUND_TYPES = ("etf", "mutualfund")
 FRENCH_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html"
 
 
 def factor_source(region):
-    return C.src("Fama-French", f"five factors and momentum, monthly, {REGIONS.get(region, REGIONS['america'])} (Kenneth R. French data library)", FRENCH_URL)
+    where = f", {REGIONS[region]}" if region in REGIONS else ""
+    return C.src("Fama-French", f"five factors and momentum, monthly{where} (Kenneth R. French data library)", FRENCH_URL)
 
 
 def ols(y, columns):
@@ -466,6 +468,14 @@ def region_of(sym):
     return REGION_OF.get(s.rsplit(".", 1)[1]) if C.non_us_listing(s) else "america"
 
 
+def _by_listing(syms):
+    """({symbol: factor region of its listing, or None}, funds listed outside the U.S.). Such a fund's listing says nothing about
+    what it holds (London and Frankfurt list S&P 500 funds), so it has no region until one is chosen."""
+    meta = C._meta(syms) if any(C.non_us_listing(s) for s in syms) else {}
+    funds = [s for s in syms if C.non_us_listing(s) and (meta.get(s) or {}).get("type") in FUND_TYPES]
+    return {s: None if s in funds else region_of(s) for s in syms}, funds
+
+
 def _regressable(sym):
     return C.is_security(sym) or (str(sym).startswith("^") and not C.is_yield(sym) and sym != "^VIX") or sym in C.PRICE_ONLY
 
@@ -487,19 +497,22 @@ def _region(region):
 
 def _usd_returns(syms, first):
     """({symbol: monthly total return in dollars, percent}, {symbol: currency}, symbols left out for want of a currency or its
-    exchange rate) from the month `first` on."""
+    exchange rate, symbols without any price) from the month `first` on."""
     start = dt.date.fromisoformat(_month_shift(first, -1) + "-01")
     meta = C._meta(syms)
     major = {}
     for s in syms:
-        ccy = (meta.get(s) or {}).get("currency") or (None if C.non_us_listing(s) or s.startswith("^") and s not in US_INDICES else "USD")
+        ccy = (meta.get(s) or {}).get("currency") or (None if C.non_us_listing(s) or s.startswith("^") and region_of(s) != "america" else "USD")
         major[s] = C.MINOR_UNITS.get(ccy, (ccy, 1.0))[0]                               # pence move as pounds do
     pair = {c: f"{c}USD=X" if c in QUOTED_IN_USD else f"{c}=X" for c in set(major.values()) if c and c != "USD"}
     hist = C.history(syms + sorted(pair.values()), start) or {}
     divs = getattr(hist, "divs", {}) or {}
-    out, blind = {}, []
+    out, blind, empty = {}, [], []
     for s in syms:
         closes = [(d[:10], v) for d, v in hist.get(s) or [] if v and v > 0]
+        if not closes:
+            empty.append(s)
+            continue
         if C.is_security(s):
             closes = C.total_return(closes, divs.get(s))
         c = major[s]
@@ -518,7 +531,7 @@ def _usd_returns(syms, first):
             closes = [(d, v * by_month[ym][1]) for ym, (d, v) in sorted(last.items())
                       if ym in by_month and (_month_end(ym) - dt.date.fromisoformat(by_month[ym][0])).days < MONTH_END_DAYS]
         out[s] = monthly_returns(closes)
-    return out, major, blind
+    return out, major, blind, empty
 
 
 def exposure(returns_pct, factors, end, n):
@@ -545,18 +558,23 @@ def _lag_note(end):
     return f"Factors run to {_month_end(end):%B %Y}: the library publishes each month several weeks after it ends."
 
 
+MAX_ROWS = 20
+CHOOSE_HOLDINGS = "Choose the region of the stocks it holds."
 NO_DIVIDENDS = "price index, dividends not included, which lowers its alpha"
 
 
 def factor_exposures(symbols=FACTOR_DEFAULT, window="36M", region="auto", **_):
     """One row per symbol: its loading on each factor over the latest window, alpha, its t-statistic, R2 and the months used."""
     n, reg = _window(window), _region(region)
-    syms = C._syms(symbols or FACTOR_DEFAULT, 20) or C._syms(FACTOR_DEFAULT)
+    syms = C._syms(symbols or FACTOR_DEFAULT, 500) or C._syms(FACTOR_DEFAULT)
+    syms, beyond = syms[:MAX_ROWS], syms[MAX_ROWS:]
     good = [s for s in syms if _regressable(s)]
     if not good:
         raise C.CompositeError("Give stocks, funds or stock indices: currencies, futures, coins and yields are not set against stock factors.", kind="input")
-    regions = {s: region_of(s) if reg == "auto" else reg for s in good}
+    regions, funds = _by_listing(good) if reg == "auto" else (dict.fromkeys(good, reg), [])
     wanted = list(dict.fromkeys(r for r in regions.values() if r))
+    if not wanted and funds:
+        raise C.CompositeError(f"{', '.join(funds)}: a fund listed outside the U.S. is not matched to factors by its listing. {CHOOSE_HOLDINGS}", kind="input")
     if not wanted:
         raise C.CompositeError(f"The Fama-French library has no regional factors for {', '.join(good)}: choose a region.", kind="input")
     tables, failed = {}, None
@@ -571,7 +589,7 @@ def factor_exposures(symbols=FACTOR_DEFAULT, window="36M", region="auto", **_):
         raise failed
     first = min(_month_shift(max(t), 1 - n) for t in tables.values())
     asked = [s for s in good if regions[s] in tables]
-    rets, currency, blind = _usd_returns(asked, first)
+    rets, currency, blind, empty = _usd_returns(asked, first)
     rows, short, ends = [], [], []
     for s in syms:
         row = {"symbol": s, "region": REGIONS.get(regions.get(s), ""), **dict.fromkeys(FACTORS), "alpha": None, "alpha_t": None, "r2": None, "months": None, "to": None}
@@ -587,6 +605,8 @@ def factor_exposures(symbols=FACTOR_DEFAULT, window="36M", region="auto", **_):
             continue
         ends.append(end)
         row.update(_figures(fit), to=_month_end(end).isoformat())
+    if not ends and len(empty) == len(asked):
+        raise C.CompositeError(f"Yahoo Finance returned no prices for {', '.join(empty)}.", kind="not_covered")
     if not ends:
         raise C.CompositeError(f"None of these has {n} months of returns up to {_month_end(max(max(t) for t in tables.values())):%B %Y}, the latest month of the factors.", kind="not_covered")
     notes = [_lag_note(max(ends))]
@@ -595,17 +615,23 @@ def factor_exposures(symbols=FACTOR_DEFAULT, window="36M", region="auto", **_):
         notes.append(f"Returns in {', '.join(foreign)} are converted to U.S. dollars at each month's last rate, because every factor file is in dollars.")
     if short:
         notes.append(f"Left blank, months of returns out of the {n} needed: {', '.join(short)}.")
-    price = [s for s in rets if not C.is_security(s) and C.INDEX_BASIS.get(s) != "gross_tr"]
+    if empty:
+        notes.append(f"Left blank, Yahoo Finance returned no prices: {', '.join(empty)}.")
+    price = [s for s in rets if not C.is_security(s) and C.INDEX_BASIS.get(s) == "price"]
     if price:
         notes.append(f"{', '.join(price)}: {NO_DIVIDENDS}.")
     if blind:
         notes.append(f"Left blank, no currency or exchange rate just now: {', '.join(blind)}.")
-    no_region = [s for s in good if not regions[s]]
+    if funds:
+        notes.append(f"Left blank, funds listed outside the U.S., whose listing does not say what they hold (choose the region of their stocks): {', '.join(funds)}.")
+    no_region = [s for s in good if not regions[s] and s not in funds]
     if no_region:
         notes.append(f"Left blank, no regional factors for this listing (choose a region): {', '.join(no_region)}.")
     other = [s for s in syms if s not in good]
     if other:
         notes.append(f"Left blank, not a stock, fund or stock index: {', '.join(other)}.")
+    if beyond:
+        notes.append(f"Only the first {MAX_ROWS} symbols are shown. Left out: {', '.join(beyond[:10])}{f' and {len(beyond) - 10} more' if len(beyond) > 10 else ''}.")
     if reg == "auto":
         notes.append("The region follows the listing: a U.S.-listed fund of foreign stocks is set against U.S. factors unless you choose its region.")
     return {"results": rows, "as_of": _month_end(max(ends)).isoformat(), "sources": [*(factor_source(r) for r in tables), YAHOO_TOTAL], "notes": notes,
@@ -621,13 +647,20 @@ def factor_history(symbol="QQQ", window="36M", region="auto", range="10Y", **_):
         raise C.CompositeError(f"Choose a range: {', '.join(C.MONTHLY_RANGES)}.", kind="input")
     if not _regressable(sym):
         raise C.CompositeError("Give a stock, a fund or a stock index: currencies, futures, coins and yields are not set against stock factors.", kind="input")
-    reg = region_of(sym) if reg == "auto" else reg
+    by_listing = reg == "auto"
+    if by_listing:
+        regions, funds = _by_listing([sym])
+        if funds:
+            raise C.CompositeError(f"{sym} is a fund listed outside the U.S., and its listing does not say what it holds. {CHOOSE_HOLDINGS}", kind="input")
+        reg = regions[sym]
     if not reg:
         raise C.CompositeError(f"The Fama-French library has no regional factors for {sym}: choose a region.", kind="input")
     table = factor_table(reg)
     end = max(table)
     show = min(table) if rng == "MAX" else max(min(table), _month_shift(end, 1 - 12 * C.RANGE_YEARS[rng]))
-    rets, currency, blind = _usd_returns([sym], _month_shift(show, 1 - n))
+    rets, currency, blind, empty = _usd_returns([sym], _month_shift(show, 1 - n))
+    if empty:
+        raise C.CompositeError(f"Yahoo Finance returned no prices for {sym}.", kind="not_covered")
     if blind:
         raise C.CompositeError(f"{sym}: no currency or exchange rate just now, so its returns cannot be put in dollars.", kind="upstream")
     months, m = [], show
@@ -664,8 +697,12 @@ def factor_history(symbol="QQQ", window="36M", region="auto", range="10Y", **_):
     notes = [_lag_note(end)]
     if currency[sym] != "USD":
         notes.append(f"Returns in {currency[sym]} are converted to U.S. dollars at each month's last rate, because every factor file is in dollars.")
-    if not C.is_security(sym) and C.INDEX_BASIS.get(sym) != "gross_tr":
+    if by_listing and (C._meta([sym]).get(sym) or {}).get("type") in FUND_TYPES:
+        notes.append(f"{sym} is set against the factors of its listing, {REGIONS[reg]}: for a fund of foreign stocks choose the region of what it holds.")
+    if not C.is_security(sym) and C.INDEX_BASIS.get(sym) == "price":
         notes.append(f"{sym}: {NO_DIVIDENDS}.")
+    if have[0]:
+        notes.append(f"The line starts in {_month_end(months[0]):%B %Y}: before that there are not {n} months of returns in a row.")
     if any(f is None for f in fits):
         notes.append("The line breaks where a month of the window has no month-end price.")
     return {"data": traces, "layout": lay, "as_of": day.isoformat(), "sources": [factor_source(reg), YAHOO_TOTAL], "notes": notes, "convention": _factor_convention(n),
@@ -676,7 +713,12 @@ def factor_history(symbol="QQQ", window="36M", region="auto", range="10Y", **_):
 
 def static_sources(name, p):
     if name in ("factor_exposures", "factor_history"):
-        reg = str((p or {}).get("region") or "auto").lower()
+        p = p or {}
+        reg = str(p.get("region") or "auto").lower()
+        if reg == "auto":
+            asked = C._syms(p.get("symbols") or FACTOR_DEFAULT, MAX_ROWS) if name == "factor_exposures" else C._syms(p.get("symbol") or "QQQ", 1)
+            found = list(dict.fromkeys(r for r in map(region_of, asked) if r))
+            return [*(factor_source(r) for r in found or [None]), YAHOO_TOTAL]
         return [factor_source(reg), YAHOO_TOTAL]
     if name == "fx_rate_diff":
         return fx_sources(str((p or {}).get("pair") or "EURUSD").upper())

@@ -69,6 +69,9 @@ check(r.monthly_returns([("2026-01-15", 90.0), ("2026-01-30", 100.0), ("2026-02-
       == {"2026-02": (110 / 100 - 1) * 100, "2026-06": (117 / 130 - 1) * 100}, "last closes of neighbouring months; March stops on the 12th, so neither it nor April and May has a return")
 check([r.region_of(s) for s in ("QQQ", "BRK-B", "BRK.B", "SAP.DE", "7203.T", "RY.TO", "0700.HK", "005930.KS", "TEVA.TA", "^GDAXI", "^GSPC")]
       == ["america"] * 3 + ["europe", "japan", "north_america", "asia_pacific_ex_japan", "emerging", None, "europe", "america"], "factor region by listing")
+check(r.region_of("^SP500TR") == r.region_of("^MID") == "america" and c.INDEX_BASIS["^SP500TR"] == "gross_tr", "U.S. indices; the total return one is not called a price index")
+# Taiwan's last session before the Lunar New Year of 2009 was 21 January, ten days before the month's end
+check(set(r.monthly_returns([("2008-12-31", 100.0), ("2009-01-21", 95.0), ("2009-02-27", 101.0)])) == {"2009-01", "2009-02"}, "a long holiday is still a month's end")
 check(set(r.REGION_OF.values()) | set(r.INDEX_REGION.values()) <= set(r.REGIONS), "every listing leads to a region the library has")
 
 LOADING = {"mkt": 1.2, "smb": -0.3, "hml": 0.45, "rmw": 0.1, "cma": -0.6, "mom": 0.25}
@@ -108,6 +111,7 @@ def world(last, asked):
     yen = {ym: 1 / (150 + 10 * math.cos(i)) for i, ym in enumerate(months)}
     young = {ym: v for ym, v in model.items() if ym > r._month_shift(last, -20)}
     prices = {"AAA": closes_of(model), "SAP.DE": closes_of(model, eur), "7203.T": closes_of(model, yen), "NEW": closes_of(young), "^GSPC": closes_of(model),
+              "FUND.L": closes_of(model), "EWG": closes_of(model), "^SP500TR": closes_of(model),
               "EURUSD=X": [(d, eur[d[:7]]) for d, _ in closes_of(model)], "JPY=X": [(d, 1 / yen[d[:7]]) for d, _ in closes_of(model)]}
 
     def api(base, path, **p):
@@ -118,7 +122,7 @@ def world(last, asked):
         return [{"date": ym + "-01", "mkt_rf": f["mkt"], **{k: f[k] for k in ("smb", "hml", "rmw", "cma", "rf")}} for ym, f in table.items()]
     currency = {"SAP.DE": "EUR", "7203.T": "JPY"}
     return api, lambda syms, start, interval="1d": c.PriceHistory({s: [x for x in prices.get(s, []) if x[0] >= start.isoformat()] for s in syms}), \
-        lambda syms: {s: {"currency": currency.get(s, "USD")} for s in syms}
+        lambda syms: {s: {"currency": currency.get(s, "USD"), "type": "etf" if s in ("FUND.L", "EWG") else "index" if s.startswith("^") else "equity"} for s in syms}
 
 
 def ask(view, last="2026-10", **params):
@@ -161,7 +165,23 @@ check(out["results"][0]["region"] == "Developed markets" and {g for g, _ in aske
 check(fails("factor_exposures", symbols="EURUSD=X,GC=F") == "input" and fails("factor_exposures", symbols="AAA", window="7M") == "input"
       and fails("factor_exposures", symbols="AAA", region="mars") == "input" and fails("factor_exposures", symbols="NEW") == "not_covered", "refusals name their kind")
 
+# a fund listed outside the U.S. says nothing of what it holds: no region is guessed
+out, _ = ask("factor_exposures", symbols="AAA,FUND.L,GONE,^SP500TR")
+rows, notes = {x["symbol"]: x for x in out["results"]}, " ".join(out["notes"])
+check(rows["FUND.L"]["mkt"] is None and rows["FUND.L"]["region"] == "" and "choose the region of their stocks): FUND.L" in notes, "a London-listed fund is left blank and named")
+check(rows["GONE"]["mkt"] is None and "returned no prices: GONE" in notes and "months of returns out of" not in notes, "no prices is not a short history")
+check(rows["^SP500TR"]["alpha"] == 2.4 and "price index" not in notes, "a total return index is not called a price index")
+out, asked = ask("factor_exposures", symbols="FUND.L", region="america")
+check(out["results"][0]["mkt"] == 1.2 and {g for g, _ in asked} == {"america"}, "with a region chosen the fund is measured")
+check(fails("factor_exposures", symbols="FUND.L") == "input" and fails("factor_history", symbol="FUND.L") == "input" and fails("factor_history", symbol="GONE") == "not_covered"
+      and fails("factor_exposures", symbols="GONE") == "not_covered", "alone: refused with what to do")
+out, _ = ask("factor_history", symbol="EWG", range="3Y")
+check(any("EWG is set against the factors of its listing, U.S." in x for x in out["notes"]), "a U.S.-listed fund is told whose factors it has")
+out, _ = ask("factor_exposures", symbols=",".join(["AAA"] + [f"X{i}" for i in range(20)]))
+check(len(out["results"]) == 20 and any("Left out: X19." in x for x in out["notes"]), "symbols beyond the twentieth are named")
+
 out, _ = ask("factor_history", symbol="AAA", range="3Y")
+check(any("The line starts in January 2024" in x for x in out["notes"]), "a line shorter than the range says why")
 check(len(out["data"]) == 8 and out["data"][0]["x"][-1] == "2026-10-31" and all(abs(v - 1.2) < 1e-9 for v in out["data"][0]["y"]) and out["data"][0]["name"] == "Market +1.20",
       "the market loading is 1.2 in every window")
 # 69 usable months (February 2021 on) and the 36th of them is January 2024; the 3-year range starts in November 2023
@@ -175,4 +195,5 @@ check_as_of("factor_history", out, "2026-06-30", "factors to June")
 covered("factor_history", "eur", out)
 check(fails("factor_history", symbol="TEVA.TA") == "input" and fails("factor_history", symbol="NEW") == "not_covered" and fails("factor_history", symbol="AAA", range="2D") == "input", "history: refusals")
 check([x["name"] for x in r.static_sources("factor_history", {"region": "europe"})] == ["Fama-French", "Yahoo Finance"], "sources named without a request")
+check([["Europe" in x["detail"] for x in r.static_sources("factor_history", p)] for p in ({"symbol": "ALPHA.AT"}, {"symbol": "QQQ"})] == [[True, False], [False, False]], "an error cites the region's own file")
 done("test_risk")
