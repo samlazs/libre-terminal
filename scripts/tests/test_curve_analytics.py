@@ -17,8 +17,8 @@ from dashboards import layouts
 TODAY = "2026-12-22"
 # 21 December 2026 (UK the 17th, Canada the 18th), as published
 LAST = {"US": ("2026-12-21", {1: 4.76, 2: 4.86, 3: 4.86, 5: 4.86, 7: 4.93, 10: 5.02, 20: 5.44, 30: 5.41}),
-        "DE": ("2026-12-21", {1: 3.01, 2: 3.04, 4: 3.00, 5: 3.01, 9: 3.22, 10: 3.28, 25: 3.71, 30: 3.76}),
-        "UK": ("2026-12-17", {1: 4.292686, 2: 4.482757, 3: 4.552549, 5: 4.65061, 7: 4.78971, 10: 5.040204, 25: 5.679498, 30: 5.64798}),
+        "DE": ("2026-12-21", {1: 3.01, 2: 3.04, 4: 3.00, 5: 3.01, 9: 3.22, 10: 3.28, 29: 3.76, 30: 3.76}),
+        "UK": ("2026-12-17", {1: 4.292686, 2: 4.482757, 4: 4.5986, 5: 4.65061, 9: 4.9560, 10: 5.040204, 29: 5.6620, 30: 5.64798}),
         "CA": ("2026-12-18", {2: 3.25, 3: 3.32, 5: 3.39, 7: 3.49, 10: 3.69, 30: 4.13}),
         "JP": ("2026-12-21", {1: 1.76, 2: 1.871, 4: 2.056, 5: 2.149, 9: 2.602, 10: 2.744, 25: 3.969, 30: 3.977})}
 
@@ -33,15 +33,17 @@ us, de, uk, ca, jp = (LAST[k][1] for k in ("US", "DE", "UK", "CA", "JP"))
 yrs = {k: CA.CURVES[k].years for k in CA.CURVES}
 check(near(CA.roll_bp(us, yrs["US"], 10, 1), 3.0), "9Y between 7Y and 10Y: 4.93 + 2/3 x 0.09 = 4.99, so 5.02 - 4.99 = 3 bp")
 check(near(CA.roll_bp(us, yrs["US"], 30, 1), -0.3) and near(CA.roll_bp(de, yrs["DE"], 10, 1), 6.0) and near(CA.roll_bp(jp, yrs["JP"], 10, 0.25), 3.55), "30Y towards 20Y; a published 9Y as it is; 9.75Y")
+check(CA.roll_bp(de, yrs["DE"], 30, 1) == 0 and near(CA.roll_bp(uk, yrs["UK"], 30, 1), -1.402) and near(CA.roll_bp(uk, yrs["UK"], 5, 1), 5.201), "a maturity the publisher gives (4Y, 9Y, 29Y) is never replaced by a line")
 check(CA.roll_bp(ca, yrs["CA"], 2, 1) is None and near(CA.roll_bp(ca, yrs["CA"], 5, 1), 3.5), "Canada has nothing below 2Y; 5Y between 3Y and 5Y")
-check(CA.roll_bp({5: 3.01, 2: 3.04}, yrs["DE"], 5, 1) is None and CA.neighbours(yrs["DE"], 24) == (10, 25, 14 / 15), "a published maturity that is missing is not bridged by the next one")
+check(CA.roll_bp({5: 3.01, 2: 3.04}, yrs["DE"], 5, 1) is None and CA.neighbours(yrs["DE"], 24) == (10, 29, 14 / 19), "a published maturity that is missing is not bridged by the next one")
 # semiannual par bond, 9 years left at 5.02%: (1 - 1.0251^-18) / 0.0502 = 7.1705; 26 bp / 7.1705 = 3.626
 check(near(CA.duration("par", 9, 5.02), 7.1705) and near(CA.carry_bp(us, 10, 1, "par"), 3.626, 2e-3), "carry at 10Y over the 1Y yield")
-check(CA.duration("par", 9, 0) == 9 and near(CA.duration("par", 1, -0.5), 1.00376, 1e-5) and CA.duration("continuous", 9, 5) == 9 and near(CA.duration("annual", 9, 3.28), 8.71418), "durations")
-check(near(CA.carry_bp(uk, 10, 1, "continuous"), 8.3058) and CA.carry_bp(ca, 10, 1, "par") is None, "UK: 74.75 bp / 9; Canada has no 1Y")
+check(CA.duration("par", 9, 0) == 9 and near(CA.duration("par", 1, -0.5), 1.00376, 1e-5) and CA.duration("zero", 9, 5) == 9, "durations")
+# annual compounding, 10Y at 3.28% funded at 3.01%: (1.0328^10 / 1.0301)^(1/9) - 1 = 3.3100%, 3 bp over 3.28%
+check(near(CA.carry_bp(de, 10, 1, "zero"), 3.0, 1e-9) and near(((1.0328 ** 10 / 1.0301) ** (1 / 9) - 1.0328) * 1e4, 3.0, 5e-3), "German carry is the forward premium, not that times 1.0328")
+check(near(CA.carry_bp(uk, 10, 1, "zero"), 8.3058) and CA.carry_bp(ca, 10, 1, "par") is None, "UK: 74.75 bp / 9; Canada has no 1Y")
 # zero-coupon, continuous: roll-down + carry = one-year forward 9Y rate - today's 9Y rate
-nine = uk[7] + 2 / 3 * (uk[10] - uk[7])
-check(near(CA.roll_bp(uk, yrs["UK"], 10, 1) + CA.carry_bp(uk, 10, 1, "continuous"), ((10 * uk[10] - uk[1]) / 9 - nine) * 100, 1e-9), "their sum is the forward premium")
+check(near(CA.roll_bp(uk, yrs["UK"], 10, 1) + CA.carry_bp(uk, 10, 1, "zero"), ((10 * uk[10] - uk[1]) / 9 - uk[9]) * 100, 1e-9), "their sum is the forward premium")
 
 # 260 weekdays alternating +1 and -1, then 3: mean 3/261, sum of squares 269 - 9/261, over 260; z = 2.98851 / 1.01710 = 2.9383
 days = [d.isoformat() for i in range(800) if (d := dt.date(2024, 10, 13) + dt.timedelta(days=i)).weekday() < 5 and d <= dt.date(2026, 12, 21)]
@@ -56,14 +58,16 @@ check(CA.change(wave, "1W") == 3.0 - wave[-6][1] and CA.change([["2026-11-01", 1
 
 
 # ================================================================ the views
-def history(cc, n, start, last_only=False):
+def history(cc, n, start):
     """Three years and more in which every yield sways by 1 bp a day, ending on the published figures."""
     end, at = LAST[cc]
+    end = STOP.get((cc, n), end)
     src = {"US": "treasury", "DE": "bbsis", "UK": "boe", "CA": "boc", "JP": "mof"}[cc]
     rows = [Observation(d, round(at[n] + (0 if d == end else 0.01 * (i % 2) * (n % 7)), 6)) for i, d in enumerate(ALL) if start <= d <= end]
     return YieldSeries(YieldKey(src, CA.CURVES[cc].convention, cc, n), tuple(rows))
 
 
+STOP = {}
 ALL = [d.isoformat() for i in range(1500) if (d := dt.date(2022, 12, 1) + dt.timedelta(days=i)).weekday() < 5]
 
 
@@ -73,7 +77,7 @@ def ask(view, broken=None, **params):
     def series(cc, n, start, end):
         if e := (broken or {}).get((cc, n)) or (broken or {}).get(cc):
             raise e
-        return history(cc, n, start)
+        return [history(cc, n, start)]
     with patch.object(CA, "_series", side_effect=series):
         return c.dispatch(view, dict(params, today=params.get("today", TODAY)))
 
@@ -92,7 +96,7 @@ check_as_of("curve_carry", out, "2026-12-21", "five curves")
 by = {(r["country"], r["maturity"]): r for r in out["results"]}
 a, g, k = by["United States", "10Y"], by["Germany", "10Y"], by["Canada", "10Y"]
 check((a["roll_12m_bp"], a["carry_12m_bp"], a["total_12m_bp"]) == (3.0, 3.6, 6.6), f"U.S. 10Y ({a})")
-check((g["roll_12m_bp"], g["carry_12m_bp"], g["total_12m_bp"]) == (6.0, 3.1, 9.1) and g["yield_pct"] == 3.28, f"Germany: 27 bp / (9 / 1.0328) = 3.1 ({g})")
+check((g["roll_12m_bp"], g["carry_12m_bp"], g["total_12m_bp"]) == (6.0, 3.0, 9.0) and g["yield_pct"] == 3.28, f"Germany: 27 bp / 9 ({g})")
 check(k["roll_12m_bp"] == 6.7 and k.get("carry_12m_bp") is None and k.get("total_12m_bp") is None and by["Canada", "2Y"].get("roll_12m_bp") is None and by["Canada", "2Y"]["yield_pct"] == 3.25
       and any("start at 2 years" in n for n in out["notes"]), "Canada: said, not filled from another curve")
 check(near(by["Japan", "30Y"]["roll_12m_bp"], 0.2, 0.05) and isinstance(by["Japan", "30Y"]["roll_z_3y"], float), "Japan 30Y: 0.8 bp over five years, a fifth of it")
@@ -106,6 +110,17 @@ out = ask("curve_carry", {"US": slow, "DE": slow, "JP": slow})
 check_as_of("curve_carry", out, "2026-12-18", "Canada is the newest")
 out = ask("curve_carry", today="2027-01-20")
 check(any(n.startswith("Older data than usual: United States (2026-12-21)") for n in out["notes"]), "a feed that stopped is named")
+STOP["CA", 30] = "2026-08-31"
+out = ask("curve_butterflies")
+check_as_of("curve_butterflies", out, "2026-12-21", "Canada's long benchmark stopped")
+check(any(n == "Older data than usual: Canada 2s10s30s (2026-08-31)." for n in out["notes"]), f"the row that is behind is named, its country's others are not ({out['notes']})")
+STOP.clear()
+busy = c.CompositeError("slow down", kind="rate_limited", retry_after=30)
+try:
+    ask("curve_rv_history", {("CA", 5): busy}, country="canada")
+    check(False, "a leg is missing")
+except c.CompositeError as e:
+    check(e.kind == "rate_limited" and e.retry_after == 30, "one figure without a leg: the leg's own failure")
 for view in ("curve_butterflies", "curve_carry", "curve_rv_history"):
     try:
         ask(view, dict.fromkeys(CA.CURVES, slow))
@@ -122,7 +137,7 @@ check([t.get("yaxis") for t in out["data"]].count("y2") == 1 and all(v is not No
 out = ask("curve_rv_history", country="ca", measure="fly_2s10s30s")
 check_as_of("curve_rv_history", out, "2026-12-18", "Canada")
 check(out["summary"]["latest_bp"] == 0.0 and out["controls"]["range"] == "3Y" and any("single bonds" in n for n in out["notes"]), "Canada's benchmarks")
-check(CA.needed("US", "roll_10y") == (7, 10) and CA.needed("DE", "roll_30y") == (25, 30) and CA.needed("CA", "roll_2y") == () and CA.needed("UK", "fly_2s5s10s") == (2, 5, 10), "only the maturities a figure needs")
+check(CA.needed("US", "roll_10y") == (7, 10) and CA.needed("DE", "roll_30y") == (29, 30) and CA.needed("CA", "roll_2y") == () and CA.needed("UK", "fly_2s5s10s") == (2, 5, 10), "only the maturities a figure needs")
 check(CA._gaps(["2002-02-18", "2006-02-09"], [1, 2]) == (["2002-02-18", "2006-02-09", "2006-02-09"], [1, None, 2]), "a line is broken over years without the maturity")
 refused("curve_rv_history", {"country": "canada", "measure": "roll_2y"}, "not_covered")
 refused("curve_rv_history", {"country": "france"}, "input")
@@ -149,6 +164,33 @@ with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(yield_store, "to
         patch.object(bundesbank, "spots", return_value=rows) as one:
     curve = CA.load({"DE": yrs["DE"]}, "2025-12-01", dt.date(2026, 12, 22))["DE"]
 check(one.call_count == 1 and sorted(curve.days) == ["2025-12-30", "2026-12-21"] and curve.days["2026-12-21"][10] == 3.1, f"eight maturities and two years, one request ({one.call_count})")
+
+# 25 years and more start in August 2000: nothing is asked before, so what is saved is served when the Bundesbank is down
+c.reset_runtime_caches()
+rows = {n: [Observation(d, 3.0) for d in ("2000-08-01", "2000-12-29")] for n in yrs["DE"]}
+with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(yield_store, "today", lambda: dt.date(2026, 12, 22)):
+    with patch.object(yield_store, "HISTORY", yield_store.YieldStore()), patch.object(bundesbank, "spots", return_value=rows) as one:
+        CA._series("DE", 30, "1999-01-01", "2000-12-31")
+        check(one.call_args.args[1] == "2000-08-01", f"from the first session of that maturity ({one.call_args.args[1:]})")
+    c.reset_runtime_caches()
+    with patch.object(yield_store, "HISTORY", yield_store.YieldStore()), patch.object(bundesbank, "spots", side_effect=slow):
+        check(len(CA._series("DE", 30, "1999-01-01", "2000-12-31")[0].rows) == 2, "from disk")
+# the U.S. 30-year hole is never asked of anyone
+asked = []
+
+
+def us30(symbol, lo, hi, **_):
+    asked.append((symbol, lo, hi))
+    return YieldSeries(YieldKey("treasury", "par", "US", int(symbol[8:-1])), tuple(Observation(d, 5.0) for d in ("2002-02-15", "2006-02-09") if lo <= d <= hi))
+
+
+with patch.object(CA, "load_yield", side_effect=us30):
+    got = CA.load({"US": (10, 30)}, "2001-01-01", dt.date(2026, 12, 22))["US"]
+    check(sorted(asked) == [("YIELD:US10Y", "2001-01-01", "2026-12-23"), ("YIELD:US30Y", "2001-01-01", "2002-02-15"), ("YIELD:US30Y", "2006-02-09", "2026-12-23")] and
+          sorted(d for d, at in got.days.items() if 30 in at) == ["2002-02-15", "2006-02-09"], f"nothing between ({asked})")
+    asked.clear()
+    CA._series("US", 30, "2004-01-01", "2026-12-23")
+    check(asked == [("YIELD:US30Y", "2006-02-09", "2026-12-23")], "a start inside the hole")
 
 # ================================================================ wiring
 cards = xwidgets.widgets()

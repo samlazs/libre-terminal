@@ -27,14 +27,14 @@ class Basis:
     convention: str
     label: str                      # said on the card
     years: tuple                    # maturities read, no more than the figures need
-    kind: str                       # how the price moves with the yield: "par" (semiannual), "annual" or "continuous" zero-coupon
+    kind: str                       # "par" (semiannual coupons) or "zero"
     feed: str                       # curve_sources code
 
 
 CURVES = {
     "US": Basis("official", "par", "Par yields", (1, 2, 3, 5, 7, 10, 20, 30), "par", "treasury"),
-    "DE": Basis("bbsis", "zero-coupon", "Zero-coupon (Svensson)", (1, 2, 4, 5, 9, 10, 25, 30), "annual", "buba"),
-    "UK": Basis("official", "zero-coupon", "Zero-coupon (fitted)", (1, 2, 3, 5, 7, 10, 25, 30), "continuous", "boe"),
+    "DE": Basis("bbsis", "zero-coupon", "Zero-coupon (Svensson)", (1, 2, 4, 5, 9, 10, 29, 30), "zero", "buba"),
+    "UK": Basis("official", "zero-coupon", "Zero-coupon (fitted)", (1, 2, 4, 5, 9, 10, 29, 30), "zero", "boe"),
     "CA": Basis("official", "bond yields", "Benchmark bonds", (2, 3, 5, 7, 10, 30), "par", "boc"),
     "JP": Basis("official", "bond yields", "Constant maturity", (1, 2, 4, 5, 9, 10, 25, 30), "par", "mof"),
 }
@@ -48,7 +48,9 @@ FUNDING = 1                         # years: the point of the same curve a posit
 DEFAULT_RANGE = "3Y"
 FIRST_DAY = "1999-01-01"
 MIN_SHARE = 0.85                    # of a window's weekdays that need a figure: holidays take up to 7%
-BREAK_DAYS = 21                     # a line is broken over a longer hole (no 30-year Treasury yield from 2002 to 2006)
+BREAK_DAYS = 21                     # a line is broken over a longer hole
+# The Treasury published no 30-year yield between these sessions. H.15 fills part of the hole on another footing: it is not used here.
+US30_LAST, US30_AGAIN = "2002-02-15", "2006-02-09"
 
 
 # ---------------------------------------------------------------- arithmetic, one curve at a time
@@ -79,13 +81,10 @@ def roll_bp(at, years, n, horizon):
 
 
 def duration(kind, years, pct):
-    """Percent of price lost per point of yield, for a bond of `years` left."""
+    """Points of return lost over the period per point the yield has risen at its end, with `years` left then. A par bond: its
+    modified duration, as its coupons are paid out. A zero: its years, as its price has grown by the yield meanwhile."""
     y = pct / 100
-    if kind == "continuous":
-        return years
-    if kind == "annual":
-        return years / (1 + y)
-    return years if abs(y) < 1e-9 else (1 - (1 + y / 2) ** (-2 * years)) / y         # semiannual par bond
+    return years if kind == "zero" or abs(y) < 1e-9 else (1 - (1 + y / 2) ** (-2 * years)) / y
 
 
 def carry_bp(at, n, horizon, kind):
@@ -134,17 +133,17 @@ def change(points, period, slack=6):
 
 # ---------------------------------------------------------------- the saved curves
 class Curve:
-    """One country's daily yields by maturity, all from its Basis."""
+    """One country's daily yields by maturity, all from its Basis. errors: the maturities that did not answer."""
 
-    def __init__(self, cc, series):
-        self.cc, self.basis = cc, CURVES[cc]
+    def __init__(self, cc, series, errors=()):
+        self.cc, self.basis, self.errors = cc, CURVES[cc], tuple(errors)
         self.days, self.feeds = {}, []
-        for n, s in series.items():
-            for part in getattr(s, "segments", ()) or [s]:
-                if part.key.source not in self.feeds:
+        for n, runs in series.items():
+            for part in (p for s in runs for p in getattr(s, "segments", ()) or [s]):
+                if part.rows and part.key.source not in self.feeds:
                     self.feeds.append(part.key.source)
-            for r in s.rows:
-                self.days.setdefault(r.date, {})[n] = r.yield_pct
+                for r in part.rows:
+                    self.days.setdefault(r.date, {})[n] = r.yield_pct
 
     def fly(self, name):
         s, b, l = FLIES[name]
@@ -172,18 +171,22 @@ def curve_source(cc, code=None):
 
 def _german(key, start, end):
     """All maturities in one request, shared by the threads that read them."""
-    years = CURVES["DE"].years
+    years, first = CURVES["DE"].years, bundesbank.first_day(key)
 
     def load(k, lo, hi):
         return C.cached(("bbsis", years, lo, hi), 300, lambda: bundesbank.spots(years, lo, hi))[k.tenor]
-    return yield_store.HISTORY.history(key, start, end, _batch_years(load, end, "1997-08-07"))
+    return yield_store.HISTORY.history(key, max(start, first), end, _batch_years(load, end, first))
 
 
 def _series(cc, n, start, end):
+    """One maturity's daily yields: a list of runs of sessions, oldest first."""
     b = CURVES[cc]
     if cc == "DE":
-        return _german(YieldKey(b.source, b.convention, cc, n), start, end)
-    return load_yield(f"YIELD:{cc}{n}Y", start, end, source=b.source, convention=b.convention)
+        return [_german(YieldKey(b.source, b.convention, cc, n), start, end)]
+    spans = [(start, end)]
+    if (cc, n) == ("US", 30) and start < US30_AGAIN:
+        spans = [(start, US30_LAST)] * (start <= US30_LAST) + [(US30_AGAIN, end)]
+    return [load_yield(f"YIELD:{cc}{n}Y", lo, hi, source=b.source, convention=b.convention) for lo, hi in spans]
 
 
 def needed(cc, measure):
@@ -213,22 +216,36 @@ def load(wanted, start, today):
     out = {}
     for cc in wanted:
         mine = {n: s for (c, n), s in got.items() if c == cc}
-        good = {n: s for n, s in mine.items() if not isinstance(s, C.CompositeError) and s.rows}
-        out[cc] = Curve(cc, good) if good else next((s for s in mine.values() if isinstance(s, C.CompositeError)),
-                                                    C.CompositeError(f"No yields since {start}.", kind="not_covered"))
+        errors = [s for s in mine.values() if isinstance(s, C.CompositeError)]
+        good = {n: s for n, s in mine.items() if not isinstance(s, C.CompositeError) and any(run.rows for run in s)}
+        out[cc] = Curve(cc, good, errors) if good else errors[0] if errors else C.CompositeError(f"No yields since {start}.", kind="not_covered")
     return out
 
 
 def _all(today):
     """Every curve, with three years and a little more."""
-    today = dt.date.fromisoformat(str(today)[:10]) if today else C._today()
     start = (C.horizon_date(today, "3Y") - dt.timedelta(days=45)).isoformat()
     curves = load({cc: b.years for cc, b in CURVES.items()}, start, today)
     good = [c for c in curves.values() if isinstance(c, Curve)]
     if not good:
         raise next(iter(curves.values()))
-    late = [f"{C.COUNTRIES[COUNTRY_KEYS[c.cc]][0]} ({max(c.days)})" for c in good if is_late(c.basis.feed, COUNTRY_KEYS[c.cc], max(c.days), today)]
-    return curves, good, [f"Older data than usual: {', '.join(late)}."] if late else []
+    return curves, good
+
+
+def _day(today):
+    return dt.date.fromisoformat(str(today)[:10]) if today else C._today()
+
+
+def _late(rows, what, today):
+    """A note naming the rows whose session is further behind than their publisher usually is."""
+    late = {}
+    for r in rows:
+        cc = BY_COUNTRY[r["key"]]
+        if r.get("date") and is_late(CURVES[cc].feed, r["key"], r["date"], today):
+            late.setdefault((r["country"], r["date"]), []).append(r[what])
+    each = sum(r["key"] == rows[0]["key"] for r in rows)
+    named = [f"{country}{'' if len(which) == each else ' ' + ', '.join(which)} ({day})" for (country, day), which in late.items()]
+    return [f"Older data than usual: {'; '.join(named)}."] if named else []
 
 
 def _r(v, digits=1):
@@ -236,7 +253,7 @@ def _r(v, digits=1):
 
 
 def _head(cc):
-    return {"country": C.COUNTRIES[COUNTRY_KEYS[cc]][0], "basis": CURVES[cc].label}
+    return {"key": COUNTRY_KEYS[cc], "country": C.COUNTRIES[COUNTRY_KEYS[cc]][0], "basis": CURVES[cc].label}
 
 
 def _z(points, rows):
@@ -250,7 +267,8 @@ ONE_BASIS = ("Each curve keeps its own convention (see Basis): compare z-scores 
 
 def curve_butterflies(today=None, **_):
     """One row per country and butterfly."""
-    curves, good, notes = _all(today)
+    today = _day(today)
+    curves, good = _all(today)
     rows = []
     for cc, curve in curves.items():
         for name, legs in FLIES.items():
@@ -268,14 +286,15 @@ def curve_butterflies(today=None, **_):
         raise C.CompositeError("No country has the maturities a butterfly needs.", kind="upstream")
     return {"results": rows, "as_of": max(dates), "sources": C.uniq_sources(s for c in good for s in c.sources), "notes": [
         "Positive: the middle maturity yields more than the average of the two wings, so it is cheap to them. A high z-score is a belly cheaper than its own "
-        "recent past; it is not a forecast.", ONE_BASIS, *notes],
+        "recent past; it is not a forecast.", ONE_BASIS, *_late(rows, "structure", today)],
         "convention": "Butterfly = 2 x middle yield - short yield - long yield, basis points. z = (latest - average) / sample standard deviation of the "
                       "daily figures of the last 1 or 3 years, the latest included"}
 
 
 def curve_carry(today=None, **_):
     """One row per country and maturity: roll-down, carry and their sum over 3 and 12 months."""
-    curves, good, notes = _all(today)
+    today = _day(today)
+    curves, good = _all(today)
     rows = []
     for cc, curve in curves.items():
         for n in POINTS:
@@ -299,9 +318,9 @@ def curve_carry(today=None, **_):
         "An estimate that supposes the curve does not move, not a forecast. Total: how far the yield may rise over the period before the position earns less than its funding.",
         "Funding is the same curve's 1-year yield, for 3 months too: real funding is a repo rate, which can differ by many basis points.",
         "Canada: the published benchmarks start at 2 years, so no carry and no 2-year roll-down; they are single bonds whose maturities drift, and 30Y is the long benchmark.",
-        "Between two published maturities the curve is taken as a straight line: a rough guide at 30Y, where the next one is 20Y (U.S.) or 10Y (Canada).", ONE_BASIS, *notes],
+        "Between the whole-year maturities a publisher gives, the curve is taken as a straight line: always so for 3 months, and a rough guide at 30Y where the next one is 20Y (U.S.), 25Y (Japan) or 10Y (Canada).", ONE_BASIS, *_late(rows, "maturity", today)],
         "convention": "Basis points of yield. Roll-down = yield at the maturity - yield 3 or 12 months shorter on the same curve. Carry = (yield - 1-year yield) x "
-                      "period / modified duration left. z-scores: 12-month roll-down against its own last 1 or 3 years of daily figures"}
+                      "period / modified duration left (zero-coupon curves: years left). z-scores: 12-month roll-down against its own last 1 or 3 years of daily figures"}
 
 
 def _gaps(x, y):
@@ -331,15 +350,17 @@ def curve_rv_history(country="united_states", measure="fly_2s5s10s", range=DEFAU
     name, years = C.COUNTRIES[COUNTRY_KEYS[cc]][0], needed(cc, m)
     if not years:
         raise C.CompositeError(f"{name}: the published curve has no maturity below {m[5:-1]} years to roll down to.", kind="not_covered")
-    today = dt.date.fromisoformat(str(today)[:10]) if today else C._today()
+    today = _day(today)
     show = FIRST_DAY if rng == "MAX" else C.horizon_date(today, rng).isoformat()
     start = max(FIRST_DAY, (C.horizon_date(dt.date.fromisoformat(show), "1Y") - dt.timedelta(days=45)).isoformat())
     curve = load({cc: years}, start, today)[cc]
     if not isinstance(curve, Curve):
         raise curve
+    if curve.errors:
+        raise curve.errors[0]
     points = curve.measure(m)
     if not points or points[-1][0] < show:
-        raise C.CompositeError(f"{name}: a maturity this figure needs did not answer.", kind="upstream")
+        raise C.CompositeError(f"{name}: a maturity this figure needs has no yield since {show}.", kind="upstream")
     stats = rolling(points, "1Y")
     kept = [(d, v, s) for (d, v), s in zip(points, stats) if d >= show]
     x = [d for d, _, _ in kept]
@@ -369,6 +390,8 @@ def curve_rv_history(country="united_states", measure="fly_2s5s10s", range=DEFAU
     notes = ["Band: two standard deviations either side of the rolling one-year average. A z-score says how unusual the figure is against its own last year, not where it goes next."]
     if cc == "CA":
         notes.append("Canadian benchmarks are single bonds: a new benchmark makes a step. 30Y is the long benchmark.")
+    if cc == "US" and 30 in years and show < US30_AGAIN:
+        notes.append("The Treasury published no 30-year yield from 18 February 2002 to 8 February 2006: left blank, with no z-score until a year of figures has followed.")
     if (dt.date.fromisoformat(x[0]) - dt.date.fromisoformat(show)).days > 7:
         notes.append(f"Every maturity needed is published since {x[0]}.")
     if is_late(curve.basis.feed, COUNTRY_KEYS[cc], day, today):

@@ -34,8 +34,8 @@ TENORS = {
     ("fred", "par", "US"): _US,
     ("official", "current issues", "DE"): _BENCHMARKS,
     ("bbssy", "current issues", "DE"): _BENCHMARKS,
-    ("bbsis", "zero-coupon", "DE"): (*range(1, 11), 12, 15, 20, 25, 30),
-    **{(name, "zero-coupon", "UK"): (1, 2, 3, 5, 7, 10, 15, 20, 25, 30, 40) for name in ("boe", "official")},
+    ("bbsis", "zero-coupon", "DE"): (*range(1, 11), 12, 15, 20, 25, 29, 30),
+    **{(name, "zero-coupon", "UK"): (1, 2, 3, 4, 5, 7, 9, 10, 15, 20, 25, 29, 30, 40) for name in ("boe", "official")},
     **{(name, "par", "UK"): (5, 10, 20) for name in ("boe", "official")},
     **{(name, kind, "CA"): (2, 3, 5, 7, 10, 30)
        for name in ("boc", "official") for kind in ("bond yields", "benchmark")},

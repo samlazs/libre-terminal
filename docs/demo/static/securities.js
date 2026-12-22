@@ -31,8 +31,8 @@
   T.sec.learn = function (sym, name) { if (sym && name && name !== sym) names[sym] = name; };
   // Government yields the Compare chart can draw (the years of TENORS in terminal/composite/rates/sovereign.py).
   T.sec.YIELDS = {
-    US: ["United States", "1 2 3 5 7 10 20 30"], DE: ["Germany", "1 2 3 4 5 6 7 8 9 10 12 15 20 25 30"],
-    UK: ["United Kingdom", "1 2 3 5 7 10 15 20 25 30 40"], CA: ["Canada", "2 3 5 7 10 30"],
+    US: ["United States", "1 2 3 5 7 10 20 30"], DE: ["Germany", "1 2 3 4 5 6 7 8 9 10 12 15 20 25 29 30"],
+    UK: ["United Kingdom", "1 2 3 4 5 7 9 10 15 20 25 29 30 40"], CA: ["Canada", "2 3 5 7 10 30"],
     JP: ["Japan", "1 2 3 4 5 6 7 8 9 10 15 20 25 30 40"], SE: ["Sweden", "2 5 7 10"],
     FR: ["France", "1 2 3 5 7 10 15 20 25 30"], NO: ["Norway", "2 3 5 7 10"], AU: ["Australia", "2 3 5 10"],
     ES: ["Spain", "1 2 3 5 10 15 30"], CH: ["Switzerland", "2 10"], CN: ["China", "1 2 3 5 7 10 30"],

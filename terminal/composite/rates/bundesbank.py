@@ -20,6 +20,10 @@ _ISSUES = {
 }
 
 
+def first_day(key):
+    return _series(key)[1]
+
+
 def _series(key):
     if key.source == "bbssy":
         suffix, first = _ISSUES[key.tenor]
