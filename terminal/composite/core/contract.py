@@ -53,7 +53,7 @@ COVERAGE = {
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
                      "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d", "form_144",
                      "bank_ndfi_mix", "bank_securitizations"), "us_only"),
-    **dict.fromkeys(("bond_pricer", "crypto_vol", "fx_rate_diff", "ois_curves", "policy_path", "policy_path_table"), "set"),
+    **dict.fromkeys(("bond_pricer", "crypto_perps", "crypto_vol", "fx_rate_diff", "ois_curves", "onchain_history", "policy_path", "policy_path_table"), "set"),
 }
 COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair", "cusip")
 
@@ -389,6 +389,20 @@ COLUMNS["oil_scorecard"] = {
     "chg": ("index", "latest week minus the week before, " + _WEEKLY), "chg_avg": ("index", "average change of the same week in the five years before, " + _WEEKLY),
     "vs_avg": ("index", "latest week minus the five-year average, " + _WEEKLY), "vs_avg_pct": ("pct", "latest week / five-year average - 1, stocks only"),
     "vs_1y": ("index", "latest week minus the same week a year before, " + _WEEKLY), "week_ending": ("date", "last day of the latest week"),
+}
+COLUMNS["crypto_perps"] = {
+    "mark": ("usd", "the contract's mark price, in dollars, USDT or USDC"),
+    "funding_ann": ("pct", "a year: funding rate x 24 / hours covered x 365, not compounded; a coin's total averages its contracts by open interest"),
+    "funding_pct": ("pct", "the funding rate over the hours it covers"), "hours": ("count", "hours the funding rate covers"),
+    "basis_bp": ("bp", "(mark - index) / index, the venue's own index"),
+    "oi_bn": ("usd_bn", "open interest, one side of each contract, USDT and USDC at one dollar"),
+    "share_pct": ("pct", "of the coin's open interest on the venues that answered"),
+}
+_ONCHAIN = "in the row's unit (a multiple, USD mn, thousands of addresses, EH/s)"
+COLUMNS["onchain_metrics"] = {
+    "latest": ("index", "the latest UTC day, " + _ONCHAIN), "avg_7d": ("index", "mean of the 7 days to it, " + _ONCHAIN),
+    "avg_30d": ("index", "mean of the 30 days to it, " + _ONCHAIN), "avg_1y": ("index", "mean of the 365 days to it, " + _ONCHAIN),
+    "rank_1y": ("pct", "of the 365 days to it that are at or below it"), "date": ("date", "UTC day of the latest figure"),
 }
 COLUMNS["customs_duties"] = {
     "month": ("date", "month of the Monthly Treasury Statement"),

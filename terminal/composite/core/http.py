@@ -175,6 +175,15 @@ PROVIDERS = {
     # DefeatBeta's transcript archive on Hugging Face: byte ranges of a 2.3 GB file, up to 4 MB each. Only that data set
     "hf_defeatbeta": dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.0,
                           cooldown_on_429=300, down_for=60, ua=DEFAULT_UA),
+    # Crypto venues' public market data, small JSON answers in 0.2 to 0.3 s (probed 2026-12-22). OKX allows 20 requests in 2 s per
+    # address and is asked 14 at once a minute; Bybit answers 403 to some countries; Deribit's ticker allows one request a second, its book
+    # summaries 20. Only these paths of the three hosts
+    **{k: dict(timeout=(6, 4), attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=8, min_interval=0.0, cooldown_on_429=60,
+               down_for=0, ua=DEFAULT_UA) for k in ("okx", "bybit", "deribit_api")},
+    # CoinMetrics community API: ten years of a coin by day is one 2 MB answer in 0.5 to 1 s (probed 2026-12-22), kept 3 h. It allows
+    # 6,000 requests in 20 s
+    "coinmetrics": dict(timeout=(20, 12), attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.0,
+                        cooldown_on_429=60, down_for=60, ua=DEFAULT_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -266,6 +275,14 @@ def provider_of(url: str) -> str:
         return "imf_weo"
     if host == "ec.europa.eu" and path.startswith("/eurostat/api/dissemination/"):
         return "eurostat"
+    if host == "community-api.coinmetrics.io" and path == "/v4/timeseries/asset-metrics":
+        return "coinmetrics"
+    if host == "www.okx.com" and path.startswith(("/api/v5/public/", "/api/v5/market/index-tickers")):
+        return "okx"
+    if host == "api.bybit.com" and path.startswith("/v5/market/tickers"):
+        return "bybit"
+    if host == "www.deribit.com" and path == "/api/v2/public/get_book_summary_by_currency":
+        return "deribit_api"
     if host == "efts.sec.gov":
         return "sec_efts"
     if host == "www.sec.gov" and path.startswith("/files/datastandardsinnovation/data/") and path.endswith("_bdc.zip"):

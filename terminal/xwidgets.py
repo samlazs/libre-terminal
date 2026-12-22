@@ -677,6 +677,8 @@ def widgets():
     out.extend(_curve_rv())
     out.extend(_tips_ops())
     out.extend(_fx_carry())
+    out.extend(_crypto_perps())
+    out.extend(_crypto_onchain())
     out.extend(_bis())
     out.extend(_imf())
     out.extend(_customs())
@@ -1080,6 +1082,62 @@ def _fx_carry():
                _col("basis", "Day Count", "text", "Year used to annualize."),
                _col("trades", "Trades", tip="Distinct trades of the term over five weekdays. Fewer than 3: figures left blank.", formatterFn="int", unit="count"),
                _col("trade_date", "Last Trade", "date", "Day of the newest trade used."),
+           ]),
+    ]
+
+
+def _crypto_perps():
+    """Funding, basis and open interest of crypto perpetuals: terminal/crypto_perps.py."""
+    import crypto_perps as cp                         # imported late: the module imports composite
+    return [
+        _w("x_crypto_perps", "Crypto perpetuals: funding, basis and open interest", "Bitcoin, ether and solana perpetual futures on OKX, Bybit and Deribit: the funding "
+           "rate a year, each contract's mark price against its index, and open interest in dollars counted the same way on every venue, with the total of each coin.",
+           "table", "/x/crypto_perps", [_p("currency", "Coin", "ALL", "One coin, or all three.", typ="tabs", options=cp.OPTIONS)],
+           "Crypto", ["OKX", "Bybit", "Deribit"], w=40, h=18, refetch=120000, strip=[{"param": "currency", "kind": "param"}], cols=[
+               _col("coin", "Coin", "text", "The coin the contracts follow.", pinned="left"),
+               _col("venue", "Venue", "text", "The exchange; All is the coin's total."),
+               _col("contract", "Contract", "text", "The venue's own name; on a total, how many contracts it adds up."),
+               _col("funding_ann", "Funding /yr", tip="Funding rate x 24 / hours covered x 365, not compounded. Positive: longs pay shorts. A total averages by open interest.",
+                    decimalPlaces=2, suffix="%", renderFn="greenRed", signed=True),
+               _col("basis_bp", "Basis", tip="Mark price against the venue's own index. A total averages by open interest.", decimalPlaces=1, suffix=" bp", renderFn="greenRed", signed=True),
+               _col("oi_bn", "Open Interest ($bn)", tip="One side of each contract, in billions of dollars, USDT and USDC at one dollar.", decimalPlaces=3, unit="USD bn"),
+               _col("share_pct", "Share", tip="Of the coin's open interest on the venues that answered.", decimalPlaces=1, suffix="%"),
+               _col("funding_pct", "Funding /period", tip="The rate over the hours it covers: expected for the period under way (OKX, Bybit), or what the last 8 hours came to (Deribit).",
+                    decimalPlaces=4, suffix="%", signed=True),
+               _col("hours", "Hours", tip="Hours the funding rate covers.", formatterFn="int", unit="count"),
+               _col("mark", "Mark", tip="The contract's mark price, in dollars, USDT or USDC.", decimalPlaces=2, unit="USD"),
+               _col("margin", "Margin", "text", "What the contract is margined and settled in."),
+           ]),
+    ]
+
+
+def _crypto_onchain():
+    """Stablecoin supply and bitcoin and ether network data: terminal/crypto_onchain.py."""
+    import crypto_onchain as co                       # imported late: the module imports composite
+    choices = lambda d: [{"label": v, "value": k} for k, v in d.items()]  # noqa: E731
+    row = "in the row's unit."
+    return [
+        _w("x_stablecoin_supply", "Stablecoin supply and net issuance (USDT, USDC)", "Tokens of the two largest dollar stablecoins outstanding, together and apart, and how many were "
+           "issued net of those burned over 30 or 90 days, the issuers' own stock included.",
+           "chart", "/x/stablecoin_supply", [_p("view", "Show", "supply", "Supply, or its change over 30 or 90 days.", typ="tabs", options=choices(co.VIEWS))],
+           "Crypto", ["CoinMetrics"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_onchain_history", "On-chain history: bitcoin and ether", "Daily network data of bitcoin or ether: market value against the price coins last moved at (MVRV), dollars moving "
+           "to and from exchanges, active addresses, hash rate (bitcoin) and the value of new coins.",
+           "chart", "/x/onchain_history", [_p("currency", "Coin", "BTC", "Bitcoin or ether.", options=[{"label": k, "value": k} for k in co.COINS]),
+                                           _p("metric", "Measure", "mvrv", "What to draw. Ether has no hash rate.", typ="tabs", options=choices(co.CHARTS))],
+           "Crypto", ["CoinMetrics"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "metric", "kind": "param"}]),
+        _w("x_onchain_metrics", "Network fundamentals: bitcoin and ether", "The latest day of each network measure beside its averages over a week, a month and a year, and where it "
+           "stands in its own last 365 days.",
+           "table", "/x/onchain_metrics", [], "Crypto", ["CoinMetrics"], w=40, h=16, refetch=3600000, cols=[
+               _col("coin", "Coin", "text", "Bitcoin or ether.", pinned="left"),
+               _col("measure", "Measure", "text", "What is measured, by UTC day."),
+               _col("unit", "Unit", "text", "Unit of the row."),
+               _col("latest", "Latest", tip="The latest complete day, " + row, unit="row"),
+               _col("avg_7d", "7D Avg", tip="Mean of the 7 days to the latest, " + row, unit="row"),
+               _col("avg_30d", "30D Avg", tip="Mean of the 30 days to the latest, " + row, unit="row"),
+               _col("avg_1y", "1Y Avg", tip="Mean of the 365 days to the latest, " + row, unit="row"),
+               _col("rank_1y", "1Y Rank", tip="Percent of the last 365 days at or below the latest: 100% is the highest of the year.", decimalPlaces=0, suffix="%"),
+               _col("date", "Day", "date", "UTC day of the latest figure."),
            ]),
     ]
 
