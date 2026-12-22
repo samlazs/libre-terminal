@@ -612,9 +612,11 @@ names = [t["name"] for t in next(d for d in L.DASHBOARDS if d["id"] == "credit")
 check(names[names.index("Private Credit & Loans") + 1] == "Structured Credit", "Structured Credit follows Private Credit & Loans")
 check([card(r[0]) for r in tab("credit", "Private Credit & Loans")["rows"][-2:]] == ["bank_ndfi_leaders", "bdc_soi"], "NDFI leaders, then BDC marks, end Private Credit & Loans")
 check(card(tab("credit", "Lending & Stress")["rows"][-1][0]) == "M:scoos_dealer_terms", "SCOOS dealer terms appended to Lending & Stress")
-check(card(tab("banking", "Credit Quality")["rows"][-1][0]) == "bank_securitizations", "securitized pools appended to Banking > Credit Quality")
-mix = tab("banking", "Bank Lookup")["rows"][-1][0]
-check(card(mix) == "bank_ndfi_mix" and mix.get("groups") == ["Bank"], "NDFI mix appended to Bank Lookup, linked to the bank picker")
+check([card(r[0]) for r in tab("banking", "Credit Quality")["rows"][-2:]] == ["bank_securitizations", "bank_stress_board"],
+      "securitized pools, then the stress monitor, end Banking > Credit Quality")
+mix, stress = (r[0] for r in tab("banking", "Bank Lookup")["rows"][-2:])
+check([card(mix), card(stress)] == ["bank_ndfi_mix", "bank_stress"] and mix.get("groups") == stress.get("groups") == ["Bank"],
+      "NDFI mix, then balance-sheet stress, end Bank Lookup, linked to the bank picker")
 
 # ================================================================ review regressions
 # 1. Deeply impaired Sub B yield (< -86% BEY, m < -0.09) still solves; y <= -200% returns None without complex numbers
