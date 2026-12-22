@@ -172,6 +172,40 @@ def test_arithmetic():
           "the fiscal year is the company's own number, else the year most of it falls in")
 
 
+def test_margin_base():
+    """What a segment's margin divides by: its revenue with the sales to other segments, once."""
+    import datetime as dt
+    day, rev, op, both = dt.date(2025, 12, 31), "Revenues", ("ConsolidationItemsAxis=OperatingSegmentsMember",), ("ConsolidationItemsAxis=IntersegmentEliminationMember",)
+    at = lambda **v: {"segment": {m: {day: (1, float(x))} for m, x in v.items()}}  # noqa: E731
+
+    def base(total, tables, tag=rev, **own):
+        got = S._gross({"tag": tag, "rest": [], "members": {m: {"2025": float(x)} for m, x in own.items()}}, {rev: {"USD": tables}, tag: {"USD": tables}}, "USD", {day: 2025}, {2025: total})
+        return got and {m: v["2025"] for m, v in got.items()}
+    check(base(150, {(): at(a=100, b=50), both: at(a=20, b=5)}, a=100, b=50) == {"a": 120, "b": 55}, "sales outside plus sales between")
+    check(base(150, {op: at(a=120, b=55), both: at(a=20, b=5)}, a=120, b=55) == {"a": 120, "b": 55}, "they add up to the total only without the sales between: already in")
+    outside = ("ConsolidationItemsAxis=OperatingSegmentsMember", "MajorCustomersAxis=ExternalCustomersMember")
+    check(base(170, {op: at(a=120, b=55, c=9), both: at(a=20, b=5), outside: at(a=100, b=50)}, a=120, b=55, c=9) == {"a": 120, "b": 55, "c": 9}, "the table of outside customers tells it where corporate items hide it")
+    for name in ("OperatingSegmentsExcludingIntersegmentEliminationMember", "OtherOperatingSegmentsAndIntersegmentEliminationsMember"):
+        check(base(150, {(): at(a=100, b=50), (f"ConsolidationItemsAxis=oxy:{name}",): at(a=100, b=50)}, a=100, b=50) is None, f"{name} holds no sales between segments")
+    check(base(145, {(): at(a=100, b=50, inter=-5), op: at(a=101, b=52)}, a=100, b=50, inter=-5) is None, "a row of eliminations that the other table lacks")
+    check(base(140, {(): at(a=100, b=50)}, a=100, b=50) == {"a": 100, "b": 50} and base(150, {(): at(a=100, b=50)}, a=100, b=50) is None, "more than the company's revenue: sales between segments are in it")
+    check(base(150, {(): at(a=100, b=50), op: at(a=140, b=90)}, tag=S.NET_REVENUE, a=100, b=50) is None, "a bank's revenue before interest expense is no base")
+    check(base(150, {(): at(a=100, b=50), op: at(a=140, b=90), both: at(a=20, b=5)}, a=100, b=50) == {"a": 120, "b": 55}, "a larger table that is not the sales between segments is left alone")
+    facts = {"OperatingIncomeLoss": {"USD": {(): at(a=96, b=47)}}}
+    own = {"members": {"a": {"2025": 100.0}, "b": {"2025": 50.0}}, "rest": []}
+    check(S._profit(own, facts, {}, "USD", {day: 2025}) is None, "143 of 150 is no profit")
+    facts["OperatingIncomeLoss"]["USD"][()] = at(a=40, b=-10)
+    check(S._profit(own, facts, {}, "USD", {day: 2025})["members"] == {"a": {"2025": 40.0}, "b": {"2025": -10.0}}, "30 of 150 is")
+
+
+def test_names_across_reports():
+    row = lambda i, label, **v: {"id": i, "label": label, "revenue": {y[1:]: float(x) for y, x in v.items()}}  # noqa: E731
+    old = lambda **m: {"members": {k: {"2023": float(v)} for k, v in m.items()}, "names": {k: k.title() for k in m}}  # noqa: E731
+    rows = [row("farm", "Farm", _2023=60), row("bank", "Bank", _2023=30)]
+    check(S._missing(rows, old(farm=61, mill=1), {}, {"2023": 100.0}) == ["Bank"], "a row the older report does not have is named")
+    check(S._missing(rows, old(farm=60, lender=28), {}, {"2023": 100.0}) == [], "the same row under another name is not missing")
+
+
 def test_segments():
     out = C.dispatch("segments", {"symbol": "AAA"})
     t = table(out)
@@ -186,7 +220,8 @@ def test_segments():
     m = t[("margin", "Americas")]
     check(near(m["FY2026"], 40 / 120) and near(m["FY2025"], 27 / 110) and near(m["yoy"], 100 * (40 / 120 - 27 / 110)), "margin = profit / revenue with the sales between segments")
     check(m["FY2023"] is None and "with sales to other segments" in out["convention"], "no margin on another base")
-    check(out["profit_measure"] == "Operating income" and out["currency"] == "USD" and not out.get("notes"), f"one basis: no note ({out.get('notes')})")
+    check(out["profit_measure"] == "Operating income" and out["currency"] == "USD" and out.get("notes") == ["No margin for FY2023, FY2022: the older report and the newest one do not both tag the sales between segments."],
+          f"the missing margins are explained, nothing else ({out.get('notes')})")
     check([s["name"] for s in out["sources"]] == ["SEC EDGAR"] * 2 and "10-K for fiscal 2026" in json.dumps(out["sources"]), "both reports are named")
     check_as_of("segments", out, "2026-09-26", "newest fiscal year end of AAA")
     n = len(asked)
@@ -300,6 +335,8 @@ def test_chart():
 
 if __name__ == "__main__":
     test_arithmetic()
+    test_margin_base()
+    test_names_across_reports()
     with serve(ROUTES):
         test_segments()
         test_products()

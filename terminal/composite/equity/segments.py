@@ -38,13 +38,15 @@ FORMS = ("10-K", "10-KT", "20-F", "40-F")
 VIEW_TTL = 6 * 3600
 FILE_TTL = 400 * 86400               # a filed report does not change
 MAX_BYTES = 120 * 1024 * 1024        # an unpacked file longer than this is not read (the largest banks file 15-40 MB)
-PARSER = 2                           # part of the cache name: raise it when read_report changes what it returns
+PARSER = 3                           # part of the cache name: raise it when read_report changes what it returns
 VARIANTS = 4
 NEAR = 0.03                          # breakdowns that miss the reported revenue by less than this are as good as each other
 SEARCH_MAX = 16                      # names a subset search takes (2^16 sums)
 SAME = 0.001                         # two reports give the same figure for a year within this: figures that were not restated are equal
 GAP_MAX = {"segment": 0.40, "geography": 0.50, "product": 0.50}      # largest share of revenue outside the named rows
 OVER_MAX = 0.01                      # places or products adding up to more than the revenue overlap: not used
+PROFIT_MAX = 0.9                    # segment profits above this share of the revenue are not believed (Allstate: 94%)
+_BETWEEN = re.compile(r"(?i)[=:](?:eliminations?of)?inter-?segment(?:eliminations?|amounts?|sales?|revenues?|transactions?)*member$")
 
 BY = {"segment": "Segment", "geography": "Geography", "product": "Product"}
 AXES = {"StatementBusinessSegmentsAxis": "segment", "SegmentsAxis": "segment",
@@ -301,15 +303,17 @@ def read_report(xml, meta=None):
                 if got:
                     found.append(got)
         for i, v in enumerate(found):
-            v["profit"] = v["gross"] = None
+            v["profit"] = v["gross"] = v["own"] = None
             if kind == "segment":
                 v["profit"] = _profit(v, facts, plain[ccy], ccy, fy)
                 split = _parts(v, facts, ccy, fy, total)
                 if split:
                     split["profit"] = _profit(split, facts, plain[ccy], ccy, fy)
-                    if _covered(split) >= 0.5:
+                    if _covered(split) >= max(0.5, _covered(v)):
                         found[i] = v = split
                 v["gross"] = _gross(v, facts, ccy, fy, total)
+            else:
+                v["own"] = _profit(v, facts, plain[ccy], ccy, fy, kind)          # for a newer report that has these rows as segments
         # nearly equal ways to tag the revenue: the one whose names also carry the profit, then the one nearest to the total
         found.sort(key=lambda v: (max(NEAR, round(abs(v["gap"]), 3)), -_covered(v), round(abs(v["gap"]), 3), -len(v["members"]), len(v["rest"]), v["tag"]))
         for v in found[:VARIANTS]:
@@ -372,35 +376,49 @@ def _parts(variant, facts, ccy, fy, total):
 
 
 def _gross(variant, facts, ccy, fy, total):
-    """{segment: {year: revenue with the sales to other segments}} where the variant leaves those out and the report tags them, else None."""
+    """{segment: {year: revenue with the sales to other segments}}, the variant's own figures where they hold these sales already; None when the report tags none."""
     base, last = variant["members"], str(max(total))
+    if variant["tag"].startswith(NET_REVENUE):              # a bank's revenue net of interest expense: a larger table is another measure
+        return None
     here = [m for m in base if last in base[m]]
-    outside, internal = sum(base[m][last] for m in here), {}
+    outside, internal, tables, every = sum(base[m][last] for m in here), {}, [], []
     known = {t: r.get(ccy, {}) for t, r in facts.items() if t.startswith(NET_REVENUE) or t in TOP_LINE or t in (INTERNAL, variant["tag"])}
     for tag, rests in known.items():
         for rest, axes in rests.items():
             got = {m: _years(at, fy) for m, at in {**(axes.get("segment") or {}), **(axes.get("part") or {})}.items() if m in base}
-            if tag == INTERNAL and not rest or any("intersegment" in r.split("=")[1].lower() for r in rest):
+            if tag == INTERNAL and not rest or any(_BETWEEN.search(r) for r in rest):
                 if sum(abs(v.get(last, 0.0)) for v in got.values()) > sum(abs(v.get(last, 0.0)) for v in internal.values()):
                     internal = got
-            elif all(r.split("=")[0].endswith("ConsolidationItemsAxis") or r.startswith(GROUPS) for r in rest):
-                if len(here) > 1 and all(got.get(m, {}).get(last, 0.0) >= base[m][last] * (1 - SAME) for m in here) and sum(got[m][last] for m in here) > outside * (1 + SAME):
-                    return got                              # the same segments tagged once more, with more revenue
-    inside = sum(abs(v.get(last, 0.0)) for v in internal.values())
+                continue
+            every.append(got)
+            if all(r.split("=")[0].endswith("ConsolidationItemsAxis") or r.startswith(GROUPS) for r in rest) and all(last in got.get(m, {}) for m in here):
+                tables.append(got)
+    sold = {m: abs(v[last]) for m, v in internal.items() if m in here and v.get(last)}
+    inside = sum(sold.values())
+    if sold and any(all(last in t.get(m, {}) and abs(base[m][last] - t[m][last] - n) <= 0.05 * n for m, n in sold.items()) for t in every):
+        return base                                         # the report also tags the same segments without these sales
+    for t in tables:                                        # the same segments tagged once more, with more revenue: by the sales between them where those are tagged
+        more = sum(t[m][last] for m in here) - outside
+        if len(here) > 1 and more > SAME * abs(outside) and all(t[m][last] >= base[m][last] - SAME * abs(base[m][last]) for m in here) and (not inside or 0.8 < more / inside < 1.25):
+            return t
     left = total[int(last)] - outside
-    if not inside or abs(left) > abs(left + inside):        # nothing tagged, or the variant holds these sales already
-        return None
+    if not inside:                                          # more than the company's revenue: sales between segments are in it
+        return base if left < -OVER_MAX * total[int(last)] else None
+    if abs(left) > abs(left + inside):                      # the segments add up to the total only without these sales: the variant holds them
+        return base
     return {m: {y: v + abs(internal.get(m, {}).get(y, 0.0)) for y, v in vals.items()} for m, vals in base.items()}
 
 
-def _profit(variant, facts, plain, ccy, fy):
+def _profit(variant, facts, plain, ccy, fy, kind="segment"):
     """The segments' profit measure: the first of PROFIT given for at least four in five of the segments, else the one given for most."""
     want, last, best = set(variant["members"]), max(y for v in variant["members"].values() for y in v), None
     for tag, label in PROFIT.items():
         if best and tag == "GrossProfit":                   # another kind of figure: only where no segment result is given
             break
         for rest, axes in facts.get(tag, {}).get(ccy, {}).items():
-            got = {m: {str(fy[e]): v for e, (_, v) in at.items() if e in fy} for m, at in {**(axes.get("segment") or {}), **(axes.get("part") or {})}.items() if m in want}
+            got = {m: {str(fy[e]): v for e, (_, v) in at.items() if e in fy} for m, at in {**(axes.get(kind) or {}), **(axes.get("part") or {})}.items() if m in want}
+            if kind == "segment" and sum(v.get(last, 0.0) for v in got.values()) > PROFIT_MAX * sum(variant["members"][m].get(last, 0.0) for m in got) > 0:
+                continue                                    # nearly all of the revenue: a total under another heading, not a profit
             rank = (sum(last in v for v in got.values()), list(rest) == variant["rest"], -len(rest))
             if rank[0] >= max(2, len(want) / 2) and (best is None or rank > best[0]):
                 best = (rank, {"tag": tag, "label": label, "members": _fill(got, facts[tag][ccy], want, fy),
@@ -495,11 +513,10 @@ def _shift(rep, n):
     if not n:
         return rep
     move = lambda vals: {str(int(y) + n): v for y, v in (vals or {}).items()}  # noqa: E731
-    by = {}
-    for kind, variants in rep["by"].items():
-        by[kind] = [dict(v, members={m: move(x) for m, x in v["members"].items()}, gross={m: move(x) for m, x in v["gross"].items()} if v["gross"] else None,
-                         profit=dict(v["profit"], members={m: move(x) for m, x in v["profit"]["members"].items()}, total=move(v["profit"]["total"])) if v["profit"] else None)
-                    for v in variants]
+    table = lambda t: {m: move(x) for m, x in t.items()}  # noqa: E731
+    result = lambda p: dict(p, members=table(p["members"]), total=move(p["total"])) if p else None  # noqa: E731
+    by = {kind: [dict(v, members=table(v["members"]), gross=table(v["gross"]) if v["gross"] else None, profit=result(v["profit"]), own=result(v["own"])) for v in variants]
+          for kind, variants in rep["by"].items()}
     return dict(rep, fy=rep["fy"] + n, ends=move(rep["ends"]), total=move(rep["total"]), by=by)
 
 
@@ -534,6 +551,7 @@ def load(sym):
         raise C.CompositeError(f"{sym} has filed no yearly report (10-K, 20-F or 40-F) with the SEC.", kind="not_covered")
     out, years = [], set()
     first = 3
+    _read(*todo[0])                                         # alone: a failure of an older report must not take the newest one with it
     with C.cf.ThreadPoolExecutor(max_workers=3) as ex:
         got = [ex.submit(_read, *r) for r in todo[:first]]
         for i, (who, r) in enumerate(todo):
@@ -556,7 +574,7 @@ def load(sym):
 
 # ---------------------------------------------------------------- five years out of several reports
 def _close(a, b):
-    return abs(a - b) <= max(SAME * max(abs(a), abs(b)), 0.0)
+    return abs(a - b) <= SAME * max(abs(a), abs(b))
 
 
 def _match(rows, variant, old_years):
@@ -586,8 +604,11 @@ def _missing(rows, variant, link, total):
     if left(members.values()) < 0.01 + max(0.0, left(r["revenue"] for r in rows)):
         return []
     known = {id(x) for x in link.values()}
+    here = {r["id"] for r in rows} | {r["label"].casefold() for r in rows}
+    renamed = sum(v.get(shared, 0.0) for m, v in members.items() if m not in link and m not in here and variant["names"][m].casefold() not in here)
     names = {n.casefold() for n in variant["names"].values()} | set(members)
-    return [r["label"] for r in rows if shared in r["revenue"] and id(r) not in known and r["id"] not in names and r["label"].casefold() not in names]
+    gone = [r for r in rows if shared in r["revenue"] and id(r) not in known and r["id"] not in names and r["label"].casefold() not in names]
+    return [r["label"] for r in gone] if renamed < 0.5 * sum(r["revenue"][shared] for r in gone) else []          # else there under other names
 
 
 def _elsewhere(rows, rep, kind, old_years):
@@ -595,7 +616,7 @@ def _elsewhere(rows, rep, kind, old_years):
     for k, variants in rep["by"].items():
         for v in variants:
             if k != kind and len(_match(rows, v, old_years)) == len(v["members"]):
-                return [v]
+                return [dict(v, profit=v.get("own"))]
     return []
 
 
@@ -713,7 +734,7 @@ def _profit_gaps(d):
     """(years in which a row lacks the profit it has in others or no row has any, years in which some row has no profit): newest first."""
     has = [r for r in d["rows"] if r["profit"]]
     part = [y for y in d["years"] if any(y in r["revenue"] and y not in r["profit"] for r in has) or not any(y in r["profit"] for r in has)]
-    return part, [y for y in d["years"] if y in d["absent"] or any(r["revenue"].get(y) and y not in r["profit"] for r in d["rows"])]
+    return part, [y for y in d["years"] if y in d["absent"] or any(r["revenue"].get(y, 0) > 0 and y not in r["profit"] for r in d["rows"])]
 
 
 def _notes(d, by, chart=False):
@@ -723,12 +744,18 @@ def _notes(d, by, chart=False):
         out.append(f"FY{years[0]} and earlier come from an older report that breaks the revenue down another way (segments reorganised or figures "
                    "restated). They stand in rows of their own and do not compare with the rows above.")
     out += [b[0].upper() + b[1:] + "." for b in d["breaks"] if not b.isdigit()]
-    for y, gone in list(d["absent"].items())[:1]:
+    told = {}
+    for y, gone in d["absent"].items():
+        told.setdefault(tuple(gone), y)
+    for gone, y in list(told.items())[:3]:
         out.append(f"The older report used up to FY{y} does not give {' and '.join(gone[:4])}: that revenue is {'not drawn' if chart else 'in Other'} for those years.")
     if d["restated"]:
         out.append(f"The company's revenue up to FY{d['restated']} is as first reported: a newer report restated the later years.")
     if by == "segment" and d["profit_label"]:
         part, some = _profit_gaps(d)
+        bare = [y for y in d["years"] if any(y in r["profit"] and r["revenue"].get(y) and y not in r["base"] for r in d["rows"])]
+        if bare:
+            out.append(f"No margin for {', '.join('FY' + y for y in bare)}: the older report and the newest one do not both tag the sales between segments.")
         if part:
             out.append(f"Segment profit is blank where the older report restated it, measured it another way or does not tag it: {', '.join('FY' + y for y in part)}.")
         if some and d["profit_total"] and not chart:
