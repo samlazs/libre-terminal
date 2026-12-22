@@ -7,9 +7,11 @@ import datetime as dt
 from unittest.mock import patch
 
 from _common import check, check_as_of, done, make_tmp_dir
+from _fixtures import no_retry_delays, serve
 
 import composite as C
 import composite.macro.views as V
+from composite.macro import eurostat as E
 from composite.core.cache import Partial
 
 KEY = ("country_monitor",)
@@ -33,9 +35,10 @@ def sources(imf_down=False, today="2026-11-22"):
         if imf_down:
             raise C.CompositeError("IMF did not answer in time.", kind="timeout")
         return CPI
-    names = ("_oecd_all", "_imf_cpi", "_policy_series", "global_yields", "_today")
+    names = ("_oecd_all", "_eurostat_latest", "_imf_cpi", "_policy_series", "global_yields", "_today")
     saved, monitor = {k: getattr(C, k) for k in names}, V.MONITOR
     C._oecd_all = lambda path, start: GDP if path.endswith("real") else UNE
+    C._eurostat_latest = lambda kind: {}
     C._imf_cpi, C._policy_series = imf, (lambda: POL)
     C.global_yields = lambda **_: {"results": GY}
     C._today = lambda: dt.date.fromisoformat(today)
@@ -87,7 +90,7 @@ check(old["as_of"] == "2026-11-21" and old["notes"] == ["Older 3-month and 10-ye
 # every number column has its period column in the declared table
 import xwidgets  # noqa: E402
 cols = [c["field"] for c in next(w for w in xwidgets.widgets().values() if w["widgetId"] == "x_country_monitor")["data"]["table"]["columnsDefs"]]
-PERIOD = {"gdp_yoy": "gdp_q", "cpi_yoy": "cpi_m", "unemp": "unemp_m", "policy": "policy_d", "m3": "rates_as_of", "y10": "rates_as_of", "slope": "rates_as_of"}
+PERIOD = {"gdp_yoy": "gdp_q", "cpi_yoy": "cpi_m", "hicp_yoy": "hicp_m", "unemp": "unemp_m", "policy": "policy_d", "m3": "rates_as_of", "y10": "rates_as_of", "slope": "rates_as_of"}
 check(all(f in cols and PERIOD[f] in cols for f in PERIOD), f"every number column has its period column ({cols})")
 
 # ---- one source failed: partial, the source named, the CPI cells blank, held at most a minute
@@ -148,11 +151,11 @@ with sources():
 fresh()
 with sources():
     out = C.dispatch("country_monitor", {})
-check(out["convention"] == "Newest figures: real GDP 2026 Q3, consumer prices 2026-10, unemployment 2026-10, policy rate 2026-11-19, yields 2026-11-21; "
+check(out["convention"] == "Newest figures: real GDP 2026 Q3, national consumer prices 2026-10, unemployment 2026-10, policy rate 2026-11-19, yields 2026-11-21; "
       "each row has its own periods. Unemployment is seasonally adjusted.", f"the newest period of each indicator ({out['convention']})")
 for today, want in (("2026-12-14", []),                                                     # 30 September + 75 days, 31 October + 44, 12 November + 32
-                    ("2026-12-15", ["Older consumer prices: Japan 2026-09", "Older unemployment: Germany 2026-09"]),
-                    ("2026-12-16", ["Older consumer prices: Japan 2026-09", "Older unemployment: Germany 2026-09", "Older policy rate: Japan 2026-10-31"])):
+                    ("2026-12-15", ["Older national consumer prices: Japan 2026-09", "Older unemployment: Germany 2026-09"]),
+                    ("2026-12-16", ["Older national consumer prices: Japan 2026-09", "Older unemployment: Germany 2026-09", "Older policy rate: Japan 2026-10-31"])):
     fresh()
     with sources(today=today):
         out = C.dispatch("country_monitor", {})
@@ -186,6 +189,110 @@ with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "api", lambda
         V._oecd_all(path, "2024-01-01")
     kept = sorted(p.stem for p in C.CACHE_DIR.glob("*.json"))
 check(asked == [("economy/unemployment", "true"), ("economy/gdp/real", None)] and kept == ["oecd_economy_gdp_real_2024", "oecd_economy_unemployment_sa_2024"], f"{asked} {kept}")
+fresh()
+
+# ================================================================ Eurostat, ahead of the OECD for its countries
+check(C.provider_of(E._url("gdp", "2025-Q1")) == "eurostat" and C.provider_of("https://ec.europa.eu/commission/presscorner/x") == "default",
+      "the statistics API has its own HTTP policy, the rest of the site the default one")
+check(E._url("unemp", "2025-01") == "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/une_rt_m?format=JSON&lang=EN&freq=M&unit=PC_ACT&s_adj=SA&age=TOTAL"
+      "&sex=T&geo=EA21&geo=DE&geo=FR&geo=IT&geo=ES&geo=SE&geo=CH&sinceTimePeriod=2025-01", "one category per dimension, seven areas")
+
+# published figures of 2026-12-22, in Eurostat's own order of areas; None: not published yet
+FILES = {"gdp": (["2026-Q2", "2026-Q3"], {"EA21": [1.2, 1.3], "DE": [1.0, 1.1], "ES": [2.6, 2.7], "FR": [0.5, -0.2], "IT": [1.1, 0.9], "SE": [3.2, 2.8], "CH": [2.3, 2.6]}),
+         "unemp": (["2026-09", "2026-10", "2026-11"], {"EA21": [6.5, 6.6, None], "DE": [4.1, 4.1, None], "ES": [10.3, 10.3, None], "FR": [8.3, 8.3, None],
+                                                        "IT": [6.4, 6.5, None], "SE": [8.5, 8.2, 8.6], "CH": [5.6, None, None]}),
+         "hicp": (["2026-10", "2026-11"], {"EA21": [4.0, 3.7], "DE": [2.9, 2.7], "ES": [4.9, 4.1], "FR": [3.7, 3.1], "IT": [5.6, 5.6], "SE": [0.6, 1.6], "CH": [1.6, 1.5]})}
+
+
+def stat(kind, change=None, **over):
+    """The JSON-stat file Eurostat sends: values numbered row by row, a missing one left out."""
+    times, rows = FILES[kind]
+    rows = {**rows, **over}
+    rows = {g: v for g, v in rows.items() if v is not None}
+    fixed = E.DATASETS[kind][2]
+    cat = lambda codes: {"category": {"index": {c: i for i, c in enumerate(codes)}}}
+    body = {"updated": "2026-12-18T11:00:00+0100", "id": [*fixed, "geo", "time"], "size": [1] * len(fixed) + [len(rows), len(times)],
+            "dimension": {**{d: cat([c]) for d, c in fixed.items()}, "geo": cat(rows), "time": cat(times)},
+            "value": {str(i * len(times) + j): v for i, vals in enumerate(rows.values()) for j, v in enumerate(vals) if v is not None},
+            "status": {str(len(times) + len(times) - 1): "p"}}                     # Germany's last figure is provisional
+    if change:
+        change(body)
+    return body
+
+
+def feed(gdp=None, unemp=None, hicp=None):
+    given = {"namq_10_gdp": gdp or stat("gdp"), "une_rt_m": unemp or stat("unemp"), "prc_hicp_minr": hicp or stat("hicp")}
+    return {rf"^https://ec\.europa\.eu/eurostat/api/dissemination/statistics/1\.0/data/{code}\?": body for code, body in given.items()}
+
+
+EU_MONITOR = ["united_states", "euro_area", "germany", "france", "sweden", "switzerland", "united_kingdom"]
+O_GDP = {"United States": GDP["United States"], "Euro area": list(zip(QTRS, [100, 100, 100, 100, 101.4])), "Germany": GDP["Germany"],
+         "France": list(zip(QTRS, [100, 100, 100, 100, 99.7])), "United Kingdom": list(zip(QTRS, [100, 100, 100, 100, 101.9]))}
+O_UNE = {"United States": [("2026-11-01", 0.040)], "Euro area": [("2026-10-01", 0.066)], "France": [("2026-10-01", 0.083)], "Sweden": [("2026-10-01", 0.082)],
+         "United Kingdom": [("2026-08-01", 0.046)], "_retrieved": "2026-12-21"}
+I_CPI = {"united_states": [("2026-11-01", 3.677)], "euro_area": [("2026-11-01", 3.654)], "france": [("2026-10-01", 3.398)], "germany": [("2026-11-01", 2.608)]}
+
+
+def europe(files, today="2026-12-22", oecd=(O_GDP, O_UNE), cpi=I_CPI):
+    """(answer, rows by country, saved files, requests) with Eurostat answered at the HTTP seam."""
+    C.reset_runtime_caches(); C.reset_outbound()
+    with sources(today=today), patch.object(C, "CACHE_DIR", make_tmp_dir()), no_retry_delays(), serve(files) as rec:
+        C._eurostat_latest = E.latest
+        C._oecd_all = lambda path, start: oecd[0] if path.endswith("real") else oecd[1]
+        C._imf_cpi = lambda keys, start: cpi
+        V.MONITOR = EU_MONITOR
+        out = C.dispatch("country_monitor", {})
+        return out, {r["key"]: r for r in out["results"]}, sorted(p.stem for p in C.CACHE_DIR.glob("*.json")), rec.calls
+
+
+out, r, kept, calls = europe(feed())
+check(out["status"] == "ok" and calls == 3 and kept == ["eurostat_gdp", "eurostat_hicp", "eurostat_unemp"], f"three files, kept on disk ({out['status']} {calls} {kept})")
+check_as_of("country_monitor", out, "2026-11-21", "Eurostat's months never pass the newest yield")
+got = {k: tuple(round(r[k][f], 6) if isinstance(r[k].get(f), float) else r[k].get(f) for f in ("gdp_yoy", "gdp_q", "hicp_yoy", "hicp_m", "unemp", "unemp_m")) for k in EU_MONITOR}
+check(got == {"united_states": (0.02, "2026 Q3", None, None, 0.04, "2026-11"), "united_kingdom": (0.019, "2026 Q3", None, None, 0.046, "2026-08"),
+              "euro_area": (0.013, "2026 Q3", 0.037, "2026-11", 0.066, "2026-10"), "germany": (0.011, "2026 Q3", 0.027, "2026-11", 0.041, "2026-10"),
+              "france": (-0.002, "2026 Q3", 0.031, "2026-11", 0.083, "2026-10"), "sweden": (0.028, "2026 Q3", 0.016, "2026-11", 0.086, "2026-11"),
+              "switzerland": (0.026, "2026 Q3", 0.015, "2026-11", 0.056, "2026-09")}, f"Eurostat's rate over its own months, the OECD elsewhere: {got}")
+check((round(r["france"]["cpi_yoy"], 6), r["france"]["cpi_m"]) == (0.03398, "2026-10") and "cpi_yoy" not in r["euro_area"] and "hicp_yoy" not in r["united_states"],
+      "national and harmonised inflation never share a column: France has both, the euro area only the second")
+check(r["germany"]["gdp_series"] == "Eurostat namq_10_gdp: DE, chain-linked volumes, seasonally and calendar adjusted (provisional)"
+      and r["france"]["gdp_series"].endswith("calendar adjusted") and r["united_states"]["gdp_series"] == "OECD DF_QNA: United States, from chain-linked volumes at annual rates"
+      and r["euro_area"]["hicp_series"] == "Eurostat prc_hicp_minr: EA21, all items, annual rate of change", "each figure names its series and Eurostat's flag")
+check((r["sweden"]["unemp_series"], r["sweden"]["unemp_vintage"], r["united_kingdom"]["unemp_vintage"]) ==
+      ("Eurostat une_rt_m: SE, monthly, seasonally adjusted, all persons 15-74", "2026-12-18", "2026-12-21"), "the release of each source")
+check([s["name"] for s in out["sources"]][:5] == ["OECD", "Eurostat", "Eurostat", "Eurostat", "IMF"], "every source used is listed")
+check([n for n in out["notes"] if "unemployment" in n] == ["Older unemployment: Switzerland 2026-09, United Kingdom 2026-08"], f"{out['notes']}")
+
+# a later period at the other source is not hidden behind Eurostat's
+late = {"gdp": ["2026-Q1", "2026-Q2"], "unemp": ["2026-07", "2026-08", "2026-09"], "hicp": ["2026-09", "2026-10"]}
+
+
+def older(kind):
+    return stat(kind, lambda b: b["dimension"]["time"]["category"].update(index={t: i for i, t in enumerate(late[kind])}))
+
+
+out, r, _, _ = europe(feed(*(older(k) for k in ("gdp", "unemp", "hicp"))))
+check((round(r["euro_area"]["gdp_yoy"], 6), r["euro_area"]["gdp_q"], r["euro_area"]["unemp"], round(r["euro_area"]["hicp_yoy"], 6), r["euro_area"]["hicp_m"])
+      == (0.014, "2026 Q3", 0.066, 0.03654, "2026-11") and r["euro_area"]["gdp_series"].startswith("OECD") and r["euro_area"]["hicp_series"].startswith("IMF"),
+      f"the OECD's and the IMF's later periods stand ({r['euro_area']})")
+check((round(r["sweden"]["gdp_yoy"], 6), r["sweden"]["gdp_q"], r["sweden"]["hicp_m"]) == (0.028, "2026 Q2", "2026-10"), "Eurostat still answers where it is alone")
+
+# Eurostat down, short or changed: the OECD's figures stand, the answer is partial, nothing is saved
+for what, files, asks in (("down", {}, 3), ("a dimension with two categories", feed(*(stat(k, lambda b: b["dimension"]["freq"]["category"]["index"].update(X=1)) for k in FILES)), 3),
+                          ("another category than asked", feed(*(stat(k, lambda b: b["dimension"]["unit"]["category"].update(index={"I15": 0})) for k in FILES)), 3),
+                          ("a value outside the table", feed(*(stat(k, lambda b: b["value"].update({"99": 1.0})) for k in FILES)), 3),
+                          ("a period of another kind", feed(*(stat(k, lambda b: b["dimension"]["time"]["category"].update(index={"2026": 0, "2025": 1, "2024": 2})) for k in FILES)), 3),
+                          ("no figures", feed(*(stat(k, lambda b: b.update(value={})) for k in FILES)), 3)):
+    out, r, kept, calls = europe(files)
+    check(out["status"] == "partial" and all(n in out["notes"][-1] for n in ("Eurostat real GDP", "Eurostat unemployment", "Eurostat harmonised consumer prices")) and not kept and calls == asks,
+          f"{what}: partial, three files named, none saved ({out['status']} {out['notes']} {kept} {calls})")
+    check((round(r["germany"]["gdp_yoy"], 6), r["euro_area"]["unemp"], round(r["euro_area"]["hicp_yoy"], 6)) == (0.01, 0.066, 0.03654) and "hicp_yoy" not in r["germany"]
+          and "gdp_yoy" not in r["switzerland"] and "Eurostat" not in [s["name"] for s in out["sources"]], f"{what}: OECD and IMF figures, no Eurostat source")
+out, r, kept, _ = europe(feed(gdp=stat("gdp", FR=None)))
+check(out["status"] == "partial" and "Eurostat real GDP for France" in out["notes"][-1] and "eurostat_gdp" not in kept and "eurostat_hicp" in kept
+      and r["france"]["gdp_series"].startswith("OECD") and r["germany"]["gdp_series"].startswith("Eurostat"), f"a file without France: {out['notes']} {kept}")
+out, r, _, _ = europe(feed(gdp=stat("gdp", DE=[1.0, 110.0])))
+check(round(r["germany"]["gdp_yoy"], 6) == 0.01 and any("GDP growth" in n for n in out["notes"]), f"an impossible growth rate is refused and said, the OECD's stands ({out['notes']})")
 fresh()
 
 done("test_country_monitor")

@@ -132,6 +132,10 @@ PROVIDERS = {
     # the IMF DataMapper took 11 to 45 s and refuses browser-like agents). The backend's own IMF requests are not covered here
     "imf_weo":     dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
+    # Eurostat statistics API (three small JSON files for the Country Monitor, kept 6 h): answers in about 1 s (probed 2026-12-22).
+    # When it does not answer, its other files fail at once for a minute and the OECD's figures stand
+    "eurostat":    dict(timeout=12, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.0,
+                        cooldown_on_429=300, down_for=60, ua=DEFAULT_UA),
     # SEC BDC Data Sets (www.sec.gov monthly ZIPs, read by byte ranges of up to 4 MB): one request at a time; the caller sends the
     # SEC User-Agent. Only that folder: EDGAR and the rest of www.sec.gov keep their own policy
     "sec_bdc":     dict(timeout=45, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=1, min_interval=0.12,
@@ -228,6 +232,8 @@ def provider_of(url: str) -> str:
         return "bis_sdmx"
     if host == "api.imf.org" and path.startswith("/external/sdmx/2.1/data/imf.res,weo/"):
         return "imf_weo"
+    if host == "ec.europa.eu" and path.startswith("/eurostat/api/dissemination/"):
+        return "eurostat"
     if host == "efts.sec.gov":
         return "sec_efts"
     if host == "www.sec.gov" and path.startswith("/files/datastandardsinnovation/data/") and path.endswith("_bdc.zip"):

@@ -84,6 +84,7 @@ from .macro.views import (  # noqa: F401
     seasonal_bucket, _seasonal, macro_chart, MONITOR, MONITOR_LABELS, _imf_cpi, IMF_ISO3, _imf_key,
     _oecd_all, _oecd_for, country_monitor, IMF_CPI_SOURCE, cpi_history,
 )
+from .macro.eurostat import SOURCES as EUROSTAT_SOURCES, latest as _eurostat_latest  # noqa: F401
 from .geo.gpr import _gpr, GPR_NAMES, gpr_table  # noqa: F401
 from .geo.shipping import PORTWATCH_FIELDS, _chokepoints, CHOKEPOINT_ORDER, chokepoint_monitor  # noqa: F401
 from .equity.lookup import TYPE_NAMES, MINOR_UNITS, _syms, non_us_listing, us_only, search, META_TTL, _meta, _first, snapshot  # noqa: F401
@@ -247,7 +248,7 @@ def static_sources(name, params=None):
     if name == "cpi_history":
         return [IMF_CPI_SOURCE]
     if name == "country_monitor":
-        return [src("OECD", "real GDP and unemployment, latest actuals", "https://data-explorer.oecd.org/"), IMF_CPI_SOURCE, BIS_SOURCE, FED_SOURCE, ECB_SOURCE] + static_sources("global_yields")[:-3]
+        return [src("OECD", "real GDP and unemployment, latest actuals", "https://data-explorer.oecd.org/"), *EUROSTAT_SOURCES.values(), IMF_CPI_SOURCE, BIS_SOURCE, FED_SOURCE, ECB_SOURCE] + static_sources("global_yields")[:-3]
     if name == "company_links":
         import links as _links                    # imported late: links.py imports this module
         return _links.SOURCES

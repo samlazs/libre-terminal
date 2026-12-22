@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 
 import composite as C
+from . import eurostat
 from ..core.comparison import Observation, compare
 
 _COMMERCIAL = "EIA:PET.WCESTUS1.W"
@@ -356,7 +357,8 @@ UNEMP_SERIES = "OECD DF_IALFS_UNE_M: {}, monthly, seasonally adjusted, all perso
 # period column -> (indicator, days after the end of its period from which the figure is old). A quarter's growth is out within
 # about ten weeks and the next quarter's two to five months after it; the slowest offices publish a month's prices or jobs within
 # seven weeks. The yields' age is judged by Global Yields.
-INDICATORS = {"gdp_q": ("real GDP", 165), "cpi_m": ("consumer prices", 75), "unemp_m": ("unemployment", 75), "policy_d": ("policy rate", 45)}
+INDICATORS = {"gdp_q": ("real GDP", 165), "cpi_m": ("national consumer prices", 75),
+              "hicp_m": ("harmonised consumer prices", 75), "unemp_m": ("unemployment", 75), "policy_d": ("policy rate", 45)}
 
 
 def _period_end(period):
@@ -388,14 +390,24 @@ def _newest_figures(rows):
     return f"Newest figures: {', '.join(parts)}; each row has its own periods. " if parts else ""
 
 
+def _eurostat_figure(file, country, other):
+    """(period, percent, flag) of a country in a Eurostat file, unless the other source already has a later period."""
+    hit = file.get("rows", {}).get(country)
+    return hit if hit and hit[0] >= (other or "") else None
+
+
 def country_monitor(**_):
-    """Latest actuals by country: real GDP growth, inflation, unemployment, policy rate, 3-month and 10-year rates."""
+    """Latest actuals by country: real GDP growth, inflation, unemployment, policy rate, 3-month and 10-year rates. Growth and
+    unemployment come from Eurostat for its countries, else from the OECD. National and harmonised inflation are two columns:
+    the baskets differ, and the euro area only has the second."""
     def run():
         start = f"{dt.date.today().year - 2}-01-01"
         gdp, une = (C._safe(C._oecd_all, p, start, missing=label) or {}
                     for p, label in (("economy/gdp/real", "OECD real GDP"), ("economy/unemployment", "OECD unemployment")))
         cpi = C._safe(C._imf_cpi, MONITOR, start, missing="IMF consumer prices") or {}
         pol = C._safe(C._policy_series, missing="policy rates (BIS)") or {}
+        eu = {kind: C._safe(C._eurostat_latest, kind, missing=f"Eurostat {what}") or {} for kind, (_, what, *_) in eurostat.DATASETS.items()}
+        eu_used = set()
         yields = C._safe(C.global_yields, missing="3-month and 10-year rates") or {}
         gy = {r["key"]: r for r in yields.get("results", [])}
         rows, late, banks, dates = [], [], [], []                    # dates: every data point shown, for the answer's as_of
@@ -410,18 +422,38 @@ def country_monitor(**_):
                 latest = C.num(g[-1][1])
                 row["gdp_yoy"] = C.banded("gdp_yoy_pct", latest / base - 1, k) if base and latest is not None else None
                 if row["gdp_yoy"] is not None:
-                    row["gdp_q"] = quarter
-                    dates.append(g[-1][0])
+                    row["gdp_q"], row["gdp_series"] = quarter, f"OECD DF_QNA: {_oecd_name(gdp, k)}, from chain-linked volumes at annual rates"
+            e = _eurostat_figure(eu["gdp"], k, row.get("gdp_q"))
+            growth = C.banded("gdp_yoy_pct", e[1] / 100, k) if e else None
+            if growth is not None:
+                row["gdp_yoy"], row["gdp_q"], row["gdp_series"] = growth, e[0], eurostat.series("gdp", k, e[2])
+                eu_used.add("gdp")
+            if row.get("gdp_q"):
+                dates.append(f"{row['gdp_q'][:4]}-{3 * int(row['gdp_q'][-1]) - 2:02d}-01")
             c = cpi.get(k) or []
-            if c:
-                row["cpi_yoy"], row["cpi_m"] = c[-1][1] / 100, c[-1][0][:7]
+            if c:                                         # the IMF has the harmonised index alone for the euro area
+                field = "hicp" if k == "euro_area" else "cpi"
+                row[field + "_yoy"], row[field + "_m"] = c[-1][1] / 100, c[-1][0][:7]
+                if field == "hicp":
+                    row["hicp_series"] = "IMF consumer prices: Euro area, harmonised index, annual rate of change"
                 dates.append(c[-1][0])
+            e = _eurostat_figure(eu["hicp"], k, row.get("hicp_m"))
+            if e:
+                row["hicp_yoy"], row["hicp_m"], row["hicp_series"] = e[1] / 100, e[0], eurostat.series("hicp", k, e[2])
+                eu_used.add("hicp")
+                dates.append(e[0])
             u = C._oecd_for(une, k)
             if u:                                         # a fraction (the provider divides the OECD's percent by 100)
                 row["unemp"], row["unemp_m"] = u[-1][1], u[-1][0][:7]
                 row["unemp_series"] = UNEMP_SERIES.format(_oecd_name(une, k))
                 row["unemp_vintage"] = str(une.get("_retrieved") or "")[:10] or None     # older disk copies: not recorded
-                dates.append(u[-1][0])
+            e = _eurostat_figure(eu["unemp"], k, row.get("unemp_m"))
+            if e:
+                row["unemp"], row["unemp_m"], row["unemp_series"] = e[1] / 100, e[0], eurostat.series("unemp", k, e[2])
+                row["unemp_vintage"] = eu["unemp"]["updated"]
+                eu_used.add("unemp")
+            if row.get("unemp_m"):
+                dates.append(row["unemp_m"])
             ser = pol.get(iso) if iso else None
             if ser:
                 row["policy"], row["policy_d"] = ser[-1][1], str(ser[-1][0])[:10]      # the rate and its date
@@ -443,7 +475,8 @@ def country_monitor(**_):
                     row["slope"] = round((row["y10"] - row["m3"]) * 100)
             rows.append(row)
         newest = C.newest_date(str(d) for d in dates if d)
-        others = [s for s in C.static_sources("country_monitor") if s not in (C.BIS_SOURCE, C.FED_SOURCE, C.ECB_SOURCE)]
+        unused = [C.BIS_SOURCE, C.FED_SOURCE, C.ECB_SOURCE] + [s for kind, s in eurostat.SOURCES.items() if kind not in eu_used]
+        others = [s for s in C.static_sources("country_monitor") if s not in unused]
         notes = (["Older 3-month and 10-year rates: " + ", ".join(late)] if late else []) + _old_figures(rows)
         return {"results": rows, "sources": others + C.policy_sources(pol.get("__meta__"), banks),
                 "convention": _newest_figures(rows) + "Unemployment is seasonally adjusted.",

@@ -233,7 +233,7 @@ QTRS = ["2025-07-01", "2025-10-01", "2026-01-01", "2026-04-01", "2026-07-01"]
 
 
 def monitor(gdp, une, cpi, pol, gy):
-    return run("country_monitor", {}, _oecd_all=lambda path, start: gdp if path.endswith("real") else une, _imf_cpi=lambda keys, start: cpi,
+    return run("country_monitor", {}, _eurostat_latest=lambda kind: {}, _oecd_all=lambda path, start: gdp if path.endswith("real") else une, _imf_cpi=lambda keys, start: cpi,
                _policy_series=lambda: pol, global_yields=lambda **_: {"results": gy})
 
 

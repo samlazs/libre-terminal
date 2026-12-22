@@ -82,10 +82,11 @@ import composite.macro.views as V  # noqa: E402
 
 UNE = {"United States": [["2026-09-01", 0.043], ["2026-10-01", 0.044]], "Japan": [["2026-10-01", 0.025]], "_retrieved": "2026-12-07"}
 GDP = {"United States": [["2025-07-01", 100.0], ["2025-10-01", 100.5], ["2026-01-01", 101.0], ["2026-04-01", 101.5], ["2026-07-01", 102.0]]}
-saved = {k: getattr(C, k) for k in ("_oecd_all", "_imf_cpi", "_policy_series", "global_yields")}
+saved = {k: getattr(C, k) for k in ("_oecd_all", "_eurostat_latest", "_imf_cpi", "_policy_series", "global_yields")}
 monitor = V.MONITOR
 try:
     C._oecd_all = lambda path, start: GDP if path.endswith("real") else UNE
+    C._eurostat_latest = lambda kind: {}
     C._imf_cpi = lambda keys, start: {"united_states": [["2026-10-01", 3.1]]}
     C._policy_series = lambda: {"US": [("2026-11-19", 3.625)]}
     C.global_yields = lambda **_: {"results": [{"key": "united_states", "m3": 3.70, "y10": 4.40, "as_of": "2026-11-21", "freq": "daily"}]}
