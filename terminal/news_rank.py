@@ -110,6 +110,7 @@ class Candidate:
     subject: str
     periods: frozenset
     accession: str
+    about: frozenset = frozenset()       # a private list's companies in the story: one link never joins two companies' stories
 
     @property
     def tier(self):
@@ -147,7 +148,13 @@ def _title_overlap(a, b):
     return common / min(len(a.tokens), len(b.tokens)) if common >= 3 else 0
 
 
+def _other_company(a, b):
+    return bool(a.about and b.about and not a.about & b.about)
+
+
 def _same_link_story(a, b, *, title_only=False):
+    if _other_company(a, b):
+        return False
     # A release index can serve similar headlines for different quarters.
     if not title_only and abs(a.date - b.date) <= SPAN:
         return True
@@ -161,7 +168,7 @@ def _link_matches(story, entries, anchor):
         other = anchor(entry)
         if _same_link_story(other, story, title_only=True):
             yield entry
-        elif abs(other.date - story.date) <= SPAN:
+        elif abs(other.date - story.date) <= SPAN and not _other_company(other, story):
             recent.append(entry)
     yield from recent
 

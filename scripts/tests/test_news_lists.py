@@ -3,7 +3,12 @@
 import datetime as dt
 import io
 import json
+import logging
 import re
+import sys
+import threading
+import time
+import types
 import urllib.error
 import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
@@ -36,6 +41,14 @@ def fresh():
     H.reset_outbound()
 
 
+def no_network(req, timeout, ctx):
+    stray.append(req.full_url)
+    raise urllib.error.URLError("offline test")
+
+
+stray = []
+
+
 def ask(symbols, general=(), own=None, google=None, official=None, **kw):
     """list_news over fixed stories: general feeds, each issuer's Yahoo stories, its filings, Google's answer."""
     calls = {"yahoo": [], "filings": [], "google": [], "feeds": []}
@@ -63,8 +76,9 @@ def ask(symbols, general=(), own=None, google=None, official=None, **kw):
 
     with patch.object(news, "_yahoo_ticker", side_effect=yahoo), patch.object(news, "_sec_8k", side_effect=filings), \
             patch.object(news, "_tmx_releases", side_effect=filings), patch.object(news, "fetch", side_effect=fetch), \
-            patch.object(L, "_name", side_effect=lambda s: NAMES.get(s, "")):
+            patch.object(L, "_name", side_effect=lambda s: NAMES.get(s, "")), patch.object(C, "_transport", side_effect=no_network):
         out = C.dispatch("news", {"symbols": symbols, **kw}, fn=L.list_news)
+    check(not stray, f"nothing else is asked, the data service on this computer included: {stray}")
     return out, calls
 
 
@@ -148,6 +162,8 @@ check(titles(out) == {"Spot gold hits a record": ["GC=F"], "Bitcoin slides below
       and out["coverage"]["without_news_source"] == ["^GSPC", "MXN=X", "DOGE-USD"] and not calls["yahoo"], "gold, a coin and a pair have a theme; others are named as not followed")
 out, calls = ask("^GSPC,MXN=X")
 check(out["results"] == [] and "only indices" in out["empty"] and not calls["feeds"] and out["sources"], "nothing to follow: nothing is fetched")
+check(out["coverage"]["symbols"] == 2 and out["coverage"]["followed"] == 0 and out["coverage"]["without_news_source"] == ["^GSPC", "MXN=X"]
+      and out["partial"] is False and "window_hours" in out, "and the answer keeps its shape")
 for bad in ("", "  ,;", "<script>", "A B C" * 9):
     try:
         ask(bad)
@@ -209,9 +225,118 @@ for turn in range(2):
           f"answer {turn + 1}: the source line says what was searched")
 check(not calls["google"], "the second from memory")
 
+# ---- a first word that says something else is not the company; a distinctive one is, written as a name
+fresh()
+FIRST = {"DBK.DE": "Deutsche Bank Aktiengesellschaft", "TXN": "Texas Instruments Incorporated", "8035.T": "Tokyo Electron Limited", "BSX": "Boston Scientific Corporation",
+         "JNJ": "Johnson & Johnson", "MS": "Morgan Stanley", "PM": "Philip Morris International Inc.", "ENR.DE": "Siemens Energy AG", "SIE.DE": "Siemens Aktiengesellschaft",
+         "CDNS": "Cadence Design Systems, Inc.", "LMT": "Lockheed Martin Corporation"}
+true = {"Deutsche Bank hebt die Dividende an": ["DBK.DE"], "Texas Instruments cuts its outlook": ["TXN"], "Morgan Stanley to buy a broker": ["MS"], "Siemens Energy wins an order": ["ENR.DE", "SIE.DE"],
+        "Siemens to sell a unit": ["SIE.DE"], "Cadence lifts its guidance": ["CDNS"], "LOCKHEED WINS F-35 ORDER": ["LMT"]}
+false = ["Anlegen 2027 – Deutsche Aktien: Das erwarten Strategen", "Data center developers bet Texas Democrats won't derail them", "Nikkei edges up as Tokyo shrugs off stocks rout",
+         "Boston home prices climb", "Boris Johnson joins a board", "Morgan Freeman sells his company", "ECB's Philip Lane sees rates on hold", "Fed slows the cadence of rate cuts"]
+with patch.dict(NAMES, FIRST):
+    out, _ = ask(",".join(FIRST), [story(t) for t in [*true, *false]], mode="monitor")
+check(titles(out) == true, f"the whole name, or a first word nobody else uses: {titles(out)}")
+
+# ---- one link that tells two companies' stories in turn is two rows; one that keeps its company is one
+fresh()
+live = "https://x.test/live-blog"
+out, _ = ask("NVDA,TSLA", [story("Nvidia beats estimates", hours_ago=3, url=live), story("Tesla cuts prices", hours_ago=2, url=live), story("Tesla shares fall after price cuts", hours_ago=1, url=live)])
+check(sorted(r["matched_symbols"] for r in out["results"]) == [["NVDA"], ["TSLA"]], f"no company hides behind another's headline: {titles(out)}")
+
+# ---- a mill's story does not come back through Google under Yahoo's name
+fresh()
+mill = "Is Toyota stock a bargain after its slide?"
+out, calls = ask("7203.T", own={"7203.T": [story(mill, 4, publisher="TIKR")]}, google=[story(mill, 3, publisher="Yahoo Finance"), story("Toyota to build a plant", 3, publisher="Yahoo Finance")])
+check(calls["google"] and [(r["title"], r["source"]) for r in out["results"]] == [("Toyota to build a plant", news.YAHOO_UNKNOWN)], f"the known mill is dropped, the other has no known publisher: {out['results']}")
+
+# ---- an exchange abroad: searched in its edition, and never asked at the SEC
+for sym, name, edition in (("SAN.MC", "Banco Santander, S.A.", "gl=ES"), ("BHP.AX", "BHP Group Limited", "gl=AU"), ("EQNR.OL", "Equinor ASA", "gl=NO"), ("PKO.WA", "PKO Bank Polski", "gl=US")):
+    fresh()
+    with patch.dict(NAMES, {sym: name}):
+        out, calls = ask(sym)
+    check(len(calls["google"]) == 1 and edition in calls["google"][0] and not calls["filings"], f"{sym}: {calls['google']}")
+check(news.equity_subject("BRK.B", prof={}).primary and news.equity_subject("BF-B", prof={}).home == "us", "a U.S. share class is no exchange")
+
+# ---- a filing source that hangs: Yahoo's stories stay, the wait is one for all, and the next issuers get their turn
+fresh()
+release, names12 = threading.Event(), [f"Q{chr(65 + i)}QX" for i in range(12)]
+try:
+    with patch.object(L, "WAIT_S", 0.6), patch.object(news, "_pool", news._cf.ThreadPoolExecutor(max_workers=40)):
+        def hang(sym):
+            release.wait(20)
+            return []
+
+        def slow(symbols, own):
+            with patch.object(news, "_yahoo_ticker", side_effect=lambda s: own.get(s, [])), patch.object(news, "_sec_8k", side_effect=hang), \
+                    patch.object(news, "fetch", return_value=[]), patch.object(L, "_name", return_value=""), patch.object(C, "_transport", side_effect=no_network):
+                t = time.monotonic()
+                return C.dispatch("news", {"symbols": symbols}, fn=L.list_news), time.monotonic() - t
+        own = {s: [dict(story(f"{s} opens a plant"), feed="yahoo")] for s in names12}
+        first, took = slow(",".join(names12), own)
+        second, _ = slow(",".join(names12), own)
+finally:
+    release.set()
+check(first["coverage"]["with_news"] == 8 and first["coverage"]["waiting"] == 4 and took < 3, f"eight issuers' Yahoo stories in one wait ({took:.1f} s): {first['coverage']}")
+check(second["coverage"]["with_news"] == 12 and second["coverage"]["waiting"] == 0, f"then the other four: {second['coverage']}")
+check(first["partial"] and any("company filings" in n for n in first["notes"]), "the missing filings are said")
+
+# ---- issuers that keep failing do not hold the others' turn; stories older than an hour are gone
+fresh()
+failing = {s: "Yahoo Finance company news" for s in many[:8]}
+ask(",".join(many[:20]), own=failing)
+_, calls = ask(",".join(many[:20]), own=failing)
+check(calls["yahoo"] == many[8:16], f"the next eight, not the failed ones again: {calls['yahoo']}")
+fresh()
+ask("AAPL", own={"AAPL": [story("AAPL opens a store")]})
+clock = time.monotonic
+with patch.object(L, "time", types.SimpleNamespace(monotonic=lambda: clock() + L.KEEP_S + 1)), patch.object(L, "ENRICH_MAX", 0):
+    out, _ = ask("AAPL")
+check(out["results"] == [] and out["coverage"]["waiting"] == 1, "an hour later they count as unread")
+
+# ---- names: a slow or failed lookup is partial, is not printed, and the ticker still works
+fresh()
+text = io.StringIO()
+with patch.object(L, "WAIT_S", 0.2), patch.object(news, "fetch", return_value=[story("CRWV signs a lease")]), patch.object(news, "_yahoo_ticker", return_value=[]), \
+        patch.object(news, "_sec_8k", return_value=[]), patch.object(L, "_name", side_effect=lambda s: time.sleep(0.8) or ""):
+    out = C.dispatch("news", {"symbols": "CRWV"}, fn=L.list_news)
+check(out["partial"] and "company names" in out["notes"][0] and out["results"], "a slow name")
+fresh()
+with patch.object(C, "_transport", side_effect=no_network), redirect_stderr(text), redirect_stdout(text):
+    check(L._name("CRWV") == "", "a failed name")
+stray.clear()
+check("CRWV" not in text.getvalue(), f"which is not printed: {text.getvalue()!r}")
+
+
+class Chatty:
+    def __init__(self, sym):
+        self.sym = sym
+
+    def get_news(self, count):
+        logging.getLogger("yfinance").error("%s: no news", self.sym)
+        return []
+
+
+class Heard(logging.Handler):
+    def emit(self, record):
+        heard.append(record.getMessage())
+
+
+heard, handler, yf_log = [], Heard(), logging.getLogger("yfinance")
+yf_log.addHandler(handler)
+level = yf_log.level
+yf_log.setLevel(logging.ERROR)
+try:
+    with patch.dict(sys.modules, {"yfinance": types.SimpleNamespace(Ticker=Chatty)}), patch.object(news, "fetch", return_value=[]):
+        news._yahoo_ticker("CRWV")
+finally:
+    yf_log.removeHandler(handler)
+    yf_log.setLevel(level)
+check(heard == [], f"Yahoo's client logs no symbol: {heard}")
+
 # ---- what leaves the computer: every address the whole request opens, with real names in a real list
 fresh()
-LIST = ["CORZ", "NVDA", "SAP.DE", "7203.T", "RY.TO", "MC.PA", "NESN.SW", "TSLA", "MSFT", "0700.HK", "ON"]
+LIST = ["CORZ", "NVDA", "SAP.DE", "7203.T", "RY.TO", "MC.PA", "NESN.SW", "TSLA", "MSFT", "0700.HK", "ON", "DOGE-USD", "MXN=X"]
 sent = []
 
 
@@ -239,7 +364,7 @@ before = {p for p in TMP_LOCAL.rglob("*") if p.is_file()}
 with patch.object(C, "_transport", side_effect=transport), patch.dict("sys.modules", {"yfinance": None}), redirect_stderr(text), redirect_stdout(text):
     out = C.dispatch("news", {"symbols": ",".join(LIST), "mode": "top"}, fn=L.list_news)
 check(out["results"] and out["results"][0]["matched_symbols"] == ["NVDA"] and out["partial"], "the answer stands while Google, SEC and TMX are down")
-identity = {s: [re.escape(s), re.escape(urllib.parse.quote(s, safe=""))] + [re.escape(n) for n in news.aliases_from_name(NAMES[s])[:1]] for s in LIST}
+identity = {s: [re.escape(s), re.escape(urllib.parse.quote(s, safe=""))] + [re.escape(n) for n in news.aliases_from_name(NAMES.get(s, ""))[:1]] for s in LIST}
 
 
 def named(address):

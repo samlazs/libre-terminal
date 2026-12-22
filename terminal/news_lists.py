@@ -3,6 +3,7 @@
 The list never leaves this computer as a list. What a source can see:
 - the general press, regional and theme feeds: nothing (whole feeds, matched here);
 - Yahoo, the SEC and TMX: one symbol per request, for at most ENRICH_MAX issuers an answer, as when a company page opens;
+- Yahoo's chart header: one symbol per request, once a week for each listed company whose name is not known here yet;
 - Google News: at most one search an answer, naming one company.
 Nothing here logs or saves the list: the state below lives in memory, one entry per symbol. (The data service's request log
 on this computer shows each SEC or TMX request with its one symbol, as for a company page.) AI tools and MCP read /x/ views
@@ -28,7 +29,8 @@ ENRICH_MAX = 8                       # issuers whose own feeds are asked in one 
 FRESH_S = 600                        # an issuer's own stories are asked again after this
 MONITOR_H = {"official": 168, "banks": 336, **{r: 48 for r in news.REGIONS if r != "banks"}}      # as /x/news reads these feeds
 KEEP_S = 3600                        # and used until this old while the others have their turn
-_ISSUERS = C.LRUDict(300)               # symbol -> (monotonic time, stories, parts that failed)
+WAIT_S = 12.0                        # for all the issuers of an answer together, not for each
+_ISSUERS = C.LRUDict(600)               # (symbol, "yahoo" or "filings") -> Turn
 _SEARCHED = C.LRUDict(300)              # symbol -> (monotonic time, stories): its last Google News search
 _lock = threading.Lock()
 _SYMBOL = re.compile(r"\^?[A-Z0-9][A-Z0-9&.=\-]{0,19}")
@@ -55,39 +57,41 @@ def _name(sym):
 
 
 def subjects(symbols):
-    """[(symbol, Subject)] for what has news of its own; an index or a currency without a theme has none."""
-    def one(sym):
-        subj = news.resolve(symbol=sym) if re.search(r"[\^=]|-USD$", sym) else news.equity_subject(sym, prof={"name": _name(sym)})
-        return None if subj.market or (subj.equity and re.search(r"=|-USD$", sym)) else subj
-    futures = [(s, news._submit(one, s)) for s in symbols]
+    """[(symbol, Subject)] for what has news of its own; an index or a currency without a theme has none, and is asked nowhere."""
+    companies = [s for s in symbols if not re.search(r"[\^=]|-USD$", s)]
+    futures = {s: news._submit(_name, s) for s in companies}
+    deadline = time.monotonic() + C.time_left(WAIT_S)
     out = []
-    for sym, fut in futures:
-        try:
-            subj = fut.result(timeout=max(0.1, C.time_left(12.0)))
-        except Exception:  # noqa: BLE001 - too slow: the ticker still works without the name
-            C.note_partial(["company names"])
-            subj = None if re.search(r"[\^=]|-USD$", sym) else news.equity_subject(sym, prof={})
-        if subj:
-            out.append((sym, subj))
+    for sym in symbols:
+        if sym in news.SYMBOL_THEMES:
+            out.append((sym, news.resolve(symbol=sym)))
+        elif sym in futures:
+            try:
+                name = futures[sym].result(timeout=max(0.05, deadline - time.monotonic()))
+            except Exception:  # noqa: BLE001 - too slow: the ticker still works without the name
+                C.note_partial(["company names"])
+                name = ""
+            out.append((sym, news.equity_subject(sym, prof={"name": name})))
     return out
 
 
-def _own_stories(subj):
-    """(an issuer's Yahoo stories and filings or releases, the parts that failed)."""
+@dataclasses.dataclass
+class Turn:
+    asked: float                         # monotonic: when this issuer was last asked
+    read: float                          # and when it last answered
+    items: list
+    failed: list                         # what is missing from the answer
+
+
+LABEL = {"yahoo": "Yahoo Finance company news", "filings": "company filings and releases"}
+
+
+def _ask(part, subj):
+    """(one part of an issuer's own stories, what failed)."""
     failed = []
     token = C._PARTIAL_NOTES.set(failed)
     try:
-        items = news._yahoo_ticker(subj.key.removeprefix("eq:"))
-        return items + (subj.primary() if subj.primary else []), failed
-    finally:
-        C._PARTIAL_NOTES.reset(token)
-
-
-def _filings(subj):
-    failed = []
-    token = C._PARTIAL_NOTES.set(failed)
-    try:
-        return (subj.primary() if subj.primary else []), failed
+        return (news._yahoo_ticker(subj.key.removeprefix("eq:")) if part == "yahoo" else subj.primary()), failed
     finally:
         C._PARTIAL_NOTES.reset(token)
 
@@ -96,41 +100,53 @@ def _enrich(issuers, official):
     """Ask the feeds of the issuers whose turn it is. Returns a function that waits for them and answers
     ({symbol: stories}, how many issuers have not had their turn yet)."""
     now = time.monotonic()
-    ask = _filings if official else _own_stories
+    parts = {s: [p for p in ("yahoo", "filings") if (p == "filings" and subj.primary) or (p == "yahoo" and not official)] for s, subj in issuers}
+    issuers = [(s, subj) for s, subj in issuers if parts[s]]
     with _lock:
-        held = {s: _ISSUERS.get((s, official)) for s, _ in issuers}
-        due = [p for p in issuers if not held[p[0]] or held[p[0]][2] or now - held[p[0]][0] >= FRESH_S]
-        due.sort(key=lambda p: held[p[0]][0] if held[p[0]] else -math.inf)        # never asked first, then the oldest
-    futures = [(s, news._submit(ask, subj)) for s, subj in due[:ENRICH_MAX]]
+        held = {(s, p): _ISSUERS.get((s, p)) for s, _ in issuers for p in parts[s]}
+
+    def due(key):
+        turn = held[key]
+        return turn is None or bool(turn.failed) or now - turn.asked >= FRESH_S
+
+    def last(sym):
+        return min(held[sym, p].asked if held[sym, p] else -math.inf for p in parts[sym])
+    turns = sorted((i for i in issuers if any(due((i[0], p)) for p in parts[i[0]])), key=lambda i: last(i[0]))[:ENRICH_MAX]   # never asked first, then the oldest
+    # Yahoo first: it answers in a moment, and a filing source that hangs must not keep its stories waiting for a worker.
+    futures = [((s, p), news._submit(_ask, p, subj)) for p in ("yahoo", "filings") for s, subj in turns if p in parts[s] and due((s, p))]
 
     def finish():
-        for sym, fut in futures:
+        deadline = time.monotonic() + C.time_left(WAIT_S)
+        for key, fut in futures:
+            before = held[key]
             try:
-                items, failed = fut.result(timeout=max(0.1, C.time_left(12.0)))
-            except Exception:  # noqa: BLE001 - one slow issuer never takes the answer with it
-                C.note_partial(["some company feeds"])
-                continue
+                items, failed = fut.result(timeout=max(0.05, deadline - time.monotonic()))
+                turn = Turn(now, now, items, failed)
+            except Exception:  # noqa: BLE001 - one slow source never takes the answer with it; its turn counts, so the others get theirs
+                turn = Turn(now, before.read if before else now, before.items if before else [], [LABEL[key[1]]])
             with _lock:
-                held[sym] = _ISSUERS[(sym, official)] = (now, items, failed)
+                held[key] = _ISSUERS[key] = turn
         out, waiting = {}, 0
         for sym, _ in issuers:
-            hit = held[sym]
-            if hit and now - hit[0] < KEEP_S:
-                out[sym] = hit[1]
-                C.note_partial(hit[2])
-            else:
+            got = [held[sym, p] for p in parts[sym]]
+            fresh = [t for t in got if t and now - t.read < KEEP_S]
+            if len(fresh) < len(got):
                 waiting += 1
+            if fresh:
+                out[sym] = [it for t in fresh for it in t.items]
+                for t in fresh:
+                    C.note_partial(t.failed)
         return out, waiting
     return finish
 
 
-def _search(issuers, covered):
-    """({symbol: stories}, the searches behind them) from one Google News search an answer at most: a listing outside the U.S. nobody wrote about in the
-    feeds read so far, each in its turn, in its home edition."""
+def _search(issuers, covered, own):
+    """({symbol: stories}, the searches behind them) from one Google News search an answer at most: a listing outside the U.S. nobody
+    wrote about in the shared feeds or its own (own: read so far), each in its turn, in its home edition."""
     now = time.monotonic()
     with _lock:
         held = {s: _SEARCHED.get(s) for s, _ in issuers}
-    away = [p for p in issuers if p[1].home != "us" and p[0] not in covered and not (held[p[0]] and now - held[p[0]][0] < 900)]
+    away = [p for p in issuers if p[1].home != "us" and p[0] not in covered and p[0] in own and not (held[p[0]] and now - held[p[0]][0] < 900)]
     if away:
         sym, subj = min(away, key=lambda p: held[p[0]][0] if held[p[0]] else -math.inf)
         # The turn counts even when Google refuses, so one listing cannot keep the others waiting.
@@ -138,7 +154,7 @@ def _search(issuers, covered):
         held[sym] = (now, found or (held[sym] or (0, []))[1])
         with _lock:
             _SEARCHED[sym] = held[sym]
-    kept = {s: h[1] for s, h in held.items() if h and now - h[0] < KEEP_S}
+    kept = {s: news.name_publishers(h[1], own.get(s, [])) for s, h in held.items() if h and now - h[0] < KEEP_S}
     return kept, [subj.queries[0] for s, subj in issuers if s in kept]
 
 
@@ -163,7 +179,7 @@ def match(listed, items, cutoff, now):
         mat, kinds = news.materiality(title)
         story = news_rank.candidate(it, 2, "", False, mat, kinds, True)
         # Two companies' results can share every other word: a cluster holds stories about the same companies only.
-        out.append((dataclasses.replace(story, subject=" ".join(sorted(hits))), hits))
+        out.append((dataclasses.replace(story, subject=" ".join(sorted(hits)), about=frozenset(hits)), hits))
     return out
 
 
@@ -200,7 +216,9 @@ def list_news(symbols="", mode="top", feeds="all", hours=""):
         raise C.CompositeError("This list has no symbols the news can follow.", kind="input")
     listed = subjects(asked)
     if not listed:
-        return {"results": [], "order": "rank", "subject": "My list", "empty": "This list holds only indices or currencies. Choose a subject to read their news.",
+        return {"results": [], "order": "rank", "subject": "My list", "window_hours": None, "partial": False,
+                "coverage": {"symbols": len(given), "followed": 0, "own_feeds": 0, "waiting": 0, "with_news": 0,
+                             "over_limit": max(0, len(given) - MAX_SYMBOLS), "without_news_source": given[:MAX_SYMBOLS]}, "empty": "This list holds only indices or currencies. Choose a subject to read their news.",
                 "as_of_na": news.NO_HEADLINES}
     mode = "monitor" if str(mode).lower() == "monitor" else "top"
     f = str(feeds or "all").lower()
@@ -229,7 +247,7 @@ def list_news(symbols="", mode="top", feeds="all", hours=""):
     widest = now - dt.timedelta(hours=windows[-1])
     found = match(listed, pool, widest, now)
     if f == "all":
-        searched, queries = _search(issuers, {s for _, hits in found for s in hits})
+        searched, queries = _search(issuers, {s for _, hits in found for s in hits}, own)
         more = [(it, s) for s, got in searched.items() for it in got]
         found += match(listed, more, widest, now)
         pool += more

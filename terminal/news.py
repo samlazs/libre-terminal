@@ -539,7 +539,28 @@ HOME = {
     "HK": ("hk", "en-US", "US", ["scmp"]),
     "NS": ("in", "en-IN", "IN", ["mint"]),
     "BO": ("in", "en-IN", "IN", ["mint"]),
+    "MC": ("es", "es", "ES", ["euronews"]),
+    "LS": ("pt", "pt-PT", "PT", ["euronews"]),
+    "BR": ("be", "fr", "BE", ["euronews"]),
+    "VI": ("at", "de", "AT", ["euronews"]),
+    "IR": ("ie", "en-IE", "IE", []),
+    "CO": ("dk", "da", "DK", []),
+    "OL": ("no", "no", "NO", []),
+    "HE": ("fi", "fi", "FI", []),
+    "AX": ("au", "en-AU", "AU", []),
+    "SI": ("sg", "en-SG", "SG", []),
+    "KS": ("kr", "en-US", "US", []),
+    "KQ": ("kr", "en-US", "US", []),
+    "TW": ("tw", "en-US", "US", []),
+    "SS": ("cn", "en-US", "US", ["scmp"]),
+    "SZ": ("cn", "en-US", "US", ["scmp"]),
+    "SA": ("br", "pt-BR", "BR", []),
+    "MX": ("mx", "es-419", "MX", []),
 }
+OTHER_EXCHANGE = re.compile(r"\.[A-Z]{2,4}$")       # an exchange not listed above; a U.S. share class is one letter (BRK.B)
+SYMBOL_THEMES = {   # the symbols whose news is a theme's, not a company's
+    "GC=F": "gold", "SI=F": "silver", "CL=F": "crude", "BZ=F": "crude", "NG=F": "natgas", "HG=F": "copper", "EURUSD=X": "eurusd",
+    "JPY=X": "usdjpy", "USDJPY=X": "usdjpy", "GBPUSD=X": "gbpusd", "CAD=X": "usdcad", "BTC-USD": "btc", "ETH-USD": "eth"}
 SECTOR_DRIVERS = {   # Yahoo sector or industry word -> (label, terms)
     "Energy": ("oil", ["crude", "oil prices", "Brent", "WTI", "OPEC", "OPEC+"]),
     "Gold": ("gold", ["gold price", "gold prices", "bullion", "spot gold"]),
@@ -565,7 +586,7 @@ def _split_symbol(sym):
 def equity_subject(sym, prof=None):
     """A company: prof is its Yahoo profile when the caller already has it."""
     base, suf = _split_symbol(sym)
-    home = HOME[suf]
+    home = HOME[suf] if suf or not OTHER_EXCHANGE.search(base) else ("other", "en-US", "US", [])
     full = base + (("." + suf) if suf else "")
     if prof is None:
         try:
@@ -589,7 +610,7 @@ def equity_subject(sym, prof=None):
     display = (names[0] if names else base) + f" ({full})"
 
     primary = None
-    if home[0] == "us" and not suf:
+    if home[0] == "us":
         primary = functools.partial(_sec_8k, base)
     elif home[0] == "ca":
         primary = functools.partial(_tmx_releases, base)
@@ -646,10 +667,8 @@ def resolve(subject="", symbol="", country=""):
     if s in ("", "symbol"):
         if (symbol or "").strip():
             sym = symbol.strip().upper()
-            alias = {"GC=F": "gold", "SI=F": "silver", "CL=F": "crude", "BZ=F": "crude", "NG=F": "natgas", "HG=F": "copper", "EURUSD=X": "eurusd",
-                     "JPY=X": "usdjpy", "USDJPY=X": "usdjpy", "GBPUSD=X": "gbpusd", "CAD=X": "usdcad", "BTC-USD": "btc", "ETH-USD": "eth"}.get(sym)
-            if alias:
-                return resolve(alias)
+            if sym in SYMBOL_THEMES:
+                return resolve(SYMBOL_THEMES[sym])
             if sym.startswith("^") or sym.startswith("FRED:"):
                 return market_subject()
             return equity_subject(sym)
@@ -825,16 +844,21 @@ def collect(subj, feed_ids, queries=True):
             C.note_partial(sorted({FEEDS[p][0] if p in FEEDS else {"gnews": "Google News", "yahoo": "Yahoo Finance company news"}.get(p, "issuer releases")
                                    for p in pending}))
     if subj.equity:
-        # Google often lists a syndicated story under Yahoo itself. Use exact titles only,
-        # so the same mill cannot re-enter as an unidentified tier-3 copy.
-        by_title = {it["title"].casefold(): it for it in out if it["feed"] == "yahoo"}
-        for it in out:
-            if it["feed"] == "gnews" and re.match(r"Yahoo!? Finance\b", it["publisher"], re.I):
-                original = by_title.get(it["title"].casefold())
-                it["publisher"] = original["publisher"] if original else YAHOO_UNKNOWN
-                if original:
-                    it["tier"] = original["tier"]
+        out = name_publishers(out, out)
     return out, used
+
+
+def name_publishers(found, own):
+    """Google often lists a syndicated story under Yahoo itself: give it the publisher and tier the company's own Yahoo stories
+    have for that exact title, so the same mill cannot re-enter as an unidentified tier-3 copy."""
+    by_title = {it["title"].casefold(): it for it in own if it["feed"] == "yahoo"}
+    out = []
+    for it in found:
+        if it["feed"] == "gnews" and re.match(r"Yahoo!? Finance\b", it["publisher"], re.I):
+            original = by_title.get(it["title"].casefold())
+            it = dict(it, publisher=original["publisher"], tier=original["tier"]) if original else dict(it, publisher=YAHOO_UNKNOWN)
+        out.append(it)
+    return out
 
 
 def read_link(publisher, url):
