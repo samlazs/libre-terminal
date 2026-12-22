@@ -91,7 +91,7 @@ _RISK = {
 }
 _Y = ("pct", "yield, percent")
 _CHG_BP = ("bp", "change in the yield, basis points")
-_POLICY = "central-bank policy rate (BIS); for the Fed the midpoint of its target range"
+_POLICY = "central-bank policy rate (New York Fed, ECB, BIS for the others); for the Fed the midpoint of its target range, for the ECB the deposit facility rate"
 COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
     "watchlist": _BOARD,
     "board": _BOARD,
@@ -153,7 +153,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "rate_1w": ("pct", "the same, on the path one week ago"), "rate_1m": ("pct", "the same, on the path one month ago"),
         "step": ("bp", "implied rate minus the previous period's"), "priced": ("pct", "step as a percent of a 25 bp move (+100 = one full hike)"),
         "cum_bp": ("bp", "cumulative move from the current overnight fixing"), "chg_1w": ("bp", "change against the path one week ago"),
-        "chg_1m": ("bp", "change against the path one month ago"), "vs_policy": ("bp", "implied rate minus the current policy rate (BIS)"),
+        "chg_1m": ("bp", "change against the path one month ago"), "vs_policy": ("bp", "implied rate minus the current policy rate"),
         "trades": ("count", "trades for the period over the 14-day window"),
     },
     "cds_indices": {

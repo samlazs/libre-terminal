@@ -272,7 +272,7 @@ try:
         check(False, "unknown currency raises")
     except c.CompositeError:
         check(True, "unknown currency raises")
-    check([s["name"] for s in c.static_sources("policy_path_table", {"currency": "XXX"})] == ["CFTC", "BIS", "FRED", "Federal Reserve"], "static sources never raise")
+    check([s["name"] for s in c.static_sources("policy_path_table", {"currency": "XXX"})] == ["CFTC", "BIS", "NY Fed", "FRED", "Federal Reserve"], "static sources never raise")
     check([s["name"] for s in c.static_sources("policy_path_table", {"currency": "CAD"})] == ["CFTC", "BIS", "Bank of Canada", "Bank of Canada calendar"],
           "CAD static sources name Bank of Canada for CORRA fixing")
     check("ESTR" in c.static_sources("policy_path", {"currency": "EUR"})[0]["detail"], "static sources follow the currency")
@@ -284,6 +284,19 @@ try:
     except c.CompositeError as e:
         check("GBP" in str(e) and e.kind == "not_covered", "empty path: permanent coverage gap, not a retryable error")
     check(c.ROUTES["policy_path"] and c.ROUTES["policy_path_table"], "routes registered")
+
+    # the anchor names the series its rate comes from: the New York Fed and the ECB for their own banks, BIS for the others
+    own = {"src": {"US": c.FED_SOURCE, "XM": c.ECB_SOURCE}, "gap": {}, "note": {}}
+    bis = c._policy_series
+    c._policy_series = lambda: dict(bis(), __meta__=own)
+    c._cache.clear()
+    anchor = lambda ccy: [s["name"] for s in pp.table(currency=ccy, today=TODAY)["sources"]][1]  # noqa: E731
+    check((anchor("USD"), anchor("EUR")) == ("NY Fed", "ECB"), "table: the source of the policy rate")
+    check([s["name"] for s in pp._policy_src(["USD", "GBP"])] == ["BIS", "NY Fed"] and [s["name"] for s in pp._policy_src(["JPY"])] == ["BIS"], "several banks, and one from BIS")
+    line = next(t["name"] for t in pp.chart(currency="USD", today=TODAY)["data"] if t["name"].startswith("Policy rate"))
+    check(line == "Policy rate 3.625% (target 3.50\u20133.75%) (NY Fed, 2026-11-10)", f"chart: the anchor line: {line}")
+    check([s["name"] for s in pp.static_sources("JPY", True)][1:3] == ["BIS", "Bank of Japan"], "yen: neither the Fed's nor the ECB's series")
+    c._policy_series = bis
 finally:
     oc.periods = saved_calendar
     c.api, c._policy_series, pp._fred_last = saved
