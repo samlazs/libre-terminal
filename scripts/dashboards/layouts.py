@@ -214,7 +214,8 @@ DASHBOARDS = [
                                          "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/institutional", "equity/ownership/major_holders", "sec/beneficial_ownership",
                                          "equity/fundamental/management", "equity/fundamental/management_compensation", "sec/executive_compensation", "sec/management_profiles",
                                          "sec/pay_versus_performance",
-                                         W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)")]),
+                                         W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)"),
+                                         X("holders_13f", 40, 18)]),
         T("Shorts & Dark Pool", rows=[[W("x:short_volume", 20, 18, wid="x_short_volume", title="Daily Short Volume (FINRA Reg SHO)"),
                                        W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")]],
           auto=["equity/shorts/*", "equity/darkpool/otc", X("short_interest_chart", 20, 18), X("sec_ftd", 20, 18)]),
@@ -254,7 +255,7 @@ DASHBOARDS = [
         T("Lookup & Reference", auto=[W("equity/search", params={"query": "apple"}), W("yfinance/search", params={"query": "apple"}), W("nasdaq/markets/quotes", params={"symbol": "AAPL,MSFT,NVDA,AMZN,GOOGL"}),
                                        "equity/ownership/form_13f", "sec/institutions_search", "equity/ownership/government_trades", "regulators/sec/institutions_search",
                                        "nasdaq/markets/status", W("sec/sic_search", params={"query": "software"}), "sec/symbol_map", "sec/cik_map", "yfinance/private_companies", "finra/equity/securities",
-                                       "re:regulators/sec/(symbol_map|cik_map|sic_search)", "sec/schema_files"]),
+                                       "re:regulators/sec/(symbol_map|cik_map|sic_search)", "sec/schema_files", X("filer_13f", 40, 22)]),
     ], more=["equity/discovery/*", "equity/*"]),
 
     D("eq-canada", "Canada (TMX)", "equities", "Toronto Stock Exchange: company pages, fundamentals, screener, movers, insiders, short interest and news.", [

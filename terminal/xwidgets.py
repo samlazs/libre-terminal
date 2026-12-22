@@ -80,6 +80,7 @@ def _yld(field, name, tip):
 
 
 CLICK_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "symbol", "valueField": "symbol"}}}
+CLICK_TICKER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "symbol", "valueField": "ticker"}}}
 OPEN_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "__open", "valueField": "symbol"}}}
 CLICK_COUNTRY ={"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "country", "valueField": "key"}}}
 CLICK_REPORT = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "report", "valueField": "date"}}}
@@ -663,6 +664,7 @@ def widgets():
     out.extend(_imf())
     out.extend(_customs())
     out.extend(_segments())
+    out.extend(_form_13f())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -1146,6 +1148,52 @@ def _segments():
            "Financials", ["SEC EDGAR"], w=40, h=18, raw=True, refetch=3600000, strip=[*strip, {"param": "measure", "kind": "param"}],
            cols=[_col("date", "Fiscal year end", "dateString", pinned="left"), _col("fiscal_year", "Fiscal year", "text"), _col("segment", "Segment", "text"),
                  _col("value", "Value", tip="Millions of the reporting currency, or a fraction (0.05 = 5%): see Unit.", unit="row"), _col("unit", "Unit", "text")]),
+    ]
+
+
+def _form_13f():
+    """Form 13F: a manager's positions against the quarter before, and all managers' holdings of a stock (composite/equity/holdings_13f.py)."""
+    from composite.equity import holdings_13f as hf     # imported late: the module imports composite
+    pct = dict(formatterFn="normalizedPercent")
+    mn = dict(decimalPlaces=1, prefix="$", suffix=" mn", unit="USD mn")
+    return [
+        _w("x_filer_13f", "Superinvestor positions (Form 13F)", "What a large manager held at the latest quarter end against the quarter before: new, added, "
+           "trimmed and exited positions, with the change in shares and in weight. Read from the Form 13F reports on SEC EDGAR, amendments applied, share "
+           "counts restated for stock splits. Reports arrive up to 45 days after the quarter end and show long U.S. positions only: no short sales, "
+           "cash or foreign listings.",
+           "table", "/x/filer_13f",
+           [_p("filer", "Manager", "0001067983", "Managers with a concentrated or closely followed portfolio.", options=[{"label": n, "value": c} for c, n in hf.FILERS.items()]),
+            _p("change", "Show", "all", "All positions, or those that changed in the quarter.", options=[{"label": n, "value": k} for k, n in hf.CHANGES.items()]),
+            _p("cik", "Other manager (CIK)", "", "The SEC number of any other manager that files Form 13F; it replaces the choice above.")],
+           "Lookup & Reference", ["SEC EDGAR"], w=40, h=22, refetch=3600000, strip=[{"param": "change", "kind": "param"}],
+           cols=[_col("issuer", "Issuer", "text", "Name of the company as the manager wrote it.", pinned="left"),
+                 _col("ticker", "Ticker", "text", "From the SEC's list of CUSIP numbers and tickers; blank when it has none.", **CLICK_TICKER),
+                 _col("status", "Change", "text", "Against the quarter before, after splits: New, Added, Trimmed, Unchanged or Exited."),
+                 _col("type", "Type", "text", "Stock, Note (convertible), or a Put or Call: options are rows of their own and show the underlying shares."),
+                 _col("shares", "Shares", tip="At the quarter end. Notes: principal amount in USD.", formatterFn="int", unit="count"),
+                 _col("shares_prev", "Previous", tip="Shares a quarter earlier, restated for a split since.", formatterFn="int", unit="count"),
+                 _col("shares_chg", "Shares chg", tip="Change in shares, percent. Blank for new positions.", renderFn="greenRed", **pct),
+                 _col("value_mn", "Value", tip="As reported at the quarter end, USD millions.", **mn),
+                 _col("weight", "Weight", tip="Value / all stock and notes reported. Blank for options.", **pct),
+                 _col("weight_chg", "Weight chg", tip="Change in weight, percentage points. It moves with prices too.", decimalPlaces=2, suffix=" pp", renderFn="greenRed"),
+                 _col("price", "Price", tip="Value / shares at the quarter end, USD: not the price paid.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("value_prev_mn", "Previous value", tip="Value a quarter earlier, USD millions.", hide=True, **mn),
+                 _col("class", "Class", "text", "Class of the security as written.", hide=True), _col("cusip", "CUSIP", "text", hide=True)]),
+        _w("x_holders_13f", "Institutional holders by quarter (Form 13F)", "How many managers hold the stock and how many shares they report together, over "
+           "the last eight quarter ends, with the shares under their call and put positions. Counted from the SEC's data sets of all Form 13F reports. "
+           "Several managers can report the same shares, so the total can pass the float. The first view reads one large SEC file per quarter and can "
+           "need a few refreshes to complete. U.S. listings only.",
+           "chart", "/x/holders_13f", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing.")], "Fundamentals", ["SEC"], w=40, h=18, raw=True, refetch=3600000,
+           cols=[_col("date", "Quarter end", "dateString", pinned="left"),
+                 _col("holders", "Managers", tip="Managers with a long stock position.", formatterFn="int", unit="count"),
+                 _col("holders_chg", "Managers chg", tip="Against the quarter before.", formatterFn="int", unit="count", renderFn="greenRed"),
+                 _col("shares_mn", "Shares (mn)", tip="Shares reported, restated for later splits.", decimalPlaces=1, unit="count"),
+                 _col("shares_chg", "Shares chg", tip="Against the quarter before.", renderFn="greenRed", **pct),
+                 _col("value_bn", "Value", tip="Shares x price, USD billions.", decimalPlaces=1, prefix="$", suffix=" bn", unit="USD bn"),
+                 _col("price", "Price", tip="Median value per share the managers report, restated for later splits.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("calls_mn", "Calls (mn)", tip="Shares under call options reported, millions.", decimalPlaces=1, unit="count"),
+                 _col("puts_mn", "Puts (mn)", tip="Shares under put options reported, millions.", decimalPlaces=1, unit="count"),
+                 _col("put_call", "Put/call", tip="Puts / calls, in underlying shares.", decimalPlaces=2, unit="ratio")]),
     ]
 
 
