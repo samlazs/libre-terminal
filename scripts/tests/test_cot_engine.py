@@ -103,6 +103,19 @@ check("spread positions are in neither side" in out["notes"][0] and "TFF-Futures
 u = out["_urls"][0]
 check(len(out["_urls"]) == 1 and all(f"'{m.code}'" in u for m in ce.markets("tff")) and "'2015-01-01'" in u, f"one request by contract code ({u[:120]})")
 
+# percentiles through the views, on the weeks counted in section 2. Leveraged long is 200 and short 0 throughout; open interest is
+# 1,000 (20%) on 16 December, 2,000 (10%) in ordinary weeks and 500 (40%) in the marked ones, so net alone would tie every week
+YEARS = [tff("13874A", d.isoformat(), 500 if d in high_5y else 2000, (200, 0), (0, 0), (0, 200)) for d in tuesdays] + [
+    tff("13874A", "2026-12-14", 500, (200, 0), (0, 0), (0, 200)), tff("13874A", "2026-12-16", 1000, (200, 0), (0, 0), (0, 200))]
+out = ask("tff_positions", {"group": "equity"}, {FUT: YEARS})
+es = out["results"][0]
+check((es["lev_pct_oi"], es["lev_pctl_3y"], es["lev_pctl_5y"]) == (20.0, 93.6, 84.7), f"net/OI ranked over 3 and over 5 years, each in its column ({es})")
+# dealers mirror it at -20%: at or below are the marked weeks (-40%) and the latest itself: 11 / 157 = 7.0%, 41 / 261 = 15.7%
+check((es["dealer_pctl_3y"], es["dealer_pctl_5y"], es["am_pctl_3y"]) == (7.0, 15.7, 100.0), f"dealers short: a low percentile; a flat group ties at 100 ({es})")
+out = ask("cot_history", {"range": "5Y"}, {FUT: YEARS})
+check("3Y percentile: Leveraged funds 94, Asset managers 100, Dealers 7" in out["layout"]["annotations"][0]["text"], f"the chart's note is the 3Y rank ({out['layout']['annotations']})")
+check(out["summary"]["lev"]["pctl_5y"] == 84.7 and out["data"][0]["x"][0] == "2021-12-21", "5Y rank in the summary; the line starts inside five years")
+
 # futures only and combined: separate datasets, caches and sources, never one in the other's place
 fresh()
 comb = [tff("13874A", "2026-12-16", 3825777, (300000, 473222), (1100000, 211007), (200000, 1094960))]
@@ -124,10 +137,19 @@ bad = [tff("13874A", "2026-12-16", 1000, (300, None), (1500, 200), (0, 100)), tf
        {"report_date_as_yyyy_mm_dd": "n/a", "cftc_contract_market_code": "13874A"}]
 out = ask("tff_positions", {"group": "equity"}, {FUT: bad})
 es, nq = out["results"]
+three = ask("tff_positions", {"group": "equity"}, {FUT: [tff("13874A", "2026-12-16", 100, (300, 300), (300, 300), (300, 300))]})
+check(sum(n.count("E-mini S&P 500 2026-12-16") for n in three["notes"]) == 1, f"one report with six bad figures is named once ({three['notes']})")
+other = ask("tff_positions", {"group": "rates"}, {FUT: bad + TEN})
+check(not any("left blank: E-mini" in n for n in other["notes"]), f"another market's blanked figure is not this table's ({other['notes']})")
 check(es["lev_net"] is None and es["lev_pct_oi"] is None, "no short side: no net")
 check(es["am_net"] is None and any("above open interest left blank: E-mini S&P 500 2026-12-16" in n for n in out["notes"]), f"1,500 long of 1,000 open: blank ({out['notes']})")
 check((es["dealer_net"], es["dealer_pct_oi"]) == (-100, -10.0), "a reported zero counts")
 check(nq["oi"] is None and nq["lev_net"] == -10 and nq["lev_pct_oi"] is None, "no open interest: net stands, share blank")
+
+fresh()
+with serve({FUT: ES}) as rec:
+    text_day = C.dispatch("tff_positions", {"group": "equity", "today": "2026-12-18"})
+    check(text_day["as_of"] == "2026-12-16" and rec.calls == 1, "a date given as text works")
 
 # ================================================================ 4. the history chart
 out = ask("cot_history", {"range": "1Y"}, {FUT: [tff("13874A", "2024-01-02", 1000, (900, 100)), tff("13874A", "2026-06-02", 1000, (100, 200))] + ES})

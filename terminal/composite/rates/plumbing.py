@@ -353,7 +353,7 @@ UST_CONTRACTS = cot_engine.UST_CONTRACTS
 def ust_leveraged_funds(range="3Y", today=None, **_):
     today = _today(today)
     rng = _range(range, "3Y")
-    since, data = _start(rng, today), cot_engine.history("tff", "futures", today)
+    since, data = _start(rng, today), cot_engine.history("tff", "futures", [c for c, _ in UST_CONTRACTS], today)
     lev = [t.key for t in cot_engine.REPORTS["tff"].traders].index("lev")
     by = {c: {d: None if net is None else net / 1000 for d, net, _ in cot_engine.nets(data.get(c, []), lev) if d >= since}
           for c, _ in UST_CONTRACTS}

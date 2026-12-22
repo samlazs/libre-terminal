@@ -97,12 +97,13 @@ def _get_json(url, timeout=30):
     return C.fetch(url, parse="json", timeout=timeout)
 
 
-def _side(v, oi, blanked, code, day):
+def _side(v, oi, blanked, day):
     """One side of a group's position in contracts; a figure no report can hold (below 0, above open interest) is left blank."""
     v = C.num(v)
     if v is None or (v >= 0 and (oi is None or v <= oi)):
         return v
-    blanked.append(f"{BY_CODE[code].label} {day}")
+    if day not in blanked:
+        blanked.append(day)
     return None
 
 
@@ -125,26 +126,30 @@ def _load(report, basis, start):
         raise C.CompositeError(f"The CFTC sent no {rep.name} rows.", kind="upstream")
     if len(j) >= LIMIT:
         raise C.CompositeError(f"The CFTC sent only part of its {rep.name} rows.", kind="upstream")
-    by, blanked = {c: {} for c in codes}, []
+    by, blanked = {c: {} for c in codes}, {c: [] for c in codes}
     for r in j:
         code, day = str(r.get("cftc_contract_market_code") or "").strip(), str(r.get("report_date_as_yyyy_mm_dd") or "")[:10]
         if code not in by or not _is_day(day):
             continue
         oi = C.num(r.get("open_interest_all"))
         oi = oi if oi is not None and oi > 0 else None
-        by[code][day] = [day, oi, *(_side(r.get(f), oi, blanked, code, day) for f in fields)]
-    if blanked:
-        C.note_blank(f"Positions below zero or above open interest left blank: {', '.join(blanked[:3])}"
-                     + (f" and {len(blanked) - 3} more" if len(blanked) > 3 else "") + ".")
+        by[code][day] = [day, oi, *(_side(r.get(f), oi, blanked[code], day) for f in fields)]
     C.note_partial([f"CFTC {BY_CODE[c].label} ({c})" for c in codes if not by[c]])
-    return {c: [rows[d] for d in sorted(rows)] for c, rows in by.items() if rows}
+    return {"rows": {c: [rows[d] for d in sorted(rows)] for c, rows in by.items() if rows}, "blanked": {c: d for c, d in blanked.items() if d}}
 
 
-def history(report, basis, today=None):
-    """{code: [[report date, open interest, long, short of each group in REPORTS order], ...]}, oldest first."""
-    start = f"{(today or dt.date.today()).year - HISTORY_YEARS - 1}-01-01"
+def history(report, basis, codes, today=None):
+    """{code: [[report date, open interest, long, short of each group in REPORTS order], ...]}, oldest first, for these contracts.
+    Figures left blank are noted for these contracts only: the saved answer is shared with cards on other markets."""
+    today = dt.date.fromisoformat(today[:10]) if isinstance(today, str) else today or dt.date.today()
+    start = f"{today.year - HISTORY_YEARS - 1}-01-01"
     name = C.disk_name(f"cftc_{report}_{basis}_", ",".join([start, *(m.code for m in markets(report))]))
-    return C.cached_disk(name, TTL, lambda: _load(report, basis, start))
+    got = C.cached_disk(name, TTL, lambda: _load(report, basis, start))
+    bad = [f"{BY_CODE[c].label} {d}" for c in codes for d in got["blanked"].get(c, ())]
+    if bad:
+        C.note_blank(f"Positions below zero or above open interest left blank: {', '.join(bad[:3])}"
+                     + (f" and {len(bad) - 3} more reports" if len(bad) > 3 else "") + ".")
+    return {c: got["rows"][c] for c in codes if c in got["rows"]}
 
 
 # ---------------------------------------------------------------- the figures
@@ -213,7 +218,7 @@ def _table(report, group, basis, today):
     rep = REPORTS[report]
     group = _choice(group or "all", [o["value"] for o in group_options(report)], "a market group")
     basis = _choice(basis or "futures", list(BASES), "a basis")
-    data = history(report, basis, today)
+    data = history(report, basis, [m.code for m in markets(report, group)], today)
     out = []
     for m in markets(report, group):
         rows = data.get(m.code)
@@ -254,7 +259,7 @@ def cot_history(code="13874A", basis="futures", range="3Y", today=None):
     rng = _choice(range or "3Y", RANGES, "a range")
     report, m = report_of(code), BY_CODE[code]
     rep = REPORTS[report]
-    rows = history(report, basis, today).get(code)
+    rows = history(report, basis, [code], today).get(code)
     if not rows:
         raise C.CompositeError(f"The CFTC sent no {rep.name} rows for {m.label} ({code}).", kind="upstream")
     last = rows[-1]
