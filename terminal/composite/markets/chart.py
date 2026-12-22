@@ -179,6 +179,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         if not regular(dates_all):
             notes.append(f"No moving averages for {label}: not a {'weekly' if weekly else 'daily'} series")
             return
+        short = []
         for key, n, color in (("ma50", 50, "#c98500"), ("ma200", 200, "#9085e9")):
             if key not in st:
                 continue
@@ -187,10 +188,13 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             if not pts:
                 continue
             name = f"{n}-{unit[:-1]} avg"
+            if yields and period != "MAX" and (dt.date.fromisoformat(pts[0][0]) - start).days > Y.EDGE_DAYS:
+                short.append(f"{n}-{unit[:-1]} average from {pts[0][0]}")       # no bars before the range to start it with
             traces.append({"type": "scatter", "mode": "lines", "name": name, "x": [p[0] for p in pts], "y": [round(p[1], 6) for p in pts],
                            "line": {"width": 1.4, "color": color}, "hovertemplate": "%{y:,.4~f}<extra>" + name + "</extra>"})
             for d, m in pts:
                 table.setdefault(d, {"date": d})[col(label, f"{n}{unit[0]} avg")] = round(m, 6)
+        notes.extend(short)
 
     basis = "total" if asked == "total" and view in RETURN_VIEWS else "price"
     if basis == "total" and len(lines) == len(series):
@@ -263,7 +267,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             if not base and not C.is_yield(s):
                 continue
             if C.is_yield(s):                     # a yield moves in basis points, not in percent of itself
-                ys = [round((r[4] - base) * 100, 1) for r in pts]
+                ys = [round((r[4] - base) * 100, 1) + 0.0 for r in pts]
                 tr = {"name": f"{shown(s)}  {ys[-1]:+.1f} bp" if s in lines else f"{s}  {ys[-1]:+.0f} bp", "hovertemplate": "%{y:+.0f} bp<extra>" + s + "</extra>"}
                 if not all_y:
                     tr["yaxis"] = "y2"
@@ -432,7 +436,8 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         drawn = C.newest_date(d for d in table)
         out["as_of"] = C.newest_date([drawn, *(m.quote.observation.date for m in quotes.values())])
         official = C.newest_date(lines[s].rows[-1][0] for s in lines if lines[s].official)
-        if official and official < out["as_of"][:10]:
-            out["yield_as_of"] = official
-            out["notes"].append(f"Newest official yield: {official}")
+        newest = official or C.newest_date(line.rows[-1][0] for line in lines.values())
+        if newest and newest < out["as_of"][:10]:              # a fresher quote must not date the line
+            out["yield_as_of"] = newest
+            out["notes"].append(f"Newest official yield: {newest}" if official else f"Newest CNBC daily bar: {newest}")
     return out

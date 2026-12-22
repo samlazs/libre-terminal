@@ -120,19 +120,34 @@ def _market(key, today):
 _HOLIDAYS = {"CA": (0.045, 3), "CN": (0.06, 8), "JP": (0.08, 6), "KR": (0.08, 6), "BR": (0.05, 4)}
 
 
+_USUAL = (0.03, 2)                  # today's bar and yesterday's may still be missing
+
+
+def _sessions(country, first, last):
+    days = (first + dt.timedelta(days=i) for i in range((last - first).days + 1))
+    return [d for d in days if not cnbc._closed(country, d)]
+
+
+def _hole(country, rows, start):
+    """The longest run of sessions without a bar inside a line that is drawn, or ''."""
+    have, run, longest = {r.date for r in rows}, [], []
+    for day in _sessions(country, max(dt.date.fromisoformat(rows[0].date), dt.date.fromisoformat(start)), dt.date.fromisoformat(rows[-1].date)):
+        run = [] if day.isoformat() in have else [*run, day]
+        longest = max(longest, run, key=len)
+    return f"no CNBC bar from {longest[0]} to {longest[-1]}" if len(longest) > _HOLIDAYS.get(country, _USUAL)[1] else ""
+
+
 def _uncovered(country, rows, start, today):
     """Why the bars cannot draw the visible range, or ''."""
     first, last = dt.date.fromisoformat(rows[0].date), dt.date.fromisoformat(rows[-1].date)
     if (first - dt.date.fromisoformat(start)).days > EDGE_DAYS:
         return f"CNBC's daily bars start {first}"
-    if (today - last).days > 10:
+    share, closure = _HOLIDAYS.get(country, _USUAL)
+    if (today - last).days > 10 or len(_sessions(country, last + dt.timedelta(days=1), today)) > closure:
         return f"CNBC's daily bars stop {last}"
-    begin = max(first, dt.date.fromisoformat(start))
     have = {r.date for r in rows}
-    days = [begin + dt.timedelta(days=i) for i in range((last - begin).days + 1)]
-    days = [d for d in days if not cnbc._closed(country, d)]
+    days = _sessions(country, max(first, dt.date.fromisoformat(start)), last)
     missing = sum(d.isoformat() not in have for d in days)
-    share, closure = _HOLIDAYS.get(country, (0.03, 2))
     return f"{missing} of {len(days)} sessions have no CNBC bar" if missing > closure + share * len(days) else ""
 
 
@@ -263,7 +278,8 @@ def chart_yields(symbols, start, fetch_start, source, same_kind=False, beside=()
         if s not in good:
             if isinstance(official.get(s), C.CompositeError):
                 C.partial_from(official[s], f"{short_name(s)} official yields")
-            if gap := _uncovered(parsed[s].country, bars[s].rows, max(start, bars[s].rows[0].date), today):
+            country, rows = parsed[s].country, bars[s].rows
+            if gap := _uncovered(country, rows, max(start, rows[0].date), today) or _hole(country, rows, start):
                 notes.append(f"{short_name(s)}: {gap}")
         notes += lines[s].notes
     late = {}
@@ -283,7 +299,7 @@ def chart_yields(symbols, start, fetch_start, source, same_kind=False, beside=()
         reasons = list(dict.fromkeys(why[s] for s in why if s in good and why[s] and s not in failed))
         if reasons:
             notes.insert(0, "Official closes: " + "; ".join(reasons))
-    if markets and not any(m.quote for m in markets.values()):
+    if lines and markets and not any(m.quote for m in markets.values()):
         notes.append(NO_MARKET if all(line.official for line in lines.values()) else "CNBC has no quote from the last week")
     kinds = {"official" if line.official else "market" for line in lines.values()} | set(beside)
     if len(kinds) > 1:
@@ -296,7 +312,7 @@ def chart_yields(symbols, start, fetch_start, source, same_kind=False, beside=()
 def quote_line(name, market):
     """'CNBC US10Y 4.512% (2026-12-21 17:05 EST), +3.2 bp from its 2026-12-18 close'"""
     q = market.quote
-    move = f", {market.move[1]:+.1f} bp from its {market.move[0]} close" if market.move else ""
+    move = f", {round(market.move[1], 1) + 0.0:+.1f} bp from its {market.move[0]} close" if market.move else ""
     return f"CNBC {name} {q.observation.yield_pct:.3f}% ({quote_time(q)}){move}"
 
 
@@ -306,4 +322,4 @@ def quote_row(name, market):
     session, bp = market.move or (None, None)
     return {"symbol": f"YIELD:{name}", "yield_pct": q.observation.yield_pct, "session": q.observation.date, "quoted_at": q.observation.quote_ts,
             "age_seconds": round(q.age_seconds), "delay_seconds": q.observation.delay_seconds,
-            "change_bp": None if bp is None else round(bp, 2), "change_from": session}
+            "change_bp": None if bp is None else round(bp, 2) + 0.0, "change_from": session}

@@ -201,7 +201,7 @@ check(out["data"][0]["x"][0] == "2024-12-23" and "IT10Y: daily yields from 2024-
 good_bars = market["IT10Y"][1]
 market["IT10Y"] = ((3.31, "2026-12-16T17:00:00+01:00"), bars(last="2026-12-04", level=3.3))
 check(any("stop 2026-12-04" in n for n in chart("YIELD:IT10Y")["notes"]), "bars that stopped, with nothing official instead, say so")
-market["IT10Y"] = ((3.31, "2026-12-11T17:00:00+01:00"), bars(last="2026-12-11", level=3.3, skip=set(weekdays("2026-11-16", "2026-11-27"))))
+market["IT10Y"] = ((3.31, "2026-12-11T17:00:00+01:00"), bars(last="2026-12-18", level=3.3, skip=set(weekdays("2026-11-16", "2026-11-27"))))
 out = chart("YIELD:IT10Y", period="3M")
 check(any("sessions have no CNBC bar" in n for n in out["notes"]) and "quotes" not in out and any("no quote from the last week" in n for n in out["notes"])
       and not any("official yields only" in n for n in out["notes"]), "gaps and an old quote are said, without naming an official line")
@@ -280,6 +280,25 @@ check(C.is_yield("YIELD:US10Y") and not C.is_security("YIELD:US10Y") and C.is_yi
 names = [s["name"] for s in C.static_sources("chart", {"symbol": "YIELD:US10Y", "compare": "AAPL,FRED:DGS10", "source": "auto"})]
 check(names == ["Yahoo Finance", "FRED", "CNBC", "US Treasury"], f"sources of a failed card ({names})")
 check([s["name"] for s in C.static_sources("chart", {"symbol": "YIELD:US10Y"})] == ["US Treasury"], "official by default")
+
+# ---- a line that stopped a few sessions ago, holes, short averages and tiny moves are said
+for last, drawn in (("2026-12-17", "CNBC market yield"), ("2026-12-16", "US Treasury par"), ("2026-12-11", "US Treasury par")):
+    market["US10Y"] = ((4.512, "2026-12-21" + close), bars(last=last, level=4.4))
+    out = chart("YIELD:US10Y", period="1M")
+    check(drawn in out["data"][0]["name"] and ("stop " + last in note(out)) == ("Treasury" in drawn), f"bars to {last}: {drawn}")
+    check(out["yield_as_of"] == ("2026-12-17" if "CNBC" in drawn else "2026-12-18") and out["as_of"] == "2026-12-21", f"bars to {last}: the line has its own date")
+hole = weekdays("2026-06-01", "2026-06-05")
+market["US10Y"] = ((4.4, "2026-12-21" + close), bars(level=4.4, skip=hole, d2026_12_18=4.4004))
+out = chart("YIELD:US10Y", period="1Y")
+check(out["data"][0]["type"] == "candlestick" and "no CNBC bar from 2026-06-01 to 2026-06-05" in note(out), f"a week without bars is named ({note(out)})")
+check("+0.0 bp" in note(out) and "-0.0" not in note(out), "a move that rounds to zero has no minus sign")
+out = chart("YIELD:US10Y", period="2Y", studies="ma50,ma200")
+check("50-day average from 2025-02-28 · 200-day average from 2025-09-26" in note(out), f"averages that start late say so ({note(out)})")
+check("average from" not in note(chart("YIELD:US10Y", period="1Y", studies="ma50,ma200")), "averages of the whole range need no note")
+market["JP5Y"], official["JP5Y"] = (unusable, unusable), C.CompositeError("MoF down.", kind="upstream")
+with patch.object(C, "_ohlc", lambda s, start, *_: [[d, 1, 1, 1, 1, 1] for d in weekdays(max(start, "2025-01-01"), "2026-12-21")]):
+    out = chart("AAPL", compare="YIELD:JP5Y")
+check(not any("official yields only" in n for n in out["notes"]), f"no yield drawn, none described ({out['notes']})")
 
 # ---- the card and the command box offer what the view can draw
 import xwidgets  # noqa: E402
