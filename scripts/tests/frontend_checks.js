@@ -4577,6 +4577,14 @@ window.__fcPromise = (async function (T) {
     var bal = [row("2025-09-27", "FY", 2025, { total_assets: 360e9 }), row("2025-12-27", "MRQ", 2026, { total_assets: 380e9 })];
     var bh = document.createElement("div"), bv = T.statement(bh, { data: bal, kind: "balance", provider: "sec", period: "annual" });
     ok(/^MRQ \(Dec 2025\)$/.test(bv.periods[0].label) && bv.periods[1].label === "FY2025", "balance sheet: MRQ pinned leftmost");
+    // shown in another currency: the unit is the one shown, the one reported is named, each column gives its rate
+    var fxRows = [2025, 2024].map(function (y) {
+      return row(y + "-12-31", "FY", y, { total_revenue: 42e9, reported_currency: "EUR", currency: "USD", presentation_currency: "USD", fx_note: "1 EUR = 1.15 USD, average of " + y });
+    });
+    var fh = document.createElement("div"), fv = T.statement(fh, { data: fxRows, kind: "income", provider: "yfinance", period: "annual" });
+    ok(/USD mn/.test(fh.querySelector(".stmt-meta").textContent) && /USD mn · translated from EUR/.test(fh.querySelector(".stmt-note").textContent)
+      && !/EUR mn/.test(fh.textContent) && fv.lines.length === 1, "translated statement: USD everywhere, EUR named as the reporting currency, no extra lines");
+    ok(/1 EUR = 1\.15 USD, average of 2025/.test(fv.periods[0].tip) && !/translated/.test(h.querySelector(".stmt-note").textContent), "each translated column names its rate; a reported statement says nothing");
     var plain = document.createElement("div");
     T.statement(plain, { data: [{ period_ending: "2025-12-31", net_income: 5 }], kind: "income", provider: "yfinance", period: "annual" });
     ok(!plain.querySelector(".stmt-meta"), "statements that declare no standard show no badge");

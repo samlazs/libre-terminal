@@ -168,7 +168,7 @@
     net_change_in_cash_and_equivalents: "Net change in cash", effect_of_exchange_rate_changes: "Effect of exchange rates",
     income_tax_paid_supplemental_data: "Income taxes paid", interest_paid_supplemental_data: "Interest paid", increase_decrease_in_operating_capital: "Change in working capital"
   };
-  var KEYS = /^(period_ending|period_beginning|fiscal_period|fiscal_year|reported_currency|symbol|cik|filing_date|accepted_date|calendar_year|period|currency|form|url|link|date|accounting_standard|source_provider|period_label|is_ltm|ltm_formula|basis|taxonomy)$/;
+  var KEYS = /^(period_ending|period_beginning|fiscal_period|fiscal_year|reported_currency|symbol|cik|filing_date|accepted_date|calendar_year|period|currency|form|url|link|date|accounting_standard|source_provider|period_label|is_ltm|ltm_formula|basis|taxonomy|presentation_currency|fx_note)$/;
 
   function parse(spec) {
     var out = [], sec = null;
@@ -246,6 +246,7 @@
     var quarterly = /^quarter/.test(String(period || "")), ttm = /^ttm$/i.test(String(period || ""));
     var byEnd = provider === "sec";
     var lead = function (r) { return /^(LTM|MRQ)$/i.test(String(r.fiscal_period || "")) ? 0 : 1; };
+    var fx = function (r) { return r.fx_note ? " · " + r.fx_note : ""; };           // a column shown in another currency names its rate
     var list = rows.filter(function (r) { return r && r.period_ending; }).slice().sort(function (a, b) {
       return lead(a) - lead(b) || String(b.period_ending).localeCompare(String(a.period_ending));
     });
@@ -256,14 +257,14 @@
         var head = fp + " (" + mon + " " + y + ")";
         used[head] = 1;
         return { row: r, label: head, lead: true,
-          tip: (fp === "LTM" ? "Last twelve months to " : "Most recent quarter, balances as reported at ") + d + (r.ltm_formula ? ": " + r.ltm_formula : "") };
+          tip: (fp === "LTM" ? "Last twelve months to " : "Most recent quarter, balances as reported at ") + d + (r.ltm_formula ? ": " + r.ltm_formula : "") + fx(r) };
       }
       var label = ttm ? "TTM " + mon + " " + y
         : quarterly ? (!byEnd && /^Q[1-4]$/.test(fp) && r.fiscal_year ? fp + " " + r.fiscal_year : mon + " " + y)
         : "FY" + (!byEnd && r.fiscal_year && /^\d{4}$/.test(String(r.fiscal_year)) ? r.fiscal_year : y);
       if (used[label]) label += " (" + d + ")";
       used[label] = 1;
-      return { row: r, label: label, tip: "Period ending " + d };
+      return { row: r, label: label, tip: "Period ending " + d + fx(r) };
     });
   };
 
@@ -338,7 +339,8 @@
     if ((show === "common" && !canCommon) || (show === "yoy" && !canYoy)) show = "values";
     var unit = T.statementUnit(maxMoney), sunit = maxShares >= 1e6 ? { scale: 1e6, dp: maxShares >= 1e9 ? 0 : 1, label: "mn" } : { scale: 1, dp: 0, label: "" };
     var ccy = (rows.filter(function (r) { return r.reported_currency || r.currency; })[0] || {});
-    ccy = String(ccy.reported_currency || ccy.currency || "").toUpperCase();
+    var from = ccy.presentation_currency && ccy.fx_note ? String(ccy.reported_currency || "").toUpperCase() : "";      // translated from
+    ccy = String(ccy.presentation_currency || ccy.reported_currency || ccy.currency || "").toUpperCase();
     var data = [], lastSec = null;
     lines.forEach(function (l) {
       if (l.section && l.section !== lastSec) { data.push({ _section: l.section }); lastSec = l.section; }
@@ -383,10 +385,10 @@
         onclick: function () { if (v !== cur && opts.onPeriod) opts.onPeriod(v); } }, pair[1]));
     });
     // Values / common size / YoY: a view choice kept per card (viewsel), never a layout edit
-    var views = [["values", "Values", "Figures as reported", true],
+    var views = [["values", "Values", from ? "Figures translated from " + from : "Figures as reported", true],
       ["common", baseName, canCommon ? "Each line as a percent of " + (opts.kind === "balance" ? "total assets" : "revenue") + " of the same period"
         : "No " + (opts.kind === "balance" ? "total assets" : "revenue (or net interest + non-interest income)") + " line in this source", canCommon],
-      ["yoy", "YoY %", canYoy ? "Change against the same period one year earlier; n/m when the base is zero or negative or the sign flips"
+      ["yoy", "YoY %", canYoy ? "Change against the same period one year earlier; n/m when the base is zero or negative or the sign flips" + (from ? "; includes the move of the currency" : "")
         : "No period one year earlier in what the source sent", canYoy]];
     if (opts.kind === "cash") views = views.filter(function (o) { return o[0] !== "common"; });
     var vbar = el("span", { class: "stmt-views" });
@@ -418,7 +420,7 @@
       meta.appendChild(document.createTextNode(" · " + (ccy || "reporting currency") + " " + (unit.label || "units") + (asOf ? " · as of " + asOf : "")));
       bar.appendChild(meta);
     }
-    bar.appendChild(el("span", { class: "stmt-note" }, kindName + ", " + what + ", newest first · " + unitText +
+    bar.appendChild(el("span", { class: "stmt-note" }, kindName + ", " + what + ", newest first · " + unitText + (from ? " · translated from " + from : "") +
       (show !== "values" ? "" : (lines.some(function (l) { return l.kind === "eps"; }) ? " · per-share figures in " + (ccy || "currency units") : "") + " · negatives in (brackets)")));
     host.appendChild(bar);
     tv = T.table(host, {

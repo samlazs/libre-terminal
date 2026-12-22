@@ -12,7 +12,7 @@ import multpl
 import news
 import policy_path
 from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, CURVE_SHORT, DAILY_10Y, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
-from composite.equity import fundamental_chart, revisions, scatter
+from composite.equity import fundamental_chart, revisions, scatter, statement_fx
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
@@ -693,14 +693,19 @@ def _financials():
     """The three statements from /x/financials: SEC filings for U.S. filers (Yahoo elsewhere), fiscal years beside LTM / MRQ."""
     return [
         _w(wid, name, f"{name} as filed: SEC 10-K / 10-Q figures for U.S. filers, Yahoo Finance for listings elsewhere, in the "
-           f"reporting currency with its accounting standard when the filing declares it. Annual view: the fiscal years with {extra}.",
+           f"reporting currency with its accounting standard when the filing declares it, or translated into USD, EUR, GBP or JPY. "
+           f"Annual view: the fiscal years with {extra}.",
            "table", "/x/financials",
            SYM + [{"paramName": "statement", "value": st, "show": False},
                   _p("period", "Period", "annual", "Fiscal years (with LTM / MRQ) or quarters.",
                      options=[{"label": "Annual", "value": "annual"}, {"label": "Quarterly", "value": "quarter"}]),
+                  _p("currency", "Currency", "reported", "As reported, or translated at the "
+                     + ("rate of each balance sheet date" if st == "balance" else "average rate of each period") + " (ECB reference rates).",
+                     options=[{"label": c if c.isupper() else "Reported", "value": c} for c in statement_fx.CHOICES]),
                   {"paramName": "source", "label": "Source", "value": "auto", "type": "text", "optional": True, "show": False,
                    "options": FIN_SOURCES["options"]}],
-           "Financials", ["SEC", "Yahoo Finance"], w=40, h=18, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES)
+           "Financials", ["SEC", "Yahoo Finance"], w=40, h=18, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES,
+           strip=[{"param": "currency", "kind": "param"}])
         for wid, st, name, extra in FIN_STATEMENTS]
 
 

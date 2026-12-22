@@ -107,7 +107,7 @@ from .equity.filings import (  # noqa: F401
 )
 from .equity.financials import (  # noqa: F401
     financials, ltm as financials_ltm, mrq as financials_mrq, line_kind as statement_line_kind,
-    static_sources as financials_sources,
+    static_sources as financials_sources, view as financials_view,
 )
 from .equity.short_volume import short_volume, static_sources as short_volume_sources  # noqa: F401
 from .status import BACKEND_NAMES, _patch_status_md, data_status  # noqa: F401
@@ -424,7 +424,7 @@ ROUTES = {
     'policy_path_table': policy_path_table_view, 'cds_indices': cds_indices_view,
     'cds_history': cds_history_view, 'crypto_vol': crypto_vol_view, 'bond_lookup': bond_lookup_view,
     'bond_curve': bond_curve_view, 'company_links': company_links_view,
-    'sp500_multiples': sp500_multiples_view, 'financials': financials, 'short_volume': short_volume,
+    'sp500_multiples': sp500_multiples_view, 'financials': financials_view, 'short_volume': short_volume,
 }
 ROUTES.update({k: _late(*v) for k, v in LATE_VIEWS.items()})
 
