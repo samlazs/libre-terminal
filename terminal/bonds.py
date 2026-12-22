@@ -339,17 +339,12 @@ def curve(company="AAPL", issuer="", cusip="", all_types="no", include_old="no",
 # ---------------------------------------------------------------- bond pricer (Stage 3 item 4)
 def _num_in(v, what, lo, hi):
     """A typed price or yield; blank is None. Text that is no number, or one no bond has, is refused, never ignored.
-    A comma is read only between thousands: 1,5 could be 1.5 or 15, so it is refused."""
+    So is any comma: 1,5 could be 1.5 or 15, and 5,125 a price of 5.125."""
     text = str(v if v is not None else "").strip().removesuffix("%").strip()
     if not text:
         return None
-    if re.fullmatch(r"[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d*)?", text):
-        text = text.replace(",", "")
-    try:
-        n = float(text)
-    except ValueError:
-        n = float("nan")
-    if not lo <= n <= hi:                        # also refuses nan and inf
+    n = float(text) if re.fullmatch(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)", text) else None
+    if n is None or not lo <= n <= hi:
         raise C.CompositeError(f"Type the {what} as a number from {lo:g} to {hi:g}, with a point for decimals.", kind="input")
     return n
 
@@ -435,7 +430,7 @@ def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
     y_in, p_in = _num_in(ytm, "yield (%)", -50, 200), _num_in(price, "clean price", 0.01, 10000)
     _, acc = BM.price(0.05, coupon, settle, mat)
     if y_in is not None:
-        y, how = y_in / 100, f"from the yield typed ({y_in:.3f}%)"
+        y, how = y_in / 100, f"from the yield typed ({round(y_in, 3) + 0.0:.3f}%)"
         clean = BM.price(y, coupon, settle, mat)[0] - acc
     else:
         clean = p_in if p_in is not None else r.get("price")

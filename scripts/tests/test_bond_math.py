@@ -92,14 +92,16 @@ try:
     check(from_price(2.0, "100") == ["0.000%", "104.000", "+4.000"], f"four coupons of 1 and par, undiscounted: {from_price(2.0, '100')}")
     check(from_price(0.5, "97.074")[0] == "0.000%", f"the cut is at the precision shown: {from_price(0.5, '97.074')}")
     check(shocks(0.5, "2%")[0] == shocks(0.5, "2")[0], "a typed % sign is read")
-    check(bonds._num_in("1,234.5", "price", 0, 9999) == 1234.5 and bonds._num_in(" ", "price", 0, 1) is None, "a comma between thousands is read, blank is blank")
+    check([bonds._num_in(x, "price", -9, 9999) for x in ("1234.5", "+4.", ".5", "-1.25 %", " ", None)] == [1234.5, 4, 0.5, -1.25, None, None], "plain decimals, blank is blank")
+    check("typed (0.000%)" in shocks(0.5, "-0.0001")[1], "no negative zero")
     # 0.5% over two years at 101 = 4 x 0.25 + 100: exactly 0%, solved from the price
     bonds._prices = lambda **kw: [{"issuer_name": "TEST CO", "coupon_rate": 0.5, "maturity_date": "2028-06-15", "coupon_type": "Fixed Plain Vanilla",
                                    "price": 101.0, "last_trade_date": "2026-06-10", "is_callable": False}]
     zero = bonds.pricer(cusip="123456AB1", settlement="2026-06-15")["content"]
     check("| Yield to maturity | 0.000% |" in zero and "already below" not in zero and "would take the yield below 0%" in zero, "a 0% yield is not a negative one")
     for kind, typed in (("ytm", "nan"), ("ytm", "inf"), ("ytm", "-202"), ("ytm", "1e200"), ("ytm", "two"), ("price", "-5"), ("price", "par"),
-                        ("ytm", "1,5"), ("price", "99,5"), ("price", "98,50"), ("price", "0"), ("price", "10000")):
+                        ("ytm", "1,5"), ("price", "99,5"), ("price", "98,50"), ("price", "0"), ("price", "10000"),
+                        ("price", "5,125"), ("price", "0,500"), ("ytm", "1_5")):
         try:
             bonds.pricer(cusip="123456AB1", settlement="2026-06-15", **{kind: typed})
             check(False, f"reject {kind} {typed}")

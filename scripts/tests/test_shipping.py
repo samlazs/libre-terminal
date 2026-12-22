@@ -80,6 +80,8 @@ out, by = ask({"Suez Canal:vessels_total": [[d, 0.0] for d, _ in BASE] + FULL[le
 check(by["Suez Canal"]["total_pre"] is None and "none in Jan-Oct 2023" in by["Suez Canal"]["note"], "a zero 2023 base says so")
 out, by = ask({"Suez Canal:vessels_total": [[d, 0.0] for d, _ in BASE[:290]] + FULL[len(BASE):]})
 check("290 of 304 days in Jan-Oct 2023. All ships: none in Jan-Oct 2023" in by["Suez Canal"]["note"], "a zero base with days missing says both")
+out, by = ask({"Suez Canal:vessels_total": [[d, 0.0] for d, _ in BASE[:273]] + FULL[len(BASE):]})
+check(by["Suez Canal"]["note"] == "All ships: 273 of 304 days in Jan-Oct 2023, not compared.", "too few days: the base itself is not described")
 
 # ---- a chokepoint whose data stopped is said to be old, not shown as the latest
 out, by = ask({"Suez Canal:vessels_total": BASE + window(dt.date(2026, 6, 1), 60.0), "Panama Canal:vessels_total": FULL})
