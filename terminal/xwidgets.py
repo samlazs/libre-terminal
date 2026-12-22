@@ -633,6 +633,7 @@ def widgets():
     out.extend(_plumbing())
     out.extend(_treasury_supply())
     out.extend(_cot())
+    out.extend(_bis())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -911,6 +912,25 @@ def _cot():
            "chart", "/x/cot_history", [_p("code", "Contract", "13874A", "Futures contract (CFTC contract market code).", options=ce.CODE_OPTIONS), basis],
            "Positioning", ["CFTC"], w=20, h=18, raw=True, refetch=3600000, titleParam="code",
            titlePrefix="Net positions by type of trader: ", strip=[RANGE_STRIP, {"param": "basis", "kind": "param"}]),
+    ]
+
+
+def _bis():
+    """BIS statistics: composite/macro/bis_macro.py."""
+    from composite.macro import bis_macro as bis      # imported late: the module imports composite
+    return [
+        _w("x_bis_global_liquidity", "Global liquidity: offshore dollar, euro and yen credit (BIS)", "Bank loans and debt securities in U.S. dollars, euros and yen "
+           "owed by non-bank borrowers outside each currency's home area: growth against a year earlier, or the amount of one currency split into loans and "
+           "securities, in trillions of that currency. Quarterly, published several months after the quarter ends.",
+           "chart", "/x/bis_global_liquidity", [_p("view", "Show", "growth", "Growth of the three currencies, or the amount of one.", typ="tabs",
+                                                   options=[{"label": v, "value": k} for k, v in bis.GLI_VIEWS.items()])],
+           "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_bis_eer", "Effective exchange rates, 64 economies (BIS)", "Trade-weighted value of a currency against the BIS broad basket of 64 economies, monthly average, "
+           "2020 = 100 (up = stronger): real (adjusted for relative consumer prices) or nominal. Up to eight countries.",
+           "chart", "/x/bis_eer", [_p("country", "Countries", bis.EER_DEFAULT, "One or more of 64 economies.", options=bis.COUNTRY_OPTIONS, multiSelect=True),
+                                   _p("view", "Basis", "real", "Adjusted for relative consumer prices, or not.", typ="tabs",
+                                      options=[{"label": v[1], "value": k} for k, v in bis.EER_VIEWS.items()])],
+           "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
     ]
 
 

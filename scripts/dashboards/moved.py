@@ -328,6 +328,13 @@ MOVED_UIDS = {
             "corporate-0": None,
         },
     },
+    # Currencies > History & Reference: the seven real effective rates from FRED replaced in place by the BIS broad rates of
+    # 64 economies; settings saved on the former card do not carry over
+    "1.7.1": {
+        "d:fx": {
+            "history-reference-2": None,
+        },
+    },
 }
 
 

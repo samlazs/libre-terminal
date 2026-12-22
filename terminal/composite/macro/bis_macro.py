@@ -1,0 +1,285 @@
+"""Bank for International Settlements statistics, read from the keyless BIS SDMX service (one CSV per dataset).
+
+/x/bis_global_liquidity  credit in U.S. dollars, euros and yen to non-bank borrowers outside each currency's home area
+                         (WS_GLI): year-on-year growth, or one currency's amount split into loans and debt securities.
+/x/bis_eer               broad effective exchange rates of 64 economies, real or nominal (WS_EER).
+
+Quarterly figures are dated by the quarter's last day, monthly averages by the month's first day."""
+
+from __future__ import annotations
+
+import calendar
+import csv
+import datetime as dt
+import io
+import re
+
+import composite as C
+
+URL = "https://stats.bis.org/api/v1/data/{}/{}?format=csv&detail=dataonly"
+TTL = 12 * 3600
+MAX_LINES = 8
+
+# BIS reference area -> name: the 64 economies of the broad effective exchange rate basket (the euro area is XM)
+AREAS = {
+    "AE": "United Arab Emirates", "AR": "Argentina", "AT": "Austria", "AU": "Australia", "BA": "Bosnia and Herzegovina", "BE": "Belgium",
+    "BG": "Bulgaria", "BR": "Brazil", "CA": "Canada", "CH": "Switzerland", "CL": "Chile", "CN": "China", "CO": "Colombia", "CY": "Cyprus",
+    "CZ": "Czechia", "DE": "Germany", "DK": "Denmark", "DZ": "Algeria", "EE": "Estonia", "ES": "Spain", "FI": "Finland", "FR": "France",
+    "GB": "United Kingdom", "GR": "Greece", "HK": "Hong Kong", "HR": "Croatia", "HU": "Hungary", "ID": "Indonesia", "IE": "Ireland",
+    "IL": "Israel", "IN": "India", "IS": "Iceland", "IT": "Italy", "JP": "Japan", "KR": "South Korea", "LT": "Lithuania", "LU": "Luxembourg",
+    "LV": "Latvia", "MA": "Morocco", "MK": "North Macedonia", "MT": "Malta", "MX": "Mexico", "MY": "Malaysia", "NL": "Netherlands",
+    "NO": "Norway", "NZ": "New Zealand", "PE": "Peru", "PH": "Philippines", "PL": "Poland", "PT": "Portugal", "RO": "Romania", "RS": "Serbia",
+    "RU": "Russia", "SA": "Saudi Arabia", "SE": "Sweden", "SG": "Singapore", "SI": "Slovenia", "SK": "Slovakia", "TH": "Thailand",
+    "TR": "Turkey", "TW": "Taiwan", "US": "United States", "XM": "Euro area", "ZA": "South Africa",
+}
+KEYS = {name.lower().replace(" ", "_"): iso for iso, name in AREAS.items()}        # as the dashboards write a country
+_ALIASES = {**KEYS, **{iso.lower(): iso for iso in AREAS}, "czech_republic": "CZ", "korea": "KR", "slovak_republic": "SK"}
+COUNTRY_OPTIONS = [{"label": AREAS[iso], "value": key} for key, iso in sorted(KEYS.items())]
+
+GLI_VIEWS = {"growth": "Growth y/y", "usd": "USD", "eur": "EUR", "jpy": "JPY"}
+GLI_BORROWERS = {"USD": "the United States", "EUR": "the euro area", "JPY": "Japan"}
+GLI_PARTS = {"G": "Bank loans", "D": "Debt securities"}
+GLI_TOL = 1.0                       # millions: the parts are published to 0.001 and add up to the total within 0.002
+EER_VIEWS = {"real": ("R", "Real"), "nominal": ("N", "Nominal")}
+EER_DEFAULT = "united_states,euro_area,japan,united_kingdom,china,switzerland,canada"
+
+SOURCES = {
+    "bis_global_liquidity": C.src("BIS", "Global liquidity indicators (WS_GLI): credit to non-bank borrowers outside the currency's home area",
+                                  "https://data.bis.org/topics/GLI"),
+    "bis_eer": C.src("BIS", "Effective exchange rates (WS_EER), broad basket of 64 economies, monthly averages", "https://data.bis.org/topics/EER"),
+}
+
+
+def static_sources(name, params=None):
+    return [SOURCES[name]]
+
+
+# ---------------------------------------------------------------- the client
+def _day(period):
+    """2026-Q2 -> 2026-06-30 (its last day), 2026-11 -> 2026-11-01; ValueError for anything else."""
+    m = re.fullmatch(r"(\d{4})-Q([1-4])", period or "")
+    if m:
+        year, month = int(m[1]), 3 * int(m[2])
+        return dt.date(year, month, calendar.monthrange(year, month)[1]).isoformat()
+    if not re.fullmatch(r"\d{4}-\d{2}", period or ""):
+        raise ValueError(period)
+    return dt.date.fromisoformat(period + "-01").isoformat()
+
+
+def _period(day):
+    """How a figure's date is written on a card: 2026 Q2 for a quarter's last day, Nov 2026 for a month."""
+    d = dt.date.fromisoformat(day)
+    return d.strftime("%b %Y") if d.day == 1 else f"{d.year} Q{d.month // 3}"
+
+
+def series(flow, key, dims):
+    """{"value of dims[0].value of dims[1]...": [[date, value], ...]} for one BIS dataset, in date order."""
+    bad = C.CompositeError(f"The BIS {flow} file could not be read.", kind="upstream")
+    try:
+        text = C.fetch(URL.format(flow, key), parse="text")
+    except C.CompositeError as e:
+        if getattr(e, "http_status", None) == 404:            # these keys are fixed: "no data" is the service's failure
+            raise C.CompositeError(f"The BIS service has no data for {flow} right now.", kind="upstream") from None
+        raise
+    out, today = {}, C._today().isoformat()
+    try:
+        reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")), strict=True)
+        if not {*dims, "TIME_PERIOD", "OBS_VALUE"}.issubset(reader.fieldnames or []):
+            raise bad
+        for r in reader:
+            if None in r or None in r.values():
+                raise bad
+            day, value = _day(r["TIME_PERIOD"]), C.num(r["OBS_VALUE"])
+            if day > today:
+                raise bad
+            points = out.setdefault(".".join(r[d] for d in dims), {})
+            if day in points:
+                raise bad
+            points[day] = value
+    except (csv.Error, ValueError):
+        raise bad from None
+    out = {k: [[d, v] for d, v in sorted(p.items()) if v is not None] for k, p in out.items()}
+    out = {k: p for k, p in out.items() if p}
+    if not out:
+        raise C.CompositeError(f"The BIS {flow} file has no figures.", kind="upstream")
+    return out
+
+
+# ---------------------------------------------------------------- shared by the views
+def _range(value, allowed):
+    rng = str(value or "").upper()
+    if rng not in allowed:
+        raise C.CompositeError(f"Choose a range of {', '.join(allowed)}.", kind="input")
+    return rng
+
+
+def _areas(country, default):
+    """BIS areas for the countries asked, in order, without repeats; an unknown name is an input error."""
+    out, unknown = [], []
+    for word in C._split(country) or C._split(default):
+        iso = _ALIASES.get(word.strip().lower().replace(" ", "_"))
+        if iso is None:
+            unknown.append(word)
+        elif iso not in out:
+            out.append(iso)
+    if unknown:
+        raise C.CompositeError(f"Choose countries from the list; not in it: {', '.join(unknown)[:80]}.", kind="input")
+    return out
+
+
+def _covered(data, country, default, what):
+    """([areas with figures, at most MAX_LINES], notes) for the countries asked."""
+    asked = _areas(country, default)
+    have, none = [a for a in asked if data.get(a)], [AREAS[a] for a in asked if not data.get(a)]
+    if not have:
+        raise C.CompositeError(f"BIS publishes no {what} for {', '.join(none)}.", kind="not_covered")
+    notes = [f"BIS publishes no {what} for {', '.join(none)}."] if none else []
+    if len(have) > MAX_LINES:
+        notes.append(f"Showing the first {MAX_LINES} countries; left out: {', '.join(AREAS[a] for a in have[MAX_LINES:])}.")
+    return have[:MAX_LINES], notes
+
+
+def _window(points, newest, rng):
+    """The points of a range chip, counted back from the newest figure shown."""
+    if rng == "MAX":
+        return points
+    start = C.minus_months(dt.date.fromisoformat(newest), 12 * C.RANGE_YEARS[rng]).isoformat()
+    return [p for p in points if p[0] >= start]
+
+
+def _calendar(first, last):
+    """Every month (from a first of the month) or quarter end between two dates, so a period BIS skips stays a gap."""
+    d, out = dt.date.fromisoformat(first), []
+    step = 1 if d.day == 1 else 3
+    while d.isoformat() <= last:
+        out.append(d.isoformat())
+        n = d.year * 12 + d.month - 1 + step
+        year, month = n // 12, n % 12 + 1
+        d = dt.date(year, month, 1 if step == 1 else calendar.monthrange(year, month)[1])
+    return out
+
+
+def _line(name, legend, points, color, fmt, unit=""):
+    by = dict(points)
+    dates = _calendar(points[0][0], points[-1][0])
+    return {"type": "scatter", "mode": "lines" if len(points) > 1 else "markers", "name": legend, "x": dates, "y": [by.get(d) for d in dates],
+            "line": {"color": color, "width": 2}, "connectgaps": False, "hovertemplate": f"%{{y:{fmt}}}{unit}<extra>{name}</extra>"}
+
+
+def _year_before(points):
+    """The value exactly twelve months before the newest one, or None."""
+    last = dt.date.fromisoformat(points[-1][0])
+    return dict(points).get(C.minus_months(last, 12).isoformat())
+
+
+def _late(ends):
+    """A note naming the lines that stop before the newest one: ends is {name: newest date}."""
+    newest = max(ends.values())
+    late = [f"{name} {_period(day)}" for name, day in ends.items() if day < newest]
+    return [f"Latest figure older than {_period(newest)}: {', '.join(late)}."] if late else []
+
+
+def _time_axis(layout):
+    layout["xaxis"]["hoverformat"] = "%b %Y"
+    return layout
+
+
+# ---------------------------------------------------------------- global liquidity
+def _gli():
+    """{"USD.B.771": points, ...}: currency . instrument (B all credit, G loans, D securities) . unit (771 = % y/y, else millions)."""
+    def run():
+        out = series("WS_GLI", "Q.USD+EUR+JPY.3P.N..I..", ("CURR_DENOM", "L_INSTR", "UNIT_MEASURE"))
+        lost = [f"{ccy} {unit}" for ccy in GLI_BORROWERS for unit, keys in (("growth", ["B.771"]), ("amounts", [f"{k}.{ccy}" for k in "BGD"]))
+                if any(f"{ccy}.{k}" not in out for k in keys)]
+        if lost:
+            C.note_partial([f"BIS {what}" for what in lost])
+        return out
+    return C.cached_disk("bis_gli", TTL, run)
+
+
+def _gli_growth(data, rng):
+    found = {c: data[f"{c}.B.771"] for c in GLI_BORROWERS if data.get(f"{c}.B.771")}
+    if not found:
+        raise C.CompositeError("BIS sent no growth of foreign-currency credit.", kind="upstream")
+    newest = max(p[-1][0] for p in found.values())
+    traces = []
+    for i, ccy in enumerate(GLI_BORROWERS):
+        points = _window(found.get(ccy) or [], newest, rng)
+        if points:
+            name = f"{ccy} credit outside {GLI_BORROWERS[ccy]}"
+            traces.append(_line(name, f"{ccy}  {points[-1][1]:+.1f}%", points, C.PALETTE[i], "+.1f", "%"))
+    layout = _time_axis(C._layout(True))
+    layout["yaxis"].update(ticksuffix="%", zeroline=True, zerolinecolor=C.INK["muted"])
+    summary = {f"{c.lower()}_yoy": p[-1][1] for c, p in found.items()}
+    return traces, layout, newest, summary, dict.fromkeys(summary, "pct"), _late({c: p[-1][0] for c, p in found.items()})
+
+
+def _gli_amount(data, ccy, rng):
+    total = data.get(f"{ccy}.B.{ccy}")
+    if not total:
+        raise C.CompositeError(f"BIS sent no amount of {ccy} credit.", kind="upstream")
+    newest, parts = total[-1][0], {k: dict(data.get(f"{ccy}.{k}.{ccy}") or []) for k in GLI_PARTS}
+    shown = dict(_window(total, newest, rng))
+    dates = _calendar(min(shown), newest)
+    # a stack that does not add up to the published total would mislead: the total stays, its parts are left blank
+    split = {d for d in dates if d in shown and all(d in p for p in parts.values()) and abs(sum(p[d] for p in parts.values()) - shown[d]) <= GLI_TOL}
+    traces = [{"type": "bar", "name": GLI_PARTS[k], "x": dates, "y": [round(p[d] / 1e6, 4) if d in split else None for d in dates],
+               "marker": {"color": C.PALETTE[i]}, "hovertemplate": "%{y:,.2f} tn<extra>" + GLI_PARTS[k] + "</extra>"}
+              for i, (k, p) in enumerate(parts.items())]
+    traces.append({"type": "scatter", "mode": "lines" if len(shown) > 1 else "markers", "name": "Total", "x": dates,
+                   "y": [round(shown[d] / 1e6, 4) if d in shown else None for d in dates], "connectgaps": False,
+                   "line": {"color": C.INK["text"], "width": 2}, "hovertemplate": "%{y:,.2f} tn<extra>Total</extra>"})
+    growth = dict(data.get(f"{ccy}.B.771") or []).get(newest)
+    summary = {"total_tn": round(total[-1][1] / 1e6, 3), "yoy": growth,
+               **{f"{key}_tn": round(parts[k][newest] / 1e6, 3) if newest in split else None for k, key in (("G", "loans"), ("D", "securities"))}}
+    layout = _time_axis(C._layout(True, barmode="stack", bargap=0.15))
+    layout["yaxis"].update(title={"text": f"{ccy} tn"}, tickformat=",")
+    text = f"{_period(newest)}  {ccy} {summary['total_tn']:,.1f} tn" + (f", {growth:+.1f}% y/y" if growth is not None else "")
+    layout["annotations"] = [dict(C._note(text), x=0, y=1, xanchor="left", yanchor="top")]
+    blank = [d for d in dates if d in shown and d not in split]
+    notes = [f"Loans and securities left blank where they are missing or do not add up to the total: "
+             f"{_period(blank[0]) if len(blank) == 1 else f'{len(blank)} quarters from {_period(blank[0])}'}."] if blank else []
+    return traces, layout, newest, summary, {**dict.fromkeys(summary, f"{ccy} tn"), "yoy": "pct"}, notes
+
+
+def bis_global_liquidity(view="growth", range="10Y", **_):
+    view = str(view or "").strip().lower()
+    if view not in GLI_VIEWS:
+        raise C.CompositeError("Choose growth, usd, eur or jpy for global liquidity.", kind="input")
+    rng = _range(range, C.QUARTERLY_RANGES)
+    data = _gli()
+    traces, layout, newest, summary, units, notes = _gli_growth(data, rng) if view == "growth" else _gli_amount(data, view.upper(), rng)
+    return {"data": traces, "layout": layout, "summary": summary, "units": units, "notes": notes, "as_of": newest,
+            "sources": static_sources("bis_global_liquidity"),
+            "convention": "Loans to, and debt securities issued by, non-bank borrowers resident outside the currency's home area; amounts at quarter "
+                          "end in that currency, growth as BIS publishes it against a year earlier. Quarterly, published several months after the quarter.",
+            "controls": {"freq": "quarterly", "ranges": C.QUARTERLY_RANGES, "range": rng}}
+
+
+# ---------------------------------------------------------------- effective exchange rates
+def bis_eer(country=EER_DEFAULT, view="real", range="10Y", **_):
+    view = str(view or "").strip().lower()
+    if view not in EER_VIEWS:
+        raise C.CompositeError("Choose real or nominal effective exchange rates.", kind="input")
+    rng = _range(range, C.MONTHLY_RANGES)
+    _areas(country, EER_DEFAULT)                              # an unknown country is refused before BIS is asked
+    code, kind = EER_VIEWS[view]
+    data = C.cached_disk(f"bis_eer_{view}", TTL, lambda: series("WS_EER", f"M.{code}.B.", ("REF_AREA",)))
+    shown, notes = _covered(data, country, EER_DEFAULT, "effective exchange rate")
+    ends = {AREAS[a]: data[a][-1][0] for a in shown}
+    newest, traces, summary = max(ends.values()), [], []
+    for i, area in enumerate(shown):
+        points, name = data[area], AREAS[area]
+        level, before = points[-1][1], _year_before(points)
+        change = round(100 * (level / before - 1), 1) if before else None
+        summary.append({"country": name, "date": points[-1][0], "level": level, "chg_12m": change})
+        points = _window(points, newest, rng)
+        if points:
+            traces.append(_line(name, f"{name}  {level:.1f}", points, C.PALETTE[i], ".1f"))
+    layout = _time_axis(C._layout(True))
+    layout["yaxis"]["title"] = {"text": f"{kind}, 2020 = 100"}
+    return {"data": traces, "layout": layout, "summary": summary, "units": {"level": "index", "chg_12m": "pct"}, "notes": notes + _late(ends),
+            "as_of": newest, "sources": static_sources("bis_eer"),
+            "convention": f"{kind} effective exchange rate, index 2020 = 100, monthly average; up = the currency is stronger. Trade-weighted against the "
+                          "broad basket of 64 economies" + (", adjusted for relative consumer prices." if view == "real" else "."),
+            "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": rng}}

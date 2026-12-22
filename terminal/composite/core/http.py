@@ -124,6 +124,10 @@ PROVIDERS = {
     # Treasury Office of Financial Research daily Financial Stress Index CSV
     "ofr_fsi":     dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
+    # BIS statistics API v1 (one CSV of up to 1 MB per dataset, kept 12 h): answers in 0.4 to 4 s (probed 2026-12-21).
+    # down_for=0: a dataset that fails must not blank the others. The policy rates use API v2 under the default policy
+    "bis_sdmx":    dict(timeout=18, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=3, min_interval=0.0,
+                        cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
     # SEC BDC Data Sets (www.sec.gov monthly ZIPs, read by byte ranges of up to 4 MB): one request at a time; the caller sends the
     # SEC User-Agent. Only that folder: EDGAR and the rest of www.sec.gov keep their own policy
     "sec_bdc":     dict(timeout=45, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=1, min_interval=0.12,
@@ -216,6 +220,8 @@ def provider_of(url: str) -> str:
         return "nyfed_mct"
     if host == "www.financialresearch.gov" and path.startswith("/financial-stress-index/"):
         return "ofr_fsi"
+    if host == "stats.bis.org" and path.startswith("/api/v1/data/"):
+        return "bis_sdmx"
     if host == "efts.sec.gov":
         return "sec_efts"
     if host == "www.sec.gov" and path.startswith("/files/datastandardsinnovation/data/") and path.endswith("_bdc.zip"):

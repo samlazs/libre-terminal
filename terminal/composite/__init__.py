@@ -438,6 +438,11 @@ COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "di
 LATE_VIEWS.update(COT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in COT_VIEWS.items()})
 
+# BIS statistics (composite/macro/bis_macro.py): offshore credit in dollars, euros and yen; broad effective exchange rates
+BIS_VIEWS = {v: ("composite.macro.bis_macro", v) for v in ("bis_global_liquidity", "bis_eer")}
+LATE_VIEWS.update(BIS_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in BIS_VIEWS.items()})
+
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
 LATE_VIEWS.update(OIS_VIEWS)

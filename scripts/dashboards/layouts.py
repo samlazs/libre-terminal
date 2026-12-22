@@ -468,7 +468,7 @@ DASHBOARDS = [
                  [X("policy_rates", 18, 16, title="Policy rates and differential vs the Fed"), X("fx_rate_diff", 22, 16)],
                  [NEWS(40, 14, subject="eurusd", title="Currency news", groups=[])]]),
         T("History & Reference", rows=[[W("currency/price/historical", 26, 20, chart=True, params={"symbol": "EURUSD"}), M("dollar", 14, 20, since="2006")],
-                                       [M("reer", 20, 16, since="2010"), M("fx_reserves", 20, 16, since="2010")]],
+                                       [X("bis_eer", 20, 16), M("fx_reserves", 20, 16, since="2010")]],
           auto=["currency/reference_rates", "currency/snapshots", "currency/search"]),
         T("Forwards, Vol & Positioning", rows=[[W("cftc/cot_index", 40, 16, params={"asset_class": "currencies"}, title="Positioning: currencies (COT index, high = long the named currency)")]],
           auto=["cftc/fx_forward_curve", "cftc/fx_forward_points", "cftc/fx_implied_vol", "cftc/fx_forward_trades", "cftc/fx_option_trades",
@@ -580,7 +580,8 @@ DASHBOARDS = [
         T("Snapshot", auto=["economy/gdp/real", "economy/gdp/nominal", "economy/gdp/forecast", "economy/cpi", "economy/unemployment", "economy/interest_rates",
                             "economy/composite_leading_indicator", "economy/house_price_index", "economy/share_price_index", "economy/country_profile"]),
         T("External Accounts", auto=[W("economy/balance_of_payments", provider="ecb", groups=[], title="Euro-area balance of payments (ECB)"), "economy/direction_of_trade",
-                                     W("economy/export_destinations", sort="value:desc"), W("federal_reserve/international_portfolio_investment", groups=[])]),
+                                     W("economy/export_destinations", sort="value:desc"), W("federal_reserve/international_portfolio_investment", groups=[]),
+                                     X("bis_global_liquidity", 20, 16)]),
         # rates by country live in Rates & Curves > Global and By Country
         T("Geopolitical Risk", rows=[[X("gpr_table", 16, 22), M("gpr_countries", 24, 22, since="2020")], [M("gpr_daily", 20, 16, since="2015"), M("policy_uncertainty", 20, 16, since="2015")]], groups=[]),
         T("IMF & World Data", rows=[[W("economy/indicators", 40, 18, provider="imf", params={"symbol": "WEO::PCPIPCH"}, groups=["Country"],
