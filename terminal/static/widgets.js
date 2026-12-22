@@ -1491,7 +1491,7 @@
         } });
         out.push({ label: "Download chart data (CSV)", onClick: function () { T.download(T.fileName(name, "csv"), withSource(chartCSV(",")), "text/csv"); } });
         out.push({ label: "Copy chart data", onClick: function () { T.copyText(withSource(chartCSV("\t")), "Chart data"); } });
-      } else if (reader) {
+      } else if (reader && !reader.empty) {
         // unlike a table's, the line under a text is not a CSV cell
         var told = function () { return reader.toText() + (provenance ? "\r\n\r\n" + T.provenanceLine(provenance) : ""); };
         out.push({ label: "Copy transcript", onClick: function () { T.copyText(told(), "Transcript"); } });
@@ -1738,11 +1738,11 @@
       var top = (env.quarters || [])[0], pick = item.call;
       return !!(pick && top && eff().report === pick.call && !cur("report")) && (!pick.newest || daysApart(pick.newest, top) > 3) && !(daysApart(pick.call, top) <= 3);
     }
-    /** A call of the same or a newer report than the one shown that could not be read when the page was drawn. */
+    /** A call of the same or a newer report than the one shown that could not be read when the user last loaded the card. */
     function newInList(env, shown) {
       return (env.quarters || []).some(function (k) { return daysApart(shown, k) >= -3 && twoCalls(shown, k, env) && known.every(function (o) { return twoCalls(o, k, env); }); });
     }
-    var known = [], lists = {};         // the calls that could be read then; the answer the picker shows the calls of
+    var known = [], lists = {};         // the calls that could be read at that load; the answer the picker shows the calls of
     var picking = false;                // a call was just picked: its first answer may list calls the card did not know of
     /** Ends a picked call when another report was picked for the tab since, or when there is a call newer than any at the time of
      *  the pick: true then, the answer is not the one to show. Never on the hourly refresh: the call is being read. */
@@ -1766,7 +1766,7 @@
           refresh(false);
         },
         onCount: function (part, all) { stamp({ count: part, details: [all] }); } });
-      reader = (env.results || []).length ? view : null;
+      reader = view;
     }
     function renderQuickChart(data) {
       var holder = el("div", { style: { display: "none" } });
@@ -2206,15 +2206,15 @@
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
         hourly = "";
-        // the hourly refresh never puts another call, or none, in place of the one being read
-        if (quiet && reader && lastJson && lastJson.call) {
-          var now = (json && json.call) || {}, was = lastJson.call, told = !!(json && (json.results || []).length), same = told && now.key === was.key;
-          var later = told && !same && twoCalls(was.key, now.key, json) ? daysApart(was.key, now.key) : null;     // null: the same call
-          if (told && later === null) { reader.setCalls(json); lists = json; }
-          if (told && (later === null ? newerThanPick(json) : later >= -3)) hourly = "Another call can be read now: \u21bb opens it";
-          else if (!told || later !== null) hourly = STALE;                       // no words, or only those of an earlier report
-          else if (newInList(json, now.key)) hourly = "Another call can be read now: choose it in the list";
-          if (!same) return stamp(stampInfo);
+        // the hourly refresh never puts another call, or none, in place of the one being read; a page without words has none to lose
+        if (quiet && reader && json && lastJson && lastJson.call) {
+          var now = json.call || {}, was = lastJson.call, told = !!(json.results || []).length;
+          var later = now.key && now.key !== was.key && twoCalls(was.key, now.key, json) ? daysApart(was.key, now.key) : null;     // null: the same call
+          if (!reader.empty && (!told || later < -3)) hourly = STALE;             // no words, or only those of an earlier report
+          else if (later === null ? newerThanPick(json) : !reader.empty) hourly = "Another call can be read now: \u21bb opens it";
+          else if (later === null && newInList(json, was.key)) hourly = "Another call can be read now: choose it in the list";
+          if (later === null && (told || reader.empty)) { reader.setCalls(json); lists = json; }
+          if (!reader.empty && (!told || now.key !== was.key)) return stamp(stampInfo);
         }
         // the same call again on the hourly refresh: the page is left as it is being read
         var unchanged = quiet && reader && lastJson && json && ["call", "results"].every(function (k) { return JSON.stringify(json[k]) === JSON.stringify(lastJson[k]); });
@@ -2228,7 +2228,7 @@
         if (ctx.backend.id === "x" && json && Array.isArray(json.results)) json.results.forEach(function (r) { if (r && r.symbol && r.name) T.sec.learn(r.symbol, r.name); });   // names for recent tickers
         if (json == null) { drawTools(); clearFoot(); return message("info", noData(), sibsHint()); }
         if (unchanged) { reader.setNotes(json); return stamp(stampInfo); }
-        if (def.reader === "transcript" && (!quiet || !reader)) known = json.quarters || [];       // the first words can come with an hourly refresh
+        if (def.reader === "transcript" && !quiet) known = json.quarters || [];
         if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(force);
         renderData();
       } catch (e) {

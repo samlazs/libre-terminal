@@ -4805,11 +4805,27 @@ window.__fcPromise = (async function (T) {
         answer = yahoo; await hour(); await hour();
         ok(/Welcome/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent), "words that come later are shown, and not announced as another call (" + w + ")");
       }
-      it.call = null; turn = card.node.querySelector(".tr-turn");
+      var none = Object.assign({}, yahoo, { results: [], quarters: ["2026Q2 2026-04-30"], quarters_missing: ["2026Q4 2026-11-02"], notes: ["No text yet."] }), post = "2026Q4 2026-11-02 Post Call";
+      function wordless() { return /No text yet/.test((card.node.querySelector(".tr-list") || {}).textContent || ""); }
+      function opened() { return document.querySelectorAll("#pop-root .opt").length; }
+      async function settle() { await new Promise(function (r) { setTimeout(r, 550); }); }                 // a list whose button is gone closes within 400 ms
+      it.call = { symbol: "TST", report: "", call: "2026Q4 2026-11-02", newest: "2026Q2 2026-04-30" };
+      answer = none; T.clearAllCaches(); card.refresh(true); await until(wordless);
+      ok(!Array.prototype.some.call(card.node.querySelectorAll(".w-tools button"), function (b) { return b.textContent === "⤓"; }), "nothing to export without words");
+      card.node.querySelector(".tr-bar .dd-btn").click(); await hour(); await settle();
+      ok(opened() === 2, "an hourly refresh leaves the list open on a call without words"); T.closePop();
+      answer = Object.assign({}, yahoo, { quarters: [post, "2026Q4 2026-11-02", "2026Q2 2026-04-30"] }); await hour();
+      ok(/Welcome/.test(card.node.textContent) && /choose it in the list/.test(card.node.textContent), "words that come together with a second call: both are told");
+      await hour(); ok(/choose it in the list/.test(card.node.textContent), "and still an hour later");
+      it.call = waits[1]; answer = none; T.clearAllCaches(); card.refresh(true); await until(wordless);
+      answer = Object.assign({}, none, { quarters: ["2027Q1 2027-02-01", "2026Q2 2026-04-30"] }); await hour();
+      ok(wordless() && /\u21bb opens it/.test(card.node.textContent), "a newer report beside a picked call that still has no words");
+      it.call = null; answer = yahoo; T.clearAllCaches(); card.refresh(true); await until(function () { return card.node.querySelector(".tr-turn"); });
+      turn = card.node.querySelector(".tr-turn");
       card.node.querySelector(".tr-bar .dd-btn").click();
-      answer = Object.assign({}, yahoo, { notes: ["Which call this is cannot be told."] }); await hour();
+      answer = Object.assign({}, yahoo, { notes: ["Which call this is cannot be told."], quarters: [post].concat(yahoo.quarters) }); await hour(); await settle();
       ok(card.node.querySelector(".tr-turn") === turn && card.node.querySelector(".tr-note").textContent === "Which call this is cannot be told.", "a note that comes later is shown above the same page");
-      ok(document.querySelector("#pop-root .opt"), "and an open list of calls stays open"); T.closePop();
+      ok(opened() === 4, "and an open list of calls stays open, with the new call in it"); T.closePop();
       status = 404; answer = { error: { kind: "not_covered", message: "No earnings call transcript for TST." }, sources: [] };
       card.refresh(true);
       ok(await until(function () { return card.node.querySelector(".msg .tr-listen a"); }) && card.node.querySelectorAll(".msg .tr-listen a").length === 2 && /No earnings call transcript/.test(card.node.textContent), "without an answer, the links to listen stay");

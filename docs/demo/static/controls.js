@@ -62,7 +62,7 @@
   T.dropdown = function (cfg) {
     var value = cfg.value;
     var known = Array.isArray(cfg.options) ? normOpts(cfg.options) : null;
-    var btn = el("button", { class: "dd-btn", type: "button" });
+    var btn = el("button", { class: "dd-btn", type: "button" }), relist = null;
 
     function vals() { return value == null || value === "" ? [] : Array.isArray(value) ? value : cfg.multi ? String(value).split(",").filter(Boolean) : [value]; }
     function labelOf(v) {
@@ -129,6 +129,12 @@
         }
       }
       var loading = false, err = "";
+      relist = function () {                          // other choices while the list is open: the search and the line marked stay
+        if (!box.isConnected) return;
+        var on = shown[hl];
+        opts = known; draw();
+        hl = Math.max(0, shown.findIndex(function (o) { return on && o.value === on.value; })); draw();
+      };
       search.addEventListener("input", function () { hl = 0; draw(); });
       search.addEventListener("keydown", function (e) {
         if (e.key === "ArrowDown") { hl = Math.min(hl + 1, shown.length - 1); draw(); e.preventDefault(); }
@@ -156,6 +162,7 @@
     }
     btn.addEventListener("click", function () { if (openPop && openPop.anchor === btn) T.closePop(); else open(); });
     btn.setValue = function (v) { value = v; paint(); };
+    btn.setOptions = function (list, v) { known = normOpts(list); value = v; paint(); if (relist) relist(); };
     return btn;
   };
 

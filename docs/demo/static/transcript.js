@@ -58,11 +58,9 @@
     if (parts.length < 2) keep.part = "";
     var bar = el("div", { class: "tr-bar" }), list = el("div", { class: "tr-list", tabindex: "0" }), hits = [], at = -1, shown = rows;
 
-    function pickerOf(e) {
-      return T.dropdown({ value: (e.call || {}).key || "", placeholder: "Choose a call", options: T.transcriptCalls(e), width: 300, onChange: function (v) { opts.onPick(v || ""); } });
-    }
-    function choices(e) { return JSON.stringify([(e.call || {}).key, T.transcriptCalls(e)]); }
-    var picker = pickerOf(env), offered = choices(env), note = el("div", { class: "tr-note" }, (env.notes || []).join(" "));
+    var picker = T.dropdown({ value: call.key || "", placeholder: "Choose a call", options: T.transcriptCalls(env), width: 300,
+      onChange: function (v) { opts.onPick(v || ""); } });
+    var note = el("div", { class: "tr-note" }, (env.notes || []).join(" "));
     bar.appendChild(el("div", { class: "p", title: "Which call. Calls marked “no text” are listed by Yahoo Finance or the archive without their words." }, [el("label", null, "Call"), picker]));
 
     keep.part = keep.part || "";
@@ -161,14 +159,12 @@
     var FIELDS = ["turn", "section", "speaker", "role", "company", "at", "speech"];
     return {
       rows: function () { return shown; },
-      setCalls: function (e) {
-        if (choices(e) === offered) return;                   // an open list stays open
-        offered = choices(e);
-        var next = pickerOf(e), held = picker.contains(document.activeElement);
-        picker.replaceWith(next); picker = next;
-        if (held) (next.matches("button") ? next : next.querySelector("button") || next).focus();
+      empty: !rows.length,
+      setCalls: function (e) { picker.setOptions(T.transcriptCalls(e), (e.call || {}).key || ""); },
+      setNotes: function (e) {
+        note.textContent = (e.notes || []).join(" ");
+        if (!rows.length && JSON.stringify(e.notes) !== JSON.stringify(env.notes)) { env = e; draw(); }      // they are all there is to read
       },
-      setNotes: function (e) { note.textContent = (e.notes || []).join(" "); },
       toCSV: function (sep) {
         var cols = FIELDS.filter(function (f) { return rows.some(function (r) { return r[f] != null; }); });
         return [cols].concat(shown.map(function (r) { return cols.map(function (f) { return r[f]; }); }))
