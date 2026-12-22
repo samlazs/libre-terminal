@@ -562,7 +562,7 @@ DASHBOARDS = [
                          [W("crypto/price/historical", 24, 20, chart=True, params={"symbol": "BTCUSD"}, title="Bitcoin price chart"), NEWS(16, 20, subject="btc", title="Crypto news", groups=[])]],
           auto=[X("crypto_vol", 20, 18), "deribit/volatility/*", "deribit/rates/*",
                 X("tff_positions", 40, 9, group="crypto"),
-                X("cot_history", 40, 18, code="133741")]),     # review H4: DVOL against realised
+                X("cot_history", 40, 18, code="133741"), X("crypto_perps", 40, 18)]),     # review H4: DVOL against realised
         T("Market (Deribit)", auto=["deribit/market/ticker", "deribit/market/book_summary", "deribit/market/order_book", "deribit/market/trades",
                                     "deribit/market/block_rfq_trades",
                                     W("deribit/market/settlements", manual="Deribit disabled public settlement history by currency and instrument (13025). Retry if service resumes."),

@@ -53,7 +53,7 @@ COVERAGE = {
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
                      "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d",
                      "bank_ndfi_mix", "bank_securitizations"), "us_only"),
-    **dict.fromkeys(("bond_pricer", "crypto_vol", "fx_rate_diff", "ois_curves", "policy_path", "policy_path_table"), "set"),
+    **dict.fromkeys(("bond_pricer", "crypto_perps", "crypto_vol", "fx_rate_diff", "ois_curves", "policy_path", "policy_path_table"), "set"),
 }
 COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair", "cusip")
 
@@ -351,6 +351,14 @@ COLUMNS["fx_carry"] = {
     "spot": ("ratio", "the median trade's spot, in the pair's own quote"), "forward": ("ratio", "the median trade's forward, in the pair's own quote"),
     "days": ("days", "from the pair's spot date to the forward's date, median trade"),
     "trades": ("count", "distinct trades of the term"),
+}
+COLUMNS["crypto_perps"] = {
+    "mark": ("usd", "the contract's mark price, in dollars, USDT or USDC"),
+    "funding_ann": ("pct", "a year: funding rate x 24 / hours covered x 365, not compounded; a coin's total averages its contracts by open interest"),
+    "funding_pct": ("pct", "the funding rate over the hours it covers"), "hours": ("count", "hours the funding rate covers"),
+    "basis_bp": ("bp", "(mark - index) / index, the venue's own index"),
+    "oi_bn": ("usd_bn", "open interest, one side of each contract, USDT and USDC at one dollar"),
+    "share_pct": ("pct", "of the coin's open interest on the venues that answered"),
 }
 COLUMNS["customs_duties"] = {
     "month": ("date", "month of the Monthly Treasury Statement"),

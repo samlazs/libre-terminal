@@ -162,6 +162,11 @@ PROVIDERS = {
     # CNBC quotes and daily yield bars (two hosts, undocumented): one shared policy, so a 429 on either stops both
     "cnbc":        dict(timeout=10, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=2, min_interval=0.1,
                         cooldown_on_429=300, down_for=0, ua=DEFAULT_UA),
+    # Crypto venues' public market data, small JSON answers in 0.2 to 0.3 s (probed 2026-12-22). OKX allows 20 requests in 2 s per
+    # address and is asked 14 at once a minute; Bybit answers 403 to some countries; Deribit's ticker allows one request a second, its book
+    # summaries 20. Only these paths of the three hosts
+    **{k: dict(timeout=(6, 4), attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=8, min_interval=0.0, cooldown_on_429=60,
+               down_for=30, ua=DEFAULT_UA) for k in ("okx", "bybit", "deribit_api")},
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -253,6 +258,12 @@ def provider_of(url: str) -> str:
         return "imf_weo"
     if host == "ec.europa.eu" and path.startswith("/eurostat/api/dissemination/"):
         return "eurostat"
+    if host == "www.okx.com" and path.startswith(("/api/v5/public/", "/api/v5/market/index-tickers")):
+        return "okx"
+    if host == "api.bybit.com" and path.startswith("/v5/market/tickers"):
+        return "bybit"
+    if host == "www.deribit.com" and path == "/api/v2/public/get_book_summary_by_currency":
+        return "deribit_api"
     if host == "efts.sec.gov":
         return "sec_efts"
     if host == "www.sec.gov" and path.startswith("/files/datastandardsinnovation/data/") and path.endswith("_bdc.zip"):

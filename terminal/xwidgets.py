@@ -657,6 +657,7 @@ def widgets():
     out.extend(_curve_rv())
     out.extend(_tips_ops())
     out.extend(_fx_carry())
+    out.extend(_crypto_perps())
     out.extend(_bis())
     out.extend(_imf())
     out.extend(_customs())
@@ -1012,6 +1013,31 @@ def _fx_carry():
                _col("basis", "Day Count", "text", "Year used to annualize."),
                _col("trades", "Trades", tip="Distinct trades of the term over five weekdays. Fewer than 3: figures left blank.", formatterFn="int", unit="count"),
                _col("trade_date", "Last Trade", "date", "Day of the newest trade used."),
+           ]),
+    ]
+
+
+def _crypto_perps():
+    """Funding, basis and open interest of crypto perpetuals: terminal/crypto_perps.py."""
+    import crypto_perps as cp                         # imported late: the module imports composite
+    return [
+        _w("x_crypto_perps", "Crypto perpetuals: funding, basis and open interest", "Bitcoin, ether and solana perpetual futures on OKX, Bybit and Deribit: the funding "
+           "rate a year, each contract's mark price against its index, and open interest in dollars counted the same way on every venue, with the total of each coin.",
+           "table", "/x/crypto_perps", [_p("currency", "Coin", "ALL", "One coin, or all three.", typ="tabs", options=cp.OPTIONS)],
+           "Crypto", ["OKX", "Bybit", "Deribit"], w=40, h=18, refetch=120000, strip=[{"param": "currency", "kind": "param"}], cols=[
+               _col("coin", "Coin", "text", "The coin the contracts follow.", pinned="left"),
+               _col("venue", "Venue", "text", "The exchange; All is the coin's total."),
+               _col("contract", "Contract", "text", "The venue's own name; on a total, how many contracts it adds up."),
+               _col("funding_ann", "Funding /yr", tip="Funding rate x 24 / hours covered x 365, not compounded. Positive: longs pay shorts. A total averages by open interest.",
+                    decimalPlaces=2, suffix="%", renderFn="greenRed", signed=True),
+               _col("basis_bp", "Basis", tip="Mark price against the venue's own index. A total averages by open interest.", decimalPlaces=1, suffix=" bp", renderFn="greenRed", signed=True),
+               _col("oi_bn", "Open Interest ($bn)", tip="One side of each contract, in billions of dollars, USDT and USDC at one dollar.", decimalPlaces=3, unit="USD bn"),
+               _col("share_pct", "Share", tip="Of the coin's open interest on the venues that answered.", decimalPlaces=1, suffix="%"),
+               _col("funding_pct", "Funding /period", tip="The rate over the hours it covers: expected for the period under way (OKX, Bybit), or what the last 8 hours came to (Deribit).",
+                    decimalPlaces=4, suffix="%", signed=True),
+               _col("hours", "Hours", tip="Hours the funding rate covers.", formatterFn="int", unit="count"),
+               _col("mark", "Mark", tip="The contract's mark price, in dollars, USDT or USDC.", decimalPlaces=2, unit="USD"),
+               _col("margin", "Margin", "text", "What the contract is margined and settled in."),
            ]),
     ]
 
