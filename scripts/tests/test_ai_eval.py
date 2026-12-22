@@ -10,6 +10,7 @@ checks the reply a grounded model would write against verify.verify_numbers.
 import json
 import os
 import random
+import re
 import sys
 import threading
 
@@ -26,7 +27,7 @@ import server  # noqa: E402
 
 check("ai" not in sys.modules, "terminal/ai not loaded by the server import")
 
-from ai import tools, verify, workspaces  # noqa: E402
+from ai import skills, tools, verify, workspaces  # noqa: E402
 
 YF = [{"name": "Yahoo Finance", "detail": "fixture", "url": "https://finance.yahoo.com/quote/AAPL"}]
 SEC = [{"name": "SEC", "detail": "EDGAR XBRL", "url": "https://www.sec.gov/edgar/search/"}]
@@ -78,7 +79,21 @@ def v_keydev(symbol="AAPL", **_):
     return {"results": rows, "as_of": "2024-10-31", "sources": SEC}
 
 
-composite.ROUTES.update({"snapshot": v_snapshot, "comps": v_comps, "financials": v_financials, "bond_lookup": v_bonds,
+CALLS = {"": ("Q4 FY2026", "2026-11-02", "Yahoo Finance", "We expect revenue of $142.5 billion."), "previous": ("Q3 FY2026", "2026-07-30", "DefeatBeta", "We expect revenue of $139.0 billion.")}
+calls_asked = []
+
+
+def v_transcript(symbol="AAPL", report=None, **more):
+    calls_asked.append({"symbol": symbol, "report": report, **more})
+    title, day, source, guide = CALLS[report or ""]
+    said = [("Ada Chief", "Prepared remarks", f"Paragraph {i}. " + "Demand was steady across regions. " * 27) for i in range(90)]
+    said[60] = ("Bo Money", "Prepared remarks", guide)
+    said += [("Ann Question", "Q&A", "Is that guidance cautious?"), ("Bo Money", "Q&A", "We would not read too much into it.")]
+    rows = [{"turn": i + 1, "section": part, "speaker": who, **({"role": "CFO", "at": "0:01:00"} if source == "Yahoo Finance" else {}), "speech": words} for i, (who, part, words) in enumerate(said)]
+    return {"results": rows, "as_of": day, "notes": [f"{title} call of {day}. The report before it: 2026Q3 2026-07-30."], "sources": [{"name": source, "detail": "fixture", "url": ""}]}
+
+
+composite.ROUTES.update({"earnings_transcript": v_transcript, "snapshot": v_snapshot, "comps": v_comps, "financials": v_financials, "bond_lookup": v_bonds,
                          "policy_path_table": v_policy, "key_developments": v_keydev})
 PAGES = {INDEX: '<table><tr><td><a href="/Archives/edgar/data/320193/000032019324000123/a.htm">a</a></td><td>8-K</td></tr>'
                 '<tr><td><a href="/Archives/edgar/data/320193/000032019324000123/ex991.htm">e</a></td><td>EX-99.1</td></tr></table>',
@@ -587,6 +602,35 @@ case("loopback only for the data service", tools._loopback_base("http://127.0.0.
      and all(tools._loopback_base(u) is None for u in ("http://evil.example:6900", "https://127.0.0.1:6900", "http://user@127.0.0.1:6900",
                                                          "http://127.0.0.1", "ftp://127.0.0.1:21", "http://127.0.0.1.evil.example:80")))
 case("data service URL from the UI's /api/config", tools.v5_base(port) == f"http://127.0.0.1:{server.V5_PORT}", tools.v5_base(port))
+
+# 34 two earnings calls compared as the playbook says: both read whole, page by page, cited by speaker, call, date and source
+name, book = skills.match_playbook("What changed between Apple's last two earnings calls?")
+case("the call-over-call playbook", name == "earnings_calls" and 'view=earnings_transcript' in book and '"previous"' in book and "next_offset" in book)
+handles, heard, cite = {}, {}, {}
+for report in ("", "previous"):
+    _, p, err = run("query_view", view="earnings_transcript", params={"symbol": "AAPL", **({"report": report} if report else {})})
+    case(f"call {report or 'newest'}: a summary that names the call", not err and p["notes"][0].startswith(CALLS[report][0]) and p["as_of"] == CALLS[report][1] and "results" not in p, list(p))
+    handles[report], heard[report] = p["dataset"], []
+    cite[report] = f"{p['notes'][0].split(' call of ')[0]} call, {p['as_of']}, {p['sources'][0]['name']}"
+at, steps = {"": 0, "previous": 0}, 0
+while at and steps < 9:                                    # the turn has ten steps, the first one opened the calls
+    steps += 1
+    for report in list(at):
+        _, p, err = run("data_read", dataset=handles[report], offset=at[report], limit=200, columns=["speaker", "speech"])
+        assert not err, p
+        shown = json.loads(tools._fit_fence(p))
+        heard[report] += [(r["speaker"], r["speech"]) for r in shown["results"]]
+        at[report] = p.get("next_offset")
+        if not p["has_more"]:
+            del at[report]
+case("both calls read whole within the steps of a turn, no word cut", not at and steps >= 4 and
+     all(heard[r] == [(x["speaker"], x["speech"]) for x in v_transcript(report=r)["results"]] for r in heard), (steps, {r: len(h) for r, h in heard.items()}))
+CITED = r"\((?:speaker|Bo Money), Q\d FY\d{4} call, \d{4}-\d{2}-\d{2}, (?:Yahoo Finance|DefeatBeta)\)"
+reply = f'Revenue guidance rose from "$139.0 billion" (Bo Money, {cite["previous"]}) to "$142.5 billion" (Bo Money, {cite[""]}); a figure of $150.0 billion was never given.'
+case("the citation asked for: speaker, call, date, source", len(re.findall(CITED, book)) == 1 and len(re.findall(CITED, reply)) == 2 and "2026-07-30, DefeatBeta" in reply, reply)
+ok, info = answer(reply, verified=["$139.0 billion", "$142.5 billion"], unverified=["$150.0 billion"])
+case("figures said on the calls traced, an invented one flagged", ok, info)
+case("nothing of the user's reaches the view: a ticker and a report", all({k for k, v in c.items() if v not in (None, "")} <= {"symbol", "report"} for c in calls_asked), calls_asked[:2])
 
 # 40 review fixes: pinned summary rows never feed charts or joins; table option types; KPI currencies
 WS9 = workspaces.create("Review fixes")

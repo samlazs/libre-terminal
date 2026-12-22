@@ -1559,6 +1559,11 @@ check((skills.match_playbook("Summarize latest 8-K and earnings guidance") or (N
 check((skills.match_playbook("What is the 2s10s slope and OIS policy path?") or (None,))[0] == "rates_macro", "playbook matches rates_macro")
 check((skills.match_playbook("Give me a morning market brief") or (None,))[0] == "market_brief", "playbook matches market_brief")
 check((skills.match_playbook("AAPL tearsheet and valuation bands") or (None,))[0] == "equity_snapshot", "playbook matches equity_snapshot")
+for asked in ("What changed between Apple's last two earnings calls?", "Compare the NVDA transcripts vs peers", "How did management's tone shift?", "What did the CFO say on the call?"):
+    check((skills.match_playbook(asked) or (None,))[0] == "earnings_calls", f"playbook matches earnings_calls: {asked}")
+for asked, want in (("When is the next earnings call of AAPL?", "earnings_filings"), ("Price a SPY call option", None), ("Summarize the 10-K", "earnings_filings")):
+    check((skills.match_playbook(asked) or (None,))[0] == want, f"not earnings_calls: {asked}")
+check(skills.match_playbook("What stands out here?", {"cards": [{"view": "earnings_transcript"}]})[0] == "earnings_calls", "a tagged transcript card brings its playbook")
 check(skills.match_playbook("What is 2 + 2?") is None, "playbook returns None for simple unrelated question")
 
 # ---- tools.fence structure-aware truncation
