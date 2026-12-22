@@ -3,6 +3,7 @@
 /x/bis_global_liquidity  credit in U.S. dollars, euros and yen to non-bank borrowers outside each currency's home area
                          (WS_GLI): year-on-year growth, or one currency's amount split into loans and debt securities.
 /x/bis_eer               broad effective exchange rates of 64 economies, real or nominal (WS_EER).
+/x/bis_credit_cycle      credit-to-GDP gap (WS_CREDIT_GAP), private debt service ratio (WS_DSR) or real house prices (WS_SPP).
 
 Quarterly figures are dated by the quarter's last day, monthly averages by the month's first day."""
 
@@ -43,14 +44,32 @@ GLI_TOL = 1.0                       # millions: the parts are published to 0.001
 EER_VIEWS = {"real": ("R", "Real"), "nominal": ("N", "Nominal")}
 EER_DEFAULT = "united_states,euro_area,japan,united_kingdom,china,switzerland,canada"
 
+CYCLE_VIEWS = {"gap": "Credit-to-GDP gap", "dsr": "Debt service", "property": "Real house prices"}
+CYCLE_DEFAULT = "united_states,germany,japan,china"
+CYCLE_WHAT = {"gap": "credit-to-GDP gap", "dsr": "debt service ratio", "property": "real house price index"}
+BUFFER_GUIDE = (2, 10)              # the gap, in points, where the Basel III countercyclical buffer guide starts and stops rising
+CYCLE_NOTES = {
+    "gap": "Credit to households and nonfinancial firms from all lenders, percent of GDP, minus its long-run trend, in percentage points. The trend is the "
+           "Basel III one (one-sided Hodrick-Prescott filter, lambda 400,000), a statistical benchmark, not a forecast. Dotted lines: the Basel buffer guide "
+           "starts at a gap of 2 points and is at its maximum from 10.",
+    "dsr": "Interest and principal due by households and nonfinancial firms, percent of their income. BIS methods and national data differ: compare a country "
+           "with its own average, not its level with another country's.",
+    "property": "Residential property prices deflated by consumer prices, index 2010 = 100. The kind of dwelling and area covered differ by country.",
+}
+
 SOURCES = {
     "bis_global_liquidity": C.src("BIS", "Global liquidity indicators (WS_GLI): credit to non-bank borrowers outside the currency's home area",
                                   "https://data.bis.org/topics/GLI"),
     "bis_eer": C.src("BIS", "Effective exchange rates (WS_EER), broad basket of 64 economies, monthly averages", "https://data.bis.org/topics/EER"),
+    "gap": C.src("BIS", "Credit-to-GDP gaps (WS_CREDIT_GAP), private nonfinancial sector, all lenders", "https://data.bis.org/topics/CREDIT_GAPS"),
+    "dsr": C.src("BIS", "Debt service ratios (WS_DSR), private nonfinancial sector", "https://data.bis.org/topics/DSR"),
+    "property": C.src("BIS", "Selected residential property prices (WS_SPP), real", "https://data.bis.org/topics/RPP"),
 }
 
 
 def static_sources(name, params=None):
+    if name == "bis_credit_cycle":
+        return [SOURCES.get(str((params or {}).get("view") or "gap").strip().lower(), SOURCES["gap"])]
     return [SOURCES[name]]
 
 
@@ -283,3 +302,58 @@ def bis_eer(country=EER_DEFAULT, view="real", range="10Y", **_):
             "convention": f"{kind} effective exchange rate, index 2020 = 100, monthly average; up = the currency is stronger. Trade-weighted against the "
                           "broad basket of 64 economies" + (", adjusted for relative consumer prices." if view == "real" else "."),
             "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": rng}}
+
+
+# ---------------------------------------------------------------- credit and property cycles
+def _cycle(view):
+    """{area: points}, and for real house prices {area: BIS's own year-on-year change}."""
+    flow, key, dims = {"gap": ("WS_CREDIT_GAP", "Q..P.A.C", ("BORROWERS_CTY",)), "dsr": ("WS_DSR", "Q..P", ("BORROWERS_CTY",)),
+                       "property": ("WS_SPP", "Q..R.628+771", ("UNIT_MEASURE", "REF_AREA"))}[view]
+    data = C.cached_disk(f"bis_{view}", TTL, lambda: series(flow, key, dims))
+    if view != "property":
+        return data, {}
+    return tuple({k[4:]: p for k, p in data.items() if k[:4] == unit} for unit in ("628.", "771."))
+
+
+def bis_credit_cycle(country=CYCLE_DEFAULT, view="gap", range="20Y", **_):
+    view = str(view or "").strip().lower()
+    if view not in CYCLE_VIEWS:
+        raise C.CompositeError("Choose the credit-to-GDP gap, debt service or real house prices (gap, dsr or property).", kind="input")
+    rng = _range(range, C.QUARTERLY_RANGES)
+    _areas(country, CYCLE_DEFAULT)                            # an unknown country is refused before BIS is asked
+    data, growth = _cycle(view)
+    shown, notes = _covered(data, country, CYCLE_DEFAULT, CYCLE_WHAT[view])
+    ends = {AREAS[a]: data[a][-1][0] for a in shown}
+    newest, traces, summary = max(ends.values()), [], []
+    brief = len(shown) > 4                                    # many lines: the legend keeps to the names and levels
+    for i, area in enumerate(shown):
+        points, name = data[area], AREAS[area]
+        day, level = points[-1]
+        row = {"country": name, "date": day, "level": level}
+        if view == "gap":
+            legend, fmt, unit, extra = f"{level:+.1f} pp", "+.1f", " pp", ""
+        elif view == "dsr":
+            mean = sum(v for _, v in points) / len(points)
+            row.update(vs_average=round(level - mean, 1), average_since=points[0][0])
+            legend, fmt, unit, extra = f"{level:.1f}%", ".1f", "%", f" ({level - mean:+.1f} pp vs avg since {points[0][0][:4]})"
+        else:
+            row["chg_12m"] = dict(growth.get(area) or []).get(day)
+            legend, fmt, unit, extra = f"{level:.1f}", ".1f", "", f" ({row['chg_12m']:+.1f}% y/y)" if row["chg_12m"] is not None else ""
+        summary.append(row)
+        points = _window(points, newest, rng)
+        if points:
+            traces.append(_line(name, f"{name}  {legend}{'' if brief else extra}", points, C.PALETTE[i], fmt, unit))
+    layout = _time_axis(C._layout(True))
+    if view == "property":
+        layout["yaxis"]["title"] = {"text": "Real, 2010 = 100"}
+    else:
+        layout["yaxis"]["ticksuffix"] = " pp" if view == "gap" else "%"
+    if view == "gap":
+        layout["yaxis"].update(zeroline=True, zerolinecolor=C.INK["muted"])
+        layout["shapes"] = [{"type": "line", "xref": "paper", "x0": 0, "x1": 1, "y0": y, "y1": y, "layer": "below",
+                             "line": {"color": C.INK["text2"], "width": 1, "dash": "dot"}} for y in BUFFER_GUIDE]
+    units = {"gap": {"level": "pp"}, "dsr": {"level": "pct", "vs_average": "pp"}, "property": {"level": "index", "chg_12m": "pct"}}[view]
+    return {"data": traces, "layout": layout, "summary": summary, "units": units, "notes": notes + _late(ends), "as_of": newest,
+            "sources": static_sources("bis_credit_cycle", {"view": view}),
+            "convention": CYCLE_NOTES[view] + " Quarterly, published several months after the quarter.",
+            "controls": {"freq": "quarterly", "ranges": C.QUARTERLY_RANGES, "range": rng}}

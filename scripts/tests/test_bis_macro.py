@@ -116,8 +116,43 @@ check(ranged["data"][0]["x"][0] == "2023-11-01" and ranged["controls"] == {"freq
 check(len(bis.AREAS) == 64 and len(bis.COUNTRY_OPTIONS) == 64 and bis._areas("czech_republic,South Korea,ZA", "") == ["CZ", "KR", "ZA"], "64 economies, dashboard keys")
 check(set(bis.EER_DEFAULT.split(",")) <= {o["value"] for o in bis.COUNTRY_OPTIONS}, "the default countries are in the list")
 
+# ---- credit and property cycles
+def flow(name, area_first, data):
+    head = {"WS_CREDIT_GAP": "FREQ,BORROWERS_CTY,TC_BORROWERS,TC_LENDERS,CG_DTYPE", "WS_DSR": "FREQ,BORROWERS_CTY,DSR_BORROWERS",
+            "WS_SPP": "FREQ,REF_AREA,VALUE,UNIT_MEASURE"}[name] + ",TIME_PERIOD,OBS_VALUE"
+    return {rf"/{name}/Q\.\.": rows(head, [f"Q,{area_first.format(*k)},{p},{v}" for k, pts in data.items() for p, v in pts.items()])}
+
+
+GAP = flow("WS_CREDIT_GAP", "{},P,A,C", {("US",): {"2026-Q1": "-9.5505", "2026-Q2": "-9.4095"}, ("DE",): {"2026-Q1": "-4.1777", "2026-Q2": "-3.6301"},
+                                         ("JP",): {"2026-Q1": "5.7792", "2026-Q2": "4.9925"}, ("CN",): {"2026-Q1": "-5.1768", "2026-Q2": "-7.6847"}})
+DSR = flow("WS_DSR", "{},P", {("US",): {"1999-Q1": "15.2", "2025-Q4": "14.4", "2026-Q1": "14.2"}, ("DE",): {"2026-Q1": "12.1"}})
+SPP = flow("WS_SPP", "{},R,{}", {("DE", "628"): {"2025-Q4": "128.9", "2026-Q1": "128.2063", "2026-Q2": "127.0802"}, ("DE", "771"): {"2026-Q1": "-0.4", "2026-Q2": "-1.9499"},
+                                 ("JP", "628"): {"2025-Q3": "121.0", "2025-Q4": "121.4739"}, ("JP", "771"): {"2025-Q4": "2.4318"}, ("US", "628"): {"2026-Q2": "154.2147"}})
+gap, calls, saved = ask("bis_credit_cycle", {}, GAP)
+check_as_of("bis_credit_cycle", gap, "2026-06-30")
+check([t["name"] for t in gap["data"]] == ["United States  -9.4 pp", "Germany  -3.6 pp", "Japan  +5.0 pp", "China  -7.7 pp"]
+      and gap["data"][0]["y"] == [-9.5505, -9.4095], "published gaps, in points")
+check([s["y0"] for s in gap["layout"]["shapes"]] == [2, 10] and "400,000" in gap["convention"] and "several months" in gap["convention"], "Basel guide and trend stated")
+check((calls, saved) == (1, 1) and gap["units"] == {"level": "pp"}, "one request for every country, kept on disk")
+dsr, _, _ = ask("bis_credit_cycle", {"view": "dsr", "country": "united_states,germany,greece"}, DSR)
+check_as_of("bis_credit_cycle", dsr, "2026-03-31", "debt service")
+check(dsr["summary"][0]["vs_average"] == -0.4 and dsr["data"][0]["name"] == "United States  14.2% (-0.4 pp vs avg since 1999)",
+      "14.2 against the average of 15.2, 14.4 and 14.2 (14.6)")
+check(dsr["notes"] == ["BIS publishes no debt service ratio for Greece."] and "own average" in dsr["convention"], "no level comparison across countries")
+check(dsr["data"][0]["x"][0] == "2025-12-31", "the 20-year window drops 1999, the average keeps it")
+homes, _, _ = ask("bis_credit_cycle", {"view": "property", "country": "germany,japan,united_states"}, SPP)
+check_as_of("bis_credit_cycle", homes, "2026-06-30", "house prices")
+check([t["name"] for t in homes["data"]] == ["Germany  127.1 (-1.9% y/y)", "Japan  121.5 (+2.4% y/y)", "United States  154.2"], "BIS's own change of the same quarter, else none")
+check(homes["notes"] == ["Latest figure older than 2026 Q2: Japan 2025 Q4."] and "2010 = 100" in homes["layout"]["yaxis"]["title"]["text"], "a lagging country is dated")
+check([c.static_sources("bis_credit_cycle", {"view": v})[0]["url"].rsplit("/")[-1] for v in bis.CYCLE_VIEWS] == ["CREDIT_GAPS", "DSR", "RPP"]
+      and homes["sources"][0]["url"].endswith("/RPP"), "each measure names its own dataset")
+fails("bis_credit_cycle", {"view": "dsr", "country": "greece"}, DSR, "not_covered", "no debt service ratio for the only country asked")
+refused("bis_credit_cycle", {"view": "ratio"}, "input")
+refused("bis_credit_cycle", {"country": "atlantis"}, "input")
+refused("bis_credit_cycle", {"range": "3Y"}, "input")
+
 # ---- faults
-for name, good in (("bis_global_liquidity", gli(GLI)), ("bis_eer", eer(EER))):
+for name, good in (("bis_global_liquidity", gli(GLI)), ("bis_eer", eer(EER)), ("bis_credit_cycle", GAP)):
     path, body = next(iter(good.items()))
     first = body.split(b"\n")[1]
     for what, broken in (("an HTML page", b"<html>down</html>"), ("no rows", body.split(b"\n")[0] + b"\n"), ("a cut row", body + b"Q,US"),
@@ -144,10 +179,13 @@ refused("bis_eer", {"country": "united_states,atlantis"}, "input")
 
 # ---- wiring
 widgets = xwidgets.widgets()
-for name, view in (("bis_global_liquidity", "growth"), ("bis_eer", "real")):
+for name, view in (("bis_global_liquidity", "growth"), ("bis_eer", "real"), ("bis_credit_cycle", "gap")):
     w = widgets["x_" + name]
     check(w["endpoint"] == "/x/" + name and w["source"] == ["BIS"] and next(p for p in w["params"] if p["paramName"] == "view")["value"] == view, f"{name}: card")
 dash = {d["id"]: {t["name"]: t for t in d["tabs"]} for d in layouts.DASHBOARDS}
 check([i["ep"] for i in dash["fx"]["History & Reference"]["rows"][1]] == ["x:bis_eer", "x:macro_chart"], "Currencies: the BIS rates in the former card's place")
-check([i["ep"] for i in dash["macro-country"]["External Accounts"]["auto"] if isinstance(i, dict)][-1] == "x:bis_global_liquidity", "External Accounts: appended last")
+check([i["ep"] for i in dash["macro-country"]["External Accounts"]["auto"] if isinstance(i, dict)][-2:] == ["x:bis_global_liquidity", "x:bis_credit_cycle"],
+      "External Accounts: appended last")
+check([i["params"]["view"] for i in dash["macro-country"]["Snapshot"]["auto"] if isinstance(i, dict) and i["ep"] == "x:bis_credit_cycle"] == ["gap", "property"],
+      "Snapshot: credit gap and house prices")
 done("test_bis_macro")

@@ -931,6 +931,14 @@ def _bis():
                                    _p("view", "Basis", "real", "Adjusted for relative consumer prices, or not.", typ="tabs",
                                       options=[{"label": v[1], "value": k} for k, v in bis.EER_VIEWS.items()])],
            "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_bis_credit_cycle", "Credit and property cycles (BIS)", "Three BIS measures of a country's financial cycle: the credit-to-GDP gap (private credit against "
+           "its Basel III long-run trend, percentage points), the private debt service ratio (percent of income) and real house prices (2010 = 100). "
+           "Quarterly, published several months after the quarter ends. Up to eight countries.",
+           "chart", "/x/bis_credit_cycle", [_p("country", "Countries", bis.CYCLE_DEFAULT, "One or more countries; BIS covers 44 for the gap, 32 for debt service and 58 for "
+                                               "house prices.", options=bis.COUNTRY_OPTIONS, multiSelect=True),
+                                            _p("view", "Show", "gap", "Credit-to-GDP gap, debt service ratio or real house prices.", typ="tabs",
+                                               options=[{"label": v, "value": k} for k, v in bis.CYCLE_VIEWS.items()])],
+           "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
     ]
 
 

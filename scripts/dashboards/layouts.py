@@ -578,10 +578,11 @@ DASHBOARDS = [
                                    [W("economy/indicators", 24, 16, provider="imf", params={"symbol": "WEO::NGDP_RPCH"}, title="Real GDP growth with IMF forecasts (World Economic Outlook, annual)"),
                                     NEWS(16, 16, subject="country", title="Country news")]]),
         T("Snapshot", auto=["economy/gdp/real", "economy/gdp/nominal", "economy/gdp/forecast", "economy/cpi", "economy/unemployment", "economy/interest_rates",
-                            "economy/composite_leading_indicator", "economy/house_price_index", "economy/share_price_index", "economy/country_profile"]),
+                            "economy/composite_leading_indicator", "economy/house_price_index", "economy/share_price_index", "economy/country_profile",
+                            X("bis_credit_cycle", 20, 16, view="gap"), X("bis_credit_cycle", 20, 16, view="property")]),
         T("External Accounts", auto=[W("economy/balance_of_payments", provider="ecb", groups=[], title="Euro-area balance of payments (ECB)"), "economy/direction_of_trade",
                                      W("economy/export_destinations", sort="value:desc"), W("federal_reserve/international_portfolio_investment", groups=[]),
-                                     X("bis_global_liquidity", 20, 16)]),
+                                     X("bis_global_liquidity", 20, 16), X("bis_credit_cycle", 40, 16, view="dsr")]),
         # rates by country live in Rates & Curves > Global and By Country
         T("Geopolitical Risk", rows=[[X("gpr_table", 16, 22), M("gpr_countries", 24, 22, since="2020")], [M("gpr_daily", 20, 16, since="2015"), M("policy_uncertainty", 20, 16, since="2015")]], groups=[]),
         T("IMF & World Data", rows=[[W("economy/indicators", 40, 18, provider="imf", params={"symbol": "WEO::PCPIPCH"}, groups=["Country"],

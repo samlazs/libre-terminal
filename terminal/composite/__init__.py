@@ -438,8 +438,9 @@ COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "di
 LATE_VIEWS.update(COT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in COT_VIEWS.items()})
 
-# BIS statistics (composite/macro/bis_macro.py): offshore credit in dollars, euros and yen; broad effective exchange rates
-BIS_VIEWS = {v: ("composite.macro.bis_macro", v) for v in ("bis_global_liquidity", "bis_eer")}
+# BIS statistics (composite/macro/bis_macro.py): offshore credit in dollars, euros and yen; broad effective exchange
+# rates; credit gaps, debt service and real house prices
+BIS_VIEWS = {v: ("composite.macro.bis_macro", v) for v in ("bis_global_liquidity", "bis_eer", "bis_credit_cycle")}
 LATE_VIEWS.update(BIS_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in BIS_VIEWS.items()})
 
