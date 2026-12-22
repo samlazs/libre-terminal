@@ -15,8 +15,6 @@ from typing import NamedTuple
 
 import composite as C
 
-from ..core.comparison import Observation, compare
-
 QUOTE_TTL = 120             # the backend keeps a Yahoo curve as long
 MID, SETTLE = "bid/ask mid", "previous close"
 FAR = 6                     # months from the front to the 6M contract
@@ -120,8 +118,10 @@ def _trade_date(now=None):
 
 
 # ---------------------------------------------------------------- quotes
-def _quotes(root):
-    """{delivery month: (price, basis)} of the backend's Yahoo curve; a row without a stated basis is not used."""
+def _quotes(root, day):
+    """{delivery month: (price, basis)} of the backend's Yahoo curve; a row without a stated basis is not used.
+    The backend drops a contract whose own request failed and does not say so. The months due on `day` are the liquid ones, so
+    one that is missing makes the answer partial (and held short), never "not quoted"."""
     def run():
         out = {}
         for r in C.api(C.V5, "derivatives/futures/curve", _timeout=30, provider="yfinance", symbol=root.symbol) or []:
@@ -130,8 +130,9 @@ def _quotes(root):
                 out[int(when[:4]) * 12 + int(when[5:7]) - 1] = (price, basis)
         if not out:
             raise C.CompositeError(f"Yahoo Finance sent no {root.label} contracts.", kind="upstream")
+        C.note_partial([f"Yahoo Finance ({root.label} {_name(k)})" for k in _legs(root, day) if k is not None and k not in out])
         return out
-    return C.cache(("futures_curve", root.symbol), QUOTE_TTL, run)
+    return C.cache(("futures_curve", root.symbol, day.isoformat()), QUOTE_TTL, run)
 
 
 def _last_day(root, k):
@@ -160,27 +161,25 @@ def shape(pct):
 
 
 def term_row(root, quotes, day):
-    unit = C.FUTURES_UNITS[root.symbol + "=F"]
     front, nxt, far = _legs(root, day)
     (p1, b1), (p2, b2), (p6, b6) = (quotes.get(k) or (None, None) for k in (front, nxt, far))
-    why = [f"No quote for {_name(k)}." for k, p in ((front, p1), (nxt, p2), (far, p6)) if k is not None and p is None]
+    why = [f"No quote received for {_name(k)}." for k, p in ((front, p1), (nxt, p2), (far, p6)) if k is not None and p is None]
     if far is None:
         why.append("No delivery month five to seven months after the front.")
     mixed = [_name(k) for k, b in ((nxt, b2), (far, b6)) if b1 and b and b != b1]
     if mixed:
         why.append(f"{_name(front)} is a {b1}, {' and '.join(mixed)} a {SETTLE if b1 == MID else MID}: not compared.")
     spread = pct = None
-    if b1 and b1 == b2:
-        leg = [Observation(p, unit, day.isoformat(), "USD", f"{_first(k):%Y-%m}", root.symbol) for p, k in ((p1, front), (p2, nxt))]
-        spread = compare(*leg, "calendar_spread")["value"]
+    if b1 and b1 == b2:                             # one curve answer, one unit, one basis; Yahoo gives the legs no dates to match
+        spread = round(p1 - p2, 6)
     if b1 and b1 == b6:
         pct = round(slope(p1, p6, far - front), 2)
     bases = {b for b in (b1, b2, b6) if b}
     price = {"decimalPlaces": root.dp}
     return {"contract": root.label, "root": root.symbol, "structure": shape(pct), "slope": pct,
             "front_month": _name(front), "front": p1, "next_month": _name(nxt), "next": p2,
-            "spread": None if spread is None else round(spread, 6), "far_month": _name(far) if far is not None else None, "far": p6,
-            "unit": unit, "basis": "mixed" if len(bases) > 1 else next(iter(bases), None), "as_of": None, "note": " ".join(why) or None,
+            "spread": spread, "far_month": _name(far) if far is not None else None, "far": p6,
+            "unit": C.FUTURES_UNITS[root.symbol + "=F"], "basis": "mixed" if len(bases) > 1 else next(iter(bases), None), "as_of": None, "note": " ".join(why) or None,
             "_fmt": {k: price for k in ("front", "next", "spread", "far")}}
 
 
@@ -199,13 +198,17 @@ def futures_term_structure(group="all", now=None):
 
     def one(root):
         try:
-            row = term_row(root, _quotes(root), day)
+            quotes = _quotes(root, day)
+            row = term_row(root, quotes, day)
         except C.CompositeError:                    # these six are always listed: "not found" is a failure too
             C.note_partial([f"Yahoo Finance ({root.label} curve)"])
             return None
-        if row["front"] is not None:
+        front = _legs(root, day)[0]
+        if row["front"] is not None and quotes[front][1] == SETTLE:            # its last trade can be a session after that settlement
+            row["note"] = " ".join(filter(None, [row["note"], "Yahoo Finance does not date the front's previous close."]))
+        elif row["front"] is not None:
             try:
-                row["as_of"] = _last_day(root, _legs(root, day)[0])
+                row["as_of"] = _last_day(root, front)
             except C.CompositeError:
                 C.note_partial([f"Yahoo Finance ({root.label} trade date)"])
         return row
@@ -224,7 +227,7 @@ def futures_term_structure(group="all", now=None):
     out = {"results": rows, "sources": static_sources("futures_term_structure", {"group": group}), "notes": notes,
            "convention": "Front - next in the row's unit (+ = front dearer). 6M slope in % a year (+ = contango)"}
     day_of = C.newest_date(r["as_of"] for r in rows)
-    out.update({"as_of": day_of} if day_of else {"as_of_na": "Yahoo Finance gave these quotes no trade date just now."})
+    out.update({"as_of": day_of} if day_of else {"as_of_na": "Yahoo Finance gave these quotes no date just now."})
     return out
 
 

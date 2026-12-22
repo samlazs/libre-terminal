@@ -5,6 +5,7 @@ the expiry dates are the ones Yahoo lists for each contract."""
 
 import datetime as dt
 import re
+from unittest.mock import patch
 
 from _common import check, check_as_of, done, refused
 from _fixtures import no_retry_delays, serve
@@ -100,7 +101,8 @@ check("not a roll return" in text and "seasonal" in text and "Delayed prices" in
 out, by, _ = ask({"group": "energy"}, stamps=dict(STAMP, **{"CLF27.NYM": 1797795000}), now=dt.datetime(2026, 12, 21, 12, 0))
 check_as_of("futures_term_structure", out, "2026-12-21", "energy, gas is the newer")
 cl = by["CL"]
-check(set(by) == {"CL", "NG"} and cl["as_of"] == "2026-12-20", "each row carries its own contract's day")
+check(set(by) == {"CL", "NG"} and cl["as_of"] is None and "does not date the front's previous close" in cl["note"],
+      "a settlement is not dated by a later trade")
 check(cl["front_month"] == "Jan 2027" and cl["basis"] == "mixed" and cl["front"] == 81.94, "the front keeps its price")
 check(cl["spread"] is None and cl["slope"] is None and cl["structure"] is None and "previous close" in cl["note"] and "not compared" in cl["note"],
       f"a close is never set against a mid ({cl['note']})")
@@ -110,14 +112,21 @@ check(only_next["spread"] == 1.0 and only_next["slope"] is None and only_next["b
 # missing months: never replaced by a neighbour
 out, by, _ = ask({"group": "energy"}, curves={"CL": {k: v for k, v in CL.items() if k not in ("2027-03", "2027-08")}, "NG": {k: v for k, v in NG.items() if k != "2027-01"}})
 cl, ng = by["CL"], by["NG"]
-check(cl["next"] is None and cl["far"] is None and cl["spread"] is None and cl["slope"] is None and "No quote for Mar 2027. No quote for Aug 2027." == cl["note"], f"July and September do not stand in ({cl['note']})")
+check(cl["next"] is None and cl["far"] is None and cl["spread"] is None and cl["slope"] is None and "No quote received for Mar 2027. No quote received for Aug 2027." == cl["note"], f"July and September do not stand in ({cl['note']})")
 check(ng["front"] is None and ng["front_month"] == "Jan 2027" and ng["next"] == 3.1425 and ng["spread"] is None and ng["slope"] is None and ng["as_of"] is None, "no front, no spread")
+check(out["status"] == "partial" and all(any(m in n for n in out["notes"]) for m in ("WTI crude Mar 2027", "WTI crude Aug 2027", "(Henry Hub) Jan 2027")),
+      f"a contract that did not arrive makes the answer partial ({out['notes']})")
+held = {k[1]: v for k, v in C._cache.items() if isinstance(k, tuple) and k[0] == "futures_curve"}
+check(set(held) == {"CL", "NG"} and all(isinstance(v[1], C.Partial) for v in held.values()), "the short curves are kept as partial")
+with patch.object(C, "cache", wraps=C.cache) as cache:
+    out, _, _ = ask({"group": "metals"})
+check(out["status"] == "ok" and {c.args[1] for c in cache.call_args_list if c.args[0][0] in ("futures_curve", "futures_day")} == {120}, "quotes are held 120 s, no longer")
 
 # ================================================================ 3. failures and refusals
 out, by, _ = ask({}, curves={"CL": CL, "GC": GC})
 check(set(by) == {"CL", "GC"} and out["status"] == "partial" and any("Natural gas" in n for n in out["notes"]), "curves that fail are named, the others stay")
 out, by, _ = ask({"group": "agri"}, stamps={})
-check(out.get("as_of") is None and "trade date" in out["as_of_na"] and out["status"] == "partial" and by["ZS"]["slope"] == 1.41, "no trade date: the prices stay, undated and partial")
+check(out.get("as_of") is None and "no date" in out["as_of_na"] and out["status"] == "partial" and by["ZS"]["slope"] == 1.41, "no trade date: the prices stay, undated and partial")
 out, by, _ = ask({"group": "metals"}, stamps={"GCZ26.CMX": 1797715242, "HGZ26.CMX": 1797701600})
 check_as_of("futures_term_structure", out, "2026-12-19", "metals, both last traded on the 19th")
 bad = {"results": [{"expiration": "2027-02", "price": 81.0}, {"expiration": "2027-03", "price": 0, "basis": MID}, {"expiration": None, "price": 5, "basis": MID}]}
