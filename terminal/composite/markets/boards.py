@@ -289,10 +289,22 @@ def _mark_stale(rows):
 MIXED_WARNING = "Mixed return bases. Gross TR includes reinvested dividends. Price returns exclude them."
 
 
+def _basis_text(syms, basis, short=True):
+    """The return convention of the horizons longer than a day. Yahoo's =F history joins one front month to the next without
+    adjusting for the price gap between them, so a futures move over any roll is a change in that stitched price."""
+    names = C.CONVENTION_SHORT if short else C.CONVENTION
+    priced = [s for s in syms if not C.is_yield(s)]
+    futures = [s for s in priced if str(s).upper().endswith("=F")]
+    if not futures:
+        return names[basis]
+    text = f"utures{'' if short else ' 1W–1Y'}: stitched front-month price change, roll jumps included"
+    return "F" + text if len(futures) == len(priced) else f"{names[basis]}; f{text}"
+
+
 def _with_convention(out, syms, basis, short=False):
     """Say which return convention the view's horizon columns use (nothing for a board of yields: those are bp)."""
     if not all(C.is_yield(s) for s in syms):
-        out["convention"] = (C.CONVENTION_SHORT if short else C.CONVENTION)[basis]
+        out["convention"] = _basis_text(syms, basis, short)
         if basis == "mixed":
             out["warning"] = MIXED_WARNING
     return out
@@ -489,7 +501,7 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
     if any(t.get("yaxis") == "y2" for t in data):
         lay["yaxis2"] = {"overlaying": "y", "side": "right", "ticksuffix": " bp", "showgrid": False, "zeroline": False, "automargin": True}
         lay["margin"]["r"] = 48
-    text = "; ".join(([] if all_yields else [C.CONVENTION_SHORT[basis]]) + (["No data: " + ", ".join(notes)] if notes else []))
+    text = "; ".join(([] if all_yields else [C.CONVENTION_SHORT[basis] if period == "1D" else _basis_text(syms, basis)]) + (["No data: " + ", ".join(notes)] if notes else []))
     if text:
         lay["annotations"] = [C._note(text)]
     out = {"data": data, "layout": lay}
@@ -544,7 +556,7 @@ def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
         lay["margin"]["b"] = 40
         lay["xaxis"].update(range=[min(xs) - (pad if min(xs) < 0 else 0), max(xs) + (pad if max(xs) > 0 else 0)],
                             title={"text": "Against USD · right = stronger", "font": {"size": 10}})
-    text = "; ".join(([] if bp or vs_usd else [C.CONVENTION_SHORT[basis]]) + (["Not ranked (yields; see the board for their change in bp): " + ", ".join(left_out)] if left_out else []))
+    text = "; ".join(([] if bp or vs_usd else [C.CONVENTION_SHORT[basis] if period == "1D" else _basis_text([s for _, s in items], basis)]) + (["Not ranked (yields; see the board for their change in bp): " + ", ".join(left_out)] if left_out else []))
     if text:
         lay["annotations"] = [{"text": text, "xref": "paper", "yref": "paper", "x": 1, "y": 0,
                                "xanchor": "right", "showarrow": False, "font": {"color": C.INK["muted"], "size": 10}}]

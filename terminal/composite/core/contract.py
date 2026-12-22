@@ -336,6 +336,14 @@ _COT_POSITION = {
 for _view, _groups in (("tff_positions", ("lev", "am", "dealer")), ("disagg_positions", ("mm", "prod", "swap"))):
     COLUMNS[_view] = {"oi": ("count", "open interest, contracts"), **{f"{t}_{k}": v for t in _groups for k, v in _COT_POSITION.items()}}
 
+_LEG = "in the row's unit (dollars or cents per barrel, MMBtu, ounce, pound or bushel)"
+COLUMNS["futures_term_structure"] = {
+    "slope": ("pct", "(6M / front - 1) x 12 / months between the two deliveries x 100, percent a year; positive = contango"),
+    "front": ("ccy", "nearest delivery month still trading, " + _LEG), "next": ("ccy", "the delivery month after the front, " + _LEG),
+    "far": ("ccy", "delivery month nearest to six months after the front, " + _LEG),
+    "spread": ("ccy", "front minus next, " + _LEG),
+}
+
 
 def column_unit(view: str, column: str) -> tuple[str, str | None] | None:
     """(unit, convention) declared for a view's column, or None when the view does not declare it."""

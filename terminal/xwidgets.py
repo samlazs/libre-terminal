@@ -107,7 +107,8 @@ def _p(name, label, value, desc="", typ="text", **kw):
 
 
 RET_TIP = ("Price returns exclude distributions. Total returns reinvest distributions. Gross TR indices reinvest dividends "
-           "before tax. Check the row basis on mixed boards. Yield changes are in basis points.")
+           "before tax. Check the row basis on mixed boards. Yield changes are in basis points. Futures (=F): change in Yahoo's "
+           "stitched front-month price, which jumps at each roll.")
 
 
 def widgets():
@@ -632,6 +633,7 @@ def widgets():
     out.extend(_short_volume())
     out.extend(_plumbing())
     out.extend(_treasury_supply())
+    out.extend(_futures_curves())
     out.extend(_cot())
     out.extend(_sec_events())
     out.extend(_credit())
@@ -866,6 +868,32 @@ def _treasury_supply():
                  _col("st_holdings_bn", "ST Holdings ($bn)", tip="Short-term Treasuries (bills) held at the end of the month, USD bn.", **bn),
                  _col("st_net_bn", "ST Net ($bn)", tip="Change in short-term holdings in the month (Treasury's estimate of net purchases), USD bn.", **flow),
                  _col("lt_holdings_bn", "LT Holdings ($bn)", tip="Long-term Treasuries held at the end of the month, USD bn.", hide=True, **bn)]),
+    ]
+
+
+def _futures_curves():
+    """Commodity futures term structure: composite/markets/curves_comm.py."""
+    from composite.markets import curves_comm as cc      # imported late: the module imports composite
+    month = "Delivery month of the price beside it."
+    return [
+        _w("x_futures_term_structure", "Commodity futures term structure", "Front, next and six-month contract of WTI, natural gas, gold, copper, "
+           "soybean and coffee futures: the front-next spread and the annualised slope to six months, contango or backwardation. "
+           "Delayed Yahoo quotes; the shape of the curve, not a roll return.",
+           "table", "/x/futures_term_structure", [_p("group", "Group", "all", "Which commodities to list.", typ="tabs", options=cc.GROUP_OPTIONS)],
+           "Futures", YAHOO, w=40, h=12, strip=[{"param": "group", "kind": "param"}],
+           cols=[_col("contract", "Contract", "text", "Commodity future.", pinned="left"), _col("root", "Root", "text", "Exchange symbol.", hide=True),
+                 _col("structure", "Curve", "text", "Contango: six months out is dearer than the front. Backwardation: it is cheaper."),
+                 _col("slope", "6M Slope (Ann.)", tip="(6M / front - 1) x 12 / months between the two deliveries. A simple rate, not a roll return.",
+                      decimalPlaces=1, suffix="%", signed=True),
+                 _col("front_month", "Front Month", "text", "Nearest delivery month still trading (gold and copper: active months)."),
+                 _col("front", "Front", tip="Price of the front month, in the row's unit.", unit="row"),
+                 _col("next_month", "Next Month", "text", month), _col("next", "Next", tip="Price of the delivery month after the front.", unit="row"),
+                 _col("spread", "Front - Next", tip="Calendar spread: front minus next (+ = front dearer).", unit="row", signed=True),
+                 _col("far_month", "6M Month", "text", "Delivery month six months after the front (five or seven where six is not listed)."),
+                 _col("far", "6M", tip="Price of the 6M month.", unit="row"), _col("unit", "Unit", "text", "Unit of the prices and the spread."),
+                 _col("basis", "Quote", "text", "Bid/ask mid (current, delayed) or previous close (last settlement). Mixed: legs that differ are not compared."),
+                 _col("as_of", "Last Trade", "date", "New York day the front contract last traded."),
+                 _col("note", "Note", "text", "Why a figure is blank.", hide=True, showIfAny=True)]),
     ]
 
 

@@ -162,7 +162,7 @@ def dispatch(name, params):
     _contract.enforce(name, out)
     return out
 
-DELAYED_VIEWS = {"board", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps", "market_scatter"}
+DELAYED_VIEWS = {"board", "futures_term_structure", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps", "market_scatter"}
 
 DELAYED_YAHOO = "Delayed prices from Yahoo Finance (free feed, not real time)"
 
@@ -437,6 +437,11 @@ ROUTES.update({k: _late(*v) for k, v in SUPPLY_VIEWS.items()})
 COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "disagg_positions", "cot_history")}
 LATE_VIEWS.update(COT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in COT_VIEWS.items()})
+
+# Commodity futures term structure (composite/markets/curves_comm.py): front, next and six months out, imported late like the above
+CURVE_VIEWS = {"futures_term_structure": ("composite.markets.curves_comm", "futures_term_structure")}
+LATE_VIEWS.update(CURVE_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in CURVE_VIEWS.items()})
 
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
