@@ -634,6 +634,7 @@ def widgets():
     out.extend(_treasury_supply())
     out.extend(_cot())
     out.extend(_bis())
+    out.extend(_imf())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -939,6 +940,20 @@ def _bis():
                                             _p("view", "Show", "gap", "Credit-to-GDP gap, debt service ratio or real house prices.", typ="tabs",
                                                options=[{"label": v, "value": k} for k, v in bis.CYCLE_VIEWS.items()])],
            "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _imf():
+    """IMF World Economic Outlook: composite/macro/imf_fiscal.py."""
+    from composite.macro import imf_fiscal as imf     # imported late: the module imports composite
+    return [
+        _w("x_imf_fiscal", "Government debt and budget balance (IMF)", "General government gross debt, or net lending and borrowing (the budget balance), in percent of GDP: "
+           "history as a solid line, then IMF World Economic Outlook estimates and projections as a dashed line. Published in April and October. Up to eight countries.",
+           "chart", "/x/imf_fiscal", [_p("country", "Countries", imf.DEFAULT, f"One or more of {len(imf.ECONOMIES) - 1} economies, or the euro area.",
+                                         options=imf.COUNTRY_OPTIONS, multiSelect=True),
+                                      _p("view", "Show", "debt", "Gross debt or the budget balance.", typ="tabs",
+                                         options=[{"label": v, "value": k} for k, v in imf.VIEWS.items()])],
+           "Economy", ["IMF"], w=20, h=16, raw=True, refetch=3600000, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
     ]
 
 

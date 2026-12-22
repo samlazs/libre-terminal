@@ -444,6 +444,11 @@ BIS_VIEWS = {v: ("composite.macro.bis_macro", v) for v in ("bis_global_liquidity
 LATE_VIEWS.update(BIS_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in BIS_VIEWS.items()})
 
+# IMF World Economic Outlook, government debt and budget balance with projections (composite/macro/imf_fiscal.py)
+IMF_VIEWS = {"imf_fiscal": ("composite.macro.imf_fiscal", "imf_fiscal")}
+LATE_VIEWS.update(IMF_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in IMF_VIEWS.items()})
+
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
 LATE_VIEWS.update(OIS_VIEWS)
