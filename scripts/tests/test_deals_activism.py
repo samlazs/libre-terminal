@@ -86,7 +86,11 @@ try:
     out, _ = run({}, {k: v for k, v in pages.items() if "=50" not in k} | lost)
     check(len(out["results"]) == 145 and out["status"] == "partial", f"145 of 150 is said ({len(out['results'])}, {out['status']})")
     out, _ = run({}, {k: v for k, v in pages.items() if "=50" not in k} | lost | {CORE_Q + ".*from=100$": answer(every[100:149], 150)})
-    check(len(out["results"]) == 149 and out["status"] == "ok" and any(n.startswith("EDGAR's search counts 1 more than it lists") for n in out["notes"]), f"a count one too high is said, not taken for a failure ({out['notes']})")
+    check(len(out["results"]) == 149 and out["status"] == "ok" and any(n.startswith("EDGAR's search counts 1 more document(s) than it lists") for n in out["notes"]), f"a count one too high is said, not taken for a failure ({out['notes']})")
+    out, _ = run({}, {k: v for k, v in pages.items() if "=50" not in k} | {CORE_Q + ".*from=(50|25|125)$": "http5xx", CORE_Q + ".*from=100$": answer(every[100:149], 150), Q425: answer([])})
+    check(len(out["results"]) == 149 and out["status"] == "partial", f"one missing after a failed request is no difference of counts ({len(out['results'])}, {out['status']})")
+    out, _ = run({}, {CORE_Q: answer(every[:1], 2), Q425: answer([])})
+    check(len(out["results"]) == 1 and out["status"] == "partial", f"nor is one missing from a single page ({out['status']})")
     out, _ = run({}, {**pages, CORE_Q + ".*from=100$": "http5xx", Q425: answer([])})
     check(len(out["results"]) == 150 and out["status"] == "ok", "a page that fails is made good by the second reading")
 finally:

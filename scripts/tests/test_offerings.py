@@ -211,17 +211,19 @@ try:
     check(out["results"][0]["days"] is None and out["results"][0]["note"] == "The report was filed before the notice.", f"a report before the notice has no days ({out['results']})")
     out, _ = run("late_filings", {}, {**LATE, r"forms=10-K%2C10-Q": "http5xx"})
     check(out["status"] == "partial" and {(r["status"], r["days"]) for r in out["results"]} == {(None, None)}, f"a failed search is not 'no report found' ({out['results'][0]})")
-    # 150 reports, the second page fails: a missing page must not make reports look missing
+    # 150 reports: more than a page may leave one out, so each half of the companies is asked for alone; a half that fails or lists fewer than it counts is not 'no report found'
     many = json.loads(json.dumps(REPORTS))
     many["hits"]["total"]["value"] = 150
-    out, _ = run("late_filings", {}, {r"forms=NT\+10-K": NT, r"forms=10-K%2C10-Q.*from=0": many, r"forms=10-K%2C10-Q.*from=100": "http5xx"})
-    check(out["status"] == "partial" and all(r["status"] is None for r in out["results"]), "nor is half a search")
-    # 150 reports, one of them (AAA's) in neither page: the companies without a report are asked for alone
-    rest = json.loads(json.dumps(REPORTS))
-    rest["hits"]["hits"] = [h for h in rest["hits"]["hits"] if h["_source"]["adsh"] != S[5]] + [hit("8-K", "2026-12-01", f"0000000009-26-{i:06d}", [N["CCC"]]) for i in range(145)]
-    rest["hits"]["total"]["value"] = 150
-    out, rec = run("late_filings", {}, {r"forms=NT\+10-K": NT, r"forms=10-K%2C10-Q.*ciks=0000001000%2C0000002000%2C0000003000": rest, r"forms=10-K%2C10-Q.*ciks=0000001000%2C0000002000%2C0000004000&": REPORTS})
-    check(out["status"] == "ok" and next(r for r in out["results"] if r["ticker"] == "AAA")["days"] == 5, f"a report lost between two pages is found ({[(r['ticker'], r['status']) for r in out['results']]})")
+    ALL, LEFT, RIGHT = (r"forms=10-K%2C10-Q.*ciks=" + "%2C".join(c) + "&" for c in (["0000001000", "0000002000", "0000003000", "0000004000"], ["0000001000", "0000002000"], ["0000003000", "0000004000"]))
+    out, rec = run("late_filings", {}, {r"forms=NT\+10-K": NT, ALL: many, LEFT: REPORTS, RIGHT: REPORTS})
+    check(out["status"] == "ok" and {r["ticker"]: r["days"] for r in out["results"]} == {"AAA": 5, "BBB": 21, "CCC": 5, "DDD": 8} and len(rec.urls) == 4, f"by halves ({out['status']}, {rec.urls})")
+    empty = json.loads(json.dumps(answer()))
+    empty["hits"]["total"]["value"] = 1
+    for bad, why in (("http5xx", "a half that fails"), (empty, "one report counted, none listed")):
+        out, _ = run("late_filings", {}, {r"forms=NT\+10-K": NT, ALL: many, LEFT: REPORTS, RIGHT: bad})
+        check(out["status"] == "partial" and {r["ticker"]: r["status"] for r in out["results"]} == {"AAA": "Report filed since", "BBB": "No report found yet", "CCC": "Report filed since", "DDD": None}, f"{why} ({out['results']})")
+        out, _ = run("late_filings", {"show": "open"}, {r"forms=NT\+10-K": NT, ALL: many, LEFT: REPORTS, RIGHT: bad})
+        check([r["ticker"] for r in out["results"]] == ["BBB"], f"{why}: not listed as without a report")
     out, _ = run("late_filings", {}, {r"search-index": answer()})
     check(out["results"] == [] and "No late-filing notice since 2026-11-22" in out["as_of_na"], "none: a reason")
 finally:

@@ -21,7 +21,7 @@ against Yahoo Finance on 2026-12-12 and are declared only where they held (never
   - Elsewhere: not uniform (a London line of a Danish company is quoted in kroner, Costco's London line in dollars):
     no currency.
 Surprises are unit-free: (actual - consensus) / |consensus|. Beat and miss are Investing.com's own rating (its colour).
-U.S. results are set against the SEC: one EDGAR full-text search (two or three pages at most) for the Form 8-Ks of the largest companies that
+U.S. results are set against the SEC: a few EDGAR full-text searches (CONFIRM_ASKS at most) for the Form 8-Ks of the largest companies that
 reported in the last days (CONFIRM_MAX, CONFIRM_DAYS), never one request per company. sec_filed is the day an 8-K with item 2.02 (results) was
 filed within a day before to four days after the report date, release_url its exhibit 99.1 (or 99.01, 99). A filing day is not the hour of the
 release, and the EPS above stays the source's own, often adjusted: no figure is read from the filing.
@@ -401,7 +401,7 @@ def static_sources(name=None, p=None) -> list[dict]:
 # ---------------------------------------------------------------- the results filing at the SEC
 CONFIRM_DAYS = 7
 CONFIRM_MAX = 40
-CONFIRM_PAGES = 3
+CONFIRM_ASKS = 12                   # requests at most: half of the companies each, halves again of an answer longer than a page
 CONFIRM_WAIT_S = 6.0                # the calendar never waits longer for it; the answer is kept for the next request
 _confirm_pool = _cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="earnings-8k")
 
@@ -416,23 +416,12 @@ def results_filings(symbols, start, end):
     if not by_cik:
         return {}
     # "Results of Operations and Financial Condition" is the item's own title, and a release has the word too: the exhibits come in the same answer
-    query = {"forms": "8-K", "dateRange": "custom", "startdt": start.isoformat(), "enddt": end.isoformat(), "ciks": ",".join(sorted(by_cik)), "q": "results"}
-    hits, total = offerings._page(query, 0)
-    last = min(total, CONFIRM_PAGES * offerings.PAGE)
-    short = lambda: last - len({h.get("_id") for h in hits})                       # noqa: E731
-    for at in (*range(offerings.PAGE, last, offerings.PAGE), *range(offerings.PAGE // 2, last, offerings.PAGE)) if last > offerings.PAGE else ():
-        if at % offerings.PAGE == 0 or (total == last and short() > 0):                                 # a filing can fall between two pages: read again half a page apart
-            hits = hits + offerings._page(query, at)[0]
-    lost = False
-    if total == last > offerings.PAGE and short() > 0:                             # the companies without one, asked for alone
-        got = {cik for h in hits if h["_source"].get("form") == "8-K" for cik in h["_source"].get("ciks") or [] if "2.02" in keydev.parse_items(h["_source"].get("items"))}
-        rest = sorted(set(by_cik) - got)
-        if rest:
-            again, n = offerings._page({**query, "ciks": ",".join(rest)}, 0)
-            hits = hits + again
-            lost = n > len(again)
-    if total > last or lost or (last > offerings.PAGE and short() > 3):            # the servers' counts differ by a few
-        C.note_partial(["some SEC 8-K filings"])
+    query = {"forms": "8-K", "dateRange": "custom", "startdt": start.isoformat(), "enddt": end.isoformat(), "q": "results"}
+    hits, doubt, error = offerings.company_hits(query, sorted(by_cik), CONFIRM_MAX // 2, CONFIRM_ASKS)
+    if error and not hits:
+        raise error
+    if doubt:
+        C.note_partial([f"the SEC 8-K filings of {len(doubt)} companies"])
     found = {}
     for h in hits:
         x = h.get("_source") or {}
@@ -453,7 +442,7 @@ def confirm(rows, base):
     """Set sec_filed and release_url on the rows, for the largest U.S. companies that reported in the last days. True when the SEC was asked and answered."""
     for r in rows:
         r["sec_filed"] = r["release_url"] = None
-    first = (base - dt.timedelta(days=CONFIRM_DAYS)).isoformat()
+    first = (base - dt.timedelta(days=CONFIRM_DAYS - 1)).isoformat()
     recent = sorted((r for r in rows if r["country"] == DEFAULT_COUNTRY and r["symbol"] and first <= r["report_date"] <= base.isoformat()
                      and (r["eps_actual"] is not None or r["revenue_actual"] is not None)), key=lambda r: -(r["market_cap"] or 0))[:CONFIRM_MAX]
     if not recent:

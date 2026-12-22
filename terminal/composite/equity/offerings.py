@@ -58,13 +58,21 @@ def _page(params, start):
     return hits["hits"], int(C.num(hits["total"].get("value")) or 0)
 
 
-def search(forms, start, end, what, q=None, ciks=None, pages=MAX_PAGES, whole=False):
-    """({accession: hit}, documents found) of the filings of these forms between two days, exhibits left out, newest first without q (by relevance
-    with one). EDGAR's servers do not hold quite the same index, so a filing can fall between two pages: when the pages hold fewer than counted, they
-    are read again from other places. More than a few still missing make the answer partial, or raise with whole=True (when a missing filing would
-    be taken for one that does not exist)."""
-    params = {"forms": ",".join(forms), "dateRange": "custom", "startdt": str(start), "enddt": str(end)}
-    params.update({k: v for k, v in (("q", q), ("ciks", ",".join(ciks or ()))) if v})
+def _asked(forms, start, end, q=None):
+    return {"forms": ",".join(forms), "dateRange": "custom", "startdt": str(start), "enddt": str(end), **({"q": q} if q else {})}
+
+
+def count(forms, start, end, q=None):
+    """How many documents the search counts."""
+    return _page(_asked(forms, start, end, q), 0)[1]
+
+
+def search(forms, start, end, what, q=None, whole=False):
+    """({accession: hit}, documents counted, documents counted but not listed) of the filings of these forms between two days, exhibits left out,
+    newest first without q (by relevance with one). EDGAR's servers do not hold quite the same index, so a filing can fall between two pages: when
+    the pages hold fewer than counted, they are read again from other places. More than a few still missing, or any after a failed request, make the
+    answer partial (whole=True: raise); the third value is then 0, else the few to tell of (gap_note)."""
+    params = _asked(forms, start, end, q)
     hits, total = _page(params, 0)
 
     def more(at):
@@ -72,11 +80,11 @@ def search(forms, start, end, what, q=None, ciks=None, pages=MAX_PAGES, whole=Fa
             return _page(params, at)
         except C.CompositeError as e:
             return e
-    last = min(total, pages * PAGE)
-    short = lambda: min(total, pages * PAGE) - len({h.get("_id") for h in hits})        # noqa: E731
-    slack, failed = max(3, last // 100), None                      # the servers' counts differ by a few, the filings listed being the same
-    for at in (PAGE, PAGE // 2, PAGE // 4) if last > PAGE else ():
-        if at < PAGE and short() <= (0 if at == PAGE // 2 else slack):
+    last = min(total, MAX_PAGES * PAGE)
+    short = lambda: min(total, MAX_PAGES * PAGE) - len({h.get("_id") for h in hits})        # noqa: E731
+    slack, failed = max(3, last // 100) if last > PAGE else 0, None      # over several pages the servers' counts differ by a few, the filings listed being the same
+    for at in (PAGE, PAGE // 2, PAGE // 4) if last > PAGE else (0,) if short() else ():
+        if 0 < at < PAGE and short() <= (0 if at == PAGE // 2 or failed else slack):
             break
         with C.cf.ThreadPoolExecutor(max_workers=2) as ex:
             for got in ex.map(more, range(at, last, PAGE)):
@@ -84,19 +92,57 @@ def search(forms, start, end, what, q=None, ciks=None, pages=MAX_PAGES, whole=Fa
                     failed = failed or got
                 else:
                     hits, total = hits + got[0], max(total, got[1])
-    if last > PAGE and short() > slack:
+    gap = max(0, short())
+    if gap > slack or (gap and failed):
         why = f"{short():,} of the {total:,} {what}"
         if whole:
             raise failed or C.CompositeError(f"SEC EDGAR's search did not list {why}.", kind="upstream")
         C.note_partial([why])
+        gap = 0
+    return _filings(hits), total, gap
+
+
+def _filings(hits):
+    """{accession: hit} of the filings themselves, not of their exhibits."""
     out = {}
     for h in hits:
         x = h.get("_source") or {}
         form = str(x.get("form") or "")
-        if x.get("adsh") and SE._iso(x.get("file_date")) and str(x.get("file_type") or form) == form:       # the filing itself, not one of its exhibits
+        if x.get("adsh") and SE._iso(x.get("file_date")) and str(x.get("file_type") or form) == form:
             if x["adsh"] not in out or str(out[x["adsh"]].get("_id")).lower().endswith(".pdf"):              # a PDF copy of the same document
                 out[x["adsh"]] = h
-    return out, total
+    return out
+
+
+def gap_note(n):
+    return f"EDGAR's search counts {n:,} more document(s) than it lists: its servers' counts differ by a few, but a filing can be missing."
+
+
+def company_hits(params, ciks, start_with=PAGE, asks=16):
+    """(hits, {CIK whose list may not be complete}, error or None) of a search about these companies. An answer that fits on one page lists all it
+    counts, one of several pages may not: a longer one is asked for again by halves of the companies, never more than asks requests."""
+    hits, doubt, error = [], set(), None
+    queue = [ciks[i:i + start_with] for i in range(0, len(ciks), start_with)]
+    while queue:
+        part, whole, total = queue.pop(0), False, 0
+        for _try in range(2):                                  # an answer shorter than its own count is asked for once more
+            if not asks:
+                break
+            asks -= 1
+            try:
+                got, total = _page({**params, "ciks": ",".join(part)}, 0)
+            except C.CompositeError as e:
+                error = error or e
+                break
+            hits += got
+            whole = len({h.get("_id") for h in got}) >= total
+            if whole or total > PAGE:
+                break
+        if not whole and total > PAGE and len(part) > 1 and asks:
+            queue += [part[:len(part) // 2], part[len(part) // 2:]]
+        elif not whole:
+            doubt.update(part)
+    return hits, doubt, error
 
 
 def parties(source):
@@ -283,13 +329,14 @@ def _saved(name):
 
 def _offers(start, end):
     """The filings of the window that are not structured notes, with what their cover says, and the counts."""
-    b5, _n = search(("424B5",), start, end, "424B5 filings")
+    b5, _n, gap = search(("424B5",), start, end, "424B5 filings")
     out, structured = dict(b5), None
     try:
-        plain, _n = search(("424B2",), start, end, "424B2 filings", q=NOT_STRUCTURED, whole=True)
-        backed, _n = search(("424B2",), start, end, "asset-backed 424B2 filings", q=ASSET_BACKED, whole=True)
-        structured = search(("424B2",), start, end, "structured notes", q=STRUCTURED, pages=1)[1] - len(backed.keys() - plain.keys())
+        plain, _n, gap_plain = search(("424B2",), start, end, "424B2 filings", q=NOT_STRUCTURED, whole=True)
+        backed, _n, gap_backed = search(("424B2",), start, end, "asset-backed 424B2 filings", q=ASSET_BACKED, whole=True)
+        structured = count(("424B2",), start, end, STRUCTURED) - len(backed.keys() - plain.keys())
         out.update({**plain, **backed})
+        gap += gap_plain + gap_backed
     except C.CompositeError as e:
         C.partial_from(e, "424B2 filings")
     by_month = {}
@@ -312,7 +359,7 @@ def _offers(start, end):
         rows.append({**_who(h), "type": kind or ("Not read" if v is None else "Not identified"), **{c: (v or {}).get(c) for c in ("security", "method", "stage")}})
     rows.sort(key=lambda r: (r["filing_date"], r["accession"]), reverse=True)
     read_as = sum(r["type"] == "Structured notes" and r["form"].startswith("424B2") for r in rows)
-    return {"rows": rows, "from": start.isoformat(), "to": end.isoformat(), "structured": None if structured is None else max(structured + read_as, 0)}
+    return {"rows": rows, "from": start.isoformat(), "to": end.isoformat(), "structured": None if structured is None else max(structured + read_as, 0), "gap": gap}
 
 
 def _who(h):
@@ -326,6 +373,8 @@ def _answer(rows, listed, notes):
     out = {"results": rows, "sources": [SRC_424], "window": {"from": listed["from"], "to": listed["to"]}, "structured_count": listed["structured"],
            "convention": f"Prospectus supplements (Forms 424B5 and 424B2) {since}. A filing is an offer, not a completed sale: a preliminary prospectus can be priced, "
                          "changed or dropped, and a program at the market sells over months. A preliminary and its final version are two filings. EDGAR's search can miss filings of the last hours."}
+    if listed["gap"]:
+        notes = [*notes, gap_note(listed["gap"])]
     if notes:
         out["notes"] = notes
     if rows:
@@ -384,6 +433,7 @@ def _structured(listed, start, end):
 # ---------------------------------------------------------------- late-filing notices
 LATE_DAYS = ("30", "60", "90")
 LATE_SHOW = {"all": "All notices", "open": "No report found yet", "filed": "Report filed since"}
+LATE_ASKS = 30                      # requests for the reports of all companies that gave notice (90 days of notices take about 10)
 SAME_PERIOD = 7                     # days two statements of one period end may differ (a 52-week year)
 SRC_NT = C.src("SEC EDGAR", "Forms NT 10-K and NT 10-Q, and the 10-K and 10-Q reports of the same companies (full-text search index)", SEARCH_URL + "forms=NT%2010-K%2CNT%2010-Q")
 
@@ -418,7 +468,7 @@ def late_filings(days="30", show="all", **_):
     s = choice(show, tuple(LATE_SHOW), "what to show")
     today = _today()
     rows, notes = C.cache(("late_filings", n, today.isoformat()), VIEW_TTL, lambda: _late(today - dt.timedelta(days=n), today))
-    shown = [r for r in rows if s == "all" or (r["status"] == LATE_SHOW["filed"]) == (s == "filed")]
+    shown = [r for r in rows if s == "all" or r["status"] == LATE_SHOW[s]]
     start = today - dt.timedelta(days=n)
     out = {"results": shown, "sources": [SRC_NT], "window": {"from": start.isoformat(), "to": today.isoformat()},
            "convention": f"Notices (Rule 12b-25) filed since {start}. Days run from the notice to the first report of that form for the same period, or to today. A notice "
@@ -432,7 +482,7 @@ def late_filings(days="30", show="all", **_):
 
 
 def _late(start, today):
-    hits, total = search(("NT 10-K", "NT 10-Q"), start, today, "late-filing notices")
+    hits, total, gap = search(("NT 10-K", "NT 10-Q"), start, today, "late-filing notices")
     first, again = {}, 0
     for acc, h in sorted(hits.items(), key=lambda kv: (kv[1]["_source"]["file_date"], kv[0])):
         x = h["_source"]
@@ -440,31 +490,20 @@ def _late(start, today):
         again += key in first
         first.setdefault(key, h)
     ciks = sorted({c for h in first.values() for c in h["_source"].get("ciks") or []})
-    reports, unknown = {}, set()
-
-    def read(ciks):
-        """Adds the reports of these companies; True when the answer took more than one page."""
-        paged = False
-        for i in range(0, len(ciks), PAGE):
-            part = ciks[i:i + PAGE]
-            try:
-                got, n = search(("10-K", "10-Q", "10-KT", "10-QT"), start - dt.timedelta(days=15), today, "10-K and 10-Q reports", ciks=part, whole=True)
-            except C.CompositeError as e:
-                C.partial_from(e, "10-K and 10-Q reports")
-                unknown.update(part)
-                continue
-            paged = paged or n > PAGE
-            for h in got.values():
-                x = h["_source"]
-                for c in x.get("ciks") or []:
-                    reports.setdefault(c, []).append((x["form"], _day(x["file_date"]), _day(x.get("period_ending")), h))
-        return paged
+    got, unknown, error = company_hits(_asked(("10-K", "10-Q", "10-KT", "10-QT"), start - dt.timedelta(days=15), today), ciks, asks=LATE_ASKS)
+    if error:
+        C.partial_from(error, "10-K and 10-Q reports")
+    elif unknown:
+        C.note_partial([f"the 10-K and 10-Q reports of {len(unknown)} companies"])
+    reports = {}
+    for h in _filings(got).values():
+        x = h["_source"]
+        for c in x.get("ciks") or []:
+            reports.setdefault(c, []).append((x["form"], _day(x["file_date"]), _day(x.get("period_ending")), h))
 
     def found(h):
         x = h["_source"]
         return match_report((x["form"], _day(x["file_date"]), _day(x.get("period_ending"))), reports.get((x.get("ciks") or [""])[0], []))
-    if read(ciks):                                  # a report can fall between two pages: the companies left without one are asked for alone
-        read(sorted({c for h in first.values() if not found(h)[0] for c in h["_source"].get("ciks") or []} - unknown))
     rows = []
     for h in first.values():
         x = h["_source"]
@@ -492,6 +531,8 @@ def _late(start, today):
         notes.append(f"{again} repeated or corrected notice(s) for the same period are left out: the first one counts.")
     if total > MAX_PAGES * PAGE:
         notes.append(f"The newest {MAX_PAGES * PAGE:,} of {total:,} notices are read.")
+    if gap:
+        notes.append(gap_note(gap))
     return rows, notes
 
 
