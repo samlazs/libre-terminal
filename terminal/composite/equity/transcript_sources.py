@@ -168,7 +168,7 @@ def yahoo_calls(sym):
             kind = re.search(rf"FY{fy}\s+(.*?)\s*earnings call transcript", str(t.get("title") or ""))
             url = str(t.get("url") or "")
             out.append({"label": f"{fy}{fp}", "date": _day(at, who.get("tz")), "at": at, "name": who["name"], "quartr": who["quartr"], "kind": kind.group(1).strip("() ") if kind else "", "event": t["eventId"],
-                        "id": t.get("transcriptId"), "updated": C.num(t.get("updated")) or 0, "url": url if url.startswith("https://finance.yahoo.com/") else ""})
+                        "id": t["transcriptId"] if isinstance(t.get("transcriptId"), int) else None, "updated": C.num(t.get("updated")) or 0, "url": url if url.startswith("https://finance.yahoo.com/") else ""})
         if given and not known:
             raise C.CompositeError("Yahoo Finance lists its calls in another form than usual.", kind="upstream")
         return sorted(out, key=lambda c: -c["at"])

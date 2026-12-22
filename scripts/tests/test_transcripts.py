@@ -197,9 +197,12 @@ check(opens("Hi.", "Words.", "Mine?", "First question.", roles=(None, "CEO", "Se
 
 main, post = ({"label": "2027Q1", "date": "2026-12-17", "kind": kind, "event": n, "id": n * 10, "updated": 1} for kind, n in (("", 760), ("Post Call", 761)))
 for listed, number, want in (([main, post], 7600, ""), ([main, post], 7610, "Post Call"), ([main, {**post, "id": 7990}], 7610, "Post Call"), ([{**main, "id": 7990}, post], 7600, ""),
-                             ([main, post], None, ""), ([{**post, "id": 7990}], 7610, "Post Call"), ([{**main, "id": 7000}], 7600, "")):
+                             ([main, post], None, ""), ([{**post, "id": 7990}], 7610, "Post Call"), ([{**main, "id": 7000}], 7600, ""), ([{**main, "id": 7980}, {**post, "id": 7990}], 7610, "")):
     got = T._merge(listed, {}, [{"label": "2027Q1", "date": "2026-12-17", "id": number}])
     check(len(got) == len(listed) and [c["kind"] for c in got if c.get("archive")] == [want], f"the archive's text goes to its own call of the day, also when Yahoo gave that a new id: {number} {got}")
+    check([bool(c.get("unsure")) for c in got if c.get("archive")] == [len(listed) == 2 and (number is None or listed[0]["id"] in (7980, 7990))], f"and what the ids do not settle is known as such: {number} {got}")
+got = T._merge([{**main, "id": 7980}, {**post, "id": 7990}], {761: {**post, "parts": [["Ada", None, None, 0, "x"]]}}, [{"label": "2027Q1", "date": "2026-12-17", "id": 7610}])
+check([c["kind"] for c in got if c.get("archive")] == ["Post Call"] and len(got) == 2, "the id a call was saved under still names it")
 
 card = xwidgets.widgets()["x_earnings_transcript"]
 check([o["value"] for o in card["sourceParam"]["options"]] == list(T.SOURCES) and card["endpoint"] == "/x/earnings_transcript", "each source can be switched off on the card")

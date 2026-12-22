@@ -2205,8 +2205,8 @@
         if (quiet && reader && lastJson && lastJson.call) {
           var now = (json && json.call) || {}, was = lastJson.call, told = !!(json && (json.results || []).length), same = told && now.key === was.key;
           var later = told && !same && twoCalls(was.key, now.key, json) ? daysApart(was.key, now.key) : null;     // null: the same call
-          if (told && (later === null ? newerThanPick(json) : later >= 0)) hourly = "Another call can be read now: \u21bb opens it";
-          else if (!told || later !== null) hourly = STALE;                       // no words, or only those of an earlier call
+          if (told && (later === null ? newerThanPick(json) : later >= -3)) hourly = "Another call can be read now: \u21bb opens it";
+          else if (!told || later !== null) hourly = STALE;                       // no words, or only those of an earlier report
           if (!same) return stamp(stampInfo);
         }
         // the same call again on the hourly refresh: the page is left as it is being read

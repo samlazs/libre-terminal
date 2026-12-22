@@ -135,8 +135,12 @@ def _merge(listed, saved, archive):
     for a in archive:
         free = [c for c in calls if not c.get("archive") and _apart(c["date"], a["date"]) <= NEAR_DAYS]
         # Yahoo gives a transcript it corrects a new, higher id, the archive keeps the old one: a lower id is the other call of the day
-        hit = next((c for c in free if a["id"] and c.get("id") == a["id"]), None) or min(
-            free, key=lambda c: (bool(a["id"] and c.get("id") and c["id"] < a["id"]), bool(c["kind"]), _apart(c["date"], a["date"])), default=None)
+        def far(c):
+            return bool(a["id"] and c.get("id") and c["id"] < a["id"]), _apart(c["date"], a["date"])
+        hit = next((c for c in free if a["id"] and a["id"] in (c.get("id"), (saved.get(c.get("event")) or {}).get("id"))), None)
+        if hit is None and free:
+            hit = min(free, key=lambda c: (far(c)[0], bool(c["kind"]), far(c)[1]))
+            hit["unsure"] = sum(far(c) == far(hit) for c in free) > 1
         if hit is None:
             calls.append(hit := {**a, "kind": ""})
         hit["archive"] = a["date"]
@@ -271,6 +275,8 @@ def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
             opening = " ".join(said for _, said in turns[:3])
             if not call["kind"] and (kind := re.search(r"(?i)\bpost[- ]earnings\b[^.]{0,20}\bcall\b|\bpress conference\b", opening)):
                 title += " (press conference)" if "press" in kind.group().lower() else " (post-earnings call)"
+            if call.get("unsure"):
+                notes.append("The company held several calls that day, and the archive does not say which one this is: the opening words tell.")
             notes.append("DefeatBeta names the speakers but not their roles, and gives no times. Its transcripts can hold mistakes.")
         elif call.get("saved") and call is not calls[0]:
             notes.append(f"Saved on this computer on {call['saved']}, when it was the company's newest call.")
