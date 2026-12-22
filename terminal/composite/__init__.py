@@ -433,6 +433,11 @@ SUPPLY_VIEWS = {v: ("composite.rates.treasury_supply", v) for v in ("treasury_ma
 LATE_VIEWS.update(SUPPLY_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SUPPLY_VIEWS.items()})
 
+# Fitted TIPS curves and the NY Fed's repo operations (composite/rates/tips_ops.py)
+TIPS_OPS_VIEWS = {v: ("composite.rates.tips_ops", v) for v in ("tips_curve", "fed_operations")}
+LATE_VIEWS.update(TIPS_OPS_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in TIPS_OPS_VIEWS.items()})
+
 # CFTC positioning by type of trader (composite/rates/cot_engine.py): one table per report family, one history chart
 COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "disagg_positions", "cot_history")}
 LATE_VIEWS.update(COT_VIEWS)

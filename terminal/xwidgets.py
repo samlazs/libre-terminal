@@ -633,6 +633,7 @@ def widgets():
     out.extend(_plumbing())
     out.extend(_treasury_supply())
     out.extend(_cot())
+    out.extend(_tips_ops())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -866,6 +867,23 @@ def _treasury_supply():
                  _col("st_holdings_bn", "ST Holdings ($bn)", tip="Short-term Treasuries (bills) held at the end of the month, USD bn.", **bn),
                  _col("st_net_bn", "ST Net ($bn)", tip="Change in short-term holdings in the month (Treasury's estimate of net purchases), USD bn.", **flow),
                  _col("lt_holdings_bn", "LT Holdings ($bn)", tip="Long-term Treasuries held at the end of the month, USD bn.", hide=True, **bn)]),
+    ]
+
+
+def _tips_ops():
+    """Fitted TIPS curves and the NY Fed's repo operations: composite/rates/tips_ops.py."""
+    from composite.rates import tips_ops as to      # imported late: the module imports composite
+    return [
+        _w("x_tips_curve", "TIPS curve: breakevens, real yields and 5Y5Y", "Federal Reserve staff curves fitted to TIPS, daily since 1999, percent: par breakevens or "
+           "par real yields at 5, 10 and 20 years with the five-year rate five years forward, or the whole 2- to 20-year curve now, a month and a year ago. "
+           "A breakeven includes risk and liquidity premiums, so it is not an inflation forecast. Staff research, about a week behind.",
+           "chart", "/x/tips_curve", [_p("view", "Show", "breakeven", "Breakevens, real yields, or the curves by maturity.", typ="tabs", options=to.TIPS_VIEW_OPTIONS)],
+           "Rates", ["Federal Reserve"], w=40, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_fed_operations", "Fed repo and reverse repo operations", "USD bn the New York Fed's Desk accepted each day in overnight repo (the standing repo facility, by "
+           "collateral) and overnight reverse repo, with the operation rate. Apart, by week: primary credit and central bank swap lines, H.4.1 balances on "
+           "Wednesdays. Daily operations are flows, H.4.1 figures are amounts outstanding.",
+           "chart", "/x/fed_operations", [_p("view", "Show", "repo", "Repo by collateral, reverse repo, or weekly H.4.1 balances.", typ="tabs", options=to.OPS_VIEW_OPTIONS)],
+           "Rates", ["NY Fed", "FRED"], w=40, h=16, raw=True, refetch=900000, dynamicSource=True, strip=[RANGE_STRIP, VIEW_STRIP]),
     ]
 
 
