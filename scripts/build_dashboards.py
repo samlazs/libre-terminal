@@ -563,15 +563,7 @@ def build(report=False):
             keyed_rows = [r for r in built_rows if r and all(it.get("_keyed") for _, it in r)]
             auto_free = [(s, it) for s, it in auto_built if not it.get("_keyed")]
             auto_keyed = [(s, it) for s, it in auto_built if it.get("_keyed")]
-            for row in free_rows + mixed_rows:
-                x, row_h = 0, 0
-                for spec, it in row:
-                    it.update({"x": x, "y": y, "_ep": spec["ep"]})
-                    x += it["w"]
-                    row_h = max(row_h, it["h"])
-                    items.append(it)
-                y += row_h
-            for group in (auto_free, *(r for r in keyed_rows), auto_keyed):
+            for group in (*free_rows, auto_free, *mixed_rows, *keyed_rows, auto_keyed):
                 if not group:
                     continue
                 x, row_h = 0, 0

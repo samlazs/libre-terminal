@@ -899,6 +899,13 @@ def _cot():
            "table", "/x/tff_positions", [_p("group", "Markets", "all", "Which futures to list.", typ="tabs", options=ce.group_options("tff")), basis],
            "Positioning", ["CFTC"], w=40, h=16, refetch=3600000, strip=strip,
            titleParam="group", titlePrefix="Futures positions by type of trader (CFTC TFF): ", cols=columns_of("tff", {"lev": "Lev", "am": "AM", "dealer": "Dealer"})),
+        _w("x_disagg_positions", "Commodity futures positions by type of trader (CFTC disaggregated)", "Managed money, producers and merchants, and swap "
+           "dealers in energy, metal and farm futures: net contracts, net as a percent of open interest, change over a week and percentile of net "
+           "% OI over 3 and 5 years. CFTC Disaggregated Commitments of Traders. " + dates,
+           "table", "/x/disagg_positions", [_p("group", "Markets", "all", "Which commodities to list.", typ="tabs", options=ce.group_options("disagg")), basis],
+           "Positioning", ["CFTC"], w=40, h=18, refetch=3600000, strip=strip,
+           titleParam="group", titlePrefix="Commodity futures positions by type of trader (CFTC): ",
+           cols=columns_of("disagg", {"mm": "MM", "prod": "Prod", "swap": "Swap"})),
         _w("x_cot_history", "Net positions by type of trader, % of open interest (CFTC)", "Net position of each type of trader in one futures contract as a "
            "percent of its open interest, report by report, with the 3-year percentile of the latest. " + dates,
            "chart", "/x/cot_history", [_p("code", "Contract", "13874A", "Futures contract (CFTC contract market code).", options=ce.CODE_OPTIONS), basis],

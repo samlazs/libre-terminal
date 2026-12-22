@@ -434,7 +434,7 @@ LATE_VIEWS.update(SUPPLY_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SUPPLY_VIEWS.items()})
 
 # CFTC positioning by type of trader (composite/rates/cot_engine.py): one table per report family, one history chart
-COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "cot_history")}
+COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "disagg_positions", "cot_history")}
 LATE_VIEWS.update(COT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in COT_VIEWS.items()})
 

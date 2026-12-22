@@ -333,8 +333,8 @@ _COT_POSITION = {
     "pctl_3y": ("pct", "share of the last 3 years' weekly net / open interest readings at or below the latest"),
     "pctl_5y": ("pct", "share of the last 5 years' weekly net / open interest readings at or below the latest"),
 }
-COLUMNS["tff_positions"] = {"oi": ("count", "open interest, contracts"),
-                            **{f"{t}_{k}": v for t in ("lev", "am", "dealer") for k, v in _COT_POSITION.items()}}
+for _view, _groups in (("tff_positions", ("lev", "am", "dealer")), ("disagg_positions", ("mm", "prod", "swap"))):
+    COLUMNS[_view] = {"oi": ("count", "open interest, contracts"), **{f"{t}_{k}": v for t in _groups for k, v in _COT_POSITION.items()}}
 
 
 def column_unit(view: str, column: str) -> tuple[str, str | None] | None:

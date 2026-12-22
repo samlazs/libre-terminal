@@ -2,7 +2,8 @@
 
 /x/tff_positions  Traders in Financial Futures: dealers, asset managers and leveraged funds by contract. Net contracts, net as a
                   percent of open interest, the change over a week and where net/OI stands in its own 3 and 5 years.
-/x/cot_history    The same three groups' net position as a percent of open interest, report by report, for one contract.
+/x/disagg_positions  Disaggregated Commitments of Traders: managed money, producers and swap dealers by energy, metal and farm contract.
+/x/cot_history    The three groups' net position as a percent of open interest, report by report, for one contract of either report.
 
 Datasets: futures only and futures + options combined are separate datasets with separate caches, never mixed in one answer.
 One request per dataset brings every curated contract (keyed by CFTC contract market code, never by name: the CFTC renames
@@ -56,14 +57,22 @@ REPORTS = {
         Trader("am", "Asset managers", "asset_mgr_positions_long", "asset_mgr_positions_short"),
         Trader("dealer", "Dealers", "dealer_positions_long_all", "dealer_positions_short_all"),
     ), {"futures": ("gpe5-46if", "TFF-Futures-Only"), "combined": ("yw9f-hn96", "TFF-Combined")}),
+    # the CFTC's own field names: swap dealers' shorts are "swap__positions", producers have no "_all"
+    "disagg": Report("Disaggregated Commitments of Traders", (
+        Trader("mm", "Managed money", "m_money_positions_long_all", "m_money_positions_short_all"),
+        Trader("prod", "Producers and merchants", "prod_merc_positions_long", "prod_merc_positions_short"),
+        Trader("swap", "Swap dealers", "swap_positions_long_all", "swap__positions_short_all"),
+    ), {"futures": ("72hh-3qpy", "Disaggregated-Futures-Only"), "combined": ("kh3c-gbw2", "Disaggregated-Combined")}),
 }
-GROUPS = {"rates": ("Rates", "tff"), "equity": ("Equity indices", "tff"), "fx": ("Currencies", "tff"), "crypto": ("CME crypto", "tff")}
+GROUPS = {"rates": ("Rates", "tff"), "equity": ("Equity indices", "tff"), "fx": ("Currencies", "tff"), "crypto": ("CME crypto", "tff"),
+          "energy": ("Energy", "disagg"), "metals": ("Metals", "disagg"), "agri": ("Agriculture", "disagg")}
 # what the cards of a market group leave out, said on them
 SCOPE = {
     "fx": "CME contracts against the U.S. dollar: long = long the named currency. Spot, forwards and swaps traded over the counter, most of the "
           "currency market, are outside this report.",
     "crypto": "CME cash-settled bitcoin (5 BTC) and ether (50 ETH) contracts. The CFTC reports micro contracts and Coinbase Derivatives' contracts "
               "separately: they are not shown here. Spot, ETFs and offshore exchanges are outside this report.",
+    "energy": "NYMEX contracts: WTI is the physically delivered contract (067651). The CFTC reports ICE's WTI contract separately: it is not shown here.",
 }
 UST_CONTRACTS = (("042601", "2-year"), ("044601", "5-year"), ("043602", "10-year"), ("043607", "Ultra 10Y"),
                  ("020601", "30Y bond"), ("020604", "Ultra bond"))
@@ -83,6 +92,17 @@ MARKETS = (
     Market("095741", "Mexican peso", "fx"),
     Market("133741", "CME bitcoin", "crypto"),
     Market("146021", "CME ether", "crypto"),
+    Market("067651", "WTI crude", "energy"),
+    Market("023651", "Natural gas (Henry Hub)", "energy"),
+    Market("111659", "RBOB gasoline", "energy"),
+    Market("022651", "Heating oil (ULSD)", "energy"),
+    Market("088691", "Gold", "metals"),
+    Market("084691", "Silver", "metals"),
+    Market("085692", "Copper", "metals"),
+    Market("002602", "Corn", "agri"),
+    Market("005602", "Soybeans", "agri"),
+    Market("001602", "Wheat (Chicago SRW)", "agri"),
+    Market("057642", "Live cattle", "agri"),
 )
 BY_CODE = {m.code: m for m in MARKETS}
 CODE_OPTIONS = [{"label": f"{m.label} ({m.code})", "value": m.code} for m in MARKETS]
@@ -268,7 +288,7 @@ def _table(report, group, basis, today):
     notes = [f"Net = long - short contracts; spread positions are in neither side. {BASES[basis]}; the other basis is a separate CFTC report.",
              (f"1W changes from the report of {', '.join(anchors)}. " if anchors else "")
              + "A 1W change needs a report 6 to 8 days earlier; blank without one.",
-             "% of open interest also moves with open interest itself, which swells around quarterly rolls: read it beside the net change.",
+             "% of open interest also moves with open interest itself, which moves around contract rolls: read it beside the net change.",
              "Percentile: share of the last 3 or 5 years' weekly net/OI readings at or below the latest (near 100 = most net long, "
              "near 0 = most net short). Blank when the contract's history is shorter."]
     notes += [text for g, text in SCOPE.items() if any(r["group"] == GROUPS[g][0] for r in out)]
@@ -281,6 +301,11 @@ def _table(report, group, basis, today):
 def tff_positions(group="all", basis="futures", today=None):
     """Dealers, asset managers and leveraged funds by financial futures contract, latest report."""
     return _table("tff", group, basis, today)
+
+
+def disagg_positions(group="all", basis="futures", today=None):
+    """Managed money, producers and swap dealers by commodity futures contract, latest report."""
+    return _table("disagg", group, basis, today)
 
 
 def cot_history(code="13874A", basis="futures", range="3Y", today=None):
@@ -334,4 +359,4 @@ def static_sources(name, params=None):
     if name == "cot_history":
         code = str(p.get("code") or "13874A").upper()
         return [source(report_of(code) if code in BY_CODE else "tff", basis)]
-    return [source("tff", basis)]
+    return [source("disagg" if name == "disagg_positions" else "tff", basis)]

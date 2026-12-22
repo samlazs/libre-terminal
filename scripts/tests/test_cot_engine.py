@@ -53,6 +53,15 @@ def ask(route, params, routes):
 
 
 FUT, COMB = r"/resource/gpe5-46if\.json", r"/resource/yw9f-hn96\.json"
+DFUT, DCOMB = r"/resource/72hh-3qpy\.json", r"/resource/kh3c-gbw2\.json"
+
+
+def dis(code, day, oi, mm, prod, swap):
+    """One disaggregated row, under the CFTC's own field names (two underscores in the swap dealers' short)."""
+    r = {"report_date_as_yyyy_mm_dd": f"{day}T00:00:00.000", "cftc_contract_market_code": code, "open_interest_all": oi,
+         "m_money_positions_long_all": mm[0], "m_money_positions_short_all": mm[1], "prod_merc_positions_long": prod[0],
+         "prod_merc_positions_short": prod[1], "swap_positions_long_all": swap[0], "swap__positions_short_all": swap[1]}
+    return {k: str(v) for k, v in r.items()}
 
 # ================================================================ 1. dates: a week is seven days, not one row
 D = ["2026-12-01", "2026-12-08", "2026-12-14", "2026-12-16"]
@@ -186,6 +195,35 @@ with serve({FUT: ES}) as rec:
     text_day = C.dispatch("tff_positions", {"group": "equity", "today": "2026-12-18"})
     check(text_day["as_of"] == "2026-12-16" and rec.calls == 1, "a date given as text works")
 
+# commodities, disaggregated report. WTI of 16 December as the CFTC gives it: managed money 142,987 - 143,632 = -645 of 1,832,155 = -0.035%;
+# producers 651,349 - 258,481 = +392,868 = 21.443%; swap dealers 144,297 - 575,040 = -430,743 = -23.510%. Other rows are made up
+OIL = [dis("067651", "2026-12-08", 1850000, (140000, 145920), (650000, 264551), (140000, 584028)),
+       dis("067651", "2026-12-14", 1840000, (1, 2), (3, 4), (5, 6)),
+       dis("067651", "2026-12-16", 1832155, (142987, 143632), (651349, 258481), (144297, 575040))]
+GOLD = [dis("088691", "2026-12-14", 400000, (150000, 50000), (10000, 90000), (20000, 120000))]
+CORN = [dis("002602", "2026-12-08", 1000000, (200000, 300000), (400000, 500000), (150000, 50000))]
+out = ask("disagg_positions", {}, {DFUT: OIL + GOLD + CORN})
+check_as_of("disagg_positions", out, "2026-12-16", "WTI of 16 December")
+wti = out["results"][0]
+check([(r["code"], r["group"]) for r in out["results"]] == [("067651", "Energy"), ("088691", "Metals"), ("002602", "Agriculture")], "energy, metals, agriculture")
+check((wti["oi"], wti["mm_net"], wti["prod_net"], wti["swap_net"]) == (1832155, -645, 392868, -430743), f"net by group ({wti})")
+check((wti["mm_pct_oi"], wti["prod_pct_oi"], wti["swap_pct_oi"]) == (-0.04, 21.44, -23.51), f"net / open interest x 100 ({wti})")
+check((wti["mm_chg_1w"], wti["prod_chg_1w"], wti["swap_chg_1w"], wti["week_ago"]) == (5275, 7419, 13285, "2026-12-08"), f"against 8 December ({wti})")
+check("Disaggregated-Futures-Only/72hh-3qpy" in out["sources"][0]["url"] and "'067651'" in out["_urls"][0] and "067411" not in out["_urls"][0], "its own dataset, NYMEX WTI")
+check(any("Gold (2026-12-14), Corn (2026-12-08)" in n for n in out["notes"]) and any("ICE's WTI contract" in n for n in out["notes"]), f"older contracts and scope ({out['notes']})")
+out = ask("disagg_positions", {"group": "metals", "basis": "combined"}, {DCOMB: GOLD})
+check_as_of("disagg_positions", out, "2026-12-14", "gold, combined")
+check((out["results"][0]["mm_pct_oi"], out["results"][0]["swap_pct_oi"]) == (25.0, -25.0) and out["sources"][0]["url"].endswith("Disaggregated-Combined/kh3c-gbw2")
+      and not any("WTI" in n for n in out["notes"]), "metals from the combined dataset, without the oil note")
+check([(m.code, m.group) for m in ce.markets("disagg")] == [
+    ("067651", "energy"), ("023651", "energy"), ("111659", "energy"), ("022651", "energy"), ("088691", "metals"), ("084691", "metals"), ("085692", "metals"),
+    ("002602", "agri"), ("005602", "agri"), ("001602", "agri"), ("057642", "agri")], "contract market codes as published by the CFTC")
+check([ce.BY_CODE[c].label for c in ("023651", "111659", "022651", "084691", "085692", "005602", "001602", "057642")]
+      == ["Natural gas (Henry Hub)", "RBOB gasoline", "Heating oil (ULSD)", "Silver", "Copper", "Soybeans", "Wheat (Chicago SRW)", "Live cattle"], "each under its own name")
+out = ask("cot_history", {"code": "067651"}, {DFUT: OIL})
+check([t["name"] for t in out["data"]] == ["Managed money  -0.0%", "Producers and merchants  +21.4%", "Swap dealers  -23.5%"] and out["as_of"] == "2026-12-16",
+      f"the chart reads the report the contract is in ({[t['name'] for t in out['data']]})")
+
 # ================================================================ 4. the history chart
 out = ask("cot_history", {"range": "1Y"}, {FUT: [tff("13874A", "2024-01-02", 1000, (900, 100)), tff("13874A", "2026-06-02", 1000, (100, 200))] + ES})
 check_as_of("cot_history", out, "2026-12-16", "E-mini S&P 500")
@@ -204,6 +242,9 @@ check(out["data"][0]["y"] == [-41.45] and "10Y T-note · futures + options" in o
 # ================================================================ 5. refusals
 for params in ({"group": "bonds"}, {"basis": "both"}, {"bogus": "1"}):
     refused("tff_positions", params, "input")
+    refused("disagg_positions", params, "input")
+refused("tff_positions", {"group": "energy"}, "input")
+refused("disagg_positions", {"group": "fx"}, "input")
 for params in ({"code": "067411"}, {"range": "2Y"}, {"basis": "x"}):
     refused("cot_history", params, "input")
 for body, what in (("html_body", "a web page"), ({"error": True, "message": "No such column"}, "an error object"), ([], "no rows"), ("http5xx", "HTTP 5xx"),
@@ -231,7 +272,13 @@ check(chart["titleParam"] == "code" and {o["value"]: o["label"] for o in chart["
       "the chart's title names its contract")
 check(all(" · " not in o["label"] for o in chart["params"][0]["options"]), "the page cuts a title before ' · ': no label has one")
 check(len(ce.BY_CODE) == len(ce.MARKETS) and "067411" not in ce.BY_CODE, "each contract code once; never ICE WTI")
-for name in ("tff_positions", "cot_history"):
+dtab = xw["x_disagg_positions"]
+dcols = {c["field"]: c for c in dtab["data"]["table"]["columnsDefs"]}
+check(set(dcols) == set(wti) and all(dcols[f"{t}_{k}"]["unit"] == v for t in ("mm", "prod", "swap") for k, v in unit.items()), "commodity table: the columns of a row, with units")
+check(all(K.column_unit("disagg_positions", f) for f, c in dcols.items() if c["cellDataType"] == "number"), "and their conventions")
+check({o["value"] for o in dtab["params"][0]["options"]} == {"all", "energy", "metals", "agri"} and dtab["titleParam"] == "group", "its market groups")
+check(C.static_sources("disagg_positions", {})[0]["url"].endswith("72hh-3qpy") and C.static_sources("cot_history", {"code": "088691"})[0]["url"].endswith("72hh-3qpy"), "commodity sources")
+for name in ("tff_positions", "disagg_positions", "cot_history"):
     check(all(s["name"] == "CFTC" and s["url"].startswith("https://publicreporting.cftc.gov/") for s in C.static_sources(name, {})), f"{name}: sources known without fetching")
 check(C.static_sources("cot_history", {"basis": "combined"})[0]["url"].endswith("yw9f-hn96"), "static source follows the basis")
 
@@ -244,4 +291,6 @@ def eps(did, name):
 check(eps("futures", "Positioning (COT)")[-2:] == ["x:tff_positions", "x:cot_history"] and eps("rates", "United States")[-1] == "x:tff_positions"
       and all(eps(*t)[-2:] == ["x:tff_positions", "x:cot_history"] for t in (("fx", "Forwards, Vol & Positioning"), ("crypto", "Board"))),
       "placed last on their tabs, so the ids of the cards before them do not move")
+check(all(eps(*t)[-2:] == ["x:disagg_positions", "x:cot_history"] for t in (("commodities", "Positioning"), ("energy", "Oil"), ("agri", "Markets")))
+      and eps("energy", "Natural Gas & LNG")[-1] == "x:cot_history", "commodity positions last on their tabs")
 done("test_cot_engine")
