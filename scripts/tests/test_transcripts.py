@@ -198,4 +198,6 @@ check(opens("Hi.", "Words.", "Mine?", "First question.", roles=(None, "CEO", "Se
 card = xwidgets.widgets()["x_earnings_transcript"]
 check([o["value"] for o in card["sourceParam"]["options"]] == list(T.SOURCES) and card["endpoint"] == "/x/earnings_transcript", "each source can be switched off on the card")
 check([c["field"] for c in card["data"]["table"]["columnsDefs"]] == ["turn", "section", "speaker", "role", "company", "at", "speech"], "the card's columns")
+check(opens("Welcome.", "Words.", "We will now take questions.", "Mine?", roles=("Investor Relations Analyst", "CEO", None, "Analyst")) == 3 and
+      opens("Hi.", "Welcome.", "Words.", "We will now take questions.", "Mine?", roles=(None, "Senior Analyst, Investor Relations", "CEO")) == 4, "the company's own analyst asks no question")
 done("test_transcripts")

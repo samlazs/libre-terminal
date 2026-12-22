@@ -28,7 +28,7 @@
 
   /** Pages outside the terminal to hear or read a company's calls: the answer's own, or worked out when there is no answer. */
   T.transcriptLinks = function (symbol, listen) {
-    var sym = String(symbol || "").toUpperCase(), at = encodeURIComponent(sym);
+    var sym = String(symbol || "").toUpperCase().replace(/^([A-Z]{1,5})\.([A-C])$/, "$1-$2"), at = encodeURIComponent(sym);
     var pages = listen || (!sym ? [] : [{ name: "Yahoo Finance", url: "https://finance.yahoo.com/quote/" + at + "/earnings-calls/" }]
       .concat(T.marketOf(sym) === "us" ? [{ name: "MarketBeat", url: "https://www.marketbeat.com/stocks/NYSE/" + at + "/earnings/" }] : []));
     pages = pages.filter(function (p) { return p && T.safeUrl(p.url); });
@@ -52,7 +52,8 @@
    */
   T.transcript = function (host, opts) {
     var env = opts.env, keep = opts.keep, rows = env.results || [], call = env.call || {};
-    if (keep.call !== call.key) { keep.call = call.key; keep.speaker = ""; keep.top = 0; }
+    var which = (env.symbol || opts.symbol) + " " + call.key;             // companies report the same quarter on the same day
+    if (keep.call !== which) { keep.call = which; keep.speaker = ""; keep.top = 0; }
     var parts = ["Prepared remarks", "Q&A"].filter(function (p) { return rows.some(function (r) { return r.section === p; }); });
     if (parts.length < 2) keep.part = "";
     var bar = el("div", { class: "tr-bar" }), list = el("div", { class: "tr-list", tabindex: "0" }), hits = [], at = -1, shown = rows;
@@ -62,16 +63,14 @@
       onChange: function (v) { opts.onPick(v || ""); } });
     bar.appendChild(el("div", { class: "p", title: "Which call. Calls marked “no text” are listed by Yahoo Finance or the archive without their words." }, [el("label", null, "Call"), picker]));
 
-    function chips() {
-      tabs.textContent = "";
-      [["", "All"], [parts[0], "Prepared"], [parts[1], "Q&A"]].forEach(function (c) {
-        tabs.appendChild(el("button", { type: "button", class: keep.part === c[0] ? "on" : "", "aria-pressed": keep.part === c[0] ? "true" : "false",
-          onclick: function () { keep.part = c[0]; chips(); keep.top = 0; draw(); } }, c[1]));
-      });
-    }
-    var tabs = el("div", { class: "ptabs" });
     keep.part = keep.part || "";
-    if (parts.length === 2) { chips(); bar.appendChild(tabs); }
+    var tabs = [["", "All"], [parts[0], "Prepared"], [parts[1], "Q&A"]].map(function (c) {
+      return { part: c[0], button: el("button", { type: "button", onclick: function () { keep.part = c[0]; chips(); keep.top = 0; draw(); } }, c[1]) };
+    });
+    function chips() {                                // the same buttons, so the one pressed keeps the focus
+      tabs.forEach(function (t) { t.button.className = keep.part === t.part ? "on" : ""; t.button.setAttribute("aria-pressed", String(keep.part === t.part)); });
+    }
+    if (parts.length === 2) { chips(); bar.appendChild(el("div", { class: "ptabs" }, tabs.map(function (t) { return t.button; }))); }
 
     var who = {};
     rows.forEach(function (r) {
@@ -88,13 +87,13 @@
     function step(by) {
       if (!hits.length) return;
       if (at >= 0) hits[at].classList.remove("on");
-      at = (at + by + hits.length) % hits.length;
+      at = at < 0 && by < 0 ? hits.length - 1 : (at + by + hits.length) % hits.length;
       hits[at].classList.add("on");
       count.textContent = (at + 1) + " of " + hits.length;
       list.scrollTop += hits[at].getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;   // the list only, never the page
     }
     var find = el("input", { type: "search", class: "w-filter tr-find", placeholder: "Search this call", "aria-label": "Search this call", value: keep.q || "",
-      oninput: T.debounce(function () { if (keep.q === find.value) return; keep.q = find.value; draw(); step(1); }, 160),
+      oninput: T.debounce(function () { if (!find.isConnected || keep.q === find.value) return; keep.q = find.value; draw(); step(1); }, 160),
       onkeydown: function (e) {
         if (e.key !== "Enter") return;
         e.preventDefault();

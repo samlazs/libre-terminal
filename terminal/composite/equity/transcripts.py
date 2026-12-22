@@ -33,6 +33,7 @@ _OPENS = re.compile(rf"(?i)\bfirst question\b|\bnow (?:be )?(?:begin|start|open|
                     rf"|\b(?:begin|start)\w*\b[^.?!]{{0,40}}\b{_ASK}|\blet'?s (?:go|move|turn)\b[^.?!]{{0,60}}\b{_ASK}")
 _LATER = re.compile(r"(?i)\b(?:after|before|following|followed by|later|then|once|when|will be|there'll)\b")
 _AT_ONCE = re.compile(r"(?i)\bfirst question\b|\bnow\b")
+_ANALYST = re.compile(r"(?i)^(?!.*(?:investor relations|\bIR\b)).*analyst")        # not the company's own
 _SENTENCE = re.compile(r"(?<=[.?!])\s+")
 _ANSWERS = re.compile(r"^([QA])\s*[-\u2013\u2014\ufffd]\s*(?=\S)")          # "Q - Name", "A - Name" of the older transcripts
 
@@ -43,7 +44,7 @@ def _qa_start(parts):
     marked = next((i for i, p in enumerate(parts) if p.get("mark") == "Q"), None)
     if marked is not None:
         return marked
-    analyst = next((i for i, p in enumerate(parts) if "analyst" in str(p.get("role") or "").lower()), None)
+    analyst = next((i for i, p in enumerate(parts) if i and _ANALYST.search(str(p.get("role") or ""))), None)
     opened, done, whole = [], len(parts[0]["said"]) if parts else 0, sum(len(p["said"]) for p in parts)
     for i, p in enumerate(parts[1:], 1):                                    # the first words announce questions for later
         said = next((s for s in _SENTENCE.split(p["said"]) if _OPENS.search(s) and not _LATER.search(s)), None)

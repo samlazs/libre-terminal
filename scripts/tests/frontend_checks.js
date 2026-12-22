@@ -4672,6 +4672,14 @@ window.__fcPromise = (async function (T) {
       opts[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
       ok(speech().length === 3 && keep.speaker === "Ada Chief", "one speaker");
 
+      keep.q = "margin"; open(yahoo); keep.speaker = ""; open(yahoo); host.querySelector(".tr-search button").click();
+      ok(host.querySelector(".tr-count").textContent === "3 of 3", "back from no match is the last one"); keep.q = "";
+      var tab = Array.prototype.filter.call(host.querySelectorAll(".ptabs button"), function (b) { return b.textContent === "Q&A"; })[0];
+      tab.focus(); tab.click();
+      ok(document.activeElement === tab && tab.getAttribute("aria-pressed") === "true", "the part pressed keeps the focus"); click("All");
+      keep.speaker = "Ada Chief"; open(Object.assign({}, yahoo, { symbol: "OTH" }));
+      ok(!keep.speaker && speech().length === 5, "a speaker does not follow to another company with the same quarter and day");
+
       view = open(archive);
       ok(!keep.speaker && !host.querySelector(".ptabs") && !host.querySelector("time") && host.querySelector(".tr-src").textContent === "DefeatBeta" && /Speaker not named/.test(host.textContent),
         "another call starts with everyone; an archive call shows no role, time or part it does not have");
@@ -4714,9 +4722,10 @@ window.__fcPromise = (async function (T) {
       ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[1] === "2026Q2 2026-04-30" && prefs[0].symbol === "TST" && prefs[0].newest === "2026Q4 2026-11-02", "a pick is asked for and kept as a view preference");
       answer = yahoo;
       choose(0);
-      ok(await until(function () { return /Welcome/.test(card.node.textContent); }) && card.effParams().report === "" && prefs[1] === null, "the newest again: nothing to remember");
+      ok(await until(function () { return /Welcome/.test(card.node.textContent); }) && prefs[1].call === "2026Q4 2026-11-02" && asked[2] === "2026Q4 2026-11-02", "any call of the list can be picked, of two on one day too");
       report.value = "2026-04-30"; answer = archive; card.refresh(true);
       ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");
+      ok(it.call === null, "which ends the pick");
       report.value = ""; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q2 2026-04-30" }; asked.length = 0;
       card.refresh(true);
       ok(await until(function () { return it.call === null && /Welcome/.test(card.node.textContent); }) && asked[0] === "2026Q2 2026-04-30", "a call newer than any at the time of the pick ends the pick");
@@ -4724,6 +4733,12 @@ window.__fcPromise = (async function (T) {
       status = 404; answer = { error: { kind: "not_covered", message: "No earnings call transcript for TST." }, sources: [] };
       card.refresh(true);
       ok(await until(function () { return card.node.querySelector(".msg .tr-listen a"); }) && card.node.querySelectorAll(".msg .tr-listen a").length === 2 && /No earnings call transcript/.test(card.node.textContent), "without an answer, the links to listen stay");
+      ok(!card.node.querySelector(".msg .btn"), "nothing to go back to without a pick");
+      it.call = { symbol: "TST", report: "", call: "abc" }; card.refresh(true);
+      ok(await until(function () { return card.node.querySelector(".msg .btn"); }), "a pick that fails offers the way back");
+      status = 200; answer = yahoo; T.clearAllCaches();
+      card.node.querySelector(".msg .btn").click();
+      ok(await until(function () { return card.node.querySelector(".tr-turn"); }) && it.call === null, "and it works");
     } finally { window.fetch = saved; T.closePop(); card.destroy(); stage.remove(); }
   })();
 

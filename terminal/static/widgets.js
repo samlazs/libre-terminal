@@ -1723,17 +1723,18 @@
     function renderTranscript(env) {
       var newest = (env.quarters || [])[0] || "", asked = String(cur("report") || ""), pick = item.call;
       function days(k) { return (/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]; }
+      if (pick && pick.symbol === String(eff().symbol || "").toUpperCase() && pick.report !== asked) pref("call", null);     // another report was picked for the tab since
       if (pick && eff().report === pick.call && !asked && days(newest) > days(pick.newest)) {     // a call newer than any when this one was picked
         pref("call", null);
         return refresh(false);
       }
       var view = T.transcript(body, { env: env, symbol: env.symbol || eff().symbol, keep: reading,
         onPick: function (v) {
-          pref("call", !v || (v === newest && !asked) ? null : { symbol: String(eff().symbol || "").toUpperCase(), report: asked, call: v, newest: newest });
+          pref("call", !v ? null : { symbol: String(eff().symbol || "").toUpperCase(), report: asked, call: v, newest: newest });
           refresh(false);
         },
         onCount: function (part, all) { stamp({ count: part, details: [all] }); } });
-      reader = view.rows().length ? view : null;
+      reader = (env.results || []).length ? view : null;
     }
     function renderQuickChart(data) {
       var holder = el("div", { style: { display: "none" } });
@@ -2166,6 +2167,8 @@
         var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
+        // the same call again on the hourly refresh: the page is left as it is being read
+        var unchanged = quiet && reader && lastJson && json && ["call", "results", "quarters", "quarters_missing"].every(function (k) { return JSON.stringify(json[k]) === JSON.stringify(lastJson[k]); });
         lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
         if (json && Array.isArray(json.sources)) answerSources = json.sources;
         else if (ctx.backend.id !== "x") answerSources = null;      // the named source answers again
@@ -2175,6 +2178,7 @@
         slowRetries = 0;
         if (ctx.backend.id === "x" && json && Array.isArray(json.results)) json.results.forEach(function (r) { if (r && r.symbol && r.name) T.sec.learn(r.symbol, r.name); });   // names for recent tickers
         if (json == null) { drawTools(); clearFoot(); return message("info", noData(), sibsHint()); }
+        if (unchanged) return stamp(stampInfo);
         renderData();
       } catch (e) {
         if (e && e.name === "AbortError") return;
@@ -2228,7 +2232,11 @@
         if (c.cls === "bug") reportBug(c);
         var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid" || c.cls === "key") ? sibsHint(c.cls === "paid" || c.cls === "key") : null;
         message(c.kind, c.text, sh ? (c.hint || "") + " " + sh : c.hint, c.cls);
-        if (def.reader === "transcript") body.firstChild.appendChild(T.transcriptLinks(eff().symbol));
+        if (def.reader === "transcript") {
+          body.firstChild.appendChild(T.transcriptLinks(eff().symbol));
+          // the picker went with the answer: a remembered pick that cannot be read must not hold the card
+          if (item.call && eff().report === item.call.call) body.firstChild.appendChild(el("button", { class: "btn", type: "button", onclick: function () { pref("call", null); refresh(false); } }, "Back to the call of the tab"));
+        }
       }
     }
     function measure() {
