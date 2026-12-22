@@ -66,4 +66,46 @@ if cf is not None:
     from openbb_sec.models.income_statement_growth import SecIncomeStatementGrowthFetcher as F
     check(F.extract_data is F.aextract_data and F.extract_data.__name__ == "aextract_data" and F.extract_data.__module__ == rb.__name__,
           "installed: fetch_data's extract_data is the wrapper that tells the resolver period=ttm")
+
+# company facts: a request that failed is an error, a tag the company never used (HTTP 404) is no data
+try:
+    from openbb_sec.models.compare_company_facts import SecCompareCompanyFactsFetcher as Facts, SecCompareCompanyFactsQueryParams as Query
+except ImportError:
+    Facts = None
+if Facts is not None:
+    import asyncio
+    import warnings
+
+    from openbb_core.app.model.abstract.error import OpenBBError
+    from openbb_core.provider.utils.errors import EmptyDataError
+    from openbb_sec.utils import frames
+
+    async def cik_of(_ticker):
+        return "0000019617"
+
+    def ask(answer):
+        async def fetch(url, use_cache, persist):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        saved = frames.fetch_data, frames.symbol_map, Facts.aextract_data, Facts.extract_data
+        frames.fetch_data, frames.symbol_map = fetch, cik_of
+        try:
+            rb.install_sec_fact_failures([])
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                return asyncio.run(Facts.aextract_data(Query(symbol="JPM", fact="Revenues"), None))
+        except Exception as e:  # noqa: BLE001
+            return e
+        finally:
+            frames.fetch_data, frames.symbol_map = saved[:2]
+            Facts.aextract_data, Facts.extract_data = staticmethod(saved[2]), staticmethod(saved[3])
+
+    gone, late, busy = ask(OpenBBError("SEC request failed with HTTP 404: https://data.sec.gov/x")), ask(TimeoutError()), ask(OpenBBError("SEC request failed with HTTP 503: https://data.sec.gov/x"))
+    check(isinstance(gone, EmptyDataError), f"a tag never used: no data ({gone!r})")
+    check(isinstance(late, OpenBBError) and not isinstance(late, EmptyDataError) and "timed out" in str(late), f"a timeout is an error ({late!r})")
+    check(isinstance(busy, OpenBBError) and "HTTP 503" in str(busy), f"so is a refusal ({busy!r})")
+    fine = ask({"cik": 19617, "entityName": "JPM", "taxonomy": "us-gaap", "tag": "Revenues", "label": "Revenues", "description": "", "units": {"USD": [
+        {"start": "2025-01-01", "end": "2025-12-31", "val": 5.0, "accn": "a", "fy": 2025, "fp": "FY", "form": "10-K", "filed": "2026-02-13", "frame": "CY2025"}]}})
+    check(isinstance(fine, dict) and len(fine["data"]) == 1, f"an answer passes through ({fine!r:.200})")
 done("test_sec_growth")

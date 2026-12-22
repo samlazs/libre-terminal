@@ -333,13 +333,16 @@ def _compute(sym, statement, period, source, limit):
 
 # ---------------------------------------------------------------- one source for all three statements (ratios.py)
 SET_YEARS = {"sec": 6, "yfinance": YAHOO_MAX_LIMIT}         # five fiscal years and the one before them, for growth and averages
+ANNUAL_ONLY = "Only period='annual'"     # the SEC backend's words for a foreign company that files once a year (20-F, 40-F)
+BRIEF = 900                             # seconds a set that stands in for a source that failed is kept
 STALE_YEAR = 520                        # days since the latest fiscal year end after which a source has stopped following the company
 
 
 def _set_of(sym, provider):
     """The three statements of one company from one source, on one currency and one accounting standard:
     {"provider", "currency", "standard", "annual": {statement: rows}, "interim": {statement: rows}}, rows newest first.
-    A statement the source lacks is the set's failure: it is never filled from the other source."""
+    A statement the source lacks is the set's failure: it is never filled from the other source. "missing": the interim
+    statements that did not answer, said by _said once this set is the one that is shown; "yearly": the source has no interim ones."""
     label = LABELS[provider]
     with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
         year = {s: ex.submit(_attempt, _get, sym, s, provider, "annual", SET_YEARS[provider]) for s in STATEMENTS}
@@ -353,11 +356,12 @@ def _set_of(sym, provider):
             annual[s], extras[s] = got or ([], {})
             if not annual[s]:
                 raise C.CompositeError(f"{label} has no annual {NAMES[s]} for {sym}.", kind="not_covered")
-        interim = {}
+        interim, missing, yearly = {}, [], 0
         for s in STATEMENTS:
             got, err = part[s].result()
-            if err is not None:
-                C.partial_from(err, f"{label} quarterly {NAMES[s]}")
+            yearly += err is not None and ANNUAL_ONLY in str(err)
+            if err is not None and C.kind_of(err) not in ("not_covered", "input") and ANNUAL_ONLY not in str(err):
+                missing.append(f"{label} quarterly {NAMES[s]}")
             interim[s] = got[0] if got else []
         info = (meta.result() if meta is not None else None) or {}
     standards = {_standard(extras[s])[0] for s in STATEMENTS} - {"Reported"} if provider == "sec" else set()
@@ -371,7 +375,14 @@ def _set_of(sym, provider):
     def same(rows):                     # a year reported in another currency is no part of the series
         return [{k: v for k, v in r.items() if v is not None} for r in rows if str(r.get("reported_currency") or r.get("currency") or ccy).upper() == ccy]
     return {"provider": provider, "currency": ccy, "standard": next(iter(standards), "Reported"),
-            "annual": {s: same(annual[s]) for s in STATEMENTS}, "interim": {s: same(interim[s]) for s in STATEMENTS}}
+            "annual": {s: same(annual[s]) for s in STATEMENTS}, "interim": {s: same(interim[s]) for s in STATEMENTS}, "missing": missing, "yearly": yearly == len(STATEMENTS)}
+
+
+def _said(got):
+    """The set, its missing interim statements noted on the answer."""
+    if got["missing"]:
+        C.note_partial(got["missing"])
+    return {k: v for k, v in got.items() if k not in ("missing", "yearly")}
 
 
 def _set_auto(sym):
@@ -379,23 +390,28 @@ def _set_auto(sym):
         got, err = _set_of(sym, "sec"), None
     except C.CompositeError as e:
         got, err = None, e
-    if got is not None and (C._today() - _d(got["annual"]["income"][0]["period_ending"])).days <= STALE_YEAR:
-        return got
+    foreign = got is not None and (got["yearly"] or got["standard"] == "IFRS")      # no quarters, and debt lines that cannot be told apart
+    if got is not None and not foreign and (C._today() - _d(got["annual"]["income"][0]["period_ending"])).days <= STALE_YEAR:
+        return _said(got)
     try:
         other = _set_of(sym, "yfinance")
     except C.CompositeError as e:
         if got is None:
             raise e if C.kind_of(err) in ("not_covered", "input") else err from None
-        return got
+        C.partial_from(e, "Yahoo Finance statements, asked because the SEC's are old or yearly only")
+        return _said(got)
+    brief = got is None and C.kind_of(err) not in ("not_covered", "input")
     if got is None:
         why = f"SEC EDGAR has no full set of XBRL statements for {sym}" if C.kind_of(err) in ("not_covered", "input") else \
             f"SEC EDGAR did not answer just now ({C.kind_of(err).replace('_', ' ')})"
     elif other["annual"]["income"][0]["period_ending"] > got["annual"]["income"][0]["period_ending"]:
         why = f"SEC EDGAR's XBRL statements of {sym} stop at {got['annual']['income'][0]['period_ending']}"
+    elif foreign and other["annual"]["income"][0]["period_ending"] == got["annual"]["income"][0]["period_ending"]:
+        why = f"SEC EDGAR has {'only the yearly' if got['yearly'] else 'the IFRS'} statements of {sym}"
     else:
-        return got
+        return _said(got)
     C.note_fallback("Yahoo Finance statements", why)
-    return other
+    return _said(other) | ({"brief": True} if brief else {})
 
 
 def statement_set(sym, source="auto"):
@@ -404,7 +420,7 @@ def statement_set(sym, source="auto"):
     if source == "auto" and C.non_us_listing(sym):
         source = "yfinance"
     key = ("statement_set", sym, source)
-    return C.cache(key, TTL, lambda: _set_auto(sym) if source == "auto" else _set_of(sym, source), disk=C.disk_name("finset_", repr(key)))
+    return C.cache(key, lambda v: BRIEF if v.get("brief") else TTL, lambda: _set_auto(sym) if source == "auto" else _said(_set_of(sym, source)), disk=C.disk_name("finset_", repr(key)))
 
 
 def _bad(msg):

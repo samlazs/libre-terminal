@@ -3141,6 +3141,48 @@ def install_sec_pit_facts(applied: list):
     applied.append("SEC company facts: point_in_time=true preserves as-reported and restated filing versions")
 
 
+SEC_FACT_FAILURES = __import__("contextvars").ContextVar("sec_fact_failures", default=None)
+
+
+def install_sec_fact_failures(applied: list):
+    """SEC compare/company_facts for a company: a request that failed (timeout, HTTP 403/429/5xx) is an error. The fetcher
+    took every failure for a tag the company never used, so an outage was answered, and kept, as "no data". The SEC says
+    that a tag was never used with HTTP 404, which stays no data. Installed after sec_pit_facts: it covers both readers."""
+    from openbb_core.app.model.abstract.error import OpenBBError
+    from openbb_core.provider.utils.errors import EmptyDataError
+    from openbb_sec.models.compare_company_facts import SecCompareCompanyFactsFetcher as F
+    from openbb_sec.utils import frames
+
+    orig_fetch, orig = frames.fetch_data, F.aextract_data
+
+    async def fetch_data(url, use_cache, persist):
+        try:
+            return await orig_fetch(url, use_cache, persist)
+        except Exception as e:
+            failures = SEC_FACT_FAILURES.get()
+            if failures is not None and "HTTP 404" not in str(e):
+                failures.append(e)
+            raise
+
+    async def aextract_data(query, credentials, _orig=orig, **kwargs):
+        failures = []
+        token = SEC_FACT_FAILURES.set(failures)
+        try:
+            return await _orig(query, credentials, **kwargs)
+        except EmptyDataError:
+            if not failures:
+                raise
+            e = failures[0]
+            why = "timed out" if isinstance(e, TimeoutError) else f"failed ({str(e)[:200] or type(e).__name__})"
+            raise OpenBBError(f"SEC EDGAR company facts request {why}.") from e
+        finally:
+            SEC_FACT_FAILURES.reset(token)
+
+    frames.fetch_data = fetch_data
+    F.aextract_data = F.extract_data = staticmethod(aextract_data)
+    applied.append("SEC company facts: a failed request is an error, not a tag without data")
+
+
 def funding_apr(funding_8h, interval_hours=8):
     """OpenBB converts Deribit's funding fractions to percent before this step."""
     from composite.core.comparison import funding_apr as annualize
@@ -7265,6 +7307,7 @@ PATCHES = [
     Patch("cot_search_aliases", "COT search aliases", install_cot_search_aliases, targets=_targets("openbb-cftc")),
     Patch("sec_fact_any_tag", "SEC company facts tags", install_sec_fact_any_tag, targets=_targets("openbb-sec")),
     Patch("sec_pit_facts", "SEC company facts point-in-time filing versions", install_sec_pit_facts, targets=_targets("openbb-sec")),
+    Patch("sec_fact_failures", "SEC company facts failures told from missing tags", install_sec_fact_failures, targets=_targets("openbb-sec")),
     Patch("deribit_funding_apr", "Deribit funding APR", install_deribit_funding_apr, targets=_targets("openbb-deribit")),
     Patch("deribit_book_ladder", "Deribit order book ladder", install_deribit_book_ladder, targets=_targets("openbb-deribit")),
     Patch("eia_aeo_identified", "EIA AEO unnamed rows", install_eia_aeo_identified, targets=_targets("openbb-us-eia")),
