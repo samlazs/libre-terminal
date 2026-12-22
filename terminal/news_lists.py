@@ -231,7 +231,7 @@ def match(listed, items, cutoff, now):
     """Candidates for clustering, each with the symbols its headline is about: {symbol: how it matched}."""
     out = []
     for it, owner in items:
-        if not news.in_window(it, cutoff, now) or news.OPINION.search(it["title"]):
+        if not news.in_window(it, cutoff, now) or it.get("feed") != "sec_8k" and news.OPINION.search(it["title"]):
             continue
         tier, title = it.get("tier", 3), it["title"]
         text = title + " " + (it.get("summary") or "")[:200] if tier == 1 else title

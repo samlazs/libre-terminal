@@ -151,6 +151,8 @@ def fake_fetch(url, provider=None, parse="bytes", data=None, headers=None, **kw)
         SEC["asked"].append(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query))
         if SEC["fail"]:
             raise c.CompositeError("HTTP 500", kind="upstream")
+        if SEC.get("pages"):
+            return {"hits": {"total": {"value": SEC["total"]}, "hits": SEC["pages"].get(int(SEC["asked"][-1]["from"][0]), [])}}
         return {"hits": {"total": {"value": SEC["total"] or len(SEC_HITS)}, "hits": SEC_HITS}}
     q = urllib.parse.parse_qs(data.decode())
     calls.append((url, provider, q, headers))
@@ -284,7 +286,20 @@ try:
     SEC["asked"].clear()
     many = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})
     check(len(SEC["asked"]) == earncal.CONFIRM_PAGES and many["status"] == "partial", f"never more than {earncal.CONFIRM_PAGES} pages ({len(SEC['asked'])})")
-    SEC.update(total=None)
+    # 120 documents, Costco's results in neither page: found half a page apart; when they are not, the gap is said
+    other = [h for i in range(120) for h in filing("0000936395", 100 + i, "2026-12-09", ["5.02"], "8-K")]
+    for pages, day, status in (({0: other[:100], 100: other[95:115], 50: other[50:100] + SEC_HITS}, "2026-12-10", "ok"), ({0: other[:100], 100: other[95:115], 50: other[50:100]}, None, "partial")):
+        c.reset_runtime_caches()
+        SEC.update(total=120, pages=pages)
+        got = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})
+        check((got["results"][0]["sec_filed"], got["status"]) == (day, status), f"between two pages ({got['results'][0]['sec_filed']}, {got['status']})")
+    # preliminary results the day before, the final ones on the day, an amended release after: the day's own filing
+    c.reset_runtime_caches()
+    three = [h for n, d in ((11, "2026-12-09"), (12, "2026-12-10"), (13, "2026-12-12")) for h in filing("0000909832", n, d, ["2.02"], "8-K", "EX-99.1")]
+    SEC.update(total=6, pages={0: three})
+    got = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})["results"][0]
+    check(got["sec_filed"] == "2026-12-10" and "/000000000926000012/" in got["release_url"], f"the filing nearest the report date ({got['sec_filed']}, {got['release_url']})")
+    SEC.update(total=None, pages=None)
     check(out["notes"][1].startswith("Results already out for 1 report dated after today (EH): "), f"the early-results note reads: {out['notes'][1]}")
     c.reset_runtime_caches()
     calls.clear()

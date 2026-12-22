@@ -696,7 +696,7 @@ def resolve(subject="", symbol="", country=""):
 # ------------------------------------------------------------------ primary sources for companies
 SEC_ITEMS = {"1.01": "material agreement", "1.02": "agreement ended", "1.03": "bankruptcy", "2.01": "acquisition or disposal completed",
              "2.02": "results of operations (earnings release)", "2.03": "new debt", "2.05": "restructuring costs", "2.06": "impairment", "3.01": "delisting notice",
-             "4.01": "auditor change", "4.02": "restatement", "5.01": "change in control", "5.02": "officers or directors changed",
+             "3.02": "unregistered share issue", "4.01": "auditor change", "4.02": "restatement", "5.01": "change in control", "5.02": "officers or directors changed",
              "5.07": "shareholder vote", "7.01": "Regulation FD disclosure", "8.01": "other events"}
 
 
@@ -721,7 +721,8 @@ def filing_title(sym, r):
 
 
 def filing_items(sym, rows):
-    """News lines from a company's 8-K filings and, for a foreign company, its 6-K reports (no item codes: their own words)."""
+    """News lines from a company's 8-K filings and, for a foreign company, its 6-K reports (no item codes: EDGAR's description where it says something,
+    else their own words)."""
     out, read = [], 0
     oldest = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=READ_6K_DAYS)
     for r in rows:
@@ -729,8 +730,8 @@ def filing_items(sym, rows):
         items = keydev.parse_items(r.get("items")) if form.startswith("8-K") else []
         when = _ptime(str(r.get("accepted_date") or "").replace(" ", "T")) or _ptime(str(r.get("filing_date") or "")[:10] + "T12:00:00")
         if form.startswith("6-K"):
-            said = None
-            if when and when >= oldest and read < READ_6K:
+            said = keydev.described_6k(r)
+            if not said and when and when >= oldest and read < READ_6K:
                 read += 1
                 try:
                     said = keydev.filed_6k(r)
@@ -967,7 +968,7 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
             continue
         t = it["title"]
         tier = it.get("tier", 3)
-        opinion = bool(OPINION.search(t))
+        opinion = it.get("feed") != "sec_8k" and bool(OPINION.search(t))           # 'Retirement of Treasury Shares' is a filing, not advice
         mat, kinds = materiality(t)
         text = t + " " + (it.get("summary") or "")[:200] if tier == 1 else t
         if subj.market:

@@ -250,6 +250,9 @@ for row, want in (({"items": "1.01,2.03,9.01"}, "CORZ · Material agreement and 
                    "CORZ · Results of operations (earnings release), officers or directors changed and other events · 8-K/A Items 2.02, 5.02, 8.01"),
                   ({"items": "1.05"}, "CORZ · Cybersecurity incident · 8-K Item 1.05"), ({"items": "6.06"}, "CORZ · Item 6.06 · 8-K Item 6.06"), ({"items": "9.01"}, "CORZ · Current report · 8-K")):
     check(news.filing_title("CORZ", row) == want, f"{row}: {news.filing_title('CORZ', row)}")
+for _desc in ("6-K", "FORM 6-K", "REPORT OF FOREIGN PRIVATE ISSUER", "BATCH FILING", "RDY0965_6K", "MATERIAL FACT", "REPORT", None):
+    check(keydev.described_6k({"primary_doc_description": _desc}) is None, f"a description that says nothing: {_desc}")
+check(news.materiality(news.filing_title("X", {"items": "3.02"}))[1] == [], "an unregistered share issue is not taken for results")
 check("results" in news.materiality(news.filing_title("CORZ", {"items": "2.02"}))[1] and news_rank.classify(news.filing_title("CORZ", {"items": "1.01"}), [], "sec_8k", False)[0] == "Filing", "an earnings 8-K still ranks as results")
 
 
@@ -269,6 +272,21 @@ for body, want in ((("EXHIBITS", "Exhibit 99.1 – Interim Report for Fiscal Yea
                    (("DEPARTURE AND APPOINTMENT OF VICE PRESIDENT OF FINANCE", "On December 9, 2026, the Company announced it.") + SIGNED, "DEPARTURE AND APPOINTMENT OF VICE PRESIDENT OF FINANCE"),
                    (("INDEX TO EXHIBITS", "1. Example to acquire Another Pharmaceuticals") + SIGNED, "Example to acquire Another Pharmaceuticals"),
                    (("99.5% of the votes were cast",) + SIGNED, "99.5% of the votes were cast"),
+                   # what a review of 387 filings of October to December 2026 got wrong: job titles, addresses, boilerplate, half a title
+                   (("SIGNATURES", "Date: December 16, 2026", "By:", "/s/ A. Person", "Name: A. Person", "Title: Company Secretary", "Group Head – Secretarial & Group Oversight", "EXHIBIT INDEX", "Exhibit No. 99", "Description", "Disclosure"), "Disclosure"),
+                   (("SIGNATURES", "By:", "/s/ JOSE FELIX PERSON MENDOZA", "Name:", "Jose Felix Person Mendoza", "Title:", "Stock Market Representative", "2"), None),
+                   (("Example International AG", "https://www.example.com", "https://x.com/examplenews", "PRESS RELEASE", "Example provides update on Phase III study", "Ad hoc announcement pursuant to Art. 53 LR") + SIGNED, "Example provides update on Phase III study"),
+                   (("Exhibit 99.1", "Press release issued by Example N.V. dated December 17, 2026.") + SIGNED, "Press release issued by Example N.V. dated December 17, 2026"),
+                   (("99.1", "Press release of the Company, dated December 9, 2026, “Example Software Announces Offering”") + SIGNED, "Example Software Announces Offering"),
+                   (("99.1", "Press release of Example Inc., announcing Normal Course Issuer Bid, dated December 3, 2026") + SIGNED, "Normal Course Issuer Bid"),
+                   (("On December 8, 2026, Example S.A. issued a press release announcing its receipt of the Nasdaq Notification Letter. A copy is attached.", "99.1", "Press Release dated December 8, 2026") + SIGNED, "Its receipt of the Nasdaq Notification Letter"),
+                   (("This report includes materials as exhibits that have been made available by Example p.l.c.", "Exhibit", "Description", "Exhibit 1", "Press Release entitled “Example p.l.c. (the “Company”) - Voting Rights”") + SIGNED, "Example p.l.c. (the “Company”) - Voting Rights"),
+                   (("Attached hereto as Exhibit 1 and incorporated herein by reference is the press release.",) + SIGNED + ("EXHIBIT INDEX", "Exhibit No.", "Description", "1", "Press Release dated", "December 17, 2026"), "Press Release dated December 17, 2026"),
+                   (("NOT FOR RELEASE, PUBLICATION OR DISTRIBUTION, IN WHOLE OR IN PART, IN ANY JURISDICTION", "Example Bank, in compliance with the law, hereby communicates the following:", "OTHER RELEVANT INFORMATION", "Example Bank has bought back 75% of its shares.") + SIGNED, "Example Bank has bought back 75% of its shares"),
+                   (("Table of Contents", "QUARTERLY BUSINESS REPORT", "(From January 1, 2026 to September 30, 2026)") + SIGNED, "QUARTERLY BUSINESS REPORT"),
+                   (("TELE EXAMPLE S.A.", "Publicly Held Company", "Corporate Taxpayer’s ID (CNPJ) 02.558.157/0001-62", "NOTICE TO SHAREHOLDERS", "DATE OF PAYMENT OF INTEREST ON CAPITAL") + SIGNED, "DATE OF PAYMENT OF INTEREST ON CAPITAL"),
+                   (("BUENOS AIRES, December 9, 2026", "Issuer Companies Sub-Department", "25 de Mayo 175 City of Example", "Dear Sirs:", "I am writing to you in my capacity as Head of Market Relations of the Company.") + SIGNED, None),
+                   (("EXHIBIT INDEX", "99.1", "Press Release", "Entry into a Material Definitive Agreement") + SIGNED, "Entry into a Material Definitive Agreement"),
                    (SIGNED, None)):
     check(keydev.headline_6k(six_k(*body)) == want, f"6-K {want}: {keydev.headline_6k(six_k(*body))}")
 check(keydev.headline_6k(b"<html><body>Site maintenance: we will be back soon</body></html>") is None, "a page that is no 6-K names nothing")
@@ -277,7 +295,7 @@ check(len(keydev.headline_6k(six_k("Example announces " + "very " * 60 + "much")
 _doc = "https://www.sec.gov/Archives/edgar/data/1046179/00010461792600087%d/a.htm"
 _ago = lambda days: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
 _six = [{"report_type": "6-K", "items": "2.02", "accession_number": f"0001046179-26-00087{i}", "report_url": _doc % i, "primary_doc_description": d, "accepted_date": _ago(a), "filing_detail_url": "https://sec/i"}
-        for i, (a, d) in enumerate([(1, "6-K"), (2, "FORM 6-K"), (3, "UPDATE ON THE PROGRAMME"), (30, "6-K")])]
+        for i, (a, d) in enumerate([(1, "6-K"), (2, "FORM 6-K"), (3, "UPDATE ON THE PROGRAMME"), (30, "6-K"), (31, "NOTICE CONCERNING RETIREMENT OF TREASURY SHARES")])]
 _read = []
 
 
@@ -296,10 +314,11 @@ for _ in range(2):
             lines = news.filing_items("TSM", _six)
         finally:
             composite._PARTIAL_NOTES.reset(_token)
-    check([x["title"] for x in lines] == ["TSM · Example announces a new fab · Form 6-K", "TSM · Report of a foreign company · Form 6-K", "TSM · UPDATE ON THE PROGRAMME · Form 6-K", "TSM · Report of a foreign company · Form 6-K"],
+    check([x["title"] for x in lines] == ["TSM · Example announces a new fab · Form 6-K", "TSM · Report of a foreign company · Form 6-K", "TSM · UPDATE ON THE PROGRAMME · Form 6-K", "TSM · Report of a foreign company · Form 6-K",
+                                            "TSM · NOTICE CONCERNING RETIREMENT OF TREASURY SHARES · Form 6-K"],
           f"6-K lines: own words, a failed read, EDGAR's description, an old one left unread; never an 8-K item ({[x['title'] for x in lines]})")
     check(_parts == ["the text of a Form 6-K"] and lines[0]["publisher"] == "SEC EDGAR (6-K)" and lines[0]["tier"] == 1, "the failed read is said")
-check(_read.count(_doc % 0) == 1 and _read.count(_doc % 1) == 2 and _doc % 3 not in _read, f"each document read once, one that failed again ({_read})")
+check(_read.count(_doc % 0) == 1 and _read.count(_doc % 1) == 2 and not {_doc % 2, _doc % 3, _doc % 4} & set(_read), f"each document read once, one that failed again ({_read})")
 
 # ---- _sec_8k / _tmx_releases do not poison C._cache on transient failure, but do cache permanent errors
 _saved_api = composite.api

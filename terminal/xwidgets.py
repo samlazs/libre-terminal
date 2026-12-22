@@ -639,7 +639,7 @@ def widgets():
                       renderFn="textClass", renderFnParams={"field": "revenue_result", "classes": {"Beat": "pos", "Miss": "neg"}}),
                  _pct("revenue_surprise", "Rev. surprise", "(Reported - consensus) / |consensus|.", heat=False),
                  _col("sec_filed", "8-K filed", "dateString", "Day the company filed its results with the SEC (Form 8-K, item 2.02): the filing day, not the hour of the "
-                      "release. Looked for on the 40 largest U.S. reports of the last 7 days; blank elsewhere, and for foreign companies, which file no 8-K."),
+                      "release. Looked for on the 40 largest U.S. reports of the last 7 days among the days shown; blank elsewhere, and for foreign companies, which file no 8-K."),
                  _col("release_url", "Release", "text", "The earnings release filed with that 8-K (exhibit 99.1 or 99). Its GAAP figures can differ from the EPS "
                       "shown here, which is the source's and often adjusted.", linkLabel="EX-99"),
                  _col("currency", "Ccy", "text", "Currency of EPS and revenue, only where checked (Japanese listings: JPY). Blank: the "

@@ -418,9 +418,12 @@ def results_filings(symbols, start, end):
     # "Results of Operations and Financial Condition" is the item's own title, and a release has the word too: the exhibits come in the same answer
     query = {"forms": "8-K", "dateRange": "custom", "startdt": start.isoformat(), "enddt": end.isoformat(), "ciks": ",".join(sorted(by_cik)), "q": "results"}
     hits, total = offerings._page(query, 0)
-    for at in range(offerings.PAGE, min(total, CONFIRM_PAGES * offerings.PAGE), offerings.PAGE):
-        hits = hits + offerings._page(query, at)[0]
-    if total > CONFIRM_PAGES * offerings.PAGE:
+    last = min(total, CONFIRM_PAGES * offerings.PAGE)
+    short = lambda: last - len({h.get("_id") for h in hits})                       # noqa: E731
+    for at in (*range(offerings.PAGE, last, offerings.PAGE), *range(offerings.PAGE // 2, last, offerings.PAGE)) if last > offerings.PAGE else ():
+        if at % offerings.PAGE == 0 or (total == last and short() > 0):                                 # a filing can fall between two pages: read again half a page apart
+            hits = hits + offerings._page(query, at)[0]
+    if total > last or (last > offerings.PAGE and short() > 3):                    # the servers' counts differ by a few
         C.note_partial(["some SEC 8-K filings"])
     found = {}
     for h in hits:
@@ -457,9 +460,11 @@ def confirm(rows, base):
         return False
     for r in recent:
         day = dt.date.fromisoformat(r["report_date"])
-        near = [f for f in found.get(r["symbol"], ()) if -1 <= (dt.date.fromisoformat(f[0]) - day).days <= 4]
+        away = lambda f, day=day: (dt.date.fromisoformat(f[0]) - day).days          # noqa: E731
+        near = [f for f in found.get(r["symbol"], ()) if -1 <= away(f) <= 4]
         if near:
-            r["sec_filed"], r["release_url"] = min(near, key=lambda f: (f[0], f[1] is None))
+            # the filing nearest the report date, the later of two as near: preliminary figures come before it
+            r["sec_filed"], r["release_url"] = min(near, key=lambda f: (abs(away(f)), -away(f), f[1] is None))
     return True
 
 
