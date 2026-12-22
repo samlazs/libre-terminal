@@ -48,7 +48,7 @@ UNDATED = {
 #   set: a closed list of choices (coins, currency pairs, central banks, CUSIPs); anything else answers an input error.
 COVERAGE = {
     **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "consensus_revisions", "correlation", "earnings", "earnings_history",
-                     "earnings_reports", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
+                     "earnings_reports", "factor_exposures", "factor_history", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
                      "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d",
@@ -317,6 +317,14 @@ COLUMNS["market_scatter"] = {
     "as_of": ("date", "latest local price observation"),
     "price_return": ("fraction", "local price change over the selected horizon, excluding dividends and FX"),
     **{k: COLUMNS["comps"][k] for k in ("pe", "fwd_pe", "ev_ebitda", "rev_growth", "op_margin", "net_margin", "roe", "mcap_usd")},
+}
+COLUMNS["factor_exposures"] = {
+    **{k: ("ratio", f"regression slope of the monthly excess return on {what}") for k, what in (
+        ("mkt", "the market minus the 1-month bill"), ("smb", "small minus big companies"), ("hml", "high minus low book-to-market"),
+        ("rmw", "robust minus weak profitability"), ("cma", "conservative minus aggressive investment"), ("mom", "past winners minus past losers"))},
+    "alpha": ("pct", "12 x the monthly intercept, percent a year"), "alpha_t": ("ratio", "intercept / its standard error"),
+    "r2": ("ratio", "share of the variance of the monthly returns the six factors explain (0 to 1)"), "months": ("count", "monthly returns in the regression"),
+    "to": ("date", "end of the last month used"),
 }
 COLUMNS["tic_foreign_holders"] = {
     "holdings_bn": ("usd_bn", "Treasury securities held at the end of the month (TIC)"),
@@ -627,7 +635,7 @@ DEFAULT_BUDGET_S = 40
 SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC...), files, options chains
 _SLOW_VIEWS = ("global_yields", "country_monitor", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
-               "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
+               "correlation", "risk_stats", "fx_rate_diff", "factor_exposures", "factor_history", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders", "bdc_soi",
                "bank_ndfi_mix", "bank_securitizations")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",

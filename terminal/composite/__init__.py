@@ -43,7 +43,7 @@ from .core.figures import (  # noqa: F401
 from .markets.prices import (  # noqa: F401
     PriceHistory, futures_prev_from_chart, _fetch_futures_prev, _fetch_history, HIST_TTL, HIST_STALE_TTL, PARTIAL_TTL, _HIST_REVALIDATING,
     _HIST_LOCKS, _hist_lock, _sym_hist_path, _sym_hist_load, _sym_hist_pc, _sym_hist_save, _sym_hist_get, _bg_refresh_history, history,
-    PRICE_ONLY, is_security, returns_basis, CONVENTION, CONVENTION_SHORT, YIELD_SYMBOLS, is_yield,
+    PRICE_ONLY, INDEX_BASIS, is_security, returns_basis, CONVENTION, CONVENTION_SHORT, YIELD_SYMBOLS, is_yield,
     fx_pair, fx_pair_label, _invert, _usd_rates, _ohlc,
 )
 from .markets.boards import (  # noqa: F401
@@ -379,6 +379,7 @@ LATE_VIEWS = {
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),
     "etf_overlap": ("etfs", "etf_overlap"), "gex_strike": ("optionsx", "gex"), "vol_cone": ("optionsx", "vol_cone"),
     "correlation": ("risk", "correlation"), "risk_stats": ("risk", "risk_stats"), "fx_rate_diff": ("risk", "fx_rate_diff"),
+    "factor_exposures": ("risk", "factor_exposures"), "factor_history": ("risk", "factor_history"),
     "econ_calendar": ("econcal", "calendar"), "earnings_calendar": ("earncal", "calendar"),
     "key_developments": ("keydev", "key_developments"), "heatmap": ("heatmap", "heatmap"),
     "market_scatter": ("composite.equity.scatter", "market_scatter"),

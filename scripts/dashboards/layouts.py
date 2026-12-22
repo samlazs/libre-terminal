@@ -740,6 +740,6 @@ DASHBOARDS = [
                         [PERF("MTUM,QUAL,USMV,VLUE,IWM,SPY", "1Y", w=20, h=22, title="Normalized Performance: factor ETFs vs S&P 500"), W("yfinance/rrg/view", 20, 22)],
                         # Stage 3 3a: how the main assets move together, and their risk over the same window (the former Correlation & Risk tab)
                         [X("correlation", 20, 18), W("x:risk_stats", 20, 18, wid="x_risk_stats")]]),
-        T("Fama-French", auto=["famafrench/factors", "famafrench/us_portfolio_returns", "famafrench/*"]),
+        T("Fama-French", auto=["famafrench/factors", "famafrench/us_portfolio_returns", "famafrench/*", X("factor_exposures", 40, 15), X("factor_history", 40, 20)]),
     ]),
 ]

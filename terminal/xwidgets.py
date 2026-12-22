@@ -747,6 +747,8 @@ def _stage3():
     import valuation
     rng = _p("range", "Window", "1Y", "Look-back window.", typ="tabs", options=[{"label": k, "value": k} for k in risk.RANGES])
     frq = _p("freq", "Frequency", "auto", "Auto: daily when every symbol closes in the same market, else Friday closes (mixed time zones, FX, crypto).", options=risk.FREQ_OPTIONS)
+    ff_window = _p("window", "Regression window", "36M", "Months of returns in each regression.", typ="tabs", options=[{"label": k, "value": k} for k in risk.WINDOWS])
+    ff_region = _p("region", "Factor region", "auto", "Whose stocks the factors are built from. By listing: the U.S. for a U.S. ticker, Europe for SAP.DE.", options=risk.REGION_OPTIONS)
     risk_cols = [_col("symbol", "Symbol", "text", pinned="left", **OPEN_SYMBOL),
                  _col("vol", "Volatility", tip="Annualised standard deviation of returns at the stated frequency, percent.", decimalPlaces=1, suffix="%"),
                  _col("sharpe", "Sharpe", tip="Mean excess return over the average 3-month T-bill, annualised, divided by annualised volatility.", decimalPlaces=2),
@@ -766,6 +768,26 @@ def _stage3():
            "max drawdown, beta vs the S&P 500 and return over the window.", "table", "/x/risk_stats",
            PSYM + [{"paramName": "peers", "value": None, "show": False}, _p("benchmark", "Benchmark", "SPY", "For beta."), rng],
            "Risk", ["Yahoo Finance", "FRED"], w=20, h=14, refetch=3600000, cols=risk_cols, symbolList="peers"),
+        _w("x_factor_exposures", "Fama-French factor exposures", "What a stock, fund or index behaves like: its monthly return over the Treasury bill regressed on the five Fama-French factors "
+           "and momentum. 1.0 on Market moves with the market; a negative Value loading behaves like growth stocks. Alpha is what the factors leave unexplained, percent a year. "
+           "In U.S. dollars, against the factors of the listing's region.",
+           "table", "/x/factor_exposures", [_p("symbols", "Symbols", risk.FACTOR_DEFAULT, "Yahoo Finance tickers of stocks, funds or stock indices, comma separated (up to 20)."), ff_window, ff_region],
+           "Risk", ["Fama-French", "Yahoo Finance"], w=40, h=15, refetch=3600000, strip=[{"param": "window", "kind": "param"}], cols=[
+               _col("symbol", "Symbol", "text", pinned="left", **OPEN_SYMBOL),
+               *(_col(k, risk.FACTORS[k], tip=tip, decimalPlaces=2, signed=True, unit="ratio") for k, tip in (
+                   ("mkt", "Loading on the market's return over the Treasury bill."), ("smb", "Loading on small minus big companies: positive behaves like small caps."),
+                   ("hml", "Loading on high minus low book-to-market: positive behaves like value, negative like growth."),
+                   ("rmw", "Loading on robust minus weak operating profitability."), ("cma", "Loading on companies that invest conservatively minus aggressively."),
+                   ("mom", "Loading on the past year's winners minus losers."))),
+               _col("alpha", "Alpha", tip="12 x the monthly intercept, percent a year: the return the six factors leave unexplained.", decimalPlaces=1, signed=True, suffix="%"),
+               _col("alpha_t", "Alpha t", tip="Alpha divided by its standard error. Between about -2 and 2, it may well be chance.", decimalPlaces=1, signed=True, unit="ratio"),
+               _col("r2", "R²", tip="Share of the monthly variation the six factors explain, 0 to 1.", decimalPlaces=2, unit="ratio"),
+               _col("months", "Months", tip="Monthly returns in the regression.", formatterFn="int", unit="count"),
+               _col("region", "Factors", "text", "Region of the factors used."), _col("to", "To", "date", "End of the last month used.", hide=True)]),
+        _w("x_factor_history", "Fama-French factor exposures over time", "One stock, fund or index: its loading on each of the five Fama-French factors and momentum, its alpha and R², estimated again "
+           "every month over the 24, 36 or 60 months ending there. Shows a change of style; one unusual month stays in the figures for the whole window.",
+           "chart", "/x/factor_history", [_p("symbol", "Symbol", "QQQ", "Yahoo Finance ticker of a stock, fund or stock index."), ff_window, ff_region],
+           "Risk", ["Fama-French", "Yahoo Finance"], w=40, h=20, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "window", "kind": "param"}]),
         _w("x_bond_pricer", "Bond pricer", "Price to yield (or yield to price) for the bond clicked above, settled T+1 by default: accrued interest, yield to maturity, "
            "modified duration, convexity, DV01 and the price after yield moves of 50, 100 and 200 bp each way (a move down that ends below 0% is left blank). Semiannual, 30/360, per 100 par; fixed-rate bonds; callables to maturity.",
            "markdown", "/x/bond_pricer",
