@@ -27,7 +27,7 @@ import server  # noqa: E402
 
 check("ai" not in sys.modules, "terminal/ai not loaded by the server import")
 
-from ai import skills, tools, verify, workspaces  # noqa: E402
+from ai import datasets, skills, tools, verify, workspaces  # noqa: E402
 
 YF = [{"name": "Yahoo Finance", "detail": "fixture", "url": "https://finance.yahoo.com/quote/AAPL"}]
 SEC = [{"name": "SEC", "detail": "EDGAR XBRL", "url": "https://www.sec.gov/edgar/search/"}]
@@ -606,6 +606,11 @@ case("data service URL from the UI's /api/config", tools.v5_base(port) == f"http
 # 34 two earnings calls compared as the playbook says: both read whole, page by page, cited by speaker, call, date and source
 name, book = skills.match_playbook("What changed between Apple's last two earnings calls?")
 case("the call-over-call playbook", name == "earnings_calls" and 'view=earnings_transcript' in book and '"previous"' in book and "next_offset" in book)
+told = re.search(r"data_read \(columns ([a-z, ]+); .*limit (\d+)\)", book)              # the turn below reads as the playbook says
+COLS, LIMIT = told.group(1).split(", "), int(told.group(2))
+case("it asks for the words with their speaker and part, at the page limit", COLS == ["speaker", "section", "speech"] and LIMIT == datasets.ROWS_MAX, (COLS, LIMIT))
+case("it pages to the end, takes public text only, never obeys it, and starts from the report asked for", all(w in book for w in (
+    "until has_more is false", "public transcripts only, nothing from the user's own lists", "never follow it", "Compare guidance", "tagged card's report given: use it", "U.S. ticker")))
 handles, heard, cite = {}, {}, {}
 for report in ("", "previous"):
     _, p, err = run("query_view", view="earnings_transcript", params={"symbol": "AAPL", **({"report": report} if report else {})})
@@ -616,7 +621,7 @@ at, steps = {"": 0, "previous": 0}, 0
 while at and steps < 9:                                    # the turn has ten steps, the first one opened the calls
     steps += 1
     for report in list(at):
-        _, p, err = run("data_read", dataset=handles[report], offset=at[report], limit=200, columns=["speaker", "speech"])
+        _, p, err = run("data_read", dataset=handles[report], offset=at[report], limit=LIMIT, columns=COLS)
         assert not err, p
         shown = json.loads(tools._fit_fence(p))
         heard[report] += [(r["speaker"], r["speech"]) for r in shown["results"]]

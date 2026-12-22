@@ -1559,10 +1559,22 @@ check((skills.match_playbook("Summarize latest 8-K and earnings guidance") or (N
 check((skills.match_playbook("What is the 2s10s slope and OIS policy path?") or (None,))[0] == "rates_macro", "playbook matches rates_macro")
 check((skills.match_playbook("Give me a morning market brief") or (None,))[0] == "market_brief", "playbook matches market_brief")
 check((skills.match_playbook("AAPL tearsheet and valuation bands") or (None,))[0] == "equity_snapshot", "playbook matches equity_snapshot")
-for asked in ("What changed between Apple's last two earnings calls?", "Compare the NVDA transcripts vs peers", "How did management's tone shift?", "What did the CFO say on the call?"):
+CALL_ASKED = ("What changed between Apple's last two earnings calls?", "Compare the NVDA transcripts vs peers", "How did management's tone shift?", "What did the CFO say on the call?",
+              "Compare this quarter's call to last quarter's call", "What did analysts push back on in the Q&A?", "What was said on the Q3 call about buybacks?",
+              "Did management sound more cautious than last quarter?", "Compare guidance on MU's latest call with the prior quarter's call", "Summarize the Q&A of the call",
+              "What did JPMorgan's CFO say about the Fed on the earnings call?", "Summarize what the Tesla earnings call said about stock options", "What did they say on the last earnings call about the upcoming launch?")
+for asked in CALL_ASKED:
     check((skills.match_playbook(asked) or (None,))[0] == "earnings_calls", f"playbook matches earnings_calls: {asked}")
-for asked, want in (("When is the next earnings call of AAPL?", "earnings_filings"), ("Price a SPY call option", None), ("Summarize the 10-K", "earnings_filings")):
-    check((skills.match_playbook(asked) or (None,))[0] == want, f"not earnings_calls: {asked}")
+for asked, want in (("When is the next earnings call of AAPL?", "earnings_filings"), ("What time is Apple's earnings call today?", "earnings_filings"), ("Price a SPY call option", None),
+                    ("Which companies have earnings calls tomorrow?", "earnings_filings"), ("What is the delta on the call at 200 strike?", None), ("Show open interest on the call side for AAPL", None),
+                    ("Last calls volume on SPY options", None), ("What is the FOMC press conference transcript tone?", "rates_macro"), ("Did the ECB's prepared remarks turn hawkish?", "rates_macro"),
+                    ("Summarize the 10-K", "earnings_filings"), ("Margin call rules", None),
+                    ("What changed in AAPL options after the earnings call?", "earnings_filings")):
+    check((skills.match_playbook(asked) or (None,))[0] == want, f"not earnings_calls: {asked} ({(skills.match_playbook(asked) or (None,))[0]})")
+TAGGED_CALL = {"cards": [{"view": "earnings_transcript"}]}
+check(skills.match_playbook("Summarize guidance changes", TAGGED_CALL)[0] == "earnings_calls" and skills.match_playbook("Summarize the 8-K guidance", TAGGED_CALL)[0] == "earnings_filings"
+      and skills.match_playbook("When is the next earnings date?", TAGGED_CALL)[0] == "earnings_filings",
+      "guidance beside a tagged call is that call's, a filing or a date is not")
 check(skills.match_playbook("What stands out here?", {"cards": [{"view": "earnings_transcript"}]})[0] == "earnings_calls", "a tagged transcript card brings its playbook")
 check(skills.match_playbook("What is 2 + 2?") is None, "playbook returns None for simple unrelated question")
 
