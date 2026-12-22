@@ -4680,6 +4680,8 @@ window.__fcPromise = (async function (T) {
       keep.speaker = "Ada Chief"; keep.part = "Q&A"; open(Object.assign({}, yahoo, { symbol: "OTH" }));
       ok(!keep.speaker && !keep.part && speech().length === 5, "a speaker or a part does not follow to another company with the same quarter and day");
 
+      open(yahoo); keep.speaker = "Ada B. Chief"; open(yahoo);
+      ok(!keep.speaker && speech().length === 5, "nor does a name the answer no longer has empty the page");
       view = open(archive);
       ok(!keep.speaker && !host.querySelector(".ptabs") && !host.querySelector("time") && host.querySelector(".tr-src").textContent === "DefeatBeta" && /Speaker not named/.test(host.textContent),
         "another call starts with everyone; an archive call shows no role, time or part it does not have");
@@ -4750,6 +4752,8 @@ window.__fcPromise = (async function (T) {
       ok(/Another call can be read now/.test(card.node.textContent), "and the footer says it is there, for a picked call too");
       answer = Object.assign({}, archive, { call: Object.assign({}, archive.call, { key: "2026Q3 2026-05-01", date: "2026-05-01" }) }); await hour();
       ok(/Bye/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent) && !warned(), "the same call under another source's quarter and day is not another call, nor a failure");
+      answer = Object.assign({}, answer, { quarters: ["2027Q1 2027-02-01", "2026Q3 2026-05-01"] }); it.call.newest = "2026Q4 2026-11-02"; await hour();
+      ok(/Bye/.test(card.node.textContent) && /Another call can/.test(card.node.textContent), "a newer call beside it is still announced");
       var both = { key: "2026Q2 2026-04-30 Main", title: "Q2 FY2026", date: "2026-04-30", from: "archive" };
       answer = Object.assign({}, archive, { call: both, quarters: [both.key].concat(archive.quarters) }); await hour();
       ok(/Bye/.test(card.node.textContent) && /Another call can/.test(card.node.textContent), "two calls of one day that one answer lists are two");

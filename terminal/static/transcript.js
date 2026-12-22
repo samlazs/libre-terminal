@@ -78,6 +78,7 @@
       var s = who[r.speaker] = who[r.speaker] || { value: r.speaker, label: [r.speaker, r.role].filter(Boolean).join(", "), n: 0 };
       s.n += r.speech.length;
     });
+    if (keep.speaker && !who[keep.speaker]) keep.speaker = "";          // the other source can spell a name another way
     var speakers = Object.keys(who).map(function (k) { return who[k]; }).sort(function (a, b) { return b.n - a.n; });
     if (speakers.length > 1) bar.appendChild(el("div", { class: "p" }, [el("label", null, "Speaker"), T.dropdown({
       value: keep.speaker || "", placeholder: "Everyone", options: [{ value: "", label: "Everyone" }].concat(speakers), width: 320,
