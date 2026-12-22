@@ -111,8 +111,6 @@ PINNED = [("134741", "rates"), ("042601", "rates"), ("044601", "rates"), ("04360
           ("13874A", "equity"), ("209742", "equity"), ("239742", "equity"), ("099741", "fx"), ("097741", "fx"), ("096742", "fx"), ("090741", "fx"),
           ("232741", "fx"), ("092741", "fx"), ("095741", "fx"), ("133741", "crypto"), ("146021", "crypto")]
 check([(m.code, m.group) for m in ce.markets("tff")] == PINNED, "contract market codes as published by the CFTC, each in its group")
-check([ce.BY_CODE[c].label for c in ("097741", "096742", "090741", "232741", "092741", "095741", "043607", "020604")]
-      == ["Japanese yen", "British pound", "Canadian dollar", "Australian dollar", "Swiss franc", "Mexican peso", "Ultra 10Y T-note", "Ultra T-bond"], "and under its own name")
 check(out["status"] == "partial" and any("SOFR 3-month (134741)" in n for n in out["notes"]), "contracts the CFTC sent nothing for are named")
 check("spread positions are in neither side" in out["notes"][0] and "TFF-Futures-Only/gpe5-46if" in out["sources"][0]["url"], "definition and dataset")
 u = out["_urls"][0]
@@ -218,11 +216,27 @@ check((out["results"][0]["mm_pct_oi"], out["results"][0]["swap_pct_oi"]) == (25.
 check([(m.code, m.group) for m in ce.markets("disagg")] == [
     ("067651", "energy"), ("023651", "energy"), ("111659", "energy"), ("022651", "energy"), ("088691", "metals"), ("084691", "metals"), ("085692", "metals"),
     ("002602", "agri"), ("005602", "agri"), ("001602", "agri"), ("057642", "agri")], "contract market codes as published by the CFTC")
-check([ce.BY_CODE[c].label for c in ("023651", "111659", "022651", "084691", "085692", "005602", "001602", "057642")]
-      == ["Natural gas (Henry Hub)", "RBOB gasoline", "Heating oil (ULSD)", "Silver", "Copper", "Soybeans", "Wheat (Chicago SRW)", "Live cattle"], "each under its own name")
 out = ask("cot_history", {"code": "067651"}, {DFUT: OIL})
-check([t["name"] for t in out["data"]] == ["Managed money  -0.0%", "Producers and merchants  +21.4%", "Swap dealers  -23.5%"] and out["as_of"] == "2026-12-16",
+check([t["name"] for t in out["data"]] == ["Managed money  -0.04%", "Producers and merchants  +21.4%", "Swap dealers  -23.5%"] and out["as_of"] == "2026-12-16",
       f"the chart reads the report the contract is in ({[t['name'] for t in out['data']]})")
+
+check(any("ICE's WTI" in n for n in out["notes"]) and not any("Henry Hub" in n for n in out["notes"]), "WTI history: the WTI note only")
+GAS = [dis("023651", "2026-12-16", 1511518, (100000, 338685), (60000, 28735), (231072, 26754))]
+out = ask("cot_history", {"code": "023651"}, {DFUT: GAS})
+check(any("cash-settled Henry Hub contracts, on ICE" in n for n in out["notes"]) and not any("WTI" in n for n in out["notes"]), "gas history: the Henry Hub note only")
+out = ask("disagg_positions", {"group": "energy"}, {DFUT: OIL + GAS})
+check(sum("not shown here" in n for n in out["notes"]) == 2 and any("Selected contracts" in n for n in out["notes"]), "energy table: both notes, and that it is a selection")
+check({m.code: m.label for m in ce.MARKETS} == {
+    "134741": "SOFR 3-month", "042601": "2Y T-note", "044601": "5Y T-note", "043602": "10Y T-note", "043607": "Ultra 10Y T-note",
+    "020601": "30Y T-bond", "020604": "Ultra T-bond", "13874A": "E-mini S&P 500", "209742": "E-mini Nasdaq-100", "239742": "E-mini Russell 2000",
+    "099741": "Euro", "097741": "Japanese yen", "096742": "British pound", "090741": "Canadian dollar", "232741": "Australian dollar",
+    "092741": "Swiss franc", "095741": "Mexican peso", "133741": "CME bitcoin", "146021": "CME ether", "067651": "WTI crude",
+    "023651": "Natural gas (Henry Hub)", "111659": "RBOB gasoline", "022651": "Heating oil (ULSD)", "088691": "Gold", "084691": "Silver",
+    "085692": "Copper", "002602": "Corn", "005602": "Soybeans", "001602": "Wheat (Chicago SRW)", "057642": "Live cattle"}, "every contract under its own name")
+fresh()                                                                       # both reports from one cache folder: never one in the other's place
+with serve({FUT: ES, DFUT: OIL}):
+    pair = [C.dispatch(v, {"today": TODAY}) for v in ("tff_positions", "disagg_positions", "tff_positions")]
+check([[r["code"] for r in p["results"]] for p in pair] == [["13874A"], ["067651"], ["13874A"]], "each report keeps its own cache")
 
 # ================================================================ 4. the history chart
 out = ask("cot_history", {"range": "1Y"}, {FUT: [tff("13874A", "2024-01-02", 1000, (900, 100)), tff("13874A", "2026-06-02", 1000, (100, 200))] + ES})

@@ -66,13 +66,15 @@ REPORTS = {
 }
 GROUPS = {"rates": ("Rates", "tff"), "equity": ("Equity indices", "tff"), "fx": ("Currencies", "tff"), "crypto": ("CME crypto", "tff"),
           "energy": ("Energy", "disagg"), "metals": ("Metals", "disagg"), "agri": ("Agriculture", "disagg")}
-# what the cards of a market group leave out, said on them
+# what the cards leave out, said on them: by market group, or by contract code where only that contract is concerned
 SCOPE = {
     "fx": "CME contracts against the U.S. dollar: long = long the named currency. Spot, forwards and swaps traded over the counter, most of the "
           "currency market, are outside this report.",
-    "crypto": "CME cash-settled bitcoin (5 BTC) and ether (50 ETH) contracts. The CFTC reports micro contracts and Coinbase Derivatives' contracts "
-              "separately: they are not shown here. Spot, ETFs and offshore exchanges are outside this report.",
-    "energy": "NYMEX contracts: WTI is the physically delivered contract (067651). The CFTC reports ICE's WTI contract separately: it is not shown here.",
+    "crypto": "CME cash-settled bitcoin (5 BTC) and ether (50 ETH) contracts. The CFTC reports micro contracts, other coins and other U.S. venues "
+              "(Coinbase Derivatives among them) separately: they are not shown here. Spot, ETFs and offshore exchanges are outside this report.",
+    "067651": "WTI crude is NYMEX's physically delivered contract (067651). The CFTC reports ICE's WTI contract separately: it is not shown here.",
+    "023651": "Natural gas is NYMEX's physically delivered Henry Hub contract (023651) only. The CFTC reports cash-settled Henry Hub contracts, on ICE "
+              "(LD1, a large market of its own) and NYMEX, separately: they are not shown here, and a group's net position there can be the opposite.",
 }
 UST_CONTRACTS = (("042601", "2-year"), ("044601", "5-year"), ("043602", "10-year"), ("043607", "Ultra 10Y"),
                  ("020601", "30Y bond"), ("020604", "Ultra bond"))
@@ -119,6 +121,11 @@ def report_of(code):
 
 def markets(report, group="all"):
     return [m for m in MARKETS if GROUPS[m.group][1] == report and group in ("all", m.group)]
+
+
+def scope_notes(codes):
+    keys = {k for c in codes for k in (c, BY_CODE[c].group)}
+    return [text for k, text in SCOPE.items() if k in keys]
 
 
 def source(report, basis):
@@ -291,7 +298,8 @@ def _table(report, group, basis, today):
              "% of open interest also moves with open interest itself, which moves around contract rolls: read it beside the net change.",
              "Percentile: share of the last 3 or 5 years' weekly net/OI readings at or below the latest (near 100 = most net long, "
              "near 0 = most net short). Blank when the contract's history is shorter."]
-    notes += [text for g, text in SCOPE.items() if any(r["group"] == GROUPS[g][0] for r in out)]
+    notes.append("Selected contracts: the CFTC reports more markets than are listed here.")
+    notes += scope_notes([r["code"] for r in out])
     if old:
         notes.append(f"Not in the {as_of} report, last report shown: {', '.join(old)}.")
     return {"results": out, "sources": [source(report, basis)], "as_of": as_of, "group": group, "basis": basis, "notes": notes,
@@ -330,7 +338,7 @@ def cot_history(code="13874A", basis="futures", range="3Y", today=None):
                 y.append(None)
             x.append(d)
             y.append(None if pct is None else round(pct, 2))
-        shown = "" if now["pct_oi"] is None else f"  {now['pct_oi']:+.1f}%"
+        shown = "" if now["pct_oi"] is None else f"  {now['pct_oi']:+.{1 if abs(now['pct_oi']) >= 0.1 else 2}f}%"
         traces.append({"type": "scatter", "mode": "lines", "name": t.label + shown, "x": x, "y": y, "connectgaps": False,
                        "line": {"width": 1.6, "color": C.PALETTE[i]}, "hovertemplate": "%{y:+.1f}%<extra>" + t.label + "</extra>"})
     lay = C._layout(True)
@@ -346,7 +354,7 @@ def cot_history(code="13874A", basis="futures", range="3Y", today=None):
             "notes": ["Net = long - short contracts; spread positions are in neither side. Below zero = net short.",
                       "Percentile: share of the last 3 years' weekly readings at or below the latest.",
                       "The CFTC assigns each trader to one group and can move it: a sudden step in a group's line can be such a move, not a trade.",
-                      *([SCOPE[m.group]] if m.group in SCOPE else [])],
+                      *scope_notes([code])],
             "units": {"net": "contracts", "pct_oi": "%", "chg_1w": "contracts", "chg_1w_pp": "pp", "pctl_3y": "percentile", "pctl_5y": "percentile"},
             "convention": f"{rep.name}, {BASES[basis].lower()}: (long - short) / open interest x 100, by report date",
             "controls": {"freq": "semiweekly", "ranges": RANGES, "range": rng}}
