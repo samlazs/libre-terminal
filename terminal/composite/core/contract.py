@@ -325,6 +325,16 @@ COLUMNS["tic_foreign_holders"] = {
     "st_net_bn": ("usd_bn", "change in short-term holdings in the month, Treasury's estimate of net purchases"),
     "lt_holdings_bn": ("usd_bn", "long-term Treasuries held at the end of the month"),
 }
+_COT_POSITION = {
+    "net": ("count", "long - short contracts of the group, spread positions in neither side"),
+    "pct_oi": ("pct", "net contracts / open interest x 100"),
+    "chg_1w": ("count", "net contracts minus the report 7 days (give or take one) earlier"),
+    "chg_1w_pp": ("pct", "net / open interest minus the same share a week earlier, percentage points"),
+    "pctl_3y": ("pct", "share of the last 3 years' weekly net / open interest readings at or below the latest"),
+    "pctl_5y": ("pct", "share of the last 5 years' weekly net / open interest readings at or below the latest"),
+}
+COLUMNS["tff_positions"] = {"oi": ("count", "open interest, contracts"),
+                            **{f"{t}_{k}": v for t in ("lev", "am", "dealer") for k, v in _COT_POSITION.items()}}
 
 
 def column_unit(view: str, column: str) -> tuple[str, str | None] | None:

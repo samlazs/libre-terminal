@@ -22,6 +22,7 @@ import json
 import urllib.parse
 
 import composite as C
+from composite.rates import cot_engine
 
 RANGES = {"6M": 6, "1Y": 12, "3Y": 36, "5Y": 60, "10Y": 120}
 RANGE_OPTIONS = [{"label": k, "value": k} for k in RANGES]
@@ -29,7 +30,6 @@ RANGE_OPTIONS = [{"label": k, "value": k} for k in RANGES]
 NYFED_URL = "https://markets.newyorkfed.org/api/rates/secured/sofr/search.json?startDate={start}&endDate={end}"
 OFR_URL = "https://data.financialresearch.gov/v1/series/timeseries?mnemonic={m}&start_date={start}"
 FISCAL_URL = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query"
-TFF_URL = "https://publicreporting.cftc.gov/resource/gpe5-46if.json"
 
 SRC_NYFED = C.src("NY Fed", "SOFR and its 1st / 99th volume-weighted percentiles, percent, by business day",
                   "https://www.newyorkfed.org/markets/reference-rates/sofr")
@@ -40,8 +40,7 @@ SRC_H8 = C.src("FRED", "H.8 loans to nondepository financial institutions, all c
                "https://fred.stlouisfed.org/series/LNFACBW027SBOG")
 SRC_FISCAL = C.src("U.S. Treasury Fiscal Data", "Treasury securities auctions data (auctions_query): results by auction",
                    "https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/")
-SRC_TFF = C.src("CFTC", "Traders in Financial Futures, futures only (CFTC report dates)",
-                "https://publicreporting.cftc.gov/Commitments-of-Traders/TFF-Futures-Only/gpe5-46if")
+SRC_TFF = cot_engine.source("tff", "futures")
 
 
 def _get_json(url, timeout=30):
@@ -348,33 +347,16 @@ def auction_stress(term="10-Year", range="5Y", today=None, **_):
 
 
 # ---------------------------------------------------------------- 3b. CFTC TFF leveraged funds in Treasury futures
-UST_CONTRACTS = (("042601", "2-year"), ("044601", "5-year"), ("043602", "10-year"), ("043607", "Ultra 10Y"),
-                 ("020601", "30Y bond"), ("020604", "Ultra bond"))
-
-
-def _tff(start):
-    def load():
-        codes = ",".join(f"'{c}'" for c, _ in UST_CONTRACTS)
-        q = {"$select": "report_date_as_yyyy_mm_dd,cftc_contract_market_code,open_interest_all,lev_money_positions_long,lev_money_positions_short",
-             "$where": f"cftc_contract_market_code in({codes}) AND report_date_as_yyyy_mm_dd >= '{start}'",
-             "$order": "report_date_as_yyyy_mm_dd", "$limit": "20000"}
-        j = _get_json(TFF_URL + "?" + urllib.parse.urlencode(q))
-        if not isinstance(j, list):
-            raise C.CompositeError("The CFTC sent no Traders in Financial Futures rows.", kind="upstream")
-        return j
-    return C.cached(("plumbing", "tff", start), 6 * 3600, load)
+UST_CONTRACTS = cot_engine.UST_CONTRACTS
 
 
 def ust_leveraged_funds(range="3Y", today=None, **_):
     today = _today(today)
     rng = _range(range, "3Y")
-    rows = _tff(_start(rng, today))
-    by = {c: {} for c, _ in UST_CONTRACTS}
-    for r in rows:
-        code = str(r.get("cftc_contract_market_code") or "")
-        lo, sh = C.num(r.get("lev_money_positions_long")), C.num(r.get("lev_money_positions_short"))
-        if code in by:
-            by[code][str(r.get("report_date_as_yyyy_mm_dd"))[:10]] = (lo - sh) / 1000 if lo is not None and sh is not None else None
+    since, data = _start(rng, today), cot_engine.history("tff", "futures", today)
+    lev = [t.key for t in cot_engine.REPORTS["tff"].traders].index("lev")
+    by = {c: {d: None if net is None else net / 1000 for d, net, _ in cot_engine.nets(data.get(c, []), lev) if d >= since}
+          for c, _ in UST_CONTRACTS}
     traces, newest = [], []
     for i, (code, label) in enumerate(UST_CONTRACTS):
         pts = sorted(by[code].items())

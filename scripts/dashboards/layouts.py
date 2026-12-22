@@ -322,7 +322,8 @@ DASHBOARDS = [
                                  [M("treasury_yields", 14, 16), M("curve_spreads", 13, 16), M("real_yields", 13, 16)],
                                  [X("board", 20, 14, preset="us_rates"), W("fixedincome/government/tips_yields", 20, 14)]],
           # auctions live once, in Government Finance > Auctions
-          auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve", "fixedincome/spreads/*"], groups=[]),
+          auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve", "fixedincome/spreads/*",
+                X("tff_positions", 40, 14, group="rates", title="Treasury and SOFR futures: positions by type of trader (CFTC TFF)")], groups=[]),
         T("Euro Area", rows=[[W("fixedincome/government/yield_curve", 22, 18, chart=True, provider="ecb"), W("ecb/key_interest_rates", 18, 18)],
                              [X("rate_history", 20, 16, country="germany,france,italy,spain", duration="long", start="2015", title="Euro-area 10-year yields", groups=[]),
                               M("euro_spreads", 20, 16, since="2015")]],
@@ -453,7 +454,8 @@ DASHBOARDS = [
                                                                                                                            "043602": "043602 · 10-year T-note", "099741": "099741 · Euro FX",
                                                                                                                            "097741": "097741 · Japanese yen", "067651": "067651 · WTI crude"}})]],
           auto=[W("cftc/cot_positioning", plot={"x": "report_date", "ys": ["large_specs_net_pct_oi", "commercials_net_pct_oi", "small_specs_net_pct_oi"], "split": "", "type": "line"}),
-                X("ust_leveraged_funds", 40, 16)]),          # backlog 7: leveraged funds net in Treasury futures (basis trade)
+                X("ust_leveraged_funds", 40, 16),            # backlog 7: leveraged funds net in Treasury futures (basis trade)
+                X("tff_positions", 40, 17), X("cot_history", 40, 18, code="13874A")]),
     ], more=["derivatives/futures/*", "cftc/*"]),
 
     # ============================================================ FX

@@ -1,0 +1,187 @@
+"""CFTC positioning by type of trader, composite/rates/cot_engine.py, offline.
+
+Every expected number below is worked out by hand from the fixture rows, not by the code under test. Live-shaped rows use the
+CFTC's own figures of 16 December 2026."""
+
+import datetime as dt
+import urllib.parse
+
+from _common import check, check_as_of, done, refused
+from _fixtures import no_retry_delays, serve
+
+import composite as C
+import xwidgets
+from composite.core import contract as K
+from composite.rates import cot_engine as ce
+from dashboards import layouts as L
+
+TODAY = dt.date(2026, 12, 18)
+
+
+def fresh():
+    for d in (C._cache, C._neg, C._backoff):
+        d.clear()
+    for f in C.CACHE_DIR.glob("*.json"):
+        f.unlink()
+    C.reset_outbound()
+
+
+def failed(fn, *a, **kw):
+    """(error kind, message) of a call that must be refused with a plain error."""
+    try:
+        fn(*a, **kw)
+    except C.CompositeError as e:
+        return K.kind_of(e), str(e)
+    return None, "answered"
+
+
+def tff(code, day, oi, lev=(None, None), am=(None, None), dealer=(None, None)):
+    """One TFF row as Socrata sends it: figures as text, absent when empty."""
+    r = {"report_date_as_yyyy_mm_dd": f"{day}T00:00:00.000", "cftc_contract_market_code": code, "open_interest_all": oi,
+         "lev_money_positions_long": lev[0], "lev_money_positions_short": lev[1],
+         "asset_mgr_positions_long": am[0], "asset_mgr_positions_short": am[1],
+         "dealer_positions_long_all": dealer[0], "dealer_positions_short_all": dealer[1]}
+    return {k: str(v) for k, v in r.items() if v is not None}
+
+
+def ask(route, params, routes):
+    fresh()
+    with serve(routes) as rec:
+        out = C.dispatch(route, dict(params, today=TODAY))
+    out["_urls"] = [urllib.parse.unquote_plus(u) for u in rec.urls]
+    return out
+
+
+FUT, COMB = r"/resource/gpe5-46if\.json", r"/resource/yw9f-hn96\.json"
+
+# ================================================================ 1. dates: a week is seven days, not one row
+D = ["2026-12-01", "2026-12-08", "2026-12-14", "2026-12-16"]
+check(ce.week_before(D) == 1, "16 December (Wed) against 8 December (Tue, 8 days), not 14 December (2 days)")
+check(ce.week_before(D[:3]) == 1, "14 December (Mon) against 8 December (6 days)")
+check(ce.week_before(["2026-12-01", "2026-12-03", "2026-12-09"]) == 1, "two reports equally near 7 days: the newer")
+check(ce.week_before(["2026-11-24", "2026-12-08"]) is None and ce.week_before(["2026-12-08"]) is None and ce.week_before([]) is None,
+      "no report 6 to 8 days earlier: no weekly change")
+
+# ================================================================ 2. percentile: one reading a week, over calendar years
+# Tuesdays 2021-11-30 ... 2026-12-08, then Monday 14 and Wednesday 16 December 2026. Latest 20.
+# 3Y window: after 2023-12-16. Tuesdays 2023-12-19 ... 2026-12-08 are 1,085 days = 155 weeks apart: 156, plus the last week = 157.
+# 5Y window: after 2021-12-16. Tuesdays 2021-12-21 ... 2026-12-08 are 1,813 days = 259 weeks apart: 260, plus the last week = 261.
+tuesdays = [dt.date(2021, 11, 30) + dt.timedelta(days=7 * i) for i in range(263)]
+check(tuesdays[-1] == dt.date(2026, 12, 8), "fixture ends on 8 December 2026")
+high_3y = set(tuesdays[-20:-10])                        # 10 readings above the latest inside 3 years
+high_5y = high_3y | set(tuesdays[10:40])                # and 30 more between 3 and 5 years ago
+pts = [(d.isoformat(), 30.0 if d in high_5y else 10.0) for d in tuesdays] + [("2026-12-14", 30.0), ("2026-12-16", 20.0)]
+# at or below 20: 157 - 10 = 147 -> 93.63%; 261 - 40 = 221 -> 84.67%. The report of the 14th (30) is not the week's last: not counted
+check(ce.percentile(pts, 3) == 93.6, f"3Y percentile 147 / 157 = 93.6 ({ce.percentile(pts, 3)})")
+check(ce.percentile(pts, 5) == 84.7, f"5Y percentile 221 / 261 = 84.7 ({ce.percentile(pts, 5)})")
+check(ce.percentile(pts[:-1], 3) == 100.0, "on the 14th that report was the latest, and tied with the highs")
+check(ce.percentile(pts[4:], 5) is None and ce.percentile(pts[4:], 3) == 93.6, "history starting 12 days into the window: no 5Y percentile, 3Y stands")
+check(ce.percentile(pts[:-1] + [("2026-12-16", None)], 3) is None and ce.percentile([], 3) is None, "a blank latest has no percentile")
+check(ce.percentile(pts[:150] + pts[170:], 3) is None, "20 missing weeks of 157: under 90% covered, blank")
+
+# ================================================================ 3. the table, on the CFTC's own figures
+ES = [tff("13874A", "2026-12-08", 2157493, (269000, 497878), (1200000, 270119), (170000, 1010626)),
+      tff("13874A", "2026-12-14", 2520349, (284137, 442514), (1120850, 220975), (165493, 1063525)),
+      tff("13874A", "2026-12-16", 2648405, (285988, 462272), (1123758, 232881), (172743, 1068556))]
+TEN = [tff("043602", "2026-12-08", 6313842, (500000, 3117385), (3500000, 275015), (100000, 711228)),
+       tff("043602", "2026-12-16", 6315217, (561000, 3100222), (3469669, 275015), (150422, 711228))]
+out = ask("tff_positions", {}, {FUT: ES + TEN})
+check_as_of("tff_positions", out, "2026-12-16", "report of 16 December")
+row = {r["code"]: r for r in out["results"]}
+es, ten = row["13874A"], row["043602"]
+# leveraged 285,988 - 462,272 = -176,284; / 2,648,405 = -6.656%. Asset managers 890,877 = 33.638%. Dealers -895,813 = -33.825%
+check((es["oi"], es["lev_net"], es["am_net"], es["dealer_net"]) == (2648405, -176284, 890877, -895813), f"net = long - short ({es})")
+check((es["lev_pct_oi"], es["am_pct_oi"], es["dealer_pct_oi"]) == (-6.66, 33.64, -33.82), f"net / open interest x 100 ({es})")
+# against 8 December: leveraged -228,878 -> +52,594; share -10.609% -> +3.95 pp. The report of the 14th is not a week ago
+check((es["week_ago"], es["lev_chg_1w"], es["am_chg_1w"]) == ("2026-12-08", 52594, -39004), f"1W change from 8 December ({es})")
+check(es["lev_chg_1w_pp"] == 3.95, f"-6.656 - (-10.609) = +3.95 pp ({es['lev_chg_1w_pp']})")
+check(all(es[f"{t}_pctl_{y}y"] is None for t in ("lev", "am", "dealer") for y in (3, 5)), "eight days of history: no percentile")
+check((ten["lev_net"], ten["lev_pct_oi"], ten["lev_chg_1w"]) == (-2539222, -40.21, 78163), f"10-year leveraged funds ({ten})")
+check([r["contract"] for r in out["results"]] == ["10Y T-note", "E-mini S&P 500"], "markets in curve order, then equity indices")
+check(out["status"] == "partial" and any("SOFR 3-month (134741)" in n for n in out["notes"]), "contracts the CFTC sent nothing for are named")
+check("spread positions are in neither side" in out["notes"][0] and "TFF-Futures-Only/gpe5-46if" in out["sources"][0]["url"], "definition and dataset")
+u = out["_urls"][0]
+check(len(out["_urls"]) == 1 and all(f"'{m.code}'" in u for m in ce.markets("tff")) and "'2015-01-01'" in u, f"one request by contract code ({u[:120]})")
+
+# futures only and combined: separate datasets, caches and sources, never one in the other's place
+fresh()
+comb = [tff("13874A", "2026-12-16", 3825777, (300000, 473222), (1100000, 211007), (200000, 1094960))]
+with serve({FUT: ES, COMB: comb}) as rec:
+    fut_out = C.dispatch("tff_positions", {"group": "equity", "today": TODAY})
+    comb_out = C.dispatch("tff_positions", {"group": "equity", "basis": "combined", "today": TODAY})
+    again = C.dispatch("tff_positions", {"group": "equity", "today": TODAY})
+check((fut_out["results"][0]["lev_pct_oi"], comb_out["results"][0]["lev_pct_oi"], again["results"][0]["lev_pct_oi"]) == (-6.66, -4.53, -6.66),
+      "each basis keeps its own figures (-173,222 / 3,825,777 = -4.53%)")
+check(comb_out["sources"][0]["url"].endswith("TFF-Combined/yw9f-hn96") and "futures + options" in comb_out["convention"], "combined names its own dataset")
+
+# a contract missing from the newest report keeps its own date, and the note says so; the as-of is the newest report
+out = ask("tff_positions", {"group": "rates"}, {FUT: TEN[:1] + [tff("042601", "2026-12-14", 1000, (1, 2))]})
+check_as_of("tff_positions", out, "2026-12-14", "report of 14 December")
+check(any("Not in the 2026-12-14 report" in n and "10Y T-note (2026-12-08)" in n for n in out["notes"]), f"the older contract is named ({out['notes']})")
+
+# boundary: a missing side or open interest is blank, never zero; an impossible figure is blanked and named
+bad = [tff("13874A", "2026-12-16", 1000, (300, None), (1500, 200), (0, 100)), tff("209742", "2026-12-16", 0, (10, 20)),
+       {"report_date_as_yyyy_mm_dd": "n/a", "cftc_contract_market_code": "13874A"}]
+out = ask("tff_positions", {"group": "equity"}, {FUT: bad})
+es, nq = out["results"]
+check(es["lev_net"] is None and es["lev_pct_oi"] is None, "no short side: no net")
+check(es["am_net"] is None and any("above open interest left blank: E-mini S&P 500 2026-12-16" in n for n in out["notes"]), f"1,500 long of 1,000 open: blank ({out['notes']})")
+check((es["dealer_net"], es["dealer_pct_oi"]) == (-100, -10.0), "a reported zero counts")
+check(nq["oi"] is None and nq["lev_net"] == -10 and nq["lev_pct_oi"] is None, "no open interest: net stands, share blank")
+
+# ================================================================ 4. the history chart
+out = ask("cot_history", {"range": "1Y"}, {FUT: [tff("13874A", "2024-01-02", 1000, (900, 100)), tff("13874A", "2026-06-02", 1000, (100, 200))] + ES})
+check_as_of("cot_history", out, "2026-12-16", "E-mini S&P 500")
+lev = out["data"][0]
+check(lev["name"] == "Leveraged funds  -6.7%" and [t["name"].split("  ")[0] for t in out["data"]] == ["Leveraged funds", "Asset managers", "Dealers"], f"one line per group ({lev['name']})")
+# 2024 is outside 1Y; 2 June -> 8 December is over 21 days without a report: the line breaks instead of joining them
+check(lev["x"] == ["2026-06-02", "2026-12-08", "2026-12-08", "2026-12-14", "2026-12-16"] and lev["y"] == [-10.0, None, -10.61, -6.28, -6.66], f"net / OI by report date ({lev['x']}, {lev['y']})")
+lo, hi = out["layout"]["yaxis"]["range"]
+check(lo < -40 and 33.64 < hi < 60, f"every line inside the axis, room for the note below ({lo}, {hi})")
+check(out["summary"]["open_interest"] == 2648405 and out["summary"]["am"]["net"] == 890877 and out["contract"] == "E-mini S&P 500", "summary of the latest report")
+check(out["controls"] == {"freq": "semiweekly", "ranges": ["1Y", "3Y", "5Y", "10Y"], "range": "1Y"} and out["units"]["pct_oi"] == "%", "controls and units")
+out = ask("cot_history", {"code": "043602", "basis": "combined"}, {COMB: TEN[:1]})
+check_as_of("cot_history", out, "2026-12-08", "10-year, combined")
+check(out["data"][0]["y"] == [-41.45] and "10Y T-note · futures + options" in out["layout"]["annotations"][0]["text"], "(500,000 - 3,117,385) / 6,313,842 = -41.45%")
+
+# ================================================================ 5. refusals
+for params in ({"group": "bonds"}, {"basis": "both"}, {"bogus": "1"}):
+    refused("tff_positions", params, "input")
+for params in ({"code": "067411"}, {"range": "2Y"}, {"basis": "x"}):
+    refused("cot_history", params, "input")
+for body, what in (("html_body", "a web page"), ({"error": True, "message": "No such column"}, "an error object"), ([], "no rows"), ("http5xx", "HTTP 5xx"),
+                   ([tff("13874A", "2026-12-16", 10, (1, 2))] * ce.LIMIT, "an answer cut at the row limit")):
+    fresh()
+    with no_retry_delays(), serve({FUT: body}):
+        kind, msg = failed(C.dispatch, "tff_positions", {"today": TODAY})
+    check(kind in K.RETRYABLE_KINDS and "Traceback" not in msg, f"{what}: an upstream error ({kind}: {msg[:80]})")
+fresh()
+with serve({FUT: ES}):
+    kind, msg = failed(C.dispatch, "cot_history", {"code": "042601", "today": TODAY})
+check(kind == "upstream" and "2Y T-note (042601)" in msg, f"a contract without rows is an error, not an empty chart ({kind}: {msg})")
+
+# ================================================================ 6. widgets, units and places
+xw = xwidgets.widgets()
+tab = xw["x_tff_positions"]
+cols = {c["field"]: c for c in tab["data"]["table"]["columnsDefs"]}
+check(set(cols) == set(row["13874A"]), f"the table declares exactly the columns of a row ({set(cols) ^ set(row['13874A'])})")
+unit = {"net": "count", "pct_oi": "percent", "chg_1w": "count", "chg_1w_pp": "pp", "pctl_3y": "score", "pctl_5y": "score"}
+check(all(cols[f"{t}_{k}"]["unit"] == v for t in ("lev", "am", "dealer") for k, v in unit.items()) and cols["oi"]["unit"] == "count", "every number column carries its unit")
+check(all(K.column_unit("tff_positions", f) for f, c in cols.items() if c["cellDataType"] == "number"), "and its declared convention")
+chart = xw["x_cot_history"]
+check(chart["titleParam"] == "code" and {o["value"]: o["label"] for o in chart["params"][0]["options"]}["13874A"] == "E-mini S&P 500 (13874A)",
+      "the chart's title names its contract")
+check(len(ce.BY_CODE) == len(ce.MARKETS) and "067411" not in ce.BY_CODE, "each contract code once; never ICE WTI")
+for name in ("tff_positions", "cot_history"):
+    check(all(s["name"] == "CFTC" and s["url"].startswith("https://publicreporting.cftc.gov/") for s in C.static_sources(name, {})), f"{name}: sources known without fetching")
+check(C.static_sources("cot_history", {"basis": "combined"})[0]["url"].endswith("yw9f-hn96"), "static source follows the basis")
+
+
+def eps(did, name):
+    t = next(t for t in next(d for d in L.DASHBOARDS if d["id"] == did)["tabs"] if t["name"] == name)
+    return [s["ep"] if isinstance(s, dict) else s for s in t["auto"]]
+
+
+check(eps("futures", "Positioning (COT)")[-2:] == ["x:tff_positions", "x:cot_history"] and eps("rates", "United States")[-1] == "x:tff_positions",
+      "placed last on their tabs, so the ids of the cards before them do not move")
+done("test_cot_engine")
