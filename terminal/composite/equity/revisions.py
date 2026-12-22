@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import threading
+import urllib.parse
 
 import composite as C
 
@@ -106,3 +107,119 @@ def remember(sym, raw):
             keep = sorted(out, key=lambda k: (k.split("|")[1], k))[-MAX_SERIES:]
             C._write_json(_path(sym), {"version": VERSION, "symbol": sym, "series": {k: out[k] for k in keep}})
     return out
+
+
+# ---------------------------------------------------------------- the card
+PERIODS = {"0y": "This fiscal year", "+1y": "Next fiscal year", "0q": "This quarter", "+1q": "Next quarter"}
+PERIOD_OPTIONS = [{"label": v, "value": k} for k, v in PERIODS.items()]
+SETTLE_DAYS = 5                     # after a split the source may still give a figure on the old shares
+
+
+def _splits(sym):
+    """[(day, new shares per old share)] up to today, asked twice a day; None when the source did not answer."""
+    import valuation                # imported late: valuation.py imports composite
+    try:
+        return [(d, f) for d, f in valuation._splits(sym, ttl=12 * 3600) if d <= C._today().isoformat() and f > 0]
+    except C.CompositeError as e:
+        C.partial_from(e, "Yahoo Finance stock splits")
+        return None
+
+
+def _settled(day):
+    return (dt.date.fromisoformat(day) + dt.timedelta(days=SETTLE_DAYS)).isoformat()
+
+
+def across_splits(points, splits):
+    """The snapshots cut into runs on one share basis, and the days left out: around a split it is not known which shares a
+    figure is for, and one of Yahoo's earlier points told after a split may or may not have been restated."""
+    runs, left, days = [[]], [], sorted(d for d, _ in splits)
+    for p in points:
+        day = p[DAY]
+        if any(d <= day < _settled(d) for d in days) or (len(p) == 6 and any(day < d and p[TOLD] >= d for d in days)):
+            left.append(day)
+            continue
+        if runs[-1] and any(runs[-1][-1][DAY] < d <= day for d in days):
+            runs.append([])
+        runs[-1].append(p)
+    return [r for r in runs if r], left
+
+
+def _moved(run, days):
+    """Latest mean minus the one about `days` earlier, on the same shares: from the last snapshot at most NEAR_DAYS off that day."""
+    target = dt.date.fromisoformat(run[-1][DAY]) - dt.timedelta(days=days)
+    near = min(run, key=lambda p: abs((dt.date.fromisoformat(p[DAY]) - target).days))
+    return round(run[-1][MEAN] - near[MEAN], 5) if abs((dt.date.fromisoformat(near[DAY]) - target).days) <= NEAR_DAYS else None
+
+
+def _times(f):
+    return f"{f:g}-for-1" if f >= 1 else f"1-for-{1 / f:g}"
+
+
+def consensus_revisions(symbol="AAPL", period="0y", basis=None, **_):
+    """The saved consensus of one fiscal period: mean by day, with the range of estimates on the days this terminal asked."""
+    sym = (C._syms(symbol, 1) or ["AAPL"])[0]
+    p = str(period or "0y").strip().lower().replace(" ", "+")
+    p = p if p in PERIODS else f"+{p}"
+    if p not in PERIODS:
+        raise C.CompositeError(f"Choose a period: {', '.join(PERIODS)}.", kind="input")
+    raw = C._est_raw(sym)
+    row = next((r for r in raw["eps"] if str(r.get("period")) == p), None)
+    if row is None and "eps" in raw.get("_failed", []):
+        raise C.CompositeError("Yahoo Finance did not answer for its estimates just now (it may be throttling). Press reload in a minute.")
+    pick, ccy, end = C._pick_basis([row] if row else [], basis), C._named_ccy([row or {}]), C._iso_date((row or {}).get("end_date"))
+    label = C._yahoo_period_label(p, end).split(" (")[0]
+    if p == "0q" and row and (stale := C._yahoo_q0_stale(raw)):
+        raise C.CompositeError(f"{label} was already reported" + (f" on {stale['reported_on']}" if stale.get("reported_on") else "") +
+                               "; Yahoo has not moved to the next quarter yet. Choose the next quarter.", kind="not_covered")
+    points = remember(sym, raw).get(series_key(p, end, pick, ccy) or "")
+    if not points:
+        what = "names no accounting basis, currency or period end for" if row and C._f(row.get("mean")) is not None else "has no EPS consensus for"
+        raise C.CompositeError(f"Yahoo Finance {what} this period of {sym}, so no history of it can be kept.", kind="not_covered")
+    splits = _splits(sym)
+    shown = [s for s in splits or [] if points[0][DAY] < _settled(s[0])]
+    runs, left = across_splits(points, shown)
+    named = {"gaap": "GAAP", "nongaap": "Non-GAAP"}[pick]
+    notes = ["Open circles: what Yahoo said the consensus had been 7, 30, 60 and 90 days earlier. Filled: the consensus on a day this terminal asked, with the range of estimates. "
+             "The line grows with each visit and is kept on this computer only.",
+             f"One basis ({named}), one source: Zacks estimates (Nasdaq) are on their own basis and are never drawn in this line."]
+    if splits is None:
+        notes.insert(0, "Stock splits could not be checked just now: a sudden step can be a split.")
+    for d, f in shown:
+        notes.append(f"{_times(f)} split on {d}: the line is broken there and figures stay per share as they were on their day.")
+    if left:
+        notes.append(f"Left out, as the shares they are for are not certain so close to a split or told after it: {', '.join(left)}.")
+    if not runs:
+        raise C.CompositeError(f"{sym} split its shares on {shown[-1][0]}: Yahoo's estimates are shown again {SETTLE_DAYS} days after a split.", kind="not_covered")
+
+    def joined(field):              # None between two runs breaks the line
+        x, y = [], []
+        for run in runs:
+            if x:
+                x.append(run[0][DAY])
+                y.append(None)
+            x += [q[DAY] for q in run]
+            y += [q[field] for q in run]
+        return x, y
+    x, mean = joined(MEAN)
+    seen = {q[DAY]: q for run in runs for q in run}
+    hover = [None if v is None else f"{v:,.2f}" + (f"  range {q[LOW]:,.2f} to {q[HIGH]:,.2f}" if None not in (q[LOW], q[HIGH]) else "")
+             + (f", {q[COUNT]:.0f} analysts" if q[COUNT] is not None else "") + (", from Yahoo's later answer" if len(q) == 6 else "") for v, q in zip(mean, (seen[d] for d in x))]
+    colour, last = C.PALETTE[0], runs[-1][-1]
+    band = {"type": "scatter", "mode": "lines", "x": x, "connectgaps": False, "hoverinfo": "skip", "showlegend": False}
+    asked = [q for run in runs for q in run if None not in (q[LOW], q[HIGH])]
+    traces = [{**band, "name": "low", "y": joined(LOW)[1], "line": {"width": 0.8, "color": "rgba(57,135,229,0.45)"}},
+              {**band, "name": "high", "y": joined(HIGH)[1], "line": {"width": 0.8, "color": "rgba(57,135,229,0.45)"}, **({"fill": "tonexty", "fillcolor": "rgba(57,135,229,0.12)"} if len(runs) == 1 else {})}] if len(asked) > 1 else []
+    traces.append({"type": "scatter", "mode": "lines+markers", "name": f"Mean  {last[MEAN]:,.2f} {ccy}", "x": x, "y": mean, "text": hover, "connectgaps": False, "line": {"color": colour, "width": 1.8},
+                   "marker": {"size": 7, "color": colour, "symbol": ["circle-open" if len(seen[d]) == 6 else "circle" for d in x]}, "hovertemplate": "%{text}<extra>Mean</extra>"})
+    lay = C._layout(True)
+    lay["yaxis"].update(title={"text": f"EPS, {ccy}", "font": {"size": 10}}, tickformat=",.2f")
+    lay["xaxis"].update(type="date")
+    lay["shapes"] = [{"type": "line", "xref": "x", "yref": "paper", "x0": d, "x1": d, "y0": 0, "y1": 1, "line": {"color": C.INK["muted"], "width": 1, "dash": "dot"}} for d, _ in shown]
+    lay["annotations"] = [dict(C._note(f"{_times(f)} split"), x=d, xref="x", y=1, yanchor="top", xanchor="left") for d, f in shown] + \
+        [dict(C._note(f"{sym} · {label} · {named} · range on {last[DAY]}: " + (f"{last[LOW]:,.2f} to {last[HIGH]:,.2f}" if None not in (last[LOW], last[HIGH]) else "not given")), y=1.02)]   # above the line, never over it
+    page = C.YAHOO_URL + "quote/" + urllib.parse.quote(sym) + "/analysis"
+    return {"data": traces, "layout": lay, "as_of": last[DAY], "currency": ccy, "sources": [C.src("Yahoo Finance", f"EPS consensus ({named}) as seen on each visit, and its points of 7 to 90 days before", page)],
+            "notes": notes, "controls": {"basis": pick, "period": p}, "convention": f"EPS per share ({named}) in {ccy}, on the shares of each day",
+            "summary": {"symbol": sym, "period": label, "basis": named, "mean": last[MEAN], "low": last[LOW], "high": last[HIGH], "analysts": last[COUNT],
+                        **{f"chg_{n}d": _moved(runs[-1], n) for n in (30, 90)}, "first_day": points[0][DAY], "days_seen": sum(len(q) == 5 for q in points)},
+            "units": {**dict.fromkeys(("mean", "low", "high", "chg_30d", "chg_90d"), f"{ccy} per share"), "analysts": "count", "days_seen": "days"}}

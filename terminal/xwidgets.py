@@ -10,7 +10,7 @@ import multpl
 import news
 import policy_path
 from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, CURVE_SHORT, DAILY_10Y, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
-from composite.equity import fundamental_chart, scatter
+from composite.equity import fundamental_chart, revisions, scatter
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
@@ -279,6 +279,17 @@ def widgets():
                  _col("note", "Note", "text", "Short flags: no estimate on this basis, unreliable EPS trend (changes blank), thin coverage, the other source's figure "
                       "when the two differ by over 20%, a quarter one source skips.",
                       hide=True, showIfAny=True)]),
+        _w("x_consensus_revisions", "EPS consensus over time", "How analysts' EPS consensus for one fiscal period has moved: Yahoo Finance's points of 7, 30, 60 and 90 days "
+           "ago, then every day this terminal asked, with the range of estimates. The history is kept on this computer and grows with use. One accounting basis and one "
+           "currency per line, never mixed with Nasdaq / Zacks. The line is broken at a stock split instead of being rescaled.",
+           "chart", "/x/consensus_revisions",
+           [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker."),
+            _p("period", "Period", "0y", "Fiscal period of the forecast.", options=revisions.PERIOD_OPTIONS),
+            {"paramName": "basis", "label": "EPS basis", "value": "", "type": "text", "optional": True, "show": False,
+             "description": "Yahoo's EPS accounting basis: GAAP or Non-GAAP (empty: Yahoo's headline basis for the ticker).",
+             "options": [{"label": "GAAP", "value": "gaap"}, {"label": "Non-GAAP", "value": "nongaap"}]}],
+           "Estimates", YAHOO, w=40, h=16, raw=True, refetch=900000,
+           strip=[{"param": "period", "kind": "param"}, {"param": "basis", "kind": "param", "controls": True}]),
         _w("x_board", "Market Board", "Quote board for a market: last price, daily change, returns over five horizons, a 3-month sparkline and the 52-week range. Pick a ready-made board or type your own tickers.",
            "table", "/x/board",
            [_p("preset", "Board", "us_equity", "Which market to show.", options=BOARD_OPTIONS),

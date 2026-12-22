@@ -201,7 +201,7 @@ def static_sources(name, params=None):
         return [src("SEC", "earnings releases: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")]
     if name == "consensus" and str(p.get("source") or "").strip().lower() == "nasdaq":
         return [src("Nasdaq", "Zacks consensus EPS forecast (up to 4 fiscal years and 5 quarters)", "https://www.nasdaq.com/market-activity/earnings")]
-    if name in ("earnings", "earnings_history", "consensus", "earnings_reports"):
+    if name in ("earnings", "earnings_history", "consensus", "consensus_revisions", "earnings_reports"):
         return [src("Yahoo Finance", "consensus estimates, reported EPS and revenue, prices", YAHOO_URL)] + \
             ([src("Nasdaq", "report timing and fiscal quarter (earnings calendar)", "https://www.nasdaq.com/market-activity/earnings"),
               src("SEC", "earnings release: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")] if name == "earnings" else [])
@@ -380,6 +380,7 @@ LATE_VIEWS = {
     "key_developments": ("keydev", "key_developments"), "heatmap": ("heatmap", "heatmap"),
     "market_scatter": ("composite.equity.scatter", "market_scatter"),
     "fundamental_chart": ("composite.equity.fundamental_chart", "fundamental_chart"),
+    "consensus_revisions": ("composite.equity.revisions", "consensus_revisions"),
 }
 SHORTS_VIEWS = {v: ("composite.equity.shorts", v) for v in ("short_interest_chart", "sec_ftd")}
 LATE_VIEWS.update(SHORTS_VIEWS)

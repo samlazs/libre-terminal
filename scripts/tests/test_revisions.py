@@ -6,11 +6,14 @@ import os
 import time
 from unittest.mock import patch
 
-from _common import check, done, make_tmp_dir
+from _common import check, check_as_of, covered, done, make_tmp_dir, refused
 
 import composite as c
 import local_paths
+import valuation
+import xwidgets
 from composite.equity import revisions as R
+from dashboards import layouts
 
 DAY = dt.date(2026, 12, 22)
 
@@ -101,4 +104,78 @@ for name, age in names.items():
 with patch.multiple(local_paths, CACHE_DIR=root / "cache", LOGS_DIR=root / "l", STATE_DIR=root / "s", RUN_DIR=root / "r", LOCAL=root):
     check(local_paths.prune_local(max_cache_mb=1500 / 1024 / 1024) == 1 and sorted(p.name for p in (root / "cache").iterdir()) == ["consrev_AAPL_x.json", "h1d_new.json"],
           "the consensus history outlives both the 30 days and the size limit")
+
+# ================================================================ a split breaks the line
+def pt(day, mean, told=None):
+    return [day, mean, None, None, None, told] if told else [day, mean, mean - 1, mean + 1, 9]
+
+
+line = [pt("2024-03-20", 24.0, "2024-05-30"), pt("2024-05-30", 27.0), pt("2024-06-10", 27.1), pt("2024-06-14", 2.71), pt("2024-06-15", 2.72), pt("2024-06-20", 2.75)]
+runs, left = R.across_splits(line, [("2024-06-10", 10.0)])
+check([[p[0] for p in r] for r in runs] == [["2024-03-20", "2024-05-30"], ["2024-06-15", "2024-06-20"]] and left == ["2024-06-10", "2024-06-14"], f"10-for-1 on 10 June: two runs, five days left out ({runs}, {left})")
+runs, left = R.across_splits([pt("2024-04-01", 2.4, "2024-06-30"), pt("2024-06-23", 2.7, "2024-06-30"), pt("2024-06-30", 2.8)], [("2024-06-10", 10.0)])
+check([p[0] for r in runs for p in r] == ["2024-06-23", "2024-06-30"] and left == ["2024-04-01"], "a point from before the split told after it: either basis, so left out")
+check(R.across_splits(line, []) == ([line], []) and R._times(10.0) == "10-for-1" and R._times(0.1) == "1-for-10" and R._times(1.5) == "1.5-for-1", "no split, one run")
+run = [pt("2026-09-23", 9.60132), pt("2026-11-22", 9.42944), pt("2026-12-22", 9.43394)]
+check(R._moved(run, 30) == 0.0045 and R._moved(run, 90) == -0.16738 and R._moved(run, 60) is None and R._moved(run[-1:], 30) is None, "30 and 90 days by hand; no point near 60 days: blank")
+
+
+# ================================================================ the card
+def ask(sym, answer, day=DAY, splits=(), **kw):
+    c.reset_runtime_caches()
+    kw.setdefault("period", "0y")
+    with patch.object(c, "_today", lambda: day), patch.object(c._contract, "latest_possible", lambda: day.isoformat()), patch.object(c, "_est_raw", lambda s: answer), \
+            patch.object(valuation, "_splits", side_effect=splits if isinstance(splits, Exception) else None, return_value=list(splits) if not isinstance(splits, Exception) else None):
+        return c.dispatch("consensus_revisions", {"symbol": sym, **kw})
+
+
+SAP = row("0y", "2026-12-31", None, (7.16914, 6.75, 7.98318, 24, 7.16914, 7.16644, 7.16315, 7.13783, 7.13426), ccy="EUR", dflt="nongaap")
+with patch.object(c, "CACHE_DIR", make_tmp_dir()):
+    out = ask("AAPL", raw(FY27))
+    check_as_of("consensus_revisions", out, "2026-12-22", "AAPL, asked today")
+    covered("consensus_revisions", "us", out)
+    mean = out["data"][-1]
+    check(mean["x"] == ["2026-09-23", "2026-10-23", "2026-11-22", "2026-12-15", "2026-12-22"] and mean["y"] == [9.60132, 9.55, 9.42944, 9.43644, 9.43394], f"Yahoo's 90-day points as they are ({mean['y']})")
+    check(mean["marker"]["symbol"] == ["circle-open"] * 4 + ["circle"] and len(out["data"]) == 1, "told later: open; no band from one day")
+    s = out["summary"]
+    check((s["period"], s["basis"], s["low"], s["high"], s["analysts"], s["chg_30d"], s["chg_90d"], s["days_seen"]) == ("FY Sep 2027", "GAAP", 8.16, 10.28, 40, 0.0045, -0.16738, 1), f"summary ({s})")
+    check(out["controls"] == {"basis": "gaap", "period": "0y"} and out["currency"] == "USD" and [x["name"] for x in out["sources"]] == ["Yahoo Finance"], "one source, basis and currency named")
+    check(ask("AAPL", raw(FY27), basis="nongaap")["data"][-1]["y"][-1] == 9.41415, "the other basis is another line")
+    out = ask("AAPL", raw(row("0y", "2027-09-30", (9.30, 8.0, 10.1, 41, 9.30, 9.43, 9.42, 9.5, 9.6))), dt.date(2026, 12, 24))
+    check(len(out["data"]) == 3 and out["data"][1]["y"][-2:] == [10.28, 10.1] and out["data"][1]["y"][0] is None, "two days asked: the range as a band, blank where Yahoo gives none")
+    # 4-for-1 on 4 January 2027
+    cut = raw(row("0y", "2027-09-30", (2.33, 2.0, 2.5, 41, 2.33, 2.32, 2.31, 2.36, 2.37)))
+    out = ask("AAPL", cut, dt.date(2027, 1, 20), splits=[("2020-08-31", 4.0), ("2027-01-04", 4.0), ("2027-06-01", 2.0)])
+    mean = out["data"][-1]
+    hole = mean["y"].index(None)
+    check(mean["y"][hole - 1] == 9.30 and mean["y"][hole + 1:] == [2.32, 2.33] and mean["connectgaps"] is False, f"the line stops at the split and starts again on the new shares ({mean['x']}, {mean['y']})")
+    check(len(out["layout"]["shapes"]) == 1 and any("4-for-1 split on 2027-01-04" in n for n in out["notes"]) and out["summary"]["chg_30d"] is None, "one split inside the line: named, and no change measured across it")
+    stuck = raw(row("0y", "2027-09-30", (9.30, 8.0, 10.1, 41)))
+    try:
+        ask("NEW", stuck, dt.date(2027, 1, 5), splits=[("2027-01-04", 4.0)])
+        check(False, "refused")
+    except c.CompositeError as e:
+        check(e.kind == "not_covered" and "2027-01-04" in str(e), "the day after a split, with nothing older: said, not drawn")
+    out = ask("AAPL", raw(FY27), splits=c.CompositeError("down", kind="upstream"))
+    check(out["status"] == "partial" and "could not be checked" in " ".join(out["notes"]), "splits did not answer: partial, and said")
+    out = ask("SAP.DE", raw(SAP), dt.date(2026, 12, 19))
+    check_as_of("consensus_revisions", out, "2026-12-19", "SAP, asked on the 19th")
+    covered("consensus_revisions", "eur", out)
+    check(out["currency"] == "EUR" and out["summary"]["basis"] == "Non-GAAP" and out["data"][-1]["y"][0] == 7.13426 and "EUR" in out["layout"]["yaxis"]["title"]["text"], "SAP in euros")
+    told = [(raw(row("0q", "2026-09-30", (2.0, 1, 3, 9)), hist=[{"date": "2026-10-30", "eps_actual": 2.02}]), {"period": "0q"}, "not_covered", "already reported on 2026-10-30"),
+            (raw(FY27), {"period": "+1y"}, "not_covered", "no EPS consensus"), (raw(row("0y", "2027-09-30", (9, 8, 10, 4), ccy=None)), {}, "not_covered", "currency"),
+            ({**raw(), "_failed": ["eps"]}, {}, "upstream", "did not answer")]
+    for answer, kw, kind, words in told:
+        try:
+            ask("ODD", answer, **kw)
+            check(False, f"refused: {words}")
+        except c.CompositeError as e:
+            check(c.kind_of(e) == kind and words in str(e), f"{words} ({c.kind_of(e)}: {e})")
+    refused("consensus_revisions", {"symbol": "AAPL", "period": "5y"}, "input")
+    check(ask("AAPL", raw(row("+1y", "2028-09-30", (10.1, 9, 11, 30))), period=" 1y")["summary"]["period"] == "FY Sep 2028", "a plus sign lost in the address")
+
+cards = xwidgets.widgets()
+check(cards["x_consensus_revisions"]["endpoint"] == "/x/consensus_revisions", "the card")
+tab = next(t for d in layouts.DASHBOARDS if d["id"] == "eq-company" for t in d["tabs"] if t["name"] == "Estimates")
+check(tab["rows"][-1][0]["ep"] == "x:consensus_revisions", "last on Company > Estimates, so no card id moves")
 done("test_revisions")

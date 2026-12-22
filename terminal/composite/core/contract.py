@@ -47,7 +47,7 @@ UNDATED = {
 #   us_only: U.S. sources (SEC, FINRA, FDIC/FFIEC, N-PORT, the Yahoo option chain); a non-U.S. listing answers not_covered.
 #   set: a closed list of choices (coins, currency pairs, central banks, CUSIPs); anything else answers an input error.
 COVERAGE = {
-    **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "correlation", "earnings", "earnings_history",
+    **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "consensus_revisions", "correlation", "earnings", "earnings_history",
                      "earnings_reports", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",

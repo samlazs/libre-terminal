@@ -343,7 +343,7 @@ class SplitsUnavailable(C.CompositeError):
     per-share figure (and every band built on it) is left blank with this note instead of being drawn on a wrong basis."""
 
 
-def _splits(sym):
+def _splits(sym, ttl=7 * 86400):
     def run():
         try:
             rows = C.api(C.V5, "equity/fundamental/historical_splits", provider="yfinance", symbol=sym) or []
@@ -353,7 +353,7 @@ def _splits(sym):
             rows = []
         return [(str(r.get("date"))[:10], float(r["numerator"]) / float(r["denominator"])) for r in rows
                 if r.get("numerator") and r.get("denominator")]
-    return C.cached_disk(C.disk_name("splits_", sym), 7 * 86400, run)
+    return C.cached_disk(C.disk_name("splits_", sym), ttl, run)
 
 
 def _fill_da(sym, da_ttm, oi_rows, point_in_time=True):
