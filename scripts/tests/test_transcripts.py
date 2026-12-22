@@ -6,7 +6,8 @@ import json
 import urllib.error
 
 from _common import check, check_as_of, covered, done, make_tmp_dir
-from _transcripts import FILE, FULL, LISTS, NEWEST, LONG, call, fresh, offline, ranges, spoken, state
+from _fixtures import _http_error
+from _transcripts import FILE, FULL, GOOD, LISTS, NAMES, NEWEST, LONG, call, fresh, hugging, offline, parquet, ranges, spoken, state
 
 import composite as C
 import local_paths
@@ -132,6 +133,24 @@ with offline(tmp):
           [s["name"] for s in C.static_sources("earnings_transcript", {"source": "archive"})] == ["DefeatBeta"], "sources before the answer")
     check(view(symbol="OLD")["as_of"] == "2026-11-05", "a company Yahoo lists no call for, in the archive")
 
+    # ============================================================ gaps and failures, each said as what it is
+    ada = [(w, s.replace("Testco", "McTest\u2019s")) for w, s in GOOD]
+    rows = [("AAPL", 2026, 3, "2026-07-30", 5, ada), ("AAPL", 2026, 4, "2026-11-02", 6, [("Unknown", "Executives")]), ("BF-B", 2026, 2, "2026-12-03", 7, GOOD)]
+    fresh()
+    with hugging(raw=parquet(rows)):
+        out = view(symbol="AAPL", source="archive")
+        check(out["as_of"] == "2026-07-30" and "2026Q4 2026-11-02" in out["quarters_missing"] and "has no text yet" in out["notes"][1], "a newest row of one word gives way to the call before")
+        check(view(symbol="AAPL", source="archive", report="2026Q4")["results"] == [], "unless that report is asked for")
+        check(view(symbol="BF.B")["symbol"] == "BF-B" and view(symbol="bf.b")["results"], "a share class written with a dot")
+        state["fail"] = lambda url: _http_error(url, 500, "") if "/xhr/" in url else None
+        out = view(symbol="AAPL")
+        check(out["status"] == "partial" and out["as_of"] == "2026-07-30" and "could not be read now" in out["notes"][1] and not any("no text yet" in n for n in out["notes"]), f"a failure is not a missing text ({out['notes']})")
+        fresh()
+        for NAMES["AAPL"], named in (("McTest's Corporation", True), ("M\u00e7Test\u2019s Inc.", True), ("Joint Stock Company McTest.kz", True), ("Otherco", False)):
+            fresh()
+            check(any("not named anywhere" in n for n in view(symbol="AAPL", report="2026Q3")["notes"]) is not named, f"{NAMES['AAPL']} in a text that says McTest\u2019s")
+        del NAMES["AAPL"]
+
     # ============================================================ the AI tools read all of it
     fresh()
     LISTS["MANY"] = [call(5000 - i, f"{2026 - i // 4}Q{4 - i % 4}", (dt.date(2026, 11, 2) - dt.timedelta(days=91 * i)).isoformat(), " Post Call") for i in range(200)]
@@ -170,6 +189,9 @@ for want, said in ((2, ("Hi.", "With that, let's open the call to questions.", "
                    (2, ("Hi.", "We'll now begin the question-and-answer session.", "x")), (None, ("After this we open the call for questions.", "x", "y")), (None, ("Hi.", "Before we start Q&A, some words.", "x")),
                    (None, ("Hi.", "We do not let it linger as an open question.", "x")), (None, ("Hi.", "We will now take questions.")), (None, ("Hi.",))):
     check(opens(*said) == want, f"the questions start at {want} ({opens(*said)}): {said}")
+check(opens("Hi.", "The call will start with a presentation, followed by a Q&A session.", *["Results. " * 9] * 4, "We will now take questions.", "x") == 7, "a plan of the call is not its questions")
+check(opens("Hi.", "I'll run you through the numbers. We'll open the call up to Q&A.", *["Results. " * 99] * 4, "We will now begin the Q&A session.", *["x " * 300] * 9) == 7, "nor when the opening words say it so")
+check(opens("Hi.", "Let's open the call to questions.", *["Answers. " * 99] * 9, "We are happy to take more questions.", "x") == 2, "a call that is all questions")
 check(opens("Hi.", "Words.", "Mine?", "First question.", roles=(None, "CEO", "Senior Analyst")) == 2, "an analyst who speaks earlier")
 
 done("test_transcripts")

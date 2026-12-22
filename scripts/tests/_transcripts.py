@@ -49,25 +49,28 @@ LISTS = {"AAPL": [call(702, "2026Q4", "2026-11-02"), call(658, "2026Q3", "2026-0
          "MU": [call(761, "2027Q1", "2026-12-17", " Post Call"), call(760, "2027Q1", "2026-12-17"), call(700, "2026Q4", "2026-09-30")]}
 NEWEST = {"AAPL": 702, "SAP.DE": 655, "MU": 761}
 TZ = {"SAP.DE": "Europe/Berlin", "7203.T": "Asia/Tokyo"}
-state = {"crumb": "goodCRUMB", "asked": [], "fail": None}
+NAMES = {}
+state = {"crumb": "goodCRUMB", "asked": [], "fail": None, "answers": {}}       # answers: path -> JSON sent instead
 
 
 def yahoo(req, timeout, _ctx=None):
     u = urlsplit(req.full_url)
     q = {k: v[0] for k, v in parse_qs(u.query).items()}
     state["asked"].append(u.path)
-    if state["fail"]:
-        raise state["fail"](req.full_url)
+    if state["fail"] and (e := state["fail"](req.full_url)):
+        raise e
     if u.hostname == "fc.yahoo.com":
         raise _http_error(req.full_url, 404, "")
     if u.path.endswith("getcrumb"):
         return FakeResponse(state["crumb"].encode())
     if q.get("crumb") != state["crumb"]:
         raise _http_error(req.full_url, 401, "")
+    if u.path in state["answers"]:
+        return FakeResponse(json.dumps(state["answers"][u.path]).encode())
     if u.path == "/v7/finance/quote":
         sym = q["symbols"]
         known = sym in LISTS or sym in ("BRK-B", "OLD")
-        out = {"quoteResponse": {"result": [{"symbol": sym, "longName": "The Testco Company", "quartrId": f"q-{sym}", "exchangeTimezoneName": TZ.get(sym, "America/New_York")}] if known else []}}
+        out = {"quoteResponse": {"result": [{"symbol": sym, "longName": NAMES.get(sym, "The Testco Company"), "quartrId": f"q-{sym}", "exchangeTimezoneName": TZ.get(sym, "America/New_York")}] if known else []}}
     elif "/quoteSummary/" in u.path:
         sym = u.path.rsplit("/", 1)[1]
         if sym not in LISTS:
@@ -85,7 +88,7 @@ def yahoo(req, timeout, _ctx=None):
 
 # ---------------------------------------------------------------- the archive: a Parquet file sorted by symbol, two rows a group
 SHA = "a" * 40
-GOOD = [("Operator", "Welcome to the Testco call."), ("Ada Chief", LONG), ("AI Insights", "A machine wrote this."), ("Nobody", ""), ("TRANSCRIPT SPONSOR", "Buy this."),
+GOOD = [("Operator", "Welcome to the Testco call."), ("Ada Chief", LONG), ("AI Insights", "A machine wrote this."), ("Nobody", ""), ("Nobody", ":"), ("TRANSCRIPT SPONSOR", "Buy this."),
         ("Ada Chief", "We will now take your questions."), ("Ann Question", "How are widgets?")]
 OLDER = [("Executives", "Ada Chief - CEO   Bo Money - CFO"), ("Q - Ann Question", "It\ufffds good \ufffd is it?"), ("A \ufffd Ada Chief", "Testco thinks so. " * 40)]
 STRANGER = [("Operator", "Welcome to the call of Otherco. " * 30), ("", "First words."), ("", "Second words.")]
@@ -94,13 +97,13 @@ ROWS = [("A", 2026, 1, "2026-02-01", 1, GOOD), ("AAPL", 2006, 1, "2006-01-18", 7
         ("MU", 2026, 4, "2026-09-30", 7000, [("Operator", "Welcome to Micron's post-earnings analyst call. " * 20)] + GOOD), ("OLD", 2026, 3, "2026-11-05", 3, GOOD), ("ZZ", 2026, 3, "2026-11-05", 4, GOOD)]
 
 
-def parquet(rows):
+def parquet(rows, order=None):
     kind = pa.list_(pa.struct([("paragraph_number", pa.int32()), ("speaker", pa.string()), ("content", pa.string())]))
     table = pa.table({"symbol": [r[0] for r in rows], "fiscal_year": [r[1] for r in rows], "fiscal_quarter": [r[2] for r in rows], "report_date": [r[3] for r in rows],
                       "transcripts_id": pa.array([r[4] for r in rows], pa.int32()),
                       "transcripts": pa.array([[{"paragraph_number": i + 1, "speaker": s, "content": c} for i, (s, c) in enumerate(r[5])] for r in rows], kind)})
     out = io.BytesIO()
-    pq.write_table(table, out, row_group_size=2, compression="zstd")
+    pq.write_table(table.select(order) if order else table, out, row_group_size=2, compression="zstd")
     return out.getvalue()
 
 
@@ -126,7 +129,7 @@ def hugging(sha=SHA, raw=FILE, answer=None):
 def fresh(files=True):
     C.reset_runtime_caches()
     S._yahoo.clear()
-    state.update(asked=[], fail=None)
+    state.update(asked=[], fail=None, answers={})
     ranges.clear()
     if files:
         for f in C.CACHE_DIR.glob("*call_*"):

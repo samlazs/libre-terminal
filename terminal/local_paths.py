@@ -158,7 +158,7 @@ MAX_CALLS_MB = 25.0
 
 
 def prune_calls(max_mb: float = MAX_CALLS_MB) -> int:
-    """Keep the saved earnings calls (ycall_*, about 60 KB each) within their own max_mb: the ones untouched longest go first."""
+    """Keep the saved earnings calls (ycall_*, about 60 KB each) within their own max_mb: the ones saved first go first."""
     files = []
     for f in CACHE_DIR.glob(CALLS_CACHE + "*.json"):
         try:
@@ -187,7 +187,8 @@ def _is_protected_cache(path: Path) -> bool:
 def prune_local(now: float | None = None, max_cache_mb: float = 250.0) -> int:
     """Disk caches and freeze dumps do not grow for ever: drop cache files untouched for 30 days (the history stores
     curvestore_*, cdsday_* and consrev_*, catalog snapshots and earnings/health history stay; saved earnings calls ycall_* have
-    a limit of their own, prune_calls), backend cache entries after 14 days, freeze dumps after 14; then trim non-protected files under local/cache/ oldest-first to stay within max_cache_mb."""
+    a limit of their own, prune_calls), backend cache entries after 14 days, freeze dumps after 14; then trim non-protected
+    files under local/cache/ oldest-first to stay within max_cache_mb."""
     now = now or time.time()
     gone = 0
     rules = [(CACHE_DIR, "*.json", 30), (CACHE_DIR / "backend", "**/*.pkl.gz", 14), (LOGS_DIR, "*-freeze-*.txt", 14)]

@@ -33,7 +33,8 @@ XHR = "https://finance.yahoo.com/xhr/transcript"
 YAHOO_MAX = 8 * 1024 * 1024
 VERSION = 1
 MIN_CHARS = 500                     # less than this is no transcript (the archive has rows of one word)
-_lock = threading.RLock()
+_renewing = threading.Lock()        # one renewal of the crumb at a time, held through its requests
+_opening = threading.Lock()         # for a moment only: whoever takes it already has one of the two places fetch gives Yahoo
 _yahoo: dict = {}                   # the session and its crumb: this module's own, never the one yfinance shares
 
 
@@ -52,19 +53,29 @@ def _yahoo_open(req, timeout, _context=None):
         from curl_cffi import requests as curl
     except ImportError:
         raise C.CompositeError("Yahoo Finance's transcripts need curl_cffi, which is not installed here.", kind="unavailable") from None
-    with _lock:
+    with _opening:
         session = _yahoo.get("session")
         if session is None:
             session = _yahoo["session"] = curl.Session(impersonate="chrome")
+    body, until, r = b"", time.monotonic() + timeout, None
     try:
-        r = session.get(req.full_url, timeout=timeout)
+        r = session.get(req.full_url, timeout=timeout, stream=True)
+        if r.status_code >= 400:
+            raise urllib.error.HTTPError(req.full_url, r.status_code, "", r.headers, io.BytesIO())
+        for chunk in r.iter_content():
+            body += chunk
+            if len(body) > YAHOO_MAX:                    # fetch refuses it; the rest is not downloaded
+                break
+            if time.monotonic() > until:
+                raise TimeoutError("timed out")
+        return _Answer(body, r.status_code)
     except curl.exceptions.Timeout:
         raise TimeoutError("timed out") from None
     except curl.exceptions.RequestException as e:
         raise urllib.error.URLError(type(e).__name__) from None
-    if r.status_code >= 400:
-        raise urllib.error.HTTPError(req.full_url, r.status_code, "", r.headers, io.BytesIO(r.content))
-    return _Answer(r.content, r.status_code)
+    finally:
+        if r is not None:
+            r.close()
 
 
 def _yahoo_fetch(url, parse="json"):
@@ -76,7 +87,7 @@ def _yahoo_fetch(url, parse="json"):
 
 def _crumb(refused=None):
     """The crumb every request carries; a new session when Yahoo refused the one given."""
-    with _lock:
+    with _renewing:
         if refused is not None and _yahoo.get("crumb") == refused:
             _yahoo.clear()
         if not _yahoo.get("crumb"):
@@ -89,7 +100,7 @@ def _crumb(refused=None):
                         break
                     if page.startswith("https://www.") or C.kind_of(e) != "upstream":      # a second wait would take the card's time
                         raise
-            text = _yahoo_fetch(QUERY + "v1/test/getcrumb", "text").strip()
+            text = sure(_yahoo_fetch, QUERY + "v1/test/getcrumb", "text").strip()
             if not re.fullmatch(r"[^\s<>{}]{5,40}", text):
                 raise C.CompositeError("Yahoo Finance did not open a session.", kind="upstream")
             _yahoo["crumb"] = text
@@ -107,13 +118,19 @@ def _ask(url, **params):
             crumb = _crumb(refused=crumb)
 
 
+def _answer(j, key):
+    """The list under one of Yahoo's envelopes. An envelope without one is a failure, never "no such company"."""
+    found = (j.get(key) or {}).get("result")
+    if not isinstance(found, list):
+        raise C.CompositeError("Yahoo Finance answered in another form than usual.", kind="upstream")
+    return found
+
+
 def company(sym):
-    """{name, quartr (Quartr's company id), tz} of a Yahoo symbol, kept a day; {} when Yahoo does not know it."""
-    def run():
-        found = (_ask(QUERY + "v7/finance/quote", symbols=sym, fields="quartrId,longName,shortName").get("quoteResponse") or {}).get("result") or []
-        q = next((r for r in found if isinstance(r, dict) and str(r.get("symbol") or sym).upper() == sym), {})
-        return {"name": " ".join(str(q.get("longName") or q.get("shortName") or "").split()), "quartr": q.get("quartrId"), "tz": q.get("exchangeTimezoneName")} if q else {}
-    return C.cached(("transcript company", sym), 86400, run)
+    """{name, quartr (Quartr's company id), tz} of a Yahoo symbol; {} when Yahoo does not know it."""
+    found = _answer(_ask(QUERY + "v7/finance/quote", symbols=sym, fields="quartrId,longName,shortName"), "quoteResponse")
+    q = next((r for r in found if str(r.get("symbol") or sym).upper() == sym), None)
+    return {"name": " ".join(str(q.get("longName") or q.get("shortName") or "").split()), "quartr": q.get("quartrId"), "tz": q.get("exchangeTimezoneName")} if q else {}
 
 
 def _day(epoch, tz):
@@ -139,16 +156,21 @@ def yahoo_calls(sym):
             if getattr(e, "http_status", None) != 404:
                 raise
             return []                                   # BRK-B: a company without earnings calls
-        got = (((j.get("quoteSummary") or {}).get("result") or [{}])[0] or {}).get("earningsCallTranscripts") or {}
-        out = []
-        for t in got.get("transcripts") or []:
+        given = [t for r in _answer(j, "quoteSummary")[:1] for t in (r.get("earningsCallTranscripts") or {}).get("transcripts") or []]
+        out, known = [], 0
+        for t in given:
             fy, fp, at = t.get("fiscalYear"), str(t.get("fiscalPeriod") or "").upper(), C.num(t.get("date"))
-            if not (isinstance(fy, int) and fp and at and isinstance(t.get("eventId"), int)) or str(t.get("eventType") or "").lower() != "earnings call" or at > time.time():
+            if not (isinstance(fy, int) and fp and at and isinstance(t.get("eventId"), int)):
+                continue
+            known += 1
+            if str(t.get("eventType") or "").lower() != "earnings call" or at > time.time():
                 continue
             kind = re.search(rf"FY{fy}\s+(.*?)\s*earnings call transcript", str(t.get("title") or ""))
             url = str(t.get("url") or "")
-            out.append({"label": f"{fy}{fp}", "date": _day(at, who.get("tz")), "at": at, "kind": kind.group(1).strip("() ") if kind else "", "event": t["eventId"],
+            out.append({"label": f"{fy}{fp}", "date": _day(at, who.get("tz")), "at": at, "name": who["name"], "quartr": who["quartr"], "kind": kind.group(1).strip("() ") if kind else "", "event": t["eventId"],
                         "id": t.get("transcriptId"), "updated": C.num(t.get("updated")) or 0, "url": url if url.startswith("https://finance.yahoo.com/") else ""})
+        if given and not known:
+            raise C.CompositeError("Yahoo Finance lists its calls in another form than usual.", kind="upstream")
         return sorted(out, key=lambda c: -c["at"])
     return C.cached(("transcript calls", sym), 1800, run)
 
@@ -157,7 +179,7 @@ def yahoo_text(sym, call):
     """One call as Yahoo gives it now, in the form it is saved in; None when Yahoo keeps the text to its subscribers."""
     def run():
         try:
-            j = _ask(XHR, eventType="earnings_call", quartrId=company(sym).get("quartr"), eventId=call["event"], lang="en-US", region="US")
+            j = _ask(XHR, eventType="earnings_call", quartrId=call["quartr"], eventId=call["event"], lang="en-US", region="US")
         except C.CompositeError as e:
             if getattr(e, "http_status", None) != 404:
                 raise
@@ -168,7 +190,7 @@ def yahoo_text(sym, call):
         for p in (body.get("transcript") or {}).get("paragraphs") or []:
             who = people.get(p.get("speaker")) or {}
             parts.append([who.get("name") or "", who.get("role"), who.get("company"), C.num(p.get("start")), str(p.get("text") or "")])
-        if meta.get("isLatest") is not True or meta.get("eventId") != call["event"] or len(parts) < 2 or sum(len(p[-1]) for p in parts) < MIN_CHARS:
+        if meta.get("isLatest") is not True or meta.get("eventId") != call["event"] or len(parts) < 2 or not long_enough(parts):
             return None
         rec = {"version": VERSION, "symbol": sym, "saved": C._today().isoformat(), "parts": parts,
                **{k: call[k] for k in ("label", "date", "kind", "event", "id", "url")}, "updated": max(C.num(meta.get("updated")) or 0, call["updated"])}
@@ -301,9 +323,9 @@ def _rows(sha, group, columns):
 def _groups(sha, sym):
     """The row groups that can hold a symbol: the file is sorted by it."""
     meta, _ = _footer(sha)
-    out = []
+    out, at = [], meta.schema.names.index("symbol")
     for i in range(meta.num_row_groups):
-        st = meta.row_group(i).column(0).statistics
+        st = meta.row_group(i).column(at).statistics
         if st is None or not st.has_min_max or st.min <= sym <= st.max:
             out.append(i)
     if len(out) > 6:                                      # AAPL spans 2: more means the file is no longer sorted
@@ -318,29 +340,37 @@ def archive_calls(sym):
         for g in _groups(sha, sym):
             for r in _rows(sha, g, INDEX_COLUMNS):
                 if r["symbol"] == sym and C._iso_date(r["report_date"]) and r["fiscal_year"] and r["fiscal_quarter"]:
-                    out[r["report_date"]] = {"label": f"{r['fiscal_year']}Q{r['fiscal_quarter']}", "date": r["report_date"], "id": r["transcripts_id"]}
+                    out.setdefault(r["report_date"], {"label": f"{r['fiscal_year']}Q{r['fiscal_quarter']}", "date": r["report_date"], "id": r["transcripts_id"]})
         return [out[d] for d in sorted(out)]
     return C.cache(("transcript archive", sym), 6 * 3600, run, disk=C.disk_name("dbcall_", sym, "index"))
 
 
 def archive_text(sym, day):
-    """[[speaker, words], ...] of one call in the archive as the file has them, without empty turns and advertising; kept 30 days."""
+    """[[speaker, words], ...] of one call in the archive as the file has them, without empty turns and advertising; kept 30 days,
+    a row with next to nothing in it six hours (the file is rewritten every day)."""
     def run():
         sha = _commit()
         for g in _groups(sha, sym):
             if any(r["symbol"] == sym and r["report_date"] == day for r in _rows(sha, g, INDEX_COLUMNS)):
                 r = next(r for r in _rows(sha, g, ("symbol", "report_date", "transcripts")) if r["symbol"] == sym and r["report_date"] == day)
                 turns = [(" ".join(str(t.get("speaker") or "").split()), str(t.get("content") or "").strip()) for t in r["transcripts"] or [] if t]
-                return [[who, said] for who, said in turns if said and not _AD.search(who)]
+                return [[who, said] for who, said in turns if re.search(r"\w", said) and not _AD.search(who)]
         return []
-    return C.cache(("transcript archive", sym, day), 30 * 86400, run, disk=C.disk_name("dbcall_", sym, day))
+    return C.cache(("transcript archive", sym, day), lambda turns: (30 * 86400 if long_enough(turns) else 6 * 3600), run, disk=C.disk_name("dbcall_", sym, day))
+
+
+def long_enough(turns):
+    return sum(len(t[-1]) for t in turns) >= MIN_CHARS
 
 
 def sure(fn, *a):
-    """fn(*a), where a page that is gone (HTTP 404) is a failure of the source: both sources answer an empty list for a company they do not have."""
+    """fn(*a), where a page that is gone (HTTP 404) or an answer of another shape is a failure of the source: both sources answer an
+    empty list for a company they do not have."""
     try:
         return fn(*a)
     except C.CompositeError as e:
         if C.kind_of(e) != "not_covered":
             raise
         raise C.CompositeError(str(e), kind="upstream") from None
+    except (TypeError, AttributeError, LookupError, ValueError) as e:
+        raise C.CompositeError(f"A source of transcripts changed its form ({type(e).__name__}).", kind="upstream") from None

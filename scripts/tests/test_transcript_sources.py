@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import types
 import urllib.error
@@ -77,6 +78,19 @@ with offline(tmp):
         fails("timeout", "a silent Yahoo", S.yahoo_calls, "AAPL")
     check(state["asked"] == ["/", "/"], "one page, tried twice: the card's time is for the archive")
 
+    # answers of another shape are failures, never "this company has no calls"
+    calls_page, quote = "/v10/finance/quoteSummary/AAPL", {"symbol": "AAPL", "longName": "Testco", "quartrId": "q-AAPL"}
+    for path, answer in (("/v7/finance/quote", {}), ("/v7/finance/quote", {"quoteResponse": {"result": None, "error": "busy"}}), ("/v7/finance/quote", {"quoteResponse": {"result": ["x"]}}),
+                         (calls_page, {"quoteSummary": {"result": None}}), (calls_page, {"quoteSummary": {"result": [{"earningsCallTranscripts": {"transcripts": ["x"]}}]}}),
+                         (calls_page, {"quoteSummary": {"result": [{"earningsCallTranscripts": {"transcripts": [{**LISTS["AAPL"][0], "date": {"raw": 1}}]}}]}}),
+                         ("/xhr/transcript", {"transcriptMetadata": ["x"]})):
+        fresh()
+        state["answers"][path] = answer
+        fails("upstream", f"{path} {str(answer)[:60]}", S.sure, lambda: S.yahoo_text("AAPL", S.yahoo_calls("AAPL")[0]))
+    fresh()
+    state["answers"][calls_page] = {"quoteSummary": {"result": [{"earningsCallTranscripts": {"transcripts": [{**LISTS["AAPL"][0], "eventType": "Conference"}]}}]}}
+    check(S.yahoo_calls("AAPL") == [], "a company with other events only")
+
     # ============================================================ the archive: the part of the file asked for and no more
     fresh()
     calls = S.archive_calls("AAPL")
@@ -108,6 +122,19 @@ with offline(tmp):
     with patch.object(S, "RANGE_MAX", 100):
         fails("upstream", "a part over the limit", S.archive_calls, "ZZ")
     check(ranges == [], "is never asked for")
+    fresh()
+    with hugging(raw=parquet([("ZZ", 2026, 4, "2026-12-20", 4, GOOD)], ["report_date", "fiscal_year", "fiscal_quarter", "transcripts_id", "transcripts", "symbol"])):
+        check(len(S.archive_calls("ZZ")) == 1 and len(S.archive_text("ZZ", "2026-12-20")) == 4, "columns in another order")
+    # a row still to be filled is asked for again
+    fresh()
+    with hugging(raw=parquet([("ZZ", 2026, 4, "2026-12-20", 4, [("Unknown", "Executives")])])):
+        check(S.archive_text("ZZ", "2026-12-20") == [["Unknown", "Executives"]], "a row of one word")
+    stub = next(tmp.glob("dbcall_ZZ_*_2026-12-20.json"))
+    kept = json.loads(stub.read_text(encoding="utf-8"))
+    stub.write_text(json.dumps({**kept, "t": kept["t"] - 7 * 3600}), encoding="utf-8")
+    C.reset_runtime_caches()
+    with hugging(sha="c" * 40, raw=parquet([("ZZ", 2026, 4, "2026-12-20", 4, GOOD)])):
+        check(len(S.archive_text("ZZ", "2026-12-20")) == 4, "read again after six hours")
     # a new commit: the new file's own footer, never the old one's
     fresh()
     S.archive_calls("ZZ")
@@ -127,31 +154,69 @@ with patch.object(C, "_transport", lambda *a: FakeResponse(b"z" * 10, 200, {"Con
     check(H.fetch("https://example.org/x", max_bytes=10) == b"z" * 10 and H.fetch("https://example.org/x") == b"z" * 10, "a body at the limit")
 
 # ================================================================ curl_cffi, and only here
-curl = types.SimpleNamespace(exceptions=types.SimpleNamespace(Timeout=type("Timeout", (OSError,), {}), RequestException=OSError))
-given, made = [], []
+curl = types.SimpleNamespace(exceptions=types.SimpleNamespace(Timeout=type("Timeout", (OSError,), {}), RequestException=type("RequestException", (OSError,), {})))
+given, made, closed, read = [], [], [], []
 
 
 class Session:
     def __init__(self, impersonate):
         made.append(impersonate)
 
-    def get(self, url, timeout):
-        if isinstance(given[0], Exception):
-            raise given[0]
-        return types.SimpleNamespace(status_code=given[0], content=b"{}", headers={"Retry-After": "7"})
+    def get(self, url, timeout, stream):
+        check(stream is True, "read as it comes")
+        answer = given[0](url) if callable(given[0]) else given[0]
+        if isinstance(answer, Exception):
+            raise answer
+        status, chunks = answer if isinstance(answer, tuple) else (answer, [b"{", b"}"])
+        return types.SimpleNamespace(status_code=status, iter_content=lambda: map(taken, chunks), headers={"Retry-After": "7"}, close=lambda: closed.append(1))
+
+
+def taken(chunk):
+    read.append(len(chunk))
+    return chunk
 
 
 curl.Session = Session
 req = types.SimpleNamespace(full_url="https://finance.yahoo.com/xhr/transcript?crumb=x")
 S._yahoo.clear()
 with patch.dict(sys.modules, {"curl_cffi": types.SimpleNamespace(requests=curl)}):
-    for answer, want in ((200, None), (429, urllib.error.HTTPError), (curl.exceptions.Timeout("slow"), TimeoutError), (OSError("no"), urllib.error.URLError)):
+    for answer, want in ((200, None), (429, urllib.error.HTTPError), (curl.exceptions.Timeout("slow"), TimeoutError), (curl.exceptions.RequestException("no"), urllib.error.URLError)):
         given[:] = [answer]
         try:
             check(S._yahoo_open(req, 5).read() == b"{}" and want is None, "a body")
         except (TimeoutError, urllib.error.URLError) as e:
             check(type(e) is want and (answer != 429 or e.headers.get("Retry-After") == "7"), f"{answer!r} as {want}")
-check(made == ["chrome"], "one session")
+check(made == ["chrome"] and len(closed) == 2, f"one session, every answer closed ({made}, {len(closed)})")
+# no more than the limit is read
+read.clear()
+given[:] = [(200, [b"x" * 1024 * 1024] * 50)]
+with patch.dict(sys.modules, {"curl_cffi": types.SimpleNamespace(requests=curl)}):
+    fails("upstream", "a page of 50 MB", S._yahoo_fetch, S.XHR, word="more than the")
+check(sum(read) <= S.YAHOO_MAX + 1024 * 1024, f"stopped at the limit ({sum(read):,})")
+
+
+# many cards when the crumb is refused and the first cookie page is down: renewing it must not wait for places held by those who wait for it
+def site(url):
+    time.sleep(0.02)
+    if "fc.yahoo.com" in url:
+        return curl.exceptions.RequestException("refused")
+    if "getcrumb" in url:
+        return 200, [f"crumb{len(made)}".encode()]
+    return (200, [b'{"ok": 1}']) if "www.yahoo.com" in url or f"crumb=crumb{want}" in url else 401
+
+
+C.reset_runtime_caches()
+S._yahoo.clear()
+S._yahoo.update(crumb="old", session=Session("chrome"))
+want, given[:], got = len(made) + 1, [site], []
+with patch.dict(sys.modules, {"curl_cffi": types.SimpleNamespace(requests=curl)}), patch.object(H, "_RETRY_DELAYS", (0.05,)):
+    cards = [threading.Thread(target=lambda: got.append(S._ask(S.XHR)), daemon=True) for _ in range(6)]
+    start = time.monotonic()
+    for t in cards:
+        t.start()
+    for t in cards:
+        t.join(max(0.0, start + 8 - time.monotonic()))
+check(got == [{"ok": 1}] * 6 and time.monotonic() - start < 5, f"six requests, one renewal ({len(got)} answered in {time.monotonic() - start:.1f} s)")
 S._yahoo.clear()
 with patch.dict(sys.modules, {"curl_cffi": None}):
     fails("unavailable", "curl_cffi not installed", S._yahoo_open, req, 5)

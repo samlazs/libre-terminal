@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import unicodedata
 import urllib.parse
 
 import composite as C
@@ -30,7 +31,8 @@ _ASK = r"(?:questions?|Q\s?&\s?A|Q and A|question[- ]and[- ]answer)\b"
 _OPENS = re.compile(rf"(?i)\bfirst question\b|\bnow (?:be )?(?:begin|start|open|take|move|go|turn|proceed|conduct|happy|ready)\w*\b[^.?!]{{0,90}}\b{_ASK}"
                     rf"|\b(?:ready|happy) to\b[^.?!]{{0,40}}\b{_ASK}|\bopen\w*\b[^.?!]{{0,40}}\b(?:to|for)\b[^.?!]{{0,20}}\b{_ASK}"
                     rf"|\b(?:begin|start)\w*\b[^.?!]{{0,40}}\b{_ASK}|\blet'?s (?:go|move|turn)\b[^.?!]{{0,60}}\b{_ASK}")
-_LATER = re.compile(r"(?i)\b(?:after|before|following|later|then|once|when|will be|there'll)\b")
+_LATER = re.compile(r"(?i)\b(?:after|before|following|followed by|later|then|once|when|will be|there'll)\b")
+_AT_ONCE = re.compile(r"(?i)\bfirst question\b|\bnow\b")
 _SENTENCE = re.compile(r"(?<=[.?!])\s+")
 _ANSWERS = re.compile(r"^([QA])\s*[-\u2013\u2014\ufffd]\s*(?=\S)")          # "Q - Name", "A - Name" of the older transcripts
 
@@ -42,13 +44,15 @@ def _qa_start(parts):
     if marked is not None:
         return marked
     analyst = next((i for i, p in enumerate(parts) if "analyst" in str(p.get("role") or "").lower()), None)
-    opened = None
+    opened, done, whole = [], len(parts[0]["said"]) if parts else 0, sum(len(p["said"]) for p in parts)
     for i, p in enumerate(parts[1:], 1):                                    # the first words announce questions for later
         said = next((s for s in _SENTENCE.split(p["said"]) if _OPENS.search(s) and not _LATER.search(s)), None)
         if said:
-            opened = i if re.search(r"(?i)\bfirst question\b", said) else i + 1
-            break
-    found = min((i for i in (analyst, opened) if i is not None), default=None)
+            opened.append((done / whole, bool(_AT_ONCE.search(said)), i if re.search(r"(?i)\bfirst question\b", said) else i + 1))
+        done += len(p["said"])
+    if len(opened) > 1 and opened[0][0] < 0.05 and not opened[0][1] and opened[1][0] < 0.75:
+        opened.pop(0)                                                       # "we'll open the call to Q&A" in the opening words is the plan of the call
+    found = min((i for i in (analyst, opened[0][2] if opened else None) if i is not None), default=None)
     return found if found and found < len(parts) else None
 
 
@@ -80,11 +84,12 @@ def _from_yahoo(parts):
 
 
 def _from_archive(turns):
-    """Speaker and words only. The file lost some quotes and dashes of older calls: an apostrophe inside a word and a dash between two are put back."""
+    """Speaker and words only. The file lost some quotes and dashes of older calls: an apostrophe inside a word and a dash between two
+    words or two numbers are put back."""
     out = []
     for who, said in turns:
         people = bool(_PEOPLE.match(who))
-        said = re.sub(r"(?<=\w)\ufffd(?=\w)", "\u2019", re.sub(r"(?<= )\ufffd(?= )", "\u2013", said))
+        said = re.sub(r"(?<=\w)\ufffd(?=\w)", "\u2019", re.sub(r"(?<= )\ufffd(?= )|(?<=\d)\ufffd(?=\d)", "\u2013", said))
         said = re.sub(r"\s{2,}", "; ", said) if people else " ".join(said.split())
         mark = _ANSWERS.match(who)
         out.append({"speaker": (who[mark.end():] if mark else who) or None, "said": said, "mark": "people" if people else mark.group(1) if mark else None})
@@ -201,7 +206,7 @@ def _listen(sym):
 
 def _gather(sym, use):
     """(calls, name of the company, first failure) from the sources asked, both at once."""
-    failed, name = [], ""
+    failed = []
 
     def attempt(what, fn, *a):
         try:
@@ -216,17 +221,24 @@ def _gather(sym, use):
         listed, archive = y.result() if y else [], a.result() if a else []
     saved = S.saved(sym) if use != "archive" else {}
     if listed:
-        name = S.company(sym).get("name") or ""
         for c in [c for c in listed if _apart(c["date"], listed[0]["date"]) <= 1][:2]:      # some companies hold two calls on the day
             if (saved.get(c["event"]) or {}).get("updated", -1) < c["updated"] and (rec := attempt("Yahoo Finance's newest transcript", S.yahoo_text, sym, c)):
                 saved[c["event"]] = rec
-    return _merge(listed, saved, archive), name, failed[0] if failed else None
+    return _merge(listed, saved, archive), listed[0]["name"] if listed else "", failed[0] if failed else None
+
+
+_LEGAL = set("the inc incorporated corp corporation company companies co joint stock group holding holdings limited ltd plc sa nv ag se and of".split())
+
+
+def _plain(text):
+    """Lower case without accents, apostrophes and other marks, to look for a name: McDonald's is written three ways."""
+    return re.sub(r"[^a-z0-9 ]", "", unicodedata.normalize("NFKD", text).lower())
 
 
 # ---------------------------------------------------------------- the view
 def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
     """One earnings call, paragraph by paragraph, with the calls that can and cannot be read here."""
-    sym = (C._syms(symbol, 1) or ["AAPL"])[0]
+    sym = re.sub(r"^([A-Z]{1,5})\.([A-C])$", r"\1-\2", (C._syms(symbol, 1) or ["AAPL"])[0])       # BF.B: both sources write BF-B
     use = str(source or "auto").strip().lower()
     if use not in SOURCES:
         raise C.CompositeError(f"Choose a source: {', '.join(SOURCES)}.", kind="input")
@@ -236,19 +248,22 @@ def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
             raise failed
         raise C.CompositeError(f"No earnings call transcript for {sym} from {SOURCES[use]}. Some companies hold no earnings call; for a listing outside the "
                                "U.S. only Yahoo Finance is asked.", kind="not_covered")
-    call = _choose(calls, report)
-    notes, rows, turns, title = [], [], [], _title(call) if call else ""
-    archived = bool(call and not call.get("parts") and call.get("archive"))
-    if archived:
-        turns = S.sure(S.archive_text, sym, call["archive"])
-        if sum(len(said) for _, said in turns) < S.MIN_CHARS:
-            call["archive"], turns = None, []
+    notes, rows, turns = [], [], []
+    for _ in range(4):                                    # the archive has rows of one word: then the next call that fits
+        call = _choose(calls, report)
+        archived = bool(call and not call.get("parts") and call.get("archive"))
+        turns = S.sure(S.archive_text, sym, call["archive"]) if archived else []
+        if not archived or S.long_enough(turns):
+            break
+        call["archive"], turns = None, []
+    title = _title(call) if call else ""
     if turns or (call and call.get("parts")):
         rows, split = _table(_from_archive(turns) if archived else _from_yahoo(call["parts"]))
         if archived:
-            words = " ".join(w for pair in turns for w in pair).lower()
-            first = next((w for w in name.split() if w.lower() != "the"), "").strip(",.").lower()
-            if first and first not in words:
+            words = [w for w in map(_plain, re.split(r"[\s.-]+", name)) if w and w not in _LEGAL]
+            words = [w for w in words if len(w) > 2] or words
+            heard = _plain(" ".join(w for pair in turns for w in pair))
+            if words and not any(w in heard for w in words[:2]):
                 notes.append(f"{name} is not named anywhere in this transcript: it may be an earlier name of the company, or a call of another company filed under {sym}.")
             opening = " ".join(said for _, said in turns[:3])
             if not call["kind"] and (kind := re.search(r"(?i)\bpost[- ]earnings\b[^.]{0,20}\bcall\b|\bpress conference\b", opening)):
@@ -260,11 +275,11 @@ def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
             notes.append("Where the questions start is worked out here from the words that open them; the source does not mark it.")
         same_day = [c for c in calls if c is not call and c.get("event") and not _readable(c) and _apart(c["date"], call["date"]) <= 1]
         if same_day:
-            notes.insert(0, f"Yahoo Finance lists another call of {same_day[0]['date']}, {_title(same_day[0])}, and gives its text to subscribers only.")
+            notes.insert(0, f"Yahoo Finance lists another call of {same_day[0]['date']}, {_title(same_day[0])}" + (": its text could not be read now." if failed else ", and gives its text to subscribers only."))
         if not report and _apart(call["date"], calls[0]["date"]) > NEAR_DAYS:
-            notes.insert(0, f"The newest call, {_title(calls[0])} on {calls[0]['date']}, has no text yet.")
+            notes.insert(0, f"The newest call, {_title(calls[0])} on {calls[0]['date']}, " + ("could not be read now: a source did not answer." if failed else "has no text yet."))
         before = _before(calls, call)               # first: a digest for an AI model keeps the notes, not the lists
-        notes.insert(0, f"{title} call of {call['date']}." + (f" The report before it: {_key(before)}" + ("." if _readable(before) else ", whose text is not available.") if before else ""))
+        notes.insert(0, f"{title} call of {call['date']}." + (f" The report before it: {_key(before)}" + ("." if _readable(before) else ", whose text could not be read now." if failed else ", whose text is not available.") if before else ""))
     elif failed and (call is None or not call.get("archive")):
         raise failed                                       # the source that would have it did not answer: not a gap
     else:
