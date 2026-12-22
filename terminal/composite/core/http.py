@@ -303,21 +303,23 @@ def _parse_json(body: bytes, url: str):
 
 
 class _ShortConnect(urllib.request.HTTPSHandler):
-    """HTTPS whose connection must be up within `limit` seconds; the answer keeps the request's own timeout."""
+    """HTTPS whose server must accept the connection within `limit` seconds; the TLS handshake and the answer keep the
+    request's own timeout (a server that is only slow is not a server that is down)."""
 
     def __init__(self, limit, context):
         super().__init__(context=context)
         self.context = context
 
         class Connection(http.client.HTTPSConnection):
-            def connect(self):
-                full = self.timeout
-                self.timeout = min(limit, full)
-                try:
-                    super().connect()
-                finally:
-                    self.timeout = full
-                self.sock.settimeout(full)
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                opened = self._create_connection
+
+                def accept(address, timeout, *rest):
+                    sock = opened(address, min(limit, timeout), *rest)
+                    sock.settimeout(timeout)
+                    return sock
+                self._create_connection = accept
         self.connection = Connection
 
     def https_open(self, req):

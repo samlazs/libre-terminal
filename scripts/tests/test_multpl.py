@@ -377,15 +377,28 @@ class Sock:
         self.t = t
 
 
-def connected(self):
-    asked.append(self.timeout)
-    self.sock = Sock()
+class Context:
+    """Stands for the TLS context: the handshake must start with the full 20 s, on the context the handler was given."""
+
+    def wrap_socket(self, sock, server_hostname=None):
+        asked.append(("handshake", sock.t, server_hostname))
+        return sock
 
 
-with patch.object(http.client.HTTPSConnection, "connect", connected):
-    conn = H._ShortConnect(3, None).connection("www.multpl.com", timeout=20)
+def accepted(address, timeout, *a, **k):
+    asked.append(timeout)
+    return Sock()
+
+
+with patch.object(socket, "create_connection", accepted), patch.object(http.client.HTTPConnection, "connect", lambda self: setattr(
+        self, "sock", self._create_connection((self.host, self.port), self.timeout, self.source_address))):
+    context = Context()
+    handler = H._ShortConnect(3, context)
+    conn = handler.connection("www.multpl.com", timeout=20, context=context)
     conn.connect()
-check(asked[-1] == 3 and conn.timeout == 20 and conn.sock.t == 20, "3 s to connect, then 20 s for the page")
+check(asked[-2:] == [3, ("handshake", 20, "www.multpl.com")] and conn.timeout == 20, f"3 s to accept, 20 s for the handshake and the page ({asked[-2:]})")
+with patch.object(H._ShortConnect, "do_open", lambda self, cls, req, **k: (cls, k)):
+    check(handler.https_open(None) == (handler.connection, {"context": context}), "the certificate checks of the shared context are kept")
 c.reset_outbound()
 c._cache.clear()
 done("test_multpl")

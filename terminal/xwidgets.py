@@ -474,7 +474,7 @@ def widgets():
            "Fundamentals", ["SEC"], w=20, h=18, raw=True, refetch=3600000, titleParam="fact", titleParam2="group", strip=[PERIOD_STRIP]),
         _w("x_chokepoints", "Chokepoint Monitor", "Ships per day through the world's shipping chokepoints (Hormuz, Bab el-Mandeb, Suez, Cape of Good Hope, Bosporus, Panama, Taiwan Strait...): last 30 days against a year earlier and against Jan-Oct 2023, before the Red Sea attacks.",
            "table", "/x/chokepoint_monitor", [], "Shipping", ["IMF PortWatch"], w=24, h=18, refetch=3600000,
-           cols=[_col("chokepoint", "Chokepoint", "text", pinned="left"), _col("total", "All ships/day", decimalPlaces=1), _pct("total_1y", "vs 1Y ago", "All ships: change against the same 30 days a year earlier."),
+           cols=[_col("chokepoint", "Chokepoint", "text", pinned="left"), _col("total", "All ships/day", decimalPlaces=1), _pct("total_1y", "vs 1Y ago", "All ships: change against the same days a year earlier; blank under 20 matched days."),
                  _pct("total_pre", "vs 2023", "All ships: change against Jan-Oct 2023, before the Red Sea attacks."), _col("tanker", "Tankers/day", decimalPlaces=1),
                  _col("tanker_tonnes", "Est. tanker tonnes/day", tip="IMF PortWatch estimated trade volume in metric tonnes per day, mean of observations in the latest 30 days.", decimalPlaces=0),
                  _col("tonnes_as_of", "Tonnes through", "dateString", "Last date with an estimated tanker volume."),
