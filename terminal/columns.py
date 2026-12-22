@@ -370,6 +370,7 @@ X_UNITS = {
     "x_risk_stats": _RISK,
     "x_peer_risk": _RISK,
     "x_roic_dupont": {"nopat": "ccy mn", "invested_capital": "ccy mn"},          # reporting currency, named under the table
+    "x_capital_alloc": {"buybacks": "ccy mn", "dividends": "ccy mn", "fcf": "ccy mn", "sbc": "ccy mn", "shares": "count"},
     "x_bank_failures": {"assets_mn": "USD mn", "deposits_mn": "USD mn", "est_loss_mn": "USD mn"},
     # per share / whole amounts in the row's own currency column (currency, mcap_currency): blank where the source names none
     "x_earnings_calendar": {"eps_consensus": "row", "eps_actual": "row", "revenue_consensus": "row", "revenue_actual": "row", "market_cap": "row"},

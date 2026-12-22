@@ -199,7 +199,8 @@ DASHBOARDS = [
         # Stage 3 8d: where the multiple sits in its own 3/5/10-year history, and what drives the return on equity
         T("Growth & Ratios", rows=[[X("valuation_bands", 24, 16, title="Valuation bands"), X("roic_dupont", 16, 16)]],
           auto=["equity/fundamental/income_growth", "equity/fundamental/balance_growth", "equity/fundamental/cash_growth", "equity/fundamental/ratios",
-                                    "equity/historical_market_cap", "equity/fundamental/trailing_dividend_yield", "equity/price/performance"]),
+                                    "equity/historical_market_cap", "equity/fundamental/trailing_dividend_yield", "equity/price/performance",
+                                    X("capital_alloc", 40, 12, title="Capital allocation and dilution")]),
         # EE / ANR, earnings day first: the report against the consensus (with the reaction and the next quarter the company
         # guides for), how the consensus is moving, the record of surprises, what analysts did since; everything else in one library
         T("Estimates", rows=[

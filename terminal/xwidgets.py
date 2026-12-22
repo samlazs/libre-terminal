@@ -833,6 +833,21 @@ def _stage3():
                  _col("nopat", "NOPAT (mn)", tip="Operating income x (1 - tax rate), millions of the reporting currency (named under the table).", decimalPlaces=0),
                  _col("invested_capital", "Average invested capital (mn)", tip="Debt (without leases where the source tells them apart) + equity with minority interests - cash, average of the start and the end of the year, millions of the reporting currency.", decimalPlaces=0),
                  _col("roic", "ROIC", tip="NOPAT / average invested capital, percent; blank when that is zero or negative or a line is missing, and for banks and mortgage REITs.", decimalPlaces=1, suffix="%")]),
+        _w("x_capital_alloc", "Capital allocation and dilution", "What a U.S. filer pays out and what it issues, the last twelve months and five fiscal years from its SEC statements: buybacks, dividends, "
+           "free cash flow and stock-based compensation (SBC), and the change of the average diluted share count, net of shares issued and bought back. A line the filing "
+           "does not name is blank, not zero. Banks and mortgage REITs: no free cash flow ratios.",
+           "table", "/x/capital_alloc", SYM, "Valuation", ["SEC"], w=24, h=16, refetch=3600000,
+           cols=[_col("period", "Period", "text", tip="LTM: the last twelve months. FY: a fiscal year.", pinned="left"),
+                 _col("period_ending", "Period end", "text"),
+                 _col("buybacks", "Buybacks (mn)", tip="Cash paid to repurchase common stock, before money raised by issuing shares, millions of the reporting currency.", decimalPlaces=0),
+                 _col("dividends", "Dividends (mn)", tip="Cash dividends paid, preferred ones too where the filing gives one line, millions of the reporting currency.", decimalPlaces=0),
+                 _col("fcf", "FCF (mn)", tip="Free cash flow: operating cash flow - capital expenditure, millions of the reporting currency.", decimalPlaces=0),
+                 _col("returned_fcf", "Returned / FCF", tip="(Buybacks + dividends) / free cash flow, percent. Above 100%: paid from cash or debt too.", decimalPlaces=1, suffix="%"),
+                 _col("sbc", "SBC (mn)", tip="Stock-based compensation, a noncash cost, millions of the reporting currency.", decimalPlaces=0),
+                 _col("sbc_revenue", "SBC / revenue", tip="Stock-based compensation / revenue, percent.", decimalPlaces=1, suffix="%"),
+                 _col("sbc_fcf", "SBC / FCF", tip="Stock-based compensation / free cash flow, percent.", decimalPlaces=1, suffix="%"),
+                 _col("shares", "Diluted shares (mn)", tip="Average diluted shares of the period, millions, restated for later stock splits.", decimalPlaces=0),
+                 _col("shares_yoy", "Shares YoY", tip="Change of the average diluted shares on the same period a year earlier, percent. Below 0: fewer shares.", decimalPlaces=1, suffix="%")]),
     ]
 
 

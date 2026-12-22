@@ -490,6 +490,18 @@ _contract.COLUMNS["segments"] = {
 }
 _contract.COLUMNS["segment_chart"] = {"value": ("ccy", "millions of the answer's currency, or a fraction for share and margin, see the row's unit")}
 
+# Buybacks, dividends, stock-based compensation and the share count from a U.S. filer's statements (composite/equity/capital_alloc.py)
+LATE_VIEWS["capital_alloc"] = ("composite.equity.capital_alloc", "capital_alloc")
+ROUTES["capital_alloc"] = _late(*LATE_VIEWS["capital_alloc"])
+_contract.COVERAGE["capital_alloc"] = "us_only"
+_contract.COLUMNS["capital_alloc"] = {
+    "buybacks": ("ccy", "millions of the reporting currency paid to repurchase common stock, before share issuance"), "dividends": ("ccy", "millions of the reporting currency, paid in cash"),
+    "fcf": ("ccy", "operating cash flow - capital expenditure, millions of the reporting currency"), "returned_fcf": ("pct", "(buybacks + dividends) / free cash flow"),
+    "sbc": ("ccy", "stock-based compensation, millions of the reporting currency"), "sbc_revenue": ("pct", "stock-based compensation / revenue"),
+    "sbc_fcf": ("pct", "stock-based compensation / free cash flow"), "shares": ("count", "millions, average diluted shares, restated for later splits"),
+    "shares_yoy": ("pct", "change of the average diluted shares on the same period a year earlier"),
+}
+
 # Form 13F: one manager's positions against the quarter before; all managers' holdings of a stock (composite/equity/holdings_13f.py)
 F13_VIEWS = {v: ("composite.equity.holdings_13f", v) for v in ("filer_13f", "holders_13f")}
 LATE_VIEWS.update(F13_VIEWS)
