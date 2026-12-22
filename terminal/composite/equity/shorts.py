@@ -111,7 +111,7 @@ def short_interest_chart(symbol="AAPL"):
                     f"{sym} · twice monthly · settlement date")
 
 
-def _files(page):
+def _files(page, n=4):
     # Restrict links to the SEC's own archive, deduplicate and sort independently of page order.
     urls = {}
     for href in re.findall(r"""(?i)href\s*=\s*['"]([^'"]+)['"]""", page):
@@ -121,7 +121,7 @@ def _files(page):
             urls[match[1]] = url.geturl()
     if len(urls) < 4:
         raise C.CompositeError("SEC did not list four recent fails-to-deliver files.", kind="upstream")
-    return [urls[key] for key in sorted(urls, reverse=True)[:4]]
+    return [urls[key] for key in sorted(urls, reverse=True)[:n]]
 
 
 def _read_half(raw, index):

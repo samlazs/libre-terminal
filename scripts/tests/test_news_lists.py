@@ -109,6 +109,9 @@ fresh()
 out, _ = ask("RY.TO", own={"RY.TO": [story("Rayonier Advanced Materials reports results"), story("Royal Bank of Canada raises its dividend")]})
 check(list(titles(out)) == ["Royal Bank of Canada raises its dividend"], "Yahoo's RY.TO feed: no Rayonier")
 fresh()
+out, _ = ask("TM", official={"TM": [story("TM · Notice Concerning Retirement of Treasury Shares · Form 6-K", 1, feed="sec_8k")]})
+check(len(out["results"]) == 1, "a filing on the retirement of shares is no retirement advice")
+fresh()
 out, _ = ask("ON,AAPL", official={"ON": [story("ON files Form 8-K: results of operations", 1, feed="sec_8k")]})
 check(titles(out) == {"ON files Form 8-K: results of operations": ["ON"]} and out["results"][0]["match_kind"] == "exact" and out["results"][0]["tag"] == "Official",
       "an issuer's own filing counts even for a word ticker")
@@ -388,7 +391,7 @@ before = {p for p in TMP_LOCAL.rglob("*") if p.is_file()}
 with patch.object(C, "_transport", side_effect=transport), patch.dict("sys.modules", {"yfinance": None}), redirect_stderr(text), redirect_stdout(text):
     out = C.dispatch("news", {"symbols": ",".join(LIST), "mode": "top"}, fn=L.list_news)
 check(titles(out).get("Nvidia wins an order") == ["NVDA"] and out["partial"], "the answer stands while Google, TMX and one SEC file are down")
-check(titles(out).get("CORZ files Form 8-K: results of operations (earnings release)") == ["CORZ"], "a filing read at the SEC")
+check(titles(out).get("CORZ · Results of operations (earnings release) · 8-K Item 2.02") == ["CORZ"], "a filing read at the SEC")
 identity = {s: [re.escape(s), re.escape(urllib.parse.quote(s, safe=""))] + [re.escape(n) for n in news.aliases_from_name(NAMES.get(s, ""))[:1]]
             + ([str(CIK[s]), f"CIK{CIK[s]:010d}[.]json"] if s in CIK else []) + (['"RY"'] if s == "RY.TO" else []) for s in LIST}
 

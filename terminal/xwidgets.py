@@ -1,5 +1,7 @@
 """Widget definitions for the Terminal's own composite views (same schema the OpenBB backends use)."""
 
+import datetime
+
 import cds
 import columns
 import cryptovol
@@ -10,7 +12,7 @@ import multpl
 import news
 import policy_path
 from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, CURVE_SHORT, DAILY_10Y, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
-from composite.equity import fundamental_chart, revisions, scatter
+from composite.equity import fundamental_chart, revisions, scatter, statement_fx
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
@@ -78,7 +80,9 @@ def _yld(field, name, tip):
 
 
 CLICK_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "symbol", "valueField": "symbol"}}}
+CLICK_TICKER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "symbol", "valueField": "ticker"}}}
 OPEN_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "__open", "valueField": "symbol"}}}
+OPEN_TICKER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "__open", "valueField": "ticker"}}}
 CLICK_COUNTRY ={"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "country", "valueField": "key"}}}
 CLICK_REPORT = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "report", "valueField": "date"}}}
 # which earnings report the scorecard and the release show: the latest, or one picked from the company's own list
@@ -610,7 +614,7 @@ def widgets():
         _w("x_earnings_calendar", "Earnings Calendar", "Company earnings reports, soonest first and the largest companies first each day "
            "(market caps compared within one currency, U.S. dollars first): "
            "EPS and revenue against the consensus (green: beat, red: miss, as Investing.com rates them), the surprise, reporting time and "
-           "market cap. From Investing.com; Nasdaq (U.S. listings) when it does not answer. Investing.com leaves out some small caps on "
+           "market cap; for the largest U.S. reports of the last 7 days, the results filing at the SEC (8-K) and its release. From Investing.com; Nasdaq (U.S. listings) when it does not answer. Investing.com leaves out some small caps on "
            "light days, and dates far ahead are projections.",
            "table", "/x/earnings_calendar",
            [_p("country", "Countries", "United States", "Countries, comma-separated (e.g. United States, Japan); all = every country."),
@@ -634,6 +638,10 @@ def widgets():
                  _col("revenue_actual", "Revenue", tip="Reported revenue. Green: beat, red: miss (Investing.com's rating).",
                       renderFn="textClass", renderFnParams={"field": "revenue_result", "classes": {"Beat": "pos", "Miss": "neg"}}),
                  _pct("revenue_surprise", "Rev. surprise", "(Reported - consensus) / |consensus|.", heat=False),
+                 _col("sec_filed", "8-K filed", "dateString", "Day the company filed its results with the SEC (Form 8-K, item 2.02): the filing day, not the hour of the "
+                      "release. Looked for on the 40 largest U.S. reports of the last 7 days among the days shown; blank elsewhere, and for foreign companies, which file no 8-K."),
+                 _col("release_url", "Release", "text", "The earnings release filed with that 8-K (exhibit 99.1 or 99). Its GAAP figures can differ from the EPS "
+                      "shown here, which is the source's and often adjusted.", linkLabel="EX-99"),
                  _col("currency", "Ccy", "text", "Currency of EPS and revenue, only where checked (Japanese listings: JPY). Blank: the "
                       "source names none (U.S. listings are mostly in USD, but not all; see the note)."),
                  _col("market_cap", "Market cap", tip="Market capitalisation in Cap ccy (USD for U.S. listings, JPY for Japanese ones; "
@@ -660,7 +668,10 @@ def widgets():
     out.extend(_bis())
     out.extend(_imf())
     out.extend(_customs())
+    out.extend(_segments())
+    out.extend(_form_13f())
     out.extend(_sec_events())
+    out.extend(_offerings())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
@@ -682,14 +693,19 @@ def _financials():
     """The three statements from /x/financials: SEC filings for U.S. filers (Yahoo elsewhere), fiscal years beside LTM / MRQ."""
     return [
         _w(wid, name, f"{name} as filed: SEC 10-K / 10-Q figures for U.S. filers, Yahoo Finance for listings elsewhere, in the "
-           f"reporting currency with its accounting standard when the filing declares it. Annual view: the fiscal years with {extra}.",
+           f"reporting currency with its accounting standard when the filing declares it, or translated into USD, EUR, GBP or JPY. "
+           f"Annual view: the fiscal years with {extra}.",
            "table", "/x/financials",
            SYM + [{"paramName": "statement", "value": st, "show": False},
                   _p("period", "Period", "annual", "Fiscal years (with LTM / MRQ) or quarters.",
                      options=[{"label": "Annual", "value": "annual"}, {"label": "Quarterly", "value": "quarter"}]),
+                  _p("currency", "Currency", "reported", "As reported, or translated at the "
+                     + ("rate of each balance sheet date" if st == "balance" else "average rate of each period") + " (ECB reference rates).",
+                     options=[{"label": c if c.isupper() else "Reported", "value": c} for c in statement_fx.CHOICES]),
                   {"paramName": "source", "label": "Source", "value": "auto", "type": "text", "optional": True, "show": False,
                    "options": FIN_SOURCES["options"]}],
-           "Financials", ["SEC", "Yahoo Finance"], w=40, h=18, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES)
+           "Financials", ["SEC", "Yahoo Finance"], w=40, h=18, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES,
+           strip=[{"param": "currency", "kind": "param"}])
         for wid, st, name, extra in FIN_STATEMENTS]
 
 
@@ -799,7 +815,8 @@ def _stage3():
            "Rates", ["Yahoo Finance", "Bundesbank", "FRED"], w=22, h=16, raw=True, refetch=3600000, dynamicSource=True),
         _w("x_valuation_bands", "Valuation bands", "P/E (TTM), EV/EBITDA (TTM), EV/Sales (TTM), P/S (TTM) or P/B on daily closes over 3, 5 or 10 years, with the median and 10th-90th "
            "percentile band and today's percentile (historical multiples & ADR/share-class scaling). U.S. filers: SEC figures, each counted from its filing date (or deadline if earlier). "
-           "Others: Yahoo annual statements, each year from 90 days after its end.",
+           "Others: Yahoo annual statements, each year from 90 days after its end. Dashed: the median of the same multiple today over the "
+           "company's peers (Comparable companies, three or more), a current level and not their history.",
            "chart", "/x/valuation_bands", SYM + [_p("measure", "Multiple", "pe", "Which multiple (banks: P/E, P/S and P/B only).", typ="tabs", options=valuation.OPTIONS),
                                                  _p("years", "Window", "5", "Look-back window in years.", typ="tabs", options=valuation.WINDOW_OPTIONS)],
            "Valuation", ["SEC", "Yahoo Finance"], w=24, h=16, raw=True, refetch=3600000, dynamicSource=True, strip=[VIEW_STRIP | {"param": "measure"}, VIEW_STRIP | {"param": "years"}]),
@@ -816,6 +833,21 @@ def _stage3():
                  _col("nopat", "NOPAT (mn)", tip="Operating income x (1 - tax rate), millions of the reporting currency (named under the table).", decimalPlaces=0),
                  _col("invested_capital", "Average invested capital (mn)", tip="Debt (without leases where the source tells them apart) + equity with minority interests - cash, average of the start and the end of the year, millions of the reporting currency.", decimalPlaces=0),
                  _col("roic", "ROIC", tip="NOPAT / average invested capital, percent; blank when that is zero or negative or a line is missing, and for banks and mortgage REITs.", decimalPlaces=1, suffix="%")]),
+        _w("x_capital_alloc", "Capital allocation and dilution", "What a U.S. filer pays out and what it issues, the last twelve months and five fiscal years from its SEC statements: buybacks, dividends, "
+           "free cash flow and stock-based compensation (SBC), and the change of the average diluted share count, net of shares issued and bought back. A line the filing "
+           "does not name is blank, not zero. Banks and mortgage REITs: no free cash flow ratios.",
+           "table", "/x/capital_alloc", SYM, "Valuation", ["SEC", "Yahoo Finance"], w=24, h=16, refetch=3600000, dynamicSource=True,
+           cols=[_col("period", "Period", "text", tip="LTM: the last twelve months. FY: a fiscal year.", pinned="left"),
+                 _col("period_ending", "Period end", "text"),
+                 _col("buybacks", "Buybacks (mn)", tip="Cash paid to repurchase common stock, before money raised by issuing shares, millions of the reporting currency.", decimalPlaces=1),
+                 _col("dividends", "Dividends (mn)", tip="Cash dividends paid, preferred ones too where the filing gives one line, millions of the reporting currency.", decimalPlaces=1),
+                 _col("fcf", "FCF (mn)", tip="Free cash flow: operating cash flow - capital expenditure, millions of the reporting currency.", decimalPlaces=1),
+                 _col("returned_fcf", "Returned / FCF", tip="(Buybacks + dividends) / free cash flow, percent. Above 100%: paid from cash or debt too.", decimalPlaces=1, suffix="%"),
+                 _col("sbc", "SBC (mn)", tip="Stock-based compensation, a noncash cost, millions of the reporting currency.", decimalPlaces=1),
+                 _col("sbc_revenue", "SBC / revenue", tip="Stock-based compensation / revenue, percent.", decimalPlaces=1, suffix="%"),
+                 _col("sbc_fcf", "SBC / FCF", tip="Stock-based compensation / free cash flow, percent.", decimalPlaces=1, suffix="%"),
+                 _col("shares", "Diluted shares (mn)", tip="Average diluted shares of the period, millions, restated for later stock splits.", decimalPlaces=0),
+                 _col("shares_yoy", "Shares YoY", tip="Change of the average diluted shares on the same period a year earlier, percent. Below 0: fewer shares.", decimalPlaces=1, suffix="%")]),
     ]
 
 
@@ -1115,14 +1147,145 @@ def _imf():
     ]
 
 
+def _segments():
+    """Company > Financials: revenue and profit by segment, place and product (composite/equity/segments.py)."""
+    from composite.equity import segments as sg     # imported late: the module imports composite
+    year = datetime.date.today().year
+    by = _p("by", "Breakdown", "segment", "By business segment, by place, or by product and service.", typ="tabs",
+            options=[{"label": v, "value": k} for k, v in sg.BY.items()])
+    strip = [{"param": "by", "kind": "param"}]
+    return [
+        _w("x_segments", "Segments: revenue, share, profit and margin (SEC)", "Revenue by business segment, place or product over five fiscal years, with "
+           "each part's share and, for segments, the company's own profit measure and margin. Read from the tagged figures of 10-K, 20-F and 40-F "
+           "reports and tied to the revenue of the income statement: what the rows leave is shown as Other. After a reorganisation the older years "
+           "stand in rows of their own. U.S. SEC filers only.",
+           "table", "/x/segments", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."), by],
+           "Financials", ["SEC EDGAR"], w=40, h=20, refetch=3600000, strip=strip,
+           cols=[_col("segment", "Segment", "text", "The company's own name for it. \"As reported to FY2022\": known only from an older report, on another basis.", pinned="left"),
+                 # one column for each year a report can give; the page leaves out those without figures
+                 *(_col(f"FY{y}", f"FY{y}", tip="Fiscal year, as the company numbers it. Amounts in millions of the reporting currency.", unit="row")
+                   for y in range(year + 1, year - 8, -1)),
+                 _col("yoy", "YoY", tip="Latest fiscal year against the one before; share and margin in percentage points.", renderFn="greenRed", unit="row"),
+                 _col("measure", "Measure", "text", hide=True), _col("unit", "Unit", "text", hide=True)]),
+        _w("x_segment_chart", "Segment history (SEC)", "The segments, places or products of the table above as bars by fiscal year: revenue, share of revenue, "
+           "segment profit, or segment margin. U.S. SEC filers only.",
+           "chart", "/x/segment_chart", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."), by,
+                                         _p("measure", "Measure", "revenue", "Profit and margin are reported by segment only.",
+                                            options=[{"label": v, "value": k} for k, v in sg.MEASURES.items()])],
+           "Financials", ["SEC EDGAR"], w=40, h=18, raw=True, refetch=3600000, strip=[*strip, {"param": "measure", "kind": "param"}],
+           cols=[_col("date", "Fiscal year end", "dateString", pinned="left"), _col("fiscal_year", "Fiscal year", "text"), _col("segment", "Segment", "text"),
+                 _col("value", "Value", tip="Millions of the reporting currency, or a fraction (0.05 = 5%): see Unit.", unit="row"), _col("unit", "Unit", "text")]),
+    ]
+
+
+def _form_13f():
+    """Form 13F: a manager's positions against the quarter before, and all managers' holdings of a stock (composite/equity/holdings_13f.py)."""
+    from composite.equity import holdings_13f as hf     # imported late: the module imports composite
+    pct = dict(formatterFn="normalizedPercent")
+    mn = dict(decimalPlaces=1, prefix="$", suffix=" mn", unit="USD mn")
+    return [
+        _w("x_filer_13f", "Superinvestor positions (Form 13F)", "What a large manager held at the latest quarter end against the quarter before: new, added, "
+           "trimmed and exited positions, with the change in shares and in weight. Read from the Form 13F reports on SEC EDGAR, amendments applied, share "
+           "counts restated for stock splits. Reports arrive up to 45 days after the quarter end and show long U.S. positions only: no short sales, "
+           "cash or foreign listings.",
+           "table", "/x/filer_13f",
+           [_p("filer", "Manager", "0001067983", "Managers with a concentrated or closely followed portfolio.", options=[{"label": n, "value": c} for c, n in hf.FILERS.items()]),
+            _p("change", "Show", "all", "All positions, or those that changed in the quarter.", options=[{"label": n, "value": k} for k, n in hf.CHANGES.items()]),
+            _p("cik", "Other manager (CIK)", "", "The SEC number of any other manager that files Form 13F; it replaces the choice above.")],
+           "Lookup & Reference", ["SEC EDGAR"], w=40, h=22, refetch=3600000, strip=[{"param": "change", "kind": "param"}],
+           cols=[_col("issuer", "Issuer", "text", "Name of the company as the manager wrote it.", pinned="left"),
+                 _col("ticker", "Ticker", "text", "From the SEC's list of CUSIP numbers and tickers; blank when it has none.", **CLICK_TICKER),
+                 _col("status", "Change", "text", "Against the quarter before, after splits: New, Added, Trimmed, Unchanged or Exited."),
+                 _col("type", "Type", "text", "Stock, Note (convertible), or a Put or Call: options are rows of their own and show the underlying shares."),
+                 _col("shares", "Shares", tip="At the quarter end. Notes: principal amount in USD.", formatterFn="int", unit="count"),
+                 _col("shares_prev", "Previous", tip="Shares a quarter earlier, restated for a split since.", formatterFn="int", unit="count"),
+                 _col("shares_chg", "Shares chg", tip="Change in shares, percent. Blank for new positions.", renderFn="greenRed", **pct),
+                 _col("value_mn", "Value", tip="As reported at the quarter end, USD millions.", **mn),
+                 _col("weight", "Weight", tip="Value / all stock and notes reported. Blank for options.", **pct),
+                 _col("weight_chg", "Weight chg", tip="Change in weight, percentage points. It moves with prices too.", decimalPlaces=2, suffix=" pp", renderFn="greenRed"),
+                 _col("price", "Price", tip="Value / shares at the quarter end, USD: not the price paid.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("value_prev_mn", "Previous value", tip="Value a quarter earlier, USD millions.", hide=True, **mn),
+                 _col("class", "Class", "text", "Class of the security as written.", hide=True), _col("cusip", "CUSIP", "text", hide=True)]),
+        _w("x_holders_13f", "Institutional holders by quarter (Form 13F)", "How many managers hold the stock and how many shares they report together, over "
+           "the last eight quarter ends, with the shares under their call and put positions. Counted from the SEC's data sets of all Form 13F reports. "
+           "Several managers can report the same shares, so the total can pass the float. The first view reads one large SEC file per quarter and can "
+           "need a few refreshes to complete. U.S. listings only.",
+           "chart", "/x/holders_13f", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing.")], "Fundamentals", ["SEC"], w=40, h=18, raw=True, refetch=3600000,
+           cols=[_col("date", "Quarter end", "dateString", pinned="left"),
+                 _col("holders", "Managers", tip="Managers with a long stock position.", formatterFn="int", unit="count"),
+                 _col("holders_chg", "Managers chg", tip="Against the quarter before.", formatterFn="int", unit="count", renderFn="greenRed"),
+                 _col("shares_mn", "Shares (mn)", tip="Shares reported, restated for later splits.", decimalPlaces=1, unit="count"),
+                 _col("shares_chg", "Shares chg", tip="Against the quarter before.", renderFn="greenRed", **pct),
+                 _col("value_bn", "Value", tip="Shares x price, USD billions.", decimalPlaces=1, prefix="$", suffix=" bn", unit="USD bn"),
+                 _col("price", "Price", tip="Median value per share the managers report, restated for later splits.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("calls_mn", "Calls (mn)", tip="Shares under call options reported, millions.", decimalPlaces=1, unit="count"),
+                 _col("puts_mn", "Puts (mn)", tip="Shares under put options reported, millions.", decimalPlaces=1, unit="count"),
+                 _col("put_call", "Put/call", tip="Puts / calls, in underlying shares.", decimalPlaces=2, unit="ratio")]),
+    ]
+
+
+def _offerings():
+    """Prospectus supplements and late-filing notices from EDGAR full-text search (composite/equity/offerings.py)."""
+    from composite.equity import deals_activism as da, offerings as of        # imported late: the modules import composite
+    link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")
+    acc = _col("accession", "Accession", "text", "The filing's number on SEC EDGAR.", hide=True)
+    return [
+        _w("x_offerings", "Registered offerings (424B5, 424B2)", "Prospectus supplements filed with the SEC in the last days: shares, corporate debt, "
+           "asset-backed deals and structured notes, each under its own type. The type and the securities are read from the cover page of each filing. "
+           "A filing is an offer, not a completed sale. Some 2,000 structured notes a week are left out unless picked.",
+           "table", "/x/offerings",
+           [_p("kind", "Type", "offers", "Which offerings to list.", options=[{"label": n, "value": k} for k, n in of.KINDS.items()]),
+            _p("days", "Days", "7", "How many days back.", options=[{"label": f"{d} days", "value": d} for d in of.DAY_OPTIONS])],
+           "Calendars", ["SEC EDGAR"], w=40, h=18, refetch=1800000, strip=[{"param": "kind", "kind": "param"}, {"param": "days", "kind": "param"}],
+           cols=[_col("filing_date", "Filed", "dateString", "Day the prospectus supplement was filed.", pinned="left"),
+                 _col("ticker", "Ticker", "text", "A ticker of the issuer or its parent; blank when EDGAR lists none.", **OPEN_TICKER),
+                 _col("issuer", "Issuer", "text", "The registrants, as EDGAR names them."),
+                 _col("type", "Type", "text", "Equity, Preferred, Debt, Convertible debt, Asset-backed or Structured notes."),
+                 _col("security", "Securities offered", "text", "As printed on the cover page. A preliminary prospectus can leave amounts and rates blank."),
+                 _col("method", "Method", "text", "At the market: sold over time at market prices. Sale by holders: the company receives nothing from their part."),
+                 _col("stage", "Stage", "text", "Preliminary (terms not set yet) or Final."),
+                 _col("form", "Form", "text"), link, acc]),
+        _w("x_late_filings", "Late-filing notices (NT 10-K, NT 10-Q)", "Companies that told the SEC an annual or quarterly report will be late, and the report filed since "
+           "for the same period. Days run from the notice to the report, or to today while none is found. The list does not say whether a company is within "
+           "the extra time the rule gives.",
+           "table", "/x/late_filings",
+           [_p("days", "Window", "30", "Notices filed in the last days.", options=[{"label": f"{d} days", "value": d} for d in of.LATE_DAYS]),
+            _p("show", "Show", "all", "All notices, or by whether a report followed.", options=[{"label": n, "value": k} for k, n in of.LATE_SHOW.items()])],
+           "Filings", ["SEC EDGAR"], w=40, h=16, refetch=3600000, strip=[{"param": "days", "kind": "param"}, {"param": "show", "kind": "param"}],
+           cols=[_col("filing_date", "Notice filed", "dateString", "Day the notice was filed.", pinned="left"),
+                 _col("ticker", "Ticker", "text", "Blank when EDGAR lists none.", **CLICK_TICKER), _col("company", "Company", "text"),
+                 _col("form", "Form", "text", "NT 10-K: annual report. NT 10-Q: quarterly report."),
+                 _col("period", "Period end", "dateString", "End of the period the late report covers, as the notice names it."),
+                 _col("status", "Status", "text", "Whether a report for that period is in EDGAR's index."),
+                 _col("days", "Days", tip="Calendar days from the notice to the report, or to today while none is found.", formatterFn="int", unit="count"),
+                 _col("report_date", "Report filed", "dateString", "Day the report was filed."),
+                 _col("report_url", "Report", "text", "The report on SEC EDGAR.", linkLabel="Report"),
+                 dict(link, headerName="Notice"), _col("note", "Note", "text")]),
+        _w("x_deals_activism", "Deal and activist filings", "Tender offers, merger proxies, target responses and proxy material filed by someone other than the company, "
+           "of all companies that file with the SEC, newest first. Names, forms and links only: no price is read, and a filing is not a completed deal. "
+           "Merger communications (Form 425), more than all the others together, are left out unless picked.",
+           "table", "/x/deals_activism",
+           [_p("kind", "Type", "all", "Which filings to list.", options=[{"label": n, "value": k} for k, n in da.KINDS.items()]),
+            _p("days", "Window", "30", "Filings of the last days.", options=[{"label": f"{d} days", "value": d} for d in da.DAY_OPTIONS])],
+           "Filings", ["SEC EDGAR"], w=40, h=18, refetch=1800000, strip=[{"param": "kind", "kind": "param"}, {"param": "days", "kind": "param"}],
+           cols=[_col("filing_date", "Filed", "dateString", "Day the document was filed.", pinned="left"),
+                 _col("ticker", "Ticker", "text", "Of the company the filing is about; blank when EDGAR lists none.", **CLICK_TICKER),
+                 _col("company", "Company", "text", "The company the filing is about: the target of an offer, the one whose holders vote."),
+                 _col("type", "Type", "text", "Tender offer: SC TO-T, by a third party. Merger proxy: PREM14A or DEFM14A, for a vote on a merger or sale. Target's response: "
+                      "SC 14D9. Outside proxy material: DFAN14A, from an activist holder or a bidder. Merger communication: 425."),
+                 _col("filed_by", "Filed by", "text", "The bidder, holder or other party that filed it, or the company itself."),
+                 _col("form", "Form", "text", "/A is an amendment."), link, acc]),
+    ]
+
+
 def _sec_events():
-    """SEC EDGAR ownership feeds (composite/equity/sec_events.py): market-wide insider buys and a company's 13D/13G filings."""
+    """SEC EDGAR ownership feeds (composite/equity/sec_events.py): market-wide insider buys, a company's 13D/13G filings and proposed sales."""
     link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")
     return [
-        _w("x_insider_buys", "Latest insider buys (Form 4)", "Open-market purchases by officers, directors and 10% owners across all "
-           "SEC issuers (Form 4 transaction code P), from the EDGAR daily index of the latest filing days, newest first. Value = shares "
+        _w("x_insider_buys", "Latest insider buys (Form 4)", "Open-market or private purchases by officers, directors and 10% owners across all "
+           "SEC issuers (Form 4 transaction code P covers both), from the EDGAR daily index of the latest filing days, newest first. Value = shares "
            "x price summed over the filing's purchase lots. Grants, option exercises and sales are left out. A day's filings are read "
-           "a few hundred at a time (SEC fair access), so the first view of a new day can be partial until the next refresh.",
+           "a few hundred at a time (SEC fair access), so the first views of a new day are partial: the note says how much is read, and each refresh goes on.",
            "table", "/x/insider_buys",
            [_p("min_value", "Min value", "100000", "Smallest purchase value shown, USD.",
                options=[{"label": lbl, "value": v} for lbl, v in (("All", "0"), ("$100k+", "100000"), ("$250k+", "250000"), ("$1M+", "1000000"))]),
@@ -1131,7 +1294,7 @@ def _sec_events():
            "Movers", ["SEC EDGAR"], w=40, h=16, refetch=900000, strip=[{"param": "min_value", "kind": "param"}, {"param": "days", "kind": "param"}],
            cols=[_col("filing_date", "Filed", "dateString", "Day the Form 4 was filed (EDGAR daily index).", pinned="left"),
                  _col("trade_date", "Trade date", "dateString", "Latest purchase date in the filing."),
-                 _col("ticker", "Ticker", "text", "Issuer's trading symbol as filed.", **CLICK_SYMBOL),
+                 _col("ticker", "Ticker", "text", "Issuer's trading symbol as filed.", **CLICK_TICKER),
                  _col("issuer", "Issuer", "text"), _col("insider", "Insider", "text", "Reporting owner(s) as filed."),
                  _col("role", "Role", "text", "Officer title, Director, 10% owner or Other, as filed."),
                  _col("shares", "Shares", tip="Shares bought (code P lots summed).", formatterFn="int", unit="count"),
@@ -1154,6 +1317,24 @@ def _sec_events():
                  _col("shares", "Shares", tip="Aggregate shares reported on the cover page.", formatterFn="int", unit="count"),
                  _col("event_date", "Event date", "dateString", "Date of the event that required the filing.", hide=True),
                  _col("note", "Note", "text", "Why a figure is blank."), link]),
+        _w("x_form_144", "Proposed insider sales (Form 144)", "Notices of proposed sale by officers, directors, large holders and other affiliates over the last "
+           "twelve months, newest first, from SEC EDGAR. A notice is filed when the sell order is placed or before: it is an intention, not a confirmed "
+           "sale. A 10b5-1 plan date means the sale follows a trading plan adopted on that day. U.S. SEC filers only.",
+           "table", "/x/form_144", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer.")],
+           "Fundamentals", ["SEC EDGAR"], w=40, h=16, refetch=3600000,
+           cols=[_col("filing_date", "Filed", "dateString", "Day the notice was filed.", pinned="left"),
+                 _col("sale_date", "Approx. sale", "dateString", "Approximate date of the proposed sale, as stated."),
+                 _col("seller", "Seller", "text", "Person or entity for whose account the shares are to be sold."),
+                 _col("relationship", "Relationship", "text", "Relationship to the company, as stated."),
+                 _col("shares", "Proposed shares", tip="Shares to be sold, as stated in the notice.", formatterFn="int", unit="count"),
+                 _col("value_usd", "Proposed value", tip="Market value of those shares as stated in the notice, USD.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("price", "Price", tip="Stated value / shares, USD: not a sale price.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("sold_3m", "Sold in 3 months", tip="Shares the notice lists as sold in the three months before it, by the seller and related persons (family, trusts), all share classes together.", formatterFn="int", unit="count"),
+                 _col("plan_date", "10b5-1 plan", "dateString", "Adoption date of the trading plan; blank when the notice names none."),
+                 _col("acquired_by", "Acquired by", "text", "How the shares were acquired, as stated."),
+                 _col("pct_out", "% of shares", tip="Proposed shares / shares outstanding stated in the notice.", decimalPlaces=4, suffix="%", hide=True),
+                 _col("security", "Security", "text", "Share class, as stated."), _col("broker", "Broker", "text", hide=True),
+                 _col("form", "Form", "text", "144, or 144/A for a correction: the notice it replaces is left out."), link]),
     ]
 
 

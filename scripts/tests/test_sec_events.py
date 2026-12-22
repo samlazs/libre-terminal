@@ -11,6 +11,8 @@
 Filing day 2026-12-03: F  3,000 at 100.00 -> 300,000.
 /x/schedule_13d (AAPL): SCHEDULE 13G 7.48% / 1,099,168,953 shares (item 4); SCHEDULE 13D/A with two joint filers, 27.93% and
   10.00% (the larger stake is the group's); SC 13G/A (before December 2024) gives the filer from the header, % blank with a note.
+/x/form_144 (AAPL): Khan proposes 1,000 shares worth 250,000 of 50,000,000 outstanding -> 250.00 a share, 0.002%; sold 400 + 600 = 1,000 in three months.
+  Two classes in one notice are two rows (2,000 for 100,000 = 50.00; 10 for 30 = 3.00). A notice of Apple selling another company's stock is left out.
 """
 
 import json
@@ -71,7 +73,7 @@ DOCS = {
                                   owner="Big Holder", rel="<isDirector>1</isDirector><isTenPercentOwner>1</isTenPercentOwner>",
                                   ticker="big", issuer="Big Holdings Inc"),
     "0000000003-26-000003": form4([("S", "7000", "55.00", "2026-12-03")]),
-    "0000000004-26-000004": form4([("P", "50", "20.00", "2026-12-03")], ticker="TNY"),
+    "0000000004-26-000004": form4([("P", "50", "20.00", "2026-12-03")], ticker="n/a"),
     "0000000005-26-000005": form4([("P", "1000", None, "2026-12-03")], ticker="NOP"),
     "0000000006-26-000006": form4([("P", "3000", "100.00", "2026-12-02")], ticker="OLD"),
 }
@@ -90,7 +92,7 @@ ROUTES4 = {r"daily-index/\d{4}/QTR\d/index\.json": LISTING, r"form\.20261204\.id
 
 def clear_disk():
     if C.CACHE_DIR.exists():
-        for pat in ("sec_form4_*.json", "sec_13dg_*.json", "sec_company_tickers.json", "sec_submissions_*.json"):
+        for pat in ("sec_form4_*.json", "sec_13dg_*.json", "sec_144_*.json", "sec_company_tickers.json", "sec_submissions_*.json"):
             for f in C.CACHE_DIR.glob(pat):
                 f.unlink()
 
@@ -148,7 +150,7 @@ try:
 
     # ---- saved per day: a second request reads no Form 4 again; min_value 0 shows the small buy
     out, rec = run("insider_buys", {"min_value": "0"}, ROUTES4, disk=False)
-    check([r["ticker"] for r in out["results"]] == ["ABC", "BIG", "TNY"] and not any(u.endswith(".txt") for u in rec.urls),
+    check([r["ticker"] for r in out["results"]] == ["ABC", "BIG", None] and not any(u.endswith(".txt") for u in rec.urls),
           f"min_value 0 from the saved day, no document read again ({[r['ticker'] for r in out['results']]})")
 
     # ---- two filing days
@@ -166,12 +168,22 @@ try:
               and ") just now" not in str(out),
               f"unfinished day: partial, 3 of 5 left ({out.get('status')}, {out.get('notes')})")
         check(sum(1 for u in rec.urls if u.endswith(".txt")) == 2, "at most READ_CAP documents read")
+        check(out["scan"] == {"read": 2, "total": 5, "pct": 40.0} and out["notes"][0].startswith("Scan 40.0% complete: 2 of 5 Form 4 filings read."),
+              f"progress of the scan: 2 of 5 = 40% ({out['scan']}, {out['notes'][0]})")
+        out, rec = run("insider_buys", {"min_value": "0"}, ROUTES4, disk=False)
+        check(out["scan"] == {"read": 4, "total": 5, "pct": 80.0}, f"the next request goes on: 80% ({out['scan']})")
+        clear_disk()
+        run("insider_buys", {}, ROUTES4)
         out, rec = run("insider_buys", {}, ROUTES4, disk=False)
         out, rec = run("insider_buys", {}, ROUTES4, disk=False)
         check(out.get("status") != "partial" and [r["ticker"] for r in out["results"]] == ["ABC", "BIG"],
               f"continued on later requests until complete ({out.get('status')})")
     finally:
         S.READ_CAP = saved_cap
+
+    out, _ = run("insider_buys", {}, ROUTES4)
+    check(out["scan"] == {"read": 5, "total": 5, "pct": 100.0} and not any("Scan" in n for n in out.get("notes") or []), f"a whole day: 100%, no progress note ({out['scan']})")
+    check("Open-market or private purchases" in out["convention"], "code P is not only open-market")
 
     # ---- a document EDGAR refuses: counted in a note, not shown as data
     routes = dict(ROUTES4)
@@ -226,7 +238,7 @@ try:
     routes_p[r"form\.20261203\.idx"] = "http5xx"
     out_p, _ = run("insider_buys", {"days": "2"}, routes_p)
     check(out_p.get("status") == "partial" and [r["ticker"] for r in out_p["results"]] == ["ABC", "BIG"]
-          and out_p.get("as_of") == "2026-12-04", f"partial multi-day keeps surviving day ({out_p.get('status')}, {out_p.get('as_of')})")
+          and out_p.get("as_of") == "2026-12-04" and any("2026-12-03 could not be read" in n for n in out_p["notes"]), f"partial multi-day keeps surviving day ({out_p.get('status')}, {out_p.get('as_of')})")
 
     # ---- bad input
     for bad in ({"days": "4"}, {"min_value": "-5"}):
@@ -343,6 +355,102 @@ finally:
     clear_disk()
     C._cache.clear()
 
+# ================================================================ Form 144
+def form144(seller, classes, issuer="0000320193", rel=("Officer",), sold=(), plan=None, nothing=False, replaces=None):
+    info = "".join(f"<securitiesInformation><securitiesClassTitle>{t}</securitiesClassTitle><brokerOrMarketmakerDetails><name>Broker LLC</name></brokerOrMarketmakerDetails>"
+                   f"<noOfUnitsSold>{n}</noOfUnitsSold><aggregateMarketValue>{v}</aggregateMarketValue><noOfUnitsOutstanding>{o}</noOfUnitsOutstanding>"
+                   f"<approxSaleDate>{d}</approxSaleDate></securitiesInformation>" for t, n, v, o, d in classes)
+    return ('<?xml version="1.0"?><edgarSubmission xmlns="http://www.sec.gov/edgar/ownership"><headerData>'
+            + (f"<previousAccessionNumber>{replaces}</previousAccessionNumber>" if replaces else "") + "</headerData><formData><issuerInfo>"
+            f"<issuerCik>{issuer}</issuerCik><nameOfPersonForWhoseAccountTheSecuritiesAreToBeSold>{seller}</nameOfPersonForWhoseAccountTheSecuritiesAreToBeSold>"
+            f"<relationshipsToIssuer>{''.join(f'<relationshipToIssuer>{r}</relationshipToIssuer>' for r in rel)}</relationshipsToIssuer></issuerInfo>{info}"
+            "<securitiesToBeSold><natureOfAcquisitionTransaction>Restricted Stock Units</natureOfAcquisitionTransaction></securitiesToBeSold>"
+            + (f"<nothingToReportFlagOnSecuritiesSoldInPast3Months>{'Y' if nothing else 'N'}</nothingToReportFlagOnSecuritiesSoldInPast3Months>")
+            + "".join(f"<securitiesSoldInPast3Months><amountOfSecuritiesSold>{n}</amountOfSecuritiesSold></securitiesSoldInPast3Months>" for n in sold)
+            + (f"<noticeSignature><planAdoptionDates><planAdoptionDate>{plan}</planAdoptionDate></planAdoptionDates></noticeSignature>" if plan else "") + "</formData></edgarSubmission>")
+
+
+def hits(*rows, total=None):
+    """(form, filed, accession) -> an answer of EDGAR full-text search."""
+    return {"hits": {"total": {"value": len(rows) if total is None else total},
+                     "hits": [{"_id": f"{a}:primary_doc.xml", "_source": {"adsh": a, "form": f, "file_date": d}} for f, d, a in rows]}}
+
+
+KHAN = form144("Khan Sabih", [("Common", "1000", "250000.00", "50000000", "12/01/2026")], rel=("Officer", "Director"), sold=(400, 600), plan="03/02/2026")
+TWO = form144("Trust A", [("Common", "2000", "100,000", "50000000", "11/03/2026"), ("Class B", "10", "30", "0", "11/03/2026")], rel=("Affiliate",), nothing=True)
+A1, A2, A3, A4 = (f"000195000{i}-26-00000{i}" for i in (1, 2, 3, 4))
+ROUTES144 = {r"company_tickers\.json": TICKERS,
+             r"search-index\?.*ciks=0000320193": hits(("144", "2026-11-03", A2), ("144", "2026-12-01", A1), ("144", "2026-12-01", A1), ("144", "2026-10-05", A3)),
+             r"search-index\?.*ciks=0000789019": hits(("144/A", "2026-09-15", A4)), r"search-index\?.*ciks=0001067983": hits(),
+             rf"{A1.replace('-', '')}/primary_doc\.xml$": KHAN, rf"{A2.replace('-', '')}/primary_doc\.xml$": TWO,
+             rf"{A3.replace('-', '')}/primary_doc\.xml$": form144("Apple Inc.", [("Common", "5", "50", "100", "10/05/2026")], issuer="0000000777"),
+             rf"{A4.replace('-', '')}/primary_doc\.xml$": form144("Hood Amy", [("Common", "100", "40000", "7000000000", "09/15/2026")], issuer="0000789019")}
+
+check(S.parse_144('<?xml version="1.0"?><edgarSubmission xmlns="x"><formData/></edgarSubmission>') == [], "a filing without a proposed sale: none")
+for page in ("garbage", "<html><body>Maintenance</body></html>"):
+    try:
+        S.parse_144(page)
+        check(False, "a page that is no filing is an error")
+    except C.CompositeError as ex:
+        check(C.kind_of(ex) == "upstream", f"{page[:9]}: upstream")
+check([S._class(t) for t in ("Class A Common Stock", "Common Class A", "Common Stock, par value $0.01", "COMMON", None)] == ["A", "A", "", "", ""], "share classes by their letter")
+try:
+    out, rec = run("form_144", {"symbol": "AAPL"}, ROUTES144)
+    check_as_of("form_144", out, "2026-12-01", "filing day of the newest notice, not the day of the sale")
+    rows = out["results"]
+    k, t, b = rows
+    check((k["seller"], k["relationship"], k["sale_date"], k["plan_date"], k["acquired_by"]) == ("Khan Sabih", "Officer, Director", "2026-12-01", "2026-03-02", "Restricted Stock Units"), f"who and when ({k})")
+    check(k["shares"] == 1000 and k["value_usd"] == 250_000 and near(k["price"], 250) and near(k["pct_out"], 0.002) and k["sold_3m"] == 1000, f"250,000 / 1,000 = 250; 1,000 of 50 mn = 0.002% ({k})")
+    check(t["shares"] == 2000 and near(t["price"], 50) and t["sold_3m"] == 0 and t["plan_date"] is None, f"nothing sold before is 0, not blank ({t})")
+    check(b["security"] == "Class B" and near(b["price"], 3) and b["pct_out"] is None, f"a class of its own; no share of an unknown count ({b})")
+    check(len(rows) == 3 and not any(r["seller"] == "Apple Inc." for r in rows), "the company selling another company's stock is not its insider")
+    check("not confirmed executions" in out["convention"] and out["status"] == "ok" and out["notes"] == ["1 notice(s) in which AAPL itself is the seller, of another company's stock, are left out."], f"labelled as an intention ({out['convention']})")
+    check(k["document_url"].endswith(f"/320193/{A1.replace('-', '')}/{A1}-index.htm"), f"link ({k['document_url']})")
+    _, rec = run("form_144", {"symbol": "AAPL"}, ROUTES144, disk=False)
+    check(not any("primary_doc" in u for u in rec.urls), "a notice is read once")
+    out, _ = run("form_144", {"symbol": "MSFT"}, ROUTES144)
+    check_as_of("form_144", out, "2026-09-15", "MSFT")
+    check(out["results"][0]["form"] == "144/A" and out["results"][0]["shares"] == 100 and not out.get("notes"), "a correction counts as the notice")
+    out, _ = run("form_144", {"symbol": "BRK.B"}, ROUTES144)
+    check(out["results"] == [] and "No Form 144 notice about BRK.B since" in out.get("as_of_na", "") and out["status"] == "ok", f"none: a reason ({out.get('as_of_na')})")
+    out, _ = run("form_144", {"symbol": "AAPL"}, {**ROUTES144, rf"{A2.replace('-', '')}/primary_doc\.xml$": "http5xx"})
+    lost = [r for r in out["results"] if r["filing_date"] == "2026-11-03"]
+    check(out["status"] == "partial" and len(lost) == 1 and lost[0]["shares"] is None and any("1 notice(s) could not be read" in n for n in out["notes"]), f"a failed notice stays listed, blank ({out['status']}, {lost})")
+    old, fix, wrong, gone = (f"0001950008-26-00000{i}" for i in range(4))
+    out, _ = run("form_144", {"symbol": "AAPL"}, {**ROUTES144, r"search-index\?.*ciks=0000320193": hits(("144", "2026-09-08", old), ("144/A", "2026-09-14", fix), ("144", "2026-09-17", wrong), ("144/A", "2026-09-17", gone)),
+                 rf"{old.replace('-', '')}/primary": form144("Puri", [("Common", "300", "54000", "0", "09/08/2026")]), rf"{fix.replace('-', '')}/primary": form144("Puri", [("Common", "300", "54600", "0", "09/08/2026")], replaces=old),
+                 rf"{wrong.replace('-', '')}/primary": form144("Thiel", [("Common", "27505", "314932", "0", "09/17/2026")]), rf"{gone.replace('-', '')}/primary": form144("Thiel", [("Common", "0", "0", "0", "09/17/2026")], replaces=wrong)})
+    check([(r["seller"], r["value_usd"]) for r in out["results"]] == [("Puri", 54600)] and out["notes"] == ["2 notice(s) replaced or withdrawn by a later one (144/A) are left out."],
+          f"a corrected notice shows once, a withdrawn one not at all ({out['results']}, {out['notes']})")
+    routes = {**ROUTES144, rf"{A2.replace('-', '')}/primary_doc\.xml$": "<html>Maintenance</html>"}
+    out, _ = run("form_144", {"symbol": "AAPL"}, routes)
+    check(out["status"] == "partial", "a maintenance page is no notice")
+    out, _ = run("form_144", {"symbol": "AAPL"}, ROUTES144, disk=False)
+    check(out["status"] == "ok" and len(out["results"]) == 3, f"and is asked for again ({out['status']})")
+    saved = C.CACHE_DIR / "sec_144_list_0000320193.json"
+    saved.write_text(json.dumps(dict(json.loads(saved.read_text(encoding="utf-8")), t=time.time() - 3600)), encoding="utf-8")
+    out, _ = run("form_144", {"symbol": "AAPL"}, {**ROUTES144, r"search-index\?.*ciks=0000320193": "http5xx"}, disk=False)
+    check(out["status"] == "stale" and len(out["results"]) == 3, f"a failed search shows the last list with its age ({out['status']})")
+    C._backoff.clear()
+    odd = [("144", f"2026-10-{d:02d}", f"0001950007-26-{d:06d}") for d in (1, 2, 3, 4)]
+    docs = {rf"/0001950007260000{d:02d}/primary_doc\.xml$": form144(f"Seller {d}", [("Common" if d % 2 else "Common Stock", "100", v, "50000000", "10/05/2026")]) for d, v in ((1, "30000"), (2, "1500"), (3, "33000"), (4, "31000"))}
+    out, _ = run("form_144", {"symbol": "AAPL"}, {**ROUTES144, r"search-index\?.*ciks=0000320193": hits(*odd), **docs})
+    said = [n for n in out["notes"] if "error in the filing" in n]
+    check([r["price"] for r in out["results"]] == [310, 330, 15, 300] and len(said) == 1 and "Seller 2 on 2026-10-02 (15.00 USD)." in said[0] and "Seller 1" not in said[0],
+          f"15 a share beside 300 to 330: shown as filed and named ({out['notes']})")
+    many = [("144", "2026-08-01", f"0001950009-26-{i:06d}") for i in range(S.LIMIT_144 + 5)]
+    out, _ = run("form_144", {"symbol": "AAPL"}, {**ROUTES144, r"search-index\?.*ciks=0000320193": hits(*many, total=80), r"/00019500092600\d{4}/primary_doc\.xml$": KHAN})
+    check(len(out["results"]) == 60 and any("60 newest of 80 notices" in n and "back to 2026-08-01" in n for n in out["notes"]), f"the cap is named ({len(out['results'])}, {out.get('notes')})")
+    try:
+        run("form_144", {"symbol": "AAPL"}, {**ROUTES144, r"search-index\?.*ciks=0000320193": {"error": "x"}})
+        check(False, "an unreadable search answer is refused")
+    except C.CompositeError as ex:
+        check(C.kind_of(ex) == "upstream", f"unreadable search: upstream ({ex})")
+finally:
+    clear_disk()
+    C._cache.clear()
+
+refused("form_144", {"symbol": "SAP.DE"}, "not_covered")
 refused("schedule_13d", {"symbol": "SAP.DE"}, "not_covered")
 refused("schedule_13d", {"symbol": "7203.T"}, "not_covered")
 check([s["name"] for s in C.static_sources("schedule_13d", {})] == ["SEC EDGAR"] and C.static_sources("insider_buys", {})[0]["name"] == "SEC EDGAR",

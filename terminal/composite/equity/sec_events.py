@@ -1,7 +1,7 @@
-"""SEC EDGAR ownership feeds read straight from EDGAR (no key): the market-wide latest insider buys and a company's
-Schedule 13D / 13G filings.
+"""SEC EDGAR ownership feeds read straight from EDGAR (no key): the market-wide latest insider buys, a company's
+Schedule 13D / 13G filings and the sales its insiders propose (Form 144).
 
-/x/insider_buys    Open-market purchases (Form 4 transaction code P) across all issuers, from the EDGAR daily form index
+/x/insider_buys    Open-market or private purchases (Form 4 transaction code P covers both) across all issuers, from the EDGAR daily form index
                    (www.sec.gov/Archives/edgar/daily-index/YYYY/QTRn/form.YYYYMMDD.idx: every original Form 4 filed that
                    day) and each filing's complete submission text (the ownershipDocument XML inside it). Per filing the
                    P lots of the non-derivative table are summed: shares = sum of lot shares; value_usd = sum of lot
@@ -9,11 +9,14 @@ Schedule 13D / 13G filings.
                    leaves the filing's value blank (never guessed) and the filing out of the size screen. Amendments
                    (4/A) are not read. A day's filings are read at most READ_CAP per request (SEC fair access: about
                    9 requests a second); what is read is saved per day, so later requests continue where the last one
-                   stopped, and an unfinished day makes the answer partial.
+                   stopped; an unfinished day makes the answer partial and `scan` says how much is read.
 /x/schedule_13d    A company's Schedule 13D (active) and 13G (passive) beneficial-ownership filings by 5%+ holders, from
                    the company's EDGAR submissions list. Filings in the structured format (form SCHEDULE 13D / 13G, since
                    December 2024) give the filer, percent of class and shares from primary_doc.xml; older ones (SC 13D /
                    SC 13G) give only the filer, from the filing header, and leave percent and shares blank with a note.
+/x/form_144        Notices of proposed sale of a company's stock by officers, directors, 10% holders and other affiliates (Rule 144) over
+                   twelve months: found with EDGAR full-text search (efts.sec.gov), read from each notice's primary_doc.xml. An
+                   intention, not a trade.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ import datetime as dt
 import json
 import os
 import re
+import statistics
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -48,8 +52,13 @@ WORKERS = 4
 DAY_TTL = 400 * 86400               # a past day's filings do not change
 VIEW_TTL = 15 * 60
 LIMIT_13D = 20
+EFTS = "https://efts.sec.gov/LATEST/search-index"
+DAYS_144 = 365
+LIMIT_144 = 60                      # notices read per company, newest first
+PARSER_144 = 2                      # in the name of the saved notices: a new number reads them again
 _FORM_13 = re.compile(r"^(SC 13[DG]|SCHEDULE 13[DG])(/A)?$")
 _IDX_LINE = re.compile(r"^(?P<form>\S+(?: \S+)*)\s{2,}(?P<name>.*?)\s+(?P<cik>\d+)\s+(?P<date>\d{8})\s+(?P<path>edgar/data/\S+\.txt)\s*$")
+_NO_TICKER = (None, "", "NONE", "N/A", "NA", "-", "NOT APPLICABLE")       # what filers of unlisted funds write
 _lock = threading.Lock()
 _file_locks: dict[str, threading.Lock] = {}
 
@@ -118,7 +127,7 @@ def _flag(el, path):
     return _t(el, path).lower() in ("1", "true", "y")
 
 
-# ---------------------------------------------------------------- Form 4: open-market purchases
+# ---------------------------------------------------------------- Form 4: purchases
 def role_of(rel) -> str:
     out = []
     if _flag(rel, "isOfficer"):
@@ -133,7 +142,7 @@ def role_of(rel) -> str:
 
 
 def parse_form4(text):
-    """The open-market purchases (code P) of one Form 4, summed; None when it has none or is not a Form 4."""
+    """The open-market or private purchases (code P) of one Form 4, summed; None when it has none or is not a Form 4."""
     root = _xml(text)
     if root is None or root.tag != "ownershipDocument":
         return None
@@ -279,7 +288,7 @@ def _read_day(d, budget):
 
 
 def insider_buys(min_value=MIN_VALUE, days=1, **_):
-    """Latest open-market insider purchases (Form 4, code P) across all SEC issuers, at least min_value USD, newest first."""
+    """Latest insider purchases, open-market or private (Form 4, code P) across all SEC issuers, at least min_value USD, newest first."""
     lo = C.num(min_value)
     if lo is None or lo < 0:
         raise _bad("Enter a minimum value in USD (0 or more).")
@@ -295,7 +304,7 @@ def _buys(lo, n, today):
     days = index_days(today, n)
     if not days:
         raise C.CompositeError("SEC EDGAR lists no daily form index for this quarter or the one before.", kind="upstream")
-    rows, notes, budget, unpriced, total, read_days, last_err = [], [], READ_CAP, 0, 0, [], None
+    rows, notes, budget, unpriced, total, left, read_days, last_err = [], [], READ_CAP, 0, 0, 0, [], None
     for d in days:
         try:
             count, done, unread, read = _read_day(d, budget)
@@ -304,9 +313,11 @@ def _buys(lo, n, today):
                 raise
             last_err = e
             C.partial_from(e, f"SEC Form 4 filings of {_iso(d)}")
+            notes.append(f"{_iso(d)} could not be read: its filings are neither in the list nor in the count.")
             continue
         read_days.append(d)
         total += count
+        left += unread
         budget -= read
         failed = sum(1 for v in done.values() if v and v.get("failed"))
         if unread:
@@ -322,16 +333,19 @@ def _buys(lo, n, today):
             if v["value_usd"] < lo:
                 continue
             rows.append({"filing_date": v.get("filed"), "trade_date": v.get("trade_date"), "issuer": v.get("issuer"),
-                         "ticker": v.get("ticker") or None, "insider": v.get("insider"), "role": v.get("role") or None,
+                         "ticker": None if v.get("ticker") in _NO_TICKER else v["ticker"], "insider": v.get("insider"), "role": v.get("role") or None,
                          "shares": v.get("shares"), "price": v.get("price"), "value_usd": v.get("value_usd"),
                          "lots": v.get("lots"), "security": v.get("security") or None, "document_url": filing_url(v["cik"], acc)})
     if not read_days:
         raise last_err
     rows.sort(key=lambda r: (r["filing_date"] or "", r["value_usd"] or 0), reverse=True)
+    pct = 100 * (total - left) / total if total else 100.0
+    if left:
+        notes.insert(0, f"Scan {min(pct, 99.9):.1f}% complete: {total - left:,} of {total:,} Form 4 filings read. Each refresh reads up to {READ_CAP} more, so purchases can still be missing.")
     if unpriced:
         notes.append(f"{unpriced} purchase filing(s) without a price on every lot left out (value not computed).")
-    out = {"results": rows, "sources": [SRC_INDEX], "currency": "USD", "as_of": _iso(read_days[0]),
-           "convention": f"Open-market purchases (Form 4 code P) filed on {', '.join(_iso(d) for d in read_days)}: {total} original Form 4 "
+    out = {"results": rows, "sources": [SRC_INDEX], "currency": "USD", "as_of": _iso(read_days[0]), "scan": {"read": total - left, "total": total, "pct": pct},
+           "convention": f"Open-market or private purchases (Form 4 code P, which does not tell the two apart) filed on {', '.join(_iso(d) for d in read_days)}: {total} original Form 4 "
                          f"filings; value = shares x price summed over the filing's purchase lots; price = value / shares; "
                          f"at least {lo:,.0f} USD. Amendments (4/A) not read."}
     if notes:
@@ -428,23 +442,14 @@ def schedule_13d(symbol="AAPL", limit=LIMIT_13D, **_):
     return C.cache(("schedule_13d", sym, n), VIEW_TTL, lambda: _schedule(sym, n))
 
 
-def _schedule(sym, n):
-    cik = cik_for(sym)
-    if not cik:
-        raise C.CompositeError(f"{sym} is not in SEC EDGAR's company ticker list.", kind="not_covered")
-    sub = C.cached_disk(f"sec_submissions_{cik}", 6 * 3600, lambda: _get(SUBMISSIONS.format(cik=cik), parse="json"))
-    found = list_13(sub, n)
-    src = C.src("SEC EDGAR", f"{sym} Schedule 13D / 13G filings (submissions list; structured primary_doc.xml since Dec 2024, "
-                             f"filing header before)", f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type=SC+13&dateb=&owner=include&count=40")
-    if not found:
-        return {"results": [], "sources": [src],
-                "as_of_na": f"No Schedule 13D or 13G filings about {sym} among its latest {len(((sub or {}).get('filings') or {}).get('recent', {}).get('form') or [])} EDGAR filings."}
-    path = C.CACHE_DIR / f"sec_13dg_{cik}.json"
+def _documents(name, what, found, key, read):
+    """{accession: read(filing)} of the filings found, each read once and kept in local/cache/<name>.json. One that fails is left out and makes the
+    answer partial. key(filing) -> accession."""
+    path = C.CACHE_DIR / f"{name}.json"
     stop_at = C.time_left(None)
-    wait_s = max(0.0, stop_at - 6) if stop_at is not None else 45.0
-    lk = _file_lock(f"13dg:{cik}")
-    if not lk.acquire(timeout=wait_s):
-        raise C.CompositeError(f"SEC Schedule 13D / 13G filings for {sym} are still being read; try again shortly.", kind="timeout")
+    lk = _file_lock(name)
+    if not lk.acquire(timeout=max(0.0, stop_at - 6) if stop_at is not None else 45.0):
+        raise C.CompositeError(f"{what} are still being read; try again shortly.", kind="timeout")
     try:
         def read_saved():
             try:
@@ -457,26 +462,40 @@ def _schedule(sym, n):
             saved = read_saved()
 
         def one(f):
-            form, _filed, acc, doc = f
+            acc = key(f)
             if acc in saved:
                 return acc, saved[acc], False
             try:
-                return acc, _read_13(cik, form, acc, doc), True
+                return acc, read(f), True
             except C.CompositeError as e:
                 C.partial_from(e, f"SEC filing {acc}")
                 return acc, None, False
 
         with C.cf.ThreadPoolExecutor(max_workers=WORKERS) as ex:
             res = list(ex.map(one, found))
-        got = {acc: v for acc, v, _ in res}
         fetched = {acc: v for acc, v, fresh in res if fresh and v is not None}
         if fetched:
             with _lock:
                 cur = read_saved()
                 cur.update(fetched)
                 C._write_json(path, cur)
+        return {acc: v for acc, v, _ in res if v is not None}
     finally:
         lk.release()
+
+
+def _schedule(sym, n):
+    cik = cik_for(sym)
+    if not cik:
+        raise C.CompositeError(f"{sym} is not in SEC EDGAR's company ticker list.", kind="not_covered")
+    sub = C.cached_disk(f"sec_submissions_{cik}", 6 * 3600, lambda: _get(SUBMISSIONS.format(cik=cik), parse="json"))
+    found = list_13(sub, n)
+    src = C.src("SEC EDGAR", f"{sym} Schedule 13D / 13G filings (submissions list; structured primary_doc.xml since Dec 2024, "
+                             f"filing header before)", f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type=SC+13&dateb=&owner=include&count=40")
+    if not found:
+        return {"results": [], "sources": [src],
+                "as_of_na": f"No Schedule 13D or 13G filings about {sym} among its latest {len(((sub or {}).get('filings') or {}).get('recent', {}).get('form') or [])} EDGAR filings."}
+    got = _documents(f"sec_13dg_{cik}", f"SEC Schedule 13D / 13G filings for {sym}", found, lambda f: f[2], lambda f: _read_13(cik, f[0], f[2], f[3]))
     rows = []
     for form, filed, acc, _doc in found:
         v = got.get(acc) or {"filer": None, "pct_class": None, "shares": None, "event_date": None, "note": "Not read just now: open the filing."}
@@ -488,8 +507,129 @@ def _schedule(sym, n):
                           "stake, which is the group total); blank for filings before the structured format (December 2024)."}
 
 
+# ---------------------------------------------------------------- Form 144: proposed sales
+def parse_144(text):
+    """The proposed sales of one Form 144, a dict per class of security: [] for a filing without them. A page that is no EDGAR filing (maintenance, a
+    refusal sent as a page) is an error, so that it is asked for again."""
+    root = _xml(text)
+    if root is None or root.tag != "edgarSubmission":
+        raise C.CompositeError("SEC EDGAR returned an unreadable Form 144.", kind="upstream")
+    info = root.find(".//issuerInfo")
+    if info is None:
+        return []
+    n = lambda el, path: _num(_t(el, path))  # noqa: E731
+    sold = [n(x, "amountOfSecuritiesSold") for x in root.iter("securitiesSoldInPast3Months")]
+    plans = [d for d in (_iso(x.text) for x in root.iter("planAdoptionDate")) if d]
+    how = dict.fromkeys(_t(x, "natureOfAcquisitionTransaction") for x in root.iter("securitiesToBeSold"))
+    base = {"replaces": _t(root, ".//previousAccessionNumber") or None, "issuer_cik": _t(info, "issuerCik").zfill(10), "seller": _t(info, "nameOfPersonForWhoseAccountTheSecuritiesAreToBeSold") or None,
+            "relationship": ", ".join(dict.fromkeys(x.text.strip() for x in info.iter("relationshipToIssuer") if x.text and x.text.strip())) or None,
+            "acquired_by": "; ".join(h for h in how if h) or None, "plan_date": max(plans) if plans else None,
+            "sold_3m": sum(x for x in sold if x is not None) if sold and any(x is not None for x in sold) else
+            0.0 if _flag(root, ".//nothingToReportFlagOnSecuritiesSoldInPast3Months") else None}
+    out = []
+    for x in root.iter("securitiesInformation"):
+        shares, value, count = n(x, "noOfUnitsSold"), n(x, "aggregateMarketValue"), n(x, "noOfUnitsOutstanding")
+        out.append(dict(base, security=_t(x, "securitiesClassTitle") or None, shares=shares, value_usd=value, sale_date=_iso(_t(x, "approxSaleDate")),
+                        price=value / shares if shares and value and shares > 0 else None, pct_out=100 * shares / count if shares and count and count > 0 else None,
+                        broker=_t(x, "brokerOrMarketmakerDetails/name") or None))
+    return out
+
+
+def _class(title):
+    """'Class A Common Stock' and 'Common Class A' -> 'A'; 'Common', 'Common Stock, par value $0.01' -> ''."""
+    m = re.search(r"(?i)\bclass\s+([a-z])\b", title or "")
+    return m[1].upper() if m else ""
+
+
+def _odd_prices(rows):
+    """Rows whose value / shares is under half or over twice the median of at least three other notices of the same class filed within 30 days."""
+    out = []
+    for r in rows:
+        day = dt.date.fromisoformat(r["filing_date"])
+        near = [x["price"] for x in rows if x["price"] and x["document_url"] != r["document_url"] and _class(x["security"]) == _class(r["security"])
+                and abs((dt.date.fromisoformat(x["filing_date"]) - day).days) <= 30]
+        if r["price"] and len(near) >= 3 and not 0.5 <= r["price"] / statistics.median(near) <= 2:
+            out.append(r)
+    return out
+
+
+def form_144(symbol="AAPL", **_):
+    """Proposed sales of a company's stock by insiders and other affiliates (Form 144) over the last twelve months, newest first."""
+    sym = (C._syms(symbol, 1) or [""])[0]
+    if not sym:
+        raise _bad("Enter a ticker (U.S. SEC filer).")
+    C.us_only(sym, "SEC EDGAR Form 144")
+    return C.cache(("form_144", sym), VIEW_TTL, lambda: _proposed(sym))
+
+
+def _proposed(sym):
+    cik = cik_for(sym)
+    if not cik:
+        raise C.CompositeError(f"{sym} is not in SEC EDGAR's company ticker list.", kind="not_covered")
+    today = dt.datetime.now(dt.timezone.utc).date()
+    start = today - dt.timedelta(days=DAYS_144)
+
+    def search():
+        got = C.fetch(f"{EFTS}?forms=144&ciks={cik}&dateRange=custom&startdt={start}&enddt={today}", provider="sec_efts", parse="json", ua=SEC_UA)
+        hits = (got or {}).get("hits") if isinstance(got, dict) else None
+        if not isinstance(hits, dict) or not isinstance(hits.get("hits"), list):
+            raise C.CompositeError("SEC EDGAR's search returned an unreadable answer.", kind="upstream")
+        return {"total": hits.get("total"), "hits": [{"_id": h.get("_id"), "_source": {k: (h.get("_source") or {}).get(k) for k in ("adsh", "form", "file_date")}} for h in hits["hits"]]}
+    hits = C.cached_disk(f"sec_144_list_{cik}", VIEW_TTL, search)             # kept: the search often fails, the last list is then shown with its age
+    found = {}
+    for h in hits["hits"]:
+        x = h.get("_source") or {}
+        if x.get("adsh") and _iso(x.get("file_date")):
+            found.setdefault(x["adsh"], (str(x.get("form") or "144"), _iso(x["file_date"]), x["adsh"], str(h.get("_id") or "").partition(":")[2] or "primary_doc.xml"))
+    listed = sorted(found.values(), key=lambda f: (f[1], f[2]), reverse=True)
+    total = max(int(C.num((hits.get("total") or {}).get("value")) or 0), len(listed))
+    src = C.src("SEC EDGAR", f"{sym} Form 144 notices of proposed sale", f"https://www.sec.gov/edgar/search/#/forms=144&ciks={cik}")
+    docs = _documents(f"sec_144_{PARSER_144}_{cik}", f"Form 144 notices for {sym}", listed[:LIMIT_144], lambda f: f[2],
+                      lambda f: parse_144(_get(f"{ARCHIVES}/data/{int(cik)}/{f[2].replace('-', '')}/{f[3].rsplit('/', 1)[-1]}")))
+    replaced = {x["replaces"] for lines in docs.values() for x in lines[:1] if x["replaces"]}          # by a later 144/A
+    rows, unread, other, void = [], 0, 0, 0
+    for form, filed, acc, _doc in listed[:LIMIT_144]:
+        lines = docs.get(acc)
+        if lines and lines[0]["issuer_cik"] != cik:         # the company is the seller here, of another company's stock
+            other += 1
+            continue
+        if acc in replaced or (lines and form.endswith("/A") and not any(v["shares"] for v in lines)):
+            void += acc in replaced                         # by a later notice; the one that only withdraws it says nothing more
+            continue
+        if not lines:
+            unread += 1
+            lines = [{}]
+        for v in lines:
+            rows.append({"filing_date": filed, "sale_date": v.get("sale_date"), "seller": v.get("seller"), "relationship": v.get("relationship"), "shares": v.get("shares"),
+                         "value_usd": v.get("value_usd"), "price": v.get("price"), "pct_out": v.get("pct_out"), "sold_3m": v.get("sold_3m"), "plan_date": v.get("plan_date"),
+                         "acquired_by": v.get("acquired_by"), "broker": v.get("broker"), "security": v.get("security"), "form": form, "document_url": filing_url(cik, acc)})
+    notes = []
+    if total > LIMIT_144:
+        start = listed[LIMIT_144 - 1][1]
+        notes.append(f"The {LIMIT_144} newest of {total} notices of the last twelve months are read, back to {start}.")
+    if other:
+        notes.append(f"{other} notice(s) in which {sym} itself is the seller, of another company's stock, are left out.")
+    if void:
+        notes.append(f"{void} notice(s) replaced or withdrawn by a later one (144/A) are left out.")
+    if not rows:
+        return {"results": [], "sources": [src], "currency": "USD", "as_of_na": f"No Form 144 notice about {sym} since {start}.", **({"notes": notes} if notes else {})}
+    if unread:
+        notes.append(f"{unread} notice(s) could not be read as data: open the filing.")
+    odd = _odd_prices(rows)
+    if odd:
+        notes.append("Stated value and shares give a price far from the other notices of those weeks (an error in the filing, or a stock split in between): " + ", ".join(f"{r['seller']} on {r['filing_date']} ({r['price']:,.2f} USD)" for r in odd[:4]) + ".")
+    out = {"results": rows, "sources": [src], "currency": "USD", "as_of": C.newest_date([r["filing_date"] for r in rows]),
+           "convention": f"Proposed sales, not confirmed executions: a Form 144 announces an intention, and the sale may be smaller, later or never happen (sales by "
+                         f"officers and directors are confirmed on Form 4). Since {start}. Shares and value as the seller states them; price = value / shares."}
+    if notes:
+        out["notes"] = notes
+    return out
+
+
 def static_sources(name=None, p=None):
     if name == "insider_buys":
         return [SRC_INDEX]
+    if name == "form_144":
+        return [C.src("SEC EDGAR", "Form 144 notices of proposed sale", "https://www.sec.gov/edgar/search/#/forms=144")]
     sym = (C._syms((p or {}).get("symbol") or "AAPL", 1) or ["AAPL"])[0]
     return [C.src("SEC EDGAR", f"{sym} Schedule 13D / 13G filings", "https://www.sec.gov/edgar/search/")]

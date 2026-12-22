@@ -9,7 +9,10 @@ LTM, by what the interim periods are:
 Flows and per-share figures follow the formula; weighted share counts are the 4-quarter average (or the latest period),
 never a sum; tax rates are left blank (a sum of rates means nothing). Balance sheet lines are stocks: the latest quarter
 as reported, never summed. A period the formula needs that the source did not send leaves the LTM column out and marks
-the answer partial (asked again within a minute, never saved on disk)."""
+the answer partial (asked again within a minute, never saved on disk). The cash at the start and the end of a period are
+stocks too: the LTM column carries the cash twelve months ago and the latest, never a sum.
+
+currency=USD | EUR | GBP | JPY shows the same rows in that currency (statement_fx.py); every other view reads them as reported."""
 
 from __future__ import annotations
 
@@ -17,6 +20,7 @@ import datetime as dt
 import re
 
 import composite as C
+from . import statement_filings, statement_fx
 
 STATEMENTS = ("income", "balance", "cash")
 PERIODS = ("annual", "quarter", "quarterly")
@@ -36,11 +40,13 @@ _EPS = re.compile(r"(^|_)(eps|earnings_per_share|per_share)($|_)")
 _SHARES = re.compile(r"shares|_os$|share_issued")
 _DATES = ("period_ending", "period_beginning", "filing_date", "accepted_date")
 _TEXT = frozenset({"fiscal_period", "reported_currency", "currency", "symbol", "cik", "form", "url", "calendar_period"})
+CASH_AT = {"cash_at_beginning_of_period": "cash_at_end_of_period", "beginning_cash_position": "end_cash_position"}     # start -> end
 _META = frozenset(_DATES) | _TEXT | {"fiscal_year", "calendar_year"}
 _ISO_CCY = re.compile(r"^[A-Z]{3}$")
 _TAXONOMY = re.compile(r"\b(us-gaap|ifrs-full):")
 _LABEL_SPAN = {"Q1": 91, "Q2": 91, "Q3": 91, "Q4": 91, "H1": 182, "H2": 182, "S1": 182, "S2": 182, "6M": 182, "9M": 273}
 QUARTER = (60, 120)                     # days in a discrete quarter
+HALF = (150, 215)                       # and in a half year
 YEAR_AGO = (335, 395)                   # days between a period and the same period a year earlier
 
 
@@ -118,12 +124,20 @@ def _year_ago(a, b):
     return YEAR_AGO[0] <= (a - b).days <= YEAR_AGO[1]
 
 
-def _combine(parts, share_rows, fields):
+def _combine(parts, share_rows, fields, before=None):
     """Each field over the signed parts [(row, +1 | -1)]; share counts averaged over share_rows; rates blank. A field
-    missing from any part is None (never a sum of what happens to be there)."""
+    missing from any part is None (never a sum of what happens to be there). The cash at the end of the period is the one of the
+    latest row (the last of share_rows), the cash at its start the end of `before` (the period that ended when it began) or,
+    without one, the start of the first part."""
     out = {}
     for f in fields:
         kind = line_kind(f)
+        if f in CASH_AT:
+            out[f] = C.num(before.get(CASH_AT[f]) if before is not None else parts[0][0].get(f))
+            continue
+        if f in CASH_AT.values():
+            out[f] = C.num(share_rows[-1].get(f))
+            continue
         if kind == "rate":
             out[f] = None
             continue
@@ -154,7 +168,7 @@ def _ltm_ytd(fy, fy_end, cur, interims, fields):
     latest_q = [q.row for q in interims if q.end == cur.end and _is_quarter(q)]
     formula = (f"FY to {fy_end} + {_span_words(cur.span)} to {cur.end} - {_span_words(p.span)} to {p.end} "
                "(year-to-date as filed; shares: latest period; rates blank)")
-    return dict(_combine([(fy, 1), (cur.row, 1), (p.row, -1)], latest_q[:1] or [cur.row], fields), ltm_formula=formula,
+    return dict(_combine([(fy, 1), (cur.row, 1), (p.row, -1)], latest_q[:1] or [cur.row], fields, before=p.row), ltm_formula=formula,
                 basis="ytd"), None
 
 
@@ -184,7 +198,7 @@ def _ltm_quarters(fy, fy_end, last, interims, fields):
     formula = (f"FY to {fy_end} + {len(new)} quarter{'s' if len(new) > 1 else ''} to {last.end} - the same "
                f"quarter{'s' if len(new) > 1 else ''} a year earlier (shares: latest quarter; rates blank)")
     parts = [(fy, 1)] + [(q.row, 1) for q in new] + [(p.row, -1) for p in prior]
-    return dict(_combine(parts, [new[-1].row], fields), ltm_formula=formula, basis="fy+q"), None
+    return dict(_combine(parts, [new[-1].row], fields, before=prior[-1].row), ltm_formula=formula, basis="fy+q"), None
 
 
 def ltm(fy, interim_rows):
@@ -250,7 +264,35 @@ def _get(sym, statement, provider, period, limit):
     rows = [_scrub(r) for r in (j.get("results") or []) if isinstance(r, dict)]
     rows = [r for r in rows if r.get("period_ending")]
     rows.sort(key=lambda r: r["period_ending"], reverse=True)
-    return rows, j.get("extra") or {}
+    extra = j.get("extra") or {}
+    if provider == "sec" and rows:
+        kept = _one_currency(sym, rows, _standard(extra)[0])
+        if len(kept) < len(rows):
+            extra = dict(extra, other_currency=[r["period_ending"] for r in rows if r not in kept])
+        rows = kept
+    return rows, extra
+
+
+MIXED = "changed its reporting currency"
+
+
+def _one_currency(sym, rows, standard):
+    """A foreign company's rows, only the periods it filed in the currency they are labelled with. The SEC backend puts one
+    currency, the most frequent of all its years, on every row, and fills in lines filed in another. Raises when the latest
+    period is one of those: no line of it can be trusted to be in the currency named."""
+    named = str(rows[0].get("reported_currency") or "").upper()
+    if not _ISO_CCY.match(named) or (named == "USD" and standard != "IFRS"):
+        return rows
+    try:
+        filed = statement_filings.currencies(sym)
+    except C.CompositeError as e:
+        C.partial_from(e, "the currency check of the SEC figures")
+        return rows
+    kept = [r for r in rows if named in filed.get(r["period_ending"], (named,))]
+    if rows[0] not in kept[:1]:
+        raise C.CompositeError(f"{sym} {MIXED} to {' and '.join(sorted(filed[rows[0]['period_ending']]))}, and the SEC's standard statements still mix it with {named}: "
+                               "their figures are not shown.", kind="not_covered")
+    return kept
 
 
 def _attempt(fn, *args, **kw):
@@ -263,6 +305,7 @@ def _attempt(fn, *args, **kw):
 
 def _build(sym, statement, period, limit, provider):
     label = LABELS[provider]
+    notes = []
     with C.cf.ThreadPoolExecutor(max_workers=3) as ex:
         main = ex.submit(_get, sym, statement, provider, period, limit)
         interim = ex.submit(_attempt, _get, sym, statement, provider, "quarter",
@@ -272,10 +315,14 @@ def _build(sym, statement, period, limit, provider):
         if not rows:
             raise C.CompositeError(f"{label} has no {'annual' if period == 'annual' else 'quarterly'} {NAMES[statement]} for {sym}.",
                                    kind="not_covered")
+        if extra.get("other_currency"):
+            notes.append(f"Left out, as {sym} filed them in another currency: {', '.join(extra['other_currency'])}.")
         q_rows = []
         if interim is not None:
             got, err = interim.result()
-            if err is not None:
+            if err is not None and ANNUAL_ONLY in str(err):          # nothing is missing: the company files no quarters
+                notes.append(f"The SEC has only yearly statements of {sym} (a foreign company that files once a year): no {'MRQ' if statement == 'balance' else 'LTM'} column.")
+            elif err is not None:
                 C.partial_from(err, f"{label} quarterly {NAMES[statement]} (the {'MRQ' if statement == 'balance' else 'LTM'} column)")
             else:
                 q_rows = got[0]
@@ -284,7 +331,7 @@ def _build(sym, statement, period, limit, provider):
     if period == "annual":
         for r in rows:
             r["fiscal_period"] = r.get("fiscal_period") or "FY"
-    notes, head = [], None
+    head = None
     if period == "annual" and q_rows:
         if statement == "balance":
             head = mrq(rows[0], q_rows)
@@ -325,7 +372,7 @@ def _compute(sym, statement, period, source, limit):
         if source == "sec":
             raise
         kind = C.kind_of(e)
-        why = (f"SEC EDGAR has no XBRL {NAMES[statement]} for {sym}" if kind in ("not_covered", "input")
+        why = (str(e).split(":")[0] if MIXED in str(e) else f"SEC EDGAR has no XBRL {NAMES[statement]} for {sym}" if kind in ("not_covered", "input")
                else f"SEC EDGAR did not answer just now ({kind.replace('_', ' ')})")
         C.note_fallback("Yahoo Finance statements", why)
     return _build(sym, statement, period, limit, "yfinance")
@@ -351,7 +398,7 @@ def _set_of(sym, provider):
         annual, extras = {}, {}
         for s in STATEMENTS:
             got, err = year[s].result()
-            if err is not None and C.kind_of(err) not in ("not_covered", "input"):
+            if err is not None and (C.kind_of(err) not in ("not_covered", "input") or MIXED in str(err)):
                 raise err
             annual[s], extras[s] = got or ([], {})
             if not annual[s]:
@@ -402,7 +449,7 @@ def _set_auto(sym):
         return _said(got)
     brief = got is None and C.kind_of(err) not in ("not_covered", "input")
     if got is None:
-        why = f"SEC EDGAR has no full set of XBRL statements for {sym}" if C.kind_of(err) in ("not_covered", "input") else \
+        why = str(err).split(":")[0] if MIXED in str(err) else f"SEC EDGAR has no full set of XBRL statements for {sym}" if C.kind_of(err) in ("not_covered", "input") else \
             f"SEC EDGAR did not answer just now ({C.kind_of(err).replace('_', ' ')})"
     elif other["annual"]["income"][0]["period_ending"] > got["annual"]["income"][0]["period_ending"]:
         why = f"SEC EDGAR's XBRL statements of {sym} stop at {got['annual']['income'][0]['period_ending']}"
@@ -419,7 +466,7 @@ def statement_set(sym, source="auto"):
     U.S. filers when it answers all three and still follows the company, else Yahoo Finance for all three."""
     if source == "auto" and C.non_us_listing(sym):
         source = "yfinance"
-    key = ("statement_set", sym, source)
+    key = ("statement_set", 2, sym, source)
     return C.cache(key, lambda v: BRIEF if v.get("brief") else TTL, lambda: _set_auto(sym) if source == "auto" else _said(_set_of(sym, source)), disk=C.disk_name("finset_", repr(key)))
 
 
@@ -450,12 +497,61 @@ def financials(symbol="AAPL", statement="income", period="annual", source="auto"
     period = "quarter" if period == "quarterly" else period
     if source == "sec":
         C.us_only(sym, "SEC EDGAR")
-    key = ("financials", sym, statement, period, source, n)
+    key = ("financials", 3, sym, statement, period, source, n)
     return C.cache(key, TTL, lambda: _compute(sym, statement, period, source, n), disk=C.disk_name("fin_", repr(key)))
+
+
+# ---------------------------------------------------------------- the card: the same rows, in the currency picked
+def _starts(rows, period):
+    """The first day of each row's period: what the source says, else the day after the period before it (a quarter can have 12 to
+    17 weeks, and a source can label a half year Q4), else the length of the same period a year later, else the usual length of a
+    period of its kind. None where nothing tells (a lone interim without a label)."""
+    whole = [r for r in rows if r.get("fiscal_period") not in ("LTM", "MRQ")]
+    ends = sorted({_d(r["period_ending"]) for r in whole})
+    gaps = [(b - a).days for a, b in zip(ends, ends[1:])]
+    quarterly = any(QUARTER[0] <= g <= QUARTER[1] for g in gaps)          # then a gap of six months is a quarter the source lacks
+    span = QUARTER if quarterly else HALF
+    length = {b: (b - a).days for a, b in zip(ends, ends[1:]) if span[0] <= (b - a).days <= span[1]}
+    out = []
+    for r in rows:
+        end, begin = _d(r["period_ending"]), _d(r.get("period_beginning"))
+        year = C.minus_months(end, 12) + dt.timedelta(days=1)
+        before = max((e for e in ends if e < end), default=None)
+        if begin and begin < end:
+            out.append(begin)
+        elif r.get("fiscal_period") == "LTM":
+            out.append(year)
+        elif period == "annual":
+            out.append(before + dt.timedelta(days=1) if before and (end - before).days <= 400 else year)
+        else:
+            label = str(r.get("fiscal_period") or "").upper()
+            half = _LABEL_SPAN.get(label) if label[:1] != "Q" else None
+            days = length.get(end) or half or next((n for e, n in length.items() if abs((e - end).days - 364) <= 10), None) or \
+                (91 if quarterly else 182 if length else _LABEL_SPAN.get(label))
+            out.append(end - dt.timedelta(days=days - 1) if days else None)
+    return out
+
+
+def _fx_kind(field):
+    if field in CASH_AT:
+        return "opening"
+    if field in CASH_AT.values():
+        return "closing"
+    return "flow" if line_kind(field) in ("money", "eps") else None
+
+
+def view(symbol="AAPL", statement="income", period="annual", source="auto", limit=10, currency="reported"):
+    """The statement of financials() with the report each column comes from, as reported or shown in USD, EUR, GBP or JPY."""
+    ccy = str(currency or "reported").strip()
+    ccy = "reported" if ccy.lower() == "reported" else ccy.upper()
+    if ccy not in statement_fx.CHOICES:
+        raise _bad(f"Choose a currency: {', '.join(statement_fx.CHOICES)}.")
+    out = statement_filings.attach(financials(symbol, statement, period, source, limit), C._syms(symbol, 1)[0])
+    return out if ccy == "reported" else statement_fx.convert(out, ccy, _starts(out["results"], out["period"]), _fx_kind)
 
 
 def static_sources(params=None):
     p = params or {}
     sym = str(p.get("symbol") or "AAPL").upper()
     src = str(p.get("source") or "auto").lower()
-    return [YAHOO_SRC] if src == "yfinance" or (src != "sec" and C.non_us_listing(sym)) else [SEC_SRC]
+    return ([YAHOO_SRC] if src == "yfinance" or (src != "sec" and C.non_us_listing(sym)) else [SEC_SRC]) + statement_fx.static_sources(p.get("currency"))

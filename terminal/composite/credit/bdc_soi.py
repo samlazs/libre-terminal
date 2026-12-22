@@ -80,13 +80,13 @@ def static_sources(name, params=None):
 class _RangeFile(io.RawIOBase):
     """A read-only file over HTTP byte ranges, for zipfile. A server that ignores Range sends the file whole: used as it is."""
 
-    def __init__(self, url):
+    def __init__(self, url, what="BDC data set"):
         super().__init__()
-        self.url, self.pos, self.whole = url, 0, None
+        self.url, self.what, self.pos, self.whole = url, what, 0, None
         self.size = None
         first = self._get(0, 0)
         if self.whole is None and len(first) != 1:
-            raise _unreadable()
+            raise _unreadable(self.what)
 
     def _get(self, start, end):
         if self.whole is not None:
@@ -99,7 +99,7 @@ class _RangeFile(io.RawIOBase):
             return body[start:end + 1]
         a, b, size = map(int, m.groups())
         if (a, b) != (start, end) or len(body) != end - start + 1 or self.size not in (None, size):
-            raise _unreadable()                        # another part, or the file was replaced between two requests
+            raise _unreadable(self.what)                        # another part, or the file was replaced between two requests
         self.size = size
         return body
 
@@ -126,8 +126,8 @@ class _RangeFile(io.RawIOBase):
         return n
 
 
-def _unreadable():
-    return C.CompositeError("SEC returned an unreadable BDC data set.", kind="upstream")
+def _unreadable(what="BDC data set"):
+    return C.CompositeError(f"SEC returned an unreadable {what}.", kind="upstream")
 
 
 def file_urls(page):

@@ -143,8 +143,9 @@ finally:
         setattr(C, n, f)
 
 # ---------------------------------------------------------------- valuation_bands (the newest close the bands were drawn to)
-saved_v = v.sec_figures, v._profile, C.history, v._yahoo, C._first
+saved_v = v.sec_figures, v._profile, C.history, v._yahoo, C._first, C.comps
 try:
+    C.comps = lambda symbol, **_: {"results": []}          # no peers: the line of the company alone
     CLOSES = {}
     v._profile = lambda sym: {"industry": "Software", "currency": "USD" if "." not in sym else "EUR"}
     C.history = lambda syms, start, interval="1d": {s: list(CLOSES[s]) for s in syms}
@@ -163,7 +164,7 @@ try:
     check_as_of("valuation_bands", C.dispatch("valuation_bands", {"symbol": "SAP.DE", "measure": "pe"}), "2026-11-20", "SAP.DE (Yahoo statements, EUR): last close 2026-11-20")
     covered("valuation_bands", "eur", C.dispatch("valuation_bands", {"symbol": "SAP.DE", "measure": "pe"}))
 finally:
-    v.sec_figures, v._profile, C.history, v._yahoo, C._first = saved_v
+    v.sec_figures, v._profile, C.history, v._yahoo, C._first, C.comps = saved_v
 
 # ---------------------------------------------------------------- roic_dupont (the latest fiscal year end shown)
 from composite.equity import financials as F  # noqa: E402

@@ -126,8 +126,10 @@ PROVIDERS = {
                         cooldown_on_429=300, down_for=300, ua=DEFAULT_UA),
     # SEC EDGAR full-text search index (efts.sec.gov): SEC fair access, under 10 requests a second; the caller sends the
     # SEC User-Agent naming the tool and a contact (composite/equity/sec_events.SEC_UA)
-    "sec_efts":    dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
-                        cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
+    # It answers 500 to many a first query (8 of 23 probed 2026-12-22) and the same query again works: three tries, and one that
+    # fails must not block the others (down_for=0)
+    "sec_efts":    dict(timeout=20, attempts=3, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
+                        cooldown_on_429=600, down_for=0, ua=DEFAULT_UA),
     # Cboe daily volatility index histories, up to four files for a spot curve
     "cboe_cdn":    dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
@@ -152,6 +154,9 @@ PROVIDERS = {
     # SEC BDC Data Sets (www.sec.gov monthly ZIPs, read by byte ranges of up to 4 MB): one request at a time; the caller sends the
     # SEC User-Agent. Only that folder: EDGAR and the rest of www.sec.gov keep their own policy
     "sec_bdc":     dict(timeout=45, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=1, min_interval=0.12,
+                        cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
+    # SEC Form 13F Data Sets (www.sec.gov quarterly ZIPs of ~110 MB, read by byte ranges of 8 MB): the same rules, only for those files
+    "sec_13f":     dict(timeout=45, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=1, min_interval=0.12,
                         cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
     # FDIC BankFind Suite API (banks.data.fdic.gov, redirected to api.fdic.gov)
     "fdic":        dict(timeout=40, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
@@ -257,6 +262,8 @@ def provider_of(url: str) -> str:
         return "sec_efts"
     if host == "www.sec.gov" and path.startswith("/files/datastandardsinnovation/data/") and path.endswith("_bdc.zip"):
         return "sec_bdc"
+    if host == "www.sec.gov" and path.startswith("/files/") and "/form-13f-data-sets/" in path and path.endswith("_form13f.zip"):
+        return "sec_13f"
     if host in ("banks.data.fdic.gov", "api.fdic.gov"):
         return "fdic"
     return "default"

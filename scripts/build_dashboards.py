@@ -577,7 +577,7 @@ def build(report=False):
                 y += row_h
             # keep tabs readable: split very long ones
             limit = 16
-            if len(items) > limit and not tab["rows"] and not tab["columns"]:
+            if len(items) > limit and not tab["whole"] and not tab["rows"] and not tab["columns"]:
                 parts = [items[i:i + limit] for i in range(0, len(items), limit)]
                 for i, part in enumerate(parts):
                     base = part[0]["y"]

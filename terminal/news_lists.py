@@ -100,16 +100,18 @@ TMX_NEWS = """query getNews($symbol: String!, $page: Int!, $limit: Int!, $locale
 
 
 def _sec_filings(sym):
-    """The company's latest 8-Ks from its own submissions file at the SEC."""
+    """The company's latest 8-Ks, or 6-Ks of a foreign company, from its own submissions file at the SEC."""
     cik = sec_events.cik_for(sym)
     if not cik:
         return []
     recent = (sec_events._get(sec_events.SUBMISSIONS.format(cik=cik), parse="json").get("filings") or {}).get("recent") or {}
     rows = []
-    for form, items, accepted, filed, acc in zip(*(recent.get(k) or [] for k in ("form", "items", "acceptanceDateTime", "filingDate", "accessionNumber")), strict=False):
-        if form in ("8-K", "8-K/A"):
-            rows.append({"items": items, "accepted_date": accepted, "filing_date": filed, "accession_number": acc,
-                         "filing_detail_url": f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc.replace('-', '')}/{acc}-index.htm"})
+    docs, said = (recent.get(k) or [""] * len(recent.get("form") or []) for k in ("primaryDocument", "primaryDocDescription"))
+    for form, items, accepted, filed, acc, doc, desc in zip(*(recent.get(k) or [] for k in ("form", "items", "acceptanceDateTime", "filingDate", "accessionNumber")), docs, said, strict=False):
+        if form in ("8-K", "8-K/A", "6-K", "6-K/A"):
+            at = f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc.replace('-', '')}/"
+            rows.append({"report_type": form, "items": items, "accepted_date": accepted, "filing_date": filed, "accession_number": acc, "report_url": at + doc,
+                         "primary_doc_description": desc, "filing_detail_url": f"{at}{acc}-index.htm"})
     return news.filing_items(sym, rows[:12])
 
 
@@ -229,7 +231,7 @@ def match(listed, items, cutoff, now):
     """Candidates for clustering, each with the symbols its headline is about: {symbol: how it matched}."""
     out = []
     for it, owner in items:
-        if not news.in_window(it, cutoff, now) or news.OPINION.search(it["title"]):
+        if not news.in_window(it, cutoff, now) or it.get("feed") != "sec_8k" and news.OPINION.search(it["title"]):
             continue
         tier, title = it.get("tier", 3), it["title"]
         text = title + " " + (it.get("summary") or "")[:200] if tier == 1 else title

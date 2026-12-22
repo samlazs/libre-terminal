@@ -11,6 +11,7 @@ from _common import ROOT, check, check_as_of, done
 import composite as c
 import earncal
 import xwidgets
+from composite.equity import sec_events
 
 FIX = ROOT / "scripts" / "tests" / "fixtures" / "investing"
 US10 = (FIX / "earnings_us_2026-12-10.html").read_text(encoding="utf-8")       # 30 U.S. reports, Thursday 2026-12-10
@@ -130,7 +131,32 @@ PAGES = {None: {"data": US10, "bind_scroll_handler": True, "last_time_scope": sc
          scope("2026-12-10"): {"data": US15 + COST_AGAIN, "bind_scroll_handler": True, "last_time_scope": scope("2026-12-16")}}
 
 
+# the SEC's index, by hand: Costco (reported 2026-12-10) filed its results the same day with exhibits 99.1 and 99.2, and an 8-K without item 2.02 the day
+# before; Ciena filed an 8-K of 2026-12-10 without item 2.02 and its last quarter's results on 2026-12-05; SK hynix files no 8-K
+sec_events._tickers = lambda: {"COST": "909832", "CIEN": "936395"}
+SEC = {"asked": [], "fail": False, "total": None}
+
+
+def filing(cik, n, day, items, *types):
+    acc = f"0000000009-26-{n:06d}"
+    return [{"_id": f"{acc}:d{i}.htm", "_source": {"adsh": acc, "form": "8-K", "file_type": t, "file_date": day, "items": items, "ciks": [cik]}} for i, t in enumerate(types)]
+
+
+SEC_HITS = (filing("0000909832", 1, "2026-12-10", ["2.02", "9.01"], "EX-99.2", "8-K", "EX-99.1") + filing("0000909832", 2, "2026-12-09", ["5.02"], "8-K", "EX-99.1")
+            + filing("0000936395", 3, "2026-12-10", ["7.01"], "8-K", "EX-99.1") + filing("0000936395", 4, "2026-12-05", ["2.02"], "8-K", "EX-99.1"))
+
+
 def fake_fetch(url, provider=None, parse="bytes", data=None, headers=None, **kw):
+    if provider == "sec_efts":
+        SEC["asked"].append(urllib.parse.parse_qs(urllib.parse.urlsplit(url).query))
+        if SEC["fail"]:
+            raise c.CompositeError("HTTP 500", kind="upstream")
+        if SEC.get("pages"):
+            total, hits = SEC["pages"][SEC["asked"][-1]["ciks"][0]]
+            if hits is None:
+                raise c.CompositeError("HTTP 500", kind="upstream")
+            return {"hits": {"total": {"value": total}, "hits": hits}}
+        return {"hits": {"total": {"value": SEC["total"] or len(SEC_HITS)}, "hits": SEC_HITS}}
     q = urllib.parse.parse_qs(data.decode())
     calls.append((url, provider, q, headers))
     page = int(q["limit_from"][0])
@@ -238,6 +264,56 @@ try:
           and out["controls"] == {"window": "range", "day": ""},
           f"U.S. figures carry no currency, said once; market caps all in dollars (no note); EHang's results under a "
           f"later date said: {out.get('notes')}")
+    cost, cien, hynix = res[:3]
+    check(cost["sec_filed"] == "2026-12-10" and cost["release_url"] == "https://www.sec.gov/Archives/edgar/data/909832/000000000926000001/d2.htm",
+          f"Costco: the 8-K with item 2.02 and its exhibit 99.1, not 99.2 ({cost['sec_filed']}, {cost['release_url']})")
+    check([(r["sec_filed"], r["release_url"]) for r in (cien, hynix)] == [(None, None)] * 2 and not any(r["sec_filed"] for r in res if r["report_date"] > "2026-12-12"),
+          "no item 2.02 near the report date, or a foreign company: blank, not a claim")
+    q = SEC["asked"][0]
+    check(len(SEC["asked"]) == 1 and q["ciks"] == ["0000909832,0000936395"] and q["forms"] == ["8-K"] and (q["startdt"], q["enddt"]) == (["2026-12-09"], ["2026-12-13"])
+          and [s["name"] for s in out["sources"]] == ["Investing.com", "SEC EDGAR"], f"one search for all companies ({SEC['asked']}, {out['sources']})")
+    c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})
+    check(len(SEC["asked"]) == 1, "kept for the next request")
+    c.reset_runtime_caches()
+    SEC["asked"].clear()
+    late = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": dt.date(2026, 12, 17)})
+    check(not any(r["sec_filed"] for r in late["results"] if r["report_date"] == "2026-12-10") and not any("0000909832" in q["ciks"][0] for q in SEC["asked"]),
+          "7 days, today included: a report of the day before them is not looked for")
+    c.reset_runtime_caches()
+    SEC.update(fail=True)
+    lost = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})
+    check(lost["status"] == "partial" and len(lost["results"]) == 49 and lost["results"][0]["sec_filed"] is None and any("SEC 8-K filings of results" in n for n in lost["notes"])
+          and [s["name"] for s in lost["sources"]] == ["Investing.com"], f"the SEC down: the calendar stands, the gap is said ({lost['status']}, {lost['notes']})")
+    c.reset_runtime_caches()
+    SEC.update(fail=False, total=5000)
+    SEC["asked"].clear()
+    many = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})
+    check(len(SEC["asked"]) == 3 and many["status"] == "partial", f"an answer longer than a page: each company alone, then the gap is said ({len(SEC['asked'])})")
+    asked, real = [], earncal.offerings._page
+    earncal.offerings._page = lambda params, at: asked.append(params["ciks"]) or ([], 5000)
+    try:
+        hits, doubt, error = earncal.offerings.company_hits({}, [str(i) for i in range(40)], 20, earncal.CONFIRM_ASKS)
+    finally:
+        earncal.offerings._page = real
+    check(len(asked) == earncal.CONFIRM_ASKS and doubt == {str(i) for i in range(40)} and (hits, error) == ([], None), f"never more than {earncal.CONFIRM_ASKS} requests ({len(asked)}, {len(doubt)})")
+    # 120 documents: more than a page may leave one out, so the companies are asked for by halves. A half that fails, or lists fewer than it counts, is said
+    other = [h for i in range(120) for h in filing("0000936395", 100 + i, "2026-12-09", ["5.02"], "8-K")]
+    both, cost, ciena = "0000909832,0000936395", "0000909832", "0000936395"
+    for pages, day, status, n in (({both: (120, other[:100]), cost: (len(SEC_HITS), SEC_HITS), ciena: (1, other[:1])}, "2026-12-10", "ok", 3),
+                                  ({both: (120, other[:100]), cost: (0, None), ciena: (1, other[:1])}, None, "partial", 3),
+                                  ({both: (len(SEC_HITS) + 1, SEC_HITS)}, "2026-12-10", "partial", 2)):
+        c.reset_runtime_caches()
+        SEC["asked"].clear()
+        SEC.update(total=None, pages=pages)
+        got = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})
+        check((got["results"][0]["sec_filed"], got["status"], len(SEC["asked"])) == (day, status, n), f"by halves ({got['results'][0]['sec_filed']}, {got['status']}, {len(SEC['asked'])})")
+    # preliminary results the day before, the final ones on the day, an amended release after: the day's own filing
+    c.reset_runtime_caches()
+    three = [h for n, d in ((11, "2026-12-09"), (12, "2026-12-10"), (13, "2026-12-12")) for h in filing("0000909832", n, d, ["2.02"], "8-K", "EX-99.1")]
+    SEC.update(total=None, pages={both: (3, three)})
+    got = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})["results"][0]
+    check(got["sec_filed"] == "2026-12-10" and "/000000000926000012/" in got["release_url"], f"the filing nearest the report date ({got['sec_filed']}, {got['release_url']})")
+    SEC.update(total=None, pages=None)
     check(out["notes"][1].startswith("Results already out for 1 report dated after today (EH): "), f"the early-results note reads: {out['notes'][1]}")
     c.reset_runtime_caches()
     calls.clear()

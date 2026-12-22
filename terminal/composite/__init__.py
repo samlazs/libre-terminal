@@ -107,7 +107,7 @@ from .equity.filings import (  # noqa: F401
 )
 from .equity.financials import (  # noqa: F401
     financials, ltm as financials_ltm, mrq as financials_mrq, line_kind as statement_line_kind,
-    static_sources as financials_sources,
+    static_sources as financials_sources, view as financials_view,
 )
 from .equity.short_volume import short_volume, static_sources as short_volume_sources  # noqa: F401
 from .status import BACKEND_NAMES, _patch_status_md, data_status  # noqa: F401
@@ -375,7 +375,7 @@ LATE_VIEWS = {
     "mct_inflation": ("composite.macro.mct", "mct_inflation"),
     "customs_duties": ("composite.macro.customs", "customs_duties"),
     "bank_stress": ("banks", "bank_stress"), "bank_stress_board": ("banks", "bank_stress_board"),
-    "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),
+    "valuation_bands": ("valuation", "bands_view"), "roic_dupont": ("valuation", "roic_dupont"),
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),
     "etf_overlap": ("etfs", "etf_overlap"), "gex_strike": ("optionsx", "gex"), "vol_cone": ("optionsx", "vol_cone"),
     "correlation": ("risk", "correlation"), "risk_stats": ("risk", "risk_stats"), "fx_rate_diff": ("risk", "fx_rate_diff"),
@@ -424,7 +424,7 @@ ROUTES = {
     'policy_path_table': policy_path_table_view, 'cds_indices': cds_indices_view,
     'cds_history': cds_history_view, 'crypto_vol': crypto_vol_view, 'bond_lookup': bond_lookup_view,
     'bond_curve': bond_curve_view, 'company_links': company_links_view,
-    'sp500_multiples': sp500_multiples_view, 'financials': financials, 'short_volume': short_volume,
+    'sp500_multiples': sp500_multiples_view, 'financials': financials_view, 'short_volume': short_volume,
 }
 ROUTES.update({k: _late(*v) for k, v in LATE_VIEWS.items()})
 
@@ -478,10 +478,61 @@ OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
 LATE_VIEWS.update(OIS_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in OIS_VIEWS.items()})
 
-# SEC EDGAR ownership feeds read straight from EDGAR (composite/equity/sec_events.py): market-wide insider buys, 13D/13G filings
-SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d")}
+# Revenue and profit by segment, place and product from the XBRL facts of yearly reports (composite/equity/segments.py)
+SEGMENT_VIEWS = {v: ("composite.equity.segments", v) for v in ("segments", "segment_chart")}
+LATE_VIEWS.update(SEGMENT_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in SEGMENT_VIEWS.items()})
+_contract.COVERAGE.update(dict.fromkeys(SEGMENT_VIEWS, "us_only"))
+_contract.COLUMNS["segments"] = {
+    "yoy": ("fraction", "change of an amount against the fiscal year before, blank unless both are above zero; share and margin rows: percentage points"),
+    **{f"FY{y}": ("ccy", "per row: millions of the answer's currency; share and margin rows a fraction (0.05 = 5%), see the row's unit")
+       for y in range(time.localtime().tm_year - 7, time.localtime().tm_year + 2)},
+}
+_contract.COLUMNS["segment_chart"] = {"value": ("ccy", "millions of the answer's currency, or a fraction for share and margin, see the row's unit")}
+
+# Buybacks, dividends, stock-based compensation and the share count from a U.S. filer's statements (composite/equity/capital_alloc.py)
+LATE_VIEWS["capital_alloc"] = ("composite.equity.capital_alloc", "capital_alloc")
+ROUTES["capital_alloc"] = _late(*LATE_VIEWS["capital_alloc"])
+_contract.COVERAGE["capital_alloc"] = "us_only"
+_contract.COLUMNS["capital_alloc"] = {
+    "buybacks": ("ccy", "millions of the reporting currency paid to repurchase common stock, before share issuance"), "dividends": ("ccy", "millions of the reporting currency, paid in cash"),
+    "fcf": ("ccy", "operating cash flow - capital expenditure, millions of the reporting currency"), "returned_fcf": ("pct", "(buybacks + dividends) / free cash flow"),
+    "sbc": ("ccy", "stock-based compensation, millions of the reporting currency"), "sbc_revenue": ("pct", "stock-based compensation / revenue"),
+    "sbc_fcf": ("pct", "stock-based compensation / free cash flow"), "shares": ("count", "millions, average diluted shares, restated for later splits"),
+    "shares_yoy": ("pct", "change of the average diluted shares on the same period a year earlier"),
+}
+
+# Form 13F: one manager's positions against the quarter before; all managers' holdings of a stock (composite/equity/holdings_13f.py)
+F13_VIEWS = {v: ("composite.equity.holdings_13f", v) for v in ("filer_13f", "holders_13f")}
+LATE_VIEWS.update(F13_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in F13_VIEWS.items()})
+_contract.COVERAGE["holders_13f"] = "us_only"
+_contract.COLUMNS["filer_13f"] = {
+    "shares": ("count", "as reported at the quarter end; a principal amount in USD on Note rows"), "shares_prev": ("count", "the quarter before, restated for a split since"),
+    "shares_chg": ("fraction", "blank for a new or closed position"), "value_mn": ("usd", "millions, as reported"), "value_prev_mn": ("usd", "millions, the quarter before"),
+    "weight": ("fraction", "of all stock and notes reported; blank for options"), "weight_chg": ("pct", "percentage points against the quarter before"),
+    "price": ("usd", "value / shares at the quarter end"),
+}
+_contract.COLUMNS["holders_13f"] = {
+    "holders": ("count", "managers with a long stock position"), "holders_chg": ("count", "against the quarter before"),
+    "shares_mn": ("count", "millions of shares, restated for later splits"), "shares_chg": ("fraction", "against the quarter before"),
+    "value_bn": ("usd_bn", "shares x price"), "price": ("usd", "median value per share the managers report"),
+    "calls_mn": ("count", "millions of underlying shares"), "puts_mn": ("count", "millions of underlying shares"), "put_call": ("ratio", "puts / calls"),
+}
+
+# SEC EDGAR ownership feeds read straight from EDGAR (composite/equity/sec_events.py): market-wide insider buys, 13D/13G filings, Form 144 proposed sales
+SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d", "form_144")}
 LATE_VIEWS.update(SEC_EVENT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SEC_EVENT_VIEWS.items()})
+
+# Registered offerings (424B5, 424B2) and late-filing notices (NT 10-K, NT 10-Q) from EDGAR full-text search (composite/equity/offerings.py)
+OFFERING_VIEWS = {v: ("composite.equity.offerings", v) for v in ("offerings", "late_filings")}
+LATE_VIEWS.update(OFFERING_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in OFFERING_VIEWS.items()})
+_contract.COLUMNS["late_filings"] = {"days": ("days", "calendar days from the notice to the report, or to today while no report is found")}
+# Tender offers, merger proxies, target responses and activist proxy material of all companies (composite/equity/deals_activism.py)
+LATE_VIEWS["deals_activism"] = ("composite.equity.deals_activism", "deals_activism")
+ROUTES["deals_activism"] = _late(*LATE_VIEWS["deals_activism"])
 
 # Structured credit (composite/credit/): holders, dealer positions, ABS-15G pipeline, pool pricer, bank NDFI and RC-S exposure
 from .credit import VIEWS as CREDIT_VIEWS  # noqa: E402

@@ -21,12 +21,14 @@ JPM (bank, SEC): net interest income 23500 + 23300 + 23200 + 24100 = 94100; noni
 """
 
 import urllib.parse
+from unittest.mock import patch
 
 from _common import check, check_as_of, covered, done, refused
 
 import composite as C
 from _fixtures import no_retry_delays, serve
 from composite.core import contract as K
+from composite.equity import financials as F
 
 US_GAAP = {"results_metadata": {"fields": {"revenue": {"sources": {"2025-09-27": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"}}}}}
 
@@ -260,6 +262,13 @@ data[("cash", "sec", "MSFT", "quarterly")] = sec([r for r in MSFT_CF_Q if r["per
 out, _ = run({"symbol": "MSFT", "statement": "cash"}, data)
 check(out["status"] == "partial" and out["results"][0]["fiscal_period"] == "FY", "prior-year YTD missing: no LTM column, status partial")
 check(SAVED == [], f"a partial answer is never written to disk ({SAVED})")
+
+# a foreign company that files once a year (20-F): the SEC has no quarters, which is a whole answer and said
+with patch.object(F, "_get", side_effect=lambda sym, st, prov, per, n: (_ for _ in ()).throw(C.CompositeError(F.ANNUAL_ONLY + " is available")) if per != "annual" else
+                  ([F._scrub(dict(r, reported_currency="TWD")) for r in AAPL_INC_A], {})):
+    out, _ = run({"symbol": "AAPL"})
+check(out["status"] == "ok" and [r["fiscal_period"] for r in out["results"]] == ["FY", "FY"] and any("only yearly statements" in n for n in out["notes"]),
+      f"20-F filer: fiscal years, complete, no LTM column and why ({out['status']}, {out['notes']})")
 
 # no interim periods after the fiscal year: FY columns only, complete
 out, _ = run({"symbol": "NEWCO", "source": "yfinance"})

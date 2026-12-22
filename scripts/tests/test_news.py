@@ -8,8 +8,11 @@ from unittest.mock import Mock, patch
 from _common import check, done
 
 import composite
+import keydev
 import news
+import news_rank
 import xwidgets
+from composite.equity import sec_events
 
 UTC = dt.timezone.utc
 NOW = dt.datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
@@ -151,6 +154,9 @@ check(news._publisher_tier("", "https://www.tikr.com/news/story") == 4, "an unat
 check(not news.rank(apple, [it(t, "Yahoo Finance", 3, 2) for t in ("Apple Inc. (AAPL) Options Chain - Yahoo Finance",
                       "AAPL270219C00014000 Interactive Stock Chart | AAPL Feb 2027 14.000 call Stock")], now=NOW),
       "an option quote page cannot count towards the direct story threshold")
+_retired = "TM · Notice Concerning Retirement of Treasury Shares · Form 6-K"
+check(len(news.rank(news.equity_subject("TM"), [it(_retired, "SEC", 1, 1, "sec_8k")], now=NOW)) == 1 and not news.rank(news.equity_subject("TM"), [it("TM: should you buy now?", "SEC", 1, 1)], now=NOW),
+      "a company's filing is never dropped as an opinion")
 check(news.rank(news.equity_subject("ON"), [it("ON files Form 8-K: results", "SEC", 1, 1, "sec_8k")], now=NOW),
       "a verified issuer filing survives the ambiguous symbol filter")
 for mode in ("top", "monitor"):
@@ -240,6 +246,112 @@ check(news._sources({"fed", "bloomberg"}, apple, [{"feed": "bloomberg"}])[0]["na
 q = news.rank(mkt, [it("Stocks slide as yields jump", "CNBC", 2, 0), it("Is the stock market rally over?", "CNBC", 2, 0)], hours=48, now=NOW)
 check([r["title"] for r in q][0] == "Stocks slide as yields jump" and q[0]["score"] - q[1]["score"] > 1.4, "a question headline ranks below a news headline")
 
+# ---- headlines of SEC filings: 8-K items by name and code, a foreign company's 6-K in its own words
+for row, want in (({"items": "1.01,2.03,9.01"}, "CORZ · Material agreement and new debt · 8-K Items 1.01, 2.03"),
+                  ({"items": "1.01,2.03,7.01,9.01"}, "CORZ · Material agreement and new debt · 8-K Items 1.01, 2.03, 7.01"),
+                  ({"items": "7.01,9.01"}, "CORZ · Regulation FD disclosure · 8-K Item 7.01"), ({"items": "2.02,5.02,8.01", "report_type": "8-K/A"},
+                   "CORZ · Results of operations (earnings release), officers or directors changed and other events · 8-K/A Items 2.02, 5.02, 8.01"),
+                  ({"items": "1.05"}, "CORZ · Cybersecurity incident · 8-K Item 1.05"), ({"items": "6.06"}, "CORZ · Item 6.06 · 8-K Item 6.06"), ({"items": "9.01"}, "CORZ · Current report · 8-K")):
+    check(news.filing_title("CORZ", row) == want, f"{row}: {news.filing_title('CORZ', row)}")
+for _desc in ("6-K", "FORM 6-K", "REPORT OF FOREIGN PRIVATE ISSUER", "BATCH FILING", "RDY0965_6K", "MATERIAL FACT", "REPORT", "PRIMARY DOCUMENT", "IRSA1QFY27", None):
+    check(keydev.described_6k({"primary_doc_description": _desc}) is None, f"a description that says nothing: {_desc}")
+check(news.materiality(news.filing_title("X", {"items": "3.02"}))[1] == [], "an unregistered share issue is not taken for results")
+check("results" in news.materiality(news.filing_title("CORZ", {"items": "2.02"}))[1] and news_rank.classify(news.filing_title("CORZ", {"items": "1.01"}), [], "sec_8k", False)[0] == "Filing", "an earnings 8-K still ranks as results")
+
+
+def six_k(*body):
+    front = ("FORM 6-K", "Commission File Number: 1-1", "Example Company Limited", "(Address of principal executive offices)", "Indicate by check mark whether the registrant files annual reports.", "Form 20-F x Form 40-F o")
+    return ("<html><body>" + "".join(f"<p>{x}</p>" for x in front + body) + "</body></html>").encode()
+
+
+SIGNED = ("SIGNATURES", "Pursuant to the requirements of the Securities Exchange Act of 1934, signed.", "Example Company Limited", "By:", "/s/ A. Person", "A. Person", "Senior Vice President and Chief Financial Officer")
+for body, want in ((("EXHIBITS", "Exhibit 99.1 – Interim Report for Fiscal Year 2027") + SIGNED, "Interim Report for Fiscal Year 2027"),
+                   (("Exhibits", "99.1 “Example reports €11.7 billion total net sales” dated October 14, 2026") + SIGNED, "Example reports €11.7 billion total net sales"),
+                   (("EXHIBITS", "Exhibit No.", "Exhibit", "99.1", "Quarterly Statement dated October 21, 2026") + SIGNED, "Quarterly Statement dated October 21, 2026"),
+                   (("99.1Stock Exchange announcement dated 9 December 2026 entitled ‘Example invests $2.9 billion’",) + SIGNED, "Example invests $2.9 billion"),
+                   (("Material Contained in this Report:", "English translation of a press release dated December 8, 2026 with respect to the Notice Concerning Results of Tender Offer") + SIGNED, "Notice Concerning Results of Tender Offer"),
+                   (SIGNED + ("Example Announces Plan to Build an Advanced Semiconductor", "Fab in Texas", "Hsinchu, Dec. 17, 2026 – Example today announced its plan."), "Example Announces Plan to Build an Advanced Semiconductor Fab in Texas"),
+                   (("Announcement of Example, December 21, 2026 regarding “Share buybacks in", "Example during week 51”") + SIGNED, "Share buybacks in Example during week 51"),
+                   (("DEPARTURE AND APPOINTMENT OF VICE PRESIDENT OF FINANCE", "On December 9, 2026, the Company announced it.") + SIGNED, "DEPARTURE AND APPOINTMENT OF VICE PRESIDENT OF FINANCE"),
+                   (("INDEX TO EXHIBITS", "1. Example to acquire Another Pharmaceuticals") + SIGNED, "Example to acquire Another Pharmaceuticals"),
+                   (("99.5% of the votes were cast",) + SIGNED, "99.5% of the votes were cast"),
+                   # what a review of 387 filings of October to December 2026 got wrong: job titles, addresses, boilerplate, half a title
+                   (("SIGNATURES", "Date: December 16, 2026", "By:", "/s/ A. Person", "Name: A. Person", "Title: Company Secretary", "Group Head – Secretarial & Group Oversight", "EXHIBIT INDEX", "Exhibit No. 99", "Description", "Disclosure"), "Disclosure"),
+                   (("SIGNATURES", "By:", "/s/ JOSE FELIX PERSON MENDOZA", "Name:", "Jose Felix Person Mendoza", "Title:", "Stock Market Representative", "2"), None),
+                   (("Example International AG", "https://www.example.com", "https://x.com/examplenews", "PRESS RELEASE", "Example provides update on Phase III study", "Ad hoc announcement pursuant to Art. 53 LR") + SIGNED, "Example provides update on Phase III study"),
+                   (("Exhibit 99.1", "Press release issued by Example N.V. dated December 17, 2026.") + SIGNED, "Press release issued by Example N.V. dated December 17, 2026"),
+                   (("99.1", "Press release of the Company, dated December 9, 2026, “Example Software Announces Offering”") + SIGNED, "Example Software Announces Offering"),
+                   (("99.1", "Press release of Example Inc., announcing Normal Course Issuer Bid, dated December 3, 2026") + SIGNED, "Normal Course Issuer Bid"),
+                   (("On December 8, 2026, Example S.A. issued a press release announcing its receipt of the Nasdaq Notification Letter. A copy is attached.", "99.1", "Press Release dated December 8, 2026") + SIGNED, "Its receipt of the Nasdaq Notification Letter"),
+                   (("This report includes materials as exhibits that have been made available by Example p.l.c.", "Exhibit", "Description", "Exhibit 1", "Press Release entitled “Example p.l.c. (the “Company”) - Voting Rights”") + SIGNED, "Example p.l.c. - Voting Rights"),
+                   (("Attached hereto as Exhibit 1 and incorporated herein by reference is the press release.",) + SIGNED + ("EXHIBIT INDEX", "Exhibit No.", "Description", "1", "Press Release dated", "December 17, 2026"), "Press Release dated December 17, 2026"),
+                   (("NOT FOR RELEASE, PUBLICATION OR DISTRIBUTION, IN WHOLE OR IN PART, IN ANY JURISDICTION", "Example Bank, in compliance with the law, hereby communicates the following:", "OTHER RELEVANT INFORMATION", "Example Bank has bought back 75% of its shares.") + SIGNED, "Example Bank has bought back 75% of its shares"),
+                   (("Table of Contents", "QUARTERLY BUSINESS REPORT", "(From January 1, 2026 to September 30, 2026)") + SIGNED, "QUARTERLY BUSINESS REPORT"),
+                   (("TELE EXAMPLE S.A.", "Publicly Held Company", "Corporate Taxpayer’s ID (CNPJ) 02.558.157/0001-62", "NOTICE TO SHAREHOLDERS", "DATE OF PAYMENT OF INTEREST ON CAPITAL") + SIGNED, "DATE OF PAYMENT OF INTEREST ON CAPITAL"),
+                   (("BUENOS AIRES, December 9, 2026", "Issuer Companies Sub-Department", "25 de Mayo 175 City of Example", "Dear Sirs:", "I am writing to you in my capacity as Head of Market Relations of the Company.") + SIGNED, None),
+                   (("Example Company", "Example is submitting this current report on Form 6-K to announce an impairment in relation to its", "investment in a new terminal.", "99.1", "Press release dated December 16, 2026") + SIGNED, "An impairment in relation to its investment in a new terminal"),
+                   (("1077 WV Amsterdam – The Netherlands", "Example Company Limited", "Securities registered pursuant to Section 12(b) of the Act: None", "Description of Document", "Example's Third Quarter Results 2026") + SIGNED, "Example's Third Quarter Results 2026"),
+                   (("Notice of Failure to Satisfy Continued Listing Rules", "On September 23, 2026 the Company issued a press release announcing that it had received the notice. A copy is attached.", "99.1", "Press release dated September 23, 2026") + SIGNED, "Notice of Failure to Satisfy Continued Listing Rules"),
+                   (SIGNED + ("Statement Regarding the Unauthorized Access of Employee Data", "Example has found that some of our current and former employee data was made available on an external website without authorization, and " + "has " * 20), "Statement Regarding the Unauthorized Access of Employee Data"),
+                   (("Announcement of Completion of Merger with Acme", "Mexico City, October 20, 2026 — Example announced today the completion.") + SIGNED, "Announcement of Completion of Merger with Acme"),
+                   (("On December 14, 2026, Example issued a press release entitled “Example’ LayerBio Doses First Patient in Trial”.", "99.1", "Press Release dated December 14, 2026") + SIGNED, "Example’ LayerBio Doses First Patient in Trial"),
+                   (("Example reports a 4.0% increase", "in August 2026 passenger traffic", "Mexico City, September 4, 2026—Example reports.") + SIGNED, "Example reports a 4.0% increase in August 2026 passenger traffic"),
+                   (("EXHIBIT INDEX", "99.1", "Press Release", "Entry into a Material Definitive Agreement") + SIGNED, "Entry into a Material Definitive Agreement"),
+                   (("EXHIBIT INDEX", "99.1", "Press Release Dated November 16, 2026", "Example Resources Limited Enters into Agreement to Acquire Another Energy Ltd.") + SIGNED, "Example Resources Limited Enters into Agreement to Acquire Another Energy Ltd"),
+                   (("Example Group N.V. (“Example”) is providing the following update:", "On October 1, 2026, the Executive Chairperson resigned from the board.") + SIGNED, "On October 1, 2026, the Executive Chairperson resigned from the board"),
+                   (("99.1", "Press Release dated October 1, 2026", "See the Exhibit Index hereto.") + SIGNED, "Press Release dated October 1, 2026"),
+                   (("Entry into a Material Definitive Agreement", "EXHIBIT INDEX", "99.1", "Press Release") + SIGNED, "Entry into a Material Definitive Agreement"),
+                   (SIGNED, None)):
+    check(keydev.headline_6k(six_k(*body)) == want, f"6-K {want}: {keydev.headline_6k(six_k(*body))}")
+_long = " The offering was made under the shelf registration statement of the company and closed on the next day, subject to customary conditions, with proceeds for general purposes."
+for body, want, why in ((("Registered Direct Offering", "Securities Purchase Agreement", "On December 15, 2026, Sub Corp, a British Virgin Islands business company (“Sub”), which is a majority-owned subsidiary of Example, sold shares." + _long) + SIGNED,
+                         "Registered Direct Offering", "a short title over a paragraph"),
+                        (("Safe Harbor Statement", "On December 15, 2026, Example Company Limited (the “Company”) (NYSE: EXM; BMV: EXAMPLE in the Mexican Stock Exchange) repurchased 30,000 shares. The price was $10." + _long) + SIGNED,
+                         "Example Company Limited repurchased 30,000 shares", "what happened, without the date, the terms and the listings"),
+                        (("On December 15, 2026, Example Holdings Ltd., through its wholly-owned subsidiaries Example One Shipping Limited, Example Two Shipping Limited, Example Three Shipping Limited and Example Four Shipping Limited, entered into a loan.",) + SIGNED,
+                         None, "a sentence too long to reach what happened"),
+                        (("On December 15, 2026, Example Holdings Ltd. announced that certain of its wholly owned subsidiaries, Example One Shipping Limited, Example Two Shipping Limited, Example Three Shipping Limited and Example Four Shipping Limited, entered into a loan.",) + SIGNED,
+                         None, "'announced that' is not what happened"),
+                        (("Example suspends trading on all markets (except Nasdaq)",) + SIGNED, "Example suspends trading on all markets (except Nasdaq)", "only a listing or a defined term is left out"),
+                        (("As previously announced, on November 18, 2026, the board received a proposal from its chairman to buy all shares of the company that the chairman does not own, for cash, at a premium.",
+                          "The Special Committee has elected a chair. The Special Committee has also retained a law firm as its legal counsel and expects to retain a financial advisor before the end of the month.") + SIGNED, None, "never a sentence from the middle"),
+                        (("Three-month period ended September 30,", "2026", "Net operating revenue", "10,599", "Cost of goods sold and services rendered", "(7,940)") + SIGNED, None, "a line of a table"),
+                        (("Consolidated results 3 rd November 11, 2026 Quarter 2026 ³ ³ 1 2 Earnings presentation",) + SIGNED, None, "the text of a slide"),
+                        (("Exhibit No.", "Description", "99.1", "Press Release dated December 16, 2026", "Group Head – Secretarial & Group Oversight"), "Press Release dated December 16, 2026", "a job title is no title")):
+    check(keydev.headline_6k(six_k(*body)) == want, f"6-K, {why}: {keydev.headline_6k(six_k(*body))}")
+for desc, want in (("CHIEF FINANCIAL OFFICER", None), ("Example Holdings plc", None), ("HEAD OF SHAREHOLDER RELATIONS", None), ("DIRECTOR OF FINANCIAL REPORTING", None), ("Example Holding AB", None), ("Example Oyj", None), ("Acquisition of Example AB", "Acquisition of Example AB"), ("GROUP CFO SUCCESSION", "GROUP CFO SUCCESSION"), ("HOLDING(S) IN COMPANY", "HOLDING(S) IN COMPANY"), ("DIRECTOR/PDMR SHAREHOLDING", "DIRECTOR/PDMR SHAREHOLDING"), ("Appointment of Chief Financial Officer", "Appointment of Chief Financial Officer")):
+    check(keydev.described_6k({"primary_doc_description": desc}) == want, f"a description {desc}: {keydev.described_6k({'primary_doc_description': desc})}")
+check(keydev.headline_6k(b"<html><body>Site maintenance: we will be back soon</body></html>") is None, "a page that is no 6-K names nothing")
+check(len(keydev.headline_6k(six_k("Example announces " + "very " * 60 + "much"))) <= 160, "a long title is cut at a word")
+
+_doc = "https://www.sec.gov/Archives/edgar/data/1046179/00010461792600087%d/a.htm"
+_ago = lambda days: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
+_six = [{"report_type": "6-K", "items": "2.02", "accession_number": f"0001046179-26-00087{i}", "report_url": _doc % i, "primary_doc_description": d, "accepted_date": _ago(a), "filing_detail_url": "https://sec/i"}
+        for i, (a, d) in enumerate([(1, "6-K"), (2, "FORM 6-K"), (3, "UPDATE ON THE PROGRAMME"), (30, "6-K"), (31, "NOTICE CONCERNING RETIREMENT OF TREASURY SHARES")])]
+_read = []
+
+
+def _get_doc(url, parse="text"):
+    _read.append(url)
+    if url == _doc % 1:
+        raise composite.CompositeError("SEC down", kind="upstream")
+    return six_k(*SIGNED) if url == _doc % 2 else six_k("99.1 Example announces a new fab", *SIGNED)
+
+
+for _ in range(2):
+    with patch.object(sec_events, "_get", side_effect=_get_doc):
+        composite._neg.clear()
+        _token = composite._PARTIAL_NOTES.set(_parts := [])
+        try:
+            lines = news.filing_items("TSM", _six)
+        finally:
+            composite._PARTIAL_NOTES.reset(_token)
+    check([x["title"] for x in lines] == ["TSM · Example announces a new fab · Form 6-K", "TSM · Report of a foreign company · Form 6-K", "TSM · UPDATE ON THE PROGRAMME · Form 6-K", "TSM · Report of a foreign company · Form 6-K",
+                                            "TSM · NOTICE CONCERNING RETIREMENT OF TREASURY SHARES · Form 6-K"],
+          f"6-K lines: own words, a failed read, EDGAR's description, an old one left unread; never an 8-K item ({[x['title'] for x in lines]})")
+    check(_parts == ["the text of a Form 6-K"] and lines[0]["publisher"] == "SEC EDGAR (6-K)" and lines[0]["tier"] == 1, "the failed read is said")
+check(_read.count(_doc % 0) == 1 and _read.count(_doc % 1) == 2 and not {_doc % 2, _doc % 3, _doc % 4} & set(_read), f"each document read once, one that failed again ({_read})")
+
 # ---- _sec_8k / _tmx_releases do not poison C._cache on transient failure, but do cache permanent errors
 _saved_api = composite.api
 _sec_calls = [0]
@@ -301,4 +413,11 @@ check(len(w) == 1 and w[0]["type"] == "newsfeed" and w[0]["data"]["dataKey"] == 
 _md = {x["widgetId"]: x["data"]["dataKey"] for x in (_ws.values() if isinstance(_ws, dict) else _ws) if x["type"] == "markdown"}
 check(_md == {"x_snapshot": "content", "x_earnings": "content", "x_data_status": "content", "x_bond_pricer": "content", "x_mbs_pricer": "content"},
       "every markdown view declares dataKey 'content' (where its envelope holds the text; issue #5)")
+for desc in ("Ericsson to acquire Foo Bar AB", "Ericsson completes sale of Foo AB", "Equinor to acquire Foo ASA", "Grifols acquired Biotest AG", "Ericsson divests Iconectiv LLC", "Embraer delivers first E2 to KLM N.V"):
+    check(keydev.described_6k({"primary_doc_description": desc}) == desc, f"a deal with a company named last is news: {keydev.described_6k({'primary_doc_description': desc})}")
+check(keydev.described_6k({"primary_doc_description": "National Signs Company Limited"}) is None, "a company name that holds such a word is still a name")
+for listed in ("(BVC: ECOPETROL; NYSE: EC)", "(BSE: 507685, NYSE: WIT)", "(SEHK: 9688; Nasdaq: ZLAB)", "(NYSE: VIST)"):
+    check(keydev._DEFINED.sub("", f"Acme S.A. {listed} announces a deal") == "Acme S.A. announces a deal", f"a listing on two exchanges is left out: {listed}")
+check(keydev._DEFINED.sub("", "All markets (except Nasdaq) open") == "All markets (except Nasdaq) open", "words about an exchange stay")
+
 done("test_news")

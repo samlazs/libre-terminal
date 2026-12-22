@@ -4577,6 +4577,22 @@ window.__fcPromise = (async function (T) {
     var bal = [row("2025-09-27", "FY", 2025, { total_assets: 360e9 }), row("2025-12-27", "MRQ", 2026, { total_assets: 380e9 })];
     var bh = document.createElement("div"), bv = T.statement(bh, { data: bal, kind: "balance", provider: "sec", period: "annual" });
     ok(/^MRQ \(Dec 2025\)$/.test(bv.periods[0].label) && bv.periods[1].label === "FY2025", "balance sheet: MRQ pinned leftmost");
+    // the original filing behind each column: a safe link in the heading, never on LTM, and no extra line
+    var flRows = [row("2025-12-27", "LTM", 2026, { net_income: 5, filing_url: "https://www.sec.gov/ltm" }), row("2025-09-27", "FY", 2025, { net_income: 4, filing_url: "https://www.sec.gov/a-index.htm", filing_form: "10-K", filing_date: "2025-10-31" }),
+      row("2024-09-28", "FY", 2024, { net_income: 3, filing_url: "javascript:alert(1)" })];
+    var lh = document.createElement("div"), lv = T.statement(lh, { data: flRows, kind: "income", provider: "sec", period: "annual" });
+    var links = lh.querySelectorAll("thead a"), ths = lh.querySelectorAll("thead th");
+    ok(links.length === 1 && links[0].href === "https://www.sec.gov/a-index.htm" && links[0].parentNode === ths[2] && /^Original filing/.test(links[0].textContent)
+      && links[0].rel === "noopener noreferrer" && links[0].target === "_blank", "statement columns link their original filing: FY2025 only, not LTM, not an unsafe address");
+    ok(/^10-K for the period to 2025-09-27, filed 2025-10-31/.test(links[0].title) && lv.lines.length === 1, "the link names the form, the period and the day it was filed");
+    // shown in another currency: the unit is the one shown, the one reported is named, each column gives its rate
+    var fxRows = [2025, 2024].map(function (y) {
+      return row(y + "-12-31", "FY", y, { total_revenue: 42e9, reported_currency: "EUR", currency: "USD", presentation_currency: "USD", fx_note: "1 EUR = 1.15 USD, average of " + y });
+    });
+    var fh = document.createElement("div"), fv = T.statement(fh, { data: fxRows, kind: "income", provider: "yfinance", period: "annual" });
+    ok(/USD mn/.test(fh.querySelector(".stmt-meta").textContent) && /USD mn · translated from EUR/.test(fh.querySelector(".stmt-note").textContent)
+      && !/EUR mn/.test(fh.textContent) && fv.lines.length === 1, "translated statement: USD everywhere, EUR named as the reporting currency, no extra lines");
+    ok(/1 EUR = 1\.15 USD, average of 2025/.test(fv.periods[0].tip) && !/translated/.test(h.querySelector(".stmt-note").textContent), "each translated column names its rate; a reported statement says nothing");
     var plain = document.createElement("div");
     T.statement(plain, { data: [{ period_ending: "2025-12-31", net_income: 5 }], kind: "income", provider: "yfinance", period: "annual" });
     ok(!plain.querySelector(".stmt-meta"), "statements that declare no standard show no badge");

@@ -1,11 +1,13 @@
 """Stage 3 8d (terminal/valuation.py): no-lookahead dates, TTM, split restatement, bands and DuPont/ROIC by hand."""
 
 import datetime as dt
+import threading
 
 from _common import check, done
 
 import composite as c
 import valuation as v
+from composite.equity.comps import NO_PEERS
 
 D = dt.date
 # a figure counts from its filing date, or from the form's deadline when a later filing carries it as a comparative
@@ -106,8 +108,9 @@ finally:
 # gatekeeper P2: SEC failing for a U.S. company switches to Yahoo's statements as a said substitute (status fallback),
 # unless SEC simply has nothing for it (not_covered): then Yahoo is the usual basis and the answer is ok.
 # Same figures either way (shares 1, net income 1; closes 1..10): P/E today 10.0.
-saved = v.sec_figures, v._profile, c.history, v._yahoo_pack
+saved = v.sec_figures, v._profile, c.history, v._yahoo_pack, c.comps
 try:
+    c.comps = lambda symbol, **_: {"results": []}
     v._profile = lambda sym: {"industry": "Consumer Electronics", "currency": "USD"}
     c.history = lambda syms, start: {syms[0]: [(f"2026-01-{i:02d}", float(i)) for i in range(1, 11)]}
     one = {"shares": [("2025-09-30", 1.0, D(2025, 11, 1))], "net_income": [("2025-09-30", 1.0, D(2025, 11, 1))]}
@@ -124,7 +127,7 @@ try:
         # review R7: the note says the kind of failure, never the source's own text (URLs, backend detail)
         check(not any("http" in n or "6900" in n for n in out.get("notes") or []), f"SEC {kind}: no URL in the notes ({out.get('notes')})")
 finally:
-    v.sec_figures, v._profile, c.history, v._yahoo_pack = saved
+    v.sec_figures, v._profile, c.history, v._yahoo_pack, c.comps = saved
     c._cache.clear()
 
 # review R10: roic_dupont through dispatch, the figures of the DuPont check above x 1e6, shown in millions.
@@ -691,5 +694,74 @@ try:
 finally:
     c.api, v._splits, v._profile, c.history = saved_rev
     c.reset_runtime_caches()
+
+# ---------------------------------------------------------------- the current peer median beside the company's own multiple
+def peer_rows(measure, *vals):
+    return {"results": [{"symbol": "TSTP", "_hl": True, measure: 12.0}] + [{"symbol": f"P{i}", measure: x} for i, x in enumerate(vals)]
+            + [{"symbol": "", "name": "Median", "_pin": True, "_stat": "median", measure: 500.0}], "sources": [c.src("Yahoo Finance", "peers", c.YAHOO_URL)]}
+
+
+saved = v.sec_figures, v._profile, c.history, c.comps, v.PEER_WAIT
+try:
+    v.sec_figures = lambda sym, items=None: {"shares": [("2025-09-30", 1.0, D(2025, 11, 1))], "net_income": [("2025-09-30", 1.0, D(2025, 11, 1))], "revenue": [("2025-09-30", 2.0, D(2025, 11, 1))]}
+    v._profile = lambda sym: {"industry": "Consumer Electronics", "currency": "USD"}
+    c.history = lambda syms, start: {syms[0]: [(f"2026-01-{i:02d}", float(i)) for i in range(1, 11)]}
+
+    def ask(peers, measure="pe"):
+        c.comps = peers if callable(peers) else lambda symbol, **_: peers
+        c._cache.clear()
+        return c.dispatch("valuation_bands", {"symbol": "TSTP", "measure": measure})
+
+    def said_of(out):
+        return " ".join(out.get("notes") or [])
+    # peers 10, 30, 20 and 2112 (median 25, as on Comparable companies: no ceiling); one with a loss, one without a figure: not counted
+    out = ask(peer_rows("pe", 10.0, 30.0, 20.0, 2112.0, -5.0, None))
+    line = out["data"][-1]
+    check((out["summary"]["peer_median"], out["summary"]["peer_n"]) == (25.0, 4) and set(line["y"]) == {25.0} and len(line["x"]) == 10,
+          f"median of the peers with a multiple, without the company itself and the summary rows ({out['summary']})")
+    check("dash" in line["line"] and "N=4" in line["name"] and line["name"].startswith("Current peer median") and out["summary"]["peer_date"] == c._today().isoformat()
+          and all(w in said_of(out) for w in ("P0, P1, P2, P3", c._today().isoformat(), "Yahoo Finance", "not a history")), f"dashed, with its number, date and basis ({line['name']}, {said_of(out)})")
+    check("TSTP 12.0x" in line["name"] and "On that basis TSTP is at 12.0x" in said_of(out) and out["summary"]["own_on_peer_basis"] == 12.0, "the company's own multiple on the peers' basis beside the median")
+    check(out["summary"]["current"] == 10.0 and out["status"] == "ok" and out["as_of"] == "2026-01-10", "the company's own line, status and date are as before")
+    out = ask(peer_rows("pe", 10.0, 30.0, None))
+    check(len(out["data"]) == 4 and "peer_median" not in out["summary"] and "2 of the peers have a P/E" in said_of(out) and out["status"] == "ok", f"two peers: no line, said ({said_of(out)})")
+    never = []
+    out = ask(lambda **_: never.append(1), "ps")
+    check(len(out["data"]) == 4 and not never and "does not have it" in said_of(out), f"P/S: not among the peers' multiples, not asked, said ({said_of(out)})")
+
+    def down(symbol, **_):
+        raise c.CompositeError("HTTP 500 from http://127.0.0.1:6900/x", kind="upstream")
+    out = ask(down)
+    check(len(out["data"]) == 4 and out["status"] == "partial" and "peer median" in said_of(out) and "http" not in said_of(out), f"peers down: the chart stands, partial ({said_of(out)})")
+
+    def broken(symbol, **_):
+        raise KeyError("pe")
+    out = ask(broken)
+    check(len(out["data"]) == 4 and out["status"] == "partial", "a fault in the peers does not lose the chart")
+
+    def alone(symbol, **_):
+        raise c.CompositeError(f"{NO_PEERS} TSTP. Press Peers on the card to type them.")
+    out = ask(alone)
+    check(len(out["data"]) == 4 and out["status"] == "ok" and "finds no peers" in said_of(out), f"no peers: said, and nothing is missing ({said_of(out)})")
+
+    def aged(symbol, **_):
+        c._SWR_NOTES.get().append(1.0)
+        return peer_rows("pe", 10.0, 20.0, 30.0)
+    out = ask(aged)
+    check(out["summary"]["peer_n"] == 3 and "Cached" not in said_of(out), "the age of the peers' saved copies is not taken for the chart's")
+
+    def some(symbol, **_):
+        c.note_partial(["Yahoo Finance key metrics"])
+        return peer_rows("pe", 10.0, 20.0, 30.0)
+    out = ask(some)
+    check(out["summary"]["peer_median"] == 20.0 and out["status"] == "partial" and "Yahoo Finance key metrics (current peer median)" in said_of(out), f"some peers missing: drawn, and said ({said_of(out)})")
+    held = threading.Event()
+    v.PEER_WAIT = 0.05
+    out = ask(lambda **_: held.wait(5) and None)
+    held.set()
+    check(len(out["data"]) == 4 and out["status"] == "partial" and "still being collected" in said_of(out), f"slow peers do not hold the chart back ({said_of(out)})")
+finally:
+    v.sec_figures, v._profile, c.history, c.comps, v.PEER_WAIT = saved
+    c._cache.clear()
 
 done("test_valuation")

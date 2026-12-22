@@ -94,8 +94,9 @@ def WATCH(w=None, h=None):
 HYPERSCALERS = "MSFT,GOOGL,AMZN,META,ORCL"
 
 
-def T(name, rows=None, auto=None, columns=None, cols=2, groups=None, h=None):
-    return {"name": name, "rows": rows or [], "auto": auto or [], "columns": columns, "cols": cols, "groups": groups, "h": h}
+def T(name, rows=None, auto=None, columns=None, cols=2, groups=None, h=None, whole=False):
+    # whole: never split when long (a split renames the cards of a tab people already use)
+    return {"name": name, "whole": whole, "rows": rows or [], "auto": auto or [], "columns": columns, "cols": cols, "groups": groups, "h": h}
 
 
 def D(did, name, section, desc, tabs, groups=None, more=None):
@@ -168,7 +169,7 @@ DASHBOARDS = [
         # the week ahead: earnings first (full width, by date), then dividends, splits and IPOs
         T("Corporate", rows=[[W("x:earnings_calendar", 40, 22, title="Earnings calendar", **EARN_CAL)]],
           auto=["equity/calendar/dividend", "equity/calendar/splits", "equity/calendar/ipo", "nasdaq/markets/upcoming", "equity/calendar/*",
-                "equity/discovery/latest_financial_reports", "equity/discovery/filings"]),
+                "equity/discovery/latest_financial_reports", "equity/discovery/filings", X("offerings", 40, 18)]),
     ]),
 
     # ============================================================ EQUITIES
@@ -190,14 +191,16 @@ DASHBOARDS = [
         T("Financials", cols=1, h=16, auto=[W("x:financials", 40, 18, wid="x_financials", title="Income statement"),
                                             W("x:financials", 40, 18, wid="x_financials_balance", title="Balance sheet"),
                                             W("x:financials", 40, 18, wid="x_financials_cash", title="Cash flow statement"),
-                                            W("sec/section_markdown", 40, 20, wid="sec_segment_revenue_sec_obb", title="Segment revenue (SEC filings)"),
+                                            X("segments", 40, 22, title="Segments: revenue, share, profit and margin (SEC)"),
                                             "equity/fundamental/revenue_per_segment", "equity/fundamental/revenue_per_geography", "equity/fundamental/employee_count",
                                             "equity/fundamental/historical_attributes", "equity/fundamental/latest_attributes", "equity/fundamental/search_attributes",
-                                            "equity/fundamental/esg_score", X("fundamental_chart", 40, 22, title="Fundamental Chart")]),
+                                            "equity/fundamental/esg_score", X("fundamental_chart", 40, 22, title="Fundamental Chart"),
+                                            X("segment_chart", 40, 18)]),
         # Stage 3 8d: where the multiple sits in its own 3/5/10-year history, and what drives the return on equity
         T("Growth & Ratios", rows=[[X("valuation_bands", 24, 16, title="Valuation bands"), X("roic_dupont", 16, 16)]],
           auto=["equity/fundamental/income_growth", "equity/fundamental/balance_growth", "equity/fundamental/cash_growth", "equity/fundamental/ratios",
-                                    "equity/historical_market_cap", "equity/fundamental/trailing_dividend_yield", "equity/price/performance"]),
+                                    "equity/historical_market_cap", "equity/fundamental/trailing_dividend_yield", "equity/price/performance",
+                                    X("capital_alloc", 40, 12, title="Capital allocation and dilution")]),
         # EE / ANR, earnings day first: the report against the consensus (with the reaction and the next quarter the company
         # guides for), how the consensus is moving, the record of surprises, what analysts did since; everything else in one library
         T("Estimates", rows=[
@@ -213,7 +216,8 @@ DASHBOARDS = [
                                          "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/institutional", "equity/ownership/major_holders", "sec/beneficial_ownership",
                                          "equity/fundamental/management", "equity/fundamental/management_compensation", "sec/executive_compensation", "sec/management_profiles",
                                          "sec/pay_versus_performance",
-                                         W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)")]),
+                                         W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)"),
+                                         X("holders_13f", 40, 18), X("form_144", 40, 16)], whole=True),
         T("Shorts & Dark Pool", rows=[[W("x:short_volume", 20, 18, wid="x_short_volume", title="Daily Short Volume (FINRA Reg SHO)"),
                                        W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")]],
           auto=["equity/shorts/*", "equity/darkpool/otc", X("short_interest_chart", 20, 18), X("sec_ftd", 20, 18)]),
@@ -253,7 +257,7 @@ DASHBOARDS = [
         T("Lookup & Reference", auto=[W("equity/search", params={"query": "apple"}), W("yfinance/search", params={"query": "apple"}), W("nasdaq/markets/quotes", params={"symbol": "AAPL,MSFT,NVDA,AMZN,GOOGL"}),
                                        "equity/ownership/form_13f", "sec/institutions_search", "equity/ownership/government_trades", "regulators/sec/institutions_search",
                                        "nasdaq/markets/status", W("sec/sic_search", params={"query": "software"}), "sec/symbol_map", "sec/cik_map", "yfinance/private_companies", "finra/equity/securities",
-                                       "re:regulators/sec/(symbol_map|cik_map|sic_search)", "sec/schema_files"]),
+                                       "re:regulators/sec/(symbol_map|cik_map|sic_search)", "sec/schema_files", X("filer_13f", 40, 22)]),
     ], more=["equity/discovery/*", "equity/*"]),
 
     D("eq-canada", "Canada (TMX)", "equities", "Toronto Stock Exchange: company pages, fundamentals, screener, movers, insiders, short interest and news.", [
@@ -731,7 +735,7 @@ DASHBOARDS = [
             [W("sec/latest_financial_reports", 20, 14), W("sec/filing_headers", 20, 14)],
             [W("sec/filing_viewer_app", 40, 24)],
             [W("sec/exhibit", 20, 16), W("sec/htm_file", 20, 16)],
-        ], auto=[W("sec/section_markdown", 40, 16, wid="sec_disclosures_sec_obb"), "https://www.sec.gov/edgar/search/"]),
+        ], auto=[W("sec/section_markdown", 40, 16, wid="sec_disclosures_sec_obb"), "https://www.sec.gov/edgar/search/", X("late_filings", 40, 16), X("deals_activism", 40, 18)]),
         T("Enforcement & Advisers", auto=["sec/rss_litigation", "regulators/sec/rss_litigation", "sec/adviser_*"], groups=[]),
     ], groups=[SYMBOL], more=["sec/*", "regulators/*"]),
     D("factors", "Factors & Styles", "funds",          # review G2: beside indices and ETFs, not under News & Research
