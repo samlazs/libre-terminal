@@ -84,6 +84,12 @@ def settles(text, lag=2):
 
 check(settles("2026-12-16T15:00") == "2026-12-18" and settles("2026-12-17T15:00") == "2026-12-21" and settles("2026-12-17T15:00", 1) == "2026-12-18", "two weekdays, one for USD/CAD")
 check(settles("2026-12-23T15:00") == "2026-12-28" and settles("2026-12-30T15:00") == "2027-01-04", "over Christmas Day and New Year's Day")
+check(settles("2026-11-24T15:00") == "2026-11-27" and settles("2026-11-25T15:00") == "2026-11-27" and settles("2026-11-25T15:00", 1) == "2026-11-27",
+      "Thanksgiving counts on the way to spot, but spot never settles on it")
+closed = [d for d in (dt.date(2026, 1, 1) + dt.timedelta(days=i) for i in range(730)) if d.weekday() < 5 and F.us_holiday(d)]
+check([d.isoformat()[5:] for d in closed] == ["01-01", "01-19", "02-16", "05-25", "06-19", "09-07", "10-12", "11-11", "11-26", "12-25",
+                                              "01-01", "01-18", "02-15", "05-31", "07-05", "09-06", "10-11", "11-11", "11-25"],
+      f"the Federal Reserve's holidays of 2026 and 2027: a Saturday one is not moved, a Sunday one is kept on Monday ({closed})")
 check(settles("2026-12-16T21:59") == "2026-12-18" and settles("2026-12-16T22:00") == "2026-12-21", "17:00 in New York ends the day")
 check(settles("2026-12-20T23:30") == settles("2026-12-18T23:30") == settles("2026-12-21T15:00") == "2026-12-23", "Friday night and Sunday evening are Monday's trades")
 
@@ -97,7 +103,8 @@ check(j["carry"] == -2.99 and j["spot"] == 162.0 and j["forward"] == 160.8 and j
 check(g["carry"] == -0.19 and g["basis"] == "ACT/365F" and g["pair"] == "GBP/USD", f"sterling's year is 365 days ({g})")
 # parity from 4.345% and 2.717%, both ACT/360: 1 - 1.0067925 / 1.0108625 = 0.402626%, x 4 = -1.6105; yen 1.497% ACT/365: -2.8579
 check(e["ois_carry"] == -1.61 and e["gap_bp"] == 8 and j["ois_carry"] == -2.86 and j["gap_bp"] == -13, f"OIS-implied carry and the gap ({e} {j})")
-check("ois_carry" not in g and any("No 3M overnight index swap this week for: GBP" in n for n in out["notes"]), "no swap of the term: blank and said")
+check("ois_carry" not in g and any("No 3M overnight index swap since 2026-12-15 for: GBP." in n for n in out["notes"]), "no swap of the term: blank and said")
+check(any("No file from the repository for 2026-12-15, 2026-12-17, 2026-12-18, 2026-12-21:" in n for n in out["notes"]), "days without a file are named")
 check([r["currency"] for r in out["results"]][:3] == ["GBP", "EUR", "JPY"] and len(out["results"]) == 8 and "carry" not in by["CHF"] and by["CHF"].get("trades") is None, "highest first, blank rows last")
 check(out["status"] == "ok" and [s["name"] for s in out["sources"]] == ["CFTC", "Yahoo Finance", "CFTC"], "days without a file are no failure")
 
@@ -107,6 +114,17 @@ out, by = ask({"2026-12-21": EUR[:3] + three("EUR", 1.0730, 1.0731, 1.0735, at="
 check_as_of("fx_carry", out, "2026-12-21", "trades of the 21st")
 check(by["MXN"]["trades"] == 2 and "carry" not in by["MXN"] and any("MXN (2)" in n for n in out["notes"]), "an order split over three accounts is one trade; two trades are too few")
 check(by["EUR"]["days"] == 85 and by["EUR"]["trade_date"] == "2026-12-21", "days run from each trade's own spot date (23 December)")
+out, by = ask({"2026-12-16": EUR, "2026-12-17": EUR[3:] + three("EUR", 1.0732)})
+check(by["EUR"]["trades"] == 4, "a trade in two days' files is one trade")
+CHF = spots("CHF", 0.8699, 0.87, 0.8701) + three("CHF", 0.8605, 0.8606, 0.8607)
+AUD = spots("AUD", 0.6499, 0.65, 0.6501) + three("AUD", 0.6494, 0.6495, 0.6496)
+out, by = ask({"2026-12-16": CHF + AUD + spots("MXN", 19.99, 20.0, 20.01) + three("MXN", 20.1, 20.11, 20.12)},
+              swaps={"USD": [swap(4.345)], "CHF": [swap(-0.045)], "MXN": [swap(6.29)]})
+# both ACT/360: 1 - 1.0108625 / 0.9998875 = -1.097623%, x 4; and 1 - 1.0108625 / 1.015725 = 0.478722%, x 4
+check(by["CHF"]["ois_carry"] == -4.39 and by["MXN"]["ois_carry"] == 1.91, f"francs and pesos have swaps too ({by['CHF']} {by['MXN']})")
+check(any("No overnight index swap curve is available here for: AUD." in n for n in out["notes"]) and not any("index swap since" in n for n in out["notes"]), "no curve at all is said apart")
+out, by = ask({"2026-12-16": EUR}, swaps={"EUR": [swap(2.717)]})
+check("ois_carry" not in by["EUR"] and any("for: USD." in n and "Without a dollar swap" in n for n in out["notes"]), "no dollar swap")
 out, by = ask({"2026-12-16": EUR + spots("CAD", 1.44, 1.4401) + three("CAD", 1.433, 1.4331, 1.4332)})
 check("carry" not in by["CAD"] and any("to place spot: " in n and "CAD" in n for n in out["notes"]), "no spot-dated trades: spot cannot be placed, blank")
 
@@ -126,10 +144,13 @@ check([d for d in F._weekdays(dt.date(2026, 12, 22))] == ["2026-12-21", "2026-12
 slow = c.CompositeError("slow", kind="timeout")
 out, by = ask({"2026-12-16": EUR, "2026-12-17": slow}, swaps={"USD": slow, "EUR": [swap(2.717)]})
 check(out["status"] == "partial" and by["EUR"]["carry"] == -1.53 and "ois_carry" not in by["EUR"], "a day or a curve not answering: partial, the rest stands")
+check(not any("index swap since" in n or ("No file" in n and "2026-12-17" in n) for n in out["notes"]), "a request that failed is not told as no swap, or no file")
 out, by = ask({"2026-12-16": EUR + JPY}, bars={"JPY=X": slow})
 check(out["status"] == "partial" and "carry" not in by["JPY"] and by["EUR"]["carry"] == -1.53, "no spot for one currency: that row is blank")
 for what, kw, kind in (("every day failing", {"files": {d: slow for d in F._weekdays(dt.date(2026, 12, 22))}}, "timeout"), ("every spot failing", {"files": {"2026-12-16": EUR}, "bars": dict.fromkeys(PRICES, slow)}, "timeout"),
-                       ("no file at all", {"files": {}}, "not_covered"), ("too few trades anywhere", {"files": {"2026-12-16": EUR[:4]}}, "not_covered")):
+                       ("no file at all", {"files": {}}, "not_covered"), ("too few trades anywhere", {"files": {"2026-12-16": EUR[:4]}}, "not_covered"),
+                       ("too few trades, a day failing", {"files": {"2026-12-16": EUR[:4], "2026-12-17": slow}}, "timeout"),
+                       ("too few trades, a spot failing", {"files": {"2026-12-16": EUR[:4] + JPY}, "bars": {"JPY=X": slow}}, "timeout")):
     try:
         ask(**kw)
         check(False, f"{what} must fail")

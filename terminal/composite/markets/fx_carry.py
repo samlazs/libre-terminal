@@ -32,7 +32,7 @@ class Ccy(NamedTuple):
     symbol: str             # Yahoo Finance
     direct: bool            # quoted in dollars per unit
     basis: int              # days in the currency's money-market year
-    ois: str = ""           # overnight index of its swaps, "" where the backend has no 1- and 3-month swaps for it
+    ois: str = ""           # overnight index of its swaps, "" where the backend has no swap curve for the currency
     lag: int = 2            # business days from trade to spot date
 
 
@@ -42,11 +42,11 @@ CCYS = {
     "AUD": Ccy("Australian dollar", "AUDUSD=X", True, 365),
     "NZD": Ccy("New Zealand dollar", "NZDUSD=X", True, 365),
     "JPY": Ccy("Japanese yen", "JPY=X", False, 360, "TONA"),
-    "CHF": Ccy("Swiss franc", "CHF=X", False, 360),
+    "CHF": Ccy("Swiss franc", "CHF=X", False, 360, "SARON"),
     "CAD": Ccy("Canadian dollar", "CAD=X", False, 365, "CORRA", 1),
-    "MXN": Ccy("Mexican peso", "MXN=X", False, 360),
+    "MXN": Ccy("Mexican peso", "MXN=X", False, 360, "TIIE"),
 }
-OIS_BASIS = {"USD": 360, "EUR": 360, "GBP": 365, "JPY": 365, "CAD": 365}       # year of the swap's own rate (TONA is ACT/365F)
+OIS_BASIS = {"USD": 360, "EUR": 360, "GBP": 365, "JPY": 365, "CAD": 365, "CHF": 360, "MXN": 360}     # year of the swap's own rate (TONA is ACT/365F)
 TENORS = {"3M": (80, 100), "1M": (25, 36)}      # days from spot date to the forward's date that count as that term
 TENOR_OPTIONS = [{"label": k, "value": k} for k in TENORS]
 DAYS = 5                    # weekdays of trades pooled
@@ -77,17 +77,34 @@ def parity_forward(spot, days, ccy, r_usd, r_ccy):
     return spot * usd / own if CCYS[ccy].direct else spot * own / usd
 
 
+def us_holiday(day):
+    """A weekday the Federal Reserve Banks are closed: no dollars settle. A holiday on a Sunday is kept on Monday, one on a Saturday is not moved."""
+    if day.weekday() == 0 and _fixed_holiday(day - dt.timedelta(days=1)):
+        return True
+    nth = (day.day - 1) // 7 + 1
+    return (_fixed_holiday(day) or (day.month, day.weekday(), nth) in ((1, 0, 3), (2, 0, 3), (9, 0, 1), (10, 0, 2), (11, 3, 4))
+            or (day.month == 5 and day.weekday() == 0 and day.day > 24))
+
+
+def _fixed_holiday(day):
+    return (day.month, day.day) in ((1, 1), (6, 19), (7, 4), (11, 11), (12, 25))
+
+
 def spot_date(at, lag):
-    """The day a spot trade struck at `at` settles: `lag` weekdays after its trade date, over Christmas Day and New Year's Day too.
+    """The day a spot trade struck at `at` settles: `lag` weekdays after its trade date, 25 December and 1 January not counted.
+    A U.S. holiday on the way counts as a day, as the market has it, but spot never settles on one. Other countries' holidays are not known here.
     The market's day ends at 17:00 in New York: a trade after that, or on a Sunday evening, belongs to the next weekday."""
+    def closed(day):
+        return day.weekday() > 4 or (day.month, day.day) in ((12, 25), (1, 1))
     ny = at.astimezone(NEW_YORK)
     day = ny.date() + dt.timedelta(days=ny.hour >= 17)
-    while day.weekday() > 4:
+    while closed(day):
         day += dt.timedelta(days=1)
     while lag:
         day += dt.timedelta(days=1)
-        if day.weekday() < 5 and (day.month, day.day) not in ((12, 25), (1, 1)):
-            lag -= 1
+        lag -= not closed(day)
+    while closed(day) or us_holiday(day):
+        day += dt.timedelta(days=1)
     return day
 
 
@@ -181,13 +198,13 @@ def _weekdays(today):
 
 
 def _day(day):
-    """One day's trades; {} on a day without a file (a holiday, or yesterday's not out yet)."""
+    """One day's trades; {} on a day without a file (a holiday, or yesterday's not out yet), asked for again a minute later."""
     def load():
         try:
             rows = C.api(C.V5, "cftc/fx_forward_trades", date=day, action_type="NEWT", product_type="Forward")
         except C.CompositeError as e:
             if "no ppd file" in str(e).lower() or C.kind_of(e) == "not_covered":
-                return {}
+                return C.Partial({})
             raise
         return read_trades(rows)
     try:
@@ -229,7 +246,7 @@ def fx_carry(tenor="3M", today=None, **_):
             return _ois(ccy, days[-1])
         except C.CompositeError as e:
             C.partial_from(e, f"CFTC {ccy} overnight index swaps")
-            return {}
+            return None
 
     def spot(ccy):
         try:
@@ -241,19 +258,23 @@ def fx_carry(tenor="3M", today=None, **_):
     with C.cf.ThreadPoolExecutor(max_workers=6) as ex:
         files, bars, curves = ex.map(_day, days), ex.map(spot, CCYS), ex.map(swap, swaps)
         files, bars, curves = list(files), dict(zip(CCYS, bars)), dict(zip(swaps, curves))
-    errors = [f for f in files if isinstance(f, C.CompositeError)]
+    errors = [f for f in (*files, *bars.values()) if isinstance(f, C.CompositeError)]
+    unpublished = [d for d, f in zip(days, files) if not isinstance(f, C.CompositeError) and not f]
     files = [f for f in files if not isinstance(f, C.CompositeError) and f]
     if not files:
         raise errors[0] if errors else C.CompositeError(f"The swap data repository has no FX forwards since {days[-1]}.", kind="not_covered")
     if all(isinstance(b, C.CompositeError) for b in bars.values()):
         raise next(iter(bars.values()))
+    trades = {}             # a trade can be in two days' files: one per execution day, settlement date and rate
+    for ccy, (when, due, rate) in ((k, x) for f in files for k, v in f.items() for x in v):
+        trades.setdefault(ccy, {}).setdefault((when[:10], due, round(rate, 6)), (when, due, rate))
     rows, thin, unanchored = [], [], []
     for ccy, c in CCYS.items():
         row = {"currency": ccy, "name": c.name, "pair": f"{ccy}/USD" if c.direct else f"USD/{ccy}", "basis": f"ACT/{c.basis}" + ("F" if c.basis == 365 else "")}
         rows.append(row)
         if isinstance(bars[ccy], C.CompositeError):
             continue
-        points, anchors = priced([x for f in files for x in f.get(ccy, ())], bars[ccy], ccy)
+        points, anchors = priced(trades.get(ccy, {}).values(), bars[ccy], ccy)
         if anchors < MIN_TRADES:
             unanchored.append(ccy)
             continue
@@ -261,26 +282,36 @@ def fx_carry(tenor="3M", today=None, **_):
         if row.get("carry") is None:
             thin.append(f"{ccy} ({row['trades']})")
             continue
-        usd, own = curves["USD"].get(t), curves.get(ccy, {}).get(t)
+        usd, own = ((curves.get(k) or {}).get(t) for k in ("USD", ccy))
         if usd and own:
             fair = carry_pct(row["spot"], parity_forward(row["spot"], row["days"], ccy, usd[0], own[0]), row["days"], ccy)
             row.update(ois_carry=round(fair, 2) + 0.0, gap_bp=round((carry_pct(row["spot"], row["forward"], row["days"], ccy) - fair) * 100))
     rows.sort(key=lambda r: (r.get("carry") is None, -(r.get("carry") or 0)))
     dates = [r["trade_date"] for r in rows if r.get("trade_date")]
     if not dates:
+        if errors:          # what did not answer may have held them
+            raise errors[0]
         raise C.CompositeError(f"Fewer than {MIN_TRADES} forwards of {t} in every currency since {days[-1]}.", kind="not_covered")
     lo, hi = TENORS[t]
     notes = [f"Indicative: medians of reported trades of the last {DAYS} weekdays, {lo} to {hi} days from spot date, USD {MIN_USD:,} or more. Not dealer quotes, "
              "and not executable.",
              "Spot is the Yahoo Finance price of the trade's own minutes, moved by the median gap to the repository's spot-dated trades.",
-             "Carry is not a forecast: a move in spot can outweigh a year of it. Low and high bound the middle half of the trades."]
+             "Carry is not a forecast: a move in spot can outweigh a year of it. Low and high bound the middle half of the trades; of three, they are the lowest "
+             "and the highest."]
+    if unpublished:
+        notes.append(f"No file from the repository for {', '.join(sorted(unpublished))}: a holiday, or not published yet.")
     if thin:
         notes.append(f"Blank with fewer than {MIN_TRADES} distinct trades: {', '.join(thin)}.")
     if unanchored:
         notes.append(f"Blank without {MIN_TRADES} spot-dated trades to place spot: {', '.join(unanchored)}.")
-    no_ois = [r["currency"] for r in rows if r.get("carry") is not None and r.get("ois_carry") is None]
-    if no_ois:
-        notes.append(f"No {t} overnight index swap this week for: {', '.join(no_ois)}. An overnight fixing is never used in its place.")
+    shown = [r["currency"] for r in rows if r.get("carry") is not None]
+    untraded = [k for k in ("USD", *shown) if curves.get(k) is not None and t not in curves[k]]        # a curve that did not answer is reported as missing
+    uncovered = [k for k in shown if not CCYS[k].ois]
+    if untraded:
+        notes.append(f"No {t} overnight index swap since {days[-1]} for: {', '.join(untraded)}. An overnight fixing is never used in its place."
+                     + (" Without a dollar swap no OIS-implied carry can be worked out." if "USD" in untraded else ""))
+    if uncovered:
+        notes.append(f"No overnight index swap curve is available here for: {', '.join(uncovered)}.")
     return {"results": rows, "as_of": max(dates), "sources": static_sources("fx_carry"), "notes": notes,
             "convention": "Percent a year, long the currency against the dollar: -(F-S)/F for dollars per unit, +(F-S)/F for units per dollar, times 360 or 365 "
-                          "over the days from spot date; weekends, 25 December and 1 January are the only holidays counted"}
+                          "over the days from spot date; spot dates allow for weekends and U.S. holidays, not for other countries' holidays"}

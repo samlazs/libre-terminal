@@ -158,6 +158,8 @@ quiet = [op("2020-10-07", "Repo", [0, 0, 0]), op("2020-10-07", "Repo", [23000000
          op("2017-05-22", "Reverse Repo", [185031000000], num="RP 052217 1"), op("2017-05-22", "Reverse Repo", [21000000], names=("Mortgage-Backed",))]
 got = TO.day_totals({"repo": {"operations": quiet}})
 check(got["2020-10-07"]["repo"] == [0, 0, 0] and got["2020-11-18"]["rrp"] == 0 and got["2017-05-22"]["rrp"] == 185.031, f"unlabelled tests are left out ({got})")
+got = TO.day_totals({"repo": {"operations": [op("2023-07-17", "Reverse Repo", [1728322000000], num="RP 071723 99")]}})
+check(got["2023-07-17"]["rrp"] == 1728.322, f"the whole reverse repo of 17 July 2023 is number 99, and no test ({got})")
 out, _ = desk(recent=RECENT[1:3] + [op("2026-12-18", "Repo", [0, 0, None], 4.25)], range="1Y")
 check(any("2026-12-18 left out: an amount is missing" in n for n in out["notes"]), "an amount the NY Fed leaves empty is not read as zero")
 old = [o for o in HISTORY if o["operationDate"] < "2026-11-01"]

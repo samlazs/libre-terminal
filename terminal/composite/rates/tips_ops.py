@@ -166,9 +166,11 @@ def tips_curve(view="breakeven", range="10Y", **_):
 
 # ---------------------------------------------------------------- New York Fed operations
 def _is_test(o, details):
-    """A small value exercise. Its note says so, or its number is 99 ("RP 111820 99"), or it is a reverse repo against
-    agency MBS: the daily facility takes Treasuries only, and the 2017-2019 exercises carry an ordinary number and no text."""
-    return ("small value exercise" in str(o.get("note") or "").lower() or str(o.get("operationId") or "").split()[-1:] == ["99"]
+    """A small value exercise. Its note says so, or its number is 99 ("RP 111820 99") and it is under $1 bn (the whole reverse
+    repo of 17 July 2023, $1,728 bn, is number 99 too), or it is a reverse repo against agency MBS: the daily facility takes
+    Treasuries only, and the 2017-2019 exercises carry an ordinary number and no text."""
+    return ("small value exercise" in str(o.get("note") or "").lower()
+            or (str(o.get("operationId") or "").split()[-1:] == ["99"] and (C.num(o.get("totalAmtAccepted")) or 0) < 1e9)
             or (o.get("operationType") == "Reverse Repo" and any(d.get("securityType") != "Treasury" for d in details)))
 
 
