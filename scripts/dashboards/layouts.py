@@ -202,15 +202,17 @@ DASHBOARDS = [
                                     "equity/historical_market_cap", "equity/fundamental/trailing_dividend_yield", "equity/price/performance",
                                     X("capital_alloc", 40, 12, title="Capital allocation and dilution")]),
         # EE / ANR, earnings day first: the report against the consensus (with the reaction and the next quarter the company
-        # guides for), how the consensus is moving, the record of surprises, what analysts did since; everything else in one library
+        # guides for), the record of surprises and what was said on the call, how the consensus is moving, what analysts did since;
+        # everything else in one library
         T("Estimates", rows=[
             [X("earnings", 18, 22, title="Earnings: expected vs reported"), X("earnings_release", 22, 22, title="Earnings release (SEC 8-K, exhibit 99.1)")],
             [X("earnings_history", 40, 16, title="EPS surprise history")],
+            [X("earnings_transcript", 40, 24)],            # what was said in the report picked above
             [X("consensus", 20, 16, title="Consensus and revisions"), W("equity/estimates/price_target", 20, 16, title="Analyst actions", **ANALYST_ACTIONS)],
             [X("consensus", 20, 14, source="nasdaq", title="Extended EPS consensus (4FY / 5Q)",
                cols=["period", "eps", "eps_low", "eps_high", "eps_n", "eps_growth", "up_30d", "down_30d", "note"]),
              W("yfinance/estimates/eps_revisions", 20, 14, title="EPS estimate revisions: analysts raising vs cutting (7 and 30 days)")],
-            [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps"], w=40, h=12)],
+            [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps", "equity/fundamental/transcript"], w=40, h=12)],
             [X("consensus_revisions", 40, 16)]]),
         T("Ownership & Insiders", auto=["yfinance/ownership/major", "yfinance/ownership/institutional", "yfinance/ownership/mutual_fund", "equity/ownership/insider_trading",
                                          "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/institutional", "equity/ownership/major_holders", "sec/beneficial_ownership",
@@ -222,7 +224,7 @@ DASHBOARDS = [
                                        W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")]],
           auto=["equity/shorts/*", "equity/darkpool/otc", X("short_interest_chart", 20, 18), X("sec_ftd", 20, 18)]),
         T("Dividends & Events", auto=["yfinance/company_calendar", "equity/fundamental/dividends", "equity/fundamental/historical_splits",
-                                       "equity/fundamental/transcript", "equity/calendar/events",
+                                       "equity/calendar/events",
                                        X("key_developments", 20, 14, title="Key Developments (8-K)")]),
         T("Options", rows=[[W("derivatives/options/chains", 40, 16, provider="yfinance", groups=["Symbol"])]], auto=["cboe/options/term_structure", "cboe/options/smile", "cboe/options/surface", "cboe/options/stats"]),
         # filings & header drill-down into the viewer first, then overview/MD&A/sections/exhibits, then XBRL & as-filed statements
@@ -512,7 +514,7 @@ DASHBOARDS = [
                        [CURVE("CL", "Crude oil futures curve (WTI)", 20, 16),
                         W("cftc/cot", 20, 16, params={"code": "067651"}, title="Positioning: WTI crude (Commitments of Traders)")],
                        [W("commodity/petroleum_status_report", 40, 18, title="EIA Weekly Petroleum Status Report")]],
-          auto=[X("disagg_positions", 40, 11, group="energy"), X("cot_history", 40, 18, code="067651")]),
+          auto=[X("disagg_positions", 40, 11, group="energy"), X("cot_history", 40, 18, code="067651"), X("oil_scorecard", 40, 10)]),
         T("Natural Gas & LNG", rows=[[M("gas_europe_us", 20, 16, since="2019"), M("natgas_storage_seasonal", 20, 16)],
                                      [M("lng_exports", 14, 16, since="2016"), M("gas_supply", 13, 16, since="2016"), M("natgas_price", 13, 16, since="2015")],
                                      [CURVE("NG", "Natural gas futures curve (Henry Hub)", 20, 16),
@@ -547,7 +549,8 @@ DASHBOARDS = [
                            [W("cftc/cot_index", 24, 16, params={"asset_class": "soft_commodities"}, title="COT positioning index: agriculture and softs"),
                             W("cftc/cot", 16, 16, params={"code": "002602"}, title="Commitments of Traders report (corn)")]],
           auto=[X("disagg_positions", 40, 11, group="agri"), X("cot_history", 40, 18, code="002602")]),
-        T("Supply & Demand", auto=["commodity/psd_data", "commodity/psd_report", "usda/bell_report", "usda/report_calendar", "usda/publication_documents", "usda/ers_chart", "commodity/weather_bulletins_download"]),
+        T("Supply & Demand", auto=["commodity/psd_data", "commodity/psd_report", "usda/bell_report", "usda/report_calendar", "usda/publication_documents", "usda/ers_chart", "commodity/weather_bulletins_download",
+                                  X("crop_stocks_use", 20, 22), X("crop_balances", 40, 16), X("food_price_index", 40, 17)]),
         # USDA ERS publishes ~60 similar datasets: one library card per topic instead of tabs of cards
         T("USDA Data Library", rows=[
             [LIB("Crops, oilseeds, sugar, bioenergy and fertilizer", ["re:usda/(wheat_data|rice_yearbook|feed_grains_database|oil_crops_yearbook|cotton_wool_and_textile_data|sugar_sweeteners_yearbook|fruit_and_tree_nuts_data|vegetables_and_pulses|season_average_price_forecasts|adoption_of_genetically_engineered_crops|us_bioenergy_statistics|fertilizer_use_and_price)"], 20, 26, first="usda/feed_grains_database"),
@@ -744,6 +747,6 @@ DASHBOARDS = [
                         [PERF("MTUM,QUAL,USMV,VLUE,IWM,SPY", "1Y", w=20, h=22, title="Normalized Performance: factor ETFs vs S&P 500"), W("yfinance/rrg/view", 20, 22)],
                         # Stage 3 3a: how the main assets move together, and their risk over the same window (the former Correlation & Risk tab)
                         [X("correlation", 20, 18), W("x:risk_stats", 20, 18, wid="x_risk_stats")]]),
-        T("Fama-French", auto=["famafrench/factors", "famafrench/us_portfolio_returns", "famafrench/*"]),
+        T("Fama-French", auto=["famafrench/factors", "famafrench/us_portfolio_returns", "famafrench/*", X("factor_exposures", 40, 15), X("factor_history", 40, 20)]),
     ]),
 ]

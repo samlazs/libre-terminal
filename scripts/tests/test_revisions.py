@@ -186,5 +186,5 @@ with patch.object(c, "CACHE_DIR", make_tmp_dir()):
 cards = xwidgets.widgets()
 check(cards["x_consensus_revisions"]["endpoint"] == "/x/consensus_revisions", "the card")
 tab = next(t for d in layouts.DASHBOARDS if d["id"] == "eq-company" for t in d["tabs"] if t["name"] == "Estimates")
-check(tab["rows"][-1][0]["ep"] == "x:consensus_revisions", "last on Company > Estimates, so no card id moves")
+check(tab["rows"][-1][0]["ep"] == "x:consensus_revisions", "last on Company > Estimates")
 done("test_revisions")

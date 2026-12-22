@@ -14,6 +14,12 @@ annualised volatility, risk-free = average 3-month Treasury bill (FRED DGS3MO) o
 FRED DGS2); others are the central banks' own daily curves (zero-coupon except Japan, MoF bond yields), interpolated
 at 2 years; the euro leg is Germany (Bundesbank). About one year of daily history (what the curve stores keep).
 Rolling 60-day correlation of daily changes (spot log return vs differential change), stated in the note.
+
+/x/factor_exposures, /x/factor_history: regression of a stock's, fund's or index's monthly excess return on the five
+Fama-French factors plus momentum (Kenneth French's data library through the backend's famafrench/factors, percent a month):
+R - RF = alpha + b1 MKT-RF + b2 SMB + b3 HML + b4 RMW + b5 CMA + b6 MOM + e, ordinary least squares over the last 24, 36 or
+60 months. All of the library's factors are U.S.-dollar returns, so a listing in another currency is converted at the
+month's last exchange rate and set against the factors of its own region. Alpha = 12 x the monthly intercept.
 """
 
 import datetime as dt
@@ -348,7 +354,372 @@ def fx_sources(pair):
     return out
 
 
+# ---------------------------------------------------------------- Fama-French: exposure to five factors and momentum
+FACTORS = {"mkt": "Market", "smb": "Size", "hml": "Value", "rmw": "Profitability", "cma": "Investment", "mom": "Momentum"}
+FACTOR_COLUMNS = {"mkt": "mkt_rf", "smb": "smb", "hml": "hml", "rmw": "rmw", "cma": "cma"}      # the backend's names in the five-factor file
+FACTOR_DEFAULT = "QQQ,BRK-B,SPY,IWM,MTUM,VLUE,QUAL,USMV"
+WINDOWS = {"24M": 24, "36M": 36, "60M": 60}
+REGIONS = {"america": "U.S.", "north_america": "North America", "europe": "Europe", "japan": "Japan", "asia_pacific_ex_japan": "Asia Pacific ex Japan",
+           "developed": "Developed markets", "developed_ex_us": "Developed ex U.S.", "emerging": "Emerging markets"}
+REGION_OPTIONS = [{"label": "By listing", "value": "auto"}] + [{"label": v, "value": k} for k, v in REGIONS.items()]
+# exchange suffix -> region, after the country lists of the library's developed and emerging files (Greece is in both: Europe here)
+REGION_OF = {**dict.fromkeys(("TO", "V", "CN", "NE"), "north_america"), "T": "japan", **dict.fromkeys(("AX", "HK", "NZ", "SI"), "asia_pacific_ex_japan"),
+             **dict.fromkeys(("L", "IL", "DE", "F", "BE", "DU", "HM", "MU", "SG", "PA", "AS", "BR", "MI", "MC", "LS", "SW", "ST", "OL", "CO", "HE", "IR", "VI", "AT"), "europe"),
+             **dict.fromkeys(("SA", "SN", "SS", "SZ", "PR", "BD", "NS", "BO", "JK", "KL", "MX", "WA", "QA", "SR", "JO", "KS", "KQ", "TW", "TWO", "BK", "IS", "AE", "CA"), "emerging")}
+INDEX_REGION = {**dict.fromkeys((*US_INDICES, "^SP500TR", "^OEX", "^MID", "^SP600", "^RUI", "^RUA"), "america"), "^GSPTSE": "north_america", "^N225": "japan",
+                **dict.fromkeys(("^STOXX50E", "^STOXX", "^GDAXI", "^FTSE", "^FCHI", "^IBEX", "^SSMI", "^AEX", "^OMX", "^OMXC25", "^OMXH25"), "europe"),
+                **dict.fromkeys(("^HSI", "^AXJO", "^STI"), "asia_pacific_ex_japan"), **dict.fromkeys(("^BVSP", "^MXX", "^KS11", "^TWII", "^BSESN", "^NSEI"), "emerging")}
+QUOTED_IN_USD = ("EUR", "GBP", "AUD", "NZD")       # Yahoo quotes these as XXXUSD=X; the others per dollar, as XXX=X
+MONTH_END_DAYS = 12                                # a month's last close this far before the month's end or more is no month-end price (Lunar New Year: 10)
+FUND_TYPES = ("etf", "mutualfund")
+FRENCH_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html"
+
+
+def factor_source(region):
+    where = f", {REGIONS[region]}" if region in REGIONS else ""
+    return C.src("Fama-French", f"five factors and momentum, monthly{where} (Kenneth R. French data library)", FRENCH_URL)
+
+
+def ols(y, columns):
+    """Least squares of y on an intercept and the columns: {"coef": [alpha, b1, ...], "t": [...], "r2", "n"}, or None when
+    there are too few points or the columns are collinear. Standard errors are the classical ones (n - k - 1 degrees of freedom)."""
+    n, k = len(y), len(columns)
+    if n <= k + 1 or any(len(c) != n for c in columns):
+        return None
+    my, mx = _mean(y), [_mean(c) for c in columns]
+    yd, xd = [v - my for v in y], [[v - m for v in c] for c, m in zip(columns, mx)]
+    gram = [[math.fsum(a * b for a, b in zip(ci, cj)) for cj in xd] for ci in xd]
+    size = [gram[i][i] for i in range(k)]
+    m = [gram[i] + [1.0 if i == j else 0.0 for j in range(k)] for i in range(k)]      # Gauss-Jordan: [X'X | I] -> [I | inverse]
+    for i in range(k):
+        p = max(range(i, k), key=lambda r: abs(m[r][i]))
+        if not size[i] or abs(m[p][i]) <= 1e-9 * size[i]:
+            return None
+        m[i], m[p] = m[p], m[i]
+        m[i] = [v / m[i][i] for v in m[i]]
+        for r in range(k):
+            if r != i:
+                m[r] = [a - m[r][i] * b for a, b in zip(m[r], m[i])]
+    inv = [row[k:] for row in m]
+    xy = [math.fsum(a * b for a, b in zip(c, yd)) for c in xd]
+    b = [math.fsum(inv[i][j] * xy[j] for j in range(k)) for i in range(k)]
+    alpha = my - math.fsum(bi * mi for bi, mi in zip(b, mx))
+    sse = math.fsum((v - math.fsum(bi * c[t] for bi, c in zip(b, xd))) ** 2 for t, v in enumerate(yd))
+    sst = math.fsum(v * v for v in yd)
+    s2 = sse / (n - k - 1)
+    var = [s2 * (1 / n + math.fsum(mx[i] * inv[i][j] * mx[j] for i in range(k) for j in range(k)))] + [s2 * inv[i][i] for i in range(k)]
+    coef = [alpha] + b
+    exact = sst and sse <= 1e-18 * sst                                                 # nothing left over: no error to divide by
+    return {"coef": coef, "t": [None if exact or v <= 0 else c / math.sqrt(v) for c, v in zip(coef, var)], "r2": 1 - sse / sst if sst else None, "n": n}
+
+
+def _month_shift(ym, n):
+    y, m = divmod(int(ym[:4]) * 12 + int(ym[5:7]) - 1 + n, 12)
+    return f"{y:04d}-{m + 1:02d}"
+
+
+def _month_end(ym):
+    return dt.date.fromisoformat(_month_shift(ym, 1) + "-01") - dt.timedelta(days=1)
+
+
+def monthly_returns(closes):
+    """{"YYYY-MM": percent} between the last closes of two neighbouring months. A month without a close near its end (a
+    listing's last days, a long halt) has none, so no return spans two months."""
+    ends = {}
+    for d, v in closes:
+        if v and v > 0:
+            ends[d[:7]] = (d, v)
+    ends = {ym: v for ym, (d, v) in ends.items() if (_month_end(ym) - dt.date.fromisoformat(d[:10])).days < MONTH_END_DAYS}
+    return {ym: (v / ends[_month_shift(ym, -1)] - 1) * 100 for ym, v in ends.items() if _month_shift(ym, -1) in ends}
+
+
+def _factor_rows(region, factor):
+    rows = C.api(C.V5, "famafrench/factors", provider="famafrench", region=region, factor=factor, frequency="monthly") or []
+    if not rows:
+        raise C.CompositeError("The Fama-French data library answered without data just now.", kind="upstream")
+    return rows
+
+
+def factor_table(region):
+    """{"YYYY-MM": {mkt, smb, hml, rmw, cma, mom, rf}} in percent a month, only the months that have all of them."""
+    def run():
+        with C.cf.ThreadPoolExecutor(max_workers=2) as ex:
+            five, mom = ex.submit(_factor_rows, region, "5_factors"), ex.submit(_factor_rows, region, "momentum")
+            five, mom = five.result(), mom.result()
+        name = "mom" if region == "america" else "wml"         # winners minus losers is the library's name for momentum elsewhere
+        momentum = {str(r.get("date") or "")[:7]: C.num(r.get(name)) for r in mom}
+        out = {}
+        for r in five:
+            ym = str(r.get("date") or "")[:7]
+            row = {**{k: C.num(r.get(c)) for k, c in FACTOR_COLUMNS.items()}, "mom": momentum.get(ym), "rf": C.num(r.get("rf"))}
+            if len(ym) == 7 and all(v is not None and v > -99 for v in row.values()):      # -99.99 and -999 are the library's blanks
+                out[ym] = row
+        if not out:
+            raise C.CompositeError("The Fama-French files hold no month with all six factors.", kind="upstream")
+        return out
+    return C.cached(("ff_factors", region), 6 * 3600, run)
+
+
+def region_of(sym):
+    """The factor region of a listing, or None where the library has none (Israel, Iceland, Argentina...)."""
+    s = str(sym).upper()
+    if s.startswith("^"):
+        return INDEX_REGION.get(s)
+    return REGION_OF.get(s.rsplit(".", 1)[1]) if C.non_us_listing(s) else "america"
+
+
+def _by_listing(syms):
+    """({symbol: factor region of its listing, or None}, funds listed outside the U.S.). Such a fund's listing says nothing about
+    what it holds (London and Frankfurt list S&P 500 funds), so it has no region until one is chosen."""
+    meta = C._meta(syms) if any(C.non_us_listing(s) for s in syms) else {}
+    funds = [s for s in syms if C.non_us_listing(s) and (meta.get(s) or {}).get("type") in FUND_TYPES]
+    return {s: None if s in funds else region_of(s) for s in syms}, funds
+
+
+def _regressable(sym):
+    return C.is_security(sym) or (str(sym).startswith("^") and not C.is_yield(sym) and sym != "^VIX") or sym in C.PRICE_ONLY
+
+
+def _window(window):
+    w = str(window or "36M").strip().upper()
+    w = w if w.endswith("M") else w + "M"
+    if w not in WINDOWS:
+        raise C.CompositeError(f"Choose a window: {', '.join(WINDOWS)}.", kind="input")
+    return WINDOWS[w]
+
+
+def _region(region):
+    r = str(region or "auto").strip().lower()
+    if r != "auto" and r not in REGIONS:
+        raise C.CompositeError(f"Choose a region: auto, {', '.join(REGIONS)}.", kind="input")
+    return r
+
+
+def _usd_returns(syms, first):
+    """({symbol: monthly total return in dollars, percent}, {symbol: currency}, symbols left out for want of a currency or its
+    exchange rate, symbols without any price) from the month `first` on."""
+    start = dt.date.fromisoformat(_month_shift(first, -1) + "-01")
+    meta = C._meta(syms)
+    major = {}
+    for s in syms:
+        ccy = (meta.get(s) or {}).get("currency") or (None if C.non_us_listing(s) or s.startswith("^") and region_of(s) != "america" else "USD")
+        major[s] = C.MINOR_UNITS.get(ccy, (ccy, 1.0))[0]                               # pence move as pounds do
+    pair = {c: f"{c}USD=X" if c in QUOTED_IN_USD else f"{c}=X" for c in set(major.values()) if c and c != "USD"}
+    hist = C.history(syms + sorted(pair.values()), start) or {}
+    divs = getattr(hist, "divs", {}) or {}
+    out, blind, empty = {}, [], []
+    for s in syms:
+        closes = [(d[:10], v) for d, v in hist.get(s) or [] if v and v > 0]
+        if not closes:
+            empty.append(s)
+            continue
+        if C.is_security(s):
+            closes = C.total_return(closes, divs.get(s))
+        c = major[s]
+        if c is None or (c != "USD" and not hist.get(pair[c])):
+            blind.append(s)
+            continue
+        if c != "USD":
+            rate = [(d[:10], v if c in QUOTED_IN_USD else 1 / v) for d, v in hist[pair[c]] if v and v > 0]
+            by_month = {}
+            for d, v in rate:
+                by_month[d[:7]] = (d, v)
+            last = {}
+            for d, v in closes:
+                last[d[:7]] = (d, v)
+            # only the last close of a month counts: the month's last rate, itself near the month's end
+            closes = [(d, v * by_month[ym][1]) for ym, (d, v) in sorted(last.items())
+                      if ym in by_month and (_month_end(ym) - dt.date.fromisoformat(by_month[ym][0])).days < MONTH_END_DAYS]
+        out[s] = monthly_returns(closes)
+    return out, major, blind, empty
+
+
+def exposure(returns_pct, factors, end, n):
+    """The regression over the n months ending with `end`, or None when a month is missing."""
+    months = [_month_shift(end, -i) for i in range(n - 1, -1, -1)]
+    if any(m not in returns_pct or m not in factors for m in months):
+        return None
+    return ols([returns_pct[m] - factors[m]["rf"] for m in months], [[factors[m][k] for m in months] for k in FACTORS])
+
+
+def _figures(fit):
+    """A regression's figures as the table and the chart's summary show them (never a negative zero)."""
+    show = lambda v, places: None if v is None else round(v, places) + 0.0  # noqa: E731
+    return {**{k: show(v, 2) for k, v in zip(FACTORS, fit["coef"][1:])}, "alpha": show(fit["coef"][0] * 12, 1), "alpha_t": show(fit["t"][0], 1),
+            "r2": show(fit["r2"], 2), "months": fit["n"]}
+
+
+def _factor_convention(n):
+    return (f"Least squares over {n} months: return in U.S. dollars minus the 1-month Treasury bill, on the five Fama-French factors and momentum. "
+            "Alpha = 12 x monthly intercept, percent a year. t = estimate / standard error; beyond about 2 it is unlikely to be chance")
+
+
+def _lag_note(end):
+    return f"Factors run to {_month_end(end):%B %Y}: the library publishes each month several weeks after it ends."
+
+
+MAX_ROWS = 20
+CHOOSE_HOLDINGS = "Choose the region of the stocks it holds."
+NO_DIVIDENDS = "price index, dividends not included, which lowers its alpha"
+
+
+def factor_exposures(symbols=FACTOR_DEFAULT, window="36M", region="auto", **_):
+    """One row per symbol: its loading on each factor over the latest window, alpha, its t-statistic, R2 and the months used."""
+    n, reg = _window(window), _region(region)
+    syms = C._syms(symbols or FACTOR_DEFAULT, 500) or C._syms(FACTOR_DEFAULT)
+    syms, beyond = syms[:MAX_ROWS], syms[MAX_ROWS:]
+    good = [s for s in syms if _regressable(s)]
+    if not good:
+        raise C.CompositeError("Give stocks, funds or stock indices: currencies, futures, coins and yields are not set against stock factors.", kind="input")
+    regions, funds = _by_listing(good) if reg == "auto" else (dict.fromkeys(good, reg), [])
+    wanted = list(dict.fromkeys(r for r in regions.values() if r))
+    if not wanted and funds:
+        raise C.CompositeError(f"{', '.join(funds)}: a fund listed outside the U.S. is not matched to factors by its listing. {CHOOSE_HOLDINGS}", kind="input")
+    if not wanted:
+        raise C.CompositeError(f"The Fama-French library has no regional factors for {', '.join(good)}: choose a region.", kind="input")
+    tables, failed = {}, None
+    with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
+        for r, fut in [(r, ex.submit(factor_table, r)) for r in wanted]:
+            try:
+                tables[r] = fut.result()
+            except C.CompositeError as e:
+                C.partial_from(e, f"Fama-French factors, {REGIONS[r]}")
+                failed = e
+    if not tables:
+        raise failed
+    first = min(_month_shift(max(t), 1 - n) for t in tables.values())
+    asked = [s for s in good if regions[s] in tables]
+    rets, currency, blind, empty = _usd_returns(asked, first)
+    rows, short, ends = [], [], []
+    for s in syms:
+        row = {"symbol": s, "region": REGIONS.get(regions.get(s), ""), **dict.fromkeys(FACTORS), "alpha": None, "alpha_t": None, "r2": None, "months": None, "to": None}
+        rows.append(row)
+        table = tables.get(regions.get(s))
+        if s not in rets or not table:
+            continue
+        end = max(table)
+        fit = exposure(rets[s], table, end, n)
+        if fit is None:
+            have = sum(_month_shift(end, -i) in rets[s] for i in range(n))
+            short.append(f"{s} ({have})")
+            continue
+        ends.append(end)
+        row.update(_figures(fit), to=_month_end(end).isoformat())
+    if not ends and len(empty) == len(asked):
+        raise C.CompositeError(f"Yahoo Finance returned no prices for {', '.join(empty)}.", kind="not_covered")
+    if not ends:
+        raise C.CompositeError(f"None of these has {n} months of returns up to {_month_end(max(max(t) for t in tables.values())):%B %Y}, the latest month of the factors.", kind="not_covered")
+    notes = [_lag_note(max(ends))]
+    foreign = sorted({currency[s] for s in rets if currency.get(s) not in (None, "USD")})
+    if foreign:
+        notes.append(f"Returns in {', '.join(foreign)} are converted to U.S. dollars at each month's last rate, because every factor file is in dollars.")
+    if short:
+        notes.append(f"Left blank, months of returns out of the {n} needed: {', '.join(short)}.")
+    if empty:
+        notes.append(f"Left blank, Yahoo Finance returned no prices: {', '.join(empty)}.")
+    price = [s for s in rets if not C.is_security(s) and C.INDEX_BASIS.get(s) == "price"]
+    if price:
+        notes.append(f"{', '.join(price)}: {NO_DIVIDENDS}.")
+    if blind:
+        notes.append(f"Left blank, no currency or exchange rate just now: {', '.join(blind)}.")
+    if funds:
+        notes.append(f"Left blank, funds listed outside the U.S., whose listing does not say what they hold (choose the region of their stocks): {', '.join(funds)}.")
+    no_region = [s for s in good if not regions[s] and s not in funds]
+    if no_region:
+        notes.append(f"Left blank, no regional factors for this listing (choose a region): {', '.join(no_region)}.")
+    other = [s for s in syms if s not in good]
+    if other:
+        notes.append(f"Left blank, not a stock, fund or stock index: {', '.join(other)}.")
+    if beyond:
+        notes.append(f"Only the first {MAX_ROWS} symbols are shown. Left out: {', '.join(beyond[:10])}{f' and {len(beyond) - 10} more' if len(beyond) > 10 else ''}.")
+    if reg == "auto":
+        notes.append("The region follows the listing: a U.S.-listed fund of foreign stocks is set against U.S. factors unless you choose its region.")
+    return {"results": rows, "as_of": _month_end(max(ends)).isoformat(), "sources": [*(factor_source(r) for r in tables), YAHOO_TOTAL], "notes": notes,
+            "convention": _factor_convention(n)}
+
+
+def factor_history(symbol="QQQ", window="36M", region="auto", range="10Y", **_):
+    """One symbol's loadings, alpha and R2, estimated again each month over the window ending there."""
+    n, reg = _window(window), _region(region)
+    sym = (C._syms(symbol, 1) or ["QQQ"])[0]
+    rng = str(range or "10Y").strip().upper()
+    if rng not in C.MONTHLY_RANGES:
+        raise C.CompositeError(f"Choose a range: {', '.join(C.MONTHLY_RANGES)}.", kind="input")
+    if not _regressable(sym):
+        raise C.CompositeError("Give a stock, a fund or a stock index: currencies, futures, coins and yields are not set against stock factors.", kind="input")
+    by_listing = reg == "auto"
+    if by_listing:
+        regions, funds = _by_listing([sym])
+        if funds:
+            raise C.CompositeError(f"{sym} is a fund listed outside the U.S., and its listing does not say what it holds. {CHOOSE_HOLDINGS}", kind="input")
+        reg = regions[sym]
+    if not reg:
+        raise C.CompositeError(f"The Fama-French library has no regional factors for {sym}: choose a region.", kind="input")
+    table = factor_table(reg)
+    end = max(table)
+    show = min(table) if rng == "MAX" else max(min(table), _month_shift(end, 1 - 12 * C.RANGE_YEARS[rng]))
+    rets, currency, blind, empty = _usd_returns([sym], _month_shift(show, 1 - n))
+    if empty:
+        raise C.CompositeError(f"Yahoo Finance returned no prices for {sym}.", kind="not_covered")
+    if blind:
+        raise C.CompositeError(f"{sym}: no currency or exchange rate just now, so its returns cannot be put in dollars.", kind="upstream")
+    months, m = [], show
+    while m <= end:
+        months.append(m)
+        m = _month_shift(m, 1)
+    fits = [exposure(rets[sym], table, m, n) for m in months]
+    have = [i for i, f in enumerate(fits) if f]
+    if not have:
+        raise C.CompositeError(f"{sym} has no {n} months of returns in a row up to {_month_end(end):%B %Y}, the latest month of the factors.", kind="not_covered")
+    last, day = fits[have[-1]], _month_end(months[have[-1]])
+    months, fits = months[have[0]:], fits[have[0]:]
+    x = [_month_end(m).isoformat() for m in months]
+
+    def line(label, values, color, axis, fmt, extra, width=1.6):
+        return {"type": "scatter", "mode": "lines", "name": label, "x": x, "y": values, "yaxis": axis, "connectgaps": False, "line": {"color": color, "width": width},
+                "hovertemplate": "%{y:" + fmt + "}<extra>" + extra + "</extra>"}
+    colors = [C.PALETTE[i] for i in (0, 1, 2, 3, 4, 6)]
+    now = _figures(last)
+    traces = [line(f"{name} {now[k]:+.2f}", [None if f is None else round(f["coef"][i + 1], 3) for f in fits], colors[i], "y", "+.2f", name, 2.2 if i == 0 else 1.6)
+              for i, (k, name) in enumerate(FACTORS.items())]
+    traces.append(line(f"Alpha {now['alpha']:+.1f}% a year", [None if f is None else round(f["coef"][0] * 12, 2) for f in fits], C.INK["text2"], "y2", "+.1f", "Alpha, % a year"))
+    traces.append(line("R²" + ("" if now["r2"] is None else f" {now['r2']:.2f}"), [None if f is None or f["r2"] is None else round(f["r2"], 3) for f in fits],
+                       C.INK["muted"], "y3", ".2f", "R²"))
+    lay = C._layout(True)
+    base = dict(lay["yaxis"])
+    title = lambda t: {"text": t, "font": {"size": 10}}  # noqa: E731
+    lay["yaxis"].update(domain=[0.42, 1], title=title("Loading"))
+    lay["yaxis2"] = dict(base, domain=[0.2, 0.36], title=title("Alpha"), ticksuffix="%", nticks=4)
+    lay["yaxis3"] = dict(base, domain=[0, 0.14], title=title("R²"), range=[0, 1.02], nticks=3)
+    lay["xaxis"].update(anchor="y3")
+    note = f"{sym} · {REGIONS[reg]} factors · windows of {n} months · to {day:%B %Y}"
+    lay["annotations"] = [dict(C._note(note), y=0.415, yanchor="top")]
+    notes = [_lag_note(end)]
+    if currency[sym] != "USD":
+        notes.append(f"Returns in {currency[sym]} are converted to U.S. dollars at each month's last rate, because every factor file is in dollars.")
+    if by_listing and (C._meta([sym]).get(sym) or {}).get("type") in FUND_TYPES:
+        notes.append(f"{sym} is set against the factors of its listing, {REGIONS[reg]}: for a fund of foreign stocks choose the region of what it holds.")
+    if not C.is_security(sym) and C.INDEX_BASIS.get(sym) == "price":
+        notes.append(f"{sym}: {NO_DIVIDENDS}.")
+    if have[0]:
+        notes.append(f"The line starts in {_month_end(months[0]):%B %Y}: before that there are not {n} months of returns in a row.")
+    if any(f is None for f in fits):
+        notes.append("The line breaks where a month of the window has no month-end price.")
+    return {"data": traces, "layout": lay, "as_of": day.isoformat(), "sources": [factor_source(reg), YAHOO_TOTAL], "notes": notes, "convention": _factor_convention(n),
+            "summary": {"symbol": sym, "region": REGIONS[reg], **now},
+            "units": {**dict.fromkeys(FACTORS, "loading"), "alpha": "percent a year", "alpha_t": "ratio", "r2": "ratio", "months": "count"},
+            "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": rng}}
+
+
 def static_sources(name, p):
+    if name in ("factor_exposures", "factor_history"):
+        p = p or {}
+        reg = str(p.get("region") or "auto").lower()
+        if reg == "auto":
+            asked = C._syms(p.get("symbols") or FACTOR_DEFAULT, MAX_ROWS) if name == "factor_exposures" else C._syms(p.get("symbol") or "QQQ", 1)
+            found = list(dict.fromkeys(r for r in map(region_of, asked) if r))
+            return [*(factor_source(r) for r in found or [None]), YAHOO_TOTAL]
+        return [factor_source(reg), YAHOO_TOTAL]
     if name == "fx_rate_diff":
         return fx_sources(str((p or {}).get("pair") or "EURUSD").upper())
     return [YAHOO, TBILL] if name == "risk_stats" else [YAHOO]

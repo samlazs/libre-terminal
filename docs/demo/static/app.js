@@ -225,7 +225,7 @@
   /** A built-in tab whose cards, positions and settings still match the shipped layout is not a user edit. */
   // Flip, chart/table view and the settings bar are view preferences (state.cardview), not layout edits.
   var EDIT_KEYS = ["uid", "widgetId", "backend", "x", "y", "w", "h", "params", "title"];
-  var VIEW_KEYS = ["flip", "view", "compact", "researchChart"];
+  var VIEW_KEYS = ["flip", "view", "compact", "researchChart", "call"];
   // Resolve card ids against shipped cards (including hidden ones), custom tabs and additions.
   // A partial import may have only cardview, in which case accept a single unambiguous chart schema.
   function sanitizeChartPrefs(st) {

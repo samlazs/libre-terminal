@@ -12,7 +12,7 @@ import multpl
 import news
 import policy_path
 from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, CURVE_SHORT, DAILY_10Y, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
-from composite.equity import fundamental_chart, revisions, scatter, statement_fx
+from composite.equity import fundamental_chart, revisions, scatter, statement_fx, transcripts
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
@@ -59,6 +59,8 @@ CHART_SOURCES = {"param": "source", "onlyFor": "YIELD:", "options": [{"label": "
 SRC_PARAM = {"paramName": "source", "value": "auto", "show": False}
 CONSENSUS_SOURCES = {"param": "source", "options": [{"label": "Yahoo Finance (2Q + 2FY, EPS & revenue, global)", "value": "yahoo"},
                                                      {"label": "Nasdaq / Zacks (5Q + 4FY, EPS, U.S.)", "value": "nasdaq"}]}
+TRANSCRIPT_SOURCES = {"param": "source", "options": transcripts.SOURCE_OPTIONS,
+                      "note": "Yahoo Finance gives the newest call of any listing, with roles and times. The archive has U.S. tickers since 2005."}
 
 
 def _col(field, name, kind="number", tip="", **kw):
@@ -248,6 +250,16 @@ def widgets():
                  _pct("surprise", "Surprise", "Reported minus consensus, in percent of the consensus.", heat=False),
                  _pct("move_2d", "Price move", "Share price from the close before the report day to the close of the first session after it "
                       "(one window for reports before the open and after the close).", heat=False)]),
+        _w("x_earnings_transcript", "Earnings call transcript", "What was said on a company's earnings call, speaker by speaker: the newest call of listings worldwide "
+           "(Yahoo Finance), and calls since 2005 for U.S. tickers (DefeatBeta archive). quarters lists the calls that can be read, quarters_missing those that cannot.",
+           "table", "/x/earnings_transcript",
+           [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker."),
+            _p("report", "Report", "", "A report date (2026-10-30), a fiscal quarter (2026Q4) or an entry of quarters. Empty: the newest."), SRC_PARAM],
+           "Estimates", ["Yahoo Finance", "DefeatBeta"], w=40, h=24, refetch=3600000, dynamicSource=True, sourceParam=TRANSCRIPT_SOURCES, reader="transcript",
+           cols=[_col("turn", "Turn", tip="It goes up when the speaker changes.", decimalPlaces=0),
+                 _col("section", "Part", "text", "Prepared remarks or questions and answers, worked out here."), _col("speaker", "Speaker", "text"),
+                 _col("role", "Role", "text", "Yahoo Finance only.", showIfAny=True), _col("company", "Company", "text", "Yahoo Finance only.", showIfAny=True),
+                 _col("at", "Time", "text", "Time in the call. Yahoo Finance only.", showIfAny=True), _col("speech", "Said", "text")]),
         _w("x_consensus", "Consensus and revisions", "Analysts' consensus by period. Yahoo Finance (default, any listing): this and the next quarter and fiscal "
            "year, EPS (mean, range, analysts, growth), revenue, and how the EPS consensus has moved over 7, 30 and 90 days with the number of upward and "
            "downward revisions; each period named by the month it ends, every row on one accounting basis (GAAP or Non-GAAP, switchable; default "
@@ -670,6 +682,8 @@ def widgets():
     out.extend(_customs())
     out.extend(_segments())
     out.extend(_form_13f())
+    out.extend(_oil_scorecard())
+    out.extend(_agri_desk())
     out.extend(_sec_events())
     out.extend(_offerings())
     out.extend(_credit())
@@ -763,6 +777,8 @@ def _stage3():
     import valuation
     rng = _p("range", "Window", "1Y", "Look-back window.", typ="tabs", options=[{"label": k, "value": k} for k in risk.RANGES])
     frq = _p("freq", "Frequency", "auto", "Auto: daily when every symbol closes in the same market, else Friday closes (mixed time zones, FX, crypto).", options=risk.FREQ_OPTIONS)
+    ff_window = _p("window", "Regression window", "36M", "Months of returns in each regression.", typ="tabs", options=[{"label": k, "value": k} for k in risk.WINDOWS])
+    ff_region = _p("region", "Factor region", "auto", "Whose stocks the factors are built from. By listing: the U.S. for a U.S. ticker, Europe for SAP.DE.", options=risk.REGION_OPTIONS)
     risk_cols = [_col("symbol", "Symbol", "text", pinned="left", **OPEN_SYMBOL),
                  _col("vol", "Volatility", tip="Annualised standard deviation of returns at the stated frequency, percent.", decimalPlaces=1, suffix="%"),
                  _col("sharpe", "Sharpe", tip="Mean excess return over the average 3-month T-bill, annualised, divided by annualised volatility.", decimalPlaces=2),
@@ -782,6 +798,26 @@ def _stage3():
            "max drawdown, beta vs the S&P 500 and return over the window.", "table", "/x/risk_stats",
            PSYM + [{"paramName": "peers", "value": None, "show": False}, _p("benchmark", "Benchmark", "SPY", "For beta."), rng],
            "Risk", ["Yahoo Finance", "FRED"], w=20, h=14, refetch=3600000, cols=risk_cols, symbolList="peers"),
+        _w("x_factor_exposures", "Fama-French factor exposures", "What a stock, fund or index behaves like: its monthly return over the Treasury bill regressed on the five Fama-French factors "
+           "and momentum. 1.0 on Market moves with the market; a negative Value loading behaves like growth stocks. Alpha is what the factors leave unexplained, percent a year. "
+           "In U.S. dollars, against the factors of the listing's region.",
+           "table", "/x/factor_exposures", [_p("symbols", "Symbols", risk.FACTOR_DEFAULT, "Yahoo Finance tickers of stocks, funds or stock indices, comma separated (up to 20)."), ff_window, ff_region],
+           "Risk", ["Fama-French", "Yahoo Finance"], w=40, h=15, refetch=3600000, strip=[{"param": "window", "kind": "param"}], cols=[
+               _col("symbol", "Symbol", "text", pinned="left", **OPEN_SYMBOL),
+               *(_col(k, risk.FACTORS[k], tip=tip, decimalPlaces=2, signed=True, unit="ratio") for k, tip in (
+                   ("mkt", "Loading on the market's return over the Treasury bill."), ("smb", "Loading on small minus big companies: positive behaves like small caps."),
+                   ("hml", "Loading on high minus low book-to-market: positive behaves like value, negative like growth."),
+                   ("rmw", "Loading on robust minus weak operating profitability."), ("cma", "Loading on companies that invest conservatively minus aggressively."),
+                   ("mom", "Loading on the past year's winners minus losers."))),
+               _col("alpha", "Alpha", tip="12 x the monthly intercept, percent a year: the return the six factors leave unexplained.", decimalPlaces=1, signed=True, suffix="%"),
+               _col("alpha_t", "Alpha t", tip="Alpha divided by its standard error. Between about -2 and 2, it may well be chance.", decimalPlaces=1, signed=True, unit="ratio"),
+               _col("r2", "R²", tip="Share of the monthly variation the six factors explain, 0 to 1.", decimalPlaces=2, unit="ratio"),
+               _col("months", "Months", tip="Monthly returns in the regression.", formatterFn="int", unit="count"),
+               _col("region", "Factors", "text", "Region of the factors used."), _col("to", "To", "date", "End of the last month used.", hide=True)]),
+        _w("x_factor_history", "Fama-French factor exposures over time", "One stock, fund or index: its loading on each of the five Fama-French factors and momentum, its alpha and R², estimated again "
+           "every month over the 24, 36 or 60 months ending there. Shows a change of style; one unusual month stays in the figures for the whole window.",
+           "chart", "/x/factor_history", [_p("symbol", "Symbol", "QQQ", "Yahoo Finance ticker of a stock, fund or stock index."), ff_window, ff_region],
+           "Risk", ["Fama-French", "Yahoo Finance"], w=40, h=20, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "window", "kind": "param"}]),
         _w("x_bond_pricer", "Bond pricer", "Price to yield (or yield to price) for the bond clicked above, settled T+1 by default: accrued interest, yield to maturity, "
            "modified duration, convexity, DV01 and the price after yield moves of 50, 100 and 200 bp each way (a move down that ends below 0% is left blank). Semiannual, 30/360, per 100 par; fixed-rate bonds; callables to maturity.",
            "markdown", "/x/bond_pricer",
@@ -1117,6 +1153,52 @@ def _bis():
                                             _p("view", "Show", "gap", "Credit-to-GDP gap, debt service ratio or real house prices.", typ="tabs",
                                                options=[{"label": v, "value": k} for k, v in bis.CYCLE_VIEWS.items()])],
            "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _agri_desk():
+    """World crop balances (USDA) and food prices (FAO): composite/macro/agri_desk.py."""
+    from composite.macro import agri_desk as agri     # imported late: the module imports composite
+    crop = _p("crop", "Crop", "corn", "Corn, soybeans or wheat.", typ="tabs", options=[{"label": c.label, "value": k} for k, c in agri.CROPS.items()])
+    crop_strip = [{"param": "crop", "kind": "param"}]
+    tonnes, pct, points = {"decimalPlaces": 1, "unit": "mn tonnes"}, {"decimalPlaces": 1, "suffix": "%"}, {"decimalPlaces": 1, "suffix": " pp", "signed": True}
+    return [
+        _w("x_crop_stocks_use", "Crop stocks-to-use: exporters and the world without China", "Ending stocks in percent of a year's use by marketing year, for corn, soybeans or wheat: the main "
+           "exporters, the world and the world without China (USDA). The lower, the less there is to cover a bad harvest. A country's use counts its exports; the world's does not.",
+           "chart", "/x/crop_stocks_use", [crop], "Agriculture", ["USDA"], w=20, h=22, raw=True, refetch=3600000, strip=[RANGE_STRIP, *crop_strip]),
+        _w("x_food_price_index", "World food prices (FAO)", "The FAO Food Price Index and its five groups (cereals, vegetable oils, meat, dairy, sugar), monthly from 1990, 2014-2016 = 100, "
+           "or their change over a year. Export prices in U.S. dollars, not adjusted for inflation and not shop prices.",
+           "chart", "/x/food_price_index", [_p("view", "Show", "level", "The index or its change over a year.", typ="tabs", options=[{"label": v, "value": k} for k, v in agri.FAO_VIEWS.items()])],
+           "Agriculture", ["FAO"], w=40, h=17, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_crop_balances", "World crop balances (USDA)", "Production, use, exports and ending stocks of the main exporters, China, the world and the world without China for the newest marketing "
+           "year, with stocks in percent of use against last year and the five years before. Million tonnes.",
+           "table", "/x/crop_balances", [crop], "Agriculture", ["USDA"], w=40, h=16, refetch=3600000, strip=crop_strip, cols=[
+               _col("region", "Region", "text", pinned="left"), _col("marketing_year", "Year", "text", "Marketing year."),
+               _col("production", "Production", tip="Million tonnes.", **tonnes), _col("consumption", "Consumption", tip="Domestic consumption, million tonnes.", **tonnes),
+               _col("exports", "Exports", tip="Million tonnes. Part of a country's use, not of the world's.", **tonnes), _col("stocks", "Ending stocks", tip="Million tonnes at the end of the marketing year.", **tonnes),
+               _col("stocks_to_use", "Stocks to use", tip="Ending stocks in percent of the year's use.", **pct), _col("last_year", "Last year", tip="The same ratio a marketing year before.", **pct),
+               _col("chg", "Change", tip="Against last year, percentage points.", **points), _col("avg_5y", "5Y avg", tip="Average ratio of the five marketing years before.", **pct),
+               _col("vs_avg", "vs 5Y avg", tip="Against that average, percentage points.", **points), _col("stocks_share", "Share of world stocks", tip="Percent of the world's ending stocks.", **pct)]),
+    ]
+
+
+def _oil_scorecard():
+    """The EIA's weekly oil report as one table: composite/macro/energy_desk.py."""
+    move = {"decimalPlaces": 2, "signed": True, "unit": "row"}
+    level = {"decimalPlaces": 1, "unit": "row"}
+    return [
+        _w("x_oil_scorecard", "Weekly oil scorecard (EIA)", "The EIA's weekly petroleum report on one page: commercial crude, Cushing, gasoline and distillate stocks and refinery utilization, "
+           "with the week's change beside the usual change for that week, and the level against the same week of the five years before. Stocks in million barrels. "
+           "Released on Wednesdays for the week to the Friday before. No analyst consensus is shown.",
+           "table", "/x/oil_scorecard", [], "Energy", ["U.S. EIA"], w=40, h=10, refetch=1800000, cols=[
+               _col("name", "Series", "text", pinned="left"), _col("level", "Latest", tip="End of the latest week.", **level), _col("unit", "Unit", "text", "Unit of the row; changes in utilization are percentage points."),
+               _col("chg", "1W change", tip="Latest week minus the week before.", **move),
+               _col("chg_avg", "Usual change", tip="Average change of the same week in the five years before.", **move),
+               _col("vs_avg_pct", "vs 5Y avg %", tip="Stocks against the average of the same week in the five years before.", decimalPlaces=1, signed=True, suffix="%"),
+               _col("vs_avg", "vs 5Y avg", tip="The same as a difference, in the row's unit.", **move), _col("vs_1y", "vs year ago", tip="Latest week minus the same week a year before.", **move),
+               _col("range_5y", "5Y range", "text", "Below, within or above the lowest and highest of the same week in the five years before."),
+               _col("low_5y", "5Y low", tip="Lowest of the same week in the five years before.", **level), _col("high_5y", "5Y high", tip="Highest of the same week in the five years before.", **level),
+               _col("avg_5y", "5Y avg", tip="Average of the same week in the five years before.", hide=True, **level), _col("week_ending", "Week to", "date", "Last day of the week shown.")]),
     ]
 
 

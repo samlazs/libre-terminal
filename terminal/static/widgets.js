@@ -896,7 +896,7 @@
     var newsBar = def.type === "newsfeed" ? el("div", { class: "news-wl" }) : null;      // beside the body, so an empty or failed answer keeps it
     node.appendChild(head); node.appendChild(strip); node.appendChild(pbar); if (newsBar) node.appendChild(newsBar); node.appendChild(body); node.appendChild(foot); node.appendChild(rz);
 
-    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
+    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
     var fileParam = def.params.filter(function (p) { return (p.roles || []).indexOf("fileSelector") >= 0; })[0] || null;
     var lastFileSig = null;          // the other parameters the current document pick was made for
     var isFrame = def.type === "iframe" || def.type === "html";
@@ -1001,6 +1001,7 @@
       if (def.symbolList === "watchlist") { delete out.list; delete out.symbols; }
       if (T.bankReport(def.widgetId) && live.rssd_id) delete out.symbol;
       if (def.symbolList === "peers") delete out.peers;
+      if (def.reader === "transcript") out.report = T.transcriptReport(item.call, out);
       return out;
     }
     // The Compare chart on a yield picked for the dashboard: the overlays, view and studies set up for shares do not
@@ -1381,7 +1382,7 @@
       if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
       if (plotNode && window.Plotly) { try { window.Plotly.purge(plotNode); } catch (e) { /* ignore */ } }
-      plotNode = null; tv = null;
+      plotNode = null; tv = null; reader = null;
       Array.prototype.forEach.call(body.querySelectorAll("iframe"), function (f) { try { f.src = "about:blank"; } catch (e) { /* ignore */ } });
       blobUrls.forEach(function (u) { URL.revokeObjectURL(u); }); blobUrls = [];
       body.textContent = "";
@@ -1440,6 +1441,8 @@
     /** Every card type's footer: sources, status and notes from the envelope, and the data's own as-of date. */
     // extra: a short visible text (string), or { text, warn, conv, count, details, latest } (T.renderFooter)
     var stampEnv = null, stampAt = null, stampInfo = {}, provenance = null;
+    var hourly = "";                    // what the last refresh in the background left to say; every redraw of the footer repeats it
+    var STALE = "Auto-refresh failed: showing the previous data";
     function stamp(extra) {
       foot.textContent = "";
       var env = lastEnvelope || lastJson;
@@ -1447,6 +1450,7 @@
       // the fetch time is the answer's, not the moment a sort, a filter or a failed refresh redraws the footer
       if (env !== stampEnv || !stampAt) { stampEnv = env; stampAt = receivedAt.get(env) || new Date(); }
       stampInfo = info;
+      if (hourly) info = Object.assign({}, info, { warn: [hourly].concat(info.warn || []) });
       provenance = T.provenance(env, stampAt.toISOString(), sources(), info);
       T.renderFooter(foot, env, info, { asOf: T.asOfText(env, T.mtlParts(stampAt).slice(11, 16)), sources: sources(), provenance: provenance });
     }
@@ -1487,6 +1491,12 @@
         } });
         out.push({ label: "Download chart data (CSV)", onClick: function () { T.download(T.fileName(name, "csv"), withSource(chartCSV(",")), "text/csv"); } });
         out.push({ label: "Copy chart data", onClick: function () { T.copyText(withSource(chartCSV("\t")), "Chart data"); } });
+      } else if (reader && !reader.empty) {
+        // unlike a table's, the line under a text is not a CSV cell
+        var told = function () { return reader.toText() + (provenance ? "\r\n\r\n" + T.provenanceLine(provenance) : ""); };
+        out.push({ label: "Copy transcript", onClick: function () { T.copyText(told(), "Transcript"); } });
+        out.push({ label: "Download transcript (TXT)", onClick: function () { T.download(T.fileName(name, "txt"), told(), "text/plain"); } });
+        out.push({ label: "Download CSV", onClick: function () { T.download(T.fileName(name, "csv"), withSource(reader.toCSV(",")), "text/csv"); } });
       } else if (tv) {
         out.push({ label: "Copy table (paste into Excel)", onClick: function () { T.copyText(withSource(tv.toCSV("\t")), "Table"); } });
         out.push({ label: "Download CSV", onClick: function () { T.download(T.fileName(name, "csv"), withSource(tv.toCSV(",")), "text/csv"); } });
@@ -1685,10 +1695,10 @@
         return;
       }
       var noUpcoming = "", balanceNote = "";
-      if (def.widgetId === "commodity_psd_data_usda_obb" && T.psdCrops[eff().commodity] && eff().country === "US") {
-        var balance = T.psdBalance(data, eff().commodity);
-        balanceNote = balance !== data ? "U.S. marketing year · stocks / (domestic consumption + exports), %. Blank if incomplete or zero use." :
-          "Stocks-to-use unavailable without matching U.S. stocks, domestic consumption and exports in 1,000 tonnes.";
+      if (def.widgetId === "commodity_psd_data_usda_obb" && T.psdCrops[eff().commodity] && T.psdCountries[eff().country]) {
+        var balance = T.psdBalance(data, eff().commodity, eff().country), where = eff().country === "US" ? "U.S." : T.psdCountries[eff().country];
+        balanceNote = balance !== data ? where + (eff().country !== "US" && eff().commodity === "oilseed_soybean" ? " on USDA's October to September year, mid-season" : " marketing year") + " · stocks / (domestic consumption + exports), %. Blank if incomplete or zero use." :
+          "Stocks-to-use unavailable without matching " + where + " stocks, domestic consumption and exports in 1,000 tonnes.";
         data = balance;
       }
       tv = T.table(body, {
@@ -1711,6 +1721,52 @@
       if (filterVal) tv.setFilter(filterVal);
       else if (capNote() && item.flip == null) tv.setFilter("");   // repaint so the footer can say the result was capped
       if (!tv.baseRows.length) { message("info", noData()); tv = null; }
+    }
+    /** Days from one call of the lists to another ("2026Q4 2026-11-02 Post Call"). */
+    function daysApart(from, to) {
+      function at(k) { return Date.parse((/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]); }
+      return (at(to) - at(from)) / 864e5;
+    }
+    /** Whether two entries are two calls. The sources can file one call under another quarter, and up to 3 days apart (NEAR_DAYS in
+     *  transcripts.py): so close, they are two only when one answer lists both. */
+    function twoCalls(a, b, env) {
+      var listed = (env.quarters || []).concat(env.quarters_missing || []);
+      return Math.abs(daysApart(a, b)) > 3 || (a !== b && listed.indexOf(a) >= 0 && listed.indexOf(b) >= 0);
+    }
+    /** The company has reported again since the call shown was picked. A second call of the report that was the newest is no reason to leave. */
+    function newerThanPick(env) {
+      var top = (env.quarters || [])[0], pick = item.call;
+      return !!(pick && top && eff().report === pick.call && !cur("report")) && (!pick.newest || daysApart(pick.newest, top) > 3) && !(daysApart(pick.call, top) <= 3);
+    }
+    /** A call of the same or a newer report than the one shown that could not be read when the user last loaded the card. */
+    function newInList(env, shown) {
+      return (env.quarters || []).some(function (k) { return daysApart(shown, k) >= -3 && twoCalls(shown, k, env) && known.every(function (o) { return twoCalls(o, k, env); }); });
+    }
+    var known = [], lists = {};         // the calls that could be read at that load; the answer the picker shows the calls of
+    var picking = false;                // a call was just picked: its first answer may list calls the card did not know of
+    /** Ends a picked call when another report was picked for the tab since, or when there is a call newer than any at the time of
+     *  the pick: true then, the answer is not the one to show. Never on the hourly refresh: the call is being read. */
+    function pickOver(env) {
+      var asked = String(cur("report") || ""), pick = item.call, first = picking;
+      picking = false;
+      if (!pick) return false;
+      var newer = newerThanPick(env);
+      if (newer && first) { pref("call", Object.assign({}, pick, { newest: env.quarters[0] })); return false; }
+      if (newer || pick.symbol === String(eff().symbol || "").toUpperCase() && pick.report !== asked) pref("call", null);
+      return newer;
+    }
+    /** One earnings call to read: the picker, the search and the speakers are the reader's own (transcript.js). */
+    function renderTranscript(env) {
+      var asked = String(cur("report") || "");
+      lists = env;
+      var view = T.transcript(body, { env: env, symbol: env.symbol || eff().symbol, keep: reading,
+        onPick: function (v) {
+          picking = !!v;
+          pref("call", !v ? null : { symbol: String(eff().symbol || "").toUpperCase(), report: asked, call: v, newest: (lists.quarters || [])[0] || "" });
+          refresh(false);
+        },
+        onCount: function (part, all) { stamp({ count: part, details: [all] }); } });
+      reader = view;
     }
     function renderQuickChart(data) {
       var holder = el("div", { style: { display: "none" } });
@@ -1890,7 +1946,8 @@
               data.some(function (r) { return String(r.eventid) !== String(eff().event_id); })) {
             clearFoot(); return message("info", "Spillover response does not match the selected event.");
           }
-          if (item.view === "chart") renderQuickChart(data); else renderTable(data);
+          if (def.reader === "transcript") renderTranscript(d);
+          else if (item.view === "chart") renderQuickChart(data); else renderTable(data);
         }
       } catch (e) {
         var rc = T.classifyError("render: " + T.errDetail(e), 0, {});
@@ -1907,7 +1964,13 @@
     }
 
     // ---------- loading ----------
+    var loading = 0;                    // loads the user is waiting for: the hourly refresh does not cut into one
     async function load(force, silent) {
+      if (silent) return loading ? undefined : fetchNow(force, true);
+      loading++;
+      try { return await fetchNow(force, false); } finally { loading--; }
+    }
+    async function fetchNow(force, silent) {
       pending = false;
       if (force) slowRetries = 0;
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
@@ -2120,7 +2183,7 @@
             files = await getJSON(endpoint + qs(p), force, abort.signal, silent);
           }
           if (my !== seq) return;
-          slowRetries = 0;
+          slowRetries = 0; hourly = "";
           clearBody(); renderFiles(files); drawTools();
           return;
         }
@@ -2142,6 +2205,28 @@
         var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
+        hourly = "";
+        // The hourly refresh never touches a page with words on it: the list of calls, the notes and the footer say what is new.
+        // A page without words has none to lose, and is drawn again when there is something else to show.
+        var unchanged = false;
+        if (quiet && reader && lastJson && lastJson.call) {
+          var got = json || {}, now = got.call || {}, was = lastJson.call, told = !!(got.results || []).length;
+          var later = now.key && now.key !== was.key && twoCalls(was.key, now.key, got) ? daysApart(was.key, now.key) : null;     // null: the same call
+          var reads = JSON.stringify(got.results) === JSON.stringify(lastJson.results);
+          unchanged = reads && JSON.stringify(got.call) === JSON.stringify(was);
+          if (!reader.empty && (!told || later < -3)) hourly = STALE;             // no words, or only those of an earlier report
+          else if (later === null ? newerThanPick(got) : !reader.empty && later > 3) hourly = "Another call can be read now: \u21bb opens it";
+          else if (later === null ? newInList(got, was.key) : !reader.empty) hourly = "Another call can be read now: choose it in the list";
+          else if (!reader.empty && !reads && (now.from !== "archive" || was.from === "archive")) hourly = "A revised text of this call can be read now: \u21bb opens it";
+          if ((told || unchanged) && hourly !== STALE) { reader.setCalls(got, later === null); lists = got; }     // a source that is down does not take a call off the list
+          if (!reader.empty && !unchanged) {
+            if (/^Another call/.test(hourly)) {          // what the page says of a call that had no text (transcripts.py) is over
+              lastJson.notes = (lastJson.notes || []).filter(function (n) { return !/^(The newest call, |Yahoo Finance lists another call of )/.test(n); });
+              reader.setNotes(lastJson);
+            }
+            return stamp(stampInfo);
+          }
+        }
         lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
         if (json && Array.isArray(json.sources)) answerSources = json.sources;
         else if (ctx.backend.id !== "x") answerSources = null;      // the named source answers again
@@ -2151,13 +2236,19 @@
         slowRetries = 0;
         if (ctx.backend.id === "x" && json && Array.isArray(json.results)) json.results.forEach(function (r) { if (r && r.symbol && r.name) T.sec.learn(r.symbol, r.name); });   // names for recent tickers
         if (json == null) { drawTools(); clearFoot(); return message("info", noData(), sibsHint()); }
+        if (unchanged) { reader.setNotes(json); return stamp(stampInfo); }
+        if (def.reader === "transcript" && !quiet) known = json.quarters || [];
+        if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(force);
         renderData();
       } catch (e) {
         if (e && e.name === "AbortError") return;
         if (my !== seq || !alive) return;
         if (!quiet && e && Array.isArray(e.sources) && e.sources.length) { answerSources = e.sources; paintSource(); }
         var msg = e && e.message || String(e);
-        if (quiet) { stamp(Object.assign({}, stampInfo, { warn: ["Auto-refresh failed: showing the previous data"].concat(stampInfo.warn || []) })); return; }
+        if (quiet) {
+          hourly = STALE;
+          return stamp(stampInfo);
+        }
         if (def.widgetId === "ustreasury_award_info_us_treasury_obb" && e.status === 400) {
           clearFoot(); return message("info", "USAspending rejected this award summary (400).", "Use Award detail for the same ID or pick another award.");
         }
@@ -2204,6 +2295,11 @@
         if (c.cls === "bug") reportBug(c);
         var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid" || c.cls === "key") ? sibsHint(c.cls === "paid" || c.cls === "key") : null;
         message(c.kind, c.text, sh ? (c.hint || "") + " " + sh : c.hint, c.cls);
+        if (def.reader === "transcript") {
+          body.firstChild.appendChild(T.transcriptLinks(eff().symbol));
+          // the picker went with the answer: a remembered pick that cannot be read must not hold the card
+          if (item.call && eff().report === item.call.call) body.firstChild.appendChild(el("button", { class: "btn", type: "button", onclick: function () { pref("call", null); refresh(false); } }, "Back to the call of the tab"));
+        }
       }
     }
     function measure() {

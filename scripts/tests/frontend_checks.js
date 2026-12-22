@@ -18,16 +18,18 @@ window.__fcPromise = (async function (T) {
   var billPdf = "https://www.govinfo.gov/content/pkg/BILLS-119hr1enr/pdf/BILLS-119hr1enr.pdf";
   ok(T.billDocument("119-hr-1", billPdf) && !T.billDocument("119-hr-2", billPdf) &&
     !T.billDocument("119-hr-1", billPdf.replace(".gov/", ".gov.example/")), "bill PDF must match package, bill ID and origin");
-  Object.keys(T.psdCrops).forEach(function (crop) {
+  Object.keys(T.psdCrops).forEach(function (crop, n) {
+    var code = ["US", "BR", "AR"][n], place = ["United States", "Brazil", "Argentina"][n];
     var balance = ["Domestic Consumption", "Exports", "Ending Stocks"].map(function (attr, i) {
-      return { commodity: T.psdCrops[crop], country: "United States", attribute: attr, unit: "1000 MT",
+      return { commodity: T.psdCrops[crop], country: place, attribute: attr, unit: "1000 MT",
         "2024/2025": [80, 20, 10][i], "2025/2026": i === 1 ? null : 10, "2023/2024": 0, "2024": 2 };
     });
-    var ratio = T.psdBalance(balance, crop)[3];
-    ok(ratio["2024/2025"] === 10 && ratio["2025/2026"] == null && ratio["2023/2024"] == null && ratio["2024"] == null,
+    var ratio = T.psdBalance(balance, crop, code)[3];
+    ok(ratio.country === place && ratio["2024/2025"] === 10 && ratio["2025/2026"] == null && ratio["2023/2024"] == null && ratio["2024"] == null,
       crop + " stock/use needs complete, matching marketing years and positive total use");
+    ok(T.psdBalance(balance, crop, ["BR", "AR", "US"][n]) === balance && T.psdBalance(balance, crop, "00") === balance, "no ratio under another country's name, none for the world");
     balance[0].unit = "MT";
-    ok(T.psdBalance(balance, crop) === balance, "no mixed-unit ratio for " + crop);
+    ok(T.psdBalance(balance, crop, code) === balance, "no mixed-unit ratio for " + crop);
   });
   ok(T.fxPair(T.policyCurrency("germany")) === "EURUSD" && T.fxPair("JPY") === "USDJPY" && !T.fxPair("SOFR"),
     "policy to FX uses the selected currency, never a rate index");
@@ -176,6 +178,30 @@ window.__fcPromise = (async function (T) {
   ok(names(T.table(document.createElement("div"), { data: brows, colDefs: bdefs, curated: true, sort: "m1:asc" })) === "S&P 500|Gold|US 2Y|US 10Y|Oil", "sort asc keeps the unit groups");
   var mb = ["tips_gt_6_years_lt_11_years", "tips_gt_11_years", "coupons_lte_2_years", "tips_lt_2_years"].map(T.prettyField).join("|");
   ok(mb === "TIPS 6-11Y|TIPS >11Y|Coupons <=2Y|TIPS <2Y", "dealer maturity buckets: " + mb);
+  // USDA farm households: a farm count, dollars and percent under the same years. One scale per column read $94,227 as "0.09M"
+  var fdefs = [{ field: "item", headerName: "Item", cellDataType: "text" }];
+  var frows = [["Number of family farms", 1808509], ["Median income (dollars)", 94227], ["Mean income (dollars)", 175307], ["Net worth (dollars)", 2980676], ["Farm income (dollars)", -1275], ["Share (percent)", 6.5]].map(function (r) { return { item: r[0], "2025": r[1] }; });
+  function cells(spec) {
+    var host = document.createElement("div"); T.table(host, { data: frows, colDefs: fdefs, spec: spec });
+    return [].map.call(host.querySelectorAll("tbody tr"), function (tr) { return tr.lastElementChild.textContent; }).join("|");
+  }
+  ok(cells({ mixed: true }) === "1,808,509|94,227|175,307|2,980,676|-1,275|6.50", "rows with their own units keep their digits: " + cells({ mixed: true }));
+  ok(cells(null).indexOf("1.81M") === 0, "without it a column has one scale, as before: " + cells(null));
+  // USDA vegetables: the declared columns are keys (year, commodity, end use), every figure comes undeclared
+  var vdefs = [{ field: "year", headerName: "Year", cellDataType: "text" }, { field: "commodity", cellDataType: "text" }, { field: "location", cellDataType: "text" }, { field: "end_use", cellDataType: "text", hide: true }];
+  var vrows = [2025, 2024, 2023, 2022].map(function (y, i) { return { year: y, commodity: "Potatoes", location: "United States", end_use: "Fresh", "Production (Million pounds)": 9755.8 - i, "Imports (Million pounds)": 1065 + i }; });
+  var vhost = document.createElement("div"); T.table(vhost, { data: vrows, colDefs: vdefs });
+  ok(/Production/.test(vhost.textContent) && /9,755\.80/.test(vhost.textContent) && /1,065/.test(vhost.textContent), "a year alone is no data: the figures open with it");
+  var ohost = document.createElement("div"); T.table(ohost, { data: vrows.map(function (r, i) { return { year: r.year, commodity: "Artichokes", location: ["Algeria", "Chile", "Egypt", "Peru"][i], "Production (Million hundredweight)": 2.5 + i }; }), colDefs: vdefs });
+  ok(/Production/.test(ohost.querySelector("thead").textContent) && /Algeria/.test(ohost.textContent), "a single figure opens too (world production): " + ohost.querySelector("thead").textContent);
+  var shead = document.createElement("div");
+  T.table(shead, { data: [1, 2, 3, 4, 5].map(function (i) { return { item: "Item " + i, "Survey year": "2025", "Small Farms": i, "All Farms": 9 + i }; }), colDefs: fdefs, spec: { mixed: true } });
+  ok(/Survey year/.test(shead.querySelector("thead").textContent), "the year of a survey shows although every row has the same");
+  var mdefs = [{ field: "period", headerName: "Period", cellDataType: "text" }];
+  var periods = ["2026 Jan-Oct", "2026 Oct", "2026 Sep", "2026 Aug", "2026 Mar", "2025 Dec", "2025 Jan-Oct", "2025 Oct", "2025 Sep"];
+  var byPeriod = T.table(document.createElement("div"), { data: periods.slice().sort().map(function (p, i) { return { period: p, Beef: i }; }), colDefs: mdefs, sort: "period:desc" })
+    .toCSV(",").split("\r\n").slice(1).map(function (l) { return l.split(",")[0]; }).join("|");
+  ok(byPeriod === periods.join("|"), "a year to date stands beside its last month, the months in order: " + byPeriod);
   // review H1: two-key default sort (EFA: newest month first, largest holders first within it)
   var hdefs = [{ field: "date", headerName: "Date", cellDataType: "date" }, { field: "country", headerName: "Country", cellDataType: "text" }, { field: "h", headerName: "Holdings", cellDataType: "number" }];
   var hrows = [{ date: "2026-08-01", country: "Japan", h: 9 }, { date: "2026-09-01", country: "Belgium", h: 2 }, { date: "2026-09-01", country: "Japan", h: 10 }, { date: "2026-09-01", country: "China", h: 7 }];
@@ -4596,6 +4622,262 @@ window.__fcPromise = (async function (T) {
     var plain = document.createElement("div");
     T.statement(plain, { data: [{ period_ending: "2025-12-31", net_income: 5 }], kind: "income", provider: "yfinance", period: "annual" });
     ok(!plain.querySelector(".stmt-meta"), "statements that declare no standard show no badge");
+  })();
+
+  // ---- the earnings call reader (transcript.js): what is asked for, what is shown, what is exported
+  await (async function () {
+    function row(turn, section, speaker, speech, more) { return Object.assign({ turn: turn, section: section, speaker: speaker, speech: speech }, more); }
+    var yahoo = { symbol: "TST", company: "Testco", call: { key: "2026Q4 2026-11-02", title: "Q4 FY2026", date: "2026-11-02", from: "yahoo" }, as_of: "2026-11-02", status: "ok",
+      sources: [{ name: "Yahoo Finance", detail: "earnings call transcript (Quartr)", url: "https://finance.yahoo.com/x" }], notes: ["Q4 FY2026 call of 2026-11-02."],
+      quarters: ["2026Q4 2026-11-02", "2026Q2 2026-04-30"], quarters_missing: ["2026Q3 2026-07-30 Post Call"],
+      listen: [{ name: "Yahoo Finance", url: "https://finance.yahoo.com/quote/TST/earnings-calls/" }, { name: "Bad", url: "javascript:alert(1)" }],
+      results: [row(1, "Prepared remarks", "Olga Operator", "Welcome to the call.", { role: null, company: null, at: "0:00:00" }),
+        row(2, "Prepared remarks", "Ada Chief", "The margin rose. <img src=x onerror=alert(1)>", { role: "CEO", company: "Testco", at: "0:01:01" }),
+        row(2, "Prepared remarks", "Ada Chief", "=SUM(1) it\u2019s a second margin.", { role: "CEO", company: "Testco", at: null }),
+        row(3, "Q&A", "Ann Question", "What about the MARGIN?", { role: "Analyst", company: "Broker", at: "0:09:00" }),
+        row(4, "Q&A", "Ada Chief", "Fine.", { role: "CEO", company: "Testco", at: "0:09:30" })] };
+    var archive = { symbol: "TST", company: "Testco", call: { key: "2026Q2 2026-04-30", title: "Q2 FY2026", date: "2026-04-30", from: "archive" }, as_of: "2026-04-30", status: "ok",
+      sources: [{ name: "DefeatBeta" }], notes: [], quarters: yahoo.quarters, quarters_missing: yahoo.quarters_missing, listen: [],
+      results: [row(1, null, null, "Hello."), row(2, null, "Ada Chief", "Bye.")] };
+    var gap = { symbol: "TST", call: { key: "2026Q3 2026-07-30 Post Call", title: "Q3 FY2026 (Post Call)", date: "2026-07-30", from: null }, as_of_na: "No transcript", sources: [], notes: ["No text of the Q3 call."],
+      quarters: yahoo.quarters, quarters_missing: yahoo.quarters_missing, listen: yahoo.listen, results: [] };
+
+    var names = T.transcriptCalls(yahoo).map(function (o) { return o.label; });
+    ok(names.join("|") === "Q4 FY2026 · 2026-11-02|Q3 FY2026 · 2026-07-30 · Post Call · no text|Q2 FY2026 · 2026-04-30", "the picker lists every call by date and marks the ones without text (" + names.join("|") + ")");
+    var pick = { symbol: "TST", report: "", call: "2026Q2 2026-04-30" };
+    ok(T.transcriptReport(pick, { symbol: "tst", report: "" }) === pick.call && T.transcriptReport(pick, { symbol: "OTH", report: "" }) === "" &&
+      T.transcriptReport(pick, { symbol: "TST", report: "2026-07-30" }) === "2026-07-30" && T.transcriptReport("odd", { symbol: "TST", report: "" }) === "" && T.transcriptReport(null, { symbol: "TST" }) === undefined,
+      "a call picked in the card gives way to another company and to a report picked for the tab");
+
+    var host = document.createElement("div"), keep = {}, picked = [], counts = [];
+    host.style.cssText = "position:fixed;left:0;top:0;width:900px;height:240px;display:flex";
+    document.body.appendChild(host);
+    function open(env) { host.textContent = ""; return T.transcript(host, { env: env, symbol: "TST", keep: keep, onPick: function (v) { picked.push(v); }, onCount: function (t) { counts.push(t); } }); }
+    function click(text) { Array.prototype.filter.call(host.querySelectorAll("button"), function (b) { return b.textContent === text; })[0].click(); }
+    function speech() { return Array.prototype.map.call(host.querySelectorAll(".tr-turn p"), function (p) { return p.textContent; }); }
+    try {
+      var view = open(yahoo);
+      ok(speech().length === 5 && !host.querySelector("img") && /<img src=x/.test(host.textContent), "every paragraph, as text and never as HTML");
+      ok(host.querySelectorAll(".tr-turn").length === 4 && Array.prototype.map.call(host.querySelectorAll("h4"), function (h) { return h.textContent; }).join() === "Prepared remarks,Questions and answers", "one block per turn, one heading per part");
+      ok(/CEO · Testco/.test(host.textContent) && host.querySelectorAll("time").length === 4, "role, company and time where the source gives them");
+      ok(host.querySelector(".tr-src").textContent === "Yahoo / Quartr" && host.querySelectorAll(".tr-listen a").length === 1 && host.querySelector(".tr-listen a").rel === "noopener noreferrer", "source badge, and only web links to listen");
+      click("Q&A");
+      ok(speech().join("|") === "What about the MARGIN?|Fine." && counts[counts.length - 1] === "2 of 5 paragraphs" && /Ann Question/.test(view.toText()) && !/Olga/.test(view.toText()), "one part, on the page and in the export");
+      click("All");
+      var find = host.querySelector(".tr-find"), press = function (shift) { find.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: !!shift, cancelable: true, bubbles: true })); };
+      find.value = "margin"; press();
+      var count = host.querySelector(".tr-count");
+      ok(host.querySelectorAll("mark").length === 3 && count.textContent === "1 of 3" && host.querySelector("mark.on").textContent === "margin", "matches in any case, the first one current (" + count.textContent + ")");
+      press(true);
+      ok(count.textContent === "3 of 3" && host.querySelector("mark.on").textContent === "MARGIN", "Shift+Enter goes back, around the end");
+      click("›");
+      ok(count.textContent === "1 of 3" && host.querySelectorAll("mark.on").length === 1, "and the button forward");
+      find.value = "it's a  second"; press();
+      ok(host.querySelectorAll("mark").length === 1, "straight or curly quotes, any spacing");
+      find.value = "(.*"; press();
+      ok(host.querySelectorAll("mark").length === 0 && count.textContent === "No match", "what is typed is never a pattern");
+      find.value = ""; press();
+      ok(!host.querySelector("mark") && count.textContent === "" && speech().length === 5, "an empty search shows the call as it was");
+      var csv = view.toCSV(",").split("\r\n");
+      ok(csv[0] === "turn,section,speaker,role,company,at,speech" && csv.length === 6 && /,'=SUM\(1\)/.test(csv[3]), "CSV: every column the source has, and no formula runs");
+      ok(/^Testco Q4 FY2026 earnings call 2026-11-02/.test(view.toText()) && /Ada Chief, CEO, Testco \[0:01:01\]:/.test(view.toText()), "text: the call, then who speaks");
+      var speaker = host.querySelectorAll(".tr-bar .dd-btn")[1];
+      speaker.click();
+      var opts = document.querySelectorAll("#pop-root .opt");
+      ok(opts.length === 4 && /Ada Chief, CEO/.test(opts[1].textContent), "speakers by how much they say");
+      opts[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      ok(speech().length === 3 && keep.speaker === "Ada Chief", "one speaker");
+
+      keep.q = "margin"; open(yahoo); keep.speaker = ""; open(yahoo); host.querySelector(".tr-search button").click();
+      ok(host.querySelector(".tr-count").textContent === "3 of 3", "back from no match is the last one"); keep.q = "";
+      var tab = Array.prototype.filter.call(host.querySelectorAll(".ptabs button"), function (b) { return b.textContent === "Q&A"; })[0];
+      tab.focus(); tab.click();
+      ok(document.activeElement === tab && tab.getAttribute("aria-pressed") === "true", "the part pressed keeps the focus"); click("All");
+      keep.speaker = "Ada Chief"; keep.part = "Q&A"; open(Object.assign({}, yahoo, { symbol: "OTH" }));
+      ok(!keep.speaker && !keep.part && speech().length === 5, "a speaker or a part does not follow to another company with the same quarter and day");
+
+      open(yahoo); keep.speaker = "Ada B. Chief"; open(yahoo);
+      ok(!keep.speaker && speech().length === 5, "nor does a name the answer no longer has empty the page");
+      keep.speaker = "Olga Operator"; keep.part = "Q&A"; open(yahoo);
+      ok(!keep.speaker && speech().length === 2, "nor a speaker without a word in the part shown"); keep.part = "";
+      open(yahoo); keep.speaker = "Ada Chief"; open(Object.assign({}, yahoo, { results: [row(1, null, null, "Hello."), row(2, null, "Ada Chief", "Bye.")] }));
+      ok(!keep.speaker && speech().length === 2, "nor one speaker where there is no choice of speakers");
+      view = open(archive);
+      ok(!keep.speaker && !host.querySelector(".ptabs") && !host.querySelector("time") && host.querySelector(".tr-src").textContent === "DefeatBeta" && /Speaker not named/.test(host.textContent),
+        "another call starts with everyone; an archive call shows no role, time or part it does not have");
+      ok(view.toCSV(",").split("\r\n")[0] === "turn,speaker,speech", "nor in its CSV");
+      view = open(gap);
+      ok(!view.rows().length && /No text of the Q3 call/.test(host.textContent) && host.querySelector(".tr-listen a") && !host.querySelector(".tr-find") && !host.querySelector(".tr-src"), "a call without text says so and keeps the links");
+      var pickerBtn = host.querySelector(".tr-bar .dd-btn");
+      pickerBtn.click();
+      document.querySelectorAll("#pop-root .opt")[2].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      ok(picked[0] === "2026Q2 2026-04-30", "a pick names the call");
+    } finally { T.closePop(); host.remove(); }
+
+    // in a card: the pick is a view preference, a failure keeps the links, a newer call ends the pick
+    var saved = window.fetch, asked = [], answer = yahoo, status = 200, report = { name: "Report", paramName: "report", value: "", resetWith: "Symbol" };
+    var stage = document.createElement("div");
+    stage.style.cssText = "position:fixed;left:0;top:0;width:900px;height:500px";
+    document.body.appendChild(stage);
+    var it = { uid: "tr-1", widgetId: "x_earnings_transcript", backend: "x", params: { symbol: "TST" }, groups: ["Report"] }, prefs = [];
+    var def = { widgetId: "x_earnings_transcript", name: "Earnings call transcript", type: "table", endpoint: "/x/earnings_transcript", reader: "transcript", dynamicSource: true, source: ["Yahoo Finance"], refetchInterval: 3600000,
+      data: { dataKey: "results" }, params: [{ paramName: "symbol", type: "text", value: "AAPL" }, { paramName: "report", type: "text", value: "" }] };
+    var ctx = { item: it, def: def, backend: { id: "x", url: "", name: "x" }, scroller: document.body, groupOf: function (_, n) { return n === "report" ? report : null; }, groupsOf: function () { return [report]; },
+      setGroup: function () {}, broadcast: function () {}, relayout: function () {}, onChange: function () { throw new Error("a pick is not an edit"); }, onRemove: function () {},
+      setPref: function (item, k, v) { prefs.push(v); item[k] = v; } };
+    window.fetch = async function (u, o) {
+      if (String(u).indexOf("/x/earnings_transcript") < 0) return saved(u, o);
+      asked.push(new URL(u, location.href).searchParams.get("report"));
+      return { ok: status === 200, status: status, headers: new Headers(), text: async function () { return JSON.stringify(answer); } };
+    };
+    async function until(fn) { for (var i = 0; i < 100 && !fn(); i++) await new Promise(function (r) { setTimeout(r, 20); }); return fn(); }
+    var hourly = null, pref0 = null, waits = [], every = window.setInterval;
+    window.setInterval = function (fn, ms) { if (ms === 3600000) { hourly = fn; return 0; } return every.apply(window, arguments); };
+    try { var card = T.widget(ctx); } finally { window.setInterval = every; }
+    async function hour() { var n = asked.length; hourly(); await until(function () { return asked.length > n; }); await new Promise(function (r) { setTimeout(r, 60); }); }
+    function choose(i) { card.node.querySelector(".tr-bar .dd-btn").click(); document.querySelectorAll("#pop-root .opt")[i].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); }
+    try {
+      card.node.classList.add("max");
+      stage.appendChild(card.node);
+      card.check();
+      ok(await until(function () { return card.node.querySelector(".tr-turn"); }) && asked[0] === null, "the newest call first");
+      ok(!Array.prototype.some.call(card.node.querySelectorAll(".w-tools .w-filter"), Boolean), "the reader's search is the only one");
+      answer = archive;
+      choose(2);
+      ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[1] === "2026Q2 2026-04-30" && prefs[0].symbol === "TST" && prefs[0].newest === "2026Q4 2026-11-02", "a pick is asked for and kept as a view preference");
+      answer = yahoo;
+      choose(0);
+      ok(await until(function () { return /Welcome/.test(card.node.textContent); }) && prefs[1].call === "2026Q4 2026-11-02" && asked[2] === "2026Q4 2026-11-02", "any call of the list can be picked, of two on one day too");
+      var turn = card.node.querySelector(".tr-turn"), warned = function () { return /Auto-refresh failed/.test(card.node.textContent); };
+      status = 500; await hour(); await hour();
+      ok(warned() && card.node.querySelector(".tr-turn") === turn, "an hourly refresh that fails says so and leaves the page");
+      Array.prototype.filter.call(card.node.querySelectorAll(".ptabs button"), function (b) { return b.textContent === "Q&A"; })[0].click();
+      ok(warned() && !/Welcome/.test(card.node.textContent), "one part of the call: the warning stays with what is shown");
+      turn = card.node.querySelector(".tr-turn");
+      status = 200; await hour();
+      ok(!warned() && card.node.querySelector(".tr-turn") === turn, "the next one that works takes the warning away, not the page");
+      pref0 = it.call; it.call = null;                // nothing picked: the card is on the newest call
+      answer = Object.assign({}, yahoo, { call: { key: "2027Q1 2027-02-01", title: "Q1 FY2027", date: "2027-02-01", from: "yahoo" }, quarters: ["2027Q1 2027-02-01"].concat(yahoo.quarters), results: [row(1, null, "Zed", "Brand new.")] });
+      await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && /Another call can be read now/.test(card.node.textContent) && !warned(), "a new call never replaces the one being read: the footer says it is there");
+      answer = gap; await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && warned(), "nor does an answer without the words");
+      answer = yahoo; await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && !warned() && !/Another call can/.test(card.node.textContent), "and nothing is left to say when it is the same call again");
+      it.call = pref0;
+      answer = Object.assign({}, archive, { quarters: ["2026Q5 2026-12-20"].concat(archive.quarters) }); T.clearAllCaches(); choose(2);
+      ok(await until(function () { return /Bye/.test(card.node.textContent); }) && it.call && it.call.newest === "2026Q5 2026-12-20", "a pick stands when its own answer lists a newer call than the card knew");
+      answer = Object.assign({}, archive, { quarters: ["2027Q1 2027-02-01"].concat(archive.quarters) }); T.clearAllCaches(); await hour();
+      ok(/Bye/.test(card.node.textContent) && it.call.call === "2026Q2 2026-04-30" && asked[asked.length - 1] === "2026Q2 2026-04-30", "a newer call found by the hourly refresh does not take away the call being read");
+      ok(/Another call can be read now/.test(card.node.textContent), "and the footer says it is there, for a picked call too");
+      answer = Object.assign({}, archive, { call: Object.assign({}, archive.call, { key: "2026Q3 2026-05-01", date: "2026-05-01" }) }); await hour();
+      ok(/Bye/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent) && !warned(), "the same call under another source's quarter and day is not another call, nor a failure");
+      answer = Object.assign({}, answer, { quarters: ["2027Q1 2027-02-01", "2026Q3 2026-05-01"] }); it.call.newest = "2026Q4 2026-11-02"; await hour();
+      ok(/Bye/.test(card.node.textContent) && /Another call can/.test(card.node.textContent), "a newer call beside it is still announced");
+      var both = { key: "2026Q2 2026-04-30 Main", title: "Q2 FY2026", date: "2026-04-30", from: "archive" };
+      answer = Object.assign({}, archive, { call: both, quarters: [both.key].concat(archive.quarters) }); await hour();
+      ok(/Bye/.test(card.node.textContent) && /Another call can/.test(card.node.textContent), "two calls of one day that one answer lists are two");
+      both = { key: "2026Q2 2026-04-29", title: "Q2 FY2026", date: "2026-04-29", from: "archive" };
+      answer = Object.assign({}, archive, { call: both, quarters: archive.quarters.concat(both.key) }); await hour();
+      ok(/Another call can/.test(card.node.textContent) && !warned(), "the main call of the day before, listed beside the one shown, is another call and no failure");
+      answer = archive; await hour();
+      turn = card.node.querySelector(".tr-turn"); it.call.newest = "2026Q4 2026-11-02";
+      answer = Object.assign({}, archive, { quarters: ["2026Q4 2026-11-03 Post Call"].concat(archive.quarters) }); await hour(); await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && /Another call can be read now: choose it in the list/.test(card.node.textContent), "a second call of the newest report: the footer says to choose it, the page stays");
+      card.node.querySelector(".tr-bar .dd-btn").click();
+      ok(/Post Call(?! · no text)/.test(document.querySelector("#pop-root .opt").textContent), "and the list has it"); T.closePop();
+      T.clearAllCaches(); card.refresh(true); await new Promise(function (r) { setTimeout(r, 100); });
+      ok(it.call && it.call.call === "2026Q2 2026-04-30" && /Bye/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent), "it does not end the pick, and is known from then on");
+      answer = Object.assign({}, archive, { quarters: ["2027Q1 2026-11-03", "2026Q2 2026-04-30"] }); await hour();
+      ok(!/Another call can/.test(card.node.textContent), "the newest call filed a day later is not a newer one");
+      T.clearAllCaches(); card.refresh(true); await new Promise(function (r) { setTimeout(r, 100); });
+      ok(it.call && it.call.call === "2026Q2 2026-04-30" && /Bye/.test(card.node.textContent), "and does not end the pick");
+      answer = archive; await hour();
+      var free = null, slow = window.fetch, n = asked.length; T.clearAllCaches();
+      window.fetch = async function (u, o) { var r = await slow(u, o); if (String(u).indexOf("/x/earnings_transcript") >= 0) await new Promise(function (go) { free = go; }); return r; };
+      card.refresh(true); await until(function () { return free; }); hourly();
+      ok(asked.length === n + 1, "the hourly refresh does not cut into a load the user waits for");
+      window.fetch = slow; free();
+      ok(await until(function () { return /Bye/.test(card.node.textContent); }), "which ends as usual");
+      var plain = ctx.setPref;                         // in the Agent Workspace a preference draws the card again at once
+      ctx.setPref = function (item, k, v) { plain(item, k, v); card.rerender(); };
+      report.value = "2026-04-30"; answer = archive; card.refresh(true);
+      ok(await until(function () { return it.call === null; }) && card.node.querySelectorAll(".tr").length === 1, "one reader in the card");
+      ctx.setPref = plain; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q4 2026-11-02" };
+      card.refresh(true);
+      ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");
+      ok(it.call === null, "which ends the pick");
+      report.value = ""; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q2 2026-04-30" }; asked.length = 0; answer = yahoo;
+      card.refresh(true);
+      ok(await until(function () { return it.call === null && /Welcome/.test(card.node.textContent); }) && asked[0] === "2026Q2 2026-04-30", "a call newer than any at the time of the pick ends the pick");
+      await until(function () { return card.node.querySelector(".tr-turn"); });
+      // a call without words yet: they come with an hourly refresh, and the call shown is never "another" one
+      waits = [null, { symbol: "TST", report: "", call: "2026Q4 2026-11-02", newest: "2026Q2 2026-04-30" }];
+      for (var w = 0; w < waits.length; w++) {
+        it.call = waits[w]; T.clearAllCaches();
+        answer = Object.assign({}, yahoo, { results: [], quarters: ["2026Q2 2026-04-30"], quarters_missing: ["2026Q4 2026-11-02"], notes: ["No text yet."] });
+        card.refresh(true);
+        await until(function () { return /No text yet/.test(card.node.querySelector(".tr-list") ? card.node.querySelector(".tr-list").textContent : ""); });
+        answer = yahoo; await hour(); await hour();
+        ok(/Welcome/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent), "words that come later are shown, and not announced as another call (" + w + ")");
+      }
+      it.call = null; answer = yahoo; T.clearAllCaches(); card.refresh(true); await until(function () { return card.node.querySelector(".tr-turn"); });
+      turn = card.node.querySelector(".tr-turn");
+      var label = function () { return card.node.querySelector(".tr-bar .dd-btn").textContent; }, before = label();
+      answer = Object.assign({}, yahoo, { results: [row(1, null, "Zed", "Corrected words.")] }); await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && /A revised text of this call can be read now/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent), "corrected words of the same call wait for the reader");
+      var corrected = answer; answer = null; await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && warned(), "an answer with nothing in it is a refresh that failed");
+      answer = corrected; T.clearAllCaches(); card.refresh(true);
+      ok(await until(function () { return /Corrected words/.test(card.node.textContent); }) && !/revised text/.test(card.node.textContent), "and are shown on a reload");
+      // a second call of the day, listed without words at first, which the server then opens rather than this one
+      answer = Object.assign({}, yahoo, { quarters_missing: ["2026Q4 2026-11-02 Main"] }); T.clearAllCaches(); card.refresh(true); await until(function () { return /Welcome/.test(card.node.textContent); });
+      turn = card.node.querySelector(".tr-turn");
+      answer = Object.assign({}, yahoo, { call: { key: "2026Q4 2026-11-02 Main", title: "Q4 FY2026 (Main)", date: "2026-11-02", from: "archive" }, quarters: ["2026Q4 2026-11-02 Main"].concat(yahoo.quarters), quarters_missing: [], results: [row(1, null, "Zed", "Main words.")] });
+      await hour(); await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && /choose it in the list/.test(card.node.textContent) && label() === before, "a second call the server would open first: the page and the call named in the picker stay");
+      card.node.querySelector(".tr-bar .dd-btn").click();
+      ok(Array.prototype.some.call(document.querySelectorAll("#pop-root .opt"), function (o) { return /Main$/.test(o.textContent); }), "and the list no longer says it has no text"); T.closePop();
+      // the newest call has no text: the one before is shown, and says so until the text is there
+      var late = ["The newest call, Q1 FY2027 on 2027-02-01, has no text yet.", "Where the questions start is worked out here."], newer = { key: "2027Q1 2027-02-01", title: "Q1 FY2027", date: "2027-02-01", from: "yahoo" };
+      answer = Object.assign({}, yahoo, { notes: late, quarters_missing: [newer.key] }); T.clearAllCaches(); card.refresh(true); await until(function () { return /has no text yet/.test(card.node.textContent); });
+      answer = Object.assign({}, yahoo, { call: newer, quarters: [newer.key].concat(yahoo.quarters), quarters_missing: [], results: [row(1, null, "Zed", "Brand new.")] }); await hour();
+      ok(/opens it/.test(card.node.textContent) && !/has no text yet/.test(card.node.textContent) && card.node.querySelector(".tr-note").textContent === late[1], "a note that the newest call has no text goes when it has, the others stay");
+      T.clearAllCaches(); card.refresh(true); await until(function () { return /Brand new/.test(card.node.textContent); });
+      answer = Object.assign({}, yahoo, { quarters_missing: [newer.key] }); await hour();
+      card.node.querySelector(".tr-bar .dd-btn").click();
+      ok(warned() && /Brand new/.test(card.node.textContent) && !/no text/.test(document.querySelector("#pop-root .opt").textContent), "an answer with an earlier report only does not mark the call on the page as without text"); T.closePop();
+      var none = Object.assign({}, yahoo, { results: [], quarters: ["2026Q2 2026-04-30"], quarters_missing: ["2026Q4 2026-11-02"], notes: ["No text yet."] }), post = "2026Q4 2026-11-02 Post Call";
+      function wordless() { return /No text yet/.test((card.node.querySelector(".tr-list") || {}).textContent || ""); }
+      function opened() { return document.querySelectorAll("#pop-root .opt").length; }
+      async function settle() { await new Promise(function (r) { setTimeout(r, 550); }); }                 // a list whose button is gone closes within 400 ms
+      it.call = { symbol: "TST", report: "", call: "2026Q4 2026-11-02", newest: "2026Q2 2026-04-30" };
+      answer = none; T.clearAllCaches(); card.refresh(true); await until(wordless);
+      ok(!Array.prototype.some.call(card.node.querySelectorAll(".w-tools button"), function (b) { return b.textContent === "⤓"; }), "nothing to export without words");
+      card.node.querySelector(".tr-bar .dd-btn").click(); await hour(); await settle();
+      ok(opened() === 2, "an hourly refresh leaves the list open on a call without words"); T.closePop();
+      answer = Object.assign({}, yahoo, { quarters: [post, "2026Q4 2026-11-02", "2026Q2 2026-04-30"] }); await hour();
+      ok(/Welcome/.test(card.node.textContent) && /choose it in the list/.test(card.node.textContent), "words that come together with a second call: both are told");
+      await hour(); ok(/choose it in the list/.test(card.node.textContent), "and still an hour later");
+      it.call = waits[1]; answer = none; T.clearAllCaches(); card.refresh(true); await until(wordless);
+      answer = Object.assign({}, none, { quarters: ["2027Q1 2027-02-01", "2026Q2 2026-04-30"] }); await hour();
+      ok(wordless() && /\u21bb opens it/.test(card.node.textContent), "a newer report beside a picked call that still has no words");
+      it.call = null; answer = yahoo; T.clearAllCaches(); card.refresh(true); await until(function () { return card.node.querySelector(".tr-turn"); });
+      turn = card.node.querySelector(".tr-turn");
+      card.node.querySelector(".tr-bar .dd-btn").click();
+      answer = Object.assign({}, yahoo, { notes: ["Which call this is cannot be told."], quarters: [post].concat(yahoo.quarters) }); await hour(); await settle();
+      ok(card.node.querySelector(".tr-turn") === turn && card.node.querySelector(".tr-note").textContent === "Which call this is cannot be told.", "a note that comes later is shown above the same page");
+      ok(opened() === 4, "and an open list of calls stays open, with the new call in it"); T.closePop();
+      status = 404; answer = { error: { kind: "not_covered", message: "No earnings call transcript for TST." }, sources: [] };
+      card.refresh(true);
+      ok(await until(function () { return card.node.querySelector(".msg .tr-listen a"); }) && card.node.querySelectorAll(".msg .tr-listen a").length === 2 && /No earnings call transcript/.test(card.node.textContent), "without an answer, the links to listen stay");
+      ok(!card.node.querySelector(".msg .btn"), "nothing to go back to without a pick");
+      it.call = { symbol: "TST", report: "", call: "abc" }; card.refresh(true);
+      ok(await until(function () { return card.node.querySelector(".msg .btn"); }), "a pick that fails offers the way back");
+      status = 200; answer = yahoo; T.clearAllCaches();
+      card.node.querySelector(".msg .btn").click();
+      ok(await until(function () { return card.node.querySelector(".tr-turn"); }) && it.call === null, "and it works");
+    } finally { window.fetch = saved; T.closePop(); card.destroy(); stage.remove(); }
   })();
 
   // ---- Agent Workspace: lazy ai.js, DOM-only markdown, drawer and 3-pane workspace that never edit the layout,

@@ -224,13 +224,17 @@ else:
     # after it; redundant standalone Reported EPS history is removed (remains in More estimates) while EPS surprise history spans full width
     co_est = next(t for d in dashes if d["id"] == "d:eq-company" for t in d["tabs"] if t["name"] == "Estimates")
     est_items = co_est["items"]
-    check(len(est_items) == 9 and est_items[8]["widgetId"] == "x_consensus_revisions", f"Company > Estimates holds 9 cards, the consensus chart last ({len(est_items)})")
+    check(len(est_items) == 10 and est_items[9]["widgetId"] == "x_consensus_revisions", f"Company > Estimates holds 10 cards, the consensus chart last ({len(est_items)})")
     check(est_items[2]["widgetId"] == "x_earnings_history" and est_items[2]["w"] == 40,
           f"Company > Estimates card #2 is full-width EPS surprise history ({est_items[2]['widgetId']}, w={est_items[2]['w']})")
-    check(est_items[5]["widgetId"] == "x_consensus" and est_items[5].get("params", {}).get("source") == "nasdaq",
-          f"Company > Estimates card #5 is the Nasdaq extended consensus ({est_items[5]['widgetId']}, {est_items[5].get('params')})")
-    check(est_items[6]["widgetId"] == "yfinance_estimates_eps_revisions_yfinance_obb",
-          f"Company > Estimates card #6 keeps Yahoo EPS revisions ({est_items[6]['widgetId']})")
+    check(est_items[3]["widgetId"] == "x_earnings_transcript" and est_items[3]["w"] == 40 and set(est_items[3]["groups"]) == {"Symbol", "Report"},
+          f"Company > Estimates card #3 is the call of the report picked for the tab ({est_items[3]['widgetId']}, {est_items[3].get('groups')})")
+    check(not any("fundamental_transcript" in it["widgetId"] for d in dashes if d["id"] == "d:eq-company" for t in d["tabs"] if t["name"] == "Dividends & Events" for it in t["items"]),
+          "Company > Dividends & Events: the transcript that needs a paid key is in More estimates, legacy V4 only")
+    check(est_items[6]["widgetId"] == "x_consensus" and est_items[6].get("params", {}).get("source") == "nasdaq",
+          f"Company > Estimates card #6 is the Nasdaq extended consensus ({est_items[6]['widgetId']}, {est_items[6].get('params')})")
+    check(est_items[7]["widgetId"] == "yfinance_estimates_eps_revisions_yfinance_obb",
+          f"Company > Estimates card #7 keeps Yahoo EPS revisions ({est_items[7]['widgetId']})")
     est_lib = next((it for it in est_items if it.get("title") == "More estimates"), None)
     check(est_lib is not None and "equity_fundamental_historical_eps_yfinance_obb" in [c["w"] for c in est_lib["choices"]],
           "More estimates library card stays on Company > Estimates and includes Reported EPS history")

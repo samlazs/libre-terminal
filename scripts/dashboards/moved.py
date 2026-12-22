@@ -328,13 +328,28 @@ MOVED_UIDS = {
             "corporate-0": None,
         },
     },
-    # Currencies > History & Reference: the seven real effective rates from FRED replaced in place by the BIS broad rates of
-    # 64 economies; settings saved on the former card do not carry over. Company > Financials: the text of the 10-K's segment
-    # note replaced in place by the segment figures; the text is a source of the new card
     "1.7.1": {
+        # Company > Financials: the text of the 10-K's segment note replaced in place by the segment figures; the text is a
+        # source of the new card. Estimates: the earnings call transcript is in below EPS surprise history
         "d:eq-company": {
             "financials-3": None,
+            "estimates-3": "estimates-4",
+            "estimates-4": "estimates-5",
+            "estimates-5": "estimates-6",
+            "estimates-6": "estimates-7",
+            "estimates-7": "estimates-8",
         },
+        # Data status: three USDA data sets work again and left the list of broken functions, so the cards after them move up
+        "d:explorers": {
+            "data-status-6": None,
+            "data-status-7": None,
+            "data-status-8": "data-status-6",
+            "data-status-9": None,
+            "data-status-10": "data-status-7",
+            "data-status-11": "data-status-8",
+        },
+        # Currencies > History & Reference: the seven real effective rates from FRED replaced in place by the BIS broad rates of
+        # 64 economies; settings saved on the former card do not carry over
         "d:fx": {
             "history-reference-2": None,
         },

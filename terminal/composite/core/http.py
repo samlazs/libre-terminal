@@ -167,6 +167,14 @@ PROVIDERS = {
     # CNBC quotes and daily yield bars (two hosts, undocumented): one shared policy, so a 429 on either stops both
     "cnbc":        dict(timeout=10, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=2, min_interval=0.1,
                         cooldown_on_429=300, down_for=0, ua=DEFAULT_UA),
+    # Yahoo Finance earnings-call transcripts (composite/equity/transcripts.py): cookie and crumb, asked with curl_cffi in a session
+    # of its own, never yfinance's. A JSON of about 1 MB in 0.1 to 0.8 s (probed 2026-12-22). down_for=0: a refused crumb (401) is
+    # asked again with a new one at once
+    "yahoo_transcript": dict(timeout=(12, 6), attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=2, min_interval=0.0,
+                             cooldown_on_429=300, down_for=0, ua=BROWSER_UA),
+    # DefeatBeta's transcript archive on Hugging Face: byte ranges of a 2.3 GB file, up to 4 MB each. Only that data set
+    "hf_defeatbeta": dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.0,
+                          cooldown_on_429=300, down_for=60, ua=DEFAULT_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -266,6 +274,10 @@ def provider_of(url: str) -> str:
         return "sec_13f"
     if host in ("banks.data.fdic.gov", "api.fdic.gov"):
         return "fdic"
+    if host == "finance.yahoo.com" and path == "/xhr/transcript":
+        return "yahoo_transcript"
+    if host == "huggingface.co" and path.startswith(("/datasets/defeatbeta/yahoo-finance-data/", "/api/datasets/defeatbeta/yahoo-finance-data/")):
+        return "hf_defeatbeta"
     return "default"
 
 
@@ -387,11 +399,27 @@ def _fail(msg, *, kind, http_status=None, retry_after=None):
     return e
 
 
-def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None, headers=None, headers_out=None):
+def _read_capped(r, max_bytes, label):
+    """The body of an answer that may not be larger than max_bytes: refused by its declared length, or as soon as it runs over."""
+    declared = str((r.headers or {}).get("Content-Length") or "") if getattr(r, "headers", None) is not None else ""
+    size = int(declared) if declared.isdigit() else None
+    body = b"" if size is not None and size > max_bytes else r.read(max_bytes + 1)
+    if len(body) > max_bytes or (size or 0) > max_bytes:
+        raise _fail(f"{label} answered with more than the {max_bytes:,} bytes expected.", kind="upstream")
+    if size is not None and len(body) < size:             # read(n) does not say so itself
+        raise http.client.IncompleteRead(body, size - len(body))
+    return body
+
+
+def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None, headers=None, headers_out=None,
+          max_bytes=None, status=None, opener=None):
     """GET (or POST `data`) one URL under its provider's policy; the one place the terminal opens a connection.
 
     parse: "json" (NaN -> None; empty body -> {"results": []}; non-JSON -> upstream error), "text" (UTF-8) or "bytes".
     timeout: overall seconds for all attempts (default: the policy's per-attempt timeouts).
+    max_bytes: a longer answer is refused without being read whole. status: the only success status accepted (206 for a byte
+    range: a server that ignores Range would send the whole file). opener: opens the request instead of composite._transport
+    (a client of its own, e.g. curl_cffi), under the same policy.
     Raises CompositeError with a kind (and .http_status when the source answered with an error status)."""
     pname = provider or provider_of(url)
     pol = PROVIDERS.get(pname) or PROVIDERS["default"]
@@ -476,10 +504,12 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
                     raise _fail(f"{label} is limiting requests; try again in ~{int(left) + 1} s.", kind="rate_limited",
                                 retry_after=left)
             try:
-                with C._transport(req, this_timeout, ctx) as r:
+                with (opener or C._transport)(req, this_timeout, ctx) as r:
+                    if status is not None and getattr(r, "status", None) != status:
+                        raise _fail(f"{label} answered HTTP {getattr(r, 'status', None)} where {status} was asked for.", kind="upstream")
                     if headers_out is not None and getattr(r, "headers", None) is not None and hasattr(r.headers, "items"):
                         headers_out.update({k.lower(): v for k, v in r.headers.items()})
-                    body = r.read()
+                    body = r.read() if max_bytes is None else _read_capped(r, max_bytes, label)
                     if is_local and getattr(r, "headers", None):
                         stale = r.headers.get("X-Terminal-Stale")
                         if stale:

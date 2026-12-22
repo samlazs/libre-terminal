@@ -342,6 +342,7 @@ PRICE_ONLY = {"000001.SS", "FTSEMIB.MI", "OBX.OL"}          # indices that Yahoo
 INDEX_BASIS = {
     "^GDAXI": "gross_tr", "^BVSP": "gross_tr", "OBX.OL": "gross_tr", "^TA125.TA": "gross_tr",
     "^NDX": "price", "^DJI": "price", "^IXIC": "price", "^RUT": "price", "^MID": "price",
+    "^SP500TR": "gross_tr", "^SPX": "price", "^OEX": "price", "^SP600": "price", "^RUI": "price", "^RUA": "price",
     "^OMXC25": "price", "^OMXH25": "price",
     "^GSPC": "price", "^GSPTSE": "price", "^MXX": "price", "^STOXX50E": "price",
     "^FTSE": "price", "^FCHI": "price", "^IBEX": "price", "FTSEMIB.MI": "price",

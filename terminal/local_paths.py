@@ -150,7 +150,33 @@ def saved_ports() -> dict:
         return {}
 
 
-PROTECTED_CACHE = ("curvestore_", "cdsday_", "consrev_", "catalog-", "earnings_consensus.json", "health-history.json", "yahoo_meta.json")
+PROTECTED_CACHE = ("curvestore_", "cdsday_", "consrev_", "ycall_", "catalog-", "earnings_consensus.json", "health-history.json", "yahoo_meta.json")
+
+
+CALLS_CACHE = "ycall_"              # earnings calls Yahoo Finance gave in full: it stops doing so when the next call is out
+MAX_CALLS_MB = 25.0
+
+
+def prune_calls(max_mb: float = MAX_CALLS_MB) -> int:
+    """Keep the saved earnings calls (ycall_*, about 60 KB each) within their own max_mb: the ones saved first go first."""
+    files = []
+    for f in CACHE_DIR.glob(CALLS_CACHE + "*.json"):
+        try:
+            st = f.stat()
+            files.append((st.st_mtime, st.st_size, f))
+        except OSError:
+            pass
+    total, gone = sum(size for _, size, _ in files), 0
+    for _, size, f in sorted(files, key=lambda x: x[0]):
+        if total <= max_mb * 1024 * 1024:
+            break
+        try:
+            f.unlink()
+            total -= size
+            gone += 1
+        except OSError:
+            pass
+    return gone
 
 
 def _is_protected_cache(path: Path) -> bool:
@@ -160,8 +186,9 @@ def _is_protected_cache(path: Path) -> bool:
 
 def prune_local(now: float | None = None, max_cache_mb: float = 250.0) -> int:
     """Disk caches and freeze dumps do not grow for ever: drop cache files untouched for 30 days (the history stores
-    curvestore_*, cdsday_* and consrev_*, catalog snapshots and earnings/health history stay), backend cache entries after 14 days, freeze dumps
-    after 14; then trim non-protected files under local/cache/ oldest-first to stay within max_cache_mb."""
+    curvestore_*, cdsday_* and consrev_*, catalog snapshots and earnings/health history stay; saved earnings calls ycall_* have
+    a limit of their own, prune_calls), backend cache entries after 14 days, freeze dumps after 14; then trim non-protected
+    files under local/cache/ oldest-first to stay within max_cache_mb."""
     now = now or time.time()
     gone = 0
     rules = [(CACHE_DIR, "*.json", 30), (CACHE_DIR / "backend", "**/*.pkl.gz", 14), (LOGS_DIR, "*-freeze-*.txt", 14)]
@@ -203,6 +230,7 @@ def prune_local(now: float | None = None, max_cache_mb: float = 250.0) -> int:
                 upd_dir.rmdir()
         except OSError:
             pass
+    gone += prune_calls()
     cap = int(max_cache_mb * 1024 * 1024)
     if cap > 0 and CACHE_DIR.exists():
         evictable = []

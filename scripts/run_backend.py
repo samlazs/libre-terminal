@@ -2875,6 +2875,24 @@ def install_usaspending_format(applied: list):
         applied.append("USAspending award and recipient pages show $ amounts as 8.60B, not $8,600,000,000.0")
 
 
+def install_usda_vegetables(applied: list):
+    from usda_ers import install_vegetables
+
+    install_vegetables(applied)
+
+
+def install_usda_livestock(applied: list):
+    from usda_ers import install_livestock
+
+    install_livestock(applied)
+
+
+def install_usda_farm_households(applied: list):
+    from usda_ers import install_farm_households
+
+    install_farm_households(applied)
+
+
 def imf_title_without_scale(title: str) -> str:
     """IMF presentation-table header '(US Dollars, Millions)' -> '(US Dollars)'. The table's numbers are OBS_VALUE in
     units: probed 2026-11-18 IRFCL reserve assets, Japan 2026-10 1,215,878,000,000 and USA 2026-07 252,708,091,800 under
@@ -7302,6 +7320,9 @@ PATCHES = [
     Patch("cboe_market_fallbacks", "Cboe market fallbacks", install_cboe_market_fallbacks, targets=_targets("openbb-cboe")),
     Patch("cds_spread_bp", "CFTC CDS spread in bp", install_cds_spread_bp, targets=_targets("openbb-cftc")),
     Patch("usaspending_format", "USAspending page amounts", install_usaspending_format, targets=_targets("openbb-government-us")),
+    Patch("usda_vegetables", "USDA vegetables and pulses renamed file", install_usda_vegetables, targets=_targets("openbb-government-us")),
+    Patch("usda_livestock", "USDA livestock and meat renamed files", install_usda_livestock, targets=_targets("openbb-government-us")),
+    Patch("usda_farm_households", "USDA farm household survey years", install_usda_farm_households, targets=_targets("openbb-government-us")),
     Patch("imf_table_scale_label", "IMF presentation table scale label", install_imf_table_scale_label, targets=_targets("openbb-imf")),
     Patch("oecd_dataflow_list", "OECD dataflow list", install_oecd_dataflow_list, targets=_targets("openbb-oecd")),
     Patch("cot_search_aliases", "COT search aliases", install_cot_search_aliases, targets=_targets("openbb-cftc")),

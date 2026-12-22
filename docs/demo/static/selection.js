@@ -38,19 +38,20 @@
     });
     return result;
   }
-  // The U.S. crop balance sheet uses exports plus domestic consumption.
-  // Work only with the exact US PSD observations and units, keyed by marketing year.
+  // A country's crop balance sheet uses exports plus domestic consumption (the world's would count exports twice).
+  // Work only with one exporter's exact PSD observations and units, keyed by marketing year.
   T.psdCrops = { corn: "Corn", wheat: "Wheat", oilseed_soybean: "Oilseed, Soybean" };
-  T.psdBalance = function (rows, crop) {
-    var name = T.psdCrops[crop];
-    if (!Array.isArray(rows) || !name || rows.length !== 3 || rows.some(function (r) {
-      return r.country !== "United States" || r.commodity !== name || r.unit !== "1000 MT";
+  T.psdCountries = { US: "United States", BR: "Brazil", AR: "Argentina" };
+  T.psdBalance = function (rows, crop, code) {
+    var name = T.psdCrops[crop], country = T.psdCountries[code];
+    if (!Array.isArray(rows) || !name || !country || rows.length !== 3 || rows.some(function (r) {
+      return r.country !== country || r.commodity !== name || r.unit !== "1000 MT";
     })) return rows;
     var inputs = ["Ending Stocks", "Domestic Consumption", "Exports"].map(function (a) {
       return rows.find(function (r) { return r.attribute === a; });
     });
     if (inputs.some(function (r) { return !r; })) return rows;
-    var ratio = { country: "United States", commodity: name, attribute: "Stocks / (domestic use + exports)", unit: "%" };
+    var ratio = { country: country, commodity: name, attribute: "Stocks / (domestic use + exports)", unit: "%" };
     Object.keys(inputs[0]).forEach(function (year) {
       var m = /^(\d{4})\/(\d{4})$/.exec(year);
       if (!m || +m[2] !== +m[1] + 1) return;

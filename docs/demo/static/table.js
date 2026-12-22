@@ -202,7 +202,7 @@
       else if (has && c.type === "number" && t && t !== "number") c.type = t;
       return has;
     });
-    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); settle(c, scan); });
+    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, scan); });   // mixed: each row has its own unit
     cols.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0); });
     return cols;
   }
@@ -230,8 +230,8 @@
     // Richmond Fed's 4 adjustment x horizon rows per date is always the same pair)
     var step = Math.max(1, Math.ceil(rows.length / 200)), scan = rows.filter(function (r, k) { return k < 200 || k % step === 0; });
     var numeric = function (c) { return scan.some(function (r) { return r && typeof r[c.field] === "number"; }); };
-    // declared keys only (Richmond Fed: date, adjustment, horizon) while the numbers come in undeclared columns: open on the data
-    var keysOnly = !declared.some(numeric) && avail.filter(function (c) { return !c.fromDef && numeric(c); }).length >= 2;
+    // declared keys only (Richmond Fed: date, adjustment, horizon; USDA vegetables: year, commodity, end use) while the numbers come in undeclared columns: open on the data (beside a year one figure is enough: USDA world production)
+    var keysOnly = !declared.some(function (c) { return c.field !== "year" && numeric(c); }) && avail.filter(function (c) { return !c.fromDef && numeric(c); }).length >= (by.year && by.year.fromDef ? 1 : 2);
     var pool = declared.length >= 3 && declaredData.length >= 2 && !keysOnly ? declared : avail;
     pool = pool.filter(function (c, i) {
       var isClick = c.def && c.def.renderFn === "cellOnClick";
@@ -244,8 +244,8 @@
         n++; len += s.length;
         if (first === null) first = s; else if (s !== first) same = false;
       }
-      // the same value on every row (symbol, currency, provider); a unit column stays: it is what the numbers are
-      if (!isClick && n >= 4 && same && n === scan.length && !/^units?$/i.test(c.field)) return false;
+      // the same value on every row (symbol, currency, provider); a unit or survey year stays: it is what the numbers are
+      if (!isClick && n >= 4 && same && n === scan.length && !/^(units?|survey year)$/i.test(c.field)) return false;
       if (!isClick && n && len / n > 120 && i > 1) return false;                // long text reads better in the flipped record view
       return true;
     });
@@ -289,6 +289,8 @@
   // Ag Trade read 2026 September, May, March, June, July)
   var MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
   function monthKey(s) {
+    var span = /^\s*(\d{4})\s+([A-Za-z]{3})-([A-Za-z]{3})\s*$/.exec(s);      // "2026 Jan-Oct", a year to date: beside its last month
+    if (span && MONTHS[span[2].toLowerCase()] && MONTHS[span[3].toLowerCase()]) return Number(span[1]) * 100 + MONTHS[span[3].toLowerCase()] + 0.5;
     var m = /^\s*(\d{4})\s+([A-Za-z]{3})[a-z]*\.?\s*$/.exec(s) || /^\s*([A-Za-z]{3})[a-z]*\.?\s+(\d{4})\s*$/.exec(s);
     if (!m) return null;
     var y = /^\d/.test(m[1]) ? m[1] : m[2], mon = MONTHS[(/^\d/.test(m[1]) ? m[2] : m[1]).toLowerCase()];

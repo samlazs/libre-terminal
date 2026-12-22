@@ -48,7 +48,7 @@ UNDATED = {
 #   set: a closed list of choices (coins, currency pairs, central banks, CUSIPs); anything else answers an input error.
 COVERAGE = {
     **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "consensus_revisions", "correlation", "earnings", "earnings_history",
-                     "earnings_reports", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
+                     "earnings_reports", "earnings_transcript", "factor_exposures", "factor_history", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
                      "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d", "form_144",
@@ -61,9 +61,9 @@ COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair"
 # COLUMNS[view] = {column: (unit, convention)}: what every number column of a view's rows holds, declared by hand from the
 # code that produces it (never inferred from a name or a value). unit is one of UNITS; convention is a short text (scale,
 # basis, quote convention) or None. scripts/tests/test_units.py holds every number column of every /x/* table to it.
-UNITS = ("tonnes_per_day", "pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text")
+UNITS = ("tonnes_per_day", "mn_tonnes", "pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text")
 UNIT_MEANING = {
-    "tonnes_per_day": "metric tonnes per day",
+    "tonnes_per_day": "metric tonnes per day", "mn_tonnes": "millions of metric tonnes",
     "pct": "percent (5 = 5%)", "fraction": "fraction (0.05 = 5%)", "bp": "basis points", "x": "a multiple (times)",
     "usd": "U.S. dollars", "usd_bn": "billions of U.S. dollars", "ccy": "the currency the answer or the row names",
     "ccy_bn": "billions of the currency the answer or the row names", "index": "a level or a dimensionless number",
@@ -124,6 +124,8 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "target_upside": ("fraction", "target_mean / last price - 1; blank when the target and the price are in different currencies"),
         "analysts": ("count", "analysts in the price-target consensus"),
     },
+    "earnings_transcript": {"turn": ("count", "number of the turn in the call: it goes up when the speaker changes"),
+                            "at": ("text", "time in the call, h:mm:ss")},
     "earnings_history": {"eps_est": ("ccy", "EPS per share, the answer's currency"), "eps_actual": ("ccy", "EPS per share, the answer's currency"),
                          "surprise": ("fraction", "(reported - consensus) / consensus"),
                          "move_2d": ("fraction", "close before the report to the close of the first session after it")},
@@ -326,6 +328,14 @@ COLUMNS["market_scatter"] = {
     "price_return": ("fraction", "local price change over the selected horizon, excluding dividends and FX"),
     **{k: COLUMNS["comps"][k] for k in ("pe", "fwd_pe", "ev_ebitda", "rev_growth", "op_margin", "net_margin", "roe", "mcap_usd")},
 }
+COLUMNS["factor_exposures"] = {
+    **{k: ("ratio", f"regression slope of the monthly excess return on {what}") for k, what in (
+        ("mkt", "the market minus the 1-month bill"), ("smb", "small minus big companies"), ("hml", "high minus low book-to-market"),
+        ("rmw", "robust minus weak profitability"), ("cma", "conservative minus aggressive investment"), ("mom", "past winners minus past losers"))},
+    "alpha": ("pct", "12 x the monthly intercept, percent a year"), "alpha_t": ("ratio", "intercept / its standard error"),
+    "r2": ("ratio", "share of the variance of the monthly returns the six factors explain (0 to 1)"), "months": ("count", "monthly returns in the regression"),
+    "to": ("date", "end of the last month used"),
+}
 COLUMNS["tic_foreign_holders"] = {
     "holdings_bn": ("usd_bn", "Treasury securities held at the end of the month (TIC)"),
     "share_pct": ("pct", "of the Grand Total of all foreign holders"),
@@ -359,6 +369,26 @@ COLUMNS["fx_carry"] = {
     "spot": ("ratio", "the median trade's spot, in the pair's own quote"), "forward": ("ratio", "the median trade's forward, in the pair's own quote"),
     "days": ("days", "from the pair's spot date to the forward's date, median trade"),
     "trades": ("count", "distinct trades of the term"),
+}
+_STU = "ending stocks / use of the marketing year; use = consumption + exports for a country, consumption alone for the world"
+COLUMNS["crop_stocks_use"] = {"marketing_year": ("text", "marketing year, 2026/27"), **{k: ("pct", _STU) for k in (
+    "world", "ex_china", "china", "us", "brazil", "argentina", "paraguay", "ukraine", "eu", "russia", "canada", "australia")}}
+COLUMNS["crop_balances"] = {
+    **{k: ("mn_tonnes", f"{k} of the marketing year") for k in ("production", "consumption", "exports")}, "stocks": ("mn_tonnes", "at the end of the marketing year"),
+    "stocks_to_use": ("pct", _STU), "last_year": ("pct", "the same ratio a marketing year before"), "avg_5y": ("pct", "average ratio of the five marketing years before"),
+    "chg": ("pct", "stocks_to_use minus last_year, percentage points"), "vs_avg": ("pct", "stocks_to_use minus avg_5y, percentage points"),
+    "stocks_share": ("pct", "share of the world's ending stocks"),
+}
+_FAO = "FAO index, 2014-2016 = 100, nominal U.S. dollars"
+COLUMNS["food_price_index"] = {"month": ("date", "month of the index"), **{k: ("index", _FAO) for k in ("food", "cereals", "oils", "meat", "dairy", "sugar")},
+                               "food_mom": ("pct", "all food, change over one month"), "food_yoy": ("pct", "all food, change over twelve months")}
+_WEEKLY = "in the row's unit (million barrels, or percentage points of capacity)"
+COLUMNS["oil_scorecard"] = {
+    "level": ("index", "latest week, million barrels or percent of capacity (the row's unit)"), "avg_5y": ("index", "average of the same week in the five years before, in the row's unit"),
+    "low_5y": ("index", "lowest of those five, in the row's unit"), "high_5y": ("index", "highest of those five, in the row's unit"),
+    "chg": ("index", "latest week minus the week before, " + _WEEKLY), "chg_avg": ("index", "average change of the same week in the five years before, " + _WEEKLY),
+    "vs_avg": ("index", "latest week minus the five-year average, " + _WEEKLY), "vs_avg_pct": ("pct", "latest week / five-year average - 1, stocks only"),
+    "vs_1y": ("index", "latest week minus the same week a year before, " + _WEEKLY), "week_ending": ("date", "last day of the latest week"),
 }
 COLUMNS["customs_duties"] = {
     "month": ("date", "month of the Monthly Treasury Statement"),
@@ -635,7 +665,7 @@ DEFAULT_BUDGET_S = 40
 SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC...), files, options chains
 _SLOW_VIEWS = ("global_yields", "country_monitor", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
                "earnings_release", "valuation_bands", "roic_dupont", "capital_alloc", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
-               "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
+               "correlation", "risk_stats", "fx_rate_diff", "factor_exposures", "factor_history", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders", "bdc_soi",
                "bank_ndfi_mix", "bank_securitizations", "segments", "segment_chart",
                "filer_13f", "holders_13f", "form_144", "offerings", "late_filings", "deals_activism")

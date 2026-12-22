@@ -267,6 +267,9 @@ UNITS = {
     "deribit_market_ticker_deribit_obb": {"funding_8h": "percent4", "current_funding": "percent4", "funding_apr": "percent"},
 }
 # Headers that depend on the source of one widget (UNIT_HEADERS is per route, shared by every provider of it)
+# tables whose rows each carry their own unit in their name (farms, dollars per household, percent): no scale per column,
+# which put a household's $94,227 under the millions of the farm count as "0.09M"
+MIXED_ROWS = {"usda_farm_household_income_and_characteristics_usda_obb"}
 WIDGET_HEADERS = {
     "deribit_market_ticker_deribit_obb": {"funding_apr": "Funding APR (8h)"},
     "deribit_rates_funding_history_deribit_obb": {"funding_apr_1h": "Funding APR (1h)", "funding_apr_8h": "Funding APR (8h)"},
@@ -337,7 +340,7 @@ X_UNIT_KINDS = {
     "index": "an index level",
     "score": "a position on a 0-100 scale",
     "per100": "price or price change per 100 of par",
-    "ships/day": "ships per day", "tonnes/day": "metric tonnes per day",
+    "ships/day": "ships per day", "tonnes/day": "metric tonnes per day", "mn tonnes": "millions of metric tonnes",
     "ccy": "an amount in the currency the answer names (EPS, revenue)",
     "ccy mn": "millions of the currency the answer or the row names",
     "row": "set per row: the row's own quote unit, its unit column or its row format (_fmt)",
@@ -358,6 +361,7 @@ X_UNITS = {
     "x_earnings_history": {"eps_est": "ccy", "eps_actual": "ccy"},                # per share, in the answer's currency
     "x_consensus": {"eps": "ccy", "eps_low": "ccy", "eps_high": "ccy", "rev": "ccy", "rev_low": "ccy", "rev_high": "ccy",
                     "eps_n": "count", "rev_n": "count", "up_30d": "count", "down_30d": "count", "up_7d": "count", "down_7d": "count"},
+    "x_earnings_transcript": {"turn": "count"},
     "x_yield_curve_table": {"maturity_years": "years"},
     "x_policy_path_table": {"trades": "count"},
     "x_cds_indices": {"level": "row", "chg_1d": "row", "chg_1w": "row", "chg_1m": "row", "low": "row", "high": "row",   # bp or price: unit column
@@ -663,6 +667,8 @@ def spec(widget: dict, endpoint: str | None = None) -> dict | None:
     show = preset_for(endpoint) if endpoint else None
     if show:
         out["show"] = list(show)
+    if wid in MIXED_ROWS:
+        out["mixed"] = True
     h.update(UNIT_HEADERS.get(endpoint or "", {}))
     h.update(WIDGET_HEADERS.get(wid or "", {}))
     if h:
