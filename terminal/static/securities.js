@@ -254,10 +254,10 @@
         var res = await T.requestJSON("/api/list-view/exhibit", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ url: row.primary_url }) });
         if (!res.url || !/^https:\/\/www\.sec\.gov\/Archives\/edgar\/data\//.test(res.url)) {
-          btn.textContent = "No verified EX-99.1"; return;
+          btn.textContent = "No verified EX-99.1 / EX-99"; return;
         }
-        btn.replaceWith(el("a", { href: res.url, target: "_blank", rel: "noopener noreferrer" }, "EX-99.1 ↗"));
-      } catch (e) { btn.textContent = "Retry EX-99.1"; }
+        btn.replaceWith(el("a", { href: res.url, target: "_blank", rel: "noopener noreferrer" }, res.type + " ↗"));
+      } catch (e) { btn.textContent = "Retry exhibit 99"; }
       finally { btn.disabled = false; }
     } }, row.exhibit);
     return btn;

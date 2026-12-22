@@ -124,6 +124,23 @@ def _filing_documents(url):
     return C.cached(("filing_docs", url), 86400, run)
 
 
+RELEASE_EXHIBITS = ("EX-99.1", "EX-99.01", "EX-99")      # how filers number the press release, in order of preference
+_ACCESSION = re.compile(r"/(\d{10})-?(\d{2})-?(\d{6})(?=[/.-]|$)", re.ASCII)
+
+
+def _accession(url):
+    m = _ACCESSION.search(url or "")
+    return "".join(m.groups()) if m else None
+
+
+def release_exhibit(docs, filing_url):
+    """The {"type", "url"} of the press-release exhibit among one filing's documents: exactly EX-99.1, else EX-99.01, else a
+    bare EX-99, in the accession of `filing_url`. None for anything else (EX-99.2, EX-99.10, another filing's document)."""
+    acc = _accession(filing_url)
+    same = [d for d in docs if acc and _accession(d.get("url")) == acc]
+    return next((d for kind in RELEASE_EXHIBITS for d in same if d.get("type") == kind), None)
+
+
 def _last_price(sym):
     """(exchange-time ISO, price) of the latest 5-minute bar including pre-market and after-hours trading, else None."""
     def run():
@@ -758,8 +775,8 @@ def _dated(m):
 
 
 def earnings_release(symbol="AAPL", report=None, **_):
-    """The picked (or latest) report's press release, 8-K exhibit 99.1, in the SEC filing viewer; the 8-K itself when it
-    has no 99.1. Answered as {"_frame": viewer path} (the UI server answers the backend viewer's URL and the card's frame loads it) or {"_message": text}."""
+    """The picked (or latest) report's press release (8-K exhibit 99.1, 99.01 or 99) in the SEC filing viewer; the 8-K itself
+    when it has none. Answered as {"_frame": viewer path} (the UI server answers the backend viewer's URL and the card's frame loads it) or {"_message": text}."""
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
     C.us_only(sym, "SEC EDGAR earnings releases (Form 8-K)")
     try:
@@ -771,10 +788,11 @@ def earnings_release(symbol="AAPL", report=None, **_):
         return {"_message": f"No SEC earnings release (Form 8-K, Item 2.02) for {sym} around {d}. SEC EDGAR covers companies filing in the U.S.; "
                             "for others, the company's investor-relations site has the release.",
                 "sources": [C.src("SEC", "earnings releases: Form 8-K, Item 2.02", "https://www.sec.gov/edgar/search/")]}
-    docs = C._filing_documents(rel.get("doc") or rel["url"])
-    url = next((x["url"] for x in docs if x["type"].startswith("EX-99.1")), None) or rel.get("doc") or rel["url"]
+    filing = rel.get("doc") or rel["url"]
+    ex = C.release_exhibit(C._filing_documents(filing), filing)
+    url = ex["url"] if ex else filing
     return {"_frame": "/sec/filing_viewer_app?" + urllib.parse.urlencode({"document_url": url}),
-            "sources": [C.src("SEC", f"earnings release of {d}: Form 8-K" + (", exhibit 99.1" if url != (rel.get("doc") or rel["url"]) else ""), url)]}
+            "sources": [C.src("SEC", f"earnings release of {d}: Form 8-K" + (f", exhibit {ex['type'][3:]}" if ex else ""), url)]}
 
 
 def earnings_history(symbol="AAPL", **_):

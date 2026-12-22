@@ -92,7 +92,7 @@ from .equity.comps import (  # noqa: F401
 )
 from .equity.earnings import (  # noqa: F401
     EARN_PERIODS, _STORE_LOCK, _est_raw, _report_info, _timing_from_acceptance, _earnings_release,
-    _filing_documents, _last_price, _consensus_store, _f, _surprise, _eps_surprise, _cons, _two_day, _yahoo_q0_is,
+    _filing_documents, RELEASE_EXHIBITS, release_exhibit, _last_price, _consensus_store, _f, _surprise, _eps_surprise, _cons, _two_day, _yahoo_q0_is,
     _saved_cons, _yahoo_quarter_chart, _summary_revenue, _opt_leg_price, _parse_option_chain,
     _implied_move, _options_chain, _earn_model, _eps_txt, _pct_txt, _range_txt, _earn_sources,
     earnings_call_link, earnings, earnings_reports, earnings_release, earnings_history, consensus,
@@ -380,6 +380,9 @@ LATE_VIEWS = {
     "market_scatter": ("composite.equity.scatter", "market_scatter"),
     "fundamental_chart": ("composite.equity.fundamental_chart", "fundamental_chart"),
 }
+SHORTS_VIEWS = {v: ("composite.equity.shorts", v) for v in ("short_interest_chart", "sec_ftd")}
+LATE_VIEWS.update(SHORTS_VIEWS)
+_contract.COVERAGE.update(dict.fromkeys(SHORTS_VIEWS, "us_only"))
 
 
 def _late(module, fn):

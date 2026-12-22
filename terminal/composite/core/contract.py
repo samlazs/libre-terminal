@@ -253,6 +253,22 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "yoy_pct": ("pct", "change against four quarters earlier on the same basis; blank across the 2025 RC-C reclassification"),
         "date": ("date", "quarter-end report date"),
     },
+    "bdc_soi": {
+        "period": ("date", "quarter end of the schedule of investments"), "filed": ("date", "date the 10-Q or 10-K was filed"),
+        "fair_value_bn": ("usd_bn", "total investments at fair value the company reports (InvestmentOwnedAtFairValue) / 1e9"),
+        "cost_bn": ("usd_bn", "total investments at amortized cost the company reports (InvestmentOwnedAtCost) / 1e9"),
+        "mark_pct": ("pct", "fair value / cost"),
+        "unrealized_bn": ("usd_bn", "fair value - cost: net unrealized appreciation (+) or depreciation (-)"),
+        "first_lien_pct": ("pct", "first-lien and unitranche loans, percent of fair value"),
+        "junior_pct": ("pct", "second-lien, subordinated and unsecured debt, percent of fair value"),
+        "equity_pct": ("pct", "common, preferred, warrants, fund and joint venture interests, percent of fair value"),
+        "top10_pct": ("pct", "ten largest schedule lines, percent of fair value"),
+        "spread_pct": ("pct", "mean contractual spread over the reference rate of floating-rate lines, by fair value"),
+        "maturity_years": ("years", "mean time from the period end to maturity of debt lines, by fair value"),
+        "due_3y_pct": ("pct", "debt lines maturing within three years of the period end, percent of dated fair value"),
+        "holdings": ("count", "schedule lines used"),
+        "schedule_pct": ("pct", "fair value of the schedule lines / reported total"),
+    },
     "bank_ndfi_mix": {
         "drawn_bn": ("usd_bn", "loans outstanding (RC-C Memorandum 10), whole dollars from the call report / 1e9"),
         "undrawn_bn": ("usd_bn", "unused commitments (RC-L), whole dollars from the call report / 1e9"),
@@ -555,7 +571,7 @@ SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC..
 _SLOW_VIEWS = ("global_yields", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
                "earnings_release", "valuation_bands", "roic_dupont", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
                "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
-               "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders",
+               "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders", "bdc_soi",
                "bank_ndfi_mix", "bank_securitizations")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices", "mbs_pricer")

@@ -3,7 +3,7 @@ bridge (/api/ai/turn/tool, used by a local CLI through terminal/mcp_server.py).
 
 Read-only tools: the /x/ views of terminal/mcp_server.py (list_views, query_view, company_*, ...), plus
   find_widgets   a keyword index over local/dashboards.json and the /x/ catalog: at most 12 real cards per answer;
-  sec_8k         a company's 8-K list (/x/key_developments) and the plain text of one filing and its Exhibit 99.1,
+  sec_8k         a company's 8-K list (/x/key_developments) and the plain text of one filing and its Exhibit 99.1 (or 99.01 / 99),
                  fetched from www.sec.gov / data.sec.gov only, read in pages (offset, max_chars);
   sec_filing_text  10-K / 10-Q narrative sections (MD&A, risk factors, ...) from the main data service on loopback,
                  paged and optionally filtered to the paragraphs that mention a query;
@@ -29,6 +29,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlencode, urljoin, urlsplit
 
+import composite
 import expr
 import local_paths
 import mcp_server as M
@@ -634,8 +635,8 @@ def accession_of(url: str) -> str | None:
 
 
 def _filing_links(index_html: str, base: str) -> tuple:
-    """(primary 8-K document URL, Exhibit 99.1 URL) from a filing index page."""
-    primary = exhibit = None
+    """(primary 8-K document URL, press-release exhibit {"type", "url"} or None) from a filing index page."""
+    primary, exhibits = None, []
     for row in re.findall(r"(?is)<tr\b.*?</tr>", index_html or ""):
         m = re.search(r'(?i)href="([^"]+)"', row)
         if not m:
@@ -644,15 +645,17 @@ def _filing_links(index_html: str, base: str) -> tuple:
         if not re.search(r"(?i)\.(?:htm|html|txt)$", href) or href.lower().endswith("-index.htm"):
             continue
         cells = [html_to_text(c) for c in re.findall(r"(?is)<td\b[^>]*>(.*?)</td>", row)]
-        kind = next((c for c in cells if re.fullmatch(r"(?i)(?:8-K(?:/A)?|EX-\d+(?:\.\d+)?)", c.strip())), "")
+        # EDGAR's columns: Seq, Description (free text, may name another exhibit), Document, Type, Size
+        typed = cells[3:4] if len(cells) >= 5 else reversed(cells)
+        kind = next((c for c in typed if re.fullmatch(r"(?i)(?:8-K(?:/A)?|EX-\d+(?:\.\d+)?)", c)), "").upper()
         url = urljoin(base, href)
         if not _sec_ok(url):
             continue
-        if kind.upper().startswith("8-K") and primary is None:
+        if kind.startswith("8-K") and primary is None:
             primary = url
-        elif kind.upper().startswith("EX-99.1") and exhibit is None:
-            exhibit = url
-    return primary, exhibit
+        elif kind.startswith("EX-"):
+            exhibits.append({"type": kind, "url": url})
+    return primary, composite.release_exhibit(exhibits, base)
 
 
 def _page_args(offset, max_chars) -> tuple:
@@ -685,8 +688,8 @@ def page_text(text: str, offset: int = 0, max_chars: int = PAGE_CHARS) -> dict:
 
 
 def read_filing(url: str, offset: int = 0, max_chars: int = PAGE_CHARS) -> dict:
-    """One page of the plain text of an 8-K (its index page or the document itself) followed by its Exhibit 99.1; the
-    parsed text is kept to FILING_MAX_PARSED characters before the page is cut."""
+    """One page of the plain text of an 8-K (its index page or the document itself) followed by its press-release
+    exhibit (99.1, 99.01 or 99); the parsed text is kept to FILING_MAX_PARSED characters before the page is cut."""
     if not _sec_ok(url):
         raise M.QueryError(400, "input", "Only www.sec.gov and data.sec.gov documents are read.")
     primary, exhibit = url, None
@@ -694,7 +697,8 @@ def read_filing(url: str, offset: int = 0, max_chars: int = PAGE_CHARS) -> dict:
         primary, exhibit = _filing_links(sec_fetch(url), url)
         primary = primary or None
     parts, starts, size = [], [], 0
-    for label, u in (("Form 8-K", primary), ("Exhibit 99.1", exhibit)):
+    ex_url, ex_type = (exhibit["url"], exhibit["type"]) if exhibit else (None, None)
+    for label, u in (("Form 8-K", primary), (f"Exhibit {ex_type[3:]}" if ex_type else "", ex_url)):
         if not u or size >= FILING_MAX_PARSED:
             continue
         block = f"[{label}]\n{html_to_text(sec_fetch(u))}"
@@ -704,7 +708,7 @@ def read_filing(url: str, offset: int = 0, max_chars: int = PAGE_CHARS) -> dict:
     full = "\n\n".join(parts)
     capped = len(full) > FILING_MAX_PARSED
     page = page_text(full[:FILING_MAX_PARSED], offset, max_chars)
-    return dict(page, url=url, primary_url=primary, exhibit_url=exhibit, sections=starts,
+    return dict(page, url=url, primary_url=primary, exhibit_url=ex_url, exhibit_type=ex_type, sections=starts,
                 truncated=page["has_more"] or capped, capped=capped)
 
 

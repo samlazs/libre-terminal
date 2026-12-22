@@ -849,7 +849,7 @@ TOOLS = {
                                        "maxLength": 1500, "description": "Optional line items to keep (names or canonical keys)."},
                             "compact": dict(_COMPACT, description="Standard line items only for wide rows (default true).")},
                            ["symbol"], {}),
-    "sec_8k": (None, "Recent Form 8-K filings (U.S. filers) and paged text of one filing + Exhibit 99.1.",
+    "sec_8k": (None, "Recent Form 8-K filings (U.S. filers) and paged text of one filing + its Exhibit 99.1/99.",
                {"symbol": _s("U.S. SEC filer ticker, e.g. AAPL."),
                 "accession": _s("Accession number (default newest).", maxLength=30),
                 "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "Max filings (default 5)."},

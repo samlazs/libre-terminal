@@ -4082,6 +4082,25 @@ window.__fcPromise = (async function (T) {
 
   // Research charts: test the real controls, preference boundary and portable layout format together.
   await (async function () {
+    var saved = T.requestJSON, filing = "https://www.sec.gov/Archives/edgar/data/19617/000001961726000500/";
+    async function press(answer) {
+      T.requestJSON = async function () { if (answer instanceof Error) throw answer; return answer; };
+      var host = document.createElement("div");
+      host.appendChild(T.research.exhibit({ exhibit: "Find exhibit 99", primary_url: filing + "main.htm" }));
+      host.firstChild.click();
+      await new Promise(function (r) { setTimeout(r, 0); });
+      return host.firstChild;
+    }
+    try {
+      var deck = await press({ url: filing + "deck.htm", type: "EX-99" });
+      ok(deck.tagName === "A" && deck.textContent === "EX-99 \u2197" && deck.getAttribute("href") === filing + "deck.htm", "exhibit button: a bare EX-99 is not labelled EX-99.1");
+      ok((await press({ url: filing + "pr.htm", type: "EX-99.1" })).textContent === "EX-99.1 \u2197", "exhibit button: an EX-99.1 keeps its name");
+      ok((await press({ url: null, type: null })).textContent === "No verified EX-99.1 / EX-99", "exhibit button: no exhibit");
+      ok((await press(new Error("down"))).textContent === "Retry exhibit 99", "exhibit button: a source failure offers a retry");
+    } finally { T.requestJSON = saved; }
+  })();
+
+  await (async function () {
     var fg = "x_fundamental_chart", sc = "x_market_scatter", id = "d:research";
     var future = { v: 99, active: { period: "quarter" }, opaque: [1, 2] };
     var injected = { period: "quarter", metrics: ["revenue", "net_income"], limit: "12", symbol: "PRIVATE", symbols: "PRIVATE",

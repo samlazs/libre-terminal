@@ -215,7 +215,7 @@ DASHBOARDS = [
                                          W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)")]),
         T("Shorts & Dark Pool", rows=[[W("x:short_volume", 20, 18, wid="x_short_volume", title="Daily Short Volume (FINRA Reg SHO)"),
                                        W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")]],
-          auto=["equity/shorts/*", "equity/darkpool/otc"]),
+          auto=["equity/shorts/*", "equity/darkpool/otc", X("short_interest_chart", 20, 18), X("sec_ftd", 20, 18)]),
         T("Dividends & Events", auto=["yfinance/company_calendar", "equity/fundamental/dividends", "equity/fundamental/historical_splits",
                                        "equity/fundamental/transcript", "equity/calendar/events",
                                        X("key_developments", 20, 14, title="Key Developments (8-K)")]),
@@ -361,7 +361,8 @@ DASHBOARDS = [
                                           [C("alt_managers", "revenue", 20, 18, period="annual"), METRICS("ARCC,OBDC,BXSL,FSK,MAIN,GBDC", "Valuation and yield: BDCs", 20, 18)],      # bank lending: Money & Banking > Loans & Deposits (layout review 2.3)
                                           [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)],
                                           [X("ndfi_loans", 40, 16)],       # backlog 7: bank loans to nonbank lenders, level and YoY
-                                          [X("bank_ndfi_leaders", 40, 18)]]),     # structured credit: the banks behind those loans (FDIC)
+                                          [X("bank_ndfi_leaders", 40, 18)],
+                                          [X("bdc_soi", 40, 20)]]),     # structured credit: the banks behind those loans (FDIC)
         # structured credit: who holds it, dealer inventories, survey and spread gauges, the new-issue pipeline and a pool pricer
         T("Structured Credit", groups=[], rows=[[X("credit_holders", 22, 18), X("dealer_securitized", 18, 18)],
                                      [M("mortgage_basis", 14, 16, since="2015"), M("scoos_structured_demand", 13, 16), M("scoos_structured_liquidity", 13, 16)],

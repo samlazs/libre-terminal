@@ -95,6 +95,9 @@ PROVIDERS = {
     # file answers 404 (weekend, holiday, not yet published) and is never retried
     "finra_cdn":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
+    # FINRA consolidated short interest uses the query API, separate from the daily volume CDN.
+    "finra_api":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=2, min_interval=0.1,
+                        cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
     # Fed Z.1 bulk CSV ZIP (one ~8 MB static file per release, kept on disk 12 h): one download at a time, one retry
     "fed_z1":      dict(timeout=60, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
@@ -114,6 +117,10 @@ PROVIDERS = {
     # Treasury Office of Financial Research daily Financial Stress Index CSV
     "ofr_fsi":     dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
+    # SEC BDC Data Sets (www.sec.gov monthly ZIPs, read by byte ranges of up to 4 MB): one request at a time; the caller sends the
+    # SEC User-Agent. Only that folder: EDGAR and the rest of www.sec.gov keep their own policy
+    "sec_bdc":     dict(timeout=45, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=1, min_interval=0.12,
+                        cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
     # FDIC BankFind Suite API (banks.data.fdic.gov, redirected to api.fdic.gov)
     "fdic":        dict(timeout=40, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=BROWSER_UA),
@@ -184,6 +191,8 @@ def provider_of(url: str) -> str:
     path = urllib.parse.urlsplit(low).path if "://" in low else ""
     if host == "cdn.cboe.com" and path.startswith("/api/global/us_indices/daily_prices/"):
         return "cboe_cdn"
+    if host == "api.finra.org" and path.startswith("/data/group/otcmarket/name/consolidatedshortinterest"):
+        return "finra_api"
     if host == "www.federalreserve.gov" and path.startswith("/releases/z1/"):
         return "fed_z1"
     if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):
@@ -198,6 +207,8 @@ def provider_of(url: str) -> str:
         return "ofr_fsi"
     if host == "efts.sec.gov":
         return "sec_efts"
+    if host == "www.sec.gov" and path.startswith("/files/datastandardsinnovation/data/") and path.endswith("_bdc.zip"):
+        return "sec_bdc"
     if host in ("banks.data.fdic.gov", "api.fdic.gov"):
         return "fdic"
     return "default"

@@ -1,6 +1,8 @@
 """Comparable companies (composite/equity/comps.py): the pinned peer median, 20% trimmed mean, mean, high and low, over the peers only,
 worked by hand; a bank's blank EV/EBITDA left out of them; a column no peer has stays blank."""
 
+from unittest.mock import patch
+
 from _common import check, done
 
 import composite as C
@@ -78,5 +80,43 @@ finally:
     for k, v in saved.items():
         setattr(C, k, v)
     C._cache.clear(); CM._METRICS.clear()
+
+# A real selection through the profile and recommendation adapters, with no network.
+raw = [{"symbol": s, "name": s, "industry_category": "Banks - Regional", "sector": "Financial Services",
+        "issue_type": "equity", "long_description": "Regional commercial banking deposits", "company_url": f"https://{s}.example",
+        "stock_exchange": "NMS", "hq_country": "US", "cik": i, "currency": "USD", "market_cap": 1e11}
+       for i, s in enumerate(("SUBJ", "P1", "P2"), 1)]
+raw[1].update(stock_exchange=None, exchange="NYQ", hq_country=None, country="CA")
+
+
+def yahoo(base, path, **kw):
+    syms = kw.get("symbol", "").split(",")
+    if path == "equity/profile":
+        return [r for r in raw if r["symbol"] in syms]
+    if path == "equity/fundamental/metrics":
+        return [MET[s] for s in syms]
+    return [{"symbol": "P2"}]
+
+
+with patch.object(C, "api", yahoo), patch.object(C, "_meta", return_value={s: {"currency": "USD"} for s in MET}), \
+     patch.object(C, "_download", return_value=b'{"finance":{"result":[{"recommendedSymbols":[{"symbol":"P1","score":0.22}]}]}}'):
+    p = C._profiles(["P1", "SUBJ"])
+    check(p["SUBJ"]["long_description"] == raw[0]["long_description"] and p["SUBJ"]["company_url"] == raw[0]["company_url"]
+          and p["SUBJ"]["cik"] == 1 and p["SUBJ"]["exchange"] == "NMS" and p["SUBJ"]["country"] == "US"
+          and p["P1"]["country"] == "CA" and p["P1"]["exchange"] == "NYQ", "preserve Yahoo profile evidence and fallback fields")
+    check(C._yahoo_recs("SUBJ") == [{"symbol": "P1", "score": .22}], "raw recommendation score retained")
+    check(C._peers("SUBJ") == ["P1", "P2"], "risk view still receives a ranked list of tickers")
+    auto = C.dispatch("comps", {"symbol": "SUBJ"})
+    check(auto["auto"] and list(auto["peer_reasons"]) == auto["peers"] and auto["sources"] and "Yahoo Finance" in auto["as_of_na"], "automatic provenance and envelope")
+    check("bank:" in auto["results"][1]["note"] and auto["peer_reasons"]["P1"]["reason"] in auto["results"][1]["note"],
+          "concise peer reason preserves bank conventions")
+    check("peer" in auto["convention"].lower(), "selection convention on table")
+    partial = C._collect(lambda: C._profiles(["P1", "MISSING"]))
+    check(isinstance(partial, C.Partial) and partial.short, "incomplete profile batches use the short partial cache")
+    with patch.object(C, "_yahoo_recs", side_effect=C.CompositeError("temporarily unavailable")):
+        partial = C._collect(lambda: C._peers("P1"))
+        check(isinstance(partial, C.Partial) and partial.short and partial.value == ["P2"], "degraded selection remains partial")
+    CM._METRICS.clear()
+    C._cache.clear()
 
 done("test_comps_stats")

@@ -8,6 +8,7 @@ import composite as C
 import xwidgets
 from composite.core import contract as K
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 XW = xwidgets.widgets()
@@ -128,6 +129,13 @@ try:
           f"PEG per row: 18/12 = 1.50, 20/10 = 2.00, 30/20 = 1.50, negative growth blank ({[res[s]['peg'] for s in res]})")
     pins = {r["_stat"]: r for r in out["results"] if r.get("_pin")}
     check(abs(pins["median"]["peg"] - 1.75) < 1e-12 and pins["low"]["peg"] == 1.5, "peer PEG median (1.50 + 2.00) / 2 = 1.75, subject left out")
+    with patch.object(CM, "_peer_reasons", return_value={
+        "P1": {"signals": {"residual": .72, "filing": 1}, "reason": "Similar business + filings"},
+    }):
+        auto = C.dispatch("comps", {"symbol": "SUBJ"})
+        check(auto["peers"] == ["P1"] and any("SEC" in s["name"] for s in auto["sources"])
+              and "SPY" in auto["convention"] and "competitor" in auto["convention"] and auto.get("as_of_na"),
+              "automatic comps attribute filings and explain the limits of both signals")
     check(any("PEG for P3 left blank" in n for n in out.get("notes") or []), f"the blank PEG is noted on the answer ({out.get('notes')})")
 finally:
     for k_, v_ in saved.items():
