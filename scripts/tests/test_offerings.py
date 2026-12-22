@@ -1,8 +1,9 @@
 """Registered offerings and late-filing notices (composite/equity/offerings.py), offline. Worked by hand, today being 2026-12-22:
 
 /x/offerings, 7 days: 424B5 filings A (notes), B (shares sold at the market), C (preliminary, depositary shares of preferred stock); 424B2 filings D (a
-  bank's plain notes), E (mortgage certificates, SIC 6189), F (its cover says 'linked to the performance': a structured note). The index holds 40 filings
-  of Form 424B2 in all, 3 of them (D, E, F) read as not structured by their words: 40 - 3 + 1 (F, structured by its cover) = 38 structured notes.
+  bank's plain notes), E (mortgage certificates, SIC 6189), F (its cover says 'linked to the performance': a structured note). The search for an estimated
+  value counts 38 filings of Form 424B2, one of them E (the value of its properties): 38 - 1 + 1 (F, structured by its cover) = 38 structured notes.
+  Filed today: G, one of the 38, and H, an asset-backed deal the other searches miss: it states an estimated value but is no structured note.
 /x/late_filings, 30 days:
   AAA  NT 10-Q 2026-12-10 for 2026-10-31, 10-Q filed 2026-12-15 for that period       -> 5 days
   BBB  NT 10-K 2026-12-01 for 2026-08-31, only a 10-Q since                           -> none found, 21 days to today
@@ -40,6 +41,7 @@ def page(*lines, top="Filed Pursuant to Rule 424(b)(5) Registration No. 333-1"):
 def run(view, params, routes):
     C._cache.clear()
     C._backoff.clear()
+    C._neg.clear()
     with no_retry_delays(), serve(routes) as rec:
         return C.dispatch(view, params), rec
 
@@ -69,6 +71,16 @@ check(cover("Notes due 2028", "Notes Linked to the Performance of the Example In
 check(cover("Capped Floating Rate Notes Linked to Compounded SOFR, due January 18, 2028")[0] == "Debt", "a floating rate is no underlying")
 check(cover("Redeemable Fixed Rate Notes,", "Due October 30, 2028")[1] == "Redeemable Fixed Rate Notes, Due October 30, 2028", "the maturity on the next line")
 check(cover("Acme Inc. is offering 6,042,887 units of limited interest pursuant to this supplement")[:2] == ("Equity", "6,042,887 units of limited interest"), "from the sentence when no line is a title")
+CONTENTS = ("ABOUT THIS PROSPECTUS SUPPLEMENT", "SELLING SECURITYHOLDERS", "28", "PLAN OF DISTRIBUTION")
+check(cover("2,748,099 Shares of Common Stock", "We are offering 2,748,099 shares of our common stock.", "x" * 600, *CONTENTS)[2] is None
+      and cover("2,748,099 Shares of Common Stock", "SELLING SECURITYHOLDERS 28")[2] is None, "a line of the contents is no sale by holders")
+check(cover("3,428,571 Shares of Class B Common Stock", "x" * 600, "The date of this prospectus supplement is November 10, 2026", "We will sell no more under the at the market offering agreement prospectus.")[2] is None,
+      "another program told of after the cover")
+check(cover("Up to 77,451,568 Ordinary Shares", "This relates to the sale of ordinary shares pursuant to the sales agreement, dated November 28, 2025, with Broker LLC.")[2] == "At the market", "a sales agreement is a program at the market")
+check(cover("Medium-Term Notes, Series AA", "$", "Fixed Rate Callable Notes", "Notes due December 31, 2033")[1] == "Fixed Rate Callable Notes; Notes due December 31, 2033", "the note, not the program it belongs to")
+check(cover("Medium-Term Notes, Series B", "Fully and Unconditionally Guaranteed by Big Bank", "$20,800,000", "Fixed Rate Callable Notes")[1] == "$20,800,000 Fixed Rate Callable Notes", "with its amount")
+check(cover("Medium-Term Notes, Series C", "Terms of the Notes")[:2] == ("Debt", "Medium-Term Notes, Series C"), "the program when nothing else is named")
+check(cover("Proxy Statement/Prospectus", "Q. Will shareholders receive new shares of the Acquiring Fund?")[:2] == (None, None), "a merger put to a vote is no offering")
 check(O.read_cover(b"%PDF-1.7 prospectus")["type"] is None, "a PDF is not read")
 check(O.read_cover("<TEXT><p>Prospectus supplement</p><p>€500,000,000 3.9% Notes due 2029</p>".encode("cp1252"))["security"] == "€500,000,000 3.9% Notes due 2029", "a Windows-1252 file")
 try:
@@ -84,11 +96,15 @@ check(O.ticker_of(O.parties({"display_names": ["BARCLAYS BANK PLC  (DJP, GRN)  (
 A, B, CC, D, E, F = (f"0000000001-26-00000{i}" for i in range(1, 7))
 N = {k: f"{k} Corp  ({k})  (CIK 000000{i}000)" for i, k in enumerate(("AAA", "BBB", "CCC", "DDD"), 1)}
 BANK = "BIG BANK CORP  (BIG, BIG-PA)  (CIK 0000005000)"
-QN, QA = r"search-index\?.*q=prospectus", r"search-index\?.*q=%22asset-backed"
+QN, QA, QS = r"search-index\?.*q=prospectus", r"search-index\?.*q=%22asset-backed", r"startdt=2026-12-15&enddt=2026-12-22&q=%22estimated"
+DAY = r"startdt=(\S+)&enddt=\1&q=%22estimated"
 ROUTES = {QN: answer(hit("424B2", "2026-12-17", D, [BANK], "d.pdf"), hit("424B2", "2026-12-17", D, [BANK]), hit("424B2", "2026-12-17", D, [BANK], "fee.htm", file_type="EX-FILING FEES"), hit("424B2", "2026-12-16", F, [BANK])),
           QA: answer(hit("424B2", "2026-12-15", E, ["Mortgage Depositor  (CIK 0000006000)", "Mortgage Trust 2026-1  (CIK 0000006001)"], sics=("6189", "6189"))),
           r"forms=424B5&": answer(hit("424B5", "2026-12-18", A, [N["AAA"]], sics=("2834",)), hit("424B5", "2026-12-21", B, [N["BBB"]], sics=()), hit("424B5", "2026-12-16", CC, [N["CCC"]])),
-          r"forms=424B2&": answer(hit("424B2", "2026-12-22", "0000000001-26-000099", [BANK, "Big Bank Finance LLC  (CIK 0000005001)"]), hit("424B2", "2026-12-17", D, [BANK]), total=40),
+          QS: answer(hit("424B2", "2026-12-17", "0000000001-26-000050", [BANK]), total=38),
+          DAY.replace(r"(\S+)", "(2026-12-22)"): answer(hit("424B2", "2026-12-22", "0000000001-26-000099", [BANK, "Big Bank Finance LLC  (CIK 0000005001)"]),
+                                                        hit("424B2", "2026-12-22", "0000000001-26-000098", ["Trust 9  (CIK 0000005002)"], sics=("6189",))),
+          DAY: answer(),
           r"000000000126000001/d\.htm$": page("$450,000,000", "5.800% Notes due 2036"), r"000000000126000002/d\.htm$": page("Up to $75,000,000", "Common Stock", "An At Market Issuance Sales Agreement"),
           r"000000000126000003/d\.htm$": page("Subject to completion", "Depositary Shares", "Series O Preferred Stock"), r"000000000126000004/d\.htm$": page("$2,000,000", "Callable Fixed Rate Notes due 2031", top="Filed under Rule 424(b)(2)"),
           r"000000000126000005/d\.htm$": page("Commercial Mortgage Pass-Through Certificates"), r"000000000126000006/d\.htm$": page("Notes due 2029", "Linked to the Performance of an Index")}
@@ -100,7 +116,7 @@ try:
     check([rows[k]["type"] for k in (A, B, CC, D, E)] == ["Debt", "Equity", "Preferred", "Debt", "Asset-backed"], f"types ({[(k, v['type']) for k, v in rows.items()]})")
     check(rows[E]["issuer"] == "Mortgage Depositor / Mortgage Trust 2026-1" and rows[E]["ticker"] is None and rows[D]["ticker"] == "BIG" and rows[D]["document_url"].endswith("/5000/000000000126000004/d.htm"),
           f"issuer, ticker, link: the HTML document, not its PDF copy or an exhibit ({rows[E]}, {rows[D]})")
-    check(out["structured_count"] == 38 and any(n.startswith("38 structured notes") for n in out["notes"]) and "Filings by type: Debt 2, Asset-backed 1, Equity 1, Preferred 1." in out["notes"], f"40 - 3 + 1 ({out['notes']})")
+    check(out["structured_count"] == 38 and any(n.startswith("About 38 structured notes") for n in out["notes"]) and "Filings by type: Debt 2, Asset-backed 1, Equity 1, Preferred 1." in out["notes"], f"38 - 1 + 1 ({out['notes']})")
     check("not a completed sale" in out["convention"] and all("startdt=2026-12-15&enddt=2026-12-22" in u for u in rec.urls if "search-index" in u), "7 days; an offer, not a sale")
     out, rec = run("offerings", {"kind": "equity"}, ROUTES)
     check([r["accession"] for r in out["results"]] == [B, CC] and not any("/Archives/" in u for u in rec.urls), "shares and preferred; a cover is read once")
@@ -108,12 +124,12 @@ try:
     check_as_of("offerings", out, "2026-12-18", "debt only")
     out, _ = run("offerings", {"kind": "structured"}, ROUTES)
     check([(r["form"], r["filing_date"], r["type"]) for r in out["results"]] == [("424B2", "2026-12-22", "Structured notes"), ("424B2", "2026-12-16", "Structured notes")]
-          and any("newest 2 of 38" in n for n in out["notes"]), f"structured: from the index, and the one its cover shows ({out['results']}, {out['notes']})")
+          and any("newest 2 of about 38" in n for n in out["notes"]), f"structured: from the index, and the one its cover shows ({out['results']}, {out['notes']})")
     out, _ = run("offerings", {}, {**ROUTES, QN: "http5xx"})
     check(out["status"] == "partial" and {r["form"] for r in out["results"]} == {"424B5"} and out["structured_count"] is None, f"without the 424B2 search nothing is called structured ({out['status']}, {out['structured_count']})")
     try:
-        run("offerings", {"kind": "structured"}, {**ROUTES, QN: "http5xx"})
-        check(False, "structured notes cannot be told apart")
+        run("offerings", {"kind": "structured"}, {**ROUTES, DAY.replace(r"(\S+)", "(2026-12-22)"): "http5xx"})
+        check(False, "no structured notes without the search for them")
     except C.CompositeError as ex:
         check(C.kind_of(ex) == "upstream", "structured without the search: upstream")
     clear_disk()

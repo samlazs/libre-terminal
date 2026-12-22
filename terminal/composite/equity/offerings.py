@@ -2,8 +2,8 @@
 
 /x/offerings       Prospectus supplements (Forms 424B5 and 424B2) of the last days: shares, corporate debt, asset-backed deals and
                    structured notes, each named apart. Structured notes (some 2,000 a week, nearly all bank 424B2) must state the
-                   issuer's estimated value of the note; a 424B2 with those words is one, and is listed from the index alone. The cover
-                   page of every other filing is read once: it gives the type, the securities as printed, a preliminary or final
+                   issuer's estimated value of the note; a 424B2 found by those words is one, and is listed from the index alone. The cover
+                   page of every filing found without them is read once: it gives the type, the securities as printed, a preliminary or final
                    prospectus, a sale at the market or by holders. A filing is an offer, not a completed sale.
 /x/late_filings    Notices that a 10-K or 10-Q will be late (Forms NT 10-K and NT 10-Q), each against the report the company filed since
                    for the same period: days from the notice to the report, or to today while none is found.
@@ -45,7 +45,13 @@ def choice(value, options, what):
 
 # ---------------------------------------------------------------- EDGAR full-text search
 def _page(params, start):
-    got = C.fetch(f"{EFTS}?{urllib.parse.urlencode({**params, 'from': start})}", provider="sec_efts", parse="json", ua=SE.SEC_UA)
+    url = f"{EFTS}?{urllib.parse.urlencode({**params, 'from': start})}"
+    try:
+        got = C.fetch(url, provider="sec_efts", parse="json", ua=SE.SEC_UA)
+    except C.CompositeError as e:
+        if (getattr(e, "http_status", None) or 0) < 500:
+            raise
+        got = C.fetch(url, provider="sec_efts", parse="json", ua=SE.SEC_UA)         # it answers 500 now and then, several times in a row
     hits = got.get("hits") if isinstance(got, dict) else None
     if not isinstance(hits, dict) or not isinstance(hits.get("hits"), list) or not isinstance(hits.get("total"), dict):
         raise C.CompositeError("SEC EDGAR's search returned an unreadable answer.", kind="upstream")
@@ -54,25 +60,35 @@ def _page(params, start):
 
 def search(forms, start, end, what, q=None, ciks=None, pages=MAX_PAGES, whole=False):
     """({accession: hit}, documents found) of the filings of these forms between two days, exhibits left out, newest first without q (by relevance
-    with one). A page that fails makes the answer partial; the first one raises, and any one does with whole=True (when a missing filing would be
-    taken for one that does not exist)."""
+    with one). EDGAR's servers do not hold quite the same index, so a filing can fall between two pages: when the pages hold fewer than counted, they
+    are read again from other places. More than a few still missing make the answer partial, or raise with whole=True (when a missing filing would
+    be taken for one that does not exist)."""
     params = {"forms": ",".join(forms), "dateRange": "custom", "startdt": str(start), "enddt": str(end)}
     params.update({k: v for k, v in (("q", q), ("ciks", ",".join(ciks or ()))) if v})
     hits, total = _page(params, 0)
 
     def more(at):
         try:
-            return _page(params, at)[0]
+            return _page(params, at)
         except C.CompositeError as e:
-            if whole:
-                raise
-            C.partial_from(e, f"part of the list of {what}")
-            return []
-    rest = range(PAGE, min(total, pages * PAGE), PAGE)
-    if rest:
+            return e
+    last = min(total, pages * PAGE)
+    short = lambda: min(total, pages * PAGE) - len({h.get("_id") for h in hits})        # noqa: E731
+    slack, failed = max(3, last // 100), None                      # the servers' counts differ by a few, the filings listed being the same
+    for at in (PAGE, PAGE // 2, PAGE // 4) if last > PAGE else ():
+        if at < PAGE and short() <= (0 if at == PAGE // 2 else slack):
+            break
         with C.cf.ThreadPoolExecutor(max_workers=2) as ex:
-            for got in ex.map(more, rest):
-                hits = hits + got
+            for got in ex.map(more, range(at, last, PAGE)):
+                if isinstance(got, C.CompositeError):
+                    failed = failed or got
+                else:
+                    hits, total = hits + got[0], max(total, got[1])
+    if last > PAGE and short() > slack:
+        why = f"{short():,} of the {total:,} {what}"
+        if whole:
+            raise failed or C.CompositeError(f"SEC EDGAR's search did not list {why}.", kind="upstream")
+        C.note_partial([why])
     out = {}
     for h in hits:
         x = h.get("_source") or {}
@@ -109,11 +125,12 @@ DAY_OPTIONS = ("3", "7")
 KINDS = {"offers": "All but structured notes", "equity": "Shares and preferred", "debt": "Corporate debt", "abs": "Asset-backed", "structured": "Structured notes"}
 TYPES = {"Equity": "equity", "Preferred": "equity", "Debt": "debt", "Convertible debt": "debt", "Asset-backed": "abs", "Structured notes": "structured"}
 ESTIMATED = ' -"estimated value" -"estimated initial value"'
+STRUCTURED = '"estimated value" OR "estimated initial value"'
 NOT_STRUCTURED = "prospectus" + ESTIMATED + ' -"Filing Fee Tables"'
 ASSET_BACKED = '"asset-backed" OR "asset backed" OR "pass-through certificates"'                      # their property values are "estimated" too
 STRUCTURED_SHOWN = 300
 READ_CAP = 160                      # new cover pages read per request, newest first (SEC fair access: some 30 s)
-PARSER = 1                          # in the name of the saved covers: a new number reads them again
+PARSER = 2                          # in the name of the saved covers: a new number reads them again
 SRC_424 = C.src("SEC EDGAR", "Forms 424B5 and 424B2 (full-text search index and cover pages)", SEARCH_URL + "forms=424B2%2C424B5")
 
 _DEBT = re.compile(r"(?i)\b(?:notes?|bonds?|debentures?|internotes|debt securities)\b")
@@ -122,10 +139,13 @@ _EQUITY = re.compile(r"(?i)\b(?:common stock|common shares?|ordinary shares?|cla
 _ABS = re.compile(r"(?i)asset[- ]backed|pass-through certificates")
 _LINKED = re.compile(r"(?i)\blinked to (?!(?:the )?(?:compounded |daily |term )?(?:sofr|sonia|estr|€str|u\.s\. treasury|cms))|\bestimated (?:initial )?value of (?:the|your) (?:notes|securities)")
 _SKIP = re.compile(r"(?i)rule 424|registration|file no|not an offer|not complete|may be changed|soliciting|where the offer|subject to completion|preliminary|"
-                   r"^\(?to (?:the )?prospectus|prospectus supplement|pricing supplement|prospectus dated|\bseries [a-z]{1,2} mtn\b|^supplement|cusip|\bisin\b|table of contents|^424b|exact name|^terms of|^[●•·▪]")
+                   r"^\(?to (?:the )?prospectus|prospectus supplement|pricing supplement|prospectus dated|\bseries [a-z]{1,2} mtn\b|^supplement|cusip|\bisin\b|table of contents|^424b|exact name|^terms of|^fully and unconditionally|\?$|^[●•·▪]")
+_PROGRAM = re.compile(r"(?i)^(?:(?:global|senior|subordinated|unsecured) )*medium[- ]term notes?(?:,? series [a-z0-9]{1,3})?,?$")       # the note itself is named after it
 _AMOUNT = re.compile(r"(?i)^(?:up to )?(?:(?:US|C|A)?[$€£¥]|EUR|GBP)?\s*[\d,.]+(?: (?:million|billion|shares|units|depositary shares|american depositary shares|class [a-z]))?$")
-_ATM = re.compile(r"(?i)\bat[- ](?:the[- ])?market(?: issuance)?(?: equity)? (?:offering|sales|issuance)|equity distribution agreement|sales agency (?:financing )?agreement|at the market offering")
-_HOLDERS = re.compile(r"(?i)\bselling (?:share|stock|security|securities|unit)[- ]?holders?\b")
+_ATM = re.compile(r"(?i)\bat[- ](?:the[- ])?market(?: issuance)?(?: equity)? (?:offering|sales|issuance)|equity distribution agreement|sales agency (?:financing )?agreement|at the market offering|\b(?:pursuant to|under|terms of) (?:the|a|an|our)(?: certain)?(?: open market)? sales agreement\b")
+_HOLDERS = re.compile(r"(?i)\bselling (?:share|stock|security|securities|unit)[- ]?holders?\b(?!\s*\d)")          # with a number: a line of the contents
+_COVER_END = re.compile(r"(?i)\babout this prospectus|\bthe date of this (?:prospectus|pricing)?\s*(?:supplement)? is\b")
+COVER = 4500                        # characters at most: what follows can tell of other offerings
 
 
 def cover_lines(raw):
@@ -166,8 +186,16 @@ def read_cover(raw):
     head = " ".join(lines)[:9000]
     if not re.search(r"(?i)prospectus|supplement", head):                       # a maintenance page: asked for again
         raise C.CompositeError("SEC EDGAR returned an unreadable prospectus.", kind="upstream")
-    title, prev = [], ""
+    end = _COVER_END.search(head, 600)
+    cover = head[:min(end.start() if end else COVER, COVER)]
+    title, prev, program, since = [], "", "", 0
     for ln in lines[:120]:
+        since += bool(program)
+        if since > 8 and not title:
+            break
+        if not title and _PROGRAM.match(ln):
+            program, prev = ln, ""
+            continue
         if title and re.match(r"(?i)due\b", ln) and len(ln) < 60:
             title[-1] += " " + ln
             continue
@@ -180,15 +208,17 @@ def read_cover(raw):
                 title[-1] += " " + ln
             else:
                 title.append(f"{prev} {ln}" if not title and _AMOUNT.match(prev) and not re.match(r"[$€£]\s*\d", ln) else ln)
-        elif title and not _AMOUNT.match(ln):
+        elif title and not _AMOUNT.match(ln) and ln not in ("$", "€", "£"):
             break
         prev = ln
         if len(title) == 4:
             break
-    text = "; ".join(title)
+    text = "; ".join(title) or program
     if not text:
         m = re.search(r"(?i)\b(?:is|are) offering (?:to sell )?(.{15,200}?)(?:[,.;](?=\s)|\bpursuant\b|$)|\brelat(?:es|ing) to (?:the )?(?:offer|issuance|sale|resale)[a-z ,]*? of (.{15,200}?)(?:[,.;](?=\s)|\bpursuant\b|$)", head)
         text = (m[1] or m[2]).strip() if m else ""
+    if re.search(r"(?i)\bproxy statement\s*/\s*prospectus|\bsolicitation of proxies", head[:4000]):         # a merger put to a vote, not an offer for sale
+        text = ""
     kind = kind_of_text(text) if text else None
     if _ABS.search(head[:4000]):
         kind = "Asset-backed"
@@ -196,7 +226,7 @@ def read_cover(raw):
         kind = "Structured notes"
     text = re.sub(r"\s+(?=,)", "", re.sub(r"\s+", " ", re.sub(r"[®™]|\((?:the|each)[^)]*\)", "", text))).strip(" ,;")
     return {"type": kind, "security": (text[:177] + "...") if len(text) > 180 else text or None,
-            "method": "At the market" if _ATM.search(head) else "Sale by holders" if _HOLDERS.search(head[:4000]) else None,
+            "method": "At the market" if _ATM.search(cover) else "Sale by holders" if _HOLDERS.search(cover) else None,
             "stage": "Preliminary" if re.search(r"(?i)subject to completion|\bpreliminary (?:prospectus|pricing) supplement", head[:4000]) else "Final"}
 
 
@@ -219,12 +249,12 @@ def _saved(name):
 
 def _offers(start, end):
     """The filings of the window that are not structured notes, with what their cover says, and the counts."""
-    b5, n5 = search(("424B5",), start, end, "424B5 filings")
-    out, n2 = dict(b5), None
+    b5, _n = search(("424B5",), start, end, "424B5 filings")
+    out, structured = dict(b5), None
     try:
         plain, _n = search(("424B2",), start, end, "424B2 filings", q=NOT_STRUCTURED, whole=True)
         backed, _n = search(("424B2",), start, end, "asset-backed 424B2 filings", q=ASSET_BACKED, whole=True)
-        n2 = search(("424B2",), start, end, "424B2 filings", pages=1)[1]
+        structured = search(("424B2",), start, end, "structured notes", q=STRUCTURED, pages=1)[1] - len(backed.keys() - plain.keys())
         out.update({**plain, **backed})
     except C.CompositeError as e:
         C.partial_from(e, "424B2 filings")
@@ -248,8 +278,7 @@ def _offers(start, end):
         rows.append({**_who(h), "type": kind or ("Not read" if v is None else "Not identified"), **{c: (v or {}).get(c) for c in ("security", "method", "stage")}})
     rows.sort(key=lambda r: (r["filing_date"], r["accession"]), reverse=True)
     read_as = sum(r["type"] == "Structured notes" and r["form"].startswith("424B2") for r in rows)
-    plain2 = sum(r["form"].startswith("424B2") for r in rows)
-    return {"rows": rows, "from": start.isoformat(), "to": end.isoformat(), "structured": None if n2 is None else max(n2 - plain2 + read_as, 0), "total": None if n2 is None else n5 + n2}
+    return {"rows": rows, "from": start.isoformat(), "to": end.isoformat(), "structured": None if structured is None else max(structured + read_as, 0)}
 
 
 def _who(h):
@@ -262,7 +291,7 @@ def _answer(rows, listed, notes):
     since = f"filed since {listed['from']}"
     out = {"results": rows, "sources": [SRC_424], "window": {"from": listed["from"], "to": listed["to"]}, "structured_count": listed["structured"],
            "convention": f"Prospectus supplements (Forms 424B5 and 424B2) {since}. A filing is an offer, not a completed sale: a preliminary prospectus can be priced, "
-                         "changed or dropped, and a program at the market sells over months. A preliminary and its final version are two filings."}
+                         "changed or dropped, and a program at the market sells over months. A preliminary and its final version are two filings. EDGAR's search can miss filings of the last hours."}
     if notes:
         out["notes"] = notes
     if rows:
@@ -279,24 +308,41 @@ def _shown(listed, k):
             count[r["type"]] = count.get(r["type"], 0) + 1
     notes = ["Filings by type: " + ", ".join(f"{t} {n}" for t, n in sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))) + "."] if count else []
     if listed["structured"]:
-        notes.append(f"{listed['structured']:,} structured notes (nearly all 424B2 of banks) are left out: pick them under Type.")
+        notes.append(f"About {listed['structured']:,} structured notes (nearly all 424B2 of banks) are left out: pick them under Type.")
     unknown = count.get("Not identified", 0) + count.get("Not read", 0)
     if k not in ("offers", "structured") and unknown:
         notes.append(f"{unknown} filing(s) whose cover could not be read or does not name the security are only under '{KINDS['offers']}'.")
     return _answer(rows, listed, notes)
 
 
+def _newest_structured(start, end):
+    """({accession: hit} of the 424B2 filings that state an estimated value, the first day read): whole days from the newest back until STRUCTURED_SHOWN are found (a search
+    by words is not sorted by date)."""
+    out, day, first = {}, end, end
+    while day >= start and len(out) < STRUCTURED_SHOWN:
+        if day.weekday() < 5:
+            try:
+                out.update(search(("424B2",), day, day, f"structured notes of {day}", q=STRUCTURED)[0])
+            except C.CompositeError as e:
+                if not out:
+                    raise
+                C.partial_from(e, f"structured notes filed up to {day}")
+                break
+        first = day
+        day -= dt.timedelta(days=1)
+    return out, first.isoformat()
+
+
 def _structured(listed, start, end):
-    hits, _n = C.cache(("offerings_b2", start.isoformat(), end.isoformat()), VIEW_TTL, lambda: search(("424B2",), start, end, "424B2 filings", pages=STRUCTURED_SHOWN // PAGE))
-    if listed["structured"] is None:
-        raise C.CompositeError("SEC EDGAR's search did not tell structured notes from other 424B2 filings just now.", kind="upstream")
+    hits, oldest = C.cache(("offerings_structured", start.isoformat(), end.isoformat()), VIEW_TTL, lambda: _newest_structured(start, end))
     known = {r["accession"]: r for r in listed["rows"]}
-    rows = [known.get(acc) or {**_who(h), "type": "Structured notes", "security": None, "method": None, "stage": None} for acc, h in hits.items()]
-    rows += [r for acc, r in known.items() if acc not in hits]
-    rows = sorted((r for r in rows if r["type"] == "Structured notes"), key=lambda r: (r["filing_date"], r["accession"]), reverse=True)
+    rows = [known.get(acc) or {**_who(h), "type": "Structured notes", "security": None, "method": None, "stage": None} for acc, h in hits.items()
+            if acc in known or "6189" not in (h["_source"].get("sics") or [])]
+    rows += [r for acc, r in known.items() if acc not in hits and r["filing_date"] >= oldest]
+    rows = sorted((r for r in rows if r["type"] == "Structured notes"), key=lambda r: (r["filing_date"], r["accession"]), reverse=True)[:STRUCTURED_SHOWN]
     notes = ["A 424B2 that states the issuer's estimated value of the note, as structured notes must; the cover of these is not read, so the note is not described."]
-    if listed["structured"] > len(rows):
-        notes.append(f"The newest {len(rows):,} of {listed['structured']:,} are listed.")
+    if (listed["structured"] or 0) > len(rows):
+        notes.append(f"The newest {len(rows):,} of about {listed['structured']:,} are listed.")
     return _answer(rows, listed, notes)
 
 
