@@ -1331,12 +1331,9 @@ def _option_session(info, quoted_at):
     price = _safe_finite_float(info.get("postMarketPrice"))
     if not price or price <= 0 or post is None or post <= quoted_at.timestamp():
         return ""
-    # Only claim the close on a known regular-session boundary for a stock.
-    # Funds and indices can trade later and a last trade need not be the close.
-    at = quoted_at.tz_convert("America/New_York")
-    if info.get("quoteType") == "EQUITY" and at.strftime("%H:%M") == "16:00":
-        return "Options closed 16:00 ET · Spot AH"
-    return f"Regular spot {at:%H:%M} ET · Spot AH"
+    # The underlying's quote time never proves an options close: funds, indices
+    # and some equity options trade later. widgets.js classifyError reads this label.
+    return f"Regular spot {quoted_at.tz_convert('America/New_York'):%H:%M} ET · Spot AH"
 
 
 def yahoo_chain(symbol: str):

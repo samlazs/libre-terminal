@@ -714,6 +714,64 @@ window.__fcPromise = (async function (T) {
       var awardFrame = awardCard.node.querySelector("iframe");
       ok(awardFrame && awardFrame.srcdoc.includes("Summary") && !awardFrame.sandbox.contains("allow-same-origin"), "HTML award summary is isolated");
     } finally { T.request = oldAwardRequest; awardCard.destroy(); awardCard.node.remove(); }
+    // A newer after-hours spot cannot price the regular-session chain. Replay the raw V5 response.
+    var sessionRequest = T.request;
+    // Answer only the card's own route: the page behind it still loads catalogs and status.
+    var onlyRoute = function (route, reply) {
+      return async function (u) { return String(u).split("?")[0] === route ? reply() : sessionRequest.apply(T, arguments); };
+    };
+    for (var strategy of ["straddle", "strangle", "spreads"]) {
+      var sessionId = "cboe_options_" + strategy + "_custom_obb", sessionRoute = "/api/v1/cboe/options/" + strategy;
+      var sessionCard = T.widget(wCtx({ widgetId: sessionId, params: { symbol: "ANT" }, groups: [] },
+        { widgetId: sessionId, name: strategy, type: "table", endpoint: sessionRoute,
+          params: [{ paramName: "symbol", type: "text" }], source: ["Cboe"] }));
+      try {
+        sessionCard.node.classList.add("max");
+        T.request = onlyRoute(sessionRoute, function () {
+          return new Response(JSON.stringify({ detail: "Options closed 16:00 ET · Spot AH. Live strategy prices unavailable." }),
+            { status: 400, headers: { "X-Terminal-Source": "Yahoo Finance" } });
+        });
+        await sessionCard.refresh(true);
+        var notice = sessionCard.node.querySelector(".msg.center");
+        ok(notice && /strategy prices.*after hours/i.test(notice.textContent) && notice.textContent.includes("regular-session quote was at 16:00 ET")
+          && !/closed/i.test(notice.textContent) && !sessionCard.node.querySelector(".msg.err"), strategy + " explains the session mismatch without a bug reference");
+        T.request = onlyRoute(sessionRoute, function () { return new Response(JSON.stringify({ results: [{ strike: 150 }] })); });
+        await sessionCard.refresh(true);
+        ok(!sessionCard.node.querySelector(".msg") && sessionCard.node.textContent.includes("150"),
+          strategy + " displays new quotes on the next successful refresh");
+      } finally { T.request = sessionRequest; sessionCard.destroy(); sessionCard.node.remove(); }
+    }
+    // The payoff route answers the same mismatch with 404 instead of 400.
+    var payoffCard = T.widget(wCtx({ widgetId: "cboe_options_payoff_custom_obb", params: { symbol: "ANT" }, groups: [] },
+      { widgetId: "cboe_options_payoff_custom_obb", name: "Trade Optimizer Payoff", type: "chart", endpoint: "/api/v1/cboe/options/payoff",
+        params: [{ paramName: "symbol", type: "text" }], source: ["Cboe"] }));
+    try {
+      payoffCard.node.classList.add("max");
+      T.request = onlyRoute("/api/v1/cboe/options/payoff", function () {
+        return new Response(JSON.stringify({ detail: "Regular spot 16:00 ET · Spot AH. Live payoff marks unavailable." }),
+          { status: 404, headers: { "X-Terminal-Source": "Yahoo Finance" } });
+      });
+      await payoffCard.refresh(true);
+      var payoffNotice = payoffCard.node.querySelector(".msg.center");
+      ok(payoffNotice && /payoff marks.*after hours/i.test(payoffNotice.textContent) && payoffNotice.textContent.includes("16:00 ET")
+        && !payoffCard.node.querySelector(".msg.err"), "payoff 404 explains the session mismatch without a bug reference");
+    } finally { T.request = sessionRequest; payoffCard.destroy(); payoffCard.node.remove(); }
+    ["strategy prices", "payoff marks", "Greeks"].forEach(function (metric) {
+      ["Options closed", "Regular spot"].forEach(function (label) {
+        var result = T.classifyError(label + " 15:52 ET · Spot AH. Live " + metric + " unavailable.", 400, { symbol: "SPY" });
+        ok(result.kind === "info" && !result.ref && result.text.includes(metric)
+          && result.hint.includes("last regular-session quote was at 15:52 ET") && !/closed/i.test(result.hint),
+          metric + " (" + label + ") gives the regular quote time without claiming an options close");
+      });
+    });
+    [["Live strategy prices unavailable.", 400], ["Live payoff marks unavailable.", 404],
+      ["Regular spot 16:00 ET · Spot AH. Live strategy prices unavailable.", 404],
+      ["Regular spot 16:00 ET · Spot AH. Live Greeks unavailable.", 404],
+      ["Regular spot 16:00 ET · Spot AH. Live payoff marks unavailable.", 500],
+      ["Payoff: Regular spot 16:00 ET · Spot AH. Live payoff marks unavailable.", 404],
+      ["Regular spot 16:00 ET · Spot AH. Live payoff marks unavailable. KeyError", 404]].forEach(function (c) {
+      ok(T.classifyError(c[0], c[1], {}).cls === "bug", "unrelated failure remains reportable: " + c[1] + " " + c[0]);
+    });
     var filingsDef = { widgetId: "sec_company_filings_sec_obb", name: "Company Filings", type: "table", endpoint: "/__test_filings",
       params: [{ paramName: "symbol", type: "text", show: true }], source: ["SEC"] };
     var headersDef = { widgetId: "sec_filing_headers_sec_obb", name: "Filing Headers", type: "table", endpoint: "/__test_headers",

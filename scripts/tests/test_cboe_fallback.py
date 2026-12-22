@@ -418,24 +418,51 @@ async def installed():
     # the provider is still returning two-sided quotes and a numeric IV.
     info = {"quoteType": "EQUITY", "postMarketTime": friday.timestamp() + 900, "postMarketPrice": 107.0}
     session = rb._option_session(info, friday)
-    check(session == "Options closed 16:00 ET · Spot AH", "16:15 ET spot after the 16:00 equity close")
+    check(session == "Regular spot 16:00 ET · Spot AH", "a 16:00 stock quote does not claim an options close")
     check(not rb._option_session(dict(info, postMarketTime=friday.timestamp() - 100), friday), "previous session AH quote ignored")
-    check("closed 16:00" not in rb._option_session(dict(info, quoteType="ETF"), friday), "no assumed ETF close")
+    check(rb._option_session(dict(info, quoteType="ETF"), friday) == session, "funds and stocks share the neutral label")
     ah = await data_handler.load_symbol("AH")
     check("ET - Spot AH" in box["note"] and "Greeks" in box["note"], "session mismatch reaches the card")
     check(ah.dataframe["implied_volatility"].notna().any() and ah.dataframe[["delta", "gamma", "GEX", "DEX", "Breakeven"]].isna().all().all(),
           "dated IV survives but no mixed-session Greeks, exposure or strategy breakeven")
     check(not any(v is not None for v in ah._views["all"].delta), "raw response omits live delta")
+    # The raw V5 response has no error kind. Keep its messages in sync with the card classifier.
     try:
         ah.strategies(days=-1)
         check(False, "strategies cannot be priced after hours")
     except OpenBBError as exc:
-        check(session in str(exc), "strategy refusal explains the session mismatch")
+        check(str(exc) == session + ". Live strategy prices unavailable.", "strategy refusal explains the session mismatch")
     try:
         await data_handler.get_chain_marks("AH", "2099-12-18")
         check(False, "payoff cannot use AH marks")
     except OpenBBError as exc:
-        check(session in str(exc), "payoff refusal explains the session mismatch")
+        check(str(exc) == session + ". Live payoff marks unavailable.", "payoff refusal explains the session mismatch")
+    # The installed payoff route turns that refusal into a 404, unlike the 400 of the other option routes.
+    from fastapi import HTTPException
+    from openbb_cboe.routers import options as options_router
+    from openbb_cboe.utils.options import trade_optimizer
+
+    async def symbol_info(symbol, use_cache=True):
+        return {"details": {"current_price": 107.0, "iv30": 25.0}, "expirations": ["2099-12-18"]}
+
+    async def no_strategies(symbol, target_date, target_price, use_cache=True):
+        return []
+
+    optimizer_calls = trade_optimizer.get_symbol_info, trade_optimizer.get_strategies
+    trade_optimizer.get_symbol_info, trade_optimizer.get_strategies = symbol_info, no_strategies
+    try:
+        await options_router.payoff_chart(symbol="AH", strategy="buy_straddle", expiration="2099-12-18")
+        check(False, "the payoff route cannot use AH marks")
+    except HTTPException as exc:
+        check(exc.status_code == 404 and exc.detail == session + ". Live payoff marks unavailable.",
+              f"payoff route reports the session mismatch as 404 ({exc.status_code} {exc.detail})")
+    finally:
+        trade_optimizer.get_symbol_info, trade_optimizer.get_strategies = optimizer_calls
+    try:
+        importlib.import_module("openbb_cboe.utils.options.create_surface").create_surface(ah, metric="gex")
+        check(False, "no live Greeks surface from mixed sessions")
+    except OpenBBError as exc:
+        check(str(exc) == session + ". Live Greeks unavailable.", "Greeks refusal explains the session mismatch")
     direct = {"underlying": {"last_price": 107.0, "close": 100.0}, "chains": [{"underlying_price": 107.0}]}
     rb._regular_chain_spot(direct)
     check(direct["chains"][0]["underlying_price"] == direct["underlying"]["last_price"] == 100 and "Spot AH" in box["note"],
