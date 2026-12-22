@@ -323,7 +323,7 @@ DASHBOARDS = [
                                  [X("board", 20, 14, preset="us_rates"), W("fixedincome/government/tips_yields", 20, 14)]],
           # auctions live once, in Government Finance > Auctions
           auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve", "fixedincome/spreads/*",
-                X("tff_positions", 40, 14, group="rates", title="Treasury and SOFR futures: positions by type of trader (CFTC TFF)")], groups=[]),
+                X("tff_positions", 40, 14, group="rates")], groups=[]),
         T("Euro Area", rows=[[W("fixedincome/government/yield_curve", 22, 18, chart=True, provider="ecb"), W("ecb/key_interest_rates", 18, 18)],
                              [X("rate_history", 20, 16, country="germany,france,italy,spain", duration="long", start="2015", title="Euro-area 10-year yields", groups=[]),
                               M("euro_spreads", 20, 16, since="2015")]],
@@ -472,7 +472,7 @@ DASHBOARDS = [
           auto=["currency/reference_rates", "currency/snapshots", "currency/search"]),
         T("Forwards, Vol & Positioning", rows=[[W("cftc/cot_index", 40, 16, params={"asset_class": "currencies"}, title="Positioning: currencies (COT index, high = long the named currency)")]],
           auto=["cftc/fx_forward_curve", "cftc/fx_forward_points", "cftc/fx_implied_vol", "cftc/fx_forward_trades", "cftc/fx_option_trades",
-                X("tff_positions", 40, 14, group="fx", title="Currency futures: positions by type of trader (CFTC TFF)"), X("cot_history", 40, 18, code="099741")]),
+                X("tff_positions", 40, 14, group="fx"), X("cot_history", 40, 18, code="099741")]),
     ], more=["currency/*"]),
 
     # ============================================================ COMMODITIES
@@ -554,7 +554,7 @@ DASHBOARDS = [
         T("Board", rows=[[X("board", 16, 20, preset="crypto"), PERF("BTC-USD,ETH-USD,SOL-USD,XRP-USD", "1Y", w=24, h=20, title="Normalized Performance: major coins")],
                          [W("crypto/price/historical", 24, 20, chart=True, params={"symbol": "BTCUSD"}, title="Bitcoin price chart"), NEWS(16, 20, subject="btc", title="Crypto news", groups=[])]],
           auto=[X("crypto_vol", 20, 18), "deribit/volatility/*", "deribit/rates/*",
-                X("tff_positions", 40, 9, group="crypto", title="CME bitcoin and ether futures: positions by type of trader (CFTC TFF)"),
+                X("tff_positions", 40, 9, group="crypto"),
                 X("cot_history", 40, 18, code="133741")]),     # review H4: DVOL against realised
         T("Market (Deribit)", auto=["deribit/market/ticker", "deribit/market/book_summary", "deribit/market/order_book", "deribit/market/trades",
                                     "deribit/market/block_rfq_trades",

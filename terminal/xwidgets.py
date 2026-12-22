@@ -893,12 +893,12 @@ def _cot():
                       _col("week_ago", "1W Base", "date", "Report the 1-week changes are measured from.", hide=True)]
 
     return [
-        _w("x_tff_positions", "Financial futures: positions by type of trader (CFTC TFF)", "Leveraged funds, asset managers and dealers in Treasury, "
+        _w("x_tff_positions", "Futures positions by type of trader (CFTC TFF)", "Leveraged funds, asset managers and dealers in Treasury, "
            "SOFR, equity index, currency and CME crypto futures: net contracts, net as a percent of open interest, change over a week and percentile of net % OI over "
            "3 and 5 years. CFTC Traders in Financial Futures. " + dates,
            "table", "/x/tff_positions", [_p("group", "Markets", "all", "Which futures to list.", typ="tabs", options=ce.group_options("tff")), basis],
            "Positioning", ["CFTC"], w=40, h=16, refetch=3600000, strip=strip,
-           cols=columns_of("tff", {"lev": "Lev", "am": "AM", "dealer": "Dealer"})),
+           titleParam="group", titlePrefix="Futures positions by type of trader (CFTC TFF): ", cols=columns_of("tff", {"lev": "Lev", "am": "AM", "dealer": "Dealer"})),
         _w("x_cot_history", "Net positions by type of trader, % of open interest (CFTC)", "Net position of each type of trader in one futures contract as a "
            "percent of its open interest, report by report, with the 3-year percentile of the latest. " + dates,
            "chart", "/x/cot_history", [_p("code", "Contract", "13874A", "Futures contract (CFTC contract market code).", options=ce.CODE_OPTIONS), basis],

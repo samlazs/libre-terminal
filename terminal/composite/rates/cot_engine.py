@@ -58,11 +58,12 @@ REPORTS = {
     ), {"futures": ("gpe5-46if", "TFF-Futures-Only"), "combined": ("yw9f-hn96", "TFF-Combined")}),
 }
 GROUPS = {"rates": ("Rates", "tff"), "equity": ("Equity indices", "tff"), "fx": ("Currencies", "tff"), "crypto": ("CME crypto", "tff")}
-# what a market group's report leaves out, said on its cards
+# what the cards of a market group leave out, said on them
 SCOPE = {
-    "fx": "Currency futures against the U.S. dollar: long = long the named currency. CME futures only: spot, forwards and swaps traded over the "
-          "counter, most of the currency market, are not in this report.",
-    "crypto": "CME cash-settled bitcoin (5 BTC) and ether (50 ETH) futures only: micro contracts, spot, ETFs and offshore exchanges are not in this report.",
+    "fx": "CME contracts against the U.S. dollar: long = long the named currency. Spot, forwards and swaps traded over the counter, most of the "
+          "currency market, are outside this report.",
+    "crypto": "CME cash-settled bitcoin (5 BTC) and ether (50 ETH) contracts. The CFTC reports micro contracts and Coinbase Derivatives' contracts "
+              "separately: they are not shown here. Spot, ETFs and offshore exchanges are outside this report.",
 }
 UST_CONTRACTS = (("042601", "2-year"), ("044601", "5-year"), ("043602", "10-year"), ("043607", "Ultra 10Y"),
                  ("020601", "30Y bond"), ("020604", "Ultra bond"))
@@ -89,7 +90,7 @@ RANGES = ["1Y", "3Y", "5Y", "10Y"]
 
 
 def group_options(report):
-    return [{"label": "All", "value": "all"}] + [{"label": v[0], "value": k} for k, v in GROUPS.items() if v[1] == report]
+    return [{"label": "All markets", "value": "all"}] + [{"label": v[0], "value": k} for k, v in GROUPS.items() if v[1] == report]
 
 
 def report_of(code):
@@ -129,6 +130,10 @@ def _is_day(text):
         return False
 
 
+def _missing(code):
+    return f"CFTC {BY_CODE[code].label} ({code})"
+
+
 def _load(report, basis, start):
     rep = REPORTS[report]
     codes = [m.code for m in markets(report)]
@@ -149,17 +154,27 @@ def _load(report, basis, start):
         oi = C.num(r.get("open_interest_all"))
         oi = oi if oi is not None and oi > 0 else None
         by[code][day] = [day, oi, *(_side(r.get(f), oi, blanked[code], day) for f in fields)]
-    C.note_partial([f"CFTC {BY_CODE[c].label} ({c})" for c in codes if not by[c]])
+    C.note_partial([_missing(c) for c in codes if not by[c]])         # never saved as a complete answer
     return {"rows": {c: [rows[d] for d in sorted(rows)] for c, rows in by.items() if rows}, "blanked": {c: d for c, d in blanked.items() if d}}
 
 
 def history(report, basis, codes, today=None):
     """{code: [[report date, open interest, long, short of each group in REPORTS order], ...]}, oldest first, for these contracts.
-    Figures left blank are noted for these contracts only: the saved answer is shared with cards on other markets."""
-    today = dt.date.fromisoformat(today[:10]) if isinstance(today, str) else today or dt.date.today()
+    Blanked figures and missing contracts are noted for these contracts only: the saved answer is shared with cards on other markets."""
+    if isinstance(today, str):
+        if not _is_day(today[:10]):
+            raise C.CompositeError("Give the date as YYYY-MM-DD.", kind="input", status=400)
+        today = dt.date.fromisoformat(today[:10])
+    today = today or dt.date.today()
     start = f"{today.year - HISTORY_YEARS - 1}-01-01"
     name = C.disk_name(f"cftc_{report}_{basis}_", ",".join([start, *(m.code for m in markets(report))]))
-    got = C.cached_disk(name, TTL, lambda: _load(report, basis, start))
+    missing = []
+    token = C._PARTIAL_NOTES.set(missing)
+    try:
+        got = C.cached_disk(name, TTL, lambda: _load(report, basis, start))
+    finally:
+        C._PARTIAL_NOTES.reset(token)
+    C.note_partial([m for m in missing if m in {_missing(c) for c in codes}])
     bad = [f"{BY_CODE[c].label} {d}" for c in codes for d in got["blanked"].get(c, ())]
     if bad:
         C.note_blank(f"Positions below zero or above open interest left blank: {', '.join(bad[:3])}"

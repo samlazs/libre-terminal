@@ -98,6 +98,12 @@ check(es["lev_chg_1w_pp"] == 3.95, f"-6.656 - (-10.609) = +3.95 pp ({es['lev_chg
 check(all(es[f"{t}_pctl_{y}y"] is None for t in ("lev", "am", "dealer") for y in (3, 5)), "eight days of history: no percentile")
 check((ten["lev_net"], ten["lev_pct_oi"], ten["lev_chg_1w"]) == (-2539222, -40.21, 78163), f"10-year leveraged funds ({ten})")
 check([r["contract"] for r in out["results"]] == ["10Y T-note", "E-mini S&P 500"], "markets in curve order, then equity indices")
+PINNED = [("134741", "rates"), ("042601", "rates"), ("044601", "rates"), ("043602", "rates"), ("043607", "rates"), ("020601", "rates"), ("020604", "rates"),
+          ("13874A", "equity"), ("209742", "equity"), ("239742", "equity"), ("099741", "fx"), ("097741", "fx"), ("096742", "fx"), ("090741", "fx"),
+          ("232741", "fx"), ("092741", "fx"), ("095741", "fx"), ("133741", "crypto"), ("146021", "crypto")]
+check([(m.code, m.group) for m in ce.markets("tff")] == PINNED, "contract market codes as published by the CFTC, each in its group")
+check([ce.BY_CODE[c].label for c in ("097741", "096742", "090741", "232741", "092741", "095741", "043607", "020604")]
+      == ["Japanese yen", "British pound", "Canadian dollar", "Australian dollar", "Swiss franc", "Mexican peso", "Ultra 10Y T-note", "Ultra T-bond"], "and under its own name")
 check(out["status"] == "partial" and any("SOFR 3-month (134741)" in n for n in out["notes"]), "contracts the CFTC sent nothing for are named")
 check("spread positions are in neither side" in out["notes"][0] and "TFF-Futures-Only/gpe5-46if" in out["sources"][0]["url"], "definition and dataset")
 u = out["_urls"][0]
@@ -116,12 +122,12 @@ out = ask("cot_history", {"range": "5Y"}, {FUT: YEARS})
 check("3Y percentile: Leveraged funds 94, Asset managers 100, Dealers 7" in out["layout"]["annotations"][0]["text"], f"the chart's note is the 3Y rank ({out['layout']['annotations']})")
 check(out["summary"]["lev"]["pctl_5y"] == 84.7 and out["data"][0]["x"][0] == "2021-12-21", "5Y rank in the summary; the line starts inside five years")
 
-# currencies and CME crypto, on the CFTC's figures of 16 December. Euro leveraged funds 125,276 - 204,500 = -79,224 of 846,693 = -9.357%;
-# asset managers +241,819 = 28.560%. Ether leveraged funds -90 of 24,709 = -0.364%
+# currencies and CME crypto. Euro and ether of 16 December are the CFTC's figures (the other rows are made up): euro leveraged funds
+# 109,554 - 188,778 = -79,224 of 846,693 = -9.357%, asset managers 484,796 - 242,977 = +241,819 = 28.560%; ether 6,291 - 6,381 = -90 = -0.364%
 FX = [tff("099741", "2026-12-08", 830000, (120000, 201580), (440000, 198512), (50000, 300000)),
-      tff("099741", "2026-12-16", 846693, (125276, 204500), (441819, 200000), (50000, 300000)),
+      tff("099741", "2026-12-16", 846693, (109554, 188778), (484796, 242977), (50000, 300000)),
       tff("097741", "2026-12-16", 300000, (90000, 30000), (1, 1), (1, 1))]
-COIN = [tff("146021", "2026-12-08", 24000, (9000, 9836)), tff("146021", "2026-12-16", 24709, (9910, 10000)), tff("133741", "2026-12-16", 20000, (5000, 9000))]
+COIN = [tff("146021", "2026-12-08", 24000, (9000, 9836)), tff("146021", "2026-12-16", 24709, (6291, 6381)), tff("133741", "2026-12-16", 20000, (5000, 9000))]
 out = ask("tff_positions", {"group": "fx"}, {FUT: FX + COIN + ES})
 eur, jpy = out["results"]
 check((eur["contract"], eur["code"], jpy["code"]) == ("Euro", "099741", "097741"), "currencies only, euro first")
@@ -132,9 +138,13 @@ check(any("long the named currency" in n and "over the counter" in n for n in ou
 out = ask("tff_positions", {"group": "crypto"}, {FUT: FX + COIN + ES})
 btc, eth = out["results"]
 check((btc["lev_pct_oi"], eth["lev_net"], eth["lev_pct_oi"], eth["lev_chg_1w"]) == (-20.0, -90, -0.36, 746), f"bitcoin then ether ({btc}, {eth})")
-check(any("offshore exchanges" in n for n in out["notes"]) and not any("named currency" in n for n in out["notes"]), "offshore crypto is outside this report, and said")
+check(any("offshore exchanges are outside this report" in n and "micro contracts" in n and "not shown here" in n for n in out["notes"])
+      and not any("named currency" in n for n in out["notes"]), "offshore crypto is outside the report; micro contracts are in it but not on the card")
+for group, codes in (("fx", FX), ("crypto", COIN)):
+    text = " ".join(ask("tff_positions", {"group": group, "basis": "combined"}, {COMB: codes})["notes"])
+    check("Futures + options" in text and "futures only" not in text.lower(), f"{group}, combined: no note says futures only ({text})")
 out = ask("tff_positions", {"group": "equity"}, {FUT: FX + COIN + ES})
-check(not any("not in this report" in n for n in out["notes"]) and len(out["results"]) == 1, "index futures carry neither scope note")
+check(not any("outside this report" in n for n in out["notes"]) and len(out["results"]) == 1, "index futures carry neither scope note")
 out = ask("cot_history", {"code": "146021"}, {FUT: COIN})
 check(out["data"][0]["y"] == [-3.48, -0.36] and any("offshore" in n for n in out["notes"]), "ether history: -836 / 24,000 = -3.48%")
 
@@ -168,6 +178,9 @@ check(es["am_net"] is None and any("above open interest left blank: E-mini S&P 5
 check((es["dealer_net"], es["dealer_pct_oi"]) == (-100, -10.0), "a reported zero counts")
 check(nq["oi"] is None and nq["lev_net"] == -10 and nq["lev_pct_oi"] is None, "no open interest: net stands, share blank")
 
+part = ask("tff_positions", {"group": "equity"}, {FUT: ES + [tff("209742", "2026-12-16", 10, (1, 2)), tff("239742", "2026-12-16", 10, (1, 2))]})
+check(part["status"] == "ok" and not any("SOFR" in n for n in part["notes"]), f"contracts missing elsewhere do not make this table partial ({part['notes']})")
+check(failed(C.dispatch, "tff_positions", {"today": "abc"})[0] == "input", "a date that is none is an input error")
 fresh()
 with serve({FUT: ES}) as rec:
     text_day = C.dispatch("tff_positions", {"group": "equity", "today": "2026-12-18"})
@@ -213,6 +226,7 @@ unit = {"net": "count", "pct_oi": "percent", "chg_1w": "count", "chg_1w_pp": "pp
 check(all(cols[f"{t}_{k}"]["unit"] == v for t in ("lev", "am", "dealer") for k, v in unit.items()) and cols["oi"]["unit"] == "count", "every number column carries its unit")
 check(all(K.column_unit("tff_positions", f) for f, c in cols.items() if c["cellDataType"] == "number"), "and its declared convention")
 chart = xw["x_cot_history"]
+check(tab["titleParam"] == "group" and {o["value"] for o in tab["params"][0]["options"]} == {"all", "rates", "equity", "fx", "crypto"}, "the table's title names its market group")
 check(chart["titleParam"] == "code" and {o["value"]: o["label"] for o in chart["params"][0]["options"]}["13874A"] == "E-mini S&P 500 (13874A)",
       "the chart's title names its contract")
 check(all(" · " not in o["label"] for o in chart["params"][0]["options"]), "the page cuts a title before ' · ': no label has one")
