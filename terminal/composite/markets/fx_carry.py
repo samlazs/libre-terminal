@@ -34,6 +34,7 @@ class Ccy(NamedTuple):
     basis: int              # days in the currency's money-market year
     ois: str = ""           # overnight index of its swaps, "" where the backend has no swap curve for the currency
     lag: int = 2            # business days from trade to spot date
+    us_days: bool = True    # a U.S. holiday between the two counts as one of them
 
 
 CCYS = {
@@ -44,7 +45,7 @@ CCYS = {
     "JPY": Ccy("Japanese yen", "JPY=X", False, 360, "TONA"),
     "CHF": Ccy("Swiss franc", "CHF=X", False, 360, "SARON"),
     "CAD": Ccy("Canadian dollar", "CAD=X", False, 365, "CORRA", 1),
-    "MXN": Ccy("Mexican peso", "MXN=X", False, 360, "TIIE"),
+    "MXN": Ccy("Mexican peso", "MXN=X", False, 360, "TIIE", us_days=False),
 }
 OIS_BASIS = {"USD": 360, "EUR": 360, "GBP": 365, "JPY": 365, "CAD": 365, "CHF": 360, "MXN": 360}     # year of the swap's own rate (TONA is ACT/365F)
 TENORS = {"3M": (80, 100), "1M": (25, 36)}      # days from spot date to the forward's date that count as that term
@@ -90,9 +91,9 @@ def _fixed_holiday(day):
     return (day.month, day.day) in ((1, 1), (6, 19), (7, 4), (11, 11), (12, 25))
 
 
-def spot_date(at, lag):
+def spot_date(at, lag, us_days=True):
     """The day a spot trade struck at `at` settles: `lag` weekdays after its trade date, 25 December and 1 January not counted.
-    A U.S. holiday on the way counts as a day, as the market has it, but spot never settles on one. Other countries' holidays are not known here.
+    A U.S. holiday on the way counts as a day, except for the peso (us_days), and spot never settles on one: the market's rule. Other countries' holidays are not known here.
     The market's day ends at 17:00 in New York: a trade after that, or on a Sunday evening, belongs to the next weekday."""
     def closed(day):
         return day.weekday() > 4 or (day.month, day.day) in ((12, 25), (1, 1))
@@ -102,7 +103,7 @@ def spot_date(at, lag):
         day += dt.timedelta(days=1)
     while lag:
         day += dt.timedelta(days=1)
-        lag -= not closed(day)
+        lag -= not (closed(day) or (us_holiday(day) and not us_days))
     while closed(day) or us_holiday(day):
         day += dt.timedelta(days=1)
     return day
@@ -161,7 +162,7 @@ def priced(trades, bars, ccy):
         i = bisect.bisect_right(times, at.timestamp()) - 1
         if i < 0 or at.timestamp() - times[i] > BAR_SECONDS:
             continue
-        days = (dt.date.fromisoformat(due) - spot_date(at, CCYS[ccy].lag)).days
+        days = (dt.date.fromisoformat(due) - spot_date(at, CCYS[ccy].lag, CCYS[ccy].us_days)).days
         if days <= 0:
             if abs(rate / closes[i] - 1) <= SPOT_GAP:
                 gaps.append(rate / closes[i] - 1)
@@ -198,7 +199,8 @@ def _weekdays(today):
 
 
 def _day(day):
-    """One day's trades; {} on a day without a file (a holiday, or yesterday's not out yet), asked for again a minute later."""
+    """One day's trades; {} on a day without a file (a holiday, or yesterday's not out yet) or without a usable trade, asked for
+    again a minute later."""
     def load():
         try:
             rows = C.api(C.V5, "cftc/fx_forward_trades", date=day, action_type="NEWT", product_type="Forward")
@@ -206,7 +208,7 @@ def _day(day):
             if "no ppd file" in str(e).lower() or C.kind_of(e) == "not_covered":
                 return C.Partial({})
             raise
-        return read_trades(rows)
+        return read_trades(rows) or C.Partial({})
     try:
         return C.cached(("fx_forwards", day), 3 * 3600, load)
     except C.CompositeError as e:
@@ -246,7 +248,7 @@ def fx_carry(tenor="3M", today=None, **_):
             return _ois(ccy, days[-1])
         except C.CompositeError as e:
             C.partial_from(e, f"CFTC {ccy} overnight index swaps")
-            return None
+            return {} if C.kind_of(e) == "not_covered" else None
 
     def spot(ccy):
         try:
@@ -258,8 +260,8 @@ def fx_carry(tenor="3M", today=None, **_):
     with C.cf.ThreadPoolExecutor(max_workers=6) as ex:
         files, bars, curves = ex.map(_day, days), ex.map(spot, CCYS), ex.map(swap, swaps)
         files, bars, curves = list(files), dict(zip(CCYS, bars)), dict(zip(swaps, curves))
-    errors = [f for f in (*files, *bars.values()) if isinstance(f, C.CompositeError)]
-    unpublished = [d for d, f in zip(days, files) if not isinstance(f, C.CompositeError) and not f]
+    errors = [f for f in files if isinstance(f, C.CompositeError)]
+    empty = [d for d, f in zip(days, files) if not isinstance(f, C.CompositeError) and not f]
     files = [f for f in files if not isinstance(f, C.CompositeError) and f]
     if not files:
         raise errors[0] if errors else C.CompositeError(f"The swap data repository has no FX forwards since {days[-1]}.", kind="not_covered")
@@ -289,6 +291,7 @@ def fx_carry(tenor="3M", today=None, **_):
     rows.sort(key=lambda r: (r.get("carry") is None, -(r.get("carry") or 0)))
     dates = [r["trade_date"] for r in rows if r.get("trade_date")]
     if not dates:
+        errors += [b for b in bars.values() if isinstance(b, C.CompositeError)]
         if errors:          # what did not answer may have held them
             raise errors[0]
         raise C.CompositeError(f"Fewer than {MIN_TRADES} forwards of {t} in every currency since {days[-1]}.", kind="not_covered")
@@ -298,8 +301,8 @@ def fx_carry(tenor="3M", today=None, **_):
              "Spot is the Yahoo Finance price of the trade's own minutes, moved by the median gap to the repository's spot-dated trades.",
              "Carry is not a forecast: a move in spot can outweigh a year of it. Low and high bound the middle half of the trades; of three, they are the lowest "
              "and the highest."]
-    if unpublished:
-        notes.append(f"No file from the repository for {', '.join(sorted(unpublished))}: a holiday, or not published yet.")
+    if empty:
+        notes.append(f"No usable trade from the repository for {', '.join(sorted(empty))}: a holiday, or a file not published yet.")
     if thin:
         notes.append(f"Blank with fewer than {MIN_TRADES} distinct trades: {', '.join(thin)}.")
     if unanchored:

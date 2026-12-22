@@ -78,14 +78,16 @@ check(F.carry_pct(20.0, 20.1, 90, "MXN") > 0 and F.carry_pct(0.65, 0.649, 90, "A
 check({k: v.basis for k, v in F.CCYS.items()} == {"EUR": 360, "JPY": 360, "CHF": 360, "MXN": 360, "GBP": 365, "CAD": 365, "AUD": 365, "NZD": 365}, "day counts")
 
 
-def settles(text, lag=2):
-    return F.spot_date(dt.datetime.fromisoformat(text + "+00:00"), lag).isoformat()
+def settles(text, lag=2, **kw):
+    return F.spot_date(dt.datetime.fromisoformat(text + "+00:00"), lag, **kw).isoformat()
 
 
 check(settles("2026-12-16T15:00") == "2026-12-18" and settles("2026-12-17T15:00") == "2026-12-21" and settles("2026-12-17T15:00", 1) == "2026-12-18", "two weekdays, one for USD/CAD")
 check(settles("2026-12-23T15:00") == "2026-12-28" and settles("2026-12-30T15:00") == "2027-01-04", "over Christmas Day and New Year's Day")
 check(settles("2026-11-24T15:00") == "2026-11-27" and settles("2026-11-25T15:00") == "2026-11-27" and settles("2026-11-25T15:00", 1) == "2026-11-27",
       "Thanksgiving counts on the way to spot, but spot never settles on it")
+check(settles("2027-01-15T15:00") == "2027-01-19" and settles("2027-01-15T15:00", us_days=False) == "2027-01-20" and not F.CCYS["MXN"].us_days
+      and all(v.us_days for k, v in F.CCYS.items() if k != "MXN"), "a U.S. holiday the day after the trade (18 January) moves the peso's spot date, and no other's")
 closed = [d for d in (dt.date(2026, 1, 1) + dt.timedelta(days=i) for i in range(730)) if d.weekday() < 5 and F.us_holiday(d)]
 check([d.isoformat()[5:] for d in closed] == ["01-01", "01-19", "02-16", "05-25", "06-19", "09-07", "10-12", "11-11", "11-26", "12-25",
                                               "01-01", "01-18", "02-15", "05-31", "07-05", "09-06", "10-11", "11-11", "11-25"],
@@ -104,7 +106,7 @@ check(g["carry"] == -0.19 and g["basis"] == "ACT/365F" and g["pair"] == "GBP/USD
 # parity from 4.345% and 2.717%, both ACT/360: 1 - 1.0067925 / 1.0108625 = 0.402626%, x 4 = -1.6105; yen 1.497% ACT/365: -2.8579
 check(e["ois_carry"] == -1.61 and e["gap_bp"] == 8 and j["ois_carry"] == -2.86 and j["gap_bp"] == -13, f"OIS-implied carry and the gap ({e} {j})")
 check("ois_carry" not in g and any("No 3M overnight index swap since 2026-12-15 for: GBP." in n for n in out["notes"]), "no swap of the term: blank and said")
-check(any("No file from the repository for 2026-12-15, 2026-12-17, 2026-12-18, 2026-12-21:" in n for n in out["notes"]), "days without a file are named")
+check(any("No usable trade from the repository for 2026-12-15, 2026-12-17, 2026-12-18, 2026-12-21:" in n for n in out["notes"]), "days without a file are named")
 check([r["currency"] for r in out["results"]][:3] == ["GBP", "EUR", "JPY"] and len(out["results"]) == 8 and "carry" not in by["CHF"] and by["CHF"].get("trades") is None, "highest first, blank rows last")
 check(out["status"] == "ok" and [s["name"] for s in out["sources"]] == ["CFTC", "Yahoo Finance", "CFTC"], "days without a file are no failure")
 
@@ -114,6 +116,12 @@ out, by = ask({"2026-12-21": EUR[:3] + three("EUR", 1.0730, 1.0731, 1.0735, at="
 check_as_of("fx_carry", out, "2026-12-21", "trades of the 21st")
 check(by["MXN"]["trades"] == 2 and "carry" not in by["MXN"] and any("MXN (2)" in n for n in out["notes"]), "an order split over three accounts is one trade; two trades are too few")
 check(by["EUR"]["days"] == 85 and by["EUR"]["trade_date"] == "2026-12-21", "days run from each trade's own spot date (23 December)")
+out, by = ask({"2026-12-16": EUR, "2026-12-17": [trade("EUR", 1.0731, usd=50_000.0)]})
+check(any("No usable trade" in n and "2026-12-17" in n for n in out["notes"]), "a file with nothing usable is not told as a day without a file")
+for what, answer in (("no file", c.CompositeError("No PPD file published")), ("an empty file", [])):
+    c.reset_runtime_caches()
+    with patch.object(c, "api", side_effect=[answer, EUR]) as api, patch.object(c, "PARTIAL_HOLD", 0):
+        check(F._day("2026-12-21") == {} and set(F._day("2026-12-21")) == {"EUR"} and api.call_count == 2, f"{what} is held only briefly, not three hours")
 out, by = ask({"2026-12-16": EUR, "2026-12-17": EUR[3:] + three("EUR", 1.0732)})
 check(by["EUR"]["trades"] == 4, "a trade in two days' files is one trade")
 CHF = spots("CHF", 0.8699, 0.87, 0.8701) + three("CHF", 0.8605, 0.8606, 0.8607)
@@ -144,11 +152,12 @@ check([d for d in F._weekdays(dt.date(2026, 12, 22))] == ["2026-12-21", "2026-12
 slow = c.CompositeError("slow", kind="timeout")
 out, by = ask({"2026-12-16": EUR, "2026-12-17": slow}, swaps={"USD": slow, "EUR": [swap(2.717)]})
 check(out["status"] == "partial" and by["EUR"]["carry"] == -1.53 and "ois_carry" not in by["EUR"], "a day or a curve not answering: partial, the rest stands")
-check(not any("index swap since" in n or ("No file" in n and "2026-12-17" in n) for n in out["notes"]), "a request that failed is not told as no swap, or no file")
+check(not any("index swap since" in n or ("No usable trade" in n and "2026-12-17" in n) for n in out["notes"]), "a request that failed is not told as no swap, or no file")
 out, by = ask({"2026-12-16": EUR + JPY}, bars={"JPY=X": slow})
 check(out["status"] == "partial" and "carry" not in by["JPY"] and by["EUR"]["carry"] == -1.53, "no spot for one currency: that row is blank")
 for what, kw, kind in (("every day failing", {"files": {d: slow for d in F._weekdays(dt.date(2026, 12, 22))}}, "timeout"), ("every spot failing", {"files": {"2026-12-16": EUR}, "bars": dict.fromkeys(PRICES, slow)}, "timeout"),
-                       ("no file at all", {"files": {}}, "not_covered"), ("too few trades anywhere", {"files": {"2026-12-16": EUR[:4]}}, "not_covered"),
+                       ("no file at all", {"files": {}}, "not_covered"),
+                       ("no file at all, a spot failing", {"files": {}, "bars": {"JPY=X": slow}}, "not_covered"), ("too few trades anywhere", {"files": {"2026-12-16": EUR[:4]}}, "not_covered"),
                        ("too few trades, a day failing", {"files": {"2026-12-16": EUR[:4], "2026-12-17": slow}}, "timeout"),
                        ("too few trades, a spot failing", {"files": {"2026-12-16": EUR[:4] + JPY}, "bars": {"JPY=X": slow}}, "timeout")):
     try:

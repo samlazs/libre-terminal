@@ -185,13 +185,16 @@ def _fetch(ccy, periods, date=None):
     """Recheck cached rows against the current publication, including past snapshots.
 
     A past day's prints no longer change, so its path is kept on disk too: under the calendar it was built with (a revised
-    one asks again). An empty answer is asked again after half an hour."""
+    one asks again). An empty path, or one with a period outside that calendar (the backend still holds an answer from before
+    a revision), is asked again after half an hour."""
     def run():
         return nodes_from_rows(C.api(C.V5, "cftc/ois_policy_path", currency=ccy, date=date, lookback_days=14))
 
     if date and _d(date) < dt.datetime.now(dt.timezone.utc).date():
         name = C.disk_name("ois_path_v5_", f"{ccy} {date} {periods}")
-        nodes, built = C.cached_disk(name, lambda v: PAST_TTL if v[0] else 1800, lambda: list(run()))
+        known = set(periods)
+        nodes, built = C.cached_disk(name, lambda v: PAST_TTL if v[0] and all((n["start"], n["end"]) in known for n in v[0]) else 1800,
+                                     lambda: list(run()))
     else:
         nodes, built = C.cached(("ois_policy_path_v5", ccy, date), 1800, run)
     return meeting_path(nodes, periods), built
@@ -200,9 +203,9 @@ def _fetch(ccy, periods, date=None):
 def _paths(ccy, today, periods):
     """(nodes, built) of the path now, and {"1W": ..., "1M": ...} of the earlier ones, asked for together."""
     with C.cf.ThreadPoolExecutor(max_workers=3) as ex:
-        past = {k: ex.submit(_fetch_past, ccy, periods, d, k) for k, d in _ago(today).items()}
+        past = {k: ex.submit(_fetch, ccy, periods, d.isoformat()) for k, d in _ago(today).items()}
         now = ex.submit(_current_path, ccy, today, periods)
-        return now.result(), {k: f.result() for k, f in past.items()}
+        return now.result(), {k: _past(f, k) for k, f in past.items()}
 
 
 def _current_path(ccy, today, periods):
@@ -225,10 +228,11 @@ def _current_path(ccy, today, periods):
     return nodes, built
 
 
-def _fetch_past(ccy, periods, d, label):
-    """Earlier meeting path for 1W / 1M comparison; a missing historical snapshot degrades cleanly to partial."""
+def _past(future, label):
+    """Earlier meeting path for 1W / 1M comparison; a missing historical snapshot degrades cleanly to partial.
+    Read one after the other, so that the note always names them in the same order."""
     try:
-        return _fetch(ccy, periods, d.isoformat())
+        return future.result()
     except C.CompositeError as e:
         C.partial_from(e, f"CFTC OIS path ({label} ago)")
         return [], None

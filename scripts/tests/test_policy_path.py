@@ -3,6 +3,7 @@
 import asyncio
 import datetime as dt
 import threading
+import time
 from unittest.mock import patch
 import importlib.util
 
@@ -299,6 +300,27 @@ try:
         check(dates == ["None"] and again["results"] == first["results"] and again["status"] == first["status"], f"after a restart: only today's path, same figures ({dates})")
         with patch.dict(SCHEDULES, {"USD": SCHEDULES["USD"] + [("2027-06-17", "2027-07-29")]}):
             check(asked()[1] == ["2026-10-19", "2026-11-12", "None"], "a longer calendar: the earlier paths are built again")
+        def held(rows):
+            """The life _fetch gives a saved path of `rows`."""
+            with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: lives.append(ttl(v := fn())) or v), patch.object(c, "api", return_value=rows):
+                lives = []
+                pp._fetch("USD", [("2026-12-10", "2027-01-28")], "2026-11-12")
+            return lives[0]
+
+        node = {"start_date": "2026-12-10", "end_date": "2027-01-28", "rate": 4.1, "date": "2026-11-12"}
+        check([held([node]), held([]), held([node, dict(node, start_date="2027-01-28", end_date="2027-03-18")])] == [pp.PAST_TTL, 1800, 1800],
+              "an empty path, or one from an older calendar, is asked again after half an hour")
+
+        def slow_first(base, path, date=None, **q):
+            if path == "cftc/ois_policy_path" and date:
+                time.sleep(0.2 if date == "2026-11-12" else 0)
+                raise c.CompositeError("down", kind="upstream")
+            return fake_api(base, path, date=date, **q)
+
+        with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(c, "api", side_effect=slow_first):
+            c.reset_runtime_caches()
+            said = " ".join(c.dispatch("policy_path_table", {"currency": "USD", "today": TODAY})["notes"])
+        check(-1 < said.find("1W ago") < said.find("1M ago"), f"two missing paths are named in the same order, whichever fails first ({said})")
         c.api = api_past_fail
         kept, _ = asked()
         c.api = fake_api
