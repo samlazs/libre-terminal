@@ -195,10 +195,11 @@ check(opens("Hi.", "I'll run you through the numbers. We'll open the call up to 
 check(opens("Hi.", "Let's open the call to questions.", *["Answers. " * 99] * 9, "We are happy to take more questions.", "x") == 2, "a call that is all questions")
 check(opens("Hi.", "Words.", "Mine?", "First question.", roles=(None, "CEO", "Senior Analyst")) == 2, "an analyst who speaks earlier")
 
-post = {"label": "2027Q1", "date": "2026-12-17", "kind": "Post Call", "event": 761, "id": 7610, "parts": [["Ada", None, None, 0, "x"]], "updated": 1}
-for number, keys in ((7600, ["2027Q1 2026-12-17", "2027Q1 2026-12-17 Post Call"]), (7610, ["2027Q1 2026-12-17 Post Call"]), (None, ["2027Q1 2026-12-17 Post Call"])):
-    got = sorted(map(T._key, T._merge([], {761: dict(post)}, [{"label": "2027Q1", "date": "2026-12-17", "id": number}])))
-    check(got == keys, f"while Yahoo is down, a saved Post Call does not take the place of the archive's main call: {number} {got}")
+main, post = ({"label": "2027Q1", "date": "2026-12-17", "kind": kind, "event": n, "id": n * 10, "updated": 1} for kind, n in (("", 760), ("Post Call", 761)))
+for listed, number, want in (([main, post], 7600, ""), ([main, post], 7610, "Post Call"), ([main, {**post, "id": 7990}], 7610, "Post Call"), ([{**main, "id": 7990}, post], 7600, ""),
+                             ([main, post], None, ""), ([{**post, "id": 7990}], 7610, "Post Call"), ([{**main, "id": 7000}], 7600, "")):
+    got = T._merge(listed, {}, [{"label": "2027Q1", "date": "2026-12-17", "id": number}])
+    check(len(got) == len(listed) and [c["kind"] for c in got if c.get("archive")] == [want], f"the archive's text goes to its own call of the day, also when Yahoo gave that a new id: {number} {got}")
 
 card = xwidgets.widgets()["x_earnings_transcript"]
 check([o["value"] for o in card["sourceParam"]["options"]] == list(T.SOURCES) and card["endpoint"] == "/x/earnings_transcript", "each source can be switched off on the card")

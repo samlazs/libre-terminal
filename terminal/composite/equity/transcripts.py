@@ -134,8 +134,9 @@ def _merge(listed, saved, archive):
     calls += [dict(r) for e, r in saved.items() if e not in {c["event"] for c in listed}]
     for a in archive:
         free = [c for c in calls if not c.get("archive") and _apart(c["date"], a["date"]) <= NEAR_DAYS]
-        near = [c for c in free if not (c["kind"] and a["id"] and c.get("id") and c["id"] != a["id"])]       # a Post Call is not the main call of its day
-        hit = next((c for c in free if a["id"] and c.get("id") == a["id"]), None) or min(near, key=lambda c: (bool(c["kind"]), _apart(c["date"], a["date"])), default=None)
+        # Yahoo gives a transcript it corrects a new, higher id, the archive keeps the old one: a lower id is the other call of the day
+        hit = next((c for c in free if a["id"] and c.get("id") == a["id"]), None) or min(
+            free, key=lambda c: (bool(a["id"] and c.get("id") and c["id"] < a["id"]), bool(c["kind"]), _apart(c["date"], a["date"])), default=None)
         if hit is None:
             calls.append(hit := {**a, "kind": ""})
         hit["archive"] = a["date"]

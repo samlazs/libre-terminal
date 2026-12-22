@@ -78,8 +78,9 @@
       var s = who[r.speaker] = who[r.speaker] || { value: r.speaker, label: [r.speaker, r.role].filter(Boolean).join(", "), n: 0 };
       s.n += r.speech.length;
     });
-    if (keep.speaker && !who[keep.speaker]) keep.speaker = "";          // the other source can spell a name another way
     var speakers = Object.keys(who).map(function (k) { return who[k]; }).sort(function (a, b) { return b.n - a.n; });
+    // the answer of the other source can spell a name another way or start the questions elsewhere: a choice that leaves nothing is let go
+    if (speakers.length < 2 || !rows.some(function (r) { return r.speaker === keep.speaker && (!keep.part || r.section === keep.part); })) keep.speaker = "";
     if (speakers.length > 1) bar.appendChild(el("div", { class: "p" }, [el("label", null, "Speaker"), T.dropdown({
       value: keep.speaker || "", placeholder: "Everyone", options: [{ value: "", label: "Everyone" }].concat(speakers), width: 320,
       onChange: function (v) { keep.speaker = v || ""; keep.top = 0; draw(); } })]));

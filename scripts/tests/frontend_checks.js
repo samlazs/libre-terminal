@@ -4682,6 +4682,10 @@ window.__fcPromise = (async function (T) {
 
       open(yahoo); keep.speaker = "Ada B. Chief"; open(yahoo);
       ok(!keep.speaker && speech().length === 5, "nor does a name the answer no longer has empty the page");
+      keep.speaker = "Olga Operator"; keep.part = "Q&A"; open(yahoo);
+      ok(!keep.speaker && speech().length === 2, "nor a speaker without a word in the part shown"); keep.part = "";
+      open(yahoo); keep.speaker = "Ada Chief"; open(Object.assign({}, yahoo, { results: [row(1, null, null, "Hello."), row(2, null, "Ada Chief", "Bye.")] }));
+      ok(!keep.speaker && speech().length === 2, "nor one speaker where there is no choice of speakers");
       view = open(archive);
       ok(!keep.speaker && !host.querySelector(".ptabs") && !host.querySelector("time") && host.querySelector(".tr-src").textContent === "DefeatBeta" && /Speaker not named/.test(host.textContent),
         "another call starts with everyone; an archive call shows no role, time or part it does not have");
