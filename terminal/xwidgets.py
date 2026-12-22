@@ -746,7 +746,7 @@ def _stage3():
            PSYM + [{"paramName": "peers", "value": None, "show": False}, _p("benchmark", "Benchmark", "SPY", "For beta."), rng],
            "Risk", ["Yahoo Finance", "FRED"], w=20, h=14, refetch=3600000, cols=risk_cols, symbolList="peers"),
         _w("x_bond_pricer", "Bond pricer", "Price to yield (or yield to price) for the bond clicked above, settled T+1 by default: accrued interest, yield to maturity, "
-           "modified duration, convexity, DV01 and the price after yield moves of 50, 100 and 200 bp each way (a move below 0% is left blank). Semiannual, 30/360, per 100 par; fixed-rate bonds; callables to maturity.",
+           "modified duration, convexity, DV01 and the price after yield moves of 50, 100 and 200 bp each way (a move down that ends below 0% is left blank). Semiannual, 30/360, per 100 par; fixed-rate bonds; callables to maturity.",
            "markdown", "/x/bond_pricer",
            [_p("cusip", "CUSIP", None, "The bond (a click on a CUSIP above sets it)."), _p("price", "Clean price", None, "Price per 100 par; blank = last TRACE sale."),
             _p("ytm", "Yield (%)", None, "Yield to maturity in percent; overrides the price."),

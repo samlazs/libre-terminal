@@ -337,11 +337,18 @@ def curve(company="AAPL", issuer="", cusip="", all_types="no", include_old="no",
 
 
 # ---------------------------------------------------------------- bond pricer (Stage 3 item 4)
-def _num_in(v):
-    try:
-        return float(str(v).replace(",", "")) if str(v or "").strip() else None
-    except ValueError:
+def _num_in(v, what, lo, hi):
+    """A typed price or yield; blank is None. Text that is no number, or one no bond has, is refused, never ignored."""
+    text = str(v if v is not None else "").replace(",", "").strip().removesuffix("%").strip()
+    if not text:
         return None
+    try:
+        n = float(text)
+    except ValueError:
+        n = float("nan")
+    if not lo <= n <= hi:                        # also refuses nan and inf
+        raise C.CompositeError(f"Type the {what} as a number from {lo} to {hi}.", kind="input")
+    return n
 
 
 def _good_friday(year):
@@ -422,7 +429,7 @@ def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
     if mat <= settle:
         raise C.CompositeError(f"Settlement {settle} must be before {cu} matures on {mat}.", kind="input")
     basis = "override" if str(settlement or "").strip() else "T+1, regular US business days"
-    y_in, p_in = _num_in(ytm), _num_in(price)
+    y_in, p_in = _num_in(ytm, "yield (%)", -50, 200), _num_in(price, "clean price", 0, 10000)
     _, acc = BM.price(0.05, coupon, settle, mat)
     if y_in is not None:
         y, how = y_in / 100, f"from the yield typed ({y_in:.3f}%)"
@@ -446,14 +453,16 @@ def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
           f"| DV01 (per 100 par) | {k['dv01']:.4f} |", "", "| Yield move | Yield | Clean price | Change |", "|---:|---:|---:|---:|"]
     below = []
     for bp in SHOCKS_BP:
-        moved = round(y + bp / 10000, 9) + 0.0       # the solved yield is a hair off a round one: 2% less 200 bp is 0%, not -0%
+        moved = round(y + bp / 10000, 5) + 0.0       # to 0.001%, as shown: a yield that reads 2.000% less 200 bp is 0%, not below it
         if bp < 0 and moved < 0:
             below.append(f"{bp:+d}")
             md.append(f"| {bp:+d} bp | below 0% | – | – |")
             continue
         p = BM.price(y + bp / 10000, coupon, settle, mat)[0] - acc
         md.append(f"| {bp:+d} bp | {moved * 100:.3f}% | {p:,.3f} | {p - clean:+,.3f} |")
-    if below:
+    if below and y < 0:
+        md += ["", "The yield is already below 0%: moves down show no price."]
+    elif below:
         md += ["", f"{' and '.join(below) if len(below) < 3 else ', '.join(below)} bp would take the yield below 0%: no price shown."]
     out = {"content": "\n".join(md), "sources": [SOURCE_FINRA]}
     if y_in is None and p_in is None:

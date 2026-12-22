@@ -82,7 +82,22 @@ try:
     got, _ = shocks(0.5, "2")
     check(got["-200 bp"][:2] == ["0.000%", "100.500"], f"2% less 200 bp is 0%: the cash flows undiscounted ({got['-200 bp']})")
     got, text = shocks(0.5, "-0.4")
-    check([got[k][0] for k in got] == ["below 0%"] * 3 + ["0.100%", "0.600%", "1.600%"] and "-200, -100, -50 bp" in text, "a negative yield still prices the moves up")
+    check([got[k][0] for k in got] == ["below 0%"] * 3 + ["0.100%", "0.600%", "1.600%"] and "already below 0%" in text, "a negative yield still prices the moves up")
+    # solved from a price: a 2% bond at par is a hair off 2%, and at 97.074 a 0.5% two-year bond yields 1.99995%, shown as 2.000%
+    def from_price(coupon, price):
+        bonds._prices = lambda **kw: [{"issuer_name": "TEST CO", "coupon_rate": coupon, "maturity_date": "2028-06-15", "coupon_type": "Fixed Plain Vanilla",
+                                       "price": 100.0, "last_trade_date": "2026-06-10", "is_callable": False}]
+        text = bonds.pricer(cusip="123456AB1", price=price, settlement="2026-06-15")["content"]
+        return next([x.strip() for x in line.strip("|").split("|")][1:] for line in text.splitlines() if line.startswith("| -200 bp"))
+    check(from_price(2.0, "100") == ["0.000%", "104.000", "+4.000"], f"four coupons of 1 and par, undiscounted: {from_price(2.0, '100')}")
+    check(from_price(0.5, "97.074")[0] == "0.000%", f"the cut is at the precision shown: {from_price(0.5, '97.074')}")
+    check(shocks(0.5, "2%")[0] == shocks(0.5, "2")[0], "a typed % sign is read")
+    for kind, typed in (("ytm", "nan"), ("ytm", "inf"), ("ytm", "-202"), ("ytm", "1e200"), ("ytm", "two"), ("price", "-5"), ("price", "par")):
+        try:
+            bonds.pricer(cusip="123456AB1", settlement="2026-06-15", **{kind: typed})
+            check(False, f"reject {kind} {typed}")
+        except c.CompositeError as exc:
+            check(exc.kind == "input", f"{kind} {typed}: an input error, not a figure for another yield")
     bonds._prices = lambda **kw: [{"issuer_name": "TEST CO", "coupon_rate": 5.0, "maturity_date": "2031-06-15", "coupon_type": "Fixed Plain Vanilla",
                                    "price": 100.0, "last_trade_date": "2026-06-10", "is_callable": False}]
     for invalid in ("2026-02-29", "2026-06-19", "2026-06-20", "2031-06-16", "yesterday"):
