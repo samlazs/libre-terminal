@@ -69,9 +69,9 @@ _CALL = _any(r"transcripts?", r"(?:earnings|conference|results)\s+calls?", r"cal
              r"(?:quarter|q[1-4]|latest|last|prior|previous|recent|two)(?:'s)?\s+calls?", r"management(?:'s)?\s+(?:tone|sound(?:ed|s)?)")
 _PAIRS = ((_any(r"q\s?&\s?a"), _any(r"analysts?", "earnings", "call", "session")), (_any(r"analysts?"), _any(r"push(?:ed|ing)?\s?back")))
 # What else a "call" is: a date in the calendar, a central bank's press conference, an option. Each gives way to words said on a company's call.
-_DATE = _any(r"when(?:'s|\s+(?:is|are|was|were|will|does|do|did))", r"(?:what|which)\s+(?:time|date|day|companies)", r"how\s+(?:soon|long|many\s+days)", "yet", "calendar", r"scheduled?",
+_DATE = _any(r"when(?:'s|\s+(?:is|are|was|were|will|does|do|did))", r"(?:what|which)\s+(?:time|date|day|companies)", r"how\s+(?:soon|many\s+days)", "calendar", r"scheduled?",
              "tomorrow", r"next\s+(?:week|month)", "upcoming", r"next\s+(?:\S+\s+){0,2}(?:earnings|conference|results)", r"(?:call|earnings)\s+(?:date|time)s?", r"dates?\s+(?:of|for)")
-_NEAR = _any("today", "tonight", r"this\s+(?:week|month)")
+_NEAR = _any("yet", r"how\s+long", "today", "tonight", r"this\s+(?:week|month)")
 _BANK = _any("fomc", "fed", r"federal\s+reserve", "ecb", "boe", "boj", r"central\s+banks?", r"bank\s+of\s+(?:england|japan|canada)", "powell", "lagarde", "bailey", "ueda", "rba", "rbnz", "snb", "riksbank", r"reserve\s+bank")
 _OPTION = _any(r"options?", "gamma", r"puts?\s+(?:and|or|vs\.?)\s+calls?", r"calls?\s+(?:and|or|vs\.?)\s+puts?", r"(?:buy|sell)(?:ing)?\s+calls?", r"open\s+interest", r"implied\s+vol(?:atility)?",
                r"calls?\s+(?:prices?|volume|premiums?|side|spreads?|strikes?)", r"\d+\s+strikes?", r"strikes?\s+(?:prices?|(?:of|at)\s+\$?\d+)", r"(?:the|\d+)\s+delta\s+(?:of|on|for)")

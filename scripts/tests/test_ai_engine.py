@@ -1580,7 +1580,7 @@ for asked, want in (("When is the next earnings call of AAPL?", "earnings_filing
                     ("Earnings calls today", "earnings_filings"), ("Bank of England press conference transcript", None), ("Summarize Powell's prepared remarks", None), ("What is the last call price on AAPL 200?", None)):
     check((skills.match_playbook(asked) or (None,))[0] == want, f"not earnings_calls: {asked} ({(skills.match_playbook(asked) or (None,))[0]})")
 TAGGED_CALL = {"cards": [{"view": "earnings_transcript"}]}
-check(skills.match_playbook("Did they update guidance today?", TAGGED_CALL)[0] == skills.match_playbook("Summarize guidance changes", TAGGED_CALL)[0] == "earnings_calls" and skills.match_playbook("Summarize the 8-K guidance", TAGGED_CALL)[0] == "earnings_filings"
+check(skills.match_playbook("Did they update guidance today?", TAGGED_CALL)[0] == skills.match_playbook("Has guidance been raised yet?", TAGGED_CALL)[0] == skills.match_playbook("Summarize guidance changes", TAGGED_CALL)[0] == "earnings_calls" and skills.match_playbook("Summarize the 8-K guidance", TAGGED_CALL)[0] == "earnings_filings"
       and skills.match_playbook("When is the next earnings date?", TAGGED_CALL)[0] == skills.match_playbook("Earnings date?", TAGGED_CALL)[0] == skills.match_playbook("Any earnings calls today?", TAGGED_CALL)[0] == "earnings_filings",
       "guidance beside a tagged call is that call's, a filing or a date is not")
 for piece in ("q&a ", "call ", "analysts ", "what ", "last  "):       # the longest message taken: a step per word, not per pair of words
