@@ -927,6 +927,9 @@
       var tr = document.createElement("tr");
       view.cols.forEach(function (c) {
         var th = el("th", { class: (c.pin ? "pin " : "") + (c.type === "number" || (c.perRow && c.numHead) ? "n" : ""), title: c.tip || c.name }, c.name);
+        var hl = c.def && c.def.headerLink, hurl = hl && T.safeUrl(hl.url);          // a document behind the whole column
+        if (hurl) th.appendChild(el("a", { class: "th-link", href: hurl, target: "_blank", rel: "noopener noreferrer", title: hl.title || hurl,
+          onclick: function (ev) { ev.stopPropagation(); } }, hl.text + " ↗"));
         if (!view.transposed && !opts.noSort) {
           var activeSort = state.sortField === c.field && state.sortDir;
           th.setAttribute("aria-sort", activeSort ? (state.sortDir > 0 ? "ascending" : "descending") : "none");

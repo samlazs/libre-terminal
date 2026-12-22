@@ -20,7 +20,7 @@ import datetime as dt
 import re
 
 import composite as C
-from . import statement_fx
+from . import statement_filings, statement_fx
 
 STATEMENTS = ("income", "balance", "cash")
 PERIODS = ("annual", "quarter", "quarterly")
@@ -505,12 +505,12 @@ def _fx_kind(field):
 
 
 def view(symbol="AAPL", statement="income", period="annual", source="auto", limit=10, currency="reported"):
-    """The statement of financials(), as reported or shown in USD, EUR, GBP or JPY."""
+    """The statement of financials() with the report each column comes from, as reported or shown in USD, EUR, GBP or JPY."""
     ccy = str(currency or "reported").strip()
     ccy = "reported" if ccy.lower() == "reported" else ccy.upper()
     if ccy not in statement_fx.CHOICES:
         raise _bad(f"Choose a currency: {', '.join(statement_fx.CHOICES)}.")
-    out = financials(symbol, statement, period, source, limit)
+    out = statement_filings.attach(financials(symbol, statement, period, source, limit), C._syms(symbol, 1)[0])
     return out if ccy == "reported" else statement_fx.convert(out, ccy, _starts(out["results"], out["period"]), _fx_kind)
 
 

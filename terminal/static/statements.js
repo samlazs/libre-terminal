@@ -168,7 +168,7 @@
     net_change_in_cash_and_equivalents: "Net change in cash", effect_of_exchange_rate_changes: "Effect of exchange rates",
     income_tax_paid_supplemental_data: "Income taxes paid", interest_paid_supplemental_data: "Interest paid", increase_decrease_in_operating_capital: "Change in working capital"
   };
-  var KEYS = /^(period_ending|period_beginning|fiscal_period|fiscal_year|reported_currency|symbol|cik|filing_date|accepted_date|calendar_year|period|currency|form|url|link|date|accounting_standard|source_provider|period_label|is_ltm|ltm_formula|basis|taxonomy|presentation_currency|fx_note)$/;
+  var KEYS = /^(period_ending|period_beginning|fiscal_period|fiscal_year|reported_currency|symbol|cik|filing_date|accepted_date|calendar_year|period|currency|form|url|link|date|accounting_standard|source_provider|period_label|is_ltm|ltm_formula|basis|taxonomy|presentation_currency|fx_note|filing_url|filing_form)$/;
 
   function parse(spec) {
     var out = [], sec = null;
@@ -300,6 +300,14 @@
   };
   var PCT = { scale: 0, scaleUnit: "", formatterFn: "percent", decimalPlaces: 1, paren: false };
 
+  /** The report a column was first published in (never on LTM, which blends several). A later report may have restated the figures
+   *  shown, so it is called the original filing, not their source. */
+  function filingLink(r) {
+    if (!r.filing_url || /^LTM$/i.test(String(r.fiscal_period || ""))) return null;
+    return { text: "Original filing", url: r.filing_url, title: (r.filing_form ? r.filing_form + " " : "") + "for the period to " + String(r.period_ending).slice(0, 10) +
+      (r.filing_date ? ", filed " + String(r.filing_date).slice(0, 10) : "") + " (SEC EDGAR). The figures in this column may include later restatements." };
+  }
+
   /** One money unit for the whole statement, chosen from its largest figure. */
   T.statementUnit = function (maxAbs) {
     if (maxAbs >= 1e9) return { scale: 1e6, dp: 0, label: "mn" };
@@ -371,7 +379,7 @@
     var unitText = show === "common" ? baseName : show === "yoy" ? "YoY %"
       : (ccy ? ccy + " " : "") + (unit.label || "units") + (ccy ? "" : " (reporting currency)");
     var cols = [{ field: "line", headerName: unitText, pinned: "left", cellDataType: "text" }].concat(periods.map(function (p, j) {
-      return { field: "p" + j, headerName: p.label, headerTooltip: p.tip, cellDataType: "number", paren: true,
+      return { field: "p" + j, headerName: p.label, headerTooltip: p.tip, cellDataType: "number", paren: true, headerLink: filingLink(p.row),
         scale: unit.scale === 1 ? 0 : unit.scale, scaleUnit: "", decimalPlaces: unit.dp };
     }));
     // the period switch: Annual / Quarterly (and TTM where the source has it), from the card's own period options
