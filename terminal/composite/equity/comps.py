@@ -384,7 +384,7 @@ def _peer_reasons(sym):
             if missing := C._PARTIAL_NOTES.get():         # an outage, not a company without peers
                 raise C.CompositeError(f"No peers for {sym} yet: no answer from {', '.join(missing)}. Try again, or press Peers "
                                        "on the card to type them.")
-            raise C.CompositeError(f"No peers found for {sym}. Press Peers on the card to type them.")
+            raise C.CompositeError(f"{NO_PEERS} {sym}. Press Peers on the card to type them.")
         return reasons
     return _complete_day(C.disk_name("peer_reasons_v3_", sym), run)
 
@@ -624,6 +624,7 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
     return out
 
 
+NO_PEERS = "No peers found for"
 PEER_STATS = (("median", "Peer median"), ("trimmed", "Peer trimmed mean (20%)"), ("mean", "Peer mean"), ("high", "Peer high"),
               ("low", "Peer low"))
 TRIM = 0.2                                            # share of the values left out at each end for the trimmed mean

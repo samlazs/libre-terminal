@@ -36,6 +36,7 @@ SAME = 0.05                         # two statements that give one line may diff
 EPS_OFF = 0.10                      # reported EPS against net income / shares: beyond it the EPS is on other shares
 SHARE_STEP = math.log(1.35)         # most the share count may move in a period besides a split
 LONG_ONLY = "The balance sheets name no short-term debt: debt is the long-term debt they give."
+NO_LTM = "The last twelve months cannot be put together from the interim statements the source has."
 LINE = 0.02                         # two debt lines closer than this are one line given twice
 DEBT_TAGS = {"whole": "LongTermDebt", "later": "LongTermDebtNoncurrent", "due": "DebtCurrent", "leased": "LongTermDebtAndCapitalLeaseObligations"}        # the filing's own lines that settle the standard ones
 SPLIT = 1.2                         # smaller steps in Yahoo's list are spin-offs and stock dividends, which past figures are not restated for
@@ -389,6 +390,11 @@ def columns(st, period):
     return out
 
 
+def no_ltm(st, cols):
+    """Are there interim statements newer than the fiscal year, and no column of the last twelve months from them?"""
+    return not any(c["key"] == "LTM" for c in cols) and max((r["period_ending"] for r in st.interim["income"]), default="") > st.years[0]
+
+
 def _debt_tags(sym, st):
     """The filing's own debt lines by day (sec_debt); None when one did not answer: then no debt is worked out."""
     if st.provider != "sec" or st.standard == "IFRS":
@@ -442,8 +448,8 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     notes = []
     if any(c["bal"].get("long_only") for c in cols) and rules.invested_capital_means_something(kind):
         notes.append(LONG_ONLY)
-    if not any(c["key"] == "LTM" for c in cols) and st.interim["income"] and max(r["period_ending"] for r in st.interim["income"]) > st.years[0]:
-        notes.append("The last twelve months cannot be put together from the interim statements the source has.")
+    if no_ltm(st, cols):
+        notes.append(NO_LTM)
     if per and any(f not in (None, 1.0) for f in per.factors.values()):
         notes.append("Per-share figures from before a stock split are restated on the shares of the latest period shown.")
     return got, st, cols, notes

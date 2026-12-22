@@ -13,7 +13,8 @@ band of that window and today's percentile.
 - Market cap = close x shares; EV = market cap + debt - cash; EBITDA = operating income + depreciation & amortization.
   Earnings, EBITDA or book value <= 0: no multiple (a gap), never a negative one. Banks: P/E and P/B only.
 - Current peer median: the same multiple today of the peers Comparable companies picks (Yahoo Finance trailing figures), one level
-  across the chart. It says where peers trade now, never where they traded in the past. Three peers with a figure at least.
+  across the chart. It says where peers trade now, never where they traded in the past. Three peers with a figure at least. The
+  company's own multiple on that same basis stands beside it, as the chart's line can be on another one (yearly statements).
 /x/roic_dupont: per fiscal year, ROE = net margin x asset turnover x equity multiplier and ROIC = NOPAT /
   (debt + equity - cash), over the average of the balances at the start and the end of the year, NOPAT = operating income x (1 - tax rate), tax rate = tax expense / pre-tax income
   clipped to [0, 35%] (0 when pre-tax income <= 0). Same statements and same figures as the ratio engine (composite/equity/ratios.py). A line the
@@ -22,6 +23,7 @@ band of that window and today's percentile.
 
 import bisect
 import datetime as dt
+import logging
 
 import composite as C
 
@@ -751,41 +753,50 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
     return out
 
 
+log = logging.getLogger("terminal.valuation")
 PEER_MIN = 3
-PEER_WAIT = 25.0                        # seconds the chart waits for its peers once its own line is ready
+PEER_WAIT = 10.0                        # seconds the chart waits for its peers once its own line is ready
 PEER_FIELDS = ("pe", "ev_ebitda", "ev_sales", "pb")        # P/S: Comparable companies has none
 
 
 def peer_median(sym, measure):
-    """(median, the peers that have the multiple, sources, what did not answer) from Comparable companies."""
+    """(median, the peers that have the multiple, the company's own on the same basis, sources, what did not answer) from
+    Comparable companies, whose peers and figures these are (no ceiling: a median does not need one)."""
     from composite.core.cache import Partial, _collect
-    got = _collect(lambda: C.comps(symbol=sym))          # what it says about single peers' figures stays on its own card
+    token = C._SWR_NOTES.set([])                         # the age of its saved copies, and what it says about single peers, stay on its own card
+    try:
+        got = _collect(lambda: C.comps(symbol=sym))
+    finally:
+        C._SWR_NOTES.reset(token)
     lacking = got.missing if isinstance(got, Partial) else []
     got = got.value if isinstance(got, Partial) else got
     peers = [(r["symbol"], v) for r in got["results"] if r.get("symbol") and not r.get("_hl") and not r.get("_pin")
-             and (v := C.num(r.get(measure))) is not None and 0 < v <= MAX_MULT[measure]]
-    return quantile(sorted(v for _, v in peers), 0.5), [s for s, _ in peers], got.get("sources") or [C.src("Yahoo Finance", "peer multiples", C.YAHOO_URL)], lacking
+             and (v := C.num(r.get(measure))) is not None and v > 0]
+    own = next((C.num(r.get(measure)) for r in got["results"] if r.get("_hl")), None)
+    return quantile(sorted(v for _, v in peers), 0.5), [s for s, _ in peers], own, got.get("sources") or [C.src("Yahoo Finance", "peer multiples", C.YAHOO_URL)], lacking
 
 
-def with_peers(out, measure, found, day):
+def with_peers(out, sym, measure, found, day):
     """The answer of bands() with the current peer median, or with the reason why there is none."""
-    med, peers, sources, lacking = found
+    med, peers, own, sources, lacking = found
     label = MEASURES[measure]
     if lacking:
         C.note_partial([f"{x} (current peer median)" for x in lacking])
     if len(peers) < PEER_MIN:
         return dict(out, notes=list(out.get("notes") or []) + [f"No current peer median: {len(peers)} of the peers {'has' if len(peers) == 1 else 'have'} a {label} ({PEER_MIN} needed)."])
     xs = out["data"][-1]["x"]
-    line = {"type": "scatter", "mode": "lines", "name": f"Current peer median  {med:.1f}x (N={len(peers)})", "x": xs, "y": [round(med, 3)] * len(xs),
+    line = {"type": "scatter", "mode": "lines", "name": f"Current peer median  {med:.1f}x (N={len(peers)}{f'; {sym} {own:.1f}x' if own else ''})", "x": xs, "y": [round(med, 3)] * len(xs),
             "line": {"width": 1.5, "dash": "longdash", "color": C.PALETTE[3]}, "hoverinfo": "skip"}
     note = (f"Current peer median: {med:.1f}x, the median {label} of {len(peers)} peers ({', '.join(peers)}), trailing figures as Yahoo Finance gave them on {day}. "
+            + (f"On that basis {sym} is at {own:.1f}x. " if own else "") +
             "One level drawn across the window, not a history of the peers.")
     return dict(out, data=out["data"] + [line], notes=list(out.get("notes") or []) + [note], sources=C.uniq_sources(list(out["sources"]) + sources),
-                summary=dict(out["summary"], peer_median=round(med, 3), peer_n=len(peers), peer_date=day))
+                summary=dict(out["summary"], peer_median=round(med, 3), peer_n=len(peers), peer_date=day, own_on_peer_basis=own and round(own, 3)))
 
 
 def bands_view(symbol="AAPL", measure="pe", years="5", **_):
     """bands() and, beside it, the current median of the company's peers. The peers never hold back or fail the chart."""
+    from composite.equity.comps import NO_PEERS
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
     m = measure if measure in MEASURES else "pe"
     ex = C.cf.ThreadPoolExecutor(max_workers=1)
@@ -801,9 +812,15 @@ def bands_view(symbol="AAPL", measure="pe", years="5", **_):
             C.note_partial(["the current peer median (still being collected)"])
             return out
         except C.CompositeError as e:
+            if C.kind_of(e) in ("not_covered", "input") or NO_PEERS in str(e):
+                return dict(out, notes=list(out.get("notes") or []) + ["No current peer median: Comparable companies finds no peers."])
             C.partial_from(e, "the current peer median (Comparable companies)")
             return out
-        return with_peers(out, m, found, C._today().isoformat())
+        except Exception:  # noqa: BLE001 - a fault in the peers is no reason to lose the chart
+            log.exception("peer median of %s", sym)
+            C.note_partial(["the current peer median (Comparable companies)"])
+            return out
+        return with_peers(out, sym, m, found, C._today().isoformat())
     finally:
         ex.shutdown(wait=False)
 

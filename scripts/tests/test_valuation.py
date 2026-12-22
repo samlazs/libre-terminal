@@ -7,6 +7,7 @@ from _common import check, done
 
 import composite as c
 import valuation as v
+from composite.equity.comps import NO_PEERS
 
 D = dt.date
 # a figure counts from its filing date, or from the form's deadline when a later filing carries it as a comparative
@@ -696,7 +697,7 @@ finally:
 
 # ---------------------------------------------------------------- the current peer median beside the company's own multiple
 def peer_rows(measure, *vals):
-    return {"results": [{"symbol": "TSTP", "_hl": True, measure: 999.0}] + [{"symbol": f"P{i}", measure: x} for i, x in enumerate(vals)]
+    return {"results": [{"symbol": "TSTP", "_hl": True, measure: 12.0}] + [{"symbol": f"P{i}", measure: x} for i, x in enumerate(vals)]
             + [{"symbol": "", "name": "Median", "_pin": True, "_stat": "median", measure: 500.0}], "sources": [c.src("Yahoo Finance", "peers", c.YAHOO_URL)]}
 
 
@@ -713,13 +714,14 @@ try:
 
     def said_of(out):
         return " ".join(out.get("notes") or [])
-    # peers 10, 30, 20 and 40 (median 25); one with a loss, one without a figure, one past the cap: not counted
-    out = ask(peer_rows("pe", 10.0, 30.0, 20.0, 40.0, -5.0, None, 251.0))
+    # peers 10, 30, 20 and 2112 (median 25, as on Comparable companies: no ceiling); one with a loss, one without a figure: not counted
+    out = ask(peer_rows("pe", 10.0, 30.0, 20.0, 2112.0, -5.0, None))
     line = out["data"][-1]
     check((out["summary"]["peer_median"], out["summary"]["peer_n"]) == (25.0, 4) and set(line["y"]) == {25.0} and len(line["x"]) == 10,
           f"median of the peers with a multiple, without the company itself and the summary rows ({out['summary']})")
     check("dash" in line["line"] and "N=4" in line["name"] and line["name"].startswith("Current peer median") and out["summary"]["peer_date"] == c._today().isoformat()
           and all(w in said_of(out) for w in ("P0, P1, P2, P3", c._today().isoformat(), "Yahoo Finance", "not a history")), f"dashed, with its number, date and basis ({line['name']}, {said_of(out)})")
+    check("TSTP 12.0x" in line["name"] and "On that basis TSTP is at 12.0x" in said_of(out) and out["summary"]["own_on_peer_basis"] == 12.0, "the company's own multiple on the peers' basis beside the median")
     check(out["summary"]["current"] == 10.0 and out["status"] == "ok" and out["as_of"] == "2026-01-10", "the company's own line, status and date are as before")
     out = ask(peer_rows("pe", 10.0, 30.0, None))
     check(len(out["data"]) == 4 and "peer_median" not in out["summary"] and "2 of the peers have a P/E" in said_of(out) and out["status"] == "ok", f"two peers: no line, said ({said_of(out)})")
@@ -731,6 +733,22 @@ try:
         raise c.CompositeError("HTTP 500 from http://127.0.0.1:6900/x", kind="upstream")
     out = ask(down)
     check(len(out["data"]) == 4 and out["status"] == "partial" and "peer median" in said_of(out) and "http" not in said_of(out), f"peers down: the chart stands, partial ({said_of(out)})")
+
+    def broken(symbol, **_):
+        raise KeyError("pe")
+    out = ask(broken)
+    check(len(out["data"]) == 4 and out["status"] == "partial", "a fault in the peers does not lose the chart")
+
+    def alone(symbol, **_):
+        raise c.CompositeError(f"{NO_PEERS} TSTP. Press Peers on the card to type them.")
+    out = ask(alone)
+    check(len(out["data"]) == 4 and out["status"] == "ok" and "finds no peers" in said_of(out), f"no peers: said, and nothing is missing ({said_of(out)})")
+
+    def aged(symbol, **_):
+        c._SWR_NOTES.get().append(1.0)
+        return peer_rows("pe", 10.0, 20.0, 30.0)
+    out = ask(aged)
+    check(out["summary"]["peer_n"] == 3 and "Cached" not in said_of(out), "the age of the peers' saved copies is not taken for the chart's")
 
     def some(symbol, **_):
         c.note_partial(["Yahoo Finance key metrics"])

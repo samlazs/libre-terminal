@@ -47,7 +47,7 @@ def row(col, cash, shares, shares0, lender):
     sbc, fcf = C.num((cash or {}).get(LINES["sbc"])), None if lender else now.get("fcf")
     paid = None if buy is None and div is None else (buy or 0.0) + (div or 0.0)
     out = {"buybacks": buy, "dividends": div, "fcf": fcf, "sbc": sbc, "shares": shares}
-    out = {k: None if v is None else round(v / MN, 1) for k, v in out.items()}
+    out = {k: None if v is None else round(v / MN, 3) for k, v in out.items()}
     ratios = {"returned_fcf": _pct(paid, fcf), "sbc_revenue": _pct(sbc, now.get("revenue")), "sbc_fcf": _pct(sbc, fcf), "shares_yoy": _change(shares, shares0)}
     return {"period": "LTM" if col["key"] == "LTM" else "FY", "period_ending": col["end"], **out, **{k: None if v is None else round(v, 2) for k, v in ratios.items()}}
 
@@ -88,8 +88,9 @@ def capital_alloc(symbol="AAPL", **_):
     if not any(r[k] is not None for r in rows for k in ("buybacks", "dividends", "sbc", "shares")):
         raise C.CompositeError(f"The SEC statements of {sym} give no buybacks, dividends, stock-based compensation or diluted shares.", kind="not_covered")
     ccy = got["currency"]
-    return {"results": rows, "currency": ccy, "as_of": rows[0]["period_ending"], "sources": static_sources("capital_alloc", {}),
-            "notes": notes_of(rows, lender, per and any(f not in (None, 1.0) for f in per.factors.values())),
+    split = bool(per) and any(f not in (None, 1.0) for f in per.factors.values())
+    return {"results": rows, "currency": ccy, "as_of": rows[0]["period_ending"], "sources": [F.SEC_SRC] + ([C.src("Yahoo Finance", "stock splits", C.YAHOO_URL)] if split else []),
+            "notes": ([R.NO_LTM] if R.no_ltm(st, cols) else []) + notes_of(rows, lender, split),
             "convention": f"{sym} · SEC EDGAR statements · amounts in millions of {ccy}, shares in millions · buybacks before share issuance · shares: diluted average, "
                           "their change net of shares issued"}
 

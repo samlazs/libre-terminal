@@ -72,10 +72,16 @@ check(all(r["dividends"] is None for r in out["results"]) and any("No line for d
 check(any("at or below zero" in n for n in out["notes"]) and any("holds the other one only" in n for n in out["notes"]), f"blank ratios and one-sided payouts are said ({out['notes']})")
 check(fy25["shares_yoy"] == round((10 / 11 - 1) * 100, 2), "change on the year before")
 
+out = run("GAPQ", *years, quarters=(q_inc[:2], q_cash[:2]))
+check(out["results"][0]["period_ending"] == "2025-12-31" and out["notes"][0].startswith("The last twelve months cannot be put together"), f"newer quarters that do not make a year: said ({out['notes']})")
+small = run("TINY", [inc("2025-12-31", 5, 2)], [cash("2025-12-31", 2, 1, 0.04, None, 0.01)])["results"][0]
+check((small["buybacks"], small["sbc"]) == (0.04, 0.01), f"a small amount is not rounded to zero ({small})")
+
 # ---------------------------------------------------------------- a stock split is no dilution; without the splits no change across it
 nv = [inc("2025-01-26", 130, 24804), inc("2024-01-28", 61, 24940), inc("2023-01-29", 27, 2507)], [cash(e, 60, 3, 30, 1, 5) for e in ("2025-01-26", "2024-01-28", "2023-01-29")]
 out = run("NVDA", *nv, splits=[("2024-06-10", 10.0)])
 check([r["shares"] for r in out["results"]] == [24804.0, 24940.0, 25070.0] and out["results"][1]["shares_yoy"] == -0.52 and any("stock split" in n for n in out["notes"]), f"10-for-1 taken out ({out['results']})")
+check([s["name"] for s in out["sources"]] == ["SEC", "Yahoo Finance"], "the source of the splits is named")
 out = run("NVDA", *nv, splits=C.CompositeError("down", kind="upstream"))
 check(out["status"] == "partial" and out["results"][1]["shares_yoy"] is None and out["results"][0]["shares_yoy"] == -0.55, f"splits did not answer: the change across the jump is blank and the answer partial ({out['results']})")
 
