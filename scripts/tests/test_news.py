@@ -154,6 +154,9 @@ check(news._publisher_tier("", "https://www.tikr.com/news/story") == 4, "an unat
 check(not news.rank(apple, [it(t, "Yahoo Finance", 3, 2) for t in ("Apple Inc. (AAPL) Options Chain - Yahoo Finance",
                       "AAPL270219C00014000 Interactive Stock Chart | AAPL Feb 2027 14.000 call Stock")], now=NOW),
       "an option quote page cannot count towards the direct story threshold")
+_retired = "TM · Notice Concerning Retirement of Treasury Shares · Form 6-K"
+check(len(news.rank(news.equity_subject("TM"), [it(_retired, "SEC", 1, 1, "sec_8k")], now=NOW)) == 1 and not news.rank(news.equity_subject("TM"), [it("TM: should you buy now?", "SEC", 1, 1)], now=NOW),
+      "a company's filing is never dropped as an opinion")
 check(news.rank(news.equity_subject("ON"), [it("ON files Form 8-K: results", "SEC", 1, 1, "sec_8k")], now=NOW),
       "a verified issuer filing survives the ambiguous symbol filter")
 for mode in ("top", "monitor"):
@@ -250,7 +253,7 @@ for row, want in (({"items": "1.01,2.03,9.01"}, "CORZ · Material agreement and 
                    "CORZ · Results of operations (earnings release), officers or directors changed and other events · 8-K/A Items 2.02, 5.02, 8.01"),
                   ({"items": "1.05"}, "CORZ · Cybersecurity incident · 8-K Item 1.05"), ({"items": "6.06"}, "CORZ · Item 6.06 · 8-K Item 6.06"), ({"items": "9.01"}, "CORZ · Current report · 8-K")):
     check(news.filing_title("CORZ", row) == want, f"{row}: {news.filing_title('CORZ', row)}")
-for _desc in ("6-K", "FORM 6-K", "REPORT OF FOREIGN PRIVATE ISSUER", "BATCH FILING", "RDY0965_6K", "MATERIAL FACT", "REPORT", None):
+for _desc in ("6-K", "FORM 6-K", "REPORT OF FOREIGN PRIVATE ISSUER", "BATCH FILING", "RDY0965_6K", "MATERIAL FACT", "REPORT", "PRIMARY DOCUMENT", "IRSA1QFY27", None):
     check(keydev.described_6k({"primary_doc_description": _desc}) is None, f"a description that says nothing: {_desc}")
 check(news.materiality(news.filing_title("X", {"items": "3.02"}))[1] == [], "an unregistered share issue is not taken for results")
 check("results" in news.materiality(news.filing_title("CORZ", {"items": "2.02"}))[1] and news_rank.classify(news.filing_title("CORZ", {"items": "1.01"}), [], "sec_8k", False)[0] == "Filing", "an earnings 8-K still ranks as results")
@@ -286,7 +289,14 @@ for body, want in ((("EXHIBITS", "Exhibit 99.1 – Interim Report for Fiscal Yea
                    (("Table of Contents", "QUARTERLY BUSINESS REPORT", "(From January 1, 2026 to September 30, 2026)") + SIGNED, "QUARTERLY BUSINESS REPORT"),
                    (("TELE EXAMPLE S.A.", "Publicly Held Company", "Corporate Taxpayer’s ID (CNPJ) 02.558.157/0001-62", "NOTICE TO SHAREHOLDERS", "DATE OF PAYMENT OF INTEREST ON CAPITAL") + SIGNED, "DATE OF PAYMENT OF INTEREST ON CAPITAL"),
                    (("BUENOS AIRES, December 9, 2026", "Issuer Companies Sub-Department", "25 de Mayo 175 City of Example", "Dear Sirs:", "I am writing to you in my capacity as Head of Market Relations of the Company.") + SIGNED, None),
-                   (("EXHIBIT INDEX", "99.1", "Press Release", "Entry into a Material Definitive Agreement") + SIGNED, "Entry into a Material Definitive Agreement"),
+                   (("Example Company", "Example is submitting this current report on Form 6-K to announce an impairment in relation to its", "investment in a new terminal.", "99.1", "Press release dated December 16, 2026") + SIGNED, "An impairment in relation to its investment in a new terminal"),
+                   (("1077 WV Amsterdam – The Netherlands", "Example Company Limited", "Securities registered pursuant to Section 12(b) of the Act: None", "Description of Document", "Example's Third Quarter Results 2026") + SIGNED, "Example's Third Quarter Results 2026"),
+                   (("Notice of Failure to Satisfy Continued Listing Rules", "On September 23, 2026 the Company issued a press release announcing that it had received the notice. A copy is attached.", "99.1", "Press release dated September 23, 2026") + SIGNED, "Notice of Failure to Satisfy Continued Listing Rules"),
+                   (SIGNED + ("Statement Regarding the Unauthorized Access of Employee Data", "Example has found that some of our current and former employee data was made available on an external website without authorization, and " + "has " * 20), "Statement Regarding the Unauthorized Access of Employee Data"),
+                   (("Announcement of Completion of Merger with Acme", "Mexico City, October 20, 2026 — Example announced today the completion.") + SIGNED, "Announcement of Completion of Merger with Acme"),
+                   (("On December 14, 2026, Example issued a press release entitled “Example’ LayerBio Doses First Patient in Trial”.", "99.1", "Press Release dated December 14, 2026") + SIGNED, "Example’ LayerBio Doses First Patient in Trial"),
+                   (("Example reports a 4.0% increase", "in August 2026 passenger traffic", "Mexico City, September 4, 2026—Example reports.") + SIGNED, "Example reports a 4.0% increase in August 2026 passenger traffic"),
+                   (("Entry into a Material Definitive Agreement", "EXHIBIT INDEX", "99.1", "Press Release") + SIGNED, "Entry into a Material Definitive Agreement"),
                    (SIGNED, None)):
     check(keydev.headline_6k(six_k(*body)) == want, f"6-K {want}: {keydev.headline_6k(six_k(*body))}")
 check(keydev.headline_6k(b"<html><body>Site maintenance: we will be back soon</body></html>") is None, "a page that is no 6-K names nothing")
