@@ -53,7 +53,7 @@
   T.transcript = function (host, opts) {
     var env = opts.env, keep = opts.keep, rows = env.results || [], call = env.call || {};
     var which = (env.symbol || opts.symbol) + " " + call.key;             // companies report the same quarter on the same day
-    if (keep.call !== which) { keep.call = which; keep.speaker = ""; keep.top = 0; }
+    if (keep.call !== which) { keep.call = which; keep.speaker = keep.part = ""; keep.top = 0; }
     var parts = ["Prepared remarks", "Q&A"].filter(function (p) { return rows.some(function (r) { return r.section === p; }); });
     if (parts.length < 2) keep.part = "";
     var bar = el("div", { class: "tr-bar" }), list = el("div", { class: "tr-list", tabindex: "0" }), hits = [], at = -1, shown = rows;

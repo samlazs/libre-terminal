@@ -4677,8 +4677,8 @@ window.__fcPromise = (async function (T) {
       var tab = Array.prototype.filter.call(host.querySelectorAll(".ptabs button"), function (b) { return b.textContent === "Q&A"; })[0];
       tab.focus(); tab.click();
       ok(document.activeElement === tab && tab.getAttribute("aria-pressed") === "true", "the part pressed keeps the focus"); click("All");
-      keep.speaker = "Ada Chief"; open(Object.assign({}, yahoo, { symbol: "OTH" }));
-      ok(!keep.speaker && speech().length === 5, "a speaker does not follow to another company with the same quarter and day");
+      keep.speaker = "Ada Chief"; keep.part = "Q&A"; open(Object.assign({}, yahoo, { symbol: "OTH" }));
+      ok(!keep.speaker && !keep.part && speech().length === 5, "a speaker or a part does not follow to another company with the same quarter and day");
 
       view = open(archive);
       ok(!keep.speaker && !host.querySelector(".ptabs") && !host.querySelector("time") && host.querySelector(".tr-src").textContent === "DefeatBeta" && /Speaker not named/.test(host.textContent),
@@ -4698,7 +4698,7 @@ window.__fcPromise = (async function (T) {
     stage.style.cssText = "position:fixed;left:0;top:0;width:900px;height:500px";
     document.body.appendChild(stage);
     var it = { uid: "tr-1", widgetId: "x_earnings_transcript", backend: "x", params: { symbol: "TST" }, groups: ["Report"] }, prefs = [];
-    var def = { widgetId: "x_earnings_transcript", name: "Earnings call transcript", type: "table", endpoint: "/x/earnings_transcript", reader: "transcript", dynamicSource: true, source: ["Yahoo Finance"],
+    var def = { widgetId: "x_earnings_transcript", name: "Earnings call transcript", type: "table", endpoint: "/x/earnings_transcript", reader: "transcript", dynamicSource: true, source: ["Yahoo Finance"], refetchInterval: 3600000,
       data: { dataKey: "results" }, params: [{ paramName: "symbol", type: "text", value: "AAPL" }, { paramName: "report", type: "text", value: "" }] };
     var ctx = { item: it, def: def, backend: { id: "x", url: "", name: "x" }, scroller: document.body, groupOf: function (_, n) { return n === "report" ? report : null; }, groupsOf: function () { return [report]; },
       setGroup: function () {}, broadcast: function () {}, relayout: function () {}, onChange: function () { throw new Error("a pick is not an edit"); }, onRemove: function () {},
@@ -4709,7 +4709,10 @@ window.__fcPromise = (async function (T) {
       return { ok: status === 200, status: status, headers: new Headers(), text: async function () { return JSON.stringify(answer); } };
     };
     async function until(fn) { for (var i = 0; i < 100 && !fn(); i++) await new Promise(function (r) { setTimeout(r, 20); }); return fn(); }
-    var card = T.widget(ctx);
+    var hourly = null, every = window.setInterval;
+    window.setInterval = function (fn, ms) { if (ms === 3600000) { hourly = fn; return 0; } return every.apply(window, arguments); };
+    try { var card = T.widget(ctx); } finally { window.setInterval = every; }
+    async function hour() { var n = asked.length; hourly(); await until(function () { return asked.length > n; }); await new Promise(function (r) { setTimeout(r, 60); }); }
     function choose(i) { card.node.querySelector(".tr-bar .dd-btn").click(); document.querySelectorAll("#pop-root .opt")[i].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); }
     try {
       card.node.classList.add("max");
@@ -4723,7 +4726,21 @@ window.__fcPromise = (async function (T) {
       answer = yahoo;
       choose(0);
       ok(await until(function () { return /Welcome/.test(card.node.textContent); }) && prefs[1].call === "2026Q4 2026-11-02" && asked[2] === "2026Q4 2026-11-02", "any call of the list can be picked, of two on one day too");
+      var turn = card.node.querySelector(".tr-turn"), warned = function () { return /Auto-refresh failed/.test(card.node.textContent); };
+      status = 500; await hour(); await hour();
+      ok(warned() && card.node.querySelector(".tr-turn") === turn, "an hourly refresh that fails says so and leaves the page");
+      status = 200; await hour();
+      ok(!warned() && card.node.querySelector(".tr-turn") === turn, "the next one that works takes the warning away, not the page");
+      answer = archive; choose(2);
+      await until(function () { return /Bye/.test(card.node.textContent); });
+      answer = Object.assign({}, archive, { quarters: ["2027Q1 2027-02-01"].concat(archive.quarters) }); await hour();
+      ok(/Bye/.test(card.node.textContent) && it.call.call === "2026Q2 2026-04-30" && asked[asked.length - 1] === "2026Q2 2026-04-30", "a newer call found by the hourly refresh does not take away the call being read");
+      var plain = ctx.setPref;                         // in the Agent Workspace a preference draws the card again at once
+      ctx.setPref = function (item, k, v) { plain(item, k, v); card.rerender(); };
       report.value = "2026-04-30"; answer = archive; card.refresh(true);
+      ok(await until(function () { return it.call === null; }) && card.node.querySelectorAll(".tr").length === 1, "one reader in the card");
+      ctx.setPref = plain; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q4 2026-11-02" };
+      card.refresh(true);
       ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");
       ok(it.call === null, "which ends the pick");
       report.value = ""; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q2 2026-04-30" }; asked.length = 0;

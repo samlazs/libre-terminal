@@ -1719,15 +1719,19 @@
       else if (capNote() && item.flip == null) tv.setFilter("");   // repaint so the footer can say the result was capped
       if (!tv.baseRows.length) { message("info", noData()); tv = null; }
     }
+    /** Ends a picked call when another report was picked for the tab since, or when there is a call newer than any at the time of
+     *  the pick: true then, the answer is not the one to show. Never on the hourly refresh: the call is being read. */
+    function pickOver(env) {
+      function days(k) { return (/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]; }
+      var asked = String(cur("report") || ""), pick = item.call;
+      if (!pick) return false;
+      var newer = eff().report === pick.call && !asked && days((env.quarters || [])[0]) > days(pick.newest);
+      if (newer || pick.symbol === String(eff().symbol || "").toUpperCase() && pick.report !== asked) pref("call", null);
+      return newer;
+    }
     /** One earnings call to read: the picker, the search and the speakers are the reader's own (transcript.js). */
     function renderTranscript(env) {
-      var newest = (env.quarters || [])[0] || "", asked = String(cur("report") || ""), pick = item.call;
-      function days(k) { return (/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]; }
-      if (pick && pick.symbol === String(eff().symbol || "").toUpperCase() && pick.report !== asked) pref("call", null);     // another report was picked for the tab since
-      if (pick && eff().report === pick.call && !asked && days(newest) > days(pick.newest)) {     // a call newer than any when this one was picked
-        pref("call", null);
-        return refresh(false);
-      }
+      var newest = (env.quarters || [])[0] || "", asked = String(cur("report") || "");
       var view = T.transcript(body, { env: env, symbol: env.symbol || eff().symbol, keep: reading,
         onPick: function (v) {
           pref("call", !v ? null : { symbol: String(eff().symbol || "").toUpperCase(), report: asked, call: v, newest: newest });
@@ -2179,13 +2183,19 @@
         if (ctx.backend.id === "x" && json && Array.isArray(json.results)) json.results.forEach(function (r) { if (r && r.symbol && r.name) T.sec.learn(r.symbol, r.name); });   // names for recent tickers
         if (json == null) { drawTools(); clearFoot(); return message("info", noData(), sibsHint()); }
         if (unchanged) return stamp(stampInfo);
+        if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(false);
         renderData();
       } catch (e) {
         if (e && e.name === "AbortError") return;
         if (my !== seq || !alive) return;
         if (!quiet && e && Array.isArray(e.sources) && e.sources.length) { answerSources = e.sources; paintSource(); }
         var msg = e && e.message || String(e);
-        if (quiet) { stamp(Object.assign({}, stampInfo, { warn: ["Auto-refresh failed: showing the previous data"].concat(stampInfo.warn || []) })); return; }
+        if (quiet) {
+          var clean = stampInfo;                       // what the next refresh that works puts back
+          stamp(Object.assign({}, clean, { warn: ["Auto-refresh failed: showing the previous data"].concat(clean.warn || []) }));
+          stampInfo = clean;
+          return;
+        }
         if (def.widgetId === "ustreasury_award_info_us_treasury_obb" && e.status === 400) {
           clearFoot(); return message("info", "USAspending rejected this award summary (400).", "Use Award detail for the same ID or pick another award.");
         }
