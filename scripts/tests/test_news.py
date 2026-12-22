@@ -296,6 +296,10 @@ for body, want in ((("EXHIBITS", "Exhibit 99.1 – Interim Report for Fiscal Yea
                    (("Announcement of Completion of Merger with Acme", "Mexico City, October 20, 2026 — Example announced today the completion.") + SIGNED, "Announcement of Completion of Merger with Acme"),
                    (("On December 14, 2026, Example issued a press release entitled “Example’ LayerBio Doses First Patient in Trial”.", "99.1", "Press Release dated December 14, 2026") + SIGNED, "Example’ LayerBio Doses First Patient in Trial"),
                    (("Example reports a 4.0% increase", "in August 2026 passenger traffic", "Mexico City, September 4, 2026—Example reports.") + SIGNED, "Example reports a 4.0% increase in August 2026 passenger traffic"),
+                   (("EXHIBIT INDEX", "99.1", "Press Release", "Entry into a Material Definitive Agreement") + SIGNED, "Entry into a Material Definitive Agreement"),
+                   (("EXHIBIT INDEX", "99.1", "Press Release Dated November 16, 2026", "Example Resources Limited Enters into Agreement to Acquire Another Energy Ltd.") + SIGNED, "Example Resources Limited Enters into Agreement to Acquire Another Energy Ltd"),
+                   (("Example Group N.V. (“Example”) is providing the following update:", "On October 1, 2026, the Executive Chairperson resigned from the board.") + SIGNED, "On October 1, 2026, the Executive Chairperson resigned from the board"),
+                   (("99.1", "Press Release dated October 1, 2026", "See the Exhibit Index hereto.") + SIGNED, "Press Release dated October 1, 2026"),
                    (("Entry into a Material Definitive Agreement", "EXHIBIT INDEX", "99.1", "Press Release") + SIGNED, "Entry into a Material Definitive Agreement"),
                    (SIGNED, None)):
     check(keydev.headline_6k(six_k(*body)) == want, f"6-K {want}: {keydev.headline_6k(six_k(*body))}")

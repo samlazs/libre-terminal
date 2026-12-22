@@ -121,7 +121,7 @@ def _main_first():
 def _main_ticker(tickers, cik):
     """The common stock among a company's tickers: the search lists them by name, a note (PFH) before the shares (PRU). The one the others are made
     from (TAVI of TAVIR, TAVIU), else the first in the SEC's own list; None when that list cannot be read."""
-    failed = next((t for t in tickers if len(t) == 5 and t.endswith("Q")), None)            # a fifth letter Q: the shares since a bankruptcy filing
+    failed = next((t for t in tickers if len(t) == 5 and t[4] == "Q" and t[:4] in tickers), None)      # CRMTQ beside CRMT: the shares since a bankruptcy filing
     if failed:
         return failed
     stem = min(tickers, key=len)

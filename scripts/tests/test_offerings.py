@@ -122,6 +122,7 @@ check(shown_ticker(["PRUDENTIAL FINANCIAL INC  (PFH, PRH, PRS, PRU)  (CIK 000113
       "the shares, not the listed notes that come first by name")
 check(shown_ticker(["Tavia Acquisition Corp.  (TAVI, TAVIR, TAVIU)  (CIK 0000000088)"]) == ("TAVI", 0) and shown_ticker(["Solo  (SOLO)  (CIK 0000000099)"]) == ("SOLO", 0), "the share the units and rights are named after, without asking")
 check(shown_ticker(["Carmart  (CRMT, CRMTQ)  (CIK 0000000044)"]) == ("CRMTQ", 0), "after a bankruptcy filing the shares trade with a Q")
+check([shown_ticker([f"X  ({t})  (CIK 0000000043)"])[0] for t in ("MS, MS-PA, MS-PQ", "LVWR, LVWWQ", "INV, INVLQ, INVVQ")] == ["MS", "LVWR", "INV"], "a preferred of series Q or a warrant is not the shares")
 check(shown_ticker(["Blank Check VI  (KCA-UN, KCAC-WT)  (CIK 0000000077)"])[0] == "NEWCO", "units and warrants only: the company's ticker today")
 check(shown_ticker(["Unlisted  (XA, YB)  (CIK 0000000066)"])[0] == "XA", "not in the SEC's list: as the search gives it")
 check(shown_ticker(["PRUDENTIAL FINANCIAL INC  (PFH, PRU)  (CIK 0001137774)"], "http5xx")[0] is None, "without the SEC's list no ticker is guessed")
