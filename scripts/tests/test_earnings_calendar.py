@@ -152,7 +152,8 @@ def fake_fetch(url, provider=None, parse="bytes", data=None, headers=None, **kw)
         if SEC["fail"]:
             raise c.CompositeError("HTTP 500", kind="upstream")
         if SEC.get("pages"):
-            return {"hits": {"total": {"value": SEC["total"]}, "hits": SEC["pages"].get(int(SEC["asked"][-1]["from"][0]), [])}}
+            alone = SEC["pages"].get("alone", []) if "," not in SEC["asked"][-1]["ciks"][0] else None
+            return {"hits": {"total": {"value": SEC["total"] if alone is None else len(alone)}, "hits": SEC["pages"].get(int(SEC["asked"][-1]["from"][0]), []) if alone is None else alone}}
         return {"hits": {"total": {"value": SEC["total"] or len(SEC_HITS)}, "hits": SEC_HITS}}
     q = urllib.parse.parse_qs(data.decode())
     calls.append((url, provider, q, headers))
@@ -286,9 +287,9 @@ try:
     SEC["asked"].clear()
     many = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})
     check(len(SEC["asked"]) == earncal.CONFIRM_PAGES and many["status"] == "partial", f"never more than {earncal.CONFIRM_PAGES} pages ({len(SEC['asked'])})")
-    # 120 documents, Costco's results in neither page: found half a page apart; when they are not, the gap is said
-    other = [h for i in range(120) for h in filing("0000936395", 100 + i, "2026-12-09", ["5.02"], "8-K")]
-    for pages, day, status in (({0: other[:100], 100: other[95:115], 50: other[50:100] + SEC_HITS}, "2026-12-10", "ok"), ({0: other[:100], 100: other[95:115], 50: other[50:100]}, None, "partial")):
+    # 120 documents, Costco's results in no page: found half a page apart, or by asking for the companies without one alone
+    other = [h for i in range(120) for h in filing("0000936395", 100 + i, "2026-12-09", ["2.02"] if i == 0 else ["5.02"], "8-K")]
+    for pages, day, status in (({0: other[:100], 100: other[95:115], 50: other[50:100] + SEC_HITS}, "2026-12-10", "ok"), ({0: other[:100], 100: other[95:115], 50: other[50:100], "alone": SEC_HITS}, "2026-12-10", "ok"), ({0: other[:100], 100: other[95:115], 50: other[50:100]}, None, "ok")):
         c.reset_runtime_caches()
         SEC.update(total=120, pages=pages)
         got = c.dispatch("earnings_calendar", {"start_date": "2026-12-10", "end_date": "2026-12-16", "today": SAT})

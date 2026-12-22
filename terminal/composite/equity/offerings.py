@@ -121,6 +121,9 @@ def _main_first():
 def _main_ticker(tickers, cik):
     """The common stock among a company's tickers: the search lists them by name, a note (PFH) before the shares (PRU). The one the others are made
     from (TAVI of TAVIR, TAVIU), else the first in the SEC's own list; None when that list cannot be read."""
+    failed = next((t for t in tickers if len(t) == 5 and t.endswith("Q")), None)            # a fifth letter Q: the shares since a bankruptcy filing
+    if failed:
+        return failed
     stem = min(tickers, key=len)
     if all(t.startswith(stem) for t in tickers):
         return stem
@@ -159,7 +162,7 @@ NOT_STRUCTURED = "prospectus" + ESTIMATED + ' -"Filing Fee Tables"'
 ASSET_BACKED = '"asset-backed" OR "asset backed" OR "pass-through certificates"'                      # their property values are "estimated" too
 STRUCTURED_SHOWN = 300
 READ_CAP = 160                      # new cover pages read per request, newest first (SEC fair access: some 30 s)
-PARSER = 3                          # in the name of the saved covers: a new number reads them again
+PARSER = 4                          # in the name of the saved covers: a new number reads them again
 SRC_424 = C.src("SEC EDGAR", "Forms 424B5 and 424B2 (full-text search index and cover pages)", SEARCH_URL + "forms=424B2%2C424B5")
 
 _DEBT = re.compile(r"(?i)\b(?:notes?|bonds?|debentures?|internotes|debt securities)\b")
@@ -172,7 +175,7 @@ _SKIP = re.compile(r"(?i)rule 424|registration|file no|not an offer|not complete
                    r"^\(?to (?:the )?prospectus|prospectus supplement|pricing supplement|prospectus dated|\bseries [a-z]{1,2} mtn\b|^supplement|cusip|\bisin\b|table of contents|^424b|exact name|^terms of|^fully and unconditionally|\?$|^[●•·▪]")
 _PROGRAM = re.compile(r"(?i)^(?:(?:global|senior|subordinated|unsecured) )*medium[- ]term notes?(?:,? series [a-z0-9]{1,3})?,?$")       # the note itself is named after it
 _AMOUNT = re.compile(r"(?i)^(?:up to )?(?:(?:US|C|A)?[$€£¥]|EUR|GBP)?\s*[\d,.]+(?: (?:million|billion|shares|units|depositary shares|american depositary shares|class [a-z]))?$")
-_ATM = re.compile(r"(?i)\bat[- ](?:the[- ])?market[,\x22\u201d\u2019']{0,3}(?: issuance)?(?: equity)? (?:offering|sales|issuance)|\bATM equity offering|equity distribution agreement|sales agency (?:financing )?agreement|at the market offering|\b(?:pursuant to|under|terms of) (?:the|a|an|our)(?: certain)?(?: open market)? sales agreement\b")
+_ATM = re.compile(r"(?i)\bat[- ](?:the[- ])?market[,\x22\u201d\u2019']{0,3}(?: issuance)?(?: equity)? (?:offering|sales|issuance)|\bdeemed to be \W?at[- ]the[- ]market\b|\bATM equity offering|equity distribution (?:and \w+ )?agreement|sales agency (?:financing )?agreement|at the market offering|\b(?:pursuant to|under|terms of) (?:the|a|an|our)(?: certain| several)?(?: open market| equity)? sales agreements?\b")
 _HOLDERS = re.compile(r"(?i)\bselling (?:share|stock|security|securities|unit)[- ]?holders?\b(?!\s*\d)")          # with a number: a line of the contents
 _COVER_END = re.compile(r"(?i)\babout this prospectus|\bthe date of this (?:prospectus|pricing)?\s*(?:supplement)? is\b")
 COVER = 4500                        # characters at most: what follows can tell of other offerings

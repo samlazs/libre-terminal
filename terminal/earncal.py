@@ -423,7 +423,15 @@ def results_filings(symbols, start, end):
     for at in (*range(offerings.PAGE, last, offerings.PAGE), *range(offerings.PAGE // 2, last, offerings.PAGE)) if last > offerings.PAGE else ():
         if at % offerings.PAGE == 0 or (total == last and short() > 0):                                 # a filing can fall between two pages: read again half a page apart
             hits = hits + offerings._page(query, at)[0]
-    if total > last or (last > offerings.PAGE and short() > 3):                    # the servers' counts differ by a few
+    if total == last > offerings.PAGE and short() > 0:                             # the companies without one, asked for alone
+        got = {cik for h in hits for cik in h["_source"].get("ciks") or [] if "2.02" in keydev.parse_items(h["_source"].get("items"))}
+        rest = sorted(set(by_cik) - got)
+        if rest:
+            again, n = offerings._page({**query, "ciks": ",".join(rest)}, 0)
+            hits = hits + again
+            if n > offerings.PAGE:
+                C.note_partial(["some SEC 8-K filings"])
+    if total > last:
         C.note_partial(["some SEC 8-K filings"])
     found = {}
     for h in hits:

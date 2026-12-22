@@ -83,7 +83,7 @@ check(cover("$750,000,000 5.609% Senior Non-Preferred Fixed Rate Notes due 2029"
       "a bank's senior preferred and non-preferred notes are debt")
 check(cover("6.5% Series A Senior Preferred Stock")[0] == "Preferred" and cover("Preferred Stock and Notes")[0] == "Preferred", "preferred stock still is")
 check(cover("Common Stock", "We have entered into an ATM Equity Offering Sales Agreement with Broker LLC.")[2] == cover("Common Stock", "sales deemed to be \u201cat the market\u201d offerings")[2]
-      == cover("Common Stock", "sales deemed to be \u201cat the market,\u201d offerings")[2] == "At the market", "other words for a program at the market")
+      == cover("Common Stock", "sales deemed to be \u201cat the market,\u201d offerings")[2] == cover("Common Stock", "We may sell shares from time to time under the several equity sales agreements with the agents.")[2] == "At the market", "other words for a program at the market")
 check(cover("Principal at Risk Securities Linked to the Common Stock of Acme Inc. due 2028")[0] == cover("3,000,000 ETRACS Crude Oil Shares Covered Call ETNs due April 24, 2037")[0]
       == cover("Units", "$10 principal amount per unit")[0] == "Structured notes", "notes on shares are not shares")
 check(cover("$ 5.75% Fixed Rate Senior Notes due 2034")[1] == "5.75% Fixed Rate Senior Notes due 2034", "an amount left blank is left out")
@@ -121,6 +121,7 @@ def shown_ticker(names, listed=SEC_LIST):
 check(shown_ticker(["PRUDENTIAL FINANCIAL INC  (PFH, PRH, PRS, PRU)  (CIK 0001137774)"])[0] == "PRU" and shown_ticker(["Corebridge Financial, Inc.  (CRBD, CRBG)  (CIK 0001889539)"])[0] == "CRBG",
       "the shares, not the listed notes that come first by name")
 check(shown_ticker(["Tavia Acquisition Corp.  (TAVI, TAVIR, TAVIU)  (CIK 0000000088)"]) == ("TAVI", 0) and shown_ticker(["Solo  (SOLO)  (CIK 0000000099)"]) == ("SOLO", 0), "the share the units and rights are named after, without asking")
+check(shown_ticker(["Carmart  (CRMT, CRMTQ)  (CIK 0000000044)"]) == ("CRMTQ", 0), "after a bankruptcy filing the shares trade with a Q")
 check(shown_ticker(["Blank Check VI  (KCA-UN, KCAC-WT)  (CIK 0000000077)"])[0] == "NEWCO", "units and warrants only: the company's ticker today")
 check(shown_ticker(["Unlisted  (XA, YB)  (CIK 0000000066)"])[0] == "XA", "not in the SEC's list: as the search gives it")
 check(shown_ticker(["PRUDENTIAL FINANCIAL INC  (PFH, PRU)  (CIK 0001137774)"], "http5xx")[0] is None, "without the SEC's list no ticker is guessed")
