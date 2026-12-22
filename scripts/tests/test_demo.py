@@ -47,6 +47,15 @@ REQUIRED_PACKS = (
     "trade",
 )
 
+# a recorded call never reaches the public pages: its words are replaced by made-up ones
+real = {"results": [{"turn": 1, "speaker": "Real Person", "speech": "Real words of a call."}], "call": {"key": "2026Q4 2026-11-02", "from": "yahoo"},
+        "sources": [{"name": "Yahoo Finance"}], "notes": ["Q4 FY2026 call"], "quarters": ["2026Q4 2026-11-02"], "listen": []}
+sample = bd._sanitize_body("/x/earnings_transcript", real)
+check("Real" not in json.dumps(sample) and "Yahoo" not in json.dumps(sample) and len(sample["results"]) == len(bd.SAMPLE_CALL) and sample["quarters"] == real["quarters"]
+      and sample["call"]["from"] is None and "made up" in sample["notes"][0], "the preview's earnings call is sample text, said to be so")
+check(not any("/x/earnings_transcript" in k and "made up" not in json.dumps(v) for p in DATA.glob("*.json") for k, v in (json.loads(p.read_text(encoding="utf-8")).get("entries") or {}).items()),
+      "no recorded call in the packs")
+
 # 1. Static assets, manifest, pack integrity & hygiene checks
 index_path = DOCS / "index.html"
 demo_js_path = DEMO / "demo.js"

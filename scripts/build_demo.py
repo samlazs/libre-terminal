@@ -42,6 +42,7 @@ STATIC_FILES = (
     "md.js",
     "table.js",
     "statements.js",
+    "transcript.js",
     "controls.js",
     "securities.js",
     "grid.js",
@@ -274,6 +275,27 @@ def _trim_rows(rows: list) -> list:
     return rows[:cap]
 
 
+# A public page does not republish what was said on a real call: the preview shows how the card reads with words made up here.
+SAMPLE_CALL = [
+    (1, "Prepared remarks", "Conference operator", None, None, "0:00:00", "Good afternoon, and welcome to this sample earnings call. Every word of it was made up for the preview."),
+    (2, "Prepared remarks", "Sample Chief Executive", "CEO", "Sample company", "0:00:41", "Thank you. In a real transcript this is where management sums up the quarter: revenue, margins, and what it expects next."),
+    (2, "Prepared remarks", "Sample Chief Executive", "CEO", "Sample company", None, "Type a word in the search box above, such as margin, to see each place where it was said."),
+    (3, "Prepared remarks", "Sample Finance Chief", "CFO", "Sample company", "0:09:12", "Guidance usually comes here, with the range for next quarter and the assumptions behind it."),
+    (4, "Q&A", "Conference operator", None, None, "0:18:30", "We will now take questions."),
+    (5, "Q&A", "Sample Analyst", "Analyst", "Sample broker", "0:18:44", "Could you say more about the margin outlook?"),
+    (6, "Q&A", "Sample Finance Chief", "CFO", "Sample company", "0:18:52", "Pick a speaker above to read only the answers of one person. Install the terminal to read real calls."),
+]
+
+
+def _sample_call(body: dict) -> dict:
+    keys = ("turn", "section", "speaker", "role", "company", "at", "speech")
+    out = {**body, "results": [dict(zip(keys, r)) for r in SAMPLE_CALL], "notes": ["Sample text made up for this preview, not a real call."],
+           "sources": [{"name": "Libre Terminal", "detail": "sample text made up for this preview", "url": ""}]}
+    if isinstance(out.get("call"), dict):
+        out["call"] = {**out["call"], "from": None}
+    return out
+
+
 def _sanitize_body(path: str, body):
     """Trim huge tables to keep demo lean and drop news items that mention restricted terms."""
     if isinstance(body, list):
@@ -286,7 +308,7 @@ def _sanitize_body(path: str, body):
         return _trim_rows(rows)
     if not isinstance(body, dict):
         return body
-    out = copy.deepcopy(body)
+    out = _sample_call(body) if path == "/x/earnings_transcript" and "results" in body else copy.deepcopy(body)
     if "/news" in path and isinstance(out.get("results"), list):
         out["results"] = [
             row for row in out["results"]
