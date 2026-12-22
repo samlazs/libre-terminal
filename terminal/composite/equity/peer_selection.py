@@ -9,15 +9,25 @@ from urllib.parse import urlsplit
 
 from ..core.num import num
 
-WEIGHTS = dict(business=35, affinity=20, classification=15, residual=15, size=10, filing=5)
+POOL_MAX = 56
+FLOOR = .25
+WEIGHTS = dict(business=25, classification=20, residual=20, size=15)      # 80 points: what Yahoo can say about any pair
+# Evidence only some pairs have. It adds to the score, so that a watched or filed peer never ranks below the same peer without it.
+BONUS = dict(affinity=15, filing=5)
 STOP = set("""
     a an the of for in at to on and or by as its it is was are with through from also other including
     that which these this their into such well among various formerly known under operates engaged engages
     company companies corporation corp inc limited ltd plc group holdings subsidiaries incorporated founded
     established based headquartered located united states worldwide internationally global markets countries
     provides provide providing offers offer offering products services solutions customers clients business
-    businesses segments primarily together develops sells designs delivers across
+    businesses segments primarily together develops sells designs delivers across segment operate operates market
+    various name names change changed new north america american europe asia country store stores use used uses using
+    range related include includes additionally
 """.split())
+# Yahoo files unrelated businesses together under these labels, so the label alone is weaker evidence.
+BROAD = re.compile(r"software|information technology services|internet content|asset management|capital markets|credit services|"
+                   r"conglomerates|specialty (?:business|industrial|retail)|biotechnology|shell", re.I)
+FAMILIES = {"software", "semiconductor", "semiconductors", "oil", "insurance", "utilities", "drug"}
 NON_OPERATING = re.compile(
     r"\b(?:business development compan(?:y|ies)|bdcs?|closed[- ]end(?:ed)? (?:management )?(?:investment )?(?:fund|company)|"
     r"exchange[- ]traded fund|etfs?|spacs?|special purpose acquisition compan(?:y|ies)|blank[- ]check compan(?:y|ies)|"
@@ -138,16 +148,72 @@ def operating(profile):
                 or MANDATE.match(profile.get("long_description") or ""))
 
 
-def candidate_pool(sym, direct, second, lists, filings=None):
-    """Keep raw edge scores, including return edges. Filing candidates displace list names first."""
+# Yahoo screener region by listing suffix. The U.S. region also carries the ADRs and OTC lines of most large foreign issuers.
+REGIONS = dict(TO="ca", V="ca", CN="ca", NE="ca", L="gb", IL="gb", DE="de", F="de", PA="fr", AS="nl", BR="be", SW="ch", MI="it", MC="es",
+               LS="pt", VI="at", IR="ie", ST="se", OL="no", CO="dk", HE="fi", WA="pl", T="jp", HK="hk", SS="cn", SZ="cn", KS="kr",
+               KQ="kr", TW="tw", TWO="tw", SI="sg", AX="au", NZ="nz", NS="in", BO="in", SA="br", MX="mx", JO="za", TA="il")
+PREFERRED = re.compile(r"-P[A-Z]?(?:\.[A-Z]+)?$")
+# A depositary product written on another issuer's share: same business, but its cap and currency are not the issuer's own.
+RECEIPT = re.compile(r"\b(?:cdr|cedear|drn|bdr)\b", re.I)
+
+
+def home_region(sym):
+    return REGIONS.get(sym.rsplit(".", 1)[1], "us") if "." in sym else "us"
+
+
+def foreign_receipt(symbol, name="", exchange="", country=""):
+    """Canadian Depositary Receipts trade on Cboe Canada (NEO), as do a few genuine Canadian issuers."""
+    neo = (exchange or "").upper() == "NEO" or symbol.endswith(".NE")
+    return bool(RECEIPT.search(name or "")) or (neo and (country or "") != "Canada")
+
+
+def screened(sym, base, rows, size, *, limit=24):
+    """Issuers of one screened industry, closest in market cap first: {symbol: profile without a description}.
+
+    Rows carry cap_usd and traded_usd (price times volume); size is the subject's cap in USD. One line per issuer: the most traded, with a tenfold preference for the subject's own market, so a Canadian subject
+    gets TD.TO and not TD, while a U.S. software company is not taken from its thin Frankfurt line."""
+    own, home = normalized_name(base.get("name")), home_region(sym)
+    lines = {}
+    for r in rows:
+        s, name = r.get("symbol") or "", r.get("name") or ""
+        cap, issuer = num(r.get("cap_usd")), normalized_name(name)
+        if (not s or s == sym or (cap or 0) <= 0 or not issuer or issuer == own or PREFERRED.search(s)
+                or s.endswith(".F") or foreign_receipt(s, name, r.get("exchange"))):   # .F: Frankfurt's lines of foreign shares
+            continue
+        local = home_region(s) == home
+        key = (num(r.get("traded_usd")) or 0) * (10 if local else 1), local, s
+        if issuer not in lines or key > lines[issuer][0]:
+            lines[issuer] = key, cap, r
+    order = sorted(lines.values(), key=lambda x: (abs(math.log(x[1] / size)) if size else -x[1], x[0][2]))
+    if home != "us":                                  # half the places go to the home market before the global names
+        near = [x for x in order if x[0][1] and (not size or abs(math.log(x[1] / size)) < math.log(50))][:limit // 2]
+        order = near + [x for x in order if x not in near]
+    return {r["symbol"]: dict(name=r.get("name") or "", sector=base.get("sector") or "", industry=r.get("industry") or base.get("industry") or "",
+                              market_cap=r.get("market_cap"), currency=r.get("currency"), type="EQUITY", long_description="",
+                              company_url=None, exchange=r.get("exchange"), country=None, cik=None)
+            for _, _, r in order[:limit]}
+
+
+def twin(sym, base, rows):
+    """The subject's own most traded U.S. line: co-watchers of SAP or SHOP say more about its business than those of SAP.DE."""
+    if home_region(sym) == "us":
+        return None
+    own = normalized_name(base.get("name"))
+    lines = [r for r in rows if own and normalized_name(r.get("name")) == own and home_region(r["symbol"]) == "us"
+             and not PREFERRED.search(r["symbol"])]
+    return max(lines, key=lambda r: (num(r.get("traded_usd")) or 0, r["symbol"]))["symbol"] if lines else None
+
+
+def candidate_pool(sym, direct, second, lists, filings=None, screen=()):
+    """Keep raw edge scores, including return edges. The industry screen comes before filings and both displace list names."""
     pool = {}
 
     def add(s):
-        if s and s != sym and (s in pool or len(pool) < 48):
+        if s and s != sym and (s in pool or len(pool) < POOL_MAX):
             return pool.setdefault(s, {})
         return None
 
-    for rank, row in enumerate(direct[:8], 1):
+    for rank, row in enumerate(direct[:10], 1):
         if (edge := add(row["symbol"])) is not None:
             edge.update(rank=rank, raw_score=num(row.get("score")))
     for row in direct[:4]:
@@ -160,6 +226,9 @@ def candidate_pool(sym, direct, second, lists, filings=None):
                 pool[via]["reverse_score"] = score
             elif (edge := add(s)) is not None:
                 edge.setdefault("via", {})[via] = score
+    for s in screen:
+        if (edge := add(s)) is not None:
+            edge["industry"] = True
     for s, strength in list((filings or {}).items())[:12]:
         if (edge := add(s)) is not None:
             edge["filing"] = num(strength)
@@ -175,25 +244,38 @@ def candidate_pool(sym, direct, second, lists, filings=None):
     return pool
 
 
+def _stem(word):
+    if len(word) > 4:
+        if word.endswith("ies"):
+            word = word[:-3] + "y"
+        elif word.endswith("s") and not word.endswith(("ss", "us", "is")):
+            word = word[:-1]
+    if len(word) > 6:
+        word = re.sub(r"(?:ing|ed)$", "", word)
+    return word.rstrip("e") if len(word) > 4 else word
+
+
 def _terms(text):
     text = re.sub(r"\bartificial intelligence\b", "ai", text.casefold())
     text = re.sub(r"\bhpc\b", "high performance computing", text)
     text = re.sub(r"\bdata[- ]?cent(?:er|re)s?\b", "datacenter", text)
-    words = [w for w in re.findall(r"[^\W\d_]{2,}", text) if w not in STOP]
+    words = [_stem(w) for w in re.findall(r"[^\W\d_]{2,}", text) if w not in STOP]
     counts = Counter(words)
     counts.update(a + " " + b for a, b in zip(words, words[1:]))
     return counts
 
 
 def _vectors(profiles):
-    """Sublinear term frequencies, smoothed inverse document frequencies, extra weight for phrases."""
+    """Sublinear term frequencies and smoothed inverse document frequencies.
+
+    A term only one description uses (a title, a city, a product line) can match nothing. Counting it in the length would
+    shrink every cosine: direct competitors with long product lists then scored below .10."""
     docs = {s: _terms(p.get("long_description") or "") for s, p in profiles.items()}
     df = Counter(t for doc in docs.values() for t in doc)
     n = sum(bool(doc) for doc in docs.values())
     vectors = {}
     for s, doc in docs.items():
-        weights = {t: (1 + math.log(count)) * (1 + math.log((1 + n) / (1 + df[t]))) * (1.4 if " " in t else 1)
-                   for t, count in doc.items()}
+        weights = {t: (1 + math.log(count)) * (1 + math.log((1 + n) / (1 + df[t]))) for t, count in doc.items() if df[t] > 1}
         norm = math.sqrt(sum(w * w for w in weights.values()))
         vectors[s] = {t: w / norm for t, w in weights.items()}
     return vectors
@@ -203,9 +285,9 @@ def _classification(a, b):
     x, y = (re.sub(r"\W+", " ", (p.get("industry") or "").casefold()).strip() for p in (a, b))
     if x and y:
         if x == y or (is_bank(x) and is_bank(y)):
-            return 1.0
-        if x.split()[0] == y.split()[0] == "software":
-            return .8
+            return .5 if BROAD.match(x) else 1.0
+        if x.split()[0].rstrip("s") == y.split()[0].rstrip("s") and x.split()[0] in FAMILIES:
+            return .5
         return .2 if a.get("sector") and a["sector"] == b.get("sector") else 0.0
     return None
 
@@ -222,13 +304,42 @@ def _affinity(edge):
     return None
 
 
+def _one_line_each(sym, base, profiles, pool):
+    """One listing per issuer with the edges of all its lines, never the subject's own. The subject's market is preferred."""
+    own, home, groups, owner = issuer_keys(base), home_region(sym), [], {}
+    for s, edge in pool.items():
+        keys = issuer_keys(profiles[s]) if profiles.get(s) else set()
+        if not keys.isdisjoint(own):
+            continue
+        group = next((owner[k] for k in keys if k in owner), None)
+        if group is None:
+            groups.append(group := [])
+        group.append((s, edge))
+        owner.update((k, group) for k in keys)
+    out = {}
+    for group in groups:
+        best = next((s for s, _ in group if home_region(s) == home), group[0][0])
+        merged = {}
+        for s, edge in group:
+            for k, v in edge.items():
+                merged.setdefault(k, v)
+        out[best] = merged
+    return out
+
+
 def select(sym, profiles, pool, caps=None, residuals=None, *, limit=10):
-    """Rank eligible issuers. Caps use one currency. Optional filing and residual evidence is on [0, 1]."""
+    """Rank eligible issuers. Caps use one currency. Optional filing and residual evidence is on [0, 1].
+
+    residuals None means returns are not measured yet: names that shared returns could still qualify are kept, so that they
+    get measured. Pass {} when returns are unavailable."""
     base = profiles[sym]
     caps = caps or {}
     bank = is_bank(base.get("industry"))
-    eligible = {s: profiles[s] for s in pool if profiles.get(s) and operating(profiles[s])
-                and is_bank(profiles[s].get("industry")) == bank}
+    eligible = {s: edge for s, edge in pool.items() if (p := profiles.get(s)) and operating(p) and not PREFERRED.search(s)
+                and not foreign_receipt(s, p.get("name"), p.get("exchange"), p.get("country"))
+                and is_bank(p.get("industry")) == bank}
+    pool = _one_line_each(sym, base, profiles, eligible)
+    eligible = {s: profiles[s] for s in pool}
     vectors = _vectors({sym: base, **eligible})
     subject = vectors[sym]
     ranked = {}
@@ -240,45 +351,52 @@ def select(sym, profiles, pool, caps=None, residuals=None, *, limit=10):
             similarity = sum(subject[t] * vector[t] for t in shared)
             if sum(" " not in t for t in shared) < 2:
                 similarity = 0.0
-        business = (similarity or 0) >= .10
         classification = _classification(base, p)
         residual = num((residuals or {}).get(s))
         filing = edge.get("filing")
-        # A single indirect co-watch path is too weak to corroborate an industry label.
+        # A single indirect co-watch path is too weak to corroborate a label or a thin text match.
         watched = "rank" in edge or len(edge.get("via", {})) >= 2
-        corroborated = watched or (residual or 0) >= .4 or (filing or 0) > 0
-        if not business and not ((classification or 0) >= .8 and corroborated):
+        same = (classification or 0) >= .5
+        # Investors also watch unrelated names together, so across industries a one-way link needs returns that do not deny it.
+        linked = watched and (same or residual is None or "reverse_score" in edge)
+        moves = linked or residuals is None or (residual or 0) >= .4
+        apart = not linked and residual is not None and residual < .25
+        # Measured returns that go their own way contradict generic wording (cloud, data, platform): the text must then be close.
+        business = (similarity or 0) >= (.10 if moves or classification == 1.0 else .22 if apart else .15)
+        # A specific industry label stands on its own. Under a broad one, generic wording and returns shared by a whole
+        # sector are each too common alone: it takes close text, both together, co-watching, or a filing with returns.
+        if not business and not (classification == 1.0 or (same and (watched or ((filing or 0) > 0 and moves)))):
             continue
 
         affinity = _affinity(edge)
-        size = None
+        size, gap = None, 0
         if (caps.get(sym) or 0) > 0 and (caps.get(s) or 0) > 0:
-            size = 1 / (1 + abs(math.log(caps[s]) - math.log(caps[sym])))
+            gap = abs(math.log(caps[s]) - math.log(caps[sym]))
+            size = 1 / (1 + gap)
+        elif (caps.get(sym) or 0) > 0 and affinity is None and not filing:
+            continue                                      # only a label, and no cap to show it is not a micro cap
         signals = dict(business=similarity / .35 if similarity is not None else None, affinity=affinity,
                        classification=classification, residual=residual, size=size, filing=filing)
         signals = {k: min(1, max(0, v)) for k, v in signals.items() if v is not None}
-        mass = sum(WEIGHTS[k] for k in signals)
-        # Missing signals leave the weighted mean. Discount thin coverage up to the 80-point Yahoo baseline.
-        mean = sum(WEIGHTS[k] * v for k, v in signals.items()) / mass
-        score = mean * min(1.0, math.sqrt(mass / 80))
-        if score < .25:
+        strength = {k: v for k, v in signals.items() if k in WEIGHTS}
+        if "residual" in signals:
+            strength["residual"] = min(1, signals["residual"] / .6)      # .6 after SPY is about as close as two peers trade
+        # Missing signals leave the weighted mean, and thin coverage is discounted.
+        mass, full = sum(WEIGHTS[k] for k in strength), sum(WEIGHTS.values())
+        mean = sum(WEIGHTS[k] * v for k, v in strength.items()) / mass if mass else 0
+        extra = sum(BONUS[k] * v for k, v in signals.items() if k in BONUS) / 100
+        # Beyond a tenfold gap in cap the comparison itself weakens: a micro cap is not a peer of a mega cap.
+        score = min(1.0, mean * math.sqrt(mass / full) + extra) * math.exp(-max(0, gap - math.log(10)) / 4)
+        if score < FLOOR:
             continue
-        reason = "Similar business" if business else "Related industry"
+        reason = "Similar business" if business else "Same industry" if classification == 1.0 else "Related industry"
         if affinity:
             reason += " + " + ("mutual watch" if "reverse_score" in edge else "Yahoo watch")
-        elif residual:
+        elif (residual or 0) >= .4:
             reason += " + returns"
         elif filing:
             reason += " + filings"
         ranked[s] = dict(edge, reason=reason, score=round(score, 5), signals=signals)
 
-    seen = issuer_keys(base)
-    result = {}
-    for s in sorted(ranked, key=lambda s: (-ranked[s]["score"], s)):
-        keys = issuer_keys(eligible[s])
-        if not seen.intersection(keys):
-            result[s] = ranked[s]
-            if len(result) == limit:
-                break
-        seen.update(keys)
-    return result
+    order = sorted(ranked, key=lambda s: (-ranked[s]["score"], s))
+    return {s: ranked[s] for s in order[:limit]}
