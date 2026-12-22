@@ -4822,6 +4822,15 @@ window.__fcPromise = (async function (T) {
       ok(card.node.querySelector(".tr-turn") === turn && /choose it in the list/.test(card.node.textContent) && label() === before, "a second call the server would open first: the page and the call named in the picker stay");
       card.node.querySelector(".tr-bar .dd-btn").click();
       ok(Array.prototype.some.call(document.querySelectorAll("#pop-root .opt"), function (o) { return /Main$/.test(o.textContent); }), "and the list no longer says it has no text"); T.closePop();
+      // the newest call has no text: the one before is shown, and says so until the text is there
+      var late = ["The newest call, Q1 FY2027 on 2027-02-01, has no text yet.", "Where the questions start is worked out here."], newer = { key: "2027Q1 2027-02-01", title: "Q1 FY2027", date: "2027-02-01", from: "yahoo" };
+      answer = Object.assign({}, yahoo, { notes: late, quarters_missing: [newer.key] }); T.clearAllCaches(); card.refresh(true); await until(function () { return /has no text yet/.test(card.node.textContent); });
+      answer = Object.assign({}, yahoo, { call: newer, quarters: [newer.key].concat(yahoo.quarters), quarters_missing: [], results: [row(1, null, "Zed", "Brand new.")] }); await hour();
+      ok(/opens it/.test(card.node.textContent) && !/has no text yet/.test(card.node.textContent) && card.node.querySelector(".tr-note").textContent === late[1], "a note that the newest call has no text goes when it has, the others stay");
+      T.clearAllCaches(); card.refresh(true); await until(function () { return /Brand new/.test(card.node.textContent); });
+      answer = Object.assign({}, yahoo, { quarters_missing: [newer.key] }); await hour();
+      card.node.querySelector(".tr-bar .dd-btn").click();
+      ok(warned() && /Brand new/.test(card.node.textContent) && !/no text/.test(document.querySelector("#pop-root .opt").textContent), "an answer with an earlier report only does not mark the call on the page as without text"); T.closePop();
       var none = Object.assign({}, yahoo, { results: [], quarters: ["2026Q2 2026-04-30"], quarters_missing: ["2026Q4 2026-11-02"], notes: ["No text yet."] }), post = "2026Q4 2026-11-02 Post Call";
       function wordless() { return /No text yet/.test((card.node.querySelector(".tr-list") || {}).textContent || ""); }
       function opened() { return document.querySelectorAll("#pop-root .opt").length; }

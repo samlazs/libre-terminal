@@ -2218,8 +2218,14 @@
           else if (later === null ? newerThanPick(got) : !reader.empty && later > 3) hourly = "Another call can be read now: \u21bb opens it";
           else if (later === null ? newInList(got, was.key) : !reader.empty) hourly = "Another call can be read now: choose it in the list";
           else if (!reader.empty && !reads && (now.from !== "archive" || was.from === "archive")) hourly = "A revised text of this call can be read now: \u21bb opens it";
-          if (told || unchanged) { reader.setCalls(got, later === null); lists = got; }
-          if (!reader.empty && !unchanged) return stamp(stampInfo);
+          if ((told || unchanged) && hourly !== STALE) { reader.setCalls(got, later === null); lists = got; }     // a source that is down does not take a call off the list
+          if (!reader.empty && !unchanged) {
+            if (/^Another call/.test(hourly)) {          // what the page says of a call that had no text (transcripts.py) is over
+              lastJson.notes = (lastJson.notes || []).filter(function (n) { return !/^(The newest call, |Yahoo Finance lists another call of )/.test(n); });
+              reader.setNotes(lastJson);
+            }
+            return stamp(stampInfo);
+          }
         }
         lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
         if (json && Array.isArray(json.sources)) answerSources = json.sources;
