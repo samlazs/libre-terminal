@@ -328,6 +328,18 @@ COLUMNS["tic_foreign_holders"] = {
     "st_net_bn": ("usd_bn", "change in short-term holdings in the month, Treasury's estimate of net purchases"),
     "lt_holdings_bn": ("usd_bn", "long-term Treasuries held at the end of the month"),
 }
+COLUMNS["customs_duties"] = {
+    "month": ("date", "month of the Monthly Treasury Statement"),
+    "gross_bn": ("usd_bn", "customs duties received in the month"),
+    "refunds_bn": ("usd_bn", "customs duties refunded in the month"),
+    "net_bn": ("usd_bn", "gross receipts minus refunds in the month"),
+    "fytd_gross_bn": ("usd_bn", "gross receipts since 1 October"),
+    "fytd_refunds_bn": ("usd_bn", "refunds since 1 October"),
+    "fytd_net_bn": ("usd_bn", "net receipts since 1 October"),
+    "prior_fytd_net_bn": ("usd_bn", "net receipts over the same months of the fiscal year before"),
+    "fytd_net_yoy": ("pct", "net receipts of the fiscal year to date against the same months a year before; blank unless both are above zero"),
+    "fytd_gross_yoy": ("pct", "gross receipts of the fiscal year to date against the same months a year before"),
+}
 _COT_POSITION = {
     "net": ("count", "long - short contracts of the group, spread positions in neither side"),
     "pct_oi": ("pct", "net contracts / open interest x 100"),

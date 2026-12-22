@@ -639,6 +639,7 @@ def widgets():
     out.extend(_cot())
     out.extend(_bis())
     out.extend(_imf())
+    out.extend(_customs())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -944,6 +945,19 @@ def _bis():
                                             _p("view", "Show", "gap", "Credit-to-GDP gap, debt service ratio or real house prices.", typ="tabs",
                                                options=[{"label": v, "value": k} for k, v in bis.CYCLE_VIEWS.items()])],
            "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _customs():
+    """Customs duties in the Monthly Treasury Statement: composite/macro/customs.py."""
+    from composite.macro import customs     # imported late: the module imports composite
+    return [
+        _w("x_customs_duties", "Customs duties: receipts and refunds (Treasury)", "U.S. customs duties as cash, from the Monthly Treasury Statement: gross receipts, refunds and net "
+           "receipts by month, or each fiscal year's net receipts to date against the years before, USD bn. Published around the eighth business day of the next month, history from "
+           "March 2015. Cash, not the tariff rate in law nor the effective rate (duties over the value of imports).",
+           "chart", "/x/customs_duties", [_p("view", "Show", "monthly", "Each month, or the fiscal year to date.", typ="tabs",
+                                             options=[{"label": v, "value": k} for k, v in customs.VIEWS.items()])],
+           "Economy", ["U.S. Treasury Fiscal Data"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
     ]
 
 

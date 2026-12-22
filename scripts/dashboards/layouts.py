@@ -672,7 +672,7 @@ DASHBOARDS = [
         T("Trade Flows & Tariffs", rows=[[M("trade_balance", 13, 16, since="2015"), M("federal_interest_tariffs", 14, 16, since="2000"), M("trade_uncertainty", 13, 16, since="2015")],
                                          [M("dollar", 20, 16, since="2006")]],
           auto=["economy/direction_of_trade", W("economy/export_destinations", params={"country": "united_states"}, sort="value:desc", title="Main export destinations (change the country in settings)"),
-                "economy/balance_of_payments", "usda/agricultural_trade"]),
+                "economy/balance_of_payments", "usda/agricultural_trade", X("customs_duties", 20, 16)]),
     ]),
     D("explorers", "Data Explorers", "macro", "Search and pull any series from FRED, BLS, EIA, IMF, OECD, ECB and the Federal Reserve. Data status: what is down upstream and which keys are missing.", [
         # every explorer opens on a working example; change the settings to pull anything else
