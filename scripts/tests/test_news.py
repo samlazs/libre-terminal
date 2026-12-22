@@ -8,8 +8,11 @@ from unittest.mock import Mock, patch
 from _common import check, done
 
 import composite
+import keydev
 import news
+import news_rank
 import xwidgets
+from composite.equity import sec_events
 
 UTC = dt.timezone.utc
 NOW = dt.datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
@@ -239,6 +242,64 @@ check(news._sources({"fed", "gnews", "sec_8k"}, apple)[0]["name"] == "Federal Re
 check(news._sources({"fed", "bloomberg"}, apple, [{"feed": "bloomberg"}])[0]["name"] == "Bloomberg", "the feed that supplied the lines shown comes first")
 q = news.rank(mkt, [it("Stocks slide as yields jump", "CNBC", 2, 0), it("Is the stock market rally over?", "CNBC", 2, 0)], hours=48, now=NOW)
 check([r["title"] for r in q][0] == "Stocks slide as yields jump" and q[0]["score"] - q[1]["score"] > 1.4, "a question headline ranks below a news headline")
+
+# ---- headlines of SEC filings: 8-K items by name and code, a foreign company's 6-K in its own words
+for row, want in (({"items": "1.01,2.03,9.01"}, "CORZ · Material agreement and new debt · 8-K Items 1.01, 2.03"),
+                  ({"items": "1.01,2.03,7.01,9.01"}, "CORZ · Material agreement and new debt · 8-K Items 1.01, 2.03, 7.01"),
+                  ({"items": "7.01,9.01"}, "CORZ · Regulation FD disclosure · 8-K Item 7.01"), ({"items": "2.02,5.02,8.01", "report_type": "8-K/A"},
+                   "CORZ · Results of operations (earnings release), officers or directors changed and other events · 8-K/A Items 2.02, 5.02, 8.01"),
+                  ({"items": "1.05"}, "CORZ · Cybersecurity incident · 8-K Item 1.05"), ({"items": "6.06"}, "CORZ · Item 6.06 · 8-K Item 6.06"), ({"items": "9.01"}, "CORZ · Current report · 8-K")):
+    check(news.filing_title("CORZ", row) == want, f"{row}: {news.filing_title('CORZ', row)}")
+check("results" in news.materiality(news.filing_title("CORZ", {"items": "2.02"}))[1] and news_rank.classify(news.filing_title("CORZ", {"items": "1.01"}), [], "sec_8k", False)[0] == "Filing", "an earnings 8-K still ranks as results")
+
+
+def six_k(*body):
+    front = ("FORM 6-K", "Commission File Number: 1-1", "Example Company Limited", "(Address of principal executive offices)", "Indicate by check mark whether the registrant files annual reports.", "Form 20-F x Form 40-F o")
+    return ("<html><body>" + "".join(f"<p>{x}</p>" for x in front + body) + "</body></html>").encode()
+
+
+SIGNED = ("SIGNATURES", "Pursuant to the requirements of the Securities Exchange Act of 1934, signed.", "Example Company Limited", "By:", "/s/ A. Person", "A. Person", "Senior Vice President and Chief Financial Officer")
+for body, want in ((("EXHIBITS", "Exhibit 99.1 – Interim Report for Fiscal Year 2027") + SIGNED, "Interim Report for Fiscal Year 2027"),
+                   (("Exhibits", "99.1 “Example reports €11.7 billion total net sales” dated October 14, 2026") + SIGNED, "Example reports €11.7 billion total net sales"),
+                   (("EXHIBITS", "Exhibit No.", "Exhibit", "99.1", "Quarterly Statement dated October 21, 2026") + SIGNED, "Quarterly Statement dated October 21, 2026"),
+                   (("99.1Stock Exchange announcement dated 9 December 2026 entitled ‘Example invests $2.9 billion’",) + SIGNED, "Example invests $2.9 billion"),
+                   (("Material Contained in this Report:", "English translation of a press release dated December 8, 2026 with respect to the Notice Concerning Results of Tender Offer") + SIGNED, "Notice Concerning Results of Tender Offer"),
+                   (SIGNED + ("Example Announces Plan to Build an Advanced Semiconductor", "Fab in Texas", "Hsinchu, Dec. 17, 2026 – Example today announced its plan."), "Example Announces Plan to Build an Advanced Semiconductor Fab in Texas"),
+                   (("Announcement of Example, December 21, 2026 regarding “Share buybacks in", "Example during week 51”") + SIGNED, "Share buybacks in Example during week 51"),
+                   (("DEPARTURE AND APPOINTMENT OF VICE PRESIDENT OF FINANCE", "On December 9, 2026, the Company announced it.") + SIGNED, "DEPARTURE AND APPOINTMENT OF VICE PRESIDENT OF FINANCE"),
+                   (("INDEX TO EXHIBITS", "1. Example to acquire Another Pharmaceuticals") + SIGNED, "Example to acquire Another Pharmaceuticals"),
+                   (("99.5% of the votes were cast",) + SIGNED, "99.5% of the votes were cast"),
+                   (SIGNED, None)):
+    check(keydev.headline_6k(six_k(*body)) == want, f"6-K {want}: {keydev.headline_6k(six_k(*body))}")
+check(keydev.headline_6k(b"<html><body>Site maintenance: we will be back soon</body></html>") is None, "a page that is no 6-K names nothing")
+check(len(keydev.headline_6k(six_k("Example announces " + "very " * 60 + "much"))) <= 160, "a long title is cut at a word")
+
+_doc = "https://www.sec.gov/Archives/edgar/data/1046179/00010461792600087%d/a.htm"
+_ago = lambda days: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")  # noqa: E731
+_six = [{"report_type": "6-K", "items": "2.02", "accession_number": f"0001046179-26-00087{i}", "report_url": _doc % i, "primary_doc_description": d, "accepted_date": _ago(a), "filing_detail_url": "https://sec/i"}
+        for i, (a, d) in enumerate([(1, "6-K"), (2, "FORM 6-K"), (3, "UPDATE ON THE PROGRAMME"), (30, "6-K")])]
+_read = []
+
+
+def _get_doc(url, parse="text"):
+    _read.append(url)
+    if url == _doc % 1:
+        raise composite.CompositeError("SEC down", kind="upstream")
+    return six_k(*SIGNED) if url == _doc % 2 else six_k("99.1 Example announces a new fab", *SIGNED)
+
+
+for _ in range(2):
+    with patch.object(sec_events, "_get", side_effect=_get_doc):
+        composite._neg.clear()
+        _token = composite._PARTIAL_NOTES.set(_parts := [])
+        try:
+            lines = news.filing_items("TSM", _six)
+        finally:
+            composite._PARTIAL_NOTES.reset(_token)
+    check([x["title"] for x in lines] == ["TSM · Example announces a new fab · Form 6-K", "TSM · Report of a foreign company · Form 6-K", "TSM · UPDATE ON THE PROGRAMME · Form 6-K", "TSM · Report of a foreign company · Form 6-K"],
+          f"6-K lines: own words, a failed read, EDGAR's description, an old one left unread; never an 8-K item ({[x['title'] for x in lines]})")
+    check(_parts == ["the text of a Form 6-K"] and lines[0]["publisher"] == "SEC EDGAR (6-K)" and lines[0]["tier"] == 1, "the failed read is said")
+check(_read.count(_doc % 0) == 1 and _read.count(_doc % 1) == 2 and _doc % 3 not in _read, f"each document read once, one that failed again ({_read})")
 
 # ---- _sec_8k / _tmx_releases do not poison C._cache on transient failure, but do cache permanent errors
 _saved_api = composite.api

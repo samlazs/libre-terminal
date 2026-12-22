@@ -32,6 +32,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 
 import composite as C
+import keydev
 import news_rank
 from news_entities import TRADE, Confidence, aliases_from_name, company_terms, fold
 from news_topics import FEED_LANG, TOPIC_DEF, local_terms
@@ -694,20 +695,51 @@ def resolve(subject="", symbol="", country=""):
 
 # ------------------------------------------------------------------ primary sources for companies
 SEC_ITEMS = {"1.01": "material agreement", "1.02": "agreement ended", "1.03": "bankruptcy", "2.01": "acquisition or disposal completed",
-             "2.02": "results of operations", "2.03": "new debt", "2.05": "restructuring costs", "2.06": "impairment", "3.01": "delisting notice",
+             "2.02": "results of operations (earnings release)", "2.03": "new debt", "2.05": "restructuring costs", "2.06": "impairment", "3.01": "delisting notice",
              "4.01": "auditor change", "4.02": "restatement", "5.01": "change in control", "5.02": "officers or directors changed",
              "5.07": "shareholder vote", "7.01": "Regulation FD disclosure", "8.01": "other events"}
 
 
+READ_6K = 4                 # reports of a foreign company whose document is read for its headline, the newest first
+READ_6K_DAYS = 14           # the longest window of a news card
+
+
+def _event_words(items):
+    """'Material agreement and new debt' of the 8-K item codes ["1.01", "2.03"]."""
+    names = [SEC_ITEMS.get(i) or keydev.ITEMS.get(i, "").lower() or "item " + i for i in items]
+    text = (", ".join(names[:-1]) + " and " + names[-1]) if len(names) > 1 else (names or ["current report"])[0]
+    return text[:1].upper() + text[1:]
+
+
+def filing_title(sym, r):
+    """'CORZ · Material agreement and new debt · 8-K Items 1.01, 2.03'. Exhibits (9.01) go unnamed, and Regulation FD (7.01) beside another item is only
+    a code: it is how the same news is furnished."""
+    form = str(r.get("report_type") or "8-K").upper()
+    codes = [i for i in keydev.parse_items(r.get("items")) if i != "9.01"]
+    label = f"{form} Item{'s' if len(codes) > 1 else ''} {', '.join(codes)}" if codes else form
+    return f"{sym} · {_event_words([i for i in codes if i != '7.01'] or codes)} · {label}"
+
+
 def filing_items(sym, rows):
-    """News lines from a company's 8-K filings."""
-    out = []
+    """News lines from a company's 8-K filings and, for a foreign company, its 6-K reports (no item codes: their own words)."""
+    out, read = [], 0
+    oldest = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=READ_6K_DAYS)
     for r in rows:
-        items = [i.strip() for i in str(r.get("items") or "").split(",") if i.strip() and i.strip() != "9.01"]
-        what = "; ".join(SEC_ITEMS.get(i, "item " + i) for i in items) or "current report"
+        form = str(r.get("report_type") or "8-K").upper()
+        items = keydev.parse_items(r.get("items")) if form.startswith("8-K") else []
         when = _ptime(str(r.get("accepted_date") or "").replace(" ", "T")) or _ptime(str(r.get("filing_date") or "")[:10] + "T12:00:00")
-        title = f"{sym} files Form 8-K: {what}" + (" (earnings release)" if "2.02" in items else "")
-        out.append({"title": title, "url": r.get("filing_detail_url") or r.get("report_url") or "", "date": when, "publisher": "SEC EDGAR (8-K)",
+        if form.startswith("6-K"):
+            said = None
+            if when and when >= oldest and read < READ_6K:
+                read += 1
+                try:
+                    said = keydev.filed_6k(r)
+                except C.CompositeError as e:
+                    C.partial_from(e, "the text of a Form 6-K")
+            title = f"{sym} · {said or 'Report of a foreign company'} · Form {form}"
+        else:
+            title = filing_title(sym, r)
+        out.append({"title": title, "url": r.get("filing_detail_url") or r.get("report_url") or "", "date": when, "publisher": f"SEC EDGAR ({form.removesuffix('/A')})",
                     "tier": 1, "feed": "sec_8k", "accession_number": r.get("accession_number") or r.get("accession"),
                     "boost": 1.5 if set(items) & {"1.01", "1.03", "2.01", "2.02", "4.02", "5.01", "5.02"} else 0.3})
     return out
@@ -722,7 +754,7 @@ def release_items(rows):
 def _sec_8k(sym):
     def run():
         try:
-            rows = C.api(C.V5, "equity/fundamental/filings", provider="sec", symbol=sym, form_type="8-K", limit=12) or []
+            rows = C.api(C.V5, "equity/fundamental/filings", provider="sec", symbol=sym, form_type="8-K,6-K", limit=12) or []
         except C.CompositeError as e:
             if getattr(e, "transient", False):
                 raise
@@ -1007,7 +1039,7 @@ def _sources(used, subj, rows=()):
         elif fid == "gnews":
             out.append(C.src("Google News", "search: " + "; ".join(q for q, _, _ in subj.queries), "https://news.google.com/"))
         elif fid == "sec_8k":
-            out.append(C.src("SEC", "Form 8-K current reports (issuer filings)", "https://www.sec.gov/edgar/search/"))
+            out.append(C.src("SEC", "Form 8-K and 6-K reports (issuer filings)", "https://www.sec.gov/edgar/search/"))
         elif fid == "tmx":
             out.append(C.src("TMX Money", "issuer news releases", "https://money.tmx.com/"))
         elif fid == "yahoo":

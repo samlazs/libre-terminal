@@ -10,6 +10,8 @@ item list (SEC Form 8-K, General Instructions B and the item captions), and ever
 A filing takes the highest severity of its items. Item 9.01 (financial statements and exhibits) accompanies most
 filings, so it is named only when it is the filing's only item. An item code outside the list stays visible as
 "Item X.XX". U.S. SEC filers only: a listing elsewhere answers not_covered before anything is fetched.
+
+Foreign companies report on Form 6-K, which has no items: headline_6k() reads what the report itself says it holds (the news uses it).
 """
 
 import datetime as dt
@@ -97,6 +99,86 @@ def exhibit(url):
             if (d.get("url") or "").startswith(match[1]) and _DOC.fullmatch(d["url"])]
     doc = C.release_exhibit(docs, url)
     return {"url": doc["url"], "type": doc["type"]} if doc else {"url": None, "type": None}
+
+
+# ---------------------------------------------------------------- Form 6-K: no item codes, only what the document says
+_FRONT_6K = re.compile(r"(?i)address of (?:registrant.s )?principal|indicate by check ?mark|\bform 40-F\b|submitting the form 6-K|rule 12g3-2|^yes\b.*\bno\b")
+_NOISE_6K = re.compile(r"(?i)^(?:form 6-K|\(?registrant\)?|signatures?|exhibits?(?: no\.?| index)?|index to exhibits|explanatory note|description(?: of exhibit)?|by:?|name:?.*|title:.*|title|date\b.*|/s/.*|\(signature\)|"
+                       r"list of materials|documents attached.*|documents included.*|material contained.*)$|incorporated by reference|forward-looking statement|pursuant to the requirements|registration statement|file number assigned|"
+                       r"regulation S-T|information contained in this|copy of which is|^issued:|^(?:CNPJ|NIRE)\b|tables? of contents?$|^(?:and|or|of|in|to|for|with|as|which|the|by)\s(?-i:[a-z])|"
+                       r"^(?:[\w&.,()'\u2019-]+ ){0,5}(?:limited|ltd|inc|corp|corporation|company|plc|n\.?v|s\.?a|s\.?e|a\.?g)\.?$")
+_LISTS_6K = re.compile(r"(?i)^(?:documents attached hereto|material contained in this report|index to exhibits)\b")
+_EXHIBIT_6K = re.compile(r"(?i)^(?:\([a-z]\)\s*)?(?:exhibit\s*)?(?:no\.?\s*)?99(?:\.\d{1,2})?(?![\d.]*\s*%)\s*[.:\u2013\u2014-]?\s*(.*)$")
+_SIGNER = re.compile(r"(?i)\b(?:officer|president|secretary|director|manager|counsel|chairman|treasurer|division|controller|head of|representative)\b")
+
+
+def _words(ln):
+    return len(re.findall(r"[^\W\d_]{2,}", ln))
+
+
+def _whole(ln, more):
+    """A title that goes on in the next line: an open quotation, or a last word that cannot end it."""
+    return f"{ln} {more}" if more and (ln.count("\u201c") > ln.count("\u201d") or re.search(r"(?i)\b(?:and|or|of|in|the|a|to|for|with|on|by)$", ln)) else ln
+
+
+def _tidy_6k(text):
+    s = re.sub(r"\s+", " ", text).strip()
+    s = re.sub(r"(?i)^(?:\d{1,2}[.)] |enclosures?: ?)(?:\(i\) ?)?", "", s)
+    s = re.sub(r"(?i)^(?:an? )?(?:english )?translation of (?:an? |the )?(?:press release(?: dated [A-Z][a-z]+ \d{1,2}, \d{4},?)? (?:with respect to|regarding|entitled) )?(?:the |an? )?", "", s)
+    quoted = re.search(r"(?i)\b(?:entitled|titled|headed|regarding)(?: of)?:? ?[\"\u201c\u2018'](.{8,})", s) or re.match(r"[\"\u201c](.{8,})", s)
+    if quoted:
+        s = re.split(r"[\"\u201d]|\u2019(?=\W*$|,? dated)", quoted[1])[0]
+    told = re.sub(r"(?i)^(?:an? )?(?:news|press|media) release(?:,? dated (?:[a-z]+ \d{1,2}|\d{1,2} [a-z]+),? \d{4})?[\s,:\u2013\u2014-]*(?:announcing )?", "", s)
+    s = told if _words(told) >= 3 else s
+    s = re.sub(r"(?i),? dated (?:[a-z]+ \d{1,2}|\d{1,2} [a-z]+),? \d{4}$", "", s) if _words(s) > 4 else s
+    s = s.strip(" .;,\"\u201c\u201d\u2018")
+    s = s[:1].upper() + s[1:] if re.match(r"(?:the|an?|its)\b", s) else s
+    return (s[:157].rsplit(" ", 1)[0].rstrip(" ,;") + "...") if len(s) > 160 else s
+
+
+def headline_6k(raw):
+    """What a Form 6-K says it holds, in its own words: its first exhibit, else the heading of the report, else the heading of the text attached after
+    the signature. None when it names nothing. raw: the primary document's bytes."""
+    from composite.equity.offerings import cover_lines
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in cover_lines(raw)]
+    front = [i for i, ln in enumerate(lines[:70]) if _FRONT_6K.search(ln)]
+    if not front:                                            # not the form's front page: nothing is guessed from it
+        return None
+    body = [ln for ln in lines[front[-1] + 1:] if ln]
+    end = next((i for i, ln in enumerate(body) if re.match(r"(?i)signatures?\b", ln)), len(body))
+    signed = next((i for i, ln in enumerate(body) if ln.startswith("/s/")), end)
+    usable = lambda ln: _words(ln) >= 3 and not _NOISE_6K.search(ln)                     # noqa: E731
+    for part, attached in ((body[:end], False), (body[signed:], True)):
+        for i, ln in enumerate(part[:40]):
+            listed = _LISTS_6K.match(ln)
+            m = None if listed else _EXHIBIT_6K.match(ln)
+            if m and usable(m[1]):
+                return _tidy_6k(_whole(m[1], part[i + 1] if i + 1 < len(part) else ""))
+            if listed or (m and not m[1].strip()):
+                after = next((j for j in range(i + 1, min(i + 4, len(part))) if usable(part[j])), None)
+                if after:
+                    return _tidy_6k(_whole(part[after], part[after + 1] if after + 1 < len(part) else ""))
+        for i, ln in enumerate(part[:25]):
+            if not usable(ln) or _words(ln) < 4 or (attached and i < 12 and len(ln) < 90 and _SIGNER.search(ln)):
+                continue
+            more = part[i + 1] if i + 1 < len(part) else ""
+            if _whole(ln, more) != ln:
+                ln = _whole(ln, more)
+            elif len(ln) < 120 and ln[-1] not in ".:" and 2 <= _words(more) and len(more) < 60 and not re.search(r"[\d.:]", more) and not _NOISE_6K.search(more):
+                ln += " " + more                             # a heading on two lines
+            return _tidy_6k(ln)
+    return None
+
+
+def filed_6k(r):
+    """The headline of one Form 6-K (OpenBB SEC filings row): from its document, kept by accession number; else EDGAR's own description of it."""
+    url = str(r.get("report_url") or "")
+    said = None
+    if _DOC.fullmatch(url) and not url.endswith(".pdf"):
+        from composite.equity import sec_events
+        said = C.cached(("form_6k", r.get("accession_number") or url), 86400, lambda: headline_6k(sec_events._get(url, parse="bytes")) or "")
+    desc = str(r.get("primary_doc_description") or "").strip()
+    return said or (None if re.fullmatch(r"(?i)(?:(?:form|current report) ?)?6-?K(?:/A)?|report of foreign (?:private )?issuer.*|", desc) else _tidy_6k(desc)) or None
 
 
 def decode(r) -> dict:
