@@ -338,16 +338,19 @@ def curve(company="AAPL", issuer="", cusip="", all_types="no", include_old="no",
 
 # ---------------------------------------------------------------- bond pricer (Stage 3 item 4)
 def _num_in(v, what, lo, hi):
-    """A typed price or yield; blank is None. Text that is no number, or one no bond has, is refused, never ignored."""
-    text = str(v if v is not None else "").replace(",", "").strip().removesuffix("%").strip()
+    """A typed price or yield; blank is None. Text that is no number, or one no bond has, is refused, never ignored.
+    A comma is read only between thousands: 1,5 could be 1.5 or 15, so it is refused."""
+    text = str(v if v is not None else "").strip().removesuffix("%").strip()
     if not text:
         return None
+    if re.fullmatch(r"[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d*)?", text):
+        text = text.replace(",", "")
     try:
         n = float(text)
     except ValueError:
         n = float("nan")
     if not lo <= n <= hi:                        # also refuses nan and inf
-        raise C.CompositeError(f"Type the {what} as a number from {lo} to {hi}.", kind="input")
+        raise C.CompositeError(f"Type the {what} as a number from {lo:g} to {hi:g}, with a point for decimals.", kind="input")
     return n
 
 
@@ -429,7 +432,7 @@ def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
     if mat <= settle:
         raise C.CompositeError(f"Settlement {settle} must be before {cu} matures on {mat}.", kind="input")
     basis = "override" if str(settlement or "").strip() else "T+1, regular US business days"
-    y_in, p_in = _num_in(ytm, "yield (%)", -50, 200), _num_in(price, "clean price", 0, 10000)
+    y_in, p_in = _num_in(ytm, "yield (%)", -50, 200), _num_in(price, "clean price", 0.01, 10000)
     _, acc = BM.price(0.05, coupon, settle, mat)
     if y_in is not None:
         y, how = y_in / 100, f"from the yield typed ({y_in:.3f}%)"
@@ -441,15 +444,16 @@ def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
             raise C.CompositeError(f"{cu} has no last-sale price: type a price or a yield.")
         y = BM.ytm(float(clean), coupon, settle, mat)
         if y is None:
-            raise C.CompositeError(f"No yield solves price {clean} for {cu}.")
+            raise C.CompositeError(f"No yield solves price {clean} for {cu}.", kind="input" if p_in is not None else None)
     k = BM.risk(y, coupon, settle, mat)
+    shown = round(y, 5) + 0.0                        # to 0.001%: a solved 0% can be a hair below, which is not a negative yield
     left = BM.years_between(settle, mat)
     call = " · **callable: computed to maturity, call ignored**" if r.get("is_callable") else ""
     md = [f"### {r.get('issuer_name')} {coupon:g}% {mat.isoformat()}  `{cu}`",
           f"Settlement {settle.isoformat()} ({basis}) · {left:.2f} years to maturity · semiannual, 30/360, per 100 par · {how}{call}", "",
           "| Measure | Value |", "|---|---:|",
           f"| Clean price | {clean:,.3f} |", f"| Accrued interest | {acc:,.4f} |", f"| Dirty price | {clean + acc:,.3f} |",
-          f"| Yield to maturity | {y * 100:.3f}% |", f"| Modified duration | {k['mod_duration']:.2f} |", f"| Convexity | {k['convexity']:.1f} |",
+          f"| Yield to maturity | {shown * 100:.3f}% |", f"| Modified duration | {k['mod_duration']:.2f} |", f"| Convexity | {k['convexity']:.1f} |",
           f"| DV01 (per 100 par) | {k['dv01']:.4f} |", "", "| Yield move | Yield | Clean price | Change |", "|---:|---:|---:|---:|"]
     below = []
     for bp in SHOCKS_BP:
@@ -460,7 +464,7 @@ def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
             continue
         p = BM.price(y + bp / 10000, coupon, settle, mat)[0] - acc
         md.append(f"| {bp:+d} bp | {moved * 100:.3f}% | {p:,.3f} | {p - clean:+,.3f} |")
-    if below and y < 0:
+    if below and shown < 0:
         md += ["", "The yield is already below 0%: moves down show no price."]
     elif below:
         md += ["", f"{' and '.join(below) if len(below) < 3 else ', '.join(below)} bp would take the yield below 0%: no price shown."]
