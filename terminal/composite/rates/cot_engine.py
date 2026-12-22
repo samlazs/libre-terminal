@@ -57,7 +57,13 @@ REPORTS = {
         Trader("dealer", "Dealers", "dealer_positions_long_all", "dealer_positions_short_all"),
     ), {"futures": ("gpe5-46if", "TFF-Futures-Only"), "combined": ("yw9f-hn96", "TFF-Combined")}),
 }
-GROUPS = {"rates": ("Rates", "tff"), "equity": ("Equity indices", "tff")}
+GROUPS = {"rates": ("Rates", "tff"), "equity": ("Equity indices", "tff"), "fx": ("Currencies", "tff"), "crypto": ("CME crypto", "tff")}
+# what a market group's report leaves out, said on its cards
+SCOPE = {
+    "fx": "Currency futures against the U.S. dollar: long = long the named currency. CME futures only: spot, forwards and swaps traded over the "
+          "counter, most of the currency market, are not in this report.",
+    "crypto": "CME cash-settled bitcoin (5 BTC) and ether (50 ETH) futures only: micro contracts, spot, ETFs and offshore exchanges are not in this report.",
+}
 UST_CONTRACTS = (("042601", "2-year"), ("044601", "5-year"), ("043602", "10-year"), ("043607", "Ultra 10Y"),
                  ("020601", "30Y bond"), ("020604", "Ultra bond"))
 MARKETS = (
@@ -67,6 +73,15 @@ MARKETS = (
     Market("13874A", "E-mini S&P 500", "equity"),
     Market("209742", "E-mini Nasdaq-100", "equity"),
     Market("239742", "E-mini Russell 2000", "equity"),
+    Market("099741", "Euro", "fx"),
+    Market("097741", "Japanese yen", "fx"),
+    Market("096742", "British pound", "fx"),
+    Market("090741", "Canadian dollar", "fx"),
+    Market("232741", "Australian dollar", "fx"),
+    Market("092741", "Swiss franc", "fx"),
+    Market("095741", "Mexican peso", "fx"),
+    Market("133741", "CME bitcoin", "crypto"),
+    Market("146021", "CME ether", "crypto"),
 )
 BY_CODE = {m.code: m for m in MARKETS}
 CODE_OPTIONS = [{"label": f"{m.label} ({m.code})", "value": m.code} for m in MARKETS]
@@ -241,6 +256,7 @@ def _table(report, group, basis, today):
              "% of open interest also moves with open interest itself, which swells around quarterly rolls: read it beside the net change.",
              "Percentile: share of the last 3 or 5 years' weekly net/OI readings at or below the latest (near 100 = most net long, "
              "near 0 = most net short). Blank when the contract's history is shorter."]
+    notes += [text for g, text in SCOPE.items() if any(r["group"] == GROUPS[g][0] for r in out)]
     if old:
         notes.append(f"Not in the {as_of} report, last report shown: {', '.join(old)}.")
     return {"results": out, "sources": [source(report, basis)], "as_of": as_of, "group": group, "basis": basis, "notes": notes,
@@ -288,7 +304,9 @@ def cot_history(code="13874A", basis="futures", range="3Y", today=None):
     return {"data": traces, "layout": lay, "sources": [source(report, basis)], "as_of": last[0], "code": code, "contract": m.label,
             "basis": basis, "summary": {"open_interest": None if last[1] is None else int(last[1]), **summary},
             "notes": ["Net = long - short contracts; spread positions are in neither side. Below zero = net short.",
-                      "Percentile: share of the last 3 years' weekly readings at or below the latest."],
+                      "Percentile: share of the last 3 years' weekly readings at or below the latest.",
+                      "The CFTC assigns each trader to one group and can move it: a sudden step in a group's line can be such a move, not a trade.",
+                      *([SCOPE[m.group]] if m.group in SCOPE else [])],
             "units": {"net": "contracts", "pct_oi": "%", "chg_1w": "contracts", "chg_1w_pp": "pp", "pctl_3y": "percentile", "pctl_5y": "percentile"},
             "convention": f"{rep.name}, {BASES[basis].lower()}: (long - short) / open interest x 100, by report date",
             "controls": {"freq": "semiweekly", "ranges": RANGES, "range": rng}}

@@ -116,6 +116,28 @@ out = ask("cot_history", {"range": "5Y"}, {FUT: YEARS})
 check("3Y percentile: Leveraged funds 94, Asset managers 100, Dealers 7" in out["layout"]["annotations"][0]["text"], f"the chart's note is the 3Y rank ({out['layout']['annotations']})")
 check(out["summary"]["lev"]["pctl_5y"] == 84.7 and out["data"][0]["x"][0] == "2021-12-21", "5Y rank in the summary; the line starts inside five years")
 
+# currencies and CME crypto, on the CFTC's figures of 16 December. Euro leveraged funds 125,276 - 204,500 = -79,224 of 846,693 = -9.357%;
+# asset managers +241,819 = 28.560%. Ether leveraged funds -90 of 24,709 = -0.364%
+FX = [tff("099741", "2026-12-08", 830000, (120000, 201580), (440000, 198512), (50000, 300000)),
+      tff("099741", "2026-12-16", 846693, (125276, 204500), (441819, 200000), (50000, 300000)),
+      tff("097741", "2026-12-16", 300000, (90000, 30000), (1, 1), (1, 1))]
+COIN = [tff("146021", "2026-12-08", 24000, (9000, 9836)), tff("146021", "2026-12-16", 24709, (9910, 10000)), tff("133741", "2026-12-16", 20000, (5000, 9000))]
+out = ask("tff_positions", {"group": "fx"}, {FUT: FX + COIN + ES})
+eur, jpy = out["results"]
+check((eur["contract"], eur["code"], jpy["code"]) == ("Euro", "099741", "097741"), "currencies only, euro first")
+check((eur["lev_net"], eur["lev_pct_oi"], eur["lev_chg_1w"]) == (-79224, -9.36, 2356), f"euro, leveraged funds ({eur})")
+check((eur["am_net"], eur["am_pct_oi"], eur["am_chg_1w"]) == (241819, 28.56, 331), f"euro, asset managers ({eur})")
+check(jpy["lev_pct_oi"] == 20.0 and jpy["lev_chg_1w"] is None, "long yen futures = long the yen; no earlier report, no change")
+check(any("long the named currency" in n and "over the counter" in n for n in out["notes"]) and not any("offshore" in n for n in out["notes"]), "OTC currency trading is outside this report, and said")
+out = ask("tff_positions", {"group": "crypto"}, {FUT: FX + COIN + ES})
+btc, eth = out["results"]
+check((btc["lev_pct_oi"], eth["lev_net"], eth["lev_pct_oi"], eth["lev_chg_1w"]) == (-20.0, -90, -0.36, 746), f"bitcoin then ether ({btc}, {eth})")
+check(any("offshore exchanges" in n for n in out["notes"]) and not any("named currency" in n for n in out["notes"]), "offshore crypto is outside this report, and said")
+out = ask("tff_positions", {"group": "equity"}, {FUT: FX + COIN + ES})
+check(not any("not in this report" in n for n in out["notes"]) and len(out["results"]) == 1, "index futures carry neither scope note")
+out = ask("cot_history", {"code": "146021"}, {FUT: COIN})
+check(out["data"][0]["y"] == [-3.48, -0.36] and any("offshore" in n for n in out["notes"]), "ether history: -836 / 24,000 = -3.48%")
+
 # futures only and combined: separate datasets, caches and sources, never one in the other's place
 fresh()
 comb = [tff("13874A", "2026-12-16", 3825777, (300000, 473222), (1100000, 211007), (200000, 1094960))]
@@ -193,6 +215,7 @@ check(all(K.column_unit("tff_positions", f) for f, c in cols.items() if c["cellD
 chart = xw["x_cot_history"]
 check(chart["titleParam"] == "code" and {o["value"]: o["label"] for o in chart["params"][0]["options"]}["13874A"] == "E-mini S&P 500 (13874A)",
       "the chart's title names its contract")
+check(all(" · " not in o["label"] for o in chart["params"][0]["options"]), "the page cuts a title before ' · ': no label has one")
 check(len(ce.BY_CODE) == len(ce.MARKETS) and "067411" not in ce.BY_CODE, "each contract code once; never ICE WTI")
 for name in ("tff_positions", "cot_history"):
     check(all(s["name"] == "CFTC" and s["url"].startswith("https://publicreporting.cftc.gov/") for s in C.static_sources(name, {})), f"{name}: sources known without fetching")
@@ -204,6 +227,7 @@ def eps(did, name):
     return [s["ep"] if isinstance(s, dict) else s for s in t["auto"]]
 
 
-check(eps("futures", "Positioning (COT)")[-2:] == ["x:tff_positions", "x:cot_history"] and eps("rates", "United States")[-1] == "x:tff_positions",
+check(eps("futures", "Positioning (COT)")[-2:] == ["x:tff_positions", "x:cot_history"] and eps("rates", "United States")[-1] == "x:tff_positions"
+      and all(eps(*t)[-2:] == ["x:tff_positions", "x:cot_history"] for t in (("fx", "Forwards, Vol & Positioning"), ("crypto", "Board"))),
       "placed last on their tabs, so the ids of the cards before them do not move")
 done("test_cot_engine")

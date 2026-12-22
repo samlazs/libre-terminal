@@ -455,7 +455,7 @@ DASHBOARDS = [
                                                                                                                            "097741": "097741 · Japanese yen", "067651": "067651 · WTI crude"}})]],
           auto=[W("cftc/cot_positioning", plot={"x": "report_date", "ys": ["large_specs_net_pct_oi", "commercials_net_pct_oi", "small_specs_net_pct_oi"], "split": "", "type": "line"}),
                 X("ust_leveraged_funds", 40, 16),            # backlog 7: leveraged funds net in Treasury futures (basis trade)
-                X("tff_positions", 40, 17), X("cot_history", 40, 18, code="13874A")]),
+                X("tff_positions", 40, 26), X("cot_history", 40, 18, code="13874A")]),
     ], more=["derivatives/futures/*", "cftc/*"]),
 
     # ============================================================ FX
@@ -471,7 +471,8 @@ DASHBOARDS = [
                                        [M("reer", 20, 16, since="2010"), M("fx_reserves", 20, 16, since="2010")]],
           auto=["currency/reference_rates", "currency/snapshots", "currency/search"]),
         T("Forwards, Vol & Positioning", rows=[[W("cftc/cot_index", 40, 16, params={"asset_class": "currencies"}, title="Positioning: currencies (COT index, high = long the named currency)")]],
-          auto=["cftc/fx_forward_curve", "cftc/fx_forward_points", "cftc/fx_implied_vol", "cftc/fx_forward_trades", "cftc/fx_option_trades"]),
+          auto=["cftc/fx_forward_curve", "cftc/fx_forward_points", "cftc/fx_implied_vol", "cftc/fx_forward_trades", "cftc/fx_option_trades",
+                X("tff_positions", 40, 14, group="fx", title="Currency futures: positions by type of trader (CFTC TFF)"), X("cot_history", 40, 18, code="099741")]),
     ], more=["currency/*"]),
 
     # ============================================================ COMMODITIES
@@ -552,7 +553,9 @@ DASHBOARDS = [
         # coins, then funding and implied volatility (what a crypto desk reads next to price)
         T("Board", rows=[[X("board", 16, 20, preset="crypto"), PERF("BTC-USD,ETH-USD,SOL-USD,XRP-USD", "1Y", w=24, h=20, title="Normalized Performance: major coins")],
                          [W("crypto/price/historical", 24, 20, chart=True, params={"symbol": "BTCUSD"}, title="Bitcoin price chart"), NEWS(16, 20, subject="btc", title="Crypto news", groups=[])]],
-          auto=[X("crypto_vol", 20, 18), "deribit/volatility/*", "deribit/rates/*"]),     # review H4: DVOL against realised
+          auto=[X("crypto_vol", 20, 18), "deribit/volatility/*", "deribit/rates/*",
+                X("tff_positions", 40, 9, group="crypto", title="CME bitcoin and ether futures: positions by type of trader (CFTC TFF)"),
+                X("cot_history", 40, 18, code="133741")]),     # review H4: DVOL against realised
         T("Market (Deribit)", auto=["deribit/market/ticker", "deribit/market/book_summary", "deribit/market/order_book", "deribit/market/trades",
                                     "deribit/market/block_rfq_trades",
                                     W("deribit/market/settlements", manual="Deribit disabled public settlement history by currency and instrument (13025). Retry if service resumes."),
