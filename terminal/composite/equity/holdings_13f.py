@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import math
 import re
 import statistics
 import xml.etree.ElementTree as ET
@@ -24,6 +25,7 @@ import zipfile
 import zlib
 from array import array
 from collections import Counter
+from contextlib import contextmanager
 from fractions import Fraction
 from urllib.parse import urljoin, urlsplit
 
@@ -43,6 +45,7 @@ VIEW_TTL = 6 * 3600
 ROWS_MAX = 500
 DOLLARS_FROM = "2023-01-03"         # reports filed before give values in thousands of dollars
 SPLITS_MAX = 40                     # split lists fetched per request; the next request goes on
+MANY = 10                           # managers that make a CUSIP widely held
 EXITS_SHOWN = 100                   # lines kept for closed positions when a list is cut
 
 SRC = C.src("SEC EDGAR", "Form 13F-HR information tables", "https://www.sec.gov/edgar/search/#/forms=13F-HR")
@@ -83,13 +86,19 @@ def _plain(sym):
     return re.sub(r"[^A-Z0-9]", "", str(sym or "").upper())
 
 
-def _kept(key, disk, fn, ttl=FILE_TTL):
-    """What never changes once filed or published: the saved copy also serves a forced refresh, which would otherwise read the large files again."""
+@contextmanager
+def _saved_first():
+    """A forced refresh asks for new data. What never changes once filed or published is taken from its saved copy all the same."""
     token = REFRESH_SINCE.set(None)
     try:
-        return C.cache(key, ttl, fn, disk=disk)
+        yield
     finally:
         REFRESH_SINCE.reset(token)
+
+
+def _kept(key, disk, fn, ttl=FILE_TTL):
+    with _saved_first():
+        return C.cache(key, ttl, fn, disk=disk)
 
 
 def _fails(pick, disk, ttl):
@@ -124,7 +133,10 @@ def _listed_at(period):
 
 def _events(sym, until):
     """[(day, new shares per old one)] from Yahoo. A list saved after `until` has every split up to that day."""
-    return valuation._splits(sym, ttl=FILE_TTL if _events_saved(sym, until) else 86400)
+    if _events_saved(sym, until):
+        with _saved_first():
+            return valuation._splits(sym, ttl=FILE_TTL)
+    return valuation._splits(sym, ttl=86400)
 
 
 def _events_saved(sym, until):
@@ -154,6 +166,8 @@ def _factor(events, after, until, all_held=None):
                 f *= ratio
             else:
                 doubt = True
+    if all_held and 1 < f < 1.6 and math.log(all_held) < 0.25 * math.log(f):
+        f = 1.0                                             # a spin-off with a round ratio (1.12): nobody's share count followed it
     if doubt and all_held:
         left = all_held / f
         n = round(max(left, 1 / left))
@@ -242,12 +256,25 @@ def _filings(sub):
     return sorted(out, key=lambda f: (f["filed"], f["acc"]), reverse=True)
 
 
-def _repeats(extra, base):
-    """Whether an amendment that says it adds holdings repeats the report instead ({key: shares} of both): half of its lines are there with the same count
-    (within 1%), or it lists most of a report of some length again. Added on top, those positions would count twice."""
+def _amend(base, extra, n, v):
+    """(lines of the report with an amendment that says it adds holdings, whether it repeats the report instead). {key: line} both; n and v: the places of the
+    share count and the value in a line. It repeats the report when half of its lines are there with the same count (within 1%), when all lines of the report
+    come back, when it lists most of a longer report again, or when it is worth the same. Added on top, those positions would count twice."""
     known = [k for k in extra if k in base]
-    same = sum(abs(extra[k] - base[k]) <= 0.01 * abs(base[k]) for k in known)
-    return same >= 0.5 * len(extra) or (len(base) >= 10 and len(known) >= 0.6 * len(base))
+    same = sum(abs(extra[k][n] - base[k][n]) <= 0.01 * abs(base[k][n]) for k in known)
+    worth, was = (sum(x[v] for k, x in q.items()) for q in (extra, base))
+    repeats = (same >= 0.5 * len(extra) or same == len(base) or (len(base) >= 10 and len(known) >= 0.6 * len(base))
+               or (min(len(base), len(extra)) >= 5 and abs(worth - was) <= 0.002 * abs(was)))
+    if repeats:                                             # as long as the report: it stands for it. Shorter: it corrects the lines it has
+        return (dict(extra) if len(extra) >= 0.7 * len(base) else {**base, **extra}), True
+    out = dict(base)
+    for k, x in extra.items():
+        if k in out:
+            x = list(x)
+            x[n] += out[k][n]
+            x[v] += out[k][v]
+        out[k] = x
+    return out, False
 
 
 def holdings(cik, filings, period):
@@ -260,11 +287,9 @@ def holdings(cik, filings, period):
             prices = [r[6] / r[5] for r in rep["rows"] if r[4] == "SH" and r[5] > 0]
             if thousands and not rep["thousands"] and prices and statistics.median(prices) < 1:      # too short to tell by itself: as the report it adds to
                 rows = {k: [*r[:6], r[6] * 1000] for k, r in rows.items()}
-            if _repeats({k: r[5] for k, r in rows.items()}, {k: r[5] for k, r in base.items()}):
+            base, repeats = _amend(base, rows, 5, 6)
+            if repeats:
                 again.append(f["filed"])
-            else:
-                rows = {k: [*r[:5], r[5] + base[k][5], r[6] + base[k][6]] if k in base else r for k, r in rows.items()}
-            base = {**base, **rows}
             used.append(f)
         else:
             base, used, again, thousands = rows, [f], [], rep["thousands"]
@@ -285,7 +310,7 @@ def _same_name(now, was):
 def _like_split(times, move):
     """Shares `times` as many at a price `move` times the old one: a position worth about the same, or a whole number of shares for one."""
     r = max(times, 1 / times)
-    return 0.85 < times * move < 1.15 or (r > 1.9 and abs(r - round(r)) < 1e-3 and 0.6 < times * move < 1.6)
+    return (r > 1.2 and 0.85 < times * move < 1.15) or (r > 1.9 and abs(r - round(r)) < 1e-3 and 0.6 < times * move < 1.6)
 
 
 def _pairs(now, was, moved):
@@ -578,10 +603,7 @@ def read_set(raw):
             for who, reports in parts.items():
                 base = {}
                 for acc in (a for a, w in keep.items() if w == who and a in reports):
-                    more = reports[acc]
-                    if base and not _repeats({k: x[0] for k, x in more.items()}, {k: x[0] for k, x in base.items()}):
-                        more = {k: [x[0] + base[k][0], x[1] + base[k][1]] if k in base else x for k, x in more.items()}
-                    base.update(more)
+                    base = _amend(base, reports[acc], 0, 1)[0] if base else reports[acc]
                 for (cusip, side), (n, value) in base.items():
                     add(who, cusip, side, n, value)
     except (StopIteration, ValueError, IndexError, zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as e:
@@ -652,31 +674,42 @@ def _find(rows, cusip):
 
 def _cusips(sym, quarters):
     """The CUSIPs of a stock, the one in use first, then the earlier ones. A ticker passes from one company to another too: an earlier CUSIP is the same
-    stock only if the issuer's name starts alike and the two were never widely held at the same quarter end."""
+    stock if both have the same price at a quarter end; else only if they were never widely held side by side, and the issuer's number or name is alike or the shares held passed from one to the other."""
     want = _plain(sym)
     now = sorted(((v[1], c, v[2]) for c, v in _listed().items() if _plain(v[0]) == want), reverse=True)
     if not now:
         raise C.CompositeError(f"The SEC files give no CUSIP for {sym}, so its 13F holders cannot be looked up.", kind="not_covered")
     _, main, name = now[0]
 
+    def passed(pairs):
+        """Whether the shares held under the other CUSIP, at the last quarter end it was the usual one, are about those held under this one at the next."""
+        for (a, _), (a_old, b_old) in zip(pairs, pairs[1:]):         # newest first
+            if a and b_old and b_old[0] >= MANY and b_old[0] > 5 * (a_old or [0])[0]:
+                return 0.8 <= a[1] / b_old[1] <= 1.25 if b_old[1] else False
+        return False
+
     def same(cusip, other):
-        if cusip in out or re.split(r"\W+", other)[0] != re.split(r"\W+", name)[0]:
+        if cusip in out:
             return False
-        both = [(a[1], b[1]) for a, b in ((_find(q["rows"], main), _find(q["rows"], cusip)) for q in quarters) if a and b]
-        return all(min(x) <= 0.2 * max(x) for x in both)
+        pairs = [(_find(q["rows"], main), _find(q["rows"], cusip)) for q in quarters]
+        if any(a and b and b[2] > 0 and abs(a[2] / b[2] - 1) < 0.005 for a, b in pairs):
+            return True                                     # one ticker and one price at the same quarter end
+        if any(a and b and min(a[0], b[0]) >= MANY and min(a[0], b[0]) > 0.2 * max(a[0], b[0]) for a, b in pairs):
+            return False
+        return cusip[:6] == main[:6] or re.split(r"\W+", other)[0] == re.split(r"\W+", name)[0] or _plain(other)[:8] == _plain(name)[:8] or passed(pairs)
     out = [main]
     out += [c for _, c, other in now[1:] if same(c, other)]
-    for _ in range(3):
+    tried = set()
+    for _ in range(4):
         count = [max((x[0] for x in (_find(q["rows"], c) for c in out) if x), default=0) for q in quarters]
-        gap = next((q["period"] for i, q in enumerate(quarters) if count[i] < 0.1 * max(count[:i], default=1)), None)
+        gap = next((q["period"] for i, q in enumerate(quarters) if q["period"] not in tried and count[i] < 0.25 * max(count[:i], default=1)), None)
         if not gap:
             break
+        tried.add(gap)
         try:
             more = [c for c, v in _listed_at(gap).items() if _plain(v[0]) == want and same(c, v[2])]
         except C.CompositeError as e:
             C.partial_from(e, f"the CUSIP of {sym} at {gap}")
-            break
-        if not more:
             break
         out += more
     return out
@@ -691,8 +724,9 @@ def _history(sym):
         if not got:
             blank.append(q["period"])
             continue
-        top = max(got, key=lambda x: x[1])                   # after a CUSIP change a few managers still use the old one
-        rows.append({"period": q["period"], "holders": int(max(x[0] for x in got)), "shares": sum(x[1] for x in got), "price": top[2],
+        top = max(got, key=lambda x: x[0])                   # around a CUSIP change some managers use the old one, a few with the count before a split
+        rows.append({"period": q["period"], "holders": int(sum(x[0] for x in got)), "price": top[2],
+                     "shares": sum(x[1] if not top[2] or 0.7 < x[2] / top[2] < 1.4 else x[1] * x[2] / top[2] for x in got),
                      "calls": sum(x[3] for x in got), "puts": sum(x[4] for x in got)})
     if not rows:
         raise C.CompositeError(f"No manager reports {sym} on Form 13F.", kind="not_covered")
@@ -710,7 +744,7 @@ def _history(sym):
     if split:
         notes.append(f"Share counts to {split[0]['period']} are restated for later stock splits.")
     if blank:
-        notes.append(f"No holder at {', '.join(blank)}: the stock was not listed yet, or under another name.")
+        notes.append(f"No holder at {', '.join(blank)}: the stock was not listed yet, or no earlier CUSIP could be tied to it.")
     return {"rows": rows, "notes": notes, "cusips": cusips, "splits": bool(split)}
 
 

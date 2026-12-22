@@ -420,7 +420,7 @@ try:
     out, _ = run("form_144", {"symbol": "AAPL"}, {**ROUTES144, r"search-index\?.*ciks=0000320193": hits(("144", "2026-09-08", old), ("144/A", "2026-09-14", fix), ("144", "2026-09-17", wrong), ("144/A", "2026-09-17", gone)),
                  rf"{old.replace('-', '')}/primary": form144("Puri", [("Common", "300", "54000", "0", "09/08/2026")]), rf"{fix.replace('-', '')}/primary": form144("Puri", [("Common", "300", "54600", "0", "09/08/2026")], replaces=old),
                  rf"{wrong.replace('-', '')}/primary": form144("Thiel", [("Common", "27505", "314932", "0", "09/17/2026")]), rf"{gone.replace('-', '')}/primary": form144("Thiel", [("Common", "0", "0", "0", "09/17/2026")], replaces=wrong)})
-    check([(r["seller"], r["value_usd"]) for r in out["results"]] == [("Puri", 54600)] and out["notes"] == ["3 notice(s) replaced or withdrawn by a later one (144/A) are left out."],
+    check([(r["seller"], r["value_usd"]) for r in out["results"]] == [("Puri", 54600)] and out["notes"] == ["2 notice(s) replaced or withdrawn by a later one (144/A) are left out."],
           f"a corrected notice shows once, a withdrawn one not at all ({out['results']}, {out['notes']})")
     routes = {**ROUTES144, rf"{A2.replace('-', '')}/primary_doc\.xml$": "<html>Maintenance</html>"}
     out, _ = run("form_144", {"symbol": "AAPL"}, routes)

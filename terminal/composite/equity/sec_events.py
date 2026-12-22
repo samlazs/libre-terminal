@@ -594,7 +594,7 @@ def _proposed(sym):
             other += 1
             continue
         if acc in replaced or (lines and form.endswith("/A") and not any(v["shares"] for v in lines)):
-            void += 1                                       # replaced by a later notice, or the notice that only withdraws one
+            void += acc in replaced                         # by a later notice; the one that only withdraws it says nothing more
             continue
         if not lines:
             unread += 1

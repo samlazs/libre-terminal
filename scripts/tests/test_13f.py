@@ -121,9 +121,9 @@ SEP = data_set("30-SEP-2026", [("a1", "12-NOV-2026", "13F-HR", "1", None), ("a2"
                 ("a2", AAA.lower(), 2000, 200), ("a3", AAA, 3, 300), ("a4", AAA, 2000, 4_000_000),
                 ("a5", AAA, 9990, 999),                                    # replaced by a6, which no longer holds it
                 ("a6", "00000Y999", 100, 10), ("a7", AAA, 9990, 999), ("a8", AAA, 9990, 999), ("a9", "00000Y999", 100, 10),
-                ("a2", "00000C200", 500, 50), ("a3", "00000C200", 500, 50), ("a2", "00000S200", 300, 30), ("a2", "00000S100", 100, 10), ("a2", SPN, 1800, 100), ("a2", "00000H100", 10_000, 50),
+                ("a2", "00000C200", 500, 50), ("a3", "00000C200", 500, 50), ("a2", "00000S200", 300, 30), ("a2", "00000S100", 200, 10), ("a2", SPN, 1800, 100), ("a2", "00000H100", 10_000, 50),
                 ("c1", "00000R100", 700, 70), ("c1", "00000Q100", 50, 5), ("c2", "00000R100", 700, 70), ("c2", "00000Q100", 50, 5), ("c2", "00000Y999", 10, 1)])
-JUN = data_set("30-JUN-2026", [("b1", "12-AUG-2026", "13F-HR", "1", None)], [("b1", AAA, 4800, 400), ("b1", "00000C101", 900, 100), ("b1", "00000S200", 200, 20), ("b1", "00000S100", 100, 10),
+JUN = data_set("30-JUN-2026", [("b1", "12-AUG-2026", "13F-HR", "1", None)], [("b1", AAA, 4800, 400), ("b1", "00000C101", 900, 100), ("b1", "00000S200", 200, 20), ("b1", "00000S100", 200, 10),
                                                                                                 ("b1", SPN, 3100, 100), ("b1", "00000H100", 21_000, 100)])
 SETS = {"01sep2026-30nov2026": SEP, "01jun2026-31aug2026": JUN}
 SET_PAGE = "".join(f'<a href="/files/structureddata/data/form-13f-data-sets/{n}_form13f.zip">x</a>' for n in reversed(list(SETS))) + (
@@ -233,8 +233,16 @@ def test_amendments_and_splits():
     check(any("split of THR (1.5 for 1)" in n and "SPN" not in n for n in out["notes"]), "only the real split is named")
     out = C.dispatch("filer_13f", {"cik": "5"})
     check(near(sum(r["value_mn"] for r in out["results"]), 500) and out["results"][0]["issuer"] == "DELTA CO", f"one line in thousands is read as the report it adds to ({out['results']})")
-    base = {"a": 100, "b": 200, "c": 300, "d": 400}
-    check(not H._repeats({"a": 50, "e": 10}, base) and not H._repeats({"e": 1}, base) and H._repeats({"a": 100, "b": 201, "e": 5}, base), "more of one position is an addition; the same counts are a repeat")
+    line = lambda **q: {k: [n, n * 10.0] for k, n in q.items()}  # noqa: E731
+    base = line(a=100, b=200, c=300, d=400)
+    check(H._amend(base, line(a=50, e=10), 0, 1) == (line(a=150, b=200, c=300, d=400, e=10), False), "more of one position and a new one are added")
+    check(H._amend(base, line(a=100, b=201), 0, 1) == (line(a=100, b=201, c=300, d=400), True), "a short repeat corrects its own lines")
+    check(H._amend(base, line(a=100, b=200, c=300), 0, 1) == (line(a=100, b=200, c=300), True), "a full one stands for the report: a line it drops is gone")
+    check(H._amend(line(a=100), line(a=100, b=5, c=6), 0, 1) == (line(a=100, b=5, c=6), True), "a report of one line that comes back in three")
+    first, again = line(a=10, b=20, c=30, d=40, e=50), line(v=50, w=40, x=30, y=20, z=10)
+    check(H._amend(first, again, 0, 1) == (again, True), "other keys, the same worth: the report once more")
+    check(not H._like_split(0.96, 1.02) and H._like_split(1.5, 0.68), "a nearly unchanged position moved like no split")
+    check(H._factor([("2026-08-04", 1.12)], "2026-06-30", "2026-09-30", 1.01) == (1.0, False) and H._factor([("2026-08-04", 1.5)], "2026-06-30", "2026-09-30", 1.4)[0] == 1.5, "a round ratio that no share count followed")
     for r, real in ((2, True), (1.5, True), (1 / 15, True), (25, True), (1.05, True), (1.437, False), (1.067, False), (2.39, False), (41 / 43, False)):
         check(H._is_split(r) is real, f"{r:g} for 1: {'a split' if real else 'a spin-off'}")
     check(H._factor([("2026-06-29", 41 / 43)], "2026-03-31", "2026-06-30", 243 / 490) == (0.5, False) and H._factor([("2026-08-04", 1.437)], "2026-06-30", "2026-09-30", 1.05) == (1.0, False),
@@ -290,11 +298,32 @@ def test_stock():
     finally:
         REFRESH_SINCE.reset(token)
     check(len(out["results"]) == 2 and not [u for u in asked[n:] if u.endswith("form13f.zip") or "cnsfails" in u], f"a forced refresh does not read the large files again ({asked[n:]})")
+    many, H.MANY = H.MANY, 1
     two = lambda t: [(r["date"], round(r["shares_mn"] * M), r["holders"]) for r in C.dispatch("holders_13f", {"symbol": t})["results"]]  # noqa: E731
     check(two("CCC") == [("2026-09-30", 100, 2), ("2026-06-30", 100, 1)], f"a new CUSIP goes on from the old one ({two('CCC')})")
     check(two("SSS") == [("2026-09-30", 30, 1), ("2026-06-30", 20, 1)], f"a ticker that changed hands: only its present owner ({two('SSS')})")
+    H.MANY = many
     check(two("SPN") == [("2026-09-30", 100, 1), ("2026-06-30", 100, 1)] and two("HHH") == [("2026-09-30", 50, 1), ("2026-06-30", 50, 1)], f"spin-off 1.437: nothing; halved with a spin-off: 1 for 2 ({two('HHH')})")
     check(two("RRR") == [("2026-09-30", 70, 1)], f"an amendment that repeats the report counts once ({two('RRR')})")
+    listed, listed_at = H._listed, H._listed_at
+    rows = lambda *x: "\n" + "\n".join(f"{c},{m},{n},{px},0,0" for c, m, n, px in x) + "\n"  # noqa: E731
+    try:
+        def known(name, old, now, before, code="30231G102"):
+            H._listed = lambda: {"30299X105": ["XOM", "20261116", name]}
+            H._listed_at = lambda period: {code: ["XOM", "20260616", old]}
+            return H._cusips("XOM", [{"period": "2026-09-30", "rows": now}, {"period": "2026-06-30", "rows": before}])
+        new, old = "30299X105", "30231G102"
+        check(known("EXXONMOBIL CORP", "EXXON MOBIL CORP", rows((new, 4000, 2600, 100)), rows((new, 398, 52, 100), (old, 3870, 2658, 100))) == [new, old], "398 managers beside 3,870: the change was under way")
+        check(known("EXXONMOBIL CORP", "EXXON MOBIL CORP", rows((new, 4000, 2600, 100)), rows((new, 38, 52, 100), (old, 3870, 2658, 100))) == [new, old], "a name written apart")
+        check(known("NEW NAME INC", "OLD THING CO", rows((new, 1600, 600, 90)), rows((old, 1655, 630, 90))) == [new, old], "another name, the same shares passed on")
+        check(known("NEW NAME INC", "OLD THING CO", rows((new, 1600, 600, 90)), rows((old, 1655, 90, 90))) == [new], "another name and other shares: another company")
+        H._listed_at = lambda period: {old: ["XOM", "20260316", "NEW CO"]} if period == "2026-03-31" else {new: ["XOM", "20260616", "NEW CO"]}
+        check(H._cusips("XOM", [{"period": p, "rows": r} for p, r in (("2026-09-30", rows((new, 198, 74, 17))), ("2026-06-30", rows((new, 20, 72, 4), (old, 189, 200, 4))), ("2026-03-31", rows((old, 252, 301, 4))))]) == [new, old],
+              "a quarter whose file lacks the old CUSIP: the one before has it")
+        check(known("DFA GROUP", "DIMENSIONAL TR", rows((new, 74, 19, 44.45), (old, 1052, 738, 44.45)), rows((old, 1215, 865, 44.36))) == [new, old], "side by side at one price: the same stock")
+        check(known("SUPER INC", "SUPER PHARMA", rows((new, 350, 125, 36), (old, 297, 57, 43)), rows((old, 334, 60, 46))) == [new], "held side by side: two companies")
+    finally:
+        H._listed, H._listed_at = listed, listed_at
     fails("holders_13f", {"symbol": "ZZZZ"}, "not_covered", "no CUSIP for ZZZZ")
     fails("holders_13f", {"symbol": "NONE"}, "not_covered", "No manager reports NONE")
     refused("holders_13f", {"symbol": "SAP.DE"}, "not_covered")
