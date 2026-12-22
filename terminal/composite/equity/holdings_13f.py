@@ -640,8 +640,8 @@ def _all_held(periods, load=False):
             if end in periods and (_is_kept(name) or (load and not _short_of_time())):
                 q = _read_kept(name, url)
                 out[q["period"]] = q["rows"]
-    except C.CompositeError:
-        pass                                                                  # only a help: the positions are then looked up one by one
+    except C.CompositeError as e:
+        C.partial_from(e, "all managers' share counts, which show the stock splits")          # the positions are then looked up one by one
     return out
 
 
