@@ -1441,6 +1441,8 @@
     /** Every card type's footer: sources, status and notes from the envelope, and the data's own as-of date. */
     // extra: a short visible text (string), or { text, warn, conv, count, details, latest } (T.renderFooter)
     var stampEnv = null, stampAt = null, stampInfo = {}, provenance = null;
+    var hourly = "";                    // what the last refresh in the background left to say; every redraw of the footer repeats it
+    var STALE = "Auto-refresh failed: showing the previous data";
     function stamp(extra) {
       foot.textContent = "";
       var env = lastEnvelope || lastJson;
@@ -1448,6 +1450,7 @@
       // the fetch time is the answer's, not the moment a sort, a filter or a failed refresh redraws the footer
       if (env !== stampEnv || !stampAt) { stampEnv = env; stampAt = receivedAt.get(env) || new Date(); }
       stampInfo = info;
+      if (hourly) info = Object.assign({}, info, { warn: [hourly].concat(info.warn || []) });
       provenance = T.provenance(env, stampAt.toISOString(), sources(), info);
       T.renderFooter(foot, env, info, { asOf: T.asOfText(env, T.mtlParts(stampAt).slice(11, 16)), sources: sources(), provenance: provenance });
     }
@@ -1719,13 +1722,16 @@
       else if (capNote() && item.flip == null) tv.setFilter("");   // repaint so the footer can say the result was capped
       if (!tv.baseRows.length) { message("info", noData()); tv = null; }
     }
+    var picking = false;                // a call was just picked: its first answer may list calls the card did not know of
     /** Ends a picked call when another report was picked for the tab since, or when there is a call newer than any at the time of
      *  the pick: true then, the answer is not the one to show. Never on the hourly refresh: the call is being read. */
     function pickOver(env) {
       function days(k) { return (/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]; }
-      var asked = String(cur("report") || ""), pick = item.call;
+      var asked = String(cur("report") || ""), pick = item.call, first = picking;
+      picking = false;
       if (!pick) return false;
       var newer = eff().report === pick.call && !asked && days((env.quarters || [])[0]) > days(pick.newest);
+      if (newer && first) { pref("call", Object.assign({}, pick, { newest: env.quarters[0] })); return false; }
       if (newer || pick.symbol === String(eff().symbol || "").toUpperCase() && pick.report !== asked) pref("call", null);
       return newer;
     }
@@ -1734,6 +1740,7 @@
       var newest = (env.quarters || [])[0] || "", asked = String(cur("report") || "");
       var view = T.transcript(body, { env: env, symbol: env.symbol || eff().symbol, keep: reading,
         onPick: function (v) {
+          picking = !!v;
           pref("call", !v ? null : { symbol: String(eff().symbol || "").toUpperCase(), report: asked, call: v, newest: newest });
           refresh(false);
         },
@@ -2149,7 +2156,7 @@
             files = await getJSON(endpoint + qs(p), force, abort.signal, silent);
           }
           if (my !== seq) return;
-          slowRetries = 0;
+          slowRetries = 0; hourly = "";
           clearBody(); renderFiles(files); drawTools();
           return;
         }
@@ -2171,6 +2178,16 @@
         var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
+        // the hourly refresh never puts another call, or none, in place of the one being read
+        if (quiet && reader && lastJson && lastJson.call) {
+          var now = (json && json.call) || {}, was = lastJson.call;
+          var other = !json || !(json.results || []).length || now.key !== was.key;
+          if (other) {
+            hourly = json && (json.results || []).length && now.date >= was.date ? "Another call can be read now: \u21bb opens it" : STALE;
+            return stamp(stampInfo);
+          }
+        }
+        hourly = "";
         // the same call again on the hourly refresh: the page is left as it is being read
         var unchanged = quiet && reader && lastJson && json && ["call", "results", "quarters", "quarters_missing"].every(function (k) { return JSON.stringify(json[k]) === JSON.stringify(lastJson[k]); });
         lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
@@ -2191,10 +2208,8 @@
         if (!quiet && e && Array.isArray(e.sources) && e.sources.length) { answerSources = e.sources; paintSource(); }
         var msg = e && e.message || String(e);
         if (quiet) {
-          var clean = stampInfo;                       // what the next refresh that works puts back
-          stamp(Object.assign({}, clean, { warn: ["Auto-refresh failed: showing the previous data"].concat(clean.warn || []) }));
-          stampInfo = clean;
-          return;
+          hourly = STALE;
+          return stamp(stampInfo);
         }
         if (def.widgetId === "ustreasury_award_info_us_treasury_obb" && e.status === 400) {
           clearFoot(); return message("info", "USAspending rejected this award summary (400).", "Use Award detail for the same ID or pick another award.");

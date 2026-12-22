@@ -4709,7 +4709,7 @@ window.__fcPromise = (async function (T) {
       return { ok: status === 200, status: status, headers: new Headers(), text: async function () { return JSON.stringify(answer); } };
     };
     async function until(fn) { for (var i = 0; i < 100 && !fn(); i++) await new Promise(function (r) { setTimeout(r, 20); }); return fn(); }
-    var hourly = null, every = window.setInterval;
+    var hourly = null, pref0 = null, every = window.setInterval;
     window.setInterval = function (fn, ms) { if (ms === 3600000) { hourly = fn; return 0; } return every.apply(window, arguments); };
     try { var card = T.widget(ctx); } finally { window.setInterval = every; }
     async function hour() { var n = asked.length; hourly(); await until(function () { return asked.length > n; }); await new Promise(function (r) { setTimeout(r, 60); }); }
@@ -4729,11 +4729,23 @@ window.__fcPromise = (async function (T) {
       var turn = card.node.querySelector(".tr-turn"), warned = function () { return /Auto-refresh failed/.test(card.node.textContent); };
       status = 500; await hour(); await hour();
       ok(warned() && card.node.querySelector(".tr-turn") === turn, "an hourly refresh that fails says so and leaves the page");
+      Array.prototype.filter.call(card.node.querySelectorAll(".ptabs button"), function (b) { return b.textContent === "Q&A"; })[0].click();
+      ok(warned() && !/Welcome/.test(card.node.textContent), "one part of the call: the warning stays with what is shown");
+      turn = card.node.querySelector(".tr-turn");
       status = 200; await hour();
       ok(!warned() && card.node.querySelector(".tr-turn") === turn, "the next one that works takes the warning away, not the page");
-      answer = archive; choose(2);
-      await until(function () { return /Bye/.test(card.node.textContent); });
-      answer = Object.assign({}, archive, { quarters: ["2027Q1 2027-02-01"].concat(archive.quarters) }); await hour();
+      pref0 = it.call; it.call = null;                // nothing picked: the card is on the newest call
+      answer = Object.assign({}, yahoo, { call: { key: "2027Q1 2027-02-01", title: "Q1 FY2027", date: "2027-02-01", from: "yahoo" }, quarters: ["2027Q1 2027-02-01"].concat(yahoo.quarters), results: [row(1, null, "Zed", "Brand new.")] });
+      await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && /Another call can be read now/.test(card.node.textContent) && !warned(), "a new call never replaces the one being read: the footer says it is there");
+      answer = gap; await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && warned(), "nor does an answer without the words");
+      answer = yahoo; await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && !warned() && !/Another call can/.test(card.node.textContent), "and nothing is left to say when it is the same call again");
+      it.call = pref0;
+      answer = Object.assign({}, archive, { quarters: ["2026Q5 2026-12-20"].concat(archive.quarters) }); T.clearAllCaches(); choose(2);
+      ok(await until(function () { return /Bye/.test(card.node.textContent); }) && it.call && it.call.newest === "2026Q5 2026-12-20", "a pick stands when its own answer lists a newer call than the card knew");
+      answer = Object.assign({}, archive, { quarters: ["2027Q1 2027-02-01"].concat(archive.quarters) }); T.clearAllCaches(); await hour();
       ok(/Bye/.test(card.node.textContent) && it.call.call === "2026Q2 2026-04-30" && asked[asked.length - 1] === "2026Q2 2026-04-30", "a newer call found by the hourly refresh does not take away the call being read");
       var plain = ctx.setPref;                         // in the Agent Workspace a preference draws the card again at once
       ctx.setPref = function (item, k, v) { plain(item, k, v); card.rerender(); };
@@ -4743,7 +4755,7 @@ window.__fcPromise = (async function (T) {
       card.refresh(true);
       ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");
       ok(it.call === null, "which ends the pick");
-      report.value = ""; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q2 2026-04-30" }; asked.length = 0;
+      report.value = ""; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q2 2026-04-30" }; asked.length = 0; answer = yahoo;
       card.refresh(true);
       ok(await until(function () { return it.call === null && /Welcome/.test(card.node.textContent); }) && asked[0] === "2026Q2 2026-04-30", "a call newer than any at the time of the pick ends the pick");
       await until(function () { return card.node.querySelector(".tr-turn"); });
