@@ -97,7 +97,7 @@ def chokepoint_monitor(**_):
                 row[lab + "_pre"] = _mean(now.values()) / _mean(pre) - 1 if whole and sum(pre) and len(now) >= THIN else None
                 if len(pre) < BASELINE_DAYS:
                     said.append(f"{what}: {len(pre)} of {BASELINE_DAYS} days in Jan-Oct 2023" + ("." if whole else ", not compared."))
-                elif not sum(pre):
+                if whole and not sum(pre):
                     said.append(f"{what}: none in Jan-Oct 2023, no change to give.")
             if change is None and matched >= THIN:
                 said.append(f"{what}: none a year earlier, no change to give.")

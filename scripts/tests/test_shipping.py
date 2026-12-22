@@ -78,10 +78,15 @@ for n, kept in ((274, True), (273, False)):                  # 90% of 304 days i
     check((r["total_pre"] is not None) is kept and f"{n} of 304 days in Jan-Oct 2023" in r["note"] and ("not compared" in r["note"]) is not kept, f"{n} baseline days")
 out, by = ask({"Suez Canal:vessels_total": [[d, 0.0] for d, _ in BASE] + FULL[len(BASE):]})
 check(by["Suez Canal"]["total_pre"] is None and "none in Jan-Oct 2023" in by["Suez Canal"]["note"], "a zero 2023 base says so")
+out, by = ask({"Suez Canal:vessels_total": [[d, 0.0] for d, _ in BASE[:290]] + FULL[len(BASE):]})
+check("290 of 304 days in Jan-Oct 2023. All ships: none in Jan-Oct 2023" in by["Suez Canal"]["note"], "a zero base with days missing says both")
 
 # ---- a chokepoint whose data stopped is said to be old, not shown as the latest
 out, by = ask({"Suez Canal:vessels_total": BASE + window(dt.date(2026, 6, 1), 60.0), "Panama Canal:vessels_total": FULL})
 check("No data after 2026-06-01" in by["Suez Canal"]["note"] and "No recent data: Suez Canal" in out["warning"] and by["Panama Canal"]["note"] is None, "a stopped series is flagged")
+for late, flagged in ((7, False), (8, True)):
+    out, by = ask({"Suez Canal:vessels_total": BASE + window(END - YEAR, 40.0, 60) + window(END - dt.timedelta(days=late), 30.0), "Panama Canal:vessels_total": FULL})
+    check(("warning" in out) is flagged and (by["Suez Canal"]["note"] is not None) is flagged, f"{late} days behind the newest")
 
 # ---- tanker cargo: the row's window, its own last day said
 out, by = ask({"Suez Canal:vessels_total": FULL, "Suez Canal:capacity_tanker": window(END - dt.timedelta(days=15), 100000.0, 40)})
