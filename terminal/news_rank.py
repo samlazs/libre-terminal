@@ -19,6 +19,22 @@ FILING = re.compile(r"\b(?:fil(?:es?|ed|ing) (?:with )?(?:the )?SEC|SEC filings?
 GUIDANCE = re.compile(r"\b(guidance|outlook|forecast[s]?|profit warning|prognose|gewinnwarnung)\b", re.I)
 EVENTS = (("legal", "Legal"), ("deal", "M&A"), ("rating", "Rating"), ("policy", "Policy"), ("policy-trade", "Policy"),
           ("data", "Macro"), ("supply", "Supply"), ("disruption", "Supply"), ("results", "Earnings"))
+# The badge on the card says less than the clustering uses: a word such as "forecast", "sales" or "settle" is not yet an event.
+EARNINGS = re.compile(r"\b(results|earnings|EPS|profits?|revenues?|Quartal\w*|Gewinn\w*|Umsatz\w*|Ergebnis\w*)\b", re.I)
+CREDIT_RATING = re.compile(r"\b(downgrad\w+|credit rating|Moody's|Fitch|S&P Global Ratings|outlook to (?:negative|positive))\b", re.I)
+SUPPLY = re.compile(r"\b(OPEC\+?|suppl(?:y|ies)|output|production|inventor(?:y|ies)|stockpiles?|crude|outage|strike|blockade)\b", re.I)
+SETTLE = re.compile(r"\bsettles?d?\b(?! (?:lower|higher|up|down|mixed|at|above|below|near|flat)\b)|\bsettlement\b|"
+                    r"\b(lawsuits?|sues?|sued|probe|investigation|charge[sd]|fine[sd]?|antitrust|Klage|Ermittlung)\b", re.I)
+SHOPPING = re.compile(r"\b(reasons?|stocks?|shares|ETFs?|time|when|best|worth|which)\b.{0,30}\bto buy\b|\bto buy\b.{0,30}\b(stocks?|shares|now|today|dip)\b", re.I)
+
+
+def shown_event(event, title, company):
+    """The event as printed: only when the headline says so. company: the story was matched to a company."""
+    if (event == "Guidance" and not company or event == "Earnings" and not EARNINGS.search(title)
+            or event == "Rating" and not company and not CREDIT_RATING.search(title)
+            or event == "Legal" and not SETTLE.search(title) or event == "M&A" and SHOPPING.search(title)):
+        return ""
+    return "Disruption" if event == "Supply" and not SUPPLY.search(title) else event
 
 
 def classify(title, kinds, feed, opinion):

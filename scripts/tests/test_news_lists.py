@@ -181,6 +181,20 @@ check(out["partial"] and "Yahoo Finance company news" in out["notes"][0], "a fai
 out, calls = ask("AAPL", own={"AAPL": [story("AAPL results beat estimates")]})
 check(calls["yahoo"] == ["AAPL"] and not out["partial"] and len(out["results"]) == 1, "and asked again at once")
 
+# ---- the monitor reads official feeds over a week, as the card does without a list; the sources name the search behind a kept answer
+fresh()
+filed = {"AAPL": [story("Apple files Form 8-K: results of operations", tier=1, hours_ago=100, publisher="SEC", feed="sec_8k")]}
+out, _ = ask("AAPL", official=filed, mode="monitor", feeds="official")
+check(out["window_hours"] == 168 and titles(out) == {"Apple files Form 8-K: results of operations": ["AAPL"]}, "a filing four days old is still there")
+out, _ = ask("AAPL", mode="monitor")
+check(out["window_hours"] == 24 and out["empty"].endswith("in the last 24 h."), "everything else is a day")
+fresh()
+for turn in range(2):
+    out, calls = ask("RY.TO", google=[story("Royal Bank of Canada opens a London office")])
+    check([s["detail"] for s in out["sources"] if s["name"] == "Google News"] == ["search: " + news.equity_subject("RY.TO", prof={"name": NAMES["RY.TO"]}).queries[0][0]],
+          f"answer {turn + 1}: the source line says what was searched")
+check(not calls["google"], "the second from memory")
+
 # ---- what leaves the computer: every address the whole request opens, with real names in a real list
 fresh()
 LIST = ["CORZ", "NVDA", "SAP.DE", "7203.T", "RY.TO", "MC.PA", "NESN.SW", "TSLA", "MSFT", "0700.HK", "ON"]

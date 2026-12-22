@@ -859,8 +859,8 @@ def in_window(it, cutoff, now):
                 and it.get("tier", 3) != 4)
 
 
-def row_of(cluster, now, market=False):
-    """One news line from a cluster of the same story, with its score."""
+def row_of(cluster, now, market=False, company=False):
+    """One news line from a cluster of the same story, with its score. company: it was matched to a company."""
     lead = cluster.lead
     it = lead.item
     n = len(cluster.publishers)
@@ -881,7 +881,7 @@ def row_of(cluster, now, market=False):
             "first_seen": _stamp(cluster.anchor.date), "published_at": _stamp(lead.date), "updated_at": updated,
             "source": src, "author": src, "body": read_link(it["publisher"], it.get("url")),
             "tag": lead.label or ("Official" if lead.tier == 1 else ""), "is_driver": bool(lead.label),
-            "event_type": lead.event, "stage": lead.stage,
+            "event_type": news_rank.shown_event(lead.event, it["title"], company), "stage": lead.stage,
             "excerpt": "Also: " + ", ".join(others[:5]) if others else "", "tier": lead.tier,
             "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or ""}
 
@@ -928,7 +928,7 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
     for cluster in news_rank.clusters(kept):
         if mode != "monitor" and subj.market and cluster.lead.opinion:
             continue
-        rows.append(row_of(cluster, now, subj.market))
+        rows.append(row_of(cluster, now, subj.market, subj.equity))
     # Stable ties follow the deterministic cluster order, never feed completion order.
     rows.sort(key=lambda r: r["updated_at"], reverse=True)
     if mode != "monitor":

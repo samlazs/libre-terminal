@@ -26,6 +26,7 @@ from news_entities import Confidence
 MAX_SYMBOLS = 25
 ENRICH_MAX = 8                       # issuers whose own feeds are asked in one answer; the next answers take the others in turn
 FRESH_S = 600                        # an issuer's own stories are asked again after this
+MONITOR_H = {"official": 168, "banks": 336, **{r: 48 for r in news.REGIONS if r != "banks"}}      # as /x/news reads these feeds
 KEEP_S = 3600                        # and used until this old while the others have their turn
 _ISSUERS = C.LRUDict(300)               # symbol -> (monotonic time, stories, parts that failed)
 _SEARCHED = C.LRUDict(300)              # symbol -> (monotonic time, stories): its last Google News search
@@ -124,22 +125,21 @@ def _enrich(issuers, official):
 
 
 def _search(issuers, covered):
-    """({symbol: stories}, the query sent) from one Google News search: a listing outside the U.S. nobody wrote about in the
+    """({symbol: stories}, the searches behind them) from one Google News search an answer at most: a listing outside the U.S. nobody wrote about in the
     feeds read so far, each in its turn, in its home edition."""
     now = time.monotonic()
     with _lock:
         held = {s: _SEARCHED.get(s) for s, _ in issuers}
     away = [p for p in issuers if p[1].home != "us" and p[0] not in covered and not (held[p[0]] and now - held[p[0]][0] < 900)]
-    query = None
     if away:
         sym, subj = min(away, key=lambda p: held[p[0]][0] if held[p[0]] else -math.inf)
-        query = subj.queries[0]
         # The turn counts even when Google refuses, so one listing cannot keep the others waiting.
-        found, _ = news.collect(types.SimpleNamespace(primary=None, equity=False, queries=[query]), [])
+        found, _ = news.collect(types.SimpleNamespace(primary=None, equity=False, queries=subj.queries[:1]), [])
         held[sym] = (now, found or (held[sym] or (0, []))[1])
         with _lock:
             _SEARCHED[sym] = held[sym]
-    return {s: h[1] for s, h in held.items() if h and now - h[0] < KEEP_S}, query
+    kept = {s: h[1] for s, h in held.items() if h and now - h[0] < KEEP_S}
+    return kept, [subj.queries[0] for s, subj in issuers if s in kept]
 
 
 def match(listed, items, cutoff, now):
@@ -167,7 +167,7 @@ def match(listed, items, cutoff, now):
     return out
 
 
-def rows_for(found, now, mode, limit):
+def rows_for(found, now, mode, limit, companies):
     hits_of = {id(story.item): hits for story, hits in found}
     rows = []
     for cluster in news_rank.clusters([story for story, _ in found]):
@@ -175,7 +175,7 @@ def rows_for(found, now, mode, limit):
         for story in [cluster.lead, *cluster.representatives.values()]:
             for sym, confidence in hits_of[id(story.item)].items():
                 hits[sym] = max(hits.get(sym, confidence), confidence)
-        row = news.row_of(cluster, now)
+        row = news.row_of(cluster, now, company=bool(companies & set(hits)))
         row["matched_symbols"] = sorted(hits, key=lambda s: (-hits[s], s))
         row["match_kind"] = _KIND[max(hits.values())]
         rows.append(row)
@@ -217,25 +217,25 @@ def list_news(symbols="", mode="top", feeds="all", hours=""):
     # Read here, not in the news pool: collect() waits for that pool's workers.
     items, used = news.collect(types.SimpleNamespace(primary=None, equity=False, queries=[]), feed_ids, queries=False)
     own, waiting = finish()
-    query = None
+    queries = []
     try:
         explicit = float(hours) if hours not in ("", None) else None
     except ValueError:
         explicit = None
     now = dt.datetime.now(dt.timezone.utc)
-    windows = (max(1.0, min(explicit, 24 * 14)),) if explicit and math.isfinite(explicit) else (24,) if mode == "monitor" else (48, 96, 168)
+    windows = (max(1.0, min(explicit, 24 * 14)),) if explicit and math.isfinite(explicit) else (MONITOR_H.get(f, 24),) if mode == "monitor" else (48, 96, 168)
     pool = [(it, "") for it in items] + [(it, s) for s, got in own.items() for it in got]
     widest = now - dt.timedelta(hours=windows[-1])
     found = match(listed, pool, widest, now)
     if f == "all":
-        searched, query = _search(issuers, {s for _, hits in found for s in hits})
+        searched, queries = _search(issuers, {s for _, hits in found for s in hits})
         more = [(it, s) for s, got in searched.items() for it in got]
         found += match(listed, more, widest, now)
         pool += more
     limit = 80 if mode == "monitor" else 20
     for win in windows:
         cutoff = now - dt.timedelta(hours=win)
-        rows = rows_for([p for p in found if p[0].date >= cutoff], now, mode, limit)
+        rows = rows_for([p for p in found if p[0].date >= cutoff], now, mode, limit, {s for s, _ in issuers})
         if len(rows) >= 3:
             break
     if waiting:
@@ -243,12 +243,12 @@ def list_news(symbols="", mode="top", feeds="all", hours=""):
     missing = C._PARTIAL_NOTES.get() or []
     used = used | {it["feed"] for it, _ in pool if it.get("feed")}
     out = {"results": rows, "order": "time" if mode == "monitor" else "rank", "subject": "My list",
-           "sources": news._sources(used, types.SimpleNamespace(queries=[query] if query else []), rows),
+           "sources": news._sources(used, types.SimpleNamespace(queries=queries), rows),
            "window_hours": win, "partial": bool(missing),
            "coverage": {"symbols": len(asked), "followed": len(listed), "own_feeds": len(own), "waiting": waiting,
                         "with_news": len({s for r in rows for s in r["matched_symbols"]}), "over_limit": max(0, len(asked) - MAX_SYMBOLS),
                         "without_news_source": [s for s in asked[:MAX_SYMBOLS] if s not in {k for k, _ in listed}]}}
     if not rows:
-        out["empty"] = f"No news about the companies on this list in the last {win:.0f} h."
+        out["empty"] = f"No news about the companies on this list in the last {f'{win:.0f} h' if win < 72 else f'{win / 24:.0f} days'}."
         out["as_of_na"] = news.NO_HEADLINES
     return out

@@ -33,6 +33,12 @@ for event, title in (("Earnings", release), ("M&A", "Acme acquires rival"), ("Po
     row = rank([story(title)], subject=MARKET if event in ("Macro", "Policy") else EQUITY)[0]
     check(row["event_type"] == event and row["tag"] == "", f"{event} independent of legacy tag")
 
+for title in ("Acme shares settle lower as yields rise", "A $40 Million Reason to Buy Acme Stock Today", "JPMorgan sees AI bond sales by Acme hitting $450bn"):
+    check(rank([story(title)])[0]["event_type"] == "", f"no event badge: {title}")
+check(rank([story("Acme breach leaks customer emails")])[0]["event_type"] == "Disruption", "a breach is no supply story")
+check(rank([story("Acme settles SEC charges")])[0]["event_type"] == "Legal", "a settlement is")
+for title, event in (("Gold forecast to average $4,500 by late 2027", ""), ("Bitcoin developers clash over quantum upgrade", ""), ("Fitch downgrades France", "Rating")):
+    check(news.news_rank.shown_event(*news.news_rank.classify(title, news.materiality(title)[1], "", False)[:1], title, False) == event, f"not about a company: {title}")
 check(rank([story("Acme warns delivery law could cost jobs")])[0]["event_type"] == "", "a generic warning is not earnings")
 check(rank([story("Analysts expect Acme to beat earnings estimates")])[0]["stage"] == "preview", "analyst expectations")
 for age in (6.01, 40):
