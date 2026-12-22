@@ -498,11 +498,11 @@ def widgets():
            "'Top' ranks by materiality, source and recency; 'Monitor' lists everything newest first. A label (Fed, oil...) marks a driver of the "
            "subject rather than the subject itself. Paywalled outlets are headline and link only.",
            "newsfeed", "/x/news",
-           [_p("subject", "Subject", "symbol", "What the headlines are about: the dashboard's symbol or country, the whole market, or a commodity, "
-               "currency pair or coin.", options=news.SUBJECT_OPTIONS),
+           [_p("subject", "Subject", "symbol", "What the headlines are about: the dashboard's symbol or country, the whole market, a theme (rates, macro "
+               "data, credit, technology, energy, geopolitics), or a commodity, currency pair or coin.", options=news.SUBJECT_OPTIONS),
             _p("mode", "View", "top", "Top: ranked, most material first. Monitor: newest first, every curated feed.", typ="tabs",
                options=[{"label": "Top", "value": "top"}, {"label": "Monitor", "value": "monitor"}]),
-            _p("feeds", "Feeds (monitor)", "all", "Which feeds the monitor reads.", options=news.FEED_OPTIONS),
+            _p("feeds", "Feeds (monitor)", "all", "Which feeds the monitor reads. Any choice but 'All' reads those feeds alone, without Google News or Yahoo.", options=news.FEED_OPTIONS),
             _p("hours", "Window (hours)", "", "How far back: 48 h for Top, 24 h for the monitor (7 days for official releases) unless set."),
             {"paramName": "symbol", "value": "", "show": False}, {"paramName": "country", "value": "", "show": False},
             {"paramName": "listing", "value": "", "show": False}],

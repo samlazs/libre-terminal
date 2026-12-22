@@ -79,8 +79,9 @@ PROVIDERS = {
     "multpl":      dict(timeout=20, connect=3, attempts=1, retry_on=(), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=300, down_for=120,
                         ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
-    # Google News answers 429 to a burst (probed: the 4th query within a few seconds): one at a time, 2.5 s apart
-    "google_news": dict(timeout=15, attempts=1, retry_on=(), max_concurrency=1, min_interval=2.5, cooldown_on_429=300,
+    # Google News answers 429 to a burst (probed: the 4th query within a few seconds): one at a time, 2.5 s apart, and after a
+    # 429 no card asks it anything for 10 minutes
+    "google_news": dict(timeout=15, attempts=1, retry_on=(), max_concurrency=1, min_interval=2.5, cooldown_on_429=600,
                         down_for=0, ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"),
     # Yahoo v8 single-day chart metadata (active futures settlement base): bounded concurrency, no retries
     "yahoo_chart": dict(timeout=8, attempts=1, retry_on=(), max_concurrency=6, min_interval=0.0,
