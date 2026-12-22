@@ -178,6 +178,20 @@ window.__fcPromise = (async function (T) {
   ok(names(T.table(document.createElement("div"), { data: brows, colDefs: bdefs, curated: true, sort: "m1:asc" })) === "S&P 500|Gold|US 2Y|US 10Y|Oil", "sort asc keeps the unit groups");
   var mb = ["tips_gt_6_years_lt_11_years", "tips_gt_11_years", "coupons_lte_2_years", "tips_lt_2_years"].map(T.prettyField).join("|");
   ok(mb === "TIPS 6-11Y|TIPS >11Y|Coupons <=2Y|TIPS <2Y", "dealer maturity buckets: " + mb);
+  // USDA farm households: a farm count, dollars and percent under the same years. One scale per column read $94,227 as "0.09M"
+  var fdefs = [{ field: "item", headerName: "Item", cellDataType: "text" }];
+  var frows = [["Number of family farms", 1808509], ["Median income (dollars)", 94227], ["Mean income (dollars)", 175307], ["Net worth (dollars)", 2980676], ["Farm income (dollars)", -1275], ["Share (percent)", 6.5]].map(function (r) { return { item: r[0], "2025": r[1] }; });
+  function cells(spec) {
+    var host = document.createElement("div"); T.table(host, { data: frows, colDefs: fdefs, spec: spec });
+    return [].map.call(host.querySelectorAll("tbody tr"), function (tr) { return tr.lastElementChild.textContent; }).join("|");
+  }
+  ok(cells({ mixed: true }) === "1,808,509|94,227|175,307|2,980,676|-1,275|6.50", "rows with their own units keep their digits: " + cells({ mixed: true }));
+  ok(cells(null).indexOf("1.81M") === 0, "without it a column has one scale, as before: " + cells(null));
+  // USDA vegetables: the declared columns are keys (year, commodity, end use), every figure comes undeclared
+  var vdefs = [{ field: "year", headerName: "Year", cellDataType: "text" }, { field: "commodity", cellDataType: "text" }, { field: "location", cellDataType: "text" }, { field: "end_use", cellDataType: "text", hide: true }];
+  var vrows = [2025, 2024, 2023, 2022].map(function (y, i) { return { year: y, commodity: "Potatoes", location: "United States", end_use: "Fresh", "Production (Million pounds)": 9755.8 - i, "Imports (Million pounds)": 1065 + i }; });
+  var vhost = document.createElement("div"); T.table(vhost, { data: vrows, colDefs: vdefs });
+  ok(/Production/.test(vhost.textContent) && /9,755\.80/.test(vhost.textContent) && /1,065/.test(vhost.textContent), "a year alone is no data: the figures open with it");
   // review H1: two-key default sort (EFA: newest month first, largest holders first within it)
   var hdefs = [{ field: "date", headerName: "Date", cellDataType: "date" }, { field: "country", headerName: "Country", cellDataType: "text" }, { field: "h", headerName: "Holdings", cellDataType: "number" }];
   var hrows = [{ date: "2026-08-01", country: "Japan", h: 9 }, { date: "2026-09-01", country: "Belgium", h: 2 }, { date: "2026-09-01", country: "Japan", h: 10 }, { date: "2026-09-01", country: "China", h: 7 }];

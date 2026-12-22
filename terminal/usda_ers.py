@@ -42,8 +42,16 @@ def install_vegetables(applied: list):
         content = await ers_client.afetch_ers_file(reader.DATA_ZIP, product=reader.PRODUCT_PAGE)
         return [dict(r, item=vegetable_item(r)) for r in reader.parse_rows(read_member(content, VEG_FILES), table)]
 
+    fetcher = model.VegetablesAndPulsesFetcher
+    original = getattr(fetcher.transform_data, "_original", fetcher.transform_data)
+
+    def transform_data(query, data, **kwargs):   # the newest year first, as in the other ERS tables
+        return sorted(original(query, data, **kwargs), key=lambda r: (r.commodity or "", r.location or "", r.end_use or "", -r.year))
+
+    transform_data._original = original
+    fetcher.transform_data = staticmethod(transform_data)
     reader.afetch_table = afetch_table           # looked up at each call, by aextract_data and its copy extract_data alike
-    model.VegetablesAndPulsesFetcher._terminal_cache_rev = "ers_files"
+    fetcher._terminal_cache_rev = "ers_files"
     applied.append("USDA vegetables and pulses: the renamed file is read, and each column says its unit")
 
 

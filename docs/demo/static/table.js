@@ -202,7 +202,7 @@
       else if (has && c.type === "number" && t && t !== "number") c.type = t;
       return has;
     });
-    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); settle(c, scan); });
+    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, scan); });   // mixed: each row has its own unit
     cols.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0); });
     return cols;
   }
@@ -230,8 +230,8 @@
     // Richmond Fed's 4 adjustment x horizon rows per date is always the same pair)
     var step = Math.max(1, Math.ceil(rows.length / 200)), scan = rows.filter(function (r, k) { return k < 200 || k % step === 0; });
     var numeric = function (c) { return scan.some(function (r) { return r && typeof r[c.field] === "number"; }); };
-    // declared keys only (Richmond Fed: date, adjustment, horizon) while the numbers come in undeclared columns: open on the data
-    var keysOnly = !declared.some(numeric) && avail.filter(function (c) { return !c.fromDef && numeric(c); }).length >= 2;
+    // declared keys only (Richmond Fed: date, adjustment, horizon; USDA vegetables: year, commodity, end use) while the numbers come in undeclared columns: open on the data
+    var keysOnly = !declared.some(function (c) { return c.field !== "year" && numeric(c); }) && avail.filter(function (c) { return !c.fromDef && numeric(c); }).length >= 2;
     var pool = declared.length >= 3 && declaredData.length >= 2 && !keysOnly ? declared : avail;
     pool = pool.filter(function (c, i) {
       var isClick = c.def && c.def.renderFn === "cellOnClick";

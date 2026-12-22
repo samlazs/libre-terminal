@@ -1128,7 +1128,7 @@ def _agri_desk():
            "Agriculture", ["FAO"], w=40, h=17, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
         _w("x_crop_balances", "World crop balances (USDA)", "Production, use, exports and ending stocks of the main exporters, China, the world and the world without China for the newest marketing "
            "year, with stocks in percent of use against last year and the five years before. Million tonnes.",
-           "table", "/x/crop_balances", [crop], "Agriculture", ["USDA"], w=40, h=13, refetch=3600000, strip=crop_strip, cols=[
+           "table", "/x/crop_balances", [crop], "Agriculture", ["USDA"], w=40, h=16, refetch=3600000, strip=crop_strip, cols=[
                _col("region", "Region", "text", pinned="left"), _col("marketing_year", "Year", "text", "Marketing year."),
                _col("production", "Production", tip="Million tonnes.", **tonnes), _col("consumption", "Consumption", tip="Domestic consumption, million tonnes.", **tonnes),
                _col("exports", "Exports", tip="Million tonnes. Part of a country's use, not of the world's.", **tonnes), _col("stocks", "Ending stocks", tip="Million tonnes at the end of the marketing year.", **tonnes),

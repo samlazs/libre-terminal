@@ -267,6 +267,9 @@ UNITS = {
     "deribit_market_ticker_deribit_obb": {"funding_8h": "percent4", "current_funding": "percent4", "funding_apr": "percent"},
 }
 # Headers that depend on the source of one widget (UNIT_HEADERS is per route, shared by every provider of it)
+# tables whose rows each carry their own unit in their name (farms, dollars per household, percent): no scale per column,
+# which put a household's $94,227 under the millions of the farm count as "0.09M"
+MIXED_ROWS = {"usda_farm_household_income_and_characteristics_usda_obb"}
 WIDGET_HEADERS = {
     "deribit_market_ticker_deribit_obb": {"funding_apr": "Funding APR (8h)"},
     "deribit_rates_funding_history_deribit_obb": {"funding_apr_1h": "Funding APR (1h)", "funding_apr_8h": "Funding APR (8h)"},
@@ -662,6 +665,8 @@ def spec(widget: dict, endpoint: str | None = None) -> dict | None:
     show = preset_for(endpoint) if endpoint else None
     if show:
         out["show"] = list(show)
+    if wid in MIXED_ROWS:
+        out["mixed"] = True
     h.update(UNIT_HEADERS.get(endpoint or "", {}))
     h.update(WIDGET_HEADERS.get(wid or "", {}))
     if h:

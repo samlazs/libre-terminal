@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from _common import ROOT, check, done
 
+import columns
 import run_backend as rb
 import usda_ers as u
 from openbb_core.app.model.abstract.error import OpenBBError
@@ -53,9 +54,9 @@ Table34_Pumpkins,2020s,2025,Production,Pumpkins,All uses,1,Million pounds,Supply
 F = vm.VegetablesAndPulsesFetcher
 for name in ("vegetables-pulses-data.csv", "Vegetables_Pulses.csv", "data/Vegetables-Pulses-Data.csv"):
     rows = ask(F, {"table": "Table33_Potatoes"}, zipped({"vegetables-pulses-data-readme.txt": "notes", name: VEG}), sync=True)
-    check([r["year"] for r in rows] == [2024, 2025] and rows[1]["Production (Million pounds)"] == 9755.8, f"read as {name}")
-check(rows[1]["Per capita availability (Pounds)"] == 27.67 and rows[1]["Season average price, current dollars (U.S. dollars per hundredweight)"] == 11.74
-      and not {"Production", "Current dollars"} & set(rows[1]), "every figure under its unit, a price said to be one")
+    check([r["year"] for r in rows] == [2025, 2024] and rows[0]["Production (Million pounds)"] == 9755.8, f"read as {name}")
+check(rows[0]["Per capita availability (Pounds)"] == 27.67 and rows[0]["Season average price, current dollars (U.S. dollars per hundredweight)"] == 11.74
+      and not {"Production", "Current dollars"} & set(rows[0]), "every figure under its unit, a price said to be one")
 check(len(ask(F, {"table": "Table33_Potatoes", "start_year": 2025}, zipped({"vegetables-pulses-data.csv": VEG}))) == 1, "years still filter")
 try:
     ask(F, {}, zipped({"something-else.csv": VEG}))
@@ -118,6 +119,9 @@ labels = {o["value"]: o["label"] for o in fm.FarmHouseholdIncomeAndCharacteristi
 check(labels == fr.TABLE_LABELS and not any("2024" in v or "26F" in v for v in labels.values()), f"no table named after a year it has passed ({labels})")
 check(labels["finances_2021_26f"].endswith("finances, since 2021") and labels["by_farm_type_2024"].endswith("by farm type, latest survey")
       and labels["mean_median_income"].endswith("household income, since 1960"), "names")
+
+spec = columns.spec({"widgetId": "usda_farm_household_income_and_characteristics_usda_obb"})
+check(spec == {"mixed": True}, "farm counts, dollars and percent share columns: no scale per column")
 
 # ---- answers saved before the repair are not served, and the cards are back
 check([x._terminal_cache_rev for x in (vm.VegetablesAndPulsesFetcher, lm.LivestockAndMeatDomesticDataFetcher, F)] == ["ers_files", "ers_files", "ers_years"], "older saved answers are left behind")
