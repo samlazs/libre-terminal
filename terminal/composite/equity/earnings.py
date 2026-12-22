@@ -13,6 +13,8 @@ import urllib.request
 
 import composite as C
 
+from . import revisions as _revisions
+
 # One report as a desk follows it: the consensus going in (EPS and revenue: mean, range, analysts), what was reported,
 # the surprise, the press release, the market's reaction, the consensus for the quarter the company will guide, and the
 # track record. A surprise is only ever computed from one source's consensus and reported figure: Yahoo Finance gives
@@ -965,7 +967,7 @@ def _yahoo_basis_figures(r):
                 "growth": C._f(r.get("growth"))}}
 
 
-_BASIS_FIELDS = ("mean", "low", "high", "n", "growth", "trend_current", "trend_7d", "trend_30d", "trend_90d", "up_7d", "down_7d", "up_30d", "down_30d")
+_BASIS_FIELDS = ("mean", "low", "high", "n", "growth", "trend_current", "trend_7d", "trend_30d", "trend_60d", "trend_90d", "up_7d", "down_7d", "up_30d", "down_30d")
 _BASIS_LABEL = {"gaap": "GAAP", "nongaap": "Non-GAAP"}
 
 
@@ -982,6 +984,12 @@ def _pick_basis(eps_rows, asked=None):
     if dflt in have:
         return dflt
     return sorted(have)[0] if have else dflt
+
+
+def _trend_off(cur, mean):
+    """Yahoo's EPS trend for a period can be another series than its consensus (TTWO +1q: trend 0.58, consensus 2.31):
+    what it says of the past would then describe another figure."""
+    return cur is not None and mean is not None and abs(cur - mean) > max(0.10, 0.15 * abs(mean))
 
 
 def _join_note(*parts):
@@ -1028,6 +1036,7 @@ def consensus(symbol="AAPL", source="yahoo", basis=None, **_):
     if src_key == "nasdaq":
         return _nasdaq_consensus(sym)
     raw = C._est_raw(sym)
+    _revisions.remember(sym, raw)
     eps, rev, trend, revs = ({str(r.get("period")): r for r in raw[k]} for k in ("eps", "rev", "trend", "revs"))
     stale = C._yahoo_q0_stale(raw)
     present = [k for k, _ in EARN_PERIODS if eps.get(k) or rev.get(k)]
@@ -1057,9 +1066,7 @@ def consensus(symbol="AAPL", source="yahoo", basis=None, **_):
                      trend_90d=C._f(t.get("days_ago_90")), up_7d=_count(v.get("up_last_7_days")), down_7d=_count(v.get("down_last_7_days")),
                      up_30d=_count(v.get("up_last_30_days")), down_30d=_count(v.get("down_last_30_days")))
         cur, mean = f.get("trend_current"), f.get("mean")
-        # Yahoo's EPS trend for a period can be another series than its consensus (TTWO +1q: trend 0.58, consensus 2.31):
-        # its changes would then describe another figure, so they are left blank
-        off = cur is not None and mean is not None and abs(cur - mean) > max(0.10, 0.15 * abs(mean))
+        off = _trend_off(cur, mean)                # its changes are left blank
 
         def chg(k):
             old = f.get(k)

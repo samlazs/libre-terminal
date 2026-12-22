@@ -1072,7 +1072,7 @@ def extract_yahoo_earnings_estimates(symbol: str, payload: dict) -> list[dict]:
 
 
 # What each of Yahoo's per-basis modules (earningsTrendGaap / earningsTrendNonGaap) gives per period, prefixed gaap_ / nongaap_
-BASIS_ESTIMATE_FIELDS = ("mean", "low", "high", "n", "growth", "trend_current", "trend_7d", "trend_30d", "trend_90d",
+BASIS_ESTIMATE_FIELDS = ("mean", "low", "high", "n", "growth", "trend_current", "trend_7d", "trend_30d", "trend_60d", "trend_90d",
                          "up_7d", "down_7d", "up_30d", "down_30d")
 
 
@@ -1095,7 +1095,8 @@ def yahoo_basis_estimates(module) -> dict:
             "mean": _yahoo_raw_value(e.get("avg")), "low": _yahoo_raw_value(e.get("low")), "high": _yahoo_raw_value(e.get("high")),
             "n": int(round(n)) if n is not None and n >= 0 else None, "growth": _yahoo_raw_value(e.get("growth")),
             "trend_current": _yahoo_raw_value(t.get("current")), "trend_7d": _yahoo_raw_value(t.get("7daysAgo")),
-            "trend_30d": _yahoo_raw_value(t.get("30daysAgo")), "trend_90d": _yahoo_raw_value(t.get("90daysAgo")),
+            "trend_30d": _yahoo_raw_value(t.get("30daysAgo")), "trend_60d": _yahoo_raw_value(t.get("60daysAgo")),
+            "trend_90d": _yahoo_raw_value(t.get("90daysAgo")),
             "up_7d": count("upLast7days"), "down_7d": count("downLast7days"), "up_30d": count("upLast30days"), "down_30d": count("downLast30days")}
     return out
 
