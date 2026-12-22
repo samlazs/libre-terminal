@@ -297,6 +297,18 @@ COLUMNS["market_scatter"] = {
     "price_return": ("fraction", "local price change over the selected horizon, excluding dividends and FX"),
     **{k: COLUMNS["comps"][k] for k in ("pe", "fwd_pe", "ev_ebitda", "rev_growth", "op_margin", "net_margin", "roe", "mcap_usd")},
 }
+COLUMNS["tic_foreign_holders"] = {
+    "holdings_bn": ("usd_bn", "Treasury securities held at the end of the month (TIC)"),
+    "share_pct": ("pct", "of the Grand Total of all foreign holders"),
+    "chg_1m_bn": ("usd_bn", "holdings minus the month before"),
+    "chg_12m_bn": ("usd_bn", "holdings minus the same month a year before"),
+    "net_bn": ("usd_bn", "net purchases by foreigners in the month, long and short term"),
+    "lt_net_bn": ("usd_bn", "net purchases of long-term Treasuries in the month"),
+    "lt_valchg_bn": ("usd_bn", "valuation change of long-term holdings in the month"),
+    "st_holdings_bn": ("usd_bn", "short-term Treasuries held at the end of the month"),
+    "st_net_bn": ("usd_bn", "change in short-term holdings in the month, Treasury's estimate of net purchases"),
+    "lt_holdings_bn": ("usd_bn", "long-term Treasuries held at the end of the month"),
+}
 
 
 def column_unit(view: str, column: str) -> tuple[str, str | None] | None:

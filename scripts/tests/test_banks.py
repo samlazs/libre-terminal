@@ -1,6 +1,8 @@
 """Money & Banking (2026-11-19): FDIC failures and bank credit quality views, new curated charts, bank-regulator monitor."""
 
-from _common import check, done
+from unittest.mock import patch
+
+from _common import check, check_as_of, done, refused
 
 import composite as c
 import banks
@@ -50,6 +52,109 @@ try:
         check("No U.S. bank holding company found for 'AAPL'" in str(e), "non-bank ticker: plain message")
 finally:
     c.api, c.cached_disk, banks.lead_bank, banks._fdic = saved
+
+# FDIC BankFind financials, 2026-09-30. Dollar fields are in thousands.
+key = dict(CERT=17534, NAME="KEYBANK NATIONAL ASSN", REPDTE="20260930", ASSET=190145733,
+           SC=45927777, SCHA=9612320, SCHF=8794480, SCAA=40245234, RBCT1J=18512524, RBCT2=2642968,
+           DEPUNINS=83065378, DEPDOM=158474675, DEPFOR=0, DEP=158474675,
+           LNRECONS=2919279, LNREMULT=5473818, LNRENROT=5704615, LNRENROW=3016558)
+zions = dict(CERT=2270, NAME="ZIONS BCORP N A", REPDTE="20260930", ASSET=90920537,
+             SC=17128999, SCHA=8267960, SCHF=7856157, SCAA=10256694, RBCT1J=8334531, RBCT2=1444311,
+             DEPUNINS=36697600, DEPDOM=77947756, DEPFOR=None, DEP=77947756,
+             LNRECONS=3429879, LNREMULT=3334837, LNRENROT=8377241, LNRENROW=8599629)
+jpm = dict(CERT=628, NAME="JPMORGAN CHASE BANK NA", REPDTE="20260930", ASSET=4174631000,
+           SC=822299000, SCHA=274604000, SCHF=248734000, SCAA=560206000, RBCT1J=296414000, RBCT2=24701000,
+           DEPUNINS=1436864000, DEPDOM=2285468000, DEPFOR=615848000, DEP=2901316000,
+           LNRECONS=19206000, LNREMULT=109784000, LNRENROT=38940000, LNRENROW=14228000)
+expected = {"17534": (-4.42, -21.23, 52.4, 66.6), "2270": (-4.94, -16.75, 47.1, 154.8),
+            "628": (-8.73, -4.22, 62.9, 52.3)}
+metrics = ("htm_gl_t1_pct", "afs_gl_t1_pct", "uninsured_dom_pct", "noo_cre_totcap_pct")
+
+
+def reports(path, **params):
+    check(path == "financials", "stress uses FDIC financials")
+    if params["filters"] == "ASSET:[500000000 TO *]":
+        # A single large bank filing next quarter must not replace a full peer period.
+        return [{"REPDTE": "20261231"}, {"REPDTE": "20260930"}, {"REPDTE": "20260930"}]
+    if params["filters"] == "REPDTE:20260930":
+        check(params["sort_by"] == "ASSET" and params["sort_order"] == "DESC", "largest banks first")
+        return [jpm, key, zions]
+    if params["filters"] == "CERT:17534":
+        return [key, dict(key, REPDTE="20260630", SCHF=key["SCHA"]), dict(key, REPDTE="bad"), zions]
+    raise AssertionError(params)
+
+
+with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()), patch.object(banks, "_fdic", reports):
+    board = c.dispatch("bank_stress_board", {})
+    check_as_of("bank_stress_board", board, "2026-09-30", "early next-quarter filing")
+    check(board["sources"] == c.static_sources("bank_stress_board") == [banks.FDIC_SRC],
+          "peer quarter anchored to major bank filings, FDIC only")
+    check("prior quarter" in board["notes"][0], "explain incomplete major bank filings")
+    check([r["cert"] for r in board["results"]] == ["628", "17534", "2270"], "FDIC certificate preserved")
+    for row in board["results"]:
+        values = tuple(round(row[k], n) for k, n in zip(metrics, (2, 2, 1, 1)))
+        check(values == expected[row["cert"]], f"Q3 2026 HTM, AFS, uninsured domestic and NOO CRE for {row['cert']}")
+    check([r["uninsured_global_pct"] for r in board["results"]] == [70.75, None, None]
+          and board["results"][0]["assets_bn"] == 4174.631, "foreign deposits added only for global share, assets in USD bn")
+    history = c.dispatch("bank_stress", {"cert": "17534"})
+    check_as_of("bank_stress", history, "2026-09-30", "certificate")
+    check(history["sources"] == c.static_sources("bank_stress", {"cert": "17534"})
+          == [banks.FDIC_SRC], "direct certificate bypasses FFIEC")
+    check(history["data"][0]["x"] == ["2026-06-30", "2026-09-30"] and history["data"][0]["y"] == [0, -4.42]
+          and history["layout"]["yaxis"]["ticksuffix"] == "%", "chart preserves zero and plots quarter ends in order")
+    with patch.object(banks, "holding_company", return_value={"rssd_id": "1"}), patch.object(banks, "lead_bank", return_value=key):
+        ticker = c.dispatch("bank_stress", {"symbol": "KEY"})
+        check_as_of("bank_stress", ticker, "2026-09-30", "ticker")
+        check(ticker["data"] == history["data"] and ticker["sources"] == c.static_sources("bank_stress")
+              == [banks.FFIEC_SRC, banks.FDIC_SRC], "ticker resolves to the same insured bank")
+    for params in ({"cert": "628 OR *"}, {"cert": "628", "symbol": "KEY"}):
+        try:
+            c.dispatch("bank_stress", params)
+            check(False, "invalid or ambiguous stress lookup")
+        except c.CompositeError as exc:
+            check(exc.kind == "input", "reject invalid certificate or two identifiers")
+
+with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()):
+    cohort = [{"REPDTE": "20260930"}] * 8 + [{"REPDTE": "20260630"}] * 9
+    with patch.object(banks, "_fdic", side_effect=[cohort, [key]]):
+        check_as_of("bank_stress_board", c.dispatch("bank_stress_board", {}), "2026-09-30",
+                    "one bank dropping below $500bn allows a new quarter")
+
+    blank = dict(CERT=17534, NAME="NO RATIOS", REPDTE="20261231")
+    sparse = [blank, key, dict(blank, REPDTE="20260630"), dict(key, REPDTE="20260331")]
+    with patch.object(banks, "_fdic", return_value=sparse):
+        chart = banks.bank_stress(cert=17534)
+        check(chart["as_of"] == "2026-09-30" and "2026-09-30" in chart["layout"]["annotations"][0]["text"],
+              "the most recent plotted quarter dates both the annotation and history")
+        check(chart["data"][0]["y"] == [-4.42, None, -4.42, None] and "markers" in chart["data"][0]["mode"],
+              "isolated quarters remain visible on both sides of a gap")
+
+    for company in ({}, {"rssd_id": None}, {"rssd_id": " "}):
+        with patch.object(banks, "holding_company", return_value=company), patch.object(banks, "lead_bank") as lookup:
+            refused("bank_stress", {"symbol": "KEY"}, "upstream")
+            check(not lookup.called, "missing RSSD never reaches FDIC")
+
+refused("bank_stress", {"symbol": "7203.T"}, "not_covered")
+with patch.object(c, "cached_disk", side_effect=lambda name, ttl, fn: fn()), patch.object(banks, "_fdic", return_value=[]) as empty:
+    try:
+        c.dispatch("bank_stress_board", {})
+        check(False, "a missing major bank quarter must not fall back to an unfiltered date")
+    except c.CompositeError as exc:
+        check(exc.kind == "upstream" and empty.call_count == 1, "missing major bank reports fail closed")
+
+for changes in (dict(ASSET=999999), dict(DEPUNINS=None), dict(DEPDOM=0, DEP=0)):
+    ratios = banks.stress_row(dict(jpm, **changes))
+    check(ratios["uninsured_dom_pct"] is None and ratios["uninsured_global_pct"] is None,
+          "unreported or undefined uninsured shares are blank")
+check(banks.stress_row(dict(key, ASSET=1000000, DEPUNINS=0))["uninsured_dom_pct"] == 0, "zero reported at $1bn is valid")
+for changes in (dict(RBCT1J=0, RBCT2=0), dict(SCHA=None, LNRENROT=None)):
+    ratios = banks.stress_row(dict(key, **changes))
+    check(all(ratios[k] is None for k in ("htm_gl_t1_pct", "afs_gl_t1_pct", "noo_cre_totcap_pct")),
+          "zero capital and incomplete amounts cannot produce a ratio")
+stress_cols = {col["field"]: col for col in xwidgets.widgets()["x_bank_stress_board"]["data"]["table"]["columnsDefs"]}
+check(stress_cols["bank"]["renderFnParams"]["groupBy"] == {"paramName": "cert", "valueField": "cert"}
+      and all(stress_cols[k]["suffix"] == "%" for k in (*metrics, "uninsured_global_pct"))
+      and stress_cols["assets_bn"]["unit"] == "USD bn", "peer drill-down and displayed stress units")
 
 # ---- curated charts: units and scales declared
 ms = c.MACRO_SETS

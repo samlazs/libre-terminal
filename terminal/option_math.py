@@ -77,11 +77,18 @@ def parity_forward(strikes, calls, puts, discount) -> float:
     return float(np.median(k[near] + gap[near] / discount))
 
 
+def quote_time_et(quoted_at):
+    """Normalize a chain timestamp to New York time, assuming ET for a naive feed."""
+    ts = pd.Timestamp(quoted_at)
+    if ts.tzinfo:
+        return ts.tz_convert("America/New_York")
+    return ts.tz_localize("America/New_York", ambiguous=True, nonexistent="shift_forward")
+
+
 def years_to_expiry(expiration, root: str, quoted_at, session_closed: bool = False) -> float:
     """Calendar years from the quote time to settlement (09:30 ET for AM-settled roots, else 16:00 ET).
     When session_closed is True, contracts expiring on or before the quote's New York session date have settled (0.0)."""
-    ts = pd.Timestamp(quoted_at)
-    quoted_et = ts.tz_convert("America/New_York") if ts.tzinfo else ts.tz_localize("America/New_York")
+    quoted_et = quote_time_et(quoted_at)
     if session_closed and expiration <= quoted_et.date():
         return 0.0
     clock = "09:30" if root in AM_SETTLED else "16:00"

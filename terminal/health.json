@@ -1,6 +1,6 @@
 {
   "equity/calendar/events": "FMP retired this endpoint (legacy accounts only)",
-  "federal_reserve/ny/core_trend_inflation": "the New York Fed file currently returns no rows",
+  "federal_reserve/ny/core_trend_inflation": "the reader cannot parse the dates in the New York Fed file (the Core trend inflation card on U.S. Economy > Inflation reads the file directly)",
   "finra/equity/securities": "FINRA lookup not readable",
   "fixedincome/government/treasury_prices": "TreasuryDirect blocks the request (HTTP 403); Canadian prices still available via the source switcher",
   "regulators/sec/rss_litigation": "the feed mixes time zones the reader cannot combine (the SEC & Regulation card uses the newer source)",

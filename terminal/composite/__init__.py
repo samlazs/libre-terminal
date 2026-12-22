@@ -263,7 +263,9 @@ def static_sources(name, params=None):
     if name in ("policy_path", "policy_path_table"):
         import policy_path as _pp                 # imported late: policy_path.py imports this module
         return _pp.static_sources(p.get("currency"), name == "policy_path_table")
-    if name == "bank_failures":
+    if name == "bank_stress":
+        return static_sources("bank_failures" if p.get("cert") is not None else "bank_quality")
+    if name in ("bank_failures", "bank_stress_board"):
         return [src("FDIC", "BankFind Suite API (failures, institutions, quarterly financials)", "https://banks.data.fdic.gov/docs/")]
     if name == "bank_rssd":
         if p.get("cert") is not None:
@@ -344,8 +346,31 @@ def sp500_multiples_view(**params):
     return _mp.chart(**params)
 
 
+# Keep the Call Report chart, peer table and machine-readable units on the same definitions.
+BANK_STRESS_RATIOS = {
+    "htm_gl_t1_pct": ("HTM G/L / Tier 1", "Held-to-maturity fair value less amortized cost, as a percent of Tier 1 capital."),
+    "afs_gl_t1_pct": ("AFS G/L / Tier 1", "Available-for-sale unrealized gain or loss as a percent of Tier 1 capital. "
+                      "Category I/II banks include AOCI in capital. Category III/IV banks can opt out."),
+    "uninsured_dom_pct": ("Uninsured domestic", "Estimated uninsured domestic deposits divided by domestic deposits. Blank below $1bn in assets."),
+    "uninsured_global_pct": ("Uninsured global", "Uninsured domestic plus foreign deposits divided by total deposits. "
+                             "Shown only with foreign deposits and at least $1bn in assets."),
+    "noo_cre_totcap_pct": ("NOO CRE / capital", "Construction, multifamily and non-owner-occupied nonfarm nonresidential loans "
+                            "as a percent of Tier 1 plus Tier 2 capital. Excludes owner-occupied loans."),
+}
+_contract.COVERAGE["bank_stress"] = "us_only"
+_contract.COLUMNS["bank_stress_board"] = {
+    "assets_bn": ("usd_bn", "Total assets in USD billions, from FDIC thousands."),
+    "date": ("date", "Call Report quarter end"),
+    **{k: ("pct", tip) for k, (_, tip) in BANK_STRESS_RATIOS.items()},
+}
+
+
 # Stage 3 views, imported late (their modules import this one): view name -> (module, function)
 LATE_VIEWS = {
+    "vol_regime": ("vol_regime", "vol_regime"),
+    "ofr_fsi": ("composite.macro.ofr_fsi", "ofr_fsi"),
+    "mct_inflation": ("composite.macro.mct", "mct_inflation"),
+    "bank_stress": ("banks", "bank_stress"), "bank_stress_board": ("banks", "bank_stress_board"),
     "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),
     "etf_overlap": ("etfs", "etf_overlap"), "gex_strike": ("optionsx", "gex"), "vol_cone": ("optionsx", "vol_cone"),
@@ -399,6 +424,11 @@ ROUTES.update({k: _late(*v) for k, v in LATE_VIEWS.items()})
 PLUMBING_VIEWS = {v: ("composite.rates.plumbing", v) for v in ("sofr_spreads", "ofr_repo", "ndfi_loans", "auction_stress", "ust_leveraged_funds")}
 LATE_VIEWS.update(PLUMBING_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in PLUMBING_VIEWS.items()})
+
+# Treasury supply and foreign demand (composite/rates/treasury_supply.py): MSPD maturity wall, TIC foreign holders
+SUPPLY_VIEWS = {v: ("composite.rates.treasury_supply", v) for v in ("treasury_maturity_wall", "tic_foreign_holders")}
+LATE_VIEWS.update(SUPPLY_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in SUPPLY_VIEWS.items()})
 
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}

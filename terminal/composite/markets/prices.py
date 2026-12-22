@@ -338,23 +338,49 @@ def history(symbols, start: dt.date, interval="1d"):
 
 PRICE_ONLY = {"000001.SS", "FTSEMIB.MI", "OBX.OL"}          # indices that Yahoo lists without a caret
 
+# Gross total return indices already reinvest dividends in their published levels.
+INDEX_BASIS = {
+    "^GDAXI": "gross_tr", "^BVSP": "gross_tr", "OBX.OL": "gross_tr", "^TA125.TA": "gross_tr",
+    "^NDX": "price", "^DJI": "price", "^IXIC": "price", "^RUT": "price", "^MID": "price",
+    "^OMXC25": "price", "^OMXH25": "price",
+    "^GSPC": "price", "^GSPTSE": "price", "^MXX": "price", "^STOXX50E": "price",
+    "^FTSE": "price", "^FCHI": "price", "^IBEX": "price", "FTSEMIB.MI": "price",
+    "^SSMI": "price", "^AEX": "price", "^OMX": "price", "^N225": "price", "^HSI": "price",
+    "000001.SS": "price", "^KS11": "price", "^TWII": "price", "^BSESN": "price",
+    "^AXJO": "price", "^STI": "price",
+}
+
+
+def is_crypto(symbol) -> bool:
+    return str(symbol or "").upper().endswith(("-USD", "-USDT", "-EUR", "-GBP", "-BTC"))
+
 
 def is_security(symbol) -> bool:
-    """A stock or fund: its holders receive distributions, so it has a total return. Indices (^GSPC is a price index),
-    futures (=F), currencies (=X), coins (-USD), the dollar index (DX-Y.NYB) and sovereign yields (YIELD:US10Y) are price-only."""
+    """A stock or fund: holders receive cash distributions on top of its quoted level, so it has a total return.
+    Indices (INDEX_BASIS says which levels reinvest dividends), futures (=F), currencies (=X), coins, the dollar
+    index (DX-Y.NYB) and sovereign yields (YIELD:US10Y) have none."""
     s = str(symbol or "").upper()
-    return bool(s) and not (s.startswith(("^", "YIELD:")) or s.endswith(("=F", "=X", ".NYB")) or re.search(r"-(USD|USDT|EUR|GBP|BTC)$", s) or s in PRICE_ONLY)
+    return bool(s) and not (s.startswith(("^", "YIELD:")) or s.endswith(("=F", "=X", ".NYB")) or is_crypto(s) or s in PRICE_ONLY)
 
 
 def returns_basis(symbols) -> str:
-    """'total' when every symbol is a stock or fund, else 'price': a column holds one convention, never both."""
-    syms = [s for s in symbols if s]
-    return "total" if syms and all(C.is_security(s) for s in syms) else "price"
+    """Reinvest distributions only for all-security views. Otherwise compare published levels as supplied."""
+    syms = [s.upper() for s in symbols if s]
+    if syms and all(C.is_security(s) for s in syms):
+        return "total"
+    bases = {INDEX_BASIS.get(s, "price") for s in syms if not C.is_yield(s)}
+    if "gross_tr" in bases:
+        return "mixed" if "price" in bases else "gross_tr"
+    return "price"
 
 
-CONVENTION = {"total": "Total return", "price": "Price return"}       # table footers (narrow): the column tips explain
+CONVENTION = {"total": "Total return", "price": "Price return", "gross_tr": "Gross total return", "mixed": "Mixed return bases"}
 
-CONVENTION_SHORT = {"total": "Total return (distributions reinvested)", "price": "Price return (distributions not included)"}
+CONVENTION_SHORT = {
+    "total": "Total return (distributions reinvested)", "price": "Price return (distributions not included)",
+    "gross_tr": "Gross total return (dividends reinvested)",
+    "mixed": "Mixed bases: Price return vs gross total return (dividends reinvested)",
+}
 
 # Yahoo symbols whose price is a yield in percent (CBOE Treasury yield indices): changes are shown in basis points.
 YIELD_SYMBOLS = {"^IRX", "^FVX", "^TNX", "^TYX"}

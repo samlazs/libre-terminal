@@ -2,7 +2,7 @@
 
 /x/gex_strike: net gamma exposure by strike. Stated dealer convention: dealers long the calls and short the puts open
 (call gamma counts +, put gamma -). Gamma from Black-Scholes with Yahoo's implied volatility per contract, no rates or
-dividends, time = days to expiry / 365 (a same-day expiry counts half a day). GEX per strike = (call OI x gamma - put OI x
+dividends, actual time from quote to AM or PM settlement / 365 days. GEX per strike = (call OI x gamma - put OI x
 gamma) x 100 shares x spot^2 x 1%: the dollar change in dealer delta for a 1% move, in $ millions. Strikes within 25% of
 spot; contracts with an implied volatility outside 1%-300% are left out. Expiry: the nearest monthly (third Friday) by
 default, or every expiry within 60 days. Max Pain (the nearest expiry shown): the strike where options open would pay
@@ -15,6 +15,9 @@ per expiry, days to expiry converted to trading days x 252/365) on top.
 
 import datetime as dt
 import math
+import re
+from collections import Counter
+from zoneinfo import ZoneInfo
 
 from columns import UNITS
 import composite as C
@@ -25,7 +28,7 @@ WINDOWS = [10, 21, 42, 63, 126]
 YAHOO = C.src("Yahoo Finance", "option chain (open interest, implied volatility per contract) and daily closes", "https://finance.yahoo.com/")
 CBOE = C.src("Cboe", "option chain (open interest, implied volatility per contract)", "https://www.cboe.com/")
 NASDAQ = C.src("Nasdaq", "option chain open interest", "https://www.nasdaq.com/")
-_INDEX_ROOTS = {"SPX", "GSPC", "NDX", "RUT", "VIX", "VIXW", "XSP", "OEX", "DJX"}
+_INDEX_ROOTS = {"SPX", "SPXW", "GSPC", "NDX", "NDXP", "RUT", "RUTW", "VIX", "VIXW", "XSP", "OEX", "DJX"}
 
 
 def _unpack_chain(res):
@@ -55,6 +58,11 @@ def _chain(sym):
             rows = C.api(C.V5, "derivatives/options/chains", provider="cboe", symbol=sym, _timeout=60, _headers_out=hdrs) or []
             if rows:
                 prov = "yahoo_sub" if "yahoo" in str(hdrs.get("x-terminal-source") or "").lower() else "cboe"
+                # The substitute feed reports its spot quote time in the fallback header.
+                if prov == "yahoo_sub":
+                    match = re.search(r"Yahoo (\d{4}-\d\d-\d\d \d\d:\d\d) ET", hdrs.get("x-terminal-fallback") or "")
+                    if match:
+                        rows = [dict(r, quoted_at=r.get("quoted_at") or match[1]) for r in rows]
                 return rows, prov, _session_note(hdrs)
             return _yf()
         except C.CompositeError:
@@ -62,16 +70,64 @@ def _chain(sym):
     return C.cached(("options_chain", sym), 900, run)
 
 
+def _occ_root(symbol):
+    return symbol.upper().lstrip("^").replace("-", "").replace(".", "")
+
+
+def _standard_root(row, sym, exp, k, side):
+    """Require a standard deliverable and an OCC series consistent with the advertised contract."""
+    root = _occ_root(sym)
+    if root == "GSPC":
+        root = "SPX"
+    underlying = _occ_root(str(row.get("underlying_symbol") or sym))
+    if root not in _INDEX_ROOTS and underlying != root:
+        return None
+    for size in (row.get("contract_size"), row.get("multiplier")):
+        if size is not None and str(size).upper() not in ("REGULAR", "STANDARD") and C.num(size) != 100:
+            return None
+    code = str(row.get("contract_symbol") or "").strip().upper()
+    if not code:
+        return root
+    suffix = exp[2:].replace("-", "") + side[0].upper() + f"{round(k * 1000):08d}"
+    actual = _occ_root(code[:-15].strip())
+    if not code.endswith(suffix):
+        return None
+    if actual == root or (root, actual) in {("SPX", "SPXW"), ("NDX", "NDXP"), ("RUT", "RUTW"), ("VIX", "VIXW")}:
+        return actual
+    return None
+
+
+def _oi_key(r):
+    return r["expiration"], r["strike"], r["type"]
+
+
 def _nasdaq_oi(sym):
     def run():
         rows = C.api(C.V5, "derivatives/options/chains", provider="nasdaq", symbol=sym, _timeout=45) or []
         out = {}
-        for r in rows:
-            k, t, exp, oi = r.get("strike"), str(r.get("option_type") or "").lower(), r.get("expiration"), r.get("open_interest")
-            if isinstance(k, (int, float)) and t in ("call", "put") and exp and isinstance(oi, (int, float)) and oi > 0:
-                out[(str(exp)[:10], float(k), t)] = float(oi)
+        for r in _rows(rows, "nasdaq", sym):
+            key = _oi_key(r)
+            value = (r["oi"], r["oi_date"]) if r["oi_date"] else r["oi"]
+            # Conflicting duplicates are ambiguous regardless of their order in the response.
+            out[key] = value if key not in out or out[key] == value else None
         return out
     return C.cached(("nasdaq_oi", sym), 900, run)
+
+
+def _fill_oi(rows, oi_map):
+    filled = 0
+    for r in rows:
+        if r["oi"] > 0:
+            continue
+        value = oi_map.get(_oi_key(r))
+        if isinstance(value, tuple):
+            value, vintage = value
+            if r["oi_date"] and vintage != r["oi_date"]:
+                continue
+        if value and value > 0 and math.isfinite(value):
+            r["oi"] = value
+            filled += 1
+    return filled
 
 
 def pick_expiries(expiries, mode, today):
@@ -114,76 +170,159 @@ def max_pain(rows):
     return best[0] if best else None
 
 
-def gex_by_strike(rows, spot, today):
-    """rows [{strike, type, oi, iv, expiration}] -> {strike: $ millions per 1% move} (dealers long calls, short puts)."""
+def _latest_time(rows, field):
+    from option_math import quote_time_et
+
+    latest, stamp = None, None
+    for value in dict.fromkeys(r[field] for r in rows if r[field]):
+        if not C.newest_date([value]) or len(value) < 10:
+            continue
+        try:
+            instant = quote_time_et(value)
+        except (ValueError, OverflowError):
+            continue
+        if latest is None or instant > latest:
+            latest, stamp = instant, value
+    return stamp
+
+
+def _live_rows(rows, quoted_at):
+    """Price each series once and remove settled contracts before computing any chain statistics."""
+    from option_math import years_to_expiry
+
+    # A historical date without a clock denotes that session's close.
+    if isinstance(quoted_at, str):
+        quoted_at = quoted_at.strip()
+        if len(quoted_at) == 10:
+            quoted_at = dt.date.fromisoformat(quoted_at)
+    if isinstance(quoted_at, dt.date) and not isinstance(quoted_at, dt.datetime):
+        quoted_at = dt.datetime.combine(quoted_at, dt.time(16))
+    years = {}
+    for r in rows:
+        key = r["expiration"], r.get("root", "")
+        if key not in years:
+            years[key] = years_to_expiry(dt.date.fromisoformat(key[0]), key[1], quoted_at)
+        if years[key] > 0:
+            yield dict(r, years=years[key])
+
+
+def gex_by_strike(rows, spot, today=None):
+    """Net $ millions per 1% move. Pass a quote instant or rows timed by _live_rows."""
     out = {}
+    if today is not None:
+        rows = _live_rows(rows, today)
     for r in rows:
         if not r["oi"] or not (0.01 <= (r["iv"] or 0) <= 3.0) or abs(r["strike"] / spot - 1) > 0.25:
             continue
-        days = (dt.date.fromisoformat(r["expiration"]) - today).days
-        g = bs_gamma(spot, r["strike"], max(days, 0.5) / 365, r["iv"])
+        g = bs_gamma(spot, r["strike"], r["years"], r["iv"])
         sign = 1 if r["type"] == "call" else -1
         out[r["strike"]] = out.get(r["strike"], 0.0) + sign * r["oi"] * g * 100 * spot * spot * 0.01 / 1e6
     return dict(sorted(out.items()))
 
 
-def _rows(raw, provider):
+def _oi_date(value):
+    import pandas as pd
+    from option_math import quote_time_et
+
+    try:
+        if not value:
+            return None
+        ts = quote_time_et(value)
+        return None if pd.isna(ts) else ts.date().isoformat()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _rows(raw, provider, sym=None):
+    vintages = {None: None}
     source = {"yahoo": "yfinance", "yahoo_sub": "yfinance"}.get(provider, provider)
     iv_unit = UNITS.get(f"derivatives_options_chains_{source}_obb", {}).get("implied_volatility")
     out = []
+    # An unidentified contract cannot safely be assigned to the standard series if another
+    # series (including an adjusted one) shares its expiry, strike and side.
+    counts = Counter()
+    if sym and any(not r.get("contract_symbol") for r in raw):
+        counts.update((str(r.get("expiration"))[:10], C.num(r.get("strike")), str(r.get("option_type")).lower()) for r in raw)
     for r in raw:
-        k, t = r.get("strike"), str(r.get("option_type") or "").lower()
-        if isinstance(k, (int, float)) and t in ("call", "put") and r.get("expiration"):
+        k, t = C.num(r.get("strike")), str(r.get("option_type") or "").lower()
+        if k and k > 0 and t in ("call", "put") and r.get("expiration"):
             iv_pct = as_percent(r.get("implied_volatility"), iv_unit)
-            out.append({"strike": float(k), "type": t, "oi": float(r.get("open_interest") or 0),
-                        "vol": float(r.get("volume") or 0), "iv": None if iv_pct is None else iv_pct / 100,
-                        "expiration": str(r["expiration"])[:10], "traded": r.get("last_trade_time")})
+            exp = str(r["expiration"])[:10]
+            if not r.get("contract_symbol") and counts[exp, k, t] > 1:
+                continue
+            root = _standard_root(r, sym, exp, k, t) if sym else ""
+            if root is None:
+                continue
+            quote = r.get("quoted_at") or r.get("quote_time") or r.get("as_of")
+            vintage = r.get("open_interest_date") or r.get("oi_as_of") or r.get("as_of")
+            if vintage not in vintages:
+                vintages[vintage] = _oi_date(vintage)
+            oi = C.num(r.get("open_interest"))
+            out.append({"strike": k, "type": t, "oi": max(oi or 0, 0), "missing_oi": oi is None,
+                        "root": root, "quote": quote, "oi_date": vintages[vintage],
+                        "vol": C.num(r.get("volume")) or 0, "iv": None if iv_pct is None else iv_pct / 100,
+                        "expiration": exp, "traded": r.get("last_trade_time")})
     return out
 
 
 def gex(symbol="SPY", expiry="monthly", today=None, **_):
     sym = (C._syms(symbol, 1) or ["SPY"])[0]
     C.us_only(sym, "The U.S. option chain")
-    today = today or dt.date.today()
+    fallback = today or dt.datetime.now(ZoneInfo("America/New_York"))
+    today = fallback.date() if isinstance(fallback, dt.datetime) else fallback
     raw, prov, session = _unpack_chain(_chain(sym))
     if session:
         raise C.CompositeError(f"{session}. Live gamma exposure unavailable.", kind="unavailable")
     chain_src = CBOE if prov == "cboe" else YAHOO
     spot = next((r.get("underlying_price") for r in raw if isinstance(r.get("underlying_price"), (int, float))), None)
-    if not spot:
+    if not C.num(spot) or spot <= 0:
         raise C.CompositeError(f"The {sym} chain carries no underlying price.")
-    rows = _rows(raw, prov)
+    rows = _rows(raw, prov, sym)
     mode = expiry if expiry in ("monthly", "60d") else "monthly"
-    exps = pick_expiries([r["expiration"] for r in rows], mode, today)
-    if not exps:
-        raise C.CompositeError(f"No {sym} expiry from today on in the {chain_src['name']} chain.")
-    use = [r for r in rows if r["expiration"] in exps]
+    remaining = {r["expiration"] for r in rows}
+    # A trade in a later expiry can settle a quiet front month.
+    quote = _latest_time(rows, "quote")
+    quoted_at = quote or _latest_time(rows, "traded") or fallback
+    while True:
+        exps = pick_expiries(remaining, mode, today)
+        if not exps:
+            raise C.CompositeError(f"No unsettled {sym} expiry in the {chain_src['name']} chain.")
+        selected = [r for r in rows if r["expiration"] in exps]
+        use = list(_live_rows(selected, quoted_at))
+        if use:
+            exps = sorted({r["expiration"] for r in use})
+            break
+        remaining.difference_update(exps)  # roll a settled monthly to the next eligible expiry
     sources = [chain_src]
     oi_rows = sum(1 for r in use if r["oi"] > 0)
     traded = [r for r in use if r["vol"] > 0]
     vol_zero = sum(1 for r in traded if r["oi"] == 0)
     near = [r for r in use if abs(r["strike"] / spot - 1) <= 0.25]
     near_oi = sum(1 for r in near if r["oi"] > 0)
+    filled = 0
     severe_zero = oi_rows == 0 or (len(use) >= 20 and oi_rows * 10 < len(use))
     partial_zero = prov != "cboe" and (
-        (len(traded) >= 10 and vol_zero * 5 >= len(traded))
+        any(r["missing_oi"] for r in near)
+        or (vol_zero > 0 and vol_zero * 5 >= len(traded))
         or (len(traded) < 10 and len(near) >= 20 and near_oi * 10 < len(near) * 7)
     )
-    if use and sym.lstrip("^").upper() not in _INDEX_ROOTS and (severe_zero or partial_zero):
+    if sym.lstrip("^") not in _INDEX_ROOTS and (severe_zero or partial_zero):
         try:
             oi_map = _nasdaq_oi(sym) or {}
         except C.CompositeError as e:
             if severe_zero:
                 C.partial_from(e, "Nasdaq open interest")
             oi_map = {}
-        matched = sum(1 for r in use if (r["expiration"], r["strike"], r["type"]) in oi_map)
-        if matched > oi_rows:
-            for r in use:
-                r["oi"] = oi_map.get((r["expiration"], r["strike"], r["type"]), 0.0)
+        filled = _fill_oi(use, oi_map)
+        if filled:
             why = "omitted off-hours open interest" if severe_zero else "omitted partial open interest"
             C.note_fallback("Nasdaq open interest", f"{chain_src['name']} {why}")
             sources = [chain_src, NASDAQ]
-    g = gex_by_strike(use, spot, today)
+    coverage = round(100 * (oi_rows + filled) / len(use), 1)
+    counts = {chain_src["name"]: oi_rows}
+    if filled:
+        counts["Nasdaq"] = filled
+    g = gex_by_strike(use, spot)
     if not g:
         raise C.CompositeError(f"No open interest with a usable implied volatility near the money for {sym}.")
     mp = max_pain([r for r in use if r["expiration"] == exps[0] and r["oi"]])
@@ -199,14 +338,16 @@ def gex(symbol="SPY", expiry="monthly", today=None, **_):
         lay["shapes"].append({"type": "line", "x0": mp, "x1": mp, "yref": "paper", "y0": 0, "y1": 1, "line": {"color": C.PALETTE[3], "width": 1.5, "dash": "dash"}})
     which = f"expiry {exps[0]}" if len(exps) == 1 else f"{len(exps)} expiries {exps[0]} to {exps[-1]}"
     iv_label = "Cboe IV" if prov == "cboe" else ("calculated IV" if prov == "yahoo_sub" else "Yahoo IV")
-    conv = f"{sym} spot {spot:,.2f} (dotted) · " + (f"Max Pain {mp:,.2f} for {exps[0]} (dashed)" if mp is not None else f"Max Pain n/a for {exps[0]} (no open interest)") + f" · {which} · dealers assumed long calls, short puts · Black-Scholes gamma from {iv_label}"
-    lay["annotations"] = [C._note(conv)]
+    conv = f"{sym} spot {spot:,.2f} (dotted) · " + (f"Max Pain {mp:,.2f} for {exps[0]} (dashed)" if mp is not None else f"Max Pain n/a for {exps[0]} (no open interest)") + f" · {which} · dealer direction assumed: long calls, short puts · Black-Scholes gamma from {iv_label}"
+    breakdown = ", ".join(f"{name} {count}" for name, count in counts.items())
+    oi_note = f"OI coverage {coverage:.1f}% ({oi_rows + filled}/{len(use)} standard contracts with positive OI, {breakdown})"
+    lay["annotations"] = [C._note(f"{conv}<br>{oi_note}")]
+    conv += f" · {oi_note}"
     results = [{"strike": k, "gex_mn": v, "spot": spot, "max_pain": mp} for k, v in zip(xs, ys)]
-    # The chain carries no quote time of its own: its newest data point is the latest contract trade time (the shown expiries
-    # first, else any contract in the chain); the underlying price in it is undated.
-    as_of = C.newest_date(r["traded"] for r in use) or C.newest_date(r["traded"] for r in rows)
     out = {"data": traces, "layout": lay, "sources": sources, "results": results, "convention": conv,
-           "summary": {"spot": spot, "max_pain": mp, "net_gex_mn": round(total, 1), "expiries": exps}}
+           "summary": {"spot": spot, "max_pain": mp, "net_gex_mn": round(total, 1), "expiries": exps,
+                       "oi_coverage_pct": coverage, "oi_sources": counts}}
+    as_of = quote or _latest_time(use, "traded") or _latest_time(rows, "traded")
     if as_of:
         out["as_of"] = as_of
     else:

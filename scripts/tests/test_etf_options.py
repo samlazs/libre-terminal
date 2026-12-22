@@ -113,8 +113,7 @@ try:
           and any("Cboe omitted off-hours open interest" in nt for nt in (out_cboe_fb.get("notes") or ())),
           f"gex Cboe-direct + Nasdaq note: {out_cboe_fb['sources']} | {out_cboe_fb.get('notes')}")
 
-    # Non-mixing OI replacement: 19/20 contracts zeroed, 1 contract has Yahoo OI=5000 at strike 105 (not in Nasdaq);
-    # whole OI column is replaced by Nasdaq snapshot (strike 100 call = 1000) so Yahoo's 5000 does not mix into GEX.
+    # Yahoo alone has 5,000 calls at 105. With T = 1 + 1/8760, gamma = 0.01974044, GEX = +0.987022mn.
     mixed_chain = [
         {"strike": 100.0 + i * 0.5, "option_type": "call" if i % 2 == 0 else "put",
          "open_interest": 5000 if (i == 10) else 0, "implied_volatility": 0.2,
@@ -125,8 +124,8 @@ try:
     ox._nasdaq_oi = lambda sym: {(EXP_GEX, 100.0, "call"): 1000.0, (EXP_GEX, 100.5, "put"): 500.0}
     out_nomix = c.dispatch("gex_strike", {"symbol": "TSTO", "today": T0})
     strikes_shown = {r["strike"]: r["gex_mn"] for r in out_nomix["results"]}
-    check(strikes_shown.get(105.0, 0.0) == 0.0 and abs(strikes_shown.get(100.0, 0.0) - 0.198) <= 0.001,
-          f"gex whole-column OI replacement avoids mixing Yahoo strike 105 (5000) with Nasdaq: {strikes_shown}")
+    check(strikes_shown.get(105.0) == 0.987 and abs(strikes_shown.get(100.0, 0.0) - 0.198) <= 0.001,
+          f"gex preserves Yahoo strike 105 (5000) alongside Nasdaq: {strikes_shown}")
 
     # Partial Yahoo OI zeroing (>10% populated, but active contracts have volume > 0 & OI == 0):
     # 14 contracts have OI=100 (58.3%), 10 active contracts (incl. ATM 100.0 call) have volume=50 & OI=0, plus Yahoo-only strikes 110.0-111.5.
@@ -147,8 +146,8 @@ try:
     p_strikes = {r["strike"]: r["gex_mn"] for r in out_partial["results"]}
     check(out_partial["status"] == "fallback" and "Nasdaq" in p_srcs and "omitted partial open interest" in p_notes,
           f"partial Yahoo OI triggers Nasdaq replacement & note: {out_partial['status']} {p_srcs} {p_notes}")
-    check(abs(p_strikes.get(100.0, 0.0) - 0.198) <= 0.001 and p_strikes.get(110.0, 0.0) == 0.0,
-          f"partial Yahoo OI replaces whole column with Nasdaq (+0.198mn at 100.0, drops unreturned 110.0): {p_strikes}")
+    check(abs(p_strikes.get(100.0, 0.0) - 0.198) <= 0.001 and p_strikes.get(110.0) == 0.019,
+          f"Nasdaq fills 100.0 (+0.198mn), Yahoo retains 100 calls at 110.0 (gamma 0.01858109, +0.019mn): {p_strikes}")
 
     # Index roots (SPX, ^SPX) must never ask Nasdaq for open interest (Nasdaq returns 400 -> spurious partial)
     idx_nq_calls = [0]

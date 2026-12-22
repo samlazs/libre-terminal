@@ -106,9 +106,8 @@ def _p(name, label, value, desc="", typ="text", **kw):
     return d
 
 
-RET_TIP = ("The line under the table says which: 'Total return' = distributions reinvested on the ex-date (boards of stocks and "
-           "funds only); 'Price return' = distributions left out (any board with an index, future, currency or coin). "
-           "Yields: change in basis points.")
+RET_TIP = ("Price returns exclude distributions. Total returns reinvest distributions. Gross TR indices reinvest dividends "
+           "before tax. Check the row basis on mixed boards. Yield changes are in basis points.")
 
 
 def widgets():
@@ -632,6 +631,7 @@ def widgets():
     out.append(_fundamental_chart())
     out.extend(_short_volume())
     out.extend(_plumbing())
+    out.extend(_treasury_supply())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -786,12 +786,31 @@ def _stage3():
 
 def _plumbing():
     """Systemic-stress and market-plumbing charts (owner backlog 7): composite/rates/plumbing.py."""
-    from composite.rates import plumbing as pl        # imported late: the module imports composite
+    from composite.macro import mct                   # imported late: the modules import composite
+    from composite.rates import plumbing as pl
     return [
         _w("x_sofr_spreads", "SOFR tail vs IORB (bp)", "SOFR 99th percentile minus the interest rate on reserve balances (IORB), and minus the "
            "SOFR 1st percentile, in basis points. NY Fed SOFR percentiles against FRED IORB, matched on the same business day only: a day "
            "without an IORB value of its own is left blank, never filled from the day before.",
            "chart", "/x/sofr_spreads", [], "Rates", ["NY Fed", "FRED"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+        _w("x_vol_regime", "Cboe volatility term structure and tail risk", "Compare short and long volatility indices. "
+           "VIX/VIX3M above 1 signals backwardation and below 1 contango. Spot ratios differ from tradable VX futures carry. "
+           "Tail risk shows VVIX and SKEW levels with full-history percentile ranks.",
+           "chart", "/x/vol_regime", [_p("view", "View", "term", "Spot index ratios or tail risk indicators.", typ="tabs",
+                                          options=[{"label": "Term structure", "value": "term"}, {"label": "Tail risk", "value": "tail"}])],
+           "Risk", ["Cboe"], w=40, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_ofr_fsi", "OFR Financial Stress Index", "Daily financial stress and contributions by category or region in index points. "
+           "Positive levels indicate above-average stress. OFR publishes with a 2-business-day lag.",
+           "chart", "/x/ofr_fsi", [_p("view", "Attribution", "categories", "Group contributions by category or region.", typ="tabs",
+                                       options=[{"label": "Categories", "value": "categories"}, {"label": "Regions", "value": "regions"}])],
+           "Risk", ["OFR"], w=40, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_mct_inflation", "Core trend inflation (NY Fed MCT)", "Multivariate Core Trend: the persistent part of monthly core PCE inflation, percent "
+           "at an annual rate, with its 68% probability band beside 12-month headline and core PCE. Sector views show what goods, services ex. housing and housing add to the "
+           "gap from the 2017–2019 average, in percentage points. Monthly, the business day after the PCE release; the whole history is re-estimated each "
+           "time. Not an official estimate of the New York Fed or the FOMC.",
+           "chart", "/x/mct_inflation", [_p("view", "View", "trend", "The trend with its band, contributions by sector, or each sector split into its "
+                                            "common and sector-specific part.", typ="tabs", options=mct.VIEW_OPTIONS)],
+           "Economy", ["NY Fed"], w=40, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
         _w("x_ofr_repo", "Repo rates and volumes by segment (OFR)", "OFR Short-term Funding Monitor, U.S. Repo Markets release (preliminary): "
            "overnight/open average rate (%) or transaction volume (USD bn) in the DVP, GCF and tri-party segments. The non-centrally "
            "cleared bilateral (NCCBR) collection is not in the public API.",
@@ -810,6 +829,36 @@ def _plumbing():
            "Ultra 10-year, bond and Ultra bond futures, thousands of contracts (futures only, on CFTC TFF report dates). Below zero = net "
            "short, the futures leg of the cash-futures basis trade.",
            "chart", "/x/ust_leveraged_funds", [], "Positioning", ["CFTC"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
+    ]
+
+
+def _treasury_supply():
+    """Treasury maturity wall (MSPD) and foreign holders (TIC): composite/rates/treasury_supply.py."""
+    from composite.rates import treasury_supply as ts      # imported late: the module imports composite
+    bn = dict(decimalPlaces=1, unit="USD bn")
+    flow = dict(bn, renderFn="greenRed")
+    return [
+        _w("x_treasury_maturity_wall", "Treasury maturity wall (marketable debt)", "Unmatured marketable Treasury debt by time left to maturity "
+           "(six buckets counted from the statement date) and security class: Bills, Notes, Bonds, TIPS, FRNs, USD bn. Latest Monthly Statement of the "
+           "Public Debt. With the weighted average maturity (WAM) of all of it and the average coupon (WAC) of nominal Notes and Bonds only. "
+           "A static schedule of existing debt: no future issuance or refinancing is assumed.",
+           "chart", "/x/treasury_maturity_wall", [], "Rates", ["U.S. Treasury Fiscal Data"], w=40, h=18, raw=True, refetch=3600000),
+        _w("x_tic_foreign_holders", "Foreign holders of Treasuries (TIC)", "Foreign holdings of U.S. Treasury securities by country, latest month: total, share of all "
+           "foreign holdings, changes, net purchases, valuation change and the short-term part, USD bn. By place of custody: Belgium, Luxembourg, the Cayman "
+           "Islands, the UK and Ireland hold for owners elsewhere. Flows and valuation changes start in February 2023 (expanded TIC Form SLT).",
+           "table", "/x/tic_foreign_holders", [_p("view", "Show", "major", "Major holders, every reported country, or overlapping summary totals.", typ="tabs", options=ts.VIEW_OPTIONS)],
+           "Rates", ["U.S. Treasury TIC"], w=40, h=18, refetch=3600000, strip=[VIEW_STRIP],
+           cols=[_col("country", "Country", "text", "Country where the holdings are booked (custody), not the ultimate owner's.", pinned="left"),
+                 _col("holdings_bn", "Total Holdings ($bn)", tip="Treasury securities held at the end of the month, USD bn.", **bn),
+                 _col("share_pct", "Foreign Share", tip="Share of the foreign total: total holdings / Grand Total of all foreign holders, percent.", decimalPlaces=1, suffix="%"),
+                 _col("chg_1m_bn", "1M Chg ($bn)", tip="Total holdings minus the month before, USD bn.", **flow),
+                 _col("chg_12m_bn", "12M Chg ($bn)", tip="Total holdings minus the same month a year before, USD bn.", **flow),
+                 _col("net_bn", "Net Purch. ($bn)", tip="Net purchases by foreigners in the month, long and short term, USD bn (+ = bought).", **flow),
+                 _col("lt_net_bn", "LT Net Purch. ($bn)", tip="Net purchases of long-term Treasuries (notes and bonds) in the month, USD bn.", **flow),
+                 _col("lt_valchg_bn", "LT Val. Chg ($bn)", tip="Price change of the long-term holdings in the month, USD bn.", **flow),
+                 _col("st_holdings_bn", "ST Holdings ($bn)", tip="Short-term Treasuries (bills) held at the end of the month, USD bn.", **bn),
+                 _col("st_net_bn", "ST Net ($bn)", tip="Change in short-term holdings in the month (Treasury's estimate of net purchases), USD bn.", **flow),
+                 _col("lt_holdings_bn", "LT Holdings ($bn)", tip="Long-term Treasuries held at the end of the month, USD bn.", hide=True, **bn)]),
     ]
 
 
@@ -857,6 +906,7 @@ def _sec_events():
 
 def _credit():
     """Structured credit (composite/credit/): holders, dealer positions, the ABS-15G pipeline, the pool pricer, bank NDFI and RC-S."""
+    from composite import BANK_STRESS_RATIOS
     from composite.credit import dealers, holders, pipeline      # imported late: the modules import composite
     usd_bn = dict(decimalPlaces=1, prefix="$", suffix=" bn", unit="USD bn")
     pct = dict(decimalPlaces=2, suffix="%")
@@ -904,6 +954,20 @@ def _credit():
            "principal loss. With Sub B above 0: a two-tranche sequential-pay split (Senior A paid first, Sub B written down first). Tables: "
            "price by PSA and yield move; yield and loss by PSA and CDR. A model of the inputs, not a market quote.",
            "markdown", "/x/mbs_pricer", [_p(k, label, v, d) for k, label, v, d in num], "Credit", ["Terminal"], w=16, h=18, refetch=3600000),
+        _w("x_bank_stress", "Bank Balance-Sheet Stress", "Quarterly unrealized securities gains and losses relative to Tier 1 capital, "
+           "uninsured deposit shares and non-owner-occupied commercial real estate loans relative to total capital. "
+           "Category I/II banks include AOCI in capital. Category III/IV banks can opt out.",
+           "chart", "/x/bank_stress", [_p("symbol", "Bank", "JPM", "Holding company ticker for its largest FDIC-insured bank.")],
+           "Banking", ["FDIC", "FFIEC NIC"], w=40, h=18, raw=True, refetch=3600000),
+        _w("x_bank_stress_board", "U.S. Bank Balance-Sheet Stress Monitor", "Compare the 30 largest FDIC-insured banks by assets "
+           "in the latest quarter with major bank filings. Negative securities marks are unrealized losses.",
+           "table", "/x/bank_stress_board", [], "Banking", ["FDIC"], w=40, h=18, refetch=3600000,
+           cols=[_col("bank", "Bank", "text", "Click for the insured bank's FFIEC reports.", pinned="left",
+                      renderFn="cellOnClick", renderFnParams={"actionType": "groupBy", "groupBy": {"paramName": "cert", "valueField": "cert"}}),
+                 _col("assets_bn", "Assets", tip="Total assets in USD billions.", **usd_bn),
+                 *[_col(k, label, tip=tip, **pct) for k, (label, tip) in BANK_STRESS_RATIOS.items()],
+                 _col("cert", "FDIC cert", "text", "FDIC certificate number.", hide=True),
+                 _col("date", "Quarter", "dateString", "Call Report quarter end.")]),
         _w("x_bank_ndfi_leaders", "Banks lending to nonbank lenders (NDFI loans)", "The 30 U.S. banks with the most loans to nondepository financial "
            "institutions (private credit funds, BDCs, mortgage and consumer lenders, PE funds), latest FDIC quarter: USD bn, share of net "
            "loans and of equity, and the change over four quarters (blank across the 2025 Schedule RC-C reclassification).",

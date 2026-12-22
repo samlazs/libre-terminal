@@ -105,6 +105,15 @@ PROVIDERS = {
     # SEC User-Agent naming the tool and a contact (composite/equity/sec_events.SEC_UA)
     "sec_efts":    dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
                         cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
+    # Cboe daily volatility index histories, up to four files for a spot curve
+    "cboe_cdn":    dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
+                        cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
+    # New York Fed core trend inflation (one ~70 KB CSV per monthly release)
+    "nyfed_mct":   dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
+                        cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
+    # Treasury Office of Financial Research daily Financial Stress Index CSV
+    "ofr_fsi":     dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
+                        cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
     # FDIC BankFind Suite API (banks.data.fdic.gov, redirected to api.fdic.gov)
     "fdic":        dict(timeout=40, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=BROWSER_UA),
@@ -173,6 +182,8 @@ def provider_of(url: str) -> str:
     if host == "cdn.finra.org":
         return "finra_cdn"
     path = urllib.parse.urlsplit(low).path if "://" in low else ""
+    if host == "cdn.cboe.com" and path.startswith("/api/global/us_indices/daily_prices/"):
+        return "cboe_cdn"
     if host == "www.federalreserve.gov" and path.startswith("/releases/z1/"):
         return "fed_z1"
     if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):
@@ -181,6 +192,10 @@ def provider_of(url: str) -> str:
     if (host == "quote.cnbc.com" and path.startswith("/quote-html-webservice/")
             or host == "ts-api.cnbc.com" and path.startswith("/harmony/app/charts/")):
         return "cnbc"
+    if host == "www.newyorkfed.org" and path.startswith("/medialibrary/research/interactives/data/mct/"):
+        return "nyfed_mct"
+    if host == "www.financialresearch.gov" and path.startswith("/financial-stress-index/"):
+        return "ofr_fsi"
     if host == "efts.sec.gov":
         return "sec_efts"
     if host in ("banks.data.fdic.gov", "api.fdic.gov"):

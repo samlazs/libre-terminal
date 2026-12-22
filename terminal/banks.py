@@ -1,6 +1,7 @@
 """Bank views for Money & Banking (owner request 2026-11-19; sources probed that day, facts in HANDOFF "Money & Banking").
 
 - bank_failures: FDIC failed-bank list (BankFind API, keyless), newest first.
+- bank_stress and bank_stress_board: securities marks, uninsured deposits and commercial real estate exposure.
 - bank_quality: one bank holding company by ticker -> FFIEC NIC RSSD id (backend `federal_reserve/ffiec/institutions`)
   -> its largest FDIC-insured bank (BankFind `RSSDHCR`) -> quarterly credit quality and capital ratios from the FDIC
   call-report data: noncurrent loans, net charge-offs, leverage ratio, return on assets (all in percent).
@@ -117,11 +118,16 @@ def holding_company(symbol="JPM"):
     return inst[0]
 
 
-def _cert_rssd(cert):
-    """BankFind FED_RSSD identifies the insured bank. RSSDHCR is a separate relationship."""
+def _certificate(cert):
     cert = str(cert).strip()
     if not re.fullmatch(r"[1-9][0-9]{0,5}", cert):
         raise C.CompositeError("Enter an FDIC certificate number.", kind="input")
+    return cert
+
+
+def _cert_rssd(cert):
+    """BankFind FED_RSSD identifies the insured bank. RSSDHCR is a separate relationship."""
+    cert = _certificate(cert)
 
     def run():
         rows = _fdic("institutions", filters=f"CERT:{cert} AND ACTIVE:1",
@@ -223,3 +229,121 @@ def bank_quality(symbol="JPM", **_):
     lay["annotations"] = [C._note(f"{got['bank']} (FDIC cert {got['cert']}), the largest bank of {got['holding']}; quarter ended {last}. "
                                   "Leverage ratio and ROA are in the legend.")]
     return {"data": traces, "layout": lay, "sources": [FFIEC_SRC, FDIC_SRC]}
+
+
+STRESS_FIELDS = ("CERT,NAME,REPDTE,ASSET,SC,SCHA,SCHF,SCAA,RBCT1J,RBCT2,DEPUNINS,DEPDOM,DEPFOR,DEP,"
+                 "LNRECONS,LNREMULT,LNRENROT")
+STRESS_CONVENTION = ("HTM and AFS unrealized gains or losses are separate percentages of Tier 1 capital. "
+                     "Category I/II banks include AOCI in capital. Category III/IV banks can opt out. "
+                     "Uninsured shares are blank below $1bn in assets. Global includes foreign deposits when present. "
+                     "NOO CRE excludes owner-occupied loans and uses Tier 1 plus Tier 2 capital.")
+
+
+def _stress_quarter(report):
+    """Only use quarter ends, including when forming the next BankFind filter."""
+    raw = str(report.get("REPDTE") or "")
+    return raw if re.fullmatch(r"[12][0-9]{3}(0331|0630|0930|1231)", raw) else None
+
+
+def stress_row(report):
+    """One insured bank's Call Report. FDIC dollar amounts are in thousands. Preserve unreported components."""
+    def pct(amount, base):
+        if amount is not None and base is not None and base > 0:
+            return round(100 * amount / base, 2)
+        return None
+
+    def total(*amounts):
+        return sum(amounts) if None not in amounts else None
+
+    assets = C.num(report.get("ASSET"))
+    t1, t2 = C.num(report.get("RBCT1J")), C.num(report.get("RBCT2"))
+    sc, cost, fair, afs_cost = (C.num(report.get(k)) for k in ("SC", "SCHA", "SCHF", "SCAA"))
+    # SC carries HTM at cost and AFS at fair value. SCHF - SCHA measures HTM fair value less cost.
+    htm = fair - cost if None not in (fair, cost) else None
+    afs = sc - cost - afs_cost if None not in (sc, cost, afs_cost) else None
+    uninsured = C.num(report.get("DEPUNINS")) if assets is not None and assets >= 1_000_000 else None
+    foreign = C.num(report.get("DEPFOR"))
+    worldwide = total(uninsured, foreign) if foreign is not None and foreign > 0 else None
+    cre = total(*(C.num(report.get(k)) for k in ("LNRECONS", "LNREMULT", "LNRENROT")))
+    return {"cert": str(report["CERT"]), "bank": _title(report.get("NAME")),
+            "date": dt.date.fromisoformat(str(report["REPDTE"])).isoformat(),
+            "assets_bn": round(assets / 1e6, 3) if assets is not None else None,
+            "htm_gl_t1_pct": pct(htm, t1), "afs_gl_t1_pct": pct(afs, t1),
+            "uninsured_dom_pct": pct(uninsured, C.num(report.get("DEPDOM"))),
+            "uninsured_global_pct": pct(worldwide, C.num(report.get("DEP"))),
+            "noo_cre_totcap_pct": pct(cre, total(t1, t2))}
+
+
+def bank_stress_board(**_):
+    """Compare the 30 largest insured banks in one quarter, skipping early partial releases."""
+    def run():
+        # A single early large filer can precede the rest. Compare the two newest major-bank cohorts.
+        major = _fdic("financials", filters="ASSET:[500000000 TO *]", fields="REPDTE",
+                      sort_by="REPDTE", sort_order="DESC", limit=40)
+        dates = [date for r in major if (date := _stress_quarter(r))]
+        quarters = sorted(set(dates), reverse=True)
+        if not quarters:
+            raise C.CompositeError("FDIC has no reporting quarter for the largest banks.", kind="upstream")
+        quarter = quarters[0]
+        # Allow changes in the $500bn cohort while requiring at least 80% of the prior count.
+        if len(quarters) > 1 and dates.count(quarter) < 0.8 * dates.count(quarters[1]):
+            quarter = quarters[1]
+        reports = _fdic("financials", filters=f"REPDTE:{quarter}", fields=STRESS_FIELDS,
+                        sort_by="ASSET", sort_order="DESC", limit=30)
+        rows = [stress_row(r) for r in reports if str(r.get("REPDTE")) == quarter and r.get("CERT")]
+        if not rows:
+            raise C.CompositeError("FDIC has no bank financials for the selected quarter.", kind="upstream")
+        notes = []
+        if quarter != quarters[0]:
+            notes.append("Showing the prior quarter because fewer banks with at least $500bn in assets reported in the latest quarter.")
+        return {"results": rows, "notes": notes, "as_of": rows[0]["date"]}
+
+    got = C.cached_disk("fdic_bank_stress_board", 12 * 3600, run)
+    return {**got, "sources": [FDIC_SRC],
+            "convention": "Assets in USD billions. " + STRESS_CONVENTION}
+
+
+def bank_stress(symbol=None, cert=None, **_):
+    """Quarterly stress history for an FDIC certificate or a holding company's lead bank."""
+    if cert is not None:
+        if symbol is not None:
+            raise C.CompositeError("Choose a bank ticker or an FDIC certificate, not both.", kind="input")
+        cert = _certificate(cert)
+        sources = [FDIC_SRC]
+    else:
+        sym = str(symbol or "JPM").strip().upper().split(",")[0]
+        C.us_only(sym, "FDIC call reports")
+
+        def resolve():
+            rssd = str(holding_company(sym).get("rssd_id") or "").strip()
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", rssd):
+                raise C.CompositeError(f"FFIEC returned no valid holding company RSSD ID for {sym}.", kind="upstream")
+            bank = lead_bank(rssd)
+            if not bank:
+                raise C.CompositeError(f"{sym} has no FDIC-insured bank (FDIC BankFind).")
+            return _certificate(bank["CERT"])
+
+        cert = C.cached_disk("fdic_stress_lead_" + sym.replace("/", "_"), 12 * 3600, resolve)
+        sources = [FFIEC_SRC, FDIC_SRC]
+
+    def run():
+        reports = _fdic("financials", filters=f"CERT:{cert}", fields=STRESS_FIELDS,
+                        sort_by="REPDTE", sort_order="DESC", limit=60)
+        rows = [stress_row(r) for r in reports if str(r.get("CERT")) == cert and _stress_quarter(r)]
+        return sorted(rows, key=lambda row: row["date"])
+
+    rows = C.cached_disk("fdic_bank_stress_" + cert, 12 * 3600, run)
+    traces = []
+    for i, (field, (label, _tip)) in enumerate(C.BANK_STRESS_RATIOS.items()):
+        values = [r[field] for r in rows]
+        if any(v is not None for v in values):
+            traces.append({"type": "scatter", "mode": "lines+markers", "name": label, "x": [r["date"] for r in rows],
+                           "y": values, "line": {"color": C.PALETTE[i], "width": 2},
+                           "hovertemplate": "%{y:.2f}%<extra>" + label + "</extra>"})
+    if not traces:
+        raise C.CompositeError(f"FDIC has no stress ratios for certificate {cert}.", kind="not_covered")
+    last = next(r for r in reversed(rows) if any(r[k] is not None for k in C.BANK_STRESS_RATIOS))
+    lay = C._layout(True)
+    lay["yaxis"]["ticksuffix"] = "%"
+    lay["annotations"] = [C._note(f"{last['bank']} (FDIC cert {cert}), quarter ended {last['date']}.")]
+    return {"data": traces, "layout": lay, "sources": sources, "as_of": last["date"], "convention": STRESS_CONVENTION}
