@@ -59,6 +59,7 @@ FIRST_WORDS = GENERIC_PREFIXES | set("""
     walker wallace walter warner warren watson wells wesley weston william williams willis wilson wright
     mitsubishi mitsui siemens sumitomo walt
     angeles antonio diego francisco hong jose kong las vail vegas
+    arch erie hero hugo papa rent riot rush toll
     ally bayerische check close compagnie dow fortune hdfc investor navy plug tata
     asia iowa iran iraq oman ohio oslo peru rome utah
     adam cole dean duke earl gary gene glen jack john kent kirk lane lear leon luke mark neil nick owen paul phil reed rick rose ross ryan sean todd wade ward webb
@@ -103,7 +104,7 @@ KNOWN = {
     "RY.TO": (["Royal Bank of Canada", "RBC Royal Bank"], []),
     "XOM": (["ExxonMobil", "Exxon Mobil", "Exxon"], []),
     "SHEL": (["Shell plc"], ["oil", "gas", "LNG", "refinery", "Sawan", "BP"]),
-    "SAP": (["SAP SE"], []),
+    "SAP": (["SAP SE"], []), "SAP.DE": (["SAP SE"], []),
     "GOOGL": (["Google", "Alphabet"], []), "GOOG": (["Google", "Alphabet"], []),
     "META": (["Meta Platforms", "Facebook", "Instagram", "WhatsApp", "Zuckerberg"], []),
     "TGT": (["Target Corp"], ["retailer", "stores"]),
@@ -112,17 +113,23 @@ KNOWN = {
     "ALK": (["Alaska Airlines", "Alaska Air"], []), "BAC": (["Bank of America", "BofA"], []), "C": (["Citigroup", "Citi"], []),
     "CBA.AX": (["Commonwealth Bank", "CommBank"], []), "DIS": (["Disney"], []), "JNJ": (["Johnson & Johnson", "J&J"], []),
     "LHA.DE": (["Lufthansa"], []), "LLY": (["Eli Lilly", "Lilly"], []), "MBG.DE": (["Mercedes-Benz", "Mercedes"], []), "MMM": (["3M"], []),
-    "MUV2.DE": (["Munich Re"], []), "P911.DE": (["Porsche"], []), "PG": (["Procter & Gamble", "P&G"], []), "RCL": (["Royal Caribbean"], []),
+    "MUV2.DE": (["Munich Re Group"], []), "P911.DE": (["Porsche"], []), "PG": (["Procter & Gamble", "P&G"], []), "RCL": (["Royal Caribbean"], []),
     "SAN.MC": (["Santander"], []), "SCHW": (["Charles Schwab", "Schwab"], []), "SMCI": (["Super Micro", "Supermicro"], []),
     "TSM": (["TSMC", "Taiwan Semiconductor"], []), "2330.TW": (["TSMC", "Taiwan Semiconductor"], []), "VOW3.DE": (["Volkswagen", "VW"], []),
     "BMW.DE": (["BMW"], []), "CFR.SW": (["Richemont"], []), "ML.PA": (["Michelin"], []), "SGO.PA": (["Saint-Gobain"], []), "TRV": (["Travelers Cos"], []),
+    "7011.T": (["Mitsubishi Heavy"], []), "8316.T": (["Sumitomo Mitsui"], []), "SMFG": (["Sumitomo Mitsui"], []), "FITB": (["Fifth Third"], []),
+    "HDFCLIFE.NS": (["HDFC Life"], []), "2388.HK": (["BOC Hong Kong"], []), "PZZA": (["Papa Johns"], []),
     "WFC": (["Wells Fargo"], []), "TMUS": (["T-Mobile"], []), "PM": (["Philip Morris"], []), "RJF": (["Raymond James"], []), "WMB": (["Williams Cos"], []),
     "DOW": (["Dow Inc", "Dow Chemical"], []), "LVS": (["Las Vegas Sands"], []), "AMX": (["America Movil"], []), "TCS.NS": (["Tata Consultancy"], []),
-    "BNS": (["Scotiabank"], []), "CM": (["CIBC"], []), "TD": (["TD Bank", "Toronto-Dominion"], []), "CNR.TO": (["CN Rail", "Canadian National"], []),
-    "CNI": (["CN Rail", "Canadian National"], []), "COF": (["Capital One"], []), "GM": (["General Motors"], []), "BUD": (["AB InBev", "Anheuser-Busch"], []),
+    "BNS": (["Scotiabank"], []), "CM": (["CIBC"], []), "TD": (["TD Bank", "Toronto-Dominion"], []), "CNR.TO": (["CN Rail", "Canadian National Rail"], []),
+    "CNI": (["CN Rail", "Canadian National Rail"], []), "COF": (["Capital One"], []), "GM": (["General Motors"], []), "BUD": (["AB InBev", "Anheuser-Busch"], []),
     "ABI.BR": (["AB InBev", "Anheuser-Busch"], []), "ITX.MC": (["Inditex"], []), "ERIC": (["Ericsson"], []), "ERIC-B.ST": (["Ericsson"], []), "HM-B.ST": (["H&M"], []),
     "MAERSK-B.CO": (["Maersk"], []), "PBR": (["Petrobras"], []), "PETR4.SA": (["Petrobras"], []), "8306.T": (["MUFG"], []), "0388.HK": (["HKEX"], []),
 }
+KNOWN["SHEL.L"] = KNOWN["SHEL"]
+# headlines with the name of something else in them: a restaurant guide, people called Ford
+NOT_THEM = {"ML.PA": [r"\bMichelin[- ](?:stars?|starred|guide)\b"], "F": [r"\b(?:Doug|Rob|Harrison|Gerald|Betty|Premier|Ontario's) Ford\b"]}
+CASED = {"MUV2.DE": ["Munich Re"]}            # as written only: Munich re-opens its airport
 GENERIC_CONTEXT = ["shares", "stock", "stocks", "earnings", "revenue", "profit", "CEO", "investors", "analyst", "analysts", "quarter", "results", "guidance",
                    "market cap", "valuation", "deal", "acquisition", "lawsuit", "antitrust", "Aktie", "Aktien", "Konzern", "company"]
 
@@ -179,7 +186,8 @@ def aliases_from_name(name):
 
 def company_terms(base, full, name, names):
     """Keep legal names and explicit listings distinct from bare uppercase symbols."""
-    extra, context = KNOWN.get(full, KNOWN.get(base, ([], [])))
+    # The U.S. key also covers the Toronto listing; elsewhere the same letters are often another company (DOW.AX, COF.AX).
+    extra, context = KNOWN.get(full) or (KNOWN.get(base) if full in (base, base + ".TO") else None) or ([], [])
     terms, ambiguous, phrases, named = [], [], [], []
     for alias in names[:1] + extra:
         if alias.upper() == base and (len(base) < 3 or base in WORD_TICKERS):
@@ -214,6 +222,6 @@ def company_terms(base, full, name, names):
             named.extend(written(first))
         elif first != base and base not in WORD_TICKERS:
             named.append(first)
-    bare += [fold(n) for n in named]
+    bare += [fold(n) for n in named + CASED.get(full, [])]
     terms, ambiguous, phrases = ([fold(t) for t in ts] for ts in (terms, ambiguous, phrases))
-    return dict(terms=terms, ambiguous=ambiguous, context=context + GENERIC_CONTEXT, verified=verified, case_terms=bare, phrases=phrases)
+    return dict(exclude=NOT_THEM.get(full, ()), terms=terms, ambiguous=ambiguous, context=context + GENERIC_CONTEXT, verified=verified, case_terms=bare, phrases=phrases)

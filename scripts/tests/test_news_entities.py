@@ -101,7 +101,16 @@ PRESS += [
     ("ACA.PA", "Crédit Agricole S.A.", "Credit Agricole lifts its stake"), ("0388.HK", "Hong Kong Exchanges and Clearing Limited", "HKEX profit hits a record"),
     ("HDB", "HDFC Bank Limited", "HDFC Bank profit rises"), ("MTN", "Vail Resorts, Inc.", "Vail Resorts cuts guidance"), ("BNS.TO", "The Bank of Nova Scotia", "Scotiabank profit rises"),
     ("BATS.L", "British American Tobacco p.l.c.", "British American Tobacco raises its dividend"), ("ALLY", "Ally Financial Inc.", "Ally Financial names CEO")]
+PRESS += [
+    ("7011.T", "Mitsubishi Heavy Industries, Ltd.", "Mitsubishi Heavy raises profit forecast"), ("8316.T", "Sumitomo Mitsui Financial Group, Inc.", "Sumitomo Mitsui to buy stake in Yes Bank"),
+    ("FITB", "Fifth Third Bancorp", "Fifth Third to buy Comerica"), ("HDFCLIFE.NS", "HDFC Life Insurance Company Limited", "HDFC Life profit rises"), ("2388.HK", "BOC Hong Kong (Holdings) Limited", "BOC Hong Kong lifts dividend"),
+    ("CNR.TO", "Canadian National Railway Company", "CN Rail strike ends"), ("ML.PA", "Compagnie Générale des Établissements Michelin Société en commandite par actions", "Michelin cuts its outlook"),
+    ("MUV2.DE", "Münchener Rückversicherungs-Gesellschaft Aktiengesellschaft in München", "Munich Re raises its target"), ("TOL", "Toll Brothers, Inc.", "Toll Brothers orders fall"),
+    ("SHEL.L", "Shell plc", "Shell plc buys back shares"), ("TD.TO", "The Toronto-Dominion Bank", "TD Bank names a CEO"), ("PZZA", "Papa John's International, Inc.", "Papa Johns gets a bid")]
 OTHERS += [
+    ("CNR.TO", "Canadian National Railway Company", "Canadian National Arrested in China on Spying Charge"), ("ML.PA", "Compagnie Générale des Établissements Michelin", "Michelin-starred chef opens London restaurant"),
+    ("F", "Ford Motor Company", "Doug Ford says Ontario will hit back at U.S. tariffs"), ("F", "Ford Motor Company", "Harrison Ford to receive award"), ("TOL", "Toll Brothers, Inc.", "Death Toll Rises to 40"),
+    ("DOW.AX", "Downer EDI Limited", "Dow Chemical shuts a plant"), ("COF.AX", "Centuria Office REIT", "Capital One cuts jobs"), ("MUV2.DE", "Münchener Rück AG", "Munich re-opens airport after drone sightings"),
     ("0388.HK", "Hong Kong Exchanges and Clearing Limited", "Hong Kong luxury home prices set to rise 8%"), ("LVS", "Las Vegas Sands Corp.", "Las Vegas tourism slumps"),
     ("AMX", "América Móvil, S.A.B. de C.V.", "America's adversaries are building an economy"), ("ACA.PA", "Crédit Agricole S.A.", "Private Credit Funds Face Redemptions"),
     ("DOW", "Dow Inc.", "Dow ends up 220 points, S&P 500 and Nasdaq gain"), ("DOW", "Dow Inc.", "Dow Jones futures rise"), ("ALLY", "Ally Financial Inc.", "Trump Ally Wins Race"),
