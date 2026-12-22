@@ -87,11 +87,10 @@ refused("tips_curve", {"range": "2W"}, "input")
 
 
 # ================================================================ operations
-def op(date, kind, amounts, rate=None, method="Full Allotment", note="", term="Overnight", status="Results"):
+def op(date, kind, amounts, rate=None, method="Full Allotment", note="", term="Overnight", status="Results", num="RP 1", names=("Treasury", "Agency", "Mortgage-Backed")):
     key = "percentOfferingRate" if method in ("Full Allotment", "Fixed Rate") else "minimumBidRate"
-    names = ["Treasury", "Agency", "Mortgage-Backed"][:len(amounts)]
-    return {"operationId": "RP", "auctionStatus": status, "operationDate": date, "operationType": kind, "operationMethod": method, "term": term, "note": note,
-            "totalAmtAccepted": sum(amounts), "details": [{"securityType": n, "amtAccepted": a, **({key: rate} if rate else {})} for n, a in zip(names, amounts)]}
+    return {"operationId": num, "auctionStatus": status, "operationDate": date, "operationType": kind, "operationMethod": method, "term": term, "note": note,
+            "totalAmtAccepted": sum(a or 0 for a in amounts), "details": [{"securityType": n, "amtAccepted": a, **({key: rate} if rate else {})} for n, a in zip(names, amounts)]}
 
 
 BN = 10 ** 9
@@ -153,6 +152,21 @@ for bad in ([], [op("2026-12-18", "Repo", [0, 0, 0], term="Term")]):
     except c.CompositeError as e:
         check(e.kind == "upstream", "an empty answer is the source's failure")
 
+# the tests whose note does not say so: number 99 (7 October and 18 November 2020), or a reverse repo against MBS (22 May 2017)
+quiet = [op("2020-10-07", "Repo", [0, 0, 0]), op("2020-10-07", "Repo", [23000000, 15000000, 21000000], num="RP 100720 99"),
+         op("2020-11-18", "Reverse Repo", [0], num="RP 111820 1"), op("2020-11-18", "Reverse Repo", [103000000], num="RP 111820 99"),
+         op("2017-05-22", "Reverse Repo", [185031000000], num="RP 052217 1"), op("2017-05-22", "Reverse Repo", [21000000], names=("Mortgage-Backed",))]
+got = TO.day_totals({"repo": {"operations": quiet}})
+check(got["2020-10-07"]["repo"] == [0, 0, 0] and got["2020-11-18"]["rrp"] == 0 and got["2017-05-22"]["rrp"] == 185.031, f"unlabelled tests are left out ({got})")
+out, _ = desk(recent=RECENT[1:3] + [op("2026-12-18", "Repo", [0, 0, None], 4.25)], range="1Y")
+check(any("2026-12-18 left out: an amount is missing" in n for n in out["notes"]), "an amount the NY Fed leaves empty is not read as zero")
+old = [o for o in HISTORY if o["operationDate"] < "2026-11-01"]
+c.reset_runtime_caches()
+with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(c, "fetch", side_effect=lambda url, **k: asked.append(url) or {"repo": {"operations": old if "2013" in url else RECENT}}):
+    asked = []
+    c.dispatch("fed_operations", {"today": "2026-12-21"})
+check(asked[1].endswith("startDate=2022-12-30"), f"a history that ends early is asked again from its last day, no month is skipped ({asked})")
+
 FRED = {"WLCFLPCL": [("2026-12-09", 8859.0), ("2026-12-16", 8921.0)], "SWPT": [("2026-12-09", 121.0)]}
 
 
@@ -169,6 +183,7 @@ check([x["name"] for x in out["sources"]] == ["FRED", "FRED"] and out["controls"
       and any("not daily operations" in n for n in out["notes"]), "balances stay apart from the operations")
 out = balances(dict(FRED, SWPT=[]))
 check(out["status"] == "partial" and any("Central bank liquidity swaps" in n for n in out["notes"]), "a missing balance is named")
+check(next(v[1].short for k, v in c._cache.items() if k[0] == "fed_h41"), "and asked again within a minute, not kept three hours")
 refused("fed_operations", {"view": "srf"}, "input")
 refused("fed_operations", {"range": "2W"}, "input")
 

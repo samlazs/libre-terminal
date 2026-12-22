@@ -165,16 +165,26 @@ def tips_curve(view="breakeven", range="10Y", **_):
 
 
 # ---------------------------------------------------------------- New York Fed operations
+def _is_test(o, details):
+    """A small value exercise. Its note says so, or its number is 99 ("RP 111820 99"), or it is a reverse repo against
+    agency MBS: the daily facility takes Treasuries only, and the 2017-2019 exercises carry an ordinary number and no text."""
+    return ("small value exercise" in str(o.get("note") or "").lower() or str(o.get("operationId") or "").split()[-1:] == ["99"]
+            or (o.get("operationType") == "Reverse Repo" and any(d.get("securityType") != "Treasury" for d in details)))
+
+
 def day_totals(j):
     """Operation results -> {day: {"repo": [Treasuries, agency debt, agency MBS] USD bn, "n": repo operations, "repo_rate": %,
-    "rrp": USD bn, "rrp_rate": %}}. Overnight operations with results only; the Desk's small value exercises (tests) are left out."""
+    "rrp": USD bn, "rrp_rate": %}}. Overnight operations with results only; the Desk's tests are left out (see _is_test)."""
     ops = ((j or {}).get("repo") or {}).get("operations")
     if not isinstance(ops, list):
         raise C.CompositeError("The NY Fed's operation results could not be read.", kind="upstream")
     out = {}
     for o in ops:
         day, details = str(o.get("operationDate") or "")[:10], o.get("details") or []
-        if o.get("auctionStatus") != "Results" or o.get("term") != "Overnight" or "small value exercise" in str(o.get("note") or "").lower() or len(day) != 10:
+        if o.get("auctionStatus") != "Results" or o.get("term") != "Overnight" or _is_test(o, details) or len(day) != 10:
+            continue
+        if any(C.num(v) is None for v in (o.get("totalAmtAccepted"), *(d.get("amtAccepted") for d in details))):
+            C.note_blank(f"NY Fed operation of {day} left out: an amount is missing.")
             continue
         got = {d.get("securityType"): C.num(d.get("amtAccepted")) for d in details}
         first = details[0] if details else {}
@@ -184,21 +194,21 @@ def day_totals(j):
             row["n"] = row.get("n", 0) + 1
             row["repo"] = [round(a + (got.get(k) or 0) / 1e9, 6) for a, (k, _) in zip(row.get("repo") or [0, 0, 0], COLLATERAL)]
             row["repo_rate"] = rate if rate is not None else row.get("repo_rate")
-        elif o.get("operationType") == "Reverse Repo" and C.num(o.get("totalAmtAccepted")) is not None:
+        elif o.get("operationType") == "Reverse Repo":
             row["rrp"] = round(row.get("rrp", 0) + C.num(o["totalAmtAccepted"]) / 1e9, 6)
             row["rrp_rate"] = rate if rate is not None else row.get("rrp_rate")
     return {d: r for d, r in sorted(out.items()) if r}
 
 
 def _operations(today):
-    """Every day since 2013 (kept a day on disk), with the last ten days asked again every 15 minutes."""
+    """Every day since 2013 (kept a day on disk), with the last ten days, or all since an older saved copy, asked again every 15 minutes."""
     def load(start):
         got = day_totals(C.fetch(RP_URL.format(start=start), parse="json", timeout=35))
         if not got:
             raise C.CompositeError("The NY Fed sent no repo operations.", kind="upstream")
         return got
     days = dict(C.cached_disk("nyfed_rp", 24 * 3600, lambda: load(RP_START)))
-    recent = (today - dt.timedelta(days=10)).isoformat()
+    recent = min((today - dt.timedelta(days=10)).isoformat(), max(days))
     try:
         days.update(C.cached(("nyfed_rp", recent), 900, lambda: load(recent)))
     except C.CompositeError as e:
@@ -209,7 +219,9 @@ def _operations(today):
 def _h41(start):
     def load():
         got, _ = C._fred_any([sid for _, sid, _ in H41_SERIES], start)
-        return {sid: [(d[:10], round(v / 1e3, 3)) for d, v in got.get(sid) or [] if v is not None] for _, sid, _ in H41_SERIES}
+        out = {sid: [(d[:10], round(v / 1e3, 3)) for d, v in got.get(sid) or [] if v is not None] for _, sid, _ in H41_SERIES}
+        C.note_partial([f"FRED {sid}" for sid, pts in out.items() if not pts])      # inside the cache, so a hole is held a minute, not three hours
+        return out
     return C.cached(("fed_h41", start), 3 * 3600, load)
 
 
@@ -228,7 +240,6 @@ def fed_operations(view="repo", range="1Y", today=None, **_):
         for i, (label, sid, key) in enumerate(H41_SERIES):
             pts = got.get(sid) or []
             if not pts:
-                C.note_partial([f"FRED {sid}"])
                 notes.append(f"Not available right now: {label}.")
             else:
                 summary[key] = pts[-1][1]
@@ -258,6 +269,8 @@ def fed_operations(view="repo", range="1Y", today=None, **_):
             text = f"{as_of}  ${summary['accepted']:,.3f} bn lent against collateral{tail}"
             if len(rows) > 1 and last["n"] < rows[-2][1]["n"]:
                 notes.append(f"{as_of}: {last['n']} operation reported so far, against {rows[-2][1]['n']} the day before.")
+            if rng == "MAX":
+                notes.append("Starts on 17 September 2019: the repos before the funding squeeze of that month were small tests.")
             if x[0] < SRF_START:
                 notes.append("Before 29 July 2021, when the standing repo facility began, these were temporary open market operations; term repos are left out.")
             peak = max(rows, key=lambda p: sum(p[1]["repo"]))
