@@ -212,7 +212,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "gdp_q": ("date", "quarter of the latest GDP level"), "cpi_m": ("date", "month of the latest CPI figure"),
         "unemp_m": ("date", "month the unemployment figure is for"), "unemp_series": ("text", "the source series the unemployment figure comes from"),
         "unemp_vintage": ("date", "day the OECD series was retrieved (the release this figure is from)"),
-        "policy_d": ("date", "date of the BIS policy-rate observation"), "rates_as_of": ("date", "date of the 10-year yield, and of the 3-month one unless rates_src says otherwise"),
+        "policy_d": ("date", "date of the policy rate"), "rates_as_of": ("date", "date of the 10-year yield, and of the 3-month one unless rates_src says otherwise"),
         "rates_src": ("text", "daily or monthly; in brackets, older data or a 3-month interbank rate"), "rates_basis": ("text", "publisher and kind of the 10-year yield"),
     },
     "risk_stats": _RISK,

@@ -357,7 +357,7 @@ def country_monitor(**_):
         cpi = C._safe(C._imf_cpi, MONITOR, start, missing="IMF consumer prices") or {}
         pol = C._safe(C._policy_series, missing="policy rates (BIS)") or {}
         gy = {r["key"]: r for r in (C._safe(C.global_yields, missing="3-month and 10-year rates") or {}).get("results", [])}
-        rows, late, dates = [], [], []                    # dates: every data point shown, for the answer's as_of
+        rows, late, banks, dates = [], [], [], []                    # dates: every data point shown, for the answer's as_of
         for k in MONITOR:
             label, _, _, iso = C.COUNTRIES.get(k, (k.replace("_", " ").title(), None, None, None))
             row = {"country": MONITOR_LABELS.get(k, label), "key": k}
@@ -383,7 +383,8 @@ def country_monitor(**_):
                 dates.append(u[-1][0])
             ser = pol.get(iso) if iso else None
             if ser:
-                row["policy"], row["policy_d"] = ser[-1][1], str(ser[-1][0])[:10]      # the rate and its BIS series date
+                row["policy"], row["policy_d"] = ser[-1][1], str(ser[-1][0])[:10]      # the rate and its date
+                banks.append(iso)
                 dates.append(ser[-1][0])
             y = gy.get(k)
             if y:
@@ -401,7 +402,8 @@ def country_monitor(**_):
                     row["slope"] = round((row["y10"] - row["m3"]) * 100)
             rows.append(row)
         newest = C.newest_date(str(d) for d in dates if d)
-        return {"results": rows, **({"notes": ["Older 3-month and 10-year rates: " + ", ".join(late)]} if late else {}), **({"as_of": newest} if newest else {"as_of_na": "No country figure answered just now."})}
+        others = [s for s in C.static_sources("country_monitor") if s not in (C.BIS_SOURCE, C.FED_SOURCE, C.ECB_SOURCE)]
+        return {"results": rows, "sources": others + C.policy_sources(pol.get("__meta__"), banks), **({"notes": ["Older 3-month and 10-year rates: " + ", ".join(late)]} if late else {}), **({"as_of": newest} if newest else {"as_of_na": "No country figure answered just now."})}
     return C.cached(("country_monitor",), 1800, run)
 
 

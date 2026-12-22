@@ -71,8 +71,10 @@ def _fed_target():
     def run():
         today = C._today()
         j = C.fetch(FED_URL.format(start=today - dt.timedelta(days=DAILY_WINDOW), end=today), parse="json")
-        days = {}
-        for r in (j.get("refRates") if isinstance(j, dict) else None) or []:
+        rows, days = j.get("refRates") if isinstance(j, dict) else None, {}
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
             lo, hi = C.num(r.get("targetRateFrom")), C.num(r.get("targetRateTo"))
             if is_iso(r.get("effectiveDate")) and lo is not None and hi is not None and lo <= hi:
                 days[r["effectiveDate"][:10]] = (lo, hi, C.num(r.get("percentRate")))
@@ -90,10 +92,13 @@ def _ecb_dfr():
     def run():
         text = C.fetch(ECB_URL.format(start=C._today() - dt.timedelta(days=DAILY_WINDOW)), parse="text")
         out = {"D": [], "B": []}
-        for r in csv.DictReader(io.StringIO(text)):
-            d, v = r.get("TIME_PERIOD"), C.num(r.get("OBS_VALUE"))
-            if r.get("FREQ") in out and is_iso(d) and v is not None:
-                out[r["FREQ"]].append([d, v])
+        try:
+            for r in csv.DictReader(io.StringIO(text)):
+                d, v = r.get("TIME_PERIOD"), C.num(r.get("OBS_VALUE"))
+                if r.get("FREQ") in out and is_iso(d) and v is not None:
+                    out[r["FREQ"]].append([d, v])
+        except csv.Error:
+            raise C.CompositeError("The ECB sent a deposit facility rate file that could not be read.", kind="upstream") from None
         if not out["D"]:
             raise C.CompositeError("The ECB sent no deposit facility rate.", kind="upstream")
         return {"pts": sorted(out["D"]), "changes": sorted(out["B"])}
@@ -107,13 +112,14 @@ OFFICIAL = {"US": (lambda: C._fed_target(), FED_SOURCE, "the New York Fed"), "XM
 def _policy_feeds(codes=tuple(OFFICIAL)):
     """(monthly, daily, meta). monthly and daily are the BIS series, except that in daily a bank of OFFICIAL has its own
     series when that is at least as recent. Both give the same rate on the same days, so nothing is spliced.
-    meta: {"src": {iso: source used}, "gap": {iso: bank whose own series did not answer}, "note": {iso: what the rate is}}."""
+    A part that fails is noted or put in meta["gap"]; with neither BIS file nor an official series, the BIS error is raised.
+    meta: {"src": {iso: source used}, "gap": {iso: bank whose own series is unavailable}, "note": {iso: what the rate is}}."""
     today = C._today().isoformat()
     cutoff = (C._today() - dt.timedelta(days=C.DAILY_POLICY_MAX_AGE)).isoformat()
     meta = {"src": {}, "gap": {}, "note": {}}
     with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
         month, day = ex.submit(C._bis_policy), ex.submit(C._bis_policy_daily)
-        own = {iso: ex.submit(OFFICIAL[iso][0]) for iso in OFFICIAL if iso in codes}
+        own = {iso: ex.submit(C._collect, OFFICIAL[iso][0]) for iso in OFFICIAL if iso in codes}
     try:
         daily = dict(day.result())
     except C.CompositeError as e:
@@ -126,13 +132,27 @@ def _policy_feeds(codes=tuple(OFFICIAL)):
         except C.CompositeError:
             meta["gap"][iso] = bank                       # policy_sources says so on the views that show this bank
             continue
-        pts = [(d, v) for d, v in got["pts"] if d <= today]
+        saved = isinstance(got, C.Partial)                # a copy kept from before the bank stopped answering
+        body = got.value if saved else got
+        pts = [(d, v) for d, v in body["pts"] if d <= today]
+        # a saved copy ends before a change it already names: the change applies from its day
+        pts += [(d, v) for d, v in body.get("changes") or [] if pts and pts[-1][0] < d <= today]
         if not pts or pts[-1][0] < max(cutoff, daily[iso][-1][0] if daily.get(iso) else ""):
+            if saved:
+                meta["gap"][iso] = bank
             continue
+        got = C._serve(got)                               # its "saved copy" notice only where the copy is used
         daily[iso], meta["src"][iso] = pts, source
         ahead = next(((d, v) for d, v in got.get("changes") or [] if d > today and v != pts[-1][1]), None)
         meta["note"][iso] = got.get("note") or "deposit facility rate" + (f"; {ahead[1]:.2f}% from {ahead[0]}" if ahead else "")
-    return month.result(), daily, meta
+    try:
+        monthly = month.result()
+    except C.CompositeError as e:
+        if not daily:
+            raise
+        C.partial_from(e, "BIS monthly policy rates")
+        monthly = {}
+    return monthly, daily, meta
 
 
 def policy_sources(meta, codes):
@@ -141,8 +161,8 @@ def policy_sources(meta, codes):
     for iso in codes:
         bank = meta.get("gap", {}).get(iso)
         if bank:
-            C.note_fallback(f"BIS policy rate for {'the United States' if iso == 'US' else 'the euro area'} (about a week behind)",
-                            f"no answer from {bank}")
+            C.note_fallback(f"BIS policy rate for {'the United States' if iso == 'US' else 'the euro area'}",
+                            f"{bank}'s own series is not available just now")
     own = meta.get("src", {})
     return ([BIS_SOURCE] if any(iso not in own for iso in codes) else []) + [own[iso] for iso in OFFICIAL if iso in codes and iso in own]
 
@@ -150,11 +170,11 @@ def policy_sources(meta, codes):
 DAILY_POLICY_MAX_AGE = 120          # days: an older daily series is not used (the monthly one then speaks, labelled)
 
 
-def _policy_series():
+def _policy_series(codes=tuple(OFFICIAL)):
     """{iso2: [(date, rate), ...]}: the daily series where it is current, else the monthly one (month-end values).
     For views that show only the latest policy rate (Global Yields, Country Monitor, Policy Path). "__meta__" is for
-    policy_sources: whose series each rate is."""
-    monthly, daily, meta = C._policy_feeds()
+    policy_sources: whose series each rate is. codes: the banks shown, so that no other bank's own series is waited for."""
+    monthly, daily, meta = C._policy_feeds(codes)
     out = dict(monthly, __meta__=meta)
     cutoff = (C._today() - dt.timedelta(days=C.DAILY_POLICY_MAX_AGE)).isoformat()
     out.update({iso: s for iso, s in daily.items() if s and s[-1][0] >= cutoff})
@@ -223,10 +243,9 @@ def policy_rate_history(central_bank="US,XM,GB,JP", start="2015", country=None, 
     start = C.range_start(kw.get("range"), start)[:7]
     traces, shown = [], []
     for i, iso in enumerate(codes):
-        ser = [(p, v) for p, v in data.get(iso, []) if p >= start]
+        ser = C._policy_history_points([(p, v) for p, v in data.get(iso, []) if p >= start], [(d, v) for d, v in daily.get(iso) or [] if d[:7] >= start])
         if not ser:
             continue
-        ser = C._policy_history_points(ser, daily.get(iso) or [])
         shown.append(iso)
         name = ISO_NAMES.get(iso, iso)
         traces.append({"type": "scatter", "mode": "lines", "name": f"{name}  {ser[-1][1]:.2f}%", "x": [p for p, _ in ser], "y": [v for _, v in ser],
@@ -235,4 +254,6 @@ def policy_rate_history(central_bank="US,XM,GB,JP", start="2015", country=None, 
         raise C.CompositeError("No policy-rate history for: " + ", ".join(codes))
     lay = C._layout(len(traces) > 1)
     lay["yaxis"]["ticksuffix"] = "%"
-    return {"data": traces, "layout": lay, "sources": C.uniq_sources([BIS_SOURCE] + C.policy_sources(meta, shown)), "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": kw.get("range")}}
+    # BIS changes instrument with the ECB's framework: 4.25 (refinancing rate) to 3.50 (deposit rate) was a 25 bp cut
+    notes = {"notes": ["Euro area: main refinancing rate before 2024-09-18, deposit facility rate since."]} if "XM" in shown and start <= "2024-09" else {}
+    return {"data": traces, "layout": lay, **notes, "sources": C.uniq_sources([BIS_SOURCE] + C.policy_sources(meta, shown)), "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": kw.get("range")}}
