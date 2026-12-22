@@ -59,6 +59,7 @@ PLAYBOOKS: dict[str, str] = {
     ),
 }
 
+
 def _any(*words: str) -> re.Pattern:
     return re.compile(rf"\b(?:{'|'.join(words)})\b", re.I)
 
@@ -67,24 +68,24 @@ def _any(*words: str) -> re.Pattern:
 _CALL = _any(r"transcripts?", r"(?:earnings|conference|results)\s+calls?", r"call[- ]over[- ]call", r"on\s+the\s+call", r"prepared\s+remarks",
              r"(?:quarter|q[1-4]|latest|last|prior|previous|recent|two)(?:'s)?\s+calls?", r"management(?:'s)?\s+(?:tone|sound(?:ed|s)?)")
 _PAIRS = ((_any(r"q\s?&\s?a"), _any(r"analysts?", "earnings", "call", "session")), (_any(r"analysts?"), _any(r"push(?:ed|ing)?\s?back")))
-# What else a "call" is: a date in the calendar, a central bank's press conference, an option.
-# All but an option's own terms (_OPTION) give way to words said on a company's call.
-_DATE = _any(r"when(?:'s|\s+(?:is|are|will|does|do))", r"(?:what|which)\s+(?:time|date|day|companies)", "calendar", r"scheduled?", "today", "tomorrow", r"(?:this|next)\s+week",
-             "upcoming", r"next\s+(?:earnings|conference|results)", r"(?:call|earnings)\s+(?:date|time)s?")
+# What else a "call" is: a date in the calendar, a central bank's press conference, an option. Each gives way to words said on a company's call.
+_DATE = _any(r"when(?:'s|\s+(?:is|are|was|were|will|does|do|did))", r"(?:what|which)\s+(?:time|date|day|companies)", r"how\s+(?:soon|many\s+days)", "calendar", r"scheduled?",
+             "tomorrow", r"next\s+week", "upcoming", r"next\s+(?:\S+\s+){0,2}(?:earnings|conference|results)", r"(?:call|earnings)\s+(?:date|time)s?", r"dates?\s+(?:of|for)")
+_NEAR = _any("today", "tonight", r"this\s+(?:week|month)")
 _BANK = _any("fomc", "fed", r"federal\s+reserve", "ecb", "boe", "boj", r"central\s+banks?", r"bank\s+of\s+(?:england|japan|canada)", "powell", "lagarde", "bailey", "ueda")
-_OPTION_WORD = _any(r"options?", r"gamma", r"puts?\s+(?:and|or|vs\.?)\s+calls?", r"calls?\s+(?:and|or|vs\.?)\s+puts?")
-_OPTION = _any(r"open\s+interest", r"implied\s+vol(?:atility)?", r"calls?\s+(?:options?|prices?|volume|premiums?|side|spreads?|strikes?)", r"\d+\s+strikes?", r"strikes?\s+(?:prices?|(?:of|at)\s+\$?\d+)",
-               r"(?:the|\d+)\s+delta\s+(?:of|on|for)")
-_SAID = _any("say", "says", "said", r"transcripts?", r"compar(?:e|ed|ing|ison)", r"mention(?:s|ed)?", r"discuss(?:es|ed)?", "commentary", r"summar(?:y|i[sz]e)", "tone", "asked",
-             r"answer(?:s|ed)?", "guidance", r"takeaways?", "highlights")
+_OPTION = _any(r"options?", "gamma", r"puts?\s+(?:and|or|vs\.?)\s+calls?", r"calls?\s+(?:and|or|vs\.?)\s+puts?", r"open\s+interest", r"implied\s+vol(?:atility)?",
+               r"calls?\s+(?:prices?|volume|premiums?|side|spreads?|strikes?)", r"\d+\s+strikes?", r"strikes?\s+(?:prices?|(?:of|at)\s+\$?\d+)", r"(?:the|\d+)\s+delta\s+(?:of|on|for)")
+_SPOKEN = _any("say", "says", "said", r"transcripts?", r"mention(?:s|ed)?", r"discuss(?:es|ed)?", "commentary", "asked", r"answer(?:s|ed)?")
+_ABOUT = _any(r"compar(?:e|ed|ing|ison)", r"summar(?:y|i[sz]e)", "tone", "guidance", r"takeaways?", "highlights", "happened")
 _COMPANY_CALL = _any(r"(?:earnings|conference|results)\s+calls?", r"(?:earnings|call)\s+transcripts?", r"on\s+the\s+call",
                      r"(?:quarter|q[1-4]|latest|last|prior|previous|recent|two|today)(?:'s)?\s+calls?")
 
 
 def _about_call(msg: str) -> bool:
-    if not (_CALL.search(msg) or any(a.search(msg) and b.search(msg) for a, b in _PAIRS)) or _OPTION.search(msg):
+    if not (_CALL.search(msg) or any(a.search(msg) and b.search(msg) for a, b in _PAIRS)):
         return False
-    return bool(_SAID.search(msg) and _COMPANY_CALL.search(msg)) or not any(p.search(msg) for p in (_DATE, _BANK, _OPTION_WORD))
+    said = _COMPANY_CALL.search(msg) and (_SPOKEN.search(msg) or not _OPTION.search(msg) and _ABOUT.search(msg))
+    return bool(said) or not any(p.search(msg) for p in (_DATE, _NEAR, _BANK, _OPTION))
 
 
 _RULES: tuple[tuple[str, re.Pattern | None, frozenset[str]], ...] = (
