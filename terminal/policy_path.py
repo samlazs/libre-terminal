@@ -46,6 +46,7 @@ ADMIN_SOURCES = {
     "CAD": ("Bank of Canada", "https://www.bankofcanada.ca/rates/interest-rates/corra/"),
     "AUD": ("Reserve Bank of Australia", ois_calendar.RBA_HISTORY),
 }
+PAST_TTL = 36 * 3600    # an earlier path is compared with for a day, then the next day's is
 FIXING_DAYS = 10        # a fixing older than this does not stand for today
 FED_RANGE = ("DFEDTARL", "DFEDTARU")
 STEP_BP = 25
@@ -181,12 +182,27 @@ def bp(a, b):
 
 
 def _fetch(ccy, periods, date=None):
-    """Recheck cached rows against the current publication, including past snapshots."""
+    """Recheck cached rows against the current publication, including past snapshots.
+
+    A past day's prints no longer change, so its path is kept on disk too: under the calendar it was built with (a revised
+    one asks again). An empty answer is asked again after half an hour."""
     def run():
         return nodes_from_rows(C.api(C.V5, "cftc/ois_policy_path", currency=ccy, date=date, lookback_days=14))
 
-    nodes, built = C.cached(("ois_policy_path_v5", ccy, date), 43200 if date else 1800, run)
+    if date and _d(date) < dt.datetime.now(dt.timezone.utc).date():
+        name = C.disk_name("ois_path_v5_", f"{ccy} {date} {periods}")
+        nodes, built = C.cached_disk(name, lambda v: PAST_TTL if v[0] else 1800, lambda: list(run()))
+    else:
+        nodes, built = C.cached(("ois_policy_path_v5", ccy, date), 1800, run)
     return meeting_path(nodes, periods), built
+
+
+def _paths(ccy, today, periods):
+    """(nodes, built) of the path now, and {"1W": ..., "1M": ...} of the earlier ones, asked for together."""
+    with C.cf.ThreadPoolExecutor(max_workers=3) as ex:
+        past = {k: ex.submit(_fetch_past, ccy, periods, d, k) for k, d in _ago(today).items()}
+        now = ex.submit(_current_path, ccy, today, periods)
+        return now.result(), {k: f.result() for k, f in past.items()}
 
 
 def _current_path(ccy, today, periods):
@@ -386,9 +402,9 @@ def table(currency="USD", today=None, **_):
     today = today or dt.date.today()
     ccy = _currencies(currency)[0]
     periods = ois_calendar.periods(ccy)
-    nodes, built = _current_path(ccy, today, periods)
+    (nodes, built), past = _paths(ccy, today, periods)
+    past = {k: v[0] for k, v in past.items()}
     pr, pr_asof, pol_src = _policy_rate(ccy)
-    past = {k: _fetch_past(ccy, periods, d, k)[0] for k, d in _ago(today).items()}
     rng = fed_range() if ccy == "USD" else None
     rows = [{"meeting": f"Policy rate ({rng})" if rng else "Policy rate", "start": None, "end": None,
              "rate": pr, "as_of": pr_asof}] if pr is not None else []
@@ -441,15 +457,15 @@ def chart(currency="USD", today=None, **_):
         if fb:
             fallback_ccys.add(ccy)
         styles = [("Today", None, C.PALETTE[0], "solid", 2.4), ("1W ago", "1W", C.PALETTE[1], "dot", 1.6), ("1M ago", "1M", C.PALETTE[2], "dash", 1.6)]
-        ago = _ago(today)
+        current, past = _paths(ccy, today, periods)
         x_all = []
         meeting_day = False
         for label, key, color, dash, width in styles:
             if key:
-                nodes, built = _fetch_past(ccy, periods, ago[key], key)
+                nodes, built = past[key]
                 nodes = ahead(nodes, today)
             else:
-                nodes, built = _current_path(ccy, today, periods)
+                nodes, built = current
                 fx = _baseline(ccy, nodes, today, fx)
             if not nodes:
                 continue
@@ -480,12 +496,19 @@ def chart(currency="USD", today=None, **_):
         fix_note = f" (baseline: {_baseline_label(fx)} of {fx[1]})" if fx else ""
         what = f"{BANKS[ccy][1]}: implied {BANKS[ccy][2]} per meeting period, %{fix_note}"
     else:
-        for i, ccy in enumerate(ccys):
+        def one(ccy):
             try:
-                nodes, built = _current_path(ccy, today, ois_calendar.periods(ccy))
+                return _current_path(ccy, today, ois_calendar.periods(ccy))
             except C.CompositeError as e:
                 C.partial_from(e, f"{ccy} verified policy path")
+                return None
+
+        with C.cf.ThreadPoolExecutor(max_workers=3) as ex:
+            paths = list(ex.map(one, ccys))
+        for i, (ccy, path) in enumerate(zip(ccys, paths)):
+            if path is None:
                 continue
+            nodes, built = path
             asof_all.append(fresh(nodes) or built)
             built_all.append(built)
             pr, _, bank_src = _policy_rate(ccy)

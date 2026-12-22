@@ -2655,6 +2655,27 @@ def build_ois_policy_path(records: _OisWindow, fisn: str, currency: str, curve_d
     return nodes
 
 
+_SLICE_FISN = _contextvars.ContextVar("slice_fisn", default=None)
+
+
+def _iter_slice(self):
+    """SliceRecords.__iter__ that drops other products before unpacking when _SLICE_FISN names one. A day's rates file holds
+    about 20,000 prints and a currency's swaps are a few hundred of them: unpacking them all took most of a policy path's time."""
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+    from openbb_cftc.utils.store import RECORD_ROW_GROUP_SIZE
+
+    want = _SLICE_FISN.get()
+    parquet = pq.ParquetFile(self.path)
+    try:
+        for batch in parquet.iter_batches(RECORD_ROW_GROUP_SIZE):
+            if want and "UPI FISN" in batch.schema.names:
+                batch = batch.filter(pc.equal(pc.utf8_trim_whitespace(batch.column("UPI FISN")), want))
+            yield from batch.to_pylist()
+    finally:
+        parquet.close()
+
+
 def install_cftc_ois_policy_path_fix(applied: list):
     """Fix CFTC OIS policy path underlier filtering, inter-meeting period caps, grouping, imminent meetings, and fresh pricing."""
     try:
@@ -2668,10 +2689,18 @@ def install_cftc_ois_policy_path_fix(applied: list):
     orig_td = opp.CftcOisPolicyPathFetcher.transform_data
     if not getattr(orig_td, "_policy_path_effr", False):
         import asyncio
+
+        from openbb_cftc.utils.constants import ois_fisn
+        from openbb_cftc.utils.store import SliceRecords
         original_extract = opp.CftcOisPolicyPathFetcher.aextract_data
+        SliceRecords.__iter__ = _iter_slice
 
         async def aextract_data(query, credentials, **kwargs):
-            records, day = await original_extract(query, credentials, **kwargs)
+            token = _SLICE_FISN.set(ois_fisn(query.currency))
+            try:
+                records, day = await original_extract(query, credentials, **kwargs)
+            finally:
+                _SLICE_FISN.reset(token)
             return await asyncio.to_thread(_ois_window, records, query.currency), day
 
         # Fetcher binds the alias at class creation. Both entry points must prepare the same payload.

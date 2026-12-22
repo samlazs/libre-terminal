@@ -6,7 +6,7 @@ import threading
 from unittest.mock import patch
 import importlib.util
 
-from _common import ROOT, check, done
+from _common import ROOT, check, done, make_tmp_dir
 
 import composite as c
 import policy_path as pp
@@ -255,10 +255,54 @@ try:
         return fake_api(base, path, currency=currency, date=date, index=index)
 
     c.api = api_past_fail
-    tp = c.dispatch("policy_path_table", {"currency": "USD", "today": TODAY})
+    with patch.object(c, "CACHE_DIR", make_tmp_dir()):             # no earlier path saved yet
+        tp = c.dispatch("policy_path_table", {"currency": "USD", "today": TODAY})
+        failed_saved = list(c.CACHE_DIR.glob("ois_path_*"))
+    check(failed_saved == [], "a failed snapshot is not saved")
     check(tp["status"] == "partial" and any("1W ago" in n for n in tp.get("notes", [])) and tp["results"][2]["rate_1w"] is None,
           f"1W/1M failure degrades cleanly to partial: status={tp.get('status')} notes={tp.get('notes')}")
     c.api = fake_api
+
+    # ---- the three paths of one bank, and the banks of an overlay, are asked for together
+    def together(n, view, **params):
+        """True when n path requests are under way at once (each waits for the others)."""
+        gate, met = threading.Barrier(n), []
+
+        def api(base, path, **q):
+            if path == "cftc/ois_policy_path":
+                try:
+                    gate.wait(5)
+                    met.append(1)
+                except threading.BrokenBarrierError:
+                    pass
+            return fake_api(base, path, **q)
+
+        c.reset_runtime_caches()
+        with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(c, "api", side_effect=api):
+            c.dispatch(view, dict(params, today=TODAY))
+        return len(met) == n
+
+    check(together(3, "policy_path_table", currency="USD") and together(3, "policy_path", currency="USD"), "today, 1W and 1M ago: three requests at once")
+    check(together(3, "policy_path", currency="USD,EUR,JPY"), "three banks: three requests at once")
+
+    # ---- earlier paths survive a restart on disk; today's is asked again; a revised calendar asks for all of them again
+    def asked():
+        c.reset_runtime_caches()
+        calls.clear()
+        out = c.dispatch("policy_path_table", {"currency": "USD", "today": TODAY})
+        return out, sorted(str(d) for p, _, d, _ in calls if p == "cftc/ois_policy_path")
+
+    with patch.object(c, "CACHE_DIR", make_tmp_dir()):
+        first, dates = asked()
+        check(dates == ["2026-10-19", "2026-11-12", "None"], f"cold: all three ({dates})")
+        again, dates = asked()
+        check(dates == ["None"] and again["results"] == first["results"] and again["status"] == first["status"], f"after a restart: only today's path, same figures ({dates})")
+        with patch.dict(SCHEDULES, {"USD": SCHEDULES["USD"] + [("2027-06-17", "2027-07-29")]}):
+            check(asked()[1] == ["2026-10-19", "2026-11-12", "None"], "a longer calendar: the earlier paths are built again")
+        c.api = api_past_fail
+        kept, _ = asked()
+        c.api = fake_api
+        check(kept["results"] == first["results"] and kept["status"] == "ok", "the archive not answering: the saved paths of those same days stand")
 
     # ---- stale: freshest print more than a week old
     c._cache.clear()
@@ -453,5 +497,45 @@ async def _check_extraction():
 
 
 asyncio.run(_check_extraction())
+
+# ---- a day's rates file is filtered to the currency's swaps before it is unpacked: same records, same order
+from openbb_cftc.utils import store as _store  # noqa: E402
+
+_day_rows = [{"Dissemination Identifier": str(i), "UPI FISN": f, "Fixed rate-Leg 1": str(i)} for i, f in
+             enumerate(["NA/Swap OIS USD", "NA/Swap OIS EUR", " NA/Swap OIS USD ", "", "NA/Swap Fxd Flt USD", "NA/Swap OIS USD"])]
+_shard = str(make_tmp_dir() / "slice.parquet")
+_store._write_shard(_shard, _day_rows)
+_view = _store.SliceRecords(_shard)
+check(list(_view) == _day_rows, "without a product: every record, for all other cards")
+_token = _rb._SLICE_FISN.set("NA/Swap OIS USD")
+check(list(_view) == [r for r in _day_rows if r["UPI FISN"].strip() == "NA/Swap OIS USD"] and len(list(_view)) == 3, "with one: its records only")
+_rb._SLICE_FISN.reset(_token)
+_seen = []
+
+
+async def _spy(query, credentials, **kwargs):
+    _seen.append((_rb._SLICE_FISN.get(), len(list(_view))))
+    if query.currency == "EUR":
+        raise OpenBBError("down")
+    return _mixed_usd, "2026-11-27"
+
+
+_opp.CftcOisPolicyPathFetcher.aextract_data = staticmethod(_spy)
+_opp.CftcOisPolicyPathFetcher.transform_data = staticmethod(lambda *a, **k: None)
+_rb.install_cftc_ois_policy_path_fix([])
+
+
+async def _check_filter():
+    fetch = _opp.CftcOisPolicyPathFetcher.aextract_data
+    await fetch(_q_usd, None)
+    try:
+        await fetch(_q_eur, None)
+        check(False, "the failure passes through")
+    except OpenBBError:
+        pass
+    check(_seen == [("NA/Swap OIS USD", 3), ("NA/Swap OIS EUR", 1)] and _rb._SLICE_FISN.get() is None, f"each query reads its own currency, and nothing stays filtered ({_seen})")
+
+
+asyncio.run(_check_filter())
 oc.periods = saved_calendar
 done("test_policy_path")
