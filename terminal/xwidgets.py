@@ -633,6 +633,7 @@ def widgets():
     out.extend(_plumbing())
     out.extend(_treasury_supply())
     out.extend(_cot())
+    out.extend(_curve_rv())
     out.extend(_tips_ops())
     out.extend(_fx_carry())
     out.extend(_sec_events())
@@ -868,6 +869,51 @@ def _treasury_supply():
                  _col("st_holdings_bn", "ST Holdings ($bn)", tip="Short-term Treasuries (bills) held at the end of the month, USD bn.", **bn),
                  _col("st_net_bn", "ST Net ($bn)", tip="Change in short-term holdings in the month (Treasury's estimate of net purchases), USD bn.", **flow),
                  _col("lt_holdings_bn", "LT Holdings ($bn)", tip="Long-term Treasuries held at the end of the month, USD bn.", hide=True, **bn)]),
+    ]
+
+
+def _curve_rv():
+    """Butterflies, roll-down and carry of five government curves: composite/rates/curve_analytics.py."""
+    from composite.rates import curve_analytics as ca      # imported late: the module imports composite
+    names = ["US Treasury", "Bundesbank", "Bank of England", "Bank of Canada", "Japan MoF"]
+    bp = {"decimalPlaces": 1, "signed": True, "unit": "bp"}
+    z = {"decimalPlaces": 2, "signed": True, "unit": "ratio"}
+    pct = {"decimalPlaces": 2, "suffix": "%"}
+    who = [_col("country", "Country", "text", "Issuer of the bonds.", pinned="left")]
+    basis = _col("basis", "Basis", "text", "The kind of yield the publisher gives. Every figure of a row stays inside that one curve.")
+    day = _col("date", "Session", "date", "Session of the yields used.")
+    return [
+        _w("x_curve_butterflies", "Yield curve butterflies and z-scores", "2s5s10s and 2s10s30s of the U.S., German, UK, Canadian and Japanese government curves: twice the middle "
+           "yield minus the two wings, basis points, with the change over a week and a month and z-scores against one and three years of daily figures. "
+           "Each country stays on one published curve. Positive: the middle of the curve is cheap to its wings.",
+           "table", "/x/curve_butterflies", [], "Rates", names, w=18, h=14, refetch=3600000, dynamicSource=True, cols=[
+               *who, _col("structure", "Structure", "text", "Short, middle and long maturity."),
+               _col("fly_bp", "Butterfly (bp)", tip="2 x middle yield - short yield - long yield.", **bp),
+               _col("z_1y", "Z 1Y", tip="Standard deviations from the average of one year of daily figures.", **z),
+               _col("z_3y", "Z 3Y", tip="Standard deviations from the average of three years of daily figures.", **z),
+               _col("chg_1w_bp", "1W (bp)", tip="Change over a calendar week.", **bp),
+               _col("chg_1m_bp", "1M (bp)", tip="Change over a calendar month.", **bp),
+               _col("short_pct", "Short", tip="Yield of the first maturity.", hide=True, **pct), _col("belly_pct", "Middle", tip="Yield of the middle maturity.", hide=True, **pct),
+               _col("long_pct", "Long", tip="Yield of the last maturity.", hide=True, **pct), basis, day]),
+        _w("x_curve_carry", "Curve carry and roll-down", "What a bond held for 3 or 12 months earns if the curve does not move, at 2, 5, 10 and 30 years, as basis points of yield: "
+           "roll-down along its own curve, and carry over the curve's 1-year yield. Their sum is how far the yield may rise before the position loses. "
+           "Estimates from official curves; funding at a repo rate would differ.",
+           "table", "/x/curve_carry", [], "Rates", names, w=22, h=14, refetch=3600000, dynamicSource=True, cols=[
+               *who, _col("maturity", "Maturity", "text", "Years to maturity."), _col("yield_pct", "Yield", tip="Latest yield at the maturity.", **pct),
+               _col("roll_12m_bp", "Roll 12M (bp)", tip="Yield at the maturity minus the yield one year shorter, on the same curve.", **bp),
+               _col("carry_12m_bp", "Carry 12M (bp)", tip="Yield over the curve's 1-year yield, spread over the duration left after 12 months.", **bp),
+               _col("total_12m_bp", "Total 12M (bp)", tip="Roll-down plus carry: how far the yield may rise in 12 months before the position loses.", **bp),
+               _col("roll_z_1y", "Roll Z 1Y", tip="12-month roll-down, standard deviations from its average of one year.", **z),
+               _col("roll_z_3y", "Roll Z 3Y", tip="12-month roll-down, standard deviations from its average of three years.", **z),
+               _col("roll_3m_bp", "Roll 3M (bp)", tip="The same over 3 months, a straight line between published maturities.", **bp),
+               _col("carry_3m_bp", "Carry 3M (bp)", tip="The same over 3 months, funded at the 1-year yield.", **bp),
+               _col("total_3m_bp", "Total 3M (bp)", tip="Roll-down plus carry over 3 months.", **bp), basis, day]),
+        _w("x_curve_rv_history", "Butterfly and roll-down history", "One butterfly, or the 12-month roll-down at one maturity, day by day in basis points, with its rolling one-year average, "
+           "a band of two standard deviations and, below, the z-score. All inside one official curve.",
+           "chart", "/x/curve_rv_history", [_p("country", "Country", "united_states", "Government curve.", options=ca.COUNTRY_OPTIONS),
+                                            _p("measure", "Figure", "fly_2s5s10s", "Butterfly or roll-down.", options=ca.MEASURE_OPTIONS)],
+           "Rates", names, w=40, h=18, raw=True, refetch=3600000, dynamicSource=True,
+           strip=[{"param": "country", "kind": "param"}, {"param": "measure", "kind": "param"}, RANGE_STRIP]),
     ]
 
 

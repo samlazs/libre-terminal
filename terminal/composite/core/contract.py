@@ -325,6 +325,19 @@ COLUMNS["tic_foreign_holders"] = {
     "st_net_bn": ("usd_bn", "change in short-term holdings in the month, Treasury's estimate of net purchases"),
     "lt_holdings_bn": ("usd_bn", "long-term Treasuries held at the end of the month"),
 }
+COLUMNS["curve_butterflies"] = {
+    "fly_bp": ("bp", "2 x middle yield - short yield - long yield"),
+    "chg_1w_bp": ("bp", "change over a calendar week"), "chg_1m_bp": ("bp", "change over a calendar month"),
+    "z_1y": ("ratio", "(latest - average) / sample standard deviation, daily figures of 1 year"), "z_3y": ("ratio", "the same over 3 years"),
+    "short_pct": ("pct", "yield of the first maturity"), "belly_pct": ("pct", "yield of the middle maturity"), "long_pct": ("pct", "yield of the last maturity"),
+}
+COLUMNS["curve_carry"] = {
+    "yield_pct": ("pct", "yield at the maturity"),
+    **{f"roll_{h}_bp": ("bp", f"yield at the maturity - yield {h[:-1]} months shorter on the same curve") for h in ("3m", "12m")},
+    **{f"carry_{h}_bp": ("bp", f"(yield - the curve's 1-year yield) x {h[:-1]} months / modified duration left") for h in ("3m", "12m")},
+    **{f"total_{h}_bp": ("bp", f"roll-down + carry over {h[:-1]} months") for h in ("3m", "12m")},
+    "roll_z_1y": ("ratio", "12-month roll-down against its own year of daily figures"), "roll_z_3y": ("ratio", "the same over 3 years"),
+}
 COLUMNS["fx_carry"] = {
     "carry": ("pct", "a year, long the currency against the dollar: -(F - S) / F (dollars per unit) or +(F - S) / F (units per dollar) x 360 or 365 / days"),
     "low": ("pct", "a year, lower bound of the middle half of the trades"), "high": ("pct", "a year, upper bound of the middle half of the trades"),

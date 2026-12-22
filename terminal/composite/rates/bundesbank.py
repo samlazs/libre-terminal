@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import composite as C
 
-from .sovereign import Observation, YieldSeries, session_date
+from .sovereign import Observation, YieldKey, YieldSeries, session_date
 
 _BASE = "https://api.statistiken.bundesbank.de/rest/data/"
 _ISSUES = {
@@ -70,3 +70,34 @@ def official(key, start, end, store):
     if end < first:
         return YieldSeries(feed, ())
     return store.history(feed, max(start, first), end, daily)
+
+
+def spots(tenors, lo, hi):
+    """{tenor: [Observation]} of the fitted zero-coupon curve in one request: asked maturity by maturity, side by side,
+    the Bundesbank refuses some of the requests (HTTP 400)."""
+    template = _series(YieldKey("bbsis", "zero-coupon", "DE", tenors[0]))[0]
+    names = {t: template.replace(f"R{tenors[0]:02}XX", f"R{t:02}XX") for t in tenors}
+    series = template.replace(f"R{tenors[0]:02}XX", "+".join(f"R{t:02}XX" for t in tenors))
+    raw = C._download(f"{_BASE}{series}?format=csv&lang=en&startPeriod={lo}&endPeriod={hi}", 90)
+    try:
+        rows = csv.reader(io.StringIO(raw.decode("utf-8-sig")), strict=True)
+        header = next(rows, [])
+        columns = {t: name.replace("/", ".") for t, name in names.items()}
+        if any(header.count(c) != 1 for c in columns.values()):
+            raise ValueError("Missing or ambiguous Bundesbank series")
+        at = {t: header.index(c) for t, c in columns.items()}
+        out = {t: [] for t in tenors}
+        for row in rows:
+            if not row or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", row[0]):
+                continue
+            for t, i in at.items():
+                cell = row[i].strip() if i < len(row) else ""
+                if cell in ("", "."):
+                    continue
+                value = C.num(cell)
+                if not lo <= row[0] <= hi or value is None:
+                    raise ValueError("Invalid Bundesbank observation")
+                out[t].append(Observation(row[0], value))
+        return out
+    except (csv.Error, ValueError) as exc:
+        raise C.CompositeError("Unexpected Bundesbank yield CSV.", kind="upstream") from exc

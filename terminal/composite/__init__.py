@@ -438,6 +438,11 @@ TIPS_OPS_VIEWS = {v: ("composite.rates.tips_ops", v) for v in ("tips_curve", "fe
 LATE_VIEWS.update(TIPS_OPS_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in TIPS_OPS_VIEWS.items()})
 
+# Butterflies, roll-down and carry of five government curves (composite/rates/curve_analytics.py)
+CURVE_RV_VIEWS = {v: ("composite.rates.curve_analytics", v) for v in ("curve_butterflies", "curve_carry", "curve_rv_history")}
+LATE_VIEWS.update(CURVE_RV_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in CURVE_RV_VIEWS.items()})
+
 # CFTC positioning by type of trader (composite/rates/cot_engine.py): one table per report family, one history chart
 COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "disagg_positions", "cot_history")}
 LATE_VIEWS.update(COT_VIEWS)

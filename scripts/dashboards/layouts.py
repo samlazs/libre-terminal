@@ -313,7 +313,8 @@ DASHBOARDS = [
     # ============================================================ RATES & CREDIT
     D("rates", "Rates & Curves", "rates", "Government yield curves by country, policy rates, money markets, swaps and policy expectations.", [
         T("Global", rows=[[X("global_yields", 24, 22), X("yield_curves", 16, 22)],
-                          [X("policy_rates", 14, 20), X("policy_rate_history", 13, 20), X("rates_by_country", 13, 20)]], groups=[]),
+                          [X("policy_rates", 14, 20), X("policy_rate_history", 13, 20), X("rates_by_country", 13, 20)],
+                          [X("curve_butterflies", 18, 14), X("curve_carry", 22, 14)], [X("curve_rv_history", 40, 18)]], groups=[]),
         T("By Country", rows=[[X("yield_curves", 24, 20, compare="1M,1Y", title="Yield curve: now and earlier"), X("yield_curve_table", 16, 20)],
                               [W("x:policy_rate_history", 20, 16, params={"start": "2005"}, compact=True, title="Policy rate history"), X("rate_history", 20, 16, duration="long", title="10-Year Yield History")],
                               [X("rate_history", 20, 14, duration="short", title="3-Month Rate History (monthly)"),
