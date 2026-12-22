@@ -2527,7 +2527,27 @@ _POLICY_PATH_UNDERLIERS = {
 }
 
 
-def build_ois_policy_path(records, fisn: str, currency: str, curve_date, min_trades: int = 3,
+class _OisWindow(NamedTuple):
+    records: list
+    schedule: tuple
+
+
+def _ois_window(records, currency):
+    """Resolve the calendar off the event loop, once for this particular query."""
+    import ois_calendar
+    from composite import CompositeError
+    from openbb_core.app.model.abstract.error import OpenBBError
+    from openbb_core.provider.utils.errors import EmptyDataError
+
+    try:
+        return _OisWindow(records, ois_calendar.periods(currency.upper()))
+    except CompositeError as exc:
+        if exc.kind == "not_covered":
+            raise EmptyDataError(str(exc)) from exc
+        raise OpenBBError(str(exc)) from exc
+
+
+def build_ois_policy_path(records: _OisWindow, fisn: str, currency: str, curve_date, min_trades: int = 3,
                           max_period_days: int = 75, min_period_days: int = 20) -> list[dict]:
     """Build the OIS policy-rate path: one node per (start, end) meeting period, filtering to each
     currency's benchmark overnight underlier (EFFR for USD), keeping 20-75 day inter-meeting periods,
@@ -2541,6 +2561,7 @@ def build_ois_policy_path(records, fisn: str, currency: str, curve_date, min_tra
     from openbb_cftc.utils.curve import _percentile
     from openbb_cftc.utils.policy import extract_forward_observations
 
+    records, schedule = records
     tokens = _POLICY_PATH_UNDERLIERS.get(currency.upper())
     if tokens:
         records = [
@@ -2564,24 +2585,27 @@ def build_ois_policy_path(records, fisn: str, currency: str, curve_date, min_tra
     for obs in observations:
         groups[(obs["effective_date"], obs["expiration_date"])].append(obs)
 
+    # Verify both boundaries before counting liquidity. A bespoke forward must
+    # neither appear as a meeting nor qualify a thin neighbour as a bridge.
+    positions = {pair: i for i, pair in enumerate(schedule)}
     eligible = {}
     for (eff, exp), members in groups.items():
+        if (eff.isoformat(), exp.isoformat()) not in positions:
+            continue
         fwd = (eff - curve_date).days
         if fwd <= 5 and max((eff - m["as_of_date"]).days for m in members) <= 5:
             continue
         eligible[(eff, exp)] = members
 
     strong_keys = {k for k, members in eligible.items() if len(members) >= min_trades}
-    strong_starts = {eff for eff, _ in strong_keys}
-    strong_ends = {exp for _, exp in strong_keys}
+    strong_ids = {positions[s.isoformat(), e.isoformat()] for s, e in strong_keys}
 
     kept = list(strong_keys)
     if min_trades >= 3:
         for (eff, exp), members in eligible.items():
             if len(members) == min_trades - 1:
-                if any(abs((eff - s_exp).days) <= 3 for s_exp in strong_ends) and any(
-                    abs((s_eff - exp).days) <= 3 for s_eff in strong_starts
-                ):
+                i = positions[eff.isoformat(), exp.isoformat()]
+                if i - 1 in strong_ids and i + 1 in strong_ids:
                     kept.append((eff, exp))
 
     nodes = []
@@ -2619,9 +2643,12 @@ def build_ois_policy_path(records, fisn: str, currency: str, curve_date, min_tra
         })
 
     if not nodes:
+        if not schedule or curve_date.isoformat() > schedule[-1][0] or (
+            curve_date.isoformat() < schedule[0][0] and any(eff.isoformat() < schedule[0][0] for eff, _ in groups)
+        ):
+            raise EmptyDataError(f"No verified {currency} policy calendar covering this swap window.")
         raise EmptyDataError(
-            f"No forward start cleared min_trades (currently {min_trades})."
-            " Lower min_trades, or widen the window."
+            f"No verified {currency} policy period with sufficient trades (min_trades={min_trades})."
         )
 
     reference = max(n["as_of_date"] for n in nodes)
@@ -2643,6 +2670,17 @@ def install_cftc_ois_policy_path_fix(applied: list):
     opp.CftcOisPolicyPathQueryParams.model_rebuild(force=True)
     orig_td = opp.CftcOisPolicyPathFetcher.transform_data
     if not getattr(orig_td, "_policy_path_effr", False):
+        import asyncio
+        original_extract = opp.CftcOisPolicyPathFetcher.aextract_data
+
+        async def aextract_data(query, credentials, **kwargs):
+            records, day = await original_extract(query, credentials, **kwargs)
+            return await asyncio.to_thread(_ois_window, records, query.currency), day
+
+        # Fetcher binds the alias at class creation. Both entry points must prepare the same payload.
+        opp.CftcOisPolicyPathFetcher.aextract_data = staticmethod(aextract_data)
+        opp.CftcOisPolicyPathFetcher.extract_data = staticmethod(aextract_data)
+
         def transform_data(query, data, **kwargs):
             res = orig_td(query, data, **kwargs)
             if getattr(query, "currency", None) == "USD" and isinstance(getattr(res, "metadata", None), dict):
@@ -2650,7 +2688,7 @@ def install_cftc_ois_policy_path_fix(applied: list):
             return res
         transform_data._policy_path_effr = True
         opp.CftcOisPolicyPathFetcher.transform_data = staticmethod(transform_data)
-    opp.CftcOisPolicyPathFetcher._terminal_cache_rev = "policy_path_v3"
+    opp.CftcOisPolicyPathFetcher._terminal_cache_rev = "policy_path_v5"
     applied.append(
         "CFTC OIS policy path filters to each currency's overnight benchmark (EFFR for USD), keeps up to 75-day and imminent meeting periods, groups by start and end, and prices from freshest trades"
     )

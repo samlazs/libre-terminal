@@ -8,12 +8,11 @@ over the period), changes and the gap to the policy rate in basis points. The ov
 sits a few basis points from the policy rate, so the gap to the policy rate includes that basis and is not by itself a
 priced move.
 
-Meeting path: the pool also holds bespoke forward periods (a month from mid-December...) that overlap the meeting-dated
-ones. One node per meeting period is kept by chaining periods end to start (each meeting's period starts where the
-previous one ends): the non-overlapping set with the most trades. No meeting calendar to maintain.
-Current period: today to the first meeting, at the latest official overnight fixing (FRED for EFFR/ESTR/SONIA, with
-V5 `cftc/historical_fixings` for TONA/CORRA/AONIA and fallback); the first meeting's step is measured from it, so the
-index basis cancels. Note: USD meeting-dated OIS trade predominantly on Federal Funds (`EFFR`), not `SOFR`.
+Meeting path: both ends must match a published policy period. Validate again here in case a cached backend
+response predates a calendar revision. Missing periods are never interpolated.
+Current period: today to the first meeting, at the latest applicable overnight fixing (FRED for EFFR/ESTR/SONIA,
+V5 `cftc/historical_fixings` for TONA/CORRA/AONIA and fallback). Until a post-decision fixing is available,
+use a labelled running OIS quote if available, otherwise leave moves from the baseline blank.
 Step: a period's rate minus the previous period's, in bp. Priced move: the unrounded step as a percent of a 25 bp move
 (+100 = one full hike priced, -150 = one cut and half of a second). Cum. move: cumulative move in bp from the fixing.
 """
@@ -23,6 +22,7 @@ import math
 
 import composite as C
 import fred_public
+import ois_calendar
 
 # currency: (BIS area code, central bank, overnight index)
 BANKS = {
@@ -34,8 +34,6 @@ BANKS = {
     "AUD": ("AU", "Reserve Bank of Australia", "AONIA"),
 }
 OPTIONS = [{"label": f"{c} ({b[1]})", "value": c} for c, b in BANKS.items()]
-MATCH_DAYS = 7          # a past node is the same period when its start lies within a week of today's node
-GAP_DAYS = 3            # periods further apart than this are not joined on the step chart (a node is missing)
 STALE_DAYS = 7          # a path whose freshest print is older than this is flagged stale
 CFTC_URL = "https://pddata.dtcc.com/ppd/cftcdashboard"
 # overnight fixings published keylessly (FRED public download): currency -> (FRED series, index name)
@@ -46,7 +44,7 @@ ADMIN_SOURCES = {
     "GBP": ("Bank of England", "https://www.bankofengland.co.uk/markets/sonia-benchmark"),
     "JPY": ("Bank of Japan", "https://www.stat-search.boj.or.jp/"),
     "CAD": ("Bank of Canada", "https://www.bankofcanada.ca/rates/interest-rates/corra/"),
-    "AUD": ("Reserve Bank of Australia", "https://www.rba.gov.au/statistics/cash-rate/"),
+    "AUD": ("Reserve Bank of Australia", ois_calendar.RBA_HISTORY),
 }
 FIXING_DAYS = 10        # a fixing older than this does not stand for today
 FED_RANGE = ("DFEDTARL", "DFEDTARU")
@@ -74,18 +72,16 @@ def nodes_from_rows(rows):
     return nodes, built
 
 
-def meeting_path(nodes):
-    """One node per meeting period: the non-overlapping periods (one may start up to GAP_DAYS before the previous one
-    ends) with the most trades, by weighted interval scheduling. Bespoke forward periods overlap the meeting-dated ones
-    and carry few trades, so they drop out."""
-    ns = sorted(nodes, key=lambda n: (n["start"], n["end"]))
-    best = [(0, [])] * (len(ns) + 1)
-    for i in range(len(ns) - 1, -1, -1):
-        end = _d(ns[i]["end"])
-        k = next((j for j in range(i + 1, len(ns)) if (_d(ns[j]["start"]) - end).days >= -GAP_DAYS), len(ns))
-        take = (max(int(ns[i].get("trades") or 0), 1) + best[k][0], [ns[i]] + best[k][1])
-        best[i] = take if take[0] >= best[i + 1][0] else best[i + 1]
-    return best[0][1]
+def meeting_path(nodes, periods):
+    """Calendar order also defines adjacency when holidays separate two Japanese policy periods."""
+    by_period = {(n["start"], n["end"]): n for n in nodes}
+    return [dict(by_period[pair], _slot=i) for i, pair in enumerate(periods) if pair in by_period]
+
+
+def _joined(left, right):
+    if "_slot" in left and "_slot" in right:
+        return right["_slot"] == left["_slot"] + 1
+    return left["end"] == right["start"]
 
 
 def ahead(nodes, today):
@@ -113,13 +109,9 @@ def priced_move(step):
 
 
 def match(node, past):
-    """The node of an earlier path covering the same period: same start date, else the nearest start within
-    MATCH_DAYS (meeting-dated forward starts move by a day or two with the spot convention). None when absent."""
-    if not past:
-        return None
-    s = _d(node.get("orig_start") or node["start"])
-    best = min(past, key=lambda p: abs((_d(p["start"]) - s).days))
-    return best if abs((_d(best["start"]) - s).days) <= MATCH_DAYS else None
+    """Compare only the same accrual period, even if the chart has clipped its start."""
+    start = node.get("orig_start") or node["start"]
+    return next((p for p in past if p["start"] == start and p["end"] == node["end"]), None)
 
 
 def steps(nodes):
@@ -130,7 +122,7 @@ def steps(nodes):
         xs.append(n["start"])
         ys.append(n["rate"])
         nxt = nodes[i + 1] if i + 1 < len(nodes) else None
-        if nxt is None or (_d(nxt["start"]) - _d(n["end"])).days > GAP_DAYS:
+        if nxt is None or not _joined(n, nxt):
             xs.append(n["end"])
             ys.append(n["rate"])
             if nxt is not None:
@@ -143,15 +135,15 @@ def steps_meta(nodes, base_rate=None):
     """x, y, marker sizes, and hover customdata [period_span, step_detail] for the step chart (line shape 'hv')."""
     xs, ys, sizes, customdata = [], [], [], []
     prev_rate = base_rate
-    prev_end = nodes[0]["start"] if (nodes and not nodes[0].get("_current") and base_rate is not None) else None
+    previous = None
     for i, n in enumerate(nodes):
         s_lbl = "Now" if n.get("_current") else meeting_label(n.get("orig_start") or n["start"])
         e_lbl = meeting_label(n["end"])
         span = f"{s_lbl} → {e_lbl}"
         if n.get("_current"):
-            detail = " · current fixing"
+            detail = " · current-period OIS" if n.get("_swap") else " · current fixing"
         else:
-            joined = prev_end is not None and prev_rate is not None and abs((_d(n["start"]) - _d(prev_end)).days) <= GAP_DAYS
+            joined = prev_rate is not None and (previous is None or _joined(previous, n))
             if joined:
                 raw_bp = (n["rate"] - prev_rate) * 100
                 bp_1 = math.copysign(math.floor(abs(raw_bp) * 10 + 0.5 + 1e-9) / 10, raw_bp) or 0.0
@@ -165,9 +157,9 @@ def steps_meta(nodes, base_rate=None):
         ys.append(n["rate"])
         sizes.append(5)
         customdata.append([span, detail])
-        prev_rate, prev_end = n["rate"], n["end"]
+        prev_rate, previous = n["rate"], n
         nxt = nodes[i + 1] if i + 1 < len(nodes) else None
-        if nxt is None or (_d(nxt["start"]) - _d(n["end"])).days > GAP_DAYS:
+        if nxt is None or not _joined(n, nxt):
             xs.append(n["end"])
             ys.append(n["rate"])
             sizes.append(0)
@@ -188,18 +180,39 @@ def bp(a, b):
     return int(math.copysign(math.floor(abs(v) + 0.5 + 1e-9), v)) or 0
 
 
-def _fetch(ccy, date=None):
-    """(meeting-path nodes, built-as-of date) for one currency; date None = latest. Past paths do not change: 12 hours."""
+def _fetch(ccy, periods, date=None):
+    """Recheck cached rows against the current publication, including past snapshots."""
     def run():
-        nodes, built = nodes_from_rows(C.api(C.V5, "cftc/ois_policy_path", currency=ccy, date=date, lookback_days=14))
-        return meeting_path(nodes), built
-    return C.cached(("ois_policy_path_v3", ccy, date), 43200 if date else 1800, run)
+        return nodes_from_rows(C.api(C.V5, "cftc/ois_policy_path", currency=ccy, date=date, lookback_days=14))
+
+    nodes, built = C.cached(("ois_policy_path_v5", ccy, date), 43200 if date else 1800, run)
+    return meeting_path(nodes, periods), built
 
 
-def _fetch_past(ccy, d, label):
+def _current_path(ccy, today, periods):
+    t = today.isoformat()
+    expected = next((s for s, _ in periods if s >= t), None)
+    if not expected:
+        raise C.CompositeError(f"No verified {ccy} policy calendar ahead of today. Meeting estimates withheld.", kind="not_covered")
+    nodes, built = _fetch(ccy, periods)
+    # On the effective date itself the previous fixing is the pre-meeting baseline.
+    # Afterwards it must belong to the period now in force.
+    prior = max((s for s, _ in periods if s < t), default=None)
+    running = next((n for n in nodes if n["start"] == prior and t < n["end"]), None)
+    nodes = [n for n in nodes if n["start"] >= t]
+    if not nodes:
+        raise C.CompositeError(f"No {ccy} OIS trades qualifying for a verified future policy period.", kind="not_covered")
+    first = nodes[0]
+    nodes[0] = dict(first, _expected=expected, _prior=prior, _running=running)
+    if first["start"] != expected or any(not _joined(a, b) for a, b in zip(nodes, nodes[1:])):
+        C.note_blank(f"{ccy} gaps indicate missing verified swap quotes.")
+    return nodes, built
+
+
+def _fetch_past(ccy, periods, d, label):
     """Earlier meeting path for 1W / 1M comparison; a missing historical snapshot degrades cleanly to partial."""
     try:
-        return _fetch(ccy, d.isoformat())
+        return _fetch(ccy, periods, d.isoformat())
     except C.CompositeError as e:
         C.partial_from(e, f"CFTC OIS path ({label} ago)")
         return [], None
@@ -239,7 +252,7 @@ def _cftc_fixing(index):
 
 
 def _fresh_obs(obs, today):
-    return bool(obs) and (today - _d(obs[0])).days <= FIXING_DAYS
+    return bool(obs) and 0 <= (today - _d(obs[0])).days <= FIXING_DAYS
 
 
 def _clear_partial(what):
@@ -315,6 +328,10 @@ def _sources(ccys, fallback_ccys=(), include_fed_range=True):
         if (c not in FIXINGS or c in fallback_ccys) and c in ADMIN_SOURCES:
             name, url = ADMIN_SOURCES[c]
             out.append(C.src(name, f"overnight fixing for the current period: {BANKS[c][2]}", url))
+        label = BANKS[c][1] + (" calendar" if c in ADMIN_SOURCES and c not in FIXINGS else "")
+        out.append(C.src(label, "Official policy schedule used to verify both swap dates", ois_calendar.URLS[c]))
+        if c == "JPY":
+            out.append(C.src("Bank of Japan holidays", "Bank holidays for TONA effective dates", ois_calendar.HOLIDAYS))
     return out
 
 
@@ -333,10 +350,30 @@ def _stale(built, today):
     return None
 
 
+def _baseline(ccy, nodes, today, fx):
+    """Use a fixing from the correct rate regime, or a labelled running swap when available."""
+    first = nodes[0]
+    start = first["_prior"]
+    # USD swaps start on decision day. The new EFFR applies from the following day.
+    if fx and start and (fx[1] > start or (ccy != "USD" and fx[1] == start)):
+        return fx
+    running = first["_running"]
+    if running and running.get("as_of") and _fresh_obs((running["as_of"],), today):
+        C.note_fallback(f"{ccy} current-period OIS estimate", f"no current {BANKS[ccy][2]} fixing")
+        return running["rate"], running["as_of"], "OIS"
+    C.note_blank(f"No confirmed {BANKS[ccy][2]} fixing for this period. Moves from the fixing are blank.")
+    return None
+
+
+def _baseline_label(fx):
+    return "current-period OIS" if fx[2] == "OIS" else f"{fx[2]} fixing"
+
+
 def _with_current(nodes, fx, today):
-    """Today's path with the current period (today to the first meeting) at the overnight fixing, when there is one."""
-    if fx and nodes and nodes[0]["start"] > today.isoformat():
-        return [{"start": today.isoformat(), "end": nodes[0]["start"], "rate": fx[0], "_current": True}] + nodes
+    """Add the dated baseline only up to the next scheduled boundary."""
+    if fx and nodes and nodes[0]["_expected"] > today.isoformat():
+        return [{"start": today.isoformat(), "end": nodes[0]["_expected"], "rate": fx[0],
+                 "_current": True, "_swap": fx[2] == "OIS"}] + nodes
     return nodes
 
 
@@ -345,30 +382,29 @@ def table(currency="USD", today=None, **_):
     move from the fixing, one week and one month ago, and the gap to the policy rate. Only the first currency is shown."""
     today = today or dt.date.today()
     ccy = _currencies(currency)[0]
-    nodes, built = _fetch(ccy)
-    nodes = ahead(nodes, today)
-    if not nodes:
-        raise C.CompositeError(f"No {ccy} OIS policy path ahead of today in the CFTC prints right now.")
+    periods = ois_calendar.periods(ccy)
+    nodes, built = _current_path(ccy, today, periods)
     pr, pr_asof = _policy_rate(ccy)
-    past = {k: _fetch_past(ccy, d, k)[0] for k, d in _ago(today).items()}
+    past = {k: _fetch_past(ccy, periods, d, k)[0] for k, d in _ago(today).items()}
     rng = fed_range() if ccy == "USD" else None
     rows = [{"meeting": f"Policy rate ({rng})" if rng else "Policy rate", "start": None, "end": None,
              "rate": pr, "as_of": pr_asof}] if pr is not None else []
     fx, fb = _fixing_with_src(ccy, today)
+    fx = _baseline(ccy, nodes, today, fx)
     fallback_ccys = {ccy} if fb else set()
-    prev, prev_end, base_fx = None, None, None
-    if fx and nodes[0]["start"] > today.isoformat():
-        rows.append({"meeting": f"Now ({fx[2]} fixing)", "start": today.isoformat(), "end": nodes[0]["start"],
+    prev, previous, base_fx = None, None, None
+    expected = nodes[0]["_expected"]
+    if fx:
+        meeting_day = expected == today.isoformat()
+        rows.append({"meeting": f"Now ({_baseline_label(fx)})", "start": None if meeting_day else today.isoformat(), "end": expected,
                      "rate": round(fx[0], 4), "vs_policy": bp(fx[0], pr), "as_of": fx[1]})
-        prev, prev_end, base_fx = fx[0], nodes[0]["start"], fx[0]
-    elif fx and nodes[0].get("orig_start") == today.isoformat() and fx[1] < today.isoformat():
-        rows.append({"meeting": f"Now ({fx[2]} fixing)", "start": None, "end": today.isoformat(),
-                     "rate": round(fx[0], 4), "vs_policy": bp(fx[0], pr), "as_of": fx[1]})
-        prev, prev_end, base_fx = fx[0], today.isoformat(), fx[0]
+        base_fx = fx[0]
+        if not meeting_day or fx[1] < today.isoformat():
+            prev = base_fx
     for n in nodes:
         w, m = match(n, past["1W"]), match(n, past["1M"])
         # a step is one meeting's move: blank after a missing period (it would add up two meetings)
-        joined = prev_end is not None and prev is not None and abs((_d(n["start"]) - _d(prev_end)).days) <= GAP_DAYS
+        joined = prev is not None and (_joined(previous, n) if previous else n["start"] == expected)
         step = bp(n["rate"], prev) if joined else None
         priced = priced_move((n["rate"] - prev) * 100) if joined else None
         rows.append({"meeting": meeting_label(n.get("orig_start") or n["start"]), "start": n["start"], "end": n["end"],
@@ -377,7 +413,7 @@ def table(currency="USD", today=None, **_):
                      "rate_1w": round(w["rate"], 4) if w else None, "chg_1w": bp(n["rate"], w and w["rate"]),
                      "rate_1m": round(m["rate"], 4) if m else None, "chg_1m": bp(n["rate"], m and m["rate"]),
                      "vs_policy": bp(n["rate"], pr), "trades": n["trades"], "as_of": n["as_of"]})
-        prev, prev_end = n["rate"], n["end"]
+        prev, previous = n["rate"], n
     out = {"results": rows, "sources": _sources([ccy], fallback_ccys, include_fed_range=bool(rng))}
     st = _stale(built, today)
     if st:
@@ -395,6 +431,7 @@ def chart(currency="USD", today=None, **_):
     include_fed_range = False
     if len(ccys) == 1:
         ccy = ccys[0]
+        periods = ois_calendar.periods(ccy)
         pr, pr_asof = _policy_rate(ccy)
         fx, fb = _fixing_with_src(ccy, today)
         if fb:
@@ -404,15 +441,19 @@ def chart(currency="USD", today=None, **_):
         x_all = []
         meeting_day = False
         for label, key, color, dash, width in styles:
-            nodes, built = _fetch_past(ccy, ago[key], key) if key else _fetch(ccy)
-            nodes = ahead(nodes, today)            # past paths too: only periods still ahead, so every line starts at today
+            if key:
+                nodes, built = _fetch_past(ccy, periods, ago[key], key)
+                nodes = ahead(nodes, today)
+            else:
+                nodes, built = _current_path(ccy, today, periods)
+                fx = _baseline(ccy, nodes, today, fx)
             if not nodes:
                 continue
             asof = fresh(nodes) or built
             if key is None:
                 asof_all.append(asof)
                 built_all.append(built)
-                meeting_day = bool(fx and nodes[0].get("orig_start") == today.isoformat() and fx[1] < today.isoformat())
+                meeting_day = bool(fx and nodes[0]["start"] == today.isoformat() and fx[1] < today.isoformat())
                 xs, ys, sizes, cd = steps_meta(_with_current(nodes, fx, today), base_rate=fx[0] if meeting_day else None)
                 traces.append({"type": "scatter", "mode": "lines+markers", "name": f"{label} ({asof})", "x": xs, "y": ys,
                                "line": {"shape": "hv", "color": color, "dash": dash, "width": width},
@@ -432,21 +473,23 @@ def chart(currency="USD", today=None, **_):
             traces.append({"type": "scatter", "mode": "lines", "name": f"Policy rate {pr:.3f}%" + (f" (target {rng})" if rng else "") + f" (BIS, {pr_asof})",
                            "x": [min(x_all), max(x_all)], "y": [pr, pr], "line": {"color": C.INK["muted"], "dash": "dash", "width": 1},
                            "hovertemplate": "%{y:.3f}%<extra>policy rate</extra>"})
-        fix_note = (f" (baseline: {fx[2]} fixing of {fx[1]})" if meeting_day else f" (to the first meeting: {fx[2]} fixing of {fx[1]})") if fx else ""
+        fix_note = f" (baseline: {_baseline_label(fx)} of {fx[1]})" if fx else ""
         what = f"{BANKS[ccy][1]}: implied {BANKS[ccy][2]} per meeting period, %{fix_note}"
     else:
         for i, ccy in enumerate(ccys):
-            nodes, built = _fetch(ccy)
-            nodes = ahead(nodes, today)
-            if not nodes:
+            try:
+                nodes, built = _current_path(ccy, today, ois_calendar.periods(ccy))
+            except C.CompositeError as e:
+                C.partial_from(e, f"{ccy} verified policy path")
                 continue
             asof_all.append(fresh(nodes) or built)
             built_all.append(built)
             pr, _ = _policy_rate(ccy)
             fx, fb = _fixing_with_src(ccy, today)
+            fx = _baseline(ccy, nodes, today, fx)
             if fb:
                 fallback_ccys.add(ccy)
-            meeting_day = bool(fx and nodes[0].get("orig_start") == today.isoformat() and fx[1] < today.isoformat())
+            meeting_day = bool(fx and nodes[0]["start"] == today.isoformat() and fx[1] < today.isoformat())
             color = C.PALETTE[i % len(C.PALETTE)]
             xs, ys, sizes, cd = steps_meta(_with_current(nodes, fx, today), base_rate=fx[0] if meeting_day else None)
             traces.append({"type": "scatter", "mode": "lines+markers", "name": f"{ccy}" + (f" (policy {pr:.3f}%)" if pr is not None else ""), "x": xs, "y": ys,

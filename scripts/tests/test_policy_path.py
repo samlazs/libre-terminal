@@ -1,12 +1,16 @@
 """HANDOFF P3-3 policy path (terminal/policy_path.py & run_backend.build_ois_policy_path): periods, fresh pricing, fixings, chart & table."""
 
+import asyncio
 import datetime as dt
+import threading
+from unittest.mock import patch
 import importlib.util
 
 from _common import ROOT, check, done
 
 import composite as c
 import policy_path as pp
+import ois_calendar as oc
 
 TODAY = dt.date(2026, 11, 19)
 
@@ -47,8 +51,8 @@ PATHS = {   # (currency, date param) -> backend rows
     ("USD", None): [row("2027-01-28", "2027-03-18", 3.50, "2026-11-18"), row("2026-12-10", "2027-01-28", 3.62, "2026-11-18", 50),
                     row("2027-04-29", "2027-06-17", 3.40, "2026-11-18"),
                     row("2026-12-21", "2027-01-21", 3.70, "2026-11-17", 3)],      # bespoke period over a meeting one: dropped
-    ("USD", "2026-11-12"): [row("2026-12-10", "2027-01-28", 3.70, "2026-11-12"), row("2027-01-29", "2027-03-18", 3.55, "2026-11-12")],
-    ("USD", "2026-10-19"): [row("2026-10-29", "2026-12-10", 3.90, "2026-10-17"), row("2026-12-11", "2027-01-28", 3.80, "2026-10-17"),
+    ("USD", "2026-11-12"): [row("2026-12-10", "2027-01-28", 3.70, "2026-11-12"), row("2027-01-28", "2027-03-18", 3.55, "2026-11-12")],
+    ("USD", "2026-10-19"): [row("2026-10-29", "2026-12-10", 3.90, "2026-10-17"), row("2026-12-10", "2027-01-28", 3.80, "2026-10-17"),
                             row("2027-01-28", "2027-03-18", 3.62, "2026-10-17"), row("2027-04-20", "2027-06-17", 3.45, "2026-10-17")],
     ("EUR", None): [row("2026-12-23", "2027-02-10", 2.681, "2026-11-18")],
     ("JPY", None): [row("2026-12-21", "2027-01-22", 1.42, "2026-11-18", 80), row("2027-01-25", "2027-03-18", 1.47, "2026-11-18", 30)],
@@ -72,6 +76,15 @@ def fake_api(base, path, currency=None, date=None, index=None, **_):
     return PATHS.get((currency, date), [])
 
 
+# Synthetic schedules keep fixture dates independent of the network and today's clock.
+USD_DATES = ["2026-10-29", "2026-12-10", "2027-01-28", "2027-03-18", "2027-04-29", "2027-06-17"]
+SCHEDULES = {ccy: [(r["start_date"], r["end_date"]) for r in rows] for (ccy, day), rows in PATHS.items() if day is None}
+SCHEDULES["USD"] = list(zip(USD_DATES, USD_DATES[1:]))
+SCHEDULES["GBP"] = SCHEDULES["USD"]
+for currency, previous in {"JPY": "2026-11-02", "CAD": "2026-10-29", "AUD": "2026-11-04", "EUR": "2026-11-04"}.items():
+    SCHEDULES[currency].insert(0, (previous, SCHEDULES[currency][0][0]))
+saved_calendar = oc.periods
+oc.periods = SCHEDULES.__getitem__
 saved = c.api, c._policy_series, pp._fred_last
 try:
     c.api = fake_api
@@ -85,18 +98,14 @@ try:
     }
     c._cache.clear()
 
-    # ---- matching: same start, else nearest within 7 days
     past = pp.nodes_from_rows(PATHS[("USD", "2026-10-19")])[0]
-    check(pp.match({"start": "2026-12-10"}, past)["rate"] == 3.80, "match: 1 day off is the same period")
-    check(pp.match({"start": "2027-04-29"}, past) is None, "match: 9 days off is not the same period")
-    check(pp.match({"start": "2027-01-28"}, []) is None, "match: no earlier path")
+    check(pp.match({"start": "2026-12-11", "end": "2027-01-28"}, past) is None, "one day off is a different period")
+    check(pp.match({"start": "2027-04-29", "end": "2027-06-03"},
+                   [{"start": "2027-04-29", "end": "2027-06-06"}]) is None, "CAD: same start but different end")
+    check(pp.match({"start": "2027-01-28", "end": "2027-03-18"}, []) is None, "match: no earlier path")
 
-    # ---- meeting path: overlapping bespoke periods drop out, a missing meeting stays a gap
-    mp = pp.meeting_path(pp.nodes_from_rows(PATHS[("USD", None)])[0])
-    check([n["start"] for n in mp] == ["2026-12-10", "2027-01-28", "2027-04-29"], f"meeting path: {[n['start'] for n in mp]}")
-    two_thin = [{"start": "2027-01-01", "end": "2027-02-01", "rate": 1, "trades": 4}, {"start": "2027-02-01", "end": "2027-03-01", "rate": 1, "trades": 4},
-                {"start": "2027-01-10", "end": "2027-02-20", "rate": 1, "trades": 9}]
-    check([n["trades"] for n in pp.meeting_path(two_thin)] == [9], "meeting path: more trades wins over two thin overlapping periods (9 > 4 + 4)")
+    mp, _ = pp._current_path("USD", TODAY, SCHEDULES["USD"])
+    check([n["start"] for n in mp] == ["2026-12-10", "2027-01-28", "2027-04-29"], f"meeting path: {mp}")
     check(pp.priced_move(-12) == -48 and pp.priced_move(30) == 120 and pp.priced_move(25.39) == 102
           and pp.priced_move(16.46) == 66 and pp.priced_move(20.50) == 82 and pp.priced_move(1.59) == 6
           and pp.priced_move(-12.5) == -50 and str(pp.priced_move(-0.05)) == "0" and pp.priced_move(None) is None,
@@ -123,7 +132,7 @@ try:
     check(a["trades"] == 50 and a["as_of"] == "2026-11-18", "table: trades and as-of carried")
     check(("cftc/ois_policy_path", "USD", "2026-11-12", None) in calls and ("cftc/ois_policy_path", "USD", "2026-10-19", None) in calls,
           "table: 1W = today - 7 days, 1M = same day last month")
-    check("stale" not in t and [s["name"] for s in t["sources"]] == ["CFTC", "BIS", "FRED"] and "EFFR" in t["sources"][0]["detail"], "table: sources, not stale")
+    check("stale" not in t and [s["name"] for s in t["sources"]] == ["CFTC", "BIS", "FRED", "Federal Reserve"] and "EFFR" in t["sources"][0]["detail"], "table: sources, not stale")
 
     check(pp.bp(3.624, 3.62) == 0 and str(pp.bp(3.616, 3.62)) == "0" and pp.bp(3.625, 3.62) == 1 and pp.bp(3.615, 3.62) == -1,
           "bp: whole numbers, halves away from zero, no -0")
@@ -157,7 +166,7 @@ try:
     check(t_fb["status"] == "fallback" and any("NY Fed" in n for n in t_fb.get("notes", []))
           and not any("Partial answer" in n for n in t_fb.get("notes", [])),
           f"USD FRED error fallback is status=fallback (not partial): status={t_fb.get('status')} notes={t_fb.get('notes')}")
-    check([s["name"] for s in t_fb["sources"]] == ["CFTC", "BIS", "FRED", "NY Fed"]
+    check([s["name"] for s in t_fb["sources"]] == ["CFTC", "BIS", "FRED", "NY Fed", "Federal Reserve"]
           and "EFFR" not in next(s["detail"] for s in t_fb["sources"] if s["name"] == "FRED"),
           f"USD fallback credits NY Fed for EFFR and FRED only for target range: {t_fb['sources']}")
     check(t_fb["results"][1]["rate"] == 3.61 and t_fb["results"][2]["step"] == 1 and t_fb["results"][2]["priced"] == 4,
@@ -207,6 +216,7 @@ try:
 
     # ---- meeting-day (orig_start == today) keeps step/priced/cum_bp in both table and chart when fixing is prior day
     c._cache.clear()
+    SCHEDULES["USD"].insert(1, ("2026-11-19", "2026-12-10"))
     PATHS[("USD", None)] = [row("2026-11-19", "2026-12-10", 3.85, "2026-11-18", 40)] + PATHS[("USD", None)]
     tm = pp.table(currency="USD", today=TODAY)["results"]
     check(tm[1]["meeting"] == "Now (EFFR fixing)" and tm[1]["end"] == "2026-11-19"
@@ -217,6 +227,24 @@ try:
           and cm["data"][0]["customdata"][0] == ["19 Nov 2026 → 10 Dec 2026", " · +25.0 bp (+100% of 25 bp)"],
           f"meeting-day chart hover includes first-meeting step from baseline fixing: {cm['data'][0]['customdata'][0]}")
     PATHS[("USD", None)] = PATHS[("USD", None)][1:]
+    c._cache.clear()
+    missing_day = c.dispatch("policy_path_table", {"currency": "USD", "today": TODAY})
+    current, later = missing_day["results"][1:3]
+    check(current["meeting"] == "Now (EFFR fixing)" and later["cum_bp"] == 2 and later["step"] is None,
+          "no quote on the effective day: retain the prior fixing and cumulative change, never imply a single step")
+    check(pp.chart(currency="USD", today=TODAY)["data"][0]["customdata"][0][1] == "",
+          "effective day missing: the first later period has no step in the chart either")
+    SCHEDULES["USD"].pop(1)
+    c._cache.clear()
+    saved_rows = PATHS[("USD", None)]
+    PATHS[("USD", None)] = saved_rows[:1]
+    gap = c.dispatch("policy_path_table", {"currency": "USD", "today": TODAY})
+    check(gap["results"][1]["end"] == "2026-12-10" and gap["results"][2]["step"] is None
+          and gap["results"][2]["priced"] is None and any("gaps" in n for n in gap["notes"]),
+          "missing first meeting: fixing stops on schedule and no multi-meeting step")
+    gap_chart = pp.chart(currency="USD", today=TODAY)["data"][0]
+    check(None in gap_chart["y"] and gap_chart["customdata"][-1][1] == "", "chart also leaves first gap blank")
+    PATHS[("USD", None)] = saved_rows
 
     # ---- past 1W/1M failure degrades cleanly to partial instead of raising
     c._cache.clear()
@@ -244,8 +272,8 @@ try:
         check(False, "unknown currency raises")
     except c.CompositeError:
         check(True, "unknown currency raises")
-    check([s["name"] for s in c.static_sources("policy_path_table", {"currency": "XXX"})] == ["CFTC", "BIS", "FRED"], "static sources never raise")
-    check([s["name"] for s in c.static_sources("policy_path_table", {"currency": "CAD"})] == ["CFTC", "BIS", "Bank of Canada"],
+    check([s["name"] for s in c.static_sources("policy_path_table", {"currency": "XXX"})] == ["CFTC", "BIS", "FRED", "Federal Reserve"], "static sources never raise")
+    check([s["name"] for s in c.static_sources("policy_path_table", {"currency": "CAD"})] == ["CFTC", "BIS", "Bank of Canada", "Bank of Canada calendar"],
           "CAD static sources name Bank of Canada for CORRA fixing")
     check("ESTR" in c.static_sources("policy_path", {"currency": "EUR"})[0]["detail"], "static sources follow the currency")
     c._cache.clear()
@@ -254,9 +282,10 @@ try:
         c.dispatch("policy_path_table", {"currency": "GBP"})
         check(False, "empty path raises")
     except c.CompositeError as e:
-        check("GBP" in str(e), "empty path: says which currency")
+        check("GBP" in str(e) and e.kind == "not_covered", "empty path: permanent coverage gap, not a retryable error")
     check(c.ROUTES["policy_path"] and c.ROUTES["policy_path_table"], "routes registered")
 finally:
+    oc.periods = saved_calendar
     c.api, c._policy_series, pp._fred_last = saved
     c._cache.clear()
 
@@ -289,31 +318,49 @@ _recs = (
     + [dtcc_rec("2026-12-09", "2027-03-09", 0.0420, "2026-10-27")] * 5
     + [dtcc_rec("2026-12-09", "2026-12-23", 0.0400, "2026-10-27")] * 5
 )
-_built = _rb.build_ois_policy_path(_recs, "NA/Swap OIS USD", "USD", _cdate, min_trades=3)
+SCHEDULES["USD"] = [("2026-10-28", "2026-12-09"), ("2026-12-09", "2027-02-10"),
+                    ("2027-02-10", "2027-03-24"), ("2027-03-24", "2027-05-19")]
+oc.periods = SCHEDULES.__getitem__
+_built = _rb.build_ois_policy_path(_rb._ois_window(_recs, "USD"), "NA/Swap OIS USD", "USD", _cdate, min_trades=3)
 _keys = [(n["start_date"].isoformat(), n["end_date"].isoformat()) for n in _built]
 check(_keys == [
     ("2026-10-28", "2026-12-09"),
     ("2026-12-09", "2027-02-10"),
     ("2027-02-10", "2027-03-24"),
-    ("2027-03-24", "2027-04-28"),
     ("2027-03-24", "2027-05-19"),
 ], f"build_ois_policy_path periods: {_keys}")
 _n_63 = _built[1]
 check(abs(_n_63["rate"] - 0.0430) < 1e-9 and abs(_n_63["min_rate"] - 0.0430) < 1e-9 and abs(_n_63["max_rate"] - 0.0430) < 1e-9
       and _n_63["num_trades"] == 13 and _n_63["tenor_days"] == 63 and _n_63["as_of_date"] == dt.date(2026, 10, 27),
       f"build_ois_policy_path fresh pricing + 63d + total trades: {_n_63}")
-check(abs(_built[3]["rate"] - 0.0465) < 1e-9 and abs(_built[4]["rate"] - 0.0455) < 1e-9,
-      "same effective_date with distinct expirations kept separate")
+check(abs(_built[3]["rate"] - 0.0455) < 1e-9 and _built[3]["num_trades"] == 4,
+      "same start but wrong expiration neither contributes nor appears")
+SCHEDULES["USD"] = [("2026-12-09", "2027-01-27"), ("2027-01-27", "2027-03-17"),
+                    ("2027-03-17", "2027-04-28"), ("2027-04-28", "2027-06-09")]
+_roll = ([dtcc_rec("2026-12-09", "2027-01-27", 0.0388, "2026-12-02")] * 3
+         + [dtcc_rec("2027-01-27", "2027-03-17", 0.0390, "2026-12-09")] * 3)
+for _day, _expected in [(9, SCHEDULES["USD"][:2]), (10, SCHEDULES["USD"][1:2])]:
+    _slice = _rb.build_ois_policy_path(_rb._ois_window(_roll, "USD"), "NA/Swap OIS USD", "USD", dt.date(2026, 12, _day))
+    check([(n["start_date"].isoformat(), n["end_date"].isoformat()) for n in _slice] == _expected,
+          f"Dec {_day} DTCC slice only retains swaps starting on or after that date")
+_dec = ([dtcc_rec("2026-12-21", "2027-01-19", 0.041453, "2026-12-14")] * 6
+        + [dtcc_rec("2027-01-27", "2027-03-17", 0.043587, "2026-12-18")] * 3
+        + [dtcc_rec("2027-03-17", "2027-04-28", 0.045344, "2026-12-18")] * 2
+        + [dtcc_rec("2027-04-28", "2027-06-06", 0.045940, "2026-12-18")] * 20)
+_verified = _rb.build_ois_policy_path(_rb._ois_window(_dec, "USD"), "NA/Swap OIS USD", "USD", dt.date(2026, 12, 20))
+check(len(_verified) == 1 and _verified[0]["start_date"].isoformat() == "2027-01-27"
+      and pp.bp(_verified[0]["rate"] * 100, 4.140) == 22,
+      "December nonmeeting excluded, January step from EFFR, wrong April expiry cannot rescue two March trades")
 
-# Finding 1 regression: 1 freshest trade vs 10 older-day trades must not be swamped by the older day
+# A lone freshest trade must not be swamped by older observations.
 _f1_one = (
     [dtcc_rec("2027-01-27", "2027-03-17", 0.0450, "2026-11-26")] * 10
     + [dtcc_rec("2027-01-27", "2027-03-17", 0.0430, "2026-11-27")]
 )
-_n_f1_one = _rb.build_ois_policy_path(_f1_one, "NA/Swap OIS USD", "USD", dt.date(2026, 11, 25), min_trades=3)[0]
+_n_f1_one = _rb.build_ois_policy_path(_rb._ois_window(_f1_one, "USD"), "NA/Swap OIS USD", "USD", dt.date(2026, 11, 25), min_trades=3)[0]
 check(abs(_n_f1_one["rate"] - 0.0440) < 1e-9, f"1 freshest + 10 prior-day -> midpoint 0.0440 (not 0.0450): {_n_f1_one['rate']}")
 _f1_two = _f1_one + [dtcc_rec("2027-01-27", "2027-03-17", 0.0431, "2026-11-27")]
-_n_f1_two = _rb.build_ois_policy_path(_f1_two, "NA/Swap OIS USD", "USD", dt.date(2026, 11, 25), min_trades=3)[0]
+_n_f1_two = _rb.build_ois_policy_path(_rb._ois_window(_f1_two, "USD"), "NA/Swap OIS USD", "USD", dt.date(2026, 11, 25), min_trades=3)[0]
 check(abs(_n_f1_two["rate"] - 0.0431) < 1e-9, f"2 freshest (0.0430, 0.0431) + 10 prior-day -> 0.0431: {_n_f1_two['rate']}")
 
 # Underlier filtering: USD mixes Federal Funds & SOFR/Term SOFR under NA/Swap OIS USD; AUD can have stray AUD-BBSW
@@ -325,7 +372,7 @@ _mixed_usd = (
     + [dtcc_rec("2026-12-09", "2027-01-27", 0.04990, "2026-11-27", underlier="")] * 3
     + [dtcc_rec("2026-12-10", "2027-01-14", 0.04190, "2026-11-27", underlier="USD-SOFR-COMPOUND")] * 4
 )
-_usd_clean = _rb.build_ois_policy_path(_mixed_usd, "NA/Swap OIS USD", "USD", dt.date(2026, 11, 27), min_trades=3)
+_usd_clean = _rb.build_ois_policy_path(_rb._ois_window(_mixed_usd, "USD"), "NA/Swap OIS USD", "USD", dt.date(2026, 11, 27), min_trades=3)
 check(len(_usd_clean) == 1 and _usd_clean[0]["start_date"] == dt.date(2026, 12, 9)
       and _usd_clean[0]["end_date"] == dt.date(2027, 1, 27)
       and abs(_usd_clean[0]["rate"] - 0.04134) < 1e-9 and _usd_clean[0]["num_trades"] == 4,
@@ -336,24 +383,61 @@ _mixed_aud = (
     + [dtcc_rec("2026-12-09", "2027-02-10", 0.0550, "2026-11-27", ccy="AUD", underlier="AUD-BBSW")]
     + [dtcc_rec("2026-12-10", "2027-01-14", 0.0520, "2026-11-27", ccy="AUD", underlier="AUD-BBSW")] * 3
 )
-_aud_clean = _rb.build_ois_policy_path(_mixed_aud, "NA/Swap OIS AUD", "AUD", dt.date(2026, 11, 27), min_trades=3)
+_aud_clean = _rb.build_ois_policy_path(_rb._ois_window(_mixed_aud, "AUD"), "NA/Swap OIS AUD", "AUD", dt.date(2026, 11, 27), min_trades=3)
 check(len(_aud_clean) == 1 and abs(_aud_clean[0]["rate"] - 0.0486) < 1e-9 and _aud_clean[0]["num_trades"] == 3,
       f"AUD underlier filter drops AUD-BBSW: {_aud_clean}")
 
 # Patch installer sets USD metadata benchmark to EFFR and preserves EUR=ESTR across idempotent calls
 import openbb_cftc.models.ois_policy_path as _opp
+from openbb_core.app.model.abstract.error import OpenBBError
+from openbb_core.provider.utils.errors import EmptyDataError
+
+
+async def _fake_extract(query, credentials, **kwargs):
+    return _mixed_usd, "2026-11-27"
+
+
+_opp.CftcOisPolicyPathFetcher.aextract_data = staticmethod(_fake_extract)
 _app_msgs = []
 _rb.install_cftc_ois_policy_path_fix(_app_msgs)
 _rb.install_cftc_ois_policy_path_fix(_app_msgs)
 _q_usd = _opp.CftcOisPolicyPathFetcher.transform_query({"currency": "USD"})
-_r_usd = _opp.CftcOisPolicyPathFetcher.transform_data(_q_usd, (_mixed_usd, "2026-11-27"))
+_r_usd = _opp.CftcOisPolicyPathFetcher.transform_data(_q_usd, (_rb._ois_window(_mixed_usd, "USD"), "2026-11-27"))
 check(_r_usd.metadata["benchmark"] == "EFFR" and _q_usd.lookback_days == 14
-      and _opp.CftcOisPolicyPathFetcher._terminal_cache_rev == "policy_path_v3",
-      f"USD metadata benchmark is EFFR and cache rev is policy_path_v3: {_r_usd.metadata}")
+      and _opp.CftcOisPolicyPathFetcher._terminal_cache_rev == "policy_path_v5",
+      f"USD metadata benchmark is EFFR and cache rev is policy_path_v5: {_r_usd.metadata}")
 _q_eur = _opp.CftcOisPolicyPathFetcher.transform_query({"currency": "EUR"})
 _r_eur = _opp.CftcOisPolicyPathFetcher.transform_data(
-    _q_eur, ([dtcc_rec("2026-12-23", "2027-02-10", 0.02688, "2026-11-27", ccy="EUR", underlier="EUR-EuroSTR-OIS Compound")] * 3, "2026-11-27")
+    _q_eur, (_rb._ois_window([dtcc_rec("2026-12-23", "2027-02-10", 0.02688, "2026-11-27", ccy="EUR", underlier="EUR-EuroSTR-OIS Compound")] * 3, "EUR"), "2026-11-27")
 )
 check(_r_eur.metadata["benchmark"] == "ESTR", f"EUR metadata benchmark stays ESTR: {_r_eur.metadata}")
 
+
+async def _check_extraction():
+    thread = threading.get_ident()
+    fetcher = _opp.CftcOisPolicyPathFetcher
+
+    def schedule(currency):
+        check(threading.get_ident() != thread, "calendar fetch off the event loop")
+        return SCHEDULES[currency]
+
+    with patch.object(oc, "periods", side_effect=schedule) as load:
+        result = await fetcher.fetch_data({"currency": "USD"})
+        check(load.call_count == 1 and result.metadata["benchmark"] == "EFFR", "one worker load per fetch")
+    with patch.object(oc, "periods", side_effect=c.CompositeError("calendar unavailable", kind="upstream")):
+        try:
+            await fetcher.extract_data(_q_usd, None)
+            check(False, "calendar failure swallowed")
+        except OpenBBError as exc:
+            check("calendar unavailable" in str(exc), "V5 maps calendar failure to a provider error")
+    with patch.object(oc, "periods", side_effect=c.CompositeError("outside schedule", kind="not_covered")):
+        try:
+            await fetcher.extract_data(_q_usd, None)
+            check(False, "coverage failure swallowed")
+        except EmptyDataError as exc:
+            check("outside schedule" in str(exc), "V5 maps missing coverage to an empty result")
+
+
+asyncio.run(_check_extraction())
+oc.periods = saved_calendar
 done("test_policy_path")
