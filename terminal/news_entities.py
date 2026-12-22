@@ -1,6 +1,7 @@
 """Company names, symbol syntax and the evidence needed to match a news headline."""
 
 import re
+import unicodedata
 from enum import IntEnum
 
 
@@ -24,7 +25,7 @@ NAME_SUFFIX = re.compile(r"[,.]?\s+(inc|incorporated|aktiengesellschaft|corp|cor
                          r"holdings?|group|kgaa|& co|class [a-z]|the)\.?$", re.I)
 COMMON_WORDS = {"apple", "shell", "target", "visa", "gap", "block", "snap", "match", "oracle", "alphabet", "meta", "square", "coach", "progressive",
                 "southern", "general", "american", "united", "first", "national", "energy", "international", "global", "sun", "amazon", "next", "via",
-                "best", "home", "dollar", "public", "carnival", "corning", "ball", "booking", "chevron", "intuitive", "insight", "unity", "zoom", "uber",
+                "best", "home", "dollar", "public", "carnival", "corning", "ball", "booking", "chevron", "intuitive", "insight", "unity", "zoom",
                 "toast", "celsius"}
 GENERIC_PREFIXES = COMMON_WORDS | set("""
     core royal capital standard digital northern eastern western central great new financial consolidated
@@ -56,9 +57,18 @@ FIRST_WORDS = GENERIC_PREFIXES | set("""
     owens parker patrick peter philip philips phillips pierce porter powell ralph raymond reynolds richard robert roberts robinson roger rogers russell
     ryder samuel sanders scott shaw simon simpson smith spencer stanley stephens steven stevens stewart stuart taylor thomas thompson tyler vincent
     walker wallace walter warner warren watson wells wesley weston william williams willis wilson wright
-    mitsubishi mitsui siemens sumitomo
+    mitsubishi mitsui siemens sumitomo walt
+    asia iowa iran iraq oman ohio oslo peru rome utah
+    adam cole dean duke earl gary gene glen jack john kent kirk lane lear leon luke mark neil nick owen paul phil reed rick rose ross ryan sean todd wade ward webb
+    able aero agri aqua area army arts atom auto baby back band bank base bath bear beta bird blue body bold bond book boot born boss brain care cash cell city clay
+    club coal code cold cool corn crew cube data deep diet drug dual east easy edge epic ever face fair farm film fire firm fish flag flex food foot fort four
+    free fuel full fund game gate gift girl gold golf good gray grid gulf half hand hard head heat help high hill holy hope host hour idea iron item jump just kids
+    lake land last lead leaf life like lime line link lion live long look loop love luck mail main mega mind mine mini mint moon more much near next nine nova
+    open over pack palm park part path peak pine pink plan play plus pool port post pure race rail rain rare real rest rice rich ring rise risk road rock roof
+    root safe sage salt sand save seas seed self ship shop show side silk site skin snow soft solo song south spin spot star stem step surf swan team tech test
+    text time tool town toys tree true tube turn twin unit vast very wave wide wild wind wine wing wise wolf wood word work yard year zero zone
     academy access active advance agricultural airport analog artificial asset associated automatic aviation bancorp banco bankers banking banque beach
-    better beyond bridge bright broad brothers builders building business carbon cardinal career casino castle center central century charter chemical
+    better beyond bridge bright broad brothers builders building business carbon cardinal career casino castle center central century chemical
     children choice church citizens clean clear clinical cloud coffee college commerce common commonwealth computer construction consumer container
     corporate country county court credit cross crown daily defense delivery design direct discount double dragon dream drive early earth eight
     electronic emergency emerging empire employers energy engine entertainment equity every exchange express extra family federated field fifth film final
@@ -71,9 +81,9 @@ FIRST_WORDS = GENERIC_PREFIXES | set("""
     nuclear ocean office online optical options orange organic original outdoor parent partners party patient patriot payment peoples perfect performance
     permanent personal petroleum philippine physical pilot pioneer planet plastic police policy popular power precision preferred prescription president price pride private
     professional profit progress property public quality quantum quest quick radio rail railroad rainbow range rapid ready realty record red regency
-    regional regions reliance remote renewable rental republic reserve resource restaurant restaurants retail revolution right river rocket royal rural safety sales
+    regional regions remote renewable rental republic reserve resource restaurant restaurants retail revolution right river rocket royal rural safety sales
     savings school science scientific search season second secure security select semiconductor senior series service seven share ship short sierra signal
-    simple simply sister small smart social society société solid sound source south southeast southwest space spark special speed spirit sport
+    simple simply sister small smart social society société solid sound source south southeast space spark special speed spirit sport
     sports spring staff standard state states steel stock stone store storm strategy stream street strong student studio sugar summer summit super superior
     supply support surgery sustainable switch system table talent target taxes teacher technologies telephone third thousand three tiger timber title
     tobacco today total touch tower tractor trade trading train training transport travel travelers treasury triple truck trucks trust twelve twenty ultra
@@ -96,6 +106,14 @@ KNOWN = {
     "META": (["Meta Platforms", "Facebook", "Instagram", "WhatsApp", "Zuckerberg"], []),
     "TGT": (["Target Corp"], ["retailer", "stores"]),
     "V": (["Visa Inc"], ["payments", "card"]),
+    # the press's name is not the start of the legal one
+    "ALK": (["Alaska Airlines", "Alaska Air"], []), "BAC": (["Bank of America", "BofA"], []), "C": (["Citigroup", "Citi"], []),
+    "CBA.AX": (["Commonwealth Bank", "CommBank"], []), "DIS": (["Disney"], []), "JNJ": (["Johnson & Johnson", "J&J"], []),
+    "LHA.DE": (["Lufthansa"], []), "LLY": (["Eli Lilly", "Lilly"], []), "MBG.DE": (["Mercedes-Benz", "Mercedes"], []), "MMM": (["3M"], []),
+    "MUV2.DE": (["Munich Re"], []), "P911.DE": (["Porsche"], []), "PG": (["Procter & Gamble", "P&G"], []), "RCL": (["Royal Caribbean"], []),
+    "SAN.MC": (["Santander"], []), "SCHW": (["Charles Schwab", "Schwab"], []), "SMCI": (["Super Micro", "Supermicro"], []),
+    "TSM": (["TSMC", "Taiwan Semiconductor"], []), "2330.TW": (["TSMC", "Taiwan Semiconductor"], []), "VOW3.DE": (["Volkswagen", "VW"], []),
+    "WFC": (["Wells Fargo"], []),
 }
 GENERIC_CONTEXT = ["shares", "stock", "stocks", "earnings", "revenue", "profit", "CEO", "investors", "analyst", "analysts", "quarter", "results", "guidance",
                    "market cap", "valuation", "deal", "acquisition", "lawsuit", "antitrust", "Aktie", "Aktien", "Konzern", "company"]
@@ -105,10 +123,21 @@ GENERIC_CONTEXT = ["shares", "stock", "stocks", "earnings", "revenue", "profit",
 TRADE = r"(?! (?i:stocks|companies|firms|industry|sector|startups?|makers|providers|costs|prices)\b)"
 
 
+FOLD = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae", "’": "'", "‘": "'"})
+
+
 def plain_phrase(name):
     """Whether a name of several words holds ordinary words only (First Solar, Waste Management, Best Buy)."""
     words = name.casefold().split()
     return len(words) > 1 and all(w in GENERIC_PREFIXES for w in words)
+
+
+def fold(text):
+    """Accents and curly quotes as plain letters (Nestlé, L’Oréal, McDonald’s); a German umlaut is spelled out, so über stays apart from Uber."""
+    text = text.translate(FOLD)
+    if text.isascii():
+        return text
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
 
 
 def written(name):
@@ -119,33 +148,39 @@ def written(name):
 def aliases_from_name(name):
     """'Exxon Mobil Corporation' -> ['Exxon Mobil', 'Exxon']; 'Suncor Energy Inc.' -> ['Suncor Energy', 'Suncor']."""
     n = re.sub(r"\s+", " ", (name or "").replace(" ", " ")).strip()
+    n = re.sub(r"\s*\(The\)$", "", n)
     n = re.sub(r"^The (?=\S)", "", n)                # "The Home Depot, Inc." is Home Depot in a headline
     prev = None
     while n and n != prev:
         prev = n
-        shorter = NAME_SUFFIX.sub("", n).strip(" ,.")
+        shorter = re.sub(r"\s+(?:&|and)$", "", NAME_SUFFIX.sub("", n).strip(" ,."))       # Wells Fargo & Company, Eli Lilly and Company
         if shorter.casefold() in GENERIC_PREFIXES and re.search(r"\b(holdings?|group)$", n, re.I):
             break
         n = shorter
     if not n:
         return []
-    first = n.split()[0]
-    if first != n and len(first) >= 5 and first.casefold() not in FIRST_WORDS:
+    words = n.split()
+    first, two = words[0].strip(","), " ".join(words[:2]).strip(",.")
+    if first != n and len(first) >= 4 and first.casefold() not in FIRST_WORDS and re.match(r"[^\W\d_]{4}", first):
         return [n, first]
+    # Warner Bros. Discovery is Warner Bros in a headline; New York Times is not New York, nor Bank of Montreal a bank
+    if len(words) > 2 and words[1][0].isalpha() and words[1][0].isupper() and words[2][0].isupper() and words[1].strip(".,").casefold() not in FIRST_WORDS:
+        return [n, two]
     return [n]
 
 
 def company_terms(base, full, name, names):
     """Keep legal names and explicit listings distinct from bare uppercase symbols."""
     extra, context = KNOWN.get(full, KNOWN.get(base, ([], [])))
-    terms, ambiguous, phrases = [], [], []
+    terms, ambiguous, phrases, named = [], [], [], []
     for alias in names[:1] + extra:
         if alias.upper() == base and (len(base) < 3 or base in WORD_TICKERS):
             # Stripping a suffix can turn a distinctive name into the blocked ticker (Arm Holdings).
             if name and name.strip().upper() != base:
                 terms.append(name.strip())
         elif alias.upper() == base and len(base) <= 4:
-            continue  # matched only by the case-sensitive ticker pattern below
+            if alias != base and alias.casefold() not in FIRST_WORDS:
+                named.append(alias)                 # Sony, Etsy and eBay as they are written; the ticker pattern below takes the capitals
         elif plain_phrase(alias):
             phrases.extend(written(alias))
         elif alias.lower() in GENERIC_PREFIXES - COMMON_WORDS:
@@ -167,5 +202,10 @@ def company_terms(base, full, name, names):
         if len(symbol) >= 3 and symbol not in WORD_TICKERS and not symbol.isdigit():
             bare.append(symbol)
     for first in names[1:]:                    # a first word is the company only as a name is written (Cadence, not the cadence of cuts)
-        bare.extend(written(first))
+        if first.upper() != base:
+            named.extend(written(first))
+        elif first != base and base not in WORD_TICKERS:
+            named.append(first)
+    bare += [fold(n) for n in named]
+    terms, ambiguous, phrases = ([fold(t) for t in ts] for ts in (terms, ambiguous, phrases))
     return dict(terms=terms, ambiguous=ambiguous, context=context + GENERIC_CONTEXT, verified=verified, case_terms=bare, phrases=phrases)

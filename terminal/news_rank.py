@@ -26,13 +26,18 @@ SUPPLY = re.compile(r"\b(OPEC\+?|suppl(?:y|ies)|output|production|inventor(?:y|i
 DISRUPTION = re.compile(r"\b(outages?|strikes?|explosion|fire at|attack(?:s|ed)?|disruptions?|recalls?|hack(?:ed)?|breach(?:es)?|default(?:s|ed)?|bankruptcy|insolvency|"
                         r"leaks?|spills?|Insolvenz|Streik)\b|\b(?:halt|shut)(?:s|ed)?\b.{0,40}\b(plants?|mines?|refinery|factory|factories|pipelines?|trading|operations|"
                         r"shipments|sales|services?|flights|ports?)\b", re.I)
-SETTLE = re.compile(r"\bsettles?d?\b(?!.{0,25}(?:\d ?%|percent\b|\b(?:lower|higher|up|down|mixed|at|above|below|near|flat|changed|unchanged)\b))|\bsettlement\b|"
+# "settles" is a price only when the level or the direction follows it (settles 2% lower, settles sharply higher, settles near $70)
+SETTLE = re.compile(r"\bsettles?d?\b(?! (?:at|above|below|near|around)\b)(?!(?: [^ ]+){0,2} (?:[\d.,]+ ?(?:%|percent\b)|(?:lower|higher|down|mixed|flat|changed|unchanged)\b|"
+                    r"up\b(?! to\b)))|\bsettlement\b|"
                     r"\b(lawsuits?|sues?|sued|probe|investigation|charge[sd]|fine[sd]?|antitrust|Klage|Ermittlung)\b", re.I)
-SHOPPING = re.compile(r"\b(reasons?|stocks?|shares|ETFs?|time|names)(?: \w+)? to buy\b|\bto buy\b.{0,30}\b(now|today|dip)\b", re.I)
+RATED_BUY = re.compile(r"\b(upgrad\w+|downgrad\w+|initiat\w+|reiterat\w+|rais\w+|rating|rated)\b.{0,50}\bto (?:strong )?buy(?:$| from\b| at\b| on\b|[,;:.])", re.I)
+SHOPPING = re.compile(r"\b(reasons?|stocks?|shares|ETFs?|time|names)(?: (?!offer|bid|deal|swap|plan)\w+)? to buy\b|\bto buy\b.{0,30}\b(now|today|dip)\b", re.I)
 
 
 def shown_event(event, title, company):
     """The event as printed: only when the headline says so. company: the story was matched to a company."""
+    if event == "M&A" and RATED_BUY.search(title):
+        return "Rating"
     if (event == "Guidance" and not company or event == "Earnings" and not EARNINGS.search(title)
             or event == "Rating" and not company and not CREDIT_RATING.search(title)
             or event == "Legal" and not SETTLE.search(title) or event == "M&A" and SHOPPING.search(title)):
@@ -149,7 +154,8 @@ def _title_overlap(a, b):
 
 
 def _other_company(a, b):
-    return bool(a.about and b.about and not a.about & b.about)
+    # The same companies exactly: a story about both of two must not join each one's own on a live blog's link.
+    return a.about != b.about
 
 
 def _same_link_story(a, b, *, title_only=False):

@@ -33,7 +33,7 @@ import xml.etree.ElementTree as ET
 
 import composite as C
 import news_rank
-from news_entities import TRADE, Confidence, aliases_from_name, company_terms
+from news_entities import TRADE, Confidence, aliases_from_name, company_terms, fold
 from news_topics import FEED_LANG, TOPIC_DEF, local_terms
 
 # ------------------------------------------------------------------ feeds
@@ -320,8 +320,8 @@ MATERIAL = [   # (pattern, weight, kind)
     (r"\b(raises?|cuts?|hikes?|holds?|keeps?|leaves?|lowers?)\b.{0,40}\b(rates?|interest rates?|policy rate|key rate|benchmark rate)\b|\brate (hike|cut|decision|increase|rise)s?\b|"
      r"\bmaintain(?:s|ed)?\b.{0,20}\b(?:policy|key|bank|benchmark|interest|cash|repo) rates?\b|"
      r"\b(?:policy|key|bank|benchmark|interest|cash|repo) rates? (?:(?:is|was|are|remains?|left|kept) )?(?:unchanged|maintained)\b|"
-     r"\bmaintain(?:s|ed)?\b.{0,30}\bovernight rate\b|\bpath of (?:policy |interest )?rates\b|"
-     r"\b(?:Fed|FOMC|Federal Reserve|ECB|BoE|BoJ|BoC|RBA|RBNZ|SNB|Riksbank|Norges Bank|Bank of \w+|central bank)\b.{0,15}\bmaintain(?:s|ed)? (?:\w+ )?rates?\b|"
+     r"\bmaintain(?:s|ed)?\b.{0,30}\bovernight rate\b|\bovernight rate\b.{0,12}\b(?:unchanged|held|maintained|steady)\b|\bpath of (?:policy |interest )?rates\b|"
+     r"\b(?:Fed|FOMC|Federal Reserve|ECB|BoE|BoJ|BoC|RBA|RBNZ|SNB|Riksbank|Norges Bank|Bank of (?:England|Japan|Canada|Korea|Israel|Mexico|Thailand|Indonesia)|central bank)\b.{0,15}\b(?:maintain(?:s|ed)? (?:\w+ )?rates?|stands? pat)\b|"
      r"\bminutes\b|\bmonetary policy\b|\bpolicy (decision|statement|meeting)\b|\bFOMC\b|\bLeitzins|\bZinsentscheid|\bZinserhöhung|\bZinssenkung", 2.5, "policy"),
     (r"\b(CPI|PCE|PPI|inflation|payrolls|jobs report|jobless|unemployment|GDP|PMI|retail sales|industrial production|housing starts|trade balance|"
      r"trade deficit|consumer confidence|Inflation|Arbeitslos|Konjunktur|BIP|Ifo|ZEW|Tankan|core prices)\b", 2.0, "data"),
@@ -395,6 +395,8 @@ class Subject:
 
     def confidence(self, text, feed=""):
         """Strongest independent evidence in a headline, plus a label for indirect hits."""
+        if self.equity:
+            text = fold(text)                       # company_terms() folds the names the same way
         if self.exclude and self.exclude.search(text):
             return Confidence.REJECT, ""
         if self.verified and self.verified.search(text):
@@ -697,6 +699,26 @@ SEC_ITEMS = {"1.01": "material agreement", "1.02": "agreement ended", "1.03": "b
              "5.07": "shareholder vote", "7.01": "Regulation FD disclosure", "8.01": "other events"}
 
 
+def filing_items(sym, rows):
+    """News lines from a company's 8-K filings."""
+    out = []
+    for r in rows:
+        items = [i.strip() for i in str(r.get("items") or "").split(",") if i.strip() and i.strip() != "9.01"]
+        what = "; ".join(SEC_ITEMS.get(i, "item " + i) for i in items) or "current report"
+        when = _ptime(str(r.get("accepted_date") or "").replace(" ", "T")) or _ptime(str(r.get("filing_date") or "")[:10] + "T12:00:00")
+        title = f"{sym} files Form 8-K: {what}" + (" (earnings release)" if "2.02" in items else "")
+        out.append({"title": title, "url": r.get("filing_detail_url") or r.get("report_url") or "", "date": when, "publisher": "SEC EDGAR (8-K)",
+                    "tier": 1, "feed": "sec_8k", "accession_number": r.get("accession_number") or r.get("accession"),
+                    "boost": 1.5 if set(items) & {"1.01", "1.03", "2.01", "2.02", "4.02", "5.01", "5.02"} else 0.3})
+    return out
+
+
+def release_items(rows):
+    """News lines from the releases TMX Money lists for a company."""
+    return [{"title": _text(r.get("title")), "url": r.get("url") or "", "date": _ptime(str(r.get("date") or "")), "tier": 1, "feed": "tmx",
+             "publisher": "Issuer release via TMX (" + str(r.get("source") or "newswire").split(" via ")[0] + ")"} for r in rows if r.get("title")]
+
+
 def _sec_8k(sym):
     def run():
         try:
@@ -705,16 +727,7 @@ def _sec_8k(sym):
             if getattr(e, "transient", False):
                 raise
             return []
-        out = []
-        for r in rows:
-            items = [i.strip() for i in str(r.get("items") or "").split(",") if i.strip() and i.strip() != "9.01"]
-            what = "; ".join(SEC_ITEMS.get(i, "item " + i) for i in items) or "current report"
-            when = _ptime(str(r.get("accepted_date") or "").replace(" ", "T")) or _ptime(str(r.get("filing_date") or "")[:10] + "T12:00:00")
-            title = f"{sym} files Form 8-K: {what}" + (" (earnings release)" if "2.02" in items else "")
-            out.append({"title": title, "url": r.get("filing_detail_url") or r.get("report_url") or "", "date": when, "publisher": "SEC EDGAR (8-K)",
-                        "tier": 1, "feed": "sec_8k", "accession_number": r.get("accession_number") or r.get("accession"),
-                        "boost": 1.5 if set(items) & {"1.01", "1.03", "2.01", "2.02", "4.02", "5.01", "5.02"} else 0.3})
-        return out
+        return filing_items(sym, rows)
     try:
         return C.cached(("news_8k", sym), 900, run)
     except Exception as e:  # noqa: BLE001 - not an SEC filer, or SEC down
@@ -780,8 +793,7 @@ def _tmx_releases(sym):
             if getattr(e, "transient", False):
                 raise
             return []
-        return [{"title": _text(r.get("title")), "url": r.get("url") or "", "date": _ptime(str(r.get("date") or "")), "tier": 1, "feed": "tmx",
-                 "publisher": "Issuer release via TMX (" + str(r.get("source") or "newswire").split(" via ")[0] + ")"} for r in rows if r.get("title")]
+        return release_items(rows)
     try:
         return C.cached(("news_tmx", sym), 900, run)
     except Exception as e:  # noqa: BLE001
@@ -854,7 +866,7 @@ def name_publishers(found, own):
     by_title = {it["title"].casefold(): it for it in own if it["feed"] == "yahoo"}
     out = []
     for it in found:
-        if it["feed"] == "gnews" and re.match(r"Yahoo!? Finance\b", it["publisher"], re.I):
+        if it["feed"] == "gnews" and re.match(r"Yahoo!? Finan\w+", it["publisher"], re.I):
             original = by_title.get(it["title"].casefold())
             it = dict(it, publisher=original["publisher"], tier=original["tier"]) if original else dict(it, publisher=YAHOO_UNKNOWN)
         out.append(it)
