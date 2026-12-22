@@ -166,7 +166,7 @@ PROVIDERS = {
     # address and is asked 14 at once a minute; Bybit answers 403 to some countries; Deribit's ticker allows one request a second, its book
     # summaries 20. Only these paths of the three hosts
     **{k: dict(timeout=(6, 4), attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=8, min_interval=0.0, cooldown_on_429=60,
-               down_for=30, ua=DEFAULT_UA) for k in ("okx", "bybit", "deribit_api")},
+               down_for=0, ua=DEFAULT_UA) for k in ("okx", "bybit", "deribit_api")},
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }

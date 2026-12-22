@@ -49,19 +49,30 @@ def _bad(venue, what):
     return C.CompositeError(f"{venue} sent an answer that could not be read for {what}.", kind="upstream")
 
 
-def _row(venue, contract, *, mark, index, rate, hours, size, ts):
-    """size: open interest in dollars (inverse) or in coins."""
+def _row(venue, contract, *, mark=None, index=None, rate=None, hours=None, size=None, ts=None):
+    """size: open interest in dollars (inverse) or in coins. lost: what the venue did not send, named for the reader."""
     coin, name, margin, inverse = contract
     mark, index, size, rate, hours, ts = (C.num(v) for v in (mark, index, size, rate, hours, ts))
     mark, index = (v if v and v > 0 else None for v in (mark, index))
-    usd = None if size is None or size < 0 else size if inverse else size * mark if mark else None
+    size = None if size is None or size < 0 else size
+    usd = size if inverse or size is None else size * mark if mark else None
+    yearly = annualized(rate, hours)
+    lost = [what for what, v in (("mark price", mark), ("index price", index), ("funding", yearly), ("open interest", size)) if v is None]
     return {"coin": coin, "venue": venue, "contract": name, "margin": margin, "mark": mark,
             "basis_bp": (mark - index) / index * 1e4 if mark and index else None,
-            "rate": rate, "hours": hours, "funding_ann": annualized(rate, hours), "oi_usd": usd, "ts": ts}
+            "rate": rate, "hours": hours, "funding_ann": yearly, "oi_usd": usd, "ts": ts, "empty": len(lost) == 4,
+            "lost": f"{venue} {name}" + (f" ({', '.join(lost)})" if len(lost) < 4 else "") if lost else ""}
+
+
+def _rows(rows):
+    """A venue's contracts as its reader returns them: held only briefly when something is missing. Which part, the view says for the coins it shows."""
+    if all(r["empty"] for r in rows):
+        raise _bad(rows[0]["venue"], "any contract")
+    return C.Partial(rows) if any(r["lost"] for r in rows) else rows
 
 
 def _all(asks, ask):
-    """[answer, or the error it raised] of every request, asked at once. Raises when none answered; the ones that failed are named as missing."""
+    """{key: answer} of the requests that answered, asked at once. Raises when none did."""
     def one(a):
         try:
             return ask(a)
@@ -69,18 +80,16 @@ def _all(asks, ask):
             return e
     with C.cf.ThreadPoolExecutor(max_workers=8) as ex:
         got = list(ex.map(one, asks.values()))
-    failed = [name for name, g in zip(asks, got) if isinstance(g, C.CompositeError)]
-    if len(failed) == len(got):
+    if all(isinstance(g, C.CompositeError) for g in got):
         raise got[0]
-    C.note_partial(failed)
-    return {name: g for name, g in zip(asks, got) if name not in failed}
+    return {k: g for k, g in zip(asks, got) if not isinstance(g, C.CompositeError)}
 
 
 def read_okx():
-    asks = {"OKX mark prices": ("public/mark-price?instType=SWAP", None), "OKX open interest": ("public/open-interest?instType=SWAP", None)}
+    asks = {"mark": ("public/mark-price?instType=SWAP", None), "oi": ("public/open-interest?instType=SWAP", None)}
     for _, name, _, _ in CONTRACTS["OKX"]:
-        asks[f"OKX {name} funding"] = (f"public/funding-rate?instId={name}", name)
-        asks[f"OKX {name[:-5]} index"] = (f"market/index-tickers?instId={name[:-5]}", name[:-5])
+        asks[name] = (f"public/funding-rate?instId={name}", name)
+        asks[name[:-5]] = (f"market/index-tickers?instId={name[:-5]}", name[:-5])       # the index of BTC-USDT-SWAP is BTC-USDT
 
     def ask(a):
         got = C.fetch(OKX + a[0], parse="json")
@@ -92,49 +101,53 @@ def read_okx():
     got, out = _all(asks, ask), []
     for c in CONTRACTS["OKX"]:
         name = c[1]
-        mark, size = (got.get(f"OKX {k}", {}).get(name) or {} for k in ("mark prices", "open interest"))
-        rate, index = got.get(f"OKX {name} funding", {}).get(name) or {}, got.get(f"OKX {name[:-5]} index", {}).get(name[:-5]) or {}
+        mark, size, rate, index = (got.get(k, {}).get(who) or {} for k, who in (("mark", name), ("oi", name), (name, name), (name[:-5], name[:-5])))
         begin, end, after = (C.num(rate.get(k)) for k in ("prevFundingTime", "fundingTime", "nextFundingTime"))
         # the period the rate covers ends at fundingTime; when its start is not given, the next period is as long
         ms = end - begin if end and begin else after - end if end and after else None
         out.append(_row("OKX", c, mark=mark.get("markPx"), index=index.get("idxPx"), rate=rate.get("fundingRate"), hours=ms / 3.6e6 if ms else None,
                         size=size.get("oiUsd" if c[3] else "oiCcy"), ts=max(C.num(x.get("ts")) or 0 for x in (mark, size, index))))
-    return out
+    return _rows(out)
 
 
 def read_bybit():
     def ask(c):
         got = C.fetch(f"{BYBIT}?category={'inverse' if c[3] else 'linear'}&symbol={c[1]}", parse="json")
-        rows = (got.get("result") or {}).get("list") if isinstance(got, dict) and got.get("retCode") == 0 else None
-        r = next((r for r in rows or [] if isinstance(r, dict) and r.get("symbol") == c[1]), None)
+        if isinstance(got, dict) and got.get("retCode") == 10006:
+            raise C.CompositeError("Bybit is limiting requests.", kind="rate_limited")
+        rows = got.get("result") if isinstance(got, dict) and got.get("retCode") == 0 else None
+        rows = rows.get("list") if isinstance(rows, dict) else None
+        r = next((r for r in rows if isinstance(r, dict) and r.get("symbol") == c[1]), None) if isinstance(rows, list) else None
         if r is None:
             raise _bad("Bybit", c[1])
         return _row("Bybit", c, mark=r.get("markPrice"), index=r.get("indexPrice"), rate=r.get("fundingRate"), hours=r.get("fundingIntervalHour"),
                     size=r.get("singleOpenInterest"), ts=got.get("time"))
-    return list(_all({f"Bybit {c[1]}": c for c in CONTRACTS["Bybit"]}, ask).values())
+    got = _all({c[1]: c for c in CONTRACTS["Bybit"]}, ask)
+    return _rows([got.get(c[1]) or _row("Bybit", c) for c in CONTRACTS["Bybit"]])
 
 
 def read_deribit():
     def ask(ccy):
         got = C.fetch(f"{DERIBIT}?currency={ccy}&kind=future", parse="json")
         rows = got.get("result") if isinstance(got, dict) else None
-        rows = {r.get("instrument_name"): r for r in rows if isinstance(r, dict)} if isinstance(rows, list) else {}
-        out = [_row("Deribit", c, mark=r.get("mark_price"), index=r.get("estimated_delivery_price"), rate=r.get("funding_8h"), hours=8, size=r.get("open_interest"),
-                    ts=r.get("creation_timestamp")) for c in CONTRACTS["Deribit"] if c[2] == ccy for r in [rows.get(c[1])] if r]
-        if len(out) < sum(c[2] == ccy for c in CONTRACTS["Deribit"]):
-            raise _bad("Deribit", f"{ccy}-margined contracts")
-        return out
-    margins = dict.fromkeys(c[2] for c in CONTRACTS["Deribit"])
-    return [r for rows in _all({f"Deribit {m}-margined contracts": m for m in margins}, ask).values() for r in rows]
+        if not isinstance(rows, list):
+            raise _bad("Deribit", f"{ccy} contracts")
+        return {r.get("instrument_name"): r for r in rows if isinstance(r, dict)}
+    got, out = _all({c[2]: c[2] for c in CONTRACTS["Deribit"]}, ask), []
+    for c in CONTRACTS["Deribit"]:
+        r = got.get(c[2], {}).get(c[1]) or {}
+        out.append(_row("Deribit", c, mark=r.get("mark_price"), index=r.get("estimated_delivery_price"), rate=r.get("funding_8h"), hours=8, size=r.get("open_interest"),
+                        ts=r.get("creation_timestamp")))
+    return _rows(out)
 
 
 READERS = {"OKX": read_okx, "Bybit": read_bybit, "Deribit": read_deribit}
 
 
 def _mean(rows, key):
-    """The average of a figure over the contracts that have it, by open interest."""
-    got = [(r[key], r["oi_usd"]) for r in rows if r[key] is not None and r["oi_usd"]]
-    return sum(v * w for v, w in got) / sum(w for _, w in got) if got else None
+    """The average of a figure over the contracts the total counts, by open interest; None when one of them lacks it."""
+    got = [(r[key], r["oi_usd"]) for r in rows if r["oi_usd"]]
+    return sum(v * w for v, w in got) / sum(w for _, w in got) if got and all(v is not None for v, _ in got) else None
 
 
 def summary(coin, rows):
@@ -156,7 +169,7 @@ def crypto_perps(currency="ALL", **_):
         try:
             return C.cached(("crypto_perps", v), TTL, READERS[v])
         except C.CompositeError as e:
-            C.partial_from(e, v)
+            C.note_partial([v])         # whatever the reason (a 404 too): these contracts exist and are missing
             return e
     with C.cf.ThreadPoolExecutor(max_workers=len(READERS)) as ex:
         got = dict(zip(READERS, ex.map(venue, READERS)))
@@ -166,7 +179,9 @@ def crypto_perps(currency="ALL", **_):
     refused = [v for v, e in failed.items() if "HTTP 403" in str(e)]
     out, times = [], []
     for coin in COINS if pick == "ALL" else [pick]:
-        rows = sorted((r for v, g in got.items() if v not in failed for r in g if r["coin"] == coin), key=lambda r: -(r["oi_usd"] or 0))
+        rows = [r for v, g in got.items() if v not in failed for r in g if r["coin"] == coin]
+        C.note_partial([r["lost"] for r in rows if r["lost"]])
+        rows = sorted((r for r in rows if not r["empty"]), key=lambda r: -(r["oi_usd"] or 0))
         if not rows:
             continue
         total = summary(coin, rows)
@@ -181,7 +196,7 @@ def crypto_perps(currency="ALL", **_):
     notes = ["OKX and Bybit: the rate expected for the funding period under way. Deribit charges funding continuously: what the last 8 hours came to.",
              "Open interest counts one side of each contract, USDT and USDC at one dollar. Deribit reports it 8 hours late. Other venues, Binance among them, "
              "are not included, so the totals are not the whole market."]
-    notes += [f"{v} refused the request (HTTP 403), as it does from some countries: its contracts are missing from the totals." for v in refused]
+    notes += [f"{v} refused the request (HTTP 403), as it does from some countries or after too many requests: its contracts are missing from the totals." for v in refused]
     return {"results": out, "sources": [s for s in SOURCES if s["name"] not in failed], "notes": notes,
             "as_of": dt.datetime.fromtimestamp(max(times) / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "convention": "Funding a year = rate x 24 / hours covered x 365, not compounded; positive when longs pay shorts. Basis = (mark - index) / index. "

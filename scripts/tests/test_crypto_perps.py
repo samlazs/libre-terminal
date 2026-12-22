@@ -111,20 +111,47 @@ check(d["oi_bn"] == 0.7 and d["funding_ann"] == 0.55 and d["funding_pct"] == 0.0
       "Deribit: funding_8h, never this second's current_funding; dollars and coins")
 t = by["7 contracts"]
 # 1000.2 + 500 + 1500 + 200 + 50 + 700 + 100 = 4050.2 mn
-# funding: (1000.2 x 10.95 + 500 x 10.95 - 1500 x 43.8 + 200 x 10.95 + 50 x 8.76 + 700 x 0.5475 + 0) / 4050.2 = -46263.56 / 4050.2
+# funding: (1000.2 x 10.95 + 500 x 10.95 - 1500 x 43.8 + 200 x 10.95 + 50 x 8.76 + 700 x 0.5475 + 0) / 4050.2 = -46261.56 / 4050.2
 # basis: (1000.2 x 2 - 500 x 2 - 1500 x 9.99001 + 700 x 5) / 4050.2 = -10484.615 / 4050.2
 check(t["venue"] == "All" and t["oi_bn"] == 4.0502 and t["share_pct"] == 100 and t["funding_ann"] == -11.42 and t["basis_bp"] == -2.6 and t["mark"] is None, f"the coin's total ({t})")
 check([x["contract"] for x in out["results"]][:3] == ["7 contracts", "BTCUSDT", "BTC-USDT-SWAP"] and b["share_pct"] == 37.0, "the total first, then by open interest")
 
 # ================================================================ the other coins, all coins, one request a minute
-out, by, _ = ask(currency="eth")
-check_as_of("crypto_perps", out, "2026-12-22T12:26:01Z", "ether")
+out, by, _ = ask(currency="eth", bybit_=bybit({**BYBIT, "ETHUSDT": dict(BYBIT["BTCUSDT"], markPrice="", singleOpenInterest="", fundingRate="")}, ts=T0 + 65000))
+check_as_of("crypto_perps", out, "2026-12-22T12:27:05Z", "ether")
 check({r["coin"] for r in out["results"]} == {"ETH"} and by["ETH_USDC-PERPETUAL"]["oi_bn"] == 0.045 and by["ETHUSDT"]["oi_bn"] is None, "ether alone; an empty field is blank")
-check(by["ETHUSDT"]["mark"] is None and by["ETHUSDT"]["funding_ann"] is None and "2 of 7 contracts" in by, "a total says how many contracts it adds up")
+check(by["ETHUSDT"]["mark"] is None and by["ETHUSDT"]["funding_ann"] is None and "ETHPERP" not in by and "2 of 7 contracts" in by, "a total says how many contracts it adds up")
 _, _, asked = ask(currency="SOL", keep=True)
 check(not asked, "another coin comes from the same answers")
-out, _, _ = ask(currency="ALL")
+out, _, _ = ask(currency="ALL", bybit_=bybit({c[1]: BYBIT["BTCUSDT"] for c in cp.CONTRACTS["Bybit"]}))
 check([r["coin"] for r in out["results"] if r["venue"] == "All"] == ["BTC", "ETH", "SOL"] and len(out["results"]) == 23, "three totals, 7 + 7 + 6 contracts")
+
+# ================================================================ a field left out of a good answer: said, and never averaged around
+def without(sym, **blank):
+    return bybit({**BYBIT, sym: {**BYBIT[sym], **blank}})
+
+
+def told(out, *what):
+    return out["status"] == "partial" and all(any(w in n for n in out["notes"]) for w in what)
+
+
+out, by, _ = ask(bybit_=without("BTCUSDT", fundingRate=""))
+t = by["7 contracts"]
+check(told(out, "Bybit BTCUSDT (funding)") and t["oi_bn"] == 4.0502 and t["funding_ann"] is None and t["basis_bp"] == -2.6,
+      f"the largest contract's rate missing would turn -11.42% into +7.31%: the average is blank ({t})")
+out, by, _ = ask(bybit_=without("BTCUSDT", singleOpenInterest=""))
+t = by["6 of 7 contracts"]
+# (1000.2 x 10.95 + 500 x 10.95 + 200 x 10.95 + 50 x 8.76 + 700 x 0.5475) / 2550.2 = 19438.44 / 2550.2
+check(told(out, "Bybit BTCUSDT (open interest)") and t["oi_bn"] == 2.5502 and t["funding_ann"] == 7.62, f"out of the total and of its averages alike ({t})")
+half = okx(oi={"BTC-USD-SWAP": ("10002", "500000000")})
+out, by, _ = ask(half)
+check(told(out, "OKX BTC-USDT-SWAP (open interest)") and by["6 of 7 contracts"]["oi_bn"] == 3.05, "a contract OKX's list leaves out")
+out, by, _ = ask(deribit={**DERIBIT, "BTC": []})
+check(told(out, "Deribit BTC-PERPETUAL") and "BTC-PERPETUAL" not in by and "6 of 7 contracts" in by, "a contract Deribit's list leaves out")
+out, _, _ = ask(okx(oi={k: ("1", "1") for k in ("BTC-USDT-SWAP", "BTC-USD-SWAP")}))
+check(out["status"] == "ok" and not any("ETH" in n for n in out["notes"]), "bitcoin whole: what ether lacks is ether's to tell")
+out, _, _ = ask(currency="ETH")
+check(told(out, "OKX ETH-USDT-SWAP (open interest)", "Bybit ETHUSDT"), "and ether tells it")
 
 # ================================================================ the period a rate covers
 check(ask(okx(hours=4))[1]["BTC-USDT-SWAP"]["funding_ann"] == 21.9, "OKX: a 4-hour period, from its own times")
@@ -138,11 +165,15 @@ check_as_of("crypto_perps", out, "2026-12-22T12:26:00Z", "without Bybit")
 check(out["status"] == "partial" and any("no data from Bybit" in n for n in out["notes"]) and by["4 of 7 contracts"]["oi_bn"] == 2.3002, f"Bybit down ({out['notes']})")
 check([s["name"] for s in out["sources"]] == ["OKX", "Deribit"], "named sources answered")
 out, _, _ = ask(bybit_=C.CompositeError("HTTP 403 from https://api.bybit.com/v5/market/tickers", kind="upstream"))
-check(any("Bybit refused the request (HTTP 403)" in n for n in out["notes"]), "a country it does not serve is told as that")
+check(told(out, "Bybit refused the request (HTTP 403)"), "a refusal is told as that")
+for gone in ({"okx_": C.CompositeError("HTTP 404", kind="not_covered")}, {"bybit_": C.CompositeError("HTTP 404", kind="not_covered")}, {"deribit": C.CompositeError("HTTP 404", kind="not_covered")},
+             {"bybit_": lambda sym: {"retCode": 0, "result": [1]}}, {"bybit_": lambda sym: {"retCode": 10006, "result": {}}}, {"deribit": {"BTC": 5, "ETH": None, "USDC": "x"}}):
+    out, by, _ = ask(**gone)
+    check(told(out, "no data from " + {"okx_": "OKX", "bybit_": "Bybit", "deribit": "Deribit"}[next(iter(gone))]) and any(k.endswith("of 7 contracts") for k in by), f"never complete without a venue ({gone})")
 out, by, _ = ask(bybit_=down, deribit=down)
 check(out["status"] == "partial" and "2 of 7 contracts" in by, "one venue left")
 out, by, _ = ask(deribit={**DERIBIT, "USDC": C.CompositeError("HTTP 429", kind="rate_limited")})
-check(out["status"] == "partial" and any("Deribit USDC-margined contracts" in n for n in out["notes"]) and "6 of 7 contracts" in by and by["BTC-PERPETUAL"]["oi_bn"] == 0.7, "one Deribit request lost")
+check(out["status"] == "partial" and told(out, "Deribit BTC_USDC-PERPETUAL") and "6 of 7 contracts" in by and by["BTC-PERPETUAL"]["oi_bn"] == 0.7, "one Deribit request lost")
 
 
 def broken(what):
@@ -152,16 +183,17 @@ def broken(what):
 
 out, by, _ = ask(broken("funding-rate?instId=BTC-USDT-SWAP"))
 o = by["BTC-USDT-SWAP"]
-check(out["status"] == "partial" and o["funding_ann"] is None and o["oi_bn"] == 1.0002 and "7 contracts" in by, "OKX without one funding rate: that figure alone is blank")
+check(told(out, "OKX BTC-USDT-SWAP (funding)") and o["funding_ann"] is None and o["oi_bn"] == 1.0002 and by["7 contracts"]["funding_ann"] is None, "OKX without one funding rate: it and the average are blank")
 out, by, _ = ask(broken("mark-price"))
-check(by["BTC-USDT-SWAP"]["oi_bn"] is None and by["BTC-USD-SWAP"]["oi_bn"] == 0.5 and by["BTC-USD-SWAP"]["basis_bp"] is None and "6 of 7 contracts" in by, "coins without a price are not dollars")
+check(told(out, "(mark price)") and by["BTC-USDT-SWAP"]["oi_bn"] is None and by["BTC-USD-SWAP"]["oi_bn"] == 0.5 and by["BTC-USD-SWAP"]["basis_bp"] is None and "6 of 7 contracts" in by, "coins without a price are not dollars")
 try:
     ask(down, down, down)
     check(False, "all venues down")
 except C.CompositeError as e:
     check(e.kind == "upstream", "all venues down: an error")
 old = {k: {a: v for a, v in x.items() if not a.startswith("single")} for k, x in BYBIT.items()}
-check(ask(bybit_=bybit(old))[1]["BTCUSDT"]["oi_bn"] is None, "without the single-side field, blank: the both-sides one is never shown or halved")
+out, by, _ = ask(bybit_=bybit(old))
+check(told(out, "Bybit BTCUSDT (open interest)") and by["BTCUSDT"]["oi_bn"] is None and "4 of 7 contracts" in by, "without the single-side field, blank: the both-sides one is never shown or halved")
 
 refused("crypto_perps", {"currency": "DOGE"}, "input")
 w = xwidgets.widgets()["x_crypto_perps"]
