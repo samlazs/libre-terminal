@@ -9,7 +9,8 @@ growth are the quarter's own while returns, turnover and leverage use the twelve
   returns, turnover     over the average of the balance at the start and at the end of the twelve months
   EBITDA                operating income + depreciation and amortization
   free cash flow        operating cash flow - capital expenditure; blank when the source names no capital expenditure
-  debt                  borrowings, short and long term, without leases where the source tells them apart; never taken as
+  debt                  borrowings, short and long term, without leases where the source tells them apart, and on one
+                        footing in every period shown; never taken as
                         zero because a line is missing, and blank where the source's lines contradict one another
   invested capital      debt + equity (with minority interests and redeemable stock) - cash and equivalents
   net income            the part of the company's own shareholders, before preferred dividends
@@ -36,7 +37,7 @@ EPS_OFF = 0.10                      # reported EPS against net income / shares: 
 SHARE_STEP = math.log(1.35)         # most the share count may move in a period besides a split
 LONG_ONLY = "The balance sheets name no short-term debt: debt is the long-term debt they give."
 LINE = 0.02                         # two debt lines closer than this are one line given twice
-DEBT_TAGS = {"whole": "LongTermDebt", "later": "LongTermDebtNoncurrent", "due": "DebtCurrent"}        # the filing's own lines that settle the standard ones
+DEBT_TAGS = {"whole": "LongTermDebt", "later": "LongTermDebtNoncurrent", "due": "DebtCurrent", "leased": "LongTermDebtAndCapitalLeaseObligations"}        # the filing's own lines that settle the standard ones
 SPLIT = 1.2                         # smaller steps in Yahoo's list are spin-offs and stock dividends, which past figures are not restated for
 
 # line -> the source's own fields, first one present
@@ -86,8 +87,8 @@ METRICS = {
     "roa": ("Capital efficiency", "ROA", "pct", "net income of the company's shareholders / average assets"),
     "asset_turnover": ("Capital efficiency", "Asset turnover", "x", "revenue / average assets"),
     "inventory_turnover": ("Capital efficiency", "Inventory turnover", "x", "cost of revenue / average inventory"),
-    "net_debt_ebitda": ("Financial health", "Net debt / EBITDA", "x", "(debt without leases - cash and equivalents) / EBITDA of twelve months; below 0: more cash than debt"),
-    "debt_equity": ("Financial health", "Debt / equity", "x", "debt without leases / equity of the company's shareholders"),
+    "net_debt_ebitda": ("Financial health", "Net debt / EBITDA", "x", "(debt - cash and equivalents) / EBITDA of twelve months; below 0: more cash than debt"),
+    "debt_equity": ("Financial health", "Debt / equity", "x", "debt / equity of the company's shareholders; debt without leases where the source tells them apart"),
     "interest_coverage": ("Financial health", "Interest coverage", "x", "operating income / interest expense, twelve months"),
     "current_ratio": ("Financial health", "Current ratio", "x", "current assets / current liabilities"),
     "quick_ratio": ("Financial health", "Quick ratio", "x", "(current assets - inventory) / current liabilities"),
@@ -160,26 +161,32 @@ def current_debt_lines(provider, rows):
     return {n for r in rows for n in CURRENT_DEBT[provider] if C.num(r.get(n))}
 
 
-def sec_debt(long, part, short, named, whole=None, later=None, due=None):
+def sec_debt(long, part, short, named, whole=None, later=None, due=None, leased=None, leases=False):
     """The debt of one day from a U.S. filing, or None where it cannot be told.
     long, part, short: the standard long-term, current-portion and short-term lines. They are not to be added blindly: the
     long-term line can already be the total, one amount can fill both current lines, and the short-term one can hold the
     current portion. whole (long-term debt with the part due within a year), later (without it) and due (all debt due within
-    a year) are the filing's own lines; short is taken as nil only when no day names it (named)."""
+    a year) are the filing's own lines; short is taken as nil only when no day names it (named). leased: the line that may hold
+    leases; leases: on some day it is seen to (holds_leases), so a day without the total cannot be set beside the others."""
     def same(a, b):
         return a is not None and b is not None and abs(a - b) <= LINE * max(abs(a), abs(b))
     if long is None:
         return None
     if short and same(short, part):
         short = 0.0
-    if same(long, whole) and (later is None or abs(long - whole) < abs(long - later)):      # the long-term line is the total
+    if same(long, whole) and same(long, later) and abs(long - whole) >= abs(long - later) and part and due is None:
+        return None                                             # the total and the part after a year are one figure, yet something is due
+    total = same(long, whole) and (later is None or abs(long - whole) < abs(long - later))      # the long-term line is the total
+    if total or (whole is not None and (leases or not same(long, later)) and part is not None and whole < (long + part) * (1 - LINE) and whole > (long + part) * 0.75):     # or the lines hold leases
         other = short if short is not None else None if named else 0.0
         if short and same(short, due):                          # which holds the part counted already
             other = None if part is None else max(0.0, short - part)
         return add(whole, other)
+    if leases and whole is None and (same(long, leased) or not same(long, later)):
+        return None
     if due is not None:
         lines = [v for v in (short, part) if v is not None]
-        if sum(lines) and not max(lines) * (1 - LINE) <= due <= sum(lines) * 1.2:
+        if sum(lines) and (due < max(lines) * (1 - LINE) or (short is not None and due > sum(lines) * 1.2)):
             return None                                         # they contradict one another
         return long + due
     if part is None:
@@ -187,9 +194,17 @@ def sec_debt(long, part, short, named, whole=None, later=None, due=None):
     return add(long, part, short if short is not None else None if named else 0.0)
 
 
+def holds_leases(rows, tags):
+    """Do this company's debt lines hold leases that its own total of long-term debt leaves out, on any day that gives both?"""
+    def more(end):
+        lines = add(tags["leased"].get(end), C.num(rows.get(end, {}).get("current_portion_of_long_term_debt")))
+        return lines is not None and lines * (1 - LINE) > tags["whole"][end]
+    return any(more(e) for e in tags["whole"])
+
+
 def balances(provider, row, named, tags=None, standard=None):
     """The balance lines of one day. named: current_debt_lines of the whole history: a line named on other days and
-    missing on this one leaves the debt unknown. tags: {"whole", "later", "due"} of that day (sec_debt), None when they did
+    missing on this one leaves the debt unknown. tags: the filing's own lines of that day (sec_debt), None when they did
     not answer. Yahoo's debt that names no current part at all is flagged ("long_only")."""
     b = {k: _pick(row, n) for k, n in LINES[provider]["balance"].items()}
     b["debt"], b["long_only"] = None, False
@@ -229,7 +244,8 @@ class Statements:
         self.pool = {r["period_ending"]: r for r in [*self.interim["balance"], *self.annual["balance"]]}
         self.named = current_debt_lines(self.provider, self.pool.values())
         self.ends = sorted({r["period_ending"] for rows in (self.annual, self.interim) for s in ("income", "cash") for r in rows[s]})
-        self.debt_tags = {}         # {"whole" | "later" | "due": {day: value}}, see sec_debt; None when they did not answer
+        self.debt_tags = {}         # {key of DEBT_TAGS: {day: value}}, see sec_debt; None when they did not answer
+        self.leases = False
         self.deposits = {}          # {day: total deposits as the filing states them}, asked for only for a bank
         self.quarters = {s: {p.end.isoformat(): p.row for p in F._periods(self.interim[s]) if F._is_quarter(p)} for s in ("income", "cash")}
 
@@ -270,7 +286,7 @@ class Statements:
     def balance(self, end):
         if end not in self.pool:
             return {}
-        tags = None if self.debt_tags is None else {k: days.get(end) for k, days in self.debt_tags.items()}
+        tags = None if self.debt_tags is None else {k: days.get(end) for k, days in self.debt_tags.items()} | {"leases": self.leases}
         return balances(self.provider, self.pool[end], self.named, tags, self.standard) | {"deposits": self.deposits.get(end)}
 
 
@@ -412,6 +428,7 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     got = F.statement_set(sym, source)
     st = Statements(got)
     st.debt_tags = _debt_tags(sym, st) if rules.invested_capital_means_something(kind) else {}
+    st.leases = bool(st.debt_tags) and holds_leases(st.pool, st.debt_tags)
     st.deposits = (_by_day(sym, "Deposits", "deposits") if kind == "bank" and st.provider == "sec" else None) or {}
     cols = columns(st, period)
     if not cols:
@@ -448,7 +465,7 @@ def ratios(symbol="AAPL", period="annual", source="auto", **_):
     got, _st, cols, notes = engine(sym, period, source, kind)
     keys, blank = rules.layout(kind, METRICS, {k: [c["cells"][k] for c in cols] for k in METRICS})
     if blank:
-        notes.append("Not in these statements, so not shown: " + ", ".join(METRICS[k][1] for k in blank) + ".")
+        notes.append("Not shown, as these statements do not give the lines needed or leave them open: " + ", ".join(METRICS[k][1] for k in blank) + ".")
     if rules.RULES[kind][2]:
         notes.append(rules.RULES[kind][2])
 

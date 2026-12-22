@@ -64,7 +64,15 @@ for who, lines, named, tags, want in (
         ("Union Pacific 2024: it is not", (29767, 1425, 0), set(), {"whole": 31192}, 31192),
         ("Occidental 2025: the total beside its own long-term part", (21397, 1773, None), set(), {"whole": 21397, "later": 20623}, 21397),
         ("Occidental 2024: the total, its long-term part close by", (25324, 1138, None), set(), {"whole": 25324, "later": 24978}, 25324),
-        ("Qualcomm 2024: the total's name on the long-term part", (13270, 1364, None), set(), {"whole": 13270, "later": 13270}, 14634),
+        ("Qualcomm 2024: the total's name on the long-term part, the rest said apart", (13270, 1364, None), set(), {"whole": 13270, "later": 13270, "due": 1364}, 14634),
+        ("McDonald's 2025: the same, and no word on what is due", (39973, 725, 798), NAMED, {"whole": 39973, "later": 39973}, None),
+        ("Home Depot, February 2025: leases in the lines, not in the total", (48485, 4582, 316), NAMED, {"whole": 51365, "leased": 48485, "leases": True}, 51681),
+        ("Target, January 2021: the same", (11536, 1144, None), set(), {"whole": 10643, "leased": 11536, "leases": True}, 10643),
+        ("Target, October 2026: no total to take the leases out with", (14187, 1143, None), set(), {"leased": 14187, "leases": True}, None),
+        ("Occidental, September 2026: leases in the long-term part too", (11625, 205, None), set(), {"whole": 10895, "later": 11625, "leased": 11625, "leases": True}, 10895),
+        ("Qualcomm 2026: commercial paper that only the filing's own line holds", (12620, 1993, None), set(), {"whole": 12620, "later": 12620, "due": 2492}, 15112),
+        ("RTX 2025: no sign of leases on any day", (34288, 3412, 204), NAMED, {"leased": 34288}, 37904),
+        ("a total that is only a part of the debt", (34503, 2000, 0), set(), {"whole": 4000}, 36503),
         ("AbbVie 2025: other borrowings beside the total", (64503, 6056, 2499), NAMED, {"whole": 64503}, 67002),
         ("IBM 2025: one amount on both current lines", (54836, 6424, 6424), NAMED, {"later": 54836}, 61260),
         ("Johnson & Johnson 2025: the short-term line holds the current portion", (39438, 2000, 8495), NAMED, {"whole": 41438, "later": 39438, "due": 8500}, 47938),
@@ -76,7 +84,7 @@ for who, lines, named, tags, want in (
         ("Comcast without its own line", (92979, None, None), set(), {}, None),
         ("a short-term line named on other days", (100, 5, None), NAMED, {}, None), ("never named", (100, 5, None), set(), {}, 105),
         ("short-term debt alone", (None, None, 517), NAMED, {}, None), ("no debt, said", (0, 0, 0), set(), {}, 0)):
-    got = R.sec_debt(*(None if v is None else float(v) for v in lines), named, **{k: float(v) for k, v in tags.items()})
+    got = R.sec_debt(*(None if v is None else float(v) for v in lines), named, **{k: v if isinstance(v, bool) else float(v) for k, v in tags.items()})
     check(got == want, f"{who}: {want} ({got})")
 y = {"long_term_debt": 26771.3, "total_debt": 29345.8, "capital_lease_obligations": 551.1, "total_common_equity": 39438.7, "total_equity_non_controlling_interests": 40124.0, "cash_and_cash_equivalents": 434.8, "preferred_securities_outside_stock_equity": 10.0}
 b = R.balances("yfinance", y, {"current_debt"})
@@ -369,6 +377,9 @@ check(out["currency"] == "USD" and out["status"] == "partial" and out["results"]
 out = asked_set("US GAAP", "Unexpected Error")
 check(out["currency"] == "USD" and out["status"] == "partial" and any("quarterly income statement" in n for n in out["notes"]), "a quarterly statement that failed is said")
 C.reset_runtime_caches()
+
+check(R.holds_leases({"a": {"current_portion_of_long_term_debt": 2130.0}}, {"leased": {"a": 14326.0}, "whole": {"a": 14398.0}}) and
+      not R.holds_leases({"a": {"current_portion_of_long_term_debt": 1520.0}}, {"leased": {"a": 30294.0}, "whole": {"a": 31814.0, "b": 5.0}}), "Target's lines hold leases, Union Pacific's do not")
 
 # Yahoo's words for a company that never split
 C.reset_runtime_caches()

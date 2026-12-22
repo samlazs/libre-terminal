@@ -797,7 +797,7 @@ def _dupont_out(sym, rows, lender, basis, sources, ccy=None, extra=()):
     rows = [dict(r, **{k: None if r[k] is None else round(r[k] / 1e6, 1) for k in ("nopat", "invested_capital")}) for r in rows]   # millions
     note = (f"{sym} · {basis} · ROE = net margin x asset turnover x equity multiplier, on the average of the balances at the start and the end of the year"
             + (" · lender: ROIC not computed (deposits and borrowings are its trade, not invested capital)" if lender else
-               " · ROIC = operating income x (1 - tax rate) / average (debt without leases + equity - cash); tax rate clipped to 0-35%")
+               " · ROIC = operating income x (1 - tax rate) / average (debt + equity - cash), debt without leases where the source tells them apart; tax rate clipped to 0-35%")
             + "".join(f" · {x}" for x in extra))
     return {"results": rows, "sources": sources, "note": note, "convention": note, **({"currency": ccy} if ccy else {}),
             "as_of": C.newest_date(r["fiscal_year_end"] for r in rows)}      # the latest fiscal year shown

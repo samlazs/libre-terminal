@@ -801,7 +801,7 @@ def _stage3():
                  _col("roe", "ROE", tip="Net income / average equity = the three columns before multiplied, percent; blank when the average equity is zero or negative.", decimalPlaces=1, suffix="%"),
                  _col("tax_rate", "Tax rate", tip="Income tax expense / pre-tax income, clipped to 0-35% (0 when pre-tax income is negative), percent.", decimalPlaces=1, suffix="%"),
                  _col("nopat", "NOPAT (mn)", tip="Operating income x (1 - tax rate), millions of the reporting currency (named under the table).", decimalPlaces=0),
-                 _col("invested_capital", "Average invested capital (mn)", tip="Debt without leases + equity with minority interests - cash, average of the start and the end of the year, millions of the reporting currency.", decimalPlaces=0),
+                 _col("invested_capital", "Average invested capital (mn)", tip="Debt (without leases where the source tells them apart) + equity with minority interests - cash, average of the start and the end of the year, millions of the reporting currency.", decimalPlaces=0),
                  _col("roic", "ROIC", tip="NOPAT / average invested capital, percent; blank when that is zero or negative or a line is missing, and for banks and mortgage REITs.", decimalPlaces=1, suffix="%")]),
     ]
 
