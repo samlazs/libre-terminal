@@ -90,6 +90,8 @@ check(kept(news.resolve("macro"), item("New Residential Construction", "census",
 tech = news.resolve("tech")
 check(kept(tech, item("Acme shows its AI robot at a fair", "prn_tech", 3), item("Acme to acquire AI startup Foo", "prn_tech", 3)) == {"Acme to acquire AI startup Foo"},
       "a paid release counts for a theme only when something happened")
+check(all("policy" in news.materiality(t)[1] for t in ("Bank of Canada maintains overnight rate at 2.25%", "Bank of Canada maintains target for the overnight rate at 5%", "Fed maintains rates",
+          "Waller, The Economic Outlook and the Path of Rates")), "so is one worded as the bank does")
 check(news.materiality("Bank of Canada maintains the policy rate at 2¼%") == (2.5, ["policy"]), "a held rate is a decision")
 check(all("policy" not in news.materiality(t)[1] for t in ("Unemployment rate unchanged at 4.3% in November", "Realty Income maintains high occupancy rate, stocks rise",
                                                            "U.S. unemployment rate was unchanged at 4.2 percent")), "an unchanged jobless or occupancy rate is not")

@@ -3982,6 +3982,11 @@ window.__fcPromise = (async function (T) {
     var words = ["Stocks to watch ON Monday", "WHAT'S ON THE FED'S MIND", "IT spending slows", "AI chip rules tighten", "artificial intelligence (AI) boom", "Ontario (ON) budget",
       "Core CPI rises 0.3%", "Target price raised at two banks", "Rayonier names a new CEO", "Telus rival T rises", "ALL ABOUT NVDA AND OPEN HOUSES"];
     T.sec.learn("CORZ", "Core Scientific, Inc."); T.sec.learn("TGT", "Target Corporation"); T.sec.learn("SAP.DE", "SAP SE"); T.sec.learn("IT", "Gartner, Inc.");
+    T.sec.learn("NVDA", "NVIDIA Corporation"); T.sec.learn("NKE", "NIKE, Inc."); T.sec.learn("WM", "Waste Management, Inc."); T.sec.learn("QUBT", "Quantum Computing Inc."); T.sec.learn("FSLR", "First Solar, Inc."); T.sec.learn("TOST", "Toast, Inc.");
+    ok(about("Nvidia hits a record", ["NVDA"]) && about("NVIDIA HITS A RECORD", ["NVDA"]) && about("Nike cuts its outlook", ["NKE"]) && about("Waste Management raises its dividend", ["WM"]) && about("First Solar cuts its forecast", ["FSLR"]),
+      "news list: a name the source writes in capitals is found as the press writes it");
+    ok(["Cities rethink waste management", "Quantum computing slides", "Quantum Computing Stocks Slide", "Where to see the first solar eclipse", "Toast to the new year"].every(function (w) { return !about(w, ["WM", "QUBT", "FSLR", "TOST"]); }),
+      "news list: a company named with ordinary words needs its capitals");
     ok(words.every(function (w) { return !about(w, ["ON", "IT", "AI", "CORZ", "TGT", "RY.TO", "T.TO", "OPEN"]); }), "news list: ordinary words are never a company");
     ok(about("$ON jumps on its outlook", ["ON"]) && about("Onsemi (NASDAQ: ON) guides lower", ["ON"]) && about("Lenders gain (TSX: RY)", ["RY.TO"]) && about("RY.TO ex-dividend", ["RY.TO"])
       && !about("$RY rises", ["RY.TO"]) && about("core scientific signs a lease", ["CORZ"]) && about("CORZ up 5%", ["CORZ"]) && about("SAP rallies", ["SAP.DE"]) && about("Gartner cuts its forecast", ["IT"]),

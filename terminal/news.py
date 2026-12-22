@@ -33,7 +33,7 @@ import xml.etree.ElementTree as ET
 
 import composite as C
 import news_rank
-from news_entities import Confidence, aliases_from_name, company_terms
+from news_entities import TRADE, Confidence, aliases_from_name, company_terms
 from news_topics import FEED_LANG, TOPIC_DEF, local_terms
 
 # ------------------------------------------------------------------ feeds
@@ -320,6 +320,8 @@ MATERIAL = [   # (pattern, weight, kind)
     (r"\b(raises?|cuts?|hikes?|holds?|keeps?|leaves?|lowers?)\b.{0,40}\b(rates?|interest rates?|policy rate|key rate|benchmark rate)\b|\brate (hike|cut|decision|increase|rise)s?\b|"
      r"\bmaintain(?:s|ed)?\b.{0,20}\b(?:policy|key|bank|benchmark|interest|cash|repo) rates?\b|"
      r"\b(?:policy|key|bank|benchmark|interest|cash|repo) rates? (?:(?:is|was|are|remains?|left|kept) )?(?:unchanged|maintained)\b|"
+     r"\bmaintain(?:s|ed)?\b.{0,30}\bovernight rate\b|\bpath of (?:policy |interest )?rates\b|"
+     r"\b(?:Fed|FOMC|Federal Reserve|ECB|BoE|BoJ|BoC|RBA|RBNZ|SNB|Riksbank|Norges Bank|Bank of \w+|central bank)\b.{0,15}\bmaintain(?:s|ed)? (?:\w+ )?rates?\b|"
      r"\bminutes\b|\bmonetary policy\b|\bpolicy (decision|statement|meeting)\b|\bFOMC\b|\bLeitzins|\bZinsentscheid|\bZinserhöhung|\bZinssenkung", 2.5, "policy"),
     (r"\b(CPI|PCE|PPI|inflation|payrolls|jobs report|jobless|unemployment|GDP|PMI|retail sales|industrial production|housing starts|trade balance|"
      r"trade deficit|consumer confidence|Inflation|Arbeitslos|Konjunktur|BIP|Ifo|ZEW|Tankan|core prices)\b", 2.0, "data"),
@@ -359,25 +361,26 @@ def _alt(terms):
     return "|".join(sorted({re.escape(t).replace(r"\ ", r"[\s-]") for t in terms}, key=len, reverse=True))
 
 
-def word_rx(terms, case=False):
+def word_rx(terms, case=False, after=""):
     """Word-boundary regex for names: 'S&P 500', 'Bank of Japan', 'EUR/USD' work; 'Goldman' does not match 'gold'."""
     terms = [t for t in terms if t]
     if not terms:
         return None
-    return re.compile(r"(?<![\w$])(?:" + _alt(terms) + r")(?![\w])", 0 if case else re.I)
+    return re.compile(r"(?<![\w$])(?:" + _alt(terms) + r")(?![\w])" + after, 0 if case else re.I)
 
 
 class Subject:
     """What a card is about: entity terms (direct hits), ambiguous names (need context), drivers (labelled)."""
 
     def __init__(self, key, name, terms=(), case_terms=(), ambiguous=(), context=(), drivers=(), exclude=(), feeds=(), queries=(),
-                 primary=None, home=None, market=False, amb_min_tier=3, verified=(), local=None, official_kind=""):
+                 primary=None, home=None, market=False, amb_min_tier=3, verified=(), local=None, official_kind="", phrases=()):
         self.key, self.name = key, name
         self.local = local or {}                    # {feed language: regex}: a regional monitor's local words (news_topics.py)
         self.equity = key.startswith("eq:")
         self.verified = word_rx(verified, case=True)
         self.rx = word_rx(terms)
         self.rx_case = word_rx(case_terms, case=True)
+        self.rx_phrase = word_rx(phrases, case=True, after=TRADE)       # a name of ordinary words, in capitals
         self.amb = word_rx(ambiguous)
         self.ctx = word_rx(context)
         self.exclude = re.compile("|".join(exclude), re.I) if exclude else None
@@ -396,7 +399,7 @@ class Subject:
             return Confidence.REJECT, ""
         if self.verified and self.verified.search(text):
             return Confidence.VERIFIED, ""
-        if (self.rx and self.rx.search(text)) or (self.rx_case and self.rx_case.search(text)):
+        if (self.rx and self.rx.search(text)) or (self.rx_case and self.rx_case.search(text)) or (self.rx_phrase and self.rx_phrase.search(text)):
             return Confidence.STRONG, ""
         local = self.local.get(FEED_LANG.get(feed, "en"))
         if local and local.search(text):
@@ -577,7 +580,7 @@ def equity_subject(sym, prof=None):
         if key == prof.get("sector") or key.lower() in str(prof.get("industry") or "").lower():
             drivers.insert(0, (label, ts, False))
     feeds = WIRES + ["ft_companies", "cnbc_earnings"] + home[3] + SECTOR_FEEDS.get(prof.get("sector"), [])
-    query_name = (identity["terms"] or [name or full])[0]
+    query_name = (identity["terms"] or identity["phrases"] or [name or full])[0]
     q = f'"{query_name}"'
     if base in identity["case_terms"] and base != query_name.upper():
         q += " OR " + base

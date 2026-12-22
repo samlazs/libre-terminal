@@ -22,10 +22,13 @@ EVENTS = (("legal", "Legal"), ("deal", "M&A"), ("rating", "Rating"), ("policy", 
 # The badge on the card says less than the clustering uses: a word such as "forecast", "sales" or "settle" is not yet an event.
 EARNINGS = re.compile(r"\b(results|earnings|EPS|profits?|revenues?|Quartal\w*|Gewinn\w*|Umsatz\w*|Ergebnis\w*)\b", re.I)
 CREDIT_RATING = re.compile(r"\b(downgrad\w+|credit rating|Moody's|Fitch|S&P Global Ratings|outlook to (?:negative|positive))\b", re.I)
-SUPPLY = re.compile(r"\b(OPEC\+?|suppl(?:y|ies)|output|production|inventor(?:y|ies)|stockpiles?|crude|outage|strike|blockade)\b", re.I)
-SETTLE = re.compile(r"\bsettles?d?\b(?! (?:lower|higher|up|down|mixed|at|above|below|near|flat)\b)|\bsettlement\b|"
+SUPPLY = re.compile(r"\b(OPEC\+?|suppl(?:y|ies)|output|production|inventor(?:y|ies)|stockpiles?|crude|blockade)\b", re.I)
+DISRUPTION = re.compile(r"\b(outages?|strikes?|explosion|fire at|attack(?:s|ed)?|disruptions?|recalls?|hack(?:ed)?|breach(?:es)?|default(?:s|ed)?|bankruptcy|insolvency|"
+                        r"leaks?|spills?|Insolvenz|Streik)\b|\b(?:halt|shut)(?:s|ed)?\b.{0,40}\b(plants?|mines?|refinery|factory|factories|pipelines?|trading|operations|"
+                        r"shipments|sales|services?|flights|ports?)\b", re.I)
+SETTLE = re.compile(r"\bsettles?d?\b(?!.{0,25}(?:\d ?%|percent\b|\b(?:lower|higher|up|down|mixed|at|above|below|near|flat|changed|unchanged)\b))|\bsettlement\b|"
                     r"\b(lawsuits?|sues?|sued|probe|investigation|charge[sd]|fine[sd]?|antitrust|Klage|Ermittlung)\b", re.I)
-SHOPPING = re.compile(r"\b(reasons?|stocks?|shares|ETFs?|time|when|best|worth|which)\b.{0,30}\bto buy\b|\bto buy\b.{0,30}\b(stocks?|shares|now|today|dip)\b", re.I)
+SHOPPING = re.compile(r"\b(reasons?|stocks?|shares|ETFs?|time|names)(?: \w+)? to buy\b|\bto buy\b.{0,30}\b(now|today|dip)\b", re.I)
 
 
 def shown_event(event, title, company):
@@ -34,7 +37,9 @@ def shown_event(event, title, company):
             or event == "Rating" and not company and not CREDIT_RATING.search(title)
             or event == "Legal" and not SETTLE.search(title) or event == "M&A" and SHOPPING.search(title)):
         return ""
-    return "Disruption" if event == "Supply" and not SUPPLY.search(title) else event
+    if event == "Supply" and not SUPPLY.search(title):
+        return "Disruption" if DISRUPTION.search(title) else ""
+    return event
 
 
 def classify(title, kinds, feed, opinion):

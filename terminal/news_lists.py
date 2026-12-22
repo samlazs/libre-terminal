@@ -194,10 +194,11 @@ def rows_for(found, now, mode, limit, companies):
 
 def list_news(symbols="", mode="top", feeds="all", hours=""):
     """News about the listed companies, in the shape of /x/news plus matched_symbols, match_kind, coverage, partial, window_hours."""
-    asked = [s for s in C._syms(symbols, 500) if _SYMBOL.fullmatch(s)]
+    given = C._syms(symbols, 500)
+    asked = [s for s in given[:MAX_SYMBOLS] if _SYMBOL.fullmatch(s)]
     if not asked:
         raise C.CompositeError("This list has no symbols the news can follow.", kind="input")
-    listed = subjects(asked[:MAX_SYMBOLS])
+    listed = subjects(asked)
     if not listed:
         return {"results": [], "order": "rank", "subject": "My list", "empty": "This list holds only indices or currencies. Choose a subject to read their news.",
                 "as_of_na": news.NO_HEADLINES}
@@ -245,9 +246,9 @@ def list_news(symbols="", mode="top", feeds="all", hours=""):
     out = {"results": rows, "order": "time" if mode == "monitor" else "rank", "subject": "My list",
            "sources": news._sources(used, types.SimpleNamespace(queries=queries), rows),
            "window_hours": win, "partial": bool(missing),
-           "coverage": {"symbols": len(asked), "followed": len(listed), "own_feeds": len(own), "waiting": waiting,
-                        "with_news": len({s for r in rows for s in r["matched_symbols"]}), "over_limit": max(0, len(asked) - MAX_SYMBOLS),
-                        "without_news_source": [s for s in asked[:MAX_SYMBOLS] if s not in {k for k, _ in listed}]}}
+           "coverage": {"symbols": len(given), "followed": len(listed), "own_feeds": len(own), "waiting": waiting,
+                        "with_news": len({s for r in rows for s in r["matched_symbols"]}), "over_limit": max(0, len(given) - MAX_SYMBOLS),
+                        "without_news_source": [s for s in given[:MAX_SYMBOLS] if s not in {k for k, _ in listed}]}}
     if not rows:
         out["empty"] = f"No news about the companies on this list in the last {f'{win:.0f} h' if win < 72 else f'{win / 24:.0f} days'}."
         out["as_of_na"] = news.NO_HEADLINES

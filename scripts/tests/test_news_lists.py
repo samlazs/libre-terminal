@@ -181,6 +181,20 @@ check(out["partial"] and "Yahoo Finance company news" in out["notes"][0], "a fai
 out, calls = ask("AAPL", own={"AAPL": [story("AAPL results beat estimates")]})
 check(calls["yahoo"] == ["AAPL"] and not out["partial"] and len(out["results"]) == 1, "and asked again at once")
 
+# ---- a company named with ordinary words, and a symbol the news cannot follow
+fresh()
+PLAIN = {"WM": "Waste Management, Inc.", "QUBT": "Quantum Computing Inc.", "FSLR": "First Solar, Inc.", "TOST": "Toast, Inc.", "STLD": "Steel Dynamics, Inc.", "HD": "The Home Depot, Inc."}
+true = {"Waste Management raises its dividend": ["WM"], "FIRST SOLAR CUTS ITS FORECAST": ["FSLR"], "Quantum Computing Inc. to raise $50 million": ["QUBT"], "Toast shares jump after results": ["TOST"],
+        "Steel Dynamics lifts its guidance": ["STLD"], "Home Depot trims its outlook": ["HD"]}
+false = ["Cities rethink waste management as landfills fill", "Ottawa pledges $200-million to keep quantum computing companies in Canada", "Quantum Computing Stocks Slide",
+         "Where to see the first solar eclipse of 2027", "Toast to the new year", "Steel tariffs rise again"]
+with patch.dict(NAMES, PLAIN):
+    out, _ = ask(",".join([*PLAIN, "YIELD:US10Y"]), [story(t) for t in [*true, *false]], mode="monitor")
+check(titles(out) == true, f"a name of ordinary words needs its capitals or a company word: {titles(out)}")
+check(out["coverage"]["symbols"] == 7 and out["coverage"]["without_news_source"] == ["YIELD:US10Y"], "a symbol the news cannot follow is named, not dropped")
+out, _ = ask(",".join(["YIELD:US10Y", *(f"A{n}" for n in range(30))]))
+check(out["coverage"]["over_limit"] == 6 and out["coverage"]["symbols"] == 31 and out["coverage"]["followed"] == 24, "and counts towards the first 25")
+
 # ---- the monitor reads official feeds over a week, as the card does without a list; the sources name the search behind a kept answer
 fresh()
 filed = {"AAPL": [story("Apple files Form 8-K: results of operations", tier=1, hours_ago=100, publisher="SEC", feed="sec_8k")]}
