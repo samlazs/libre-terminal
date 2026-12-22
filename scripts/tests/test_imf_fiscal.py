@@ -19,11 +19,19 @@ DATA = {
     ("DEU", "debt"): ("2025", {2024: 61.405604, 2025: 62.658294, 2026: 64.564421}),
     ("JPN", "debt"): ("2024", {2023: 220.078316, 2024: 213.588773, 2025: 204.775338, 2026: 199.369134}),
     ("IND", "debt"): ("FY2024/25", {2023: 84.7, 2024: 84.805205, 2025: 84.260729, 2026: 83.079461}),
+    ("PAK", "debt"): ("FY2025/26", {2024: 70.1, 2025: 70.6, 2026: 68.4, 2027: 66.0}),
+    ("SYR", "debt"): ("2009", {2008: 37.3, 2009: 31.2, 2010: 30.0}),
+    ("ERI", "debt"): ("2019", {2018: 185.6, 2019: 189.3}),
     ("ECU", "debt"): ("2025", {2024: 54.1, 2025: 52.9}),
     ("USA", "balance"): ("2025", {2024: -7.815748, 2025: -7.05768, 2026: -8.544444, 2031: -8.383971}),
     ("JPN", "balance"): ("2024", {2024: -1.656744, 2025: -0.709152}),
     ("G163", "balance"): ("2025", {2025: -3.002095, 2026: -3.592984}),
 }
+
+MAPPED = "Reporting in calendar year: No, Fiscal year data are mapped to calendar year as follows: "
+NOTES = {"IND": MAPPED + "FY(t/t+1) = CY(t). Other notes.", "PAK": MAPPED + "FY(t-1/t) = CY(t). Other notes.",
+         "ZAF": "0.75*FY(t/t+1)+0.25*FY(t-1/t)=CY(t) given that a fiscal year starts in April and ends in March",
+         "SGP": MAPPED + "CY(t) = 0.25*FY(t-1/t) + 0.75*FY(t/t+1)", "AFG": "Solar year data are mapped to calendar year such that SY(t/t+1)=CY(t)"}
 
 
 def weo(data=DATA, updated="2026-10-13T02:00:00Z", pad=True, scale="0", freq="A"):
@@ -33,7 +41,8 @@ def weo(data=DATA, updated="2026-10-13T02:00:00Z", pad=True, scale="0", freq="A"
     out = [f'<?xml version="1.0" encoding="UTF-8"?><message:StructureSpecificData {NS}><message:Header/><message:DataSet UPDATE_DATE="{updated}">']
     for (iso, kind), (label, points) in data.items():
         key = f'COUNTRY="{iso}" INDICATOR="{CODE.get(kind, kind)}"'
-        out.append(f'<Group {key}' + (f' LATEST_ACTUAL_ANNUAL_DATA="{label}"' if label else "") + "/>")
+        out.append(f'<Group {key}' + (f' LATEST_ACTUAL_ANNUAL_DATA="{label}"' if label else "")
+                   + (f' METHODOLOGY_NOTES="{NOTES[iso]}"' if iso in NOTES else "") + "/>")
         out.append(f'<Series {key} FREQUENCY="{freq}" SCALE="{scale}">' + "".join(f'<Obs TIME_PERIOD="{y}" OBS_VALUE="{v}"/>' for y, v in points.items()) + "</Series>")
     return ("".join(out) + "</message:DataSet></message:StructureSpecificData>").encode()
 
@@ -60,6 +69,8 @@ check(c.provider_of(imf.URL) == "imf_weo", "the World Economic Outlook has its o
 check(c.provider_of("https://api.imf.org/external/sdmx/3.0/data/dataflow/IMF.STA/CPI") == "default" and c.provider_of("https://portwatch.imf.org/") == "default",
       "other IMF addresses keep the default one")
 check([imf._last_actual(x) for x in ("2025", "FY2024/25", "", None, "n/a", "2025 (prel.)")] == [2025, 2024, None, None, None, None], "the IMF's year labels")
+check({k: imf._last_actual("FY2024/25", v) for k, v in NOTES.items()} == {"IND": 2024, "PAK": 2025, "ZAF": 2024, "SGP": 2024, "AFG": 2024}
+      and imf._last_actual("2025", NOTES["PAK"]) == 2025, "a split fiscal year sits where the IMF's notes file it; an average of two, in the first")
 
 # ---- debt
 debt, calls, saved = ask({"country": "united_states,germany,japan,india"}, weo())
@@ -76,8 +87,9 @@ check(dashed[0]["y"] == [124.376732, 126.790227, None, None, None, None, 145.032
 check(dashed[0]["hoverinfo"][:2] == ["none", "all"] and all(not t["showlegend"] and t["legendgroup"] == s["legendgroup"] for s, t in zip(solid, dashed)),
       "the joining year is named once, and both parts hide together")
 check(debt["layout"]["shapes"][0]["x0"] == 2025 and debt["layout"]["annotations"][0]["x"] == 2025, "divider at the newest actual year")
-check(debt["notes"] == ["Latest actual year according to the IMF: Japan 2024, India FY2024/25. Later years are dashed.",
-                        "A split fiscal year counts as actual only up to its first calendar year."], "earlier actual years are named")
+check(debt["notes"] == ["Latest actual year older than 2025: Japan 2024, India 2024.", "Fiscal years, actual on this chart: India FY2024/25 to 2024."],
+      "earlier actual years are named")
+check(all(t["connectgaps"] is False for t in debt["data"]) and debt["layout"]["xaxis"]["tickformat"] == "d", "gaps stay open and years have no thousands separator")
 check(debt["summary"][2] == {"country": "Japan", "latest_actual": "2024", "level_year": 2024, "level": 213.588773, "projection_year": 2026, "projection": 199.369134}, "summary")
 check(solid[0]["x"][0] == 2024 and ask({"country": "USA", "range": "MAX"}, weo())[0]["data"][0]["x"][0] == 2014, "the range counts back from the newest actual year")
 check("13 Oct 2026" in debt["convention"] and "Gross debt" in debt["convention"] and debt["units"] == {"level": "pct", "projection": "pct"}
@@ -92,7 +104,19 @@ old, _, _ = ask({"view": "balance", "country": "japan"}, weo())
 check_as_of("imf_fiscal", old, "2024-12-31", "Japan alone: actual data end a year earlier")
 check(old["notes"] == [] and old["layout"]["shapes"][0]["x0"] == 2024, "nothing older to name")
 
+pak, _, _ = ask({"country": "pakistan"}, weo())
+check_as_of("imf_fiscal", pak, "2026-10-13", "a fiscal year filed under 2026 is dated by the edition, not by a day to come")
+check(pak["data"][0]["name"] == "Pakistan  68.4% (2026), 66.0% (2027 proj.)" and pak["data"][0]["x"] == [2024, 2025, 2026] and pak["data"][1]["x"] == [2026, 2027]
+      and pak["notes"] == ["Fiscal years, actual on this chart: Pakistan FY2025/26 to 2026."], "the second year of a fiscal year is not called a projection")
+both, _, _ = ask({"country": "united_states,pakistan"}, weo())
+check(both["data"][0]["x"][-1] == 2025 and both["layout"]["shapes"][0]["x0"] == 2026 and both["notes"][0] == "Latest actual year older than 2026: United States 2025.", "each its own last year")
+
 # ---- coverage
+gone, _, _ = ask({"country": "united_states,syria"}, weo())
+check("Syria: figures end in 2010, before this chart starts. Choose a longer range." in gone["notes"] and len(gone["data"]) == 2, "a line outside the range is explained")
+check(ask({"country": "united_states,eritrea"}, weo())[0]["notes"] == ["Latest actual year older than 2025: Eritrea 2019.",
+                                                                       "No projections in this edition for Eritrea."],
+      "no word of dashes where there are none")
 ends, _, _ = ask({"country": "ecuador"}, weo())
 check(ends["notes"] == ["No projections in this edition for Ecuador."] and "shapes" not in ends["layout"] and len(ends["data"]) == 1
       and ends["data"][0]["name"] == "Ecuador  52.9% (2025)" and ends["summary"][0]["projection"] is None, "an economy without projections")
@@ -103,6 +127,16 @@ unsaid, _, _ = ask({"country": "germany"}, weo({**DATA, ("DEU", "debt"): ("", DA
 check(unsaid["notes"] == ["The IMF does not name the latest actual year of Germany: dashed from 2026."] and unsaid["data"][0]["x"] == [2024, 2025], "no label")
 short, _, saved = ask({"country": "united_states"}, weo(pad=False))
 check(short["status"] == "partial" and saved == 0 and len(short["data"]) == 2, "a file cut short is partial and not kept on disk")
+c.reset_runtime_caches()
+with patch.object(c, "CACHE_DIR", make_tmp_dir()), serve({ROUTE: weo(pad=False)}) as rec:
+    calls = []
+    for age in (0, 61, 601):                     # seconds since the short file came
+        if age:
+            key = ("disk", "imf_fiscal")
+            c._cache[key] = (c._cache[key][0] - (age - 61 * (age > 61)), c._cache[key][1])
+        c.dispatch("imf_fiscal", {"country": "united_states"})
+        calls.append(rec.calls)
+    check(calls == [1, 1, 2], f"a short file is asked again after ten minutes, not after one (requests: {calls})")
 fails({"country": "canada"}, weo(pad=False), "upstream", "a country missing from a short file is the file's fault")
 many, _, _ = ask({"country": ",".join(list(imf.ECONOMIES)[:10])}, weo())
 check(len(many["summary"]) == 8 and "left out: Antigua and Barbuda, Australia." in " ".join(many["notes"]), "at most eight lines, the rest named")

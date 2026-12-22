@@ -64,21 +64,28 @@ def static_sources(name, params=None):
 
 
 # ---------------------------------------------------------------- the file
-def _last_actual(label):
-    """The last year of actual data from the IMF's label: 2025 -> 2025, FY2024/25 -> 2024, anything else None. The IMF does not
-    say which calendar year a split fiscal year is filed under, so only its first one is taken as actual."""
-    m = re.fullmatch(r"(?:FY)?(\d{4})(?:/\d{2})?", str(label or "").strip())
-    return int(m[1]) if m else None
+_SECOND_YEAR = re.compile(r"asfollows:FY\(t-1/t\)=CY\(t\)")
+
+
+def _last_actual(label, notes=""):
+    """The last year of actual data from the IMF's label: 2025 -> 2025, anything unreadable None. A split fiscal year (FY2024/25)
+    is filed under its second year where the IMF's methodology notes say FY(t-1/t) = CY(t), as for Pakistan, else under its first:
+    FY(t/t+1) = CY(t), as for India; an average of two fiscal years (South Africa) is complete only up to the first; and where the
+    notes do not say (Thailand), only the first is certainly actual."""
+    m = re.fullmatch(r"(?:FY)?(\d{4})(/\d{2})?", str(label or "").strip())
+    if not m:
+        return None
+    return int(m[1]) + bool(m[2] and _SECOND_YEAR.search(re.sub(r"\s", "", notes or "")))
 
 
 def _read(text):
-    """{"updated": date, "debt": {code: {"label", "points": [[year, value], ...]}}, "balance": {...}} from the SDMX-ML file."""
+    """{"updated": date, "debt": {code: {"label", "last", "points": [[year, value], ...]}}, "balance": {...}} from the SDMX-ML file."""
     bad = C.CompositeError("The IMF World Economic Outlook file could not be read.", kind="upstream")
     try:
         root = ET.fromstring(text)
         updated = next(e.get("UPDATE_DATE") for e in root if e.tag.endswith("}DataSet"))
         out = {"updated": dt.date.fromisoformat(str(updated)[:10]).isoformat(), "debt": {}, "balance": {}}
-        labels = {(g.get("COUNTRY"), g.get("INDICATOR")): g.get("LATEST_ACTUAL_ANNUAL_DATA") for g in root.iter("Group")}
+        groups = {(g.get("COUNTRY"), g.get("INDICATOR")): g for g in root.iter("Group")}
         for s in root.iter("Series"):
             iso, code = s.get("COUNTRY"), s.get("INDICATOR")
             kind = CODES[code]
@@ -90,7 +97,10 @@ def _read(text):
                 if not re.fullmatch(r"\d{4}", year) or int(year) in points:
                     raise bad
                 points[int(year)] = C.num(o.get("OBS_VALUE"))
-            out[kind][iso] = {"label": labels.get((iso, code)) or "", "points": [[y, v] for y, v in sorted(points.items()) if v is not None]}
+            g = groups.get((iso, code), {})
+            label = g.get("LATEST_ACTUAL_ANNUAL_DATA") or ""
+            out[kind][iso] = {"label": label, "last": _last_actual(label, g.get("METHODOLOGY_NOTES")),
+                              "points": [[y, v] for y, v in sorted(points.items()) if v is not None]}
     except (ET.ParseError, StopIteration, KeyError, ValueError):
         raise bad from None
     for kind in VIEWS:
@@ -188,7 +198,7 @@ def imf_fiscal(country=DEFAULT, view="debt", range="10Y", **_):
     shown, notes = _covered(data[view], asked, view)
     last, unsaid = {}, []
     for iso in shown:
-        last[iso] = _last_actual(data[view][iso]["label"])
+        last[iso] = data[view][iso]["last"]
         if last[iso] is None:
             last[iso] = updated.year - 1
             unsaid.append(iso)
@@ -206,12 +216,15 @@ def imf_fiscal(country=DEFAULT, view="debt", range="10Y", **_):
         if end > last[iso] and len(shown) <= 4:               # many lines: the legend keeps to the actual figure
             text += f", {ahead:{fmt}}% ({end} proj.)"
         points = [p for p in points if first is None or p[0] >= first]
+        if not points:
+            notes.append(f"{name}: figures end in {end}, before this chart starts. Choose a longer range.")
         traces += _lines(name, f"{name}  {text}", points, last[iso], C.PALETTE[i], fmt)
-    older = [f"{ECONOMIES[i]} {data[view][i]['label']}" for i in shown if i not in unsaid and data[view][i]["label"] != str(newest)]
+    older = [f"{ECONOMIES[i]} {last[i]}" for i in shown if i not in unsaid and last[i] < newest]
     if older:
-        notes.append(f"Latest actual year according to the IMF: {', '.join(older)}. Later years are dashed.")
-    if any("/" in data[view][i]["label"] for i in shown):
-        notes.append("A split fiscal year counts as actual only up to its first calendar year.")
+        notes.append(f"Latest actual year older than {newest}: {', '.join(older)}.")
+    split = [f"{ECONOMIES[i]} {data[view][i]['label']} to {last[i]}" for i in shown if "/" in data[view][i]["label"]]
+    if split:
+        notes.append(f"Fiscal years, actual on this chart: {', '.join(split)}.")
     if unsaid:
         notes.append(f"The IMF does not name the latest actual year of {_names(unsaid)}: dashed from {updated.year}.")
     flat = [i for i in shown if data[view][i]["points"][-1][0] <= last[i]]
@@ -229,7 +242,8 @@ def imf_fiscal(country=DEFAULT, view="debt", range="10Y", **_):
     meaning = ("Gross debt of general government, percent of GDP. It is not net of the government's financial assets." if view == "debt" else
                "Net lending (+) or borrowing (-) of general government: revenue minus total spending, percent of GDP; below zero is a deficit.")
     return {"data": traces, "layout": layout, "summary": summary, "units": {"level": "pct", "projection": "pct"}, "notes": notes,
-            "as_of": f"{newest}-12-31", "sources": static_sources("imf_fiscal"),
+            "as_of": min(f"{newest}-12-31", data["updated"]),      # a fiscal year filed under 2026 is over before the calendar year is
+            "sources": static_sources("imf_fiscal"),
             "convention": f"{meaning} Solid: up to the latest year the IMF reports as actual data for the country; dashed: IMF staff estimates and projections. "
                           f"World Economic Outlook, published in April and October; this edition is dated {updated.day} {updated:%b %Y}. The levels of "
                           "government counted (central, state, local, social security) differ by country.",
