@@ -145,27 +145,33 @@ def dealer_transactions(group="credit", range="3Y", today=None, **_):
     def _one(item):
         label, key = item
         try:
-            return label, dict(dealers._series(key))
+            return label, dict(dealers._series(key)), None
         except C.CompositeError as e:
             C.partial_from(e, f"NY Fed {key}")
-            return label, None
+            return label, None, e
 
     with C.cf.ThreadPoolExecutor(max_workers=len(members)) as ex:
         fetched = list(ex.map(_one, members))
-    missing = [label for label, pts in fetched if pts is None]
-    got = [(label, pts) for label, pts in fetched if pts and max(pts) >= start]
+    errors = [e for _, _, e in fetched if e]
+    if len(errors) == len(members):
+        kinds = {C.kind_of(e) for e in errors}                # one shared cause keeps its own kind and message
+        raise errors[0] if len(kinds) == 1 else C.CompositeError(f"The NY Fed's dealer transactions did not answer: {errors[0]}", kind="upstream")
+    missing = [label for label, _, e in fetched if e]
+    got = [(label, pts) for label, pts, _ in fetched if pts and max(pts) >= start]
+    ended = [f"{label} (last {max(pts)})" for label, pts, _ in fetched if pts and max(pts) < start]
     if not got:
-        raise C.CompositeError(f"The NY Fed sent no transactions in {title} since {start or '2013'}.", kind="upstream")
+        raise C.CompositeError(f"The NY Fed has no transactions in {title} since {start}.", kind="not_covered")
     # Every member is drawn on the same weeks: one the NY Fed withholds in a member ("*") is a gap, never a line across it
     weeks = sorted({d for _, pts in got for d in pts if d >= start})
-    summary, traces = {}, []
+    summary, traces, held = {}, [], []
     for i, (label, _) in enumerate(members):
         pts = next((p for k, p in got if k == label), None)
         if pts is None:
             continue
         key = label.lower().replace(",", "").replace("-", "_").replace(" ", "_")
         newest = max(pts)
-        year = [v for d, v in pts.items() if d > C.minus_months(dt.date.fromisoformat(newest), 12).isoformat()]
+        since = (dt.date.fromisoformat(newest) - dt.timedelta(weeks=52)).isoformat()
+        year = [v for d, v in pts.items() if d > since]                   # the 52 weeks up to and with the newest one
         summary[key], summary[key + "_avg_52w"] = pts[newest], round(sum(year) / len(year), 3)
         x, y = [], []
         for d in weeks:
@@ -175,6 +181,9 @@ def dealer_transactions(group="credit", range="3Y", today=None, **_):
             if d >= min(pts):
                 x.append(d)
                 y.append(pts.get(d))
+        blank = [d for d in weeks if min(pts) <= d < newest and d not in pts]
+        if blank:
+            held.append(f"{label} {', '.join(blank)}" if len(blank) <= 3 else f"{label} {len(blank)} weeks (last {blank[-1]})")
         traces.append({"type": "scatter", "mode": "lines", "name": f"{label}  ${pts[newest]:,.1f}bn", "x": x, "y": y, "connectgaps": False,
                        "line": {"width": 1.8, "color": C.PALETTE[i]}, "hovertemplate": "$%{y:,.2f} bn<extra>" + label + "</extra>"})
     as_of = max(max(pts) for _, pts in got)
@@ -189,7 +198,12 @@ def dealer_transactions(group="credit", range="3Y", today=None, **_):
         notes.append("Cash trades settle once; a dollar roll sells one settlement month and buys a later one, a financing trade. The lines are "
                      "separate volumes, never added up.")
         if weeks[0] < SPLIT:
-            notes.append("Before 5 January 2022 the form had no line for specified pools: the TBA lines include them, and break there.")
+            notes.append("Before 5 January 2022 the form had no line for specified pools: the TBA lines include them, and break there. Dollar rolls "
+                         "of specified pools, small and often withheld since, are not drawn.")
+    if held:
+        notes.append("Left blank where the NY Fed withholds the week: " + "; ".join(held) + ".")
+    if ended:
+        notes.append("Nothing in this range from: " + ", ".join(ended) + ".")
     older = [f"{label} to {max(pts)}" for label, pts in got if max(pts) < as_of]
     if older:
         notes.append("Latest week withheld or not in yet: " + ", ".join(older) + ".")

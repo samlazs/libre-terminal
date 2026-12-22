@@ -1,5 +1,5 @@
 """The credit cycle (Fed GZ spread and excess bond premium) and weekly dealer transactions in securitized products
-(terminal/composite/credit/cycle_flows.py), offline, on months and weeks copied from the published files."""
+(terminal/composite/credit/cycle_flows.py), offline. The Fed months are the published ones except November 2025 (round figures); dealer weeks mix published and made-up values."""
 
 import re
 from unittest.mock import patch
@@ -96,9 +96,10 @@ check_as_of("dealer_transactions", out, "2026-12-09", "credit products")
 check(tr["ABS"]["x"] == ["2026-11-25", "2026-12-02", "2026-12-09"] and tr["ABS"]["y"] == [6.774, None, 3.984] and tr["ABS"]["name"] == "ABS  $4.0bn",
       "ABS $3,984 mn = $3.984 bn; the withheld week is a gap, not a line across it")
 check(tr["Non-agency RMBS"]["y"] == [3.461, 0.521, 2.556] and tr["Non-agency CMBS"]["y"] == [0.672, 1.0, None], "a member a week behind ends a week earlier")
+check(any("withholds the week: ABS 2026-12-02." in n for n in out["notes"]), f"the withheld week is said ({out['notes']})")
 check(any("Non-agency CMBS to 2026-12-02" in n for n in out["notes"]) and any("counts twice" in n for n in out["notes"]), "the notes name it, and say volumes are gross")
-# ABS over the year to 9 December 2026, the withheld week left out: (9.000 + 6.774 + 3.984) / 3 = 6.586
-check(out["summary"]["abs"] == 3.984 and out["summary"]["abs_avg_52w"] == 6.586, f"52-week average ({out['summary']})")
+# 52 weeks up to 9 December 2026 start with 17 December 2025: 10 December 2025 is the 53rd. (6.774 + 3.984) / 2 = 5.379
+check(out["summary"]["abs"] == 3.984 and out["summary"]["abs_avg_52w"] == 5.379, f"52-week average ({out['summary']})")
 check(set(out["units"].values()) == {"usd_bn"} and out["layout"]["shapes"] == [] and out["controls"]["range"] == "1Y", "USD bn, no form change inside a year")
 
 out, tr = trades(group="tba", range="10Y")
@@ -113,11 +114,17 @@ check(None not in tr["TBA cash"]["y"] and not any("Before 5 January 2022" in n f
 
 out, tr = trades(down=("PDTRMBSNA-R",), range="1Y")
 check(out["status"] == "partial" and "Non-agency RMBS" not in tr and any("Non-agency RMBS" in n for n in out["notes"]), "one series down: partial and named")
-try:
-    trades(down=tuple(PD), range="1Y")
-    check(False, "every series down must fail")
-except c.CompositeError as e:
-    check(e.kind == "upstream", "every series down: upstream")
+for kind in ("upstream", "timeout", "rate_limited", "unavailable"):
+    c.reset_runtime_caches()
+    with patch.object(c, "CACHE_DIR", make_tmp_dir()), patch.object(c, "fetch", side_effect=c.CompositeError(f"NY Fed: {kind}", kind=kind)):
+        try:
+            c.dispatch("dealer_transactions", {"today": TODAY})
+            check(False, "every series down must fail")
+        except c.CompositeError as e:
+            check(e.kind == kind and "sent no" not in str(e), f"every series down for one reason: {kind} ({e.kind}: {e})")
+with patch.dict(PD, {"PDTRAB-TOT": {"2020-03-18": "4435"}}):
+    out, tr = trades(range="1Y")
+    check("ABS" not in tr and any("Nothing in this range from: ABS (last 2020-03-18)" in n for n in out["notes"]), "a series that ended is named")
 refused("dealer_transactions", {"group": "corporates"}, "input")
 refused("dealer_transactions", {"range": "2W"}, "input")
 
