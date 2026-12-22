@@ -360,7 +360,7 @@ def select(sym, profiles, pool, caps=None, residuals=None, *, limit=10):
         # Investors also watch unrelated names together, so across industries a one-way link needs returns that do not deny it.
         linked = watched and (same or residual is None or "reverse_score" in edge)
         moves = linked or residuals is None or (residual or 0) >= .4
-        apart = not watched and residual is not None and residual < .25
+        apart = not linked and residual is not None and residual < .25
         # Measured returns that go their own way contradict generic wording (cloud, data, platform): the text must then be close.
         business = (similarity or 0) >= (.10 if moves or classification == 1.0 else .22 if apart else .15)
         # A specific industry label stands on its own. Under a broad one, generic wording and returns shared by a whole

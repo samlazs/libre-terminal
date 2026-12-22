@@ -448,6 +448,80 @@ for what, answer, want in (("a delisted symbol", {"chart": {"result": [{"meta": 
     with patch.object(C, "fetch", side_effect=[answer]):
         check(CM._last_trade("GONE") == want, f"last trade: {what}")
 
+# The whole card under its 25 s budget: how long each source may take, so that one that hangs leaves time for the table.
+fresh()
+CM._METRICS.clear()
+allowed = {}
+
+
+def timed(name, value):
+    allowed[name] = max(allowed.get(name, 0), C.time_left(25))
+    return value
+
+
+def timed_api(base, path, **kw):
+    if path == "equity/fundamental/metrics":
+        return timed("table", [dict(symbol=s, currency="USD", market_cap=4e10) for s in kw["symbol"].split(",")])
+    name = "candidate profiles" if path == "equity/profile" and kw["symbol"] != "TTWO" else "discovery"
+    return timed(name, backend(base, path, **kw))
+
+
+with patch.object(C, "api", side_effect=timed_api), \
+     patch.object(CM, "_rates", side_effect=lambda c: timed(f"rates {sum(k.startswith('rates') for k in allowed)}", {"USD": 1.0})), \
+     patch.object(C, "history", side_effect=lambda *a: timed("prices", walk)), patch.object(C, "_yahoo_recs", side_effect=lambda s: timed("discovery", noise)), \
+     patch.object(C, "fetch", side_effect=lambda *a, **k: timed("filings", {"hits": {"hits": [], "total": 0}})), \
+     patch.object(SE, "_tickers", return_value=mapping), patch.object(C, "_meta", return_value={}):
+    token = CM.contract.set_deadline(25 + CM.contract.DEADLINE_RESERVE_S)
+    try:
+        card = CM.comps("TTWO")
+    finally:
+        CM.contract._DEADLINE.reset(token)
+limits = {"discovery": (9, 11.25), "candidate profiles": (15, 17), "rates 0": (9, 11.25), "rates 1": (3, 5), "prices": (3, 5), "filings": (3, 5), "table": (23, 25)}
+check(set(allowed) == set(limits) and all(lo < allowed[k] <= hi + .01 for k, (lo, hi) in limits.items()) and card["peers"],
+      f"every source is limited, the table is not ({ {k: round(v, 1) for k, v in allowed.items()} })")
+CM._METRICS.clear()
+fresh()
+
+# The message tells an outage from a company without peers.
+with patch.object(CM, "_filings", return_value={}), patch.object(C, "history", return_value=walk):
+    def limited(base, path, **kw):
+        if path != "equity/profile":
+            raise C.CompositeError("Too Many Requests")
+        return backend(base, path, **kw)
+    for api, recs, says in ((limited, noise, "no answer from Yahoo Finance"), (lambda base, path, **kw: backend(base, path, **kw) if path == "equity/profile" else
+                            [line("TTWO")] if path == "equity/screener" else [{"symbol": "TTWO"}], [rec("TTWO")], "No peers found for TTWO")):
+        fresh()
+        with patch.object(C, "api", side_effect=api), patch.object(C, "_yahoo_recs", side_effect=lambda s: recs):
+            try:
+                said = str(CM._peer_reasons("TTWO"))
+            except C.CompositeError as e:
+                said = str(e)
+        check(says in said and "eers on the card" in said, f"message: {says} ({said})")
+
+    # Gaps close only beside a company that answers in full, and only for a day.
+    for other, complete in ((True, True), (False, False)):
+        fresh()
+        seen = []
+
+        def shaky(base, path, **kw):
+            seen.append(kw["symbol"])
+            return [r for r in backend(base, path, **kw) if r["symbol"] != "RBLX" and (other or len(seen) == 1)]
+        with patch.object(C, "api", side_effect=shaky), patch.object(C, "cached_disk", side_effect=lambda key, ttl, run: (ttl, run())) as disk:
+            ttl_and = C._collect(lambda: C._profiles(["RBLX", "EA", "NTES"], ("RBLX", "EA")))
+        kept = ttl_and.value if isinstance(ttl_and, C.Partial) else ttl_and
+        check(isinstance(ttl_and, C.Partial) != complete and kept[0] == 86400 and disk.call_args.args[0].startswith("prof_v3_") and len(seen) == 2,
+              f"control company {'answers' if other else 'fails too'}: {'complete for a day' if complete else 'partial'}")
+fresh()
+with patch.object(C, "api", return_value=[]):
+    check(CM._screen(CM.SOFTWARE[1], "de", False) == [], "no company of a sister label")
+    try:
+        CM._screen(CM.SOFTWARE[1], "de")
+    except C.CompositeError:
+        check(True, "an empty sister label is not reused as the answer for a company of that label")
+    else:
+        check(False, "an empty sister label is not reused as the answer for a company of that label")
+fresh()
+
 # Yahoo splits software over two labels, and a home listing borrows the co-watch list of its own U.S. line.
 fx_all = {"USD": 1, "EUR": 1.2}
 two = {CM.SOFTWARE[0]: [dict(symbol="SAP", name="SAP SE", market_cap=2e11, currency="USD", price=200, volume=1e6),

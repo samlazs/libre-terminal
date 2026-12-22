@@ -34,7 +34,7 @@ _PROFILES: OrderedDict = OrderedDict()                # symbol -> (time fetched,
 
 
 def _profiles(symbols, labelled=()):
-    """Yahoo business, issuer identity and financial profile by symbol. Cache complete batches for a week.
+    """Yahoo business, issuer identity and financial profile by symbol. Cache complete batches for a week, pools for a day.
 
     When its company module fails, Yahoo still answers with a name and a cap but no industry. Such a row is not kept, and
     counts as missing for `labelled` symbols, known to have an industry, and for a symbol asked for alone. Yahoo never
@@ -93,7 +93,8 @@ def _profiles(symbols, labelled=()):
         if gaps:
             C.note_partial(["Yahoo Finance company profiles"])
         return out
-    return C.cached_disk(C.disk_name("prof_v3_", ",".join(symbols)), 7 * 86400, run)
+    # One reply that works for another company can still have lost a candidate: a candidate pool is kept for a day only.
+    return C.cached_disk(C.disk_name("prof_v3_", ",".join(symbols) + ("|pool" if labelled else "")), (1 if labelled else 7) * 86400, run)
 
 
 def _yahoo_recs(sym):
@@ -297,7 +298,7 @@ def _screen(industry, region, expected=True):
         if not rows and expected:
             raise C.CompositeError(f"Yahoo Finance returned no {industry} companies.")
         return rows
-    return C.cached_disk(C.disk_name("peer_screen_", f"{industry}|{region}"), 86400, run)
+    return C.cached_disk(C.disk_name("peer_screen_", f"{industry}|{region}" + ("" if expected else "|any")), 86400, run)
 
 
 def _screened(sym, subject):
@@ -367,7 +368,8 @@ def _peer_reasons(sym):
                      else _stage(8, C._profiles, pool))
         profiles = {**{s: p for s, p in (described or {}).items() if s not in screen or p.get("industry")}, sym: subj}
         profiles = {**{s: p for s, p in screen.items() if s in pool}, **profiles}
-        fx = _rates({p.get("currency") for p in profiles.values() if p.get("market_cap")})
+        fx = _optional("FX rates (Yahoo Finance)", 8, _rates,
+                       {p.get("currency") for p in profiles.values() if p.get("market_cap")}) or {"USD": 1.0}
         caps = {s: cap for s, p in profiles.items() if (cap := _cap_usd(p.get("market_cap"), p.get("currency"), fx))}
         shortlist = peer_selection.select(sym, profiles, pool, caps=caps, limit=24)
         reasons = {}
@@ -379,8 +381,9 @@ def _peer_reasons(sym):
                 if s in reasons:
                     reasons[s]["reason"] += f"; last traded {last}, figures from then"
         if not reasons:
-            if not described:                             # an outage, not a company without peers
-                raise C.CompositeError("Yahoo Finance returned no company profiles.")
+            if missing := C._PARTIAL_NOTES.get():         # an outage, not a company without peers
+                raise C.CompositeError(f"No peers for {sym} yet: no answer from {', '.join(missing)}. Try again, or press Peers "
+                                       "on the card to type them.")
             raise C.CompositeError(f"No peers found for {sym}. Press Peers on the card to type them.")
         return reasons
     return _complete_day(C.disk_name("peer_reasons_v3_", sym), run)
