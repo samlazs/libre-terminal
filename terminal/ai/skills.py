@@ -69,14 +69,14 @@ _CALL = _any(r"transcripts?", r"(?:earnings|conference|results)\s+calls?", r"cal
              r"(?:quarter|q[1-4]|latest|last|prior|previous|recent|two)(?:'s)?\s+calls?", r"management(?:'s)?\s+(?:tone|sound(?:ed|s)?)")
 _PAIRS = ((_any(r"q\s?&\s?a"), _any(r"analysts?", "earnings", "call", "session")), (_any(r"analysts?"), _any(r"push(?:ed|ing)?\s?back")))
 # What else a "call" is: a date in the calendar, a central bank's press conference, an option. Each gives way to words said on a company's call.
-_DATE = _any(r"when(?:'s|\s+(?:is|are|was|were|will|does|do|did))", r"(?:what|which)\s+(?:time|date|day|companies)", r"how\s+(?:soon|many\s+days)", "calendar", r"scheduled?",
-             "tomorrow", r"next\s+week", "upcoming", r"next\s+(?:\S+\s+){0,2}(?:earnings|conference|results)", r"(?:call|earnings)\s+(?:date|time)s?", r"dates?\s+(?:of|for)")
+_DATE = _any(r"when(?:'s|\s+(?:is|are|was|were|will|does|do|did))", r"(?:what|which)\s+(?:time|date|day|companies)", r"how\s+(?:soon|long|many\s+days)", "yet", "calendar", r"scheduled?",
+             "tomorrow", r"next\s+(?:week|month)", "upcoming", r"next\s+(?:\S+\s+){0,2}(?:earnings|conference|results)", r"(?:call|earnings)\s+(?:date|time)s?", r"dates?\s+(?:of|for)")
 _NEAR = _any("today", "tonight", r"this\s+(?:week|month)")
-_BANK = _any("fomc", "fed", r"federal\s+reserve", "ecb", "boe", "boj", r"central\s+banks?", r"bank\s+of\s+(?:england|japan|canada)", "powell", "lagarde", "bailey", "ueda")
-_OPTION = _any(r"options?", "gamma", r"puts?\s+(?:and|or|vs\.?)\s+calls?", r"calls?\s+(?:and|or|vs\.?)\s+puts?", r"open\s+interest", r"implied\s+vol(?:atility)?",
+_BANK = _any("fomc", "fed", r"federal\s+reserve", "ecb", "boe", "boj", r"central\s+banks?", r"bank\s+of\s+(?:england|japan|canada)", "powell", "lagarde", "bailey", "ueda", "rba", "rbnz", "snb", "riksbank", r"reserve\s+bank")
+_OPTION = _any(r"options?", "gamma", r"puts?\s+(?:and|or|vs\.?)\s+calls?", r"calls?\s+(?:and|or|vs\.?)\s+puts?", r"(?:buy|sell)(?:ing)?\s+calls?", r"open\s+interest", r"implied\s+vol(?:atility)?",
                r"calls?\s+(?:prices?|volume|premiums?|side|spreads?|strikes?)", r"\d+\s+strikes?", r"strikes?\s+(?:prices?|(?:of|at)\s+\$?\d+)", r"(?:the|\d+)\s+delta\s+(?:of|on|for)")
-_SPOKEN = _any("say", "says", "said", r"transcripts?", r"mention(?:s|ed)?", r"discuss(?:es|ed)?", "commentary", "asked", r"answer(?:s|ed)?")
-_ABOUT = _any(r"compar(?:e|ed|ing|ison)", r"summar(?:y|i[sz]e)", "tone", "guidance", r"takeaways?", "highlights", "happened")
+_SPOKEN = _any("say", "says", "said", r"transcripts?", r"mention(?:s|ed)?", r"discuss(?:es|ed)?", "commentary", r"ask(?:s|ed)?", r"answer(?:s|ed)?", r"talk(?:s|ed)?", r"emphasi[sz]ed?")
+_ABOUT = _any(r"compar(?:e|ed|ing|ison)", r"summar(?:y|i[sz]e)", "tone", "guidance", r"takeaways?", "highlights", "happened", "recap", r"key\s+points")
 _COMPANY_CALL = _any(r"(?:earnings|conference|results)\s+calls?", r"(?:earnings|call)\s+transcripts?", r"on\s+the\s+call",
                      r"(?:quarter|q[1-4]|latest|last|prior|previous|recent|two|today)(?:'s)?\s+calls?")
 
@@ -110,6 +110,12 @@ _RULES: tuple[tuple[str, re.Pattern | None, frozenset[str]], ...] = (
 _FILING = re.compile(r"\b(?:8-?k|10-?[kq]|filings?|exhibit|md&a|mda|risk\s+factors?)\b", re.I)
 
 
+def _elsewhere(msg: str) -> bool:
+    """Beside a tagged call: a question on a filing or on a date, not on that call."""
+    near = _NEAR.search(msg) and not (_SPOKEN.search(msg) or _ABOUT.search(msg))
+    return bool(near or _FILING.search(msg) or _DATE.search(msg) or re.search(r"\bdates?\b", msg, re.I))
+
+
 def match_playbook(message: str, context: dict | None = None) -> tuple[str, str] | None:
     """Deterministically match at most one playbook from message keywords or tagged card views, else None."""
     msg = (message or "").strip()
@@ -120,7 +126,7 @@ def match_playbook(message: str, context: dict | None = None) -> tuple[str, str]
                 views.add(str(c["view"]))
     for name, pat, card_views in _RULES:
         if msg and (pat.search(msg) if pat else _about_call(msg)):
-            if name == "earnings_filings" and "earnings_transcript" in views and not (_FILING.search(msg) or _DATE.search(msg) or re.search(r"\bdates?\b", msg, re.I)):
+            if name == "earnings_filings" and "earnings_transcript" in views and not _elsewhere(msg):
                 name = "earnings_calls"          # "what about guidance?" beside a tagged call is about that call
             return name, PLAYBOOKS[name]
     for name, _pat, card_views in _RULES:

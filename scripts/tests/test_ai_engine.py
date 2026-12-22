@@ -1564,7 +1564,8 @@ CALL_ASKED = ("What changed between Apple's last two earnings calls?", "Compare 
               "Did management sound more cautious than last quarter?", "Compare guidance on MU's latest call with the prior quarter's call", "Summarize the Q&A of the call",
               "What did JPMorgan's CFO say about the Fed on the earnings call?", "Summarize what the Tesla earnings call said about stock options", "What did they say on the last earnings call about the upcoming launch?",
               "What changed between Delta's last two earnings calls?", "Ford earnings call: impact of the strike?", "What did they say about the strike at Boeing on the earnings call?", "What did Jamie Dimon say about the Fed on the last call?", "Key takeaways from today's earnings call",
-              "What did Cboe say about implied volatility on the earnings call?", "What did they say about call volume on the earnings call?", "What happened on Nike's earnings call today?")
+              "What did Cboe say about implied volatility on the earnings call?", "What did they say about call volume on the earnings call?", "What happened on Nike's earnings call today?",
+              "Recap Nike's earnings call today", "What questions did analysts ask on the earnings call today?", "Did Coinbase talk about options trading on the earnings call?", "What did management emphasize on today's earnings call?")
 for asked in CALL_ASKED:
     check((skills.match_playbook(asked) or (None,))[0] == "earnings_calls", f"playbook matches earnings_calls: {asked}")
 for asked, want in (("When is the next earnings call of AAPL?", "earnings_filings"), ("What time is Apple's earnings call today?", "earnings_filings"), ("Price a SPY call option", None),
@@ -1573,12 +1574,14 @@ for asked, want in (("When is the next earnings call of AAPL?", "earnings_filing
                     ("Summarize the 10-K", "earnings_filings"), ("Margin call rules", None),
                     ("What changed in AAPL options after the earnings call?", "earnings_filings"), ("What day is Nvidia's earnings call?", "earnings_filings"), ("AAPL earnings call date", "earnings_filings"), ("What is the date of Apple's earnings call?", "earnings_filings"),
                     ("When was Apple's last earnings call?", "earnings_filings"), ("Does Apple have an earnings call this month?", "earnings_filings"), ("Next Tesla earnings call", "earnings_filings"), ("Earnings calls tonight", "earnings_filings"),
+                    ("How long until Apple's earnings call?", "earnings_filings"), ("List earnings calls for next month", "earnings_filings"), ("Did Apple have its earnings call yet?", "earnings_filings"),
+                    ("Should I buy calls before the earnings call?", "earnings_filings"), ("RBA press conference transcript", None),
                     ("Compare AAPL call prices before and after the earnings call", "earnings_filings"),
                     ("Earnings calls today", "earnings_filings"), ("Bank of England press conference transcript", None), ("Summarize Powell's prepared remarks", None), ("What is the last call price on AAPL 200?", None)):
     check((skills.match_playbook(asked) or (None,))[0] == want, f"not earnings_calls: {asked} ({(skills.match_playbook(asked) or (None,))[0]})")
 TAGGED_CALL = {"cards": [{"view": "earnings_transcript"}]}
 check(skills.match_playbook("Did they update guidance today?", TAGGED_CALL)[0] == skills.match_playbook("Summarize guidance changes", TAGGED_CALL)[0] == "earnings_calls" and skills.match_playbook("Summarize the 8-K guidance", TAGGED_CALL)[0] == "earnings_filings"
-      and skills.match_playbook("When is the next earnings date?", TAGGED_CALL)[0] == skills.match_playbook("Earnings date?", TAGGED_CALL)[0] == "earnings_filings",
+      and skills.match_playbook("When is the next earnings date?", TAGGED_CALL)[0] == skills.match_playbook("Earnings date?", TAGGED_CALL)[0] == skills.match_playbook("Any earnings calls today?", TAGGED_CALL)[0] == "earnings_filings",
       "guidance beside a tagged call is that call's, a filing or a date is not")
 for piece in ("q&a ", "call ", "analysts ", "what ", "last  "):       # the longest message taken: a step per word, not per pair of words
     began = time.perf_counter()
