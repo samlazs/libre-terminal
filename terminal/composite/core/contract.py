@@ -61,9 +61,9 @@ COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair"
 # COLUMNS[view] = {column: (unit, convention)}: what every number column of a view's rows holds, declared by hand from the
 # code that produces it (never inferred from a name or a value). unit is one of UNITS; convention is a short text (scale,
 # basis, quote convention) or None. scripts/tests/test_units.py holds every number column of every /x/* table to it.
-UNITS = ("tonnes_per_day", "pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text")
+UNITS = ("tonnes_per_day", "mn_tonnes", "pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text")
 UNIT_MEANING = {
-    "tonnes_per_day": "metric tonnes per day",
+    "tonnes_per_day": "metric tonnes per day", "mn_tonnes": "millions of metric tonnes",
     "pct": "percent (5 = 5%)", "fraction": "fraction (0.05 = 5%)", "bp": "basis points", "x": "a multiple (times)",
     "usd": "U.S. dollars", "usd_bn": "billions of U.S. dollars", "ccy": "the currency the answer or the row names",
     "ccy_bn": "billions of the currency the answer or the row names", "index": "a level or a dimensionless number",
@@ -360,6 +360,18 @@ COLUMNS["fx_carry"] = {
     "days": ("days", "from the pair's spot date to the forward's date, median trade"),
     "trades": ("count", "distinct trades of the term"),
 }
+_STU = "ending stocks / use of the marketing year; use = consumption + exports for a country, consumption alone for the world"
+COLUMNS["crop_stocks_use"] = {"marketing_year": ("text", "marketing year, 2026/27"), **{k: ("pct", _STU) for k in (
+    "world", "ex_china", "china", "us", "brazil", "argentina", "ukraine", "eu", "russia", "canada", "australia")}}
+COLUMNS["crop_balances"] = {
+    **{k: ("mn_tonnes", f"{k} of the marketing year") for k in ("production", "consumption", "exports")}, "stocks": ("mn_tonnes", "at the end of the marketing year"),
+    "stocks_to_use": ("pct", _STU), "last_year": ("pct", "the same ratio a marketing year before"), "avg_5y": ("pct", "average ratio of the five marketing years before"),
+    "chg": ("pct", "stocks_to_use minus last_year, percentage points"), "vs_avg": ("pct", "stocks_to_use minus avg_5y, percentage points"),
+    "stocks_share": ("pct", "share of the world's ending stocks"),
+}
+_FAO = "FAO index, 2014-2016 = 100, nominal U.S. dollars"
+COLUMNS["food_price_index"] = {"month": ("date", "month of the index"), **{k: ("index", _FAO) for k in ("food", "cereals", "oils", "meat", "dairy", "sugar")},
+                               "food_mom": ("pct", "all food, change over one month"), "food_yoy": ("pct", "all food, change over twelve months")}
 _WEEKLY = "in the row's unit (million barrels, or percentage points of capacity)"
 COLUMNS["oil_scorecard"] = {
     "level": ("index", "latest week, million barrels or percent of capacity (the row's unit)"), "avg_5y": ("index", "average of the same week in the five years before, in the row's unit"),

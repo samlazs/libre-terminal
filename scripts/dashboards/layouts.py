@@ -543,7 +543,8 @@ DASHBOARDS = [
                            [W("cftc/cot_index", 24, 16, params={"asset_class": "soft_commodities"}, title="COT positioning index: agriculture and softs"),
                             W("cftc/cot", 16, 16, params={"code": "002602"}, title="Commitments of Traders report (corn)")]],
           auto=[X("disagg_positions", 40, 11, group="agri"), X("cot_history", 40, 18, code="002602")]),
-        T("Supply & Demand", auto=["commodity/psd_data", "commodity/psd_report", "usda/bell_report", "usda/report_calendar", "usda/publication_documents", "usda/ers_chart", "commodity/weather_bulletins_download"]),
+        T("Supply & Demand", auto=["commodity/psd_data", "commodity/psd_report", "usda/bell_report", "usda/report_calendar", "usda/publication_documents", "usda/ers_chart", "commodity/weather_bulletins_download",
+                                  X("crop_stocks_use", 20, 22), X("crop_balances", 40, 13), X("food_price_index", 40, 17)]),
         # USDA ERS publishes ~60 similar datasets: one library card per topic instead of tabs of cards
         T("USDA Data Library", rows=[
             [LIB("Crops, oilseeds, sugar, bioenergy and fertilizer", ["re:usda/(wheat_data|rice_yearbook|feed_grains_database|oil_crops_yearbook|cotton_wool_and_textile_data|sugar_sweeteners_yearbook|fruit_and_tree_nuts_data|vegetables_and_pulses|season_average_price_forecasts|adoption_of_genetically_engineered_crops|us_bioenergy_statistics|fertilizer_use_and_price)"], 20, 26, first="usda/feed_grains_database"),

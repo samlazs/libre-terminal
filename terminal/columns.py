@@ -337,7 +337,7 @@ X_UNIT_KINDS = {
     "index": "an index level",
     "score": "a position on a 0-100 scale",
     "per100": "price or price change per 100 of par",
-    "ships/day": "ships per day", "tonnes/day": "metric tonnes per day",
+    "ships/day": "ships per day", "tonnes/day": "metric tonnes per day", "mn tonnes": "millions of metric tonnes",
     "ccy": "an amount in the currency the answer names (EPS, revenue)",
     "ccy mn": "millions of the currency the answer or the row names",
     "row": "set per row: the row's own quote unit, its unit column or its row format (_fmt)",

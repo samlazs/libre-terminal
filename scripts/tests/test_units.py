@@ -9,7 +9,7 @@ import xwidgets
 from composite.core import contract as K
 
 # ---- the registry: shape, closed units, real views
-check(K.UNITS == ("tonnes_per_day", "pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text"),
+check(K.UNITS == ("tonnes_per_day", "mn_tonnes", "pct", "fraction", "bp", "x", "usd", "usd_bn", "ccy", "ccy_bn", "index", "count", "days", "years", "ratio", "date", "text"),
       "the closed unit list")
 check(set(K.UNIT_MEANING) == set(K.UNITS), "every unit has its meaning written out")
 bad = [(v, c, d) for v, cols in K.COLUMNS.items() for c, d in cols.items()

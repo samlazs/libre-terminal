@@ -661,6 +661,7 @@ def widgets():
     out.extend(_imf())
     out.extend(_customs())
     out.extend(_oil_scorecard())
+    out.extend(_agri_desk())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -1108,6 +1109,32 @@ def _bis():
                                             _p("view", "Show", "gap", "Credit-to-GDP gap, debt service ratio or real house prices.", typ="tabs",
                                                options=[{"label": v, "value": k} for k, v in bis.CYCLE_VIEWS.items()])],
            "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _agri_desk():
+    """World crop balances (USDA) and food prices (FAO): composite/macro/agri_desk.py."""
+    from composite.macro import agri_desk as agri     # imported late: the module imports composite
+    crop = _p("crop", "Crop", "corn", "Corn, soybeans or wheat.", typ="tabs", options=[{"label": c.label, "value": k} for k, c in agri.CROPS.items()])
+    crop_strip = [{"param": "crop", "kind": "param"}]
+    tonnes, pct, points = {"decimalPlaces": 1, "unit": "mn tonnes"}, {"decimalPlaces": 1, "suffix": "%"}, {"decimalPlaces": 1, "suffix": " pp", "signed": True}
+    return [
+        _w("x_crop_stocks_use", "Crop stocks-to-use: exporters and the world without China", "Ending stocks in percent of a year's use by marketing year, for corn, soybeans or wheat: the main "
+           "exporters, the world and the world without China (USDA). The lower, the less there is to cover a bad harvest. A country's use counts its exports; the world's does not.",
+           "chart", "/x/crop_stocks_use", [crop], "Agriculture", ["USDA"], w=20, h=22, raw=True, refetch=3600000, strip=[RANGE_STRIP, *crop_strip]),
+        _w("x_food_price_index", "World food prices (FAO)", "The FAO Food Price Index and its five groups (cereals, vegetable oils, meat, dairy, sugar), monthly from 1990, 2014-2016 = 100, "
+           "or their change over a year. Export prices in U.S. dollars, not adjusted for inflation and not shop prices.",
+           "chart", "/x/food_price_index", [_p("view", "Show", "level", "The index or its change over a year.", typ="tabs", options=[{"label": v, "value": k} for k, v in agri.FAO_VIEWS.items()])],
+           "Agriculture", ["FAO"], w=40, h=17, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_crop_balances", "World crop balances (USDA)", "Production, use, exports and ending stocks of the main exporters, China, the world and the world without China for the newest marketing "
+           "year, with stocks in percent of use against last year and the five years before. Million tonnes.",
+           "table", "/x/crop_balances", [crop], "Agriculture", ["USDA"], w=40, h=13, refetch=3600000, strip=crop_strip, cols=[
+               _col("region", "Region", "text", pinned="left"), _col("marketing_year", "Year", "text", "Marketing year."),
+               _col("production", "Production", tip="Million tonnes.", **tonnes), _col("consumption", "Consumption", tip="Domestic consumption, million tonnes.", **tonnes),
+               _col("exports", "Exports", tip="Million tonnes. Part of a country's use, not of the world's.", **tonnes), _col("stocks", "Ending stocks", tip="Million tonnes at the end of the marketing year.", **tonnes),
+               _col("stocks_to_use", "Stocks to use", tip="Ending stocks in percent of the year's use.", **pct), _col("last_year", "Last year", tip="The same ratio a marketing year before.", **pct),
+               _col("chg", "Change", tip="Against last year, percentage points.", **points), _col("avg_5y", "5Y avg", tip="Average ratio of the five marketing years before.", **pct),
+               _col("vs_avg", "vs 5Y avg", tip="Against that average, percentage points.", **points), _col("stocks_share", "Share of world stocks", tip="Percent of the world's ending stocks.", **pct)]),
     ]
 
 

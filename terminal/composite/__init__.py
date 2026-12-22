@@ -375,6 +375,7 @@ LATE_VIEWS = {
     "mct_inflation": ("composite.macro.mct", "mct_inflation"),
     "customs_duties": ("composite.macro.customs", "customs_duties"),
     "oil_scorecard": ("composite.macro.energy_desk", "oil_scorecard"),
+    **{v: ("composite.macro.agri_desk", v) for v in ("crop_stocks_use", "crop_balances", "food_price_index")},
     "bank_stress": ("banks", "bank_stress"), "bank_stress_board": ("banks", "bank_stress_board"),
     "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),
