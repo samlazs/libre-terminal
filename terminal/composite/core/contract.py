@@ -362,7 +362,7 @@ COLUMNS["fx_carry"] = {
 }
 _STU = "ending stocks / use of the marketing year; use = consumption + exports for a country, consumption alone for the world"
 COLUMNS["crop_stocks_use"] = {"marketing_year": ("text", "marketing year, 2026/27"), **{k: ("pct", _STU) for k in (
-    "world", "ex_china", "china", "us", "brazil", "argentina", "ukraine", "eu", "russia", "canada", "australia")}}
+    "world", "ex_china", "china", "us", "brazil", "argentina", "paraguay", "ukraine", "eu", "russia", "canada", "australia")}}
 COLUMNS["crop_balances"] = {
     **{k: ("mn_tonnes", f"{k} of the marketing year") for k in ("production", "consumption", "exports")}, "stocks": ("mn_tonnes", "at the end of the marketing year"),
     "stocks_to_use": ("pct", _STU), "last_year": ("pct", "the same ratio a marketing year before"), "avg_5y": ("pct", "average ratio of the five marketing years before"),

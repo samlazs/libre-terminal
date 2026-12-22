@@ -1687,7 +1687,7 @@
       var noUpcoming = "", balanceNote = "";
       if (def.widgetId === "commodity_psd_data_usda_obb" && T.psdCrops[eff().commodity] && T.psdCountries[eff().country]) {
         var balance = T.psdBalance(data, eff().commodity, eff().country), where = eff().country === "US" ? "U.S." : T.psdCountries[eff().country];
-        balanceNote = balance !== data ? where + " marketing year · stocks / (domestic consumption + exports), %. Blank if incomplete or zero use." :
+        balanceNote = balance !== data ? where + (eff().country !== "US" && eff().commodity === "oilseed_soybean" ? " on USDA's October to September year, mid-season" : " marketing year") + " · stocks / (domestic consumption + exports), %. Blank if incomplete or zero use." :
           "Stocks-to-use unavailable without matching " + where + " stocks, domestic consumption and exports in 1,000 tonnes.";
         data = balance;
       }
