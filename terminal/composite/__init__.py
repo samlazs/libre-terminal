@@ -433,6 +433,11 @@ SUPPLY_VIEWS = {v: ("composite.rates.treasury_supply", v) for v in ("treasury_ma
 LATE_VIEWS.update(SUPPLY_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SUPPLY_VIEWS.items()})
 
+# CFTC positioning by type of trader (composite/rates/cot_engine.py): one table per report family, one history chart
+COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "disagg_positions", "cot_history")}
+LATE_VIEWS.update(COT_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in COT_VIEWS.items()})
+
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
 LATE_VIEWS.update(OIS_VIEWS)

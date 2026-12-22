@@ -322,7 +322,8 @@ DASHBOARDS = [
                                  [M("treasury_yields", 14, 16), M("curve_spreads", 13, 16), M("real_yields", 13, 16)],
                                  [X("board", 20, 14, preset="us_rates"), W("fixedincome/government/tips_yields", 20, 14)]],
           # auctions live once, in Government Finance > Auctions
-          auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve", "fixedincome/spreads/*"], groups=[]),
+          auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve", "fixedincome/spreads/*",
+                X("tff_positions", 40, 14, group="rates")], groups=[]),
         T("Euro Area", rows=[[W("fixedincome/government/yield_curve", 22, 18, chart=True, provider="ecb"), W("ecb/key_interest_rates", 18, 18)],
                              [X("rate_history", 20, 16, country="germany,france,italy,spain", duration="long", start="2015", title="Euro-area 10-year yields", groups=[]),
                               M("euro_spreads", 20, 16, since="2015")]],
@@ -453,7 +454,8 @@ DASHBOARDS = [
                                                                                                                            "043602": "043602 · 10-year T-note", "099741": "099741 · Euro FX",
                                                                                                                            "097741": "097741 · Japanese yen", "067651": "067651 · WTI crude"}})]],
           auto=[W("cftc/cot_positioning", plot={"x": "report_date", "ys": ["large_specs_net_pct_oi", "commercials_net_pct_oi", "small_specs_net_pct_oi"], "split": "", "type": "line"}),
-                X("ust_leveraged_funds", 40, 16)]),          # backlog 7: leveraged funds net in Treasury futures (basis trade)
+                X("ust_leveraged_funds", 40, 16),            # backlog 7: leveraged funds net in Treasury futures (basis trade)
+                X("tff_positions", 40, 26), X("cot_history", 40, 18, code="13874A")]),
     ], more=["derivatives/futures/*", "cftc/*"]),
 
     # ============================================================ FX
@@ -469,7 +471,8 @@ DASHBOARDS = [
                                        [M("reer", 20, 16, since="2010"), M("fx_reserves", 20, 16, since="2010")]],
           auto=["currency/reference_rates", "currency/snapshots", "currency/search"]),
         T("Forwards, Vol & Positioning", rows=[[W("cftc/cot_index", 40, 16, params={"asset_class": "currencies"}, title="Positioning: currencies (COT index, high = long the named currency)")]],
-          auto=["cftc/fx_forward_curve", "cftc/fx_forward_points", "cftc/fx_implied_vol", "cftc/fx_forward_trades", "cftc/fx_option_trades"]),
+          auto=["cftc/fx_forward_curve", "cftc/fx_forward_points", "cftc/fx_implied_vol", "cftc/fx_forward_trades", "cftc/fx_option_trades",
+                X("tff_positions", 40, 14, group="fx"), X("cot_history", 40, 18, code="099741")]),
     ], more=["currency/*"]),
 
     # ============================================================ COMMODITIES
@@ -481,7 +484,8 @@ DASHBOARDS = [
           auto=["commodity/price/spot"]),      # crude spot, gas Europe vs U.S. and uranium are in Energy (layout review 2.5)
         T("Positioning", rows=[[W("cftc/cot_index", 24, 16, params={"asset_class": "hard_commodities"}, title="COT positioning index: energy and metals"),
                                  W("cftc/cot_movers", 16, 16, params={"asset_class": "hard_commodities"}, title="COT largest changes: energy and metals")],   # review F2/H3: was "all"
-                               [W("cftc/cot_search", 14, 16, params={"query": "gold"}), W("cftc/cot", 26, 16, params={"code": "088691"}, title="Commitments of Traders report (gold)")]]),
+                               [W("cftc/cot_search", 14, 16, params={"query": "gold"}), W("cftc/cot", 26, 16, params={"code": "088691"}, title="Commitments of Traders report (gold)")]],
+          auto=[X("disagg_positions", 40, 18), X("cot_history", 40, 18, code="088691")]),
     ], more=["commodity/*"]),
 
     D("energy", "Energy", "commodities", "Oil, gas, power and uranium: prices, inventories against their seasonal range, refining margins, global supply and tanker flows, and outlooks. Chokepoints, shipping and geopolitical risk: Trade & Shipping and Economy by Country.", [
@@ -500,11 +504,13 @@ DASHBOARDS = [
                        [M("gasoline_stocks_seasonal", 14, 16), M("distillate_stocks_seasonal", 13, 16), M("oil_demand", 13, 16, since="2018")],
                        [CURVE("CL", "Crude oil futures curve (WTI)", 20, 16),
                         W("cftc/cot", 20, 16, params={"code": "067651"}, title="Positioning: WTI crude (Commitments of Traders)")],
-                       [W("commodity/petroleum_status_report", 40, 18, title="EIA Weekly Petroleum Status Report")]]),
+                       [W("commodity/petroleum_status_report", 40, 18, title="EIA Weekly Petroleum Status Report")]],
+          auto=[X("disagg_positions", 40, 11, group="energy"), X("cot_history", 40, 18, code="067651")]),
         T("Natural Gas & LNG", rows=[[M("gas_europe_us", 20, 16, since="2019"), M("natgas_storage_seasonal", 20, 16)],
                                      [M("lng_exports", 14, 16, since="2016"), M("gas_supply", 13, 16, since="2016"), M("natgas_price", 13, 16, since="2015")],
                                      [CURVE("NG", "Natural gas futures curve (Henry Hub)", 20, 16),
-                                      W("cftc/cot", 20, 16, params={"code": "023651"}, title="Positioning: natural gas (Commitments of Traders)")]]),
+                                      W("cftc/cot", 20, 16, params={"code": "023651"}, title="Positioning: natural gas (Commitments of Traders)")]],
+          auto=[X("cot_history", 40, 18, code="023651")]),
         T("Power & Uranium", rows=[[X("board", 14, 22, preset="datacenter_power"), M("electricity_prices", 13, 22, since="2015"), M("power_output", 13, 22, since="2015")],
                                    [M("construction", 20, 16, since="2015"), M("uranium", 20, 16, since="2022")],
                                    # review H3: the lower 48 as a whole, plotted; fuels by name (type_name), not EIA codes (BAT, COL)
@@ -532,7 +538,8 @@ DASHBOARDS = [
                            [CURVE("ZS", "Soybean futures curve", 20, 16),
                             CURVE("KC", "Coffee futures curve", 20, 16)],
                            [W("cftc/cot_index", 24, 16, params={"asset_class": "soft_commodities"}, title="COT positioning index: agriculture and softs"),
-                            W("cftc/cot", 16, 16, params={"code": "002602"}, title="Commitments of Traders report (corn)")]]),
+                            W("cftc/cot", 16, 16, params={"code": "002602"}, title="Commitments of Traders report (corn)")]],
+          auto=[X("disagg_positions", 40, 11, group="agri"), X("cot_history", 40, 18, code="002602")]),
         T("Supply & Demand", auto=["commodity/psd_data", "commodity/psd_report", "usda/bell_report", "usda/report_calendar", "usda/publication_documents", "usda/ers_chart", "commodity/weather_bulletins_download"]),
         # USDA ERS publishes ~60 similar datasets: one library card per topic instead of tabs of cards
         T("USDA Data Library", rows=[
@@ -550,7 +557,9 @@ DASHBOARDS = [
         # coins, then funding and implied volatility (what a crypto desk reads next to price)
         T("Board", rows=[[X("board", 16, 20, preset="crypto"), PERF("BTC-USD,ETH-USD,SOL-USD,XRP-USD", "1Y", w=24, h=20, title="Normalized Performance: major coins")],
                          [W("crypto/price/historical", 24, 20, chart=True, params={"symbol": "BTCUSD"}, title="Bitcoin price chart"), NEWS(16, 20, subject="btc", title="Crypto news", groups=[])]],
-          auto=[X("crypto_vol", 20, 18), "deribit/volatility/*", "deribit/rates/*"]),     # review H4: DVOL against realised
+          auto=[X("crypto_vol", 20, 18), "deribit/volatility/*", "deribit/rates/*",
+                X("tff_positions", 40, 9, group="crypto"),
+                X("cot_history", 40, 18, code="133741")]),     # review H4: DVOL against realised
         T("Market (Deribit)", auto=["deribit/market/ticker", "deribit/market/book_summary", "deribit/market/order_book", "deribit/market/trades",
                                     "deribit/market/block_rfq_trades",
                                     W("deribit/market/settlements", manual="Deribit disabled public settlement history by currency and instrument (13025). Retry if service resumes."),

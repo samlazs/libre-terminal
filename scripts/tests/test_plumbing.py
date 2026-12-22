@@ -7,9 +7,18 @@ import datetime as dt
 from _common import check, check_as_of, done
 
 import composite as c
+from composite.rates import cot_engine as ce
 from composite.rates import plumbing as pl
 
 TODAY = dt.date(2026, 12, 8)
+CFTC_JSON = ce._get_json
+
+
+def clear_caches():
+    c._cache.clear()
+    c._neg.clear()
+    for f in c.CACHE_DIR.glob("cftc_*.json"):
+        f.unlink()
 
 
 def fake_json(routes):
@@ -31,18 +40,17 @@ def fake_json(routes):
 def patched(get=None, fred=None):
     saved = pl._get_json, c._fred_any
     if get is not None:
-        pl._get_json = get
+        pl._get_json = ce._get_json = get       # Treasury futures positions come through the shared CFTC engine
     if fred is not None:
         c._fred_any = fred
-    c._cache.clear()
-    c._neg.clear()
+    clear_caches()
     return saved
 
 
 def restore(saved):
     pl._get_json, c._fred_any = saved
-    c._cache.clear()
-    c._neg.clear()
+    ce._get_json = CFTC_JSON
+    clear_caches()
 
 
 def trace(out, name_start):

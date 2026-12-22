@@ -632,6 +632,7 @@ def widgets():
     out.extend(_short_volume())
     out.extend(_plumbing())
     out.extend(_treasury_supply())
+    out.extend(_cot())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -865,6 +866,51 @@ def _treasury_supply():
                  _col("st_holdings_bn", "ST Holdings ($bn)", tip="Short-term Treasuries (bills) held at the end of the month, USD bn.", **bn),
                  _col("st_net_bn", "ST Net ($bn)", tip="Change in short-term holdings in the month (Treasury's estimate of net purchases), USD bn.", **flow),
                  _col("lt_holdings_bn", "LT Holdings ($bn)", tip="Long-term Treasuries held at the end of the month, USD bn.", hide=True, **bn)]),
+    ]
+
+
+def _cot():
+    """CFTC positioning by type of trader: composite/rates/cot_engine.py."""
+    from composite.rates import cot_engine as ce      # imported late: the module imports composite
+    basis = _p("basis", "Basis", "futures", "Futures only, or futures and options combined (delta-weighted). Two separate CFTC reports.",
+               typ="tabs", options=ce.BASIS_OPTIONS)
+    strip = [{"param": "group", "kind": "param"}, {"param": "basis", "kind": "param"}]
+    dates = "Positions are those of the CFTC report date: weekly until 8 December 2026, twice a week since."
+
+    def columns_of(report, short):
+        out = [_col("contract", "Contract", "text", "Futures contract, matched by CFTC contract market code.", pinned="left"),
+               _col("group", "Class", "text", "Market group.", hide=True), _col("code", "CFTC Code", "text", "CFTC contract market code.", hide=True),
+               _col("oi", "Open Interest", tip="Contracts open on the report date.", formatterFn="int", unit="count")]
+        for t in ce.REPORTS[report].traders:
+            s, who = short[t.key], t.label
+            out += [_col(f"{t.key}_net", f"{s} Net", tip=f"{who}: long minus short contracts (spread positions in neither side).", formatterFn="int", unit="count", renderFn="greenRed"),
+                    _col(f"{t.key}_pct_oi", f"{s} % OI", tip=f"{who}: net contracts / open interest.", decimalPlaces=1, suffix="%", signed=True),
+                    _col(f"{t.key}_chg_1w", f"{s} 1W Chg", tip=f"{who}: net contracts minus those of the report a week earlier.", formatterFn="int", unit="count", renderFn="greenRed"),
+                    _col(f"{t.key}_chg_1w_pp", f"{s} 1W Chg % OI", tip=f"{who}: change in net % of open interest over the week.", decimalPlaces=1, suffix=" pp", renderFn="greenRed", hide=True),
+                    _col(f"{t.key}_pctl_3y", f"{s} 3Y Pctl", tip=f"{who}: share of the last 3 years' weekly net % OI readings at or below the latest (100 = most net long).", decimalPlaces=0, unit="score"),
+                    _col(f"{t.key}_pctl_5y", f"{s} 5Y Pctl", tip=f"{who}: the same over 5 years. Blank when the contract is younger.", decimalPlaces=0, unit="score", hide=True)]
+        return out + [_col("report_date", "Report Date", "date", "Date of the positions.", hide=True),
+                      _col("week_ago", "1W Base", "date", "Report the 1-week changes are measured from.", hide=True)]
+
+    return [
+        _w("x_tff_positions", "Futures positions by type of trader (CFTC TFF)", "Leveraged funds, asset managers and dealers in Treasury, "
+           "SOFR, equity index, currency and CME crypto futures: net contracts, net as a percent of open interest, change over a week and percentile of net % OI over "
+           "3 and 5 years. CFTC Traders in Financial Futures. " + dates,
+           "table", "/x/tff_positions", [_p("group", "Markets", "all", "Which futures to list.", typ="tabs", options=ce.group_options("tff")), basis],
+           "Positioning", ["CFTC"], w=40, h=16, refetch=3600000, strip=strip,
+           titleParam="group", titlePrefix="Futures positions by type of trader (CFTC TFF): ", cols=columns_of("tff", {"lev": "Lev", "am": "AM", "dealer": "Dealer"})),
+        _w("x_disagg_positions", "Commodity futures positions by type of trader (CFTC disaggregated)", "Managed money, producers and merchants, and swap "
+           "dealers in energy, metal and farm futures: net contracts, net as a percent of open interest, change over a week and percentile of net "
+           "% OI over 3 and 5 years. CFTC Disaggregated Commitments of Traders. " + dates,
+           "table", "/x/disagg_positions", [_p("group", "Markets", "all", "Which commodities to list.", typ="tabs", options=ce.group_options("disagg")), basis],
+           "Positioning", ["CFTC"], w=40, h=18, refetch=3600000, strip=strip,
+           titleParam="group", titlePrefix="Commodity futures positions by type of trader (CFTC): ",
+           cols=columns_of("disagg", {"mm": "MM", "prod": "Prod", "swap": "Swap"})),
+        _w("x_cot_history", "Net positions by type of trader, % of open interest (CFTC)", "Net position of each type of trader in one futures contract as a "
+           "percent of its open interest, report by report, with the 3-year percentile of the latest. " + dates,
+           "chart", "/x/cot_history", [_p("code", "Contract", "13874A", "Futures contract (CFTC contract market code).", options=ce.CODE_OPTIONS), basis],
+           "Positioning", ["CFTC"], w=20, h=18, raw=True, refetch=3600000, titleParam="code",
+           titlePrefix="Net positions by type of trader: ", strip=[RANGE_STRIP, {"param": "basis", "kind": "param"}]),
     ]
 
 
