@@ -46,7 +46,12 @@ EER_DEFAULT = "united_states,euro_area,japan,united_kingdom,china,switzerland,ca
 
 CYCLE_VIEWS = {"gap": "Credit-to-GDP gap", "dsr": "Debt service", "property": "Real house prices"}
 CYCLE_DEFAULT = "united_states,germany,japan,china"
-CYCLE_WHAT = {"gap": "credit-to-GDP gap", "dsr": "debt service ratio", "property": "real house price index"}
+WHAT = {"eer": "effective exchange rate", "gap": "credit-to-GDP gap", "dsr": "debt service ratio", "property": "real house price index"}
+# the areas each file holds (2026-12-21): one of them missing means a file cut short, any other country is not covered
+COVERED = {"eer": frozenset(AREAS), **{k: frozenset(AREAS) - set(without.split()) for k, without in {
+    "gap": "AE BA BG CY DZ EE HR IS LT LV MA MK MT PE PH RO RS SI SK TW",
+    "dsr": "AE AR AT BA BG CL CO CY DZ EE GR HR IE IL IS LT LU LV MA MK MT NZ PE PH RO RS SA SG SI SK TW XM",
+    "property": "AE AR BA DZ SA TW"}.items()}}
 BUFFER_GUIDE = (2, 10)              # the gap, in points, where the Basel III countercyclical buffer guide starts and stops rising
 CYCLE_NOTES = {
     "gap": "Credit to households and nonfinancial firms from all lenders, percent of GDP, minus its long-run trend, in percentage points. The trend is the "
@@ -146,13 +151,26 @@ def _areas(country, default):
     return out
 
 
-def _covered(data, country, default, what):
+def _whole(data, kind, prefixes=("",)):
+    """The file's series, marked partial (so never kept on disk) when an area it always holds is missing."""
+    lost = sorted(AREAS[a] for a in COVERED[kind] if any(p + a not in data for p in prefixes))
+    if lost:
+        C.note_partial([f"BIS {WHAT[kind]} for {', '.join(lost[:5])}" + (f" and {len(lost) - 5} more" if len(lost) > 5 else "")])
+    return data
+
+
+def _covered(data, country, default, kind):
     """([areas with figures, at most MAX_LINES], notes) for the countries asked."""
-    asked = _areas(country, default)
-    have, none = [a for a in asked if data.get(a)], [AREAS[a] for a in asked if not data.get(a)]
+    asked, what = _areas(country, default), WHAT[kind]
+    have = [a for a in asked if data.get(a)]
+    lost = [AREAS[a] for a in asked if a not in have and a in COVERED[kind]]
+    none = [AREAS[a] for a in asked if a not in have and a not in COVERED[kind]]
+    if not have and lost:
+        raise C.CompositeError(f"The BIS file arrived without the {what} for {', '.join(lost)}.", kind="upstream")
     if not have:
         raise C.CompositeError(f"BIS publishes no {what} for {', '.join(none)}.", kind="not_covered")
-    notes = [f"BIS publishes no {what} for {', '.join(none)}."] if none else []
+    notes = [f"The BIS file arrived without the {what} for {', '.join(lost)}."] if lost else []
+    notes += [f"BIS publishes no {what} for {', '.join(none)}."] if none else []
     if len(have) > MAX_LINES:
         notes.append(f"Showing the first {MAX_LINES} countries; left out: {', '.join(AREAS[a] for a in have[MAX_LINES:])}.")
     return have[:MAX_LINES], notes
@@ -271,7 +289,8 @@ def bis_global_liquidity(view="growth", range="10Y", **_):
     return {"data": traces, "layout": layout, "summary": summary, "units": units, "notes": notes, "as_of": newest,
             "sources": static_sources("bis_global_liquidity"),
             "convention": "Loans to, and debt securities issued by, non-bank borrowers resident outside the currency's home area; amounts at quarter "
-                          "end in that currency, growth as BIS publishes it against a year earlier. Quarterly, published several months after the quarter.",
+                          "end in that currency, growth against a year earlier is the rate BIS publishes, which can differ, even in "
+                          "sign, from the change between two of the amounts. Quarterly, published several months after the quarter.",
             "controls": {"freq": "quarterly", "ranges": C.QUARTERLY_RANGES, "range": rng}}
 
 
@@ -283,8 +302,8 @@ def bis_eer(country=EER_DEFAULT, view="real", range="10Y", **_):
     rng = _range(range, C.MONTHLY_RANGES)
     _areas(country, EER_DEFAULT)                              # an unknown country is refused before BIS is asked
     code, kind = EER_VIEWS[view]
-    data = C.cached_disk(f"bis_eer_{view}", TTL, lambda: series("WS_EER", f"M.{code}.B.", ("REF_AREA",)))
-    shown, notes = _covered(data, country, EER_DEFAULT, "effective exchange rate")
+    data = C.cached_disk(f"bis_eer_{view}", TTL, lambda: _whole(series("WS_EER", f"M.{code}.B.", ("REF_AREA",)), "eer"))
+    shown, notes = _covered(data, country, EER_DEFAULT, "eer")
     ends = {AREAS[a]: data[a][-1][0] for a in shown}
     newest, traces, summary = max(ends.values()), [], []
     for i, area in enumerate(shown):
@@ -309,7 +328,7 @@ def _cycle(view):
     """{area: points}, and for real house prices {area: BIS's own year-on-year change}."""
     flow, key, dims = {"gap": ("WS_CREDIT_GAP", "Q..P.A.C", ("BORROWERS_CTY",)), "dsr": ("WS_DSR", "Q..P", ("BORROWERS_CTY",)),
                        "property": ("WS_SPP", "Q..R.628+771", ("UNIT_MEASURE", "REF_AREA"))}[view]
-    data = C.cached_disk(f"bis_{view}", TTL, lambda: series(flow, key, dims))
+    data = C.cached_disk(f"bis_{view}", TTL, lambda: _whole(series(flow, key, dims), view, ("628.", "771.") if view == "property" else ("",)))
     if view != "property":
         return data, {}
     return tuple({k[4:]: p for k, p in data.items() if k[:4] == unit} for unit in ("628.", "771."))
@@ -322,7 +341,7 @@ def bis_credit_cycle(country=CYCLE_DEFAULT, view="gap", range="20Y", **_):
     rng = _range(range, C.QUARTERLY_RANGES)
     _areas(country, CYCLE_DEFAULT)                            # an unknown country is refused before BIS is asked
     data, growth = _cycle(view)
-    shown, notes = _covered(data, country, CYCLE_DEFAULT, CYCLE_WHAT[view])
+    shown, notes = _covered(data, country, CYCLE_DEFAULT, view)
     ends = {AREAS[a]: data[a][-1][0] for a in shown}
     newest, traces, summary = max(ends.values()), [], []
     brief = len(shown) > 4                                    # many lines: the legend keeps to the names and levels

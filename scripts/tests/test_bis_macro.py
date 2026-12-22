@@ -53,7 +53,7 @@ GLI = {("USD", "B", "771"): {"2026-Q1": "7.4", "2026-Q2": "8.052"}, ("EUR", "B",
 
 
 def gli(data):
-    return {r"/WS_GLI/": rows(GH, [f"Q,{ccy},3P,N,{'B' if k == 'G' else 'A'},I,{k},{unit},{p},{v}" for (ccy, k, unit), pts in data.items() for p, v in pts.items()])}
+    return {r"/api/v1/data/WS_GLI/Q\.USD\+EUR\+JPY\.3P\.N\.\.I\.\.\?format=csv": rows(GH, [f"Q,{ccy},3P,N,{'B' if k == 'G' else 'A'},I,{k},{unit},{p},{v}" for (ccy, k, unit), pts in data.items() for p, v in pts.items()])}
 
 
 growth, calls, saved = ask("bis_global_liquidity", {}, gli(GLI))
@@ -76,6 +76,15 @@ check(usd["units"]["total_tn"] == "USD tn" and usd["layout"]["annotations"][0]["
 jpy, _, _ = ask("bis_global_liquidity", {"view": "jpy"}, gli(GLI))
 check(jpy["summary"]["total_tn"] == 70.228 and jpy["units"]["loans_tn"] == "JPY tn" and jpy["notes"] == [], "yen in yen")
 
+check([re.search("credit outside (.*)<", t["hovertemplate"])[1] for t in growth["data"]] == ["the United States", "the euro area", "Japan"], "home areas in the hover")
+old = {**{k: {"2010-Q1": "1000000", **v} for k, v in GLI.items()}, ("USD", "D", "USD"): {"2010-Q1": "400000", "2026-Q2": "8202910.942"},
+       ("USD", "G", "USD"): {"2010-Q1": "600002", "2026-Q2": "6940853.782"}}
+for view in ("growth", "usd"):
+    short, whole = (ask("bis_global_liquidity", {"view": view, "range": r}, gli(old))[0] for r in ("5Y", "MAX"))
+    check(len([v for v in short["data"][-1]["y"] if v is not None]) < len([v for v in whole["data"][-1]["y"] if v is not None])
+          and whole["data"][0]["x"][0] == "2010-03-31" and short["data"][0]["x"][0] >= "2021-06-30", f"{view}: the range cuts the chart")
+check(whole["data"][0]["y"][0] is None and whole["data"][2]["y"][0] == 1.0, "parts 2 million off the total are left blank")
+
 late, _, _ = ask("bis_global_liquidity", {}, gli({**GLI, ("JPY", "B", "771"): {"2026-Q1": "6.5", "2026-Q2": "NaN"}}))
 check(late["notes"] == ["Latest figure older than 2026 Q2: JPY 2026 Q1."] and late["data"][2]["y"] == [6.5], "a currency that lags is named")
 older, _, _ = ask("bis_global_liquidity", {}, gli({k: {"2026-Q1": "7"} for k in GLI}))
@@ -90,18 +99,26 @@ EER = {"US": {"2025-11": "108.0", "2026-09": "107.08", "2026-11": "109.43"}, "XM
        "TR": {"2026-11": "55.5"}}
 
 
-def eer(data, kind="R"):
+def padded(data, kind, period, key=lambda a: a):
+    """The file with every area it always holds: those a test does not name have one old figure."""
+    return {**{key(a): {period: "1"} for a in bis.COVERED[kind]}, **data}
+
+
+def eer(data, kind="R", pad=True):
+    data = padded(data, "eer", "2010-01") if pad else data
     return {rf"/WS_EER/M\.{kind}\.B\.\?": rows(EH, [f"M,{kind},B,{a},{p},{v}" for a, pts in data.items() for p, v in pts.items()])}
 
 
-real, calls, saved = ask("bis_eer", {}, eer(EER))
+real, calls, saved = ask("bis_eer", {"country": "united_states,euro_area,japan"}, eer(EER))
 check_as_of("bis_eer", real, "2026-11-01")
 us, ea, jp = real["data"]
 check(us["x"][0] == "2025-11-01" and us["x"][-3:] == ["2026-09-01", "2026-10-01", "2026-11-01"] and us["y"][-3:] == [107.08, None, 109.43], "a missing month is a gap")
 check(us["name"] == "United States  109.4" and ea["name"] == "Euro area  100.6" and real["summary"][1]["chg_12m"] is None, "no change without the month a year earlier")
 check(real["summary"][0] == {"country": "United States", "date": "2026-11-01", "level": 109.43, "chg_12m": 1.3}, "109.43 / 108 - 1 = 1.3%")
-check(any("Japan Oct 2026" in n for n in real["notes"]) and any("no effective exchange rate for United Kingdom, China, Switzerland, Canada" in n for n in real["notes"]),
-      "a lagging country is dated and the uncovered ones are named")
+check(real["notes"] == ["Latest figure older than Nov 2026: Japan Oct 2026."] and real["status"] == "ok", "a lagging country is dated")
+short, _, kept = ask("bis_eer", {}, eer(EER, pad=False))
+check(short["status"] == "partial" and kept == 0 and any("arrived without the effective exchange rate for United Kingdom, China, Switzerland, Canada" in n for n in short["notes"])
+      and any("and 55 more" in n for n in short["notes"]), "a file cut short is partial, not kept on disk, and never called a lack of coverage")
 check("2020 = 100" in real["layout"]["yaxis"]["title"]["text"] and "64 economies" in real["convention"] and "consumer prices" in real["convention"], "basis stated")
 check((calls, saved) == (1, 1), "one request for every country")
 nominal, _, _ = ask("bis_eer", {"view": "nominal", "country": "JP,turkey,japan"}, eer({"JP": {"2026-09": "70"}, "TR": {"2026-10": "14.3"}}, "N"))
@@ -110,6 +127,8 @@ check([t["name"] for t in nominal["data"]] == ["Japan  70.0", "Turkey  14.3"] an
 many, _, _ = ask("bis_eer", {"country": ",".join(list(bis.AREAS)[:10])}, eer({a: {"2026-11": "100"} for a in bis.AREAS}))
 check(len(many["data"]) == 8 and "left out: Canada, Switzerland." in many["notes"][0], "at most eight lines, the rest named")
 c.reset_runtime_caches()
+with patch.object(c, "CACHE_DIR", make_tmp_dir()), serve({**eer({"US": {"2026-11": "109"}}), **eer({"US": {"2026-11": "111"}}, "N")}):
+    check([c.dispatch("bis_eer", {"country": "US", "view": v})["summary"][0]["level"] for v in ("real", "nominal", "real")] == [109, 111, 109], "real and nominal kept apart")
 long = {"US": {f"{y}-{m:02d}": "100" for y in range(2018, 2027) for m in range(1, 12)}}
 ranged, _, _ = ask("bis_eer", {"country": "US", "range": "3Y"}, eer(long))
 check(ranged["data"][0]["x"][0] == "2023-11-01" and ranged["controls"] == {"freq": "monthly", "ranges": c.MONTHLY_RANGES, "range": "3Y"}, "range from the newest month")
@@ -118,6 +137,9 @@ check(set(bis.EER_DEFAULT.split(",")) <= {o["value"] for o in bis.COUNTRY_OPTION
 
 # ---- credit and property cycles
 def flow(name, area_first, data):
+    kind = {"WS_CREDIT_GAP": "gap", "WS_DSR": "dsr", "WS_SPP": "property"}[name]
+    for unit in (("628",), ("771",)) if kind == "property" else ((),):
+        data = padded(data, kind, "2010-Q1", lambda a, unit=unit: (a, *unit))
     head = {"WS_CREDIT_GAP": "FREQ,BORROWERS_CTY,TC_BORROWERS,TC_LENDERS,CG_DTYPE", "WS_DSR": "FREQ,BORROWERS_CTY,DSR_BORROWERS",
             "WS_SPP": "FREQ,REF_AREA,VALUE,UNIT_MEASURE"}[name] + ",TIME_PERIOD,OBS_VALUE"
     return {rf"/{name}/Q\.\.": rows(head, [f"Q,{area_first.format(*k)},{p},{v}" for k, pts in data.items() for p, v in pts.items()])}
@@ -126,7 +148,7 @@ def flow(name, area_first, data):
 GAP = flow("WS_CREDIT_GAP", "{},P,A,C", {("US",): {"2026-Q1": "-9.5505", "2026-Q2": "-9.4095"}, ("DE",): {"2026-Q1": "-4.1777", "2026-Q2": "-3.6301"},
                                          ("JP",): {"2026-Q1": "5.7792", "2026-Q2": "4.9925"}, ("CN",): {"2026-Q1": "-5.1768", "2026-Q2": "-7.6847"}})
 DSR = flow("WS_DSR", "{},P", {("US",): {"1999-Q1": "15.2", "2025-Q4": "14.4", "2026-Q1": "14.2"}, ("DE",): {"2026-Q1": "12.1"}})
-SPP = flow("WS_SPP", "{},R,{}", {("DE", "628"): {"2025-Q4": "128.9", "2026-Q1": "128.2063", "2026-Q2": "127.0802"}, ("DE", "771"): {"2026-Q1": "-0.4", "2026-Q2": "-1.9499"},
+SPP = flow("WS_SPP", "{},R,{}", {("DE", "628"): {"2025-Q4": "128.9", "2026-Q1": "128.2063", "2026-Q2": "127.0802"}, ("US", "771"): {"2026-Q1": "-2.0"}, ("DE", "771"): {"2026-Q1": "-0.4", "2026-Q2": "-1.9499"},
                                  ("JP", "628"): {"2025-Q3": "121.0", "2025-Q4": "121.4739"}, ("JP", "771"): {"2025-Q4": "2.4318"}, ("US", "628"): {"2026-Q2": "154.2147"}})
 gap, calls, saved = ask("bis_credit_cycle", {}, GAP)
 check_as_of("bis_credit_cycle", gap, "2026-06-30")
@@ -146,6 +168,10 @@ check([t["name"] for t in homes["data"]] == ["Germany  127.1 (-1.9% y/y)", "Japa
 check(homes["notes"] == ["Latest figure older than 2026 Q2: Japan 2025 Q4."] and "2010 = 100" in homes["layout"]["yaxis"]["title"]["text"], "a lagging country is dated")
 check([c.static_sources("bis_credit_cycle", {"view": v})[0]["url"].rsplit("/")[-1] for v in bis.CYCLE_VIEWS] == ["CREDIT_GAPS", "DSR", "RPP"]
       and homes["sources"][0]["url"].endswith("/RPP"), "each measure names its own dataset")
+check([len(bis.COVERED[k]) for k in ("eer", "gap", "dsr", "property")] == [64, 44, 32, 58], "areas in each file")
+cut = {k: b"\n".join(ln for ln in v.split(b"\n") if b",DE,R,771" not in ln) for k, v in SPP.items()}
+half, _, saved = ask("bis_credit_cycle", {"view": "property", "country": "germany"}, cut)
+check(half["status"] == "partial" and saved == 0 and half["data"][0]["name"] == "Germany  127.1", "a missing change makes the answer partial")
 fails("bis_credit_cycle", {"view": "dsr", "country": "greece"}, DSR, "not_covered", "no debt service ratio for the only country asked")
 refused("bis_credit_cycle", {"view": "ratio"}, "input")
 refused("bis_credit_cycle", {"country": "atlantis"}, "input")
@@ -154,7 +180,7 @@ refused("bis_credit_cycle", {"range": "3Y"}, "input")
 # ---- faults
 for name, good in (("bis_global_liquidity", gli(GLI)), ("bis_eer", eer(EER)), ("bis_credit_cycle", GAP)):
     path, body = next(iter(good.items()))
-    first = body.split(b"\n")[1]
+    first = body.rstrip().split(b"\n")[-1]
     for what, broken in (("an HTML page", b"<html>down</html>"), ("no rows", body.split(b"\n")[0] + b"\n"), ("a cut row", body + b"Q,US"),
                          ("a repeated row", body + first + b"\n"), ("an unreadable period", body + re.sub(rb"20\d\d-Q?\d+", b"2026-Q7", first) + b"\n"),
                          ("a future period", body + re.sub(rb"20\d\d-Q?\d+", b"2199-01", first) + b"\n"), ("a renamed column", body.replace(b"OBS_VALUE", b"VALUE"))):
@@ -170,7 +196,7 @@ for name, good in (("bis_global_liquidity", gli(GLI)), ("bis_eer", eer(EER)), ("
             except c.CompositeError as e:
                 check(c.core.contract.kind_of(e) == expected, f"{name}: {kind} is {expected} (got {e.kind})")
     c.reset_outbound()
-fails("bis_eer", {"country": "canada"}, eer(EER), "not_covered", "a country BIS does not cover")
+fails("bis_eer", {"country": "canada"}, eer(EER, pad=False), "upstream", "a country missing from a short file")
 refused("bis_global_liquidity", {"view": "gbp"}, "input")
 refused("bis_global_liquidity", {"range": "3Y"}, "input")
 refused("bis_eer", {"view": "narrow"}, "input")
