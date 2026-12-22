@@ -1733,12 +1733,16 @@
       var listed = (env.quarters || []).concat(env.quarters_missing || []);
       return Math.abs(daysApart(a, b)) > 3 || (a !== b && listed.indexOf(a) >= 0 && listed.indexOf(b) >= 0);
     }
-    /** A call can be read that is newer than any when the one shown was picked. */
+    /** The company has reported again since the call shown was picked. A second call of the report that was the newest is no reason to leave. */
     function newerThanPick(env) {
       var top = (env.quarters || [])[0], pick = item.call;
-      if (!pick || !top || eff().report !== pick.call || cur("report")) return false;
-      return !pick.newest || (daysApart(pick.newest, top) > 0 && twoCalls(pick.newest, top, env));
+      return !!(pick && top && eff().report === pick.call && !cur("report")) && (!pick.newest || daysApart(pick.newest, top) > 3);
     }
+    /** A call of the same or a newer report than the one shown that could not be read when the user last loaded the card. */
+    function newInList(env, shown) {
+      return (env.quarters || []).some(function (k) { return daysApart(shown, k) >= -3 && known.every(function (o) { return twoCalls(o, k, env); }); });
+    }
+    var known = [], lists = {};         // the calls that could be read at that load; the answer the picker shows the calls of
     var picking = false;                // a call was just picked: its first answer may list calls the card did not know of
     /** Ends a picked call when another report was picked for the tab since, or when there is a call newer than any at the time of
      *  the pick: true then, the answer is not the one to show. Never on the hourly refresh: the call is being read. */
@@ -1753,11 +1757,12 @@
     }
     /** One earnings call to read: the picker, the search and the speakers are the reader's own (transcript.js). */
     function renderTranscript(env) {
-      var newest = (env.quarters || [])[0] || "", asked = String(cur("report") || "");
+      var asked = String(cur("report") || "");
+      lists = env;
       var view = T.transcript(body, { env: env, symbol: env.symbol || eff().symbol, keep: reading,
         onPick: function (v) {
           picking = !!v;
-          pref("call", !v ? null : { symbol: String(eff().symbol || "").toUpperCase(), report: asked, call: v, newest: newest });
+          pref("call", !v ? null : { symbol: String(eff().symbol || "").toUpperCase(), report: asked, call: v, newest: (lists.quarters || [])[0] || "" });
           refresh(false);
         },
         onCount: function (part, all) { stamp({ count: part, details: [all] }); } });
@@ -2205,8 +2210,10 @@
         if (quiet && reader && lastJson && lastJson.call) {
           var now = (json && json.call) || {}, was = lastJson.call, told = !!(json && (json.results || []).length), same = told && now.key === was.key;
           var later = told && !same && twoCalls(was.key, now.key, json) ? daysApart(was.key, now.key) : null;     // null: the same call
+          if (told && later === null) { reader.setCalls(json); lists = json; }
           if (told && (later === null ? newerThanPick(json) : later >= -3)) hourly = "Another call can be read now: \u21bb opens it";
           else if (!told || later !== null) hourly = STALE;                       // no words, or only those of an earlier report
+          else if (newInList(json, now.key)) hourly = "Another call can be read now: choose it in the list";
           if (!same) return stamp(stampInfo);
         }
         // the same call again on the hourly refresh: the page is left as it is being read
@@ -2221,7 +2228,10 @@
         if (ctx.backend.id === "x" && json && Array.isArray(json.results)) json.results.forEach(function (r) { if (r && r.symbol && r.name) T.sec.learn(r.symbol, r.name); });   // names for recent tickers
         if (json == null) { drawTools(); clearFoot(); return message("info", noData(), sibsHint()); }
         if (unchanged) return stamp(stampInfo);
-        if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(force);
+        if (def.reader === "transcript" && !quiet) {
+          known = json.quarters || [];
+          if (pickOver(json)) return refresh(force);
+        }
         renderData();
       } catch (e) {
         if (e && e.name === "AbortError") return;

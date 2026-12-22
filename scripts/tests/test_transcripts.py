@@ -201,8 +201,19 @@ for listed, number, want in (([main, post], 7600, ""), ([main, post], 7610, "Pos
     got = T._merge(listed, {}, [{"label": "2027Q1", "date": "2026-12-17", "id": number}])
     check(len(got) == len(listed) and [c["kind"] for c in got if c.get("archive")] == [want], f"the archive's text goes to its own call of the day, also when Yahoo gave that a new id: {number} {got}")
     check([bool(c.get("unsure")) for c in got if c.get("archive")] == [len(listed) == 2 and (number is None or listed[0]["id"] in (7980, 7990))], f"and what the ids do not settle is known as such: {number} {got}")
-got = T._merge([{**main, "id": 7980}, {**post, "id": 7990}], {761: {**post, "parts": [["Ada", None, None, 0, "x"]]}}, [{"label": "2027Q1", "date": "2026-12-17", "id": 7610}])
+got = T._merge([{**main, "id": 7980}, {**post, "id": 7990}], {761: {**post, "ids": [7610, 7990], "parts": [["Ada", None, None, 0, "x"]]}}, [{"label": "2027Q1", "date": "2026-12-17", "id": 7610}])
 check([c["kind"] for c in got if c.get("archive")] == ["Post Call"] and len(got) == 2, "the id a call was saved under still names it")
+got = T._merge([{**main, "id": 7980}, {**post, "id": 7990}], {760: {**main, "ids": [7600, 7980], "parts": [["Ada", None, None, 0, "x"]]}}, [{"label": "2027Q1", "date": "2026-12-17", "id": 7610}])
+check([c["kind"] for c in got if c.get("archive")] == ["Post Call"], "and rules it out for the text of the other call")
+early, late = {**main, "date": "2026-12-16"}, post                              # two calls of a report a day apart, as Novo Nordisk holds them
+rows = [{"label": "2027Q1", "date": d, "id": n} for d, n in (("2026-12-16", 7600), ("2026-12-17", 7610))]
+got = T._merge([], {761: {**late, "ids": [7610], "parts": [["Ada", None, None, 0, "x"]]}}, rows)
+check([(c["date"], c["kind"], c["archive"]) for c in got] == [("2026-12-17", "Post Call", "2026-12-17"), ("2026-12-16", "", "2026-12-16")], f"a call that a later row names is not given to an earlier row {got}")
+for number in (None, 7610):
+    got = T._merge([{**early, "id": 7980}, {**late, "id": 7990}], {}, [{**rows[1], "id": number}])
+    check([(c["kind"], c["unsure"]) for c in got if c.get("archive")] == [("", True)], f"the main call, filed a day late as Micron's of 2022-06-29 is, and said not to be certain {got}")
+got = T._merge([{**early, "id": None}, {**late, "id": None}], {}, rows)
+check([(c["date"], c["archive"], c["unsure"]) for c in got] == [("2026-12-17", "2026-12-17", False), ("2026-12-16", "2026-12-16", False)], f"a text for each call leaves no doubt {got}")
 
 card = xwidgets.widgets()["x_earnings_transcript"]
 check([o["value"] for o in card["sourceParam"]["options"]] == list(T.SOURCES) and card["endpoint"] == "/x/earnings_transcript", "each source can be switched off on the card")

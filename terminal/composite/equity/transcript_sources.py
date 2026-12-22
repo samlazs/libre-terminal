@@ -194,6 +194,8 @@ def yahoo_text(sym, call):
             return None
         rec = {"version": VERSION, "symbol": sym, "saved": C._today().isoformat(), "parts": parts,
                **{k: call[k] for k in ("label", "date", "kind", "event", "id", "url")}, "updated": max(C.num(meta.get("updated")) or 0, call["updated"])}
+        before = (saved(sym).get(call["event"]) or {}).get("ids", [])
+        rec["ids"] = [i for i in dict.fromkeys([*before, call["id"]]) if i]          # the archive keeps the first one
         C._write_json(C.CACHE_DIR / (C.disk_name(local_paths.CALLS_CACHE, sym, str(call["event"])) + ".json"), rec)
         local_paths.prune_calls()
         return rec
@@ -208,6 +210,7 @@ def saved(sym):
             rec = json.loads(path.read_text(encoding="utf-8"))
             if rec["version"] == VERSION and rec["symbol"] == sym and C._iso_date(rec["date"]) and all(len(p) == 5 and isinstance(p[-1], str) for p in rec["parts"]):
                 out[rec["event"]] = {k: rec[k] for k in ("label", "date", "kind", "event", "id", "url", "updated", "saved", "parts")}
+                out[rec["event"]]["ids"] = [i for i in rec.get("ids") or [rec["id"]] if isinstance(i, int)]
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return out
@@ -340,7 +343,7 @@ def archive_calls(sym):
         for g in _groups(sha, sym):
             for r in _rows(sha, g, INDEX_COLUMNS):
                 if r["symbol"] == sym and C._iso_date(r["report_date"]) and r["fiscal_year"] and r["fiscal_quarter"]:
-                    out.setdefault(r["report_date"], {"label": f"{r['fiscal_year']}Q{r['fiscal_quarter']}", "date": r["report_date"], "id": r["transcripts_id"]})
+                    out.setdefault(r["report_date"], {"label": f"{r['fiscal_year']}Q{r['fiscal_quarter']}", "date": r["report_date"], "id": r["transcripts_id"] if isinstance(r["transcripts_id"], int) else None})
         return [out[d] for d in sorted(out)]
     return C.cache(("transcript archive", sym), 6 * 3600, run, disk=C.disk_name("dbcall_", sym, "index"))
 

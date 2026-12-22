@@ -128,22 +128,31 @@ def _apart(a, b):
 
 
 def _merge(listed, saved, archive):
-    """One entry per call, newest first: Yahoo's list, the calls saved here, the archive's joined on the transcript's own number
-    or on a date at most NEAR_DAYS away (fiscal labels differ between the two). `archive` names the day it is filed under."""
-    calls = [dict(c, parts=(saved.get(c["event"]) or {}).get("parts"), saved=(saved.get(c["event"]) or {}).get("saved")) for c in listed]
+    """One entry per call, newest first: Yahoo's list, the calls saved here, the archive's joined on the transcript's own number, then
+    on a date at most NEAR_DAYS away (fiscal labels differ between the two). `archive` names the day it is filed under, `unsure` says
+    that nothing tells which of several calls the archive has. Yahoo gives a transcript it corrects a new, higher number and the
+    archive keeps the old one, so a call has all the numbers it was ever seen under, and one with a lower number is another call."""
+    calls = [dict(c, **{k: (saved.get(c["event"]) or {}).get(k) for k in ("parts", "saved")}) for c in listed]
     calls += [dict(r) for e, r in saved.items() if e not in {c["event"] for c in listed}]
+    ids = [{i for i in (c.get("id"), *(saved.get(c["event"]) or {}).get("ids", ())) if i} for c in calls]
+    rest = []
     for a in archive:
-        free = [c for c in calls if not c.get("archive") and _apart(c["date"], a["date"]) <= NEAR_DAYS]
-        # Yahoo gives a transcript it corrects a new, higher id, the archive keeps the old one: a lower id is the other call of the day
-        def far(c):
-            return bool(a["id"] and c.get("id") and c["id"] < a["id"]), _apart(c["date"], a["date"])
-        hit = next((c for c in free if a["id"] and a["id"] in (c.get("id"), (saved.get(c.get("event")) or {}).get("id"))), None)
-        if hit is None and free:
-            hit = min(free, key=lambda c: (far(c)[0], bool(c["kind"]), far(c)[1]))
-            hit["unsure"] = sum(far(c) == far(hit) for c in free) > 1
-        if hit is None:
-            calls.append(hit := {**a, "kind": ""})
-        hit["archive"] = a["date"]
+        n = next((n for n, c in enumerate(calls) if a["id"] in ids[n] and not c.get("archive")), None)
+        if n is None:
+            rest.append(dict(a))
+        else:
+            calls[n]["archive"] = a["date"]
+    for a in rest:
+        # the main call before a nearer day: the archive has Micron's main call of 2022-06-29 under the 30th, the day of the Post Call
+        free = [(bool(a["id"] and ids[n] and min(ids[n]) < a["id"]), bool(c["kind"]), _apart(c["date"], a["date"]), n)
+                for n, c in enumerate(calls[:len(ids)]) if not c.get("archive") and _apart(c["date"], a["date"]) <= NEAR_DAYS]
+        if free:
+            best = min(free)
+            texts = sum(not b.get("used") and _apart(b["date"], a["date"]) <= NEAR_DAYS for b in rest)
+            calls[best[-1]].update(archive=a["date"], unsure=sum(f[0] == best[0] for f in free) > texts)
+        else:
+            calls.append({**a, "kind": "", "archive": a["date"]})
+        a["used"] = True
     return sorted(calls, key=lambda c: (c["date"], c.get("at") or 0), reverse=True)
 
 
@@ -276,7 +285,7 @@ def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
             if not call["kind"] and (kind := re.search(r"(?i)\bpost[- ]earnings\b[^.]{0,20}\bcall\b|\bpress conference\b", opening)):
                 title += " (press conference)" if "press" in kind.group().lower() else " (post-earnings call)"
             if call.get("unsure"):
-                notes.append("The company held several calls that day, and the archive does not say which one this is: the opening words tell.")
+                notes.append("The company held more than one call on this report, and the archive does not say which one this is: the opening words tell.")
             notes.append("DefeatBeta names the speakers but not their roles, and gives no times. Its transcripts can hold mistakes.")
         elif call.get("saved") and call is not calls[0]:
             notes.append(f"Saved on this computer on {call['saved']}, when it was the company's newest call.")
@@ -295,6 +304,9 @@ def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
         what = f"the {title} call of {call['date']}" if call else f"a call matching \u201c{str(report)[:40]}\u201d"
         why = "Yahoo Finance gives the text of the newest call only" + (", and the archive has U.S. tickers only: a company with a U.S. listing (as SAP for SAP.DE) has its earlier calls "
                                                                         "under that ticker." if C.non_us_listing(sym) else ", and the archive does not have this one.")
+        other = next((c for c in calls if call and c.get("unsure") and _apart(c["date"], call["date"]) <= 1), None)
+        if other:
+            why = f"The archive has the text of one call on this report and does not say which: it is listed as {_title(other)}, {other['date']}."
         notes.append(f"No text of {what} for {sym}. " + (why if call else "Choose one of the calls listed."))
     out = {"results": rows, "symbol": sym, "company": name, "quarters": _keys([c for c in calls if _readable(c)]), "quarters_missing": _keys([c for c in calls if not _readable(c)]),
            "listen": _listen(sym), "notes": notes, "sources": [_source("archive" if archived else "yahoo", sym, (call or {}).get("url") or "")] if rows else static_sources(None, {"symbol": sym, "source": use})}

@@ -45,6 +45,8 @@ with offline(tmp):
     kept = files[0].read_text(encoding="utf-8")
     check("confidence" not in kept and "words" not in kept and len(kept) < 5000 and LONG in kept, "the words, not their timings")
     check(S.saved("AAPL")[702]["parts"] == rec["parts"] and S.saved("AAP") == {} and S.saved("SAP.DE") == {}, "found again under its own symbol only")
+    S.yahoo_text("AAPL", {**listed[0], "id": 9999, "updated": listed[0]["updated"] + 1})
+    check(S.saved("AAPL")[702]["ids"] == [7020, 9999] and S.saved("AAPL")[702]["id"] == 9999, "a call given again under a new number keeps the first, the one the archive has")
     files[0].write_text(kept.replace('"version": 1', '"version": 2'), encoding="utf-8")
     check(S.saved("AAPL") == {}, "another version is not read")
     LISTS["AAPL"].insert(0, call(990, "2027Q1", "2027-01-28"))

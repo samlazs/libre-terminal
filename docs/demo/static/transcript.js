@@ -48,7 +48,7 @@
   /**
    * T.transcript(host, { env, symbol, keep, onPick(call), onCount(text) }) draws the reader into host.
    * keep: an object of the card that outlives a redraw ({q, part, speaker, call, top}). Returns { rows() , toCSV(sep), toText() }: the
-   * paragraphs shown, for the export menu.
+   * paragraphs shown, for the export menu; and setCalls(env): the picker with the calls of a later answer, the page left as it is.
    */
   T.transcript = function (host, opts) {
     var env = opts.env, keep = opts.keep, rows = env.results || [], call = env.call || {};
@@ -57,10 +57,11 @@
     var parts = ["Prepared remarks", "Q&A"].filter(function (p) { return rows.some(function (r) { return r.section === p; }); });
     if (parts.length < 2) keep.part = "";
     var bar = el("div", { class: "tr-bar" }), list = el("div", { class: "tr-list", tabindex: "0" }), hits = [], at = -1, shown = rows;
-    var calls = T.transcriptCalls(env);
 
-    var picker = T.dropdown({ value: call.key || "", placeholder: "Choose a call", options: calls, width: 300,
-      onChange: function (v) { opts.onPick(v || ""); } });
+    function pickerOf(e) {
+      return T.dropdown({ value: (e.call || {}).key || "", placeholder: "Choose a call", options: T.transcriptCalls(e), width: 300, onChange: function (v) { opts.onPick(v || ""); } });
+    }
+    var picker = pickerOf(env);
     bar.appendChild(el("div", { class: "p", title: "Which call. Calls marked “no text” are listed by Yahoo Finance or the archive without their words." }, [el("label", null, "Call"), picker]));
 
     keep.part = keep.part || "";
@@ -159,6 +160,11 @@
     var FIELDS = ["turn", "section", "speaker", "role", "company", "at", "speech"];
     return {
       rows: function () { return shown; },
+      setCalls: function (e) {
+        var next = pickerOf(e), held = picker.contains(document.activeElement);
+        picker.replaceWith(next); picker = next;
+        if (held) (next.matches("button") ? next : next.querySelector("button") || next).focus();
+      },
       toCSV: function (sep) {
         var cols = FIELDS.filter(function (f) { return rows.some(function (r) { return r[f] != null; }); });
         return [cols].concat(shown.map(function (r) { return cols.map(function (f) { return r[f]; }); }))

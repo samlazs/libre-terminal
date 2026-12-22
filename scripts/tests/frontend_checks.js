@@ -4764,7 +4764,14 @@ window.__fcPromise = (async function (T) {
       both = { key: "2026Q2 2026-04-29", title: "Q2 FY2026", date: "2026-04-29", from: "archive" };
       answer = Object.assign({}, archive, { call: both, quarters: archive.quarters.concat(both.key) }); await hour();
       ok(/Another call can/.test(card.node.textContent) && !warned(), "the main call of the day before, listed beside the one shown, is another call and no failure");
-      it.call.newest = "2026Q4 2026-11-02";
+      answer = archive; await hour();
+      turn = card.node.querySelector(".tr-turn"); it.call.newest = "2026Q4 2026-11-02";
+      answer = Object.assign({}, archive, { quarters: ["2026Q4 2026-11-03 Post Call"].concat(archive.quarters) }); await hour(); await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && /Another call can be read now: choose it in the list/.test(card.node.textContent), "a second call of the newest report: the footer says to choose it, the page stays");
+      card.node.querySelector(".tr-bar .dd-btn").click();
+      ok(/Post Call(?! · no text)/.test(document.querySelector("#pop-root .opt").textContent), "and the list has it"); T.closePop();
+      T.clearAllCaches(); card.refresh(true); await new Promise(function (r) { setTimeout(r, 100); });
+      ok(it.call && it.call.call === "2026Q2 2026-04-30" && /Bye/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent), "it does not end the pick, and is known from then on");
       answer = Object.assign({}, archive, { quarters: ["2027Q1 2026-11-03", "2026Q2 2026-04-30"] }); await hour();
       ok(!/Another call can/.test(card.node.textContent), "the newest call filed a day later is not a newer one");
       T.clearAllCaches(); card.refresh(true); await new Promise(function (r) { setTimeout(r, 100); });
