@@ -2,14 +2,18 @@
 
 AAA, fiscal years ending on the last Saturday of September. Its 10-K for 2026 covers 2026-2024, the one for 2024 covers 2024-2022:
                     2026  2025  2024  2023  2022
-  Americas           100    90    80    70    60      share 2026: 100 / 170; growth 100 / 90 - 1; profit 40, 27, 32, 21, 18: margin 2026 40%, 2025 30%
+  Americas           100    90    80    70    60      share 2026: 100 / 170; growth 100 / 90 - 1; profit 40, 27, 32, 21, 18
   Europe              60    50    40    35    30      profit 15, 10, 8, 7, 6
   Revenue            170   148   125   109    92      other: 170 - 160 = 10, 148 - 140 = 8, 5, 4, 2
   Operating income    50    33    36    25    21      corporate: 50 - 55 = -5, 33 - 37 = -4, -4, -3, -3
-  The report also tags Americas and Europe with sales between segments (120 + 80 = 200, farther from 170 than 160 is: not used) and a quarter.
+  The report also tags Americas and Europe with sales between segments (120 + 80 = 200, farther from 170 than 160 is: not used as revenue) and a quarter.
+  A margin divides by those: Americas 2026 40 / 120, 2025 27 / 110. The 10-K for 2024 does not tag them: no margin for 2023 and 2022.
   Products: Phones 90 + Computers 30 = Goods 120 (a subtotal, left out), Services 50; 120 + 50 = 170.
 BBB: the 10-K for 2026 shows East 70 / West 30 of 2024 and the 10-K for 2024 had East 60 / West 40: the older years stand apart.
 CCC: one segment only. DDD: yearly report of 2024 gives no segments, so 2023 and 2022 are missing.
+GGG: the 10-K for 2024 prints fiscal year 2023 and leaves Bank out: North 2023 60, 2022 50 of 100 and 90. Bank's 30 stands in Other, and its profit is not called corporate.
+HHH: Brand 80 = North 50 + South 30, which carry the profit; Shop 20. North sells another 10 inside the company: margin 12 / 60.
+JJJ: two segments under heading A and one under heading B: 45 + 22 + 33 = 100. KKK: a holding company whose older reports are under another number.
 """
 
 import json
@@ -83,6 +87,26 @@ CCC25 = instance(2025, [(REV, [], yr(2025, 100, 90, 80)), (REV, [(GEO, "country:
 DDD24 = instance(2024, [(REV, [], yr(2024, 100, 90, 80))])
 
 
+# (tag, segment figures of 2024-2022 by name) of GGG; its own number for the year ending in September 2024 is 2023
+NO, BA = "aaa:NorthMember", "aaa:BankMember"
+GGG26 = instance(2026, [(REV, [], yr(2026, 120, 110, 104)), (OP, [], yr(2026, 26, 24, 22)), (REV, [(SEG, NO)], yr(2026, 80, 75, 70)), (REV, [(SEG, BA)], yr(2026, 20, 18, 16)),
+                        (REV, [(SEG, EA)], yr(2026, 20, 17, 18)), (OP, [(SEG, NO)], yr(2026, 16, 15, 14)), (OP, [(SEG, BA)], yr(2026, 6, 5, 4)), (OP, [(SEG, EA)], yr(2026, 5, 5, 5))])
+GGG24 = instance(2024, [(REV, [], yr(2024, 104, 100, 90)), (OP, [], yr(2024, 22, 20, 18)), (REV, [(SEG, NO)], yr(2024, 70, 60, 50)), (REV, [(SEG, EA)], yr(2024, 18, 10, 10)),
+                        (OP, [(SEG, NO)], yr(2024, 14, 12, 10)), (OP, [(SEG, EA)], yr(2024, 5, 3, 3))]).replace("DocumentFiscalYearFocus contextRef=\"doc\">2024", "DocumentFiscalYearFocus contextRef=\"doc\">2023")
+BR, SO, SH, PART = "aaa:BrandMember", "aaa:SouthMember", "aaa:ShopMember", "us-gaap:SubsegmentsAxis"
+INSIDE = ("srt:ConsolidationItemsAxis", "us-gaap:IntersegmentEliminationMember")
+EBIT = "aaa:EarningsBeforeInterestAndTaxes"
+HHH26 = instance(2026, [(REV, [], yr(2026, 100, 90)), (REV, [(SEG, BR)], yr(2026, 80, 72)), (REV, [(SEG, SH)], yr(2026, 20, 18)),
+                        (REV, [(SEG, BR), (PART, NO)], yr(2026, 50, 45)), (REV, [(SEG, BR), (PART, SO)], yr(2026, 30, 27)),
+                        ("us-gaap:Revenues", [(SEG, BR), (PART, NO), INSIDE], yr(2026, -10, -9)),
+                        (EBIT, [(SEG, BR), (PART, NO)], yr(2026, 12, 9)), (EBIT, [(SEG, BR), (PART, SO)], yr(2026, 6, 5)), (EBIT, [(SEG, SH)], yr(2026, -30, 2)), (EBIT, [(SEG, BR)], yr(2026, 9, 8)),
+                        ("us-gaap:DecreaseInTransactionPriceAllocatedToPerformanceObligationThroughRecognitionOfRevenue", [(PROD, "aaa:PhonesMember")], yr(2026, 60, 50)),
+                        ("us-gaap:DecreaseInTransactionPriceAllocatedToPerformanceObligationThroughRecognitionOfRevenue", [(PROD, "aaa:ComputersMember")], yr(2026, 40, 40))])
+UNIT = lambda m: ("us-gaap:BusinessUnitAxis", m)  # noqa: E731
+JJJ26 = instance(2026, [(REV, [], yr(2026, 100, 90)), (REV, [(SEG, NO), UNIT("aaa:A")], yr(2026, 45, 41)), (REV, [(SEG, SO), UNIT("aaa:A")], yr(2026, 22, 19)),
+                        (REV, [(SEG, SH), UNIT("aaa:B")], yr(2026, 33, 30))])
+
+
 def subs(*reports):
     """Submissions: (accession, form, filed, document), an amendment and a quarterly report among them."""
     rows = [("0000000009-26-000099", "10-K/A", "2026-12-01", "x.htm"), ("0000000009-26-000098", "10-Q", "2026-08-01", "q.htm"), *reports]
@@ -101,13 +125,18 @@ def note(payload):
 
 
 ROUTES = {
-    r"company_tickers\.json": {str(i): {"cik_str": i + 1, "ticker": t, "title": t} for i, t in enumerate(("AAA", "BBB", "CCC", "DDD", "EEE", "FFF"))},
+    r"company_tickers\.json": {str(i): {"cik_str": i + 1, "ticker": t, "title": t} for i, t in enumerate(("AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH", "JJJ", "KKK"))},
     r"CIK0000000001\.json": subs(("0000000001-26-000001", "10-K", "2026-10-30", "aaa-20260926.htm"), ("0000000001-24-000001", "10-K", "2024-11-01", "aaa-20240928.htm")),
     r"CIK0000000002\.json": subs(("0000000002-26-000001", "10-K", "2026-10-30", "bbb-26.htm"), ("0000000002-24-000001", "10-K", "2024-11-01", "bbb-24.htm")),
     r"CIK0000000003\.json": subs(("0000000003-25-000001", "10-K", "2025-10-30", "ccc-25.htm")),
     r"CIK0000000004\.json": subs(("0000000004-26-000001", "10-K", "2026-10-30", "bbb-26.htm"), ("0000000004-24-000001", "10-K", "2024-11-01", "ddd-24.htm")),
     r"CIK0000000005\.json": subs(),
     r"CIK0000000006\.json": subs(("0000000006-26-000001", "10-K", "2026-10-30", "aaa-20260926.htm"), ("0000000006-24-000001", "10-K", "2024-11-01", "fff-24.htm")),
+    r"CIK0000000007\.json": subs(("0000000007-26-000001", "10-K", "2026-10-30", "ggg-26.htm"), ("0000000007-24-000001", "10-K", "2024-11-01", "ggg-24.htm")),
+    r"CIK0000000008\.json": subs(("0000000008-26-000001", "10-K", "2026-10-30", "hhh-26.htm")),
+    r"CIK0000000009\.json": subs(("0000000009-26-000001", "10-K", "2026-10-30", "jjj-26.htm")),
+    r"CIK0000000010\.json": subs(("0000000010-26-000001", "8-K12B", "2026-11-02", "k.htm")),
+    r"ggg-26_htm\.xml": GGG26, r"ggg-24_htm\.xml": GGG24, r"hhh-26_htm\.xml": HHH26, r"jjj-26_htm\.xml": JJJ26,
     r"aaa-20260926_htm\.xml": note(AAA26), r"aaa-20240928_htm\.xml": note(AAA24), r"bbb-26_htm\.xml": BBB26, r"bbb-24_htm\.xml": BBB24,
     r"ccc-25_htm\.xml": CCC25, r"ddd-24_htm\.xml": DDD24, r"fff-24_htm\.xml": "http5xx",
     r"/1/000000000126000001/MetaLinks\.json": json.dumps(META),
@@ -154,8 +183,10 @@ def test_segments():
     check(near(t[("share", "Americas")]["yoy"], 100 * (100 / 170 - 90 / 148)), "a share changes in percentage points")
     check(row("profit", "Americas") == [40, 27, 32, 21, 18] and row("profit", "Corporate and other") == [-5, -4, -4, -3, -3], "segment profit and what is left to the company")
     check(t[("profit", "Corporate and other")]["yoy"] is None, "no growth rate of a loss")
-    check(near(t[("margin", "Americas")]["FY2026"], 0.40) and near(t[("margin", "Americas")]["FY2025"], 0.30) and near(t[("margin", "Americas")]["yoy"], 10), "margin = profit / revenue")
-    check(out["profit_measure"] == "Operating income" and out["currency"] == "USD" and not out.get("notes"), "one basis: no note")
+    m = t[("margin", "Americas")]
+    check(near(m["FY2026"], 40 / 120) and near(m["FY2025"], 27 / 110) and near(m["yoy"], 100 * (40 / 120 - 27 / 110)), "margin = profit / revenue with the sales between segments")
+    check(m["FY2023"] is None and "with sales to other segments" in out["convention"], "no margin on another base")
+    check(out["profit_measure"] == "Operating income" and out["currency"] == "USD" and not out.get("notes"), f"one basis: no note ({out.get('notes')})")
     check([s["name"] for s in out["sources"]] == ["SEC EDGAR"] * 2 and "10-K for fiscal 2026" in json.dumps(out["sources"]), "both reports are named")
     check_as_of("segments", out, "2026-09-26", "newest fiscal year end of AAA")
     n = len(asked)
@@ -184,6 +215,58 @@ def test_break():
     check(t[("revenue", "Total revenue")]["FY2023"] == 90, "the company's revenue runs on")
 
 
+def test_left_out():
+    out = C.dispatch("segments", {"symbol": "GGG"})
+    check_as_of("segments", out, "2026-09-26", "newest fiscal year end of GGG")
+    t = table(out)
+    years = ("FY2026", "FY2025", "FY2024", "FY2023", "FY2022")
+    row = lambda m, s: [t[(m, s)].get(y) for y in years]  # noqa: E731
+    check(row("revenue", "Total revenue") == [120, 110, 104, 100, 90] and out["fiscal_years"]["FY2023"] == "2023-09-30" and out["fiscal_years"]["FY2022"] == "2022-09-24",
+          f"years by their last day, not by the wrong number an older report prints ({row('revenue', 'Total revenue')})")
+    check(row("revenue", "North") == [80, 75, 70, 60, 50] and row("revenue", "Bank") == [20, 18, 16, None, None] and row("revenue", "Other and eliminations") == [0, 0, 0, 30, 30], f"the segment left out stands in Other ({row('revenue', 'Other and eliminations')})")
+    check(row("profit", "Corporate and other") == [-1, -1, -1, None, None], f"and its profit is not called corporate ({row('profit', 'Corporate and other')})")
+    text = " ".join(out["notes"])
+    check("up to FY2023 does not give Bank" in text and "not worked out for years in which a row has no profit figure: FY2023, FY2022" in text and "another way (segments" not in text, f"both are said ({text})")
+
+
+def test_parts_and_headings():
+    out = C.dispatch("segments", {"symbol": "HHH"})
+    t = table(out)
+    check([s for m, s in t if m == "revenue"] == ["North", "South", "Shop", "Total revenue"],
+          f"the parts that carry the profit are the segments ({[s for m, s in t if m == 'revenue']})")
+    check(out["profit_measure"] == "EBIT" and t[("profit", "North")]["FY2026"] == 12 and near(t[("margin", "North")]["FY2026"], 12 / 60) and near(t[("margin", "South")]["FY2026"], 6 / 30),
+          "sales inside the company count in the margin")
+    check(t[("margin", "Shop")]["FY2026"] is None and near(t[("margin", "Shop")]["FY2025"], 2 / 18) and any("beyond 100%" in n for n in out["notes"]), "a loss of 150% of sales: no margin, said")
+    fails("segments", {"symbol": "HHH", "by": "product"}, "not_covered", "no revenue by product")
+    t = table(C.dispatch("segments", {"symbol": "JJJ"}))
+    check([(s, r["FY2026"]) for (m, s), r in t.items() if m == "revenue"] == [("North", 45), ("South", 22), ("Shop", 33), ("Total revenue", 100)], "segments under two headings are one breakdown")
+    fails("segments", {"symbol": "KKK"}, "not_covered", "under its predecessor's number")
+    check(S._clean("SSEA, CIS & MEA") == "SSEA, CIS & MEA" and S._clean("CANADA") == "Canada" and S._clean("International:") == "International", "initials stay in capitals")
+    plans = {"lang": {"en-us": {"role": {"terseLabel": "U.S. Pension Plans", "label": "United States"}}}}
+    check(S._labels({"instance": {"a": {"tag": {"country_US": plans, "country_ZW": plans}}}}) == {"US": "United States", "ZW": "United States"}, "a place is not named after another note")
+
+
+def test_refusal():
+    """SEC refusing a request (403) is a failure, never an absent file; a new filing without its names is read again."""
+    from unittest.mock import patch
+    with patch.object(S, "_get", side_effect=C.CompositeError("refused", kind="upstream", status=502)) as g:
+        g.side_effect.http_status = 403
+        try:
+            S._maybe("https://www.sec.gov/x")
+            check(False, "a 403 raises")
+        except C.CompositeError:
+            check(True, "a 403 raises")
+        g.side_effect.http_status = 404
+        check(S._maybe("https://www.sec.gov/x") is None, "a 404 is an absent file")
+    kept = []
+    with patch.object(C, "cache", side_effect=lambda key, ttl, fn, **kw: kept.append(ttl) or {}), patch.object(C, "_today", return_value=S.dt.date(2026, 11, 2)):
+        S._read("1", ("10-K", "0000000001-26-000001", "2026-10-30", "a.htm"))
+        S._read("1", ("10-K", "0000000001-19-000001", "2019-10-30", "a.htm"))
+        full = {"total": {"2026": 1.0}, "named": True}
+        got = [kept[0](full), kept[0](dict(full, named=False)), kept[0]({"total": {}}), kept[1]({"total": {}})]
+    check(got == [S.FILE_TTL, 3600, 3600, 30 * 86400], f"an incomplete filing is asked again, a new one soon ({got})")
+
+
 def test_missing():
     fails("segments", {"symbol": "CCC"}, "not_covered", "reports one segment. Available: Geography")
     fails("segments", {"symbol": "EEE"}, "not_covered", "no yearly report")
@@ -207,7 +290,7 @@ def test_chart():
           and out["data"][0]["x"] == ["FY2022", "FY2023", "FY2024", "FY2025", "FY2026"], "bars, oldest year first")
     check_as_of("segment_chart", out, "2026-09-26", "newest fiscal year end of AAA")
     out = C.dispatch("segment_chart", {"symbol": "AAA", "measure": "margin"})
-    check(near(out["data"][0]["y"][-1], 0.40) and out["data"][0]["type"] == "scatter" and out["results"][0]["unit"] == "fraction", "margin as lines")
+    check(near(out["data"][0]["y"][-1], 40 / 120) and out["data"][0]["type"] == "scatter" and out["results"][0]["unit"] == "fraction", "margin as lines")
     check(near(sum(t["y"][-1] for t in C.dispatch("segment_chart", {"symbol": "AAA", "measure": "share"})["data"]), 160 / 170), "shares of the reported revenue")
     check_as_of("segment_chart", C.dispatch("segment_chart", {"symbol": "CCC", "by": "geography"}), "2025-09-27", "newest fiscal year end of CCC")
     fails("segment_chart", {"symbol": "AAA", "by": "product", "measure": "margin"}, "input", "by segment only")
@@ -221,6 +304,9 @@ if __name__ == "__main__":
         test_segments()
         test_products()
         test_break()
+        test_left_out()
+        test_parts_and_headings()
         test_missing()
         test_chart()
+    test_refusal()
     done("test_segments")
