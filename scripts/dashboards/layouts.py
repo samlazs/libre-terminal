@@ -508,7 +508,7 @@ DASHBOARDS = [
                        [CURVE("CL", "Crude oil futures curve (WTI)", 20, 16),
                         W("cftc/cot", 20, 16, params={"code": "067651"}, title="Positioning: WTI crude (Commitments of Traders)")],
                        [W("commodity/petroleum_status_report", 40, 18, title="EIA Weekly Petroleum Status Report")]],
-          auto=[X("disagg_positions", 40, 11, group="energy"), X("cot_history", 40, 18, code="067651")]),
+          auto=[X("disagg_positions", 40, 11, group="energy"), X("cot_history", 40, 18, code="067651"), X("oil_scorecard", 40, 10)]),
         T("Natural Gas & LNG", rows=[[M("gas_europe_us", 20, 16, since="2019"), M("natgas_storage_seasonal", 20, 16)],
                                      [M("lng_exports", 14, 16, since="2016"), M("gas_supply", 13, 16, since="2016"), M("natgas_price", 13, 16, since="2015")],
                                      [CURVE("NG", "Natural gas futures curve (Henry Hub)", 20, 16),

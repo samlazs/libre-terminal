@@ -660,6 +660,7 @@ def widgets():
     out.extend(_bis())
     out.extend(_imf())
     out.extend(_customs())
+    out.extend(_oil_scorecard())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -1107,6 +1108,26 @@ def _bis():
                                             _p("view", "Show", "gap", "Credit-to-GDP gap, debt service ratio or real house prices.", typ="tabs",
                                                options=[{"label": v, "value": k} for k, v in bis.CYCLE_VIEWS.items()])],
            "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, dynamicSource=True, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _oil_scorecard():
+    """The EIA's weekly oil report as one table: composite/macro/energy_desk.py."""
+    move = {"decimalPlaces": 2, "signed": True, "unit": "row"}
+    level = {"decimalPlaces": 1, "unit": "row"}
+    return [
+        _w("x_oil_scorecard", "Weekly oil scorecard (EIA)", "The EIA's weekly petroleum report on one page: commercial crude, Cushing, gasoline and distillate stocks and refinery utilization, "
+           "with the week's change beside the usual change for that week, and the level against the same week of the five years before. Stocks in million barrels. "
+           "Released on Wednesdays for the week to the Friday before. No analyst consensus is shown.",
+           "table", "/x/oil_scorecard", [], "Energy", ["U.S. EIA"], w=40, h=10, refetch=1800000, cols=[
+               _col("name", "Series", "text", pinned="left"), _col("level", "Latest", tip="End of the latest week.", **level), _col("unit", "Unit", "text", "Unit of the row; changes in utilization are percentage points."),
+               _col("chg", "1W change", tip="Latest week minus the week before.", **move),
+               _col("chg_avg", "Usual change", tip="Average change of the same week in the five years before.", **move),
+               _col("vs_avg_pct", "vs 5Y avg %", tip="Stocks against the average of the same week in the five years before.", decimalPlaces=1, signed=True, suffix="%"),
+               _col("vs_avg", "vs 5Y avg", tip="The same as a difference, in the row's unit.", **move), _col("vs_1y", "vs year ago", tip="Latest week minus the same week a year before.", **move),
+               _col("range_5y", "5Y range", "text", "Below, within or above the lowest and highest of the same week in the five years before."),
+               _col("low_5y", "5Y low", tip="Lowest of the same week in the five years before.", **level), _col("high_5y", "5Y high", tip="Highest of the same week in the five years before.", **level),
+               _col("avg_5y", "5Y avg", tip="Average of the same week in the five years before.", hide=True, **level), _col("week_ending", "Week to", "date", "Last day of the week shown.")]),
     ]
 
 

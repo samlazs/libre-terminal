@@ -360,6 +360,14 @@ COLUMNS["fx_carry"] = {
     "days": ("days", "from the pair's spot date to the forward's date, median trade"),
     "trades": ("count", "distinct trades of the term"),
 }
+_WEEKLY = "in the row's unit (million barrels, or percentage points of capacity)"
+COLUMNS["oil_scorecard"] = {
+    "level": ("index", "latest week, million barrels or percent of capacity (the row's unit)"), "avg_5y": ("index", "average of the same week in the five years before, in the row's unit"),
+    "low_5y": ("index", "lowest of those five, in the row's unit"), "high_5y": ("index", "highest of those five, in the row's unit"),
+    "chg": ("index", "latest week minus the week before, " + _WEEKLY), "chg_avg": ("index", "average change of the same week in the five years before, " + _WEEKLY),
+    "vs_avg": ("index", "latest week minus the five-year average, " + _WEEKLY), "vs_avg_pct": ("pct", "latest week / five-year average - 1, stocks only"),
+    "vs_1y": ("index", "latest week minus the same week a year before, " + _WEEKLY), "week_ending": ("date", "last day of the latest week"),
+}
 COLUMNS["customs_duties"] = {
     "month": ("date", "month of the Monthly Treasury Statement"),
     "gross_bn": ("usd_bn", "customs duties received in the month"),
