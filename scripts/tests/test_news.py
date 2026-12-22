@@ -283,7 +283,7 @@ for body, want in ((("EXHIBITS", "Exhibit 99.1 – Interim Report for Fiscal Yea
                    (("99.1", "Press release of the Company, dated December 9, 2026, “Example Software Announces Offering”") + SIGNED, "Example Software Announces Offering"),
                    (("99.1", "Press release of Example Inc., announcing Normal Course Issuer Bid, dated December 3, 2026") + SIGNED, "Normal Course Issuer Bid"),
                    (("On December 8, 2026, Example S.A. issued a press release announcing its receipt of the Nasdaq Notification Letter. A copy is attached.", "99.1", "Press Release dated December 8, 2026") + SIGNED, "Its receipt of the Nasdaq Notification Letter"),
-                   (("This report includes materials as exhibits that have been made available by Example p.l.c.", "Exhibit", "Description", "Exhibit 1", "Press Release entitled “Example p.l.c. (the “Company”) - Voting Rights”") + SIGNED, "Example p.l.c. (the “Company”) - Voting Rights"),
+                   (("This report includes materials as exhibits that have been made available by Example p.l.c.", "Exhibit", "Description", "Exhibit 1", "Press Release entitled “Example p.l.c. (the “Company”) - Voting Rights”") + SIGNED, "Example p.l.c. - Voting Rights"),
                    (("Attached hereto as Exhibit 1 and incorporated herein by reference is the press release.",) + SIGNED + ("EXHIBIT INDEX", "Exhibit No.", "Description", "1", "Press Release dated", "December 17, 2026"), "Press Release dated December 17, 2026"),
                    (("NOT FOR RELEASE, PUBLICATION OR DISTRIBUTION, IN WHOLE OR IN PART, IN ANY JURISDICTION", "Example Bank, in compliance with the law, hereby communicates the following:", "OTHER RELEVANT INFORMATION", "Example Bank has bought back 75% of its shares.") + SIGNED, "Example Bank has bought back 75% of its shares"),
                    (("Table of Contents", "QUARTERLY BUSINESS REPORT", "(From January 1, 2026 to September 30, 2026)") + SIGNED, "QUARTERLY BUSINESS REPORT"),
@@ -303,6 +303,21 @@ for body, want in ((("EXHIBITS", "Exhibit 99.1 – Interim Report for Fiscal Yea
                    (("Entry into a Material Definitive Agreement", "EXHIBIT INDEX", "99.1", "Press Release") + SIGNED, "Entry into a Material Definitive Agreement"),
                    (SIGNED, None)):
     check(keydev.headline_6k(six_k(*body)) == want, f"6-K {want}: {keydev.headline_6k(six_k(*body))}")
+_long = " The offering was made under the shelf registration statement of the company and closed on the next day, subject to customary conditions, with proceeds for general purposes."
+for body, want, why in ((("Registered Direct Offering", "Securities Purchase Agreement", "On December 15, 2026, Sub Corp, a British Virgin Islands business company (“Sub”), which is a majority-owned subsidiary of Example, sold shares." + _long) + SIGNED,
+                         "Registered Direct Offering", "a short title over a paragraph"),
+                        (("Safe Harbor Statement", "On December 15, 2026, Example Company Limited (the “Company”) (NYSE: EXM; BMV: EXAMPLE in the Mexican Stock Exchange) repurchased 30,000 shares. The price was $10." + _long) + SIGNED,
+                         "Example Company Limited repurchased 30,000 shares", "what happened, without the date, the terms and the listings"),
+                        (("On December 15, 2026, Example Holdings Ltd., through its wholly-owned subsidiaries Example One Shipping Limited, Example Two Shipping Limited, Example Three Shipping Limited and Example Four Shipping Limited, entered into a loan.",) + SIGNED,
+                         None, "a sentence too long to reach what happened"),
+                        (("As previously announced, on November 18, 2026, the board received a proposal from its chairman to buy all shares of the company that the chairman does not own, for cash, at a premium.",
+                          "The Special Committee has elected a chair. The Special Committee has also retained a law firm as its legal counsel and expects to retain a financial advisor before the end of the month.") + SIGNED, None, "never a sentence from the middle"),
+                        (("Three-month period ended September 30,", "2026", "Net operating revenue", "10,599", "Cost of goods sold and services rendered", "(7,940)") + SIGNED, None, "a line of a table"),
+                        (("Consolidated results 3 rd November 11, 2026 Quarter 2026 ³ ³ 1 2 Earnings presentation",) + SIGNED, None, "the text of a slide"),
+                        (("Exhibit No.", "Description", "99.1", "Press Release dated December 16, 2026", "Group Head – Secretarial & Group Oversight"), "Press Release dated December 16, 2026", "a job title is no title")):
+    check(keydev.headline_6k(six_k(*body)) == want, f"6-K, {why}: {keydev.headline_6k(six_k(*body))}")
+for desc, want in (("CHIEF FINANCIAL OFFICER", None), ("Example Holdings plc", None), ("GROUP CFO SUCCESSION", "GROUP CFO SUCCESSION"), ("HOLDING(S) IN COMPANY", "HOLDING(S) IN COMPANY"), ("DIRECTOR/PDMR SHAREHOLDING", "DIRECTOR/PDMR SHAREHOLDING"), ("Appointment of Chief Financial Officer", "Appointment of Chief Financial Officer")):
+    check(keydev.described_6k({"primary_doc_description": desc}) == want, f"a description {desc}: {keydev.described_6k({'primary_doc_description': desc})}")
 check(keydev.headline_6k(b"<html><body>Site maintenance: we will be back soon</body></html>") is None, "a page that is no 6-K names nothing")
 check(len(keydev.headline_6k(six_k("Example announces " + "very " * 60 + "much"))) <= 160, "a long title is cut at a word")
 
