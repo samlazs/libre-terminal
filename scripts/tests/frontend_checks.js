@@ -4805,6 +4805,23 @@ window.__fcPromise = (async function (T) {
         answer = yahoo; await hour(); await hour();
         ok(/Welcome/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent), "words that come later are shown, and not announced as another call (" + w + ")");
       }
+      it.call = null; answer = yahoo; T.clearAllCaches(); card.refresh(true); await until(function () { return card.node.querySelector(".tr-turn"); });
+      turn = card.node.querySelector(".tr-turn");
+      var label = function () { return card.node.querySelector(".tr-bar .dd-btn").textContent; }, before = label();
+      answer = Object.assign({}, yahoo, { results: [row(1, null, "Zed", "Corrected words.")] }); await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && /A revised text of this call can be read now/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent), "corrected words of the same call wait for the reader");
+      var corrected = answer; answer = null; await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && warned(), "an answer with nothing in it is a refresh that failed");
+      answer = corrected; T.clearAllCaches(); card.refresh(true);
+      ok(await until(function () { return /Corrected words/.test(card.node.textContent); }) && !/revised text/.test(card.node.textContent), "and are shown on a reload");
+      // a second call of the day, listed without words at first, which the server then opens rather than this one
+      answer = Object.assign({}, yahoo, { quarters_missing: ["2026Q4 2026-11-02 Main"] }); T.clearAllCaches(); card.refresh(true); await until(function () { return /Welcome/.test(card.node.textContent); });
+      turn = card.node.querySelector(".tr-turn");
+      answer = Object.assign({}, yahoo, { call: { key: "2026Q4 2026-11-02 Main", title: "Q4 FY2026 (Main)", date: "2026-11-02", from: "archive" }, quarters: ["2026Q4 2026-11-02 Main"].concat(yahoo.quarters), quarters_missing: [], results: [row(1, null, "Zed", "Main words.")] });
+      await hour(); await hour();
+      ok(card.node.querySelector(".tr-turn") === turn && /choose it in the list/.test(card.node.textContent) && label() === before, "a second call the server would open first: the page and the call named in the picker stay");
+      card.node.querySelector(".tr-bar .dd-btn").click();
+      ok(Array.prototype.some.call(document.querySelectorAll("#pop-root .opt"), function (o) { return /Main$/.test(o.textContent); }), "and the list no longer says it has no text"); T.closePop();
       var none = Object.assign({}, yahoo, { results: [], quarters: ["2026Q2 2026-04-30"], quarters_missing: ["2026Q4 2026-11-02"], notes: ["No text yet."] }), post = "2026Q4 2026-11-02 Post Call";
       function wordless() { return /No text yet/.test((card.node.querySelector(".tr-list") || {}).textContent || ""); }
       function opened() { return document.querySelectorAll("#pop-root .opt").length; }

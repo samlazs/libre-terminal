@@ -48,7 +48,7 @@
   /**
    * T.transcript(host, { env, symbol, keep, onPick(call), onCount(text) }) draws the reader into host.
    * keep: an object of the card that outlives a redraw ({q, part, speaker, call, top}). Returns { rows() , toCSV(sep), toText() }: the
-   * paragraphs shown, for the export menu; and setCalls(env): the picker with the calls of a later answer; setNotes(env): its notes. The page is left as it is.
+   * paragraphs shown, for the export menu; and setCalls(env, same): the picker with the calls of a later answer; setNotes(env): its notes. The page is left as it is.
    */
   T.transcript = function (host, opts) {
     var env = opts.env, keep = opts.keep, rows = env.results || [], call = env.call || {};
@@ -160,7 +160,10 @@
     return {
       rows: function () { return shown; },
       empty: !rows.length,
-      setCalls: function (e) { picker.setOptions(T.transcriptCalls(e), (e.call || {}).key || ""); },
+      setCalls: function (e, same) {                        // same: e is about the call shown, perhaps under the other source's name for it
+        var list = T.transcriptCalls(e), kept = !same || list.some(function (o) { return o.value === call.key; });
+        picker.setOptions(list, (kept ? call : e.call || {}).key || "");
+      },
       setNotes: function (e) {
         note.textContent = (e.notes || []).join(" ");
         if (!rows.length && JSON.stringify(e.notes) !== JSON.stringify(env.notes)) { env = e; draw(); }      // they are all there is to read

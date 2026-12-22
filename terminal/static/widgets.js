@@ -2206,18 +2206,21 @@
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
         hourly = "";
-        // the hourly refresh never puts another call, or none, in place of the one being read; a page without words has none to lose
-        if (quiet && reader && json && lastJson && lastJson.call) {
-          var now = json.call || {}, was = lastJson.call, told = !!(json.results || []).length;
-          var later = now.key && now.key !== was.key && twoCalls(was.key, now.key, json) ? daysApart(was.key, now.key) : null;     // null: the same call
+        // The hourly refresh never touches a page with words on it: the list of calls, the notes and the footer say what is new.
+        // A page without words has none to lose, and is drawn again when there is something else to show.
+        var unchanged = false;
+        if (quiet && reader && lastJson && lastJson.call) {
+          var got = json || {}, now = got.call || {}, was = lastJson.call, told = !!(got.results || []).length;
+          var later = now.key && now.key !== was.key && twoCalls(was.key, now.key, got) ? daysApart(was.key, now.key) : null;     // null: the same call
+          var reads = JSON.stringify(got.results) === JSON.stringify(lastJson.results);
+          unchanged = reads && JSON.stringify(got.call) === JSON.stringify(was);
           if (!reader.empty && (!told || later < -3)) hourly = STALE;             // no words, or only those of an earlier report
-          else if (later === null ? newerThanPick(json) : !reader.empty) hourly = "Another call can be read now: \u21bb opens it";
-          else if (later === null && newInList(json, was.key)) hourly = "Another call can be read now: choose it in the list";
-          if (later === null && (told || reader.empty)) { reader.setCalls(json); lists = json; }
-          if (!reader.empty && (!told || now.key !== was.key)) return stamp(stampInfo);
+          else if (later === null ? newerThanPick(got) : !reader.empty && later > 3) hourly = "Another call can be read now: \u21bb opens it";
+          else if (later === null ? newInList(got, was.key) : !reader.empty) hourly = "Another call can be read now: choose it in the list";
+          else if (!reader.empty && !reads && (now.from !== "archive" || was.from === "archive")) hourly = "A revised text of this call can be read now: \u21bb opens it";
+          if (told || unchanged) { reader.setCalls(got, later === null); lists = got; }
+          if (!reader.empty && !unchanged) return stamp(stampInfo);
         }
-        // the same call again on the hourly refresh: the page is left as it is being read
-        var unchanged = quiet && reader && lastJson && json && ["call", "results"].every(function (k) { return JSON.stringify(json[k]) === JSON.stringify(lastJson[k]); });
         lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
         if (json && Array.isArray(json.sources)) answerSources = json.sources;
         else if (ctx.backend.id !== "x") answerSources = null;      // the named source answers again
