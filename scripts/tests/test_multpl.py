@@ -333,4 +333,59 @@ finally:
     multpl.parse_shiller_workbook = saved_parse
     c._cache.clear()
 
+# ---- several series: asked together, in the picker's order, each with its own source
+import http.client
+import socket
+import threading
+from unittest.mock import patch
+
+from composite.core import http as H
+
+KEYS = ["pe_month", "shiller_pe_month", "dividend_yield_month"]
+together = threading.Barrier(3, timeout=5)          # breaks unless all three are in flight at once
+with patch.object(multpl, "fetch_series", lambda k: (together.wait(), FAKE_DATA[k])[1]):
+    out = multpl.chart(series_name=",".join(KEYS), range="MAX", today=dt.date(2026, 12, 5))
+check([t["name"].split("  ")[0] for t in out["data"]] == [multpl.SERIES[k][0] for k in KEYS], "lines keep the order asked for")
+with patch.object(multpl, "fetch_series", lambda k: (multpl._mark(k, "shiller" if k == "pe_month" else "multpl"), FAKE_DATA[k])[1]):
+    out = multpl.chart(series_name="shiller_pe_month,pe_month", range="MAX", today=dt.date(2026, 12, 5))
+check([s["name"] for s in out["sources"]] == ["multpl.com", "Robert Shiller"], "what each thread was served by reaches the answer")
+
+# ---- a server that accepts no connection is given up after 3 s; an accepted one keeps the full 20 s to answer
+asked = []
+
+
+def no_connection(address, timeout, *a, **k):
+    asked.append(timeout)
+    raise socket.timeout("timed out")
+
+
+c.reset_outbound()
+with patch.object(socket, "create_connection", no_connection), patch.object(H.urllib.request, "getproxies", lambda: {}):
+    try:
+        c.fetch(multpl.BASE_URL + "x", provider="multpl", parse="text")
+        check(False, "a dead server answers")
+    except c.CompositeError as e:
+        check(e.kind == "timeout" and asked == [3], f"one connection attempt of 3 s ({e.kind}, {asked})")
+    try:
+        c.fetch(multpl.BASE_URL + "y", provider="multpl", parse="text")
+    except c.CompositeError:
+        check(len(asked) == 1, "the outage gate spares the next series the wait")
+
+
+class Sock:
+    def settimeout(self, t):
+        self.t = t
+
+
+def connected(self):
+    asked.append(self.timeout)
+    self.sock = Sock()
+
+
+with patch.object(http.client.HTTPSConnection, "connect", connected):
+    conn = H._ShortConnect(3, None).connection("www.multpl.com", timeout=20)
+    conn.connect()
+check(asked[-1] == 3 and conn.timeout == 20 and conn.sock.t == 20, "3 s to connect, then 20 s for the page")
+c.reset_outbound()
+c._cache.clear()
 done("test_multpl")

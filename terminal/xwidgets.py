@@ -481,6 +481,10 @@ def widgets():
                  _pct("tanker_1y", "Tankers vs 1Y", "Tankers: change against a year earlier."), _pct("tanker_pre", "Tankers vs 2023", "Tankers: change against Jan-Oct 2023."),
                  _col("container", "Containers/day", decimalPlaces=1), _pct("container_1y", "Containers vs 1Y", "Container ships: change against a year earlier."),
                  _col("dry_bulk", "Dry bulk/day", decimalPlaces=1), _pct("dry_bulk_1y", "Dry bulk vs 1Y", "Dry bulk: change against a year earlier."),
+                 _col("days", "Days", tip="Days observed in the 30-day window behind All ships/day. Under 20 is thin.", formatterFn="int", unit="count"),
+                 _col("days_1y", "Days vs 1Y", tip="Of those, days that also have an observation 365 days earlier: only these are compared.",
+                      formatterFn="int", unit="count", hide=True),
+                 _col("note", "Note", "text", "Windows with missing days, and what was left blank for it.", hide=True, showIfAny=True),
                  _col("as_of", "As of", "text", "Last day in IMF PortWatch's weekly release (ends a few days back; the 30-day windows end on this day, not today). "
                       "Two copies 9.5 hours apart matched day for day (2026-11-19); later revisions of the newest days are not ruled out.")]),
         _w("x_gpr_table", "Geopolitical Risk by Country", "Caldara-Iacoviello geopolitical risk for 44 countries (share of news articles about geopolitical tension involving the country), against its own last 12 months and its average since 2000.",

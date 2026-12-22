@@ -73,8 +73,10 @@ PROVIDERS = {
     "fred":        dict(timeout=(15, 25), attempts=2, retry_on=(408, 500, 502, 503, 504, _NET), max_concurrency=4,
                         min_interval=0.0, cooldown_on_429=60, down_for=120,
                         ua=f"Python-urllib/{sys.version_info[0]}.{sys.version_info[1]}"),
-    # multpl.com: one try (as before the shared client); when it does not answer, its other series fail at once for 2 min
-    "multpl":      dict(timeout=20, attempts=1, retry_on=(), max_concurrency=2, min_interval=0.0,
+    # multpl.com: one try (as before the shared client); when it does not answer, its other series fail at once for 2 min.
+    # Its outages are a server that accepts no connection (2026-12-05 to 21): connect=3 finds that in 3 s, while a page that is
+    # only slow keeps the full 20 s. A card asks for up to 4 series: 4 slots, so none waits for another's timeout
+    "multpl":      dict(timeout=20, connect=3, attempts=1, retry_on=(), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=300, down_for=120,
                         ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
     # Google News answers 429 to a burst (probed: the 4th query within a few seconds): one at a time, 2.5 s apart
@@ -300,12 +302,36 @@ def _parse_json(body: bytes, url: str):
         raise C.CompositeError(f"{C._which(url)} answered with {what} instead of data.", kind="upstream") from None
 
 
+class _ShortConnect(urllib.request.HTTPSHandler):
+    """HTTPS whose connection must be up within `limit` seconds; the answer keeps the request's own timeout."""
+
+    def __init__(self, limit, context):
+        super().__init__(context=context)
+        self.context = context
+
+        class Connection(http.client.HTTPSConnection):
+            def connect(self):
+                full = self.timeout
+                self.timeout = min(limit, full)
+                try:
+                    super().connect()
+                finally:
+                    self.timeout = full
+                self.sock.settimeout(full)
+        self.connection = Connection
+
+    def https_open(self, req):
+        return self.do_open(self.connection, req, context=self.context)
+
+
 def _transport(req, timeout, context=None):
     """The single outbound seam: every request is opened here (through fetch).
     Offline tests inject faults by replacing composite._transport (scripts/tests/_fixtures.py)."""
     url = req.full_url
     if url.startswith((C.V5, C.V4)) and urllib.request.urlopen is _ORIG_URLOPEN:
         return _LOCAL_OPENER.open(req, timeout=timeout)     # bypass corporate/system proxies on loopback requests
+    if context is not None and getattr(req, "connect_timeout", None):
+        return urllib.request.build_opener(_ShortConnect(req.connect_timeout, context)).open(req, timeout=timeout)
     if context is not None:
         return urllib.request.urlopen(req, timeout=timeout, context=context)
     return urllib.request.urlopen(req, timeout=timeout)
@@ -365,6 +391,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
             h["X-Terminal-Refresh"] = "1"
     h.update(headers or {})
     req = urllib.request.Request(url, data=data, headers=h)
+    req.connect_timeout = pol.get("connect")
     ctx = C._ssl_context() if url.lower().startswith("https://") else None
     sem = _sem(pname, pol["max_concurrency"]) if pol["max_concurrency"] else None
     retry_on = set(pol["retry_on"])

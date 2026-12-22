@@ -191,7 +191,9 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
     "chokepoint_monitor": {
         "tanker_tonnes": ("tonnes_per_day", "PortWatch estimated tanker trade volume, average over the latest 30 days"),
         **{k: ("count", "ships per day, average of the latest 30 days") for k in ("total", "tanker", "container", "dry_bulk")},
-        **{k: ("fraction", "change against the same 30 days a year earlier") for k in ("total_1y", "tanker_1y", "container_1y", "dry_bulk_1y")},
+        "days": ("count", "days observed in the 30-day window, all ships"),
+        "days_1y": ("count", "days of the window that also have an observation 365 days earlier, all ships"),
+        **{k: ("fraction", "change against the same days a year earlier; blank under 20 matched days") for k in ("total_1y", "tanker_1y", "container_1y", "dry_bulk_1y")},
         **{k: ("fraction", "change against the Jan-Oct 2023 average") for k in ("total_pre", "tanker_pre", "container_pre")},
     },
     "gpr_table": {"latest": ("index", "Caldara-Iacoviello geopolitical risk index"), "avg_3m": ("index", "3-month average of the index"),
