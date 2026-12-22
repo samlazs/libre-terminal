@@ -48,7 +48,7 @@ UNDATED = {
 #   set: a closed list of choices (coins, currency pairs, central banks, CUSIPs); anything else answers an input error.
 COVERAGE = {
     **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "consensus_revisions", "correlation", "earnings", "earnings_history",
-                     "earnings_reports", "factor_exposures", "factor_history", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
+                     "earnings_reports", "earnings_transcript", "factor_exposures", "factor_history", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
                      "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d",
@@ -124,6 +124,8 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "target_upside": ("fraction", "target_mean / last price - 1; blank when the target and the price are in different currencies"),
         "analysts": ("count", "analysts in the price-target consensus"),
     },
+    "earnings_transcript": {"turn": ("count", "number of the turn in the call: it goes up when the speaker changes"),
+                            "at": ("text", "time in the call, h:mm:ss")},
     "earnings_history": {"eps_est": ("ccy", "EPS per share, the answer's currency"), "eps_actual": ("ccy", "EPS per share, the answer's currency"),
                          "surprise": ("fraction", "(reported - consensus) / consensus"),
                          "move_2d": ("fraction", "close before the report to the close of the first session after it")},

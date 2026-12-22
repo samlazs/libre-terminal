@@ -387,6 +387,7 @@ LATE_VIEWS = {
     "market_scatter": ("composite.equity.scatter", "market_scatter"),
     "fundamental_chart": ("composite.equity.fundamental_chart", "fundamental_chart"),
     "consensus_revisions": ("composite.equity.revisions", "consensus_revisions"),
+    "earnings_transcript": ("composite.equity.transcripts", "earnings_transcript"),
 }
 SHORTS_VIEWS = {v: ("composite.equity.shorts", v) for v in ("short_interest_chart", "sec_ftd")}
 LATE_VIEWS.update(SHORTS_VIEWS)
