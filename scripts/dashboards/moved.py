@@ -330,7 +330,16 @@ MOVED_UIDS = {
     },
     # Currencies > History & Reference: the seven real effective rates from FRED replaced in place by the BIS broad rates of
     # 64 economies; settings saved on the former card do not carry over
+    # Data status: three USDA data sets work again and left the list of broken functions, so the cards after them move up
     "1.7.1": {
+        "d:explorers": {
+            "data-status-6": None,
+            "data-status-7": None,
+            "data-status-8": "data-status-6",
+            "data-status-9": None,
+            "data-status-10": "data-status-7",
+            "data-status-11": "data-status-8",
+        },
         "d:fx": {
             "history-reference-2": None,
         },

@@ -74,7 +74,7 @@ def install_vegetables(applied: list):
     transform_data._original = original
     fetcher.transform_data = staticmethod(transform_data)
     reader.afetch_table = afetch_table           # looked up at each call, by aextract_data and its copy extract_data alike
-    fetcher._terminal_cache_rev = "ers_files"
+    fetcher._terminal_cache_rev = "ers_files2"
     applied.append("USDA vegetables and pulses: the renamed file is read, and each column says its unit")
 
 

@@ -161,7 +161,7 @@ said, rows = outage(F, {"table": "by_farm_type_2024"}, b"<html>maintenance</html
 check("usual form" in said and len(rows) == 1, f"a page instead of the sheet: {said}")
 
 # ---- answers saved before the repair are not served, and the cards are back
-check([x._terminal_cache_rev for x in (vm.VegetablesAndPulsesFetcher, lm.LivestockAndMeatDomesticDataFetcher, F)] == ["ers_files", "ers_files", "ers_years"], "older saved answers are left behind")
+check([x._terminal_cache_rev for x in (vm.VegetablesAndPulsesFetcher, lm.LivestockAndMeatDomesticDataFetcher, F)] == ["ers_files2", "ers_files", "ers_years"], "older saved answers are left behind")
 parked = json.loads((ROOT / "terminal" / "health.json").read_text(encoding="utf-8"))
 check({k for k in parked if k.startswith("usda/")} == {"usda/livestock_and_meat_international_trade_data", "usda/publication_documents"}, "only the two readers whose source is empty stay parked")
 done("test_usda_ers")
