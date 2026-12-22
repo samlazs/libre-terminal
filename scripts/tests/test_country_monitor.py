@@ -202,7 +202,7 @@ check([E._url(k, "x").split("/")[-1] for k in ("gdp", "hicp")] == [f"namq_10_gdp
       f"prc_hicp_minr?format=JSON&lang=EN&freq=M&unit=RCH_A&coicop18=TOTAL&{AREAS}&sinceTimePeriod=x"],
       "growth against the same quarter a year earlier, seasonally and calendar adjusted; the annual rate of the all-items index")
 P = C.PROVIDERS["eurostat"]
-check(sum(P["timeout"]) <= 12 and P["attempts"] == 2 and P["max_concurrency"] == 3, "a hanging Eurostat costs at most 13 seconds, all three files together")
+check(sum(P["timeout"]) <= 12 and P["attempts"] == 2 and P["max_concurrency"] == 3, "a hanging Eurostat costs about 13 seconds, all three files together")
 
 # published figures of 2026-12-22, in Eurostat's own order of areas; None: not published yet
 FILES = {"gdp": (["2026-Q2", "2026-Q3"], {"EA21": [1.2, 1.3], "DE": [1.0, 1.1], "ES": [2.6, 2.7], "FR": [0.5, -0.2], "IT": [1.1, 0.9], "SE": [3.2, 2.8], "CH": [2.3, 2.6]}),
@@ -303,6 +303,12 @@ check(round(r["germany"]["gdp_yoy"], 6) == 0.01 and out["status"] == "fallback" 
       and "left blank" not in str(out["notes"]), f"an impossible growth rate is refused and said, the OECD's stands ({out['notes']})")
 out, r, _, _ = europe(feed(gdp=stat("gdp", SE=[1.0, 110.0])))
 check(r["sweden"].get("gdp_yoy") is None and "gdp_q" not in r["sweden"] and any("GDP growth for Sweden left blank" in n for n in out["notes"]), f"with no other source it is blank, and said ({out['notes']})")
+
+wild = {**O_GDP, "Germany": list(zip(QTRS, [100, 100, 100, 100, 300]))}
+out, r, _, _ = europe(feed(), oecd=(wild, O_UNE))
+check(round(r["germany"]["gdp_yoy"], 6) == 0.011 and "left blank" not in str(out["notes"]) and out["status"] == "ok", f"an impossible OECD figure nobody sees is not reported ({out['notes']})")
+out, r, _, _ = europe({}, oecd=(wild, O_UNE))
+check(r["germany"]["gdp_yoy"] is None and "gdp_q" not in r["germany"] and "GDP growth for Germany left blank" in str(out["notes"]), f"without Eurostat it is blank, and said ({out['notes']})")
 
 # in January the last figures are of the year before; a file short of a country is asked again after ten minutes, a whole one after six hours
 seen, held = [], {}

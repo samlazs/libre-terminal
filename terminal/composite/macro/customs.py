@@ -58,6 +58,8 @@ def _read(body):
         C.note_partial([f"customs duties for {out.pop()['date'][:7]}"])
     if not out:
         raise C.CompositeError("The Treasury's customs duties file has no figures.", kind="upstream")
+    if None in out[-1]["prior"]:
+        C.note_partial([f"customs duties a year before {out[-1]['date'][:7]}"])
     return out
 
 
@@ -151,9 +153,10 @@ def customs_duties(view="monthly", range="5Y", **_):
     months = _calendar(rows, "month" if view == "monthly" else "fytd")
     months = months if view == "monthly" and rng == "MAX" else months[-12 * C.RANGE_YEARS[rng]:] if view == "monthly" else months[-(12 * (FISCAL_YEARS - 1) + n):]
     first = months[0][0]
-    lost = [m for m, v in months if None in v]
+    whole = {r["date"][:7] for r in rows if not any(None in r[span] for span in SPANS)}
+    lost = [m for m, _ in months if m not in whole]                # the table and the headline show all three spans
     if lost:
-        notes.append(f"Left blank, missing or not adding up in the statement: {', '.join(lost)}.")
+        notes.append(f"Blank in whole or in part, missing or not adding up in the statement: {', '.join(lost)}.")
     if view == "monthly":
         traces, layout = _by_month(months)
         below = [m for m, v in months if v[2] is not None and v[2] < 0]

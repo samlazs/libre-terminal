@@ -69,7 +69,7 @@ check(out["layout"]["annotations"][0]["text"] == "Nov 2026: net $19.9 bn = gross
 check(out["summary"] == {"month": "2026-11", "gross_bn": 25.575, "refunds_bn": 5.672, "net_bn": 19.903, "fytd_gross_bn": 51.526, "fytd_refunds_bn": 12.406, "fytd_net_bn": 39.12,
                          "prior_fytd_net_bn": 62.109, "fytd_net_yoy": -37.0, "fytd_gross_yoy": -20.5}, f"{out['summary']}")
 check(out["results"][0] == out["summary"] and [r["month"] for r in out["results"]][:3] == ["2026-11", "2026-10", "2026-09"] and len(out["results"]) == 9, "the rows, newest first")
-check(out["notes"] == ["Left blank, missing or not adding up in the statement: 2025-12, 2026-01, 2026-02, 2026-03, 2026-04.",
+check(out["notes"] == ["Blank in whole or in part, missing or not adding up in the statement: 2025-12, 2026-01, 2026-02, 2026-03, 2026-04.",
                        "Refunds exceeded gross receipts in 2026-05, 2026-06, 2026-07: net receipts below zero."], f"{out['notes']}")
 check("Neither the tariff rate in law nor the effective rate" in out["convention"] and "cash" in out["convention"], "receipts are told apart from tariff rates")
 low, high = out["layout"]["yaxis"]["range"]
@@ -105,6 +105,18 @@ check(out["data"][2]["y"][8] is None and "2026-08" in out["notes"][0] and out["s
 late = {**DATA, "2026-11-30": (("25574858737.12", "null", "19903224272.34"), *DATA["2026-11-30"][1:])}
 out, _, kept = ask(body=statement(late))
 check(out["as_of"] == "2026-10-31" and out["status"] == "partial" and "customs duties for 2026-11" in str(out["notes"]) and kept == 0, f"an unfinished last month is dropped, said and not kept ({out['notes']})")
+prior = {**DATA, "2026-11-30": (*DATA["2026-11-30"][:2], ("64823500656.00", "2714047553.83", "null"))}
+out, _, kept = ask(body=statement(prior))
+check(out["as_of"] == "2026-11-30" and out["summary"]["net_bn"] == 19.903 and out["summary"]["fytd_net_yoy"] is None and out["status"] == "partial" and kept == 0
+      and "customs duties a year before 2026-11" in str(out["notes"]), f"the month stands without its comparison, said and not kept ({out['notes']})")
+for view, amounts in (("monthly", (DATA["2026-06-30"][0], ("244321150476.22", "null", "163019127010.17"), DATA["2026-06-30"][2])),
+                      ("fytd", (("23627651033.05", "null", "-25555668440.83"), *DATA["2026-06-30"][1:]))):
+    out, _, _ = ask({"view": view}, statement({**DATA, "2026-06-30": amounts}))
+    check("2026-06" in out["notes"][0], f"{view}: a blank only the table shows is named too ({out['notes']})")
+many = {f"{y}-10-31": tuple((str(y), "0", str(y)) for _ in range(3)) for y in range(2018, 2027)}
+out, _, _ = ask({"view": "fytd"}, statement(many))
+check([t["name"].split()[0] for t in out["data"]] == ["FY2027", "FY2026", "FY2025", "FY2024", "FY2023"], "the five latest fiscal years, newest first")
+check(out["units"]["fytd_net_yoy"] == out["units"]["fytd_gross_yoy"] == "pct" and {v for k, v in out["units"].items() if not k.endswith("_yoy")} == {"usd_bn"}, f"{out['units']}")
 for body, what in ((statement(count=141), "a page of the file"), (statement({}), "no rows"), ({"data": [{}], "meta": {"total-count": 1}}, "rows without a date"), ({"error": "x"}, "another answer"),
                    (statement(classification_desc="Excise Taxes"), "another tax"), (statement(data_type_cd="T"), "a total line"),
                    (statement({"2026-11-15": DATA["2026-11-30"]}), "a day inside the month"),

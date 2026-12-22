@@ -133,7 +133,7 @@ PROVIDERS = {
     "imf_weo":     dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
     # Eurostat statistics API (three small JSON files for the Country Monitor, kept 6 h): answers in about 1 s (probed 2026-12-22).
-    # Three at once beside the view's other sources, and 13 s at most: the OECD's figures stand when it does not answer
+    # Three at once beside the view's other sources, about 13 s when it hangs: the OECD's figures stand when it does not answer
     "eurostat":    dict(timeout=(8, 4), attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=3, min_interval=0.0,
                         cooldown_on_429=300, down_for=60, ua=DEFAULT_UA),
     # SEC BDC Data Sets (www.sec.gov monthly ZIPs, read by byte ranges of up to 4 MB): one request at a time; the caller sends the

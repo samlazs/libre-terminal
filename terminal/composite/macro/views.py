@@ -416,23 +416,24 @@ def country_monitor(**_):
         for k in MONITOR:
             label, _, _, iso = C.COUNTRIES.get(k, (k.replace("_", " ").title(), None, None, None))
             row = {"country": MONITOR_LABELS.get(k, label), "key": k}
-            g = C._oecd_for(gdp, k)
+            g, own, quarter = C._oecd_for(gdp, k), None, None
             if g:
                 quarter = C._quarter(g[-1][0])
                 prior = str(int(quarter[:4]) - 1) + quarter[4:]
                 base = next((C.num(v) for d, v in reversed(g[:-1]) if C._quarter(d) == prior), None)
                 latest = C.num(g[-1][1])
-                row["gdp_yoy"] = C.banded("gdp_yoy_pct", latest / base - 1, row["country"]) if base and latest is not None else None
-                if row["gdp_yoy"] is not None:
-                    row["gdp_q"], row["gdp_series"] = quarter, f"OECD DF_QNA: {_oecd_name(gdp, k)}, from chain-linked volumes, seasonally adjusted"
-            e = _eurostat_figure(eu["gdp"], k, row.get("gdp_q"))
-            if e and row.get("gdp_yoy") is not None and not in_band("gdp_yoy_pct", e[1] / 100):
+                own = latest / base - 1 if base and latest is not None else None
+                row["gdp_yoy"] = None
+            good = own is not None and in_band("gdp_yoy_pct", own)
+            e = _eurostat_figure(eu["gdp"], k, quarter if good else None)
+            if e and good and not in_band("gdp_yoy_pct", e[1] / 100):
                 C.note_fallback(f"OECD real GDP for {row['country']}", "Eurostat's figure is not plausible")
                 e = None
-            growth = C.banded("gdp_yoy_pct", e[1] / 100, row["country"]) if e else None
+            growth = C.banded("gdp_yoy_pct", e[1] / 100 if e else own, row["country"])      # one of the two is shown, so one is judged
             if growth is not None:
-                row["gdp_yoy"], row["gdp_q"], row["gdp_series"] = growth, e[0], eurostat.series("gdp", k, e[2])
-                eu_used.add("gdp")
+                row["gdp_yoy"], row["gdp_q"] = growth, e[0] if e else quarter
+                row["gdp_series"] = eurostat.series("gdp", k, e[2]) if e else f"OECD DF_QNA: {_oecd_name(gdp, k)}, from chain-linked volumes, seasonally adjusted"
+                eu_used.update(["gdp"] if e else [])
             if row.get("gdp_q"):
                 dates.append(f"{row['gdp_q'][:4]}-{3 * int(row['gdp_q'][-1]) - 2:02d}-01")
             c = cpi.get(k) or []
