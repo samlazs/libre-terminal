@@ -67,7 +67,7 @@ from .rates.curves import (  # noqa: F401
 from .rates.policy import (  # noqa: F401
     ISO_NAMES, POLICY_OPTIONS, EURO_MEMBERS, BIS_SOURCE, _bis_rates, _bis_policy, _bis_policy_daily,
     DAILY_POLICY_MAX_AGE, _policy_series, _policy_row, policy_rates, _policy_history_points,
-    policy_rate_history,
+    policy_rate_history, FED_SOURCE, ECB_SOURCE, _fed_target, _ecb_dfr, _policy_feeds, policy_sources,
 )
 from .rates.oecd import (  # noqa: F401
     _oecd_series, _oecd_latest, OECD_ALIAS, DURATIONS, _oecd_key, FRED_MEI, FRED_MEI_PREFIX, oecd_source,
@@ -222,9 +222,9 @@ def static_sources(name, params=None):
         cs = cs[:4] if name == "yield_curve_table" else cs
         return uniq_sources(curve_source("fred" if (COUNTRIES[c][1] == "treasury" and p.get("source") == "fred") else COUNTRIES[c][1], COUNTRIES[c][0]) for c in cs if c in COUNTRIES)
     if name == "global_yields":
-        return [curve_source(c) for c in CURVE_SHORT if c not in ("fred", "fed", "buba")] + [BIS_SOURCE]
+        return [curve_source(c) for c in CURVE_SHORT if c not in ("fred", "fed", "buba")] + [BIS_SOURCE, FED_SOURCE, ECB_SOURCE]
     if name in ("policy_rates", "policy_rate_history"):
-        return [BIS_SOURCE]
+        return [BIS_SOURCE, FED_SOURCE, ECB_SOURCE]
     if name == "rate_history":
         d = p.get("duration") if p.get("duration") in DURATIONS else "long"
         if p.get("source") == "fred":
@@ -247,7 +247,7 @@ def static_sources(name, params=None):
     if name == "cpi_history":
         return [IMF_CPI_SOURCE]
     if name == "country_monitor":
-        return [src("OECD", "real GDP and unemployment, latest actuals", "https://data-explorer.oecd.org/"), IMF_CPI_SOURCE, BIS_SOURCE] + static_sources("global_yields")[:-1]
+        return [src("OECD", "real GDP and unemployment, latest actuals", "https://data-explorer.oecd.org/"), IMF_CPI_SOURCE, BIS_SOURCE, FED_SOURCE, ECB_SOURCE] + static_sources("global_yields")[:-3]
     if name == "company_links":
         import links as _links                    # imported late: links.py imports this module
         return _links.SOURCES

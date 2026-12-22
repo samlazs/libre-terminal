@@ -101,9 +101,10 @@ anchor = dt.date.fromisoformat(daily["US"][-1][0])
 m1 = c.minus_months(anchor, 1).strftime("%Y-%m")
 monthly = {"US": [(c.minus_months(anchor, k).strftime("%Y-%m"), 4.0) for k in range(14, 0, -1)],
            "GB": [(c.minus_months(anchor, k).strftime("%Y-%m"), 5.0 if k > 6 else 4.5) for k in range(14, 0, -1)]}
-saved = c._bis_policy, c._bis_policy_daily
+saved = c._bis_policy, c._bis_policy_daily, c._fed_target, c._ecb_dfr
 try:
     c._cache.clear()
+    c._fed_target = c._ecb_dfr = lambda: {"pts": []}          # BIS only: the official series are in test_policy_overlay
     c._bis_policy, c._bis_policy_daily = (lambda: monthly), (lambda: daily)
     rows = {r["code"]: r for r in c.policy_rates()["results"]}
     us, gb = rows["US"], rows["GB"]
@@ -131,7 +132,7 @@ try:
     check(tr["United States"]["y"][-1] == 3.75 and tr["United States"]["x"][-1] == last_day and tr["United Kingdom"]["y"][-1] == 4.5,
           "history legend and last point: the daily cut for the U.S., month-end for the U.K.")
 finally:
-    c._bis_policy, c._bis_policy_daily = saved
+    c._bis_policy, c._bis_policy_daily, c._fed_target, c._ecb_dfr = saved
     c._cache.clear()
 
 # P0-6: comps keep metrics per symbol; a symbol Yahoo dropped is asked for again, the others are not
