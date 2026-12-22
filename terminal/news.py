@@ -22,6 +22,7 @@ import datetime as dt
 import email.utils
 import functools
 import html
+import logging
 import math
 import re
 import sys
@@ -32,7 +33,8 @@ import xml.etree.ElementTree as ET
 
 import composite as C
 import news_rank
-from news_entities import Confidence, aliases_from_name, company_terms
+from news_entities import TRADE, Confidence, aliases_from_name, company_terms, fold
+from news_topics import FEED_LANG, TOPIC_DEF, local_terms
 
 # ------------------------------------------------------------------ feeds
 # id: (label, url, tier, tags, home page)
@@ -92,11 +94,25 @@ FEEDS = {
     "coindesk": ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/", 2, {"crypto"}, "https://www.coindesk.com/"),
     "theblock": ("The Block", "https://www.theblock.co/rss.xml", 2, {"crypto"}, "https://www.theblock.co/"),
     "decrypt": ("Decrypt", "https://decrypt.co/feed", 2, {"crypto"}, "https://decrypt.co/"),
+    # tier 2: sections of the same press (probed 2026-12-20). Read by the wires monitor and by the themes and sectors they cover
+    "bloomberg_tech": ("Bloomberg", "https://feeds.bloomberg.com/technology/news.rss", 2, {"section", "tech"}, "https://www.bloomberg.com/technology"),
+    "bloomberg_politics": ("Bloomberg", "https://feeds.bloomberg.com/politics/news.rss", 2, {"section", "politics"}, "https://www.bloomberg.com/politics"),
+    "wsj_tech": ("Wall Street Journal", "https://feeds.content.dowjones.io/public/rss/RSSWSJD", 2, {"section", "tech"}, "https://www.wsj.com/tech"),
+    "wsj_econ": ("Wall Street Journal", "https://feeds.content.dowjones.io/public/rss/socialeconomyfeed", 2, {"section", "macro"}, "https://www.wsj.com/economy"),
+    "cnbc_tech": ("CNBC", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19854910", 2, {"section", "tech"}, "https://www.cnbc.com/technology/"),
+    "cnbc_earnings": ("CNBC", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839135", 2, {"section", "markets"}, "https://www.cnbc.com/earnings/"),
+    "cnbc_econ": ("CNBC", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258", 2, {"section", "macro"}, "https://www.cnbc.com/economy/"),
+    "ft_companies": ("Financial Times", "https://www.ft.com/companies?format=rss", 2, {"section", "markets"}, "https://www.ft.com/companies"),
+    "ft_tech": ("Financial Times", "https://www.ft.com/technology?format=rss", 2, {"section", "tech"}, "https://www.ft.com/technology"),
+    # tier 3: releases a company pays to send out (its own words, unlike an SEC filing not a duty)
+    "prn_tech": ("PR Newswire", "https://www.prnewswire.com/rss/technology-latest-news/technology-latest-news-list.rss", 3, {"release", "tech"}, "https://www.prnewswire.com/"),
+    "prn_fin": ("PR Newswire", "https://www.prnewswire.com/rss/financial-services-latest-news/financial-services-latest-news-list.rss", 3, {"release", "financials"}, "https://www.prnewswire.com/"),
     # tier 3: aggregator
     "gnews_business": ("Google News", "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-US&gl=US&ceid=US:en", 3, {"aggregator", "markets"}, "https://news.google.com/"),
 }
 WIRES = ["bloomberg", "bloomberg_econ", "ft_markets", "ft", "wsj_markets", "mw", "cnbc", "cnbc_fin", "nyt", "investinglive", "economist"]
 OFFICIAL = [k for k, v in FEEDS.items() if v[2] == 1 and "bankreg" not in v[3]]      # bank supervision has its own monitor
+SECTIONS = [k for k, v in FEEDS.items() if "section" in v[3]]
 BANK_REGULATORS = [k for k, v in FEEDS.items() if "bankreg" in v[3]]
 REGIONS = {   # monitor "feeds" choice -> (label, feed ids)
     "ca": ("Canada", ["boc", "globe", "cbc"]),
@@ -127,13 +143,15 @@ OFFICIAL_DOMAINS = ("ecb.europa.eu", "europa.eu", "bankofengland.co.uk", "boj.or
 
 # ------------------------------------------------------------------ fetching
 _FEED_CACHE = C.LRUDict()          # url -> (monotonic time fetched, items); kept on failure so a dead feed ages out (bounded)
-_FEED_FAIL = C.LRUDict()           # url -> monotonic time of the last failure (no retry for 10 minutes)
+_FEED_FAIL = C.LRUDict()           # url -> monotonic time a feed that failed may be asked again
 _FEED_ERR = C.LRUDict()            # url -> last error text
+_FEED_INFLIGHT = {}                # url -> Event: the request other cards wait for instead of asking again
 _lock = threading.Lock()
 _pool = _cf.ThreadPoolExecutor(max_workers=12, thread_name_prefix="news")
 # Isolate the optional blocking client so a stalled request cannot consume the feed pool.
 _yahoo_pool = _cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="ticker-news")
 _YAHOO_TIMEOUT = 3.0
+_FEED_TIMEOUT = 15
 
 
 def _ptime(s):
@@ -206,7 +224,7 @@ def _get(url, ua=C.BROWSER_UA, gnews=False):
     """One feed under its outbound policy (Google News: one query at a time, 2.5 s apart; composite/core/http.py)."""
     if urllib.parse.urlsplit(url).netloc in PLAIN_UA_HOSTS:
         ua = PLAIN_UA
-    return C.fetch(url, provider="google_news" if gnews else None, parse="bytes", timeout=15, ua=ua)
+    return C.fetch(url, provider="google_news" if gnews else None, parse="bytes", timeout=_FEED_TIMEOUT, ua=ua)
 
 
 def _degraded(url, hit):
@@ -225,21 +243,44 @@ def _submit(fn, *args):
 
 def fetch(url, ttl=300, gnews=False):
     """A feed's items, at most `ttl` seconds old. A feed that fails keeps its last items (they age out of the time
-    window by themselves) and is not asked again for 10 minutes."""
-    now = time.monotonic()
-    with _lock:
-        hit = _FEED_CACHE.get(url)
-        if hit and now - hit[0] < ttl:
-            return hit[1]
-        failed_at = _FEED_FAIL.get(url)
-        if failed_at is not None and now - failed_at < 600:
+    window by themselves) and is not asked again for 10 minutes. Cards asking for the same feed at once share one request."""
+    deadline = time.monotonic() + max(0.1, C.time_left(30.0))
+    while True:
+        now = time.monotonic()
+        with _lock:
+            hit = _FEED_CACHE.get(url)
+            if hit and now - hit[0] < ttl:
+                return hit[1]
+            if now < _FEED_FAIL.get(url, 0.0):
+                return _degraded(url, hit)
+            running = _FEED_INFLIGHT.get(url)
+            if running is None:
+                mine = _FEED_INFLIGHT[url] = threading.Event()
+                break
+        if not running.wait(max(0.0, deadline - now)):
             return _degraded(url, hit)
     try:
-        body = _get(url, gnews=gnews)
-        items = parse_feed(body)
-    except Exception as e:  # noqa: BLE001 - a feed down or malformed must not take the card with it
+        return _refresh(url, hit, gnews)
+    finally:
         with _lock:
-            _FEED_FAIL[url] = time.monotonic()
+            _FEED_INFLIGHT.pop(url, None)
+        mine.set()
+
+
+def _refresh(url, hit, gnews):
+    left = C.time_left()
+    try:
+        items = parse_feed(_get(url, gnews=gnews))
+    except Exception as e:  # noqa: BLE001 - a feed down or malformed must not take the card with it
+        # A 429 already stops every Google search for 10 minutes (composite/core/http.py): blocking this one search again
+        # would outlast it. A search that timed out may only have waited behind the others, so it is asked again sooner.
+        kind = getattr(e, "kind", None)
+        google = urllib.parse.urlsplit(url).netloc == "news.google.com"
+        # A card that had less time left than a feed may take says nothing about the feed: the next one asks for itself.
+        hurried = kind == "timeout" and left is not None and left < _FEED_TIMEOUT
+        with _lock:
+            if not hurried and not (google and kind == "rate_limited"):
+                _FEED_FAIL[url] = time.monotonic() + (60 if google and kind == "timeout" else 600)
             _FEED_ERR[url] = str(e)[:200]
         return _degraded(url, hit)
     with _lock:
@@ -277,6 +318,10 @@ def _publisher_tier(name, url=""):
 
 MATERIAL = [   # (pattern, weight, kind)
     (r"\b(raises?|cuts?|hikes?|holds?|keeps?|leaves?|lowers?)\b.{0,40}\b(rates?|interest rates?|policy rate|key rate|benchmark rate)\b|\brate (hike|cut|decision|increase|rise)s?\b|"
+     r"\bmaintain(?:s|ed)?\b.{0,20}\b(?:policy|key|bank|benchmark|interest|cash|repo) rates?\b|"
+     r"\b(?:policy|key|bank|benchmark|interest|cash|repo) rates? (?:(?:is|was|are|remains?|left|kept) )?(?:unchanged|maintained)\b|"
+     r"\bmaintain(?:s|ed)?\b.{0,30}\bovernight rate\b|\bovernight rate\b.{0,12}\b(?:unchanged|held|maintained|steady)\b|\bpath of (?:policy |interest )?rates\b|"
+     r"\b(?:Fed|FOMC|Federal Reserve|ECB|BoE|BoJ|BoC|RBA|RBNZ|SNB|Riksbank|Norges Bank|Bank of (?:England|Japan|Canada|Korea|Israel|Mexico|Thailand|Indonesia)|central bank)\b.{0,15}\b(?:maintain(?:s|ed)? (?:\w+ )?rates?|stands? pat)\b|"
      r"\bminutes\b|\bmonetary policy\b|\bpolicy (decision|statement|meeting)\b|\bFOMC\b|\bLeitzins|\bZinsentscheid|\bZinserhöhung|\bZinssenkung", 2.5, "policy"),
     (r"\b(CPI|PCE|PPI|inflation|payrolls|jobs report|jobless|unemployment|GDP|PMI|retail sales|industrial production|housing starts|trade balance|"
      r"trade deficit|consumer confidence|Inflation|Arbeitslos|Konjunktur|BIP|Ifo|ZEW|Tankan|core prices)\b", 2.0, "data"),
@@ -316,24 +361,26 @@ def _alt(terms):
     return "|".join(sorted({re.escape(t).replace(r"\ ", r"[\s-]") for t in terms}, key=len, reverse=True))
 
 
-def word_rx(terms, case=False):
+def word_rx(terms, case=False, after=""):
     """Word-boundary regex for names: 'S&P 500', 'Bank of Japan', 'EUR/USD' work; 'Goldman' does not match 'gold'."""
     terms = [t for t in terms if t]
     if not terms:
         return None
-    return re.compile(r"(?<![\w$])(?:" + _alt(terms) + r")(?![\w])", 0 if case else re.I)
+    return re.compile(r"(?<![\w$])(?:" + _alt(terms) + r")(?![\w])" + after, 0 if case else re.I)
 
 
 class Subject:
     """What a card is about: entity terms (direct hits), ambiguous names (need context), drivers (labelled)."""
 
     def __init__(self, key, name, terms=(), case_terms=(), ambiguous=(), context=(), drivers=(), exclude=(), feeds=(), queries=(),
-                 primary=None, home=None, market=False, amb_min_tier=3, verified=()):
+                 primary=None, home=None, market=False, amb_min_tier=3, verified=(), local=None, official_kind="", phrases=()):
         self.key, self.name = key, name
+        self.local = local or {}                    # {feed language: regex}: a regional monitor's local words (news_topics.py)
         self.equity = key.startswith("eq:")
         self.verified = word_rx(verified, case=True)
         self.rx = word_rx(terms)
         self.rx_case = word_rx(case_terms, case=True)
+        self.rx_phrase = word_rx(phrases, case=True, after=TRADE)       # a name of ordinary words, in capitals
         self.amb = word_rx(ambiguous)
         self.ctx = word_rx(context)
         self.exclude = re.compile("|".join(exclude), re.I) if exclude else None
@@ -343,15 +390,21 @@ class Subject:
         self.primary = primary                      # callable -> extra items (issuer filings and releases)
         self.home = home
         self.market = market
+        self.official_kind = official_kind          # an official release counts only when its headline is of this kind (MATERIAL)
         self.amb_min_tier = amb_min_tier            # an ambiguous-name hit from a lower tier is dropped (local "dollar and euro" fixings)
 
-    def confidence(self, text):
+    def confidence(self, text, feed=""):
         """Strongest independent evidence in a headline, plus a label for indirect hits."""
+        if self.equity:
+            text = fold(text)                       # company_terms() folds the names the same way
         if self.exclude and self.exclude.search(text):
             return Confidence.REJECT, ""
         if self.verified and self.verified.search(text):
             return Confidence.VERIFIED, ""
-        if (self.rx and self.rx.search(text)) or (self.rx_case and self.rx_case.search(text)):
+        if (self.rx and self.rx.search(text)) or (self.rx_case and self.rx_case.search(text)) or (self.rx_phrase and self.rx_phrase.search(text)):
+            return Confidence.STRONG, ""
+        local = self.local.get(FEED_LANG.get(feed, "en"))
+        if local and local.search(text):
             return Confidence.STRONG, ""
         if self.amb and self.amb.search(text) and self.ctx and self.ctx.search(text):
             return Confidence.CONTEXTUAL, ""
@@ -361,9 +414,9 @@ class Subject:
                 return Confidence.DRIVER, label
         return Confidence.REJECT, ""
 
-    def match(self, text):
+    def match(self, text, feed=""):
         """Legacy codes: 2 direct, 3 contextual, 1 driver, 0 off topic."""
-        confidence, label = self.confidence(text)
+        confidence, label = self.confidence(text, feed)
         return (3 if confidence == Confidence.CONTEXTUAL else min(int(confidence), 2)), label
 
 
@@ -461,6 +514,7 @@ CRYPTO_DEF = {
 }
 SUBJECT_OPTIONS = ([{"label": "The market (most important)", "value": "market"}, {"label": "Dashboard symbol", "value": "symbol"},
                     {"label": "Dashboard country", "value": "country"}]
+                   + [{"label": v["name"], "value": k} for k, v in TOPIC_DEF.items()]
                    + [{"label": v[0], "value": k} for k, v in COMMODITY_DEF.items()]
                    + [{"label": v[0], "value": k} for k, v in FX_DEF.items()]
                    + [{"label": v[0], "value": k} for k, v in CRYPTO_DEF.items()]
@@ -468,6 +522,7 @@ SUBJECT_OPTIONS = ([{"label": "The market (most important)", "value": "market"},
 FEED_OPTIONS = ([{"label": "All curated feeds", "value": "all"}, {"label": "Official only (central banks, statistics, regulators)", "value": "official"},
                  {"label": "Wires & financial press", "value": "wires"}]
                 + [{"label": v[0], "value": k} for k, v in REGIONS.items()])
+CHOICES = {o["value"] for o in FEED_OPTIONS}
 
 # suffix -> (home key, Google News lang, gl, regional feeds)
 HOME = {
@@ -486,12 +541,39 @@ HOME = {
     "HK": ("hk", "en-US", "US", ["scmp"]),
     "NS": ("in", "en-IN", "IN", ["mint"]),
     "BO": ("in", "en-IN", "IN", ["mint"]),
+    "MC": ("es", "es", "ES", ["euronews"]),
+    "LS": ("pt", "pt-PT", "PT", ["euronews"]),
+    "BR": ("be", "fr", "BE", ["euronews"]),
+    "VI": ("at", "de", "AT", ["euronews"]),
+    "IR": ("ie", "en-IE", "IE", []),
+    "CO": ("dk", "da", "DK", []),
+    "OL": ("no", "no", "NO", []),
+    "HE": ("fi", "fi", "FI", []),
+    "AX": ("au", "en-AU", "AU", []),
+    "SI": ("sg", "en-SG", "SG", []),
+    "KS": ("kr", "en-US", "US", []),
+    "KQ": ("kr", "en-US", "US", []),
+    "TW": ("tw", "en-US", "US", []),
+    "SS": ("cn", "en-US", "US", ["scmp"]),
+    "SZ": ("cn", "en-US", "US", ["scmp"]),
+    "SA": ("br", "pt-BR", "BR", []),
+    "MX": ("mx", "es-419", "MX", []),
 }
+OTHER_EXCHANGE = re.compile(r"\.[A-Z]{2,4}$")       # an exchange not listed above; a U.S. share class is one letter (BRK.B)
+SYMBOL_THEMES = {   # the symbols whose news is a theme's, not a company's
+    "GC=F": "gold", "SI=F": "silver", "CL=F": "crude", "BZ=F": "crude", "NG=F": "natgas", "HG=F": "copper", "EURUSD=X": "eurusd",
+    "JPY=X": "usdjpy", "USDJPY=X": "usdjpy", "GBPUSD=X": "gbpusd", "CAD=X": "usdcad", "BTC-USD": "btc", "ETH-USD": "eth"}
 SECTOR_DRIVERS = {   # Yahoo sector or industry word -> (label, terms)
     "Energy": ("oil", ["crude", "oil prices", "Brent", "WTI", "OPEC", "OPEC+"]),
     "Gold": ("gold", ["gold price", "gold prices", "bullion", "spot gold"]),
     "Copper": ("copper", ["copper price", "copper prices"]),
     "Airlines": ("jet fuel", ["jet fuel", "oil prices"]),
+}
+SECTOR_FEEDS = {     # Yahoo sector -> the feeds that cover it besides the general press
+    "Technology": ["bloomberg_tech", "wsj_tech", "ft_tech", "cnbc_tech", "prn_tech"],
+    "Communication Services": ["bloomberg_tech", "wsj_tech", "ft_tech", "cnbc_tech"],
+    "Financial Services": ["prn_fin"],
+    "Energy": ["oilprice", "rigzone"],
 }
 
 
@@ -503,15 +585,16 @@ def _split_symbol(sym):
     return base, suf
 
 
-def equity_subject(sym):
+def equity_subject(sym, prof=None):
+    """A company: prof is its Yahoo profile when the caller already has it."""
     base, suf = _split_symbol(sym)
-    home = HOME[suf]
+    home = HOME[suf] if suf or not OTHER_EXCHANGE.search(base) else ("other", "en-US", "US", [])
     full = base + (("." + suf) if suf else "")
-    prof = {}
-    try:
-        prof = C._profiles([full]).get(full) or {}
-    except Exception:  # noqa: BLE001 - the subject still works from the ticker
-        prof = {}
+    if prof is None:
+        try:
+            prof = C._profiles([full]).get(full) or {}
+        except Exception:  # noqa: BLE001 - the subject still works from the ticker
+            prof = {}
     name = prof.get("name") or ""
     names = aliases_from_name(name)
     identity = company_terms(base, full, name, names)
@@ -519,8 +602,8 @@ def equity_subject(sym):
     for key, (label, ts) in SECTOR_DRIVERS.items():
         if key == prof.get("sector") or key.lower() in str(prof.get("industry") or "").lower():
             drivers.insert(0, (label, ts, False))
-    feeds = WIRES + home[3]
-    query_name = (identity["terms"] or [name or full])[0]
+    feeds = WIRES + ["ft_companies", "cnbc_earnings"] + home[3] + SECTOR_FEEDS.get(prof.get("sector"), [])
+    query_name = (identity["terms"] or identity["phrases"] or [name or full])[0]
     q = f'"{query_name}"'
     if base in identity["case_terms"] and base != query_name.upper():
         q += " OR " + base
@@ -529,7 +612,7 @@ def equity_subject(sym):
     display = (names[0] if names else base) + f" ({full})"
 
     primary = None
-    if home[0] == "us" and not suf:
+    if home[0] == "us":
         primary = functools.partial(_sec_8k, base)
     elif home[0] == "ca":
         primary = functools.partial(_tmx_releases, base)
@@ -568,6 +651,13 @@ def crypto_subject(key):
                    queries=[(q + " when:2d", "en-US", "US")])
 
 
+def topic_subject(key):
+    d = TOPIC_DEF[key]
+    return Subject(key, d["name"], terms=d["terms"], case_terms=d.get("case_terms", ()), ambiguous=d.get("ambiguous", ()), context=d.get("context", ()),
+                   exclude=d.get("exclude", ()), feeds=d["feeds"], queries=[(d["query"] + " when:2d", "en-US", "US")],
+                   amb_min_tier=2, local=local_terms(key), official_kind=d.get("official_kind", ""))
+
+
 def market_subject():
     return Subject("market", "The market", terms=MARKET_TERMS, case_terms=MARKET_CASE,
                    feeds=WIRES + ["fed", "fed_speech", "ecb", "boe", "boj", "boc", "snb", "bea", "census", "ons", "eia", "sec", "cftc", "gnews_business", "bbc"],
@@ -579,10 +669,8 @@ def resolve(subject="", symbol="", country=""):
     if s in ("", "symbol"):
         if (symbol or "").strip():
             sym = symbol.strip().upper()
-            alias = {"GC=F": "gold", "SI=F": "silver", "CL=F": "crude", "BZ=F": "crude", "NG=F": "natgas", "HG=F": "copper", "EURUSD=X": "eurusd",
-                     "JPY=X": "usdjpy", "USDJPY=X": "usdjpy", "GBPUSD=X": "gbpusd", "CAD=X": "usdcad", "BTC-USD": "btc", "ETH-USD": "eth"}.get(sym)
-            if alias:
-                return resolve(alias)
+            if sym in SYMBOL_THEMES:
+                return resolve(SYMBOL_THEMES[sym])
             if sym.startswith("^") or sym.startswith("FRED:"):
                 return market_subject()
             return equity_subject(sym)
@@ -591,6 +679,8 @@ def resolve(subject="", symbol="", country=""):
         return country_subject(country or "united_states")
     if s.startswith("c:"):
         return country_subject(s[2:])
+    if s in TOPIC_DEF:
+        return topic_subject(s)
     if s in COMMODITY_DEF:
         return commodity_subject(s)
     if s in FX_DEF:
@@ -609,6 +699,26 @@ SEC_ITEMS = {"1.01": "material agreement", "1.02": "agreement ended", "1.03": "b
              "5.07": "shareholder vote", "7.01": "Regulation FD disclosure", "8.01": "other events"}
 
 
+def filing_items(sym, rows):
+    """News lines from a company's 8-K filings."""
+    out = []
+    for r in rows:
+        items = [i.strip() for i in str(r.get("items") or "").split(",") if i.strip() and i.strip() != "9.01"]
+        what = "; ".join(SEC_ITEMS.get(i, "item " + i) for i in items) or "current report"
+        when = _ptime(str(r.get("accepted_date") or "").replace(" ", "T")) or _ptime(str(r.get("filing_date") or "")[:10] + "T12:00:00")
+        title = f"{sym} files Form 8-K: {what}" + (" (earnings release)" if "2.02" in items else "")
+        out.append({"title": title, "url": r.get("filing_detail_url") or r.get("report_url") or "", "date": when, "publisher": "SEC EDGAR (8-K)",
+                    "tier": 1, "feed": "sec_8k", "accession_number": r.get("accession_number") or r.get("accession"),
+                    "boost": 1.5 if set(items) & {"1.01", "1.03", "2.01", "2.02", "4.02", "5.01", "5.02"} else 0.3})
+    return out
+
+
+def release_items(rows):
+    """News lines from the releases TMX Money lists for a company."""
+    return [{"title": _text(r.get("title")), "url": r.get("url") or "", "date": _ptime(str(r.get("date") or "")), "tier": 1, "feed": "tmx",
+             "publisher": "Issuer release via TMX (" + str(r.get("source") or "newswire").split(" via ")[0] + ")"} for r in rows if r.get("title")]
+
+
 def _sec_8k(sym):
     def run():
         try:
@@ -617,23 +727,16 @@ def _sec_8k(sym):
             if getattr(e, "transient", False):
                 raise
             return []
-        out = []
-        for r in rows:
-            items = [i.strip() for i in str(r.get("items") or "").split(",") if i.strip() and i.strip() != "9.01"]
-            what = "; ".join(SEC_ITEMS.get(i, "item " + i) for i in items) or "current report"
-            when = _ptime(str(r.get("accepted_date") or "").replace(" ", "T")) or _ptime(str(r.get("filing_date") or "")[:10] + "T12:00:00")
-            title = f"{sym} files Form 8-K: {what}" + (" (earnings release)" if "2.02" in items else "")
-            out.append({"title": title, "url": r.get("filing_detail_url") or r.get("report_url") or "", "date": when, "publisher": "SEC EDGAR (8-K)",
-                        "tier": 1, "feed": "sec_8k", "accession_number": r.get("accession_number") or r.get("accession"),
-                        "boost": 1.5 if set(items) & {"1.01", "1.03", "2.01", "2.02", "4.02", "5.01", "5.02"} else 0.3})
-        return out
+        return filing_items(sym, rows)
     try:
         return C.cached(("news_8k", sym), 900, run)
     except Exception as e:  # noqa: BLE001 - not an SEC filer, or SEC down
-        print(f"[news] sec_8k({sym}) failed: {type(e).__name__}", file=sys.stderr)
+        C.partial_from(e, "SEC company filings")
+        print(f"[news] sec_8k failed: {type(e).__name__}", file=sys.stderr)       # no symbol: it may come from a private list
         return []
 
 
+NO_HEADLINES = "No headlines in this answer."
 YAHOO_UNKNOWN = "Yahoo Finance · publisher unavailable"
 
 
@@ -641,6 +744,7 @@ def _yahoo_ticker(sym):
     """Prefer attributed ticker stories. RSS remains available without the optional client."""
     def stories():
         import yfinance as yf
+        logging.getLogger("yfinance").setLevel(logging.CRITICAL)      # its messages name the symbol, and stderr is kept in a log
         ticker = yf.Ticker(sym)
         try:
             return ticker.get_news(count=30)
@@ -664,12 +768,15 @@ def _yahoo_ticker(sym):
                               "publisher": _text((story.get("provider") or {}).get("displayName"))})
         return items
 
+    failed = False
     try:
         items = C.cached(("news_yahoo", sym), 600, run)
     except Exception:  # noqa: BLE001 - missing client or unavailable ticker endpoint
-        items = []
+        items, failed = [], True
     if not items:
         items = fetch("https://feeds.finance.yahoo.com/rss/2.0/headline?" + urllib.parse.urlencode({"s": sym, "region": "US", "lang": "en-US"}), ttl=600)
+        if failed and not items:             # the RSS copy covers few listings outside the U.S.: its silence is no answer
+            C.note_partial(["Yahoo Finance company news"])
     out = []
     for item in items:
         publisher = item.get("publisher") or YAHOO_UNKNOWN
@@ -686,12 +793,12 @@ def _tmx_releases(sym):
             if getattr(e, "transient", False):
                 raise
             return []
-        return [{"title": _text(r.get("title")), "url": r.get("url") or "", "date": _ptime(str(r.get("date") or "")), "tier": 1, "feed": "tmx",
-                 "publisher": "Issuer release via TMX (" + str(r.get("source") or "newswire").split(" via ")[0] + ")"} for r in rows if r.get("title")]
+        return release_items(rows)
     try:
         return C.cached(("news_tmx", sym), 900, run)
     except Exception as e:  # noqa: BLE001
-        print(f"[news] tmx_releases({sym}) failed: {type(e).__name__}", file=sys.stderr)
+        C.partial_from(e, "TMX issuer releases")
+        print(f"[news] tmx_releases failed: {type(e).__name__}", file=sys.stderr)
         return []
 
 
@@ -703,11 +810,12 @@ def _clean_title(t, publisher):
 
 
 def collect(subj, feed_ids, queries=True):
-    """Every item from the subject's feeds, primary sources and Google News queries, tagged with its source and tier."""
+    """Every item from the subject's feeds and primary sources, tagged with its source and tier; queries: also Google News
+    and Yahoo's ticker feed."""
     jobs = {}
     if subj.primary:
         jobs[_submit(subj.primary)] = "issuer"
-    if subj.equity:
+    if subj.equity and queries:
         jobs[_submit(_yahoo_ticker, subj.key.removeprefix("eq:"))] = "yahoo"
     for fid in feed_ids:
         f = FEEDS.get(fid)
@@ -745,17 +853,24 @@ def collect(subj, feed_ids, queries=True):
         pending = [jobs[f] for f in jobs if not f.done()]
         if pending:
             print(f"[news] feeds timed out: {', '.join(sorted(set(pending)))}", file=sys.stderr)
+            C.note_partial(sorted({FEEDS[p][0] if p in FEEDS else {"gnews": "Google News", "yahoo": "Yahoo Finance company news"}.get(p, "issuer releases")
+                                   for p in pending}))
     if subj.equity:
-        # Google often lists a syndicated story under Yahoo itself. Use exact titles only,
-        # so the same mill cannot re-enter as an unidentified tier-3 copy.
-        by_title = {it["title"].casefold(): it for it in out if it["feed"] == "yahoo"}
-        for it in out:
-            if it["feed"] == "gnews" and re.match(r"Yahoo!? Finance\b", it["publisher"], re.I):
-                original = by_title.get(it["title"].casefold())
-                it["publisher"] = original["publisher"] if original else YAHOO_UNKNOWN
-                if original:
-                    it["tier"] = original["tier"]
+        out = name_publishers(out, out)
     return out, used
+
+
+def name_publishers(found, own):
+    """Google often lists a syndicated story under Yahoo itself: give it the publisher and tier the company's own Yahoo stories
+    have for that exact title, so the same mill cannot re-enter as an unidentified tier-3 copy."""
+    by_title = {it["title"].casefold(): it for it in own if it["feed"] == "yahoo"}
+    out = []
+    for it in found:
+        if it["feed"] == "gnews" and re.match(r"Yahoo!? Finan\w+", it["publisher"], re.I):
+            original = by_title.get(it["title"].casefold())
+            it = dict(it, publisher=original["publisher"], tier=original["tier"]) if original else dict(it, publisher=YAHOO_UNKNOWN)
+        out.append(it)
+    return out
 
 
 def read_link(publisher, url):
@@ -776,26 +891,55 @@ def _stamp(date):
     return date.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def in_window(it, cutoff, now):
+    """A story that can be shown at all: dated (a time on every line), inside the window, not a quote page or a mill."""
+    d = it.get("date")
+    return bool(d is not None and cutoff <= d <= now + dt.timedelta(hours=2) and it["title"] and not QUOTE_PAGE.search(it["title"])
+                and it.get("tier", 3) != 4)
+
+
+def row_of(cluster, now, market=False, company=False):
+    """One news line from a cluster of the same story, with its score. company: it was matched to a company."""
+    lead = cluster.lead
+    it = lead.item
+    n = len(cluster.publishers)
+    age_h = max(0.0, (now - cluster.updated_at).total_seconds() / 3600)
+    score = TIER_W[lead.tier] + 1.2 * lead.materiality + 1.5 * math.log2(min(n, 3)) + 3.0 * math.exp(-age_h / 12)
+    if lead.opinion:
+        score -= 4
+    if it["title"].rstrip().endswith("?"):
+        score -= 1.5
+    if lead.label:
+        score *= 0.6
+    if market and lead.materiality == 0 and lead.tier > 1:
+        score -= 2
+    src = it["publisher"] + (f" +{n - 1}" if n > 1 else "")
+    others = [pub for key, pub in cluster.publishers.items() if key != it["publisher"].casefold()]
+    updated = _stamp(cluster.updated_at)
+    return {"title": it["title"], "url": it.get("url") or "", "date": updated,
+            "first_seen": _stamp(cluster.anchor.date), "published_at": _stamp(lead.date), "updated_at": updated,
+            "source": src, "author": src, "body": read_link(it["publisher"], it.get("url")),
+            "tag": lead.label or ("Official" if lead.tier == 1 else ""), "is_driver": bool(lead.label),
+            "event_type": news_rank.shown_event(lead.event, it["title"], company), "stage": lead.stage,
+            "excerpt": "Also: " + ", ".join(others[:5]) if others else "", "tier": lead.tier,
+            "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or ""}
+
+
 def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=True):
     """Filter to the subject, cluster duplicate stories, score and order. Returns rows for the news card."""
     now = now or dt.datetime.now(dt.timezone.utc)
     cutoff = now - dt.timedelta(hours=hours)
     kept = []
     for it in items:
-        d = it.get("date")
-        if d is None or d < cutoff or d > now + dt.timedelta(hours=2):
-            continue                                 # undated or out of the window: never shown (a time on every line)
+        if not in_window(it, cutoff, now):
+            continue
         t = it["title"]
-        if not t or QUOTE_PAGE.search(t):
-            continue
         tier = it.get("tier", 3)
-        if tier == 4:
-            continue
         opinion = bool(OPINION.search(t))
         mat, kinds = materiality(t)
         text = t + " " + (it.get("summary") or "")[:200] if tier == 1 else t
         if subj.market:
-            hit, label = subj.match(t)
+            hit, label = subj.match(t, it.get("feed") or "")
             hit = min(hit, 2)
             if not hit and not (tier == 1 and it.get("feed") in OFFICIAL and mat > 0):
                 if require_market:
@@ -806,42 +950,24 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
                 # Generated from this issuer's filings, even for symbols such as ON or IT.
                 confidence, label = Confidence.VERIFIED, ""
             else:
-                confidence, label = subj.confidence(text)
+                confidence, label = subj.confidence(text, it.get("feed") or "")
             if confidence == Confidence.REJECT or (confidence == Confidence.CONTEXTUAL and tier > subj.amb_min_tier):
                 continue
             hit = min(int(confidence), 2)
             if opinion:
                 continue                             # listicles and buy/sell opinion are not news about the subject
+            if tier == 1 and subj.official_kind and subj.official_kind not in kinds:
+                continue
+            if mat == 0 and not subj.equity and "release" in FEEDS.get(it.get("feed"), ("",) * 4)[3]:
+                continue                             # a paid release counts for a theme only when something happened
             if hit == 1 and (mat == 0 or tier > 2):
                 continue                             # a driver counts only when material and from a primary or press source
         kept.append(news_rank.candidate(it, hit, label, opinion, mat, kinds, subj.equity))
     rows = []
     for cluster in news_rank.clusters(kept):
-        lead = cluster.lead
-        it = lead.item
-        if mode != "monitor" and subj.market and lead.opinion:
+        if mode != "monitor" and subj.market and cluster.lead.opinion:
             continue
-        n = len(cluster.publishers)
-        age_h = max(0.0, (now - cluster.updated_at).total_seconds() / 3600)
-        score = TIER_W[lead.tier] + 1.2 * lead.materiality + 1.5 * math.log2(min(n, 3)) + 3.0 * math.exp(-age_h / 12)
-        if lead.opinion:
-            score -= 4
-        if it["title"].rstrip().endswith("?"):
-            score -= 1.5
-        if lead.label:
-            score *= 0.6
-        if subj.market and lead.materiality == 0 and lead.tier > 1:
-            score -= 2
-        src = it["publisher"] + (f" +{n - 1}" if n > 1 else "")
-        others = [pub for key, pub in cluster.publishers.items() if key != it["publisher"].casefold()]
-        updated = _stamp(cluster.updated_at)
-        rows.append({"title": it["title"], "url": it.get("url") or "", "date": updated,
-                     "first_seen": _stamp(cluster.anchor.date), "published_at": _stamp(lead.date), "updated_at": updated,
-                     "source": src, "author": src, "body": read_link(it["publisher"], it.get("url")),
-                     "tag": lead.label or ("Official" if lead.tier == 1 else ""), "is_driver": bool(lead.label),
-                     "event_type": lead.event, "stage": lead.stage,
-                     "excerpt": "Also: " + ", ".join(others[:5]) if others else "", "tier": lead.tier,
-                     "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or ""})
+        rows.append(row_of(cluster, now, subj.market, subj.equity))
     # Stable ties follow the deterministic cluster order, never feed completion order.
     rows.sort(key=lambda r: r["updated_at"], reverse=True)
     if mode != "monitor":
@@ -876,8 +1002,8 @@ def _sources(used, subj, rows=()):
     out = []
     for fid in sorted(used, key=lambda f: (-shown.get(f, 0), FEEDS[f][2] if f in FEEDS else 1, f)):
         if fid in FEEDS:
-            label, url, tier, _, home = FEEDS[fid]
-            out.append(C.src(label, {1: "official release feed", 2: "headlines (RSS)", 3: "aggregated headlines"}[tier], home))
+            label, url, tier, tags, home = FEEDS[fid]
+            out.append(C.src(label, "company press releases" if "release" in tags else {1: "official release feed", 2: "headlines (RSS)", 3: "aggregated headlines"}[tier], home))
         elif fid == "gnews":
             out.append(C.src("Google News", "search: " + "; ".join(q for q, _, _ in subj.queries), "https://news.google.com/"))
         elif fid == "sec_8k":
@@ -918,20 +1044,27 @@ def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", l
     feed_ids = subj.feeds
     queries = True
     if mode == "monitor":
-        f = (feeds or "all").lower()
-        queries = not subj.market
+        f = str(feeds or "all").lower()
+        f = f if f in CHOICES else "all"
+        # The subject picks the stories, the feeds choice picks what is read: only "all" adds Google News and Yahoo,
+        # and an issuer's own filings are official.
+        queries = f == "all" and not subj.market
+        if f not in ("all", "official"):
+            subj.primary = None
+        if f in REGIONS and subj.market:
+            subj.local = local_terms(subj.key, f)
         if f == "official":
             feed_ids = OFFICIAL
             if not (subj.equity and explicit):
                 hours = max(hours, 24 * 7)
         elif f == "wires":
-            feed_ids = WIRES
+            feed_ids = WIRES + SECTIONS
         elif f in REGIONS:
             feed_ids = REGIONS[f][1]
             if not (subj.equity and explicit):
                 hours = max(hours, 24 * 14 if f == "banks" else 48)       # supervisors publish weekly, not hourly
         elif subj.market:
-            feed_ids = WIRES + OFFICIAL + ["bbc", "euronews", "gnews_business", "globe", "handelsblatt", "scmp"]
+            feed_ids = WIRES + SECTIONS + OFFICIAL + ["bbc", "euronews", "gnews_business", "globe", "handelsblatt", "scmp"]
     items, used = collect(subj, feed_ids, queries=queries and bool(subj.queries))
     # Apply literal company cutoffs to the same snapshot. Count distinct stories after filtering
     # and clustering, independent of small display limits. Weekend padding is for other subjects.
@@ -946,4 +1079,5 @@ def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", l
     out = {"results": rows, "order": "time" if mode == "monitor" else "rank", "subject": subj.name, "sources": _sources(used, subj, rows)}
     if not rows:
         out["empty"] = f"No material news on {subj.name} in the last {win:.0f} h." if not subj.market else f"No market news in the last {win:.0f} h."
+        out["as_of_na"] = NO_HEADLINES
     return out

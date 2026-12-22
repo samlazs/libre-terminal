@@ -445,7 +445,7 @@ DASHBOARDS = [
                   W("derivatives/futures/curve", 13, 16, provider="yfinance", params={"symbol": "ZQ"}, title="Fed funds futures: implied policy rate by month (%)",
                     plot={"x": "expiration", "ys": ["implied_rate"], "split": "", "type": "line"}, only=["yfinance"]),
                   CURVE("CL", "Crude oil futures curve (WTI)", 13, 16)]],
-          auto=["cboe/futures/settlement_prices", "derivatives/futures/instruments"]),
+          auto=["cboe/futures/settlement_prices", "derivatives/futures/instruments", X("futures_term_structure", 40, 12)]),
         # the positioning index (spec score, zones) first; the raw report last. Commodity reports sit on Commodities, Energy, Agriculture.
         T("Positioning (COT)", rows=[[W("cftc/cot_index", 24, 18, title="COT positioning index (all markets)"), W("cftc/cot_movers", 16, 18)],
                                      [W("cftc/cot_search", 14, 16, params={"query": "S&P 500"}), W("cftc/cot", 26, 16, params={"code": "13874A"}, title="Commitments of Traders report",
@@ -481,7 +481,7 @@ DASHBOARDS = [
                          [X("perf_bars", 20, 20, preset="commodities", period="1M"), NEWS(20, 20, subject="gold", title="Commodity news", groups=[])]]),   # YTD bars: the 1M card's period chips
         T("Prices & Curves", rows=[[CURVE("CL", "Crude oil futures curve (WTI)"), CURVE("NG", "Natural gas futures curve (Henry Hub)")],
                                    [CURVE("GC", "Gold futures curve"), CURVE("HG", "Copper futures curve")]],
-          auto=["commodity/price/spot"]),      # crude spot, gas Europe vs U.S. and uranium are in Energy (layout review 2.5)
+          auto=["commodity/price/spot", X("futures_term_structure", 40, 12)]),      # crude spot, gas Europe vs U.S. and uranium are in Energy (layout review 2.5)
         T("Positioning", rows=[[W("cftc/cot_index", 24, 16, params={"asset_class": "hard_commodities"}, title="COT positioning index: energy and metals"),
                                  W("cftc/cot_movers", 16, 16, params={"asset_class": "hard_commodities"}, title="COT largest changes: energy and metals")],   # review F2/H3: was "all"
                                [W("cftc/cot_search", 14, 16, params={"query": "gold"}), W("cftc/cot", 26, 16, params={"code": "088691"}, title="Commitments of Traders report (gold)")]],

@@ -19,6 +19,33 @@ FILING = re.compile(r"\b(?:fil(?:es?|ed|ing) (?:with )?(?:the )?SEC|SEC filings?
 GUIDANCE = re.compile(r"\b(guidance|outlook|forecast[s]?|profit warning|prognose|gewinnwarnung)\b", re.I)
 EVENTS = (("legal", "Legal"), ("deal", "M&A"), ("rating", "Rating"), ("policy", "Policy"), ("policy-trade", "Policy"),
           ("data", "Macro"), ("supply", "Supply"), ("disruption", "Supply"), ("results", "Earnings"))
+# The badge on the card says less than the clustering uses: a word such as "forecast", "sales" or "settle" is not yet an event.
+EARNINGS = re.compile(r"\b(results|earnings|EPS|profits?|revenues?|Quartal\w*|Gewinn\w*|Umsatz\w*|Ergebnis\w*)\b", re.I)
+CREDIT_RATING = re.compile(r"\b(downgrad\w+|credit rating|Moody's|Fitch|S&P Global Ratings|outlook to (?:negative|positive))\b", re.I)
+SUPPLY = re.compile(r"\b(OPEC\+?|suppl(?:y|ies)|output|production|inventor(?:y|ies)|stockpiles?|crude|blockade)\b", re.I)
+DISRUPTION = re.compile(r"\b(outages?|strikes?|explosion|fire at|attack(?:s|ed)?|disruptions?|recalls?|hack(?:ed)?|breach(?:es)?|default(?:s|ed)?|bankruptcy|insolvency|"
+                        r"leaks?|spills?|Insolvenz|Streik)\b|\b(?:halt|shut)(?:s|ed)?\b.{0,40}\b(plants?|mines?|refinery|factory|factories|pipelines?|trading|operations|"
+                        r"shipments|sales|services?|flights|ports?)\b", re.I)
+# "settles" is a price only when the level or the direction follows it (settles 2% lower, settles sharply higher, settles near $70)
+SETTLE = re.compile(r"\bsettles?d?\b(?! (?:at|above|below|near|around)\b)(?!(?: [^ ]+){0,2} (?:[\d.,]+ ?(?:%|percent\b)|(?:lower|higher|down|mixed|flat|changed|unchanged)\b|"
+                    r"up\b(?! to\b)))|\bsettlement\b|"
+                    r"\b(lawsuits?|sues?|sued|probe|investigation|charge[sd]|fine[sd]?|antitrust|Klage|Ermittlung)\b", re.I)
+RATED_BUY = re.compile(r"\b(upgrad\w+|downgrad\w+|initiat\w+|reiterat\w+|rating|rated)\b.{0,50}\bto (?:strong )?buy(?:$| from\b| at\b| on\b|[,;:.])|"
+                       r"\brais(?:es|ed)\b(?! (?:funds|money|cash|capital|[$€£\d])).{0,50}\bto (?:strong )?buy(?:$| from\b| at\b)", re.I)
+SHOPPING = re.compile(r"\b(reasons?|stocks?|shares|ETFs?|time|names)(?: (?!offer|bid|deal|swap|plan)\w+)? to buy\b|\bto buy\b.{0,30}\b(now|today|dip)\b", re.I)
+
+
+def shown_event(event, title, company):
+    """The event as printed: only when the headline says so. company: the story was matched to a company."""
+    if event == "M&A" and RATED_BUY.search(title):
+        return "Rating"
+    if (event == "Guidance" and not company or event == "Earnings" and not EARNINGS.search(title)
+            or event == "Rating" and not company and not CREDIT_RATING.search(title)
+            or event == "Legal" and not SETTLE.search(title) or event == "M&A" and SHOPPING.search(title)):
+        return ""
+    if event == "Supply" and not SUPPLY.search(title):
+        return "Disruption" if DISRUPTION.search(title) else ""
+    return event
 
 
 def classify(title, kinds, feed, opinion):
@@ -89,6 +116,7 @@ class Candidate:
     subject: str
     periods: frozenset
     accession: str
+    about: frozenset = frozenset()       # a private list's companies in the story: one link never joins two companies' stories
 
     @property
     def tier(self):
@@ -126,7 +154,14 @@ def _title_overlap(a, b):
     return common / min(len(a.tokens), len(b.tokens)) if common >= 3 else 0
 
 
+def _other_company(a, b):
+    # The same companies exactly: a story about both of two must not join each one's own on a live blog's link.
+    return a.about != b.about
+
+
 def _same_link_story(a, b, *, title_only=False):
+    if _other_company(a, b):
+        return False
     # A release index can serve similar headlines for different quarters.
     if not title_only and abs(a.date - b.date) <= SPAN:
         return True
@@ -140,7 +175,7 @@ def _link_matches(story, entries, anchor):
         other = anchor(entry)
         if _same_link_story(other, story, title_only=True):
             yield entry
-        elif abs(other.date - story.date) <= SPAN:
+        elif abs(other.date - story.date) <= SPAN and not _other_company(other, story):
             recent.append(entry)
     yield from recent
 

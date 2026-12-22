@@ -5,6 +5,7 @@ from unittest.mock import patch
 from _common import check, check_as_of, done, make_tmp_dir, refused
 
 import composite as C
+import vol_regime
 import xwidgets
 from dashboards import layouts
 
@@ -16,6 +17,12 @@ FILES = {
     "VIX9D": OHLC + "12/17/2026,17,18,14,14\n12/18/2026,18,19,13,14.29\n",
     "VIX6M": OHLC + "12/18/2026,23,24,21,22.32\n",
     "VVIX": "DATE,VVIX\n03/06/2006,90\n03/16/2020,150\n12/17/2026,90\n",
+    "COR1M": OHLC + "01/03/2006,23.5,23.5,23.5,23.5\n03/16/2020,90,97,85,96.59\n12/17/2026,12,13,10,11\n12/18/2026,16.42,17.51,12.09,12.70\n",
+    "COR3M": OHLC + "01/03/2006,31.34,31.34,31.34,31.34\n12/18/2026,15.56,16.3,13.06,13.38\n",
+    "DSPX": "DATE,DSPX\n06/19/2014,17.81\n02/08/2018,0.000000\n12/16/2026,39.15\n12/17/2026,37.77\n12/18/2026,35.29\n",
+    "VIXEQ": "DATE,VIXEQ\n06/19/2014,20.78\n12/18/2026,39.26\n",
+    "VXTLT": "DATE,VXTLT\n01/02/2004,12.37\n03/18/2020,52.9\n12/21/2026,12.00\n",
+    "VXEEM": OHLC + "03/16/2011,29.18,34.32,28.53,32.86\n12/18/2026,29.29,32.78,27.32,27.32\n12/21/2026,28.24,29.85,27.34,27.62\n",
     "SKEW": "DATE,SKEW\n1990-01-02,120\n2006-03-06,150\n2020-03-16,130\n2026-12-17,140\n",
 }
 
@@ -58,6 +65,22 @@ with patch.object(C, "fetch", side_effect=fetch) as download, patch.object(C, "c
     check(tail["units"] == {"vvix": "index", "skew": "index", "vvix_pct": "pct", "skew_pct": "pct"}, "tail units")
     check(tail["sources"] == C.static_sources("vol_regime", {"view": "tail"}) and download.call_count == 6,
           "fetch and cite only the two tail indices")
+    corr = C.dispatch("vol_regime", {"view": "correlation", "range": "MAX"})
+    check_as_of("vol_regime", corr, "2026-12-18", "correlation")
+    # at or below the last close: COR1M 11 and 12.70 of 4 days, COR3M 1 of 2, DSPX 0, 17.81 and 35.29 of 5, VIXEQ 2 of 2
+    check(corr["summary"] == {"cor1m": 12.7, "cor1m_pct": 50, "cor3m": 13.38, "cor3m_pct": 50, "dspx": 35.29, "dspx_pct": 60,
+                              "vixeq": 39.26, "vixeq_pct": 100}, f"G1 #15: COR1M 12.70 and DSPX 35.29 with ranks ({corr['summary']})")
+    check([t["name"] for t in corr["data"]] == ["COR1M", "COR3M", "DSPX", "VIXEQ"] and not any("yaxis" in t for t in corr["data"]), "four lines on one scale")
+    check(corr["data"][2]["x"][1] == "2018-02-08" and corr["data"][2]["y"] == [17.81, 0, 39.15, 37.77, 35.29], "DSPX at its floor of 0 is a value")
+    check(all(u == ("pct" if k.endswith("_pct") else "index") for k, u in corr["units"].items()) and "shapes" not in corr["layout"], "levels, not ratios")
+    check(all(n in corr["convention"] for n in ("COR1M", "DSPX", "VIXEQ", "2018-02-08")) and "backwardation" not in corr["convention"].lower(), "each index is explained")
+    check(corr["sources"] == C.static_sources("vol_regime", {"view": "correlation"}) and [s["url"] for s in corr["sources"]][2] == BASE + "DSPX_History.csv", "correlation sources")
+    assets = C.dispatch("vol_regime", {"view": "assets"})
+    check_as_of("vol_regime", assets, "2026-12-21", "assets")
+    check(assets["summary"] == {"vxtlt": 12, "vxtlt_pct": 33.3, "vxeem": 27.62, "vxeem_pct": 66.7} and assets["data"][0]["x"] == ["2026-12-21"],
+          "ranks use the whole history, the lines the last five years")
+    check([s["url"][len(BASE):] for s in assets["sources"]] == ["VXTLT_History.csv", "VXEEM_History.csv"] and download.call_count == 12, "two more files, no other view's")
+    check("price of the TLT fund" in assets["convention"] and "not basis points of yield" in assets["convention"], "VXTLT is price volatility")
 
 for close, regime in (("30", "Backwardation"), ("20.29", "Flat"), ("20.291", "Backwardation")):
     C.reset_runtime_caches()
@@ -74,7 +97,8 @@ def outage(url, *, parse):
 
 for view, missing, expected in (("term", "VIX6M", ["VIX/VIX3M", "VIX9D/VIX"]),
                                 ("term", "VIX", ["VIX3M/VIX6M"]),
-                                ("tail", "SKEW", ["VVIX"]), ("tail", "VVIX", ["SKEW"])):
+                                ("tail", "SKEW", ["VVIX"]), ("tail", "VVIX", ["SKEW"]),
+                                ("correlation", "COR1M", ["COR3M", "DSPX", "VIXEQ"]), ("assets", "VXTLT", ["VXEEM"])):
     C.reset_runtime_caches()
     with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=outage):
         result = C.dispatch("vol_regime", {"view": view})
@@ -85,6 +109,8 @@ for view, missing, expected in (("term", "VIX6M", ["VIX/VIX3M", "VIX9D/VIX"]),
         if view == "tail":
             check(result["layout"]["yaxis"]["title"]["text"] == expected[0] and "yaxis2" not in result["layout"],
                   "a lone tail series uses its own scale")
+        elif view != "term":
+            check(missing.lower() not in result["summary"] and result["layout"]["yaxis"]["title"]["text"] == "Index points", "the rest keep their scale")
         elif missing == "VIX":
             check("regime" not in result["summary"] and result["data"][0]["mode"] == "markers",
                   "a secondary ratio alone does not determine the regime")
@@ -141,10 +167,35 @@ with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side
     except C.CompositeError as exc:
         check(exc.kind == "upstream" and not list(C.CACHE_DIR.glob("*.json")), "no cache on a wrong symbol")
 
+# DSPX can be 0, on the newest day and on many; no other index can, and no day is given twice
+def altered(view, **files):
+    C.reset_runtime_caches()
+    with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=fetch), patch.dict(FILES, **files):
+        return C.dispatch("vol_regime", {"view": view, "range": "MAX"})
+
+
+floor = altered("correlation", DSPX=FILES["DSPX"].replace("12/18/2026,35.29", "12/18/2026,0") + "".join(f"0{m}/09/2018,0\n" for m in (3, 4, 5)))
+check(floor["status"] == "ok" and floor["summary"]["dspx"] == 0 and floor["summary"]["dspx_pct"] == 62.5, "newest DSPX at 0: 5 of 8 days at or below")
+twice = altered("correlation", DSPX=FILES["DSPX"] + "02/08/2018,20\n")
+check(twice["status"] == "partial" and "dspx" not in twice["summary"] and "DSPX" not in twice["convention"], "a day given twice refuses the file")
+hole = altered("term", VIX=FILES["VIX"].replace("16,12,14\n", "16,12,0\n"))
+check(hole["status"] == "partial" and [t["name"] for t in hole["data"]] == ["VIX3M/VIX6M"], "a VIX of 0 inside the history refuses the file")
+below = altered("correlation", DSPX=FILES["DSPX"].replace("0.000000", "-1"))
+check(below["status"] == "partial" and "dspx" not in below["summary"], "a negative DSPX refuses the file")
+for view, names in vol_regime.SYMBOLS.items():
+    for name in set(names) - {"DSPX"}:
+        first = FILES[name].splitlines()[1]
+        zeroed = altered(view, **{name: FILES[name].replace(first, first.rsplit(",", 1)[0] + ",0")})
+        check(zeroed["status"] == "partial" and f"Cboe {name}" in " ".join(zeroed["notes"]) and name not in [t["name"] for t in zeroed["data"]], f"{name} at 0 refuses the file")
+late = altered("correlation", DSPX=FILES["DSPX"].replace("12/18/2026,35.29\n", ""))
+check_as_of("vol_regime", late, "2026-12-18", "DSPX a day behind")
+check(late["status"] == "partial" and late["summary"]["dspx"] == 37.77 and "2026-12-17 | DSPX 37.77" in late["layout"]["annotations"][0]["text"], "a late index keeps its own date")
+
 refused("vol_regime", {"view": "carry"}, "input")
 refused("vol_regime", {"range": "2W"}, "input")
 widget = xwidgets.widgets()["x_vol_regime"]
 check(widget["endpoint"] == "/x/vol_regime" and widget["params"][0]["value"] == "term", "widget default")
+check([o["value"] for o in widget["params"][0]["options"]] == list(vol_regime.SYMBOLS), "every view is offered, and only those")
 tab = next(t for d in layouts.DASHBOARDS if d["id"] == "indices" for t in d["tabs"] if t["name"] == "Volatility")
 check(tab["rows"][-2][-1]["ep"] == "cboe/futures/settlement_prices"
       and [item["ep"] for item in tab["rows"][-1]] == ["x:vol_regime"], "append after existing cards")

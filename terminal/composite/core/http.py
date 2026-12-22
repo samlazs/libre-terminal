@@ -46,6 +46,7 @@ _NO_RETRY_RE = re.compile(r"(?:[?&]provider=(?:oecd|nasdaq)(?:&|$)|/(?:oecd|nasd
 DEFAULT_UA = "Mozilla/5.0 (compatible; terminal-ui)"
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 COOLDOWN_CAP = 600.0                # seconds: a Retry-After longer than this is not believed
+COOLDOWN_MIN = {"google_news": 600.0}       # nor a shorter one, from a provider that refuses again at once
 _NET = "net"                        # in retry_on: connection errors and timeouts
 # an answer the source cut off or garbled while it was read (RemoteDisconnected is a BadStatusLine): network failures.
 # Other HTTPExceptions (InvalidURL, CannotSendRequest) are the client's own errors, never a provider outage.
@@ -73,12 +74,15 @@ PROVIDERS = {
     "fred":        dict(timeout=(15, 25), attempts=2, retry_on=(408, 500, 502, 503, 504, _NET), max_concurrency=4,
                         min_interval=0.0, cooldown_on_429=60, down_for=120,
                         ua=f"Python-urllib/{sys.version_info[0]}.{sys.version_info[1]}"),
-    # multpl.com: one try (as before the shared client); when it does not answer, its other series fail at once for 2 min
-    "multpl":      dict(timeout=20, attempts=1, retry_on=(), max_concurrency=2, min_interval=0.0,
+    # multpl.com: one try (as before the shared client); when it does not answer, its other series fail at once for 2 min.
+    # Its outages are a server that accepts no connection (2026-12-05 to 21): connect=3 finds that in 3 s, while a page that is
+    # only slow keeps the full 20 s. A card asks for up to 4 series: 4 slots, so none waits for another's timeout
+    "multpl":      dict(timeout=20, connect=3, attempts=1, retry_on=(), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=300, down_for=120,
                         ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
-    # Google News answers 429 to a burst (probed: the 4th query within a few seconds): one at a time, 2.5 s apart
-    "google_news": dict(timeout=15, attempts=1, retry_on=(), max_concurrency=1, min_interval=2.5, cooldown_on_429=300,
+    # Google News answers 429 to a burst (probed: the 4th query within a few seconds): one at a time, 2.5 s apart, and after a
+    # 429 no card asks it anything for 10 minutes
+    "google_news": dict(timeout=15, attempts=1, retry_on=(), max_concurrency=1, min_interval=2.5, cooldown_on_429=600,
                         down_for=0, ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"),
     # Yahoo v8 single-day chart metadata (active futures settlement base): bounded concurrency, no retries
     "yahoo_chart": dict(timeout=8, attempts=1, retry_on=(), max_concurrency=6, min_interval=0.0,
@@ -300,12 +304,38 @@ def _parse_json(body: bytes, url: str):
         raise C.CompositeError(f"{C._which(url)} answered with {what} instead of data.", kind="upstream") from None
 
 
+class _ShortConnect(urllib.request.HTTPSHandler):
+    """HTTPS whose server must accept the connection within `limit` seconds; the TLS handshake and the answer keep the
+    request's own timeout (a server that is only slow is not a server that is down)."""
+
+    def __init__(self, limit, context):
+        super().__init__(context=context)
+        self.context = context
+
+        class Connection(http.client.HTTPSConnection):
+            def __init__(self, *a, **k):
+                super().__init__(*a, **k)
+                opened = self._create_connection
+
+                def accept(address, timeout, *rest):
+                    sock = opened(address, min(limit, timeout), *rest)
+                    sock.settimeout(timeout)
+                    return sock
+                self._create_connection = accept
+        self.connection = Connection
+
+    def https_open(self, req):
+        return self.do_open(self.connection, req, context=self.context)
+
+
 def _transport(req, timeout, context=None):
     """The single outbound seam: every request is opened here (through fetch).
     Offline tests inject faults by replacing composite._transport (scripts/tests/_fixtures.py)."""
     url = req.full_url
     if url.startswith((C.V5, C.V4)) and urllib.request.urlopen is _ORIG_URLOPEN:
         return _LOCAL_OPENER.open(req, timeout=timeout)     # bypass corporate/system proxies on loopback requests
+    if context is not None and getattr(req, "connect_timeout", None):
+        return urllib.request.build_opener(_ShortConnect(req.connect_timeout, context)).open(req, timeout=timeout)
     if context is not None:
         return urllib.request.urlopen(req, timeout=timeout, context=context)
     return urllib.request.urlopen(req, timeout=timeout)
@@ -365,6 +395,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
             h["X-Terminal-Refresh"] = "1"
     h.update(headers or {})
     req = urllib.request.Request(url, data=data, headers=h)
+    req.connect_timeout = pol.get("connect")
     ctx = C._ssl_context() if url.lower().startswith("https://") else None
     sem = _sem(pname, pol["max_concurrency"]) if pol["max_concurrency"] else None
     retry_on = set(pol["retry_on"])
@@ -428,7 +459,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
                 pass
             if e.code == 429:
                 ra = _retry_after(e.headers)
-                cool = min(COOLDOWN_CAP, ra if ra is not None else float(pol["cooldown_on_429"] or 0))
+                cool = max(min(COOLDOWN_CAP, ra if ra is not None else float(pol["cooldown_on_429"] or 0)), COOLDOWN_MIN.get(pname, 0.0))
                 if cool > 0:
                     with _state_lock:
                         _cool[ckey] = max(_cool.get(ckey, 0.0), time.monotonic() + cool)

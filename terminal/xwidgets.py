@@ -107,7 +107,8 @@ def _p(name, label, value, desc="", typ="text", **kw):
 
 
 RET_TIP = ("Price returns exclude distributions. Total returns reinvest distributions. Gross TR indices reinvest dividends "
-           "before tax. Check the row basis on mixed boards. Yield changes are in basis points.")
+           "before tax. Check the row basis on mixed boards. Yield changes are in basis points. Futures (=F): change in Yahoo's "
+           "stitched front-month price, which jumps at each roll.")
 
 
 def widgets():
@@ -473,13 +474,17 @@ def widgets():
            "Fundamentals", ["SEC"], w=20, h=18, raw=True, refetch=3600000, titleParam="fact", titleParam2="group", strip=[PERIOD_STRIP]),
         _w("x_chokepoints", "Chokepoint Monitor", "Ships per day through the world's shipping chokepoints (Hormuz, Bab el-Mandeb, Suez, Cape of Good Hope, Bosporus, Panama, Taiwan Strait...): last 30 days against a year earlier and against Jan-Oct 2023, before the Red Sea attacks.",
            "table", "/x/chokepoint_monitor", [], "Shipping", ["IMF PortWatch"], w=24, h=18, refetch=3600000,
-           cols=[_col("chokepoint", "Chokepoint", "text", pinned="left"), _col("total", "All ships/day", decimalPlaces=1), _pct("total_1y", "vs 1Y ago", "All ships: change against the same 30 days a year earlier."),
+           cols=[_col("chokepoint", "Chokepoint", "text", pinned="left"), _col("total", "All ships/day", decimalPlaces=1), _pct("total_1y", "vs 1Y ago", "All ships: change against the same days a year earlier; blank under 20 matched days."),
                  _pct("total_pre", "vs 2023", "All ships: change against Jan-Oct 2023, before the Red Sea attacks."), _col("tanker", "Tankers/day", decimalPlaces=1),
                  _col("tanker_tonnes", "Est. tanker tonnes/day", tip="IMF PortWatch estimated trade volume in metric tonnes per day, mean of observations in the latest 30 days.", decimalPlaces=0),
                  _col("tonnes_as_of", "Tonnes through", "dateString", "Last date with an estimated tanker volume."),
                  _pct("tanker_1y", "Tankers vs 1Y", "Tankers: change against a year earlier."), _pct("tanker_pre", "Tankers vs 2023", "Tankers: change against Jan-Oct 2023."),
                  _col("container", "Containers/day", decimalPlaces=1), _pct("container_1y", "Containers vs 1Y", "Container ships: change against a year earlier."),
                  _col("dry_bulk", "Dry bulk/day", decimalPlaces=1), _pct("dry_bulk_1y", "Dry bulk vs 1Y", "Dry bulk: change against a year earlier."),
+                 _col("days", "Days", tip="Days observed in the 30-day window behind All ships/day. Under 20 is thin.", formatterFn="int", unit="count"),
+                 _col("days_1y", "Days vs 1Y", tip="Of those, days that also have an observation 365 days earlier: only these are compared.",
+                      formatterFn="int", unit="count", hide=True),
+                 _col("note", "Note", "text", "Windows with missing days, and what was left blank for it.", hide=True, showIfAny=True),
                  _col("as_of", "As of", "text", "Last day in IMF PortWatch's weekly release (ends a few days back; the 30-day windows end on this day, not today). "
                       "Two copies 9.5 hours apart matched day for day (2026-11-19); later revisions of the newest days are not ruled out.")]),
         _w("x_gpr_table", "Geopolitical Risk by Country", "Caldara-Iacoviello geopolitical risk for 44 countries (share of news articles about geopolitical tension involving the country), against its own last 12 months and its average since 2000.",
@@ -493,11 +498,11 @@ def widgets():
            "'Top' ranks by materiality, source and recency; 'Monitor' lists everything newest first. A label (Fed, oil...) marks a driver of the "
            "subject rather than the subject itself. Paywalled outlets are headline and link only.",
            "newsfeed", "/x/news",
-           [_p("subject", "Subject", "symbol", "What the headlines are about: the dashboard's symbol or country, the whole market, or a commodity, "
-               "currency pair or coin.", options=news.SUBJECT_OPTIONS),
+           [_p("subject", "Subject", "symbol", "What the headlines are about: the dashboard's symbol or country, the whole market, a theme (rates, macro "
+               "data, credit, technology, energy, geopolitics), or a commodity, currency pair or coin.", options=news.SUBJECT_OPTIONS),
             _p("mode", "View", "top", "Top: ranked, most material first. Monitor: newest first, every curated feed.", typ="tabs",
                options=[{"label": "Top", "value": "top"}, {"label": "Monitor", "value": "monitor"}]),
-            _p("feeds", "Feeds (monitor)", "all", "Which feeds the monitor reads.", options=news.FEED_OPTIONS),
+            _p("feeds", "Feeds (monitor)", "all", "Which feeds the monitor reads. Any choice but 'All' reads those feeds alone, without Google News or Yahoo.", options=news.FEED_OPTIONS),
             _p("hours", "Window (hours)", "", "How far back: 48 h for Top, 24 h for the monitor (7 days for official releases) unless set."),
             {"paramName": "symbol", "value": "", "show": False}, {"paramName": "country", "value": "", "show": False},
             {"paramName": "listing", "value": "", "show": False}],
@@ -632,6 +637,7 @@ def widgets():
     out.extend(_short_volume())
     out.extend(_plumbing())
     out.extend(_treasury_supply())
+    out.extend(_futures_curves())
     out.extend(_cot())
     out.extend(_sec_events())
     out.extend(_credit())
@@ -740,7 +746,7 @@ def _stage3():
            PSYM + [{"paramName": "peers", "value": None, "show": False}, _p("benchmark", "Benchmark", "SPY", "For beta."), rng],
            "Risk", ["Yahoo Finance", "FRED"], w=20, h=14, refetch=3600000, cols=risk_cols, symbolList="peers"),
         _w("x_bond_pricer", "Bond pricer", "Price to yield (or yield to price) for the bond clicked above, settled T+1 by default: accrued interest, yield to maturity, "
-           "modified duration, convexity, DV01 and the price after -100, -50, +50 and +100 bp. Semiannual, 30/360, per 100 par; fixed-rate bonds; callables to maturity.",
+           "modified duration, convexity, DV01 and the price after yield moves of 50, 100 and 200 bp each way (a move down that ends below 0% is left blank). Semiannual, 30/360, per 100 par; fixed-rate bonds; callables to maturity.",
            "markdown", "/x/bond_pricer",
            [_p("cusip", "CUSIP", None, "The bond (a click on a CUSIP above sets it)."), _p("price", "Clean price", None, "Price per 100 par; blank = last TRACE sale."),
             _p("ytm", "Yield (%)", None, "Yield to maturity in percent; overrides the price."),
@@ -800,11 +806,13 @@ def _plumbing():
            "SOFR 1st percentile, in basis points. NY Fed SOFR percentiles against FRED IORB, matched on the same business day only: a day "
            "without an IORB value of its own is left blank, never filled from the day before.",
            "chart", "/x/sofr_spreads", [], "Rates", ["NY Fed", "FRED"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
-        _w("x_vol_regime", "Cboe volatility term structure and tail risk", "Compare short and long volatility indices. "
+        _w("x_vol_regime", "Cboe volatility term structure, tail risk and correlation", "Compare short and long volatility indices. "
            "VIX/VIX3M above 1 signals backwardation and below 1 contango. Spot ratios differ from tradable VX futures carry. "
-           "Tail risk shows VVIX and SKEW levels with full-history percentile ranks.",
-           "chart", "/x/vol_regime", [_p("view", "View", "term", "Spot index ratios or tail risk indicators.", typ="tabs",
-                                          options=[{"label": "Term structure", "value": "term"}, {"label": "Tail risk", "value": "tail"}])],
+           "Tail risk shows VVIX and SKEW, Correlation the implied correlation and dispersion of S&P 500 stocks (COR1M, COR3M, DSPX, VIXEQ), "
+           "Treasuries & EM the implied volatility of the TLT Treasury fund's price and of emerging-market stocks (VXTLT, VXEEM): levels with full-history percentile ranks.",
+           "chart", "/x/vol_regime", [_p("view", "View", "term", "Spot index ratios, tail risk, implied correlation and dispersion, or volatility outside U.S. stocks.",
+                                          typ="tabs", options=[{"label": "Term structure", "value": "term"}, {"label": "Tail risk", "value": "tail"},
+                                                               {"label": "Correlation", "value": "correlation"}, {"label": "Treasuries & EM", "value": "assets"}])],
            "Risk", ["Cboe"], w=40, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
         _w("x_ofr_fsi", "OFR Financial Stress Index", "Daily financial stress and contributions by category or region in index points. "
            "Positive levels indicate above-average stress. OFR publishes with a 2-business-day lag.",
@@ -866,6 +874,32 @@ def _treasury_supply():
                  _col("st_holdings_bn", "ST Holdings ($bn)", tip="Short-term Treasuries (bills) held at the end of the month, USD bn.", **bn),
                  _col("st_net_bn", "ST Net ($bn)", tip="Change in short-term holdings in the month (Treasury's estimate of net purchases), USD bn.", **flow),
                  _col("lt_holdings_bn", "LT Holdings ($bn)", tip="Long-term Treasuries held at the end of the month, USD bn.", hide=True, **bn)]),
+    ]
+
+
+def _futures_curves():
+    """Commodity futures term structure: composite/markets/curves_comm.py."""
+    from composite.markets import curves_comm as cc      # imported late: the module imports composite
+    month = "Delivery month of the price beside it."
+    return [
+        _w("x_futures_term_structure", "Commodity futures term structure", "Front, next and six-month contract of WTI, natural gas, gold, copper, "
+           "soybean and coffee futures: the front-next spread and the annualised slope to six months, contango or backwardation. "
+           "Delayed Yahoo quotes; the shape of the curve, not a roll return.",
+           "table", "/x/futures_term_structure", [_p("group", "Group", "all", "Which commodities to list.", typ="tabs", options=cc.GROUP_OPTIONS)],
+           "Futures", YAHOO, w=40, h=12, strip=[{"param": "group", "kind": "param"}],
+           cols=[_col("contract", "Contract", "text", "Commodity future.", pinned="left"), _col("root", "Root", "text", "Exchange symbol.", hide=True),
+                 _col("structure", "Curve", "text", "Contango: six months out is dearer than the front. Backwardation: it is cheaper."),
+                 _col("slope", "6M Slope (Ann.)", tip="(6M / front - 1) x 12 / months between the two deliveries. A simple rate, not a roll return.",
+                      decimalPlaces=1, suffix="%", signed=True),
+                 _col("front_month", "Front Month", "text", "Nearest delivery month still trading (gold and copper: active months)."),
+                 _col("front", "Front", tip="Price of the front month, in the row's unit.", unit="row"),
+                 _col("next_month", "Next Month", "text", month), _col("next", "Next", tip="Price of the delivery month after the front.", unit="row"),
+                 _col("spread", "Front - Next", tip="Calendar spread: front minus next (+ = front dearer).", unit="row", signed=True),
+                 _col("far_month", "6M Month", "text", "Delivery month six months after the front (five or seven where six is not listed)."),
+                 _col("far", "6M", tip="Price of the 6M month.", unit="row"), _col("unit", "Unit", "text", "Unit of the prices and the spread."),
+                 _col("basis", "Quote", "text", "Bid/ask mid (current, delayed) or previous close (last settlement). Mixed: legs that differ are not compared."),
+                 _col("as_of", "Last Trade", "date", "New York day the front contract last traded."),
+                 _col("note", "Note", "text", "Why a figure is blank.", hide=True, showIfAny=True)]),
     ]
 
 

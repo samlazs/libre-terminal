@@ -20,30 +20,58 @@
   }
   function pretty(s) { return String(s).replace(/_/g, " ").replace(/\b\w/g, function (c) { return c.toUpperCase(); }); }
 
-  // News providers may tag a story with exact symbols. In prose, require a whole ticker or learned company name.
+  // News feeds the terminal does not match itself (x_news has /api/list-view/news). Conservative: a missed story is better
+  // than one about another company. A provider's tag, a $cashtag, "NASDAQ: ON", a ticker of four letters or more, a share
+  // class or the company's name as it is written count; ON, IT and AI in prose do not, nor a U.S. ticker for a foreign listing.
   var NAME_TAIL = /[,.]?\s+(inc|corp|corporation|co|company|ltd|limited|plc|holdings?|group|sa|ag|nv|se|class [a-c])\.?$/i;
+  var NAME_WORDS = new Set(("apple shell target visa gap block snap match oracle alphabet meta square coach progressive southern general american united " +
+    "first national energy international global sun amazon next via best home dollar public carnival corning ball booking chevron intuitive insight " +
+    "unity zoom dow plug core royal capital standard digital northern eastern western central great new financial advanced applied federal natural " +
+    "enterprise future universal modern liberty green blue black white gold silver red world bank trust industrial china union strategic real star " +
+    "premier principal prime pacific atlantic community technology waste management quantum computing solar buy storage electric motors foods steel " +
+    "health care water data software systems services media power resources materials toast celsius consolidated allied british canadian ally root open carrier fortune discovery dominion").split(" "));
+  var US_EXCHANGE = "NYSE(?: American| Arca)?|NASDAQ(?:GS|GM|CM)?|Nasdaq|AMEX|CBOE";
+  var EXCHANGE = { TO: "TSX", V: "TSXV|TSX-V", L: "LSE|LON", DE: "XETRA|ETR|FRA", PA: "EPA|Euronext Paris" };
   function rxEsc(s) { return s.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&"); }
+  /** Map of story -> { symbols, exact }: which listed symbols it is about, and whether the provider tagged one. */
   function newsMatches(rows, symbols) {
     var matches = new Map();
     if (!rows || !rows.length || !symbols || !symbols.length) return matches;
     function canonical(s) { return String(s || "").trim().toUpperCase(); }
-    var syms = new Set(symbols.map(canonical).filter(Boolean)), tests = [];
-    syms.forEach(function (s) {
-      // Strip the exchange (.TO, .DE, .L), keeping US share classes like BRK.B and BF-B intact.
-      var base = s.replace(/^\^/, "").replace(/\.(?![A-C]$)[A-Z]{1,4}$/, "");
-      var share = /^([A-Z]{1,5})[.-]([A-C])$/.exec(base);
-      var ticker = share ? share[1] + "[.-]" + share[2] : rxEsc(base);
-      if (base.length >= 2) tests.push(new RegExp("(^|\\W)\\$?" + ticker + "(?!\\w)"));
+    var tests = Array.from(new Set(symbols.map(canonical).filter(Boolean))).map(function (s) {
+      var share = /^([A-Z]{1,5})[.-]([A-C])$/.exec(s), abroad = share ? null : /^(.+)\.([A-Z]{1,4})$/.exec(s), t = { symbol: s, any: [], calm: null };
+      var ticker = share ? share[1] + "[.-]" + share[2] : rxEsc(s);
+      function whole(rx, flags) { return new RegExp("(^|[^\\w$.-])" + rx + "(?![\\w-]|\\.\\w)", flags || ""); }
+      if (abroad) {
+        t.any.push(whole(ticker));
+        if (EXCHANGE[abroad[2]]) t.any.push(whole("(?:" + EXCHANGE[abroad[2]] + "):\\s?" + rxEsc(abroad[1]).replace(/-/g, "[.-]")));
+      } else if (/^[A-Z][A-Z.-]*$/.test(s)) {
+        t.any.push(whole("\\$" + ticker), whole("(?:" + US_EXCHANGE + "):\\s?" + ticker));
+        if (share) t.any.push(whole(ticker)); else if (s.length >= 4) t.calm = whole(ticker);
+      }
       var name = T.sec && T.sec.nameOf ? String(T.sec.nameOf(s) || "").trim() : "";
-      while (NAME_TAIL.test(name)) name = name.replace(NAME_TAIL, "").trim();
-      if (name.length >= 3) tests.push(new RegExp("(^|\\W)" + rxEsc(name) + "(?!\\w)", "i"));
+      while (NAME_TAIL.test(name)) name = name.replace(NAME_TAIL, "").replace(/\s+(?:&|and)$/, "").trim();
+      name = name.replace(/^The (?=\S)/, "");             // The Home Depot is Home Depot in a headline
+      // one word is a name only when it is no ordinary word; several words may be written in any case
+      // or as a headline writes it: Yahoo's NVIDIA is Nvidia in the press. Plain words (First Solar) need their capitals too.
+      var words = name.split(/\s+/), plain = words.every(function (w) { return NAME_WORDS.has(w.toLowerCase()); });
+      var proper = words.map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(); }).join(" ");
+      // BILL Holdings is BILL, not Bill: a name that is also the ticker counts as it is written only.
+      var written = "(?:" + (name.toUpperCase() === s ? [name] : [name, proper, name.toUpperCase()]).map(rxEsc).join("|") + ")";
+      if (words.length > 1) t.any.push(plain ? whole(written + "(?! (?:[Ss]tocks|[Cc]ompanies|[Ff]irms|[Ii]ndustry|[Ss]ector|[Ss]tartups?|[Mm]akers|[Cc]osts|[Pp]rices)\\b)") : whole(rxEsc(name), "i"));
+      else if (name.length >= 3 && !plain) t.any.push(whole(written));
+      return t;
     });
     rows.forEach(function (r) {
       if (!r) return;
-      var own = [].concat(r.symbol || [], r.symbols || [], r.tickers || []);
-      if (own.some(function (s) { return syms.has(canonical(s)); })) { matches.set(r, "Exact"); return; }
-      var text = T.plain(r.title || r.headline || "") + "\n" + T.plain(r.excerpt || r.summary || "");
-      if (tests.some(function (rx) { return rx.test(text); })) matches.set(r, "Heuristic");
+      var own = [].concat(r.symbol || [], r.symbols || [], r.tickers || []).map(canonical);
+      var title = T.plain(r.title || r.headline || ""), text = title + "\n" + T.plain(r.excerpt || r.summary || "");
+      var shouted = title === title.toUpperCase();            // in a headline all in capitals any word looks like a ticker
+      var tagged = tests.filter(function (t) { return own.indexOf(t.symbol) >= 0; });
+      var hits = tagged.length ? tagged : tests.filter(function (t) {
+        return t.any.some(function (rx) { return rx.test(text); }) || (t.calm && !(shouted && /\s/.test(title)) && t.calm.test(text));
+      });
+      if (hits.length) matches.set(r, { symbols: hits.map(function (t) { return t.symbol; }), exact: !!tagged.length });
     });
     return matches;
   }
@@ -798,7 +826,7 @@
         return T.selection.entity(n) && (own(live, n) || ctx.groupOf(item, n)) &&
           n !== def.titleParam && !(item.titleParam && item.titleParam.param === n);
       });
-      if (identity) {
+      if (identity && !newsListOn()) {                 // a list's news is not about the dashboard's symbol
         var value = eff()[identity.paramName];
         if (!empty(value) && t.indexOf(String(value)) < 0) t += " · " + value;
       }
@@ -865,7 +893,8 @@
     var body = el("div", { class: "w-body" });
     var foot = el("div", { class: "w-foot" });
     var rz = el("div", { class: "w-resize", title: "Resize" });
-    node.appendChild(head); node.appendChild(strip); node.appendChild(pbar); node.appendChild(body); node.appendChild(foot); node.appendChild(rz);
+    var newsBar = def.type === "newsfeed" ? el("div", { class: "news-wl" }) : null;      // beside the body, so an empty or failed answer keeps it
+    node.appendChild(head); node.appendChild(strip); node.appendChild(pbar); if (newsBar) node.appendChild(newsBar); node.appendChild(body); node.appendChild(foot); node.appendChild(rz);
 
     var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
     var fileParam = def.params.filter(function (p) { return (p.roles || []).indexOf("fileSelector") >= 0; })[0] || null;
@@ -1129,7 +1158,7 @@
     }
     function pickList(id) { T.lists.select(item, id); newsListId = null; listsChanged(); }
     function listsChanged() {
-      if (updateNewsLists) updateNewsLists();
+      if (newsBar) newsChanged(false);
       if (tv && wlFilter && tv.hasSymbolCol()) tv.setWatchlistFilter(watchlistSymbols());
       if (def.symbolList || scatterList) { invalidate(); drawParams(); paintTitle(); refresh(false); }
       drawTools();
@@ -1303,9 +1332,49 @@
     }
 
     // ---------- body states ----------
-    var newsListId = null, visibleNews = null, updateNewsLists = null;
+    // "My list" on a news card. The terminal's own news asks this computer for the list's stories (POST, never an address);
+    // any other feed, and the frozen preview, filters the stories it already loaded. The choice is not saved.
+    var newsListId = null, visibleNews = null, applyNews = null, newsAsked = null, newsToggle, newsChooser, newsCount;
+    function newsList() { return T.lists.all().find(function (l) { return l.id === newsListId; }) || T.lists.current(item); }
+    function newsListOn() { return wlFilter && def.widgetId === "x_news" && !T.DEMO; }
+    function newsSymbols() { return (newsList().symbols || []).join(","); }
+    /** What the list's answer leaves out, in words. */
+    function newsCoverage(c) {
+      if (!c) return "";
+      var none = Array.isArray(c.without_news_source) ? c.without_news_source : [];
+      return [c.over_limit ? "Only the first " + (c.symbols - c.over_limit) + " of " + c.symbols + " symbols are followed." : "",
+        c.waiting ? c.waiting + (c.waiting === 1 ? " company's own feed is" : " companies' own feeds are") + " read on the next refreshes." : "",
+        none.length ? "No company news for " + none.join(", ") + "." : ""].filter(Boolean).join(" ");
+    }
+    function paintNewsBar() {
+      var selected = newsList(), local = def.widgetId !== "x_news" || T.DEMO;
+      if (!T.lists.all().some(function (l) { return l.id === newsListId; })) newsListId = null;
+      newsChooser.textContent = "";
+      T.lists.all().forEach(function (l) { newsChooser.appendChild(el("option", { value: l.id }, l.name)); });
+      newsChooser.value = selected.id;
+      newsChooser.title = selected.name;
+      newsToggle.classList.toggle("on", wlFilter);
+      newsToggle.setAttribute("aria-pressed", String(wlFilter));
+      newsToggle.title = wlFilter ? (local ? "Show all stories" : "Back to this card's subject")
+        : local ? "Show only stories about this watchlist" : "News about this watchlist's companies. The list itself stays on this computer.";
+    }
+    /** The switch or the list changed: ask again (a late answer about the previous one is dropped) or filter what is here. */
+    function newsChanged(switched) {
+      paintNewsBar();
+      if (def.widgetId === "x_news" && !T.DEMO && (switched ? true : wlFilter && newsAsked !== newsSymbols())) {
+        invalidate(); paintTitle(); refresh(false);
+      } else if (applyNews) applyNews();
+    }
+    if (newsBar) {
+      newsToggle = el("button", { class: "icon-btn wl-filter-btn", type: "button", onclick: function () { wlFilter = !wlFilter; newsChanged(true); } }, "My list");
+      newsChooser = el("select", { class: "news-wl-select", "aria-label": "News watchlist", onchange: function () { newsListId = newsChooser.value; newsChanged(false); } });
+      newsCount = el("span", { class: "news-wl-count", "aria-live": "polite" });
+      [newsToggle, newsChooser, newsCount].forEach(function (n) { newsBar.appendChild(n); });
+      paintNewsBar();
+    }
     function clearBody() {
-      visibleNews = null; updateNewsLists = null;
+      visibleNews = null; applyNews = null;
+      if (newsCount) newsCount.textContent = "";
       if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; }
       if (frameHardTimer) { clearTimeout(frameHardTimer); frameHardTimer = null; }
       if (chartMsgHandler) { window.removeEventListener("message", chartMsgHandler); chartMsgHandler = null; }
@@ -1323,7 +1392,7 @@
     }
     function message(kind, text, hint, reason) {
       clearBody();
-      if (kind !== "load" && (!reason || reason === "covered")) {
+      if (kind !== "load" && !newsListOn() && (!reason || reason === "covered")) {
         var nu = nonUSNote(text);
         if (nu) { kind = "info"; reason = "covered"; text = "Not available for " + String(eff().symbol || "").toUpperCase().split(",")[0] + "."; hint = nu; }
       }
@@ -1344,7 +1413,7 @@
     }
     /** Report a card error the classifier calls our bug, so local/logs/ui.log has the detail under the shown ref. */
     function reportBug(c) {
-      if (def.symbolList || def.widgetId === SCATTER) return;  // errors and display titles may contain private list details
+      if (def.symbolList || def.widgetId === SCATTER || newsListOn()) return;  // errors and display titles may contain private list details
       try {
         var where = (T.S && T.S.cur ? T.S.cur.name + " › " + T.S.tabId + " › " : "") + (title.textContent || def.name) + " (" + def.widgetId + ")";
         var blob = new Blob([JSON.stringify({ ref: c.ref, where: where, detail: T.redact(c.detail).slice(0, 2000) })], { type: "application/json" });
@@ -1683,41 +1752,36 @@
       var rows = T.normalizeRows(d).slice();
       // a terminal news view says what it is about, why it is empty, and whether its order is a ranking (kept) or time
       var meta0 = lastJson && typeof lastJson === "object" && !Array.isArray(lastJson) ? lastJson : {};
-      if (!rows.length) return message("info", meta0.empty || "No articles found.");
-      if (meta0.order !== "rank") rows.sort(function (a, b) { return String(b.date || "").localeCompare(String(a.date || "")); });
-      // These controls belong to this card only. Keep the rendered stories and their open bodies across list edits.
-      var list = el("div", { class: "news" });
-      var toggle = el("button", { class: "icon-btn wl-filter-btn", type: "button", onclick: function () {
-        wlFilter = !wlFilter; applyFilter();
-      } }, "My list");
-      var chooser = el("select", { class: "news-wl-select", "aria-label": "News watchlist", onchange: function () {
-        newsListId = chooser.value; applyFilter();
-      } });
-      var count = el("span", { class: "news-wl-count", "aria-live": "polite" });
-      var noMatch = el("div", { class: "news-item news-wl-empty" }, "No stories match this watchlist.");
-      function applyFilter() {
-        var selected = T.lists.all().find(function (l) { return l.id === newsListId; }) || T.lists.current(item);
-        chooser.value = selected.id;
-        chooser.title = selected.name;
-        toggle.classList.toggle("on", wlFilter);
-        toggle.setAttribute("aria-pressed", String(wlFilter));
-        toggle.title = wlFilter ? "Show all stories" : "Show only stories about this watchlist";
-        var matches = wlFilter ? newsMatches(rows, selected.symbols) : new Map();
-        visibleNews = wlFilter ? rows.filter(function (r) { return matches.has(r); }) : rows;
-        rows.forEach(function (r, i) {
-          var story = list.children[i], badge = story.querySelector(".news-match"), match = matches.get(r);
-          story.hidden = wlFilter && !match;
-          badge.hidden = !match; badge.textContent = match || "";
-          badge.title = match === "Exact" ? "Provider ticker tag" : "Ticker or company name found in text";
-        });
-        count.textContent = wlFilter ? visibleNews.length + "/" + rows.length + " stories" : "";
-        if (!visibleNews.length) list.appendChild(noMatch); else noMatch.remove();
+      var cover = newsListOn() ? newsCoverage(meta0.coverage) : "";
+      if (!rows.length) {
+        message("info", meta0.empty || "No articles found.", cover);
+        if (meta0.subject) stamp({ text: meta0.subject });
+        return;
       }
-      updateNewsLists = function () {
-        if (!T.lists.all().some(function (l) { return l.id === newsListId; })) newsListId = null;
-        chooser.textContent = "";
-        T.lists.all().forEach(function (l) { chooser.appendChild(el("option", { value: l.id }, l.name)); });
-        applyFilter();
+      if (meta0.order !== "rank") rows.sort(function (a, b) { return String(b.date || "").localeCompare(String(a.date || "")); });
+      var list = el("div", { class: "news" });
+      var noMatch = el("div", { class: "news-item news-wl-empty" }, "No stories match this watchlist.");
+      var fromList = newsListOn();
+      /** Shows the loaded stories, or those about the list. Open story bodies stay open across list edits. */
+      applyNews = function () {
+        var matches = new Map(), filter = wlFilter && !fromList;
+        if (fromList) rows.forEach(function (r) {
+          if (Array.isArray(r.matched_symbols)) matches.set(r, { symbols: r.matched_symbols, how: r.match_kind });
+        }); else if (filter) matches = newsMatches(rows, newsList().symbols);
+        visibleNews = filter ? rows.filter(function (r) { return matches.has(r); }) : rows;
+        rows.forEach(function (r, i) {
+          var story = list.children[i], pills = story.querySelector(".news-syms"), match = matches.get(r);
+          story.hidden = filter && !match;
+          pills.textContent = "";
+          var syms = match ? match.symbols : [], how = !match ? "" : match.how === "context" ? "Named by a product or person of the company"
+            : match.how === "exact" || match.exact ? "Ticker, provider tag or the company's own filing" : match.how ? "Company name in the headline" : "Ticker or company name in the text";
+          syms.slice(0, 4).forEach(function (s) { pills.appendChild(el("span", { class: "news-tag news-match", title: how }, s)); });
+          if (syms.length > 4) pills.appendChild(el("span", { class: "news-more", title: syms.slice(4).join(", ") }, "+" + (syms.length - 4)));
+        });
+        var c = fromList && meta0.coverage;
+        newsCount.textContent = c ? rows.length + (rows.length === 1 ? " story" : " stories") + " · " + c.with_news + "/" + c.symbols + " symbols"
+          : filter ? visibleNews.length + "/" + rows.length + " stories" : "";
+        if (!visibleNews.length) list.appendChild(noMatch); else noMatch.remove();
       };
       rows.forEach(function (r) {
         var bodyBox = null;
@@ -1725,10 +1789,16 @@
         var t = el("div", { class: "t" }, T.plain(r.title || r.headline || "(untitled)"));
         var url = T.safeUrl(r.url || r.link);
         // spans, not bare text: adjacent text nodes form one flex item and the gap vanished ("03:33Top stories")
+        // an event says what happened; a preview or an update is not the result itself
+        var event = r.event_type ? T.plain(r.event_type) + (r.stage === "preview" || r.stage === "update" ? " " + r.stage : "") : "";
+        var src = T.plain(r.author || r.source || ""), n = Number(r.sources_n) || 0;
+        if (n > 1) src = src.replace(/ \+\d+$/, "");
         var meta = el("div", { class: "m" }, [r.tag ? el("span", { class: "news-tag", title: r.tag === "Official" ? "Primary source: the institution's own release" : "Shown as a driver of the subject: " + r.tag }, T.plain(r.tag)) : null,
-          r.date ? el("span", null, T.fmtDate(r.date)) : null, r.author || r.source ? el("span", null, T.plain(r.author || r.source)) : null]);
+          event ? el("span", { class: "news-tag news-event", title: "Kind of event, read from the headline" }, event) : null,
+          r.date ? el("span", null, T.fmtDate(r.date)) : null, src ? el("span", null, src) : null,
+          n > 1 ? el("span", { class: "news-n", title: "Publishers with this story" }, n + " sources") : null]);
         if (url) meta.appendChild(el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "open ↗"));
-        meta.appendChild(el("span", { class: "news-tag news-match", hidden: true }));
+        meta.appendChild(el("span", { class: "news-syms" }));
         it.appendChild(t); it.appendChild(meta);
         var ex = T.plain(r.excerpt || r.summary || r.text || "");
         if (ex) it.appendChild(el("div", { class: "e" }, ex));
@@ -1744,9 +1814,9 @@
         });
         list.appendChild(it);
       });
-      body.appendChild(el("div", { class: "news-wl" }, [toggle, chooser, count]));
+      if (cover) body.appendChild(el("div", { class: "news-cover" }, cover));
       body.appendChild(list);
-      updateNewsLists();
+      applyNews();
       stamp({ text: [meta0.subject, meta0.order === "rank" ? "most material first" : ""].filter(Boolean).join(" · "),
               details: [rows.length + (meta0.order ? " stories" : " articles")] });
     }
@@ -1852,7 +1922,7 @@
       if (/^ustreasury_award(_info)?_us_treasury_obb$/.test(def.widgetId) && !p.award_id) {
         clearFoot(); return message("info", "Select a USAspending award ID for details.");
       }
-      if (item._nocover) {
+      if (item._nocover && !newsListOn()) {
         drawTools(); clearFoot();
         return message("info", item._nocover.text, item._nocover.hint, "covered");
       }
@@ -2061,6 +2131,13 @@
             drawTools(); return message("info", "Choose a list of 2 to 20 equity tickers.");
           }
           list = { url: "/api/list-view/market_scatter", body: { symbols: sample, x: p.x, y: p.y } };
+        }
+        if (newsListOn()) {
+          newsAsked = newsSymbols();
+          if (!newsAsked) { drawTools(); clearFoot(); return message("info", "This watchlist has no symbols yet.", "Add some in the watchlist editor, or choose another list above."); }
+          var monitor = p.mode === "monitor";            // as on the card itself, the feeds choice belongs to the monitor
+          list = { url: "/api/list-view/news", body: { symbols: newsAsked, mode: monitor ? "monitor" : "top", feeds: monitor ? String(p.feeds || "all") : "all",
+            hours: empty(p.hours) ? "" : String(p.hours) } };
         }
         var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);

@@ -33,6 +33,17 @@ for event, title in (("Earnings", release), ("M&A", "Acme acquires rival"), ("Po
     row = rank([story(title)], subject=MARKET if event in ("Macro", "Policy") else EQUITY)[0]
     check(row["event_type"] == event and row["tag"] == "", f"{event} independent of legacy tag")
 
+for title in ("Acme shares settle lower as yields rise", "A $40 Million Reason to Buy Acme Stock Today", "JPMorgan sees AI bond sales by Acme hitting $450bn",
+              "Acme settles 2% lower", "Acme settles little changed", "Acme settles near $70 a barrel", "Acme settles up 1%", "Acme shuts down AI model"):
+    check(rank([story(title)])[0]["event_type"] == "", f"no event badge: {title}")
+check(rank([story("Acme breach leaks customer emails")])[0]["event_type"] == "Disruption", "a breach is no supply story")
+for title, event in (("Acme to buy Hess in $53 billion all-stock deal", "M&A"), ("Acme shares jump on plan to buy U.S. Steel", "M&A"), ("Acme nurses strike over safety", "Disruption"),
+                     ("Acme shuts its Texas refinery", "Disruption"), ("Acme settles for $250 million", "Legal"), ("Acme settles opioid case for up to $250 million", "Legal"),
+                     ("Citi upgrades Acme to buy", "Rating"), ("Citi raises Acme to buy from neutral", "Rating"), ("Acme raised to buy at Citi", "Rating"), ("Acme raises stock offer to buy Hershey", "M&A"), ("Acme raises funds to buy, build data centers", "M&A")):
+    check(rank([story(title)])[0]["event_type"] == event, f"{event}: {title}")
+check(rank([story("Acme settles SEC charges")])[0]["event_type"] == "Legal", "a settlement is")
+for title, event in (("Gold forecast to average $4,500 by late 2027", ""), ("Bitcoin developers clash over quantum upgrade", ""), ("Fitch downgrades France", "Rating")):
+    check(news.news_rank.shown_event(*news.news_rank.classify(title, news.materiality(title)[1], "", False)[:1], title, False) == event, f"not about a company: {title}")
 check(rank([story("Acme warns delivery law could cost jobs")])[0]["event_type"] == "", "a generic warning is not earnings")
 check(rank([story("Analysts expect Acme to beat earnings estimates")])[0]["stage"] == "preview", "analyst expectations")
 for age in (6.01, 40):

@@ -3968,16 +3968,32 @@ window.__fcPromise = (async function (T) {
       { title: "A rally in small caps" }, { title: "Bank earnings", summary: "RY shares rise" },
       { title: "Instrument update", symbols: ["a"] }, { title: "MSFTX fund launch" }];
     var matched = T.newsForList(rows, symbols);
-    ok(matched.length === 4 && matched.every(function (r, i) { return r === rows[[0, 1, 4, 5][i]]; }),
-      "news list: ranked hits include a learned name, a listing and structured A, excluding prose A and MSFTX");
+    ok(matched.length === 2 && matched.every(function (r, i) { return r === rows[[0, 5][i]]; }),
+      "news list: a cashtag and a provider tag count; a name in another case, a Toronto ticker without its exchange, prose A and MSFTX do not");
     ok(!T.newsForList(rows, []).length && !T.newsForList([], symbols).length, "news list: empty feed or list");
     var tagged = [{ symbol: "nvda" }, { tickers: ["aaPL"] }, { symbol: "RY" }, { title: "aapl and $A" }, { title: "Microsoftish" }];
     var exact = T.newsForList(tagged, symbols);
-    ok(exact.length === 2 && exact[0] === tagged[0] && exact[1] === tagged[1], "news list: exact structured symbols and case-sensitive ticker words");
+    ok(exact.length === 3 && exact[0] === tagged[0] && exact[1] === tagged[1] && exact[2] === tagged[3], "news list: exact structured symbols, and a cashtag for a one-letter ticker");
     var classes = ["BRK.B rises", "BRK-B rises", "B", "BRK", "BRK.A rises", "BF-B gains", "BF falls", "SAP rallies", "SHEL rallies"];
     var hits = T.newsForList(classes.map(function (title) { return { title: title }; }), ["BRK.B", "BF.B", "SAP.DE", "SHEL.L"]);
-    ok(hits.map(function (r) { return r.title; }).join("|") === "BRK.B rises|BRK-B rises|BF-B gains|SAP rallies|SHEL rallies",
-      "news list: listing suffixes drop while full share classes match with either separator");
+    ok(hits.map(function (r) { return r.title; }).join("|") === "BRK.B rises|BRK-B rises|BF-B gains",
+      "news list: share classes match with either separator; a foreign listing never takes the U.S. ticker of the same letters");
+    function about(title, syms) { return T.newsForList([{ title: title }], syms).length === 1; }
+    var words = ["Stocks to watch ON Monday", "WHAT'S ON THE FED'S MIND", "IT spending slows", "AI chip rules tighten", "artificial intelligence (AI) boom", "Ontario (ON) budget",
+      "Core CPI rises 0.3%", "Target price raised at two banks", "Rayonier names a new CEO", "Telus rival T rises", "ALL ABOUT NVDA AND OPEN HOUSES"];
+    T.sec.learn("CORZ", "Core Scientific, Inc."); T.sec.learn("TGT", "Target Corporation"); T.sec.learn("SAP.DE", "SAP SE"); T.sec.learn("IT", "Gartner, Inc.");
+    T.sec.learn("NVDA", "NVIDIA Corporation"); T.sec.learn("NKE", "NIKE, Inc."); T.sec.learn("WM", "Waste Management, Inc."); T.sec.learn("QUBT", "Quantum Computing Inc."); T.sec.learn("FSLR", "First Solar, Inc."); T.sec.learn("TOST", "Toast, Inc.");
+    T.sec.learn("BILL", "BILL Holdings, Inc."); T.sec.learn("WFC", "Wells Fargo & Company"); T.sec.learn("LLY", "Eli Lilly and Company");
+    T.sec.learn("DOW", "Dow Inc.");
+    ok(!about("Dow ends up 220 points", ["DOW"]) && !about("Bill Ackman buys stake", ["BILL"]) && about("Wells Fargo cuts 1,000 jobs", ["WFC"]) && about("Eli Lilly wins approval", ["LLY"]), "news: Bill is not BILL Holdings; Wells Fargo & Company is Wells Fargo");
+    ok(about("Nvidia hits a record", ["NVDA"]) && about("NVIDIA HITS A RECORD", ["NVDA"]) && about("Nike cuts its outlook", ["NKE"]) && about("Waste Management raises its dividend", ["WM"]) && about("First Solar cuts its forecast", ["FSLR"]),
+      "news list: a name the source writes in capitals is found as the press writes it");
+    ok(["Cities rethink waste management", "Quantum computing slides", "Quantum Computing Stocks Slide", "Where to see the first solar eclipse", "Toast to the new year"].every(function (w) { return !about(w, ["WM", "QUBT", "FSLR", "TOST"]); }),
+      "news list: a company named with ordinary words needs its capitals");
+    ok(words.every(function (w) { return !about(w, ["ON", "IT", "AI", "CORZ", "TGT", "RY.TO", "T.TO", "OPEN"]); }), "news list: ordinary words are never a company");
+    ok(about("$ON jumps on its outlook", ["ON"]) && about("Onsemi (NASDAQ: ON) guides lower", ["ON"]) && about("Lenders gain (TSX: RY)", ["RY.TO"]) && about("RY.TO ex-dividend", ["RY.TO"])
+      && !about("$RY rises", ["RY.TO"]) && about("core scientific signs a lease", ["CORZ"]) && about("CORZ up 5%", ["CORZ"]) && about("SAP rallies", ["SAP.DE"]) && about("Gartner cuts its forecast", ["IT"]),
+      "news list: a cashtag, an exchange, a four-letter ticker or the company's name is one");
 
     var saved = { cards: T.S.cards, all: T.lists.all, fetch: window.fetch, menu: T.menu, copy: T.copyText, download: T.download };
     var before = JSON.stringify(T.S.state), requests = 0, card, menu, copied, csv;
@@ -4026,10 +4042,10 @@ window.__fcPromise = (async function (T) {
       ok(toggle && toggle.getAttribute("aria-pressed") === "false" && select.selectedOptions[0].textContent === "Core" && shown().length === 7,
         "news list: named chooser and all headlines initially");
       toggle.click();
-      ok(toggle.classList.contains("on") && toggle.getAttribute("aria-pressed") === "true" && q(".news-wl-count").textContent === "4/7 stories" && shown().length === 4,
+      ok(toggle.classList.contains("on") && toggle.getAttribute("aria-pressed") === "true" && q(".news-wl-count").textContent === "2/7 stories" && shown().length === 2,
         "news list: toggle shows matched and total stories");
-      ok(Array.from(card.node.querySelectorAll(".news-match:not([hidden])"), function (b) { return b.textContent; }).join() === "Heuristic,Heuristic,Heuristic,Exact",
-        "news list: only provider tags count as exact, prose and learned names are heuristic");
+      ok(Array.from(card.node.querySelectorAll(".news-match:not([hidden])"), function (b) { return b.textContent + ":" + /provider tag/.test(b.title); }).join() === "AAPL:false,A:true",
+        "news list: each story names the listed symbols it is about, and whether the provider tagged them");
       checkExports();
       select.value = "chips"; select.dispatchEvent(new Event("change"));
       ok(q(".news-item.news-wl-empty") && !shown().length && q(".news-wl-count").textContent === "0/7 stories" && requests === 1,
@@ -4041,6 +4057,8 @@ window.__fcPromise = (async function (T) {
       ok(q(".news-wl-select").value === "chips" && q(".wl-filter-btn.on") && shown().join() === "NVDA report" && !q(".news-wl-empty"),
         "news list: refresh reapplies the selected list to new data");
       checkExports();
+      feed.results.forEach(function (r) { if (r.headline) r.headline = r.headline.replace("microsoft", "Microsoft"); });
+      await reload();
       lists[1].symbols = ["MSFT"]; lists[1].name = "Software";
       lists.push({ id: "banks", name: "Banks", symbols: ["RY.TO"] });
       T.lists.changed();
@@ -4048,18 +4066,95 @@ window.__fcPromise = (async function (T) {
         "news list: symbol edits, renames and new lists update in place");
       checkExports();
       lists.splice(1, 1); T.lists.changed();
-      ok(q(".news-wl-select").value === "core" && shown().length === 5, "news list: deleting the chosen list falls back to the first");
+      ok(q(".news-wl-select").value === "core" && shown().length === 4, "news list: deleting the chosen list falls back to the first");
       q(".wl-filter-btn").click();
       ok(!q(".wl-filter-btn.on") && !q(".news-wl-count").textContent && shown().length === 8 && shown()[0] === rows[1].headline,
         "news list: off restores all stories in the refreshed feed's chronological order");
       checkExports();
       await new Promise(function (resolve) { setTimeout(resolve, 0); });
-      ok(requests === 2, "news list: only explicit refreshes request data");
+      ok(requests === 3, "news list: only explicit refreshes request data");
       q(".wl-filter-btn").click();
       feed.results = []; feed.empty = "Provider returned no stories";
       await reload();
       ok(!q(".news-wl-empty") && q(".msg").textContent === feed.empty, "news list: provider empty message survives an active filter");
+      ok(q(".wl-filter-btn.on") && q(".news-wl-select").options.length === 2 && !q(".news-wl-count").textContent, "news list: an empty feed keeps the switch and the list chooser");
       ok(JSON.stringify(T.S.state) === before, "news list: saved state stays byte-identical");
+      card.destroy(); card.node.remove();
+
+      // ---- the terminal's own news asks this computer for the list, by POST, and drops a late answer about another list
+      var sent = [], held = [], hold = false;
+      var plain = { results: [{ title: "Fed holds rates", date: "2026-12-01", source: "Reuters", author: "Reuters", event_type: "Policy", stage: "reported", sources_n: 1 }],
+        order: "rank", subject: "the market", as_of: "2026-12-01", sources: [{ name: "Fixture" }] };
+      function listAnswer(symbols) {
+        var one = symbols.split(",")[0];
+        return { results: [
+          { title: one + " to report results", date: "2026-12-02", source: "CNBC +2", author: "CNBC +2", excerpt: "Also: NY Post, Fox Business", sources_n: 3, event_type: "Results", stage: "preview",
+            matched_symbols: symbols.split(",").slice(0, 6), match_kind: "name", url: "https://x.test/1" },
+          { title: "Filing", date: "2026-12-01", source: "SEC", author: "SEC", tag: "Official", sources_n: 1, event_type: "", stage: "reported", matched_symbols: [one], match_kind: "exact" }],
+          order: "rank", subject: "My list", as_of: "2026-12-02", sources: [{ name: "Fixture" }], partial: true, status: "ok", window_hours: 48,
+          coverage: { symbols: 30, followed: 23, own_feeds: 8, waiting: 15, with_news: 2, over_limit: 5, without_news_source: ["^GSPC"] } };
+      }
+      window.fetch = function (url, opts) {
+        url = String(url);
+        if (!/\/x\/news|list-view/.test(url)) return saved.fetch(url, opts);
+        sent.push({ url: url, method: (opts && opts.method) || "GET", body: opts && opts.body ? JSON.parse(opts.body) : null });
+        function answer() { return new Response(JSON.stringify(opts && opts.body ? listAnswer(JSON.parse(opts.body).symbols) : plain), { headers: { "Content-Type": "application/json" } }); }
+        // held answers ignore the abort: the card itself must refuse them
+        return hold ? new Promise(function (resolve) { held.push(function () { resolve(answer()); }); }) : Promise.resolve(answer());
+      };
+      function settle() { return new Promise(function (resolve) { setTimeout(resolve, 40); }); }
+      lists.splice(0, lists.length, { id: "core", name: "Secret plan", symbols: ["AAPL", "MSFT", "NVDA", "RY.TO", "ON", "IT"] }, { id: "chips", name: "Chips", symbols: ["NVDA"] }, { id: "none", name: "Empty", symbols: [] });
+      function param(name, value) { return { paramName: name, value: value, type: "text" }; }
+      card = T.widget({
+        item: { uid: "news-list-test", params: { mode: "top", feeds: "wires", hours: 72 } }, backend: { id: "x", url: "" }, scroller: stage,
+        def: { widgetId: "x_news", type: "newsfeed", name: "News", endpoint: "/x/news", params: [param("symbol", "TSLA"), param("mode", "top"), param("feeds", "all"), param("hours", "")], data: { dataKey: "results" } },
+        groupOf: function () {}, overrides: function () { return {}; }, onChange: function () { throw new Error("news list saved a change"); }
+      });
+      T.S.cards = [card]; card.node.style.cssText = "width:640px;height:420px"; stage.appendChild(card.node);
+      T.clearAllCaches();
+      ok(q(".wl-filter-btn") && q(".news-wl-select").options.length === 3, "my list news: the switch is there before the first answer");
+      await reload();
+      ok(sent.length === 1 && sent[0].method === "GET" && shown().join() === "Fed holds rates" && q(".news-event").textContent === "Policy" && !q(".news-n"), "my list news: off, the card shows its own subject with a clean event badge");
+      q(".wl-filter-btn").click(); await settle();
+      ok(sent.length === 2 && sent[1].method === "POST" && sent[1].url === "/api/list-view/news"
+        && JSON.stringify(sent[1].body) === JSON.stringify({ symbols: "AAPL,MSFT,NVDA,RY.TO,ON,IT", mode: "top", feeds: "all", hours: "72" }),
+        "my list news: on, one POST with the symbols, the view and the window, never the list's name");
+      ok(shown().join() === "AAPL to report results,Filing" && q(".news-event").textContent === "Results preview" && q(".news-n").textContent === "3 sources" && !/CNBC \+2/.test(q(".news-item .m").textContent),
+        "my list news: a preview says so, and the publishers are counted once");
+      var pills = Array.from(card.node.querySelectorAll(".news-item:first-child .news-match"), function (b) { return b.textContent; });
+      ok(pills.join() === "AAPL,MSFT,NVDA,RY.TO" && q(".news-more").textContent === "+2" && q(".news-more").title === "ON, IT", "my list news: four symbols a story, the others counted and named on hover");
+      ok(q(".news-wl-count").textContent === "2 stories · 2/30 symbols" && /first 25 of 30/.test(q(".news-cover").textContent) && /15 companies' own feeds/.test(q(".news-cover").textContent) && /\^GSPC/.test(q(".news-cover").textContent),
+        "my list news: what the answer leaves out is said");
+      ok(!/TSLA|Secret/.test(q(".w-title").textContent), "my list news: the title names neither the dashboard's symbol nor the list");
+      checkListExport();
+      hold = true;
+      var chooser = q(".news-wl-select"); chooser.value = "chips"; chooser.dispatchEvent(new Event("change")); await settle();
+      ok(!shown().length && sent.length === 3 && sent[2].body.symbols === "NVDA", "my list news: another list clears the card and asks at once");
+      chooser.value = "core"; chooser.dispatchEvent(new Event("change")); await settle();
+      held[1](); await settle();
+      held[0](); await settle();
+      ok(shown()[0] === "AAPL to report results", "my list news: a late answer about the previous list is dropped");
+      held.length = 0; card.refresh(true); await settle(); q(".wl-filter-btn").click(); hold = false; await settle();
+      held[0](); await settle();
+      ok(shown().join() === "Fed holds rates" && !q(".wl-filter-btn.on") && !q(".news-cover") && !q(".news-wl-count").textContent && !q(".news-match"), "my list news: off again, a late list answer never replaces the subject's news");
+      q(".wl-filter-btn").click(); await settle();
+      var n = sent.length;
+      lists[0].name = "Renamed"; T.lists.changed(); await settle();
+      ok(sent.length === n && q(".news-wl-select").selectedOptions[0].textContent === "Renamed", "my list news: a new name asks for nothing");
+      lists[0].symbols = ["MSFT"]; T.lists.changed(); await settle();
+      ok(sent.length === n + 1 && sent[n].body.symbols === "MSFT" && shown()[0] === "MSFT to report results", "my list news: an edited list is asked again");
+      chooser.value = "none"; chooser.dispatchEvent(new Event("change")); await settle();
+      ok(sent.length === n + 1 && /no symbols yet/.test(q(".msg").textContent) && q(".news-wl-select").value === "none", "my list news: an empty list says so without a request");
+      window.fetch = function (url, opts) { return /list-view/.test(String(url)) ? Promise.resolve(new Response(JSON.stringify({ detail: "bad", user_message: true }), { status: 400 })) : saved.fetch(url, opts); };
+      chooser.value = "chips"; chooser.dispatchEvent(new Event("change")); await settle();
+      ok(q(".msg") && q(".wl-filter-btn.on") && !q(".wl-filter-btn").disabled && q(".news-wl-select").options.length === 3, "my list news: a failed answer keeps the switch and the chooser");
+      ok(!Array.from(T._dataCache.keys()).some(function (k) { return /list-view|MSFT/.test(k); }), "my list news: list answers stay out of the page's memory cache");
+      ok(JSON.stringify(T.S.state) === before, "my list news: nothing is saved");
+      function checkListExport() {
+        copied = null; q('button[title^="Export:"]').click();
+        menu.find(function (x) { return x.label === "Copy headlines"; }).onClick();
+        ok(/AAPL to report results/.test(copied) && /Filing/.test(copied) && !/Secret|TSLA/.test(copied), "my list news: exports hold the stories, not the list's name");
+      }
     } finally {
       if (card) card.destroy();
       stage.remove(); T.S.cards = saved.cards; T.lists.all = saved.all; window.fetch = saved.fetch;

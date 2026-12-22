@@ -469,7 +469,8 @@ def chart(series_name="pe_month,shiller_pe_month", range="50Y", today=None, **_)
     served: dict[str, str] = {}
     token = _SERVED.set(served)
     try:
-        fetched = [(key, fetch_series(key)) for key in keys]
+        with C.cf.ThreadPoolExecutor(max_workers=len(keys)) as ex:         # one page per series: asked together, not in turn
+            fetched = list(zip(keys, ex.map(fetch_series, keys)))
     finally:
         _SERVED.reset(token)
     for i, (key, rows) in enumerate(fetched):

@@ -337,11 +337,16 @@ def curve(company="AAPL", issuer="", cusip="", all_types="no", include_old="no",
 
 
 # ---------------------------------------------------------------- bond pricer (Stage 3 item 4)
-def _num_in(v):
-    try:
-        return float(str(v).replace(",", "")) if str(v or "").strip() else None
-    except ValueError:
+def _num_in(v, what, lo, hi):
+    """A typed price or yield; blank is None. Text that is no number, or one no bond has, is refused, never ignored.
+    So is any comma: 1,5 could be 1.5 or 15, and 5,125 a price of 5.125."""
+    text = str(v if v is not None else "").strip().removesuffix("%").strip()
+    if not text:
         return None
+    n = float(text) if re.fullmatch(r"[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)", text) else None
+    if n is None or not lo <= n <= hi:
+        raise C.CompositeError(f"Type the {what} as a number from {lo:g} to {hi:g}, with a point for decimals.", kind="input")
+    return n
 
 
 def _good_friday(year):
@@ -397,9 +402,12 @@ def _settlement(today, override):
     return day
 
 
+SHOCKS_BP = (-200, -100, -50, 50, 100, 200)
+
+
 def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
     """Price <-> yield for one fixed-rate bond, settled T+1 by default, with its risk measures and the
-    price after parallel yield moves of -100, -50, +50 and +100 bp."""
+    price after parallel yield moves (SHOCKS_BP). A move down that would take the yield below 0% is left blank and said."""
     cu = str(cusip or "").strip().upper()
     if not cu:
         raise C.CompositeError("Click a bond's CUSIP in the table or the curve above (or type a CUSIP in the settings).")
@@ -419,10 +427,10 @@ def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
     if mat <= settle:
         raise C.CompositeError(f"Settlement {settle} must be before {cu} matures on {mat}.", kind="input")
     basis = "override" if str(settlement or "").strip() else "T+1, regular US business days"
-    y_in, p_in = _num_in(ytm), _num_in(price)
+    y_in, p_in = _num_in(ytm, "yield (%)", -50, 200), _num_in(price, "clean price", 0.01, 10000)
     _, acc = BM.price(0.05, coupon, settle, mat)
     if y_in is not None:
-        y, how = y_in / 100, f"from the yield typed ({y_in:.3f}%)"
+        y, how = y_in / 100, f"from the yield typed ({round(y_in, 3) + 0.0:.3f}%)"
         clean = BM.price(y, coupon, settle, mat)[0] - acc
     else:
         clean = p_in if p_in is not None else r.get("price")
@@ -431,19 +439,30 @@ def pricer(cusip="", price="", ytm="", today=None, settlement="", **_):
             raise C.CompositeError(f"{cu} has no last-sale price: type a price or a yield.")
         y = BM.ytm(float(clean), coupon, settle, mat)
         if y is None:
-            raise C.CompositeError(f"No yield solves price {clean} for {cu}.")
+            raise C.CompositeError(f"No yield solves price {clean} for {cu}.", kind="input" if p_in is not None else None)
     k = BM.risk(y, coupon, settle, mat)
+    shown = round(y, 5) + 0.0                        # to 0.001%: a solved 0% can be a hair below, which is not a negative yield
     left = BM.years_between(settle, mat)
     call = " · **callable: computed to maturity, call ignored**" if r.get("is_callable") else ""
     md = [f"### {r.get('issuer_name')} {coupon:g}% {mat.isoformat()}  `{cu}`",
           f"Settlement {settle.isoformat()} ({basis}) · {left:.2f} years to maturity · semiannual, 30/360, per 100 par · {how}{call}", "",
           "| Measure | Value |", "|---|---:|",
           f"| Clean price | {clean:,.3f} |", f"| Accrued interest | {acc:,.4f} |", f"| Dirty price | {clean + acc:,.3f} |",
-          f"| Yield to maturity | {y * 100:.3f}% |", f"| Modified duration | {k['mod_duration']:.2f} |", f"| Convexity | {k['convexity']:.1f} |",
+          f"| Yield to maturity | {shown * 100:.3f}% |", f"| Modified duration | {k['mod_duration']:.2f} |", f"| Convexity | {k['convexity']:.1f} |",
           f"| DV01 (per 100 par) | {k['dv01']:.4f} |", "", "| Yield move | Yield | Clean price | Change |", "|---:|---:|---:|---:|"]
-    for bp in (-100, -50, 50, 100):
+    below = []
+    for bp in SHOCKS_BP:
+        moved = round(y + bp / 10000, 5) + 0.0       # to 0.001%, as shown: a yield that reads 2.000% less 200 bp is 0%, not below it
+        if bp < 0 and moved < 0:
+            below.append(f"{bp:+d}")
+            md.append(f"| {bp:+d} bp | below 0% | – | – |")
+            continue
         p = BM.price(y + bp / 10000, coupon, settle, mat)[0] - acc
-        md.append(f"| {bp:+d} bp | {y * 100 + bp / 100:.3f}% | {p:,.3f} | {p - clean:+,.3f} |")
+        md.append(f"| {bp:+d} bp | {moved * 100:.3f}% | {p:,.3f} | {p - clean:+,.3f} |")
+    if below and shown < 0:
+        md += ["", "The yield is already below 0%: moves down show no price."]
+    elif below:
+        md += ["", f"{' and '.join(below) if len(below) < 3 else ', '.join(below)} bp would take the yield below 0%: no price shown."]
     out = {"content": "\n".join(md), "sources": [SOURCE_FINRA]}
     if y_in is None and p_in is None:
         out["as_of"] = str(r.get("last_trade_date") or "")[:10] or None

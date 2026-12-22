@@ -178,9 +178,9 @@ for symbol, issuer in (("SLOW", "_sec_8k"), ("SLOW.TO", "_tmx_releases")):
     release = threading.Event()
     filing = it("Issuer release", "Issuer", 1, 1, issuer)
     with patch.object(news, issuer, return_value=[filing]), patch.object(composite, "time_left", return_value=0.15), \
-            patch.object(news, "_yahoo_ticker", side_effect=lambda sym: release.wait(2) and []):
+            patch.object(news, "fetch", return_value=[]), patch.object(news, "_yahoo_ticker", side_effect=lambda sym: release.wait(2) and []):
         try:
-            collected, used = news.collect(news.equity_subject(symbol), [], queries=False)
+            collected, used = news.collect(news.equity_subject(symbol), [])
             check(collected == [filing] and issuer in used, f"{issuer} survives a stalled ticker feed")
         finally:
             release.set()

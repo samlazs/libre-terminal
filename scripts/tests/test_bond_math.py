@@ -62,6 +62,53 @@ try:
     check("-" in up.split("|")[4] and "6.000%" in up, "+100 bp: price down: " + up)
     md2 = bonds.pricer(cusip="123456AB1", ytm="5", today=D(2026, 6, 15), settlement="2026-06-15")["content"]
     check("Settlement 2026-06-15" in md2 and "override" in md2, "explicit settlement overrides T+1")
+    # +/-200 bp on a 1-year bond at a coupon date: two cash flows, by hand
+    def shocks(coupon, ytm):
+        bonds._prices = lambda **kw: [{"issuer_name": "TEST CO", "coupon_rate": coupon, "maturity_date": "2027-06-15", "coupon_type": "Fixed Plain Vanilla",
+                                       "price": 100.0, "last_trade_date": "2026-06-10", "is_callable": False}]
+        text = bonds.pricer(cusip="123456AB1", ytm=ytm, settlement="2026-06-15")["content"]
+        cells = [[x.strip() for x in line.strip("|").split("|")] for line in text.splitlines() if " bp |" in line]
+        return {row[0]: row[1:] for row in cells}, text
+    got, text = shocks(6.5, "6.5")
+    # 3.25 / 1.0225 + 103.25 / 1.0225**2 = 101.934; 3.25 / 1.0425 + 103.25 / 1.0425**2 = 98.121
+    check(list(got) == ["-200 bp", "-100 bp", "-50 bp", "+50 bp", "+100 bp", "+200 bp"], "six moves, from the largest fall to the largest rise")
+    check(got["-200 bp"] == ["4.500%", "101.934", "+1.934"] and got["+200 bp"] == ["8.500%", "98.121", "-1.879"], f"6.5% coupon at par: {got}")
+    check("below 0%" not in text, "no floor note when every yield stays positive")
+    got, text = shocks(0.5, "1.5")
+    # 0.25 / 1.0075 + 100.25 / 1.0075**2 = 99.011; at 3.5%: 0.25 / 1.0175 + 100.25 / 1.0175**2 = 97.077; at 0.5%: 100
+    check(got["-200 bp"] == ["below 0%", "–", "–"] and got["-100 bp"] == ["0.500%", "100.000", "+0.989"]
+          and got["+200 bp"] == ["3.500%", "97.077", "-1.934"], f"0.5% coupon at 1.5%: {got}")
+    check("-200 bp would take the yield below 0%: no price shown." in text, "the blank row is explained")
+    got, _ = shocks(0.5, "2")
+    check(got["-200 bp"][:2] == ["0.000%", "100.500"], f"2% less 200 bp is 0%: the cash flows undiscounted ({got['-200 bp']})")
+    got, text = shocks(0.5, "-0.4")
+    check([got[k][0] for k in got] == ["below 0%"] * 3 + ["0.100%", "0.600%", "1.600%"] and "already below 0%" in text, "a negative yield still prices the moves up")
+    # solved from a price: a 2% bond at par is a hair off 2%, and at 97.074 a 0.5% two-year bond yields 1.99995%, shown as 2.000%
+    def from_price(coupon, price):
+        bonds._prices = lambda **kw: [{"issuer_name": "TEST CO", "coupon_rate": coupon, "maturity_date": "2028-06-15", "coupon_type": "Fixed Plain Vanilla",
+                                       "price": 100.0, "last_trade_date": "2026-06-10", "is_callable": False}]
+        text = bonds.pricer(cusip="123456AB1", price=price, settlement="2026-06-15")["content"]
+        return next([x.strip() for x in line.strip("|").split("|")][1:] for line in text.splitlines() if line.startswith("| -200 bp"))
+    check(from_price(2.0, "100") == ["0.000%", "104.000", "+4.000"], f"four coupons of 1 and par, undiscounted: {from_price(2.0, '100')}")
+    check(from_price(0.5, "97.074")[0] == "0.000%", f"the cut is at the precision shown: {from_price(0.5, '97.074')}")
+    check(shocks(0.5, "2%")[0] == shocks(0.5, "2")[0], "a typed % sign is read")
+    check([bonds._num_in(x, "price", -9, 9999) for x in ("1234.5", "+4.", ".5", "-1.25 %", " ", None)] == [1234.5, 4, 0.5, -1.25, None, None], "plain decimals, blank is blank")
+    check("typed (0.000%)" in shocks(0.5, "-0.0001")[1], "no negative zero")
+    # 0.5% over two years at 101 = 4 x 0.25 + 100: exactly 0%, solved from the price
+    bonds._prices = lambda **kw: [{"issuer_name": "TEST CO", "coupon_rate": 0.5, "maturity_date": "2028-06-15", "coupon_type": "Fixed Plain Vanilla",
+                                   "price": 101.0, "last_trade_date": "2026-06-10", "is_callable": False}]
+    zero = bonds.pricer(cusip="123456AB1", settlement="2026-06-15")["content"]
+    check("| Yield to maturity | 0.000% |" in zero and "already below" not in zero and "would take the yield below 0%" in zero, "a 0% yield is not a negative one")
+    for kind, typed in (("ytm", "nan"), ("ytm", "inf"), ("ytm", "-202"), ("ytm", "1e200"), ("ytm", "two"), ("price", "-5"), ("price", "par"),
+                        ("ytm", "1,5"), ("price", "99,5"), ("price", "98,50"), ("price", "0"), ("price", "10000"),
+                        ("price", "5,125"), ("price", "0,500"), ("ytm", "1_5")):
+        try:
+            bonds.pricer(cusip="123456AB1", settlement="2026-06-15", **{kind: typed})
+            check(False, f"reject {kind} {typed}")
+        except c.CompositeError as exc:
+            check(exc.kind == "input", f"{kind} {typed}: an input error, not a figure for another yield")
+    bonds._prices = lambda **kw: [{"issuer_name": "TEST CO", "coupon_rate": 5.0, "maturity_date": "2031-06-15", "coupon_type": "Fixed Plain Vanilla",
+                                   "price": 100.0, "last_trade_date": "2026-06-10", "is_callable": False}]
     for invalid in ("2026-02-29", "2026-06-19", "2026-06-20", "2031-06-16", "yesterday"):
         try:
             bonds.pricer(cusip="123456AB1", settlement=invalid)

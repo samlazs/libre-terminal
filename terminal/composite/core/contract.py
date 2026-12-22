@@ -191,7 +191,9 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
     "chokepoint_monitor": {
         "tanker_tonnes": ("tonnes_per_day", "PortWatch estimated tanker trade volume, average over the latest 30 days"),
         **{k: ("count", "ships per day, average of the latest 30 days") for k in ("total", "tanker", "container", "dry_bulk")},
-        **{k: ("fraction", "change against the same 30 days a year earlier") for k in ("total_1y", "tanker_1y", "container_1y", "dry_bulk_1y")},
+        "days": ("count", "days observed in the 30-day window, all ships"),
+        "days_1y": ("count", "days of the window that also have an observation 365 days earlier, all ships"),
+        **{k: ("fraction", "change against the same days a year earlier; blank under 20 matched days") for k in ("total_1y", "tanker_1y", "container_1y", "dry_bulk_1y")},
         **{k: ("fraction", "change against the Jan-Oct 2023 average") for k in ("total_pre", "tanker_pre", "container_pre")},
     },
     "gpr_table": {"latest": ("index", "Caldara-Iacoviello geopolitical risk index"), "avg_3m": ("index", "3-month average of the index"),
@@ -335,6 +337,14 @@ _COT_POSITION = {
 }
 for _view, _groups in (("tff_positions", ("lev", "am", "dealer")), ("disagg_positions", ("mm", "prod", "swap"))):
     COLUMNS[_view] = {"oi": ("count", "open interest, contracts"), **{f"{t}_{k}": v for t in _groups for k, v in _COT_POSITION.items()}}
+
+_LEG = "in the row's unit (dollars or cents per barrel, MMBtu, ounce, pound or bushel)"
+COLUMNS["futures_term_structure"] = {
+    "slope": ("pct", "(6M / front - 1) x 12 / months between the two deliveries x 100, percent a year; positive = contango"),
+    "front": ("ccy", "nearest delivery month still trading, " + _LEG), "next": ("ccy", "the delivery month after the front, " + _LEG),
+    "far": ("ccy", "delivery month nearest to six months after the front, " + _LEG),
+    "spread": ("ccy", "front minus next, " + _LEG),
+}
 
 
 def column_unit(view: str, column: str) -> tuple[str, str | None] | None:

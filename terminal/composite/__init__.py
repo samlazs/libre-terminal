@@ -113,9 +113,10 @@ from .warm import _safe, warm, warm_status  # noqa: F401
 from .core import contract as _contract
 from .core.contract import kind_of, time_left, newest as newest_date  # noqa: F401
 
-def dispatch(name, params):
-    """Run a view and answer inside the envelope of core/contract.py (sources, as_of or as_of_na, status, notes)."""
-    fn = ROUTES.get(name)
+def dispatch(name, params, fn=None):
+    """Run a view and answer inside the envelope of core/contract.py (sources, as_of or as_of_na, status, notes).
+    fn: a private variant of the view, which no /x/ route names (server.py _run_view)."""
+    fn = fn or ROUTES.get(name)
     if fn is None:
         raise CompositeError(f"Unknown view '{name}'.", kind="input", status=404)
     why = _contract.bad_params(fn, params)
@@ -162,7 +163,7 @@ def dispatch(name, params):
     _contract.enforce(name, out)
     return out
 
-DELAYED_VIEWS = {"board", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps", "market_scatter"}
+DELAYED_VIEWS = {"board", "futures_term_structure", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps", "market_scatter"}
 
 DELAYED_YAHOO = "Delayed prices from Yahoo Finance (free feed, not real time)"
 
@@ -437,6 +438,11 @@ ROUTES.update({k: _late(*v) for k, v in SUPPLY_VIEWS.items()})
 COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "disagg_positions", "cot_history")}
 LATE_VIEWS.update(COT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in COT_VIEWS.items()})
+
+# Commodity futures term structure (composite/markets/curves_comm.py): front, next and six months out, imported late like the above
+CURVE_VIEWS = {"futures_term_structure": ("composite.markets.curves_comm", "futures_term_structure")}
+LATE_VIEWS.update(CURVE_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in CURVE_VIEWS.items()})
 
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
