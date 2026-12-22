@@ -53,7 +53,7 @@ COVERAGE = {
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
                      "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d",
                      "bank_ndfi_mix", "bank_securitizations"), "us_only"),
-    **dict.fromkeys(("bond_pricer", "crypto_perps", "crypto_vol", "fx_rate_diff", "ois_curves", "policy_path", "policy_path_table"), "set"),
+    **dict.fromkeys(("bond_pricer", "crypto_perps", "crypto_vol", "fx_rate_diff", "ois_curves", "onchain_history", "policy_path", "policy_path_table"), "set"),
 }
 COVERAGE_PARAMS = ("symbol", "symbols", "symbol2", "company", "currency", "pair", "cusip")
 
@@ -359,6 +359,12 @@ COLUMNS["crypto_perps"] = {
     "basis_bp": ("bp", "(mark - index) / index, the venue's own index"),
     "oi_bn": ("usd_bn", "open interest, one side of each contract, USDT and USDC at one dollar"),
     "share_pct": ("pct", "of the coin's open interest on the venues that answered"),
+}
+_ONCHAIN = "in the row's unit (a multiple, USD mn, thousands of addresses, EH/s)"
+COLUMNS["onchain_metrics"] = {
+    "latest": ("index", "the latest UTC day, " + _ONCHAIN), "avg_7d": ("index", "mean of the 7 days to it, " + _ONCHAIN),
+    "avg_30d": ("index", "mean of the 30 days to it, " + _ONCHAIN), "avg_1y": ("index", "mean of the 365 days to it, " + _ONCHAIN),
+    "rank_1y": ("pct", "of the 365 days to it that are at or below it"), "date": ("date", "UTC day of the latest figure"),
 }
 COLUMNS["customs_duties"] = {
     "month": ("date", "month of the Monthly Treasury Statement"),

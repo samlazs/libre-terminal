@@ -658,6 +658,7 @@ def widgets():
     out.extend(_tips_ops())
     out.extend(_fx_carry())
     out.extend(_crypto_perps())
+    out.extend(_crypto_onchain())
     out.extend(_bis())
     out.extend(_imf())
     out.extend(_customs())
@@ -1038,6 +1039,37 @@ def _crypto_perps():
                _col("hours", "Hours", tip="Hours the funding rate covers.", formatterFn="int", unit="count"),
                _col("mark", "Mark", tip="The contract's mark price, in dollars, USDT or USDC.", decimalPlaces=2, unit="USD"),
                _col("margin", "Margin", "text", "What the contract is margined and settled in."),
+           ]),
+    ]
+
+
+def _crypto_onchain():
+    """Stablecoin supply and bitcoin and ether network data: terminal/crypto_onchain.py."""
+    import crypto_onchain as co                       # imported late: the module imports composite
+    choices = lambda d: [{"label": v, "value": k} for k, v in d.items()]  # noqa: E731
+    row = "in the row's unit."
+    return [
+        _w("x_stablecoin_supply", "Stablecoin supply and net issuance (USDT, USDC)", "Tokens of the two largest dollar stablecoins outstanding, together and apart, and how many were "
+           "issued net of those burned over 30 or 90 days: dollars entering or leaving the crypto market.",
+           "chart", "/x/stablecoin_supply", [_p("view", "Show", "supply", "Supply, or its change over 30 or 90 days.", typ="tabs", options=choices(co.VIEWS))],
+           "Crypto", ["CoinMetrics"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
+        _w("x_onchain_history", "On-chain history: bitcoin and ether", "Daily network data of bitcoin or ether: market value against the price coins last moved at (MVRV), dollars moving "
+           "to and from exchanges, active addresses, hash rate (bitcoin) and the value of new coins.",
+           "chart", "/x/onchain_history", [_p("currency", "Coin", "BTC", "Bitcoin or ether.", options=[{"label": k, "value": k} for k in co.COINS]),
+                                           _p("metric", "Measure", "mvrv", "What to draw. Ether has no hash rate.", typ="tabs", options=choices(co.CHARTS))],
+           "Crypto", ["CoinMetrics"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "metric", "kind": "param"}]),
+        _w("x_onchain_metrics", "Network fundamentals: bitcoin and ether", "The latest day of each network measure beside its averages over a week, a month and a year, and where it "
+           "stands in its own last 365 days.",
+           "table", "/x/onchain_metrics", [], "Crypto", ["CoinMetrics"], w=40, h=16, refetch=3600000, cols=[
+               _col("coin", "Coin", "text", "Bitcoin or ether.", pinned="left"),
+               _col("measure", "Measure", "text", "What is measured, by UTC day."),
+               _col("unit", "Unit", "text", "Unit of the row."),
+               _col("latest", "Latest", tip="The latest complete day, " + row, unit="row"),
+               _col("avg_7d", "7D Avg", tip="Mean of the 7 days to the latest, " + row, unit="row"),
+               _col("avg_30d", "30D Avg", tip="Mean of the 30 days to the latest, " + row, unit="row"),
+               _col("avg_1y", "1Y Avg", tip="Mean of the 365 days to the latest, " + row, unit="row"),
+               _col("rank_1y", "1Y Rank", tip="Percent of the last 365 days at or below the latest: 100% is the highest of the year.", decimalPlaces=0, suffix="%"),
+               _col("date", "Day", "date", "UTC day of the latest figure."),
            ]),
     ]
 
