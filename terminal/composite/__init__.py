@@ -490,6 +490,24 @@ _contract.COLUMNS["segments"] = {
 }
 _contract.COLUMNS["segment_chart"] = {"value": ("ccy", "millions of the answer's currency, or a fraction for share and margin, see the row's unit")}
 
+# Form 13F: one manager's positions against the quarter before; all managers' holdings of a stock (composite/equity/holdings_13f.py)
+F13_VIEWS = {v: ("composite.equity.holdings_13f", v) for v in ("filer_13f", "holders_13f")}
+LATE_VIEWS.update(F13_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in F13_VIEWS.items()})
+_contract.COVERAGE["holders_13f"] = "us_only"
+_contract.COLUMNS["filer_13f"] = {
+    "shares": ("count", "as reported at the quarter end; a principal amount in USD on Note rows"), "shares_prev": ("count", "the quarter before, restated for a split since"),
+    "shares_chg": ("fraction", "blank for a new or closed position"), "value_mn": ("usd", "millions, as reported"), "value_prev_mn": ("usd", "millions, the quarter before"),
+    "weight": ("fraction", "of all stock and notes reported; blank for options"), "weight_chg": ("pct", "percentage points against the quarter before"),
+    "price": ("usd", "value / shares at the quarter end"),
+}
+_contract.COLUMNS["holders_13f"] = {
+    "holders": ("count", "managers with a long stock position"), "holders_chg": ("count", "against the quarter before"),
+    "shares_mn": ("count", "millions of shares, restated for later splits"), "shares_chg": ("fraction", "against the quarter before"),
+    "value_bn": ("usd_bn", "shares x price"), "price": ("usd", "median value per share the managers report"),
+    "calls_mn": ("count", "millions of underlying shares"), "puts_mn": ("count", "millions of underlying shares"), "put_call": ("ratio", "puts / calls"),
+}
+
 # SEC EDGAR ownership feeds read straight from EDGAR (composite/equity/sec_events.py): market-wide insider buys, 13D/13G filings
 SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d")}
 LATE_VIEWS.update(SEC_EVENT_VIEWS)
