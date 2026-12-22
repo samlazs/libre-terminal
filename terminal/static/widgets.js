@@ -26,7 +26,7 @@
   var NAME_TAIL = /[,.]?\s+(inc|corp|corporation|co|company|ltd|limited|plc|holdings?|group|sa|ag|nv|se|class [a-c])\.?$/i;
   var NAME_WORDS = new Set(("apple shell target visa gap block snap match oracle alphabet meta square coach progressive southern general american united " +
     "first national energy international global sun amazon next via best home dollar public carnival corning ball booking chevron intuitive insight " +
-    "unity zoom core royal capital standard digital northern eastern western central great new financial advanced applied federal natural " +
+    "unity zoom dow plug core royal capital standard digital northern eastern western central great new financial advanced applied federal natural " +
     "enterprise future universal modern liberty green blue black white gold silver red world bank trust industrial china union strategic real star " +
     "premier principal prime pacific atlantic community technology waste management quantum computing solar buy storage electric motors foods steel " +
     "health care water data software systems services media power resources materials toast celsius consolidated allied british canadian ally root open carrier fortune discovery dominion").split(" "));

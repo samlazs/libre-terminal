@@ -94,6 +94,20 @@ OTHERS = [
     ("NEE", "NextEra Energy, Inc.", "Next era"), ("MA", "Mastercard Incorporated", "MA debt"), ("SHOP", "Shopify Inc.", "Shop owners"),
     ("SNAP", "Snap Inc.", "Snap election called"), ("NBR", "North American Construction Group Ltd.", "North American stocks fall"),
 ]
+PRESS += [
+    ("TMUS", "T-Mobile US, Inc.", "T-Mobile adds subscribers"), ("PM", "Philip Morris International Inc.", "Philip Morris raises outlook"),
+    ("RJF", "Raymond James Financial, Inc.", "Raymond James upgrades Nvidia"), ("WMB", "The Williams Companies, Inc.", "Williams Cos to build a pipeline"),
+    ("DOW", "Dow Inc.", "Dow Inc cuts its dividend"), ("AMX", "América Móvil, S.A.B. de C.V.", "América Móvil profit rises"), ("LVS", "Las Vegas Sands Corp.", "Las Vegas Sands beats estimates"),
+    ("ACA.PA", "Crédit Agricole S.A.", "Credit Agricole lifts its stake"), ("0388.HK", "Hong Kong Exchanges and Clearing Limited", "HKEX profit hits a record"),
+    ("HDB", "HDFC Bank Limited", "HDFC Bank profit rises"), ("MTN", "Vail Resorts, Inc.", "Vail Resorts cuts guidance"), ("BNS.TO", "The Bank of Nova Scotia", "Scotiabank profit rises"),
+    ("BATS.L", "British American Tobacco p.l.c.", "British American Tobacco raises its dividend"), ("ALLY", "Ally Financial Inc.", "Ally Financial names CEO")]
+OTHERS += [
+    ("0388.HK", "Hong Kong Exchanges and Clearing Limited", "Hong Kong luxury home prices set to rise 8%"), ("LVS", "Las Vegas Sands Corp.", "Las Vegas tourism slumps"),
+    ("AMX", "América Móvil, S.A.B. de C.V.", "America's adversaries are building an economy"), ("ACA.PA", "Crédit Agricole S.A.", "Private Credit Funds Face Redemptions"),
+    ("DOW", "Dow Inc.", "Dow ends up 220 points, S&P 500 and Nasdaq gain"), ("DOW", "Dow Inc.", "Dow Jones futures rise"), ("ALLY", "Ally Financial Inc.", "Trump Ally Wins Race"),
+    ("PLUG", "Plug Power Inc.", "Hochul Vetoes Plug-In Solar Bill"), ("TCS.NS", "Tata Consultancy Services Limited", "Tata Steel to cut 2,800 jobs"),
+    ("HDB", "HDFC Bank Limited", "HDFC Life profit rises"), ("WMB", "The Williams Companies, Inc.", "New York Fed President Williams says rates are fine"),
+    ("CBG.L", "Close Brothers Group plc", "Stocks Close Higher"), ("CHKP", "Check Point Software Technologies Ltd.", "Check Fraud Rises"), ("MTN", "Vail Resorts, Inc.", "Skier dies in Vail")]
 for sym, name, headline in PRESS + OTHERS:
     confidence = news.equity_subject(sym, prof={"name": name}).confidence(headline)[0]
     check((confidence >= 3) == ((sym, name, headline) in PRESS), f"{sym} ({name}): {headline!r} -> {confidence}")

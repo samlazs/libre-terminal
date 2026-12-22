@@ -30,7 +30,7 @@ DISRUPTION = re.compile(r"\b(outages?|strikes?|explosion|fire at|attack(?:s|ed)?
 SETTLE = re.compile(r"\bsettles?d?\b(?! (?:at|above|below|near|around)\b)(?!(?: [^ ]+){0,2} (?:[\d.,]+ ?(?:%|percent\b)|(?:lower|higher|down|mixed|flat|changed|unchanged)\b|"
                     r"up\b(?! to\b)))|\bsettlement\b|"
                     r"\b(lawsuits?|sues?|sued|probe|investigation|charge[sd]|fine[sd]?|antitrust|Klage|Ermittlung)\b", re.I)
-RATED_BUY = re.compile(r"\b(upgrad\w+|downgrad\w+|initiat\w+|reiterat\w+|rais\w+|rating|rated)\b.{0,50}\bto (?:strong )?buy(?:$| from\b| at\b| on\b|[,;:.])", re.I)
+RATED_BUY = re.compile(r"\b(upgrad\w+|downgrad\w+|initiat\w+|reiterat\w+|rating|rated)\b.{0,50}\bto (?:strong )?buy(?:$| from\b| at\b| on\b|[,;:.])", re.I)
 SHOPPING = re.compile(r"\b(reasons?|stocks?|shares|ETFs?|time|names)(?: (?!offer|bid|deal|swap|plan)\w+)? to buy\b|\bto buy\b.{0,30}\b(now|today|dip)\b", re.I)
 
 

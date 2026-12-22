@@ -191,9 +191,9 @@ def _enrich(issuers, official):
             fresh = [t for t in got if t and now - t.read < KEEP_S]
             if len(fresh) < len(got):
                 waiting += 1
-            if fresh:
+            if any(got):
                 out[sym] = [it for t in fresh for it in t.items]
-                for t in fresh:
+                for t in filter(None, got):
                     C.note_partial(t.failed)
         return out, waiting
     return finish

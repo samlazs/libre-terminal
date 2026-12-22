@@ -21,7 +21,7 @@ WORD_TICKERS = set("""
     VIEW WAY WELL WIDE WORK YEAR YOU
 """.split())
 
-NAME_SUFFIX = re.compile(r"[,.]?\s+(inc|incorporated|aktiengesellschaft|corp|corporation|co|company|companies|ltd|limited|plc|ag|se|sa|nv|n\.v|s\.a|spa|s\.p\.a|ab|asa|oyj|a/s|"
+NAME_SUFFIX = re.compile(r"[,.]?\s+(p\.l\.c|inc|incorporated|aktiengesellschaft|corp|corporation|co|company|companies|ltd|limited|plc|ag|se|sa|nv|n\.v|s\.a|spa|s\.p\.a|ab|asa|oyj|a/s|"
                          r"holdings?|group|kgaa|& co|class [a-z]|the)\.?$", re.I)
 COMMON_WORDS = {"apple", "shell", "target", "visa", "gap", "block", "snap", "match", "oracle", "alphabet", "meta", "square", "coach", "progressive",
                 "southern", "general", "american", "united", "first", "national", "energy", "international", "global", "sun", "amazon", "next", "via",
@@ -58,6 +58,8 @@ FIRST_WORDS = GENERIC_PREFIXES | set("""
     ryder samuel sanders scott shaw simon simpson smith spencer stanley stephens steven stevens stewart stuart taylor thomas thompson tyler vincent
     walker wallace walter warner warren watson wells wesley weston william williams willis wilson wright
     mitsubishi mitsui siemens sumitomo walt
+    angeles antonio diego francisco hong jose kong las vail vegas
+    ally bayerische check close compagnie dow fortune hdfc investor navy plug tata
     asia iowa iran iraq oman ohio oslo peru rome utah
     adam cole dean duke earl gary gene glen jack john kent kirk lane lear leon luke mark neil nick owen paul phil reed rick rose ross ryan sean todd wade ward webb
     able aero agri aqua area army arts atom auto baby back band bank base bath bear beta bird blue body bold bond book boot born boss brain care cash cell city clay
@@ -113,7 +115,13 @@ KNOWN = {
     "MUV2.DE": (["Munich Re"], []), "P911.DE": (["Porsche"], []), "PG": (["Procter & Gamble", "P&G"], []), "RCL": (["Royal Caribbean"], []),
     "SAN.MC": (["Santander"], []), "SCHW": (["Charles Schwab", "Schwab"], []), "SMCI": (["Super Micro", "Supermicro"], []),
     "TSM": (["TSMC", "Taiwan Semiconductor"], []), "2330.TW": (["TSMC", "Taiwan Semiconductor"], []), "VOW3.DE": (["Volkswagen", "VW"], []),
-    "WFC": (["Wells Fargo"], []),
+    "BMW.DE": (["BMW"], []), "CFR.SW": (["Richemont"], []), "ML.PA": (["Michelin"], []), "SGO.PA": (["Saint-Gobain"], []), "TRV": (["Travelers Cos"], []),
+    "WFC": (["Wells Fargo"], []), "TMUS": (["T-Mobile"], []), "PM": (["Philip Morris"], []), "RJF": (["Raymond James"], []), "WMB": (["Williams Cos"], []),
+    "DOW": (["Dow Inc", "Dow Chemical"], []), "LVS": (["Las Vegas Sands"], []), "AMX": (["America Movil"], []), "TCS.NS": (["Tata Consultancy"], []),
+    "BNS": (["Scotiabank"], []), "CM": (["CIBC"], []), "TD": (["TD Bank", "Toronto-Dominion"], []), "CNR.TO": (["CN Rail", "Canadian National"], []),
+    "CNI": (["CN Rail", "Canadian National"], []), "COF": (["Capital One"], []), "GM": (["General Motors"], []), "BUD": (["AB InBev", "Anheuser-Busch"], []),
+    "ABI.BR": (["AB InBev", "Anheuser-Busch"], []), "ITX.MC": (["Inditex"], []), "ERIC": (["Ericsson"], []), "ERIC-B.ST": (["Ericsson"], []), "HM-B.ST": (["H&M"], []),
+    "MAERSK-B.CO": (["Maersk"], []), "PBR": (["Petrobras"], []), "PETR4.SA": (["Petrobras"], []), "8306.T": (["MUFG"], []), "0388.HK": (["HKEX"], []),
 }
 GENERIC_CONTEXT = ["shares", "stock", "stocks", "earnings", "revenue", "profit", "CEO", "investors", "analyst", "analysts", "quarter", "results", "guidance",
                    "market cap", "valuation", "deal", "acquisition", "lawsuit", "antitrust", "Aktie", "Aktien", "Konzern", "company"]
@@ -154,17 +162,17 @@ def aliases_from_name(name):
     while n and n != prev:
         prev = n
         shorter = re.sub(r"\s+(?:&|and)$", "", NAME_SUFFIX.sub("", n).strip(" ,."))       # Wells Fargo & Company, Eli Lilly and Company
-        if shorter.casefold() in GENERIC_PREFIXES and re.search(r"\b(holdings?|group)$", n, re.I):
+        if shorter.casefold() in FIRST_WORDS and re.search(r"\b(holdings?|group|company|companies)$", n, re.I):
             break
         n = shorter
     if not n:
         return []
     words = n.split()
     first, two = words[0].strip(","), " ".join(words[:2]).strip(",.")
-    if first != n and len(first) >= 4 and first.casefold() not in FIRST_WORDS and re.match(r"[^\W\d_]{4}", first):
+    if first != n and sum(c.isalpha() for c in first) >= 4 and not first[0].isdigit() and fold(first).casefold() not in FIRST_WORDS:
         return [n, first]
     # Warner Bros. Discovery is Warner Bros in a headline; New York Times is not New York, nor Bank of Montreal a bank
-    if len(words) > 2 and words[1][0].isalpha() and words[1][0].isupper() and words[2][0].isupper() and words[1].strip(".,").casefold() not in FIRST_WORDS:
+    if len(words) > 2 and words[1][0].isalpha() and words[1][0].isupper() and words[2][0].isupper() and fold(words[1]).strip(".,").casefold() not in FIRST_WORDS:
         return [n, two]
     return [n]
 
