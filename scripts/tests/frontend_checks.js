@@ -4749,7 +4749,15 @@ window.__fcPromise = (async function (T) {
       ok(/Bye/.test(card.node.textContent) && it.call.call === "2026Q2 2026-04-30" && asked[asked.length - 1] === "2026Q2 2026-04-30", "a newer call found by the hourly refresh does not take away the call being read");
       ok(/Another call can be read now/.test(card.node.textContent), "and the footer says it is there, for a picked call too");
       answer = Object.assign({}, archive, { call: Object.assign({}, archive.call, { key: "2026Q3 2026-05-01", date: "2026-05-01" }) }); await hour();
-      ok(/Bye/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent), "the same call under another source's quarter and day is not another call");
+      ok(/Bye/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent) && !warned(), "the same call under another source's quarter and day is not another call, nor a failure");
+      var both = { key: "2026Q2 2026-04-30 Main", title: "Q2 FY2026", date: "2026-04-30", from: "archive" };
+      answer = Object.assign({}, archive, { call: both, quarters: [both.key].concat(archive.quarters) }); await hour();
+      ok(/Bye/.test(card.node.textContent) && /Another call can/.test(card.node.textContent), "two calls of one day that one answer lists are two");
+      it.call.newest = "2026Q4 2026-11-02";
+      answer = Object.assign({}, archive, { quarters: ["2027Q1 2026-11-03", "2026Q2 2026-04-30"] }); await hour();
+      ok(!/Another call can/.test(card.node.textContent), "the newest call filed a day later is not a newer one");
+      T.clearAllCaches(); card.refresh(true); await new Promise(function (r) { setTimeout(r, 100); });
+      ok(it.call && it.call.call === "2026Q2 2026-04-30" && /Bye/.test(card.node.textContent), "and does not end the pick");
       answer = archive; await hour();
       var free = null, slow = window.fetch, n = asked.length; T.clearAllCaches();
       window.fetch = async function (u, o) { var r = await slow(u, o); if (String(u).indexOf("/x/earnings_transcript") >= 0) await new Promise(function (go) { free = go; }); return r; };

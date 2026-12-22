@@ -1722,16 +1722,22 @@
       else if (capNote() && item.flip == null) tv.setFilter("");   // repaint so the footer can say the result was capped
       if (!tv.baseRows.length) { message("info", noData()); tv = null; }
     }
+    /** Days from one call of the lists to another ("2026Q4 2026-11-02 Post Call"). */
+    function daysApart(from, to) {
+      function at(k) { return Date.parse((/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]); }
+      return (at(to) - at(from)) / 864e5;
+    }
+    /** Whether two entries are two calls. The sources can file one call under another quarter, and up to 3 days apart (NEAR_DAYS in
+     *  transcripts.py): so close, they are two only when one answer lists both. */
+    function twoCalls(a, b, env) {
+      var listed = (env.quarters || []).concat(env.quarters_missing || []);
+      return Math.abs(daysApart(a, b)) > 3 || (a !== b && listed.indexOf(a) >= 0 && listed.indexOf(b) >= 0);
+    }
     /** A call can be read that is newer than any when the one shown was picked. */
     function newerThanPick(env) {
-      function days(k) { return (/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]; }
-      return !!item.call && eff().report === item.call.call && !cur("report") && days((env.quarters || [])[0]) > days(item.call.newest);
-    }
-    /** Another call than the one shown, not the same one as a second source files it (its day and quarter can differ a little). */
-    function anotherCall(now, was) {
-      function kind(c) { return String(c.key).split(" ").slice(2).join(" "); }
-      var apart = (Date.parse(now.date) - Date.parse(was.date)) / 864e5;
-      return apart > 3 || (apart >= 0 && now.from === "yahoo" && kind(now) !== kind(was));
+      var top = (env.quarters || [])[0], pick = item.call;
+      if (!pick || !top || eff().report !== pick.call || cur("report")) return false;
+      return !pick.newest || (daysApart(pick.newest, top) > 0 && twoCalls(pick.newest, top, env));
     }
     var picking = false;                // a call was just picked: its first answer may list calls the card did not know of
     /** Ends a picked call when another report was picked for the tab since, or when there is a call newer than any at the time of
@@ -2198,8 +2204,9 @@
         // the hourly refresh never puts another call, or none, in place of the one being read
         if (quiet && reader && lastJson && lastJson.call) {
           var now = (json && json.call) || {}, was = lastJson.call, told = !!(json && (json.results || []).length), same = told && now.key === was.key;
-          if (same ? newerThanPick(json) : told && anotherCall(now, was)) hourly = "Another call can be read now: \u21bb opens it";
-          else if (!same) hourly = STALE;
+          var later = told && !same && twoCalls(was.key, now.key, json) ? daysApart(was.key, now.key) : null;     // null: the same call
+          if (same ? newerThanPick(json) : later !== null && later >= 0) hourly = "Another call can be read now: \u21bb opens it";
+          else if (!told || later !== null) hourly = STALE;                       // no words, or only those of an earlier call
           if (!same) return stamp(stampInfo);
         }
         // the same call again on the hourly refresh: the page is left as it is being read
