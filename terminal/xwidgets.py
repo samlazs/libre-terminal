@@ -959,7 +959,7 @@ def _sec_events():
 def _credit():
     """Structured credit (composite/credit/): holders, dealer positions, the ABS-15G pipeline, the pool pricer, bank NDFI and RC-S."""
     from composite import BANK_STRESS_RATIOS
-    from composite.credit import dealers, holders, pipeline      # imported late: the modules import composite
+    from composite.credit import cycle_flows, dealers, holders, pipeline      # imported late: the modules import composite
     usd_bn = dict(decimalPlaces=1, prefix="$", suffix=" bn", unit="USD bn")
     usd_bn3 = dict(decimalPlaces=3, prefix="$", suffix=" bn", unit="USD bn")
     pct = dict(decimalPlaces=2, suffix="%")
@@ -985,6 +985,18 @@ def _credit():
            "(NY Fed Primary Dealer Statistics, millions / 1,000). Below zero = net short.", "chart", "/x/dealer_securitized",
            [_p("group", "Products", "abs", "Which family of securitized products.", typ="tabs", options=dealers.GROUP_OPTIONS)],
            "Credit", ["NY Fed"], w=18, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "group", "kind": "param"}]),
+        _w("x_dealer_transactions", "Primary dealer trading in ABS and MBS", "What primary dealers bought and sold during each week ended Wednesday, USD bn: "
+           "asset-backed securities and non-agency RMBS and CMBS, or agency pass-throughs with TBA cash trades, TBA dollar rolls and specified "
+           "pools apart (NY Fed Primary Dealer Statistics, millions / 1,000). Volumes, not positions.", "chart", "/x/dealer_transactions",
+           [_p("group", "Products", "credit", "Credit products, or agency TBAs and specified pools.", typ="tabs", options=cycle_flows.GROUP_OPTIONS)],
+           "Credit", ["NY Fed"], w=40, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "group", "kind": "param"}]),
+        _w("x_credit_cycle", "Corporate credit cycle: GZ spread and excess bond premium", "Federal Reserve staff estimates since 1973, monthly, bp: the "
+           "Gilchrist-Zakrajšek spread of U.S. nonfinancial corporate bonds over matched Treasuries, and the excess bond premium, the part expected "
+           "default does not explain (above zero = tight credit). Or the chance of a recession starting within 12 months that the premium implies. "
+           "A different measure from the ICE BofA option-adjusted spreads.", "chart", "/x/credit_cycle",
+           [_p("view", "Show", "spread", "Spread and premium (bp), or the recession probability (%).", typ="tabs", options=cycle_flows.VIEW_OPTIONS),
+            dict(SHADE_PARAM, value="rec")],
+           "Credit", ["Federal Reserve"], w=40, h=16, raw=True, refetch=3600000, dynamicSource=True, strip=[RANGE_STRIP, VIEW_STRIP, SHADE_STRIP]),
         _w("x_abs_pipeline", "Securitization pipeline (Form ABS-15G)", "Form ABS-15G filings on SEC EDGAR, newest first. Item 2.01 (Rule 15Ga-2): "
            "third-party due-diligence findings furnished at least five business days before a registered or Rule 144A ABS, CMBS or RMBS "
            "deal is first sold, an early sign of a new issue. Items 1.01-1.03 (Rule 15Ga-1): repurchase demands on earlier deals. Offshore "

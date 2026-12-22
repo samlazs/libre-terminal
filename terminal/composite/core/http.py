@@ -101,6 +101,9 @@ PROVIDERS = {
     # Fed Z.1 bulk CSV ZIP (one ~8 MB static file per release, kept on disk 12 h): one download at a time, one retry
     "fed_z1":      dict(timeout=60, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
                         cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
+    # Fed staff excess bond premium (one ~45 KB CSV, replaced monthly). Only that file: other federalreserve.gov pages keep the default
+    "fed_ebp":     dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
+                        cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
     # NY Fed Markets API, primary dealer statistics (one small JSON per series; down_for=0 so one bad series never blocks the group)
     "nyfed_pd":    dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
@@ -202,6 +205,8 @@ def provider_of(url: str) -> str:
         return "finra_api"
     if host == "www.federalreserve.gov" and path.startswith("/releases/z1/"):
         return "fed_z1"
+    if host == "www.federalreserve.gov" and path == "/econres/notes/feds-notes/ebp_csv.csv":
+        return "fed_ebp"
     if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):
         return "nyfed_pd"
     if host == "markets.newyorkfed.org" and path.startswith("/api/rates/unsecured/effr/"):

@@ -357,7 +357,7 @@ DASHBOARDS = [
         T("Spreads", groups=[], rows=[[M("credit_spreads", 14, 16, since="2019"), M("ig_by_rating", 13, 16, since="2023"), M("hy_by_rating", 13, 16, since="2023")],
                            [X("cds_indices", 14, 16), X("cds_history", 13, 16), M("credit_regions", 13, 16, since="2023")],
                            [X("board", 14, 18, preset="fixed_income"), PERF("LQD,HYG,EMB,BKLN,TLT", "1Y", w=26, h=18, title="Normalized Performance: credit vs Treasuries")]],
-          auto=["fixedincome/bond_indices", "fixedincome/mortgage_indices", "cftc/cds_index_trades"]),
+          auto=["fixedincome/bond_indices", "fixedincome/mortgage_indices", "cftc/cds_index_trades", X("credit_cycle", 40, 16)]),
         T("Private Credit & Loans", groups=[], rows=[[X("board", 15, 26, preset="private_markets"), PERF("BIZD,BKLN,JAAA,HYG,PSP", "3Y", w=25, h=26, title="Normalized Performance: BDCs, loans, CLOs, high yield, listed PE")],
                                           [C("alt_managers", "revenue", 20, 18, period="annual"), METRICS("ARCC,OBDC,BXSL,FSK,MAIN,GBDC", "Valuation and yield: BDCs", 20, 18)],      # bank lending: Money & Banking > Loans & Deposits (layout review 2.3)
                                           [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)],
@@ -367,7 +367,8 @@ DASHBOARDS = [
         # structured credit: who holds it, dealer inventories, survey and spread gauges, the new-issue pipeline and a pool pricer
         T("Structured Credit", groups=[], rows=[[X("credit_holders", 22, 18), X("dealer_securitized", 18, 18)],
                                      [M("mortgage_basis", 14, 16, since="2015"), M("scoos_structured_demand", 13, 16), M("scoos_structured_liquidity", 13, 16)],
-                                     [X("abs_pipeline", 24, 18), X("mbs_pricer", 16, 18)]]),
+                                     [X("abs_pipeline", 24, 18), X("mbs_pricer", 16, 18)],
+                                     [X("dealer_transactions", 40, 16)]]),
         T("Corporate Debt", groups=[], rows=[[M("corporate_yields", 14, 18), M("corporate_debt", 13, 18, since="2000"), C("hyperscalers", "debt", 13, 18)],
                                   [C("megacaps", "interest_expense", 14, 16, period="annual"), W("fixedincome/corporate/hqm", 13, 16, plot={"x": "maturity", "ys": ["rate"], "split": "", "type": "line"}),
                                    W("fixedincome/corporate/spot_rates", 13, 16)]]),     # HQM and spot rates from Spreads; buybacks: Screeners > Themes; profits: U.S. Economy (layout review 2.5)
