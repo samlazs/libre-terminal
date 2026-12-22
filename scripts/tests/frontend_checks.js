@@ -4608,6 +4608,125 @@ window.__fcPromise = (async function (T) {
     ok(!plain.querySelector(".stmt-meta"), "statements that declare no standard show no badge");
   })();
 
+  // ---- the earnings call reader (transcript.js): what is asked for, what is shown, what is exported
+  await (async function () {
+    function row(turn, section, speaker, speech, more) { return Object.assign({ turn: turn, section: section, speaker: speaker, speech: speech }, more); }
+    var yahoo = { symbol: "TST", company: "Testco", call: { key: "2026Q4 2026-11-02", title: "Q4 FY2026", date: "2026-11-02", from: "yahoo" }, as_of: "2026-11-02", status: "ok",
+      sources: [{ name: "Yahoo Finance", detail: "earnings call transcript (Quartr)", url: "https://finance.yahoo.com/x" }], notes: ["Q4 FY2026 call of 2026-11-02."],
+      quarters: ["2026Q4 2026-11-02", "2026Q2 2026-04-30"], quarters_missing: ["2026Q3 2026-07-30 Post Call"],
+      listen: [{ name: "Yahoo Finance", url: "https://finance.yahoo.com/quote/TST/earnings-calls/" }, { name: "Bad", url: "javascript:alert(1)" }],
+      results: [row(1, "Prepared remarks", "Olga Operator", "Welcome to the call.", { role: null, company: null, at: "0:00:00" }),
+        row(2, "Prepared remarks", "Ada Chief", "The margin rose. <img src=x onerror=alert(1)>", { role: "CEO", company: "Testco", at: "0:01:01" }),
+        row(2, "Prepared remarks", "Ada Chief", "=SUM(1) it\u2019s a second margin.", { role: "CEO", company: "Testco", at: null }),
+        row(3, "Q&A", "Ann Question", "What about the MARGIN?", { role: "Analyst", company: "Broker", at: "0:09:00" }),
+        row(4, "Q&A", "Ada Chief", "Fine.", { role: "CEO", company: "Testco", at: "0:09:30" })] };
+    var archive = { symbol: "TST", company: "Testco", call: { key: "2026Q2 2026-04-30", title: "Q2 FY2026", date: "2026-04-30", from: "archive" }, as_of: "2026-04-30", status: "ok",
+      sources: [{ name: "DefeatBeta" }], notes: [], quarters: yahoo.quarters, quarters_missing: yahoo.quarters_missing, listen: [],
+      results: [row(1, null, null, "Hello."), row(2, null, "Ada Chief", "Bye.")] };
+    var gap = { symbol: "TST", call: { key: "2026Q3 2026-07-30 Post Call", title: "Q3 FY2026 (Post Call)", date: "2026-07-30", from: null }, as_of_na: "No transcript", sources: [], notes: ["No text of the Q3 call."],
+      quarters: yahoo.quarters, quarters_missing: yahoo.quarters_missing, listen: yahoo.listen, results: [] };
+
+    var names = T.transcriptCalls(yahoo).map(function (o) { return o.label; });
+    ok(names.join("|") === "Q4 FY2026 · 2026-11-02|Q3 FY2026 · 2026-07-30 · Post Call · no text|Q2 FY2026 · 2026-04-30", "the picker lists every call by date and marks the ones without text (" + names.join("|") + ")");
+    var pick = { symbol: "TST", report: "", call: "2026Q2 2026-04-30" };
+    ok(T.transcriptReport(pick, { symbol: "tst", report: "" }) === pick.call && T.transcriptReport(pick, { symbol: "OTH", report: "" }) === "" &&
+      T.transcriptReport(pick, { symbol: "TST", report: "2026-07-30" }) === "2026-07-30" && T.transcriptReport("odd", { symbol: "TST", report: "" }) === "" && T.transcriptReport(null, { symbol: "TST" }) === undefined,
+      "a call picked in the card gives way to another company and to a report picked for the tab");
+
+    var host = document.createElement("div"), keep = {}, picked = [], counts = [];
+    host.style.cssText = "position:fixed;left:0;top:0;width:900px;height:240px;display:flex";
+    document.body.appendChild(host);
+    function open(env) { host.textContent = ""; return T.transcript(host, { env: env, symbol: "TST", keep: keep, onPick: function (v) { picked.push(v); }, onCount: function (t) { counts.push(t); } }); }
+    function click(text) { Array.prototype.filter.call(host.querySelectorAll("button"), function (b) { return b.textContent === text; })[0].click(); }
+    function speech() { return Array.prototype.map.call(host.querySelectorAll(".tr-turn p"), function (p) { return p.textContent; }); }
+    try {
+      var view = open(yahoo);
+      ok(speech().length === 5 && !host.querySelector("img") && /<img src=x/.test(host.textContent), "every paragraph, as text and never as HTML");
+      ok(host.querySelectorAll(".tr-turn").length === 4 && Array.prototype.map.call(host.querySelectorAll("h4"), function (h) { return h.textContent; }).join() === "Prepared remarks,Questions and answers", "one block per turn, one heading per part");
+      ok(/CEO · Testco/.test(host.textContent) && host.querySelectorAll("time").length === 4, "role, company and time where the source gives them");
+      ok(host.querySelector(".tr-src").textContent === "Yahoo / Quartr" && host.querySelectorAll(".tr-listen a").length === 1 && host.querySelector(".tr-listen a").rel === "noopener noreferrer", "source badge, and only web links to listen");
+      click("Q&A");
+      ok(speech().join("|") === "What about the MARGIN?|Fine." && counts[counts.length - 1] === "2 of 5 paragraphs" && /Ann Question/.test(view.toText()) && !/Olga/.test(view.toText()), "one part, on the page and in the export");
+      click("All");
+      var find = host.querySelector(".tr-find"), press = function (shift) { find.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: !!shift, cancelable: true, bubbles: true })); };
+      find.value = "margin"; press();
+      var count = host.querySelector(".tr-count");
+      ok(host.querySelectorAll("mark").length === 3 && count.textContent === "1 of 3" && host.querySelector("mark.on").textContent === "margin", "matches in any case, the first one current (" + count.textContent + ")");
+      press(true);
+      ok(count.textContent === "3 of 3" && host.querySelector("mark.on").textContent === "MARGIN", "Shift+Enter goes back, around the end");
+      click("›");
+      ok(count.textContent === "1 of 3" && host.querySelectorAll("mark.on").length === 1, "and the button forward");
+      find.value = "it's a  second"; press();
+      ok(host.querySelectorAll("mark").length === 1, "straight or curly quotes, any spacing");
+      find.value = "(.*"; press();
+      ok(host.querySelectorAll("mark").length === 0 && count.textContent === "No match", "what is typed is never a pattern");
+      find.value = ""; press();
+      ok(!host.querySelector("mark") && count.textContent === "" && speech().length === 5, "an empty search shows the call as it was");
+      var csv = view.toCSV(",").split("\r\n");
+      ok(csv[0] === "turn,section,speaker,role,company,at,speech" && csv.length === 6 && /,'=SUM\(1\)/.test(csv[3]), "CSV: every column the source has, and no formula runs");
+      ok(/^Testco Q4 FY2026 earnings call 2026-11-02/.test(view.toText()) && /Ada Chief, CEO, Testco \[0:01:01\]:/.test(view.toText()), "text: the call, then who speaks");
+      var speaker = host.querySelectorAll(".tr-bar .dd-btn")[1];
+      speaker.click();
+      var opts = document.querySelectorAll("#pop-root .opt");
+      ok(opts.length === 4 && /Ada Chief, CEO/.test(opts[1].textContent), "speakers by how much they say");
+      opts[1].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      ok(speech().length === 3 && keep.speaker === "Ada Chief", "one speaker");
+
+      view = open(archive);
+      ok(!keep.speaker && !host.querySelector(".ptabs") && !host.querySelector("time") && host.querySelector(".tr-src").textContent === "DefeatBeta" && /Speaker not named/.test(host.textContent),
+        "another call starts with everyone; an archive call shows no role, time or part it does not have");
+      ok(view.toCSV(",").split("\r\n")[0] === "turn,speaker,speech", "nor in its CSV");
+      view = open(gap);
+      ok(!view.rows().length && /No text of the Q3 call/.test(host.textContent) && host.querySelector(".tr-listen a") && !host.querySelector(".tr-find") && !host.querySelector(".tr-src"), "a call without text says so and keeps the links");
+      var pickerBtn = host.querySelector(".tr-bar .dd-btn");
+      pickerBtn.click();
+      document.querySelectorAll("#pop-root .opt")[2].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      ok(picked[0] === "2026Q2 2026-04-30", "a pick names the call");
+    } finally { T.closePop(); host.remove(); }
+
+    // in a card: the pick is a view preference, a failure keeps the links, a newer call ends the pick
+    var saved = window.fetch, asked = [], answer = yahoo, status = 200, report = { name: "Report", paramName: "report", value: "", resetWith: "Symbol" };
+    var stage = document.createElement("div");
+    stage.style.cssText = "position:fixed;left:0;top:0;width:900px;height:500px";
+    document.body.appendChild(stage);
+    var it = { uid: "tr-1", widgetId: "x_earnings_transcript", backend: "x", params: { symbol: "TST" }, groups: ["Report"] }, prefs = [];
+    var def = { widgetId: "x_earnings_transcript", name: "Earnings call transcript", type: "table", endpoint: "/x/earnings_transcript", reader: "transcript", dynamicSource: true, source: ["Yahoo Finance"],
+      data: { dataKey: "results" }, params: [{ paramName: "symbol", type: "text", value: "AAPL" }, { paramName: "report", type: "text", value: "" }] };
+    var ctx = { item: it, def: def, backend: { id: "x", url: "", name: "x" }, scroller: document.body, groupOf: function (_, n) { return n === "report" ? report : null; }, groupsOf: function () { return [report]; },
+      setGroup: function () {}, broadcast: function () {}, relayout: function () {}, onChange: function () { throw new Error("a pick is not an edit"); }, onRemove: function () {},
+      setPref: function (item, k, v) { prefs.push(v); item[k] = v; } };
+    window.fetch = async function (u, o) {
+      if (String(u).indexOf("/x/earnings_transcript") < 0) return saved(u, o);
+      asked.push(new URL(u, location.href).searchParams.get("report"));
+      return { ok: status === 200, status: status, headers: new Headers(), text: async function () { return JSON.stringify(answer); } };
+    };
+    async function until(fn) { for (var i = 0; i < 100 && !fn(); i++) await new Promise(function (r) { setTimeout(r, 20); }); return fn(); }
+    var card = T.widget(ctx);
+    function choose(i) { card.node.querySelector(".tr-bar .dd-btn").click(); document.querySelectorAll("#pop-root .opt")[i].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); }
+    try {
+      card.node.classList.add("max");
+      stage.appendChild(card.node);
+      card.check();
+      ok(await until(function () { return card.node.querySelector(".tr-turn"); }) && asked[0] === null, "the newest call first");
+      ok(!Array.prototype.some.call(card.node.querySelectorAll(".w-tools .w-filter"), Boolean), "the reader's search is the only one");
+      answer = archive;
+      choose(2);
+      ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[1] === "2026Q2 2026-04-30" && prefs[0].symbol === "TST" && prefs[0].newest === "2026Q4 2026-11-02", "a pick is asked for and kept as a view preference");
+      answer = yahoo;
+      choose(0);
+      ok(await until(function () { return /Welcome/.test(card.node.textContent); }) && card.effParams().report === "" && prefs[1] === null, "the newest again: nothing to remember");
+      report.value = "2026-04-30"; answer = archive; card.refresh(true);
+      ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");
+      report.value = ""; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q2 2026-04-30" }; asked.length = 0;
+      card.refresh(true);
+      ok(await until(function () { return it.call === null && /Welcome/.test(card.node.textContent); }) && asked[0] === "2026Q2 2026-04-30", "a call newer than any at the time of the pick ends the pick");
+      await until(function () { return card.node.querySelector(".tr-turn"); });
+      status = 404; answer = { error: { kind: "not_covered", message: "No earnings call transcript for TST." }, sources: [] };
+      card.refresh(true);
+      ok(await until(function () { return card.node.querySelector(".msg .tr-listen a"); }) && card.node.querySelectorAll(".msg .tr-listen a").length === 2 && /No earnings call transcript/.test(card.node.textContent), "without an answer, the links to listen stay");
+    } finally { window.fetch = saved; T.closePop(); card.destroy(); stage.remove(); }
+  })();
+
   // ---- Agent Workspace: lazy ai.js, DOM-only markdown, drawer and 3-pane workspace that never edit the layout,
   // Save as Dashboard as the one explicit save, Settings with masked keys. Every /api/ai and /api/keys call is answered here.
   await (async function () {

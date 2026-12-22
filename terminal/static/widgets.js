@@ -896,7 +896,7 @@
     var newsBar = def.type === "newsfeed" ? el("div", { class: "news-wl" }) : null;      // beside the body, so an empty or failed answer keeps it
     node.appendChild(head); node.appendChild(strip); node.appendChild(pbar); if (newsBar) node.appendChild(newsBar); node.appendChild(body); node.appendChild(foot); node.appendChild(rz);
 
-    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
+    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
     var fileParam = def.params.filter(function (p) { return (p.roles || []).indexOf("fileSelector") >= 0; })[0] || null;
     var lastFileSig = null;          // the other parameters the current document pick was made for
     var isFrame = def.type === "iframe" || def.type === "html";
@@ -1001,6 +1001,7 @@
       if (def.symbolList === "watchlist") { delete out.list; delete out.symbols; }
       if (T.bankReport(def.widgetId) && live.rssd_id) delete out.symbol;
       if (def.symbolList === "peers") delete out.peers;
+      if (def.reader === "transcript") out.report = T.transcriptReport(item.call, out);
       return out;
     }
     // The Compare chart on a yield picked for the dashboard: the overlays, view and studies set up for shares do not
@@ -1381,7 +1382,7 @@
       if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
       if (plotNode && window.Plotly) { try { window.Plotly.purge(plotNode); } catch (e) { /* ignore */ } }
-      plotNode = null; tv = null;
+      plotNode = null; tv = null; reader = null;
       Array.prototype.forEach.call(body.querySelectorAll("iframe"), function (f) { try { f.src = "about:blank"; } catch (e) { /* ignore */ } });
       blobUrls.forEach(function (u) { URL.revokeObjectURL(u); }); blobUrls = [];
       body.textContent = "";
@@ -1487,6 +1488,12 @@
         } });
         out.push({ label: "Download chart data (CSV)", onClick: function () { T.download(T.fileName(name, "csv"), withSource(chartCSV(",")), "text/csv"); } });
         out.push({ label: "Copy chart data", onClick: function () { T.copyText(withSource(chartCSV("\t")), "Chart data"); } });
+      } else if (reader) {
+        // unlike a table's, the line under a text is not a CSV cell
+        var told = function () { return reader.toText() + (provenance ? "\r\n\r\n" + T.provenanceLine(provenance) : ""); };
+        out.push({ label: "Copy transcript", onClick: function () { T.copyText(told(), "Transcript"); } });
+        out.push({ label: "Download transcript (TXT)", onClick: function () { T.download(T.fileName(name, "txt"), told(), "text/plain"); } });
+        out.push({ label: "Download CSV", onClick: function () { T.download(T.fileName(name, "csv"), withSource(reader.toCSV(",")), "text/csv"); } });
       } else if (tv) {
         out.push({ label: "Copy table (paste into Excel)", onClick: function () { T.copyText(withSource(tv.toCSV("\t")), "Table"); } });
         out.push({ label: "Download CSV", onClick: function () { T.download(T.fileName(name, "csv"), withSource(tv.toCSV(",")), "text/csv"); } });
@@ -1712,6 +1719,22 @@
       else if (capNote() && item.flip == null) tv.setFilter("");   // repaint so the footer can say the result was capped
       if (!tv.baseRows.length) { message("info", noData()); tv = null; }
     }
+    /** One earnings call to read: the picker, the search and the speakers are the reader's own (transcript.js). */
+    function renderTranscript(env) {
+      var newest = (env.quarters || [])[0] || "", asked = String(cur("report") || ""), pick = item.call;
+      function days(k) { return (/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]; }
+      if (pick && eff().report === pick.call && !asked && days(newest) > days(pick.newest)) {     // a call newer than any when this one was picked
+        pref("call", null);
+        return refresh(false);
+      }
+      var view = T.transcript(body, { env: env, symbol: env.symbol || eff().symbol, keep: reading,
+        onPick: function (v) {
+          pref("call", !v || (v === newest && !asked) ? null : { symbol: String(eff().symbol || "").toUpperCase(), report: asked, call: v, newest: newest });
+          refresh(false);
+        },
+        onCount: function (part, all) { stamp({ count: part, details: [all] }); } });
+      reader = view.rows().length ? view : null;
+    }
     function renderQuickChart(data) {
       var holder = el("div", { style: { display: "none" } });
       tv = T.table(holder, { data: data, colDefs: pick(def, "data.table.columnsDefs"), spec: T.colSpec ? T.colSpec(def.widgetId) : null });   // declared units, as in the table
@@ -1890,7 +1913,8 @@
               data.some(function (r) { return String(r.eventid) !== String(eff().event_id); })) {
             clearFoot(); return message("info", "Spillover response does not match the selected event.");
           }
-          if (item.view === "chart") renderQuickChart(data); else renderTable(data);
+          if (def.reader === "transcript") renderTranscript(d);
+          else if (item.view === "chart") renderQuickChart(data); else renderTable(data);
         }
       } catch (e) {
         var rc = T.classifyError("render: " + T.errDetail(e), 0, {});
@@ -2204,6 +2228,7 @@
         if (c.cls === "bug") reportBug(c);
         var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid" || c.cls === "key") ? sibsHint(c.cls === "paid" || c.cls === "key") : null;
         message(c.kind, c.text, sh ? (c.hint || "") + " " + sh : c.hint, c.cls);
+        if (def.reader === "transcript") body.firstChild.appendChild(T.transcriptLinks(eff().symbol));
       }
     }
     function measure() {

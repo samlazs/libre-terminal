@@ -251,7 +251,7 @@ def widgets():
            "table", "/x/earnings_transcript",
            [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker."),
             _p("report", "Report", "", "A report date (2026-10-30), a fiscal quarter (2026Q4) or an entry of quarters. Empty: the newest."), SRC_PARAM],
-           "Estimates", ["Yahoo Finance", "DefeatBeta"], w=40, h=24, refetch=3600000, dynamicSource=True, sourceParam=TRANSCRIPT_SOURCES,
+           "Estimates", ["Yahoo Finance", "DefeatBeta"], w=40, h=24, refetch=3600000, dynamicSource=True, sourceParam=TRANSCRIPT_SOURCES, reader="transcript",
            cols=[_col("turn", "Turn", tip="It goes up when the speaker changes.", decimalPlaces=0),
                  _col("section", "Part", "text", "Prepared remarks or questions and answers, worked out here."), _col("speaker", "Speaker", "text"),
                  _col("role", "Role", "text", "Yahoo Finance only.", showIfAny=True), _col("company", "Company", "text", "Yahoo Finance only.", showIfAny=True),
