@@ -815,7 +815,8 @@ def _stage3():
            "Rates", ["Yahoo Finance", "Bundesbank", "FRED"], w=22, h=16, raw=True, refetch=3600000, dynamicSource=True),
         _w("x_valuation_bands", "Valuation bands", "P/E (TTM), EV/EBITDA (TTM), EV/Sales (TTM), P/S (TTM) or P/B on daily closes over 3, 5 or 10 years, with the median and 10th-90th "
            "percentile band and today's percentile (historical multiples & ADR/share-class scaling). U.S. filers: SEC figures, each counted from its filing date (or deadline if earlier). "
-           "Others: Yahoo annual statements, each year from 90 days after its end.",
+           "Others: Yahoo annual statements, each year from 90 days after its end. Dashed: the median of the same multiple today over the "
+           "company's peers (Comparable companies, three or more), a current level and not their history.",
            "chart", "/x/valuation_bands", SYM + [_p("measure", "Multiple", "pe", "Which multiple (banks: P/E, P/S and P/B only).", typ="tabs", options=valuation.OPTIONS),
                                                  _p("years", "Window", "5", "Look-back window in years.", typ="tabs", options=valuation.WINDOW_OPTIONS)],
            "Valuation", ["SEC", "Yahoo Finance"], w=24, h=16, raw=True, refetch=3600000, dynamicSource=True, strip=[VIEW_STRIP | {"param": "measure"}, VIEW_STRIP | {"param": "years"}]),

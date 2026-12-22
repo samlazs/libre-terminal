@@ -375,7 +375,7 @@ LATE_VIEWS = {
     "mct_inflation": ("composite.macro.mct", "mct_inflation"),
     "customs_duties": ("composite.macro.customs", "customs_duties"),
     "bank_stress": ("banks", "bank_stress"), "bank_stress_board": ("banks", "bank_stress_board"),
-    "valuation_bands": ("valuation", "bands"), "roic_dupont": ("valuation", "roic_dupont"),
+    "valuation_bands": ("valuation", "bands_view"), "roic_dupont": ("valuation", "roic_dupont"),
     "bond_pricer": ("bonds", "pricer"), "debt_maturity_wall": ("bonds", "maturity_wall"),
     "etf_overlap": ("etfs", "etf_overlap"), "gex_strike": ("optionsx", "gex"), "vol_cone": ("optionsx", "vol_cone"),
     "correlation": ("risk", "correlation"), "risk_stats": ("risk", "risk_stats"), "fx_rate_diff": ("risk", "fx_rate_diff"),

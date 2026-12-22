@@ -68,7 +68,7 @@ check(C.static_sources("no_such_view", {}) == [], "an unknown name falls through
 
 # ---- parameter check against the real signatures (wrappers resolve to their targets)
 check(K.bad_params(C.ROUTES["board"], {"preset": "us_equity", "anything": "1"}) is None, "a view taking **_ accepts extra parameters")
-check(K.target(C.ROUTES["valuation_bands"]).__name__ == "bands" and K.target(C.ROUTES["news"]).__name__ == "news", "wrappers resolve to targets")
+check(K.target(C.ROUTES["valuation_bands"]).__name__ == "bands_view" and K.target(C.ROUTES["news"]).__name__ == "news", "wrappers resolve to targets")
 
 
 def fixed(symbol="AAPL"):
