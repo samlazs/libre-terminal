@@ -478,6 +478,18 @@ OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
 LATE_VIEWS.update(OIS_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in OIS_VIEWS.items()})
 
+# Revenue and profit by segment, place and product from the XBRL facts of yearly reports (composite/equity/segments.py)
+SEGMENT_VIEWS = {v: ("composite.equity.segments", v) for v in ("segments", "segment_chart")}
+LATE_VIEWS.update(SEGMENT_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in SEGMENT_VIEWS.items()})
+_contract.COVERAGE.update(dict.fromkeys(SEGMENT_VIEWS, "us_only"))
+_contract.COLUMNS["segments"] = {
+    "yoy": ("fraction", "change of an amount against the fiscal year before, blank unless both are above zero; share and margin rows: percentage points"),
+    **{f"FY{y}": ("ccy", "per row: millions of the answer's currency; share and margin rows a fraction (0.05 = 5%), see the row's unit")
+       for y in range(time.localtime().tm_year - 7, time.localtime().tm_year + 2)},
+}
+_contract.COLUMNS["segment_chart"] = {"value": ("ccy", "millions of the answer's currency, or a fraction for share and margin, see the row's unit")}
+
 # SEC EDGAR ownership feeds read straight from EDGAR (composite/equity/sec_events.py): market-wide insider buys, 13D/13G filings
 SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d")}
 LATE_VIEWS.update(SEC_EVENT_VIEWS)
