@@ -1736,13 +1736,13 @@
     /** The company has reported again since the call shown was picked. A second call of the report that was the newest is no reason to leave. */
     function newerThanPick(env) {
       var top = (env.quarters || [])[0], pick = item.call;
-      return !!(pick && top && eff().report === pick.call && !cur("report")) && (!pick.newest || daysApart(pick.newest, top) > 3);
+      return !!(pick && top && eff().report === pick.call && !cur("report")) && (!pick.newest || daysApart(pick.newest, top) > 3) && !(daysApart(pick.call, top) <= 3);
     }
-    /** A call of the same or a newer report than the one shown that could not be read when the user last loaded the card. */
+    /** A call of the same or a newer report than the one shown that could not be read when the page was drawn. */
     function newInList(env, shown) {
-      return (env.quarters || []).some(function (k) { return daysApart(shown, k) >= -3 && known.every(function (o) { return twoCalls(o, k, env); }); });
+      return (env.quarters || []).some(function (k) { return daysApart(shown, k) >= -3 && twoCalls(shown, k, env) && known.every(function (o) { return twoCalls(o, k, env); }); });
     }
-    var known = [], lists = {};         // the calls that could be read at that load; the answer the picker shows the calls of
+    var known = [], lists = {};         // the calls that could be read then; the answer the picker shows the calls of
     var picking = false;                // a call was just picked: its first answer may list calls the card did not know of
     /** Ends a picked call when another report was picked for the tab since, or when there is a call newer than any at the time of
      *  the pick: true then, the answer is not the one to show. Never on the hourly refresh: the call is being read. */
@@ -2227,11 +2227,9 @@
         slowRetries = 0;
         if (ctx.backend.id === "x" && json && Array.isArray(json.results)) json.results.forEach(function (r) { if (r && r.symbol && r.name) T.sec.learn(r.symbol, r.name); });   // names for recent tickers
         if (json == null) { drawTools(); clearFoot(); return message("info", noData(), sibsHint()); }
-        if (unchanged) return stamp(stampInfo);
-        if (def.reader === "transcript" && !quiet) {
-          known = json.quarters || [];
-          if (pickOver(json)) return refresh(force);
-        }
+        if (unchanged) { reader.setNotes(json); return stamp(stampInfo); }
+        if (def.reader === "transcript" && (!quiet || !reader)) known = json.quarters || [];       // the first words can come with an hourly refresh
+        if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(force);
         renderData();
       } catch (e) {
         if (e && e.name === "AbortError") return;

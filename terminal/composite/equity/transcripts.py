@@ -271,7 +271,7 @@ def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
         turns = S.sure(S.archive_text, sym, call["archive"]) if archived else []
         if not archived or S.long_enough(turns):
             break
-        call["archive"], turns = None, []
+        call["archive"], call["unsure"], turns = None, False, []
     title = _title(call) if call else ""
     if turns or (call and call.get("parts")):
         rows, split = _table(_from_archive(turns) if archived else _from_yahoo(call["parts"]))
@@ -304,7 +304,7 @@ def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
         what = f"the {title} call of {call['date']}" if call else f"a call matching \u201c{str(report)[:40]}\u201d"
         why = "Yahoo Finance gives the text of the newest call only" + (", and the archive has U.S. tickers only: a company with a U.S. listing (as SAP for SAP.DE) has its earlier calls "
                                                                         "under that ticker." if C.non_us_listing(sym) else ", and the archive does not have this one.")
-        other = next((c for c in calls if call and c.get("unsure") and _apart(c["date"], call["date"]) <= 1), None)
+        other = next((c for c in calls if call and c is not call and c.get("unsure") and not c.get("parts") and _apart(c["date"], call["date"]) <= NEAR_DAYS), None)
         if other:
             why = f"The archive has the text of one call on this report and does not say which: it is listed as {_title(other)}, {other['date']}."
         notes.append(f"No text of {what} for {sym}. " + (why if call else "Choose one of the calls listed."))

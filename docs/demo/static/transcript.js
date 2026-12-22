@@ -48,7 +48,7 @@
   /**
    * T.transcript(host, { env, symbol, keep, onPick(call), onCount(text) }) draws the reader into host.
    * keep: an object of the card that outlives a redraw ({q, part, speaker, call, top}). Returns { rows() , toCSV(sep), toText() }: the
-   * paragraphs shown, for the export menu; and setCalls(env): the picker with the calls of a later answer, the page left as it is.
+   * paragraphs shown, for the export menu; and setCalls(env): the picker with the calls of a later answer; setNotes(env): its notes. The page is left as it is.
    */
   T.transcript = function (host, opts) {
     var env = opts.env, keep = opts.keep, rows = env.results || [], call = env.call || {};
@@ -61,7 +61,8 @@
     function pickerOf(e) {
       return T.dropdown({ value: (e.call || {}).key || "", placeholder: "Choose a call", options: T.transcriptCalls(e), width: 300, onChange: function (v) { opts.onPick(v || ""); } });
     }
-    var picker = pickerOf(env);
+    function choices(e) { return JSON.stringify([(e.call || {}).key, T.transcriptCalls(e)]); }
+    var picker = pickerOf(env), offered = choices(env), note = el("div", { class: "tr-note" }, (env.notes || []).join(" "));
     bar.appendChild(el("div", { class: "p", title: "Which call. Calls marked “no text” are listed by Yahoo Finance or the archive without their words." }, [el("label", null, "Call"), picker]));
 
     keep.part = keep.part || "";
@@ -152,7 +153,7 @@
     }
     list.addEventListener("scroll", function () { if (list.isConnected) keep.top = list.scrollTop; });
 
-    var box = el("div", { class: "tr" }, [bar, rows.length ? el("div", { class: "tr-note" }, (env.notes || []).join(" ")) : null, list]);
+    var box = el("div", { class: "tr" }, [bar, rows.length ? note : null, list]);
     host.appendChild(box);
     draw();
     if (pattern(keep.q)) list.scrollTop = keep.top || 0;
@@ -161,10 +162,13 @@
     return {
       rows: function () { return shown; },
       setCalls: function (e) {
+        if (choices(e) === offered) return;                   // an open list stays open
+        offered = choices(e);
         var next = pickerOf(e), held = picker.contains(document.activeElement);
         picker.replaceWith(next); picker = next;
         if (held) (next.matches("button") ? next : next.querySelector("button") || next).focus();
       },
+      setNotes: function (e) { note.textContent = (e.notes || []).join(" "); },
       toCSV: function (sep) {
         var cols = FIELDS.filter(function (f) { return rows.some(function (r) { return r[f] != null; }); });
         return [cols].concat(shown.map(function (r) { return cols.map(function (f) { return r[f]; }); }))
