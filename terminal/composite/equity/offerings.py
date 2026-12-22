@@ -100,17 +100,46 @@ def search(forms, start, end, what, q=None, ciks=None, pages=MAX_PAGES, whole=Fa
 
 
 def parties(source):
-    """[(name, first ticker or None, CIK)] of a hit's registrants: 'Oatly Group AB  (OTLY)  (CIK 0001843586)'."""
+    """[(name, [tickers], CIK)] of a hit's registrants: 'Oatly Group AB  (OTLY)  (CIK 0001843586)'."""
     out = []
     for s in source.get("display_names") or []:
         m = re.match(r"^(.*?)(?:\s{2,}\(([A-Z0-9][A-Z0-9 ,.\-]*)\))?\s+\(CIK (\d+)\)\s*$", str(s))
-        out.append((re.sub(r"\s*[/\\][A-Z]{2,4}[/\\]?$", "", m[1].strip()), m[2].split(",")[0].strip() if m[2] else None, m[3]) if m else (str(s).strip(), None, None))
+        out.append((re.sub(r"\s*[/\\][A-Z]{2,4}[/\\]?$", "", m[1].strip()), [t.strip() for t in (m[2] or "").split(",") if t.strip()], m[3]) if m else (str(s).strip(), [], None))
     return out
+
+
+def _main_first():
+    """{CIK: its tickers, the main one first} in the order of the SEC's own list."""
+    def run():
+        out = {}
+        for t, cik in SE._tickers().items():
+            out.setdefault(cik.zfill(10), []).append(t)
+        return out
+    return C.cache(("sec_tickers_by_company",), 1800, run)
+
+
+def _main_ticker(tickers, cik):
+    """The common stock among a company's tickers: the search lists them by name, a note (PFH) before the shares (PRU). The one the others are made
+    from (TAVI of TAVIR, TAVIU), else the first in the SEC's own list; None when that list cannot be read."""
+    stem = min(tickers, key=len)
+    if all(t.startswith(stem) for t in tickers):
+        return stem
+    try:
+        order = _main_first().get(cik) or []
+    except C.CompositeError as e:
+        C.partial_from(e, "the ticker of companies with several securities")
+        return None
+    return next((t for t in order if t in tickers), order[0] if order else tickers[0])
 
 
 def ticker_of(who):
     """The ticker to show for a filing's registrants. Two banks list only their notes under their own name: the parent's shares stand for them."""
-    return next((PARENT_TICKER.get(p[2]) or p[1] for p in who if p[1] or p[2] in PARENT_TICKER), None)
+    for _name, tickers, cik in who:
+        if cik in PARENT_TICKER:
+            return PARENT_TICKER[cik]
+        if tickers:
+            return _main_ticker(tickers, cik)
+    return None
 
 
 def document_url(hit):
@@ -130,19 +159,20 @@ NOT_STRUCTURED = "prospectus" + ESTIMATED + ' -"Filing Fee Tables"'
 ASSET_BACKED = '"asset-backed" OR "asset backed" OR "pass-through certificates"'                      # their property values are "estimated" too
 STRUCTURED_SHOWN = 300
 READ_CAP = 160                      # new cover pages read per request, newest first (SEC fair access: some 30 s)
-PARSER = 2                          # in the name of the saved covers: a new number reads them again
+PARSER = 3                          # in the name of the saved covers: a new number reads them again
 SRC_424 = C.src("SEC EDGAR", "Forms 424B5 and 424B2 (full-text search index and cover pages)", SEARCH_URL + "forms=424B2%2C424B5")
 
 _DEBT = re.compile(r"(?i)\b(?:notes?|bonds?|debentures?|internotes|debt securities)\b")
-_PREF = re.compile(r"(?i)\b(?:preferred|preference)\b")
+_PREF = re.compile(r"(?i)(?<!\bnon.)(?<!\bnon)\b(?:preferred|preference)\b(?! (?:(?!stock|shares?\b|securities|units?\b)[\w.%/-]+ ){0,6}(?:notes?|bonds?|debt)\b)")     # a bank's senior preferred and non-preferred notes are debt
 _EQUITY = re.compile(r"(?i)\b(?:common stock|common shares?|ordinary shares?|class [a-z] shares?|shares?|units?|warrants?|american depositary|adss?|subscription rights)\b")
 _ABS = re.compile(r"(?i)asset[- ]backed|pass-through certificates")
-_LINKED = re.compile(r"(?i)\blinked to (?!(?:the )?(?:compounded |daily |term )?(?:sofr|sonia|estr|€str|u\.s\. treasury|cms))|\bestimated (?:initial )?value of (?:the|your) (?:notes|securities)")
+_LINKED = re.compile(r"(?i)(?<!\bnot be )(?<!\bnot )\blinked to (?!(?:the )?(?:compounded |daily |term )?(?:sofr|sonia|estr|€str|u\.s\. treasury|cms))|\bexchange[- ]traded (?:notes?|access securities)\b|\bETNs?\b|\bprincipal amount per unit\b")
+_ESTIMATE = re.compile(r"(?i)\bestimated (?:initial )?value of (?:the|your) (?:notes|securities)")
 _SKIP = re.compile(r"(?i)rule 424|registration|file no|not an offer|not complete|may be changed|soliciting|where the offer|subject to completion|preliminary|"
                    r"^\(?to (?:the )?prospectus|prospectus supplement|pricing supplement|prospectus dated|\bseries [a-z]{1,2} mtn\b|^supplement|cusip|\bisin\b|table of contents|^424b|exact name|^terms of|^fully and unconditionally|\?$|^[●•·▪]")
 _PROGRAM = re.compile(r"(?i)^(?:(?:global|senior|subordinated|unsecured) )*medium[- ]term notes?(?:,? series [a-z0-9]{1,3})?,?$")       # the note itself is named after it
 _AMOUNT = re.compile(r"(?i)^(?:up to )?(?:(?:US|C|A)?[$€£¥]|EUR|GBP)?\s*[\d,.]+(?: (?:million|billion|shares|units|depositary shares|american depositary shares|class [a-z]))?$")
-_ATM = re.compile(r"(?i)\bat[- ](?:the[- ])?market(?: issuance)?(?: equity)? (?:offering|sales|issuance)|equity distribution agreement|sales agency (?:financing )?agreement|at the market offering|\b(?:pursuant to|under|terms of) (?:the|a|an|our)(?: certain)?(?: open market)? sales agreement\b")
+_ATM = re.compile(r"(?i)\bat[- ](?:the[- ])?market[,\x22\u201d\u2019']{0,3}(?: issuance)?(?: equity)? (?:offering|sales|issuance)|\bATM equity offering|equity distribution agreement|sales agency (?:financing )?agreement|at the market offering|\b(?:pursuant to|under|terms of) (?:the|a|an|our)(?: certain)?(?: open market)? sales agreement\b")
 _HOLDERS = re.compile(r"(?i)\bselling (?:share|stock|security|securities|unit)[- ]?holders?\b(?!\s*\d)")          # with a number: a line of the contents
 _COVER_END = re.compile(r"(?i)\babout this prospectus|\bthe date of this (?:prospectus|pricing)?\s*(?:supplement)? is\b")
 COVER = 4500                        # characters at most: what follows can tell of other offerings
@@ -222,8 +252,9 @@ def read_cover(raw):
     kind = kind_of_text(text) if text else None
     if _ABS.search(head[:4000]):
         kind = "Asset-backed"
-    elif kind != "Equity" and _LINKED.search(head):
+    elif _LINKED.search(text) or kind != "Equity" and (_LINKED.search(cover) or _ESTIMATE.search(head)):
         kind = "Structured notes"
+    text = re.sub(r"^\$ (?=[\d.]+ ?%)", "", text)                               # a preliminary prospectus leaves the amount blank
     text = re.sub(r"\s+(?=,)", "", re.sub(r"\s+", " ", re.sub(r"[®™]|\((?:the|each)[^)]*\)", "", text))).strip(" ,;")
     return {"type": kind, "security": (text[:177] + "...") if len(text) > 180 else text or None,
             "method": "At the market" if _ATM.search(cover) else "Sale by holders" if _HOLDERS.search(cover) else None,
@@ -308,7 +339,8 @@ def _shown(listed, k):
             count[r["type"]] = count.get(r["type"], 0) + 1
     notes = ["Filings by type: " + ", ".join(f"{t} {n}" for t, n in sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))) + "."] if count else []
     if listed["structured"]:
-        notes.append(f"About {listed['structured']:,} structured notes (nearly all 424B2 of banks) are left out: pick them under Type.")
+        notes.append(f"About {listed['structured']:,} structured notes (nearly all 424B2 of banks) are left out: pick them under Type. A bank's plain note whose "
+                     "prospectus states an estimated value is one of them.")
     unknown = count.get("Not identified", 0) + count.get("Not read", 0)
     if k not in ("offers", "structured") and unknown:
         notes.append(f"{unknown} filing(s) whose cover could not be read or does not name the security are only under '{KINDS['offers']}'.")
@@ -405,25 +437,36 @@ def _late(start, today):
         again += key in first
         first.setdefault(key, h)
     ciks = sorted({c for h in first.values() for c in h["_source"].get("ciks") or []})
-    reports = {}
-    unknown = set()
-    for i in range(0, len(ciks), PAGE):
-        part = ciks[i:i + PAGE]
-        try:
-            got, _n = search(("10-K", "10-Q", "10-KT", "10-QT"), start - dt.timedelta(days=15), today, "10-K and 10-Q reports", ciks=part, whole=True)
-        except C.CompositeError as e:
-            C.partial_from(e, "10-K and 10-Q reports")
-            unknown.update(part)
-            continue
-        for h in got.values():
-            x = h["_source"]
-            for c in x.get("ciks") or []:
-                reports.setdefault(c, []).append((x["form"], _day(x["file_date"]), _day(x.get("period_ending")), h))
+    reports, unknown = {}, set()
+
+    def read(ciks):
+        """Adds the reports of these companies; True when the answer took more than one page."""
+        paged = False
+        for i in range(0, len(ciks), PAGE):
+            part = ciks[i:i + PAGE]
+            try:
+                got, n = search(("10-K", "10-Q", "10-KT", "10-QT"), start - dt.timedelta(days=15), today, "10-K and 10-Q reports", ciks=part, whole=True)
+            except C.CompositeError as e:
+                C.partial_from(e, "10-K and 10-Q reports")
+                unknown.update(part)
+                continue
+            paged = paged or n > PAGE
+            for h in got.values():
+                x = h["_source"]
+                for c in x.get("ciks") or []:
+                    reports.setdefault(c, []).append((x["form"], _day(x["file_date"]), _day(x.get("period_ending")), h))
+        return paged
+
+    def found(h):
+        x = h["_source"]
+        return match_report((x["form"], _day(x["file_date"]), _day(x.get("period_ending"))), reports.get((x.get("ciks") or [""])[0], []))
+    if read(ciks):                                  # a report can fall between two pages: the companies left without one are asked for alone
+        read(sorted({c for h in first.values() if not found(h)[0] for c in h["_source"].get("ciks") or []} - unknown))
     rows = []
     for h in first.values():
         x = h["_source"]
         cik, filed, period = (x.get("ciks") or [""])[0], _day(x["file_date"]), _day(x.get("period_ending"))
-        same, other = match_report((x["form"], filed, period), reports.get(cik, []))
+        same, other = found(h)
         if same:
             status, days, note = LATE_SHOW["filed"], (same[1] - filed).days, None
             if days < 0:

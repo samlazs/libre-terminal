@@ -68,8 +68,6 @@ def deals_activism(kind="all", days="30", **_):
         notes.append("Filings by form: " + ", ".join(count) + ".")
     if total > O.MAX_PAGES * O.PAGE:
         notes.append(f"The newest {len(rows):,} of {total:,} filings are read.")
-    elif total > len(rows):
-        notes.append(f"EDGAR's index counts {total:,} filings of these forms and lists {len(rows):,}.")
     if k == "all":
         try:
             others = C.cache(("deals_425_count", n, today.isoformat()), VIEW_TTL, lambda: O.search(FORMS["425"], start, today, "425 filings", pages=1)[1])

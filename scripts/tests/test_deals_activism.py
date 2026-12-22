@@ -86,7 +86,7 @@ try:
     out, _ = run({}, {k: v for k, v in pages.items() if "=50" not in k} | lost)
     check(len(out["results"]) == 145 and out["status"] == "partial", f"145 of 150 is said ({len(out['results'])}, {out['status']})")
     out, _ = run({}, {k: v for k, v in pages.items() if "=50" not in k} | lost | {CORE_Q + ".*from=100$": answer(every[100:149], 150)})
-    check(len(out["results"]) == 149 and out["status"] == "ok" and "EDGAR's index counts 150 filings of these forms and lists 149." in out["notes"], f"a count one too high is said, not taken for a failure ({out['notes']})")
+    check(len(out["results"]) == 149 and out["status"] == "ok" and not any("counts" in n for n in out["notes"]), f"a count one too high is not taken for a missing filing ({out['notes']})")
     out, _ = run({}, {**pages, CORE_Q + ".*from=100$": "http5xx", Q425: answer([])})
     check(len(out["results"]) == 150 and out["status"] == "ok", "a page that fails is made good by the second reading")
 finally:

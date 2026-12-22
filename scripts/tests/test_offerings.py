@@ -77,6 +77,16 @@ check(cover("2,748,099 Shares of Common Stock", "We are offering 2,748,099 share
 check(cover("3,428,571 Shares of Class B Common Stock", "x" * 600, "The date of this prospectus supplement is November 10, 2026", "We will sell no more under the at the market offering agreement prospectus.")[2] is None,
       "another program told of after the cover")
 check(cover("Up to 77,451,568 Ordinary Shares", "This relates to the sale of ordinary shares pursuant to the sales agreement, dated November 28, 2025, with Broker LLC.")[2] == "At the market", "a sales agreement is a program at the market")
+check(cover("€500,000,000", "3.9% Senior Notes due 2033", "Payments on the notes will not be linked to the performance of the Eligible Green Projects.")[0] == "Debt", "'not linked to' is no link")
+check(cover("$ Floating Rate Notes due December 1, 2076", "x" * 5000, "securities that are linked to less volatile rates")[0] == "Debt", "a risk told of after the cover")
+check(cover("$750,000,000 5.609% Senior Non-Preferred Fixed Rate Notes due 2029")[0] == cover("$1,000,000 Senior Preferred Fixed Rate Notes due 2029")[0] == cover("Senior Non\u2011Preferred Notes due 2030")[0] == "Debt",
+      "a bank's senior preferred and non-preferred notes are debt")
+check(cover("6.5% Series A Senior Preferred Stock")[0] == "Preferred" and cover("Preferred Stock and Notes")[0] == "Preferred", "preferred stock still is")
+check(cover("Common Stock", "We have entered into an ATM Equity Offering Sales Agreement with Broker LLC.")[2] == cover("Common Stock", "sales deemed to be \u201cat the market\u201d offerings")[2]
+      == cover("Common Stock", "sales deemed to be \u201cat the market,\u201d offerings")[2] == "At the market", "other words for a program at the market")
+check(cover("Principal at Risk Securities Linked to the Common Stock of Acme Inc. due 2028")[0] == cover("3,000,000 ETRACS Crude Oil Shares Covered Call ETNs due April 24, 2037")[0]
+      == cover("Units", "$10 principal amount per unit")[0] == "Structured notes", "notes on shares are not shares")
+check(cover("$ 5.75% Fixed Rate Senior Notes due 2034")[1] == "5.75% Fixed Rate Senior Notes due 2034", "an amount left blank is left out")
 check(cover("Medium-Term Notes, Series AA", "$", "Fixed Rate Callable Notes", "Notes due December 31, 2033")[1] == "Fixed Rate Callable Notes; Notes due December 31, 2033", "the note, not the program it belongs to")
 check(cover("Medium-Term Notes, Series B", "Fully and Unconditionally Guaranteed by Big Bank", "$20,800,000", "Fixed Rate Callable Notes")[1] == "$20,800,000 Fixed Rate Callable Notes", "with its amount")
 check(cover("Medium-Term Notes, Series C", "Terms of the Notes")[:2] == ("Debt", "Medium-Term Notes, Series C"), "the program when nothing else is named")
@@ -89,8 +99,32 @@ try:
 except C.CompositeError as ex:
     check(C.kind_of(ex) == "upstream", "a maintenance page: asked for again")
 check(O.parties({"display_names": ["Oatly Group AB  (OTLY)  (CIK 0001843586)", "BANK  /DE/  (BAC, BAC-PB)  (CIK 0000070858)", "Trust (2026)  (CIK 0000000001)"]})
-      == [("Oatly Group AB", "OTLY", "0001843586"), ("BANK", "BAC", "0000070858"), ("Trust (2026)", None, "0000000001")], "names without the state EDGAR adds, tickers, CIK")
+      == [("Oatly Group AB", ["OTLY"], "0001843586"), ("BANK", ["BAC", "BAC-PB"], "0000070858"), ("Trust (2026)", [], "0000000001")], "names without the state EDGAR adds, tickers, CIK")
 check(O.ticker_of(O.parties({"display_names": ["BARCLAYS BANK PLC  (DJP, GRN)  (CIK 0000312070)"]})) == "BCS", "a bank whose own tickers are notes shows its parent's shares")
+
+SEC_LIST = {str(i): {"cik_str": c, "ticker": t} for i, (c, t) in enumerate(((1137774, "PRU"), (1889539, "CRBG"), (1889539, "CRBD"), (1137774, "PRS"), (1137774, "PFH"), (77, "NEWCO"), (88, "TAVIU"), (88, "TAVI")))}
+
+
+def shown_ticker(names, listed=SEC_LIST):
+    C._cache.clear()
+    C._neg.clear()
+    C._backoff.clear()
+    for f in C.CACHE_DIR.glob("sec_company_tickers*.json"):
+        f.unlink()
+    with no_retry_delays(), serve({r"company_tickers\.json": listed}) as rec:
+        try:
+            return O.ticker_of(O.parties({"display_names": names})), len(rec.urls)
+        finally:
+            C._cache.clear()
+
+
+check(shown_ticker(["PRUDENTIAL FINANCIAL INC  (PFH, PRH, PRS, PRU)  (CIK 0001137774)"])[0] == "PRU" and shown_ticker(["Corebridge Financial, Inc.  (CRBD, CRBG)  (CIK 0001889539)"])[0] == "CRBG",
+      "the shares, not the listed notes that come first by name")
+check(shown_ticker(["Tavia Acquisition Corp.  (TAVI, TAVIR, TAVIU)  (CIK 0000000088)"]) == ("TAVI", 0) and shown_ticker(["Solo  (SOLO)  (CIK 0000000099)"]) == ("SOLO", 0), "the share the units and rights are named after, without asking")
+check(shown_ticker(["Blank Check VI  (KCA-UN, KCAC-WT)  (CIK 0000000077)"])[0] == "NEWCO", "units and warrants only: the company's ticker today")
+check(shown_ticker(["Unlisted  (XA, YB)  (CIK 0000000066)"])[0] == "XA", "not in the SEC's list: as the search gives it")
+check(shown_ticker(["PRUDENTIAL FINANCIAL INC  (PFH, PRU)  (CIK 0001137774)"], "http5xx")[0] is None, "without the SEC's list no ticker is guessed")
+check(shown_ticker(["Depositor  (CIK 0000000055)", "Parent  (PRNT)  (CIK 0000000056)"])[0] == "PRNT", "the first registrant that has one")
 
 # ---------------------------------------------------------------- offerings
 A, B, CC, D, E, F = (f"0000000001-26-00000{i}" for i in range(1, 7))
@@ -180,6 +214,12 @@ try:
     many["hits"]["total"]["value"] = 150
     out, _ = run("late_filings", {}, {r"forms=NT\+10-K": NT, r"forms=10-K%2C10-Q.*from=0": many, r"forms=10-K%2C10-Q.*from=100": "http5xx"})
     check(out["status"] == "partial" and all(r["status"] is None for r in out["results"]), "nor is half a search")
+    # 150 reports, one of them (AAA's) in neither page: the companies without a report are asked for alone
+    rest = json.loads(json.dumps(REPORTS))
+    rest["hits"]["hits"] = [h for h in rest["hits"]["hits"] if h["_source"]["adsh"] != S[5]] + [hit("8-K", "2026-12-01", f"0000000009-26-{i:06d}", [N["CCC"]]) for i in range(145)]
+    rest["hits"]["total"]["value"] = 150
+    out, rec = run("late_filings", {}, {r"forms=NT\+10-K": NT, r"forms=10-K%2C10-Q.*ciks=0000001000%2C0000002000%2C0000003000": rest, r"forms=10-K%2C10-Q.*ciks=0000001000%2C0000002000%2C0000004000&": REPORTS})
+    check(out["status"] == "ok" and next(r for r in out["results"] if r["ticker"] == "AAA")["days"] == 5, f"a report lost between two pages is found ({[(r['ticker'], r['status']) for r in out['results']]})")
     out, _ = run("late_filings", {}, {r"search-index": answer()})
     check(out["results"] == [] and "No late-filing notice since 2026-11-22" in out["as_of_na"], "none: a reason")
 finally:
