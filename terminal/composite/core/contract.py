@@ -244,7 +244,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "value_usd": ("usd", "market value of those shares, as stated in the notice"),
         "price": ("usd", "value_usd / shares"),
         "pct_out": ("pct", "shares / shares outstanding, both as stated in the notice"),
-        "sold_3m": ("count", "shares the same seller sold in the three months before the notice"),
+        "sold_3m": ("count", "shares sold in the three months before the notice by all the sellers it lists (the seller and related persons), all classes together"),
     },
     "econ_calendar": {
         "date": ("date", "New York time"),

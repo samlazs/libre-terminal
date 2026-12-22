@@ -1248,12 +1248,12 @@ def _sec_events():
                  _col("shares", "Proposed shares", tip="Shares to be sold, as stated in the notice.", formatterFn="int", unit="count"),
                  _col("value_usd", "Proposed value", tip="Market value of those shares as stated in the notice, USD.", formatterFn="int", prefix="$", unit="USD"),
                  _col("price", "Price", tip="Stated value / shares, USD: not a sale price.", decimalPlaces=2, prefix="$", unit="USD"),
-                 _col("sold_3m", "Sold in 3 months", tip="Shares the seller reports as sold in the three months before the notice.", formatterFn="int", unit="count"),
+                 _col("sold_3m", "Sold in 3 months", tip="Shares the notice lists as sold in the three months before it, by the seller and related persons (family, trusts), all share classes together.", formatterFn="int", unit="count"),
                  _col("plan_date", "10b5-1 plan", "dateString", "Adoption date of the trading plan; blank when the notice names none."),
                  _col("acquired_by", "Acquired by", "text", "How the shares were acquired, as stated."),
                  _col("pct_out", "% of shares", tip="Proposed shares / shares outstanding stated in the notice.", decimalPlaces=4, suffix="%", hide=True),
-                 _col("broker", "Broker", "text", hide=True), _col("security", "Security", "text", hide=True),
-                 _col("form", "Form", "text", "144, or 144/A for a correction.", hide=True), link]),
+                 _col("security", "Security", "text", "Share class, as stated."), _col("broker", "Broker", "text", hide=True),
+                 _col("form", "Form", "text", "144, or 144/A for a correction: the notice it replaces is left out."), link]),
     ]
 
 

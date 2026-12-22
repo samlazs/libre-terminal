@@ -126,8 +126,10 @@ PROVIDERS = {
                         cooldown_on_429=300, down_for=300, ua=DEFAULT_UA),
     # SEC EDGAR full-text search index (efts.sec.gov): SEC fair access, under 10 requests a second; the caller sends the
     # SEC User-Agent naming the tool and a contact (composite/equity/sec_events.SEC_UA)
-    "sec_efts":    dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
-                        cooldown_on_429=600, down_for=60, ua=DEFAULT_UA),
+    # It answers 500 to many a first query (8 of 23 probed 2026-12-22) and the same query again works: three tries, and one that
+    # fails must not block the others (down_for=0)
+    "sec_efts":    dict(timeout=20, attempts=3, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
+                        cooldown_on_429=600, down_for=0, ua=DEFAULT_UA),
     # Cboe daily volatility index histories, up to four files for a spot curve
     "cboe_cdn":    dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),

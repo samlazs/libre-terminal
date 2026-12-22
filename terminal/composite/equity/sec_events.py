@@ -55,6 +55,7 @@ LIMIT_13D = 20
 EFTS = "https://efts.sec.gov/LATEST/search-index"
 DAYS_144 = 365
 LIMIT_144 = 60                      # notices read per company, newest first
+PARSER_144 = 2                      # in the name of the saved notices: a new number reads them again
 _FORM_13 = re.compile(r"^(SC 13[DG]|SCHEDULE 13[DG])(/A)?$")
 _IDX_LINE = re.compile(r"^(?P<form>\S+(?: \S+)*)\s{2,}(?P<name>.*?)\s+(?P<cik>\d+)\s+(?P<date>\d{8})\s+(?P<path>edgar/data/\S+\.txt)\s*$")
 _NO_TICKER = (None, "", "NONE", "N/A", "NA", "-", "NOT APPLICABLE")       # what filers of unlisted funds write
@@ -312,6 +313,7 @@ def _buys(lo, n, today):
                 raise
             last_err = e
             C.partial_from(e, f"SEC Form 4 filings of {_iso(d)}")
+            notes.append(f"{_iso(d)} could not be read: its filings are neither in the list nor in the count.")
             continue
         read_days.append(d)
         total += count
@@ -507,16 +509,19 @@ def _schedule(sym, n):
 
 # ---------------------------------------------------------------- Form 144: proposed sales
 def parse_144(text):
-    """The proposed sales of one Form 144, a dict per class of security; None when the document is not a structured Form 144."""
+    """The proposed sales of one Form 144, a dict per class of security: [] for a filing without them. A page that is no EDGAR filing (maintenance, a
+    refusal sent as a page) is an error, so that it is asked for again."""
     root = _xml(text)
-    info = root.find(".//issuerInfo") if root is not None else None
+    if root is None or root.tag != "edgarSubmission":
+        raise C.CompositeError("SEC EDGAR returned an unreadable Form 144.", kind="upstream")
+    info = root.find(".//issuerInfo")
     if info is None:
-        return None
+        return []
     n = lambda el, path: _num(_t(el, path))  # noqa: E731
     sold = [n(x, "amountOfSecuritiesSold") for x in root.iter("securitiesSoldInPast3Months")]
     plans = [d for d in (_iso(x.text) for x in root.iter("planAdoptionDate")) if d]
     how = dict.fromkeys(_t(x, "natureOfAcquisitionTransaction") for x in root.iter("securitiesToBeSold"))
-    base = {"issuer_cik": _t(info, "issuerCik").zfill(10), "seller": _t(info, "nameOfPersonForWhoseAccountTheSecuritiesAreToBeSold") or None,
+    base = {"replaces": _t(root, ".//previousAccessionNumber") or None, "issuer_cik": _t(info, "issuerCik").zfill(10), "seller": _t(info, "nameOfPersonForWhoseAccountTheSecuritiesAreToBeSold") or None,
             "relationship": ", ".join(dict.fromkeys(x.text.strip() for x in info.iter("relationshipToIssuer") if x.text and x.text.strip())) or None,
             "acquired_by": "; ".join(h for h in how if h) or None, "plan_date": max(plans) if plans else None,
             "sold_3m": sum(x for x in sold if x is not None) if sold and any(x is not None for x in sold) else
@@ -527,7 +532,13 @@ def parse_144(text):
         out.append(dict(base, security=_t(x, "securitiesClassTitle") or None, shares=shares, value_usd=value, sale_date=_iso(_t(x, "approxSaleDate")),
                         price=value / shares if shares and value and shares > 0 else None, pct_out=100 * shares / count if shares and count and count > 0 else None,
                         broker=_t(x, "brokerOrMarketmakerDetails/name") or None))
-    return out or None
+    return out
+
+
+def _class(title):
+    """'Class A Common Stock' and 'Common Class A' -> 'A'; 'Common', 'Common Stock, par value $0.01' -> ''."""
+    m = re.search(r"(?i)\bclass\s+([a-z])\b", title or "")
+    return m[1].upper() if m else ""
 
 
 def _odd_prices(rows):
@@ -535,7 +546,7 @@ def _odd_prices(rows):
     out = []
     for r in rows:
         day = dt.date.fromisoformat(r["filing_date"])
-        near = [x["price"] for x in rows if x["price"] and x["document_url"] != r["document_url"] and x["security"] == r["security"]
+        near = [x["price"] for x in rows if x["price"] and x["document_url"] != r["document_url"] and _class(x["security"]) == _class(r["security"])
                 and abs((dt.date.fromisoformat(x["filing_date"]) - day).days) <= 30]
         if r["price"] and len(near) >= 3 and not 0.5 <= r["price"] / statistics.median(near) <= 2:
             out.append(r)
@@ -557,10 +568,14 @@ def _proposed(sym):
         raise C.CompositeError(f"{sym} is not in SEC EDGAR's company ticker list.", kind="not_covered")
     today = dt.datetime.now(dt.timezone.utc).date()
     start = today - dt.timedelta(days=DAYS_144)
-    got = C.fetch(f"{EFTS}?forms=144&ciks={cik}&dateRange=custom&startdt={start}&enddt={today}", provider="sec_efts", parse="json", ua=SEC_UA)
-    hits = (got or {}).get("hits") if isinstance(got, dict) else None
-    if not isinstance(hits, dict) or not isinstance(hits.get("hits"), list):
-        raise C.CompositeError("SEC EDGAR's search returned an unreadable answer.", kind="upstream")
+
+    def search():
+        got = C.fetch(f"{EFTS}?forms=144&ciks={cik}&dateRange=custom&startdt={start}&enddt={today}", provider="sec_efts", parse="json", ua=SEC_UA)
+        hits = (got or {}).get("hits") if isinstance(got, dict) else None
+        if not isinstance(hits, dict) or not isinstance(hits.get("hits"), list):
+            raise C.CompositeError("SEC EDGAR's search returned an unreadable answer.", kind="upstream")
+        return {"total": hits.get("total"), "hits": [{"_id": h.get("_id"), "_source": {k: (h.get("_source") or {}).get(k) for k in ("adsh", "form", "file_date")}} for h in hits["hits"]]}
+    hits = C.cached_disk(f"sec_144_list_{cik}", VIEW_TTL, search)             # kept: the search often fails, the last list is then shown with its age
     found = {}
     for h in hits["hits"]:
         x = h.get("_source") or {}
@@ -569,13 +584,17 @@ def _proposed(sym):
     listed = sorted(found.values(), key=lambda f: (f[1], f[2]), reverse=True)
     total = max(int(C.num((hits.get("total") or {}).get("value")) or 0), len(listed))
     src = C.src("SEC EDGAR", f"{sym} Form 144 notices of proposed sale", f"https://www.sec.gov/edgar/search/#/forms=144&ciks={cik}")
-    docs = _documents(f"sec_144_{cik}", f"Form 144 notices for {sym}", listed[:LIMIT_144], lambda f: f[2],
-                      lambda f: parse_144(_get(f"{ARCHIVES}/data/{int(cik)}/{f[2].replace('-', '')}/{f[3].rsplit('/', 1)[-1]}")) or [])
-    rows, unread, other = [], 0, 0
+    docs = _documents(f"sec_144_{PARSER_144}_{cik}", f"Form 144 notices for {sym}", listed[:LIMIT_144], lambda f: f[2],
+                      lambda f: parse_144(_get(f"{ARCHIVES}/data/{int(cik)}/{f[2].replace('-', '')}/{f[3].rsplit('/', 1)[-1]}")))
+    replaced = {x["replaces"] for lines in docs.values() for x in lines[:1] if x["replaces"]}          # by a later 144/A
+    rows, unread, other, void = [], 0, 0, 0
     for form, filed, acc, _doc in listed[:LIMIT_144]:
         lines = docs.get(acc)
         if lines and lines[0]["issuer_cik"] != cik:         # the company is the seller here, of another company's stock
             other += 1
+            continue
+        if acc in replaced or (lines and form.endswith("/A") and not any(v["shares"] for v in lines)):
+            void += 1                                       # replaced by a later notice, or the notice that only withdraws one
             continue
         if not lines:
             unread += 1
@@ -584,18 +603,21 @@ def _proposed(sym):
             rows.append({"filing_date": filed, "sale_date": v.get("sale_date"), "seller": v.get("seller"), "relationship": v.get("relationship"), "shares": v.get("shares"),
                          "value_usd": v.get("value_usd"), "price": v.get("price"), "pct_out": v.get("pct_out"), "sold_3m": v.get("sold_3m"), "plan_date": v.get("plan_date"),
                          "acquired_by": v.get("acquired_by"), "broker": v.get("broker"), "security": v.get("security"), "form": form, "document_url": filing_url(cik, acc)})
-    if not rows:
-        return {"results": [], "sources": [src], "currency": "USD", "as_of_na": f"No Form 144 notice about {sym} since {start}."}
     notes = []
     if total > LIMIT_144:
-        notes.append(f"The {LIMIT_144} newest of {total} notices since {start} are read.")
+        start = listed[LIMIT_144 - 1][1]
+        notes.append(f"The {LIMIT_144} newest of {total} notices of the last twelve months are read, back to {start}.")
+    if other:
+        notes.append(f"{other} notice(s) in which {sym} itself is the seller, of another company's stock, are left out.")
+    if void:
+        notes.append(f"{void} notice(s) replaced or withdrawn by a later one (144/A) are left out.")
+    if not rows:
+        return {"results": [], "sources": [src], "currency": "USD", "as_of_na": f"No Form 144 notice about {sym} since {start}.", **({"notes": notes} if notes else {})}
     if unread:
         notes.append(f"{unread} notice(s) could not be read as data: open the filing.")
     odd = _odd_prices(rows)
     if odd:
-        notes.append("Stated value and shares give a price far from the other notices of those weeks, probably an error in the filing: " + ", ".join(f"{r['seller']} on {r['filing_date']} ({r['price']:,.2f} USD)" for r in odd[:4]) + ".")
-    if any(r["form"].endswith("/A") for r in rows):
-        notes.append("144/A corrects an earlier notice: do not add the two.")
+        notes.append("Stated value and shares give a price far from the other notices of those weeks (an error in the filing, or a stock split in between): " + ", ".join(f"{r['seller']} on {r['filing_date']} ({r['price']:,.2f} USD)" for r in odd[:4]) + ".")
     out = {"results": rows, "sources": [src], "currency": "USD", "as_of": C.newest_date([r["filing_date"] for r in rows]),
            "convention": f"Proposed sales, not confirmed executions: a Form 144 announces an intention, and the sale may be smaller, later or never happen (sales by "
                          f"officers and directors are confirmed on Form 4). Since {start}. Shares and value as the seller states them; price = value / shares."}
