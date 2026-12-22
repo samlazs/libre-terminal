@@ -10,15 +10,15 @@ BASE = "https://cdn.cboe.com/api/global/us_indices/daily_prices/"
 SYMBOLS = {"term": ("VIX", "VIX3M", "VIX9D", "VIX6M"), "tail": ("VVIX", "SKEW"),
            "correlation": ("COR1M", "COR3M", "DSPX", "VIXEQ"), "assets": ("VXTLT", "VXEEM")}
 RATIOS = (("VIX", "VIX3M"), ("VIX9D", "VIX"), ("VIX3M", "VIX6M"))
-# A day published as 0 has no close (DSPX, 2018-02-08): it is left out. More of them, or one on the newest day, is a bad file.
-MAX_ZERO_DAYS = 3
+# Cboe's method sets DSPX to 0 when index variance exceeds that of its stocks (2018-02-08): a value. Any other index at 0 is a bad file.
+CAN_BE_ZERO = {"DSPX"}
 # What each index of the level views measures (Cboe index pages)
 MEANS = {
     ("COR1M", "COR3M"): "COR1M and COR3M are the average correlation of the largest S&P 500 stocks that option prices imply over one and three months (100 = all move together).",
     ("DSPX",): "DSPX is the 30-day dispersion of S&P 500 stocks that options imply, in volatility points: high when stocks are expected to part ways. "
-               "Cboe publishes 2018-02-08 as 0: left out.",
+               "It is 0 when the index's own variance exceeds that of its stocks, as on 2018-02-08.",
     ("VIXEQ",): "VIXEQ is the average 30-day implied volatility of single S&P 500 stocks, before the diversification that makes the VIX lower.",
-    ("VXTLT",): "VXTLT is the 30-day implied volatility of long Treasuries, from options on the TLT fund.",
+    ("VXTLT",): "VXTLT is the 30-day implied volatility of the price of the TLT fund (Treasuries of 20 years and more), in percent a year, not basis points of yield.",
     ("VXEEM",): "VXEEM is the 30-day implied volatility of emerging-market stocks, from options on the EEM fund.",
 }
 
@@ -39,7 +39,6 @@ def _closes(symbol):
         if not header or header[0] != "DATE" or len(set(header)) != len(header):
             raise ValueError
         column = header.index("CLOSE") if "CLOSE" in header else header.index(symbol)
-        zeros = []
         for row in reader:
             if not row:
                 continue
@@ -53,13 +52,10 @@ def _closes(symbol):
             if dt.date.fromisoformat(date).isoformat() != date:
                 raise ValueError
             value = C.num(row[column])
-            if value is None or value < 0 or date in prices or date in zeros:
+            if value is None or value < 0 or (value == 0 and symbol not in CAN_BE_ZERO) or date in prices:
                 raise ValueError
-            if value == 0:
-                zeros.append(date)
-            else:
-                prices[date] = value
-        if not prices or len(zeros) > MAX_ZERO_DAYS or max(zeros, default="") > max(prices):
+            prices[date] = value
+        if not prices:
             raise ValueError
     except (csv.Error, ValueError, OverflowError):
         raise C.CompositeError(f"Cboe returned an invalid or empty {symbol} history.", kind="upstream") from None

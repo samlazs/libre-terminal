@@ -67,11 +67,11 @@ with patch.object(C, "fetch", side_effect=fetch) as download, patch.object(C, "c
           "fetch and cite only the two tail indices")
     corr = C.dispatch("vol_regime", {"view": "correlation", "range": "MAX"})
     check_as_of("vol_regime", corr, "2026-12-18", "correlation")
-    # at or below the last close: COR1M 11 and 12.70 of 4 days, COR3M 1 of 2, DSPX 17.81 and 35.29 of 4 (its 0 is no close), VIXEQ 2 of 2
-    check(corr["summary"] == {"cor1m": 12.7, "cor1m_pct": 50, "cor3m": 13.38, "cor3m_pct": 50, "dspx": 35.29, "dspx_pct": 50,
+    # at or below the last close: COR1M 11 and 12.70 of 4 days, COR3M 1 of 2, DSPX 0, 17.81 and 35.29 of 5, VIXEQ 2 of 2
+    check(corr["summary"] == {"cor1m": 12.7, "cor1m_pct": 50, "cor3m": 13.38, "cor3m_pct": 50, "dspx": 35.29, "dspx_pct": 60,
                               "vixeq": 39.26, "vixeq_pct": 100}, f"G1 #15: COR1M 12.70 and DSPX 35.29 with ranks ({corr['summary']})")
     check([t["name"] for t in corr["data"]] == ["COR1M", "COR3M", "DSPX", "VIXEQ"] and not any("yaxis" in t for t in corr["data"]), "four lines on one scale")
-    check(corr["data"][2]["x"] == ["2014-06-19", "2026-12-16", "2026-12-17", "2026-12-18"], "the day DSPX is published as 0 is not drawn")
+    check(corr["data"][2]["x"][1] == "2018-02-08" and corr["data"][2]["y"] == [17.81, 0, 39.15, 37.77, 35.29], "DSPX at its floor of 0 is a value")
     check(all(u == ("pct" if k.endswith("_pct") else "index") for k, u in corr["units"].items()) and "shapes" not in corr["layout"], "levels, not ratios")
     check(all(n in corr["convention"] for n in ("COR1M", "DSPX", "VIXEQ", "2018-02-08")) and "backwardation" not in corr["convention"].lower(), "each index is explained")
     check(corr["sources"] == C.static_sources("vol_regime", {"view": "correlation"}) and [s["url"] for s in corr["sources"]][2] == BASE + "DSPX_History.csv", "correlation sources")
@@ -166,13 +166,22 @@ with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side
     except C.CompositeError as exc:
         check(exc.kind == "upstream" and not list(C.CACHE_DIR.glob("*.json")), "no cache on a wrong symbol")
 
-# a 0 is a missing day inside a history only: on the newest day, on a day also given a close, or on many days it is a bad file
-for bad in ("12/21/2026,0\n", "02/08/2018,20\n", "".join(f"0{m}/09/2018,0\n" for m in (3, 4, 5))):
+# DSPX can be 0, on the newest day and on many; no other index can, and no day is given twice
+def altered(view, **files):
     C.reset_runtime_caches()
-    with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=fetch), \
-            patch.dict(FILES, DSPX=FILES["DSPX"] + bad):
-        result = C.dispatch("vol_regime", {"view": "correlation"})
-        check(result["status"] == "partial" and "dspx" not in result["summary"] and "DSPX" not in result["convention"], f"DSPX left out, not guessed: {bad[:12]}")
+    with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=fetch), patch.dict(FILES, **files):
+        return C.dispatch("vol_regime", {"view": view, "range": "MAX"})
+
+
+floor = altered("correlation", DSPX=FILES["DSPX"].replace("12/18/2026,35.29", "12/18/2026,0") + "".join(f"0{m}/09/2018,0\n" for m in (3, 4, 5)))
+check(floor["status"] == "ok" and floor["summary"]["dspx"] == 0 and floor["summary"]["dspx_pct"] == 62.5, "newest DSPX at 0: 5 of 8 days at or below")
+twice = altered("correlation", DSPX=FILES["DSPX"] + "02/08/2018,20\n")
+check(twice["status"] == "partial" and "dspx" not in twice["summary"] and "DSPX" not in twice["convention"], "a day given twice refuses the file")
+hole = altered("term", VIX=FILES["VIX"].replace("16,12,14\n", "16,12,0\n"))
+check(hole["status"] == "partial" and [t["name"] for t in hole["data"]] == ["VIX3M/VIX6M"], "a VIX of 0 inside the history refuses the file")
+late = altered("correlation", DSPX=FILES["DSPX"].replace("12/18/2026,35.29\n", ""))
+check_as_of("vol_regime", late, "2026-12-18", "DSPX a day behind")
+check(late["status"] == "partial" and late["summary"]["dspx"] == 37.77 and "2026-12-17 | DSPX 37.77" in late["layout"]["annotations"][0]["text"], "a late index keeps its own date")
 
 refused("vol_regime", {"view": "carry"}, "input")
 refused("vol_regime", {"range": "2W"}, "input")
