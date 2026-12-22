@@ -13,11 +13,15 @@ Manager 2 files in thousands of dollars: 100,000 = 100 mn. Manager 3 files notic
 Data sets, AAA: 30 September: M1 100 sh + 50 sh (two lines) at 10, M2 200 at 10 with the CUSIP in small letters, M3 300 at 10 in thousands; M4 has a wrong
 share count (4 mn at 0.0005): left out of the shares, counted as a holder. Shares 650, 4 managers, 6,500 USD; calls 40, puts 10.
 30 June: M1 400 at 12, before a 2-for-1 split on 15 July: 800 shares at 6, 1 manager.
+Manager 4: a spin-off (SPN, listed by Yahoo as a split of 1.437) with 1,000 -> 1,050 shares is a purchase of 5%; a 3-for-2 split (THR) with 1,000 -> 1,500 shares
+at 70.6667 is no purchase. Its amendment "adds" the same two lines and a third: 21,000 + 106,000 + 1,000 = 128,000 USD, not 255,000.
+Manager 5 reports in thousands, its one-line amendment too: 300 + 200 = 500 mn and so on.
 """
 
 import io
 import json
 import re
+import time
 import zipfile
 
 from _common import check, check_as_of, done, refused
@@ -25,11 +29,13 @@ from _common import check, check_as_of, done, refused
 import composite as C
 from _fixtures import FakeResponse, _installed, make_answer, no_retry_delays
 from composite.core import http as HTTP
+from composite.core.cache import REFRESH_SINCE
 from composite.equity import holdings_13f as H
 from composite.equity import shorts
 
 M = 1_000_000
 ALFA, BETA, GAMMA, DELT, ZETA, EPSI = "00000A101", "00000B108", "00000G107", "00000D105", "00000ZAB1", "00000E103"
+SPN, THR = "00000P107", "00000T109"
 
 
 def near(a, b, tol=1e-9):
@@ -66,10 +72,17 @@ MANAGERS = {
         ("4", "0000000001-26-000009", "2026-11-21", "2026-11-20", "", "")]),
     2: ("TWO PARTNERS", [
         ("13F-HR", "0000000002-26-000001", "2026-05-14", "2026-03-31", cover(), table((ALFA, "ALPHA INC", 1000, 300), (BETA, "BETA INC", 600_000, 60_000), (GAMMA, "GAMMA PLC", 794_000, 39_700)))]),
+    4: ("FOUR FUND", [
+        ("13F-HR/A", "0000000004-26-000003", "2026-11-19", "2026-09-30", cover("NEW HOLDINGS"), table((SPN, "SPIN CO", 1050, 21_000), (THR, "THREE CO", 1500, 106_000), ("00000N100", "NEWCO", 10, 1000))),
+        ("13F-HR", "0000000004-26-000002", "2026-11-13", "2026-09-30", cover(), table((SPN, "SPIN CO", 1050, 21_000), (THR, "THREE CO", 1500, 106_000))),
+        ("13F-HR", "0000000004-26-000001", "2026-08-13", "2026-06-30", cover(), table((SPN, "SPIN CO", 1000, 31_000), (THR, "THREE CO", 1000, 100_000)))]),
+    5: ("FIVE LP", [
+        ("13F-HR/A", "0000000005-26-000002", "2026-11-19", "2026-09-30", cover("NEW HOLDINGS"), table((DELT, "DELTA CO", 1 * M, 200_000))),
+        ("13F-HR", "0000000005-26-000001", "2026-11-13", "2026-09-30", cover(), table((ALFA, "ALPHA INC", 1 * M, 150_000), (BETA, "BETA INC", 1 * M, 100_000), (GAMMA, "GAMMA PLC", 1 * M, 50_000)))]),
     3: ("THREE HOLDINGS", [("13F-NT", "0000000003-26-000001", "2026-11-13", "2026-09-30", cover(others=[("ONE CAPITAL LP", "0000000001")]), "")]),
 }
-FTD_PAGE = "".join(f'<a href="/files/data/fails-deliver-data/cnsfails2026{p}.zip">x</a>' for p in ("10a", "10b", "11a", "11b"))
-SPLITS = {"ALFA": [("2026-08-10", 2.0)], "AAA": [("2026-07-15", 2.0)]}
+FTD_PAGE = "".join(f'<a href="/files/data/fails-deliver-data/cnsfails2026{p}.zip">x</a>' for p in ("06b", "10a", "10b", "11a", "11b"))
+SPLITS = {"ALFA": [("2026-08-10", 2.0)], "AAA": [("2026-07-15", 2.0)], "SPN": [("2026-08-04", 1.437)], "THR": [("2026-08-05", 1.5)], "HHH": [("2026-07-29", 0.9535)]}
 
 
 def zipped(**members):
@@ -80,8 +93,15 @@ def zipped(**members):
     return buf.getvalue()
 
 
-FTD = zipped(**{"cnsfails.txt": "SETTLEMENT DATE|CUSIP|SYMBOL|QUANTITY (FAILS)|DESCRIPTION|PRICE\n" + "".join(
-    f"20261116|{c}|{t}|10|X|1.00\n" for c, t in ((ALFA, "ALFA"), (BETA, "BETA"), (DELT, "DELT"), (EPSI, "EPSI"), ("00000X109", "AAA"), ("00000Y107", "NONE"))) + "Trailer record count 6\n"})
+def fails_file(day, *rows):
+    return zipped(**{"cnsfails.txt" if day != "20260616" else "cnsfails202606b": "SETTLEMENT DATE|CUSIP|SYMBOL|QUANTITY (FAILS)|DESCRIPTION|PRICE\n" + "".join(f"{day}|{c}|{t}|10|{n}|1.00\n" for c, t, n in rows) + "Trailer record count 6\n"})
+
+
+FTD = fails_file("20261116", (ALFA, "ALFA", "X"), (BETA, "BETA", "X"), (DELT, "DELT", "X"), (EPSI, "EPSI", "X"), (SPN, "SPN", "SPIN CO"), (THR, "THR", "THREE CO"), ("00000X109", "AAA", "X"),
+                 ("00000Y107", "NONE", "X"), ("00000C200", "CCC", "CHANGED INC COM NEW"), ("00000S200", "SSS", "SUPER INC COM"), ("00000R100", "RRR", "REPEAT CO"), ("00000H100", "HHH", "HALF CO"))
+OCTOBER = fails_file("20261016", ("00000S100", "SSS", "SUPER PHARMA INC"))                         # the ticker's former owner, still listed under another ticker
+JUNE = fails_file(         # a ZIP whose member has no .txt ending
+    "20260616", ("00000C101", "CCC", "CHANGED INTL"), ("00000S100", "SSS", "SUPER PHARMA INC"))
 
 
 def data_set(period, subs, info, head="ACCESSION_NUMBER\tINFOTABLE_SK\tNAMEOFISSUER\tTITLEOFCLASS\tCUSIP\tFIGI\tVALUE\tSSHPRNAMT\tSSHPRNAMTTYPE\tPUTCALL\tINVESTMENTDISCRETION\tOTHERMANAGER"):
@@ -95,12 +115,16 @@ def data_set(period, subs, info, head="ACCESSION_NUMBER\tINFOTABLE_SK\tNAMEOFISS
 AAA = "00000X109"
 SEP = data_set("30-SEP-2026", [("a1", "12-NOV-2026", "13F-HR", "1", None), ("a2", "13-NOV-2026", "13F-HR", "2", None), ("a3", "13-NOV-2026", "13F-HR", "3", None),
                                ("a4", "13-NOV-2026", "13F-HR", "4", None), ("a5", "14-NOV-2026", "13F-HR", "5", None), ("a6", "20-NOV-2026", "13F-HR/A", "5", None, "RESTATEMENT"),
-                               ("a7", "14-NOV-2026", "13F-HR", "7", "30-JUN-2026"), ("a8", "14-NOV-2026", "13F-NT", "8", None), ("a9", "21-NOV-2026", "13F-HR/A", "1", None, "NEW HOLDINGS")],
+                               ("a7", "14-NOV-2026", "13F-HR", "7", "30-JUN-2026"), ("a8", "14-NOV-2026", "13F-NT", "8", None), ("a9", "21-NOV-2026", "13F-HR/A", "1", None, "NEW HOLDINGS"),
+                               ("c1", "12-NOV-2026", "13F-HR", "10", None), ("c2", "19-NOV-2026", "13F-HR/A", "10", None, "NEW HOLDINGS")],
                [("a1", AAA, 1000, 100), ("a1", AAA, 500, 50), ("a1", AAA, 400, 40, "SH", "Call"), ("a1", AAA, 100, 10, "SH", "PUT"), ("a1", AAA, 900, 900, "PRN"),
                 ("a2", AAA.lower(), 2000, 200), ("a3", AAA, 3, 300), ("a4", AAA, 2000, 4_000_000),
                 ("a5", AAA, 9990, 999),                                    # replaced by a6, which no longer holds it
-                ("a6", "00000Y999", 100, 10), ("a7", AAA, 9990, 999), ("a8", AAA, 9990, 999), ("a9", "00000Y999", 100, 10)])
-JUN = data_set("30-JUN-2026", [("b1", "12-AUG-2026", "13F-HR", "1", None)], [("b1", AAA, 4800, 400)])
+                ("a6", "00000Y999", 100, 10), ("a7", AAA, 9990, 999), ("a8", AAA, 9990, 999), ("a9", "00000Y999", 100, 10),
+                ("a2", "00000C200", 500, 50), ("a3", "00000C200", 500, 50), ("a2", "00000S200", 300, 30), ("a2", "00000S100", 100, 10), ("a2", SPN, 1800, 100), ("a2", "00000H100", 10_000, 50),
+                ("c1", "00000R100", 700, 70), ("c1", "00000Q100", 50, 5), ("c2", "00000R100", 700, 70), ("c2", "00000Q100", 50, 5), ("c2", "00000Y999", 10, 1)])
+JUN = data_set("30-JUN-2026", [("b1", "12-AUG-2026", "13F-HR", "1", None)], [("b1", AAA, 4800, 400), ("b1", "00000C101", 900, 100), ("b1", "00000S200", 200, 20), ("b1", "00000S100", 100, 10),
+                                                                                                ("b1", SPN, 3100, 100), ("b1", "00000H100", 21_000, 100)])
 SETS = {"01sep2026-30nov2026": SEP, "01jun2026-31aug2026": JUN}
 SET_PAGE = "".join(f'<a href="/files/structureddata/data/form-13f-data-sets/{n}_form13f.zip">x</a>' for n in reversed(list(SETS))) + (
     '<a href="https://evil.example/files/data/form-13f-data-sets/01dec2026-28feb2027_form13f.zip">x</a><a href="/files/data/form-13f-data-sets/2019q1_form13f.zip">x</a>')
@@ -116,7 +140,7 @@ def sec(fail=None, sets=None):
         if url == shorts.SEC_INDEX:
             return FakeResponse(FTD_PAGE.encode())
         if "/cnsfails" in url:
-            return FakeResponse(FTD)
+            return FakeResponse(JUNE if "202606b" in url else OCTOBER if "202610b" in url else FTD)
         if url == H.INDEX:
             return FakeResponse(SET_PAGE.encode())
         m = re.search(r"/([^/]+)_form13f\.zip$", url)
@@ -142,6 +166,7 @@ def reset():
     asked.clear()
     C._cache.clear()
     C._backoff.clear()
+    C._neg.clear()
     HTTP.reset_outbound()
     for pat in ("sec13f*", "sec_13f*", "sec_cusip*", "sec_submissions*"):
         for f in C.CACHE_DIR.glob(pat):
@@ -190,8 +215,49 @@ def test_other_managers():
     check(not H._in_thousands([["c", "", "", "", "SH", 100, 50], ["d", "", "", "", "SH", 100, 60]]), "two cheap stocks prove nothing")
     fails("filer_13f", {"cik": "3"}, "not_covered", "in the report of ONE CAPITAL LP (CIK 1)")
     fails("filer_13f", {"cik": "77"}, "not_covered", "no filer with CIK 77")
+    C._cache.clear()
+    C._neg.clear()
+    fails("filer_13f", {"cik": "77"}, "not_covered", "no filer with CIK 77")                       # asked again while SEC's 404 is remembered
     fails("filer_13f", {"cik": "Buffett"}, "input", "digits only")
     fails("filer_13f", {"change": "moon"}, "input", "Choose the positions")
+
+
+def test_amendments_and_splits():
+    out = C.dispatch("filer_13f", {"cik": "4"})
+    check_as_of("filer_13f", out, "2026-09-30", "manager 4")
+    rows = {r["ticker"] or r["issuer"]: r for r in out["results"]}
+    check(near(sum(r["value_mn"] for r in out["results"]), 0.128) and rows["SPN"]["shares"] == 1050 and rows["NEWCO"]["status"] == "New", f"an amendment that repeats the report does not double it ({out['results']})")
+    check(any("filed on 2026-11-19" in n and "repeats the report, so" in n for n in out["notes"]), f"and is named ({out['notes']})")
+    check(rows["SPN"]["shares_prev"] == 1000 and rows["SPN"]["status"] == "Added" and near(rows["SPN"]["shares_chg"], 0.05), "a spin-off changes no share count")
+    check(rows["THR"]["shares_prev"] == 1500 and rows["THR"]["status"] == "Unchanged", "3 for 2 with the price up 6% is seen")
+    check(any("split of THR (1.5 for 1)" in n and "SPN" not in n for n in out["notes"]), "only the real split is named")
+    out = C.dispatch("filer_13f", {"cik": "5"})
+    check(near(sum(r["value_mn"] for r in out["results"]), 500) and out["results"][0]["issuer"] == "DELTA CO", f"one line in thousands is read as the report it adds to ({out['results']})")
+    base = {"a": 100, "b": 200, "c": 300, "d": 400}
+    check(not H._repeats({"a": 50, "e": 10}, base) and not H._repeats({"e": 1}, base) and H._repeats({"a": 100, "b": 201, "e": 5}, base), "more of one position is an addition; the same counts are a repeat")
+    for r, real in ((2, True), (1.5, True), (1 / 15, True), (25, True), (1.05, True), (1.437, False), (1.067, False), (2.39, False), (41 / 43, False)):
+        check(H._is_split(r) is real, f"{r:g} for 1: {'a split' if real else 'a spin-off'}")
+    check(H._factor([("2026-06-29", 41 / 43)], "2026-03-31", "2026-06-30", 243 / 490) == (0.5, False) and H._factor([("2026-08-04", 1.437)], "2026-06-30", "2026-09-30", 1.05) == (1.0, False),
+          "243 mn shares after 490: a reverse split hides in the spin-off's ratio; 1.05 is none")
+
+    # all managers' shares tell which stocks to look up: here the price did not move
+    now, was = ({("00000H100", "", "SH"): ["00000H100", "HALF CO", "COM", "", "SH", n, v]} for n, v in ((50, 10_000), (100, 21_000)))
+    seen, H._all_held = H._all_held, lambda periods, load=False: {"2026-09-30": "\n00000H100,20,5000,200,0,0\n", "2026-06-30": "\n00000H100,21,10100,210,0,0\n"}
+    try:
+        check(H.split_factors(now, was, {}, {"00000H100": "HHH"}, "2026-06-30", "2026-09-30") == ({("00000H100", "", "SH"): 0.5}, []), "halved for everyone: 1 for 2")
+    finally:
+        H._all_held = seen
+    C._cache.clear()
+    most, H.SPLITS_MAX = H.SPLITS_MAX, 0
+    rows_max, H.ROWS_MAX, H.EXITS_SHOWN = H.ROWS_MAX, 3, 1
+    try:
+        out = C.dispatch("filer_13f", {"cik": "4"})
+        check(out["status"] == "partial" and "2 positions, not checked yet (THREE CO, SPIN CO)" in str(out), f"what is not looked up is named ({out.get('missing')}, {out['notes']})")
+        out = C.dispatch("filer_13f", {"filer": "1"})
+        check([r["status"] for r in out["results"]].count("Exited") == 1 and len(out["results"]) == 3 and any("2 positions held and 1 of the 1 exited" in n for n in out["notes"]), "a cut list keeps the exits")
+    finally:
+        H.SPLITS_MAX, H.ROWS_MAX, H.EXITS_SHOWN = most, rows_max, 100
+        C._cache.clear()
 
 
 def test_no_tickers():
@@ -208,7 +274,7 @@ def test_stock():
     check_as_of("holders_13f", out, "2026-09-30", "newest quarter")
     now, was = out["results"]
     check((now["holders"], now["holders_chg"]) == (4, 3) and near(now["shares_mn"], 650e-6), f"150 + 200 + 300 shares, 4 managers ({now})")
-    check(near(now["price"], 10) and near(now["value_bn"], 6500e-9, 1e-15) and near(now["calls_mn"], 40e-6) and near(now["puts_mn"], 10e-6) and near(now["put_call"], 0.25), "10 USD a share; options apart")
+    check(near(now["price"], 10) and near(now["value_bn"], 6500e-9, 1e-15) and near(now["calls_mn"], 40e-6) and near(now["puts_mn"], 10e-6) and near(now["put_call"], 0.25), f"10 USD a share; options apart ({now})")
     check(was["date"] == "2026-06-30" and near(was["shares_mn"], 800e-6) and near(was["price"], 6) and was["holders_chg"] is None, "June restated for the split of July")
     check(near(now["shares_chg"], 650 / 800 - 1) and any("2026-06-30 are restated" in n for n in out["notes"]), "against the restated count")
     check(out["data"][0]["x"] == ["2026-06-30", "2026-09-30"] and out["data"][1]["y"] == [1, 4], "oldest first")
@@ -217,6 +283,18 @@ def test_stock():
     C.dispatch("holders_13f", {"symbol": "AAA"})
     check(not [u for u in asked[n:] if "form13f.zip" in u], "a quarter is read once")
     check(not [u for u in asked if "evil" in u or "2019q1" in u], "only the SEC's quarterly files")
+    n = len(asked)
+    token = REFRESH_SINCE.set(time.monotonic_ns())
+    try:
+        out = C.dispatch("holders_13f", {"symbol": "AAA"})
+    finally:
+        REFRESH_SINCE.reset(token)
+    check(len(out["results"]) == 2 and not [u for u in asked[n:] if u.endswith("form13f.zip") or "cnsfails" in u], f"a forced refresh does not read the large files again ({asked[n:]})")
+    two = lambda t: [(r["date"], round(r["shares_mn"] * M), r["holders"]) for r in C.dispatch("holders_13f", {"symbol": t})["results"]]  # noqa: E731
+    check(two("CCC") == [("2026-09-30", 100, 2), ("2026-06-30", 100, 1)], f"a new CUSIP goes on from the old one ({two('CCC')})")
+    check(two("SSS") == [("2026-09-30", 30, 1), ("2026-06-30", 20, 1)], f"a ticker that changed hands: only its present owner ({two('SSS')})")
+    check(two("SPN") == [("2026-09-30", 100, 1), ("2026-06-30", 100, 1)] and two("HHH") == [("2026-09-30", 50, 1), ("2026-06-30", 50, 1)], f"spin-off 1.437: nothing; halved with a spin-off: 1 for 2 ({two('HHH')})")
+    check(two("RRR") == [("2026-09-30", 70, 1)], f"an amendment that repeats the report counts once ({two('RRR')})")
     fails("holders_13f", {"symbol": "ZZZZ"}, "not_covered", "no CUSIP for ZZZZ")
     fails("holders_13f", {"symbol": "NONE"}, "not_covered", "No manager reports NONE")
     refused("holders_13f", {"symbol": "SAP.DE"}, "not_covered")
@@ -234,8 +312,13 @@ def test_budget_and_damage():
     check(out["status"] == "partial" and len(out["results"]) == 1, "no older file is begun without the time for it")
     for what, bad in (("not a ZIP", b"<html>busy</html>" * 9), ("other columns", data_set("30-SEP-2026", [("a1", "12-NOV-2026", "13F-HR", "1", None)], [("a1", AAA, 1, 1)], head="A\tB"))):
         reset()
-        with sec(sets={**SETS, "01sep2026-30nov2026": bad}), no_retry_delays():
+        with sec(sets=dict.fromkeys(SETS, bad)), no_retry_delays():
             fails("holders_13f", {"symbol": "AAA"}, "upstream", "unreadable Form 13F data set")
+        for broken, date in (("01sep2026-30nov2026", "2026-06-30"), ("01jun2026-31aug2026", "2026-09-30")):
+            reset()
+            with sec(sets={**SETS, broken: bad}), no_retry_delays():
+                out = C.dispatch("holders_13f", {"symbol": "AAA"})
+            check(out["status"] == "partial" and out["as_of"] == date and len(out["results"]) == 1, f"{what}: the other quarter stays ({out['status']}, {out['as_of']})")
     check(HTTP.provider_of("https://www.sec.gov/files/structureddata/data/form-13f-data-sets/01sep2026-30nov2026_form13f.zip") == "sec_13f"
           and HTTP.provider_of("https://www.sec.gov/files/other_form13f.zip") != "sec_13f", "the policy covers only those files")
 
@@ -247,6 +330,7 @@ if __name__ == "__main__":
     with sec():
         test_manager()
         test_other_managers()
+        test_amendments_and_splits()
         test_stock()
     test_no_tickers()
     test_budget_and_damage()
