@@ -18,16 +18,18 @@ window.__fcPromise = (async function (T) {
   var billPdf = "https://www.govinfo.gov/content/pkg/BILLS-119hr1enr/pdf/BILLS-119hr1enr.pdf";
   ok(T.billDocument("119-hr-1", billPdf) && !T.billDocument("119-hr-2", billPdf) &&
     !T.billDocument("119-hr-1", billPdf.replace(".gov/", ".gov.example/")), "bill PDF must match package, bill ID and origin");
-  Object.keys(T.psdCrops).forEach(function (crop) {
+  Object.keys(T.psdCrops).forEach(function (crop, n) {
+    var code = ["US", "BR", "AR"][n], place = ["United States", "Brazil", "Argentina"][n];
     var balance = ["Domestic Consumption", "Exports", "Ending Stocks"].map(function (attr, i) {
-      return { commodity: T.psdCrops[crop], country: "United States", attribute: attr, unit: "1000 MT",
+      return { commodity: T.psdCrops[crop], country: place, attribute: attr, unit: "1000 MT",
         "2024/2025": [80, 20, 10][i], "2025/2026": i === 1 ? null : 10, "2023/2024": 0, "2024": 2 };
     });
-    var ratio = T.psdBalance(balance, crop)[3];
-    ok(ratio["2024/2025"] === 10 && ratio["2025/2026"] == null && ratio["2023/2024"] == null && ratio["2024"] == null,
+    var ratio = T.psdBalance(balance, crop, code)[3];
+    ok(ratio.country === place && ratio["2024/2025"] === 10 && ratio["2025/2026"] == null && ratio["2023/2024"] == null && ratio["2024"] == null,
       crop + " stock/use needs complete, matching marketing years and positive total use");
+    ok(T.psdBalance(balance, crop, ["BR", "AR", "US"][n]) === balance && T.psdBalance(balance, crop, "00") === balance, "no ratio under another country's name, none for the world");
     balance[0].unit = "MT";
-    ok(T.psdBalance(balance, crop) === balance, "no mixed-unit ratio for " + crop);
+    ok(T.psdBalance(balance, crop, code) === balance, "no mixed-unit ratio for " + crop);
   });
   ok(T.fxPair(T.policyCurrency("germany")) === "EURUSD" && T.fxPair("JPY") === "USDJPY" && !T.fxPair("SOFR"),
     "policy to FX uses the selected currency, never a rate index");
