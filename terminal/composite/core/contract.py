@@ -325,6 +325,15 @@ COLUMNS["tic_foreign_holders"] = {
     "st_net_bn": ("usd_bn", "change in short-term holdings in the month, Treasury's estimate of net purchases"),
     "lt_holdings_bn": ("usd_bn", "long-term Treasuries held at the end of the month"),
 }
+COLUMNS["fx_carry"] = {
+    "carry": ("pct", "a year, long the currency against the dollar: -(F - S) / F (dollars per unit) or +(F - S) / F (units per dollar) x 360 or 365 / days"),
+    "low": ("pct", "a year, lower bound of the middle half of the trades"), "high": ("pct", "a year, upper bound of the middle half of the trades"),
+    "ois_carry": ("pct", "a year, the same formula on the forward covered interest parity gives from the two overnight index swap rates of the term"),
+    "gap_bp": ("bp", "carry - OIS-implied carry"),
+    "spot": ("ratio", "the median trade's spot, in the pair's own quote"), "forward": ("ratio", "the median trade's forward, in the pair's own quote"),
+    "days": ("days", "from the pair's spot date to the forward's date, median trade"),
+    "trades": ("count", "distinct trades of the term"),
+}
 _COT_POSITION = {
     "net": ("count", "long - short contracts of the group, spread positions in neither side"),
     "pct_oi": ("pct", "net contracts / open interest x 100"),

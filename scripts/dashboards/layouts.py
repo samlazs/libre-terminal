@@ -473,7 +473,7 @@ DASHBOARDS = [
           auto=["currency/reference_rates", "currency/snapshots", "currency/search"]),
         T("Forwards, Vol & Positioning", rows=[[W("cftc/cot_index", 40, 16, params={"asset_class": "currencies"}, title="Positioning: currencies (COT index, high = long the named currency)")]],
           auto=["cftc/fx_forward_curve", "cftc/fx_forward_points", "cftc/fx_implied_vol", "cftc/fx_forward_trades", "cftc/fx_option_trades",
-                X("tff_positions", 40, 14, group="fx"), X("cot_history", 40, 18, code="099741")]),
+                X("tff_positions", 40, 14, group="fx"), X("cot_history", 40, 18, code="099741"), X("fx_carry", 40, 14)]),
     ], more=["currency/*"]),
 
     # ============================================================ COMMODITIES

@@ -634,6 +634,7 @@ def widgets():
     out.extend(_treasury_supply())
     out.extend(_cot())
     out.extend(_tips_ops())
+    out.extend(_fx_carry())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -884,6 +885,35 @@ def _tips_ops():
            "Wednesdays. Daily operations are flows, H.4.1 figures are amounts outstanding.",
            "chart", "/x/fed_operations", [_p("view", "Show", "repo", "Repo by collateral, reverse repo, or weekly H.4.1 balances.", typ="tabs", options=to.OPS_VIEW_OPTIONS)],
            "Rates", ["NY Fed", "FRED"], w=40, h=16, raw=True, refetch=900000, dynamicSource=True, strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _fx_carry():
+    """Annualized FX forward carry: composite/markets/fx_carry.py."""
+    from composite.markets import fx_carry as fc      # imported late: the module imports composite
+    pct = {"decimalPlaces": 2, "suffix": "%"}
+    return [
+        _w("x_fx_carry", "FX forward carry vs the dollar (annualized)", "What holding each currency through a 1- or 3-month forward earns or costs a year against the "
+           "U.S. dollar if spot does not move, from forwards reported to the U.S. swap data repository over five weekdays, each set against spot at its own minute. "
+           "Beside it, the carry that overnight index swaps of the same term imply. Medians of reported trades, not dealer quotes.",
+           "table", "/x/fx_carry", [_p("tenor", "Term", "3M", "Forward term.", typ="tabs", options=fc.TENOR_OPTIONS)],
+           "Currencies", ["CFTC", "Yahoo Finance"], w=40, h=14, refetch=3600000, strip=[{"param": "tenor", "kind": "param"}],
+           titleParam="tenor", titlePrefix="FX forward carry vs the dollar (annualized): ", cols=[
+               _col("name", "Currency", "text", "Currency held against the U.S. dollar.", pinned="left"),
+               _col("currency", "Code", "text", "Currency code.", hide=True),
+               _col("pair", "Pair", "text", "The market's quote: EUR/USD is dollars per euro, USD/JPY yen per dollar."),
+               _col("carry", "Carry /yr", tip="Long the currency through the forward, spot unchanged, percent a year. Positive earns, negative costs.", renderFn="greenRed", signed=True, **pct),
+               _col("low", "Low", tip="Lower bound of the middle half of the trades.", signed=True, **pct),
+               _col("high", "High", tip="Upper bound of the middle half of the trades.", signed=True, **pct),
+               _col("ois_carry", "OIS-Implied", tip="The carry two overnight index swaps of the same term imply (covered interest parity). Blank without a swap of the term.", signed=True, **pct),
+               _col("gap_bp", "Gap (bp)", tip="Carry minus OIS-implied carry.", decimalPlaces=0, signed=True, unit="bp"),
+               _col("spot", "Spot", tip="Spot at the minute of the median trade, in the pair's own quote.", decimalPlaces=5, unit="row"),
+               _col("forward", "Forward", tip="The median trade's forward rate, in the pair's own quote.", decimalPlaces=5, unit="row"),
+               _col("days", "Days", tip="From the pair's spot date to the forward's date.", formatterFn="int", unit="count"),
+               _col("basis", "Day Count", "text", "Year used to annualize."),
+               _col("trades", "Trades", tip="Distinct trades of the term over five weekdays. Fewer than 3: figures left blank.", formatterFn="int", unit="count"),
+               _col("trade_date", "Last Trade", "date", "Day of the newest trade used."),
+           ]),
     ]
 
 

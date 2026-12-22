@@ -443,6 +443,10 @@ COT_VIEWS = {v: ("composite.rates.cot_engine", v) for v in ("tff_positions", "di
 LATE_VIEWS.update(COT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in COT_VIEWS.items()})
 
+# Annualized FX forward carry against the dollar (composite/markets/fx_carry.py)
+LATE_VIEWS["fx_carry"] = ("composite.markets.fx_carry", "fx_carry")
+ROUTES["fx_carry"] = _late(*LATE_VIEWS["fx_carry"])
+
 # SOFR and ESTR OIS curves as rows (composite/rates/ois.py): CFTC swap-repository prints, imported late like the above
 OIS_VIEWS = {"ois_curves": ("composite.rates.ois", "ois_curves")}
 LATE_VIEWS.update(OIS_VIEWS)
