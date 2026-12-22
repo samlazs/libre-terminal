@@ -169,7 +169,7 @@ DASHBOARDS = [
         # the week ahead: earnings first (full width, by date), then dividends, splits and IPOs
         T("Corporate", rows=[[W("x:earnings_calendar", 40, 22, title="Earnings calendar", **EARN_CAL)]],
           auto=["equity/calendar/dividend", "equity/calendar/splits", "equity/calendar/ipo", "nasdaq/markets/upcoming", "equity/calendar/*",
-                "equity/discovery/latest_financial_reports", "equity/discovery/filings"]),
+                "equity/discovery/latest_financial_reports", "equity/discovery/filings", X("offerings", 40, 18)]),
     ]),
 
     # ============================================================ EQUITIES
@@ -734,7 +734,7 @@ DASHBOARDS = [
             [W("sec/latest_financial_reports", 20, 14), W("sec/filing_headers", 20, 14)],
             [W("sec/filing_viewer_app", 40, 24)],
             [W("sec/exhibit", 20, 16), W("sec/htm_file", 20, 16)],
-        ], auto=[W("sec/section_markdown", 40, 16, wid="sec_disclosures_sec_obb"), "https://www.sec.gov/edgar/search/"]),
+        ], auto=[W("sec/section_markdown", 40, 16, wid="sec_disclosures_sec_obb"), "https://www.sec.gov/edgar/search/", X("late_filings", 40, 16)]),
         T("Enforcement & Advisers", auto=["sec/rss_litigation", "regulators/sec/rss_litigation", "sec/adviser_*"], groups=[]),
     ], groups=[SYMBOL], more=["sec/*", "regulators/*"]),
     D("factors", "Factors & Styles", "funds",          # review G2: beside indices and ETFs, not under News & Research

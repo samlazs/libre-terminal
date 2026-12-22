@@ -637,7 +637,7 @@ _SLOW_VIEWS = ("global_yields", "country_monitor", "policy_path", "yield_curves"
                "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders", "bdc_soi",
                "bank_ndfi_mix", "bank_securitizations", "segments", "segment_chart",
-               "filer_13f", "holders_13f", "form_144")
+               "filer_13f", "holders_13f", "form_144", "offerings", "late_filings")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices", "mbs_pricer")
 ROUTE_BUDGETS = {

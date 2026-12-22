@@ -513,6 +513,12 @@ SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys
 LATE_VIEWS.update(SEC_EVENT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SEC_EVENT_VIEWS.items()})
 
+# Registered offerings (424B5, 424B2) and late-filing notices (NT 10-K, NT 10-Q) from EDGAR full-text search (composite/equity/offerings.py)
+OFFERING_VIEWS = {v: ("composite.equity.offerings", v) for v in ("offerings", "late_filings")}
+LATE_VIEWS.update(OFFERING_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in OFFERING_VIEWS.items()})
+_contract.COLUMNS["late_filings"] = {"days": ("days", "calendar days from the notice to the report, or to today while no report is found")}
+
 # Structured credit (composite/credit/): holders, dealer positions, ABS-15G pipeline, pool pricer, bank NDFI and RC-S exposure
 from .credit import VIEWS as CREDIT_VIEWS  # noqa: E402
 LATE_VIEWS.update(CREDIT_VIEWS)

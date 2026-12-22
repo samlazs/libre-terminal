@@ -82,6 +82,7 @@ def _yld(field, name, tip):
 CLICK_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "symbol", "valueField": "symbol"}}}
 CLICK_TICKER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "symbol", "valueField": "ticker"}}}
 OPEN_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "__open", "valueField": "symbol"}}}
+OPEN_TICKER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "__open", "valueField": "ticker"}}}
 CLICK_COUNTRY ={"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "country", "valueField": "key"}}}
 CLICK_REPORT = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "report", "valueField": "date"}}}
 # which earnings report the scorecard and the release show: the latest, or one picked from the company's own list
@@ -666,6 +667,7 @@ def widgets():
     out.extend(_segments())
     out.extend(_form_13f())
     out.extend(_sec_events())
+    out.extend(_offerings())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
@@ -1194,6 +1196,45 @@ def _form_13f():
                  _col("calls_mn", "Calls (mn)", tip="Shares under call options reported, millions.", decimalPlaces=1, unit="count"),
                  _col("puts_mn", "Puts (mn)", tip="Shares under put options reported, millions.", decimalPlaces=1, unit="count"),
                  _col("put_call", "Put/call", tip="Puts / calls, in underlying shares.", decimalPlaces=2, unit="ratio")]),
+    ]
+
+
+def _offerings():
+    """Prospectus supplements and late-filing notices from EDGAR full-text search (composite/equity/offerings.py)."""
+    from composite.equity import offerings as of        # imported late: the module imports composite
+    link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")
+    return [
+        _w("x_offerings", "Registered offerings (424B5, 424B2)", "Prospectus supplements filed with the SEC in the last days: shares, corporate debt, "
+           "asset-backed deals and structured notes, each under its own type. The type and the securities are read from the cover page of each filing. "
+           "A filing is an offer, not a completed sale. Some 2,000 structured notes a week are left out unless picked.",
+           "table", "/x/offerings",
+           [_p("kind", "Type", "offers", "Which offerings to list.", options=[{"label": n, "value": k} for k, n in of.KINDS.items()]),
+            _p("days", "Days", "7", "How many days back.", options=[{"label": f"{d} days", "value": d} for d in of.DAY_OPTIONS])],
+           "Calendars", ["SEC EDGAR"], w=40, h=18, refetch=1800000, strip=[{"param": "kind", "kind": "param"}, {"param": "days", "kind": "param"}],
+           cols=[_col("filing_date", "Filed", "dateString", "Day the prospectus supplement was filed.", pinned="left"),
+                 _col("ticker", "Ticker", "text", "A ticker of the issuer or its parent; blank when EDGAR lists none.", **OPEN_TICKER),
+                 _col("issuer", "Issuer", "text", "The registrants, as EDGAR names them."),
+                 _col("type", "Type", "text", "Equity, Preferred, Debt, Convertible debt, Asset-backed or Structured notes."),
+                 _col("security", "Securities offered", "text", "As printed on the cover page. A preliminary prospectus can leave amounts and rates blank."),
+                 _col("method", "Method", "text", "At the market: sold over time at market prices. Sale by holders: the company receives nothing from their part."),
+                 _col("stage", "Stage", "text", "Preliminary (terms not set yet) or Final."),
+                 _col("form", "Form", "text"), link]),
+        _w("x_late_filings", "Late-filing notices (NT 10-K, NT 10-Q)", "Companies that told the SEC an annual or quarterly report will be late, and the report filed since "
+           "for the same period. Days run from the notice to the report, or to today while none is found. The list does not say whether a company is within "
+           "the extra time the rule gives.",
+           "table", "/x/late_filings",
+           [_p("days", "Window", "30", "Notices filed in the last days.", options=[{"label": f"{d} days", "value": d} for d in of.LATE_DAYS]),
+            _p("show", "Show", "all", "All notices, or by whether a report followed.", options=[{"label": n, "value": k} for k, n in of.LATE_SHOW.items()])],
+           "Filings", ["SEC EDGAR"], w=40, h=16, refetch=3600000, strip=[{"param": "days", "kind": "param"}, {"param": "show", "kind": "param"}],
+           cols=[_col("filing_date", "Notice filed", "dateString", "Day the notice was filed.", pinned="left"),
+                 _col("ticker", "Ticker", "text", "Blank when EDGAR lists none.", **CLICK_TICKER), _col("company", "Company", "text"),
+                 _col("form", "Form", "text", "NT 10-K: annual report. NT 10-Q: quarterly report."),
+                 _col("period", "Period end", "dateString", "End of the period the late report covers, as the notice names it."),
+                 _col("status", "Status", "text", "Whether a report for that period is in EDGAR's index."),
+                 _col("days", "Days", tip="Calendar days from the notice to the report, or to today while none is found.", formatterFn="int", unit="count"),
+                 _col("report_date", "Report filed", "dateString", "Day the report was filed."),
+                 _col("report_url", "Report", "text", "The report on SEC EDGAR.", linkLabel="Report"),
+                 dict(link, headerName="Notice"), _col("note", "Note", "text")]),
     ]
 
 
