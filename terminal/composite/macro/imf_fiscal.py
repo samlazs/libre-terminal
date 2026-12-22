@@ -226,7 +226,7 @@ def imf_fiscal(country=DEFAULT, view="debt", range="10Y", **_):
     if split:
         notes.append(f"Fiscal years, actual on this chart: {', '.join(split)}.")
     if unsaid:
-        notes.append(f"The IMF does not name the latest actual year of {_names(unsaid)}: dashed from {updated.year}.")
+        notes.append(f"The IMF does not name the latest actual year of {_names(unsaid)}: figures from {updated.year} on count as projections.")
     flat = [i for i in shown if data[view][i]["points"][-1][0] <= last[i]]
     if flat:
         notes.append(f"No projections in this edition for {_names(flat)}.")

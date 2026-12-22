@@ -213,23 +213,23 @@ refused("bis_eer", {"country": "united_states,atlantis"}, "input")
 c.reset_runtime_caches()
 with patch.object(c, "CACHE_DIR", make_tmp_dir()), serve(eer(EER, pad=False)) as rec:
     calls = []
-    for age in (0, 61, 601):                     # seconds since the short file came
+    for age in (0, 599, 601):                     # seconds since the short file came
         if age:
             key = ("disk", "bis_eer_real")
-            c._cache[key] = (c._cache[key][0] - (age - 61 * (age > 61)), c._cache[key][1])
+            c._cache[key] = (c._cache[key][0] - (age - 599 * (age > 599)), c._cache[key][1])
         c.dispatch("bis_eer", {})
         calls.append(rec.calls)
-    check(calls == [1, 1, 2], f"a short file is asked again after ten minutes, not after one (requests: {calls})")
+    check(calls == [1, 1, 2], f"a short file is asked again after ten minutes, not before (requests: {calls})")
 c.reset_runtime_caches()
 with patch.object(c, "CACHE_DIR", make_tmp_dir()), serve(cut) as rec:
     calls = []
-    for age in (0, 61, 601):                     # seconds since the short file came
+    for age in (0, 599, 601):                     # seconds since the short file came
         if age:
             key = ("disk", "bis_property")
-            c._cache[key] = (c._cache[key][0] - (age - 61 * (age > 61)), c._cache[key][1])
+            c._cache[key] = (c._cache[key][0] - (age - 599 * (age > 599)), c._cache[key][1])
         c.dispatch("bis_credit_cycle", {"view": "property", "country": "germany"})
         calls.append(rec.calls)
-    check(calls == [1, 1, 2], f"a short file is asked again after ten minutes, not after one (requests: {calls})")
+    check(calls == [1, 1, 2], f"a short file is asked again after ten minutes, not before (requests: {calls})")
 
 # ---- wiring
 widgets = xwidgets.widgets()

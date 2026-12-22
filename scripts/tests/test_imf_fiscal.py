@@ -124,19 +124,19 @@ mixed, _, _ = ask({"country": "japan,venezuela"}, weo())
 check(mixed["notes"][0] == "The IMF publishes no gross debt for Venezuela." and mixed["status"] == "ok", "an economy the IMF does not cover")
 fails({"country": "yemen"}, weo(), "not_covered", "no debt figure for the only economy asked")
 unsaid, _, _ = ask({"country": "germany"}, weo({**DATA, ("DEU", "debt"): ("", DATA["DEU", "debt"][1])}))
-check(unsaid["notes"] == ["The IMF does not name the latest actual year of Germany: dashed from 2026."] and unsaid["data"][0]["x"] == [2024, 2025], "no label")
+check(unsaid["notes"] == ["The IMF does not name the latest actual year of Germany: figures from 2026 on count as projections."] and unsaid["data"][0]["x"] == [2024, 2025], "no label")
 short, _, saved = ask({"country": "united_states"}, weo(pad=False))
 check(short["status"] == "partial" and saved == 0 and len(short["data"]) == 2, "a file cut short is partial and not kept on disk")
 c.reset_runtime_caches()
 with patch.object(c, "CACHE_DIR", make_tmp_dir()), serve({ROUTE: weo(pad=False)}) as rec:
     calls = []
-    for age in (0, 61, 601):                     # seconds since the short file came
+    for age in (0, 599, 601):                     # seconds since the short file came
         if age:
             key = ("disk", "imf_fiscal")
-            c._cache[key] = (c._cache[key][0] - (age - 61 * (age > 61)), c._cache[key][1])
+            c._cache[key] = (c._cache[key][0] - (age - 599 * (age > 599)), c._cache[key][1])
         c.dispatch("imf_fiscal", {"country": "united_states"})
         calls.append(rec.calls)
-    check(calls == [1, 1, 2], f"a short file is asked again after ten minutes, not after one (requests: {calls})")
+    check(calls == [1, 1, 2], f"a short file is asked again after ten minutes, not before (requests: {calls})")
 fails({"country": "canada"}, weo(pad=False), "upstream", "a country missing from a short file is the file's fault")
 many, _, _ = ask({"country": ",".join(list(imf.ECONOMIES)[:10])}, weo())
 check(len(many["summary"]) == 8 and "left out: Antigua and Barbuda, Australia." in " ".join(many["notes"]), "at most eight lines, the rest named")
