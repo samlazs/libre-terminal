@@ -192,6 +192,8 @@ window.__fcPromise = (async function (T) {
   var vrows = [2025, 2024, 2023, 2022].map(function (y, i) { return { year: y, commodity: "Potatoes", location: "United States", end_use: "Fresh", "Production (Million pounds)": 9755.8 - i, "Imports (Million pounds)": 1065 + i }; });
   var vhost = document.createElement("div"); T.table(vhost, { data: vrows, colDefs: vdefs });
   ok(/Production/.test(vhost.textContent) && /9,755\.80/.test(vhost.textContent) && /1,065/.test(vhost.textContent), "a year alone is no data: the figures open with it");
+  var ohost = document.createElement("div"); T.table(ohost, { data: vrows.map(function (r, i) { return { year: r.year, commodity: "Artichokes", location: ["Algeria", "Chile", "Egypt", "Peru"][i], "Production (Million hundredweight)": 2.5 + i }; }), colDefs: vdefs });
+  ok(/Production/.test(ohost.querySelector("thead").textContent) && /Algeria/.test(ohost.textContent), "a single figure opens too (world production): " + ohost.querySelector("thead").textContent);
   var shead = document.createElement("div");
   T.table(shead, { data: [1, 2, 3, 4, 5].map(function (i) { return { item: "Item " + i, "Survey year": "2025", "Small Farms": i, "All Farms": 9 + i }; }), colDefs: fdefs, spec: { mixed: true } });
   ok(/Survey year/.test(shead.querySelector("thead").textContent), "the year of a survey shows although every row has the same");

@@ -34,7 +34,7 @@ async def fetch_text(path: str, product: str, read) -> str:
     content = await ers_client.afetch_ers_file(path, product=product)
     try:
         return read(content)
-    except (OpenBBError, zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as e:
+    except (OpenBBError, zipfile.BadZipFile, zlib.error, csv.Error, ValueError, EOFError, RuntimeError) as e:
         with ers_client.get_cache() as cache:
             cache.delete(f"file:{path}")
         raise e if isinstance(e, OpenBBError) else OpenBBError("USDA's file arrived damaged. Try again in a few minutes.") from e

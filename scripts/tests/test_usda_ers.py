@@ -89,6 +89,7 @@ def outage(fetcher, params, bad, good):
 
 good = zipped({"vegetables-pulses-data.csv": VEG * 50})
 for what, bad, words in (("a page", b"<html>maintenance</html>", "damaged"), ("a cut archive", good[:len(good) // 2], "damaged"),
+                         ("an archive without its beginning", good[40:], "damaged"),
                          ("another name", zipped({"other.csv": VEG}), "renamed")):
     said, rows = outage(F, {"table": "Table34_Pumpkins"}, bad, good)
     check(words in said and "Zip" not in said and rows, f"{what}: {said}")
