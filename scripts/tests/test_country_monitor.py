@@ -3,8 +3,10 @@ failed source makes the answer partial, names the source, and is held at most a 
 Japan; the IMF consumer-price source fails in the second run."""
 
 import contextlib
+import datetime as dt
+from unittest.mock import patch
 
-from _common import check, done
+from _common import check, check_as_of, done, make_tmp_dir
 
 import composite as C
 import composite.macro.views as V
@@ -26,16 +28,17 @@ GY = [{"key": "united_states", "m3": 3.70, "y10": 4.40, "as_of": "2026-11-21", "
 
 
 @contextlib.contextmanager
-def sources(imf_down=False):
+def sources(imf_down=False, today="2026-11-22"):
     def imf(keys, start):
         if imf_down:
             raise C.CompositeError("IMF did not answer in time.", kind="timeout")
         return CPI
-    names = ("_oecd_all", "_imf_cpi", "_policy_series", "global_yields")
+    names = ("_oecd_all", "_imf_cpi", "_policy_series", "global_yields", "_today")
     saved, monitor = {k: getattr(C, k) for k in names}, V.MONITOR
     C._oecd_all = lambda path, start: GDP if path.endswith("real") else UNE
     C._imf_cpi, C._policy_series = imf, (lambda: POL)
     C.global_yields = lambda **_: {"results": GY}
+    C._today = lambda: dt.date.fromisoformat(today)
     V.MONITOR = ["united_states", "germany", "japan"]
     try:
         yield
@@ -140,5 +143,49 @@ with sources():
         check(round(rows["germany"]["gdp_yoy"], 6) == 0.02, "same calendar quarter despite gaps and differing days")
     finally:
         GDP = old_gdp
+
+# ---- an old figure is named although the answer is dated by a fresh yield: hand-counted days after the period's end
+fresh()
+with sources():
+    out = C.dispatch("country_monitor", {})
+check(out["convention"] == "Newest figures: real GDP 2026 Q3, consumer prices 2026-10, unemployment 2026-10, policy rate 2026-11-19, yields 2026-11-21; "
+      "each row has its own periods. Unemployment is seasonally adjusted.", f"the newest period of each indicator ({out['convention']})")
+for today, want in (("2026-12-14", []),                                                     # 30 September + 75 days, 31 October + 44, 12 November + 32
+                    ("2026-12-15", ["Older consumer prices: Japan 2026-09", "Older unemployment: Germany 2026-09"]),
+                    ("2026-12-16", ["Older consumer prices: Japan 2026-09", "Older unemployment: Germany 2026-09", "Older policy rate: Japan 2026-10-31"])):
+    fresh()
+    with sources(today=today):
+        out = C.dispatch("country_monitor", {})
+    check((out.get("notes") or []) == want and out["status"] == "ok", f"{today}: {out.get('notes')}")
+    check_as_of("country_monitor", out, "2026-11-21", "dated by the newest yield, the older figures named")
+for today, want in (("2027-03-14", False), ("2027-03-15", True)):                           # 30 September + 165 and + 166 days
+    fresh()
+    with sources(today=today):
+        notes = C.dispatch("country_monitor", {})["notes"]
+    check(("Older real GDP: United States 2026 Q3, Germany 2026 Q3, Japan 2026 Q3" in notes) is want, f"{today}: {notes}")
+check([V._period_end(p).isoformat() for p in ("2026 Q4", "2026 Q1", "2024-02", "2026-12", "2026-10-29")]
+      == ["2026-12-31", "2026-03-31", "2024-02-29", "2026-12-31", "2026-10-29"], "the last day of a quarter, a month and a day")
+
+# ---- what Global Yields says of its whole answer: a substitute curve, a saved copy
+fresh()
+with sources():
+    C.global_yields = lambda **_: {"results": GY, "fallback": C.FALLBACK_US_CURVE}
+    check(C.dispatch("country_monitor", {}).get("fallback") == C.FALLBACK_US_CURVE, "a substitute U.S. curve is said here too")
+    fresh()
+    saved_at = dt.datetime(2026, 11, 19, 12).timestamp()
+    C.global_yields = lambda **_: C.cached(("test_yields",), 900, lambda: (C._note_stale_ts(saved_at), {"results": GY})[1])
+    out = C.dispatch("country_monitor", {})
+    check(out["status"] == "stale" and "2026-11-19" in str(out.get("stale")), f"yields from a saved copy: {out['status']} {out.get('stale')}")
+
+# ---- the OECD is asked for the seasonally adjusted rate, kept apart from an unadjusted file saved earlier
+asked = []
+fresh()
+with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "api", lambda _b, path, **kw: asked.append((path, kw.get("seasonal_adjustment")))
+                                                                or [{"country": "Japan", "date": "2026-10-01", "value": 0.024}]):
+    for path in ("economy/unemployment", "economy/gdp/real"):
+        V._oecd_all(path, "2024-01-01")
+    kept = sorted(p.stem for p in C.CACHE_DIR.glob("*.json"))
+check(asked == [("economy/unemployment", "true"), ("economy/gdp/real", None)] and kept == ["oecd_economy_gdp_real_2024", "oecd_economy_unemployment_sa_2024"], f"{asked} {kept}")
+fresh()
 
 done("test_country_monitor")

@@ -104,7 +104,7 @@ check(round(us["cpi_yoy"], 6) == 0.031 and round(us["gdp_yoy"], 6) == 0.02 and u
       "growth and inflation as fractions, policy and yields in percent, slope in bp: each as declared")
 check([K.column_unit("country_monitor", c)[0] for c in ("gdp_yoy", "cpi_yoy", "unemp", "policy", "m3", "y10", "slope")]
       == ["fraction", "fraction", "fraction", "pct", "pct", "pct", "bp"], "country monitor: unit per column")
-check(us["unemp_series"] == "OECD DF_IALFS_UNE_M: United States, monthly, not seasonally adjusted, all persons 15+"
+check(us["unemp_series"] == "OECD DF_IALFS_UNE_M: United States, monthly, seasonally adjusted, all persons 15+"
       and jp["unemp_series"].startswith("OECD DF_IALFS_UNE_M: Japan,"), f"unemployment series id per row ({us.get('unemp_series')})")
 check(us["unemp_m"] == "2026-10" and us["unemp_vintage"] == "2026-12-07" and jp["unemp_vintage"] == "2026-12-07",
       "unemployment month and the vintage (day the series was retrieved) per row")

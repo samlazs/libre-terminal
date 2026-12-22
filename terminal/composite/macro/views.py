@@ -312,11 +312,17 @@ def _imf_key(name, code, asked):
     return None
 
 
+# Asked of the OECD beyond countries and dates: unemployment seasonally adjusted, the rate statistical offices headline
+OECD_OPTIONS = {"economy/unemployment": {"seasonal_adjustment": "true"}}
+
+
 def _oecd_all(path, start):
     """One OECD request for every country (kept 12 hours on disk): {oecd country name: [[date, value], ...]}, plus
     "_retrieved": the day the request was answered (the vintage of these figures)."""
+    options = OECD_OPTIONS.get(path, {})
+
     def run():
-        rows = C.api(C.V5, path, provider="oecd", country="all", start_date=start, end_date=dt.date.today().isoformat())
+        rows = C.api(C.V5, path, provider="oecd", country="all", start_date=start, end_date=dt.date.today().isoformat(), **options)
         out = {}
         for r in rows or []:
             try:
@@ -331,7 +337,7 @@ def _oecd_all(path, start):
             raise C.CompositeError("OECD returned no data.")
         out["_retrieved"] = dt.date.today().isoformat()
         return out
-    return C.cached_disk("oecd_" + path.replace("/", "_") + "_" + start[:4], 12 * 3600, run)
+    return C.cached_disk("oecd_" + path.replace("/", "_") + ("_sa" if options else "") + "_" + start[:4], 12 * 3600, run)
 
 
 def _oecd_name(series, key):
@@ -344,8 +350,42 @@ def _oecd_for(series, key):
     return series.get(_oecd_name(series, key)) or []
 
 
-# what /economy/unemployment (provider oecd) asks for with no options: the OECD's monthly unemployment-rate dataflow
-UNEMP_SERIES = "OECD DF_IALFS_UNE_M: {}, monthly, not seasonally adjusted, all persons 15+"
+# what /economy/unemployment (provider oecd) asks for with OECD_OPTIONS: the OECD's monthly unemployment-rate dataflow
+UNEMP_SERIES = "OECD DF_IALFS_UNE_M: {}, monthly, seasonally adjusted, all persons 15+"
+
+# period column -> (indicator, days after the end of its period from which the figure is old). A quarter's growth is out within
+# about ten weeks and the next quarter's two to five months after it; the slowest offices publish a month's prices or jobs within
+# seven weeks. The yields' age is judged by Global Yields.
+INDICATORS = {"gdp_q": ("real GDP", 165), "cpi_m": ("consumer prices", 75), "unemp_m": ("unemployment", 75), "policy_d": ("policy rate", 45)}
+
+
+def _period_end(period):
+    """The last day of a period written 2026 Q3, 2026-10 or 2026-10-29."""
+    if "Q" in period:
+        year, month = int(period[:4]), 3 * int(period[-1])
+    elif len(period) == 7:
+        year, month = int(period[:4]), int(period[5:])
+    else:
+        return dt.date.fromisoformat(period[:10])
+    return dt.date(year + month // 12, month % 12 + 1, 1) - dt.timedelta(days=1)
+
+
+def _old_figures(rows):
+    """One note per indicator naming the countries whose latest figure is old: the answer is dated by its newest figure, which
+    is a yield or a policy rate and says nothing about growth, prices or jobs."""
+    today, notes = C._today(), []
+    for field, (what, days) in INDICATORS.items():
+        old = [f"{r['country']} {r[field]}" for r in rows if r.get(field) and (today - _period_end(r[field])).days > days]
+        if old:
+            notes.append(f"Older {what}: {', '.join(old)}")
+    return notes
+
+
+def _newest_figures(rows):
+    """The newest period of each indicator, for the line under the table."""
+    parts = [f"{what} {max(r[field] for r in rows if r.get(field))}" for field, what in
+             [(f, w) for f, (w, _) in INDICATORS.items()] + [("rates_as_of", "yields")] if any(r.get(field) for r in rows)]
+    return f"Newest figures: {', '.join(parts)}; each row has its own periods. " if parts else ""
 
 
 def country_monitor(**_):
@@ -356,7 +396,8 @@ def country_monitor(**_):
                     for p, label in (("economy/gdp/real", "OECD real GDP"), ("economy/unemployment", "OECD unemployment")))
         cpi = C._safe(C._imf_cpi, MONITOR, start, missing="IMF consumer prices") or {}
         pol = C._safe(C._policy_series, missing="policy rates (BIS)") or {}
-        gy = {r["key"]: r for r in (C._safe(C.global_yields, missing="3-month and 10-year rates") or {}).get("results", [])}
+        yields = C._safe(C.global_yields, missing="3-month and 10-year rates") or {}
+        gy = {r["key"]: r for r in yields.get("results", [])}
         rows, late, banks, dates = [], [], [], []                    # dates: every data point shown, for the answer's as_of
         for k in MONITOR:
             label, _, _, iso = C.COUNTRIES.get(k, (k.replace("_", " ").title(), None, None, None))
@@ -403,7 +444,11 @@ def country_monitor(**_):
             rows.append(row)
         newest = C.newest_date(str(d) for d in dates if d)
         others = [s for s in C.static_sources("country_monitor") if s not in (C.BIS_SOURCE, C.FED_SOURCE, C.ECB_SOURCE)]
-        return {"results": rows, "sources": others + C.policy_sources(pol.get("__meta__"), banks), **({"notes": ["Older 3-month and 10-year rates: " + ", ".join(late)]} if late else {}), **({"as_of": newest} if newest else {"as_of_na": "No country figure answered just now."})}
+        notes = (["Older 3-month and 10-year rates: " + ", ".join(late)] if late else []) + _old_figures(rows)
+        return {"results": rows, "sources": others + C.policy_sources(pol.get("__meta__"), banks),
+                "convention": _newest_figures(rows) + "Unemployment is seasonally adjusted.",
+                **({"notes": notes} if notes else {}), **({"fallback": yields["fallback"]} if yields.get("fallback") else {}),
+                **({"as_of": newest} if newest else {"as_of_na": "No country figure answered just now."})}
     return C.cached(("country_monitor",), 1800, run)
 
 

@@ -206,7 +206,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
     "country_monitor": {
         "gdp_yoy": ("fraction", "real GDP, quarter against the same quarter a year earlier (OECD)"),
         "cpi_yoy": ("fraction", "consumer prices, twelve-month change (IMF; euro area HICP)"),
-        "unemp": ("fraction", "unemployment rate as a fraction of the labour force (OECD harmonised, monthly, not seasonally adjusted)"),
+        "unemp": ("fraction", "unemployment rate as a fraction of the labour force (OECD harmonised, monthly, seasonally adjusted)"),
         "policy": ("pct", _POLICY), "m3": ("pct", "3-month bill yield, else 3-month interbank rate"),
         "y10": ("pct", "10-year government bond yield"), "slope": ("bp", "10-year minus 3-month bill yield"),
         "gdp_q": ("date", "quarter of the latest GDP level"), "cpi_m": ("date", "month of the latest CPI figure"),

@@ -547,7 +547,7 @@ def widgets():
            cols=[_col("country", "Country", "text", "Click a country to load it in the country widgets on this dashboard.", pinned="left", **CLICK_COUNTRY),
                  _pct("gdp_yoy", "GDP y/y", "Real GDP, change against the same quarter a year earlier (OECD).", heat=False), _col("gdp_q", "Quarter", "text"),
                  _pct("cpi_yoy", "CPI y/y", "Consumer prices, change over twelve months (IMF; euro area HICP).", heat=False), _col("cpi_m", "Month", "text"),
-                 _pct("unemp", "Unemployment", "Unemployment rate (OECD, harmonised). Empty where the OECD has no monthly series.", heat=False), _col("unemp_m", "Month ", "text"),
+                 _pct("unemp", "Unemployment", "Unemployment rate, seasonally adjusted (OECD, harmonised). Empty where the OECD has no monthly series.", heat=False), _col("unemp_m", "Month ", "text"),
                  _col("unemp_series", "Unemp. series", "text", "The OECD series the unemployment figure comes from (dataset, country, frequency, adjustment).", hide=True),
                  _col("unemp_vintage", "Unemp. vintage", "text", "Day the OECD series was retrieved: the release the unemployment figure is from.", hide=True),
                  _yld("policy", "Policy rate", "Central-bank policy rate: the Federal Reserve's from the New York Fed (midpoint of the target range), the ECB's deposit facility rate from the ECB, the others from BIS."), _col("policy_d", "Rate date", "text", "Date of the policy rate shown."),
