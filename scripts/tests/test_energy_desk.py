@@ -2,6 +2,8 @@
 by hand, week 53, missing weeks, the API standing in, faults and wiring."""
 
 import datetime as dt
+import json
+import time
 from unittest.mock import patch
 
 from _common import check, check_as_of, done, make_tmp_dir
@@ -107,7 +109,11 @@ f = e.figures([[d, v] for d, v in long.items()], 1e-3)
 check(f["week"] == "2027-01-01" and abs(f["avg_5y"] - 320) < 1e-9 and abs(f["vs_avg_pct"] - 30) < 1e-9 and abs(f["chg"] - 11) < 1e-9, "week 53 against the usual week 52")
 
 # ---- the table
+check({k: (s.code, s.published) for k, s in e.SERIES.items()} == {
+    "crude": ("WCESTUS1", "(Thousand Barrels)"), "cushing": ("W_EPC0_SAX_YCUOK_MBBL", "(Thousand Barrels)"), "gasoline": ("WGTSTUS1", "(Thousand Barrels)"),
+    "distillate": ("WDISTUS1", "(Thousand Barrels)"), "utilization": ("WPULEUS3", "(Percent)")}, "crude without the reserve, total gasoline, distillate, percent utilization")
 out, calls = ask()
+check(len(out["notes"]) == 1, "nothing missing, nothing said")
 rows = {next(k for k, s in e.SERIES.items() if s.label == r["name"]): r for r in out["results"]}
 check(list(rows) == ["crude", "cushing", "gasoline", "distillate", "utilization"] and calls == 5 and out["status"] == "ok", "five series, one public file each, no key")
 check({k: rows["crude"][k] for k in ("level", "chg", "chg_avg", "avg_5y", "vs_avg", "vs_avg_pct", "low_5y", "high_5y", "vs_1y", "range_5y", "unit", "week_ending")}
@@ -123,11 +129,38 @@ out, _ = ask(dict(old, gasoline={d: v for d, v in stocks().items() if d <= "2026
 check_as_of("oil_scorecard", out, "2026-03-13", "week ending 13 March")
 check(any("Gasoline (2026-03-06)" in n for n in out["notes"]), "a series a week behind is named")
 
+out, _ = ask(files(crude=stocks(drop=("2023-12-15",)), gasoline=stocks(drop=("2026-12-04",)), distillate=stocks() | {"2026-12-18": 0.0}))
+got = out["results"]
+check(got[0]["avg_5y"] is None and got[2]["chg"] is None and any("missing from EIA's figures (Crude oil, commercial, Gasoline)" in n for n in out["notes"]), "a blank comparison is explained")
+check(got[3]["week_ending"] == "2026-12-11" and got[3]["level"] == 399.0, "a stock of zero is no figure")
+
 # ---- a file that does not answer: EIA's API with a key, else a blank row and a partial answer
 out, _ = ask(missing=("cushing",), api=lambda sid: {"pts": [[d, v] for d, v in stocks().items()]} if sid == "PET.W_EPC0_SAX_YCUOK_MBBL.W" else check(False, sid))
 check(out["status"] == "fallback" and out["results"][1]["level"] == 399.0 and any("EIA's API used instead" in n for n in out["notes"]), "the API stands in and it is said")
 out, _ = ask(missing=("cushing",))
 check(out["status"] == "partial" and out["results"][1].get("level") is None and out["results"][0]["level"] == 399.0 and any("Cushing" in n for n in out["notes"]), "no key: blank and named")
+# the API's own cache can hold a much older copy than the one kept from the file: the newer one stays, whichever way the API is late
+def outage(api_pts, api_saved, own=True):
+    """Crude with its file down: the copy kept from the file is 2 hours old, the API's copy api_saved seconds old and the API itself down."""
+    c.reset_runtime_caches()
+    folder, now = make_tmp_dir(), time.time()
+    if own:
+        (folder / "eia_wpsr_crude.json").write_text(json.dumps({"t": now - 7200, "v": sorted([d, v] for d, v in stocks().items())}), encoding="utf-8")
+    (folder / "eia_PET_WCESTUS1_W.json").write_text(json.dumps({"t": now - api_saved, "v": {"pts": sorted([d, v] for d, v in api_pts.items()), "meta": {}}}), encoding="utf-8")
+    routes = {FILE % s.code: k.encode() for k, s in e.SERIES.items() if k != "crude"}
+    with patch.object(c, "CACHE_DIR", folder), patch.object(c, "_eia_key", lambda: "k"), patch.object(c.time, "sleep", lambda _s: None), patch.object(xlrd, "open_workbook", book_of(files())), \
+            serve(routes), no_retry_delays():
+        return c.dispatch("oil_scorecard", {})
+
+
+for what, saved in (("an old copy, the API down", 20 * 86400), ("an answer from before the release", 600)):
+    out = outage(stocks("2026-11-27"), saved)
+    check(out["results"][0]["week_ending"] == "2026-12-11" and out["results"][0]["chg"] == -3.0 and out["status"] == "stale" and "API" not in str(out["notes"]) and "20 days" not in str(out),
+          f"{what}: the newer copy of the file is kept ({out['status']}, {out['results'][0]})")
+out = outage(stocks(), 600, own=False)
+check(out["status"] == "fallback" and out["results"][0]["level"] == 399.0, "a fresh answer of the API still stands in")
+out = outage(stocks("2026-11-27"), 20 * 86400, own=False)
+check(out["status"] == "partial" and out["results"][0].get("level") is None and "20 days" not in str(out), "an old copy alone is not the week's report: blank and named")
 for what, kw in (("another series", {"code": "WCRSTUS1"}), ("another unit", {"unit": "Million Barrels"}), ("no weeks", {"data": {k: {} for k in e.SERIES}})):
     try:
         ask(**kw)

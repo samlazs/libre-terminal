@@ -6,7 +6,9 @@ seasonal charts (views.seasonal_bucket: ISO year and week, a week 53 counted as 
 
 from __future__ import annotations
 
+import contextvars
 import datetime as dt
+import json
 from typing import NamedTuple
 
 import composite as C
@@ -59,21 +61,38 @@ def parse(body, series):
     return sorted([d, v] for d, v in out.items())
 
 
+def _api(sid, since):
+    """The series from EIA's API, only if it answers and reaches the week `since`: the copy its own cache keeps for an outage can be weeks older than the one kept here."""
+    def ask():
+        C._STALE_NOTES.set([])                   # in this copied context only: a copy turned down leaves no note on the answer
+        pts = [p for p in C._eia_one(sid)["pts"] if p[1] > 0]
+        if C._STALE_NOTES.get() or not pts or pts[-1][0] < since:
+            raise C.CompositeError(f"EIA's API has nothing newer for {sid}.")
+        return pts
+    return contextvars.copy_context().run(ask)
+
+
 def points(key):
-    """One series, kept an hour on disk: the public file, else EIA's API."""
-    s = SERIES[key]
+    """One series, kept an hour on disk: the public file, else EIA's API unless it ends before the copy already kept."""
+    s, name = SERIES[key], "eia_wpsr_" + key
+
+    def kept():
+        try:
+            return json.loads((C.CACHE_DIR / f"{name}.json").read_text(encoding="utf-8"))["v"][-1][0]
+        except (OSError, ValueError, KeyError, TypeError, IndexError):
+            return ""
 
     def run():
         try:
             pts = parse(C.fetch(FILES.format(s.code), timeout=12), s)
         except C.CompositeError as e:
             try:
-                pts = C._eia_one(f"PET.{s.code}.W")["pts"]
+                pts = _api(f"PET.{s.code}.W", kept())
             except C.CompositeError:
                 raise e from None                # without a key, or the API down as well: the file's own error
-            C.note_fallback("EIA's API", f"its public file for {s.label.lower()} did not answer")
+            C.note_fallback("EIA's API", f"its public file for {s.label.lower()} could not be read")
         return [p for p in pts if p[0] >= f"{dt.date.today().year - YEARS - 2}-01-01"]
-    return C.cached_disk("eia_wpsr_" + key, 3600, run)
+    return C.cached_disk(name, 3600, run)
 
 
 def figures(pts, scale=1.0):
@@ -130,6 +149,9 @@ def oil_scorecard(**_):
     newest = max(r["week_ending"] for r in rows if r.get("week_ending"))
     late = [f"{r['name']} ({r['week_ending']})" for r in rows if r.get("week_ending") and r["week_ending"] < newest]
     notes = ["Published figures only: no analyst consensus, so a change is not a surprise. Commercial stocks leave out the Strategic Petroleum Reserve; Cushing is part of them."]
+    gaps = [r["name"] for r in rows if r.get("week_ending") and None in (r["chg"], r["chg_avg"], r["avg_5y"], r["vs_1y"])]
+    if gaps:
+        notes.append(f"Blank comparisons: a week they need is missing from EIA's figures ({', '.join(gaps)}).")
     if late:
         notes.append(f"Behind the others, last week published: {', '.join(late)}.")
     return {"results": rows, "as_of": newest, "sources": static_sources(), "notes": notes,
