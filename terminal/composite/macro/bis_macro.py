@@ -19,6 +19,7 @@ import composite as C
 
 URL = "https://stats.bis.org/api/v1/data/{}/{}?format=csv&detail=dataonly"
 TTL = 12 * 3600
+SHORT_TTL = 600                     # a file without one of its usual areas is asked again after 10 minutes, not at every refresh
 MAX_LINES = 8
 
 # BIS reference area -> name: the 64 economies of the broad effective exchange rate basket (the euro area is XM)
@@ -106,6 +107,8 @@ def series(flow, key, dims):
             raise C.CompositeError(f"The BIS service has no data for {flow} right now.", kind="upstream") from None
         raise
     out, today = {}, C._today().isoformat()
+    if not text.endswith("\n"):                               # every BIS file ends its last row: this one was cut inside a number
+        raise bad
     try:
         reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")), strict=True)
         if not {*dims, "TIME_PERIOD", "OBS_VALUE"}.issubset(reader.fieldnames or []):
@@ -302,7 +305,7 @@ def bis_eer(country=EER_DEFAULT, view="real", range="10Y", **_):
     rng = _range(range, C.MONTHLY_RANGES)
     _areas(country, EER_DEFAULT)                              # an unknown country is refused before BIS is asked
     code, kind = EER_VIEWS[view]
-    data = C.cached_disk(f"bis_eer_{view}", TTL, lambda: _whole(series("WS_EER", f"M.{code}.B.", ("REF_AREA",)), "eer"))
+    data = C.cached_disk(f"bis_eer_{view}", TTL, lambda: _whole(series("WS_EER", f"M.{code}.B.", ("REF_AREA",)), "eer"), partial_ttl=SHORT_TTL)
     shown, notes = _covered(data, country, EER_DEFAULT, "eer")
     ends = {AREAS[a]: data[a][-1][0] for a in shown}
     newest, traces, summary = max(ends.values()), [], []
@@ -328,7 +331,8 @@ def _cycle(view):
     """{area: points}, and for real house prices {area: BIS's own year-on-year change}."""
     flow, key, dims = {"gap": ("WS_CREDIT_GAP", "Q..P.A.C", ("BORROWERS_CTY",)), "dsr": ("WS_DSR", "Q..P", ("BORROWERS_CTY",)),
                        "property": ("WS_SPP", "Q..R.628+771", ("UNIT_MEASURE", "REF_AREA"))}[view]
-    data = C.cached_disk(f"bis_{view}", TTL, lambda: _whole(series(flow, key, dims), view, ("628.", "771.") if view == "property" else ("",)))
+    data = C.cached_disk(f"bis_{view}", TTL, lambda: _whole(series(flow, key, dims), view, ("628.", "771.") if view == "property" else ("",)),
+                         partial_ttl=SHORT_TTL)
     if view != "property":
         return data, {}
     return tuple({k[4:]: p for k, p in data.items() if k[:4] == unit} for unit in ("628.", "771."))

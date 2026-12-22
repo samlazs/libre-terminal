@@ -142,7 +142,8 @@ def flow(name, area_first, data):
         data = padded(data, kind, "2010-Q1", lambda a, unit=unit: (a, *unit))
     head = {"WS_CREDIT_GAP": "FREQ,BORROWERS_CTY,TC_BORROWERS,TC_LENDERS,CG_DTYPE", "WS_DSR": "FREQ,BORROWERS_CTY,DSR_BORROWERS",
             "WS_SPP": "FREQ,REF_AREA,VALUE,UNIT_MEASURE"}[name] + ",TIME_PERIOD,OBS_VALUE"
-    return {rf"/{name}/Q\.\.": rows(head, [f"Q,{area_first.format(*k)},{p},{v}" for k, pts in data.items() for p, v in pts.items()])}
+    key = {"gap": r"Q\.\.P\.A\.C", "dsr": r"Q\.\.P", "property": r"Q\.\.R\.628\+771"}[kind]
+    return {rf"/{name}/{key}\?format=csv": rows(head, [f"Q,{area_first.format(*k)},{p},{v}" for k, pts in data.items() for p, v in pts.items()])}
 
 
 GAP = flow("WS_CREDIT_GAP", "{},P,A,C", {("US",): {"2026-Q1": "-9.5505", "2026-Q2": "-9.4095"}, ("DE",): {"2026-Q1": "-4.1777", "2026-Q2": "-3.6301"},
@@ -172,6 +173,11 @@ check([len(bis.COVERED[k]) for k in ("eer", "gap", "dsr", "property")] == [64, 4
 cut = {k: b"\n".join(ln for ln in v.split(b"\n") if b",DE,R,771" not in ln) for k, v in SPP.items()}
 half, _, saved = ask("bis_credit_cycle", {"view": "property", "country": "germany"}, cut)
 check(half["status"] == "partial" and saved == 0 and half["data"][0]["name"] == "Germany  127.1", "a missing change makes the answer partial")
+check([o["layout"]["yaxis"].get("ticksuffix") for o in (gap, dsr, homes)] == [" pp", "%", None] and gap["controls"]["range"] == "20Y", "axis units, 20 years by default")
+c.reset_runtime_caches()
+with patch.object(c, "CACHE_DIR", make_tmp_dir()), serve({**GAP, **DSR, **SPP}):
+    check([c.dispatch("bis_credit_cycle", {"country": "germany", "view": v})["summary"][0]["level"] for v in ("gap", "dsr", "property", "gap")]
+          == [-3.6301, 12.1, 127.0802, -3.6301], "each measure keeps its own copy")
 fails("bis_credit_cycle", {"view": "dsr", "country": "greece"}, DSR, "not_covered", "no debt service ratio for the only country asked")
 refused("bis_credit_cycle", {"view": "ratio"}, "input")
 refused("bis_credit_cycle", {"country": "atlantis"}, "input")
@@ -181,7 +187,7 @@ refused("bis_credit_cycle", {"range": "3Y"}, "input")
 for name, good in (("bis_global_liquidity", gli(GLI)), ("bis_eer", eer(EER)), ("bis_credit_cycle", GAP)):
     path, body = next(iter(good.items()))
     first = body.rstrip().split(b"\n")[-1]
-    for what, broken in (("an HTML page", b"<html>down</html>"), ("no rows", body.split(b"\n")[0] + b"\n"), ("a cut row", body + b"Q,US"),
+    for what, broken in (("an HTML page", b"<html>down</html>"), ("no rows", body.split(b"\n")[0] + b"\n"), ("a cut row", body + b"Q,US"), ("a cut number", body.rstrip()[:-1]),
                          ("a repeated row", body + first + b"\n"), ("an unreadable period", body + re.sub(rb"20\d\d-Q?\d+", b"2026-Q7", first) + b"\n"),
                          ("a future period", body + re.sub(rb"20\d\d-Q?\d+", b"2199-01", first) + b"\n"), ("a renamed column", body.replace(b"OBS_VALUE", b"VALUE"))):
         fails(name, {}, {path: broken}, "upstream", f"{name}, {what}")
