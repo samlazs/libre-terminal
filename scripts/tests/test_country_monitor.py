@@ -4,6 +4,7 @@ Japan; the IMF consumer-price source fails in the second run."""
 
 import contextlib
 import datetime as dt
+import threading
 from unittest.mock import patch
 
 from _common import check, check_as_of, done, make_tmp_dir
@@ -196,6 +197,12 @@ check(C.provider_of(E._url("gdp", "2025-Q1")) == "eurostat" and C.provider_of("h
       "the statistics API has its own HTTP policy, the rest of the site the default one")
 check(E._url("unemp", "2025-01") == "https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/une_rt_m?format=JSON&lang=EN&freq=M&unit=PC_ACT&s_adj=SA&age=TOTAL"
       "&sex=T&geo=EA21&geo=DE&geo=FR&geo=IT&geo=ES&geo=SE&geo=CH&sinceTimePeriod=2025-01", "one category per dimension, seven areas")
+AREAS = "geo=EA21&geo=DE&geo=FR&geo=IT&geo=ES&geo=SE&geo=CH"
+check([E._url(k, "x").split("/")[-1] for k in ("gdp", "hicp")] == [f"namq_10_gdp?format=JSON&lang=EN&freq=Q&unit=CLV_PCH_SM&s_adj=SCA&na_item=B1GQ&{AREAS}&sinceTimePeriod=x",
+      f"prc_hicp_minr?format=JSON&lang=EN&freq=M&unit=RCH_A&coicop18=TOTAL&{AREAS}&sinceTimePeriod=x"],
+      "growth against the same quarter a year earlier, seasonally and calendar adjusted; the annual rate of the all-items index")
+P = C.PROVIDERS["eurostat"]
+check(sum(P["timeout"]) <= 12 and P["attempts"] == 2 and P["max_concurrency"] == 3, "a hanging Eurostat costs at most 13 seconds, all three files together")
 
 # published figures of 2026-12-22, in Eurostat's own order of areas; None: not published yet
 FILES = {"gdp": (["2026-Q2", "2026-Q3"], {"EA21": [1.2, 1.3], "DE": [1.0, 1.1], "ES": [2.6, 2.7], "FR": [0.5, -0.2], "IT": [1.1, 0.9], "SE": [3.2, 2.8], "CH": [2.3, 2.6]}),
@@ -256,7 +263,7 @@ check(got == {"united_states": (0.02, "2026 Q3", None, None, 0.04, "2026-11"), "
 check((round(r["france"]["cpi_yoy"], 6), r["france"]["cpi_m"]) == (0.03398, "2026-10") and "cpi_yoy" not in r["euro_area"] and "hicp_yoy" not in r["united_states"],
       "national and harmonised inflation never share a column: France has both, the euro area only the second")
 check(r["germany"]["gdp_series"] == "Eurostat namq_10_gdp: DE, chain-linked volumes, seasonally and calendar adjusted (provisional)"
-      and r["france"]["gdp_series"].endswith("calendar adjusted") and r["united_states"]["gdp_series"] == "OECD DF_QNA: United States, from chain-linked volumes at annual rates"
+      and r["france"]["gdp_series"].endswith("calendar adjusted") and r["united_states"]["gdp_series"] == "OECD DF_QNA: United States, from chain-linked volumes, seasonally adjusted"
       and r["euro_area"]["hicp_series"] == "Eurostat prc_hicp_minr: EA21, all items, annual rate of change", "each figure names its series and Eurostat's flag")
 check((r["sweden"]["unemp_series"], r["sweden"]["unemp_vintage"], r["united_kingdom"]["unemp_vintage"]) ==
       ("Eurostat une_rt_m: SE, monthly, seasonally adjusted, all persons 15-74", "2026-12-18", "2026-12-21"), "the release of each source")
@@ -292,7 +299,32 @@ out, r, kept, _ = europe(feed(gdp=stat("gdp", FR=None)))
 check(out["status"] == "partial" and "Eurostat real GDP for France" in out["notes"][-1] and "eurostat_gdp" not in kept and "eurostat_hicp" in kept
       and r["france"]["gdp_series"].startswith("OECD") and r["germany"]["gdp_series"].startswith("Eurostat"), f"a file without France: {out['notes']} {kept}")
 out, r, _, _ = europe(feed(gdp=stat("gdp", DE=[1.0, 110.0])))
-check(round(r["germany"]["gdp_yoy"], 6) == 0.01 and any("GDP growth" in n for n in out["notes"]), f"an impossible growth rate is refused and said, the OECD's stands ({out['notes']})")
+check(round(r["germany"]["gdp_yoy"], 6) == 0.01 and out["status"] == "fallback" and "OECD real GDP for Germany used instead: Eurostat's figure is not plausible" in str(out["notes"])
+      and "left blank" not in str(out["notes"]), f"an impossible growth rate is refused and said, the OECD's stands ({out['notes']})")
+out, r, _, _ = europe(feed(gdp=stat("gdp", SE=[1.0, 110.0])))
+check(r["sweden"].get("gdp_yoy") is None and "gdp_q" not in r["sweden"] and any("GDP growth for Sweden left blank" in n for n in out["notes"]), f"with no other source it is blank, and said ({out['notes']})")
+
+# in January the last figures are of the year before; a file short of a country is asked again after ten minutes, a whole one after six hours
+seen, held = [], {}
+with patch.object(C, "_today", lambda: dt.date(2027, 1, 4)), patch.object(C, "fetch", lambda url, **_: seen.append(url) or stat("hicp" if "hicp" in url else "gdp" if "gdp" in url else "unemp")), \
+        patch.object(C, "cached_disk", lambda name, ttl, fn, partial_ttl=None: held.update({name: (ttl, partial_ttl)}) or fn()):
+    for kind in FILES:
+        E.latest(kind)
+check([u.split("sinceTimePeriod=")[1] for u in seen] == ["2026-Q1", "2026-01", "2026-01"], f"{[u[-20:] for u in seen]}")
+check(set(held.values()) == {(21600, 600)}, f"{held}")
+out, _, _, _ = europe(feed(), today="2027-02-14")                                            # 30 November + 76 days
+check("Older harmonised consumer prices: Euro area 2026-11, Germany 2026-11, France 2026-11, Sweden 2026-11, Switzerland 2026-11" in out["notes"], f"{out['notes']}")
+
+# the three files are asked beside the other sources: a slow Eurostat takes none of their time
+gate = threading.Event()
+fresh()
+with sources(today="2026-12-22"):
+    def slow(kind):
+        return {} if gate.wait(5) else (_ for _ in ()).throw(AssertionError("Eurostat was waited for before the yields were asked"))
+    C._eurostat_latest = slow
+    C.global_yields = lambda **_: gate.set() or {"results": GY}
+    check(C.dispatch("country_monitor", {})["status"] == "ok", "the yields are asked while Eurostat is still answering")
+check(C._contract.budget_for("country_monitor") == C._contract.budget_for("global_yields"), "the view that holds Global Yields has its time budget")
 fresh()
 
 done("test_country_monitor")

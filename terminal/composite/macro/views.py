@@ -8,6 +8,7 @@ import hashlib
 import composite as C
 from . import eurostat
 from ..core.comparison import Observation, compare
+from ..core.num import in_band
 
 _COMMERCIAL = "EIA:PET.WCESTUS1.W"
 
@@ -402,14 +403,15 @@ def country_monitor(**_):
     the baskets differ, and the euro area only has the second."""
     def run():
         start = f"{dt.date.today().year - 2}-01-01"
-        gdp, une = (C._safe(C._oecd_all, p, start, missing=label) or {}
-                    for p, label in (("economy/gdp/real", "OECD real GDP"), ("economy/unemployment", "OECD unemployment")))
-        cpi = C._safe(C._imf_cpi, MONITOR, start, missing="IMF consumer prices") or {}
-        pol = C._safe(C._policy_series, missing="policy rates (BIS)") or {}
-        eu = {kind: C._safe(C._eurostat_latest, kind, missing=f"Eurostat {what}") or {} for kind, (_, what, *_) in eurostat.DATASETS.items()}
-        eu_used = set()
-        yields = C._safe(C.global_yields, missing="3-month and 10-year rates") or {}
+        with C.cf.ThreadPoolExecutor(max_workers=len(eurostat.DATASETS)) as ex:          # beside the others: a slow Eurostat takes none of their time
+            asked = {kind: ex.submit(C._safe, C._eurostat_latest, kind, missing=f"Eurostat {what}") for kind, (_, what, *_) in eurostat.DATASETS.items()}
+            gdp, une = (C._safe(C._oecd_all, p, start, missing=label) or {}
+                        for p, label in (("economy/gdp/real", "OECD real GDP"), ("economy/unemployment", "OECD unemployment")))
+            cpi = C._safe(C._imf_cpi, MONITOR, start, missing="IMF consumer prices") or {}
+            pol = C._safe(C._policy_series, missing="policy rates (BIS)") or {}
+            yields = C._safe(C.global_yields, missing="3-month and 10-year rates") or {}
         gy = {r["key"]: r for r in yields.get("results", [])}
+        eu, eu_used = {kind: job.result() or {} for kind, job in asked.items()}, set()
         rows, late, banks, dates = [], [], [], []                    # dates: every data point shown, for the answer's as_of
         for k in MONITOR:
             label, _, _, iso = C.COUNTRIES.get(k, (k.replace("_", " ").title(), None, None, None))
@@ -420,11 +422,14 @@ def country_monitor(**_):
                 prior = str(int(quarter[:4]) - 1) + quarter[4:]
                 base = next((C.num(v) for d, v in reversed(g[:-1]) if C._quarter(d) == prior), None)
                 latest = C.num(g[-1][1])
-                row["gdp_yoy"] = C.banded("gdp_yoy_pct", latest / base - 1, k) if base and latest is not None else None
+                row["gdp_yoy"] = C.banded("gdp_yoy_pct", latest / base - 1, row["country"]) if base and latest is not None else None
                 if row["gdp_yoy"] is not None:
-                    row["gdp_q"], row["gdp_series"] = quarter, f"OECD DF_QNA: {_oecd_name(gdp, k)}, from chain-linked volumes at annual rates"
+                    row["gdp_q"], row["gdp_series"] = quarter, f"OECD DF_QNA: {_oecd_name(gdp, k)}, from chain-linked volumes, seasonally adjusted"
             e = _eurostat_figure(eu["gdp"], k, row.get("gdp_q"))
-            growth = C.banded("gdp_yoy_pct", e[1] / 100, k) if e else None
+            if e and row.get("gdp_yoy") is not None and not in_band("gdp_yoy_pct", e[1] / 100):
+                C.note_fallback(f"OECD real GDP for {row['country']}", "Eurostat's figure is not plausible")
+                e = None
+            growth = C.banded("gdp_yoy_pct", e[1] / 100, row["country"]) if e else None
             if growth is not None:
                 row["gdp_yoy"], row["gdp_q"], row["gdp_series"] = growth, e[0], eurostat.series("gdp", k, e[2])
                 eu_used.add("gdp")

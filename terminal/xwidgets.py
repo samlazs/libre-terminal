@@ -548,8 +548,8 @@ def widgets():
                  _pct("gdp_yoy", "GDP y/y", "Real GDP, change against the same quarter a year earlier: Eurostat for the euro area, its members listed, Sweden and Switzerland, else the OECD.", heat=False), _col("gdp_q", "Quarter", "text"),
                  _col("gdp_series", "GDP series", "text", "The series the GDP figure comes from, and Eurostat's flag when it is provisional or estimated.", hide=True),
                  _pct("cpi_yoy", "CPI y/y", "National consumer price index, change over twelve months (IMF). The euro area has none: see HICP.", heat=False), _col("cpi_m", "Month", "text"),
-                 _pct("hicp_yoy", "HICP y/y", "Harmonised index of consumer prices, change over twelve months (Eurostat): one basket definition for every European country, the "
-                      "ECB's measure. It can differ from the national index by several tenths of a point.", heat=False), _col("hicp_m", "HICP month", "text"),
+                 _pct("hicp_yoy", "HICP y/y", "Harmonised index of consumer prices, change over twelve months (Eurostat): one definition across the EU, the ECB's measure. "
+                      "Shown for the euro area, its members listed, Sweden and Switzerland; Eurostat has none for the others. It can differ from the national index by several tenths of a point.", heat=False), _col("hicp_m", "HICP month", "text"),
                  _col("hicp_series", "HICP series", "text", "The series the HICP figure comes from.", hide=True),
                  _pct("unemp", "Unemployment", "Unemployment rate, seasonally adjusted (Eurostat for its countries, else the OECD's harmonised rate). Empty where neither has a monthly series.", heat=False), _col("unemp_m", "Month ", "text"),
                  _col("unemp_series", "Unemp. series", "text", "The series the unemployment figure comes from (dataset, country, frequency, adjustment).", hide=True),
