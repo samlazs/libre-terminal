@@ -1,4 +1,5 @@
-"""BIS central-bank policy rates and historical policy rate views."""
+"""Central-bank policy rates and their history: BIS for about 40 banks, and for the Federal Reserve and the ECB their own
+daily series, which are current where the BIS one runs about a week behind."""
 
 from __future__ import annotations
 
@@ -7,6 +8,8 @@ import datetime as dt
 import io
 
 import composite as C
+
+from ..core.contract import is_iso
 
 ISO_NAMES = {
     "AR": "Argentina", "AU": "Australia", "BR": "Brazil", "CA": "Canada", "CH": "Switzerland", "CL": "Chile", "CN": "China", "CO": "Colombia", "CZ": "Czechia", "DK": "Denmark",
@@ -21,6 +24,15 @@ EURO_MEMBERS = {"Austria", "Belgium", "Croatia", "Estonia", "Finland", "France",
                 "Netherlands", "Portugal", "Slovak Republic", "Slovenia", "Spain"}
 
 BIS_SOURCE = C.src("BIS", "Central bank policy rates (WS_CBPOL), daily where available, else month-end", "https://data.bis.org/topics/CBPOL")
+FED_SOURCE = C.src("NY Fed", "Federal funds target range (its midpoint is the policy rate) and effective rate, by business day",
+                   "https://www.newyorkfed.org/markets/reference-rates/effr")
+ECB_SOURCE = C.src("ECB", "Deposit facility rate, daily (FM.D.U2.EUR.4F.KR.DFR.LEV)",
+                   "https://data.ecb.europa.eu/data/datasets/FM/FM.D.U2.EUR.4F.KR.DFR.LEV")
+
+FED_URL = "https://markets.newyorkfed.org/api/rates/unsecured/effr/search.json?startDate={start}&endDate={end}"
+# D: the rate of each day. B: the days it changes, a decided change included before it takes effect.
+ECB_URL = "https://data-api.ecb.europa.eu/service/data/FM/D+B.U2.EUR.4F.KR.DFR.LEV?startPeriod={start}&format=csvdata&detail=dataonly"
+DAILY_WINDOW = 400                  # days of daily rates kept: a year back and the days around it
 
 
 def _bis_rates(flow, start):
@@ -50,21 +62,121 @@ def _bis_policy():
 def _bis_policy_daily():
     """{iso2: [(YYYY-MM-DD, rate), ...]} daily policy rates over the last 400 days (BIS daily flow, 38 central banks,
     about a week behind): a decision taken this month shows here before the monthly flow has the month."""
-    return C.cached_disk("bis_policy_daily", 6 * 3600, lambda: C._bis_rates("D", (dt.date.today() - dt.timedelta(days=400)).isoformat()))
+    return C.cached_disk("bis_policy_daily", 6 * 3600, lambda: C._bis_rates("D", (dt.date.today() - dt.timedelta(days=DAILY_WINDOW)).isoformat()))
+
+
+def _fed_target():
+    """{"pts": [[date, midpoint of the target range], ...], "note": ...} from the New York Fed's effective-rate file, which
+    carries the range in force each business day. The BIS series for the U.S. is the same midpoint on the same days."""
+    def run():
+        today = C._today()
+        j = C.fetch(FED_URL.format(start=today - dt.timedelta(days=DAILY_WINDOW), end=today), parse="json")
+        rows, days = j.get("refRates") if isinstance(j, dict) else None, {}
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
+            lo, hi = C.num(r.get("targetRateFrom")), C.num(r.get("targetRateTo"))
+            if is_iso(r.get("effectiveDate")) and lo is not None and hi is not None and lo <= hi:
+                days[r["effectiveDate"][:10]] = (lo, hi, C.num(r.get("percentRate")))
+        if not days:
+            raise C.CompositeError("The New York Fed sent no federal funds target range.", kind="upstream")
+        lo, hi, effective = days[max(days)]
+        note = f"midpoint of the {lo:.2f}\u2013{hi:.2f}% target range" + (f"; effective rate {effective:.2f}%" if effective is not None else "")
+        return {"pts": [[d, round((v[0] + v[1]) / 2, 4)] for d, v in sorted(days.items())], "note": note}
+    return C.cached_disk("fed_target_daily", 3600, run)
+
+
+def _ecb_dfr():
+    """{"pts": [[date, deposit facility rate], ...], "changes": [[date, rate], ...]} from the ECB. Both reach past today:
+    the reader keeps the days that have come (_policy_feeds)."""
+    def run():
+        text = C.fetch(ECB_URL.format(start=C._today() - dt.timedelta(days=DAILY_WINDOW)), parse="text")
+        out = {"D": [], "B": []}
+        try:
+            for r in csv.DictReader(io.StringIO(text)):
+                d, v = r.get("TIME_PERIOD"), C.num(r.get("OBS_VALUE"))
+                if r.get("FREQ") in out and is_iso(d) and v is not None:
+                    out[r["FREQ"]].append([d, v])
+        except csv.Error:
+            raise C.CompositeError("The ECB sent a deposit facility rate file that could not be read.", kind="upstream") from None
+        if not out["D"]:
+            raise C.CompositeError("The ECB sent no deposit facility rate.", kind="upstream")
+        return {"pts": sorted(out["D"]), "changes": sorted(out["B"])}
+    return C.cached_disk("ecb_dfr_daily", 6 * 3600, run)
+
+
+# BIS area -> (loader, its source, the bank in a sentence)
+OFFICIAL = {"US": (lambda: C._fed_target(), FED_SOURCE, "the New York Fed"), "XM": (lambda: C._ecb_dfr(), ECB_SOURCE, "the ECB")}
+
+
+def _policy_feeds(codes=tuple(OFFICIAL)):
+    """(monthly, daily, meta). monthly and daily are the BIS series, except that in daily a bank of OFFICIAL has its own
+    series when that is at least as recent. Both give the same rate on the same days, so nothing is spliced.
+    A part that fails is noted or put in meta["gap"]; with neither BIS file nor an official series, the BIS error is raised.
+    meta: {"src": {iso: source used}, "gap": {iso: bank whose own series is unavailable}, "note": {iso: what the rate is}}."""
+    today = C._today().isoformat()
+    cutoff = (C._today() - dt.timedelta(days=C.DAILY_POLICY_MAX_AGE)).isoformat()
+    meta = {"src": {}, "gap": {}, "note": {}}
+    with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
+        month, day = ex.submit(C._bis_policy), ex.submit(C._bis_policy_daily)
+        own = {iso: ex.submit(C._collect, OFFICIAL[iso][0]) for iso in OFFICIAL if iso in codes}
+    try:
+        daily = dict(day.result())
+    except C.CompositeError as e:
+        C.partial_from(e, "BIS daily policy rates")
+        daily = {}
+    for iso, job in own.items():
+        _, source, bank = OFFICIAL[iso]
+        try:
+            got = job.result()
+        except C.CompositeError:
+            meta["gap"][iso] = bank                       # policy_sources says so on the views that show this bank
+            continue
+        saved = isinstance(got, C.Partial)                # a copy kept from before the bank stopped answering
+        body = got.value if saved else got
+        pts = [(d, v) for d, v in body["pts"] if d <= today]
+        # a saved copy ends before a change it already names: the change applies from its day
+        pts += [(d, v) for d, v in body.get("changes") or [] if pts and pts[-1][0] < d <= today]
+        if not pts or pts[-1][0] < max(cutoff, daily[iso][-1][0] if daily.get(iso) else ""):
+            if saved:
+                meta["gap"][iso] = bank
+            continue
+        got = C._serve(got)                               # its "saved copy" notice only where the copy is used
+        daily[iso], meta["src"][iso] = pts, source
+        ahead = next(((d, v) for d, v in got.get("changes") or [] if d > today and v != pts[-1][1]), None)
+        meta["note"][iso] = got.get("note") or "deposit facility rate" + (f"; {ahead[1]:.2f}% from {ahead[0]}" if ahead else "")
+    try:
+        monthly = month.result()
+    except C.CompositeError as e:
+        if not daily:
+            raise
+        C.partial_from(e, "BIS monthly policy rates")
+        monthly = {}
+    return monthly, daily, meta
+
+
+def policy_sources(meta, codes):
+    """The sources of the policy rates shown for these BIS areas, noting a bank whose own series was replaced by the BIS one."""
+    meta, codes = meta or {}, list(dict.fromkeys(codes))
+    for iso in codes:
+        bank = meta.get("gap", {}).get(iso)
+        if bank:
+            C.note_fallback(f"BIS policy rate for {'the United States' if iso == 'US' else 'the euro area'}",
+                            f"{bank}'s own series is not available just now")
+    own = meta.get("src", {})
+    return ([BIS_SOURCE] if any(iso not in own for iso in codes) else []) + [own[iso] for iso in OFFICIAL if iso in codes and iso in own]
 
 
 DAILY_POLICY_MAX_AGE = 120          # days: an older daily series is not used (the monthly one then speaks, labelled)
 
 
-def _policy_series():
+def _policy_series(codes=tuple(OFFICIAL)):
     """{iso2: [(date, rate), ...]}: the daily series where it is current, else the monthly one (month-end values).
-    For views that show only the latest policy rate (Global Yields, Country Monitor)."""
-    out = dict(C._bis_policy())
-    try:
-        daily = C._bis_policy_daily()
-    except C.CompositeError:
-        return out
-    cutoff = (dt.date.today() - dt.timedelta(days=C.DAILY_POLICY_MAX_AGE)).isoformat()
+    For views that show only the latest policy rate (Global Yields, Country Monitor, Policy Path). "__meta__" is for
+    policy_sources: whose series each rate is. codes: the banks shown, so that no other bank's own series is waited for."""
+    monthly, daily, meta = C._policy_feeds(codes)
+    out = dict(monthly, __meta__=meta)
+    cutoff = (C._today() - dt.timedelta(days=C.DAILY_POLICY_MAX_AGE)).isoformat()
     out.update({iso: s for iso, s in daily.items() if s and s[-1][0] >= cutoff})
     return out
 
@@ -84,15 +196,10 @@ def _policy_row(ser, monthly):
 
 
 def policy_rates(**_):
-    """Central-bank policy rates by country with the latest move and 1-year change: from the BIS daily series when it is
+    """Central-bank policy rates by country with the latest move and 1-year change: from the daily series when it is
     current (a cut this month shows this month), else the month-end value, labelled as such."""
-    data = C._bis_policy()
-    try:
-        daily = C._bis_policy_daily()
-    except C.CompositeError as e:
-        C.partial_from(e, "BIS daily policy rates")
-        daily = {}
-    cutoff = (dt.date.today() - dt.timedelta(days=C.DAILY_POLICY_MAX_AGE)).isoformat()
+    data, daily, meta = C._policy_feeds()
+    cutoff = (C._today() - dt.timedelta(days=C.DAILY_POLICY_MAX_AGE)).isoformat()
     rows = []
     for iso, name in ISO_NAMES.items():
         ser, dser = data.get(iso) or [], daily.get(iso) or []
@@ -101,7 +208,9 @@ def policy_rates(**_):
             if "last_move" not in row and ser:            # no change in the daily window: the move is older, take it from the months
                 old = C._policy_row(ser, monthly=True)
                 row.update({k: old[k] for k in ("last_move", "last_move_bp", "previous") if k in old and old["rate"] == row["rate"]})
-        elif ser and ser[-1][0] >= C.minus_months(dt.date.today(), 4).strftime("%Y-%m"):
+            if iso in meta["note"]:
+                row["note"] = meta["note"][iso]
+        elif ser and ser[-1][0] >= C.minus_months(C._today(), 4).strftime("%Y-%m"):
             row = dict(C._policy_row(ser, monthly=True), note="month-end value")
         else:
             continue
@@ -111,7 +220,7 @@ def policy_rates(**_):
         for r in rows:                                    # carry against the dollar, the first thing an FX desk asks
             r["vs_us"] = round((r["rate"] - us) * 100)
     rows.sort(key=lambda r: r["country"])
-    return {"results": rows}
+    return {"results": rows, "sources": C.policy_sources(meta, [r["code"] for r in rows])}
 
 
 def _policy_history_points(ser, dser):
@@ -125,24 +234,19 @@ def _policy_history_points(ser, dser):
 
 def policy_rate_history(central_bank="US,XM,GB,JP", start="2015", country=None, **kw):
     """Policy-rate history (step chart) for the selected central banks."""
-    data = C._bis_policy()
-    try:
-        daily = C._bis_policy_daily()
-    except C.CompositeError as e:
-        C.partial_from(e, "BIS daily policy rates")
-        daily = {}
     codes = [c.upper() for c in C._split(central_bank)][:8]
     if country:                                   # a dashboard country (e.g. "japan") overrides the list
         mapped = [C.COUNTRIES[c][3] for c in C._split(country) if c in C.COUNTRIES and C.COUNTRIES[c][3]]
         codes = mapped or codes
     codes = list(dict.fromkeys(codes))            # France and Germany both map to the euro area: one trace, not two
+    data, daily, meta = C._policy_feeds(codes)
     start = C.range_start(kw.get("range"), start)[:7]
-    traces = []
+    traces, shown = [], []
     for i, iso in enumerate(codes):
-        ser = [(p, v) for p, v in data.get(iso, []) if p >= start]
+        ser = C._policy_history_points([(p, v) for p, v in data.get(iso, []) if p >= start], [(d, v) for d, v in daily.get(iso) or [] if d[:7] >= start])
         if not ser:
             continue
-        ser = C._policy_history_points(ser, daily.get(iso) or [])
+        shown.append(iso)
         name = ISO_NAMES.get(iso, iso)
         traces.append({"type": "scatter", "mode": "lines", "name": f"{name}  {ser[-1][1]:.2f}%", "x": [p for p, _ in ser], "y": [v for _, v in ser],
                        "line": {"width": 2, "shape": "hv", "color": C.PALETTE[i % len(C.PALETTE)]}, "hovertemplate": "%{y:.2f}%<extra>" + name + "</extra>"})
@@ -150,4 +254,6 @@ def policy_rate_history(central_bank="US,XM,GB,JP", start="2015", country=None, 
         raise C.CompositeError("No policy-rate history for: " + ", ".join(codes))
     lay = C._layout(len(traces) > 1)
     lay["yaxis"]["ticksuffix"] = "%"
-    return {"data": traces, "layout": lay, "sources": [BIS_SOURCE], "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": kw.get("range")}}
+    # BIS changes instrument with the ECB's framework: 4.25 (refinancing rate) to 3.50 (deposit rate) was a 25 bp cut
+    notes = {"notes": ["Euro area: main refinancing rate before 2024-09-18, deposit facility rate since."]} if "XM" in shown and start <= "2024-09" else {}
+    return {"data": traces, "layout": lay, **notes, "sources": C.uniq_sources([BIS_SOURCE] + C.policy_sources(meta, shown)), "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": kw.get("range")}}

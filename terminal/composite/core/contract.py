@@ -91,7 +91,7 @@ _RISK = {
 }
 _Y = ("pct", "yield, percent")
 _CHG_BP = ("bp", "change in the yield, basis points")
-_POLICY = "central-bank policy rate (BIS); for the Fed the midpoint of its target range"
+_POLICY = "central-bank policy rate (New York Fed, ECB, BIS for the others); for the Fed the midpoint of its target range, for the ECB the deposit facility rate"
 COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
     "watchlist": _BOARD,
     "board": _BOARD,
@@ -153,7 +153,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "rate_1w": ("pct", "the same, on the path one week ago"), "rate_1m": ("pct", "the same, on the path one month ago"),
         "step": ("bp", "implied rate minus the previous period's"), "priced": ("pct", "step as a percent of a 25 bp move (+100 = one full hike)"),
         "cum_bp": ("bp", "cumulative move from the current overnight fixing"), "chg_1w": ("bp", "change against the path one week ago"),
-        "chg_1m": ("bp", "change against the path one month ago"), "vs_policy": ("bp", "implied rate minus the current policy rate (BIS)"),
+        "chg_1m": ("bp", "change against the path one month ago"), "vs_policy": ("bp", "implied rate minus the current policy rate"),
         "trades": ("count", "trades for the period over the 14-day window"),
     },
     "cds_indices": {
@@ -212,7 +212,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "gdp_q": ("date", "quarter of the latest GDP level"), "cpi_m": ("date", "month of the latest CPI figure"),
         "unemp_m": ("date", "month the unemployment figure is for"), "unemp_series": ("text", "the source series the unemployment figure comes from"),
         "unemp_vintage": ("date", "day the OECD series was retrieved (the release this figure is from)"),
-        "policy_d": ("date", "date of the BIS policy-rate observation"), "rates_as_of": ("date", "date of the 10-year yield, and of the 3-month one unless rates_src says otherwise"),
+        "policy_d": ("date", "date of the policy rate"), "rates_as_of": ("date", "date of the 10-year yield, and of the 3-month one unless rates_src says otherwise"),
         "rates_src": ("text", "daily or monthly; in brackets, older data or a 3-month interbank rate"), "rates_basis": ("text", "publisher and kind of the 10-year yield"),
     },
     "risk_stats": _RISK,

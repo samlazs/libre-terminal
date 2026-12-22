@@ -486,7 +486,8 @@ def global_yields(countries="", source="official", **_):
                     row[field] = _bp(row["y10"], old)
             ser = pol.get(iso) if iso else None
             if ser:
-                row["policy"], row["policy_as_of"] = ser[-1][1], ser[-1][0]      # the BIS series date of that rate
+                row["policy"], row["policy_as_of"] = ser[-1][1], ser[-1][0]      # the date in that bank's series
+                row["_bank"] = iso
             row["age"] = (today - dt.date.fromisoformat(d)).days
             row["_late"] = is_late(src, c, d, today)
             row["freq"] = "daily" + (" (interpolated)" if src == "tesouro" else "")
@@ -516,13 +517,14 @@ def global_yields(countries="", source="official", **_):
                 age = 9999
             new = {"country": C.COUNTRIES[key][0] if key in C.COUNTRIES else name, "key": key, "as_of": month, "m3": o.get("m3"), "y10": o.get("y10"),
                    "y10_chg_1m": o.get("y10_chg_1m"), "y10_chg_1y": o.get("y10_chg_1y"), "freq": "monthly", "age": age, "source": C.curve_label("oecd"),
-                   "policy": have.get("policy") if have else None, "policy_as_of": have.get("policy_as_of") if have else None, "_m3_kind": "interbank"}
+                   "policy": have.get("policy") if have else None, "policy_as_of": have.get("policy_as_of") if have else None, "_bank": have.get("_bank") if have else None, "_m3_kind": "interbank"}
             if have:
                 rows[rows.index(have)] = new
             else:
                 iso = "XM" if name in C.EURO_MEMBERS else next((k for k, v in C.ISO_NAMES.items() if v == name), None)
                 if iso and pol.get(iso):
                     new["policy_as_of"], new["policy"] = pol[iso][-1]
+                    new["_bank"] = iso
                 rows.append(new)
         rows = [r for r in rows if r["age"] <= 400]
         order = ["united_states", "euro_area", "germany", "france", "italy", "spain", "netherlands", "united_kingdom", "switzerland", "japan", "canada", "australia", "new_zealand",
@@ -543,10 +545,10 @@ def global_yields(countries="", source="official", **_):
         used = [C.curve_source(c) for c in dict.fromkeys(r.pop("_src") for r in rows if r.get("_src"))]
         if any(r.get("_m3_kind") == "interbank" for r in rows):
             used += monthly_src
-        if any(r.get("policy") is not None for r in rows):
-            used.append(C.BIS_SOURCE)
+        used += C.policy_sources(pol.get("__meta__"), {r["_bank"] for r in rows if r.get("_bank")})
         for r in rows:
             r.pop("_src", None)
+            r.pop("_bank", None)
         out = {"results": rows, "sources": C.uniq_sources(used)}
         if C._us_fallback(latest):
             out["fallback"] = C._us_fallback(latest)

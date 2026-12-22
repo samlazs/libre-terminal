@@ -152,7 +152,7 @@ for ccy, schedule, history, boundary in (
     with (patch.object(contract, "latest_possible", return_value=(jan + oc.DAY).isoformat()),
           patch.object(oc, "periods", return_value=periods),
           patch.object(pp, "_fetch", return_value=(pp.meeting_path(path, periods), "2027-01-15")),
-          patch.object(pp, "_policy_rate", return_value=(None, None)),
+          patch.object(pp, "_policy_rate", return_value=(None, None, [])),
           patch.object(pp, "_fixing_with_src", return_value=(fixing, False))):
         table = c.dispatch("policy_path_table", {"currency": ccy, "today": jan})
         rows = table["results"]
@@ -182,7 +182,7 @@ def rollover(today, stamp):
     fixing = (3.63 if stamp <= "2026-12-09" else 3.88, stamp, "EFFR")
     with (patch.object(oc, "periods", return_value=usd),
           patch.object(pp, "_fetch", return_value=(pp.meeting_path(path, usd), slice_day)),
-          patch.object(pp, "_policy_rate", return_value=(None, None)), patch.object(pp, "fed_range", return_value=None),
+          patch.object(pp, "_policy_rate", return_value=(None, None, [])), patch.object(pp, "fed_range", return_value=None),
           patch.object(pp, "_fixing_with_src", return_value=(fixing, False))):
         table = c.dispatch("policy_path_table", {"today": today})
         if slice_day == "2026-12-09" and stamp <= "2026-12-09":

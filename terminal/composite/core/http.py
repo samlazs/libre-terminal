@@ -104,6 +104,13 @@ PROVIDERS = {
     # NY Fed Markets API, primary dealer statistics (one small JSON per series; down_for=0 so one bad series never blocks the group)
     "nyfed_pd":    dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
+    # NY Fed Markets API, effective federal funds rate with the target range (one small JSON)
+    "nyfed_effr":  dict(timeout=12, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=1, min_interval=0.0,
+                        cooldown_on_429=120, down_for=120, ua=DEFAULT_UA),
+    # ECB Data Portal, financial-market data (FM: the key interest rates): answers in 4 to 20 s, or not at all (probed
+    # 2026-12-19 and 21). One try, then the views use the BIS series for 5 min without waiting again
+    "ecb_fm":      dict(timeout=20, attempts=1, retry_on=(), max_concurrency=1, min_interval=0.0,
+                        cooldown_on_429=300, down_for=300, ua=DEFAULT_UA),
     # SEC EDGAR full-text search index (efts.sec.gov): SEC fair access, under 10 requests a second; the caller sends the
     # SEC User-Agent naming the tool and a contact (composite/equity/sec_events.SEC_UA)
     "sec_efts":    dict(timeout=20, attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
@@ -197,6 +204,10 @@ def provider_of(url: str) -> str:
         return "fed_z1"
     if host == "markets.newyorkfed.org" and path.startswith("/api/pd/"):
         return "nyfed_pd"
+    if host == "markets.newyorkfed.org" and path.startswith("/api/rates/unsecured/effr/"):
+        return "nyfed_effr"
+    if host == "data-api.ecb.europa.eu" and path.startswith("/service/data/fm/"):
+        return "ecb_fm"
     # by path: CNBC's news feeds keep the default policy
     if (host == "quote.cnbc.com" and path.startswith("/quote-html-webservice/")
             or host == "ts-api.cnbc.com" and path.startswith("/harmony/app/charts/")):

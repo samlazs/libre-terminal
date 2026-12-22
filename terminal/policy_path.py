@@ -2,8 +2,8 @@
 
 Data: `cftc/ois_policy_path` (CFTC swap-repository prints of forward-starting, meeting-dated OIS, pooled over a 14-day
 window; one node per period between policy meetings, priced from its freshest trades). Its `date` parameter works
-historically, so the path today is shown against the same path one week and one month ago. Anchor: the BIS policy rate
-(composite._policy_series). Conventions, declared rather than inferred: rates in percent (implied average overnight rate
+historically, so the path today is shown against the same path one week and one month ago. Anchor: the policy rate
+(composite._policy_series: the New York Fed and the ECB for their own banks, BIS for the others). Conventions, declared rather than inferred: rates in percent (implied average overnight rate
 over the period), changes and the gap to the policy rate in basis points. The overnight index (EFFR, ESTR, SONIA...)
 sits a few basis points from the policy rate, so the gap to the policy rate includes that basis and is not by itself a
 priced move.
@@ -293,12 +293,14 @@ def fed_range():
 
 
 def _policy_rate(ccy):
-    """(rate %, as-of) of the central bank from BIS (daily where current, else month-end); (None, None) if absent."""
+    """(rate %, as-of, sources) of the central bank (daily where current, else month-end); (None, None, []) if absent."""
+    iso = BANKS[ccy][0]
     try:
-        ser = C._policy_series().get(BANKS[ccy][0]) or []
+        pol = C._policy_series((iso,))
     except C.CompositeError:
-        return None, None
-    return (ser[-1][1], ser[-1][0]) if ser else (None, None)
+        return None, None, []
+    ser = pol.get(iso) or []
+    return (ser[-1][1], ser[-1][0], C.policy_sources(pol.get("__meta__"), [iso])) if ser else (None, None, [])
 
 
 def _currencies(currency):
@@ -312,10 +314,11 @@ def _ago(today):
     return {"1W": today - dt.timedelta(days=7), "1M": C.minus_months(today, 1)}
 
 
-def _sources(ccys, fallback_ccys=(), include_fed_range=True):
+def _sources(ccys, fallback_ccys=(), include_fed_range=True, policy=None):
     idx = ", ".join(BANKS[c][2] for c in ccys)
     out = [C.src("CFTC", f"swap-repository prints (DTCC public dissemination): forward-starting meeting-dated OIS ({idx}), "
-                         "14-day window priced from freshest trades", CFTC_URL), C.BIS_SOURCE]
+                         "14-day window priced from freshest trades", CFTC_URL)]
+    out += C.uniq_sources(policy) if policy is not None else [C.BIS_SOURCE] + [s for c, s in (("USD", C.FED_SOURCE), ("EUR", C.ECB_SOURCE)) if c in ccys]
     fred_fx = [FIXINGS[c] for c in ccys if c in FIXINGS and c not in fallback_ccys]
     fred_parts = [f"{n} ({s})" for s, n in fred_fx]
     if include_fed_range and "USD" in ccys:
@@ -384,7 +387,7 @@ def table(currency="USD", today=None, **_):
     ccy = _currencies(currency)[0]
     periods = ois_calendar.periods(ccy)
     nodes, built = _current_path(ccy, today, periods)
-    pr, pr_asof = _policy_rate(ccy)
+    pr, pr_asof, pol_src = _policy_rate(ccy)
     past = {k: _fetch_past(ccy, periods, d, k)[0] for k, d in _ago(today).items()}
     rng = fed_range() if ccy == "USD" else None
     rows = [{"meeting": f"Policy rate ({rng})" if rng else "Policy rate", "start": None, "end": None,
@@ -414,7 +417,7 @@ def table(currency="USD", today=None, **_):
                      "rate_1m": round(m["rate"], 4) if m else None, "chg_1m": bp(n["rate"], m and m["rate"]),
                      "vs_policy": bp(n["rate"], pr), "trades": n["trades"], "as_of": n["as_of"]})
         prev, previous = n["rate"], n
-    out = {"results": rows, "sources": _sources([ccy], fallback_ccys, include_fed_range=bool(rng))}
+    out = {"results": rows, "sources": _sources([ccy], fallback_ccys, include_fed_range=bool(rng), policy=pol_src)}
     st = _stale(built, today)
     if st:
         out["stale"] = st
@@ -429,10 +432,11 @@ def chart(currency="USD", today=None, **_):
     traces, asof_all, built_all = [], [], []
     fallback_ccys = set()
     include_fed_range = False
+    pol_src = []
     if len(ccys) == 1:
         ccy = ccys[0]
         periods = ois_calendar.periods(ccy)
-        pr, pr_asof = _policy_rate(ccy)
+        pr, pr_asof, pol_src = _policy_rate(ccy)
         fx, fb = _fixing_with_src(ccy, today)
         if fb:
             fallback_ccys.add(ccy)
@@ -470,7 +474,7 @@ def chart(currency="USD", today=None, **_):
         if pr is not None and x_all:
             rng = fed_range() if ccy == "USD" else None
             include_fed_range = bool(rng)
-            traces.append({"type": "scatter", "mode": "lines", "name": f"Policy rate {pr:.3f}%" + (f" (target {rng})" if rng else "") + f" (BIS, {pr_asof})",
+            traces.append({"type": "scatter", "mode": "lines", "name": f"Policy rate {pr:.3f}%" + (f" (target {rng})" if rng else "") + f" ({pol_src[0]['name']}, {pr_asof})",
                            "x": [min(x_all), max(x_all)], "y": [pr, pr], "line": {"color": C.INK["muted"], "dash": "dash", "width": 1},
                            "hovertemplate": "%{y:.3f}%<extra>policy rate</extra>"})
         fix_note = f" (baseline: {_baseline_label(fx)} of {fx[1]})" if fx else ""
@@ -484,7 +488,8 @@ def chart(currency="USD", today=None, **_):
                 continue
             asof_all.append(fresh(nodes) or built)
             built_all.append(built)
-            pr, _ = _policy_rate(ccy)
+            pr, _, bank_src = _policy_rate(ccy)
+            pol_src += bank_src
             fx, fb = _fixing_with_src(ccy, today)
             fx = _baseline(ccy, nodes, today, fx)
             if fb:
@@ -511,7 +516,7 @@ def chart(currency="USD", today=None, **_):
     else:
         note.update({"x": 1, "xanchor": "right", "y": 1, "yanchor": "top"})
     lay["annotations"] = [note]
-    out = {"data": traces, "layout": lay, "sources": _sources(ccys, fallback_ccys, include_fed_range=include_fed_range), "as_of": max(asof_all)}    # the newest futures print (x = meetings ahead)
+    out = {"data": traces, "layout": lay, "sources": _sources(ccys, fallback_ccys, include_fed_range=include_fed_range, policy=pol_src), "as_of": max(asof_all)}    # the newest futures print (x = meetings ahead)
     st = _stale(min(built_all), today)
     if st:
         out["stale"] = st

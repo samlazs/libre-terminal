@@ -150,19 +150,20 @@ o = run("rates_by_country", {"source": "fred"}, _fred_mei=lambda keys, duration,
 check_as_of("rates_by_country", o, "2026-10", "FRED copy: the U.S. October")
 
 # ---------------------------------------------------------------- policy_rates / policy_rate_history (BIS monthly + daily)
+BIS_ONLY = {"_fed_target": lambda: {"pts": []}, "_ecb_dfr": lambda: {"pts": []}}       # the official series are in test_policy_overlay
 US_M = months_ym("2025-01", "2026-10", 3.5)
 GB_M = months_ym("2025-01", "2026-09", 4.0)
-o = run("policy_rates", {}, _bis_policy=lambda: {"US": US_M, "GB": GB_M}, _bis_policy_daily=lambda: {})
+o = run("policy_rates", {}, **BIS_ONLY, _bis_policy=lambda: {"US": US_M, "GB": GB_M}, _bis_policy_daily=lambda: {})
 check_as_of("policy_rates", o, "2026-10", "month-end values: US October")
 JP_M = months_ym("2025-01", "2026-10", 0.25)
 JP_D = [("2026-11-18", 0.5), ("2026-11-24", 0.75)]
-o = run("policy_rates", {}, _bis_policy=lambda: {"JP": JP_M, "GB": GB_M}, _bis_policy_daily=lambda: {"JP": JP_D})
+o = run("policy_rates", {}, **BIS_ONLY, _bis_policy=lambda: {"JP": JP_M, "GB": GB_M}, _bis_policy_daily=lambda: {"JP": JP_D})
 check_as_of("policy_rates", o, "2026-11-24", "Japan's daily series is newest")
 
-o = run("policy_rate_history", {"central_bank": "US", "start": "2025"}, _bis_policy=lambda: {"US": US_M}, _bis_policy_daily=lambda: {})
+o = run("policy_rate_history", {"central_bank": "US", "start": "2025"}, **BIS_ONLY, _bis_policy=lambda: {"US": US_M}, _bis_policy_daily=lambda: {})
 check_as_of("policy_rate_history", o, "2026-10-01", "US: monthly points are plotted on the first of the month")
 XM_M = months_ym("2025-01", "2026-10", 2.5)
-o = run("policy_rate_history", {"central_bank": "XM,JP", "start": "2025"}, _bis_policy=lambda: {"XM": XM_M, "JP": JP_M},
+o = run("policy_rate_history", {"central_bank": "XM,JP", "start": "2025"}, **BIS_ONLY, _bis_policy=lambda: {"XM": XM_M, "JP": JP_M},
         _bis_policy_daily=lambda: {"XM": [("2026-11-12", 2.25), ("2026-11-19", 2.0)]})
 check_as_of("policy_rate_history", o, "2026-11-19", "euro area daily points after the last month")
 
@@ -187,7 +188,7 @@ def run_path(route, params, paths, fixings, policy):
         pp._fred_last = fixings.get
         calendars = {"USD": [("2026-10-29", "2026-12-10"), ("2026-12-10", "2027-01-28"), ("2027-01-28", "2027-03-18")],
                      "GBP": [("2026-11-05", "2026-12-17"), ("2026-12-17", "2027-02-04"), ("2027-02-04", "2027-03-19")]}
-        with patch(C, api=api, _policy_series=lambda: policy), patch(pp.ois_calendar, periods=calendars.__getitem__):
+        with patch(C, api=api, _policy_series=lambda *_: policy), patch(pp.ois_calendar, periods=calendars.__getitem__):
             return C.dispatch(route, dict(params, today=TODAY))
     finally:
         pp._fred_last = saved
