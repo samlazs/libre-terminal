@@ -76,13 +76,15 @@ with patch.object(c, "CACHE_DIR", tmp):
 
     # the file is never overwritten when it cannot be read, or is a newer version's
     whole = file.read_text(encoding="utf-8")
-    real = type(file).read_text
-    with patch.object(type(file), "read_text", autospec=True, side_effect=lambda p, *a, **k: (_ for _ in ()).throw(PermissionError()) if p == file else real(p, *a, **k)):
+    real = type(file).read_bytes
+    with patch.object(type(file), "read_bytes", autospec=True, side_effect=lambda p, *a, **k: (_ for _ in ()).throw(PermissionError()) if p == file else real(p, *a, **k)):
         check(GAAP in visit(raw(FY27)), "today is still answered")
     check(file.read_text(encoding="utf-8") == whole, "a file in use is left alone")
     file.write_text(whole.replace('"version": 1', '"version": 2'), encoding="utf-8")
     visit(raw(FY27))
     check('"version": 2' in file.read_text(encoding="utf-8"), "a newer version's file too")
+    file.write_bytes(b"\xff\xfe{")
+    check(GAAP in visit(raw(FY27)) and json.loads(file.read_text(encoding="utf-8"))["version"] == 1, "a file that is no text is replaced")
     file.write_text('{"version": 1, "symbol": "AAPL", "series": {"' + GAAP + '": [["2026-01-05", "9", null, null, null], ["2026-13-01", 9.0, null, null, null], ["2026-02-02", 9.0, null, null, null], 7]}}', encoding="utf-8")
     check([p[0] for p in visit(raw(FY27))[GAAP]][0] == "2026-02-02", "a damaged snapshot is dropped alone")
     many = {f"FY|{y}-09-30|gaap|USD": [["2020-01-01", 1.0, None, None, None]] for y in range(1990, 2025)}
@@ -142,14 +144,18 @@ with patch.object(c, "CACHE_DIR", make_tmp_dir()):
     check(out["controls"] == {"basis": "gaap", "period": "0y"} and out["currency"] == "USD" and [x["name"] for x in out["sources"]] == ["Yahoo Finance"], "one source, basis and currency named")
     check(ask("AAPL", raw(FY27), basis="nongaap")["data"][-1]["y"][-1] == 9.41415, "the other basis is another line")
     out = ask("AAPL", raw(row("0y", "2027-09-30", (9.30, 8.0, 10.1, 41, 9.30, 9.43, 9.42, 9.5, 9.6))), dt.date(2026, 12, 24))
-    check(len(out["data"]) == 3 and out["data"][1]["y"][-2:] == [10.28, 10.1] and out["data"][1]["y"][0] is None, "two days asked: the range as a band, blank where Yahoo gives none")
+    check(len(out["data"]) == 3 and out["data"][1]["x"] == ["2026-12-22", "2026-12-24"] and out["data"][1]["y"] == [10.28, 10.1] and out["data"][0]["y"] == [8.16, 8.0], "two days asked: the range as a band, over those days only")
     # 4-for-1 on 4 January 2027
+    out = ask("AAPL", raw(row("0y", "2027-09-30", (9.40, 8.0, 10.1, 41))), dt.date(2027, 1, 6), splits=[("2027-01-04", 4.0)])
+    check(out["summary"]["last_day"] == "2026-12-24" and out["data"][-1]["name"] == "Mean  9.30 USD on 2026-12-24", f"two days after a split the last sure figure carries its day ({out['data'][-1]['name']})")
     cut = raw(row("0y", "2027-09-30", (2.33, 2.0, 2.5, 41, 2.33, 2.32, 2.31, 2.36, 2.37)))
     out = ask("AAPL", cut, dt.date(2027, 1, 20), splits=[("2020-08-31", 4.0), ("2027-01-04", 4.0), ("2027-06-01", 2.0)])
     mean = out["data"][-1]
     hole = mean["y"].index(None)
     check(mean["y"][hole - 1] == 9.30 and mean["y"][hole + 1:] == [2.32, 2.33] and mean["connectgaps"] is False, f"the line stops at the split and starts again on the new shares ({mean['x']}, {mean['y']})")
     check(len(out["layout"]["shapes"]) == 1 and any("4-for-1 split on 2027-01-04" in n for n in out["notes"]) and out["summary"]["chg_30d"] is None, "one split inside the line: named, and no change measured across it")
+    band = [t for t in out["data"][:-1]]
+    check(len(band) == 2 and band[0]["x"] == ["2026-12-22", "2026-12-24"] and band[1]["fill"] == "tonexty", "one day asked since the split: no band there, and none across it")
     stuck = raw(row("0y", "2027-09-30", (9.30, 8.0, 10.1, 41)))
     try:
         ask("NEW", stuck, dt.date(2027, 1, 5), splits=[("2027-01-04", 4.0)])
@@ -162,7 +168,10 @@ with patch.object(c, "CACHE_DIR", make_tmp_dir()):
     check_as_of("consensus_revisions", out, "2026-12-19", "SAP, asked on the 19th")
     covered("consensus_revisions", "eur", out)
     check(out["currency"] == "EUR" and out["summary"]["basis"] == "Non-GAAP" and out["data"][-1]["y"][0] == 7.13426 and "EUR" in out["layout"]["yaxis"]["title"]["text"], "SAP in euros")
-    told = [(raw(row("0q", "2026-09-30", (2.0, 1, 3, 9)), hist=[{"date": "2026-10-30", "eps_actual": 2.02}]), {"period": "0q"}, "not_covered", "already reported on 2026-10-30"),
+    out = ask("GAAPONLY", raw(row("0y", "2027-09-30", (2.0, 1, 3, 9))), basis="nongaap")
+    check("showing GAAP" in out["notes"][0] and out["controls"]["basis"] == "gaap", "a basis Yahoo lacks: the other one, said")
+    over = raw(row("0q", "2026-09-30", (2.0, 1, 3, 9)), row("0y", "2026-09-30", (8.0, 7, 9, 9)), hist=[{"date": "2026-10-30", "eps_actual": 2.02}])
+    told = [(over, {}, "not_covered", "already reported"), (raw(row("0q", "2026-09-30", (2.0, 1, 3, 9)), hist=[{"date": "2026-10-30", "eps_actual": 2.02}]), {"period": "0q"}, "not_covered", "already reported on 2026-10-30"),
             (raw(FY27), {"period": "+1y"}, "not_covered", "no EPS consensus"), (raw(row("0y", "2027-09-30", (9, 8, 10, 4), ccy=None)), {}, "not_covered", "currency"),
             ({**raw(), "_failed": ["eps"]}, {}, "upstream", "did not answer")]
     for answer, kw, kind, words in told:
