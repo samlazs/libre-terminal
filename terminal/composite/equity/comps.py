@@ -37,7 +37,9 @@ def _profiles(symbols, labelled=()):
     """Yahoo business, issuer identity and financial profile by symbol. Cache complete batches for a week.
 
     When its company module fails, Yahoo still answers with a name and a cap but no industry. Such a row is not kept, and
-    counts as missing for `labelled` symbols, known to have an industry, and for a symbol asked for alone."""
+    counts as missing for `labelled` symbols, known to have an industry, and for a symbol asked for alone. Yahoo never
+    has that module for a few companies (EBCRY) and does not know some SEC filers (TVCN): when a second request for a
+    pool of `labelled` candidates answers in full for another company but still not for them, there is no more to wait for."""
     symbols = sorted(set(symbols))
     if not symbols:
         return {}
@@ -50,14 +52,15 @@ def _profiles(symbols, labelled=()):
         need = [s for s in symbols if s not in out]
         chunks = [need[i:i + 30] for i in range(0, len(need), 30)]
 
-        def one(ch):
+        def one(ch, timeout=7):
             try:
-                return C.api(C.V5, "equity/profile", _timeout=7, symbol=",".join(ch), provider="yfinance") or []
+                return C.api(C.V5, "equity/profile", _timeout=timeout, symbol=",".join(ch), provider="yfinance") or []
             except C.CompositeError as e:
                 C.partial_from(e, "Yahoo Finance company profiles")
                 return []
-        with C.cf.ThreadPoolExecutor(max_workers=3) as ex:
-            for rows in ex.map(one, chunks):
+
+        def keep(answers):
+            for rows in answers:
                 for r in rows:
                     if r.get("symbol"):
                         out[r["symbol"]] = {
@@ -69,14 +72,25 @@ def _profiles(symbols, labelled=()):
                             "exchange": r.get("stock_exchange") or r.get("exchange"),
                             "country": r.get("hq_country") or r.get("country"), "cik": r.get("cik"),
                         }
+
+        def lacking():
+            bare = {s for s, p in out.items() if p["market_cap"] and p["type"] in ("", "EQUITY") and not p["industry"]}
+            return set(symbols) - out.keys() | (bare & set(labelled) if len(symbols) > 1 else bare)
+        with C.cf.ThreadPoolExecutor(max_workers=3) as ex:
+            keep(ex.map(one, chunks))
+        gaps, control = lacking(), next((s for s in symbols if s in out and out[s]["industry"]), None)
+        if labelled and control and 0 < len(gaps) <= 8 and C.time_left(25) > 12:
+            again = one([*sorted(gaps), control], 4)
+            keep([[r for r in again if r.get("symbol") in gaps]])
+            works = any(r.get("symbol") == control and (r.get("industry_category") or r.get("industry")) for r in again)
+            gaps = set() if works else lacking()
         with _METRICS_LOCK:
             _PROFILES.update({s: (now, out[s]) for s in need if s in out and out[s]["industry"]})
             while len(_PROFILES) > 2048:
                 _PROFILES.popitem(last=False)
         if not out:
             raise C.CompositeError("Yahoo Finance returned no company profiles.")
-        bare = {s for s, p in out.items() if p["market_cap"] and p["type"] in ("", "EQUITY") and not p["industry"]}
-        if set(symbols) - out.keys() or bare & (set(labelled) if len(symbols) > 1 else bare):
+        if gaps:
             C.note_partial(["Yahoo Finance company profiles"])
         return out
     return C.cached_disk(C.disk_name("prof_v2_", ",".join(symbols)), 7 * 86400, run)
@@ -348,6 +362,8 @@ def _peer_reasons(sym):
                 if s in reasons:
                     reasons[s]["reason"] += f"; stopped trading {last}, figures from before then"
         if not reasons:
+            if not described:                             # an outage, not a company without peers
+                raise C.CompositeError("Yahoo Finance returned no company profiles.")
             raise C.CompositeError(f"No peers found for {sym}. Press Peers on the card to type them.")
         return reasons
     return _complete_day(C.disk_name("peer_reasons_v3_", sym), run)

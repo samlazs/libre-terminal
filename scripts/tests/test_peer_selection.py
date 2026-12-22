@@ -337,6 +337,14 @@ with patch.object(C, "api", side_effect=backend) as api, patch.object(C, "_yahoo
             raise C.CompositeError("Too Many Requests")
         return backend(base, path, **kw)
     api.side_effect = throttled
+    with patch.object(CM, "_screen", side_effect=C.CompositeError("down")):
+        try:
+            CM._peer_reasons("TTWO")
+        except C.CompositeError as e:
+            check("no company profiles" in str(e), "an outage is not reported as a company without peers")
+        else:
+            check(False, "no profiles and no screen is an error")
+    fresh()
     part = C._collect(lambda: CM._peer_reasons("TTWO"))
     check(isinstance(part, C.Partial) and part.short and publishers - {"EA"} <= set(part.value) and "VZ" not in part.value,
           "throttled profiles keep the screened industry")
@@ -361,7 +369,7 @@ def bare(who):
 
 with patch.object(C, "_yahoo_recs", side_effect=lambda s: noise if s == "TTWO" else []), patch.object(CM, "_filings", return_value={}), \
      patch.object(C, "history", return_value=walk), patch.object(CM, "_last_trade", return_value=None):
-    for what, api in (("peer profiles without an industry", bare(lambda s: s == "RBLX")),
+    for what, api in (("peer profiles without an industry", bare(lambda s: s != "TTWO")),
                       ("an empty industry screen", lambda base, path, **kw: [] if path == "equity/screener" else backend(base, path, **kw))):
         fresh()
         with patch.object(C, "api", side_effect=api):
@@ -371,6 +379,20 @@ with patch.object(C, "_yahoo_recs", side_effect=lambda s: noise if s == "TTWO" e
             C._cache.clear()
             C._backoff.clear()
             check(isinstance(C._collect(lambda: CM._peer_reasons("TTWO")), dict), f"{what}: complete once Yahoo answers in full")
+    # A company Yahoo has no module for, while the module answers for the others, does not keep the selection partial.
+    fresh()
+    with patch.object(C, "api", side_effect=bare(lambda s: s == "RBLX")) as asked_api:
+        steady = C._collect(lambda: CM._peer_reasons("TTWO"))
+        batches = [c.kwargs["symbol"].split(",") for c in asked_api.call_args_list if c.args[1] == "equity/profile"]
+        check(isinstance(steady, dict) and "RBLX" in steady and len(batches) == 3 and len(batches[2]) == 2 and batches[2][0] == "RBLX",
+              "a company without a module is asked again beside one that has it, then complete")
+    fresh()
+    with patch.object(CM, "_filings", return_value={"TVCN": 1}), patch.object(C, "api", side_effect=backend):
+        check(isinstance(C._collect(lambda: CM._peer_reasons("TTWO")), dict), "an SEC filer unknown to Yahoo does not keep the selection partial")
+    fresh()
+    with patch.object(C, "time_left", return_value=11), patch.object(C, "api", side_effect=bare(lambda s: s == "RBLX")) as asked_api:
+        part = C._collect(lambda: C._profiles(["RBLX", "EA"], ("RBLX",)))
+        check(isinstance(part, C.Partial) and asked_api.call_count == 1, "no second request when the time runs short")
     fresh()
     with patch.object(C, "api", side_effect=bare(lambda s: s == "TTWO")):
         try:
@@ -481,6 +503,14 @@ generic = {"SUB": profile(infra, "platform " + cloud), "FAR": profile(infra, "pl
 sim = [P.select("SUB", generic, {"FAR": {}, "ODD": {}, "GPU": {}}, residuals=r) for r in ({}, {"FAR": .1}, {"FAR": .3})]
 check([[s for s in x if s != "GPU"] for x in sim] == [["FAR"], [], ["FAR"]] and .15 <= sim[0]["FAR"]["signals"]["business"] * .35 < .22,
       "measured returns that go their own way contradict generic software wording")
+generic["FAR"]["industry"] = "Railroads"
+generic["FAR"]["long_description"] = "platform infrastructure " + payroll          # .10 to .15 of shared wording, from another industry
+one_way, mutual = {"rank": 3, "raw_score": .06}, {"rank": 3, "raw_score": .06, "reverse_score": .06}
+sim = [P.select("SUB", generic, {"FAR": e, "ODD": {}, "GPU": {}}, caps=dict.fromkeys(generic, 1e9), residuals=r)
+       for e, r in ((one_way, {"FAR": .35}), (one_way, {"FAR": .5}), (mutual, {"FAR": .1}), (one_way, {}))]
+check(["FAR" in x for x in sim] == [False, True, True, True], "across industries a one-way watch link needs shared returns once they are measured")
+sized = P.select("CNR.TO", rail, {"CP.TO": {}, "TOY.TO": {"listed": True}}, caps={"CNR.TO": 7e10, "CP.TO": 8e10})
+check(list(sized) == ["CP.TO"], "an unlinked name without a cap cannot pass as a peer of similar size")
 pair = {s: prof[s] for s in ("TTWO", "EA", "TWLO", "TTD", "OKTA", "VZ")}
 near = P.select("TTWO", pair, {s: {} for s in pair if s != "TTWO"})
 check(near["EA"]["signals"]["business"] > .8, "titles only one company names do not dilute the shared business")

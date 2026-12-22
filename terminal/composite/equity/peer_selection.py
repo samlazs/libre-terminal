@@ -356,9 +356,11 @@ def select(sym, profiles, pool, caps=None, residuals=None, *, limit=10):
         filing = edge.get("filing")
         # A single indirect co-watch path is too weak to corroborate a label or a thin text match.
         watched = "rank" in edge or len(edge.get("via", {})) >= 2
-        moves = watched or residuals is None or (residual or 0) >= .4
-        apart = not watched and residual is not None and residual < .25
         same = (classification or 0) >= .5
+        # Investors also watch unrelated names together, so across industries a one-way link needs returns that do not deny it.
+        linked = watched and (same or residual is None or "reverse_score" in edge)
+        moves = linked or residuals is None or (residual or 0) >= .4
+        apart = not watched and residual is not None and residual < .25
         # Measured returns that go their own way contradict generic wording (cloud, data, platform): the text must then be close.
         business = (similarity or 0) >= (.10 if moves or classification == 1.0 else .22 if apart else .15)
         # A specific industry label stands on its own. Under a broad one, generic wording and returns shared by a whole
@@ -371,6 +373,8 @@ def select(sym, profiles, pool, caps=None, residuals=None, *, limit=10):
         if (caps.get(sym) or 0) > 0 and (caps.get(s) or 0) > 0:
             gap = abs(math.log(caps[s]) - math.log(caps[sym]))
             size = 1 / (1 + gap)
+        elif (caps.get(sym) or 0) > 0 and affinity is None and not filing:
+            continue                                      # only a label, and no cap to show it is not a micro cap
         signals = dict(business=similarity / .35 if similarity is not None else None, affinity=affinity,
                        classification=classification, residual=residual, size=size, filing=filing)
         signals = {k: min(1, max(0, v)) for k, v in signals.items() if v is not None}
