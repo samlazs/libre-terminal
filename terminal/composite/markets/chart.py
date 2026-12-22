@@ -439,5 +439,9 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         newest = official or C.newest_date(line.rows[-1][0] for line in lines.values())
         if newest and newest < out["as_of"][:10]:              # a fresher quote must not date the line
             out["yield_as_of"] = newest
-            out["notes"].append(f"Newest official yield: {newest}" if official else f"Newest CNBC daily bar: {newest}")
+            if official:
+                out["notes"].append(f"Newest official yield: {official}")
+        # each market line by itself: a current line must not hide one that stopped
+        out["notes"] += [f"{lines[s].name}: newest CNBC daily bar {lines[s].rows[-1][0]}" for s, m in quotes.items()
+                         if not lines[s].official and lines[s].rows[-1][0] < m.quote.observation.date]
     return out
