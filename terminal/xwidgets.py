@@ -614,7 +614,7 @@ def widgets():
         _w("x_earnings_calendar", "Earnings Calendar", "Company earnings reports, soonest first and the largest companies first each day "
            "(market caps compared within one currency, U.S. dollars first): "
            "EPS and revenue against the consensus (green: beat, red: miss, as Investing.com rates them), the surprise, reporting time and "
-           "market cap. From Investing.com; Nasdaq (U.S. listings) when it does not answer. Investing.com leaves out some small caps on "
+           "market cap; for the largest U.S. reports of the last 7 days, the results filing at the SEC (8-K) and its release. From Investing.com; Nasdaq (U.S. listings) when it does not answer. Investing.com leaves out some small caps on "
            "light days, and dates far ahead are projections.",
            "table", "/x/earnings_calendar",
            [_p("country", "Countries", "United States", "Countries, comma-separated (e.g. United States, Japan); all = every country."),
@@ -638,6 +638,10 @@ def widgets():
                  _col("revenue_actual", "Revenue", tip="Reported revenue. Green: beat, red: miss (Investing.com's rating).",
                       renderFn="textClass", renderFnParams={"field": "revenue_result", "classes": {"Beat": "pos", "Miss": "neg"}}),
                  _pct("revenue_surprise", "Rev. surprise", "(Reported - consensus) / |consensus|.", heat=False),
+                 _col("sec_filed", "8-K filed", "dateString", "Day the company filed its results with the SEC (Form 8-K, item 2.02): the filing day, not the hour of the "
+                      "release. Looked for on the 40 largest U.S. reports of the last 7 days; blank elsewhere, and for foreign companies, which file no 8-K."),
+                 _col("release_url", "Release", "text", "The earnings release filed with that 8-K (exhibit 99.1 or 99). Its GAAP figures can differ from the EPS "
+                      "shown here, which is the source's and often adjusted.", linkLabel="EX-99"),
                  _col("currency", "Ccy", "text", "Currency of EPS and revenue, only where checked (Japanese listings: JPY). Blank: the "
                       "source names none (U.S. listings are mostly in USD, but not all; see the note)."),
                  _col("market_cap", "Market cap", tip="Market capitalisation in Cap ccy (USD for U.S. listings, JPY for Japanese ones; "

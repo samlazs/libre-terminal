@@ -308,6 +308,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "revenue_surprise": ("fraction", "(reported - consensus) / |consensus|"),
         "market_cap": ("ccy", "in the row's mcap_currency (USD for U.S. listings, JPY for Japanese ones; blank elsewhere)"),
         "period_ending": ("date", "month the reported fiscal quarter ends (YYYY-MM)"),
+        "sec_filed": ("date", "day a Form 8-K with item 2.02 (results) was filed; blank: none found near the report date, or not looked for"),
     },
 }
 COLUMNS["fundamental_chart"] = {

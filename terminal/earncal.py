@@ -21,12 +21,18 @@ against Yahoo Finance on 2026-12-12 and are declared only where they held (never
   - Elsewhere: not uniform (a London line of a Danish company is quoted in kroner, Costco's London line in dollars):
     no currency.
 Surprises are unit-free: (actual - consensus) / |consensus|. Beat and miss are Investing.com's own rating (its colour).
+U.S. results are set against the SEC: one EDGAR full-text search (two or three pages at most) for the Form 8-Ks of the largest companies that
+reported in the last days (CONFIRM_MAX, CONFIRM_DAYS), never one request per company. sec_filed is the day an 8-K with item 2.02 (results) was
+filed within a day before to four days after the report date, release_url its exhibit 99.1 (or 99.01, 99). A filing day is not the hour of the
+release, and the EPS above stays the source's own, often adjusted: no figure is read from the filing.
 Known gaps: Investing.com leaves out some small caps on light days (Nasdaq lists more), and dates far ahead are
 projections that often differ from Nasdaq's.
 """
 
 from __future__ import annotations
 
+import concurrent.futures as _cf
+import contextvars
 import datetime as dt
 import re
 import urllib.parse
@@ -35,6 +41,8 @@ from html.parser import HTMLParser
 
 import composite as C
 import econcal
+import keydev
+from composite.equity import offerings, sec_events
 
 URL = "https://www.investing.com/earnings-calendar/Service/getCalendarFilteredData"
 PAGE = "https://www.investing.com/earnings-calendar/"
@@ -383,8 +391,76 @@ INVESTING_SRC = C.src("Investing.com", "earnings calendar (report dates; EPS and
 NASDAQ_SRC = C.src("Nasdaq", "earnings calendar (U.S. listings: report dates, consensus and reported EPS, market cap)", NASDAQ_PAGE)
 
 
+SEC_SRC = C.src("SEC EDGAR", "Form 8-K, item 2.02, and its exhibit 99 (full-text search index): that results were filed, no figure", "https://www.sec.gov/edgar/search/#/forms=8-K")
+
+
 def static_sources(name=None, p=None) -> list[dict]:
     return [INVESTING_SRC]
+
+
+# ---------------------------------------------------------------- the results filing at the SEC
+CONFIRM_DAYS = 7
+CONFIRM_MAX = 40
+CONFIRM_PAGES = 3
+CONFIRM_WAIT_S = 6.0                # the calendar never waits longer for it; the answer is kept for the next request
+_confirm_pool = _cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="earnings-8k")
+
+
+def results_filings(symbols, start, end):
+    """{symbol: [(day filed, exhibit 99 URL or None), ...]} of the 8-Ks with item 2.02 these companies filed from start to end."""
+    by_cik = {}
+    for s in symbols:
+        cik = sec_events.cik_for(s)
+        if cik:
+            by_cik.setdefault(cik, []).append(s)
+    if not by_cik:
+        return {}
+    # "Results of Operations and Financial Condition" is the item's own title, and a release has the word too: the exhibits come in the same answer
+    query = {"forms": "8-K", "dateRange": "custom", "startdt": start.isoformat(), "enddt": end.isoformat(), "ciks": ",".join(sorted(by_cik)), "q": "results"}
+    hits, total = offerings._page(query, 0)
+    for at in range(offerings.PAGE, min(total, CONFIRM_PAGES * offerings.PAGE), offerings.PAGE):
+        hits = hits + offerings._page(query, at)[0]
+    if total > CONFIRM_PAGES * offerings.PAGE:
+        C.note_partial(["some SEC 8-K filings"])
+    found = {}
+    for h in hits:
+        x = h.get("_source") or {}
+        day = sec_events._iso(x.get("file_date"))
+        if x.get("form") == "8-K" and day and x.get("adsh") and "2.02" in keydev.parse_items(x.get("items")):
+            f = found.setdefault(x["adsh"], {"day": day, "ciks": x.get("ciks") or [], "docs": []})
+            f["docs"].append({"type": str(x.get("file_type") or "").upper(), "url": offerings.document_url(h)})
+    out = {}
+    for f in found.values():
+        exhibit = C.release_exhibit(f["docs"], f["docs"][0]["url"])
+        url = exhibit["url"] if exhibit and keydev._DOC.fullmatch(exhibit["url"] or "") else None
+        for s in {s for cik in f["ciks"] for s in by_cik.get(cik, ())}:
+            out.setdefault(s, []).append((f["day"], url))
+    return out
+
+
+def confirm(rows, base):
+    """Set sec_filed and release_url on the rows, for the largest U.S. companies that reported in the last days. True when the SEC was asked and answered."""
+    for r in rows:
+        r["sec_filed"] = r["release_url"] = None
+    first = (base - dt.timedelta(days=CONFIRM_DAYS)).isoformat()
+    recent = sorted((r for r in rows if r["country"] == DEFAULT_COUNTRY and r["symbol"] and first <= r["report_date"] <= base.isoformat()
+                     and (r["eps_actual"] is not None or r["revenue_actual"] is not None)), key=lambda r: -(r["market_cap"] or 0))[:CONFIRM_MAX]
+    if not recent:
+        return False
+    names = tuple(sorted({r["symbol"] for r in recent}))
+    start, end = dt.date.fromisoformat(min(r["report_date"] for r in recent)) - dt.timedelta(days=1), base + dt.timedelta(days=1)
+    task = _confirm_pool.submit(contextvars.copy_context().run, C.cached, ("earnings_calendar_8k", names, start, end), TTL, lambda: results_filings(names, start, end))
+    try:
+        found = task.result(timeout=max(0.05, C.time_left(CONFIRM_WAIT_S)))
+    except (C.CompositeError, _cf.TimeoutError):
+        C.note_partial(["SEC 8-K filings of results"])
+        return False
+    for r in recent:
+        day = dt.date.fromisoformat(r["report_date"])
+        near = [f for f in found.get(r["symbol"], ()) if -1 <= (dt.date.fromisoformat(f[0]) - day).days <= 4]
+        if near:
+            r["sec_filed"], r["release_url"] = min(near, key=lambda f: (f[0], f[1] is None))
+    return True
 
 
 def calendar(country=None, window=None, day=None, start_date=None, end_date=None, today=None, **_):
@@ -421,9 +497,11 @@ def calendar(country=None, window=None, day=None, start_date=None, end_date=None
             C.note_partial(["Investing.com (reports outside the U.S.: Nasdaq lists U.S. listings only)"])
     # each day: market caps compared only within one currency (no conversion): dollars, then the other declared
     # currencies, then caps of no declared currency (by name: their currencies differ, so never ranked); no cap last
-    rows = sorted(_keep(rows, names), key=lambda r: (r["report_date"], r["market_cap"] is None, r["mcap_currency"] != "USD",
+    rows = sorted((dict(r) for r in _keep(rows, names)), key=lambda r: (r["report_date"], r["market_cap"] is None, r["mcap_currency"] != "USD",
                                                      not r["mcap_currency"], r["mcap_currency"],
                                                      -(r["market_cap"] or 0) if r["mcap_currency"] else 0, r["name"]))
+    if confirm(rows, min(base, now.date()) if today is None else base):
+        sources = [*sources, SEC_SRC]
     notes = []
     if any(not r["currency"] and any(r[k] is not None for k in ("eps_consensus", "eps_actual", "revenue_consensus", "revenue_actual")) for r in rows):
         notes.append(NOTE_FIGURES)
@@ -442,7 +520,7 @@ def calendar(country=None, window=None, day=None, start_date=None, end_date=None
         notes.append(NOTE_EARLY.format(n=f"{len(early)} report" + ("s" if len(early) > 1 else ""),
                                        names=", ".join(early[:3]) + (", ..." if len(early) > 3 else "")))
     out_ = [r["report_date"] for r in reported if r["report_date"] <= (cut_us if r["country"] == DEFAULT_COUNTRY else cut_world)]
-    answer = {"results": [dict(r) for r in rows], "sources": sources,
+    answer = {"results": rows, "sources": sources,
               "as_of": max(out_) if out_ else now.strftime("%Y-%m-%dT%H:%M"),
               # the Days chip lit is the one this answer used ("day" / "range": none of the chips)
               "controls": {"window": shown, "day": start.isoformat() if shown == "day" else ""}}
