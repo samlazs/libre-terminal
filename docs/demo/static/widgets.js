@@ -142,6 +142,13 @@
       return { cls: "slow", kind: "info", text: src + " is slow to answer the first request for this dataset.", hint: "It keeps loading in the background; press ↻ in a minute." };
     if (/No (options|data|results) (found|returned|available)|Could not find CIK|CIK not found|No .* found for|covers U\.S\.|is not (supported|covered)|Symbol .* was not found|no price history/i.test(m) && !/route|Not Found$/i.test(m))
       return { cls: "covered", kind: "info", text: "Not covered" + (ctx.symbol ? " for " + ctx.symbol : "") + " by " + src + ".", hint: "Try another symbol." };
+    // The Yahoo substitute refuses to combine a newer after-hours spot with regular-session options.
+    // The time is the stock's quote, not an options close: some equity options trade extended hours. "Options closed" is the older label.
+    // The payoff route answers these with 404, the others with 400.
+    var session = /^(?:Options closed|Regular spot) (\d\d:\d\d ET) · Spot AH\. Live (strategy prices|payoff marks|Greeks) unavailable\.$/.exec(m);
+    if (session && (status === 400 || (status === 404 && session[2] === "payoff marks")))
+      return { cls: "message", kind: "info", text: "Live " + session[2] + " are unavailable after hours.",
+        hint: "The last regular-session quote was at " + session[1] + ". Refresh during regular trading hours." };
     var noQuote = /Yahoo Finance (has no bid\/ask quotes|returned no option prices recent enough)[^"]*/.exec(m);
     if (noQuote) return { cls: "message", kind: "info", text: noQuote[0], hint: null };
     if (/failed after \d+ attempts|request failed|timed? ?out|Timeout|No answer after \d+ seconds|incomplete response|not answering|not responding|not reachable|did not answer|Connection (aborted|reset|refused)|ConnectionReset|RemoteDisconnected|Server disconnected|\b(502|503|504)\b|Bad Gateway|Service Unavailable|Internal Server Error|HTTPError|HTTP Error \d|Client Error|Error fetching data|Expecting value|framing layer|curl:|SSL|certificate|returned no|returned nothing|could not be read|moved the source|Worksheet named|no item named|not reachable/i.test(m))
