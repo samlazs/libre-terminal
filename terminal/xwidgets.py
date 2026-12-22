@@ -809,7 +809,7 @@ def _plumbing():
         _w("x_vol_regime", "Cboe volatility term structure, tail risk and correlation", "Compare short and long volatility indices. "
            "VIX/VIX3M above 1 signals backwardation and below 1 contango. Spot ratios differ from tradable VX futures carry. "
            "Tail risk shows VVIX and SKEW, Correlation the implied correlation and dispersion of S&P 500 stocks (COR1M, COR3M, DSPX, VIXEQ), "
-           "Treasuries & EM the implied volatility of long Treasuries and emerging-market stocks (VXTLT, VXEEM): levels with full-history percentile ranks.",
+           "Treasuries & EM the implied volatility of the TLT Treasury fund's price and of emerging-market stocks (VXTLT, VXEEM): levels with full-history percentile ranks.",
            "chart", "/x/vol_regime", [_p("view", "View", "term", "Spot index ratios, tail risk, implied correlation and dispersion, or volatility outside U.S. stocks.",
                                           typ="tabs", options=[{"label": "Term structure", "value": "term"}, {"label": "Tail risk", "value": "tail"},
                                                                {"label": "Correlation", "value": "correlation"}, {"label": "Treasuries & EM", "value": "assets"}])],

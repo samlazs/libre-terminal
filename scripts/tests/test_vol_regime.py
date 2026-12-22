@@ -80,6 +80,7 @@ with patch.object(C, "fetch", side_effect=fetch) as download, patch.object(C, "c
     check(assets["summary"] == {"vxtlt": 12, "vxtlt_pct": 33.3, "vxeem": 27.62, "vxeem_pct": 66.7} and assets["data"][0]["x"] == ["2026-12-21"],
           "ranks use the whole history, the lines the last five years")
     check([s["url"][len(BASE):] for s in assets["sources"]] == ["VXTLT_History.csv", "VXEEM_History.csv"] and download.call_count == 12, "two more files, no other view's")
+    check("price of the TLT fund" in assets["convention"] and "not basis points of yield" in assets["convention"], "VXTLT is price volatility")
 
 for close, regime in (("30", "Backwardation"), ("20.29", "Flat"), ("20.291", "Backwardation")):
     C.reset_runtime_caches()
@@ -179,6 +180,13 @@ twice = altered("correlation", DSPX=FILES["DSPX"] + "02/08/2018,20\n")
 check(twice["status"] == "partial" and "dspx" not in twice["summary"] and "DSPX" not in twice["convention"], "a day given twice refuses the file")
 hole = altered("term", VIX=FILES["VIX"].replace("16,12,14\n", "16,12,0\n"))
 check(hole["status"] == "partial" and [t["name"] for t in hole["data"]] == ["VIX3M/VIX6M"], "a VIX of 0 inside the history refuses the file")
+below = altered("correlation", DSPX=FILES["DSPX"].replace("0.000000", "-1"))
+check(below["status"] == "partial" and "dspx" not in below["summary"], "a negative DSPX refuses the file")
+for view, names in vol_regime.SYMBOLS.items():
+    for name in set(names) - {"DSPX"}:
+        first = FILES[name].splitlines()[1]
+        zeroed = altered(view, **{name: FILES[name].replace(first, first.rsplit(",", 1)[0] + ",0")})
+        check(zeroed["status"] == "partial" and f"Cboe {name}" in " ".join(zeroed["notes"]) and name not in [t["name"] for t in zeroed["data"]], f"{name} at 0 refuses the file")
 late = altered("correlation", DSPX=FILES["DSPX"].replace("12/18/2026,35.29\n", ""))
 check_as_of("vol_regime", late, "2026-12-18", "DSPX a day behind")
 check(late["status"] == "partial" and late["summary"]["dspx"] == 37.77 and "2026-12-17 | DSPX 37.77" in late["layout"]["annotations"][0]["text"], "a late index keeps its own date")
