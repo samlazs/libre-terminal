@@ -26,7 +26,7 @@
   var NAME_TAIL = /[,.]?\s+(inc|corp|corporation|co|company|ltd|limited|plc|holdings?|group|sa|ag|nv|se|class [a-c])\.?$/i;
   var NAME_WORDS = new Set(("apple shell target visa gap block snap match oracle alphabet meta square coach progressive southern general american united " +
     "first national energy international global sun amazon next via best home dollar public carnival corning ball booking chevron intuitive insight " +
-    "unity zoom uber core royal capital standard digital northern eastern western central great new financial advanced applied federal natural " +
+    "unity zoom core royal capital standard digital northern eastern western central great new financial advanced applied federal natural " +
     "enterprise future universal modern liberty green blue black white gold silver red world bank trust industrial china union strategic real star " +
     "premier principal prime pacific atlantic community technology waste management quantum computing solar buy storage electric motors foods steel " +
     "health care water data software systems services media power resources materials toast celsius consolidated allied british canadian ally root open carrier fortune discovery dominion").split(" "));
@@ -50,13 +50,14 @@
         if (share) t.any.push(whole(ticker)); else if (s.length >= 4) t.calm = whole(ticker);
       }
       var name = T.sec && T.sec.nameOf ? String(T.sec.nameOf(s) || "").trim() : "";
-      while (NAME_TAIL.test(name)) name = name.replace(NAME_TAIL, "").trim();
+      while (NAME_TAIL.test(name)) name = name.replace(NAME_TAIL, "").replace(/\s+(?:&|and)$/, "").trim();
       name = name.replace(/^The (?=\S)/, "");             // The Home Depot is Home Depot in a headline
       // one word is a name only when it is no ordinary word; several words may be written in any case
       // or as a headline writes it: Yahoo's NVIDIA is Nvidia in the press. Plain words (First Solar) need their capitals too.
       var words = name.split(/\s+/), plain = words.every(function (w) { return NAME_WORDS.has(w.toLowerCase()); });
       var proper = words.map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(); }).join(" ");
-      var written = "(?:" + [name, proper, name.toUpperCase()].map(rxEsc).join("|") + ")";
+      // BILL Holdings is BILL, not Bill: a name that is also the ticker counts as it is written only.
+      var written = "(?:" + (name.toUpperCase() === s ? [name] : [name, proper, name.toUpperCase()]).map(rxEsc).join("|") + ")";
       if (words.length > 1) t.any.push(plain ? whole(written + "(?! (?:[Ss]tocks|[Cc]ompanies|[Ff]irms|[Ii]ndustry|[Ss]ector|[Ss]tartups?|[Mm]akers|[Cc]osts|[Pp]rices)\\b)") : whole(rxEsc(name), "i"));
       else if (name.length >= 3 && !plain) t.any.push(whole(written));
       return t;

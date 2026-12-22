@@ -74,8 +74,8 @@ def ask(symbols, general=(), own=None, google=None, official=None, **kw):
             return [dict(s, publisher_url="") for s in google or []]
         return [dict(s) for s in general] if url == news.FEEDS["bloomberg"][1] else []
 
-    with patch.object(news, "_yahoo_ticker", side_effect=yahoo), patch.object(news, "_sec_8k", side_effect=filings), \
-            patch.object(news, "_tmx_releases", side_effect=filings), patch.object(news, "fetch", side_effect=fetch), \
+    with patch.object(news, "_yahoo_ticker", side_effect=yahoo), patch.object(L, "_sec_filings", side_effect=filings), \
+            patch.object(L, "_tmx_releases", side_effect=filings), patch.object(news, "fetch", side_effect=fetch), \
             patch.object(L, "_name", side_effect=lambda s: NAMES.get(s, "")), patch.object(C, "_transport", side_effect=no_network):
         out = C.dispatch("news", {"symbols": symbols, **kw}, fn=L.list_news)
     check(not stray, f"nothing else is asked, the data service on this computer included: {stray}")
@@ -187,15 +187,29 @@ out, c2 = ask("AAPL,SAP.DE,7203.T,MC.PA", [story("SAP signs a cloud deal")], goo
 check(len(c2["google"]) == 1 and "LVMH" in urllib.parse.unquote(c2["google"][0]) and "gl=FR" in c2["google"][0], "then the next one, in its home edition")
 check(out["status"] == "partial" and out["partial"] and "news.google.com" in out["notes"][0] and set(titles(out)) == {"SAP signs a cloud deal", "Toyota to build a plant"},
       "Google refuses: partial, the other stories stay")
-_, c3 = ask("AAPL,SAP.DE,7203.T,MC.PA", [story("SAP signs a cloud deal")], google=429)
-check(not c3["google"], "nobody is searched twice within 15 minutes")
+out, c3 = ask("AAPL,SAP.DE,7203.T,MC.PA", [story("SAP signs a cloud deal")], google=429)
+check(not c3["google"] and out["partial"] and "news.google.com" in out["notes"][0], "nobody is searched twice within 15 minutes, and the search that failed is still said")
 
 # ---- a failed issuer feed is partial, asked again, and does not hold its turn
 fresh()
 out, _ = ask("AAPL", own={"AAPL": "Yahoo Finance company news"})
 check(out["partial"] and "Yahoo Finance company news" in out["notes"][0], "a failed company feed is said")
-out, calls = ask("AAPL", own={"AAPL": [story("AAPL results beat estimates")]})
-check(calls["yahoo"] == ["AAPL"] and not out["partial"] and len(out["results"]) == 1, "and asked again at once")
+good = {"AAPL": [story("AAPL results beat estimates")]}
+_, calls = ask("AAPL", own=good)
+check(not calls["yahoo"], "not again at once: a source that is down is left alone for a minute")
+clock = time.monotonic
+
+
+def later(seconds):
+    return patch.object(L, "time", types.SimpleNamespace(monotonic=lambda: clock() + seconds))
+
+
+with later(L.RETRY_S + 1):
+    out, calls = ask("AAPL", own=good)
+check(calls["yahoo"] == ["AAPL"] and not out["partial"] and len(out["results"]) == 1, "then asked again")
+with later(L.RETRY_S + L.FRESH_S + 2):
+    out, calls = ask("AAPL", own={"AAPL": "Yahoo Finance company news"})
+check(calls["yahoo"] == ["AAPL"] and out["partial"] and len(out["results"]) == 1, "a later failure leaves the stories it gave before")
 
 # ---- a company named with ordinary words, and a symbol the news cannot follow
 fresh()
@@ -243,11 +257,13 @@ fresh()
 live = "https://x.test/live-blog"
 out, _ = ask("NVDA,TSLA", [story("Nvidia beats estimates", hours_ago=3, url=live), story("Tesla cuts prices", hours_ago=2, url=live), story("Tesla shares fall after price cuts", hours_ago=1, url=live)])
 check(sorted(r["matched_symbols"] for r in out["results"]) == [["NVDA"], ["TSLA"]], f"no company hides behind another's headline: {titles(out)}")
+out, _ = ask("NVDA,TSLA", [story("Nvidia and Tesla lead tech rally", hours_ago=3, url=live), story("Nvidia beats estimates", hours_ago=2, url=live), story("Tesla recalls trucks", hours_ago=1, url=live)])
+check(titles(out).get("Tesla recalls trucks") == ["TSLA"] and len(out["results"]) == 3, f"nor behind a story about both: {titles(out)}")
 
 # ---- a mill's story does not come back through Google under Yahoo's name
 fresh()
 mill = "Is Toyota stock a bargain after its slide?"
-out, calls = ask("7203.T", own={"7203.T": [story(mill, 4, publisher="TIKR")]}, google=[story(mill, 3, publisher="Yahoo Finance"), story("Toyota to build a plant", 3, publisher="Yahoo Finance")])
+out, calls = ask("7203.T", own={"7203.T": [story(mill, 4, publisher="TIKR")]}, google=[story(mill, 3, publisher="Yahoo Finanzen"), story("Toyota to build a plant", 3, publisher="Yahoo Finance")])
 check(calls["google"] and [(r["title"], r["source"]) for r in out["results"]] == [("Toyota to build a plant", news.YAHOO_UNKNOWN)], f"the known mill is dropped, the other has no known publisher: {out['results']}")
 
 # ---- an exchange abroad: searched in its edition, and never asked at the SEC
@@ -262,24 +278,26 @@ check(news.equity_subject("BRK.B", prof={}).primary and news.equity_subject("BF-
 fresh()
 release, names12 = threading.Event(), [f"Q{chr(65 + i)}QX" for i in range(12)]
 try:
-    with patch.object(L, "WAIT_S", 0.6), patch.object(news, "_pool", news._cf.ThreadPoolExecutor(max_workers=40)):
+    with patch.object(L, "WAIT_S", 0.6):
         def hang(sym):
             release.wait(20)
             return []
 
         def slow(symbols, own):
-            with patch.object(news, "_yahoo_ticker", side_effect=lambda s: own.get(s, [])), patch.object(news, "_sec_8k", side_effect=hang), \
+            with patch.object(news, "_yahoo_ticker", side_effect=lambda s: own.get(s, [])), patch.object(L, "_sec_filings", side_effect=hang), \
                     patch.object(news, "fetch", return_value=[]), patch.object(L, "_name", return_value=""), patch.object(C, "_transport", side_effect=no_network):
                 t = time.monotonic()
                 return C.dispatch("news", {"symbols": symbols}, fn=L.list_news), time.monotonic() - t
         own = {s: [dict(story(f"{s} opens a plant"), feed="yahoo")] for s in names12}
         first, took = slow(",".join(names12), own)
-        second, _ = slow(",".join(names12), own)
+        second, again = slow(",".join(names12), own)
+        check(news._submit(lambda: "free").result(timeout=2) == "free", "the workers every news card shares are free while the filing source hangs")
 finally:
     release.set()
-check(first["coverage"]["with_news"] == 8 and first["coverage"]["waiting"] == 4 and took < 3, f"eight issuers' Yahoo stories in one wait ({took:.1f} s): {first['coverage']}")
+check(first["coverage"]["with_news"] == 8 and first["coverage"]["waiting"] == 4 and max(took, again) < 3, f"eight issuers' Yahoo stories in one wait ({took:.1f} s): {first['coverage']}")
 check(second["coverage"]["with_news"] == 12 and second["coverage"]["waiting"] == 0, f"then the other four: {second['coverage']}")
 check(first["partial"] and any("company filings" in n for n in first["notes"]), "the missing filings are said")
+L._filing_pool.submit(int).result(timeout=20)                # the held workers are done before the next part
 
 # ---- issuers that keep failing do not hold the others' turn; stories older than an hour are gone
 fresh()
@@ -289,8 +307,7 @@ _, calls = ask(",".join(many[:20]), own=failing)
 check(calls["yahoo"] == many[8:16], f"the next eight, not the failed ones again: {calls['yahoo']}")
 fresh()
 ask("AAPL", own={"AAPL": [story("AAPL opens a store")]})
-clock = time.monotonic
-with patch.object(L, "time", types.SimpleNamespace(monotonic=lambda: clock() + L.KEEP_S + 1)), patch.object(L, "ENRICH_MAX", 0):
+with later(L.KEEP_S + 1), patch.object(L, "ENRICH_MAX", 0):
     out, _ = ask("AAPL")
 check(out["results"] == [] and out["coverage"]["waiting"] == 1, "an hour later they count as unread")
 
@@ -298,7 +315,7 @@ check(out["results"] == [] and out["coverage"]["waiting"] == 1, "an hour later t
 fresh()
 text = io.StringIO()
 with patch.object(L, "WAIT_S", 0.2), patch.object(news, "fetch", return_value=[story("CRWV signs a lease")]), patch.object(news, "_yahoo_ticker", return_value=[]), \
-        patch.object(news, "_sec_8k", return_value=[]), patch.object(L, "_name", side_effect=lambda s: time.sleep(0.8) or ""):
+        patch.object(L, "_sec_filings", return_value=[]), patch.object(L, "_name", side_effect=lambda s: time.sleep(0.8) or ""):
     out = C.dispatch("news", {"symbols": "CRWV"}, fn=L.list_news)
 check(out["partial"] and "company names" in out["notes"][0] and out["results"], "a slow name")
 fresh()
@@ -337,6 +354,9 @@ check(heard == [], f"Yahoo's client logs no symbol: {heard}")
 # ---- what leaves the computer: every address the whole request opens, with real names in a real list
 fresh()
 LIST = ["CORZ", "NVDA", "SAP.DE", "7203.T", "RY.TO", "MC.PA", "NESN.SW", "TSLA", "MSFT", "0700.HK", "ON", "DOGE-USD", "MXN=X"]
+CIK = {s: 1000100 + n for n, s in enumerate(("CORZ", "NVDA", "TSLA", "MSFT", "ON"))}
+FILED = {"filings": {"recent": {"form": ["4", "8-K"], "items": ["", "2.02,9.01"], "filingDate": [f"{NOW:%Y-%m-%d}"] * 2,
+                                "acceptanceDateTime": [(NOW - dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z")] * 2, "accessionNumber": ["0001000100-26-000001", "0001000100-26-000002"]}}}
 sent = []
 
 
@@ -352,7 +372,11 @@ def transport(req, timeout, ctx):
         return Answer(json.dumps({"chart": {"result": [{"meta": {"longName": NAMES[sym]}}]}}).encode())
     if "news.google.com/rss/search" in url:
         raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
-    if url.startswith(C.V5):
+    if url == "https://www.sec.gov/files/company_tickers.json":
+        return Answer(json.dumps({str(n): {"cik_str": c, "ticker": s} for n, (s, c) in enumerate(CIK.items())}).encode())
+    if "data.sec.gov/submissions/" in url and str(CIK["TSLA"]) not in url:
+        return Answer(json.dumps(FILED).encode())
+    if "sec.gov" in url or "tmx.com" in url:
         raise urllib.error.URLError("CANARY down")
     return Answer(b"<rss><channel><item><title>Nvidia wins an order</title><link>https://x.test/1</link><pubDate>"
                   + NOW.strftime("%a, %d %b %Y %H:%M:%S GMT").encode() + b"</pubDate></item></channel></rss>")
@@ -363,8 +387,10 @@ text = io.StringIO()
 before = {p for p in TMP_LOCAL.rglob("*") if p.is_file()}
 with patch.object(C, "_transport", side_effect=transport), patch.dict("sys.modules", {"yfinance": None}), redirect_stderr(text), redirect_stdout(text):
     out = C.dispatch("news", {"symbols": ",".join(LIST), "mode": "top"}, fn=L.list_news)
-check(out["results"] and out["results"][0]["matched_symbols"] == ["NVDA"] and out["partial"], "the answer stands while Google, SEC and TMX are down")
-identity = {s: [re.escape(s), re.escape(urllib.parse.quote(s, safe=""))] + [re.escape(n) for n in news.aliases_from_name(NAMES.get(s, ""))[:1]] for s in LIST}
+check(titles(out).get("Nvidia wins an order") == ["NVDA"] and out["partial"], "the answer stands while Google, TMX and one SEC file are down")
+check(titles(out).get("CORZ files Form 8-K: results of operations (earnings release)") == ["CORZ"], "a filing read at the SEC")
+identity = {s: [re.escape(s), re.escape(urllib.parse.quote(s, safe=""))] + [re.escape(n) for n in news.aliases_from_name(NAMES.get(s, ""))[:1]]
+            + ([str(CIK[s]), f"CIK{CIK[s]:010d}[.]json"] if s in CIK else []) + (['"RY"'] if s == "RY.TO" else []) for s in LIST}
 
 
 def named(address):
@@ -377,10 +403,11 @@ check(sum("news.google.com/rss/search" in a for a in sent) == 1, "one Google sea
 own_feeds = {s for a in sent if "/v8/finance/chart/" not in a and "news.google.com" not in a for s in named(a)}
 check(0 < len(own_feeds) <= L.ENRICH_MAX, f"at most {L.ENRICH_MAX} issuers asked for their own stories ({len(own_feeds)})")
 hosts = {urllib.parse.urlsplit(a.split(" ")[0]).netloc for a in sent if named(a)}
-check(hosts <= {"query1.finance.yahoo.com", "feeds.finance.yahoo.com", "news.google.com", urllib.parse.urlsplit(C.V5).netloc}, f"symbols go to Yahoo, the data service and one search only: {hosts}")
+check(hosts == {"query1.finance.yahoo.com", "feeds.finance.yahoo.com", "news.google.com", "data.sec.gov", "app-money.tmx.com"}, f"companies are named to Yahoo, the SEC, TMX and one search only: {hosts}")
+check(not any(a.startswith((C.V5, C.V4)) for a in sent), "never to the data service: its log and its response cache are files")
 printed = text.getvalue()
-check("sec_8k failed" in printed and not named(printed) and "CANARY" not in printed, f"nothing about the list is printed (stderr is kept in a log): {printed!r}")
-saved = [p for p in TMP_LOCAL.rglob("*") if p.is_file() and p not in before]
+check("list filings failed" in printed and not named(printed) and "CANARY" not in printed, f"nothing about the list is printed (stderr is kept in a log): {printed!r}")
+saved = [p for p in TMP_LOCAL.rglob("*") if p.is_file() and p not in before and not p.name.startswith("sec_company_tickers")]       # the SEC's whole ticker list
 check(not any(named(p.name) or named(p.read_text(encoding="utf-8", errors="replace")) for p in saved), f"and nothing is saved ({[p.name for p in saved]})")
 fresh()
 check("list_news" not in {getattr(f, "__name__", "") for f in C.ROUTES.values()} and not any("list" in k and "news" in k for k in C.ROUTES), "no /x/ view serves a private list")

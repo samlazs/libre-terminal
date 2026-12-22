@@ -2,18 +2,22 @@
 
 The list never leaves this computer as a list. What a source can see:
 - the general press, regional and theme feeds: nothing (whole feeds, matched here);
-- Yahoo, the SEC and TMX: one symbol per request, for at most ENRICH_MAX issuers an answer, as when a company page opens;
+- Yahoo, the SEC and TMX: one company per request, for at most ENRICH_MAX issuers an answer, as when a company page opens;
 - Yahoo's chart header: one symbol per request, once a week for each listed company whose name is not known here yet;
 - Google News: at most one search an answer, naming one company.
-Nothing here logs or saves the list: the state below lives in memory, one entry per symbol. (The data service's request log
-on this computer shows each SEC or TMX request with its one symbol, as for a company page.) AI tools and MCP read /x/ views
-only, so they cannot ask for it.
+Nothing here logs or saves the list: the state below lives in memory, one entry per symbol. Filings and releases are read from the
+SEC and TMX directly, not through the data service, whose log and response cache on disk would name the companies. AI tools and
+MCP read /x/ views only, so they cannot ask for it.
 """
 
+import concurrent.futures as _cf
+import contextvars
 import dataclasses
 import datetime as dt
+import json
 import math
 import re
+import sys
 import threading
 import time
 import types
@@ -22,6 +26,7 @@ import urllib.parse
 import composite as C
 import news
 import news_rank
+from composite.equity import sec_events
 from news_entities import Confidence
 
 MAX_SYMBOLS = 25
@@ -29,9 +34,12 @@ ENRICH_MAX = 8                       # issuers whose own feeds are asked in one 
 FRESH_S = 600                        # an issuer's own stories are asked again after this
 MONITOR_H = {"official": 168, "banks": 336, **{r: 48 for r in news.REGIONS if r != "banks"}}      # as /x/news reads these feeds
 KEEP_S = 3600                        # and used until this old while the others have their turn
-WAIT_S = 12.0                        # for all the issuers of an answer together, not for each
+WAIT_S = 8.0                         # for all the issuers of an answer together, not for each
+RETRY_S = 60                         # a source that failed for an issuer is asked about it again after this
 _ISSUERS = C.LRUDict(600)               # (symbol, "yahoo" or "filings") -> Turn
-_SEARCHED = C.LRUDict(300)              # symbol -> (monotonic time, stories): its last Google News search
+_SEARCHED = C.LRUDict(300)              # symbol -> Turn: its last Google News search
+# Its own workers: a filing source that hangs must not hold the ones every news card shares.
+_filing_pool = _cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="list-filings")
 _lock = threading.Lock()
 _SYMBOL = re.compile(r"\^?[A-Z0-9][A-Z0-9&.=\-]{0,19}")
 _KIND = {Confidence.VERIFIED: "exact", Confidence.STRONG: "name", Confidence.CONTEXTUAL: "context"}
@@ -86,14 +94,61 @@ class Turn:
 LABEL = {"yahoo": "Yahoo Finance company news", "filings": "company filings and releases"}
 
 
+TMX_NEWS = """query getNews($symbol: String!, $page: Int!, $limit: Int!, $locale: String!) {
+  news: getNewsForSymbol(symbol: $symbol, page: $page, limit: $limit, locale: $locale) { headline datetime source newsid }
+}"""
+
+
+def _sec_filings(sym):
+    """The company's latest 8-Ks from its own submissions file at the SEC."""
+    cik = sec_events.cik_for(sym)
+    if not cik:
+        return []
+    recent = (sec_events._get(sec_events.SUBMISSIONS.format(cik=cik), parse="json").get("filings") or {}).get("recent") or {}
+    rows = []
+    for form, items, accepted, filed, acc in zip(*(recent.get(k) or [] for k in ("form", "items", "acceptanceDateTime", "filingDate", "accessionNumber")), strict=False):
+        if form in ("8-K", "8-K/A"):
+            rows.append({"items": items, "accepted_date": accepted, "filing_date": filed, "accession_number": acc,
+                         "filing_detail_url": f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{acc.replace('-', '')}/{acc}-index.htm"})
+    return news.filing_items(sym, rows[:12])
+
+
+def _tmx_releases(sym):
+    body = {"operationName": "getNews", "query": TMX_NEWS, "variables": {"symbol": sym.replace("-", "."), "page": 1, "limit": 15, "locale": "en"}}
+    got = C.fetch("https://app-money.tmx.com/graphql", parse="json", timeout=8, ua=C.BROWSER_UA, data=json.dumps(body).encode(),
+                  headers={"Content-Type": "application/json", "Origin": "https://money.tmx.com", "Referer": "https://money.tmx.com/", "locale": "en"})
+    if got.get("errors") or not isinstance(got.get("data"), dict):
+        raise C.CompositeError("TMX answered without data", kind="upstream")
+    return news.release_items([{"title": r.get("headline"), "date": r.get("datetime"), "source": r.get("source"),
+                                "url": f"https://money.tmx.com/en/news/{r.get('newsid')}"} for r in got["data"].get("news") or []])
+
+
+def _filings(subj):
+    base = news._split_symbol(subj.key.removeprefix("eq:"))[0]
+    read, what = (_tmx_releases, "TMX issuer releases") if subj.home == "ca" else (_sec_filings, "SEC company filings")
+    try:
+        return C.cached(("list_filings", subj.home, base), 900, lambda: read(base))
+    except Exception as e:  # noqa: BLE001 - one source down never takes the answer with it
+        C.partial_from(e, what)
+        print(f"[news] list filings failed: {type(e).__name__}", file=sys.stderr)       # no symbol: stderr is kept in a log
+        return []
+
+
 def _ask(part, subj):
     """(one part of an issuer's own stories, what failed)."""
     failed = []
     token = C._PARTIAL_NOTES.set(failed)
     try:
-        return (news._yahoo_ticker(subj.key.removeprefix("eq:")) if part == "yahoo" else subj.primary()), failed
+        return (news._yahoo_ticker(subj.key.removeprefix("eq:")) if part == "yahoo" else _filings(subj)), failed
     finally:
         C._PARTIAL_NOTES.reset(token)
+
+
+def _turn(now, items, failed, before):
+    """What to keep of an answer: a source that failed leaves the stories it gave before, at their own age."""
+    if failed and not items and before:
+        return Turn(now, before.read, before.items, failed)
+    return Turn(now, now, items, failed)
 
 
 def _enrich(issuers, official):
@@ -107,13 +162,13 @@ def _enrich(issuers, official):
 
     def due(key):
         turn = held[key]
-        return turn is None or bool(turn.failed) or now - turn.asked >= FRESH_S
+        return turn is None or now - turn.asked >= (RETRY_S if turn.failed else FRESH_S)
 
     def last(sym):
         return min(held[sym, p].asked if held[sym, p] else -math.inf for p in parts[sym])
     turns = sorted((i for i in issuers if any(due((i[0], p)) for p in parts[i[0]])), key=lambda i: last(i[0]))[:ENRICH_MAX]   # never asked first, then the oldest
-    # Yahoo first: it answers in a moment, and a filing source that hangs must not keep its stories waiting for a worker.
-    futures = [((s, p), news._submit(_ask, p, subj)) for p in ("yahoo", "filings") for s, subj in turns if p in parts[s] and due((s, p))]
+    futures = [((s, p), news._submit(_ask, p, subj) if p == "yahoo" else _filing_pool.submit(contextvars.copy_context().run, _ask, p, subj))
+               for p in ("yahoo", "filings") for s, subj in turns if p in parts[s] and due((s, p))]
 
     def finish():
         deadline = time.monotonic() + C.time_left(WAIT_S)
@@ -121,11 +176,15 @@ def _enrich(issuers, official):
             before = held[key]
             try:
                 items, failed = fut.result(timeout=max(0.05, deadline - time.monotonic()))
-                turn = Turn(now, now, items, failed)
             except Exception:  # noqa: BLE001 - one slow source never takes the answer with it; its turn counts, so the others get theirs
-                turn = Turn(now, before.read if before else now, before.items if before else [], [LABEL[key[1]]])
+                fut.cancel()
+                items, failed = [], [LABEL[key[1]]]
+            turn = _turn(now, items, failed, before)
             with _lock:
-                held[key] = _ISSUERS[key] = turn
+                newest = _ISSUERS.get(key)
+                if newest is None or newest.asked <= now:       # another card may have asked since
+                    _ISSUERS[key] = turn
+            held[key] = turn
         out, waiting = {}, 0
         for sym, _ in issuers:
             got = [held[sym, p] for p in parts[sym]]
@@ -146,15 +205,23 @@ def _search(issuers, covered, own):
     now = time.monotonic()
     with _lock:
         held = {s: _SEARCHED.get(s) for s, _ in issuers}
-    away = [p for p in issuers if p[1].home != "us" and p[0] not in covered and p[0] in own and not (held[p[0]] and now - held[p[0]][0] < 900)]
+    away = [p for p in issuers if p[1].home != "us" and p[0] not in covered and p[0] in own and not (held[p[0]] and now - held[p[0]].asked < 900)]
     if away:
-        sym, subj = min(away, key=lambda p: held[p[0]][0] if held[p[0]] else -math.inf)
+        sym, subj = min(away, key=lambda p: held[p[0]].asked if held[p[0]] else -math.inf)
         # The turn counts even when Google refuses, so one listing cannot keep the others waiting.
-        found, _ = news.collect(types.SimpleNamespace(primary=None, equity=False, queries=subj.queries[:1]), [])
-        held[sym] = (now, found or (held[sym] or (0, []))[1])
+        failed = []
+        token = C._PARTIAL_NOTES.set(failed)
+        try:
+            found, _ = news.collect(types.SimpleNamespace(primary=None, equity=False, queries=subj.queries[:1]), [])
+        finally:
+            C._PARTIAL_NOTES.reset(token)
+        held[sym] = _turn(now, found, failed, held[sym])
         with _lock:
             _SEARCHED[sym] = held[sym]
-    kept = {s: news.name_publishers(h[1], own.get(s, [])) for s, h in held.items() if h and now - h[0] < KEEP_S}
+    for sym, turn in held.items():
+        if turn and turn.failed and sym not in covered:         # said until the search has been answered, not only in the answer that asked
+            C.note_partial(turn.failed)
+    kept = {s: news.name_publishers(h.items, own.get(s, [])) for s, h in held.items() if h and now - h.read < KEEP_S}
     return kept, [subj.queries[0] for s, subj in issuers if s in kept]
 
 
