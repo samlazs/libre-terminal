@@ -1,4 +1,4 @@
-"""Daily Cboe spot volatility slopes and tail indicators."""
+"""Daily Cboe spot volatility slopes, tail indicators, implied correlation and dispersion, and cross-asset volatility."""
 
 import csv
 import datetime as dt
@@ -7,12 +7,25 @@ import io
 import composite as C
 
 BASE = "https://cdn.cboe.com/api/global/us_indices/daily_prices/"
-SYMBOLS = {"term": ("VIX", "VIX3M", "VIX9D", "VIX6M"), "tail": ("VVIX", "SKEW")}
+SYMBOLS = {"term": ("VIX", "VIX3M", "VIX9D", "VIX6M"), "tail": ("VVIX", "SKEW"),
+           "correlation": ("COR1M", "COR3M", "DSPX", "VIXEQ"), "assets": ("VXTLT", "VXEEM")}
 RATIOS = (("VIX", "VIX3M"), ("VIX9D", "VIX"), ("VIX3M", "VIX6M"))
+# A day published as 0 has no close (DSPX, 2018-02-08): it is left out. More of them, or one on the newest day, is a bad file.
+MAX_ZERO_DAYS = 3
+# What each index of the level views measures (Cboe index pages)
+MEANS = {
+    ("COR1M", "COR3M"): "COR1M and COR3M are the average correlation of the largest S&P 500 stocks that option prices imply over one and three months (100 = all move together).",
+    ("DSPX",): "DSPX is the 30-day dispersion of S&P 500 stocks that options imply, in volatility points: high when stocks are expected to part ways. "
+               "Cboe publishes 2018-02-08 as 0: left out.",
+    ("VIXEQ",): "VIXEQ is the average 30-day implied volatility of single S&P 500 stocks, before the diversification that makes the VIX lower.",
+    ("VXTLT",): "VXTLT is the 30-day implied volatility of long Treasuries, from options on the TLT fund.",
+    ("VXEEM",): "VXEEM is the 30-day implied volatility of emerging-market stocks, from options on the EEM fund.",
+}
 
 
 def static_sources(name, params=None):
-    view = "tail" if (params or {}).get("view") == "tail" else "term"
+    view = (params or {}).get("view")
+    view = view if view in SYMBOLS else "term"
     return [C.src("Cboe", f"{symbol} daily closes", f"{BASE}{symbol}_History.csv") for symbol in SYMBOLS[view]]
 
 
@@ -26,6 +39,7 @@ def _closes(symbol):
         if not header or header[0] != "DATE" or len(set(header)) != len(header):
             raise ValueError
         column = header.index("CLOSE") if "CLOSE" in header else header.index(symbol)
+        zeros = []
         for row in reader:
             if not row:
                 continue
@@ -39,10 +53,13 @@ def _closes(symbol):
             if dt.date.fromisoformat(date).isoformat() != date:
                 raise ValueError
             value = C.num(row[column])
-            if value is None or value <= 0 or date in prices:
+            if value is None or value < 0 or date in prices or date in zeros:
                 raise ValueError
-            prices[date] = value
-        if not prices:
+            if value == 0:
+                zeros.append(date)
+            else:
+                prices[date] = value
+        if not prices or len(zeros) > MAX_ZERO_DAYS or max(zeros, default="") > max(prices):
             raise ValueError
     except (csv.Error, ValueError, OverflowError):
         raise C.CompositeError(f"Cboe returned an invalid or empty {symbol} history.", kind="upstream") from None
@@ -82,8 +99,8 @@ def _download(view):
 
 
 def vol_regime(view="term", range="5Y", **_):
-    if view not in ("term", "tail"):
-        raise C.CompositeError("Choose term or tail for Cboe volatility.", kind="input")
+    if view not in SYMBOLS:
+        raise C.CompositeError(f"Choose {', '.join(SYMBOLS)} for Cboe volatility.", kind="input")
     rng = str(range).upper()
     if rng not in C.DAILY_RANGES:
         raise C.CompositeError("Choose a range of 1Y, 3Y, 5Y, 10Y or MAX.", kind="input")
@@ -133,7 +150,7 @@ def vol_regime(view="term", range="5Y", **_):
             note += "<br>" + " | ".join(labels[1:])
         convention = ("Same-day spot index ratios, distinct from tradable VX futures carry. "
                       "VIX/VIX3M above 1 indicates backwardation, below 1 contango.")
-    else:
+    elif view == "tail":
         for i, trace in enumerate(traces):
             color = trace["line"]["color"]
             if i:
@@ -148,6 +165,11 @@ def vol_regime(view="term", range="5Y", **_):
         convention = "Index points."
         if len(traces) == 2:
             convention += " VVIX on the left axis and SKEW on the right."
+    else:
+        layout["yaxis"]["title"] = {"text": "Index points"}
+        note = "<br>".join(" | ".join(pair) for pair in (labels[:2], labels[2:]) if pair)
+        drawn = {t["name"] for t in traces}
+        convention = " ".join(["Index points."] + [text for names, text in MEANS.items() if drawn & set(names)])
     layout["annotations"] = [C._note(note)]
     return {"data": traces, "layout": layout, "summary": summary, "units": units, "as_of": last,
             "sources": static_sources("vol_regime", {"view": view}),
