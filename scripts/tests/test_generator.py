@@ -323,6 +323,9 @@ else:
         return [it["widgetId"] for it in (t or {}).get("items", [])]
 
     check(sum(len(d["tabs"]) for d in dashes) == 114, f"114 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
+    _own = _tab("d:eq-company", "ownership-insiders")["items"]
+    check([it["widgetId"] for it in _own][-3:] == ["x_schedule_13d", "x_holders_13f", "x_form_144"] and [it["uid"] for it in _own] == [f"ownership-insiders-{i}" for i in range(len(_own))],
+          f"Ownership & Insiders stays one tab and new cards come last ({[it['uid'] for it in _own]})")
     check(next(d for d in dashes if d["id"] == "d:eq-calendar").get("section") == "overview"
           and [d["id"] for d in dashes].index("d:eq-calendar") == [d["id"] for d in dashes].index("d:markets") + 1,
           "built: Calendars & Events is in Overview right after Markets Summary")

@@ -51,7 +51,7 @@ COVERAGE = {
                      "earnings_reports", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
-                     "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d",
+                     "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d", "form_144",
                      "bank_ndfi_mix", "bank_securitizations"), "us_only"),
     **dict.fromkeys(("bond_pricer", "crypto_vol", "fx_rate_diff", "ois_curves", "policy_path", "policy_path_table"), "set"),
 }
@@ -230,7 +230,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
                     "nopat": ("ccy", "millions of the reporting currency"), "invested_capital": ("ccy", "average of the start and the end of the year, millions of the reporting currency"),
                     "roic": ("pct", "NOPAT / average invested capital")},
     "insider_buys": {
-        "shares": ("count", "shares bought in the filing's open-market purchase lots (Form 4 code P), summed"),
+        "shares": ("count", "shares bought in the filing's open-market or private purchase lots (Form 4 code P), summed"),
         "price": ("usd", "share-weighted average purchase price: value_usd / shares"),
         "value_usd": ("usd", "sum over the filing's purchase lots of shares x price per share"),
         "lots": ("count", "purchase lots (code P rows) in the filing"),
@@ -238,6 +238,13 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
     "schedule_13d": {
         "pct_class": ("pct", "percent of the class the filer reports owning (cover page); blank before the structured format"),
         "shares": ("count", "shares the filer reports owning in aggregate (cover page); blank before the structured format"),
+    },
+    "form_144": {
+        "shares": ("count", "shares the seller proposes to sell, as stated in the notice"),
+        "value_usd": ("usd", "market value of those shares, as stated in the notice"),
+        "price": ("usd", "value_usd / shares"),
+        "pct_out": ("pct", "shares / shares outstanding, both as stated in the notice"),
+        "sold_3m": ("count", "shares the same seller sold in the three months before the notice"),
     },
     "econ_calendar": {
         "date": ("date", "New York time"),
@@ -630,7 +637,7 @@ _SLOW_VIEWS = ("global_yields", "country_monitor", "policy_path", "yield_curves"
                "correlation", "risk_stats", "fx_rate_diff", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders", "bdc_soi",
                "bank_ndfi_mix", "bank_securitizations", "segments", "segment_chart",
-               "filer_13f", "holders_13f")
+               "filer_13f", "holders_13f", "form_144")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices", "mbs_pricer")
 ROUTE_BUDGETS = {

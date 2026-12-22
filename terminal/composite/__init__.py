@@ -508,8 +508,8 @@ _contract.COLUMNS["holders_13f"] = {
     "calls_mn": ("count", "millions of underlying shares"), "puts_mn": ("count", "millions of underlying shares"), "put_call": ("ratio", "puts / calls"),
 }
 
-# SEC EDGAR ownership feeds read straight from EDGAR (composite/equity/sec_events.py): market-wide insider buys, 13D/13G filings
-SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d")}
+# SEC EDGAR ownership feeds read straight from EDGAR (composite/equity/sec_events.py): market-wide insider buys, 13D/13G filings, Form 144 proposed sales
+SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d", "form_144")}
 LATE_VIEWS.update(SEC_EVENT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SEC_EVENT_VIEWS.items()})
 

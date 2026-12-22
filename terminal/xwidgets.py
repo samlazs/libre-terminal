@@ -1198,13 +1198,13 @@ def _form_13f():
 
 
 def _sec_events():
-    """SEC EDGAR ownership feeds (composite/equity/sec_events.py): market-wide insider buys and a company's 13D/13G filings."""
+    """SEC EDGAR ownership feeds (composite/equity/sec_events.py): market-wide insider buys, a company's 13D/13G filings and proposed sales."""
     link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")
     return [
-        _w("x_insider_buys", "Latest insider buys (Form 4)", "Open-market purchases by officers, directors and 10% owners across all "
-           "SEC issuers (Form 4 transaction code P), from the EDGAR daily index of the latest filing days, newest first. Value = shares "
+        _w("x_insider_buys", "Latest insider buys (Form 4)", "Open-market or private purchases by officers, directors and 10% owners across all "
+           "SEC issuers (Form 4 transaction code P covers both), from the EDGAR daily index of the latest filing days, newest first. Value = shares "
            "x price summed over the filing's purchase lots. Grants, option exercises and sales are left out. A day's filings are read "
-           "a few hundred at a time (SEC fair access), so the first view of a new day can be partial until the next refresh.",
+           "a few hundred at a time (SEC fair access), so the first views of a new day are partial: the note says how much is read, and each refresh goes on.",
            "table", "/x/insider_buys",
            [_p("min_value", "Min value", "100000", "Smallest purchase value shown, USD.",
                options=[{"label": lbl, "value": v} for lbl, v in (("All", "0"), ("$100k+", "100000"), ("$250k+", "250000"), ("$1M+", "1000000"))]),
@@ -1213,7 +1213,7 @@ def _sec_events():
            "Movers", ["SEC EDGAR"], w=40, h=16, refetch=900000, strip=[{"param": "min_value", "kind": "param"}, {"param": "days", "kind": "param"}],
            cols=[_col("filing_date", "Filed", "dateString", "Day the Form 4 was filed (EDGAR daily index).", pinned="left"),
                  _col("trade_date", "Trade date", "dateString", "Latest purchase date in the filing."),
-                 _col("ticker", "Ticker", "text", "Issuer's trading symbol as filed.", **CLICK_SYMBOL),
+                 _col("ticker", "Ticker", "text", "Issuer's trading symbol as filed.", **CLICK_TICKER),
                  _col("issuer", "Issuer", "text"), _col("insider", "Insider", "text", "Reporting owner(s) as filed."),
                  _col("role", "Role", "text", "Officer title, Director, 10% owner or Other, as filed."),
                  _col("shares", "Shares", tip="Shares bought (code P lots summed).", formatterFn="int", unit="count"),
@@ -1236,6 +1236,24 @@ def _sec_events():
                  _col("shares", "Shares", tip="Aggregate shares reported on the cover page.", formatterFn="int", unit="count"),
                  _col("event_date", "Event date", "dateString", "Date of the event that required the filing.", hide=True),
                  _col("note", "Note", "text", "Why a figure is blank."), link]),
+        _w("x_form_144", "Proposed insider sales (Form 144)", "Notices of proposed sale by officers, directors, large holders and other affiliates over the last "
+           "twelve months, newest first, from SEC EDGAR. A notice is filed when the sell order is placed or before: it is an intention, not a confirmed "
+           "sale. A 10b5-1 plan date means the sale follows a trading plan adopted on that day. U.S. SEC filers only.",
+           "table", "/x/form_144", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer.")],
+           "Fundamentals", ["SEC EDGAR"], w=40, h=16, refetch=3600000,
+           cols=[_col("filing_date", "Filed", "dateString", "Day the notice was filed.", pinned="left"),
+                 _col("sale_date", "Approx. sale", "dateString", "Approximate date of the proposed sale, as stated."),
+                 _col("seller", "Seller", "text", "Person or entity for whose account the shares are to be sold."),
+                 _col("relationship", "Relationship", "text", "Relationship to the company, as stated."),
+                 _col("shares", "Proposed shares", tip="Shares to be sold, as stated in the notice.", formatterFn="int", unit="count"),
+                 _col("value_usd", "Proposed value", tip="Market value of those shares as stated in the notice, USD.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("price", "Price", tip="Stated value / shares, USD: not a sale price.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("sold_3m", "Sold in 3 months", tip="Shares the seller reports as sold in the three months before the notice.", formatterFn="int", unit="count"),
+                 _col("plan_date", "10b5-1 plan", "dateString", "Adoption date of the trading plan; blank when the notice names none."),
+                 _col("acquired_by", "Acquired by", "text", "How the shares were acquired, as stated."),
+                 _col("pct_out", "% of shares", tip="Proposed shares / shares outstanding stated in the notice.", decimalPlaces=4, suffix="%", hide=True),
+                 _col("broker", "Broker", "text", hide=True), _col("security", "Security", "text", hide=True),
+                 _col("form", "Form", "text", "144, or 144/A for a correction.", hide=True), link]),
     ]
 
 

@@ -94,8 +94,9 @@ def WATCH(w=None, h=None):
 HYPERSCALERS = "MSFT,GOOGL,AMZN,META,ORCL"
 
 
-def T(name, rows=None, auto=None, columns=None, cols=2, groups=None, h=None):
-    return {"name": name, "rows": rows or [], "auto": auto or [], "columns": columns, "cols": cols, "groups": groups, "h": h}
+def T(name, rows=None, auto=None, columns=None, cols=2, groups=None, h=None, whole=False):
+    # whole: never split when long (a split renames the cards of a tab people already use)
+    return {"name": name, "whole": whole, "rows": rows or [], "auto": auto or [], "columns": columns, "cols": cols, "groups": groups, "h": h}
 
 
 def D(did, name, section, desc, tabs, groups=None, more=None):
@@ -215,7 +216,7 @@ DASHBOARDS = [
                                          "equity/fundamental/management", "equity/fundamental/management_compensation", "sec/executive_compensation", "sec/management_profiles",
                                          "sec/pay_versus_performance",
                                          W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)"),
-                                         X("holders_13f", 40, 18)]),
+                                         X("holders_13f", 40, 18), X("form_144", 40, 16)], whole=True),
         T("Shorts & Dark Pool", rows=[[W("x:short_volume", 20, 18, wid="x_short_volume", title="Daily Short Volume (FINRA Reg SHO)"),
                                        W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")]],
           auto=["equity/shorts/*", "equity/darkpool/otc", X("short_interest_chart", 20, 18), X("sec_ftd", 20, 18)]),
