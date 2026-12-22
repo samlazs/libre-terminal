@@ -309,6 +309,11 @@ out, r, _, _ = europe(feed(), oecd=(wild, O_UNE))
 check(round(r["germany"]["gdp_yoy"], 6) == 0.011 and "left blank" not in str(out["notes"]) and out["status"] == "ok", f"an impossible OECD figure nobody sees is not reported ({out['notes']})")
 out, r, _, _ = europe({}, oecd=(wild, O_UNE))
 check(r["germany"]["gdp_yoy"] is None and "gdp_q" not in r["germany"] and "GDP growth for Germany left blank" in str(out["notes"]), f"without Eurostat it is blank, and said ({out['notes']})")
+out, r, _, _ = europe(feed(older("gdp")), oecd=(wild, O_UNE))
+check((round(r["germany"]["gdp_yoy"], 6), r["germany"]["gdp_q"]) == (0.011, "2026 Q2") and "left blank" not in str(out["notes"]), f"an impossible later OECD figure does not hide Eurostat's ({r['germany']})")
+out, r, _, _ = europe(feed(), oecd=({**O_GDP, "United Kingdom": O_GDP["United Kingdom"][1:], "Germany": O_GDP["Germany"][1:]}, O_UNE))
+check(r["united_kingdom"]["gdp_yoy"] is None and "gdp_q" not in r["united_kingdom"] and round(r["germany"]["gdp_yoy"], 6) == 0.011
+      and [n for n in out["notes"] if "left blank" in n] == ["GDP growth for United Kingdom left blank: the OECD has no usable level for 2026 Q3 or 2025 Q3"], f"no year-earlier quarter: blank, and said once ({out['notes']})")
 
 # in January the last figures are of the year before; a file short of a country is asked again after ten minutes, a whole one after six hours
 seen, held = [], {}

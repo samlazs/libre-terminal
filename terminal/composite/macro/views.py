@@ -430,6 +430,8 @@ def country_monitor(**_):
                 C.note_fallback(f"OECD real GDP for {row['country']}", "Eurostat's figure is not plausible")
                 e = None
             growth = C.banded("gdp_yoy_pct", e[1] / 100 if e else own, row["country"])      # one of the two is shown, so one is judged
+            if g and not e and own is None:
+                C.note_blank(f"GDP growth for {row['country']} left blank: the OECD has no usable level for {quarter} or {prior}")
             if growth is not None:
                 row["gdp_yoy"], row["gdp_q"] = growth, e[0] if e else quarter
                 row["gdp_series"] = eurostat.series("gdp", k, e[2]) if e else f"OECD DF_QNA: {_oecd_name(gdp, k)}, from chain-linked volumes, seasonally adjusted"
