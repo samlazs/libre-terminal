@@ -4747,6 +4747,16 @@ window.__fcPromise = (async function (T) {
       ok(await until(function () { return /Bye/.test(card.node.textContent); }) && it.call && it.call.newest === "2026Q5 2026-12-20", "a pick stands when its own answer lists a newer call than the card knew");
       answer = Object.assign({}, archive, { quarters: ["2027Q1 2027-02-01"].concat(archive.quarters) }); T.clearAllCaches(); await hour();
       ok(/Bye/.test(card.node.textContent) && it.call.call === "2026Q2 2026-04-30" && asked[asked.length - 1] === "2026Q2 2026-04-30", "a newer call found by the hourly refresh does not take away the call being read");
+      ok(/Another call can be read now/.test(card.node.textContent), "and the footer says it is there, for a picked call too");
+      answer = Object.assign({}, archive, { call: Object.assign({}, archive.call, { key: "2026Q3 2026-05-01", date: "2026-05-01" }) }); await hour();
+      ok(/Bye/.test(card.node.textContent) && !/Another call can/.test(card.node.textContent), "the same call under another source's quarter and day is not another call");
+      answer = archive; await hour();
+      var free = null, slow = window.fetch, n = asked.length; T.clearAllCaches();
+      window.fetch = async function (u, o) { var r = await slow(u, o); if (String(u).indexOf("/x/earnings_transcript") >= 0) await new Promise(function (go) { free = go; }); return r; };
+      card.refresh(true); await until(function () { return free; }); hourly();
+      ok(asked.length === n + 1, "the hourly refresh does not cut into a load the user waits for");
+      window.fetch = slow; free();
+      ok(await until(function () { return /Bye/.test(card.node.textContent); }), "which ends as usual");
       var plain = ctx.setPref;                         // in the Agent Workspace a preference draws the card again at once
       ctx.setPref = function (item, k, v) { plain(item, k, v); card.rerender(); };
       report.value = "2026-04-30"; answer = archive; card.refresh(true);

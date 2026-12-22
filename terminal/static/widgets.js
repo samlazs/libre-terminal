@@ -1722,15 +1722,25 @@
       else if (capNote() && item.flip == null) tv.setFilter("");   // repaint so the footer can say the result was capped
       if (!tv.baseRows.length) { message("info", noData()); tv = null; }
     }
+    /** A call can be read that is newer than any when the one shown was picked. */
+    function newerThanPick(env) {
+      function days(k) { return (/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]; }
+      return !!item.call && eff().report === item.call.call && !cur("report") && days((env.quarters || [])[0]) > days(item.call.newest);
+    }
+    /** Another call than the one shown, not the same one as a second source files it (its day and quarter can differ a little). */
+    function anotherCall(now, was) {
+      function kind(c) { return String(c.key).split(" ").slice(2).join(" "); }
+      var apart = (Date.parse(now.date) - Date.parse(was.date)) / 864e5;
+      return apart > 3 || (apart >= 0 && now.from === "yahoo" && kind(now) !== kind(was));
+    }
     var picking = false;                // a call was just picked: its first answer may list calls the card did not know of
     /** Ends a picked call when another report was picked for the tab since, or when there is a call newer than any at the time of
      *  the pick: true then, the answer is not the one to show. Never on the hourly refresh: the call is being read. */
     function pickOver(env) {
-      function days(k) { return (/\d{4}-\d{2}-\d{2}/.exec(k || "") || [""])[0]; }
       var asked = String(cur("report") || ""), pick = item.call, first = picking;
       picking = false;
       if (!pick) return false;
-      var newer = eff().report === pick.call && !asked && days((env.quarters || [])[0]) > days(pick.newest);
+      var newer = newerThanPick(env);
       if (newer && first) { pref("call", Object.assign({}, pick, { newest: env.quarters[0] })); return false; }
       if (newer || pick.symbol === String(eff().symbol || "").toUpperCase() && pick.report !== asked) pref("call", null);
       return newer;
@@ -1943,7 +1953,13 @@
     }
 
     // ---------- loading ----------
+    var loading = 0;                    // loads the user is waiting for: the hourly refresh does not cut into one
     async function load(force, silent) {
+      if (silent) return loading ? undefined : fetchNow(force, true);
+      loading++;
+      try { return await fetchNow(force, false); } finally { loading--; }
+    }
+    async function fetchNow(force, silent) {
       pending = false;
       if (force) slowRetries = 0;
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
@@ -2178,18 +2194,16 @@
         var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
+        hourly = "";
         // the hourly refresh never puts another call, or none, in place of the one being read
         if (quiet && reader && lastJson && lastJson.call) {
-          var now = (json && json.call) || {}, was = lastJson.call;
-          var other = !json || !(json.results || []).length || now.key !== was.key;
-          if (other) {
-            hourly = json && (json.results || []).length && now.date >= was.date ? "Another call can be read now: \u21bb opens it" : STALE;
-            return stamp(stampInfo);
-          }
+          var now = (json && json.call) || {}, was = lastJson.call, told = !!(json && (json.results || []).length), same = told && now.key === was.key;
+          if (same ? newerThanPick(json) : told && anotherCall(now, was)) hourly = "Another call can be read now: \u21bb opens it";
+          else if (!same) hourly = STALE;
+          if (!same) return stamp(stampInfo);
         }
-        hourly = "";
         // the same call again on the hourly refresh: the page is left as it is being read
-        var unchanged = quiet && reader && lastJson && json && ["call", "results", "quarters", "quarters_missing"].every(function (k) { return JSON.stringify(json[k]) === JSON.stringify(lastJson[k]); });
+        var unchanged = quiet && reader && lastJson && json && ["call", "results"].every(function (k) { return JSON.stringify(json[k]) === JSON.stringify(lastJson[k]); });
         lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
         if (json && Array.isArray(json.sources)) answerSources = json.sources;
         else if (ctx.backend.id !== "x") answerSources = null;      // the named source answers again
@@ -2200,7 +2214,7 @@
         if (ctx.backend.id === "x" && json && Array.isArray(json.results)) json.results.forEach(function (r) { if (r && r.symbol && r.name) T.sec.learn(r.symbol, r.name); });   // names for recent tickers
         if (json == null) { drawTools(); clearFoot(); return message("info", noData(), sibsHint()); }
         if (unchanged) return stamp(stampInfo);
-        if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(false);
+        if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(force);
         renderData();
       } catch (e) {
         if (e && e.name === "AbortError") return;
