@@ -180,7 +180,7 @@ def test_margin_base():
 
     def base(total, tables, tag=rev, **own):
         got = S._gross({"tag": tag, "rest": [], "members": {m: {"2025": float(x)} for m, x in own.items()}}, {rev: {"USD": tables}, tag: {"USD": tables}}, "USD", {day: 2025}, {2025: total})
-        return got and {m: v["2025"] for m, v in got.items()}
+        return got[0] and {m: v["2025"] for m, v in got[0].items()}
     check(base(150, {(): at(a=100, b=50), both: at(a=20, b=5)}, a=100, b=50) == {"a": 120, "b": 55}, "sales outside plus sales between")
     check(base(150, {op: at(a=120, b=55), both: at(a=20, b=5)}, a=120, b=55) == {"a": 120, "b": 55}, "they add up to the total only without the sales between: already in")
     outside = ("ConsolidationItemsAxis=OperatingSegmentsMember", "MajorCustomersAxis=ExternalCustomersMember")
@@ -191,9 +191,17 @@ def test_margin_base():
     check(base(140, {(): at(a=100, b=50)}, a=100, b=50) == {"a": 100, "b": 50} and base(150, {(): at(a=100, b=50)}, a=100, b=50) is None, "more than the company's revenue: sales between segments are in it")
     check(base(150, {(): at(a=100, b=50), op: at(a=140, b=90)}, tag=S.NET_REVENUE, a=100, b=50) is None, "a bank's revenue before interest expense is no base")
     check(base(150, {(): at(a=100, b=50), op: at(a=140, b=90), both: at(a=20, b=5)}, a=100, b=50) == {"a": 120, "b": 55}, "a larger table that is not the sales between segments is left alone")
+    check(base(150, {(): at(a=100, b=50), both: at(a=0.01)}, a=100, b=50) is None, "next to nothing sold between segments is nothing")
+    old = dt.date(2024, 12, 31)
+    wide = {"segment": {"a": {day: (1, 120.0), old: (1, 60.0)}, "b": {day: (1, 55.0), old: (1, 30.0)}}}
+    v = {"tag": rev, "rest": [], "members": {"a": {"2025": 100.0, "2024": 90.0}, "b": {"2025": 50.0, "2024": 30.0}}}
+    check(S._gross(v, {rev: {"USD": {op: wide}}}, "USD", {day: 2025, old: 2024}, {2025: 150, 2024: 120}) == (None, False), "a table that is larger in one year only is another measure")
+    line = S._top_line({"Revenues": {day: (1, 22019.0), old: (1, 10.0)}, "RevenueFromContractWithCustomerExcludingAssessedTax": {day: (1, 22710.0), old: (1, 500.0)}})
+    check(line == {day: (1, 22019.0), old: (1, 500.0)}, "Revenues is the income statement's line unless it is a small part")
     facts = {"OperatingIncomeLoss": {"USD": {(): at(a=96, b=47)}}}
     own = {"members": {"a": {"2025": 100.0}, "b": {"2025": 50.0}}, "rest": []}
     check(S._profit(own, facts, {}, "USD", {day: 2025}) is None, "143 of 150 is no profit")
+    check(S._profit(own, facts, {"OperatingIncomeLoss": {day: (1, 140.0)}}, "USD", {day: 2025}) is not None, "unless the company as a whole made it")
     facts["OperatingIncomeLoss"]["USD"][()] = at(a=40, b=-10)
     check(S._profit(own, facts, {}, "USD", {day: 2025})["members"] == {"a": {"2025": 40.0}, "b": {"2025": -10.0}}, "30 of 150 is")
 
@@ -220,7 +228,7 @@ def test_segments():
     m = t[("margin", "Americas")]
     check(near(m["FY2026"], 40 / 120) and near(m["FY2025"], 27 / 110) and near(m["yoy"], 100 * (40 / 120 - 27 / 110)), "margin = profit / revenue with the sales between segments")
     check(m["FY2023"] is None and "with sales to other segments" in out["convention"], "no margin on another base")
-    check(out["profit_measure"] == "Operating income" and out["currency"] == "USD" and out.get("notes") == ["No margin for FY2023, FY2022: the older report and the newest one do not both tag the sales between segments."],
+    check(out["profit_measure"] == "Operating income" and out["currency"] == "USD" and out.get("notes") == ["No margin for FY2023, FY2022: the older report does not tag the sales between segments, which the newer margins include."],
           f"the missing margins are explained, nothing else ({out.get('notes')})")
     check([s["name"] for s in out["sources"]] == ["SEC EDGAR"] * 2 and "10-K for fiscal 2026" in json.dumps(out["sources"]), "both reports are named")
     check_as_of("segments", out, "2026-09-26", "newest fiscal year end of AAA")
@@ -246,7 +254,7 @@ def test_break():
     old = t[("revenue", "East (as reported to FY2023)")]
     check(t[("revenue", "East")]["FY2024"] == 70 and t[("revenue", "East")]["FY2023"] is None and old["FY2023"] == 54 and old["FY2024"] is None and old["yoy"] is None,
           "restated figures are not joined to the older ones")
-    check(any(n.startswith("FY2023 and earlier") for n in out["notes"]) and any("no segment profit" in n for n in out["notes"]), f"the break is said ({out['notes']})")
+    check(any(n.startswith("FY2023 and earlier") for n in out["notes"]) and any("no usable segment profit" in n for n in out["notes"]), f"the break is said ({out['notes']})")
     check(t[("revenue", "Total revenue")]["FY2023"] == 90, "the company's revenue runs on")
 
 
