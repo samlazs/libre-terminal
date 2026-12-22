@@ -192,6 +192,14 @@ window.__fcPromise = (async function (T) {
   var vrows = [2025, 2024, 2023, 2022].map(function (y, i) { return { year: y, commodity: "Potatoes", location: "United States", end_use: "Fresh", "Production (Million pounds)": 9755.8 - i, "Imports (Million pounds)": 1065 + i }; });
   var vhost = document.createElement("div"); T.table(vhost, { data: vrows, colDefs: vdefs });
   ok(/Production/.test(vhost.textContent) && /9,755\.80/.test(vhost.textContent) && /1,065/.test(vhost.textContent), "a year alone is no data: the figures open with it");
+  var shead = document.createElement("div");
+  T.table(shead, { data: [1, 2, 3, 4, 5].map(function (i) { return { item: "Item " + i, "Survey year": "2025", "Small Farms": i, "All Farms": 9 + i }; }), colDefs: fdefs, spec: { mixed: true } });
+  ok(/Survey year/.test(shead.querySelector("thead").textContent), "the year of a survey shows although every row has the same");
+  var mdefs = [{ field: "period", headerName: "Period", cellDataType: "text" }];
+  var periods = ["2026 Jan-Oct", "2026 Oct", "2026 Sep", "2026 Aug", "2026 Mar", "2025 Dec", "2025 Jan-Oct", "2025 Oct", "2025 Sep"];
+  var byPeriod = T.table(document.createElement("div"), { data: periods.slice().sort().map(function (p, i) { return { period: p, Beef: i }; }), colDefs: mdefs, sort: "period:desc" })
+    .toCSV(",").split("\r\n").slice(1).map(function (l) { return l.split(",")[0]; }).join("|");
+  ok(byPeriod === periods.join("|"), "a year to date stands beside its last month, the months in order: " + byPeriod);
   // review H1: two-key default sort (EFA: newest month first, largest holders first within it)
   var hdefs = [{ field: "date", headerName: "Date", cellDataType: "date" }, { field: "country", headerName: "Country", cellDataType: "text" }, { field: "h", headerName: "Holdings", cellDataType: "number" }];
   var hrows = [{ date: "2026-08-01", country: "Japan", h: 9 }, { date: "2026-09-01", country: "Belgium", h: 2 }, { date: "2026-09-01", country: "Japan", h: 10 }, { date: "2026-09-01", country: "China", h: 7 }];

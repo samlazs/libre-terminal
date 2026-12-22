@@ -244,8 +244,8 @@
         n++; len += s.length;
         if (first === null) first = s; else if (s !== first) same = false;
       }
-      // the same value on every row (symbol, currency, provider); a unit column stays: it is what the numbers are
-      if (!isClick && n >= 4 && same && n === scan.length && !/^units?$/i.test(c.field)) return false;
+      // the same value on every row (symbol, currency, provider); a unit or survey year stays: it is what the numbers are
+      if (!isClick && n >= 4 && same && n === scan.length && !/^(units?|survey year)$/i.test(c.field)) return false;
       if (!isClick && n && len / n > 120 && i > 1) return false;                // long text reads better in the flipped record view
       return true;
     });
@@ -289,6 +289,8 @@
   // Ag Trade read 2026 September, May, March, June, July)
   var MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
   function monthKey(s) {
+    var span = /^\s*(\d{4})\s+([A-Za-z]{3})-([A-Za-z]{3})\s*$/.exec(s);      // "2026 Jan-Oct", a year to date: beside its last month
+    if (span && MONTHS[span[2].toLowerCase()] && MONTHS[span[3].toLowerCase()]) return Number(span[1]) * 100 + MONTHS[span[3].toLowerCase()] + 0.5;
     var m = /^\s*(\d{4})\s+([A-Za-z]{3})[a-z]*\.?\s*$/.exec(s) || /^\s*([A-Za-z]{3})[a-z]*\.?\s+(\d{4})\s*$/.exec(s);
     if (!m) return null;
     var y = /^\d/.test(m[1]) ? m[1] : m[2], mon = MONTHS[(/^\d/.test(m[1]) ? m[2] : m[1]).toLowerCase()];

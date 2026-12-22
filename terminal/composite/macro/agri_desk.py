@@ -35,7 +35,7 @@ class Crop(NamedTuple):
     code: str
     exporters: tuple    # USDA's main exporters
     trade_gap: bool     # world consumption is published with world exports minus world imports added
-    since: int          # first marketing year with every main exporter in the file: no world before it
+    since: int          # first marketing year whose countries add up to the world: none shown before it
     notes: tuple
 
 

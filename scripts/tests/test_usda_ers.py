@@ -7,7 +7,7 @@ import json
 import zipfile
 from unittest.mock import patch
 
-from _common import ROOT, check, done
+from _common import ROOT, check, done, make_tmp_dir
 
 import columns
 import run_backend as rb
@@ -63,6 +63,40 @@ try:
     check(False, "an unknown name must fail")
 except OpenBBError as e:
     check("renamed" in str(e) and "vegetables-pulses-data.csv" in str(e), "renamed again: said, never a blank card")
+
+# ---- a file that cannot be read is dropped from the backend's cache, where it would stay until USDA's next update
+def outage(fetcher, params, bad, good):
+    """(message of the first answer, rows of the second): ERS sends `bad` once, then `good`; its product page has a far next update."""
+    sent, folder = [], str(make_tmp_dir())
+
+    async def download(url):
+        if "/media/" not in url:
+            return b""
+        sent.append(url)
+        return bad if len(sent) == 1 else good
+    query = fetcher.transform_query(params)
+    with patch.object(ers_client, "cache_directory", lambda: folder), patch.object(ers_client, "_download", download):
+        try:
+            asyncio.run(fetcher.aextract_data(query, None))
+            check(False, "a damaged file must fail")
+        except OpenBBError as e:
+            said = str(e)
+        rows = fetcher.transform_data(query, asyncio.run(fetcher.aextract_data(query, None)))
+        asyncio.run(fetcher.aextract_data(query, None))
+    check(len(sent) == 2, "asked again after the bad file, then kept")
+    return said, rows
+
+
+good = zipped({"vegetables-pulses-data.csv": VEG * 50})
+for what, bad, words in (("a page", b"<html>maintenance</html>", "damaged"), ("a cut archive", good[:len(good) // 2], "damaged"),
+                         ("another name", zipped({"other.csv": VEG}), "renamed")):
+    said, rows = outage(F, {"table": "Table34_Pumpkins"}, bad, good)
+    check(words in said and "Zip" not in said and rows, f"{what}: {said}")
+try:
+    ask(F, {"table": "Table10_CashReceipts"}, good)
+    check(False, "a table gone from the file must fail")
+except OpenBBError as e:
+    check("no figures" in str(e), "said, not an empty card")
 
 # ---- livestock and meat
 FOLDER = "livestock-data-machine-readable-files/"
@@ -122,6 +156,9 @@ check(labels["finances_2021_26f"].endswith("finances, since 2021") and labels["b
 
 spec = columns.spec({"widgetId": "usda_farm_household_income_and_characteristics_usda_obb"})
 check(spec == {"mixed": True}, "farm counts, dollars and percent share columns: no scale per column")
+
+said, rows = outage(F, {"table": "by_farm_type_2024"}, b"<html>maintenance</html>", cross.encode())
+check("usual form" in said and len(rows) == 1, f"a page instead of the sheet: {said}")
 
 # ---- answers saved before the repair are not served, and the cards are back
 check([x._terminal_cache_rev for x in (vm.VegetablesAndPulsesFetcher, lm.LivestockAndMeatDomesticDataFetcher, F)] == ["ers_files", "ers_files", "ers_years"], "older saved answers are left behind")
