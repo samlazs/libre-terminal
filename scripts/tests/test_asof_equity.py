@@ -166,41 +166,34 @@ finally:
     v.sec_figures, v._profile, C.history, v._yahoo, C._first = saved_v
 
 # ---------------------------------------------------------------- roic_dupont (the latest fiscal year end shown)
-saved_r = v._sec_rows, v._profile, v._yahoo, C._first
+from composite.equity import financials as F  # noqa: E402
+
+saved_r = v._profile, F.statement_set, v._sec_rows
 try:
-    ALL = {**v.TAGS, **v.INSTANT}
-    US_FY = {"net_income": {"2024-09-28": 90.0, "2025-09-27": 100.0}, "revenue": {"2024-09-28": 400.0, "2025-09-27": 420.0},
-             "assets": {"2024-09-28": 350.0, "2025-09-27": 360.0}, "equity": {"2024-09-28": 60.0, "2025-09-27": 70.0},
-             "operating_income": {"2024-09-28": 120.0, "2025-09-27": 130.0}, "pretax": {"2024-09-28": 110.0, "2025-09-27": 125.0},
-             "tax": {"2024-09-28": 20.0, "2025-09-27": 25.0}, "debt": {"2024-09-28": 100.0, "2025-09-27": 95.0}, "cash": {"2024-09-28": 30.0, "2025-09-27": 35.0}}
+    v._sec_rows = lambda *a, **k: []            # the filing's own debt lines: none
+    def fy_set(ends, currency, provider):
+        def rows(**kw):
+            return [{"period_ending": e, **{k: x - 10.0 * i for k, x in kw.items()}} for i, e in enumerate(ends)]
+        return {"provider": provider, "currency": currency, "standard": "Reported", "interim": {"income": [], "balance": [], "cash": []},
+                "annual": {"income": rows(net_income=100.0, total_revenue=420.0, total_operating_income=130.0, total_pretax_income=125.0, total_pre_tax_income=125.0, income_tax_expense=25.0, tax_provision=25.0),
+                           "balance": rows(total_assets=360.0, total_equity=70.0, total_common_equity=70.0, long_term_debt=95.0, cash_and_equivalents=35.0, cash_and_cash_equivalents=35.0), "cash": []}}
 
-    def fake_sec_rows(sym, tags, instant=False, cache_key=None):
-        name = next(k for k, t in ALL.items() if t == tags)
-        return [{"span": "instant" if instant else "annual", "end": e, "begin": "", "value": val, "filed": "", "form": "10-K"} for e, val in US_FY.get(name, {}).items()]
-
-    v._sec_rows = fake_sec_rows
     v._profile = lambda sym: {"industry": "Consumer Electronics", "currency": "USD"}
+    F.statement_set = lambda sym, source="auto": fy_set(["2025-09-27", "2024-09-28"], "USD", "sec")
     fresh()
     out = C.dispatch("roic_dupont", {"symbol": "AAPL"})
     check_as_of("roic_dupont", out, "2025-09-27", "AAPL (SEC 10-K): fiscal year ended 2025-09-27")
     covered("roic_dupont", "us", out)
     check(out["results"][0]["fiscal_year_end"] == "2025-09-27", "roic_dupont AAPL: newest year first")
     # non-U.S.: Yahoo annual statements
-    v._profile = lambda sym: {"industry": "Software", "currency": "EUR"}
-    C._first = lambda path, sym, **kw: {"currency": "EUR"}
-    v._yahoo = lambda sym, kind: ([{"period_ending": "2024-12-31", "net_income_common_stockholders": 80.0, "total_revenue": 400.0, "operating_income": 100.0,
-                                    "total_pre_tax_income": 95.0, "tax_provision": 20.0},
-                                   {"period_ending": "2025-12-31", "net_income_common_stockholders": 90.0, "total_revenue": 430.0, "operating_income": 110.0,
-                                    "total_pre_tax_income": 105.0, "tax_provision": 22.0}] if kind == "income" else
-                                  [{"period_ending": "2024-12-31", "common_stock_equity": 200.0, "total_debt": 50.0, "cash_and_cash_equivalents": 40.0, "total_assets": 500.0},
-                                   {"period_ending": "2025-12-31", "common_stock_equity": 220.0, "total_debt": 55.0, "cash_and_cash_equivalents": 45.0, "total_assets": 520.0}])
+    F.statement_set = lambda sym, source="auto": fy_set(["2025-12-31", "2024-12-31"], "EUR", "yfinance")
     fresh()
     out = C.dispatch("roic_dupont", {"symbol": "SAP.DE"})
     check_as_of("roic_dupont", out, "2025-12-31", "SAP.DE (Yahoo statements, EUR): fiscal year ended 2025-12-31")
     covered("roic_dupont", "eur", out)
     check(out["results"][0]["fiscal_year_end"] == "2025-12-31", "roic_dupont SAP.DE: newest year first")
 finally:
-    v._sec_rows, v._profile, v._yahoo, C._first = saved_r
+    v._profile, F.statement_set, v._sec_rows = saved_r
 
 # ---------------------------------------------------------------- sp500_multiples (the newest point of the series drawn)
 saved_m = multpl.fetch_series

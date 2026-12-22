@@ -6,7 +6,12 @@ AAPL, SEC, USD millions as filed (fiscal years to 26 September 2026 and 27 Septe
   invested 80111 + 112093 - 36305 = 155899 and 98657 + 73733 - 35934 = 136456, average 146177.5
   NOPAT 158063 x (1 - 27062 / 159237) = 131200.6; ROIC 131200.6 / 146177.5 = 89.754%
   ROE 132175 / ((112093 + 73733) / 2 = 92913) = 142.257%; FCF 145097 - 9041 = 136056, 28.414% of 478834
-  net debt / EBITDA (80111 - 36305) / (158063 + 13423) = 43806 / 171486 = 0.25545"""
+  net debt / EBITDA (80111 - 36305) / (158063 + 13423) = 43806 / 171486 = 0.25545
+
+JPM, SEC, USD millions as filed (2025 and 2024):
+  efficiency 95640 / (95443 + 87004) = 52.421%; equity / assets 362438 / 4424900 = 8.191%
+  loans / deposits 1467664 / 2559320 = 57.346% on the filing's total: its two deposit lines, 2036071, are the U.S. offices only
+  provision / average loans 14212 / ((1467664 + 1323643) / 2) = 1.0183%"""
 
 import datetime as dt
 import urllib.parse
@@ -18,6 +23,7 @@ import composite as C
 import valuation
 from _fixtures import no_retry_delays, serve
 from composite.equity import financials as F
+from composite.equity import ratio_rules as RULES
 from composite.equity import ratios as R
 
 TODAY = dt.date(2026, 12, 22)
@@ -46,18 +52,32 @@ check(R.flows("sec", {**sec_income, "diluted_eps": 0.26}, {})["eps"] is None, "0
 f = R.flows("yfinance", {"operating_revenue": 5437.3, "gross_profit": 5320.6, "cost_of_revenue": 428.8, "operating_income": 2593.8, "total_operating_income_as_reported": 2260.6}, {"free_cash_flow": 3994.8, "operating_cash_flow": 3994.8})
 check(near(f["revenue"], 5749.4) and f["ebit"] == 2260.6 and f["fcf"] is None, "Yahoo: all revenue, operating income as reported, and its own free cash flow is not used when no capital expenditure is named")
 
-NAMED = {"short_term_debt", "current_portion_of_long_term_debt"}
+NAMED = {"short_term_debt"}
 bal = {"long_term_debt": 68208.0, "short_term_debt": 1997.0, "current_portion_of_long_term_debt": 9906.0, "total_equity": 112093.0, "cash_and_equivalents": 36305.0}
-b = R.balances("sec", bal, NAMED)
-check(b["debt"] == 80111.0 and b["invested"] == 155899.0 and b["net_debt"] == 43806.0 and not b["long_only"], f"debt from its three lines ({b['debt']})")
-check(R.balances("sec", {**bal, "short_term_debt": None}, NAMED)["debt"] is None and R.balances("sec", {k: v for k, v in bal.items() if k != "long_term_debt"}, NAMED)["debt"] is None, "a debt line missing is never zero")
-check(R.balances("sec", {"short_term_debt": 516.8, "total_equity": 1.0}, {"short_term_debt"})["invested"] is None, "short-term debt alone is not the debt")
-b = R.balances("sec", {"long_term_debt": 58744.0, "total_equity": 217243.0, "cash_and_equivalents": 35873.0}, set())
-check(b["debt"] == 58744.0 and b["long_only"], "no current debt named on any day: the long-term debt, flagged")
-due = {"current_portion_of_long_term_debt"}
-lone = {"long_term_debt": 19417.0, "total_equity": 27403.0, "cash_and_equivalents": 15204.0}
-check(R.balances("sec", lone, due)["debt"] is None and R.balances("sec", lone, due, 20862.0)["debt"] == 20862.0 and R.balances("sec", lone, due | {"short_term_debt"}, 20862.0)["debt"] is None and
-      R.balances("sec", lone, due, 9000.0)["debt"] is None, "the filing's total of long-term debt settles the part due within a year and nothing else")
+b = R.balances("sec", bal, NAMED, {})
+check(b["debt"] == 80111.0 and b["invested"] == 155899.0 and b["net_debt"] == 43806.0, f"debt from its three lines ({b['debt']})")
+check(R.balances("sec", bal, NAMED, None)["debt"] is None and R.balances("sec", bal, NAMED, {}, "IFRS")["debt"] is None, "no debt while the filing's own lines do not answer, nor from the standard lines of an IFRS filing")
+# (long, current portion, short), named, the filing's own lines -> debt. Balance sheets as filed, USD millions
+for who, lines, named, tags, want in (
+        ("Apple 2026", (68208, 9906, 1997), NAMED, {"whole": 78114, "later": 68208}, 80111),
+        ("Union Pacific 2025: the long-term line is the total", (31814, 1520, 0), set(), {"whole": 31814}, 31814),
+        ("Union Pacific 2024: it is not", (29767, 1425, 0), set(), {"whole": 31192}, 31192),
+        ("Occidental 2025: the total beside its own long-term part", (21397, 1773, None), set(), {"whole": 21397, "later": 20623}, 21397),
+        ("Occidental 2024: the total, its long-term part close by", (25324, 1138, None), set(), {"whole": 25324, "later": 24978}, 25324),
+        ("Qualcomm 2024: the total's name on the long-term part", (13270, 1364, None), set(), {"whole": 13270, "later": 13270}, 14634),
+        ("AbbVie 2025: other borrowings beside the total", (64503, 6056, 2499), NAMED, {"whole": 64503}, 67002),
+        ("IBM 2025: one amount on both current lines", (54836, 6424, 6424), NAMED, {"later": 54836}, 61260),
+        ("Johnson & Johnson 2025: the short-term line holds the current portion", (39438, 2000, 8495), NAMED, {"whole": 41438, "later": 39438, "due": 8500}, 47938),
+        ("PepsiCo 2025: no current line but the filing's own", (42321, None, None), set(), {"whole": 46351, "later": 42321, "due": 6861}, 49182),
+        ("GE 2024: the current portion from the total", (17234, None, 0), NAMED, {"whole": 19273}, 19273),
+        ("Meta 2025: nothing due", (58744, None, None), set(), {"whole": 58744, "later": 58744}, 58744),
+        ("Chevron 2024: 12,656 due within a year against lines of 8,418", (20135, 4012, 4406), NAMED, {"due": 12656}, None),
+        ("Caterpillar 2025: no word on the current portion", (30696, None, 5514), NAMED, {"later": 30696}, None),
+        ("Comcast without its own line", (92979, None, None), set(), {}, None),
+        ("a short-term line named on other days", (100, 5, None), NAMED, {}, None), ("never named", (100, 5, None), set(), {}, 105),
+        ("short-term debt alone", (None, None, 517), NAMED, {}, None), ("no debt, said", (0, 0, 0), set(), {}, 0)):
+    got = R.sec_debt(*(None if v is None else float(v) for v in lines), named, **{k: float(v) for k, v in tags.items()})
+    check(got == want, f"{who}: {want} ({got})")
 y = {"long_term_debt": 26771.3, "total_debt": 29345.8, "capital_lease_obligations": 551.1, "total_common_equity": 39438.7, "total_equity_non_controlling_interests": 40124.0, "cash_and_cash_equivalents": 434.8, "preferred_securities_outside_stock_equity": 10.0}
 b = R.balances("yfinance", y, {"current_debt"})
 check(near(b["debt"], 28794.7) and near(b["invested"], 28794.7 + 40124.0 + 10 - 434.8) and near(R.balances("yfinance", {**y, "current_debt": 2023.4}, {"current_debt"})["debt"], 28794.7), "Yahoo: its total without leases when a line is missing, the same as the two lines")
@@ -69,6 +89,7 @@ check(list(R.share_factors(years, None).values()) == [1.0, 1.0, 1.0, None, None]
 check(list(R.share_factors([("2025-12-31", 436.0), ("2024-12-31", 218.0)], []).values()) == [1.0, 1.0], "twice the shares and no split: they were sold")
 check(list(R.share_factors([("2025-12-31", 908.0), ("2020-12-31", 345.0)], [("2021-11-15", 1.032)]).values()) == [1.0, 1.0], "a spin-off in Yahoo's list is no split")
 check(list(R.share_factors([("2025-12-31", None), ("2023-12-31", 10.0)], [("2024-06-10", 2.0)]).values()) == [1.0, None], "a split and no share count: unknown")
+check(list(R.share_factors([("2026-09-30", 753.0), ("2025-12-31", None), ("2025-09-30", 814.0), ("2024-12-31", 34.1)], [("2026-04-06", 25.0)]).values()) == [1.0, None, 1.0, 25.0], "Booking, 25-for-1: a period without a count is passed over")
 
 
 # ---------------------------------------------------------------- through the engine
@@ -115,8 +136,9 @@ JUNE = {(k, "quarterly"): [qrow(k, i) for i in range(9)] for k in ("income", "ca
     {("balance", "annual"): [{**qrow("balance", i), "fiscal_period": "FY"} for i in (7, 3)]}
 
 
-def run(sym, data, period="annual", source="auto", splits=(), whole=None, fails=()):
-    """data: {(statement, provider's period): rows} for the SEC, {(statement, period, "yf"): rows} for Yahoo; a statement missing answers 404."""
+def run(sym, data, period="annual", source="auto", splits=(), whole=None, fails=(), industry="Consumer Electronics", view=None):
+    """data: {(statement, provider's period): rows} for the SEC, {(statement, period, "yf"): rows} for Yahoo; a statement missing answers 404.
+    whole: {day: value} of the SEC's long-term debt, or {tag: {day: value}}, or an exception; view: what to ask instead of the grid."""
     asked = []
 
     def answer(url):
@@ -130,19 +152,27 @@ def run(sym, data, period="annual", source="auto", splits=(), whole=None, fails=
             return "http5xx"
         rows = data.get((st, q["period"]) if q["provider"] == "sec" else (st, q["period"], "yf"))
         return {"results": rows, "extra": {}} if rows else "http404"
+    by_tag = whole if whole and not isinstance(whole, Exception) and "Deposits" in whole else {"LongTermDebt": whole or {}}
+
+    def sec_rows(_sym, tags, instant=False, **kw):
+        if isinstance(whole, Exception):
+            raise whole
+        check(kw.get("strict") is True, "a request that failed is not taken for an empty answer")
+        return [{"end": d, "value": v, "span": "instant"} for d, v in by_tag.get(tags[0], {}).items()]
     C.reset_runtime_caches()
     for p in C.CACHE_DIR.glob("finset_*.json") if C.CACHE_DIR.exists() else []:
         p.unlink()
     with no_retry_delays(), serve({r"/equity/fundamental/": answer}), patch.object(C, "_today", lambda: TODAY), patch.object(valuation, "_splits", lambda s: list(splits)), \
-            patch.object(valuation, "_sec_rows", lambda *a, **k: [{"end": d, "value": v, "span": "instant"} for d, v in (whole or {}).items()]):
+            patch.object(valuation, "_sec_rows", sec_rows), patch.object(valuation, "_profile", lambda s: {"industry": industry}):
         try:
-            return R.ratios(sym, period, source), asked
+            return view() if view else R.ratios(sym, period, source), asked
         except C.CompositeError as e:
             return e, asked
 
 
 def cells(out, key):
-    return next(r["values"] for r in out["rows"] if r["key"] == key)
+    """The row's values; all blank when the row is left out."""
+    return next((r["values"] for r in out["rows"] if r["key"] == key), [None] * len(out["columns"]))
 
 
 out, asked = run("AAPL", AAPL)
@@ -153,6 +183,8 @@ for k, v in want.items():
     check(near(cells(out, k)[0], v, 2e-3), f"AAPL {k} {v} by hand ({cells(out, k)[0]})")
 check(cells(out, "roic")[1] is None and cells(out, "roe")[1] is None and cells(out, "revenue_yoy")[1] is None and near(cells(out, "debt_equity")[1], 1.3380), "the oldest year has no year before: no growth and no average, its leverage stays")
 check(cells(out, "interest_coverage") == [None, None] and cells(out, "book_share") == [None, None], "interest and shares outstanding not in the statements: blank")
+check(not {"interest_coverage", "book_share"} & {r["key"] for r in out["rows"]} and any("Interest coverage, Book value / share" in n for n in out["notes"]) and "nii_yoy" not in {r["key"] for r in out["rows"]},
+      f"rows without a figure are left out and named ({out['notes']})")
 check(set(asked) == {(s, "sec", p) for s in F.STATEMENTS for p in ("annual", "quarterly")}, "one source asked")
 
 # the last twelve months
@@ -211,6 +243,132 @@ for bad in ({"period": "monthly"}, {"source": "bloomberg"}, {"symbol": ""}):
         check(False, f"refused {bad}")
     except C.CompositeError as e:
         check(e.kind == "input", f"{bad} refused")
+
+# ---------------------------------------------------------------- kinds of company
+check([RULES.kind_of(x) for x in ("Banks - Diversified", "Banks - Regional", "REIT - Retail", "REIT - Mortgage", "Real Estate Services", "Credit Services", "Capital Markets", "", None)] ==
+      ["bank", "bank", "reit", "mortgage_reit", "general", "general", "general", "general", "general"], "kind from the industry")
+check(all(h <= set(R.METRICS) and set(o) == {m[0] for m in R.METRICS.values()} for h, o, _ in RULES.RULES.values()), "every rule names ratios and sections there are")
+blank = {k: [None, None] for k in R.METRICS}
+shown, left = RULES.layout("general", R.METRICS, {**blank, "inventory_turnover": ["NM", None], "eps_yoy": ["NM", None], "net_margin": [0.0, None], "roic": [None, -3.0]})
+check(shown == ["eps_yoy", "net_margin", "roic"] and "inventory_turnover" in left and "roe" in left and not {"nii_yoy", "loans_deposits"} & {*shown, *left}, f"zero, a loss and NM are figures; no inventory is no row ({shown})")
+
+JPM = {("income", "annual"): [srow("2025-12-31", total_revenue=182447, net_income=57048, net_income_to_common=55681, total_pretax_income=72600, income_tax_expense=15552, net_interest_income=95443, total_noninterest_income=87004,
+                                   total_noninterest_expense=95640, provision_for_credit_losses=14212, total_operating_income=1, total_interest_expense=99000),
+                              srow("2024-12-31", total_revenue=177556, net_income=58471, total_pretax_income=75081, income_tax_expense=16610, net_interest_income=92583, total_noninterest_income=84973,
+                                   total_noninterest_expense=91797, provision_for_credit_losses=10678, total_operating_income=1)],
+       ("cash", "annual"): [cf("2025-12-31", -147782, 9, 7900), cf("2024-12-31", -42012, 9, 7900)],
+       ("balance", "annual"): [srow("2025-12-31", total_assets=4424900, total_equity=362438, net_loans_and_leases=1467664, loans_and_leases=1408905, interest_bearing_deposits=1452729, noninterest_bearing_deposits=583342,
+                                    long_term_debt=433000, cash_and_equivalents=343000),
+                               srow("2024-12-31", total_assets=4002814, total_equity=344758, net_loans_and_leases=1323643, interest_bearing_deposits=1345914, noninterest_bearing_deposits=592500, long_term_debt=401000,
+                                    cash_and_equivalents=469000)]}
+BANK = "Banks - Diversified"
+DEP = {"Deposits": {"2025-12-31": 2559320 * M, "2024-12-31": 2406032 * M}}
+out, _ = run("JPM", JPM, whole=DEP, industry=BANK)
+for k, v in {"nii_yoy": 3.0891, "efficiency": 52.4207, "equity_assets": 8.1909, "loans_deposits": 57.3459, "provision_loans": 1.0183, "roe": 57048 / ((362438 + 344758) / 2) * 100}.items():
+    check(near(cells(out, k)[0], v, 2e-3), f"JPM {k} {v} by hand ({cells(out, k)[0]})")
+check(not RULES.RULES["bank"][0] & {r["key"] for r in out["rows"]} and out["company_kind"] == "bank" and any(n.startswith("Bank:") for n in out["notes"]) and cells(out, "provision_loans")[1] is None,
+      "a bank: nothing on EBITDA, free cash flow, working capital or ROIC")
+out, _ = run("JPM", JPM, whole={"Deposits": {}}, industry=BANK)
+check("loans_deposits" not in {r["key"] for r in out["rows"]} and near(cells(out, "provision_loans")[0], 1.0183), "no total of deposits in the filing: no ratio from its parts")
+got, _ = run("JPM", JPM, whole=C.CompositeError("Unexpected Error", kind="upstream"), industry=BANK, view=lambda: C.dispatch("roic_dupont", {"symbol": "JPM"}))
+check(got["status"] == "partial" and near(got["results"][0]["roe"], 16.1336, 2e-3) and got["results"][0]["roic"] is None, f"the deposits did not answer: said, the rest stays ({got['status']}, {got.get('notes')})")
+negative = {**JPM, ("income", "annual"): [{**JPM["income", "annual"][0], "provision_for_credit_losses": -9256 * M}, JPM["income", "annual"][1]]}
+check(near(cells(run("JPM", negative, whole=DEP, industry=BANK)[0], "provision_loans")[0], -0.6632), "a release of provisions is a negative figure")
+
+out, _ = run("O", AAPL, industry="REIT - Retail")
+sections = list(dict.fromkeys(r["section"] for r in out["rows"]))
+check(sections[:2] == ["Financial health", "Cash flow and per share"] and not RULES.WORKING_CAPITAL & {r["key"] for r in out["rows"]} and any("AFFO" in n for n in out["notes"]) and near(cells(out, "net_debt_ebitda")[0], 0.2555),
+      f"a REIT: leverage and cash flow first ({sections})")
+out, _ = run("AGNC", AAPL, industry="REIT - Mortgage")
+check("Financial health" in [r["section"] for r in out["rows"]] and not {"roic", "ebitda_margin", "net_debt_ebitda", "loans_deposits"} & {r["key"] for r in out["rows"]} and near(cells(out, "equity_assets")[0], 27.7082, 2e-3), "a mortgage REIT is financed like a bank")
+loss = {**AAPL, ("income", "annual"): [{**AAPL["income", "annual"][0], "net_income": -9e9, "net_income_to_common": -9e9, "diluted_eps": -0.611, "total_operating_income": -4e9, "depreciation_and_amortization": 1e9},
+                                       {**AAPL["income", "annual"][1], "net_income": -5e9, "net_income_to_common": -5e9, "diluted_eps": -0.333}],
+        ("cash", "annual"): [{**AAPL["cash", "annual"][0], "depreciation_and_amortization": 1e9}, AAPL["cash", "annual"][1]]}
+out, _ = run("LOSS", loss)
+check(cells(out, "eps_yoy") == [R.NM, None] and cells(out, "net_debt_ebitda")[0] == R.NM and near(cells(out, "net_margin")[0], -1.8796) and near(cells(out, "roe")[0], -9.6865) and near(cells(out, "fcf_margin")[0], 28.414),
+      "losses keep their negative margins and returns; growth from one and leverage over one are NM")
+
+# ---------------------------------------------------------------- the DuPont card is the grid
+for sym, data, industry, extra in (("AAPL", AAPL, "Consumer Electronics", {}), ("JUNE", JUNE, "Software", {}), ("JPM", JPM, BANK, {"whole": DEP}), ("LOSS", loss, "Software", {}), ("META", meta, "Internet", {})):
+    grid, _ = run(sym, data, industry=industry, **extra)
+    card, _ = run(sym, data, industry=industry, view=lambda s=sym: C.dispatch("roic_dupont", {"symbol": s}), **extra)
+    at = {c["key"]: i for i, c in enumerate(grid["columns"])}
+    same = [(r["fiscal_year_end"], k) for r in card["results"] for k in ("net_margin", "asset_turnover", "roe", "roic")
+            if not (industry == BANK and k == "roic") and r[k] != (None if (g := cells(grid, k)[at[r["fiscal_year_end"]]]) == R.NM else g)]
+    check(card["status"] == "ok" and not same and len(card["results"]) == len([c for c in grid["columns"] if not c["is_ltm"]]), f"{sym}: DuPont card and ratio grid agree ({same}, {card['status']})")
+    r = card["results"][0]
+    check(abs(r["net_margin"] * r["asset_turnover"] * r["equity_multiplier"] - r["roe"]) < 0.05, f"{sym}: the three parts multiply to ROE")
+
+# a tag request that failed for a reason of its own is raised to a caller that asks to know
+with patch.object(C, "api", side_effect=C.CompositeError("Bad tag", kind="input")):
+    try:
+        valuation._sec_rows("STRICT", ["Deposits"], True, cache_key="strict", strict=True)
+        check(False, "raised")
+    except C.CompositeError as e:
+        check(e.kind == "input", "strict: the failure is raised")
+    check(valuation._sec_rows("STRICT", ["Deposits"], True, cache_key="lenient") == [], "without strict: empty, as before")
+
+# ---------------------------------------------------------------- a split inside the year: only filed periods are restated, the rest is built from them
+def per_share_set(shares, eps, base_shares, base_eps):
+    """The June company with other share counts and EPS (income 0.015 a unit of revenue on 10 shares), its fiscal Q4 rows wrong as the source's are."""
+    inc_q = [{**r, "weighted_ave_diluted_shares_os": None if n is None else n * M, "diluted_eps": e, "net_income_to_common": None} for r, n, e in zip(JUNE["income", "quarterly"], shares, eps)]
+    for r, n, e in zip(inc_q, shares, eps):
+        r["net_income"] = r["net_income_to_common"] = None if None in (n, e) else n * e * M
+    for i in (3, 7):                            # a fourth quarter's amounts are the year less three quarters
+        inc_q[i]["net_income"] = inc_q[i]["net_income_to_common"] = (base_shares[i == 3] * base_eps[i == 3] * M) - sum(r["net_income"] for r in inc_q[i - 3:i])
+    inc_y = [{**r, "weighted_ave_diluted_shares_os": n * M, "diluted_eps": e, "net_income": n * e * M, "net_income_to_common": n * e * M} for r, n, e in zip(JUNE["income", "annual"], base_shares, base_eps)]
+    return {**JUNE, ("income", "quarterly"): inc_q, ("income", "annual"): inc_y}
+
+
+# 2-for-1 on 15 January 2026. Quarters to September 2024 ... September 2026; the filings restate from September 2025 on; fiscal 2026 restated, 2025 not.
+SPLIT = per_share_set([10, 10, 10, 71, 20, 20, 20, None, 20], [.2, .2, .2, .03, .1, .15, .1, None, .2], [20, 10], [.5, .8])
+out, _ = run("SPLT", SPLIT, "quarter", splits=[("2026-01-15", 2.0)])
+# Q4 to June 2026 = (0.5 x 20 - 2 - 3 - 2) / 20 = 0.15; Q4 to June 2025 = (0.8 x 10 - 3 x 2) / 20 = 0.1; LTM = 0.15 + 0.1 + 0.15 + 0.2 = 0.6
+check([None if v is None else round(v, 6) for v in cells(out, "eps")] == [.6, .2, .15, .1, .15, .1, .1, .1, .1], f"EPS on today's shares, fourth quarters from restated figures ({cells(out, 'eps')})")
+check(near(cells(out, "eps_yoy")[1], 100.0) and near(cells(out, "eps_yoy")[2], 50.0) and near(cells(out, "eps_yoy")[0], 50.0), f"growth across the split ({cells(out, 'eps_yoy')})")
+# free cash flow of the quarter to September 2025: 14 / 4 - 14 / 10 = 2.1 over 20 shares; twelve months 66 x 0.15 = 9.9 over 20
+check(near(cells(out, "fcf_share")[5], 0.105) and near(cells(out, "fcf_share")[0], 0.495) and near(cells(out, "fcf_share")[6], 2.1 / 20), f"free cash flow a share on one basis ({cells(out, 'fcf_share')})")
+# shares sold in the year: 10, 10, 20 and 20 of them, average 15; losses of 3 a quarter: -0.8 a share for the year; Q4 -3 / 20 = -0.15, not -0.8 + 0.3 + 0.3 + 0.15 = -0.05
+ipo = per_share_set([10, 10, 10, 10, 10, 10, 20, None, 20], [.2, .2, .2, .2, -.3, -.3, -.15, None, -.15], [15, 10], [-.8, .8])
+out, _ = run("IPO", ipo, "quarter")
+check(near(cells(out, "eps")[2], -.15) and near(cells(out, "eps")[0], -.75), f"a fourth quarter after a share sale ({cells(out, 'eps')})")
+half_way = per_share_set([10, 10, 10, 10, 10, 10, 20, None, 20], [.2, .2, .2, .2, .2, .3, .1, None, .2], [20, 10], [.5, .8])
+out, _ = run("HALF", half_way, splits=[("2026-02-15", 2.0)])
+check(near(cells(out, "eps")[0], .6) and near(cells(out, "fcf_share")[0], 0.495) and near(cells(out, "eps")[2], .4), f"a split inside the twelve months: every quarter on today's shares ({cells(out, 'eps')}, {cells(out, 'fcf_share')})")
+
+transition = {**JUNE, ("income", "annual"): [{**JUNE["income", "annual"][0], "period_beginning": "2026-01-01"}, JUNE["income", "annual"][1]]}
+out, _ = run("TRANS", transition)
+check([c["key"] for c in out["columns"]] == ["2025-06-30"], f"a six-month year is no base for the last twelve months ({[c['key'] for c in out['columns']]})")
+
+# which source, and what is said about it
+yf_new = {(s, "annual", "yf"): [{**r, "period_ending": e} for r, e in zip(half[s, "annual", "yf"] * 2, ("2026-09-26", "2025-09-27"))] for s in F.STATEMENTS}
+
+
+def asked_set(standard, words, yahoo_fails=False):
+    def get(sym, statement, provider, period, limit):
+        if provider == "yfinance":
+            if yahoo_fails:
+                raise C.CompositeError("Too many requests", kind="rate_limited")
+            return yf_new[statement, "annual", "yf"], {}
+        if period != "annual":
+            raise C.CompositeError(words, kind="upstream")
+        return AAPL[statement, "annual"], {}
+    C.reset_runtime_caches()
+    for p in C.CACHE_DIR.glob("finset_*.json") if C.CACHE_DIR.exists() else []:
+        p.unlink()
+    with patch.object(F, "_get", get), patch.object(F, "_standard", lambda extra: (standard, None)), patch.object(C, "_today", lambda: TODAY), patch.object(C, "_first", lambda *a, **k: {"currency": "DKK"}), \
+            patch.object(valuation, "_profile", lambda s: {}), patch.object(valuation, "_sec_rows", lambda *a, **k: []):
+        return C.dispatch("roic_dupont", {"symbol": "NVO"})
+
+
+YEARLY = "No quarterly filing dates found for NVO. Only period='annual' may be available."
+out = asked_set("IFRS", YEARLY)
+check(out["currency"] == "DKK" and out["status"] == "fallback" and any("only the yearly statements" in n for n in out["notes"]), f"a foreign filer with yearly statements only: Yahoo's set, said ({out['status']}, {out.get('notes')})")
+out = asked_set("IFRS", YEARLY, yahoo_fails=True)
+check(out["currency"] == "USD" and out["status"] == "partial" and out["results"][0]["roic"] is None and out["results"][0]["roe"] is not None, f"Yahoo fails: the SEC's set stays, its debt unknown, and the answer is not kept as whole ({out['status']}, {out.get('notes')})")
+out = asked_set("US GAAP", "Unexpected Error")
+check(out["currency"] == "USD" and out["status"] == "partial" and any("quarterly income statement" in n for n in out["notes"]), "a quarterly statement that failed is said")
+C.reset_runtime_caches()
 
 # Yahoo's words for a company that never split
 C.reset_runtime_caches()

@@ -791,17 +791,18 @@ def _stage3():
                                                  _p("years", "Window", "5", "Look-back window in years.", typ="tabs", options=valuation.WINDOW_OPTIONS)],
            "Valuation", ["SEC", "Yahoo Finance"], w=24, h=16, raw=True, refetch=3600000, dynamicSource=True, strip=[VIEW_STRIP | {"param": "measure"}, VIEW_STRIP | {"param": "years"}]),
         _w("x_roic_dupont", "ROE (DuPont) and ROIC", "Per fiscal year: ROE DuPont decomposition (net margin x asset turnover x equity multiplier) and return on invested "
-           "capital (ROIC) = operating income x (1 - tax rate) / (debt + equity - cash), tax rate clipped to 0-35%. Banks: DuPont only.",
+           "capital (ROIC) = operating income x (1 - tax rate) / (debt + equity - cash), tax rate clipped to 0-35%. Balances are the average of the start and the end "
+           "of the year; a line the statements leave out leaves its cell blank. Banks and mortgage REITs: DuPont only.",
            "table", "/x/roic_dupont", SYM, "Valuation", ["SEC", "Yahoo Finance"], w=16, h=16, refetch=3600000, dynamicSource=True,
            cols=[_col("fiscal_year_end", "Fiscal year end", "text", pinned="left"),
                  _col("net_margin", "Net margin", tip="Net income / revenue, percent.", decimalPlaces=1, suffix="%"),
-                 _col("asset_turnover", "Asset turnover", tip="Revenue / year-end total assets, times.", decimalPlaces=2, suffix="x"),
-                 _col("equity_multiplier", "Equity multiplier", tip="Year-end total assets / equity, times.", decimalPlaces=2, suffix="x"),
-                 _col("roe", "ROE", tip="Net income / year-end equity = the three columns before multiplied, percent.", decimalPlaces=1, suffix="%"),
+                 _col("asset_turnover", "Asset turnover", tip="Revenue / average total assets, times.", decimalPlaces=2, suffix="x"),
+                 _col("equity_multiplier", "Equity multiplier", tip="Average total assets / average equity, times.", decimalPlaces=2, suffix="x"),
+                 _col("roe", "ROE", tip="Net income / average equity = the three columns before multiplied, percent; blank when the average equity is zero or negative.", decimalPlaces=1, suffix="%"),
                  _col("tax_rate", "Tax rate", tip="Income tax expense / pre-tax income, clipped to 0-35% (0 when pre-tax income is negative), percent.", decimalPlaces=1, suffix="%"),
                  _col("nopat", "NOPAT (mn)", tip="Operating income x (1 - tax rate), millions of the reporting currency (named under the table).", decimalPlaces=0),
-                 _col("invested_capital", "Invested capital (mn)", tip="Debt + equity - cash at the year end, millions of the reporting currency.", decimalPlaces=0),
-                 _col("roic", "ROIC", tip="NOPAT / invested capital, percent; blank when invested capital is zero or negative, and for banks.", decimalPlaces=1, suffix="%")]),
+                 _col("invested_capital", "Average invested capital (mn)", tip="Debt without leases + equity with minority interests - cash, average of the start and the end of the year, millions of the reporting currency.", decimalPlaces=0),
+                 _col("roic", "ROIC", tip="NOPAT / average invested capital, percent; blank when that is zero or negative or a line is missing, and for banks and mortgage REITs.", decimalPlaces=1, suffix="%")]),
     ]
 
 

@@ -39,17 +39,44 @@ check(v.multiples(closes, sh, f, "pb")[1][1] is None, "negative book value: no P
 a = v.AsOf([("2026-03-31", 1.0, D(2026, 5, 1)), ("2025-12-31", 2.0, D(2026, 6, 1))])
 check(a.at(D(2026, 6, 15))[0] == "2026-03-31", "AsOf keeps the latest period end among the known figures")
 
-# DuPont and ROIC: 20/200 = 10% x 200/400 = 0.5 x 400/100 = 4 -> ROE 20%; tax 10/25 = 40% clipped to 35%;
-# NOPAT 30 x 0.65 = 19.5; invested capital 50 + 100 - 30 = 120; ROIC 16.25%
-fa = {"net_income": {"2025-12-31": 20.0}, "revenue": {"2025-12-31": 200.0}, "assets": {"2025-12-31": 400.0}, "equity": {"2025-12-31": 100.0},
-      "operating_income": {"2025-12-31": 30.0}, "pretax": {"2025-12-31": 25.0}, "tax": {"2025-12-31": 10.0}, "debt": {"2025-12-31": 50.0}, "cash": {"2025-12-31": 30.0}}
-r = v.dupont_rows(fa)[0]
+# DuPont and ROIC on the average of the balances at the start and the end of the year: assets (360 + 440) / 2 = 400, equity (60 + 140) / 2 = 100;
+# 20/200 = 10% x 200/400 = 0.5 x 400/100 = 4 -> ROE 20%; tax 10/25 = 40% clipped to 35%; NOPAT 30 x 0.65 = 19.5;
+# invested capital 30 + 60 - 10 = 80 and 70 + 140 - 50 = 160, average 120; ROIC 16.25%
+from composite.equity import financials as F  # noqa: E402
+from composite.equity import ratios as R  # noqa: E402
+
+INC = {"total_revenue": 200.0, "net_income": 20.0, "total_operating_income": 30.0, "total_pretax_income": 25.0, "income_tax_expense": 10.0}
+BAL = [{"total_assets": 440.0, "total_equity": 140.0, "long_term_debt": 60.0, "current_portion_of_long_term_debt": 4.0, "short_term_debt": 6.0, "cash_and_equivalents": 50.0},
+       {"total_assets": 360.0, "total_equity": 60.0, "long_term_debt": 25.0, "current_portion_of_long_term_debt": 2.0, "short_term_debt": 3.0, "cash_and_equivalents": 10.0}]
+
+
+def filed(income=None, balance=({}, {}), scale=1.0, provider="sec", currency="USD"):
+    """A statement set of two fiscal years; income and balance: lines to change (None takes a line out)."""
+    def row(end, d):
+        return {"period_ending": end} | {k: x * scale for k, x in d.items() if x is not None}
+    ends = ("2025-12-31", "2024-12-31")
+    return {"provider": provider, "currency": currency, "standard": "US GAAP", "interim": {k: [] for k in F.STATEMENTS},
+            "annual": {"income": [row(e, INC | (income or {})) for e in ends], "cash": [], "balance": [row(e, b | x) for e, b, x in zip(ends, BAL, balance)]}}
+
+
+def dupont(got, bank=False):
+    st = R.Statements(got)
+    cols = R.columns(st, "annual")
+    for col in cols:
+        col["cells"] = R.column(col["now"], col["before"], col["year"], col["bal"], col["bal0"])
+    return v.dupont_rows(cols, bank)
+
+
+r, oldest = dupont(filed())
 check((r["net_margin"], r["asset_turnover"], r["equity_multiplier"], r["roe"]) == (10.0, 0.5, 4.0, 20.0), "DuPont parts multiply to ROE: " + str(r))
 check((r["tax_rate"], r["nopat"], r["invested_capital"], r["roic"]) == (35.0, 19.5, 120.0, 16.25), "ROIC with the tax rate clipped at 35%")
-rb = v.dupont_rows(fa, bank=True)[0]
-check(rb["roe"] == 20.0 and rb["roic"] is None and rb["nopat"] is None, "bank: DuPont only")
-fa["pretax"] = {"2025-12-31": -5.0}
-check(v.dupont_rows(fa)[0]["tax_rate"] == 0.0, "pre-tax loss: tax rate 0")
+check(oldest["net_margin"] == 10.0 and oldest["nopat"] == 19.5 and all(oldest[k] is None for k in ("asset_turnover", "equity_multiplier", "roe", "invested_capital", "roic")),
+      "the oldest year has no balance a year before: no average, never the year end instead")
+rb = dupont(filed(), bank=True)[0]
+check(rb["roe"] == 20.0 and all(rb[k] is None for k in ("tax_rate", "nopat", "invested_capital", "roic")), "bank: DuPont only")
+check(dupont(filed({"total_pretax_income": -5.0}))[0]["tax_rate"] == 0.0, "pre-tax loss: tax rate 0")
+r = dupont(filed(balance=({"total_equity": -140.0}, {})))[0]
+check(r["roe"] is None and r["equity_multiplier"] is None and r["asset_turnover"] == 0.5 and r["roic"] is None, "average equity below zero: no ROE (blank here, NM in the grid)")
 
 # the chart: band and percentile of the window; EV/EBITDA refused for a bank
 saved = v.sec_figures, v._profile, c.history
@@ -100,62 +127,31 @@ finally:
     v.sec_figures, v._profile, c.history, v._yahoo_pack = saved
     c._cache.clear()
 
-# review R10: roic_dupont through dispatch. Figures (in units, shown in millions) as in the DuPont check above x 1e6:
-# ROE 20/100 = 20%; tax 10/25 = 40% clipped to 35%; NOPAT 30 x 0.65 = 19.5 mn; invested capital 50 + 100 - 30 = 120 mn;
-# ROIC 19.5 / 120 = 16.25%.
-from composite.core import contract as K  # noqa: E402
-import os  # noqa: E402
-
-_FY = "2025-12-31"
-_yf = {k: [] for k in ("net_income", "operating_income", "da", "ebitda", "equity", "debt", "cash", "shares", "assets", "revenue", "pretax", "tax")}
-for _k, _val in (("net_income", 20), ("revenue", 200), ("assets", 400), ("equity", 100), ("operating_income", 30), ("pretax", 25),
-                 ("tax", 10), ("debt", 50), ("cash", 30)):
-    _yf[_k] = [(_FY, _val * 1e6, D(2026, 3, 31))]
-saved = v._profile, v._sec_rows, v.yahoo_figures, v.C._first
-_metrics = {"currency": "USD"}
-sec_calls = []
+# review R10: roic_dupont through dispatch, the figures of the DuPont check above x 1e6, shown in millions.
+saved = v._profile, F.statement_set, v._sec_rows
 try:
+    v._sec_rows = lambda *a, **k: []            # the filing's own debt lines: none
     v._profile = lambda sym: {"industry": "Consumer Electronics", "currency": "USD"}
-    v.yahoo_figures = lambda sym, rate=1.0: _yf
-    v.C._first = lambda path, sym, **kw: dict(_metrics)
 
-    def sec_rows_timeout(sym, tags, instant=False, cache_key=None):
-        sec_calls.append(sym)
-        raise c.CompositeError("OpenBB V5 backend did not answer in time (http://127.0.0.1:6900/api/v1/equity/compare/company_facts).", kind="timeout")
-    v._sec_rows = sec_rows_timeout
+    def substitute(sym, source="auto"):
+        c.note_fallback("Yahoo Finance statements", "SEC EDGAR did not answer just now (timeout)")
+        return filed(scale=1e6)
+    F.statement_set = substitute
     c._cache.clear()
     out = c.dispatch("roic_dupont", {"symbol": "TSTD"})
     r0 = out["results"][0]
     check(out["status"] == "fallback" and out["currency"] == "USD" and (r0["roe"], r0["nopat"], r0["invested_capital"], r0["roic"]) == (20.0, 19.5, 120.0, 16.25)
-          and any(n.startswith("Yahoo annual statements used instead: SEC EDGAR did not answer just now") for n in out["notes"])
-          and not any("http" in n for n in out["notes"]),
-          f"roic_dupont, SEC timeout: Yahoo said as a substitute, in USD, figures by hand ({out['status']}, {out.get('currency')}, {r0}, {out.get('notes')})")
-    _metrics = {"currency": "EUR"}
-    sec_calls.clear()
+          and any("SEC EDGAR did not answer just now" in n for n in out["notes"]), f"roic_dupont, a substitute source is said ({out['status']}, {out.get('currency')}, {r0}, {out.get('notes')})")
+    F.statement_set = lambda sym, source="auto": filed(scale=1e6, currency="EUR")
     c._cache.clear()
     out = c.dispatch("roic_dupont", {"symbol": "SAP.DE"})
-    check(out["status"] == "ok" and out["currency"] == "EUR" and out["results"][0]["nopat"] == 19.5 and sec_calls == [],
-          f"roic_dupont, non-U.S.: Yahoo is the usual basis (ok), in the metrics' currency EUR, SEC not asked ({out['status']}, {out.get('currency')})")
-    _metrics = {}
+    check(out["status"] == "ok" and out["currency"] == "EUR" and out["results"][0]["nopat"] == 19.5 and "(EUR)" in out["note"], f"roic_dupont in the currency of the statements ({out['status']}, {out.get('currency')})")
+    v._profile = lambda sym: {"industry": "Banks - Diversified"}
     c._cache.clear()
-    try:
-        c.dispatch("roic_dupont", {"symbol": "SAP.DE"})
-        named = "answered"
-    except K.ContractViolation as e:
-        named = str(e)
-    check("names no currency" in named, f"roic_dupont, no currency named: a contract violation in strict mode ({named[:80]})")
-    os.environ["TERMINAL_STRICT_CONTRACT"] = "0"
-    try:
-        c._cache.clear()
-        out = c.dispatch("roic_dupont", {"symbol": "SAP.DE"})
-    finally:
-        os.environ["TERMINAL_STRICT_CONTRACT"] = "1"
-    r0 = out["results"][0]
-    check("currency" not in out and r0["nopat"] is None and r0["invested_capital"] is None and r0["roe"] == 20.0 and r0["roic"] == 16.25
-          and K.CCY_BLANK_NOTE in out["notes"] and "currency not named" in out["note"],
-          f"roic_dupont, no currency named (production): amounts blank with the note, ratios kept ({r0}, {out.get('notes')})")
+    out = c.dispatch("roic_dupont", {"symbol": "TSTB"})
+    check(out["results"][0]["roe"] == 20.0 and out["results"][0]["roic"] is None and "ROIC not computed" in out["note"], "roic_dupont of a bank")
 finally:
-    v._profile, v._sec_rows, v.yahoo_figures, v.C._first = saved
+    v._profile, F.statement_set, v._sec_rows = saved
     c._cache.clear()
 
 check("valuation_bands" in c.ROUTES and "roic_dupont" in c.ROUTES and c.static_sources("valuation_bands", {"symbol": "AAPL"})[0]["name"] == "SEC"
@@ -178,12 +174,14 @@ check(abs(v.multiples(closes, sh, dict(f_rev, debt=_zero), "ev_sales")[1][1] - 2
 check(v.multiples(closes, sh, dict(f_rev, debt=v.AsOf([])), "ev_sales")[1][1] is None
       and v.multiples(closes, sh, dict(f, debt=v.AsOf([])), "ev_ebitda")[1][1] is None,
       "missing/expired debt returns None instead of silently counting debt as 0")
-f_nodebt = dict(fa, pretax={"2025-12-31": 25.0}, debt={})
-r_nd = v.dupont_rows(f_nodebt)[0]
-check(r_nd["invested_capital"] == 70.0 and abs(r_nd["roic"] - 19.5 / 70.0 * 100) < 0.01, "debt-free company treated as 0 debt in ROIC invested capital")
-f_partial_debt = dict(fa, pretax={"2025-12-31": 25.0}, debt={"2024-12-31": 50.0})
-r_pd = v.dupont_rows(f_partial_debt)[0]
-check(r_pd["invested_capital"] is None and r_pd["roic"] is None, "missing debt for one year in a company with debt leaves ROIC blank")
+no_line = dict.fromkeys(("long_term_debt", "current_portion_of_long_term_debt", "short_term_debt"))
+nil = dict.fromkeys(no_line, 0.0)
+r = dupont(filed(balance=(no_line, no_line)))[0]
+check(r["invested_capital"] is None and r["roic"] is None and r["roe"] == 20.0, "no debt line in the statements: invested capital is unknown, never debt = 0")
+r = dupont(filed(balance=(nil, nil)))[0]
+check(r["invested_capital"] == 70.0 and abs(r["roic"] - 19.5 / 70.0 * 100) < 0.01, "a debt stated as zero counts as zero: (50 + 90) / 2 = 70")
+r = dupont(filed(balance=({"short_term_debt": None}, {})))[0]
+check(r["invested_capital"] is None and r["roic"] is None, "a debt line missing in one year of a company with debt leaves ROIC blank")
 
 # _sec_rows form filter & AMZN 10-Q span="annual" exclusion + transient error re-raise + D&A & share fallbacks
 saved_api, saved_splits = c.api, v._splits
