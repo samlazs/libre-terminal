@@ -12,6 +12,7 @@ from _transcripts import FILE, FULL, GOOD, LISTS, NAMES, NEWEST, LONG, call, fre
 import composite as C
 import local_paths
 import mcp_server
+import xwidgets
 from ai import datasets, tools
 from composite.core import contract as K
 from composite.equity import transcripts as T
@@ -194,4 +195,7 @@ check(opens("Hi.", "I'll run you through the numbers. We'll open the call up to 
 check(opens("Hi.", "Let's open the call to questions.", *["Answers. " * 99] * 9, "We are happy to take more questions.", "x") == 2, "a call that is all questions")
 check(opens("Hi.", "Words.", "Mine?", "First question.", roles=(None, "CEO", "Senior Analyst")) == 2, "an analyst who speaks earlier")
 
+card = xwidgets.widgets()["x_earnings_transcript"]
+check([o["value"] for o in card["sourceParam"]["options"]] == list(T.SOURCES) and card["endpoint"] == "/x/earnings_transcript", "each source can be switched off on the card")
+check([c["field"] for c in card["data"]["table"]["columnsDefs"]] == ["turn", "section", "speaker", "role", "company", "at", "speech"], "the card's columns")
 done("test_transcripts")

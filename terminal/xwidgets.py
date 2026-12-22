@@ -10,7 +10,7 @@ import multpl
 import news
 import policy_path
 from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, CURVE_SHORT, DAILY_10Y, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
-from composite.equity import fundamental_chart, revisions, scatter
+from composite.equity import fundamental_chart, revisions, scatter, transcripts
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
@@ -57,6 +57,8 @@ CHART_SOURCES = {"param": "source", "onlyFor": "YIELD:", "options": [{"label": "
 SRC_PARAM = {"paramName": "source", "value": "auto", "show": False}
 CONSENSUS_SOURCES = {"param": "source", "options": [{"label": "Yahoo Finance (2Q + 2FY, EPS & revenue, global)", "value": "yahoo"},
                                                      {"label": "Nasdaq / Zacks (5Q + 4FY, EPS, U.S.)", "value": "nasdaq"}]}
+TRANSCRIPT_SOURCES = {"param": "source", "options": transcripts.SOURCE_OPTIONS,
+                      "note": "Yahoo Finance gives the newest call of any listing, with roles and times. The archive has U.S. tickers since 2005."}
 
 
 def _col(field, name, kind="number", tip="", **kw):
@@ -244,6 +246,16 @@ def widgets():
                  _pct("surprise", "Surprise", "Reported minus consensus, in percent of the consensus.", heat=False),
                  _pct("move_2d", "Price move", "Share price from the close before the report day to the close of the first session after it "
                       "(one window for reports before the open and after the close).", heat=False)]),
+        _w("x_earnings_transcript", "Earnings call transcript", "What was said on a company's earnings call, speaker by speaker: the newest call of listings worldwide "
+           "(Yahoo Finance), and calls since 2005 for U.S. tickers (DefeatBeta archive). quarters lists the calls that can be read, quarters_missing those that cannot.",
+           "table", "/x/earnings_transcript",
+           [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker."),
+            _p("report", "Report", "", "A report date (2026-10-30), a fiscal quarter (2026Q4) or an entry of quarters. Empty: the newest."), SRC_PARAM],
+           "Estimates", ["Yahoo Finance", "DefeatBeta"], w=40, h=24, refetch=3600000, dynamicSource=True, sourceParam=TRANSCRIPT_SOURCES,
+           cols=[_col("turn", "Turn", tip="It goes up when the speaker changes.", decimalPlaces=0),
+                 _col("section", "Part", "text", "Prepared remarks or questions and answers, worked out here."), _col("speaker", "Speaker", "text"),
+                 _col("role", "Role", "text", "Yahoo Finance only.", showIfAny=True), _col("company", "Company", "text", "Yahoo Finance only.", showIfAny=True),
+                 _col("at", "Time", "text", "Time in the call. Yahoo Finance only.", showIfAny=True), _col("speech", "Said", "text")]),
         _w("x_consensus", "Consensus and revisions", "Analysts' consensus by period. Yahoo Finance (default, any listing): this and the next quarter and fiscal "
            "year, EPS (mean, range, analysts, growth), revenue, and how the EPS consensus has moved over 7, 30 and 90 days with the number of upward and "
            "downward revisions; each period named by the month it ends, every row on one accounting basis (GAAP or Non-GAAP, switchable; default "

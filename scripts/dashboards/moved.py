@@ -329,6 +329,13 @@ MOVED_UIDS = {
         },
     },
     "1.7.1": {
+        "d:eq-company": {  # Estimates: the earnings call transcript is in below EPS surprise history
+            "estimates-3": "estimates-4",
+            "estimates-4": "estimates-5",
+            "estimates-5": "estimates-6",
+            "estimates-6": "estimates-7",
+            "estimates-7": "estimates-8",
+        },
         # Data status: three USDA data sets work again and left the list of broken functions, so the cards after them move up
         "d:explorers": {
             "data-status-6": None,

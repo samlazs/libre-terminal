@@ -361,6 +361,7 @@ X_UNITS = {
     "x_earnings_history": {"eps_est": "ccy", "eps_actual": "ccy"},                # per share, in the answer's currency
     "x_consensus": {"eps": "ccy", "eps_low": "ccy", "eps_high": "ccy", "rev": "ccy", "rev_low": "ccy", "rev_high": "ccy",
                     "eps_n": "count", "rev_n": "count", "up_30d": "count", "down_30d": "count", "up_7d": "count", "down_7d": "count"},
+    "x_earnings_transcript": {"turn": "count"},
     "x_yield_curve_table": {"maturity_years": "years"},
     "x_policy_path_table": {"trades": "count"},
     "x_cds_indices": {"level": "row", "chg_1d": "row", "chg_1w": "row", "chg_1m": "row", "low": "row", "high": "row",   # bp or price: unit column
