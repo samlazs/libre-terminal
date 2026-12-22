@@ -151,6 +151,7 @@ _pool = _cf.ThreadPoolExecutor(max_workers=12, thread_name_prefix="news")
 # Isolate the optional blocking client so a stalled request cannot consume the feed pool.
 _yahoo_pool = _cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="ticker-news")
 _YAHOO_TIMEOUT = 3.0
+_FEED_TIMEOUT = 15
 
 
 def _ptime(s):
@@ -223,7 +224,7 @@ def _get(url, ua=C.BROWSER_UA, gnews=False):
     """One feed under its outbound policy (Google News: one query at a time, 2.5 s apart; composite/core/http.py)."""
     if urllib.parse.urlsplit(url).netloc in PLAIN_UA_HOSTS:
         ua = PLAIN_UA
-    return C.fetch(url, provider="google_news" if gnews else None, parse="bytes", timeout=15, ua=ua)
+    return C.fetch(url, provider="google_news" if gnews else None, parse="bytes", timeout=_FEED_TIMEOUT, ua=ua)
 
 
 def _degraded(url, hit):
@@ -267,15 +268,19 @@ def fetch(url, ttl=300, gnews=False):
 
 
 def _refresh(url, hit, gnews):
+    left = C.time_left()
     try:
         items = parse_feed(_get(url, gnews=gnews))
     except Exception as e:  # noqa: BLE001 - a feed down or malformed must not take the card with it
         # A 429 already stops every Google search for 10 minutes (composite/core/http.py): blocking this one search again
         # would outlast it. A search that timed out may only have waited behind the others, so it is asked again sooner.
-        kind = getattr(e, "kind", None) if urllib.parse.urlsplit(url).netloc == "news.google.com" else None
+        kind = getattr(e, "kind", None)
+        google = urllib.parse.urlsplit(url).netloc == "news.google.com"
+        # A card that had less time left than a feed may take says nothing about the feed: the next one asks for itself.
+        hurried = kind == "timeout" and left is not None and left < _FEED_TIMEOUT
         with _lock:
-            if kind != "rate_limited":
-                _FEED_FAIL[url] = time.monotonic() + (60 if kind == "timeout" else 600)
+            if not hurried and not (google and kind == "rate_limited"):
+                _FEED_FAIL[url] = time.monotonic() + (60 if google and kind == "timeout" else 600)
             _FEED_ERR[url] = str(e)[:200]
         return _degraded(url, hit)
     with _lock:
@@ -312,7 +317,9 @@ def _publisher_tier(name, url=""):
 
 
 MATERIAL = [   # (pattern, weight, kind)
-    (r"\b(raises?|cuts?|hikes?|holds?|keeps?|leaves?|lowers?|maintain(?:s|ed)?)\b.{0,40}\b(rates?|interest rates?|policy rate|key rate|benchmark rate)\b|\brate (hike|cut|decision|increase|rise)s?\b|\brates? (?:(?:is|was|remains?|left|kept) )?(?:unchanged|maintained)\b|"
+    (r"\b(raises?|cuts?|hikes?|holds?|keeps?|leaves?|lowers?)\b.{0,40}\b(rates?|interest rates?|policy rate|key rate|benchmark rate)\b|\brate (hike|cut|decision|increase|rise)s?\b|"
+     r"\bmaintain(?:s|ed)?\b.{0,20}\b(?:policy|key|bank|benchmark|interest|cash|repo) rates?\b|"
+     r"\b(?:policy|key|bank|benchmark|interest|cash|repo) rates? (?:(?:is|was|are|remains?|left|kept) )?(?:unchanged|maintained)\b|"
      r"\bminutes\b|\bmonetary policy\b|\bpolicy (decision|statement|meeting)\b|\bFOMC\b|\bLeitzins|\bZinsentscheid|\bZinserhöhung|\bZinssenkung", 2.5, "policy"),
     (r"\b(CPI|PCE|PPI|inflation|payrolls|jobs report|jobless|unemployment|GDP|PMI|retail sales|industrial production|housing starts|trade balance|"
      r"trade deficit|consumer confidence|Inflation|Arbeitslos|Konjunktur|BIP|Ifo|ZEW|Tankan|core prices)\b", 2.0, "data"),
@@ -364,7 +371,7 @@ class Subject:
     """What a card is about: entity terms (direct hits), ambiguous names (need context), drivers (labelled)."""
 
     def __init__(self, key, name, terms=(), case_terms=(), ambiguous=(), context=(), drivers=(), exclude=(), feeds=(), queries=(),
-                 primary=None, home=None, market=False, amb_min_tier=3, verified=(), local=None, official_material=False):
+                 primary=None, home=None, market=False, amb_min_tier=3, verified=(), local=None, official_kind=""):
         self.key, self.name = key, name
         self.local = local or {}                    # {feed language: regex}: a regional monitor's local words (news_topics.py)
         self.equity = key.startswith("eq:")
@@ -380,7 +387,7 @@ class Subject:
         self.primary = primary                      # callable -> extra items (issuer filings and releases)
         self.home = home
         self.market = market
-        self.official_material = official_material  # an official release counts only when its headline is material
+        self.official_kind = official_kind          # an official release counts only when its headline is of this kind (MATERIAL)
         self.amb_min_tier = amb_min_tier            # an ambiguous-name hit from a lower tier is dropped (local "dollar and euro" fixings)
 
     def confidence(self, text, feed=""):
@@ -622,7 +629,7 @@ def topic_subject(key):
     d = TOPIC_DEF[key]
     return Subject(key, d["name"], terms=d["terms"], case_terms=d.get("case_terms", ()), ambiguous=d.get("ambiguous", ()), context=d.get("context", ()),
                    exclude=d.get("exclude", ()), feeds=d["feeds"], queries=[(d["query"] + " when:2d", "en-US", "US")],
-                   amb_min_tier=2, local=local_terms(key), official_material=d.get("official_material", False))
+                   amb_min_tier=2, local=local_terms(key), official_kind=d.get("official_kind", ""))
 
 
 def market_subject():
@@ -812,6 +819,8 @@ def collect(subj, feed_ids, queries=True):
         pending = [jobs[f] for f in jobs if not f.done()]
         if pending:
             print(f"[news] feeds timed out: {', '.join(sorted(set(pending)))}", file=sys.stderr)
+            C.note_partial(sorted({FEEDS[p][0] if p in FEEDS else {"gnews": "Google News", "yahoo": "Yahoo Finance company news"}.get(p, "issuer releases")
+                                   for p in pending}))
     if subj.equity:
         # Google often lists a syndicated story under Yahoo itself. Use exact titles only,
         # so the same mill cannot re-enter as an unidentified tier-3 copy.
@@ -908,7 +917,7 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
             hit = min(int(confidence), 2)
             if opinion:
                 continue                             # listicles and buy/sell opinion are not news about the subject
-            if mat == 0 and tier == 1 and subj.official_material:
+            if tier == 1 and subj.official_kind and subj.official_kind not in kinds:
                 continue
             if mat == 0 and not subj.equity and "release" in FEEDS.get(it.get("feed"), ("",) * 4)[3]:
                 continue                             # a paid release counts for a theme only when something happened
@@ -1016,7 +1025,7 @@ def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", l
             if not (subj.equity and explicit):
                 hours = max(hours, 24 * 14 if f == "banks" else 48)       # supervisors publish weekly, not hourly
         elif subj.market:
-            feed_ids = WIRES + OFFICIAL + ["bbc", "euronews", "gnews_business", "globe", "handelsblatt", "scmp"]
+            feed_ids = WIRES + SECTIONS + OFFICIAL + ["bbc", "euronews", "gnews_business", "globe", "handelsblatt", "scmp"]
     items, used = collect(subj, feed_ids, queries=queries and bool(subj.queries))
     # Apply literal company cutoffs to the same snapshot. Count distinct stories after filtering
     # and clustering, independent of small display limits. Weekend padding is for other subjects.

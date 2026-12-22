@@ -31,23 +31,28 @@ CORPUS = {
     "rates": [("Japan raises rates to fresh 31-year high as core inflation surges to highest in a year", False),       # no rate term of its own: macro
               ("European Central Bank follows Fed with rate hike after surprise UK hold", True),
               ("RBA minutes keep hikes and cuts in play for 2027, cooling hopes of early easing", True),
-              ("Sources say hotel rates climbed over Christmas", False), ("Delivery firm FedEx raises its outlook", False)],
+              ("Sources say hotel rates climbed over Christmas", False), ("Burger King parent RBI beats profit estimates", False),
+              ("RBI cuts repo rate to 5%", True), ("Delivery firm FedEx raises its outlook", False)],
     "macro": [("South Korea Raises Growth, Inflation Forecasts for 2026, 2027", True), ("Singapore non-oil exports growth plunges in November", True),
               ("Payrolls rise by 150,000 in November", True), ("The gig economy is not what it used to be", False),
               ("BOJ Current Account Balances by Sector (Nov.)", False)],
     "credit": [("The Year That AI Tanked the Corporate Bond Market", True), ("Apollo private credit fund redemption requests ease in fourth quarter", True),
                ("Moody's downgrades Ford's bonds to junk", True), ("Goldman downgrades Micron to neutral", False), ("Fitch Ratings opens an office in Porto", False),
                ("The best credit cards with travel rewards", False), ("Firefox is no longer the default browser", False),
-               ("Lawmakers near a debt ceiling deal", False), ("James Bond casting enters its final round", False)],
+               ("Lawmakers near a debt ceiling deal", False), ("James Bond casting enters its final round", False), ("S&P 500 rises as bond yields fall", False),
+               ("How I paid off $80,000 of debt in two years", False), ("Argentina taps China facility to ease debt repayment concerns", True)],
     "tech": [("House passes AI export control bills", True), ("Chipmaker Ibiden nears sellout of capacity through 2035", True), ("Apple plans a cheaper iPhone", True),
              ("Apple harvest falls to a ten-year low", False), ("Chipotle raises menu prices", False), ("Hurricane aid stalls as officials wait", False),
-             ("Fish and chips price tops 10 pounds", False)],
+             ("Fish and chips price tops 10 pounds", False), ("Intel shares jump after earnings beat", True),
+             ("Amazon rainforest fires reach a record", False)],
     "energy": [("Oil prices slip as Saudi crude exports hit an eight-month high", True), ("Data centers strain the power grid in Texas", True),
                ("European gas prices tumble as mild weather eases fears", True), ("Olive oil gets cheaper in Spain", False),
-               ("Power struggle at the top of the club", False), ("Pfizer's drug pipeline disappoints", False)],
+               ("Power struggle at the top of the club", False), ("Pfizer's drug pipeline disappoints", False),
+               ("Fed officials enter blackout period ahead of January meeting", False), ("Vin Diesel returns for a last race", False), ("Where to see the 2027 solar eclipse", False)],
     "geopolitics": [("Eurozone faces new tariffs from Washington", True), ("China tells Japan trade ties require better political foundation", True),
                     ("Iran fires missiles at a base in Kuwait", True), ("Regulator lowers electricity tariffs from January", False),
-                    ("China's blingiest car turns heads", False), ("Bidding war for a Mayfair townhouse", False)],
+                    ("China's blingiest car turns heads", False), ("Bidding war for a Mayfair townhouse", False), ("China stocks trade near decade high", False),
+                    ("Dodgers agree trade deal for pitcher", False), ("Home invasion suspect arrested", False)],
 }
 for key, rows in CORPUS.items():
     subj = news.resolve(key)
@@ -74,6 +79,9 @@ check(kept(credit, item("Fitch sees more junk loans", "gnews", 3)) == set() and 
 # ---- official and paid releases
 rates = news.resolve("rates")
 enforcement = item("Federal Reserve Board issues enforcement action with former employee of Heritage State Bank", "fed", 1)
+check(kept(rates, *[item(t, "fed", 1) for t in ("Federal Reserve Board announces approval of application by Huntington to acquire Cadence Bank",
+                                                "Federal Reserve Board fines Popular Bank $2.3 million", "Federal Reserve Board appoints new Inspector General")]) == set(),
+      "rates: a merger, a fine or an appointment is not policy, however material")
 check(kept(rates, enforcement, item("Federal Reserve issues FOMC statement", "fed", 1), item("Policy rate unchanged at 2 per cent", "riksbank", 1),
            item("Bank Rate maintained at 4%", "boe", 1), item("2026-12-22 - Web-TV - SNB events", "snb", 1))
       == {"Federal Reserve issues FOMC statement", "Policy rate unchanged at 2 per cent", "Bank Rate maintained at 4%"},
@@ -83,6 +91,8 @@ tech = news.resolve("tech")
 check(kept(tech, item("Acme shows its AI robot at a fair", "prn_tech", 3), item("Acme to acquire AI startup Foo", "prn_tech", 3)) == {"Acme to acquire AI startup Foo"},
       "a paid release counts for a theme only when something happened")
 check(news.materiality("Bank of Canada maintains the policy rate at 2¼%") == (2.5, ["policy"]), "a held rate is a decision")
+check(all("policy" not in news.materiality(t)[1] for t in ("Unemployment rate unchanged at 4.3% in November", "Realty Income maintains high occupancy rate, stocks rise",
+                                                           "U.S. unemployment rate was unchanged at 4.2 percent")), "an unchanged jobless or occupancy rate is not")
 
 # ---- German words: whole compounds, only from a German feed
 de = [item(t, f, news.FEEDS[f][2], publisher=news.FEEDS[f][0]) for t, f in (
@@ -175,15 +185,46 @@ stuck = news._FEED_INFLIGHT["https://feed.test/slow"] = threading.Event()
 with patch.object(C, "time_left", return_value=0.05), patch.object(C, "note_partial") as partial, patch.object(news, "_get") as get:
     check(news.fetch("https://feed.test/slow") == [] and partial.call_count == 1 and not get.called, "waiting ends with the card's own time, marked partial")
 news._FEED_INFLIGHT.clear()
+# a card with little time left neither blocks the feed nor answers for the card that waited on it
+reset()
+late, tries = threading.Event(), []
 
-check(H.PROVIDERS["google_news"]["cooldown_on_429"] == 600, "after a 429 Google is left alone for ten minutes")
+
+def hurried_get(url, gnews=False):
+    tries.append(url)
+    if len(tries) == 1:
+        late.wait(5)
+        raise C.CompositeError("time budget ran out", kind="timeout")
+    return BODY
+
+
+with patch.object(news, "_get", side_effect=hurried_get), patch.object(C, "note_partial"):
+    with patch.object(C, "time_left", side_effect=lambda cap=None: 2.0):
+        first = news._submit(news.fetch, "https://feed.test/b")
+        while not tries:
+            threading.Event().wait(0.01)
+    second = news._submit(news.fetch, "https://feed.test/b")
+    threading.Event().wait(0.1)
+    late.set()
+    check(first.result(timeout=5) == [] and second.result(timeout=5)[0]["title"] == "Rates steady" and len(tries) == 2, "the waiting card asks for itself")
+reset()
+with patch.object(news, "_get", side_effect=C.CompositeError("slow", kind="timeout")) as get, patch.object(C, "note_partial"):
+    for _ in range(2):
+        news.fetch("https://feed.test/dead")
+    check(get.call_count == 1, "a feed that used its full time rests for ten minutes")
+with patch.object(news, "fetch", side_effect=lambda *a: threading.Event().wait(0.6) or []), patch.object(C, "time_left", return_value=0.1), \
+        patch.object(C, "note_partial") as partial:
+    news.collect(news.market_subject(), ["bloomberg"], queries=False)
+    check(partial.call_args[0][0] == ["Bloomberg"], "a feed still open at the deadline is named as missing")
+
+check(H.PROVIDERS["google_news"]["cooldown_on_429"] == H.COOLDOWN_MIN["google_news"] == 600, "after a 429 Google is left alone for ten minutes, whatever shorter wait it names")
 clock = [1000.0]
 sent = []
 
 
 def limited(req, timeout, ctx):
     sent.append(req.full_url)
-    raise H.urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+    raise H.urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "5"}, None)
 
 
 reset()

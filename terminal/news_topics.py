@@ -19,12 +19,13 @@ TOPIC_DEF = {
                "Bund yields", "JGB", "JGBs", "quantitative tightening", "quantitative easing", "mortgage rates", "European Central Bank",
                "Bank of England", "Bank of Japan", "Bank of Canada", "Reserve Bank of Australia", "Reserve Bank of India", "People's Bank of China",
                "Swiss National Bank", "Riksbank", "Norges Bank", "Bank Rate", "Lagarde", "Ueda", "Macklem"],
-        case_terms=["Fed", "FOMC", "ECB", "BOJ", "BoJ", "BoE", "BoC", "PBOC", "PBoC", "RBA", "RBNZ", "SNB", "RBI"],
+        case_terms=["Fed", "FOMC", "ECB", "BOJ", "BoJ", "BoE", "BoC", "PBOC", "PBoC", "RBA", "RBNZ", "SNB"],
+        ambiguous=["RBI"], context=["rupee", "repo", "India", "Indian", "rate", "rates", "liquidity", "governor"],      # also a restaurant group
         feeds=["fed", "fed_speech", "ecb", "boe", "boj", "boc", "snb", "riksbank", "bloomberg_econ", "bloomberg", "wsj_econ", "wsj_markets",
                "cnbc_econ", "ft_markets", "ft", "economist", "investinglive", "mw"],
         query="central bank rates OR Treasury yields OR bond yields",
-        # a central bank names itself in every release (enforcement actions, event notices): only a policy item counts
-        official_material=True),
+        # a central bank names itself in every release (enforcement, mergers, appointments): only a policy item counts
+        official_kind="policy"),
     "macro": dict(
         name="Macro data",
         terms=["inflation", "deflation", "consumer prices", "producer prices", "payrolls", "jobs report", "jobless claims", "unemployment", "retail sales",
@@ -48,13 +49,14 @@ TOPIC_DEF = {
                "high-yield bond", "high-yield bonds", "junk bond", "junk bonds", "junk-rated", "investment-grade",
                "leveraged loan", "leveraged loans", "leveraged buyout", "private credit", "direct lending",
                "debt", "bond sale", "bond sales", "bond deal", "bond deals", "bond offering", "bond offerings", "bond issuance", "convertible bonds",
-               "collateralized loan", "asset-backed", "credit default swap", "credit default swaps", "credit rating", "credit ratings", "bankruptcy",
+               "collateralized loan", "asset-backed", "credit default swap", "credit default swaps", "S&P Global Ratings", "credit rating", "credit ratings", "bankruptcy",
                "Chapter 11", "insolvency", "creditors", "bondholders", "loan losses", "delinquencies"],
         case_terms=["CLO", "CLOs", "CDS", "BDC", "BDCs", "CMBS", "LBO"],
-        ambiguous=["Moody's", "Fitch", "S&P", "default", "defaults", "defaulted", "downgrade", "downgrades", "downgraded"],
+        ambiguous=["Moody's", "Fitch", "default", "defaults", "defaulted", "downgrade", "downgrades", "downgraded"],
         context=["credit", "bond", "bonds", "junk", "loan", "loans", "lender", "lenders", "sovereign", "rating"],
         exclude=[r"credit cards?\b.{0,30}\b(rewards|points|cash back|offers?)", r"default (settings?|browser|search engine)",
-                 r"\b(debt ceiling|national debt|student debt|medical debt)\b"],
+                 r"\b(debt ceiling|national debt|student debt|medical debt|credit card debt)\b",
+                 r"\b(I|my|we|our|your)\b.{0,40}\bdebts?\b", r"\bdebt[- ]free\b"],
         feeds=["bloomberg", "bloomberg_econ", "wsj_markets", "ft_markets", "ft_companies", "ft", "cnbc_fin", "mw", "investinglive", "nyt", "prn_fin"],
         query="corporate bonds OR private credit OR credit spreads OR leveraged loans"),
     "tech": dict(
@@ -63,11 +65,11 @@ TOPIC_DEF = {
                "chip stocks", "chip exports", "chip curbs", "chip export", "data center", "data centers", "data centre", "data centres", "cloud computing",
                "software stocks", "software maker", "cybersecurity", "cyberattack", "cyberattacks", "cyber attack", "cyber attacks", "ransomware",
                "Big Tech", "tech stocks", "quantum computing", "Nvidia", "TSMC", "ASML", "Broadcom", "Micron", "Qualcomm", "SK Hynix",
-               "Samsung Electronics", "DeepSeek", "Microsoft", "Google", "Alphabet", "Palantir", "CoreWeave", "SoftBank"],
+               "Samsung", "DeepSeek", "Microsoft", "Google", "Alphabet", "Palantir", "CoreWeave", "SoftBank"],
         case_terms=["AI", "GPU", "GPUs", "HBM", "LLM", "LLMs", "AMD", "SaaS"],
         ambiguous=["Apple", "Amazon", "Meta", "Oracle", "Intel", "chips", "chip"],
         context=["iPhone", "iPhones", "cloud", "software", "apps", "app", "devices", "antitrust", "servers", "platform", "platforms", "export", "factory",
-                 "shortage", "memory", "smartphone", "smartphones"],
+                 "shortage", "memory", "smartphone", "smartphones", "earnings", "shares", "jobs", "layoffs", "profit", "deal", "CEO", "data"],
         feeds=["bloomberg_tech", "wsj_tech", "ft_tech", "cnbc_tech", "bloomberg", "wsj_markets", "ft_companies", "cnbc", "nyt", "mw", "scmp", "prn_tech"],
         query="semiconductors OR artificial intelligence OR data centers"),
     "energy": dict(
@@ -80,7 +82,8 @@ TOPIC_DEF = {
                "energy prices", "energy bills", "energy crisis", "energy security", "energy stocks", "coal", "Strait of Hormuz", "Hormuz"],
         case_terms=["WTI", "EIA", "IEA", "LNG", "SPR", "TTF", "FERC", "ERCOT", "PJM"],
         ambiguous=["oil"], context=_OIL_CONTEXT,
-        exclude=[r"palm oil", r"olive oil", r"cooking oil", r"oil paint", r"essential oils?\b", r"cod liver"],
+        exclude=[r"palm oil", r"olive oil", r"cooking oil", r"oil paint", r"essential oils?\b", r"cod liver", r"blackout (period|dates?)", r"Vin Diesel",
+                 r"solar (eclipse|system|flares?|storms?)"],
         feeds=["eia", "eia_press", "oilprice", "rigzone", "bloomberg", "wsj_markets", "ft_markets", "ft_companies", "cnbc", "investinglive", "mw"],
         query="oil prices OR natural gas OR electricity grid OR nuclear power"),
     "geopolitics": dict(
@@ -92,9 +95,10 @@ TOPIC_DEF = {
                "Taiwan Strait", "Red Sea", "Strait of Hormuz", "Houthi", "Houthis", "Hezbollah", "Hamas", "Gaza", "West Bank", "Kremlin"],
         case_terms=["NATO", "USMCA", "WTO", "G7", "G20"],
         ambiguous=["China", "Russia", "Iran", "Taiwan", "Israel", "North Korea", "Venezuela", "war"],
-        context=["trade", "curbs", "military", "troops", "attack", "attacks", "strikes", "drone", "drones", "summit", "retaliate", "retaliation",
+        context=["curbs", "military", "troops", "attack", "attacks", "strikes", "drone", "drones", "summit", "retaliate", "retaliation",
                  "restrictions", "nuclear", "peace", "truce", "tensions", "defense", "defence", "export", "exports"],
-        exclude=[r"\b(energy|electricity|water|feed-in|roaming|mobile|broadband) tariffs?\b"],
+        exclude=[r"\b(energy|electricity|water|feed-in|roaming|mobile|broadband) tariffs?\b", r"\bhome invasion\b",
+                 r"\b(NBA|NFL|MLB|NHL|pitcher|quarterback|striker|midfielder|goalkeeper|outfielder|shortstop)\b"],
         feeds=["bloomberg_politics", "bloomberg", "bloomberg_econ", "wsj_econ", "ft", "cnbc", "cnbc_econ", "nyt", "bbc", "euronews", "scmp", "economist"],
         query="tariffs OR sanctions OR export controls OR trade talks"),
 }
@@ -102,20 +106,20 @@ TOPIC_DEF = {
 # Word starts, so compounds count (Zins -> Zinsentscheid, Zinsen). They are read only in headlines of a German feed:
 # "Chip" would otherwise find "Chipotle". The second list holds whole words and compound ends.
 _DE = {
-    "rates": (["Zins", "Leitzins", "Notenbank", "Zentralbank", "Geldpolitik", "Staatsanleihe", "Bundesanleihe", "Bundesbank", "Renditen"], ["EZB", "Fed"]),
-    "macro": (["Inflation", "Erzeugerpreis", "Verbraucherpreis", "Großhandelspreis", "Einfuhrpreis", "Konjunktur", "Rezession", "Wirtschaftswachstum",
+    "rates": (["Zins", "Leitzins", "Bauzins", "Notenbank", "Zentralbank", "Geldpolitik", "Staatsanleihe", "Bundesanleihe", "Bundesbank", "Renditen"], ["EZB", "Fed"]),
+    "macro": (["Inflation", "Erzeugerpreis", "Verbraucherpreis", "Großhandelspreis", "Einfuhrpreis", "Konjunktur", "Rezession", "Wirtschaftswachstum", "Wirtschaft schrumpf", "Wirtschaft wächst",
                "Bruttoinlandsprodukt", "Arbeitslos", "Arbeitsmarkt", "Erwerbstätig", "Reallöhne", "Außenhandel", "Exporte", "Importe", "Auftragseing",
                "Industrieproduktion", "Produktion im", "Einzelhandelsumsatz", "Baugenehmigung", "Gastgewerbeumsatz", "Insolvenzen im"],
               ["BIP", "Ifo", "ZEW"]),
     "credit": (["Unternehmensanleihe", "Anleihe", "Insolvenz", "Gläubiger", "Kreditausf", "Kreditmarkt", "Kreditw", "Ramsch", "Umschuldung", "Ratingagentur"], []),
-    "tech": (["Künstliche Intelligenz", "Künstlicher Intelligenz", "Halbleiter", "Chip", "Rechenzentr", "Cyberangriff", "Software", "KI-"], ["KI", "Nvidia"]),
+    "tech": (["Künstliche Intelligenz", "Künstlicher Intelligenz", "Halbleiter", "Chip", "Rechenzentr", "Cyberangriff", "Softwarekonzern", "Softwareaktie", "KI-"], ["KI", "Software", "Nvidia"]),
     "energy": (["Ölpreis", "Rohöl", "Erdgas", "Gaspreis", "Strompreis", "Stromkosten", "Stromnetz", "Energiepreis", "Energiekosten", "Kernkraft",
                 "Atomkraft", "Windkraft", "Solar", "Spritpreis", "Wasserstoff"], ["Strom", "Benzin", "Diesel", "OPEC"]),
     "geopolitics": (["Zölle", "Zollstreit", "Sanktion", "Handelsstreit", "Handelskrieg", "Handelsabkommen", "Exportkontroll", "Exportbeschränk",
                      "Ukraine", "Waffenruhe", "Geopolit"], ["Nato"]),
 }
 _DE["market"] = ([s for stems, _ in _DE.values() for s in stems]
-                 + ["Börse", "Aktie", "Anleger", "Marktbericht", "Kursgewinn", "Kursverlust", "Kurssturz", "Quartalszahl", "Gewinnwarnung",
+                 + ["Börse", "Aktie", "Goldpreis", "Anleger", "Marktbericht", "Kursgewinn", "Kursverlust", "Kurssturz", "Quartalszahl", "Gewinnwarnung",
                     "Umsatz", "Übernahme", "Fusion", "Vorstandschef", "Warnstreik", "Stellenabbau", "Investoren", "Bankenaufsicht", "Dividende"],
                  [w for _, words in _DE.values() for w in words] + ["Kurse", "Wall Street"])
 

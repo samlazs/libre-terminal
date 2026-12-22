@@ -46,6 +46,7 @@ _NO_RETRY_RE = re.compile(r"(?:[?&]provider=(?:oecd|nasdaq)(?:&|$)|/(?:oecd|nasd
 DEFAULT_UA = "Mozilla/5.0 (compatible; terminal-ui)"
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 COOLDOWN_CAP = 600.0                # seconds: a Retry-After longer than this is not believed
+COOLDOWN_MIN = {"google_news": 600.0}       # nor a shorter one, from a provider that refuses again at once
 _NET = "net"                        # in retry_on: connection errors and timeouts
 # an answer the source cut off or garbled while it was read (RemoteDisconnected is a BadStatusLine): network failures.
 # Other HTTPExceptions (InvalidURL, CannotSendRequest) are the client's own errors, never a provider outage.
@@ -458,7 +459,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
                 pass
             if e.code == 429:
                 ra = _retry_after(e.headers)
-                cool = min(COOLDOWN_CAP, ra if ra is not None else float(pol["cooldown_on_429"] or 0))
+                cool = max(min(COOLDOWN_CAP, ra if ra is not None else float(pol["cooldown_on_429"] or 0)), COOLDOWN_MIN.get(pname, 0.0))
                 if cool > 0:
                     with _state_lock:
                         _cool[ckey] = max(_cool.get(ckey, 0.0), time.monotonic() + cool)
