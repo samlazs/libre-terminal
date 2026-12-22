@@ -158,6 +158,13 @@ try:
     check([r["accession"] for r in out["results"]] == [B, CC] and not any("/Archives/" in u for u in rec.urls), "shares and preferred; a cover is read once")
     out, _ = run("offerings", {"kind": "debt", "days": "3"}, ROUTES)
     check_as_of("offerings", out, "2026-12-18", "debt only")
+    real = O.search
+    O.search = lambda *a, **k: (*real(*a, **k)[:2], 1) if a[1] == a[2] == dt.date(2026, 12, 22) else real(*a, **k)
+    try:
+        out, _ = run("offerings", {"kind": "structured"}, ROUTES)
+        check(any(n.startswith("EDGAR's search counts 1 more document(s)") for n in out["notes"]), f"a structured note counted but not listed is said ({out['notes']})")
+    finally:
+        O.search = real
     out, _ = run("offerings", {"kind": "structured"}, ROUTES)
     check([(r["form"], r["filing_date"], r["type"]) for r in out["results"]] == [("424B2", "2026-12-22", "Structured notes"), ("424B2", "2026-12-16", "Structured notes")]
           and any("newest 2 of about 38" in n for n in out["notes"]), f"structured: from the index, and the one its cover shows ({out['results']}, {out['notes']})")
@@ -224,6 +231,25 @@ try:
         check(out["status"] == "partial" and {r["ticker"]: r["status"] for r in out["results"]} == {"AAA": "Report filed since", "BBB": "No report found yet", "CCC": "Report filed since", "DDD": None}, f"{why} ({out['results']})")
         out, _ = run("late_filings", {"show": "open"}, {r"forms=NT\+10-K": NT, ALL: many, LEFT: REPORTS, RIGHT: bad})
         check([r["ticker"] for r in out["results"]] == ["BBB"], f"{why}: not listed as without a report")
+    # one server counts a report it does not list, the next counts none; the third failed page is the last one asked for
+    real = O._page
+    try:
+        for answers, doubt, asked in (([([], 1), ([], 0)], {"1", "2"}, 2), ([([{"_id": "a"}], 2), ([{"_id": "b"}], 2)], set(), 2), ([C.CompositeError("HTTP 500", kind="upstream")] * 9, {"1", "2"}, 1)):
+            left = list(answers)
+
+            def page(params, at):
+                got = left.pop(0)
+                if isinstance(got, Exception):
+                    raise got
+                return got
+            O._page = page
+            got = O.company_hits({}, ["1", "2"])
+            check(got[1] == doubt and len(answers) - len(left) == asked, f"the highest count stands ({got}, {len(answers) - len(left)})")
+        left = [C.CompositeError("HTTP 500", kind="upstream")] * 9
+        got = O.company_hits({}, [str(i) for i in range(9)], 1, 9)
+        check(len(left) == 6 and len(got[1]) == 9 and got[2], f"none after three that failed ({len(left)})")
+    finally:
+        O._page = real
     out, _ = run("late_filings", {}, {r"search-index": answer()})
     check(out["results"] == [] and "No late-filing notice since 2026-11-22" in out["as_of_na"], "none: a reason")
 finally:

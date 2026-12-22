@@ -114,7 +114,7 @@ _NOISE_6K = re.compile(r"(?i)^\||\\|^(?:form 6-K|\(?registrant\)?|signatures?|ex
                        r"^(?:this|the) (?:(?:current )?report|document|form 6-K)\b|^(?:the )?english (?:versions?|translations?)\b|^information furnished on|furnishing this|^(?:furnished|filed) (?:herewith|as|with)\b|^translation (?:for reference|of this report)|^(?:qualification|position|(?:company|issuer) name)\b.{0,3}:|^PR no\b|\bregistry no\b|^incorporation by reference|^documents? (?:to be )?(?:filed|furnished)|^the (?:[a-z]+ )?stock exchange,|^\(\d\) an? press release|^city of|^p\.? ?o\.? ?box|^see the exhibit|^pursuant to the terms|^under the (?:\w+ )?agreement|^\( ?x? ?\)|^securities for which|^certain terms and|^(?:three|six|nine|twelve)-month period|^ratio of|(?-i:\d{4,7}, ?[A-Z]{4,}$)|\bindustrial (?:park|zone|area)$|\bthe following\W*$|^the (?:issuer|registrant|company) is (?:filing|furnishing)|(?-i:^COMPANHIA )(?-i:[^a-z]+)$|^ad hoc announcement|\b(?:share|stock) code\b|^(?:ISIN|LEI)\b|following (?:exhibits?|documents?|information)\b|^when used in|^unless\b|"
                        r"identifying information required|authorized (?:share )?capital$|^public(?:ly)?[- ](?:held |traded )?company|^incorporated in|organized under the laws|national(?: securities)? commission|comisi[o\u00f3]n nacional|sub-department|"
                        r"^\(.*\)$|^[,;)]|^(?:[\w.\u00c0-\u024f]+,? ){0,4}[\w.\u00c0-\u024f]+, \W?" + _DATE + r"$|"
-                       r"^(?!.*\b(?:in|the) company$)(?:[\w&.,()'\u2019\u00c0-\u024f/-]+ ){0,6}(?:limited|ltd|inc|corp|corporation|company|plc|n\.?v|s\.?a|s\.?p\.?a|s\.?a\.?a|a/s|s\.?e|a\.?g|lp|l\.p|llc|c\.?v)\.?(?: \([^)]*\))?$")
+                       r"^(?!.*\b(?:in|the) company$|(?:acquisition|disposal|sale|merger|offer|investment|agreement|partnership|completion|notice)\b)(?:[\w&.,()'\u2019\u00c0-\u024f/-]+ ){0,6}(?:limited|ltd|inc|corp|corporation|company|plc|n\.?v|s\.?a|s\.?p\.?a|s\.?a\.?a|a/s|s\.?e|a\.?g|lp|l\.p|llc|c\.?v|ab|oyj|asa|gmbh)\.?(?: \([^)]*\))?$")
 _LISTS_6K = re.compile(r"(?i)^(?:documents attached hereto|material contained in this report|index to exhibits|table of document\S* submitted)")
 _EXHIBIT_6K = re.compile(r"(?i)^(?:\([a-z]\)\s*)?(?:(?:exhibit\s*)?(?:no\.?\s*)?99(?:\.\d{1,2})?|exhibit\s*(?:no\.?\s*)?\d)(?![\d.]*\s*%)(?!\d)\s*[.:\u2013\u2014-]?\s*(.*)$")
 _SIGNER = re.compile(r"(?i)\b(?:officer|president|secretary|director|manager|counsel|chair(?:man|woman|person)?|treasurer|division|controller|head|representative|oversight|relations|signatory|attorney|founder|partner|C[EFO]O)\b")
@@ -134,10 +134,10 @@ _ABOUT_6K = re.compile(r"(?i)\b" + _RELEASE + r"\b.{0,110}?\b(?:announcing|regar
 
 
 # a term defined on the way, a listing: '(the "Company")', '(NYSE: VIST)'
-_DEFINED = re.compile(r"\s*\((?=[^()]{0,200}(?:[\"\u201c\u201d]|\b(?:NYSE|B3|BMV|LSE|TSX|ASX|HKEX|Euronext)\b|(?i:nasdaq)))[^()]{0,200}\)")
+_DEFINED = re.compile(r"\s*\((?:[^()\"\u201c\u201d]{0,120}[\"\u201c][^()]{0,150}[\"\u201d][.,]?|[^():]{0,20}\b(?:NYSE|B3|BMV|LSE|TSX|ASX|HKEX|Euronext|(?i:nasdaq))\b[^():]{0,20}: ?[A-Z0-9][^()]{0,170})\)")
 # what a job title of one line never says: that something happened to it
-_JOB_NEWS = re.compile(r"(?i)\d|\b(?:appoint|resign|depart|retire|chang|elect|nominat|join|name[sd]\b|notice|notif|transact|dealing|holding|declar|report|meeting|succe|transition|compos|interest|remunerat|step|cessation|agreement|plan|purchas|shar)")
-_VERB = re.compile(r"(?<![\w-])(?:[a-z]{2,}(?:ed|ces|rms|rts|res|nds|hes|tes|des|ves|gns)|held|sold|bought|won|took|gave|will|has|have|is|are|was|were)\b")
+_JOB_NEWS = re.compile(r"(?i)\d|\b(?:appoint|resign|depart|retire|chang|elect|nominat|join|name[sd]\b|notice|notif|transact|dealings?\b|(?:share)?holding\b|declar|reports?\b|meeting|succe|transition|compos|interest|remunerat|step|cessation|agreement|plans?\b|purchases?\b|shares?\b)")
+_VERB = re.compile(r"(?<![\w-])(?:[a-z]{2,}(?:ed|ces|rms|rts|res|nds|hes|tes|des|ves|gns)|held|sold|bought|won|took|gave|will|would|has|have|is|are|was|were)\b")
 _CONTEXT = re.compile(r"(?i)^(?:.{0,80}?, (?:further to|in (?:accordance|compliance|light))|further to|as (?:previously|(?:first |already )?(?:disclosed|announced|reported))|pursuant to|under the|in (?:accordance|compliance|connection|relation)|with (?:reference|respect)|reference is made|in addition)\b")
 _GENERIC = re.compile(r"(?i)^(?:(?:safe harbor|explanatory|cautionary|forward).*|(?:other|recent|additional|general|further|important|company|business|corporate|supplemental) (?:information|events?|matters?|developments?|updates?|items?|notes?))$")
 _FIGURE = re.compile(r"(?:[$\u20ac\u00a3R(-]{0,4}\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?\)?|\(\d+[.,]\d+\)|\d+[.,]\d+ ?%|\d{3,}[.,]\d+|20\d\d|\d{1,2} ?\([a-z]\))$")
@@ -204,7 +204,8 @@ def _sentence(ln):
     s = re.split(r"(?<!\b[A-Z])(?<!\b(?:Mr|Ms|Dr|No|Co))(?<!\b(?:Mrs|Ltd|Inc|Pte|Bhd|Sdn))(?<!\bCorp)\. (?=[A-Z])", s)[0]
     if _CONTEXT.match(s) or re.search(r"(?i)\b(?:issued|published|released) (?:an? |the )?(?:following )?" + _RELEASE + r"(?:\W*$| which is (?:filed|furnished|attached))", s):
         return None
-    return s if len(s) <= 160 or _VERB.search(s[:100]) else None
+    told = re.sub(r"(?i)^.{0,120}?\b(?:announce[sd]?|report(?:s|ed)|inform(?:s|ed)|disclose[sd]?)\b.{0,60}? that\b|\bwholly owned\b", "", s)
+    return s if len(s) <= 160 or _VERB.search(told[:100]) else None
 
 
 def _release_named(lines):

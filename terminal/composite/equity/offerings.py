@@ -120,22 +120,25 @@ def gap_note(n):
 
 def company_hits(params, ciks, start_with=PAGE, asks=16):
     """(hits, {CIK whose list may not be complete}, error or None) of a search about these companies. An answer that fits on one page lists all it
-    counts, one of several pages may not: a longer one is asked for again by halves of the companies, never more than asks requests."""
-    hits, doubt, error = [], set(), None
+    counts, one of several pages may not: a longer one is asked for again by halves of the companies, never more than asks
+    pages (each may be tried again when the server fails), and none after three that failed."""
+    hits, doubt, error, failed = [], set(), None, 0
     queue = [ciks[i:i + start_with] for i in range(0, len(ciks), start_with)]
     while queue:
-        part, whole, total = queue.pop(0), False, 0
+        part, whole, total, ids = queue.pop(0), False, 0, set()
         for _try in range(2):                                  # an answer shorter than its own count is asked for once more
-            if not asks:
+            if not asks or failed == 3:
                 break
             asks -= 1
             try:
-                got, total = _page({**params, "ciks": ",".join(part)}, 0)
+                got, counted = _page({**params, "ciks": ",".join(part)}, 0)
             except C.CompositeError as e:
-                error = error or e
+                error, failed = error or e, failed + 1
                 break
             hits += got
-            whole = len({h.get("_id") for h in got}) >= total
+            ids |= {h.get("_id") for h in got}
+            total = max(total, counted)                        # a server that counts fewer does not make the other's filings go away
+            whole = len(ids) >= total
             if whole or total > PAGE:
                 break
         if not whole and total > PAGE and len(part) > 1 and asks:
@@ -400,13 +403,15 @@ def _shown(listed, k):
 
 
 def _newest_structured(start, end):
-    """({accession: hit} of the 424B2 filings that state an estimated value, the first day read): whole days from the newest back until STRUCTURED_SHOWN are found (a search
+    """({accession: hit} of the 424B2 filings that state an estimated value, the first day read, documents counted but not listed): whole days from the newest back until STRUCTURED_SHOWN are found (a search
     by words is not sorted by date)."""
-    out, day, first = {}, end, end
+    out, day, first, gap = {}, end, end, 0
     while day >= start and len(out) < STRUCTURED_SHOWN:
         if day.weekday() < 5:
             try:
-                out.update(search(("424B2",), day, day, f"structured notes of {day}", q=STRUCTURED)[0])
+                found, _n, missing = search(("424B2",), day, day, f"structured notes of {day}", q=STRUCTURED)
+                out.update(found)
+                gap += missing
             except C.CompositeError as e:
                 if not out:
                     raise
@@ -414,11 +419,11 @@ def _newest_structured(start, end):
                 break
         first = day
         day -= dt.timedelta(days=1)
-    return out, first.isoformat()
+    return out, first.isoformat(), gap
 
 
 def _structured(listed, start, end):
-    hits, oldest = C.cache(("offerings_structured", start.isoformat(), end.isoformat()), VIEW_TTL, lambda: _newest_structured(start, end))
+    hits, oldest, gap = C.cache(("offerings_structured", start.isoformat(), end.isoformat()), VIEW_TTL, lambda: _newest_structured(start, end))
     known = {r["accession"]: r for r in listed["rows"]}
     rows = [known.get(acc) or {**_who(h), "type": "Structured notes", "security": None, "method": None, "stage": None} for acc, h in hits.items()
             if acc in known or "6189" not in (h["_source"].get("sics") or [])]
@@ -427,7 +432,7 @@ def _structured(listed, start, end):
     notes = ["A 424B2 that states the issuer's estimated value of the note, as structured notes must; the cover of these is not read, so the note is not described."]
     if (listed["structured"] or 0) > len(rows):
         notes.append(f"The newest {len(rows):,} of about {listed['structured']:,} are listed.")
-    return _answer(rows, listed, notes)
+    return _answer(rows, {**listed, "gap": gap}, notes)
 
 
 # ---------------------------------------------------------------- late-filing notices

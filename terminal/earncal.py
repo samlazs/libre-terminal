@@ -401,7 +401,7 @@ def static_sources(name=None, p=None) -> list[dict]:
 # ---------------------------------------------------------------- the results filing at the SEC
 CONFIRM_DAYS = 7
 CONFIRM_MAX = 40
-CONFIRM_ASKS = 12                   # requests at most: half of the companies each, halves again of an answer longer than a page
+CONFIRM_ASKS = 12                   # pages at most: half of the companies each, halves again of an answer longer than a page
 CONFIRM_WAIT_S = 6.0                # the calendar never waits longer for it; the answer is kept for the next request
 _confirm_pool = _cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="earnings-8k")
 
