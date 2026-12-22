@@ -38,6 +38,7 @@ def _recent(cik):
 def _assets(cik):
     """[[balance date, filed, accession, form, currency]]: total assets in every report since 2009."""
     def run():
+        out = []
         for tax in ("us-gaap", "ifrs-full"):
             try:
                 got = sec_events._get(CONCEPT.format(cik=cik, tax=tax), parse="json") or {}
@@ -45,9 +46,9 @@ def _assets(cik):
                 if getattr(e, "http_status", None) != 404:
                     raise
                 continue
-            return [[x["end"], str(x.get("filed") or ""), x["accn"], x["form"], unit] for unit, rows in (got.get("units") or {}).items() for x in rows
+            out += [[x["end"], str(x.get("filed") or ""), x["accn"], x["form"], unit] for unit, rows in (got.get("units") or {}).items() for x in rows
                     if x.get("accn") and _day(x.get("end"))]
-        return []
+        return out                      # a company can move from one set of standards to the other
     return C.cached_disk(f"sec_assets_{cik}", 7 * 86400, run)
 
 

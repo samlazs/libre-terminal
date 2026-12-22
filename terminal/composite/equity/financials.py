@@ -265,7 +265,12 @@ def _get(sym, statement, provider, period, limit):
     rows = [r for r in rows if r.get("period_ending")]
     rows.sort(key=lambda r: r["period_ending"], reverse=True)
     extra = j.get("extra") or {}
-    return (_one_currency(sym, rows, _standard(extra)[0]) if provider == "sec" and rows else rows), extra
+    if provider == "sec" and rows:
+        kept = _one_currency(sym, rows, _standard(extra)[0])
+        if len(kept) < len(rows):
+            extra = dict(extra, other_currency=[r["period_ending"] for r in rows if r not in kept])
+        rows = kept
+    return rows, extra
 
 
 MIXED = "changed its reporting currency"
@@ -310,6 +315,8 @@ def _build(sym, statement, period, limit, provider):
         if not rows:
             raise C.CompositeError(f"{label} has no {'annual' if period == 'annual' else 'quarterly'} {NAMES[statement]} for {sym}.",
                                    kind="not_covered")
+        if extra.get("other_currency"):
+            notes.append(f"Left out, as {sym} filed them in another currency: {', '.join(extra['other_currency'])}.")
         q_rows = []
         if interim is not None:
             got, err = interim.result()
@@ -459,7 +466,7 @@ def statement_set(sym, source="auto"):
     U.S. filers when it answers all three and still follows the company, else Yahoo Finance for all three."""
     if source == "auto" and C.non_us_listing(sym):
         source = "yfinance"
-    key = ("statement_set", sym, source)
+    key = ("statement_set", 2, sym, source)
     return C.cache(key, lambda v: BRIEF if v.get("brief") else TTL, lambda: _set_auto(sym) if source == "auto" else _said(_set_of(sym, source)), disk=C.disk_name("finset_", repr(key)))
 
 
@@ -490,7 +497,7 @@ def financials(symbol="AAPL", statement="income", period="annual", source="auto"
     period = "quarter" if period == "quarterly" else period
     if source == "sec":
         C.us_only(sym, "SEC EDGAR")
-    key = ("financials", 2, sym, statement, period, source, n)
+    key = ("financials", 3, sym, statement, period, source, n)
     return C.cache(key, TTL, lambda: _compute(sym, statement, period, source, n), disk=C.disk_name("fin_", repr(key)))
 
 
@@ -517,8 +524,10 @@ def _starts(rows, period):
         elif period == "annual":
             out.append(before + dt.timedelta(days=1) if before and (end - before).days <= 400 else year)
         else:
-            days = length.get(end) or next((n for e, n in length.items() if abs((e - end).days - 364) <= 10), None) or \
-                (91 if quarterly else 182 if length else _LABEL_SPAN.get(str(r.get("fiscal_period") or "").upper()))
+            label = str(r.get("fiscal_period") or "").upper()
+            half = _LABEL_SPAN.get(label) if label[:1] != "Q" else None
+            days = length.get(end) or half or next((n for e, n in length.items() if abs((e - end).days - 364) <= 10), None) or \
+                (91 if quarterly else 182 if length else _LABEL_SPAN.get(label))
             out.append(end - dt.timedelta(days=days - 1) if days else None)
     return out
 

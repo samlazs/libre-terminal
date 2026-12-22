@@ -128,6 +128,17 @@ with patch.object(L, "currencies", return_value={"2025-12-31": {"EUR", "USD"}, "
     check(F._one_currency("X", dated, "US GAAP") == dated[:2], "a convenience translation is no change of currency; an older year in another one is left out")
     F._one_currency("AAPL", [dict(r, reported_currency="USD") for r in dated], "US GAAP")
     check(asked.call_count == 1, "a U.S. company is not asked about")
+with patch.object(F.C, "api_full", return_value={"results": [dict(r) for r in dated]}), patch.object(L, "currencies", return_value={"2023-12-31": {"DKK"}}):
+    got, extra = F._get("X", "income", "sec", "annual", 5)
+    check(len(got) == 2 and extra["other_currency"] == ["2023-12-31"], f"the year left out is named ({extra})")
+C.reset_runtime_caches()
+C._backoff.clear()
+C.reset_outbound()
+for f in C.CACHE_DIR.glob("sec_assets*.json"):
+    f.unlink()
+old, new = ({"units": {u: [{"end": e, "accn": "1", "form": "20-F", "filed": e}]}} for u, e in (("JPY", "2020-03-31"), ("USD", "2025-03-31")))
+with no_retry_delays(), serve({r"us-gaap/Assets": old, r"ifrs-full/Assets": new, r"company_tickers\.json": {"0": {"ticker": "AAPL", "cik_str": 320193}}}):
+    check(L.currencies("AAPL") == {"2020-03-31": {"JPY"}, "2025-03-31": {"USD"}}, "a company that moved to other accounting standards: both histories")
 with patch.object(L, "currencies", return_value={}):
     check(F._one_currency("X", dated, "IFRS") == dated, "nothing on record: the source's word stands")
 

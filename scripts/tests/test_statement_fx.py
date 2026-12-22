@@ -140,6 +140,9 @@ q = [{"period_ending": e, "fiscal_period": f} for e, f in (("2026-08-30", "Q4"),
 check([str(b) for b in F._starts(q, "quarter")] == ["2026-05-11", "2026-02-16", "2025-11-24", "2025-09-01", "2025-05-12"], f"a fourth quarter of 16 weeks (Costco), the oldest as long as a year later ({F._starts(q, 'quarter')})")
 check(F._starts([{"period_ending": "2026-06-30"}], "quarter") == [None], "a lone interim without a label: its length is not guessed")
 
+q = [{"period_ending": e, "fiscal_period": f} for e, f in (("2025-03-31", "Q1"), ("2024-12-31", "Q4"), ("2024-06-30", "H1"))]
+check(str(F._starts(q, "quarter")[2]) == "2024-01-01", "a half year said to be one, among quarters")
+
 # ---- the same currency: nothing to translate
 out, rec = run("AAPL", currency="USD")
 check(out["results"][0]["total_revenue"] == 416161 and "fx_note" not in out["results"][0] and not any("ecb" in u for u in rec.urls), "USD in USD: the reported rows")
