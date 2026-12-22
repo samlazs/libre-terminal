@@ -44,7 +44,7 @@ check(ranked["IREN"]["score"] > 0 and ranked["CORZ"]["reason"], "Financial Servi
 extended = P.candidate_pool("CRWV", first, {}, [], filings={"CORZ": 1})
 extra = P.select("CRWV", profiles, extended, residuals={"CORZ": .66})
 check(extra["CORZ"]["signals"]["residual"] == .66 and extra["CORZ"]["signals"]["filing"] == 1, "optional filing candidate and residual evidence")
-check(P.WEIGHTS == dict(business=35, affinity=20, classification=15, residual=15, size=10, filing=5), "calibrated weights")
+check(P.WEIGHTS == dict(business=25, affinity=15, classification=20, residual=20, size=15, filing=5), "calibrated weights")
 
 
 def peers(subject, base, others):
@@ -104,7 +104,10 @@ lists = [[f"L{i}{j}" for j in range(30)] for i in range(3)]
 bounded = P.candidate_pool("S", direct, hops, lists)
 check(len(bounded) == 48 and not {"D8", "H40", "H05"}.intersection(bounded) and "L20" in bounded, "8 + 4x5 + 20 shared by lists")
 reserved = P.candidate_pool("S", direct, hops, lists, filings={"SEC": .5})
-check(len(reserved) == 48 and "SEC" in reserved, "future filing candidates share the hard cap")
+check(len(reserved) == 49 and "SEC" in reserved, "filing candidates displace nothing below the hard cap")
+crowded = P.candidate_pool("S", direct, hops, lists, filings={f"F{i}": 1 for i in range(12)}, screen=[f"I{i}" for i in range(24)])
+check(len(crowded) == P.POOL_MAX == 56 and all(f"I{i}" in crowded for i in range(24)) and crowded["I0"] == {"industry": True}
+      and "F3" in crowded and "L00" not in crowded, "the industry screen comes before filings and list names under one cap")
 
 with patch.object(CM, "_peer_reasons", side_effect=AssertionError("unexpected auto discovery")), \
      patch.object(C, "_profiles", return_value={}), patch.object(C, "_meta", return_value={}), \
@@ -209,13 +212,13 @@ with patch.object(C, "time_left", return_value=.2), patch.object(C, "fetch") as 
         check(abs(complete["NBIS"]["signals"]["residual"] - .6) < 1e-10 and CM._peer_reasons("SLOW") == complete
               and hist.call_count == 2, "complete selection cached and degraded history retried")
 
-large_pool = {f"Q{i:02d}": {"rank": i + 1, "raw_score": .3 - i / 100} for i in range(20)}
-with patch.object(CM, "_candidate_pool", return_value=(profile(infra, cloud), large_pool)), \
+large_pool = {f"Q{i:02d}": {"rank": i + 1, "raw_score": .4 - i / 100} for i in range(30)}
+with patch.object(CM, "_candidate_pool", return_value=(profile(infra, cloud), large_pool, {})), \
      patch.object(C, "_profiles", return_value={s: profile(infra, cloud) for s in large_pool}), \
      patch.object(C, "history", return_value={}) as fetch_prices:
     thin = C._collect(lambda: CM._peer_reasons("LARGE"))
-    check(fetch_prices.call_args.args[0] == ["LARGE", "SPY", *list(large_pool)[:16]] and fetch_prices.call_count == 1,
-          "one price batch for subject, SPY and top sixteen eligible issuers")
+    check(fetch_prices.call_args.args[0] == ["LARGE", "SPY", *list(large_pool)[:24]] and fetch_prices.call_count == 1,
+          "one price batch for subject, SPY and top twenty-four eligible issuers")
     check(thin.short and len(thin.value) == 10 and "residual" not in thin.value["Q00"]["signals"],
           "empty prices leave the original top ten available without caching")
 
@@ -228,7 +231,7 @@ flagged = C.PriceHistory(prices)
 flagged.missing = ["Yahoo Finance prices for B"]
 company = profile(infra, cloud, currency="USD")
 metrics = [dict(symbol=s, currency="USD", market_cap=1e9) for s in ("A", "B")]
-with patch.object(CM, "_candidate_pool", return_value=(company, {"B": {"rank": 1, "raw_score": .3}})), \
+with patch.object(CM, "_candidate_pool", return_value=(company, {"B": {"rank": 1, "raw_score": .3}}, {})), \
      patch.object(C, "_profiles", return_value={"A": company, "B": company}), patch.object(C, "_meta", return_value={}), \
      patch.object(C, "api", return_value=metrics), patch.object(C, "history") as hist, \
      patch("time.time", return_value=now) as clock:
@@ -245,5 +248,157 @@ with patch.object(CM, "_candidate_pool", return_value=(company, {"B": {"rank": 1
         with patch.dict(C._cache, clear=True):
             check(CM._peer_reasons("A") == out["peer_reasons"] and hist.call_count == calls,
                   f"peer selection from refreshing prices respects the daily disk cache at {age}s")
+
+# A game publisher whose co-watch list holds no game company at all (Yahoo gives TTWO only software and ad names).
+gaming = "Electronic Gaming & Multimedia"
+games = "develops and publishes interactive entertainment video games for consoles, personal computers and mobile phones"
+studio = {"TTWO": ("Take-Two Interactive Software, Inc.", 39e9, "Grand Theft Auto, NBA 2K, Red Dead Redemption, BioShock, Borderlands and Zynga titles"),
+          "EA": ("Electronic Arts Inc", 53e9, "Battlefield, The Sims, Madden, Need for Speed, Apex Legends and Plants versus Zombies titles"),
+          "RBLX": ("Roblox Corporation", 56e9, "an immersive creation platform with avatars, Robux currency and a developer hub"),
+          "NTDOY": ("Nintendo Co., Ltd.", 65e9, "Switch hardware, amiibo figures and Mario, Zelda and Splatoon titles"),
+          "NTES": ("NetEase, Inc.", 68e9, "Youdao learning, Cloud Music streaming and Chinese online role playing titles"),
+          "KONMY": ("Konami Group Corporation", 27e9, "Yu-Gi-Oh card, eFootball, fitness clubs and casino machines"),
+          "UBSFY": ("Ubisoft Entertainment SA", .6e9, "Assassin's Creed, Far Cry and Rainbow Six titles")}
+prof = {s: profile(gaming, games + ". " + text, name=n, sector="Communication Services", market_cap=c, currency="USD", exchange="NMS")
+        for s, (n, c, text) in studio.items()}
+for s, industry, text in (("TWLO", infra, "customer engagement communications interfaces for developers"),
+                          ("TTD", "Advertising Agencies", "self service advertising platform for ad buyers"),
+                          ("OKTA", infra, "identity management for enterprise workforces"),
+                          ("VZ", "Telecom Services", "wireless and wireline communications networks")):
+    prof[s] = profile(industry, text, name=s, sector="Technology", market_cap=40e9, currency="USD", exchange="NYQ")
+noise = [rec("TWLO", .066), rec("TTD", .062), rec("OKTA", .062)]
+listed = {"EA", "VZ"}
+
+
+def line(s, name=None, cap=None, volume=1e6, currency="USD", exchange="NMS", price=100):
+    return dict(symbol=s, name=name or prof[s]["name"], market_cap=cap or prof[s]["market_cap"], currency=currency,
+                exchange=exchange, price=price, volume=volume)
+
+
+screen_rows = [line(s) for s in studio if s != "EA"] + [
+    line("NTDOF", "Nintendo Co., Ltd.", 65e9, volume=100, exchange="PNK"), line("NTDO.NE", "Nintendo CDR (CAD Hedged)", 11e9, exchange="NEO")]
+
+
+def backend(base, path, **kw):
+    if path == "equity/profile":
+        return [dict(prof[s], symbol=s, industry_category=prof[s]["industry"], issue_type="EQUITY", stock_exchange=prof[s]["exchange"])
+                for s in kw["symbol"].split(",") if s in prof]
+    if path == "equity/screener":
+        return screen_rows
+    return [{"symbol": s} for s in sorted(listed)]
+
+
+def fresh():
+    C._cache.clear()
+    C._backoff.clear()
+    CM._PROFILES.clear()
+    for f in C.CACHE_DIR.glob("*.json"):
+        f.unlink()
+
+
+walk = {s: [(d, c * (1 + i / 1e4)) for d, c in daily["B"]] for i, s in enumerate(prof)}
+walk["SPY"] = daily["SPY"]
+stopped = dict(walk, EA=daily["B"][:40], VZ=[])
+publishers = {"EA", "RBLX", "NTDOY", "NTES", "KONMY"}
+with patch.object(C, "api", side_effect=backend) as api, patch.object(C, "_yahoo_recs", side_effect=lambda s: noise if s == "TTWO" else []), \
+     patch.object(CM, "_filings", return_value={}), patch.object(C, "history", return_value=stopped) as hist:
+    fresh()
+    got = C._collect(lambda: CM._peer_reasons("TTWO"))
+    check(isinstance(got, dict) and publishers <= set(got) and set(got) <= set(studio), "every major publisher and no co-watched software name")
+    check(got["EA"]["reason"].endswith(f"; no Yahoo price since {daily['B'][39][0]}") and "price" not in got["RBLX"]["reason"],
+          "a delisted peer keeps its place with the date of its last price")
+    asked = [c.kwargs for c in api.call_args_list if c.args[1] == "equity/screener"]
+    check(len(asked) == 1 and '"region"' in asked[0]["config"] and '"us"' in asked[0]["config"] and gaming in asked[0]["config"]
+          and asked[0]["limit"] == 250, "one U.S. screen for a U.S. subject")
+    calls = api.call_count
+    check(CM._peer_reasons("TTWO") == got and api.call_count == calls, "one delisted name does not keep a complete selection uncached")
+    # Each optional source fails alone: the publishers stay.
+    for failure in ("equity/screener", "yfinance/", "history", "recs"):
+        fresh()
+
+        def broken(base, path, **kw):
+            if path.startswith(failure):
+                raise C.CompositeError("down")
+            return backend(base, path, **kw)
+        listed.update(publishers)                             # the industry lists carry the U.S. names when the screen is down
+        api.side_effect, hist.side_effect = broken, C.CompositeError("down") if failure == "history" else None
+        with patch.object(C, "_yahoo_recs", side_effect=C.CompositeError("down") if failure == "recs" else lambda s: noise if s == "TTWO" else []):
+            part = C._collect(lambda: CM._peer_reasons("TTWO"))
+        want = publishers - {"EA"} if failure == "yfinance/" else publishers      # only the lists still name a delisted EA
+        check(isinstance(part, C.Partial) and part.short and want <= set(part.value), f"{failure} down: publishers kept, answer partial")
+    # Descriptions throttled for everyone but the subject: the screen still names industry and size.
+    fresh()
+    hist.side_effect = None
+
+    def throttled(base, path, **kw):
+        if path == "equity/profile" and kw["symbol"] != "TTWO":
+            raise C.CompositeError("Too Many Requests")
+        return backend(base, path, **kw)
+    api.side_effect = throttled
+    part = C._collect(lambda: CM._peer_reasons("TTWO"))
+    check(isinstance(part, C.Partial) and part.short and publishers - {"EA"} <= set(part.value) and "VZ" not in part.value,
+          "throttled profiles keep the screened industry")
+    api.side_effect = backend
+    seen = api.call_count
+    C._cache.clear()
+    C._backoff.clear()
+    CM._profiles(["TTWO", "RBLX"])
+    check([c.kwargs["symbol"] for c in api.call_args_list[seen:]] == ["RBLX"], "a retry asks only for profiles it still lacks")
+    fresh()
+
+check(not CM._screened("X", profile("", games)), "no industry, no screen")
+
+# Canadian and other home markets.
+rows = [dict(symbol=s, name=n, cap_usd=c, traded_usd=t, market_cap=c, currency="CAD", exchange=e) for s, n, c, t, e in (
+    ("TD.TO", "The Toronto-Dominion Bank", 180e9, 3e8, "TOR"), ("TD", "The Toronto-Dominion Bank", 180e9, 4e8, "NYQ"),
+    ("RY-PS.TO", "Royal Bank of Canada PR S", 1e9, 1e6, "TOR"), ("BMO-PE.TO", "Bank of Montreal PR E", 1e9, 1e6, "TOR"),
+    ("JPM.NE", "JPMorgan Chase & Co.", 820e9, 1e6, "NEO"), ("BOFA.NE", "BANK OF AMERICA CDR (CAD HEDGED)", 340e9, 1e6, "NEO"),
+    ("RY", "Royal Bank of Canada", 260e9, 9e8, "NYQ"), ("NA.TO", "National Bank of Canada", 57e9, 1e8, "TOR"),
+    ("HSBC", "HSBC Holdings plc", 262e9, 5e8, "NYQ"), ("17W.F", "WiseTech Global Limited", 200e9, 5e8, "FRA"), ("ZERO", "Zero Cap", 0, 1, "NYQ"))]
+royal = dict(name="Royal Bank of Canada", industry="Banks - Diversified")
+check(list(P.screened("RY.TO", royal, rows, 260e9)) == ["TD.TO", "NA.TO", "HSBC"],
+      "home lines first; no own line, preferred share, depositary receipt, Frankfurt line or empty cap")
+check(list(P.screened("RY", royal, rows, 260e9))[:2] == ["HSBC", "TD"], "the New York line of the same bank for a U.S. ticker")
+crowd = rows + [dict(symbol=f"G{i}", name=f"Global Lender {i}x{i}", cap_usd=259e9, traded_usd=1e8) for i in "abcdefghijklmnopqrstuvwxyz"]
+picked = P.screened("RY.TO", royal, crowd, 260e9)
+check(len(picked) == 24 and {"TD.TO", "NA.TO"} <= set(picked), "global names of closer size cannot crowd out the home market")
+micro = [dict(symbol="TINY.V", name="Tiny Ventures", cap_usd=1e6, traded_usd=1e3), dict(symbol="BIG", name="Big Global", cap_usd=2e9, traded_usd=1e8)]
+check(list(P.screened("MID.TO", {"name": "Mid"}, micro, 5e9)) == ["BIG", "TINY.V"], "home preference stops at a fiftyfold size gap")
+check([P.home_region(s) for s in ("RY", "BRK-B", "SHOP.TO", "TOI.V", "SAP.DE", "7203.T", "X.UNKNOWN")] == ["us", "us", "ca", "ca", "de", "jp", "us"],
+      "listing suffix names the home market")
+check(P.foreign_receipt("AAPL.NE", "Apple Inc.", "NEO", "United States") and not P.foreign_receipt("AAA.NE", "Aaa Mining", "NEO", "Canada"),
+      "a genuine Canadian issuer on Cboe Canada is not a receipt")
+
+lender = "commercial and retail banking, deposits, mortgages and wealth management"
+bank = {s: profile("Banks - Diversified", lender, name=n, exchange=e, country=c, company_url=u) for s, n, e, c, u in (
+    ("RY.TO", "Royal Bank of Canada", "TOR", "Canada", "rbc.com"), ("RY-PS.TO", "Royal Bank of Canada", "TOR", "Canada", "rbc.com"),
+    ("BNS", "The Bank of Nova Scotia", "NYQ", "Canada", "scotiabank.com"), ("BNS.TO", "The Bank of Nova Scotia", "TOR", "Canada", "scotiabank.com"),
+    ("BMO-PE.TO", "Bank of Montreal", "TOR", "Canada", "bmo.com"), ("BMO.TO", "Bank of Montreal", "TOR", "Canada", "bmo.com"),
+    ("JPM.NE", "JPMorgan Chase & Co.", "NEO", "United States", "jpmorganchase.com"), ("GSY.TO", "goeasy Ltd.", "TOR", "Canada", "goeasy.com"))}
+bank["GSY.TO"]["industry"] = "Credit Services"
+edges = {s: {"industry": True} for s in bank if s != "RY.TO"}
+edges["BNS"] = {"rank": 2, "raw_score": .3}
+canada = P.select("RY.TO", bank, edges)
+check(set(canada) == {"BNS.TO", "BMO.TO"} and canada["BNS.TO"]["rank"] == 2, "one home line per bank, carrying the evidence of its other lines")
+check("BNS" in P.select("BMO", dict(bank, BMO=bank["BMO.TO"]), edges), "a U.S. ticker compares with U.S. lines")
+
+with patch.object(C, "_usd_rates", return_value={"USD": 1, "GBp": .013, "CAD": .7}), patch.object(CM, "_screen", side_effect=lambda i, g: [
+        dict(symbol=f"PEER{g}" + {"us": "", "gb": ".L"}[g], name=f"Peer {g}", market_cap=1e9, currency={"us": "USD", "gb": "GBp"}[g], price=1, volume=1)]) as ask, \
+     patch.object(P, "screened", return_value={}) as rank:
+    CM._screened("SHEL.L", dict(industry="Oil & Gas Integrated", market_cap=2e9, currency="GBp"))
+    _, _, sent, size = rank.call_args.args
+    check([c.args[1] for c in ask.call_args_list] == ["gb", "us"] and abs(size - 2.6e9) < 1 and abs(sent[0]["cap_usd"] - 1.3e9) < 1
+          and abs(sent[0]["traded_usd"] - .013) < 1e-9, "home then U.S. screen; a pence quote has its cap in pounds")
+
+# Labels, floors and text scale.
+broad = {"SUB": profile(infra, cloud), "SAME": profile(infra, "payroll tax filing"), "WATCH": profile(infra, "payroll tax filing")}
+check("SAME" not in P.select("SUB", broad, {"SAME": {"industry": True}}, caps={"SUB": 1e9, "SAME": 1e9}), "a broad software label alone is not a peer")
+check(set(P.select("SUB", broad, {"SAME": {}, "WATCH": {}}, residuals={"WATCH": .6})) == {"WATCH"}, "shared residual returns corroborate a broad label")
+rail = {s: profile("Railroads", "", name=s) for s in ("CNR.TO", "CP.TO", "TOY.TO")}
+sized = P.select("CNR.TO", rail, {"CP.TO": {}, "TOY.TO": {}}, caps={"CNR.TO": 7e10, "CP.TO": 8e10, "TOY.TO": 7e6})
+check(list(sized) == ["CP.TO"] and sized["CP.TO"]["reason"] == "Same industry", "a specific industry stands alone; a micro cap does not match a large cap")
+pair = {s: prof[s] for s in ("TTWO", "EA", "TWLO", "TTD", "OKTA", "VZ")}
+near = P.select("TTWO", pair, {s: {} for s in pair if s != "TTWO"})
+check(near["EA"]["signals"]["business"] > .8, "titles only one company names do not dilute the shared business")
 
 done("test_peer_selection")

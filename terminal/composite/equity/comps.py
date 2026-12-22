@@ -14,6 +14,7 @@ import urllib.parse
 import composite as C
 
 from ..core import contract
+from ..core.cache import REFRESH_SINCE
 from . import peer_selection
 from .peer_selection import is_bank, normalized_name as _norm_name  # noqa: F401
 
@@ -27,6 +28,10 @@ BANK_NA = "n/m for banks"
 BANK_BLANK = ("ev_usd", "ev_ebitda", "ev_sales", "nd_ebitda", "gross_margin", "ebitda_margin")
 
 
+_METRICS_LOCK = threading.Lock()
+_PROFILES: OrderedDict = OrderedDict()                # symbol -> (time fetched, profile), so overlapping pools share requests
+
+
 def _profiles(symbols):
     """Yahoo business, issuer identity and financial profile by symbol. Cache complete batches for a week."""
     symbols = sorted(set(symbols))
@@ -34,8 +39,12 @@ def _profiles(symbols):
         return {}
 
     def run():
-        out = {}
-        chunks = [symbols[i:i + 30] for i in range(0, len(symbols), 30)]
+        now = time.time()
+        with _METRICS_LOCK:                               # a throttled batch is asked again only for what it still lacks
+            out = {s: hit[1] for s in symbols
+                   if REFRESH_SINCE.get() is None and (hit := _PROFILES.get(s)) and now - hit[0] < 86400}
+        need = [s for s in symbols if s not in out]
+        chunks = [need[i:i + 30] for i in range(0, len(need), 30)]
 
         def one(ch):
             try:
@@ -56,6 +65,10 @@ def _profiles(symbols):
                             "exchange": r.get("stock_exchange") or r.get("exchange"),
                             "country": r.get("hq_country") or r.get("country"), "cik": r.get("cik"),
                         }
+        with _METRICS_LOCK:
+            _PROFILES.update({s: (now, out[s]) for s in need if s in out})
+            while len(_PROFILES) > 2048:
+                _PROFILES.popitem(last=False)
         if not out:
             raise C.CompositeError("Yahoo Finance returned no company profiles.")
         if set(symbols) - out.keys():
@@ -179,12 +192,20 @@ def _us_close(symbol, profile):
     return "." not in symbol or symbol.endswith((".TO", ".V"))
 
 
-def _residuals(sym, shortlist, profiles):
+def _residuals(sym, shortlist, profiles, quiet=None):
+    """Residual return similarity by peer. `quiet` collects peers Yahoo no longer prices: {symbol: last price date or ""}."""
     symbols = list(dict.fromkeys([sym, "SPY", *shortlist]))
     history = C.history(symbols, C._today() - dt.timedelta(days=400)) or {}
     # A complete price bundle can be marked partial while it refreshes in the background.
-    if getattr(history, "missing", None) or getattr(history, "stale_ts", None) or any(not history.get(s) for s in symbols):
+    # Yahoo keeps the profile of a delisted company but drops its prices, so a few empty peers in an otherwise
+    # complete answer are not an outage: they must not keep the selection partial (and uncached) forever.
+    empty = [s for s in shortlist if not history.get(s)]
+    if (getattr(history, "missing", None) or getattr(history, "stale_ts", None) or len(empty) * 5 > len(shortlist)
+            or not history.get(sym) or not history.get("SPY")):
         C.note_partial(["Yahoo Finance peer price history"])
+    elif quiet is not None:
+        cutoff = (dt.date.fromisoformat(history["SPY"][-1][0]) - dt.timedelta(days=14)).isoformat()
+        quiet.update({s: rows[-1][0] if rows else "" for s in shortlist if not (rows := history.get(s)) or rows[-1][0] < cutoff})
     scores = {}
     for s in shortlist:
         # SPY closes in New York, so an overseas pair also needs weekly alignment.
@@ -196,7 +217,43 @@ def _residuals(sym, shortlist, profiles):
     return scores
 
 
+def _cap_usd(cap, ccy, fx):
+    """Yahoo reports cap in the major unit even for a price quoted in pence."""
+    cap, rate = C.num(cap), fx.get(ccy)
+    return cap * rate / C.MINOR_UNITS.get(ccy, (ccy, 1))[1] if cap and rate else None
+
+
+def _screen(industry, region):
+    """Every line of one Yahoo industry in one market, largest first. Yahoo spells the industry with an em dash here."""
+    def run():
+        config = {"type": "equity", "sort_field": "intradaymarketcap", "sort_type": "DESC", "filters": [
+            {"field": "industry", "operator": "eq", "value": industry.replace(" - ", "\u2014")},
+            {"field": "region", "operator": "eq", "value": region}]}
+        rows = C.api(C.V5, "equity/screener", provider="yfinance", _timeout=5, config=json.dumps(config), limit=250) or []
+        return [{k: r.get(k) for k in ("symbol", "name", "market_cap", "currency", "exchange", "price", "volume")}
+                for r in rows if r.get("symbol")]
+    return C.cached_disk(C.disk_name("peer_screen_", f"{industry}|{region}"), 86400, run)
+
+
+def _screened(sym, subject):
+    """Same-industry issuers from the subject's home market and the U.S. lines, which include most foreign ADRs."""
+    industry = subject.get("industry")
+    if not industry:
+        return {}
+    regions = list(dict.fromkeys([peer_selection.home_region(sym), "us"]))
+    with C.cf.ThreadPoolExecutor(max_workers=2) as ex:
+        found = list(ex.map(lambda g: C._safe(_screen, industry, g, missing="Yahoo Finance industry screen") or [], regions))
+    fx = C._usd_rates({r.get("currency") for part in found for r in part} | {subject.get("currency")})
+    rows = []
+    for r in (r for part in found for r in part):
+        price, volume, rate = C.num(r.get("price")), C.num(r.get("volume")), fx.get(r.get("currency"))
+        rows.append(dict(r, cap_usd=_cap_usd(r.get("market_cap"), r.get("currency"), fx),
+                         traded_usd=price * volume * rate if price and volume and rate else None))
+    return peer_selection.screened(sym, subject, rows, _cap_usd(subject.get("market_cap"), subject.get("currency"), fx))
+
+
 def _candidate_pool(sym):
+    """(subject profile, candidate edges, profiles of the screened candidates)."""
     def recs(s):
         return C._safe(C._yahoo_recs, s, missing="Yahoo Finance recommendations") or []
 
@@ -214,6 +271,7 @@ def _candidate_pool(sym):
             raise C.CompositeError(f"No profile for {sym}. Press Peers on the card to type them.")
         # Run alongside the Yahoo requests, leaving time for candidate profiles and the table.
         filing_task = ex.submit(_filings, sym, subj)
+        screen_task = ex.submit(_screened, sym, subj)
         sector, industry = C._slug(subj.get("sector")), C._slug(subj.get("industry"))
         lists = []
         if sector and industry:
@@ -224,32 +282,35 @@ def _candidate_pool(sym):
         direct = first.result()[:8]
         via = [row["symbol"] for row in direct[:4]]
         second = dict(zip(via, ex.map(recs, via)))
-    return subj, peer_selection.candidate_pool(sym, direct, second, [f.result() for f in lists], filing_task.result())
+        screen = screen_task.result()
+    pool = peer_selection.candidate_pool(sym, direct, second, [f.result() for f in lists], filing_task.result(), screen)
+    return subj, pool, screen
 
 
 def _peer_reasons(sym):
     """Ranked, JSON-safe evidence. Only complete selections persist for a day."""
     def run():
-        subj, pool = _candidate_pool(sym)
-        profiles = {sym: subj, **C._profiles(pool)}
+        subj, pool, screen = _candidate_pool(sym)
+        # The screen already names the industry, cap and currency, so a throttled profile costs only the description.
+        described = C._safe(C._profiles, pool, missing="Yahoo Finance company profiles") if screen else C._profiles(pool)
+        profiles = {**{s: p for s, p in (described or {}).items() if s not in screen or p.get("industry")}, sym: subj}
+        profiles = {**{s: p for s, p in screen.items() if s in pool}, **profiles}
         fx = C._usd_rates({p.get("currency") for p in profiles.values()})
-        caps = {}
-        for s, p in profiles.items():
-            ccy, mc = p.get("currency"), C.num(p.get("market_cap"))
-            rate = fx.get(ccy)
-            if mc and rate:
-                # Yahoo reports cap in the major unit even for a price quoted in pence.
-                caps[s] = mc * rate / C.MINOR_UNITS.get(ccy, (ccy, 1))[1]
-        shortlist = peer_selection.select(sym, profiles, pool, caps=caps, limit=16)
+        caps = {s: cap for s, p in profiles.items() if (cap := _cap_usd(p.get("market_cap"), p.get("currency"), fx))}
+        shortlist = peer_selection.select(sym, profiles, pool, caps=caps, limit=24)
         reasons = dict(list(shortlist.items())[:10])
         if shortlist:
-            residuals = _optional("Yahoo Finance peer price history", 8, _residuals, sym, shortlist, profiles)
+            quiet = {}
+            residuals = _optional("Yahoo Finance peer price history", 8, _residuals, sym, shortlist, profiles, quiet)
             if residuals:
                 reasons = peer_selection.select(sym, profiles, pool, caps=caps, residuals=residuals)
+            for s, last in quiet.items():
+                if s in reasons:
+                    reasons[s]["reason"] += f"; no Yahoo price since {last}" if last else "; no current Yahoo price"
         if not reasons:
             raise C.CompositeError(f"No peers found for {sym}. Press Peers on the card to type them.")
         return reasons
-    return _complete_day(C.disk_name("peer_reasons_v2_", sym), run)
+    return _complete_day(C.disk_name("peer_reasons_v3_", sym), run)
 
 
 def _peers(sym):
@@ -261,7 +322,6 @@ COMP_FIELDS = ["mcap_usd", "ev_usd", "pe", "fwd_pe", "peg", "ev_ebitda", "ev_sal
                "rev_growth", "eps_growth", "roe", "nd_ebitda", "div_yield", "beta", "ret_1y"]
 
 _METRICS: OrderedDict = OrderedDict()                 # symbol -> (time fetched, Yahoo key metrics); bounded in comps()
-_METRICS_LOCK = threading.Lock()
 _METRICS_MAX = 512
 
 
