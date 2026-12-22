@@ -285,7 +285,7 @@ def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
         raise failed                                       # the source that would have it did not answer: not a gap
     else:
         what = f"the {title} call of {call['date']}" if call else f"a call matching \u201c{str(report)[:40]}\u201d"
-        why = "Yahoo Finance gives the text of the newest call only" + (", and the archive has U.S. tickers only: a company with a U.S. listing (SAP for SAP.DE) has its earlier calls "
+        why = "Yahoo Finance gives the text of the newest call only" + (", and the archive has U.S. tickers only: a company with a U.S. listing (as SAP for SAP.DE) has its earlier calls "
                                                                         "under that ticker." if C.non_us_listing(sym) else ", and the archive does not have this one.")
         notes.append(f"No text of {what} for {sym}. " + (why if call else "Choose one of the calls listed."))
     out = {"results": rows, "symbol": sym, "company": name, "quarters": _keys([c for c in calls if _readable(c)]), "quarters_missing": _keys([c for c in calls if not _readable(c)]),
