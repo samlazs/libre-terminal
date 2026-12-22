@@ -288,6 +288,10 @@ for _st, _st_lab, _swid, _tmx_ep, _yf_ep, _xwid in (
         ("sec/standardized_statement", None, "SEC (EDGAR XBRL)", {"mk": ["us"], "p": {"statement_type": _st}, "wid": _swid}),
         (_yf_ep, "sec", "SEC (company facts)", {"mk": ["us"], "dp": ["statement_type", "transform", "transpose"]}),
         (_yf_ep, "yfinance", "Yahoo Finance", {"mk": ["other", "nordic", "us", "ca"], "dp": ["statement_type", "transform", "transpose"]})])
+# segment figures as a table; the text of the 10-K the figures come from stays one pick away
+CONCEPTS["company.segments"] = dict(label="Segments", none="Segment figures cover U.S. SEC filers only; {sym} is not one.", members=[
+    ("x:segments", None, "SEC (XBRL facts, five years)", {"mk": ["us"]}),
+    ("sec/section_markdown", None, "SEC (text of the latest 10-K)", {"mk": ["us"], "wid": "sec_segment_revenue_sec_obb"})])
 for _fn in ("cik_map", "symbol_map", "sic_search", "institutions_search", "filing_headers", "htm_file", "schema_files", "rss_litigation"):
     CONCEPTS["sec." + _fn] = dict(label="SEC " + _fn.replace("_", " "), members=[
         (f"sec/{_fn}", "sec", "SEC", {}), (f"regulators/sec/{_fn}", "sec", "SEC (legacy data service)", {})])

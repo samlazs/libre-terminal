@@ -1,5 +1,7 @@
 """Widget definitions for the Terminal's own composite views (same schema the OpenBB backends use)."""
 
+import datetime
+
 import cds
 import columns
 import cryptovol
@@ -660,6 +662,7 @@ def widgets():
     out.extend(_bis())
     out.extend(_imf())
     out.extend(_customs())
+    out.extend(_segments())
     out.extend(_sec_events())
     out.extend(_credit())
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
@@ -1112,6 +1115,37 @@ def _imf():
                                       _p("view", "Show", "debt", "Gross debt or the budget balance.", typ="tabs",
                                          options=[{"label": v, "value": k} for k, v in imf.VIEWS.items()])],
            "Economy", ["IMF"], w=20, h=16, raw=True, refetch=3600000, titleParam="view", strip=[RANGE_STRIP, VIEW_STRIP]),
+    ]
+
+
+def _segments():
+    """Company > Financials: revenue and profit by segment, place and product (composite/equity/segments.py)."""
+    from composite.equity import segments as sg     # imported late: the module imports composite
+    year = datetime.date.today().year
+    by = _p("by", "Breakdown", "segment", "By business segment, by place, or by product and service.", typ="tabs",
+            options=[{"label": v, "value": k} for k, v in sg.BY.items()])
+    strip = [{"param": "by", "kind": "param"}]
+    return [
+        _w("x_segments", "Segments: revenue, share, profit and margin (SEC)", "Revenue by business segment, place or product over five fiscal years, with "
+           "each part's share and, for segments, the company's own profit measure and margin. Read from the tagged figures of 10-K, 20-F and 40-F "
+           "reports and tied to the revenue of the income statement: what the rows leave is shown as Other. After a reorganisation the older years "
+           "stand in rows of their own. U.S. SEC filers only.",
+           "table", "/x/segments", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."), by],
+           "Financials", ["SEC EDGAR"], w=40, h=20, refetch=3600000, strip=strip,
+           cols=[_col("segment", "Segment", "text", "The company's own name for it. \"As reported to FY2022\": known only from an older report, on another basis.", pinned="left"),
+                 # one column for each year a report can give; the page leaves out those without figures
+                 *(_col(f"FY{y}", f"FY{y}", tip="Fiscal year, as the company numbers it. Amounts in millions of the reporting currency.", unit="row")
+                   for y in range(year + 1, year - 8, -1)),
+                 _col("yoy", "YoY", tip="Latest fiscal year against the one before; share and margin in percentage points.", renderFn="greenRed", unit="row"),
+                 _col("measure", "Measure", "text", hide=True), _col("unit", "Unit", "text", hide=True)]),
+        _w("x_segment_chart", "Segment history (SEC)", "The segments, places or products of the table above as bars by fiscal year: revenue, share of revenue, "
+           "segment profit, or segment margin. U.S. SEC filers only.",
+           "chart", "/x/segment_chart", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."), by,
+                                         _p("measure", "Measure", "revenue", "Profit and margin are reported by segment only.",
+                                            options=[{"label": v, "value": k} for k, v in sg.MEASURES.items()])],
+           "Financials", ["SEC EDGAR"], w=40, h=18, raw=True, refetch=3600000, strip=[*strip, {"param": "measure", "kind": "param"}],
+           cols=[_col("date", "Fiscal year end", "dateString", pinned="left"), _col("fiscal_year", "Fiscal year", "text"), _col("segment", "Segment", "text"),
+                 _col("value", "Value", tip="Millions of the reporting currency, or a fraction (0.05 = 5%): see Unit.", unit="row"), _col("unit", "Unit", "text")]),
     ]
 
 

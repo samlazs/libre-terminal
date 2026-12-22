@@ -327,8 +327,9 @@ else:
           and [d["id"] for d in dashes].index("d:eq-calendar") == [d["id"] for d in dashes].index("d:markets") + 1,
           "built: Calendars & Events is in Overview right after Markets Summary")
     _fin = _wids(_tab("d:eq-company", "financials"))
-    check(_fin[:4] == ["x_financials", "x_financials_balance", "x_financials_cash", "sec_segment_revenue_sec_obb"],
-          f"Company > Financials: statements, then segment revenue as the 4th card ({_fin[:4]})")
+    check(_fin[:4] == ["x_financials", "x_financials_balance", "x_financials_cash", "x_segments"] and _fin.index("x_segment_chart") == _fin.index("x_fundamental_chart") + 1,
+          f"Company > Financials: statements, then segments as the 4th card and their history after the fundamental chart ({_fin})")
+    check([m["w"] for m in out["concepts"]["company.segments"]["members"]] == ["x_segments", "sec_segment_revenue_sec_obb"], "the 10-K text is a source of the segments card")
     _est = _wids(_tab("d:eq-company", "estimates"))
     check("equity_fundamental_historical_eps_yfinance_obb" not in _est
           and "equity_fundamental_historical_eps_yfinance_obb" not in _wids(_tab("d:eq-company", "dividends-events")),

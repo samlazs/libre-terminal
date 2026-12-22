@@ -190,10 +190,11 @@ DASHBOARDS = [
         T("Financials", cols=1, h=16, auto=[W("x:financials", 40, 18, wid="x_financials", title="Income statement"),
                                             W("x:financials", 40, 18, wid="x_financials_balance", title="Balance sheet"),
                                             W("x:financials", 40, 18, wid="x_financials_cash", title="Cash flow statement"),
-                                            W("sec/section_markdown", 40, 20, wid="sec_segment_revenue_sec_obb", title="Segment revenue (SEC filings)"),
+                                            X("segments", 40, 22, title="Segments: revenue, share, profit and margin (SEC)"),
                                             "equity/fundamental/revenue_per_segment", "equity/fundamental/revenue_per_geography", "equity/fundamental/employee_count",
                                             "equity/fundamental/historical_attributes", "equity/fundamental/latest_attributes", "equity/fundamental/search_attributes",
-                                            "equity/fundamental/esg_score", X("fundamental_chart", 40, 22, title="Fundamental Chart")]),
+                                            "equity/fundamental/esg_score", X("fundamental_chart", 40, 22, title="Fundamental Chart"),
+                                            X("segment_chart", 40, 18)]),
         # Stage 3 8d: where the multiple sits in its own 3/5/10-year history, and what drives the return on equity
         T("Growth & Ratios", rows=[[X("valuation_bands", 24, 16, title="Valuation bands"), X("roic_dupont", 16, 16)]],
           auto=["equity/fundamental/income_growth", "equity/fundamental/balance_growth", "equity/fundamental/cash_growth", "equity/fundamental/ratios",
