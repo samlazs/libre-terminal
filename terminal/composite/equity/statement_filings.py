@@ -35,8 +35,8 @@ def _recent(cik):
     return [(end, filed, acc, form, cik) for end, filed, acc, form in rows if form in FORMS and _day(end) and acc], bool((sub.get("filings") or {}).get("files"))
 
 
-def _older(cik):
-    """The same rows from the history of total assets, every report since 2009."""
+def _assets(cik):
+    """[[balance date, filed, accession, form, currency]]: total assets in every report since 2009."""
     def run():
         for tax in ("us-gaap", "ifrs-full"):
             try:
@@ -45,14 +45,28 @@ def _older(cik):
                 if getattr(e, "http_status", None) != 404:
                     raise
                 continue
-            last = {}
-            for x in (x for rows in (got.get("units") or {}).values() for x in rows):
-                if x.get("form") in FORMS and x.get("accn") and _day(x.get("end")):
-                    row = [x["end"], str(x.get("filed") or ""), x["accn"], x["form"], cik]
-                    last[x["accn"]] = max(last.get(x["accn"], row), row)
-            return sorted(last.values())
+            return [[x["end"], str(x.get("filed") or ""), x["accn"], x["form"], unit] for unit, rows in (got.get("units") or {}).items() for x in rows
+                    if x.get("accn") and _day(x.get("end"))]
         return []
-    return [tuple(r) for r in C.cached_disk(f"sec_reports_{cik}", 7 * 86400, run)]
+    return C.cached_disk(f"sec_assets_{cik}", 7 * 86400, run)
+
+
+def _older(cik):
+    """The rows of _recent from the history of total assets."""
+    last = {}
+    for end, filed, acc, form, _unit in _assets(cik):
+        if form in FORMS:
+            row = (end, filed, acc, form, cik)
+            last[acc] = max(last.get(acc, row), row)
+    return sorted(last.values())
+
+
+def currencies(sym):
+    """{balance date: the currencies the company filed its total assets of that day in}. Two where it adds a convenience translation."""
+    cik, out = sec_events.cik_for(sym), {}
+    for end, _filed, _acc, _form, unit in _assets(cik) if cik else ():
+        out.setdefault(end, set()).add(unit)
+    return out
 
 
 def match(rows, end, annual):
@@ -81,7 +95,10 @@ def attach(out, sym):
         rows = [r for part, _ in got for r in part]
         hit = find(rows)
         if not all(hit.values()) and any(more for _, more in got):
-            hit = find(rows + [r for c, (_, more) in zip(ciks, got) if more for r in _older(c)])
+            try:
+                hit = find(rows + [r for c, (_, more) in zip(ciks, got) if more for r in _older(c)])
+            except C.CompositeError as e:               # the links found stay
+                C.partial_from(e, "the links to the older original filings (SEC EDGAR)")
     except C.CompositeError as e:
         C.partial_from(e, "the links to the original filings (SEC EDGAR)")
         return out

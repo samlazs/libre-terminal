@@ -130,10 +130,14 @@ check(near(out["results"][0]["total_revenue"], 23000), f"yen in dollars, the cro
 out, _ = run("SAP.DE", period="quarter", currency="USD")
 q = {r["period_ending"]: r for r in out["results"]}
 check(near(q["2025-12-31"]["total_revenue"], 9700 * 1.3) and "2025-10-01 to 2025-12-31" in q["2025-12-31"]["fx_note"], "a quarter at its own average")
-check(near(q["2025-09-30"]["total_revenue"], 9100 * 1.2) and "2025-07-02" in q["2025-09-30"]["fx_note"], f"the oldest quarter: 91 days ({q['2025-09-30']['fx_note']})")
+check(near(q["2025-09-30"]["total_revenue"], 9100 * 1.2) and "2025-07-01" in q["2025-09-30"]["fx_note"], f"the oldest quarter: as long as the same one a year later ({q['2025-09-30']['fx_note']})")
 check([str(b) for b in F._starts([{"period_ending": "2026-06-30"}, {"period_ending": "2025-12-31"}, {"period_ending": "2025-09-30"}], "quarter")]
       == ["2026-04-01", "2025-10-01", "2025-07-02"], "a quarter the source lacks does not stretch the one after it")
-check([str(b) for b in F._starts([{"period_ending": "2026-06-30"}, {"period_ending": "2025-12-31"}], "quarter")] == ["2026-01-01", "2025-07-04"], "half-yearly reports")
+check([str(b) for b in F._starts([{"period_ending": "2026-06-30"}, {"period_ending": "2025-12-31"}], "quarter")] == ["2026-01-01", "2025-07-03"], "half-yearly reports")
+q = [{"period_ending": e, "fiscal_period": f} for e, f in (("2024-12-31", "Q4"), ("2024-06-30", "Q2"), ("2023-12-31", "Q4"), ("2023-06-30", "Q2"))]
+check([str(b) for b in F._starts(q, "quarter")] == ["2024-07-01", "2024-01-01", "2023-07-01", "2022-12-31"], f"half years a source labels Q2 and Q4 (HSBC) are half years ({F._starts(q, 'quarter')})")
+q = [{"period_ending": e, "fiscal_period": f} for e, f in (("2026-08-30", "Q4"), ("2026-05-10", "Q3"), ("2026-02-15", "Q2"), ("2025-11-23", "Q1"), ("2025-08-31", "Q4"))]
+check([str(b) for b in F._starts(q, "quarter")] == ["2026-05-11", "2026-02-16", "2025-11-24", "2025-09-01", "2025-05-12"], f"a fourth quarter of 16 weeks (Costco), the oldest as long as a year later ({F._starts(q, 'quarter')})")
 check(F._starts([{"period_ending": "2026-06-30"}], "quarter") == [None], "a lone interim without a label: its length is not guessed")
 
 # ---- the same currency: nothing to translate

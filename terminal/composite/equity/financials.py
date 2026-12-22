@@ -46,6 +46,7 @@ _ISO_CCY = re.compile(r"^[A-Z]{3}$")
 _TAXONOMY = re.compile(r"\b(us-gaap|ifrs-full):")
 _LABEL_SPAN = {"Q1": 91, "Q2": 91, "Q3": 91, "Q4": 91, "H1": 182, "H2": 182, "S1": 182, "S2": 182, "6M": 182, "9M": 273}
 QUARTER = (60, 120)                     # days in a discrete quarter
+HALF = (150, 215)                       # and in a half year
 YEAR_AGO = (335, 395)                   # days between a period and the same period a year earlier
 
 
@@ -263,7 +264,30 @@ def _get(sym, statement, provider, period, limit):
     rows = [_scrub(r) for r in (j.get("results") or []) if isinstance(r, dict)]
     rows = [r for r in rows if r.get("period_ending")]
     rows.sort(key=lambda r: r["period_ending"], reverse=True)
-    return rows, j.get("extra") or {}
+    extra = j.get("extra") or {}
+    return (_one_currency(sym, rows, _standard(extra)[0]) if provider == "sec" and rows else rows), extra
+
+
+MIXED = "changed its reporting currency"
+
+
+def _one_currency(sym, rows, standard):
+    """A foreign company's rows, only the periods it filed in the currency they are labelled with. The SEC backend puts one
+    currency, the most frequent of all its years, on every row, and fills in lines filed in another. Raises when the latest
+    period is one of those: no line of it can be trusted to be in the currency named."""
+    named = str(rows[0].get("reported_currency") or "").upper()
+    if not _ISO_CCY.match(named) or (named == "USD" and standard != "IFRS"):
+        return rows
+    try:
+        filed = statement_filings.currencies(sym)
+    except C.CompositeError as e:
+        C.partial_from(e, "the currency check of the SEC figures")
+        return rows
+    kept = [r for r in rows if named in filed.get(r["period_ending"], (named,))]
+    if rows[0] not in kept[:1]:
+        raise C.CompositeError(f"{sym} {MIXED} to {' and '.join(sorted(filed[rows[0]['period_ending']]))}, and the SEC's standard statements still mix it with {named}: "
+                               "their figures are not shown.", kind="not_covered")
+    return kept
 
 
 def _attempt(fn, *args, **kw):
@@ -341,7 +365,7 @@ def _compute(sym, statement, period, source, limit):
         if source == "sec":
             raise
         kind = C.kind_of(e)
-        why = (f"SEC EDGAR has no XBRL {NAMES[statement]} for {sym}" if kind in ("not_covered", "input")
+        why = (str(e).split(":")[0] if MIXED in str(e) else f"SEC EDGAR has no XBRL {NAMES[statement]} for {sym}" if kind in ("not_covered", "input")
                else f"SEC EDGAR did not answer just now ({kind.replace('_', ' ')})")
         C.note_fallback("Yahoo Finance statements", why)
     return _build(sym, statement, period, limit, "yfinance")
@@ -367,7 +391,7 @@ def _set_of(sym, provider):
         annual, extras = {}, {}
         for s in STATEMENTS:
             got, err = year[s].result()
-            if err is not None and C.kind_of(err) not in ("not_covered", "input"):
+            if err is not None and (C.kind_of(err) not in ("not_covered", "input") or MIXED in str(err)):
                 raise err
             annual[s], extras[s] = got or ([], {})
             if not annual[s]:
@@ -418,7 +442,7 @@ def _set_auto(sym):
         return _said(got)
     brief = got is None and C.kind_of(err) not in ("not_covered", "input")
     if got is None:
-        why = f"SEC EDGAR has no full set of XBRL statements for {sym}" if C.kind_of(err) in ("not_covered", "input") else \
+        why = str(err).split(":")[0] if MIXED in str(err) else f"SEC EDGAR has no full set of XBRL statements for {sym}" if C.kind_of(err) in ("not_covered", "input") else \
             f"SEC EDGAR did not answer just now ({C.kind_of(err).replace('_', ' ')})"
     elif other["annual"]["income"][0]["period_ending"] > got["annual"]["income"][0]["period_ending"]:
         why = f"SEC EDGAR's XBRL statements of {sym} stop at {got['annual']['income'][0]['period_ending']}"
@@ -472,12 +496,15 @@ def financials(symbol="AAPL", statement="income", period="annual", source="auto"
 
 # ---------------------------------------------------------------- the card: the same rows, in the currency picked
 def _starts(rows, period):
-    """The first day of each row's period: what the source says, else the day after the period before it, else the usual length of
-    a period of its kind. None where neither tells (a lone interim without a label)."""
+    """The first day of each row's period: what the source says, else the day after the period before it (a quarter can have 12 to
+    17 weeks, and a source can label a half year Q4), else the length of the same period a year later, else the usual length of a
+    period of its kind. None where nothing tells (a lone interim without a label)."""
     whole = [r for r in rows if r.get("fiscal_period") not in ("LTM", "MRQ")]
     ends = sorted({_d(r["period_ending"]) for r in whole})
     gaps = [(b - a).days for a, b in zip(ends, ends[1:])]
     quarterly = any(QUARTER[0] <= g <= QUARTER[1] for g in gaps)          # then a gap of six months is a quarter the source lacks
+    span = QUARTER if quarterly else HALF
+    length = {b: (b - a).days for a, b in zip(ends, ends[1:]) if span[0] <= (b - a).days <= span[1]}
     out = []
     for r in rows:
         end, begin = _d(r["period_ending"]), _d(r.get("period_beginning"))
@@ -490,9 +517,9 @@ def _starts(rows, period):
         elif period == "annual":
             out.append(before + dt.timedelta(days=1) if before and (end - before).days <= 400 else year)
         else:
-            days = _LABEL_SPAN.get(str(r.get("fiscal_period") or "").upper()) or (91 if quarterly else gaps[0] if gaps else None)
-            near = before and days and abs((end - before).days - days) <= 20
-            out.append(before + dt.timedelta(days=1) if near else end - dt.timedelta(days=days - 1) if days else None)
+            days = length.get(end) or next((n for e, n in length.items() if abs((e - end).days - 364) <= 10), None) or \
+                (91 if quarterly else 182 if length else _LABEL_SPAN.get(str(r.get("fiscal_period") or "").upper()))
+            out.append(end - dt.timedelta(days=days - 1) if days else None)
     return out
 
 

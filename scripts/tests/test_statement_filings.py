@@ -14,6 +14,7 @@ from _common import check, check_as_of, done
 
 import composite as C
 from _fixtures import no_retry_delays, serve
+from composite.equity import financials as F
 from composite.equity import statement_filings as L
 
 FILED = [("10-K/A", "2025-09-27", "2025-12-01", "0000320193-25-000030"), ("8-K", "2025-10-30", "2025-10-30", "0000320193-25-000024"),
@@ -53,7 +54,7 @@ def backend(url):
 def run(sub=None, assets=None, **kw):
     C._cache.clear()
     C.reset_outbound()
-    for pat in ("fin_*.json", "sec_submissions*.json", "sec_reports*.json", "sec_company_tickers*.json", "ecb_fx*.json"):
+    for pat in ("fin_*.json", "sec_submissions*.json", "sec_assets*.json", "sec_company_tickers*.json", "ecb_fx*.json"):
         for f in C.CACHE_DIR.glob(pat) if C.CACHE_DIR.exists() else ():
             f.unlink()
     routes = {r"/equity/fundamental/": backend, r"company_tickers\.json": {"0": {"ticker": "AAPL", "cik_str": 320193}, "1": {"ticker": "XOM", "cik_str": 2115436}},
@@ -98,6 +99,12 @@ check(link(out["results"][-1]) == "0000320193-22-000106" and not any("Assets.jso
 out, rec = run(source="yfinance")
 check(all("filing_url" not in r for r in out["results"]) and not any("sec.gov" in u for u in rec.urls), "Yahoo's statements: no link, SEC not asked")
 
+# ---- the older reports do not answer: the links from the recent list stay
+out, _ = run(assets="http5xx")
+got = {r["period_ending"]: link(r) for r in out["results"]}
+check(got["2025-09-27"] == "0000320193-25-000026" and got["2023-09-30"] is None and out["status"] == "partial" and any("older original filings" in n for n in out["notes"]),
+      f"history down: only its links are missing, said ({got}, {out['notes']})")
+
 # ---- the filing list does not answer: the statement stands, the missing links are said
 out, _ = run(sub="http5xx")
 check(out["status"] == "partial" and len(out["results"]) == 5 and all("filing_url" not in r for r in out["results"])
@@ -107,5 +114,21 @@ check(out["status"] == "partial" and len(out["results"]) == 5 and all("filing_ur
 r = [("2025-12-31", "2026-02-10", "b", "10-K", "1"), ("2025-12-28", "2026-02-11", "a", "10-K", "1"), ("2025-12-28", "2026-03-01", "c", "10-K", "1")]
 check(L.match(r, "2025-12-28", True)[2] == "a" and L.match(r, "2025-12-30", True)[2] == "b" and L.match(r, "2025-12-10", True) is None, "match: day, then nearness, then filing date")
 check(L.match([("2025-12-31", "2026-02-10", "q", "10-Q", "1")], "2025-12-31", True) is None, "a 10-Q is not the report of a fiscal year")
+
+# ---- a company that changed its reporting currency: the SEC backend names the most frequent one on every row
+dated = [{"period_ending": e, "reported_currency": "EUR", "net_income": 1.0} for e in ("2025-12-31", "2024-12-31", "2023-12-31")]
+with patch.object(L, "currencies", return_value={"2025-12-31": {"USD"}, "2024-12-31": {"USD"}, "2023-12-31": {"EUR"}}) as asked:
+    try:
+        F._one_currency("ARGX", dated, "IFRS")
+        check(False, "a latest year filed in dollars is not shown as euros")
+    except C.CompositeError as e:
+        check(C.kind_of(e) == "not_covered" and "ARGX changed its reporting currency to USD" in str(e) and "http" not in str(e), f"latest year in another currency: refused with the reason ({e})")
+    check(F._one_currency("ARGX", dated[2:], "IFRS") == dated[2:], "years filed in the currency named stay")
+with patch.object(L, "currencies", return_value={"2025-12-31": {"EUR", "USD"}, "2024-12-31": {"EUR"}, "2023-12-31": {"DKK"}}) as asked:
+    check(F._one_currency("X", dated, "US GAAP") == dated[:2], "a convenience translation is no change of currency; an older year in another one is left out")
+    F._one_currency("AAPL", [dict(r, reported_currency="USD") for r in dated], "US GAAP")
+    check(asked.call_count == 1, "a U.S. company is not asked about")
+with patch.object(L, "currencies", return_value={}):
+    check(F._one_currency("X", dated, "IFRS") == dated, "nothing on record: the source's word stands")
 
 done("test_statement_filings")
