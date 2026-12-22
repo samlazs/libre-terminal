@@ -1,6 +1,7 @@
 """Offline company descriptions and recommendation edges for peer discovery."""
 
 import datetime as dt
+import json
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -307,7 +308,7 @@ with patch.object(C, "api", side_effect=backend) as api, patch.object(C, "_yahoo
     fresh()
     got = C._collect(lambda: CM._peer_reasons("TTWO"))
     check(isinstance(got, dict) and publishers <= set(got) and set(got) <= set(studio), "every major publisher and no co-watched software name")
-    check(got["EA"]["reason"].endswith("; stopped trading 2025-06-30, figures from before then") and "stopped" not in got["RBLX"]["reason"]
+    check(got["EA"]["reason"].endswith("; last traded 2025-06-30, figures from then") and "last traded" not in got["RBLX"]["reason"]
           and [c.args for c in asked_last.call_args_list] == [("EA",)], "a delisted peer keeps its place with the date of its last trade")
     asked = [c.kwargs for c in api.call_args_list if c.args[1] == "equity/screener"]
     check(len(asked) == 1 and '"region"' in asked[0]["config"] and '"us"' in asked[0]["config"] and gaming in asked[0]["config"]
@@ -390,7 +391,7 @@ with patch.object(C, "_yahoo_recs", side_effect=lambda s: noise if s == "TTWO" e
     with patch.object(CM, "_filings", return_value={"TVCN": 1}), patch.object(C, "api", side_effect=backend):
         check(isinstance(C._collect(lambda: CM._peer_reasons("TTWO")), dict), "an SEC filer unknown to Yahoo does not keep the selection partial")
     fresh()
-    with patch.object(C, "time_left", return_value=11), patch.object(C, "api", side_effect=bare(lambda s: s == "RBLX")) as asked_api:
+    with patch.object(C, "time_left", return_value=3), patch.object(C, "api", side_effect=bare(lambda s: s == "RBLX")) as asked_api:
         part = C._collect(lambda: C._profiles(["RBLX", "EA"], ("RBLX",)))
         check(isinstance(part, C.Partial) and asked_api.call_count == 1, "no second request when the time runs short")
     fresh()
@@ -405,7 +406,7 @@ with patch.object(C, "_yahoo_recs", side_effect=lambda s: noise if s == "TTWO" e
     fresh()
     with patch.object(C, "api", side_effect=backend), patch.object(C, "history", return_value=dict(walk, RBLX=[])):
         part = C._collect(lambda: CM._peer_reasons("TTWO"))
-        check(isinstance(part, C.Partial) and "stopped" not in part.value["RBLX"]["reason"], "missing prices alone do not say a peer stopped trading")
+        check(isinstance(part, C.Partial) and "last traded" not in part.value["RBLX"]["reason"], "missing prices alone do not say a peer stopped trading")
     fresh()
 
 old = {s: rows[:100] for s, rows in daily.items()}
@@ -413,6 +414,33 @@ quiet = {}
 with patch.object(C, "history", return_value=old), patch.object(C, "_today", return_value=dt.date(2026, 12, 22)):
     CM._residuals("A", ["B"], {"A": {"exchange": "NMS"}, "B": {"exchange": "NYQ"}}, quiet)
 check(not quiet, "an old saved price bundle does not make its peers look delisted")
+# Saved prices that were not refreshed end early too: only Yahoo's last trade date says that a peer stopped trading.
+pairs = {"A": {"exchange": "NMS"}, **{f"B{i}": {"exchange": "NYQ"} for i in range(6)}}
+bundle = {"A": daily["A"], "SPY": daily["SPY"], **{s: daily["B"][:100] for s in pairs if s != "A"}}
+for day, ended in ((daily["A"][-1][0], {}), (None, {}), ("2025-05-23", dict.fromkeys(list(pairs)[1:], "2025-05-23"))):
+    quiet = {}
+    with patch.object(C, "history", return_value=bundle), patch.object(CM, "_last_trade", return_value=day):
+        got = C._collect(lambda: CM._residuals("A", list(pairs)[1:], pairs, quiet))
+    check(quiet == ended and isinstance(got, C.Partial) == (not ended), f"old saved prices with last trade {day}: {len(ended)} stopped, "
+          + ("complete" if ended else "partial"))
+
+# Discovery and profiles leave time for the table, and run without a limit when no request is waiting.
+left = []
+with patch.object(CM.contract, "DEADLINE_RESERVE_S", 0):
+    token = CM.contract.set_deadline(25)
+    try:
+        CM._stage(14, lambda: left.append(C.time_left()))
+        CM._stage(8, lambda: left.append(C.time_left()))
+        left.append(C.time_left())
+    finally:
+        CM.contract._DEADLINE.reset(token)
+    token = CM.contract.set_deadline(10)
+    try:
+        CM._stage(14, lambda: left.append(C.time_left()))
+    finally:
+        CM.contract._DEADLINE.reset(token)
+CM._stage(14, lambda: left.append(C.time_left()))
+check([x if x is None else round(x) for x in left] == [11, 17, 25, 4, None], f"stage deadlines ({left})")
 stamp = int(dt.datetime(2026, 6, 30, 20, tzinfo=dt.timezone.utc).timestamp())
 for what, answer, want in (("a delisted symbol", {"chart": {"result": [{"meta": {"regularMarketTime": stamp}}]}}, "2026-06-30"),
                            ("no result", {"chart": {"result": None}}, None), ("no time", {"chart": {"result": [{"meta": {}}]}}, None),
@@ -427,7 +455,7 @@ two = {CM.SOFTWARE[0]: [dict(symbol="SAP", name="SAP SE", market_cap=2e11, curre
                         dict(symbol="CRM", name="Salesforce, Inc.", market_cap=2e11, currency="USD", price=200, volume=1e6)],
        CM.SOFTWARE[1]: [dict(symbol="ORCL", name="Oracle Corporation", market_cap=5e11, currency="USD", price=200, volume=1e6)]}
 germany = dict(name="SAP SE", industry=CM.SOFTWARE[0], sector="Technology", market_cap=1.7e11, currency="EUR")
-with patch.object(CM, "_screen", side_effect=lambda label, g: [dict(r, industry=label) for r in two[label]] if g == "us" else []), \
+with patch.object(CM, "_screen", side_effect=lambda label, g, *_: [dict(r, industry=label) for r in two[label]] if g == "us" else []), \
      patch.object(C, "_usd_rates", return_value=fx_all) as rates:
     both, line_us = CM._screened("SAP.DE", germany)
     check(line_us == "SAP" and set(both) == {"CRM", "ORCL"} and both["ORCL"]["industry"] == CM.SOFTWARE[1],
@@ -435,6 +463,12 @@ with patch.object(CM, "_screen", side_effect=lambda label, g: [dict(r, industry=
     check(CM._screened("SAP", germany)[1] is None, "a U.S. line needs no twin")
     rates.return_value = {"USD": 1}
     check(isinstance(C._collect(lambda: CM._screened("SAP.DE", germany)), C.Partial), "a missing exchange rate marks the answer partial")
+fresh()
+with patch.object(C, "api", side_effect=lambda base, path, **kw: [] if CM.SOFTWARE[1].replace(" - ", "\u2014") in json.loads(kw["config"])["filters"][0]["value"]
+                  and "de" == json.loads(kw["config"])["filters"][1]["value"] else [line("CRM", "Salesforce, Inc.", 2e11)]), \
+     patch.object(C, "_usd_rates", return_value=fx_all):
+    check(not isinstance(C._collect(lambda: CM._screened("SAP.DE", germany)), C.Partial), "no company of the sister label at home is a complete answer")
+fresh()
 with patch.object(C, "_profiles", return_value={"SAP.DE": germany}), patch.object(CM, "_screened", return_value=(both, "SAP")), \
      patch.object(CM, "_filings", return_value={}), patch.object(C, "api", return_value=[{"symbol": "CRM"}]), \
      patch.object(C, "_yahoo_recs", side_effect=lambda s: {"SAP.DE": [rec("SIE.DE"), rec("SAP"), rec("ALV.DE")], "SAP": [rec("ORCL"), rec("SAP.DE"), rec("SIE.DE")]}.get(s, [])):
@@ -475,7 +509,7 @@ canada = P.select("RY.TO", bank, edges)
 check(set(canada) == {"BNS.TO", "BMO.TO"} and canada["BNS.TO"]["rank"] == 2, "one home line per bank, carrying the evidence of its other lines")
 check("BNS" in P.select("BMO", dict(bank, BMO=bank["BMO.TO"]), edges), "a U.S. ticker compares with U.S. lines")
 
-with patch.object(C, "_usd_rates", return_value={"USD": 1, "GBp": .013, "CAD": .7}), patch.object(CM, "_screen", side_effect=lambda i, g: [
+with patch.object(C, "_usd_rates", return_value={"USD": 1, "GBp": .013, "CAD": .7}), patch.object(CM, "_screen", side_effect=lambda i, g, *_: [
         dict(symbol=f"PEER{g}" + {"us": "", "gb": ".L"}[g], name=f"Peer {g}", market_cap=1e9, currency={"us": "USD", "gb": "GBp"}[g], price=1, volume=1)]) as ask, \
      patch.object(P, "screened", return_value={}) as rank:
     CM._screened("SHEL.L", dict(industry="Oil & Gas Integrated", market_cap=2e9, currency="GBp"))
