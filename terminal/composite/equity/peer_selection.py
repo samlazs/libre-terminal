@@ -11,7 +11,9 @@ from ..core.num import num
 
 POOL_MAX = 56
 FLOOR = .25
-WEIGHTS = dict(business=25, affinity=15, classification=20, residual=20, size=15, filing=5)
+WEIGHTS = dict(business=25, classification=20, residual=20, size=15)      # 80 points: what Yahoo can say about any pair
+# Evidence only some pairs have. It adds to the score, so that a watched or filed peer never ranks below the same peer without it.
+BONUS = dict(affinity=15, filing=5)
 STOP = set("""
     a an the of for in at to on and or by as its it is was are with through from also other including
     that which these this their into such well among various formerly known under operates engaged engages
@@ -186,10 +188,20 @@ def screened(sym, base, rows, size, *, limit=24):
     if home != "us":                                  # half the places go to the home market before the global names
         near = [x for x in order if x[0][1] and (not size or abs(math.log(x[1] / size)) < math.log(50))][:limit // 2]
         order = near + [x for x in order if x not in near]
-    return {r["symbol"]: dict(name=r.get("name") or "", sector=base.get("sector") or "", industry=base.get("industry") or "",
+    return {r["symbol"]: dict(name=r.get("name") or "", sector=base.get("sector") or "", industry=r.get("industry") or base.get("industry") or "",
                               market_cap=r.get("market_cap"), currency=r.get("currency"), type="EQUITY", long_description="",
                               company_url=None, exchange=r.get("exchange"), country=None, cik=None)
             for _, _, r in order[:limit]}
+
+
+def twin(sym, base, rows):
+    """The subject's own most traded U.S. line: co-watchers of SAP or SHOP say more about its business than those of SAP.DE."""
+    if home_region(sym) == "us":
+        return None
+    own = normalized_name(base.get("name"))
+    lines = [r for r in rows if own and normalized_name(r.get("name")) == own and home_region(r["symbol"]) == "us"
+             and not PREFERRED.search(r["symbol"])]
+    return max(lines, key=lambda r: (num(r.get("traded_usd")) or 0, r["symbol"]))["symbol"] if lines else None
 
 
 def candidate_pool(sym, direct, second, lists, filings=None, screen=()):
@@ -201,7 +213,7 @@ def candidate_pool(sym, direct, second, lists, filings=None, screen=()):
             return pool.setdefault(s, {})
         return None
 
-    for rank, row in enumerate(direct[:8], 1):
+    for rank, row in enumerate(direct[:10], 1):
         if (edge := add(row["symbol"])) is not None:
             edge.update(rank=rank, raw_score=num(row.get("score")))
     for row in direct[:4]:
@@ -316,7 +328,10 @@ def _one_line_each(sym, base, profiles, pool):
 
 
 def select(sym, profiles, pool, caps=None, residuals=None, *, limit=10):
-    """Rank eligible issuers. Caps use one currency. Optional filing and residual evidence is on [0, 1]."""
+    """Rank eligible issuers. Caps use one currency. Optional filing and residual evidence is on [0, 1].
+
+    residuals None means returns are not measured yet: names that shared returns could still qualify are kept, so that they
+    get measured. Pass {} when returns are unavailable."""
     base = profiles[sym]
     caps = caps or {}
     bank = is_bank(base.get("industry"))
@@ -341,12 +356,14 @@ def select(sym, profiles, pool, caps=None, residuals=None, *, limit=10):
         filing = edge.get("filing")
         # A single indirect co-watch path is too weak to corroborate a label or a thin text match.
         watched = "rank" in edge or len(edge.get("via", {})) >= 2
-        moves = watched or (residual or 0) >= .4
+        moves = watched or residuals is None or (residual or 0) >= .4
+        apart = not watched and residual is not None and residual < .25
         same = (classification or 0) >= .5
-        corroborated = moves or (filing or 0) > 0
-        business = (similarity or 0) >= (.10 if same or moves else .15)
-        # A specific industry label stands on its own. A broad one needs shared text, co-watching, returns or a filing.
-        if not business and not (classification == 1.0 or (same and corroborated)):
+        # Measured returns that go their own way contradict generic wording (cloud, data, platform): the text must then be close.
+        business = (similarity or 0) >= (.10 if moves or classification == 1.0 else .22 if apart else .15)
+        # A specific industry label stands on its own. Under a broad one, generic wording and returns shared by a whole
+        # sector are each too common alone: it takes close text, both together, co-watching, or a filing with returns.
+        if not business and not (classification == 1.0 or (same and (watched or ((filing or 0) > 0 and moves)))):
             continue
 
         affinity = _affinity(edge)
@@ -357,19 +374,21 @@ def select(sym, profiles, pool, caps=None, residuals=None, *, limit=10):
         signals = dict(business=similarity / .35 if similarity is not None else None, affinity=affinity,
                        classification=classification, residual=residual, size=size, filing=filing)
         signals = {k: min(1, max(0, v)) for k, v in signals.items() if v is not None}
-        mass, strength = sum(WEIGHTS[k] for k in signals), dict(signals)
+        strength = {k: v for k, v in signals.items() if k in WEIGHTS}
         if "residual" in signals:
             strength["residual"] = min(1, signals["residual"] / .6)      # .6 after SPY is about as close as two peers trade
-        # Missing signals leave the weighted mean. Discount thin coverage up to the 80-point Yahoo baseline.
-        mean = sum(WEIGHTS[k] * v for k, v in strength.items()) / mass
+        # Missing signals leave the weighted mean, and thin coverage is discounted.
+        mass, full = sum(WEIGHTS[k] for k in strength), sum(WEIGHTS.values())
+        mean = sum(WEIGHTS[k] * v for k, v in strength.items()) / mass if mass else 0
+        extra = sum(BONUS[k] * v for k, v in signals.items() if k in BONUS) / 100
         # Beyond a tenfold gap in cap the comparison itself weakens: a micro cap is not a peer of a mega cap.
-        score = mean * min(1.0, math.sqrt(mass / 80)) * math.exp(-max(0, gap - math.log(10)) / 4)
+        score = min(1.0, mean * math.sqrt(mass / full) + extra) * math.exp(-max(0, gap - math.log(10)) / 4)
         if score < FLOOR:
             continue
         reason = "Similar business" if business else "Same industry" if classification == 1.0 else "Related industry"
         if affinity:
             reason += " + " + ("mutual watch" if "reverse_score" in edge else "Yahoo watch")
-        elif residual:
+        elif (residual or 0) >= .4:
             reason += " + returns"
         elif filing:
             reason += " + filings"
