@@ -173,10 +173,12 @@ check(request("GET", "/api/state", Origin="http://example.invalid")[0] == 403, "
 # No public /x/ view (including the MCP transport) can resolve a private list or checkpoint.
 dispatch = server.composite.dispatch
 seen = []
+private_views = []
 
 
-def fixture(name, params):
+def fixture(name, params, fn=None):
     seen.append((name, params))
+    private_views.append(getattr(fn, "__name__", None))
     if params.get("symbols") == "FAIL":
         raise ValueError("CANARY private exception")
     return {"results": [], "sources": []}
@@ -198,6 +200,22 @@ try:
                        ("risk_stats", {"symbol": "IBM", "peers": "XPEER", "benchmark": "SPY", "range": "1Y"})):
         check(request("POST", "/api/list-view/" + name, args)[0] == 200 and seen[-1] == (name, args),
               "local list card passes only explicit data inputs, including empty lists")
+    # News for a list: the private view, and no way to it but this page's POST
+    path = "/api/list-view/news"
+    args = {"symbols": "XLIST,XPEER", "mode": "monitor", "feeds": "all", "hours": "24"}
+    check(request("POST", path, args)[0] == 200 and seen[-1] == ("news", args) and private_views[-1] == "list_news"
+          and private_views[:-1] == [None] * (len(private_views) - 1), "list news runs the private view on the symbols alone")
+    count = len(seen)
+    check(request("POST", path, args, Origin="http://example.invalid")[0] == 403
+          and all(request("POST", path, bad)[0] == 400 for bad in (
+              {"symbols": " "}, {"mode": "top"}, {**args, "list": "CANARY"}, {**args, "name": "CANARY"}, {**args, "notes": "XNOTE"},
+              {**args, "symbol": "IBM"}, {"symbols": ["XLIST"]}))
+          and request("GET", path + "?symbols=XLIST")[0] in (404, 405) and request("PUT", path, args)[0] in (404, 405) and len(seen) == count,
+          "list news refuses other sites, list names, notes, unknown fields and any address that would carry the list")
+    request("GET", "/x/news?symbols=XLIST")
+    check(private_views[-1] is None, "the public news view never becomes the private one")
+    check(request("POST", path, {"symbols": "FAIL"})[0] == 500, "a failing list answers an error")
+    path = "/api/list-view/watchlist"
     check(request("POST", path, {"symbols": "FAIL"})[0] == 500 and logs and
           not re.search("CANARY|SECRET|ANCHOR|2031-09|XNOTE|XLIST|XPEER|XRECENT", str(logs)),
           "neither malformed state nor private view exceptions leak into logs")

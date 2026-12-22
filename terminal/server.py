@@ -723,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._same_origin():
             return self._json(403, {"detail": "cross-origin request refused"})
         fields = {"watchlist": {"symbols"}, "comps": {"symbol", "peers"}, "filings": {"symbol", "since"}, "exhibit": {"url"},
-                  "market_scatter": {"symbols", "x", "y"},
+                  "market_scatter": {"symbols", "x", "y"}, "news": {"symbols", "mode", "feeds", "hours"},
                   "risk_stats": {"symbol", "peers", "range", "benchmark"}}
         if name not in fields:
             return self._json(404, {"detail": "not found"})
@@ -741,7 +741,7 @@ class Handler(BaseHTTPRequestHandler):
             required = "url"
         if (not isinstance(params, dict) or required not in params or set(params) - fields[name]
                 or not all(isinstance(v, str) for v in params.values())
-                or (name == "market_scatter" and not params["symbols"].strip())):
+                or (name in ("market_scatter", "news") and not params["symbols"].strip())):
             return self._json(400, {"detail": "invalid list parameters"})
         return self._admit_view(name, params, private=True)
 
@@ -757,6 +757,9 @@ class Handler(BaseHTTPRequestHandler):
             elif review:
                 from keydev import review_filings
                 result = review_filings(params["symbol"], since=params.get("since"))
+            elif private and name == "news":
+                from news_lists import list_news
+                result = composite.dispatch(name, params, fn=list_news)
             else:
                 result = composite.dispatch(name, params)
         except composite.CompositeError as e:

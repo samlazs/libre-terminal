@@ -1,0 +1,234 @@
+"""terminal/news_lists.py: news for a private list of symbols. What leaves the computer, matching, turns, degradation (offline)."""
+
+import datetime as dt
+import io
+import json
+import re
+import urllib.error
+import urllib.parse
+from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
+
+from _common import TMP_LOCAL, check, done
+
+import composite as C
+import news
+import news_lists as L
+from composite.core import http as H
+
+UTC = dt.timezone.utc
+NOW = dt.datetime.now(UTC).replace(microsecond=0)
+NAMES = {"CORZ": "Core Scientific, Inc.", "RY.TO": "Royal Bank of Canada", "ON": "ON Semiconductor Corporation", "IT": "Gartner, Inc.", "AI": "C3.ai, Inc.",
+         "SAP.DE": "SAP SE", "7203.T": "Toyota Motor Corporation", "AAPL": "Apple Inc.", "NVDA": "NVIDIA Corporation", "MC.PA": "LVMH Moet Hennessy",
+         "SHEL.L": "Shell plc", "MSFT": "Microsoft Corporation", "TSLA": "Tesla, Inc.", "JPM": "JPMorgan Chase & Co.", "XOM": "Exxon Mobil Corporation",
+         "NESN.SW": "Nestlé S.A.", "0700.HK": "Tencent Holdings Limited", "BRK-B": "Berkshire Hathaway Inc.", "SU.TO": "Suncor Energy Inc.", "CRWV": "CoreWeave, Inc."}
+
+
+def story(title, tier=2, hours_ago=1.0, publisher="Bloomberg", feed="bloomberg", url=None):
+    return {"title": title, "url": url or "https://x.test/" + urllib.parse.quote(title + publisher), "date": NOW - dt.timedelta(hours=hours_ago),
+            "publisher": publisher, "tier": tier, "feed": feed, "summary": ""}
+
+
+def fresh():
+    L._ISSUERS.clear(), L._SEARCHED.clear()
+    news._FEED_CACHE.clear(), news._FEED_FAIL.clear(), news._FEED_ERR.clear()
+    C.reset_runtime_caches()
+    H.reset_outbound()
+
+
+def ask(symbols, general=(), own=None, google=None, official=None, **kw):
+    """list_news over fixed stories: general feeds, each issuer's Yahoo stories, its filings, Google's answer."""
+    calls = {"yahoo": [], "filings": [], "google": [], "feeds": []}
+
+    def yahoo(sym):
+        calls["yahoo"].append(sym)
+        got = (own or {}).get(sym, [])
+        if isinstance(got, str):
+            C.note_partial([got])
+            return []
+        return [dict(s, feed="yahoo") for s in got]
+
+    def filings(sym):
+        calls["filings"].append(sym)
+        return list((official or {}).get(sym, []))
+
+    def fetch(url, ttl=300, gnews=False):
+        calls["google" if "news.google.com/rss/search" in url else "feeds"].append(url)
+        if "news.google.com/rss/search" in url:
+            if google == 429:
+                C.note_partial(["news feed news.google.com"])
+                return []
+            return [dict(s, publisher_url="") for s in google or []]
+        return [dict(s) for s in general] if url == news.FEEDS["bloomberg"][1] else []
+
+    with patch.object(news, "_yahoo_ticker", side_effect=yahoo), patch.object(news, "_sec_8k", side_effect=filings), \
+            patch.object(news, "_tmx_releases", side_effect=filings), patch.object(news, "fetch", side_effect=fetch), \
+            patch.object(L, "_name", side_effect=lambda s: NAMES.get(s, "")):
+        out = C.dispatch("news", {"symbols": symbols, **kw}, fn=L.list_news)
+    return out, calls
+
+
+def titles(out):
+    return {r["title"]: r["matched_symbols"] for r in out["results"]}
+
+
+# ---- whose news it is: the fixed corpus (G1 #13)
+CORPUS = [
+    ("Core CPI rises 0.3% in November", {}), ("Core inflation cools as rents ease", {}), ("Core Scientific signs a 12-year hosting deal", {"CORZ"}),
+    ("Rayonier raises its dividend (NYSE: RYN)", {}), ("Royal Caribbean cuts its outlook", {}), ("Royal Bank of Canada completes Yarra acquisition", {"RY.TO"}),
+    ("Fed keeps its foot ON the brake", {}), ("Retailers count ON a late Christmas rush", {}), ("ON Semiconductor to cut 500 jobs", {"ON"}),
+    ("Why IT budgets will shrink in 2027", {}), ("Gartner lifts its revenue guidance", {"IT"}), ("(NYSE:IT) falls 5% after results", {"IT"}),
+    ("House passes AI export control bills", {}), ("AI stocks slide in Seoul", {}), ("C3.ai names a new chief executive", {"AI"}),
+    ("Apple harvest falls to a ten-year low", {}), ("Apple faces an antitrust lawsuit over the App Store", {"AAPL"}), ("SAP-Aktie: Konzern hebt Prognose an", {"SAP.DE"}),
+]
+fresh()
+symbols = "CORZ,RY.TO,ON,IT,AI,AAPL,SAP.DE"
+for mode in ("top", "monitor"):
+    out, _ = ask(symbols, [story(t) for t, _ in CORPUS], mode=mode)
+    got = {t: set(m) for t, m in titles(out).items()}
+    check(got == {t: m for t, m in CORPUS if m}, f"{mode}: every headline goes to its company and no other: {got}")
+kinds = {r["title"]: r["match_kind"] for r in out["results"]}
+check(kinds["(NYSE:IT) falls 5% after results"] == "exact" and kinds["Gartner lifts its revenue guidance"] == "name"
+      and kinds["Apple faces an antitrust lawsuit over the App Store"] == "context", "how each was matched")
+# an issuer's own feed can carry another company's story
+fresh()
+out, _ = ask("RY.TO", own={"RY.TO": [story("Rayonier Advanced Materials reports results"), story("Royal Bank of Canada raises its dividend")]})
+check(list(titles(out)) == ["Royal Bank of Canada raises its dividend"], "Yahoo's RY.TO feed: no Rayonier")
+fresh()
+out, _ = ask("ON,AAPL", official={"ON": [story("ON files Form 8-K: results of operations", 1, feed="sec_8k")]})
+check(titles(out) == {"ON files Form 8-K: results of operations": ["ON"]} and out["results"][0]["match_kind"] == "exact" and out["results"][0]["tag"] == "Official",
+      "an issuer's own filing counts even for a word ticker")
+
+# ---- several companies in one story, two companies in similar ones, mills, duplicates
+fresh()
+out, _ = ask("AAPL,NVDA,MSFT", [
+    story("Nvidia and Microsoft agree a data center deal"),
+    story("Nvidia shares fall after quarterly results"), story("Microsoft shares fall after quarterly results"),
+    ], own={"NVDA": [story("Nvidia and Microsoft agree a data center deal", 2, 0.5, "Reuters"), story("Nvidia opens a lab", 4, publisher="TIKR")]})
+got = {r["title"]: (r["matched_symbols"], r["sources_n"]) for r in out["results"]}
+check(got == {"Nvidia and Microsoft agree a data center deal": (["MSFT", "NVDA"], 2), "Nvidia shares fall after quarterly results": (["NVDA"], 1),
+              "Microsoft shares fall after quarterly results": (["MSFT"], 1)}, f"one line per story, two companies' results never merged, mills dropped: {got}")
+check(all(r["author"] == r["source"] and r["body"].startswith("[Read at ") and r["score"] for r in out["results"]), "the news contract's fields")
+
+# ---- Top: each company's best story before a second one of a busy name; Monitor: newest first
+busy = [story(f"Nvidia plant{i} region{i} supplier{i}", hours_ago=0.1 * i) for i in range(24)]
+quiet = [story("Tesla opens a showroom", hours_ago=40), story("Microsoft hires a designer", hours_ago=30)]
+fresh()
+out, _ = ask("NVDA,TSLA,MSFT", busy + quiet)
+order = [r["matched_symbols"][0] for r in out["results"]]
+check(set(order[:3]) == {"NVDA", "TSLA", "MSFT"} and order[0] == "NVDA" and len(order) == 20, f"one story per company first, then by score: {order}")
+check(out["order"] == "rank" and out["window_hours"] == 48 and out["coverage"]["with_news"] == 3 and not out["partial"] and out["status"] == "ok", "coverage says so")
+out, _ = ask("NVDA,TSLA,MSFT", busy + quiet, mode="monitor")
+dates = [r["date"] for r in out["results"]]
+check(dates == sorted(dates, reverse=True) and out["order"] == "time" and out["window_hours"] == 24 and "TSLA" not in {s for r in out["results"] for s in r["matched_symbols"]},
+      "monitor: newest first, last 24 hours")
+fresh()
+out, _ = ask("TSLA", [story("Tesla recalls trucks", hours_ago=120)])
+check(out["window_hours"] == 168 and len(out["results"]) == 1, "a quiet list looks back a week")
+check(out["as_of"] == (NOW - dt.timedelta(hours=120)).strftime("%Y-%m-%dT%H:%M:%SZ"), "as of the newest headline shown: 120 hours ago")
+two = [story("Tesla recalls trucks", hours_ago=9), story("SAP signs a cloud deal", hours_ago=7), story("Oslo opens a museum", hours_ago=1)]
+check(ask("TSLA,SAP.DE", two)[0]["as_of"] == (NOW - dt.timedelta(hours=7)).strftime("%Y-%m-%dT%H:%M:%SZ"), "7 hours ago for another list, not the newest unrelated story")
+out, _ = ask("TSLA", [story("Tesla recalls trucks", hours_ago=30)], hours="24")
+check(out["results"] == [] and out["window_hours"] == 24 and "last 24 h" in out["empty"], "a chosen window is kept, and an empty answer says so")
+
+# ---- limits: 25 symbols, 8 issuers an answer in turn, one search, everything else from the shared feeds
+many = [f"Z{chr(65 + i // 10)}{chr(65 + i % 10)}X" for i in range(30)]
+fresh()
+seen = []
+for turn, (asked, waiting) in enumerate(((8, 17), (8, 9), (8, 1), (1, 0), (0, 0))):
+    out, calls = ask(",".join(many))
+    seen += calls["yahoo"]
+    check(len(calls["yahoo"]) == asked and out["coverage"]["waiting"] == waiting and out["partial"] == (waiting > 0), f"answer {turn + 1}: {asked} issuers asked, {waiting} waiting")
+    check(sum("bloomberg.com/markets" in u for u in calls["feeds"]) == 1 and not calls["google"], "each shared feed read once")
+    check((out["status"] == "partial") == (waiting > 0) and (not waiting or f"{waiting} listed names" in out["notes"][0]), "an unread part is said")
+check(sorted(seen) == sorted(many[:25]) and out["coverage"]["over_limit"] == 5 and out["coverage"]["symbols"] == 30, "all 25 had their turn once; the rest is counted")
+fresh()
+out, calls = ask("^GSPC,EURUSD=X,GC=F,BTC-USD,MXN=X,DOGE-USD", [story("Spot gold hits a record"), story("Bitcoin slides below 80,000"), story("EUR/USD climbs")])
+check(titles(out) == {"Spot gold hits a record": ["GC=F"], "Bitcoin slides below 80,000": ["BTC-USD"], "EUR/USD climbs": ["EURUSD=X"]}
+      and out["coverage"]["without_news_source"] == ["^GSPC", "MXN=X", "DOGE-USD"] and not calls["yahoo"], "gold, a coin and a pair have a theme; others are named as not followed")
+out, calls = ask("^GSPC,MXN=X")
+check(out["results"] == [] and "only indices" in out["empty"] and not calls["feeds"] and out["sources"], "nothing to follow: nothing is fetched")
+for bad in ("", "  ,;", "<script>", "A B C" * 9):
+    try:
+        ask(bad)
+        check(False, f"{bad!r} accepted")
+    except C.CompositeError as e:
+        check(e.kind == "input", f"{bad!r}: an input error")
+
+# ---- the feeds choice: official and wires stay what they are
+fresh()
+out, calls = ask("AAPL,SAP.DE", feeds="official")
+check(set(calls["feeds"]) == {news.FEEDS[f][1] for f in news.OFFICIAL} and calls["filings"] == ["AAPL"] and not calls["yahoo"] and not calls["google"],
+      "official: official feeds and filings, no Yahoo, no Google")
+out, calls = ask("AAPL,SAP.DE", feeds="wires")
+check(set(calls["feeds"]) == {news.FEEDS[f][1] for f in news.WIRES + news.SECTIONS} and not calls["filings"] + calls["yahoo"] + calls["google"], "wires: press feeds alone")
+
+# ---- Google: one company an answer, only for a listing abroad nobody covered, in turn; a 429 leaves the rest standing
+fresh()
+out, c1 = ask("AAPL,SAP.DE,7203.T,MC.PA", [story("SAP signs a cloud deal")], google=[story("Toyota to build a plant", 3, publisher="Nikkei Asia")])
+check(len(c1["google"]) == 1 and "Toyota+Motor" in c1["google"][0] and out["results"][-1]["matched_symbols"], "one search, for the first uncovered foreign listing")
+out, c2 = ask("AAPL,SAP.DE,7203.T,MC.PA", [story("SAP signs a cloud deal")], google=429)
+check(len(c2["google"]) == 1 and "LVMH" in urllib.parse.unquote(c2["google"][0]) and "gl=FR" in c2["google"][0], "then the next one, in its home edition")
+check(out["status"] == "partial" and out["partial"] and "news.google.com" in out["notes"][0] and set(titles(out)) == {"SAP signs a cloud deal", "Toyota to build a plant"},
+      "Google refuses: partial, the other stories stay")
+_, c3 = ask("AAPL,SAP.DE,7203.T,MC.PA", [story("SAP signs a cloud deal")], google=429)
+check(not c3["google"], "nobody is searched twice within 15 minutes")
+
+# ---- a failed issuer feed is partial, asked again, and does not hold its turn
+fresh()
+out, _ = ask("AAPL", own={"AAPL": "Yahoo Finance company news"})
+check(out["partial"] and "Yahoo Finance company news" in out["notes"][0], "a failed company feed is said")
+out, calls = ask("AAPL", own={"AAPL": [story("AAPL results beat estimates")]})
+check(calls["yahoo"] == ["AAPL"] and not out["partial"] and len(out["results"]) == 1, "and asked again at once")
+
+# ---- what leaves the computer: every address the whole request opens, with real names in a real list
+fresh()
+LIST = ["CORZ", "NVDA", "SAP.DE", "7203.T", "RY.TO", "MC.PA", "NESN.SW", "TSLA", "MSFT", "0700.HK", "ON"]
+sent = []
+
+
+class Answer(io.BytesIO):
+    headers = {}
+
+
+def transport(req, timeout, ctx):
+    sent.append(req.full_url + " " + str(req.data or "") + " " + json.dumps(dict(req.header_items())))
+    url = req.full_url
+    if "/v8/finance/chart/" in url:
+        sym = urllib.parse.unquote(re.search(r"/chart/([^?]+)", url)[1])
+        return Answer(json.dumps({"chart": {"result": [{"meta": {"longName": NAMES[sym]}}]}}).encode())
+    if "news.google.com/rss/search" in url:
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+    if url.startswith(C.V5):
+        raise urllib.error.URLError("CANARY down")
+    return Answer(b"<rss><channel><item><title>Nvidia wins an order</title><link>https://x.test/1</link><pubDate>"
+                  + NOW.strftime("%a, %d %b %Y %H:%M:%S GMT").encode() + b"</pubDate></item></channel></rss>")
+
+
+asked_yahoo = []
+text = io.StringIO()
+before = {p for p in TMP_LOCAL.rglob("*") if p.is_file()}
+with patch.object(C, "_transport", side_effect=transport), patch.dict("sys.modules", {"yfinance": None}), redirect_stderr(text), redirect_stdout(text):
+    out = C.dispatch("news", {"symbols": ",".join(LIST), "mode": "top"}, fn=L.list_news)
+check(out["results"] and out["results"][0]["matched_symbols"] == ["NVDA"] and out["partial"], "the answer stands while Google, SEC and TMX are down")
+identity = {s: [re.escape(s), re.escape(urllib.parse.quote(s, safe=""))] + [re.escape(n) for n in news.aliases_from_name(NAMES[s])[:1]] for s in LIST}
+
+
+def named(address):
+    plain = urllib.parse.unquote_plus(address)
+    return {s for s, forms in identity.items() if any(re.search(r"(?<![\w.])" + f + r"(?![\w.])", plain) for f in forms)}
+
+
+check(len(sent) > 30 and all(len(named(a)) <= 1 for a in sent), "no request names two of the listed companies")
+check(sum("news.google.com/rss/search" in a for a in sent) == 1, "one Google search at most")
+own_feeds = {s for a in sent if "/v8/finance/chart/" not in a and "news.google.com" not in a for s in named(a)}
+check(0 < len(own_feeds) <= L.ENRICH_MAX, f"at most {L.ENRICH_MAX} issuers asked for their own stories ({len(own_feeds)})")
+hosts = {urllib.parse.urlsplit(a.split(" ")[0]).netloc for a in sent if named(a)}
+check(hosts <= {"query1.finance.yahoo.com", "feeds.finance.yahoo.com", "news.google.com", urllib.parse.urlsplit(C.V5).netloc}, f"symbols go to Yahoo, the data service and one search only: {hosts}")
+printed = text.getvalue()
+check("sec_8k failed" in printed and not named(printed) and "CANARY" not in printed, f"nothing about the list is printed (stderr is kept in a log): {printed!r}")
+saved = [p for p in TMP_LOCAL.rglob("*") if p.is_file() and p not in before]
+check(not any(named(p.name) or named(p.read_text(encoding="utf-8", errors="replace")) for p in saved), f"and nothing is saved ({[p.name for p in saved]})")
+fresh()
+check("list_news" not in {getattr(f, "__name__", "") for f in C.ROUTES.values()} and not any("list" in k and "news" in k for k in C.ROUTES), "no /x/ view serves a private list")
+done("test_news_lists")

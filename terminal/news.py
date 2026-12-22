@@ -22,6 +22,7 @@ import datetime as dt
 import email.utils
 import functools
 import html
+import logging
 import math
 import re
 import sys
@@ -551,15 +552,16 @@ def _split_symbol(sym):
     return base, suf
 
 
-def equity_subject(sym):
+def equity_subject(sym, prof=None):
+    """A company: prof is its Yahoo profile when the caller already has it."""
     base, suf = _split_symbol(sym)
     home = HOME[suf]
     full = base + (("." + suf) if suf else "")
-    prof = {}
-    try:
-        prof = C._profiles([full]).get(full) or {}
-    except Exception:  # noqa: BLE001 - the subject still works from the ticker
-        prof = {}
+    if prof is None:
+        try:
+            prof = C._profiles([full]).get(full) or {}
+        except Exception:  # noqa: BLE001 - the subject still works from the ticker
+            prof = {}
     name = prof.get("name") or ""
     names = aliases_from_name(name)
     identity = company_terms(base, full, name, names)
@@ -687,10 +689,12 @@ def _sec_8k(sym):
     try:
         return C.cached(("news_8k", sym), 900, run)
     except Exception as e:  # noqa: BLE001 - not an SEC filer, or SEC down
-        print(f"[news] sec_8k({sym}) failed: {type(e).__name__}", file=sys.stderr)
+        C.partial_from(e, "SEC company filings")
+        print(f"[news] sec_8k failed: {type(e).__name__}", file=sys.stderr)       # no symbol: it may come from a private list
         return []
 
 
+NO_HEADLINES = "No headlines in this answer."
 YAHOO_UNKNOWN = "Yahoo Finance · publisher unavailable"
 
 
@@ -698,6 +702,7 @@ def _yahoo_ticker(sym):
     """Prefer attributed ticker stories. RSS remains available without the optional client."""
     def stories():
         import yfinance as yf
+        logging.getLogger("yfinance").setLevel(logging.CRITICAL)      # its messages name the symbol, and stderr is kept in a log
         ticker = yf.Ticker(sym)
         try:
             return ticker.get_news(count=30)
@@ -721,12 +726,15 @@ def _yahoo_ticker(sym):
                               "publisher": _text((story.get("provider") or {}).get("displayName"))})
         return items
 
+    failed = False
     try:
         items = C.cached(("news_yahoo", sym), 600, run)
     except Exception:  # noqa: BLE001 - missing client or unavailable ticker endpoint
-        items = []
+        items, failed = [], True
     if not items:
         items = fetch("https://feeds.finance.yahoo.com/rss/2.0/headline?" + urllib.parse.urlencode({"s": sym, "region": "US", "lang": "en-US"}), ttl=600)
+        if failed and not items:             # the RSS copy covers few listings outside the U.S.: its silence is no answer
+            C.note_partial(["Yahoo Finance company news"])
     out = []
     for item in items:
         publisher = item.get("publisher") or YAHOO_UNKNOWN
@@ -748,7 +756,8 @@ def _tmx_releases(sym):
     try:
         return C.cached(("news_tmx", sym), 900, run)
     except Exception as e:  # noqa: BLE001
-        print(f"[news] tmx_releases({sym}) failed: {type(e).__name__}", file=sys.stderr)
+        C.partial_from(e, "TMX issuer releases")
+        print(f"[news] tmx_releases failed: {type(e).__name__}", file=sys.stderr)
         return []
 
 
@@ -834,21 +843,50 @@ def _stamp(date):
     return date.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def in_window(it, cutoff, now):
+    """A story that can be shown at all: dated (a time on every line), inside the window, not a quote page or a mill."""
+    d = it.get("date")
+    return bool(d is not None and cutoff <= d <= now + dt.timedelta(hours=2) and it["title"] and not QUOTE_PAGE.search(it["title"])
+                and it.get("tier", 3) != 4)
+
+
+def row_of(cluster, now, market=False):
+    """One news line from a cluster of the same story, with its score."""
+    lead = cluster.lead
+    it = lead.item
+    n = len(cluster.publishers)
+    age_h = max(0.0, (now - cluster.updated_at).total_seconds() / 3600)
+    score = TIER_W[lead.tier] + 1.2 * lead.materiality + 1.5 * math.log2(min(n, 3)) + 3.0 * math.exp(-age_h / 12)
+    if lead.opinion:
+        score -= 4
+    if it["title"].rstrip().endswith("?"):
+        score -= 1.5
+    if lead.label:
+        score *= 0.6
+    if market and lead.materiality == 0 and lead.tier > 1:
+        score -= 2
+    src = it["publisher"] + (f" +{n - 1}" if n > 1 else "")
+    others = [pub for key, pub in cluster.publishers.items() if key != it["publisher"].casefold()]
+    updated = _stamp(cluster.updated_at)
+    return {"title": it["title"], "url": it.get("url") or "", "date": updated,
+            "first_seen": _stamp(cluster.anchor.date), "published_at": _stamp(lead.date), "updated_at": updated,
+            "source": src, "author": src, "body": read_link(it["publisher"], it.get("url")),
+            "tag": lead.label or ("Official" if lead.tier == 1 else ""), "is_driver": bool(lead.label),
+            "event_type": lead.event, "stage": lead.stage,
+            "excerpt": "Also: " + ", ".join(others[:5]) if others else "", "tier": lead.tier,
+            "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or ""}
+
+
 def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=True):
     """Filter to the subject, cluster duplicate stories, score and order. Returns rows for the news card."""
     now = now or dt.datetime.now(dt.timezone.utc)
     cutoff = now - dt.timedelta(hours=hours)
     kept = []
     for it in items:
-        d = it.get("date")
-        if d is None or d < cutoff or d > now + dt.timedelta(hours=2):
-            continue                                 # undated or out of the window: never shown (a time on every line)
+        if not in_window(it, cutoff, now):
+            continue
         t = it["title"]
-        if not t or QUOTE_PAGE.search(t):
-            continue
         tier = it.get("tier", 3)
-        if tier == 4:
-            continue
         opinion = bool(OPINION.search(t))
         mat, kinds = materiality(t)
         text = t + " " + (it.get("summary") or "")[:200] if tier == 1 else t
@@ -879,31 +917,9 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
         kept.append(news_rank.candidate(it, hit, label, opinion, mat, kinds, subj.equity))
     rows = []
     for cluster in news_rank.clusters(kept):
-        lead = cluster.lead
-        it = lead.item
-        if mode != "monitor" and subj.market and lead.opinion:
+        if mode != "monitor" and subj.market and cluster.lead.opinion:
             continue
-        n = len(cluster.publishers)
-        age_h = max(0.0, (now - cluster.updated_at).total_seconds() / 3600)
-        score = TIER_W[lead.tier] + 1.2 * lead.materiality + 1.5 * math.log2(min(n, 3)) + 3.0 * math.exp(-age_h / 12)
-        if lead.opinion:
-            score -= 4
-        if it["title"].rstrip().endswith("?"):
-            score -= 1.5
-        if lead.label:
-            score *= 0.6
-        if subj.market and lead.materiality == 0 and lead.tier > 1:
-            score -= 2
-        src = it["publisher"] + (f" +{n - 1}" if n > 1 else "")
-        others = [pub for key, pub in cluster.publishers.items() if key != it["publisher"].casefold()]
-        updated = _stamp(cluster.updated_at)
-        rows.append({"title": it["title"], "url": it.get("url") or "", "date": updated,
-                     "first_seen": _stamp(cluster.anchor.date), "published_at": _stamp(lead.date), "updated_at": updated,
-                     "source": src, "author": src, "body": read_link(it["publisher"], it.get("url")),
-                     "tag": lead.label or ("Official" if lead.tier == 1 else ""), "is_driver": bool(lead.label),
-                     "event_type": lead.event, "stage": lead.stage,
-                     "excerpt": "Also: " + ", ".join(others[:5]) if others else "", "tier": lead.tier,
-                     "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or ""})
+        rows.append(row_of(cluster, now, subj.market))
     # Stable ties follow the deterministic cluster order, never feed completion order.
     rows.sort(key=lambda r: r["updated_at"], reverse=True)
     if mode != "monitor":
@@ -1015,4 +1031,5 @@ def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", l
     out = {"results": rows, "order": "time" if mode == "monitor" else "rank", "subject": subj.name, "sources": _sources(used, subj, rows)}
     if not rows:
         out["empty"] = f"No material news on {subj.name} in the last {win:.0f} h." if not subj.market else f"No market news in the last {win:.0f} h."
+        out["as_of_na"] = NO_HEADLINES
     return out

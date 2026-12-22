@@ -113,9 +113,10 @@ from .warm import _safe, warm, warm_status  # noqa: F401
 from .core import contract as _contract
 from .core.contract import kind_of, time_left, newest as newest_date  # noqa: F401
 
-def dispatch(name, params):
-    """Run a view and answer inside the envelope of core/contract.py (sources, as_of or as_of_na, status, notes)."""
-    fn = ROUTES.get(name)
+def dispatch(name, params, fn=None):
+    """Run a view and answer inside the envelope of core/contract.py (sources, as_of or as_of_na, status, notes).
+    fn: a private variant of the view, which no /x/ route names (server.py _run_view)."""
+    fn = fn or ROUTES.get(name)
     if fn is None:
         raise CompositeError(f"Unknown view '{name}'.", kind="input", status=404)
     why = _contract.bad_params(fn, params)
