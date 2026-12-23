@@ -67,6 +67,13 @@ zeros["indicators"]["quote"][0]["close"][-2] = zeros["indicators"]["quote"][0]["
 check(D.bare(zeros) == {}, "one that repeats the close before may be a holiday's")
 
 
+zeros = chart("^STOXX50E")
+zeros["indicators"]["quote"][0]["close"][-1] = 6173.03
+check(D.bare(zeros, {4: 6173.03}) == {}, "nor one that repeats the close put back before it")
+zeros["meta"].update(regularMarketPrice=6173.03, regularMarketTime=zeros["timestamp"][-2] + 30000)
+check(D.bare(zeros) == {}, "nor a bar newer than the quote")
+
+
 def penny(before, lost, last):
     """PLUG's answer at the prices of a stock under five cents."""
     c = chart("PLUG")
@@ -183,6 +190,8 @@ rec = rb.yahoo_quote_record(hsi, [])
 check(rec["previousClose"] == 22230.6795 and near(rec["change_percent"], 0.016320263) and near(rb.index_snapshot_row("HSI", hsi)["price_change_percent"], 1.6320263), "^HSI: +1.63%, not +2.67% from an older close")
 cheap = {"regularMarketPrice": 0.30, "regularMarketChange": 0.006, "regularMarketChangePercent": 2.040816, "regularMarketPreviousClose": 0.299, "previousClose": 0.299, "quoteType": "EQUITY"}
 check(rb.yahoo_quote_record(cheap, [])["previousClose"] == 0.294, "half a cent is no rounding for a stock at 30 cents")
+tiny = {"regularMarketPrice": 0.0001, "regularMarketChange": 0.00006, "regularMarketChangePercent": 150.0, "regularMarketPreviousClose": 0.00005, "previousClose": 0.00005, "quoteType": "EQUITY"}
+check(near(rb.yahoo_quote_record(tiny, [])["previousClose"], 0.00004), "nor a hundredth of a cent for one below it")
 coin = {"regularMarketPrice": 46910.09, "regularMarketChange": 1655.3, "regularMarketChangePercent": 3.6577542, "previousClose": 47973.51, "quoteType": "CRYPTOCURRENCY"}
 check(rb.yahoo_quote_record(coin, [])["previousClose"] == 47973.51, "a coin's change runs over 24 hours: its previous close stays")
 
@@ -200,7 +209,9 @@ for sym, q, last, before, paid, want, why in (
         ("1155.KL", KL, 9.96, 10.0, 0, True, "an exchange whose zone is not known here"), ("1155.KL", KL, 9.96, 9.9, 0, False, "but not from another close"),
         ("FPH.NZ", {**NZ, "timestamp": [1798064737 - 86400]}, 49.68, 49.45, 0, True, "New Zealand is a day ahead"),
         ("VTSAX", FUND, 174.84, 176.19, 0, True, "a fund's quote has no time: its value is that of the last bar"), ("VTSAX", FUND, 175.5, 176.19, 0, False, "or of another day"),
-        ("HOL", same, 138.981, 141.94, 0.5, True, "ex-dividend on the first session after the holiday"), ("HOL", same, 138.981, 141.94, 0, False, "without the dividend it is another close"),
+        ("HOL", same, 138.981, 141.94, 0.5, True, "ex-dividend on the first session after the holiday"), ("HOL", same, 138.981, 141.44, 0.5, False, "a dividend that hides a real change of as much"),
+        ("^NDX", {**same, "timestamp": [1798063200 - 86400]}, 138.981, 141.44, 0, False, "the evening quote of the day before in New York is no quote of this day"),
+        ("^NDX", {**same, "timestamp": [1798064159]}, 138.981, 141.44, 0, True, "this day's is"), ("HOL", same, 138.981, 141.94, 0, False, "without the dividend it is another close"),
         ("NVDA", STALE, 138.981, 141.44, 0, False, "chartPreviousClose alone proves nothing"), ("NVDA", {**same, "timestamp": [FIX["spark_1d"]["NVDA"]["timestamp"][0] - 86400]}, 138.981, 141.44, 0, False, "a quote of another day"),
         ("PENNY", {**same, "fulldayPrice": 0.0012, "fulldayChange": -0.0002, "fulldayChangePercent": -14.286}, 0.0012, 0.0010, 0, False, "a tenth of a cent is a lot under five cents")):
     check(D.counts_from(sym, q, LAST, last, before, paid) is want, f"{sym}: {why}")

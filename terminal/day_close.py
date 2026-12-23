@@ -56,6 +56,8 @@ def date_of(stamp, tz):
 def zone(symbol):
     """The time zone a symbol's sessions are dated in, None when not known here."""
     s = str(symbol or "").upper()
+    if s == "^NZ50" or s.endswith(".NZ"):         # a day ahead of most of the world's quotes
+        return ZoneInfo("Pacific/Auckland")
     if s.startswith("^"):
         name = _INDEX_ZONE.get(s)
     else:
@@ -244,16 +246,22 @@ def put_back(chart, kept=None):
     return {empty[d]: v for d, v in out.items()}, ask
 
 
-def bare(chart):
+def bare(chart, known=None):
     """{row: close} of the newest daily bars that have a close but no open, high or low (^STOXX50E on the evening of 2026-12-23: 0, 0, 0
-    and 6241.50): every reader drops such a bar, and the session with it. One that repeats the close before may be a holiday's: left out."""
+    and 6241.50): every reader drops such a bar, and the session with it. One that repeats the close before (known: {row: close} put back)
+    may be a holiday's, and one newer than the quote is no session yet: both are left out."""
     meta, out = chart.get("meta") or {}, {}
     if str(meta.get("dataGranularity") or "").lower() != "1d" or around_the_clock(meta.get("symbol"), meta.get("instrumentType") or ""):
         return out
     quote = ((chart.get("indicators") or {}).get("quote") or [{}])[0] or {}
-    closes = quote.get("close") or []
-    for i in range(max(1, len(closes) - 10), len(closes)):
-        if _pos(closes[i]) and not all(_pos((quote.get(k) or closes)[i]) for k in ("open", "high", "low")):
+    closes = list(quote.get("close") or [])
+    for i, close in (known or {}).items():
+        closes[i] = close
+    q, stamps = quoted(meta), chart.get("timestamp") or []
+    for i in range(max(1, len(closes) - 30), len(closes)):
+        if q and i < len(stamps) and date_of(stamps[i], ZoneInfo(meta["exchangeTimezoneName"])).isoformat() > q[0]:
+            break
+        if i not in (known or {}) and _pos(closes[i]) and not all(_pos((quote.get(k) or closes)[i]) for k in ("open", "high", "low")):
             before = next((c for c in reversed(closes[:i]) if _pos(c)), None)
             if before and not same(closes[i], before):
                 out[i] = closes[i]
@@ -277,7 +285,7 @@ def counts_from(symbol, answer, day, last, base, dividend=0):
     """Whether the quote of `day` (Yahoo's many-symbol answer: spark, one day) counts from the close `base`: no session lies between the two.
 
     Only the quote's own change says so; chartPreviousClose can be older. On an ex-dividend day the change counts from the close less
-    the dividend. Where the exchange's time zone is not known here, the quote may be of `day` anywhere in the world."""
+    the dividend. Where the exchange's time zone is not known here, `day` is the quote's date wherever it was between 8:00 and 19:00."""
     q, s = answer if isinstance(answer, dict) else {}, str(symbol).upper()
     price, change, percent = _pos(q.get("fulldayPrice")), _num(q.get("fulldayChange")), _num(q.get("fulldayChangePercent"))
     if price is None or change is None:
@@ -289,12 +297,13 @@ def counts_from(symbol, answer, day, last, base, dividend=0):
             return False
     else:
         tz = zone(s)
-        zones = [tz] if tz else [dt.timezone(dt.timedelta(hours=h)) for h in range(-8, 14)]
-        if day not in {date_of(stamps[-1], z).isoformat() for z in zones}:
+        at = _EPOCH + dt.timedelta(seconds=int(stamps[-1]))
+        here = [at.astimezone(tz)] if tz else [w for w in (at + dt.timedelta(hours=h) for h in range(-8, 10)) if 8 <= w.hour < 19]
+        if day not in {w.date().isoformat() for w in here}:
             return False
-        if s.endswith((".NYB", "=F")) and (_EPOCH + dt.timedelta(seconds=int(stamps[-1]))).astimezone(ZoneInfo(EXCHANGES[""][0])).hour >= 17:
+        if s.endswith((".NYB", "=F")) and at.astimezone(ZoneInfo(EXCHANGES[""][0])).hour >= 17:
             return False
-    return bool(counted and (same(counted, base) or dividend and same(counted, base - dividend)))
+    return bool(counted and same(counted, base - dividend))
 
 
 def since(before, day):
