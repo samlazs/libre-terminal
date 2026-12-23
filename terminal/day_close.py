@@ -244,6 +244,22 @@ def put_back(chart, kept=None):
     return {empty[d]: v for d, v in out.items()}, ask
 
 
+def bare(chart):
+    """{row: close} of the newest daily bars that have a close but no open, high or low (^STOXX50E on the evening of 2026-12-23: 0, 0, 0
+    and 6241.50): every reader drops such a bar, and the session with it. One that repeats the close before may be a holiday's: left out."""
+    meta, out = chart.get("meta") or {}, {}
+    if str(meta.get("dataGranularity") or "").lower() != "1d" or around_the_clock(meta.get("symbol"), meta.get("instrumentType") or ""):
+        return out
+    quote = ((chart.get("indicators") or {}).get("quote") or [{}])[0] or {}
+    closes = quote.get("close") or []
+    for i in range(max(1, len(closes) - 10), len(closes)):
+        if _pos(closes[i]) and not all(_pos((quote.get(k) or closes)[i]) for k in ("open", "high", "low")):
+            before = next((c for c in reversed(closes[:i]) if _pos(c)), None)
+            if before and not same(closes[i], before):
+                out[i] = closes[i]
+    return out
+
+
 def agrees(ask, answer):
     """Whether the hourly prices of the day (spark, 5 days) show that it traded and closed where the quote says."""
     q, tz = answer if isinstance(answer, dict) else {}, ZoneInfo(ask.zone)

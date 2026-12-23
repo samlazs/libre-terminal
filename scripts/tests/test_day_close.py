@@ -60,6 +60,13 @@ check(flat and flat.limit == 0 and D.agrees(flat, FIX["hourly"]["DWAW"]) and not
 fund = asked("VTSAX")
 check(list(fund[0].values()) == [174.84] and chart("VTSAX")["timestamp"][next(iter(fund[0]))] == chart("VTSAX")["timestamp"][-2] and fund[1] is None, "a fund's value published on the morning of the 23rd is that of the 22nd")
 
+zeros = chart("^STOXX50E")              # in the evening Yahoo gave the day's bar as 0, 0, 0 and its close of 6241.50: read as no bar at all
+check(D.bare(zeros) == {5: 6241.5} and D.bare(chart("NVDA")) == {} and D.bare(chart("EURUSD=X")) == {}, "a bar with a close and nothing else is still a session")
+zeros["indicators"]["quote"][0]["close"][-1] = zeros["indicators"]["quote"][0]["close"][-3]
+zeros["indicators"]["quote"][0]["close"][-2] = zeros["indicators"]["quote"][0]["close"][-3]
+check(D.bare(zeros) == {}, "one that repeats the close before may be a holiday's")
+
+
 def penny(before, lost, last):
     """PLUG's answer at the prices of a stock under five cents."""
     c = chart("PLUG")
@@ -156,6 +163,9 @@ try:
     check(all(pd.isna(row[k]) for k in ("open", "high", "low", "volume")) and pd.notna(frame[(frame["symbol"] == "NVDA") & (frame["date"] == LAST)].iloc[0]["open"]), "its open, high, low and volume stay unknown")
     yh.yf_download("NVDA,SPY,STX,SAP.DE,^HSI", interval="1d")
     check(len(requests) == 1, "asked again: nothing to ask, the closes are kept and the refusal remembered")
+    zero = yh.yf_download("^STOXX50E", interval="1d")
+    check(zero["date"].iloc[-1] == LAST and zero["close"].iloc[-1] == 6241.5 and pd.isna(zero["open"].iloc[-1]), "a bar without an open is kept, its open unknown")
+    requests[:] = requests[:1]
     single = yfu.parse_quotes(chart("PLUG"))          # the TradingView chart reads a ticker on its own
     check(len(requests) == 2 and float(single["Close"].iloc[-2]) == 1.09 and float(single["Adj Close"].iloc[-2]) == 1.09, "a ticker read on its own is checked at once")
     fix.get = lambda symbols: 1 / 0

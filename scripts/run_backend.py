@@ -4677,6 +4677,7 @@ class MissingSessions:
             rows = {**rows, ask.row: ask.close}
             if waiting is not None:
                 waiting.append(ask)
+        rows = {**day_close.bare(data), **rows}
         if not rows:
             with self.lock:
                 self.filled.pop(str((data.get("meta") or {}).get("symbol")).upper(), None)
@@ -4692,7 +4693,7 @@ class MissingSessions:
                     fields[k][i] = close
                 fields["volume"][i] = 0
                 flat.add(i)
-            if adjusted:                        # as the bar after it: no distribution is known between the two
+            if adjusted and not _yf_finite_pos(adjusted[i]):        # as the bar after it: no distribution is known between the two
                 near = next((j for j in [*range(i + 1, len(adjusted)), *range(i - 1, -1, -1)] if _yf_finite_pos(adjusted[j]) and _yf_finite_pos(quote["close"][j])), None)
                 adjusted[i] = close * adjusted[near] / quote["close"][near] if near is not None else close
         indicators = {**data["indicators"], "quote": [{**quote, **fields}]}
