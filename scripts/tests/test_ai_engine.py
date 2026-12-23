@@ -1045,6 +1045,7 @@ def codex_argv(mode):
     return [sys.executable, str(CODEX), mode, str(CODEX.with_suffix("." + mode)), *codex_args]
 
 
+service.probe.row = lambda *_a, **_k: {}               # no installed tool is started here (its probe: test_ai_tools.py)
 codex_events, codex_logs = [], []
 fake_turn = SimpleNamespace(id="codex-test", token=TOKEN, port=port, cancel=threading.Event(), procs=[])
 with patch.object(acp_client, "build_command", return_value=codex_argv("normal")), patch.object(acp_client, "program", return_value=(["codex"], None)), \

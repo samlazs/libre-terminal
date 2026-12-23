@@ -519,6 +519,8 @@ def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict
             notices.append(text)
             emit("notice", {"message": text})
             audit("turn_notice", turn=turn.id, message=text)
+    if not CLI_WHICH and cli_id in providers.CLIS:
+        probe.row(cli_id, any_age=True)                  # after a restart or an update: which copy answers, and its levels
     if cli_id == "claude" and probe.effort_gap(cli_id, model, effort):       # Claude Code lowers a level without a word
         notice(acp_client.effort_notice(effort))
     try:

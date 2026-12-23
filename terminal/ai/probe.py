@@ -28,16 +28,19 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import local_paths
 
 from . import acp_client, discover, providers
 
-TIMEOUT = 20.0
-TTL_READY = 600.0            # a new model of a ready tool shows up within this time, or at once with "Check again"
+TIMEOUT = 20.0               # for one tool with all its copies
+NEXT_COPY = 5.0              # a copy that has not answered by then does not hold up the next one
+ANSWER = 8.0                 # the page is answered after this; a slower tool follows on the next look
+TTL_READY = 60.0             # a sign-out or a new model shows the next time the page is opened
 TTL_OTHER = 8.0              # anything else is asked again on every look: the person is fixing it now
+TTL_FAILED = 60.0            # a tool that hangs is not started over and over
 TTL_SESSION = 6 * 3600.0     # gemini: its list needs a session, which the tool may keep in its history
 MAX_MODELS = 400
 RANK = {"ready": 0, "signed_out": 1, "too_old": 2, "failed": 3}
@@ -85,28 +88,37 @@ def _workdir() -> Path:
     return acp_client.prepare_workdir("probe-" + os.urandom(4).hex())
 
 
+_NO_NODE = re.compile(r"env: .{0,3}node|node: (command )?not found|exec: node", re.I)
+
+
+def _late() -> ProbeError:
+    return ProbeError("failed", "It did not answer in time. Start it once in a terminal window to see why.")
+
+
 def _why(text: str, code) -> ProbeError:
     """The state that an unexpected end means. The tool's words are read here and never passed on."""
     if _OLD.search(text):
         return ProbeError("too_old")
     if _AUTH.search(text):
         return ProbeError("signed_out")
+    if _NO_NODE.search(text):
+        return ProbeError("failed", discover.REFUSED["no node"])
     if _HALF.search(text):
         return ProbeError("failed", "Its installation is incomplete (a package manager may have skipped a step). Install it again.")
     return ProbeError("failed", f"It stopped at once (code {code}). Start it once in a terminal window to see why.")
 
 
-def _run(argv: list, env: dict, timeout: float = TIMEOUT) -> tuple[int, str, str]:
-    """(exit code, stdout, stderr) of one short command. The whole process tree ends with the time limit."""
+def _run(argv: list, env: dict, until: float) -> tuple[int, str, str]:
+    """(exit code, stdout, stderr) of one short command. The whole process tree ends at `until` (time.monotonic)."""
     cwd = _workdir()
     try:
         p = acp_client.spawn(discover.check_args(argv), env, cwd)
         try:
             p.stdin.close()
             p.stdin = None
-            out, err = p.communicate(timeout=timeout)
+            out, err = p.communicate(timeout=max(0.1, until - time.monotonic()))
         except subprocess.TimeoutExpired:
-            raise ProbeError("failed", f"It did not answer within {int(timeout)} seconds.") from None
+            raise _late() from None
         finally:
             acp_client.kill_tree(p)
         return p.returncode, out[:400_000].decode("utf-8", "replace"), err[:20_000].decode("utf-8", "replace")
@@ -118,20 +130,19 @@ def _run(argv: list, env: dict, timeout: float = TIMEOUT) -> tuple[int, str, str
         acp_client.cleanup_workdir(cwd)
 
 
-def _talk(argv: list, env: dict, first: list, step, timeout: float = TIMEOUT):
+def _talk(argv: list, env: dict, first: list, step, until: float):
     """A JSON-lines conversation: `first` is sent, then step(message, send) sees every message until it answers a value."""
     cwd = _workdir()
     p = None
     try:
         p = acp_client._Proc(discover.check_args(argv), env, cwd)
-        deadline = time.monotonic() + timeout
         for m in first:
             p.send(m)
         noise: list = []
         while True:
-            what, line = p.next_line(None, deadline)
+            what, line = p.next_line(None, until)
             if what == "timeout":
-                raise ProbeError("failed", f"It did not answer within {int(timeout)} seconds.")
+                raise _late()
             if what != "line":
                 p.proc.wait(timeout=5)
                 time.sleep(0.1)                         # the reader thread of stderr
@@ -254,7 +265,13 @@ def parse_acp(res: dict) -> list:
 
 
 # ------------------------------------------------------------------ one probe per tool: the models, or ProbeError
-def _claude(start: list, env: dict) -> tuple[str, list]:
+_AUTH_SINCE = (2, 1, 41)          # `claude auth` exists since then (the vendor's changelog)
+
+
+def _claude(start: list, env: dict, until: float) -> tuple[str, list]:
+    # The version comes first: an older one has no `auth` command and would take the word for a question to the model
+    version = version_of(_run([*start, "--version"], env, until)[1])
+    has_auth = tuple(int(n) for n in re.findall(r"\d+", version)[:3]) >= _AUTH_SINCE
     argv = [*start, "-p", "--input-format", "stream-json", *acp_client.CLAUDE_FLAGS, "--tools", "", *acp_client.CLAUDE_LIMITS]
     info: dict = {}
 
@@ -264,23 +281,22 @@ def _claude(start: list, env: dict) -> tuple[str, list]:
             info.update(r.get("response") if isinstance(r.get("response"), dict) else {})
             return True
         return None
-    with ThreadPoolExecutor(2) as pool:
-        auth = pool.submit(_run, [*start, "auth", "status"], env)
-        _talk(argv, env, [{"type": "control_request", "request_id": "1", "request": {"subtype": "initialize"}}], step)
+    with ThreadPoolExecutor(1) as pool:
+        auth = pool.submit(_run, [*start, "auth", "status"], env, until) if has_auth else None
+        _talk(argv, env, [{"type": "control_request", "request_id": "1", "request": {"subtype": "initialize"}}], step, until)
         try:
-            _, out, _ = auth.result()
-            signed = json.loads(out).get("loggedIn")
+            signed = json.loads(auth.result()[1]).get("loggedIn") if auth else None
         except (ProbeError, ValueError, AttributeError):
             signed = None
-    if signed is None:                                   # a version without `auth status`: the account of the answer above
+    if signed is None:                                   # the account of the answer above
         acc = info.get("account") if isinstance(info.get("account"), dict) else {}
         signed = bool(acc) and acc.get("tokenSource") != "none"
     if not signed:
-        raise ProbeError("signed_out")
-    return version_of(str(info.get("claude_code_version") or "")), parse_claude(info.get("models"))
+        raise ProbeError("signed_out" if has_auth else "too_old")        # its sign-in command came with the later version
+    return version, parse_claude(info.get("models"))
 
 
-def _codex(start: list, env: dict) -> tuple[str, list]:
+def _codex(start: list, env: dict, until: float) -> tuple[str, list]:
     got: dict = {"models": []}
 
     def step(msg, send):
@@ -305,30 +321,30 @@ def _codex(start: list, env: dict) -> tuple[str, list]:
                 got["done"] = True
         return True if got.get("done") and "account" in got else None
     _talk([*start, *providers.CLIS["codex"]["args"]], env, [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-        "clientInfo": {"name": "libre-terminal", "version": "1"}, "capabilities": {"experimentalApi": True}}}], step)
+        "clientInfo": {"name": "libre-terminal", "version": "1"}, "capabilities": {"experimentalApi": True}}}], step, until)
     acc = got["account"]
     if acc.get("account") is None and acc.get("requiresOpenaiAuth"):
         raise ProbeError("signed_out")
     return got.get("version") or "", parse_codex(got["models"])
 
 
-def _agy(start: list, env: dict) -> tuple[str, list]:
+def _agy(start: list, env: dict, until: float) -> tuple[str, list]:
     with ThreadPoolExecutor(2) as pool:
-        helps = pool.submit(_run, [*start, "acp", "--help"], env)
-        code, out, err = _run([*start, "login", "--status"], env)
+        helps = pool.submit(_run, [*start, "acp", "--help"], env, until)
+        code, out, err = _run([*start, "login", "--status"], env, until)
         h_code, h_out, h_err = helps.result()
     if not all(a.split("=")[0].lstrip("-") in h_out + h_err for a in providers.CLIS["agy"]["args"]):
         raise _why(h_out + h_err, h_code) if h_code else ProbeError("too_old")
     if code and not _OLD.search(out + err):
         raise ProbeError("signed_out") if code == 1 else _why(out + err, code)
-    code, out, err = _run([*start, "models"], env)
+    code, out, err = _run([*start, "models"], env, until)
     models = parse_agy(out)
     if not models and (code or _AUTH.search(out + err)):
         raise _why(out + err, code)
     return "", models
 
 
-def _acp(start: list, env: dict, cli: str) -> tuple[str, list]:
+def _acp(start: list, env: dict, until: float, cli: str) -> tuple[str, list]:
     got: dict = {}
 
     def step(msg, send):
@@ -351,33 +367,34 @@ def _acp(start: list, env: dict, cli: str) -> tuple[str, list]:
     acp_client.workdir().mkdir(parents=True, exist_ok=True)
     _talk([*start, *providers.CLIS[cli]["args"]], env, [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": acp_client.ACP_PROTOCOL, "clientCapabilities": acp_client.CLIENT_CAPABILITIES,
-        "clientInfo": {"name": "libre-terminal", "version": "1"}}}], step)
+        "clientInfo": {"name": "libre-terminal", "version": "1"}}}], step, until)
     return got.get("version") or "", got["models"]
 
 
-def _opencode(start: list, env: dict) -> tuple[str, list]:
+def _opencode(start: list, env: dict, until: float) -> tuple[str, list]:
     try:
-        code, out, _ = _run([*start, "models"], env)
+        code, out, _ = _run([*start, "models"], env, until)
     except ProbeError:
         code, out = 1, ""
     models = _rows(_model(x.strip()) for x in out.splitlines() if re.fullmatch(r"\s*[\w.-]+/\S+\s*", x)) if code == 0 else []
     if models:
         return "", models
-    ver, models = _acp(start, env, "opencode")
+    ver, models = _acp(start, env, until, "opencode")
     if not models:
         raise ProbeError("signed_out")
     return ver, models
 
 
-def _ask(cli: str, found) -> tuple[str, list]:
+def _ask(cli: str, found, until: float | None = None) -> tuple[str, list]:
     """(version, models) of one copy; ProbeError with .version set when it is not ready."""
+    until = until or time.monotonic() + TIMEOUT
     env = discover.child_env(acp_client.clean_env(), found)
     start = list(found.argv)
     with ThreadPoolExecutor(1) as pool:
-        ver = pool.submit(_run, [*start, "--version"], env)
+        ver = pool.submit(_run, [*start, "--version"], env, until)
         try:
             v, models = {"claude": _claude, "codex": _codex, "agy": _agy, "opencode": _opencode}.get(
-                cli, lambda s, e: _acp(s, e, cli))(start, env)
+                cli, lambda s, e, u: _acp(s, e, u, cli))(start, env, until)
             err = None
         except ProbeError as e:
             v, models, err = "", [], e
@@ -393,10 +410,14 @@ def _ask(cli: str, found) -> tuple[str, list]:
 
 # ------------------------------------------------------------------ the row of one tool
 def _command(cli: str, words: list, found=None) -> str:
-    """The command as the person would type it, with the program's place when only its template is needed to name it."""
+    """The command as the person would type it. On macOS and Linux with its place where that is a known one, written from
+    ~ (a copy inside an app, an extension or nvm is not on every PATH); a folder of the person's own is never named."""
     exe = providers.CLIS[cli]["exe"]
-    if found is not None and found.how in ("installer", "app", "homebrew", "system") and found.name.startswith(("~/", "/")):
-        exe = f"{found.name}/{exe}"
+    if found is not None and found.name.startswith(("~/", "/")):
+        at, home = found.path.as_posix(), Path.home().as_posix()
+        at = "~" + at[len(home):] if at.startswith(home + "/") else at
+        if at.startswith(found.name + "/"):
+            exe = at.replace(" ", "\\ ")
     return " ".join([exe, *words])
 
 
@@ -435,16 +456,27 @@ def next_step(cli: str, state: str, found=None, detail: str = "") -> dict:
 
 def _probe(cli: str, founds: list) -> tuple[dict, object]:
     """(row, the Found it describes). The best copy wins: an old one on the PATH does not hide a good one elsewhere."""
-    best = None
-    for f in [f for f in founds if f.argv][:4]:
-        try:
-            version, models = _ask(cli, f)
-            best = (0, "ready", "", version, models, f)
-            break
-        except ProbeError as e:
-            cand = (RANK.get(e.state, 3), e.state, e.detail, getattr(e, "version", ""), [], f)
-            if best is None or cand[0] < best[0]:
-                best = cand
+    until, best = time.monotonic() + TIMEOUT, None
+    todo, running = [f for f in founds if f.argv][:4], {}
+    pool = ThreadPoolExecutor(4)
+    try:
+        while todo or running:
+            if todo:
+                f = todo.pop(0)
+                running[pool.submit(_ask, cli, f, until)] = f
+            ended, _ = wait(running, timeout=NEXT_COPY if todo else None, return_when=FIRST_COMPLETED)
+            for t in ended:
+                f = running.pop(t)
+                try:
+                    cand = (0, "ready", "", *t.result(), f)
+                except ProbeError as e:
+                    cand = (RANK.get(e.state, 3), e.state, e.detail, getattr(e, "version", ""), [], f)
+                if best is None or cand[0] < best[0]:
+                    best = cand
+            if best and best[0] == 0:
+                break
+    finally:
+        pool.shutdown(wait=False)                        # a copy that hangs is ended by its own time limit
     if best:
         _, state, detail, version, models, f = best
     else:
@@ -470,17 +502,19 @@ def _base(cli: str) -> dict:
     return {"id": cli, "label": spec["label"], "command": spec["exe"], "note": spec["note"]}
 
 
-def row(cli: str, *, force: bool = False) -> dict:
+def row(cli: str, *, force: bool = False, any_age: bool = False) -> dict:
     """The state of one tool. Looking for the program is always done anew; asking it is remembered for a short time, and
-    asked again as soon as the program found is another one or was updated."""
+    asked again as soon as the program found is another one or was updated. any_age: a ready answer keeps while the
+    programs stay the same (before a turn)."""
     with _locks[cli]:
         manual = discover.manual_paths().get(cli)
         founds = discover.find(cli, manual=manual)
         sig = (manual, tuple((f.signature, f.refused, f.app) for f in founds))
         hit = _cache.get(cli)
         if hit and not force and hit["sig"] == sig:
-            ttl = (TTL_SESSION if cli == "gemini" else TTL_READY) if hit["row"]["state"] == "ready" else TTL_OTHER
-            if time.monotonic() - hit["at"] < ttl:
+            state = hit["row"]["state"]
+            ttl = (TTL_SESSION if cli == "gemini" else TTL_READY) if state == "ready" else TTL_FAILED if state == "failed" else TTL_OTHER
+            if state == "ready" and any_age or time.monotonic() - hit["at"] < ttl:
                 return hit["row"]
         got, found = _probe(cli, founds)
         discover.choose(cli, found)
@@ -488,27 +522,48 @@ def row(cli: str, *, force: bool = False) -> dict:
              "manual": bool(manual), "checked": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         if manual and not Path(manual).is_file():
             r["manual_gone"] = True
-        _cache[cli] = {"sig": sig, "at": time.monotonic(), "row": r, "founds": founds}
+        _cache[cli] = {"sig": sig, "at": time.monotonic(), "row": r}
         return r
 
 
+_asking: dict = {}
+_asking_lock = threading.Lock()
+
+
+def _start(cli: str, force: bool) -> Future:
+    """The running question to this tool, or a new one: a slow tool is never asked twice at once."""
+    with _asking_lock:
+        f = _asking.get(cli)
+        if f is None or f.done():
+            f = _asking[cli] = Future()
+
+            def work(f=f):
+                try:
+                    f.set_result(row(cli, force=force))
+                except BaseException as e:  # noqa: BLE001  (handed to the caller)
+                    f.set_exception(e)
+            threading.Thread(target=work, daemon=True, name=f"ai-probe-{cli}").start()
+        return f
+
+
 def rows(*, force: bool = False) -> list:
-    """Every tool, asked side by side."""
-    with ThreadPoolExecutor(len(providers.CLIS)) as pool:
-        return list(pool.map(lambda c: row(c, force=force), providers.CLIS))
+    """Every tool, asked side by side. One that needs longer than ANSWER is given as it was known, marked `pending`."""
+    asked = {c: _start(c, force) for c in providers.CLIS}
+    wait(asked.values(), timeout=ANSWER)
+    return [f.result() if f.done() else {**_known(c), "pending": True} for c, f in asked.items()]
+
+
+def _known(cli: str) -> dict:
+    hit = _cache.get(cli)
+    if hit:
+        return hit["row"]
+    found = next((f for f in discover.find(cli, manual=discover.manual_paths().get(cli), ask_npm=False) if f.argv), None)
+    return {**_base(cli), "state": "checking", "available": found is not None, "version": "", "models": [], "next": {}, "where": _where(found)}
 
 
 def known_rows() -> list:
     """What is known without starting any program: the last states, else whether a program was found ("checking")."""
-    out = []
-    for cli in providers.CLIS:
-        hit = _cache.get(cli)
-        if hit:
-            out.append(hit["row"])
-        else:
-            found = next((f for f in discover.find(cli, manual=discover.manual_paths().get(cli), ask_npm=False) if f.argv), None)
-            out.append({**_base(cli), "state": "checking", "available": found is not None, "version": "", "models": [], "next": {}, "where": _where(found)})
-    return out
+    return [_known(c) for c in providers.CLIS]
 
 
 def forget(cli: str | None = None) -> None:
@@ -566,6 +621,9 @@ def open_window(cli: str, action: str) -> dict:
         raise ValueError("A window was opened a moment ago.")
     env = discover.child_env(acp_client.clean_env())
     if action == "signin":
+        state = row(cli)["state"]                        # an older program could take the words for a question
+        if state != "signed_out":
+            raise ValueError("It is signed in already." if state == "ready" else "It cannot be signed in now. Check again.")
         found = discover.launch(cli)
         if found is None:
             raise ValueError("The program is not there any more. Check again.")
@@ -625,6 +683,8 @@ def report(host=None) -> str:
     for cli, spec in providers.CLIS.items():
         r = (_cache.get(cli) or {}).get("row") or {"state": "checking", "version": "", "models": []}
         founds = discover.find(cli, host, manual=manual.get(cli))
+        if any(f.how == "manual" for f in founds):
+            founds += discover.find(cli, host)           # the other copies, which are not used while one is chosen
         n = len(r["models"])
         out.append(f"{spec['label']}: {STATE_WORD[r['state']]}" + (f", version {r['version']}" if r["version"] else "") + (f", lists {n} models" if n else ""))
         for f in founds:

@@ -218,6 +218,17 @@ def load_config(path: Path | None = None) -> dict:
         return _defaults()
     if not isinstance(raw, dict):
         return _defaults()
+    cfg = _load(raw)
+    if "saved_models" not in raw:                        # saved by an older version: one model per kind of provider
+        for mode in MODES:
+            key = provider_key({**cfg, "mode": mode})
+            kept = {f: cfg[f] for f in _model_fields(key)}
+            if any(kept.values()):
+                cfg["saved_models"][key] = kept
+    return cfg
+
+
+def _load(raw: dict) -> dict:
     known = {k: v for k, v in raw.items() if k in DEFAULTS}
     # Only saved settings may use the retired adapter id. Validation also deduplicates the allowlist.
     if known.get("cli") == "codex-acp":

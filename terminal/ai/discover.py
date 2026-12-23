@@ -376,7 +376,7 @@ def _unix_places(cli: str, host: Host, env: dict) -> list[Place]:
         add("app", "/Applications/Codex.app/Contents/Resources", host.sys_dir("/Applications") / tail, home / "Applications" / tail)
     if cli == "claude":
         base = home / "Library" / "Application Support" if mac else home / ".config"
-        add("app", "Claude desktop app", *_claude_app_dirs(base, "claude.app/Contents/MacOS" if mac else ""))
+        add("app", "~/Library/Application Support/Claude/claude-code" if mac else "~/.config/Claude/claude-code", *_claude_app_dirs(base, "claude.app/Contents/MacOS" if mac else ""))
     out += _extension_places(cli, host, "~/")
     if cli == "agy":
         add("T3 Code", "~/.t3/tools", *_t3_agy_dirs(host))
@@ -579,7 +579,7 @@ def _unix_writable_by_others(p: Path, st) -> bool:
         return True
     if mode & 0o002 and not mode & 0o1000:
         return True
-    if mode & 0o020 and st.st_gid != 0 and not managed:
+    if mode & 0o020 and not mode & 0o1000 and st.st_gid != 0 and not managed:       # sticky (/nix/store): nobody replaces another's file
         try:
             import grp  # noqa: PLC0415
             import pwd  # noqa: PLC0415
@@ -600,7 +600,10 @@ def writable_by_others(path: Path, besides=frozenset()) -> bool:
         for i, d in enumerate((p, *p.parents)):
             try:
                 if IS_WIN:
-                    if _win_writable_by_others(str(d), _FILE_WRITE if i == 0 else _DIR_WRITE if i == 1 else _ABOVE_WRITE, besides):
+                    mask = _FILE_WRITE if i == 0 else _DIR_WRITE if i == 1 else _ABOVE_WRITE
+                    if d == d.parent:
+                        mask &= ~0x10000                 # the top of a drive cannot be deleted or renamed
+                    if _win_writable_by_others(str(d), mask, besides):
                         return True
                 elif _unix_writable_by_others(d, os.stat(d)):
                     return True
@@ -687,13 +690,17 @@ def _node(host: Host, how: str, near: Path) -> Path | None:
 def _open(cli: str, place: Place, path: Path, host: Host) -> Found:
     """The Found for one existing file: unwrapped, checked, with the command that starts it."""
     f = Found(place.how, place.name, path)
+    how = place.how
+    if how == "manual":                                  # Homebrew's and nvm's own folders are git checkouts, not projects
+        known = (p.how for p in places(cli, host) if p.how not in ("PATH", "new PATH") and _norm(p.dir) == _norm(path.parent))
+        how = next(known, how)
     if _desktop_launcher(cli, path, host):
         f.app = True
         return f
     # A linked folder (nvm-windows, the Codex installer) is followed first: what runs is the real file, and that is checked
     target = _real(path.parent) / path.name if host.win else path
-    if refusal(place.how, target, host) or project_folder(path.parent, host) and place.how in ("PATH", "new PATH", "manual"):
-        f.refused = refusal(place.how, target, host) or "project"
+    f.refused = refusal(how, target, host) or ("project" if how in ("PATH", "new PATH", "manual") and project_folder(path.parent, host) else None)
+    if f.refused:
         return f
     if host.win:
         for _ in range(3):
@@ -708,7 +715,7 @@ def _open(cli: str, place: Place, path: Path, host: Host) -> Found:
                 return f
             target = nxt
         if target.suffix.lower() in _SCRIPT:
-            node = _node(host, place.how, path.parent)
+            node = _node(host, how, path.parent)
             if node is None:
                 f.refused = "no node"
             else:
@@ -758,7 +765,8 @@ def _ask_npm(node: Path, npm_cli: Path) -> str | None:
 
 # ------------------------------------------------------------------ finding a tool
 def find(cli: str, host: Host | None = None, *, manual: str | None = None, ask_npm: bool = True) -> list[Found]:
-    """Every copy of the tool, best place first, each once. `manual` is the path the person gave."""
+    """Every copy of the tool, best place first, each once. `manual`, the path the person gave, is the only one while the
+    program is there: what the page describes and what a turn starts is the person's choice, never another copy."""
     if cli not in TOOLS:
         return []
     host = host or Host()
@@ -779,6 +787,7 @@ def find(cli: str, host: Host | None = None, *, manual: str | None = None, ask_n
 
     if manual and _is_program(Path(manual), host):
         keep(Place("manual", "your choice", Path(manual).parent), Path(manual))
+        return out
     for place in places(cli, host):
         look(place)
     if ask_npm and not any(f.argv for f in out):
@@ -888,6 +897,8 @@ def check_manual(cli: str, text: str, host: Host | None = None) -> Found:
         if inside is None:
             raise ValueError(f"There is no {wanted} in that folder.")
         p = inside
+    elif host.win and p.name.lower() == cli:             # `where` also lists npm's script for other shells: its .cmd is beside it
+        p = next((p.parent / n for n in names if (p.parent / n).is_file()), p)
     if not p.is_file():
         raise ValueError("There is no file at that path.")
     if (p.name.lower() if host.win else p.name) not in names:
@@ -919,7 +930,7 @@ def launch(cli: str, host: Host | None = None) -> Found | None:
     host = host or Host()
     manual = manual_paths().get(cli)
     sig, hit = _chosen.get(cli) or (None, None)
-    if hit is not None and hit.signature == sig and (not manual or hit.how == "manual" or not Path(manual).is_file()):
+    if hit is not None and hit.signature == sig and (hit.how == "manual") == bool(manual and _is_program(Path(manual), host)):
         again = _open(cli, Place(hit.how, hit.name, hit.path.parent), hit.path, host) if hit.path.is_file() else None
         if again is not None and again.argv == hit.argv:
             return again

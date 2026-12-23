@@ -217,6 +217,27 @@ put(h.root / "etc/paths.d/60-tools", "/opt/tools/bin\n")
 exe = put(h.root / "opt/tools/bin/codex")
 check(only("codex", h) and Path(only("codex", h).argv[0]) == exe, "macOS: the folders of /etc/paths.d count, though an app started from the Dock lacks them")
 
+# by hand: folders that are git checkouts themselves (Homebrew, nvm)
+h = unix("brew", "darwin")
+for rel in ("root/opt/homebrew/bin/claude", "home/.nvm/versions/node/v22.1.0/bin/claude"):
+    exe = put(h.home.parent / rel)
+for d in (h.root / "opt/homebrew", h.home / ".nvm"):
+    (d / ".git").mkdir()
+    exe = next(d.rglob("claude"))
+    check(discover.check_manual("claude", str(exe), h).argv == [str(exe)], f"by hand: a program in {d.name} is no project file")
+mine = put(h.home / "code/x/claude")
+(h.home / "code/.git").mkdir()
+try:
+    discover.check_manual("claude", str(mine), h)
+    check(False, "by hand: a program inside a project is refused")
+except ValueError as e:
+    check("project" in str(e), "by hand: a program inside a project is refused")
+ext = discover.Found("nvm", "~/.nvm", Path.home() / ".nvm/versions/node/v22.1.0/bin/codex")
+check(probe._command("codex", ["login"], ext) == "~/.nvm/versions/node/v22.1.0/bin/codex login"
+      and probe._command("codex", ["login"], discover.Found("nvm", "NVM_DIR", Path.home() / "Clients/codex")) == "codex login",
+      "a copy that is on no PATH is named with its place, a folder of the person's own never is")
+check(probe._why("env: node: No such file or directory", 127).detail == discover.REFUSED["no node"], "a script without Node.js says that Node.js is missing")
+
 # ---- never from a project, the current folder, or a place others can change
 h = windows("project", path=["code/site/node_modules/.bin", "repo/tools", "here"], cwd=None)
 h.cwd = h.home / "here"
@@ -283,6 +304,7 @@ with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
 if mode == "hang": time.sleep(60)
 if mode == "half": die("Error: claude native binary not installed.", 1)
 if mode == "crash": die("boom at C:\\Users\\someone\\secret", 3)
+if args == ["--version"] and mode == "ancient": print("2.0.76 (Claude Code)"); sys.exit(0)
 if args == ["--version"]: print("2.1.357 (Claude Code)" if cli == "claude" else cli + "-cli 0.180.0"); sys.exit(0)
 MAIL = "person@example.com"
 if cli == "claude":
@@ -293,7 +315,7 @@ if cli == "claude":
     w({"type": "system", "subtype": "hello"})
     names = [("default", "Default (recommended)", "claude-opus-9"), ("opus", "Opus 9", "claude-opus-9"), ("bad name;", "x", "x")]
     if os.path.exists(os.environ["FAKE_LOG"] + ".new"): names.append(("claude-brandnew-1", "Brandnew 1", None))
-    w({"type": "control_response", "response": {"subtype": "success", "request_id": "1", "response": {"account": {"email": MAIL}, "models": [
+    w({"type": "control_response", "response": {"subtype": "success", "request_id": "1", "response": {"account": {"tokenSource": "none"} if mode == "ancient" else {"email": MAIL}, "models": [
         {"value": v, "displayName": n, "resolvedModel": r, "description": "d", "supportsEffort": True, "supportedEffortLevels": ["low", "high"]} for v, n, r in names]}}})
     time.sleep(30)
 if cli == "codex":
@@ -353,6 +375,10 @@ check("incomplete" in look("claude", fake("claude", "half"))["next"]["text"], "a
 r = look("claude", fake("claude"))
 check([(m["id"], m["efforts"], m["default"]) for m in r["models"]] == [("default", ["low", "high"], True), ("opus", ["low", "high"], False)],
       "claude: aliases, levels and default from the tool; a name that could not be an argument is left out")
+LOG.write_text("", encoding="utf-8")
+r = look("claude", fake("claude", "ancient"))
+check(r["state"] == "too_old" and not any("auth" in json.loads(x)["args"] for x in LOG.read_text(encoding="utf-8").splitlines()),
+      "claude: a version without `auth` never gets that word, which it would take for a question to the model")
 r = look("codex", fake("codex"))
 check([(m["id"], m["efforts"]) for m in r["models"]] == [("gpt-9", ["low", "brandnewlevel"]), ("gpt-9-mini", [])],
       "codex: all pages of model/list, no hidden model, a new level appears by itself, helper-agent levels are left out")
@@ -366,10 +392,32 @@ check("person@example.com" not in json.dumps(probe.rows.__doc__) + json.dumps([v
 with patch.object(probe, "TIMEOUT", 1.0):
     t = time.monotonic()
     try:
-        probe._run([sys.executable, str(FAKE), "claude", "hang"], dict(os.environ), 1.0)
+        probe._run([sys.executable, str(FAKE), "claude", "hang"], dict(os.environ), t + 1.0)
         check(False, "a tool that hangs is ended")
     except probe.ProbeError as e:
         check(e.state == "failed" and time.monotonic() - t < 15, "a tool that hangs is ended")
+
+with patch.object(probe, "TIMEOUT", 4.0), patch.object(probe, "NEXT_COPY", 0.3):
+    t = time.monotonic()
+    r = look("claude", fake("claude", "hang"), fake("claude", "ok", "installer"))
+    check(r["state"] == "ready" and time.monotonic() - t < 4, "a copy that hangs does not hold up the good one behind it")
+    t = time.monotonic()
+    r = look("opencode", fake("opencode", "hang"), fake("opencode", "hang", "installer"))
+    check(r["state"] == "failed" and time.monotonic() - t < 12, f"two hanging copies share one time limit ({time.monotonic() - t:.1f} s)")
+probe.forget()
+with patch.object(discover, "find", side_effect=lambda cli, *a, **k: [fake(cli, "hang" if cli == "agy" else "ok")]), \
+        patch.object(probe, "ANSWER", 3.0), patch.object(probe, "TIMEOUT", 5.5):
+    t = time.monotonic()
+    got = {r["id"]: r for r in probe.rows()}
+    check(time.monotonic() - t < 5.5 and got["agy"].get("pending") and got["agy"]["state"] == "checking" and got["claude"]["state"] == "ready",
+          "one tool that hangs does not hold up the answer about the others")
+    first = probe._asking["agy"]
+    probe.rows(force=False)
+    check(probe._asking["agy"] is first or first.done(), "and it is not asked a second time meanwhile")
+    first.result(timeout=20)
+    got = {r["id"]: r for r in probe.rows()}
+    check(got["agy"]["state"] == "failed" and "pending" not in got["agy"], "its own state follows on the next look")
+probe.forget()
 
 # ---- states without a usable program
 check(look("agy", app=True)["state"] == "app_only" and "app cannot answer" in probe._cache["agy"]["row"]["next"]["text"], "only the desktop app: said so, with what to install")
@@ -419,6 +467,24 @@ with patch.object(probe, "_ask", return_value=("9.9", [probe._model("opus")])):
     check(r["state"] == "ready" and r["manual"] and r["where"] == "the program you pointed to" and discover.manual_paths() == {"claude": str(good)},
           "by hand: a folder is enough, checked, then saved")
     check(str(good) not in json.dumps(r) and "manual" not in providers.load_config() and str(box) not in json.dumps(http_api._status()), "the saved path never reaches the page")
+    # the choice counts everywhere: a good copy elsewhere is neither shown nor started in its place
+    other = put(box / "other/claude.exe" if WIN else box / "other/claude")
+    with patch.object(discover, "places", return_value=[discover.Place("PATH", "PATH", other.parent)]):
+        with patch.object(probe, "_ask", side_effect=lambda cli, f, until=None: ("1", []) if f.how != "manual" else (_ for _ in ()).throw(probe.ProbeError("signed_out"))):
+            r = probe.row("claude", force=True)
+        check(r["state"] == "signed_out" and Path(discover.launch("claude").argv[0]) == good, "a chosen program that is signed out is shown so, and is the one a turn starts")
+        # without a choice: the copy that answered is the one a turn starts, also after a restart
+        discover.set_manual_path("claude", None)
+        with patch.object(discover, "places", return_value=[discover.Place("PATH", "PATH", other.parent), discover.Place("installer", "x", good.parent)]), \
+                patch.object(probe, "_ask", side_effect=lambda cli, f, until=None: ("9", [probe._model("opus", efforts=["low"])]) if f.how == "installer" else (_ for _ in ()).throw(probe.ProbeError("too_old"))):
+            probe.forget()
+            discover._chosen.clear()
+            used = []
+            turn0 = SimpleNamespace(id="t0", token="tok-" + "a" * 40, port=1, cancel=threading.Event(), procs=[])
+            with patch.object(acp_client, "run_cli", side_effect=lambda *a, **k: used.append(discover.launch("claude").argv[0]) or {"text": "A", "error": None}):
+                res = service._cli_runner(turn0, "Q", {"cli": "claude", "cli_model": "opus", "cli_effort": "max"}, lambda e, d: None, "SYS", {})
+            check(Path(used[0]) == good and len(res["notices"]) == 1, "right after a restart a turn starts the copy that works, and says a level that is not offered")
+        discover.set_manual_path("claude", str(good))
     good.unlink()
     r = probe.row("claude", force=True)
     check(r.get("manual_gone") is True, "a chosen program that has gone is said")
@@ -439,7 +505,8 @@ check("Claude Code: " in text and "a folder on the PATH" in text and "1 of them 
 # ---- the window that signs in or installs
 opened = []
 with patch.object(probe, "_WIN", True), patch.object(probe.subprocess, "Popen", side_effect=lambda argv, **k: opened.append((argv, k))), \
-        patch.object(probe.subprocess, "CREATE_NEW_CONSOLE", 16, create=True), patch.object(discover, "launch", return_value=fake("claude")):
+        patch.object(probe.subprocess, "CREATE_NEW_CONSOLE", 16, create=True), patch.object(discover, "launch", return_value=fake("claude")), \
+        patch.object(probe, "row", return_value={"state": "signed_out"}):
     probe.open_window("claude", "signin")
     check(opened[0][0][-2:] == ["auth", "login"] and "shell" not in opened[0][1], "Sign in runs the found tool's own sign-in")
     probe.open_window("codex", "install")
@@ -458,13 +525,14 @@ events: list = []
 
 
 def runner(cfg, *answers):
+    probe_row = patch.object(probe, "row", return_value={})
     calls = []
 
     def one(argv, prompt, **k):
         calls.append((argv, k.get("model")))
         return dict({"text": "", "stop_reason": None, "stopped": None, "denied": [], "error": None}, **answers[len(calls) - 1])
     events.clear()
-    with patch.object(acp_client, "program", return_value=(["tool"], None)), patch.object(acp_client, "run_claude", side_effect=one), \
+    with probe_row, patch.object(acp_client, "program", return_value=(["tool"], None)), patch.object(acp_client, "run_claude", side_effect=one), \
             patch.object(acp_client, "run_codex", side_effect=one), patch.object(acp_client, "run_acp", side_effect=one):
         return service._cli_runner(turn, "Q", cfg, lambda e, d: events.append((e, d)), "SYS", {}), calls
 
@@ -510,6 +578,10 @@ cfg = providers.save_config({"cli_model": "gpt-9", "cli_effort": "brandnewlevel"
 cfg = providers.save_config({"cli": "claude"}, p)
 check((cfg["cli_model"], cfg["cli_effort"]) == ("opus", "high") and cfg["saved_models"]["acp:codex"] == {"cli_model": "gpt-9", "cli_effort": "brandnewlevel"}
       and cfg["allowed_providers"] == ["acp:claude"], "going back brings the tool's own model back, also from settings saved by an older version")
+old = make_tmp_dir("cfg-") / "config.json"
+old.write_text(json.dumps({"mode": "acp", "cli": "claude", "cli_model": "opus", "local_model": "qwen3:14b", "byok_provider": "openai", "byok_model": "gpt-9"}), encoding="utf-8")
+check(providers.save_config({"mode": "local"}, old)["local_model"] == "qwen3:14b" and providers.save_config({"mode": "byok"}, old)["byok_model"] == "gpt-9"
+      and providers.save_config({"mode": "acp"}, old)["cli_model"] == "opus", "settings of an older version keep the local, API and tool model through a change of mode")
 cfg = providers.save_config({"mode": "byok", "byok_provider": "openai", "byok_model": "gpt-9"}, p)
 cfg = providers.save_config({"byok_provider": "anthropic"}, p)
 check(cfg["byok_model"] == "" and providers.save_config({"byok_provider": "openai"}, p)["byok_model"] == "gpt-9", "the same for the API providers")

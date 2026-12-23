@@ -5467,7 +5467,24 @@ window.__fcPromise = (async function (T) {
       TOOLS[1] = Object.assign({}, TOOLS[1], { state: "ready", available: true, next: {}, models: [{ id: "gpt-9", name: "GPT-9", hint: "", efforts: ["low"], "default": true }] });
       button(/Check again/).click();
       ok(await until(function () { return /“gpt-gone” is not in the list Tool B gives now/.test(modal.textContent); }) && JSON.parse(posts["/api/ai/tools"]).force === true, "after signing in: ready, and a saved model that has gone is named");
+      // an answer that comes in while a name is typed waits, and is painted afterwards
+      pick(field("Model"), " type");
+      var typed = field("Model name");
+      typed.value = "my-mo"; typed.dispatchEvent(new Event("input", { bubbles: true }));
+      TOOLS[1] = Object.assign({}, TOOLS[1], { version: "0.999.0" });
+      button(/Check again/).click();
+      typed = field("Model name"); typed.classList.remove("hidden"); typed.focus();
+      await tick(700);
+      ok(field("Model name") === typed && document.activeElement === typed && !/0\.999\.0/.test(modal.textContent), "an answer does not close a half-typed name");
+      typed.blur();
+      ok(await until(function () { return /0\.999\.0/.test(modal.textContent); }), "and it is shown as soon as the field is left");
+      pick(field("Model"), "gpt-gone");
       ok(/now GPT-9/.test(field("Model").options[0].textContent), "the tool's default is shown by name");
+      modal.querySelector(".ai-mode input[value=local]").click();
+      modal.querySelector(".ai-check input").click();
+      button(/list/).click();
+      ok(/Private Mode was changed here but not saved/.test(modal.textContent), "a list under an unsaved Private Mode change asks to save first");
+      modal.querySelector(".ai-check input").click();
       modal.querySelector(".ai-mode input[value=byok]").click();
       ok(await until(function () { return /Cloud Privacy Notice/.test(modal.textContent) && /••••9876/.test(modal.textContent); }), "AI connection: cloud notice and saved-key status for BYOK");
       ok(JSON.parse(posts["/api/ai/models"]).mode === "local" && button(/Get the list/), "a cloud provider that is not allowed yet is asked only on a click");

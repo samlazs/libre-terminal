@@ -116,6 +116,10 @@ def full(method, path, body=None, headers=None, host=HOST):
 for method, path, body in (("GET", "/api/ai/status", None), ("POST", "/api/ai/workspaces", {"title": "x"}), ("GET", "/api/keys", None),
                            ("POST", "/api/keys", {"ai_updates": {"groq": "gsk_" + "x" * 30}}),
                            ("POST", "/api/ai/turn/tool", {"name": "calc", "arguments": {"expression": "1"}}),
+                           ("POST", "/api/ai/tools", {}), ("GET", "/api/ai/tools/report", None),
+                           ("POST", "/api/ai/tools/path", {"cli": "claude", "path": None}),
+                           ("POST", "/api/ai/tools/window", {"cli": "claude", "action": "install"}),
+                           ("POST", "/api/ai/models", {"mode": "local"}),
                            ("POST", "/api/ai/chat", {"message": "hi"})):
     for hdrs, what in (({"Origin": EVIL}, "extra origin"), ({"Origin": "https://attacker.example"}, "foreign origin"),
                        ({"Sec-Fetch-Site": "cross-site"}, "cross-site fetch"), ({"Origin": "null"}, "null origin")):

@@ -2154,7 +2154,7 @@
   /** What the page says for each state a tool can be in (terminal/ai/probe.py). */
   var TOOL_STATE = { ready: "Ready", signed_out: "Not signed in", too_old: "Too old", app_only: "Only the desktop app", not_found: "Not found",
     blocked: "Found, not used", failed: "Does not answer", checking: "Checking…" };
-  var TOOL_POLL_MS = 15000, TOOL_POLL_FAST_MS = 5000;     // while a person installs or signs in, the page notices on its own
+  var TOOL_POLL_MS = 15000, TOOL_POLL_FAST_MS = 5000, TOOL_POLL_SLOW_TOOL_MS = 1500;     // while a person installs or signs in, the page notices on its own
   /** A model list as a picker: the default, the names the provider gave, the saved name when it is not among them, and typing.
    *  o: {value, models, blank, onPick(name), onCommit()} */
   function modelPicker(o) {
@@ -2179,7 +2179,21 @@
     host.textContent = "";
     host.appendChild(el("div", { class: "muted" }, "Loading AI connection…"));
     var st = null, cfg = null, mark = el("span", { class: "hidden" });     // mark leaves the page when another tab or a close replaces this one
-    var pathOpen = false, pathText = "", pathMsg = "", report = null, fastUntil = 0, asking = false, timer = 0, lists = {};
+    var pathOpen = false, pathText = "", pathMsg = "", report = null, fastUntil = 0, asking = false, timer = 0, lists = {}, toolErr = "", dirty = false, pressed = false, listOpen = 0;
+    host.onpointerdown = function (e) { pressed = true; listOpen = e.target && e.target.tagName === "SELECT" && !listOpen ? Date.now() : 0; };
+    host.onchange = host.onkeydown = host.onfocusout = function () { listOpen = 0; };
+    host.onpointerup = host.onpointercancel = host.onpointerleave = function () { pressed = false; };
+    /** Repaint for an answer that came in: not under a pointer that is pressed, nor under an open list or half-typed text. */
+    function repaint() {
+      if (dirty) return;
+      dirty = true;
+      (function now() {
+        if (!dirty || !here()) return;
+        var a = document.activeElement;
+        if (pressed || Date.now() - listOpen < 15000 || (a && host.contains(a) && a.matches("input[type=text]") && a.value)) { setTimeout(now, 300); return; }
+        render();
+      })();
+    }
     function here() { return document.body.contains(mark); }
     function clis() { return Array.isArray(st.clis) ? st.clis : []; }
     function toolNow() { return clis().filter(function (c) { return c.id === cfg.cli; })[0] || null; }
@@ -2200,24 +2214,25 @@
       if (asking) return Promise.resolve();
       asking = true;
       if (force) render();
-      return postJSON("/api/ai/tools", { force: !!force }).then(function (j) { return j.clis; }, function (e) { if (force) T.toast("The tools could not be checked: " + errText(e)); return null; })
+      return postJSON("/api/ai/tools", { force: !!force }).then(function (j) { return j.clis; }, function (e) { toolErr = "The tools could not be checked: " + errText(e); return null; })
         .then(function (rows) {
           asking = false;
           if (!here()) return;
           var plain = function (list) { return JSON.stringify((list || []).map(function (c) { return Object.assign({}, c, { checked: 0 }); })); };
-          var changed = rows && plain(rows) !== plain(st.clis), typing = document.activeElement && document.activeElement.matches("input[type=text]") && host.contains(document.activeElement);
-          if (rows) { st.clis = rows; if (A.status) A.status.clis = rows; }
-          if (force || (changed && !typing)) render();
+          var changed = !rows || toolErr || plain(rows) !== plain(st.clis);
+          if (rows) { st.clis = rows; toolErr = ""; if (A.status) A.status.clis = rows; }
+          if (force || changed) repaint();
           plan();
         });
     }
+    function waiting() { return clis().some(function (c) { return c.pending; }); }     // a slow tool is still answering
     function plan() {
       clearTimeout(timer);
       timer = setTimeout(function () {
         if (!here()) return;
         var t = toolNow();
-        if (cfg.mode === "acp" && !document.hidden && (!t || t.state !== "ready")) askTools(false); else plan();
-      }, Date.now() < fastUntil ? TOOL_POLL_FAST_MS : TOOL_POLL_MS);
+        if (cfg.mode === "acp" && !document.hidden && (!t || t.state !== "ready" || waiting())) askTools(false); else plan();
+      }, waiting() ? TOOL_POLL_SLOW_TOOL_MS : Date.now() < fastUntil ? TOOL_POLL_FAST_MS : TOOL_POLL_MS);
     }
     function openWindow(c, action) {
       var go = function () {
@@ -2263,7 +2278,7 @@
         inp.addEventListener("keydown", function (e) { if (e.key === "Enter" && pathText.trim()) savePath(c, pathText.trim()); });
         box.appendChild(el("div", { class: "cli-cmd" }, [inp, el("button", { class: "btn", type: "button", onclick: function () { if (pathText.trim()) savePath(c, pathText.trim()); } }, "Check and save")]));
         box.appendChild(el("div", { class: "small " + (pathMsg && pathMsg !== "Checking…" ? "err" : "muted") }, pathMsg ||
-          "In a window where the tool works, “where " + c.command + "” (Windows) or “which " + c.command + "” (macOS, Linux) shows its path. It is started once to check it, and saved only if it answers."));
+          "In a window where the tool works, “where.exe " + c.command + "” (Windows) or “which " + c.command + "” (macOS, Linux) shows its path. It is started once to check it, and saved only if it answers."));
       }
       return box;
     }
@@ -2272,12 +2287,12 @@
         var r = el("input", { type: "radio", name: "ai-cli", value: c.id }), on = cfg.cli === c.id;
         r.checked = on;
         r.addEventListener("change", function () { switchTo(function () { cfg.cli = c.id; }); });
-        var state = asking && c.state !== "ready" ? "checking" : c.state;
+        var state = (asking || c.pending) && c.state !== "ready" ? "checking" : c.state;
         sec.appendChild(el("label", { class: "cli-row" + (on ? " on" : "") }, [r, el("b", null, String(c.label || c.id)),
           el("span", { class: "key-badge " + (state === "ready" ? "on" : state === "not_found" || state === "checking" ? "off" : "warn") }, TOOL_STATE[state] || "Unknown"),
           cfg.allowed_providers.indexOf("acp:" + c.id) >= 0 ? el("span", { class: "key-badge on" }, "Allowed") : null,
           el("span", { class: "muted small" }, [c.version ? "Version " + c.version : "", c.where || ""].filter(Boolean).join(" · ") || String(c.note || ""))]));
-        if (on && c.state !== "checking") sec.appendChild(toolPanel(c));
+        if (on) sec.appendChild(toolPanel(c));
       });
       sec.appendChild(el("div", { class: "cli-acts" }, [
         el("button", { class: "btn", type: "button", disabled: asking, onclick: function () { askTools(true); } }, asking ? "Checking…" : "Check again"),
@@ -2285,6 +2300,7 @@
           if (report != null) { report = null; render(); return; }
           getJSON("/api/ai/tools/report").then(function (j) { report = String(j.report || ""); if (here()) render(); }, function (e) { T.toast("No report: " + errText(e), true); });
         } }, report != null ? "Hide the report" : "Why was a tool not found?")]));
+      if (toolErr) sec.appendChild(el("div", { class: "small err" }, toolErr));
       if (report != null) {
         var cp = el("button", { class: "btn", type: "button" }, "Copy report");
         cp.addEventListener("click", function () { copyToClipboard(report, cp, "Report"); });
@@ -2318,6 +2334,8 @@
     function listFor(force) {
       var key = providerKeyOf(cfg), slot = key + "|" + (cfg.mode === "local" ? cfg.local_endpoint || "" : "");
       var hit = lists[slot];
+      if (cfg.mode === "local" && (cfg.private_only !== false) !== (st.config.private_only !== false))
+        return { state: "failed", models: [], message: "Save first: Local-Only Private Mode was changed here but not saved." };
       if (hit && !force) return hit;
       if (!force && cfg.allowed_providers.indexOf(key) < 0) return null;
       hit = lists[slot] = { state: "asking", models: hit ? hit.models : [], message: "" };
@@ -2325,7 +2343,7 @@
       if (cfg.mode === "local") { body.local_provider = cfg.local_provider; body.local_endpoint = cfg.local_endpoint || ""; }
       else body.byok_provider = cfg.byok_provider;
       postJSON("/api/ai/models", body).then(function (j) { lists[slot] = j; }, function (e) { lists[slot] = { state: "failed", models: [], message: errText(e) }; })
-        .then(function () { if (here()) render(); });
+        .then(repaint);
       return hit;
     }
     function listModel(sec, field) {
@@ -2339,6 +2357,7 @@
       else if (models.length) sec.appendChild(el("div", { class: "muted small ai-field-note" }, models.length + " model" + (models.length === 1 ? "" : "s") + " offered now."));
     }
     function render() {
+      dirty = false;
       var keep = host.scrollTop, act = document.activeElement, back = act && host.contains(act) ? act : null;
       host.textContent = "";
       host.appendChild(mark);
@@ -2408,10 +2427,15 @@
         if (nextAllowed === true && idx < 0) list.push(curKey);
         if (nextAllowed === false && idx >= 0) list.splice(idx, 1);
         var payload = Object.assign({}, cfg, { allowed_providers: list });
+        var sent = JSON.stringify(cfg);
         saveBtn.disabled = true; connBtn.disabled = true;
         postJSON("/api/ai/config", { config: payload }).then(function (j) {
           saveBtn.disabled = false; connBtn.disabled = false;
-          if (j.config) { cfg = Object.assign({}, j.config); st.config = j.config; lists = {}; }
+          if (j.config) {
+            // a choice made while the answer was on its way stays
+            if (JSON.stringify(cfg) === sent) cfg = Object.assign({}, j.config); else cfg.allowed_providers = j.config.allowed_providers.slice();
+            st.config = j.config; lists = {};
+          }
           if (typeof j.connected === "boolean") st.connected = j.connected;
           if (A.status) { A.status.config = st.config; A.status.connected = st.connected; }
           paintLiveDot();
