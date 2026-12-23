@@ -374,6 +374,13 @@ try:
     check(count("2025-02-14", None, 100.0, 1.0) == 100 and count("2024-09-25", "2024-09-20", 100.0, 1.0) == 1000, "no split between: as before")
     far = S.latest_13([dict(row("2026-02-01", ["ONE FUND"], 0.13), shares=100), dict(row("2025-02-01", ["ONE FUND"], 6.0), shares=120000)])[0]
     check(far["pct_prev"] == 6.0 and far["shares_chg"] is None, f"two counts a hundredfold apart for their percents: a split is missing between them, no change is claimed ({far})")
+    left = [dict(row("2025-11-04", ["GONE FUND"], 0.0), shares=0), dict(row("2024-11-13", ["OTHER LP"], 9.9), shares=5140), dict(row("2024-08-16", ["GONE FUND"], 9.99), shares=60210)]
+    gone = lambda rows: next(r for r in S.latest_13(rows) if r["filer"] == "GONE FUND")["shares_chg"]  # noqa: E731
+    check(gone(left) is None and gone([left[0], left[2]]) == -60210 and gone([left[0], dict(left[1], shares=70000), left[2]]) == -60210,
+          "sold out, but another holder's filing between the two shows a tenth of the shares: a split is missing, no change is claimed")
+    check(gone([dict(left[0], **{"class": "B"}), left[1], dict(left[2], **{"class": "B"})]) == -60210, "another class of shares proves nothing")
+    small = "<p>Aggregate Amount Beneficially Owned by Each Reporting Person {}</p><p>Percent of Class Represented by Amount in Row (9) {}%</p>"
+    check(S.parse_legacy(small.format("449,403", ".9") + small.format("1,528,921", "3.1")) == (3.1, 1528921) and S.parse_legacy("<p>Item 9: 449,403 Item 11: .9%</p>") == (0.9, 449403), "a percent without its zero")
     check(S.parse_legacy_event("December 31, 2021 (Date of Event Which Requires Filing", "2023-02-14") is None, "an event of over a year before is a slip")
     rel = lambda title: S.ET.fromstring(f"<r><isOfficer>1</isOfficer><officerTitle>{title}</officerTitle></r>")  # noqa: E731
     check([S.role_of(rel("See Remarks"), "Title: Senior Vice President and Chief Financial Officer Exhibit 24 - Power of Attorney"), S.role_of(rel("CEO (see remarks)"), "Also a Member of the Strategy Committee"),
@@ -440,7 +447,7 @@ try:
         for t in ts13:
             t.join()
     doc_hits = [u for u in rec13.urls if "primary_doc.xml" in u or u.endswith(".hdr.sgml")]
-    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg7_0000320193.json").read_text(encoding="utf-8"))
+    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg8_0000320193.json").read_text(encoding="utf-8"))
     check(not errs13 and len(doc_hits) == 3 and len(set(doc_hits)) == 3 and len(saved_13) == 3
           and len(got13[0]["results"]) == 1 and len(got13[1]["results"]) == 3,
           f"concurrent schedule_13d: 3 unique filing fetches and 3 saved ({len(doc_hits)}, {len(saved_13)})")

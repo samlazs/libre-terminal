@@ -57,7 +57,7 @@ WORKERS = 4
 DAY_TTL = 400 * 86400               # a past day's filings do not change
 VIEW_TTL = 15 * 60
 LIMIT_13D = 40
-PARSER_13 = 7                       # in the name of the saved filings: a new number reads them again
+PARSER_13 = 8                       # in the name of the saved filings: a new number reads them again
 OLDER_LISTS = 6                     # older filing lists read per company, for those that file thousands a year
 YEARS_13 = 3                        # a holder's last filing older than this is history, not a holding
 SHOW_13 = {"holders": "Latest of each holder", "all": "All filings"}
@@ -148,7 +148,7 @@ def _title_in(remarks):
     """The officer's title a filing's remarks hold; "" when they hold something else (an exhibit list, a power of attorney)."""
     said = re.split(r"\bexhibits?\b|\b(?:limited )?power of attorney\b", " ".join(str(remarks or "").split()), flags=re.I)[0]
     said = re.sub(r"^(?:\W*(?:full |officer )?title\s*:?\s*)", "", said, flags=re.I).strip(" ,;.:-")
-    return said if len(said) <= 100 and _TITLE.search(said) else ""
+    return said if len(said) <= 100 and _TITLE.search(said) and not re.search(r"\b(?:signed|resigned|attorney|deemed|disclaims?)\b", said, re.I) else ""
 
 
 def role_of(rel, remarks="") -> str:
@@ -434,11 +434,11 @@ def parse_schedule(text):
             "class": _class(_t(root, ".//securitiesClassTitle")) or None, "small": small}
 
 
-_PCT_ROW = re.compile(r"percent(?:age)?\s+of\s+class\s+represented\s+by\s+(?:the\s+)?amount\s+in\s+row[^%]{0,120}?(\d{1,3}(?:\.\d+)?)\s*%", re.I)
+_PCT_ROW = re.compile(r"percent(?:age)?\s+of\s+class\s+represented\s+by\s+(?:the\s+)?amount\s+in\s+row[^%]{0,120}?(\d{1,3}(?:\.\d+)?|\.\d+)\s*%", re.I)
 _SHARES_ROW = re.compile(r"aggregate\s+amount\s+(?:beneficially\s+)?owned\s+by\s+each\s+reporting\s+person\D{0,80}?(\d{1,3}(?:,\d{3})+|\d{4,})", re.I)
 
 
-_PCT_ITEM = re.compile(r"(?:\bitem\s+11\s*:|percent(?:age)?\s+of\s+(?:the\s+)?class\s*:)[^%]{0,80}?(\d{1,3}(?:\.\d+)?)\s*%", re.I)
+_PCT_ITEM = re.compile(r"(?:\bitem\s+11\s*:|percent(?:age)?\s+of\s+(?:the\s+)?class\s*:)[^%]{0,80}?(\d{1,3}(?:\.\d+)?|\.\d+)\s*%", re.I)
 _SHARES_ITEM = re.compile(r"(?:\bitem\s+9\s*:|amount\s+beneficially\s+owned\s*:)\D{0,60}?(\d{1,3}(?:,\d{3})+|\d{4,})", re.I)
 
 
@@ -505,7 +505,7 @@ def restated(rows, factor):
             out.append(dict(r, shares=b[0]) if b else r)
             continue
         peers = [s for s in sure if s[1] == r.get("class")] or [s for s in sure if s[1] is None or r.get("class") is None]
-        near = min(peers, key=lambda s: abs(_days(s[0]) - _days(r["filing_date"])), default=None)
+        near = min((s for s in peers if abs(_days(s[0]) - _days(r["filing_date"])) <= 365), key=lambda s: abs(_days(s[0]) - _days(r["filing_date"])), default=None)
         fits = sorted((abs(math.log(x / r["pct_class"] / near[2])), x) for x in b) if near and r["pct_class"] else None
         shares = fits[0][1] if fits and fits[0][0] < 0.4 * abs(math.log(b[0] / b[1])) else None
         out.append(dict(r, shares=shares, note=r.get("note") or (SPLIT_NOTE if shares is None else None)))
@@ -600,10 +600,17 @@ def same_holder(a, b):
     return min(len(x), len(y)) >= 2 and (x <= y or y <= x) and abs(len(x) - len(y)) == 1 and not _FIRM.search(a) and not _FIRM.search(b)
 
 
-def _apart(a, b):
-    """Whether two filings' share counts cannot be of one basis: for their percents the company would have five times as many shares in one (a split nobody listed)."""
-    x, y = ((r["shares"] or 0) / r["pct_class"] if (r["pct_class"] or 0) >= 0.1 else 0 for r in (a, b))
-    return bool(x and y) and not 0.2 < x / y < 5
+def _apart(a, b, rows):
+    """Whether the share counts of a holder's newer (a) and older (b) filing cannot be of one basis, as when the source lacks a split: for their percents the
+    company would have five times as many shares in one, or a filing of anyone between them shows a fifth of the shares it had."""
+    def whole(r):
+        return (r["shares"] or 0) / r["pct_class"] if (r["pct_class"] or 0) >= 0.1 else 0
+    x, y = whole(a), whole(b)
+    if x and y and not 0.2 < x / y < 5:
+        return True
+    named = any(r.get("class") for r in rows)                # several classes: a filing that names none could be of either
+    return any(0 < whole(r) < 0.2 * y for r in rows if (b["filing_date"] or "") <= (r["filing_date"] or "") <= (a["filing_date"] or "")
+               and (not named or r.get("class") and r.get("class") == b.get("class")))
 
 
 def latest_13(rows):
@@ -631,7 +638,7 @@ def latest_13(rows):
         if top["pct_prev"] is None and r["pct_class"] is not None:
             top["pct_prev"] = r["pct_class"]
             top["pct_chg"] = top["pct_class"] - r["pct_class"] if top["pct_class"] is not None else None
-            top["shares_chg"] = top["shares"] - r["shares"] if top["shares"] is not None and r["shares"] is not None and not _apart(top, r) else None
+            top["shares_chg"] = top["shares"] - r["shares"] if top["shares"] is not None and r["shares"] is not None and not _apart(top, r, rows) else None
             if not r["filer"] or r["filer"] == NAMELESS:     # it need not be the same one
                 top["pct_prev"] = top["pct_chg"] = top["shares_chg"] = None
     return sorted((g[1] for g in groups), key=lambda r: ((r["pct_class"] or 0) >= 5, r["kind"].startswith("13D"), r["pct_class"] or 0, r["filing_date"] or ""), reverse=True)

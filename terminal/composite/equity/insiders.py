@@ -31,14 +31,14 @@ QUARTER_DAYS = 91
 READ_MAX = 500                      # filings read per company, newest first
 CHUNK = 40
 CHUNK_S = 14                        # seconds kept free to begin another chunk of filings
-PARSER = 5                          # in the name of the saved filings: a new number reads them again
+PARSER = 6                          # in the name of the saved filings: a new number reads them again
 TRADES_SHOWN = 400
 CODES = {"P": "Purchase", "S": "Sale", "M": "Exercise or vesting", "X": "Exercise or vesting", "O": "Exercise or vesting", "C": "Conversion", "F": "Withheld for taxes",
          "G": "Gift", "A": "Grant", "D": "Returned to the company", "U": "Tendered in an offer", "W": "Inheritance", "J": "Other", "I": "Employee plan", "L": "Small purchase"}
 PLANNED, FOR_TAXES, FROM_COMPANY = " (10b5-1 plan)", " to pay taxes", " from the company"
 SHOWS = {"trades": "Buys and sells", "choice": "By choice", "planned": "10b5-1 plans", "routine": "Exercises, taxes, gifts, grants", "all": "All"}
 _PLAN = re.compile(r"10b5-?\s?1", re.I)
-_POLICY = re.compile(r"\bexcept\b[^.]{0,80}10b5-?\s?1", re.I)     # when the company lets its people trade: not whether this trade was planned
+_POLICY = re.compile(r"\bexcept\s+(?:pursuant to|under|in accordance with)\b[^.]{0,60}10b5-?\s?1", re.I)     # when the company lets its people trade: not whether this trade was planned
 _NO_PLAN = re.compile(r"\b(not|without|outside|other than)\b[^.]{0,60}10b5-?\s?1", re.I)
 _PLACED = re.compile(r"subscription agreement|private placement|securities purchase agreement|(purchased|acquired|bought)[^.]{0,60}\bfrom the (issuer|company)\b(?!['\u2019]s)"
                      r"|(issued|sold)[^.]{0,40}\bby the (issuer|company)\b(?!['\u2019]s)|public offering|underwritten|price to the public|from the underwriters?|follow-on offering"

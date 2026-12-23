@@ -52,6 +52,7 @@ ROLES = {1: ("CHIEF ANN", "<isOfficer>1</isOfficer><officerTitle>CEO</officerTit
 NOTES = {"T": "Shares sold to cover tax withholding obligations upon the vesting of restricted stock units.", "N": "This sale was not made pursuant to a Rule 10b5-1 trading plan.",
          "P": "Sold under a Rule 10b5-1 trading plan adopted on March 1, 2026.", "W": "The price is a weighted average of several transactions.",
          "U": "Purchased at a price to the public of $126.00 per share in an underwritten offering that closed on December 18, 2026.",
+         "X": "All shares, except those withheld for taxes, were sold pursuant to a Rule 10b5-1 trading plan.",
          "R": "Pursuant to Company policy, market transactions by officers and directors are permitted only in a window after quarterly earnings, except pursuant to approved 10b5-1 trading plans.",
          "O": "Reflects multiple open-market purchases. Includes 25,000 shares purchased in the Issuer's initial public offering.", "C": "Purchased pursuant to a subscription agreement with the Issuer dated December 17, 2026."}
 
@@ -205,6 +206,7 @@ def test_reasons():
     check(kind("C", "P") == ["Purchase from the company"] and kind("W", "P", False) == ["Purchase"], "a subscription is not a purchase in the market")
     check(kind("U", "P", False) == ["Purchase from the company"] and kind("O", "P", False) == ["Purchase"], "an underwritten offering; not a purchase in the open market whose note recalls one")
     check(kind("R", "P", False) == ["Purchase"] and kind("R", "P") == ["Purchase (10b5-1 plan)"], "a footnote on the company's trading policy says nothing of this trade: the box decides")
+    check(kind("X", box=False) == ["Sale (10b5-1 plan)"], "'except' for other shares: this trade was planned")
     told = insiders._from_company
     check(not told("Shares purchased by the Company's CEO in open market transactions") and not told("Purchased from the Company's former CFO in a private deal") and told("The shares were issued and sold by the Issuer"), "who sold them counts")
     for text in ("Purchased with a warrant (the 'Second Closing PIPE Warrant')", "Acquired in a registered offering of the Issuer", "Shares purchased in the IPO", "Issued in a private offering",
