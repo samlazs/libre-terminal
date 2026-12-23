@@ -53,6 +53,8 @@ EXITS_SHOWN = 100                   # lines kept for closed positions when a lis
 LISTED_QUARTERS = 2                 # quarters whose managers are kept one by one
 BUCKETS = 512                       # parts of such a file: a stock reads one of them
 HOLDERS_SHOWN = 50
+COVER = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik}/dei/EntityCommonStockSharesOutstanding.json"
+COVER_DAYS = 75                     # a count this near a quarter end stands for it
 MOVES_SHOWN = 8                     # buyers and sellers in the chart
 SHOWS = {"largest": "Largest", "bought": "Bought most", "sold": "Sold most", "new": "New", "out": "Sold out"}
 
@@ -862,6 +864,13 @@ def holders_13f(symbol="AAPL", **_):
                     "calls_mn": r["calls"] / 1e6, "puts_mn": r["puts"] / 1e6, "put_call": r["puts"] / r["calls"] if r["calls"] else None})
     old = out[::-1]
     x = [r["date"] for r in old]
+    now, notes = None, list(d["notes"])
+    try:
+        now = sides(sym)
+    except C.CompositeError as e:
+        if C.kind_of(e) != "not_covered":
+            C.partial_from(e, "the managers' own lines of the last two quarters")
+    gone = _gone_note(now) if now and now["period"] == out[0]["date"] else ""
     data = [{"type": "bar", "name": "Shares held (mn)", "x": x, "y": [r["shares_mn"] for r in old], "marker": {"color": C.PALETTE[0]},
              "hovertemplate": "%{y:,.1f} mn shares<extra></extra>"},
             {"type": "scatter", "mode": "lines+markers", "name": "Managers holding it (right)", "x": x, "y": [r["holders"] for r in old], "yaxis": "y2",
@@ -876,14 +885,12 @@ def holders_13f(symbol="AAPL", **_):
                          "same shares, so the sum can exceed the float. The number of managers rises with the share price and with the number of managers that report at all: a small position (under 10,000 "
                          "shares and 200,000 USD) may be left out; read the shares for the direction. Reports filed more than two months after the quarter are missing, and lines whose own price is far from the median are left "
                          "out of the shares. Price = the managers' median value per share. Options are in underlying shares, not counted as held"}
-    notes = list(d["notes"])
-    try:
-        now = sides(sym)
-        if now["period"] == out[0]["date"] and (gone := _gone_note(now)):
-            notes.append(f"The latest bar is too low.{gone}")
-    except C.CompositeError as e:
-        if C.kind_of(e) != "not_covered":
-            C.partial_from(e, "the managers' own lines of the last two quarters")
+    if gone:                                                 # said in the picture too: the bar alone would read as selling
+        missing = sum(r["shares_prev"] for r in now["gone"]) / 1e6
+        data.insert(1, {"type": "bar", "name": "Of managers with no report now, a quarter before (mn)", "x": x, "y": [None] * (len(x) - 1) + [missing],
+                        "marker": {"color": C.PALETTE[0], "opacity": 0.35}, "hovertemplate": "%{y:,.1f} mn shares a quarter before, no report now<extra></extra>"})
+        layout["barmode"] = "stack"
+        notes.insert(0, f"The pale part of the latest bar is not a sale.{gone}")
     if notes:
         res["notes"] = notes
     return res
@@ -893,6 +900,32 @@ def _outstanding(sym):
     """Shares outstanding now, as Yahoo gives them, or None."""
     n = C.num((C._first("equity/ownership/share_statistics", sym, provider="yfinance") or {}).get("outstanding_shares"))
     return n if n and n > 0 else None
+
+
+def _cover_count(sym, period, events, now):
+    """(shares outstanding, day) from the cover of the 10-Q or 10-K nearest a quarter end, in shares of today, or None. Companies with several classes give no single
+    count there; one far from Yahoo's is of something else."""
+    def read():
+        try:
+            got = sec_events._get(COVER.format(cik=cik), parse="json")
+        except C.CompositeError as e:
+            if C.kind_of(e) in ("timeout", "rate_limited", "upstream") and "404" not in str(e):
+                raise
+            return {"rows": []}
+        return {"rows": [[x.get("end"), x.get("val"), x.get("filed")] for x in ((got or {}).get("units") or {}).get("shares") or []][-40:]}
+    try:
+        cik = sec_events.cik_for(sym)
+        rows = C.cached_disk(f"sec_cover_shares_{cik}", 86400, read)["rows"] if cik else []
+    except C.CompositeError as e:
+        C.partial_from(e, "shares outstanding at the quarter end")
+        return None
+    at = dt.date.fromisoformat(period)
+    near = [(abs((dt.date.fromisoformat(d) - at).days), d, n) for d, n, _ in rows if d and C.num(n)]
+    gap, day, n = min(near, default=(999, None, None))
+    if gap > COVER_DAYS:
+        return None
+    n *= _factor(events, day, "9999-12-31")[0]
+    return (n, day) if not now or 0.4 < n / now < 2.5 else None
 
 
 def _sides(sym):
@@ -920,6 +953,7 @@ def _sides(sym):
         raise C.CompositeError(f"No manager reports {sym} on Form 13F.", kind="not_covered")
     period, prev = (q["period"] for q in quarters)
     f0 = f1 = 1.0
+    events = []
     try:
         events = valuation._splits(sym, ttl=86400)
         f0 = _factor(events, period, "9999-12-31")[0]
@@ -927,7 +961,8 @@ def _sides(sym):
     except C.CompositeError as e:
         C.partial_from(e, "stock splits (Yahoo Finance): share counts are as reported")
     price = prices[0] / f0 if prices[0] else None
-    out = _outstanding(sym)
+    current = _outstanding(sym)
+    out, out_day = _cover_count(sym, period, events, current) or (current, None)
     rows = []
     for cik in {**now, **was}:
         a, b = now.get(cik), was.get(cik)
@@ -944,7 +979,7 @@ def _sides(sym):
     rows.sort(key=lambda r: -r["shares"])
     both = [r for r in rows if r["change"] is not None]
     was_held = sum(r["shares_prev"] for r in both)
-    return {"rows": rows, "period": period, "prev": prev, "cusips": cusips, "outstanding": out, "split": f1 != 1.0, "shares": totals[0] * f0, "shares_prev": totals[1] * f1,
+    return {"rows": rows, "period": period, "prev": prev, "cusips": cusips, "outstanding": out, "outstanding_day": out_day, "outstanding_now": current, "split": f1 != 1.0, "shares": totals[0] * f0, "shares_prev": totals[1] * f1,
             "change": sum(r["shares"] for r in both) / was_held - 1 if was_held else None,          # of the managers with a report at both quarter ends
             "gone": sorted((r for r in rows if r["status"] == "No report"), key=lambda r: -r["shares_prev"])}
 
@@ -958,11 +993,19 @@ def _moved(rows, up):
     return sorted((r for r in rows if r["change"] and (r["change"] > 0) == up and r["status"] != "Unchanged"), key=lambda r: -abs(r["change"]))
 
 
+def _count_changed(d):
+    """Says so when the company has many more, or fewer, shares now than at the count used for the quarter end."""
+    was, now = d["outstanding"], d["outstanding_now"]
+    if not d["outstanding_day"] or not now or 0.95 < now / was < 1.05:
+        return ""
+    return f"The company has {now / 1e6:,.1f} mn shares now, {was / 1e6:,.1f} mn on {d['outstanding_day']}: each percent is {'lower' if now > was else 'higher'} today"
+
+
 def _moves_note(d):
     n = Counter(r["status"] for r in d["rows"])
     text = f"From {d['prev']} to {d['period']}: {n['Added']:,} managers added, {n['Trimmed']:,} trimmed, {n['New']:,} are new and {n['Sold out']:,} sold out."
     if n["New filer"] or n["No report"]:
-        text += (f" {n['New filer']:,} holders reported no stock at all the quarter before and {n['No report']:,} report none now: no purchase or sale is read from that, "
+        text += (f" {n['New filer']:,} holder{'' if n['New filer'] == 1 else 's'} reported no stock at all the quarter before and {n['No report']:,} report{'s' if n['No report'] == 1 else ''} none now: no purchase or sale is read from that, "
                  "it can be a report still to come or another company of the same group.")
     return text + _gone_note(d)
 
@@ -1007,10 +1050,14 @@ def top_holders(symbol="AAPL", show="largest", **_):
         notes.append("Share counts are restated for stock splits since.")
     if d["outstanding"] is None:
         notes.append("The percent of shares is blank: Yahoo Finance gives no count of shares outstanding.")
+    changed = _count_changed(d)
+    if changed:
+        notes.append(changed + ".")
     out = {"results": [dict(r) for r in rows[:HOLDERS_SHOWN]], "as_of": d["period"], "previous": d["prev"], "currency": "USD",
-           "sources": [SRC_SETS, SRC_MAP, SRC_SPLITS, C.src("Yahoo Finance", "shares outstanding", f"https://finance.yahoo.com/quote/{sym}/key-statistics/")], "notes": notes,
+           "sources": [SRC_SETS, SRC_MAP, SRC_SPLITS, C.src("SEC", "shares outstanding on the cover of the 10-Q or 10-K", "https://data.sec.gov/api/xbrl/") if d["outstanding_day"] else
+                       C.src("Yahoo Finance", "shares outstanding", f"https://finance.yahoo.com/quote/{sym}/key-statistics/")], "notes": notes,
            "convention": f"Shares at the quarter end {d['period']} as each manager reports them on Form 13F, up to 45 days later: not today's position. {OVERLAP}. "
-                         "% of shares = shares / shares outstanding now. Value = shares x the managers' median price at the quarter end"}
+                         f"% of shares = shares / shares outstanding {'on ' + d['outstanding_day'] if d['outstanding_day'] else 'now'}. Value = shares x the managers' median price at the quarter end"}
     return out
 
 

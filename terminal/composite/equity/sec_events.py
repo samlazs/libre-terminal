@@ -55,7 +55,8 @@ WORKERS = 4
 DAY_TTL = 400 * 86400               # a past day's filings do not change
 VIEW_TTL = 15 * 60
 LIMIT_13D = 40
-PARSER_13 = 2                       # in the name of the saved filings: a new number reads them again
+PARSER_13 = 3                       # in the name of the saved filings: a new number reads them again
+OLDER_LISTS = 6                     # older filing lists read per company, for those that file thousands a year
 YEARS_13 = 3                        # a holder's last filing older than this is history, not a holding
 SHOW_13 = {"holders": "Latest of each holder", "all": "All filings"}
 EFTS = "https://efts.sec.gov/LATEST/search-index"
@@ -77,6 +78,7 @@ def _file_lock(key: str) -> threading.Lock:
         return lk
 
 SRC_INDEX = C.src("SEC EDGAR", "daily form index and Form 4 filings (ownershipDocument XML), transaction code P", ARCHIVES + "/daily-index/")
+UNREAD = "Not read just now: open the filing."
 LEGACY_NOTE = "Percent and shares are in the document only."
 
 
@@ -403,7 +405,9 @@ def parse_schedule(text):
     if len(names) > 1:
         filer += f" (+{len(names) - 1} joint filer{'s' if len(names) > 2 else ''})"
     ev = _t(root, ".//coverPageHeader/dateOfEvent") or _t(root, ".//coverPageHeader/eventDateRequiresFilingThisStatement")
-    return {"filer": filer or None, "people": names, "pct_class": pct, "shares": shares, "event_date": _iso(ev)}
+    issuer = _t(root, ".//issuerInfo/issuerCIK") or _t(root, ".//issuerInfo/issuerCik")
+    return {"filer": filer or None, "people": names, "pct_class": pct, "shares": shares, "event_date": _iso(ev), "subject": issuer.zfill(10) if issuer else None,
+            "class": _class(_t(root, ".//securitiesClassTitle")) or None}
 
 
 _PCT_ROW = re.compile(r"percent(?:age)?\s+of\s+class\s+represented\s+by\s+(?:the\s+)?amount\s+in\s+row[^%]{0,120}?(\d{1,3}(?:\.\d+)?)\s*%", re.I)
@@ -429,16 +433,43 @@ def parse_header_filer(text):
 
 
 def list_13(sub, limit):
-    """The newest Schedule 13D / 13G filings in a submissions JSON's recent list: [(form, filed, accession, primary doc)]."""
+    """The newest Schedule 13D / 13G filings about a company in a submissions JSON's recent list: [(form, filed, accession, primary doc)].
+    The list also holds those the company made about others (its stakes): only a filing about it carries its own file number, 005-..."""
     r = ((sub or {}).get("filings") or {}).get("recent") or {}
-    forms = r.get("form") or []
+    forms, numbers = r.get("form") or [], r.get("fileNumber") or []
+    about = [str(n or "").startswith("005-") for n in numbers] if len(numbers) == len(forms) else []
+    about = about if any(a and _FORM_13.match(str(f or "").strip()) for a, f in zip(about, forms)) else [True] * len(forms)
     out = []
     for i, f in enumerate(forms):
-        if _FORM_13.match(str(f or "").strip()):
+        if about[i] and _FORM_13.match(str(f or "").strip()):
             out.append((str(f).strip(), _iso((r.get("filingDate") or [None] * len(forms))[i]),
                         str((r.get("accessionNumber") or [""] * len(forms))[i]), str((r.get("primaryDocument") or [""] * len(forms))[i])))
     out.sort(key=lambda x: (x[1] or "", x[2]), reverse=True)
     return out[:limit]
+
+
+def _since(cik, start):
+    """(submissions JSON of a company with its lists reaching back to start, whether they do). The first list ends after a year or 1,000 filings; older ones are files of their own."""
+    sub = C.cached_disk(f"sec_submissions_{cik}", 6 * 3600, lambda: _get(SUBMISSIONS.format(cik=cik), parse="json"))
+    filings = (sub or {}).get("filings") or {}
+    recent = filings.get("recent") or {}
+    older = sorted((f for f in filings.get("files") or [] if str(f.get("filingTo") or "") >= start and re.fullmatch(r"CIK\d{10}-submissions-\d+\.json", str(f.get("name") or ""))),
+                   key=lambda f: f["filingTo"], reverse=True)
+    if not older:
+        return sub, True
+    whole, reached = {k: list(v) for k, v in recent.items() if isinstance(v, list)}, len(older) <= OLDER_LISTS
+    for f in older[:OLDER_LISTS]:
+        try:
+            more = C.cached_disk(f"sec_submissions_{f['name'][3:-5]}", 30 * 86400, lambda f=f: _get(SUBMISSIONS.rsplit("/", 1)[0] + "/" + f["name"], parse="json"))
+        except C.CompositeError as e:
+            C.partial_from(e, "the company's older filings")
+            reached = False
+            break
+        n = len(more.get("form") or [])
+        for k in whole:
+            col = more.get(k) or []
+            whole[k] += col if len(col) == n else [None] * n
+    return dict(sub, filings=dict(filings, recent=whole)), reached
 
 
 def _read_13(cik, form, acc, doc):
@@ -450,12 +481,12 @@ def _read_13(cik, form, acc, doc):
                     "note": "The structured document could not be read: open the filing."}
         return dict(got, note=None)
     head = _get(f"{base}/{acc}.hdr.sgml")
-    name, subject = parse_header_filer(head), re.search(r"<SUBJECT-COMPANY>.*?<CONFORMED-NAME>([^\r\n<]+)", head or "", re.S)
+    name, subject = parse_header_filer(head), re.search(r"<SUBJECT-COMPANY>.*?<CONFORMED-NAME>([^\r\n<]+)(?:\s*<CIK>(\d+))?", head or "", re.S)
     if name and subject and name == subject.group(1).strip():
         name = None                                         # sent in through the company's own account: who holds is in the document
     pct, shares = parse_legacy(_get(f"{base}/{doc.rsplit('/', 1)[-1]}")) if doc else (None, None)
     return {"filer": name, "people": [name] if name else [], "pct_class": pct, "shares": shares,
-            "event_date": None, "note": None if pct is not None else LEGACY_NOTE}
+            "event_date": None, "subject": subject[2].zfill(10) if subject and subject[2] else None, "class": None, "note": None if pct is not None else LEGACY_NOTE}
 
 
 def _holder_key(name):
@@ -467,19 +498,30 @@ def _holder_key(name):
 
 def latest_13(rows):
     """The newest filing of each holder, with its percent before; rows: newest first. Joint filers are one holder: a filing belongs to the holder one of its
-    persons filed with later. Stakes of 5% or more come first, 13D before 13G, then those that fell under it."""
+    persons filed with later. Each class of shares is a stake of its own (a filing from before December 2024 does not say which: it counts when there is one only).
+    Two filers that state the same shares and percent have one stake. Those of 5% or more come first, 13D before 13G, then those that fell under it."""
     groups = []
     for r in rows:
-        keys = {k for k in map(_holder_key, r.get("people") or [r["filer"]]) if k} or {r["document_url"]}
-        got = next((g for g in groups if g[0] & keys), None)
+        keys, cls = {k for k in map(_holder_key, r.get("people") or [r["filer"]]) if k} or {r["document_url"]}, r.get("class")
+        mine = [g for g in groups if g[0] & keys]
+        same = [g for g in mine if cls is None or g[1].get("class") in (None, cls)]
+        got = same[0] if len(same) == 1 or same and cls else None
+        if got is None and same:
+            continue                                         # it could be either class
         if got is None:
-            groups.append([keys, dict(r, pct_prev=None, pct_chg=None)])
+            twin = next((g for g in groups if r["shares"] and r["pct_class"] and g[2] == (r["shares"], r["pct_class"], cls)), None)
+            if twin:
+                twin[0].update(keys)
+                twin[1]["note"] = f"{r['filer']} reports the same shares in a filing of {r['filing_date']}: one stake."
+                continue
+            groups.append([keys, dict(r, pct_prev=None, pct_chg=None, shares_chg=None), (r["shares"], r["pct_class"], cls)])
             continue
-        got[0] |= keys
+        got[0].update(keys)
         top = got[1]
         if top["pct_prev"] is None and r["pct_class"] is not None:
             top["pct_prev"] = r["pct_class"]
             top["pct_chg"] = top["pct_class"] - r["pct_class"] if top["pct_class"] is not None else None
+            top["shares_chg"] = top["shares"] - r["shares"] if top["shares"] is not None and r["shares"] is not None else None
     return sorted((g[1] for g in groups), key=lambda r: ((r["pct_class"] or 0) >= 5, r["kind"].startswith("13D"), r["pct_class"] or 0, r["filing_date"] or ""), reverse=True)
 
 
@@ -494,10 +536,16 @@ def schedule_13d(symbol="AAPL", limit=LIMIT_13D, show="holders", **_):
     C.us_only(sym, "SEC EDGAR Schedule 13D / 13G")
     n = C.num(limit)
     n = int(min(max(n, 1), 40)) if n is not None else LIMIT_13D
-    since = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=YEARS_13 * 365)).isoformat() if show == "holders" else ""
-    out = dict(C.cache(("schedule_13d", sym, n, show), VIEW_TTL, lambda: _schedule(sym, n, since)))
-    if since and out["results"]:
-        nameless = sum(not r["filer"] for r in out["results"])
+    since = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=YEARS_13 * 365)).isoformat()
+    out = dict(C.cache(("schedule_13d", sym, n, show), VIEW_TTL, lambda: _schedule(sym, n, since, show == "holders")))
+    if show == "holders" and out["results"]:
+        unread = sum(r["note"] == UNREAD for r in out["results"])
+        if unread == len(out["results"]):
+            raise C.CompositeError(f"The Schedule 13D and 13G filings about {sym} are still being read from SEC EDGAR: refresh in a minute.", kind="timeout")
+        if unread:
+            out["notes"] = [f"{unread} filing(s) are not read yet: a holder may be missing. Refresh in a minute.", *out.get("notes", [])]
+        out["unread"] = unread
+        nameless = sum(not r["filer"] and r["note"] != UNREAD for r in out["results"])
         out["results"] = latest_13([r for r in out["results"] if r["filer"]])
         if nameless:
             out["notes"] = [*out.get("notes", []), f"{nameless} filing(s) whose holder could not be read are under All filings."]
@@ -547,13 +595,13 @@ def _documents(name, what, found, key, read):
         lk.release()
 
 
-def _schedule(sym, n, since=""):
+def _schedule(sym, n, start, recent):
     cik = cik_for(sym)
     if not cik:
         raise C.CompositeError(f"{sym} is not in SEC EDGAR's company ticker list.", kind="not_covered")
-    sub = C.cached_disk(f"sec_submissions_{cik}", 6 * 3600, lambda: _get(SUBMISSIONS.format(cik=cik), parse="json"))
-    every = list_13(sub, n)
-    found = [f for f in every if (f[1] or "") >= since]
+    (sub, reached), since = _since(cik, start), start if recent else ""
+    every = list_13(sub, 10 ** 6)
+    found = [f for f in every if (f[1] or "") >= since][:n]
     src = C.src("SEC EDGAR", f"{sym} Schedule 13D / 13G filings (submissions list; structured primary_doc.xml since Dec 2024, "
                              f"filing header and cover page before)", f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type=SC+13&dateb=&owner=include&count=40")
     if not found:
@@ -563,12 +611,22 @@ def _schedule(sym, n, since=""):
     got = _documents(f"sec_13dg{PARSER_13}_{cik}", f"SEC Schedule 13D / 13G filings for {sym}", found, lambda f: f[2], lambda f: _read_13(cik, f[0], f[2], f[3]))
     rows = []
     for form, filed, acc, _doc in found:
-        v = got.get(acc) or {"filer": None, "pct_class": None, "shares": None, "event_date": None, "note": "Not read just now: open the filing."}
+        v = got.get(acc) or {"filer": None, "pct_class": None, "shares": None, "event_date": None, "note": UNREAD}
+        if v.get("subject") and v["subject"] != cik:         # the company's own stake in another one
+            continue
         rows.append({"filing_date": filed, "form": form, "kind": "13D (active)" if "13D" in form else "13G (passive)",
-                     "filer": v.get("filer"), "people": v.get("people"), "pct_class": v.get("pct_class"), "shares": v.get("shares"),
+                     "filer": v.get("filer"), "people": v.get("people"), "class": v.get("class"), "pct_class": v.get("pct_class"), "shares": v.get("shares"),
                      "event_date": v.get("event_date"), "note": v.get("note"), "document_url": filing_url(cik, acc)})
-    older = {"notes": [f"{len(every) - len(found)} filing(s) older than {YEARS_13} years are under All filings: a holder that has not filed since may still hold."]} if len(every) > len(found) else {}
-    return {"results": rows, "sources": [src], "as_of": C.newest_date([r["filing_date"] for r in rows]), **older,
+    recents, notes = sum((f[1] or "") >= since for f in every), []
+    if recents > len(found):
+        notes.append(f"The {len(found)} newest of {recents} filings are read, back to {found[-1][1]}: a holder that has not filed since may be missing.")
+    if len(every) > recents:
+        notes.append(f"{len(every) - recents} filing(s) older than {YEARS_13} years are under All filings: a holder that has not filed since may still hold.")
+    if not reached:
+        notes.append("The company makes so many filings that its lists do not reach back three years here: a holder that filed long ago may be missing.")
+    if not rows:
+        return {"results": [], "sources": [src], **({"notes": notes} if notes else {}), "as_of_na": f"No Schedule 13D or 13G about {sym}: those found are about its own stakes in other companies."}
+    return {"results": rows, "sources": [src], "as_of": C.newest_date([r["filing_date"] for r in rows]), **({"notes": notes} if notes else {}),
             "convention": "Percent of class and shares as the filer reports them on the cover page (the largest joint filer's "
                           "stake, which is the group total); blank where a filing from before December 2024 does not state them in the usual words. 13D: the holder may "
                           "seek influence; 13G: it says it does not. A stake that falls under 5% is reported once, then no longer."}

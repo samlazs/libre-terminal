@@ -365,7 +365,9 @@ def test_holders():
     check(rows["MANAGER 9"]["shares"] == 0 and rows["MANAGER 9"]["change"] == -120, "it reports other stock now: sold out")
     check("MANAGER 6" not in {r["holder"] for r in moves["results"]} and any("MANAGER 6 (0.0 mn shares the quarter before) now reports no position" in n for n in moves["notes"]), f"an empty report is no sale ({moves['notes']})")
     check([r["change"] for r in moves["results"]] == [200, 50, -120] and list(moves["data"][0]["x"]) == [0.2, 0.05, -0.12], f"bars, in thousand shares ({moves['data'][0]['x']})")
-    check(any("latest bar is too low" in n for n in was["notes"]), "the count by quarter says so too")
+    pale = next(t for t in was["data"] if "no report now" in t["name"])
+    check(was["notes"][0].startswith("The pale part of the latest bar is not a sale. MANAGER 6") and pale["y"][:-1] == [None] * (len(pale["y"]) - 1) and pale["y"][-1] > 0 and was["layout"]["barmode"] == "stack",
+          f"the count by quarter shows them apart ({was['notes']})")
     d = H.sides("AAA")
     check(near(d["change"], (150 + 200) / (100 + 120) - 1), f"the total moves by those with a report on both sides only ({d['change']})")
     fails("top_holders", {"symbol": "AAA", "show": "x"}, "input", "Choose what to show")
@@ -396,7 +398,31 @@ def test_budget_and_damage():
           and HTTP.provider_of("https://www.sec.gov/files/other_form13f.zip") != "sec_13f", "the policy covers only those files")
 
 
+def test_cover_count():
+    """The share count nearest the quarter end, not today's: CVI had 100.5 mn at the end of October 2026 and 122.8 mn in December."""
+    get, disk, cik = H.sec_events._get, C.cached_disk, H.sec_events.cik_for
+    facts = lambda *rows: {"units": {"shares": [{"end": d, "val": n, "filed": d} for d, n in rows]}}  # noqa: E731
+    C.cached_disk, H.sec_events.cik_for = lambda name, ttl, fn, **k: fn(), lambda sym: "0000000001"
+    try:
+        H.sec_events._get = lambda url, parse=None: facts(("2026-07-24", 90.0), ("2026-10-30", 100.0), ("2026-12-31", 120.0))
+        check(COVER("CVI", "2026-09-30", [], 122.0) == (100.0, "2026-10-30"), "the cover nearest the quarter end")
+        check(COVER("CVI", "2026-09-30", [("2026-11-15", 2.0)], 200.0) == (200.0, "2026-10-30"), "in shares of after a later split")
+        check(COVER("CVI", "2026-09-30", [], 1000.0) is None, "a count of something else is not used")
+        H.sec_events._get = lambda url, parse=None: facts(("2011-04-29", 100.0))
+        check(COVER("BRK-B", "2026-09-30", [], 100.0) is None, "nor one of 2011")
+
+        def missing(url, parse=None):
+            raise C.CompositeError("not found", kind="not_covered")
+        H.sec_events._get = missing
+        check(COVER("META", "2026-09-30", [], 100.0) is None, "several classes: no single count on the cover")
+    finally:
+        H.sec_events._get, C.cached_disk, H.sec_events.cik_for = get, disk, cik
+    d = {"outstanding": 100e6, "outstanding_now": 122e6, "outstanding_day": "2026-10-30"}
+    check("122.0 mn shares now, 100.0 mn on 2026-10-30" in H._count_changed(d) and H._count_changed(dict(d, outstanding_now=101e6)) == "", "a count that changed since is named")
+
+
 if __name__ == "__main__":
+    COVER, H._cover_count = H._cover_count, lambda *a: None
     H._outstanding = lambda sym: 1000.0
     H.valuation._splits = lambda sym, ttl=0: SPLITS.get(sym, [])
     today, C._today = C._today, lambda: H.dt.date(2026, 12, 22)
@@ -408,5 +434,6 @@ if __name__ == "__main__":
         test_stock()
     test_no_tickers()
     test_holders()
+    test_cover_count()
     test_budget_and_damage()
     done("test_13f")

@@ -10,6 +10,7 @@ import re
 import composite as C
 from composite.equity import holdings_13f, insiders, sec_events
 
+SMALL = 100_000                     # USD: net trades under it get no colour
 PUBLIC_MARKET = 1                   # SEDI: acquisition or disposition in the public market
 
 
@@ -68,7 +69,8 @@ def _owns(d, major):
     return _tile(OWNS, _pct(share) if share is not None else f"{_count(d['shares'])} shares", "of the shares are reported by 13F managers" if share is not None else "reported by 13F managers",
                  ["Largest: " + "; ".join(top) if top else None,
                   f"Insiders hold {_pct(inside, 2)} (Yahoo Finance)" if inside is not None else None,
-                  "Over 100%: lent shares are reported by two managers" if share and share > 1 else None], f"{_day(d['period'])}, reported up to 45 days later", card="x_top_holders")
+                  "Over 100%: two managers can report the same shares, lent ones for instance" if share and share > 1 else None,
+                  holdings_13f._count_changed(d) or None], f"{_day(d['period'])}, reported up to 45 days later", card="x_top_holders")
 
 
 def _moves(d):
@@ -88,25 +90,41 @@ def _verb(net):
 
 
 def _inside(d):
+    waiting = f"{d['unread']} filings not read yet: these figures can change" if d.get("unread") else None
     if not d["filed"]:
         return _tile(INSIDE, "No filing", f"since {_day(d['start'])}", ["No Form 3, 4 or 5 about this company in twelve months"], _day(d["today"]), "na", "x_insider_people")
     q, y = insiders.totals(d, insiders.QUARTER_DAYS), insiders.totals(d, insiders.DAYS)
     last = next((r for r in d["rows"] if insiders.by_choice(r)), None) or next((r for r in d["rows"] if insiders.is_trade(r)), None)
     done = None
     if last:
-        part = f", {_pct(abs(last['pct_holding']))} of that holding" if last["pct_holding"] is not None and last["shares"] < 0 else ""
+        part = f", {_pct(abs(last['pct_holding']))} of the shares held" if last["pct_holding"] is not None and last["shares"] < 0 else ""
         done = (f"Latest{' by choice' if insiders.by_choice(last) and y['planned'] else ''}: {last['insider']} {'bought' if last['shares'] > 0 else 'sold'} {abs(last['shares']):,.0f}" + (f" at ${last['price']:,.2f}" if last["price"] else "")
-                + f" on {_day(last['trade_date'] or last['filing_date'])}{part}" + (" (10b5-1 plan)" if insiders.planned(last) else ""))
+                + f" on {_day(last['trade_date'] or last['filing_date'])}{part}" + (" (10b5-1 plan)" if insiders.planned(last) else " (from the company)" if last["kind"].endswith(insiders.FROM_COMPANY) else ""))
     big = y["holders_net"]
+    small = abs(q["net"]) < SMALL                            # a colour would say more than the amount
     return _tile(INSIDE, _verb(q["net"]) if q["trades"] else "No trade by choice", (f"{_money(q['net'])} by choice in 3 months" if q["trades"] else "in 3 months"),
                  [f"12 months: {_money(y['net'])} by choice ({_plural(y['buyers'], 'buyer')}, {_plural(y['sellers'], 'seller')})" if y["trades"] else "12 months: no trade by choice",
                   "Under 10b5-1 plans in 12 months: " + " and ".join(f"{_money(y[k])[1:]} {what}" for k, what in (("planned", "sold"), ("planned_bought", "bought")) if y[k])
                   if y["planned"] or y["planned_bought"] else "No trade under a 10b5-1 plan in 12 months",
-                  f"Of the 12 months, {_money(big)} by 10% holders" if big else None, done], f"filings to {_day(d['filed'])}",
-                 "up" if q["net"] > 0 else "down" if q["net"] < 0 else "flat", "x_insider_people")
+                  f"Bought from the company in 12 months (placement or offering): {_money(y['from_company'])[1:]}" if y["from_company"] else None,
+                  f"Of the 12 months, {_money(big)} by 10% holders" if big else None, done, waiting], f"filings to {_day(d['filed'])}",
+                 "flat" if small else "up" if q["net"] > 0 else "down", "x_insider_people")
 
 
-def _stakes(got):
+def _since_then(row, ins, outstanding):
+    """(name, share of the company) by a newer insider filing of a holder whose last 13D went under 5%, when that shows 5% or more again."""
+    keys = {sec_events._holder_key(n) for n in [re.sub(r" \(\+\d+ joint filers?\)$", "", row["filer"])]}
+    for cik, o in (ins or {}).get("owners", {}).items():
+        held = ins["held"].get(cik)
+        if held and sec_events._holder_key(o["name"]) in keys and held["as_of"] > (row["filing_date"] or "") and outstanding:
+            pct = (held["direct"] + held["indirect"]) / outstanding
+            if pct >= 0.05:
+                return o["name"], pct, held["as_of"]
+    return None
+
+
+def _stakes(got, ins=None, outstanding=None):
+    waiting = f"{got['unread']} filings not read yet: a holder may be missing" if got.get("unread") else None
     if not got["results"]:
         return _tile(STAKES, "None found", "no Schedule 13D or 13G in the last three years", [], None, "flat", "x_schedule_13d")
     rows = [r for r in got["results"] if (r["pct_class"] or 0) >= 5]
@@ -114,12 +132,15 @@ def _stakes(got):
     unread = [r for r in got["results"] if r["pct_class"] is None and r["kind"].startswith("13D")]
     year = (C._today() - dt.timedelta(days=insiders.DAYS)).isoformat()
     left = [r for r in got["results"] if r["kind"].startswith("13D") and r["pct_class"] is not None and r["pct_class"] < 5 and (r["filing_date"] or "") >= year]
-    say = lambda r: f"{r['filer']} {r['pct_class']:.1f}% ({(r['filing_date'] or '')[:7]})"  # noqa: E731
+    back = [x for x in (_since_then(r, ins, outstanding) for r in left) if x]
+    left = [r for r in left if not _since_then(r, ins, outstanding)]
+    say = lambda r: f"{r['filer']} {r['pct_class']:.1f}%{' of Class ' + r['class'] if r.get('class') else ''} ({(r['filing_date'] or '')[:7]})"  # noqa: E731
     return _tile(STAKES, f"{_plural(len(act), 'holder')} on 13D" if act else "No 13D stake", "which allows it to seek influence" if len(act) == 1 else "which allows them to seek influence" if act else "of 5% or more reported",
                  ["13D: " + "; ".join(say(r) for r in act[:3]) + (f" and {len(act) - 3} more" if len(act) > 3 else "") if act else None,
                   "Passive (13G): " + "; ".join(say(r) for r in passive[:3]) + (f" and {len(passive) - 3} more" if len(passive) > 3 else "") if passive else "No passive holder of 5% reported",
                   "On 13D until it fell under 5%: " + "; ".join(say(r) for r in left[:2]) if left else None,
-                  f"{len(unread)} 13D without a readable percent: see the table" if unread else None], f"newest filing {_day(got['as_of'])}" if got.get("as_of") else None,
+                  "By a newer insider filing: " + "; ".join(f"{n} about {_pct(p)} ({day[:7]})" for n, p, day in back[:2]) if back else None,
+                  f"{len(unread)} 13D without a readable percent: see the table" if unread else None, waiting], f"newest filing {_day(got['as_of'])}" if got.get("as_of") else None,
                  "warn" if act else "flat", "x_schedule_13d")
 
 
@@ -144,7 +165,8 @@ def _us(sym):
     major = {} if isinstance(major, Exception) else major
     bad = lambda x: isinstance(x, Exception)  # noqa: E731
     tiles = [_failed(OWNS, held, "x_top_holders") if bad(held) else _owns(held, major), _failed(MOVES, held, "x_holder_moves") if bad(held) else _moves(held),
-             _failed(INSIDE, ins, "x_insider_people") if bad(ins) else _inside(ins), _failed(STAKES, stakes, "x_schedule_13d") if bad(stakes) else _stakes(stakes)]
+             _failed(INSIDE, ins, "x_insider_people") if bad(ins) else _inside(ins), _failed(STAKES, stakes, "x_schedule_13d") if bad(stakes) else
+             _stakes(stakes, None if bad(ins) else ins, None if bad(held) else held["outstanding_now"] or held["outstanding"])]
     if not bad(held):
         sources.append(holdings_13f.SRC_SETS)
     if not bad(ins):
@@ -152,7 +174,7 @@ def _us(sym):
     if not bad(stakes):
         sources += stakes["sources"]
     if major:
-        sources.append(C.src("Yahoo Finance", "percent held by insiders, shares outstanding", f"https://finance.yahoo.com/quote/{sym}/holders/"))
+        sources.append(C.src("Yahoo Finance", "percent held by insiders", f"https://finance.yahoo.com/quote/{sym}/holders/"))
     dates = [x for x in (None if bad(held) else held["period"], None if bad(ins) else ins["filed"], None if bad(stakes) else stakes.get("as_of")) if x]
     return tiles, sources or static_sources(), max(dates, default=None)
 

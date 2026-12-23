@@ -291,14 +291,14 @@ ROUTES13 = {r"company_tickers\.json": TICKERS, r"CIK0000320193\.json": AAPL, r"C
             r"000000001024000009/.*hdr\.sgml$": HDR.replace("BERKSHIRE HATHAWAY INC", "Apple Inc."),
             r"000210011926000139/primary_doc\.xml$": G13, r"000149315226055367/primary_doc\.xml$": D13, r"\.hdr\.sgml$": HDR, r"d751537dsc13ga\.htm$": LEGACY, r"/x\.htm$": "<html>Percent as in Exhibit 1</html>"}
 
-check(S.parse_schedule(G13) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31"},
+check(S.parse_schedule(G13) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None},
       f"13G: item 4 ({S.parse_schedule(G13)})")
-check(S.parse_schedule(D13) == {"filer": "Fund LP (+1 joint filer)", "people": ["Fund LP", "Robert Carilli"], "pct_class": 27.93, "shares": 30237851, "event_date": "2026-09-23"},
+check(S.parse_schedule(D13) == {"filer": "Fund LP (+1 joint filer)", "people": ["Fund LP", "Robert Carilli"], "pct_class": 27.93, "shares": 30237851, "event_date": "2026-09-23", "subject": None, "class": None},
       f"13D: the largest joint stake ({S.parse_schedule(D13)})")
 check(S.parse_header_filer(HDR) == "BERKSHIRE HATHAWAY INC", "legacy filer from the header's FILED-BY, not the subject company")
 check(S.parse_schedule("garbage") is None, "an unreadable document is None")
 G13_PCT = G13.replace("<classPercent>7.48</classPercent>", "<classPercent>7.48%</classPercent>").replace(">1099168953<", ">1,099,168,953<")
-check(S.parse_schedule("\ufeff" + G13_PCT) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31"},
+check(S.parse_schedule("\ufeff" + G13_PCT) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None},
       "13G with UTF-8 BOM, % sign and commas parses")
 
 try:
@@ -328,11 +328,31 @@ try:
     check(len(out["results"]) == 1, "but its filing is in the full list")
     out, _ = run("schedule_13d", {"symbol": "SELF"}, ROUTES13)
     check(out["results"] == [] and any("could not be read" in n for n in out["notes"]), f"a filing sent in by the company itself does not make it its own holder ({out})")
+    # ---- the company's own stakes in others stand in the same list, without its 005- file number; older lists are files of their own
+    mixed = subs([("SCHEDULE 13D/A", "2026-08-31", "0001193125-26-377123", "own.xml"), ("SC 13G/A", "2025-02-14", "0001193125-24-036431", "d751537dsc13ga.htm")])
+    mixed["filings"]["recent"]["fileNumber"] = ["", "005-33632"]
+    mixed["filings"]["files"] = [{"name": "CIK0000320193-submissions-001.json", "filingTo": "2024-12-31"}, {"name": "CIK0000320193-submissions-002.json", "filingTo": "2019-12-31"}]
+    old = {"form": ["SC 13G", "10-K"], "filingDate": ["2024-02-14", "2024-01-01"], "accessionNumber": ["0000000010-24-000001", "z"], "primaryDocument": ["x.htm", "k.htm"], "fileNumber": ["005-33632", "001-1"]}
+    out, rec = run("schedule_13d", {"symbol": "AAPL", "show": "all"}, {**ROUTES13, r"CIK0000320193\.json": mixed, r"CIK0000320193-submissions-001\.json": old})
+    check([r["filing_date"] for r in out["results"]] == ["2025-02-14", "2024-02-14"] and not any("own.xml" in u or "submissions-002" in u for u in rec.urls), f"filings about the company only, back three years ({out['results']})")
+    try:
+        run("schedule_13d", {"symbol": "AAPL"}, {**ROUTES13, r"primary_doc\.xml$": "http5xx", r"000210011926000139/primary_doc\.xml$": "http5xx", r"000149315226055367/primary_doc\.xml$": "http5xx", r"\.hdr\.sgml$": "http5xx"})
+        check(False, "13D: nothing read, answered")
+    except C.CompositeError as e:
+        check(C.kind_of(e) == "timeout", f"nothing read yet is not 'nobody holds 5%' ({e})")
+    other = G13.replace("<coverPageHeader>", "<coverPageHeader><issuerInfo><issuerCik>0001835830</issuerCik></issuerInfo>", 1)
+    out, _ = run("schedule_13d", {"symbol": "AAPL", "show": "all"}, {**ROUTES13, r"000210011926000139/primary_doc\.xml$": other})
+    check(len(out["results"]) == 2 and not any("Vanguard" in (r["filer"] or "") for r in out["results"]), "without file numbers, the document says whom it is about")
     row = lambda day, names, pct, kind="13D (active)": {"filing_date": day, "form": "x", "kind": kind, "filer": names[0], "people": names, "pct_class": pct, "shares": 1, "document_url": day}  # noqa: E731
     got = S.latest_13([row("2026-08-20", ["Icahn Partners LP", "Carl C. Icahn"], 3.3), row("2026-05-01", ["THE VANGUARD GROUP"], 9.0, "13G (passive)"), row("2026-02-13", ["ICAHN CARL C"], 6.7),
                        row("2025-02-13", ["VANGUARD GROUP INC"], 9.5, "13G (passive)"), row("2024-02-13", ["VANGUARD GROUP INC"], 8.0, "13G (passive)")])
     check([(r["filer"], r["pct_class"], r["pct_prev"]) for r in got] == [("THE VANGUARD GROUP", 9.0, 9.5), ("Icahn Partners LP", 3.3, 6.7)] and near(got[1]["pct_chg"], -3.4) and near(got[0]["pct_chg"], -0.5),
           f"one row a holder under any of its names, against its filing before; a stake fallen under 5% last ({got})")
+    cls = lambda r, c, n=1: dict(r, shares=n, **{"class": c})  # noqa: E731
+    got = S.latest_13([cls(row("2026-04-01", ["VANGUARD"], 7.0), "A", 70), cls(row("2026-04-01", ["VANGUARD"], 6.0), "C", 60), cls(row("2026-01-01", ["VANGUARD"], 8.0), "A", 80), cls(row("2024-01-01", ["VANGUARD"], 9.0), None, 90)])
+    check([(r["class"], r["pct_class"], r["pct_prev"], r["shares_chg"]) for r in got] == [("A", 7.0, 8.0, -10), ("C", 6.0, None, None)], f"each class against its own past ({got})")
+    got = S.latest_13([cls(row("2026-12-21", ["ESTATE OF W BUFFETT"], 38.4), "A", 182140), cls(row("2026-07-15", ["Warren E. Buffett"], 38.4), "A", 182140)])
+    check(len(got) == 1 and "one stake" in got[0]["note"], f"the same shares filed twice are one stake ({got})")
     out, _ = run("schedule_13d", {"symbol": "BRK.B"}, ROUTES13)
     check(out["results"] == [] and "No Schedule 13D or 13G" in out.get("as_of_na", "") and out["status"] == "ok", f"none found: a reason ({out.get('as_of_na')})")
     try:
@@ -367,7 +387,7 @@ try:
         for t in ts13:
             t.join()
     doc_hits = [u for u in rec13.urls if "primary_doc.xml" in u or u.endswith(".hdr.sgml")]
-    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg2_0000320193.json").read_text(encoding="utf-8"))
+    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg3_0000320193.json").read_text(encoding="utf-8"))
     check(not errs13 and len(doc_hits) == 3 and len(set(doc_hits)) == 3 and len(saved_13) == 3
           and len(got13[0]["results"]) == 1 and len(got13[1]["results"]) == 3,
           f"concurrent schedule_13d: 3 unique filing fetches and 3 saved ({len(doc_hits)}, {len(saved_13)})")

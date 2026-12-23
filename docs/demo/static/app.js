@@ -2247,6 +2247,7 @@
     if (hit && targets.length) T.toast((/url$/i.test(param) ? "Opened in " : "Updated ") + (targets.length > 2 ? targets.slice(0, 2).join(", ") + " +" + (targets.length - 2) : targets.join(", ")));
     // nothing on this tab takes the ticker (screeners, movers, calendars): open it as the search box would (review D1)
     if (!hit && param === "symbol") { T.openSecurity(value, null, ref.label, ref); return true; }
+    if (!hit && param === "insider") { T.toast("Set the source of the Insider transactions card to SEC EDGAR to see one person's"); return true; }
     if (!hit && param === "cusip" && ref) { jumpTo(T.entities.bond(ref)); return true; }
     if (!hit && /^(cusip|crd|rssd_id|bill_id|cert|eventid|event_id)$/.test(param)) {
       T.toast("No card on this tab takes " + ({ cusip: "a CUSIP", crd: "a CRD number", rssd_id: "an RSSD id", bill_id: "a bill id",
@@ -2345,22 +2346,24 @@
   /** A card whose data covers other markets than the ticker's (item.mk: U.S. filings for SAP.DE) is folded away, with one line that says so and
    *  brings it back. Display only: the layout is not touched. */
   function awayCard(item) {
-    if (!item.mk || S.unfold === S.cur.id + "/" + S.tabId) return false;
-    var mkt = T.marketOf(symbolOf(item, resolveDef(item.backend, item.widgetId)));
+    if (!item.mk) return false;
+    var sym = String(symbolOf(item, resolveDef(item.backend, item.widgetId)) || "").toUpperCase(), mkt = T.marketOf(sym);
+    if (S.unfold === [S.cur.id, S.tabId, sym].join("/")) return false;      // shown on request, for this ticker
     return !!mkt && item.mk.indexOf(mkt) < 0;
   }
   function paintFold() {
     var bar = $("fold-note"), tab = curTab(), all = ((tab && tab.items) || []).filter(function (it) { return it.mk; });
-    var gone = all.filter(awayCard), here = S.cur && S.cur.id + "/" + S.tabId;
     if (bar) bar.remove();
-    if (!gone.length && !(all.length && S.unfold === here)) return;
-    var sym = String(symbolOf(all[0], resolveDef(all[0].backend, all[0].widgetId)) || "").toUpperCase(), names = gone.map(function (it) {
+    if (!all.length) return;
+    var gone = all.filter(awayCard), sym = String(symbolOf(all[0], resolveDef(all[0].backend, all[0].widgetId)) || "").toUpperCase(), here = [S.cur.id, S.tabId, sym].join("/");
+    if (!gone.length && S.unfold !== here) return;
+    var names = gone.map(function (it) {
       var d = resolveDef(it.backend, it.widgetId);
       return it.title || (d && d.name) || "";
     });
     if (!gone.length && all[0].mk.indexOf(T.marketOf(sym)) >= 0) return;           // unfolded, and the ticker is one they cover
     bar = el("div", { id: "fold-note", class: "fold-note" }, [
-      el("span", { title: names.join("\n") }, gone.length ? gone.length + (gone.length === 1 ? " card reads" : " cards read") + " filings that only companies listed in the U.S. make: hidden for " + sym + "."
+      el("span", { title: names.join("\n") }, gone.length ? gone.length + (gone.length === 1 ? " card reads" : " cards read") + " filings kept under a U.S. ticker: hidden for " + sym + ". If the company also trades in New York, enter that ticker (RY, not RY.TO)."
         : "Cards that read U.S. filings are shown; they have no data for " + sym + "."),
       el("button", { class: "btn", type: "button", onclick: function () { S.unfold = gone.length ? here : null; fold(); } }, gone.length ? "Show them" : "Hide them")]);
     $("canvas-wrap").insertBefore(bar, $("canvas"));

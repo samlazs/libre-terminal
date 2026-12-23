@@ -540,7 +540,7 @@ _contract.COLUMNS["holders_13f"] = {
 
 _contract.COLUMNS["top_holders"] = _contract.COLUMNS["holder_moves"] = {
     "shares": ("count", "at the quarter end, restated for later splits; 0 for a position sold out"), "shares_prev": ("count", "the quarter before, restated for splits"),
-    "pct_out": ("fraction", "of the shares outstanding now"), "value_usd": ("usd", "shares x the managers' median price at the quarter end"),
+    "pct_out": ("fraction", "of the shares outstanding nearest the quarter end, from the 10-Q or 10-K cover; without one, of those outstanding now"), "value_usd": ("usd", "shares x the managers' median price at the quarter end"),
     "change": ("count", "shares against the quarter before; blank when the manager has no report on one side"), "change_pct": ("fraction", "blank for a new or closed position"),
 }
 
@@ -568,7 +568,7 @@ _contract.COLUMNS["insider_trades"] = {
     "pct_holding": ("fraction", "of the shares held the same way before the trade"), "held_after": ("count", "held the same way after the trade"),
 }
 _contract.COLUMNS["insider_flow"] = {
-    "bought": ("usd", "by choice, in the calendar month"), "sold": ("usd", "by choice, in the calendar month"), "planned": ("usd", "sold under Rule 10b5-1 plans"), "net": ("usd", "bought - sold by choice"),
+    "bought": ("usd", "by choice, in the calendar month"), "sold": ("usd", "by choice, in the calendar month"), "planned": ("usd", "sold under Rule 10b5-1 plans"), "planned_bought": ("usd", "bought under Rule 10b5-1 plans"), "from_company": ("usd", "bought from the company: placements and offerings"), "net": ("usd", "bought - sold by choice"),
 }
 
 # Registered offerings (424B5, 424B2) and late-filing notices (NT 10-K, NT 10-Q) from EDGAR full-text search (composite/equity/offerings.py)

@@ -241,7 +241,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "pct_class": ("pct", "percent of the class the filer reports owning (cover page); blank before the structured format"),
         "shares": ("count", "shares the filer reports owning in aggregate (cover page); blank before the structured format"),
         "pct_prev": ("pct", "percent of the class in the same holder's filing before, within the last three years"),
-        "pct_chg": ("pct", "percentage points against that filing"),
+        "pct_chg": ("pct", "percentage points against that filing"), "shares_chg": ("count", "shares against that filing, not restated for splits"),
     },
     "form_144": {
         "shares": ("count", "shares the seller proposes to sell, as stated in the notice"),

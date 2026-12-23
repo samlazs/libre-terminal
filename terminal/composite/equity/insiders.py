@@ -3,14 +3,16 @@ and 5 on SEC EDGAR (the company's submissions list, then each filing's ownership
 
 What counts as a decision. A Form 4 line has a transaction code. Purchases (P) and sales (S) in the market or in a private deal are trades; the rest is routine:
 exercises and vesting (M, X, C, O), shares withheld for taxes (F), gifts (G), grants (A), shares returned to the company (D). A trade is
-  planned     when the filing's 10b5-1 box is ticked or the line's footnote names a Rule 10b5-1 plan: it was set months before;
+  planned     when the line's footnote names a Rule 10b5-1 plan, or the filing's 10b5-1 box is ticked and the footnote gives no other reason: it was set months before;
   for taxes   when the footnote says the shares were sold to cover taxes on an award;
-  by choice   otherwise. Net value = bought - sold by choice; planned sales are totalled apart and never netted.
+  from the company   when the footnote names a placement, a subscription or an offering: money put in, but not a purchase in the market;
+  by choice   otherwise. Net value = bought - sold by choice; the others are totalled apart and never netted.
 Value = shares x price, summed over the lots. Shares and prices are restated for splits since. The same trade reported by several filers (a fund and the person who
 runs it file apart) counts once. A 4/A replaces the lines of that owner, day and code it repeats. Options bought or sold as such (derivative table) are not counted.
 
-Shares held = the latest direct holding + the indirect holdings (trusts, family) of the latest filing that lists any, all share classes, without unvested units
-reported as derivatives.
+Shares held = for each class of common stock, the accounts (own name; trusts, funds, family) of the latest filing that lists any. A class that converts into the
+listed one (Class B) is in the derivative table and counts; units, options and unvested awards do not. Several accounts can carry the same words ("See footnotes"):
+they are told apart by their running balance. "% of holding" = the shares traded / all those accounts before the trade, not the one account.
 """
 
 from __future__ import annotations
@@ -29,14 +31,18 @@ QUARTER_DAYS = 91
 READ_MAX = 500                      # filings read per company, newest first
 CHUNK = 40
 CHUNK_S = 14                        # seconds kept free to begin another chunk of filings
-PARSER = 1                          # in the name of the saved filings: a new number reads them again
+PARSER = 2                          # in the name of the saved filings: a new number reads them again
 TRADES_SHOWN = 400
 CODES = {"P": "Purchase", "S": "Sale", "M": "Exercise or vesting", "X": "Exercise or vesting", "O": "Exercise or vesting", "C": "Conversion", "F": "Withheld for taxes",
          "G": "Gift", "A": "Grant", "D": "Returned to the company", "U": "Tendered in an offer", "W": "Inheritance", "J": "Other", "I": "Employee plan", "L": "Small purchase"}
-PLANNED, FOR_TAXES = " (10b5-1 plan)", " to pay taxes"
+PLANNED, FOR_TAXES, FROM_COMPANY = " (10b5-1 plan)", " to pay taxes", " from the company"
 SHOWS = {"trades": "Buys and sells", "choice": "By choice", "planned": "10b5-1 plans", "routine": "Exercises, taxes, gifts, grants", "all": "All"}
 _PLAN = re.compile(r"10b5-?\s?1", re.I)
 _NO_PLAN = re.compile(r"\b(not|without|outside|other than)\b[^.]{0,60}10b5-?\s?1", re.I)
+_PLACED = re.compile(r"subscription agreement|private placement|securities purchase agreement|(purchased|acquired|bought|issued)[^.]{0,60}\b(directly )?(from|by) the (issuer|company)\b"
+                     r"|public offering|rights offering|registered direct|directed share", re.I)
+_CONVERTS = re.compile(r"(?i)\b(common|ordinary|class [a-z])\b")
+_AWARD = re.compile(r"(?i)\b(phantom|deferred|performance|restricted|swap|put|call|forward|contract|obligation|appreciation)\b")
 _TAX = re.compile(r"sell[- ]to[- ]cover|(cover|satisfy|pay|fund|meet|with respect to)[^.]{0,80}\btax|tax(es)?[- ](withholding|liabilit|obligation)|withholding tax", re.I)
 
 
@@ -61,7 +67,7 @@ def parse(text):
         raise C.CompositeError("SEC EDGAR returned an unreadable insider filing.", kind="upstream")
     t, num = sec_events._t, lambda el, path: C.num(sec_events._t(el, path))
     notes = {f.get("id"): " ".join((f.text or "").split()) for f in root.iter("footnote")}
-    lines = []
+    lines, converts = [], []
     for el in root.findall("./nonDerivativeTable/*"):
         if el.tag not in ("nonDerivativeTransaction", "nonDerivativeHolding"):
             continue
@@ -71,11 +77,23 @@ def parse(text):
                       "out": t(el, "transactionAmounts/transactionAcquiredDisposedCode/value").upper() == "D",
                       "post": num(el, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"),
                       "own": t(el, "ownershipNature/directOrIndirectOwnership/value").upper() or "D", "nature": t(el, "ownershipNature/natureOfOwnership/value"),
-                      "plan": bool(_PLAN.search(note)) and not _NO_PLAN.search(note), "tax": bool(_TAX.search(note)), "note": note[:400]})
+                      "plan": bool(_PLAN.search(note)) and not _NO_PLAN.search(note), "no_plan": bool(_NO_PLAN.search(note)), "tax": bool(_TAX.search(note)),
+                      "placed": bool(_PLACED.search(note)), "note": note[:400]})
+    for el in root.findall("./derivativeTable/*"):
+        title, under = t(el, "securityTitle/value"), t(el, "underlyingSecurity/underlyingSecurityTitle/value")
+        post, count = num(el, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"), num(el, "underlyingSecurity/underlyingSecurityShares/value")
+        if post is None or not (_CONVERTS.search(title) and _is_common(title) and _is_common(under)) or _AWARD.search(title):
+            continue                                         # an option, a unit or an award: not shares yet
+        moved, code = num(el, "transactionAmounts/transactionShares/value"), t(el, "transactionCoding/transactionCode").upper()
+        base = moved if code else post
+        ratio = count / base if count and base else 1.0      # shares of the listed class for each one
+        converts.append({"security": title, "date": sec_events._iso(t(el, "transactionDate/value")), "code": code, "shares": moved * ratio if moved else None, "post": post * ratio,
+                         "out": t(el, "transactionAmounts/transactionAcquiredDisposedCode/value").upper() == "D",
+                         "own": t(el, "ownershipNature/directOrIndirectOwnership/value").upper() or "D", "nature": t(el, "ownershipNature/natureOfOwnership/value")})
     owners = [{"cik": t(o, "reportingOwnerId/rptOwnerCik").zfill(10), "name": t(o, "reportingOwnerId/rptOwnerName"),
                "role": sec_events.role_of(o.find("reportingOwnerRelationship")),
                "inside": any(sec_events._flag(o.find("reportingOwnerRelationship"), k) for k in ("isOfficer", "isDirector"))} for o in root.findall("./reportingOwner")]
-    return {"form": t(root, "documentType"), "issuer": t(root, "issuer/issuerCik").zfill(10), "owners": owners, "plan": sec_events._flag(root, "aff10b5One"), "lines": lines,
+    return {"form": t(root, "documentType"), "issuer": t(root, "issuer/issuerCik").zfill(10), "owners": owners, "plan": sec_events._flag(root, "aff10b5One"), "lines": lines, "converts": converts,
             "derivatives": sum(t(x, "transactionCoding/transactionCode").upper() in ("P", "S") for x in root.findall("./derivativeTable/derivativeTransaction"))}
 
 
@@ -97,11 +115,67 @@ def _through(nature):
     return re.sub(r"(?i)[\s(\[,;.:-]*\b(please\s+)?(see|refer to)\b.*\b(foot)?(note|explanation|remark)s?\b.*$|^\W*(foot)?notes?\b.*$", "", nature or "").strip() or "Indirect"
 
 
-def _kind(line, planned):
+def _kind(line, box):
+    """box: the filing's own 10b5-1 box, which speaks for each line whose footnote gives no other reason."""
     base = CODES.get(line["code"], "Other")
-    if line["code"] in ("P", "S"):
-        return base + (PLANNED if planned else FOR_TAXES if line["code"] == "S" and line["tax"] else "")
-    return base
+    if line["code"] not in ("P", "S"):
+        return base
+    other = FOR_TAXES if line["code"] == "S" and line["tax"] else FROM_COMPANY if line["code"] == "P" and line["placed"] else ""
+    return base + (PLANNED if line["plan"] else other or (PLANNED if box and not line["no_plan"] else ""))
+
+
+def _accounts(lines, alone):
+    """The accounts behind the lines of one filing: [{"key": (class, own), "end": balance}], each line's place in it, and the balance after each line. Accounts with the
+    same words are told apart by the running balance. alone: one reporting person, whose shares in the own name are one account."""
+    accounts, places = [], []
+    for x in lines:
+        if x["post"] is None:
+            places.append(None)
+            continue
+        key, words = (sec_events._class(x["security"]), x["own"]), (x["security"] if not _is_common(x["security"]) else "", re.sub(r"\W+", "", x["nature"]).lower())
+        mine = [a for a in accounts if a["key"] == key and a["words"] == words]
+        near = lambda a, b: abs(a - b) <= 1  # noqa: E731
+        got = None
+        if x["code"] and x["shares"] is not None:
+            before = x["post"] + x["shares"] if x["out"] else x["post"] - x["shares"]
+            if got := next((a for a in mine if near(a["end"], before)), None):
+                got["end"] = x["post"]
+            elif got := next((a for a in mine if near(a["start"], x["post"])), None):            # newest line first
+                got["start"] = before
+            elif got := next((a for a in mine if near(a["end"], x["post"])), None):              # the closing balance on each line
+                pass
+            elif alone and x["own"] == "D" and mine:
+                got = mine[-1]
+                got["end"] = x["post"]
+        else:
+            before = x["post"]
+            got = next((a for a in mine if a["traded"] and near(a["end"], x["post"])), None)      # the account of a trade above, listed again
+        if got is None:
+            got = {"key": key, "words": words, "start": before, "end": x["post"], "traded": bool(x["code"])}
+            accounts.append(got)
+        places.append(next(i for i, a in enumerate(accounts) if a is got))
+    return accounts, places
+
+
+def _follow(docs, factor):
+    """Walks the filings oldest first: ({owner CIK: {(class, own): shares}}, {owner CIK: day}, {accession: the first owner's shares after that filing})."""
+    state, as_of, after = {}, {}, {}
+    for doc in docs:
+        if not doc["owners"]:
+            continue
+        cik, seen = doc["owners"][0]["cik"], {}
+        for table in (doc["lines"], doc.get("converts") or []):
+            sums = {}
+            for a in _accounts([x for x in table if _is_common(x["security"])], len(doc["owners"]) == 1)[0]:
+                sums[a["key"]] = sums.get(a["key"], 0.0) + a["end"]
+            seen = {**sums, **seen}                          # a class listed in both tables is in the first
+        if seen:
+            f = factor(max((x["date"] for x in doc["lines"] if x["date"]), default=None) or doc["filed"])
+            state.setdefault(cik, {}).update({k: v * f for k, v in seen.items()})
+            as_of[cik] = doc["filed"]
+        if cik in state:
+            after[doc["acc"]] = sum(state[cik].values())
+    return state, as_of, after
 
 
 def _factors(events):
@@ -132,12 +206,15 @@ def _amended(docs):
 def trades_of(docs, factor=lambda day: 1.0, closes=None, other_class=lambda title: False):
     """(rows newest first, [trades whose price is far from the market's], trades reported twice). Lots of one filing with the same day, kind and holding are one row."""
     rows, odd, seen, twice = [], [], {}, []
+    after_all = _follow(docs, factor)[2]
     days = [d for d, _ in closes or []]
     for doc in docs:
         own = ", ".join(o["name"] for o in doc["owners"][:1]) + (f" (+{len(doc['owners']) - 1})" if len(doc["owners"]) > 1 else "")
-        who, named = doc["owners"][0] if doc["owners"] else {"cik": "", "role": "", "inside": False}, any(x["plan"] for x in doc["lines"] if x["code"] in ("P", "S"))
-        by = {}
-        for x in doc["lines"]:
+        who = doc["owners"][0] if doc["owners"] else {"cik": "", "role": "", "inside": False}
+        accounts, places = _accounts(doc["lines"], len(doc["owners"]) == 1)
+        by, traded = {}, 0.0
+        for x, place in zip(doc["lines"], places):
+            x = dict(x, place=place)
             if not x["code"] or not x["shares"] or x["shares"] <= 0:
                 continue
             twin = (x["date"], x["code"], x["shares"], x["price"], x["post"], sec_events._class(x["security"]))
@@ -147,20 +224,25 @@ def trades_of(docs, factor=lambda day: 1.0, closes=None, other_class=lambda titl
                     if first[1]["cik"] != who["cik"]:
                         twice.append((first[1]["cik"], who["cik"]))
                     continue
-            planned = x["plan"] if named else doc["plan"]
-            by.setdefault((x["date"], _kind(x, planned), x["out"], x["own"], x["nature"], x["security"]), []).append(x)
+            if x["code"] in ("P", "S") and _is_common(x["security"]):
+                traded += (-x["shares"] if x["out"] else x["shares"]) * factor(x["date"])
+            by.setdefault((x["date"], _kind(x, doc["plan"]), x["out"], x["own"], x["nature"], x["security"]), []).append(x)
+        whole = after_all[doc["acc"]] - traded if doc["acc"] in after_all else None              # all accounts, as if this filing's trades had not been made
         for (day, kind, out, held_as, nature, security), lots in by.items():
             f = factor(day)
             shares, priced = sum(x["shares"] for x in lots) * f, all(x["price"] for x in lots)
             value = sum(x["shares"] * x["price"] for x in lots) if priced else None
             price = value / shares if value is not None else None
-            trade = lots[0]["code"] in ("P", "S")
+            trade, left = lots[0]["code"] in ("P", "S"), {}
+            for x in lots:
+                if x["place"] is not None:
+                    left[x["place"]] = min(x["post"], left.get(x["place"], x["post"])) if out else max(x["post"], left.get(x["place"], x["post"]))
             row = {"trade_date": day, "filing_date": doc["filed"], "insider": own, "role": who["role"] or None, "kind": kind, "shares": -shares if out else shares, "price": price,
-                   "value_usd": (-value if out else value) if value is not None and trade else None, "held_after": lots[-1]["post"] * f if lots[-1]["post"] is not None else None,
+                   "value_usd": (-value if out else value) if value is not None and trade else None, "held_after": sum(left.values()) * f if left else None,
                    "held_as": "Direct" if held_as == "D" else _through(nature), "security": security or None, "note": next((x["note"] for x in lots if x["note"]), None),
                    "document_url": sec_events.filing_url(doc["cik"], doc["acc"]), "owner_cik": who["cik"], "inside": who["inside"]}
             after = row["held_after"]
-            before = after - row["shares"] if after is not None else None
+            before = whole if _is_common(security) else after - row["shares"] if after is not None else None
             row["pct_holding"] = row["shares"] / before if before and before > 0 and abs(row["shares"]) <= 1e6 * before and (not out or row["shares"] >= -before) else None
             if trade and price and closes and not other_class(security):
                 i = bisect.bisect_right(days, day or "") - 1
@@ -176,25 +258,8 @@ def trades_of(docs, factor=lambda day: 1.0, closes=None, other_class=lambda titl
 
 def holdings_of(docs, factor=lambda day: 1.0):
     """{owner CIK: {"direct", "indirect", "as_of"}} in shares of today."""
-    out = {}
-    for doc in docs:                                         # oldest first: a later filing has the last word
-        direct, indirect = {}, {}
-        for x in doc["lines"]:
-            if x["post"] is None or not _is_common(x["security"]):
-                continue
-            n = x["post"] * factor(x["date"] or doc["filed"])
-            if x["own"] == "D":
-                direct[sec_events._class(x["security"])] = n
-            else:
-                indirect[(sec_events._class(x["security"]), re.sub(r"\W+", "", x["nature"]).lower())] = n
-        for o in doc["owners"][:1]:
-            got = out.setdefault(o["cik"], {"direct": {}, "indirect": 0.0, "as_of": None})
-            got["direct"].update(direct)
-            if indirect:
-                got["indirect"] = sum(indirect.values())
-            if direct or indirect:
-                got["as_of"] = doc["filed"]
-    return {k: dict(v, direct=sum(v["direct"].values())) for k, v in out.items()}
+    state, as_of, _ = _follow(docs, factor)
+    return {cik: {"direct": sum(n for (_, own), n in held.items() if own == "D"), "indirect": sum(n for (_, own), n in held.items() if own != "D"), "as_of": as_of[cik]} for cik, held in state.items()}
 
 
 def _load(sym):
@@ -213,6 +278,8 @@ def _load(sym):
             break
         docs.update(sec_events._documents(f"sec_form4_{PARSER}_{cik}", f"Insider filings for {sym}", found[i:i + CHUNK], lambda f: f[0],
                                           lambda f: parse(sec_events._get(f"{sec_events.ARCHIVES}/data/{int(cik)}/{f[0].replace('-', '')}/{f[3]}"))))
+    if found and not docs:
+        raise C.CompositeError(f"The {len(found)} insider filings of {sym} are still being read from SEC EDGAR: refresh in a minute.", kind="timeout")
     read = [dict(docs[a], acc=a, filed=d, cik=cik) for a, d, _, _ in found if a in docs and docs[a]["issuer"] == cik]       # else the company is itself the insider of another one
     events = []
     try:
@@ -229,6 +296,9 @@ def _load(sym):
     rows, odd, twice = trades_of(read, factor, closes, lambda title: bool(mine and sec_events._class(title) and sec_events._class(title) != mine[1]))
     rows = [r for r in rows if (r["trade_date"] or r["filing_date"]) >= start]
     notes = []
+    unread = len(found) - len(docs)
+    if unread:
+        notes.append(f"{unread} of {len(found)} filings are not read yet: the sums can still change. Refresh in a minute.")
     if len(listed) > READ_MAX:
         notes.append(f"The {READ_MAX} newest of {len(listed)} filings of the last twelve months are read, back to {found[-1][1]}.")
     if odd:
@@ -244,7 +314,7 @@ def _load(sym):
     blank = sum(r["value_usd"] is None and r["kind"].startswith(("Purchase", "Sale")) for r in rows) - len(odd)
     if blank > 0:
         notes.append(f"{blank} trade(s) without a price are left out of the values.")
-    return {"rows": rows, "held": holdings_of(read, factor), "docs": len(read), "owners": {o["cik"]: dict(o, filed=d["filed"]) for d in read for o in d["owners"][:1]}, "closes": closes, "notes": notes,
+    return {"rows": rows, "held": holdings_of(read, factor), "docs": len(read), "unread": unread, "owners": {o["cik"]: dict(o, filed=d["filed"]) for d in read for o in d["owners"][:1]}, "closes": closes, "notes": notes,
             "today": today.isoformat(), "start": start, "cik": cik, "filed": read[-1]["filed"] if read else None, "source": _src(sym, cik)}
 
 
@@ -274,20 +344,20 @@ def is_trade(row):
 
 
 def totals(d, days):
-    """Value of the trades of the last days: {"bought", "sold", "net", "planned", "planned_bought", "taxes", "buyers", "sellers", "holders_net"}; by choice unless named otherwise."""
+    """Value of the trades of the last days: {"bought", "sold", "net", "planned", "planned_bought", "taxes", "from_company", "buyers", "sellers", "holders_net"}; by choice unless named otherwise."""
     since = (dt.date.fromisoformat(d["today"]) - dt.timedelta(days=days)).isoformat()
     rows = [r for r in d["rows"] if (r["trade_date"] or r["filing_date"]) >= since and is_trade(r)]
     own = [r for r in rows if by_choice(r)]
     add = lambda rs: sum(r["value_usd"] or 0 for r in rs)  # noqa: E731
     return {"since": since, "bought": add(r for r in own if r["shares"] > 0), "sold": -add(r for r in own if r["shares"] < 0), "net": add(own),
             "planned": -add(r for r in rows if planned(r) and r["shares"] < 0), "planned_bought": add(r for r in rows if planned(r) and r["shares"] > 0),
-            "taxes": -add(r for r in rows if r["kind"].endswith(FOR_TAXES)),
+            "taxes": -add(r for r in rows if r["kind"].endswith(FOR_TAXES)), "from_company": add(r for r in rows if r["kind"].endswith(FROM_COMPANY)),
             "buyers": len({r["owner_cik"] for r in own if r["shares"] > 0}), "sellers": len({r["owner_cik"] for r in own if r["shares"] < 0}),
             "holders_net": add(r for r in own if not r["inside"]), "trades": len(own)}
 
 
-BASIS = ("Purchases and sales: Form 4 codes P and S, in the market or in a private deal. By choice = not under a Rule 10b5-1 plan (the filing's box or its footnote) and not "
-         "to pay taxes on an award. Value = shares x price. Filed within two business days of the trade; shares and prices restated for splits since")
+BASIS = ("Purchases and sales: Form 4 codes P and S, in the market or in a private deal. By choice = not under a Rule 10b5-1 plan (the filing's box or its footnote), not "
+         "to pay taxes on an award and not bought from the company itself (a placement or an offering). Value = shares x price. Filed within two business days of the trade; shares and prices restated for splits since")
 
 
 def _answer(d, rows, sym, **more):
@@ -312,8 +382,9 @@ def insider_people(symbol="AAPL", **_):
         moved = sum(r["shares"] for r in trades if _is_common(r["security"]))
         before = now - moved if now is not None else None
         last = trades[0] if trades else mine[0] if mine else None
+        lead = next((d["owners"][r["owner_cik"]]["name"] for r in trades if r["owner_cik"] != cik and r["owner_cik"] in d["owners"]), None)
         value = lambda rs: sum(r["value_usd"] or 0 for r in rs) if any(r["value_usd"] is not None for r in rs) else None  # noqa: E731
-        rows.append({"insider": o["name"], "role": o["role"] or None, "net_3m": value([r for r in own if (r["trade_date"] or r["filing_date"]) >= q]), "net_12m": value(own),
+        rows.append({"insider": o["name"], "role": "; ".join(x for x in (o["role"], f"same trades as {lead}" if lead else "") if x) or None, "net_3m": value([r for r in own if (r["trade_date"] or r["filing_date"]) >= q]), "net_12m": value(own),
                      "planned_12m": value([r for r in trades if planned(r)]), "holding_chg": moved / before if trades and before and before > 0 else None,
                      "last_date": last["trade_date"] or last["filing_date"] if last else o["filed"], "last_kind": last["kind"] if last else "No share transaction",
                      "last_shares": last["shares"] if last else None, "last_price": last["price"] if last else None, "held": now, "held_direct": held.get("direct") if held.get("as_of") else None,
@@ -336,9 +407,14 @@ def insider_trades(symbol="AAPL", show="trades", insider="", **_):
     name = (d["owners"].get(who.zfill(10)) or {}).get("name") if who else None
     if who and not name:
         who = ""                                             # picked on another company: everyone, as the picker then shows
-    rows = [{k: v for k, v in r.items() if k not in ("inside", "also")} for r in d["rows"] if pick(r) and (not who or r["owner_cik"] == who.zfill(10) or who.zfill(10) in r["also"])]
+    mine = [r for r in d["rows"] if not who or r["owner_cik"] == who.zfill(10) or who.zfill(10) in r["also"]]
+    shown = [r for r in mine if pick(r)]
+    only = bool(who and mine and not shown and show == "trades")          # a click on a name leads somewhere: grants and exercises, when that is all there is
+    rows = [{k: v for k, v in r.items() if k not in ("inside", "also")} for r in (mine if only else shown)]
     out = _answer(d, rows[:TRADES_SHOWN], sym)
     notes = out.setdefault("notes", [])
+    if only:
+        notes.insert(0, f"{name} reported no purchase or sale since {d['start']}: every other transaction is shown.")
     if not rows and d["filed"]:
         notes.insert(0, f"{name or 'Nobody'} reported nothing of this kind since {d['start']}.")
     if len(rows) > TRADES_SHOWN:
@@ -356,30 +432,33 @@ def insider_names(symbol="AAPL", **_):
 
 
 def insider_flow(symbol="AAPL", **_):
-    """Insiders' purchases and sales by month over twelve months: by choice, and apart from them the sales under 10b5-1 plans, with the share price."""
+    """Insiders' purchases and sales by month over twelve months: by choice, and apart from them those under 10b5-1 plans and the shares bought from the company, with the share price."""
     sym = _sym(symbol)
     d = load(sym)
     if not d["filed"]:
         raise C.CompositeError(f"No insider filing (Form 3, 4 or 5) about {sym} on SEC EDGAR since {d['start']}.", kind="not_covered")
     today = dt.date.fromisoformat(d["today"])
     months = [f"{y:04d}-{m:02d}" for y, m in (divmod(today.year * 12 + today.month - 1 - i, 12) for i in range(12, -1, -1)) for m in [m + 1]]
-    sums = {m: {"month": m, "bought": 0.0, "sold": 0.0, "planned": 0.0} for m in months}
+    sums = {m: {"month": m, "bought": 0.0, "sold": 0.0, "planned": 0.0, "planned_bought": 0.0, "from_company": 0.0} for m in months}
     for r in d["rows"]:
         s = sums.get((r["trade_date"] or r["filing_date"])[:7])
         if s and r["value_usd"] and is_trade(r):
             if by_choice(r):
                 s["bought" if r["shares"] > 0 else "sold"] += abs(r["value_usd"])
-            elif planned(r) and r["shares"] < 0:
-                s["planned"] += abs(r["value_usd"])
+            elif planned(r):
+                s["planned" if r["shares"] < 0 else "planned_bought"] += abs(r["value_usd"])
+            elif r["kind"].endswith(FROM_COMPANY):
+                s["from_company"] += r["value_usd"]
     rows = [dict(s, net=s["bought"] - s["sold"]) for s in sums.values()]
-    if not any(s["bought"] or s["sold"] or s["planned"] for s in rows):
+    if not any(s[k] for s in rows for k in ("bought", "sold", "planned", "planned_bought", "from_company")):
         raise C.CompositeError(f"{sym} insiders reported no purchase or sale with a price since {d['start']}; exercises, grants and gifts are in the table of transactions.", kind="not_covered")
-    top = max(max(s["bought"], s["sold"] + s["planned"]) for s in rows)
+    top = max(max(s["bought"] + s["planned_bought"] + s["from_company"], s["sold"] + s["planned"]) for s in rows)
     unit, by = ("USD mn", 1e6) if top >= 1e6 else ("USD thousand", 1e3)
     x = [m + "-01" for m in months]
     bar = lambda name, key, sign, color: {"type": "bar", "name": name, "x": x, "xperiod": "M1", "xperiodalignment": "middle", "y": [sign * s[key] / by for s in rows], "marker": {"color": color},  # noqa: E731
                                           "hovertemplate": "%{y:,.2f} " + unit + "<extra>" + name + "</extra>"}
     data = [bar("Bought", "bought", 1, C.UP), bar("Sold by choice", "sold", -1, C.DOWN), bar("Sold under 10b5-1 plans", "planned", -1, C.PALETTE[3])]
+    data += [bar(name, key, 1, color) for name, key, color in (("Bought under 10b5-1 plans", "planned_bought", C.PALETTE[2]), ("Bought from the company", "from_company", C.PALETTE[0])) if any(s[key] for s in rows)]
     closes = [(day, c) for day, c in d["closes"] if day >= x[0]]
     layout = C._layout(True)
     layout.update(barmode="relative", bargap=0.35)

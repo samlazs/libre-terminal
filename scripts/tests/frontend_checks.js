@@ -5546,6 +5546,9 @@ window.__fcPromise = (async function (T) {
       document.querySelector("#fold-note button").click();
       ok(card("x_insider_people").node.offsetWidth > 0 && /Hide them/.test(document.getElementById("fold-note").textContent), "one click brings them back");
       document.querySelector("#fold-note button").click();
+      document.querySelector("#fold-note button").click();
+      T.setGroup(T.S.cur.groups[0], "BMW.DE");
+      ok(!card("x_insider_people").node.offsetWidth && /hidden for BMW\.DE/.test(document.getElementById("fold-note").textContent), "shown for that ticker only: the next one folds them again");
       T.setGroup(T.S.cur.groups[0], "AMD");
       ok(card("x_insider_people").node.offsetWidth > 0 && !document.getElementById("fold-note"), "and a U.S. ticker needs no line");
       T.broadcast(card("x_insider_people").item, "insider", "0000000007", { insider: "DOE JANE" });

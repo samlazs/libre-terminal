@@ -14,6 +14,7 @@
 """
 
 import datetime as dt
+import json
 
 from _common import check, check_as_of, covered, done, refused
 
@@ -49,7 +50,8 @@ ROLES = {1: ("CHIEF ANN", "<isOfficer>1</isOfficer><officerTitle>CEO</officerTit
          3: ("FUND LP", "<isTenPercentOwner>1</isTenPercentOwner>"), 4: ("PARTNER PAT", "<isDirector>1</isDirector>"), 5: ("DIRECTOR DAN", "<isDirector>1</isDirector>"),
          6: ("NEW NED", "<isDirector>1</isDirector>")}
 NOTES = {"T": "Shares sold to cover tax withholding obligations upon the vesting of restricted stock units.", "N": "This sale was not made pursuant to a Rule 10b5-1 trading plan.",
-         "P": "Sold under a Rule 10b5-1 trading plan adopted on March 1, 2026."}
+         "P": "Sold under a Rule 10b5-1 trading plan adopted on March 1, 2026.", "W": "The price is a weighted average of several transactions.",
+         "C": "Purchased pursuant to a subscription agreement with the Issuer dated December 17, 2026."}
 
 
 def form(owner, *lines, kind="4", plan=False, issuer=CIK):
@@ -90,6 +92,8 @@ class Clock(dt.datetime):
 
 def clear():
     C._cache.clear()
+    C._neg.clear()
+    C._backoff.clear()
     for pat in ("sec_form4_*_00000000*.json", "sec_13dg*_00000000*.json", "sec_submissions_00000000*.json", "sec_company_tickers.json"):
         for f in C.CACHE_DIR.glob(pat):
             f.unlink()
@@ -135,10 +139,60 @@ def test_trades():
     check(kinds("trades", insider="4") == ["Purchase"] and kinds("trades", insider="3") == ["Purchase"], "either reporter of the shared trade finds it")
     out, _ = ask("insider_trades", symbol="TST", insider="6")
     check(out["results"] == [] and any("NEW NED reported nothing" in n for n in out["notes"]), "a person without a trade: said so")
+    rows, load = [dict(r, kind="Gift") for r in insiders.load("TST")["rows"] if r["owner_cik"] == "0000000005"], insiders.load
+    insiders.load = lambda sym: dict(load(sym), rows=rows)
+    try:
+        out, _ = ask("insider_trades", symbol="TST", insider="5")
+    finally:
+        insiders.load = load
+    check([r["kind"] for r in out["results"]] == ["Gift"] and "no purchase or sale" in out["notes"][0], f"a person with gifts and grants only: those, not an empty table ({out['notes']})")
     check(len(ask("insider_trades", symbol="TST", insider="123456")[0]["results"]) == 7, "a person of another company: everyone")
     fails("insider_trades", {"symbol": "TST", "show": "x"}, "input", "Choose what to show")
     fails("insider_trades", {"symbol": "TST", "insider": "x"}, "input", "Choose an insider")
     fails("insider_trades", {"symbol": "ZZZZ"}, "not_covered", "not in SEC EDGAR")
+
+
+def doc(owner, *lines, acc="a1", filed="2026-08-18", plan=False, table=""):
+    text = form(owner, *lines, plan=plan).replace("</nonDerivativeTable>", "</nonDerivativeTable><derivativeTable>" + table + "</derivativeTable>")
+    return dict(insiders.parse(text), acc=acc, filed=filed, cik=CIK)
+
+
+def class_b(post, own="D", nature="", title="Class B Common Stock", under=None):
+    return (f"<derivativeHolding><securityTitle><value>{title}</value></securityTitle><underlyingSecurity><underlyingSecurityTitle><value>Class A Common Stock</value></underlyingSecurityTitle>"
+            f"<underlyingSecurityShares><value>{under or post}</value></underlyingSecurityShares></underlyingSecurity><postTransactionAmounts><sharesOwnedFollowingTransaction><value>{post}</value>"
+            f"</sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>{own}</value></directOrIndirectOwnership>"
+            f"<natureOfOwnership><value>{nature}</value></natureOfOwnership></ownershipNature></derivativeHolding>")
+
+
+def trust(code, shares, post, note=""):
+    return line(code, shares, 10, "2026-08-14", post, note, own="I", nature="Footnotes")
+
+
+def test_accounts():
+    """What a person holds: every account, also those that carry the same words, and the class that converts into the listed one."""
+    held = lambda *docs: insiders.holdings_of(list(docs))["0000000003"]  # noqa: E731
+    fund = doc(3, trust("S", 100, 900), trust("S", 50, 850), trust("S", 100, 4900), trust("S", 50, 4850), holding(700).replace("<value>D<", "<value>I<").replace("</directOrIndirectOwnership>", "</directOrIndirectOwnership><natureOfOwnership><value>Footnotes</value></natureOfOwnership>"))
+    check(held(fund)["indirect"] == 850 + 4850 + 700, f"three accounts under the same words are three ({held(fund)})")
+    rows = insiders.trades_of([fund])[0]
+    check(len(rows) == 1 and rows[0]["shares"] == -300 and near(rows[0]["pct_holding"], -300 / 6700) and rows[0]["held_after"] == 5700, f"300 of all 6,700 shares ({rows})")
+    newest = doc(3, trust("S", 50, 850), trust("S", 100, 900))
+    closing = doc(3, trust("S", 100, 850), trust("S", 50, 850))
+    check(held(newest)["indirect"] == 850 and held(closing)["indirect"] == 850, "newest line first, or the closing balance on each line: one account")
+    founder = doc(3, line("S", 100, 10, "2026-08-14", 900, security="Class A Common Stock"), table=class_b(50_000) + class_b(20_000, "I", "By Trust") + class_b(20_000, "I", "By Trust")
+                  + class_b(9_999, title="Restricted Stock Units") + class_b(9_999, title="Stock Option (right to buy)") + class_b(9_999, title="LLC Units"))
+    check(held(founder) == {"direct": 50_900, "indirect": 40_000, "as_of": "2026-08-18"}, f"Class B counts, units and options do not ({held(founder)})")
+    check(near(insiders.trades_of([founder])[0][0]["pct_holding"], -100 / 91_000), "a founder's sale against all that person holds")
+    later = doc(3, line("S", 100, 10, "2026-09-14", 800, security="Class A Common Stock"), acc="a2", filed="2026-09-15")
+    check(held(founder, later)["direct"] == 50_800, "a later filing without the Class B lines does not forget them")
+
+
+def test_reasons():
+    kind = lambda note, code="S", box=True: [r["kind"] for r in insiders.trades_of([doc(3, line(code, 10, 10, "2026-08-14", 100, note), plan=box)])[0]]  # noqa: E731
+    check(kind("P") == ["Sale (10b5-1 plan)"] and kind("W") == ["Sale (10b5-1 plan)"], "the box is ticked and the footnote only explains the price: planned")
+    check(kind("N") == ["Sale"] and kind("T") == ["Sale to pay taxes"] and kind("W", box=False) == ["Sale"], "a footnote with another reason has the last word")
+    check(kind("C", "P") == ["Purchase from the company"] and kind("W", "P", False) == ["Purchase"], "a subscription is not a purchase in the market")
+    both = insiders.trades_of([doc(3, line("S", 10, 10, "2026-08-14", 100, "P"), line("S", 5, 11, "2026-08-14", 95, "W"), plan=True)])[0]
+    check([r["kind"] for r in both] == ["Sale (10b5-1 plan)"], f"also beside lots that name the plan ({both})")
 
 
 def test_people():
@@ -155,6 +209,7 @@ def test_people():
     n = rows["NEW NED"]
     check((n["held"], n["net_12m"], n["last_kind"]) == (700, None, "No share transaction"), f"a Form 3: a holding, no trade ({n})")
     check(near(rows["FUND LP"]["net_3m"], 400_000) and near(rows["PARTNER PAT"]["net_3m"], 400_000), "both reporters of the shared trade show it")
+    check(sorted("same trades as" in (rows[n]["role"] or "") for n in ("FUND LP", "PARTNER PAT")) == [False, True], "and one row names the other")
     check(list(rows)[-1] == "NEW NED" and list(rows)[0] == "CHIEF ANN", f"latest traders first ({list(rows)})")
     names, _ = ask("insider_names", symbol="TST")
     check(names["results"][0] == {"label": "Everyone", "value": ""} and {"label": "CHIEF ANN (CEO)", "value": "0000000001"} in names["results"], f"the picker ({names['results']})")
@@ -176,6 +231,10 @@ def test_flow():
 
 def test_partial():
     clear()
+    ask("insider_trades", symbol="TST")                      # the others are read before: an error pauses the whole source for a while
+    saved = next(C.CACHE_DIR.glob(f"sec_form4_*_{CIK}.json"))
+    saved.write_text(json.dumps({k: v for k, v in json.loads(saved.read_text(encoding="utf-8")).items() if k != "0000000002-26-000003"}), encoding="utf-8")
+    C._cache.clear()
     routes = dict(ROUTES)
     routes = {r"/77/000000000226000003/form4\.xml$": "http5xx", **routes}
     out, _ = ask("insider_trades", routes, symbol="TST")
@@ -183,11 +242,24 @@ def test_partial():
     check(out["status"] == "partial" and p["shares"] == 1000, "a filing that fails: partial, the rest stands")
 
 
+def test_unread():
+    """Filings that could not be read are no sign that nobody filed."""
+    clear()
+    try:
+        ask("insider_people", {**ROUTES, r"/edgar/data/77/\d{18}/form4\.xml$": "http5xx"}, symbol="TST")
+        check(False, "no filing read: answered")
+    except C.CompositeError as e:
+        check(C.kind_of(e) == "timeout" and "still being read" in str(e), f"no filing read: said so, not 'nobody filed' ({e})")
+    clear()
+    out, _ = ask("insider_people", {r"/77/000000000226000003/form4\.xml$": "http5xx", **ROUTES}, symbol="TST")
+    check(any("not read yet: the sums can still change" in n for n in out["notes"]), f"some unread: said so ({out['notes']})")
+
+
 def test_summary():
     clear()
     held = {"rows": [{"holder": "BIG FUND", "status": "Added", "shares": 600, "pct_out": 0.06, "shares_prev": 500, "change": 100}, {"holder": "GONE LP", "status": "No report", "shares": 0, "pct_out": 0,
                                                                                                                                   "shares_prev": 300, "change": None}],
-            "period": "2026-09-30", "prev": "2026-06-30", "outstanding": 10_000, "shares": 600, "shares_prev": 800, "change": 0.2, "gone": []}
+            "period": "2026-09-30", "prev": "2026-06-30", "outstanding": 10_000, "outstanding_now": 10_000, "outstanding_day": None, "shares": 600, "shares_prev": 800, "change": 0.2, "gone": []}
     held["gone"] = held["rows"][1:]
     old = holdings_13f.sides, sec_events.schedule_13d, ownership._majors
     stake = lambda who, pct, kind: {"filer": who, "pct_class": pct, "kind": kind, "filing_date": "2026-11-01"}  # noqa: E731
@@ -200,7 +272,7 @@ def test_summary():
         own, moves, ins, act = (t[k] for k in (ownership.OWNS, ownership.MOVES, ownership.INSIDE, ownership.STAKES))
         check(own["value"] == "6.0%" and "Sep 30, 2026" in own["as_of"] and "Insiders hold 1.23% (Yahoo Finance)" in own["lines"], f"600 of 10,000 shares ({own})")
         check(moves["value"] == "Adding" and moves["label"].startswith("+20.0%") and any("GONE LP" in x and "not counted as a sale" in x for x in moves["lines"]), f"the direction leaves out a manager without a report ({moves})")
-        check(ins["value"] == "Net buying" and ins["label"].startswith("+$375 k") and any("Under 10b5-1 plans in 12 months: $98 k sold" == x for x in ins["lines"]) and any("CHIEF ANN sold 1,500" in x and "15.0% of that holding" in x for x in ins["lines"]), f"insiders ({ins})")
+        check(ins["value"] == "Net buying" and ins["label"].startswith("+$375 k") and any("Under 10b5-1 plans in 12 months: $98 k sold" == x for x in ins["lines"]) and any("CHIEF ANN sold 1,500" in x and "15.0% of the shares held" in x for x in ins["lines"]), f"insiders ({ins})")
         check(act["value"] == "1 holder on 13D" and act["lines"][0] == "13D: ACTIVE LP 9.1% (2026-11)" and "On 13D until it fell under 5%: LEFT LP 3.0% (2026-11)" in act["lines"], f"a stake under 5% is no stake, and is named as gone ({act})")
         check(len(out["results"]) == 4 and "Net buying" in out["content"] and out["as_of"] == "2026-12-11", "the same as rows and as text")
 
@@ -211,6 +283,12 @@ def test_summary():
         finally:
             insiders.load = load
         check(ins["lines"][1] == "Under 10b5-1 plans in 12 months: $59 k bought" and ins["value"] == "No trade by choice", f"a purchase under a plan is named ({ins})")
+
+        got = {"results": [dict(stake("RESSLER RICHARD S (+6 joint filers)", 4.6, "13D (active)"), filing_date="2026-02-01"), dict(stake("BIG B", 38.4, "13D (active)"), **{"class": "A"})], "as_of": "2026-11-01"}
+        ins = {"owners": {"9": {"name": "RESSLER RICHARD S"}}, "held": {"9": {"direct": 100, "indirect": 1400, "as_of": "2026-12-22"}}}
+        lines = ownership._stakes(got, ins, 10_000)["lines"]
+        check(not any("until it fell" in x for x in lines) and "By a newer insider filing: RESSLER RICHARD S about 15.0% (2026-12)" in lines and any("38.4% of Class A" in x for x in lines), f"a newer Form 4 overrules an old 13D ({lines})")
+        check(any("until it fell" in x for x in ownership._stakes(got, ins, 10 ** 6)["lines"]), "but only with 5% or more")
 
         def broken(sym):
             raise C.CompositeError("busy", kind="timeout")
@@ -256,7 +334,10 @@ if __name__ == "__main__":
         test_trades()
         test_people()
         test_flow()
+        test_accounts()
+        test_reasons()
         test_partial()
+        test_unread()
         test_summary()
     finally:
         clear()
