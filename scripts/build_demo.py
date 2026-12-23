@@ -46,6 +46,7 @@ STATIC_FILES = (
     "controls.js",
     "securities.js",
     "grid.js",
+    "news.js",
     "widgets.js",
     "app.js",
 )

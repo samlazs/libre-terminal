@@ -225,7 +225,7 @@
   /** A built-in tab whose cards, positions and settings still match the shipped layout is not a user edit. */
   // Flip, chart/table view and the settings bar are view preferences (state.cardview), not layout edits.
   var EDIT_KEYS = ["uid", "widgetId", "backend", "x", "y", "w", "h", "params", "title"];
-  var VIEW_KEYS = ["flip", "view", "compact", "researchChart", "call"];
+  var VIEW_KEYS = ["flip", "view", "compact", "researchChart", "call", "news"];
   // Resolve card ids against shipped cards (including hidden ones), custom tabs and additions.
   // A partial import may have only cardview, in which case accept a single unambiguous chart schema.
   function sanitizeChartPrefs(st) {
@@ -1628,9 +1628,9 @@
       if (T.selection.entity(g.paramName) && g.value) label += " · " + (refs[g.name] ? refs[g.name].id : g.value);
     });
     S.cards.forEach(function (c) {
-      if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams() });
+      if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams(), place: c.place && c.place() });
     });
-    returns.push({ dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs });
+    returns.push({ dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, scroll: $("canvas-wrap").scrollTop });
     if (returns.length > 32) returns.shift();
     paintBack();
   }
@@ -1674,7 +1674,7 @@
     title.appendChild(document.createTextNode(d.name));
     title.title = d.description || d.name;
     paintSidebar();
-    openTab(tabId, preserveLast, true, returning && returning.live);
+    openTab(tabId, preserveLast, true, returning && returning.live, returning && returning.scroll);
     d.groups.forEach(function (g) {
       if (changes.has(g) || d.groups.some(function (o) { return o.syncFrom === g.name && !o.value; })) syncDependentGroups(g, picks);
     });
@@ -2262,7 +2262,7 @@
     aliasCache[key] = found;
     return found ? defs[found] : null;
   }
-  function makeCard(item, initialLive) {
+  function makeCard(item, initialLive, initialPlace) {
     var b = S.byId[item.backend], def = resolveDef(item.backend, item.widgetId);
     function remove() {
       var tab = curTab();
@@ -2273,7 +2273,7 @@
     }
     if (!def || !b) return T.missingWidget(item, remove, b);
     return T.widget({
-      item: item, def: def, backend: b, scroller: $("canvas-wrap"), initialLive: initialLive,
+      item: item, def: def, backend: b, scroller: $("canvas-wrap"), initialLive: initialLive, initialPlace: initialPlace,
       groupOf: groupOf, groupsOf: groupsOf, groupRef: groupRef, setGroup: setGroup, broadcast: broadcast, siblings: siblings, swapChoice: swapChoice, backendDown: backendDown, setPref: setPref,
       alternatives: alternatives, pickSource: pickSource, overrides: overrides, setView: setView, colsel: colsel, setCols: setCols, member: function (it) { var m = memberOf(it); return m ? m.member : null; },
       hasFreeOnTab: function (it) { var tab = curTab(); return !!(tab && (tab.items || []).some(function (o) { return o !== it && !o.needsKey && !o._nocover && !o._keyBlocked; })); },
@@ -2282,7 +2282,7 @@
       relayout: function () { S.grid.layout(false); }
     });
   }
-  function openTab(tabId, preserveLast, viaDashboard, live) {
+  function openTab(tabId, preserveLast, viaDashboard, live, scroll) {
     if (!viaDashboard && tabId !== S.tabId) pushOrigin();
     S.tabId = tabId;
     S.cards.forEach(function (c) { c.destroy(); });
@@ -2296,11 +2296,13 @@
       routeItem(item);
       applyPrefs(item);
       var saved = live && live.get(item.uid);
-      var card = makeCard(item, saved && saved.widgetId === item.widgetId ? saved.params : null);
+      if (saved && saved.widgetId !== item.widgetId) saved = null;
+      var card = makeCard(item, saved && saved.params, saved && saved.place);
       S.cards.push(card);
       S.grid.add(item, card.node, card.head, card.resize);
     });
     S.grid.layout(true);
+    if (scroll) $("canvas-wrap").scrollTop = scroll;           // back where the reader left the page
     paintAIBlocks();
     paintEmpty();
     if (!preserveLast) remember();
