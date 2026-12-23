@@ -30,7 +30,7 @@
 
   T.grid = function (canvas, scroller, opts) {
     var items = [];          // [{item, node}]
-    var ghost = null;
+    var ghost = null, folded = false;
 
     function unit() { return canvas.clientWidth / COLS; }
     function rect(it) {
@@ -39,10 +39,35 @@
     }
     /** Narrow canvas: cards flow into 2 columns (below 1000 px) or 1 (below 760 px), display only; the saved layout is untouched. */
     function flowCols() { var w = canvas.clientWidth; return w && w < 760 ? 1 : w && w < 1000 ? 2 : 0; }
-    function placeFlow(n) {
+    /** Cards without data for this ticker's market (opts.away) take no room; the others close up in their order, lines filled. Display only, like the reflow. */
+    function closeUp(list) {
+      var out = [], line = [], y = 0;
+      function flush() {
+        var sum = line.reduce(function (n, e) { return n + e.item.w; }, 0), h = Math.max.apply(null, line.map(function (e) { return e.item.h; })), x = 0;
+        line.forEach(function (e, i) {
+          var w = i === line.length - 1 ? COLS - x : Math.round(e.item.w * COLS / sum);
+          out.push({ node: e.node, item: { x: x, y: y, w: w, h: h } });
+          x += w;
+        });
+        y += h; line = [];
+      }
+      list.slice().sort(function (a, b) { return a.item.y - b.item.y || a.item.x - b.item.x; }).forEach(function (e) {
+        if (line.length && line.reduce(function (n, o) { return n + o.item.w; }, e.item.w) > 1.2 * COLS) flush();
+        line.push(e);
+      });
+      if (line.length) flush();
+      return out;
+    }
+    function shown() {
+      var away = items.filter(function (e) { return opts.away && opts.away(e.item); });
+      folded = away.length > 0;
+      items.forEach(function (e) { e.node.classList.toggle("away", away.indexOf(e) >= 0); });
+      return folded ? closeUp(items.filter(function (e) { return away.indexOf(e) < 0; })) : items;
+    }
+    function placeFlow(n, list) {
       var W = canvas.clientWidth, colW = W / n, heights = [];
       for (var i = 0; i < n; i++) heights.push(0);
-      items.slice().sort(function (a, b) { return a.item.y - b.item.y || a.item.x - b.item.x; }).forEach(function (e) {
+      list.slice().sort(function (a, b) { return a.item.y - b.item.y || a.item.x - b.item.x; }).forEach(function (e) {
         if (e.node.classList.contains("max")) return;
         var hpx = e.item.h * ROW, top, left, width;
         if (n === 1 || e.item.w >= 28) {
@@ -58,10 +83,10 @@
       canvas.style.height = Math.max.apply(null, heights) + 80 + "px";
     }
     function place() {
-      var fc = flowCols();
-      if (fc) return placeFlow(fc);
+      var fc = flowCols(), list = shown();
+      if (fc) return placeFlow(fc, list);
       var maxY = 0;
-      items.forEach(function (e) {
+      list.forEach(function (e) {
         var r = rect(e.item);
         if (!e.node.classList.contains("max")) {
           e.node.style.left = r.left + "px"; e.node.style.top = r.top + "px";
@@ -82,7 +107,7 @@
 
     function bindDrag(entry, handle) {
       handle.addEventListener("pointerdown", function (ev) {
-        if (ev.button !== 0 || entry.node.classList.contains("max") || flowCols()) return;     // no layout edits while reflowed
+        if (ev.button !== 0 || entry.node.classList.contains("max") || folded || flowCols()) return;     // no layout edits while reflowed or folded
         if (ev.target.closest("button, input, select, a, .w-tools, .dd-btn")) return;
         var sx = ev.clientX, sy = ev.clientY, started = false, done = false;
         var o = rect(entry.item), st0 = scroller.scrollTop, target = null;
@@ -130,7 +155,7 @@
 
     function bindResize(entry, handle) {
       handle.addEventListener("pointerdown", function (ev) {
-        if (ev.button !== 0 || flowCols()) return;
+        if (ev.button !== 0 || folded || flowCols()) return;
         ev.preventDefault(); ev.stopPropagation();
         var sx = ev.clientX, sy = ev.clientY, o = rect(entry.item), target = null, done = false;
         entry.node.classList.add("dragging");

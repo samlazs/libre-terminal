@@ -411,7 +411,7 @@ _ws = xwidgets.widgets()
 w = [x for x in (_ws.values() if isinstance(_ws, dict) else _ws) if x["widgetId"] == "x_news"]
 check(len(w) == 1 and w[0]["type"] == "newsfeed" and w[0]["data"]["dataKey"] == "results", "x_news widget: newsfeed reading results")
 _md = {x["widgetId"]: x["data"]["dataKey"] for x in (_ws.values() if isinstance(_ws, dict) else _ws) if x["type"] == "markdown"}
-check(_md == {"x_snapshot": "content", "x_earnings": "content", "x_data_status": "content", "x_bond_pricer": "content", "x_mbs_pricer": "content",
+check(_md == {"x_snapshot": "content", "x_ownership": "content", "x_earnings": "content", "x_data_status": "content", "x_bond_pricer": "content", "x_mbs_pricer": "content",
               "x_congress_bill": "content", "x_congress_vote": "content", "x_spending_recipient": "content", "x_spending_award": "content"},
       "every markdown view declares dataKey 'content' (where its envelope holds the text; issue #5)")
 for desc in ("Ericsson to acquire Foo Bar AB", "Ericsson completes sale of Foo AB", "Equinor to acquire Foo ASA", "Grifols acquired Biotest AG", "Ericsson divests Iconectiv LLC", "Embraer delivers first E2 to KLM N.V"):

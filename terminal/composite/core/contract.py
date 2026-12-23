@@ -255,6 +255,8 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
     "schedule_13d": {
         "pct_class": ("pct", "percent of the class the filer reports owning (cover page); blank before the structured format"),
         "shares": ("count", "shares the filer reports owning in aggregate (cover page); blank before the structured format"),
+        "pct_prev": ("pct", "percent of the class in the same holder's filing before, within the last three years"),
+        "pct_chg": ("pct", "percentage points against that filing"), "shares_chg": ("count", "shares against that filing, both restated for splits since"),
     },
     "form_144": {
         "shares": ("count", "shares the seller proposes to sell, as stated in the notice"),
@@ -697,7 +699,7 @@ _SLOW_VIEWS = ("global_yields", "country_monitor", "policy_path", "yield_curves"
                "correlation", "risk_stats", "fx_rate_diff", "factor_exposures", "factor_history", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders", "bdc_soi",
                "bank_ndfi_mix", "bank_securitizations", "segments", "segment_chart",
-               "filer_13f", "holders_13f", "form_144", "offerings", "late_filings", "deals_activism",
+               "filer_13f", "holders_13f", "top_holders", "holder_moves", "insider_people", "insider_trades", "insider_flow", "ownership", "form_144", "offerings", "late_filings", "deals_activism",
                "congress_bills", "congress_start", "congress_schedule", "congress_vote", "congress_vote_members",
                "spending_new", "spending_by", "spending_recipients", "spending_listed", "spending_recipient", "spending_recipient_history", "spending_recipient_awards", "spending_start")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",

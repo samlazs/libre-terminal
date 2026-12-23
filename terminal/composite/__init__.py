@@ -530,10 +530,10 @@ _contract.COLUMNS["ratios"] = {
 }
 
 # Form 13F: one manager's positions against the quarter before; all managers' holdings of a stock (composite/equity/holdings_13f.py)
-F13_VIEWS = {v: ("composite.equity.holdings_13f", v) for v in ("filer_13f", "holders_13f")}
+F13_VIEWS = {v: ("composite.equity.holdings_13f", v) for v in ("filer_13f", "holders_13f", "top_holders", "holder_moves")}
 LATE_VIEWS.update(F13_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in F13_VIEWS.items()})
-_contract.COVERAGE["holders_13f"] = "us_only"
+_contract.COVERAGE.update(dict.fromkeys(("holders_13f", "top_holders", "holder_moves"), "us_only"))
 _contract.COLUMNS["filer_13f"] = {
     "shares": ("count", "as reported at the quarter end; a principal amount in USD on Note rows"), "shares_prev": ("count", "the quarter before, restated for a split since"),
     "shares_chg": ("fraction", "blank for a new or closed position"), "value_mn": ("usd", "millions, as reported"), "value_prev_mn": ("usd", "millions, the quarter before"),
@@ -547,10 +547,39 @@ _contract.COLUMNS["holders_13f"] = {
     "calls_mn": ("count", "millions of underlying shares"), "puts_mn": ("count", "millions of underlying shares"), "put_call": ("ratio", "puts / calls"),
 }
 
+_contract.COLUMNS["top_holders"] = _contract.COLUMNS["holder_moves"] = {
+    "shares": ("count", "at the quarter end, restated for later splits; 0 for a position sold out"), "shares_prev": ("count", "the quarter before, restated for splits"),
+    "pct_out": ("fraction", "of the shares outstanding nearest the quarter end, from the 10-Q or 10-K cover; without one, of those outstanding now"), "value_usd": ("usd", "shares x the managers' median price at the quarter end"),
+    "change": ("count", "shares against the quarter before; blank when the manager has no report on one side"), "change_pct": ("fraction", "blank for a new or closed position"),
+}
+
 # SEC EDGAR ownership feeds read straight from EDGAR (composite/equity/sec_events.py): market-wide insider buys, 13D/13G filings, Form 144 proposed sales
 SEC_EVENT_VIEWS = {v: ("composite.equity.sec_events", v) for v in ("insider_buys", "schedule_13d", "form_144")}
 LATE_VIEWS.update(SEC_EVENT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in SEC_EVENT_VIEWS.items()})
+
+# What a company's insiders did with its shares, Forms 3, 4 and 5 (composite/equity/insiders.py), and the summary above both (composite/equity/ownership.py)
+INSIDER_VIEWS = {v: ("composite.equity.insiders", v) for v in ("insider_people", "insider_trades", "insider_flow", "insider_names")}
+INSIDER_VIEWS["ownership"] = ("composite.equity.ownership", "ownership")
+LATE_VIEWS.update(INSIDER_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in INSIDER_VIEWS.items()})
+_contract.COVERAGE.update(dict.fromkeys(("insider_people", "insider_trades", "insider_flow", "insider_names"), "us_only"), ownership="global")
+_contract.COLUMNS["insider_people"] = {
+    "net_3m": ("usd", "bought - sold by choice, last 91 days; blank without a trade"), "net_12m": ("usd", "bought - sold by choice, last 365 days"),
+    "planned_12m": ("usd", "under Rule 10b5-1 plans, last 365 days, sales negative"),
+    "holding_chg": ("fraction", "shares bought and sold in 12 months, planned ones included / shares held without those trades"),
+    "last_shares": ("count", "negative for shares given up"), "last_price": ("usd", "share-weighted, restated for splits"),
+    "held": ("count", "direct and indirect, restated for splits"), "held_direct": ("count", "held in the person's own name"),
+}
+_contract.COLUMNS["insider_trades"] = {
+    "shares": ("count", "negative for shares given up; restated for splits"), "price": ("usd", "share-weighted, restated for splits"),
+    "value_usd": ("usd", "shares x price of purchases and sales, sales negative; blank for the other kinds"),
+    "pct_holding": ("fraction", "of the shares held the same way before the trade"), "held_after": ("count", "held the same way after the trade"),
+    "sold_3m": ("count", "notices only: sold in the three months before, by the seller and related persons, as stated"), "pct_out": ("pct", "notices only: proposed shares / shares outstanding stated in the notice"),
+}
+_contract.COLUMNS["insider_flow"] = {
+    "bought": ("usd", "by choice, in the calendar month"), "sold": ("usd", "by choice, in the calendar month"), "planned": ("usd", "sold under Rule 10b5-1 plans"), "planned_bought": ("usd", "bought under Rule 10b5-1 plans"), "from_company": ("usd", "bought from the company: placements and offerings"), "net": ("usd", "bought - sold by choice"),
+}
 
 # Registered offerings (424B5, 424B2) and late-filing notices (NT 10-K, NT 10-Q) from EDGAR full-text search (composite/equity/offerings.py)
 OFFERING_VIEWS = {v: ("composite.equity.offerings", v) for v in ("offerings", "late_filings")}

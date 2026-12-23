@@ -92,6 +92,9 @@ OPEN_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "grou
 OPEN_TICKER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "__open", "valueField": "ticker"}}}
 CLICK_COUNTRY ={"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "country", "valueField": "key"}}}
 CLICK_DAY = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "day", "valueField": "pick"}}}
+# a manager's other holdings (Screener > Lookup & Reference) and one insider's trades (the card of transactions on the same tab)
+CLICK_MANAGER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "manager_cik", "valueField": "cik"}}}
+CLICK_INSIDER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "insider", "valueField": "owner_cik"}}}
 CLICK_REPORT = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "report", "valueField": "date"}}}
 # which earnings report the scorecard and the release show: the latest, or one picked from the company's own list
 REPORT_PARAM = {"paramName": "report", "label": "Report", "value": "", "type": "endpoint", "optionsEndpoint": "/x/earnings_reports",
@@ -1387,6 +1390,30 @@ def _form_13f():
                  _col("price", "Price", tip="Value / shares at the quarter end, USD: not the price paid.", decimalPlaces=2, prefix="$", unit="USD"),
                  _col("value_prev_mn", "Previous value", tip="Value a quarter earlier, USD millions.", hide=True, **mn),
                  _col("class", "Class", "text", "Class of the security as written.", hide=True), _col("cusip", "CUSIP", "text", hide=True)]),
+        _w("x_top_holders", "Largest holders and what they did (Form 13F)", "The managers that hold most of the stock at the latest quarter end, against the quarter before: who "
+           "added, trimmed, came in or left. Click a manager to see its other holdings. Two managers can report the same shares, so do not add the rows up. Reports arrive up to 45 "
+           "days after the quarter end. U.S. listings only.",
+           "table", "/x/top_holders", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing."),
+                                       _p("show", "Show", "largest", "Which managers.", options=[{"label": n, "value": k} for k, n in
+                                                                                               (("largest", "Largest"), ("bought", "Bought most"), ("sold", "Sold most"), ("new", "New"), ("out", "Sold out"))])],
+           "Fundamentals", ["SEC"], w=24, h=20, refetch=3600000, strip=[{"param": "show", "kind": "param"}],
+           cols=[_col("holder", "Manager", "text", "As it signs its Form 13F. Click for everything it holds.", pinned="left", **CLICK_MANAGER),
+                 _col("pct_out", "% of shares", tip="Shares held / shares outstanding nearest the quarter end (cover of the 10-Q or 10-K; without one, today's count). Managers can overlap: the rows do not add up.", decimalPlaces=2, **pct),
+                 _col("change_pct", "Change %", tip="Blank for a new or closed position.", renderFn="greenRed", decimalPlaces=1, **pct),
+                 _col("status", "Move", "text", "Added, Trimmed, Unchanged, New or Sold out in the quarter. New filer, No report: no list of its own on one side, so nothing is read from it.",
+                      renderFn="textClass", renderFnParams={"classes": {"New": "pos", "Added": "pos", "Trimmed": "neg", "Sold out": "neg", "New filer": "imp-low", "No report": "imp-low", "Unchanged": "imp-low"}}),
+                 _col("shares", "Shares", tip="At the quarter end, restated for later splits.", formatterFn="int", unit="count"),
+                 _col("change", "Change", tip="Shares against the quarter before. Blank when the manager has no report on one side.", formatterFn="int", unit="count", renderFn="greenRed"),
+                 _col("value_usd", "Value", tip="Shares x the managers' median price at the quarter end, USD.", prefix="$", unit="USD"),
+                 _col("shares_prev", "Quarter before", tip="Shares a quarter earlier, restated for splits.", formatterFn="int", unit="count", hide=True),
+                 _col("cik", "CIK", "text", "The manager's number at the SEC.", hide=True)]),
+        _w("x_holder_moves", "Who bought and sold most (Form 13F)", "The eight largest increases and the eight largest decreases among the managers' reported shares over the latest quarter. "
+           "Managers without a report on one side are left out: no purchase or sale is read from that. U.S. listings only.",
+           "chart", "/x/holder_moves", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing.")], "Fundamentals", ["SEC"], w=16, h=20, raw=True, refetch=3600000,
+           cols=[_col("holder", "Manager", "text", pinned="left", **CLICK_MANAGER), _col("status", "Move", "text"),
+                 _col("change", "Change", tip="Shares against the quarter before.", formatterFn="int", unit="count", renderFn="greenRed"),
+                 _col("change_pct", "Change %", tip="Blank for a new or closed position.", renderFn="greenRed", decimalPlaces=1, **pct),
+                 _col("shares", "Shares now", tip="At the quarter end.", formatterFn="int", unit="count"), _col("cik", "CIK", "text", hide=True)]),
         _w("x_holders_13f", "Institutional holders by quarter (Form 13F)", "How many managers hold the stock and how many shares they report together, over "
            "the last eight quarter ends, with the shares under their call and put positions. Counted from the SEC's data sets of all Form 13F reports. "
            "Several managers can report the same shares, so the total can pass the float. The first view reads one large SEC file per quarter and can "
@@ -1460,7 +1487,10 @@ def _offerings():
 
 
 def _sec_events():
-    """SEC EDGAR ownership feeds (composite/equity/sec_events.py): market-wide insider buys, a company's 13D/13G filings and proposed sales."""
+    """SEC EDGAR ownership feeds (composite/equity/sec_events.py, insiders.py, ownership.py): market-wide insider buys; a company's 13D/13G holders, insiders and proposed sales."""
+    from composite.equity import insiders as ins       # imported late: the module imports composite
+    frac = dict(formatterFn="normalizedPercent")
+    KINDS = {"Purchase": "pos", "Sale": "neg"}               # by choice; planned and routine ones stay plain
     link = _col("document_url", "Filing", "text", "The filing on SEC EDGAR.", linkLabel="EDGAR")
     return [
         _w("x_insider_buys", "Latest insider buys (Form 4)", "Open-market or private purchases by officers, directors and 10% owners across all "
@@ -1483,21 +1513,81 @@ def _sec_events():
                  _col("value_usd", "Value (USD)", tip="Shares x price summed over the purchase lots, USD.", formatterFn="int", prefix="$", unit="USD"),
                  _col("lots", "Lots", tip="Purchase rows in the filing.", formatterFn="int", unit="count", hide=True),
                  _col("security", "Security", "text", "Security title as filed.", hide=True), link]),
-        _w("x_schedule_13d", "13D / 13G filings (5%+ holders)", "Schedule 13D (active) and 13G (passive) filings about the company by "
-           "holders of more than 5% of a class, newest first, from SEC EDGAR. Filer, percent of class and shares come from the "
-           "structured filing (since December 2024); older filings show the filer only, with a note. U.S. SEC filers only.",
-           "table", "/x/schedule_13d", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer.")],
-           "Fundamentals", ["SEC EDGAR"], w=20, h=14, refetch=3600000,
-           cols=[_col("filing_date", "Filed", "dateString", "Day the schedule was filed.", pinned="left"),
-                 _col("form", "Form", "text", "Form as filed (/A = amendment)."),
+        _w("x_schedule_13d", "13D / 13G filings (5%+ holders)", "Holders of more than 5% of a class, from their Schedule 13D (may seek influence) and 13G (passive) filings on "
+           "SEC EDGAR: the newest filing of each holder over three years with its percent before, or all filings, newest first. U.S. SEC filers only.",
+           "table", "/x/schedule_13d", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."),
+                                        _p("show", "Show", "holders", "One row a holder, or every filing.", options=[{"label": "Holders", "value": "holders"}, {"label": "All filings", "value": "all"}])],
+           "Fundamentals", ["SEC EDGAR"], w=20, h=14, refetch=3600000, strip=[{"param": "show", "kind": "param"}],
+           cols=[_col("filer", "Holder", "text", "Reporting person (joint filers counted).", pinned="left",
+                      renderFn="textClass", renderFnParams={"field": "kind", "classes": {"13D (active)": "strong"}}),
                  _col("kind", "Type", "text", "13D: active intent; 13G: passive.",
                       renderFn="textClass", renderFnParams={"classes": {"13D (active)": "sec-13d", "13G (passive)": "imp-low"}}),
-                 _col("filer", "Filer", "text", "Reporting person (joint filers counted).",
-                      renderFn="textClass", renderFnParams={"field": "kind", "classes": {"13D (active)": "strong"}}),
-                 _col("pct_class", "% of class", tip="Percent of the class reported on the cover page.", decimalPlaces=2, suffix="%"),
+                 _col("pct_class", "% of class", tip="Percent of the class reported on the cover page. Under 5% the holder left the list with this filing.", decimalPlaces=2, suffix="%"),
+                 _col("shares_chg", "Shares, change", tip="Shares against the same holder's filing before, both restated for splits since: what it bought or sold. Blank when there is none in three years, or when the company's number of shares changed too much between them to compare.", formatterFn="int", unit="count", renderFn="greenRed"),
+                 _col("pct_chg", "% of class, change", tip="Percentage points against that filing. It also moves when the company issues or buys back shares.", decimalPlaces=2, suffix=" pp"),
+                 _col("class", "Class", "text", "Class of shares, where the filing names one."),
+                 _col("filing_date", "Filed", "dateString", "Day the schedule was filed."),
+                 _col("form", "Form", "text", "Form as filed (/A = amendment)."),
+                 _col("pct_prev", "% before", tip="Percent of the class in that filing.", decimalPlaces=2, suffix="%", hide=True),
                  _col("shares", "Shares", tip="Aggregate shares reported on the cover page.", formatterFn="int", unit="count"),
                  _col("event_date", "Event date", "dateString", "Date of the event that required the filing.", hide=True),
-                 _col("note", "Note", "text", "Why a figure is blank."), link]),
+                 _col("note", "Note", "text", "Why a figure is blank, or who else reports the same shares."), link]),
+        _w("x_ownership", "Ownership at a glance", "Four answers in a line each: who owns the company, whether institutions add or leave, whether insiders buy or sell by their own choice, "
+           "and whether a holder has filed a Schedule 13D, which allows it to seek influence. Each with its date; click one for the card behind it. Outside the U.S.: what Yahoo Finance "
+           "and, for Canada, TMX publish.",
+           "markdown", "/x/ownership", [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker.")], "Fundamentals", ["SEC EDGAR", "Yahoo Finance"], w=40, h=8, refetch=3600000),
+        _w("x_insider_people", "Insiders: who acted, and with how much (Forms 3, 4, 5)", "One row for each officer, director and large holder that bought or sold in the last twelve months, or that filed at all, latest trader first: "
+           "what they bought minus sold by their own choice, the sales under 10b5-1 plans apart, and how much of the holding that moved. Click a name for that person's transactions. "
+           "U.S. SEC filers only.",
+           "table", "/x/insider_people", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."),
+                                         _p("show", "Show", "traded", "Those who bought or sold in twelve months, or everyone who filed.", options=[{"label": n, "value": k} for k, n in ins.PEOPLE.items()])],
+           "Fundamentals", ["SEC EDGAR"], w=24, h=20, refetch=3600000, strip=[{"param": "show", "kind": "param"}],
+           cols=[_col("insider", "Insider", "text", "Click for this person's transactions.", pinned="left", **CLICK_INSIDER),
+                 _col("net_3m", "Net, 3 months", tip="Bought minus sold in the market by choice, USD: no 10b5-1 plan, no tax sale, nothing bought from the company. Blank: none.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
+                 _col("net_12m", "Net, 12 months", tip="Bought minus sold by choice, USD: no 10b5-1 plan, no tax sale. Blank: none.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
+                 _col("planned_12m", "10b5-1 plans, 12 months", tip="Trades under a plan adopted months before, USD. Not in the net.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("holding_chg", "Holding changed", tip="Shares bought minus sold in twelve months, planned ones too, against the holding without those trades.", renderFn="greenRed", decimalPlaces=1, **frac),
+                 _col("last_date", "Last trade", "dateString", "Of the latest purchase or sale; without one, of the latest transaction or filing."),
+                 _col("last_kind", "What", "text", "Kind of that transaction.", renderFn="textClass", renderFnParams={"classes": KINDS}),
+                 _col("last_price", "Price", tip="Average price of that transaction, USD.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("role", "Role", "text", "Officer title, Director or 10% owner, as filed."),
+                 _col("held", "Shares held", tip="Every account on the latest filings (own name, trusts, funds, family), with the class that converts into the listed one; no options, units or unvested awards. The people of a fund can report the same shares.", formatterFn="int", unit="count"),
+                 _col("held_direct", "Held directly", tip="Of which in the person's own name.", formatterFn="int", unit="count", hide=True),
+                 _col("last_shares", "Shares traded", tip="In that transaction; minus = disposed of.", formatterFn="int", unit="count", hide=True),
+                 _col("owner_url", "All companies", "text", "This person's insider filings at every company, on SEC EDGAR.", linkLabel="EDGAR"), _col("owner_cik", "CIK", "text", hide=True)]),
+        _w("x_insider_flow", "Insider buying and selling by month", "Purchases, sales by choice and sales under 10b5-1 plans, by month over twelve months, with the share price. Exercises, tax "
+           "withholding, gifts and grants are left out. U.S. SEC filers only.",
+           "chart", "/x/insider_flow", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer.")], "Fundamentals", ["SEC EDGAR"], w=16, h=20, raw=True, refetch=3600000,
+           cols=[_col("month", "Month", "text", pinned="left"), _col("net", "Net by choice", tip="Bought minus sold by choice, USD.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
+                 _col("bought", "Bought", tip="By choice, USD.", formatterFn="int", prefix="$", unit="USD"), _col("sold", "Sold by choice", tip="USD.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("planned", "Sold under plans", tip="Under Rule 10b5-1 plans, USD.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("planned_bought", "Bought under plans", tip="Under Rule 10b5-1 plans, USD.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("from_company", "From the company", tip="Bought in a placement or an offering, USD.", formatterFn="int", prefix="$", unit="USD")]),
+        _w("x_insider_trades", "Insider transactions (Forms 4, 5, 144)", "Every purchase and sale by officers, directors and large holders over twelve months, newest first: price, value and what part of the "
+           "holding it was. By choice, under a 10b5-1 plan and routine ones (exercises, tax withholding, gifts, grants) are kept apart. Planned (Form 144): the notices of proposed sales, and whether a sale followed. U.S. SEC filers only.",
+           "table", "/x/insider_trades",
+           [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."),
+            _p("show", "Show", "trades", "Which transactions.", options=[{"label": n, "value": k} for k, n in ins.SHOWS.items()]),
+            {"paramName": "insider", "label": "Insider", "value": "", "type": "endpoint", "optionsEndpoint": "/x/insider_names", "optionsParams": {"symbol": "$symbol"}, "optional": True, "show": True,
+             "description": "One person or fund, or everyone. A click on a name in the table of insiders does the same."}],
+           "Fundamentals", ["SEC EDGAR"], w=40, h=18, refetch=3600000, strip=[{"param": "show", "kind": "param"}],
+           cols=[_col("trade_date", "Date", "dateString", "Day of the transaction.", pinned="left"),
+                 _col("insider", "Insider", "text", "Click for this person's transactions only.", **CLICK_INSIDER), _col("role", "Role", "text", "Officer title, Director or 10% owner, as filed."),
+                 _col("kind", "What", "text", "By choice unless the row says otherwise.", renderFn="textClass", renderFnParams={"classes": KINDS}),
+                 _col("followed", "Form 4", "text", "Whether that person reported selling those shares on Form 4, from the day before the notice to 90 days after. Part sold: how many. None yet: the notice is at most 10 days old. No Form 4 since: the person has filed none after the notice, for instance after leaving the company, and may have sold. Blank: the seller's name is of nobody who files Form 4 here, such as a trust or its trustee.",
+                      renderFn="textClass", renderFnParams={"classes": {"None yet": "sec-13d", "No sale reported": "strong", "Sale reported": "imp-low", "No Form 4 since": "imp-low"}}),
+                 _col("shares", "Shares", tip="Minus = disposed of. Restated for splits since.", formatterFn="int", unit="count", renderFn="greenRed"),
+                 _col("price", "Price", tip="Average over the lots, USD, restated for splits since.", decimalPlaces=2, prefix="$", unit="USD"),
+                 _col("value_usd", "Value", tip="Shares x price, USD; purchases and sales only.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
+                 _col("pct_holding", "% of holding", tip="Shares / all the person's shares before the transaction: every account and class of common stock on the filings.", renderFn="greenRed", decimalPlaces=1, **frac),
+                 _col("held_after", "Held after", tip="In the same account (direct, or the trust or fund named).", formatterFn="int", unit="count"),
+                 _col("held_as", "Held", "text", "Direct, or through whom."),
+                 _col("plan_date", "10b5-1 plan", "dateString", "Adoption date of the trading plan the notice names; blank when it names none."),
+                 _col("sold_3m", "Sold in 3 months", tip="Shares the notice lists as sold in the three months before it, by the seller and related persons, all share classes together.", formatterFn="int", unit="count"),
+                 _col("acquired_by", "Acquired by", "text", "How the shares were acquired, as stated in the notice."),
+                 _col("pct_out", "% of shares", tip="Proposed shares / shares outstanding stated in the notice.", decimalPlaces=4, suffix="%", hide=True), _col("broker", "Broker", "text", hide=True), _col("form", "Form", "text", hide=True),
+                 _col("filing_date", "Filed", "dateString", "Day the form was filed.", hide=True), _col("security", "Security", "text", hide=True),
+                 _col("note", "Footnote", "text", "First footnote of the transaction, shortened.", hide=True), _col("owner_cik", "CIK", "text", hide=True), link]),
         _w("x_form_144", "Proposed insider sales (Form 144)", "Notices of proposed sale by officers, directors, large holders and other affiliates over the last "
            "twelve months, newest first, from SEC EDGAR. A notice is filed when the sell order is placed or before: it is an intention, not a confirmed "
            "sale. A 10b5-1 plan date means the sale follows a trading plan adopted on that day. U.S. SEC filers only.",

@@ -3983,6 +3983,26 @@ window.__fcPromise = (async function (T) {
       Array.prototype.filter.call(trHost.querySelectorAll("tbody tr"), function (r) { return r.textContent.indexOf("Q4") >= 0; })[0].querySelector(".comp-excl-btn").click();
       ok(trRow().pe === 13, "comps: the trimmed-mean row is recomputed when a peer is left out (10, 12, 14, 16 -> 13)");
 
+      // a filed name read in words ("_text"): on the screen and in the filter; the click, the export and the sort keep the filed one
+      var nameHost = document.createElement("div"), clicked = [];
+      var nameTable = T.table(nameHost, { curated: true, onAction: function (p, v) { clicked.push(p + "=" + v); return true; },
+        colDefs: [{ field: "insider", headerName: "Insider", cellDataType: "text", renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "insider", valueField: "cik" } } },
+          { field: "firm", headerName: "Firm", cellDataType: "text" }, { field: "shares", headerName: "Shares", cellDataType: "number" }, { field: "cik", headerName: "CIK", cellDataType: "text", hide: true }],
+        data: [{ insider: "Su Lisa T", firm: "STATE STREET CORP", shares: 0, cik: "7", _text: { insider: "Lisa T. Su", firm: "State Street Corp", shares: "none" } }, { insider: "Hu Jean", firm: "FMR LLC", shares: 5, cik: "8" }] });
+      var nameCells = function () { return Array.prototype.map.call(nameHost.querySelectorAll("tbody td"), function (c) { return c.textContent; }).join("|"); };
+      var filedCell = nameHost.querySelector("tbody td");
+      ok(nameCells() === "Lisa T. Su|State Street Corp|none|Hu Jean|FMR LLC|5" && filedCell.title === "Filed as Su Lisa T", "table: a filed name reads in words, the filed one on hover (" + nameCells() + ")");
+      filedCell.click();
+      ok(clicked.join() === "insider=7" && /Su Lisa T,STATE STREET CORP,0/.test(nameTable.toCSV()), "table: the click and the export keep what was filed (" + clicked.join() + ")");
+      nameTable.setFilter("state su lisa");
+      var byFiled = nameCells();
+      nameTable.setFilter("lisa t. su");
+      ok(/^Lisa T\. Su\|/.test(byFiled) && nameCells() === byFiled && byFiled.indexOf("Hu Jean") < 0, "table: the filter finds a name written either way");
+      var fundName = function (h) { return (T.rowUnits({ holder: h, percent_held: 0.01 })._text || {}).holder; };
+      ok(fundName("VANGUARD INDEX FUNDS-Vanguard Growth Index Fund") === "Vanguard Growth Index Fund" && fundName("SELECT SECTOR SPDR TRT-State Street Technology Select Sector SPDR ETF") === "State Street Technology Select Sector SPDR ETF"
+        && fundName("GROWTH FUND OF AMERICA-Growth Fund of America") === "Growth Fund of America" && fundName("CAUSEWAY INTERNATIONAL VALUE FUND") === "Causeway International Value Fund" && fundName("DFA EQUITY FUND") === "DFA Equity Fund" && !fundName("Invesco QQQ Trust, Series 1") && !fundName("Multi-Manager Growth Fund") && !T.rowUnits({ holder: "X TRUST-Y Z" })._text,
+        "table: a fund reads without the trust it is part of");
+
       // UI polish: linkLabel ("EDGAR ↗"), tipField on numeric & null cells, and pin-first / pin-sub on multi-row pinned footers
       var uiHost = document.createElement("div");
       T.table(uiHost, {
@@ -5940,6 +5960,69 @@ window.__fcPromise = (async function (T) {
     } finally {
       if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
       delete T.S.state.dashboards["user:law"];
+    }
+  })();
+
+  // Company > Ownership & Insiders: summary tiles, cards of another market folded away, a click on a manager or an insider
+  await (async function () {
+    ok(T.fmtNum(-3170925, { formatterFn: "int", prefix: "$" }) === "-$3,170,925" && T.fmtNum(5, { formatterFn: "int", prefix: "$" }) === "$5", "the minus stands before the currency sign");
+    var keepCur = T.S.cur, keepTab = T.S.tabId, origFetch = window.fetch, asked = [];
+    function answer(o) { return Promise.resolve(new Response(JSON.stringify(o), { status: 200, headers: { "Content-Type": "application/json" } })); }
+    window.fetch = function (u, opts) {
+      var s = String(u && u.url || u);
+      if (/\/x\/(ownership|insider_|top_holders|filer_13f)/.test(s)) asked.push(s);
+      if (/\/x\/ownership/.test(s)) return answer({ content: "text", results: [], sources: [], tiles: [{ question: "Who owns it?", value: "70%", label: "of the shares", lines: ["<b>Largest</b>"], as_of: "Sep 30", tone: "flat", card: "x_insider_trades" },
+        { question: "Insiders?", value: "Net selling", label: "", lines: [], as_of: "", tone: "down", card: null }] });
+      if (/insider_trades.*MSFT/.test(s)) return answer({ results: [], sources: [], as_of_na: "No insider filing about MSFT since 2025." });
+      if (/\/x\/(insider_|top_holders|filer_13f)/.test(s)) return answer({ results: [{ holder: "BIG FUND", cik: "0000000042", insider: "DOE JANE", owner_cik: "0000000007" }], sources: [], as_of: "2026-09-30" });
+      return origFetch(u, opts);
+    };
+    function item(uid, w, x, y, wide, h, mk) { return Object.assign({ uid: uid, widgetId: w, backend: "x", params: {}, x: x, y: y, w: wide, h: h, groups: ["Symbol"] }, mk ? { mk: mk } : {}); }
+    var items = [item("a", "x_ownership", 0, 0, 40, 8), item("b", "x_top_holders", 0, 8, 24, 10), item("c", "x_insider_people", 24, 8, 16, 10, ["us"]), item("d", "x_insider_trades", 0, 18, 20, 10)];
+    T.S.state.dashboards["user:own"] = { id: "user:own", name: "Own", description: "", source: "user", groups: [{ name: "Symbol", paramName: "symbol", value: "AMD" }], tabs: [{ id: "main", name: "Main", items: items }] };
+    var hadScreen = T.S.state.dashboards["d:eq-screen"];
+    try {
+      ok(T.openDashboard("user:own", "main", true), "the ownership tab opens");
+      function card(w) { return T.S.cards.find(function (c) { return c.def && c.def.widgetId === w; }); }
+      function wait(f) { return new Promise(function (done) { var t0 = Date.now(); (function go() { if (f() || Date.now() - t0 > 4000) return done(f()); setTimeout(go, 30); })(); }); }
+      await wait(function () { return card("x_ownership").node.querySelectorAll(".own-t").length === 2; });
+      var tiles = card("x_ownership").node.querySelectorAll(".own-t");
+      ok(tiles.length === 2 && tiles[0].tagName === "BUTTON" && tiles[1].tagName === "DIV" && tiles[1].classList.contains("down") && !tiles[0].querySelector(".own-l b") && /<b>Largest/.test(tiles[0].textContent), "one tile a question; text from the source stays text");
+      ok(T.showCard("x_insider_trades") && !T.showCard("x_nothing"), "a tile goes to the card behind it");
+      ok(!document.getElementById("fold-note") && card("x_insider_people").node.offsetWidth > 0, "a U.S. ticker: every card");
+      var before = JSON.stringify(items.map(function (i) { return [i.x, i.y, i.w, i.h]; })), n0 = asked.length;
+      T.setGroup(T.S.cur.groups[0], "SAP.DE");
+      ok(!card("x_insider_people").node.offsetWidth && /1 card reads.*hidden for SAP\.DE/.test(document.getElementById("fold-note").textContent), "a German one: the card on U.S. filings folds away, with a line that says so");
+      ok(!asked.slice(n0).some(function (u) { return /insider_people/.test(u); }), "and asks for nothing");
+      var a = card("x_top_holders").node.getBoundingClientRect(), b = card("x_insider_trades").node.getBoundingClientRect(), all = document.getElementById("canvas").getBoundingClientRect();
+      ok(document.getElementById("canvas").clientWidth < 1000 || (Math.abs(a.top - b.top) < 2 && b.right > all.right - 8), "the others close up and fill the row (" + [a.top, b.top, b.right, all.right] + ")");
+      ok(JSON.stringify(items.map(function (i) { return [i.x, i.y, i.w, i.h]; })) === before, "the layout itself is not changed");
+      document.querySelector("#fold-note button").click();
+      ok(card("x_insider_people").node.offsetWidth > 0 && /Hide them/.test(document.getElementById("fold-note").textContent), "one click brings them back");
+      document.querySelector("#fold-note button").click();
+      document.querySelector("#fold-note button").click();
+      T.setGroup(T.S.cur.groups[0], "BMW.DE");
+      ok(!card("x_insider_people").node.offsetWidth && /hidden for BMW\.DE/.test(document.getElementById("fold-note").textContent), "shown for that ticker only: the next one folds them again");
+      T.setGroup(T.S.cur.groups[0], "AMD");
+      ok(card("x_insider_people").node.offsetWidth > 0 && !document.getElementById("fold-note"), "and a U.S. ticker needs no line");
+      T.broadcast(card("x_insider_people").item, "insider", "0000000007", { insider: "DOE JANE" });
+      ok(card("x_insider_trades").effParams().insider === "0000000007", "a click on an insider shows that person's transactions");
+      T.setGroup(T.S.cur.groups[0], "MSFT");
+      ok(!card("x_insider_trades").effParams().insider, "another company: everyone again");
+      ok(await wait(function () { return /No insider filing about MSFT/.test(card("x_insider_trades").node.textContent); }), "an empty view says why, in its own words");
+      T.S.state.dashboards["d:eq-screen"] = { id: "d:eq-screen", name: "Screener", description: "", source: "user", groups: [], tabs: [{ id: "lookup-reference", name: "Lookup", items: [Object.assign(item("f", "x_filer_13f", 0, 0, 40, 12), { groups: [] })] }] };
+      T.broadcast(card("x_top_holders").item, "manager_cik", "0000000042", { holder: "BIG FUND" });
+      var book = card("x_filer_13f");
+      ok(T.S.cur.id === "d:eq-screen" && book.effParams().filer === "0000000042" && book.def.params.some(function (p) { return p.paramName === "filer" && p.options.some(function (o) { return o.label === "BIG FUND"; }); }),
+        "a click on a manager opens everything it holds, under its name");
+      book.def.params.forEach(function (p) { if (p.paramName === "filer") p.options = p.options.filter(function (o) { return o.label !== "BIG FUND"; }); });
+      document.getElementById("session-back").click();
+      ok(T.S.cur.id === "user:own" && T.S.cur.groups[0].value === "MSFT", "Back to: the company again");
+    } finally {
+      window.fetch = origFetch;
+      if (hadScreen) T.S.state.dashboards["d:eq-screen"] = hadScreen; else delete T.S.state.dashboards["d:eq-screen"];
+      if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
+      delete T.S.state.dashboards["user:own"];
     }
   })();
 

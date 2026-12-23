@@ -447,6 +447,25 @@ MOVED_UIDS = {
         },
     },
     "1.9.2": {
+        # Company > Ownership & Insiders: four answers, holders beside their moves, insiders beside their trades by month, stakes over 5%, every insider
+        # trade with the notices of sales, management and pay; the sources' own tables in one library
+        "d:eq-company": {
+            "ownership-insiders-0": None,
+            "ownership-insiders-1": None,
+            "ownership-insiders-2": None,
+            "ownership-insiders-3": "ownership-insiders-5",
+            "ownership-insiders-4": "ownership-insiders-6",
+            "ownership-insiders-5": None,
+            "ownership-insiders-6": "ownership-insiders-7",
+            "ownership-insiders-7": None,
+            "ownership-insiders-8": None,
+            "ownership-insiders-9": None,
+            "ownership-insiders-10": None,
+            "ownership-insiders-11": "ownership-insiders-9",
+            "ownership-insiders-12": "ownership-insiders-10",
+            "ownership-insiders-13": None,
+            "ownership-insiders-14": None,
+        },
         # News: a morning tab (by theme, my list, newest first, official), a company tab with its price and days, the regions on their own
         "d:news": {
             "markets-0": "markets-2",

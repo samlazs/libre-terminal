@@ -40,6 +40,7 @@
       else out = nf(2, 6, true).format(v);
     }
     if (/^-/.test(out) && !/[1-9]/.test(out)) out = out.slice(1);            // rounds to zero (or is -0): 0.0, not -0.0
+    if (def.prefix && out.charAt(0) === "-") return "-" + def.prefix + out.slice(1) + (def.suffix || "");      // -$5, not $-5
     return (def.prefix || "") + out + (def.suffix || "");
   };
 
@@ -438,7 +439,12 @@
     // Yahoo's insider purchases: "% Buy Shares" is a fraction of the shares held, in the column that counts shares above it
     if (r && typeof r === "object" && typeof r.shares === "number" && /^% /.test(String(r.category || "")))
       return Object.assign({}, r, { _fmt: Object.assign({}, r._fmt, { shares: { formatterFn: "normalizedPercent", decimalPlaces: 1 } }) });
-    return r;
+    // Yahoo names a fund after its trust: "VANGUARD INDEX FUNDS-Vanguard Growth Index Fund" reads as the fund; the filed name stays in the row
+    var m = r && typeof r === "object" && typeof r.holder === "string" && r.percent_held != null && (/\b(?:trust|trt|funds?|inc\.?|series|portfolios?|corp\.?|company)-(\w.*\s.*)$/i.exec(r.holder) || /^[^a-z]*\s[^a-z]*?-(\w.*\s.*[a-z].*)$/.exec(r.holder));
+    var fund = m ? m[1] : r && r.holder;
+    if (r && typeof fund === "string" && r.percent_held != null && !/[a-z]|\bISHARES\b/.test(fund))        // all in capitals: the long words, which are no acronyms
+      fund = fund.replace(/\b(?:[A-Z]{5,}|FUNDS?)\b/g, function (w) { return w.charAt(0) + w.slice(1).toLowerCase(); });
+    return r && typeof fund === "string" && r.percent_held != null && fund !== r.holder ? Object.assign({}, r, { _text: Object.assign({}, r._text, { holder: fund }) }) : r;
   };
 
   // ---------- calendar export (RFC 5545) ----------
@@ -732,7 +738,11 @@
         if (r._section) return false;
         if (r._pin) return true;
         var hay = "";
-        for (var i = 0; i < visCols.length; i++) { var v = r[visCols[i].field]; if (v != null) hay += " " + (typeof v === "object" ? JSON.stringify(v) : v); }
+        for (var i = 0; i < visCols.length; i++) {
+          var v = r[visCols[i].field];
+          if (v != null) hay += " " + (typeof v === "object" ? JSON.stringify(v) : v);
+          if (r._text && r._text[visCols[i].field]) hay += " " + r._text[visCols[i].field];
+        }
         hay = hay.toLowerCase();
         return (above = terms.every(function (t) { return hay.indexOf(t) >= 0; }));
       });
@@ -821,6 +831,8 @@
         td.textContent = c.field === "__f" ? "" : "–";
         return td;
       }
+      // a readable form of what the source wrote (a filed name, a stake that is gone), for the eye only: sorting, links and exports use the row's value
+      var said = !c.perRow && row._text && row._text[c.field];
       var wid = opts.sourceCard && opts.sourceCard.widgetId || "";
       if (wid === "imf_portwatch_disruption_events_imf_obb" && /^(eventid|eventname)$/.test(c.field)) {
         def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "event_id", valueField: "eventid" } } };
@@ -889,6 +901,7 @@
         if (def.paren && v < 0 && !flat) cls += " neg";         // statements: (1,234) in red
         var ftip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
         td.title = ftip ? td.textContent + " — " + ftip : String(v);
+        if (said) td.textContent = said;
         if (ftip) cls += " has-tip";
         var rf = def.renderFn;
         if (rf === "greenRed" || (Array.isArray(rf) && rf.indexOf("greenRed") >= 0)) cls += flat ? "" : v > 0 ? " pos" : v < 0 ? " neg" : "";
@@ -921,8 +934,8 @@
         if (act && act.groupBy && act.groupBy.valueField && !c.perRow && (row[act.groupBy.valueField] == null || row[act.groupBy.valueField] === "")) act = null;      // nothing to open: plain text
         if (act) {
           cls += " click";
-          td.textContent = url ? "Open ↗" : s;
-          td.title = s;
+          td.textContent = url ? "Open ↗" : said || s;
+          td.title = said ? "Filed as " + s : s;
           var p = act.groupByParamName || (act.groupBy && act.groupBy.paramName);
           var vf = act.groupBy && act.groupBy.valueField;
           var val = vf && !c.perRow ? row[vf] : v;
@@ -947,7 +960,8 @@
           var isDate = type === "date" || DATE_RE.test(s);
           s = isDate ? T.fmtDate(s, c.clock) : s;
           if (s.length > 160) { td.title = s.slice(0, 3000); s = s.slice(0, 160) + "…"; }
-          td.textContent = s;
+          td.textContent = said || s;
+          if (said) td.title = "Filed as " + s;
           if (def.nm && s === "NM") { cls += " n nm"; td.title = def.nm; }             // not meaningful: in line with the figures, said on hover
           // a text cell coloured by its value, or by another field of its row ({field, classes: {value: class}}): the
           // economic calendar's importance, and its actual green / red as the source rates it against the consensus
