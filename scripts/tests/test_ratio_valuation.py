@@ -78,6 +78,23 @@ def facts(shares=10.0, splits=()):
 CLOSES = [("2024-12-31", 40.0), ("2025-09-30", 45.0), ("2025-12-31", 50.0), ("2026-02-20", 52.0), ("2026-06-30", 55.0), ("2026-09-30", 58.0), ("2026-12-22", 60.0)]
 
 
+compared = []
+
+
+def same_chart(sym, out, prof):
+    """Valuation bands on the days of the grid's columns: the same multiple, or none where the grid has none. Called for every company of this file."""
+    for m in ("pe", "ps", "pb") if C.is_bank(prof["industry"]) else V.MEASURES:
+        try:
+            chart = {r["date"]: r["multiple"] for r in V.bands(sym, m, "10", today=TODAY)["results"]}
+        except C.CompositeError:
+            chart = {}
+        for col, v in zip(out["columns"], row(out, m) or ()):
+            v = v if isinstance(v, float) and v <= V.MAX_MULT[m] else None
+            on_chart = chart.get(col["price_date"])
+            assert (v is None) == (on_chart is None) and (v is None or abs(v - on_chart) <= 6e-4), f"FAILED: {sym} {m} at {col['price_date']}: grid {v}, chart {on_chart}"
+            compared.append(v)
+
+
 def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=None, fx=None, est=None, route=None):
     prof = {"industry": "Software", "currency": "USD", "market_cap": 600 * M, **(prof or {})}
 
@@ -93,6 +110,10 @@ def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=
             patch.object(R.earnings, "estimates_raw", lambda s: answer(est or C.CompositeError("no estimates", kind="not_covered"))), patch.object(C, "note_partial", lambda m: notes.append(("part", m[0]))), \
             patch.object(C, "partial_from", lambda e, what: notes.append((C.kind_of(e), what))):
         out = C.dispatch("ratios", {"symbol": sym, "period": period, **route}) if route is not None else R.ratios(sym, period)
+        kept = list(notes)
+        if isinstance(out, dict) and out.get("rows") and closes and not isinstance(closes, Exception):
+            same_chart(sym, out, prof)
+        notes[:] = kept
     return out, [n for n in notes if n != ("not_covered", "Yahoo Finance's consensus estimates")]
 
 
@@ -597,4 +618,6 @@ for p in ({"currency": "CHF"}, {"period": "monthly"}, {"source": "bloomberg"}):
     refused("ratios", {"symbol": "AAPL", **p}, "input")
 refused("ratios", {"symbol": "SAP.DE", "source": "sec"}, "not_covered")
 C.reset_runtime_caches()
+check(sum(v is not None for v in compared) > 200 and compared.count(None) > 100, f"grid and chart compared on every day above: {len(compared)} cells, {compared.count(None)} of them blank in both")
+
 done("test_ratio_valuation")

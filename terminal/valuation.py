@@ -2,6 +2,9 @@
 
 /x/valuation_bands: P/E (TTM), EV/EBITDA (TTM) or P/B, daily over 5 years, with the median and the 10th-90th percentile
 band of that window and today's percentile.
+- The days the statements of the ratio grid reach (about five years) are read by that grid's own reader (composite/equity/ratio_valuation.py Reader), so a day has one
+  multiple in both, and a gap has the grid's reason. Days before them come from single lines of the filings, as below, and only where the two agree within 5% over the days
+  both have; so does the whole chart of a company without those statements.
 - U.S. filers: SEC XBRL company facts (backend `equity/compare/company_facts`). No lookahead: each figure counts from the
   earlier of its filing date and the SEC deadline for its form (10-Q: 45 days after the quarter, 10-K: 90 days after the
   year, 20-F/40-F: 120 days), so a figure is never used before it could be known. TTM = the last four reported quarters
@@ -11,7 +14,7 @@ band of that window and today's percentile.
   fiscal year counts from 90 days after its end. Figures in the financial currency are converted at today's rate when the
   listing trades in another currency (said in the note).
 - Market cap = close x shares; EV = market cap + debt - cash; EBITDA = operating income + depreciation & amortization. Debt, cash and EBITDA
-  of a U.S. filer are read out of each filing as in the ratio grid (composite/equity/filed_lines.py), so the two give one figure for one day.
+  of a U.S. filer are read out of each filing as in the ratio grid (composite/equity/filed_lines.py).
   Earnings, EBITDA or book value <= 0: no multiple (a gap), never a negative one. Banks: P/E and P/B only.
 - Current peer median: the same multiple today of the peers Comparable companies picks (Yahoo Finance trailing figures), one level
   across the chart. It says where peers trade now, never where they traded in the past. Three peers with a figure at least. The
@@ -659,17 +662,9 @@ def _nm_warning(measure, cur_day, last_d, as_of, shares_as_of, raw_at_end):
     return f"No valid {label} after {cur_day}."
 
 
-def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
-    sym, prof, bank = _subject(symbol)
-    measure = measure if measure in MEASURES else "pe"
-    yrs = int(years) if str(years) in ("3", "5", "10") else YEARS
-    if bank and measure in ("ev_ebitda", "ev_sales"):
-        raise C.CompositeError(f"{MEASURES[measure]} carries no meaning for a bank (deposits are its raw material, not debt): pick P/E, P/S or P/B.")
-    today = today or dt.date.today()
-    start = C.minus_months(today, 12 * yrs)
-    closes = (C.history([sym], start) or {}).get(sym) or []
-    if not closes:
-        raise C.CompositeError(f"Yahoo Finance returned no prices for {sym}.")
+def _by_lines(sym, prof, measure, yrs, today, start, closes):
+    """The multiples off single lines of the company facts, or Yahoo's yearly statements: {"rows": [(day, multiple, NM or None)], "basis", "sources", "tail", "warn"}.
+    For the days before the statements of the ratio grid begin, and for a company without them."""
     req_map = {"pe": ["net_income"], "pb": ["equity"], "ps": ["revenue"],
                "ev_sales": ["revenue", "debt", "cash"], "ev_ebitda": ["operating_income", "da", "debt", "cash"]}
     need = list(req_map[measure])
@@ -705,9 +700,6 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
     as_of_map = {k: AsOf(figs[k]) for k in need}
     sh_as_of = AsOf(figs["shares"])
     raw_series = multiples(closes, sh_as_of, as_of_map, measure)
-    cap = MAX_MULT[measure]
-    clipped = neg_days = miss_days = 0
-
     def _has_inputs(day):
         d = _d(day)
         if any((p := s.at(d)) and p[1] is None for s in as_of_map.values()):        # a filing that leaves the line open
@@ -721,18 +713,94 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
         key = {"pe": "net_income", "pb": "equity", "ps": "revenue", "ev_sales": "revenue", "ev_ebitda": "ebitda"}[measure]
         return bool(as_of_map[key].at(d))
 
-    series = []
-    for d, v in raw_series:
-        if v is not None and v > cap:
-            clipped += 1
-            series.append((d, None))
+    tail = (" · no debt in filings (taken as 0)" if no_debt else "") + (" · net income incl. noncontrolling interests (ProfitLoss)" if figs.get("_pl") else "")
+    return {"rows": [(d, NM if v is None and _has_inputs(d) else v) for d, v in raw_series], "basis": basis, "sources": sources, "tail": tail,
+            "warn": lambda cur_day, last_d, raw: _nm_warning(measure, cur_day, last_d, as_of_map, sh_as_of, raw)}
+
+
+def _by_grid(sym, prof, measure, start, closes):
+    """The same out of the statements of the ratio grid, read as the grid reads the days of its columns: {"rows", "why": {day: reason for a blank}, "basis", "sources", "tail",
+    "young": do the statements begin with the company itself?}. None
+    without those statements; a CompositeError with the grid's reason where it has them and no multiple can be worked out: the single lines would only hide it."""
+    from composite.equity import ratio_valuation, ratios as R      # imported late: composite imports this module
+    try:
+        got, st, _, _ = R.engine(sym, "annual", "auto", R.company_kind(sym))
+        splits = R._splits(sym)
+        reader = ratio_valuation.Reader(sym, st, got["currency"], splits, prof, ratio_valuation.filed_again(sym, st, splits), start, closes[-1][1])
+    except C.CompositeError as e:
+        if C.kind_of(e) not in ("not_covered", "input"):
+            C.partial_from(e, "the statements of the ratio grid")
+        return None
+    rows = [] if reader.why else ratio_valuation.daily(reader, closes, measure)
+    if all(v is None for _, v, _, _ in rows):
+        raise C.CompositeError(f"{MEASURES[measure]} for {sym}: {reader.why or (rows[-1][2] if rows else 'no twelve months of figures were public on any day of the window.')}".rstrip(".") + ".", kind="not_covered")
+    marks = sorted({m for *_, m in rows if m})
+    sec = st.provider == "sec"
+    fx = f"; prices in {reader.major} turned into {got['currency']} at the rate of each day" if reader.fx is not None else ""
+    basis = ("SEC filings (point-in-time by filing date)" if sec else f"Yahoo Finance statements (each period from {YAHOO_LAG} days after its end)") + fx
+    return {"rows": [r[:2] for r in rows], "why": {d: w for d, _, w, _ in rows if w}, "basis": basis, "tail": "".join(f" · {m.rstrip('.')}" for m in marks), "young": len(st.years) < 5,
+            "sources": C.uniq_sources([SEC_SRC if sec else YAHOO_FIN_SRC, YAHOO_SRC, *([reader.fx.source] if reader.fx else [])])}
+
+
+def _gaps(whys):
+    """One note for each stretch of days without a multiple, with the reason the ratio grid gives for such a day."""
+    out = []
+    for d in sorted(whys):
+        text = whys[d].replace(d, "then")
+        if out and out[-1][2] == text and (_d(d) - _d(out[-1][1])).days <= 10:
+            out[-1][1] = d
         else:
-            if v is None:
-                if _has_inputs(d):
-                    neg_days += 1
-                else:
-                    miss_days += 1
-            series.append((d, v))
+            out.append([d, d, text])
+    return [f"Blank {a} to {b}: {text}" if a != b else f"Blank on {a}: {text}" for a, b, text in out]
+
+
+OVERLAP = 0.05                          # the older days are drawn when the two readings are this close where they overlap
+NM_TEXT = {"pe": "Trailing net income", "pb": "Book equity", "ps": "Trailing revenue", "ev_sales": "Enterprise value or trailing revenue", "ev_ebitda": "Enterprise value or trailing EBITDA"}
+
+
+def _joined(grid, ask, first):
+    """The grid's days, and before them those of the lines (ask() reads them) where the two agree; (rows, basis, sources, tail, warn)."""
+    since = grid["rows"][0][0]
+    warn, before, tail, sources = None, [], grid["tail"], grid["sources"]
+    if first < since and not grid["young"]:        # a company just listed: its average share count is of before and after the listing, so of no use beside a balance sheet
+        try:
+            old = ask()
+        except C.CompositeError:
+            old = None
+        now = dict(grid["rows"])
+        apart = sorted(abs(v / now[d] - 1) for d, v in (old["rows"] if old else ()) if isinstance(v, float) and isinstance(now.get(d), float))
+        if apart and quantile(apart, 0.5) <= OVERLAP:
+            before, tail = [r for r in old["rows"] if r[0] < since], f"{tail} · before {since} from single lines of the filings{old['tail']}"
+            sources = C.uniq_sources(list(sources) + list(old["sources"]))
+        else:
+            tail += f" · starts {since}: " + ("older figures in the filings are not on the same definitions" if apart else "no older figures")
+    return before + grid["rows"], grid["basis"], sources, tail, warn
+
+
+def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
+    sym, prof, bank = _subject(symbol)
+    measure = measure if measure in MEASURES else "pe"
+    yrs = int(years) if str(years) in ("3", "5", "10") else YEARS
+    if bank and measure in ("ev_ebitda", "ev_sales"):
+        raise C.CompositeError(f"{MEASURES[measure]} carries no meaning for a bank (deposits are its raw material, not debt): pick P/E, P/S or P/B.")
+    today = today or dt.date.today()
+    start = C.minus_months(today, 12 * yrs)
+    closes = (C.history([sym], start) or {}).get(sym) or []
+    if not closes:
+        raise C.CompositeError(f"Yahoo Finance returned no prices for {sym}.")
+    grid = _by_grid(sym, prof, measure, start, closes)
+    ask = lambda: _by_lines(sym, prof, measure, yrs, today, start, closes)  # noqa: E731
+    if grid:
+        rows, basis, sources, tail, warn = _joined(grid, ask, closes[0][0])
+    else:
+        old = ask()
+        rows, basis, sources, tail, warn = (old[k] for k in ("rows", "basis", "sources", "tail", "warn"))
+    whys = grid["why"] if grid else {}
+    kept = {d: px for d, px in closes}
+    cap = MAX_MULT[measure]
+    clipped, neg_days, miss_days = (sum(1 for _, v in rows if on(v)) for on in (lambda v: isinstance(v, float) and v > cap, lambda v: v == NM, lambda v: v is None))
+    raw_last = rows[-1][1]
+    series = [(d, v if isinstance(v, float) and v <= cap else None) for d, v in rows]
     pts = [(d, v) for d, v in series if v is not None]
     if not pts:
         raise C.CompositeError(f"{MEASURES[measure]} for {sym}: no positive denominator in the last {yrs} years (negative earnings or book value give no multiple).", kind="not_covered")
@@ -747,7 +815,14 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
         cur_name = f"{label}  n/m now (last {cur:.1f}x on {cur_day})"
         summary = {"current": None, "median": round(med, 3), "p10": round(p10, 3), "p90": round(p90, 3),
                    "percentile": None, "last_valid": round(cur, 3), "last_valid_date": cur_day}
-        warning = _nm_warning(measure, cur_day, _d(series[-1][0]), as_of_map, sh_as_of, raw_series[-1][1])
+        if warn:
+            warning = warn(cur_day, _d(series[-1][0]), raw_last if isinstance(raw_last, float) else None)
+        elif raw_last is None:
+            warning = f"No {label} since {cur_day}. {whys.get(series[-1][0], '')}".strip()
+        elif raw_last == NM:
+            warning = f"{NM_TEXT[measure]} is negative or zero since {cur_day}: choose another multiple."
+        else:
+            warning = f"{label} exceeded {cap:.0f}x (near-zero denominator; last shown {cur_day}): choose another multiple."
     else:
         cur_name = f"{label}  {cur:.1f}x ({ordinal(round(pct))} percentile)"
         summary = {"current": round(cur, 3), "median": round(med, 3), "p10": round(p10, 3), "p90": round(p90, 3), "percentile": round(pct, 1)}
@@ -764,16 +839,17 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
     lay = C._layout(True)
     lay["yaxis"]["ticksuffix"] = "x"
     notes = ([f"{neg_days} days without a positive denominator left blank"] if neg_days else []) + \
-            ([f"{miss_days} days without required filings left blank"] if miss_days else []) + \
+            ([f"{miss_days} days without required filings left blank"] if miss_days and not whys else []) + \
             ([f"{clipped} days above {cap:.0f}x clipped"] if clipped else [])
-    pl_tail = " · net income incl. noncontrolling interests (ProfitLoss)" if figs.get("_pl") else ""
-    tail = (" · no debt in filings (taken as 0)" if no_debt else "") + pl_tail + ((" · " + " · ".join(notes)) if notes else "")
+    tail += (" · " + " · ".join(notes)) if notes else ""
     lay["annotations"] = [C._note(f"{sym} · {label} ({yrs}Y) to {cur_day} · {basis}{tail}")]
-    results = [{"date": d, "multiple": None if v is None else round(v, 3), "close": round(px, 2)} for (d, v), (_, px) in zip(reversed(series), reversed(closes))]
+    results = [{"date": d, "multiple": None if v is None else round(v, 3), "close": round(kept[d], 2)} for d, v in reversed(series)]
     out = {"data": traces, "layout": lay, "sources": sources, "results": results, "summary": summary,
            "convention": f"{yrs}Y window · {basis}{tail}"}
     if warning:
         out["warning"] = warning
+    if whys:
+        out["notes"] = _gaps(whys)
     return out
 
 

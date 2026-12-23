@@ -50,6 +50,17 @@ from composite.equity import filed_lines  # noqa: E402
 
 filed_lines.load = lambda sym: None          # the standard statements alone here; the filings' own lines: test_filed_lines.py
 filed_lines.older = lambda sym, tags: []
+by_grid, v._by_grid = v._by_grid, lambda *a: None       # the chart off single lines here, as for a company without the statements of the grid; the two together: test_ratio_valuation.py
+
+# the days before the grid's statements begin come from single lines of the filings only where the two readings agree
+new = {"rows": [("2021-03-01", 20.0), ("2021-03-02", None), ("2021-03-03", 22.0)], "why": {"2021-03-02": "No close on 2021-03-02."}, "basis": "B", "sources": [v.SEC_SRC], "tail": "", "young": False}
+for level, want in ((20.8, ["2021-02-26", "2021-03-01", "2021-03-02", "2021-03-03"]), (24.0, ["2021-03-01", "2021-03-02", "2021-03-03"])):
+    rows, _, _, tail, _ = v._joined(new, lambda x=level: {"rows": [("2021-02-26", 19.0), ("2021-03-01", x), ("2021-03-03", 22.0 * x / 20)], "sources": [v.YAHOO_SRC], "tail": ""}, "2021-02-26")
+    check([d for d, _ in rows] == want and ("before 2021-03-01 from single lines" in tail) == (len(want) == 4) and ("not on the same definitions" in tail) == (len(want) == 3), f"4% apart: drawn; 20% apart: left out and said ({tail})")
+check(v._joined(new, lambda: 1 / 0, "2021-03-01")[0] == new["rows"], "nothing older on the chart: the single lines are not asked for")
+check(v._joined({**new, "young": True}, lambda: 1 / 0, "2021-02-26")[0] == new["rows"], "a company just listed: nothing from before its first twelve months, as in the grid")
+gaps = v._gaps({"2021-03-01": "Net income is of before a spin-off.", "2021-03-02": "Net income is of before a spin-off.", "2021-05-03": "No closing price on 2021-05-03."})
+check(gaps == ["Blank 2021-03-01 to 2021-03-02: Net income is of before a spin-off.", "Blank on 2021-05-03: No closing price on then."], f"each gap once, with its reason ({gaps})")
 
 INC = {"total_revenue": 200.0, "net_income": 20.0, "total_operating_income": 30.0, "total_pretax_income": 25.0, "income_tax_expense": 10.0}
 BAL = [{"total_assets": 440.0, "total_equity": 140.0, "long_term_debt": 60.0, "current_portion_of_long_term_debt": 4.0, "short_term_debt": 6.0, "cash_and_equivalents": 50.0},

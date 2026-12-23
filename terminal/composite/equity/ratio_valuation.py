@@ -460,60 +460,125 @@ def reasons(day, last, end, count, cap, figures, parted, unlike, earned):
     return out
 
 
+class Reader:
+    """The multiples of one company on any day since `start`, from the figures public that day: the grid reads its columns here and Valuation bands every
+    day of its chart, so the two cannot differ. Raises a CompositeError when there is no exchange rate, or a source did not answer. last: the latest close.
+    why: the reason when no share count can be used: every multiple is blank then."""
+
+    def __init__(self, sym, st, currency, splits, prof, restated, start, last):
+        import valuation
+        self.today, self.quoted = C._today(), (prof or {}).get("currency")
+        if not self.quoted:
+            raise C.CompositeError(f"Yahoo Finance did not name the currency {sym} is quoted in", kind="upstream")
+        self.st, self.restated, self.why = st, restated, None
+        self.major, self.unit = C.MINOR_UNITS.get(self.quoted) or (self.quoted, 1.0)
+        try:
+            pts, rows, counts, self.sources, self.scale = _shares(sym, st, splits, prof, self.quoted, last)
+        except C.CompositeError as e:
+            if C.kind_of(e) != "not_covered":
+                raise
+            # a company that files quarters with the SEC has no ADR: its estimates are for the share quoted. Elsewhere that is not known
+            self.why, pts, rows, counts, self.sources, self.scale = str(e).rstrip("."), [], [], [], [], 1.0 if st.provider == "sec" else None
+        self.fx = None if self.major == currency else statement_fx.rates(self.major, currency, start)
+        self.public = _public(st, rows, self.today)
+        # Yahoo's balances count from the day their statements do; the SEC's share counts carry their own dates
+        pts = pts if st.provider == "sec" else [(e, n, self.public(e)) for e, n, _ in pts]
+        self.shares = valuation.AsOf(pts)
+        self.gone = spun_off(splits, counts) if st.provider == "sec" else restated.gone
+        # the days on which the answer for a price can change: between two of them only the price moves
+        old = dt.timedelta(days=valuation.MAX_AGE + 1)
+        self.turns = sorted({x for e in st.ends for x in (F._d(e), self.public(e), F._d(e) + old)} | {x for e, _, day in pts for x in (day, F._d(e) + old)} | {self.today}
+                            | {F._d(d) for d in (*restated.starts, *self.gone, *(r.filed for r in (st.filed.reports.values() if getattr(st, "filed", None) else ())))})
+        self._read = {}
+
+    def _figures_on(self, on):
+        """(period end, figures, share count, {"parted", "unlike", "earned"}) of a day, whatever the price."""
+        text, sec = on.isoformat(), self.st.provider == "sec"
+        end, figures = _known(self.st, on, self.public)
+        count, flags = self.shares.at(on), set()
+        if end and count is not None:
+            if any(d <= text and self.restated.holds(d, on, end) for d in self.gone) or (on < self.today and self.restated.leaves(on, end) == "all"):
+                flags.add("parted")         # in the figures and not in the price
+            elif not sec and any(d > text for d in self.gone):
+                flags.add("unlike")
+            else:
+                figures = self.restated.at(on, end, figures)
+                if any(d <= text and self.restated.earns(d, end) for d in self.gone):
+                    flags.add("earned")
+                    figures = {**figures, "net_income": None}
+        return end, figures, count, flags
+
+    def on(self, on, last):
+        """{"end", "count", "rate", "cap", "figures", "flags"} of the day `on` with the close last: (day, price) or None."""
+        turn = bisect.bisect_right(self.turns, on)
+        if turn not in self._read:
+            self._read[turn] = self._figures_on(on)
+        end, figures, count, flags = self._read[turn]
+        rate = None if last is None else 1.0 if self.fx is None else self.fx.on(F._d(last[0]))
+        cap = None if last is None or count is None or rate is None else last[1] * self.unit * rate * count[1]
+        flags = flags if cap is not None else set()
+        if flags & {"parted", "unlike"}:
+            cap = None
+        elif end and cap is not None and getattr(self.st, "filed", None) and self.st.filed.held_out(end, cap) and not figures.get("mixed"):
+            flags, figures = flags | {"held"}, {**figures, "revenue": None, "operating_income": None, "da": None, "fcf": None, "held": True}
+        return {"end": end, "count": count, "rate": rate, "cap": cap, "figures": figures, "flags": flags}
+
+    @staticmethod
+    def multiple(measure, x):
+        import valuation
+        v = None if x["cap"] is None else valuation.multiple(measure, x["cap"], x["figures"].get)
+        return valuation.NM if measure.startswith("ev_") and isinstance(v, float) and v < 0 else v          # more net cash than market value
+
+    @staticmethod
+    def why_blank(on, last, x):
+        return reasons(on.isoformat(), last, x["end"], x["count"], x["cap"], x["figures"], *(f in x["flags"] for f in ("parted", "unlike", "earned")))
+
+    def marks(self, x):
+        return {m: t for t, on, names in ((LEASED, x["figures"].get("leased"), ("ev_ebitda", "ev_sales")), (EBIT.get(self.st.ebit), self.st.ebit in EBIT, ("ev_ebitda",))) if on for m in names}
+
+
+def daily(reader, closes, measure):
+    """[(day, multiple, NM or None, why it is blank, mark)] for each close, oldest first, from the first day with twelve months of public figures on; the latest close is today's, as in the grid."""
+    out = []
+    for i, (day, px) in enumerate(closes):
+        on, last = F._d(day), (day, px) if px_ok(px) else None
+        if i == len(closes) - 1 and (reader.today - on).days <= CLOSE_AGE:
+            on = reader.today
+        x = reader.on(on, last)
+        if not out and not x["end"]:
+            continue
+        v = reader.multiple(measure, x)
+        out.append((day, v, reader.why_blank(on, last, x).get(measure) if v is None else None, reader.marks(x).get(measure)))
+    return out
+
+
 def snapshots(sym, st, currency, ends, splits, prof, restated):
     """{"cells": [{measure: number, None or NM}], "days": [{"price_date", "close", "figures_to"}], "price_currency", "scale", "why", "notes", "sources"}: first the
     latest close, then one for each day in `ends`. why: the reason when no share count can be used, the cells are blank then and the price is for
     the forward P/E. restated: filed_again(). Raises a CompositeError when there is no price or exchange rate, or a source did not answer."""
     import valuation
     today = C._today()
-    quoted = (prof or {}).get("currency")
-    if not quoted:
+    if not (prof or {}).get("currency"):
         raise C.CompositeError(f"Yahoo Finance did not name the currency {sym} is quoted in", kind="upstream")
-    major, unit = C.MINOR_UNITS.get(quoted) or (quoted, 1.0)
     start = min([F._d(e) for e in ends] + [today]) - dt.timedelta(days=CLOSE_AGE + 3)
     closes = (C.history([sym], start) or {}).get(sym) or []
     if not closes:
         raise C.CompositeError(f"Yahoo Finance returned no prices for {sym}", kind="upstream")
-    why = None
-    try:
-        pts, rows, counts, sources, scale = _shares(sym, st, splits, prof, quoted, closes[-1][1])
-    except C.CompositeError as e:
-        if C.kind_of(e) != "not_covered":
-            raise
-        # a company that files quarters with the SEC has no ADR: its estimates are for the share quoted. Elsewhere that is not known
-        why, pts, rows, counts, sources, scale = str(e).rstrip("."), [], [], [], [], 1.0 if st.provider == "sec" else None
-    fx = None if major == currency else statement_fx.rates(major, currency, start)
-    public = _public(st, rows, today)
-    # Yahoo's balances count from the day their statements do; the SEC's share counts carry their own dates
-    shares = valuation.AsOf(pts if st.provider == "sec" else [(e, n, public(e)) for e, n, _ in pts])
-    gone, parted, unlike, earned = spun_off(splits, counts) if st.provider == "sec" else restated.gone, [], [], []
-    held = []
-    cells, days, whys, marks = [], [], [], []
+    reader = Reader(sym, st, currency, splits, prof, restated, start, closes[-1][1])
+    why, fx, scale, quoted, major, sources = reader.why, reader.fx, reader.scale, reader.quoted, reader.major, reader.sources
+    cells, days, whys, marks, on_days = [], [], [], [], {"parted": [], "unlike": [], "earned": [], "held": []}
     for on in [today, *(F._d(e) for e in ends)]:
         last = _close(closes, on.isoformat())
-        end, figures = _known(st, on, public)
-        count, rate = shares.at(on), None if last is None else 1.0 if fx is None else fx.on(F._d(last[0]))
-        cap = None if last is None or count is None or rate is None else last[1] * unit * rate * count[1]
-        if end and cap is not None and (any(d <= on.isoformat() and restated.holds(d, on, end) for d in gone) or (on < today and restated.leaves(on, end) == "all")):
-            parted.append(on.isoformat())       # in the figures and not in the price
-            cap = None
-        elif end and cap is not None and st.provider != "sec" and any(d > on.isoformat() for d in gone):
-            unlike.append(on.isoformat())
-            cap = None
-        elif end and cap is not None:
-            figures = restated.at(on, end, figures)
-            if getattr(st, "filed", None) and st.filed.held_out(end, cap) and not figures.get("mixed"):
-                held.append(on.isoformat())
-                figures |= {"revenue": None, "operating_income": None, "da": None, "fcf": None, "held": True}
-            if any(d <= on.isoformat() and restated.earns(d, end) for d in gone):
-                earned.append(on.isoformat())
-                figures["net_income"] = None
-        whys.append(reasons(on.isoformat(), last, end, count, cap, figures, on.isoformat() in parted, on.isoformat() in unlike, on.isoformat() in earned))
-        marks.append({m: t for t, on_, names in ((LEASED, figures.get("leased"), ("ev_ebitda", "ev_sales")), (EBIT.get(st.ebit), st.ebit in EBIT, ("ev_ebitda",))) if on_ for m in names})
-        got = {m: None if cap is None else valuation.multiple(m, cap, figures.get) for m in MEASURES}
-        cells.append({m: valuation.NM if m.startswith("ev_") and isinstance(v, float) and v < 0 else v for m, v in got.items()})       # more net cash than market value
+        x = reader.on(on, last)
+        for f in x["flags"]:
+            on_days[f].append(on.isoformat())
+        whys.append(reader.why_blank(on, last, x))
+        marks.append(reader.marks(x))
+        cells.append({m: reader.multiple(m, x) for m in MEASURES})
+        cap, figures = x["cap"], x["figures"]
         ev = None if None in (cap, figures.get("debt"), figures.get("cash")) else cap + figures["debt"] - figures["cash"]
-        days.append({"price_date": last and last[0], "close": last and last[1], "figures_to": end, "ev": ev, "price_rate": unit * rate if rate else None})
+        days.append({"price_date": last and last[0], "close": last and last[1], "figures_to": x["end"], "ev": ev, "price_rate": reader.unit * x["rate"] if x["rate"] else None})
+    parted, unlike, earned, held = (on_days[f] for f in ("parted", "unlike", "earned", "held"))
     if why:
         return {"cells": cells, "days": days, "price_currency": quoted, "scale": scale, "why": why, "whys": whys, "marks": marks, "notes": [], "sources": [valuation.YAHOO_SRC, *([fx.source] if fx else [])]}
     how = "the day each was filed" if st.provider == "sec" else f"{valuation.YAHOO_LAG} days after the period, as Yahoo Finance names no filing date; years stated again since are shown as they are now"
