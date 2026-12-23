@@ -30,6 +30,11 @@ ECON_CAL = dict(sort="date:asc")
 EARN_CAL = dict(sort="report_date:asc")
 
 
+def HIST(ep, w=20, h=16, start="2010-01-01", **params):
+    """An official series of the dashboard's country as a line since `start` (the table stays one press away)."""
+    return W(ep, w, h, params=dict(start_date=start, **params), plot={"x": "date", "ys": ["value"], "split": "country", "type": "line"})
+
+
 def M(preset, w=20, h=16, **kw):
     """Curated economic chart (a named set of FRED series)."""
     return W("x:macro_chart", w, h, params=dict(preset=preset, **kw))
@@ -126,12 +131,12 @@ DASHBOARDS = [
         # equities in the first column, everything cross-asset in the last, so no column runs past ~75 rows
         T("Overview", columns=[
             (12, [W("x:watchlist", h=16, groups=[], cols=["name", "currency", "price", "chg_pct", "ytd"]), OVB("us_equity", 15), OVB("us_sectors", 17), OVB("global_markets", 26)]),
-            (16, [NEWS(h=14, subject="market", title="Top market news", groups=[], compact=True),
-                  PERF("^GSPC,^NDX,^DJI,^RUT", h=17, title="Normalized Performance: U.S. indices"),
-                  X("global_yields", h=16, countries="g10", title="Global Yields (G10)", cols=["country", "m3", "y2", "y10", "slope_2s10s", "policy"]),
-                  X("style_box", h=9)]),
+            (16, [NEWS(h=20, subject="market", title="Top market news", groups=[], compact=True),
+                  PERF("^GSPC,^NDX,^DJI,^RUT", h=20, title="Normalized Performance: U.S. indices"),
+                  X("global_yields", h=17, countries="g10", title="Global Yields (G10)", cols=["country", "m3", "y2", "y10", "slope_2s10s", "policy"]),
+                  OVB("crypto", 17)]),
             # index and Treasury futures on top: 1D is the move since the last settlement (Sunday evening: since Friday's close)
-            (12, [OVB("futures_brief", 12), OVB("fx", 15), OVB("commodities", 25), OVB("crypto", 20)]),
+            (12, [OVB("futures_brief", 12), OVB("fx", 22), OVB("commodities", 30), X("style_box", h=10)]),
         ]),
         T("Chart", rows=[[W("yfinance/tv_widget/view", 28, 26), WATCH(12, 26)],
                          [X("chart", 28, 22, title="Compare chart",compare="^NDX,^RUT", view="pct", period="1Y", studies="ma50,ma200"), X("board", 12, 22, preset="megacaps")],
@@ -355,8 +360,8 @@ DASHBOARDS = [
           auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve", "fixedincome/spreads/*",
                 X("tff_positions", 40, 14, group="rates"), X("tips_curve", 40, 18)], groups=[]),
         T("Euro Area", rows=[[W("fixedincome/government/yield_curve", 22, 18, chart=True, provider="ecb"), W("ecb/key_interest_rates", 18, 18)],
-                             [X("rate_history", 20, 16, country="germany,france,italy,spain", duration="long", start="2015", title="Euro-area 10-year yields", groups=[]),
-                              M("euro_spreads", 20, 16, since="2015")]],
+                             [X("rate_history", 20, 18, country="germany,france,italy,spain", duration="long", start="2015", title="Euro-area 10-year yields", groups=[]),
+                              M("euro_spreads", 20, 18, since="2015")]],
           auto=["fixedincome/rate/estr", "fixedincome/rate/ecb", W("ecb/mfi_interest_rates", params={"symbol": "household_loans_for_house_purchase"})], groups=[]),
         # SOFR and fed funds as cards; every other money-market and policy rate in one library card
         # backlog 7: funding stress (SOFR tail over IORB, percentile width) and repo by segment (OFR), after the existing cards (ids kept)
@@ -385,9 +390,11 @@ DASHBOARDS = [
     D("credit", "Credit", "rates", "Credit spreads by rating and region, sovereign spreads, private credit and loans, corporate debt, bank lending, stress, CDS index trades and bond lookup.", [
         # Spreads first: ICE BofA option-adjusted spreads (FRED) by rating and region, CDS indices, then the credit ETFs (layout review 1.5)
         T("Spreads", groups=[], rows=[[M("credit_spreads", 14, 16, since="2019"), M("ig_by_rating", 13, 16, since="2023"), M("hy_by_rating", 13, 16, since="2023")],
-                           [X("cds_indices", 14, 16), X("cds_history", 13, 16), M("credit_regions", 13, 16, since="2023")],
-                           [X("board", 14, 18, preset="fixed_income"), PERF("LQD,HYG,EMB,BKLN,TLT", "1Y", w=26, h=18, title="Normalized Performance: credit vs Treasuries")]],
-          auto=["fixedincome/bond_indices", "fixedincome/mortgage_indices", "cftc/cds_index_trades", X("credit_cycle", 40, 16)]),
+                           [X("cds_indices", 20, 12), X("cds_history", 20, 12)],
+                           [M("credit_regions", 20, 18, since="2023"), X("credit_cycle", 20, 18)],
+                           [X("board", 14, 18, preset="fixed_income"), PERF("LQD,HYG,EMB,BKLN,TLT", "1Y", w=26, h=18, title="Normalized Performance: credit vs Treasuries")],
+                           [W("fixedincome/bond_indices", 20, 14), W("fixedincome/mortgage_indices", 20, 14)],
+                           [W("cftc/cds_index_trades", 40, 14)]]),
         T("Private Credit & Loans", groups=[], rows=[[X("board", 15, 26, preset="private_markets"), PERF("BIZD,BKLN,JAAA,HYG,PSP", "3Y", w=25, h=26, title="Normalized Performance: BDCs, loans, CLOs, high yield, listed PE")],
                                           [C("alt_managers", "revenue", 20, 18, period="annual"), METRICS("ARCC,OBDC,BXSL,FSK,MAIN,GBDC", "Valuation and yield: BDCs", 20, 18)],      # bank lending: Money & Banking > Loans & Deposits (layout review 2.3)
                                           [METRICS("BX,KKR,APO,ARES,OWL,CG", "Valuation and margins: alternative managers", 20, 16), M("distressed_spreads", 20, 16)],
@@ -511,8 +518,8 @@ DASHBOARDS = [
         T("Board", rows=[[X("board", 16, 26, preset="commodities"), PERF("CL=F,BZ=F,NG=F,GC=F,HG=F", "1Y", w=24, h=26, title="Normalized Performance: key commodities")],
                          [X("perf_bars", 20, 20, preset="commodities", period="1M"), NEWS(20, 20, subject="gold", title="Commodity news", groups=[])]]),   # YTD bars: the 1M card's period chips
         T("Prices & Curves", rows=[[CURVE("CL", "Crude oil futures curve (WTI)"), CURVE("NG", "Natural gas futures curve (Henry Hub)")],
-                                   [CURVE("GC", "Gold futures curve"), CURVE("HG", "Copper futures curve")]],
-          auto=["commodity/price/spot", X("futures_term_structure", 40, 12)]),      # crude spot, gas Europe vs U.S. and uranium are in Energy (layout review 2.5)
+                                   [CURVE("GC", "Gold futures curve"), CURVE("HG", "Copper futures curve")],
+                                   [X("futures_term_structure", 40, 12)], [W("commodity/price/spot", 40, 14)]]),      # crude spot, gas Europe vs U.S. and uranium are in Energy (layout review 2.5)
         T("Positioning", rows=[[W("cftc/cot_index", 24, 16, params={"asset_class": "hard_commodities"}, title="COT positioning index: energy and metals"),
                                  W("cftc/cot_movers", 16, 16, params={"asset_class": "hard_commodities"}, title="COT largest changes: energy and metals")],   # review F2/H3: was "all"
                                [W("cftc/cot_search", 14, 16, params={"query": "gold"}), W("cftc/cot", 26, 16, params={"code": "088691"}, title="Commitments of Traders report (gold)")]],
@@ -521,9 +528,9 @@ DASHBOARDS = [
 
     D("energy", "Energy", "commodities", "Oil, gas, power and uranium: prices, inventories against their seasonal range, refining margins, global supply and tanker flows, and outlooks. Chokepoints, shipping and geopolitical risk: Trade & Shipping and Economy by Country.", [
         T("Overview", columns=[
-            (14, [X("board", h=30, preset="energy")]),
-            (13, [M("oil_prices", h=15, since="2020"), M("crack_spreads", h=15, since="2022")]),
-            (13, [M("gas_europe_us", h=15, since="2021"), M("chokepoint_tankers", h=15, since="2023")]),
+            (15, [X("board", h=32, preset="energy")]),
+            (12, [M("oil_prices", h=16, since="2020"), M("crack_spreads", h=16, since="2022")]),
+            (13, [M("gas_europe_us", h=16, since="2021"), M("chokepoint_tankers", h=16, since="2023")]),
         ], rows=[
             [M("crude_stocks_seasonal", 20, 16), M("natgas_storage_seasonal", 20, 16)],
             [M("oil_volatility", 14, 16, since="2021"), CURVE("CL", "Crude oil futures curve (WTI)", 13, 16),
@@ -588,8 +595,12 @@ DASHBOARDS = [
     D("crypto", "Crypto", "crypto", "Coin boards and history, plus Deribit order books, options, funding and volatility.", [
         # coins, then funding and implied volatility (what a crypto desk reads next to price)
         T("Board", rows=[[X("board", 16, 20, preset="crypto"), PERF("BTC-USD,ETH-USD,SOL-USD,XRP-USD", "1Y", w=24, h=20, title="Normalized Performance: major coins")],
-                         [W("crypto/price/historical", 24, 20, chart=True, params={"symbol": "BTCUSD"}, title="Bitcoin price chart"), NEWS(16, 20, subject="btc", title="Crypto news", groups=[])]],
-          auto=[X("crypto_vol", 20, 18), "deribit/volatility/*", "deribit/rates/*",
+                         [W("crypto/price/historical", 24, 20, chart=True, params={"symbol": "BTCUSD"}, title="Bitcoin price chart"), NEWS(16, 20, subject="btc", title="Crypto news", groups=[])],
+                         [X("crypto_vol", 20, 18), W("deribit/rates/funding_history", 20, 18, title="Bitcoin perpetual funding, % a year (Deribit)", plot={"x": "date", "ys": ["funding_apr_8h"], "split": "", "type": "line"})],
+                         [W("deribit/volatility/index", 14, 16, title="Deribit volatility index (DVOL)", plot={"x": "date", "ys": ["close"], "split": "", "type": "line"}),
+                          W("deribit/volatility/realized", 13, 16, title="Realised volatility, hourly (Deribit)", plot={"x": "date", "ys": ["volatility"], "split": "", "type": "line"}),
+                          W("deribit/rates/apr_history", 13, 16, title="Yield on coins held at Deribit", plot={"x": "date", "ys": ["apr"], "split": "", "type": "line"})]],
+          auto=["deribit/volatility/*", "deribit/rates/*",
                 X("tff_positions", 40, 9, group="crypto"),
                 X("cot_history", 40, 18, code="133741"), X("crypto_perps", 40, 18), X("stablecoin_supply", 20, 18), X("onchain_history", 20, 18)]),     # review H4: DVOL against realised
         T("Market (Deribit)", auto=["deribit/market/ticker", "deribit/market/book_summary", "deribit/market/order_book", "deribit/market/trades",
@@ -607,12 +618,17 @@ DASHBOARDS = [
         T("Country Monitor", rows=[[X("country_monitor", 40, 16, groups=[])],
                                    [X("cpi_history", 20, 16, start="2018", title="Consumer prices, y/y % (IMF)"), W("x:policy_rate_history", 20, 16, params={"start": "2018"}, compact=True, title="Policy rate history")],
                                    [X("yield_curves", 20, 16, compare="1Y", title="Government yield curve: now and a year ago"), X("rate_history", 20, 16, duration="long", start="2010", title="10-year yields")],
-                                   [W("economy/indicators", 24, 16, provider="imf", params={"symbol": "WEO::NGDP_RPCH"}, title="Real GDP growth with IMF forecasts (World Economic Outlook, annual)"),
+                                   [W("economy/indicators", 24, 16, provider="imf", params={"symbol": "WEO::NGDP_RPCH", "start_date": "2000-01-01"}, title="Real GDP growth, % a year, with IMF forecasts",
+                                      plot={"x": "date", "ys": ["value"], "split": "country", "type": "line"}),
                                     NEWS(16, 16, subject="country", title="Country news")]]),
-        T("Snapshot", auto=["economy/gdp/real", "economy/gdp/nominal", "economy/gdp/forecast", "economy/cpi", "economy/unemployment", "economy/interest_rates",
-                            "economy/composite_leading_indicator", "economy/house_price_index", "economy/share_price_index", "economy/country_profile",
-                            X("bis_credit_cycle", 20, 16, view="gap"), X("bis_credit_cycle", 20, 16, view="property"),
-                            X("imf_fiscal", 20, 16, view="debt"), X("imf_fiscal", 20, 16, view="balance")]),
+        # one picture per topic, in pairs: output and prices, jobs and rates, the cycle, housing, public finances, credit and GDP levels
+        T("Snapshot", rows=[[HIST("economy/gdp/real"), HIST("economy/cpi")],
+                            [HIST("economy/unemployment", seasonal_adjustment=True), HIST("economy/interest_rates")],
+                            [HIST("economy/composite_leading_indicator"), HIST("economy/share_price_index")],
+                            [HIST("economy/house_price_index"), X("bis_credit_cycle", 20, 16, view="property")],
+                            [X("imf_fiscal", 20, 16, view="debt"), X("imf_fiscal", 20, 16, view="balance")],
+                            [X("bis_credit_cycle", 20, 16, view="gap"), LIB("GDP level and forecast (OECD)", ["economy/gdp/nominal", "economy/gdp/forecast"], 20, 16, first="economy/gdp/nominal")]],
+          auto=["economy/country_profile"]),
         T("External Accounts", auto=[W("economy/balance_of_payments", provider="ecb", groups=[], title="Euro-area balance of payments (ECB)"), "economy/direction_of_trade",
                                      W("economy/export_destinations", sort="value:desc"), W("federal_reserve/international_portfolio_investment", groups=[]),
                                      X("bis_global_liquidity", 20, 16), X("bis_credit_cycle", 40, 16, view="dsr")]),
@@ -626,8 +642,9 @@ DASHBOARDS = [
     ], groups=[MACRO_COUNTRY]),
 
     D("macro-us", "U.S. Economy", "macro", "Growth nowcasts, inflation, jobs, productivity, consumers and housing, business surveys and every regional Federal Reserve bank.", [
-        T("Overview", rows=[[M("gdpnow", 13, 16, since="2019"), M("inflation", 14, 16, since="2019"), M("unemployment", 13, 16, since="2015")],
-                            [M("jobless_claims", 13, 16, since="2021"), M("retail_sales", 14, 16, since="2019"), M("consumer_sentiment", 13, 16, since="2015")],
+        # from 2022: the swings of 2020 and 2021 flatten every later quarter
+        T("Overview", rows=[[M("gdpnow", 13, 16, since="2022"), M("inflation", 14, 16, since="2019"), M("unemployment", 13, 16, since="2015")],
+                            [M("jobless_claims", 13, 16, since="2022"), M("retail_sales", 14, 16, since="2022"), M("consumer_sentiment", 13, 16, since="2015")],
                             [M("industry", 13, 16, since="2015"), M("corporate_profits", 14, 16, since="2015"), M("policy_uncertainty", 13, 16, since="2019")]]),
         T("Growth & Activity", rows=[[W("federal_reserve/philadelphia/gdpplus", 14, 16), W("federal_reserve/chicago/national_activity", 13, 16), M("global_activity", 13, 16, since="2015")],
                                      [M("tech_investment", 20, 16), W("federal_reserve/ny/supply_chain_pressure", 20, 16, params={"start_date": "2015-01-01"}, title="Global supply chain pressure index (NY Fed; standard deviations from average)",

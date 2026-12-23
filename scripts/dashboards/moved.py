@@ -380,6 +380,49 @@ MOVED_UIDS = {
             # filings-sec-data: Company Facts opens on net income: another default, so a saved view of the old card is dropped
             "filings-sec-data-9": None,
         },
+        # the term structure above the spot prices, which take a full row
+        "d:commodities": {
+            "prices-curves-4": "prices-curves-5",
+        },
+        # the credit cycle beside the spreads by region; no half-empty row
+        "d:credit": {
+            "spreads-6": "spreads-7",
+            "spreads-7": "spreads-8",
+            "spreads-8": "spreads-9",
+            "spreads-9": "spreads-10",
+            "spreads-10": "spreads-11",
+        },
+        # funding beside implied and realised volatility, then the three histories as charts
+        "d:crypto": {
+            "board-5": "board-6",
+            "board-6": "board-7",
+            "board-7": "board-8",
+            "board-8": "board-5",
+        },
+        # GDP forecasts and the Snapshot open as charts since 2010 (new parameters), nominal GDP and the forecast in one card
+        "d:macro-country": {
+            "country-monitor-5": None,
+            "snapshot-0": None,
+            "snapshot-1": None,
+            "snapshot-2": None,
+            "snapshot-3": None,
+            "snapshot-4": None,
+            "snapshot-5": None,
+            "snapshot-6": None,
+            "snapshot-7": None,
+            "snapshot-8": None,
+        },
+        # GDPNow, jobless claims and retail sales open in 2022
+        "d:macro-us": {
+            "overview-0": None,
+            "overview-3": None,
+            "overview-4": None,
+        },
+        # the style box and the coins change places, so the three columns end together
+        "d:markets": {
+            "overview-7": "overview-11",
+            "overview-11": "overview-7",
+        },
         # Data status: three USDA data sets work again and left the list of broken functions, so the cards after them move up
         "d:explorers": {
             "data-status-6": None,

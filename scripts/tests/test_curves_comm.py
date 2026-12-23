@@ -146,7 +146,8 @@ cols = {c["field"]: c for c in w["data"]["table"]["columnsDefs"]}
 check(set(cols) == set(ask({"group": "agri"})[1]["ZS"]) - {"_fmt"}, "the table declares exactly the columns of a row")
 check(all(c.get("unit") and K.column_unit("futures_term_structure", f) for f, c in cols.items() if c["cellDataType"] == "number"), "every number has a unit and a convention")
 check(all(s["name"] == "Yahoo Finance" for s in C.static_sources("futures_term_structure", {})) and "KC=F" in C.static_sources("futures_term_structure", {})[0]["detail"], "sources known without fetching")
-for did, name in (("commodities", "Prices & Curves"), ("futures", "Futures")):
-    auto = next(t for t in next(d for d in L.DASHBOARDS if d["id"] == did)["tabs"] if t["name"] == name)["auto"]
-    check(auto[-1]["ep"] == "x:futures_term_structure", f"{did}: last on its tab, so the ids before it do not move")
+tab_of = lambda did, name: next(t for t in next(d for d in L.DASHBOARDS if d["id"] == did)["tabs"] if t["name"] == name)  # noqa: E731
+check(tab_of("futures", "Futures")["auto"][-1]["ep"] == "x:futures_term_structure", "futures: last on its tab, so the ids before it do not move")
+check([[c["ep"] for c in row] for row in tab_of("commodities", "Prices & Curves")["rows"][2:]] == [["x:futures_term_structure"], ["commodity/price/spot"]],
+      "commodities: the term structure right under the four curves")
 done("test_curves_comm")

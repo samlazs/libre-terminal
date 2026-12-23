@@ -175,6 +175,7 @@ refused("imf_fiscal", {"country": "united_states,atlantis"}, "input")
 # ---- wiring
 w = xwidgets.widgets()["x_imf_fiscal"]
 check(w["endpoint"] == "/x/imf_fiscal" and w["source"] == ["IMF"] and next(p for p in w["params"] if p["paramName"] == "view")["value"] == "debt", "card")
-snap = next(t for d in layouts.DASHBOARDS if d["id"] == "macro-country" for t in d["tabs"] if t["name"] == "Snapshot")["auto"]
-check([(i["ep"], i["params"]["view"]) for i in snap[-2:]] == [("x:imf_fiscal", "debt"), ("x:imf_fiscal", "balance")], "Snapshot: appended last")
+snap = next(t for d in layouts.DASHBOARDS if d["id"] == "macro-country" for t in d["tabs"] if t["name"] == "Snapshot")["rows"]
+check([[(i["ep"], i["params"]["view"]) for i in row] for row in snap if row[0]["ep"] == "x:imf_fiscal"] == [[("x:imf_fiscal", "debt"), ("x:imf_fiscal", "balance")]],
+      "Snapshot: debt beside the budget balance")
 done("test_imf_fiscal")

@@ -240,6 +240,6 @@ dash = {d["id"]: {t["name"]: t for t in d["tabs"]} for d in layouts.DASHBOARDS}
 check([i["ep"] for i in dash["fx"]["History & Reference"]["rows"][1]] == ["x:bis_eer", "x:macro_chart"], "Currencies: the BIS rates in the former card's place")
 check([i["ep"] for i in dash["macro-country"]["External Accounts"]["auto"] if isinstance(i, dict)][-2:] == ["x:bis_global_liquidity", "x:bis_credit_cycle"],
       "External Accounts: appended last")
-check([i["params"]["view"] for i in dash["macro-country"]["Snapshot"]["auto"] if isinstance(i, dict) and i["ep"] == "x:bis_credit_cycle"] == ["gap", "property"],
+check([i["params"]["view"] for row in dash["macro-country"]["Snapshot"]["rows"] for i in row if i["ep"] == "x:bis_credit_cycle"] == ["property", "gap"],
       "Snapshot: credit gap and house prices")
 done("test_bis_macro")

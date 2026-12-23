@@ -134,5 +134,6 @@ check(cards["x_credit_cycle"]["endpoint"] == "/x/credit_cycle" and cards["x_deal
 check(next(p for p in cards["x_credit_cycle"]["params"] if p["paramName"] == "shade")["value"] == "rec", "the card opens with recessions shaded")
 credit = next(d for d in layouts.DASHBOARDS if d["id"] == "credit")
 spreads = next(t for t in credit["tabs"] if t["name"] == "Spreads")
-check([e if isinstance(e, str) else e["ep"] for e in spreads["auto"]][-1] == "x:credit_cycle", "last on Credit > Spreads, so no card id moves")
+row = next(r for r in spreads["rows"] if any(e["ep"] == "x:credit_cycle" for e in r))
+check([e["params"].get("preset") or e["ep"] for e in row] == ["credit_regions", "x:credit_cycle"], "Credit > Spreads: the cycle beside the spreads by region")
 done("test_credit_cycle")
