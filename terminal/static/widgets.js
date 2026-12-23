@@ -1282,6 +1282,15 @@
           strip.appendChild(din);
           return;
         }
+        if (s.kind === "text") {                    // words to look for, typed on the card (a view choice, like the chips: never an edit)
+          var said = empty(cur[s.param]) ? "" : String(cur[s.param]);
+          var words = el("input", { type: "search", class: "strip-text" + (said ? " on" : ""), value: said, placeholder: s.label, title: s.tip || s.label, "aria-label": s.label,
+            onkeydown: function (e) { if (e.key === "Enter") words.blur(); },
+            onchange: function () { if (ctx.setView && words.value.trim() !== said) ctx.setView(item, s.param, words.value.trim() || null); } });
+          if (i && strip.children.length) strip.appendChild(el("span", { class: "sep" }));
+          strip.appendChild(words);
+          return;
+        }
         var p = null;
         if (s.kind === "range") {
           opts = (ctl.ranges || ["1Y", "3Y", "5Y", "10Y", "MAX"]).map(function (r) { return { label: r === "MAX" ? "Max" : r, value: r }; });

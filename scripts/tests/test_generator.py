@@ -328,7 +328,7 @@ else:
     def _wids(t):
         return [it["widgetId"] for it in (t or {}).get("items", [])]
 
-    check(sum(len(d["tabs"]) for d in dashes) == 117, f"117 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
+    check(sum(len(d["tabs"]) for d in dashes) == 119, f"119 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
     _own = _tab("d:eq-company", "ownership-insiders")["items"]
     _ow = [it["widgetId"] for it in _own]
     check([it["uid"] for it in _own] == [f"ownership-insiders-{i}" for i in range(len(_own))]
@@ -451,7 +451,7 @@ for _did, _m in _ren_new.items():
 for _did, _m in bd.RENAMED_TABS.items():
     check(not set(_m) & set(_m.values()), f"{_did}: a renamed-tab target is never itself an old id ({sorted(set(_m) & set(_m.values()))})")
     check(not set(_m) & set(_tids(_did)), f"{_did}: no built tab reuses an old renamed id ({sorted(set(_m) & set(_tids(_did)))})")
-check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 116, f"116 tab definitions after the layout review merges ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
+check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 118, f"118 tab definitions after the layout review merges ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
 _gov, _spd = _spec["govfin"]["desc"], _spec["spending"]["desc"]
 check("Federal Spending" in _gov and "Government Finance" in _spd, "Government Finance and Federal Spending descriptions point to each other")
 for _ep, _t in (("index/available", "Available indices"), ("nasdaq/markets/status", "Market status and trading hours"), ("sec/schema_files", "SEC XBRL schema files"),

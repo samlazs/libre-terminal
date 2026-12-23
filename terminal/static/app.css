@@ -414,6 +414,8 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .w-strip .ptabs button { padding: 1px 7px; font-size: 11px; }
 .w-strip .strip-date { background: transparent; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font: 11px var(--font); padding: 0 4px; height: 20px; color-scheme: dark; }
 .w-strip .strip-date.on { background: var(--surface-3); color: var(--text); }
+.w-strip .strip-text { background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font: 11px var(--font); padding: 0 6px; height: 20px; width: 230px; }
+.w-strip .strip-text.on { background: var(--surface-3); }
 .w-strip .sep { width: 1px; height: 14px; background: var(--hair); }
 
 /* ---------- package 3: column picker, quick guide, narrow windows ---------- */

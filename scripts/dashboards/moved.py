@@ -463,6 +463,17 @@ MOVED_UIDS = {
             "members-committees-4": None,
             "members-committees-5": None,
         },
+        # Federal Spending: cards in plain words, linked by a click; the explorer and the award search open on other settings, the source's other lists
+        # are choices of one library card
+        "d:spending": {
+            "spending-awards-0": None,
+            "spending-awards-1": None,
+            "spending-awards-2": None,
+            "spending-awards-3": None,
+            "spending-awards-4": None,
+            "spending-awards-5": None,
+            "spending-awards-6": None,
+        },
     },
 }
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from composite.gov import calendar as cal, congress as bills, votes
+from composite.gov import calendar as cal, congress as bills, spending as money, votes
 
 
 def click(param, field):
@@ -16,6 +16,10 @@ def opts(d):
 
 def strip(*names):
     return [{"param": n, "kind": "param"} for n in names]
+
+
+def words(param, label, tip):
+    return {"param": param, "kind": "text", "label": label, "tip": tip}
 
 
 BILL, MEMBER, COMMITTEE, VOTE = click("bill_id", "bill_id"), click("bioguide_id", "bioguide_id"), click("committee", "committee"), click("vote_id", "vote_id")
@@ -45,7 +49,7 @@ def congress(_w, _p, _col):
            [_p("q", "Topic or number", "", "Words of the title or text, or a number such as H.R. 1. Blank: what moved lately."),
             _p("days", "Moved in", "7", "Without a topic: bills with a step in the last days.", options=opts(bills.DAY_OPTIONS)),
             _p("kind", "Show", "law", "Resolutions of one chamber, which cannot become law, are left out unless picked.", options=opts(bills.KINDS))],
-           sub, ["GovInfo"], w=24, h=20, refetch=1800000, strip=strip("q", "days", "kind"), cols=bill_cols),
+           sub, ["GovInfo"], w=24, h=20, refetch=1800000, strip=[words("q", "Topic or bill number, then Enter", "Words of the title or text (stablecoin, farm), or a number (H.R. 1). Empty: what moved lately."), *strip("days", "kind")], cols=bill_cols),
         _w("x_congress_bill", "The bill", "One bill on one page: where it stands and what has to happen next, the steps it has taken, who is behind it and what it does.",
            "markdown", "/x/congress_bill", [bill_param], sub, ["GovInfo"], w=20, h=24, refetch=1800000),
         _w("x_congress_bill_actions", "What happened to it", "Every recorded step of the bill, newest first, in plain and in official words. A click on a vote shows how each member voted.",
@@ -105,5 +109,79 @@ def congress(_w, _p, _col):
     ]
 
 
+AGENCY, INDUSTRY, RECIPIENT, AWARD = click("agency", "agency"), click("industry", "industry"), click("recipient_id", "recipient_id"), click("award_id", "award_id")
+TICKER = click("__open", "ticker")                       # a ticker opens the Company dashboard
+
+
+def spending(_w, _p, _col):
+    sub, usa, both = "Government", ["USAspending"], ["USAspending", "SEC EDGAR"]
+    agency_param = _p("agency", "Agency", "", "Picked at the top or by a click on an agency. Blank: all agencies.", show=False)
+    industry_param = _p("industry", "Industry", "", "Picked at the top or by a click on an industry. Blank: all industries.", show=False)
+    recipient_param = _p("recipient_id", "Recipient", "", "Picked at the top or by a click on a name.", show=False)
+    award_param = _p("award_id", "Award", "", "Picked at the top or by a click on an award.", show=False)
+    year_param = _p("year", "Year", "latest", "A federal fiscal year runs from October to September and is named after its end.", options=opts(money.year_choices()))
+    kind_param = _p("kind", "Kind", "contracts", "Contracts buy goods and services. Grants pay states, universities and others.", options=opts(money.KIND_OPTIONS))
+    hidden = lambda f, n: _col(f, n, "text", hide=True)  # noqa: E731
+    usd = lambda f, n, tip, **kw: _col(f, n, tip=tip, unit="USD", prefix="$", **kw)  # noqa: E731
+    pct = dict(formatterFn="normalizedPercent")
+    who = _col("recipient", "Recipient", "text", "Click: open this recipient.", pinned="left", **RECIPIENT)
+    ticker = _col("ticker", "Listed company", "text", "The listed company that owns the recipient, only when that is certain. Click: open it in the Company dashboard. Point at a blank to read why.",
+                  tipField="match", **TICKER)
+    how = _col("match", "How it was matched", "text", money.L.RULE, hide=True)
+    year_cols = [usd("amount", "Obligated", "Money committed in the fiscal year picked."), usd("previous", "Year before", "Obligated in the same months a year earlier. Blank: not among the largest then."),
+                 _col("change", "Change", tip="Against the year before.", signed=True, **pct)]
+    share = _col("share", "Share", tip="Of everything obligated under the same filters.", **pct)
+    award_cols = [_col("award", "Award", "text", "Click: open this award.", **AWARD), hidden("award_id", "Award ID"), hidden("recipient_id", "Recipient ID")]
+    return [
+        _w("x_spending_new", "New federal contracts", "The largest contracts signed in the last days, with the listed company behind each when that is certain. Show: also money added to contracts already running, "
+           "and new grants. Click the amount's row by its award, its recipient or its agency. The Defense Department publishes about 90 days late.",
+           "table", "/x/spending_new",
+           [_p("kind", "Show", "new", "New contracts, money added to running contracts, or new grants.", options=opts(money.NEW_KINDS)),
+            _p("days", "Window", "30", "Signed in the last days. 120 days reaches the Defense Department's contracts.", options=opts(money.DAY_OPTIONS)), agency_param, industry_param],
+           sub, both, w=26, h=24, refetch=3600000, strip=strip("kind", "days"),
+           cols=[who, usd("obligated", "Obligated", "Money committed so far."), usd("added", "Added", "Money committed by this change."), ticker,
+                 _col("about", "What for", "text", "In the agency's words. Click: open this award.", **AWARD), _col("agency", "Agency", "text", "Click: only this agency.", **AGENCY),
+                 _col("date", "Signed", "dateString"), usd("ceiling", "Ceiling", "What the contract could reach if every option is used. Not money committed."),
+                 _col("industry_name", "Industry", "text", "Click: only this industry.", **INDUSTRY), _col("office", "Office", "text", hide=True), *award_cols, hidden("industry", "Industry code"), how]),
+        _w("x_spending_listed", "Listed companies with the most contracts", "The listed companies among the largest contract recipients: each company is the sum of its units on that list. "
+           "Shown only when the match is certain; the last column says how it was made.",
+           "table", "/x/spending_listed", [year_param, agency_param, industry_param], sub, both, w=14, h=24, refetch=3600000, strip=strip("year"),
+           cols=[_col("ticker", "Ticker", "text", "Click: open it in the Company dashboard.", pinned="left", **TICKER), _col("company", "Company", "text", "Click: open its largest unit.", **RECIPIENT),
+                 *year_cols, _col("units", "Units", formatterFn="int", unit="count", tip="How many of its units are among the largest recipients."), _col("match", "How it was matched", "text", money.L.RULE), hidden("recipient_id", "Recipient ID")]),
+        _w("x_spending_agencies", "By agency", "What each agency committed in the fiscal year, beside the year before. A click shows only that agency in the other cards.",
+           "table", "/x/spending_by", [_p("by", "By", "agency", show=False), year_param, kind_param, industry_param], sub, usa, w=20, h=20, refetch=3600000, strip=strip("year", "kind"),
+           cols=[_col("agency_name", "Agency", "text", "Click: only this agency.", pinned="left", **AGENCY), *year_cols, share, hidden("agency", "Agency")]),
+        _w("x_spending_industries", "By industry", "What contracts of the fiscal year were for, by industry (NAICS), beside the year before. A click shows only that industry in the other cards.",
+           "table", "/x/spending_by", [_p("by", "By", "industry", show=False), year_param, agency_param], sub, usa, w=20, h=20, refetch=3600000, strip=strip("year"),
+           cols=[_col("industry_name", "Industry", "text", "Click: only this industry.", pinned="left", **INDUSTRY), *year_cols, share, _col("industry", "NAICS code", "text", hide=True)]),
+        _w("x_spending_recipients", "Who received the most, or find one", "The largest recipients of the fiscal year. Type a name to find any recipient of a federal contract or grant.",
+           "table", "/x/spending_recipients",
+           [_p("q", "Name", "", "A word of the recipient's name. Blank: the largest."), year_param, kind_param, agency_param, industry_param], sub, both, w=24, h=22, refetch=3600000,
+           strip=[words("q", "Name of a recipient, then Enter", "A word of the name finds any recipient of a contract or grant. Empty: the largest."), *strip("year", "kind")],
+           cols=[who, *year_cols, ticker, share, usd("recent", "Last 12 months", "Obligated in the last 12 months."), _col("level", "Covers", "text", "One unit that signs contracts, or an owner with the units whose records name it."),
+                 hidden("recipient_id", "Recipient ID"), how]),
+        _w("x_spending_recipient", "The recipient", "One recipient: what was committed to it, by which agencies and for what.", "markdown", "/x/spending_recipient", [recipient_param], sub, usa, w=14, h=24,
+           refetch=3600000),
+        _w("x_spending_recipient_company", "The listed company behind it", "The company with a ticker that owns this recipient, only when that is certain, and how it was matched.",
+           "table", "/x/spending_recipient_company", [recipient_param], sub, both, w=26, h=6, refetch=3600000,
+           cols=[_col("ticker", "Ticker", "text", "Click: open it in the Company dashboard.", pinned="left", **TICKER), _col("company", "Company", "text", "Click: open it in the Company dashboard.", **TICKER),
+                 _col("parent", "Owner on its newest contract", "text", "Click: open the owner.", **RECIPIENT), _col("match", "How it was matched", "text", money.L.RULE),
+                 hidden("recipient_id", "Recipient ID")]),
+        _w("x_spending_recipient_history", "Its contracts and grants by year", "What was obligated to the recipient in each fiscal year since 2012.", "chart", "/x/spending_recipient_history", [recipient_param],
+           sub, usa, w=26, h=18, refetch=3600000),
+        _w("x_spending_recipient_awards", "Its awards", "The recipient's largest contracts or grants with a change in the last fiscal year or since. A click opens the award.",
+           "table", "/x/spending_recipient_awards", [recipient_param, kind_param], sub, usa, w=24, h=24, refetch=3600000, strip=strip("kind"),
+           cols=[_col("about", "What for", "text", "In the agency's words. Click: open this award.", pinned="left", **AWARD), usd("obligated", "Obligated", "Money committed over the award's whole life."),
+                 usd("paid", "Paid, as reported", "Paid out, only as far as agencies reported it (since 2020, most later): not the whole life of an older award. Blank: nothing reported."), _col("agency", "Agency", "text"), _col("start", "Start", "dateString"), _col("end", "End", "dateString"),
+                 _col("changed", "Last change", "dateString"), _col("recipient", "Unit", "text", "Click: open this unit.", **RECIPIENT), _col("office", "Office", "text", hide=True), *award_cols]),
+        _w("x_spending_award", "The award", "One award: what it is for, what is committed, paid and possible, and how it was given.", "markdown", "/x/spending_award", [award_param], sub, usa, w=16, h=24,
+           refetch=3600000),
+        _w("x_spending_award_actions", "Every change to the award", "Each change, newest first, and what it added to or took from the money committed.",
+           "table", "/x/spending_award_actions", [award_param], sub, usa, w=40, h=16, refetch=3600000,
+           cols=[_col("date", "Date", "dateString", pinned="left"), usd("added", "Added", "Money committed by this change; negative when it was taken back.", renderFn="greenRed"), _col("change", "Change", "text"),
+                 _col("about", "In the agency's words", "text"), _col("number", "Number", "text", hide=True)]),
+    ]
+
+
 def cards(_w, _p, _col):
-    return congress(_w, _p, _col)
+    return congress(_w, _p, _col) + spending(_w, _p, _col)

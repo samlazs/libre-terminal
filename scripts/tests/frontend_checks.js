@@ -5533,6 +5533,59 @@ window.__fcPromise = (async function (T) {
     ok(host.querySelectorAll("tbody td.click").length === 1, "a row with nothing behind it is not shown as a link");
   })();
 
+  // Federal Spending: an award opens with its own recipient; the source's own lists open an agency, a recipient and an award by name
+  (function () {
+    var keepCur = T.S.cur, keepTab = T.S.tabId, rid = function (n) { return "0000000" + n + "-0000-0000-0000-000000000000-C"; }, got = [], host = document.createElement("div");
+    T.S.state.dashboards["user:award"] = { id: "user:award", name: "Award", source: "user", tabs: [{ id: "main", name: "Main", items: [] }],
+      groups: [{ name: "Recipient", paramName: "recipient_id", value: rid(1) }, { name: "Award", paramName: "award_id", value: "CONT_AWD_1", optionsParams: { recipient_id: "$recipient_id" } }] };
+    try {
+      T.openDashboard("user:award", null, true);
+      var vals = function () { return T.S.cur.groups.map(function (g) { return g.value; }).join(); };
+      T.broadcast({}, "award_id", "CONT_AWD_2", { recipient_id: rid(2), award: "X2" });
+      ok(vals() === rid(2) + ",CONT_AWD_2", "an award of someone else brings its recipient along (" + vals() + ")");
+      T.broadcast({}, "recipient_id", rid(3), { recipient_id: rid(3), recipient: "Three" });
+      ok(vals() === rid(3) + ",", "a new recipient clears the award of the one before (" + vals() + ")");
+    } finally {
+      if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
+      delete T.S.state.dashboards["user:award"];
+    }
+    var col = function (f) { return { field: f, headerName: f, cellDataType: "text" }; }, on = function (p, v) { got.push(p + "=" + v); };
+    T.table(host, { data: [{ name: "Department of Energy", code: "089" }, { name: "Unreported Data", code: null }], colDefs: [col("name"), col("code")],
+      sourceCard: { widgetId: "ustreasury_spending_explorer_us_treasury_obb", params: { explorer_type: "agency" } }, onAction: on });
+    host.querySelectorAll("td.click").forEach(function (td) { td.click(); });
+    host = document.createElement("div");
+    T.table(host, { data: [{ recipient_name: "ACME", recipient_id: rid(1), description: "Yard", award_id: "CONT_AWD_1" }], colDefs: ["recipient_name", "description"].map(col),
+      sourceCard: { widgetId: "ustreasury_award_search_us_treasury_obb" }, onAction: on });
+    host.querySelectorAll("td.click").forEach(function (td) { td.click(); });
+    ok(got.filter(function (g, i) { return got.indexOf(g) === i; }).join(" ") === "agency=Department of Energy recipient_id=" + rid(1) + " award_id=CONT_AWD_1", "the source's lists open what they name (" + got.join(" ") + ")");
+  })();
+
+  // a card that searches: its words are typed on the card, asked for once, kept in the box and cleared again
+  await (async function () {
+    var keepFetch = window.fetch, asked = [], view = {}, card, stage = document.createElement("div");
+    window.fetch = function (u) {
+      if (String(u).indexOf("/__words") < 0) return keepFetch.apply(window, arguments);
+      asked.push(String(u));
+      return Promise.resolve({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), text: function () { return Promise.resolve(JSON.stringify({ results: [{ a: 1 }] })); } });
+    };
+    document.body.appendChild(stage);
+    card = T.widget({ item: { uid: "w-0", widgetId: "x_words", backend: "x", params: {} },
+      def: { widgetId: "x_words", name: "Words", type: "table", endpoint: "/__words", params: [{ paramName: "q", value: "", type: "text" }], strip: [{ param: "q", kind: "text", label: "Topic, then Enter" }] },
+      backend: { id: "x", url: "http://127.0.0.1:6950" }, scroller: stage, groupOf: function () { return null; }, groupsOf: function () { return []; }, overrides: function () { return Object.assign({}, view); },
+      setView: function (it, p, v) { if (v == null) delete view[p]; else view[p] = v; card.redrawParams(); card.refresh(false); }, setGroup: function () {}, broadcast: function () { return false; },
+      siblings: function () { return []; }, alternatives: function () { return []; }, hasFreeOnTab: function () { return false; }, onChange: function () {}, onRemove: function () {}, relayout: function () {} });
+    stage.appendChild(card.node);
+    var wait = function () { return new Promise(function (r) { setTimeout(r, 40); }); }, box = function () { return card.node.querySelector(".w-strip input.strip-text"); };
+    try {
+      card.refresh(true); await wait();
+      ok(box() && box().placeholder === "Topic, then Enter" && !/[?&]q=/.test(asked[0]), "a search card shows its box and starts without words");
+      box().value = " farm "; box().dispatchEvent(new Event("change")); await wait();
+      ok(view.q === "farm" && /[?&]q=farm/.test(asked[asked.length - 1]) && box().value === "farm" && asked.length === 2, "the words are asked for once and stay in the box");
+      box().value = ""; box().dispatchEvent(new Event("change")); await wait();
+      ok(!("q" in view) && box().value === "", "an emptied box shows the start again");
+    } finally { card.destroy(); stage.remove(); window.fetch = keepFetch; }
+  })();
+
   // pickers that open on what the terminal names: one request, never saved, never over a pick; a part that was missing is asked again
   await (async function () {
     var keepCur = T.S.cur, keepTab = T.S.tabId, keepReq = T.request, keepTimer = window.setTimeout, asked = 0, again = [];

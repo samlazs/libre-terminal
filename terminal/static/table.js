@@ -832,7 +832,11 @@
       }
       if (wid === "ustreasury_recipient_search_us_treasury_obb" && c.field === "name")
         def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "recipient_id", valueField: "recipient_id" } } };
-      if (/^ustreasury_(award_search|recipient_awards)_/.test(wid) && /^(award_number|award_id)$/.test(c.field))
+      if (/^ustreasury_(award_search|recipient_awards)_/.test(wid) && c.field === "recipient_name" && row.recipient_id)
+        def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "recipient_id", valueField: "recipient_id" } } };
+      if (wid === "ustreasury_spending_explorer_us_treasury_obb" && c.field === "name" && row.code && opts.sourceCard.params && opts.sourceCard.params.explorer_type === "agency")
+        def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "agency", valueField: "name" } } };
+      if (/^ustreasury_(award_search|recipient_awards)_/.test(wid) && /^(award_number|award_id|description)$/.test(c.field) && row.award_id)
         def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "award_id", valueField: "award_id" } } };
       if (/^uscongress_/.test(wid) && !c.perRow) {
         // the source's own tables: a bill, a member and a law open from their name as well as from their code, and codes read as people write them

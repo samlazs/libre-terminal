@@ -1858,7 +1858,7 @@
       var control;
       if (g.optionsEndpoint) {
         // choices that depend on another group (Report: the reports of the company in Symbol), asked of the terminal
-        control = T.dropdown({ value: g.value == null ? "" : g.value, options: groupOptions(g), allowFree: !!g.free, width: g.startUrl ? 420 : 320, placeholder: g.startUrl ? "choose…" : "latest",
+        control = T.dropdown({ value: g.value == null ? "" : g.value, options: groupOptions(g), said: (groupSaid.get(g) || {})[g.value], allowFree: !!g.free, width: g.startUrl ? 420 : 320, placeholder: g.placeholder || (g.startUrl ? "choose…" : "latest"),
           onChange: function (v) {
             var bill = g.paramName === "bill_id" && v ? T.billId(v) : v;
             if (bill == null && v) { paintGroups(); return T.toast("Not a bill number. Write it like H.R. 1 or S. 5; look for a topic in Find a bill."); }
@@ -2139,10 +2139,11 @@
   };
 
   /** What a pick is called on the screen: the bill's number, or the name in the row clicked, not the id behind it. */
+  var groupSaid = new WeakMap();                 // picker -> {value: the name it was clicked by}
   function groupLabel(param, value, row) {
     row = row || {};
-    var named = { bioguide_id: row.name, committee: row.committee_name, recipient_id: row.recipient_name || row.name || row.recipient, award_id: row.award_number || row.award,
-      agency: row.agency_name || row.name, industry: row.industry_name || row.name };
+    var named = { bioguide_id: row.name, committee: row.committee_name, recipient_id: row.recipient_name || row.name || row.recipient || row.parent || row.company, award_id: row.award_number || row.award,
+      agency: row.agency_name, industry: row.industry_name || row.name };
     return Object.prototype.hasOwnProperty.call(named, param) && named[param] ? named[param] : T.idLabel(param, value) || value;
   }
 
@@ -2224,6 +2225,11 @@
     var tab = curTab();
     var gOnTab = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param && tab && tab.items.some(function (it) { return (it.groups || []).indexOf(x.name) >= 0; }); })[0];
     var said = groupLabel(param, value, row);
+    S.cur.groups.forEach(function (x) { if (x.paramName === param && x.optionsEndpoint && said) groupSaid.set(x, { [value]: said }); });
+    if (param === "award_id" && row && row.recipient_id) {        // an award opens with its own recipient, whoever was picked before
+      var its = S.cur && S.cur.groups.filter(function (x) { return x.paramName === "recipient_id"; })[0];
+      if (its && its.value !== row.recipient_id) setGroup(its, row.recipient_id, null, "start");
+    }
     if (gOnTab) { setGroup(gOnTab, value, null, false, ref); showGroup(gOnTab); T.toast(gOnTab.name + " set to " + said); return true; }
     var gOther = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param; })[0];
     if (gOther) {

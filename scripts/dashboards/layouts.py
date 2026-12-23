@@ -780,12 +780,27 @@ DASHBOARDS = [
                 "prompt": "Choose a committee: click one in any list, or pick it in Committee at the top."},
                {"name": "Law", "paramName": "law_id", "value": None, "startUrl": "/x/congress_start", "prompt": "Click a law in the list to read it here."},
                {"name": "Amendment", "paramName": "amendment_id", "value": None, "startUrl": "/x/congress_start", "prompt": "Click an amendment in the list to read it here."}]),
-    D("spending", "Federal Spending", "policy", "Where U.S. federal money goes: agencies, awards, loans and recipients (USAspending). "
+    D("spending", "Federal Spending", "policy", "Who is paid by the U.S. government: new contracts, agencies and industries, recipients and the listed companies behind them. "
       "Deficit, debt, Treasury cash and auctions: Government Finance.", [
-        T("Spending & Awards", auto=["ustreasury/spending_explorer", W("ustreasury/award_search", sort="award_amount:desc"),
-                                      W("ustreasury/recipient_search", sort="amount:desc"), "ustreasury/award_info", "ustreasury/recipient_info",
-                                      "ustreasury/award", "ustreasury/recipient_awards"]),
-    ], more=["ustreasury/*"]),
+        T("Awards & Agencies", rows=[[X("spending_new", 25, 24), X("spending_listed", 15, 24)],
+                                     [W("x:spending_by", 20, 20, wid="x_spending_agencies"), W("x:spending_by", 20, 20, wid="x_spending_industries")],
+                                     [X("spending_recipients", 40, 22)]]),
+        T("Recipient & Award", rows=[[X("spending_recipient", 16, 24), X("spending_recipient_history", 24, 24)],
+                                     [X("spending_recipient_company", 40, 6)],
+                                     [X("spending_recipient_awards", 24, 24), X("spending_award", 16, 24)],
+                                     [X("spending_award_actions", 40, 16)]]),
+        T("Search & Whole Budget", rows=[[W("ustreasury/spending_explorer", 16, 24, title="The whole budget", params={"explorer_type": "agency"}, groups=[]),
+                                          W("ustreasury/award_search", 24, 24, title="Search all awards", sort="award_amount:desc", params={"start_date": "@days:-365"}, groups=[])],
+                                         [LIB("The same data as the source gives it", ["ustreasury/recipient_awards", "ustreasury/award", "ustreasury/award_info", "ustreasury/recipient_info", "ustreasury/recipient_search"],
+                                              40, 24, first="ustreasury/recipient_awards")]]),
+    ], groups=[{"name": "Agency", "paramName": "agency", "value": "", "optionsEndpoint": "/x/spending_agency_choices", "placeholder": "All agencies"},
+               {"name": "Industry", "paramName": "industry", "value": "", "optionsEndpoint": "/x/spending_industry_choices", "optionsParams": {"industry": "$industry"}, "placeholder": "All industries"},
+               {"name": "Recipient", "paramName": "recipient_id", "value": None, "optionsEndpoint": "/x/spending_recipient_choices", "optionsParams": {"recipient_id": "$recipient_id"},
+                "startUrl": "/x/spending_start", "prompt": "Choose a recipient: click a name in any list, or pick one in Recipient at the top."},
+               # its choices are the recipient's own awards, so a new recipient clears it
+               {"name": "Award", "paramName": "award_id", "value": None, "optionsEndpoint": "/x/spending_award_choices", "optionsParams": {"recipient_id": "$recipient_id", "award_id": "$award_id"},
+                "startUrl": "/x/spending_start", "prompt": "Choose an award: click one in the list of awards, or pick it in Award at the top."}],
+       more=["ustreasury/*"]),
 
     # ============================================================ NEWS & RESEARCH
     D("news", "News", "research", "Market, economy and company news; regional exchange feeds.", [

@@ -74,7 +74,7 @@
     function vals() { return value == null || value === "" ? [] : Array.isArray(value) ? value : cfg.multi ? String(value).split(",").filter(Boolean) : [value]; }
     function labelOf(v) {
       if (known) for (var i = 0; i < known.length; i++) if (String(known[i].value) === String(v)) return known[i].label;
-      return String(v);
+      return cfg.said && String(v) === String(cfg.value) ? cfg.said : String(v);        // the name it was picked by, until the choices are here
     }
     function paint() {
       var v = vals();
