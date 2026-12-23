@@ -58,7 +58,8 @@ check(gone == [(True, True), (True, True), (False, False), (False, False)], f"Ya
 sale["depreciation_and_amortization"] = 5.0
 check([R.flows("sec", sale | {"total_operating_income": 20.0}, c)["ebitda"] for c in (same, cash)] == [None, 25.0], "depreciation of cash flows that do not tell the two apart has the business sold")
 check(R.sold({}, {}, year={"ocf_sold": None}, lighter12=True) == {"net_debt_ebitda"} and R.sold({}, {}, year={"ocf_sold": 0.1}, lighter12=True) == set(), "a quarter's column has the EBITDA of twelve months")
-check(R.sold({"ocf_sold": None}, {}, True) == {"ebitda_margin", "fcf_margin", "capex_revenue", "ocf_yoy", "fcf_yoy"} and R.sold({"ocf_sold": 0.1}, {"ocf_sold": None}, True, True) == {"ocf_yoy", "fcf_yoy"} and R.sold({"ocf_sold": 0.1}, {}, True) == set(),
+check("net_margin" in R.sold({"ocf_sold": 0.1}, {}, True) and "net_margin" not in R.sold({"ocf_sold": 0.1, "ni_sold": -0.3}, {}, True), "profit of the whole company over the revenue of what remains, unless the filing says how little of it was sold")
+check(R.sold({"ocf_sold": None, "ni_sold": 0.1}, {}, True) == {"ebitda_margin", "fcf_margin", "capex_revenue", "ocf_yoy", "fcf_yoy"} and R.sold({"ocf_sold": 0.1, "ni_sold": 0.1}, {"ocf_sold": None}, True, True) == {"ocf_yoy", "fcf_yoy"} and R.sold({"ocf_sold": 0.1, "ni_sold": 0.1}, {}, True) == set(),
       "revenue of a later filing beside cash flows as first filed")
 check(R.sold({"ni_gone": True, "cash_gone": True}, {}) == {"net_margin", "fcf_margin", "capex_revenue", "ocf_yoy", "fcf_yoy"} and R.sold({}, {"ni_gone": True, "cash_gone": True}) == {"ocf_yoy", "fcf_yoy"} and R.sold({}, {}) == set(), "margins of the period, growth from it and to it")
 f = R.flows("sec", {"total_revenue": 15655e6, "net_income": 1769e6, "net_income_to_common": 2.37}, {})

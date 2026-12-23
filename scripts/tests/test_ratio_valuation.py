@@ -208,8 +208,6 @@ check(near(row(out, "ps")[1], 500 / 95) and near(row(out, "revenue_yoy")[0], (11
 summer = [("2024-09-30", "2025-11-04", 20.0), *((e, K25, 25.0) for e in Q25[:2]), (Y24, K25, 80.0)]
 out, _ = run("PAST", named(us()), figures=filings({**had, "2025-09-30": 25.0}, summer + [(e, K25, 20.0) for e in Q24[:2]]))
 check(near(row(out, "ps")[1], 500 / 95) and row(out, "fcf_yield")[1] is None and row(out, "ev_ebitda")[1] is None and row(out, "fcf_yield")[0] is not None and near(row(out, "revenue_yoy")[0], (115 / 95 - 1) * 100) and not said(out, "stated"), f"all stated again since: the company without it, as it was that day already; its cash flows, never stated again, still have it ({row(out, 'ps')})")
-out, _ = run("PAST", us(), figures=filings({**had, "2025-09-30": 25.0}, summer + [(e, K25, 20.0) for e in Q24[:2]]))
-check(near(row(out, "fcf_yield")[1], 95 * .15 / 500 * 100) and cell(out, "fcf_margin", Y24) is not None and not said(out, "leaves out"), "no line of a discontinued business: stated again for another reason, as after a change of accounting")
 apart = named(us())
 for r in apart["interim"]["cash"] + apart["annual"]["cash"]:
     r["net_cash_from_discontinued_operating_activities"], r["net_cash_from_continuing_operating_activities"] = 0.0, r["net_cash_from_operating_activities"]
@@ -249,6 +247,24 @@ def told(first, again, quarters=(), years=(), by="9999"):
 steps = [(e, (dt.date.fromisoformat(e) + dt.timedelta(days=400)).isoformat(), 30.0) for e in Q24]
 one, two = (told({**had, **dict.fromkeys(Q25, 23.0), Y25: 80.0}, [*steps, (Y24, K25, left)], {**dict.fromkeys(Q24, 30.0), **dict.fromkeys(Q25, 23.0), Y25: 11.0}, {Y25: 80.0}, by="2026-03-01") for left in (120.0, 80.0))
 check(len(one.starts) == 1 and one.footings("quarter", Y25) == {1} and two.starts == [one.starts[0], K25] and two.footings("quarter", Y25) == set(), f"{one.starts} {two.starts}")
+# cash flows are taken to still have a business when a tenth or more of revenue went, or beside a discontinued line; a change of accounting is neither
+small, large = (told({Q25[1]: v}, [(Q25[1], "2026-08-04", 25.0)]) for v in (26.0, 28.0))
+check([r.lighter("quarter", Q25[1]) for r in (small, large)] == [False, True] and not large.lighter("quarter", Q25[0]) and not large.lighter("quarter", None), "26 to 25, 28 to 25")
+small.st = R.Statements(named(us()))
+check(small.lighter("quarter", Q25[1]), "beside a discontinued line")
+# twelve months to March 2026 are 2025 and a quarter less one of a year before; that June 2025 was stated again in August is not in them. It is in those to June 2025
+check([large.lighter("annual", e) for e in ("2026-03-31", Q25[1], Y25)] == [False, True, False], "only what enters the sum")
+year = told({Y25: 160.0}, [(Y25, "2026-11-04", 100.0)])
+check([year.lighter("annual", e) for e in ("2026-03-31", Y25, Q25[2])] == [True, True, False], "the fiscal year does")
+apart = us()
+next(r for r in apart["interim"]["income"] if r["period_ending"] == Q25[2]).update({"net_income_continuing": 3 * M, "net_income_discontinued": 2 * M})
+r = told({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
+r.st = R.Statements(apart)
+check([r.lighter("annual", e) for e in ("2026-03-31", "2026-06-30", "2026-09-30")] == [True, True, False], "a quarter whose profit has the business sold: so do its cash flows, for as long as it is one of the four")
+r = told({Q25[2]: 28.0}, [(Q25[2], "2026-11-04", 25.0)])
+r.st = R.Statements(apart)
+check(not r.lighter("annual", "2026-03-31") and r.lighter("quarter", Q25[2]), "the line came with the quarter as stated again: the fiscal year has the business in all of it")
+
 # spun off in June 2026: the quarter to September first filed after it, the one it is set against before it and never given again (another fiscal calendar)
 late = told({}, [])
 late.filed.pop(("quarter", "2026-09-30")), late.filed.update({("quarter", "2026-09-30"): [("2026-11-04", 30 * M)]})
@@ -394,7 +410,7 @@ for day in ("2026-02-02", "2026-07-01"):
     check(row(out, "pe") is None and any("No multiples at 2025-12-31: a business was spun off since" in n for n in out["notes"]) and any("No multiples at 2026-12-22: a business was spun off by then" in n for n in out["notes"]),
           f"Yahoo's share counts of before a spin-off are not on the footing of its closes, and twelve months that reach back over it may still have the business ({out['notes']})")
     check([cell(out, k, "LTM") for k in ("operating_margin", "asset_turnover")] == [None] * 2 and near(cell(out, "operating_margin", "2025-12-31"), 30.0) and near(cell(out, "revenue_yoy", "2025-12-31"), 100.0) and
-          any("Yahoo Finance does not say whether the quarters of before have it" in n for n in out["notes"]), f"fiscal years stay ({row(out, 'operating_margin')})")
+          any("Yahoo Finance does not say which periods of before still have it" in n for n in out["notes"]), f"fiscal years stay ({row(out, 'operating_margin')})")
 # a 10-K gives three years: 2025, with the spin-off in it, 2024 and 2023 are without the business, 2022 is as it was
 four = R.Statements({**yahoo(), "annual": {k: [{**v[0], "period_ending": f"{y}-12-31"} for y in (2025, 2024, 2023, 2022)] for k, v in yahoo()["annual"].items()}})
 y = W.Restated("X", four, [], [], gone=["2025-11-03"])

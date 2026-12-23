@@ -252,15 +252,18 @@ class Restated:
 
     def lighter(self, span, end):
         """Is the revenue of the grid that of a later filing, without a business the first one had? Its cash flow statement is not stated again as a
-        rule: cash flow and depreciation still have the business. Revenue is stated again for other reasons too: only beside a discontinued business."""
-        if end is None or not (self.known or self.silent) or not sale(self.st, end):
+        rule: cash flow and depreciation still have the business. Revenue is stated again for other reasons too: only beside a discontinued business, or when more than a tenth is gone."""
+        if end is None or not (self.known or self.silent):
             return False
         if self.silent:
-            return True
+            return sale(self.st, end)
         if span == "annual" and end not in self.st.years:
-            return any(self.lighter("quarter", e) for e in self.st.quarters["income"] if 0 <= (F._d(end) - F._d(e)).days < 300)
+            # the fiscal year before and the quarters since, less those of a year before: what those are is in the footings
+            base, four = max((y for y in self.st.years if y < end), default=""), [e for e in self.st.quarters["income"] if 0 <= (F._d(end) - F._d(e)).days < 300]
+            return bool(base and self.lighter("annual", base)) or any(self.lighter("quarter", e) for e in four if e > base) or \
+                any(q.get("cash_gone") and q.get("ocf_sold") is None and not self.lighter("quarter", e) for e in four for q in [self.st.quarter(e)])
         rows, now = self.filed.get((span, end)), (self.st.year if span == "annual" else self.st.quarter)(end).get("revenue")
-        return bool(rows) and now is not None and now < rows[0][1] and not self._same(rows[0][1], now)
+        return bool(rows) and now is not None and now < rows[0][1] and not self._same(rows[0][1], now) and (now < 0.9 * rows[0][1] or sale(self.st, end))
 
     def at(self, on, end, figures):
         """The figures of the twelve months to `end` that go with the market value of the day `on`."""

@@ -403,7 +403,7 @@ def sold(now, before, lighter=False, lighter0=False, year=None, lighter12=False)
     """The ratios of a column that would set profit or cash of a business sold or spun off against revenue without it, or against a year without it.
     lighter, lighter0: is the revenue of the period, and of the one before, a later filing's (Restated.lighter)? year, lighter12: the same of the twelve months."""
     now, before = (f | {"cash_gone": f.get("cash_gone") or (on and f.get("ocf_sold") is None), "da_gone": on and f.get("ocf_sold") is None} for f, on in ((now, lighter), (before, lighter0)))
-    return {k for k, on in (("ebitda_margin", now["da_gone"]), ("net_debt_ebitda", lighter12 and (year or {}).get("ocf_sold") is None)) if on} | {k for k, on in (("net_margin", now.get("ni_gone")), ("fcf_margin", now.get("cash_gone")), ("capex_revenue", now.get("cash_gone")),
+    return {k for k, on in (("ebitda_margin", now["da_gone"]), ("net_debt_ebitda", lighter12 and (year or {}).get("ocf_sold") is None)) if on} | {k for k, on in (("net_margin", now.get("ni_gone") or (lighter and now.get("ni_sold") is None)), ("fcf_margin", now.get("cash_gone")), ("capex_revenue", now.get("cash_gone")),
                             ("ocf_yoy", now.get("cash_gone") or before.get("cash_gone")), ("fcf_yoy", now.get("cash_gone") or before.get("cash_gone"))) if on}
 
 
@@ -535,7 +535,7 @@ def _grid(sym, period, source, ask):
     if parts:
         notes.append({True: "SEC EDGAR did not say which past periods were stated again since, as after a business is sold or spun off: growth, margins and returns that may mix",
                       False: "The filings stated some past periods again, as after a business is sold or spun off, and others not: growth, margins and returns that would mix",
-                      None: "A business was spun off, and Yahoo Finance does not say whether the quarters of before have it: growth, margins and returns that may mix"}[None if restated.gone else restated.silent]
+                      None: "A business was spun off, and Yahoo Finance does not say which periods of before still have it: growth, margins and returns that may mix"}[None if restated.gone else restated.silent]
                      + f" the two are left blank ({', '.join(parts)}).")
     if whole:
         notes.append("Net income or cash flow includes a business sold or spun off that revenue leaves out, there or a year before: margins with them and the growth of cash flows are left blank "
