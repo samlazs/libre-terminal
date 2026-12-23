@@ -89,7 +89,7 @@ def duration(kind, years, pct):
 
 def carry_bp(at, n, horizon, kind):
     """Yield earned over the curve's own 1-year yield during `horizon` years, spread over the duration left: basis points of
-    yield, so that it adds to the roll-down. Their sum is how far the yield may rise before the position loses."""
+    yield, so that it adds to the roll-down. Their sum is about how far the whole curve may move up before the position loses."""
     if at.get(n) is None or at.get(FUNDING) is None:
         return None
     return (at[n] - at[FUNDING]) * 100 * horizon / duration(kind, n - horizon, at[n])
@@ -315,7 +315,7 @@ def curve_carry(today=None, **_):
     if not dates:
         raise C.CompositeError("No country has the maturities these figures need.", kind="upstream")
     return {"results": rows, "as_of": max(dates), "sources": C.uniq_sources(s for c in good for s in c.sources), "notes": [
-        "An estimate that supposes the curve does not move, not a forecast. Total: how far the yield may rise over the period before the position earns less than its funding.",
+        "An estimate that supposes the curve does not move, not a forecast. Total: about how far the whole curve may move up over the period before the position earns less than its funding.",
         "Funding is the same curve's 1-year yield, for 3 months too: real funding is a repo rate, which can differ by many basis points.",
         "Canada: the published benchmarks start at 2 years, so no carry and no 2-year roll-down; they are single bonds whose maturities drift, and 30Y is the long benchmark.",
         "Between the whole-year maturities a publisher gives, the curve is taken as a straight line: always so for 3 months, and a rough guide at 30Y where the next one is 20Y (U.S.), 25Y (Japan) or 10Y (Canada).", ONE_BASIS, *_late(rows, "maturity", today)],

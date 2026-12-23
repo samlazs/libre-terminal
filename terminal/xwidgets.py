@@ -585,11 +585,11 @@ def widgets():
            cols=[_col("country", "Country", "text", "Click a country to load it in the country widgets on this dashboard.", pinned="left", **CLICK_COUNTRY),
                  _pct("gdp_yoy", "GDP y/y", "Real GDP, change against the same quarter a year earlier: Eurostat for the euro area, its members listed, Sweden and Switzerland, else the OECD.", heat=False), _col("gdp_q", "Quarter", "text"),
                  _col("gdp_series", "GDP series", "text", "The series the GDP figure comes from, and Eurostat's flag when it is provisional or estimated.", hide=True),
-                 _pct("cpi_yoy", "CPI y/y", "National consumer price index, change over twelve months (IMF). The euro area has none: see HICP.", heat=False), _col("cpi_m", "Month", "text"),
-                 _pct("hicp_yoy", "HICP y/y", "Harmonised index of consumer prices, change over twelve months (Eurostat): one definition across the EU, the ECB's measure. "
-                      "Shown for the euro area, its members listed, Sweden and Switzerland; Eurostat has none for the others. It can differ from the national index by several tenths of a point.", heat=False), _col("hicp_m", "HICP month", "text"),
+                 _lvl("cpi_yoy", "CPI y/y", "National consumer price index, change over twelve months (IMF). The euro area has none: see HICP."), _col("cpi_m", "Month", "text"),
+                 _lvl("hicp_yoy", "HICP y/y", "Harmonised index of consumer prices, change over twelve months (Eurostat): one definition across the EU, the ECB's measure. "
+                      "Shown for the euro area, its members listed, Sweden and Switzerland; Eurostat has none for the others. It can differ from the national index by several tenths of a point."), _col("hicp_m", "HICP month", "text"),
                  _col("hicp_series", "HICP series", "text", "The series the HICP figure comes from.", hide=True),
-                 _pct("unemp", "Unemployment", "Unemployment rate, seasonally adjusted (Eurostat for its countries, else the OECD's harmonised rate). Empty where neither has a monthly series.", heat=False), _col("unemp_m", "Month ", "text"),
+                 _lvl("unemp", "Unemployment", "Unemployment rate, seasonally adjusted (Eurostat for its countries, else the OECD's harmonised rate). Empty where neither has a monthly series."), _col("unemp_m", "Month ", "text"),
                  _col("unemp_series", "Unemp. series", "text", "The series the unemployment figure comes from (dataset, country, frequency, adjustment).", hide=True),
                  _col("unemp_vintage", "Unemp. vintage", "text", "The release the unemployment figure is from: the day Eurostat updated the series, or the OECD's was retrieved.", hide=True),
                  _yld("policy", "Policy rate", "Central-bank policy rate: the Federal Reserve's from the New York Fed (midpoint of the target range), the ECB's deposit facility rate from the ECB, the others from BIS."), _col("policy_d", "Rate date", "text", "Date of the policy rate shown."),
@@ -1040,13 +1040,13 @@ def _curve_rv():
                _col("short_pct", "Short", tip="Yield of the first maturity.", hide=True, **pct), _col("belly_pct", "Middle", tip="Yield of the middle maturity.", hide=True, **pct),
                _col("long_pct", "Long", tip="Yield of the last maturity.", hide=True, **pct), basis, day]),
         _w("x_curve_carry", "Curve carry and roll-down", "What a bond held for 3 or 12 months earns if the curve does not move, at 2, 5, 10 and 30 years, as basis points of yield: "
-           "roll-down along its own curve, and carry over the curve's 1-year yield. Their sum is how far the yield may rise before the position loses. "
+           "roll-down along its own curve, and carry over the curve's 1-year yield. Their sum is about how far the whole curve may move up before the position loses. "
            "Estimates from official curves; funding at a repo rate would differ.",
            "table", "/x/curve_carry", [], "Rates", names, w=22, h=14, refetch=3600000, dynamicSource=True, cols=[
                *who, _col("maturity", "Maturity", "text", "Years to maturity."), _col("yield_pct", "Yield", tip="Latest yield at the maturity.", **pct),
                _col("roll_12m_bp", "Roll 12M (bp)", tip="Yield at the maturity minus the yield one year shorter, on the same curve.", **bp),
                _col("carry_12m_bp", "Carry 12M (bp)", tip="Yield over the curve's 1-year yield, spread over the duration left after 12 months.", **bp),
-               _col("total_12m_bp", "Total 12M (bp)", tip="Roll-down plus carry: how far the yield may rise in 12 months before the position loses.", **bp),
+               _col("total_12m_bp", "Total 12M (bp)", tip="Roll-down plus carry: about how far the whole curve may move up in 12 months before the position loses against its funding.", **bp),
                _col("roll_z_1y", "Roll Z 1Y", tip="12-month roll-down, standard deviations from its average of one year.", **z),
                _col("roll_z_3y", "Roll Z 3Y", tip="12-month roll-down, standard deviations from its average of three years.", **z),
                _col("roll_3m_bp", "Roll 3M (bp)", tip="The same over 3 months, a straight line between published maturities.", **bp),

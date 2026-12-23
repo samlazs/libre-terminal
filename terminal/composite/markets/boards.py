@@ -503,7 +503,7 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
         lay["margin"]["r"] = 48
     text = "; ".join(([] if all_yields else [C.CONVENTION_SHORT[basis] if period == "1D" else _basis_text(syms, basis)]) + (["No data: " + ", ".join(notes)] if notes else []))
     if text:
-        lay["annotations"] = [C._note(text)]
+        lay["annotations"] = [C._note(text.replace("; ", "<br>"))]
     out = {"data": data, "layout": lay}
     if basis == "mixed":
         out["warning"] = MIXED_WARNING
@@ -550,15 +550,17 @@ def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
     lay["xaxis"].update({"ticksuffix": unit, "showgrid": True, "gridcolor": C.INK["grid"], "zeroline": True, "zerolinecolor": C.INK["axis"]})
     lay["yaxis"].update({"showgrid": False, "tickfont": {"color": C.INK["text2"]}})
     lay["bargap"] = 0.3
-    if vs_usd:          # under the axis, where it cannot cover the lowest bar, and room for the values past both ends
-        xs = [0.0] + [v for _, v in vals]
-        pad = (max(xs) - min(xs) or 1) * 0.30          # a value label is up to a third of a narrow card's plot
+    xs = [0.0] + [v for _, v in vals]
+    pad = (max(xs) - min(xs) or 1) * (0.30 if vs_usd else 0.15)          # room for the value past the longest bar, clear of the names: up to a third of a narrow card's plot
+    lay["xaxis"]["range"] = [min(xs) - (pad if min(xs) < 0 else 0), max(xs) + (pad if max(xs) > 0 else 0)]
+    if vs_usd:          # under the axis, where it cannot cover the lowest bar
         lay["margin"]["b"] = 40
-        lay["xaxis"].update(range=[min(xs) - (pad if min(xs) < 0 else 0), max(xs) + (pad if max(xs) > 0 else 0)],
-                            title={"text": "Against USD · right = stronger", "font": {"size": 10}})
+        lay["xaxis"]["title"] = {"text": "Against USD · right = stronger", "font": {"size": 10}}
     text = "; ".join(([] if bp or vs_usd else [C.CONVENTION_SHORT[basis] if period == "1D" else _basis_text([s for _, s in items], basis)]) + (["Not ranked (yields; see the board for their change in bp): " + ", ".join(left_out)] if left_out else []))
-    if text:
-        lay["annotations"] = [{"text": text, "xref": "paper", "yref": "paper", "x": 1, "y": 0,
+    if text:            # under the axis too, a line per remark
+        above = lay["margin"]["b"]
+        lay["margin"]["b"] = above + 14 * (text.count("; ") + 1)
+        lay["annotations"] = [{"text": text.replace("; ", "<br>"), "xref": "paper", "yref": "paper", "x": 1, "y": 0, "yanchor": "top", "yshift": -above + 4, "align": "right",
                                "xanchor": "right", "showarrow": False, "font": {"color": C.INK["muted"], "size": 10}}]
     fmt = (lambda v: f"{v:+.0f} bp") if bp else (lambda v: f"{v:+.2f}%")
     longest = max(abs(v) for _, v in vals)          # currencies: the longest bars carry their value inside, clear of the names
