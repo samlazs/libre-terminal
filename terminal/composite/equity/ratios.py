@@ -51,7 +51,7 @@ LINES = {
     "sec": {
         "income": {"revenue": ("total_revenue",), "gross": ("total_gross_profit",), "cogs": ("total_cost_of_revenue",), "ebit": ("total_operating_income",),
                    "pretax": ("total_pretax_income",), "tax": ("income_tax_expense",), "interest": ("total_interest_expense",), "all_income": ("net_income",),
-                   "ni_kept": ("net_income_continuing",), "minority": ("net_income_to_noncontrolling_interest",), "ni_common": ("net_income_to_common",), "eps": ("diluted_eps",),
+                   "ni_kept": ("net_income_continuing",), "ni_sold": ("net_income_discontinued",), "minority": ("net_income_to_noncontrolling_interest",), "ni_common": ("net_income_to_common",), "eps": ("diluted_eps",),
                    "shares": ("weighted_ave_diluted_shares_os",), "da_income": ("depreciation_and_amortization",), "nii": ("net_interest_income",),
                    "nonint_income": ("total_noninterest_income",), "nonint_expense": ("total_noninterest_expense",), "provision": ("provision_for_credit_losses",)},
         "cash": {"ocf": ("net_cash_from_operating_activities",), "ocf_kept": ("net_cash_from_continuing_operating_activities",), "ocf_sold": ("net_cash_from_discontinued_operating_activities",), "capex_signed": ("purchase_of_plant_property_and_equipment",), "da_cash": ("depreciation_and_amortization",)},
@@ -157,14 +157,18 @@ def flows(provider, income, cash):
         f["ni_minority_unknown"] = f["minority"] is None
         if f["ni_common"] is not None and f["ni"] is not None and abs(f["ni_common"]) < 1e3 < 1e-3 * abs(f["ni"]):
             f["ni_common"] = None   # an amount per share on the line of the total
-        # what is left out of the continuing amount: the discontinued line can come from a later filing than the total
-        f["ni_sold"], cash_sold = (None if None in (f[a], f[b]) else f[a] - f[b] for a, b in (("all_income", "ni_kept"), ("ocf", "ocf_kept")))
-        f["ocf_sold"] = None if f["ocf_sold"] is None else cash_sold
+        # the discontinued line can come from a later filing than the total, which is then all continuing. The gap between the two can be the minority's part too
+        if f["ni_sold"] and (None in (f["all_income"], f["ni_kept"]) or f["all_income"] == f["ni_kept"]):
+            f["ni_sold"] = None
+        if f["ocf_sold"] is not None:
+            f["ocf_sold"] = add(f["ocf"], None if f["ocf_kept"] is None else -f["ocf_kept"])
     # is a business that revenue leaves out in net income, and in the cash flow? Cash flows that do not tell the two apart have what net income has
     f["ni_gone"] = bool(f["revenue"] and f["ni_sold"]) and abs(f["ni_sold"]) > SOLD * abs(f["revenue"])
     f["cash_gone"] = f["ni_gone"] if f["ocf_sold"] is None else bool(f["revenue"]) and abs(f["ocf_sold"]) > SOLD * abs(f["revenue"])
     a, b = f["da_income"], f["da_cash"]
     f["da"] = b if a is None else a if b is None else b if abs(a - b) <= SAME * max(abs(a), abs(b)) else None      # they disagree: neither
+    if f["cash_gone"] and f["ocf_sold"] is None:
+        f["da"] = None              # depreciation comes from the same cash flows
     f["ebitda"] = add(f["ebit"], f["da"])
     f["capex"] = -f["capex_signed"] if f["capex_signed"] is not None and f["capex_signed"] <= 0 else None           # an outflow is negative in both sources
     f["fcf"] = None if f["capex"] is None or f["ocf"] is None else f["ocf"] - f["capex"]
@@ -395,9 +399,11 @@ def column(now, before, year, bal, bal0, per=None, per0=None):
     }
 
 
-def sold(now, before):
-    """The ratios of a column that would set profit or cash of a business sold or spun off against revenue without it, or against a year without it."""
-    return {k for k, on in (("net_margin", now.get("ni_gone")), ("fcf_margin", now.get("cash_gone")), ("capex_revenue", now.get("cash_gone")),
+def sold(now, before, lighter=False, lighter0=False):
+    """The ratios of a column that would set profit or cash of a business sold or spun off against revenue without it, or against a year without it.
+    lighter, lighter0: is the revenue of the period, and of the one before, a later filing's (Restated.lighter)?"""
+    now, before = (f | {"cash_gone": f.get("cash_gone") or (on and f.get("ocf_sold") is None), "da_gone": on and f.get("ocf_sold") is None} for f, on in ((now, lighter), (before, lighter0)))
+    return {k for k, on in (("ebitda_margin", now["da_gone"]), ("net_debt_ebitda", now["da_gone"])) if on} | {k for k, on in (("net_margin", now.get("ni_gone")), ("fcf_margin", now.get("cash_gone")), ("capex_revenue", now.get("cash_gone")),
                             ("ocf_yoy", now.get("cash_gone") or before.get("cash_gone")), ("fcf_yoy", now.get("cash_gone") or before.get("cash_gone"))) if on}
 
 
@@ -447,7 +453,7 @@ def _by_day(sym, tag, what):
 def _splits(sym):
     import valuation                # imported late: valuation.py imports composite
     try:
-        return [(d, f) for d, f in valuation._splits(sym) if d <= C._today().isoformat()]
+        return [(d, f) for d, f in valuation._splits(sym, 86400) if d <= C._today().isoformat()]
     except C.CompositeError as e:
         C.partial_from(e, "Yahoo Finance stock splits")
         return None
@@ -513,22 +519,26 @@ def _grid(sym, period, source, ask):
     got, st, cols, notes = engine(sym, period, source, kind)
     if cols[0]["key"] != "LTM":     # the latest twelve months are the fiscal year; the first column carries the multiples of today
         cols = [dict(cols[0], key="LTM", label=f"LTM to {cols[0]['end']}", cells=cols[0]["cells"] if period == "annual" else dict.fromkeys(cols[0]["cells"]))] + cols
-    restated = ratio_valuation.filed_again(sym, st)
-    worth, why = _worth(sym, st, got["currency"], cols, restated)
+    splits = _splits(sym)
+    restated = ratio_valuation.filed_again(sym, st, splits)
+    worth, why = _worth(sym, st, got["currency"], cols, restated, splits)
     why = why or worth["why"]
     parts, whole = [], []
     for i, c in enumerate(cols):
-        mixed = set()
-        for keys, said in ((restated.blanks(c["end"], c["ago"], c["quarterly"]), parts), (sold(c["now"], c["before"]), whole)):
+        mixed, span = set(), "quarter" if c["quarterly"] else "annual"
+        for keys, said in ((restated.blanks(c["end"], c["ago"], c["quarterly"]), parts), (sold(c["now"], c["before"], restated.lighter(span, c["end"]), restated.lighter(span, c["ago"])), whole)):
             keys = {k for k in keys - mixed if c["cells"].get(k) is not None}
             if keys:
                 said.append(c["label"])
                 mixed |= keys
         c["cells"] = {**(worth["cells"][i] if worth else dict.fromkeys(ratio_valuation.MEASURES)), **{k: None if k in mixed else v for k, v in c["cells"].items()}}
     if parts:
-        notes.append(f"The filings stated some past periods again, as after a business is sold or spun off, and others not: growth, margins and returns that would mix the two are left blank ({', '.join(parts)}).")
+        notes.append({True: "SEC EDGAR did not say which past periods were stated again since, as after a business is sold or spun off: growth, margins and returns that may mix",
+                      False: "The filings stated some past periods again, as after a business is sold or spun off, and others not: growth, margins and returns that would mix",
+                      None: "A business was spun off, and Yahoo Finance does not say whether the quarters of before have it: growth, margins and returns that may mix"}[None if restated.gone else restated.silent]
+                     + f" the two are left blank ({', '.join(parts)}).")
     if whole:
-        notes.append("Net income or cash flow includes a business sold or spun off that revenue leaves out, there or a year before: its margins and the growth of cash flows are left blank "
+        notes.append("Net income or cash flow includes a business sold or spun off that revenue leaves out, there or a year before: margins with them and the growth of cash flows are left blank "
                      f"({', '.join(whole)}).")
     keys, blank = rules.layout(kind, METRICS, {k: [c["cells"][k] for c in cols] for k in METRICS})
     blank = [k for k in blank if not why or k not in ratio_valuation.MEASURES]
@@ -568,11 +578,11 @@ def _ahead(sym, st, currency, worth, ask, hidden):
     return ratio_valuation.forward(sym, earnings.annual_estimates(raw, st.years[0]), worth, currency, hidden)
 
 
-def _worth(sym, st, currency, cols, restated):
+def _worth(sym, st, currency, cols, restated, splits):
     """(ratio_valuation.snapshots of these columns, None), or (None, why) when a price, a share count or a rate is missing: the ratios stay."""
     import valuation                # imported late: valuation.py imports composite
     try:
-        return ratio_valuation.snapshots(sym, st, currency, [c["end"] for c in cols[1:]], _splits(sym), valuation._profile(sym), restated), None
+        return ratio_valuation.snapshots(sym, st, currency, [c["end"] for c in cols[1:]], splits, valuation._profile(sym), restated), None
     except C.CompositeError as e:
         C.partial_from(e, "valuation multiples")
         return None, str(e).rstrip(".")

@@ -36,7 +36,7 @@ def run(sym, income, flows, quarters=((), ()), splits=(), industry="Consumer Ele
            "interim": {"income": list(quarters[0]), "cash": list(quarters[1]), "balance": []}}
     asked = []
 
-    def split_list(_sym):
+    def split_list(_sym, ttl=0):
         if isinstance(splits, Exception):
             raise splits
         return list(splits)

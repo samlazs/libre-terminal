@@ -50,11 +50,15 @@ sale = {"total_revenue": 100.0, "net_income": 12.0, "net_income_continuing": 9.0
 cash = {"net_cash_from_operating_activities": 30.0, "net_cash_from_continuing_operating_activities": 26.0, "net_cash_from_discontinued_operating_activities": 4.0}
 same = {"net_cash_from_operating_activities": 30.0, "net_cash_from_continuing_operating_activities": 30.0}
 gone = [tuple(R.flows("sec", a, b)[k] for k in ("ni_gone", "cash_gone")) for a, b in ((sale, cash), (sale, same), (sale, same | {"net_cash_from_discontinued_operating_activities": 0.0}), ({**sale, "net_income": 9.0}, cash),
-        ({**sale, "net_income": 9.9}, same), ({"total_revenue": 100.0, "net_income": 12.0}, same), (sale | {"total_revenue": None}, cash))]
-check(gone == [(True, True), (True, True), (True, False), (False, True), (False, False), (False, False), (False, False)], f"{gone}")
+        ({**sale, "net_income": 9.9, "net_income_discontinued": 0.9}, same), ({**sale, "net_income_discontinued": 0.0}, same), ({k: v for k, v in sale.items() if k != "net_income_discontinued"}, same), ({"total_revenue": 100.0, "net_income": 12.0}, same), (sale | {"total_revenue": None}, cash))]
+check(gone == [(True, True), (True, True), (True, False), (False, True), *[(False, False)] * 5], f"{gone}: a gap without a discontinued line is the part of the minority")
 gone = [tuple(R.flows("yfinance", {"total_revenue": 100.0, "net_income": 12.0, "net_income_discontinuous_operations": a}, {"operating_cash_flow": 30.0, "cash_from_discontinued_operating_activities": b})[k] for k in ("ni_gone", "cash_gone"))
         for a, b in ((3.0, 4.0), (-3.0, None), (0.5, 0.5), (None, None))]
 check(gone == [(True, True), (True, True), (False, False), (False, False)], f"Yahoo's lines ({gone})")
+sale["depreciation_and_amortization"] = 5.0
+check([R.flows("sec", sale | {"total_operating_income": 20.0}, c)["ebitda"] for c in (same, cash)] == [None, 25.0], "depreciation of cash flows that do not tell the two apart has the business sold")
+check(R.sold({"ocf_sold": None}, {}, True) == {"ebitda_margin", "net_debt_ebitda", "fcf_margin", "capex_revenue", "ocf_yoy", "fcf_yoy"} and R.sold({"ocf_sold": 0.1}, {"ocf_sold": None}, True, True) == {"ocf_yoy", "fcf_yoy"} and R.sold({"ocf_sold": 0.1}, {}, True) == set(),
+      "revenue of a later filing beside cash flows as first filed")
 check(R.sold({"ni_gone": True, "cash_gone": True}, {}) == {"net_margin", "fcf_margin", "capex_revenue", "ocf_yoy", "fcf_yoy"} and R.sold({}, {"ni_gone": True, "cash_gone": True}) == {"ocf_yoy", "fcf_yoy"} and R.sold({}, {}) == set(), "margins of the period, growth from it and to it")
 f = R.flows("sec", {"total_revenue": 15655e6, "net_income": 1769e6, "net_income_to_common": 2.37}, {})
 check(f["ni_common"] is None and R.flows("sec", {"net_income": 1769e6, "net_income_to_common": 1759e6}, {})["ni_common"] == 1759e6, "2.37 dollars a share on the line of the total is not 2.37 dollars of net income")
@@ -183,7 +187,7 @@ def run(sym, data, period="annual", source="auto", splits=(), whole=None, fails=
     C.reset_runtime_caches()
     for p in C.CACHE_DIR.glob("finset_*.json") if C.CACHE_DIR.exists() else []:
         p.unlink()
-    with no_retry_delays(), serve({r"/equity/fundamental/": answer}), patch.object(C, "_today", lambda: TODAY), patch.object(valuation, "_splits", lambda s: list(splits)), \
+    with no_retry_delays(), serve({r"/equity/fundamental/": answer}), patch.object(C, "_today", lambda: TODAY), patch.object(valuation, "_splits", lambda s, ttl=0: list(splits)), \
             patch.object(valuation, "_sec_rows", sec_rows), patch.object(valuation, "_profile", lambda s: {"industry": industry}), \
             patch.object(F, "yahoo_currencies", lambda s: {"": data.get("ccy", "EUR")}), \
             patch.object(R.earnings, "estimates_raw", side_effect=C.CompositeError("none", kind="not_covered")):
