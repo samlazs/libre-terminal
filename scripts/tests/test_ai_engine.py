@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 from _common import ROOT, TMP_LOCAL, check, done, make_tmp_dir
 
-# platform.uname() (behind platform.machine(), which providers._platform_tag() calls) asks WMI on Windows through CPython's
+# platform.uname() (behind platform.machine()) asks WMI on Windows through CPython's
 # _wmi module; on a heavily loaded machine that native query times out and its worker thread crashes the interpreter
 # (access violation in _wmi.pyd). platform reads the same CPU architecture from the environment when WMI is unavailable:
 # the tests never start a WMI query.
@@ -143,7 +143,7 @@ cfg = providers.save_config({"mode": "local", "local_provider": "lmstudio", "loc
 check(cfg["mode"] == "local" and json.loads(providers.config_path().read_text(encoding="utf-8"))["local_model"] == "qwen2.5-14b",
       "save_config writes local/ai/config.json")
 check(providers.config_path().resolve().is_relative_to(local_paths.AI_DIR.resolve()), "config lives under local/ai")
-for bad in ({"mode": "cloud"}, {"cli": "bash"}, {"cli_effort": "turbo"}, {"cli_model": "sonnet & calc"},
+for bad in ({"mode": "cloud"}, {"cli": "bash"}, {"cli_effort": "turbo & calc"}, {"cli_model": "sonnet & calc"},
             {"cli": "codex-acp"}, {"allowed_providers": ["acp:codex-acp"]},
             {"private_only": "no"}, {"nope": 1}, {"local_model": "x\ny"},
             {"local_endpoint": "http://192.168.1.20:11434"}, {"local_endpoint": "file:///etc/passwd"},
@@ -167,48 +167,8 @@ check(providers.is_loopback_url("http://127.0.0.1:1") and providers.is_loopback_
       and providers.is_loopback_url("http://[::1]:3") and not providers.is_loopback_url("http://10.0.0.2:4")
       and not providers.is_loopback_url("http://127.0.0.1.evil.example/"), "loopback detection")
 
-USERS_DIR = "C:" + "\\" + "Us" + "ers" + "\\someone\\AppData\\Roaming\\npm\\"
-fake_paths = {"claude": USERS_DIR + "claude.cmd", "gemini": "/home/someone/.local/bin/gemini"}
-clis = providers.detect_clis(which=lambda exe: fake_paths.get(exe))
-text = json.dumps(clis)
-check([c["id"] for c in clis if c["available"]] == ["claude", "gemini"], "detect_clis: available where found on PATH")
-check("Us" + "ers" not in text and "someone" not in text and "home" not in text, "detect_clis never returns a machine path")
-check(all(set(c) == {"id", "label", "available", "command", "note"} and "/" not in c["command"] and "\\" not in c["command"]
-          for c in clis), "detect_clis rows: id, label, available, bare command, note")
 check("someone" not in json.dumps(st), "the status answer carries no machine path")
 
-codex_home = make_tmp_dir("codex-home-")
-app_dir = codex_home / "Local" / "Programs" / "OpenAI" / "Codex"
-app_env = {"LOCALAPPDATA": str(codex_home / "Local"), "APPDATA": str(codex_home / "Roaming")}
-with patch.object(sys, "platform", "win32"):
-    check(providers._known_cli_paths("codex", codex_home, app_env) == [
-        app_dir / "bin" / "codex.exe", app_dir / "codex.exe", codex_home / "Roaming/npm/codex.cmd",
-        codex_home / ".cargo/bin/codex.exe", codex_home / ".local/bin/codex.exe"], "Windows native Codex install paths")
-with patch.object(sys, "platform", "darwin"):
-    check(providers._known_cli_paths("codex", codex_home, {}) == [
-        Path("/Applications/Codex.app/Contents/Resources/codex"), codex_home / ".cargo/bin/codex",
-        codex_home / ".local/bin/codex", Path("/opt/homebrew/bin/codex"), Path("/usr/local/bin/codex")],
-        "Unix native Codex install paths")
-codex_row = next(c for c in providers.detect_clis(which={"codex": str(app_dir / "codex.exe")}.get) if c["id"] == "codex")
-check(codex_row["available"] and codex_row["command"] == "codex" and codex_home.name not in json.dumps(codex_row),
-      "Codex status reveals only the bare command")
-
-# Antigravity known-path discovery (official installer + T3 managed antigravity-acp) without leaking paths
-fake_home = make_tmp_dir("agy-home-")
-plat = providers._platform_tag()
-exe_name = "agy.exe" if sys.platform == "win32" else "agy"
-t3_ver = fake_home / ".t3" / "tools" / "antigravity-acp" / plat / "versions" / "rel123"
-t3_ver.mkdir(parents=True, exist_ok=True)
-(t3_ver / exe_name).write_bytes(b"")
-(fake_home / ".t3" / "tools" / "antigravity-acp" / plat / "active.json").write_text(json.dumps({"releaseId": "rel123"}), encoding="utf-8")
-found_t3 = providers.resolve_cli("agy", which=lambda _: None, search_known=True, home=fake_home, env={"LOCALAPPDATA": str(fake_home / "Local"), "APPDATA": str(fake_home / "Roaming")})
-check(found_t3 and Path(found_t3) == t3_ver / exe_name, f"resolve_cli finds T3-managed agy via active.json ({found_t3})")
-if sys.platform == "win32":
-    off_agy = fake_home / "Local" / "agy" / "bin" / "agy.exe"
-    off_agy.parent.mkdir(parents=True, exist_ok=True)
-    off_agy.write_bytes(b"")
-    found_off = providers.resolve_cli("agy", which=lambda _: None, search_known=True, home=fake_home, env={"LOCALAPPDATA": str(fake_home / "Local"), "APPDATA": str(fake_home / "Roaming")})
-    check(found_off and Path(found_off) == off_agy, f"resolve_cli prefers official %LOCALAPPDATA%\\agy\\bin\\agy.exe ({found_off})")
 cfg_allow = providers.save_config({"allowed_providers": ["acp:agy", "acp:agy", "local:ollama"], "cli_model": "gemini-4-neon", "cli_effort": "high"})
 check(cfg_allow["allowed_providers"] == ["acp:agy", "local:ollama"] and cfg_allow["cli_model"] == "gemini-4-neon" and cfg_allow["cli_effort"] == "high",
       "allowed_providers deduplicated, cli_model and cli_effort saved")
@@ -744,7 +704,7 @@ codex_args = ["app-server", "--stdio"]
 for feature in ("shell_tool", "unified_exec", "apps", "plugins", "browser_use", "computer_use", "multi_agent",
                 "multi_agent_v2", "view_image", "sleep_tool"):
     codex_args += ["-c", f"features.{feature}=false"]
-codex_args += ["-c", 'web_search="disabled"', "-c", 'approval_policy="on-request"', "-c", 'sandbox_mode="read-only"']
+codex_args += ["-c", "web_search=disabled", "-c", "approval_policy=on-request", "-c", "sandbox_mode=read-only"]
 for cid, tail in (("agy", ["acp", "--include-default-customizations=false", "--disable-telemetry"]),
                   ("gemini", ["--acp"]), ("opencode", ["acp"]), ("codex", codex_args)):
     a = acp_client.build_command(cid, which=fake_which)
@@ -1087,7 +1047,7 @@ def codex_argv(mode):
 
 codex_events, codex_logs = [], []
 fake_turn = SimpleNamespace(id="codex-test", token=TOKEN, port=port, cancel=threading.Event(), procs=[])
-with patch.object(acp_client, "build_command", return_value=codex_argv("normal")), \
+with patch.object(acp_client, "build_command", return_value=codex_argv("normal")), patch.object(acp_client, "program", return_value=(["codex"], None)), \
         patch.object(service, "audit", side_effect=lambda event, **fields: codex_logs.append((event, fields))):
     res = service._cli_runner(fake_turn, "Question text", {"cli": "codex", "cli_model": "selected", "cli_effort": "high"},
                               lambda e, d: codex_events.append((e, d)), "System text", {})

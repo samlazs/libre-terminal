@@ -22,7 +22,7 @@ import local_paths
 import mcp_server
 import redact
 
-from . import acp_client, datasets, http_client, providers, skills, tools, verify, workspaces
+from . import acp_client, datasets, http_client, model_lists, probe, providers, skills, tools, verify, workspaces
 
 MAX_STEPS = 10
 MAX_TOOL_CALLS = 40                # calls that reach a data source (views, SEC)
@@ -467,9 +467,16 @@ def _http_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dic
     if cblk:
         hist[-1]["content"] = f"{cblk}\n\n{hist[-1]['content']}"
     dyn = _dynamic_system(ws, message, context)
-    return http_client.run_chat(target, system, hist, tools.tool_specs(True), execute, emit, turn.cancel,
-                                max_steps=MAX_STEPS, timeout=TURN_TIMEOUT, transport=HTTP_TRANSPORT, closers=turn.closers,
-                                dynamic_system=dyn)
+    try:
+        return http_client.run_chat(target, system, hist, tools.tool_specs(True), execute, emit, turn.cancel,
+                                    max_steps=MAX_STEPS, timeout=TURN_TIMEOUT, transport=HTTP_TRANSPORT, closers=turn.closers,
+                                    dynamic_system=dyn)
+    except http_client.AIError as e:
+        if "HTTP 404" in e.message or acp_client.model_refused(e.message):
+            text = model_lists.gone(cfg)
+            if text:
+                raise http_client.AIError(e.kind, text) from None
+        raise
 
 
 def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict, *, context: dict | None = None) -> dict:
@@ -504,16 +511,28 @@ def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict
     kw = {"which": CLI_WHICH} if CLI_WHICH else {}
     if separate_system:
         kw["system_prompt"] = system
+    model, effort = cfg.get("cli_model") or "", cfg.get("cli_effort") or ""
+    notices: list = []
+
+    def notice(text: str) -> None:
+        if text not in notices:
+            notices.append(text)
+            emit("notice", {"message": text})
+            audit("turn_notice", turn=turn.id, message=text)
+    if cli_id == "claude" and probe.effort_gap(cli_id, model, effort):       # Claude Code lowers a level without a word
+        notice(acp_client.effort_notice(effort))
     try:
         res = acp_client.run_cli(cli_id, prompt, token=turn.token, port=int(turn.port or 0), emit=emit,
                                  cancel=turn.cancel, timeout=TURN_TIMEOUT, log=lambda ev, **f: audit(ev, turn=turn.id, **f),
                                  on_proc=turn.procs.append, turn_id=turn.id,
-                                 model=cfg.get("cli_model") or "", effort=cfg.get("cli_effort") or "", **kw)
+                                 model=model, effort=effort, notice=notice, **kw)
     except RuntimeError as e:
+        probe.forget(cli_id)
         raise http_client.AIError("unavailable", str(e)) from None
     if res.get("error") and not res.get("text"):
+        probe.forget(cli_id)                             # signed out or updated meanwhile: the settings page asks again
         raise http_client.AIError("upstream", res["error"])
-    return res
+    return {**res, "notices": notices}
 
 
 def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: dict | None = None) -> dict:
@@ -570,12 +589,14 @@ def run_turn(turn: Turn, message: str, emit, cfg: dict | None = None, context: d
                  "workspace": workspaces.public(workspaces.get(turn.workspace_id))}
         if res.get("denied"):
             final["denied"] = res["denied"][:20]
+        if res.get("notices"):
+            final["notices"] = res["notices"][:4]
         emit("final", final)
         if clean["text"].strip():
             unverified = [u["raw"] for u in check["unverified"]][:50]
             workspaces.add_chat(turn.workspace_id, "assistant", clean["text"], {
                 "unverified": unverified, "tools": list(turn.ctx.trace)[:30], "sources": turn.ctx.sources[:12],
-                "allowed_urls": clean["allowed_urls"][:20],
+                "allowed_urls": clean["allowed_urls"][:20], **({"notices": res["notices"][:4]} if res.get("notices") else {}),
                 "verification": {"checked": check.get("checked", 0), "verified_n": len(check.get("verified") or []),
                                  "unverified": unverified}})
         audit_fields = dict(turn=turn.id, chars=len(clean["text"]), tool_calls=turn.ctx.calls, unverified=len(check["unverified"]),

@@ -1,8 +1,9 @@
 """Where a workspace turn runs: an unmodified local CLI over ACP, a local model server, or the owner's own cloud key.
 
-The choice lives in local/ai/config.json (never in state.json). detect_clis() looks for the supported CLIs on PATH and
-answers only their ids, labels and bare command names (no machine path ever leaves this module).
-detect_local_models() asks the loopback Ollama and LM Studio servers which models they serve, with short timeouts.
+The choice lives in local/ai/config.json (never in state.json). discover.py finds the CLIs, probe.py asks them for their
+version, sign-in and models; no machine path is part of this file's settings, which the page receives.
+saved_models remembers the model and thinking level per provider, so that switching tools never carries one tool's model
+to another. detect_local_models() asks the loopback Ollama and LM Studio servers which models they serve, with short timeouts.
 Local-Only Private Mode (private_only, on by default) refuses any local endpoint that is not 127.0.0.1 / localhost
 before a single request is made.
 """
@@ -12,10 +13,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
-import platform
 import re
-import shutil
-import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -41,15 +39,16 @@ CLIS = {
                        "-c", "features.browser_use=false", "-c", "features.computer_use=false",
                        "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false",
                        "-c", "features.view_image=false", "-c", "features.sleep_tool=false",
-                       "-c", 'web_search="disabled"', "-c", 'approval_policy="on-request"',
-                       "-c", 'sandbox_mode="read-only"'],
+                       # bare words: codex takes a value that is not TOML as text, and quotes do not survive a .cmd wrapper
+                       "-c", "web_search=disabled", "-c", "approval_policy=on-request", "-c", "sandbox_mode=read-only"],
               "note": "Native Codex app-server over stdio using your own sign-in."},
 }
 LOCAL_PROVIDERS = {"ollama": ("Ollama", "http://127.0.0.1:11434", "/api/tags"),
                    "lmstudio": ("LM Studio", "http://127.0.0.1:1234", "/v1/models")}
 BYOK_PROVIDERS = ("openrouter", "openai", "anthropic", "gemini", "groq", "deepseek", "custom")
-CLI_EFFORTS = ("", "low", "medium", "high", "xhigh", "max")
-_CLI_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/@-]{1,120}$")
+CLI_EFFORTS = ("", "low", "medium", "high", "xhigh", "max")      # offered when a tool does not list its own levels
+_CLI_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,119}$")
+_EFFORT_RE = re.compile(r"^[a-z][a-z0-9_-]{0,23}$")       # a level the tool itself may add later is not refused
 LOCAL_NOTE = ("Small local models (under about 14B parameters) often call tools poorly and miscount figures: every "
               "number they write is still checked against the tool answers and flagged when it cannot be traced. "
               "Prefer a model with native tool calling (e.g. Qwen 2.5 / 3, Llama 3.1+, Mistral Small).")
@@ -61,12 +60,12 @@ DEFAULTS = {
     "mode": "acp", "cli": "claude", "cli_model": "", "cli_effort": "",
     "local_provider": "ollama", "local_endpoint": "http://127.0.0.1:11434",
     "local_model": "", "private_only": True, "byok_provider": "openrouter", "byok_model": "", "byok_base_url": "",
-    "cloud_notice_accepted": False, "allowed_providers": [],
+    "cloud_notice_accepted": False, "allowed_providers": [], "saved_models": {},
 }
-_ENUMS = {"mode": MODES, "cli": tuple(CLIS), "cli_effort": CLI_EFFORTS,
+_ENUMS = {"mode": MODES, "cli": tuple(CLIS),
           "local_provider": tuple(LOCAL_PROVIDERS), "byok_provider": BYOK_PROVIDERS}
 _BOOLS = ("private_only", "cloud_notice_accepted")
-_TEXT = {"cli_model": 120, "local_endpoint": 200, "local_model": 120, "byok_model": 120, "byok_base_url": 200}
+_TEXT = {"cli_model": 120, "cli_effort": 24, "local_endpoint": 200, "local_model": 120, "byok_model": 120, "byok_base_url": 200}
 _lock = threading.Lock()
 
 
@@ -115,7 +114,39 @@ def _clean_text(v: str, n: int) -> str:
 def _defaults() -> dict:
     d = dict(DEFAULTS)
     d["allowed_providers"] = []
+    d["saved_models"] = {}
     return d
+
+
+def _check_model(k: str, v: str) -> str:
+    if k == "cli_model" and v and not _CLI_MODEL_RE.match(v):
+        raise ValueError("cli_model may contain only letters, digits, and . _ : / @ [ ] - and starts with a letter or digit.")
+    if k == "cli_effort" and v and not _EFFORT_RE.match(v):
+        raise ValueError("cli_effort must be one word, such as low, medium or high.")
+    return v
+
+
+def _model_fields(key: str) -> tuple:
+    """The settings that hold the model (and the thinking level) of a provider key."""
+    return {"acp": ("cli_model", "cli_effort"), "local": ("local_model",), "byok": ("byok_model",)}[key.partition(":")[0]]
+
+
+def _clean_saved(v) -> dict:
+    if not isinstance(v, dict) or len(v) > 32:
+        raise ValueError("saved_models must be an object.")
+    out = {}
+    for key, row in v.items():
+        if not valid_provider_key(key) or not isinstance(row, dict):
+            raise ValueError("saved_models must hold a model per provider.")
+        clean = {}
+        for f in _model_fields(key):
+            x = row.get(f, "")
+            if not isinstance(x, str):
+                raise ValueError(f"{f} must be text.")
+            clean[f] = _check_model(f, _clean_text(x, _TEXT[f]))
+        if any(clean.values()):
+            out[key] = clean
+    return out
 
 
 def validate(update: dict, base: dict | None = None) -> dict:
@@ -123,7 +154,7 @@ def validate(update: dict, base: dict | None = None) -> dict:
     if not isinstance(update, dict):
         raise ValueError("The AI settings must be an object.")
     cfg = _defaults()
-    cfg.update({k: (list(v) if k == "allowed_providers" and isinstance(v, list) else v) for k, v in (base or {}).items() if k in DEFAULTS})
+    cfg.update({k: (type(v)(v) if isinstance(v, (list, dict)) else v) for k, v in (base or {}).items() if k in DEFAULTS})
     for k, v in update.items():
         if k not in DEFAULTS:
             raise ValueError(f"Unknown AI setting {str(k)[:40]!r}.")
@@ -137,6 +168,8 @@ def validate(update: dict, base: dict | None = None) -> dict:
                 if item not in seen:
                     seen.append(item)
             v = seen
+        elif k == "saved_models":
+            v = _clean_saved(v)
         elif k in _ENUMS:
             if v not in _ENUMS[k]:
                 raise ValueError(f"{k} must be one of: {', '.join(_ENUMS[k])}.")
@@ -150,9 +183,13 @@ def validate(update: dict, base: dict | None = None) -> dict:
                 v = _clean_text(v, _TEXT[k])
             except ValueError as e:
                 raise ValueError(f"{k}: {e}.") from None
-            if k == "cli_model" and v and not _CLI_MODEL_RE.match(v):
-                raise ValueError("cli_model may contain only letters, digits, and . _ : / @ -.")
+            _check_model(k, v)
         cfg[k] = v
+    key = provider_key(cfg)
+    if base is not None and provider_key(base) != key:           # another provider: its own remembered model, never the last one's
+        for f in _model_fields(key):
+            if f not in update:
+                cfg[f] = cfg["saved_models"].get(key, {}).get(f, "")
     if base is not None and "allowed_providers" not in update:
         if cfg["byok_base_url"] != base.get("byok_base_url"):
             cfg["allowed_providers"] = [p for p in cfg["allowed_providers"] if p != "byok:custom"]
@@ -161,6 +198,10 @@ def validate(update: dict, base: dict | None = None) -> dict:
             cfg["allowed_providers"] = [p for p in cfg["allowed_providers"] if p != lp]
     if cfg["local_endpoint"]:
         check_local_endpoint(cfg["local_endpoint"], cfg["private_only"])
+    if base is not None:
+        old = provider_key(base)
+        kept = {old: {f: base.get(f) or "" for f in _model_fields(old)}, **cfg["saved_models"], key: {f: cfg[f] for f in _model_fields(key)}}
+        cfg["saved_models"] = {k: v for k, v in kept.items() if any(v.values())}
     if cfg["byok_base_url"]:
         p = urlsplit(cfg["byok_base_url"])
         if p.scheme != "https" or not p.hostname or p.username or p.password:
@@ -217,123 +258,6 @@ def save_config(update: dict, path: Path | None = None) -> dict:
     return cfg
 
 
-# ------------------------------------------------------------------ CLIs
-def _platform_tag() -> str:
-    m = platform.machine().lower()
-    arch = "arm64" if ("arm" in m or "aarch64" in m) else "x64"
-    if sys.platform == "win32":
-        return f"win32-{arch}"
-    if sys.platform == "darwin":
-        return f"darwin-{arch}"
-    return f"linux-{arch}"
-
-
-def _t3_agy_candidates(home: Path) -> list[Path]:
-    """Official Antigravity ACP binary managed by T3 Code (~/.t3/tools/antigravity-acp/<plat>/versions/<id>/agy)."""
-    exe = "agy.exe" if sys.platform == "win32" else "agy"
-    base = home / ".t3" / "tools" / "antigravity-acp" / _platform_tag()
-    versions = base / "versions"
-    out: list[Path] = []
-    active = base / "active.json"
-    try:
-        rel = json.loads(active.read_text(encoding="utf-8")).get("releaseId")
-        if isinstance(rel, str) and rel not in (".", "..") and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", rel):
-            cand = versions / rel / exe
-            if cand.resolve().is_relative_to(versions.resolve()):
-                out.append(cand)
-    except (OSError, ValueError, AttributeError):
-        pass
-    try:
-        if versions.is_dir():
-            dirs = sorted((d for d in versions.iterdir() if d.is_dir()), key=lambda d: d.stat().st_mtime, reverse=True)
-            for d in dirs[:5]:
-                cand = d / exe
-                if cand not in out:
-                    out.append(cand)
-    except OSError:
-        pass
-    return out
-
-
-def _known_cli_paths(cli_id: str, home: Path | None = None, env: dict | None = None) -> list[Path]:
-    """Standard user-local install paths checked when a CLI is not on PATH (never exposed outside this module)."""
-    home = home or Path.home()
-    env = os.environ if env is None else env
-    if sys.platform == "win32":
-        local_app = Path(env.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
-        roaming_app = Path(env.get("APPDATA") or (home / "AppData" / "Roaming"))
-        npm_bin = roaming_app / "npm"
-        local_bin = home / ".local" / "bin"
-        if cli_id == "agy":
-            return [
-                local_app / "agy" / "bin" / "agy.exe",
-                local_app / "agy" / "bin" / "agy.cmd",
-                local_app / "Programs" / "antigravity" / "bin" / "agy.exe",
-                local_app / "Programs" / "antigravity" / "bin" / "agy.cmd",
-                *_t3_agy_candidates(home),
-                local_bin / "agy.exe",
-            ]
-        if cli_id == "claude":
-            return [local_bin / "claude.exe", local_app / "Programs" / "claude" / "claude.exe",
-                    npm_bin / "claude.cmd", home / ".claude" / "local" / "claude.exe"]
-        if cli_id == "gemini":
-            return [npm_bin / "gemini.cmd", local_bin / "gemini.exe"]
-        if cli_id == "opencode":
-            return [home / ".opencode" / "bin" / "opencode.exe", local_bin / "opencode.exe", npm_bin / "opencode.cmd"]
-        if cli_id == "codex":
-            app = local_app / "Programs" / "OpenAI" / "Codex"
-            return [app / "bin" / "codex.exe", app / "codex.exe", npm_bin / "codex.cmd",
-                    home / ".cargo" / "bin" / "codex.exe", local_bin / "codex.exe"]
-        return []
-    exe = CLIS[cli_id]["exe"]
-    common = [home / ".local" / "bin" / exe, Path("/opt/homebrew/bin") / exe, Path("/usr/local/bin") / exe]
-    if cli_id == "agy":
-        return [home / ".local" / "bin" / "agy", home / ".antigravity" / "bin" / "agy",
-                *_t3_agy_candidates(home), Path("/opt/homebrew/bin/agy"), Path("/usr/local/bin/agy")]
-    if cli_id == "claude":
-        return [home / ".local" / "bin" / "claude", home / ".claude" / "local" / "claude", *common[1:]]
-    if cli_id == "opencode":
-        return [home / ".opencode" / "bin" / "opencode", *common]
-    if cli_id == "codex":
-        return [Path("/Applications/Codex.app/Contents/Resources/codex"), home / ".cargo" / "bin" / exe, *common]
-    return common
-
-
-def resolve_cli(cli_id: str, which=None, *, search_known: bool | None = None, home: Path | None = None,
-                env: dict | None = None) -> str | None:
-    """Absolute executable path for `cli_id` (internal only; never returned by API routes), or None."""
-    spec = CLIS.get(cli_id)
-    if spec is None:
-        return None
-    use_which = shutil.which if which is None else which
-    if search_known is None:
-        search_known = which is None or which is shutil.which
-    try:
-        found = use_which(spec["exe"])
-    except Exception:  # noqa: BLE001
-        found = None
-    if found:
-        return str(found)
-    if not search_known:
-        return None
-    for cand in _known_cli_paths(cli_id, home=home, env=env):
-        try:
-            if cand.is_file():
-                return str(cand)
-        except OSError:
-            continue
-    return None
-
-
-def detect_clis(which=None, *, search_known: bool | None = None) -> list:
-    """[{id, label, available, command, note}] for each supported CLI; `command` is the bare name, never a path."""
-    out = []
-    for cid, spec in CLIS.items():
-        found = bool(resolve_cli(cid, which=which, search_known=search_known))
-        out.append({"id": cid, "label": spec["label"], "available": found, "command": spec["exe"], "note": spec["note"]})
-    return out
-
-
 # ------------------------------------------------------------------ local endpoints
 def is_loopback_host(host: str | None) -> bool:
     h = (host or "").strip().lower().strip("[]")
@@ -381,9 +305,9 @@ def _model_names(provider: str, j) -> list:
     for r in rows or []:
         if isinstance(r, dict):
             name = r.get("name") or r.get("model") or r.get("id")
-            if isinstance(name, str) and name and len(name) <= 120:
+            if isinstance(name, str) and name and len(name) <= 120 and "embed" not in name.lower():      # embedding models cannot chat
                 out.append(name)
-    return out[:50]
+    return out[:200]
 
 
 def detect_local_models(cfg: dict | None = None, *, get=None) -> dict:

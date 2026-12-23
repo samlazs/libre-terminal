@@ -17,7 +17,7 @@ from urllib.parse import parse_qs
 import redact
 from composite.core.num import finite
 
-from . import providers, service, workspaces
+from . import model_lists, probe, providers, service, workspaces
 
 PING_S = 4.0
 NO_STORE = {"Cache-Control": "no-store"}
@@ -118,7 +118,7 @@ def _status(query: str) -> dict:
     cfg = providers.load_config()
     q = parse_qs(query or "")
     out = {"config": cfg, "connected": providers.is_allowed(cfg), "active_provider": providers.provider_key(cfg),
-           "modes": list(providers.MODES), "clis": providers.detect_clis(), "cli_efforts": list(providers.CLI_EFFORTS),
+           "modes": list(providers.MODES), "clis": probe.known_rows(), "cli_efforts": list(providers.CLI_EFFORTS),
            "byok_providers": list(providers.BYOK_PROVIDERS), "local_providers": list(providers.LOCAL_PROVIDERS),
            "cloud_notice": providers.CLOUD_NOTICE, "local_note": providers.LOCAL_NOTE, "active_turns": service.active_turns(),
            "limits": {"cards": workspaces.MAX_CARDS, "items": workspaces.MAX_ITEMS, "steps": service.MAX_STEPS,
@@ -164,6 +164,30 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
                               private_only=cfg["private_only"], connected=providers.is_allowed(cfg))
                 return _ok({"ok": True, "config": cfg, "connected": providers.is_allowed(cfg),
                             "active_provider": providers.provider_key(cfg)})
+        if path == "/api/ai/tools" and method == "POST":           # POST: it starts the tools (version, sign-in, models)
+            return _ok({"clis": probe.rows(force=req.get("force") is True)})
+        if path == "/api/ai/tools/report" and method == "GET":
+            return _ok({"report": probe.report()})
+        if path == "/api/ai/tools/path" and method == "POST":
+            cli = req.get("cli")
+            r = probe.set_program(cli if isinstance(cli, str) else "", req.get("path"))
+            service.audit("cli_path", cli=r["id"], state=r["state"], by_hand=r["manual"])
+            return _ok({"ok": True, "cli": r})
+        if path == "/api/ai/tools/window" and method == "POST":
+            cli, action = str(req.get("cli") or ""), str(req.get("action") or "")
+            res = probe.open_window(cli, action)
+            service.audit("cli_window", cli=cli, action=action)
+            return _ok({"ok": True, **res})
+        if path == "/api/ai/models" and method == "POST":
+            cfg = providers.load_config()
+            try:
+                want = {k: req[k] for k in ("byok_provider", "local_provider", "local_endpoint") if k in req}
+                cfg = providers.validate({**want, "mode": req.get("mode") or cfg["mode"]}, cfg)
+            except ValueError as e:
+                return _fail(400, "bad_request", str(e))
+            if cfg["mode"] == "acp":
+                return _fail(400, "bad_request", "mode must be local or byok.")
+            return _ok(model_lists.local(cfg) if cfg["mode"] == "local" else model_lists.cloud(cfg, force=req.get("force") is True))
         if path == "/api/ai/workspaces":
             if method == "GET":
                 return _ok({"workspaces": workspaces.list_all()})
@@ -218,7 +242,8 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
             if not isinstance(tid, str):
                 return _fail(400, "bad_request", "Send {turn_id}.")
             return _ok({"ok": True, "cancelled": service.cancel_turn(tid)})
-        if path in ("/api/ai/status", "/api/ai/config", "/api/ai/workspaces", "/api/ai/chat", "/api/ai/cancel") or m:
+        if path in ("/api/ai/status", "/api/ai/config", "/api/ai/workspaces", "/api/ai/chat", "/api/ai/cancel", "/api/ai/tools",
+                    "/api/ai/tools/report", "/api/ai/tools/path", "/api/ai/tools/window", "/api/ai/models") or m:
             return _fail(405, "method_not_allowed", "method not allowed here")
         return _fail(404, "not_found", "not found")
     except ValueError as e:
