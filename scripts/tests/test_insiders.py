@@ -327,6 +327,10 @@ def test_followed():
     check(said([note("2026-09-11", 20), note("2026-09-10", 10)], sale("2026-09-10", 10), sale("2026-09-11", 20)) == ["Sale reported"] * 2, "notices on two days running")
     check(said([note("2026-09-15", 5000), note("2026-09-11", 1000)], sale("2026-09-14", 1000)) == ["No sale reported", "Sale reported"], "the day before a notice belongs to the older one while that is open")
     check(said([note("2026-09-15", 1000)], sale("2026-09-14", 1000)) == ["Sale reported"], "and to the new one when nothing else claims it")
+    two = [note("2026-09-15", 1000), note("2026-09-11", 1000)]
+    check(said(two, sale("2026-09-14", 1000), sale("2026-09-11", 1000)) == ["Sale reported"] * 2, "the older notice takes its own sale first, the later one stays for the next")
+    three = [note("2026-09-15", 5000), note("2026-09-11", 1000), note("2026-08-31", 10_000)]
+    check(said(three, sale("2026-09-14", 1000), sale("2026-09-11", 1000)) == ["No sale reported", "Sale reported", "Part sold: 1,000"], "any older notice still open comes before one of the next day")
     check(said([note("2026-07-20", 1000)], sale("2026-08-05", 100), back="2026-08-01") == ["Sale reported"], "filings not read back to the notice: no amount")
     check(said([note("2026-09-10", 60), note("2026-09-10", 40)], sale("2026-09-10", 50)) == ["Part sold: 50"] * 2, "two lines of one day are one intention")
     check(said([note("2026-11-12", 10, "2026-11-11")], sale("2026-11-11", 10)) == ["Sale reported"] and said([note("2026-09-01", 10)], sale("2026-12-10", 10)) == ["No sale reported"], "notice a day late; a sale after 90 days")
