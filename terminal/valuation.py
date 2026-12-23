@@ -216,42 +216,38 @@ def ordinal(n):
     return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
+NM = "NM"                               # a multiple that means nothing: nothing earned, or no equity
+OVER = {"pe": "net_income", "pb": "equity", "ps": "revenue"}
+
+
+def multiple(measure, mcap, known):
+    """One measure of one day from the market value and known(name), the figure public that day or None. None: a figure is
+    missing; NM: the denominator is zero or negative. fcf_yield is in percent and keeps its sign."""
+    def over(a, b):
+        return None if a is None or b is None else NM if b <= 0 else a / b
+    if measure in OVER:
+        return over(mcap, known(OVER[measure]))
+    if measure == "fcf_yield":
+        fcf = known("fcf")
+        return over(None if fcf is None else 100.0 * fcf, mcap)
+    debt, cash = known("debt"), known("cash")
+    ev = None if None in (mcap, debt, cash) else mcap + debt - cash
+    if measure == "ev_sales":
+        return over(ev, known("revenue"))
+    oi, da = known("operating_income"), known("da")
+    return over(ev, known("ebitda") if oi is None or da is None else oi + da)
+
+
 def multiples(closes, shares, figures, measure):
     """[(day, close)] + AsOf share counts + {name: AsOf} figures -> [(day, multiple or None)]."""
     out = []
     for day, px in closes:
         d = _d(day)
         sh = shares.at(d)
-        if not sh or not px:
-            out.append((day, None))
-            continue
-        mcap = px * sh[1]
         val = None
-        if measure == "pe":
-            ni = figures["net_income"].at(d)
-            val = mcap / ni[1] if ni and ni[1] > 0 else None
-        elif measure == "pb":
-            eq = figures["equity"].at(d)
-            val = mcap / eq[1] if eq and eq[1] > 0 else None
-        elif measure == "ps":
-            rev = figures["revenue"].at(d)
-            val = mcap / rev[1] if rev and rev[1] > 0 else None
-        elif measure == "ev_sales":
-            rev, debt, cash = (figures[k].at(d) for k in ("revenue", "debt", "cash"))
-            if rev and debt and cash and rev[1] > 0:
-                val = (mcap + debt[1] - cash[1]) / rev[1]
-        else:
-            oi = figures["operating_income"].at(d) if "operating_income" in figures else None
-            da = figures["da"].at(d) if "da" in figures else None
-            eb_val = oi[1] + da[1] if (oi and da) else None
-            if eb_val is None and "ebitda" in figures:
-                eb = figures["ebitda"].at(d)
-                if eb:
-                    eb_val = eb[1]
-            debt, cash = figures["debt"].at(d), figures["cash"].at(d)
-            if eb_val is not None and debt and cash and eb_val > 0:
-                val = (mcap + debt[1] - cash[1]) / eb_val
-        out.append((day, val))
+        if sh and px:
+            val = multiple(measure, px * sh[1], lambda k, on=d: p[1] if k in figures and (p := figures[k].at(on)) else None)
+        out.append((day, None if val == NM else val))
     return out
 
 

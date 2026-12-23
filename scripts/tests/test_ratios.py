@@ -179,12 +179,18 @@ def run(sym, data, period="annual", source="auto", splits=(), whole=None, fails=
 
 
 def cells(out, key):
-    """The row's values; all blank when the row is left out."""
-    return next((r["values"] for r in out["rows"] if r["key"] == key), [None] * len(out["columns"]))
+    """The row's values; all blank when the row is left out. Without the first column where it repeats the fiscal year, for today's multiples."""
+    return next((r["values"] for r in out["rows"] if r["key"] == key), [None] * len(out["columns"]))[len(out["columns"]) - len(periods(out)):]
+
+
+def periods(out):
+    """The keys of the columns, without a first one that repeats the fiscal year."""
+    cols = out["columns"]
+    return [c["key"] for c in (cols[1:] if out["period"] == "annual" and len(cols) > 1 and cols[0]["period_ending"] == cols[1]["period_ending"] else cols)]
 
 
 out, asked = run("AAPL", AAPL)
-check([c["key"] for c in out["columns"]] == ["2026-09-26", "2025-09-27"] and out["currency"] == "USD" and out["source_provider"] == "sec" and out["as_of"] == "2026-09-26", f"no LTM beside a fiscal year that is the latest ({out['columns']})")
+check([c["key"] for c in out["columns"]] == ["LTM", "2026-09-26", "2025-09-27"] and periods(out) == ["2026-09-26", "2025-09-27"] and all(r["values"][0] == r["values"][1] for r in out["rows"]) and out["currency"] == "USD" and out["source_provider"] == "sec" and out["as_of"] == "2026-09-26", f"the fiscal year is the latest twelve months: the first column repeats it ({out['columns']})")
 want = {"revenue_yoy": 15.0598, "ebit_yoy": 18.7997, "eps_yoy": 20.3753, "roic": 89.7543, "roe": 142.2567, "roa": 34.6111, "fcf_margin": 28.4140, "net_debt_ebitda": 0.2555, "debt_equity": 0.7147, "current_ratio": 1.0232,
         "quick_ratio": 0.9376, "asset_turnover": 1.2539, "inventory_turnover": 24.2096, "ebitda_margin": 35.8133, "eps": 8.98, "fcf_share": 9.2427, "capex_revenue": 1.8881}
 for k, v in want.items():
@@ -218,7 +224,7 @@ half = {("income", "annual", "yf"): [{"period_ending": f"{y}-12-31", "operating_
 err, _ = run("ABC.L", half, "quarter")
 check(isinstance(err, C.CompositeError) and err.kind == "not_covered" and "half year" in str(err), f"no quarters made out of half years ({err})")
 out, asked = run("ABC.L", half)
-check([c["key"] for c in out["columns"]][0] == "LTM" and near(cells(out, "net_margin")[0], 9 / 58 * 100) and {a[1] for a in asked} == {"yfinance"} and out["currency"] == "GBP",
+check(periods(out)[0] == "LTM" and near(cells(out, "net_margin")[0], 9 / 58 * 100) and {a[1] for a in asked} == {"yfinance"} and out["currency"] == "GBP",
       f"55 + 30 - 27 = 58: twelve months from two halves, Yahoo only for London ({cells(out, 'net_margin')})")
 
 # one source or the other, never both
@@ -234,10 +240,10 @@ out, _ = run("DOWN", {**AAPL, **whole_yf}, fails=(("cash", "sec"),))
 check(out["source_provider"] == "yfinance", "the SEC failing on one statement: all three from Yahoo")
 mixed = {k: [r if i == 0 else {**r, "reported_currency": "EUR"} for i, r in enumerate(v)] for k, v in AAPL.items()}
 out, _ = run("CCY", mixed)
-check(len(out["columns"]) == 1 and cells(out, "revenue_yoy") == [None], "a year in another currency is no part of the series")
+check(len(periods(out)) == 1 and cells(out, "revenue_yoy") == [None], "a year in another currency is no part of the series")
 short = {**AAPL, ("income", "annual"): [AAPL["income", "annual"][0], {**AAPL["income", "annual"][1], "period_beginning": "2025-07-01"}]}
 out, _ = run("SHORT", short)
-check(len(out["columns"]) == 1 and cells(out, "revenue_yoy") == [None], "a change of year end: three months are not set against twelve")
+check(len(periods(out)) == 1 and cells(out, "revenue_yoy") == [None], "a change of year end: three months are not set against twelve")
 nci = {**AAPL, ("balance", "annual"): [{**r, "noncontrolling_interests": 7e9} for r in AAPL["balance", "annual"]]}
 check(cells(run("NCI", nci)[0], "roe")[0] is None, "minority interests in the balance sheet and none in the income statement: net income is not split by a guess")
 meta = {**AAPL, ("balance", "annual"): [bs("2026-09-26", 0, 100, 900, 100, 1000, 3000, 9, 9, 1), {k: v for k, v in bs("2025-09-27", 0, 0, 800, 100, 1000, 3000, 9, 9, 1).items() if k != "current_portion_of_long_term_debt"}]}
@@ -300,10 +306,10 @@ check(cells(out, "eps_yoy") == [R.NM, None] and cells(out, "net_debt_ebitda")[0]
 for sym, data, industry, extra in (("AAPL", AAPL, "Consumer Electronics", {}), ("JUNE", JUNE, "Software", {}), ("JPM", JPM, BANK, {"whole": DEP}), ("LOSS", loss, "Software", {}), ("META", meta, "Internet", {})):
     grid, _ = run(sym, data, industry=industry, **extra)
     card, _ = run(sym, data, industry=industry, view=lambda s=sym: C.dispatch("roic_dupont", {"symbol": s}), **extra)
-    at = {c["key"]: i for i, c in enumerate(grid["columns"])}
+    at = {k: i for i, k in enumerate(periods(grid))}
     same = [(r["fiscal_year_end"], k) for r in card["results"] for k in ("net_margin", "asset_turnover", "roe", "roic")
             if not (industry == BANK and k == "roic") and r[k] != (None if (g := cells(grid, k)[at[r["fiscal_year_end"]]]) == R.NM else g)]
-    check(card["status"] == "ok" and not same and len(card["results"]) == len([c for c in grid["columns"] if not c["is_ltm"]]), f"{sym}: DuPont card and ratio grid agree ({same}, {card['status']})")
+    check(card["status"] == "ok" and not same and len(card["results"]) == len([k for k in periods(grid) if k != "LTM"]), f"{sym}: DuPont card and ratio grid agree ({same}, {card['status']})")
     r = card["results"][0]
     check(abs(r["net_margin"] * r["asset_turnover"] * r["equity_multiplier"] - r["roe"]) < 0.05, f"{sym}: the three parts multiply to ROE")
 
@@ -346,7 +352,7 @@ check(near(cells(out, "eps")[0], .6) and near(cells(out, "fcf_share")[0], 0.495)
 
 transition = {**JUNE, ("income", "annual"): [{**JUNE["income", "annual"][0], "period_beginning": "2026-01-01"}, JUNE["income", "annual"][1]]}
 out, _ = run("TRANS", transition)
-check([c["key"] for c in out["columns"]] == ["2025-06-30"], f"a six-month year is no base for the last twelve months ({[c['key'] for c in out['columns']]})")
+check(periods(out) == ["2025-06-30"], f"a six-month year is no base for the last twelve months ({[c['key'] for c in out['columns']]})")
 
 # which source, and what is said about it
 yf_new = {(s, "annual", "yf"): [{**r, "period_ending": e} for r, e in zip(half[s, "annual", "yf"] * 2, ("2026-09-26", "2025-09-27"))] for s in F.STATEMENTS}

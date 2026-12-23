@@ -28,6 +28,7 @@ import composite as C
 
 from . import financials as F
 from . import ratio_rules as rules
+from . import ratio_valuation
 
 NM = "NM"
 ANNUAL_COLUMNS, QUARTER_COLUMNS = 5, 8
@@ -71,6 +72,12 @@ CURRENT_DEBT = {"sec": ("short_term_debt",), "yfinance": ("current_debt",)}
 
 # key -> (section, label, unit, how it is worked out). Units: pct, x, ccy (per share, reporting currency)
 METRICS = {
+    "pe": ("Valuation", "P/E", "x", "market value / net income of the common shareholders"),
+    "ev_ebitda": ("Valuation", "EV / EBITDA", "x", "(market value + debt - cash and equivalents) / (operating income + depreciation and amortization)"),
+    "ev_sales": ("Valuation", "EV / Sales", "x", "(market value + debt - cash and equivalents) / revenue"),
+    "pb": ("Valuation", "P/B", "x", "market value / common equity"),
+    "ps": ("Valuation", "P/S", "x", "market value / revenue"),
+    "fcf_yield": ("Valuation", "FCF yield", "pct", "(operating cash flow - capital expenditure) / market value"),
     "revenue_yoy": ("Growth", "Revenue YoY", "pct", "revenue / revenue a year earlier - 1"),
     "ebit_yoy": ("Growth", "Operating income YoY", "pct", "operating income / the same a year earlier - 1"),
     "eps_yoy": ("Growth", "Diluted EPS YoY", "pct", "diluted EPS / the same a year earlier - 1, on the same shares"),
@@ -243,7 +250,9 @@ class Statements:
         self.provider, self.standard, self.annual, self.interim = got["provider"], got["standard"], got["annual"], got["interim"]
         self.years = [r["period_ending"] for r in self.annual["income"]]
         self.pool = {r["period_ending"]: r for r in [*self.interim["balance"], *self.annual["balance"]]}
-        self.named = current_debt_lines(self.provider, self.pool.values())
+        recent = {r["period_ending"] for r in self.interim["balance"][:F.SEC_INTERIM_LIMIT]} | {r["period_ending"] for r in self.annual["balance"]}
+        self.recent = {e: r for e, r in self.pool.items() if e in recent}       # what a line dropped long ago says is not held against today's balances
+        self.named = current_debt_lines(self.provider, self.recent.values())
         self.ends = sorted({r["period_ending"] for rows in (self.annual, self.interim) for s in ("income", "cash") for r in rows[s]})
         self.debt_tags = {}         # {key of DEBT_TAGS: {day: value}}, see sec_debt; None when they did not answer
         self.leases = False
@@ -434,7 +443,7 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     got = F.statement_set(sym, source)
     st = Statements(got)
     st.debt_tags = _debt_tags(sym, st) if rules.invested_capital_means_something(kind) else {}
-    st.leases = bool(st.debt_tags) and holds_leases(st.pool, st.debt_tags)
+    st.leases = bool(st.debt_tags) and holds_leases(st.recent, st.debt_tags)
     st.deposits = (_by_day(sym, "Deposits", "deposits") if kind == "bank" and st.provider == "sec" else None) or {}
     cols = columns(st, period)
     if not cols:
@@ -456,7 +465,8 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
 
 
 def ratios(symbol="AAPL", period="annual", source="auto", **_):
-    """The ratio grid: one row a metric, one value a period, latest first (a backend engine; no route of its own yet)."""
+    """The ratio grid: one row a metric, one value a period, latest first (a backend engine; no route of its own yet).
+    Annual: the latest twelve months first, even when they are the fiscal year, for the multiples at today's price."""
     sym = (C._syms(symbol, 1) or [""])[0]
     if not sym:
         raise C.CompositeError("Enter a ticker.", kind="input", status=400)
@@ -468,16 +478,35 @@ def ratios(symbol="AAPL", period="annual", source="auto", **_):
     if source == "sec":
         C.us_only(sym, "SEC EDGAR")
     kind = company_kind(sym)
-    got, _st, cols, notes = engine(sym, period, source, kind)
+    got, st, cols, notes = engine(sym, period, source, kind)
+    if cols[0]["key"] != "LTM":     # the latest twelve months are the fiscal year; the first column carries the multiples of today
+        cols = [dict(cols[0], key="LTM", label=f"LTM to {cols[0]['end']}", cells=cols[0]["cells"] if period == "annual" else dict.fromkeys(cols[0]["cells"]))] + cols
+    worth, why = _worth(sym, st, got["currency"], cols)
+    for i, c in enumerate(cols):
+        c["cells"] = {**(worth["cells"][i] if worth else dict.fromkeys(ratio_valuation.MEASURES)), **c["cells"]}
     keys, blank = rules.layout(kind, METRICS, {k: [c["cells"][k] for c in cols] for k in METRICS})
+    blank = [k for k in blank if worth or k not in ratio_valuation.MEASURES]
     if blank:
         notes.append("Not shown, as these statements do not give the lines needed or leave them open: " + ", ".join(METRICS[k][1] for k in blank) + ".")
     if rules.RULES[kind][2]:
         notes.append(rules.RULES[kind][2])
+    notes += worth["notes"] if worth else [f"Valuation multiples are not shown: {why}."]
 
     def shown(v):
         return round(v, 4) if isinstance(v, float) else v
     rows = [{"key": k, "section": m[0], "label": m[1], "unit": m[2], "formula": m[3], "values": [shown(c["cells"][k]) for c in cols]} for k in keys for m in [METRICS[k]]]
+    days = worth["days"] if worth else [{}] * len(cols)
     return {"symbol": sym, "company_kind": kind, "period": period, "source_provider": got["provider"], "currency": got["currency"], "accounting_standard": got["standard"],
-            "columns": [{"key": c["key"], "label": c["label"], "period_ending": c["end"], "is_ltm": c["key"] == "LTM"} for c in cols], "rows": rows, "notes": notes,
-            "as_of": cols[0]["end"], "sources": [F.SEC_SRC if got["provider"] == "sec" else F.YAHOO_SRC]}
+            "columns": [{"key": c["key"], "label": c["label"], "period_ending": c["end"], "is_ltm": c["key"] == "LTM", **{k: d.get(k) for k in ("price_date", "close", "figures_to")}} for c, d in zip(cols, days)],
+            "price_currency": worth["price_currency"] if worth else None, "rows": rows, "notes": notes,
+            "as_of": cols[0]["end"], "sources": C.uniq_sources([F.SEC_SRC if got["provider"] == "sec" else F.YAHOO_SRC, *(worth["sources"] if worth else [])])}
+
+
+def _worth(sym, st, currency, cols):
+    """(ratio_valuation.snapshots of these columns, None), or (None, why) when a price, a share count or a rate is missing: the ratios stay."""
+    import valuation                # imported late: valuation.py imports composite
+    try:
+        return ratio_valuation.snapshots(sym, st, currency, [c["end"] for c in cols[1:]], _splits(sym), valuation._profile(sym)), None
+    except C.CompositeError as e:
+        C.partial_from(e, "valuation multiples")
+        return None, str(e).rstrip(".")

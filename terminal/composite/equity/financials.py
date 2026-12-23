@@ -388,6 +388,7 @@ def _compute(sym, statement, period, source, limit):
 # ---------------------------------------------------------------- one source for all three statements (ratios.py)
 SET_YEARS = {"sec": 6, "yfinance": YAHOO_MAX_LIMIT}         # five fiscal years and the one before them, for growth and averages
 ANNUAL_ONLY = "Only period='annual'"     # the SEC backend's words for a foreign company that files once a year (20-F, 40-F)
+SET_QUARTERS = {"sec": 28, "yfinance": YAHOO_MAX_LIMIT}     # twelve months to every quarter end of those years; the same request whatever the number
 BRIEF = 900                             # seconds a set that stands in for a source that failed is kept
 STALE_YEAR = 520                        # days since the latest fiscal year end after which a source has stopped following the company
 
@@ -400,7 +401,7 @@ def _set_of(sym, provider):
     label = LABELS[provider]
     with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
         year = {s: ex.submit(_attempt, _get, sym, s, provider, "annual", SET_YEARS[provider]) for s in STATEMENTS}
-        part = {s: ex.submit(_attempt, _get, sym, s, provider, "quarter", SEC_INTERIM_LIMIT if provider == "sec" else YAHOO_MAX_LIMIT) for s in STATEMENTS}
+        part = {s: ex.submit(_attempt, _get, sym, s, provider, "quarter", SET_QUARTERS[provider]) for s in STATEMENTS}
         meta = ex.submit(C._first, "equity/fundamental/metrics", sym, provider="yfinance") if provider == "yfinance" else None
         annual, extras = {}, {}
         for s in STATEMENTS:
@@ -473,7 +474,7 @@ def statement_set(sym, source="auto"):
     U.S. filers when it answers all three and still follows the company, else Yahoo Finance for all three."""
     if source == "auto" and C.non_us_listing(sym):
         source = "yfinance"
-    key = ("statement_set", 3, sym, source)
+    key = ("statement_set", 4, sym, source)
     return C.cache(key, lambda v: BRIEF if v.get("brief") else TTL, lambda: _set_auto(sym) if source == "auto" else _said(_set_of(sym, source)), disk=C.disk_name("finset_", repr(key)))
 
 

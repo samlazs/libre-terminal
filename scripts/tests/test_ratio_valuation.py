@@ -1,0 +1,168 @@
+"""Valuation multiples of the ratio grid (terminal/composite/equity/ratio_valuation.py), offline. Expected figures worked by hand.
+
+A U.S. filer, USD millions, calendar years, 10 million shares, quarters of revenue 25 and net income 5 (2025), 30 and 6 (2026):
+  latest close 60 on 22 December 2026: market value 600. Twelve months to 30 September 2026 = 25 + 3 x 30 = 115, net income 5 + 18 = 23
+  P/E 600 / 23 = 26.087; P/S 5.2174; debt 40, cash 10: EV 630; EBITDA 115 x 0.3 = 34.5: 18.261; FCF 115 x 0.15 = 17.25: 2.875%; P/B 600 / 80 = 7.5
+  31 December 2025, close 50: the year was filed on 20 February 2026, so the twelve months public that day end on 30 September 2025:
+  revenue 25 x 3 + 20 = 95, net income 15 + 4 = 19: P/E 500 / 19 = 26.316 (not 500 / 20 = 25, the year's own)
+
+A company of Taiwan with an ADR for five shares: 1000 million shares, 200 ADRs; close 300 USD at 30 TWD = 9000 TWD; x 200 = 1.8 trillion TWD."""
+
+import datetime as dt
+from unittest.mock import patch
+
+from _common import check, done
+
+import composite as C
+import valuation as V
+from composite.equity import financials as F
+from composite.equity import ratio_valuation as W
+from composite.equity import ratios as R
+from composite.equity import statement_fx
+
+TODAY = dt.date(2026, 12, 22)
+M = 1e6
+
+
+def near(a, b, tol=1e-3):
+    return isinstance(a, float) and abs(a - b) <= tol
+
+
+# ---------------------------------------------------------------- one measure of one day
+f = {"net_income": 5.0, "equity": -1.0, "revenue": 50.0, "debt": 30.0, "cash": 10.0, "operating_income": 8.0, "da": 2.0, "fcf": -4.0}
+got = {m: V.multiple(m, 100.0, f.get) for m in W.MEASURES}
+check(got == {"pe": 20.0, "ev_ebitda": 12.0, "ev_sales": 2.4, "pb": V.NM, "ps": 2.0, "fcf_yield": -4.0}, f"each measure by hand, no book value: NM, a cash burn keeps its sign ({got})")
+check(V.multiple("ev_ebitda", 100.0, {**f, "da": None, "ebitda": 6.0}.get) == 20.0 and V.multiple("ev_ebitda", 100.0, {**f, "debt": None}.get) is None and V.multiple("pe", None, f.get) is None and
+      V.multiple("pe", 100.0, {}.get) is None and V.multiple("pe", 100.0, {"net_income": 0.0}.get) == V.NM and V.multiple("fcf_yield", 100.0, {"fcf": 0.0}.get) == 0.0, "blank for a missing figure, debt never taken as nil; nothing earned: NM")
+check(V.NM == R.NM, "one word for it")
+
+# ---------------------------------------------------------------- the grid of a U.S. filer
+ENDS = [f"{y}-{d}" for y in (2024, 2025, 2026) for d in ("03-31", "06-30", "09-30", "12-31")][:11]
+
+
+def lines(end, rev, kind):
+    row = {"period_ending": end, "reported_currency": "USD"}
+    money = {"income": {"total_revenue": rev, "total_operating_income": rev * .2, "net_income": rev * .2, "net_income_to_common": rev * .2, "depreciation_and_amortization": rev * .1, "total_pretax_income": rev * .25, "income_tax_expense": rev * .05},
+             "cash": {"net_cash_from_operating_activities": rev * .25, "purchase_of_plant_property_and_equipment": -rev * .1, "depreciation_and_amortization": rev * .1},
+             "balance": {"total_equity": 80.0, "total_common_equity": 80.0, "long_term_debt": 40.0, "current_portion_of_long_term_debt": 0.0, "cash_and_equivalents": 10.0, "total_assets": 200.0}}[kind]
+    return row | {k: v * M for k, v in money.items()}
+
+
+def rev(end):
+    return {"2024": 20.0, "2025": 25.0, "2026": 30.0}[end[:4]]
+
+
+def us():
+    q = {s: [{**lines(e, rev(e), s), "fiscal_period": f"Q{ENDS.index(e) % 4 + 1}"} for e in reversed(ENDS)] for s in F.STATEMENTS}
+    a = {s: [{**lines(f"{y}-12-31", 4 * rev(str(y)), s), "fiscal_period": "FY"} for y in (2025, 2024)] for s in F.STATEMENTS}
+    return {"provider": "sec", "currency": "USD", "standard": "US GAAP", "annual": a, "interim": q}
+
+
+FILED = {"2025-12-31": ("2026-02-20", "10-K"), "2024-12-31": ("2025-02-20", "10-K")}
+
+
+def facts(shares=10.0, splits=()):
+    """What valuation.sec_figures answers: a share count and the filing date of each report."""
+    rows = []
+    for e in ENDS:
+        filed, form = FILED.get(e) or ((dt.date.fromisoformat(e) + dt.timedelta(days=35)).isoformat(), "10-Q")
+        rows.append({"span": "quarter" if form == "10-Q" else "annual", "end": e, "begin": "", "value": shares * M, "filed": filed, "form": form})
+    return {"shares": V._share_points(rows, list(splits)), "_annual": {"shares": rows, "net_income": rows}}
+
+
+CLOSES = [("2024-12-31", 40.0), ("2025-09-30", 45.0), ("2025-12-31", 50.0), ("2026-02-20", 52.0), ("2026-06-30", 55.0), ("2026-09-30", 58.0), ("2026-12-22", 60.0)]
+
+
+def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=None, fx=None):
+    prof = {"industry": "Software", "currency": "USD", "market_cap": 600 * M, **(prof or {})}
+
+    def answer(v):
+        if isinstance(v, Exception):
+            raise v
+        return v
+    C.reset_runtime_caches()
+    notes = []
+    with patch.object(F, "statement_set", lambda s, source="auto": got), patch.object(C, "_today", lambda: TODAY), patch.object(V, "_splits", lambda s: list(answer(splits))), \
+            patch.object(V, "_sec_rows", lambda *a, **k: []), patch.object(V, "_profile", lambda s: prof), patch.object(C, "history", lambda syms, start: {syms[0]: answer(closes)}), \
+            patch.object(V, "sec_figures", lambda s, items=None: answer(figures or facts())), patch.object(statement_fx, "rates", lambda a, b, start: answer(fx)), \
+            patch.object(C, "partial_from", lambda e, what: notes.append((C.kind_of(e), what))):
+        out = R.ratios(sym, period)
+    return out, notes
+
+
+def row(out, key):
+    return next((r["values"] for r in out["rows"] if r["key"] == key), None)
+
+
+out, missing = run("USCO", us())
+check([c["key"] for c in out["columns"]] == ["LTM", "2025-12-31", "2024-12-31"] and missing == [], f"{out['columns']} {missing}")
+for k, v in {"pe": 600 / 23, "ps": 600 / 115, "ev_ebitda": 630 / 34.5, "ev_sales": 630 / 115, "pb": 7.5, "fcf_yield": 2.875}.items():
+    check(near(row(out, k)[0], v), f"today: {k} {v:.4f} by hand ({row(out, k)})")
+check(near(row(out, "pe")[1], 500 / 19) and near(row(out, "ps")[1], 500 / 95), f"at the year end only the figures filed by then count, not the year's own ({row(out, 'pe')})")
+check([(c["price_date"], c["close"], c["figures_to"]) for c in out["columns"]] == [("2026-12-22", 60.0, "2026-09-30"), ("2025-12-31", 50.0, "2025-09-30"), ("2024-12-31", 40.0, None)],
+      f"each column names its close and the end of its figures ({out['columns']})")
+check(row(out, "pe")[2] is None, "2024's quarters do not reach back a year before September 2024: blank, not the year filed later")
+check([r["section"] for r in out["rows"]][0] == "Valuation" and {s["name"] for s in out["sources"]} == {"SEC", "Yahoo Finance"} and out["price_currency"] == "USD", f"first section, both sources named ({out['sources']})")
+check(any("public by then" in n and "filing date" in n for n in out["notes"]), "the convention is said")
+
+out, _ = run("USCO", us(), period="quarter")
+at = {c["key"]: i for i, c in enumerate(out["columns"])}
+# 30 June 2026, close 55: figures to 31 March 2026 = 25 x 3 + 30 = 105, net income 21
+check(near(row(out, "pe")[at["2026-06-30"]], 550 / 21) and out["columns"][at["2026-06-30"]]["figures_to"] == "2026-03-31" and row(out, "pe")[at["2026-03-31"]] is None,
+      f"a quarter's column; no close within a week of 31 March: blank ({row(out, 'pe')})")
+
+# a 2-for-1 split in 2026: closes and share counts both on today's shares
+out, _ = run("SPLT", us(), splits=[("2026-03-02", 2.0)], figures=facts(5.0, [("2026-03-02", 2.0)]), prof={"market_cap": None})
+check(near(row(out, "pe")[1], 500 / 19), f"5 million shares before the split are 10 today ({row(out, 'pe')})")
+
+# losses, more cash than market value
+bad = us()
+for s in ("annual", "interim"):
+    for r in bad[s]["income"]:
+        r["net_income"] = r["net_income_to_common"] = -M
+    for r in bad[s]["balance"]:
+        r["cash_and_equivalents"] = 900 * M
+out, _ = run("LOSS", bad)
+check(row(out, "pe")[:2] == [R.NM, R.NM] and row(out, "ev_ebitda")[0] == R.NM and row(out, "ev_sales")[0] == R.NM and near(row(out, "ps")[0], 600 / 115), "a loss, and more net cash than market value: NM; price to sales stays")
+
+# the shares of the filing are not the shares quoted: nothing is guessed
+out, missing = run("CLSA", us(), prof={"market_cap": 600 * M * 1500})
+check(not {"pe", "ps"} & {r["key"] for r in out["rows"]} and near(row(out, "net_margin")[0], 20.0) and any("Valuation multiples are not shown: the share count in the filings of CLSA" in n for n in out["notes"]) and missing[0][0] == "not_covered" and
+      not any("P/E" in n for n in out["notes"]), f"the ratios stay and the reason is said ({out['notes']})")
+for what, kw in {"prices": {"closes": C.CompositeError("Yahoo Finance did not answer", kind="timeout")}, "the profile": {"prof": {"currency": None}}, "share counts": {"figures": C.CompositeError("SEC down", kind="upstream")}}.items():
+    out, missing = run("DOWN", us(), **kw)
+    check(missing and missing[-1][0] in ("timeout", "upstream") and missing[-1][1] == "valuation multiples" and near(row(out, "roe")[0], 23 / 80 * 100) and row(out, "pe") is None, f"{what} did not answer: partial, the ratios stay ({missing})")
+bank, _ = run("BANK", us(), prof={"industry": "Banks - Regional"})
+check({r["key"] for r in bank["rows"] if r["section"] == "Valuation"} == {"pe", "pb", "ps"}, "a bank: no enterprise value, no free cash flow yield")
+
+
+# ---------------------------------------------------------------- Yahoo's statements: an ADR quoted in another currency
+def yahoo(shares=1000.0):
+    def r(end, s, k):
+        return {"period_ending": end, **{a: b * M for a, b in {"income": {"total_revenue": 400e3 * k, "net_income": 100e3 * k, "net_income_attributable_to_common_shareholders": 100e3 * k, "operating_income": 120e3 * k, "reconciled_depreciation": 30e3 * k},
+                "cash": {"operating_cash_flow": 90e3 * k, "capital_expenditure": -45e3 * k}, "balance": {"common_stock_equity": 450e3, "total_common_equity": 450e3, "long_term_debt": 60e3, "current_debt": 0.0, "cash_and_cash_equivalents": 10e3,
+                "ordinary_shares_number": shares}}[s].items()}}
+    q = ("2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30")
+    return {"provider": "yfinance", "currency": "TWD", "standard": "Reported", "annual": {s: [r("2025-12-31", s, 1.0), r("2024-12-31", s, .5)] for s in F.STATEMENTS}, "interim": {s: [r(e, s, .3) for e in q] for s in F.STATEMENTS}}
+
+
+fx = statement_fx.Rates([("2024-12-31", 33.0), ("2025-12-31", 32.0), ("2026-12-22", 30.0)], statement_fx.YAHOO_SRC, "Yahoo Finance closes")
+ADR = {"prof": {"industry": "Semiconductors", "market_cap": 200 * M * 300}, "fx": fx, "closes": [("2024-12-31", 100.0), ("2025-12-31", 200.0), ("2026-12-22", 300.0)]}
+out, _ = run("TWCO", yahoo(), **ADR)
+# today: 1.8 trillion TWD over 4 x 30 = 120 billion of net income; end of 2025: 200 x 32 x 200 = 1.28 trillion over 2024's 50 billion, as 2025's count from 31 March 2026
+check(near(row(out, "pe")[0], 15.0) and near(row(out, "ps")[0], 1800 / 480) and near(row(out, "ev_ebitda")[0], 1850 / 180) and near(row(out, "fcf_yield")[0], 54 / 1800 * 100), f"in the currency of the statements, on the ADRs there would be ({row(out, 'pe')})")
+check(near(row(out, "pe")[1], 1280 / 50) and out["columns"][1]["figures_to"] == "2024-12-31", f"at the rate of that day, over the year public by then ({row(out, 'pe')})")
+check(out["columns"][0]["figures_to"] == "2026-09-30", "83 days after the quarter: what the source shows today is public today")
+check(any("90 days after the period" in n for n in out["notes"]) and any("Prices in USD are turned into TWD" in n for n in out["notes"]) and any("0.2 quoted for each ordinary share" in n for n in out["notes"]), f"all three are said ({out['notes']})")
+out, _ = run("LON.L", {**yahoo(), "currency": "GBP"}, closes=[("2026-12-22", 1500.0)], prof={"currency": "GBp", "market_cap": 1000 * M * 15})
+check(near(row(out, "ps")[0], 15 * 1000 / 480e3, 1e-4) and not any("turned into" in n for n in out["notes"]), "a price in pence over figures in pounds")
+for splits, kind in (([("2026-11-02", 3.0)], "not_covered"), (C.CompositeError("down", kind="upstream"), None)):
+    if kind is None:
+        with patch.object(R, "_splits", lambda s: None):
+            out, missing = run("TWCO", yahoo(), **ADR)
+        check(missing[-1][0] == "upstream" and row(out, "pe") is None, "splits not known: no multiple, asked again")
+    else:
+        out, missing = run("TWCO", yahoo(), splits=splits, **ADR)
+        check(missing[-1][0] == kind and any("split its shares after the latest balance sheet" in n for n in out["notes"]), f"a split since the last balance sheet: not known which shares it counts ({missing})")
+C.reset_runtime_caches()
+done("test_ratio_valuation")

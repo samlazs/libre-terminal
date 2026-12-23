@@ -14,17 +14,17 @@ import re
 
 from .peer_selection import is_bank
 
-SECTIONS = ("Growth", "Profitability", "Capital efficiency", "Financial health", "Cash flow and per share")
+SECTIONS = ("Valuation", "Growth", "Profitability", "Capital efficiency", "Financial health", "Cash flow and per share")
 BANK_ONLY = frozenset(("nii_yoy", "efficiency", "equity_assets", "loans_deposits", "provision_loans"))
 WORKING_CAPITAL = frozenset(("current_ratio", "quick_ratio", "inventory_turnover"))
-LENDER = WORKING_CAPITAL | {"ebit_yoy", "ocf_yoy", "fcf_yoy", "gross_margin", "ebitda_margin", "operating_margin", "fcf_margin", "roic", "net_debt_ebitda", "interest_coverage", "fcf_share", "capex_revenue"}
+LENDER = WORKING_CAPITAL | {"ebit_yoy", "ocf_yoy", "fcf_yoy", "gross_margin", "ebitda_margin", "operating_margin", "fcf_margin", "roic", "net_debt_ebitda", "interest_coverage", "fcf_share", "capex_revenue", "ev_ebitda", "ev_sales", "fcf_yield"}
 
 # kind -> (ratios not shown, order of the sections, what is said under the grid)
 RULES = {
     "general": (BANK_ONLY, SECTIONS, ""),
     "bank": (LENDER | {"debt_equity"}, SECTIONS,
              "Bank: ratios on operating income, EBITDA, free cash flow, working capital, debt and invested capital are left out, as deposits and borrowings are its trade."),
-    "reit": (BANK_ONLY | WORKING_CAPITAL, ("Financial health", "Cash flow and per share", "Growth", "Profitability", "Capital efficiency"),
+    "reit": (BANK_ONLY | WORKING_CAPITAL, ("Valuation", "Financial health", "Cash flow and per share", "Growth", "Profitability", "Capital efficiency"),
              "REIT: net income is after depreciation of the buildings. AFFO and net asset value are not in the statements and are not estimated."),
     "mortgage_reit": (LENDER | (BANK_ONLY - {"nii_yoy", "equity_assets"}), SECTIONS,
                       "Mortgage REIT: ratios on operating income, EBITDA, free cash flow, working capital and invested capital are left out, as borrowing is its trade."),
