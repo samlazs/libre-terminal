@@ -458,7 +458,7 @@ def _followed(d, notices):
         if cik:
             groups.setdefault(cik, {}).setdefault(min(r["sale_date"] or r["filing_date"], r["filing_date"]), []).append(i)
     for cik, days in groups.items():
-        sales = sorted([t["trade_date"] or t["filing_date"], -t["shares"], t["price"]] for t in d["rows"] if t["shares"] < 0 and t["kind"].startswith("Sale") and (t["owner_cik"] == cik or cik in t["also"]))
+        sales = sorted(([t["trade_date"] or t["filing_date"], -t["shares"], t["price"]] for t in d["rows"] if t["shares"] < 0 and t["kind"].startswith("Sale") and (t["owner_cik"] == cik or cik in t["also"])), key=lambda s: s[0])
         starts = sorted(days)
         last = [shift(max(max(notices[i][1]["sale_date"] or "", notices[i][1]["filing_date"]) for i in days[day]), NOTICE_DAYS) for day in starts]
         wanted = [sum(notices[i][1]["shares"] or 0 for i in days[day]) for day in starts]

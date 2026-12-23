@@ -327,6 +327,7 @@ def test_followed():
     check(said([note("2026-09-11", 20), note("2026-09-10", 10)], sale("2026-09-10", 10), sale("2026-09-11", 20)) == ["Sale reported"] * 2, "notices on two days running")
     check(said([note("2026-09-15", 5000), note("2026-09-11", 1000)], sale("2026-09-14", 1000)) == ["No sale reported", "Sale reported"], "the day before a notice belongs to the older one while that is open")
     check(said([note("2026-09-15", 1000)], sale("2026-09-14", 1000)) == ["Sale reported"], "and to the new one when nothing else claims it")
+    check(said([note("2026-09-11", 2000)], sale("2026-09-11", 1000), sale("2026-09-11", 1000, price=None)) == ["Sale reported"], "two equal sales of one day, one without a price")
     two = [note("2026-09-15", 1000), note("2026-09-11", 1000)]
     check(said(two, sale("2026-09-14", 1000), sale("2026-09-11", 1000)) == ["Sale reported"] * 2, "the older notice takes its own sale first, the later one stays for the next")
     three = [note("2026-09-15", 5000), note("2026-09-11", 1000), note("2026-08-31", 10_000)]
