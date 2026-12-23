@@ -418,6 +418,12 @@ MOVED_UIDS = {
             "overview-3": None,
             "overview-4": None,
         },
+        # the three Treasury spreads open as charts since 2015
+        "d:rates": {
+            "united-states-7": None,
+            "united-states-8": None,
+            "united-states-9": None,
+        },
         # the style box and the coins change places, so the three columns end together
         "d:markets": {
             "overview-7": "overview-11",

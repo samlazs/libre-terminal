@@ -207,7 +207,7 @@ DASHBOARDS = [
         # every ratio over time first; then where the multiple sits in its own history beside the market cap; what drives the
         # returns and what the company does with its cash, five years each at full width; the sources' own tables in one library
         T("Growth & Ratios", rows=[
-            [X("ratios", 40, 36)],
+            [X("ratios", 40, 32)],
             [X("valuation_bands", 24, 18, title="Valuation bands"),
              W("equity/historical_market_cap", 16, 18, title="Market cap history", plot={"x": "date", "ys": ["market_cap"], "split": "", "type": "line"})],
             [X("roic_dupont", 40, 10)],
@@ -357,7 +357,9 @@ DASHBOARDS = [
                                  [M("treasury_yields", 14, 16), M("curve_spreads", 13, 16), M("real_yields", 13, 16)],
                                  [X("board", 20, 14, preset="us_rates"), W("fixedincome/government/tips_yields", 20, 14)]],
           # auctions live once, in Government Finance > Auctions
-          auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve", "fixedincome/spreads/*",
+          auto=["fixedincome/government/treasury_prices", "fixedincome/government/svensson_yield_curve",
+                *(W(f"fixedincome/spreads/{s}", w, 16, params={"start_date": "2015-01-01"}, plot={"x": "date", "ys": ["rate"], "split": "", "type": "line"})
+                  for s, w in (("tcm", 14), ("tcm_effr", 13), ("treasury_effr", 13))), "fixedincome/spreads/*",
                 X("tff_positions", 40, 14, group="rates"), X("tips_curve", 40, 18)], groups=[]),
         T("Euro Area", rows=[[W("fixedincome/government/yield_curve", 22, 18, chart=True, provider="ecb"), W("ecb/key_interest_rates", 18, 18)],
                              [X("rate_history", 20, 18, country="germany,france,italy,spain", duration="long", start="2015", title="Euro-area 10-year yields", groups=[]),
@@ -390,7 +392,7 @@ DASHBOARDS = [
     D("credit", "Credit", "rates", "Credit spreads by rating and region, sovereign spreads, private credit and loans, corporate debt, bank lending, stress, CDS index trades and bond lookup.", [
         # Spreads first: ICE BofA option-adjusted spreads (FRED) by rating and region, CDS indices, then the credit ETFs (layout review 1.5)
         T("Spreads", groups=[], rows=[[M("credit_spreads", 14, 16, since="2019"), M("ig_by_rating", 13, 16, since="2023"), M("hy_by_rating", 13, 16, since="2023")],
-                           [X("cds_indices", 20, 12), X("cds_history", 20, 12)],
+                           [X("cds_indices", 20, 15), X("cds_history", 20, 15)],
                            [M("credit_regions", 20, 18, since="2023"), X("credit_cycle", 20, 18)],
                            [X("board", 14, 18, preset="fixed_income"), PERF("LQD,HYG,EMB,BKLN,TLT", "1Y", w=26, h=18, title="Normalized Performance: credit vs Treasuries")],
                            [W("fixedincome/bond_indices", 20, 14), W("fixedincome/mortgage_indices", 20, 14)],
@@ -630,7 +632,7 @@ DASHBOARDS = [
                             [X("bis_credit_cycle", 20, 16, view="gap"), LIB("GDP level and forecast (OECD)", ["economy/gdp/nominal", "economy/gdp/forecast"], 20, 16, first="economy/gdp/nominal")]],
           auto=["economy/country_profile"]),
         T("External Accounts", auto=[W("economy/balance_of_payments", provider="ecb", groups=[], title="Euro-area balance of payments (ECB)"), "economy/direction_of_trade",
-                                     W("economy/export_destinations", sort="value:desc"), W("federal_reserve/international_portfolio_investment", groups=[]),
+                                     W("economy/export_destinations", sort="value:desc"), W("federal_reserve/international_portfolio_investment", 20, 16, groups=[]),
                                      X("bis_global_liquidity", 20, 16), X("bis_credit_cycle", 40, 16, view="dsr")]),
         # rates by country live in Rates & Curves > Global and By Country
         T("Geopolitical Risk", rows=[[X("gpr_table", 16, 22), M("gpr_countries", 24, 22, since="2020")], [M("gpr_daily", 20, 16, since="2015"), M("policy_uncertainty", 20, 16, since="2015")]], groups=[]),
