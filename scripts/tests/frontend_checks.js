@@ -2636,6 +2636,8 @@ window.__fcPromise = (async function (T) {
       ok(rr.applied.join() === "1.3,1.4" && JSON.stringify(T.S.state.srcsel["d:a"]) === '{"t1-2":"A"}' && T.S.state.uidrev === "1.4", "uid moves: releases apply in order");
       T.S.state = { v: 4, dashboards: {}, uidrev: "1.3", srcsel: { "d:a": { "t1-0": "A", "t1-1": "B" } } };
       ok(T.applyUidMoves(false).applied.join() === "1.4" && JSON.stringify(T.S.state.srcsel["d:a"]) === '{"t1-0":"A","t1-2":"B"}', "uid moves: only releases after the recorded one apply");
+      T.S.state = { v: 4, dashboards: {}, private: { v: 1, wlsel: { "d:a:t1-0": "mine" } } };
+      ok(T.applyUidMoves(false).applied.join() === "1.3,1.4" && JSON.stringify(T.S.state.private.wlsel) === '{"d:a:t1-2":"mine"}', "uid moves: a watchlist pinned to a card follows it, also as the only saved pick");
       T.S.layoutRev = "";
       T.S.state = { v: 4, dashboards: {}, srcsel: { "d:a": { "t1-0": "A" } } };
       ok(!T.applyUidMoves(false).save && T.S.state.uidrev === undefined, "uid moves: dashboards without a layout release change nothing");
@@ -2653,10 +2655,12 @@ window.__fcPromise = (async function (T) {
       real.states.forEach(function (from) {
         var st = { v: 4, uidrev: from.rev, dashboards: {}, groups: {}, ui: { collapsed: {} } }, total = 0, moved = 0;
         bags.forEach(function (b) { st[b] = {}; });
+        st.private = { v: 1, wlsel: { "mine:t-0": "other" } };
         Object.keys(from.cards).forEach(function (did) {
           var ovs = {};
           Object.keys(from.cards[did]).forEach(function (u) {
             bags.forEach(function (b) { (st[b][did] = st[b][did] || {})[u] = "pick of " + u; });
+            st.private.wlsel[did + ":" + u] = "pick of " + u;
             var t = ovs[tabOf(u)] = ovs[tabOf(u)] || { hidden: [], cards: {} };
             t.hidden.push(u); t.cards[u] = { sig: "s", title: "title of " + u };
           });
@@ -2664,7 +2668,8 @@ window.__fcPromise = (async function (T) {
         });
         T.S.state = JSON.parse(JSON.stringify(st));
         T.applyUidMoves({});
-        var now = T.S.state, bad = [];
+        var now = T.S.state, bad = [], pins = now.private.wlsel;
+        if (pins["mine:t-0"] !== "other") bad.push("a pin on a dashboard of the user");
         Object.keys(from.cards).forEach(function (did) {
           var want = {}, ovs = (now.dashboards[did] || {}).overrides || {};
           Object.keys(from.cards[did]).forEach(function (u) { var to = from.cards[did][u]; total++; if (to) want[to] = u; if (to !== u) moved++; });
@@ -2672,6 +2677,8 @@ window.__fcPromise = (async function (T) {
             var got = now[b][did] || {};
             if (Object.keys(got).sort().join() !== Object.keys(want).sort().join() || Object.keys(want).some(function (t) { return got[t] !== "pick of " + want[t]; })) bad.push(did + " " + b);
           });
+          var held = Object.keys(pins).filter(function (k) { return k.indexOf(did + ":") === 0; }).map(function (k) { return k.slice(did.length + 1); });
+          if (held.sort().join() !== Object.keys(want).sort().join() || Object.keys(want).some(function (t) { return pins[did + ":" + t] !== "pick of " + want[t]; })) bad.push(did + " pinned lists");
           var hid = [], titles = {};
           Object.keys(ovs).forEach(function (tid) {
             (ovs[tid].hidden || []).forEach(function (u) { hid.push(u); if (tabOf(u) !== tid) bad.push(did + " " + u + " hidden under " + tid); });
