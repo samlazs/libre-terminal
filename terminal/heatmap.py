@@ -141,9 +141,8 @@ def _returns(syms, period):
         if len(ser) < 2:
             out[s] = (None, None, ser[-1][0] if ser else None)
             continue
-        pc = pcs.get(s) if period == "1D" else None
-        if isinstance(pc, (list, tuple)) and len(pc) == 2 and str(pc[0])[:10] == str(ser[-1][0])[:10] and (C.num(pc[1]) or 0) > 0:
-            r = C.banded("daily_return", ser[-1][1] / float(pc[1]) - 1)
+        if period == "1D" and pcs.get(s):
+            r = C.day_return(ser, pcs[s])          # None when the session before has no known close
         else:
             r = C._ret(C.total_return(ser, divs.get(s)) if basis == "total" else ser, period)
         out[s] = (r, C.num(ser[-1][1]), ser[-1][0])
@@ -202,7 +201,10 @@ def heatmap(universe="leaders", period="1D", **_):
                                                           else " · tile size = market cap in USD bn (Yahoo profile), sector = cap-weighted return"),
                "controls": {"period": per, "universe": u}}
         if fig["dropped"]:
-            out["notes"] = ["Left out (no return or market cap right now): " + ", ".join(fig["dropped"])]
+            unsure = [s for s in fig["dropped"] if per == "1D" and rets[s][1] is not None and rets[s][0] is None]
+            other = [s for s in fig["dropped"] if s not in unsure]
+            out["notes"] = [f"Left out ({why}): {', '.join(names_)}" for why, names_ in
+                            (("the close of the session before could not be confirmed", unsure), ("no return or market cap right now", other)) if names_]
         if as_of:
             out["as_of"] = as_of
         else:

@@ -13,6 +13,8 @@ import math
 
 import composite as C
 
+from .prices import missing_before_last
+
 FX_MAJORS = {"USD": None, "EUR": "EURUSD=X", "JPY": "JPY=X", "GBP": "GBPUSD=X", "CHF": "CHF=X", "CAD": "CAD=X", "AUD": "AUDUSD=X", "NZD": "NZDUSD=X"}
 
 OWN_COLOR, USD_COLOR = C.PALETTE[0], C.PALETTE[1]          # two measures, so never the green/red of up and down
@@ -58,6 +60,8 @@ def fx_changes(period="1D"):
     last = len(dates) - 1
     if period == "1D":
         base = last - 1
+        if missing_before_last("EURUSD=X", [(dates[base], None), (dates[last], None)]):
+            raise C.CompositeError(f"No one-day change: Yahoo Finance gives no close for every major between {dates[base]} and {dates[last]}.")
     else:          # the last close at or before the horizon, counted from the last close (as the board does)
         ref = C.horizon_date(dt.date.fromisoformat(dates[last]), period).isoformat()
         base = max(bisect.bisect_right(dates, ref) - 1, 0)

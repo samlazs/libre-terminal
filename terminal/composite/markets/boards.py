@@ -217,9 +217,9 @@ def board(preset="us_equity", symbols=None, **_):
         for label, s in items:
             row = C._quote_row(label, s, hist.get(s) or [], divs.get(s) if basis == "total" else None, prev_closes.get(s))
             if preset == "fx" and not symbols and row.get("price") is not None:
-                _fx_columns(row, s, hist[s])
+                _fx_columns(row, s, hist[s], prev_closes.get(s))
             rows.append(row)
-    out = _quote_output(rows, syms, basis, preset == "global_indices" and not symbols)
+    out = _quote_output(rows, syms, basis, preset == "global_indices" and not symbols, C.no_day_change(hist, syms))
     if preset == "fx" and not symbols:          # no distributions to speak of: say which closes the changes run between
         days = [r["as_of"][:10] for r in rows if r.get("as_of")]
         if days:
@@ -227,10 +227,10 @@ def board(preset="us_equity", symbols=None, **_):
     return out
 
 
-def _quote_output(rows, syms, basis, show_basis=False):
+def _quote_output(rows, syms, basis, show_basis=False, unknown=None):
     out = C._with_convention({"results": C._mark_stale(rows), "sources": [C.yahoo_source(syms)]}, syms, basis)
     _dated(out, [r.get("as_of") for r in rows], "No price history for these symbols right now.")
-    warnings = [C.null_warning(rows), out.get("warning")]
+    warnings = [C.null_warning(rows), out.get("warning"), unknown]
     for row in rows:
         s = row.get("symbol")
         if not s:
@@ -244,9 +244,9 @@ def _quote_output(rows, syms, basis, show_basis=False):
     return out
 
 
-def _fx_columns(row, s, ser):
+def _fx_columns(row, s, ser, prev_close=None):
     """Currencies board: the pair as quoted and the currency against the dollar, each in a column that says so."""
-    last, prev = (Observation(v, "fx", d[:10], series=s) for d, v in (ser[-1], ser[-2]))
+    last, prev = (Observation(v, "fx", d[:10], series=s) for d, v in (ser[-1], (ser[-2][0], C.day_base(ser, prev_close))))
     move = compare(last, prev, "change")["value"]
     row.update(pair_last=row["price"], pair_pct=move / 100 if move is not None else None, pair_ytd=C._ret(ser, "YTD"), usd_pct=None, usd_ytd=None)
     pair = C.fx_pair(s)
@@ -344,20 +344,6 @@ def price_decimals(v) -> int:
     return 2 if a >= 50 else 4 if a >= 1 else 5 if a >= 0.01 else 6
 
 
-def _day_prev(ser, prev_close=None):
-    """Previous close for 1D change: active futures settlement override when dated to ser[-1], else ser[-2]."""
-    if isinstance(prev_close, (list, tuple)) and len(prev_close) == 2:
-        if str(prev_close[0])[:10] == str(ser[-1][0])[:10]:
-            v = C.num(prev_close[1])
-            if v is not None and v > 0:
-                return v
-    elif prev_close is not None:
-        v = C.num(prev_close)
-        if v is not None and v > 0:
-            return v
-    return ser[-2][1]
-
-
 def _quote_windows(symbol, ser):
     """Start offsets for the range and sparkline, counting the last close as day one."""
     if not is_crypto(symbol):
@@ -383,20 +369,20 @@ def _quote_row(label, s, ser, divs=None, prev_close=None):
     "quote" (e.g. USD/JPY)."""
     if len(ser) < 2:
         return {"name": label, "symbol": s, "price": None, "note": "no data"}
-    last, prev = ser[-1][1], C._day_prev(ser, prev_close)
+    last, prev = ser[-1][1], C.day_base(ser, prev_close)          # None: no known close for the session before
     pair = C.fx_pair_label(s)
     year_start, spark_start, note = _quote_windows(s, ser)
     year = [c for _, c in ser[year_start:]]
     lo, hi = min(year), max(year)
     if C.is_yield(s):
-        row = {"name": label, "symbol": s, "price": last, "chg": round((last - prev) * 100, 1), "chg_pct": None,
+        row = {"name": label, "symbol": s, "price": last, "chg": round((last - prev) * 100, 1) if prev is not None else None, "chg_pct": None,
                **{f: C._diff_bp(ser, k) for f, k in HORIZONS}, "spark": [round(c, 6) for _, c in ser[spark_start:]],
                "range52": round((last - lo) / (hi - lo) * 100, 1) if hi > lo else None, "low52": lo, "high52": hi, "as_of": ser[-1][0],
                "_fmt": {"chg": BP_FMT, **{f: BP_FMT for f, _ in HORIZONS}, "spark": {"bp": True}}}
         return row
     inverted = C.currency_view(label, s)
     view = C._invert(ser) if inverted else ser
-    vl, vp = (view[-1][1], view[-2][1]) if inverted else (last, prev)
+    vl, vp = (view[-1][1], 1.0 / prev if prev else None) if inverted else (last, prev)
     vlo, vhi = lo, hi
     if inverted:          # position in the currency's own range, not the market quote's
         vyear = [c for _, c in view[year_start:]]
@@ -404,7 +390,7 @@ def _quote_row(label, s, ser, divs=None, prev_close=None):
     horizon = C.total_return(view, divs) if divs and not inverted else view
     row = {
         "name": label, "symbol": s, "price": last,
-        "chg": None if inverted else last - prev,
+        "chg": None if inverted or prev is None else last - prev,
         "chg_pct": vl / vp - 1 if vp else None,
         **{f: C._ret(horizon, k) for f, k in HORIZONS},
         "spark": [round(c, 8) for _, c in view[spark_start:]],
@@ -470,11 +456,11 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
         # or before the horizon counted from the last bar. Drawn from that close, so the line starts at 0. (Counting from
         # today showed +0.0% for 1D on a weekend.)
         if period == "1D":
-            pc = getattr(hist, "prev_close", {}).get(s)
-            if isinstance(pc, (list, tuple)) and len(pc) == 2 and str(pc[0])[:10] == str(ser[-1][0])[:10] and C.num(pc[1]) and float(pc[1]) > 0 and not C.is_yield(s) and not (labels.get(s) and C.currency_view(name, s)):
-                pts = [(ser[-2][0], float(pc[1])), ser[-1]]
-            else:
-                pts = ser[max(len(ser) - 2, 0):]
+            base = C.day_base(hist[s], getattr(hist, "prev_close", {}).get(s))
+            if base is None:
+                continue                                         # no known close for the session before: named under the chart
+            own = basis == "total" or (labels.get(s) and C.currency_view(name, s))          # a line of its own scale: no close of a quote on it
+            pts = ser[-2:] if own else [(ser[-2][0], base), ser[-1]]
         else:
             ref = C.horizon_date(dt.date.fromisoformat(ser[-1][0][:10]), period).isoformat()
             k = bisect.bisect_right([p[0] for p in ser], ref) - 1
@@ -493,8 +479,9 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
             ys = [round((c / base - 1) * 100, 3) for _, c in pts]
             tr = {"name": f"{name}  {ys[-1]:+.1f}%", "hovertemplate": "%{y:+.2f}%<extra>" + name + "</extra>"}
         data.append(dict({"type": "scatter", "mode": "lines", "x": [d for d, _ in pts], "y": ys, "line": {"width": 2, "color": C.PALETTE[i % len(C.PALETTE)]}}, **tr))
+    unknown = C.no_day_change(hist, syms) if period == "1D" else None
     if not data:
-        raise C.CompositeError("No price history returned for: " + ", ".join(syms))
+        raise C.CompositeError(unknown or "No price history returned for: " + ", ".join(syms))
     lay = C._layout(len(data) > 1)
     lay["yaxis"]["ticksuffix"] = " bp" if all_yields else "%"
     lay["yaxis"]["zeroline"] = True
@@ -505,8 +492,8 @@ def performance(symbols="^GSPC,^NDX,^DJI", period="YTD", preset=None, **_):
     if text:
         lay["annotations"] = [C._note(text.replace("; ", "<br>"))]
     out = {"data": data, "layout": lay}
-    if basis == "mixed":
-        out["warning"] = MIXED_WARNING
+    if basis == "mixed" or unknown:
+        out["warning"] = "; ".join(filter(None, [MIXED_WARNING if basis == "mixed" else None, unknown]))
     return _dated(out, [t["x"][-1] for t in data], "No price history for this choice.")
 
 
@@ -528,21 +515,24 @@ def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
         if C.is_yield(s) and not bp:
             left_out.append(label)                          # a yield change is not a return: keep it out of a return ranking
             continue
-        if bp:
+        pc = getattr(hist, "prev_close", {}).get(s) if period == "1D" else None
+        if period == "1D" and C.day_base(ser, pc) is None:
+            r = None
+        elif bp:
             r = C._diff_bp(ser, period)
         else:   # a USD/XXX row ranks the foreign currency's own move (inverted quote); every return is in percent
             inv = C.currency_view(label, s)
-            pc = getattr(hist, "prev_close", {}).get(s) if period == "1D" and not inv else None
-            if isinstance(pc, (list, tuple)) and len(pc) == 2 and len(ser) >= 2 and str(pc[0])[:10] == str(ser[-1][0])[:10] and C.num(pc[1]) and float(pc[1]) > 0:
-                r = C.banded("daily_return", ser[-1][1] / float(pc[1]) - 1)
+            if pc and not inv:
+                r = C.day_return(ser, pc)
             else:
                 r = C._ret(C._invert(ser) if inv else C.total_return(ser, divs.get(s)) if basis == "total" else ser, period)
             r = None if r is None else r * 100
         if r is not None:
             vals.append((_series_label(label, s, basis), r))
             last_bars.append(ser[-1][0])
+    unknown = C.no_day_change(hist, [s for _, s in items]) if period == "1D" else None
     if not vals:
-        raise C.CompositeError("No price history returned.")
+        raise C.CompositeError(unknown or "No price history returned.")
     vals.sort(key=lambda x: x[1])
     unit = " bp" if bp else "%"
     lay = C._layout(False, hovermode="closest")
@@ -573,8 +563,8 @@ def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
         "text": [fmt(v[1]) for v in vals], "textposition": where, "textfont": {"color": C.INK["text2"], "size": 11}, "cliponaxis": False,
         "hovertemplate": "%{y}: %{x:+.2f}" + unit + "<extra></extra>",
     }], "layout": lay, "as_of": C.newest_date(last_bars)}
-    if basis == "mixed":
-        out["warning"] = MIXED_WARNING
+    if basis == "mixed" or unknown:
+        out["warning"] = "; ".join(filter(None, [MIXED_WARNING if basis == "mixed" else None, unknown]))
     return out
 
 
@@ -590,9 +580,13 @@ def style_box(period="1D", **_):
 
     def ret(s):
         ser = hist.get(s) or []
+        if period == "1D" and C.day_base(ser, getattr(hist, "prev_close", {}).get(s)) is None:
+            return None
         return C._ret(C.total_return(ser, divs.get(s)) if basis == "total" else ser, period)
+    unknown = C.no_day_change(hist, syms) if period == "1D" else None
     rows = [{"size": size, "value": ret(v), "core": ret(c), "growth": ret(g)} for size, (v, c, g) in STYLE_BOX]
-    return _dated(C._with_convention({"results": rows}, syms, basis, short=True), _last_bars(hist, syms), "No price history for the Russell funds right now.")
+    out = C._with_convention({"results": rows, **({"warning": unknown} if unknown else {})}, syms, basis, short=True)
+    return _dated(out, _last_bars(hist, syms), "No price history for the Russell funds right now.")
 
 
 BOARD_LABELS = {s: label for _, secs in BOARDS.values() for _, items in secs for label, s in items}
@@ -617,7 +611,7 @@ def watchlist(symbols=None, list=None, **_):  # noqa: A002
         row = C._quote_row(C.fx_pair_label(s) or m.get("name") or BOARD_LABELS.get(s) or s, s, hist.get(s) or [], divs.get(s) if basis == "total" else None, prev_closes.get(s))
         row["currency"] = m.get("currency")
         rows.append(row)
-    return _quote_output(rows, syms, basis)
+    return _quote_output(rows, syms, basis, unknown=C.no_day_change(hist, syms))
 
 
 # ---------------------------------------------------------------- currency cross matrix (Bloomberg FXC)
@@ -655,7 +649,8 @@ def fx_matrix(**_):
                     row["_fmt"][c] = {"decimalPlaces": 2 if a >= 100 else 4 if a >= 0.1 else 6}
         if r != "USD":
             ser = usd[r]
-            row["chg_1d"] = ser[-1][1] / ser[-2][1] - 1
+            known = C.day_base(ser, getattr(hist, "prev_close", {}).get(FX_MATRIX_PAIRS[r])) is not None
+            row["chg_1d"] = ser[-1][1] / ser[-2][1] - 1 if known else None
             row["ytd"] = C._ret(ser, "YTD")
             row["as_of"] = ser[-1][0]
         rows.append(row)

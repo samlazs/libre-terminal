@@ -32,21 +32,6 @@ check(S.resolve("2026-12-18T21:30:00Z") == "2026-12-21" and S.resolve("2026-12-1
       and S.resolve("2020-01-01") is None and S.resolve("2026-12-18T99:00:00Z") is None, "a story's time names the session it was published in")
 check(D.listed("bbd.b", "TO") == "BBD-B.TO" and D.listed("RY.TO", "TO") == "RY.TO" and D.listed("aapl") == "AAPL", "Canada (TMX) tickers")
 
-# ---- a session missing from Yahoo's daily prices: its close is the previous close of the live quote (NVDA, 2026-12-23: -1.8% over two days was +3.3% on the day)
-quote = {"NVDA": {"timestamp": [int(at(2026, 12, 23, 18).timestamp())], "chartPreviousClose": 134.93}, "OLD": {"timestamp": [int(at(2026, 12, 21, 18).timestamp())], "chartPreviousClose": 9.0},
-         "HOL": {"timestamp": [int(at(2026, 12, 23, 18).timestamp())], "chartPreviousClose": 50.0}, "BAD": {"timestamp": [], "chartPreviousClose": None}}
-gap = lambda c: [("2026-12-18", c), ("2026-12-21", c), ("2026-12-23", 139.36)]  # noqa: E731
-with patch.object(C, "fetch", return_value=quote) as asked:
-    C._cache.clear()
-    got = D.mended({"NVDA": gap(141.44), "OLD": gap(10.0), "HOL": gap(50.0), "BAD": gap(8.0), "AAPL": [("2026-12-22", 1.0), ("2026-12-23", 2.0)], "ONE": [("2026-12-23", 1.0)]})
-    check(got["NVDA"] == [("2026-12-18", 141.44), ("2026-12-21", 141.44), ("2026-12-22", 134.93), ("2026-12-23", 139.36)], f"the missing session is put back: {got['NVDA']}")
-    check(len(got["OLD"]) == len(got["HOL"]) == len(got["BAD"]) == 3, "a quote of another day, a holiday (the same close) and no quote change nothing")
-    check(asked.call_count == 1 and "AAPL" not in asked.call_args[0][0] and "ONE" not in asked.call_args[0][0], "one question, for the symbols with a gap only")
-with patch.object(C, "fetch", side_effect=C.CompositeError("down")):
-    C._cache.clear()
-    check(D.mended({"NVDA": gap(141.44)})["NVDA"] == gap(141.44), "without the quote the change says since when it counts")
-C._cache.clear()
-
 # ---- the table and the chart
 today = dt.datetime.now(UTC).date()
 weekdays = [d for d in (today - dt.timedelta(days=i) for i in range(110, 0, -1)) if d.weekday() < 5]

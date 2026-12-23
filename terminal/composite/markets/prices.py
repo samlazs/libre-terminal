@@ -11,12 +11,14 @@ import time
 import urllib.parse
 
 import composite as C
+import day_close
 from ..core.cache import REFRESH_SINCE
 
 # ---------------------------------------------------------------- price history
 class PriceHistory(dict):
     """{symbol: [(iso_date, close), ...]} (closes adjusted for splits only), plus .divs = {symbol: {iso_date: cash
-    distribution}} on ex-dates as Yahoo reports them, and .prev_close = {symbol: (iso_date, prev_close)}."""
+    distribution}} on ex-dates as Yahoo reports them, and .prev_close = {symbol: (iso_date, prev_close)}: the close the last bar's
+    change counts from where it is not the bar before; None when the session before has no known close (day_base)."""
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
@@ -74,6 +76,76 @@ def _fetch_futures_prev(symbols):
         return {sym: val for sym, val in ex.map(one, futs) if val is not None}
 
 
+def missing_before_last(symbol, ser):
+    """Whether a day the symbol should have traded lies between its last two bars: a holiday, or a session without a close."""
+    if len(ser) < 2 or ser[-1][0] == ser[-2][0]:
+        return False
+    a, b = dt.date.fromisoformat(ser[-2][0]), dt.date.fromisoformat(ser[-1][0])
+    between = [a + dt.timedelta(days=i) for i in range(1, (b - a).days)]
+    if is_crypto(symbol):
+        return bool(between)
+    if C.fx_pair(symbol):                      # currencies stop on two days of the year only
+        between = [d for d in between if (d.month, d.day) not in ((12, 25), (1, 1))]
+    return any(d.weekday() < 5 for d in between)
+
+
+_GAP_CHECKED = C.LRUSet()                  # (symbol, day before, last day) whose quote counts from that day before: a holiday lies between
+
+
+def unknown_day_base(closes, divs=None):
+    """{symbol: (last day, None)} for the symbols whose last change would run over a session without a close.
+
+    The data service puts such a close back where it can (day_close). What still has a gap is a holiday when the quote counts from the
+    close there is: one request for up to 20 symbols, once per gap. Otherwise, and without an answer, the day's change is not known."""
+    gaps = [s for s, ser in closes.items() if missing_before_last(s, ser)]
+    ask = [s for s in gaps if not is_crypto(s) and not C.fx_pair(s) and (s, closes[s][-2][0], closes[s][-1][0]) not in _GAP_CHECKED]
+    quotes = {}
+    for i in range(0, len(ask), 20):
+        try:
+            quotes.update(C.fetch("https://query1.finance.yahoo.com/v8/finance/spark?symbols=" + urllib.parse.quote(",".join(ask[i:i + 20])) + "&range=1d&interval=1d",
+                                  provider="yahoo_chart", parse="json", timeout=8) or {})
+        except C.CompositeError as e:
+            C.partial_from(e, "Yahoo Finance quotes (previous close)")
+    for s in ask:
+        (before, base), (last, _) = closes[s][-2], closes[s][-1]
+        if day_close.counts_from(s, quotes.get(s), last, closes[s][-1][1], base, ((divs or {}).get(s) or {}).get(last) or 0):
+            _GAP_CHECKED.add((s, before, last))
+    return {s: (closes[s][-1][0], None) for s in gaps if (s, closes[s][-2][0], closes[s][-1][0]) not in _GAP_CHECKED}
+
+
+def day_base(ser, prev_close=None):
+    """The close the last bar's one-day change counts from: the session before it, else None (never an older one)."""
+    if len(ser) < 2:
+        return None
+    if isinstance(prev_close, (list, tuple)) and len(prev_close) == 2 and str(prev_close[0])[:10] == str(ser[-1][0])[:10]:
+        return C.num(prev_close[1]) if (C.num(prev_close[1]) or 0) > 0 else None
+    return ser[-2][1]
+
+
+def day_return(ser, prev_close=None):
+    """The last bar's one-day price change as a fraction, or None (day_base)."""
+    base, last = day_base(ser, prev_close), C.num(ser[-1][1]) if ser else None
+    return C.banded("daily_return", last / base - 1) if base and last is not None else None
+
+
+def _gaps_named(out, interval):
+    if interval == "1d":
+        out.prev_close.update(C.unknown_day_base({s: ser for s, ser in out.items() if s not in out.prev_close}, out.divs))
+    return out
+
+
+def no_day_change(hist, syms):
+    """Why some of the symbols show no one-day change, in plain words; None when all have one."""
+    pcs, lost = getattr(hist, "prev_close", {}), {}
+    for s in syms:
+        ser, pc = hist.get(s) or [], pcs.get(s)
+        if len(ser) > 1 and pc and C.day_base(ser, pc) is None:
+            lost.setdefault((ser[-1][0], ser[-2][0]), []).append(C.fx_pair_label(s) or s)
+    text = [f"No 1D change for {', '.join(names[:6])}{f' and {len(names) - 6} more' if len(names) > 6 else ''}: the close before {last} could not be confirmed (Yahoo Finance's last one is of {before})"
+            for (last, before), names in lost.items()]
+    return "; ".join(text) or None
+
+
 def _fetch_history(symbols, start, interval, _retry=True):
     try:
         rows = C.api(C.V5, "equity/price/historical", _timeout=25, symbol=",".join(symbols), provider="yfinance", start_date=start, interval=interval)
@@ -83,12 +155,12 @@ def _fetch_history(symbols, start, interval, _retry=True):
         # Yahoo sometimes answers a multi-ticker request with nothing (throttling, or one bad ticker): go one by one.
         if len(symbols) == 1:
             time.sleep(0.8)
-            return C._fetch_history(symbols, start, interval, _retry=False)
+            return _gaps_named(C._fetch_history(symbols, start, interval, _retry=False), interval)
         out = C.PriceHistory()
         with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
             for part in ex.map(lambda s: C._fetch_history([s], start, interval, _retry=False), symbols):
                 out.merge(part)
-        return out
+        return _gaps_named(out, interval)
     out = C.PriceHistory({s: [] for s in symbols})
     single = symbols[0] if len(symbols) == 1 else None
     for r in rows or []:
@@ -114,7 +186,7 @@ def _fetch_history(symbols, start, interval, _retry=True):
         need_pc = [s for s in out if out[s] and s.upper().endswith("=F") and s not in out.prev_close]
         if need_pc:
             out.prev_close.update(C._fetch_futures_prev(need_pc))
-    return out
+    return _gaps_named(out, interval) if _retry else out
 
 
 HIST_TTL = 300
@@ -141,6 +213,8 @@ def _sym_hist_load(sym, interval):
     try:
         saved = json.loads(C._sym_hist_path(sym).read_text(encoding="utf-8"))
         if isinstance(saved, dict) and saved.get("rows") and saved.get("start") and saved.get("t"):
+            if not saved.get("v") and not saved.get("pc") and missing_before_last(sym, saved["rows"]):
+                saved["pc"] = [saved["rows"][-1][0], None]          # saved before gaps were checked
             with C._guard:
                 C._cache[("hsym", sym, interval)] = (C._mono(saved["t"]), saved)
             return saved
@@ -152,8 +226,8 @@ def _sym_hist_load(sym, interval):
 def _sym_hist_pc(sym, interval):
     entry = C._sym_hist_load(sym, interval)
     pc = entry.get("pc") if isinstance(entry, dict) else None
-    if isinstance(pc, (list, tuple)) and len(pc) == 2 and C.num(pc[1]) is not None:
-        return (str(pc[0])[:10], float(pc[1]))
+    if isinstance(pc, (list, tuple)) and len(pc) == 2:
+        return (str(pc[0])[:10], C.num(pc[1]))
     return None
 
 
@@ -185,11 +259,13 @@ def _sym_hist_save(sym, interval, start_iso, rows, divs, now=None, prev_close=No
             merged_divs = {d: float(v) for d, v in (divs or {}).items()}
             merged_start = start_iso
         pc_entry = None
-        if isinstance(prev_close, (list, tuple)) and len(prev_close) == 2 and C.num(prev_close[1]) is not None:
-            pc_entry = [str(prev_close[0])[:10], float(prev_close[1])]
-        elif isinstance(old, dict) and isinstance(old.get("pc"), list) and len(old["pc"]) == 2 and merged_rows and old["pc"][0] == merged_rows[-1][0]:
-            pc_entry = old["pc"]
-        entry = {"t": ts, "start": merged_start, "rows": merged_rows, "divs": merged_divs}
+        had = old.get("pc") if isinstance(old, dict) else None
+        had = had if isinstance(had, list) and len(had) == 2 and C.num(had[1]) is not None and merged_rows and had[0] == merged_rows[-1][0] else None
+        if had and not (isinstance(prev_close, (list, tuple)) and len(prev_close) == 2 and C.num(prev_close[1]) is not None):
+            pc_entry = had                      # a future's settlement read during the session outlives it
+        elif isinstance(prev_close, (list, tuple)) and len(prev_close) == 2:
+            pc_entry = [str(prev_close[0])[:10], C.num(prev_close[1])]
+        entry = {"v": 2, "t": ts, "start": merged_start, "rows": merged_rows, "divs": merged_divs}
         if pc_entry is not None:
             entry["pc"] = pc_entry
         with C._guard:
@@ -303,7 +379,7 @@ def history(symbols, start: dt.date, interval="1d"):
                     if fdivs.get(s):
                         out.divs[s] = fdivs[s]
                     C._sym_hist_save(s, interval, start_iso, rows, fdivs.get(s), prev_close=fpc.get(s))
-                    pc = fpc.get(s) or C._sym_hist_pc(s, interval)
+                    pc = C._sym_hist_pc(s, interval) or fpc.get(s)
                     if pc and pc[0] == rows[-1][0]:
                         out.prev_close[s] = pc
                 elif s in fallback:

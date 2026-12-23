@@ -9,32 +9,19 @@ the same day, which is all these cards say; none of them names a cause.
 import bisect
 import datetime as dt
 import re
-import urllib.parse
 from zoneinfo import ZoneInfo
 
 import composite as C
 import news
 import news_story
 from composite.equity import sec_events
+from day_close import EXCHANGES, since
 
 SESSIONS = 60
 USUAL = 20                       # sessions before a day that say what a usual move and volume are
 UNUSUAL = 2.0                    # a move this many times the usual one is marked
 PRESS_DAYS = 7                   # how far back the company feeds and one search reach: before it a day has no count, not zero
 NEXT = "next"
-# Yahoo suffix: (time zone, regular close, home index). Early closes (24 December...) are not known here.
-EXCHANGES = {
-    "": ("America/New_York", "16:00", "^GSPC", "S&P 500"), "TO": ("America/Toronto", "16:00", "^GSPTSE", "S&P/TSX"), "V": ("America/Toronto", "16:00", "^GSPTSE", "S&P/TSX"),
-    "L": ("Europe/London", "16:35", "^FTSE", "FTSE 100"), "DE": ("Europe/Berlin", "17:35", "^GDAXI", "DAX"), "F": ("Europe/Berlin", "20:00", "^GDAXI", "DAX"),
-    "PA": ("Europe/Paris", "17:35", "^FCHI", "CAC 40"), "AS": ("Europe/Amsterdam", "17:35", "^AEX", "AEX"), "BR": ("Europe/Brussels", "17:35", "^BFX", "BEL 20"),
-    "MI": ("Europe/Rome", "17:35", "FTSEMIB.MI", "FTSE MIB"), "MC": ("Europe/Madrid", "17:35", "^IBEX", "IBEX 35"), "SW": ("Europe/Zurich", "17:30", "^SSMI", "SMI"),
-    "ST": ("Europe/Stockholm", "17:30", "^OMX", "OMX Stockholm 30"), "CO": ("Europe/Copenhagen", "17:00", "^OMXC25", "OMX Copenhagen 25"), "HE": ("Europe/Helsinki", "18:30", "^OMXH25", "OMX Helsinki 25"),
-    "OL": ("Europe/Oslo", "16:25", "OSEBX.OL", "Oslo Børs"), "VI": ("Europe/Vienna", "17:35", "^ATX", "ATX"), "LS": ("Europe/Lisbon", "16:35", "PSI20.LS", "PSI"),
-    "T": ("Asia/Tokyo", "15:30", "^N225", "Nikkei 225"), "HK": ("Asia/Hong_Kong", "16:10", "^HSI", "Hang Seng"), "KS": ("Asia/Seoul", "15:30", "^KS11", "KOSPI"), "KQ": ("Asia/Seoul", "15:30", "^KQ11", "KOSDAQ"),
-    "TW": ("Asia/Taipei", "13:30", "^TWII", "TAIEX"), "SS": ("Asia/Shanghai", "15:00", "000001.SS", "Shanghai Composite"), "SZ": ("Asia/Shanghai", "15:00", "399001.SZ", "Shenzhen Component"),
-    "NS": ("Asia/Kolkata", "15:30", "^NSEI", "Nifty 50"), "BO": ("Asia/Kolkata", "15:30", "^BSESN", "Sensex"), "AX": ("Australia/Sydney", "16:10", "^AXJO", "S&P/ASX 200"),
-    "SI": ("Asia/Singapore", "17:16", "^STI", "Straits Times"), "SA": ("America/Sao_Paulo", "18:00", "^BVSP", "Bovespa"), "MX": ("America/Mexico_City", "15:00", "^MXX", "IPC Mexico"),
-}
 FORMS = {"10-K": "Annual report", "10-Q": "Quarterly report", "20-F": "Annual report of a foreign company", "40-F": "Annual report of a Canadian company", "6-K": "Report of a foreign company",
          "SCHEDULE 13D": "Holder of more than 5% reports", "SC 13D": "Holder of more than 5% reports", "S-1": "Registration of new shares", "S-4": "Registration for a merger", "425": "Merger communication",
          "SC TO-T": "Tender offer", "SC 14D9": "Reply to a tender offer", "NT 10-K": "Annual report will be late", "NT 10-Q": "Quarterly report will be late"}
@@ -151,43 +138,8 @@ def filed(sym, subj):
         return []
 
 
-def since(before, day):
-    """The day of the close before, when a weekday lies between the two: a holiday, or a session Yahoo gives no price for. The change then covers both."""
-    a, b = dt.date.fromisoformat(before), dt.date.fromisoformat(day)
-    return before if any((a + dt.timedelta(days=i)).weekday() < 5 for i in range(1, (b - a).days)) else None
-
-
-def mended(closes):
-    """{symbol: [(day, close)]} with the session before the last one put back where Yahoo's daily prices miss it (some mornings they
-    do, for every U.S. and Canadian symbol). Its close is the previous close of the same symbol's quote; one request for the symbols with a gap."""
-    gaps = sorted(s for s, ser in closes.items() if len(ser) > 1 and since(ser[-2][0], ser[-1][0]) and not s.upper().endswith("=F"))[:20]
-    if not gaps:
-        return closes
-
-    def run():
-        return C.fetch(f"https://query1.finance.yahoo.com/v8/finance/spark?symbols={urllib.parse.quote(','.join(gaps))}&range=1d&interval=1d", provider="yahoo_chart", parse="json", timeout=8)
-    try:
-        quotes = C.cached(("news_prev_close", ",".join(gaps)), 300, run)
-    except C.CompositeError:
-        return closes                              # the change then says since when it counts
-    out = dict(closes)
-    for s in gaps:
-        ser, q = closes[s], quotes.get(s) or {}
-        prev, stamps = C.num(q.get("chartPreviousClose")), q.get("timestamp") or []
-        if not prev or not stamps or dt.datetime.fromtimestamp(stamps[-1], dt.timezone.utc).date().isoformat() != ser[-1][0]:
-            continue
-        if abs(prev / ser[-2][1] - 1) > 1e-5:      # the same close: a holiday, nothing is missing
-            day = dt.date.fromisoformat(ser[-1][0]) - dt.timedelta(days=1)
-            while day.weekday() > 4:
-                day -= dt.timedelta(days=1)
-            out[s] = [*ser[:-1], (day.isoformat(), prev), ser[-1]]
-    return out
-
-
 def _bars(sym):
-    bars = C._ohlc(sym, (dt.date.today() - dt.timedelta(days=150)).isoformat(), "1d")
-    whole = mended({sym: [(b[0], b[4]) for b in bars]})[sym]
-    return bars if len(whole) == len(bars) else [*bars[:-1], [whole[-2][0], None, None, None, whole[-2][1], None, None], bars[-1]]
+    return C._ohlc(sym, (dt.date.today() - dt.timedelta(days=150)).isoformat(), "1d")
 
 
 def _session(it, sessions):
@@ -204,7 +156,7 @@ def days(sym):
     index = {}
     if where:
         try:
-            ser = mended({where[2]: C.history([where[2]], dt.date.today() - dt.timedelta(days=150)).get(where[2]) or []})[where[2]]
+            ser = C.history([where[2]], dt.date.today() - dt.timedelta(days=150)).get(where[2]) or []
             index = {(a[0], b[0]): b[1] / a[1] - 1 for a, b in zip(ser, ser[1:], strict=False) if a[1]}
         except C.CompositeError as e:
             C.partial_from(e, where[3])
