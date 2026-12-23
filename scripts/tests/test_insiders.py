@@ -304,10 +304,30 @@ def test_notices():
     a, trust = rows[0], rows[3]
     check((a["trade_date"], a["shares"], a["value_usd"], a["price"], a["kind"], a["owner_cik"], a["_text"]["insider"]) == ("2026-12-21", -700, -35_000, 50.0, "Planned sale", "0000000001", "Ann Chief"), f"in the columns of the card ({a})")
     check(trust["owner_cik"] is None and trust["_fmt"] == {"insider": {"renderFn": None}} and trust["_text"]["insider"] == "Smith Family Trust", f"no click without a number ({trust})")
-    check(out["notes"][0] == "1 notice of the last 90 days has no sale on a Form 4 yet: Ann Chief (2026-12-21)." and "One could not be read." in out["notes"] and out["as_of"] == "2026-12-21", f"what is still to come is named ({out['notes']})")
-    check([r["filing_date"] for r in one["results"]] == ["2026-12-21", "2026-12-10"], "one person's notices")
+    check(out["notes"][0] == "1 notice of the last 10 days has no sale on a Form 4 yet: Ann Chief (2026-12-21)." and "One could not be read." in out["notes"] and out["as_of"] == "2026-12-21", f"what is still to come is named ({out['notes']})")
+    check([r["filing_date"] for r in one["results"]] == ["2026-12-21", "2026-12-10"] and "a trust is listed under Everyone" in one["notes"][0], f"one person's notices, and where a trust's are ({one['notes']})")
     check({r["followed"] for r in blind["results"]} == {"Sale reported", None}, "with filings unread, a missing sale is not claimed")
     check(none["results"] == [] and "No Form 144 notice" in none["as_of_na"], "none: a reason")
+
+
+def test_followed():
+    """How much of a notice was sold: each sale counts once, for the notice it came under."""
+    sale = lambda day, n, price=50.0, cik="1", also=(): {"trade_date": day, "filing_date": day, "kind": "Sale", "shares": -n, "price": price, "owner_cik": cik, "also": list(also)}  # noqa: E731
+    note = lambda filed, n, sale=None, price=50.0, cik="1": (cik, {"filing_date": filed, "sale_date": sale or filed, "shares": n, "price": price})  # noqa: E731
+
+    def said(notes, *sales, filed="2026-12-20", **more):
+        return insiders._followed({"today": "2026-12-22", "unread": 0, "back": "2025-12-22", "rows": list(sales), "owners": {"1": {"filed": filed}, "2": {"filed": filed}}, **more}, notes)
+    check(said([note("2026-09-10", 1000), note("2026-09-01", 500_000)], sale("2026-09-10", 1000)) == ["Sale reported", "No sale reported"], "a sale under a later notice does not settle an earlier, larger one")
+    check(said([note("2026-09-02", 5_000_000)], sale("2026-09-03", 3_000_000), sale("2026-10-01", 651_740)) == ["Part sold: 3,651,740"], "fewer shares than announced: how many")
+    check(said([note("2026-09-10", 100), note("2026-09-01", 1000)], sale("2026-09-10", 1100)) == ["Sale reported", "Sale reported"], "what exceeds the later notice counts for the earlier one")
+    check(said([note("2026-09-11", 20), note("2026-09-10", 10)], sale("2026-09-10", 10), sale("2026-09-11", 20)) == ["Sale reported"] * 2, "notices on two days running")
+    check(said([note("2026-09-10", 60), note("2026-09-10", 40)], sale("2026-09-10", 50)) == ["Part sold: 50"] * 2, "two lines of one day are one intention")
+    check(said([note("2026-11-12", 10, "2026-11-11")], sale("2026-11-11", 10)) == ["Sale reported"] and said([note("2026-09-01", 10)], sale("2026-12-10", 10)) == ["No sale reported"], "notice a day late; a sale after 90 days")
+    check(said([note("2026-06-22", 10)], filed="2026-05-14") == ["No Form 4 since"], "who files no more may have sold: not 'no sale'")
+    check(said([note("2026-12-21", 10)], filed="2026-05-14") == ["None yet"] and said([note("2026-12-01", 10)]) == ["No sale reported"], "yet: while a Form 4 can still be on its way")
+    check(said([note("2026-06-22", 10, price=500.0)], sale("2026-06-22", 5)) == ["Sale reported"], "a split between the two counts: no comparison")
+    check(said([note("2026-06-22", 10)], sale("2026-06-22", 5), unread=3) == ["Sale reported"] and said([note("2026-06-22", 10)], unread=3) == [None] == said([note("2026-06-22", 10)], back="2026-08-01"), "filings unread: no amount, no missing sale")
+    check(said([note("2026-06-22", 10, cik=None), note("2026-06-22", 10, cik="2")], sale("2026-06-22", 10, also=["2"])) == [None, "Sale reported"], "a seller nobody knows; a sale another person reports too")
 
 
 def test_flow():
@@ -435,6 +455,7 @@ if __name__ == "__main__":
         test_dates()
         test_quiet()
         test_notices()
+        test_followed()
         test_flow()
         test_accounts()
         test_reasons()
