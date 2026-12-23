@@ -422,6 +422,16 @@ check(round(owing({"senior": 2757.79}, [(n.replace("Revolving lines of credit", 
 textron = [("Total assets", TOTAL, 16856), ("Liabilities", "", None), ("Total liabilities", OWES, 9869), ("Total shareholders' equity", EQUITY, 6987), ("Manufacturing group", "", None), ("Liabilities", "", None), ("Current portion of long-term debt", "", 357), ("Accounts payable", "", 1023),
            ("Other current liabilities", "", 2998), ("Total current liabilities", "", 4378), ("Other liabilities", "", 1904), ("Long-term debt", "", 3169), ("Debt", "", 3526), ("Total liabilities", OWES, 9451), ("Finance group", "", None), ("Liabilities", "", None), ("Other liabilities", "", 70), ("Debt", "", 348), ("Total liabilities", OWES, 418)]
 check(owing({}, textron)[0] == 3874, "Textron 2023: 3,526 of its manufacturing group, once, and 348 of its finance group")
+gatx = [("Total assets", TOTAL, 10072.0), ("Accounts Payable and Accrued Expenses", "", 202.2), ("Debt", "", None), ("Commercial paper and borrowings under bank credit facilities", "", 17.3), ("Recourse", "", 6431.5), ("Debt, Long-term and Short-term, Combined Amount", "", 6448.8),
+        ("Operating Lease, Liability", "", 257.9), ("Deferred Income Taxes", "", 1031.5), ("Other Liabilities", "", 102.0), ("Total liabilities", OWES, 8042.4)]
+check(L.debt_on_face([(n, v) for n, _, v in gatx])[0] == 6448.8, "GATX 2022: what makes the sum of its debt is debt, also 6,431.5 named Recourse")
+humana = [("Total assets", TOTAL, 25413), ("Benefits payable", "", 4862), ("Trade accounts payable and accrued expenses", "", 3067), ("Book overdraft", "us-gaap_OtherShortTermBorrowings", 171), ("Unearned revenues", "", 283), ("Short-term debt", "us-gaap_ShortTermBorrowings", 1694),
+          ("Total current liabilities", "", 10077), ("Long-term debt", "us-gaap_LongTermDebtNoncurrent", 4375), ("Future policy benefits payable", "", 219), ("Other long-term liabilities", "", 581), ("Total liabilities", OWES, 15252)]
+check(owing({"short": 1694, "later": 4375}, humana, DUE)[0] == 6069, "Humana 2018: a book overdraft is no debt")
+parts = lambda a, b: [("Machinery, Energy & Transportation", "", a), ("Financial Products", "", b)]
+older = [("Total assets", TOTAL, 78453), ("Short-term borrowings:", "", None), *parts(5, 5161), ("Accounts payable", "", 5957), ("Other current liabilities", "", 9288), ("Long-term debt due within one year:", "", None), *parts(16, 6194), ("Total current liabilities", "", 26621),
+         ("Long-term debt due after one year:", "", None), *parts(9141, 17140), ("Liability for postemployment benefits", "", 6599), ("Other liabilities", "", 4323), ("Total liabilities", OWES, 63824)]
+check(owing({"short": 5166, "later": 26281}, older, DUE)[0] == 37657, "Caterpillar 2019: 5,166 + 6,210 + 26,281, the parts under each heading")
 check("could not be told" in L.Filed.debt(book(("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(rev=4), None, {}), pages={("2026-02-13", "balance"): {"columns": [(0, "2025-12-31")], "rows": [["Total assets", TOTAL, [44336 * M]], ["Term notes", "", [10647 * M]], ["Total liabilities", OWES, [25072 * M]]]}}), "2025-12-31")[2],
       "Paccar: its balance sheet does name debt")
 
