@@ -141,9 +141,6 @@ def router(data):
     def answer(url):
         u = urllib.parse.urlparse(url)
         q = dict(urllib.parse.parse_qsl(u.query))
-        if u.path.endswith("/equity/fundamental/metrics"):
-            ccy = CCY.get(q.get("symbol"))
-            return {"results": [{"symbol": q.get("symbol"), "currency": ccy}]} if ccy else "http404"
         st = u.path.rsplit("/", 1)[-1]
         got = data.get((st, q.get("provider"), q.get("symbol"), q.get("period")))
         return got if got is not None else "http404"
@@ -162,7 +159,7 @@ def run(params, data=None):
     C._cache.clear()
     for f in disk_files():
         (C.CACHE_DIR / f).unlink()
-    with no_retry_delays(), serve({r"/equity/fundamental/": router(DATA if data is None else data)}) as rec:
+    with no_retry_delays(), patch.object(F, "yahoo_currencies", lambda sym: {"": CCY[sym]} if sym in CCY else {}), serve({r"/equity/fundamental/": router(DATA if data is None else data)}) as rec:
         out = C.dispatch("financials", dict(params))
     SAVED[:] = disk_files()
     return out, rec

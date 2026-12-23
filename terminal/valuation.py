@@ -477,9 +477,10 @@ def _num(r, *keys):
     return None
 
 
-def yahoo_figures(sym, rate=1.0):
-    """The same figures from Yahoo annual statements, each counted from 90 days after the fiscal year end; amounts x rate."""
-    inc, bal = _yahoo(sym, "income"), _yahoo(sym, "balance")
+def yahoo_figures(sym, rate=1.0, skip=()):
+    """The same figures from Yahoo annual statements, each counted from 90 days after the fiscal year end; amounts x rate. skip: the
+    year ends reported in another currency."""
+    inc, bal = ([r for r in _yahoo(sym, kind) if str(r.get("period_ending"))[:10] not in skip] for kind in ("income", "balance"))
     if not inc and not bal:
         raise C.CompositeError(f"Yahoo Finance has no annual statements for {sym}.")
     out = {k: [] for k in ("net_income", "operating_income", "da", "ebitda", "equity", "debt", "cash", "shares", "revenue")}
@@ -531,7 +532,9 @@ def _adr_scale(yfigs, prof, px_ccy, last_px):
 
 
 def _yahoo_pack(sym, px_ccy, prof=None, last_px=None):
-    fin_ccy = (C._first("equity/fundamental/metrics", sym, provider="yfinance") or {}).get("currency")
+    from composite.equity.financials import yahoo_currencies    # imported late: composite imports this module
+    named = yahoo_currencies(sym)
+    fin_ccy = named.get("")
     rate, conv = 1.0, ""
     if fin_ccy and px_ccy and fin_ccy != px_ccy:
         r = C._usd_rates({fin_ccy, px_ccy})
@@ -539,7 +542,7 @@ def _yahoo_pack(sym, px_ccy, prof=None, last_px=None):
             raise C.CompositeError(f"{sym} reports in {fin_ccy} and trades in {px_ccy}; no exchange rate answered, so no multiple is computed.")
         rate = r[fin_ccy] / r[px_ccy]
         conv = f"; {fin_ccy} figures converted to {px_ccy} at today's rate"
-    yfigs = yahoo_figures(sym, rate)
+    yfigs = yahoo_figures(sym, rate, {d for d, c in named.items() if c != fin_ccy})
     scale = _adr_scale(yfigs, prof, px_ccy, last_px)
     if scale != 1.0:
         yfigs["shares"] = [(e, v * scale, a) for e, v, a in yfigs["shares"]]

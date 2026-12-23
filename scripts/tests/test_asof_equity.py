@@ -14,6 +14,7 @@ import multpl
 import news
 import valuation as v
 from composite.core import contract as K
+from composite.equity import financials as F
 from composite.equity import lookup as _lookup
 
 _lookup.PREFETCH_ESTIMATES = False
@@ -143,7 +144,7 @@ finally:
         setattr(C, n, f)
 
 # ---------------------------------------------------------------- valuation_bands (the newest close the bands were drawn to)
-saved_v = v.sec_figures, v._profile, C.history, v._yahoo, C._first, C.comps
+saved_v = v.sec_figures, v._profile, C.history, v._yahoo, F.yahoo_currencies, C.comps
 try:
     C.comps = lambda symbol, **_: {"results": []}          # no peers: the line of the company alone
     CLOSES = {}
@@ -155,7 +156,7 @@ try:
     check_as_of("valuation_bands", C.dispatch("valuation_bands", {"symbol": "AAPL", "measure": "pe"}), "2026-11-24", "AAPL (SEC figures): last close 2026-11-24")
     covered("valuation_bands", "us", C.dispatch("valuation_bands", {"symbol": "AAPL", "measure": "pe"}))
     # non-U.S.: Yahoo annual statements in the trading currency
-    C._first = lambda path, sym, **kw: {"currency": "EUR"}
+    F.yahoo_currencies = lambda sym: {"": "EUR"}
     v._yahoo = lambda sym, kind: ([{"period_ending": "2024-12-31", "net_income_common_stockholders": 80.0}, {"period_ending": "2025-12-31", "net_income_common_stockholders": 100.0}]
                                   if kind == "income" else
                                   [{"period_ending": "2024-12-31", "ordinary_shares_number": 10.0}, {"period_ending": "2025-12-31", "ordinary_shares_number": 10.0}])
@@ -164,10 +165,9 @@ try:
     check_as_of("valuation_bands", C.dispatch("valuation_bands", {"symbol": "SAP.DE", "measure": "pe"}), "2026-11-20", "SAP.DE (Yahoo statements, EUR): last close 2026-11-20")
     covered("valuation_bands", "eur", C.dispatch("valuation_bands", {"symbol": "SAP.DE", "measure": "pe"}))
 finally:
-    v.sec_figures, v._profile, C.history, v._yahoo, C._first, C.comps = saved_v
+    v.sec_figures, v._profile, C.history, v._yahoo, F.yahoo_currencies, C.comps = saved_v
 
 # ---------------------------------------------------------------- roic_dupont (the latest fiscal year end shown)
-from composite.equity import financials as F  # noqa: E402
 
 saved_r = v._profile, F.statement_set, v._sec_rows
 try:

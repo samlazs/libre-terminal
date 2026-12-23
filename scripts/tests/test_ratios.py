@@ -152,8 +152,6 @@ def run(sym, data, period="annual", source="auto", splits=(), whole=None, fails=
     def answer(url):
         u = urllib.parse.urlparse(url)
         q = dict(urllib.parse.parse_qsl(u.query))
-        if u.path.endswith("metrics"):
-            return {"results": [{"currency": data.get("ccy", "EUR")}]}
         st = u.path.rsplit("/", 1)[-1]
         asked.append((st, q["provider"], q["period"]))
         if (st, q["provider"]) in fails:
@@ -172,6 +170,7 @@ def run(sym, data, period="annual", source="auto", splits=(), whole=None, fails=
         p.unlink()
     with no_retry_delays(), serve({r"/equity/fundamental/": answer}), patch.object(C, "_today", lambda: TODAY), patch.object(valuation, "_splits", lambda s: list(splits)), \
             patch.object(valuation, "_sec_rows", sec_rows), patch.object(valuation, "_profile", lambda s: {"industry": industry}), \
+            patch.object(F, "yahoo_currencies", lambda s: {"": data.get("ccy", "EUR")}), \
             patch.object(R.earnings, "estimates_raw", side_effect=C.CompositeError("none", kind="not_covered")):
         try:
             return view() if view else R.ratios(sym, period, source), asked
@@ -239,6 +238,19 @@ old = {(s, "annual"): [{**r, "period_ending": f"{int(r['period_ending'][:4]) - 2
 check(run("OLD", {**old, **whole_yf})[0]["source_provider"] == "yfinance" and run("OLD", old)[0]["source_provider"] == "sec", "SEC statements that stop two years ago give way to newer ones, and stay when there are none")
 out, _ = run("DOWN", {**AAPL, **whole_yf}, fails=(("cash", "sec"),))
 check(out["source_provider"] == "yfinance", "the SEC failing on one statement: all three from Yahoo")
+for words, kind in (("Could not find CIK for symbol: NONE", "not_covered"), ("SEC request failed with HTTP 404: https://data.sec.gov/", "not_covered"), ("The backend did not answer", "upstream")):
+    def nothing(sym, statement, provider, period, limit, words=words):
+        if provider == "sec":
+            raise C.CompositeError(words, kind="upstream")
+        return [], {}
+    C.reset_runtime_caches()
+    with patch.object(F, "_get", nothing):
+        try:
+            F.statement_set("NONE")
+            got = None
+        except C.CompositeError as e:
+            got = e
+    check(got is not None and C.kind_of(got) == kind and ("data.sec.gov" not in str(got)), f"{words}: {kind} ({got})")
 mixed = {k: [r if i == 0 else {**r, "reported_currency": "EUR"} for i, r in enumerate(v)] for k, v in AAPL.items()}
 out, _ = run("CCY", mixed)
 check(len(periods(out)) == 1 and cells(out, "revenue_yoy") == [None], "a year in another currency is no part of the series")
@@ -364,14 +376,14 @@ def asked_set(standard, words, yahoo_fails=False):
         if provider == "yfinance":
             if yahoo_fails:
                 raise C.CompositeError("Too many requests", kind="rate_limited")
-            return yf_new[statement, "annual", "yf"], {}
+            return [r | {"reported_currency": "DKK"} for r in yf_new[statement, "annual", "yf"]], {}
         if period != "annual":
             raise C.CompositeError(words, kind="upstream")
         return AAPL[statement, "annual"], {}
     C.reset_runtime_caches()
     for p in C.CACHE_DIR.glob("finset_*.json") if C.CACHE_DIR.exists() else []:
         p.unlink()
-    with patch.object(F, "_get", get), patch.object(F, "_standard", lambda extra: (standard, None)), patch.object(C, "_today", lambda: TODAY), patch.object(C, "_first", lambda *a, **k: {"currency": "DKK"}), \
+    with patch.object(F, "_get", get), patch.object(F, "_standard", lambda extra: (standard, None)), patch.object(C, "_today", lambda: TODAY), \
             patch.object(valuation, "_profile", lambda s: {}), patch.object(valuation, "_sec_rows", lambda *a, **k: []):
         return C.dispatch("roic_dupont", {"symbol": "NVO"})
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import urllib.parse
 
 import composite as C
 from . import statement_filings, statement_fx
@@ -262,6 +263,27 @@ def _standard(extra):
     return ("US GAAP" if tax == "us-gaap" else "IFRS"), tax
 
 
+YAHOO_SERIES = "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/"
+
+
+def yahoo_currencies(sym):
+    """{period end: currency} of Yahoo Finance's statements, "" for the latest: the one Yahoo gives with every amount. The currency in
+    its key metrics is that of the company's country, wrong where it reports in dollars (PBR: BRL, YPF: ARS). {} when it names none."""
+    def run():
+        lines = [p + n for p in ("annual", "quarterly") for n in ("TotalRevenue", "NetIncome", "TotalAssets", "OperatingCashFlow")]
+        now = int(dt.datetime.combine(C._today(), dt.time(), dt.timezone.utc).timestamp())
+        q = urllib.parse.urlencode({"type": ",".join(lines), "period1": now - 11 * 366 * 86400, "period2": now + 86400})
+        j = C.fetch(f"{YAHOO_SERIES}{urllib.parse.quote(sym, safe='')}?{q}", parse="json")
+        got = {}
+        for line in ((j or {}).get("timeseries") or {}).get("result") or []:
+            for name in lines:
+                for x in line.get(name) or []:
+                    if x and _ISO_CCY.match(str(x.get("currencyCode") or "")):
+                        got[str(x.get("asOfDate"))[:10]] = x["currencyCode"]
+        return got | ({"": got[max(got)]} if got else {})
+    return C.cached_disk(C.disk_name("yccy_", sym), 86400, run)
+
+
 def _get(sym, statement, provider, period, limit):
     """(rows, extra) for one statement from the V5 backend (rows dated, newest first)."""
     per = "annual" if period == "annual" else "quarterly" if provider == "sec" else "quarter"
@@ -271,6 +293,14 @@ def _get(sym, statement, provider, period, limit):
     rows = [r for r in rows if r.get("period_ending")]
     rows.sort(key=lambda r: r["period_ending"], reverse=True)
     extra = j.get("extra") or {}
+    if provider == "yfinance" and rows:
+        named = yahoo_currencies(sym)
+        for r in rows:
+            r["reported_currency"] = named.get(r["period_ending"]) or named.get("")
+        kept = [r for r in rows if r["reported_currency"] == rows[0]["reported_currency"]]
+        if len(kept) < len(rows):
+            extra = dict(extra, other_currency=[r["period_ending"] for r in rows if r not in kept])
+        rows = kept
     if provider == "sec" and rows:
         # a company that moved to US GAAP has IFRS years behind it, however few of the tags they are
         kept = _one_currency(sym, rows, "IFRS" if _tags(extra)["ifrs-full"] else _standard(extra)[0])
@@ -313,17 +343,16 @@ def _attempt(fn, *args, **kw):
 def _build(sym, statement, period, limit, provider):
     label = LABELS[provider]
     notes = []
-    with C.cf.ThreadPoolExecutor(max_workers=3) as ex:
+    with C.cf.ThreadPoolExecutor(max_workers=2) as ex:
         main = ex.submit(_get, sym, statement, provider, period, limit)
         interim = ex.submit(_attempt, _get, sym, statement, provider, "quarter",
                             SEC_INTERIM_LIMIT if provider == "sec" else YAHOO_MAX_LIMIT) if period == "annual" else None
-        meta = ex.submit(C._first, "equity/fundamental/metrics", sym, provider="yfinance") if provider == "yfinance" else None
         rows, extra = main.result()                # the statement itself failing is the view's failure
         if not rows:
             raise C.CompositeError(f"{label} has no {'annual' if period == 'annual' else 'quarterly'} {NAMES[statement]} for {sym}.",
                                    kind="not_covered")
         if extra.get("other_currency"):
-            notes.append(f"Left out, as {sym} filed them in another currency: {', '.join(extra['other_currency'])}.")
+            notes.append(f"Left out, as they are in another currency than the latest: {', '.join(extra['other_currency'])}.")
         q_rows = []
         if interim is not None:
             got, err = interim.result()
@@ -332,8 +361,7 @@ def _build(sym, statement, period, limit, provider):
             elif err is not None:
                 C.partial_from(err, f"{label} quarterly {NAMES[statement]} (the {'MRQ' if statement == 'balance' else 'LTM'} column)")
             else:
-                q_rows = got[0]
-        info = meta.result() if meta is not None else {}
+                q_rows = [r for r in got[0] if r.get("reported_currency") == rows[0].get("reported_currency")]
     rows = rows[:limit]
     if period == "annual":
         for r in rows:
@@ -349,8 +377,6 @@ def _build(sym, statement, period, limit, provider):
     std, tax = _standard(extra) if provider == "sec" else ("Reported", None)
     ccy = next((str(r.get("reported_currency") or r.get("currency") or "").upper() for r in rows
                 if r.get("reported_currency") or r.get("currency")), "")
-    if not ccy and provider == "yfinance":
-        ccy = str((info or {}).get("currency") or "").upper()
     ccy = ccy if _ISO_CCY.match(ccy) else None
     if not ccy:
         notes.append(f"{label} does not name the reporting currency of these figures: amounts are in the company's reporting currency.")
@@ -402,7 +428,6 @@ def _set_of(sym, provider):
     with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
         year = {s: ex.submit(_attempt, _get, sym, s, provider, "annual", SET_YEARS[provider]) for s in STATEMENTS}
         part = {s: ex.submit(_attempt, _get, sym, s, provider, "quarter", SET_QUARTERS[provider]) for s in STATEMENTS}
-        meta = ex.submit(C._first, "equity/fundamental/metrics", sym, provider="yfinance") if provider == "yfinance" else None
         annual, extras = {}, {}
         for s in STATEMENTS:
             got, err = year[s].result()
@@ -418,12 +443,10 @@ def _set_of(sym, provider):
             if err is not None and C.kind_of(err) not in ("not_covered", "input") and ANNUAL_ONLY not in str(err):
                 missing.append(f"{label} quarterly {NAMES[s]}")
             interim[s] = got[0] if got else []
-        info = (meta.result() if meta is not None else None) or {}
     standards = {_standard(extras[s])[0] for s in STATEMENTS} - {"Reported"} if provider == "sec" else set()
     if len(standards) > 1:
         raise C.CompositeError(f"{label} gives the statements of {sym} on different accounting standards.", kind="not_covered")
-    named = annual["income"][0].get("reported_currency") if provider == "sec" else info.get("currency")
-    ccy = str(named or "").upper()
+    ccy = str(annual["income"][0].get("reported_currency") or "").upper()
     if not _ISO_CCY.match(ccy):
         raise C.CompositeError(f"{label} does not name the reporting currency of {sym}.", kind="not_covered")
 
@@ -440,6 +463,11 @@ def _said(got):
     return {k: v for k, v in got.items() if k not in ("missing", "yearly")}
 
 
+def _absent(e):
+    """The SEC has no such company or no statements of it (a fund, a foreign listing, an unknown ticker): an answer, not an outage."""
+    return C.kind_of(e) in ("not_covered", "input") or "Could not find CIK" in str(e) or "HTTP 404" in str(e)
+
+
 def _set_auto(sym):
     try:
         got, err = _set_of(sym, "sec"), None
@@ -452,12 +480,12 @@ def _set_auto(sym):
         other = _set_of(sym, "yfinance")
     except C.CompositeError as e:
         if got is None:
-            raise e if C.kind_of(err) in ("not_covered", "input") else err from None
+            raise e if _absent(err) else err from None
         C.partial_from(e, "Yahoo Finance statements, asked because the SEC's are old or yearly only")
         return _said(got)
-    brief = got is None and C.kind_of(err) not in ("not_covered", "input")
+    brief = got is None and not _absent(err)
     if got is None:
-        why = str(err).split(":")[0] if MIXED in str(err) else f"SEC EDGAR has no full set of XBRL statements for {sym}" if C.kind_of(err) in ("not_covered", "input") else \
+        why = str(err).split(":")[0] if MIXED in str(err) else f"SEC EDGAR has no full set of XBRL statements for {sym}" if _absent(err) else \
             f"SEC EDGAR did not answer just now ({C.kind_of(err).replace('_', ' ')})"
     elif other["annual"]["income"][0]["period_ending"] > got["annual"]["income"][0]["period_ending"]:
         why = f"SEC EDGAR's XBRL statements of {sym} stop at {got['annual']['income'][0]['period_ending']}"
@@ -474,7 +502,7 @@ def statement_set(sym, source="auto"):
     U.S. filers when it answers all three and still follows the company, else Yahoo Finance for all three."""
     if source == "auto" and C.non_us_listing(sym):
         source = "yfinance"
-    key = ("statement_set", 4, sym, source)
+    key = ("statement_set", 5, sym, source)
     return C.cache(key, lambda v: BRIEF if v.get("brief") else TTL, lambda: _set_auto(sym) if source == "auto" else _said(_set_of(sym, source)), disk=C.disk_name("finset_", repr(key)))
 
 
@@ -505,7 +533,7 @@ def financials(symbol="AAPL", statement="income", period="annual", source="auto"
     period = "quarter" if period == "quarterly" else period
     if source == "sec":
         C.us_only(sym, "SEC EDGAR")
-    key = ("financials", 4, sym, statement, period, source, n)
+    key = ("financials", 5, sym, statement, period, source, n)
     return C.cache(key, TTL, lambda: _compute(sym, statement, period, source, n), disk=C.disk_name("fin_", repr(key)))
 
 

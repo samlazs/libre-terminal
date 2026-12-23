@@ -88,7 +88,7 @@ def capital_alloc(symbol="AAPL", **_):
     if not any(r[k] is not None for r in rows for k in ("buybacks", "dividends", "sbc", "shares")):
         raise C.CompositeError(f"The SEC statements of {sym} give no buybacks, dividends, stock-based compensation or diluted shares.", kind="not_covered")
     ccy = got["currency"]
-    split = bool(per) and any(f not in (None, 1.0) for f in per.factors.values())
+    split = bool(per) and per.restated(cols[-1]["ago"] or cols[-1]["end"])
     return {"results": rows, "currency": ccy, "as_of": rows[0]["period_ending"], "sources": [F.SEC_SRC] + ([C.src("Yahoo Finance", "stock splits", C.YAHOO_URL)] if split else []),
             "notes": ([R.NO_LTM] if R.no_ltm(st, cols) else []) + notes_of(rows, lender, split),
             "convention": f"{sym} · SEC EDGAR statements · amounts in millions of {ccy}, shares in millions · buybacks before share issuance · shares: diluted average, "

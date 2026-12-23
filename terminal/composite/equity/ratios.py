@@ -93,11 +93,11 @@ METRICS = {
     "net_margin": ("Profitability", "Net margin", "pct", "net income of the company's shareholders / revenue"),
     "fcf_margin": ("Profitability", "FCF margin", "pct", "(operating cash flow - capital expenditure) / revenue"),
     "efficiency": ("Profitability", "Efficiency ratio", "pct", "noninterest expense / (net interest income + noninterest income); lower is better"),
-    "roic": ("Capital efficiency", "ROIC", "pct", "operating income x (1 - tax rate, 0 to 35%) / average of debt + equity - cash"),
-    "roe": ("Capital efficiency", "ROE", "pct", "net income of the company's shareholders / their average equity"),
-    "roa": ("Capital efficiency", "ROA", "pct", "net income of the company's shareholders / average assets"),
-    "asset_turnover": ("Capital efficiency", "Asset turnover", "x", "revenue / average assets"),
-    "inventory_turnover": ("Capital efficiency", "Inventory turnover", "x", "cost of revenue / average inventory"),
+    "roic": ("Capital efficiency", "ROIC", "pct", "operating income of twelve months x (1 - tax rate, 0 to 35%) / average of debt + all equity (minority interests too) - cash"),
+    "roe": ("Capital efficiency", "ROE", "pct", "net income of the company's shareholders, twelve months / their average equity"),
+    "roa": ("Capital efficiency", "ROA", "pct", "net income of the company's shareholders, twelve months / average assets"),
+    "asset_turnover": ("Capital efficiency", "Asset turnover", "x", "revenue of twelve months / average assets"),
+    "inventory_turnover": ("Capital efficiency", "Inventory turnover", "x", "cost of revenue of twelve months / average inventory"),
     "net_debt_ebitda": ("Financial health", "Net debt / EBITDA", "x", "(debt - cash and equivalents) / EBITDA of twelve months; below 0: more cash than debt"),
     "debt_equity": ("Financial health", "Debt / equity", "x", "debt / equity of the company's shareholders; debt without leases where the source tells them apart"),
     "interest_coverage": ("Financial health", "Interest coverage", "x", "operating income / interest expense, twelve months"),
@@ -106,7 +106,7 @@ METRICS = {
     "equity_assets": ("Financial health", "Equity / assets", "pct", "equity of the company's shareholders / total assets"),
     "loans_deposits": ("Financial health", "Loans / deposits", "pct", "net loans / total deposits"),
     "provision_loans": ("Financial health", "Provision / average loans", "pct", "provision for credit losses of twelve months / average net loans; below 0: a release"),
-    "eps": ("Cash flow and per share", "Diluted EPS", "ccy", "as reported, on the shares of the latest period; a fourth quarter, which no filing states, is its net income / its shares"),
+    "eps": ("Cash flow and per share", "Diluted EPS", "ccy", "net income for each diluted share as filed, on the shares of the latest period; the last twelve months add up four quarters, and a fourth quarter, which no filing states, is its net income / its shares"),
     "fcf_share": ("Cash flow and per share", "FCF / share", "ccy", "free cash flow / average diluted shares, on the shares of the latest period"),
     "book_share": ("Cash flow and per share", "Book value / share", "ccy", "common equity / shares outstanding at the end of the period"),
     "capex_revenue": ("Cash flow and per share", "CapEx / revenue", "pct", "capital expenditure / revenue"),
@@ -347,6 +347,10 @@ class PerShare:
                 eps = None if None in (n, year, last, y["eps"]) or not year else last / n * (y["eps"] * y["shares"] / year)
                 self.quarters[e] = {"eps": eps, "shares": n}
 
+    def restated(self, since):
+        """Were figures of the periods from `since` on put on other shares than those they were filed on?"""
+        return any(f not in (None, 1.0) for d, f in self.factors.items() if d >= since)
+
     def quarter(self, end):
         return self.quarters.get(end, {})
 
@@ -462,7 +466,7 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
         notes.append(LONG_ONLY)
     if no_ltm(st, cols):
         notes.append(NO_LTM)
-    if per and any(f not in (None, 1.0) for f in per.factors.values()):
+    if per and per.restated(cols[-1]["end"]):
         notes.append("Per-share figures from before a stock split are restated on the shares of the latest period shown.")
     return got, st, cols, notes
 
@@ -495,15 +499,16 @@ def _grid(sym, period, source, ask):
     if cols[0]["key"] != "LTM":     # the latest twelve months are the fiscal year; the first column carries the multiples of today
         cols = [dict(cols[0], key="LTM", label=f"LTM to {cols[0]['end']}", cells=cols[0]["cells"] if period == "annual" else dict.fromkeys(cols[0]["cells"]))] + cols
     worth, why = _worth(sym, st, got["currency"], cols)
+    why = why or worth["why"]
     for i, c in enumerate(cols):
         c["cells"] = {**(worth["cells"][i] if worth else dict.fromkeys(ratio_valuation.MEASURES)), **c["cells"]}
     keys, blank = rules.layout(kind, METRICS, {k: [c["cells"][k] for c in cols] for k in METRICS})
-    blank = [k for k in blank if worth or k not in ratio_valuation.MEASURES]
+    blank = [k for k in blank if not why or k not in ratio_valuation.MEASURES]
     if blank:
         notes.append("Not shown, as these statements do not give the lines needed or leave them open: " + ", ".join(METRICS[k][1] for k in blank) + ".")
     if rules.RULES[kind][2]:
         notes.append(rules.RULES[kind][2])
-    notes += worth["notes"] if worth else [f"Valuation multiples are not shown: {why}."]
+    notes += [f"Valuation multiples are not shown: {why}."] if why else worth["notes"]
 
     ahead = _ahead(sym, st, got["currency"], worth, ask, rules.RULES[kind][0]) if worth else None
     notes += ahead["notes"] if ahead else []
@@ -586,8 +591,11 @@ def view(symbol="AAPL", period="annual", source="auto", currency="reported", **_
                      "nm": [k for k, v in cells.items() if v == NM], "price_date": c["price_date"], "close": c["close"], "price_currency": g["price_currency"], "figures_to": c["figures_to"]})
     notes, sources, shown = list(g["notes"]), list(g["sources"]), g["currency"]
     if ccy not in ("reported", g["currency"]) and any(r.get(k) is not None for r in rows for k in PER_SHARE):
-        rows, said, src = _translate(rows, g["currency"], ccy, g["period"] == "quarter")
-        notes, sources, shown = said + notes, C.uniq_sources([*sources, src]), ccy
+        got, err = F._attempt(_translate, rows, g["currency"], ccy, g["period"] == "quarter")
+        if got:
+            rows, notes, sources, shown = got[0], got[1] + notes, C.uniq_sources([*sources, got[2]]), ccy
+        else:
+            C.partial_from(err, f"the exchange rates to {ccy}, so figures per share stay in {shown}")
     label = F.LABELS[g["source_provider"]]
     return {"results": rows, "metrics": [{k: m[k] for k in ("key", "section", "label", "unit", "formula")} for m in g["rows"]], "forward": g["forward"],
             "company_kind": g["company_kind"], "period": g["period"], "source_provider": g["source_provider"], "accounting_standard": g["accounting_standard"],

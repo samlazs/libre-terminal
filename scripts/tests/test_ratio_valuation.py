@@ -105,7 +105,7 @@ check([(c["price_date"], c["close"], c["figures_to"]) for c in out["columns"]] =
       f"each column names its close and the end of its figures ({out['columns']})")
 check(row(out, "pe")[2] is None, "2024's quarters do not reach back a year before September 2024: blank, not the year filed later")
 check([r["section"] for r in out["rows"]][0] == "Valuation" and {s["name"] for s in out["sources"]} == {"SEC", "Yahoo Finance"} and out["price_currency"] == "USD", f"first section, both sources named ({out['sources']})")
-check(any("public by then" in n and "filing date" in n for n in out["notes"]), "the convention is said")
+check(any("public by then" in n and "from the day each was filed" in n for n in out["notes"]), "the convention is said")
 
 out, _ = run("USCO", us(), period="quarter")
 at = {c["key"]: i for i, c in enumerate(out["columns"])}
@@ -116,6 +116,28 @@ check(near(row(out, "pe")[at["2026-06-30"]], 550 / 21) and out["columns"][at["20
 # a 2-for-1 split in 2026: closes and share counts both on today's shares
 out, _ = run("SPLT", us(), splits=[("2026-03-02", 2.0)], figures=facts(5.0, [("2026-03-02", 2.0)]), prof={"market_cap": None})
 check(near(row(out, "pe")[1], 500 / 19), f"5 million shares before the split are 10 today ({row(out, 'pe')})")
+
+# filed long after the deadline: not public before, as in the bands. 31 December 2025, close 50, the quarter to September filed in February
+late = facts()
+for r in late["_annual"]["net_income"]:
+    if r["end"] == "2025-09-30":
+        r["filed"] = "2026-02-25"
+out, _ = run("LATE", us(), figures=late, period="quarter")
+i = [c["key"] for c in out["columns"]].index("2025-12-31")
+check(out["columns"][i]["figures_to"] == "2025-06-30" and near(row(out, "ps")[i], 500 / 90), f"the report before it: 25 x 2 + 20 x 2 ({out['columns'][i]})")
+
+# a business sold in 2026: the twelve months to September 2025 had revenue of 190 and not 95 when 2025 ended
+told = facts() | {"revenue": [("2025-09-30", 190 * M, dt.date(2025, 11, 4)), ("2026-09-30", 115 * M, dt.date(2026, 11, 4))], "operating_income": [("2025-09-30", 30 * M, dt.date(2025, 11, 4))], "da": []}
+out, _ = run("SPUN", us(), figures=told)
+check(near(row(out, "ps")[1], 500 / 190) and near(row(out, "ev_sales")[1], 530 / 190) and row(out, "ev_ebitda")[1] is None and row(out, "fcf_yield")[1] is None and near(row(out, "pe")[1], 500 / 19) and near(row(out, "ps")[0], 600 / 115),
+      f"market value of the day over the revenue known that day; no depreciation first filed: blank ({row(out, 'ps')})")
+check(any("2025-09-30 was stated again later" in n for n in out["notes"]) and not any("stated again" in n for n in run("USCO", us(), figures=told | {"revenue": [("2025-09-30", 190 * M, dt.date(2025, 11, 4)), ("2026-09-30", 150 * M, dt.date(2026, 11, 4))]})[0]["notes"]),
+      "said; a tag that is not the grid's revenue today tells nothing about the past")
+
+# the filings give a share count from 2026 on only
+short = facts()
+short["shares"] = [p for p in short["shares"] if p[0] >= "2026"]
+check(any("No multiples at 2025-12-31: the filings public by then give no share count" in n for n in run("GAPS", us(), figures=short)[0]["notes"]), "a column without a share count is explained")
 
 # losses, more cash than market value
 bad = us()
@@ -129,7 +151,7 @@ check(row(out, "pe")[:2] == [R.NM, R.NM] and row(out, "ev_ebitda")[0] == R.NM an
 
 # the shares of the filing are not the shares quoted: nothing is guessed
 out, missing = run("CLSA", us(), prof={"market_cap": 600 * M * 1500})
-check(not {"pe", "ps"} & {r["key"] for r in out["rows"]} and near(row(out, "net_margin")[0], 20.0) and any("Valuation multiples are not shown: the share count in the filings of CLSA" in n for n in out["notes"]) and missing[0][0] == "not_covered" and
+check(not {"pe", "ps"} & {r["key"] for r in out["rows"]} and near(row(out, "net_margin")[0], 20.0) and any("Valuation multiples are not shown: the share count in the filings of CLSA" in n for n in out["notes"]) and missing == [] and
       not any("P/E" in n for n in out["notes"]), f"the ratios stay and the reason is said ({out['notes']})")
 for what, kw in {"prices": {"closes": C.CompositeError("Yahoo Finance did not answer", kind="timeout")}, "the profile": {"prof": {"currency": None}}, "share counts": {"figures": C.CompositeError("SEC down", kind="upstream")}}.items():
     out, missing = run("DOWN", us(), **kw)
@@ -155,17 +177,17 @@ out, _ = run("TWCO", yahoo(), **ADR)
 check(near(row(out, "pe")[0], 15.0) and near(row(out, "ps")[0], 1800 / 480) and near(row(out, "ev_ebitda")[0], 1850 / 180) and near(row(out, "fcf_yield")[0], 54 / 1800 * 100), f"in the currency of the statements, on the ADRs there would be ({row(out, 'pe')})")
 check(near(row(out, "pe")[1], 1280 / 50) and out["columns"][1]["figures_to"] == "2024-12-31", f"at the rate of that day, over the year public by then ({row(out, 'pe')})")
 check(out["columns"][0]["figures_to"] == "2026-09-30", "83 days after the quarter: what the source shows today is public today")
-check(any("90 days after the period" in n for n in out["notes"]) and any("Prices in USD are turned into TWD" in n for n in out["notes"]) and any("0.2 quoted for each ordinary share" in n for n in out["notes"]), f"all three are said ({out['notes']})")
+check(any("90 days after the period" in n and "stated again since" in n for n in out["notes"]) and any("Prices in USD are turned into TWD" in n for n in out["notes"]) and any("(0.2 for each ordinary share). Figures per share are per ordinary share" in n for n in out["notes"]), f"all three are said ({out['notes']})")
 out, _ = run("LON.L", {**yahoo(), "currency": "GBP"}, closes=[("2026-12-22", 1500.0)], prof={"currency": "GBp", "market_cap": 1000 * M * 15})
 check(near(row(out, "ps")[0], 15 * 1000 / 480e3, 1e-4) and not any("turned into" in n for n in out["notes"]), "a price in pence over figures in pounds")
-for splits, kind in (([("2026-11-02", 3.0)], "not_covered"), (C.CompositeError("down", kind="upstream"), None)):
-    if kind is None:
+for splits in ([("2026-11-02", 3.0)], None):
+    if splits is None:
         with patch.object(R, "_splits", lambda s: None):
             out, missing = run("TWCO", yahoo(), **ADR)
         check(missing[-1][0] == "upstream" and row(out, "pe") is None, "splits not known: no multiple, asked again")
     else:
         out, missing = run("TWCO", yahoo(), splits=splits, **ADR)
-        check(missing[-1][0] == kind and any("split its shares after the latest balance sheet" in n for n in out["notes"]), f"a split since the last balance sheet: not known which shares it counts ({missing})")
+        check(missing == [] and any("split its shares after the latest balance sheet" in n for n in out["notes"]), f"a split since the last balance sheet: not known which shares it counts ({missing})")
 
 # ---------------------------------------------------------------- forward multiples: today's price over the consensus of the years ahead
 def years_ahead(eps, rev, ccy="USD", rev_ccy="USD", n=(12, 2), **kw):
@@ -196,6 +218,13 @@ out, _ = run("ONE", yahoo(200.0), est=years_ahead((600.0, 900.0), (None, None), 
 check([r["values"] for r in out["forward"]["rows"]] == [[15.0, 10.0]], f"an ADR for one share: 300 USD x 30 / 600 TWD ({out['forward']})")
 
 
+# no share count to use: no multiple of the past, but the forward P/E needs none
+out, missing = run("VCO", us(), figures={"shares": [], "_annual": {}}, est=years_ahead((2.5, 3.0), (126 * M, 140 * M)))
+check([(r["key"], r["values"]) for r in out["forward"]["rows"]] == [("forward_pe", [24.0, 20.0])] and row(out, "pe") is None and any("gives no share count for VCO" in n for n in out["notes"]) and missing == [], f"{out['forward']} {missing}")
+# Yahoo names no market value: the ADR cannot be told from the ordinary share, so nothing is shown rather than five times too much
+out, _ = run("TWCO", yahoo(), **{**ADR, "prof": {"industry": "Semiconductors", "market_cap": None}}, est=years_ahead((100.0, 120.0), (None, None), ccy="TWD"))
+check(row(out, "pe") is None and out["forward"] is None and any("names no market value" in n for n in out["notes"]), f"{out['notes']}")
+
 # ---------------------------------------------------------------- the route: one row a period, a column a ratio
 out, _ = run("USCO", us(), route={}, est=years_ahead((2.5, 3.0), (126 * M, 140 * M)))
 check_as_of("ratios", out, "2026-09-30", "USCO: twelve months to the latest quarter")
@@ -222,6 +251,23 @@ with patch.object(statement_fx, "rates", lambda a, b, start: usd):
     rows, notes, _ = R._translate([{"period": "LTM", "period_ending": "2026-09-30", "eps": 2.0}, {"period": "FY", "period_ending": "2025-12-31", "eps": 1.0}, {"period": "FY", "period_ending": "2020-12-31", "eps": 1.0}], "EUR", "USD", False)
 # 1 October 2025 to 30 September 2026: 354 days at 1.1 and 11 at 1.2
 check(near(rows[0]["eps"], 2 * (1.1 * 354 + 1.2 * 11) / 365, 1e-4) and rows[1]["eps"] == 1.1 and rows[2]["eps"] is None and any("2020-12-31: left blank" in n for n in notes), f"earnings at the average rate of the period ({rows}, {notes})")
+# quarters in another currency: three months at their own average; no rates: the grid stays, in the currency reported
+q, _ = run("SAP.DE", {**yahoo(), "currency": "EUR"}, route={"currency": "USD", "period": "quarter"}, closes=[("2026-12-22", 300.0)], prof={"currency": "EUR", "market_cap": 1000 * M * 300}, fx=usd)
+check(q["results"][1]["period"] == "Q" and q["results"][1]["book_share"] == 540.0 and q["currency"] == "USD", f"{q['results'][1]}")
+kept, missing = run("SAP.DE", {**yahoo(), "currency": "EUR"}, route={"currency": "USD"}, closes=[("2026-12-22", 300.0)], prof={"currency": "EUR", "market_cap": 1000 * M * 300}, fx=C.CompositeError("down", kind="upstream"))
+check(kept["currency"] == "EUR" and near(kept["results"][0]["book_share"], 450.0) and missing[-1][0] == "upstream" and "stay in EUR" in missing[-1][1], f"no rates: said, as reported ({missing})")
+
+# ---------------------------------------------------------------- the currency of Yahoo's statements is that of their amounts, not of the country
+series = {"timeseries": {"result": [{"annualTotalRevenue": [None, {"asOfDate": "2024-12-31", "currencyCode": "ARS"}, {"asOfDate": "2025-12-31", "currencyCode": "USD"}]}, {"meta": {}, "quarterlyNetIncome": [{"asOfDate": "2026-09-30", "currencyCode": "USD"}]}]}}
+with patch.object(C, "cached_disk", lambda name, ttl, fn: fn()), patch.object(C, "fetch", lambda url, **k: series):
+    named = F.yahoo_currencies("YPFX")
+    check(named == {"2024-12-31": "ARS", "2025-12-31": "USD", "2026-09-30": "USD", "": "USD"}, f"{named}")
+    with patch.object(C, "api_full", lambda *a, **k: {"results": [{"period_ending": "2024-12-31", "total_revenue": 9.0}, {"period_ending": "2025-12-31", "total_revenue": 5.0}]}):
+        rows, extra = F._get("YPFX", "income", "yfinance", "annual", 5)
+check([(r["period_ending"], r["reported_currency"]) for r in rows] == [("2025-12-31", "USD")] and extra["other_currency"] == ["2024-12-31"], f"a year in pesos is no part of a series in dollars ({rows}, {extra})")
+with patch.object(C, "cached_disk", lambda name, ttl, fn: fn()), patch.object(C, "fetch", lambda url, **k: {"timeseries": {"result": []}}):
+    check(F.yahoo_currencies("NONE") == {}, "no currency named: none guessed")
+
 for p in ({"currency": "CHF"}, {"period": "monthly"}, {"source": "bloomberg"}):
     refused("ratios", {"symbol": "AAPL", **p}, "input")
 refused("ratios", {"symbol": "SAP.DE", "source": "sec"}, "not_covered")

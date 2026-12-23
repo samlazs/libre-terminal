@@ -46,8 +46,8 @@ def _public(st, rows, today):
     """period end -> the first day its figures were public. rows: the SEC's own lines with their filing dates."""
     import valuation                # imported late: valuation.py imports composite
     seen = {}
-    for r in rows:
-        day = valuation.available(r["end"], r.get("filed"), r.get("form"), "annual" if r["end"] in st.years else "quarter")
+    for r in rows:                  # its first filing, however late: as in the bands
+        day = F._d(r["filed"]) if r.get("filed") else valuation.available(r["end"], None, r.get("form"), "annual" if r["end"] in st.years else "quarter")
         seen[r["end"]] = min(day, seen.get(r["end"], day))
 
     def public(end):
@@ -73,14 +73,49 @@ def _known(st, on, public):
     return None, {}
 
 
+class Restated:
+    """The SEC states past years again without a business sold or spun off. Such a year is no measure of the market value of its time: a
+    column whose revenue was another in the filings public that day takes the figures of those."""
+
+    def __init__(self, sym, st, revenue, today):
+        import valuation
+        self.sym, self.told, self.more, self.ends = sym, valuation.AsOf(revenue or []), None, []
+        newest = self.told.at(today)
+        # only a tag that means the same revenue as the grid's can tell
+        self.known = bool(newest) and self._same(newest, st.ends[-1], st.year(st.ends[-1]).get("revenue"))
+
+    @staticmethod
+    def _same(point, end, revenue):
+        return point[0] == end and revenue is not None and abs(point[1] - revenue) <= 0.01 * abs(revenue)
+
+    def then(self, on, end, figures):
+        import valuation
+        point = self.told.at(on) if self.known else None
+        if not point or point[0] != end or figures.get("revenue") is None or self._same(point, end, figures["revenue"]):
+            return figures
+        if self.more is None:
+            got, err = F._attempt(valuation.sec_figures, self.sym, items=("operating_income", "da"))
+            if err is not None:
+                C.partial_from(err, "the figures first filed for years stated again since")
+            self.more = {k: valuation.AsOf((got or {}).get(k) or []) for k in ("operating_income", "da")}
+        self.ends.append(end)
+        first = {k: s.at(on) for k, s in self.more.items()}
+        return {**figures, "revenue": point[1], "fcf": None, **{k: p[1] if p and p[0] == end else None for k, p in first.items()}}
+
+
 def _shares(sym, st, splits, prof, price_ccy, last):
-    """(AsOf share counts on today's shares of the kind quoted, rows with filing dates, sources), or a CompositeError that says why not."""
+    """(share counts on today's shares of the kind quoted, the SEC's rows with filing dates, its revenue as filed, sources, scale), or a
+    CompositeError that says why not."""
     import valuation
 
     from . import ratios as R
+    revenue = []
     if st.provider == "sec":
-        got = valuation.sec_figures(sym, items=("shares", "net_income"))
-        pts, rows, sources = got.get("shares") or [], [r for v in got["_annual"].values() for r in v], [valuation.SEC_SRC]
+        try:
+            got = valuation.sec_figures(sym, items=("shares", "net_income", "revenue"))
+        except valuation.SplitsUnavailable as e:
+            raise C.CompositeError("Yahoo Finance's stock splits did not answer", kind=C.kind_of(e)) from None
+        pts, rows, sources, revenue = got.get("shares") or [], [r for v in got["_annual"].values() for r in v], [valuation.SEC_SRC], got.get("revenue")
     else:
         ends = sorted((e for e, r in st.pool.items() if (C.num(r.get("ordinary_shares_number")) or 0) > 0), reverse=True)
         if ends and splits is None:
@@ -93,17 +128,20 @@ def _shares(sym, st, splits, prof, price_ccy, last):
         rows, sources = [], []
     if not pts:
         raise C.CompositeError(f"{F.LABELS[st.provider]} gives no share count for {sym}", kind="not_covered")
+    if st.provider != "sec" and not (prof or {}).get("market_cap"):
+        raise C.CompositeError(f"Yahoo Finance names no market value of {sym} just now, so whether its share count is that of the share quoted cannot be checked", kind="not_covered")
     scale = valuation._adr_scale({"shares": sorted(pts)}, prof, price_ccy, last)
     if scale != 1.0:
         if st.provider == "sec":
-            raise C.CompositeError(f"the share count in the filings of {sym} is not that of the share quoted", kind="not_covered")
+            raise C.CompositeError(f"the share count in the filings of {sym}, which the figures per share here are on, is not that of the share quoted", kind="not_covered")
         pts = [(e, n * scale, a) for e, n, a in pts]
-    return pts, rows, sources, scale
+    return pts, rows, revenue, sources, scale
 
 
 def snapshots(sym, st, currency, ends, splits, prof):
-    """{"cells": [{measure: number, None or NM}], "days": [{"price_date", "close", "figures_to"}], "price_currency", "scale", "notes", "sources"}: first the latest
-    close, then one for each day in `ends`. Raises a CompositeError when there is no price, share count or exchange rate at all."""
+    """{"cells": [{measure: number, None or NM}], "days": [{"price_date", "close", "figures_to"}], "price_currency", "scale", "why", "notes", "sources"}: first the
+    latest close, then one for each day in `ends`. why: the reason when no share count can be used, the cells are blank then and the price is for
+    the forward P/E. Raises a CompositeError when there is no price or exchange rate, or a source did not answer."""
     import valuation
     today = C._today()
     quoted = (prof or {}).get("currency")
@@ -114,29 +152,47 @@ def snapshots(sym, st, currency, ends, splits, prof):
     closes = (C.history([sym], start) or {}).get(sym) or []
     if not closes:
         raise C.CompositeError(f"Yahoo Finance returned no prices for {sym}", kind="upstream")
-    pts, rows, sources, scale = _shares(sym, st, splits, prof, quoted, closes[-1][1])
+    why = None
+    try:
+        pts, rows, revenue, sources, scale = _shares(sym, st, splits, prof, quoted, closes[-1][1])
+    except C.CompositeError as e:
+        if C.kind_of(e) != "not_covered":
+            raise
+        # a company that files quarters with the SEC has no ADR: its estimates are for the share quoted. Elsewhere that is not known
+        why, pts, rows, revenue, sources, scale = str(e).rstrip("."), [], [], [], [], 1.0 if st.provider == "sec" else None
     fx = None if major == currency else statement_fx.rates(major, currency, start)
     public = _public(st, rows, today)
     # Yahoo's balances count from the day their statements do; the SEC's share counts carry their own dates
     shares = valuation.AsOf(pts if st.provider == "sec" else [(e, n, public(e)) for e, n, _ in pts])
+    restated = Restated(sym, st, revenue, today)
     cells, days = [], []
     for on in [today, *(F._d(e) for e in ends)]:
         last = _close(closes, on.isoformat())
         end, figures = _known(st, on, public)
+        if on < today and end:
+            figures = restated.then(on, end, figures)
         count, rate = shares.at(on), None if last is None else 1.0 if fx is None else fx.on(F._d(last[0]))
         cap = None if last is None or count is None or rate is None else last[1] * unit * rate * count[1]
         got = {m: None if cap is None else valuation.multiple(m, cap, figures.get) for m in MEASURES}
         cells.append({m: valuation.NM if m.startswith("ev_") and isinstance(v, float) and v < 0 else v for m, v in got.items()})       # more net cash than market value
         ev = None if None in (cap, figures.get("debt"), figures.get("cash")) else cap + figures["debt"] - figures["cash"]
         days.append({"price_date": last and last[0], "close": last and last[1], "figures_to": end, "ev": ev, "price_rate": unit * rate if rate else None})
-    how = "their filing date, or the deadline of the form where that is earlier" if st.provider == "sec" else f"{valuation.YAHOO_LAG} days after the period, as Yahoo Finance names no filing date"
+    if why:
+        return {"cells": cells, "days": days, "price_currency": quoted, "scale": scale, "why": why, "notes": [], "sources": [valuation.YAHOO_SRC, *([fx.source] if fx else [])]}
+    how = "the day each was filed" if st.provider == "sec" else f"{valuation.YAHOO_LAG} days after the period, as Yahoo Finance names no filing date; years stated again since are shown as they are now"
     notes = [f"Valuation: first column at the latest close ({days[0]['price_date'] or 'none'}) over the latest twelve months. Period columns at the close of their last day over the twelve months and balance "
              f"public by then (from {how}), so not over the period's own figures, which came out later."]
     if fx is not None:
         notes.append(f"Prices in {major} are turned into {currency} at the rate of each day ({fx.name}) for the multiples.")
     if scale != 1.0:
-        notes.append(f"Share counts are scaled to the share or ADR quoted ({scale:.4g} quoted for each ordinary share).")
-    return {"cells": cells, "days": days, "price_currency": quoted, "scale": scale, "notes": notes,
+        notes.append(f"For the multiples, share counts are scaled to the share or ADR quoted ({scale:.4g} for each ordinary share). Figures per share are per ordinary share: not to be set against the quote.")
+    if restated.ends:
+        notes.append(f"Revenue of the twelve months to {', '.join(sorted(set(restated.ends)))} was stated again later (a business sold or spun off): the multiples of those days use the revenue, "
+                     "operating income and depreciation first filed, and the free cash flow yield is left blank.")
+    late = [d["price_date"] for d, c in zip(days, cells) if d["price_rate"] and d["figures_to"] and all(v is None for v in c.values())]
+    if late:
+        notes.append(f"No multiples at {', '.join(late)}: the filings public by then give no share count.")
+    return {"cells": cells, "days": days, "price_currency": quoted, "scale": scale, "why": None, "notes": notes,
             "sources": C.uniq_sources([valuation.YAHOO_SRC, *sources, *([fx.source] if fx else [])])}
 
 
