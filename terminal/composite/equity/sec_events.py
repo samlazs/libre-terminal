@@ -34,6 +34,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import composite as C
+import valuation
 from version import VERSION
 
 ARCHIVES = "https://www.sec.gov/Archives/edgar"
@@ -55,7 +56,7 @@ WORKERS = 4
 DAY_TTL = 400 * 86400               # a past day's filings do not change
 VIEW_TTL = 15 * 60
 LIMIT_13D = 40
-PARSER_13 = 3                       # in the name of the saved filings: a new number reads them again
+PARSER_13 = 4                       # in the name of the saved filings: a new number reads them again
 OLDER_LISTS = 6                     # older filing lists read per company, for those that file thousands a year
 YEARS_13 = 3                        # a holder's last filing older than this is history, not a holding
 SHOW_13 = {"holders": "Latest of each holder", "all": "All filings"}
@@ -78,6 +79,8 @@ def _file_lock(key: str) -> threading.Lock:
         return lk
 
 SRC_INDEX = C.src("SEC EDGAR", "daily form index and Form 4 filings (ownershipDocument XML), transaction code P", ARCHIVES + "/daily-index/")
+SMALL_STAKE = "Reports 5 percent or less, without a figure."
+NAMELESS = "Filed through the company itself: the holder is named in the document"
 UNREAD = "Not read just now: open the filing."
 LEGACY_NOTE = "Percent and shares are in the document only."
 
@@ -398,28 +401,37 @@ def parse_schedule(text):
     item4 = root.find(".//items/item4")
     if item4 is not None and _num(_t(item4, "classPercent")) is not None:
         pct, shares = _num(_t(item4, "classPercent")), _num(_t(item4, "amountBeneficiallyOwned"))
+        if shares is None:                                   # a sentence stands there: the count is on the cover pages
+            shares = max((n for _, _, n in people if n is not None), default=None)
     elif people:
         top = max(people, key=lambda x: (x[1] is not None, x[1] or 0))  # the group total is the largest stake reported
         pct, shares = top[1], top[2]
+    small = pct is None and any(str(x.text or "").strip().upper() in ("Y", "YES", "TRUE", "1") for x in root.iter("classOwnership5PercentOrLess"))
     filer = names[0] if names else _t(root, ".//item2/filingPersonName")
     if len(names) > 1:
         filer += f" (+{len(names) - 1} joint filer{'s' if len(names) > 2 else ''})"
     ev = _t(root, ".//coverPageHeader/dateOfEvent") or _t(root, ".//coverPageHeader/eventDateRequiresFilingThisStatement")
     issuer = _t(root, ".//issuerInfo/issuerCIK") or _t(root, ".//issuerInfo/issuerCik")
     return {"filer": filer or None, "people": names, "pct_class": pct, "shares": shares, "event_date": _iso(ev), "subject": issuer.zfill(10) if issuer else None,
-            "class": _class(_t(root, ".//securitiesClassTitle")) or None}
+            "class": _class(_t(root, ".//securitiesClassTitle")) or None, "small": small}
 
 
 _PCT_ROW = re.compile(r"percent(?:age)?\s+of\s+class\s+represented\s+by\s+(?:the\s+)?amount\s+in\s+row[^%]{0,120}?(\d{1,3}(?:\.\d+)?)\s*%", re.I)
 _SHARES_ROW = re.compile(r"aggregate\s+amount\s+(?:beneficially\s+)?owned\s+by\s+each\s+reporting\s+person\D{0,80}?(\d{1,3}(?:,\d{3})+|\d{4,})", re.I)
 
 
+_PCT_ITEM = re.compile(r"(?:\bitem\s+11\s*:|percent(?:age)?\s+of\s+(?:the\s+)?class\s*:)[^%]{0,80}?(\d{1,3}(?:\.\d+)?)\s*%", re.I)
+_SHARES_ITEM = re.compile(r"(?:\bitem\s+9\s*:|amount\s+beneficially\s+owned\s*:)\D{0,60}?(\d{1,3}(?:,\d{3})+|\d{4,})", re.I)
+
+
 def parse_legacy(text):
     """(percent of class, shares) of a Schedule 13D / 13G filed as a document: the largest stake its cover pages state, (None, None) when they do not."""
     plain = " ".join(html.unescape(re.sub(r"<[^>]*>", " ", str(text or ""))).split())
     people = [m for m in _PCT_ROW.finditer(plain) if float(m[1]) <= 100]
-    if not people:
-        return None, None
+    if not people:                                           # the cover page by item numbers only, or item 4 of the document
+        shares = [_num(m[1]) for m in _SHARES_ITEM.finditer(plain)]
+        said = [float(m[1]) for m in _PCT_ITEM.finditer(plain) if float(m[1]) <= 100]
+        return (max(said), max(shares, default=None)) if said else (None, None)
     top = max(people, key=lambda m: float(m[1]))
     counts = [m for m in _SHARES_ROW.finditer(plain) if m.start() < top.start()]      # on the same cover page, a few lines up
     near = counts[-1] if counts and top.start() - counts[-1].start() < 900 and not _PCT_ROW.search(plain, counts[-1].start(), top.start()) else None
@@ -479,7 +491,7 @@ def _read_13(cik, form, acc, doc):
         if got is None:
             return {"filer": None, "pct_class": None, "shares": None, "event_date": None,
                     "note": "The structured document could not be read: open the filing."}
-        return dict(got, note=None)
+        return dict(got, note=SMALL_STAKE if got["small"] else None)
     head = _get(f"{base}/{acc}.hdr.sgml")
     name, subject = parse_header_filer(head), re.search(r"<SUBJECT-COMPANY>.*?<CONFORMED-NAME>([^\r\n<]+)(?:\s*<CIK>(\d+))?", head or "", re.S)
     if name and subject and name == subject.group(1).strip():
@@ -492,8 +504,20 @@ def _read_13(cik, form, acc, doc):
 def _holder_key(name):
     """One key for the ways a filer is written: 'VANGUARD GROUP INC' and 'The Vanguard Group'; 'ICAHN CARL C' and 'Carl C. Icahn'."""
     words = re.sub(r"[^a-z0-9]+", " ", str(name or "").lower().replace(".", "")).split()
-    kept = [w for w in words if len(w) > 1 and w not in ("the", "inc", "llc", "lp", "llp", "ltd", "corp", "corporation", "co", "company", "plc", "limited", "sa", "ag", "nv", "jr", "sr", "dr")]
+    kept = [w for w in words if len(w) > 1 and w not in ("the", "inc", "llc", "lp", "llp", "ltd", "corp", "corporation", "co", "company", "plc", "limited", "sa", "ag", "nv", "jr", "sr", "dr", "md", "phd", "esq", "cfa", "ii", "iii", "iv")]
     return " ".join(sorted(kept or words))
+
+
+_FIRM = re.compile(r"\b(funds?|capital|partners?|management|group|trust|trustees?|holdings?|advis[eo]rs?|investors?|investments?|bank|associates|financial|international|estate|foundation|"
+                   r"ventures?|asset|securities|equity|global|family|master|enterprises|gp|plan|insurance|life|sciences|therapeutics|pharma|technologies|systems)\b")
+
+
+def same_holder(a, b):
+    """Whether two holder keys are one: the same words, or a person written with and without a middle name."""
+    if a == b:
+        return True
+    x, y = set(a.split()), set(b.split())
+    return min(len(x), len(y)) >= 2 and (x <= y or y <= x) and not _FIRM.search(a) and not _FIRM.search(b)
 
 
 def latest_13(rows):
@@ -503,7 +527,7 @@ def latest_13(rows):
     groups = []
     for r in rows:
         keys, cls = {k for k in map(_holder_key, r.get("people") or [r["filer"]]) if k} or {r["document_url"]}, r.get("class")
-        mine = [g for g in groups if g[0] & keys]
+        mine = [g for g in groups if any(same_holder(a, b) for a in g[0] for b in keys)]
         same = [g for g in mine if cls is None or g[1].get("class") in (None, cls)]
         got = same[0] if len(same) == 1 or same and cls else None
         if got is None and same:
@@ -522,6 +546,8 @@ def latest_13(rows):
             top["pct_prev"] = r["pct_class"]
             top["pct_chg"] = top["pct_class"] - r["pct_class"] if top["pct_class"] is not None else None
             top["shares_chg"] = top["shares"] - r["shares"] if top["shares"] is not None and r["shares"] is not None else None
+            if not r["filer"] or r["filer"] == NAMELESS:     # it need not be the same one
+                top["pct_prev"] = top["pct_chg"] = top["shares_chg"] = None
     return sorted((g[1] for g in groups), key=lambda r: ((r["pct_class"] or 0) >= 5, r["kind"].startswith("13D"), r["pct_class"] or 0, r["filing_date"] or ""), reverse=True)
 
 
@@ -546,9 +572,12 @@ def schedule_13d(symbol="AAPL", limit=LIMIT_13D, show="holders", **_):
             out["notes"] = [f"{unread} filing(s) are not read yet: a holder may be missing. Refresh in a minute.", *out.get("notes", [])]
         out["unread"] = unread
         nameless = sum(not r["filer"] and r["note"] != UNREAD for r in out["results"])
-        out["results"] = latest_13([r for r in out["results"] if r["filer"]])
-        if nameless:
-            out["notes"] = [*out.get("notes", []), f"{nameless} filing(s) whose holder could not be read are under All filings."]
+        out["results"] = latest_13([r if r["filer"] else dict(r, filer=NAMELESS, people=[NAMELESS]) for r in out["results"] if r["note"] != UNREAD])
+        if out.pop("as_reported", False):                    # a split could stand between two counts
+            out["results"] = [dict(r, shares_chg=None) for r in out["results"]]
+        if nameless > 1:
+            out["notes"] = [*out.get("notes", []), f"{nameless} filings do not name their holder in the header: the newest is shown, the others are under All filings."]
+    out.pop("as_reported", None)
     out["results"] = [{k: v for k, v in r.items() if k != "people"} for r in out["results"]]
     return out
 
@@ -617,6 +646,14 @@ def _schedule(sym, n, start, recent):
         rows.append({"filing_date": filed, "form": form, "kind": "13D (active)" if "13D" in form else "13G (passive)",
                      "filer": v.get("filer"), "people": v.get("people"), "class": v.get("class"), "pct_class": v.get("pct_class"), "shares": v.get("shares"),
                      "event_date": v.get("event_date"), "note": v.get("note"), "document_url": filing_url(cik, acc)})
+    from composite.equity import insiders                    # imported late: it imports this module
+    as_reported = False
+    try:
+        factor = insiders._factors(valuation._splits(sym, ttl=86400))
+        rows = [dict(r, shares=r["shares"] * factor(r["event_date"] or r["filing_date"])) if r["shares"] else r for r in rows]
+    except C.CompositeError as e:
+        as_reported = True
+        C.partial_from(e, "stock splits (Yahoo Finance): share counts are as reported")
     recents, notes = sum((f[1] or "") >= since for f in every), []
     if recents > len(found):
         notes.append(f"The {len(found)} newest of {recents} filings are read, back to {found[-1][1]}: a holder that has not filed since may be missing.")
@@ -626,9 +663,9 @@ def _schedule(sym, n, start, recent):
         notes.append("The company makes so many filings that its lists do not reach back three years here: a holder that filed long ago may be missing.")
     if not rows:
         return {"results": [], "sources": [src], **({"notes": notes} if notes else {}), "as_of_na": f"No Schedule 13D or 13G about {sym}: those found are about its own stakes in other companies."}
-    return {"results": rows, "sources": [src], "as_of": C.newest_date([r["filing_date"] for r in rows]), **({"notes": notes} if notes else {}),
+    return {"results": rows, "sources": [src], "as_of": C.newest_date([r["filing_date"] for r in rows]), **({"notes": notes} if notes else {}), **({"as_reported": True} if as_reported else {}),
             "convention": "Percent of class and shares as the filer reports them on the cover page (the largest joint filer's "
-                          "stake, which is the group total); blank where a filing from before December 2024 does not state them in the usual words. 13D: the holder may "
+                          "stake, which is the group total), share counts restated for splits since; blank where a filing from before December 2024 does not state them in the usual words. 13D: the holder may "
                           "seek influence; 13G: it says it does not. A stake that falls under 5% is reported once, then no longer."}
 
 

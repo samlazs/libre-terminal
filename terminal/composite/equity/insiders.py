@@ -31,7 +31,7 @@ QUARTER_DAYS = 91
 READ_MAX = 500                      # filings read per company, newest first
 CHUNK = 40
 CHUNK_S = 14                        # seconds kept free to begin another chunk of filings
-PARSER = 2                          # in the name of the saved filings: a new number reads them again
+PARSER = 3                          # in the name of the saved filings: a new number reads them again
 TRADES_SHOWN = 400
 CODES = {"P": "Purchase", "S": "Sale", "M": "Exercise or vesting", "X": "Exercise or vesting", "O": "Exercise or vesting", "C": "Conversion", "F": "Withheld for taxes",
          "G": "Gift", "A": "Grant", "D": "Returned to the company", "U": "Tendered in an offer", "W": "Inheritance", "J": "Other", "I": "Employee plan", "L": "Small purchase"}
@@ -39,8 +39,12 @@ PLANNED, FOR_TAXES, FROM_COMPANY = " (10b5-1 plan)", " to pay taxes", " from the
 SHOWS = {"trades": "Buys and sells", "choice": "By choice", "planned": "10b5-1 plans", "routine": "Exercises, taxes, gifts, grants", "all": "All"}
 _PLAN = re.compile(r"10b5-?\s?1", re.I)
 _NO_PLAN = re.compile(r"\b(not|without|outside|other than)\b[^.]{0,60}10b5-?\s?1", re.I)
-_PLACED = re.compile(r"subscription agreement|private placement|securities purchase agreement|(purchased|acquired|bought|issued)[^.]{0,60}\b(directly )?(from|by) the (issuer|company)\b"
-                     r"|public offering|rights offering|registered direct|directed share", re.I)
+_PLACED = re.compile(r"subscription agreement|private placement|securities purchase agreement|(purchased|acquired|bought)[^.]{0,60}\bfrom the (issuer|company)\b(?!['\u2019]s)"
+                     r"|(issued|sold)[^.]{0,40}\bby the (issuer|company)\b(?!['\u2019]s)|public offering|underwritten|price to the public|from the underwriters?|follow-on offering"
+                     r"|rights offering|registered direct|directed share", re.I)
+_OPEN = re.compile(r"\bopen[- ]market", re.I)
+_RATIO = re.compile(r"\b(?:convertible|converts?|exchangeable)\b[^.]{0,160}?\b(?:into|for)\s+(one|[\d,]+)\b(?:\s*\(1\))?[^.]{0,40}?\bshares?\b", re.I)
+_ONE = re.compile(r"\bone[- ](?:for|to)[- ]one\b|\b1[- ]?(?::|for|to)[- ]?1\b|share[- ]for[- ]share", re.I)
 _CONVERTS = re.compile(r"(?i)\b(common|ordinary|class [a-z])\b")
 _AWARD = re.compile(r"(?i)\b(phantom|deferred|performance|restricted|swap|put|call|forward|contract|obligation|appreciation)\b")
 _TAX = re.compile(r"sell[- ]to[- ]cover|(cover|satisfy|pay|fund|meet|with respect to)[^.]{0,80}\btax|tax(es)?[- ](withholding|liabilit|obligation)|withholding tax", re.I)
@@ -72,24 +76,31 @@ def parse(text):
         if el.tag not in ("nonDerivativeTransaction", "nonDerivativeHolding"):
             continue
         note = " ".join(dict.fromkeys(notes.get(f.get("id"), "") for f in el.iter("footnoteId"))).strip()
+        held = {f.get("id") for tag in ("postTransactionAmounts", "ownershipNature") for x in el.iterfind(tag) for f in x.iter("footnoteId")}
+        deal = " ".join(notes.get(f.get("id"), "") for tag in ("securityTitle", "transactionDate", "transactionCoding", "transactionAmounts") for x in el.iterfind(tag) for f in x.iter("footnoteId"))
         lines.append({"security": t(el, "securityTitle/value"), "date": sec_events._iso(t(el, "transactionDate/value")), "code": t(el, "transactionCoding/transactionCode").upper(),
                       "shares": num(el, "transactionAmounts/transactionShares/value"), "price": num(el, "transactionAmounts/transactionPricePerShare/value"),
                       "out": t(el, "transactionAmounts/transactionAcquiredDisposedCode/value").upper() == "D",
                       "post": num(el, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"),
                       "own": t(el, "ownershipNature/directOrIndirectOwnership/value").upper() or "D", "nature": t(el, "ownershipNature/natureOfOwnership/value"),
                       "plan": bool(_PLAN.search(note)) and not _NO_PLAN.search(note), "no_plan": bool(_NO_PLAN.search(note)), "tax": bool(_TAX.search(note)),
-                      "placed": bool(_PLACED.search(note)), "note": note[:400]})
+                      "placed": bool(_PLACED.search(deal)) and not _OPEN.search(deal), "held_by": sorted(x for x in held if x), "note": note[:400]})
     for el in root.findall("./derivativeTable/*"):
         title, under = t(el, "securityTitle/value"), t(el, "underlyingSecurity/underlyingSecurityTitle/value")
         post, count = num(el, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"), num(el, "underlyingSecurity/underlyingSecurityShares/value")
         if post is None or not (_CONVERTS.search(title) and _is_common(title) and _is_common(under)) or _AWARD.search(title):
             continue                                         # an option, a unit or an award: not shares yet
-        moved, code = num(el, "transactionAmounts/transactionShares/value"), t(el, "transactionCoding/transactionCode").upper()
+        moved, code, day = num(el, "transactionAmounts/transactionShares/value"), t(el, "transactionCoding/transactionCode").upper(), sec_events._iso(t(el, "transactionDate/value"))
         base = moved if code else post
-        ratio = count / base if count and base else 1.0      # shares of the listed class for each one
-        converts.append({"security": title, "date": sec_events._iso(t(el, "transactionDate/value")), "code": code, "shares": moved * ratio if moved else None, "post": post * ratio,
+        ratio = count / base if count and base else None     # shares of the listed class for each one
+        if ratio is None:
+            note = " ".join(notes.get(f.get("id"), "") for f in el.iter("footnoteId"))
+            into = [x["shares"] for x in lines if x["code"] == "C" and x["date"] == day and not x["out"]] if code == "C" else []
+            m = _RATIO.search(note)
+            ratio = (1.0 if m[1].lower() == "one" else C.num(m[1].replace(",", ""))) if m else 1.0 if _ONE.search(note) else into[0] / moved if len(into) == 1 and into[0] and moved else None
+        converts.append({"security": title, "date": day, "code": code, "shares": moved * ratio if moved and ratio else None, "post": post * ratio if ratio else None if post else 0.0, "held_by": [],
                          "out": t(el, "transactionAmounts/transactionAcquiredDisposedCode/value").upper() == "D",
-                         "own": t(el, "ownershipNature/directOrIndirectOwnership/value").upper() or "D", "nature": t(el, "ownershipNature/natureOfOwnership/value")})
+                         "own": t(el, "ownershipNature/directOrIndirectOwnership/value").upper() or "D", "nature": t(el, "ownershipNature/natureOfOwnership/value"), "ratio": ratio})
     owners = [{"cik": t(o, "reportingOwnerId/rptOwnerCik").zfill(10), "name": t(o, "reportingOwnerId/rptOwnerName"),
                "role": sec_events.role_of(o.find("reportingOwnerRelationship")),
                "inside": any(sec_events._flag(o.find("reportingOwnerRelationship"), k) for k in ("isOfficer", "isDirector"))} for o in root.findall("./reportingOwner")]
@@ -125,8 +136,8 @@ def _kind(line, box):
 
 
 def _accounts(lines, alone):
-    """The accounts behind the lines of one filing: [{"key": (class, own), "end": balance}], each line's place in it, and the balance after each line. Accounts with the
-    same words are told apart by the running balance. alone: one reporting person, whose shares in the own name are one account."""
+    """The accounts behind the lines of one filing: [{"key": (class, own), "end": balance, "unsure"}], and each line's place among them. Accounts with the same words
+    are told apart by the running balance; unsure: the balances fit one account as well as two. alone: one reporting person, whose shares in the own name are one account."""
     accounts, places = [], []
     for x in lines:
         if x["post"] is None:
@@ -135,47 +146,55 @@ def _accounts(lines, alone):
         key, words = (sec_events._class(x["security"]), x["own"]), (x["security"] if not _is_common(x["security"]) else "", re.sub(r"\W+", "", x["nature"]).lower())
         mine = [a for a in accounts if a["key"] == key and a["words"] == words]
         near = lambda a, b: abs(a - b) <= 1  # noqa: E731
-        got = None
+        got, unsure, owned = None, False, alone and x["own"] == "D"
         if x["code"] and x["shares"] is not None:
             before = x["post"] + x["shares"] if x["out"] else x["post"] - x["shares"]
             if got := next((a for a in mine if near(a["end"], before)), None):
                 got["end"] = x["post"]
             elif got := next((a for a in mine if near(a["start"], x["post"])), None):            # newest line first
                 got["start"] = before
-            elif got := next((a for a in mine if near(a["end"], x["post"])), None):              # the closing balance on each line
-                pass
-            elif alone and x["own"] == "D" and mine:
+            elif got := next((a for a in mine if near(a["end"], x["post"]) and (owned or a["held_by"] == x["held_by"])), None):       # the closing balance on each line
+                got["unsure"] = got["unsure"] or not owned and x["post"] > 0 and got["moved"] == x["shares"]             # or a twin that did the same
+            elif owned and mine:
                 got = mine[-1]
                 got["end"] = x["post"]
+            else:                                            # another account, or the same one after a move that is not listed
+                unsure = any(a["traded"] and a["held_by"] == x["held_by"] and abs(a["end"] - before) <= 0.01 * a["end"] for a in mine)
         else:
             before = x["post"]
-            got = next((a for a in mine if a["traded"] and near(a["end"], x["post"])), None)      # the account of a trade above, listed again
+            got = next((a for a in mine if a["traded"] and near(a["end"], x["post"])), None) if owned else None      # the account of a trade above, listed again
+            unsure = not owned and x["post"] > 0 and any(a["traded"] and a["held_by"] == x["held_by"] and near(a["end"], x["post"]) for a in mine)
         if got is None:
-            got = {"key": key, "words": words, "start": before, "end": x["post"], "traded": bool(x["code"])}
+            got = {"key": key, "words": words, "start": before, "end": x["post"], "traded": bool(x["code"]), "held_by": x["held_by"], "moved": x["shares"], "unsure": unsure}
             accounts.append(got)
         places.append(next(i for i, a in enumerate(accounts) if a is got))
     return accounts, places
 
 
 def _follow(docs, factor):
-    """Walks the filings oldest first: ({owner CIK: {(class, own): shares}}, {owner CIK: day}, {accession: the first owner's shares after that filing})."""
-    state, as_of, after = {}, {}, {}
+    """Walks the filings oldest first: ({owner CIK: {(class, own): shares}}, {owner CIK: day}, {accession: the first owner's shares after that filing}, {owner CIK:
+    the (class, own) that filings leave open}): a holding that is open is not stated."""
+    state, as_of, after, open_ = {}, {}, {}, {}
     for doc in docs:
         if not doc["owners"]:
             continue
-        cik, seen = doc["owners"][0]["cik"], {}
+        cik, seen, vague = doc["owners"][0]["cik"], {}, set()
         for table in (doc["lines"], doc.get("converts") or []):
-            sums = {}
+            sums, some = {}, {(sec_events._class(x["security"]), x["own"]) for x in table if x["post"] is None and "ratio" in x}
             for a in _accounts([x for x in table if _is_common(x["security"])], len(doc["owners"]) == 1)[0]:
                 sums[a["key"]] = sums.get(a["key"], 0.0) + a["end"]
+                some |= {a["key"]} if a["unsure"] else set()
+            vague |= some - set(seen)
             seen = {**sums, **seen}                          # a class listed in both tables is in the first
+        if seen or vague:
+            open_[cik] = (open_.get(cik, set()) - set(seen)) | vague
         if seen:
             f = factor(max((x["date"] for x in doc["lines"] if x["date"]), default=None) or doc["filed"])
             state.setdefault(cik, {}).update({k: v * f for k, v in seen.items()})
             as_of[cik] = doc["filed"]
-        if cik in state:
+        if cik in state and not open_.get(cik):
             after[doc["acc"]] = sum(state[cik].values())
-    return state, as_of, after
+    return state, as_of, after, open_
 
 
 def _factors(events):
@@ -258,8 +277,9 @@ def trades_of(docs, factor=lambda day: 1.0, closes=None, other_class=lambda titl
 
 def holdings_of(docs, factor=lambda day: 1.0):
     """{owner CIK: {"direct", "indirect", "as_of"}} in shares of today."""
-    state, as_of, _ = _follow(docs, factor)
-    return {cik: {"direct": sum(n for (_, own), n in held.items() if own == "D"), "indirect": sum(n for (_, own), n in held.items() if own != "D"), "as_of": as_of[cik]} for cik, held in state.items()}
+    state, as_of, _, open_ = _follow(docs, factor)
+    return {cik: {"direct": sum(n for (_, own), n in held.items() if own == "D"), "indirect": sum(n for (_, own), n in held.items() if own != "D"), "as_of": as_of[cik]} for cik, held in state.items()
+            if not open_.get(cik)}
 
 
 def _load(sym):
@@ -305,6 +325,9 @@ def _load(sym):
         notes.append("No value for trades whose stated price is under half or over twice the market's that day: " + ", ".join(f"{r['insider']} on {r['trade_date']} ({r['price']:,.2f} USD)" for r in odd[:3])
                      + (f" and {len(odd) - 3} more." if len(odd) > 3 else "."))
     names = {o["cik"]: o["name"] for d in read for o in d["owners"]}
+    open_ = [names.get(cik, cik) for cik, keys in _follow(read, factor)[3].items() if keys]
+    if open_:
+        notes.append(f"No holding is stated for {', '.join(open_[:3])}{' and others' if len(open_) > 3 else ''}: the filings do not tell the accounts apart, or how many shares a class converts into.")
     for first in dict.fromkeys(a for a, _ in twice):
         others = sorted({names.get(b, b) for a, b in twice if a == first})
         notes.append(f"{names.get(first, first)} and {', '.join(others[:3])}{' and others' if len(others) > 3 else ''} report the same trades: counted once, under the first name.")

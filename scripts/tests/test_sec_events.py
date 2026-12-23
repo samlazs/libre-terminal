@@ -24,6 +24,7 @@ import time
 from _common import check, check_as_of, done, refused
 
 import composite as C
+import valuation
 from _fixtures import no_retry_delays, serve
 from composite.core import contract as K
 from composite.equity import sec_events as S
@@ -291,14 +292,14 @@ ROUTES13 = {r"company_tickers\.json": TICKERS, r"CIK0000320193\.json": AAPL, r"C
             r"000000001024000009/.*hdr\.sgml$": HDR.replace("BERKSHIRE HATHAWAY INC", "Apple Inc."),
             r"000210011926000139/primary_doc\.xml$": G13, r"000149315226055367/primary_doc\.xml$": D13, r"\.hdr\.sgml$": HDR, r"d751537dsc13ga\.htm$": LEGACY, r"/x\.htm$": "<html>Percent as in Exhibit 1</html>"}
 
-check(S.parse_schedule(G13) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None},
+check(S.parse_schedule(G13) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None, "small": False},
       f"13G: item 4 ({S.parse_schedule(G13)})")
-check(S.parse_schedule(D13) == {"filer": "Fund LP (+1 joint filer)", "people": ["Fund LP", "Robert Carilli"], "pct_class": 27.93, "shares": 30237851, "event_date": "2026-09-23", "subject": None, "class": None},
+check(S.parse_schedule(D13) == {"filer": "Fund LP (+1 joint filer)", "people": ["Fund LP", "Robert Carilli"], "pct_class": 27.93, "shares": 30237851, "event_date": "2026-09-23", "subject": None, "class": None, "small": False},
       f"13D: the largest joint stake ({S.parse_schedule(D13)})")
 check(S.parse_header_filer(HDR) == "BERKSHIRE HATHAWAY INC", "legacy filer from the header's FILED-BY, not the subject company")
 check(S.parse_schedule("garbage") is None, "an unreadable document is None")
 G13_PCT = G13.replace("<classPercent>7.48</classPercent>", "<classPercent>7.48%</classPercent>").replace(">1099168953<", ">1,099,168,953<")
-check(S.parse_schedule("\ufeff" + G13_PCT) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None},
+check(S.parse_schedule("\ufeff" + G13_PCT) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None, "small": False},
       "13G with UTF-8 BOM, % sign and commas parses")
 
 try:
@@ -327,7 +328,7 @@ try:
     out, _ = run("schedule_13d", {"symbol": "OLDC", "show": "all"}, ROUTES13)
     check(len(out["results"]) == 1, "but its filing is in the full list")
     out, _ = run("schedule_13d", {"symbol": "SELF"}, ROUTES13)
-    check(out["results"] == [] and any("could not be read" in n for n in out["notes"]), f"a filing sent in by the company itself does not make it its own holder ({out})")
+    check([r["filer"] for r in out["results"]] == [S.NAMELESS], f"a filing sent in by the company itself (its employees' plan) does not make it its own holder, and is not left out ({out})")
     # ---- the company's own stakes in others stand in the same list, without its 005- file number; older lists are files of their own
     mixed = subs([("SCHEDULE 13D/A", "2026-08-31", "0001193125-26-377123", "own.xml"), ("SC 13G/A", "2025-02-14", "0001193125-24-036431", "d751537dsc13ga.htm")])
     mixed["filings"]["recent"]["fileNumber"] = ["", "005-33632"]
@@ -351,6 +352,28 @@ try:
     cls = lambda r, c, n=1: dict(r, shares=n, **{"class": c})  # noqa: E731
     got = S.latest_13([cls(row("2026-04-01", ["VANGUARD"], 7.0), "A", 70), cls(row("2026-04-01", ["VANGUARD"], 6.0), "C", 60), cls(row("2026-01-01", ["VANGUARD"], 8.0), "A", 80), cls(row("2024-01-01", ["VANGUARD"], 9.0), None, 90)])
     check([(r["class"], r["pct_class"], r["pct_prev"], r["shares_chg"]) for r in got] == [("A", 7.0, 8.0, -10), ("C", 6.0, None, None)], f"each class against its own past ({got})")
+    got = S.latest_13([row("2026-02-01", ["D. VICTOR PERLROTH, M.D."], 9.9), row("2024-02-01", ["PERLROTH VICTOR"], 10.4)])
+    check(len(got) == 1 and got[0]["pct_prev"] == 10.4, f"a doctor is one holder ({got})")
+    same = lambda a, b: S.same_holder(S._holder_key(a), S._holder_key(b))  # noqa: E731
+    check(same("Ellison Lawrence Joseph", "Lawrence J. Ellison") and not same("Capital International Investors", "Capital International Inc") and not same("Walton Jim C", "Walton S Robson"), "a middle name; not two firms, nor two of a family")
+    check(S.parse_legacy("<p>Item 9: 998,190,803 Item 11: 4.069% Item 12: HC</p>") == (4.069, 998190803), "a cover page by item numbers")
+    prose = S.parse_schedule(G13.replace("<amountBeneficiallyOwned>1099168953<", "<amountBeneficiallyOwned>See row 9 of the cover page.<"))
+    check(prose["shares"] == 1099168953, f"a sentence in item 4: the count is on the cover page ({prose})")
+    small = S.parse_schedule(re.sub(r"<classPercent>[^<]*</classPercent>", "", G13).replace("</item4>", "</item4><item5><classOwnership5PercentOrLess>Y</classOwnership5PercentOrLess></item5>"))
+    check(small["small"] and small["pct_class"] is None, "a holder that only ticks '5 percent or less'")
+    splits, valuation._splits = valuation._splits, lambda sym, ttl=0: [("2026-05-15", 4.0)]
+    try:
+        out, _ = run("schedule_13d", {"symbol": "AAPL", "show": "all"}, ROUTES13)
+        count = {r["filing_date"]: r["shares"] for r in out["results"]}
+        check(count["2026-04-29"] == 4 * 1099168953 and count["2026-10-02"] == 30237851, f"counts before a 4-for-1 split are restated ({count})")
+
+        def down(sym, ttl=0):
+            raise C.CompositeError("busy", kind="timeout")
+        valuation._splits = down
+        out, _ = run("schedule_13d", {"symbol": "AAPL"}, ROUTES13)
+        check(out["status"] == "partial" and all(r["shares_chg"] is None for r in out["results"]), "no list of splits: no change in shares is claimed")
+    finally:
+        valuation._splits = splits
     got = S.latest_13([cls(row("2026-12-21", ["ESTATE OF W BUFFETT"], 38.4), "A", 182140), cls(row("2026-07-15", ["Warren E. Buffett"], 38.4), "A", 182140)])
     check(len(got) == 1 and "one stake" in got[0]["note"], f"the same shares filed twice are one stake ({got})")
     out, _ = run("schedule_13d", {"symbol": "BRK.B"}, ROUTES13)
@@ -387,7 +410,7 @@ try:
         for t in ts13:
             t.join()
     doc_hits = [u for u in rec13.urls if "primary_doc.xml" in u or u.endswith(".hdr.sgml")]
-    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg3_0000320193.json").read_text(encoding="utf-8"))
+    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg4_0000320193.json").read_text(encoding="utf-8"))
     check(not errs13 and len(doc_hits) == 3 and len(set(doc_hits)) == 3 and len(saved_13) == 3
           and len(got13[0]["results"]) == 1 and len(got13[1]["results"]) == 3,
           f"concurrent schedule_13d: 3 unique filing fetches and 3 saved ({len(doc_hits)}, {len(saved_13)})")

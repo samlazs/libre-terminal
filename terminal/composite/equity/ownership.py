@@ -62,13 +62,12 @@ def _majors(sym):
     return C._first("yfinance/ownership/major", sym)
 
 
-def _owns(d, major):
-    rows, inside = d["rows"], C.num(major.get("insiders_percent_held"))
+def _owns(d):
+    rows = d["rows"]
     share = d["shares"] / d["outstanding"] if d["outstanding"] else None
     top = [f"{_short(r['holder'])} {_pct(r['pct_out'])}" if r["pct_out"] is not None else _short(r["holder"]) for r in rows[:3] if r["shares"] > 0]
     return _tile(OWNS, _pct(share) if share is not None else f"{_count(d['shares'])} shares", "of the shares are reported by 13F managers" if share is not None else "reported by 13F managers",
                  ["Largest: " + "; ".join(top) if top else None,
-                  f"Insiders hold {_pct(inside, 2)} (Yahoo Finance)" if inside is not None else None,
                   "Over 100%: two managers can report the same shares, lent ones for instance" if share and share > 1 else None,
                   holdings_13f._count_changed(d) or None], f"{_day(d['period'])}, reported up to 45 days later", card="x_top_holders")
 
@@ -116,7 +115,7 @@ def _since_then(row, ins, outstanding):
     keys = {sec_events._holder_key(n) for n in [re.sub(r" \(\+\d+ joint filers?\)$", "", row["filer"])]}
     for cik, o in (ins or {}).get("owners", {}).items():
         held = ins["held"].get(cik)
-        if held and sec_events._holder_key(o["name"]) in keys and held["as_of"] > (row["filing_date"] or "") and outstanding:
+        if held and any(sec_events.same_holder(sec_events._holder_key(o["name"]), k) for k in keys) and held["as_of"] > (row["filing_date"] or "") and outstanding:
             pct = (held["direct"] + held["indirect"]) / outstanding
             if pct >= 0.05:
                 return o["name"], pct, held["as_of"]
@@ -129,7 +128,8 @@ def _stakes(got, ins=None, outstanding=None):
         return _tile(STAKES, "None found", "no Schedule 13D or 13G in the last three years", [], None, "flat", "x_schedule_13d")
     rows = [r for r in got["results"] if (r["pct_class"] or 0) >= 5]
     act, passive = ([r for r in rows if r["kind"].startswith(k)] for k in ("13D", "13G"))
-    unread = [r for r in got["results"] if r["pct_class"] is None and r["kind"].startswith("13D")]
+    unread = [r for r in got["results"] if r["pct_class"] is None and r.get("note") != sec_events.SMALL_STAKE]
+    blind = [r for r in unread if r["kind"].startswith("13G")]
     year = (C._today() - dt.timedelta(days=insiders.DAYS)).isoformat()
     left = [r for r in got["results"] if r["kind"].startswith("13D") and r["pct_class"] is not None and r["pct_class"] < 5 and (r["filing_date"] or "") >= year]
     back = [x for x in (_since_then(r, ins, outstanding) for r in left) if x]
@@ -137,10 +137,10 @@ def _stakes(got, ins=None, outstanding=None):
     say = lambda r: f"{r['filer']} {r['pct_class']:.1f}%{' of Class ' + r['class'] if r.get('class') else ''} ({(r['filing_date'] or '')[:7]})"  # noqa: E731
     return _tile(STAKES, f"{_plural(len(act), 'holder')} on 13D" if act else "No 13D stake", "which allows it to seek influence" if len(act) == 1 else "which allows them to seek influence" if act else "of 5% or more reported",
                  ["13D: " + "; ".join(say(r) for r in act[:3]) + (f" and {len(act) - 3} more" if len(act) > 3 else "") if act else None,
-                  "Passive (13G): " + "; ".join(say(r) for r in passive[:3]) + (f" and {len(passive) - 3} more" if len(passive) > 3 else "") if passive else "No passive holder of 5% reported",
+                  "Passive (13G): " + "; ".join(say(r) for r in passive[:3]) + (f" and {len(passive) - 3} more" if len(passive) > 3 else "") if passive else None if blind else "No passive holder of 5% reported",
                   "On 13D until it fell under 5%: " + "; ".join(say(r) for r in left[:2]) if left else None,
                   "By a newer insider filing: " + "; ".join(f"{n} about {_pct(p)} ({day[:7]})" for n, p, day in back[:2]) if back else None,
-                  f"{len(unread)} 13D without a readable percent: see the table" if unread else None, waiting], f"newest filing {_day(got['as_of'])}" if got.get("as_of") else None,
+                  f"{_plural(len(unread), 'holder')} without a readable percent: see the table" if unread else None, waiting], f"newest filing {_day(got['as_of'])}" if got.get("as_of") else None,
                  "warn" if act else "flat", "x_schedule_13d")
 
 
@@ -149,7 +149,7 @@ def _failed(question, e, card):
 
 
 def _us(sym):
-    jobs = {"held": lambda: holdings_13f.sides(sym), "in": lambda: insiders.load(sym), "stakes": lambda: sec_events.schedule_13d(sym), "major": lambda: _majors(sym)}
+    jobs = {"held": lambda: holdings_13f.sides(sym), "in": lambda: insiders.load(sym), "stakes": lambda: sec_events.schedule_13d(sym)}
     got, sources = {}, []
 
     def one(k):
@@ -157,14 +157,13 @@ def _us(sym):
             return k, jobs[k]()
         except C.CompositeError as e:
             if C.kind_of(e) not in ("not_covered", "input"):
-                C.partial_from(e, {"held": "Form 13F holders", "in": "insider filings", "stakes": "Schedule 13D / 13G filings", "major": "Yahoo Finance holders"}[k])
+                C.partial_from(e, {"held": "Form 13F holders", "in": "insider filings", "stakes": "Schedule 13D / 13G filings"}[k])
             return k, e
-    with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
+    with C.cf.ThreadPoolExecutor(max_workers=3) as ex:
         got = dict(ex.map(one, jobs))
-    held, ins, stakes, major = (got[k] for k in ("held", "in", "stakes", "major"))
-    major = {} if isinstance(major, Exception) else major
+    held, ins, stakes = (got[k] for k in ("held", "in", "stakes"))
     bad = lambda x: isinstance(x, Exception)  # noqa: E731
-    tiles = [_failed(OWNS, held, "x_top_holders") if bad(held) else _owns(held, major), _failed(MOVES, held, "x_holder_moves") if bad(held) else _moves(held),
+    tiles = [_failed(OWNS, held, "x_top_holders") if bad(held) else _owns(held), _failed(MOVES, held, "x_holder_moves") if bad(held) else _moves(held),
              _failed(INSIDE, ins, "x_insider_people") if bad(ins) else _inside(ins), _failed(STAKES, stakes, "x_schedule_13d") if bad(stakes) else
              _stakes(stakes, None if bad(ins) else ins, None if bad(held) else held["outstanding_now"] or held["outstanding"])]
     if not bad(held):
@@ -173,8 +172,6 @@ def _us(sym):
         sources.append(ins["source"])
     if not bad(stakes):
         sources += stakes["sources"]
-    if major:
-        sources.append(C.src("Yahoo Finance", "percent held by insiders", f"https://finance.yahoo.com/quote/{sym}/holders/"))
     dates = [x for x in (None if bad(held) else held["period"], None if bad(ins) else ins["filed"], None if bad(stakes) else stakes.get("as_of")) if x]
     return tiles, sources or static_sources(), max(dates, default=None)
 

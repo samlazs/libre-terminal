@@ -51,7 +51,8 @@ ROLES = {1: ("CHIEF ANN", "<isOfficer>1</isOfficer><officerTitle>CEO</officerTit
          6: ("NEW NED", "<isDirector>1</isDirector>")}
 NOTES = {"T": "Shares sold to cover tax withholding obligations upon the vesting of restricted stock units.", "N": "This sale was not made pursuant to a Rule 10b5-1 trading plan.",
          "P": "Sold under a Rule 10b5-1 trading plan adopted on March 1, 2026.", "W": "The price is a weighted average of several transactions.",
-         "C": "Purchased pursuant to a subscription agreement with the Issuer dated December 17, 2026."}
+         "U": "Purchased at a price to the public of $126.00 per share in an underwritten offering that closed on December 18, 2026.",
+         "O": "Reflects multiple open-market purchases. Includes 25,000 shares purchased in the Issuer's initial public offering.", "C": "Purchased pursuant to a subscription agreement with the Issuer dated December 17, 2026."}
 
 
 def form(owner, *lines, kind="4", plan=False, issuer=CIK):
@@ -178,6 +179,16 @@ def test_accounts():
     newest = doc(3, trust("S", 50, 850), trust("S", 100, 900))
     closing = doc(3, trust("S", 100, 850), trust("S", 50, 850))
     check(held(newest)["indirect"] == 850 and held(closing)["indirect"] == 850, "newest line first, or the closing balance on each line: one account")
+    twin = [doc(3, trust("S", 100, 900), trust("S", 100, 900)), doc(3, trust("S", 100, 900), trust("S", 10, 890 - 2)), doc(3, trust("S", 100, 900), holding(900).replace("<value>D<", "<value>I<").replace("</directOrIndirectOwnership>", "</directOrIndirectOwnership><natureOfOwnership><value>Footnotes</value></natureOfOwnership>"))]
+    check(all(insiders.holdings_of([d]) == {} and insiders.trades_of([d])[0][0]["pct_holding"] is None for d in twin), "one account or two alike: nothing is stated")
+    berkshire = doc(3, line("C", 9_225_000, 0, "2026-11-16", 9_226_162, security="Class B Common Stock"), table=class_b(182_140, title="Class A Common Stock").replace("<underlyingSecurityShares><value>182140</value></underlyingSecurityShares>", "")
+                    .replace("derivativeHolding", "derivativeTransaction").replace("<underlyingSecurity>", "<transactionDate><value>2026-11-16</value></transactionDate><transactionCoding><transactionCode>C</transactionCode></transactionCoding>"
+                                                                                  "<transactionAmounts><transactionShares><value>6150</value></transactionShares></transactionAmounts><underlyingSecurity>").replace("<underlyingSecurityTitle><value>Class A", "<underlyingSecurityTitle><value>Class B"))
+    check(held(berkshire)["direct"] == 9_226_162 + 182_140 * 1500, f"Class A at 1,500 shares of Class B each, from the lines converted that day ({held(berkshire)})")
+    said = lambda text: (m := insiders._RATIO.search(text)) and m[1]  # noqa: E731
+    check(said("Each share of Class A Common Stock is convertible at any time at the option of the holder into 1,500 shares of Class B Common Stock.") == "1,500" and said("is convertible into one share of the Issuer's Class A Common Stock") == "one", "or from the footnote")
+    lost = doc(3, table=class_b(5000).replace("<underlyingSecurityShares><value>5000</value></underlyingSecurityShares>", ""))
+    check(insiders.holdings_of([lost]) == {}, "no ratio anywhere: nothing is stated")
     founder = doc(3, line("S", 100, 10, "2026-08-14", 900, security="Class A Common Stock"), table=class_b(50_000) + class_b(20_000, "I", "By Trust") + class_b(20_000, "I", "By Trust")
                   + class_b(9_999, title="Restricted Stock Units") + class_b(9_999, title="Stock Option (right to buy)") + class_b(9_999, title="LLC Units"))
     check(held(founder) == {"direct": 50_900, "indirect": 40_000, "as_of": "2026-08-18"}, f"Class B counts, units and options do not ({held(founder)})")
@@ -191,6 +202,9 @@ def test_reasons():
     check(kind("P") == ["Sale (10b5-1 plan)"] and kind("W") == ["Sale (10b5-1 plan)"], "the box is ticked and the footnote only explains the price: planned")
     check(kind("N") == ["Sale"] and kind("T") == ["Sale to pay taxes"] and kind("W", box=False) == ["Sale"], "a footnote with another reason has the last word")
     check(kind("C", "P") == ["Purchase from the company"] and kind("W", "P", False) == ["Purchase"], "a subscription is not a purchase in the market")
+    check(kind("U", "P", False) == ["Purchase from the company"] and kind("O", "P", False) == ["Purchase"], "an underwritten offering; not a purchase in the open market whose note recalls one")
+    told = lambda text: bool(insiders._PLACED.search(text)) and not insiders._OPEN.search(text)  # noqa: E731
+    check(not told("Shares purchased by the Company's CEO in open market transactions") and not told("Purchased from the Company's former CFO in a private deal") and told("The shares were issued and sold by the Issuer"), "who sold them counts")
     both = insiders.trades_of([doc(3, line("S", 10, 10, "2026-08-14", 100, "P"), line("S", 5, 11, "2026-08-14", 95, "W"), plan=True)])[0]
     check([r["kind"] for r in both] == ["Sale (10b5-1 plan)"], f"also beside lots that name the plan ({both})")
 
@@ -270,7 +284,7 @@ def test_summary():
         covered("ownership", "us", out)
         t = {x["question"]: x for x in out["tiles"]}
         own, moves, ins, act = (t[k] for k in (ownership.OWNS, ownership.MOVES, ownership.INSIDE, ownership.STAKES))
-        check(own["value"] == "6.0%" and "Sep 30, 2026" in own["as_of"] and "Insiders hold 1.23% (Yahoo Finance)" in own["lines"], f"600 of 10,000 shares ({own})")
+        check(own["value"] == "6.0%" and "Sep 30, 2026" in own["as_of"], f"600 of 10,000 shares ({own})")
         check(moves["value"] == "Adding" and moves["label"].startswith("+20.0%") and any("GONE LP" in x and "not counted as a sale" in x for x in moves["lines"]), f"the direction leaves out a manager without a report ({moves})")
         check(ins["value"] == "Net buying" and ins["label"].startswith("+$375 k") and any("Under 10b5-1 plans in 12 months: $98 k sold" == x for x in ins["lines"]) and any("CHIEF ANN sold 1,500" in x and "15.0% of the shares held" in x for x in ins["lines"]), f"insiders ({ins})")
         check(act["value"] == "1 holder on 13D" and act["lines"][0] == "13D: ACTIVE LP 9.1% (2026-11)" and "On 13D until it fell under 5%: LEFT LP 3.0% (2026-11)" in act["lines"], f"a stake under 5% is no stake, and is named as gone ({act})")
@@ -286,6 +300,8 @@ def test_summary():
 
         got = {"results": [dict(stake("RESSLER RICHARD S (+6 joint filers)", 4.6, "13D (active)"), filing_date="2026-02-01"), dict(stake("BIG B", 38.4, "13D (active)"), **{"class": "A"})], "as_of": "2026-11-01"}
         ins = {"owners": {"9": {"name": "RESSLER RICHARD S"}}, "held": {"9": {"direct": 100, "indirect": 1400, "as_of": "2026-12-22"}}}
+        blind = ownership._stakes({"results": [dict(stake("FMR LLC", None, "13G (passive)"), note=None)], "as_of": "2026-11-01"})["lines"]
+        check(blind == ["1 holder without a readable percent: see the table"], f"a percent that could not be read is not 'no holder' ({blind})")
         lines = ownership._stakes(got, ins, 10_000)["lines"]
         check(not any("until it fell" in x for x in lines) and "By a newer insider filing: RESSLER RICHARD S about 15.0% (2026-12)" in lines and any("38.4% of Class A" in x for x in lines), f"a newer Form 4 overrules an old 13D ({lines})")
         check(any("until it fell" in x for x in ownership._stakes(got, ins, 10 ** 6)["lines"]), "but only with 5% or more")
