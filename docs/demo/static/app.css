@@ -110,7 +110,7 @@ a:hover { text-decoration: underline; }
 .banner.info { background: #13253a; color: #c7dffb; border-bottom: 1px solid #24456b; display: flex; align-items: center; gap: 8px; }
 .banner.info .spin.sm { width: 12px; height: 12px; border-width: 1.5px; flex: none; }
 .banner code { font-family: var(--mono); background: rgba(0,0,0,.3); padding: 1px 4px; border-radius: 3px; }
-#canvas-wrap { flex: 1; overflow: auto; position: relative; min-height: 0; }
+#canvas-wrap { flex: 1; overflow: auto; scrollbar-gutter: stable; position: relative; min-height: 0; }      /* the gutter is kept: a scrollbar that came while the cards loaded left them wider than the page */
 #canvas { position: relative; margin: 6px; }
 .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--muted); text-align: center; padding: 20px; }
 .empty h2 { color: var(--text); margin: 0; font-size: 18px; font-weight: 600; }
@@ -153,6 +153,8 @@ body.grid-dragging iframe { pointer-events: none !important; }
 .w-filter { width: 110px; padding: 2px 6px !important; font-size: 12px; }
 .w-params { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 8px 6px 10px; flex: none; }
 .w-params:empty { display: none; }
+/* a statement's own Annual / Quarterly switch stands for its Period box; the box is there while no statement is (loading, error) */
+.w:has(.stmt-bar) .w-params > .p[data-param="period"], .w:has(.stmt-bar) .w-params:not(:has(> :not([data-param="period"]))) { display: none; }
 .p { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .p > label { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .p input[type=text], .p input[type=number], .p input[type=date] { padding: 2px 6px; font-size: 12px; width: 108px; }
@@ -214,6 +216,8 @@ body.grid-dragging iframe { pointer-events: none !important; }
 .tv td.wrap { white-space: normal; min-width: 260px; }
 .chart-cfg { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 5px 10px; border-bottom: 1px solid var(--hair); flex: none; }
 .chart-cfg label { color: var(--muted); font-size: 11px; }
+.chart-cfg-fold { background: none; border: none; padding: 0; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; }
+.chart-cfg-fold:hover { color: var(--text); }
 .chart-cfg select { padding: 2px 6px; font-size: 12px; max-width: 170px; }
 
 /* ---------- markdown / news ---------- */
@@ -295,6 +299,7 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .opt .ck { width: 12px; flex: none; color: var(--accent); }
 .pop-foot { padding: 4px 10px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--hair); flex: none; display: flex; gap: 8px; align-items: center; }
 .menu .opt { padding: 6px 12px; }
+.menu .opt:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; background: var(--surface-3); }
 .menu .sep { border-top: 1px solid var(--hair); margin: 4px 0; }
 .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.65); z-index: 500; display: flex; align-items: flex-start; justify-content: center; padding-top: 7vh; }
 .modal { background: var(--surface-1); border: 1px solid var(--axis); border-radius: 8px; width: min(980px, 94vw); max-height: 82vh; display: flex; flex-direction: column; box-shadow: 0 20px 80px rgba(0,0,0,.7); }
@@ -376,8 +381,7 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .le-foot { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--hair); }
 @media (max-width: 900px) {
   #topbar { flex-wrap: wrap; row-gap: 6px; }
-
-  #goto { order: 10; flex: 1 1 100%; max-width: none; width: auto; }
+  #topbar.tb-s #goto { order: 9; flex: 1 1 100%; max-width: none; }          /* its own row, above the groups */
 }
 .w.flash { outline: 2px solid var(--accent); outline-offset: 1px; transition: outline-color .4s; }
 .p.lib > label { color: var(--accent); font-weight: 600; }

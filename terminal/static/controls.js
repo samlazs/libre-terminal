@@ -173,13 +173,22 @@
     items.forEach(function (it) {
       if (!it) return;
       if (it === "sep") { list.appendChild(el("div", { class: "sep" })); return; }
-      var row = el("div", { class: "opt" }, it.label);
+      var row = el("div", { class: "opt", role: "menuitem", tabindex: "0" }, it.label);
       if (it.danger) row.style.color = "var(--down)";
       row.addEventListener("click", function () { T.closePop(); it.onClick(); });
       list.appendChild(row);
     });
+    list.setAttribute("role", "menu");
+    list.addEventListener("keydown", function (e) {
+      var rows = [].slice.call(list.querySelectorAll(".opt")), i = rows.indexOf(document.activeElement);
+      if (i < 0) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); rows[i].click(); }
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); rows[(i + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length].focus(); }
+    });
     box.appendChild(list);
+    var keyed = anchor && anchor.matches && anchor.matches(":focus-visible");          // opened from the keyboard: go on from there
     T.popover(anchor, box, { width: 230 });
+    if (keyed && list.querySelector(".opt")) list.querySelector(".opt").focus();
   };
 
   // open modals, newest last: Escape closes only the one on top (a dialog over the watchlist editor used to close both)

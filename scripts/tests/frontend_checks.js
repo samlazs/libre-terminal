@@ -5455,21 +5455,47 @@ window.__fcPromise = (async function (T) {
     T.S.state.dashboards["user:bar"] = { id: "user:bar", name: "Economy by Country and Region", description: "", source: "user", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };
     try {
       T.openDashboard("user:bar", null, true);
-      var groups = document.getElementById("groups");
+      var groups = document.getElementById("groups"), title = document.getElementById("dash-title");
+      function cut() {
+        var right = bar.getBoundingClientRect().right + 1;
+        return [].filter.call(bar.querySelectorAll("button, input"), function (b) { return b.offsetParent && b.getBoundingClientRect().right > right; }).map(function (b) { return b.id || b.textContent; });
+      }
+      // the real links of a country: buttons on a wide bar, one menu on a narrow one, and the menu works from the keyboard
+      var keepId = T.S.cur.id;
+      T.S.cur.id = "d:macro-country"; T.S.cur.groups = [{ name: "Country", paramName: "country", value: "japan" }];
+      bar.style.cssText = "width:2312px;flex:none;box-sizing:border-box";
+      T.paintGroups();
+      var links = groups.querySelectorAll(".btn.jump");
+      ok(links.length === 2 && /Rates/.test(links[0].textContent) && links[0].offsetParent && !links[1].offsetParent, "country links stand on a wide bar");
+      bar.style.width = "1192px"; T.fitTopbar();
+      ok(!links[0].offsetParent && links[1].offsetParent && links[1].getAttribute("aria-haspopup") === "menu", "one Open in menu on a narrow bar");
+      links[1].click();
+      var opt = document.querySelector("#pop-root .menu .opt"), went = "";
+      ok(opt && opt.getAttribute("role") === "menuitem" && opt.tabIndex === 0 && opt.textContent === "Rates", "the menu has the same links, each reachable with Tab");
+      T.menu(links[1], ["one", "two"].map(function (l) { return { label: l, onClick: function () { went += l; } }; }));
+      document.querySelector("#pop-root .menu .opt").focus();
+      ["ArrowDown", "Enter"].forEach(function (k) { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
+      ok(went === "two" && !document.querySelector("#pop-root .menu"), "arrows move in a menu and Enter picks (" + went + ")");
+      T.S.cur.id = keepId; T.S.cur.groups = [];
       groups.innerHTML = '<div class="group"><label>Symbol</label><input type="text" value="AAPL"></div><div class="jumps">' +
         ["Options", "Filings", "Bonds", "News"].map(function (l) { return '<button class="btn jump">' + l + " ↗</button>"; }).join("") + '<button class="btn jump jump-menu">Open in ▾</button></div>';
       back.className = "btn"; back.innerHTML = '←<span class="tb-lbl"> Back to</span> Economy by Country › Country Monitor';
       [[2312, "", true], [1672, "tb-l", true], [1192, "tb-l tb-m", false], [776, "tb-l tb-m tb-s", false]].forEach(function (c) {
         bar.style.cssText = "width:" + c[0] + "px;flex:none;box-sizing:border-box";
         T.fitTopbar();
-        var title = document.getElementById("dash-title"), links = groups.querySelectorAll(".btn.jump"), right = bar.getBoundingClientRect().right + 1;
-        var out = [].filter.call(bar.querySelectorAll("button, input"), function (b) { return b.offsetParent && b.getBoundingClientRect().right > right; });
-        ok(bar.className === c[1] && bar.scrollWidth <= bar.clientWidth + 1 && !out.length && title.offsetWidth >= 72, "top bar fits " + c[0] + " px with its title (" + [bar.className, bar.scrollWidth, title.offsetWidth, out.map(function (b) { return b.id; })] + ")");
+        links = groups.querySelectorAll(".btn.jump");
+        ok(bar.className === c[1] && !cut().length && title.offsetWidth >= 100, "top bar fits " + c[0] + " px with its title (" + [bar.className, bar.scrollWidth, title.offsetWidth, cut()] + ")");
         ok(!!links[0].offsetParent === !c[1] && !!links[4].offsetParent === !!c[1] && !!stop.offsetParent === c[2], "top bar at " + c[0] + " px: links or their menu, Stop on the bar or in the menu");
         document.getElementById("btn-more").click();
         var menu = document.getElementById("pop-root").textContent;
         ok(/Stop Libre Terminal/.test(menu) === !c[2] && /Restart the data services/.test(menu) === !c[2], "the ... menu has Restart and Stop only when the bar leaves them out");
         T.closePop();
+      });
+      // a second group with a long name (Company > Estimates with a report picked) takes the next step instead of pushing buttons out
+      groups.insertAdjacentHTML("afterbegin", '<div class="group"><label>Report</label><button class="dd-btn group-dd">2026-11-02 after the close, quarter ended Sep 2026</button><span>Nasdaq · USD</span></div>');
+      [2312, 1880, 1879, 1672, 1580, 1579, 1192, 1080, 1079, 776, 560].forEach(function (w) {
+        bar.style.width = w + "px"; T.fitTopbar();
+        ok(!cut().length && bar.scrollWidth <= bar.clientWidth, "top bar with two groups cuts nothing at " + w + " px (" + [bar.className, bar.scrollWidth, cut()] + ")");
       });
     } finally {
       if (keepStyle == null) bar.removeAttribute("style"); else bar.setAttribute("style", keepStyle);

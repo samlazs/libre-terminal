@@ -1640,6 +1640,7 @@
     b.textContent = "";
     b.title = last ? "← Back to " + last.label : "";
     if (last) b.append("←", el("span", { class: "tb-lbl" }, " Back to"), " " + last.label);
+    if (T.fitTopbar) T.fitTopbar();
     b.onclick = function () {
       var frame;
       while ((frame = returns.pop())) {
@@ -1883,6 +1884,7 @@
         [el("label", null, g.name), control, detail ? el("span", { title: ref.id }, detail) : null]));
     });
     paintJumps(box);
+    if (T.fitTopbar) T.fitTopbar();
   }
   T.paintGroups = paintGroups;
   /**
@@ -1909,7 +1911,7 @@
   };
   function paintJumps(box) {
     // links in a row where the bar has room, one "Open in" menu where it does not (.tb-l)
-    var holder = el("div", { class: "jumps" }), menu = el("button", { class: "btn jump jump-menu", type: "button" }, "Open in ▾"), items = [];
+    var holder = el("div", { class: "jumps" }), menu = el("button", { class: "btn jump jump-menu", type: "button", "aria-haspopup": "menu" }, "Open in ▾"), items = [];
     menu.addEventListener("click", function () { T.menu(menu, items); });
     function addJump(label, fn, title) {
       items.push({ label: label, onClick: fn });
@@ -1952,6 +1954,7 @@
           jumpTo(l.group === "Symbol" ? Object.assign({}, l, { entity: context }) : l);
         }, "Open " + l.label + " for " + (l.value || sym));
       });
+      if (T.fitTopbar) T.fitTopbar();
     }
     if (!jumpCache[sym]) jumpCache[sym] = T.request("/x/company_links?symbol=" + encodeURIComponent(sym), { timeout: 20000 }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     jumpCache[sym].then(draw);
@@ -3219,6 +3222,7 @@
     S.stopping = true;
     var btn = $("btn-stop");
     if (btn) { btn.disabled = true; btn.textContent = "Stopping…"; }
+    T.toast("Stopping Libre Terminal…");                     // the button is in the ... menu on a narrow bar
     putState();
     var until = Date.now() + 5000;
     while (saving && Date.now() < until) await new Promise(function (r) { setTimeout(r, 100); });
@@ -3245,16 +3249,20 @@
   function fitTopbar() {
     var bar = $("topbar");
     if (!bar || !window.ResizeObserver) return;
+    var steps = ["tb-l", "tb-m", "tb-s"];
     function fit() {
-      var w = bar.clientWidth;
+      var w = bar.clientWidth, step = w < 1080 ? 3 : w < 1580 ? 2 : w < 1880 ? 1 : 0;
       if (!w) return;
-      bar.classList.toggle("tb-l", w < 1880);
-      bar.classList.toggle("tb-m", w < 1580);
-      bar.classList.toggle("tb-s", w < 1080);
+      function set() { steps.forEach(function (c, i) { bar.classList.toggle(c, i < step); }); }
+      set();
+      // a long report name, a second group or the Back button: one step further than the width alone asks for
+      while (step < 3 && bar.scrollWidth > bar.clientWidth) { step++; set(); }
     }
-    new ResizeObserver(fit).observe(bar);
-    fit();
+    // #main has the bar's width, and its own size never follows from what fit() does; a group can take its full name later
+    new ResizeObserver(fit).observe($("main"));
+    new ResizeObserver(function () { requestAnimationFrame(fit); }).observe($("groups"));
     T.fitTopbar = fit;
+    fit();
   }
 
   async function boot() {
