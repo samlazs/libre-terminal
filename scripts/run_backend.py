@@ -2096,6 +2096,16 @@ def install_congress_search_bill_id(applied: list):
     applied.append("Congressional search rows of bills carry their bill id (119-hr-4930)")
 
 
+def install_congress_current(applied: list):
+    """Bills, laws, calendars and roll calls stay current (terminal/congress_store.py says why they did not)."""
+    try:
+        import openbb_government_us.congress.utils.bulk  # noqa: F401
+    except ImportError:
+        return
+    import congress_store
+    congress_store.install(applied)
+
+
 FRED_BOND_INDEX_UNITS = {"yield": "percent (effective yield)", "yield_to_worst": "percent (yield to worst)",
                          "oas": "percent (option-adjusted spread)", "total_return": "index level (total return)"}
 
@@ -7363,6 +7373,7 @@ PATCHES = [
     Patch("tmx_holdings_currency_fix", "TMX ETF holdings currency", install_tmx_holdings_currency_fix, targets=_targets("openbb-tmx")),
     Patch("tmx_asset_info_escape_fix", "TMX Asset Info escaping", install_tmx_asset_info_escape_fix, targets=_targets("openbb-tmx")),
     Patch("congress_search_bill_id", "Congressional search bill id", install_congress_search_bill_id, targets=_targets("openbb-congress-gov")),
+    Patch("congress_current", "Congressional records kept current", install_congress_current, targets=_targets("openbb-government-us")),
     Patch("fred_bond_index_unit", "FRED bond index unit column", install_fred_bond_index_unit, targets=_targets("openbb-fred")),
     Patch("tmx_quote_symbol_order", "TMX quote symbol order", install_tmx_quote_symbol_order, targets=_targets("openbb-tmx")),
     Patch("cboe_chain_symbols", "Cboe chain contract symbols", install_cboe_chain_symbols, targets=_targets("openbb-cboe")),
