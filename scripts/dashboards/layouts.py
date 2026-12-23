@@ -232,7 +232,7 @@ DASHBOARDS = [
         # the holders, stakes over 5%, every insider trade and the sales announced, who runs the company and what they are paid. Cards
         # that only read SEC filings fold away for a company listed elsewhere (mk)
         T("Ownership & Insiders", rows=[
-            [X("ownership", 40, 10)],
+            [X("ownership", 40, 13)],
             [X("top_holders", 24, 19), X("holder_moves", 16, 19, mk=["us"])],
             [X("insider_people", 24, 19, mk=["us"]), X("insider_flow", 16, 19, mk=["us"])],
             [X("holders_13f", 20, 16, mk=["us"]), W("yfinance/ownership/mutual_fund", 20, 16, title="Largest funds holding it", sort="percent_held:desc")],
