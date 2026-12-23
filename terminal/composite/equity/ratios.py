@@ -500,8 +500,14 @@ def _grid(sym, period, source, ask):
         cols = [dict(cols[0], key="LTM", label=f"LTM to {cols[0]['end']}", cells=cols[0]["cells"] if period == "annual" else dict.fromkeys(cols[0]["cells"]))] + cols
     worth, why = _worth(sym, st, got["currency"], cols)
     why = why or worth["why"]
+    parts = []
     for i, c in enumerate(cols):
-        c["cells"] = {**(worth["cells"][i] if worth else dict.fromkeys(ratio_valuation.MEASURES)), **c["cells"]}
+        mixed = {k for k in worth["restated"].blanks(c["end"], c["ago"], c["quarterly"]) if c["cells"].get(k) is not None} if worth else set()
+        if mixed:
+            parts.append(c["label"])
+        c["cells"] = {**(worth["cells"][i] if worth else dict.fromkeys(ratio_valuation.MEASURES)), **{k: None if k in mixed else v for k, v in c["cells"].items()}}
+    if parts:
+        notes.append(f"The filings stated some past periods again, as after a business is sold or spun off, and others not: growth, margins and returns that would mix the two are left blank ({', '.join(parts)}).")
     keys, blank = rules.layout(kind, METRICS, {k: [c["cells"][k] for c in cols] for k in METRICS})
     blank = [k for k in blank if not why or k not in ratio_valuation.MEASURES]
     if blank:

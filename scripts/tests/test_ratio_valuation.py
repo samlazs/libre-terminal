@@ -126,33 +126,90 @@ out, _ = run("LATE", us(), figures=late, period="quarter")
 i = [c["key"] for c in out["columns"]].index("2025-12-31")
 check(out["columns"][i]["figures_to"] == "2025-06-30" and near(row(out, "ps")[i], 500 / 90), f"the report before it: 25 x 2 + 20 x 2 ({out['columns'][i]})")
 
-# a business sold in 2026: the twelve months to September 2025 had revenue of 190 and not 95 when 2025 ended
-told = facts() | {"revenue": [("2025-09-30", 190 * M, dt.date(2025, 11, 4)), ("2026-09-30", 115 * M, dt.date(2026, 11, 4))], "operating_income": [("2025-09-30", 30 * M, dt.date(2025, 11, 4))], "da": []}
+# ---------------------------------------------------------------- a business sold: filings that state some past periods again and others not
+def grid(quarters=(), years=()):
+    """us() with other revenue in some periods, as the source gives them today; net income and the rest stay."""
+    got = us()
+    for part, other in (("interim", dict(quarters)), ("annual", dict(years))):
+        for r in got[part]["income"]:
+            r["total_revenue"] = other.get(r["period_ending"], r["total_revenue"] / M) * M
+    return got
 
 
-def told_by(quarter, before=(40.0, 40.0)):
-    """`told` with the quarter to September 2025 as filed that November (the grid now says 25), and the same quarter of 2024 as first filed and as filed again beside it."""
-    rows = [("2025-09-30", quarter, "2025-11-04"), ("2024-09-30", before[0], "2024-11-04"), ("2024-09-30", before[1], "2025-11-04")]
-    return told | {"_annual": told["_annual"] | {"revenue": [{"span": "quarter", "end": e, "begin": "", "value": v * M, "filed": f, "form": "10-Q"} for e, v, f in rows]}}
+def filings(first=(), again=(), more=()):
+    """facts() with the revenue of every filing. first: {period: revenue when first filed}, the grid's otherwise; again: [(period, day, revenue)] stated again. A fourth
+    quarter is the year less three quarters, as valuation derives it."""
+    first, days, rows = dict(first), {}, []
+    for e in ENDS:
+        filed, _ = FILED.get(e) or ((dt.date.fromisoformat(e) + dt.timedelta(days=35)).isoformat(), "")
+        days[e] = [(filed, first.get(e, rev(e) * (4 if e in FILED else 1)))] + [(d, v) for p, d, v in again if p == e]
+    for e, told in days.items():
+        for filed, v in told:
+            begin = f"{e[:4]}-01-01" if e in FILED else (dt.date.fromisoformat(e) - dt.timedelta(days=89)).isoformat()
+            rows.append({"span": "annual" if e in FILED else "quarter", "end": e, "begin": begin, "value": v * M, "filed": filed, "form": "10-K" if e in FILED else "10-Q"})
+    points = V.ttm_pit(rows)
+    for e in FILED:
+        for filed, v in days[e]:
+            three = [[x for d, x in days[q] if d <= filed][-1] for q in ENDS if q[:4] == e[:4] and q != e]
+            rows.append({"span": "quarter", "end": e, "begin": "", "value": (v - sum(three)) * M, "filed": filed, "form": "10-K"})
+    return facts() | {"revenue": points, "operating_income": [("2025-09-30", 30 * M, dt.date(2025, 11, 4))], "da": [], "_annual": facts()["_annual"] | {"revenue": rows + list(more)}}
 
 
-sold = told_by(50.0)
-out, _ = run("SPUN", us(), figures=sold)
+def cell(out, key, column):
+    return (row(out, key) or [None] * len(out["columns"]))[[c["key"] for c in out["columns"]].index(column)]        # a row with no figure at all is left out
+
+
+def said(out, words):
+    return any(words in n for n in out["notes"])
+
+
+Y24, Y25, K25 = "2024-12-31", "2025-12-31", "2026-02-20"
+Q24, Q25 = [e for e in ENDS if e[:4] == "2024" and e != Y24], [e for e in ENDS if e[:4] == "2025" and e != Y25]
+# sold in January 2026. The 10-K for 2025 states 2025 without it (100, its quarters 25) and 2024 again (160, now 80), but not the quarters of 2024 (40).
+# On 31 December 2025 the company had it: 50 x 3 + 40 = 190 in the twelve months to September
+had = {**dict.fromkeys(Q24, 40.0), Y24: 160.0, **dict.fromkeys(Q25, 50.0)}
+sold, was = filings(had, [(e, K25, 25.0) for e in Q25] + [(Y24, K25, 80.0)]), dict.fromkeys([*Q24, Y24], 40.0)
+out, _ = run("SPUN", grid(was), figures=sold)
 check(near(row(out, "ps")[1], 500 / 190) and near(row(out, "ev_sales")[1], 530 / 190) and row(out, "ev_ebitda")[1] is None and row(out, "fcf_yield")[1] is None and near(row(out, "pe")[1], 500 / 19) and near(row(out, "ps")[0], 600 / 115),
       f"market value of the day over the revenue known that day; no depreciation first filed: blank ({row(out, 'ps')})")
-check(any("2025-09-30 was stated again later" in n for n in out["notes"]) and not any("stated again" in n for n in run("USCO", us(), figures=sold | {"revenue": [("2025-09-30", 190 * M, dt.date(2025, 11, 4)), ("2026-09-30", 150 * M, dt.date(2026, 11, 4))]})[0]["notes"]),
-      "said; a tag that is not the grid's revenue today tells nothing about the past")
+check(said(out, "Revenue of the twelve months to 2025-09-30 was stated again later"), f"{out['notes']}")
+check(near(row(out, "revenue_yoy")[1], 25.0) and row(out, "revenue_yoy")[0] is None and near(row(out, "operating_margin")[0], 23 / 115 * 100),
+      f"100 over 80, both as the 10-K for 2025 has them; the twelve months to September 2026 over 25 x 3 + 40 of a year before: no growth of any company ({row(out, 'revenue_yoy')})")
+out, _ = run("SPUN", grid(was, {Y24: 160.0}), figures=sold)
+check(cell(out, "revenue_yoy", Y25) is None and said(out, "growth, margins and returns that would mix the two are left blank (LTM to 2026-09-30, FY 2025-12-31)"), f"the source still gives 2024 with the business: 100 / 160 is no growth ({row(out, 'revenue_yoy')})")
+out, _ = run("SPUN", grid(was), figures=filings({**had, "2026-09-30": 45.0}, [(e, K25, 25.0) for e in Q25]))
+check(near(row(out, "ps")[1], 500 / (75 + 40)) and row(out, "revenue_yoy")[0] is not None and not said(out, "stated"), f"a tag that is not the grid's revenue today tells nothing about the past ({row(out, 'ps')})")
+out, _ = run("USCO", us(), figures=filings())
+check(near(row(out, "ps")[1], 500 / 95) and near(row(out, "revenue_yoy")[0], (115 / 95 - 1) * 100) and not said(out, "stated"), "nothing stated again: nothing blank")
 
-# sold in the summer of 2025: the quarter to September is filed without it, the three before with it. 95 + 65 is the revenue of no company: the grid's 95 is
-after = {**told_by(25.0, (40.0, 20.0)), "revenue": [("2025-09-30", 160 * M, dt.date(2025, 11, 4)), ("2026-09-30", 115 * M, dt.date(2026, 11, 4))]}
-out, _ = run("PAST", us(), figures=after)
-check(near(row(out, "ps")[1], 500 / 95) and row(out, "fcf_yield")[1] is not None and not any("without a business sold" in n or "sold in or near" in n for n in out["notes"]), f"the day after a sale: the company as it is now ({row(out, 'ps')})")
-# one business sold in the twelve months (the quarter of the year before was stated again), another after them: neither footing holds, and only the P/E stays
-out, _ = run("TWICE", us(), figures=told_by(50.0, (60.0, 40.0)))
-check(row(out, "ps")[1] is None and row(out, "ev_ebitda")[1] is None and near(row(out, "pe")[1], 500 / 19) and any("sold in or near them" in n for n in out["notes"]), f"blank, said ({row(out, 'ps')})")
+# sold in the summer of 2025: the quarter to September is filed without it, the two before with it. 25 + 50 x 2 + 40 is the revenue of no company
+summer = [("2024-09-30", "2025-11-04", 20.0), *((e, K25, 25.0) for e in Q25[:2]), (Y24, K25, 80.0)]
+out, _ = run("PAST", us(), figures=filings({**had, "2025-09-30": 25.0}, summer + [(e, K25, 20.0) for e in Q24[:2]]))
+check(near(row(out, "ps")[1], 500 / 95) and row(out, "fcf_yield")[1] is not None and near(row(out, "revenue_yoy")[0], (115 / 95 - 1) * 100) and not said(out, "stated"), f"all stated again since: the company without it, as it was that day already ({row(out, 'ps')})")
+# the first quarters of 2024 are not: 80 - 40 - 40 - 20 makes the last one -20, and no sum over it holds. Only the P/E stays
+out, _ = run("HALF", grid({Q24[0]: 40.0, Q24[1]: 40.0, Y24: -20.0}), figures=filings({**had, "2025-09-30": 25.0}, summer))
+check([row(out, k)[1] for k in ("ps", "ev_sales", "ev_ebitda", "fcf_yield")] == [None] * 4 and near(row(out, "pe")[1], 500 / 19) and said(out, "over the twelve months to 2025-09-30 are left blank"), f"blank, said ({row(out, 'ps')})")
 
-out, _ = run("LEFT", us(), figures=sold, splits=[("2025-10-02", 1.1)])
-check(row(out, "ps")[1] is None and any("sold in or near them" in n for n in out["notes"]), "spun off after the quarter and before the day of the price: the quarter filed has it, the price has not")
+# another business gone in the summer of 2026: the 10-Q to September states that quarter without it (12) and the one a year before (10), nothing else.
+# The source works out 100 - 25 - 25 - 10 = 40 for the last quarter of 2025, and 12 + 30 + 30 + 40 for twelve months
+mixed = {**was, "2025-09-30": 10.0, Y25: 40.0, "2026-09-30": 12.0}
+twice = filings({**had, "2026-09-30": 12.0}, [(e, K25, 25.0) for e in Q25] + [(Y24, K25, 80.0), ("2025-09-30", "2026-11-04", 10.0)])
+out, _ = run("TWICE", grid(mixed), figures=twice)
+check([cell(out, k, "LTM") for k in ("ps", "ev_ebitda", "fcf_yield", "revenue_yoy", "net_margin", "asset_turnover", "roic")] == [None] * 7 and near(cell(out, "pe", "LTM"), 600 / 23) and near(cell(out, "net_margin", Y25), 20.0),
+      f"today's column too ({[cell(out, k, 'LTM') for k in ('ps', 'net_margin')]})")
+check(said(out, "over the twelve months to 2026-09-30 are left blank") and said(out, "left blank (LTM to 2026-09-30)"), f"{out['notes']}")
+out, _ = run("TWICE", grid(mixed), figures=twice, period="quarter")
+check(near(cell(out, "revenue_yoy", "2026-09-30"), 20.0) and near(cell(out, "revenue_yoy", "2026-06-30"), 20.0) and cell(out, "revenue_yoy", Y25) is None and cell(out, "net_margin", Y25) is None and cell(out, "net_margin", "2026-09-30") is not None,
+      f"a quarter beside that of a year before, both as one filing has them ({row(out, 'revenue_yoy')})")
+# 30 June 2026: figures to March, 100 + 30 - 25 = 105 whatever the last quarter of 2025 is said to be
+check(near(cell(out, "ps", "2026-06-30"), 550 / 105) and cell(out, "asset_turnover", "2026-06-30") is not None and cell(out, "ps", "2026-09-30") is not None, f"the fiscal year and the quarters since are on one footing ({row(out, 'ps')})")
+
+# spun off after the figures of the day and before its price: they have the business and the price has not
+check(W.spun_off([("a", 1.061), ("b", 1.323), ("c", 1.281), *(("d", r) for r in (1.05, 1.1, 1.125, 1.2, 1.25, 4 / 3, 1.5, 2.0, 3.0, 0.5, 0.1))]) == ["a", "b", "c"] and W.spun_off(None) == [], "an odd ratio is a spin-off, a plain fraction a split or a share dividend")
+out, _ = run("LEFT", grid(was), figures=sold, splits=[("2025-10-02", 1.323)])
+check([row(out, k)[1] for k in W.MEASURES] == [None] * 6 and near(row(out, "pe")[0], 600 / 23) and said(out, "No multiples at 2025-12-31: a business was spun off after the figures") and not said(out, "give no share count"), f"{row(out, 'pe')} {out['notes']}")
+for ratio in (1.1, 2.0):
+    check(near(row(run("LEFT", grid(was), figures=sold, splits=[("2025-10-02", ratio)])[0], "ps")[1], 500 / 190), "a split or a share dividend is not one")
 
 # the filings give a share count from 2026 on only
 short = facts()
@@ -208,6 +265,9 @@ for splits in ([("2026-11-02", 3.0)], None):
     else:
         out, missing = run("TWCO", yahoo(), splits=splits, **ADR)
         check(missing == [] and any("split its shares after the latest balance sheet" in n for n in out["notes"]), f"a split since the last balance sheet: not known which shares it counts ({missing})")
+
+out, _ = run("TWCO", yahoo(), splits=[("2026-02-02", 1.323)], **ADR)
+check(row(out, "pe")[1] is None and near(row(out, "pe")[0], 15.0) and any("No multiples at 2025-12-31: a business was spun off" in n for n in out["notes"]), f"Yahoo's share counts of before a spin-off are not on the footing of its closes ({row(out, 'pe')})")
 
 # ---------------------------------------------------------------- forward multiples: today's price over the consensus of the years ahead
 def years_ahead(eps, rev, ccy="USD", rev_ccy="USD", n=(12, 2), **kw):
@@ -293,11 +353,11 @@ with patch.object(C, "cached_disk", lambda name, ttl, fn: fn()), patch.object(C,
     except C.CompositeError as e:
         got = e
     check(got is not None and got.kind == "not_covered" and "does not name the currency" in str(got), f"bands: no rate of one taken for granted ({got})")
-said = []
+asked = []
 with patch.object(F, "yahoo_currencies", side_effect=C.CompositeError("slow", kind="timeout")), patch.object(C, "api_full", lambda *a, **k: {"results": [{"period_ending": "2025-12-31", "total_revenue": 5.0}]}), \
-        patch.object(C, "partial_from", lambda e, what: said.append((C.kind_of(e), what))):
+        patch.object(C, "partial_from", lambda e, what: asked.append((C.kind_of(e), what))):
     rows, _ = F._get("SLOW", "income", "yfinance", "annual", 5)
-    check(len(rows) == 1 and rows[0]["reported_currency"] is None and said == [("timeout", "the currency of Yahoo Finance's statements")], f"the statement stays, without a currency, and it is said ({rows}, {said})")
+    check(len(rows) == 1 and rows[0]["reported_currency"] is None and asked == [("timeout", "the currency of Yahoo Finance's statements")], f"the statement stays, without a currency, and it is said ({rows}, {asked})")
     try:
         F._set_of("SLOW", "yfinance")
         got = None

@@ -452,7 +452,8 @@ def _set_of(sym, provider):
     ccy = str(annual["income"][0].get("reported_currency") or "").upper()
     if not _ISO_CCY.match(ccy):
         if provider == "yfinance":
-            yahoo_currencies(sym)               # when that is what failed, the failure: ask again later
+            if yahoo_currencies(sym):           # raises again when that is what failed; it answers by now: ask for the whole again
+                raise C.CompositeError("Yahoo Finance did not name the currency of its statements in time", kind="timeout")
         raise C.CompositeError(f"{label} does not name the reporting currency of {sym}.", kind="not_covered")
 
     def same(rows):                     # a year reported in another currency is no part of the series
