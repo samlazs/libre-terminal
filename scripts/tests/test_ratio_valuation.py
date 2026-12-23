@@ -229,7 +229,7 @@ out, _ = run("TWICE", grid(mixed), figures=twice, period="quarter")
 check(near(cell(out, "revenue_yoy", "2026-09-30"), 20.0) and near(cell(out, "revenue_yoy", "2026-06-30"), 20.0) and cell(out, "revenue_yoy", Y25) is None and cell(out, "net_margin", Y25) is None and cell(out, "net_margin", "2026-09-30") is not None,
       f"a quarter beside that of a year before, both as one filing has them ({row(out, 'revenue_yoy')})")
 # 30 June 2026: figures to March, 100 + 30 - 25 = 105 whatever the last quarter of 2025 is said to be
-check(near(cell(out, "ps", "2026-06-30"), 550 / 105) and cell(out, "asset_turnover", "2026-06-30") is not None and cell(out, "ps", "2026-09-30") is not None, f"the fiscal year and the quarters since are on one footing ({row(out, 'ps')})")
+check(near(cell(out, "ps", "2026-06-30"), 550 / 105) and cell(out, "asset_turnover", "2026-06-30") is not None and cell(out, "ps", "2026-09-30") is None and cell(out, "pe", "2026-09-30") is not None, f"the fiscal year and the quarters since are on one footing ({row(out, 'ps')})")
 
 # BDX: sold in 2026 before its 10-K, whose year no filing has stated again. The last quarter the filings lead to is not the one of the grid
 only = filings({**had, Y25: 170.0}, [("2024-09-30", "2025-11-04", 20.0)])
@@ -250,6 +250,21 @@ check(len(one.starts) == 1 and one.footings("quarter", Y25) == {1} and two.start
 # cash flows are taken to still have a business when a tenth or more of revenue went, or beside a discontinued line; a change of accounting is neither
 small, large = (told({Q25[1]: v}, [(Q25[1], "2026-08-04", 25.0)]) for v in (26.0, 28.0))
 check([r.lighter("quarter", Q25[1]) for r in (small, large)] == [False, True] and not large.lighter("quarter", Q25[0]) and not large.lighter("quarter", None), "26 to 25, 28 to 25")
+# a change of accounting for insurers: 28 to 25 of revenue, and net income another
+r = told({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
+for income, cut in (((5.0, 5.2), True), ((5.0, 6.0), False), ((5.0,), True)):
+    r.income = {("quarter", Q25[1]): [(f"202{5 + i}-08-04", v * M) for i, v in enumerate(income)]}
+    check(r.lighter("quarter", Q25[1]) is cut and r.leaves(dt.date(2026, 6, 30), "2026-03-31") == ("revenue" if cut else None), f"net income {income}")
+# the 10-Q to June 2026 states June 2025 again: what the figures to March have was gone by 30 June, not by 31 May. In Yahoo's list or not
+check(r.leaves(dt.date(2026, 5, 31), "2026-03-31") is None and r.leaves(dt.date(2026, 6, 30), "2025-12-31") is None and r.leaves(dt.date(2026, 12, 22), "2026-09-30") is None, "only that quarter tells")
+poor = us()
+next(b for b in poor["interim"]["balance"] if b["period_ending"] == "2026-06-30")["total_equity"] = 70 * M
+r.st = R.Statements(poor)
+check(r.leaves(dt.date(2026, 6, 30), "2026-03-31") == "all", "an eighth of the equity went with it: a spin-off")
+one = filings({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
+for of, kept in ((us(), True), (poor, False)):
+    out, _ = run("APTX", of, figures=one, period="quarter")
+    check(cell(out, "ps", "2026-06-30") is None and cell(out, "ev_sales", "2026-06-30") is None and (cell(out, "pe", "2026-06-30") is not None) is kept and said(out, "No multiples at 2026-06-30") is not kept, f"{row(out, 'pe')} {out['notes']}")
 small.st = R.Statements(named(us()))
 check(small.lighter("quarter", Q25[1]), "beside a discontinued line")
 # twelve months to March 2026 are 2025 and a quarter less one of a year before; that June 2025 was stated again in August is not in them. It is in those to June 2025
@@ -263,6 +278,7 @@ r.st = R.Statements(apart)
 check([r.lighter("annual", e) for e in ("2026-03-31", "2026-06-30", "2026-09-30")] == [True, True, False], "a quarter whose profit has the business sold: so do its cash flows, for as long as it is one of the four")
 r = told({Q25[2]: 28.0}, [(Q25[2], "2026-11-04", 25.0)])
 r.st = R.Statements(apart)
+check(r._apart({"fcf": 1.0, "da": 1.0}, "2026-03-31") == {"fcf": None, "da": None} and r._apart({"fcf": 1.0, "da": 1.0, "split": True}, "2026-03-31")["fcf"] == 1.0, "a price can be of after the sale all the same")
 check(not r.lighter("annual", "2026-03-31") and r.lighter("quarter", Q25[2]), "the line came with the quarter as stated again: the fiscal year has the business in all of it")
 
 # spun off in June 2026: the quarter to September first filed after it, the one it is set against before it and never given again (another fiscal calendar)

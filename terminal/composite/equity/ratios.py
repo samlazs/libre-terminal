@@ -538,7 +538,7 @@ def _grid(sym, period, source, ask):
                       None: "A business was spun off, and Yahoo Finance does not say which periods of before still have it: growth, margins and returns that may mix"}[None if restated.gone else restated.silent]
                      + f" the two are left blank ({', '.join(parts)}).")
     if whole:
-        notes.append("Net income or cash flow includes a business sold or spun off that revenue leaves out, there or a year before: margins with them and the growth of cash flows are left blank "
+        notes.append("Net income or cash flow includes, or may include, a business sold or spun off that revenue leaves out, there or a year before: margins with them and the growth of cash flows are left blank "
                      f"({', '.join(whole)}).")
     keys, blank = rules.layout(kind, METRICS, {k: [c["cells"][k] for c in cols] for k in METRICS})
     blank = [k for k in blank if not why or k not in ratio_valuation.MEASURES]

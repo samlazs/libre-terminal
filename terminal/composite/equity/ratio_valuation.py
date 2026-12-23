@@ -116,17 +116,20 @@ class Restated:
     TWELVE = ("roic", "asset_turnover", "inventory_turnover", "net_debt_ebitda", "interest_coverage")
     GROWTH = ("revenue_yoy", "ebit_yoy", "ocf_yoy", "fcf_yoy")
 
-    def __init__(self, sym, st, revenue, rows, silent=False, gone=(), spun=()):
+    def __init__(self, sym, st, revenue, rows, silent=False, gone=(), spun=(), income=()):
         """silent: the filings did not answer, so what may mix footings is taken to. gone: spin-offs of a company on Yahoo's statements, which name no
-        filings: quarters of before one are not known to be stated again; the fiscal year with it and the two before it are. spun: those of a filer with the SEC."""
+        filings: quarters of before one are not known to be stated again; the fiscal year with it and the two before it are. spun: those of a filer with the SEC.
+        income: its rows of net income, which a sale leaves as it was and a change of accounting does not."""
         import valuation
         self.silent, self.gone, self.spun = silent, gone, spun
         self.sym, self.st, self.told = sym, st, valuation.AsOf(revenue or [])
         self.more, self.then_ends, self.blank, self.unsure = None, [], [], []
         self.filed = {}         # {("quarter" or "annual", period end): [(day filed, revenue)]}, oldest first
-        for r in sorted(rows or [], key=lambda r: r.get("filed") or ""):
-            if r.get("filed"):
-                self.filed.setdefault((r["span"], r["end"]), []).append((r["filed"], r["value"]))
+        self.income = {}
+        for of, told in ((self.filed, rows), (self.income, income)):
+            for r in sorted(told or [], key=lambda r: r.get("filed") or ""):
+                if r.get("filed"):
+                    of.setdefault((r["span"], r["end"]), []).append((r["filed"], r["value"]))
         self.starts = self._starts()
         # only a tag that means the same revenue as the grid's can tell: by the newest quarter, or year of a company without quarters
         newest = next((("quarter", e) for e in reversed(st.ends) if e not in st.years and e in st.quarters["income"] and ("quarter", e) in self.filed), None) or \
@@ -252,7 +255,8 @@ class Restated:
 
     def lighter(self, span, end):
         """Is the revenue of the grid that of a later filing, without a business the first one had? Its cash flow statement is not stated again as a
-        rule: cash flow and depreciation still have the business. Revenue is stated again for other reasons too: only beside a discontinued business, or when more than a tenth is gone."""
+        rule: cash flow and depreciation still have the business. Revenue is stated again for other reasons too: only beside a discontinued business, or when more than a tenth is gone and net
+        income is as it was."""
         if end is None or not (self.known or self.silent):
             return False
         if self.silent:
@@ -263,7 +267,27 @@ class Restated:
             return bool(base and self.lighter("annual", base)) or any(self.lighter("quarter", e) for e in four if e > base) or \
                 any(q.get("cash_gone") and q.get("ocf_sold") is None and not self.lighter("quarter", e) for e in four for q in [self.st.quarter(e)])
         rows, now = self.filed.get((span, end)), (self.st.year if span == "annual" else self.st.quarter)(end).get("revenue")
-        return bool(rows) and now is not None and now < rows[0][1] and not self._same(rows[0][1], now) and (now < 0.9 * rows[0][1] or sale(self.st, end))
+        return bool(rows) and now is not None and self._cut(span, end, rows[0][1], now)
+
+    def _cut(self, span, end, was, now):
+        """Did a business leave the revenue of a period that was `was` and is `now`?"""
+        income = self.income.get((span, end)) or [(None, 0.0)]
+        kept = abs(income[-1][1] - income[0][1]) <= 0.05 * abs(income[0][1])
+        return now < was and not self._same(was, now) and (sale(self.st, end) or (now < 0.9 * was and kept))
+
+    def leaves(self, on, end):
+        """Was a business gone from the quarter after `end`, over by the day `on`, when that quarter was first filed? Yahoo's list does not have every spin-off.
+        "all" when a tenth of the equity went with it, as in a spin-off: then no multiple holds. "revenue" when it was sold: income and equity stay."""
+        after = next((e for e in self.st.ends if e > end), None)
+        first = min((rows[0][0] for (_, e), rows in self.filed.items() if e == after), default=None)
+        if not self.known or first is None or after > on.isoformat():
+            return None
+        beside = [(k, *([v for d, v in rows if part(d)] for part in (lambda d: d < first, lambda d: d == first))) for k, rows in self.filed.items()
+                  if F.YEAR_AGO[0] <= (F._d(after) - F._d(k[1])).days <= F.YEAR_AGO[1]]
+        if not any(old and new and self._cut(*k, old[-1], new[-1]) for k, old, new in beside):
+            return None
+        was, now = (self.st.balance(e).get("equity") for e in (end, after))
+        return "all" if was and now is not None and now < 0.9 * was else "revenue"
 
     def at(self, on, end, figures):
         """The figures of the twelve months to `end` that go with the market value of the day `on`."""
@@ -288,21 +312,23 @@ class Restated:
                 first = {k: s.at(on) for k, s in self.more.items()}
                 return {**figures, "revenue": point[1], "fcf": None, **{k: q[1] if q and q[0] == end else None for k, q in first.items()}}
             grid = set()
-        if grid == set():
+        if grid == set() or (on < C._today() and self.leaves(on, end)):
             self.blank.append(end)
             return {**figures, "revenue": None, "operating_income": None, "da": None, "fcf": None}
         return self._apart(figures, end)
 
     def _apart(self, figures, end):
-        return figures if figures.get("split") or not self.lighter("annual", end) else {**figures, "da": None, "fcf": None}
+        """Without the cash flows of twelve months of which a quarter was stated again: the price can be of after the sale even when none of them is."""
+        again = self.lighter("annual", end) or any(self.lighter("quarter", e) for e in self.st.quarters["income"] if 0 <= (F._d(end) - F._d(e)).days < 300)
+        return {**figures, "da": None, "fcf": None} if again and not figures.get("split") else figures
 
     def notes(self):
         def days(ends):
             return ", ".join(sorted(set(ends)))
         return ([f"Revenue of the twelve months to {days(self.then_ends)} was stated again later, as after a business is sold or spun off: the multiples of those days use the revenue, "
                  "operating income and depreciation filed by then, and the free cash flow yield is left blank."] if self.then_ends else []) + \
-               ([f"EV multiples, P/S and free cash flow yield over the twelve months to {days(self.blank)} are left blank: some of those months were stated again, as after a business is sold or "
-                 "spun off, and others not."] if self.blank else []) + \
+               ([f"EV multiples, P/S and free cash flow yield over the twelve months to {days(self.blank)} are left blank: a filing around then states some periods again, as after a business is "
+                 "sold or spun off, and others not."] if self.blank else []) + \
                ([f"EV multiples, P/S and free cash flow yield at {days(self.unsure)} are left blank: SEC EDGAR did not say which periods were stated again since."] if self.unsure else [])
 
 
@@ -311,10 +337,11 @@ def filed_again(sym, st, splits):
     import valuation
     if st.provider != "sec":
         return Restated(sym, st, [], [], gone=spun_off(splits, st=st))
-    got, err = F._attempt(valuation.sec_figures, sym, items=("revenue",))
+    got, err = F._attempt(valuation.sec_figures, sym, items=("revenue", "net_income"))
     if err is not None:
         C.partial_from(err, "the filings that state past periods again")
-    return Restated(sym, st, (got or {}).get("revenue"), ((got or {}).get("_annual") or {}).get("revenue"), silent=err is not None and C.kind_of(err) not in ("not_covered", "input"),
+    rows = (got or {}).get("_annual") or {}
+    return Restated(sym, st, (got or {}).get("revenue"), rows.get("revenue"), income=rows.get("net_income"), silent=err is not None and C.kind_of(err) not in ("not_covered", "input"),
                     spun=spun_off(splits))
 
 
@@ -385,7 +412,7 @@ def snapshots(sym, st, currency, ends, splits, prof, restated):
         end, figures = _known(st, on, public)
         count, rate = shares.at(on), None if last is None else 1.0 if fx is None else fx.on(F._d(last[0]))
         cap = None if last is None or count is None or rate is None else last[1] * unit * rate * count[1]
-        if end and cap is not None and any(d <= on.isoformat() and restated.holds(d, on, end) for d in gone):
+        if end and cap is not None and (any(d <= on.isoformat() and restated.holds(d, on, end) for d in gone) or (on < today and restated.leaves(on, end) == "all")):
             parted.append(on.isoformat())       # in the figures and not in the price
             cap = None
         elif end and cap is not None and st.provider != "sec" and any(d > on.isoformat() for d in gone):
