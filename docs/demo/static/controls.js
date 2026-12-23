@@ -12,7 +12,14 @@
   document.addEventListener("mousedown", function (e) {
     if (openPop && !openPop.node.contains(e.target) && !(openPop.anchor && openPop.anchor.contains(e.target))) T.closePop();
   }, true);
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && openPop) { var esc = openPop.onEscape; T.closePop(); if (esc) esc(); e.stopPropagation(); } }, true);
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !openPop) return;
+    var esc = openPop.onEscape, from = openPop.anchor, inside = openPop.node.contains(document.activeElement);
+    T.closePop();
+    if (inside && from && from.isConnected) from.focus();                       // back to the button that opened it
+    if (esc) esc();
+    e.stopPropagation();
+  }, true);
   window.addEventListener("resize", function () { T.closePop(); });
   // a popover is placed once under its anchor: it closes when the page scrolls under it or its anchor is gone (dashboard
   // or tab switch), instead of floating mid-screen (review D3)
@@ -175,7 +182,12 @@
       if (it === "sep") { list.appendChild(el("div", { class: "sep" })); return; }
       var row = el("div", { class: "opt", role: "menuitem", tabindex: "0" }, it.label);
       if (it.danger) row.style.color = "var(--down)";
-      row.addEventListener("click", function () { T.closePop(); it.onClick(); });
+      row.addEventListener("click", function () {
+        var keys = document.activeElement === row && row.matches(":focus-visible");
+        T.closePop();
+        if (keys && anchor && anchor.isConnected) anchor.focus();               // a menu it opens in turn goes on from the keyboard
+        it.onClick();
+      });
       list.appendChild(row);
     });
     list.setAttribute("role", "menu");

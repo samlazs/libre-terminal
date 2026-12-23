@@ -311,12 +311,15 @@
 
   /** The period switch: Annual / Quarterly (and TTM where the source has it). */
   function periodChips(bar, options, cur, onPeriod) {
+    var all = 0;
     [["annual", "Annual"], ["quarter", "Quarterly"], ["ttm", "TTM"]].forEach(function (pair) {
       var v = options.filter(function (o) { return o.indexOf(pair[0]) === 0; })[0];
       if (!v) return;
+      all += 1;
       bar.appendChild(el("button", { type: "button", class: "chip" + (v === cur ? " on" : ""), title: pair[1] + " figures",
         onclick: function () { if (v !== cur && onPeriod) onPeriod(v); } }, pair[1]));
     });
+    if (all && all === options.filter(Boolean).length) bar.classList.add("periods");       // every period has its chip: the card's Period box is not needed (app.css)
   }
 
   /** One money unit for the whole statement, chosen from its largest figure. */

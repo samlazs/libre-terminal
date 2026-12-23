@@ -154,7 +154,7 @@ body.grid-dragging iframe { pointer-events: none !important; }
 .w-params { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0 8px 6px 10px; flex: none; }
 .w-params:empty { display: none; }
 /* a statement's own Annual / Quarterly switch stands for its Period box; the box is there while no statement is (loading, error) */
-.w:has(.stmt-bar) .w-params > .p[data-param="period"], .w:has(.stmt-bar) .w-params:not(:has(> :not([data-param="period"]))) { display: none; }
+.w:has(.stmt-bar.periods) .w-params > .p[data-param="period"], .w:has(.stmt-bar.periods) .w-params:not(:has(> :not([data-param="period"]))) { display: none; }
 .p { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .p > label { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .p input[type=text], .p input[type=number], .p input[type=date] { padding: 2px 6px; font-size: 12px; width: 108px; }
