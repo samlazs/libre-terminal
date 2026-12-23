@@ -602,7 +602,7 @@ def same_holder(a, b):
 
 def _apart(a, b):
     """Whether two filings' share counts cannot be of one basis: for their percents the company would have five times as many shares in one (a split nobody listed)."""
-    x, y = ((r["shares"] or 0) / r["pct_class"] if (r["pct_class"] or 0) >= 1 else 0 for r in (a, b))
+    x, y = ((r["shares"] or 0) / r["pct_class"] if (r["pct_class"] or 0) >= 0.1 else 0 for r in (a, b))
     return bool(x and y) and not 0.2 < x / y < 5
 
 

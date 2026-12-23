@@ -372,7 +372,7 @@ try:
     check(open_["shares"] is None and "split" in open_["note"], "nothing to compare with: no count rather than a wrong one")
     check(count("2024-10-25", "2024-09-30", 5_000_000.0, 2.7) is None and count("2024-10-25", "2024-09-30", 100.0, None) is None, "neither reading fits")
     check(count("2025-02-14", None, 100.0, 1.0) == 100 and count("2024-09-25", "2024-09-20", 100.0, 1.0) == 1000, "no split between: as before")
-    far = S.latest_13([dict(row("2026-02-01", ["ONE FUND"], 5.0), shares=100), dict(row("2025-02-01", ["ONE FUND"], 6.0), shares=12000)])[0]
+    far = S.latest_13([dict(row("2026-02-01", ["ONE FUND"], 0.13), shares=100), dict(row("2025-02-01", ["ONE FUND"], 6.0), shares=120000)])[0]
     check(far["pct_prev"] == 6.0 and far["shares_chg"] is None, f"two counts a hundredfold apart for their percents: a split is missing between them, no change is claimed ({far})")
     check(S.parse_legacy_event("December 31, 2021 (Date of Event Which Requires Filing", "2023-02-14") is None, "an event of over a year before is a slip")
     rel = lambda title: S.ET.fromstring(f"<r><isOfficer>1</isOfficer><officerTitle>{title}</officerTitle></r>")  # noqa: E731
