@@ -455,28 +455,29 @@
   var UNIT = { pct: { formatterFn: "percent", decimalPlaces: 1 }, x: { decimalPlaces: 2, suffix: "x" }, ccy: { decimalPlaces: 2 } };
   var NM_TIP = "Not meaningful: the figure it is measured against is zero or negative";
   // which way is better, for the ratios where most readers agree; a multiple, liquidity or CapEx has no better side
+  // a single quarter is no better or worse than one of another season
+  var SEASONAL = /_margin$|^(efficiency|eps|fcf_share)$/;
   var DOWN = /^(efficiency|net_debt_ebitda|debt_equity|provision_loans)$/;
   var UP = /_yoy$|_margin$|^(roic|roe|roa|asset_turnover|inventory_turnover|interest_coverage|equity_assets|eps|fcf_share|book_share)$/;
   function monthOf(d) { return (MON[+String(d).slice(5, 7) - 1] || "") + " " + String(d).slice(0, 4); }
 
-  /** The columns of a ratio answer, newest first: statementPeriods with the price behind the multiples. In a quarterly grid the
-   *  first column is the latest price alone, never a quarter. */
+  /** The columns of a ratio answer, newest first: statementPeriods with the price behind the multiples. */
   T.ratioPeriods = function (rows, period) {
     var quarterly = /^quarter/.test(String(period || ""));
     return T.statementPeriods(rows.map(function (r) { return Object.assign({}, r, { fiscal_period: r.period === "LTM" ? "LTM" : "" }); }), period, "").map(function (p) {
-      var r = p.row, now = !!p.lead && quarterly;
-      return { row: r, lead: !!p.lead, now: now, label: now ? "Latest price" : p.label,
-        tip: (now ? "Multiples at the latest price" : p.tip) + (r.price_date && r.close != null ? " · multiples: close of " + r.price_date + ", " + T.fmtNum(r.close, UNIT.ccy) + " " + (r.price_currency || "")
+      var r = p.row;
+      return { row: r, lead: !!p.lead, apart: !!p.lead && quarterly, label: p.label,          // twelve months are no point in a row of quarters
+        tip: p.tip + (r.price_date && r.close != null ? " · multiples: close of " + r.price_date + ", " + T.fmtNum(r.close, UNIT.ccy) + " " + (r.price_currency || "")
           + (r.figures_to ? ", over the figures to " + r.figures_to : "") : "") };
     });
   };
 
   /** One ratio over the periods, oldest first: [{label, value, nm, lead}]. The latest twelve months are left out where they repeat
-   *  the newest period; a multiple is at today's price there, so it stays. */
+   *  the newest period or stand beside single quarters; a multiple is at today's price there, so it stays. */
   T.ratioHistory = function (metric, periods) {
     var next = periods.filter(function (p) { return !p.lead; })[0];
     return periods.filter(function (p) {
-      return !p.lead || metric.section === "Valuation" || !(p.now || (next && next.row.period_ending === p.row.period_ending));
+      return !p.lead || metric.section === "Valuation" || !(p.apart || (next && next.row.period_ending === p.row.period_ending));
     }).map(function (p) { return { label: p.label, value: fin(p.row[metric.key]), nm: (p.row.nm || []).indexOf(metric.key) >= 0, lead: p.lead }; }).reverse();
   };
 
@@ -497,6 +498,8 @@
   }
 
   /** The latest price over the consensus of the next fiscal years: its columns are not those of the grid, so it is a small table of its own. */
+  function analysts(f, r) { return f.columns.map(function (c) { return r.key === "forward_pe" ? c.eps_analysts : c.revenue_analysts; }); }
+  function basis(f, r) { return r.key !== "forward_pe" ? "Consensus revenue" : "Consensus EPS" + (f.basis ? ", " + f.basis : ", basis not stated"); }
   function forwardTable(f) {
     function tip(v) { return v == null ? "No estimate" : v === "NM" ? "Not meaningful: the estimate is zero or negative" : String(v); }
     return el("table", { class: "rg-fwd" }, [
@@ -504,11 +507,10 @@
         return el("th", { class: "n", title: "Consensus for the fiscal year to " + c.period_ending + (c.thin ? " · few analysts" : "") }, c.key + " (" + monthOf(c.period_ending) + ")");
       }), [el("th", { class: "n", title: "Analysts behind the estimate of each year" }, "Analysts"), el("th", null, "Basis")]))),
       el("tbody", null, f.rows.map(function (r) {
-        var pe = r.key === "forward_pe";
         return el("tr", null, [el("td", { title: r.formula }, "Forward " + r.label)].concat(r.values.map(function (v) {
           return el("td", { class: "n" + (v == null ? " null" : v === "NM" ? " nm" : ""), title: tip(v) }, v == null ? "–" : v === "NM" ? v : T.fmtNum(v, UNIT.x));
-        }), [el("td", { class: "n" }, f.columns.map(function (c) { var n = pe ? c.eps_analysts : c.revenue_analysts; return n == null ? "–" : n; }).join(" / ")),
-          el("td", null, pe ? "Consensus EPS" + (f.basis ? ", " + f.basis : ", basis not stated") : "Consensus revenue")]));
+        }), [el("td", { class: "n" }, analysts(f, r).map(function (n) { return n == null ? "–" : n; }).join(" / ")),
+          el("td", null, basis(f, r))]));
       }))]);
   }
 
@@ -522,6 +524,7 @@
     var periods = T.ratioPeriods((opts.data || []).filter(function (r) { return r && r.period_ending; }), cur);
     var ccy = String(a.currency || "").toUpperCase(), forward = a.forward && (a.forward.rows || []).length ? a.forward : null, sections = [], data = [];
     metrics.forEach(function (m) { if (sections.indexOf(m.section) < 0) sections.push(m.section); });
+    if (forward && sections.indexOf("Valuation") < 0) sections.unshift("Valuation");          // no multiple of the past, the forward P/E all the same
     memo.open = memo.open || {};
     function isOpen(s) { return s in memo.open ? memo.open[s] : sections.indexOf(s) < 3; }
     sections.forEach(function (s) {
@@ -531,8 +534,8 @@
         var r = { line: m.label + (m.unit === "ccy" && ccy ? " (" + ccy + ")" : ""), _metric: m, _in: s, _fmt: {} };
         periods.forEach(function (p, j) { r["p" + j] = (p.row.nm || []).indexOf(m.key) >= 0 ? "NM" : fin(p.row[m.key]); r._fmt["p" + j] = fmt; });
         r.trend = vals.filter(function (v) { return v != null; }).length > 1 ? vals : null;
-        r._fmt.trend = { hist: { labels: hist.map(function (h) { return h.label + (h.nm ? " (NM)" : ""); }), fmt: fmt, better: DOWN.test(m.key) ? "down" : UP.test(m.key) ? "up" : null } };
-        data.push(r, { _in: s, _chart: m.key, _node: function () { return ratioChart(r.line, m.formula, hist, fmt); } });
+        r._fmt.trend = { hist: { labels: hist.map(function (h) { return h.label + (h.nm ? " (NM)" : ""); }), fmt: fmt, better: /^quarter/.test(cur) && SEASONAL.test(m.key) ? null : DOWN.test(m.key) ? "down" : UP.test(m.key) ? "up" : null } };
+        data.push(r, { _in: s, _chart: m.key, _open: function () { return memo.chart === m.key; }, _node: function () { return ratioChart(r.line, m.formula, hist, fmt); } });
       });
       if (s === "Valuation" && forward) data.push({ _in: s, _node: function () { return forwardTable(forward); } });
     });
@@ -589,8 +592,8 @@
       var out = [line(["Group", "Ratio", "Unit"].concat(periods.map(function (p) { return p.label; })))];
       tv.baseRows.forEach(function (r) { if (r._metric) out.push(line([r._in, r._metric.label, unit(r._metric.unit)].concat(periods.map(function (p, j) { return r["p" + j]; })))); });
       if (forward) {
-        out.push("", line(["Group", "Ratio", "Unit"].concat(forward.columns.map(function (c) { return c.key + " (" + monthOf(c.period_ending) + ")"; }))));
-        forward.rows.forEach(function (r) { out.push(line(["Forward", "Forward " + r.label, unit(r.unit)].concat(r.values))); });
+        out.push("", line(["Group", "Ratio", "Unit"].concat(forward.columns.map(function (c) { return c.key + " (" + monthOf(c.period_ending) + ")"; }), forward.columns.map(function (c) { return "Analysts " + c.key; }), "Basis")));
+        forward.rows.forEach(function (r) { out.push(line(["Forward", "Forward " + r.label, unit(r.unit)].concat(r.values, analysts(forward, r), basis(forward, r)))); });
       }
       return out.join("\r\n");
     };

@@ -346,7 +346,7 @@
   /**
    * The history of a financial figure, oldest to newest, one place per period: a period without a figure leaves a gap (never a line
    * across it), a figure between two gaps is a dot. hist: {labels, fmt, better: "up" | "down" | null}. The line is neutral unless
-   * the figure has a better direction; then green or red says whether the newest is better than the oldest.
+   * the figure has a better direction and the newest period has one; then green or red says whether that is better than the oldest.
    */
   function history(vals, hist) {
     var W = 84, H = 18, ns = "http://www.w3.org/2000/svg", has = function (v) { return typeof v === "number" && isFinite(v); };
@@ -358,7 +358,7 @@
     var X = function (i) { return +(i / (vals.length - 1) * (W - 4) + 2).toFixed(1); };
     var Y = function (v) { return +(hi === lo ? H / 2 : H - 2 - (v - lo) / (hi - lo) * (H - 4)).toFixed(1); };
     var gain = hist.better === "down" ? first - last : last - first;
-    var tone = !hist.better || !gain ? "flat" : gain > 0 ? "good" : "bad";
+    var tone = !hist.better || !gain || !has(vals[vals.length - 1]) ? "flat" : gain > 0 ? "good" : "bad";
     svg.setAttribute("data-tone", tone);
     var runs = [], run = [];
     vals.forEach(function (v, i) { if (has(v)) run.push([X(i), Y(v)]); else if (run.length) { runs.push(run); run = []; } });
@@ -404,7 +404,7 @@
 
   /**
    * T.table(host, {data, colDefs, onAction(param, value) -> bool, onCount(text)})
-   * Also: a row {_node: function () -> element} is drawn across all columns; hidden(row) leaves rows out while nothing is typed in
+   * Also: a row {_node: function () -> element} is drawn across all columns (under a filter only when _open() and the row above is in); hidden(row) leaves rows out while nothing is typed in
    * the filter; onRow(tr, row) finishes each row drawn; redraw() draws again where the reader is.
    */
   /**
@@ -701,13 +701,16 @@
       var q = state.filter.trim().toLowerCase();
       if (!q) return wlRows(opts.hidden ? baseRows.filter(function (r) { return !opts.hidden(r); }) : baseRows);
       var terms = q.split(/\s+/);
+      var above = false;
       return wlRows(baseRows).filter(function (r) {
-        if (r._section || r._node) return false;
+        if (r._node) return above && !!r._open && r._open();
+        above = false;
+        if (r._section) return false;
         if (r._pin) return true;
         var hay = "";
         for (var i = 0; i < visCols.length; i++) { var v = r[visCols[i].field]; if (v != null) hay += " " + (typeof v === "object" ? JSON.stringify(v) : v); }
         hay = hay.toLowerCase();
-        return terms.every(function (t) { return hay.indexOf(t) >= 0; });
+        return (above = terms.every(function (t) { return hay.indexOf(t) >= 0; }));
       });
     }
 

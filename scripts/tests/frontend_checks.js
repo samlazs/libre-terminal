@@ -4688,16 +4688,28 @@ window.__fcPromise = (async function (T) {
     ok(chip.textContent === "Expand all" && g.names() === "", "Collapse all");
     // exports hold every ratio whatever is folded, figures as numbers and their unit apart
     var csv = g.tv.toCSV(",").split("\r\n");
-    ok(csv[0] === "Group,Ratio,Unit,LTM (Sep 2026),FY2026,FY2025,FY2024" && csv[1] === "Valuation,P/E,x,38.037,35,NM,30" && csv[6] === "Cash flow and per share,Diluted EPS,EUR,8.98,8.98,7.46,6.08" && csv[9] === "Forward,Forward P/E,x,36.2,NM" && csv.length === 11, "ratio CSV: " + csv.join(" | "));
+    ok(csv[0] === "Group,Ratio,Unit,LTM (Sep 2026),FY2026,FY2025,FY2024" && csv[1] === "Valuation,P/E,x,38.037,35,NM,30" && csv[6] === "Cash flow and per share,Diluted EPS,EUR,8.98,8.98,7.46,6.08" && csv[8] === "Group,Ratio,Unit,FY+1E (Sep 2027),FY+2E (Sep 2028),Analysts FY+1E,Analysts FY+2E,Basis" && csv[9] === 'Forward,Forward P/E,x,36.2,NM,40,2,"Consensus EPS, GAAP"' && csv.length === 11, "ratio CSV: " + csv.join(" | "));
     g.tv.setFilter("equity");
     ok(g.names() === "Debt / equity", "a filter finds folded ratios");
+    g.button("debt_equity").click();
+    ok(g.host.querySelectorAll(".rg-chart").length === 1 && !g.host.querySelector(".rg-fwd"), "and their history opens under the filter");
+    g.button("debt_equity").click();
     g.tv.setFilter("");
     [].filter.call(g.host.querySelectorAll(".stmt-bar .chip"), function (c) { return c.textContent === "Quarterly"; })[0].click();
     ok(picked === "quarter", "Annual / Quarterly");
     g.host.remove();
-    // quarters: the first column is today's price alone
+    // quarters: the twelve months stay a column of their own, never a point beside single quarters
     var qp = T.ratioPeriods([{ period: "LTM", period_ending: "2026-09-26", pe: 38 }, { period: "Q", period_ending: "2026-09-26", pe: 35, net_margin: 28 }, { period: "Q", period_ending: "2026-06-27", pe: 34, net_margin: 27 }], "quarter");
-    ok(qp.map(function (p) { return p.label; }).join() === "Latest price,Sep 2026,Jun 2026" && T.ratioHistory(answer.metrics[2], qp).map(function (h) { return h.value; }).join() === "27,28", "quarterly: latest price, then the quarters");
+    ok(qp.map(function (p) { return p.label; }).join() === "LTM (Sep 2026),Sep 2026,Jun 2026" && T.ratioHistory(answer.metrics[2], qp).map(function (h) { return h.value; }).join() === "27,28", "quarterly: twelve months, then the quarters");
+    var qh = document.createElement("div"), qa = Object.assign({}, answer, { period: "quarter", results: answer.results.map(function (r) { return Object.assign({}, r, { period: r.period === "LTM" ? "LTM" : "Q" }); }) });
+    var qg = T.statement(qh, { kind: "ratios", answer: qa, data: qa.results, period: "quarter", memo: {} });
+    function toneOf(k) { return qg.baseRows.filter(function (r) { return r._metric && r._metric.key === k; })[0]._fmt.trend.hist.better; }
+    ok(toneOf("net_margin") === null && toneOf("eps") === null && toneOf("roic") === "up" && toneOf("debt_equity") === "down", "a quarter against another season has no better side; returns over twelve months and debt do");
+    ok(T.historyLine([4, 5, null], { better: "down" }).getAttribute("data-tone") === "flat", "no verdict when the newest period has no figure");
+    // no multiple of the past (BRK-B): the forward P/E is shown all the same
+    var bh = document.createElement("div"), ba = Object.assign({}, answer, { metrics: answer.metrics.slice(1) });
+    T.statement(bh, { kind: "ratios", answer: ba, data: ba.results, period: "annual", memo: {} });
+    ok(bh.querySelector("tr.rg-sec .rg-btn").lastChild.textContent === "Valuation" && !!bh.querySelector(".rg-fwd"), "forward multiples without a trailing one");
     ok(T.statement(document.createElement("div"), { kind: "ratios", answer: {}, data: [] }).baseRows.length === 0, "an empty answer draws nothing");
   })();
 
