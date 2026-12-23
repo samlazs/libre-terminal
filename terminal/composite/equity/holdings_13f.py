@@ -888,9 +888,9 @@ def holders_13f(symbol="AAPL", **_):
     if gone:                                                 # said in the picture too: the bar alone would read as selling
         missing = sum(r["shares_prev"] for r in now["gone"]) / 1e6
         data.insert(1, {"type": "bar", "name": "Of managers with no report now, a quarter before (mn)", "x": x, "y": [None] * (len(x) - 1) + [missing],
-                        "marker": {"color": C.PALETTE[0], "opacity": 0.35}, "hovertemplate": "%{y:,.1f} mn shares a quarter before, no report now<extra></extra>"})
+                        "marker": {"color": C.INK["muted"]}, "hovertemplate": "%{y:,.1f} mn shares a quarter before, no report now<extra></extra>"})
         layout["barmode"] = "stack"
-        notes.insert(0, f"The pale part of the latest bar is not a sale.{gone}")
+        notes.insert(0, f"The grey part of the latest bar is not a sale.{gone}")
     if notes:
         res["notes"] = notes
     return res

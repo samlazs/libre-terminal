@@ -366,7 +366,7 @@ def test_holders():
     check("MANAGER 6" not in {r["holder"] for r in moves["results"]} and any("MANAGER 6 (0.0 mn shares the quarter before) now reports no position" in n for n in moves["notes"]), f"an empty report is no sale ({moves['notes']})")
     check([r["change"] for r in moves["results"]] == [200, 50, -120] and list(moves["data"][0]["x"]) == [0.2, 0.05, -0.12], f"bars, in thousand shares ({moves['data'][0]['x']})")
     pale = next(t for t in was["data"] if "no report now" in t["name"])
-    check(was["notes"][0].startswith("The pale part of the latest bar is not a sale. MANAGER 6") and pale["y"][:-1] == [None] * (len(pale["y"]) - 1) and pale["y"][-1] > 0 and was["layout"]["barmode"] == "stack",
+    check(was["notes"][0].startswith("The grey part of the latest bar is not a sale. MANAGER 6") and pale["y"][:-1] == [None] * (len(pale["y"]) - 1) and pale["y"][-1] > 0 and was["layout"]["barmode"] == "stack",
           f"the count by quarter shows them apart ({was['notes']})")
     d = H.sides("AAA")
     check(near(d["change"], (150 + 200) / (100 + 120) - 1), f"the total moves by those with a report on both sides only ({d['change']})")
