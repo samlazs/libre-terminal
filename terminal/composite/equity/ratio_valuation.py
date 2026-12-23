@@ -306,8 +306,10 @@ class Restated:
         began = self.starts[self._footing(first) - 1] if self._footing(first) else None
         beside = [(k, *([(d, v) for d, v in rows if part(d)] for part in (lambda d: d < first, lambda d: d == first))) for k, rows in self.filed.items()
                   if F.YEAR_AGO[0] <= (F._d(after) - F._d(k[1])).days <= F.YEAR_AGO[1]]
-        part = max((1 - new[-1][1] / old[-1][1] for k, old, new in beside if old and new and self._cut(*k, old[-1], new[-1])), default=None)
+        part, (span, ago), left = max(((1 - new[-1][1] / old[-1][1], k, new[-1][1]) for k, old, new in beside if old and new and self._cut(*k, old[-1], new[-1])), default=(None, ("", ""), None))
         if part is None:
+            return None
+        if span == "quarter" and public and getattr(self.st, "filed", None) and self.st.filed.led_to(ago, public, left):      # a larger part of this quarter than of others, but the same business
             return None
         now = self._of(after)
         if began and public and began <= public and part < 1.5 * self._left(began) and not self._held(after):

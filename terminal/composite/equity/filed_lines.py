@@ -833,6 +833,20 @@ class Filed:
         parts = next((p for p in ways if self.told(p, revenue)), None)
         return bool(parts), bool(parts) and any(r.flow(s, *NI_SOLD, OCF_KEPT, OCF_SOLD) is not None for r, s, _ in parts)
 
+    def led_to(self, end, by, revenue):
+        """Did the filings out by the day `by` already lead to this revenue for the quarter to `end`: a year to date of theirs less its last quarter, and less the quarters before?
+        So a business that a later filing takes out of the quarter was out of the figures already."""
+        sums = {}                       # {day: [(first day of the year, revenue from there to the day)]}
+        for r in sorted((r for r in self.reports.values() if r.filed <= by), key=lambda r: r.filed):
+            spans = {s for of in r.flows.values() for s in of}
+            for a, c in spans:
+                for b, d in spans:
+                    if d == c and 60 <= _gap(c, b) + 1 <= 120 and 60 <= _gap(b, a) <= 290:
+                        for whole in r.revenues((a, c)):
+                            sums.setdefault((_d(b) - dt.timedelta(days=1)).isoformat(), []).extend((a, whole - v) for v in r.revenues((b, c)))
+        before = next((e for e in sums if 60 <= _gap(end, e) <= 120), None)
+        return any(same(v - w, revenue) for a, v in sums.get(end, ()) for w in ([0.0] if _gap(end, a) < 120 else [x for s, x in sums.get(before, ()) if s == a]))
+
     def held(self, end):
         """Is a business still held for sale on the balance sheet of the day, so not gone yet?"""
         r = self.own.get(end)

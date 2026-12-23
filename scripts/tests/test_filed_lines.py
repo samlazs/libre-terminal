@@ -231,6 +231,13 @@ VFC = book(("10-K", "2026-05-20", "2025-03-30", "2026-03-28", dict(rev=9600, ocf
 REIT = book(("10-K", "2026-02-24", "2025-01-01", "2025-12-31", dict(revs=5700, ocf=4000, works=132), None, dict(land=53414)))
 check(mn(VFC.year("capex", "2026-03-28", 9600 * M)) == 115 and REIT.year("capex", "2025-12-31", 5700 * M) is None and mn(VFC.goods("2026-03-28")) == 1700, "V.F. Corporation's capital expenditure under another name; at a landlord that name leaves out the buildings bought: blank")
 
+# V.F. sold Supreme on 1 October 2024. The quarter to June 2024, 1,907 as first filed, stands as 1,769 in the 10-Q of July 2025. The 10-Q of October 2024 led there: 4,527 - 2,758.
+# So at the end of June 2025 no business had just left: the figures public then, from May, were without Supreme
+HALF = book(("10-Q", "2024-08-07", "2024-03-31", "2024-06-29", dict(rev=1907), None, {}), ("10-Q", "2024-10-30", "2024-06-30", "2024-09-28", dict(rev=2758), ("2024-03-31", "2024-09-28", dict(rev=4527)), {}),
+            ("10-Q", "2025-01-29", "2024-09-29", "2024-12-28", dict(rev=2834), ("2024-03-31", "2024-12-28", dict(rev=7361)), {}))
+check([HALF.led_to("2024-06-29", day, v * M) for day, v in (("2025-05-22", 1769), ("2024-10-29", 1769), ("2025-05-22", 1600))] == [True, False, False], "from the day of that 10-Q, and only to the figure it leads to")
+check(HALF.led_to("2024-09-28", "2025-05-22", 2758 * M) and not HALF.led_to("2024-09-28", "2025-05-22", 2500 * M), "a second quarter: 7,361 - 2,834 less the 1,769 before it")
+
 # ---------------------------------------------------------------- EPS and share counts: a filer of 20-Fs, and one whose count has lost its scale
 abroad = {"facts": {"ifrs-full": {"DilutedEarningsLossPerShare": {"units": {"TWD/shares": [fact(44.67, "2024-12-31", "2024-01-01", form="20-F")], "USD/shares": [fact(1.36, "2024-12-31", "2024-01-01", form="20-F")]}},
                                   "AdjustedWeightedAverageShares": {"units": {"shares": [fact(25929700000, "2024-12-31", "2024-01-01", form="20-F")]}}}}}
