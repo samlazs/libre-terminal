@@ -7,13 +7,20 @@ growth are the quarter's own while returns, turnover and leverage use the twelve
 
   growth                against the same period a year earlier; NM when that one is zero or negative
   returns, turnover     over the average of the balance at the start and at the end of the twelve months
-  EBITDA                operating income + depreciation and amortization
+  the lines             of the standard statements; for a U.S. filer those they leave out or put together from parts are read from its own
+                        filings (filed_lines), one filing at a time. A figure on another line or footing than usual carries a mark that says so,
+                        a blank says what is missing
+  operating income      as the company states it; for one that states none, in every period, profit before tax + interest expense
+  EBITDA                operating income + all depreciation and amortization of the cash flow statement
   free cash flow        operating cash flow - capital expenditure; blank when the source names no capital expenditure
-  debt                  borrowings, short and long term, without leases where the source tells them apart, and on one
-                        footing in every period shown; never taken as
+  debt                  borrowings, short and long term, without leases where the source tells them apart; with finance leases in
+                        every period where one shown gives it only so; never taken as
                         zero because a line is missing, and blank where the source's lines contradict one another
   invested capital      debt + equity (with minority interests and redeemable stock) - cash and equivalents
   net income            the part of the company's own shareholders, before preferred dividends
+  a business sold       margins and cash flow are of the business that goes on where the filing tells the two apart, as revenue is; blank where it does not
+  shares                average diluted shares; for book value those outstanding at the end of the period, else on the cover of its filing
+  growth                above 1,000% from next to nothing: NM, as from zero or a loss
   loans, deposits       a bank's net loans; deposits as the filing totals them (its two deposit lines can be the domestic ones)
 
 A cell is a number, None (the source lacks a line it needs) or NM (the ratio means nothing: a denominator at or below zero).
@@ -78,7 +85,7 @@ CURRENT_DEBT = {"sec": ("short_term_debt",), "yfinance": ("current_debt",)}
 # key -> (section, label, unit, how it is worked out). Units: pct, x, ccy (per share, reporting currency)
 METRICS = {
     "pe": ("Valuation", "P/E", "x", "market value / net income of the common shareholders"),
-    "ev_ebitda": ("Valuation", "EV / EBITDA", "x", "(market value + debt - cash and equivalents) / (operating income + depreciation and amortization)"),
+    "ev_ebitda": ("Valuation", "EV / EBITDA", "x", "(market value + debt - cash and equivalents) / (operating income + all depreciation and amortization); debt without leases where the filings tell them apart"),
     "ev_sales": ("Valuation", "EV / Sales", "x", "(market value + debt - cash and equivalents) / revenue"),
     "pb": ("Valuation", "P/B", "x", "market value / common equity"),
     "ps": ("Valuation", "P/S", "x", "market value / revenue"),
@@ -92,7 +99,7 @@ METRICS = {
     "gross_margin": ("Profitability", "Gross margin", "pct", "gross profit / revenue"),
     "ebitda_margin": ("Profitability", "EBITDA margin", "pct", "(operating income + depreciation and amortization) / revenue"),
     "operating_margin": ("Profitability", "Operating margin", "pct", "operating income / revenue"),
-    "net_margin": ("Profitability", "Net margin", "pct", "net income of the company's shareholders / revenue"),
+    "net_margin": ("Profitability", "Net margin", "pct", "net income of the company's shareholders / revenue; without that of a business sold, which revenue leaves out"),
     "fcf_margin": ("Profitability", "FCF margin", "pct", "(operating cash flow - capital expenditure) / revenue"),
     "efficiency": ("Profitability", "Efficiency ratio", "pct", "noninterest expense / (net interest income + noninterest income); lower is better"),
     "roic": ("Capital efficiency", "ROIC", "pct", "operating income of twelve months x (1 - tax rate, 0 to 35%) / average of debt + all equity (minority interests too) - cash"),
@@ -110,7 +117,7 @@ METRICS = {
     "provision_loans": ("Financial health", "Provision / average loans", "pct", "provision for credit losses of twelve months / average net loans; below 0: a release"),
     "eps": ("Cash flow and per share", "Diluted EPS", "ccy", "net income for each diluted share as filed, on the shares of the latest period; the last twelve months add up four quarters, and a fourth quarter, which no filing states, is its net income / its shares"),
     "fcf_share": ("Cash flow and per share", "FCF / share", "ccy", "free cash flow / average diluted shares, on the shares of the latest period"),
-    "book_share": ("Cash flow and per share", "Book value / share", "ccy", "common equity / shares outstanding at the end of the period"),
+    "book_share": ("Cash flow and per share", "Book value / share", "ccy", "common equity / shares outstanding at the end of the period, not the diluted average"),
     "capex_revenue": ("Cash flow and per share", "CapEx / revenue", "pct", "capital expenditure / revenue"),
 }
 

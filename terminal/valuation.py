@@ -10,14 +10,15 @@ band of that window and today's percentile.
 - Others (and U.S. names SEC cannot match): Yahoo annual statements (about four years); Yahoo gives no filing date, so each
   fiscal year counts from 90 days after its end. Figures in the financial currency are converted at today's rate when the
   listing trades in another currency (said in the note).
-- Market cap = close x shares; EV = market cap + debt - cash; EBITDA = operating income + depreciation & amortization.
+- Market cap = close x shares; EV = market cap + debt - cash; EBITDA = operating income + depreciation & amortization. Debt, cash and EBITDA
+  of a U.S. filer are read out of each filing as in the ratio grid (composite/equity/filed_lines.py), so the two give one figure for one day.
   Earnings, EBITDA or book value <= 0: no multiple (a gap), never a negative one. Banks: P/E and P/B only.
 - Current peer median: the same multiple today of the peers Comparable companies picks (Yahoo Finance trailing figures), one level
   across the chart. It says where peers trade now, never where they traded in the past. Three peers with a figure at least. The
   company's own multiple on that same basis stands beside it, as the chart's line can be on another one (yearly statements).
 /x/roic_dupont: per fiscal year, ROE = net margin x asset turnover x equity multiplier and ROIC = NOPAT /
   (debt + equity - cash), over the average of the balances at the start and the end of the year, NOPAT = operating income x (1 - tax rate), tax rate = tax expense / pre-tax income
-  clipped to [0, 35%] (0 when pre-tax income <= 0). Same statements and same figures as the ratio engine (composite/equity/ratios.py). A line the
+  clipped to [0, 35%] (0 when pre-tax income <= 0). Same statements and same figures as the ratio engine (composite/equity/ratios.py); the net margin keeps the profit of a business sold. A line the
   source leaves out leaves its cell blank: debt is never taken as 0. Banks and mortgage REITs: DuPont only.
 """
 
