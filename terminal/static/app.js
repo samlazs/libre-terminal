@@ -1879,6 +1879,7 @@
         var written = function () { return g.value == null ? "" : Array.isArray(g.value) ? g.value.join(",") : g.startUrl ? T.idLabel(g.paramName, g.value) || g.value : g.value; };
         control = el("input", { type: "text", "data-group-param": g.paramName, value: written(), spellcheck: "false", autocomplete: "off",
           placeholder: isSym ? "ticker or name" : "", title: isSym ? "Type a ticker or a company name (toyota, 7203.T, SHEL.L) and pick a match. Press s from anywhere to focus. Every linked widget on this dashboard follows." : "Type a value and press Enter. Every linked widget on this dashboard follows." });
+        if (g.startUrl) control.style.width = Math.max(14, String(written()).length + 4) + "ch";       // a name, longer than a code
         function cancelGroupInput() {
           control.value = written();
           T.closePop();

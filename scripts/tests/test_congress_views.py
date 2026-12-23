@@ -41,6 +41,7 @@ for kind, text, want in (
         ("s", "On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 159 - 173 (Roll no. 381).", "Passed by the Senate, voted down in the House"),
         ("hr", "On motion that the House suspend the rules and agree to the Senate amendments Failed by the Yeas and Nays: (2/3 required): 182 - 150 (Roll no. 383).", "The House voted down the Senate's changes"),
         ("hr", "On passage, the objections of the President to the contrary notwithstanding Failed by the Yeas and Nays: (2/3 required): 233 - 173", "Vetoed, and the House did not override it"),
+        ("hr", "Passed House over veto: On passage, the objections of the President to the contrary notwithstanding Passed by the Yeas and Nays: (2/3 required): 415 - 5", "Vetoed; the House voted to override it"),
         ("s", "On motion to suspend the rules and pass the bill Agreed to by voice vote. (text: CR H8147)", "Passed by both chambers"), ("s", "Motion to reconsider laid on the table Agreed to without objection.", "Voted on in the House"),
         ("hr", "Passed Senate without amendment by Unanimous Consent.", "Passed by both chambers"), ("hres", "Motion to reconsider laid on the table Agreed to without objection.", "Voted on in the House"),
         ("sconres", "On motion to suspend the rules and agree to the resolution Agreed to by voice vote.", "Agreed to by both chambers"),
@@ -155,6 +156,8 @@ vague = {r"/uscongress/bills\?": vague.pop(r"/uscongress/bills\?"), **vague}
 said = {r["bill"]: r["stage"] for r in run("congress_bills", routes=vague, kind="all")["results"]}
 check((said["H.Res. 8"], said["H.R. 40"], said["H.R. 41"]) == ("Voted down in the House", "Passed by both chambers", "Voted on in the House"), f"a vote's outcome is never guessed from what follows it ({said})")
 check("Both agreed on the same text; it goes to the President next." in run("congress_bill", bill_id="hr40")["content"], "one chamber took the other's changes: the text is the same")
+dates = [r["action_date"] for r in run("congress_bills", routes=vague, kind="all")["results"]]
+check(dates == sorted(dates, reverse=True), f"newest first, also after a bill's own file moved its date ({dates})")
 check(said["S. 5"] == "Passed by the Senate, voted down in the House", "a bill's own file is newer than the list")
 found = run("congress_bills", q="farm")["results"]
 check([(r["bill"], r["found_in"]) for r in found if r["found_in"] == "Text"] == [("S. 5", "Text")] and {r["bill"] for r in found if r["found_in"] == "Title"} == {"H.R. 9", "H.R. 20"},

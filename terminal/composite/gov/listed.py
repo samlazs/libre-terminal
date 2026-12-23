@@ -124,6 +124,7 @@ def match(parent_name, parent_id=None):
 
 # ---------------------------------------------------------------- many recipients at once
 _pool = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-listed")
+_quick = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-listed-known")       # owners already on disk never queue behind a slow source
 _running: dict = {}
 _lock = threading.Lock()
 
@@ -133,10 +134,14 @@ def owner_ttl(who):
     return KEEP if who.get("name") else 6 * 3600
 
 
+def _owner_file(recipient_id):
+    return f"gov_parent_{re.sub(r'[^0-9a-zA-Z-]', '', str(recipient_id))[:40]}"
+
+
 def behind(recipient_id):
     """The match of one recipient; {ticker, company, why, parent, parent_id}."""
     from composite.gov import spending as S
-    who = C.cached_disk(f"gov_parent_{re.sub(r'[^0-9a-zA-Z-]', '', str(recipient_id))[:40]}", owner_ttl, lambda: S.owner(recipient_id))
+    who = C.cached_disk(_owner_file(recipient_id), owner_ttl, lambda: S.owner(recipient_id))
     if not who.get("name"):
         why = f"Its newest contracts name different owners: {', '.join(who['names'][:4])}." if who.get("names") else "None of its newest contracts names its owner."
         return {"ticker": None, "company": None, "why": why, "parent": None, "parent_id": None}
@@ -152,7 +157,7 @@ def behind_many(ids, seconds=20):
             if rid:
                 job = _running.get(rid)
                 if job is None or job.done():
-                    job = _running[rid] = _pool.submit(behind, rid)
+                    job = _running[rid] = (_quick if (C.CACHE_DIR / f"{_owner_file(rid)}.json").exists() else _pool).submit(behind, rid)
                 jobs[rid] = job
         for rid in [r for r, j in _running.items() if j.done() and r not in jobs]:
             _running.pop(rid)

@@ -201,7 +201,7 @@ def tidy(name):
 
 def words(text):
     """A description as the agency typed it, without its form codes ('IGF::OT::IGF') and shouting."""
-    s = clean_title(re.sub(r"IGF::[A-Z,]+::IGF", " ", str(text or "")))
+    s = clean_title(re.sub(r"IGF::[A-Z,]+::IGF", " ", str(text or ""))).lstrip(": ")
     if not s or re.match(r"\d{6}!", s):              # old records hold a coded line instead of words
         return None
     return re.sub(r"(?<=[.!?] )[a-z]", lambda m: m[0].upper(), s[0] + s[1:].lower()) if s.isupper() else s

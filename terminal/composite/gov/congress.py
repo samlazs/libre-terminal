@@ -148,13 +148,16 @@ def _with_before(kind, key, words, text):
     """The words of a vote with what must have come before it: the second chamber only votes on what the first has passed."""
     own, other = ("House", "Senate") if kind.startswith("h") else ("Senate", "House")
     named = re.search(r"\bin (?:the )?(house|senate)\b", text, re.I)
+    vetoed = re.search(r"objections of the president|over (?:the )?(?:president's )?veto", text, re.I)
     if key in ("passed", "agreed"):
         where = named[1].title() if named else words.rsplit(" ", 1)[1]
+        if vetoed:
+            return f"Vetoed; the {where} voted to override it"
         return "Passed by both chambers" if where == other else words
     if key not in ("failed", "blocked"):
         return words
     where = "Senate" if key == "blocked" or re.search(r"yea-nay", text, re.I) else named[1].title() if named else "House"
-    if re.search(r"objections of the president|over (?:the )?(?:president's )?veto", text, re.I):
+    if vetoed:
         return f"Vetoed, and the {where} did not override it"
     theirs = re.search(r"agree to the (house|senate) amendment", text, re.I)
     if key == "failed" and theirs:
@@ -342,6 +345,7 @@ def congress_bills(q="", days="7", kind="law", **_):
         notes = notes + [f"The first {MAX_ROWS} of {len(rows):,} are shown."]
     shown = [{k: r.get(k) for k in ("bill", "title", "stage", "action_date", "action", "found_in", "bill_id")} for r in settled(rows[:MAX_ROWS])]
     if not query:
+        shown.sort(key=lambda r: r["action_date"] or "", reverse=True)       # a bill's own file can carry a newer date than the list
         for r in shown:
             r.pop("found_in")
     out = {"results": shown, "sources": [SRC_LIST], "convention": what, "notes": notes, "empty": none}

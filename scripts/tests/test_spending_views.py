@@ -200,6 +200,20 @@ AWARD[A], keep = of(BAKERY, 9), AWARD[A]             # money added to an old con
 check([r["ticker"] for r in run("spending_new", kind="added")["results"]] == ["ACME"], "the contract in the row does not decide who owns the unit today")
 AWARD[A] = keep
 CONTRACTS.clear()
+import threading, time  # noqa: E401, E402
+gate, keep_owner = threading.Event(), S.owner
+run("spending_recipient_company", recipient_id=A)    # A's owner is on disk now
+C._cache.clear()
+S.owner = lambda rid: gate.wait(20) and {}
+with serve(ROUTES):
+    began = time.monotonic()
+    got = L.behind_many([uid(n) for n in range(40, 52)] + [A], seconds=2)
+    gate.set()
+check(list(got) == [A] and got[A]["ticker"] == "ACME", f"an owner already on disk does not wait behind slow lookups ({list(got)}, {time.monotonic() - began:.1f}s)")
+for job in list(L._running.values()):
+    job.exception(timeout=10)
+S.owner = keep_owner
+check(S.words("::C100663 - BUILDING 10") == "C100663 - building 10", "leftover colons of a form code go")
 check(L.owner_ttl({"name": "X"}) > 20 * 86400 and L.owner_ttl({}) <= 86400, "an owner is kept for weeks, 'none found' is asked again the same day")
 
 # ---------------------------------------------------------------- one recipient, one award
