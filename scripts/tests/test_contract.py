@@ -186,7 +186,7 @@ check(n_num >= 190, f"the gate saw the /x/* number columns ({n_num})")
 
 # ---- gatekeeper P1-b: a table whose amounts are 'ccy' / 'ccy mn' (columns.X_UNITS) names their currency, or they are blank
 ccy_views = sorted(w[2:] for w, u in columns.X_UNITS.items() if {"ccy", "ccy mn"} & set(u.values()))
-check(ccy_views == ["capital_alloc", "cds_indices", "consensus", "earnings_history", "fundamental_chart", "roic_dupont"], f"the tables with amounts in a named currency ({ccy_views})")
+check(ccy_views == ["capital_alloc", "cds_indices", "consensus", "earnings_history", "fundamental_chart", "ratios", "roic_dupont"], f"the tables with amounts in a named currency ({ccy_views})")
 hist_rows = [{"date": "2026-11-04", "eps_est": 56.38, "eps_actual": 65.28, "surprise": 0.1579, "move_2d": None}]
 check(K.violations({"results": hist_rows, "sources": src, "as_of": "2026-11-04"}, "earnings_history")
       == ["amounts in eps_est, eps_actual but the answer names no currency"], "EPS with no currency named is a violation")

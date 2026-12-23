@@ -11,13 +11,14 @@ A company of Taiwan with an ADR for five shares: 1000 million shares, 200 ADRs; 
 import datetime as dt
 from unittest.mock import patch
 
-from _common import check, done
+from _common import check, check_as_of, covered, done, refused
 
 import composite as C
 import valuation as V
 from composite.equity import financials as F
 from composite.equity import ratio_valuation as W
 from composite.equity import ratios as R
+from composite.core import contract as K
 from composite.equity import statement_fx
 
 TODAY = dt.date(2026, 12, 22)
@@ -73,7 +74,7 @@ def facts(shares=10.0, splits=()):
 CLOSES = [("2024-12-31", 40.0), ("2025-09-30", 45.0), ("2025-12-31", 50.0), ("2026-02-20", 52.0), ("2026-06-30", 55.0), ("2026-09-30", 58.0), ("2026-12-22", 60.0)]
 
 
-def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=None, fx=None, est=None):
+def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=None, fx=None, est=None, route=None):
     prof = {"industry": "Software", "currency": "USD", "market_cap": 600 * M, **(prof or {})}
 
     def answer(v):
@@ -87,7 +88,7 @@ def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=
             patch.object(V, "sec_figures", lambda s, items=None: answer(figures or facts())), patch.object(statement_fx, "rates", lambda a, b, start: answer(fx)), \
             patch.object(R.earnings, "estimates_raw", lambda s: answer(est or C.CompositeError("no estimates", kind="not_covered"))), patch.object(C, "note_partial", lambda m: notes.append(("part", m[0]))), \
             patch.object(C, "partial_from", lambda e, what: notes.append((C.kind_of(e), what))):
-        out = R.ratios(sym, period)
+        out = C.dispatch("ratios", {"symbol": sym, "period": period, **route}) if route is not None else R.ratios(sym, period)
     return out, [n for n in notes if n != ("not_covered", "Yahoo Finance's consensus estimates")]
 
 
@@ -194,5 +195,35 @@ check(out["forward"] is None and any("do not say whether they are for the share 
 out, _ = run("ONE", yahoo(200.0), est=years_ahead((600.0, 900.0), (None, None), ccy="TWD"), **ADR)
 check([r["values"] for r in out["forward"]["rows"]] == [[15.0, 10.0]], f"an ADR for one share: 300 USD x 30 / 600 TWD ({out['forward']})")
 
+
+# ---------------------------------------------------------------- the route: one row a period, a column a ratio
+out, _ = run("USCO", us(), route={}, est=years_ahead((2.5, 3.0), (126 * M, 140 * M)))
+check_as_of("ratios", out, "2026-09-30", "USCO: twelve months to the latest quarter")
+covered("ratios", "us", out)
+now, fy25, fy24 = out["results"]
+check([r["period"] for r in out["results"]] == ["LTM", "FY", "FY"] and near(now["pe"], 600 / 23) and near(fy25["pe"], 500 / 19) and (fy25["price_date"], fy25["figures_to"], fy25["close"]) == ("2025-12-31", "2025-09-30", 50.0), f"{fy25}")
+check([m["key"] for m in out["metrics"]][:6] == list(W.MEASURES) and all(m["key"] in now and m["formula"] for m in out["metrics"]) and {m["unit"] for m in out["metrics"]} <= {"x", "pct", "ccy"} and out["forward"]["rows"], "what each column is, in the order shown")
+check(all(k in K.COLUMNS["ratios"] for k in R.METRICS) and out["currency"] == "USD" and out["status"] == "ok", "a unit for every ratio")
+out, _ = run("LOSS", bad, route={"period": "quarter"})
+check_as_of("ratios", out, "2026-09-30", "LOSS: the quarters")
+check([r["period"] for r in out["results"]][:3] == ["LTM", "Q", "Q"] and out["results"][0]["pe"] is None and "pe" in out["results"][0]["nm"] and "pe" not in out["results"][3]["nm"], f"NM: blank in its column and named in the row; a blank is not NM ({out['results'][3]})")
+out, _ = run("TWCO", yahoo(), route={}, **ADR)
+check_as_of("ratios", out, "2026-09-30", "an ADR on Yahoo's statements")
+out, _ = run("SAP.DE", {**yahoo(), "currency": "EUR"}, route={}, closes=[("2026-12-22", 300.0)], prof={"currency": "EUR", "market_cap": 1000 * M * 300})
+check_as_of("ratios", out, "2026-09-30", "SAP.DE: Yahoo's statements in EUR")
+covered("ratios", "eur", out)
+check(out["currency"] == "EUR" and near(out["results"][0]["book_share"], 450.0), f"450 billion over 1000 million shares ({out['results'][0]})")
+# in dollars: book value at the rate of its day; ratios unchanged
+usd = statement_fx.Rates([((dt.date(2023, 12, 25) + dt.timedelta(days=i)).isoformat(), 1.1 if i < 1000 else 1.2) for i in range(1100)], statement_fx.ECB_SRC, "ECB reference rates")
+new, _ = run("SAP.DE", {**yahoo(), "currency": "EUR"}, route={"currency": "usd"}, closes=[("2026-12-22", 300.0)], prof={"currency": "EUR", "market_cap": 1000 * M * 300}, fx=usd)
+check(new["currency"] == "USD" and new["reported_currency"] == "EUR" and [r["book_share"] for r in new["results"]] == [540.0, 495.0, 495.0] and new["results"][0]["pe"] == out["results"][0]["pe"] and new["results"][0]["roe"] == out["results"][0]["roe"] and
+      any("translated from EUR" in n for n in new["notes"]) and "ECB" in [s["name"] for s in new["sources"]], f"1.2 on 30 September 2026, 1.1 before 20 September ({[r['book_share'] for r in new['results']]})")
+with patch.object(statement_fx, "rates", lambda a, b, start: usd):
+    rows, notes, _ = R._translate([{"period": "LTM", "period_ending": "2026-09-30", "eps": 2.0}, {"period": "FY", "period_ending": "2025-12-31", "eps": 1.0}, {"period": "FY", "period_ending": "2020-12-31", "eps": 1.0}], "EUR", "USD", False)
+# 1 October 2025 to 30 September 2026: 354 days at 1.1 and 11 at 1.2
+check(near(rows[0]["eps"], 2 * (1.1 * 354 + 1.2 * 11) / 365, 1e-4) and rows[1]["eps"] == 1.1 and rows[2]["eps"] is None and any("2020-12-31: left blank" in n for n in notes), f"earnings at the average rate of the period ({rows}, {notes})")
+for p in ({"currency": "CHF"}, {"period": "monthly"}, {"source": "bloomberg"}):
+    refused("ratios", {"symbol": "AAPL", **p}, "input")
+refused("ratios", {"symbol": "SAP.DE", "source": "sec"}, "not_covered")
 C.reset_runtime_caches()
 done("test_ratio_valuation")

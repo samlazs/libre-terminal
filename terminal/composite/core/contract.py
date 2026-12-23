@@ -678,7 +678,7 @@ CLIENT_MARGIN_S = 5
 DEFAULT_BUDGET_S = 40
 SLOW_BUDGET_S = 65                 # slow public datasets (OECD, IMF, BLS, SEC...), files, options chains
 _SLOW_VIEWS = ("global_yields", "country_monitor", "policy_path", "yield_curves", "yield_curve_table", "rate_history", "rates_by_country", "compare",
-               "earnings_release", "valuation_bands", "roic_dupont", "capital_alloc", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
+               "earnings_release", "valuation_bands", "roic_dupont", "ratios", "capital_alloc", "gex_strike", "vol_cone", "debt_maturity_wall", "etf_overlap",
                "correlation", "risk_stats", "fx_rate_diff", "factor_exposures", "factor_history", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders", "bdc_soi",
                "bank_ndfi_mix", "bank_securitizations", "segments", "segment_chart",

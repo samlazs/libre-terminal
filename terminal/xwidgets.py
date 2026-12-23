@@ -12,7 +12,7 @@ import multpl
 import news
 import policy_path
 from composite import MEASURE_OPTIONS, BOARD_OPTIONS, COUNTRY_OPTIONS, CURVE_SHORT, DAILY_10Y, FACT_OPTIONS, FX_MATRIX, GROUP_OPTIONS, MACRO_OPTIONS, PLAIN_COUNTRY_OPTIONS, POLICY_OPTIONS
-from composite.equity import fundamental_chart, revisions, scatter, statement_fx, transcripts
+from composite.equity import fundamental_chart, ratios, revisions, scatter, statement_fx, transcripts
 
 PERIODS = [{"label": p, "value": p} for p in ("1D", "1W", "1M", "3M", "YTD", "1Y")]
 LONG_PERIODS = [{"label": p, "value": p} for p in ("1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y")]
@@ -858,6 +858,21 @@ def _stage3():
            "chart", "/x/valuation_bands", SYM + [_p("measure", "Multiple", "pe", "Which multiple (banks: P/E, P/S and P/B only).", typ="tabs", options=valuation.OPTIONS),
                                                  _p("years", "Window", "5", "Look-back window in years.", typ="tabs", options=valuation.WINDOW_OPTIONS)],
            "Valuation", ["SEC", "Yahoo Finance"], w=24, h=16, raw=True, refetch=3600000, dynamicSource=True, strip=[VIEW_STRIP | {"param": "measure"}, VIEW_STRIP | {"param": "years"}]),
+        _w("x_ratios", "Financial ratios", "Valuation, growth, profitability, capital efficiency, financial health and per-share figures of one company, worked out from its own statements (SEC filings "
+           "for U.S. filers, Yahoo Finance elsewhere), all from one source: the last twelve months and five fiscal years, or eight quarters. Multiples at the close of the end of each period, on the figures public "
+           "that day; today's over the consensus of the next two fiscal years. Which ratios are shown depends on the kind of company (banks, REITs). NM: not meaningful, the denominator is zero or negative.",
+           "table", "/x/ratios",
+           SYM + [_p("period", "Period", "annual", "Fiscal years or quarters, both with the last twelve months.",
+                     options=[{"label": "Annual", "value": "annual"}, {"label": "Quarterly", "value": "quarter"}]),
+                  _p("currency", "Per-share currency", "reported", "The figures per share as reported, or translated at the average rate of each period (book value at the rate of its last day). Ratios do not change.",
+                     options=[{"label": c if c.isupper() else "Reported", "value": c} for c in statement_fx.CHOICES]),
+                  {"paramName": "source", "label": "Source", "value": "auto", "type": "text", "optional": True, "show": False, "options": FIN_SOURCES["options"]}],
+           "Valuation", ["SEC", "Yahoo Finance"], w=40, h=26, refetch=3600000, dynamicSource=True, sourceParam=FIN_SOURCES,
+           cols=[_col("period", "Period", "text", tip="LTM: the last twelve months. FY: a fiscal year. Q: a quarter.", pinned="left"), _col("period_ending", "Period end", "text")] +
+                [_col(k, m[1], tip=f"{m[1]} = {m[3]}.", **{"pct": {"decimalPlaces": 1, "suffix": "%"}, "x": {"decimalPlaces": 2, "suffix": "x"}, "ccy": {"decimalPlaces": 2}}[m[2]])
+                 for k, m in ratios.METRICS.items()] +
+                [_col("close", "Close", tip="The price the multiples use, in the currency of the quote.", decimalPlaces=2), _col("price_currency", "Quoted in", "text"),
+                 _col("price_date", "Price date", "text"), _col("figures_to", "Multiples over figures to", "text", tip="The end of the twelve months the multiples of this row are over: the latest public on the price date.")]),
         _w("x_roic_dupont", "ROE (DuPont) and ROIC", "Per fiscal year: ROE DuPont decomposition (net margin x asset turnover x equity multiplier) and return on invested "
            "capital (ROIC) = operating income x (1 - tax rate) / (debt + equity - cash), tax rate clipped to 0-35%. Balances are the average of the start and the end "
            "of the year; a line the statements leave out leaves its cell blank. Banks and mortgage REITs: DuPont only.",

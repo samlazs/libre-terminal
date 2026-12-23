@@ -21,6 +21,7 @@ Which ratios are shown for a bank, a REIT or any other company: ratio_rules."""
 
 from __future__ import annotations
 
+import datetime as dt
 import itertools
 import math
 
@@ -29,7 +30,7 @@ import composite as C
 from . import earnings
 from . import financials as F
 from . import ratio_rules as rules
-from . import ratio_valuation
+from . import ratio_valuation, statement_fx
 
 NM = "NM"
 ANNUAL_COLUMNS, QUARTER_COLUMNS = 5, 8
@@ -467,7 +468,7 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
 
 
 def ratios(symbol="AAPL", period="annual", source="auto", **_):
-    """The ratio grid: one row a metric, one value a period, latest first (a backend engine; no route of its own yet).
+    """The ratio grid: one row a metric, one value a period, latest first (view() is the route).
     Annual: the latest twelve months first, even when they are the fiscal year, for the multiples at today's price."""
     sym = (C._syms(symbol, 1) or [""])[0]
     if not sym:
@@ -542,3 +543,58 @@ def _worth(sym, st, currency, cols):
     except C.CompositeError as e:
         C.partial_from(e, "valuation multiples")
         return None, str(e).rstrip(".")
+
+
+# ---------------------------------------------------------------- the card
+PER_SHARE = ("eps", "fcf_share", "book_share")          # the only rows with a currency of their own
+
+
+def _translate(rows, frm, to, quarterly):
+    """The per-share rows of view() in `to`, as the statements are translated: a flow at the average rate of its period, book value
+    at the rate of its last day. Ratios have no currency, and growth stays that of the reported figures. -> (rows, how, source)"""
+    def begin(r):
+        end = F._d(r["period_ending"])
+        months = 3 if quarterly and r["period"] != "LTM" else 12
+        ago = next((o["period_ending"] for o in rows if 0 < _gap(r["period_ending"], o["period_ending"]) and abs(_gap(r["period_ending"], o["period_ending"]) - months * 30.4) <= 25), None)
+        return (F._d(ago) if ago else C.minus_months(end, months)) + dt.timedelta(days=1)
+    starts = [begin(r) for r in rows]
+    fx = statement_fx.rates(frm, to, min(starts))
+    out, blank = [], []
+    for r, start in zip(rows, starts):
+        end = F._d(r["period_ending"])
+        rate = {k: fx.on(end) if k == "book_share" else fx.average(start, end) for k in PER_SHARE}
+        out.append(r | {k: None if r[k] is None or rate[k] is None else round(r[k] * rate[k], 4) for k in PER_SHARE if k in r})
+        if any(r.get(k) is not None and rate[k] is None for k in PER_SHARE):
+            blank.append(r["period_ending"])
+    how = (f"Figures per share are shown in {to}, translated from {frm} at the average rate of each period (book value at the rate of its last day), {fx.name}: not figures the company reported. "
+           f"Ratios and growth rates are those of the statements in {frm}.")
+    return out, [how] + ([f"No exchange rate for the periods to {', '.join(blank)}: left blank."] if blank else []), fx.source
+
+
+def view(symbol="AAPL", period="annual", source="auto", currency="reported", **_):
+    """ratios() as a table: one row a period, latest first, a column a ratio; "metrics" says what each column is and in which order and
+    section it belongs. A ratio that means nothing is blank in its column and named in the row's "nm"."""
+    ccy = str(currency or "reported").strip()
+    ccy = "reported" if ccy.lower() == "reported" else ccy.upper()
+    if ccy not in statement_fx.CHOICES:
+        raise C.CompositeError(f"Choose a currency: {', '.join(statement_fx.CHOICES)}.", kind="input", status=400)
+    g = ratios(symbol, period, source)
+    rows = []
+    for i, c in enumerate(g["columns"]):
+        cells = {m["key"]: m["values"][i] for m in g["rows"]}
+        rows.append({"period": "LTM" if c["is_ltm"] else "Q" if g["period"] == "quarter" else "FY", "period_ending": c["period_ending"], **{k: None if v == NM else v for k, v in cells.items()},
+                     "nm": [k for k, v in cells.items() if v == NM], "price_date": c["price_date"], "close": c["close"], "price_currency": g["price_currency"], "figures_to": c["figures_to"]})
+    notes, sources, shown = list(g["notes"]), list(g["sources"]), g["currency"]
+    if ccy not in ("reported", g["currency"]) and any(r.get(k) is not None for r in rows for k in PER_SHARE):
+        rows, said, src = _translate(rows, g["currency"], ccy, g["period"] == "quarter")
+        notes, sources, shown = said + notes, C.uniq_sources([*sources, src]), ccy
+    label = F.LABELS[g["source_provider"]]
+    return {"results": rows, "metrics": [{k: m[k] for k in ("key", "section", "label", "unit", "formula")} for m in g["rows"]], "forward": g["forward"],
+            "company_kind": g["company_kind"], "period": g["period"], "source_provider": g["source_provider"], "accounting_standard": g["accounting_standard"],
+            "currency": shown, "reported_currency": g["currency"], "as_of": g["as_of"], "notes": notes, "sources": sources,
+            "convention": f"{g['symbol']} · worked out from the {label} statements ({g['accounting_standard']}, {g['currency']}), all three from one source · returns and turnover over average balances · NM: not meaningful, "
+                          f"the denominator is zero or negative · figures per share in {shown}"}
+
+
+def static_sources(name, params=None):
+    return F.static_sources(params) + [C.src("Yahoo Finance", "daily closes, stock splits, profile and consensus estimates", C.YAHOO_URL)]

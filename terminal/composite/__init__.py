@@ -109,6 +109,7 @@ from .equity.financials import (  # noqa: F401
     financials, ltm as financials_ltm, mrq as financials_mrq, line_kind as statement_line_kind,
     static_sources as financials_sources, view as financials_view,
 )
+from .equity.ratios import METRICS as _ratio_metrics
 from .equity.short_volume import short_volume, static_sources as short_volume_sources  # noqa: F401
 from .status import BACKEND_NAMES, _patch_status_md, data_status  # noqa: F401
 from .warm import _safe, warm, warm_status  # noqa: F401
@@ -507,6 +508,16 @@ _contract.COLUMNS["capital_alloc"] = {
     "sbc": ("ccy", "stock-based compensation, millions of the reporting currency"), "sbc_revenue": ("pct", "stock-based compensation / revenue"),
     "sbc_fcf": ("pct", "stock-based compensation / free cash flow"), "shares": ("count", "millions, average diluted shares, restated for later splits"),
     "shares_yoy": ("pct", "change of the average diluted shares on the same period a year earlier"),
+}
+
+# The ratio grid of a company, worked out from its own statements (composite/equity/ratios.py)
+LATE_VIEWS["ratios"] = ("composite.equity.ratios", "view")
+ROUTES["ratios"] = _late(*LATE_VIEWS["ratios"])
+_contract.COVERAGE["ratios"] = "global"
+_contract.COLUMNS["ratios"] = {
+    **{k: ({"pct": "pct", "x": "x", "ccy": "ccy"}[m[2]], m[3] + ("; per share in the answer's currency" if m[2] == "ccy" else "") + "; blank with the row's `nm` naming it: not meaningful")
+       for k, m in _ratio_metrics.items()},
+    "close": ("ccy", "the price the multiples use, in the row's price_currency"),
 }
 
 # Form 13F: one manager's positions against the quarter before; all managers' holdings of a stock (composite/equity/holdings_13f.py)
