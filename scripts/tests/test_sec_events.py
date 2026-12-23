@@ -362,9 +362,22 @@ try:
           and S.parse_legacy_event("Date of Event Which Requires Filing of this Statement: December 29, 2023 Check the", "2024-02-13") == "2023-12-29", "the date of the holding is on the cover page")
     check(S.parse_legacy_event("(CUSIP Number) (Date of Event Which Requires Filing)", "2024-02-13") is None and S.parse_legacy_event("March 1, 2025 (Date of Event", "2024-02-13") is None, "none, or one after the filing: unknown")
     f = insiders._factors([("2024-10-01", 10.0)])
-    dated = lambda event, filed: S.restated({"shares": 100.0, "event_date": event, "filing_date": filed}, f)["shares"]  # noqa: E731
-    check(dated("2024-09-30", "2024-10-25") == 1000 and dated("2024-10-02", "2024-10-25") == 100, "a holding of before the split is restated though it was filed after it")
-    check(dated(None, "2024-10-25") is None and dated(None, "2024-09-25") == 1000 and dated(None, "2025-02-14") == 100, "no date and a split shortly before the filing: no count rather than a wrong one")
+    filing = lambda filed, event, shares, pct, cls=None: {"filing_date": filed, "event_date": event, "shares": shares, "pct_class": pct, "class": cls, "note": None}  # noqa: E731
+    known = [filing("2024-02-14", "2023-12-31", 8_000_000.0, 14.0)]                     # 571 mn shares of today
+    count = lambda *r: S.restated([filing(*r), *known], f)[0]["shares"]  # noqa: E731
+    check(count("2024-10-25", "2024-09-30", 4_133_835.0, 7.1) == 41_338_350, "a holding of before the split is restated though it was filed after it")
+    check(count("2024-11-14", "2024-09-30", 30_807_190.0, 5.3) == 30_807_190, "a count that already includes the split is not restated again")
+    check(count("2024-10-25", None, 4_133_835.0, 7.1) == 41_338_350 and count("2024-10-25", None, 30_807_190.0, 5.3) == 30_807_190, "also in a filing that does not date its count")
+    open_ = S.restated([filing("2024-10-25", "2024-09-30", 4_133_835.0, 7.1)], f)[0]
+    check(open_["shares"] is None and "split" in open_["note"], "nothing to compare with: no count rather than a wrong one")
+    check(count("2024-10-25", "2024-09-30", 5_000_000.0, 2.7) is None and count("2024-10-25", "2024-09-30", 100.0, None) is None, "neither reading fits")
+    check(count("2025-02-14", None, 100.0, 1.0) == 100 and count("2024-09-25", "2024-09-20", 100.0, 1.0) == 1000, "no split between: as before")
+    far = S.latest_13([dict(row("2026-02-01", ["ONE FUND"], 5.0), shares=100), dict(row("2025-02-01", ["ONE FUND"], 6.0), shares=12000)])[0]
+    check(far["pct_prev"] == 6.0 and far["shares_chg"] is None, f"two counts a hundredfold apart for their percents: a split is missing between them, no change is claimed ({far})")
+    check(S.parse_legacy_event("December 31, 2021 (Date of Event Which Requires Filing", "2023-02-14") is None, "an event of over a year before is a slip")
+    rel = lambda title: S.ET.fromstring(f"<r><isOfficer>1</isOfficer><officerTitle>{title}</officerTitle></r>")  # noqa: E731
+    check([S.role_of(rel("See Remarks"), "Title: Senior Vice President and Chief Financial Officer Exhibit 24 - Power of Attorney"), S.role_of(rel("CEO (see remarks)"), "Also a Member of the Strategy Committee"),
+           S.role_of(rel("See Remarks"), "Exhibit 24 - Power of Attorney"), S.role_of(rel("CFO"), "President")] == ["Senior Vice President and Chief Financial Officer", "CEO", "Officer", "CFO"], "a title in the remarks, and remarks that are none")
     check(not same("Morgan Stanley", "Morgan Stanley Smith Barney"), "a parent and its subsidiary are two holders")
     cover = "<p>1.</p><p>Names of Reporting Persons</p><p>{}</p><p>2.</p><p>Check the Appropriate Box if a Member of a Group</p>"
     got = S.parse_legacy_people(cover.format("Richard Ressler") + cover.format("Avraham Shemesh") + cover.format("Richard Ressler"))
@@ -427,7 +440,7 @@ try:
         for t in ts13:
             t.join()
     doc_hits = [u for u in rec13.urls if "primary_doc.xml" in u or u.endswith(".hdr.sgml")]
-    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg6_0000320193.json").read_text(encoding="utf-8"))
+    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg7_0000320193.json").read_text(encoding="utf-8"))
     check(not errs13 and len(doc_hits) == 3 and len(set(doc_hits)) == 3 and len(saved_13) == 3
           and len(got13[0]["results"]) == 1 and len(got13[1]["results"]) == 3,
           f"concurrent schedule_13d: 3 unique filing fetches and 3 saved ({len(doc_hits)}, {len(saved_13)})")

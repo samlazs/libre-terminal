@@ -31,19 +31,20 @@ QUARTER_DAYS = 91
 READ_MAX = 500                      # filings read per company, newest first
 CHUNK = 40
 CHUNK_S = 14                        # seconds kept free to begin another chunk of filings
-PARSER = 4                          # in the name of the saved filings: a new number reads them again
+PARSER = 5                          # in the name of the saved filings: a new number reads them again
 TRADES_SHOWN = 400
 CODES = {"P": "Purchase", "S": "Sale", "M": "Exercise or vesting", "X": "Exercise or vesting", "O": "Exercise or vesting", "C": "Conversion", "F": "Withheld for taxes",
          "G": "Gift", "A": "Grant", "D": "Returned to the company", "U": "Tendered in an offer", "W": "Inheritance", "J": "Other", "I": "Employee plan", "L": "Small purchase"}
 PLANNED, FOR_TAXES, FROM_COMPANY = " (10b5-1 plan)", " to pay taxes", " from the company"
 SHOWS = {"trades": "Buys and sells", "choice": "By choice", "planned": "10b5-1 plans", "routine": "Exercises, taxes, gifts, grants", "all": "All"}
 _PLAN = re.compile(r"10b5-?\s?1", re.I)
+_POLICY = re.compile(r"\bexcept\b[^.]{0,80}10b5-?\s?1", re.I)     # when the company lets its people trade: not whether this trade was planned
 _NO_PLAN = re.compile(r"\b(not|without|outside|other than)\b[^.]{0,60}10b5-?\s?1", re.I)
 _PLACED = re.compile(r"subscription agreement|private placement|securities purchase agreement|(purchased|acquired|bought)[^.]{0,60}\bfrom the (issuer|company)\b(?!['\u2019]s)"
                      r"|(issued|sold)[^.]{0,40}\bby the (issuer|company)\b(?!['\u2019]s)|public offering|underwritten|price to the public|from the underwriters?|follow-on offering"
                      r"|rights offering|registered (?:direct|offering)|private offering|directed share|at[- ]the[- ]market (?:offering|program|facility)|\bin the (?:IPO|initial public offering)\b|\b(?-i:PIPE)\b", re.I)
-_OPEN = re.compile(r"\bopen[- ]market|\bbroker(?:age|s|'s)? transactions?\b", re.I)
-_NOT_OPEN = re.compile(r"\b(?:not|rather than|other than)\b[^.;,]{0,25}$", re.I)
+_OPEN = re.compile(r"\bopen[- ]market|\bbroker(?:age|s['\u2019]?|['\u2019]s)? transactions?\b|\b(?:purchased|bought|executed)\b[^.;]{0,20}\bon the (?:nasdaq|nyse|new york stock exchange)\b", re.I)
+_NOT_OPEN = re.compile(r"\b(?:not|no|never|without|rather than|other than)\b[^.;,]{0,30}$", re.I)
 _RATIO = re.compile(r"\b(?:convertible|converts?|exchangeable)\b[^.]{0,160}?\b(?:into|for)\s+(one|[\d,]+)\b(?:\s*\(1\))?[^.]{0,40}?\bshares?\b", re.I)
 _ONE = re.compile(r"\bone[- ](?:for|to)[- ]one\b|\b1[- ]?(?::|for|to)[- ]?1\b|share[- ]for[- ]share", re.I)
 _CONVERTS = re.compile(r"(?i)\b(common|ordinary|class [a-z])\b")
@@ -82,6 +83,7 @@ def parse(text):
         if el.tag not in ("nonDerivativeTransaction", "nonDerivativeHolding"):
             continue
         note = " ".join(dict.fromkeys(notes.get(f.get("id"), "") for f in el.iter("footnoteId"))).strip()
+        said = _POLICY.sub("", note)
         held = {f.get("id") for tag in ("postTransactionAmounts", "ownershipNature") for x in el.iterfind(tag) for f in x.iter("footnoteId")}
         deal = " ".join(notes.get(f.get("id"), "") for tag in ("securityTitle", "transactionDate", "transactionCoding", "transactionAmounts") for x in el.iterfind(tag) for f in x.iter("footnoteId"))
         lines.append({"security": t(el, "securityTitle/value"), "date": sec_events._iso(t(el, "transactionDate/value")), "code": t(el, "transactionCoding/transactionCode").upper(),
@@ -89,7 +91,7 @@ def parse(text):
                       "out": t(el, "transactionAmounts/transactionAcquiredDisposedCode/value").upper() == "D",
                       "post": num(el, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"),
                       "own": t(el, "ownershipNature/directOrIndirectOwnership/value").upper() or "D", "nature": t(el, "ownershipNature/natureOfOwnership/value"),
-                      "plan": bool(_PLAN.search(note)) and not _NO_PLAN.search(note), "no_plan": bool(_NO_PLAN.search(note)), "tax": bool(_TAX.search(note)),
+                      "plan": bool(_PLAN.search(said)) and not _NO_PLAN.search(said), "no_plan": bool(_NO_PLAN.search(said)), "tax": bool(_TAX.search(note)),
                       "placed": _from_company(deal), "held_by": sorted(x for x in held if x), "note": note[:400]})
     for el in root.findall("./derivativeTable/*"):
         title, under = t(el, "securityTitle/value"), t(el, "underlyingSecurity/underlyingSecurityTitle/value")

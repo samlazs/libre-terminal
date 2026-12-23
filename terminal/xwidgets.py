@@ -1503,7 +1503,7 @@ def _sec_events():
                  _col("kind", "Type", "text", "13D: active intent; 13G: passive.",
                       renderFn="textClass", renderFnParams={"classes": {"13D (active)": "sec-13d", "13G (passive)": "imp-low"}}),
                  _col("pct_class", "% of class", tip="Percent of the class reported on the cover page. Under 5% the holder left the list with this filing.", decimalPlaces=2, suffix="%"),
-                 _col("shares_chg", "Shares, change", tip="Shares against the same holder's filing before, both restated for splits since: what it bought or sold. Blank when there is none in three years.", formatterFn="int", unit="count", renderFn="greenRed"),
+                 _col("shares_chg", "Shares, change", tip="Shares against the same holder's filing before, both restated for splits since: what it bought or sold. Blank when there is none in three years, or when the two counts cannot be of the same shares.", formatterFn="int", unit="count", renderFn="greenRed"),
                  _col("pct_chg", "% of class, change", tip="Percentage points against that filing. It also moves when the company issues or buys back shares.", decimalPlaces=2, suffix=" pp"),
                  _col("class", "Class", "text", "Class of shares, where the filing names one."),
                  _col("filing_date", "Filed", "dateString", "Day the schedule was filed."),

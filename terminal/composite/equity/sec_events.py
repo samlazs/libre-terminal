@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime as dt
 import html
 import json
+import math
 import os
 import re
 import statistics
@@ -56,7 +57,7 @@ WORKERS = 4
 DAY_TTL = 400 * 86400               # a past day's filings do not change
 VIEW_TTL = 15 * 60
 LIMIT_13D = 40
-PARSER_13 = 6                       # in the name of the saved filings: a new number reads them again
+PARSER_13 = 7                       # in the name of the saved filings: a new number reads them again
 OLDER_LISTS = 6                     # older filing lists read per company, for those that file thousands a year
 YEARS_13 = 3                        # a holder's last filing older than this is history, not a holding
 SHOW_13 = {"holders": "Latest of each holder", "all": "All filings"}
@@ -139,13 +140,24 @@ def _flag(el, path):
 
 
 # ---------------------------------------------------------------- Form 4: purchases
+_SEE_REMARKS = re.compile(r"\(?\s*(?:please\s+)?\bsee\b[^()]{0,20}\bremarks\b[^()]{0,20}\)?", re.I)
+_TITLE = re.compile(r"\b(?:chief|officer|president|director|counsel|secretary|treasurer|chair(?:man|woman|person)?|controller|head|[esa]?vp|c[efoit]o|manager|partner|executive|founder)\b", re.I)
+
+
+def _title_in(remarks):
+    """The officer's title a filing's remarks hold; "" when they hold something else (an exhibit list, a power of attorney)."""
+    said = re.split(r"\bexhibits?\b|\b(?:limited )?power of attorney\b", " ".join(str(remarks or "").split()), flags=re.I)[0]
+    said = re.sub(r"^(?:\W*(?:full |officer )?title\s*:?\s*)", "", said, flags=re.I).strip(" ,;.:-")
+    return said if len(said) <= 100 and _TITLE.search(said) else ""
+
+
 def role_of(rel, remarks="") -> str:
     """A person's part in the company, as filed; a long title stands in the remarks of the filing."""
     out = []
     if _flag(rel, "isOfficer"):
         title = _t(rel, "officerTitle")
-        if re.search(r"\bsee\b.*\bremarks\b", title, re.I):
-            title = " ".join(str(remarks or "").split()).rstrip(".") if len(str(remarks or "")) <= 100 else ""
+        if _SEE_REMARKS.search(title):
+            title = _SEE_REMARKS.sub("", title).strip(" ,;.-") or _title_in(remarks)
         out.append(title or "Officer")
     if _flag(rel, "isDirector"):
         out.append("Director")
@@ -469,18 +481,39 @@ def parse_legacy_event(text, filed):
             day = dt.datetime.strptime(said, form).date().isoformat()
         except ValueError:
             continue
-        return day if day <= str(filed or "9999") else None
+        late = (dt.date.fromisoformat(filed) - dt.timedelta(days=400)).isoformat() if filed else ""
+        return day if late <= day <= str(filed or "9999") else None
     return None
 
 
-def restated(row, factor):
-    """A row with its share count in today's shares. The count is of the event date; a filing without one that came shortly after a split leaves it open."""
-    if not row["shares"]:
-        return row
-    day = row["event_date"] or row["filing_date"]
-    if not row["event_date"] and day and factor(day) != factor((dt.date.fromisoformat(day) - dt.timedelta(days=60)).isoformat()):
-        return dict(row, shares=None, note=row.get("note") or "A split fell shortly before this filing, which does not date its share count.")
-    return dict(row, shares=row["shares"] * factor(day))
+SPLIT_NOTE = "A split fell between the count and the filing, and the filing does not say which shares it counts."
+
+
+def restated(rows, factor):
+    """The rows with their share counts in today's shares. A split that fell between the event and the filing (or in the 60 days before one that gives no date)
+    may or may not be in the count already: the reading whose shares and percent fit the company's other filings is taken, no count when neither does."""
+    def readings(r):
+        filed = r["filing_date"]
+        day = r["event_date"] or filed and (dt.date.fromisoformat(filed) - dt.timedelta(days=60)).isoformat()
+        return r["shares"] * factor(min(day, filed) if day and filed else day or filed), r["shares"] * factor(filed)
+
+    both = [readings(r) if r["shares"] else None for r in rows]
+    sure = [(r["filing_date"] or "", r.get("class"), b[1] / r["pct_class"]) for r, b in zip(rows, both) if b and b[0] == b[1] and (r["pct_class"] or 0) >= 1]
+    out = []
+    for r, b in zip(rows, both):
+        if not b or b[0] == b[1]:
+            out.append(dict(r, shares=b[0]) if b else r)
+            continue
+        peers = [s for s in sure if s[1] == r.get("class")] or [s for s in sure if s[1] is None or r.get("class") is None]
+        near = min(peers, key=lambda s: abs(_days(s[0]) - _days(r["filing_date"])), default=None)
+        fits = sorted((abs(math.log(x / r["pct_class"] / near[2])), x) for x in b) if near and r["pct_class"] else None
+        shares = fits[0][1] if fits and fits[0][0] < 0.4 * abs(math.log(b[0] / b[1])) else None
+        out.append(dict(r, shares=shares, note=r.get("note") or (SPLIT_NOTE if shares is None else None)))
+    return out
+
+
+def _days(day):
+    return dt.date.fromisoformat(day).toordinal() if day else 0
 
 
 def parse_header_filer(text):
@@ -567,6 +600,12 @@ def same_holder(a, b):
     return min(len(x), len(y)) >= 2 and (x <= y or y <= x) and abs(len(x) - len(y)) == 1 and not _FIRM.search(a) and not _FIRM.search(b)
 
 
+def _apart(a, b):
+    """Whether two filings' share counts cannot be of one basis: for their percents the company would have five times as many shares in one (a split nobody listed)."""
+    x, y = ((r["shares"] or 0) / r["pct_class"] if (r["pct_class"] or 0) >= 1 else 0 for r in (a, b))
+    return bool(x and y) and not 0.2 < x / y < 5
+
+
 def latest_13(rows):
     """The newest filing of each holder, with its percent before; rows: newest first. Joint filers are one holder: a filing belongs to the holder one of its
     persons filed with later. Each class of shares is a stake of its own (a filing from before December 2024 does not say which: it counts when there is one only).
@@ -592,7 +631,7 @@ def latest_13(rows):
         if top["pct_prev"] is None and r["pct_class"] is not None:
             top["pct_prev"] = r["pct_class"]
             top["pct_chg"] = top["pct_class"] - r["pct_class"] if top["pct_class"] is not None else None
-            top["shares_chg"] = top["shares"] - r["shares"] if top["shares"] is not None and r["shares"] is not None else None
+            top["shares_chg"] = top["shares"] - r["shares"] if top["shares"] is not None and r["shares"] is not None and not _apart(top, r) else None
             if not r["filer"] or r["filer"] == NAMELESS:     # it need not be the same one
                 top["pct_prev"] = top["pct_chg"] = top["shares_chg"] = None
     return sorted((g[1] for g in groups), key=lambda r: ((r["pct_class"] or 0) >= 5, r["kind"].startswith("13D"), r["pct_class"] or 0, r["filing_date"] or ""), reverse=True)
@@ -697,7 +736,7 @@ def _schedule(sym, n, start, recent):
     as_reported = False
     try:
         factor = insiders._factors(valuation._splits(sym, ttl=86400))
-        rows = [restated(r, factor) for r in rows]
+        rows = restated(rows, factor)
     except C.CompositeError as e:
         as_reported = True
         C.partial_from(e, "stock splits (Yahoo Finance): share counts are as reported")

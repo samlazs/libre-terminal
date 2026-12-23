@@ -52,6 +52,7 @@ ROLES = {1: ("CHIEF ANN", "<isOfficer>1</isOfficer><officerTitle>CEO</officerTit
 NOTES = {"T": "Shares sold to cover tax withholding obligations upon the vesting of restricted stock units.", "N": "This sale was not made pursuant to a Rule 10b5-1 trading plan.",
          "P": "Sold under a Rule 10b5-1 trading plan adopted on March 1, 2026.", "W": "The price is a weighted average of several transactions.",
          "U": "Purchased at a price to the public of $126.00 per share in an underwritten offering that closed on December 18, 2026.",
+         "R": "Pursuant to Company policy, market transactions by officers and directors are permitted only in a window after quarterly earnings, except pursuant to approved 10b5-1 trading plans.",
          "O": "Reflects multiple open-market purchases. Includes 25,000 shares purchased in the Issuer's initial public offering.", "C": "Purchased pursuant to a subscription agreement with the Issuer dated December 17, 2026."}
 
 
@@ -203,11 +204,14 @@ def test_reasons():
     check(kind("N") == ["Sale"] and kind("T") == ["Sale to pay taxes"] and kind("W", box=False) == ["Sale"], "a footnote with another reason has the last word")
     check(kind("C", "P") == ["Purchase from the company"] and kind("W", "P", False) == ["Purchase"], "a subscription is not a purchase in the market")
     check(kind("U", "P", False) == ["Purchase from the company"] and kind("O", "P", False) == ["Purchase"], "an underwritten offering; not a purchase in the open market whose note recalls one")
+    check(kind("R", "P", False) == ["Purchase"] and kind("R", "P") == ["Purchase (10b5-1 plan)"], "a footnote on the company's trading policy says nothing of this trade: the box decides")
     told = insiders._from_company
     check(not told("Shares purchased by the Company's CEO in open market transactions") and not told("Purchased from the Company's former CFO in a private deal") and told("The shares were issued and sold by the Issuer"), "who sold them counts")
     for text in ("Purchased with a warrant (the 'Second Closing PIPE Warrant')", "Acquired in a registered offering of the Issuer", "Shares purchased in the IPO", "Issued in a private offering",
                  "Purchased in an underwritten offering and not in the open market", "Bought under the Issuer's at-the-market offering program"):
         check(told(text), f"bought from the company: {text}")
+    check(not told("Purchased in brokers' transactions following the public offering") and not told("Shares purchased on the Nasdaq Global Market following completion of the Issuer's public offering")
+          and told("Issued in a registered offering; no shares were bought in open market transactions"), "where they were bought counts, not what is recalled")
     check(not told("Broker transactions in the weeks following the Issuer's follow-on offering") and not told("Bought at the market price by a pipe maker's director"), "bought in the market")
     both = insiders.trades_of([doc(3, line("S", 10, 10, "2026-08-14", 100, "P"), line("S", 5, 11, "2026-08-14", 95, "W"), plan=True)])[0]
     check([r["kind"] for r in both] == ["Sale (10b5-1 plan)"], f"also beside lots that name the plan ({both})")
