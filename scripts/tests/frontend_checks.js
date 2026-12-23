@@ -5457,6 +5457,34 @@ window.__fcPromise = (async function (T) {
     var pp = table([{ a: "x", d: -0.0002 }, { a: "y", d: -0.02 }], [{ field: "a", cellDataType: "text" }, { field: "d", cellDataType: "number", formatterFn: "normalizedPercent", decimalPlaces: 1, renderFn: "greenRed" }], { curated: true });
     var cells = pp.querySelectorAll("tbody td.n");
     ok(cells[0].textContent === "0.0%" && !/neg|pos/.test(cells[0].className) && cells[1].textContent === "-2.0%" && /neg/.test(cells[1].className), "0.0% is neither red nor green");
+    var signed = table([{ a: "x", d: 0.02, p: 0.00002 }, { a: "y", d: -0.02, p: -0.00002 }, { a: "z", d: 1.5, p: 0.02 }], [{ field: "a", cellDataType: "text" },
+      { field: "d", cellDataType: "number", decimalPlaces: 1, signed: true }, { field: "p", cellDataType: "number", formatterFn: "normalizedPercent", renderFn: "heat" }], {});
+    var seen = [].map.call(signed.querySelectorAll("tbody td.n"), function (c) { return c.textContent + (c.style.background ? "*" : ""); });
+    ok(seen.join() === "0.0,0.00%,0.0,0.00%,+1.5,+2.00%*", "signed and heat columns: a figure shown as zero has no plus and no colour (" + seen.join() + ")");
+    ok(T.fmtNum(-0, { decimalPlaces: 1, suffix: " bp" }) === "0.0 bp", "a negative zero has no sign");
+    var hourly = ["2026-12-22T23:00:00Z", "2026-12-23T00:00:00Z", "2026-12-23T01:00:00Z"].map(function (d, i) { return { date: d, apr: i + 0.5 }; });
+    var hourDefs = [{ field: "date", cellDataType: "date" }, { field: "apr", cellDataType: "number" }];
+    ok([].map.call(table(hourly, hourDefs, {}).querySelectorAll("tbody td:first-child"), function (c) { return c.textContent; }).sort().join() ===
+      "2026-12-22 18:00,2026-12-22 19:00,2026-12-22 20:00", "midnight UTC among hourly rows is a time of the day, not the next date");
+    var px = T.chartPlan([{ field: "date", type: "date" }, { field: "apr", type: "number", name: "APR" }], hourly, { x: "date", ys: ["apr"], split: "" }).series[0].x;
+    // yearly figures dated 31 December, and the expiries of a futures curve (months as text)
+    var host = document.createElement("div"); document.body.appendChild(host);
+    var years = T.quickChart(host, T.table(document.createElement("div"), { data: [2008, 2009, 2010].map(function (y) { return { date: y + "-12-31", value: y - 2009.5 }; }),
+      colDefs: [{ field: "date", cellDataType: "date" }, { field: "value", cellDataType: "number" }] }), { x: "date", ys: ["value"], split: "", type: "line" });
+    ok(years.plot.data[0].x.join() === "2008-01-01,2009-01-01,2010-01-01", "a yearly figure stands at its own year (" + years.plot.data[0].x.join() + ")");
+    var curve = T.quickChart(host, T.table(document.createElement("div"), { data: ["2027-01", "2027-02", "2030-06"].map(function (m, i) { return { expiration: m, price: 80 - i }; }),
+      colDefs: [{ field: "expiration", cellDataType: "text" }, { field: "price", cellDataType: "number" }] }), { x: "expiration", ys: ["price"], split: "", type: "line" });
+    ok(curve.plot.layout.xaxis.type === "date", "expiries stand at their distance in time");
+    host.remove();
+    // a chart drawn by the data service: card-sized type, no frame, the volume axis without its crushed labels
+    var fig = document.createElement("div"); document.body.appendChild(fig);
+    T.plotFigure(fig, { data: [{ type: "candlestick", x: ["2026-01-02", "2026-01-05"], open: [1, 2], high: [2, 3], low: [1, 1], close: [2, 2] },
+      { type: "bar", name: "Volume", x: ["2026-01-02", "2026-01-05"], y: [5, 6], yaxis: "y2" }],
+      layout: { template: { layout: { xaxis: { mirror: true, showline: true } } }, title: { text: "Historical Prices" }, font: { size: 18 }, yaxis: { tickfont: { size: 16 } }, yaxis2: { overlaying: "y" } } });
+    ok(fig.layout.font.size === 11 && fig.layout.yaxis.tickfont.size === 11 && fig.layout.title.font.size === 12 && fig.layout.xaxis.mirror === false &&
+      fig.layout.yaxis2.showticklabels === false && fig.layout.yaxis.showticklabels !== false, "a chart of the data service fits a card");
+    fig.remove();
+    ok(px[0] < px[1] && px[1] < px[2] && T.toMtl("2026-12-23T00:00:00Z") === "2026-12-23", "an hourly line never runs back in time (" + px.join() + ")");
     var insiders = T.rowUnits({ category: "% Buy Shares", shares: 0.003 });
     ok(insiders._fmt && T.fmtNum(insiders.shares, insiders._fmt.shares) === "0.3%" && !T.rowUnits({ category: "Purchases", shares: 5 })._fmt, "a '% ...' row of insider purchases is a percent, the share counts stay counts");
     var P = "2026-09-26 -- 12 Months Ended", Q = "2025-09-27 -- 12 Months Ended", filed = [1, 2, 3, 4, 5].map(function (i) { var r = { order: i, label: "Line " + i, unit: "USD" }; r[P] = i * 1e9; r[Q] = i * 9e8; return r; });
@@ -5466,6 +5494,7 @@ window.__fcPromise = (async function (T) {
     var defs = [{ field: "symbol", headerName: "Symbol", cellDataType: "text", renderFn: "cellOnClick" }, { field: "holder", headerName: "Holder", cellDataType: "text" }, { field: "pct", headerName: "Pct", cellDataType: "number" }, { field: "value", headerName: "Value", cellDataType: "number" }];
     ok(heads(table(own, defs, { subject: "aapl" })).indexOf("Symbol") < 0 && heads(table(own, defs, {})).indexOf("Symbol") >= 0 &&
       heads(table(own.concat([{ symbol: "MSFT", holder: "H", pct: 1, value: 1 }]), defs, { subject: "AAPL" })).indexOf("Symbol") >= 0 &&
+      T.table(document.createElement("div"), { data: own, colDefs: defs, subject: "AAPL" }).toCSV().split(/\r\n/)[1].split(",")[0] === "AAPL" &&
       heads(table(own, defs, { subject: "AAPL", cols: ["symbol", "holder", "pct"] })).indexOf("Symbol") >= 0, "the ticker in the card's title is not repeated on every row, unless picked or with other tickers");
   })();
 
@@ -5497,6 +5526,13 @@ window.__fcPromise = (async function (T) {
       document.querySelector("#pop-root .menu .opt").focus();
       ["ArrowDown", "Enter"].forEach(function (k) { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })); });
       ok(went === "two" && !document.querySelector("#pop-root .menu"), "arrows move in a menu and Enter picks (" + went + ")");
+      // a menu opened from a menu goes on from the keyboard, and Escape gives the focus back to the button
+      links[1].focus({ focusVisible: true });
+      T.menu(links[1], [{ label: "more", onClick: function () { T.menu(links[1], [{ label: "inner", onClick: function () { went = "inner"; } }]); } }]);
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      ok(document.activeElement.textContent === "inner", "a nested menu takes the focus (" + document.activeElement.textContent + ")");
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      ok(document.activeElement === links[1] && !document.querySelector("#pop-root .menu"), "Escape returns to the button");
       T.S.cur.id = keepId; T.S.cur.groups = [];
       groups.innerHTML = '<div class="group"><label>Symbol</label><input type="text" value="AAPL"></div><div class="jumps">' +
         ["Options", "Filings", "Bonds", "News"].map(function (l) { return '<button class="btn jump">' + l + " ↗</button>"; }).join("") + '<button class="btn jump jump-menu">Open in ▾</button></div>';

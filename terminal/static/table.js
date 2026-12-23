@@ -39,7 +39,7 @@
       else if (a >= 0.01 || a === 0) out = nf(2, 4, true).format(v);
       else out = nf(2, 6, true).format(v);
     }
-    if (v < 0 && !/[1-9]/.test(out)) out = out.replace("-", "");             // rounds to zero: 0.0, not -0.0
+    if (/^-/.test(out) && !/[1-9]/.test(out)) out = out.slice(1);            // rounds to zero (or is -0): 0.0, not -0.0
     return (def.prefix || "") + out + (def.suffix || "");
   };
 
@@ -67,22 +67,27 @@
     MTL.formatToParts(d).forEach(function (x) { p[x.type] = x.value; });
     return p.year + "-" + p.month + "-" + p.day + " " + (p.hour === "24" ? "00" : p.hour) + ":" + p.minute + ":" + p.second;
   };
-  /** A zoned ISO time -> the same instant as a Montreal wall-clock string; anything else unchanged. */
-  T.toMtl = function (s) {
+  function midnightUTC(m) { return m[2] === "00" && m[3] === "00" && (m[4] || "00") === "00" && /^(Z|[+-]00:?00)$/i.test(m[5]); }
+  /** Whether a column holds times of the day: then its midnight UTC is a time like the others (hourly funding), not a bare date. */
+  T.hasClock = function (rows, field) {
+    return rows.slice(0, 50).some(function (r) { var m = r && typeof r[field] === "string" && ZONED.exec(r[field].trim()); return !!m && !midnightUTC(m); });
+  };
+  /** A zoned ISO time -> the same instant as a Montreal wall-clock string; anything else unchanged. clock: see T.hasClock. */
+  T.toMtl = function (s, clock) {
     if (typeof s !== "string") return s;
     var m = ZONED.exec(s.trim());
     if (!m) return s;
-    if (m[2] === "00" && m[3] === "00" && (m[4] || "00") === "00" && /^(Z|[+-]00:?00)$/i.test(m[5])) return m[1];   // a date sent as midnight UTC
+    if (!clock && midnightUTC(m)) return m[1];   // a date sent as midnight UTC
     var d = new Date(s.trim().replace(" ", "T").replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
     return isNaN(d) ? s : T.mtlParts(d);
   };
   /** "HH:MM" now, in Montreal time (card footers). */
   T.mtlNow = function () { return T.mtlParts(new Date()).slice(11, 16); };
-  T.fmtDate = function (s) {
-    s = T.toMtl(String(s));
+  T.fmtDate = function (s, clock) {
+    s = T.toMtl(String(s), clock);
     var m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2})?/.exec(s);
     if (!m) return s.length > 10 && DATE_RE.test(s) ? s.slice(0, 10) : s;
-    return m[2] === "00:00" ? m[1] : m[1] + " " + m[2];
+    return m[2] === "00:00" && !clock ? m[1] : m[1] + " " + m[2];
   };
 
   // Readable headers for columns the source did not describe (same rules as terminal/columns.py header()).
@@ -207,6 +212,7 @@
       return has;
     });
     cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, scan); });   // mixed: each row has its own unit
+    cols.forEach(function (c) { if (c.type === "date") c.clock = T.hasClock(scan, c.field); });
     cols.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0); });
     return cols;
   }
@@ -220,7 +226,9 @@
     var out = chosenColumns(baseCols, rows, opts, spec), subject = String(opts.subject || "").toUpperCase();
     if (!subject || opts.cols && opts.cols.length || out.length < 3 || rows.length === 1 && out.length >= 6) return out;       // a single wide row is shown as a record
     if (!rows.every(function (r) { return !r || r.symbol == null || String(r.symbol).toUpperCase() === subject; })) return out;
-    return out.filter(function (c) { return c.field !== "symbol"; });
+    var kept = out.filter(function (c) { return c.field !== "symbol"; });
+    kept.subject = out.filter(function (c) { return c.field === "symbol"; })[0];      // an export still names it (toCSV)
+    return kept;
   }
   /** Preset (user pick, card, endpoint), else a generic choice without clutter. */
   function chosenColumns(baseCols, rows, opts, spec) {
@@ -619,6 +627,7 @@
       if (list.length > 5 && !list[0].pin && list[0].type !== "number") list[0].pin = true;
       return list;
     }
+    var subjectCol = visCols.subject;
     visCols = pinFirst(visCols);
     // _hl marks the subject row (highlighted); _pin marks summary rows (median...) that stay at the bottom whatever the sort
     var hasMarks = baseRows.some(function (r) { return r && (r._hl || r._pin); });
@@ -845,9 +854,10 @@
       if (def.renderFn === "heat" && typeof v === "number") {
         var mx = (rowFmt && rowFmt.heatScale) || (c.perRow ? 0 : c.heatMax) || Math.abs(v) || 1;
         var a = (0.10 + 0.55 * Math.min(1, Math.abs(v) / mx)).toFixed(2);
+        var heat = T.fmtNum(v, def), nil = !/[1-9]/.test(heat);                   // shown as zero: no sign, no colour
         td.className = cls + " n heat";
-        td.style.background = v > 0 ? "rgba(12,163,12," + a + ")" : v < 0 ? "rgba(208,59,59," + a + ")" : "";
-        td.textContent = (v > 0 ? "+" : "") + T.fmtNum(v, def);
+        td.style.background = nil ? "" : v > 0 ? "rgba(12,163,12," + a + ")" : "rgba(208,59,59," + a + ")";
+        td.textContent = (v > 0 && !nil ? "+" : "") + heat;
         td.title = String(v);
         return td;
       }
@@ -859,7 +869,7 @@
       if (typeof v === "number") {
         cls += " n";
         var num = T.fmtNum(v, def, view.transposed ? 1e6 : 1e9), flat = !/[1-9]/.test(num);     // shown as zero: neither up nor down
-        td.textContent = (def.signed && v > 0 ? "+" : "") + num;
+        td.textContent = (def.signed && v > 0 && !flat ? "+" : "") + num;
         if (def.paren && v < 0 && !flat) cls += " neg";         // statements: (1,234) in red
         var ftip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
         td.title = ftip ? td.textContent + " — " + ftip : String(v);
@@ -918,7 +928,7 @@
           td.appendChild(a);
         } else {
           var isDate = type === "date" || DATE_RE.test(s);
-          s = isDate ? T.fmtDate(s) : s;
+          s = isDate ? T.fmtDate(s, c.clock) : s;
           if (s.length > 160) { td.title = s.slice(0, 3000); s = s.slice(0, 160) + "…"; }
           td.textContent = s;
           if (def.nm && s === "NM") { cls += " n nm"; td.title = def.nm; }             // not meaningful: in line with the figures, said on hover
@@ -1096,6 +1106,8 @@
         // names the column's unit; a cell in another unit than its column (a yield's bp on a board of returns) is
         // written with its unit ("12 bp"), so no number can be read in the wrong unit.
         var cols = view.cols.filter(function (c) { return c.def.renderFn !== "sparkline"; });
+        // the ticker is in the card's title, which a file does not have
+        if (subjectCol && !view.transposed && cols.indexOf(subjectCol) < 0) cols = [subjectCol].concat(cols);
         var units = {};
         cols.forEach(function (c) { if (!c.perRow) units[c.field] = colUnit(c.def, c.field, view.rows); });
         function val(r, c) {
@@ -1142,6 +1154,32 @@
     return window.Plotly.react(node, data, layout, { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] });
   };
 
+  /**
+   * The sizes of a backend figure. A chart drawn by the data service itself (it has a template) comes for a full window: big
+   * type, a white frame and wide margins; the views of this terminal are drawn for a card already.
+   */
+  function skin(layout, fig) {
+    var lg = layout.legend, own = !layout.template, cap = function (font, max) { return Object.assign({}, font, { size: Math.min((font || {}).size || max, max) }); };
+    if (lg && lg.orientation === "h") layout.legend = Object.assign({ tracegroupgap: 0 }, lg);         // a series drawn in two parts takes no gap of its own
+    if (own || layout.scene) return;
+    layout.font = Object.assign({}, cap(layout.font, 11), { family: 'system-ui, -apple-system, "Segoe UI", sans-serif' });
+    var title = typeof layout.title === "string" ? { text: layout.title } : layout.title;
+    if (title && title.text) layout.title = { text: title.text, font: { size: 12, color: INK.text2 }, x: 0.01, xanchor: "left", y: 0.98, yanchor: "top", yref: "container" };
+    layout.margin = { l: 44, r: 14, t: title && title.text ? 30 : 12, b: 30 };
+    if (layout.legend) layout.legend = Object.assign({}, layout.legend, { font: cap(layout.legend.font, 11) });
+    Object.keys(layout).filter(function (k) { return /^[xy]axis\d*$/.test(k); }).concat(["xaxis", "yaxis"]).forEach(function (k) {
+      var a = layout[k] || {}, t = typeof a.title === "string" ? { text: a.title } : a.title;
+      layout[k] = Object.assign({}, a, { mirror: false, linecolor: INK.axis, gridcolor: INK.grid, zerolinecolor: INK.axis, automargin: true, tickfont: cap(a.tickfont, 11) },
+        t && t.text ? { title: Object.assign({}, t, { font: cap(t.font, 11) }) } : {});
+    });
+    fig.data.forEach(function (t) {
+      if (t.line && t.line.width > 2) t.line = Object.assign({}, t.line, { width: 2 });
+      if (/markers/.test(t.mode || "") && t.marker && t.marker.size > 6) t.marker = Object.assign({}, t.marker, { size: 6 });
+      // the volume under a price chart: its scale is squeezed into a few pixels; the hover has the figures
+      if (t.type === "bar" && /volume/i.test(t.name || "") && t.yaxis && t.yaxis !== "y") { var v = "yaxis" + t.yaxis.slice(1); layout[v] = Object.assign({}, layout[v], { showticklabels: false }); }
+    });
+  }
+
   /** Render a Plotly figure produced by the backend, re-skinned for this surface. */
   T.plotFigure = function (node, fig) {
     if (typeof fig === "string") { try { fig = JSON.parse(fig); } catch (e) { node.textContent = "Invalid chart payload."; return; } }
@@ -1152,6 +1190,7 @@
     layout.font = Object.assign({}, layout.font, { color: INK.text2 });
     layout.autosize = true;
     delete layout.width; delete layout.height;
+    skin(layout, fig);
     // 3D figures (implied-volatility surfaces) came with the light template's white scene walls (review G1)
     if (layout.scene || fig.data.some(function (t) { return /3d|surface|mesh|cone|isosurface|volume/.test(String(t.type || "")); })) {
       var ax3 = function (a) {
@@ -1273,7 +1312,7 @@
   T.chartPlan = function (cols, rows, cfg) {
     var xc = cols.filter(function (c) { return c.field === cfg.x; })[0];
     if (xc) rows = rows.slice().sort(function (a, b) { return cmp(a[cfg.x], b[cfg.x]); });
-    var series = [], units = [], notes = [], dropped = {};
+    var series = [], units = [], notes = [], dropped = {}, clock = !!xc && T.hasClock(rows, cfg.x);
     function colOf(f) { return cols.filter(function (c) { return c.field === f; })[0]; }
     function trace(name, rs, yf, tagUnit) {
       var c = colOf(yf), cdef = (c && c.def) || {}, cu = { key: colUnit(cdef, yf, rows) }, ax = units.indexOf(cu.key);
@@ -1288,7 +1327,7 @@
         if (u.key !== cu.key) { (dropped[yf] = dropped[yf] || { n: 0, units: {} }).n++; dropped[yf].units[u.key || "another unit"] = 1; return null; }
         return v * u.factor;
       });
-      series.push({ name: tagUnit ? name + unitTag(name, cu.key) : name, x: rs.map(function (r, i) { return xc ? T.toMtl(r[cfg.x]) : i + 1; }), y: y, yaxis: ax ? "y2" : "y" });
+      series.push({ name: tagUnit ? name + unitTag(name, cu.key) : name, x: rs.map(function (r, i) { return xc ? T.toMtl(r[cfg.x], clock) : i + 1; }), y: y, yaxis: ax ? "y2" : "y" });
     }
     if (cfg.split) {
       var keys = uniq(rows, cfg.split, 400);
@@ -1330,7 +1369,7 @@
       function name(f) { var c = cols.filter(function (x) { return x.field === f; })[0]; return c ? c.name : f; }
       var said = cfg.ys.map(name).join(", ") + (cfg.x ? " by " + name(cfg.x) : "") + (cfg.split ? ", split by " + name(cfg.split) : "");
       return el("button", { type: "button", class: "chart-cfg-fold", "aria-expanded": String(open), title: "Choose the columns, the split and the type of the chart",
-        onclick: function () { open = !open; build(); draw(); } }, (open ? "▾ " : "▸ ") + (open ? "Chart" : said));
+        onclick: function () { open = !open; build(); draw(); bar.firstChild.focus(); } }, (open ? "▾ " : "▸ ") + (open ? "Chart" : said));
     }
     function build() {
       bar.textContent = "";
@@ -1375,13 +1414,22 @@
         var peak = 0;
         series.forEach(function (s) { if ((s.yaxis === "y2") === (i === 1)) s.y.forEach(function (v) { if (typeof v === "number" && isFinite(v)) peak = Math.max(peak, Math.abs(v)); }); });
         var ax = i ? (layout.yaxis2 = Object.assign({}, layout.yaxis, { overlaying: "y", side: "right", showgrid: false, zeroline: false })) : layout.yaxis;
-        if (u === "%") { ax.tickformat = ",.2f"; ax.ticksuffix = "%"; }
+        if (u === "%") { ax.tickformat = ",.2~f"; ax.ticksuffix = "%"; }
         else { ax.tickformat = peak >= 100 && peak < 1e5 ? ",.0f" : ""; ax.exponentformat = "B"; if (u) ax.ticksuffix = " " + u; }
       });
+      // yearly figures dated 31 December stand at their own year, not at the mark of the next one
+      if (xc && xc.type === "date" && series.length && series.every(function (s) { return s.x.length > 2 && s.x.every(function (d) { return /^\d{4}-12-31/.test(d); }); })) {
+        series.forEach(function (s) { s.x = s.x.map(function (d) { return String(d).slice(0, 4) + "-01-01"; }); });
+        layout.xaxis.hoverformat = "%Y";
+      }
       // a numeric x (tenor in years, unemployment rate) keeps its spacing; text x is a category in row order
       if (xc && xc.type !== "date") {
         layout.xaxis.type = xc.type === "number" ? "linear" : "category";
         layout.hovermode = "closest";
+        // months as text ("2027-03": the expiries of a futures curve) stand at their distance in time, not one step each
+        if (xc.type !== "number" && series.every(function (s) { return s.x.length && s.x.every(function (m) { return /^\d{4}-\d{2}$/.test(m); }); })) {
+          layout.xaxis.type = "date"; layout.xaxis.hoverformat = "%b %Y"; layout.hovermode = "x unified";
+        }
         if (xc.type === "number" && xc.name) layout.xaxis.title = { text: xc.name, font: { size: 11, color: INK.muted }, standoff: 6 };
       }
       if (cfg.type === "bar") { layout.bargap = 0.25; layout.barmode = "group"; }
