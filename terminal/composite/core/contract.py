@@ -48,7 +48,7 @@ UNDATED = {
 #   set: a closed list of choices (coins, currency pairs, central banks, CUSIPs); anything else answers an input error.
 COVERAGE = {
     **dict.fromkeys(("board", "chart", "company_links", "comps", "consensus", "consensus_revisions", "correlation", "earnings", "earnings_history",
-                     "earnings_reports", "earnings_transcript", "factor_exposures", "factor_history", "financials", "fundamental_chart", "market_scatter", "news", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
+                     "earnings_reports", "earnings_transcript", "factor_exposures", "factor_history", "financials", "fundamental_chart", "market_scatter", "news", "news_days", "news_price", "perf_bars", "performance", "risk_stats", "roic_dupont", "snapshot",
                      "valuation_bands", "vol_cone", "watchlist"), "global"),
     **dict.fromkeys(("bank_quality", "bank_rssd", "bond_curve", "bond_lookup", "compare", "debt_maturity_wall",
                      "earnings_release", "etf_overlap", "gex_strike", "key_developments", "short_volume", "schedule_13d", "form_144",
@@ -236,6 +236,13 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "price": ("usd", "share-weighted average purchase price: value_usd / shares"),
         "value_usd": ("usd", "sum over the filing's purchase lots of shares x price per share"),
         "lots": ("count", "purchase lots (code P rows) in the filing"),
+    },
+    "news_days": {
+        "close": ("ccy", "closing price per share in the listing's trading currency; the latest price during a session"),
+        "chg_pct": ("fraction", "close / the close before it - 1, price only"), "index_pct": ("fraction", "the home index over its own session of that day"),
+        "times_usual": ("x", "the size of the move / the average size of the 20 daily moves before it"),
+        "volume_ratio": ("x", "shares traded / the average of the 20 sessions before it"),
+        "stories": ("count", "distinct press stories between the previous close and this one; blank for days the feeds no longer reach"),
     },
     "schedule_13d": {
         "pct_class": ("pct", "percent of the class the filer reports owning (cover page); blank before the structured format"),

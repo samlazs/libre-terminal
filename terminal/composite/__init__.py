@@ -252,6 +252,8 @@ def static_sources(name, params=None):
         return [IMF_CPI_SOURCE]
     if name == "country_monitor":
         return [src("OECD", "real GDP and unemployment, latest actuals", "https://data-explorer.oecd.org/"), *EUROSTAT_SOURCES.values(), IMF_CPI_SOURCE, BIS_SOURCE, FED_SOURCE, ECB_SOURCE] + static_sources("global_yields")[:-3]
+    if name == "moves":
+        return [yahoo_source(_syms(p.get("symbols") or "", 60), "delayed quotes")]
     if name == "company_links":
         import links as _links                    # imported late: links.py imports this module
         return _links.SOURCES
@@ -293,6 +295,8 @@ def static_sources(name, params=None):
 def news_view(**params):
     """Headlines for a subject (ranked) or the situation-room monitor (newest first): terminal/news.py."""
     import news as _news                         # imported late: news.py itself imports this module
+    import news_companies
+    news_companies.warm()
     return _news.news(**params)
 
 def bank_failures_view(**params):
@@ -450,6 +454,11 @@ ROUTES.update({k: _late(*v) for k, v in SUPPLY_VIEWS.items()})
 TIPS_OPS_VIEWS = {v: ("composite.rates.tips_ops", v) for v in ("tips_curve", "fed_operations")}
 LATE_VIEWS.update(TIPS_OPS_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in TIPS_OPS_VIEWS.items()})
+
+# A company's news and filings beside its price, day by day (news_days.py)
+NEWS_DAY_VIEWS = {"news_days": ("news_days", "table"), "news_price": ("news_days", "chart")}
+LATE_VIEWS.update(NEWS_DAY_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in NEWS_DAY_VIEWS.items()})
 
 # Butterflies, roll-down and carry of five government curves (composite/rates/curve_analytics.py)
 CURVE_RV_VIEWS = {v: ("composite.rates.curve_analytics", v) for v in ("curve_butterflies", "curve_carry", "curve_rv_history")}

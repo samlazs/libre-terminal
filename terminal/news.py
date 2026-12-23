@@ -34,6 +34,7 @@ import xml.etree.ElementTree as ET
 import composite as C
 import keydev
 import news_rank
+import news_story
 from news_entities import TRADE, Confidence, aliases_from_name, company_terms, fold
 from news_topics import FEED_LANG, TOPIC_DEF, local_terms
 
@@ -342,10 +343,11 @@ MATERIAL = [   # (pattern, weight, kind)
 ]
 MATERIAL = [(re.compile(p, re.I if k not in ("data",) else 0), w, k) for p, w, k in MATERIAL]
 OPINION = re.compile(r"\b(should you|better buy|is it time to|here'?s why|here is why|buy now|stocks? to (buy|watch|own)|millionaire|retire(ment)?\b|"
-                     r"could (soar|double|triple)|to buy (now|today|in)|is .{1,40} a buy|(top|best) \d+\b|\d+ (top-ranked |high-yield |dividend )?(stocks|picks|reasons|things|etfs)\b|"
+                     r"could (soar|double|triple)|^prediction:|will be worth\b|to buy (now|today|in)|is .{1,40} a buy|(top|best) \d+\b|\d+ (top-ranked |high-yield |dividend )?(stocks|picks|reasons|things|etfs)\b|"
                      r"featured highlights|save \$\d+|black friday|deal alert|best deals?\b|discount|zacks rank|bull of the day|bear of the day|unusual options|undervalued|overvalued|price prediction|"
                      r"what to know before|stock (price|quote).{0,20}(news|history)|my (husband|wife)|ask an advisor)", re.I)
 QUOTE_PAGE = re.compile(r"\b(stock price|share price)\b.{0,30}\b(quote|news|history|chart)\b|seasonal returns chart|price dynamics|stock forecast|"
+                        r"\bstock quote price\b|\bprice and forecast\b|\bmarket cap(?:italization)? [-–|] (?:NASDAQ|NYSE)\b|^[A-Z.]{1,6}: (?:Amendment: )?SEC Form \S+ filed by\b|"
                         r"\binteractive stock chart\b|\b(options chain|stock historical prices & data|stock price and data)(?: - Yahoo Finance)?$", re.I)
 
 
@@ -728,7 +730,8 @@ def filing_items(sym, rows):
     for r in rows:
         form = str(r.get("report_type") or "8-K").upper()
         items = keydev.parse_items(r.get("items")) if form.startswith("8-K") else []
-        when = _ptime(str(r.get("accepted_date") or "").replace(" ", "T")) or _ptime(str(r.get("filing_date") or "")[:10] + "T12:00:00")
+        accepted = _ptime(str(r.get("accepted_date") or "").replace(" ", "T"))
+        when = accepted or _ptime(str(r.get("filing_date") or "")[:10] + "T12:00:00")
         if form.startswith("6-K"):
             said = keydev.described_6k(r)
             if not said and when and when >= oldest and read < READ_6K:
@@ -741,7 +744,7 @@ def filing_items(sym, rows):
         else:
             title = filing_title(sym, r)
         out.append({"title": title, "url": r.get("filing_detail_url") or r.get("report_url") or "", "date": when, "publisher": f"SEC EDGAR ({form.removesuffix('/A')})",
-                    "tier": 1, "feed": "sec_8k", "accession_number": r.get("accession_number") or r.get("accession"),
+                    "tier": 1, "feed": "sec_8k", "accession_number": r.get("accession_number") or r.get("accession"), "document": r.get("report_url") or "", "time_known": bool(accepted),
                     "boost": 1.5 if set(items) & {"1.01", "1.03", "2.01", "2.02", "4.02", "5.01", "5.02"} else 0.3})
     return out
 
@@ -931,8 +934,8 @@ def in_window(it, cutoff, now):
                 and it.get("tier", 3) != 4)
 
 
-def row_of(cluster, now, market=False, company=False):
-    """One news line from a cluster of the same story, with its score. company: it was matched to a company."""
+def row_of(cluster, now, market=False, company=False, symbols=()):
+    """One news line from a cluster of the same story, with its score. company: it was matched to a company; symbols: the companies it is known to be about."""
     lead = cluster.lead
     it = lead.item
     n = len(cluster.publishers)
@@ -949,13 +952,13 @@ def row_of(cluster, now, market=False, company=False):
     src = it["publisher"] + (f" +{n - 1}" if n > 1 else "")
     others = [pub for key, pub in cluster.publishers.items() if key != it["publisher"].casefold()]
     updated = _stamp(cluster.updated_at)
-    return {"title": it["title"], "url": it.get("url") or "", "date": updated,
+    return {"title": it["title"], "url": news_story.http_url(it.get("url")), "date": updated,
             "first_seen": _stamp(cluster.anchor.date), "published_at": _stamp(lead.date), "updated_at": updated,
             "source": src, "author": src, "body": read_link(it["publisher"], it.get("url")),
             "tag": lead.label or ("Official" if lead.tier == 1 else ""), "is_driver": bool(lead.label),
             "event_type": news_rank.shown_event(lead.event, it["title"], company), "stage": lead.stage,
             "excerpt": "Also: " + ", ".join(others[:5]) if others else "", "tier": lead.tier,
-            "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or ""}
+            "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or "", **news_story.details(cluster, symbols)}
 
 
 def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=True):
@@ -1054,15 +1057,30 @@ def _sources(used, subj, rows=()):
     return uniq or [C.src("Terminal news", "no feed answered", "")]
 
 
-def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", limit="", listing="", **_):
-    """The /x/news view. mode "top": ranked for the subject; "monitor": newest first, deduplicated (situation room).
-    listing: the Yahoo suffix of a dashboard whose tickers carry none (Canada (TMX): RY -> RY.TO)."""
+def monitor_feeds():
+    """What the market monitor reads: the wires, their sections, the authorities and the general press."""
+    return WIRES + SECTIONS + OFFICIAL + ["bbc", "euronews", "gnews_business", "globe", "handelsblatt", "scmp"]
+
+
+def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", limit="", listing="", day="", **_):
+    """The /x/news view. mode "top": ranked for the subject; "monitor": newest first, deduplicated (situation room);
+    "themes": the market's news by theme (news_themes.py), for the market only.
+    listing: the Yahoo suffix of a dashboard whose tickers carry none (Canada (TMX): RY -> RY.TO).
+    day: the stories of one trading day of a company (news_days.py), when it was picked for this company."""
     symbol = (symbol or "").strip()
     suf = str(listing or "").strip(". ").upper()
     if suf and symbol and not symbol.startswith("^") and "=" not in symbol and not symbol.upper().endswith("." + suf):
         symbol = symbol.replace(" ", "-").replace(".", "-") + "." + suf          # TMX "BBD.B" is Yahoo "BBD-B.TO"
+    if str(mode).lower() == "themes":
+        import news_themes                       # it reads this module
+        return news_themes.themes(hours)
     mode = "monitor" if str(mode).lower() == "monitor" else "top"
     subj = resolve(subject, symbol, country) if mode == "top" or subject not in ("", "market") else market_subject()
+    if day and subj.equity:
+        import news_days                         # it reads this module
+        sym = subj.key.removeprefix("eq:")
+        if news_days.picked(day, sym):
+            return news_days.day_news(sym, news_days.picked(day, sym), mode)
     explicit = hours not in ("", None)
     adaptive = subj.equity and mode == "top" and not explicit
     try:
@@ -1097,7 +1115,7 @@ def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", l
             if not (subj.equity and explicit):
                 hours = max(hours, 24 * 14 if f == "banks" else 48)       # supervisors publish weekly, not hourly
         elif subj.market:
-            feed_ids = WIRES + SECTIONS + OFFICIAL + ["bbc", "euronews", "gnews_business", "globe", "handelsblatt", "scmp"]
+            feed_ids = monitor_feeds()
     items, used = collect(subj, feed_ids, queries=queries and bool(subj.queries))
     # Apply literal company cutoffs to the same snapshot. Count distinct stories after filtering
     # and clustering, independent of small display limits. Weekend padding is for other subjects.
