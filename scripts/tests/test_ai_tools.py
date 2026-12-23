@@ -410,15 +410,15 @@ with patch.object(probe, "TIMEOUT", 1.0):
     except probe.ProbeError as e:
         check(e.state == "failed" and time.monotonic() - t < 15, "a tool that hangs is ended")
 
-with patch.object(probe, "TIMEOUT", 4.0), patch.object(probe, "NEXT_COPY", 0.3):
+with patch.object(probe, "TIMEOUT", 8.0), patch.object(probe, "NEXT_COPY", 0.3), patch.object(probe, "GRACE", 0.3):
     t = time.monotonic()
     r = look("claude", fake("claude", "hang"), fake("claude", "ok", "installer"))
-    check(r["state"] == "ready" and time.monotonic() - t < 4, "a copy that hangs does not hold up the good one behind it")
+    check(r["state"] == "ready" and time.monotonic() - t < 7, "a copy that hangs does not hold up the good one behind it")
     t = time.monotonic()
     r = look("opencode", fake("opencode", "hang"), fake("opencode", "hang", "installer"))
     check(r["state"] == "failed", "two hanging copies: said once")
 limits: list = []
-with patch.object(probe, "_ask", side_effect=lambda cli, f, until: limits.append(until) or (_ for _ in ()).throw(probe.ProbeError("failed", "x"))):
+with patch.object(probe, "_ask", side_effect=lambda cli, f, until: limits.append(until) or time.sleep(0.05) or (_ for _ in ()).throw(probe.ProbeError("failed", "x"))):
     look("codex", fake("codex"), fake("codex", "ok", "installer"))
 check(len(limits) == 2 and limits[0] == limits[1], "all copies of a tool share one time limit")
 
@@ -438,6 +438,18 @@ with patch.object(discover, "find", side_effect=lambda cli, *a, **k: [fake(cli)]
 probe.forget()
 with patch.object(probe, "row", side_effect=lambda c, **k: (_ for _ in ()).throw(ValueError("x")) if c == "agy" else {"id": c, "state": "ready"}):
     got = {r["id"]: r["state"] for r in probe.rows()}
+gate, seen = threading.Event(), []
+with patch.object(probe, "row", side_effect=lambda c, **k: seen.append(k["force"]) or gate.wait(10) and {}):
+    a, b, c = probe.start("agy", any_age=True), probe.start("agy", force=True), probe.start("agy", force=True)
+    gate.set()
+    for x in (a, b, c):
+        x.result(timeout=10)
+check(a is not b and b is c and sorted(seen) == [False, True], "Check again never gets the remembered answer of a look that is under way")
+real_mkdir, fails = Path.mkdir, [1]
+with patch.object(Path, "mkdir", lambda self, *a, **k: real_mkdir(self, *a, **k) if not fails or fails.pop() is None else (_ for _ in ()).throw(FileExistsError())):
+    d = acp_client.prepare_workdir("probe-again")
+check(d.is_dir() and not fails, "a working folder that another check just removed is made again")
+acp_client.cleanup_workdir(d)
 check(got == {**dict.fromkeys(providers.CLIS, "ready"), "agy": "failed"}, "an unexpected error of one tool leaves the others their answer")
 probe.forget()
 with patch.object(discover, "find", side_effect=lambda cli, *a, **k: [fake(cli, "hang" if cli == "agy" else "ok")]), \

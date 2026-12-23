@@ -247,8 +247,9 @@ def spawn(argv: list, env: dict, cwd: Path):
                             env=env, **kw)
 
 
-def kill_tree(proc) -> None:
-    """End the process and all its children (no orphaned node or MCP server)."""
+def kill_tree(proc, *, close: bool = True) -> None:
+    """End the process and all its children (no orphaned node or MCP server). close=False leaves the pipes to the thread that
+    reads them: closing one waits for that thread, which a surviving helper of the tool can hold up."""
     if proc is None or (proc.poll() is not None and not _WIN):
         return
     try:
@@ -264,7 +265,7 @@ def kill_tree(proc) -> None:
             proc.kill()
     except Exception:  # noqa: BLE001
         pass
-    for f in (proc.stdin, proc.stdout, proc.stderr):
+    for f in (proc.stdin, proc.stdout, proc.stderr) if close else ():
         try:
             if f:
                 f.close()

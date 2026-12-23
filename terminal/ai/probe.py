@@ -101,7 +101,7 @@ def stop() -> None:
     """The server ends: end every program that is being asked, and start no other."""
     _stopping.set()
     for p in list(_procs):
-        acp_client.kill_tree(p)
+        acp_client.kill_tree(p, close=False)
 
 
 def _workdir() -> Path:
@@ -569,11 +569,13 @@ _asking_lock = threading.Lock()
 
 
 def start(cli: str, *, force: bool = False, any_age: bool = False) -> Future:
-    """The running question to this tool, or a new one: a slow tool is never asked twice at once."""
+    """The running question to this tool, or a new one: a slow tool is never asked twice at once.
+    Only a forced one never joins a look that may answer from memory: it follows it (row() holds the tool's lock)."""
     with _asking_lock:
         f = _asking.get(cli)
-        if f is None or f.done():
+        if f is None or f.done() or (force and not f.forced):
             f = _asking[cli] = Future()
+            f.forced = force
 
             def work(f=f):
                 try:
