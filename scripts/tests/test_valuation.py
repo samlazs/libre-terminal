@@ -46,6 +46,10 @@ check(a.at(D(2026, 6, 15))[0] == "2026-03-31", "AsOf keeps the latest period end
 # invested capital 30 + 60 - 10 = 80 and 70 + 140 - 50 = 160, average 120; ROIC 16.25%
 from composite.equity import financials as F  # noqa: E402
 from composite.equity import ratios as R  # noqa: E402
+from composite.equity import filed_lines  # noqa: E402
+
+filed_lines.load = lambda sym: None          # the standard statements alone here; the filings' own lines: test_filed_lines.py
+filed_lines.older = lambda sym, tags: []
 
 INC = {"total_revenue": 200.0, "net_income": 20.0, "total_operating_income": 30.0, "total_pretax_income": 25.0, "income_tax_expense": 10.0}
 BAL = [{"total_assets": 440.0, "total_equity": 140.0, "long_term_debt": 60.0, "current_portion_of_long_term_debt": 4.0, "short_term_debt": 6.0, "cash_and_equivalents": 50.0},

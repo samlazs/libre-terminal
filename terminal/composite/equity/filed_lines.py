@@ -1,0 +1,836 @@
+"""What the filings of a U.S. filer say themselves, for the lines the standard statements leave out or put together from parts (ratios.py).
+
+The SEC's company facts hold every figure tagged in the 10-Ks and 10-Qs, each with the filing it stands in. The standard
+statements take one tag a line and the latest figure of each: a debt tag dropped for a quarter, depreciation given in two lines
+or a year stated again after a sale leaves a hole or a wrong sum there. Here a figure is read out of one filing at a time, so
+that everything in it stands on the same footing.
+
+  debt            borrowings of the balance sheet of that day, from the filing for the period that ends on it. Without leases
+                  where the filing gives a figure without them, else with finance leases, which is said ("leases")
+  depreciation    all depreciation and amortization of the cash flow statement: its total line, the largest one where there are two
+                  (the other is a part of it), plus the amortization of intangibles where that is a line of its own
+  EBIT            profit before tax + interest expense, for a company that states no operating income
+  shares          common shares outstanding on the day; else issued less treasury shares; else the count on the filing's cover
+  twelve months   fiscal year + year to date - the same of a year before, the last two from one filing; blank when that filing states the
+                  year before again for a business that has gone, as the fiscal year still has it
+
+Every flow is checked against revenue: a figure is used only when the same filings give, for the same period, the revenue it is
+set against."""
+
+from __future__ import annotations
+
+import datetime as dt
+import html
+import re
+import threading
+import time
+
+import composite as C
+
+from . import sec_events
+from .segments import PREDECESSOR
+
+FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
+TTL = 12 * 3600
+YEARS_BACK = 13                         # the ten years of valuation bands, the fiscal year that the first twelve months start from, and the one before it
+FORMS = ("10-K", "10-KT", "10-Q", "10-QT", "20-F", "40-F")
+SAME = 0.01                             # two figures of one line in two filings that differ by less are one figure
+SOLD = 0.005                            # net income of a business sold that is less of revenue than this is let pass
+NEAR = 0.02                             # two debt lines closer than this are one amount
+
+REVENUE = ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet", "RevenuesNetOfInterestExpense", "RegulatedAndUnregulatedOperatingRevenue",
+           "RealEstateRevenueNet", "RevenueMineralSales")
+DA_TOTAL = ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization", "DepreciationAmortizationAndAccretionNet")
+DA_REST = "OtherDepreciationAndAmortization"            # the whole line at some companies, what is left beside acquired intangibles at others
+DEPRECIATION = ("Depreciation", "DepreciationNonproduction")
+AMORTIZATION = ("AdjustmentForAmortization", "AmortizationOfIntangibleAssets")
+DA_SOLD = ("DisposalGroupIncludingDiscontinuedOperationDepreciationAndAmortization", "DepreciationAndAmortizationDiscontinuedOperations")
+CAPEX = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", "PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets", "PaymentsToAcquireOtherPropertyPlantAndEquipment", "PaymentsToAcquireOtherProductiveAssets")
+OCF, OCF_KEPT, OCF_SOLD = "NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations", "CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations"
+PRETAX = ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments")
+PRETAX_PARTS = ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign")
+INTEREST = ("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense", "InterestExpenseOperating")
+NET_INTEREST = "InterestIncomeExpenseNonoperatingNet"   # income is positive
+COST = "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"
+AVERAGE = ("WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic")
+NI_SOLD = ("IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity", "IncomeLossFromDiscontinuedOperationsNetOfTax")
+FLOWS = {*REVENUE, *DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION, *DA_SOLD, *CAPEX, OCF, OCF_KEPT, OCF_SOLD, *PRETAX, *PRETAX_PARTS, *INTEREST, *NI_SOLD, "NetIncomeLoss", "ProfitLoss", "OperatingIncomeLoss",
+         "NetIncomeLossAvailableToCommonStockholdersBasic", NET_INTEREST, COST, *AVERAGE}
+
+# the debt lines of a balance sheet. Each group: the first line a filing gives
+DUE_LONG = ("LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "NotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent", "ConvertibleDebtCurrent", "SecuredDebtCurrent",
+            "NotesAndLoansPayableCurrent", "LoansPayableCurrent", "OtherLongTermDebtCurrent", "UnsecuredDebtCurrent")
+SHORT = ("ShortTermBorrowings", "CommercialPaper", "OtherShortTermBorrowings", "LinesOfCreditCurrent", "OtherLoansPayableCurrent", "ShortTermBankLoansAndNotesPayable")
+LATER = ("LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "LongTermNotesAndLoans", "LongTermNotesPayable", "SeniorLongTermNotes", "ConvertibleLongTermNotesPayable", "ConvertibleDebtNoncurrent",
+         "UnsecuredLongTermDebt", "SecuredLongTermDebt", "LongTermLoansPayable", "LongTermLineOfCredit", "OtherLongTermDebtNoncurrent")
+LEASED = {"LongTermDebtAndCapitalLeaseObligations", "LongTermDebtAndCapitalLeaseObligationsCurrent", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "DebtAndCapitalLeaseObligations"}
+TOTALS = ("DebtLongtermAndShorttermCombinedAmount", "DebtAndCapitalLeaseObligations", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities")
+SHARES = ("CommonStockSharesOutstanding", "CommonStockSharesIssued", "TreasuryStockCommonShares", "TreasuryStockShares", "EntityCommonStockSharesOutstanding")
+HELD = ("AssetsOfDisposalGroupIncludingDiscontinuedOperation", "AssetsOfDisposalGroupIncludingDiscontinuedOperationCurrent", "DisposalGroupIncludingDiscontinuedOperationAssetsCurrent")
+CASH = ("CashAndCashEquivalentsAtCarryingValue", "Cash")
+GOODS = ("InventoryNet", "InventoryNetOfAllowancesCustomerAdvancesAndProgressBillings", "InventoryFinishedGoodsNetOfReserves")
+STOCKS = {*DUE_LONG, *SHORT, *LATER, *TOTALS, *SHARES, "LongTermDebt", "DebtCurrent", "NotesPayable", "SeniorNotes", "Assets", "StockholdersEquity", "FinanceLeaseLiability", "FinanceLeaseLiabilityCurrent",
+          "FinanceLeaseLiabilityNoncurrent", *HELD, *CASH, *GOODS, "AssetsCurrent", "LiabilitiesCurrent"}
+INVENTORY = re.compile(r"^Inventor(y|ies)(Net|Gross|FinishedGoods\w*|RealEstate\w*|Noncurrent\w*|LIFO\w*|\w*Net\w*)?$")
+COVER = 100                             # days after the period that the share count on the cover of its filing may be of
+
+
+_pace, _last = threading.Lock(), [0.0]
+
+
+def _paced(url):
+    """One page of a filing; the SEC asks for fewer than ten requests a second."""
+    with _pace:
+        wait = 0.13 - (time.monotonic() - _last[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last[0] = time.monotonic()
+    return sec_events._get(url)
+
+
+def _d(s):
+    return dt.date.fromisoformat(s)
+
+
+def _gap(a, b):
+    return (_d(a) - _d(b)).days
+
+
+def add(a, b):
+    return None if a is None or b is None else a + b
+
+
+def same(a, b, tol=SAME):
+    return a is not None and b is not None and abs(a - b) <= tol * max(abs(a), abs(b))
+
+
+def trim(facts, since):
+    """The lines used here out of the SEC's company facts: {"filings": {accession: [filed, form]}, "rows": {tag: [[start, end, value, accession]]}, "stock": does any
+    filing since then name an inventory?}"""
+    filings, rows, stock = {}, {}, False
+    for tax in ("us-gaap", "dei"):
+        for tag, line in ((facts.get("facts") or {}).get(tax) or {}).items():
+            holds = bool(INVENTORY.match(tag))
+            if not holds and tag not in FLOWS and tag not in STOCKS:
+                continue
+            for unit, got in (line.get("units") or {}).items():
+                if unit not in ("USD", "shares"):
+                    continue
+                for r in got:
+                    form = str(r.get("form") or "")
+                    v = C.num(r.get("val"))
+                    if v is None or str(r.get("end") or "") < since or form.split("/")[0] not in FORMS or not r.get("accn"):
+                        continue
+                    if holds:
+                        stock = stock or v > 0
+                        continue
+                    filings[r["accn"]] = [str(r.get("filed") or ""), form]
+                    rows.setdefault(tag, []).append([str(r.get("start") or ""), r["end"], v, r["accn"]])
+    return {"filings": filings, "rows": rows, "stock": stock}
+
+
+def load(sym):
+    """Filed of this company, or None when the SEC knows no such company. Raises when it did not answer."""
+    cik = sec_events.cik_for(sym)
+    if not cik:
+        return None
+
+    def run():
+        since = f"{C._today().year - YEARS_BACK}-01-01"
+        out = {"filings": {}, "rows": {}, "stock": False, "cik": cik, "of": {}}
+        for c in (PREDECESSOR.get(cik), cik):
+            if not c:
+                continue
+            try:
+                part = trim(sec_events._get(FACTS.format(cik=c), parse="json") or {}, since)
+            except C.CompositeError as e:
+                if getattr(e, "http_status", None) == 404 or C.kind_of(e) == "not_covered":
+                    continue
+                raise
+            out["filings"] |= part["filings"]
+            if c != cik:
+                out["of"] = dict.fromkeys(part["filings"], c)
+            out["stock"] = out["stock"] or part["stock"]
+            for tag, got in part["rows"].items():
+                out["rows"].setdefault(tag, []).extend(got)
+        return out
+    got = C.cached_disk(C.disk_name("filedlines4_", sym), TTL, run)
+    return Filed(got) if got.get("filings") else None
+
+
+def older(sym, tags):
+    """rows() of the company that filed before the present registrant (a new holding company), [] for any other."""
+    if sec_events.cik_for(sym) not in PREDECESSOR:
+        return []
+    got = load(sym)
+    return got.rows(tags) if got else []
+
+
+def whole_counts(sym, rows):
+    """valuation._sec_rows of a share count, with those filed in millions or thousands put in shares: some filers leave the scale out."""
+    if not any(0 < r["value"] < 1e5 for r in rows):
+        return rows
+    got = load(sym)
+    count = next((n for e in sorted(got.own, reverse=True) if (n := got.shares(e)[0])), None) if got else None
+    scale = next((k for r in reversed(rows) if 0 < r["value"] < 1e5 for k in (1e3, 1e6) if count and 0.5 < r["value"] * k / count < 2), None)
+    return [r | {"value": r["value"] * scale} if scale and 0 < r["value"] < 1e5 else r for r in rows]
+
+
+class Report:
+    """One filing: its balances {tag: {day: value}} and its flows {tag: {(start, end): value}}."""
+    __slots__ = ("accn", "filed", "form", "end", "stocks", "flows", "_ends", "book")
+
+    def __init__(self, accn, filed, form):
+        self.accn, self.filed, self.form, self.end, self.stocks, self.flows, self._ends, self.book = accn, filed, form, "", {}, {}, None, None
+
+    @property
+    def yearly(self):
+        return not self.form.startswith("10-Q")
+
+    def stock(self, end, *tags):
+        """The first of these balance lines the filing gives for the day."""
+        return next((v for t in tags if (v := self.stocks.get(t, {}).get(end)) is not None), None)
+
+    def flow(self, span, *tags):
+        """The first of these flow lines the filing gives for exactly this span."""
+        return next((v for t in tags if (v := self.flows.get(t, {}).get(span)) is not None), None)
+
+    def spans(self, end):
+        """The periods to `end` it gives a figure for, longest first."""
+        if self._ends is None:
+            self._ends = {}
+            for s in sorted({s for of in self.flows.values() for s in of}):
+                self._ends.setdefault(s[1], []).append(s)
+        return self._ends.get(end, [])
+
+    # ---- lines
+    def revenues(self, span):
+        """Every figure that may be the revenue of the period: companies tag parts of it with the same names."""
+        return [v for t in REVENUE if (v := self.flows.get(t, {}).get(span)) is not None]
+
+    def da(self, span, raw=False):
+        """All depreciation and amortization of the period, or None where the filing gives only a part of it. raw: with that of a business sold."""
+        total = max((v for t in DA_TOTAL if (v := self.flow(span, t)) is not None), default=None)
+        dep, amort = self.flow(span, *DEPRECIATION), self.flow(span, *AMORTIZATION)
+        rest = self.flow(span, DA_REST)
+        whole = total if rest is None or (total or 0.0) >= rest else rest
+        if whole is None and self.book and (None in (dep, amort) or self.book.own_name(self)):
+            out = self.book.worn(self).get(span)        # one of the two alone, or a line of the company's own: the statement itself says
+        elif whole is None:
+            out = add(dep, amort)
+        elif amort and (whole < amort or (dep is not None and abs(whole - dep) < abs(whole - dep - amort) and same(whole, dep, 0.02)) or (whole == rest and dep is not None and whole < 0.98 * (dep + amort))):
+            out = whole + amort         # the line leaves the amortization of acquired intangibles to a line of its own
+        elif dep is not None and whole < 0.98 * dep:
+            out = None                  # a part of the company
+        else:
+            out = whole
+        sold = self.flow(span, *DA_SOLD)
+        if not raw and self.mixed(span):            # depreciation of the business sold is in it too: only the filing's own line for that takes it out
+            return out - sold if out is not None and sold and 0 < sold < out else None
+        return out
+
+    def mixed(self, span):
+        """Do the cash flows of the period hold a business that its revenue leaves out, and do not tell it apart?"""
+        gone, revenue = self.flow(span, *NI_SOLD), self.revenues(span)
+        return bool(gone and revenue) and abs(gone) > SOLD * abs(max(revenue)) and self.flow(span, OCF_KEPT) is None and self.flow(span, OCF_SOLD) is None
+
+    def ebit(self, span):
+        """Profit before tax + interest expense."""
+        pretax = self.flow(span, *PRETAX)
+        if pretax is None and None not in (parts := [self.flow(span, t) for t in PRETAX_PARTS]):
+            pretax = sum(parts)
+        cost = self.interest(span)
+        return None if pretax is None or cost is None else pretax + cost
+
+    def interest(self, span):
+        """Interest expense, before interest earned."""
+        v = self.flow(span, *INTEREST)
+        if v is None and self.book and not self.flows.get(NET_INTEREST) and self.book.named("interest", self):
+            v = self.book.earned(self).get("interest", {}).get(span)
+        return None if v is None else abs(v)
+
+    def ebit_net(self, span):
+        """Profit before tax and net interest, for a company that gives no interest expense but what is left of it after interest earned."""
+        pretax, net = self.flow(span, *PRETAX), self.flow(span, NET_INTEREST)
+        return None if None in (pretax, net) else pretax - net
+
+    def cost(self, span):
+        """Cost of what was sold, None where the filing has no such line for all revenue."""
+        v = self.flow(span, COST)
+        return v if v is not None else self.book.earned(self).get("cost", {}).get(span) if self.book and self.book.named("cost", self) else None
+
+    def ocf(self, span, raw=False):
+        """Operating cash flow of the business that revenue is of: without one sold, None where the filing does not tell it apart. raw: with it."""
+        if raw:
+            return self.flow(span, OCF)
+        whole, kept, sold = self.flow(span, OCF), self.flow(span, OCF_KEPT), self.flow(span, OCF_SOLD)
+        if kept is not None:
+            return kept
+        return None if whole is None or self.mixed(span) else whole - (sold or 0.0)
+
+    def ni_kept(self, span):
+        """Net income of the shareholders without that of a business sold."""
+        ni = self.flow(span, "NetIncomeLoss")
+        return None if ni is None else ni - (self.flow(span, *NI_SOLD) or 0.0)
+
+    def capex(self, span):
+        v = self.flow(span, *CAPEX)
+        return None if v is None or v < 0 else v
+
+    def line(self, name, span, raw=False):
+        if name == "da":
+            return self.da(span, raw)
+        if name == "ebit":
+            return self.ebit(span)
+        if name == "ocf":
+            return self.ocf(span, raw)
+        if name == "ocf_whole":
+            return self.flow(span, OCF, OCF_KEPT)
+        if name == "ni_kept":
+            return self.ni_kept(span)
+        if name in ("interest", "ebit_net", "cost"):
+            return getattr(self, name)(span)
+        if name == "fcf":
+            return None if None in (got := (self.ocf(span, raw), self.capex(span))) else got[0] - got[1]
+        if name == "capex":
+            return self.capex(span)
+        if name == "ni_sold":
+            return self.flow(span, *NI_SOLD)
+        return self.flow(span, {"operating_income": "OperatingIncomeLoss", "ni": "NetIncomeLoss"}[name])
+
+    def debt(self, end):
+        return debt_of({t: of[end] for t, of in self.stocks.items() if end in of})
+
+
+def debt_of(t):
+    """(debt, does it hold finance leases?, why not) of one balance sheet from its own lines {tag: value}: (None, False, why) where they leave it open."""
+    get = t.get
+    later_tag, due_tag = (next((n for n in names if get(n) is not None), None) for names in (LATER, DUE_LONG))
+    later, part, whole, given = get(later_tag), get(due_tag), get("LongTermDebt"), get("DebtCurrent")
+    paper = [get(n) for n in SHORT[1:] if get(n) is not None]
+    short = get("ShortTermBorrowings") if get("ShortTermBorrowings") is not None else sum(paper) if paper else None
+    if short and same(short, part, 0.001):
+        short = 0.0                     # one amount on both lines
+    if given is None and part and short and part <= short <= 1.05 * part and get("CommercialPaper") is None:
+        return None, False, "it does not say whether its short-term debt holds the current part of the long-term debt"
+    lines = None if part is None and short is None else (part or 0.0) + (short or 0.0)
+    combined = next((get(n) for n in TOTALS if get(n) is not None), None)
+    if given is None:
+        due = lines
+    elif lines is None or same(given, lines, NEAR) or (given >= (part or 0.0) + (short or 0.0) and (part is None or short is None)) or (part and short and part < short and same(given, short, NEAR)):
+        due = given                     # the total of what is due; the filing may name only one of its parts, or hold the current portion in its short-term line
+    else:                               # the two contradict one another: the total of the filing can settle it
+        due = next((x for x in (given, lines) if later is not None and any(same(later + x, y, NEAR / 2) for y in (combined, whole) if y and not same(later, y, 0.001))), None)
+        if due is None:
+            return None, False, "its lines for the debt due within a year contradict one another"
+    if later is None:
+        if whole is not None:
+            if part and whole < part * 0.98:
+                return None, False, NO_LONG
+            if part and combined is None:
+                return None, False, "it does not say whether its long-term debt holds the part due within a year"
+            return whole + (short if short is not None else max(0.0, given - (part or 0.0)) if given is not None and part is not None else 0.0), False, None
+        if combined is not None:
+            return combined, "DebtLongtermAndShorttermCombinedAmount" not in t, None
+        return None, False, NO_LONG if due else "it names no debt line"
+    if due is None and whole is not None and whole > later:
+        due = whole - later
+    total = later + (due or 0.0)
+    leases = get("FinanceLeaseLiability") if get("FinanceLeaseLiability") is not None else add(get("FinanceLeaseLiabilityCurrent"), get("FinanceLeaseLiabilityNoncurrent"))
+    if not {later_tag, due_tag} & LEASED and not (leases and "DebtLongtermAndShorttermCombinedAmount" not in t and same(combined, total, 0.001)):
+        if same(later, whole, 0.001) and (part or short) and not (part is not None and same(later + part, whole, 1e-6)):
+            if same(combined, total, 0.001):        # the total of the filing settles it
+                return total, False, None
+            return None, False, "it gives one figure for all long-term debt and for the part due after a year"
+        return total, False, None
+    # finance leases stand in the debt of the balance sheet. The filing's own long-term debt without them, or the leases themselves, take them out
+    if not {later_tag, due_tag} & LEASED:
+        return total - leases, False, None
+    if whole is not None:
+        for y, free in ((total, whole), *((total, whole + x) for x in (short or 0.0, *paper)), (combined, whole + (short or 0.0)), (combined, whole)):
+            if leases and same(free + leases, y, 0.005):
+                return free, False, None
+        free = whole if due is not None and given is not None and short is None else whole + (short or 0.0)
+        if 0.75 * total < free <= total and not same(whole, later, 0.001):
+            return free, False, None
+    return total, True, None
+
+
+NO_LONG = "it names no long-term debt"
+MONEY = re.compile(r"\b(debt|indebtedness|borrowings?|notes? (?:and loans? )?payable|commercial paper|loans? (?:and notes? )?payable|(?:senior|convertible|secured|unsecured) (?:\w+ )?notes?|term loans?|debentures?|mortgages?|credit facilit(?:y|ies)|bank loans?)\b", re.I)
+NOT_MONEY = re.compile(r"accounts|trade|accrued|interest payable|securities sold|operating lease|securit(?:y|ies)|receivable|deferred|derivative|definition", re.I)
+
+PLEDGED = re.compile(r"repurchase agreements|sold under agreements|secured financing|issued by securitization|securitized debt|participations issued", re.I)
+
+
+def _figure(text):
+    return C.num(re.sub(r"[$,\s)]", "", text).replace("(", "-")) if re.search(r"\d", text) else None
+
+
+def sheet(page):
+    """A statement as the SEC shows it for a filing: {"title", "columns": [(months or 0, day)], "rows": [(label, tag, [value, in units])]}, or None. The tag tells a line
+    of the taxonomy (us-gaap_...) from one under a name of the company's own, which the company facts leave out."""
+    def text(x):
+        return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", x))).strip()
+    parts = re.findall(r"<tr.*?</tr>", page, re.S)
+    heads = [[(int((re.search(r'colspan="(\d+)"', a) or [0, 1])[1]), text(c)) for a, c in re.findall(r"<th([^>]*)>(.*?)</th>", r, re.S)] for r in parts[:2]]
+    if not heads or not heads[0]:
+        return None
+    title, over, columns, at = heads[0][0][1], [t for n, t in heads[0][1:] for _ in range(n)], [], 0
+    for n, t in heads[1] if len(heads) > 1 and heads[1] else heads[0][1:]:          # a column of footnotes stands under the day of the figures it goes with
+        m = re.match(r"(\w{3})\w*\.? (\d{1,2}), (\d{4})", t)
+        span = re.match(r"(\d+) Months? Ended", over[at]) if at < len(over) else None
+        at += n
+        columns.append((int(span[1]) if span else 0, dt.datetime.strptime(" ".join(m.groups()), "%b %d %Y").date().isoformat()) if m else None)
+    scale = 1e9 if "in Billions" in title else 1e6 if "in Millions" in title else 1e3 if "in Thousands" in title else 1.0
+    rows = []
+    for r in parts:
+        cells = [c for a, c in re.findall(r"<td([^>]*)>(.*?)</td>", r, re.S) if not re.search(r'class="(?:th|fn)"', a)]
+        tag = re.search(r"defref_(\w+)", cells[0]) if len(cells) >= 2 else None        # the explanations under the statement have none
+        if tag:
+            rows.append([text(cells[0]), tag[1], [None if (v := _figure(text(c))) is None else v * scale for c in cells[1:]]])
+    return {"title": title, "columns": columns, "rows": rows}
+
+
+PAGES = {"cover": re.compile(r"cover|document and entity", re.I), "income": re.compile(r"^(?!.*comprehensive (?:income|loss|earnings) - ).*(?:statements? of|results of|income statement).*", re.I), "balance": re.compile(r"balance sheet|financial (?:position|condition)", re.I), "cash": re.compile(r"cash flow", re.I)}
+WORN = re.compile(r"depreciation|amorti[sz]ation|depletion", re.I)          # and of what it is no depreciation:
+NOT_WORN = re.compile(r"\b(?:debt|discounts?|premiums?|financing|issuance|securities|investments?|stock|share-based|compensation|contracts?|commissions?|acquisition costs?|deferred|lease|right-of-use|content|"
+                      r"film|programming|pension|actuarial)\b", re.I)
+
+
+def worn(page):
+    """({(months, day): depreciation and amortization}, does a line of it stand under a name of the company's own?) of a cash flow statement: its lines before the operating total."""
+    rows = []
+    for label, tag, values in page["rows"]:
+        if re.match(r"(total )?(net )?cash (flows? )?(provided|used|from|generated|\(used).*operati", label, re.I) and any(v is not None for v in values):
+            break
+        if WORN.search(label) and not NOT_WORN.search(label) and not (re.search("impairment", label, re.I) and not re.search("depreciation", label, re.I)) and any(v is not None for v in values):
+            rows.append((tag, values))
+    out = {}
+    for i, c in enumerate(page["columns"]):
+        got = [v[i] for _, v in rows if i < len(v) and v[i] is not None]
+        if c and got:
+            out[c] = sum(got)
+    return out, any(not t.startswith("us-gaap_") for t, _ in rows)
+
+
+SOLD_FOR = re.compile(r"^(?:total |other )?costs? of (?:goods|products?|equipment|sales|services?|(?:net )?revenues?)\b", re.I)
+RUNNING = re.compile(r"selling|general|administrative|research|development|marketing|advertising|depreciation|amorti[sz]ation|restructuring|impairment|separation|acquisition|litigation|abandonment|"
+                     r"other (?:operating )?(?:income|expense|\()|in-process", re.I)
+
+
+def earned(page):
+    """{"interest": {(months, day): v}, "cost": {...}} of an income statement by its labels. The cost of what was sold may stand by product and service under the statement: it
+    counts only when it is all that the other running costs leave of the total."""
+    cut = next((i for i, (_, tag, _v) in enumerate(page["rows"]) if tag.endswith("Axis")), len(page["rows"]))
+    main, parts = page["rows"][:cut], page["rows"][cut:]
+    out = {"interest": {}, "cost": {}}
+    head = next((i for i, (n, _, v) in enumerate(main) if re.search(r"costs? and (?:operating )?expenses|operating (?:costs|expenses)", n, re.I) and v[:1] == [None]), 0)
+    head = head or next((i for i, (n, _, _v) in enumerate(main) if re.match(r"(?:total )?(?:net )?(?:operating )?(?:sales|revenues?)", n, re.I)), 0)
+    last = next((i for i, (n, _, v) in enumerate(main) if i > head and re.match(r"total (?:operating )?costs?|total (?:operating )?expenses", n, re.I) and v[:1] != [None]), None)
+    for i, c in enumerate(page["columns"]):
+        def of(v, i=i):
+            return v[i] if i < len(v) else None
+        got = next((v for n, _, v in main if re.match(r"interest (?:and other financial charges|expense)(?!.*(?:income|net))", n, re.I) and of(v) is not None), None)
+        if c and got:
+            out["interest"][c] = abs(of(got))
+        if c is None or last is None:
+            continue
+        lines = [(n, of(v)) for n, _, v in main[head:last] if of(v) is not None and not re.match(r"total |revenues?$", n, re.I)]
+        found = [v for n, v in lines if SOLD_FOR.match(n)] + [of(v) for n, _, v in parts if SOLD_FOR.match(n) and of(v) is not None]
+        rest = [(n, v) for n, v in lines if not SOLD_FOR.match(n)]
+        total = of(main[last][2])
+        if found and total and all(RUNNING.search(n) for n, _ in rest) and same(sum(found) + sum(v for _, v in rest), total, 0.002):
+            out["cost"][c] = abs(sum(found))
+    return out
+
+
+def debt_on_face(rows):
+    """(debt, does it hold leases?) of a balance sheet read by its labels: the sum of its debt lines, which with the other liabilities must make the total. A line
+    split by parts of the business has no figure of its own there: the debt is then what the other liabilities leave of the total. Nil when they make the total without a
+    line of debt. (None, False) when it does not add up. A mortgage REIT borrows against its securities: those are its debt too."""
+    first = next((i for i, (n, _) in enumerate(rows) if re.match(r"total assets", n, re.I)), None)
+    last = next((i for i, (n, v) in enumerate(rows) if v is not None and re.match(r"total liabilities$", n.strip(), re.I)), None)
+    total = None if last is None else rows[last][1]
+    if first is not None and last is None:          # no line for all liabilities: they are what equity leaves of both together
+        last = next((i for i, (n, _) in enumerate(rows) if i > first and re.search(r"holders.{0,3} (?:equity|deficit)|^(?:total )?equity|preferred stock|common stock", n, re.I)), None)
+        equity, both = (next((v for n, v in rows[first:] if v is not None and re.match(name, n, re.I)), None) for name in (r"total (?:(?:share|stock)holders.{0,3} )?(?:equity|deficit)", r"total liabilities.* and .*(?:equity|deficit)"))
+        total = add(both, None if equity is None else -equity)
+    if first is None or last is None or last <= first or total is None:
+        return None, False
+    part, head = [(n, v) for n, v in rows[first + 1:last]], ""
+    for n, v in rows[last + 1:]:                    # lines told apart by party or part of the business stand once more under the statement
+        head = n if v is None else head
+        if v is not None and re.search(r"liabilities", head, re.I) and (n, v) not in part:
+            part.append((n, v))
+    part = [(n, v) for n, v in part if not re.search(r"^total\b|\btotal$|^(?:current|non-?current) liabilities$", n.strip(), re.I)]
+    pledged = any(v is not None and v > 0.3 * total and re.search(r"repurchase agreements|securities sold under", n, re.I) for n, v in part)
+    money = [(n, v) for n, v in part if (MONEY.search(n) and not NOT_MONEY.search(n)) or (pledged and PLEDGED.search(n))]
+    other = sum(v for n, v in part if v is not None and (n, v) not in money)
+    said, left = sum(v for _, v in money if v is not None), total - other
+    if not money and abs(left) <= 0.002 * total:
+        return 0.0, False
+    if not money or left < 0 or not (same(said, left, 0.002) or (all(v is None for _, v in money) and left > 0)):
+        return None, False
+    return left if said == 0 and left > 0 else said, any(re.search(r"lease", n, re.I) for n, _ in money)
+
+
+class Filed:
+    """The filings of one company, and the figures of a period out of the right ones."""
+
+    def __init__(self, got):
+        self.stock, self.cik, self.of = got.get("stock"), got.get("cik"), got.get("of") or {}
+        self.reports = {a: Report(a, *f) for a, f in got["filings"].items()}
+        for tag, rows in got["rows"].items():
+            for start, end, v, accn in rows:
+                r = self.reports[accn]
+                if start:
+                    r.flows.setdefault(tag, {})[(start, end)] = v
+                else:
+                    r.stocks.setdefault(tag, {})[end] = v
+        self.at, self._named, self._worn, self._earned = {}, {}, {}, {}         # the page of a statement in the last filing; own_name() and named(); worn(); earned()
+        self._basis = None
+        self._made = {}                 # versions() worked out already
+        self.own = {}                   # {period end: the first filing for the period that ends on it}
+        for r in sorted(self.reports.values(), key=lambda r: (r.filed, r.accn)):
+            r.book = self
+            r.end = max((e for t in ("Assets", "StockholdersEquity") for e in r.stocks.get(t, ())), default="")
+            if r.end:
+                self.own.setdefault(r.end, r)
+        self.fiscal = sorted(e for e, r in self.own.items() if r.yearly)
+
+    # ---- balances
+    def debt(self, end):
+        """(debt, with leases?, why not) of the balance sheet of the day."""
+        r = self.own.get(end) or min((x for x in self.reports.values() if end in x.stocks.get("Assets", ())), key=lambda x: x.filed, default=None)      # before its first report: a comparative
+        if r is None:
+            return None, False, "the filings have no balance sheet of that day"
+        got = r.debt(end)
+        if got[0] is None and self.cik:
+            seen = debt_on_face(self._on_face(r, end))
+            if seen[0] == 0.0:          # no line of debt on it: what the notes name is in "other liabilities"
+                told = [v for t in (*DUE_LONG, *SHORT, "DebtCurrent") if (v := r.stocks.get(t, {}).get(end))]
+                return max(told, default=0.0), False, None
+            if seen[0] is not None:
+                return seen[0], seen[1] or any(end in r.stocks.get(t, ()) for t in LEASED), None
+        return got
+
+    def leases(self, end):
+        """The finance leases of the day, None where its filing does not tell them."""
+        r = self.own.get(end)
+        whole, parts = (None, None) if r is None else (r.stock(end, "FinanceLeaseLiability"), add(r.stock(end, "FinanceLeaseLiabilityCurrent"), r.stock(end, "FinanceLeaseLiabilityNoncurrent")))
+        return whole if whole is not None else parts
+
+    def page(self, r, kind):
+        """The balance sheet or cash flow statement of a filing as the SEC shows it, {} without one: for a line under a name of the company's own, which has no
+        place in the company facts. A filing does not change, so it is asked for once."""
+        def run():
+            first = self.at.get((kind, r.yearly))
+            for n in [1] if kind == "cover" else sorted(range(2, 10), key=lambda n: (first is not None and n != first, abs(n - (first or 2)), n)):
+                try:
+                    got = sheet(_paced(f"{sec_events.ARCHIVES}/data/{int(self.of.get(r.accn) or self.cik)}/{r.accn.replace('-', '')}/R{n}.htm"))
+                except C.CompositeError as e:
+                    if getattr(e, "http_status", None) == 404:
+                        continue
+                    raise
+                if got and PAGES[kind].search(got["title"]) and not re.search(r"parenthetical", got["title"], re.I):
+                    return got | {"n": n}
+            return {}
+        try:
+            got = C.cached_disk(C.disk_name("sec_sheet3_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
+        except C.CompositeError as e:
+            C.partial_from(e, "a statement of a filing as filed (SEC EDGAR)")
+            return {}
+        if got:
+            self.at[(kind, r.yearly)] = got["n"]
+        return got
+
+    def _spanned(self, r, months, day):
+        return next((s for s in r.spans(day) if s[0] and abs((_gap(day, s[0]) + 1) / 30.44 - months) < 0.75), None)
+
+    def earned(self, r):
+        """earned() of the income statement of a filing, by (start, end)."""
+        if r.accn not in self._earned:
+            page = self.page(r, "income")
+            got = earned(page) if page else {}
+            self._earned[r.accn] = {k: {s: v for (months, day), v in of.items() if (s := self._spanned(r, months, day))} for k, of in got.items()}
+        return self._earned[r.accn]
+
+    def named(self, what, r):
+        """Does the latest filing of this kind, yearly or quarterly, give it in its income statement? Else the others are not asked for."""
+        key = (what, r.yearly)
+        if key not in self._named:
+            last = self._last(r.yearly)
+            self._named[key] = bool(last and self.cik and self.earned(last).get(what))
+            if self._named[key]:
+                self._ahead("income", r.yearly)
+        return self._named[key]
+
+    def _last(self, yearly):
+        return next((x for x in sorted(self.own.values(), key=lambda x: x.end, reverse=True) if x.yearly == yearly), None)
+
+    def _ahead(self, kind, yearly):
+        """Ask for the statement of the filings of the years shown side by side, as each is a page of its own."""
+        todo = [r for e, r in sorted(self.own.items(), reverse=True) if r.yearly == yearly][:7 if yearly else 12]
+        with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
+            list(ex.map(lambda r: self.page(r, kind), todo))
+
+    def own_name(self, r):
+        """Does the company give depreciation in its cash flow statement under a name of its own? Asked of its latest yearly and quarterly filing only."""
+        if r.yearly not in self._named:
+            last = self._last(r.yearly)
+            page = self.page(last, "cash") if last and self.cik else None
+            self._named[r.yearly] = bool(page) and worn(page)[1]
+            if self._named[r.yearly]:
+                self._ahead("cash", r.yearly)
+        return self._named[r.yearly]
+
+    def worn(self, r):
+        """{(start, end): depreciation and amortization} of the cash flow statement of a filing."""
+        if r.accn not in self._worn:
+            page, out = self.page(r, "cash"), {}
+            for (months, day), v in (worn(page)[0] if page else {}).items():
+                if span := self._spanned(r, months, day):
+                    out[span] = v
+            self._worn[r.accn] = out
+        return self._worn[r.accn]
+
+    def shares(self, end):
+        """(common shares outstanding on the day, the day they are counted on) or (None, None)."""
+        r = self.own.get(end)
+        if r is None:
+            return None, None
+        v = r.stock(end, "CommonStockSharesOutstanding")
+        issued, held = r.stock(end, "CommonStockSharesIssued"), r.stock(end, "TreasuryStockCommonShares", "TreasuryStockShares")
+        cover = r.stocks.get("EntityCommonStockSharesOutstanding", {})
+        day = max((d for d in cover if 0 <= _gap(d, end) <= COVER), default=None)
+        told = [x for x in (v, issued - held if issued and held is not None else None) if x and x > 0]
+        if day and told:                # a class of shares alone, or an amount in thousands, is not the count of the company
+            told = [x for x in told if 0.8 < x / cover[day] < 1.25] if cover[day] > 0 else told
+        if told:
+            return told[0], end
+        if not day and self.cik and (got := self._by_class(r, end)):
+            return got
+        return (cover[day], day) if day and cover[day] > 0 and not (v or issued) else (cover[day], day) if day and cover[day] > 0 else (None, None)
+
+    def _by_class(self, r, end):
+        """The count of all classes together from the cover of a filing that gives it class by class, or None. Classes that are not one share each (Berkshire's) do not add
+        up to the average count of the income statement."""
+        average = next((v for t in AVERAGE for s in r.spans(end) if (v := r.flow(s, t))), None)
+        page = self.page(r, "cover") if average else None
+        at = [(sum(c), page["columns"][i][1]) for i in range(len(page["columns"])) if page["columns"][i] and (c := [v[i] for _, tag, v in page["rows"] if tag == "dei_EntityCommonStockSharesOutstanding" and i < len(v) and v[i]])] if page else []
+        for n, day in at:
+            n = next((n / k for k in (1.0, 1e3, 1e6) if 0.8 < n / k / average < 1.25), None)        # the page puts the count in thousands or millions when its dollars are
+            if n and 0 <= _gap(day, end) <= COVER:
+                return n, day
+        return None
+
+    def rows(self, tags):
+        """The figures of the registrant before this one, in the shape of valuation._sec_rows."""
+        out, seen = [], set()
+        for tag in tags:
+            got = []
+            for accn in self.of:
+                r = self.reports[accn]
+                for (start, end), v in [*r.flows.get(tag, {}).items(), *((("", e), v) for e, v in r.stocks.get(tag, {}).items())]:
+                    days = _gap(end, start) + 1 if start else 0
+                    span = "instant" if not start else "quarter" if 60 <= days <= 120 else "annual" if 335 <= days <= 385 and r.yearly else None
+                    if span and (span, end) not in seen:
+                        got.append({"span": span, "end": end, "begin": start, "value": v, "filed": r.filed, "form": r.form})
+            out += got
+            seen |= {(g["span"], g["end"]) for g in got}
+        return out
+
+    # ---- flows
+    def _spans(self, r, end, days):
+        return [s for s in (r.spans(end) if r else ()) if days[0] <= _gap(end, s[0]) + 1 <= days[1]]
+
+    def _to_date(self, r, end):
+        """The longest period to `end` in the filing: the year to date of a 10-Q, the year of a 10-K."""
+        got = [s for s in (r.spans(end) if r else ()) if s[0] and _gap(end, s[0]) + 1 <= 385]
+        return got[0] if got else None
+
+    def _before(self, r, span):
+        """The same span a year earlier in the same filing."""
+        got = [s for of in r.flows.values() for s in of if 335 <= _gap(span[1], s[1]) <= 395 and abs(_gap(s[1], s[0]) - _gap(span[1], span[0])) <= 12]
+        return max(got, default=None, key=lambda s: sum(s in of for of in r.flows.values()))
+
+    def year_parts(self, end, by=None):
+        """[(filing, span, sign)] that make the twelve months to `end`, or None. by: only filings of up to that day."""
+        r = self.own.get(end)
+        if r is None or (by and r.filed > by):
+            return None
+        span = self._to_date(r, end)
+        if span is None:
+            return None
+        if r.yearly:
+            return [(r, span, 1)] if _gap(end, span[0]) + 1 >= 335 else None
+        base = next((e for e in reversed(self.fiscal) if 0 <= _gap(span[0], e) <= 7), None)
+        ago = self._before(r, span)
+        full = self._to_date(self.own[base], base) if base else None
+        if ago is None or full is None or _gap(base, full[0]) + 1 < 335:
+            return None
+        return [(self.own[base], full, 1), (r, span, 1), (r, ago, -1)]
+
+    def restated(self, end):
+        """Does the filing for `end` state the year to date of a year before again, so that it does not go with the fiscal year as filed?"""
+        parts = self.year_parts(end)
+        if not parts or len(parts) < 3:
+            return False
+        r, ago = parts[2][0], parts[2][1]
+        first = next((x for e, x in self.own.items() if abs(_gap(e, ago[1])) <= 7), None)
+        if first is None or first is r:
+            return False
+        old = next((s for s in first.spans(ago[1]) if abs(_gap(s[0], ago[0])) <= 7), None)
+        if old is None:
+            return False
+        pairs = [(a, b) for t in REVENUE if (a := r.flow(ago, t)) is not None and (b := first.flow(old, t)) is not None]
+        return bool(pairs) and not any(same(a, b) for a, b in pairs)
+
+    @staticmethod
+    def total(parts, name):
+        """One line over year_parts; None when a part lacks it."""
+        raw = False
+        if len(parts) > 1 and name in ("da", "ocf", "fcf") and any(r.mixed(s) for r, s, _ in parts):
+            # a business gone before the periods the two parts do not share is in both, and goes out with the difference
+            left, revenue = sum((r.flow(s, *NI_SOLD) or 0.0) * sign for r, s, sign in parts), Filed.revenue(parts)
+            raw = bool(revenue) and abs(left) <= 0.002 * abs(revenue) and all(not r.revenues(s) or r.mixed(s) for r, s, _ in (parts if len(parts) == 2 else (parts[0], parts[2])))
+        got = [(r.line(name, s, raw), sign) for r, s, sign in parts]
+        return None if any(v is None for v, _ in got) else sum(v * sign for v, sign in got)
+
+    @staticmethod
+    def told(parts, revenue):
+        """Do these filings give, for these spans, the revenue the figure is set against?"""
+        if revenue is None:
+            return False
+        for t in REVENUE:
+            got = [(r.flow(s, t), sign) for r, s, sign in parts]
+            if all(v is not None for v, _ in got) and same(sum(v * sign for v, sign in got), revenue):
+                return True
+        return False
+
+    def versions(self, end, quarter):
+        if (end, quarter) not in self._made:
+            self._made[(end, quarter)] = self._versions(end, quarter)
+        return self._made[(end, quarter)]
+
+    def _versions(self, end, quarter):
+        """The ways the filings make up the period to `end`, the latest first: [parts]. A quarter without a figure of its own is the
+        year to date less that of the quarter before, both from filings of one year."""
+        out = []
+        for r in sorted((x for x in self.reports.values() if x.end >= end), key=lambda x: x.filed, reverse=True):
+            spans = r.spans(end)
+            if not quarter:
+                out += [[(r, s, 1)] for s in spans if 335 <= _gap(end, s[0]) + 1 <= 385][:1]
+                continue
+            long = next((s for s in spans if s[0] and 150 <= _gap(end, s[0]) + 1 <= 385), None)
+            if long is not None:
+                near = [x for x in self.reports.values() if x.end and not x.yearly and 0 < _gap(r.end, x.end) < 120]
+                for x in sorted(near, key=lambda x: x.filed):
+                    s = next((s for of in x.flows.values() for s in of if abs(_gap(s[0], long[0])) <= 3 and 60 <= _gap(end, s[1]) <= 120), None)
+                    if s:
+                        out.append([(r, long, 1), (x, s, -1)])
+                        break
+            out += [[(r, s, 1)] for s in spans if 60 <= _gap(end, s[0]) + 1 <= 120][:1]
+        return out
+
+    def period(self, name, end, revenue, quarter=False):
+        """One line of the fiscal year or quarter to `end`, from the latest filings that also give this revenue for it."""
+        for parts in self.versions(end, quarter):
+            if self.told(parts, revenue):
+                v = self.total(parts, name)
+                if v is not None:
+                    return v
+        return None
+
+    def year(self, name, end, revenue):
+        """One line of the twelve months to `end` that go with this revenue."""
+        if end in self.fiscal:
+            return self.period(name, end, revenue)
+        parts = self.year_parts(end)
+        return self.total(parts, name) if parts and self.told(parts, revenue) else None
+
+    def sale(self, end, revenue, quarter=False, year=False):
+        """(do filings give this revenue for the period? do they name a business sold beside it, so that profit and cash flow without it are known?). year: the twelve months to `end`."""
+        if year and end not in self.fiscal:
+            ways = [p for p in [self.year_parts(end)] if p]
+        else:
+            ways = self.versions(end, quarter)
+        parts = next((p for p in ways if self.told(p, revenue)), None)
+        return bool(parts), bool(parts) and any(r.flow(s, *NI_SOLD, OCF_KEPT, OCF_SOLD) is not None for r, s, _ in parts)
+
+    def held(self, end):
+        """Is a business still held for sale on the balance sheet of the day, so not gone yet?"""
+        r = self.own.get(end)
+        v, assets = (None, None) if r is None else (r.stock(end, *HELD), r.stock(end, "Assets"))
+        return bool(v and assets) and v > 0.02 * assets
+
+    def cash(self, end):
+        r = self.own.get(end)
+        v = r and r.stock(end, *CASH)
+        if v is None and r and self.cik:
+            v = next((v for label, v in self._on_face(r, end) if v is not None and re.match(r"cash and (?:cash )?equivalents\b", label, re.I)), None)
+        return v
+
+    def held_out(self, end, worth):
+        """Does the filing for `end` leave a business out of revenue that is still held for sale that day, so in the market value, and more than a trifle of it (worth)?"""
+        r = self.own.get(end)
+        span = self._to_date(r, end)
+        gone, revenue = (r.flow(span, *NI_SOLD), r.revenues(span)) if span else (None, None)
+        return bool(gone and revenue) and abs(gone) > SOLD * abs(max(revenue)) and self.held(end) and r.stock(end, *HELD) > 0.05 * worth
+
+    def _on_face(self, r, end):
+        """[(label, value of the day)] of the balance sheet of a filing as the SEC shows it."""
+        page = self.page(r, "balance")
+        at = next((i for i, c in enumerate(page["columns"]) if c and c[1] == end), None) if page else None
+        return [] if at is None else [(label, v[at] if at < len(v) else None) for label, _, v in page["rows"]]
+
+    def growth(self, name, end, quarter, revenue, whole=True):
+        """(figure, the same a year before, do these filings give this revenue for the period?) out of the latest filing that gives both years, so on one footing; None without
+        one. For a last quarter out of the year and the nine months, each filing giving both years: whole says that the two go together, else that way is left."""
+        for parts in self.versions(end, quarter):
+            before = [(r, self._before(r, s), sign) for r, s, sign in parts]
+            told = self.told(parts, revenue)
+            if any(s is None for _, s, _ in before) or (len(parts) > 1 and not (whole and told)):
+                continue
+            a, b = (self.revenue(p) if name == "revenue" else self.total(p, name) for p in (parts, before))
+            if a is not None and b is not None:
+                return a, b, told
+        return None
+
+    def basis(self):
+        """The profit that stands for operating income in every period of the company: the one it states, or for a company that states none profit before tax + interest
+        expense ("ebit"), or before net interest ("ebit_net"). Told by its filings of the last years."""
+        if self._basis is None:
+            spans = [(r, s) for e, r in sorted(self.own.items(), reverse=True)[:16] if (s := self._to_date(r, e))]
+            have = {k: sum(r.line(k, s) is not None for r, s in spans) for k in ("operating_income", "ebit", "ebit_net")}
+            self._basis = "operating_income" if have["operating_income"] >= 0.6 * len(spans) else max(have, key=have.get)
+        return self._basis
+
+    def series(self, since):
+        """{"operating_income", "da", "debt", "cash": [(period end, value or None, day public)]}: the lines of an EV multiple as each filing first gave them, for periods from `since` on."""
+        out = {k: [] for k in ("operating_income", "da", "debt", "cash")}
+        for end, r in sorted(self.own.items()):
+            if end < since:
+                continue
+            year = self.as_known(r.filed, end, self.basis()) or {}
+            for k, v in (("operating_income", year.get("operating_income")), ("da", year.get("da")), ("debt", self.debt(end)[0]), ("cash", self.cash(end))):
+                out[k].append((end, v, _d(r.filed)))
+        return out
+
+    def as_known(self, on, end, ebit="operating_income"):
+        """The flows of the twelve months to `end` as the filings out by the day `on` had them, or None when they do not make them up on one footing."""
+        parts = self.year_parts(end, by=on)
+        revenue = self.revenue(parts) if parts and not self.restated(end) else None
+        if revenue is None:
+            return None
+        return {"revenue": revenue, "operating_income": self.total(parts, ebit), "da": self.total(parts, "da"), "fcf": self.total(parts, "fcf")}
+
+    @staticmethod
+    def revenue(parts):
+        """Revenue over year_parts: of the first name that every part has."""
+        for t in REVENUE:
+            got = [(r.flow(s, t), sign) for r, s, sign in parts]
+            if all(v is not None for v, _ in got):
+                return sum(v * sign for v, sign in got)
+        return None

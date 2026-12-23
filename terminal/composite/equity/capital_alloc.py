@@ -52,13 +52,15 @@ def row(col, cash, shares, shares0, lender):
     return {"period": "LTM" if col["key"] == "LTM" else "FY", "period_ending": col["end"], **out, **{k: None if v is None else round(v, 2) for k, v in ratios.items()}}
 
 
-def notes_of(rows, lender, split):
+def notes_of(rows, lender, split, kept=()):
     out = []
     if lender:
         out.append("Bank or mortgage REIT: free cash flow is left out, as its operating cash flow moves with its loans and trading book.")
     elif any(r["fcf"] is not None and r["fcf"] <= 0 for r in rows):
         out.append("Free cash flow at or below zero: the ratios to it are blank.")
     absent = [name for k, name in (("buybacks", "buybacks"), ("dividends", "dividends"), *(() if lender else (("fcf", "capital expenditure (free cash flow)"),)), ("sbc", "stock-based compensation"), ("shares", "diluted shares")) if all(r[k] is None for r in rows)]
+    if kept:
+        out.append(f"Free cash flow of the business that goes on, without one sold: {', '.join(kept)}.")
     if absent:
         out.append(f"No line for {', '.join(absent)} in the standard statements: blank, which does not mean zero.")
     one = [r for r in rows if r["returned_fcf"] is not None and (r["buybacks"] is None or r["dividends"] is None)]
@@ -78,6 +80,7 @@ def capital_alloc(symbol="AAPL", **_):
     got = F.statement_set(sym, "sec")
     lender = not rules.invested_capital_means_something(R.company_kind(sym))
     st = R.Statements(got)
+    st.use_filings(R._filings(sym, st), None, False)        # free cash flow as in the ratio grid
     cols = R.columns(st, "annual")
     counted = any(C.num(r.get(n)) is not None for r in st.annual["income"] for n in R.LINES["sec"]["income"]["shares"])
     per = R.PerShare(st, R._splits(sym)) if counted else None
@@ -90,7 +93,7 @@ def capital_alloc(symbol="AAPL", **_):
     ccy = got["currency"]
     split = bool(per) and per.restated(cols[-1]["ago"] or cols[-1]["end"])
     return {"results": rows, "currency": ccy, "as_of": rows[0]["period_ending"], "sources": [F.SEC_SRC] + ([C.src("Yahoo Finance", "stock splits", C.YAHOO_URL)] if split else []),
-            "notes": ([R.NO_LTM] if R.no_ltm(st, cols) else []) + notes_of(rows, lender, split),
+            "notes": ([R.NO_LTM] if R.no_ltm(st, cols) else []) + notes_of(rows, lender, split, [] if lender else [c["end"] for c in cols if "fcf_margin" in R.marked(c, st.ebit)]),
             "convention": f"{sym} · SEC EDGAR statements · amounts in millions of {ccy}, shares in millions · buybacks before share issuance · shares: diluted average, "
                           "their change net of shares issued"}
 

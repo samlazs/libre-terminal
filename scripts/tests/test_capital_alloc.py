@@ -15,7 +15,11 @@ from _common import check, check_as_of, done, refused
 import composite as C
 import valuation
 from composite.equity import capital_alloc as K
+from composite.equity import filed_lines
 from composite.equity import financials as F
+
+filed_lines.load = lambda sym: None          # the standard statements alone here; the filings' own lines: test_filed_lines.py
+filed_lines.older = lambda sym, tags: []
 
 M = 1e6
 

@@ -331,8 +331,11 @@ def _sec_rows(sym, tags, instant=False, cache_key=None, point_in_time=False, str
         if not merged and err is not None and (strict or "CIK" in str(err)):
             raise err
         flat = [rec for vers in merged.values() for rec in vers]
+        have = {(r["span"], r["end"]) for r in flat}
+        flat += [r for r in filed_lines.older(sym, tags) if (r["span"] == "instant") == bool(instant) and (r["span"], r["end"]) not in have]
         return sorted(flat, key=lambda r: (r["end"], r["span"], r["filed"]))
-    prefix = "secval8_pit_" if point_in_time else "secval6_"
+    from composite.equity import filed_lines            # imported late: composite imports this module
+    prefix = "secval9_pit_" if point_in_time else "secval7_"
     return C.cached_disk(C.disk_name(prefix, sym + "_" + (cache_key or tags[0])), 12 * 3600, run)
 
 
@@ -438,6 +441,8 @@ def sec_figures(sym, items=None):
                 got["net_income"] = pl_rows
                 out["_pl"] = True
     if "shares" in got:
+        from composite.equity import filed_lines        # imported late: composite imports this module
+        got["shares"] = filed_lines.whole_counts(sym, got["shares"])
         try:
             splits = _splits(sym)                     # a saved list is served (flagged stale) when the fetch fails
         except C.CompositeError as e:
@@ -576,6 +581,19 @@ def _figures(sym, px_ccy, prof=None, items=None, last_px=None):
 
 
 # ---------------------------------------------------------------- views
+def _with_filings(sym, figs, need, start):
+    """figs with debt, cash, operating income and depreciation read out of each filing as a whole (composite.equity.filed_lines), as in the ratio grid: a single tag of the
+    company facts holds a part of the debt or of depreciation at many companies. Unchanged where the filings give none."""
+    from composite.equity import filed_lines            # imported late: composite imports this module
+    try:
+        filed = filed_lines.load(sym)
+    except C.CompositeError as e:
+        C.partial_from(e, "SEC EDGAR filed figures")
+        return figs
+    told = filed.series((start - dt.timedelta(days=MAX_AGE)).isoformat()) if filed else {}
+    return figs | {k: told[k] for k in need if k in told and any(v is not None for _, v, _ in told[k])}
+
+
 def _denom_ok(figs, measure):
     if measure == "pe":
         return bool(figs.get("net_income")), [figs.get("net_income") or []]
@@ -620,7 +638,7 @@ def _nm_warning(measure, cur_day, last_d, as_of, shares_as_of, raw_at_end):
     elif measure == "ev_ebitda":
         oi = as_of["operating_income"].at(last_d) if "operating_income" in as_of else None
         da = as_of["da"].at(last_d) if "da" in as_of else None
-        eb = oi[1] + da[1] if (oi and da) else (as_of["ebitda"].at(last_d)[1] if "ebitda" in as_of and as_of["ebitda"].at(last_d) else None)
+        eb = None if any(p and p[1] is None for p in (oi, da)) else oi[1] + da[1] if (oi and da) else (as_of["ebitda"].at(last_d)[1] if "ebitda" in as_of and as_of["ebitda"].at(last_d) else None)
         if eb is None:
             return f"TTM EBITDA figures stopped after {cur_day} — switch to EV / Sales, P / S or P / B."
         if eb <= 0:
@@ -655,6 +673,8 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
                "ev_sales": ["revenue", "debt", "cash"], "ev_ebitda": ["operating_income", "da", "debt", "cash"]}
     need = list(req_map[measure])
     figs, basis, sources, from_sec = _figures(sym, prof.get("currency"), prof=prof, items=need + ["shares"], last_px=closes[-1][1])
+    if from_sec and measure in ("ev_ebitda", "ev_sales"):
+        figs = _with_filings(sym, figs, need, start)
     if from_sec and _sec_needs_fallback(figs, measure, today, len(closes)):
         try:
             yfigs, ybasis, ysources = _yahoo_pack(sym, prof.get("currency"), prof=prof, last_px=closes[-1][1])
@@ -689,6 +709,8 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
 
     def _has_inputs(day):
         d = _d(day)
+        if any((p := s.at(d)) and p[1] is None for s in as_of_map.values()):        # a filing that leaves the line open
+            return False
         if not sh_as_of.at(d):
             return False
         if measure in ("ev_ebitda", "ev_sales") and not (as_of_map["debt"].at(d) and as_of_map["cash"].at(d)):

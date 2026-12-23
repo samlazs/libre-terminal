@@ -30,7 +30,7 @@ def _figures(year, balance):
     """The names valuation.multiple asks for, from the lines of the grid. No free cash flow when a business sold since is in it and not in revenue."""
     def first(of, *names):
         return next((of[n] for n in names if of.get(n) is not None), None)
-    return {"net_income": first(year, "ni_common", "ni"), "revenue": year.get("revenue"), "operating_income": year.get("ebit"), "da": year.get("da"), "fcf": None if year.get("cash_gone") else year.get("fcf"),
+    return {"net_income": first(year, "ni_common", "ni"), "revenue": year.get("revenue"), "operating_income": year.get("ebit"), "da": year.get("da"), "fcf": None if year.get("cash_gone") and not year.get("cash_clean") else year.get("fcf"),
             "equity": first(balance, "common_equity", "equity"), "debt": balance.get("debt"), "cash": balance.get("cash"),
             "split": year.get("ocf_sold") is not None}      # do the cash flows tell a business sold apart?
 
@@ -70,9 +70,15 @@ def _known(st, on, public):
             continue
         if (on - F._d(end)).days > valuation.MAX_AGE:
             break
-        year = st.year(end)
+        year, balance = st.year(end), st.balance(end)
         if year.get("revenue") is not None or year.get("ni") is not None:
-            return end, _figures(year, st.balance(end))
+            figures = _figures(year, balance) | {"leased": bool(balance.get("leased"))}
+            told = st.filed.as_known(on.isoformat(), end, st.ebit) if getattr(st, "filed", None) else None
+            if told:            # the filings out by that day make the twelve months up on one footing
+                if told["operating_income"] is None and st.ebit == "operating_income" and Restated._same(told["revenue"], figures["revenue"]):
+                    told["operating_income"] = figures["operating_income"]
+                figures |= told | {"told": True}
+            return end, figures
     return None, {}
 
 
@@ -295,7 +301,7 @@ class Restated:
         still earns in the quarter after, as one held for sale does: that one is in the price."""
         after = next((e for e in self.st.ends if e > end), None)
         first, public = (min((rows[0][0] for (_, e), rows in self.filed.items() if e == x), default=None) for x in (after, end))
-        if not self.known or first is None or after > on.isoformat():
+        if not self.known or first is None or after > on.isoformat() or (getattr(self.st, "filed", None) and self.st.filed.held(after)):       # held for sale that day: not gone yet, and in the price
             return None
         began = self.starts[self._footing(first) - 1] if self._footing(first) else None
         beside = [(k, *([(d, v) for d, v in rows if part(d)] for part in (lambda d: d < first, lambda d: d == first))) for k, rows in self.filed.items()
@@ -315,8 +321,13 @@ class Restated:
         import valuation
         if self.silent and not (on >= C._today() and end in self.st.years):
             self.unsure.append(on.isoformat())
-            return {**figures, "revenue": None, "operating_income": None, "da": None, "fcf": None}
+            return {**figures, "revenue": None, "operating_income": None, "da": None, "fcf": None, "mixed": True}
         if not self.known or figures.get("revenue") is None:
+            return figures
+        if figures.get("told"):
+            if on < C._today() and self.leaves(on, end):
+                self.blank.append(end)
+                return {**figures, "revenue": None, "operating_income": None, "da": None, "fcf": None, "mixed": True}
             return figures
         point, grid, day = self.told.at(on), self.twelve(end), on.isoformat()
         if on < C._today() and point and point[0] == end and not self._same(point[1], figures["revenue"]):
@@ -335,7 +346,7 @@ class Restated:
             grid = set()
         if grid == set() or (on < C._today() and self.leaves(on, end)):
             self.blank.append(end)
-            return {**figures, "revenue": None, "operating_income": None, "da": None, "fcf": None}
+            return {**figures, "revenue": None, "operating_income": None, "da": None, "fcf": None, "mixed": True}
         return self._apart(figures, end)
 
     def earns(self, gone, end):
@@ -349,7 +360,7 @@ class Restated:
     def _apart(self, figures, end):
         """Without the cash flows of twelve months of which a quarter was stated again: the price can be of after the sale even when none of them is."""
         again = self.lighter("annual", end) or any(self.lighter("quarter", e) for e in self.st.quarters["income"] if 0 <= (F._d(end) - F._d(e)).days < 300)
-        return {**figures, "da": None, "fcf": None} if again and not figures.get("split") else figures
+        return {**figures, "da": None, "fcf": None, "cash_mixed": True} if again and not figures.get("split") else figures
 
     def notes(self):
         def days(ends):
@@ -408,6 +419,46 @@ def _shares(sym, st, splits, prof, price_ccy, last):
     return pts, rows, filed, sources, scale
 
 
+LEASED = "Debt with finance leases: the filings here do not give it without them on every day shown."
+EBIT = {"ebit": "On profit before tax + interest expense: the company states no operating income.",
+        "ebit_net": "On profit before tax and net interest: the company states neither operating income nor interest expense."}
+MIXED = "A filing around then states some periods again, as after a business is sold or spun off, and others not: the two do not add up to twelve months of one company."
+NEEDS = {"pe": (("net_income", "net income"),), "ev_ebitda": (("debt", "debt"), ("cash", "cash"), ("operating_income", "operating income"), ("da", "all depreciation and amortization")),
+         "ev_sales": (("debt", "debt"), ("cash", "cash"), ("revenue", "revenue")), "pb": (("equity", "equity"),), "ps": (("revenue", "revenue"),), "fcf_yield": (("fcf", "operating cash flow and capital expenditure"),)}
+
+
+def reasons(day, last, end, count, cap, figures, parted, unlike, earned):
+    """{measure: why it is blank on that day}, in plain words, for each measure that lacks something."""
+    if last is None:
+        whole = f"No closing price on {day}: the share was not quoted yet, or the source does not go back that far."
+    elif not end:
+        whole = f"No twelve months of figures were public by {day}."
+    elif parted:
+        whole = f"A business was spun off by {day} that the figures public that day still have: the price is without it."
+    elif unlike:
+        whole = "A business was spun off since, which the closes of before are adjusted for and the share counts are not."
+    elif cap is None:
+        whole = f"The filings public by {day} give no share count." if count is None else f"No exchange rate for {day}."
+    else:
+        whole = None
+    out = {}
+    for m, lines in NEEDS.items():
+        lack = [name for k, name in lines if figures.get(k) is None]
+        if whole:
+            out[m] = whole
+        elif m == "pe" and earned:
+            out[m] = "Net income of the twelve months still has that of a business spun off in them."
+        elif lack and figures.get("held") and m not in ("pe", "pb"):
+            out[m] = "A business held for sale was still the company's that day, so it is in the price, and the figures public by then leave it out."
+        elif lack and figures.get("mixed") and m not in ("pe", "pb"):
+            out[m] = MIXED
+        elif lack and figures.get("cash_mixed"):
+            out[m] = "Cash flow and depreciation of the twelve months still have a business sold or spun off that revenue leaves out."
+        elif lack:
+            out[m] = f"The filings public by {day} do not give, or leave open: {', '.join(lack)}."
+    return out
+
+
 def snapshots(sym, st, currency, ends, splits, prof, restated):
     """{"cells": [{measure: number, None or NM}], "days": [{"price_date", "close", "figures_to"}], "price_currency", "scale", "why", "notes", "sources"}: first the
     latest close, then one for each day in `ends`. why: the reason when no share count can be used, the cells are blank then and the price is for
@@ -435,7 +486,8 @@ def snapshots(sym, st, currency, ends, splits, prof, restated):
     # Yahoo's balances count from the day their statements do; the SEC's share counts carry their own dates
     shares = valuation.AsOf(pts if st.provider == "sec" else [(e, n, public(e)) for e, n, _ in pts])
     gone, parted, unlike, earned = spun_off(splits, counts) if st.provider == "sec" else restated.gone, [], [], []
-    cells, days = [], []
+    held = []
+    cells, days, whys, marks = [], [], [], []
     for on in [today, *(F._d(e) for e in ends)]:
         last = _close(closes, on.isoformat())
         end, figures = _known(st, on, public)
@@ -449,15 +501,20 @@ def snapshots(sym, st, currency, ends, splits, prof, restated):
             cap = None
         elif end and cap is not None:
             figures = restated.at(on, end, figures)
+            if getattr(st, "filed", None) and st.filed.held_out(end, cap) and not figures.get("mixed"):
+                held.append(on.isoformat())
+                figures |= {"revenue": None, "operating_income": None, "da": None, "fcf": None, "held": True}
             if any(d <= on.isoformat() and restated.earns(d, end) for d in gone):
                 earned.append(on.isoformat())
                 figures["net_income"] = None
+        whys.append(reasons(on.isoformat(), last, end, count, cap, figures, on.isoformat() in parted, on.isoformat() in unlike, on.isoformat() in earned))
+        marks.append({m: t for t, on_, names in ((LEASED, figures.get("leased"), ("ev_ebitda", "ev_sales")), (EBIT.get(st.ebit), st.ebit in EBIT, ("ev_ebitda",))) if on_ for m in names})
         got = {m: None if cap is None else valuation.multiple(m, cap, figures.get) for m in MEASURES}
         cells.append({m: valuation.NM if m.startswith("ev_") and isinstance(v, float) and v < 0 else v for m, v in got.items()})       # more net cash than market value
         ev = None if None in (cap, figures.get("debt"), figures.get("cash")) else cap + figures["debt"] - figures["cash"]
         days.append({"price_date": last and last[0], "close": last and last[1], "figures_to": end, "ev": ev, "price_rate": unit * rate if rate else None})
     if why:
-        return {"cells": cells, "days": days, "price_currency": quoted, "scale": scale, "why": why, "notes": [], "sources": [valuation.YAHOO_SRC, *([fx.source] if fx else [])]}
+        return {"cells": cells, "days": days, "price_currency": quoted, "scale": scale, "why": why, "whys": whys, "marks": marks, "notes": [], "sources": [valuation.YAHOO_SRC, *([fx.source] if fx else [])]}
     how = "the day each was filed" if st.provider == "sec" else f"{valuation.YAHOO_LAG} days after the period, as Yahoo Finance names no filing date; years stated again since are shown as they are now"
     notes = [f"Valuation: first column at the latest close ({days[0]['price_date'] or 'none'}) over the latest twelve months. Period columns at the close of their last day over the twelve months and balance "
              f"public by then (from {how}), so not over the period's own figures, which came out later."]
@@ -470,12 +527,14 @@ def snapshots(sym, st, currency, ends, splits, prof, restated):
         notes.append(f"No multiples at {', '.join(parted)}: a business was spun off by then that the figures public that day still have.")
     if earned:
         notes.append(f"No P/E at {', '.join(earned)}: net income of the twelve months still has that of a business spun off in them.")
+    if held:
+        notes.append(f"EV multiples, P/S and free cash flow yield at {', '.join(held)} are left blank: a business held for sale is in the price and no longer in revenue.")
     if unlike:
         notes.append(f"No multiples at {', '.join(unlike)}: a business was spun off since, which Yahoo Finance's closes of before are adjusted for and its share counts are not.")
     late = [d["price_date"] for d, c, on in zip(days, cells, [today.isoformat(), *ends]) if on not in (*parted, *unlike) and d["price_rate"] and d["figures_to"] and all(v is None for v in c.values())]
     if late:
         notes.append(f"No multiples at {', '.join(late)}: the filings public by then give no share count.")
-    return {"cells": cells, "days": days, "price_currency": quoted, "scale": scale, "why": None, "notes": notes,
+    return {"cells": cells, "days": days, "price_currency": quoted, "scale": scale, "why": None, "whys": whys, "marks": marks, "notes": notes,
             "sources": C.uniq_sources([valuation.YAHOO_SRC, *sources, *([fx.source] if fx else [])])}
 
 

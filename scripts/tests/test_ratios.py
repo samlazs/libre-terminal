@@ -22,12 +22,15 @@ from _common import check, done
 import composite as C
 import valuation
 from _fixtures import no_retry_delays, serve
+from composite.equity import filed_lines
 from composite.equity import financials as F
 from composite.equity import ratio_rules as RULES
 from composite.equity import ratios as R
 
 TODAY = dt.date(2026, 12, 22)
 M = 1e6
+filed_lines.load = lambda sym: None          # the standard statements alone here; the filings' own lines: test_filed_lines.py
+filed_lines.older = lambda sym, tags: []
 
 
 def near(a, b, tol=1e-3):
@@ -218,7 +221,7 @@ for k, v in want.items():
     check(near(cells(out, k)[0], v, 2e-3), f"AAPL {k} {v} by hand ({cells(out, k)[0]})")
 check(cells(out, "roic")[1] is None and cells(out, "roe")[1] is None and cells(out, "revenue_yoy")[1] is None and near(cells(out, "debt_equity")[1], 1.3380), "the oldest year has no year before: no growth and no average, its leverage stays")
 check(cells(out, "interest_coverage") == [None, None] and cells(out, "book_share") == [None, None], "interest and shares outstanding not in the statements: blank")
-check(not {"interest_coverage", "book_share"} & {r["key"] for r in out["rows"]} and any("Interest coverage, Book value / share" in n for n in out["notes"]) and "nii_yoy" not in {r["key"] for r in out["rows"]},
+check(not {"interest_coverage", "book_share"} & {r["key"] for r in out["rows"]} and any("Interest coverage: The statements do not give, or leave open: interest expense. Book value / share: " in n for n in out["notes"]) and "nii_yoy" not in {r["key"] for r in out["rows"]},
       f"rows without a figure are left out and named ({out['notes']})")
 check(set(asked) == {(s, "sec", p) for s in F.STATEMENTS for p in ("annual", "quarterly")}, "one source asked")
 

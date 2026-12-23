@@ -15,11 +15,15 @@ from _common import check, check_as_of, covered, done, refused
 
 import composite as C
 import valuation as V
+from composite.equity import filed_lines
 from composite.equity import financials as F
 from composite.equity import ratio_valuation as W
 from composite.equity import ratios as R
 from composite.core import contract as K
 from composite.equity import statement_fx
+
+filed_lines.load = lambda sym: None          # the standard statements alone here; the filings' own lines: test_filed_lines.py
+filed_lines.older = lambda sym, tags: []
 
 TODAY = dt.date(2026, 12, 22)
 M = 1e6
@@ -330,7 +334,7 @@ r.st = R.Statements(apart)
 check([r.lighter("annual", e) for e in ("2026-03-31", "2026-06-30", "2026-09-30")] == [True, True, False], "a quarter whose profit has the business sold: so do its cash flows, for as long as it is one of the four")
 r = told({Q25[2]: 28.0}, [(Q25[2], "2026-11-04", 25.0)])
 r.st = R.Statements(apart)
-check(r._apart({"fcf": 1.0, "da": 1.0}, "2026-03-31") == {"fcf": None, "da": None} and r._apart({"fcf": 1.0, "da": 1.0, "split": True}, "2026-03-31")["fcf"] == 1.0, "a price can be of after the sale all the same")
+check(r._apart({"fcf": 1.0, "da": 1.0}, "2026-03-31") == {"fcf": None, "da": None, "cash_mixed": True} and r._apart({"fcf": 1.0, "da": 1.0, "split": True}, "2026-03-31")["fcf"] == 1.0, "a price can be of after the sale all the same")
 check(not r.lighter("annual", "2026-03-31") and r.lighter("quarter", Q25[2]), "the line came with the quarter as stated again: the fiscal year has the business in all of it")
 
 # spun off in June 2026: the quarter to September first filed after it, the one it is set against before it and never given again (another fiscal calendar)
