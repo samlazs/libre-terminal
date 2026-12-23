@@ -122,7 +122,7 @@ def filed(sym, subj):
     A Canadian issuer's releases that name it (TMX lists market round-ups under a company too)."""
     base, suf = news._split_symbol(sym)
     if suf or news.OTHER_EXCHANGE.search(base):
-        return [it for it in news._tmx_releases(base) if subj.match(it["title"], "tmx")[0]] if news.HOME.get(suf, ("",))[0] == "ca" else []
+        return [it for it in news._tmx_releases(base) if subj.match(it["title"], "tmx")[0] >= 2] if news.HOME.get(suf, ("",))[0] == "ca" else []
 
     def run():
         cik = sec_events.cik_for(base)

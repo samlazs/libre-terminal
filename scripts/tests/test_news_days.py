@@ -114,6 +114,9 @@ with patch.object(C, "_ohlc", return_value=bars[:-1]) as ohlc, patch.object(C, "
 # ---- a Canadian issuer's releases: TMX files market round-ups under it too
 rows = [{"title": t, "date": "2026-12-21T09:00:00-05:00", "url": f"https://x.test/{len(t)}"} for t in ("RBC announces change to prime rate", "Royal Bank of Canada declares dividends: Black Friday deals", "Stocks Surge Into Year End as Volatility Gauges Tumble")]
 bank = news.equity_subject("RY.TO", {"name": "Royal Bank of Canada"})
+oil = news.equity_subject("CNQ.TO", {"name": "Canadian Natural Resources Limited", "sector": "Energy"})
+with patch.object(news, "_tmx_releases", return_value=news.release_items([{"title": "At 13.99 Million Barrels a Day, U.S. Crude Output Edged Up in September", "date": "2026-12-02T09:00:00-05:00", "url": "https://x.test/o"}])):
+    check(oil.match("U.S. Crude Output Edged Up", "tmx")[0] == 1 and D.filed("CNQ.TO", oil) == [], "a story about what drives the sector is no release of the company")
 with patch.object(news, "_tmx_releases", return_value=news.release_items(rows)):
     kept = D.filed("RY.TO", bank)
 check([it["title"] for it in kept] == [r["title"] for r in rows[:2]], f"only releases that name the company: {[it['title'] for it in kept]}")

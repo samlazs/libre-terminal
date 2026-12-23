@@ -26,7 +26,7 @@ NAMED = [
     ("Clean Energy Fuels Announces New Station Deals", ["CLNE"]), ("Energy Fuels raises output", ["UUUU"]),      # the longer name is the one meant
     ("Intel shares jump", ["INTC"]), ("Block shares fall", ["XYZ"]), ("Visa profit rises", ["V"]), ("Freeport cuts copper guidance", ["FCX"]),
     ("Visa stock rises", ["V"]), ("Block stock falls after earnings", ["XYZ"]), ("Intel Chairman Yeary to Step Down", ["INTC"]), ("Trump says U.S. Intel stake is worth $50 billion", ["INTC"]),
-    ("Critical Metals Corp. shares surge", ["CRML"]), ("Critical Metals stock doubles", ["CRML"]), ("Intel Chief Executive Lip-Bu Tan speaks", ["INTC"]), ("Freeport-McMoRan cuts guidance", ["FCX"]),
+    ("Critical Metals Corp. shares surge", ["CRML"]), ("Critical Metals stock doubles", ["CRML"]), ("Why Critical Metals stock doubled", ["CRML"]), ("Miners: Critical Metals shares jump", ["CRML"]), ("Visa cuts 1,400 jobs", ["V"]), ("Intel Chief Executive Lip-Bu Tan speaks", ["INTC"]), ("Freeport-McMoRan cuts guidance", ["FCX"]),
     ("Shell to Exit Silicon Ranch", ["SHEL"]), ("BP, Gabon Sign Preliminary Deal", ["BP"]),
 ]
 for title, want in NAMED:
@@ -36,7 +36,7 @@ NOBODY = ["Trump says tariffs stay", "On Wednesday, stocks climb", "Nasdaq slips
           "Apple pie recipe", "US visa rules tighten", "Inflation target missed again", "Roadblock at the border: block by block", "Doug Ford to meet Carney", "Michelin stars for Lyon",
           "Principal Figures of Financial Institutions (Nov.)", "How W. P. Carey scholarship reaches decision-makers", "ADP payrolls rise by 40,000", "S&P Global PMI falls to 49", "Lloyds Metals signs term sheet",
           "FERC authorizes Freeport LNG to raise output", "Warner plans AI focus as Senate Intel Committee chair", "House Intel Chair Seeks Briefing", "Iceland Eyes Greenland's Critical Metals", "H-1B Visa Workers Face New Fee",
-          "Intel Chief Gabbard Testifies", "US Intel Shows Troop Moves", "US Raises Visa Bond Requirement", "Freeport, Texas chemical fire kills two", "Democrats Block Dividend Tax", "Judge to Block Sales of Seized Oil", "Court Could Block Stock Sale", "Fuel shell companies fined", "intel agencies warn", "hub group of cities meets", "GEVO", "Pimco Dynamic Income Fund pays", "3M Treasury yield falls", "CEO (CEO) named", ""]
+          "Intel Chief Gabbard Testifies", "Core Critical Metals Corp. Announces Drilling", "US Critical Metals Corp. Completes Survey", "GOP Intel chair Burr under fire", "Intel Chairman Adam Schiff: no deal", "Arrivals Tumble After Visa Cuts", "U.S. Visa Cuts Spark Questions", "US Intel Shows Troop Moves", "US Raises Visa Bond Requirement", "Freeport, Texas chemical fire kills two", "Democrats Block Dividend Tax", "Judge to Block Sales of Seized Oil", "Court Could Block Stock Sale", "Fuel shell companies fined", "intel agencies warn", "hub group of cities meets", "GEVO", "Pimco Dynamic Income Fund pays", "3M Treasury yield falls", "CEO (CEO) named", ""]
 for title in NOBODY:
     check(N.named(title) == [], f"{title!r} names nobody, got {N.named(title)}")
 
