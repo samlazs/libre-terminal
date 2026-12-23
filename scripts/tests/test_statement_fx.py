@@ -63,8 +63,6 @@ CCY = {"SAP.DE": "EUR", "7203.T": "JPY", "TSM": "TWD", "LADA.ME": "RUB"}
 def backend(url):
     u = urllib.parse.urlparse(url)
     q = dict(urllib.parse.parse_qsl(u.query))
-    if u.path.endswith("/metrics"):
-        return {"results": [{"symbol": q["symbol"], "currency": CCY.get(q["symbol"])}]}
     got = DATA.get((u.path.rsplit("/", 1)[-1], q["symbol"], q["period"]))
     return {"results": got} if got is not None else "http404"
 
@@ -76,7 +74,7 @@ def run(symbol, statement="income", ecb=None, yahoo=None, **kw):
         for f in [*C.CACHE_DIR.glob("fin_*.json"), *C.CACHE_DIR.glob("ecb_fx*.json")]:
             f.unlink()
     with no_retry_delays(), serve({r"/equity/fundamental/": backend, r"eurofxref-hist\.zip": ecb_zip() if ecb is None else ecb}) as rec, \
-            patch.object(C, "history", yahoo or (lambda syms, start: {s: [] for s in syms})):
+            patch.object(F, "yahoo_currencies", lambda sym: {"": CCY[sym]} if sym in CCY else {}), patch.object(C, "history", yahoo or (lambda syms, start: {s: [] for s in syms})):
         out = C.dispatch("financials", {"symbol": symbol, "statement": statement, "source": "yfinance" if symbol == "TSM" else "auto", **kw})
     return out, rec
 
