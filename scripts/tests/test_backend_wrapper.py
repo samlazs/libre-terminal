@@ -886,6 +886,39 @@ with tempfile.TemporaryDirectory() as td_w8:
         check(cs4 == ["stale"] and len(sn4) == 1 and "OECD not answering" in sn4[0] and r4 == [{"country": "DEU", "call": 2}],
               "W8: failed forced refresh serves saved copy with stale note")
         check(r5 == [] and r6 == [] and oecd_calls[0] == 5, "W8: OECD attempts=1 (no retry on failure) and empty answers are never cached")
+
+        # OECD answers 200 with part of a series now and then: such a copy is asked again after an hour, a full one is not
+        def _calls_for_two_hour_old_copy(module, first_date, start="2010-01-01"):
+            calls = [0]
+
+            class _Dated(Fetcher):
+                @staticmethod
+                def transform_query(params, **kwargs):
+                    return dict(params)
+
+                @staticmethod
+                async def aextract_data(query, credentials=None, **kwargs):
+                    calls[0] += 1
+                    return [types.SimpleNamespace(date=d) for d in ("2026-11-01", first_date)]
+
+                @staticmethod
+                def transform_data(query, data, **kwargs):
+                    return data
+
+            _Dated.__module__, _Dated.__qualname__ = module, f"_Dated{first_date}"
+            params = {"country": "USA", **({"start_date": start} if start else {})}
+            asyncio.run(_Dated.fetch_data(params))
+            asyncio.run(_Dated.fetch_data(params))          # fresh: always from the disk
+            fresh = calls[0]
+            for f in Path(td_w8).rglob("*.pkl.gz"):
+                os.utime(f, (_time.time() - 7200,) * 2)
+            asyncio.run(_Dated.fetch_data(params))
+            return fresh, calls[0]
+
+        check(_calls_for_two_hour_old_copy("openbb_oecd.models.a", "2025-11-01") == (1, 2), "a short OECD answer is asked again after an hour")
+        check(_calls_for_two_hour_old_copy("openbb_oecd.models.b", "2010-01-01") == (1, 1), "a full OECD answer is kept half a day")
+        check(_calls_for_two_hour_old_copy("openbb_oecd.models.c", "2025-11-01", None) == (1, 1), "no start date asked: nothing to call short")
+        check(_calls_for_two_hour_old_copy("openbb_imf.models.d", "2025-11-01") == (1, 1), "other sources keep their own time")
     finally:
         Fetcher.fetch_data = orig_fetch_data
         rb.BACKEND_CACHE = orig_backend_cache

@@ -392,6 +392,26 @@ def _is_cacheable_result(value) -> bool:
     return True
 
 
+SHORT_ANSWER_TTL = 3600
+
+
+def _short_oecd_answer(prov: str, params, value) -> bool:
+    """OECD now and then answers 200 with only part of a series (13 months of 16 years, complete minutes later). Nothing in the
+    answer tells it from a series that is short by nature, so one that starts over a year after the date asked is kept an hour,
+    not half a day."""
+    from datetime import date as _date
+
+    asked = params.get("start_date") if prov == "openbb_oecd" and isinstance(params, dict) else None
+    rows = value.result if hasattr(value, "result") and hasattr(value, "metadata") else value
+    if not asked or not isinstance(rows, list):
+        return False
+    try:
+        first = min(str(r.date)[:10] for r in rows if getattr(r, "date", None))
+        return (_date.fromisoformat(first) - _date.fromisoformat(str(asked)[:10])).days > 366
+    except ValueError:      # no dated row, or a date that is not one
+        return False
+
+
 def install_fetch_cache(applied: list):
     import asyncio
     import gzip
@@ -445,6 +465,8 @@ def install_fetch_cache(applied: list):
         key = hashlib.sha1(f"{cls.__module__}.{cls.__qualname__}{'@' + rev if rev else ''}|{ident}".encode()).hexdigest()[:24]
         p = path_for(key, prov)
         t, saved = await asyncio.to_thread(read, p)
+        if saved is not None and _short_oecd_answer(prov, params, saved):
+            ttl = min(ttl, SHORT_ANSWER_TTL)
         force = bool(FORCE_REFRESH.get())
         cache_status = CACHE_STATUS.get()
         if not force and saved is not None and time.time() - t < ttl:
