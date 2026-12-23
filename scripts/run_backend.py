@@ -4698,12 +4698,11 @@ class MissingSessions:
         indicators = {**data["indicators"], "quote": [{**quote, **fields}]}
         if adjusted:
             indicators["adjclose"] = [{"adjclose": adjusted}]
-        import datetime as dt
         from zoneinfo import ZoneInfo
 
         tz = ZoneInfo(data["meta"]["exchangeTimezoneName"])
         with self.lock:
-            self.filled[data["meta"]["symbol"].upper()] = {dt.datetime.fromtimestamp(data["timestamp"][i], tz).date().isoformat() for i in flat}
+            self.filled[data["meta"]["symbol"].upper()] = {day_close.date_of(data["timestamp"][i], tz).isoformat() for i in flat}
         return {**data, "indicators": indicators}
 
     def tidy(self, frame, symbols, asks):

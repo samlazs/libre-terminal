@@ -60,6 +60,10 @@ check(flat and flat.limit == 0 and D.agrees(flat, FIX["hourly"]["DWAW"]) and not
 fund = asked("VTSAX")
 check(list(fund[0].values()) == [174.84] and chart("VTSAX")["timestamp"][next(iter(fund[0]))] == chart("VTSAX")["timestamp"][-2] and fund[1] is None, "a fund's value published on the morning of the 23rd is that of the 22nd")
 
+since_1927 = chart("^GSPC")
+since_1927["timestamp"] = [-1325583000, *since_1927["timestamp"][1:]]
+check(D.put_back(since_1927)[1].close == 7318.07, "a chart that starts in 1927 (Windows cannot convert its first days)")
+
 # holidays: Yahoo sends an empty bar for some (^VIX on 2026-01-19), the quote then counts from the close before
 hol = chart("NVDA")
 hol["meta"].update(regularMarketPrice=138.981, regularMarketChangePercent=(138.981 / 141.44 - 1) * 100, fulldayChange=138.981 - 141.44, fulldayPrice=138.981)

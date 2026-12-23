@@ -9,6 +9,7 @@ On an ex-dividend day every previous close Yahoo gives is reduced by the dividen
 2026-12-23: NVDS 24.17 for a close of 26.64). So a close is put back only when Yahoo's hourly prices of that same day agree with
 it (agrees); otherwise the day stays empty and the change over it is not shown. A close Yahoo sends later replaces it."""
 
+import contextlib
 import datetime as dt
 import json
 import math
@@ -42,6 +43,14 @@ def _num(v):
 def _pos(v):
     v = _num(v)
     return v if v is not None and v > 0 else None
+
+
+_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+
+
+def date_of(stamp, tz):
+    """The day of a Unix time in a zone. Windows' own conversion refuses times before 1970 (^GSPC's bars start in 1927)."""
+    return (_EPOCH + dt.timedelta(seconds=int(stamp))).astimezone(tz).date()
 
 
 def zone(symbol):
@@ -138,8 +147,9 @@ class Kept:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 tmp.write_text(json.dumps(data), encoding="utf-8")
                 os.replace(tmp, self.path)
-            except OSError:
-                tmp.unlink(missing_ok=True)
+            except OSError:                       # it stays known until the restart, and is asked for again after it
+                with contextlib.suppress(OSError):
+                    tmp.unlink(missing_ok=True)
 
 
 class Ask(NamedTuple):
@@ -158,7 +168,7 @@ def _limit(chart, kind, close, dates, tz):
     When a payer's next dividend is due, less than half of it; without a year of history to tell a payer, hardly at all."""
     if kind not in ("EQUITY", "ETF"):
         return 0.01 * close
-    paid = sorted((dt.datetime.fromtimestamp(int(d["date"]), tz).date(), float(d["amount"])) for d in ((chart.get("events") or {}).get("dividends") or {}).values()
+    paid = sorted((date_of(d["date"], tz), float(d["amount"])) for d in ((chart.get("events") or {}).get("dividends") or {}).values()
                   if _num(d.get("date")) and _pos(d.get("amount")))
     if paid:
         gaps = sorted((b[0] - a[0]).days for a, b in zip(paid, paid[1:], strict=False))
@@ -192,17 +202,19 @@ def put_back(chart, kept=None):
         tz = ZoneInfo(name)
     except Exception:  # noqa: BLE001 - without the zone no bar has a day
         return nothing
-    dates = [dt.datetime.fromtimestamp(t, tz).date() for t in stamps]
+    known = kept.of(symbol) if kept else {}
+    if not known and all(_pos(c) for c in closes):
+        return nothing                            # nothing is missing, the usual case
+    dates = [date_of(t, tz) for t in stamps]
     days = [d.isoformat() for d in dates]
     have = {days[i]: _pos(closes[i]) for i in range(len(days)) if _pos(closes[i])}
     weekends = any(dt.date.fromisoformat(d).weekday() > 4 for d in have)          # Riyadh and others trade on Sundays
     empty = {days[i]: i for i in range(len(days)) if days[i] not in have and (weekends or dates[i].weekday() < 5)}
-    known = kept.of(symbol) if kept else {}
     if any(d in have for d in known):
         kept.set(symbol, {d: v for d, v in known.items() if d not in have})       # Yahoo has sent the real close
     if not empty or not have:
         return nothing
-    splits = [dt.datetime.fromtimestamp(int(s["date"]), tz).date().isoformat() for s in ((chart.get("events") or {}).get("splits") or {}).values() if _num(s.get("date"))]
+    splits = [date_of(s["date"], tz).isoformat() for s in ((chart.get("events") or {}).get("splits") or {}).values() if _num(s.get("date"))]
     out, ask = {d: v for d, v in known.items() if d in empty and not any(d < s for s in splits)}, None
     q = quoted(meta)
     if q:
@@ -230,7 +242,7 @@ def agrees(ask, answer):
     """Whether the hourly prices of the day (spark, 5 days) show that it traded and closed where the quote says."""
     q, tz = answer if isinstance(answer, dict) else {}, ZoneInfo(ask.zone)
     traded = [v for t, v in zip(q.get("timestamp") or [], q.get("close") or [], strict=False)
-              if _pos(v) and dt.datetime.fromtimestamp(t, tz).date().isoformat() == ask.day]
+              if _pos(v) and date_of(t, tz).isoformat() == ask.day]
     if not traded:
         return False
     off = abs(traded[-1] - ask.close)

@@ -100,7 +100,7 @@ r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
 line = next((ln for ln in reversed((r.stdout or "").splitlines()) if ln.startswith("{")), None)
 res = json.loads(line) if line else {}
 check(res.get("n") == 76 and res.get("failed") == [], f"all 76 patches apply on .venv-v5 ({res}; {(r.stderr or '')[-300:]})")
-check(res.get("applied") == 78, f"78 applied lines ({res.get('applied')})")
+check(res.get("applied") == 79, f"79 applied lines ({res.get('applied')})")
 check(res.get("unverified") == [], f"no patch is unverified on .venv-v5 ({res.get('unverified')})")
 
 done("test_patch_registry")
