@@ -842,7 +842,7 @@
         // the source's own tables: a bill, a member and a law open from their name as well as from their code, and codes read as people write them
         var law = (c.field === "title" || c.field === "law_id") && row.law_id, bill = !law && (c.field === "bill_id" || c.field === "title" || c.field === "amended_bill") && (row.bill_id || (row.amended_bill && T.billId((row.congress || "") + "-" + row.amended_bill)));
         var opens = law ? ["law_id", row.law_id] : bill ? ["bill_id", bill] : c.field === "name" && row.bioguide_id ? ["bioguide_id", row.bioguide_id] :
-          c.field === "amendment_id" ? ["amendment_id", v] : null;
+          c.field === "amendment_id" ? ["amendment_id", v] : c.field === "title" && row.package_id ? ["package_id", row.package_id] : null;
         if (opens) {
           var words = c.field === "title" || c.field === "name" ? String(v) : T.idLabel(opens[0], opens[1]);
           td.className = cls + " click"; td.textContent = words.length > 160 ? words.slice(0, 160) + "…" : words; td.title = words;

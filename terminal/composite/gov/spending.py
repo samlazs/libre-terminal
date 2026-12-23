@@ -43,7 +43,7 @@ NEW_ROWS, TOP_ROWS, LISTED_UNITS = 40, 100, 60
 LOOKUP_S = 8                                         # seconds a list waits for its listed companies and ceilings; the rest follows with the next answer
 OWNER_UNITS = 10
 OWNER_YEARS = "A record keeps the owner it named at the time. What a unit received under an earlier owner, or under another record of the same owner, is not counted here."
-_pool = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-spending")
+_pool = C.cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="gov-spending")
 _RECIPIENT = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[RCP]$")
 _AWARD = re.compile(r"^(?:CONT|ASST)_[A-Z]+_[A-Za-z0-9 ._()/&+,:#-]{1,200}$")
 
@@ -54,8 +54,9 @@ def _bad(msg):
 
 # ---------------------------------------------------------------- the source
 def post(path, body):
+    """A question and its answer, kept on disk: the lists stand at once after a restart, and through a failure of the site with their age."""
     data = json.dumps(body, sort_keys=True).encode()
-    return C.cache(("usaspending", path, data), ANSWER_TTL, lambda: _object(C.fetch(API + path, provider="usaspending", parse="json", data=data, headers={"Content-Type": "application/json"})))
+    return C.cache(("usaspending", path, data), ANSWER_TTL, lambda: _object(C.fetch(API + path, provider="usaspending", parse="json", data=data, headers={"Content-Type": "application/json"})), disk=True)
 
 
 def get(path):
@@ -628,17 +629,21 @@ def _newest():
         "fields": ["Award ID", "Recipient Name", "recipient_id", "Award Amount", "Description", "Awarding Agency", "Awarding Sub Agency", "Base Obligation Date", "NAICS"]}).get("results") or []
 
 
+def _award_label(number, amount, about):
+    about = words(about)
+    return " · ".join(x for x in (money(C.num(amount)), short(about, 44) if about else "", str(number or "")) if x)
+
+
 def spending_award_choices(award_id="", recipient_id="", **_):
     """The awards of the recipient picked, else the newest large ones: the award picked is always among them."""
-    name = lambda n, amount, about: " · ".join(x for x in (money(amount), short(about, 44) if about else "", str(n or "")) if x)  # noqa: E731
     if str(recipient_id or "").strip():
-        rows = [{"label": name(r["award"], r["obligated"], r["about"]), "value": r["award_id"], "extra": r["about"]} for kind in KINDS for r in spending_recipient_awards(recipient_id, kind)["results"]]
+        rows = [{"label": _award_label(r["award"], r["obligated"], r["about"]), "value": r["award_id"], "extra": r["about"]} for kind in KINDS for r in spending_recipient_awards(recipient_id, kind)["results"]]
     else:
-        rows = [{"label": name(tidy(r.get("Recipient Name")), C.num(r.get("Award Amount")), words(r.get("Description"))), "value": r["generated_internal_id"], "extra": words(r.get("Description"))} for r in _newest()]
+        rows = [{"label": _award_label(tidy(r.get("Recipient Name")), r.get("Award Amount"), r.get("Description")), "value": r["generated_internal_id"], "extra": words(r.get("Description"))} for r in _newest()]
     if str(award_id or "").strip() and all(r["value"] != award_id for r in rows):
         try:
             a = award(award_id)
-            rows.insert(0, {"label": name(a.get("piid") or a.get("fain") or a.get("uri"), C.num(a.get("total_obligation")), words(a.get("description"))), "value": award_id})
+            rows.insert(0, {"label": _award_label(a.get("piid") or a.get("fain") or a.get("uri"), a.get("total_obligation"), a.get("description")), "value": award_id})
         except C.CompositeError as e:
             C.partial_from(e, "the name of the award picked")
     return {"results": rows, "sources": [SRC], "as_of": updated()}
@@ -652,7 +657,8 @@ def spending_start(**_):
         except C.CompositeError:
             return False
     first = next((r for r in _newest()[:8] if opens(r)), None) or {}
-    return {"results": [], "award_id": first.get("generated_internal_id"), "recipient_id": first.get("recipient_id"), "sources": [SRC], "as_of_na": "The choices the pickers open on, not dated data."}
+    named = {"recipient_id": short(tidy(first.get("Recipient Name")) or "", 60), "award_id": _award_label(first.get("Award ID"), first.get("Award Amount"), first.get("Description"))} if first else {}
+    return {"results": [], "award_id": first.get("generated_internal_id"), "recipient_id": first.get("recipient_id"), "labels": named, "sources": [SRC], "as_of_na": "The choices the pickers open on, not dated data."}
 
 
 def static_sources(name=None, params=None):

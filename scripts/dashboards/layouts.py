@@ -747,14 +747,14 @@ DASHBOARDS = [
     # Journey: a bill (by topic or number) > who is behind it and how they voted > the member > the committee and its calendar. What is selected
     # stands in the pickers at the top; a click on any bill, name, committee or vote sets its picker and opens the tab that shows it
     D("congress", "U.S. Congress", "policy", "What Congress did this week and does next; any bill in plain words, with its votes, sponsors and text; members and committees.", [
-        T("This Week", rows=[[X("congress_bills", 24, 22, title="What moved"), X("congress_schedule", 16, 22, groups=[])],
-                             [X("congress_votes", 24, 18), X("congress_laws", 16, 18, title="Newest laws")]]),
+        T("This Week", rows=[[X("congress_bills", 24, 34, title="What moved"), X("congress_schedule", 16, 34, groups=[])],
+                             [X("congress_votes", 24, 27), X("congress_laws", 16, 27, title="Newest laws")]]),
         T("Legislation", rows=[[X("congress_bills", 20, 26, title="Find a bill", cols=["bill", "stage", "title", "action_date", "found_in"], days="30"), X("congress_bill", 20, 26)],
                                [X("congress_bill_actions", 24, 16), X("congress_bill_votes", 16, 16)],
                                [X("congress_bill_people", 14, 14), X("congress_bill_committees", 14, 14), X("congress_bill_texts", 12, 14)],
                                [W("uscongress/bill_text", 40, 30, title="Read the bill")]]),
-        T("Votes", columns=[(20, [X("congress_votes", None, 44, title="Votes", days="30", cols=["date", "vote", "bill", "about", "result", "yeas", "nays"])]),
-                            (20, [X("congress_vote", None, 17), X("congress_vote_members", None, 27)])]),
+        T("Votes", columns=[(20, [X("congress_votes", None, 61, title="Votes", days="30", cols=["date", "vote", "bill", "about", "result", "yeas", "nays"])]),
+                            (20, [X("congress_vote", None, 21), X("congress_vote_members", None, 40)])]),
         T("Members & Committees", rows=[[W("uscongress/member_info", 16, 20, title="The member"), X("congress_member_committees", 24, 20)],
                                         [W("uscongress/member_legislation", 20, 18, title="The member's bills", compact=True), W("uscongress/member_votes", 20, 18, title="The member's votes on bills", params={"limit": 100}, compact=True)],
                                         [X("congress_committee_members", 16, 20), X("congress_committee_papers", 24, 20)],
@@ -763,7 +763,7 @@ DASHBOARDS = [
         T("Laws & Amendments", rows=[[X("congress_laws", 20, 26, title="Laws"), W("uscongress/bill_text", 20, 26, wid="uscongress_law_viewer_congress_gov_obb", title="Read the law")],
                                      [W("uscongress/amendments", 24, 20, title="Amendments", groups=[]), W("uscongress/amendment_info", 16, 20, title="The amendment")],
                                      [W("uscongress/amendment_text", 40, 26, title="Read the amendment")]]),
-        T("Calendars & Reports", rows=[[W("uscongress/calendars", 16, 22, title="Printed calendars of each chamber", groups=[], sort="calendar_date:desc", compact=True),
+        T("Calendars & Reports", rows=[[W("uscongress/calendars", 16, 22, title="Printed calendars of each chamber", groups=[], sort="calendar_date:desc", compact=True, cols=["title", "calendar_date", "pdf"]),
                                         W("uscongress/bill_text", 24, 22, wid="uscongress_calendar_viewer_congress_gov_obb", title="Read the calendar", groups=[])],
                                        [W("uscongress/search", 20, 20, title="Search all congressional documents", groups=[]),
                                         W("uscongress/bill_text", 20, 20, wid="uscongress_search_viewer_congress_gov_obb", title="Read the document found", groups=[])],

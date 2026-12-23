@@ -123,7 +123,7 @@ def match(parent_name, parent_id=None):
 
 
 # ---------------------------------------------------------------- many recipients at once
-_pool = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-listed")
+_pool = C.cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="gov-listed")
 _running: dict = {}
 _lock = threading.Lock()
 

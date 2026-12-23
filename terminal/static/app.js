@@ -1777,7 +1777,7 @@
       T.request(url).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
         var missing = open.filter(function (g) {
           if (g.startUrl !== url || S.cur !== dash || (g.value != null && g.value !== "")) return false;
-          if (j && j[g.paramName]) { setGroup(g, String(j[g.paramName]), null, "start"); return false; }
+          if (j && j[g.paramName]) { if ((j.labels || {})[g.paramName]) groupSaid.set(g, { [j[g.paramName]]: j.labels[g.paramName] }); setGroup(g, String(j[g.paramName]), null, "start"); return false; }
           return true;
         });
         if (missing.length && (tries || 0) < 2) setTimeout(function () { if (S.cur === dash) startGroups((tries || 0) + 1); }, 8000);
@@ -1858,7 +1858,7 @@
       var control;
       if (g.optionsEndpoint) {
         // choices that depend on another group (Report: the reports of the company in Symbol), asked of the terminal
-        control = T.dropdown({ value: g.value == null ? "" : g.value, options: groupOptions(g), said: (groupSaid.get(g) || {})[g.value], allowFree: !!g.free, width: g.startUrl ? 420 : 320, placeholder: g.placeholder || (g.startUrl ? "choose…" : "latest"),
+        control = T.dropdown({ value: g.value == null ? "" : g.value, options: groupOptions(g), said: (groupSaid.get(g) || {})[g.value] || (g.startUrl ? T.idLabel(g.paramName, g.value) || "…" : ""), allowFree: !!g.free, width: g.startUrl ? 420 : 320, placeholder: g.placeholder || (g.startUrl ? "choose…" : "latest"),
           onChange: function (v) {
             var bill = g.paramName === "bill_id" && v ? T.billId(v) : v;
             if (bill == null && v) { paintGroups(); return T.toast("Not a bill number. Write it like H.R. 1 or S. 5; look for a topic in Find a bill."); }
