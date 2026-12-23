@@ -127,12 +127,18 @@ GE = book(("10-K", "2025-02-03", "2024-01-01", "2024-12-31", dict(revs=38702, dd
           pages={("2025-02-03", "cash"): two(12, "2024-12-31", ("Depreciation and amortization", PLANT[1], 1184)), ("2026-01-29", "cash"): two(12, "2025-12-31", (*PLANT, 863), (*GOODWILL, 357), ("Inventory step-up amortization", "ge_X", 80))})
 check([mn(GE.period("da", f"{y}-12-31", r * M)) for y, r in ((2025, 45855), (2024, 38702))] == [1220, 1184], "both lines; in a filing with one line, that one holds both and the 350 of its notes are in it")
 step = L.worn(two(12, "2022-12-31", ("Depreciation and amortization of property, plant and equipment", "us-gaap_DepreciationDepletionAndAmortization", 369.7), (*GOODWILL, 202.5), ("Inventory step-up amortization", "swk_X", 80.0)))
-check(mn(step[0][(12, "2022-12-31")]) == mn(step[2][(12, "2022-12-31")]) == 572.2 and not step[1], f"Stanley 2022: the step-up of inventory is a cost of what was sold ({step})")
+check(mn(step[(12, "2022-12-31")]) == 572.2, f"Stanley 2022: the step-up of inventory is a cost of what was sold ({step})")
 
 # Broadcom 2022: 4,455 for intangible and right-of-use assets on one line, 529 of depreciation; the 529 alone made EBITDA 14,754
 AVGO = book(("10-K", "2022-12-16", "2021-11-01", "2022-10-30", dict(rev=33203, op=14225, dep=529), None, {}), pages={("2022-12-16", "cash"): two(12, "2022-10-30", ("Amortization of intangible and right-of-use assets", "avgo_X", 4455), ("Depreciation", "us-gaap_Depreciation", 529))})
 check(AVGO.period("da", "2022-10-30", 33203 * M) is None, "a line that holds two things: blank, not the rest alone")
-check(mn(L.worn(two(12, "2025-12-31", ("Depreciation and amortization", "us-gaap_X", 2500), ("Amortization of above and below market leases and lease intangibles", "o_Y", -126)))[0][(12, "2025-12-31")]) == 2500, "a landlord's rents are no such line")
+check(mn(L.worn(two(12, "2025-12-31", ("Depreciation and amortization", "us-gaap_X", 2500), ("Amortization of above and below market leases and lease intangibles", "o_Y", -126)))[(12, "2025-12-31")]) == 2500, "a landlord's rents are no such line")
+
+# Cisco: the 700 and 800 under the name of a total are of plant alone, in a note. Its cash flow statement has 2,507 and 1,957 on a line of its own name. The latest year can agree and an older one not
+CSCO = book(("10-K", "2022-09-08", "2021-08-01", "2022-07-30", dict(rev=51557, da=800, amort=313), None, {}), ("10-K", "2025-09-03", "2024-07-28", "2025-07-26", dict(rev=56654, da=2811), None, {}),
+            pages={("2022-09-08", "cash"): two(12, "2022-07-30", ("Depreciation, amortization, and other", "csco_X", 1957)), ("2025-09-03", "cash"): two(12, "2025-07-26", ("Depreciation, amortization, and other", "csco_X", 2811))})
+check([mn(CSCO.period("da", e, r * M)) for e, r in (("2025-07-26", 56654), ("2022-07-30", 51557))] == [2811, 1957], "every line is held against the cash flow statement")
+check(CSCO.own["2022-07-30"].da_tagged(("2021-08-01", "2022-07-30")) == 800 * M, "which the names alone do not tell")
 
 # ---------------------------------------------------------------- Intel: a loss after next to nothing
 check(R.growth(-4.48, 0.02, R.WILD) == R.NM and round(R.growth(-4.38, 0.4), 1) == -1195.0 and R.growth(-4.38, 0.4, R.WILD) == R.NM and round(R.growth(0.4, 1.94, R.WILD), 2) == -79.38,
@@ -301,6 +307,6 @@ def refuse(*_a, **_k):
 st = type("S", (), {"provider": "sec", "standard": "US GAAP"})()
 said = []
 with patch.object(L, "load", refuse), patch.object(C, "partial_from", lambda e, what: said.append(what)):
-    check(R._filings("XX", st) is None and said == ["SEC EDGAR filed figures"], "without the filings the standard statements stand alone, and it is said")
+    check(R._filings("XX", st) is None and said == ["SEC EDGAR filed figures"] and st.unread, "without the filings the standard statements stand alone, and it is said")
 check(dt.date.fromisoformat(max(AMD.own)) == dt.date(2026, 9, 26), "the newest balance sheet")
 done("test_filed_lines")

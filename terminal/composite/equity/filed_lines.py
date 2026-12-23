@@ -244,26 +244,23 @@ class Report:
 
     def da(self, span, raw=False):
         """All depreciation and amortization of the period, or None where the filing gives only a part of it. raw: with that of a business sold."""
-        total = max((v for t in DA_TOTAL if (v := self.flow(span, t)) is not None), default=None)
-        dep, amort = self.flow(span, *DEPRECIATION), self.flow(span, *AMORTIZATION)
-        rest = self.flow(span, DA_REST)
-        whole = total if rest is None or (total or 0.0) >= rest else rest
-        if whole is None and self.book and (None in (dep, amort) or self.book.own_name(self)):
-            out = self.book.worn(self).get(span)        # one of the two alone, or a line of the company's own: the statement itself says
-        elif whole is None:
-            out = add(dep, amort)
-        elif amort and (whole < amort or (dep is not None and abs(whole - dep) < abs(whole - dep - amort) and same(whole, dep, 0.02)) or (whole == rest and dep is not None and whole < 0.98 * (dep + amort))):
-            out = whole + amort         # the line leaves the amortization of acquired intangibles to a line of its own
-        elif amort and self.book and amort > 0.01 * whole and (dep is None or whole < 0.98 * (dep + amort)) and self.book.two_lines(self):
-            out = self.book.lines_of(self).get(span, whole if self.book.one_line(self) else None)      # General Electric: plant and equipment, and intangible assets, on two lines
-        elif dep is not None and whole < 0.98 * dep:
-            out = None                  # a part of the company
-        else:
-            out = whole
+        out = self.book.worn(self).get(span) if self.book and self.book.paged(self) else self.da_tagged(span)
         sold = self.flow(span, *DA_SOLD)
         if not raw and self.mixed(span):            # depreciation of the business sold is in it too: only the filing's own line for that takes it out
             return out - sold if out is not None and sold and 0 < sold < out else None
         return out
+
+    def da_tagged(self, span):
+        """The same by the names of the lines alone, which do not say whether one stands in the cash flow statement or in a note."""
+        total = max((v for t in DA_TOTAL if (v := self.flow(span, t)) is not None), default=None)
+        dep, amort = self.flow(span, *DEPRECIATION), self.flow(span, *AMORTIZATION)
+        rest = self.flow(span, DA_REST)
+        whole = total if rest is None or (total or 0.0) >= rest else rest
+        if whole is None:
+            return self.book.worn(self).get(span) if self.book and None in (dep, amort) else add(dep, amort)        # one of the two alone: the statement itself says
+        if amort and (whole < amort or (dep is not None and abs(whole - dep) < abs(whole - dep - amort) and same(whole, dep, 0.02)) or (whole == rest and dep is not None and whole < 0.98 * (dep + amort))):
+            return whole + amort        # the line leaves the amortization of acquired intangibles to a line of its own
+        return None if dep is not None and whole < 0.98 * dep else whole            # None: a part of the company
 
     def mixed(self, span):
         """Do the cash flows of the period hold a business that its revenue leaves out, and do not tell it apart?"""
@@ -441,34 +438,28 @@ def sheet(page):
 PAGES = {"cover": re.compile(r"cover|document and entity", re.I), "income": re.compile(r"^(?!.*comprehensive (?:income|loss|earnings) - ).*(?:statements? of|results of|income statement).*", re.I), "balance": re.compile(r"balance sheet|financial (?:position|condition)", re.I), "cash": re.compile(r"cash flow", re.I)}
 WORN = re.compile(r"depreciation|amorti[sz]ation|depletion", re.I)          # and of what it is no depreciation:
 NOT_WORN = re.compile(r"\b(?:debt|discounts?|premiums?|financing|issuance|securities|investments?|stock|share-based|compensation|contracts?|commissions?|acquisition costs?|deferred|lease|right-of-use|content|"
-                      r"film|programming|pension|actuarial|inventor(?:y|ies)|step-up)\b", re.I)
+                      r"film|nuclear|programming|pension|actuarial|inventor(?:y|ies)|step-up)\b", re.I)
 
 JOINED = re.compile(r"^(?!.*market).*(?:intangibles?(?: assets)?,? and\b|and (?:other )?intangible|depreciation)", re.I)       # on a line that NOT_WORN leaves out
 
 
 def worn(page):
-    """({(months, day): depreciation and amortization}, does a line of it stand under a name that Report.da does not read?, {(months, day): the same} where amortization has a line
-    beside one with the name of a total, else {}) of a cash flow statement: its lines before the operating total."""
-    rows, joined = [], False
-    for label, tag, values in page["rows"]:
+    """{(months, day): depreciation and amortization} of a cash flow statement: its lines before the operating total. {} where a part of it stands on one line with something else:
+    the rest alone is no figure (Broadcom 2022: 4,455 for intangible and right-of-use assets, 529 of depreciation)."""
+    rows = []
+    for label, _, values in page["rows"]:
         if re.match(r"(total )?(net )?cash (flows? )?(provided|used|from|generated|\(used).*operati", label, re.I) and any(v is not None for v in values):
             break
         if WORN.search(label) and not NOT_WORN.search(label) and not (re.search("impairment", label, re.I) and not re.search("depreciation", label, re.I)) and any(v is not None for v in values):
-            rows.append((tag.removeprefix("us-gaap_"), values))
+            rows.append(values)
         elif WORN.search(label) and JOINED.search(label) and any(values):
-            joined = True
-    if joined:              # a part of it stands on one line with something else: no figure, not the rest alone (Broadcom 2022: 4,455 for intangible and right-of-use assets, 529 of depreciation)
-        return {}, False, {}
-
-    def added(rows):
-        out = {}
-        for i, c in enumerate(page["columns"]):
-            got = [v[i] for _, v in rows if i < len(v) and v[i] is not None]
-            if c and got:
-                out[c] = sum(got)
-        return out
-    main, beside = ([r for r in rows if r[0] in names] for names in ((*DA_TOTAL, DA_REST), AMORTIZATION))
-    return added(rows), any(t not in {*DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION} for t, _ in rows), added(main + beside) if main and beside else {}
+            return {}
+    out = {}
+    for i, c in enumerate(page["columns"]):
+        got = [v[i] for v in rows if i < len(v) and v[i] is not None]
+        if c and got:
+            out[c] = sum(got)
+    return out
 
 
 SOLD_FOR = re.compile(r"^(?:total |other )?costs? of (?:goods|products?|equipment|sales|services?|(?:net )?revenues?)\b", re.I)
@@ -584,7 +575,7 @@ class Filed:
         place in the company facts. A filing does not change, so it is asked for once."""
         def run():
             first = self.at.get((kind, r.yearly))
-            for n in [1] if kind == "cover" else sorted(range(2, 10), key=lambda n: (first is not None and n != first, abs(n - (first or 2)), n)):
+            for n in [1] if kind == "cover" else sorted(range(2, 13), key=lambda n: (first is not None and n != first, abs(n - (first or 2)), n)):
                 try:
                     got = sheet(_paced(f"{sec_events.ARCHIVES}/data/{int(self.of.get(r.accn) or self.cik)}/{r.accn.replace('-', '')}/R{n}.htm"))
                 except C.CompositeError as e:
@@ -595,7 +586,7 @@ class Filed:
                     return got | {"n": n}
             return {}
         try:
-            got = C.cached_disk(C.disk_name("sec_sheet5_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
+            got = C.cached_disk(C.disk_name("sec_sheet6_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
         except C.CompositeError as e:
             C.partial_from(e, "a statement of a filing as filed (SEC EDGAR)")
             return {}
@@ -634,40 +625,26 @@ class Filed:
         with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
             list(ex.map(lambda r: self.page(r, kind), todo))
 
-    def own_name(self, r):
-        """Does the company give depreciation in its cash flow statement under a name that is not read here, as one of its own? Asked of its latest yearly and quarterly filing only."""
-        return self._worn_as(r)[0]
-
-    def two_lines(self, r):
-        """Does the company give amortization on a line beside that of depreciation, which has the name of a total? Asked of the same two filings."""
-        return self._worn_as(r)[1]
-
-    def _worn_as(self, r):
+    def paged(self, r):
+        """Is depreciation of filings like this one, yearly or quarterly, to be read from the cash flow statement itself? So where the names of the lines lead elsewhere in the latest one, or in
+        the yearly one three years before it (each gives three years): to a line of the company's own (Microsoft), to a note on plant alone (Cisco: 700 and not 2,507), past a second line
+        (General Electric)."""
         if r.yearly not in self._named:
-            last = self._last(r.yearly)
-            page = self.page(last, "cash") if last and self.cik else None
-            self._named[r.yearly] = tuple(map(bool, worn(page)[1:])) if page else (False, False)
-            if any(self._named[r.yearly]):
-                self._ahead("cash", r.yearly)
+            self._named[r.yearly] = False
+            if self.cik:
+                last = self._last(r.yearly)
+                older = next((x for e, x in sorted(self.own.items(), reverse=True) if x.yearly and 2.5 * 365 < _gap(last.end, e) < 3.5 * 365), None) if last and r.yearly else None
+                self._named[r.yearly] = any(not same(x.da_tagged(s), page, 0.01) for x in (last, older) if x for s, page in self.worn(x).items()) or \
+                    (not r.yearly and (year := self._last(True)) is not None and self.paged(year))
+                if self._named[r.yearly]:
+                    self._ahead("cash", r.yearly)
         return self._named[r.yearly]
 
     def worn(self, r):
         """{(start, end): depreciation and amortization} of the cash flow statement of a filing."""
-        return self._read(r)[0]
-
-    def lines_of(self, r):
-        """The same where amortization has a line of its own beside the main one in this filing, else {}."""
-        return self._read(r)[1]
-
-    def one_line(self, r):
-        """Does this filing, which can be read, have it all on one line?"""
-        return bool(self._read(r)[0]) and not self._read(r)[1]
-
-    def _read(self, r):
         if r.accn not in self._worn:
             page = self.page(r, "cash")
-            got = worn(page) if page else ({}, False, {})
-            self._worn[r.accn] = tuple({span: v for (months, day), v in of.items() if (span := self._spanned(r, months, day))} for of in (got[0], got[2]))
+            self._worn[r.accn] = {span: v for (months, day), v in (worn(page) if page else {}).items() if (span := self._spanned(r, months, day))}
         return self._worn[r.accn]
 
     def shares(self, end):

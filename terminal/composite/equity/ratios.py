@@ -387,6 +387,7 @@ class Statements:
         self.debt_tags = {}         # {key of DEBT_TAGS: {day: value}}, see sec_debt; None when they did not answer
         self.leases = False
         self.filed = None           # filed_lines.Filed: the filings' own lines; None for another source or when they did not answer
+        self.unread = False         # did the SEC not answer when asked for them?
         self.splits = None          # [(day, ratio)], for the share counts of the filings
         self.ebit = "operating_income"      # or "ebit": see use_filings
         self.borrows = True         # does debt describe the company? Not a bank's
@@ -414,7 +415,7 @@ class Statements:
     def _own(self, f, end, quarter):
         """The lines of a period from the filings that give the same revenue for it: what flows() takes in place of the source's. {} without filings."""
         if self.filed is None or f.get("revenue") is None:
-            return {}
+            return {"da": None} if self.unread else {}         # the source's own line can be a part of it (AMD 2022: 439 of 4,174)
         get = (lambda name: self.filed.period(name, end, f["revenue"], True)) if quarter else (lambda name: self.filed.year(name, end, f["revenue"]))
         out = {k: get(k) for k in ("ni", "da", "interest", "capex", "ocf", "ocf_whole", "ni_kept")}
         out["told"], out["names_sale"] = self.filed.sale(end, f["revenue"], quarter, not quarter)
@@ -671,6 +672,7 @@ def _filings(sym, st):
         return filed_lines.load(sym)
     except C.CompositeError as e:
         C.partial_from(e, "SEC EDGAR filed figures")
+        st.unread = True
         return None
 
 

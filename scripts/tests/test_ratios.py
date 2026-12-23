@@ -138,6 +138,15 @@ check(R.share_splits(None, hon) is None and R.share_splits([("2026-06-29", 0.953
 check(list(R.share_factors([("2026-09-30", 753.0), ("2025-12-31", None), ("2025-09-30", 814.0), ("2024-12-31", 34.1)], [("2026-04-06", 25.0)]).values()) == [1.0, None, 1.0, 25.0], "Booking, 25-for-1: a period without a count is passed over")
 
 
+# the SEC did not answer when asked for the filings: the source's own line of depreciation can be a part of it (AMD 2022: 439 of 4,174), so no EBITDA is worked out
+got = {"provider": "sec", "standard": "US GAAP", "annual": {"income": [{"period_ending": "2022-12-31", "fiscal_period": "FY", "total_revenue": 23601e6, "total_operating_income": 1264e6}],
+       "cash": [{"period_ending": "2022-12-31", "fiscal_period": "FY", "depreciation_and_amortization": 439e6}], "balance": []}, "interim": {"income": [], "cash": [], "balance": []}}
+st = R.Statements(got)
+alone = st.year("2022-12-31")["ebitda"]
+st.unread = True
+check((alone, st.year("2022-12-31")["ebitda"], st.year("2022-12-31")["ebit"]) == (1703e6, None, 1264e6), "blank until the filings answer; operating income stays")
+
+
 # ---------------------------------------------------------------- through the engine
 def srow(end, **kw):
     return {"period_ending": end, "reported_currency": "USD", "fiscal_period": "FY", **{k: v * M if k != "diluted_eps" else v for k, v in kw.items()}}
