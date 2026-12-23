@@ -66,7 +66,7 @@ LINES = {
                    "pretax": ("total_pre_tax_income",), "tax": ("tax_provision",), "interest": ("interest_expense", "interest_expense_non_operating"), "ni": ("net_income",), "ni_sold": ("net_income_discontinuous_operations",),
                    "ni_common": ("net_income_attributable_to_common_shareholders",), "eps": ("diluted_earnings_per_share",), "shares": ("weighted_average_diluted_shares_outstanding",),
                    "da_income": ("reconciled_depreciation",), "operating_revenue": ("operating_revenue",), "nii": ("net_interest_income",)},
-        "cash": {"ocf": ("operating_cash_flow",), "ocf_sold": ("cash_from_discontinued_operating_activities",), "capex_signed": ("capital_expenditure",), "da_cash": ("depreciation_and_amortization", "depreciation_amortization_depletion")},
+        "cash": {"ocf": ("operating_cash_flow", "cash_flow_from_continuing_operating_activities"), "ocf_sold": ("cash_from_discontinued_operating_activities",), "capex_signed": ("capital_expenditure",), "da_cash": ("depreciation_and_amortization", "depreciation_amortization_depletion")},
         "balance": {"assets": ("total_assets",), "current_assets": ("total_current_assets",), "current_liabilities": ("current_liabilities",), "inventory": ("inventories",),
                     "cash": ("cash_and_cash_equivalents",), "equity": ("total_common_equity", "common_stock_equity"), "common_equity": ("common_stock_equity",), "minority_equity": ("minority_interest",),
                     "all_equity": ("total_equity_non_controlling_interests",), "redeemable": ("preferred_securities_outside_stock_equity",), "long_debt": ("long_term_debt",),
@@ -181,12 +181,12 @@ def why_blank(metric, c):
             return f"Debt left open{' a year before' if k == 'bal0' else ''}: {of[k]['no_debt']}."
         if n in ("da", "ocf") and k != "before" and (of[k].get("ni_gone") or of[k].get("ni_sold")) and not of[k].get("cash_clean"):
             return "The cash flow statement still has a business sold, and does not tell it apart."
-        if n == "inventory" and of[k].get("no_stock"):
-            return "No filing of the company names an inventory."
         if n == "ni":
             return "The filing gives net income with the part of minority interests, and does not tell the two apart."
+    if "bal.inventory" in NEEDS[metric] and of["bal"].get("no_stock"):
+        return "No filing of the company names an inventory."
     names = sorted({(WORDS.get(n, n), k in ("before", "bal0", "per0")) for k, n in lack}, key=lambda x: x[1])
-    return "The statements do not give, or leave open: " + ", ".join(n + (" a year before" if ago else "") for n, ago in names if not ago or (n, False) not in names) + "." if names else "The statements leave it open."
+    return "The statements do not give, or leave open: " + ", ".join(n + (" a year before" if ago else "") for n, ago in names if not ago or (n, False) not in names) + "." if names else "The statements have no figures for this period."
 
 
 def marked(c, basis):
@@ -262,6 +262,11 @@ def flows(provider, income, cash, filed=None):
     t = tax_rate(f["tax"], f["pretax"])
     f["tax_rate"], f["nopat"] = t, None if t is None or f["ebit"] is None else f["ebit"] * (1 - t)
     ni, sh = f["ni_common"] if f["ni_common"] is not None else f["ni"], f["shares"]
+    basic = C.num((income or {}).get("weighted_ave_basic_shares_os"))
+    if sh is None and basic and f["eps"] is not None and f["eps"] == C.num((income or {}).get("basic_eps")):
+        sh = basic                  # nothing dilutes: Exxon gives one count
+    if f["eps"] and ni and sh:      # a count filed without its scale, in millions
+        sh = f["shares"] = next((sh * k for k in (1.0, 1e3, 1e6, 1e-3, 1e-6) if abs(f["eps"] - ni / (sh * k)) <= 0.05 * abs(f["eps"])), f["shares"])
     if f["eps"] is not None and ni is not None and sh and abs(f["eps"] - ni / sh) > max(0.03, EPS_OFF * abs(f["eps"])):
         f["eps"] = None             # an EPS worked out across a split, or on another share class
     return f
@@ -454,8 +459,10 @@ class Statements:
                 b["debt"], b["leased"] = b["debt"] + held, True
         b["cash"] = b["cash"] if b["cash"] is not None else self.filed.cash(end)
         own = self.filed.own.get(end)
-        for k, tags in (("current_assets", ("AssetsCurrent",)), ("current_liabilities", ("LiabilitiesCurrent",)), ("inventory", filed_lines.GOODS)):
+        for k, tags in (("current_assets", ("AssetsCurrent",)), ("current_liabilities", ("LiabilitiesCurrent",))):
             b[k] = b[k] if b[k] is not None or own is None else own.stock(end, *tags)
+        if b["inventory"] is None and b["current_assets"] is not None and self.filed.stock:
+            b["inventory"] = self.filed.goods(end)
         n, day = self.filed.shares(end)
         after = None if day is None or self.splits is None else math.prod(r for d, r in self.splits if r > 0 and max(r, 1 / r) >= SPLIT and d > max(day, self.filed.own[end].filed if day == end else day))
         b["shares_end"], b["shares_day"] = None if after is None else n * after, day
@@ -600,6 +607,23 @@ def _filings(sym, st):
         return None
 
 
+def _with_shares(sym, got):
+    """Yahoo Finance's statements with the diluted EPS and share count of the company's own filings with the SEC, where it files there."""
+    names = LINES["yfinance"]["income"]
+    if any(r.get(n) is not None for r in got["annual"]["income"] for n in names["shares"]):
+        return got
+    try:
+        filed = filed_lines.per_share_abroad(sym, got["currency"])
+    except C.CompositeError as e:
+        C.partial_from(e, "diluted EPS and share counts (SEC EDGAR)")
+        return got
+
+    def row(r, span):
+        of = filed.get((r["period_ending"], span))
+        return r | {names["eps"][0]: of[0], names["shares"][0]: of[1]} if of else r
+    return got | {k: got[k] | {"income": [row(r, span) for r in got[k]["income"]]} for k, span in (("annual", "annual"), ("interim", "quarter"))} | {"per_share": bool(filed)}
+
+
 def _by_day(sym, tag, what):
     """{day: value} of one line of the filings' own balance sheets, {} when they have none, None when they did not answer."""
     import valuation                # imported late: valuation.py imports composite
@@ -629,6 +653,8 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     """(statement set, Statements, columns with their "cells", notes): every ratio of every period shown. per_share=False
     leaves the per-share figures out, and with them the question for stock splits."""
     got = F.statement_set(sym, source)
+    if per_share and got["provider"] == "yfinance":
+        got = _with_shares(sym, got)
     st = Statements(got)
     splits = _splits(sym) if per_share else None
     borrows = rules.invested_capital_means_something(kind)
@@ -640,7 +666,7 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     if not cols:
         raise C.CompositeError(f"{F.LABELS[st.provider]} has no {'quarterly' if period == 'quarter' else 'annual'} income statements for {sym}"
                                + (": it reports by half year. Choose annual." if period == "quarter" and st.interim["income"] else "."), kind="not_covered")
-    counted = per_share and any(r.get(n) is not None for r in st.annual["income"] for n in LINES[st.provider]["income"]["shares"])
+    counted = per_share and any(st.year(e).get("shares") is not None for e in st.years)
     per = PerShare(st, splits) if counted else None
     for c in cols:
         of = None if per is None else per.quarter if c["quarterly"] else per.year

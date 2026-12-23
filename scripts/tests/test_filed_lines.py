@@ -26,7 +26,7 @@ NAMES = {"rev": "RevenueFromContractWithCustomerExcludingAssessedTax", "revs": "
          "capex": "PaymentsToAcquirePropertyPlantAndEquipment", "util": "RegulatedAndUnregulatedOperatingRevenue", "ni": "NetIncomeLoss", "nis": L.NI_SOLD[0], "assets": "Assets", "cash": "CashAndCashEquivalentsAtCarryingValue", "intx": "InterestExpenseNonoperating", "intd": "InterestExpenseDebt", "debt": "DebtLongtermAndShorttermCombinedAmount",
          "later": "LongTermDebtNoncurrent", "part": "LongTermDebtCurrent", "whole": "LongTermDebt", "short": "ShortTermBorrowings", "paper": "CommercialPaper", "due": "DebtCurrent", "leases": "FinanceLeaseLiability",
          "lease1": "FinanceLeaseLiabilityCurrent", "lease2": "FinanceLeaseLiabilityNoncurrent", "later_l": "LongTermDebtAndCapitalLeaseObligations", "part_l": "LongTermDebtAndCapitalLeaseObligationsCurrent",
-         "whole_l": "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "bank": "ShortTermBankLoansAndNotesPayable", "held": "AssetsOfDisposalGroupIncludingDiscontinuedOperationCurrent"}
+         "whole_l": "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "bank": "ShortTermBankLoansAndNotesPayable", "goods": "InventoryNetOfAllowancesCustomerAdvancesAndProgressBillings", "works": L.CAPEX_OTHER, "land": L.LAND, "held": "AssetsOfDisposalGroupIncludingDiscontinuedOperationCurrent"}
 
 
 def book(*filings, pages=None):
@@ -208,6 +208,30 @@ check(L.debt_on_face(cat) == (36525.0, False), "Caterpillar, September 2022: 9,6
 brk = [("Total assets", 1000.0), ("Payable for purchases of Treasury Bills", 205.0), ("Total liabilities", 505.0), ("Total shareholders' equity", 495.0), ("Insurance", None), ("Liabilities:", None), ("Unpaid losses", 100.0), ("Payable for purchases of Treasury Bills", 204.0),
        ("Notes payable and other borrowings", 90.0), ("Railroad", None), ("Liabilities:", None), ("Accounts payable", 30.0), ("Notes payable and other borrowings", 80.0)]
 check(L.debt_on_face(brk) == (170.0, False), "a line given for the group is not added again from its parts (Berkshire)")
+
+# ---------------------------------------------------------------- what trim() keeps of the SEC's company facts
+def fact(v, end, start=None, accn="1", form="10-K", filed="2026-02-02"):
+    return {"val": v, "end": end, "accn": accn, "form": form, "filed": filed} | ({"start": start} if start else {})
+
+
+kept = L.trim({"facts": {"us-gaap": {NAMES["goods"]: {"units": {"USD": [fact(84679 * M, "2025-12-31")]}}, "InventoryWriteDown": {"units": {"USD": [fact(3 * M, "2025-12-31", "2025-01-01")]}},
+                                     "NetIncomeLoss": {"units": {"USD": [fact(1 * M, "2025-12-31", "2025-01-01"), fact(9 * M, "2025-12-31", "2025-01-01", form="8-K"), fact(5 * M, "2009-12-31", "2009-01-01")]}}}}}, "2013-01-01")
+check(kept["stock"] and kept["rows"][NAMES["goods"]] == [["", "2025-12-31", 84679 * M, "1"]] and [r[2] for r in kept["rows"]["NetIncomeLoss"]] == [1 * M], f"Boeing's inventory is kept and says that it has one; annual and quarterly reports of the years asked for only ({kept})")
+VFC = book(("10-K", "2026-05-20", "2025-03-30", "2026-03-28", dict(rev=9600, ocf=700, works=115), None, dict(goods=1700)))
+REIT = book(("10-K", "2026-02-24", "2025-01-01", "2025-12-31", dict(revs=5700, ocf=4000, works=132), None, dict(land=53414)))
+check(mn(VFC.year("capex", "2026-03-28", 9600 * M)) == 115 and REIT.year("capex", "2025-12-31", 5700 * M) is None and mn(VFC.goods("2026-03-28")) == 1700, "V.F. Corporation's capital expenditure under another name; at a landlord that name leaves out the buildings bought: blank")
+
+# ---------------------------------------------------------------- EPS and share counts: a filer of 20-Fs, and one whose count has lost its scale
+abroad = {"facts": {"ifrs-full": {"DilutedEarningsLossPerShare": {"units": {"TWD/shares": [fact(44.67, "2024-12-31", "2024-01-01", form="20-F")], "USD/shares": [fact(1.36, "2024-12-31", "2024-01-01", form="20-F")]}},
+                                  "AdjustedWeightedAverageShares": {"units": {"shares": [fact(25929700000, "2024-12-31", "2024-01-01", form="20-F")]}}}}}
+with patch.object(L.sec_events, "cik_for", lambda s: 1046179), patch.object(L.sec_events, "_get", lambda *_a, **_k: abroad), patch.object(C, "cached_disk", lambda _n, _t, run: run()):
+    got = L.per_share_abroad("TSM", "TWD")
+    check(got == {("2024-12-31", "annual"): (44.67, 25929700000, "2026-02-02")}, f"TSMC's 20-F, in the currency of its statements ({got})")
+    yahoo = {"provider": "yfinance", "currency": "TWD", "annual": {"income": [{"period_ending": "2024-12-31", "net_income": 1158380.2 * M}]}, "interim": {"income": [{"period_ending": "2024-12-31", "net_income": 374680 * M}]}}
+    full = R._with_shares("TSM", yahoo)
+    check(R.flows("yfinance", full["annual"]["income"][0], {})["eps"] == 44.67 and full["interim"]["income"] == yahoo["interim"]["income"], "1,158,380 / 25,929.7 = 44.67 to the year, nothing to its last quarter")
+f = R.flows("sec", {"total_revenue": 332238 * M, "net_income": 29764 * M, "net_income_to_noncontrolling_interest": 920 * M, "net_income_to_common": 28844 * M, "diluted_eps": 6.7, "basic_eps": 6.7, "weighted_ave_basic_shares_os": 4305e9}, {})
+check((f["eps"], f["shares"]) == (6.7, 4305e6), f"Exxon 2025: 28,844 / 4,305 = 6.70; one count for both, given in thousands of millions ({f['eps']}, {f['shares']})")
 
 # ---------------------------------------------------------------- a source that does not answer, one that has no figures
 with patch.object(L.sec_events, "cik_for", lambda s: None):

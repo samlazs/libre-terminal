@@ -48,6 +48,8 @@ DEPRECIATION = ("Depreciation", "DepreciationNonproduction")
 AMORTIZATION = ("AdjustmentForAmortization", "AmortizationOfIntangibleAssets")
 DA_SOLD = ("DisposalGroupIncludingDiscontinuedOperationDepreciationAndAmortization", "DepreciationAndAmortizationDiscontinuedOperations")
 CAPEX = ("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", "PaymentsToAcquirePropertyPlantAndEquipmentAndIntangibleAssets", "PaymentsToAcquireOtherPropertyPlantAndEquipment", "PaymentsToAcquireOtherProductiveAssets")
+CAPEX_OTHER = "PaymentsForCapitalImprovements"          # all capital expenditure at a company like V.F.; at a landlord the works on its buildings beside the ones it buys
+LAND = "RealEstateInvestmentPropertyNet"
 OCF, OCF_KEPT, OCF_SOLD = "NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations", "CashProvidedByUsedInOperatingActivitiesDiscontinuedOperations"
 PRETAX = ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments")
 PRETAX_PARTS = ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign")
@@ -58,7 +60,7 @@ COST = "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"
 AVERAGE = ("WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic")
 NI_SOLD = ("IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity", "IncomeLossFromDiscontinuedOperationsNetOfTax")
 FLOWS = {*REVENUE, *DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION, *DA_SOLD, *CAPEX, OCF, OCF_KEPT, OCF_SOLD, *PRETAX, *PRETAX_PARTS, *INTEREST, *NI_SOLD, "NetIncomeLoss", "ProfitLoss", "OperatingIncomeLoss",
-         "NetIncomeLossAvailableToCommonStockholdersBasic", NET_INTEREST, GAINS, COST, *AVERAGE}
+         "NetIncomeLossAvailableToCommonStockholdersBasic", NET_INTEREST, GAINS, COST, CAPEX_OTHER, *AVERAGE}
 
 # the debt lines of a balance sheet. Each group: the first line a filing gives
 DUE_LONG = ("LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "NotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent", "ConvertibleDebtCurrent", "SecuredDebtCurrent",
@@ -73,7 +75,7 @@ HELD = ("AssetsOfDisposalGroupIncludingDiscontinuedOperation", "AssetsOfDisposal
 CASH = ("CashAndCashEquivalentsAtCarryingValue", "Cash")
 GOODS = ("InventoryNet", "InventoryNetOfAllowancesCustomerAdvancesAndProgressBillings", "InventoryFinishedGoodsNetOfReserves")
 STOCKS = {*DUE_LONG, *SHORT, *LATER, *TOTALS, *SHARES, "LongTermDebt", "DebtCurrent", "NotesPayable", "SeniorNotes", "Assets", "StockholdersEquity", "FinanceLeaseLiability", "FinanceLeaseLiabilityCurrent",
-          "FinanceLeaseLiabilityNoncurrent", *HELD, *CASH, *GOODS, "AssetsCurrent", "LiabilitiesCurrent"}
+          "FinanceLeaseLiabilityNoncurrent", *HELD, *CASH, *GOODS, LAND, "AssetsCurrent", "LiabilitiesCurrent"}
 INVENTORY = re.compile(r"^Inventor(y|ies)(Net|Gross|FinishedGoods\w*|RealEstate\w*|Noncurrent\w*|LIFO\w*|\w*Net\w*)?$")
 COVER = 100                             # days after the period that the share count on the cover of its filing may be of
 
@@ -126,7 +128,8 @@ def trim(facts, since):
                         continue
                     if holds:
                         stock = stock or v > 0
-                        continue
+                        if tag not in STOCKS:
+                            continue
                     filings[r["accn"]] = [str(r.get("filed") or ""), form]
                     rows.setdefault(tag, []).append([str(r.get("start") or ""), r["end"], v, r["accn"]])
     return {"filings": filings, "rows": rows, "stock": stock}
@@ -157,8 +160,36 @@ def load(sym):
             for tag, got in part["rows"].items():
                 out["rows"].setdefault(tag, []).extend(got)
         return out
-    got = C.cached_disk(C.disk_name("filedlines5_", sym), TTL, run)
+    got = C.cached_disk(C.disk_name("filedlines6_", sym), TTL, run)
     return Filed(got) if got.get("filings") else None
+
+
+def per_share_abroad(sym, currency):
+    """{(day a period ends, "annual" or "quarter"): (diluted EPS, average diluted shares, day filed)} of a filer of 20-Fs, 40-Fs and 6-Ks, in the currency of its statements: Yahoo Finance gives
+    neither. Per ordinary share, as filed. {} for a company the SEC does not know."""
+    cik = sec_events.cik_for(sym)
+    if not cik:
+        return {}
+
+    def run():
+        try:
+            facts = (sec_events._get(FACTS.format(cik=cik), parse="json") or {}).get("facts") or {}
+        except C.CompositeError as e:
+            if getattr(e, "http_status", None) == 404 or C.kind_of(e) == "not_covered":
+                return []
+            raise
+        got = {}
+        for at, tags in (("eps", (("ifrs-full", "DilutedEarningsLossPerShare"), ("us-gaap", "EarningsPerShareDiluted"))), ("n", (("ifrs-full", "AdjustedWeightedAverageShares"), ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding")))):
+            for tax, tag in tags:
+                for r in sorted((((facts.get(tax) or {}).get(tag) or {}).get("units") or {}).get(f"{currency}/shares" if at == "eps" else "shares") or [], key=lambda r: str(r.get("filed") or "")):
+                    v = C.num(r.get("val"))
+                    days = _gap(r["end"], r["start"]) + 1 if r.get("start") and r.get("end") else 0
+                    span = "annual" if 335 <= days <= 385 else "quarter" if 60 <= days <= 120 else None
+                    if v is not None and span:
+                        got.setdefault((r["end"], span), {})[at] = v
+                        got[(r["end"], span)]["filed"] = str(r.get("filed") or "")
+        return [[*k, v["eps"], v["n"], v["filed"]] for k, v in got.items() if "eps" in v and "n" in v]
+    return {(end, span): (eps, n, filed) for end, span, eps, n, filed in C.cached_disk(C.disk_name(f"pershare1_{currency}_", sym), TTL, run)}
 
 
 def older(sym, tags):
@@ -284,7 +315,7 @@ class Report:
         return None if ni is None else ni - (self.flow(span, *NI_SOLD) or 0.0)
 
     def capex(self, span):
-        v = self.flow(span, *CAPEX)
+        v = self.flow(span, *CAPEX, *(() if self.stocks.get(LAND) else (CAPEX_OTHER,)))
         return None if v is None or v < 0 else v
 
     def line(self, name, span, raw=False):
@@ -812,6 +843,14 @@ class Filed:
         v = r and r.stock(end, *CASH)
         if v is None and r and self.cik:
             v = next((v for label, v in self._on_face(r, end) if v is not None and re.match(r"cash and (?:cash )?equivalents\b", label, re.I)), None)
+        return v
+
+    def goods(self, end):
+        """Inventory: the line of the balance sheet, also under a name of the company's own."""
+        r = self.own.get(end)
+        v = r and r.stock(end, *GOODS)
+        if v is None and r and self.cik:
+            v = next((v for label, v in self._on_face(r, end) if v is not None and re.match(r"(?:total |merchandise )?inventor(?:y|ies)\b", label, re.I)), None)
         return v
 
     def held_out(self, end, worth):
