@@ -293,14 +293,14 @@ ROUTES13 = {r"company_tickers\.json": TICKERS, r"CIK0000320193\.json": AAPL, r"C
             r"000000001024000009/.*hdr\.sgml$": HDR.replace("BERKSHIRE HATHAWAY INC", "Apple Inc."),
             r"000210011926000139/primary_doc\.xml$": G13, r"000149315226055367/primary_doc\.xml$": D13, r"\.hdr\.sgml$": HDR, r"d751537dsc13ga\.htm$": LEGACY, r"/x\.htm$": "<html>Percent as in Exhibit 1</html>"}
 
-check(S.parse_schedule(G13) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None, "small": False},
+check(S.parse_schedule(G13) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None, "small": False, "cusip": None},
       f"13G: item 4 ({S.parse_schedule(G13)})")
-check(S.parse_schedule(D13) == {"filer": "Fund LP (+1 joint filer)", "people": ["Fund LP", "Robert Carilli"], "pct_class": 27.93, "shares": 30237851, "event_date": "2026-09-23", "subject": None, "class": None, "small": False},
+check(S.parse_schedule(D13) == {"filer": "Fund LP (+1 joint filer)", "people": ["Fund LP", "Robert Carilli"], "pct_class": 27.93, "shares": 30237851, "event_date": "2026-09-23", "subject": None, "class": None, "small": False, "cusip": None},
       f"13D: the largest joint stake ({S.parse_schedule(D13)})")
 check(S.parse_header_filer(HDR) == "BERKSHIRE HATHAWAY INC", "legacy filer from the header's FILED-BY, not the subject company")
 check(S.parse_schedule("garbage") is None, "an unreadable document is None")
 G13_PCT = G13.replace("<classPercent>7.48</classPercent>", "<classPercent>7.48%</classPercent>").replace(">1099168953<", ">1,099,168,953<")
-check(S.parse_schedule("\ufeff" + G13_PCT) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None, "small": False},
+check(S.parse_schedule("\ufeff" + G13_PCT) == {"filer": "Vanguard Capital Management", "people": ["Vanguard Capital Management"], "pct_class": 7.48, "shares": 1099168953, "event_date": "2026-03-31", "subject": None, "class": None, "small": False, "cusip": None},
       "13G with UTF-8 BOM, % sign and commas parses")
 
 try:
@@ -374,11 +374,22 @@ try:
     check(count("2025-02-14", None, 100.0, 1.0) == 100 and count("2024-09-25", "2024-09-20", 100.0, 1.0) == 1000, "no split between: as before")
     far = S.latest_13([dict(row("2026-02-01", ["ONE FUND"], 0.13), shares=100), dict(row("2025-02-01", ["ONE FUND"], 6.0), shares=120000)])[0]
     check(far["pct_prev"] == 6.0 and far["shares_chg"] is None, f"two counts a hundredfold apart for their percents: a split is missing between them, no change is claimed ({far})")
-    left = [dict(row("2025-11-04", ["GONE FUND"], 0.0), shares=0), dict(row("2024-11-13", ["OTHER LP"], 9.9), shares=5140), dict(row("2024-08-16", ["GONE FUND"], 9.99), shares=60210)]
-    gone = lambda rows: next(r for r in S.latest_13(rows) if r["filer"] == "GONE FUND")["shares_chg"]  # noqa: E731
-    check(gone(left) is None and gone([left[0], left[2]]) == -60210 and gone([left[0], dict(left[1], shares=70000), left[2]]) == -60210,
-          "sold out, but another holder's filing between the two shows a tenth of the shares: a split is missing, no change is claimed")
-    check(gone([dict(left[0], **{"class": "B"}), left[1], dict(left[2], **{"class": "B"})]) == -60210, "another class of shares proves nothing")
+    gone = [filing("2025-11-04", "2025-09-30", 0.0, 0.0), filing("2025-01-10", "2025-01-02", 21416.0, 9.99), filing("2024-11-13", "2024-11-10", 5140.0, 9.9), filing("2024-08-16", "2024-08-08", 60210.0, 9.99)]
+    kept = lambda rows: S.restated(rows, lambda day: 1.0)[-1]  # noqa: E731
+    check(kept(gone)["shares"] is None and "split" in kept(gone)["note"], "a later filing shows a tenth of the company's shares: the source lacks a split, the older count is not shown")
+    check(kept([*gone[:2], dict(gone[2], shares=700000.0), gone[3]])["shares"] == 60210 and kept([*gone[:2], dict(gone[2], **{"class": "B"}), gone[3]])["shares"] == 60210, "new shares issued, or another class, prove nothing")
+    check(kept([gone[0], dict(gone[1], shares=60000.0), *gone[2:]])["shares"] == 60210 and kept([gone[0], *gone[2:]])["shares"] == 60210, "nor does one filing that no other bears out")
+    paper = lambda filed, who, cusip, cls=None: dict(row(filed, [who], 6.0), cusip=cusip, **{"class": cls})  # noqa: E731
+    got = S.by_class([paper("2026-04-29", "V", "02079K305"), paper("2026-04-29", "V", "02079K107"), paper("2025-08-14", "S", "02079K305", "A"), paper("2024-02-01", "B", "02079K305"), paper("2024-02-01", "B", "")])
+    check([r["class"] for r in got] == ["A", "CUSIP 02079K107", "A", "A", None], f"'Common Stock' of two classes: told apart by their numbers ({[r['class'] for r in got]})")
+    got = S.by_class([paper("2024-11-14", "V", "86800U302"), paper("2024-10-25", "V", "86800U104"), paper("2024-02-01", "B", "86800U104")])
+    check([r["class"] for r in got] == [None] * 3, "a new number after a split is no second class")
+    got = S.by_class([paper("2021-09-20", "R", "125525105"), paper("2021-06-30", "L", "125525584"), paper("2020-04-14", "R", "125525105"), paper("2020-01-30", "M", "125525584")])
+    check([r["class"] for r in got] == [None] * 4, "nor is an old number some holders go on using, when no filing names a class")
+    check(S.parse_legacy_paper("Name of issuer: Alphabet Inc. Class C Title of Class of Securities: Common Stock CUSIP Number: 02079K 107 Date") == ("02079K107", "C")
+          and S.parse_legacy_paper("<p>Class A Common Stock Class B Common Stock</p> CUSIP 084670108") == ("084670108", None) and S.parse_legacy_paper("nothing") == (None, None), "class and number on the cover page")
+    note = S.restated([dict(filing("2024-07-12", "2024-07-11", 28_500_000.0, 6.7), cusip="92766KAA4")], lambda day: 1.0)[0]
+    check(note["shares"] is None and note["pct_class"] == 6.7 and note["note"], "the number of a convertible note: its count is not shown as shares")
     small = "<p>Aggregate Amount Beneficially Owned by Each Reporting Person {}</p><p>Percent of Class Represented by Amount in Row (9) {}%</p>"
     check(S.parse_legacy(small.format("449,403", ".9") + small.format("1,528,921", "3.1")) == (3.1, 1528921) and S.parse_legacy("<p>Item 9: 449,403 Item 11: .9%</p>") == (0.9, 449403), "a percent without its zero")
     check(S.parse_legacy_event("December 31, 2021 (Date of Event Which Requires Filing", "2023-02-14") is None, "an event of over a year before is a slip")
@@ -447,7 +458,7 @@ try:
         for t in ts13:
             t.join()
     doc_hits = [u for u in rec13.urls if "primary_doc.xml" in u or u.endswith(".hdr.sgml")]
-    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg8_0000320193.json").read_text(encoding="utf-8"))
+    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg9_0000320193.json").read_text(encoding="utf-8"))
     check(not errs13 and len(doc_hits) == 3 and len(set(doc_hits)) == 3 and len(saved_13) == 3
           and len(got13[0]["results"]) == 1 and len(got13[1]["results"]) == 3,
           f"concurrent schedule_13d: 3 unique filing fetches and 3 saved ({len(doc_hits)}, {len(saved_13)})")

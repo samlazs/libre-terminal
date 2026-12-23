@@ -57,7 +57,7 @@ WORKERS = 4
 DAY_TTL = 400 * 86400               # a past day's filings do not change
 VIEW_TTL = 15 * 60
 LIMIT_13D = 40
-PARSER_13 = 8                       # in the name of the saved filings: a new number reads them again
+PARSER_13 = 9                       # in the name of the saved filings: a new number reads them again
 OLDER_LISTS = 6                     # older filing lists read per company, for those that file thousands a year
 YEARS_13 = 3                        # a holder's last filing older than this is history, not a holding
 SHOW_13 = {"holders": "Latest of each holder", "all": "All filings"}
@@ -431,7 +431,8 @@ def parse_schedule(text):
     ev = _t(root, ".//coverPageHeader/dateOfEvent") or _t(root, ".//coverPageHeader/eventDateRequiresFilingThisStatement")
     issuer = _t(root, ".//issuerInfo/issuerCIK") or _t(root, ".//issuerInfo/issuerCik")
     return {"filer": filer or None, "people": names, "pct_class": pct, "shares": shares, "event_date": _iso(ev), "subject": issuer.zfill(10) if issuer else None,
-            "class": _class(_t(root, ".//securitiesClassTitle")) or None, "small": small}
+            "class": _class(_t(root, ".//securitiesClassTitle")) or None, "small": small,
+            "cusip": next((c for c in (_cusip(x.text) for x in root.iter() if "cusip" in str(x.tag).lower()) if c), None)}
 
 
 _PCT_ROW = re.compile(r"percent(?:age)?\s+of\s+class\s+represented\s+by\s+(?:the\s+)?amount\s+in\s+row[^%]{0,120}?(\d{1,3}(?:\.\d+)?|\.\d+)\s*%", re.I)
@@ -486,7 +487,29 @@ def parse_legacy_event(text, filed):
     return None
 
 
+UNLISTED_NOTE = "Later filings imply a reverse split that the list of splits lacks: this count cannot be put in today's shares."
+DEBT_NOTE = "The filing names a convertible note, not the shares: its count is not shown."
 SPLIT_NOTE = "A split fell between the count and the filing, and the filing does not say which shares it counts."
+
+
+_CUSIP = re.compile(r"\b((?:[0-9]{3}|[A-Z][0-9]{2})[0-9A-Z]{3})[ -]?([0-9A-Z]{2})[ -]?([0-9])\b")
+
+
+def _cusip(text):
+    """The first CUSIP number in a text; None for none or a row of zeros."""
+    m = next((m for m in _CUSIP.finditer(str(text or "").upper()) if len(set(m[0])) > 2), None)
+    return m[1] + m[2] + m[3] if m else None
+
+
+def parse_legacy_paper(text):
+    """(CUSIP number, class letter) of a Schedule 13D / 13G document's cover page; a letter only when it names one class."""
+    plain = " ".join(html.unescape(re.sub(r"<[^>]*>", " ", str(text or ""))).split())
+    at = re.search(r"\bcusip\b", plain, re.I)
+    if not at:
+        return None, None
+    near = plain[max(0, at.start() - 200):at.end() + 80]
+    numbers, letters = {"".join(m.groups()) for m in _CUSIP.finditer(near.upper()) if len(set(m[0])) > 2}, {m.upper() for m in re.findall(r"(?i)\bclass\s+([a-z])\b", near)}
+    return numbers.pop() if len(numbers) == 1 else None, letters.pop() if len(letters) == 1 else None
 
 
 def restated(rows, factor):
@@ -509,7 +532,20 @@ def restated(rows, factor):
         fits = sorted((abs(math.log(x / r["pct_class"] / near[2])), x) for x in b) if near and r["pct_class"] else None
         shares = fits[0][1] if fits and fits[0][0] < 0.4 * abs(math.log(b[0] / b[1])) else None
         out.append(dict(r, shares=shares, note=r.get("note") or (SPLIT_NOTE if shares is None else None)))
-    return out
+    out = [dict(r, shares=None, note=r.get("note") or DEBT_NOTE) if _is_debt(r.get("cusip")) and r["shares"] else r for r in out]
+    named = any(r.get("class") for r in out)                 # several classes: a filing that names none could be of either
+
+    def unlisted(r):
+        """Whether the company had a fifth of the shares in a later filing, and the filings of the half year after that one agree that it had far fewer (one slip proves nothing)."""
+        later = [s for s in out if _whole(s) and (s["filing_date"] or "") > (r["filing_date"] or "") and s.get("class") == r.get("class") and (s.get("class") or not named)]
+        for s in later:
+            if _whole(s) < 0.2 * _whole(r):
+                after = [_whole(x) for x in later if x is not s and 0 <= _days(x["filing_date"]) - _days(s["filing_date"]) <= 180]
+                if after and statistics.median(after) < 0.7 * _whole(r):
+                    return True
+        return False
+
+    return [dict(r, shares=None, note=r.get("note") or UNLISTED_NOTE) if _whole(r) and unlisted(r) else r for r in out]
 
 
 def _days(day):
@@ -577,8 +613,9 @@ def _read_13(cik, form, acc, doc, filed=None):
     page = _get(f"{base}/{doc.rsplit('/', 1)[-1]}") if doc else ""
     pct, shares = parse_legacy(page)
     people = [name] if name else parse_legacy_people(page)
+    cusip, letter = parse_legacy_paper(page)
     return {"filer": _joint(people) if people else None, "people": people, "pct_class": pct, "shares": shares,
-            "event_date": parse_legacy_event(page, filed), "subject": subject[2].zfill(10) if subject and subject[2] else None, "class": None, "note": None if pct is not None else LEGACY_NOTE}
+            "event_date": parse_legacy_event(page, filed), "subject": subject[2].zfill(10) if subject and subject[2] else None, "class": letter, "cusip": cusip, "note": None if pct is not None else LEGACY_NOTE}
 
 
 def _holder_key(name):
@@ -600,17 +637,41 @@ def same_holder(a, b):
     return min(len(x), len(y)) >= 2 and (x <= y or y <= x) and abs(len(x) - len(y)) == 1 and not _FIRM.search(a) and not _FIRM.search(b)
 
 
-def _apart(a, b, rows):
-    """Whether the share counts of a holder's newer (a) and older (b) filing cannot be of one basis, as when the source lacks a split: for their percents the
-    company would have five times as many shares in one, or a filing of anyone between them shows a fifth of the shares it had."""
-    def whole(r):
-        return (r["shares"] or 0) / r["pct_class"] if (r["pct_class"] or 0) >= 0.1 else 0
-    x, y = whole(a), whole(b)
-    if x and y and not 0.2 < x / y < 5:
-        return True
-    named = any(r.get("class") for r in rows)                # several classes: a filing that names none could be of either
-    return any(0 < whole(r) < 0.2 * y for r in rows if (b["filing_date"] or "") <= (r["filing_date"] or "") <= (a["filing_date"] or "")
-               and (not named or r.get("class") and r.get("class") == b.get("class")))
+def _whole(r):
+    """What a filing's shares and percent make of the company's own count, in hundredths; 0 when they do not say."""
+    return (r["shares"] or 0) / r["pct_class"] if (r["pct_class"] or 0) >= 0.1 else 0
+
+
+def _apart(a, b):
+    """Whether two filings' share counts cannot be of one basis: for their percents the company would have five times as many shares in one (a split nobody listed)."""
+    x, y = _whole(a), _whole(b)
+    return bool(x and y) and not 0.2 < x / y < 5
+
+
+def by_class(rows):
+    """The rows with the class of shares of each. Many filers write 'Common Stock' for every class of a company: where filings of one time carry different CUSIP
+    numbers these tell the classes apart, by the letter another filing gives for the number. A number that only follows another (after a split) is the same class."""
+    spans, letters = {}, {}
+    for r in rows:
+        c = r.get("cusip")
+        if c:
+            first, last = spans.get(c, ("9999", ""))
+            spans[c] = (min(first, r["filing_date"] or "9999"), max(last, r["filing_date"] or ""))
+            if r.get("class"):
+                letters.setdefault(c, []).append(r["class"])
+
+    def together(a, b):
+        return _days(min(spans[a][1], spans[b][1])) - _days(max(spans[a][0], spans[b][0])) > 120 or any(
+            x.get("cusip") == a and y.get("cusip") == b and set(x.get("people") or [x["filer"]]) & set(y.get("people") or [y["filer"]]) and abs(_days(x["filing_date"]) - _days(y["filing_date"])) <= 10
+            for x in rows for y in rows)
+
+    several = {c for c in spans for d in spans if any(r.get("class") for r in rows) and c != d and c[:6] == d[:6] and not _is_debt(c) and not _is_debt(d) and together(c, d)}
+    return [dict(r, **{"class": statistics.mode(letters[r["cusip"]]) if letters.get(r["cusip"]) else f"CUSIP {r['cusip']}"}) if r.get("cusip") in several else r for r in rows]
+
+
+def _is_debt(cusip):
+    """Whether a CUSIP is of a bond or note: letters in its seventh and eighth place, where shares have digits."""
+    return bool(cusip) and cusip[6:8].isalpha()
 
 
 def latest_13(rows):
@@ -638,7 +699,7 @@ def latest_13(rows):
         if top["pct_prev"] is None and r["pct_class"] is not None:
             top["pct_prev"] = r["pct_class"]
             top["pct_chg"] = top["pct_class"] - r["pct_class"] if top["pct_class"] is not None else None
-            top["shares_chg"] = top["shares"] - r["shares"] if top["shares"] is not None and r["shares"] is not None and not _apart(top, r, rows) else None
+            top["shares_chg"] = top["shares"] - r["shares"] if top["shares"] is not None and r["shares"] is not None and not _apart(top, r) else None
             if not r["filer"] or r["filer"] == NAMELESS:     # it need not be the same one
                 top["pct_prev"] = top["pct_chg"] = top["shares_chg"] = None
     return sorted((g[1] for g in groups), key=lambda r: ((r["pct_class"] or 0) >= 5, r["kind"].startswith("13D"), r["pct_class"] or 0, r["filing_date"] or ""), reverse=True)
@@ -671,7 +732,7 @@ def schedule_13d(symbol="AAPL", limit=LIMIT_13D, show="holders", **_):
         if nameless > 1:
             out["notes"] = [*out.get("notes", []), f"{nameless} filings do not name their holder in the header: the newest is shown, the others are under All filings."]
     out.pop("as_reported", None)
-    out["results"] = [{k: v for k, v in r.items() if k != "people"} for r in out["results"]]
+    out["results"] = [{k: v for k, v in r.items() if k not in ("people", "cusip")} for r in out["results"]]
     return out
 
 
@@ -737,8 +798,9 @@ def _schedule(sym, n, start, recent):
         if v.get("subject") and v["subject"] != cik:         # the company's own stake in another one
             continue
         rows.append({"filing_date": filed, "form": form, "kind": "13D (active)" if "13D" in form else "13G (passive)",
-                     "filer": v.get("filer"), "people": v.get("people"), "class": v.get("class"), "pct_class": v.get("pct_class"), "shares": v.get("shares"),
+                     "filer": v.get("filer"), "people": v.get("people"), "class": v.get("class"), "cusip": v.get("cusip"), "pct_class": v.get("pct_class"), "shares": v.get("shares"),
                      "event_date": v.get("event_date"), "note": v.get("note"), "document_url": filing_url(cik, acc)})
+    rows = by_class(rows)
     from composite.equity import insiders                    # imported late: it imports this module
     as_reported = False
     try:

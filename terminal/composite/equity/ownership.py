@@ -134,7 +134,7 @@ def _stakes(got, ins=None, outstanding=None):
     left = [r for r in got["results"] if r["kind"].startswith("13D") and r["pct_class"] is not None and r["pct_class"] < 5 and (r["filing_date"] or "") >= year]
     back = [x for x in (_since_then(r, ins, outstanding) for r in left) if x]
     left = [r for r in left if not _since_then(r, ins, outstanding)]
-    say = lambda r: f"{r['filer']} {r['pct_class']:.1f}%{' of Class ' + r['class'] if r.get('class') else ''} ({(r['filing_date'] or '')[:7]})"  # noqa: E731
+    say = lambda r: f"{r['filer']} {r['pct_class']:.1f}%{(' of ' if r['class'].startswith('CUSIP') else ' of Class ') + r['class'] if r.get('class') else ''} ({(r['filing_date'] or '')[:7]})"  # noqa: E731
     return _tile(STAKES, f"{_plural(len(act), 'holder')} on 13D" if act else "No 13D stake", "which allows it to seek influence" if len(act) == 1 else "which allows them to seek influence" if act else "of 5% or more reported",
                  ["13D: " + "; ".join(say(r) for r in act[:3]) + (f" and {len(act) - 3} more" if len(act) > 3 else "") if act else None,
                   "Passive (13G): " + "; ".join(say(r) for r in passive[:3]) + (f" and {len(passive) - 3} more" if len(passive) > 3 else "") if passive else None if blind else "No passive holder of 5% reported",
