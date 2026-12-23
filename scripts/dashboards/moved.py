@@ -444,6 +444,26 @@ MOVED_UIDS = {
             "history-reference-2": None,
         },
     },
+    "1.9.2": {
+        # Congress: a tab for each step (this week, one bill, votes, a member and a committee, laws). The source's own lists of bills, bill info,
+        # committee info and members of a committee are choices of one library card; the vote and bill lists in plain words are new cards
+        "d:congress": {
+            "legislation-0": None,
+            "legislation-1": None,
+            "legislation-2": None,
+            "legislation-3": "laws-amendments-2",
+            "legislation-4": "calendars-reports-2",
+            "legislation-5": None,
+            "legislation-6": "legislation-7",
+            "legislation-7": "laws-amendments-3",
+            "legislation-8": "laws-amendments-4",
+            "members-committees-0": "members-committees-7",
+            "members-committees-1": "members-committees-0",
+            "members-committees-3": None,
+            "members-committees-4": None,
+            "members-committees-5": None,
+        },
+    },
 }
 
 

@@ -130,6 +130,18 @@ PROVIDERS = {
     # fails must not block the others (down_for=0)
     "sec_efts":    dict(timeout=20, attempts=3, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.12,
                         cooldown_on_429=600, down_for=0, ua=DEFAULT_UA),
+    # Government Publishing Office: bill status files, the Congressional Record (public files, no key)
+    "govinfo":     dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
+                        cooldown_on_429=300, down_for=0, ua=DEFAULT_UA),
+    # House of Representatives document site: floor schedule and committee calendar, small pages
+    "house_docs":  dict(timeout=12, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
+                        cooldown_on_429=300, down_for=60, ua=DEFAULT_UA),
+    # Voteview (UCLA) roll-call files, one CSV per chamber and Congress, up to 9 MB
+    "voteview":    dict(timeout=30, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=2, min_interval=0.0,
+                        cooldown_on_429=300, down_for=60, ua=DEFAULT_UA),
+    # USAspending API v2 (Treasury): each question takes 1 to 15 s
+    "usaspending": dict(timeout=40, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
+                        cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
     # Cboe daily volatility index histories, up to four files for a spot curve
     "cboe_cdn":    dict(timeout=20, attempts=2, retry_on=(502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
                         cooldown_on_429=120, down_for=0, ua=DEFAULT_UA),
@@ -289,6 +301,14 @@ def provider_of(url: str) -> str:
         return "sec_bdc"
     if host == "www.sec.gov" and path.startswith("/files/") and "/form-13f-data-sets/" in path and path.endswith("_form13f.zip"):
         return "sec_13f"
+    if host == "www.govinfo.gov":
+        return "govinfo"
+    if host == "docs.house.gov":
+        return "house_docs"
+    if host == "voteview.com":
+        return "voteview"
+    if host == "api.usaspending.gov":
+        return "usaspending"
     if host in ("banks.data.fdic.gov", "api.fdic.gov"):
         return "fdic"
     if host == "finance.yahoo.com" and path == "/xhr/transcript":

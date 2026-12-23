@@ -556,3 +556,9 @@ ROUTES["deals_activism"] = _late(*LATE_VIEWS["deals_activism"])
 from .credit import VIEWS as CREDIT_VIEWS  # noqa: E402
 LATE_VIEWS.update(CREDIT_VIEWS)
 ROUTES.update({k: _late(*v) for k, v in CREDIT_VIEWS.items()})
+
+# U.S. Congress and federal spending (composite/gov/)
+from .gov import COLUMNS as GOV_COLUMNS, VIEWS as GOV_VIEWS  # noqa: E402
+LATE_VIEWS.update(GOV_VIEWS)
+ROUTES.update({k: _late(*v) for k, v in GOV_VIEWS.items()})
+_contract.COLUMNS.update(GOV_COLUMNS)

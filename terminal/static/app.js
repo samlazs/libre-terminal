@@ -1625,7 +1625,8 @@
     S.cur.groups.forEach(function (g) {
       groups[g.name] = g.value;
       refs[g.name] = groupRef(g);
-      if (T.selection.entity(g.paramName) && g.value) label += " · " + (refs[g.name] ? refs[g.name].id : g.value);
+      var named = g.value && T.selection.entity(g.paramName) && (refs[g.name] ? refs[g.name].id : T.idLabel(g.paramName, g.value));
+      if (named && (!g.startUrl || g.paramName === "bill_id")) label += " · " + named;
     });
     S.cards.forEach(function (c) {
       if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams() });
@@ -1678,6 +1679,7 @@
     d.groups.forEach(function (g) {
       if (changes.has(g) || d.groups.some(function (o) { return o.syncFrom === g.name && !o.value; })) syncDependentGroups(g, picks);
     });
+    startGroups();
     return true;
   }
   function openDefault(preserveLast) {
@@ -1767,6 +1769,29 @@
         .finally(function () { if (syncing.get(o) === ctl) syncing.delete(o); });
     });
   }
+  /** An empty picker with a startUrl opens on what the terminal names (the bill that moved last). Shown like a pick, never saved as one.
+      One request serves all pickers; one the answer left out (its source was slow) is asked again twice. */
+  function startGroups(tries) {
+    var dash = S.cur, open = dash.groups.filter(function (g) { return g.startUrl && (g.value == null || g.value === ""); });
+    Array.from(new Set(open.map(function (g) { return g.startUrl; }))).forEach(function (url) {
+      T.request(url).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
+        var missing = open.filter(function (g) {
+          if (g.startUrl !== url || S.cur !== dash || (g.value != null && g.value !== "")) return false;
+          if (j && j[g.paramName]) { setGroup(g, String(j[g.paramName]), null, "start"); return false; }
+          return true;
+        });
+        if (missing.length && (tries || 0) < 2) setTimeout(function () { if (S.cur === dash) startGroups((tries || 0) + 1); }, 8000);
+      });
+    });
+  }
+  /** After a click elsewhere: bring the first card that follows this picker into view and mark it, so the change is seen. */
+  function showGroup(g) {
+    if (!g.startUrl) return;
+    var cards = S.cards.filter(function (c) { return (c.item.groups || []).indexOf(g.name) >= 0; });
+    if (!cards.length) return;
+    cards[0].node.scrollIntoView({ block: "nearest" });
+    cards.forEach(function (c) { c.node.classList.add("flash"); setTimeout(function () { c.node.classList.remove("flash"); }, 1200); });
+  }
   function setGroup(g, v, sourceWin, automatic, ref) {
     if (typeof v === "string") { v = v.trim(); if (g.paramName === "symbol") v = v.toUpperCase(); }
     if (Array.isArray(v) && !v.length) v = null;
@@ -1780,7 +1805,7 @@
     syncing.forEach(function (ctl, child) {
       if (changes.has(child) || child.syncFrom === g.name) { ctl.abort(); syncing.delete(child); }
     });
-    changes.forEach(function (value, o) { o.value = value; groupRefs.delete(o); rememberGroup(o); });
+    changes.forEach(function (value, o) { o.value = value; groupRefs.delete(o); if (automatic !== "start") rememberGroup(o); });
     if (ref) groupRefs.set(g, ref);
     if (S.cur && S.cur.id.indexOf("d:") !== 0 && S.state.dashboards[S.cur.id]) S.state.dashboards[S.cur.id] = S.cur;
     paintGroups();
@@ -1833,8 +1858,12 @@
       var control;
       if (g.optionsEndpoint) {
         // choices that depend on another group (Report: the reports of the company in Symbol), asked of the terminal
-        control = T.dropdown({ value: g.value == null ? "" : g.value, options: groupOptions(g), allowFree: false, width: 320, placeholder: "latest",
-          onChange: function (v) { setGroup(g, v); } });
+        control = T.dropdown({ value: g.value == null ? "" : g.value, options: groupOptions(g), allowFree: !!g.free, width: g.startUrl ? 420 : 320, placeholder: g.startUrl ? "choose…" : "latest",
+          onChange: function (v) {
+            var bill = g.paramName === "bill_id" && v ? T.billId(v) : v;
+            if (bill == null && v) { paintGroups(); return T.toast("Not a bill number. Write it like H.R. 1 or S. 5; look for a topic in Find a bill."); }
+            setGroup(g, bill);
+          } });
         control.classList.add("group-dd");
       } else if (g.options && g.options.length) {
         control = T.dropdown({ value: g.value, options: g.options, multi: !!g.multi, allowFree: true, width: 280, placeholder: "choose…", onChange: function (v) { setGroup(g, v); } });
@@ -2109,6 +2138,14 @@
     } catch (e) { if (request === certRequest) T.toast("No verified active bank for CERT " + cert); }
   };
 
+  /** What a pick is called on the screen: the bill's number, or the name in the row clicked, not the id behind it. */
+  function groupLabel(param, value, row) {
+    row = row || {};
+    var named = { bioguide_id: row.name, committee: row.committee_name, recipient_id: row.recipient_name || row.name || row.recipient, award_id: row.award_number || row.award,
+      agency: row.agency_name || row.name, industry: row.industry_name || row.name };
+    return Object.prototype.hasOwnProperty.call(named, param) && named[param] ? named[param] : T.idLabel(param, value) || value;
+  }
+
   function broadcast(from, param, value, row) {
     if (param === "cert" && S.cur && (S.cur.id === "d:banking" || (from && from.widgetId === "x_bank_ndfi_leaders"))) { T.insuredBank(value); return true; }
     if (from && /^index_constituents_/.test(from.widgetId) && (param === "symbol" || param === "__open")) {
@@ -2186,15 +2223,16 @@
     }
     var tab = curTab();
     var gOnTab = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param && tab && tab.items.some(function (it) { return (it.groups || []).indexOf(x.name) >= 0; }); })[0];
-    if (gOnTab) { setGroup(gOnTab, value, null, false, ref); T.toast(gOnTab.name + " set to " + value); return true; }
+    var said = groupLabel(param, value, row);
+    if (gOnTab) { setGroup(gOnTab, value, null, false, ref); showGroup(gOnTab); T.toast(gOnTab.name + " set to " + said); return true; }
     var gOther = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param; })[0];
     if (gOther) {
       // Some destinations live on another tab (e.g. the Nordic company view).
       var dest = (S.cur.tabs || []).filter(function (t) { return (t.items || []).some(function (it) { return (it.groups || []).indexOf(gOther.name) >= 0; }); })[0];
       var changed = gOther.value !== value;
       setGroup(gOther, value, null, false, ref);
-      if (dest && dest !== tab) { openTab(dest.id, false, changed && T.selection.entity(param)); T.toast("Opened " + value + " in " + dest.name); }
-      else T.toast(gOther.name + " set to " + value);
+      if (dest && dest !== tab) { openTab(dest.id, false, changed && T.selection.entity(param) && !gOther.startUrl); showGroup(gOther); T.toast("Opened " + said + " in " + dest.name); }
+      else T.toast(gOther.name + " set to " + said);
       return true;
     }
     var hit = false, targets = [];
@@ -2206,6 +2244,8 @@
       if (c.item === from || !c.def || param === "symbol") return;
       if (param === "port_code" && c.def.widgetId !== "economy_shipping_port_volume_imf_obb") return;
       if (param === "event_id" && c.def.widgetId !== "imf_portwatch_disruption_sankey_imf_obb") return;
+      // each list of congressional documents has its own viewer (calendars > calendar viewer, search > search viewer)
+      if (param === "package_id" && c.def.widgetId !== String(from && from.widgetId).replace(/s?_congress_gov_obb$/, "_viewer_congress_gov_obb")) return;
       if (param === "recipient_id" && /^ustreasury_award(_info)?_us_treasury_obb$/.test(c.def.widgetId)) {
         c.setParamValue("award_id", null); return;
       }

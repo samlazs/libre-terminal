@@ -744,12 +744,42 @@ DASHBOARDS = [
     ], more=["imf/*", "ecb/*"]),
 
     # ============================================================ GOVERNMENT
-    D("congress", "U.S. Congress", "policy", "Bills, laws, amendments, votes, members and committees.", [
-        # How To Use beside the cards it explains (review H2)
-        T("Legislation", auto=["uscongress/how_to_use", "uscongress/bills", "uscongress/laws", "uscongress/amendments", "uscongress/search", "uscongress/bill_info", "uscongress/bill_text", "uscongress/amendment_info", "uscongress/amendment_text"]),
-        T("Members & Committees", auto=["uscongress/members", "uscongress/member_info", "uscongress/member_legislation", "uscongress/member_votes", "uscongress/committee_members", "uscongress/committee_info"]),
-        T("Calendars & Reports", auto=["uscongress/*"]),
-    ]),
+    # Journey: a bill (by topic or number) > who is behind it and how they voted > the member > the committee and its calendar. What is selected
+    # stands in the pickers at the top; a click on any bill, name, committee or vote sets its picker and opens the tab that shows it
+    D("congress", "U.S. Congress", "policy", "What Congress did this week and does next; any bill in plain words, with its votes, sponsors and text; members and committees.", [
+        T("This Week", rows=[[X("congress_bills", 24, 22, title="What moved"), X("congress_schedule", 16, 22, groups=[])],
+                             [X("congress_votes", 24, 18), X("congress_laws", 16, 18, title="Newest laws")]]),
+        T("Legislation", rows=[[X("congress_bills", 20, 26, title="Find a bill", cols=["bill", "stage", "title", "action_date", "found_in"], days="30"), X("congress_bill", 20, 26)],
+                               [X("congress_bill_actions", 24, 16), X("congress_bill_votes", 16, 16)],
+                               [X("congress_bill_people", 14, 14), X("congress_bill_committees", 14, 14), X("congress_bill_texts", 12, 14)],
+                               [W("uscongress/bill_text", 40, 30, title="Read the bill")]]),
+        T("Votes", columns=[(20, [X("congress_votes", None, 44, title="Votes", days="30", cols=["date", "vote", "bill", "about", "result", "yeas", "nays"])]),
+                            (20, [X("congress_vote", None, 17), X("congress_vote_members", None, 27)])]),
+        T("Members & Committees", rows=[[W("uscongress/member_info", 16, 20, title="The member"), X("congress_member_committees", 24, 20)],
+                                        [W("uscongress/member_legislation", 20, 18, title="The member's bills", compact=True), W("uscongress/member_votes", 20, 18, title="The member's votes on bills", params={"limit": 100}, compact=True)],
+                                        [X("congress_committee_members", 16, 20), X("congress_committee_papers", 24, 20)],
+                                        [X("congress_schedule", 40, 12, title="The committee's meetings", groups=["Committee"], kind="committee")],
+                                        [W("uscongress/members", 40, 18, title="Everyone in Congress", groups=[])]]),
+        T("Laws & Amendments", rows=[[X("congress_laws", 20, 26, title="Laws"), W("uscongress/bill_text", 20, 26, wid="uscongress_law_viewer_congress_gov_obb", title="Read the law")],
+                                     [W("uscongress/amendments", 24, 20, title="Amendments", groups=[]), W("uscongress/amendment_info", 16, 20, title="The amendment")],
+                                     [W("uscongress/amendment_text", 40, 26, title="Read the amendment")]]),
+        T("Calendars & Reports", rows=[[W("uscongress/calendars", 16, 22, title="Printed calendars of each chamber", groups=[], sort="calendar_date:desc", compact=True),
+                                        W("uscongress/bill_text", 24, 22, wid="uscongress_calendar_viewer_congress_gov_obb", title="Read the calendar", groups=[])],
+                                       [W("uscongress/search", 20, 20, title="Search all congressional documents", groups=[]),
+                                        W("uscongress/bill_text", 20, 20, wid="uscongress_search_viewer_congress_gov_obb", title="Read the document found", groups=[])],
+                                       [W("uscongress/bill_text", 40, 24, wid="uscongress_committee_document_viewer_congress_gov_obb", title="Read a committee document", groups=[], params={"chamber": "senate", "committee": "ssju00"})],
+                                       [LIB("The same data as the source gives it", ["uscongress/bills", "uscongress/bill_info", "uscongress/committee_info", "uscongress/committee_members", "rest:uscongress/*"], 40, 22,
+                                            groups=[], first="uscongress/bills")]]),
+    ], groups=[{"name": "Bill", "paramName": "bill_id", "value": None, "optionsEndpoint": "/x/congress_bill_choices", "optionsParams": {"bill_id": "$bill_id"}, "startUrl": "/x/congress_start", "free": True,
+                "prompt": "Choose a bill: click one in any list, or type its number (H.R. 1) in Bill at the top."},
+               {"name": "Vote", "paramName": "vote_id", "value": None, "optionsEndpoint": "/x/congress_vote_choices", "optionsParams": {"vote_id": "$vote_id"}, "startUrl": "/x/congress_start",
+                "prompt": "Choose a vote: click one in the list, or pick it in Vote at the top."},
+               {"name": "Member", "paramName": "bioguide_id", "value": None, "optionsEndpoint": "/x/congress_member_choices", "startUrl": "/x/congress_start",
+                "prompt": "Choose a member: click a name in any list, or pick one in Member at the top."},
+               {"name": "Committee", "paramName": "committee", "value": None, "optionsEndpoint": "/x/congress_committee_choices", "startUrl": "/x/congress_start",
+                "prompt": "Choose a committee: click one in any list, or pick it in Committee at the top."},
+               {"name": "Law", "paramName": "law_id", "value": None, "startUrl": "/x/congress_start", "prompt": "Click a law in the list to read it here."},
+               {"name": "Amendment", "paramName": "amendment_id", "value": None, "startUrl": "/x/congress_start", "prompt": "Click an amendment in the list to read it here."}]),
     D("spending", "Federal Spending", "policy", "Where U.S. federal money goes: agencies, awards, loans and recipients (USAspending). "
       "Deficit, debt, Treasury cash and auctions: Government Finance.", [
         T("Spending & Awards", auto=["ustreasury/spending_explorer", W("ustreasury/award_search", sort="award_amount:desc"),

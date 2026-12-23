@@ -164,5 +164,12 @@ asyncio.run(bulk._load_voteview("members", 119, "S", None))
 check(store.get_parsed("vv-members-S119") is None, "an empty Voteview answer is never kept")
 
 import datetime as dt  # noqa: E402
+senator = {"terms": [{"type": "rep", "start": "2015-01-06", "end": "2017-01-03"}, {"type": "sen", "start": "2017-01-03", "end": "2023-01-03"},
+                     {"type": "sen", "start": "2023-01-03", "end": "2029-01-03"}]}
+check(bulk.member_service(senator) == [(119, "S"), (118, "S"), (117, "S"), (116, "S"), (115, "S"), (114, "H")],
+      "a six-year Senate term covers three Congresses, up to the one sitting (the package counted the first only)")
+check(bulk.member_served_congresses(senator)[:2] == [119, 118], "and the bills are those of the Congress now sitting")
+appointed = {"terms": [{"type": "rep", "start": "2023-01-03", "end": "2025-01-20"}, {"type": "sen", "start": "2025-01-21", "end": "2027-01-03"}]}
+check(bulk.member_service(appointed) == [(119, "S"), (118, "H")], "a House member who moved to the Senate counts by the later term")
 check([CS.sitting(dt.date(*d)) for d in ((2026, 12, 23), (2027, 1, 2), (2027, 1, 3), (2025, 1, 3))] == [119, 119, 120, 119], "a Congress starts on January 3")
 done("congress store")

@@ -18,6 +18,14 @@ window.__fcPromise = (async function (T) {
   var billPdf = "https://www.govinfo.gov/content/pkg/BILLS-119hr1enr/pdf/BILLS-119hr1enr.pdf";
   ok(T.billDocument("119-hr-1", billPdf) && !T.billDocument("119-hr-2", billPdf) &&
     !T.billDocument("119-hr-1", billPdf.replace(".gov/", ".gov.example/")), "bill PDF must match package, bill ID and origin");
+  // a bill number as people write it, and ids in plain words
+  var now = T.billId("H.R. 1").split("-")[0];
+  ok(/^1[12]\d$/.test(now) && T.billId("hr1") === now + "-hr-1" && T.billId("s. 5") === now + "-s-5" && T.billId("H.J. Res. 12") === now + "-hjres-12" &&
+    T.billId("118-hr-2") === "118-hr-2" && T.billId("119th H.R. 7") === "119-hr-7", "a typed bill number becomes the id the cards use");
+  ok(["", null, "farm", "HR", "hr 0", "1", "H.R. 1 farm", "118-xx-2"].every(function (x) { return T.billId(x) === null; }), "words are not a bill number");
+  ok(T.billLabel(now + "-hr-1") === "H.R. 1" && T.billLabel("108-sconres-4") === "S.Con.Res. 4 (108th)" && T.billLabel("tariff") === null, "a bill of an earlier Congress says which");
+  ok(T.idLabel("vote_id", "119-s-2-340") === "Senate vote 340" && T.idLabel("law_id", "119-162") === "Public Law 119-162" && T.idLabel("amendment_id", "119-samdt-7149") === "S.Amdt. 7149" &&
+    T.idLabel("bioguide_id", "R000122") === "" && T.idLabel("symbol", "AAPL") === "AAPL", "ids in card titles read as words, or are left out");
   Object.keys(T.psdCrops).forEach(function (crop, n) {
     var code = ["US", "BR", "AR"][n], place = ["United States", "Brazil", "Argentina"][n];
     var balance = ["Domestic Consumption", "Exports", "Ending Stocks"].map(function (attr, i) {
@@ -5507,6 +5515,50 @@ window.__fcPromise = (async function (T) {
       heads(table(own.concat([{ symbol: "MSFT", holder: "H", pct: 1, value: 1 }]), defs, { subject: "AAPL" })).indexOf("Symbol") >= 0 &&
       T.table(document.createElement("div"), { data: own, colDefs: defs, subject: "AAPL" }).toCSV().split(/\r\n/)[1].split(",")[0] === "AAPL" &&
       heads(table(own, defs, { subject: "AAPL", cols: ["symbol", "holder", "pct"] })).indexOf("Symbol") >= 0, "the ticker in the card's title is not repeated on every row, unless picked or with other tickers");
+  })();
+
+  // Congress: names and numbers in the source's own tables open the bill, the member and the law; nothing to open is plain text
+  (function () {
+    var host = document.createElement("div"), got = [];
+    var text = function (f) { return { field: f, headerName: f, cellDataType: "text" }; };
+    T.table(host, { data: [{ bill_id: "118-hr-2", title: "Secure the Border Act", name: null }, { bill_id: null, title: "A nomination", name: "Jack Reed", bioguide_id: "R000122" }],
+      colDefs: ["bill_id", "title", "name"].map(text), sourceCard: { widgetId: "uscongress_member_votes_congress_gov_obb" }, onAction: function (p, v) { got.push(p + "=" + v); } });
+    var cells = [].slice.call(host.querySelectorAll("tbody td"));
+    ok(cells[0].textContent === "H.R. 2 (118th)", "a bill id reads as people write it (" + cells[0].textContent + ")");
+    cells.forEach(function (td) { if (td.classList.contains("click")) td.click(); });
+    ok(got.join(" ") === "bill_id=118-hr-2 bill_id=118-hr-2 bioguide_id=R000122", "names and titles open their subject, an empty id opens nothing (" + got.join(" ") + ")");
+    got = []; host = document.createElement("div");
+    var pick = { renderFn: "cellOnClick", renderFnParams: { actionType: "groupBy", groupBy: { paramName: "bill_id", valueField: "bill_id" } } };
+    T.table(host, { data: [{ bill: "H.R. 2", bill_id: "118-hr-2" }, { bill: "Nomination", bill_id: null }], colDefs: [Object.assign(text("bill"), pick)], sourceCard: { widgetId: "x_congress_votes" }, onAction: function (p, v) { got.push(v); } });
+    ok(host.querySelectorAll("tbody td.click").length === 1, "a row with nothing behind it is not shown as a link");
+  })();
+
+  // pickers that open on what the terminal names: one request, never saved, never over a pick; a part that was missing is asked again
+  await (async function () {
+    var keepCur = T.S.cur, keepTab = T.S.tabId, keepReq = T.request, keepTimer = window.setTimeout, asked = 0, again = [];
+    var group = function (name, param, value) { return { name: name, paramName: param, value: value, startUrl: "/x/__start" }; };
+    T.S.state.dashboards["user:start"] = { id: "user:start", name: "Start", source: "user", tabs: [{ id: "main", name: "Main", items: [] }],
+      groups: [group("Bill", "bill_id", null), group("Member", "bioguide_id", null), group("Vote", "vote_id", "119-h-2-1")] };
+    try {
+      T.request = function (url) {
+        if (url !== "/x/__start") return keepReq.apply(T, arguments);
+        asked++;
+        return Promise.resolve({ ok: true, json: function () { return Promise.resolve(asked === 1 ? { bill_id: "119-hr-8481", vote_id: "119-h-2-383" } : { bill_id: "119-hr-9", bioguide_id: "H001098" }); } });
+      };
+      window.setTimeout = function (fn, ms) { if (ms === 8000) { again.push(fn); return 0; } return keepTimer.apply(window, arguments); };
+      T.openDashboard("user:start", null, true);
+      for (var i = 0; i < 8; i++) await Promise.resolve();
+      var vals = function () { return T.S.cur.groups.map(function (g) { return g.value; }).join(); };
+      ok(asked === 1 && vals() === "119-hr-8481,,119-h-2-1" && again.length === 1, "empty pickers start on the terminal's choice with one request, a pick stays (" + [asked, vals(), again.length] + ")");
+      again[0]();
+      for (i = 0; i < 8; i++) await Promise.resolve();
+      ok(asked === 2 && vals() === "119-hr-8481,H001098,119-h-2-1", "what the first answer lacked is asked again (" + vals() + ")");
+      ok(!(T.S.state.groups || {})["user:start"], "opening a dashboard saves no pick");
+    } finally {
+      T.request = keepReq; window.setTimeout = keepTimer;
+      if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
+      delete T.S.state.dashboards["user:start"];
+    }
   })();
 
   // the top bar fits its own width with every control reachable (2560, 1920, 1440 and 1024 px windows beside the sidebar)

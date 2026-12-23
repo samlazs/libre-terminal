@@ -9,6 +9,7 @@ Here the check happens when a card asks, for the Congress now sitting only (earl
     At most one check every CHECK_EVERY seconds. A copy checked within a day answers at once while the check runs;
     an older one makes the card wait up to WAIT seconds first.
   - one bill: its own file at GovInfo, so a bill introduced yesterday opens and no archive has to be loaded for it.
+  - a member's votes and bills: every Congress of a term is read, not only the one in which it began.
   - laws, calendars and Voteview roll calls: loaded again once their copy is KEEP seconds old; the old copy stays when
     the source does not answer. An empty answer is never kept.
 """
@@ -148,6 +149,19 @@ class Keeper:
                 raise bad[0]
         return await self.orig["member_legislation"](bioguide, [newest])
 
+    def service(self, record):
+        """[(Congress, "H" or "S")] served, newest first, up to the one sitting. The package counted the Congress in which a term
+        began only, so a senator's votes stopped two years into a six-year term."""
+        seen = {}
+        for term in sorted(record.get("terms") or [], key=lambda t: t.get("start") or ""):
+            try:
+                first, last = dt.date.fromisoformat(term["start"]), dt.date.fromisoformat(term["end"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            for c in range(max(sitting(first), 74), min(sitting(last - dt.timedelta(days=1)), self.congress()) + 1):
+                seen[c] = "H" if term.get("type") == "rep" else "S"
+        return sorted(seen.items(), reverse=True)
+
     # ------------------------------------------------------------ laws, calendars, roll calls
     async def reload_when_old(self, kind, name, memo, congress, load):
         """`load()` answers from the stored copy `name`; once that copy is old, drop it, load again, and put it back on failure."""
@@ -194,6 +208,8 @@ class Keeper:
     def install(self):
         b = self.bulk
         b.ensure_billstatus, b.load_bill_record, b.member_legislation = self.ensure_billstatus, self.load_bill_record, self.member_legislation
+        b.member_service = self.service
+        b.member_served_congresses = lambda record: [c for c, _ in self.service(record) if c >= FIRST_BULK_CONGRESS]
         b.load_plaw, b.load_calendars, b._load_voteview = self.load_plaw, self.load_calendars, self.load_voteview
         return self
 

@@ -695,6 +695,8 @@ def widgets():
     out.extend(_sec_events())
     out.extend(_offerings())
     out.extend(_credit())
+    from composite.gov.cards import cards as gov_cards      # imported late: the modules import composite
+    out.extend(gov_cards(_w, _p, _col))
     return columns.stamp_x_units({w["widgetId"]: w for w in out})      # every number column declares its unit
 
 

@@ -54,7 +54,7 @@ def header(field: str, given: str | None = None) -> str:
     m = re.fullmatch(r"year_(\d+)_year_(\d+)", f, re.I)
     if m:
         return f"{m.group(1)}-{m.group(2)}Y"
-    g = (given or "").strip()
+    g = re.sub(r"^▸ Group:\s*", "", (given or "").strip())           # the platform's own mark for "a click sets a picker"
     # written by hand at the source ("Mkt cap $bn", "1Y chg", "Coupons 3-6Y", "LTV <= 80 FICO < 680"): keep it (review H1:
     # "Coupons 3-6Y" was rebuilt from the field as "Coupons Gt 3 Years Lt 6 Years")
     if g and re.search(r"[()/%$&:.,<>=]|\d-\d|\b[a-z]{2,}\b", g):
@@ -496,6 +496,12 @@ PRESETS: dict[str, list[str]] = {
     "derivatives/options/chains": ["expiration", "dte", "strike", "option_type", "bid", "ask", "last_trade_price", "volume", "open_interest",
                                    "implied_volatility", "delta", "gamma", "theta", "vega"],
     "economy/fred_search": ["series_id", "title", "frequency_short", "units_short", "seasonal_adjustment_short", "observation_end", "popularity", "release_id"],
+    "uscongress/laws": ["enacted_date", "law_id", "title", "pdf"],
+    "uscongress/amendments": ["latest_action_date", "amendment_id", "amended_bill", "amended_bill_title", "sponsor", "latest_action"],
+    "uscongress/calendars": ["calendar_date", "title", "package_id", "pdf"],
+    "uscongress/members": ["name", "party", "state", "district", "chamber", "website"],
+    "uscongress/member_legislation": ["latest_action_date", "bill_id", "title", "role", "latest_action"],
+    "uscongress/member_votes": ["date", "bill_id", "title", "position", "question", "result"],
     "uscongress/search": ["date", "bill_id", "title", "citation", "collection", "package_id"],
     "cftc/fx_forward_curve": ["index", "rate", "spot", "as_of_date", "staleness_days", "num_trades", "total_notional"],
     "cftc/cds_index_trades": ["execution_timestamp", "index", "tenor", "maturity_date", "spread_bp", "coupon", "upfront_amount", "notional_amount",
