@@ -261,6 +261,29 @@ poor = us()
 next(b for b in poor["interim"]["balance"] if b["period_ending"] == "2026-06-30")["total_equity"] = 70 * M
 r.st = R.Statements(poor)
 check(r.leaves(dt.date(2026, 6, 30), "2026-03-31") == "all", "an eighth of the equity went with it: a spin-off")
+next(x for x in poor["interim"]["income"] if x["period_ending"] == "2026-06-30")["net_income"] = -10 * M
+lossy = R.Statements(poor)
+r.st = lossy
+check(lossy.quarter("2026-06-30")["ni"] == -10 * M and r.leaves(dt.date(2026, 6, 30), "2026-03-31") == "revenue", "10 of the equity lost in the quarter and not spun off: P/E and P/B stay")
+poor = us()
+next(b for b in poor["interim"]["balance"] if b["period_ending"] == "2026-06-30")["total_equity"] = 70 * M
+# beside a discontinued line a small cut with another net income is a change of accounting (Genworth); a proxy statement's net income is not asked
+line = told({Q25[1]: 26.0}, [(Q25[1], "2026-08-04", 25.0)])
+line.st = R.Statements(named(us()))
+for income, cut in (((5.0, 5.2), True), ((5.0, 9.0), False)):
+    line.income = {("quarter", Q25[1]): [(f"202{5 + i}-08-04", v * M) for i, v in enumerate(income)]}
+    check(line.lighter("quarter", Q25[1]) is cut and (line.leaves(dt.date(2026, 6, 30), "2026-03-31") is not None) is cut, f"26 to 25, net income {income}")
+late = told({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
+late.income = {("quarter", Q25[1]): [("2025-08-04", 5 * M), ("2027-02-20", 9 * M)]}
+check(not late.lighter("quarter", Q25[1]), "revenue stated again before net income is: the later one tells (Brighthouse)")
+late = told({Q25[1]: 28.0}, [])
+late.income, late.known = {("quarter", Q25[1]): [("2025-08-04", 5 * M), ("2027-02-20", 9 * M)]}, True
+check(not late.lighter("quarter", Q25[1]), "nor when no filing has the revenue of the grid")
+proxy = W.Restated("X", R.Statements(us()), [], [], income=[{"span": "annual", "end": Y25, "filed": d, "value": v, "form": f} for d, v, f in ((K25, 20 * M, "10-K"), ("2026-04-01", 20.0, "DEF 14A"))])
+check(proxy.income == {("annual", Y25): [(K25, 20 * M)]}, f"{proxy.income}")
+# sold before March 2026, whose 10-Q states March 2025 again: that the next one does so for June is no second sale
+again = told({Q25[0]: 28.0, Q25[1]: 28.0}, [(Q25[0], "2026-05-05", 25.0), (Q25[1], "2026-08-04", 25.0)])
+check(len(again.starts) == 1 and again.leaves(dt.date(2026, 3, 31), Y25) == "revenue" and again.leaves(dt.date(2026, 6, 30), "2026-03-31") is None, f"{again.starts}")
 one = filings({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
 for of, kept in ((us(), True), (poor, False)):
     out, _ = run("APTX", of, figures=one, period="quarter")
