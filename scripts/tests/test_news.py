@@ -415,7 +415,10 @@ check(_md == {"x_snapshot": "content", "x_earnings": "content", "x_data_status":
       "every markdown view declares dataKey 'content' (where its envelope holds the text; issue #5)")
 for desc in ("Ericsson to acquire Foo Bar AB", "Ericsson completes sale of Foo AB", "Equinor to acquire Foo ASA", "Grifols acquired Biotest AG", "Ericsson divests Iconectiv LLC", "Embraer delivers first E2 to KLM N.V"):
     check(keydev.described_6k({"primary_doc_description": desc}) == desc, f"a deal with a company named last is news: {keydev.described_6k({'primary_doc_description': desc})}")
-check(keydev.described_6k({"primary_doc_description": "National Signs Company Limited"}) is None, "a company name that holds such a word is still a name")
+for desc in ("Embraer Wins Order from SkyWest Inc", "Grifols Buys Biotest AG", "Infosys Signs Deal with Foo Limited", "GRIFOLS BUYS BIOTEST AG"):
+    check(keydev.described_6k({"primary_doc_description": desc}) == desc, f"the same in title case or capitals: {keydev.described_6k({'primary_doc_description': desc})}")
+for desc in ("National Signs Company Limited", "Best Buys Holdings Inc", "National Signs Group Limited", "WINS FINANCE HOLDINGS INC"):
+    check(keydev.described_6k({"primary_doc_description": desc}) is None, f"a company name that holds such a word is still a name: {desc}")
 for listed in ("(BVC: ECOPETROL; NYSE: EC)", "(BSE: 507685, NYSE: WIT)", "(SEHK: 9688; Nasdaq: ZLAB)", "(NYSE: VIST)"):
     check(keydev._DEFINED.sub("", f"Acme S.A. {listed} announces a deal") == "Acme S.A. announces a deal", f"a listing on two exchanges is left out: {listed}")
 check(keydev._DEFINED.sub("", "All markets (except Nasdaq) open") == "All markets (except Nasdaq) open", "words about an exchange stay")

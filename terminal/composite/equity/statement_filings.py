@@ -49,7 +49,7 @@ def _assets(cik):
             out += [[x["end"], str(x.get("filed") or ""), x["accn"], x["form"], unit] for unit, rows in (got.get("units") or {}).items() for x in rows
                     if x.get("accn") and _day(x.get("end"))]
         return out                      # a company can move from one set of standards to the other
-    return C.cached_disk(f"sec_assets_{cik}", 7 * 86400, run)
+    return C.cached_disk(f"sec_assets_all_{cik}", 7 * 86400, run)
 
 
 def _older(cik):

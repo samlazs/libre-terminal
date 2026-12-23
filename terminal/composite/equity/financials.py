@@ -236,8 +236,8 @@ def mrq(fy, interim_rows):
                 basis="mrq", period_beginning=None)
 
 
-def _standard(extra):
-    """('US GAAP' | 'IFRS', taxonomy) when the filing's tags declare it, else ('Reported', None)."""
+def _tags(extra):
+    """{taxonomy: how many of its tags} the source names behind the figures, over all the years it answers."""
     n = {"us-gaap": 0, "ifrs-full": 0}
     stack, seen = [extra], 0
     while stack and seen < 20000:
@@ -250,6 +250,12 @@ def _standard(extra):
         elif isinstance(o, str):
             for m in _TAXONOMY.findall(o):
                 n[m] += 1
+    return n
+
+
+def _standard(extra):
+    """('US GAAP' | 'IFRS', taxonomy) when the filing's tags declare it, else ('Reported', None)."""
+    n = _tags(extra)
     if not any(n.values()):
         return "Reported", None
     tax = max(n, key=n.get)
@@ -266,7 +272,8 @@ def _get(sym, statement, provider, period, limit):
     rows.sort(key=lambda r: r["period_ending"], reverse=True)
     extra = j.get("extra") or {}
     if provider == "sec" and rows:
-        kept = _one_currency(sym, rows, _standard(extra)[0])
+        # a company that moved to US GAAP has IFRS years behind it, however few of the tags they are
+        kept = _one_currency(sym, rows, "IFRS" if _tags(extra)["ifrs-full"] else _standard(extra)[0])
         if len(kept) < len(rows):
             extra = dict(extra, other_currency=[r["period_ending"] for r in rows if r not in kept])
         rows = kept
@@ -413,7 +420,7 @@ def _set_of(sym, provider):
         info = (meta.result() if meta is not None else None) or {}
     standards = {_standard(extras[s])[0] for s in STATEMENTS} - {"Reported"} if provider == "sec" else set()
     if len(standards) > 1:
-        raise C.CompositeError(f"{label} gives the statements of {sym} on different accounting standards.", kind="upstream")
+        raise C.CompositeError(f"{label} gives the statements of {sym} on different accounting standards.", kind="not_covered")
     named = annual["income"][0].get("reported_currency") if provider == "sec" else info.get("currency")
     ccy = str(named or "").upper()
     if not _ISO_CCY.match(ccy):
@@ -466,7 +473,7 @@ def statement_set(sym, source="auto"):
     U.S. filers when it answers all three and still follows the company, else Yahoo Finance for all three."""
     if source == "auto" and C.non_us_listing(sym):
         source = "yfinance"
-    key = ("statement_set", 2, sym, source)
+    key = ("statement_set", 3, sym, source)
     return C.cache(key, lambda v: BRIEF if v.get("brief") else TTL, lambda: _set_auto(sym) if source == "auto" else _said(_set_of(sym, source)), disk=C.disk_name("finset_", repr(key)))
 
 
@@ -497,7 +504,7 @@ def financials(symbol="AAPL", statement="income", period="annual", source="auto"
     period = "quarter" if period == "quarterly" else period
     if source == "sec":
         C.us_only(sym, "SEC EDGAR")
-    key = ("financials", 3, sym, statement, period, source, n)
+    key = ("financials", 4, sym, statement, period, source, n)
     return C.cache(key, TTL, lambda: _compute(sym, statement, period, source, n), disk=C.disk_name("fin_", repr(key)))
 
 

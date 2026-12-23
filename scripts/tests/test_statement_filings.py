@@ -131,6 +131,19 @@ with patch.object(L, "currencies", return_value={"2025-12-31": {"EUR", "USD"}, "
 with patch.object(F.C, "api_full", return_value={"results": [dict(r) for r in dated]}), patch.object(L, "currencies", return_value={"2023-12-31": {"DKK"}}):
     got, extra = F._get("X", "income", "sec", "annual", 5)
     check(len(got) == 2 and extra["other_currency"] == ["2023-12-31"], f"the year left out is named ({extra})")
+# a company that moved from IFRS in euros to US GAAP in dollars: most of its tags are US GAAP, the euro years still are not dollars
+moved = [dict(r, reported_currency="USD") for r in dated]
+tags = {"results_metadata": {"fields": {"net_income": {"sources": {"2025-12-31": "us-gaap:ProfitLoss", "2024-12-31": "us-gaap:ProfitLoss", "2023-12-31": "ifrs-full:ProfitLoss"}}}}}
+with patch.object(F.C, "api_full", return_value={"results": moved, "extra": tags}), patch.object(L, "currencies", return_value={"2023-12-31": {"EUR"}, "2024-12-31": {"EUR", "USD"}}):
+    got, extra = F._get("CRH", "cash", "sec", "annual", 5)
+    check(F._standard(tags)[0] == "US GAAP" and [r["period_ending"] for r in got] == ["2025-12-31", "2024-12-31"] and extra["other_currency"] == ["2023-12-31"],
+          f"a euro year among US GAAP ones in dollars is left out and named ({got}, {extra.get('other_currency')})")
+with patch.object(F, "_get", lambda sym, s, *a: (moved, {"x": ["ifrs-full:Revenue" if s == "income" else "us-gaap:Assets"]})):
+    try:
+        F._set_of("CRH", "sec")
+        check(False, "statements on two accounting standards are no set")
+    except C.CompositeError as e:
+        check(C.kind_of(e) == "not_covered" and "different accounting standards" in str(e), f"two standards: not covered, not an outage ({C.kind_of(e)}: {e})")
 C.reset_runtime_caches()
 C._backoff.clear()
 C.reset_outbound()
