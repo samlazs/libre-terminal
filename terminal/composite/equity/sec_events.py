@@ -487,7 +487,7 @@ def parse_legacy_event(text, filed):
     return None
 
 
-UNLISTED_NOTE = "Later filings imply a reverse split that the list of splits lacks: this count cannot be put in today's shares."
+UNLISTED_NOTE = "Later filings do not fit this count: a split is missing from the list of splits, or the filing has a slip. The count is not shown."
 DEBT_NOTE = "The filing names a convertible note, not the shares: its count is not shown."
 SPLIT_NOTE = "A split fell between the count and the filing, and the filing does not say which shares it counts."
 
