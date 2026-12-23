@@ -978,6 +978,9 @@ def roic_dupont(symbol="AAPL", **_):
     mixed = [c["end"][:4] for c in cols if "net_margin" in R.sold(c["now"], c["before"], *(restated.lighter("annual", c[k]) for k in ("end", "ago")))]
     if mixed:
         extra.append(f"net margin with the profit of a business sold that revenue leaves out, so Financial ratios leaves it blank ({', '.join(mixed)})")
+    next_to_none = [c["end"][:4] for c in cols if R.thin(c["bal"], c["bal0"]) == 0.0]
+    if next_to_none:
+        extra.append(f"equity multiplier and ROE blank where average equity is next to nothing ({', '.join(next_to_none)})")
     extra += [f"ROIC and asset turnover blank in {', '.join(years)}: {text[0].lower()}{text[1:]}" for text, years in left.items()]
     if not lender:
         extra += [text for text, on in ((ratio_valuation.EBIT.get(st.ebit), st.ebit in ratio_valuation.EBIT), (ratio_valuation.LEASED, st.with_leases)) if on]

@@ -286,7 +286,7 @@ def flows(provider, income, cash, filed=None):
     if f["eps"] is None and filed.get("eps_kept") and not f.get("ni_sold") and not filed.get("ni_sold"):       # nothing was sold: that of the business that goes on is all (Halliburton gives no other)
         whole, n = f["ni_common"] if f["ni_common"] is not None else f["ni"], f["shares"]
         if whole and n and n > 1e5:         # its annual reports of 2022 to 2024 give it a million times too large: 2,830,000 for 2.83
-            f["eps"] = next((e for k in (1.0, 1e-6) if abs((e := filed["eps_kept"] * k) - whole / n) <= max(0.03, 0.02 * abs(e))), None)
+            f["eps"] = next((e for k in (1.0, *([1e-6] if abs(filed["eps_kept"]) > 1e4 else [])) if abs((e := filed["eps_kept"] * k) - whole / n) <= max(0.03, 0.02 * abs(e))), None)
     if filed.get("told"):           # the filings with this revenue say whether a business sold stands beside it; the source's line can be a later filing's
         f["ni_sold"] = filed.get("ni_sold") or None
         f["ocf_sold"] = f["ocf_sold"] if filed.get("names_sale") else None

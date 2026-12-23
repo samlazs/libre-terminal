@@ -557,7 +557,7 @@ class Filed:
                 else:
                     r.stocks.setdefault(tag, {})[end] = v
         self.at, self._named, self._worn, self._earned = {}, {}, {}, {}         # the page of a statement in the last filing; own_name() and named(); worn(); earned()
-        self._basis = self._top = self._interest = self._part = None
+        self._basis = self._top = self._interest = self._part = self._dues = None
         self._made = {}                 # versions() worked out already
         self.own = {}                   # {period end: the first filing for the period that ends on it}
         for r in sorted(self.reports.values(), key=lambda r: (r.filed, r.accn)):
@@ -580,7 +580,7 @@ class Filed:
             elif part := financing(page):
                 self._part = "finance", part
             else:
-                self._part = ("apart", None) if any(re.search(r"(?:exclusive of|exclud\w+).*(?:depreciation|amorti[sz]ation)", n, re.I) for n in costs) else (None, 0.0)
+                self._part = ("apart", None) if any(re.search(r"(?:exclusive of|exclud\w+).*(?:depreciation|amorti[sz]ation|items shown separately)", n, re.I) for n in costs) else (None, 0.0)
         return self._part
 
     def eps_kept(self, end, revenue, quarter):
@@ -593,7 +593,7 @@ class Filed:
     def loans(self, end):
         """Loans less the allowance for losses as the balance sheet of the day has them, also under a name of the company's own (Wells Fargo)."""
         r = self.own.get(end)
-        return next((v for label, v in (self._on_face(r, end) if r and self.cik else ()) if v and re.match(r"net loans|loans(?: and leases)?,? net\b(?! of (?:unearned|deferred))", label, re.I)), None)
+        return next((v for label, v in (self._on_face(r, end) if r and self.cik else ()) if v and re.match(r"net loans|loans(?: and leases)?,? net\b(?! of (?:unearned|deferred|unamortized))", label, re.I)), None)
 
     # ---- balances
     def debt(self, end):
@@ -608,8 +608,28 @@ class Filed:
                 told = [v for t in (*DUE_LONG, *SHORT, "DebtCurrent") if (v := r.stocks.get(t, {}).get(end))]
                 return max(told, default=0.0), False, None
             if seen[0] is not None:
-                return seen[0], seen[1] or any(end in r.stocks.get(t, ()) for t in LEASED) or any(t.removeprefix("us-gaap_") in LEASED and any(v) for _, t, v in self.page(r, "balance").get("rows", ())), None
+                return seen[0], seen[1] or self._leased(r, end), None
+        elif self.cik and got[0] and self._leaves_due(r, end):
+            seen, leases = debt_on_face(self._on_face(r, end))[0], self.leases(end) or 0.0
+            if seen is None:
+                return None, False, "it does not say what part of its long-term debt is due within a year"
+            if seen > got[0] * 1.005 and seen - got[0] > 1.05 * leases:
+                return seen, self._leased(r, end), None
         return got
+
+    def _leased(self, r, end):
+        """Has a debt line of the balance sheet a name that takes in finance leases?"""
+        return any(end in r.stocks.get(t, ()) for t in LEASED) or any(t.removeprefix("us-gaap_") in LEASED and any(v) for _, t, v in self.page(r, "balance").get("rows", ()))
+
+    def _leaves_due(self, r, end):
+        """May the names of the lines leave out debt due within a year that the balance sheet has: a line it splits by parts of the business (Caterpillar 2025: 7,120), or gives a name
+        the long-term one does not go with (Adobe, Chevron, Super Micro)? Only where there is something to it: another filing names such debt, or this one has more than is counted."""
+        t = {k: of[end] for k, of in r.stocks.items() if end in of}
+        if any(k in t for k in DUE_LONG) or ("DebtCurrent" in t and any(k in t for k in LATER)):
+            return False
+        if self._dues is None:
+            self._dues = any(v for x in self.reports.values() for k in (*DUE_LONG, "DebtCurrent") for v in x.stocks.get(k, {}).values())
+        return self._dues or any(t.get(k) for k in SHORT) or "DebtLongtermAndShorttermCombinedAmount" in t
 
     def leases(self, end):
         """The finance leases of the day, None where its filing does not tell them."""

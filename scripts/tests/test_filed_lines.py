@@ -330,7 +330,7 @@ f = R.flows("sec", {"total_revenue": 156735 * M, "total_cost_of_revenue": -1 * M
 check(f["gross"] is None and f["cogs"] is None, "General Motors 2022: a cost of -1 is what rounding leaves, no gross margin of 100%")
 
 COPPER = book(("10-K", "2026-02-27", "2025-01-01", "2025-12-31", dict(rev=13420, cogs=5359.2, explore=52.8), None, {}), pages={("2026-02-27", "income"): {"rows": [["Net sales", "", [13420 * M]],
-    ["Cost of sales (exclusive of depreciation, amortization and depletion shown separately below)", "", [5359.2 * M]], ["Exploration", "", [52.8 * M]]]}})
+    ["Cost of sales (exclusive of items shown separately below)", "", [5359.2 * M]], ["Exploration", "", [52.8 * M]]]}})
 f = R.flows("sec", {"total_revenue": 13420 * M, "total_cost_of_revenue": 5359.2 * M, "total_gross_profit": 8060.8 * M}, {}, {"part_cost": COPPER.part_cost()})
 check(f["gross"] == 8060.8 * M and "without depreciation" in R.marked({"now": f, "bal": {}, "end": "2025-12-31"}, "operating_income")["gross_margin"], f"Southern Copper 2025 looks for ore too, and its cost of sales has production in it: 60.1%, marked ({COPPER.part_cost()})")
 FREEPORT = book(("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(revs=25915, explore=192), None, {}), pages={("2026-02-13", "income"): {"rows": [["Revenues", "", [25915 * M]], ["Production and delivery", "", [16374 * M]],
@@ -363,6 +363,28 @@ ford = [("Total assets", 285196.0), ("Payables", 24128.0), ("Other liabilities a
         ("Total liabilities", 240338.0), ("Total equity", 44858.0), ("Operating Segments | Ford Credit", None), ("Cash and cash equivalents", 9272.0), ("Total assets", 157534.0), ("Total debt payable within one year", 53193.0),
         ("Long-term Debt and Lease Obligation", 84675.0), ("Operating Segments | Company excluding Ford Credit", None), ("Total debt payable within one year", 1756.0), ("Long-term Debt and Lease Obligation", 18898.0)]
 check(L.debt_on_face(ford) == (158522.0, True), f"Ford 2024: 53,193 + 84,675 + 1,756 + 18,898, what the other liabilities leave of 240,338 ({L.debt_on_face(ford)})")
+
+check(R.flows("sec", {"total_revenue": 9000 * M, "net_income": 10 * M, "weighted_ave_diluted_shares_os": 500 * M}, {}, {"eps_kept": 0.50})["eps"] is None, "0.50 against 10 / 500 = 0.02 is not 0.0000005")
+
+
+def owing(sheet, face, other=None):
+    """debt() of a day whose balance sheet has these lines, by names and on its face; other: the lines of a filing before it."""
+    page = {"columns": [(0, "2025-12-31")], "rows": [[n, t, [None if v is None else v * M]] for n, t, v in face]}
+    before = [("10-Q", "2025-11-01", "2025-07-01", "2025-09-30", dict(rev=1), None, other)] if other else []
+    got = book(*before, ("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(rev=4), None, sheet), pages={("2026-02-13", "balance"): page}).debt("2025-12-31")
+    return mn(got[0]), got[1]
+
+
+NAMES |= {"conv": "ConvertibleLongTermNotesPayable", "both": "DebtLongtermAndShorttermCombinedAmount"}
+cat = [("Total assets", "", 98585), ("Accounts payable", "", 34000), ("Long-term debt due within one year:", "", None), ("Total liabilities", "", 77330), ("Short-term borrowings", "", 5514), ("Machinery | Long-term debt due within one year", "", 35),
+       ("Machinery | Long-term debt due after one year", "", 10678), ("Financial Products | Long-term debt due within one year", "", 7085), ("Financial Products | Long-term debt due after one year", "", 20018)]
+check(owing({"short": 5514, "later": 30696}, cat, {"part": 7000})[0] == 43330, "Caterpillar 2025: 5,514 + 35 + 7,085 + 10,678 + 20,018, and not 36,210 without the part due within a year")
+check(owing({"short": 5514, "later": 30696}, cat[:-1], {"part": 7000})[0] is None, "a balance sheet that does not add up leaves it open")
+adobe = [("Total assets", "", 29000), ("Trade payables", "", 11000), ("Debt", "", 1597), ("Debt", "", 4766), ("Total liabilities", "", 17363)]
+check(owing({"whole": 4766, "due": 1597}, adobe)[0] == 6363, "Adobe, August 2026: 1,597 + 4,766")
+micro = [("Total assets", "", 20000), ("Accounts payable", "", 3000), ("Lines of credit and term loans, current", "", 2039.774), ("Lines of credit and term loans, non-current", "", 2016.374), ("Convertible notes", "", 4664.139), ("Total liabilities", "", 11720.287)]
+check(owing({"conv": 4664.139, "both": 4056.148}, micro)[0] == 8720.287, "Super Micro, June 2026: 2,040 + 2,016 of loans beside 4,664 of notes")
+check(owing({"whole": 4766, "leases": 600}, adobe, {"part": 5})[0] == 6363 and owing({"whole": 5800, "leases": 600}, adobe, {"part": 5})[0] == 5800, "a difference that is the finance leases is none")
 
 # ---------------------------------------------------------------- Yahoo's depreciation of a quarter against that of the year
 def yahoo_set(year, quarters, line="reconciled_depreciation"):
