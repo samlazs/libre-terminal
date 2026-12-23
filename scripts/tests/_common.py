@@ -30,7 +30,11 @@ _count = [0]
 
 
 def browser_server(server_type, handler):
-    """Bind directly in a high range outside Chromium's restricted service ports."""
+    """Bind directly in a high range outside Chromium's restricted service ports.
+
+    The queue holds the connections a browser opens at once: with the default of 5 a busy computer refuses one of them, and a
+    page whose /api/dashboards or script was refused never boots ("demo app booted", now and then)."""
+    server_type.request_queue_size = max(128, server_type.request_queue_size)
     for _ in range(32):
         try:
             return server_type(("127.0.0.1", 20000 + secrets.randbelow(29000)), handler)
