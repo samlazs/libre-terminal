@@ -101,6 +101,20 @@ first, second = asyncio.run(later())
 check(gov.downloads == ["BILLSTATUS-s"], f"only the Senate archive is loaded again ({gov.downloads})")
 check(second[0]["bill_id"] == "119-s-9", "and its new bill leads the list")
 
+# the terminal's own list of a whole Congress brings every vote, veto and signature of a bill, not only the last action
+steps = "<actions>" + "".join(f"<item><actionDate>{d}</actionDate><text>{t}</text><type>Floor</type><actionCode>{c}</actionCode></item>" for d, c, t in (
+    ("2026-12-19", "", "Star Print ordered."), ("2026-12-18", "36000", "Became Public Law No: 119-160."), ("2026-12-01", "8000", "Passed/agreed to in House"), ("2026-11-01", "H11100", "Referred to committee."))) + "</actions>"
+gov.archives["hjres"] = [bill(3, "2026-12-19", "Star Print ordered.", "hjres").replace("<sponsors>", steps + "<sponsors>"), bill(4, "2026-12-19", "Referred to committee.", "hjres")]
+gov.listing["hjres"] = "23-Dec-2026 07:07"
+now[0] += CS.CHECK_EVERY + 1
+restart()
+asyncio.run(later())
+got = {r["bill_id"]: r for r in asyncio.run(bulk.list_bills(119, list(BillTypes), limit=CS.WHOLE))}
+check(got["119-hjres-3"]["moves"] == [["2026-12-19", "", "Star Print ordered."], ["2026-12-18", "36000", "Became Public Law No: 119-160."], ["2026-12-01", "8000", "Passed/agreed to in House"]],
+      f"the whole list carries what a bill has been through ({got['119-hjres-3'].get('moves')})")
+check("moves" not in got["119-hjres-4"], "a bill that only waits carries nothing more")
+check(all("moves" not in r for r in asyncio.run(bulk.list_bills(119, list(BillTypes), limit=100))), "other lists stay as the package makes them")
+
 # GovInfo down: the copy answers, and the check is tried again at the next call
 gov.down = True
 now[0] += CS.DAY + 5

@@ -34,6 +34,7 @@ KINDS = {"law": "Bills that can become law", "all": "Bills and resolutions"}
 DAY_OPTIONS = {"7": "7 days", "14": "14 days", "30": "30 days", "90": "90 days"}
 LIST_TTL, BILL_TTL = 600, 600
 MAX_ROWS = 400
+WHOLE = 100_000                                     # a whole Congress: the data service then adds each bill's votes (congress_store.WHOLE)
 PARTIES = {"R": "Republican", "D": "Democrat", "I": "Independent"}
 _BILL = re.compile(r"^(?:(\d{2,3})(?:th|st|nd|rd)?(?:congress)?-?)?(hjres|sjres|hconres|sconres|hres|sres|hr|s)-?([1-9]\d{0,5})$")
 
@@ -104,11 +105,13 @@ _RULES = (
     ("veto", r"vetoed|pocket veto", "Vetoed"),
     ("signed", r"signed by president", "Signed by the President"),
     ("president", r"presented to president", "At the White House"),
+    ("discharge", r"motion to discharge.*(?:rejected|not agreed|failed)", "A vote to take it out of committee failed"),
     ("blocked", r"motion to proceed.*(?:rejected|not agreed)|cloture.*not invoked|failed.*cloture", "Blocked in the Senate"),
     ("failed", r"failed of passage|\bfailed (?:by|passage)|\bfailed\b.*(?:yeas and nays|voice vote|recorded vote)|resolution (?:failed|not agreed)", "Voted down"),
     ("back", r"message on senate action sent to the house", ("Passed by both chambers", "Passed by the Senate")),
     ("back", r"^(?:senate|house) agreed to (?:the )?(?:house|senate) amendments?\b", "Passed by both chambers"),
     ("back", r"message on house action received in senate", ("Passed by the House", "Passed by both chambers")),
+    ("returned", r"^veto message", "Vetoed, sent back to Congress"),
     ("other_chamber", r"received in the senate.*(?:calendar)", "Passed by the House, on the Senate calendar"),
     ("other_chamber", r"received in the senate.*referred", "Passed by the House, in a Senate committee"),
     ("other_chamber", r"received in the senate", "Passed by the House, waiting in the Senate"),
@@ -129,7 +132,7 @@ _RULES = (
 )
 _RULES = tuple((k, re.compile(rx, re.I | re.S), w) for k, rx, w in _RULES)
 STILL = ("committee", "other")                       # not a move: introduced and referred, or a formality
-WEIGHT = {k: i for i, k in enumerate(("law", "veto", "signed", "president", "back", "passed", "other_chamber", "failed", "agreed", "voted", "blocked", "calendar", "reported",
+WEIGHT = {k: i for i, k in enumerate(("law", "veto", "signed", "president", "back", "passed", "other_chamber", "failed", "agreed", "voted", "returned", "blocked", "calendar", "reported",
                                       "discharge", "subcommittee", "hearing", "committee", "other"))}
 
 
@@ -166,8 +169,27 @@ def _with_before(kind, key, words, text):
     return f"Passed by the {own}, {did} in the {where}" if where == other else f"{did.capitalize()} in the {where}"
 
 
+_MADE = re.compile(r"became (public|private) law no: (\d+-\d+)", re.I)
+
+
+def placed(key, rec, sure=True):
+    """The part of a list's row that says where a bill stands: as its page does (`stands`), in the closer words of the last action where the two agree.
+    `sure` is False when only the last action is known."""
+    last = last_action(rec) or {"text": "", "date": rec["introduced"]}
+    k, words = stage(key, last["text"])
+    where = stands(rec, key)[0]
+    if where == "Law":
+        k, words = "law", "Became law"
+    elif where == "Out of committee" and k in ("calendar", "reported") or ", now in the " in where and k == "other_chamber" or where == "In committee" and (k != "other" or not sure):
+        pass
+    else:
+        k, words = ("committee" if where == "In committee" else "other_chamber" if ", now in the " in where else "back" if "both chambers" in where else k), where
+    law = next((a for a in rec["actions"] if _MADE.search(a["text"])), None)
+    return {"key": k, "stage": words, "action_date": last["date"], "action": last["text"], "law": law and {"date": law["date"], "text": law["text"]}}
+
+
 def stage(key, action):
-    """(key, plain words) for a row of a list; a bill of a Congress that has ended is expired, as its own page says."""
+    """(key, plain words) by the last action alone; a bill of a Congress that has ended is expired, as its own page says."""
     k, words = standing(key[1], action)
     over = began(key[0] + 1)
     late = dt.timedelta(days=21) if k in ("president", "signed") else dt.timedelta(0)       # it can be signed after the Congress ends
@@ -181,18 +203,19 @@ def _bills_of(n):
     def load():
         none = C.CompositeError(f"GovInfo has no bills of the {nth(n)} Congress yet.", kind="not_covered")
         try:
-            got = C.api(C.V5, "uscongress/bills", _timeout=60, provider="congress_gov", congress=n, limit=100000)
+            got = C.api(C.V5, "uscongress/bills", _timeout=60, provider="congress_gov", congress=n, limit=WHOLE)
         except C.CompositeError as e:
             if e.kind == "not_covered" or re.search(r"\b404\b", str(e)):          # the files of a new Congress appear some days after it begins
                 raise none from e
             raise
-        out = []
-        for r in got if isinstance(got, list) else ():
+        out, rows = [], got if isinstance(got, list) else []
+        sure = any(r.get("moves") for r in rows)              # the data service added each bill's votes (congress_store.py)
+        for r in rows:
             key = parse_bill(r.get("bill_id"))
             if key:
-                k, words = stage(key, r.get("latest_action"))
-                out.append({"bill_id": bill_id(key), "bill": number(key), "title": clean_title(r.get("title")), "key": k, "stage": words,
-                            "action_date": r.get("latest_action_date"), "action": plain(r.get("latest_action")), "kind": key[1], "number": key[2]})
+                acts = _once([{"date": d, "code": c, "text": plain(t)} for d, c, t in r.get("moves") or [(r.get("latest_action_date"), "", r.get("latest_action"))]])
+                out.append({"bill_id": bill_id(key), "bill": number(key), "title": clean_title(r.get("title")), "kind": key[1], "number": key[2],
+                            **placed(key, {"actions": acts, "laws": [], "texts": [], "introduced": r.get("latest_action_date")}, sure)})
         if not out:
             raise none
         return _newest_first(out)
@@ -287,9 +310,7 @@ def _found(query):
 
 
 def _row_of(rec, key):
-    last = rec["actions"][0] if rec["actions"] else {"text": "", "date": rec["introduced"]}
-    k, words = stage(key, last["text"])
-    return {"bill_id": bill_id(key), "bill": number(key), "title": rec["title"], "stage": words, "key": k, "action_date": last["date"], "action": last["text"]}
+    return {"bill_id": bill_id(key), "bill": number(key), "title": rec["title"], **placed(key, rec)}
 
 
 _settle = C.cf.ThreadPoolExecutor(max_workers=6, thread_name_prefix="congress-stage")
@@ -297,15 +318,13 @@ SETTLE_S = 6
 
 
 def settled(rows):
-    """The rows, where the last action does not tell the outcome (a formality after a vote, a message between the chambers) or the bill is about to leave Congress, read from the
-    bill's own file, so a list never says other than the bill's page. One not read in time keeps the words of its last action."""
+    """The rows, with a bill just voted on or about to leave Congress read from its own file, which GovInfo rewrites hours before the archive the list is made of.
+    One not read in time keeps the words of the list."""
     def one(r):
         key = parse_bill(r["bill_id"])
 
         def load():
-            rec = record(key)
-            where, last = stands(rec, key)[0], last_action(rec)
-            return {"stage": "Became law" if where == "Law" else where, "action": last["text"], "action_date": last["date"]} if last else {}
+            return placed(key, record(key))
         return C.cache(("congress_settled", r["bill_id"], r["action_date"], r["action"], r["stage"] == "Expired"), 6 * 3600, load)
     jobs = {r["bill_id"]: _settle.submit(one, r) for r in rows if r["key"] in ("voted", "back") or r["stage"].endswith("both chambers")}
     end, out = time.monotonic() + SETTLE_S, []
@@ -354,9 +373,8 @@ def congress_bills(q="", days="7", kind="law", **_):
 
 def congress_laws(**_):
     """The laws of the sitting Congress, or of the one before until it has made one, newest first, under the name of the bill each one was."""
-    made = re.compile(r"became (public|private) law no: (\d+-\d+)", re.I)
     rows, notes, printed, n = [], [], {}, now_congress()
-    if fresh() and (listed() != n or not any(made.search(r["action"] or "") for r in _bills_of(n))):
+    if fresh() and (listed() != n or not any(r["law"] for r in _bills_of(n))):
         notes.append(f"The {nth(n)} Congress, sitting since {fmt_day(began(n).isoformat())}, has made no law yet.")
         n -= 1
     try:
@@ -365,11 +383,11 @@ def congress_laws(**_):
     except C.CompositeError as e:
         C.partial_from(e, "the printed text of the laws")
     for r in _bills_of(n):
-        m = made.search(r["action"] or "")
-        if m:
+        if r["law"]:
+            m = _MADE.search(r["law"]["text"])
             text = printed.pop(m[2], None) if m[1].lower() == "public" else None
-            rows.append({"date": r["action_date"], "law": f"{m[1].title()} Law {m[2]}", "title": r["title"], "bill": r["bill"], "pdf": text and text.get("pdf"), "law_id": text and m[2], "bill_id": r["bill_id"]})
-    for number_, r in printed.items():                   # printed, but the bill's last action is a later formality
+            rows.append({"date": r["law"]["date"], "law": f"{m[1].title()} Law {m[2]}", "title": r["title"], "bill": r["bill"], "pdf": text and text.get("pdf"), "law_id": text and m[2], "bill_id": r["bill_id"]})
+    for number_, r in printed.items():                   # printed, but no bill in the list says so
         rows.append({"date": r.get("enacted_date"), "law": f"Public Law {number_}", "title": clean_title(r.get("title")), "bill": None, "pdf": r.get("pdf"), "law_id": number_, "bill_id": None})
     rows.sort(key=lambda r: (r["date"] or "", [int(x) for x in re.findall(r"\d+", r["law"])]), reverse=True)
     waiting = sum(1 for r in rows if not r["law_id"] and r["law"].startswith("Public"))
@@ -401,22 +419,34 @@ def file_url(key):
     return f"{GOV}/bulkdata/BILLSTATUS/{key[0]}/{key[1]}/BILLSTATUS-{key[0]}{key[1]}{key[2]}.xml"
 
 
+_LIBRARY = re.compile(r"^(?:Passed (?:Senate|House): |Passed (?:Senate|House) over veto:? (?=[A-Z])|Passed/agreed to in (?:Senate|House): |Failed of passage(?:/not agreed to)? in (?:Senate|House)(?: over veto)?:? "
+                      r"|Resolving differences -- (?:Senate|House) actions: )")
+
+
+def _once(actions):
+    """The actions, each said once: the Library of Congress repeats a chamber's own line; its copy carries the code, so it stays, marked, for the steps."""
+    out, seen = [], set()
+    for a in actions:
+        tag = (a["date"], _LIBRARY.sub("", a["text"]))
+        if a["text"] and tag not in seen:
+            seen.add(tag)
+            out.append(a)
+        elif a["code"]:
+            out.append(dict(a, repeat=True))
+    return out
+
+
 def parse_record(body):
     """A GovInfo bill status file as plain data, actions newest first."""
     bill = xml_root(body, "GovInfo's file of this bill").find("bill")
     if bill is None:
         raise C.CompositeError("GovInfo's file of this bill holds no bill.", kind="upstream")
-    actions, seen = [], set()
+    actions = []
     for it in bill.findall("actions/item"):
         votes = [{"chamber": _txt(v, "chamber"), "session": _txt(v, "sessionNumber"), "roll": _txt(v, "rollNumber"), "url": _txt(v, "url")} for v in it.findall("recordedVotes/recordedVote")]
-        a = {"date": _txt(it, "actionDate") or None, "time": _txt(it, "actionTime"), "text": plain(_txt(it, "text")), "type": _txt(it, "type"), "code": _txt(it, "actionCode"),
-             "by": _txt(it, "sourceSystem/name"), "votes": votes}
-        tag = (a["date"], re.sub(r"^(?:Passed (?:Senate|House): |Passed/agreed to in (?:Senate|House): |Failed of passage/not agreed to in (?:Senate|House):? |Resolving differences -- (?:Senate|House) actions: )", "", a["text"]))
-        if a["text"] and tag not in seen:             # the Library of Congress repeats a chamber's own line
-            seen.add(tag)
-            actions.append(a)
-        elif a["code"]:                              # its copy carries the code: keep it for the steps
-            actions.append(dict(a, repeat=True))
+        actions.append({"date": _txt(it, "actionDate") or None, "time": _txt(it, "actionTime"), "text": plain(_txt(it, "text")), "type": _txt(it, "type"), "code": _txt(it, "actionCode"),
+             "by": _txt(it, "sourceSystem/name"), "votes": votes})
+    actions = _once(actions)
     person = lambda it, role: {"bioguide_id": _txt(it, "bioguideId") or None, "name": clean_title(f"{_txt(it, 'firstName')} {_txt(it, 'lastName')}").title() if _txt(it, "lastName").isupper()  # noqa: E731
                                else clean_title(f"{_txt(it, 'firstName')} {_txt(it, 'lastName')}") or _txt(it, "fullName"),
                                "party": PARTIES.get(_txt(it, "party"), _txt(it, "party") or None), "state": _txt(it, "state") or None, "district": _txt(it, "district") or None,
@@ -483,7 +513,7 @@ _TOOK = re.compile(r"^(?:senate|house) agreed\b.{0,120}?\bto the (?:house|senate
 def _same_words(rec, second):
     """True when both chambers agreed on one text: it is printed as enrolled, the second chamber passed it without amendment, or one took the other's changes."""
     return any(_TOOK.search(a["text"]) for a in rec["actions"]) or any("enrolled" in t["version"].lower() for t in rec["texts"]) or any(
-        re.match(rf"passed(?:/agreed to in)? {second}\b", a["text"], re.I) and "without amendment" in a["text"].lower() for a in rec["actions"])
+        re.match(rf"passed(?:/agreed to in)? {second}\b", a["text"], re.I) and re.search(r"without amendment|pass the bill agreed to", a["text"], re.I) for a in rec["actions"])
 
 
 def stands(rec, key):

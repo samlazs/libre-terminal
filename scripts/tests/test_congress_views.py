@@ -46,7 +46,9 @@ for kind, text, want in (
         ("hr", "Passed Senate without amendment by Unanimous Consent.", "Passed by both chambers"), ("hres", "Motion to reconsider laid on the table Agreed to without objection.", "Voted on in the House"),
         ("sconres", "On motion to suspend the rules and agree to the resolution Agreed to by voice vote.", "Agreed to by both chambers"),
         ("hr", "Motion by Senator Thune to reconsider the vote by which cloture on the motion to proceed to the measure was not invoked entered in Senate.", "Passed by the House, blocked in the Senate"),
-        ("hres", "On agreeing to the resolution Agreed to without objection.", "Agreed to by the House"), ("hr", "Sponsor introductory remarks on measure. (CR H6339)", "Other step")):
+        ("hres", "On agreeing to the resolution Agreed to without objection.", "Agreed to by the House"), ("hr", "Sponsor introductory remarks on measure. (CR H6339)", "Other step"),
+        ("sres", "Motion to discharge Senate Committee on Foreign Relations rejected by Yea-Nay Vote. 46 - 50. Record Vote Number: 302.", "A vote to take it out of committee failed"),
+        ("hr", "Veto message received in Senate. Ordered held at the desk.", "Vetoed, sent back to Congress")):
     check(B.standing(kind, text)[1] == want, f"{kind}: '{text[:60]}' is '{want}' ({B.standing(kind, text)[1]})")
 
 # ---------------------------------------------------------------- canned sources
@@ -82,6 +84,7 @@ HR9 = bill_file("Farm Act", [
 HR1 = bill_file("One Big Bill", [action("2025-07-04", "Became Public Law No: 119-21.", "36000", "BecameLaw"), action("2025-07-04", "Signed by President.", "36000", "President"),
                                  action("2025-07-03", "Presented to President.", "28000", "Floor"), action("2025-07-01", "Passed Senate with an amendment", "17000"), action("2025-05-22", "On passage Passed", "8000")],
                 "<laws><item><type>Public Law</type><number>119-21</number></item></laws>")
+HR7 = bill_file("Road Act", [action("2024-12-20", "Star Print ordered on report 118-7."), action("2024-12-01", "Became Public Law No: 118-7.", "36000")], "<laws><item><type>Public Law</type><number>118-7</number></item></laws>")
 HR20 = bill_file("Weather &amp; Farm Data Act", [action("2026-12-22", "Referred to the House Committee on Agriculture.", "H11100", "IntroReferral")])
 S5 = bill_file("Rail Act of 2026", [action("2026-12-21", "On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 1 - 3 (Roll no. 13).", "H37300"),
                                     action("2026-12-21", "Failed of passage/not agreed to in House On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 1 - 3 (Roll no. 13).", "9000", by="Library of Congress"),
@@ -91,6 +94,10 @@ RECONSIDER = "Motion to reconsider laid on the table Agreed to without objection
 RES8 = bill_file("Rules for debate", [action("2026-12-19", RECONSIDER), action("2026-12-19", "On agreeing to the resolution Failed by recorded vote: 212 - 216 (Roll no. 359).")])
 HR40 = bill_file("Bridge Act", [action("2026-12-19", RECONSIDER), action("2026-12-19", "On motion that the House suspend the rules and agree to the Senate amendment Agreed to by voice vote."),
                                 action("2026-12-18", "Passed Senate with an amendment by Voice Vote.", "17000"), action("2026-12-10", "Passed/agreed to in House", "8000")])
+S6 = bill_file("Plain Act", [action("2026-12-21", RECONSIDER), action("2026-12-21", "On motion to suspend the rules and pass the bill Agreed to by voice vote."),
+                              action("2026-12-21", "Passed House: On motion to suspend the rules and pass the bill Agreed to by voice vote.", "8000"), action("2026-12-15", "Passed Senate without amendment by Unanimous Consent.", "17000")])
+HR185 = bill_file("Overridden Act", [action("2026-12-17", "Became Public Law No: 119-164.", "36000"), action("2026-12-17", "Passed Senate over veto by Yea-Nay Vote. 98 - 1."),
+                                     action("2026-12-17", "Passed Senate over veto: Passed Senate over veto by Yea-Nay Vote. 98 - 1.", "34000")])
 HR30 = bill_file("Same Text Act", [action("2026-12-18", "Passed Senate without amendment by Unanimous Consent.", "17000"), action("2026-12-10", "Passed/agreed to in House", "8000")])
 
 ROLLS = ("congress,chamber,rollnumber,date,session,clerk_rollnumber,yea_count,nay_count,nominate_mid_1,bill_number,vote_result,vote_desc,vote_question,dtl_desc,majority_requirement\n"
@@ -127,7 +134,7 @@ ROUTES = {
     r"/uscongress/member_info_data": {"name": "Ann Alder", "committees": [{"committee": "House Committee on Agriculture — Subcommittee on Farms", "title": "Member"}]},
     r"/uscongress/committee_documents": {"results": [{"date": "2026-12-01", "doc_type": "report", "citation": "H. Rept. 119-1", "title": "Report", "package_id": "CRPT-119hrpt1", "doc_url": "https://www.govinfo.gov/r.pdf"},
                                                      {"date": "2026-12-22", "doc_type": "legislation", "title": "Weather Act", "package_id": "BILLS-119hr20ih", "doc_url": "https://www.govinfo.gov/b.pdf"}]},
-    r"BILLSTATUS-119hr9\.xml": HR9, r"BILLSTATUS-119hr1\.xml": HR1, r"BILLSTATUS-119hr20\.xml": HR20, r"BILLSTATUS-119hr30\.xml": HR30, r"BILLSTATUS-119s5\.xml": S5, r"BILLSTATUS-119hres8\.xml": RES8, r"BILLSTATUS-119hr40\.xml": HR40, r"H119_rollcalls": ROLLS, r"S119_rollcalls": SENATE,
+    r"BILLSTATUS-119hr9\.xml": HR9, r"BILLSTATUS-119hr1\.xml": HR1, r"BILLSTATUS-119hr20\.xml": HR20, r"BILLSTATUS-119hr30\.xml": HR30, r"BILLSTATUS-119s5\.xml": S5, r"BILLSTATUS-119hres8\.xml": RES8, r"BILLSTATUS-119hr40\.xml": HR40, r"BILLSTATUS-119s6\.xml": S6, r"BILLSTATUS-119hr185\.xml": HR185, r"BILLSTATUS-118hr7\.xml": HR7, r"H119_rollcalls": ROLLS, r"S119_rollcalls": SENATE,
     r"H119_members": MEMBERS, r"H119_votes": VOTES, r"billsthisweek/20261221/": FLOOR, r"ByDay\.aspx\?DayID=12232026": DAY, r"ByDay\.aspx": "<h1>Committee Calendar</h1>",
     r"CREC-2026-12-21/mods": MODS, r"CREC-2026-12-21/html": DIGEST,
 }
@@ -158,7 +165,28 @@ check((said["H.Res. 8"], said["H.R. 40"], said["H.R. 41"]) == ("Voted down in th
 check("Both agreed on the same text; it goes to the President next." in run("congress_bill", bill_id="hr40")["content"], "one chamber took the other's changes: the text is the same")
 dates = [r["action_date"] for r in run("congress_bills", routes=vague, kind="all")["results"]]
 check(dates == sorted(dates, reverse=True), f"newest first, also after a bill's own file moved its date ({dates})")
-check(said["S. 5"] == "Passed by the Senate, voted down in the House", "a bill's own file is newer than the list")
+check("Both agreed on the same text; it goes to the President next." in run("congress_bill", bill_id="s6")["content"], "the House passed it as the Senate wrote it")
+check(len(run("congress_bill_actions", bill_id="hr185")["results"]) == 2, "a vote over a veto stands there once")
+# the data service hands over every vote and veto of a bill, not only its last action, which is often a formality or an older committee's paper
+STAR, HEARD = "Star Print ordered on report 119-147.", "Committee on the Judiciary. Hearings held."
+MOVES = {"119-hr-2400": ("2026-12-09", STAR, [["2026-12-09", "", STAR], ["2026-12-02", "36000", "Became Public Law No: 119-20."], ["2026-12-02", "36000", "Signed by President."], ["2026-11-24", "28000", "Presented to President."]]),
+         "119-hr-504": ("2026-12-18", "The Chair directed the Clerk to notify the Senate of the action of the House.", [["2026-12-18", "", "The Chair directed the Clerk to notify the Senate of the action of the House."],
+                        ["2026-12-18", "", "On passage, the objections of the President to the contrary notwithstanding Failed by the Yeas and Nays: 236 - 188"], ["2026-12-10", "31000", "Vetoed by President."], ["2026-12-01", "28000", "Presented to President."]]),
+         "119-hr-528": ("2026-12-17", HEARD, [["2026-12-17", "", HEARD], ["2026-06-01", "8000", "Passed/agreed to in House"]]),
+         "119-hr-529": ("2026-12-17", HEARD, []), "119-hr-260": ("2026-12-17", "Placed on Senate Legislative Calendar under General Orders. Calendar No. 1.",
+                        [["2026-12-17", "", "Placed on Senate Legislative Calendar under General Orders. Calendar No. 1."], ["2026-06-01", "8000", "Passed/agreed to in House"]]),
+         "119-hr-261": ("2026-12-17", "Placed on the Union Calendar, Calendar No. 2.", [])}
+whole = {r"/uscongress/bills\?": {"results": BILLS["results"] + [{"bill_id": i, "title": "T " + i, "latest_action_date": d, "latest_action": a, "moves": m} for i, (d, a, m) in MOVES.items()]},
+         **{k: v for k, v in ROUTES.items() if "/bills" not in k}}
+said = {r["bill_id"]: r["stage"] for r in run("congress_bills", routes=whole, kind="all", days="30")["results"]}
+want = {"119-hr-2400": "Became law", "119-hr-504": "Vetoed, and the House did not override it", "119-hr-528": "Passed by the House, now in the Senate", "119-hr-529": "Heard in committee",
+        "119-hr-260": "Passed by the House, now in the Senate", "119-hr-261": "Waiting for a House vote"}
+check({k: said.get(k) for k in want} == want, f"a list says what the bill's page says, whatever came last ({ {k: said.get(k) for k in want} })")
+law = next(r for r in run("congress_laws", routes=whole)["results"] if r["law"] == "Public Law 119-20")
+check((law["bill_id"], law["date"], law["title"]) == ("119-hr-2400", "2026-12-02", "T 119-hr-2400"), f"a law leads to its bill, whatever came after it ({law})")
+old = run("congress_bills", q="118-hr-7")["results"][0]
+check(old["stage"] == "Became law", f"a law of an earlier Congress is a law in the list too ({old['stage']})")
+check(said.get("119-s-5") == "Passed by the Senate, voted down in the House", "a bill's own file is newer than the list")
 found = run("congress_bills", q="farm")["results"]
 check([(r["bill"], r["found_in"]) for r in found if r["found_in"] == "Text"] == [("S. 5", "Text")] and {r["bill"] for r in found if r["found_in"] == "Title"} == {"H.R. 9", "H.R. 20"},
       f"a topic: titles first, then the printed text ({[(r['bill'], r['found_in']) for r in found]})")

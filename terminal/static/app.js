@@ -929,6 +929,12 @@
     (S.state.groups[S.cur.id] = S.state.groups[S.cur.id] || {})[g.name] = g.value;
     T.saveState();
   }
+  function forgetGroup(g) {
+    var kept = S.cur && (S.state.groups || {})[S.cur.id];
+    if (!kept || !(g.name in kept)) return;
+    delete kept[g.name];
+    T.saveState();
+  }
   /**
    * Where the user is. Kept in this browser (localStorage) and written to the saved state only together with a real
    * change: opening a tab must not rewrite the layout file (viewing never changes the saved state).
@@ -1614,24 +1620,25 @@
   T.memberOf = memberOf; T.alternatives = alternatives; T.applySource = applySource; T.routeItem = routeItem; T.pickSource = pickSource; T.findDashboard = findDashboard;
   // Only navigation state belongs in a ReturnFrame. Reopen the current layout,
   // including any edits made since the jump, and restore transient row picks.
-  var returns = [], syncing = new Map(), groupRefs = new WeakMap();
+  var returns = [], syncing = new Map(), groupRefs = new WeakMap(), started = new WeakMap();       // started: what a picker opened on, not a pick
   function groupRef(g) {
     return groupRefs.get(g) || T.entities.resolve(g.paramName, g.value);
   }
   function pushOrigin() {
     var tab = curTab();
     if (!tab) return;
-    var groups = Object.create(null), refs = Object.create(null), live = new Map(), label = S.cur.name + " › " + tab.name;
+    var groups = Object.create(null), refs = Object.create(null), starts = [], live = new Map(), label = S.cur.name + " › " + tab.name;
     S.cur.groups.forEach(function (g) {
       groups[g.name] = g.value;
       refs[g.name] = groupRef(g);
-      var named = g.value && T.selection.entity(g.paramName) && (refs[g.name] ? refs[g.name].id : T.idLabel(g.paramName, g.value));
+      if (g.value && started.get(g) === g.value) starts.push(g.name);
+      var named = g.value && T.selection.entity(g.paramName) && (refs[g.name] && g.paramName !== "bill_id" ? refs[g.name].id : T.idLabel(g.paramName, g.value));
       if (named && (!g.startUrl || g.paramName === "bill_id")) label += " · " + named;
     });
     S.cards.forEach(function (c) {
       if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams() });
     });
-    returns.push({ dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs });
+    returns.push({ dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, starts: starts });
     if (returns.length > 32) returns.shift();
     paintBack();
   }
@@ -1663,7 +1670,10 @@
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
     S.cur = d;
-    changes.forEach(function (value, g) { g.value = value; rememberGroup(g); });
+    changes.forEach(function (value, g) {
+      g.value = value;
+      if (returning && returning.starts.indexOf(g.name) >= 0) { started.set(g, value); forgetGroup(g); } else { started.delete(g); rememberGroup(g); }
+    });
     d.groups.forEach(function (g) {
       if (refs && Object.prototype.hasOwnProperty.call(refs, g.name)) groupRefs.set(g, refs[g.name]);
       else if (changes.has(g)) groupRefs.delete(g);
@@ -1769,8 +1779,13 @@
         .finally(function () { if (syncing.get(o) === ctl) syncing.delete(o); });
     });
   }
+  /** True when the choices of `child` depend on `parent` (an award on its recipient). */
+  function belongs(child, parent) {
+    return child !== parent && T.selection.anchors(child.paramName, child.optionsParams, function (n) { return n === parent.paramName; }).indexOf(parent.paramName) >= 0;
+  }
   /** An empty picker with a startUrl opens on what the terminal names (the bill that moved last). Shown like a pick, never saved as one.
-      A choice that belongs to another picker (an award to its recipient) is taken only when that one stands on the same start.
+      A choice that belongs to another picker (an award to its recipient) is taken only when that one stands on the same start,
+      and a picker stays empty beside a kept choice that belongs to it: filling it would clear that choice.
       One request serves all pickers; one the answer left out (its source was slow) is asked again twice. */
   function startGroups(tries) {
     var dash = S.cur, open = dash.groups.filter(function (g) { return g.startUrl && (g.value == null || g.value === ""); });
@@ -1778,6 +1793,7 @@
       T.request(url).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
         var missing = open.filter(function (g) {
           if (g.startUrl !== url || S.cur !== dash || (g.value != null && g.value !== "")) return false;
+          if (dash.groups.some(function (o) { return o.value && started.get(o) !== o.value && belongs(o, g); })) return false;
           if (j && T.selection.anchors(g.paramName, g.optionsParams, function () { return true; }).some(function (p) {
             var of = dash.groups.find(function (o) { return o.paramName === p; });
             return of && j[p] != null && String(of.value || "") !== String(j[p]);
@@ -1802,6 +1818,10 @@
     if (typeof v === "string") { v = v.trim(); if (g.paramName === "symbol") v = v.toUpperCase(); }
     if (Array.isArray(v) && !v.length) v = null;
     var changes = T.selection.changes(S.cur.groups, Object.assign({ [g.name]: v === "" ? null : v }, more));
+    // a pick is kept with what it belongs to, also when that is what the dashboard opened on
+    if (!automatic && v) S.cur.groups.forEach(function (o) {
+      if (o.value && started.get(o) === o.value && (o === g || belongs(g, o)) && !(changes.has(o))) { started.delete(o); rememberGroup(o); }
+    });
     if (!changes.size) {
       if (ref) { groupRefs.set(g, ref); paintGroups(); }
       return;
@@ -1811,7 +1831,7 @@
     syncing.forEach(function (ctl, child) {
       if (changes.has(child) || child.syncFrom === g.name) { ctl.abort(); syncing.delete(child); }
     });
-    changes.forEach(function (value, o) { o.value = value; groupRefs.delete(o); if (automatic !== "start") rememberGroup(o); });
+    changes.forEach(function (value, o) { o.value = value; groupRefs.delete(o); if (automatic === "start") started.set(o, value); else { started.delete(o); rememberGroup(o); } });
     if (ref) groupRefs.set(g, ref);
     if (S.cur && S.cur.id.indexOf("d:") !== 0 && S.state.dashboards[S.cur.id]) S.state.dashboards[S.cur.id] = S.cur;
     paintGroups();
@@ -2238,7 +2258,9 @@
     var said = groupLabel(param, value, row);
     S.cur.groups.forEach(function (x) { if (x.paramName === param && x.optionsEndpoint && said) groupSaid.set(x, { [value]: said }); });
     var its = param === "award_id" && row && row.recipient_id && S.cur && S.cur.groups.filter(function (x) { return x.paramName === "recipient_id"; })[0], more = null;
-    if (its) {                                   // an award opens with its own recipient, whoever was picked before
+    // an award opens with its own recipient, whoever was picked before; one from the list of an owner (its units' awards) leaves the owner
+    if (its && its.value && S.cards.some(function (c) { return c.item === from && c.effParams && c.effParams().recipient_id === its.value; })) its = null;
+    if (its) {
       more = { [its.name]: row.recipient_id };
       if (its.value !== row.recipient_id && (row.recipient || row.recipient_name)) groupSaid.set(its, { [row.recipient_id]: row.recipient || row.recipient_name });
     }

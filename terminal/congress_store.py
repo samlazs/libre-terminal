@@ -8,6 +8,8 @@ Here the check happens when a card asks, for the Congress now sitting and, in it
   - bills: GovInfo's folder listing says when each archive was last rebuilt; the archives that changed are loaded again.
     At most one check every CHECK_EVERY seconds. A copy checked within a day answers at once while the check runs;
     an older one makes the card wait up to WAIT seconds first.
+  - the terminal's own list (a whole Congress at once, WHOLE) also brings the votes, vetoes and signature of each bill: its last
+    action alone is often a formality, and cannot say that a bill is law.
   - one bill: its own file at GovInfo, so a bill introduced yesterday opens and no archive has to be loaded for it.
   - a member's votes and bills: every Congress of a term is read, not only the one in which it began.
   - laws, calendars and Voteview roll calls: loaded again once their copy is KEEP seconds old; the old copy stays when
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import re
 import sys
 import time
 
@@ -28,6 +31,19 @@ KEEP = {"plaw": 6 * 3600, "ccal": 6 * 3600, "vv": 6 * 3600}
 ONE_BILL_TTL = 600
 ONE_BILL_TIMEOUT = 12.0
 FIRST_BULK_CONGRESS = 108
+WHOLE = 100_000                                     # the `limit` terminal/composite/gov/congress.py asks with
+MOVE_CODES = {"8000", "17000", "28000", "31000", "36000", "41000"}         # passed, sent to the President, vetoed, law
+MOVE = re.compile(r"passed|passage|agree|failed|rejected|not invoked|veto|presented to president|became (?:public|private) law", re.I)
+STEP = re.compile(r"reported|calendar|discharge|hearings held|mark-?up", re.I)
+
+
+def moves(actions):
+    """[[date, code, text]] of a bill's votes, vetoes and signature, with everything of its newest day; [] for one that only waits."""
+    rows = [(a.get("actionDate") or "", a.get("actionCode") or "", a.get("text") or "") for a in actions or ()]
+    if not any(c in MOVE_CODES or MOVE.search(t) or STEP.search(t) for _d, c, t in rows):
+        return []
+    last = max(d for d, _c, _t in rows)
+    return [[d, c, t] for d, c, t in rows if d == last or c in MOVE_CODES or MOVE.search(t)]
 
 
 def sitting(today: dt.date | None = None) -> int:
@@ -65,7 +81,7 @@ class Keeper:
         self.tasks: dict = {}
         self.reload_locks: dict = {}
         self.one: dict = {}
-        self.orig = {n: getattr(bulk, n) for n in ("ensure_billstatus", "load_bill_record", "member_legislation", "load_plaw", "load_calendars", "_load_voteview")}
+        self.orig = {n: getattr(bulk, n) for n in ("ensure_billstatus", "list_bills", "load_bill_record", "member_legislation", "load_plaw", "load_calendars", "_load_voteview")}
 
     def live(self, congress):
         """True for a Congress whose records still change."""
@@ -130,6 +146,23 @@ class Keeper:
             return
         await self.orig["ensure_billstatus"](congress, bt)
         await self.keep_bills(congress)
+
+    def _moves_of(self, congress):
+        conn = self.store._connect()
+        if conn is None:
+            return {}
+        try:
+            rows = conn.execute("SELECT bill_id, record FROM bills WHERE congress = ?", (congress,))
+            return {i: got for i, blob in rows if (got := moves(self.store._unpack(blob).get("actions")))}
+        finally:
+            conn.close()
+
+    async def list_bills(self, congress, bill_types, **kw):
+        rows = await self.orig["list_bills"](congress, bill_types, **kw)
+        if kw.get("limit") != WHOLE:
+            return rows
+        found = await asyncio.to_thread(self._moves_of, congress)          # about a second for a whole Congress
+        return [dict(r, moves=found[r["bill_id"]]) if r["bill_id"] in found else r for r in rows]
 
     async def one_bill(self, congress, bill_type, number):
         """One bill from its own GovInfo file; None when GovInfo does not answer, BillNotFound when it has no such bill."""
@@ -238,6 +271,7 @@ class Keeper:
     def install(self):
         b = self.bulk
         b.ensure_billstatus, b.load_bill_record, b.member_legislation = self.ensure_billstatus, self.load_bill_record, self.member_legislation
+        b.list_bills = self.list_bills
         b.member_service = self.service
         b.member_served_congresses = lambda record: [c for c, _ in self.service(record) if c >= FIRST_BULK_CONGRESS]
         b.load_plaw, b.load_calendars, b._load_voteview = self.load_plaw, self.load_calendars, self.load_voteview

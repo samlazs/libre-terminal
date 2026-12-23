@@ -5634,10 +5634,35 @@ window.__fcPromise = (async function (T) {
       var own = await open("r-kept"), both = await open(null);
       ok(own === "r-kept," && !again, "a kept recipient opens without the start's award, which is someone else's (" + own + ")");
       ok(both === "r-start,a-start", "with nothing kept both open together (" + both + ")");
+      // what the dashboard opened on is not a pick; an award picked beside it is, and takes its recipient along
+      var kept = function () { return (T.S.state.groups || {})["user:own"] || {}; };
+      T.broadcast({}, "award_id", "CONT_AWD_9", { recipient_id: "r-start", award: "X" });
+      ok(kept().Award === "CONT_AWD_9" && kept().Recipient === "r-start", "an award of the recipient shown at the start is kept with that recipient (" + JSON.stringify(kept()) + ")");
+      delete T.S.state.groups["user:own"];
+      await open(null);
+      T.setGroup(T.S.cur.groups[1], "a-listed");
+      ok(kept().Award === "a-listed" && kept().Recipient === "r-start", "also when it is taken from the list at the top (" + JSON.stringify(kept()) + ")");
+      T.S.state.groups["user:own"] = { Award: "a-kept" };
+      var alone = await open(null);
+      ok(alone === ",a-kept", "a kept award is never cleared by the start of its recipient (" + alone + ")");
+      delete T.S.state.groups["user:own"];
+      await open(null);
+      T.openDashboard(keepCur.id, keepTab, true);
+      document.getElementById("session-back").click();
+      ok(T.S.cur.id === "user:own" && T.S.cur.groups[0].value === "r-start" && !Object.keys(kept()).length, "Back to what a dashboard opened on keeps nothing as a pick (" + JSON.stringify(kept()) + ")");
+      // an award of an owner's list belongs to one of its units: the page stays with the owner
+      var own1 = "00000001-0000-0000-0000-000000000000-P";
+      var item = { uid: "own-list", widgetId: "x", groups: ["Recipient"] }, card = { item: item, node: document.createElement("div"), effParams: function () { return { recipient_id: own1 }; }, destroy: function () {} };
+      T.broadcast({}, "recipient_id", own1, { recipient_id: own1, recipient: "Owner" });
+      T.S.cards.push(card);
+      T.broadcast(item, "award_id", "CONT_AWD_8", { recipient_id: "r-unit", award: "U" });
+      T.S.cards.splice(T.S.cards.indexOf(card), 1);
+      ok(T.S.cur.groups.map(function (g) { return g.value; }).join() === own1 + ",CONT_AWD_8", "an award from the owner's own list leaves the owner in place (" + T.S.cur.groups.map(function (g) { return g.value; }).join() + ")");
     } finally {
       T.request = keepReq; window.setTimeout = keepTimer;
       if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
       delete T.S.state.dashboards["user:own"];
+      if (T.S.state.groups) delete T.S.state.groups["user:own"];
     }
   })();
 
