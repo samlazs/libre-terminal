@@ -82,6 +82,9 @@ MANAGERS = {
     5: ("FIVE LP", [
         ("13F-HR/A", "0000000005-26-000002", "2026-11-19", "2026-09-30", cover("NEW HOLDINGS"), table((DELT, "DELTA CO", 1 * M, 200_000))),
         ("13F-HR", "0000000005-26-000001", "2026-11-13", "2026-09-30", cover(), table((ALFA, "ALPHA INC", 1 * M, 150_000), (BETA, "BETA INC", 1 * M, 100_000), (GAMMA, "GAMMA PLC", 1 * M, 50_000)))]),
+    6: ("SIX BANK", [
+        ("13F-HR", "0000000006-26-000002", "2026-11-13", "2026-09-30", cover(), table()),
+        ("13F-HR", "0000000006-26-000001", "2026-08-13", "2026-06-30", cover(), table((ALFA, "ALPHA INC", 1000, 320_000), (BETA, "BETA INC", 1000, 100_000)))]),
     3: ("THREE HOLDINGS", [("13F-NT", "0000000003-26-000001", "2026-11-13", "2026-09-30", cover(others=[("ONE CAPITAL LP", "0000000001")]), "")]),
 }
 FTD_PAGE = "".join(f'<a href="/files/data/fails-deliver-data/cnsfails2026{p}.zip">x</a>' for p in ("06b", "10a", "10b", "11a", "11b"))
@@ -223,6 +226,9 @@ def test_other_managers():
     fails("filer_13f", {"cik": "3"}, "not_covered", "in the report of ONE CAPITAL LP (CIK 1)")
     fails("filer_13f", {"cik": "77"}, "not_covered", "no filer with CIK 77")
     C._cache.clear()
+    out = C.dispatch("filer_13f", {"cik": "6"})
+    check({r["status"] for r in out["results"]} == {"Not reported"} and all(r["shares_chg"] is None and r["weight_chg"] is None for r in out["results"]) and any("exited 0" in n for n in out["notes"])
+          and any("lists no position on 2026-09-30" in n for n in out["notes"]), f"an empty list is no sale of everything ({out['notes']})")
     C._neg.clear()
     fails("filer_13f", {"cik": "77"}, "not_covered", "no filer with CIK 77")                       # asked again while SEC's 404 is remembered
     fails("filer_13f", {"cik": "Buffett"}, "input", "digits only")
@@ -357,13 +363,14 @@ def test_holders():
     check(rows["MANAGER 1"]["change"] == 50 and rows["MANAGER 1"]["status"] == "Added", f"150 against 50 before a 2-for-1 split ({rows['MANAGER 1']})")
     check(shown == {"bought": ["MANAGER 2", "MANAGER 1"], "sold": ["MANAGER 9"], "new": ["MANAGER 2"], "out": ["MANAGER 9"]}, f"each list ({shown})")
     check(rows["MANAGER 9"]["shares"] == 0 and rows["MANAGER 9"]["change"] == -120, "it reports other stock now: sold out")
-    check("MANAGER 6" not in {r["holder"] for r in moves["results"]} and any("MANAGER 6 held 0.0 mn shares on 2026-06-30 and lists no position" in n for n in moves["notes"]), f"an empty report is no sale ({moves['notes']})")
+    check("MANAGER 6" not in {r["holder"] for r in moves["results"]} and any("MANAGER 6 (0.0 mn shares the quarter before) now reports no position" in n for n in moves["notes"]), f"an empty report is no sale ({moves['notes']})")
     check([r["change"] for r in moves["results"]] == [200, 50, -120] and list(moves["data"][0]["x"]) == [0.2, 0.05, -0.12], f"bars, in thousand shares ({moves['data'][0]['x']})")
     check(any("latest bar is too low" in n for n in was["notes"]), "the count by quarter says so too")
     d = H.sides("AAA")
     check(near(d["change"], (150 + 200) / (100 + 120) - 1), f"the total moves by those with a report on both sides only ({d['change']})")
     fails("top_holders", {"symbol": "AAA", "show": "x"}, "input", "Choose what to show")
     refused("top_holders", {"symbol": "SAP.DE"}, "not_covered")
+    refused("holder_moves", {"symbol": "SAP.DE"}, "not_covered")
 
 
 def test_budget_and_damage():

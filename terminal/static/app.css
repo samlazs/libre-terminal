@@ -367,6 +367,20 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .md.snap th, .md.snap td { padding: 2px 7px; }
 .md.snap td:nth-child(2n) { color: var(--text); font-variant-numeric: tabular-nums; }
 .md.snap table:first-of-type td:nth-child(2n) { white-space: nowrap; text-align: right; }
+/* Company > Ownership & Insiders: four questions answered in a line each */
+.own { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 8px; padding: 6px 8px; }
+.own-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 10px; text-align: left; font: inherit; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--axis); border-radius: var(--radius); }
+button.own-t { cursor: pointer; } button.own-t:hover, button.own-t:focus-visible { background: var(--surface-3); }
+.own-t.up { border-left-color: var(--up); } .own-t.down { border-left-color: var(--down); } .own-t.warn { border-left-color: var(--warn); }
+.own-q { color: var(--muted); font-size: 12px; }
+.own-v b { font-size: 19px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.own-t.up .own-v b { color: var(--up); } .own-t.down .own-v b { color: var(--down); } .own-t.warn .own-v b { color: var(--warn); } .own-t.na .own-v b { color: var(--muted); font-size: 15px; }
+.own-l { font-size: 12px; line-height: 1.4; }
+.own-d { margin-top: auto; padding-top: 2px; color: var(--muted); font-size: 11px; }
+/* cards without data for this ticker's market */
+.w.away { display: none; }
+.fold-note { display: flex; align-items: center; gap: 10px; margin: 6px 9px 0; padding: 5px 10px; color: var(--text-2); font-size: 12px; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); }
+.fold-note .btn { padding: 2px 8px; }
 /* list editor (watchlists, peers) */
 .le .modal-head { gap: 10px; }
 .le-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

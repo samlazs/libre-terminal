@@ -40,6 +40,7 @@
       else out = nf(2, 6, true).format(v);
     }
     if (/^-/.test(out) && !/[1-9]/.test(out)) out = out.slice(1);            // rounds to zero (or is -0): 0.0, not -0.0
+    if (def.prefix && out.charAt(0) === "-") return "-" + def.prefix + out.slice(1) + (def.suffix || "");      // -$5, not $-5
     return (def.prefix || "") + out + (def.suffix || "");
   };
 

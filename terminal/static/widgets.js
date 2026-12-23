@@ -1807,8 +1807,22 @@
       var eia = /\/api\/v1\/eia\//.test(def.endpoint) || String(eff().provider || "").toLowerCase() === "eia";
       return eia && tv && tv.baseRows.length === 5000 && empty(eff().limit) ? "Latest 5,000 rows only: filter, set dates or a limit for more" : "";
     }
+    /** The ownership summary: a tile a question, with its figure, direction and date; a click goes to the card behind it. */
+    function renderTiles(tiles) {
+      var box = el("div", { class: "own" });
+      tiles.forEach(function (t) {
+        var go = t.card && T.showCard, tile = el(go ? "button" : "div", { class: "own-t " + (/^(up|down|flat|warn|na)$/.test(t.tone) ? t.tone : "flat") }, [
+          el("span", { class: "own-q" }, t.question), el("span", { class: "own-v" }, [el("b", null, t.value), t.label ? " " + t.label : ""])]
+          .concat((t.lines || []).map(function (x) { return el("span", { class: "own-l", title: x }, x); }), t.as_of ? [el("span", { class: "own-d" }, t.as_of)] : []));
+        if (go) { tile.type = "button"; tile.title = "Go to the card behind this answer"; tile.addEventListener("click", function () { T.showCard(t.card); }); }
+        box.appendChild(tile);
+      });
+      body.appendChild(box);
+      stamp("");
+    }
     function renderMarkdown(d) {
       var text;
+      if (def.widgetId === "x_ownership" && lastJson && Array.isArray(lastJson.tiles) && lastJson.tiles.length) return renderTiles(lastJson.tiles);
       if (typeof d === "string") text = d;
       else if (Array.isArray(d)) text = d.map(function (x) { return typeof x === "string" ? x : x && (x.content || x.markdown || x.text) || "```\n" + JSON.stringify(x, null, 1) + "\n```"; }).join("\n\n---\n\n");
       else if (d && typeof d === "object") text = d.content || d.markdown || d.text || "```\n" + JSON.stringify(d, null, 1) + "\n```";

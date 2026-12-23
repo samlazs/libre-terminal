@@ -4,16 +4,17 @@ from __future__ import annotations
 
 # ------------------------------------------------------------------ spec DSL
 def W(ep, w=None, h=None, provider=None, chart=False, params=None, title=None, groups=None, compact=None, view=None, manual=None, sort=None, since=None, cols=None, plot=None, wid=None, only=None,
-      tparam=None):
+      tparam=None, mk=None):
     """sort="date:asc" opens the table sorted that way; since="today" (with sort on a date) hides rows before today.
     tparam: {"param": name, "labels": {VALUE: label}}: the title ends with the parameter's current value, e.g. "(E-mini S&P 500)"
     for ES and "(CL)" once the owner types CL (a fixed "(E-mini S&P 500)" was wrong after a change; review F3).
     cols: the columns this card shows first (overrides the endpoint preset in terminal/columns.py).
     plot: open the table as a chart, {"x": field, "ys": [fields], "split": field, "type": line|step|bar|area|scatter}.
     wid: pin a specific backend widgetId when multiple widgets share an endpoint.
-    only: the providers the card's Source menu offers (a commodity curve is not on Cboe or Deribit)."""
+    only: the providers the card's Source menu offers (a commodity curve is not on Cboe or Deribit).
+    mk: the markets (static/widgets.js marketOf) the card has data for; for a ticker of another market the page folds it away and says so."""
     return {"ep": ep, "w": w, "h": h, "provider": provider, "chart": chart, "params": params or {}, "title": title, "groups": groups, "compact": compact,
-            "view": "chart" if plot else view, "manual": manual, "sort": sort, "since": since, "cols": cols, "plot": plot, "wid": wid, "only": only, "tparam": tparam}
+            "view": "chart" if plot else view, "manual": manual, "sort": sort, "since": since, "cols": cols, "plot": plot, "wid": wid, "only": only, "tparam": tparam, "mk": mk}
 
 
 def CURVE(symbol, title, w=20, h=16):
@@ -73,8 +74,8 @@ def MOVERS(h):
                                   (13, "most_active_share_volume", "Most active (Nasdaq, shares)"))]
 
 
-def X(name, w=None, h=None, title=None, groups=None, cols=None, **params):
-    return W("x:" + name, w, h, params=params, title=title, groups=groups, cols=cols)
+def X(name, w=None, h=None, title=None, groups=None, cols=None, mk=None, **params):
+    return W("x:" + name, w, h, params=params, title=title, groups=groups, cols=cols, mk=mk)
 
 
 def NEWS(w=None, h=None, title=None, groups=None, compact=None, **params):
@@ -227,21 +228,22 @@ DASHBOARDS = [
                cols=["period", "eps", "eps_low", "eps_high", "eps_n", "eps_growth", "up_30d", "down_30d", "note"]),
              W("yfinance/estimates/eps_revisions", 17, 14, title="Analysts raising vs cutting EPS (7 and 30 days)")],
             [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps", "equity/fundamental/transcript"], w=40, h=12)]]),
-        # who holds it (totals beside the largest holders, their moves by quarter, stakes over 5%), then what insiders do, then
-        # who runs the company and what they are paid
-        T("Ownership & Insiders", columns=[
-            (16, [W("yfinance/ownership/major", h=6), W("equity/ownership/share_statistics", h=14)]),
-            (24, [W("yfinance/ownership/institutional", h=20)]),
-        ], rows=[
-            [X("holders_13f", 40, 18)],
-            [W("yfinance/ownership/mutual_fund", 20, 14), W("sec/beneficial_ownership", 20, 14)],
-            [W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)")],
-            [W("equity/ownership/insider_trading", 24, 14), W("yfinance/ownership/insider_purchases", 16, 14)],
-            [X("form_144", 40, 14)],
-            [W("yfinance/ownership/insider_roster", 20, 14), W("equity/fundamental/management", 20, 14)],
-            [W("sec/executive_compensation", 20, 16), W("sec/pay_versus_performance", 20, 16)],
-        ], auto=["yfinance/ownership/*", "equity/ownership/institutional", "equity/ownership/major_holders", "equity/fundamental/management_compensation",
-                 W("sec/management_profiles", 40, 16)], whole=True),
+        # four answers first, then holders and insiders as a table beside a chart: that is the first screen. Below, in the same order: more on
+        # the holders, stakes over 5%, every insider trade and the sales announced, who runs the company and what they are paid. Cards
+        # that only read SEC filings fold away for a company listed elsewhere (mk)
+        T("Ownership & Insiders", rows=[
+            [X("ownership", 40, 10)],
+            [X("top_holders", 24, 19), X("holder_moves", 16, 19, mk=["us"])],
+            [X("insider_people", 24, 19, mk=["us"]), X("insider_flow", 16, 19, mk=["us"])],
+            [X("holders_13f", 20, 16, mk=["us"]), W("yfinance/ownership/mutual_fund", 20, 16, title="Largest funds holding it", sort="percent_held:desc")],
+            [X("schedule_13d", 40, 10, title="Holders of 5% or more: 13D (active) and 13G (passive)", mk=["us"])],
+            [X("insider_trades", 40, 18)],
+            [X("form_144", 40, 14, mk=["us"])],
+            [W("equity/fundamental/management", 20, 16), W("sec/executive_compensation", 20, 16, compact=True, mk=["us"])],
+            [LIB("More on ownership and pay", ["sec/beneficial_ownership", "sec/pay_versus_performance", "sec/management_profiles", "equity/fundamental/management_compensation",
+                                               "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/major_holders"], w=40, h=16,
+                 first="equity/ownership/share_statistics")],
+        ], whole=True),
         # the four charts first, each beside the one it is read with, then the three tables behind them
         T("Shorts & Dark Pool", rows=[[W("x:short_volume", 20, 18, wid="x_short_volume", title="Daily Short Volume (FINRA Reg SHO)"),
                                        W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")],

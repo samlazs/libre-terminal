@@ -162,7 +162,8 @@ TITLES = {
     # layout review 1.6: generic backend names ("Status", "Spot", "Bulletin"...) read as noise in search results and card headers
     "index/available": "Available indices", "nasdaq/markets/status": "Market status and trading hours", "sec/schema_files": "SEC XBRL schema files",
     "yfinance/search": "Symbol search", "yfinance/private_companies": "Private companies", "yfinance/ownership/major": "Major holders",
-    "yfinance/ownership/mutual_fund": "Mutual-fund holders", "equity/fundamental/metrics": "Key metrics", "commodity/price/spot": "Commodity spot prices",
+    "yfinance/ownership/mutual_fund": "Mutual-fund holders",
+    "yfinance/ownership/insider_purchases": "Insider acquisitions and disposals, grants and exercises included (6 months)", "equity/fundamental/metrics": "Key metrics", "commodity/price/spot": "Commodity spot prices",
     "tmx/markets/trades": "Recent trades (TMX)", "ustreasury/award": "Award detail", "nasdaq/nordic/news": "Nasdaq Nordic news",
     "famafrench/factors": "Fama-French factors", "famafrench/breakpoints": "Fama-French breakpoints", "ustreasury/bulletin": "Treasury Bulletin",
     "nasdaq/nordic/knocked_out": "Knocked-out leverage instruments", "economy/fred_search": "FRED search",
@@ -219,9 +220,11 @@ CONCEPTS.update({
         ("equity/shorts/short_interest", "nasdaq", "Nasdaq (Nasdaq-listed only)", {"mk": ["us"]}),
         ("tmx/markets/short_interest", "tmx", "TMX", {"mk": ["ca"], "sym": "tmx"})]),
     "own.institutional": dict(label="Institutional holders", members=[
+        ("x:top_holders", None, "SEC Form 13F, with the quarter's moves", {"mk": ["us"]}),
         ("equity/ownership/institutional", "nasdaq", "Nasdaq (U.S. 13F filers)", {"mk": ["us"]}),
         ("yfinance/ownership/institutional", "yfinance", "Yahoo Finance", {"mk": ["us", "ca", "other", "nordic"], "dp": ["limit", "holder_type", "sort_by"]})]),
-    "own.insiders": dict(label="Insider trading", members=[
+    "own.insiders": dict(label="Insider transactions", members=[
+        ("x:insider_trades", None, "SEC Forms 4 and 5, by choice and planned apart", {"mk": ["us"]}),
         ("equity/ownership/insider_trading", "yfinance", "Yahoo Finance", {"mk": ["us", "other", "nordic"]}),
         ("tmx/equity/ownership/insider_transactions", "tmx", "TMX (Canada)", {"mk": ["ca"], "sym": "tmx", "alt": True})]),
     "est.forward_eps": dict(label="Forward EPS estimates", members=[

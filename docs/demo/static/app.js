@@ -1785,6 +1785,7 @@
     if (S.cur && S.cur.id.indexOf("d:") !== 0 && S.state.dashboards[S.cur.id]) S.state.dashboards[S.cur.id] = S.cur;
     paintGroups();
     syncDependentGroups(g);
+    if (g.paramName === "symbol" && curTab() && curTab().items.some(function (it) { return it.mk; })) fold();      // before the cards ask for the new ticker
     var routed = false;
     S.cards.slice().forEach(function (c) {
       var reset = groupsOf(c.item).find(function (o) { return o !== g && changes.has(o); });
@@ -2143,6 +2144,19 @@
       target.chartSeries(value, bls && search.effParams().category);
       return true;
     }
+    if (param === "manager_cik") {                    // everything a 13F manager holds: Screener > Lookup & Reference, "Back to" returns
+      if (!/^\d{1,10}$/.test(value) || !openDashboard("d:eq-screen", "lookup-reference")) return true;
+      var book = S.cards.find(function (c) { return c.def && c.def.widgetId === "x_filer_13f"; });
+      if (book) {
+        var pick = book.def.params.find(function (p) { return p.paramName === "filer"; });
+        if (pick && pick.options && !pick.options.some(function (o) { return o.value === value; })) pick.options.push({ label: (row && row.holder) || "CIK " + value, value: value });
+        if (book.effParams().cik) book.setParamValue("cik", null);
+        book.setParamValue("filer", value);
+        T.showCard("x_filer_13f");
+      }
+      T.toast(book ? ((row && row.holder) || "CIK " + value) + ": everything it reports on Form 13F" : "The card with a manager's positions is not on this tab: add it from the widget library.");
+      return true;
+    }
     if (param === "option_expiration") {
       var source = S.cards.find(function (c) { return c.item === from; });
       var symbol = source && source.effParams().symbol;
@@ -2221,7 +2235,7 @@
       var lbl = c.item.title || (T.titleOf && T.titleOf(c.def.widgetId)) || c.def.name;
       if (lbl && targets.indexOf(lbl) < 0) targets.push(lbl);
     });
-    if (hit && /^(recipient_id|award_id|event_id|port_code|bill_id)$/.test(param)) {
+    if (hit && /^(recipient_id|award_id|event_id|port_code|bill_id|insider)$/.test(param)) {
       var destCard = S.cards.find(function (c) {
         return c.item !== from && c.def && c.hasParam(param) &&
           (param !== "recipient_id" || /recipient_awards/.test(c.def.widgetId)) &&
@@ -2301,6 +2315,7 @@
       S.grid.add(item, card.node, card.head, card.resize);
     });
     S.grid.layout(true);
+    paintFold();
     paintAIBlocks();
     paintEmpty();
     if (!preserveLast) remember();
@@ -2327,6 +2342,39 @@
       S.aiView = ai.renderSavedBlocks(box, dash.aiBlocks, dash.aiWorkspace);
     }, function () { if (seq === aiSeq) { box.textContent = ""; box.appendChild(el("div", { class: "muted small" }, "The saved analyst blocks could not be shown (ai.js did not load).")); } });
   }
+  /** A card whose data covers other markets than the ticker's (item.mk: U.S. filings for SAP.DE) is folded away, with one line that says so and
+   *  brings it back. Display only: the layout is not touched. */
+  function awayCard(item) {
+    if (!item.mk || S.unfold === S.cur.id + "/" + S.tabId) return false;
+    var mkt = T.marketOf(symbolOf(item, resolveDef(item.backend, item.widgetId)));
+    return !!mkt && item.mk.indexOf(mkt) < 0;
+  }
+  function paintFold() {
+    var bar = $("fold-note"), tab = curTab(), all = ((tab && tab.items) || []).filter(function (it) { return it.mk; });
+    var gone = all.filter(awayCard), here = S.cur && S.cur.id + "/" + S.tabId;
+    if (bar) bar.remove();
+    if (!gone.length && !(all.length && S.unfold === here)) return;
+    var sym = String(symbolOf(all[0], resolveDef(all[0].backend, all[0].widgetId)) || "").toUpperCase(), names = gone.map(function (it) {
+      var d = resolveDef(it.backend, it.widgetId);
+      return it.title || (d && d.name) || "";
+    });
+    if (!gone.length && all[0].mk.indexOf(T.marketOf(sym)) >= 0) return;           // unfolded, and the ticker is one they cover
+    bar = el("div", { id: "fold-note", class: "fold-note" }, [
+      el("span", { title: names.join("\n") }, gone.length ? gone.length + (gone.length === 1 ? " card reads" : " cards read") + " filings that only companies listed in the U.S. make: hidden for " + sym + "."
+        : "Cards that read U.S. filings are shown; they have no data for " + sym + "."),
+      el("button", { class: "btn", type: "button", onclick: function () { S.unfold = gone.length ? here : null; fold(); } }, gone.length ? "Show them" : "Hide them")]);
+    $("canvas-wrap").insertBefore(bar, $("canvas"));
+  }
+  function fold() { paintFold(); S.grid.layout(false); checkAll(); }
+  /** Scrolls to a card of this tab by its widget (a tile of the ownership summary names the card behind it). */
+  T.showCard = function (widgetId) {
+    var c = S.cards.find(function (x) { return x.def && x.def.widgetId === widgetId && !x.node.classList.contains("away"); });
+    if (!c) return false;
+    c.node.scrollIntoView({ block: "center" });
+    c.node.classList.add("flash");
+    setTimeout(function () { c.node.classList.remove("flash"); }, 1600);
+    return true;
+  };
   /** Let each card decide whether it is close enough to the viewport to load. */
   function checkAll() { S.cards.forEach(function (c) { c.check(); }); }
   function paintEmpty() {
@@ -3266,7 +3314,7 @@
   }
 
   async function boot() {
-    S.grid = T.grid($("canvas"), $("canvas-wrap"), { onChange: function () { touch(); checkAll(); } });
+    S.grid = T.grid($("canvas"), $("canvas-wrap"), { away: awayCard, onChange: function () { touch(); checkAll(); } });
     var lazy = T.debounce(checkAll, 80);
     $("canvas-wrap").addEventListener("scroll", lazy, { passive: true });
     window.addEventListener("resize", lazy);

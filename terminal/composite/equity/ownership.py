@@ -5,6 +5,7 @@ schedule_13d), with that view's own date. A listing outside the U.S. has no such
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 import composite as C
 from composite.equity import holdings_13f, insiders, sec_events
@@ -110,10 +111,13 @@ def _stakes(got):
     rows = [r for r in got["results"] if (r["pct_class"] or 0) >= 5]
     act, passive = ([r for r in rows if r["kind"].startswith(k)] for k in ("13D", "13G"))
     unread = [r for r in got["results"] if r["pct_class"] is None and r["kind"].startswith("13D")]
+    year = (C._today() - dt.timedelta(days=insiders.DAYS)).isoformat()
+    left = [r for r in got["results"] if r["kind"].startswith("13D") and r["pct_class"] is not None and r["pct_class"] < 5 and (r["filing_date"] or "") >= year]
     say = lambda r: f"{r['filer']} {r['pct_class']:.1f}% ({(r['filing_date'] or '')[:7]})"  # noqa: E731
     return _tile(STAKES, f"{_plural(len(act), 'holder')} on 13D" if act else "No 13D stake", "which allows it to seek influence" if len(act) == 1 else "which allows them to seek influence" if act else "of 5% or more reported",
                  ["13D: " + "; ".join(say(r) for r in act[:3]) + (f" and {len(act) - 3} more" if len(act) > 3 else "") if act else None,
                   "Passive (13G): " + "; ".join(say(r) for r in passive[:3]) + (f" and {len(passive) - 3} more" if len(passive) > 3 else "") if passive else "No passive holder of 5% reported",
+                  "On 13D until it fell under 5%: " + "; ".join(say(r) for r in left[:2]) if left else None,
                   f"{len(unread)} 13D without a readable percent: see the table" if unread else None], f"newest filing {_day(got['as_of'])}" if got.get("as_of") else None,
                  "warn" if act else "flat", "x_schedule_13d")
 
@@ -169,6 +173,29 @@ def _canada(sym):
                   "up" if q > 0 else "down" if q < 0 else "flat"), C.src("TMX", "insider transactions reported to SEDI", "https://money.tmx.com/"))
 
 
+def _yahoo_trades(sym):
+    """(tile, source) of the insider transactions Yahoo Finance lists for a company outside the U.S. and Canada: counted, not valued (it names no currency)."""
+    today = dt.date.fromisoformat(C._today().isoformat())
+    since = (today - dt.timedelta(days=insiders.DAYS)).isoformat()
+    try:
+        rows = C.api(C.V5, "equity/ownership/insider_trading", symbol=sym, provider="yfinance") or []
+    except C.CompositeError as e:
+        if C.kind_of(e) not in ("not_covered", "empty"):
+            C.partial_from(e, "insider transactions (Yahoo Finance)")
+        rows = []
+    done = [(str(r["transaction_date"])[:10], m[1].lower() in ("sold", "sale"), r) for r in rows if str(r.get("transaction_date") or "") >= since
+            and (m := re.match(r"(sold|sale|bought|purchased?)\b", str(r.get("description") or ""), re.I))]
+    if not done:
+        return _tile(INSIDE, "No free source", "for this company", ["Yahoo Finance lists no purchase or sale by its insiders in twelve months"], None, "na"), None
+    done.sort(key=lambda x: x[0], reverse=True)
+    sold = sum(s for _, s, _ in done)
+    day, was_sale, r = done[0]
+    n = C.num(r.get("securities_transacted"))
+    return (_tile(INSIDE, f"{_plural(sold, 'sale')}, {_plural(len(done) - sold, 'purchase')}", "in 12 months",
+                  [f"Latest: {r.get('owner_name')} {'sold' if was_sale else 'bought'}" + (f" {n:,.0f} shares" if n else "") + f" on {_day(day)}", "The source does not say which were planned, or part of a share plan"],
+                  f"trades to {_day(day)}, Yahoo Finance"), C.src("Yahoo Finance", "insider transactions", f"https://finance.yahoo.com/quote/{sym}/insider-transactions/"))
+
+
 def _elsewhere(sym):
     major, tiles, sources = _majors(sym), [], []
     inst, ins, n = (C.num(major.get(k)) for k in ("institutions_percent_held", "insiders_percent_held", "institutions_count"))
@@ -185,6 +212,11 @@ def _elsewhere(sym):
             C.partial_from(e, "insider transactions (TMX)")
     if not tiles:
         raise C.CompositeError(f"No free source gives the owners of {sym}.", kind="not_covered")
+    if len(tiles) == 1 and sources[0]["name"] == "Yahoo Finance" and not sym.endswith((".TO", ".V", ".CN", ".NE")):
+        tile, src = _yahoo_trades(sym)
+        tiles.append(tile)
+        sources += [src] if src else []
+    tiles.append(_tile("Institutions' moves, activists and 5% holders", "No free source", "outside the U.S.", ["Form 13F and Schedule 13D cover companies listed in the U.S."], None, "na"))
     return tiles, sources
 
 

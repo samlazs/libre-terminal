@@ -460,6 +460,10 @@ def _compare_filer(cik):
         notes.append("Shares and price moved like a stock split, not verified: " + ", ".join(unsure[:6]) + ".")
     for r in rows:
         r.pop("_split")
+        if was and not now:                                  # an empty list is no sale of everything
+            r.update(status="Not reported", shares_chg=None, weight_chg=None)
+    if was and not now:
+        notes.append(f"{name} lists no position on {periods[0]}, as when it asks the SEC to keep its list confidential for now: nothing here is read as sold.")
     if any(_report(cik, f)["thousands"] for f in (*used, *used_was)):
         notes.append("Values were filed in thousands of dollars, seen from the prices they imply, and are shown in full.")
     added = [f for f in (*used, *used_was) if f["form"].endswith("/A")]
@@ -968,7 +972,7 @@ def _gone_note(d):
     big = [r for r in d["gone"] if d["shares_prev"] and r["shares_prev"] / d["shares_prev"] >= 0.0025]
     if not big:
         return ""
-    return f" {big[0]['holder']} held {big[0]['shares_prev'] / 1e6:,.1f} mn shares on {d['prev']} and lists no position at all on {d['period']}: this is not counted as a sale."
+    return f" {big[0]['holder']} ({big[0]['shares_prev'] / 1e6:,.1f} mn shares the quarter before) now reports no position in any stock: not counted as a sale."
 
 
 def _sym(symbol):
@@ -1018,7 +1022,7 @@ def holder_moves(symbol="AAPL", **_):
         raise C.CompositeError(f"No manager changed its position in {sym} between {d['prev']} and {d['period']}.", kind="not_covered")
 
     def short(name):
-        name = re.sub(r"(?i)[,.]?\s+(l\.?l\.?c|inc|l\.?p|l\.?l\.?p|ltd|corp|co|plc)\.?(?=$|\s|/)", "", name).strip(" ,./")
+        name = re.sub(r"(?i)[,.]?\s+(l\.?l\.?c|inc|l\.?p|l\.?l\.?p|ltd|corp|co|plc)\.?(?=$|\s|/)", "", name).strip(" ,./&")
         return name if len(name) <= 30 else name[:29].rstrip() + "…"
     unit, by = ("mn", 1e6) if max(abs(r["change"]) for r in rows) >= 1e6 else ("thousand", 1e3)
     seen = Counter(short(r["holder"]) for r in rows)

@@ -162,6 +162,9 @@ def test_flow():
     m = {r["month"]: r for r in out["results"]}
     check(near(m["2026-12"]["sold"], 76_000) and near(m["2026-12"]["planned"], 98_000) and near(m["2026-11"]["bought"], 50_600) and near(m["2026-05"]["sold"], 9000), f"by month ({m['2026-12']})")
     check(len(m) == 13 and out["data"][1]["y"][-1] == -76 and out["data"][0]["y"][-3] == 400, f"thousands of USD, sales downward ({out['data'][1]['y']})")
+    refused("insider_trades", {"symbol": "SAP.DE"}, "not_covered")
+    refused("insider_flow", {"symbol": "SAP.DE"}, "not_covered")
+    refused("insider_names", {"symbol": "SAP.DE"}, "not_covered")
     out, _ = ask("insider_trades", symbol="NIL")
     check(out["results"] == [] and "No insider filing" in out["as_of_na"], "no filing: a reason")
     fails("insider_flow", {"symbol": "NIL"}, "not_covered", "No insider filing")
@@ -195,7 +198,7 @@ def test_summary():
         check(own["value"] == "6.0%" and "Sep 30, 2026" in own["as_of"] and "Insiders hold 1.23% (Yahoo Finance)" in own["lines"], f"600 of 10,000 shares ({own})")
         check(moves["value"] == "Adding" and moves["label"].startswith("+20.0%") and any("GONE LP" in x and "not counted as a sale" in x for x in moves["lines"]), f"the direction leaves out a manager without a report ({moves})")
         check(ins["value"] == "Net buying" and ins["label"].startswith("+$375 k") and any("Sold under 10b5-1 plans in 12 months: $98 k" in x for x in ins["lines"]) and any("CHIEF ANN sold 1,500" in x and "15.0% of that holding" in x for x in ins["lines"]), f"insiders ({ins})")
-        check(act["value"] == "1 holder on 13D" and "ACTIVE LP 9.1% (2026-11)" in act["lines"][0] and "LEFT" not in str(act), f"a stake under 5% is none ({act})")
+        check(act["value"] == "1 holder on 13D" and act["lines"][0] == "13D: ACTIVE LP 9.1% (2026-11)" and "On 13D until it fell under 5%: LEFT LP 3.0% (2026-11)" in act["lines"], f"a stake under 5% is no stake, and is named as gone ({act})")
         check(len(out["results"]) == 4 and "Net buying" in out["content"] and out["as_of"] == "2026-12-11", "the same as rows and as text")
 
         def broken(sym):
@@ -211,10 +214,21 @@ def test_summary():
         finally:
             C.api = api
         t = {x["question"]: x for x in out["tiles"]}
-        check(len(t) == 2 and t[ownership.OWNS]["value"] == "40.0%" and t[ownership.INSIDE]["label"].startswith("-C$4.0 mn") and "12 months: -C$3.5 mn (1 buyer, 1 seller)" in t[ownership.INSIDE]["lines"], f"Canada ({t})")
-        out, _ = ask("ownership", symbol="ABC.DE")
-        covered("ownership", "eur", out)
-        check(len(out["tiles"]) == 1 and out.get("as_of_na"), "elsewhere: what there is")
+        check(len(t) == 3 and t[ownership.OWNS]["value"] == "40.0%" and t[ownership.INSIDE]["label"].startswith("-C$4.0 mn") and "12 months: -C$3.5 mn (1 buyer, 1 seller)" in t[ownership.INSIDE]["lines"], f"Canada ({t})")
+        row = lambda day, who, text, n: {"transaction_date": day, "owner_name": who, "description": text, "securities_transacted": n}  # noqa: E731
+        api, C.api = C.api, lambda *a, **k: [row("2026-08-01", "C", "Purchase at price 5.00 per share.", 10), row("2026-10-30", "S", "Sold at price 54.25 per share.", 33000), row("2026-11-30", "S", "", 99),
+                                             row("2025-10-30", "S", "Sold at price 1 per share.", 7)]
+        try:
+            out, _ = ask("ownership", symbol="ABC.L")
+            C.api = lambda *a, **k: []
+            none, _ = ask("ownership", symbol="ABC.DE")
+        finally:
+            C.api = api
+        covered("ownership", "gbp", out)
+        covered("ownership", "eur", none)
+        t = out["tiles"][1]
+        check(t["value"] == "1 sale, 1 purchase" and t["lines"][0] == "Latest: S sold 33,000 shares on Oct 30, 2026" and t["tone"] == "flat", f"elsewhere: counted, a grant without a price is neither ({t})")
+        check([x["tone"] for x in none["tiles"]] == ["flat", "na", "na"] and none.get("as_of_na") and none["tiles"][1]["value"] == "No free source", "nothing to show: said so")
     finally:
         holdings_13f.sides, sec_events.schedule_13d, ownership._majors = old
 
