@@ -329,23 +329,56 @@ MOVED_UIDS = {
         },
     },
     "1.7.1": {
-        # Company > Financials: the text of the 10-K's segment note replaced in place by the segment figures; the text is a
-        # source of the new card. Estimates: the earnings call transcript is in below EPS surprise history
+        # Company: tabs laid out again for a 1440 px window
         "d:eq-company": {
+            # price-peers: peer risk up beside the multiples; metrics, quote and profile in one row
+            "price-peers-2": "price-peers-3",
+            "price-peers-3": "price-peers-4",
+            "price-peers-4": "price-peers-2",
+            "price-peers-5": "price-peers-6",
+            "price-peers-6": "price-peers-5",
+            # financials: the text of the 10-K's segment note replaced in place by the segment figures (the text is a source of the new card), their history beside them
             "financials-3": None,
-            "estimates-3": "estimates-4",
-            "estimates-4": "estimates-5",
-            "estimates-5": "estimates-6",
-            "estimates-6": "estimates-7",
-            "estimates-7": "estimates-8",
-            # Growth & Ratios opens on the ratio grid; the sources' own growth and ratio tables moved into one library
+            "financials-4": "financials-5",
+            # growth-ratios: opens on the ratio grid; the sources' own growth and ratio tables moved into one library; market cap beside the valuation bands
             "growth-ratios-0": "growth-ratios-1",
-            "growth-ratios-1": "growth-ratios-2",
+            "growth-ratios-1": "growth-ratios-3",
             "growth-ratios-2": None,
             "growth-ratios-3": None,
             "growth-ratios-4": None,
             "growth-ratios-5": None,
-            "growth-ratios-6": "growth-ratios-4",
+            "growth-ratios-6": "growth-ratios-2",
+            # estimates: consensus beside the record of surprises, the call transcript after them, then analyst actions and the drift of the consensus
+            "estimates-2": "estimates-3",
+            "estimates-3": "estimates-2",
+            "estimates-4": "estimates-5",
+            "estimates-5": "estimates-7",
+            "estimates-6": "estimates-8",
+            "estimates-7": "estimates-9",
+            # ownership-insiders: holders, then stakes over 5%, then insiders, then management and pay
+            "ownership-insiders-1": "ownership-insiders-2",
+            "ownership-insiders-2": "ownership-insiders-4",
+            "ownership-insiders-3": "ownership-insiders-7",
+            "ownership-insiders-4": "ownership-insiders-1",
+            "ownership-insiders-5": "ownership-insiders-8",
+            "ownership-insiders-6": "ownership-insiders-10",
+            "ownership-insiders-7": "ownership-insiders-5",
+            "ownership-insiders-8": "ownership-insiders-11",
+            "ownership-insiders-9": "ownership-insiders-12",
+            "ownership-insiders-10": "ownership-insiders-14",
+            "ownership-insiders-11": "ownership-insiders-13",
+            "ownership-insiders-12": "ownership-insiders-6",
+            # shorts-dark-pool: the four charts first, the tables after them
+            "shorts-dark-pool-2": "shorts-dark-pool-6",
+            "shorts-dark-pool-3": "shorts-dark-pool-4",
+            "shorts-dark-pool-4": "shorts-dark-pool-5",
+            # dividends-events: Key Developments first
+            "dividends-events-0": "dividends-events-1",
+            "dividends-events-1": "dividends-events-2",
+            "dividends-events-2": "dividends-events-3",
+            "dividends-events-3": "dividends-events-0",
+            # filings-sec-data: Company Facts opens on net income: another default, so a saved view of the old card is dropped
+            "filings-sec-data-9": None,
         },
         # Data status: three USDA data sets work again and left the list of broken functions, so the cards after them move up
         "d:explorers": {

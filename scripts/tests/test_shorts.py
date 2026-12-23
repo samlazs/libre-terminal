@@ -62,8 +62,8 @@ for flag in ("R", "Y", "1"):
 with patch.object(C, "fetch", side_effect=[[original] * 1000, positions]) as fetch:
     history = shorts._interest("JPM")
     queries = [json.loads(call.kwargs["data"]) for call in fetch.call_args_list]
-check([q.get("offset") for q in queries] == [0, 1000] and all(q["sortFields"] == ["-settlementDate"] for q in queries),
-      "FINRA walks full pages newest first and stops on a short page")
+check([q.get("offset") for q in queries] == [0, 1000] and not any("sortFields" in q for q in queries),
+      "FINRA walks full pages, unsorted (it refuses a sort), and stops on a short page")
 check([r["shares"] for r in history] == [100, 100, 80, 100], "FINRA combines pages by settlement")
 
 with patch.object(C, "fetch", return_value=[original] * 1000) as fetch:
@@ -75,7 +75,7 @@ with patch.object(C, "fetch", side_effect=[[capped] * shorts.FINRA_PAGE_SIZE] * 
         patch.object(C, "PARTIAL_HOLD", 0):
     truncated = C.dispatch(SI, {"symbol": "CAP"})
     retry = C.dispatch(SI, {"symbol": "CAP"})
-check(truncated["status"] == "partial" and any("older FINRA short interest history" in n for n in truncated["notes"]),
+check(truncated["status"] == "partial" and any("part of the FINRA short interest history" in n for n in truncated["notes"]),
       "a full last page discloses potentially missing history")
 check(retry["status"] == "ok", "capped history expires on the partial hold, then a short page clears the warning")
 

@@ -46,7 +46,7 @@ def _history(name, rows, label, second, right, convention, note):
     if not dollars:
         bar["customdata"] = [f"{r['change_pct']:+.2f}%" if r["change_pct"] is not None else "—" for r in ordered]
         bar["hovertemplate"] = "%{y:,.0f} shares · change %{customdata}<extra></extra>"
-    line = dict(type="scatter", mode="markers" if dollars else "lines+markers", name=right,
+    line = dict(type="scatter", mode="markers" if dollars else "lines" if len(rows) > 80 else "lines+markers", name=right,
                 x=x, y=[r[second] for r in ordered], yaxis="y2", line={"color": C.PALETTE[1], "width": 1.5},
                 marker={"size": 5, "color": C.PALETTE[1]},
                 hovertemplate=("$%{y:,.2f}" if dollars else "%{y:,.2f} days") + "<extra></extra>")
@@ -60,8 +60,8 @@ def _history(name, rows, label, second, right, convention, note):
 
 
 def _interest_records(sym):
-    query = {"domainFilters": [{"fieldName": "symbolCode", "values": [sym]}],
-             "sortFields": ["-settlementDate"], "limit": FINRA_PAGE_SIZE}
+    # no sortFields: FINRA answers 400 to a sort without a filter on the settlement date (seen 2026-12-23); _interest sorts
+    query = {"domainFilters": [{"fieldName": "symbolCode", "values": [sym]}], "limit": FINRA_PAGE_SIZE}
     for page in range(FINRA_MAX_PAGES):
         query["offset"] = page * FINRA_PAGE_SIZE
         records = C.fetch(FINRA, parse="json", data=json.dumps(query).encode(), headers={"Content-Type": "application/json"})
@@ -72,7 +72,7 @@ def _interest_records(sym):
         yield from records
         if len(records) < FINRA_PAGE_SIZE:
             return
-    C.note_partial(["older FINRA short interest history"])
+    C.note_partial(["part of the FINRA short interest history"])
 
 
 def _interest(sym):

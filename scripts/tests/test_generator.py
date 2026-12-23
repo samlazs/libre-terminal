@@ -133,7 +133,7 @@ else:
     # the dashboards built before the first country group (Markets Summary, Company, Rates) as on the later ones
     _src_of = lambda did, uid: next((it.get("src") for d in dashes if d["id"] == did for t in d["tabs"] for it in t["items"] if it["uid"] == uid), None)  # noqa: E731
     check(len(_src_of("d:rates", "global-0") or []) > 3, "Rates > Global yields names its several providers")
-    check(len(_src_of("d:markets", "rates-credit-0") or []) > 3 and len(_src_of("d:eq-company", "price-peers-4") or []) == 2, "multi-provider cards on Markets and Company keep every source")
+    check(len(_src_of("d:markets", "rates-credit-0") or []) > 3 and len(_src_of("d:eq-company", "price-peers-2") or []) == 2, "multi-provider cards on Markets and Company keep every source")
     _macro = {it["params"].get("preset"): it.get("src") for d in dashes for t in d["tabs"] for it in t["items"] if it["widgetId"] == "x_macro"}
     check(_macro.get("oil_producers") == ["U.S. EIA"] and _macro.get("chokepoint_tankers") == ["IMF PortWatch"] and _macro.get("gpr_daily") == ["Caldara & Iacoviello"]
           and _macro.get("credit_spreads") == ["FRED"], f"curated multi-series charts name their one provider once ({ {k: _macro.get(k) for k in ('oil_producers', 'chokepoint_tankers', 'gpr_daily', 'credit_spreads')} })")
@@ -221,20 +221,20 @@ else:
     bond = next(x for x in cr["groups"] if x["name"] == "Bond")
     check(bond["paramName"] == "cusip" and bond.get("resetWith") == "Issuer" and "Click a CUSIP" in bond.get("prompt", ""), "Bond group: reset by Issuer, prompt until a bond is clicked")
     # Company > Estimates: duplicate Analyst consensus (already on Overview #3) gives way to Nasdaq extended consensus; Yahoo EPS revisions
-    # after it; redundant standalone Reported EPS history is removed (remains in More estimates) while EPS surprise history spans full width
+    # after it; redundant standalone Reported EPS history is removed (remains in More estimates); the surprise record stands beside the consensus
     co_est = next(t for d in dashes if d["id"] == "d:eq-company" for t in d["tabs"] if t["name"] == "Estimates")
     est_items = co_est["items"]
-    check(len(est_items) == 10 and est_items[9]["widgetId"] == "x_consensus_revisions", f"Company > Estimates holds 10 cards, the consensus chart last ({len(est_items)})")
-    check(est_items[2]["widgetId"] == "x_earnings_history" and est_items[2]["w"] == 40,
-          f"Company > Estimates card #2 is full-width EPS surprise history ({est_items[2]['widgetId']}, w={est_items[2]['w']})")
-    check(est_items[3]["widgetId"] == "x_earnings_transcript" and est_items[3]["w"] == 40 and set(est_items[3]["groups"]) == {"Symbol", "Report"},
-          f"Company > Estimates card #3 is the call of the report picked for the tab ({est_items[3]['widgetId']}, {est_items[3].get('groups')})")
+    check(len(est_items) == 10 and [it["widgetId"] for it in est_items[2:4]] == ["x_consensus", "x_earnings_history"] and est_items[2]["y"] == est_items[3]["y"],
+          f"Company > Estimates holds 10 cards, the consensus beside the record of surprises ({[it['widgetId'] for it in est_items]})")
+    check(est_items[4]["widgetId"] == "x_earnings_transcript" and est_items[4]["w"] == 40 and set(est_items[4]["groups"]) == {"Symbol", "Report"},
+          f"Company > Estimates card #4 is the call of the report picked for the tab ({est_items[4]['widgetId']}, {est_items[4].get('groups')})")
+    check([it["widgetId"] for it in est_items[5:7]] == ["equity_estimates_price_target_yfinance_obb", "x_consensus_revisions"], "analyst actions beside the drift of the consensus")
     check(not any("fundamental_transcript" in it["widgetId"] for d in dashes if d["id"] == "d:eq-company" for t in d["tabs"] if t["name"] == "Dividends & Events" for it in t["items"]),
           "Company > Dividends & Events: the transcript that needs a paid key is in More estimates, legacy V4 only")
-    check(est_items[6]["widgetId"] == "x_consensus" and est_items[6].get("params", {}).get("source") == "nasdaq",
-          f"Company > Estimates card #6 is the Nasdaq extended consensus ({est_items[6]['widgetId']}, {est_items[6].get('params')})")
-    check(est_items[7]["widgetId"] == "yfinance_estimates_eps_revisions_yfinance_obb",
-          f"Company > Estimates card #7 keeps Yahoo EPS revisions ({est_items[7]['widgetId']})")
+    check(est_items[7]["widgetId"] == "x_consensus" and est_items[7].get("params", {}).get("source") == "nasdaq",
+          f"Company > Estimates card #7 is the Nasdaq extended consensus ({est_items[7]['widgetId']}, {est_items[7].get('params')})")
+    check(est_items[8]["widgetId"] == "yfinance_estimates_eps_revisions_yfinance_obb",
+          f"Company > Estimates card #8 keeps Yahoo EPS revisions ({est_items[8]['widgetId']})")
     est_lib = next((it for it in est_items if it.get("title") == "More estimates"), None)
     check(est_lib is not None and "equity_fundamental_historical_eps_yfinance_obb" in [c["w"] for c in est_lib["choices"]],
           "More estimates library card stays on Company > Estimates and includes Reported EPS history")
@@ -328,8 +328,20 @@ else:
 
     check(sum(len(d["tabs"]) for d in dashes) == 114, f"114 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
     _own = _tab("d:eq-company", "ownership-insiders")["items"]
-    check([it["widgetId"] for it in _own][-3:] == ["x_schedule_13d", "x_holders_13f", "x_form_144"] and [it["uid"] for it in _own] == [f"ownership-insiders-{i}" for i in range(len(_own))],
-          f"Ownership & Insiders stays one tab and new cards come last ({[it['uid'] for it in _own]})")
+    _ow = [it["widgetId"] for it in _own]
+    check([it["uid"] for it in _own] == [f"ownership-insiders-{i}" for i in range(len(_own))]
+          and _ow[:4] == ["yfinance_ownership_major_yfinance_obb", "equity_ownership_share_statistics_yfinance_obb", "yfinance_ownership_institutional_yfinance_obb", "x_holders_13f"]
+          and _ow.index("x_schedule_13d") < _ow.index("equity_ownership_insider_trading_yfinance_obb") < _ow.index("x_form_144") < _ow.index("equity_fundamental_management_yfinance_obb"),
+          f"Ownership & Insiders stays one tab: holders, stakes over 5%, insiders, management ({_ow})")
+    for _t in next(d for d in dashes if d["id"] == "d:eq-company")["tabs"]:                # no half-empty row between cards at any width
+        _rows = {}
+        for it in _t["items"]:
+            for _y in range(it["y"], it["y"] + it["h"]):
+                _rows[_y] = _rows.get(_y, 0) + it["w"]
+        _last = max(it["y"] + it["h"] for it in _t["items"])
+        _tail = min(it["y"] for it in _t["items"] if it["y"] + it["h"] == _last)
+        if _t["id"] not in ("options", "filings-sec-data"):
+            check(all(_rows.get(_y) == 40 for _y in range(_tail)), f"Company > {_t['name']}: every row above the last is full ({[(_y, _rows.get(_y)) for _y in range(_tail) if _rows.get(_y) != 40][:3]})")
     check([_wids(t)[-1] for t in (_tab("d:eq-calendar", "corporate"), _tab("d:filings", "search-read"))] == ["x_offerings", "x_deals_activism"]
           and _wids(_tab("d:filings", "search-read"))[-2] == "x_late_filings",
           "offerings, late-filing notices and deal filings come last on their tabs, so the cards before keep their ids")
@@ -337,8 +349,8 @@ else:
           and [d["id"] for d in dashes].index("d:eq-calendar") == [d["id"] for d in dashes].index("d:markets") + 1,
           "built: Calendars & Events is in Overview right after Markets Summary")
     _fin = _wids(_tab("d:eq-company", "financials"))
-    check(_fin[:4] == ["x_financials", "x_financials_balance", "x_financials_cash", "x_segments"] and _fin.index("x_segment_chart") == _fin.index("x_fundamental_chart") + 1,
-          f"Company > Financials: statements, then segments as the 4th card and their history after the fundamental chart ({_fin})")
+    check(_fin[:6] == ["x_financials", "x_financials_balance", "x_financials_cash", "x_segments", "x_segment_chart", "x_fundamental_chart"],
+          f"Company > Financials: statements, then segments as the 4th card with their history beside them, then the fundamental chart ({_fin})")
     check([m["w"] for m in out["concepts"]["company.segments"]["members"]] == ["x_segments", "sec_segment_revenue_sec_obb"], "the 10-K text is a source of the segments card")
     _est = _wids(_tab("d:eq-company", "estimates"))
     check("equity_fundamental_historical_eps_yfinance_obb" not in _est

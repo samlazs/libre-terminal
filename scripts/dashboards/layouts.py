@@ -180,56 +180,73 @@ DASHBOARDS = [
         T("Overview", columns=[(24, [W("yfinance/tv_widget/view", h=22), X("snapshot", h=26)]),
                                (16, [NEWS(h=22, subject="symbol", title="Company news"), W("equity/estimates/consensus", h=12, title="Analyst consensus"),
                                      W("equity/estimates/price_target", h=14, title="Latest analyst actions", **ANALYST_ACTIONS)])],
-          rows=[[X("comps", 40, 16, title="Comparable companies")]]),
+          rows=[[X("comps", 40, 18, title="Comparable companies")]]),
+        # the peers' multiples and their risk together, then the three record cards (metrics, quote, profile) side by side
         T("Price & Peers", rows=[[X("chart", 40, 24, compare="^GSPC", view="pct", period="1Y")],
-                                 [X("comps", 40, 18)], [W("equity/fundamental/metrics", 20, 14), W("equity/price/quote", 20, 14)],
-                                 [W("x:risk_stats", 40, 14, wid="x_peer_risk")]],
-          auto=["equity/price/historical", "equity/compare/peers", "equity/compare/groups", "equity/price/nbbo", W("equity/profile", title="Company profile"), "yfinance/asset_info/view"]),
+                                 [X("comps", 40, 18)], [W("x:risk_stats", 40, 13, wid="x_peer_risk")],
+                                 [W("equity/fundamental/metrics", 14, 16), W("equity/price/quote", 13, 16), W("equity/profile", 13, 16, title="Company profile")],
+                                 [W("equity/price/historical", 20, 20), W("yfinance/asset_info/view", 20, 20)]],
+          auto=["equity/compare/peers", "equity/compare/groups", "equity/price/nbbo"]),
         # the three statements (SEC filings for U.S. filers, Yahoo elsewhere, with an LTM / MRQ column beside the fiscal years),
         # then segment revenue from SEC filings (keyless, U.S. filers; the former Segments & KPIs tab, layout review 1.2); the
         # KPI endpoints after it need legacy V4 (FMP / Intrinio)
-        T("Financials", cols=1, h=16, auto=[W("x:financials", 40, 18, wid="x_financials", title="Income statement"),
-                                            W("x:financials", 40, 18, wid="x_financials_balance", title="Balance sheet"),
-                                            W("x:financials", 40, 18, wid="x_financials_cash", title="Cash flow statement"),
-                                            X("segments", 40, 22, title="Segments: revenue, share, profit and margin (SEC)"),
-                                            "equity/fundamental/revenue_per_segment", "equity/fundamental/revenue_per_geography", "equity/fundamental/employee_count",
-                                            "equity/fundamental/historical_attributes", "equity/fundamental/latest_attributes", "equity/fundamental/search_attributes",
-                                            "equity/fundamental/esg_score", X("fundamental_chart", 40, 22, title="Fundamental Chart"),
-                                            X("segment_chart", 40, 18)]),
-        # every ratio over time first; then where the multiple sits in its own history and what drives the returns; what the company
-        # does with its cash and what the market made of it; the sources' own growth and ratio tables in one library
+        T("Financials", cols=1, h=16, rows=[
+            [W("x:financials", 40, 22, wid="x_financials", title="Income statement")],
+            [W("x:financials", 40, 22, wid="x_financials_balance", title="Balance sheet")],
+            [W("x:financials", 40, 22, wid="x_financials_cash", title="Cash flow statement")],
+            [X("segments", 22, 22, title="Segments: revenue, share, profit and margin (SEC)"), X("segment_chart", 18, 22)],      # the figures and their picture
+            [X("fundamental_chart", 40, 22, title="Fundamental Chart")],
+        ], auto=["equity/fundamental/revenue_per_segment", "equity/fundamental/revenue_per_geography", "equity/fundamental/employee_count",
+                 "equity/fundamental/historical_attributes", "equity/fundamental/latest_attributes", "equity/fundamental/search_attributes",
+                 "equity/fundamental/esg_score"]),
+        # every ratio over time first; then where the multiple sits in its own history beside the market cap; what drives the
+        # returns and what the company does with its cash, five years each at full width; the sources' own tables in one library
         T("Growth & Ratios", rows=[
-            [X("ratios", 40, 26)],
-            [X("valuation_bands", 24, 18, title="Valuation bands"), X("roic_dupont", 16, 18)],
-            [X("capital_alloc", 24, 16, title="Capital allocation and dilution"), W("equity/historical_market_cap", 16, 16, title="Market cap history")],
+            [X("ratios", 40, 36)],
+            [X("valuation_bands", 24, 18, title="Valuation bands"),
+             W("equity/historical_market_cap", 16, 18, title="Market cap history", plot={"x": "date", "ys": ["market_cap"], "split": "", "type": "line"})],
+            [X("roic_dupont", 40, 10)],
+            [X("capital_alloc", 40, 10, title="Capital allocation and dilution")],
             [LIB("Detailed growth & provider ratios", ["equity/fundamental/income_growth", "equity/fundamental/balance_growth", "equity/fundamental/cash_growth",
                                                        "equity/fundamental/ratios", "equity/fundamental/trailing_dividend_yield", "equity/price/performance"], w=40, h=12)],
         ]),
         # EE / ANR, earnings day first: the report against the consensus (with the reaction and the next quarter the company
-        # guides for), the record of surprises and what was said on the call, how the consensus is moving, what analysts did since;
-        # everything else in one library
+        # guides for), where the consensus is now beside the record of surprises, what was said on the call, what analysts did
+        # since and how the consensus moved; everything else in one library
         T("Estimates", rows=[
             [X("earnings", 18, 22, title="Earnings: expected vs reported"), X("earnings_release", 22, 22, title="Earnings release (SEC 8-K, exhibit 99.1)")],
-            [X("earnings_history", 40, 16, title="EPS surprise history")],
+            [X("consensus", 23, 14, title="Consensus and revisions"), X("earnings_history", 17, 14, title="EPS surprise history")],
             [X("earnings_transcript", 40, 24)],            # what was said in the report picked above
-            [X("consensus", 20, 16, title="Consensus and revisions"), W("equity/estimates/price_target", 20, 16, title="Analyst actions", **ANALYST_ACTIONS)],
-            [X("consensus", 20, 14, source="nasdaq", title="Extended EPS consensus (4FY / 5Q)",
+            [W("equity/estimates/price_target", 23, 16, title="Analyst actions", **ANALYST_ACTIONS), X("consensus_revisions", 17, 16)],
+            [X("consensus", 23, 14, source="nasdaq", title="Extended EPS consensus (4FY / 5Q)",
                cols=["period", "eps", "eps_low", "eps_high", "eps_n", "eps_growth", "up_30d", "down_30d", "note"]),
-             W("yfinance/estimates/eps_revisions", 20, 14, title="EPS estimate revisions: analysts raising vs cutting (7 and 30 days)")],
-            [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps", "equity/fundamental/transcript"], w=40, h=12)],
-            [X("consensus_revisions", 40, 16)]]),
-        T("Ownership & Insiders", auto=["yfinance/ownership/major", "yfinance/ownership/institutional", "yfinance/ownership/mutual_fund", "equity/ownership/insider_trading",
-                                         "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/institutional", "equity/ownership/major_holders", "sec/beneficial_ownership",
-                                         "equity/fundamental/management", "equity/fundamental/management_compensation", "sec/executive_compensation", "sec/management_profiles",
-                                         "sec/pay_versus_performance",
-                                         W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)"),
-                                         X("holders_13f", 40, 18), X("form_144", 40, 16)], whole=True),
+             W("yfinance/estimates/eps_revisions", 17, 14, title="Analysts raising vs cutting EPS (7 and 30 days)")],
+            [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps", "equity/fundamental/transcript"], w=40, h=12)]]),
+        # who holds it (totals beside the largest holders, their moves by quarter, stakes over 5%), then what insiders do, then
+        # who runs the company and what they are paid
+        T("Ownership & Insiders", columns=[
+            (16, [W("yfinance/ownership/major", h=6), W("equity/ownership/share_statistics", h=14)]),
+            (24, [W("yfinance/ownership/institutional", h=20)]),
+        ], rows=[
+            [X("holders_13f", 40, 18)],
+            [W("yfinance/ownership/mutual_fund", 20, 14), W("sec/beneficial_ownership", 20, 14)],
+            [W("x:schedule_13d", 40, 14, wid="x_schedule_13d", title="13D / 13G filings (5%+ holders)")],
+            [W("equity/ownership/insider_trading", 24, 14), W("yfinance/ownership/insider_purchases", 16, 14)],
+            [X("form_144", 40, 14)],
+            [W("yfinance/ownership/insider_roster", 20, 14), W("equity/fundamental/management", 20, 14)],
+            [W("sec/executive_compensation", 20, 16), W("sec/pay_versus_performance", 20, 16)],
+        ], auto=["yfinance/ownership/*", "equity/ownership/institutional", "equity/ownership/major_holders", "equity/fundamental/management_compensation",
+                 W("sec/management_profiles", 40, 16)], whole=True),
+        # the four charts first, each beside the one it is read with, then the three tables behind them
         T("Shorts & Dark Pool", rows=[[W("x:short_volume", 20, 18, wid="x_short_volume", title="Daily Short Volume (FINRA Reg SHO)"),
-                                       W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")]],
-          auto=["equity/shorts/*", "equity/darkpool/otc", X("short_interest_chart", 20, 18), X("sec_ftd", 20, 18)]),
-        T("Dividends & Events", auto=["yfinance/company_calendar", "equity/fundamental/dividends", "equity/fundamental/historical_splits",
-                                       "equity/calendar/events",
-                                       X("key_developments", 20, 14, title="Key Developments (8-K)")]),
+                                       W("x:short_volume", 20, 18, wid="x_darkpool_ats", title="Weekly Off-Exchange ATS/OTC Volume (FINRA)")],
+                                      [X("short_interest_chart", 20, 18), X("sec_ftd", 20, 18)],
+                                      [W("equity/shorts/short_interest", 20, 14), W("equity/darkpool/otc", 20, 14)],
+                                      [W("equity/shorts/fails_to_deliver", 40, 12)]],
+          auto=["equity/shorts/*"]),
+        T("Dividends & Events", rows=[[X("key_developments", 40, 16, title="Key Developments (8-K)")],
+                                      [W("yfinance/company_calendar", 14, 14), W("equity/fundamental/dividends", 13, 14), W("equity/fundamental/historical_splits", 13, 14)]],
+          auto=["equity/calendar/events"]),
         T("Options", rows=[[W("derivatives/options/chains", 40, 16, provider="yfinance", groups=["Symbol"])]], auto=["cboe/options/term_structure", "cboe/options/smile", "cboe/options/surface", "cboe/options/stats"]),
         # filings & header drill-down into the viewer first, then overview/MD&A/sections/exhibits, then XBRL & as-filed statements
         T("Filings & SEC Data", rows=[
@@ -243,7 +260,8 @@ DASHBOARDS = [
                 W("sec/section_markdown", wid="sec_legal_proceedings_sec_obb"),
             ], w=20, h=16, first="sec_risk_factors_sec_obb"), W("sec/exhibit", 20, 16)],
             [W("sec/as_filed_statement", 40, 16)],        # the SEC income, balance and cash flow statements are the Source menu of Financials (layout review 2.5)
-        ], auto=[W("nasdaq/equity/filings_viewer", 20, 16), W("equity/compare/company_facts", 20, 16), "equity/fundamental/reported_financials"]),
+        ], auto=[W("nasdaq/equity/filings_viewer", 20, 16), W("equity/compare/company_facts", 20, 16, params={"fact": "NetIncomeLoss"}),        # every filer has it; "Revenues", the default, ends in 2018 for Apple
+                "equity/fundamental/reported_financials"]),
     ], groups=[SYMBOL, REPORT], more=["equity/fundamental/*"]),
 
     D("eq-screen", "Screeners & Movers", "equities", "Find stocks: screeners, daily movers, sectors and industries, relative rotation, symbol lookup.", [
