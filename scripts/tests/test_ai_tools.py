@@ -154,6 +154,7 @@ if WIN:                                                 # the wrappers are read 
     target = npm_tool(h.home / "scoop/persist/nodejs/bin", "claude")
     put(h.home / "scoop/shims/claude.cmd", f'@"{h.home}\\scoop\\persist\\nodejs\\bin\\claude.cmd" %*\r\n')
     check([Path(a) for a in only("claude", h).argv] == [target], "scoop: a wrapper around a wrapper is followed")
+    check(discover.check_manual("claude", str(h.home / "scoop/persist/nodejs/bin/claude"), h).argv == [str(target)], "by hand: npm's file without an extension stands for the .cmd beside it")
     h = windows("plain-cmd")
     put(h.home / "AppData/Local/Volta/bin/codex.cmd", "@echo off\r\nvolta run %~n0 %*\r\n")
     f = only("codex", h)
@@ -236,6 +237,8 @@ ext = discover.Found("nvm", "~/.nvm", Path.home() / ".nvm/versions/node/v22.1.0/
 check(probe._command("codex", ["login"], ext) == "~/.nvm/versions/node/v22.1.0/bin/codex login"
       and probe._command("codex", ["login"], discover.Found("nvm", "NVM_DIR", Path.home() / "Clients/codex")) == "codex login",
       "a copy that is on no PATH is named with its place, a folder of the person's own never is")
+check(probe.next_step("codex", "too_old", ext)["command"] == "~/.nvm/versions/node/v22.1.0/bin/codex update"
+      and probe.next_step("gemini", "too_old", ext)["command"].startswith("npm install"), "the update command names the same place; npm's own command stays")
 check(probe._why("env: node: No such file or directory", 127).detail == discover.REFUSED["no node"], "a script without Node.js says that Node.js is missing")
 
 # ---- never from a project, the current folder, or a place others can change
@@ -280,6 +283,11 @@ if WIN:                                                  # judged from this fold
         check(discover.refusal("installer", mine, here) == "sandbox", "only Codex's sandbox accounts can change it: not run, and that reason is given")
     with patch.object(discover, "_codex_sids", return_value=frozenset({"S-1-5-32-545"})):
         check(discover.refusal("installer", mine, here) == "shared", "any other account: the general reason")
+    masks: list = []
+    with patch.object(discover, "_win_writable_by_others", side_effect=lambda p, mask, besides: masks.append((p, mask)) and False):
+        discover.writable_by_others(mine)
+    check(all(bool(m & 0x10000) == (Path(p) != Path(p).parent) and m & 0xC0000 == 0xC0000 for p, m in masks) and len(masks) > 3,
+          "only the right to delete is left out, and only at the top of a drive")
     check(discover.writable_by_others(box / "missing.exe"), "what cannot be checked counts as unsafe")
     discover._win_writable_by_others = real_check
 else:
@@ -288,6 +296,11 @@ else:
         d.chmod(0o777)
         check(discover.writable_by_others(mine), "real access check: writable by all")
         d.chmod(old & 0o777)
+with patch.object(discover.os, "getuid", return_value=1000, create=True), patch.dict(sys.modules, {
+        "grp": SimpleNamespace(getgrgid=lambda g: SimpleNamespace(gr_name="nixbld", gr_mem=["nixbld1"])), "pwd": SimpleNamespace(getpwuid=lambda u: SimpleNamespace(pw_name="me"))}):
+    unsafe = [discover._unix_writable_by_others(Path("/nix/store"), SimpleNamespace(st_mode=m, st_uid=u, st_gid=30000))
+              for m, u in ((0o1775, 0), (0o775, 0), (0o1777, 0), (0o777, 0), (0o755, 1001), (0o755, 1000))]
+check(unsafe == [False, True, False, True, True, False], f"modes: a sticky folder, one others may write to, another owner ({unsafe})")
 me = "S-1-5-21-1-2-3-1001"
 check([discover._other_user(s, me) for s in (me, "S-1-5-18", "S-1-5-32-544", "S-1-5-21-1-2-3-500", "S-1-5-32-545", "S-1-5-11", "S-1-5-21-1-2-3-1002", "S-1-5-21-1-2-3-513")]
       == [False, False, False, False, True, True, True, True], "accounts: the person, the system and administrators against everybody else")
@@ -403,7 +416,29 @@ with patch.object(probe, "TIMEOUT", 4.0), patch.object(probe, "NEXT_COPY", 0.3):
     check(r["state"] == "ready" and time.monotonic() - t < 4, "a copy that hangs does not hold up the good one behind it")
     t = time.monotonic()
     r = look("opencode", fake("opencode", "hang"), fake("opencode", "hang", "installer"))
-    check(r["state"] == "failed" and time.monotonic() - t < 12, f"two hanging copies share one time limit ({time.monotonic() - t:.1f} s)")
+    check(r["state"] == "failed", "two hanging copies: said once")
+limits: list = []
+with patch.object(probe, "_ask", side_effect=lambda cli, f, until: limits.append(until) or (_ for _ in ()).throw(probe.ProbeError("failed", "x"))):
+    look("codex", fake("codex"), fake("codex", "ok", "installer"))
+check(len(limits) == 2 and limits[0] == limits[1], "all copies of a tool share one time limit")
+
+
+def slow(cli, f, until):
+    time.sleep(0.6 if f.how == "PATH" else 0.05)
+    return f.how, []
+
+
+with patch.object(probe, "NEXT_COPY", 0.1), patch.object(probe, "_ask", side_effect=slow):
+    r = look("codex", fake("codex"), fake("codex", "ok", "extension"))
+    check(r["version"] == "PATH", "a better placed copy that starts slowly still comes first")
+    with patch.object(probe, "GRACE", 0.1):
+        check(look("codex", fake("codex"), fake("codex", "ok", "extension"))["version"] == "extension", "but it is not waited for without end")
+with patch.object(discover, "find", side_effect=lambda cli, *a, **k: [fake(cli)]), patch.object(probe, "_workdir", side_effect=FileExistsError):
+    check({r["state"] for r in probe.rows(force=True)} == {"failed"}, "a working folder that cannot be made is a state, not an error")
+probe.forget()
+with patch.object(probe, "row", side_effect=lambda c, **k: (_ for _ in ()).throw(ValueError("x")) if c == "agy" else {"id": c, "state": "ready"}):
+    got = {r["id"]: r["state"] for r in probe.rows()}
+check(got == {**dict.fromkeys(providers.CLIS, "ready"), "agy": "failed"}, "an unexpected error of one tool leaves the others their answer")
 probe.forget()
 with patch.object(discover, "find", side_effect=lambda cli, *a, **k: [fake(cli, "hang" if cli == "agy" else "ok")]), \
         patch.object(probe, "ANSWER", 3.0), patch.object(probe, "TIMEOUT", 5.5):
@@ -412,8 +447,7 @@ with patch.object(discover, "find", side_effect=lambda cli, *a, **k: [fake(cli, 
     check(time.monotonic() - t < 5.5 and got["agy"].get("pending") and got["agy"]["state"] == "checking" and got["claude"]["state"] == "ready",
           "one tool that hangs does not hold up the answer about the others")
     first = probe._asking["agy"]
-    probe.rows(force=False)
-    check(probe._asking["agy"] is first or first.done(), "and it is not asked a second time meanwhile")
+    check(not first.done() and probe.start("agy") is first, "and it is not asked a second time meanwhile")
     first.result(timeout=20)
     got = {r["id"]: r for r in probe.rows()}
     check(got["agy"]["state"] == "failed" and "pending" not in got["agy"], "its own state follows on the next look")
@@ -485,6 +519,13 @@ with patch.object(probe, "_ask", return_value=("9.9", [probe._model("opus")])):
                 res = service._cli_runner(turn0, "Q", {"cli": "claude", "cli_model": "opus", "cli_effort": "max"}, lambda e, d: None, "SYS", {})
             check(Path(used[0]) == good and len(res["notices"]) == 1, "right after a restart a turn starts the copy that works, and says a level that is not offered")
         discover.set_manual_path("claude", str(good))
+    # Cancel works while the tool is still being checked, and the program is then not started
+    turn0 = SimpleNamespace(id="t0", token="tok-" + "a" * 40, port=1, cancel=threading.Event(), procs=[])
+    threading.Timer(0.3, turn0.cancel.set).start()
+    t = time.monotonic()
+    with patch.object(probe, "row", side_effect=lambda *a, **k: time.sleep(3) or {}), patch.object(acp_client, "run_cli") as started:
+        res = service._cli_runner(turn0, "Q", {"cli": "opencode"}, lambda e, d: None, "SYS", {})
+    check(res["stopped"] == "cancelled" and time.monotonic() - t < 2 and not started.called, "a turn can be cancelled while its tool is being checked")
     good.unlink()
     r = probe.row("claude", force=True)
     check(r.get("manual_gone") is True, "a chosen program that has gone is said")
@@ -642,5 +683,17 @@ check(code == 200 and body["report"].startswith("Libre Terminal "), "GET /api/ai
 check(http_api.handle("POST", "/api/ai/tools", "", b"{}", {"Content-Type": "text/plain"})[0] == 400, "a plain form post is refused")
 check(http_api.handle("POST", "/api/ai/models", "", b'{"mode":"acp"}', {"Content-Type": "application/json"})[0] == 400, "POST /api/ai/models: not for a command-line tool")
 check(not (TMP_LOCAL / "state" / "state.json").exists(), "nothing touched the saved layouts")
+
+# ---- the server ends while a tool is being asked (last: nothing is started afterwards)
+with patch.object(discover, "find", return_value=[fake("claude", "hang")]):
+    f = probe.start("claude", force=True)
+    for _ in range(100):
+        if probe._procs:
+            break
+        time.sleep(0.05)
+    t = time.monotonic()
+    probe.stop()
+    f.result(timeout=15)
+    check(time.monotonic() - t < 5 and not probe._procs, f"a tool that hangs does not hold up the end of the server ({time.monotonic() - t:.1f} s)")
 
 done("ai tools")

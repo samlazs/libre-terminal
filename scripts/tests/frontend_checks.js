@@ -5009,7 +5009,7 @@ window.__fcPromise = (async function (T) {
     var EXPORT_ID = "user:apple-check-ab12";
     var finalText = "Revenue rose to $416.2B, margin 99.9%. See [docs](https://evil.example/q).";
     var fAt = finalText.indexOf("99.9%");
-    var chatTurn = 0;
+    var chatTurn = 0, holdConfig = null;
     function sse() {
       chatTurn++;
       if (chatTurn === 2) {
@@ -5047,6 +5047,10 @@ window.__fcPromise = (async function (T) {
       if (su.indexOf("/x/snapshot") >= 0) return json("Apple Inc. snapshot");
       if (su === "/api/ai/status") return json(STATUS);
       if (su === "/api/ai/tools") return json({ clis: TOOLS });
+      if (su === "/api/ai/config" && holdConfig) {
+        var held = holdConfig, conf = JSON.parse(body).config;
+        return new Promise(function (res) { held.answer = function () { res(json({ ok: true, config: conf, connected: false })); }; });
+      }
       if (su === "/api/ai/tools/report") return json({ report: "Tool B: installed, not signed in" });
       if (su === "/api/ai/tools/window") return json({ ok: true, opened: true });
       if (su === "/api/ai/tools/path") return json({ error: { message: "There is no file at that path." } }, 400);
@@ -5479,10 +5483,30 @@ window.__fcPromise = (async function (T) {
       typed.blur();
       ok(await until(function () { return /0\.999\.0/.test(modal.textContent); }), "and it is shown as soon as the field is left");
       pick(field("Model"), "gpt-gone");
+      // the same under an open list (a script cannot open one: the page is told that it is)
+      var openList = field("Model"), realMatches = openList.matches;
+      openList.focus();
+      openList.matches = function (q) { return q === ":open" ? true : realMatches.call(this, q); };
+      TOOLS[1] = Object.assign({}, TOOLS[1], { version: "0.999.1" });
+      T.ai._test.askTools();
+      await tick(900);
+      ok(field("Model") === openList && !/0\.999\.1/.test(modal.textContent), "an answer does not close an open list");
+      delete openList.matches;
+      ok(await until(function () { return /0\.999\.1/.test(modal.textContent); }), "and it is shown once the list is closed, with the field still in use");
+      // another tool chosen while Save is on its way
+      var late = holdConfig = {};
+      [].filter.call(modal.querySelectorAll(".ai-save-row .btn"), function (b) { return b.textContent === "Save"; })[0].click();
+      ok(await until(function () { return late.answer; }), "Save is on its way");
+      modal.querySelector("input[name=ai-cli][value=tool-a]").click();
+      late.answer(); holdConfig = null; delete posts["/api/ai/config"];
+      await tick(300);
+      ok(modal.querySelector("input[name=ai-cli][value=tool-a]").checked, "another tool chosen while Save runs stays chosen");
+      modal.querySelector("input[name=ai-cli][value=tool-b]").click();
       ok(/now GPT-9/.test(field("Model").options[0].textContent), "the tool's default is shown by name");
       modal.querySelector(".ai-mode input[value=local]").click();
       modal.querySelector(".ai-check input").click();
-      button(/list/).click();
+      await until(function () { return button(/the list/); });
+      button(/the list/).click();
       ok(/Private Mode was changed here but not saved/.test(modal.textContent), "a list under an unsaved Private Mode change asks to save first");
       modal.querySelector(".ai-check input").click();
       modal.querySelector(".ai-mode input[value=byok]").click();

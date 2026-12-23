@@ -36,6 +36,7 @@ import local_paths
 from . import acp_client, discover, providers
 
 TIMEOUT = 20.0               # for one tool with all its copies
+GRACE = 3.0                  # a copy that answered waits this long for a better placed one that is still starting
 NEXT_COPY = 5.0              # a copy that has not answered by then does not hold up the next one
 ANSWER = 8.0                 # the page is answered after this; a slower tool follows on the next look
 TTL_READY = 60.0             # a sign-out or a new model shows the next time the page is opened
@@ -84,6 +85,25 @@ class ProbeError(Exception):
 
 
 # ------------------------------------------------------------------ running a tool
+_procs: set = set()
+_stopping = threading.Event()
+
+
+def _opened_proc(p):
+    """Remember a running program, so that stop() can end it."""
+    _procs.add(p)
+    if _stopping.is_set():                               # stop() may have looked just before
+        acp_client.kill_tree(p)
+    return p
+
+
+def stop() -> None:
+    """The server ends: end every program that is being asked, and start no other."""
+    _stopping.set()
+    for p in list(_procs):
+        acp_client.kill_tree(p)
+
+
 def _workdir() -> Path:
     return acp_client.prepare_workdir("probe-" + os.urandom(4).hex())
 
@@ -110,9 +130,12 @@ def _why(text: str, code) -> ProbeError:
 
 def _run(argv: list, env: dict, until: float) -> tuple[int, str, str]:
     """(exit code, stdout, stderr) of one short command. The whole process tree ends at `until` (time.monotonic)."""
-    cwd = _workdir()
+    cwd = p = None
     try:
-        p = acp_client.spawn(discover.check_args(argv), env, cwd)
+        if _stopping.is_set():
+            raise _late()
+        cwd = _workdir()
+        p = _opened_proc(acp_client.spawn(discover.check_args(argv), env, cwd))
         try:
             p.stdin.close()
             p.stdin = None
@@ -127,15 +150,20 @@ def _run(argv: list, env: dict, until: float) -> tuple[int, str, str]:
     except OSError:
         raise ProbeError("failed", "The system could not start it. Install it again.") from None
     finally:
-        acp_client.cleanup_workdir(cwd)
+        _procs.discard(p)
+        if cwd is not None:
+            acp_client.cleanup_workdir(cwd)
 
 
 def _talk(argv: list, env: dict, first: list, step, until: float):
     """A JSON-lines conversation: `first` is sent, then step(message, send) sees every message until it answers a value."""
-    cwd = _workdir()
-    p = None
+    cwd = p = None
     try:
+        if _stopping.is_set():
+            raise _late()
+        cwd = _workdir()
         p = acp_client._Proc(discover.check_args(argv), env, cwd)
+        _opened_proc(p.proc)
         for m in first:
             p.send(m)
         noise: list = []
@@ -169,7 +197,9 @@ def _talk(argv: list, env: dict, first: list, step, until: float):
     finally:
         if p is not None:
             acp_client.kill_tree(p.proc)
-        acp_client.cleanup_workdir(cwd)
+            _procs.discard(p.proc)
+        if cwd is not None:
+            acp_client.cleanup_workdir(cwd)
 
 
 def version_of(text: str) -> str:
@@ -438,7 +468,8 @@ def next_step(cli: str, state: str, found=None, detail: str = "") -> dict:
     if state == "too_old":
         if found is not None and found.how in ("app", "extension"):
             return {"text": f"Update the {app} {'app' if found.how == 'app' else 'extension'}, or install the command-line tool."}
-        return {"text": "Update it", "command": h["update"], "url": h["url"]}
+        first, *words = h["update"].split()
+        return {"text": "Update it", "command": _command(cli, words, found) if first == providers.CLIS[cli]["exe"] else h["update"], "url": h["url"]}
     if state == "blocked":
         return {"text": discover.REFUSED[detail or "shared"], "command": install, "url": h["url"], **({"action": "install"} if can_install else {})}
     if state == "failed":
@@ -455,26 +486,33 @@ def next_step(cli: str, state: str, found=None, detail: str = "") -> dict:
 
 
 def _probe(cli: str, founds: list) -> tuple[dict, object]:
-    """(row, the Found it describes). The best copy wins: an old one on the PATH does not hide a good one elsewhere."""
-    until, best = time.monotonic() + TIMEOUT, None
-    todo, running = [f for f in founds if f.argv][:4], {}
+    """(row, the Found it describes). The best copy wins: an old one on the PATH does not hide a good one elsewhere. Of
+    several good ones the best placed wins, also when it starts slowly."""
+    until, best, grace = time.monotonic() + TIMEOUT, None, None
+    todo, running = list(enumerate([f for f in founds if f.argv][:4])), {}
     pool = ThreadPoolExecutor(4)
     try:
         while todo or running:
             if todo:
-                f = todo.pop(0)
-                running[pool.submit(_ask, cli, f, until)] = f
-            ended, _ = wait(running, timeout=NEXT_COPY if todo else None, return_when=FIRST_COMPLETED)
+                i, f = todo.pop(0)
+                running[pool.submit(_ask, cli, f, until)] = (i, f)
+            left = NEXT_COPY if todo else None if grace is None else max(0.0, grace - time.monotonic())
+            ended, _ = wait(running, timeout=left, return_when=FIRST_COMPLETED)
             for t in ended:
-                f = running.pop(t)
+                i, f = running.pop(t)
                 try:
-                    cand = (0, "ready", "", *t.result(), f)
+                    cand = ((0, i), "ready", "", *t.result(), f)
                 except ProbeError as e:
-                    cand = (RANK.get(e.state, 3), e.state, e.detail, getattr(e, "version", ""), [], f)
+                    cand = ((RANK.get(e.state, 3), i), e.state, e.detail, getattr(e, "version", ""), [], f)
+                except Exception:  # noqa: BLE001  (one tool's surprise is that tool's state)
+                    cand = ((3, i), "failed", "It could not be checked. Check again.", "", [], f)
                 if best is None or cand[0] < best[0]:
                     best = cand
-            if best and best[0] == 0:
-                break
+            if best and best[0][0] == 0:
+                todo = []
+                grace = grace or time.monotonic() + GRACE
+                if time.monotonic() >= grace or all(i > best[0][1] for i, _ in running.values()):
+                    break
     finally:
         pool.shutdown(wait=False)                        # a copy that hangs is ended by its own time limit
     if best:
@@ -530,7 +568,7 @@ _asking: dict = {}
 _asking_lock = threading.Lock()
 
 
-def _start(cli: str, force: bool) -> Future:
+def start(cli: str, *, force: bool = False, any_age: bool = False) -> Future:
     """The running question to this tool, or a new one: a slow tool is never asked twice at once."""
     with _asking_lock:
         f = _asking.get(cli)
@@ -539,7 +577,7 @@ def _start(cli: str, force: bool) -> Future:
 
             def work(f=f):
                 try:
-                    f.set_result(row(cli, force=force))
+                    f.set_result(row(cli, force=force, any_age=any_age))
                 except BaseException as e:  # noqa: BLE001  (handed to the caller)
                     f.set_exception(e)
             threading.Thread(target=work, daemon=True, name=f"ai-probe-{cli}").start()
@@ -548,9 +586,18 @@ def _start(cli: str, force: bool) -> Future:
 
 def rows(*, force: bool = False) -> list:
     """Every tool, asked side by side. One that needs longer than ANSWER is given as it was known, marked `pending`."""
-    asked = {c: _start(c, force) for c in providers.CLIS}
+    asked = {c: start(c, force=force) for c in providers.CLIS}
     wait(asked.values(), timeout=ANSWER)
-    return [f.result() if f.done() else {**_known(c), "pending": True} for c, f in asked.items()]
+    out = []
+    for c, f in asked.items():
+        if not f.done():
+            out.append({**_known(c), "pending": True})
+        elif f.exception() is not None:                  # one tool never costs the answer about the others
+            out.append({**_base(c), "state": "failed", "available": False, "version": "", "models": [], "where": "", "manual": False,
+                        "next": next_step(c, "failed", None, "It could not be checked. Check again.")})
+        else:
+            out.append(f.result())
+    return out
 
 
 def _known(cli: str) -> dict:

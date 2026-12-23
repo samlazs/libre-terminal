@@ -101,7 +101,6 @@ def prepare_workdir(turn_id: str | None = None) -> Path:
     base = workdir()
     if _inside(base, local_paths.PROJECT) or _inside(base, local_paths.LOCAL):
         raise RuntimeError("The AI working folder must be outside the Libre Terminal folder.")
-    base.mkdir(parents=True, exist_ok=True)
     if turn_id is None:
         d = base
     else:
@@ -116,7 +115,14 @@ def prepare_workdir(turn_id: str | None = None) -> Path:
                     p.unlink()
             except OSError:
                 pass
-    d.mkdir(parents=True, exist_ok=True)
+    for left in (2, 1, 0):                               # a program that ends just now may remove the shared folder above
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            break
+        except OSError:
+            if not left:
+                raise
+            time.sleep(0.05)
     return d
 
 

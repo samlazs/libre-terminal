@@ -233,6 +233,7 @@ def shutdown() -> None:
         t.cancel.set()
         _close(t)
         end_turn(t)
+    probe.stop()
     acp_client.cleanup_workdir()
 
 
@@ -520,7 +521,10 @@ def _cli_runner(turn: Turn, message: str, cfg: dict, emit, system: str, ws: dict
             emit("notice", {"message": text})
             audit("turn_notice", turn=turn.id, message=text)
     if not CLI_WHICH and cli_id in providers.CLIS:
-        probe.row(cli_id, any_age=True)                  # after a restart or an update: which copy answers, and its levels
+        asked = probe.start(cli_id, any_age=True)        # after a restart or an update: which copy answers, and its levels
+        while not asked.done():
+            if turn.cancel.wait(0.05):
+                return {"text": "", "stop_reason": "cancelled", "stopped": "cancelled", "denied": [], "error": None, "notices": []}
     if cli_id == "claude" and probe.effort_gap(cli_id, model, effort):       # Claude Code lowers a level without a word
         notice(acp_client.effort_notice(effort))
     try:

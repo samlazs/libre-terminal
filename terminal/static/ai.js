@@ -2175,13 +2175,23 @@
     });
     return [sel, txt];
   }
+  var settingsAsk = null;
   function aiTab(host, goKeys) {
     host.textContent = "";
     host.appendChild(el("div", { class: "muted" }, "Loading AI connection…"));
     var st = null, cfg = null, mark = el("span", { class: "hidden" });     // mark leaves the page when another tab or a close replaces this one
     var pathOpen = false, pathText = "", pathMsg = "", report = null, fastUntil = 0, asking = false, timer = 0, lists = {}, toolErr = "", dirty = false, pressed = false, listOpen = 0;
-    host.onpointerdown = function (e) { pressed = true; listOpen = e.target && e.target.tagName === "SELECT" && !listOpen ? Date.now() : 0; };
-    host.onchange = host.onkeydown = host.onfocusout = function () { listOpen = 0; };
+    host.onpointerdown = function (e) { var list = e.target && e.target.tagName === "SELECT"; listOpen = list ? Date.now() : 0; pressed = !list; };
+    host.onchange = function () { listOpen = 0; };
+    host.onkeydown = function (e) { listOpen = e.target && e.target.tagName === "SELECT" && !/^(Escape|Enter|Tab)$/.test(e.key) ? Date.now() : 0; };
+    /** Is the person in the middle of something a repaint would take away? */
+    function busy() {
+      var a = document.activeElement;
+      if (pressed) return true;
+      if (!a || !host.contains(a)) return false;
+      if (a.tagName === "SELECT") { try { return a.matches(":open"); } catch (e) { return Date.now() - listOpen < 15000; } }     // older browsers: a guess
+      return a.matches("input[type=text]") && !!a.value;
+    }
     host.onpointerup = host.onpointercancel = host.onpointerleave = function () { pressed = false; };
     /** Repaint for an answer that came in: not under a pointer that is pressed, nor under an open list or half-typed text. */
     function repaint() {
@@ -2189,8 +2199,7 @@
       dirty = true;
       (function now() {
         if (!dirty || !here()) return;
-        var a = document.activeElement;
-        if (pressed || Date.now() - listOpen < 15000 || (a && host.contains(a) && a.matches("input[type=text]") && a.value)) { setTimeout(now, 300); return; }
+        if (busy()) { setTimeout(now, 300); return; }
         render();
       })();
     }
@@ -2226,6 +2235,7 @@
         });
     }
     function waiting() { return clis().some(function (c) { return c.pending; }); }     // a slow tool is still answering
+    settingsAsk = askTools;
     function plan() {
       clearTimeout(timer);
       timer = setTimeout(function () {
@@ -2495,6 +2505,7 @@
     _test: {
       safeUrl: safeUrl, sseParser: sseParser, isolatedCtx: isolatedCtx, renderItem: renderItem,
       normToolStatus: normToolStatus, cleanToolName: cleanToolName, fmtValue: fmtValue, chartSpec: chartSpec,
+      askTools: function () { return settingsAsk && settingsAsk(false); },
       messageNode: messageNode, paintLast: paintLastKey, msgsFor: msgsFor,
       state: function () { return A; }, send: send, cancel: cancelTurn,
       view: function () { return A.view; },
