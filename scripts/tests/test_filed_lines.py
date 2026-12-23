@@ -129,6 +129,11 @@ check([mn(GE.period("da", f"{y}-12-31", r * M)) for y, r in ((2025, 45855), (202
 step = L.worn(two(12, "2022-12-31", ("Depreciation and amortization of property, plant and equipment", "us-gaap_DepreciationDepletionAndAmortization", 369.7), (*GOODWILL, 202.5), ("Inventory step-up amortization", "swk_X", 80.0)))
 check(mn(step[0][(12, "2022-12-31")]) == mn(step[2][(12, "2022-12-31")]) == 572.2 and not step[1], f"Stanley 2022: the step-up of inventory is a cost of what was sold ({step})")
 
+# Broadcom 2022: 4,455 for intangible and right-of-use assets on one line, 529 of depreciation; the 529 alone made EBITDA 14,754
+AVGO = book(("10-K", "2022-12-16", "2021-11-01", "2022-10-30", dict(rev=33203, op=14225, dep=529), None, {}), pages={("2022-12-16", "cash"): two(12, "2022-10-30", ("Amortization of intangible and right-of-use assets", "avgo_X", 4455), ("Depreciation", "us-gaap_Depreciation", 529))})
+check(AVGO.period("da", "2022-10-30", 33203 * M) is None, "a line that holds two things: blank, not the rest alone")
+check(mn(L.worn(two(12, "2025-12-31", ("Depreciation and amortization", "us-gaap_X", 2500), ("Amortization of above and below market leases and lease intangibles", "o_Y", -126)))[0][(12, "2025-12-31")]) == 2500, "a landlord's rents are no such line")
+
 # ---------------------------------------------------------------- Intel: a loss after next to nothing
 check(R.growth(-4.48, 0.02, R.WILD) == R.NM and round(R.growth(-4.38, 0.4), 1) == -1195.0 and R.growth(-4.38, 0.4, R.WILD) == R.NM and round(R.growth(0.4, 1.94, R.WILD), 2) == -79.38,
       "Intel: EPS from 0.40 to -4.38 is a change of -1,195%, which says nothing; from 1.94 to 0.40 it does")

@@ -443,16 +443,22 @@ WORN = re.compile(r"depreciation|amorti[sz]ation|depletion", re.I)          # an
 NOT_WORN = re.compile(r"\b(?:debt|discounts?|premiums?|financing|issuance|securities|investments?|stock|share-based|compensation|contracts?|commissions?|acquisition costs?|deferred|lease|right-of-use|content|"
                       r"film|programming|pension|actuarial|inventor(?:y|ies)|step-up)\b", re.I)
 
+JOINED = re.compile(r"^(?!.*market).*(?:intangibles?(?: assets)?,? and\b|and (?:other )?intangible|depreciation)", re.I)       # on a line that NOT_WORN leaves out
+
 
 def worn(page):
     """({(months, day): depreciation and amortization}, does a line of it stand under a name that Report.da does not read?, {(months, day): the same} where amortization has a line
     beside one with the name of a total, else {}) of a cash flow statement: its lines before the operating total."""
-    rows = []
+    rows, joined = [], False
     for label, tag, values in page["rows"]:
         if re.match(r"(total )?(net )?cash (flows? )?(provided|used|from|generated|\(used).*operati", label, re.I) and any(v is not None for v in values):
             break
         if WORN.search(label) and not NOT_WORN.search(label) and not (re.search("impairment", label, re.I) and not re.search("depreciation", label, re.I)) and any(v is not None for v in values):
             rows.append((tag.removeprefix("us-gaap_"), values))
+        elif WORN.search(label) and JOINED.search(label) and any(values):
+            joined = True
+    if joined:              # a part of it stands on one line with something else: no figure, not the rest alone (Broadcom 2022: 4,455 for intangible and right-of-use assets, 529 of depreciation)
+        return {}, False, {}
 
     def added(rows):
         out = {}
