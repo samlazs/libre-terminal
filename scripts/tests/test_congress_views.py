@@ -37,7 +37,14 @@ for kind, text, want in (
         ("s", "Introduced in Senate", "In committee"), ("hr", "Referred to the Subcommittee on Health.", "In committee"),
         ("hr", "Received in the Senate and Read twice and referred to the Committee on Finance.", "Passed by the House, in a Senate committee"),
         ("s", "Held at the desk.", "Passed by the Senate, waiting in the House"), ("s", "Motion to proceed to consideration of measure rejected in Senate by Yea-Nay Vote.", "Blocked in the Senate"),
-        ("hr", "On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 182 - 150", "Voted down"),
+        ("hr", "On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 182 - 150", "Voted down in the House"),
+        ("s", "On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 159 - 173 (Roll no. 381).", "Passed by the Senate, voted down in the House"),
+        ("hr", "On motion that the House suspend the rules and agree to the Senate amendments Failed by the Yeas and Nays: (2/3 required): 182 - 150 (Roll no. 383).", "The House voted down the Senate's changes"),
+        ("hr", "On passage, the objections of the President to the contrary notwithstanding Failed by the Yeas and Nays: (2/3 required): 233 - 173", "Vetoed, and the House did not override it"),
+        ("s", "On motion to suspend the rules and pass the bill Agreed to by voice vote. (text: CR H8147)", "Passed by both chambers"), ("s", "Motion to reconsider laid on the table Agreed to without objection.", "Voted on in the House"),
+        ("hr", "Passed Senate without amendment by Unanimous Consent.", "Passed by both chambers"), ("hres", "Motion to reconsider laid on the table Agreed to without objection.", "Voted on in the House"),
+        ("sconres", "On motion to suspend the rules and agree to the resolution Agreed to by voice vote.", "Agreed to by both chambers"),
+        ("hr", "Motion by Senator Thune to reconsider the vote by which cloture on the motion to proceed to the measure was not invoked entered in Senate.", "Passed by the House, blocked in the Senate"),
         ("hres", "On agreeing to the resolution Agreed to without objection.", "Agreed to by the House"), ("hr", "Sponsor introductory remarks on measure. (CR H6339)", "Other step")):
     check(B.standing(kind, text)[1] == want, f"{kind}: '{text[:60]}' is '{want}' ({B.standing(kind, text)[1]})")
 
@@ -75,12 +82,20 @@ HR1 = bill_file("One Big Bill", [action("2025-07-04", "Became Public Law No: 119
                                  action("2025-07-03", "Presented to President.", "28000", "Floor"), action("2025-07-01", "Passed Senate with an amendment", "17000"), action("2025-05-22", "On passage Passed", "8000")],
                 "<laws><item><type>Public Law</type><number>119-21</number></item></laws>")
 HR20 = bill_file("Weather &amp; Farm Data Act", [action("2026-12-22", "Referred to the House Committee on Agriculture.", "H11100", "IntroReferral")])
+S5 = bill_file("Rail Act of 2026", [action("2026-12-21", "On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 1 - 3 (Roll no. 13).", "H37300"),
+                                    action("2026-12-21", "Failed of passage/not agreed to in House On motion to suspend the rules and pass the bill Failed by the Yeas and Nays: (2/3 required): 1 - 3 (Roll no. 13).", "9000", by="Library of Congress"),
+                                    action("2026-12-10", "Passed Senate without amendment by Unanimous Consent.", "17000", by="Senate")],
+               "<summaries><summary><actionDate>2026-12-10</actionDate><actionDesc>Passed Senate</actionDesc><text>Rail Act of 2026 This bill mends rails.</text></summary></summaries>").replace("<title>Rail Act of 2026<", "<title>Rail Act<")
+RECONSIDER = "Motion to reconsider laid on the table Agreed to without objection."
+RES8 = bill_file("Rules for debate", [action("2026-12-19", RECONSIDER), action("2026-12-19", "On agreeing to the resolution Failed by recorded vote: 212 - 216 (Roll no. 359).")])
+HR40 = bill_file("Bridge Act", [action("2026-12-19", RECONSIDER), action("2026-12-19", "On motion that the House suspend the rules and agree to the Senate amendment Agreed to by voice vote."),
+                                action("2026-12-18", "Passed Senate with an amendment by Voice Vote.", "17000"), action("2026-12-10", "Passed/agreed to in House", "8000")])
 HR30 = bill_file("Same Text Act", [action("2026-12-18", "Passed Senate without amendment by Unanimous Consent.", "17000"), action("2026-12-10", "Passed/agreed to in House", "8000")])
 
 ROLLS = ("congress,chamber,rollnumber,date,session,clerk_rollnumber,yea_count,nay_count,nominate_mid_1,bill_number,vote_result,vote_desc,vote_question,dtl_desc,majority_requirement\n"
          "119,House,400,2026-12-10,2,12,2,2,0,HR9,Passed,A bill to help farms,On Passage,,1/2\n119,House,399,2026-11-02,2,11,3,1,0,HR1,Passed,,On Motion,,1/2\n")
 SENATE = ("congress,chamber,rollnumber,date,session,clerk_rollnumber,yea_count,nay_count,nominate_mid_1,bill_number,vote_result,vote_desc,vote_question,dtl_desc,majority_requirement\n"
-          "119,Senate,700,2026-12-20,2,44,60,30,0,HR9,Bill Passed,Farm Act,On Passage of the Bill,,1/2\n119,Senate,699,2026-12-19,2,43,51,40,0,PN12,Nomination Confirmed,A judge,On the Nomination,,1/2\n")
+          "119,Senate,700,2026-12-20,2,44,60,30,0,HR9,Bill Passed,Farm Act,On Passage of the Bill,,1/2\n119,Senate,698,2026-10-19,2,42,50,50,0,S5,Bill Passed,Rail Act,On Passage of the Bill,,1/2\n119,Senate,699,2026-12-19,2,43,51,40,0,PN12,Nomination Confirmed,A judge,On the Nomination,,1/2\n")
 MEMBERS = ("congress,chamber,icpsr,state_abbrev,party_code,bioname,bioguide_id\n119,President,1,USA,200,\"P, P\",\n119,House,11,IA,200,\"ALDER, Ann\",A000001\n119,House,12,TX,200,\"McBAY, Bea\",M000012\n"
            "119,House,13,OH,200,\"CEDAR, Cal\",C000013\n119,House,14,ME,100,\"DATE, Dee\",D000014\n119,House,15,CA,100,\"ELM, Eve\",E000015\n")
 VOTES = "congress,chamber,rollnumber,icpsr,cast_code,prob\n119,House,400,11,1,\n119,House,400,12,1,\n119,House,400,13,6,\n119,House,400,14,6,\n119,House,400,15,9,\n"
@@ -111,7 +126,7 @@ ROUTES = {
     r"/uscongress/member_info_data": {"name": "Ann Alder", "committees": [{"committee": "House Committee on Agriculture — Subcommittee on Farms", "title": "Member"}]},
     r"/uscongress/committee_documents": {"results": [{"date": "2026-12-01", "doc_type": "report", "citation": "H. Rept. 119-1", "title": "Report", "package_id": "CRPT-119hrpt1", "doc_url": "https://www.govinfo.gov/r.pdf"},
                                                      {"date": "2026-12-22", "doc_type": "legislation", "title": "Weather Act", "package_id": "BILLS-119hr20ih", "doc_url": "https://www.govinfo.gov/b.pdf"}]},
-    r"BILLSTATUS-119hr9\.xml": HR9, r"BILLSTATUS-119hr1\.xml": HR1, r"BILLSTATUS-119hr20\.xml": HR20, r"BILLSTATUS-119hr30\.xml": HR30, r"H119_rollcalls": ROLLS, r"S119_rollcalls": SENATE,
+    r"BILLSTATUS-119hr9\.xml": HR9, r"BILLSTATUS-119hr1\.xml": HR1, r"BILLSTATUS-119hr20\.xml": HR20, r"BILLSTATUS-119hr30\.xml": HR30, r"BILLSTATUS-119s5\.xml": S5, r"BILLSTATUS-119hres8\.xml": RES8, r"BILLSTATUS-119hr40\.xml": HR40, r"H119_rollcalls": ROLLS, r"S119_rollcalls": SENATE,
     r"H119_members": MEMBERS, r"H119_votes": VOTES, r"billsthisweek/20261221/": FLOOR, r"ByDay\.aspx\?DayID=12232026": DAY, r"ByDay\.aspx": "<h1>Committee Calendar</h1>",
     r"CREC-2026-12-21/mods": MODS, r"CREC-2026-12-21/html": DIGEST,
 }
@@ -129,11 +144,18 @@ def run(view, routes=None, **params):
 
 # ---------------------------------------------------------------- bills
 out = run("congress_bills")
-check([(r["bill"], r["stage"]) for r in out["results"]] == [("H.R. 9", "Passed by both chambers"), ("S. 8", "Passed by the Senate"), ("S. 5", "Passed by the Senate")]
+check([(r["bill"], r["stage"]) for r in out["results"]] == [("H.R. 9", "Passed by both chambers"), ("S. 8", "Passed by the Senate"), ("S. 5", "Passed by the Senate, voted down in the House")]
       or {r["bill"] for r in out["results"]} == {"H.R. 9", "S. 8", "S. 5"} and out["results"][0]["bill"] == "H.R. 9", f"what moved in a week, without the referral and the resolution ({[r['bill'] for r in out['results']]})")
 check_as_of("congress_bills", out, "2026-12-21")
 check("1 others" in out["convention"] or "1 other" in out["convention"], "how many still wait in committee is said")
 check({r["bill"] for r in run("congress_bills", kind="all")["results"]} == {"H.R. 9", "S. 8", "S. 5", "H.Res. 7"}, "resolutions when asked for")
+# the same formality follows a vote that carried and one that failed: such a bill is read from its own file, as its page is
+vague = {**ROUTES, r"/uscongress/bills\?": {"results": BILLS["results"] + [{"bill_id": i, "title": "T", "latest_action_date": "2026-12-19", "latest_action": RECONSIDER} for i in ("119-hres-8", "119-hr-40", "119-hr-41")]}}
+vague = {r"/uscongress/bills\?": vague.pop(r"/uscongress/bills\?"), **vague}
+said = {r["bill"]: r["stage"] for r in run("congress_bills", routes=vague, kind="all")["results"]}
+check((said["H.Res. 8"], said["H.R. 40"], said["H.R. 41"]) == ("Voted down in the House", "Passed by both chambers", "Voted on in the House"), f"a vote's outcome is never guessed from what follows it ({said})")
+check("Both agreed on the same text; it goes to the President next." in run("congress_bill", bill_id="hr40")["content"], "one chamber took the other's changes: the text is the same")
+check(said["S. 5"] == "Passed by the Senate, voted down in the House", "a bill's own file is newer than the list")
 found = run("congress_bills", q="farm")["results"]
 check([(r["bill"], r["found_in"]) for r in found if r["found_in"] == "Text"] == [("S. 5", "Text")] and {r["bill"] for r in found if r["found_in"] == "Title"} == {"H.R. 9", "H.R. 20"},
       f"a topic: titles first, then the printed text ({[(r['bill'], r['found_in']) for r in found]})")
@@ -142,6 +164,10 @@ none = run("congress_bills", q="zebra", routes={**ROUTES, r"/uscongress/search\?
 check(none["results"] == [] and "zebra" in none["empty"], "nothing found says so")
 refused("congress_bills", {"days": "5"}, "input")
 
+down = run("congress_bill", bill_id="S. 5")["content"]
+check("**Passed by the Senate, voted down in the House.** It can be brought up again." in down, "a bill voted down says so in its headline, as the list does")
+check("### What it does\n\nThis bill mends rails." in down, "the summary starts after the bill's own title, its year included")
+check(len(run("congress_bill_actions", bill_id="S. 5")["results"]) == 2, "a failed vote stands there once, not again in the Library's words")
 bill = run("congress_bill", bill_id="H.R. 9")
 check("**Passed by both chambers.** Both must agree on the same text" in bill["content"] and "| Passed by the House | Dec 10, 2026 |" in bill["content"] and "Ann Alder (Republican, IA), with 1 cosponsor: 1 Democrat" in bill["content"],
       "one bill: where it stands, its steps, its sponsor")
@@ -182,6 +208,7 @@ who = run("congress_vote_members", vote_id="119-h-2-12")["results"]
 check((who[0]["name"], who[0]["against_party"]) == ("Calvin Cedar", "Yes") and sum(r["against_party"] == "Yes" for r in who) == 1 and {r["name"] for r in who} == {"Calvin Cedar", "Ann Alder", "Bea McBay", "Dee Date", "Eve Elm"},
       f"who broke with their party comes first, names as written ({[r['name'] for r in who]})")
 check(len(run("congress_vote_members", vote_id="119-h-2-12", show="against")["results"]) == 1, "only those against their party")
+check("Vice President's vote decided it" in run("congress_vote", vote_id="119-s-2-42")["content"] and "Vice President" not in one, "a tied Senate vote that carried was decided by the Vice President; a tie in the House was not")
 check([r["vote"] for r in run("congress_bill_votes", bill_id="H.R. 9")["results"]] == ["Senate vote 44", "House vote 12"], "votes on one bill")
 check("No roll call on H.R. 20" in run("congress_bill_votes", bill_id="H.R. 20")["empty"], "a bill without a vote says so")
 refused("congress_vote", {"vote_id": "12"}, "input")
@@ -215,5 +242,43 @@ try:
 except C.CompositeError as e:
     check(e.kind in ("upstream", "timeout"), f"nothing answered is an error, not an empty week ({e})")
 check(V._cased("McCONNELL") == "McConnell" and V._cased("CORTEZ MASTO") == "Cortez Masto" and V._cased("O'ROURKE") == "O'Rourke", "names as written")
+
+# ---------------------------------------------------------------- one Congress follows another: Monday 2027-01-04, the 120th sits since Sunday
+from composite.core import contract  # noqa: E402
+
+B._today = lambda: dt.date(2027, 1, 4)
+contract.latest_possible = lambda: "2027-01-05"
+# GovInfo and Voteview have no file of the 120th yet (the data service passes GovInfo's 404 on in its own message)
+JAN = {r"/uscongress/(?:bills|laws|search)\?.*congress=120": "http404", r"[HS]120_": "http404", **ROUTES}
+out = run("congress_bills", routes=JAN, days="30")
+check([(r["bill"], r["stage"]) for r in out["results"]] == [("H.R. 9 (119th)", "Expired"), ("S. 8 (119th)", "Expired"), ("S. 5 (119th)", "Expired")] or {r["stage"] for r in out["results"]} == {"Expired"},
+      f"before the new Congress has files: the last one's bills, expired ({[(r['bill'], r['stage']) for r in out['results']]})")
+check(any("120th Congress began on Jan 3, 2027; GovInfo has no bills of it yet" in n for n in out["notes"]) and out["status"] == "ok" and "still wait" not in out["convention"], f"and the card says so ({out['notes']})")
+check("**Expired.** The 119th Congress ended on January 3, 2027" in run("congress_bill", routes=JAN)["content"], "the bill card opens on the last Congress's newest bill")
+start = run("congress_start", routes=JAN)
+check((start["bill_id"], start["vote_id"], start["law_id"]) == ("119-hr-9", "119-s-2-44", "119-21") and start["status"] == "ok", f"the pickers open ({start})")
+check([r["vote"] for r in run("congress_votes", routes=JAN, days="30")["results"]] == ["Senate vote 44", "Senate vote 43", "House vote 12"], "December's votes stay among the recent ones")
+check(len(run("congress_vote_choices", routes=JAN)["results"]) >= 4 and run("congress_bill_choices", routes=JAN)["results"][0]["label"].startswith("H.R. 9 (119th)"), "the pickers list the last Congress")
+laws = run("congress_laws", routes=JAN)
+check(laws["results"][0]["law"] == "Public Law 119-21" and "119th Congress" in laws["convention"] and any("has made no law yet" in n for n in laws["notes"]), "the laws are those of the last Congress until the new one makes one")
+# the first bills of the 120th are there, its votes of one chamber too
+FEB = {r"/uscongress/bills\?.*congress=120": {"results": [{"bill_id": "120-hr-1", "title": "First Act", "latest_action_date": "2027-01-04", "latest_action": "Placed on the Union Calendar, Calendar No. 1."}]},
+       r"H120_rollcalls": ROLLS.split("\n")[0] + "\n120,House,1,2027-01-04,1,2,218,215,0,HR1,Passed,First Act,On Passage,,1/2\n", r"[HS]120_": "http404", **{k: v for k, v in JAN.items() if "120" not in k}}
+out = run("congress_bills", routes=FEB, days="30")
+check([r["bill"] for r in out["results"]][:2] == ["H.R. 1", "H.R. 9 (119th)"] and out["results"][0]["stage"] == "Waiting for a House vote", f"new bills lead, December's follow ({[r['bill'] for r in out['results']]})")
+check([r["vote_id"] for r in run("congress_votes", routes=FEB, days="30")["results"]][:2] == ["120-h-1-2", "119-s-2-44"], "the same for votes")
+check([r["bill"] for r in run("congress_bills", routes=FEB, q="farm")["results"]] == [] or all("119th" not in r["bill"] for r in run("congress_bills", routes=FEB, q="first")["results"]), "a search covers the sitting Congress")
+check(run("congress_laws", routes=FEB)["results"][0]["law"] == "Public Law 119-21", "still the last Congress's laws")
+try:
+    run("congress_bills", routes={r"/uscongress/bills\?.*congress=120": "http5xx", **JAN})
+    check(False, "a source that is down is not taken for a new Congress without bills")
+except C.CompositeError as e:
+    check(e.kind != "not_covered", f"a source that is down stays an error ({e})")
+B._today = lambda: dt.date(2027, 6, 1)
+try:
+    run("congress_bills", routes=JAN)
+    check(False, "in June a missing Congress is an error")
+except C.CompositeError as e:
+    check("120th Congress" in str(e), f"in June a Congress without files is said, not replaced ({e})")
 
 done("test_congress_views")

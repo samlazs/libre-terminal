@@ -1770,6 +1770,7 @@
     });
   }
   /** An empty picker with a startUrl opens on what the terminal names (the bill that moved last). Shown like a pick, never saved as one.
+      A choice that belongs to another picker (an award to its recipient) is taken only when that one stands on the same start.
       One request serves all pickers; one the answer left out (its source was slow) is asked again twice. */
   function startGroups(tries) {
     var dash = S.cur, open = dash.groups.filter(function (g) { return g.startUrl && (g.value == null || g.value === ""); });
@@ -1777,6 +1778,10 @@
       T.request(url).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
         var missing = open.filter(function (g) {
           if (g.startUrl !== url || S.cur !== dash || (g.value != null && g.value !== "")) return false;
+          if (j && T.selection.anchors(g.paramName, g.optionsParams, function () { return true; }).some(function (p) {
+            var of = dash.groups.find(function (o) { return o.paramName === p; });
+            return of && j[p] != null && String(of.value || "") !== String(j[p]);
+          })) return false;
           if (j && j[g.paramName]) { if ((j.labels || {})[g.paramName]) groupSaid.set(g, { [j[g.paramName]]: j.labels[g.paramName] }); setGroup(g, String(j[g.paramName]), null, "start"); return false; }
           return true;
         });
@@ -1792,10 +1797,11 @@
     cards[0].node.scrollIntoView({ block: "nearest" });
     cards.forEach(function (c) { c.node.classList.add("flash"); setTimeout(function () { c.node.classList.remove("flash"); }, 1200); });
   }
-  function setGroup(g, v, sourceWin, automatic, ref) {
+  /** `more`: picks of other pickers that belong to this one ({Recipient: id} with an award), changed and saved in the same step. */
+  function setGroup(g, v, sourceWin, automatic, ref, more) {
     if (typeof v === "string") { v = v.trim(); if (g.paramName === "symbol") v = v.toUpperCase(); }
     if (Array.isArray(v) && !v.length) v = null;
-    var changes = T.selection.changes(S.cur.groups, { [g.name]: v === "" ? null : v });
+    var changes = T.selection.changes(S.cur.groups, Object.assign({ [g.name]: v === "" ? null : v }, more));
     if (!changes.size) {
       if (ref) { groupRefs.set(g, ref); paintGroups(); }
       return;
@@ -1870,10 +1876,11 @@
         control.classList.add("group-dd");
       } else {
         var isSym = g.paramName === "symbol";
-        control = el("input", { type: "text", "data-group-param": g.paramName, value: g.value == null ? "" : Array.isArray(g.value) ? g.value.join(",") : g.value, spellcheck: "false", autocomplete: "off",
+        var written = function () { return g.value == null ? "" : Array.isArray(g.value) ? g.value.join(",") : g.startUrl ? T.idLabel(g.paramName, g.value) || g.value : g.value; };
+        control = el("input", { type: "text", "data-group-param": g.paramName, value: written(), spellcheck: "false", autocomplete: "off",
           placeholder: isSym ? "ticker or name" : "", title: isSym ? "Type a ticker or a company name (toyota, 7203.T, SHEL.L) and pick a match. Press s from anywhere to focus. Every linked widget on this dashboard follows." : "Type a value and press Enter. Every linked widget on this dashboard follows." });
         function cancelGroupInput() {
-          control.value = g.value == null ? "" : Array.isArray(g.value) ? g.value.join(",") : g.value;
+          control.value = written();
           T.closePop();
           control.blur();
         }
@@ -1906,7 +1913,10 @@
           if (e.key === "Enter") control.blur();
           else if (e.key === "Escape") { cancelGroupInput(); e.stopPropagation(); }
         });
-        control.addEventListener("change", function () { var v = control.value.trim(); if (isSym && takeYield(v)) return; if ((isSym ? v.toUpperCase() : v) !== (g.value || "")) setGroup(g, v); });
+        control.addEventListener("change", function () { var v = control.value.trim(); if (isSym && takeYield(v)) return;
+          if (g.startUrl && v === String(written())) return;
+          if (g.startUrl && v) { v = T.paperId(g.paramName, v); if (!v) { cancelGroupInput(); return T.toast("Not found. Write it like " + (g.paramName === "law_id" ? "119-21." : "S.Amdt. 12.")); } }
+          if ((isSym ? v.toUpperCase() : v) !== (g.value || "")) setGroup(g, v); });
       }
       var ref = groupRef(g), detail = ref && T.entities.detail(ref);
       box.appendChild(el("div", { class: "group", title: "Drives every linked widget on this dashboard" },
@@ -2226,17 +2236,18 @@
     var gOnTab = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param && tab && tab.items.some(function (it) { return (it.groups || []).indexOf(x.name) >= 0; }); })[0];
     var said = groupLabel(param, value, row);
     S.cur.groups.forEach(function (x) { if (x.paramName === param && x.optionsEndpoint && said) groupSaid.set(x, { [value]: said }); });
-    if (param === "award_id" && row && row.recipient_id) {        // an award opens with its own recipient, whoever was picked before
-      var its = S.cur && S.cur.groups.filter(function (x) { return x.paramName === "recipient_id"; })[0];
-      if (its && its.value !== row.recipient_id) setGroup(its, row.recipient_id, null, "start");
+    var its = param === "award_id" && row && row.recipient_id && S.cur && S.cur.groups.filter(function (x) { return x.paramName === "recipient_id"; })[0], more = null;
+    if (its) {                                   // an award opens with its own recipient, whoever was picked before
+      more = { [its.name]: row.recipient_id };
+      if (its.value !== row.recipient_id && (row.recipient || row.recipient_name)) groupSaid.set(its, { [row.recipient_id]: row.recipient || row.recipient_name });
     }
-    if (gOnTab) { setGroup(gOnTab, value, null, false, ref); showGroup(gOnTab); T.toast(gOnTab.name + " set to " + said); return true; }
+    if (gOnTab) { setGroup(gOnTab, value, null, false, ref, more); showGroup(gOnTab); T.toast(gOnTab.name + " set to " + said); return true; }
     var gOther = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param; })[0];
     if (gOther) {
       // Some destinations live on another tab (e.g. the Nordic company view).
       var dest = (S.cur.tabs || []).filter(function (t) { return (t.items || []).some(function (it) { return (it.groups || []).indexOf(gOther.name) >= 0; }); })[0];
       var changed = gOther.value !== value;
-      setGroup(gOther, value, null, false, ref);
+      setGroup(gOther, value, null, false, ref, more);
       if (dest && dest !== tab) { openTab(dest.id, false, changed && T.selection.entity(param) && !gOther.startUrl); showGroup(gOther); T.toast("Opened " + said + " in " + dest.name); }
       else T.toast(gOther.name + " set to " + said);
       return true;

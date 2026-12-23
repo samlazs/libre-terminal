@@ -78,6 +78,14 @@
     return type ? type + " " + m[3] + (Number(m[1]) === sitting() ? "" : " (" + m[1] + "th)") : null;
   };
 
+  // A law or an amendment as people write it ("Public Law 119-21", "S.Amdt. 12") as its id; null when it is neither.
+  T.paperId = function (param, text) {
+    var s = String(text).toLowerCase().replace(/[\s.]+/g, ""), m;
+    if (param === "law_id") return (m = /^(?:p(?:ublic)?l(?:aw)?(?:no:?)?)?(\d{2,3}-\d{1,4})$/.exec(s)) ? m[1] : null;
+    if (param === "amendment_id") return (m = /^(?:(\d{2,3})-)?([hs])amdt-?(\d+)$/.exec(s)) ? (m[1] || sitting()) + "-" + m[2] + "amdt-" + m[3] : null;
+    return String(text);
+  };
+
   // What an id is called on the screen. "" for ids that say nothing to a reader (a member, a committee, an award): the picker or the card's own text names those.
   T.idLabel = function (param, value) {
     var v = String(value == null ? "" : value), m;

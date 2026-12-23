@@ -4,7 +4,7 @@ The package keeps bills, laws, calendars and roll calls in one local database an
 data service never runs that task (openbb-core drops the start-up handlers of included routers), so on a computer that
 had loaded a Congress once, every card kept showing the day of that first load: six weeks old when this was found.
 
-Here the check happens when a card asks, for the Congress now sitting only (earlier ones are final):
+Here the check happens when a card asks, for the Congress now sitting and, in its first months, the one before (earlier ones are final):
   - bills: GovInfo's folder listing says when each archive was last rebuilt; the archives that changed are loaded again.
     At most one check every CHECK_EVERY seconds. A copy checked within a day answers at once while the check runs;
     an older one makes the card wait up to WAIT seconds first.
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import sys
 import time
 
 CHECK_EVERY = 1800
@@ -36,16 +37,39 @@ def sitting(today: dt.date | None = None) -> int:
     return (year - 1789) // 2 + 1
 
 
+def began(congress: int) -> dt.date:
+    """The day a Congress starts."""
+    return dt.date(1787 + 2 * congress, 1, 3)
+
+
+def young(today: dt.date | None = None) -> bool:
+    """True in the first 120 days of a Congress: the President still signs bills of the one before, and the sources have little of the new one."""
+    d = today or dt.datetime.now(dt.timezone.utc).date()
+    return (d - began(sitting(d))).days < 120
+
+
+def shown(today: dt.date | None = None) -> int:
+    """The Congress of a card that names none: in its first month a new Congress has next to no papers, so the one that just ended."""
+    d = today or dt.datetime.now(dt.timezone.utc).date()
+    n = sitting(d)
+    return n - 1 if (d - began(n)).days < 30 else n
+
+
 class Keeper:
     """The checks, over the package's own `bulk` and `store` modules (tests pass stand-ins)."""
 
-    def __init__(self, bulk, store, clock=time.time, congress=None):
+    def __init__(self, bulk, store, clock=time.time, congress=None, young=young):
         self.bulk, self.store, self.clock = bulk, store, clock
         self.congress = congress or sitting
-        self.task, self.started = None, 0.0
+        self.young = young
+        self.tasks: dict = {}
         self.reload_locks: dict = {}
         self.one: dict = {}
         self.orig = {n: getattr(bulk, n) for n in ("ensure_billstatus", "load_bill_record", "member_legislation", "load_plaw", "load_calendars", "_load_voteview")}
+
+    def live(self, congress):
+        """True for a Congress whose records still change."""
+        return congress == self.congress() or congress == self.congress() - 1 and self.young()
 
     # ------------------------------------------------------------ bills
     def _age(self, name):
@@ -76,18 +100,19 @@ class Keeper:
             await self.bulk._db_write(self._stamp, f"BILLSTATUS_{congress}")
 
     async def keep_bills(self, congress):
-        if congress != self.congress():
+        if not self.live(congress):
             return
         age = self._age(f"BILLSTATUS_{congress}")
         if age is not None and 0 <= age < CHECK_EVERY:
             return
-        if self.task is None or self.task.done():
-            if self.task is not None and self.clock() - self.started < 60:          # a check that just failed is not repeated at once
+        task, started = self.tasks.get(congress, (None, 0.0))
+        if task is None or task.done():
+            if task is not None and self.clock() - started < 60:          # a check that just failed is not repeated at once
                 return
-            self.started = self.clock()
-            self.task = asyncio.get_running_loop().create_task(self._quiet_check(congress))
+            task = asyncio.get_running_loop().create_task(self._quiet_check(congress))
+            self.tasks[congress] = (task, self.clock())
         if age is None or age > DAY:
-            await asyncio.wait({self.task}, timeout=WAIT)
+            await asyncio.wait({task}, timeout=WAIT)
 
     async def _quiet_check(self, congress):
         try:
@@ -97,7 +122,7 @@ class Keeper:
 
     async def ensure_billstatus(self, congress, bill_type):
         bt = bill_type.lower()
-        if congress == self.congress() and not self.store.bills_loaded(congress, bt):
+        if self.live(congress) and not self.store.bills_loaded(congress, bt):
             listing = await self.bulk._billstatus_listing(congress)          # read before the load: a rebuild in between is loaded next time
             await self.orig["ensure_billstatus"](congress, bt)
             if listing.get(bt):
@@ -137,17 +162,22 @@ class Keeper:
         return record
 
     async def member_legislation(self, bioguide, congresses):
-        """The newest Congress asked for, loaded first: the package read only what an earlier card had happened to load."""
-        newest = max(congresses, default=None)
-        if newest is None:
-            return []
-        if newest >= FIRST_BULK_CONGRESS:
-            from openbb_government_us.congress.utils.constants import BillTypes
-            got = await asyncio.gather(*[self.bulk.ensure_billstatus(newest, bt) for bt in BillTypes], return_exceptions=True)
-            bad = [e for e in got if isinstance(e, BaseException)]
-            if len(bad) == len(got):
-                raise bad[0]
-        return await self.orig["member_legislation"](bioguide, [newest])
+        """The newest Congress asked for, loaded first: the package read only what an earlier card had happened to load. In its first
+        months a Congress without files, or without a bill of this member, gives way to the one before."""
+        from openbb_government_us.congress.utils.constants import BillTypes
+        rows = []
+        for c in sorted(set(congresses), reverse=True)[:2 if self.young() else 1]:
+            if c >= FIRST_BULK_CONGRESS:
+                got = await asyncio.gather(*[self.bulk.ensure_billstatus(c, bt) for bt in BillTypes], return_exceptions=True)
+                bad = [e for e in got if isinstance(e, BaseException)]
+                if len(bad) == len(got):
+                    if self.young() and all("404" in str(e) for e in bad):
+                        continue
+                    raise bad[0]
+            rows = await self.orig["member_legislation"](bioguide, [c])
+            if rows:
+                break
+        return rows
 
     def service(self, record):
         """[(Congress, "H" or "S")] served, newest first, up to the one sitting. The package counted the Congress in which a term
@@ -169,7 +199,7 @@ class Keeper:
         async with lock:
             age = self._age(name)
             old = None
-            if congress == self.congress() and (age is None or not 0 <= age < KEEP[kind]):
+            if self.live(congress) and (age is None or not 0 <= age < KEEP[kind]):
                 old = self.store.get_parsed(name)
                 self.bulk.BillsState().bulk.pop(memo, None)
                 if old is not None:
@@ -181,7 +211,7 @@ class Keeper:
                     raise
                 got = None
             if got:
-                if congress == self.congress() and (age is None or not 0 <= age < KEEP[kind]):
+                if self.live(congress) and (age is None or not 0 <= age < KEEP[kind]):
                     await self.bulk._db_write(self._stamp, name)
                 return got
             self.bulk.BillsState().bulk.pop(memo, None)                      # nothing came: keep the old copy, never the empty one
@@ -214,7 +244,21 @@ class Keeper:
         return self
 
 
+def show_settled(helpers, today=None):
+    """The package's cards ask for the Congress of this year when none is picked: until February that is the one just ended (`shown`)."""
+    plain = helpers.year_to_congress
+
+    def year_to_congress(year):
+        d = today() if today else dt.datetime.now(dt.timezone.utc).date()
+        return shown(d) if year == d.year else plain(year)
+    package = [m for name, m in list(sys.modules.items()) if name.startswith("openbb_government_us.")]
+    for module in [helpers, *package]:               # some modules hold their own reference
+        if getattr(module, "year_to_congress", None) is plain:
+            module.year_to_congress = year_to_congress
+
+
 def install(applied: list):
-    from openbb_government_us.congress.utils import bulk, store
+    from openbb_government_us.congress.utils import bulk, helpers, store
     Keeper(bulk, store).install()
+    show_settled(helpers)
     applied.append("Congress: bills, laws, calendars and votes are checked for newer data when a card asks (their start-up refresh never runs)")

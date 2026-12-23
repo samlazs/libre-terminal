@@ -75,7 +75,8 @@ gov.listing["hr"] = "23-Dec-2026 05:44"
 restart()
 check(newest()["latestAction"]["actionDate"] == "2026-11-12", "the package alone keeps the first load for ever (the fault this module removes)")
 
-keeper = CS.Keeper(bulk, store, clock=lambda: now[0], congress=lambda: 119).install()
+early = {"v": False}
+keeper = CS.Keeper(bulk, store, clock=lambda: now[0], congress=lambda: 119, young=lambda: early["v"]).install()
 restart()
 got = newest()
 check(got["latestAction"] == {"actionDate": "2026-12-21", "text": "Became Public Law No: 119-160."}, "a copy never checked is brought up to date before the card answers")
@@ -92,7 +93,7 @@ now[0] += CS.CHECK_EVERY + 1
 
 async def later():
     first = await bulk.list_bills(119, list(BillTypes))
-    await asyncio.wait({keeper.task}, timeout=5)
+    await asyncio.wait({keeper.tasks[119][0]}, timeout=5)
     return first, await bulk.list_bills(119, list(BillTypes))
 
 restart()
@@ -172,4 +173,38 @@ check(bulk.member_served_congresses(senator)[:2] == [119, 118], "and the bills a
 appointed = {"terms": [{"type": "rep", "start": "2023-01-03", "end": "2025-01-20"}, {"type": "sen", "start": "2025-01-21", "end": "2027-01-03"}]}
 check(bulk.member_service(appointed) == [(119, "S"), (118, "H")], "a House member who moved to the Senate counts by the later term")
 check([CS.sitting(dt.date(*d)) for d in ((2026, 12, 23), (2027, 1, 2), (2027, 1, 3), (2025, 1, 3))] == [119, 119, 120, 119], "a Congress starts on January 3")
+check([CS.began(119), CS.began(120)] == [dt.date(2025, 1, 3), dt.date(2027, 1, 3)], "the day each began")
+check([CS.shown(dt.date(*d)) for d in ((2026, 12, 23), (2027, 1, 1), (2027, 1, 3), (2027, 2, 1), (2027, 2, 2), (2028, 1, 5))] == [119, 119, 119, 119, 120, 120], "a card that names no Congress: in its first month a new one gives way to the last")
+
+# January 2027: the 120th has no files, the 119th still changes (the President signs its last bills)
+keeper.congress, early["v"] = lambda: 120, True
+plain_zip, plain_folder = gov.zip, gov.folder
+
+
+async def zip_(collection, congress, bt):
+    if int(congress) == 120:
+        raise bulk.OpenBBError("Failed to download data from x/BILLSTATUS-120-hr.zip -> 404, message='Not Found'")
+    return await plain_zip(collection, congress, bt)
+
+
+async def folder(congress):
+    return {} if int(congress) == 120 else await plain_folder(congress)
+
+bulk._download_zip, bulk._billstatus_listing = zip_, folder
+gov.archives["hr"] = [bill(1, "2027-01-04", "Became Public Law No: 119-170.")]
+gov.listing["hr"] = "05-Jan-2027 05:44"
+now[0] += CS.DAY + 5
+restart()
+check(newest()["latestAction"]["actionDate"] == "2027-01-04", "a bill of the last Congress signed in January is brought up to date")
+rows = asyncio.run(bulk.member_legislation("A000055", [120, 119, 118]))
+check(rows and all(r["bill_id"].startswith("119-") for r in rows), "a member's bills: those of the last Congress until the new one has files")
+check(asyncio.run(bulk.member_legislation("Z000001", [120])) == [], "a member new to Congress has no bills yet: empty, not an error")
+
+
+class Package:
+    year_to_congress = staticmethod(lambda year: 74 + (year - 1935) // 2)
+
+
+CS.show_settled(Package, today=lambda: dt.date(2027, 1, 10))
+check((Package.year_to_congress(2027), Package.year_to_congress(2025), Package.year_to_congress(2001)) == (119, 119, 107), "the package's own cards follow; other years stay as they were")
 done("congress store")

@@ -43,7 +43,12 @@ def vote_id(congress, chamber, session, roll):
 
 
 def _csv(kind, congress, chamber):
-    text = C.fetch(f"{VOTEVIEW}/static/data/out/{kind}/{chamber}{congress}_{kind}.csv", provider="voteview", parse="text", max_bytes=60_000_000)
+    try:
+        text = C.fetch(f"{VOTEVIEW}/static/data/out/{kind}/{chamber}{congress}_{kind}.csv", provider="voteview", parse="text", max_bytes=60_000_000)
+    except C.CompositeError as e:
+        if getattr(e, "http_status", None) == 404:       # the files of a new Congress appear after its first votes
+            raise C.CompositeError(f"Voteview has no {CHAMBERS[chamber]} roll calls of the {B.nth(congress)} Congress yet.", kind="not_covered") from e
+        raise
     rows = csv.reader(io.StringIO(text))
     head = next(rows, None) or []
     if "rollnumber" not in head and "icpsr" not in head:
@@ -68,7 +73,7 @@ def rolls(congress, chamber):
                         "result": B.clean_title(x.get("vote_result")) or None, "yeas": C.num(x.get("yea_count")), "nays": C.num(x.get("nay_count")),
                         "needed": x.get("majority_requirement") or None, "index": int(x["rollnumber"])})
         if not out:
-            raise C.CompositeError(f"Voteview has no {CHAMBERS[chamber]} roll calls for the {congress}th Congress yet.", kind="not_covered")
+            raise C.CompositeError(f"Voteview has no {CHAMBERS[chamber]} roll calls of the {B.nth(congress)} Congress yet.", kind="not_covered")
         return sorted(out, key=lambda r: r["index"], reverse=True)
     return C.cache(("vv_rolls", congress, chamber), ROLL_TTL, load)
 
@@ -85,12 +90,26 @@ def both(congress):
             errors.append(e)
             C.partial_from(e, f"{CHAMBERS[ch]} roll calls")
     if not out and errors:
-        raise errors[0]
+        raise next((e for e in errors if e.kind != "not_covered"), errors[0])
     return sorted(out, key=lambda r: (r["date"], r["chamber"], r["index"]), reverse=True)
 
 
+def recent_rolls(chamber="all"):
+    """Roll calls newest first: of the sitting Congress, and in its first months also of the one before."""
+    n, out, failed = B.now_congress(), [], None
+    for c in (n, n - 1) if B.fresh() else (n,):
+        try:
+            out += both(c) if chamber == "all" else rolls(c, chamber)
+        except C.CompositeError as e:
+            C.partial_from(e, f"roll calls of the {B.nth(c)} Congress")
+            failed = failed or e
+    if not out:
+        raise failed
+    return out
+
+
 def newest_vote():
-    return both(B.now_congress())[0]["vote_id"]
+    return recent_rolls()[0]["vote_id"]
 
 
 def asked_vote(value):
@@ -114,7 +133,7 @@ def _row(r):
 
 def _titles():
     try:
-        return C.cache(("congress_titles", B.now_congress()), 600, lambda: {b["bill_id"]: b["title"] for b in B._all_bills()})
+        return C.cache(("congress_titles", B.now_congress()), 600, lambda: {b["bill_id"]: b["title"] for b in B.recent_bills()})
     except C.CompositeError:
         return {}                                    # the long title stays
 
@@ -123,8 +142,7 @@ def congress_votes(days="14", chamber="all", **_):
     """Roll calls of the last days, newest first."""
     if str(days) not in DAY_OPTIONS or chamber not in CHAMBER_OPTIONS:
         raise C.CompositeError("Choose one of the days and chambers listed.", kind="input", status=400)
-    n = B.now_congress()
-    got = both(n) if chamber == "all" else rolls(n, chamber)
+    got = recent_rolls(chamber)
     since = (B._today() - B.dt.timedelta(days=int(days))).isoformat()
     rows = [_row(r) for r in got if r["date"] >= since]
     out = {"results": rows, "sources": [SRC_VOTEVIEW], "convention": "Votes taken by roll call; most measures pass without one. Voteview copies the chambers' records within a day or two.",
@@ -208,6 +226,9 @@ def congress_vote(vote_id="", **_):
     yeas, nays = hit["yeas"], hit["nays"]
     md.append(f"**{B._esc(hit['result'] or 'Result not given')}**" + (f", {yeas:.0f} to {nays:.0f}" if yeas is not None and nays is not None else "")
               + (f". Question: {B._esc(hit['question'])}" if hit["question"] else "") + (f" (needs {share})." if share else "."))
+    said = str(hit["result"] or "")
+    if ch == "S" and yeas is not None and yeas == nays and re.search(r"passed|agreed to|confirmed|invoked|sustained", said, re.I) and not re.search(r"\bnot\b", said, re.I):
+        md.append("The senators were tied, so the Vice President's vote decided it.")
     try:
         votes = _positions(n, ch, hit)
         lines = []
@@ -241,7 +262,12 @@ def congress_bill_votes(bill_id="", **_):
     """Every roll call on the bill, with its counts."""
     key = B.asked_bill(bill_id)
     this = B.bill_id(key)
-    listed = [r for r in both(key[0]) if r["bill_id"] == this]
+    try:
+        listed = [r for r in both(key[0]) if r["bill_id"] == this]
+    except C.CompositeError as e:                    # a new Congress without a roll call yet; the bill's own file still counts
+        if e.kind != "not_covered":
+            raise
+        listed = []
     rows, have = [_row(r) for r in listed], {r["vote_id"] for r in listed}
     try:                                             # a vote Voteview has not copied yet is still in the bill's own file
         for a in B.record(key)["actions"]:
@@ -260,7 +286,7 @@ def congress_bill_votes(bill_id="", **_):
 
 
 def congress_vote_choices(vote_id="", **_):
-    rows = both(B.now_congress())
+    rows = recent_rolls()
     keep = rows[:200] + [r for r in rows[200:] if r["vote_id"] == str(vote_id or "").lower()]
     return {"results": [{"label": f"{r['vote']} · {B.fmt_day(r['date'])} · {B.short(r['bill'] or r['about'] or '', 50)}", "value": r["vote_id"], "extra": r["about"]} for r in keep], "sources": [SRC_VOTEVIEW], "as_of": rows[0]["date"]}
 

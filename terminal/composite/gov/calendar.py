@@ -243,7 +243,7 @@ def congress_schedule(kind="all", committee="", **_):
         following = part(lambda: floor(today + dt.timedelta(days=7)), "next week's House floor", SRC_FLOOR)
         if listed or following:
             try:
-                stage = {r["bill_id"]: r for r in B._all_bills()}
+                stage = {r["bill_id"]: r for r in B.recent_bills()}
             except C.CompositeError as e:
                 C.partial_from(e, "where the floor bills stand")
         gone = 0
@@ -252,7 +252,7 @@ def congress_schedule(kind="all", committee="", **_):
             if b and (b["action_date"] or "") >= r["date"] and b["key"] not in B.STILL:         # taken up since the week began
                 gone += 1
                 continue
-            rows.append(dict(r, place=f"Now: {b['stage'][:1].lower() + b['stage'][1:]}" if b else r["place"]))
+            rows.append(dict(r, place=f"Now: {b['stage'][:1].lower() + b['stage'][1:]}" if b and b["key"] != "other" else r["place"]))
         notes.append(f"{gone} of the {len(listed)} bills the House listed for this week have been acted on and are left out." if gone else
                      "None of the bills the House listed for this week has been acted on yet." if listed else "The House has not published a list of bills for this week.")
     if kind != "floor":

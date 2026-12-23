@@ -5543,6 +5543,10 @@ window.__fcPromise = (async function (T) {
       var vals = function () { return T.S.cur.groups.map(function (g) { return g.value; }).join(); };
       T.broadcast({}, "award_id", "CONT_AWD_2", { recipient_id: rid(2), award: "X2" });
       ok(vals() === rid(2) + ",CONT_AWD_2", "an award of someone else brings its recipient along (" + vals() + ")");
+      var kept = (T.S.state.groups || {})["user:award"] || {};
+      ok(kept.Recipient === rid(2) && kept.Award === "CONT_AWD_2", "both are kept for the next visit (" + JSON.stringify(kept) + ")");
+      document.getElementById("session-back").click();
+      ok(vals() === rid(1) + ",CONT_AWD_1", "Back returns to the recipient and the award from before the click (" + vals() + ")");
       T.broadcast({}, "recipient_id", rid(3), { recipient_id: rid(3), recipient: "Three" });
       ok(vals() === rid(3) + ",", "a new recipient clears the award of the one before (" + vals() + ")");
     } finally {
@@ -5611,6 +5615,47 @@ window.__fcPromise = (async function (T) {
       T.request = keepReq; window.setTimeout = keepTimer;
       if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
       delete T.S.state.dashboards["user:start"];
+    }
+  })();
+
+  // a start award belongs to the start recipient: beside a recipient kept from last time it would be someone else's
+  await (async function () {
+    var keepCur = T.S.cur, keepTab = T.S.tabId, keepReq = T.request, keepTimer = window.setTimeout, again = 0;
+    var open = async function (recipient) {
+      T.S.state.dashboards["user:own"] = { id: "user:own", name: "Own", source: "user", tabs: [{ id: "main", name: "Main", items: [] }],
+        groups: [{ name: "Recipient", paramName: "recipient_id", value: recipient, startUrl: "/x/__own" }, { name: "Award", paramName: "award_id", value: null, startUrl: "/x/__own", optionsParams: { recipient_id: "$recipient_id", award_id: "$award_id" } }] };
+      T.openDashboard("user:own", null, true);
+      for (var i = 0; i < 8; i++) await Promise.resolve();
+      return T.S.cur.groups.map(function (g) { return g.value; }).join();
+    };
+    try {
+      T.request = function (url) { return url === "/x/__own" ? Promise.resolve({ ok: true, json: function () { return Promise.resolve({ recipient_id: "r-start", award_id: "a-start" }); } }) : keepReq.apply(T, arguments); };
+      window.setTimeout = function (fn, ms) { if (ms === 8000) { again++; return 0; } return keepTimer.apply(window, arguments); };
+      var own = await open("r-kept"), both = await open(null);
+      ok(own === "r-kept," && !again, "a kept recipient opens without the start's award, which is someone else's (" + own + ")");
+      ok(both === "r-start,a-start", "with nothing kept both open together (" + both + ")");
+    } finally {
+      T.request = keepReq; window.setTimeout = keepTimer;
+      if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
+      delete T.S.state.dashboards["user:own"];
+    }
+  })();
+
+  // a law and an amendment are written as people write them, in the pickers too
+  (function () {
+    var keepCur = T.S.cur, keepTab = T.S.tabId;
+    T.S.state.dashboards["user:law"] = { id: "user:law", name: "Law", source: "user", tabs: [{ id: "main", name: "Main", items: [{ uid: "n1", type: "note", x: 0, y: 0, w: 10, h: 5, groups: ["Law", "Amendment"] }] }],
+      groups: [{ name: "Law", paramName: "law_id", value: "119-162", startUrl: "/x/__none" }, { name: "Amendment", paramName: "amendment_id", value: "119-samdt-7124", startUrl: "/x/__none" }] };
+    try {
+      T.openDashboard("user:law", null, true);
+      var box = function (p) { return document.querySelector('[data-group-param="' + p + '"]'); };
+      ok(box("law_id").value === "Public Law 119-162" && box("amendment_id").value === "S.Amdt. 7124", "names, not codes (" + box("law_id").value + ", " + box("amendment_id").value + ")");
+      var type = function (p, v) { box(p).value = v; box(p).dispatchEvent(new Event("change")); return T.S.cur.groups.filter(function (g) { return g.paramName === p; })[0].value; };
+      ok(type("law_id", "Public Law 119-21") === "119-21" && type("law_id", "119-20") === "119-20" && type("law_id", "farm") === "119-20" && box("law_id").value === "Public Law 119-20", "a typed law is found, other words change nothing");
+      ok(type("amendment_id", "118-hamdt-3") === "118-hamdt-3" && /^\d{3}-samdt-12$/.test(type("amendment_id", "S.Amdt. 12")), "a typed amendment too");
+    } finally {
+      if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
+      delete T.S.state.dashboards["user:law"];
     }
   })();
 
