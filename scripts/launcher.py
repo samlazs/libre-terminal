@@ -82,7 +82,7 @@ FREE_KEYS = [
     ("BLS", "U.S. inflation (CPI/PPI), jobs, wages and productivity detail", "https://data.bls.gov/registrationEngine/"),
     ("EIA", "the Energy dashboard: petroleum, gas, power, STEO outlooks", "https://www.eia.gov/opendata/register.php"),
     ("Congress.gov", "bills, votes, members, committee reports", "https://api.congress.gov/sign-up/"),
-    ("FMP", "global fundamentals, transcripts, estimates, ETF data (free tier: 250 calls/day)", "https://site.financialmodelingprep.com/developer/docs"),
+    ("FMP", "global fundamentals, estimates, ETF data (free tier: 250 calls/day)", "https://site.financialmodelingprep.com/developer/docs"),
 ]
 
 
