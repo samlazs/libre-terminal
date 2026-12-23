@@ -250,13 +250,13 @@ def _extension_places(cli: str, host: Host, prefix: str) -> list[Place]:
 
 def _var_dir(env: dict, host: Host, name: str, *tail: str, up: bool = False) -> Path | None:
     """The folder an installer's variable names (up: the folder of the file it names), or None when it is no full path or
-    lies in a project: a variable is no better a promise than PATH. NVM_DIR is a git checkout itself, so its parent counts."""
+    lies in a project: a variable is no better a promise than PATH. nvm and asdf are git checkouts themselves, so the parent counts."""
     base = Path(env.get(name) or "")
     if not base.is_absolute():
         return None
-    base = Path(base.parent if up else base, *tail)
-    judged = base.parent if name == "NVM_DIR" else base
-    return None if project_folder(judged, host) or project_folder(_real(judged), host) else base
+    out = Path(base.parent if up else base, *tail)
+    judged = base.parent if name in ("NVM_DIR", "ASDF_DATA_DIR") else out
+    return None if project_folder(judged, host) or project_folder(_real(judged), host) else out
 
 
 def _windows_places(cli: str, host: Host, env: dict) -> list[Place]:
@@ -723,8 +723,8 @@ def _open(cli: str, place: Place, path: Path, host: Host) -> Found:
             if _desktop_launcher(cli, nxt, host):
                 f.app = True
                 return f
-            real = _real(nxt).parent
-            if not _under(real, _real(path.parent)) and _in_checkout(real, host):
+            real, own = _real(nxt).parent, _real(path.parent)
+            if _in_checkout(real, host) and not (_under(real, own) and _in_checkout(own, host)):
                 f.refused = "project"                    # the wrapper is in a good place, the program it starts is not
                 return f
             if host.shared(nxt):
