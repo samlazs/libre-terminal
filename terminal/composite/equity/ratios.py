@@ -43,6 +43,7 @@ NM = "NM"
 WILD = 1000.0                       # percent: growth of a profit or a cash flow beyond it says that the year before was next to nothing
 ANNUAL_COLUMNS, QUARTER_COLUMNS = 5, 8
 MAX_TAX = 0.35
+ARM_LEAST = 0.03                    # of revenue: costs of a finance arm beyond it, and the cost of sales is not that of all revenue
 SAME = 0.05                         # two statements that give one line may differ by this much
 SOLD = 0.01                         # of revenue: net income or cash flow of a business sold or spun off beyond it, and margins and growth would mix two companies
 EPS_OFF = 0.10                      # reported EPS against net income / shares: beyond it the EPS is on other shares
@@ -150,6 +151,12 @@ def capital(bal, bal0):
     return 0.0 if v is not None and assets and 0 < v < 0.01 * assets else v
 
 
+def thin(bal, bal0):
+    """Average equity; nil where it is next to nothing beside the assets (AbbVie 2025: 27 of 135,000 million, a return of 15,367%)."""
+    v, assets = mean(bal.get("equity"), bal0.get("equity")), mean(bal.get("assets"), bal0.get("assets"))
+    return 0.0 if v is not None and assets and 0 < v < 0.01 * assets else v
+
+
 def tax_rate(tax, pretax):
     """Tax expense / pre-tax income between 0 and 35%; 0 in a year without a profit. None when either is missing."""
     if tax is None or pretax is None:
@@ -169,20 +176,27 @@ NEEDS = {"revenue_yoy": ("now.revenue", "before.revenue"), "ebit_yoy": ("now.ebi
 WORDS = {"ebit": "operating income", "da": "all depreciation and amortization", "ocf": "operating cash flow", "capex": "capital expenditure", "ni": "net income of the shareholders", "gross": "gross profit or cost of revenue", "cogs": "cost of revenue",
          "interest": "interest expense", "tax_rate": "income tax", "eps": "diluted EPS on the shares of today", "shares": "a diluted share count on the shares of today", "nii": "net interest income", "nonint_expense": "noninterest expense",
          "nonint_income": "noninterest income", "provision": "a provision for credit losses", "all_equity": "equity", "common_equity": "common equity", "current_assets": "current assets", "current_liabilities": "current liabilities",
-         "shares_end": "the shares outstanding that day"}
+         "shares_end": "one count of the shares outstanding that day, for all classes together"}
 RETURNS = ("roic", "roe", "roa", "asset_turnover", "inventory_turnover", "provision_loans")
 MEANS_NOTHING = {"pe": "No profit over the twelve months.", "ev_ebitda": "EBITDA was zero or negative, or there was more net cash than market value.", "ev_sales": "More net cash than market value.", "pb": "Equity was zero or negative.",
-                 "net_debt_ebitda": "EBITDA was zero or negative.", "debt_equity": "Equity was zero or negative.", "roe": "Average equity was zero or negative.", "roic": "Average invested capital was zero, negative or next to nothing.",
+                 "net_debt_ebitda": "EBITDA was zero or negative.", "debt_equity": "Equity was zero or negative.", "roe": "Average equity was zero, negative or next to nothing.", "roic": "Average invested capital was zero, negative or next to nothing.",
                  "interest_coverage": "No interest expense.", "inventory_turnover": "No inventory."}
 KEPT = "The business that goes on only: the filing tells the cash flow of the one sold apart, which revenue leaves out too."
 COSTS = "Cost of revenue without depreciation and amortization, which the company states apart."
+PART_COST = {"production": "The cost of sales on the income statement is that of goods bought for resale alone: the costs of production stand on other lines.",
+             "finance": "The cost of sales on the income statement leaves out the costs of the finance arm, whose revenue is in the total."}
+ARM = "Cost of sales without the interest and running costs of the finance arm, a small line of their own."
+ODD_DA = "Yahoo Finance's depreciation of these quarters does not go with that of the fiscal year: only a part of it, or more than one quarter's."
 KEPT_NI = "Net income without that of a business sold, which revenue leaves out too."
 PAIR = "Both years as the later filing gives them, stated again after a business was sold or spun off: the year before is not the figure shown in its own column."
+NO_YEAR = "The filings do not make up twelve months to this day, as in the first quarters after a change of the fiscal year."
 FIRST = "Both years as the filing of then gave them, with a business sold or spun off since: later filings state this period again, and not the year before."
 
 
 def why_blank(metric, c):
     """In plain words, why this ratio of a column (columns(), with "per" and "per0") has no figure."""
+    if c.get("no_year"):
+        return NO_YEAR
     of = {k: c.get(k) or {} for k in ("now", "before", "year", "bal", "bal0", "per", "per0")}
     lack = [n.split(".") for n in NEEDS[metric] if of[n.split(".")[0]].get(n.split(".")[1]) is None]
     if any(k in ("before", "per0") for k, _ in lack) and not (c.get("ago") and of["before"]):
@@ -190,12 +204,16 @@ def why_blank(metric, c):
     if any(k == "bal0" for k, _ in lack) and not of["bal0"]:
         return "It needs the average of two balance sheets, and the source has none of a year before."
     if any(k == "year" for k, _ in lack) and not of["year"] and of["now"]:
-        return "The filings do not make up twelve months to this day, as in the first quarters after a change of the fiscal year."
+        return NO_YEAR
     for k, n in lack:
         if n == "debt" and of[k].get("no_debt"):
             return f"Debt left open{' a year before' if k == 'bal0' else ''}: {of[k]['no_debt']}."
         if n in ("da", "ocf") and k != "before" and (of[k].get("ni_gone") or of[k].get("ni_sold")) and not of[k].get("cash_clean"):
             return "The cash flow statement still has a business sold, and does not tell it apart."
+        if n in ("gross", "cogs") and of[k].get("cost_part"):
+            return PART_COST[of[k]["cost_part"]]
+        if n == "da" and of[k].get("da_odd"):
+            return ODD_DA
         if n == "ni":
             return "The filing gives net income with the part of minority interests, and does not tell the two apart."
     if "bal.inventory" in NEEDS[metric] and of["bal"].get("no_stock"):
@@ -211,7 +229,7 @@ def marked(c, basis):
     out = {}
     for text, on, names in ((ratio_valuation.LEASED, bal.get("leased"), ("roic", "net_debt_ebitda", "debt_equity")), (ratio_valuation.EBIT.get(basis), basis in ratio_valuation.EBIT, ("ebit_yoy", "ebitda_margin", "operating_margin", "roic", "net_debt_ebitda", "interest_coverage")),
                             (KEPT, kept, ("ocf_yoy", "fcf_yoy", "fcf_margin", "fcf_share", "capex_revenue")), (WITH, c.get("whole_cash"), ("fcf_share",)), (KEPT_NI, now.get("ni_clean") and now.get("ni_gone"), ("net_margin",)),
-                            (COSTS, now.get("cost_filed"), ("gross_margin", "inventory_turnover")),
+                            (COSTS, now.get("cost_filed"), ("gross_margin", "inventory_turnover")), (ARM, now.get("arm"), ("gross_margin",)),
                             ("Over interest expense after interest earned: the company's quarterly reports give no other.", (c.get("year") or {}).get("interest_net"), ("interest_coverage",)),
                             (f"Shares as counted on {bal.get('shares_day')}, on the cover of the filing.", bal.get("shares_day") not in (None, c["end"]), ("book_share",)),
                             ("No filing of the company names an inventory.", bal.get("no_stock"), ("quick_ratio",))):
@@ -242,6 +260,15 @@ def flows(provider, income, cash, filed=None):
         if f["ocf_sold"] is not None:
             f["ocf_sold"] = add(f["ocf"], None if f["ocf_kept"] is None else -f["ocf_kept"])
     filed = filed or {}
+    if f["cogs"] is not None and f["cogs"] <= 0:
+        f["cogs"] = f["gross"] = None       # what rounding leaves of a line that is not there (General Motors 2022: -1)
+    if f["cogs"] is not None or f["gross"] is not None:
+        kind, part = filed.get("part_cost") or (None, 0.0)
+        if kind == "production":
+            f["cogs"] = f["gross"] = None
+        elif kind and part > ARM_LEAST:     # against the inventory the cost of sales is the right one
+            f["gross"] = None
+        f["cost_part"], f["arm"] = kind if f["gross"] is None else None, kind == "finance" and f["gross"] is not None
     f |= {k: filed[k] for k in ("ebit",) if k in filed}
     if filed.get("cost") is not None:
         f["cogs"], f["gross"], f["cost_filed"] = filed["cost"], add(f["revenue"], -filed["cost"]), True
@@ -251,8 +278,12 @@ def flows(provider, income, cash, filed=None):
         f["capex_signed"] = -filed["capex"]
     if filed.get("ocf") is not None and filed.get("ocf_whole") is not None:     # without the business sold where the filing tells it apart
         f["ocf"], f["ocf_sold"] = filed["ocf"], filed["ocf_whole"] - filed["ocf"] or None
-    if filed.get("ni") is not None and (f.get("ni") is None or f.get("ni_minority_unknown")):
-        f["ni"], f["ni_parent"] = filed["ni"], True         # the filing's line for the shareholders' part
+    if filed.get("ni") is not None and (f.get("ni") is None or f.get("ni_minority_unknown") or filed_lines.same(filed["ni"], f["all_income"], 1e-6)):
+        f["ni"], f["ni_parent"] = filed["ni"], True         # the filing's line for the shareholders' part. That of the source can have the minority's out already (Wells Fargo 2024: 19,722 and not 19,479)
+    elif filed.get("unread") and f.get("minority") and not filed_lines.same(f["ni"], f["ni_common"], 1e-3):
+        f["ni"] = None              # whether it has cannot be told
+    if f["eps"] is None and not f.get("ni_sold"):       # nothing was sold: that of the business that goes on is all (Halliburton gives no other)
+        f["eps"] = filed.get("eps_kept")
     if filed.get("told"):           # the filings with this revenue say whether a business sold stands beside it; the source's line can be a later filing's
         f["ni_sold"] = filed.get("ni_sold") or None
         f["ocf_sold"] = f["ocf_sold"] if filed.get("names_sale") else None
@@ -373,11 +404,29 @@ def year_ago(end, ends):
     return min(near, key=lambda e: abs(_gap(end, e) - 365)) if near else None
 
 
+def _without_odd(annual, interim):
+    """Yahoo's interim rows without the depreciation of quarters that does not go with that of the fiscal year: less than half a quarter's part of it, or more than twice. Alibaba's quarters
+    give the amortization of the income statement alone (4,767 over four, 47,118 in the year); Novo Nordisk's last of 2025 is the year without write-downs less nine months with them: -1,754."""
+    names = {s: LINES["yfinance"][s][k] for s, k in (("income", "da_income"), ("cash", "da_cash"))}
+    years = {r["period_ending"]: v for s, of in names.items() for r in annual[s] if (v := _pick(r, of))}
+    odd = set()
+    for s, of in names.items():
+        for p in F._periods(interim[s]):
+            v, end = _pick(p.row, of), p.end.isoformat()
+            whole = years.get(min(years, key=lambda e: (abs(_gap(e, end) - 180), e), default=None))
+            if v is not None and whole and F._is_quarter(p) and not whole / 8 <= v <= whole / 2:
+                odd.add(end)
+    return interim | {s: [r | dict.fromkeys(of) if r["period_ending"] in odd else r for r in interim[s]] for s, of in names.items()}, bool(odd)
+
+
 class Statements:
     """One company's rows by statement and by the day a period ends."""
 
     def __init__(self, got):
         self.provider, self.standard, self.annual, self.interim = got["provider"], got["standard"], got["annual"], got["interim"]
+        self.odd = False            # was depreciation of a quarter taken out?
+        if self.provider == "yfinance":
+            self.interim, self.odd = _without_odd(self.annual, self.interim)
         self.years = [r["period_ending"] for r in self.annual["income"]]
         self.pool = {r["period_ending"]: r for r in [*self.interim["balance"], *self.annual["balance"]]}
         recent = {r["period_ending"] for r in self.interim["balance"][:F.SEC_INTERIM_LIMIT]} | {r["period_ending"] for r in self.annual["balance"]}
@@ -415,7 +464,7 @@ class Statements:
     def _own(self, f, end, quarter):
         """The lines of a period from the filings that give the same revenue for it: what flows() takes in place of the source's. {} without filings."""
         if self.filed is None or f.get("revenue") is None:
-            return {"da": None} if self.unread else {}         # the source's own line can be a part of it (AMD 2022: 439 of 4,174)
+            return {"da": None, "unread": True} if self.unread else {}         # the source's own line can be a part of it (AMD 2022: 439 of 4,174)
         get = (lambda name: self.filed.period(name, end, f["revenue"], True)) if quarter else (lambda name: self.filed.year(name, end, f["revenue"]))
         out = {k: get(k) for k in ("ni", "da", "interest", "capex", "ocf", "ocf_whole", "ni_kept")}
         out["told"], out["names_sale"] = self.filed.sale(end, f["revenue"], quarter, not quarter)
@@ -426,6 +475,10 @@ class Statements:
             out["ebit"] = stated
         if f.get("gross") is None and f.get("cogs") is None:
             out["cost"] = get("cost")
+        else:
+            out["part_cost"] = self.filed.part_cost()
+        if f.get("eps") is None:
+            out["eps_kept"] = self.filed.eps_kept(end, f["revenue"], quarter)
         return out
 
     def _flows(self, income, cash, end, quarter):
@@ -435,6 +488,7 @@ class Statements:
             if whole != f["revenue"]:
                 income = income | {LINES[self.provider]["income"]["revenue"][0]: whole}
                 f = flows(self.provider, income, cash)
+        f["da_odd"] = self.odd and f["da"] is None
         own = self._own(f, end, quarter)
         return self._settle(flows(self.provider, income, cash, own) if own else f, end)
 
@@ -492,6 +546,8 @@ class Statements:
             b["debt"], b["leased"], b["no_debt"] = self.filed.debt(end)
             if self.with_leases and b["debt"] is not None and not b["leased"] and (held := self.filed.leases(end)) is not None:      # other days have it with them only
                 b["debt"], b["leased"] = b["debt"] + held, True
+        if b["loans"] is None and self.deposits:
+            b["loans"] = self.filed.loans(end)
         b["cash"] = b["cash"] if b["cash"] is not None else self.filed.cash(end)
         own = self.filed.own.get(end)
         for k, tags in (("current_assets", ("AssetsCurrent",)), ("current_liabilities", ("LiabilitiesCurrent",))):
@@ -596,7 +652,7 @@ def column(now, before, year, bal, bal0, per=None, per0=None):
         "revenue_yoy": g(n("revenue"), p("revenue")), "ebit_yoy": g(n("ebit"), p("ebit"), WILD), "eps_yoy": g(eps, eps0, WILD), "ocf_yoy": g(n("ocf"), p("ocf"), WILD), "fcf_yoy": g(n("fcf"), p("fcf"), WILD),
         "gross_margin": ratio(n("gross"), n("revenue"), 100), "ebitda_margin": ratio(n("ebitda"), n("revenue"), 100), "operating_margin": ratio(n("ebit"), n("revenue"), 100),
         "net_margin": ratio(n("ni_margin", n("ni")), n("revenue"), 100), "fcf_margin": ratio(n("fcf"), n("revenue"), 100),
-        "roic": ratio(y("nopat"), capital(bal, bal0), 100), "roe": ratio(y("ni"), mean(b("equity"), b0("equity")), 100),
+        "roic": ratio(y("nopat"), capital(bal, bal0), 100), "roe": ratio(y("ni"), thin(bal, bal0), 100),
         "roa": ratio(y("ni"), mean(b("assets"), b0("assets")), 100), "asset_turnover": ratio(y("revenue"), mean(b("assets"), b0("assets"))),
         "inventory_turnover": None if b("no_stock") else ratio(y("cogs"), mean(b("inventory"), b0("inventory"))),
         "net_debt_ebitda": net, "debt_equity": ratio(b("debt"), b("equity")), "interest_coverage": ratio(y("ebit"), y("interest")),
@@ -776,6 +832,7 @@ def ratios(symbol="AAPL", period="annual", source="auto", **_):
 
 
 RESTATED = "The filings state some of these periods again, as after a business is sold or spun off, and others not: this would mix the two."
+SILENT = "The SEC did not say just now which periods the filings state again, as after a business is sold or spun off: this might mix two companies."
 WITH = "With the cash flow of a business sold or spun off, which the filing does not tell apart."
 WHOLE = "Net income or cash flow still has a business sold or spun off that revenue leaves out."
 HEAVIER = "The balance sheet {} still has a business sold, spun off or held for sale that revenue and profit leave out."
@@ -809,7 +866,7 @@ def _grid(sym, period, source, ask):
     kind = company_kind(sym)
     got, st, cols, notes = engine(sym, period, source, kind)
     if cols[0]["key"] != "LTM":     # the latest twelve months are the fiscal year; the first column carries the multiples of today
-        cols = [dict(cols[0], key="LTM", label=f"LTM to {cols[0]['end']}", cells=cols[0]["cells"] if period == "annual" else dict.fromkeys(cols[0]["cells"]))] + cols
+        cols = [dict(cols[0], key="LTM", label=f"LTM to {cols[0]['end']}", cells=cols[0]["cells"] if period == "annual" else dict.fromkeys(cols[0]["cells"]), no_year=period == "quarter")] + cols
     splits = _splits(sym)
     restated = ratio_valuation.filed_again(sym, st, splits)
     worth, why = _worth(sym, st, got["currency"], cols, restated, splits)
@@ -824,7 +881,7 @@ def _grid(sym, period, source, ask):
             if keys:
                 said.append(c["label"])
                 mixed |= keys
-                c["why"] |= dict.fromkeys(keys, WHOLE if said is whole else RESTATED)
+                c["why"] |= dict.fromkeys(keys, WHOLE if said is whole else SILENT if restated.silent else RESTATED)
         uneven_why, uneven_mark = uneven(restated, c["end"], c["ago"])
         for k, text in uneven_why.items():
             if k not in mixed and c["cells"].get(k) is not None:

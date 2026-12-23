@@ -462,7 +462,7 @@ def reasons(day, last, end, count, cap, figures, parted, unlike, earned):
     elif unlike:
         whole = "A business was spun off since, which the closes of before are adjusted for and the share counts are not."
     elif cap is None:
-        whole = f"The filings public by {day} give no share count." if count is None else f"No exchange rate for {day}."
+        whole = f"The filings public by {day} give no share count under the names read here." if count is None else f"No exchange rate for {day}."
     else:
         whole = None
     out = {}

@@ -57,10 +57,12 @@ INTEREST = ("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDe
 GAINS = "GainLossOnInvestments"
 NET_INTEREST = "InterestIncomeExpenseNonoperatingNet"   # income is positive
 COST = "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"
-AVERAGE = ("WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic")
+AVERAGE = ("WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic", "WeightedAverageNumberOfShareOutstandingBasicAndDiluted")
+EPS_KEPT = "IncomeLossFromContinuingOperationsPerDilutedShare"
+SEARCH = "ExplorationExpense"            # of a producer of oil and gas
 NI_SOLD = ("IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity", "IncomeLossFromDiscontinuedOperationsNetOfTax")
 FLOWS = {*REVENUE, *DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION, *DA_SOLD, *CAPEX, OCF, OCF_KEPT, OCF_SOLD, *PRETAX, *PRETAX_PARTS, *INTEREST, *NI_SOLD, "NetIncomeLoss", "ProfitLoss", "OperatingIncomeLoss",
-         "NetIncomeLossAvailableToCommonStockholdersBasic", NET_INTEREST, GAINS, COST, CAPEX_OTHER, *AVERAGE}
+         "NetIncomeLossAvailableToCommonStockholdersBasic", NET_INTEREST, GAINS, COST, CAPEX_OTHER, EPS_KEPT, SEARCH, *AVERAGE}
 
 # the debt lines of a balance sheet. Each group: the first line a filing gives
 DUE_LONG = ("LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "NotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent", "ConvertibleDebtCurrent", "SecuredDebtCurrent",
@@ -119,7 +121,7 @@ def trim(facts, since):
             if not holds and tag not in FLOWS and tag not in STOCKS:
                 continue
             for unit, got in (line.get("units") or {}).items():
-                if unit not in ("USD", "shares"):
+                if unit not in ("USD", "shares") and (tag, unit) != (EPS_KEPT, "USD/shares"):
                     continue
                 for r in got:
                     form = str(r.get("form") or "")
@@ -160,7 +162,7 @@ def load(sym):
             for tag, got in part["rows"].items():
                 out["rows"].setdefault(tag, []).extend(got)
         return out
-    got = C.cached_disk(C.disk_name("filedlines6_", sym), TTL, run)
+    got = C.cached_disk(C.disk_name("filedlines7_", sym), TTL, run)
     return Filed(got) if got.get("filings") else None
 
 
@@ -470,6 +472,17 @@ RUNNING = re.compile(r"selling|general|administrative|research|development|marke
                      r"other (?:operating )?(?:income|expense|\()|in-process", re.I)
 
 
+FINANCING = re.compile(r"(?:credit|financ(?:e|ial|ing))\b.*\binterest,? .*expenses?|interest expense of financ", re.I)          # what a finance arm costs, on a line of its own
+
+
+def financing(page):
+    """The part of revenue that the costs of a finance arm take which the income statement gives apart from the cost of sales, nil without one (Ford 2024: 11,052 of Ford Credit beside 158,434)."""
+    def first(rows):
+        return next((v[0] for v in rows if v and v[0]), None)
+    cost, revenue = first(v for n, _, v in page.get("rows", ()) if FINANCING.search(n)), max((v[0] for n, _, v in page.get("rows", ()) if v and v[0] and re.search(r"revenue|sales", n, re.I) and not re.search("cost", n, re.I)), default=None)
+    return abs(cost) / revenue if cost and revenue else 0.0
+
+
 def earned(page):
     """{"interest": {(months, day): v}, "cost": {...}} of an income statement by its labels. The cost of what was sold may stand by product and service under the statement: it
     counts only when it is all that the other running costs leave of the total."""
@@ -515,7 +528,7 @@ def debt_on_face(rows):
         head = n if v is None else head
         if v is not None and n not in whole and (re.search(r"liabilities", head, re.I) or (MONEY.search(n) and not NOT_MONEY.search(n))):
             part.append((n, v))
-    part = [(n, v) for n, v in part if not re.search(r"^total\b|\btotal$|^(?:current|non-?current) liabilities$", n.strip(), re.I)]
+    part = [(n, v) for n, v in part if not re.search(r"^total\b(?! debt payable within)|\btotal$|^(?:current|non-?current) liabilities$", n.strip(), re.I)]
     pledged = any(v is not None and v > 0.3 * total and re.search(r"repurchase agreements|securities sold under", n, re.I) for n, v in part)
     money = [(n, v) for n, v in part if (MONEY.search(n) and not NOT_MONEY.search(n)) or (pledged and PLEDGED.search(n))]
     other = sum(v for n, v in part if v is not None and (n, v) not in money)
@@ -524,7 +537,7 @@ def debt_on_face(rows):
         return 0.0, False
     if not money or left < 0 or not (same(said, left, 0.002) or (all(v is None for _, v in money) and left > 0)):
         return None, False
-    return left if said == 0 and left > 0 else said, any(re.search(r"lease", n, re.I) for n, _ in money)
+    return left if said == 0 and left > 0 else said, any(re.search(r"lease", n, re.I) and n != "Long-term Debt and Lease Obligation" for n, _ in money)         # the name the taxonomy gives the line, whatever it holds (Ford)
 
 
 class Filed:
@@ -541,7 +554,7 @@ class Filed:
                 else:
                     r.stocks.setdefault(tag, {})[end] = v
         self.at, self._named, self._worn, self._earned = {}, {}, {}, {}         # the page of a statement in the last filing; own_name() and named(); worn(); earned()
-        self._basis = self._top = self._interest = None
+        self._basis = self._top = self._interest = self._part = None
         self._made = {}                 # versions() worked out already
         self.own = {}                   # {period end: the first filing for the period that ends on it}
         for r in sorted(self.reports.values(), key=lambda r: (r.filed, r.accn)):
@@ -550,6 +563,31 @@ class Filed:
             if r.end:
                 self.own.setdefault(r.end, r)
         self.fiscal = sorted(e for e, r in self.own.items() if r.yearly)
+
+    def part_cost(self):
+        """("production", None) where the cost of sales of the standard statements is that of goods bought for resale alone, as at a producer of oil and gas, whose costs of production stand
+        on lines of their own (Occidental, Chevron); ("finance", its part of revenue) where the costs of a finance arm do; else (None, 0.0)."""
+        if self._part is None:
+            late = sorted(self.own.items(), reverse=True)[:24]
+            if any(SEARCH in r.flows for _, r in late):
+                self._part = "production", None
+            else:
+                year = self._last(True)
+                part = financing(self.page(year, "income") or {}) if year and self.cik else 0.0
+                self._part = ("finance", part) if part else (None, 0.0)
+        return self._part
+
+    def eps_kept(self, end, revenue, quarter):
+        """Diluted EPS of the business that goes on, of the fiscal year or quarter to `end`, from the latest filing with this revenue that has it in a column of its own."""
+        for parts in self.versions(end, quarter):
+            if len(parts) == 1 and self.told(parts, revenue) and (v := parts[0][0].flow(parts[0][1], EPS_KEPT)) is not None:
+                return v
+        return None
+
+    def loans(self, end):
+        """Loans less the allowance for losses as the balance sheet of the day has them, also under a name of the company's own (Wells Fargo)."""
+        r = self.own.get(end)
+        return next((v for label, v in (self._on_face(r, end) if r and self.cik else ()) if v and re.match(r"net loans|loans(?: and leases)?,? net\b", label, re.I)), None)
 
     # ---- balances
     def debt(self, end):

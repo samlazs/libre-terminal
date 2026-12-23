@@ -309,6 +309,64 @@ with patch.object(L.sec_events, "cik_for", lambda s: 1046179), patch.object(L.se
 f = R.flows("sec", {"total_revenue": 332238 * M, "net_income": 29764 * M, "net_income_to_noncontrolling_interest": 920 * M, "net_income_to_common": 28844 * M, "diluted_eps": 6.7, "basic_eps": 6.7, "weighted_ave_basic_shares_os": 4305e9}, {})
 check((f["eps"], f["shares"]) == (6.7, 4305e6), f"Exxon 2025: 28,844 / 4,305 = 6.70; one count for both, given in thousands of millions ({f['eps']}, {f['shares']})")
 
+# ---------------------------------------------------------------- third review: a part of the cost of sales, net income with the minority's out already, loans, EPS, Ford's debt
+NAMES |= {"explore": "ExplorationExpense", "epsk": "IncomeLossFromContinuingOperationsPerDilutedShare", "cogs": "CostOfGoodsAndServicesSold"}
+OXY = book(("10-K", "2024-02-14", "2023-01-01", "2023-12-31", dict(revs=28257, cogs=3116, explore=441), None, {}))
+own = {"part_cost": OXY.part_cost()}
+f = R.flows("sec", {"total_revenue": 28257 * M, "total_cost_of_revenue": 3116 * M, "total_gross_profit": 25141 * M}, {}, own)
+check(own["part_cost"][0] == "production" and f["gross"] is None and f["cogs"] is None and "bought for resale" in R.why_blank("gross_margin", {"now": f}),
+      "Occidental 2023: 3,116 is what chemicals and midstream cost; lease operating 4,677, transport 1,481 and purchased commodities 2,009 stand beside it: no gross margin of 89%")
+ford_income = {"rows": [["Total revenues (Note 4)", "", [184992 * M]], ["Cost of sales (Note 13)", "", [158434 * M]], ["Selling, administrative, and other expenses", "", [10287 * M]],
+                        ["Ford Credit interest, operating, and other expenses", "", [11052 * M]], ["Total costs and expenses", "", [179773 * M]]]}
+check(round(L.financing(ford_income), 4) == 0.0597 and L.financing({"rows": ford_income["rows"][:3]}) == 0.0 and L.financing({}) == 0.0, "Ford 2024: 11,052 of Ford Credit is 6.0% of 184,992")
+FORD = book(("10-K", "2025-02-06", "2024-01-01", "2024-12-31", dict(rev=184992, cogs=158434), None, {}), pages={("2025-02-06", "income"): ford_income})
+row = {"total_revenue": 184992 * M, "total_cost_of_revenue": 158434 * M, "total_gross_profit": 26558 * M}
+f = R.flows("sec", row, {}, {"part_cost": FORD.part_cost()})
+check(f["gross"] is None and f["cogs"] == 158434 * M and "finance arm" in R.why_blank("gross_margin", {"now": f}), "14.4% would leave the costs of Ford Credit out; against the inventory the cost of sales is right")
+f = R.flows("sec", {"total_revenue": 64809 * M, "total_cost_of_revenue": 40199 * M, "total_gross_profit": 24610 * M}, {}, {"part_cost": ("finance", 1286 / 64809)})
+check(f["gross"] == 24610 * M and "finance arm" in R.marked({"now": f, "bal": {}, "end": "2024-12-31"}, "operating_income")["gross_margin"], "Caterpillar 2024: 1,286 of its finance arm is 2.0% of revenue: shown, and said")
+f = R.flows("sec", {"total_revenue": 156735 * M, "total_cost_of_revenue": -1 * M, "total_gross_profit": 156736 * M}, {})
+check(f["gross"] is None and f["cogs"] is None, "General Motors 2022: a cost of -1 is what rounding leaves, no gross margin of 100%")
+
+wells = {"total_revenue": 82296 * M, "net_income": 19722 * M, "net_income_to_noncontrolling_interest": 243 * M, "net_income_to_common": 18606 * M}
+check(R.flows("sec", wells, {}, {"ni": 19722 * M})["ni"] == 19722 * M, "Wells Fargo 2024: 19,722 is its shareholders' already; less the minority's 243 once more it was 19,479")
+check(R.flows("sec", wells, {}, {"unread": True, "da": None})["ni"] is None, "without the filings which of the two it is cannot be told")
+exxon = {"total_revenue": 332238 * M, "net_income": 29764 * M, "net_income_to_noncontrolling_interest": 920 * M, "net_income_to_common": 28844 * M}
+check([R.flows("sec", exxon, {}, own)["ni"] for own in ({"ni": 28844 * M}, {"unread": True})] == [28844 * M] * 2, "Exxon 2025: 29,764 less the minority's 920, with the filings and without")
+
+BANK = book(("10-K", "2026-02-24", "2025-01-01", "2025-12-31", dict(revs=83699, ni=21338), None, {}), pages={("2026-02-24", "balance"): {"columns": [(0, "2025-12-31")], "rows": [
+    ["Loans held for sale", "", [9000 * M]], ["Total loans", "", [986167 * M]], ["Allowance for loan losses", "", [-13797 * M]], ["Net loans", "", [972370 * M]], ["Total assets", "", [2148631 * M]]]}})
+check(BANK.loans("2025-12-31") == 972370 * M and BANK.loans("2024-12-31") is None, "Wells Fargo names its loans itself: 986,167 less the allowance of 13,797")
+HALL = book(("10-K", "2026-02-06", "2025-01-01", "2025-12-31", dict(revs=22184, ni=1283, epsk=1.50), None, {}))
+check(HALL.eps_kept("2025-12-31", 22184 * M, False) == 1.5 * M and HALL.eps_kept("2025-12-31", 20000 * M, False) is None, "Halliburton 2025 gives 1.50 from continuing operations, and no other diluted EPS")
+hall = {"total_revenue": 22184 * M, "net_income": 1283 * M, "weighted_ave_diluted_shares_os": 855 * M}
+check(R.flows("sec", hall, {}, {"eps_kept": 1.5})["eps"] == 1.5 and R.flows("sec", hall, {}, {"eps_kept": 1.9})["eps"] is None, "1,283 / 855 = 1.50: it is all of net income. One that is not stays out")
+hall |= {"net_income_continuing": 1183 * M, "net_income_discontinued": 100 * M}
+check(R.flows("sec", hall, {}, {"eps_kept": 1.5})["eps"] is None, "nor with a business sold in net income")
+
+ford = [("Total assets", 285196.0), ("Payables", 24128.0), ("Other liabilities and deferred revenue", 27782.0), ("Total current liabilities", 106859.0), ("Other liabilities and deferred revenue", 28832.0), ("Deferred income taxes", 1074.0),
+        ("Total liabilities", 240338.0), ("Total equity", 44858.0), ("Operating Segments | Ford Credit", None), ("Cash and cash equivalents", 9272.0), ("Total assets", 157534.0), ("Total debt payable within one year", 53193.0),
+        ("Long-term Debt and Lease Obligation", 84675.0), ("Operating Segments | Company excluding Ford Credit", None), ("Total debt payable within one year", 1756.0), ("Long-term Debt and Lease Obligation", 18898.0)]
+check(L.debt_on_face(ford) == (158522.0, False), f"Ford 2024: 53,193 + 84,675 + 1,756 + 18,898, what the other liabilities leave of 240,338 ({L.debt_on_face(ford)})")
+
+# ---------------------------------------------------------------- Yahoo's depreciation of a quarter against that of the year
+def yahoo_set(year, quarters, line="reconciled_depreciation"):
+    ends = ["2025-09-30", "2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30"][-len(quarters):]
+    return {"provider": "yfinance", "standard": "IFRS", "annual": {"income": [{"period_ending": year[0], "total_revenue": 100.0, line: year[1]}], "cash": [], "balance": []},
+            "interim": {"income": [{"period_ending": e, "total_revenue": 100.0, "total_operating_income_as_reported": 40.0, line: v} for e, v in zip(ends, quarters)], "cash": [], "balance": []}}
+
+
+ali = R.Statements(yahoo_set(("2026-03-31", 47118.0), [826.0, 841.0, 2605.0, 665.0, 656.0]))
+check([ali.quarter(e)["da"] for e in sorted(ali.quarters["income"])] == [None] * 5 and ali.year("2026-09-30").get("da") is None and "only a part of it" in R.why_blank("ebitda_margin", {"now": ali.year("2026-09-30")}),
+      "Alibaba: 4,767 over four quarters is the amortization of the income statement, the year to March 2026 has 47,118")
+novo = R.Statements(yahoo_set(("2025-12-31", 14666.0), [7757.0, -1754.0, 3536.0, 10304.0, 14372.0]))
+check([novo.quarter(e)["da"] for e in sorted(novo.quarters["income"])] == [None, None, 3536.0, None, None] and novo.year("2025-12-31")["da"] == 14666.0, "Novo Nordisk: 14,666 without write-downs less 16,420 with them is no last quarter")
+tsm = R.Statements(yahoo_set(("2025-12-31", 688096.0), [162787.0, 162112.0, 165450.0, 198538.0, 220204.0]))
+check(tsm.year("2026-09-30")["da"] == 162112.0 + 165450.0 + 198538.0 + 220204.0, "TSMC's quarters go with its year")
+
+check(R.column({}, {}, {"ni": 4226.0}, {"equity": -3270.0, "assets": 135000.0}, {"equity": 3325.0, "assets": 135161.0})["roe"] == R.NM, "AbbVie 2025: average equity of 27 beside assets of 135,000: a return of 15,367% says nothing")
+check(R.why_blank("eps", {"no_year": True}).startswith("The filings do not make up twelve months"), "FedEx after its change of year end")
+
 # ---------------------------------------------------------------- a source that does not answer, one that has no figures
 with patch.object(L.sec_events, "cik_for", lambda s: None):
     check(L.load("XX") is None, "no company of the SEC")
