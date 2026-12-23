@@ -28,6 +28,7 @@ COMPANY_EVENTS = {"M&A", "Earnings", "Guidance", "Rating", "Filing", "Legal"}
 WRAP = re.compile(r"^(?:(?:U\.?S\.?|European?|Asian?|Global|World|Canadian|Japanese) )?(?:stocks?\b(?! (?:to|that|of|making)\b)|stock markets?\b|markets? wrap|S&P 500|Dow\b|Nasdaq\b|Wall Street (?:rises|falls|ends|opens|closes|slips|gains|climbs|rallies)|TSX\b|"
                   r"Dax\b|FTSE\b|Nikkei\b|Stoxx\b|US-Börsen)", re.I)
 ROUTINE = re.compile(r"^(?:economic calendar|latest .{1,30} news and analysis|stocks to watch|what to watch|week ahead)\b", re.I)      # a page's standing title
+ELSEWHERE = re.compile(r"\b(?:bitcoin|crypto\w*|ethereum|stablecoins?|digital assets?|social security)\b", re.I)      # no theme of this page: coins have their own dashboard, pensions are no credit
 MOST = 12                            # stories a theme carries; the card shows as many as it has room for
 
 
@@ -37,6 +38,8 @@ def section_of(title, feed, event, companies, market):
         return "companies"
     if market and WRAP.search(title):
         return "markets"
+    if ELSEWHERE.search(title):
+        return ""
     themes = news_story.themes_of(title, feed)
     if themes:
         return themes[0]

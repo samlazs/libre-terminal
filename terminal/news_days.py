@@ -267,8 +267,10 @@ def table(symbol="", listing="", **_):
     where = exchange(sym)
     for r in rows:
         r["label"] = r["day"] or "Since the close"
+    bars = _bars(sym)
+    lost = f" Yahoo's daily prices miss {bars[-2][0]}: its close is the previous close of the quote." if len(bars) > 1 and bars[-2][1:4] == [None] * 3 else ""
     return {"results": rows[::-1], "as_of": next((r["day"] for r in reversed(rows) if r["day"]), None), "sources": _sources(used, subj, sym),
-            "notes": [_clock(sessions) + f" Index: {where[3] if where else 'not known'}. Press is counted for the last {PRESS_DAYS} days; click an older day to search it. Same day, not a cause."]}
+            "notes": [_clock(sessions) + f" Index: {where[3] if where else 'not known'}. Press is counted for the last {PRESS_DAYS} days; click an older day to search it.{lost} Same day, not a cause."]}
 
 
 def chart(symbol="", listing="", day="", **_):

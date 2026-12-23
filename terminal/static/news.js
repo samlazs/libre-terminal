@@ -106,7 +106,7 @@
    */
   T.newsCard = function (host) {
     var item = host.item, own = host.def.widgetId === "x_news", asks = own && !T.DEMO, bar = host.bar;
-    var cfg = clean(item.news), rows = null, meta = {}, root = null, shown = [], open = new Set(), drawn = PAGE, asked = null, fresh = false, before = 0, clock = null;
+    var cfg = clean(item.news), rows = null, meta = {}, root = null, shown = [], open = new Set(), drawn = PAGE, asked = null, fresh = false, before = 0, clock = null, sizer = null;
     var company = "", place = host.place || null;       // a company picked while a private list is on stays in this page
     if (place) { fresh = !!place.fresh; company = place.company || ""; (place.open || []).forEach(function (k) { open.add(k); }); drawn = Math.max(PAGE, place.drawn || 0); }
 
@@ -369,26 +369,35 @@
         el("span", null, "Same day, not a cause."), el("button", { class: "btn", type: "button", onclick: function () { pickDay(""); } }, "Latest news")]);
     }
     function lines(into, list_, matches) { list_.forEach(function (r) { into.appendChild(story(r, matches.get(r))); }); }
-    function sections(into, matches, most) {
-      var height = into.clientHeight || 700, cols = into.clientWidth > 1040 ? 2 : 1, live = meta.sections.filter(function (s) { return shown.some(function (r) { return r.section === s.key; }); });
-      // as many lines a theme as the card has room for: about 27 px a line and 30 px a heading
-      var fit = most || Math.max(3, Math.min(12, Math.floor((height * cols / Math.max(1, live.length) - 34) / 27)));
-      var flow = el("div", { class: "news-sections" });
-      live.forEach(function (s) {
+    /** Every theme shows three stories; the room left goes round the themes, one more story each, as long as all of them stay on the card. */
+    function sections(into, matches) {
+      var live = meta.sections.filter(function (s) { return shown.some(function (r) { return r.section === s.key; }); }), flow = el("div", { class: "news-sections" + (live.length < 2 ? " one" : "") });
+      var blocks = live.map(function (s) {
         var mine = shown.filter(function (r) { return r.section === s.key; }), key = "section:" + s.key, all = open.has(key) || live.length < 3;
-        var head = el("div", { class: "news-sec-h" }, [el("h4", null, s.name), el("span", { class: "news-watch" }, T.DEMO ? null : (s.watch || []).map(function (w) {
+        var sec = el("section", { class: "news-sec" }, el("div", { class: "news-sec-h" }, [el("h4", null, s.name), el("span", { class: "news-watch" }, T.DEMO ? null : (s.watch || []).map(function (w) {
           return el("button", { class: "news-co", type: "button", title: "Chart " + w.name, onclick: function () { T.jumpTo({ dash: "d:markets", tab: "chart", group: "Symbol", value: w.symbol }); } },
             [el("span", { class: "news-co-name" }, w.name), moveNode(w.symbol)]);
-        }))]);
-        var sec = el("section", { class: "news-sec" }, head);
-        lines(sec, all ? mine : mine.slice(0, fit), matches);
-        if (mine.length > fit && live.length >= 3) sec.appendChild(el("button", { class: "news-rest", type: "button", onclick: function () { if (open.has(key)) open.delete(key); else open.add(key); paint(); } },
-          all ? "Fewer" : (mine.length - fit) + " more on " + s.name));
+        }))]));
+        lines(sec, mine, matches);
+        var items = Array.prototype.slice.call(sec.querySelectorAll(".news-item")), n = all ? items.length : Math.min(3, items.length);
+        items.forEach(function (x, i) { x.hidden = i >= n; });
         flow.appendChild(sec);
+        return { sec: sec, s: s, key: key, all: all, items: items, n: n };
       });
-      into.textContent = "";
+      function rest(b) {
+        var old = b.sec.querySelector(".news-rest"), left = b.items.length - b.n;
+        if (old) old.remove();
+        if (live.length >= 3 && (left || b.all && b.n > 3)) b.sec.appendChild(el("button", { class: "news-rest", type: "button", onclick: function () { if (open.has(b.key)) open.delete(b.key); else open.add(b.key); paint(); } },
+          b.all ? "Fewer" : left + " more on " + b.s.name));
+      }
+      blocks.forEach(rest);
       into.appendChild(flow);
-      if (fit > 3 && !open.size && into.scrollHeight > into.clientHeight + 4) sections(into, matches, fit - 1);        // long headlines take two lines: one story less each, until all themes show
+      var room = function () { return into.scrollHeight <= into.clientHeight; }, going = into.clientHeight ? blocks.filter(function (b) { return b.n < b.items.length; }) : [];
+      while (going.length && room()) going = going.filter(function (b) {
+        b.items[b.n++].hidden = false; rest(b);
+        if (!room()) { b.items[--b.n].hidden = true; rest(b); return false; }
+        return b.n < b.items.length;
+      });
     }
     function paint() {
       paintBar();
@@ -427,6 +436,7 @@
     function fillMoves() {
       movesFor(watched(), function () {
         if (!root || !root.isConnected) return;
+        if (byTheme() && !root.contains(document.activeElement)) return paint();      // the moves make some headlines longer: fit the themes again
         var old = root.querySelector(".news-strip");
         if (old) old.replaceWith(strip());               // the largest move first, now that the moves are known
         Array.prototype.forEach.call(root.querySelectorAll(".news-mv"), function (n) { if (!n.textContent) n.replaceWith(moveNode(n.dataset.sym)); });
@@ -447,7 +457,7 @@
       },
       /** The card's own parameters with the chosen age, which decides how far back is asked. */
       params: function (p) { return cfg.age && asks && !p.day ? Object.assign({}, p, { hours: cfg.age }) : p; },
-      clear: function () { root = null; rows = null; shown = []; meta = {}; count.textContent = ""; newer.classList.add("hidden"); if (clock) { clearInterval(clock); clock = null; } },
+      clear: function () { root = null; rows = null; shown = []; meta = {}; count.textContent = ""; newer.classList.add("hidden"); if (clock) { clearInterval(clock); clock = null; } if (sizer) { sizer.disconnect(); sizer = null; } },
       rows: function () { return shown; },
       empty: function (m) { return listOn() && asks ? coverage((m || {}).coverage) : ""; },
       dayLine: function (d) { return d ? dayLine(d) : null; },
@@ -458,7 +468,13 @@
         root = el("div", { class: "news-root" });
         body.appendChild(root);
         paint();
-        if (byTheme() && root.isConnected) paint();        // the lines a theme gets depend on the height the card now has
+        if (sizer) sizer.disconnect();
+        sizer = null;
+        if (byTheme()) {                                   // the lines a theme gets depend on the height the card has: its footer, a resize
+          var high = root.clientHeight;
+          sizer = new ResizeObserver(function () { if (root && root.isConnected && root.clientHeight && root.clientHeight !== high) { high = root.clientHeight; paint(); } });
+          sizer.observe(root);
+        }
         fillMoves();
         if (place) { var s = root.querySelector(".news"); if (s) s.scrollTop = place.scroll || 0; place = null; }
         if (clock) clearInterval(clock);

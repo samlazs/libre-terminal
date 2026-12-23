@@ -833,6 +833,7 @@
         return T.selection.entity(n) && (own(live, n) || ctx.groupOf(item, n)) &&
           n !== def.titleParam && !(item.titleParam && item.titleParam.param === n);
       });
+      if (newsListOn()) t += " · my list";
       if (identity && !newsListOn()) {                 // a list's news is not about the dashboard's symbol
         var value = eff()[identity.paramName];
         if (!empty(value) && identity.paramName === "country") {                 // "United States", not the code the sources take
@@ -1351,6 +1352,7 @@
     // A news card's list, filters and stories: static/news.js.
     var news = newsBar ? T.newsCard({ item: item, def: def, bar: newsBar, eff: eff, pref: pref, place: ctx.initialPlace, reload: function () { invalidate(); paintTitle(); refresh(false); } }) : null;
     function newsListOn() { return !!news && news.asksList(); }
+    if (newsListOn()) paintTitle();
     function clearBody() {
       if (news) news.clear();
       if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; }

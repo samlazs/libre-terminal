@@ -4211,7 +4211,7 @@ window.__fcPromise = (async function (T) {
       window.fetch = function (url, opts) {
         url = String(url);
         if (/list-view\/moves$/.test(url)) return Promise.resolve(new Response(JSON.stringify({ results: [{ symbol: "^TNX", chg_bp: 1.4, chg_pct: null, since: "2026-12-21", as_of: "2026-12-23" }] }), { headers: { "Content-Type": "application/json" } }));
-        if (!/\/x\/news/.test(url)) return saved.fetch(url, opts);
+        if (!/\/x\/news|list-view\/news/.test(url)) return saved.fetch(url, opts);
         urls.push(url);
         return Promise.resolve(new Response(JSON.stringify(wide), { headers: { "Content-Type": "application/json" } }));
       };
@@ -4277,6 +4277,26 @@ window.__fcPromise = (async function (T) {
       wide = { results: [], empty: "No news or filing found for X between these two closes.", as_of_na: "none", sources: [{ name: "Fixture" }], day: { symbol: "XOM", day: "2026-12-21", chg_pct: 0.05, since: null, city: "New York" } };
       await make();
       ok(/No news or filing found/.test(q(".msg").textContent) && /XOM \+5\.0% that day/.test(q(".news-day").textContent) && /not a cause/.test(q(".news-day").textContent), "news: an empty day says so and keeps the way back");
+
+      // a card that opens on the reader's list (the News page): switched off, it stays off
+      wide = { results: stories, order: "rank", sources: [{ name: "Fixture" }] };
+      item._vbase = { news: { list: true } }; item.news = { list: true };
+      await make();
+      ok(/· my list$/.test(q(".w-title, .title").textContent.trim()) && q(".wl-filter-btn").getAttribute("aria-pressed") === "true", "news: a card can open on the reader's own list, and its title says so");
+      q(".wl-filter-btn").click(); await settle();
+      ok(JSON.stringify(item.news) === "{}" && !/my list/.test(q(".w-title, .title").textContent), "news: switched off, the choice is kept as one");
+      delete item._vbase; delete item.news;
+
+      // every theme shows three stories; what room is left goes round
+      var many = [];
+      ["markets", "companies", "rates", "energy"].forEach(function (s) { for (var i = 0; i < 9; i++) many.push({ title: s + " story " + i, url: "https://a.test/" + s + i, date: ago(5), kind: "press", section: s, themes: [], publishers: [], companies: [] }); });
+      wide = { results: many, order: "theme", sources: [{ name: "Fixture" }], sections: ["markets", "companies", "rates", "energy"].map(function (s) { return { key: s, name: s, watch: [] }; }) };
+      await make(); await new Promise(function (resolve) { setTimeout(resolve, 100); });
+      var list = q(".news"), per = Array.from(card.node.querySelectorAll(".news-sec")).map(function (s) { return Array.from(s.querySelectorAll(".news-item")).filter(function (x) { return x.offsetParent; }).length; });
+      ok(per.every(function (n) { return n >= 3 && n < 9; }) && Math.max.apply(null, per) > 3 && list.scrollHeight <= list.clientHeight, "news: the themes fill the card and no more (" + per + ")");
+      ok(new RegExp("^" + (9 - per[0]) + " more on markets$").test(q(".news-rest").textContent), "news: and each says how many are left");
+      q(".news-rest").click();
+      ok(Array.from(card.node.querySelector(".news-sec").querySelectorAll(".news-item")).filter(function (x) { return x.offsetParent; }).length === 9 && q(".news-rest").textContent === "Fewer", "news: one click shows them");
       T.jumpTo = jump; localStorage.removeItem("terminal.news.seen");
     } finally {
       if (card) card.destroy();

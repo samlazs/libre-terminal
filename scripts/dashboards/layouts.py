@@ -762,12 +762,12 @@ DASHBOARDS = [
     D("news", "News", "research", "Market, economy and company news; regional exchange feeds.", [
         # the morning screen: what matters now by theme beside the reader's own list; then everything newest first, and the official releases
         T("Markets", rows=[[NEWS(26, 36, subject="market", mode="themes", title="Today by theme", groups=[], compact=True),
-                            NEWS(14, 36, subject="market", title="News on my list", groups=[], compact=True, prefs={"list": True})],
+                            NEWS(14, 36, subject="market", title="Top news", groups=[], compact=True, prefs={"list": True})],
                            [NEWS(26, 20, subject="market", mode="monitor", title="Market monitor (newest first)", groups=[], compact=True),
                             NEWS(14, 20, subject="market", mode="monitor", feeds="official", title="Official releases (central banks, statistics, regulators)", groups=[], compact=True)]]),
         # one company: its price with the days that had news, those days in figures, and the stories of the day picked in either
-        T("Company", rows=[[X("news_price", 24, 17, title="Price and the days with news"), NEWS(16, 17, subject="symbol", title="Company news", compact=True)],
-                                      [X("news_days", 24, 20, title="Days: move, filings and stories"), LIB("Raw news feeds (unfiltered)", ["news/company", "news/rss", "yfinance/news"], 16, 20, first="news/company")]]),
+        T("Company", rows=[[X("news_price", 24, 22, title="Price and the days with news"), NEWS(16, 22, subject="symbol", title="Company news", compact=True)],
+                                      [X("news_days", 24, 34, title="Days: move, filings and stories"), LIB("Raw news feeds (unfiltered)", ["news/company", "news/rss", "yfinance/news"], 16, 34, first="news/company")]]),
         # the regional feeds (not linked to the Symbol); world news needs a paid FMP plan (last)
         T("Regions", rows=[[NEWS(20, 26, subject="market", mode="monitor", feeds="ea", title="Regional news monitor", groups=[]), W("nasdaq/nordic/news", 20, 26, groups=[])]],
           auto=["news/world"]),

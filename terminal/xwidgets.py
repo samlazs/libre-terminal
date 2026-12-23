@@ -557,7 +557,8 @@ def widgets():
                  _col("stories", "Stories", tip="Distinct press stories in the session. Blank: older than the feeds reach; click the day to search it.", formatterFn="int", unit="count"),
                  _col("headline", "First headline", "text", "The highest-ranked story of the session, or its filing."),
                  _col("close", "Close", tip="Closing price in the trading currency; the latest price during a session.", decimalPlaces=2, unit="row"),
-                 _col("since", "Change since", "text", "Filled when the close before is not the previous weekday's: a holiday, or a session Yahoo has no price for.")]),
+                 _col("since", "Change since", "text", "Filled when the close before is not the previous weekday's: a holiday, or a session Yahoo has no price for.", hide=True, showIfAny=True),
+                 _col("day", "Day", "text", hide=True), _col("pick", "Pick", "text", hide=True)]),
         _w("x_bank_failures", "U.S. Bank Failures (FDIC)", "Failed FDIC-insured banks, newest first: assets and deposits at failure, the FDIC's estimated loss to "
            "the Deposit Insurance Fund, and who took the bank over.", "table", "/x/bank_failures", [], "Banking", ["FDIC"], w=20, h=16, refetch=3600000,
            cols=[_col("failed", "Failed", "dateString", pinned="left"), _col("bank", "Bank", "text"), _col("location", "Location", "text"),

@@ -70,11 +70,13 @@ STORIES = [
 ]
 found = T.grouped([item(t, hours_ago=1 + i / 10) for i, (t, _) in enumerate(STORIES)] + [
     item("Economic calendar: GDP, inflation data, new-home sales"), item("5 stocks to buy now as rates fall"), item("A bakery in Leeds wins a prize"),
+    item("Bitcoin's four-year cycle faces a major test in 2027 as rate hikes, quantum concerns challenge institutional demand"), item("HashKey and HKUST Unveil 2027 Digital Asset Outlook Using 480 AI Agents"),
+    item("‘Jarring’ new forecast shows Social Security’s insolvency arriving even earlier"),
     item("SEC Charges Adviser With Fraud", feed="sec", tier=1, publisher="SEC"), item("Stocks fall as inflation climbs", hours_ago=30)], NOW, 24)
 for title, want in STORIES:
     where = [k for k, rows in found.items() if any(x["title"] == title for x in rows)]
     check(where == [want], f"{title!r}: {where} is not {want}")
-check(sum(map(len, found.values())) == len(STORIES), "a standing page, advice, an off-topic line, an enforcement notice and an old story are left out")
+check(sum(map(len, found.values())) == len(STORIES), "a standing page, advice, an off-topic line, an enforcement notice and an old story are left out; so are digital coins and public pensions, which are no theme here")
 check([T.window(dt.datetime(2026, 12, d, tzinfo=UTC)) for d in (18, 19, 20, 21, 22)] == [24, 24, 48, 72, 24], "Friday's news still stands on Sunday and Monday")
 
 with patch.object(news, "collect", return_value=([item(t, date=dt.datetime.now(UTC) - dt.timedelta(minutes=5)) for t, _ in STORIES], {"bloomberg"})):
