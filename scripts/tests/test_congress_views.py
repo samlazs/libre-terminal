@@ -52,7 +52,9 @@ for kind, text, want in (
         ("hr", "Two-thirds of the Members present having voted in the affirmative the bill is passed, the objections of the President to the contrary notwithstanding. Passed by the Yeas and Nays: 415 - 5", "Vetoed; the House voted to override it"),
         ("hres", "On motion to suspend the rules and agree to the resolution, as amended Agreed to by voice vote.", "Agreed to by the House"), ("hres", "On agreeing to the resolution, as amended Agreed to by voice vote.", "Agreed to by the House"),
         ("s", "Motion to proceed to consideration of measure agreed to in Senate by Voice Vote.", "Taken up by the Senate"), ("hres", "On motion to table the measure Agreed to by the Yeas and Nays: 214 - 213 (Roll no. 276).", "Set aside by the House"),
-        ("hr", "Rule H. Res. 954 passed House.", "Other step"),
+        ("hr", "Rule H. Res. 954 passed House.", "Waiting for a House vote"),
+        ("hr", "Rule H. Res. 1175 failed passage of House.", "Waiting for a House vote"),
+        ("hr", "Rules Committee Resolution H. Res. 1700 Reported to House. Rule provides for consideration of H.R. 11245 with 1 hour of general debate. Motion to recommit allowed.", "Waiting for a House vote"),
         ("hr", "Veto message received in Senate. Ordered held at the desk.", "Vetoed, sent back to Congress")):
     check(B.standing(kind, text)[1] == want, f"{kind}: '{text[:60]}' is '{want}' ({B.standing(kind, text)[1]})")
 

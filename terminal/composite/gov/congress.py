@@ -105,8 +105,8 @@ _RULES = (
     ("veto", r"vetoed|pocket veto", "Vetoed"),
     ("signed", r"signed by president", "Signed by the President"),
     ("president", r"presented to president", "At the White House"),
-    ("other", r"^rule h\.? ?res\.? ?\d+ passed", "Other step"),                    # the terms of the debate, not the bill
-    ("discharge", r"motion to (?:re)?commit\b", "A vote to send it back to committee"),
+    ("calendar", r"^rule h\.? ?res\.? ?\d+ (?:passed|failed)|^rules committee resolution", "Waiting for a House vote"),       # the terms of its debate, not the bill
+    ("discharge", r"^on motion to (?:re)?commit\b", "A vote to send it back to committee"),
     ("calendar", r"motion to proceed.*(?<!not )agreed to in senate", "Taken up by the Senate"),
     ("discharge", r"motion to discharge.*(?:rejected|not agreed|failed)", "A vote to take it out of committee failed"),
     ("blocked", r"motion to proceed.*(?:rejected|not agreed)|cloture.*not invoked|failed.*cloture", "Blocked in the Senate"),
