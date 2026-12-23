@@ -144,8 +144,9 @@ finally:
         setattr(C, n, f)
 
 # ---------------------------------------------------------------- valuation_bands (the newest close the bands were drawn to)
-saved_v = v.sec_figures, v._profile, C.history, v._yahoo, F.yahoo_currencies, C.comps
+saved_v = v.sec_figures, v._profile, C.history, v._yahoo, F.yahoo_currencies, C.comps, v._by_grid
 try:
+    v._by_grid = lambda *a, **k: None                      # the statements of the ratio grid would be asked of a data service that happens to run
     C.comps = lambda symbol, **_: {"results": []}          # no peers: the line of the company alone
     CLOSES = {}
     v._profile = lambda sym: {"industry": "Software", "currency": "USD" if "." not in sym else "EUR"}
@@ -165,7 +166,7 @@ try:
     check_as_of("valuation_bands", C.dispatch("valuation_bands", {"symbol": "SAP.DE", "measure": "pe"}), "2026-11-20", "SAP.DE (Yahoo statements, EUR): last close 2026-11-20")
     covered("valuation_bands", "eur", C.dispatch("valuation_bands", {"symbol": "SAP.DE", "measure": "pe"}))
 finally:
-    v.sec_figures, v._profile, C.history, v._yahoo, F.yahoo_currencies, C.comps = saved_v
+    v.sec_figures, v._profile, C.history, v._yahoo, F.yahoo_currencies, C.comps, v._by_grid = saved_v
 
 # ---------------------------------------------------------------- roic_dupont (the latest fiscal year end shown)
 
