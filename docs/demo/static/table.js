@@ -16,7 +16,10 @@
   T.fmtNum = function (v, def, abbrevMin) {
     if (typeof v !== "number" || !isFinite(v)) return String(v);
     def = def || {};
-    if (def.paren && v < 0) return "(" + T.fmtNum(-v, Object.assign({}, def, { paren: false, prefix: "", suffix: "" }), abbrevMin) + ")";   // accounting negatives
+    if (def.paren && v < 0) {                                  // accounting negatives
+      var bare = T.fmtNum(-v, Object.assign({}, def, { paren: false, prefix: "", suffix: "" }), abbrevMin);
+      return /[1-9]/.test(bare) ? "(" + bare + ")" : bare;
+    }
     var f = def.formatterFn, dp = def.decimalPlaces, out;
     if (f === "percent") out = nf(dp == null ? 2 : dp, dp == null ? 2 : dp, true).format(v) + "%";
     else if (f === "normalizedPercent") out = nf(dp == null ? 2 : dp, dp == null ? 2 : dp, true).format(v * 100) + "%";
@@ -36,6 +39,7 @@
       else if (a >= 0.01 || a === 0) out = nf(2, 4, true).format(v);
       else out = nf(2, 6, true).format(v);
     }
+    if (v < 0 && !/[1-9]/.test(out)) out = out.replace("-", "");             // rounds to zero: 0.0, not -0.0
     return (def.prefix || "") + out + (def.suffix || "");
   };
 
@@ -211,8 +215,15 @@
   var ID_HIDE = /(^|_)(id|cik|cusip|isin|figi|lei|uuid|guid|key|url|link|hash|timezone|orderbook_id|sequence_number|mic_code|upi_fisn|unique_product_identifier)$/i;
   var EXPIRY = /(^|_)(expiration|expiry|expiration_date|maturity|maturity_date|delivery|settlement_date|contract_month)$/i;
   var DATEISH = /(date|timestamp)$|(^|_)(period|period_ending|time|month|quarter)$/i;
-  /** The columns a list shows by default: preset (user pick, card, endpoint), else a generic choice without clutter. */
+  /** The columns a list shows by default. The ticker the card is about (opts.subject, in its title) is not repeated on every row. */
   function defaultColumns(baseCols, rows, opts, spec) {
+    var out = chosenColumns(baseCols, rows, opts, spec), subject = String(opts.subject || "").toUpperCase();
+    if (!subject || opts.cols && opts.cols.length || out.length < 3 || rows.length === 1 && out.length >= 6) return out;       // a single wide row is shown as a record
+    if (!rows.every(function (r) { return !r || r.symbol == null || String(r.symbol).toUpperCase() === subject; })) return out;
+    return out.filter(function (c) { return c.field !== "symbol"; });
+  }
+  /** Preset (user pick, card, endpoint), else a generic choice without clutter. */
+  function chosenColumns(baseCols, rows, opts, spec) {
     var avail = baseCols.filter(function (c) { return !c.hide; });
     if (!avail.length) avail = baseCols;
     var by = {}; baseCols.forEach(function (c) { by[c.field] = c; });
@@ -230,8 +241,9 @@
     // Richmond Fed's 4 adjustment x horizon rows per date is always the same pair)
     var step = Math.max(1, Math.ceil(rows.length / 200)), scan = rows.filter(function (r, k) { return k < 200 || k % step === 0; });
     var numeric = function (c) { return scan.some(function (r) { return r && typeof r[c.field] === "number"; }); };
+    // a line number is a key too (SEC as-filed statements: order, label, unit; the periods are undeclared)
     // declared keys only (Richmond Fed: date, adjustment, horizon; USDA vegetables: year, commodity, end use) while the numbers come in undeclared columns: open on the data (beside a year one figure is enough: USDA world production)
-    var keysOnly = !declared.some(function (c) { return c.field !== "year" && numeric(c); }) && avail.filter(function (c) { return !c.fromDef && numeric(c); }).length >= (by.year && by.year.fromDef ? 1 : 2);
+    var keysOnly = !declared.some(function (c) { return !/^(year|order)$/.test(c.field) && numeric(c); }) && avail.filter(function (c) { return !c.fromDef && numeric(c); }).length >= (by.year && by.year.fromDef ? 1 : 2);
     var pool = declared.length >= 3 && declaredData.length >= 2 && !keysOnly ? declared : avail;
     pool = pool.filter(function (c, i) {
       var isClick = c.def && c.def.renderFn === "cellOnClick";
@@ -415,6 +427,9 @@
   T.rowUnits = function (r) {
     if (r && typeof r === "object" && r.unit_multiplier === 100 && typeof r.value === "number" && /percent|%/i.test(String(r.unit || "")))
       return Object.assign({}, r, { _fmt: Object.assign({}, r._fmt, { value: { formatterFn: "normalizedPercent", decimalPlaces: 2 } }) });
+    // Yahoo's insider purchases: "% Buy Shares" is a fraction of the shares held, in the column that counts shares above it
+    if (r && typeof r === "object" && typeof r.shares === "number" && /^% /.test(String(r.category || "")))
+      return Object.assign({}, r, { _fmt: Object.assign({}, r._fmt, { shares: { formatterFn: "normalizedPercent", decimalPlaces: 1 } }) });
     return r;
   };
 
@@ -843,13 +858,14 @@
       if (typeof v === "number" && def.renderFn === "cellOnClick") v = String(v);
       if (typeof v === "number") {
         cls += " n";
-        td.textContent = (def.signed && v > 0 ? "+" : "") + T.fmtNum(v, def, view.transposed ? 1e6 : 1e9);
-        if (def.paren && v < 0) cls += " neg";                  // statements: (1,234) in red
+        var num = T.fmtNum(v, def, view.transposed ? 1e6 : 1e9), flat = !/[1-9]/.test(num);     // shown as zero: neither up nor down
+        td.textContent = (def.signed && v > 0 ? "+" : "") + num;
+        if (def.paren && v < 0 && !flat) cls += " neg";         // statements: (1,234) in red
         var ftip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
         td.title = ftip ? td.textContent + " — " + ftip : String(v);
         if (ftip) cls += " has-tip";
         var rf = def.renderFn;
-        if (rf === "greenRed" || (Array.isArray(rf) && rf.indexOf("greenRed") >= 0)) cls += v > 0 ? " pos" : v < 0 ? " neg" : "";
+        if (rf === "greenRed" || (Array.isArray(rf) && rf.indexOf("greenRed") >= 0)) cls += flat ? "" : v > 0 ? " pos" : v < 0 ? " neg" : "";
         // a figure coloured by another field of its row ({field, classes}): an earnings figure green / red as the source rates it
         if (rf === "textClass" && def.renderFnParams && def.renderFnParams.field && def.renderFnParams.classes && !c.perRow) {
           var nKey = String(row[def.renderFnParams.field]);
@@ -1301,7 +1317,7 @@
     var cols = tv.cols.filter(function (c) { return !c.hide; });
     var bar = el("div", { class: "chart-cfg" });
     var plot = el("div", { class: "plot" });
-    var note = el("span", { class: "muted small" });
+    var note = el("span", { class: "muted small" }), open = !cfg.ys.length;
     host.appendChild(bar); host.appendChild(plot);
 
     function sel(label, value, options, fn) {
@@ -1309,8 +1325,17 @@
       options.forEach(function (o) { var op = el("option", { value: o[0] }, o[1]); if (o[0] === value) op.selected = true; s.appendChild(op); });
       bar.appendChild(el("label", null, label)); bar.appendChild(s);
     }
+    /** What is drawn, in one line; a press opens the choices. */
+    function fold() {
+      function name(f) { var c = cols.filter(function (x) { return x.field === f; })[0]; return c ? c.name : f; }
+      var said = cfg.ys.map(name).join(", ") + (cfg.x ? " by " + name(cfg.x) : "") + (cfg.split ? ", split by " + name(cfg.split) : "");
+      return el("button", { type: "button", class: "chart-cfg-fold", "aria-expanded": String(open), title: "Choose the columns, the split and the type of the chart",
+        onclick: function () { open = !open; build(); draw(); } }, (open ? "▾ " : "▸ ") + (open ? "Chart" : said));
+    }
     function build() {
       bar.textContent = "";
+      bar.appendChild(fold());
+      if (!open) { bar.appendChild(note); return; }
       sel("X", cfg.x, [["", "(row)"]].concat(cols.map(function (c) { return [c.field, c.name]; })), function (v) { cfg.x = v; changed(); });
       var numOpts = cols.filter(function (c) { return c.type === "number"; }).map(function (c) { return { value: c.field, label: c.name }; });
       bar.appendChild(el("label", null, "Y"));
@@ -1351,7 +1376,7 @@
         series.forEach(function (s) { if ((s.yaxis === "y2") === (i === 1)) s.y.forEach(function (v) { if (typeof v === "number" && isFinite(v)) peak = Math.max(peak, Math.abs(v)); }); });
         var ax = i ? (layout.yaxis2 = Object.assign({}, layout.yaxis, { overlaying: "y", side: "right", showgrid: false, zeroline: false })) : layout.yaxis;
         if (u === "%") { ax.tickformat = ",.2f"; ax.ticksuffix = "%"; }
-        else { ax.tickformat = peak >= 1e5 ? "~s" : peak >= 100 ? ",.0f" : ""; if (u) ax.ticksuffix = " " + u; }
+        else { ax.tickformat = peak >= 100 && peak < 1e5 ? ",.0f" : ""; ax.exponentformat = "B"; if (u) ax.ticksuffix = " " + u; }
       });
       // a numeric x (tenor in years, unemployment rate) keeps its spacing; text x is a category in row order
       if (xc && xc.type !== "date") {

@@ -5448,6 +5448,27 @@ window.__fcPromise = (async function (T) {
       "cleanup: drawer closed, saved blocks hidden elsewhere");
   })();
 
+  // figures that round to zero carry no sign or colour; percent rows, as-filed periods and the ticker column of a table
+  (function () {
+    ok(T.fmtNum(-0.0234, { decimalPlaces: 1, suffix: " pp" }) === "0.0 pp" && T.fmtNum(-0.06, { decimalPlaces: 1 }) === "-0.1" && T.fmtNum(-0.00001, { formatterFn: "normalizedPercent" }) === "0.00%" &&
+      T.fmtNum(-0.4, { paren: true, decimalPlaces: 0 }) === "0" && T.fmtNum(-3, { paren: true, decimalPlaces: 0 }) === "(3)" && T.fmtNum(-10, { decimalPlaces: 0 }) === "-10", "a figure that rounds to zero has no minus sign");
+    function table(rows, defs, opts) { var h = document.createElement("div"); T.table(h, Object.assign({ data: rows, colDefs: defs }, opts)); return h; }
+    function heads(h) { return [].map.call(h.querySelectorAll("th"), function (t) { return t.textContent.trim().replace(/[▲▼\s]+$/, ""); }); }
+    var pp = table([{ a: "x", d: -0.0002 }, { a: "y", d: -0.02 }], [{ field: "a", cellDataType: "text" }, { field: "d", cellDataType: "number", formatterFn: "normalizedPercent", decimalPlaces: 1, renderFn: "greenRed" }], { curated: true });
+    var cells = pp.querySelectorAll("tbody td.n");
+    ok(cells[0].textContent === "0.0%" && !/neg|pos/.test(cells[0].className) && cells[1].textContent === "-2.0%" && /neg/.test(cells[1].className), "0.0% is neither red nor green");
+    var insiders = T.rowUnits({ category: "% Buy Shares", shares: 0.003 });
+    ok(insiders._fmt && T.fmtNum(insiders.shares, insiders._fmt.shares) === "0.3%" && !T.rowUnits({ category: "Purchases", shares: 5 })._fmt, "a '% ...' row of insider purchases is a percent, the share counts stay counts");
+    var P = "2026-09-26 -- 12 Months Ended", Q = "2025-09-27 -- 12 Months Ended", filed = [1, 2, 3, 4, 5].map(function (i) { var r = { order: i, label: "Line " + i, unit: "USD" }; r[P] = i * 1e9; r[Q] = i * 9e8; return r; });
+    var shown = heads(table(filed, [{ field: "order", cellDataType: "number" }, { field: "label", cellDataType: "text" }, { field: "unit", cellDataType: "text" }], {}));
+    ok(shown.length === 5 && shown.some(function (s) { return /2026-09-26/.test(s); }) && shown.some(function (s) { return /2025-09-27/.test(s); }), "an as-filed statement opens with its periods (" + shown.join(" | ") + ")");
+    var own = [1, 2, 3, 4].map(function (i) { return { symbol: "AAPL", holder: "H" + i, pct: i, value: i * 2 }; });
+    var defs = [{ field: "symbol", headerName: "Symbol", cellDataType: "text", renderFn: "cellOnClick" }, { field: "holder", headerName: "Holder", cellDataType: "text" }, { field: "pct", headerName: "Pct", cellDataType: "number" }, { field: "value", headerName: "Value", cellDataType: "number" }];
+    ok(heads(table(own, defs, { subject: "aapl" })).indexOf("Symbol") < 0 && heads(table(own, defs, {})).indexOf("Symbol") >= 0 &&
+      heads(table(own.concat([{ symbol: "MSFT", holder: "H", pct: 1, value: 1 }]), defs, { subject: "AAPL" })).indexOf("Symbol") >= 0 &&
+      heads(table(own, defs, { subject: "AAPL", cols: ["symbol", "holder", "pct"] })).indexOf("Symbol") >= 0, "the ticker in the card's title is not repeated on every row, unless picked or with other tickers");
+  })();
+
   // the top bar fits its own width with every control reachable (2560, 1920, 1440 and 1024 px windows beside the sidebar)
   (function () {
     var bar = document.getElementById("topbar"), back = document.getElementById("session-back"), stop = document.getElementById("btn-stop");

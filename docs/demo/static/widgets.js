@@ -1178,7 +1178,7 @@
     }
     function control(p, v) {
       var label = p.label || pretty(p.paramName);
-      var wrap = el("div", { class: "p" + (p.optional === false ? " req" : ""), title: p.description || label });
+      var wrap = el("div", { class: "p" + (p.optional === false ? " req" : ""), "data-param": p.paramName, title: p.description || label });
       var lab = el("label", null, label);
       var c;
       if (p.type === "tabs" && p.options) {
@@ -1322,6 +1322,8 @@
       var vis = def.params.filter(function (p) { return (p.show !== false && p.paramName) || p === fileParam; });
       // grouped params are driven from the top bar; keep them out of the card unless required & empty
       vis = vis.filter(function (p) { return !ctx.groupOf(item, p.paramName) && stripParams().indexOf(p.paramName) < 0; });
+      // a choice that only works with another one (the monitor's feeds) shows with it
+      vis = vis.filter(function (p) { return !p.when || Object.keys(p.when).every(function (k) { return String(cur[k]) === String(p.when[k]); }); });
       var shown = showAllParams ? vis : vis.slice(0, MAX_INLINE_PARAMS);
       shown.forEach(function (p) {
         var c = control(p === fileParam ? Object.assign({ label: "Document" }, p) : p, cur[p.paramName]);
@@ -1704,7 +1706,7 @@
         data = balance;
       }
       tv = T.table(body, {
-        narrow: slimTier,
+        narrow: slimTier, subject: ctx.groupOf(item, "symbol") ? eff().symbol : null,
         onNoUpcoming: function (last) { noUpcoming = "No upcoming date in the source: the latest it lists is " + last + " (not updated since)"; },
         data: data, colDefs: pick(def, "data.table.columnsDefs"), dense: ctx.backend.id === "x", sort: item.sort, since: item.since,
         spec: T.colSpec ? T.colSpec(def.widgetId) : null, itemCols: item.cols, cols: ctx.colsel ? ctx.colsel(item) : null,

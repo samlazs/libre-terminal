@@ -73,6 +73,11 @@ def _pct(field, name, tip, heat=True):
     return _col(field, name, tip=tip, formatterFn="normalizedPercent", renderFn="heat" if heat else "greenRed")
 
 
+def _lvl(field, name, tip):
+    """A level in percent (a margin, a yield): no colour, green would only say it is above zero."""
+    return _col(field, name, tip=tip, formatterFn="normalizedPercent")
+
+
 def _bp(field, name, tip, tenths=False):
     return _col(field, name, tip=tip, suffix=" bp", renderFn="greenRed", **({"decimalPlaces": 1} if tenths else {"formatterFn": "int"}))
 
@@ -159,15 +164,15 @@ def widgets():
         _col("ev_ebitda", "EV/EBITDA", tip="Enterprise value over trailing EBITDA.", **mult),
         _col("ev_sales", "EV/Sales", tip="Enterprise value over trailing revenue.", **mult),
         _col("pb", "P/B", tip="Price over book value.", **mult),
-        _pct("gross_margin", "Gross m.", "Gross margin, trailing 12 months.", heat=False),
-        _pct("ebitda_margin", "EBITDA m.", "EBITDA margin, trailing 12 months.", heat=False),
-        _pct("op_margin", "Op. m.", "Operating margin, trailing 12 months.", heat=False),
-        _pct("net_margin", "Net m.", "Net profit margin, trailing 12 months.", heat=False),
+        _lvl("gross_margin", "Gross m.", "Gross margin, trailing 12 months."),
+        _lvl("ebitda_margin", "EBITDA m.", "EBITDA margin, trailing 12 months."),
+        _lvl("op_margin", "Op. m.", "Operating margin, trailing 12 months."),
+        _lvl("net_margin", "Net m.", "Net profit margin, trailing 12 months."),
         _pct("rev_growth", "Rev. growth", "Revenue growth, latest quarter against a year earlier.", heat=False),
         _pct("eps_growth", "EPS growth", "Earnings growth, latest quarter against a year earlier.", heat=False),
-        _pct("roe", "ROE", "Return on equity, trailing 12 months.", heat=False),
+        _lvl("roe", "ROE", "Return on equity, trailing 12 months."),
         _col("nd_ebitda", "ND/EBITDA", tip="Net debt over EBITDA, derived from Yahoo's enterprise value: (EV - market cap) / EBITDA. Negative = net cash.", **mult),
-        _pct("div_yield", "Div. yield", "Dividend yield.", heat=False),
+        _lvl("div_yield", "Div. yield", "Dividend yield."),
         _col("beta", "Beta", tip="Beta against the local market (Yahoo).", decimalPlaces=2),
         _pct("ret_1y", "1Y return", "Price return over the last twelve months.", heat=False),
         _col("currency", "Ccy", "text", "Trading currency.", hide=True), _col("note", "Note", "text"),
@@ -529,8 +534,9 @@ def widgets():
                "data, credit, technology, energy, geopolitics), or a commodity, currency pair or coin.", options=news.SUBJECT_OPTIONS),
             _p("mode", "View", "top", "Top: ranked, most material first. Monitor: newest first, every curated feed.", typ="tabs",
                options=[{"label": "Top", "value": "top"}, {"label": "Monitor", "value": "monitor"}]),
-            _p("feeds", "Feeds (monitor)", "all", "Which feeds the monitor reads. Any choice but 'All' reads those feeds alone, without Google News or Yahoo.", options=news.FEED_OPTIONS),
-            _p("hours", "Window (hours)", "", "How far back: 48 h for Top, 24 h for the monitor (7 days for official releases) unless set."),
+            _p("feeds", "Feeds (monitor)", "all", "Which feeds the monitor reads. Any choice but 'All' reads those feeds alone, without Google News or Yahoo.", options=news.FEED_OPTIONS,
+               when={"mode": "monitor"}),
+            _p("hours", "Hours", "", "How far back: 48 h for Top, 24 h for the monitor (7 days for official releases) unless set."),
             {"paramName": "symbol", "value": "", "show": False}, {"paramName": "country", "value": "", "show": False},
             {"paramName": "listing", "value": "", "show": False}],
            "News", ["Terminal news"], w=20, h=16, refetch=300000, dynamicSource=True,
