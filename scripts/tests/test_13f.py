@@ -352,7 +352,7 @@ def test_holders():
     one = rows["MANAGER 1"]
     check([r["holder"] for r in out["results"]][:3] == ["MANAGER 3", "MANAGER 2", "MANAGER 1"], f"largest first ({list(rows)})")
     check((one["shares"], one["shares_prev"], one["change"], one["status"]) == (150, 800, -650, "Trimmed") and near(one["change_pct"], -0.8125), f"June in shares of after the split ({one})")
-    check(near(one["pct_out"], 0.15) and near(one["value_mn"], 0.0015) and one["cik"].lstrip("0") == "1", f"150 of 1,000 shares, 1,500 USD ({one})")
+    check(near(one["pct_out"], 0.15) and one["value_usd"] == 1500 and one["cik"].lstrip("0") == "1", f"150 of 1,000 shares, 1,500 USD ({one})")
     check(all(rows[m]["status"] == "New filer" and rows[m]["change"] is None and rows[m]["shares_prev"] is None for m in ("MANAGER 2", "MANAGER 3")), "no report in June: no purchase is read from it")
     reset()
     with sec(sets={"01sep2026-30nov2026": SEP2, "01jun2026-31aug2026": JUN2}):

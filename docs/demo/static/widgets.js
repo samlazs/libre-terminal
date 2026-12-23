@@ -1439,6 +1439,10 @@
     function noData() {
       if (def.widgetId === "economy_shipping_port_info_imf_obb") return "IMF PortWatch returned no port records. Check country or continent and retry. Empty coverage does not mean zero traffic.";
       if (def.widgetId === "imf_portwatch_disruption_sankey_imf_obb") return "No spillover edges for event " + eff().event_id + ".";
+      if (ctx.backend.id === "x" && lastJson && Array.isArray(lastJson.results) && !lastJson.results.length) {     // the view says why it is empty
+        if (/^No /.test(lastJson.as_of_na || "")) return lastJson.as_of_na;
+        if (Array.isArray(lastJson.notes) && typeof lastJson.notes[0] === "string") return lastJson.notes[0];
+      }
       var pn = T.providerName(def);
       return (pn ? pn + " returned no data" : "No data returned") + " for these settings.";
     }

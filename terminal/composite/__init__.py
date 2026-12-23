@@ -540,7 +540,7 @@ _contract.COLUMNS["holders_13f"] = {
 
 _contract.COLUMNS["top_holders"] = _contract.COLUMNS["holder_moves"] = {
     "shares": ("count", "at the quarter end, restated for later splits; 0 for a position sold out"), "shares_prev": ("count", "the quarter before, restated for splits"),
-    "pct_out": ("fraction", "of the shares outstanding now"), "value_mn": ("usd", "millions, shares x the managers' median price at the quarter end"),
+    "pct_out": ("fraction", "of the shares outstanding now"), "value_usd": ("usd", "shares x the managers' median price at the quarter end"),
     "change": ("count", "shares against the quarter before; blank when the manager has no report on one side"), "change_pct": ("fraction", "blank for a new or closed position"),
 }
 

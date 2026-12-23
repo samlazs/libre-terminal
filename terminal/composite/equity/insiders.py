@@ -92,6 +92,11 @@ def _is_common(title):
     return not re.search(r"(?i)\b(unit|preferred|warrant|note|option|right)s?\b", title or "")
 
 
+def _through(nature):
+    """Through whom shares are held, without a pointer to a footnote that is not shown here."""
+    return re.sub(r"(?i)[\s(\[,;.:-]*\b(please\s+)?(see|refer to)\b.*\b(foot)?(note|explanation|remark)s?\b.*$|^\W*(foot)?notes?\b.*$", "", nature or "").strip() or "Indirect"
+
+
 def _kind(line, planned):
     base = CODES.get(line["code"], "Other")
     if line["code"] in ("P", "S"):
@@ -152,7 +157,7 @@ def trades_of(docs, factor=lambda day: 1.0, closes=None, other_class=lambda titl
             trade = lots[0]["code"] in ("P", "S")
             row = {"trade_date": day, "filing_date": doc["filed"], "insider": own, "role": who["role"] or None, "kind": kind, "shares": -shares if out else shares, "price": price,
                    "value_usd": (-value if out else value) if value is not None and trade else None, "held_after": lots[-1]["post"] * f if lots[-1]["post"] is not None else None,
-                   "held_as": "Direct" if held_as == "D" else nature or "Indirect", "security": security or None, "note": next((x["note"] for x in lots if x["note"]), None),
+                   "held_as": "Direct" if held_as == "D" else _through(nature), "security": security or None, "note": next((x["note"] for x in lots if x["note"]), None),
                    "document_url": sec_events.filing_url(doc["cik"], doc["acc"]), "owner_cik": who["cik"], "inside": who["inside"]}
             after = row["held_after"]
             before = after - row["shares"] if after is not None else None
@@ -269,13 +274,14 @@ def is_trade(row):
 
 
 def totals(d, days):
-    """Value of the trades of the last days: {"bought", "sold", "net", "planned", "taxes", "buyers", "sellers", "holders_net"}; by choice unless named otherwise."""
+    """Value of the trades of the last days: {"bought", "sold", "net", "planned", "planned_bought", "taxes", "buyers", "sellers", "holders_net"}; by choice unless named otherwise."""
     since = (dt.date.fromisoformat(d["today"]) - dt.timedelta(days=days)).isoformat()
     rows = [r for r in d["rows"] if (r["trade_date"] or r["filing_date"]) >= since and is_trade(r)]
     own = [r for r in rows if by_choice(r)]
     add = lambda rs: sum(r["value_usd"] or 0 for r in rs)  # noqa: E731
     return {"since": since, "bought": add(r for r in own if r["shares"] > 0), "sold": -add(r for r in own if r["shares"] < 0), "net": add(own),
-            "planned": -add(r for r in rows if planned(r) and r["shares"] < 0), "taxes": -add(r for r in rows if r["kind"].endswith(FOR_TAXES)),
+            "planned": -add(r for r in rows if planned(r) and r["shares"] < 0), "planned_bought": add(r for r in rows if planned(r) and r["shares"] > 0),
+            "taxes": -add(r for r in rows if r["kind"].endswith(FOR_TAXES)),
             "buyers": len({r["owner_cik"] for r in own if r["shares"] > 0}), "sellers": len({r["owner_cik"] for r in own if r["shares"] < 0}),
             "holders_net": add(r for r in own if not r["inside"]), "trades": len(own)}
 
@@ -381,6 +387,6 @@ def insider_flow(symbol="AAPL", **_):
     if closes:
         data.append({"type": "scatter", "mode": "lines", "name": "Share price (right)", "x": [day for day, _ in closes], "y": [c for _, c in closes], "yaxis": "y2",
                      "line": {"color": C.INK["text2"], "width": 1.2}, "hovertemplate": "%{y:,.2f}<extra>Close</extra>"})
-        layout["yaxis2"] = {"overlaying": "y", "side": "right", "showgrid": False, "zeroline": False, "automargin": True, "rangemode": "normal"}
+        layout["yaxis2"] = {"overlaying": "y", "side": "right", "showgrid": False, "zeroline": False, "automargin": True, "rangemode": "nonnegative"}
     out = _answer(d, rows[::-1], sym)
     return dict(out, data=data, layout=layout)

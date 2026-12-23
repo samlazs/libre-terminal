@@ -1384,7 +1384,7 @@ def _form_13f():
                  _col("change_pct", "Change %", tip="Blank for a new or closed position.", renderFn="greenRed", decimalPlaces=1, **pct),
                  _col("status", "Move", "text", "Added, Trimmed, Unchanged, New or Sold out in the quarter. New filer, No report: no list of its own on one side, so nothing is read from it.",
                       renderFn="textClass", renderFnParams={"classes": {"New": "pos", "Added": "pos", "Trimmed": "neg", "Sold out": "neg", "New filer": "imp-low", "No report": "imp-low", "Unchanged": "imp-low"}}),
-                 _col("value_mn", "Value", tip="Shares x the managers' median price at the quarter end, USD millions.", **mn),
+                 _col("value_usd", "Value", tip="Shares x the managers' median price at the quarter end, USD.", prefix="$", unit="USD"),
                  _col("shares_prev", "Quarter before", tip="Shares a quarter earlier, restated for splits.", formatterFn="int", unit="count", hide=True),
                  _col("cik", "CIK", "text", "The manager's number at the SEC.", hide=True)]),
         _w("x_holder_moves", "Who bought and sold most (Form 13F)", "The eight largest increases and the eight largest decreases among the managers' reported shares over the latest quarter. "

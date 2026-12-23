@@ -126,6 +126,9 @@ def test_trades():
     d = rows["DIRECTOR DAN", "2026-10-20", "Sale"]
     check(d["value_usd"] is None and any("DIRECTOR DAN on 2026-10-20" in n for n in out["notes"]), f"a price 100 times the market's: no value, with a note ({out['notes']})")
     check(sum(r["trade_date"] == "2026-10-05" for r in out["results"]) == 1 and any("counted once" in n for n in out["notes"]), "one trade reported by the fund and by its manager")
+    through = {"By Trust": "By Trust", "Please see footnotes": "Indirect", "See Footnote (1)": "Indirect", "By LLC (see footnote 2)": "By LLC", "Footnote 3": "Indirect", "": "Indirect",
+               "By Seeley Family Trust": "By Seeley Family Trust"}
+    check({k: insiders._through(k) for k in through} == through, f"held through whom, without a pointer to a footnote ({[insiders._through(k) for k in through]})")
     kinds = lambda show, **more: sorted(r["kind"] for r in ask("insider_trades", symbol="TST", show=show, **more)[0]["results"])  # noqa: E731
     check(kinds("choice") == ["Purchase", "Purchase", "Sale", "Sale", "Sale"] and kinds("planned") == ["Sale (10b5-1 plan)"], f"by choice, planned ({kinds('choice')})")
     check(kinds("routine") == ["Exercise or vesting", "Gift", "Withheld for taxes"], f"routine ({kinds('routine')})")
@@ -197,9 +200,17 @@ def test_summary():
         own, moves, ins, act = (t[k] for k in (ownership.OWNS, ownership.MOVES, ownership.INSIDE, ownership.STAKES))
         check(own["value"] == "6.0%" and "Sep 30, 2026" in own["as_of"] and "Insiders hold 1.23% (Yahoo Finance)" in own["lines"], f"600 of 10,000 shares ({own})")
         check(moves["value"] == "Adding" and moves["label"].startswith("+20.0%") and any("GONE LP" in x and "not counted as a sale" in x for x in moves["lines"]), f"the direction leaves out a manager without a report ({moves})")
-        check(ins["value"] == "Net buying" and ins["label"].startswith("+$375 k") and any("Sold under 10b5-1 plans in 12 months: $98 k" in x for x in ins["lines"]) and any("CHIEF ANN sold 1,500" in x and "15.0% of that holding" in x for x in ins["lines"]), f"insiders ({ins})")
+        check(ins["value"] == "Net buying" and ins["label"].startswith("+$375 k") and any("Under 10b5-1 plans in 12 months: $98 k sold" == x for x in ins["lines"]) and any("CHIEF ANN sold 1,500" in x and "15.0% of that holding" in x for x in ins["lines"]), f"insiders ({ins})")
         check(act["value"] == "1 holder on 13D" and act["lines"][0] == "13D: ACTIVE LP 9.1% (2026-11)" and "On 13D until it fell under 5%: LEFT LP 3.0% (2026-11)" in act["lines"], f"a stake under 5% is no stake, and is named as gone ({act})")
         check(len(out["results"]) == 4 and "Net buying" in out["content"] and out["as_of"] == "2026-12-11", "the same as rows and as text")
+
+        load, insiders.load = insiders.load, lambda sym: {**load(sym), "rows": [dict(r, kind="Purchase (10b5-1 plan)", shares=10, value_usd=59_367) for r in load(sym)["rows"][:1]]}
+        try:
+            C._cache.clear()
+            ins = next(x for x in ask("ownership", symbol="TST")[0]["tiles"] if x["question"] == ownership.INSIDE)
+        finally:
+            insiders.load = load
+        check(ins["lines"][1] == "Under 10b5-1 plans in 12 months: $59 k bought" and ins["value"] == "No trade by choice", f"a purchase under a plan is named ({ins})")
 
         def broken(sym):
             raise C.CompositeError("busy", kind="timeout")

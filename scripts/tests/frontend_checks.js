@@ -5519,6 +5519,7 @@ window.__fcPromise = (async function (T) {
       if (/\/x\/(ownership|insider_|top_holders|filer_13f)/.test(s)) asked.push(s);
       if (/\/x\/ownership/.test(s)) return answer({ content: "text", results: [], sources: [], tiles: [{ question: "Who owns it?", value: "70%", label: "of the shares", lines: ["<b>Largest</b>"], as_of: "Sep 30", tone: "flat", card: "x_insider_trades" },
         { question: "Insiders?", value: "Net selling", label: "", lines: [], as_of: "", tone: "down", card: null }] });
+      if (/insider_trades.*MSFT/.test(s)) return answer({ results: [], sources: [], as_of_na: "No insider filing about MSFT since 2025." });
       if (/\/x\/(insider_|top_holders|filer_13f)/.test(s)) return answer({ results: [{ holder: "BIG FUND", cik: "0000000042", insider: "DOE JANE", owner_cik: "0000000007" }], sources: [], as_of: "2026-09-30" });
       return origFetch(u, opts);
     };
@@ -5551,6 +5552,7 @@ window.__fcPromise = (async function (T) {
       ok(card("x_insider_trades").effParams().insider === "0000000007", "a click on an insider shows that person's transactions");
       T.setGroup(T.S.cur.groups[0], "MSFT");
       ok(!card("x_insider_trades").effParams().insider, "another company: everyone again");
+      ok(await wait(function () { return /No insider filing about MSFT/.test(card("x_insider_trades").node.textContent); }), "an empty view says why, in its own words");
       T.S.state.dashboards["d:eq-screen"] = { id: "d:eq-screen", name: "Screener", description: "", source: "user", groups: [], tabs: [{ id: "lookup-reference", name: "Lookup", items: [Object.assign(item("f", "x_filer_13f", 0, 0, 40, 12), { groups: [] })] }] };
       T.broadcast(card("x_top_holders").item, "manager_cik", "0000000042", { holder: "BIG FUND" });
       var book = card("x_filer_13f");

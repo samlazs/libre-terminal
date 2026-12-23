@@ -76,10 +76,10 @@ def _moves(d):
     chg = d["change"]
     up, down = holdings_13f._moved(d["rows"], True)[:1], holdings_13f._moved(d["rows"], False)[:1]
     word = None if chg is None else "Little changed" if abs(chg) < 0.005 else "Adding" if chg > 0 else "Cutting"
-    gone = holdings_13f._gone_note(d)
+    gone = holdings_13f._gone_note(d, short=True)
     return _tile(MOVES, word or "No earlier quarter", f"{100 * chg:+.1f}% in shares held, {_quarter(d['period'])}" if chg is not None else "to compare with",
                  [f"{n['Added']:,} managers added, {n['Trimmed']:,} trimmed; {n['New']:,} new, {n['Sold out']:,} sold out",
-                  f"Bought most: {_short(up[0]['holder'])}, +{_count(up[0]['change'])} shares" if up else None, f"Sold most: {_short(down[0]['holder'])}, -{_count(down[0]['change'])} shares" if down else None, gone.strip() or None],
+                  f"Bought most: {_short(up[0]['holder'])}, +{_count(up[0]['change'])} shares" if up else None, f"Sold most: {_short(down[0]['holder'])}, -{_count(down[0]['change'])} shares" if down else None, gone or None],
                  f"{_day(d['prev'])} to {_day(d['period'])}", "flat" if chg is None or abs(chg) < 0.005 else "up" if chg > 0 else "down", "x_holder_moves")
 
 
@@ -100,7 +100,8 @@ def _inside(d):
     big = y["holders_net"]
     return _tile(INSIDE, _verb(q["net"]) if q["trades"] else "No trade by choice", (f"{_money(q['net'])} by choice in 3 months" if q["trades"] else "in 3 months"),
                  [f"12 months: {_money(y['net'])} by choice ({_plural(y['buyers'], 'buyer')}, {_plural(y['sellers'], 'seller')})" if y["trades"] else "12 months: no trade by choice",
-                  f"Sold under 10b5-1 plans in 12 months: {_money(y['planned'])[1:]}" if y["planned"] else "No sale under a 10b5-1 plan in 12 months",
+                  "Under 10b5-1 plans in 12 months: " + " and ".join(f"{_money(y[k])[1:]} {what}" for k, what in (("planned", "sold"), ("planned_bought", "bought")) if y[k])
+                  if y["planned"] or y["planned_bought"] else "No trade under a 10b5-1 plan in 12 months",
                   f"Of the 12 months, {_money(big)} by 10% holders" if big else None, done], f"filings to {_day(d['filed'])}",
                  "up" if q["net"] > 0 else "down" if q["net"] < 0 else "flat", "x_insider_people")
 

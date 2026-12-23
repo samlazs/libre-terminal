@@ -939,7 +939,7 @@ def _sides(sym):
         else:
             status = "Sold out" if cik in filers[0] else "No report"
         known = status not in ("New filer", "No report")     # another entity of the same group can report the position now, or did before
-        rows.append({"holder": (a or b)[0], "status": status, "shares": n0, "pct_out": n0 / out if out else None, "value_mn": n0 * price / 1e6 if price else None,
+        rows.append({"holder": (a or b)[0], "status": status, "shares": n0, "pct_out": n0 / out if out else None, "value_usd": round(n0 * price) if price else None,
                      "shares_prev": n1 if b or known else None, "change": n0 - n1 if known else None, "change_pct": n0 / n1 - 1 if a and b and n1 else None, "cik": cik})
     rows.sort(key=lambda r: -r["shares"])
     both = [r for r in rows if r["change"] is not None]
@@ -967,11 +967,13 @@ def _moves_note(d):
     return text + _gone_note(d)
 
 
-def _gone_note(d):
+def _gone_note(d, short=False):
     """Names a large holder without a report now, when it alone moves the total by a quarter of a percent or more."""
     big = [r for r in d["gone"] if d["shares_prev"] and r["shares_prev"] / d["shares_prev"] >= 0.0025]
     if not big:
         return ""
+    if short:
+        return f"{big[0]['holder']} ({big[0]['shares_prev'] / 1e6:,.1f} mn before) reports no position now: not counted as a sale"
     return f" {big[0]['holder']} ({big[0]['shares_prev'] / 1e6:,.1f} mn shares the quarter before) now reports no position in any stock: not counted as a sale."
 
 
