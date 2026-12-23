@@ -4624,6 +4624,83 @@ window.__fcPromise = (async function (T) {
     ok(!plain.querySelector(".stmt-meta"), "statements that declare no standard show no badge");
   })();
 
+  // ---- financial ratios (/x/ratios): the grid, its trends, the history under a row, the forward multiples
+  (function () {
+    ok(T.statementKind({ endpoint: "/x/ratios", widgetId: "x_ratios", params: [] }) === "ratios", "/x/ratios draws as the ratio grid");
+    function metric(key, section, label, unit) { return { key: key, section: section, label: label, unit: unit, formula: label + " worked out" }; }
+    function row(period, end, o) { return Object.assign({ period: period, period_ending: end, nm: [], price_date: end, close: 50, price_currency: "USD", figures_to: "2025-09-30" }, o); }
+    var answer = { currency: "EUR", accounting_standard: "US GAAP", as_of: "2026-09-26", period: "annual",
+      metrics: [metric("pe", "Valuation", "P/E", "x"), metric("revenue_yoy", "Growth", "Revenue YoY", "pct"), metric("net_margin", "Profitability", "Net margin", "pct"), metric("roic", "Capital efficiency", "ROIC", "pct"),
+        metric("debt_equity", "Financial health", "Debt / equity", "x"), metric("eps", "Cash flow and per share", "Diluted EPS", "ccy")],
+      results: [row("LTM", "2026-09-26", { pe: 38.037, net_margin: 28, roic: 90, debt_equity: 0.7, eps: 8.98, close: 341.54, price_date: "2026-12-22" }), row("FY", "2026-09-26", { pe: 35, net_margin: 28, roic: 90, debt_equity: 0.7, eps: 8.98 }),
+        row("FY", "2025-09-27", { pe: null, nm: ["pe"], net_margin: 27, roic: null, debt_equity: 1.3, eps: 7.46 }), row("FY", "2024-09-28", { pe: 30, net_margin: 24, roic: 60, debt_equity: 1.9, eps: 6.08 })],
+      forward: { basis: "GAAP", columns: [{ key: "FY+1E", period_ending: "2027-09-30", eps_analysts: 40, revenue_analysts: 35, thin: false }, { key: "FY+2E", period_ending: "2028-09-30", eps_analysts: 2, revenue_analysts: null, thin: true }],
+        rows: [{ key: "forward_pe", label: "P/E", unit: "x", formula: "f", values: [36.2, "NM"] }, { key: "forward_ev_sales", label: "EV / Sales", unit: "x", formula: "f", values: [9.59, null] }] } };
+    var memo = {}, picked = null, count = "";
+    function draw() {
+      var h = document.createElement("div");
+      document.body.appendChild(h);
+      var g = T.statement(h, { kind: "ratios", answer: answer, data: answer.results, period: "annual", memo: memo, periodOptions: [{ value: "annual" }, { value: "quarter" }], onPeriod: function (v) { picked = v; }, onCount: function (t) { count = t; } });
+      return { host: h, tv: g, names: function () { return [].map.call(h.querySelectorAll("tr.rg-row .rg-btn"), function (b) { return b.lastChild.textContent; }).join(); },
+        button: function (k) { return [].filter.call(h.querySelectorAll(".rg-btn"), function (b) { return b.getAttribute("data-key") === k; })[0]; } };
+    }
+    var g = draw(), heads = [].map.call(g.host.querySelector(".tv > table > thead").querySelectorAll("th"), function (t) { return t.textContent; }).join();
+    ok(g.tv.statement && heads === "Ratio,Trend,LTM (Sep 2026),FY2026,FY2025,FY2024" && count === "6 ratios · 4 periods", "ratio grid: a ratio a row, the periods across, newest first: " + heads);
+    ok(g.names() === "P/E,Revenue YoY,Net margin" && g.host.querySelectorAll("tr.rg-sec").length === 6 && g.button("group:Growth").getAttribute("aria-expanded") === "true"
+      && g.button("group:Capital efficiency").getAttribute("aria-expanded") === "false", "the first three groups are open, the others folded: " + g.names());
+    ok(/close of 2026-12-22, 341.54 USD, over the figures to 2025-09-30/.test(g.tv.periods[0].tip), "a column names the price behind its multiples");
+    var pe = g.host.querySelector("tr.rg-row"), cells = [].map.call(pe.querySelectorAll("td"), function (t) { return t.textContent; });
+    ok(cells[2] === "38.04x" && cells[4] === "NM" && /^Not meaningful/.test(pe.querySelectorAll("td")[4].title) && pe.querySelectorAll("td")[4].classList.contains("n"), "NM where the denominator is no measure, in line with the figures: " + cells.join("|"));
+    ok(pe.firstChild.title === "P/E worked out", "the formula is on the name");
+    // trends: oldest to newest, gaps kept, the latest twelve months once
+    var margin = T.ratioHistory(answer.metrics[2], g.tv.periods), pes = T.ratioHistory(answer.metrics[0], g.tv.periods);
+    ok(margin.map(function (h) { return h.value; }).join() === "24,27,28" && pes.map(function (h) { return h.nm ? "NM" : h.value; }).join() === "30,NM,35,38.037", "trend oldest first; twelve months that repeat the year count once, today's multiple stays");
+    var line = T.historyLine([30, null, 35, 38], { labels: ["FY2024", "FY2025 (NM)", "FY2026", "LTM"], fmt: { decimalPlaces: 0, suffix: "x" }, better: null });
+    ok(line.querySelectorAll("polyline").length === 2 && line.getAttribute("data-tone") === "flat" && /^FY2024: 30x → LTM: 38x · no figure: FY2025 \(NM\)$/.test(line.querySelector("title").textContent), "a gap is no line, a multiple has no better side: " + line.querySelector("title").textContent);
+    ok(T.historyLine([1.9, 1.3, 0.7], { better: "down" }).getAttribute("data-tone") === "good" && T.historyLine([0.7, 1.9], { better: "down" }).getAttribute("data-tone") === "bad" && T.historyLine([24, 28], { better: "up" }).getAttribute("data-tone") === "good"
+      && T.historyLine([5, 5], { better: "up" }).getAttribute("data-tone") === "flat" && !T.historyLine([null, 5], {}).querySelector("polyline"), "less debt is better, more margin is better; one figure is no trend");
+    ok(g.host.querySelectorAll("tr.rg-row")[2].querySelector("svg").getAttribute("data-tone") === "good" && pe.querySelector("svg").getAttribute("data-tone") === "flat" && g.host.querySelectorAll("tr.rg-row")[1].querySelector("svg") === null, "in the grid too; a ratio without figures has no trend");
+    // forward multiples: a table of their own in the Valuation group
+    var fw = g.host.querySelector(".rg-fwd");
+    ok(fw && [].map.call(fw.querySelectorAll("th"), function (t) { return t.textContent; }).join() === "At the latest price,FY+1E (Sep 2027),FY+2E (Sep 2028),Analysts,Basis"
+      && [].map.call(fw.tBodies[0].rows, function (r) { return [].map.call(r.children, function (t) { return t.textContent; }).join(); }).join(";") === "Forward P/E,36.20x,NM,40 / 2,Consensus EPS, GAAP;Forward EV / Sales,9.59x,–,35 / –,Consensus revenue", "forward multiples: " + (fw && [].map.call(fw.querySelectorAll("th, td"), function (t) { return t.textContent; }).join("|")));
+    // a click opens the history under the row, a second one closes it; nothing is asked
+    var asked = 0, realFetch = window.fetch;
+    window.fetch = function () { asked++; return realFetch.apply(window, arguments); };
+    g.button("pe").click();
+    var chart = g.host.querySelector(".rg-chart"), at = chart && chart.closest("tr").previousSibling;
+    ok(chart && at.querySelector(".rg-btn").getAttribute("data-key") === "pe" && g.button("pe").getAttribute("aria-expanded") === "true" && document.activeElement === g.button("pe"), "history under its row, the focus stays");
+    ok([].map.call(chart.querySelectorAll(".rg-slot"), function (s) { return s.title; }).join("; ") === "FY2024: 30.00x; FY2025: not meaningful; FY2026: 35.00x; LTM (Sep 2026): 38.04x" && chart.querySelectorAll(".rg-bar").length === 3, "one column a period, none for NM: " + chart.getAttribute("aria-label"));
+    g.button("net_margin").click();
+    ok(g.host.querySelectorAll(".rg-chart").length === 1 && /^Net margin/.test(g.host.querySelector(".rg-cap").textContent), "one history at a time");
+    g.host.remove();
+    g = draw();
+    ok(g.host.querySelectorAll(".rg-chart").length === 1, "a reload keeps what was open");
+    g.host.querySelectorAll("tr.rg-row")[2].children[3].click();
+    ok(!g.host.querySelector(".rg-chart") && asked === 0, "a click anywhere on the row closes it; no request was made");
+    window.fetch = realFetch;
+    g.button("group:Valuation").click();
+    ok(!g.host.querySelector(".rg-fwd") && g.names() === "Revenue YoY,Net margin", "a folded group hides its rows and the forward table");
+    var chip = [].filter.call(g.host.querySelectorAll(".stmt-bar .chip"), function (c) { return /all$/.test(c.textContent); })[0];
+    chip.click();
+    ok(chip.textContent === "Collapse all" && g.names() === "P/E,Revenue YoY,Net margin,ROIC,Debt / equity,Diluted EPS (EUR)", "Expand all, a figure per share names its currency");
+    chip.click();
+    ok(chip.textContent === "Expand all" && g.names() === "", "Collapse all");
+    // exports hold every ratio whatever is folded, figures as numbers and their unit apart
+    var csv = g.tv.toCSV(",").split("\r\n");
+    ok(csv[0] === "Group,Ratio,Unit,LTM (Sep 2026),FY2026,FY2025,FY2024" && csv[1] === "Valuation,P/E,x,38.037,35,NM,30" && csv[6] === "Cash flow and per share,Diluted EPS,EUR,8.98,8.98,7.46,6.08" && csv[9] === "Forward,Forward P/E,x,36.2,NM" && csv.length === 11, "ratio CSV: " + csv.join(" | "));
+    g.tv.setFilter("equity");
+    ok(g.names() === "Debt / equity", "a filter finds folded ratios");
+    g.tv.setFilter("");
+    [].filter.call(g.host.querySelectorAll(".stmt-bar .chip"), function (c) { return c.textContent === "Quarterly"; })[0].click();
+    ok(picked === "quarter", "Annual / Quarterly");
+    g.host.remove();
+    // quarters: the first column is today's price alone
+    var qp = T.ratioPeriods([{ period: "LTM", period_ending: "2026-09-26", pe: 38 }, { period: "Q", period_ending: "2026-09-26", pe: 35, net_margin: 28 }, { period: "Q", period_ending: "2026-06-27", pe: 34, net_margin: 27 }], "quarter");
+    ok(qp.map(function (p) { return p.label; }).join() === "Latest price,Sep 2026,Jun 2026" && T.ratioHistory(answer.metrics[2], qp).map(function (h) { return h.value; }).join() === "27,28", "quarterly: latest price, then the quarters");
+    ok(T.statement(document.createElement("div"), { kind: "ratios", answer: {}, data: [] }).baseRows.length === 0, "an empty answer draws nothing");
+  })();
+
   // ---- the earnings call reader (transcript.js): what is asked for, what is shown, what is exported
   await (async function () {
     function row(turn, section, speaker, speech, more) { return Object.assign({ turn: turn, section: section, speaker: speaker, speech: speech }, more); }

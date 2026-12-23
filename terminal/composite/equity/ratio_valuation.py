@@ -1,7 +1,7 @@
 """Valuation multiples beside the ratios of a company (ratios.py), on the statements those ratios come from.
 
   a period's column   the close of its last day, over the latest twelve months and balance sheet that were public that day:
-                      for the SEC from the filing date or the form's deadline, whichever is earlier; Yahoo Finance names no filing
+                      for the SEC from the day of the first filing; Yahoo Finance names no filing
                       date, so its figures count from 90 days after the period. The year or quarter that ends that day is not in
                       its own multiple: nobody knew it yet. Valuation bands reads the same day in the same way
   the first column    the latest close, over the latest statements there are

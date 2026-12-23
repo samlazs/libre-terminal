@@ -126,6 +126,13 @@ try:
               f"SEC {kind}: status {want_status}, substitute {'said' if want_status == 'fallback' else 'not claimed'} ({out['status']}, {out.get('notes')})")
         # review R7: the note says the kind of failure, never the source's own text (URLs, backend detail)
         check(not any("http" in n or "6900" in n for n in out.get("notes") or []), f"SEC {kind}: no URL in the notes ({out.get('notes')})")
+    one["net_income"] = [("2025-09-30", -1.0, D(2025, 11, 1))]
+    c._cache.clear()
+    try:
+        got = c.dispatch("valuation_bands", {"symbol": "TSTL", "measure": "pe"})
+    except c.CompositeError as e:
+        got = e
+    check(getattr(got, "kind", None) == "not_covered" and "no positive denominator" in str(got), f"nothing but losses is an answer, not an outage ({got})")
 finally:
     v.sec_figures, v._profile, c.history, v._yahoo_pack, c.comps = saved
     c._cache.clear()

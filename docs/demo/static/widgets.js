@@ -896,7 +896,7 @@
     var newsBar = def.type === "newsfeed" ? el("div", { class: "news-wl" }) : null;      // beside the body, so an empty or failed answer keeps it
     node.appendChild(head); node.appendChild(strip); node.appendChild(pbar); if (newsBar) node.appendChild(newsBar); node.appendChild(body); node.appendChild(foot); node.appendChild(rz);
 
-    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
+    var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, gridMemo = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
     var fileParam = def.params.filter(function (p) { return (p.roles || []).indexOf("fileSelector") >= 0; })[0] || null;
     var lastFileSig = null;          // the other parameters the current document pick was made for
     var isFrame = def.type === "iframe" || def.type === "html";
@@ -1682,6 +1682,7 @@
       if (sk) {                                    // income statement, balance sheet, cash flow: line items down, periods across
         var pp = def.params.filter(function (x) { return x.paramName === "period"; })[0];
         tv = T.statement(body, {
+          answer: lastJson, memo: gridMemo,
           data: data, colDefs: pick(def, "data.table.columnsDefs"), kind: sk, provider: provName() || T.providerKey(def),
           period: eff().period, periodOptions: pp && pp.options, show: (ctx.overrides ? ctx.overrides(item) : {})._stmtview,
           onPeriod: function (v) { if (ctx.setView) ctx.setView(item, "period", v); else { item.params.period = v; ctx.onChange(); refresh(true); } },
@@ -1691,6 +1692,7 @@
                     conv: lastJson && typeof lastJson.convention === "string" ? lastJson.convention : "", details: [t] });
           }
         });
+        if (filterVal) tv.setFilter(filterVal);
         if (!tv.baseRows.length) { message("info", noData()); tv = null; }
         return;
       }

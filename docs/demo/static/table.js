@@ -343,6 +343,44 @@
 
   var HEADER_KEYS = ["period_ending", "date", "fiscal_period", "period", "quarter", "maturity", "tenor", "symbol", "name", "country", "title"];
 
+  /**
+   * The history of a financial figure, oldest to newest, one place per period: a period without a figure leaves a gap (never a line
+   * across it), a figure between two gaps is a dot. hist: {labels, fmt, better: "up" | "down" | null}. The line is neutral unless
+   * the figure has a better direction; then green or red says whether the newest is better than the oldest.
+   */
+  function history(vals, hist) {
+    var W = 84, H = 18, ns = "http://www.w3.org/2000/svg", has = function (v) { return typeof v === "number" && isFinite(v); };
+    var svg = document.createElementNS(ns, "svg"), nums = vals.filter(has), labels = hist.labels || [];
+    svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svg.setAttribute("preserveAspectRatio", "none");
+    if (nums.length < 2) return svg;
+    var lo = Math.min.apply(null, nums), hi = Math.max.apply(null, nums), first = nums[0], last = nums[nums.length - 1];
+    var X = function (i) { return +(i / (vals.length - 1) * (W - 4) + 2).toFixed(1); };
+    var Y = function (v) { return +(hi === lo ? H / 2 : H - 2 - (v - lo) / (hi - lo) * (H - 4)).toFixed(1); };
+    var gain = hist.better === "down" ? first - last : last - first;
+    var tone = !hist.better || !gain ? "flat" : gain > 0 ? "good" : "bad";
+    svg.setAttribute("data-tone", tone);
+    var runs = [], run = [];
+    vals.forEach(function (v, i) { if (has(v)) run.push([X(i), Y(v)]); else if (run.length) { runs.push(run); run = []; } });
+    if (run.length) runs.push(run);
+    runs.forEach(function (r) {
+      var n = document.createElementNS(ns, "polyline");
+      if (r.length === 1) r = [[r[0][0] - 1, r[0][1]], [r[0][0] + 1, r[0][1]]];
+      n.setAttribute("points", r.map(function (p) { return p.join(","); }).join(" "));
+      n.setAttribute("fill", "none"); n.setAttribute("stroke-width", "1.5"); n.setAttribute("vector-effect", "non-scaling-stroke");
+      n.setAttribute("stroke", { flat: "#c3c2b7", good: "#0ca30c", bad: "#e66767" }[tone]);
+      svg.appendChild(n);
+    });
+    var from = labels[vals.findIndex(has)] || "", to = labels[vals.lastIndexOf(last)] || "";
+    var gaps = labels.filter(function (l, i) { return !has(vals[i]); });
+    var t = document.createElementNS(ns, "title");
+    t.textContent = from + ": " + T.fmtNum(first, hist.fmt) + " → " + to + ": " + T.fmtNum(last, hist.fmt)
+      + (hist.better ? " (" + (hist.better === "down" ? "lower" : "higher") + " is better)" : "") + (gaps.length ? " · no figure: " + gaps.join(", ") : "");
+    svg.appendChild(t);
+    return svg;
+  }
+  T.historyLine = history;
+
   /** Tiny inline line chart for a table cell. Direction is also in the adjacent return columns, so colour is not the only cue. */
   function sparkline(vals, bp, pctOnly) {
     var W = 84, H = 18, ns = "http://www.w3.org/2000/svg";
@@ -366,6 +404,8 @@
 
   /**
    * T.table(host, {data, colDefs, onAction(param, value) -> bool, onCount(text)})
+   * Also: a row {_node: function () -> element} is drawn across all columns; hidden(row) leaves rows out while nothing is typed in
+   * the filter; onRow(tr, row) finishes each row drawn; redraw() draws again where the reader is.
    */
   /**
    * A unit the source states on the row itself: OECD sends a y/y change as a fraction with unit "Year-over-year (YOY)
@@ -568,7 +608,7 @@
     // _hl marks the subject row (highlighted); _pin marks summary rows (median...) that stay at the bottom whatever the sort
     var hasMarks = baseRows.some(function (r) { return r && (r._hl || r._pin); });
     var pinCount = baseRows.filter(function (r) { return r && r._pin; }).length;
-    var dataCount = baseRows.filter(function (r) { return !r._section && !r._pin; }).length;
+    var dataCount = baseRows.filter(function (r) { return !r._section && !r._pin && !r._node; }).length;
     var special = visCols.some(function (c) { return /sparkline|heat|range/.test(String(c.def.renderFn)); });
     var canTranspose = !opts.noTranspose && !hasSections && !special && baseRows.length >= 1 && baseRows.length <= 60 && visCols.length >= 3;
     // Responsive boards (P4): step columns down across 3 width tiers so boards avoid horizontal scroll at 1440 px
@@ -659,10 +699,10 @@
     }
     function filtered() {
       var q = state.filter.trim().toLowerCase();
-      if (!q) return wlRows(baseRows);
+      if (!q) return wlRows(opts.hidden ? baseRows.filter(function (r) { return !opts.hidden(r); }) : baseRows);
       var terms = q.split(/\s+/);
       return wlRows(baseRows).filter(function (r) {
-        if (r._section) return false;
+        if (r._section || r._node) return false;
         if (r._pin) return true;
         var hay = "";
         for (var i = 0; i < visCols.length; i++) { var v = r[visCols[i].field]; if (v != null) hay += " " + (typeof v === "object" ? JSON.stringify(v) : v); }
@@ -776,6 +816,7 @@
       if (c.field === "expiration" && /^(derivatives_options_chains_(yfinance|cboe)|cboe_options_(straddle|strangle|spreads))_/.test(wid)) {
         def = { renderFn: "cellOnClick", renderFnParams: { groupByParamName: "option_expiration" } };
       }
+      if (def.hist && Array.isArray(v)) { td.className = cls + " spark"; td.appendChild(history(v, def.hist)); return td; }
       if (def.renderFn === "sparkline" && Array.isArray(v)) { td.className = cls + " spark"; td.appendChild(sparkline(v, row._fmt && row._fmt.spark && row._fmt.spark.bp, row._fmt && row._fmt.spark && row._fmt.spark.pct)); return td; }
       if (def.renderFn === "range" && typeof v === "number") {
         td.className = cls + " rng";
@@ -861,6 +902,7 @@
           s = isDate ? T.fmtDate(s) : s;
           if (s.length > 160) { td.title = s.slice(0, 3000); s = s.slice(0, 160) + "…"; }
           td.textContent = s;
+          if (def.nm && s === "NM") { cls += " n nm"; td.title = def.nm; }             // not meaningful: in line with the figures, said on hover
           // a text cell coloured by its value, or by another field of its row ({field, classes: {value: class}}): the
           // economic calendar's importance, and its actual green / red as the source rates it against the consensus
           if (def.renderFn === "textClass" && def.renderFnParams && def.renderFnParams.classes && !c.perRow) {
@@ -905,6 +947,9 @@
         if (view.rows[i]._section) {
           tr.className = "sec";
           tr.appendChild(el("td", { colspan: view.cols.length }, el("span", null, view.rows[i]._section)));
+        } else if (view.rows[i]._node) {
+          tr.className = "node";
+          tr.appendChild(el("td", { colspan: view.cols.length }, view.rows[i]._node()));
         } else {
           if (view.rows[i]._hl) tr.className = "hl";
           else if (view.rows[i]._pin) {
@@ -917,6 +962,7 @@
           if (view.rows[i]._ind && tr.firstChild) tr.firstChild.classList.add("ind");
           if (hasStats && !view.transposed && tr.firstChild && peerRows.indexOf(view.rows[i]) >= 0) addExclude(tr, view.rows[i]);
         }
+        if (opts.onRow) opts.onRow(tr, view.rows[i]);
         frag.appendChild(tr);
       }
       tbody.appendChild(frag);
@@ -956,7 +1002,7 @@
       }
       wrap.scrollTop = 0;
       if (opts.onCount) {
-        var isData = function (r) { return !r._section && !r._pin; };
+        var isData = function (r) { return !r._section && !r._pin && !r._node; };
         var total = dataCount, shown = view.transposed ? (state.wl && !state.filter.trim() ? wlRows(baseRows).filter(isData).length : view.rows.length) : view.rows.filter(isData).length;
         var nAll = baseCols.length, asOf = "";
         // as-of: the latest date in the list's date column (never a future expiry or forecast period end; "updated" is only the fetch time)
@@ -1001,6 +1047,7 @@
       isTransposed: function () { return state.transposed && canTranspose; },
       setTranspose: function (b) { state.transposed = !!b; render(); },
       setFilter: function (q) { state.filter = q || ""; render(); },
+      redraw: function () { var y = wrap.scrollTop, x = wrap.scrollLeft; render(); wrap.scrollTop = y; wrap.scrollLeft = x; },
       filteredRows: filtered,
       /** "My list": the table has a symbol column; show only the rows of these symbols (null: all rows). Never a layout edit. */
       hasSymbolCol: function () { return !!symField; },

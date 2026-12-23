@@ -710,7 +710,7 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
             series.append((d, v))
     pts = [(d, v) for d, v in series if v is not None]
     if not pts:
-        raise C.CompositeError(f"{MEASURES[measure]} for {sym}: no positive denominator in the last {yrs} years (negative earnings or book value give no multiple).")
+        raise C.CompositeError(f"{MEASURES[measure]} for {sym}: no positive denominator in the last {yrs} years (negative earnings or book value give no multiple).", kind="not_covered")
     vals = sorted(v for _, v in pts)
     p10, med, p90 = (quantile(vals, q) for q in (0.1, 0.5, 0.9))
     cur_day, cur = pts[-1]

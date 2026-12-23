@@ -338,6 +338,14 @@ MOVED_UIDS = {
             "estimates-5": "estimates-6",
             "estimates-6": "estimates-7",
             "estimates-7": "estimates-8",
+            # Growth & Ratios opens on the ratio grid; the sources' own growth and ratio tables moved into one library
+            "growth-ratios-0": "growth-ratios-1",
+            "growth-ratios-1": "growth-ratios-2",
+            "growth-ratios-2": None,
+            "growth-ratios-3": None,
+            "growth-ratios-4": None,
+            "growth-ratios-5": None,
+            "growth-ratios-6": "growth-ratios-4",
         },
         # Data status: three USDA data sets work again and left the list of broken functions, so the cards after them move up
         "d:explorers": {

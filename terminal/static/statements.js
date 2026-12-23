@@ -195,12 +195,13 @@
   function has(rows, f) { return rows.some(function (r) { var v = r[f]; return typeof v === "number" ? isFinite(v) : v != null && v !== ""; }); }
 
   /** "income" | "balance" | "cash" for the statement endpoints (any source) and the Terminal's own /x/financials cards
-   *  (by card: x_financials_balance, x_financials_cash, x_financials; else its statement parameter), else null. */
+   *  (by card: x_financials_balance, x_financials_cash, x_financials; else its statement parameter), "ratios" for /x/ratios, else null. */
   var X_KIND = { x_financials: "income", x_financials_balance: "balance", x_financials_cash: "cash" };
   T.statementKind = function (def) {
     var ep = String(def && def.endpoint || "");
     var m = /\/equity\/fundamental\/(income|balance|cash)$/.exec(ep);
     if (m) return m[1];
+    if (/\/x\/ratios$/.test(ep)) return "ratios";
     if (!/\/x\/financials$/.test(ep)) return null;
     if (X_KIND[def.widgetId]) return X_KIND[def.widgetId];
     var sp = (def.params || []).filter(function (x) { return x && x.paramName === "statement"; })[0];
@@ -308,6 +309,16 @@
       (r.filing_date ? ", filed " + String(r.filing_date).slice(0, 10) : "") + " (SEC EDGAR). The figures in this column may include later restatements." };
   }
 
+  /** The period switch: Annual / Quarterly (and TTM where the source has it). */
+  function periodChips(bar, options, cur, onPeriod) {
+    [["annual", "Annual"], ["quarter", "Quarterly"], ["ttm", "TTM"]].forEach(function (pair) {
+      var v = options.filter(function (o) { return o.indexOf(pair[0]) === 0; })[0];
+      if (!v) return;
+      bar.appendChild(el("button", { type: "button", class: "chip" + (v === cur ? " on" : ""), title: pair[1] + " figures",
+        onclick: function () { if (v !== cur && onPeriod) onPeriod(v); } }, pair[1]));
+    });
+  }
+
   /** One money unit for the whole statement, chosen from its largest figure. */
   T.statementUnit = function (maxAbs) {
     if (maxAbs >= 1e9) return { scale: 1e6, dp: 0, label: "mn" };
@@ -321,6 +332,7 @@
    * Returns the table object (T.table) with .statement = true.
    */
   T.statement = function (host, opts) {
+    if (opts.kind === "ratios") return T.ratioGrid(host, opts);
     var rows = T.normalizeRows(opts.data).filter(function (r) { return r && typeof r === "object"; });
     var declared = (opts.colDefs || []).map(function (d) { return d && d.field; }).filter(Boolean);
     var prov = (rows[0] && rows[0].source_provider) || opts.provider;       // the source that answered, not the one asked
@@ -386,12 +398,7 @@
     var bar = el("div", { class: "stmt-bar" });
     var optsList = (opts.periodOptions || []).map(function (o) { return o && typeof o === "object" ? String(o.value) : String(o); });
     var cur = String(opts.period || optsList[0] || "annual");
-    [["annual", "Annual"], ["quarter", "Quarterly"], ["ttm", "TTM"]].forEach(function (pair) {
-      var v = optsList.filter(function (o) { return o.indexOf(pair[0]) === 0; })[0];
-      if (!v) return;
-      bar.appendChild(el("button", { type: "button", class: "chip" + (v === cur ? " on" : ""), title: pair[1] + " figures",
-        onclick: function () { if (v !== cur && opts.onPeriod) opts.onPeriod(v); } }, pair[1]));
-    });
+    periodChips(bar, optsList, cur, opts.onPeriod);
     // Values / common size / YoY: a view choice kept per card (viewsel), never a layout edit
     var views = [["values", "Values", from ? "Figures translated from " + from : "Figures as reported", true],
       ["common", baseName, canCommon ? "Each line as a percent of " + (opts.kind === "balance" ? "total assets" : "revenue") + " of the same period"
@@ -441,6 +448,152 @@
     tv.unit = unit;
     tv.show = show;
     tv.baseRows = periods.length && lines.length ? tv.baseRows : [];
+    return tv;
+  };
+
+  // ---------------------------------------------------------------- financial ratios (/x/ratios)
+  var UNIT = { pct: { formatterFn: "percent", decimalPlaces: 1 }, x: { decimalPlaces: 2, suffix: "x" }, ccy: { decimalPlaces: 2 } };
+  var NM_TIP = "Not meaningful: the figure it is measured against is zero or negative";
+  // which way is better, for the ratios where most readers agree; a multiple, liquidity or CapEx has no better side
+  var DOWN = /^(efficiency|net_debt_ebitda|debt_equity|provision_loans)$/;
+  var UP = /_yoy$|_margin$|^(roic|roe|roa|asset_turnover|inventory_turnover|interest_coverage|equity_assets|eps|fcf_share|book_share)$/;
+  function monthOf(d) { return (MON[+String(d).slice(5, 7) - 1] || "") + " " + String(d).slice(0, 4); }
+
+  /** The columns of a ratio answer, newest first: statementPeriods with the price behind the multiples. In a quarterly grid the
+   *  first column is the latest price alone, never a quarter. */
+  T.ratioPeriods = function (rows, period) {
+    var quarterly = /^quarter/.test(String(period || ""));
+    return T.statementPeriods(rows.map(function (r) { return Object.assign({}, r, { fiscal_period: r.period === "LTM" ? "LTM" : "" }); }), period, "").map(function (p) {
+      var r = p.row, now = !!p.lead && quarterly;
+      return { row: r, lead: !!p.lead, now: now, label: now ? "Latest price" : p.label,
+        tip: (now ? "Multiples at the latest price" : p.tip) + (r.price_date && r.close != null ? " · multiples: close of " + r.price_date + ", " + T.fmtNum(r.close, UNIT.ccy) + " " + (r.price_currency || "")
+          + (r.figures_to ? ", over the figures to " + r.figures_to : "") : "") };
+    });
+  };
+
+  /** One ratio over the periods, oldest first: [{label, value, nm, lead}]. The latest twelve months are left out where they repeat
+   *  the newest period; a multiple is at today's price there, so it stays. */
+  T.ratioHistory = function (metric, periods) {
+    var next = periods.filter(function (p) { return !p.lead; })[0];
+    return periods.filter(function (p) {
+      return !p.lead || metric.section === "Valuation" || !(p.now || (next && next.row.period_ending === p.row.period_ending));
+    }).map(function (p) { return { label: p.label, value: fin(p.row[metric.key]), nm: (p.row.nm || []).indexOf(metric.key) >= 0, lead: p.lead }; }).reverse();
+  };
+
+  /** The history of one ratio as columns from zero, drawn from what the card already has. */
+  function ratioChart(name, formula, hist, fmt) {
+    var H = 60, PAD = 16, vals = hist.map(function (h) { return h.value; }).filter(function (v) { return v != null; });
+    var hi = Math.max.apply(null, vals.concat(0)), lo = Math.min.apply(null, vals.concat(0)), span = hi - lo || 1;
+    var y = function (v) { return PAD + (hi - v) / span * H; }, zero = y(0);
+    var said = [], plot = el("div", { class: "rg-plot" }, hist.map(function (h) {
+      var none = h.value == null, text = none ? (h.nm ? "NM" : "–") : T.fmtNum(h.value, fmt), top = none ? zero : y(h.value);
+      var box = el("div", { class: "rg-box", style: { height: H + 2 * PAD + "px" } }, [el("i", { class: "rg-zero", style: { top: zero + "px" } })]);
+      if (!none) box.appendChild(el("i", { class: "rg-bar" + (h.value < 0 ? " below" : "") + (h.lead ? " lead" : ""), style: { top: Math.min(zero, top) + "px", height: Math.max(1, Math.abs(top - zero)) + "px" } }));
+      box.appendChild(el("b", { class: none ? "muted" : "", style: { top: (h.value < 0 ? top + 1 : top - 15) + "px" } }, text));
+      said.push(h.label + ": " + (none ? (h.nm ? "not meaningful" : "no figure") : text));
+      return el("div", { class: "rg-slot", title: said[said.length - 1] }, [box, el("span", null, h.label)]);
+    }));
+    return el("div", { class: "rg-chart", role: "img", "aria-label": name + ". " + said.join(", ") }, [el("div", { class: "rg-cap" }, [el("b", null, name), " = " + formula]), plot]);
+  }
+
+  /** The latest price over the consensus of the next fiscal years: its columns are not those of the grid, so it is a small table of its own. */
+  function forwardTable(f) {
+    function tip(v) { return v == null ? "No estimate" : v === "NM" ? "Not meaningful: the estimate is zero or negative" : String(v); }
+    return el("table", { class: "rg-fwd" }, [
+      el("thead", null, el("tr", null, [el("th", null, "At the latest price")].concat(f.columns.map(function (c) {
+        return el("th", { class: "n", title: "Consensus for the fiscal year to " + c.period_ending + (c.thin ? " · few analysts" : "") }, c.key + " (" + monthOf(c.period_ending) + ")");
+      }), [el("th", { class: "n", title: "Analysts behind the estimate of each year" }, "Analysts"), el("th", null, "Basis")]))),
+      el("tbody", null, f.rows.map(function (r) {
+        var pe = r.key === "forward_pe";
+        return el("tr", null, [el("td", { title: r.formula }, "Forward " + r.label)].concat(r.values.map(function (v) {
+          return el("td", { class: "n" + (v == null ? " null" : v === "NM" ? " nm" : ""), title: tip(v) }, v == null ? "–" : v === "NM" ? v : T.fmtNum(v, UNIT.x));
+        }), [el("td", { class: "n" }, f.columns.map(function (c) { var n = pe ? c.eps_analysts : c.revenue_analysts; return n == null ? "–" : n; }).join(" / ")),
+          el("td", null, pe ? "Consensus EPS" + (f.basis ? ", " + f.basis : ", basis not stated") : "Consensus revenue")]));
+      }))]);
+  }
+
+  /**
+   * T.ratioGrid(host, {answer, data, period, periodOptions, memo, onPeriod(value), onCount(text)}): the /x/ratios answer with a ratio a
+   * row and a period a column, in groups that fold (the first three open). A click on a ratio opens its history under it. memo keeps
+   * what is open while the card reloads. Returns the table object (T.table) with .statement = true.
+   */
+  T.ratioGrid = function (host, opts) {
+    var a = opts.answer || {}, memo = opts.memo || {}, metrics = a.metrics || [], cur = String(opts.period || a.period || "annual");
+    var periods = T.ratioPeriods((opts.data || []).filter(function (r) { return r && r.period_ending; }), cur);
+    var ccy = String(a.currency || "").toUpperCase(), forward = a.forward && (a.forward.rows || []).length ? a.forward : null, sections = [], data = [];
+    metrics.forEach(function (m) { if (sections.indexOf(m.section) < 0) sections.push(m.section); });
+    memo.open = memo.open || {};
+    function isOpen(s) { return s in memo.open ? memo.open[s] : sections.indexOf(s) < 3; }
+    sections.forEach(function (s) {
+      data.push({ _section: s });
+      metrics.filter(function (m) { return m.section === s; }).forEach(function (m) {
+        var fmt = UNIT[m.unit] || {}, hist = T.ratioHistory(m, periods), vals = hist.map(function (h) { return h.value; });
+        var r = { line: m.label + (m.unit === "ccy" && ccy ? " (" + ccy + ")" : ""), _metric: m, _in: s, _fmt: {} };
+        periods.forEach(function (p, j) { r["p" + j] = (p.row.nm || []).indexOf(m.key) >= 0 ? "NM" : fin(p.row[m.key]); r._fmt["p" + j] = fmt; });
+        r.trend = vals.filter(function (v) { return v != null; }).length > 1 ? vals : null;
+        r._fmt.trend = { hist: { labels: hist.map(function (h) { return h.label + (h.nm ? " (NM)" : ""); }), fmt: fmt, better: DOWN.test(m.key) ? "down" : UP.test(m.key) ? "up" : null } };
+        data.push(r, { _in: s, _chart: m.key, _node: function () { return ratioChart(r.line, m.formula, hist, fmt); } });
+      });
+      if (s === "Valuation" && forward) data.push({ _in: s, _node: function () { return forwardTable(forward); } });
+    });
+    var cols = [{ field: "line", headerName: "Ratio", pinned: "left", cellDataType: "text" },
+      { field: "trend", headerName: "Trend", headerTooltip: "Oldest to newest; a period without a figure is a gap. Green or red: the newest is better or worse than the oldest, where a ratio has a better side", cellDataType: "text" }]
+      .concat(periods.map(function (p, j) { return { field: "p" + j, headerName: p.label, headerTooltip: p.tip, cellDataType: "number", nm: NM_TIP }; }));
+
+    var bar = el("div", { class: "stmt-bar" }), tv = null;
+    periodChips(bar, (opts.periodOptions || []).map(function (o) { return o && typeof o === "object" ? String(o.value) : String(o); }), cur, opts.onPeriod);
+    var all = el("button", { type: "button", class: "chip", onclick: function () {
+      var open = !sections.every(isOpen);
+      sections.forEach(function (s) { memo.open[s] = open; });
+      again();
+    } });
+    bar.appendChild(all);
+    if (a.accounting_standard) bar.appendChild(el("span", { class: "stmt-meta" }, [el("span", { class: "stmt-std", title: "Accounting standard of the statements the ratios come from" }, a.accounting_standard),
+      " · per share in " + (ccy || "the reporting currency") + (a.as_of ? " · statements to " + a.as_of : "")]));
+    bar.appendChild(el("span", { class: "stmt-note" }, "Newest first · hover a ratio for its formula, click it for its history"));
+    host.appendChild(bar);
+
+    function again(key) {
+      all.textContent = sections.every(isOpen) ? "Collapse all" : "Expand all";
+      if (!tv) return;
+      tv.redraw();
+      var b = key && [].filter.call(tv.el.querySelectorAll("button.rg-btn"), function (x) { return x.getAttribute("data-key") === key; })[0];
+      if (b) b.focus({ preventScroll: true });
+    }
+    /** The first cell of a row as a button; the whole row takes the click (the button's own, by mouse or keyboard, comes up to it). */
+    function fold(tr, key, open, text, tip, toggle) {
+      tr.firstChild.textContent = "";
+      tr.firstChild.title = tip;
+      tr.firstChild.appendChild(el("button", { type: "button", class: "rg-btn", "data-key": key, "aria-expanded": open ? "true" : "false" }, [el("i", { class: "rg-caret", "aria-hidden": "true" }, open ? "▾" : "▸"), text]));
+      tr.addEventListener("click", function () { toggle(); again(key); });
+    }
+    tv = T.table(host, {
+      data: data, colDefs: cols, curated: true, noSort: true, noTranspose: true, dense: true,
+      hidden: function (r) { return !!r._in && (!isOpen(r._in) || (!!r._chart && memo.chart !== r._chart)); },
+      onRow: function (tr, r) {
+        var s = r._section, m = r._metric;
+        if (s) { tr.classList.add("rg-sec"); fold(tr, "group:" + s, isOpen(s), s, "", function () { memo.open[s] = !isOpen(s); }); }
+        else if (m) { tr.classList.add("rg-row"); fold(tr, m.key, memo.chart === m.key, r.line, m.formula, function () { memo.chart = memo.chart === m.key ? null : m.key; }); }
+      },
+      onCount: function () { if (opts.onCount) opts.onCount(metrics.length + " ratios · " + periods.length + " periods"); }
+    });
+    again();
+    tv.statement = true;
+    tv.periods = periods;
+    tv.baseRows = periods.length && metrics.length ? tv.baseRows : [];
+    /** Every ratio, folded or not: figures as numbers with their unit in a column of its own, then the forward multiples. */
+    tv.toCSV = function (sep) {
+      sep = sep || ",";
+      function line(cells) { return cells.map(function (v) { return T.csvCell(v, sep); }).join(sep); }
+      function unit(u) { return u === "pct" ? "%" : u === "ccy" ? ccy : u; }
+      var out = [line(["Group", "Ratio", "Unit"].concat(periods.map(function (p) { return p.label; })))];
+      tv.baseRows.forEach(function (r) { if (r._metric) out.push(line([r._in, r._metric.label, unit(r._metric.unit)].concat(periods.map(function (p, j) { return r["p" + j]; })))); });
+      if (forward) {
+        out.push("", line(["Group", "Ratio", "Unit"].concat(forward.columns.map(function (c) { return c.key + " (" + monthOf(c.period_ending) + ")"; }))));
+        forward.rows.forEach(function (r) { out.push(line(["Forward", "Forward " + r.label, unit(r.unit)].concat(r.values))); });
+      }
+      return out.join("\r\n");
+    };
     return tv;
   };
 })(window.T);

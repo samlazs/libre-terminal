@@ -443,6 +443,30 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .tv tr.tot td { font-weight: 700; color: var(--text); border-top: 1px solid var(--axis); background: var(--surface-2); }
 .tv tr.tot td.pin { background: var(--surface-2); }
 .tv td.ind { padding-left: 22px; color: var(--text-2); }
+/* financial ratios: groups that fold, a ratio's history under its row, the forward multiples */
+.tv td.nm { color: var(--muted); cursor: help; }
+.rg-btn { background: none; border: 0; padding: 0; margin: 0; text-align: left; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.rg-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.rg-caret { display: inline-block; width: 14px; font-style: normal; color: var(--muted); }
+.tv tr.rg-sec, .tv tr.rg-row { cursor: pointer; }
+.tv tr.node > td, .tv tr.node:hover > td { background: var(--surface-1); max-width: none; padding: 6px 12px 8px 21px; }
+.rg-chart { width: min(760px, 100%); }
+.rg-cap { color: var(--muted); font-size: 11px; white-space: normal; }
+.rg-cap b { color: var(--text); font-weight: 600; }
+.rg-plot { display: flex; }
+.rg-slot { flex: 1 1 0; min-width: 0; text-align: center; font-size: 11px; }
+.rg-slot > span { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.rg-box { position: relative; }
+.rg-box > * { position: absolute; left: 0; right: 0; }
+.rg-box b { font-weight: 400; line-height: 14px; color: var(--text); font-variant-numeric: tabular-nums; }
+.rg-box b.muted { color: var(--muted); }
+.rg-zero { border-top: 1px solid var(--axis); }
+.rg-box .rg-bar { left: 50%; right: auto; width: 24px; max-width: 60%; transform: translateX(-50%); background: var(--accent); border-radius: 4px 4px 0 0; }
+.rg-box .rg-bar.below { border-radius: 0 0 4px 4px; }
+.rg-box .rg-bar.lead { background: color-mix(in srgb, var(--accent) 45%, var(--surface-1)); }
+.tv table.rg-fwd { width: auto; min-width: 0; border: 1px solid var(--hair); }
+.tv .rg-fwd th { position: static; font-size: 11px; cursor: default; }
+.tv .rg-fwd td, .tv .rg-fwd th { padding: 2px 10px; }
 /* narrow / slim boards: compact padding and thinner sparklines so 1440 px grids fit without sideways scroll */
 .w.slim .tv th, .w.slim .tv td { padding-left: 7px; padding-right: 7px; }
 .w.slim .tv td.spark svg { width: 64px; }

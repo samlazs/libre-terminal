@@ -196,11 +196,15 @@ DASHBOARDS = [
                                             "equity/fundamental/historical_attributes", "equity/fundamental/latest_attributes", "equity/fundamental/search_attributes",
                                             "equity/fundamental/esg_score", X("fundamental_chart", 40, 22, title="Fundamental Chart"),
                                             X("segment_chart", 40, 18)]),
-        # Stage 3 8d: where the multiple sits in its own 3/5/10-year history, and what drives the return on equity
-        T("Growth & Ratios", rows=[[X("valuation_bands", 24, 16, title="Valuation bands"), X("roic_dupont", 16, 16)]],
-          auto=["equity/fundamental/income_growth", "equity/fundamental/balance_growth", "equity/fundamental/cash_growth", "equity/fundamental/ratios",
-                                    "equity/historical_market_cap", "equity/fundamental/trailing_dividend_yield", "equity/price/performance",
-                                    X("capital_alloc", 40, 12, title="Capital allocation and dilution"), X("ratios", 40, 26)]),
+        # every ratio over time first; then where the multiple sits in its own history and what drives the returns; what the company
+        # does with its cash and what the market made of it; the sources' own growth and ratio tables in one library
+        T("Growth & Ratios", rows=[
+            [X("ratios", 40, 26)],
+            [X("valuation_bands", 24, 18, title="Valuation bands"), X("roic_dupont", 16, 18)],
+            [X("capital_alloc", 24, 16, title="Capital allocation and dilution"), W("equity/historical_market_cap", 16, 16, title="Market cap history")],
+            [LIB("Detailed growth & provider ratios", ["equity/fundamental/income_growth", "equity/fundamental/balance_growth", "equity/fundamental/cash_growth",
+                                                       "equity/fundamental/ratios", "equity/fundamental/trailing_dividend_yield", "equity/price/performance"], w=40, h=12)],
+        ]),
         # EE / ANR, earnings day first: the report against the consensus (with the reaction and the next quarter the company
         # guides for), the record of surprises and what was said on the call, how the consensus is moving, what analysts did since;
         # everything else in one library
