@@ -5477,14 +5477,15 @@ window.__fcPromise = (async function (T) {
     ok(curve.plot.layout.xaxis.type === "date", "expiries stand at their distance in time");
     host.remove();
     // a chart drawn by the data service: card-sized type, no frame, the volume axis without its crushed labels
-    var fig = document.createElement("div"); document.body.appendChild(fig);
+    var fig = document.createElement("div"); fig.style.cssText = "width:640px;height:330px"; document.body.appendChild(fig);
     T.plotFigure(fig, { data: [{ type: "candlestick", x: ["2026-01-02", "2026-01-05"], open: [1, 2], high: [2, 3], low: [1, 1], close: [2, 2] },
       { type: "bar", name: "Volume", x: ["2026-01-02", "2026-01-05"], y: [5, 6], yaxis: "y2" }],
       layout: { template: { layout: { xaxis: { mirror: true, showline: true } } }, title: { text: "Historical Prices" }, font: { size: 18 }, yaxis: { tickfont: { size: 16 } }, yaxis2: { overlaying: "y" } } });
     ok(fig.layout.font.size === 11 && fig.layout.yaxis.tickfont.size === 11 && fig.layout.title.font.size === 12 && fig.layout.xaxis.mirror === false &&
       fig.layout.yaxis2.showticklabels === false && fig.layout.yaxis.showticklabels !== false, "a chart of the data service fits a card");
     T.plotFigure(fig, { data: [{ type: "scatter", x: [1, 2], y: [1, 2] }], layout: { template: {}, title: { text: "Buy Call Spread for $4.20<br>Buy 250 Call, Sell 260 Call" } } });
-    var two = fig.layout.margin.t;
+    var two = fig.layout.margin.t, box = fig.querySelector(".gtitle").getBoundingClientRect(), top = box.top - fig.getBoundingClientRect().top;
+    ok(top >= 0 && top + box.height <= two && box.height > 20, "both lines of a title stand inside a low card, above the plot (" + [top, top + box.height] + ")");
     T.plotFigure(fig, { data: [{ type: "scatter", x: [1, 2], y: [1, 2] }], layout: { template: {}, title: "One line", annotations: [{ text: "Source: IMF", xref: "paper", yref: "paper", x: 0, y: 1 }] } });
     ok(two === 45 && fig.layout.margin.t === 46, "room for a second title line and for a source line above the plot (" + [two, fig.layout.margin.t] + ")");
     fig.remove();
@@ -5493,6 +5494,7 @@ window.__fcPromise = (async function (T) {
     flip.setTranspose(true);
     ok(flip.isTransposed() && /2026-12-22 19:00/.test(flip.toCSV().split(/\r\n/)[0]), "a flipped hourly table names every hour (" + flip.toCSV().split(/\r\n/)[0] + ")");
     ok(px[0] < px[1] && px[1] < px[2] && T.toMtl("2026-12-23T00:00:00Z") === "2026-12-23", "an hourly line never runs back in time (" + px.join() + ")");
+    ok(["united_states", "isle_of_man", "us", "usa", "oecd", "g20", "all", "Japan"].map(T.placeName).join() === "United States,Isle of Man,US,USA,OECD,G20,All,Japan", "a title names a country, and writes codes and groups in capitals");
     var insiders = T.rowUnits({ category: "% Buy Shares", shares: 0.003 });
     ok(insiders._fmt && T.fmtNum(insiders.shares, insiders._fmt.shares) === "0.3%" && !T.rowUnits({ category: "Purchases", shares: 5 })._fmt, "a '% ...' row of insider purchases is a percent, the share counts stay counts");
     var P = "2026-09-26 -- 12 Months Ended", Q = "2025-09-27 -- 12 Months Ended", filed = [1, 2, 3, 4, 5].map(function (i) { var r = { order: i, label: "Line " + i, unit: "USD" }; r[P] = i * 1e9; r[Q] = i * 9e8; return r; });

@@ -82,6 +82,10 @@ with patch.object(C, "history", history):
               f"{view.__name__} marks only the gross return series")
         moves = chart["data"][0]["x"] if view is C.perf_bars else [trace["y"][-1] for trace in chart["data"]]
         check(moves == [10, 10], f"{view.__name__} uses both published levels without dividend adjustments")
+    ranked = C.perf_bars(symbols="^GDAXI,^GSPC,^TNX", period="1M")["layout"]
+    lines = ranked["annotations"][0]["text"].split("<br>")
+    check(lines[-2].startswith("Not ranked (yields; see") and lines[-2].endswith(":") and "^TNX" in lines[-1] and ranked["margin"]["b"] == 26 + 14 * len(lines),
+          f"a ranking names the yields it leaves out on a line of their own, with room for every line ({lines})")
     gross = C.board(symbols="^GDAXI,^BVSP")
     check("gross" in gross["convention"].lower() and not gross.get("warning"), "gross-only board")
     check("basis" not in C.board(preset="us_equity")["results"][1], "ordinary boards keep their columns")

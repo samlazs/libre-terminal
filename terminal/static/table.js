@@ -1164,9 +1164,9 @@
     if (own || layout.scene) return;
     layout.font = Object.assign({}, cap(layout.font, 11), { family: 'system-ui, -apple-system, "Segoe UI", sans-serif' });
     var title = typeof layout.title === "string" ? { text: layout.title } : layout.title;
-    if (title && title.text) layout.title = { text: title.text, font: { size: 12, color: INK.text2 }, x: 0.01, xanchor: "left", y: 0.98, yanchor: "top", yref: "container" };
-    // room above the plot for every line of the title, and for a source line the figure writes there
+    // room above the plot for every line of the title (Plotly lifts one of several lines: the pad brings it back), and for a source line the figure writes there
     var lines = title && title.text ? String(title.text).split(/<br\s*\/?>/i).length : 0;
+    if (lines) layout.title = { text: title.text, font: { size: 12, color: INK.text2 }, x: 0.01, xanchor: "left", y: 0.98, yanchor: "top", yref: "container", pad: { t: 8 * (lines - 1) } };
     var above = (layout.annotations || []).some(function (a) { return a && a.yref === "paper" && a.y >= 1 && a.text; });
     layout.margin = { l: 44, r: 14, t: (lines ? 15 + 15 * lines : 12) + (above ? 16 : 0), b: 30 };
     if (layout.legend) layout.legend = Object.assign({}, layout.legend, { font: cap(layout.legend.font, 11) });

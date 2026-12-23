@@ -386,6 +386,8 @@ else:
     _rk = [it["params"].get("preset") or it["widgetId"] for it in _tab("d:markets", "risk-geopolitics")["items"]]
     check("chokepoint_tankers" not in _rk and "x_gpr_table" not in _rk and {"risk_monitor", "gpr_daily", "x_chokepoints"} <= set(_rk),
           f"Markets Summary > Risk & Geopolitics: monitor, GPR, chokepoints kept; tankers and GPR by country out ({_rk})")
+    _db = {it["widgetId"]: (it.get("chart") or {}).get("split") for it in _tab("d:crypto", "board")["items"] if it["widgetId"].startswith("deribit_")}
+    check(len(_db) == 4 and set(_db.values()) == {"symbol", "currency"}, f"Crypto > Board: a line per coin on the Deribit charts, several can be picked ({_db})")
     check(_wids(_tab("d:eq-nordic", "market"))[-2:] == ["nasdaq_nordic_holidays_nasdaq_obb", "nasdaq_nordic_trading_hours_nasdaq_obb"],
           "Nordics > Market ends with holidays and trading hours")
     check(_wids(_tab("d:factors", "live"))[-2:] == ["x_correlation", "x_risk_stats"], "Factors > Live ends with correlation and risk")

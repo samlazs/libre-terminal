@@ -87,6 +87,12 @@
    */
   function iso(d) { return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
   var NY_DAY = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+  /** A country as a title names it: "United States" for united_states, codes and groups of countries in capitals (US, G20, OECD). */
+  T.placeName = function (c) {
+    if (c !== "all" && /^([a-z]{2,3}|oecd|g\d+)$/.test(c)) return c.toUpperCase();
+    return /^[a-z_]+$/.test(c) ? c.replace(/_/g, " ").replace(/\b(?!and\b|of\b|the\b)[a-z]/g, function (l) { return l.toUpperCase(); }) : c;
+  };
+
   T.marketDate = function (now) {
     var p = {};
     NY_DAY.formatToParts(now ? new Date(now) : new Date()).forEach(function (x) { p[x.type] = x.value; });
@@ -831,7 +837,7 @@
         if (!empty(value) && identity.paramName === "country") {                 // "United States", not the code the sources take
           value = String(value).split(",").map(function (c) {
             var o = (identity.options || []).filter(function (x) { return String(x.value) === c; })[0];
-            return o && o.label && o.label !== c ? o.label : /^([a-z]{2,3}|oecd)$/.test(c) ? c.toUpperCase() : /^[a-z_]+$/.test(c) ? c.replace(/_/g, " ").replace(/\b(?!and\b|of\b|the\b)[a-z]/g, function (l) { return l.toUpperCase(); }) : c;
+            return o && o.label && o.label !== c ? o.label : T.placeName(c);
           }).join(", ");
         }
         if (!empty(value) && t.indexOf(String(value)) < 0) t += " · " + value;

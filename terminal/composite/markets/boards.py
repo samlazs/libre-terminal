@@ -558,7 +558,7 @@ def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
         lay["xaxis"]["title"] = {"text": "Against USD · right = stronger", "font": {"size": 10}}
     remarks = [] if bp or vs_usd else (C.CONVENTION_SHORT[basis] if period == "1D" else _basis_text([s for _, s in items], basis)).split("; ")
     if left_out:
-        remarks.append("Not ranked (yields; see the board for their change in bp): " + ", ".join(left_out))
+        remarks += ["Not ranked (yields; see the board for their change in bp):", ", ".join(left_out)]
     if remarks:         # under the axis too, a line per remark
         above = lay["margin"]["b"]
         lay["margin"]["b"] = above + 14 * len(remarks)
