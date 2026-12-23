@@ -266,9 +266,10 @@ def flows(provider, income, cash, filed=None):
         kind, part = filed.get("part_cost") or (None, 0.0)
         if kind == "production":
             f["cogs"] = f["gross"] = None
-        elif kind and part > ARM_LEAST:     # against the inventory the cost of sales is the right one
+        elif kind == "finance" and part > ARM_LEAST:     # against the inventory the cost of sales is the right one
             f["gross"] = None
         f["cost_part"], f["arm"] = kind if f["gross"] is None else None, kind == "finance" and f["gross"] is not None
+        f["cost_filed"] = kind == "apart"
     f |= {k: filed[k] for k in ("ebit",) if k in filed}
     if filed.get("cost") is not None:
         f["cogs"], f["gross"], f["cost_filed"] = filed["cost"], add(f["revenue"], -filed["cost"]), True
@@ -282,8 +283,10 @@ def flows(provider, income, cash, filed=None):
         f["ni"], f["ni_parent"] = filed["ni"], True         # the filing's line for the shareholders' part. That of the source can have the minority's out already (Wells Fargo 2024: 19,722 and not 19,479)
     elif filed.get("unread") and f.get("minority") and not filed_lines.same(f["ni"], f["ni_common"], 1e-3):
         f["ni"] = None              # whether it has cannot be told
-    if f["eps"] is None and not f.get("ni_sold"):       # nothing was sold: that of the business that goes on is all (Halliburton gives no other)
-        f["eps"] = filed.get("eps_kept")
+    if f["eps"] is None and filed.get("eps_kept") and not f.get("ni_sold") and not filed.get("ni_sold"):       # nothing was sold: that of the business that goes on is all (Halliburton gives no other)
+        whole, n = f["ni_common"] if f["ni_common"] is not None else f["ni"], f["shares"]
+        if whole and n and n > 1e5:         # its annual reports of 2022 to 2024 give it a million times too large: 2,830,000 for 2.83
+            f["eps"] = next((e for k in (1.0, 1e-6) if abs((e := filed["eps_kept"] * k) - whole / n) <= max(0.03, 0.02 * abs(e))), None)
     if filed.get("told"):           # the filings with this revenue say whether a business sold stands beside it; the source's line can be a later filing's
         f["ni_sold"] = filed.get("ni_sold") or None
         f["ocf_sold"] = f["ocf_sold"] if filed.get("names_sale") else None

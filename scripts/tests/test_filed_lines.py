@@ -311,7 +311,8 @@ check((f["eps"], f["shares"]) == (6.7, 4305e6), f"Exxon 2025: 28,844 / 4,305 = 6
 
 # ---------------------------------------------------------------- third review: a part of the cost of sales, net income with the minority's out already, loans, EPS, Ford's debt
 NAMES |= {"explore": "ExplorationExpense", "epsk": "IncomeLossFromContinuingOperationsPerDilutedShare", "cogs": "CostOfGoodsAndServicesSold"}
-OXY = book(("10-K", "2024-02-14", "2023-01-01", "2023-12-31", dict(revs=28257, cogs=3116, explore=441), None, {}))
+OXY = book(("10-K", "2024-02-14", "2023-01-01", "2023-12-31", dict(revs=28257, cogs=3116, explore=441), None, {}), pages={("2024-02-14", "income"): {"rows": [["Net sales", "", [28257 * M]], ["Oil and gas lease operating expense", "", [4677 * M]],
+    ["Chemical and midstream cost of sales", "", [3116 * M]], ["Purchased commodities", "", [2009 * M]], ["Exploration expense", "", [441 * M]]]}})
 own = {"part_cost": OXY.part_cost()}
 f = R.flows("sec", {"total_revenue": 28257 * M, "total_cost_of_revenue": 3116 * M, "total_gross_profit": 25141 * M}, {}, own)
 check(own["part_cost"][0] == "production" and f["gross"] is None and f["cogs"] is None and "bought for resale" in R.why_blank("gross_margin", {"now": f}),
@@ -328,6 +329,17 @@ check(f["gross"] == 24610 * M and "finance arm" in R.marked({"now": f, "bal": {}
 f = R.flows("sec", {"total_revenue": 156735 * M, "total_cost_of_revenue": -1 * M, "total_gross_profit": 156736 * M}, {})
 check(f["gross"] is None and f["cogs"] is None, "General Motors 2022: a cost of -1 is what rounding leaves, no gross margin of 100%")
 
+COPPER = book(("10-K", "2026-02-27", "2025-01-01", "2025-12-31", dict(rev=13420, cogs=5359.2, explore=52.8), None, {}), pages={("2026-02-27", "income"): {"rows": [["Net sales", "", [13420 * M]],
+    ["Cost of sales (exclusive of depreciation, amortization and depletion shown separately below)", "", [5359.2 * M]], ["Exploration", "", [52.8 * M]]]}})
+f = R.flows("sec", {"total_revenue": 13420 * M, "total_cost_of_revenue": 5359.2 * M, "total_gross_profit": 8060.8 * M}, {}, {"part_cost": COPPER.part_cost()})
+check(f["gross"] == 8060.8 * M and "without depreciation" in R.marked({"now": f, "bal": {}, "end": "2025-12-31"}, "operating_income")["gross_margin"], f"Southern Copper 2025 looks for ore too, and its cost of sales has production in it: 60.1%, marked ({COPPER.part_cost()})")
+FREEPORT = book(("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(revs=25915, explore=192), None, {}), pages={("2026-02-13", "income"): {"rows": [["Revenues", "", [25915 * M]], ["Production and delivery", "", [16374 * M]],
+    ["Depreciation, depletion and amortization", "", [2244 * M]], ["Total cost of sales", "", [18618 * M]], ["Exploration Expense", "", [192 * M]]]}})
+check(FREEPORT.part_cost() == (None, 0.0), "Freeport 2025: 18,618 is all of it")
+paccar = {"rows": [["Revenues", "", [28444.8 * M]], ["Cost of sales and revenues", "", [22736.7 * M]], ["Interest and other borrowing expenses", "", [783 * M]], ["Depreciation and other expenses", "", [657.6 * M]],
+                   ["Provision for losses on receivables", "", [124.5 * M]], ["Financial Services", "", [None]], ["Interest and other borrowing expenses", "", [783 * M]]]}
+check(round(L.financing(paccar), 4) == 0.055, "Paccar 2025: 783 + 657.6 + 124.5 of its finance arm, each once, is 5.5% of 28,444.8")
+
 wells = {"total_revenue": 82296 * M, "net_income": 19722 * M, "net_income_to_noncontrolling_interest": 243 * M, "net_income_to_common": 18606 * M}
 check(R.flows("sec", wells, {}, {"ni": 19722 * M})["ni"] == 19722 * M, "Wells Fargo 2024: 19,722 is its shareholders' already; less the minority's 243 once more it was 19,479")
 check(R.flows("sec", wells, {}, {"unread": True, "da": None})["ni"] is None, "without the filings which of the two it is cannot be told")
@@ -341,13 +353,16 @@ HALL = book(("10-K", "2026-02-06", "2025-01-01", "2025-12-31", dict(revs=22184, 
 check(HALL.eps_kept("2025-12-31", 22184 * M, False) == 1.5 * M and HALL.eps_kept("2025-12-31", 20000 * M, False) is None, "Halliburton 2025 gives 1.50 from continuing operations, and no other diluted EPS")
 hall = {"total_revenue": 22184 * M, "net_income": 1283 * M, "weighted_ave_diluted_shares_os": 855 * M}
 check(R.flows("sec", hall, {}, {"eps_kept": 1.5})["eps"] == 1.5 and R.flows("sec", hall, {}, {"eps_kept": 1.9})["eps"] is None, "1,283 / 855 = 1.50: it is all of net income. One that is not stays out")
+check(R.flows("sec", hall, {}, {"eps_kept": 1500000.0})["eps"] == 1.5 and R.flows("sec", hall | {"weighted_ave_diluted_shares_os": 855.0}, {}, {"eps_kept": 1500000.0})["eps"] is None,
+      "its annual reports of 2022 to 2024 have it a million times too large in the SEC's data; without a whole share count to hold it against it stays out")
+check(R.flows("sec", {"total_revenue": 9000 * M, "net_income": 1000 * M, "weighted_ave_diluted_shares_os": 500 * M}, {}, {"eps_kept": 1.98, "ni_sold": 10 * M})["eps"] is None, "nor where the filing alone names the business sold")
 hall |= {"net_income_continuing": 1183 * M, "net_income_discontinued": 100 * M}
 check(R.flows("sec", hall, {}, {"eps_kept": 1.5})["eps"] is None, "nor with a business sold in net income")
 
 ford = [("Total assets", 285196.0), ("Payables", 24128.0), ("Other liabilities and deferred revenue", 27782.0), ("Total current liabilities", 106859.0), ("Other liabilities and deferred revenue", 28832.0), ("Deferred income taxes", 1074.0),
         ("Total liabilities", 240338.0), ("Total equity", 44858.0), ("Operating Segments | Ford Credit", None), ("Cash and cash equivalents", 9272.0), ("Total assets", 157534.0), ("Total debt payable within one year", 53193.0),
         ("Long-term Debt and Lease Obligation", 84675.0), ("Operating Segments | Company excluding Ford Credit", None), ("Total debt payable within one year", 1756.0), ("Long-term Debt and Lease Obligation", 18898.0)]
-check(L.debt_on_face(ford) == (158522.0, False), f"Ford 2024: 53,193 + 84,675 + 1,756 + 18,898, what the other liabilities leave of 240,338 ({L.debt_on_face(ford)})")
+check(L.debt_on_face(ford) == (158522.0, True), f"Ford 2024: 53,193 + 84,675 + 1,756 + 18,898, what the other liabilities leave of 240,338 ({L.debt_on_face(ford)})")
 
 # ---------------------------------------------------------------- Yahoo's depreciation of a quarter against that of the year
 def yahoo_set(year, quarters, line="reconciled_depreciation"):

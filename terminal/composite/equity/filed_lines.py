@@ -472,15 +472,18 @@ RUNNING = re.compile(r"selling|general|administrative|research|development|marke
                      r"other (?:operating )?(?:income|expense|\()|in-process", re.I)
 
 
-FINANCING = re.compile(r"(?:credit|financ(?:e|ial|ing))\b.*\binterest,? .*expenses?|interest expense of financ", re.I)          # what a finance arm costs, on a line of its own
+FINANCING = re.compile(r"(?:credit|financ(?:e|ial|ing))\b.*\binterest,? .*expenses?|interest expense of financ|financial services (?:provision|.*expense)|"
+                       r"^interest and other borrowing expense|^depreciation and other expenses|^provision for losses on receivables", re.I)         # what a finance arm costs, on lines of their own
+WHOLE_COST = re.compile(r"(?:total )?costs? (?:of (?:sales|(?:goods|products?) sold)|applicable to sales)\b", re.I)
 
 
 def financing(page):
-    """The part of revenue that the costs of a finance arm take which the income statement gives apart from the cost of sales, nil without one (Ford 2024: 11,052 of Ford Credit beside 158,434)."""
-    def first(rows):
-        return next((v[0] for v in rows if v and v[0]), None)
-    cost, revenue = first(v for n, _, v in page.get("rows", ()) if FINANCING.search(n)), max((v[0] for n, _, v in page.get("rows", ()) if v and v[0] and re.search(r"revenue|sales", n, re.I) and not re.search("cost", n, re.I)), default=None)
-    return abs(cost) / revenue if cost and revenue else 0.0
+    """The part of revenue that the costs of a finance arm take which the income statement gives apart from the cost of sales, nil without one (Ford 2024: 11,052 of Ford Credit beside 158,434).
+    Lines that stand once more by part of the business count once."""
+    rows = [(n, v[0]) for n, _, v in page.get("rows", ()) if v and v[0]]
+    lines = {n: abs(v) for n, v in reversed(rows) if FINANCING.search(n)}
+    revenue = max((v for n, v in rows if re.search(r"revenue|sales", n, re.I) and not re.search("cost", n, re.I)), default=None)
+    return sum(lines.values()) / revenue if revenue else 0.0
 
 
 def earned(page):
@@ -537,7 +540,7 @@ def debt_on_face(rows):
         return 0.0, False
     if not money or left < 0 or not (same(said, left, 0.002) or (all(v is None for _, v in money) and left > 0)):
         return None, False
-    return left if said == 0 and left > 0 else said, any(re.search(r"lease", n, re.I) and n != "Long-term Debt and Lease Obligation" for n, _ in money)         # the name the taxonomy gives the line, whatever it holds (Ford)
+    return left if said == 0 and left > 0 else said, any(re.search(r"lease", n, re.I) for n, _ in money)
 
 
 class Filed:
@@ -565,16 +568,19 @@ class Filed:
         self.fiscal = sorted(e for e, r in self.own.items() if r.yearly)
 
     def part_cost(self):
-        """("production", None) where the cost of sales of the standard statements is that of goods bought for resale alone, as at a producer of oil and gas, whose costs of production stand
-        on lines of their own (Occidental, Chevron); ("finance", its part of revenue) where the costs of a finance arm do; else (None, 0.0)."""
+        """What the cost of sales on the income statement leaves out: ("production", None) where it is that of goods bought for resale alone, as at a producer of oil and gas, whose costs of
+        production stand on lines of their own (Occidental, Chevron; not a mine, which has them in it: Southern Copper, Freeport); ("finance", its part of revenue) for the costs of a finance
+        arm; ("apart", None) for depreciation, where the line says so; else (None, 0.0)."""
         if self._part is None:
-            late = sorted(self.own.items(), reverse=True)[:24]
-            if any(SEARCH in r.flows for _, r in late):
+            year = self._last(True)
+            page = (self.page(year, "income") if year and self.cik else None) or {}
+            costs = [n for n, _, v in page.get("rows", ()) if WHOLE_COST.match(n)]
+            if not costs and any(SEARCH in r.flows for _, r in sorted(self.own.items(), reverse=True)[:24]):
                 self._part = "production", None
+            elif part := financing(page):
+                self._part = "finance", part
             else:
-                year = self._last(True)
-                part = financing(self.page(year, "income") or {}) if year and self.cik else 0.0
-                self._part = ("finance", part) if part else (None, 0.0)
+                self._part = ("apart", None) if any(re.search(r"(?:exclusive of|exclud\w+).*(?:depreciation|amorti[sz]ation)", n, re.I) for n in costs) else (None, 0.0)
         return self._part
 
     def eps_kept(self, end, revenue, quarter):
@@ -587,7 +593,7 @@ class Filed:
     def loans(self, end):
         """Loans less the allowance for losses as the balance sheet of the day has them, also under a name of the company's own (Wells Fargo)."""
         r = self.own.get(end)
-        return next((v for label, v in (self._on_face(r, end) if r and self.cik else ()) if v and re.match(r"net loans|loans(?: and leases)?,? net\b", label, re.I)), None)
+        return next((v for label, v in (self._on_face(r, end) if r and self.cik else ()) if v and re.match(r"net loans|loans(?: and leases)?,? net\b(?! of (?:unearned|deferred))", label, re.I)), None)
 
     # ---- balances
     def debt(self, end):
@@ -602,7 +608,7 @@ class Filed:
                 told = [v for t in (*DUE_LONG, *SHORT, "DebtCurrent") if (v := r.stocks.get(t, {}).get(end))]
                 return max(told, default=0.0), False, None
             if seen[0] is not None:
-                return seen[0], seen[1] or any(end in r.stocks.get(t, ()) for t in LEASED), None
+                return seen[0], seen[1] or any(end in r.stocks.get(t, ()) for t in LEASED) or any(t.removeprefix("us-gaap_") in LEASED and any(v) for _, t, v in self.page(r, "balance").get("rows", ())), None
         return got
 
     def leases(self, end):

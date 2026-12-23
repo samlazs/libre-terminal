@@ -946,7 +946,7 @@ def dupont_rows(cols, bank=False):
         x, year, bal, bal0 = c["cells"], c["year"], c["bal"], c["bal0"]
         t = year.get("tax_rate")
         row = {"fiscal_year_end": c["end"], "net_margin": R.ratio(year.get("ni"), year.get("revenue"), 100), "asset_turnover": x["asset_turnover"],
-               "equity_multiplier": R.ratio(R.mean(bal.get("assets"), bal0.get("assets")), R.mean(bal.get("equity"), bal0.get("equity"))), "roe": x["roe"],
+               "equity_multiplier": R.ratio(R.mean(bal.get("assets"), bal0.get("assets")), R.thin(bal, bal0)), "roe": x["roe"],
                "tax_rate": None if bank or t is None else t * 100, "nopat": None if bank else year.get("nopat"),
                "invested_capital": None if bank else R.mean(bal.get("invested"), bal0.get("invested")), "roic": None if bank else x["roic"]}
         rows.append({k: _round4(num(v)) for k, v in row.items()})
