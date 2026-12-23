@@ -702,6 +702,7 @@
     if (UID_PREFS.some(function (pk) {
       return st[pk] && Object.keys(st[pk]).some(function (id) { return id.indexOf("d:") === 0 && st[pk][id] && Object.keys(st[pk][id]).length; });
     })) return true;
+    if (Object.keys((st.private || {}).wlsel || {}).some(function (k) { return k.indexOf("d:") === 0; })) return true;
     return Object.keys(st.dashboards || {}).some(function (id) {
       var ovs = id.indexOf("d:") === 0 && st.dashboards[id] && st.dashboards[id].overrides;
       return !!ovs && Object.keys(ovs).some(function (tid) { var t = ovs[tid]; return t && ((t.hidden || []).length || Object.keys(t.cards || {}).length); });
@@ -720,19 +721,32 @@
       m[u] = to == null || added[to] ? null : String(to);       // never onto a card the user added: dropped instead
     });
     if (!Object.keys(m).length) return;
-    UID_PREFS.forEach(function (pk) {
-      var bag = st[pk] && st[pk][id];
-      if (!bag || typeof bag !== "object") return;
+    function follow(bag) {                                      // the bag on the new card ids, or null when none of its cards moved
       var next = {}, hit = false;
       Object.keys(bag).forEach(function (u) { if (!hasOwn(m, u)) next[u] = bag[u]; else hit = true; });
-      if (!hit) return;
+      if (!hit) return null;
       Object.keys(m).forEach(function (u) {
         if (!hasOwn(bag, u)) return;
         if (m[u] !== null && !hasOwn(next, m[u])) { next[m[u]] = bag[u]; out.moved++; } else out.dropped++;
       });
-      if (Object.keys(next).length) st[pk][id] = next; else delete st[pk][id];
       out.changed = true;
+      return next;
+    }
+    UID_PREFS.forEach(function (pk) {
+      var bag = st[pk] && st[pk][id];
+      if (!bag || typeof bag !== "object") return;
+      var next = follow(bag);
+      if (!next) return;
+      if (Object.keys(next).length) st[pk][id] = next; else delete st[pk][id];
     });
+    // the watchlist pinned to a card is private and kept as "<dashboard>:<card>"
+    var sel = (st.private || {}).wlsel, mine = {}, pre = id + ":";
+    Object.keys(sel || {}).forEach(function (k) { if (k.indexOf(pre) === 0) mine[k.slice(pre.length)] = sel[k]; });
+    var pins = follow(mine);
+    if (pins) {
+      Object.keys(mine).forEach(function (u) { delete sel[pre + u]; });
+      Object.keys(pins).forEach(function (u) { sel[pre + u] = pins[u]; });
+    }
     if (!ovs) return;
     var hid = {}, cards = {}, touched = false;
     Object.keys(ovs).forEach(function (tid) {
