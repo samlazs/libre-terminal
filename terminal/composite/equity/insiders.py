@@ -31,7 +31,7 @@ QUARTER_DAYS = 91
 READ_MAX = 500                      # filings read per company, newest first
 CHUNK = 40
 CHUNK_S = 14                        # seconds kept free to begin another chunk of filings
-PARSER = 3                          # in the name of the saved filings: a new number reads them again
+PARSER = 4                          # in the name of the saved filings: a new number reads them again
 TRADES_SHOWN = 400
 CODES = {"P": "Purchase", "S": "Sale", "M": "Exercise or vesting", "X": "Exercise or vesting", "O": "Exercise or vesting", "C": "Conversion", "F": "Withheld for taxes",
          "G": "Gift", "A": "Grant", "D": "Returned to the company", "U": "Tendered in an offer", "W": "Inheritance", "J": "Other", "I": "Employee plan", "L": "Small purchase"}
@@ -41,13 +41,19 @@ _PLAN = re.compile(r"10b5-?\s?1", re.I)
 _NO_PLAN = re.compile(r"\b(not|without|outside|other than)\b[^.]{0,60}10b5-?\s?1", re.I)
 _PLACED = re.compile(r"subscription agreement|private placement|securities purchase agreement|(purchased|acquired|bought)[^.]{0,60}\bfrom the (issuer|company)\b(?!['\u2019]s)"
                      r"|(issued|sold)[^.]{0,40}\bby the (issuer|company)\b(?!['\u2019]s)|public offering|underwritten|price to the public|from the underwriters?|follow-on offering"
-                     r"|rights offering|registered direct|directed share", re.I)
-_OPEN = re.compile(r"\bopen[- ]market", re.I)
+                     r"|rights offering|registered (?:direct|offering)|private offering|directed share|at[- ]the[- ]market (?:offering|program|facility)|\bin the (?:IPO|initial public offering)\b|\b(?-i:PIPE)\b", re.I)
+_OPEN = re.compile(r"\bopen[- ]market|\bbroker(?:age|s|'s)? transactions?\b", re.I)
+_NOT_OPEN = re.compile(r"\b(?:not|rather than|other than)\b[^.;,]{0,25}$", re.I)
 _RATIO = re.compile(r"\b(?:convertible|converts?|exchangeable)\b[^.]{0,160}?\b(?:into|for)\s+(one|[\d,]+)\b(?:\s*\(1\))?[^.]{0,40}?\bshares?\b", re.I)
 _ONE = re.compile(r"\bone[- ](?:for|to)[- ]one\b|\b1[- ]?(?::|for|to)[- ]?1\b|share[- ]for[- ]share", re.I)
 _CONVERTS = re.compile(r"(?i)\b(common|ordinary|class [a-z])\b")
 _AWARD = re.compile(r"(?i)\b(phantom|deferred|performance|restricted|swap|put|call|forward|contract|obligation|appreciation)\b")
 _TAX = re.compile(r"sell[- ]to[- ]cover|(cover|satisfy|pay|fund|meet|with respect to)[^.]{0,80}\btax|tax(es)?[- ](withholding|liabilit|obligation)|withholding tax", re.I)
+
+
+def _from_company(text):
+    """Whether a footnote says that the shares came from the company or its underwriters; one that says they were bought in the open market has the last word."""
+    return bool(_PLACED.search(text)) and not any(not _NOT_OPEN.search(text[:m.start()]) for m in _OPEN.finditer(text))
 
 
 def _bad(msg):
@@ -84,7 +90,7 @@ def parse(text):
                       "post": num(el, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"),
                       "own": t(el, "ownershipNature/directOrIndirectOwnership/value").upper() or "D", "nature": t(el, "ownershipNature/natureOfOwnership/value"),
                       "plan": bool(_PLAN.search(note)) and not _NO_PLAN.search(note), "no_plan": bool(_NO_PLAN.search(note)), "tax": bool(_TAX.search(note)),
-                      "placed": bool(_PLACED.search(deal)) and not _OPEN.search(deal), "held_by": sorted(x for x in held if x), "note": note[:400]})
+                      "placed": _from_company(deal), "held_by": sorted(x for x in held if x), "note": note[:400]})
     for el in root.findall("./derivativeTable/*"):
         title, under = t(el, "securityTitle/value"), t(el, "underlyingSecurity/underlyingSecurityTitle/value")
         post, count = num(el, "postTransactionAmounts/sharesOwnedFollowingTransaction/value"), num(el, "underlyingSecurity/underlyingSecurityShares/value")
@@ -102,7 +108,7 @@ def parse(text):
                          "out": t(el, "transactionAmounts/transactionAcquiredDisposedCode/value").upper() == "D",
                          "own": t(el, "ownershipNature/directOrIndirectOwnership/value").upper() or "D", "nature": t(el, "ownershipNature/natureOfOwnership/value"), "ratio": ratio})
     owners = [{"cik": t(o, "reportingOwnerId/rptOwnerCik").zfill(10), "name": t(o, "reportingOwnerId/rptOwnerName"),
-               "role": sec_events.role_of(o.find("reportingOwnerRelationship")),
+               "role": sec_events.role_of(o.find("reportingOwnerRelationship"), t(root, "remarks")),
                "inside": any(sec_events._flag(o.find("reportingOwnerRelationship"), k) for k in ("isOfficer", "isDirector"))} for o in root.findall("./reportingOwner")]
     return {"form": t(root, "documentType"), "issuer": t(root, "issuer/issuerCik").zfill(10), "owners": owners, "plan": sec_events._flag(root, "aff10b5One"), "lines": lines, "converts": converts,
             "derivatives": sum(t(x, "transactionCoding/transactionCode").upper() in ("P", "S") for x in root.findall("./derivativeTable/derivativeTransaction"))}

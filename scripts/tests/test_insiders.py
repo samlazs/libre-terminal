@@ -203,8 +203,12 @@ def test_reasons():
     check(kind("N") == ["Sale"] and kind("T") == ["Sale to pay taxes"] and kind("W", box=False) == ["Sale"], "a footnote with another reason has the last word")
     check(kind("C", "P") == ["Purchase from the company"] and kind("W", "P", False) == ["Purchase"], "a subscription is not a purchase in the market")
     check(kind("U", "P", False) == ["Purchase from the company"] and kind("O", "P", False) == ["Purchase"], "an underwritten offering; not a purchase in the open market whose note recalls one")
-    told = lambda text: bool(insiders._PLACED.search(text)) and not insiders._OPEN.search(text)  # noqa: E731
+    told = insiders._from_company
     check(not told("Shares purchased by the Company's CEO in open market transactions") and not told("Purchased from the Company's former CFO in a private deal") and told("The shares were issued and sold by the Issuer"), "who sold them counts")
+    for text in ("Purchased with a warrant (the 'Second Closing PIPE Warrant')", "Acquired in a registered offering of the Issuer", "Shares purchased in the IPO", "Issued in a private offering",
+                 "Purchased in an underwritten offering and not in the open market", "Bought under the Issuer's at-the-market offering program"):
+        check(told(text), f"bought from the company: {text}")
+    check(not told("Broker transactions in the weeks following the Issuer's follow-on offering") and not told("Bought at the market price by a pipe maker's director"), "bought in the market")
     both = insiders.trades_of([doc(3, line("S", 10, 10, "2026-08-14", 100, "P"), line("S", 5, 11, "2026-08-14", 95, "W"), plan=True)])[0]
     check([r["kind"] for r in both] == ["Sale (10b5-1 plan)"], f"also beside lots that name the plan ({both})")
 

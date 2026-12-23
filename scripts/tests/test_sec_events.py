@@ -25,6 +25,7 @@ from _common import check, check_as_of, done, refused
 
 import composite as C
 import valuation
+from composite.equity import insiders
 from _fixtures import no_retry_delays, serve
 from composite.core import contract as K
 from composite.equity import sec_events as S
@@ -357,6 +358,14 @@ try:
     same = lambda a, b: S.same_holder(S._holder_key(a), S._holder_key(b))  # noqa: E731
     check(same("Ellison Lawrence Joseph", "Lawrence J. Ellison") and not same("Capital International Investors", "Capital International Inc") and not same("Walton Jim C", "Walton S Robson"), "a middle name; not two firms, nor two of a family")
     check(S.parse_legacy("<p>Item 9: 998,190,803 Item 11: 4.069% Item 12: HC</p>") == (4.069, 998190803), "a cover page by item numbers")
+    check(S.parse_legacy_event("<p>(CUSIP Number)</p><p>September&nbsp;30, 2024</p><p>--------</p><p>(Date of Event Which Requires Filing of this Statement)", "2024-10-25") == "2024-09-30"
+          and S.parse_legacy_event("Date of Event Which Requires Filing of this Statement: December 29, 2023 Check the", "2024-02-13") == "2023-12-29", "the date of the holding is on the cover page")
+    check(S.parse_legacy_event("(CUSIP Number) (Date of Event Which Requires Filing)", "2024-02-13") is None and S.parse_legacy_event("March 1, 2025 (Date of Event", "2024-02-13") is None, "none, or one after the filing: unknown")
+    f = insiders._factors([("2024-10-01", 10.0)])
+    dated = lambda event, filed: S.restated({"shares": 100.0, "event_date": event, "filing_date": filed}, f)["shares"]  # noqa: E731
+    check(dated("2024-09-30", "2024-10-25") == 1000 and dated("2024-10-02", "2024-10-25") == 100, "a holding of before the split is restated though it was filed after it")
+    check(dated(None, "2024-10-25") is None and dated(None, "2024-09-25") == 1000 and dated(None, "2025-02-14") == 100, "no date and a split shortly before the filing: no count rather than a wrong one")
+    check(not same("Morgan Stanley", "Morgan Stanley Smith Barney"), "a parent and its subsidiary are two holders")
     cover = "<p>1.</p><p>Names of Reporting Persons</p><p>{}</p><p>2.</p><p>Check the Appropriate Box if a Member of a Group</p>"
     got = S.parse_legacy_people(cover.format("Richard Ressler") + cover.format("Avraham Shemesh") + cover.format("Richard Ressler"))
     check(got == ["Richard Ressler", "Avraham Shemesh"] and S.same_holder(S._holder_key(got[0]), S._holder_key("RESSLER RICHARD S")), f"the cover pages name who holds, each once ({got})")
@@ -418,7 +427,7 @@ try:
         for t in ts13:
             t.join()
     doc_hits = [u for u in rec13.urls if "primary_doc.xml" in u or u.endswith(".hdr.sgml")]
-    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg5_0000320193.json").read_text(encoding="utf-8"))
+    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg6_0000320193.json").read_text(encoding="utf-8"))
     check(not errs13 and len(doc_hits) == 3 and len(set(doc_hits)) == 3 and len(saved_13) == 3
           and len(got13[0]["results"]) == 1 and len(got13[1]["results"]) == 3,
           f"concurrent schedule_13d: 3 unique filing fetches and 3 saved ({len(doc_hits)}, {len(saved_13)})")

@@ -56,7 +56,7 @@ WORKERS = 4
 DAY_TTL = 400 * 86400               # a past day's filings do not change
 VIEW_TTL = 15 * 60
 LIMIT_13D = 40
-PARSER_13 = 5                       # in the name of the saved filings: a new number reads them again
+PARSER_13 = 6                       # in the name of the saved filings: a new number reads them again
 OLDER_LISTS = 6                     # older filing lists read per company, for those that file thousands a year
 YEARS_13 = 3                        # a holder's last filing older than this is history, not a holding
 SHOW_13 = {"holders": "Latest of each holder", "all": "All filings"}
@@ -139,10 +139,14 @@ def _flag(el, path):
 
 
 # ---------------------------------------------------------------- Form 4: purchases
-def role_of(rel) -> str:
+def role_of(rel, remarks="") -> str:
+    """A person's part in the company, as filed; a long title stands in the remarks of the filing."""
     out = []
     if _flag(rel, "isOfficer"):
-        out.append(_t(rel, "officerTitle") or "Officer")
+        title = _t(rel, "officerTitle")
+        if re.search(r"\bsee\b.*\bremarks\b", title, re.I):
+            title = " ".join(str(remarks or "").split()).rstrip(".") if len(str(remarks or "")) <= 100 else ""
+        out.append(title or "Officer")
     if _flag(rel, "isDirector"):
         out.append("Director")
     if _flag(rel, "isTenPercentOwner"):
@@ -451,6 +455,34 @@ def parse_legacy_people(text):
     return list(dict.fromkeys(n if len(n) <= 90 else n[:90].rsplit(" ", 1)[0] + "…" for n in names if n))
 
 
+_DATE = r"((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d\d-\d\d)"
+_EVENT = re.compile(_DATE + r"[\s\-_=*]*\(?\s*date\s+of\s+(?:the\s+)?event|date\s+of\s+(?:the\s+)?event\s+which\s+requires\s+filing\s+(?:of\s+)?(?:this\s+)?(?:statement\s*)?\)?[\s:\-_]*" + _DATE, re.I)
+
+
+def parse_legacy_event(text, filed):
+    """The day a Schedule 13D / 13G document speaks of (its cover page's date of event); None when it does not say, or names one that cannot be."""
+    plain = " ".join(re.sub(r"[\u200b\ufeff]", " ", html.unescape(re.sub(r"<[^>]*>", " ", str(text or "")))).split())
+    m = _EVENT.search(plain)
+    said = " ".join((m[1] or m[2]).replace(",", " ").split()) if m else ""
+    for form in ("%B %d %Y", "%m/%d/%Y", "%Y-%m-%d"):
+        try:
+            day = dt.datetime.strptime(said, form).date().isoformat()
+        except ValueError:
+            continue
+        return day if day <= str(filed or "9999") else None
+    return None
+
+
+def restated(row, factor):
+    """A row with its share count in today's shares. The count is of the event date; a filing without one that came shortly after a split leaves it open."""
+    if not row["shares"]:
+        return row
+    day = row["event_date"] or row["filing_date"]
+    if not row["event_date"] and day and factor(day) != factor((dt.date.fromisoformat(day) - dt.timedelta(days=60)).isoformat()):
+        return dict(row, shares=None, note=row.get("note") or "A split fell shortly before this filing, which does not date its share count.")
+    return dict(row, shares=row["shares"] * factor(day))
+
+
 def parse_header_filer(text):
     """The first FILED-BY company name of an EDGAR filing header (.hdr.sgml)."""
     m = re.search(r"<FILED-BY>.*?<CONFORMED-NAME>([^\r\n<]+)", str(text or ""), re.S)
@@ -497,7 +529,7 @@ def _since(cik, start):
     return dict(sub, filings=dict(filings, recent=whole)), reached
 
 
-def _read_13(cik, form, acc, doc):
+def _read_13(cik, form, acc, doc, filed=None):
     base = f"{ARCHIVES}/data/{int(cik)}/{acc.replace('-', '')}"
     if form.startswith("SCHEDULE"):
         got = parse_schedule(_get(f"{base}/{doc.rsplit('/', 1)[-1] or 'primary_doc.xml'}"))
@@ -513,7 +545,7 @@ def _read_13(cik, form, acc, doc):
     pct, shares = parse_legacy(page)
     people = [name] if name else parse_legacy_people(page)
     return {"filer": _joint(people) if people else None, "people": people, "pct_class": pct, "shares": shares,
-            "event_date": None, "subject": subject[2].zfill(10) if subject and subject[2] else None, "class": None, "note": None if pct is not None else LEGACY_NOTE}
+            "event_date": parse_legacy_event(page, filed), "subject": subject[2].zfill(10) if subject and subject[2] else None, "class": None, "note": None if pct is not None else LEGACY_NOTE}
 
 
 def _holder_key(name):
@@ -532,7 +564,7 @@ def same_holder(a, b):
     if a == b:
         return True
     x, y = set(a.split()), set(b.split())
-    return min(len(x), len(y)) >= 2 and (x <= y or y <= x) and not _FIRM.search(a) and not _FIRM.search(b)
+    return min(len(x), len(y)) >= 2 and (x <= y or y <= x) and abs(len(x) - len(y)) == 1 and not _FIRM.search(a) and not _FIRM.search(b)
 
 
 def latest_13(rows):
@@ -652,7 +684,7 @@ def _schedule(sym, n, start, recent):
         return {"results": [], "sources": [src],
                 "as_of_na": f"No Schedule 13D or 13G about {sym} since {since}: {len(every)} older filing(s) are under All filings." if every else
                 f"No Schedule 13D or 13G filings about {sym} among its latest {len(((sub or {}).get('filings') or {}).get('recent', {}).get('form') or [])} EDGAR filings."}
-    got = _documents(f"sec_13dg{PARSER_13}_{cik}", f"SEC Schedule 13D / 13G filings for {sym}", found, lambda f: f[2], lambda f: _read_13(cik, f[0], f[2], f[3]))
+    got = _documents(f"sec_13dg{PARSER_13}_{cik}", f"SEC Schedule 13D / 13G filings for {sym}", found, lambda f: f[2], lambda f: _read_13(cik, f[0], f[2], f[3], f[1]))
     rows = []
     for form, filed, acc, _doc in found:
         v = got.get(acc) or {"filer": None, "pct_class": None, "shares": None, "event_date": None, "note": UNREAD}
@@ -665,7 +697,7 @@ def _schedule(sym, n, start, recent):
     as_reported = False
     try:
         factor = insiders._factors(valuation._splits(sym, ttl=86400))
-        rows = [dict(r, shares=r["shares"] * factor(r["event_date"] or r["filing_date"])) if r["shares"] else r for r in rows]
+        rows = [restated(r, factor) for r in rows]
     except C.CompositeError as e:
         as_reported = True
         C.partial_from(e, "stock splits (Yahoo Finance): share counts are as reported")

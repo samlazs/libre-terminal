@@ -236,7 +236,7 @@ DASHBOARDS = [
             [X("top_holders", 24, 19), X("holder_moves", 16, 19, mk=["us"])],
             [X("insider_people", 24, 19, mk=["us"]), X("insider_flow", 16, 19, mk=["us"])],
             [X("holders_13f", 20, 16, mk=["us"]), W("yfinance/ownership/mutual_fund", 20, 16, title="Largest funds holding it", sort="percent_held:desc")],
-            [X("schedule_13d", 40, 10, title="Holders of 5% or more: 13D (active) and 13G (passive)", mk=["us"])],
+            [X("schedule_13d", 40, 10, title="Large holders: 13D (active) and 13G (passive)", mk=["us"])],
             [X("insider_trades", 40, 18)],
             [X("form_144", 40, 14, mk=["us"])],
             [W("equity/fundamental/management", 20, 16), W("sec/executive_compensation", 20, 16, compact=True, mk=["us"])],
