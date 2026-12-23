@@ -187,6 +187,13 @@ def test_accounts():
                     .replace("derivativeHolding", "derivativeTransaction").replace("<underlyingSecurity>", "<transactionDate><value>2026-11-16</value></transactionDate><transactionCoding><transactionCode>C</transactionCode></transactionCoding>"
                                                                                   "<transactionAmounts><transactionShares><value>6150</value></transactionShares></transactionAmounts><underlyingSecurity>").replace("<underlyingSecurityTitle><value>Class A", "<underlyingSecurityTitle><value>Class B"))
     check(held(berkshire)["direct"] == 9_226_162 + 182_140 * 1500, f"Class A at 1,500 shares of Class B each, from the lines converted that day ({held(berkshire)})")
+    converted = lambda moved, under, post, *lines: doc(3, *lines, table=class_b(post, under=under).replace("derivativeHolding", "derivativeTransaction").replace(  # noqa: E731
+        "<underlyingSecurity>", "<transactionDate><value>2026-11-30</value></transactionDate><transactionCoding><transactionCode>C</transactionCode></transactionCoding>"
+        f"<transactionAmounts><transactionShares><value>{moved}</value></transactionShares></transactionAmounts><underlyingSecurity>"))
+    brin = converted(58_220, 357_863_158, 357_863_158)
+    check(held(brin)["direct"] == 357_863_158, f"the shares left written where those converted belong: one for one, not 6,147 ({held(brin)})")
+    into = converted(58_220, 357_863_158, 300_000, line("C", 58_220, 0, "2026-11-30", 58_220, security="Class A Common Stock"))
+    check(held(into)["direct"] == 358_220 and insiders.holdings_of([converted(58_220, 1_000_000, 300_000)]) == {}, "the lines converted that day come first; a ratio that is no whole number is not believed")
     said = lambda text: (m := insiders._RATIO.search(text)) and m[1]  # noqa: E731
     check(said("Each share of Class A Common Stock is convertible at any time at the option of the holder into 1,500 shares of Class B Common Stock.") == "1,500" and said("is convertible into one share of the Issuer's Class A Common Stock") == "one", "or from the footnote")
     lost = doc(3, table=class_b(5000).replace("<underlyingSecurityShares><value>5000</value></underlyingSecurityShares>", ""))

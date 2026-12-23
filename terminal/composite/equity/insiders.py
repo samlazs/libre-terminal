@@ -31,7 +31,7 @@ QUARTER_DAYS = 91
 READ_MAX = 500                      # filings read per company, newest first
 CHUNK = 40
 CHUNK_S = 14                        # seconds kept free to begin another chunk of filings
-PARSER = 6                          # in the name of the saved filings: a new number reads them again
+PARSER = 7                          # in the name of the saved filings: a new number reads them again
 TRADES_SHOWN = 400
 CODES = {"P": "Purchase", "S": "Sale", "M": "Exercise or vesting", "X": "Exercise or vesting", "O": "Exercise or vesting", "C": "Conversion", "F": "Withheld for taxes",
          "G": "Gift", "A": "Grant", "D": "Returned to the company", "U": "Tendered in an offer", "W": "Inheritance", "J": "Other", "I": "Employee plan", "L": "Small purchase"}
@@ -70,6 +70,21 @@ def static_sources(name=None, params=None):
 
 
 # ---------------------------------------------------------------- one filing
+def _ratio(stated, count, post, moved, into, note):
+    """Shares of the listed class for each one of a class that converts into it; None when the filing leaves it open. The field for it (stated) is often misused,
+    for the shares still held for instance: what was converted that day and the footnote come first, and only a whole number is believed."""
+    if stated == 1:
+        return 1.0
+    if len(into) == 1 and into[0] and moved:
+        return into[0] / moved
+    m = _RATIO.search(note)
+    if m:
+        return 1.0 if m[1].lower() == "one" else C.num(m[1].replace(",", ""))
+    if _ONE.search(note) or count and count == post:
+        return 1.0
+    return stated if stated and abs(stated - round(stated)) < 1e-6 * stated else None
+
+
 def parse(text):
     """One Form 3, 4 or 5: {"form", "issuer", "owners", "plan", "lines", "derivatives"}; a page that is none is an error, so that it is asked for again.
     lines: the non-derivative table in its own order, transactions (code) and holdings (no code)."""
@@ -100,12 +115,9 @@ def parse(text):
             continue                                         # an option, a unit or an award: not shares yet
         moved, code, day = num(el, "transactionAmounts/transactionShares/value"), t(el, "transactionCoding/transactionCode").upper(), sec_events._iso(t(el, "transactionDate/value"))
         base = moved if code else post
-        ratio = count / base if count and base else None     # shares of the listed class for each one
-        if ratio is None:
-            note = " ".join(notes.get(f.get("id"), "") for f in el.iter("footnoteId"))
-            into = [x["shares"] for x in lines if x["code"] == "C" and x["date"] == day and not x["out"]] if code == "C" else []
-            m = _RATIO.search(note)
-            ratio = (1.0 if m[1].lower() == "one" else C.num(m[1].replace(",", ""))) if m else 1.0 if _ONE.search(note) else into[0] / moved if len(into) == 1 and into[0] and moved else None
+        ratio = _ratio(count / base if count and base else None, count, post, moved,
+                       [x["shares"] for x in lines if x["code"] == "C" and x["date"] == day and not x["out"]] if code == "C" else [],
+                       " ".join(notes.get(f.get("id"), "") for f in el.iter("footnoteId")))
         converts.append({"security": title, "date": day, "code": code, "shares": moved * ratio if moved and ratio else None, "post": post * ratio if ratio else None if post else 0.0, "held_by": [],
                          "out": t(el, "transactionAmounts/transactionAcquiredDisposedCode/value").upper() == "D",
                          "own": t(el, "ownershipNature/directOrIndirectOwnership/value").upper() or "D", "nature": t(el, "ownershipNature/natureOfOwnership/value"), "ratio": ratio})
