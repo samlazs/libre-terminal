@@ -362,7 +362,7 @@ def _load(sym):
     if blank > 0:
         notes.append(f"{blank} trade(s) without a price are left out of the values.")
     return {"rows": rows, "held": holdings_of(read, factor), "docs": len(read), "unread": unread, "owners": {o["cik"]: dict(o, filed=d["filed"]) for d in read for o in d["owners"][:1]}, "closes": closes, "notes": notes,
-            "today": today.isoformat(), "start": start, "back": found[-1][1] if len(listed) > READ_MAX else start, "cik": cik, "filed": read[-1]["filed"] if read else None, "source": _src(sym, cik)}
+            "today": today.isoformat(), "start": start, "factor": factor, "back": found[-1][1] if len(listed) > READ_MAX else start, "cik": cik, "filed": read[-1]["filed"] if read else None, "source": _src(sym, cik)}
 
 
 def _sym(symbol):
@@ -449,8 +449,8 @@ def insider_people(symbol="AAPL", show="traded", **_):
 
 
 def _followed(d, notices):
-    """For each notice, (insider or None, row), what that person's Forms 4 say of it. Each sale counts once: first for the notice it came after, up to the shares announced, then what is left over for an
-    earlier notice of the last 90 days. Notices of one day are one intention. Nothing is said of a seller who is no known insider, nor of a missing sale while filings are unread."""
+    """For each notice, (insider or None, row), what that person's Forms 4 say of it. Each sale counts once: first for the notice it came after, up to the shares announced, then what is left over for
+    another notice within 90 days, or of the next day. Notices of one day are one intention. Nothing is said of a seller who is no known insider, nor of a missing sale while filings are unread."""
     def shift(day, n):
         return (dt.date.fromisoformat(day) + dt.timedelta(days=n)).isoformat()
     said, groups = [None] * len(notices), {}
@@ -460,16 +460,15 @@ def _followed(d, notices):
     for cik, days in groups.items():
         sales = [[t["trade_date"] or t["filing_date"], -t["shares"], t["price"]] for t in d["rows"] if t["shares"] < 0 and t["kind"].startswith("Sale") and (t["owner_cik"] == cik or cik in t["also"])]
         starts = sorted(days)
-        begin = [day if i and starts[i - 1] >= shift(day, -1) else shift(day, -1) for i, day in enumerate(starts)]
         last = [shift(max(max(notices[i][1]["sale_date"] or "", notices[i][1]["filing_date"]) for i in days[day]), NOTICE_DAYS) for day in starts]
         wanted = [sum(notices[i][1]["shares"] or 0 for i in days[day]) for day in starts]
         sold, prices = [0.0] * len(starts), [[] for _ in starts]
         for own in (True, False):
             for k in reversed(range(len(starts))):
-                until = begin[k + 1] if own and k + 1 < len(starts) else "9999"
+                begin, until = starts[k] if own else shift(starts[k], -1), starts[k + 1] if own and k + 1 < len(starts) else "9999"
                 for s in sales:
                     n = min(s[1], wanted[k] - sold[k]) if wanted[k] else s[1]
-                    if n > 0 and begin[k] <= s[0] <= last[k] and s[0] < until:
+                    if n > 0 and begin <= s[0] <= last[k] and s[0] < until:
                         sold[k] += n
                         s[1] -= n
                         prices[k].append(s[2])
@@ -477,8 +476,8 @@ def _followed(d, notices):
             for i in days[day]:
                 r = notices[i][1]
                 if sold[k]:
-                    split = any(p and r["price"] and not 0.5 < p / r["price"] < 2 for p in prices[k])            # the sale is in shares of today, the notice is not
-                    said[i] = "Sale reported" if not wanted[k] or sold[k] >= 0.995 * wanted[k] or split or d["unread"] else f"Part sold: {sold[k]:,.0f}"
+                    split = any(p and r["price"] and not 0.5 < p / r["price"] < 2 for p in prices[k])            # one the source lacks: the counts do not compare
+                    said[i] = "Sale reported" if not wanted[k] or sold[k] >= 0.995 * wanted[k] or split or d["unread"] or day < d["back"] else f"Part sold: {sold[k]:,.0f}"
                 elif not d["unread"] and r["filing_date"] >= d["back"]:
                     said[i] = ("None yet" if r["filing_date"] >= shift(d["today"], -FRESH_DAYS) else "No sale reported" if d["owners"][cik]["filed"] > r["filing_date"] else "No Form 4 since")
     return said
@@ -492,7 +491,8 @@ def _notices(sym, d, who, name):
     found = []
     for r in got["results"]:
         mine = [cik for cik, k in keys.items() if r["seller"] and sec_events.same_holder(k, sec_events._holder_key(r["seller"]))]
-        found.append((mine[0] if len(mine) == 1 else None, r))
+        f = d["factor"](r["filing_date"])                    # shares of today, as in the transactions
+        found.append((mine[0] if len(mine) == 1 else None, r if f == 1 else dict(r, shares=r["shares"] and r["shares"] * f, price=r["price"] and r["price"] / f, sold_3m=r["sold_3m"] and r["sold_3m"] * f)))
     rows, waiting = [], []
     for (cik, r), followed in zip(found, _followed(d, found)):
         if who and cik != who:
@@ -509,10 +509,10 @@ def _notices(sym, d, who, name):
     if waiting:
         notes.insert(0, f"{len(waiting)} notice{'s' if len(waiting) > 1 else ''} of the last {FRESH_DAYS} days {'have' if len(waiting) > 1 else 'has'} no sale on a Form 4 yet: {', '.join(waiting[:4])}{' and others' if len(waiting) > 4 else ''}.")
     if who:
-        notes.insert(0, f"{'Only notices' if rows else 'No notice since ' + d['start']} under the name {name}: one signed for a trust is listed under Everyone.")
+        notes.insert(0, f"{f'Only notices signed as {name} are shown' if rows else f'No notice since {d["start"]} is signed as {name}'}: one signed by or for a trust is listed under Everyone.")
     out = {**{k: v for k, v in got.items() if k in ("as_of", "as_of_na", "currency")}, "results": rows, "sources": [*got["sources"], d["source"]]}
     if got.get("convention"):
-        out["convention"] = f"{got['convention']} Form 4: whether that person reported selling those shares from the day before the notice to {NOTICE_DAYS} days after; blank when the seller files none under that name"
+        out["convention"] = f"{got['convention']} Form 4: whether that person reported selling those shares from the day before the notice to {NOTICE_DAYS} days after; blank when the seller's name is of nobody who files Form 4 here. Shares and prices restated for splits since"
     return {**out, "notes": notes} if notes else out
 
 
