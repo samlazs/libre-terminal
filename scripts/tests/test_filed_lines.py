@@ -380,13 +380,50 @@ cat = [("Total assets", "", 98585), ("Accounts payable", "", 34000), ("Long-term
        ("Machinery | Long-term debt due after one year", "", 10678), ("Financial Products | Long-term debt due within one year", "", 7085), ("Financial Products | Long-term debt due after one year", "", 20018)]
 check(owing({"short": 5514, "later": 30696}, cat, {"part": 7000})[0] == 43330, "Caterpillar 2025: 5,514 + 35 + 7,085 + 10,678 + 20,018, and not 36,210 without the part due within a year")
 check(owing({"short": 5514, "later": 30696}, cat[:-1], {"part": 7000})[0] is None, "a balance sheet that does not add up leaves it open")
-check("did not show" in book(("10-Q", "2025-11-01", "2025-07-01", "2025-09-30", dict(rev=1), None, {"part": 7000}), ("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(rev=4), None, {"short": 5514, "later": 30696}), pages={}).debt("2025-12-31")[2],
+check("could not be read" in book(("10-Q", "2025-11-01", "2025-07-01", "2025-09-30", dict(rev=1), None, {"part": 7000}), ("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(rev=4), None, {"short": 5514, "later": 30696}), pages={}).debt("2025-12-31")[2],
       "without its page it is said to be missing, not the filing's silence")
 adobe = [("Total assets", "", 29000), ("Trade payables", "", 11000), ("Debt", "", 1597), ("Debt", "", 4766), ("Total liabilities", "", 17363)]
 check(owing({"whole": 4766, "due": 1597}, adobe)[0] == 6363, "Adobe, August 2026: 1,597 + 4,766")
 micro = [("Total assets", "", 20000), ("Accounts payable", "", 3000), ("Lines of credit and term loans, current", "", 2039.774), ("Lines of credit and term loans, non-current", "", 2016.374), ("Convertible notes", "", 4664.139), ("Total liabilities", "", 11720.287)]
 check(owing({"conv": 4664.139, "both": 4056.148}, micro)[0] == 8720.287, "Super Micro, June 2026: 2,040 + 2,016 of loans beside 4,664 of notes")
 check(owing({"whole": 4766, "leases": 600}, adobe, {"part": 5})[0] == 6363 and owing({"whole": 5800, "leases": 600}, adobe, {"part": 5})[0] == 5800, "a difference that is the finance leases is none")
+
+# Balance sheets with totals under other names, subtotals under any name, or a line that names debt otherwise (in millions, each as filed)
+TOTAL, OWES, BOTH, EQUITY = ("us-gaap_Assets", "us-gaap_Liabilities", "us-gaap_LiabilitiesAndStockholdersEquity", "us-gaap_StockholdersEquity")
+WHOLE_EQUITY = EQUITY + "IncludingPortionAttributableToNoncontrollingInterest"
+DUE = {"part": 1}                       # another filing names debt due within a year
+NAMES |= {"secured": "SecuredDebt", "senior": "SeniorNotes"}
+tesla = [("Total assets", TOTAL, 82338), ("Accounts payable", "", 15255), ("Accrued liabilities and other", "", 7142), ("Deferred revenue", "", 1747), ("Customer deposits", "", 1063), ("Current portion of debt and finance leases", "tsla_X", 1502),
+         ("Total current liabilities", "", 26709), ("Debt and finance leases, net of current portion", "tsla_Y", 1597), ("Deferred revenue, net of current portion", "", 2804), ("Other long-term liabilities", "", 5330), ("Total liabilities", OWES, 36440)]
+check(owing({"due": 1016, "whole": 1029, "leases": 1054}, tesla) == (2045, False), "Tesla 2022: 1,502 + 1,597 less 1,054 of finance leases is the 1,016 + 1,029 of its debt")
+check(owing({"due": 1016, "whole": 1029}, tesla) == (3099, True), "without the leases it is marked as with them")
+deere = [("Total Assets", TOTAL, 84114), ("Short-term borrowings", "us-gaap_DebtCurrent", 10919), ("Short-term securitization borrowings", "us-gaap_SecuredDebt", 4605), ("Payables to unconsolidated affiliates", "", 143),
+         ("Accounts payable and accrued expenses", "", 12205), ("Deferred income taxes", "", 576), ("Long-term borrowings", "us-gaap_LongTermDebtNoncurrent", 32888), ("Retirement benefits and other liabilities", "", 4344), ("Total liabilities", OWES, 65680)]
+check(owing({"due": 10919, "later": 32888, "secured": 4605}, deere)[0] == 48412, "Deere, October 2021: 10,919 + 4,605 + 32,888")
+oreilly = [("Total assets", TOTAL, 16538.25), ("Liabilities and shareholders' deficit", "", None), ("Accounts payable", "", 7103.68), ("Other current liabilities", "", 1672.13), ("Total current liabilities", "", 8775.82), ("Long-term debt", "", 6016.90),
+           ("Operating lease liabilities, less current portion", "", 2034.69), ("Deferred income taxes", "", 211.21), ("Other liabilities", "", 262.98), ("Shareholders' equity (deficit):", "", None), ("Common stock", "", 8.42), ("Retained deficit", "", -2328.82),
+           ("Total shareholders' (deficit) equity", EQUITY, -763.35), ("Total liabilities and shareholders' deficit", BOTH, 16538.25)]
+check(owing({"later": 6016.9}, oreilly, DUE) == (6016.9, False), "O'Reilly 2025: no line for all liabilities, and a heading that names the deficit before them")
+targa = [("Total assets", TOTAL, 25218.4), ("Accounts payable", "", 2776.7), ("Current debt obligations", "trgp_X", 770.1), ("Total current liabilities", "", 3546.8), ("Long-term debt", "", 16662.4), ("Deferred income taxes, net", "", 1393.5), ("Other long-term liabilities", "", 417.5),
+         ("Targa Resources Corp. stockholders' equity:", "", None), ("Total Targa Resources Corp. stockholders' equity", EQUITY, 3067.9), ("Noncontrolling interests", "", 130.3), ("Total owners' equity", WHOLE_EQUITY, 3198.2), ("Total liabilities and owners' equity", BOTH, 25218.4)]
+check(owing({"later": 16662.4}, targa, DUE)[0] == 17432.5, "Targa 2025: 770.1 + 16,662.4; the equity of all owners, not that of the company alone")
+carey = [("Total assets", TOTAL, 17990.23), ("Senior unsecured notes, net", "", 6950.26), ("Unsecured term loans, net", "", 1196.37), ("Unsecured revolving credit facility", "", 435.42), ("Non-recourse mortgages, net", "", 140.65), ("Debt, net", "", 8722.69),
+         ("Accounts payable, accrued expenses and other liabilities", "", 670.04), ("Below-market rent intangible liabilities, net", "", 104.06), ("Deferred income taxes", "", 151.82), ("Dividends payable", "", 207.49), ("Total liabilities", OWES, 9856.09)]
+check(owing({"debt": 8722.69}, carey, DUE)[0] == 8722.69 and round(L.debt_on_face([(n, v) for n, _, v in carey])[0], 1) == 8722.7, "W. P. Carey 2025: the sum of its four lines is no fifth one")
+paychex = [("Total assets", TOTAL, 9635.2), ("Accounts payable", "", 1014.5), ("Short-term borrowings", "", 8.7), ("Deferred revenue", "", 38.4), ("Other current liabilities", "", 388.4), ("Current liabilities before client fund obligations", "", 1450.0),
+           ("Client fund obligations", "", 3819.2), ("Total current liabilities", "", 5269.2), ("Long-term borrowings, net of debt issuance costs", "", 797.7), ("Other long-term liabilities", "", 483.1), ("Total liabilities", OWES, 6550.0)]
+check(round(L.debt_on_face([(n, v) for n, _, v in paychex])[0], 1) == 806.4, "Paychex, May 2022: a sum in the middle that does not say so, with a line of debt in it")
+segment = [(n.replace("Total assets", "Segment assets").replace("Total liabilities", "SPC liabilities in consolidated statement"), {"Total assets": TOTAL, "Total liabilities": OWES}.get(n, t), v) for n, t, v in cat]
+check(owing({"short": 5514, "later": 30696}, segment, {"part": 7000})[0] == 43330, "Caterpillar 2022 calls its totals Segment assets and SPC liabilities")
+space = [("Total assets", TOTAL, 12167.46), ("Notes payable, net", "us-gaap_OtherNotesPayable", 1288.56), ("Unsecured term loans, net", "", 2340.12), ("Unsecured senior notes, net", "", 2757.79), ("Revolving lines of credit", "us-gaap_LineOfCredit", 945.0), ("Operating lease liabilities", "", 229.03),
+         ("Cash distributions in unconsolidated real estate ventures", "", 67.35), ("Accounts payable and accrued expenses", "", 171.68), ("Other liabilities", "", 289.65), ("Total liabilities", OWES, 8089.18)]
+check(round(owing({"senior": 2757.79}, space)[0], 1) == 7331.5, "Extra Space 2022: with 945 of revolving lines of credit")
+check(round(owing({"senior": 2757.79}, [(n.replace("Revolving lines of credit", "Drawn from banks"), t, v) for n, t, v in space])[0], 1) == 7331.5, "the taxonomy's name tells a line of debt whose label does not")
+textron = [("Total assets", TOTAL, 16856), ("Liabilities", "", None), ("Total liabilities", OWES, 9869), ("Total shareholders' equity", EQUITY, 6987), ("Manufacturing group", "", None), ("Liabilities", "", None), ("Current portion of long-term debt", "", 357), ("Accounts payable", "", 1023),
+           ("Other current liabilities", "", 2998), ("Total current liabilities", "", 4378), ("Other liabilities", "", 1904), ("Long-term debt", "", 3169), ("Debt", "", 3526), ("Total liabilities", OWES, 9451), ("Finance group", "", None), ("Liabilities", "", None), ("Other liabilities", "", 70), ("Debt", "", 348), ("Total liabilities", OWES, 418)]
+check(owing({}, textron)[0] == 3874, "Textron 2023: 3,526 of its manufacturing group, once, and 348 of its finance group")
+check("could not be told" in L.Filed.debt(book(("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(rev=4), None, {}), pages={("2026-02-13", "balance"): {"columns": [(0, "2025-12-31")], "rows": [["Total assets", TOTAL, [44336 * M]], ["Term notes", "", [10647 * M]], ["Total liabilities", OWES, [25072 * M]]]}}), "2025-12-31")[2],
+      "Paccar: its balance sheet does name debt")
 
 # ---------------------------------------------------------------- Yahoo's depreciation of a quarter against that of the year
 def yahoo_set(year, quarters, line="reconciled_depreciation"):
