@@ -551,7 +551,8 @@
           return { role: m.role, text: String(m.text), context_label: m.context_label ? String(m.context_label) : "",
             tools: bot ? traceChips(m.tools) : [],
             final: bot ? { text: String(m.text), verification: savedVerification(m), allowed_urls: Array.isArray(m.allowed_urls) ? m.allowed_urls : [],
-              sources: Array.isArray(m.sources) ? m.sources : [] } : null };
+              sources: Array.isArray(m.sources) ? m.sources : [] } : null,
+            notices: bot && Array.isArray(m.notices) ? m.notices.map(String) : [] };
         });
     }
     return A.chats[k];
@@ -977,6 +978,9 @@
       } else if (name === "text") {
         msg.text += String(d.delta || "");
         paintLastKey(entry.key);
+      } else if (name === "notice") {
+        if (d.message) (msg.notices = msg.notices || []).push(String(d.message));
+        paintLastKey(entry.key);
       } else if (name === "final") {
         msg.final = d; msg.text = String(d.text || msg.text);
         mergeTrace(msg, d.tools);
@@ -1131,6 +1135,7 @@
       box.appendChild(liveStatus(m));
       if (tools.length) box.appendChild(toolChips(m));
     } else if (tools.length) box.appendChild(toolTrace(m));
+    (m.notices || []).forEach(function (t) { box.appendChild(el("div", { class: "ai-model-note", role: "status" }, t)); });
     if (m.final) {
       var answerText = m.final.text != null ? m.final.text : m.text;
       copyText = String(answerText || "");
@@ -2145,20 +2150,227 @@
     { id: "byok", label: "Bring Your Own Cloud Key (BYOK)", tip: "A cloud model through your own API key. Questions and tool data are sent to that provider." }
   ];
   var LOCAL_LABEL = { ollama: "Ollama", lmstudio: "LM Studio" };
-  var CLI_MODEL_PRESETS = {
-    claude: ["sonnet", "opus", "haiku"],
-    agy: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "claude-opus-5-5", "claude-sonnet-5-5"],
-    gemini: ["gemini-2.5-pro", "gemini-2.5-flash"],
-    opencode: [],
-    codex: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
-  };
-  var EFFORT_LABELS = { "": "CLI default", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+  var EFFORT_LABELS = { "": "The tool's own default", none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+  /** What the page says for each state a tool can be in (terminal/ai/probe.py). */
+  var TOOL_STATE = { ready: "Ready", signed_out: "Not signed in", too_old: "Too old", app_only: "Only the desktop app", not_found: "Not found",
+    blocked: "Found, not used", failed: "Does not answer", checking: "Checking…" };
+  var TOOL_POLL_MS = 15000, TOOL_POLL_FAST_MS = 5000, TOOL_POLL_SLOW_TOOL_MS = 1500;     // while a person installs or signs in, the page notices on its own
+  /** A model list as a picker: the default, the names the provider gave, the saved name when it is not among them, and typing.
+   *  o: {value, models, blank, onPick(name), onCommit()} */
+  function modelPicker(o) {
+    var TYPE = " type", ids = o.models.map(function (m) { return m.id; });
+    var opts = o.blank ? [el("option", { value: "" }, o.blank)] : [el("option", { value: "" }, o.models.length ? "Choose a model…" : "No list yet")];
+    o.models.forEach(function (m) { opts.push(el("option", { value: m.id }, m.name && m.name !== m.id ? m.name + " (" + m.id + ")" : m.id)); });
+    if (o.value && ids.indexOf(o.value) < 0) opts.push(el("option", { value: o.value }, o.value + (o.models.length ? " (not in the list)" : "")));
+    opts.push(el("option", { value: TYPE }, "Type a name…"));
+    var sel = el("select", { "aria-label": "Model" }, opts);
+    sel.value = o.value || "";
+    var txt = el("input", { type: "text", class: "hidden", spellcheck: "false", maxlength: "120", placeholder: "Exact model name", "aria-label": "Model name" });
+    txt.value = o.value || "";
+    txt.addEventListener("input", function () { o.onPick(txt.value.trim()); });
+    sel.addEventListener("change", function () {
+      if (sel.value === TYPE) { txt.classList.remove("hidden"); txt.focus(); txt.select(); return; }
+      o.onPick(sel.value);
+      if (o.onCommit) o.onCommit();
+    });
+    return [sel, txt];
+  }
+  var settingsAsk = null;
   function aiTab(host, goKeys) {
     host.textContent = "";
     host.appendChild(el("div", { class: "muted" }, "Loading AI connection…"));
-    var st = null, cfg = null;
+    var st = null, cfg = null, mark = el("span", { class: "hidden" });     // mark leaves the page when another tab or a close replaces this one
+    var pathOpen = false, pathText = "", pathMsg = "", report = null, fastUntil = 0, asking = false, timer = 0, lists = {}, toolErr = "", dirty = false, pressed = false, listOpen = 0;
+    host.onpointerdown = function (e) { var list = e.target && e.target.tagName === "SELECT"; listOpen = list ? Date.now() : 0; pressed = !list; };
+    host.onchange = function () { listOpen = 0; };
+    host.onkeydown = function (e) { listOpen = e.target && e.target.tagName === "SELECT" && !/^(Escape|Enter|Tab)$/.test(e.key) ? Date.now() : 0; };
+    /** Is the person in the middle of something a repaint would take away? */
+    function busy() {
+      var a = document.activeElement;
+      if (pressed) return true;
+      if (!a || !host.contains(a)) return false;
+      if (a.tagName === "SELECT") { try { return a.matches(":open"); } catch (e) { return Date.now() - listOpen < 15000; } }     // older browsers: a guess
+      return a.matches("input[type=text]") && !!a.value;
+    }
+    host.onpointerup = host.onpointercancel = host.onpointerleave = function () { pressed = false; };
+    /** Repaint for an answer that came in: not under a pointer that is pressed, nor under an open list or half-typed text. */
+    function repaint() {
+      if (dirty) return;
+      dirty = true;
+      (function now() {
+        if (!dirty || !here()) return;
+        if (busy()) { setTimeout(now, 300); return; }
+        render();
+      })();
+    }
+    function here() { return document.body.contains(mark); }
+    function clis() { return Array.isArray(st.clis) ? st.clis : []; }
+    function toolNow() { return clis().filter(function (c) { return c.id === cfg.cli; })[0] || null; }
+    /** Keep the model of the provider that is left, and bring back the one of the provider that is chosen. */
+    function switchTo(change) {
+      function fields() { return cfg.mode === "acp" ? ["cli_model", "cli_effort"] : cfg.mode === "local" ? ["local_model"] : ["byok_model"]; }
+      var saved = cfg.saved_models = Object.assign({}, cfg.saved_models), kept = {};
+      fields().forEach(function (f) { kept[f] = cfg[f] || ""; });
+      saved[providerKeyOf(cfg)] = kept;
+      change();
+      var mine = saved[providerKeyOf(cfg)] || {};
+      fields().forEach(function (f) { cfg[f] = mine[f] || ""; });
+      pathOpen = false; pathText = ""; pathMsg = "";
+      render();
+    }
+    /** Ask the tools for their version, sign-in and models. force: also those that were ready a moment ago. */
+    function askTools(force) {
+      if (asking) return Promise.resolve();
+      asking = true;
+      if (force) render();
+      return postJSON("/api/ai/tools", { force: !!force }).then(function (j) { return j.clis; }, function (e) { toolErr = "The tools could not be checked: " + errText(e); return null; })
+        .then(function (rows) {
+          asking = false;
+          if (!here()) return;
+          var plain = function (list) { return JSON.stringify((list || []).map(function (c) { return Object.assign({}, c, { checked: 0 }); })); };
+          var changed = !rows || toolErr || plain(rows) !== plain(st.clis);
+          if (rows) { st.clis = rows; toolErr = ""; if (A.status) A.status.clis = rows; }
+          if (force || changed) repaint();
+          plan();
+        });
+    }
+    function waiting() { return clis().some(function (c) { return c.pending; }); }     // a slow tool is still answering
+    settingsAsk = askTools;
+    function plan() {
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        if (!here()) return;
+        var t = toolNow();
+        if (cfg.mode === "acp" && !document.hidden && (!t || t.state !== "ready" || waiting())) askTools(false); else plan();
+      }, waiting() ? TOOL_POLL_SLOW_TOOL_MS : Date.now() < fastUntil ? TOOL_POLL_FAST_MS : TOOL_POLL_MS);
+    }
+    function openWindow(c, action) {
+      var go = function () {
+        postJSON("/api/ai/tools/window", { cli: c.id, action: action }).then(function () {
+          fastUntil = Date.now() + 300000;
+          T.toast(action === "signin" ? "Finish signing in in the new window" : "The installer runs in the new window");
+          plan();
+        }, function (e) { T.toast(errText(e), true); });
+      };
+      if (action === "signin") return go();
+      T.confirm("Install " + c.label + "? A window opens and runs the maker's own installer from the internet: " + c.next.command, "Install").then(function (yes) { if (yes) go(); });
+    }
+    function savePath(c, path) {
+      pathMsg = "Checking…"; render();
+      postJSON("/api/ai/tools/path", { cli: c.id, path: path }).then(function (j) {
+        pathOpen = false; pathText = ""; pathMsg = "";
+        st.clis = clis().map(function (x) { return x.id === j.cli.id ? j.cli : x; });
+        if (A.status) A.status.clis = st.clis;
+        T.toast(path ? "Checked and saved" : "Looking for the program automatically again");
+        if (here()) render();
+      }, function (e) { pathMsg = errText(e); if (here()) render(); });
+    }
+    /** The chosen tool: what it is now, the one next step, and the way to point to it by hand. */
+    function toolPanel(c) {
+      var box = el("div", { class: "cli-panel" }), n = c.next || {};
+      if (n.text) box.appendChild(el("div", { class: "cli-step" }, n.text));
+      if (n.command) {
+        var copy = el("button", { class: "btn", type: "button" }, "Copy");
+        copy.addEventListener("click", function () { copyToClipboard(n.command, copy, "Command"); });
+        box.appendChild(el("div", { class: "cli-cmd" }, [el("code", null, n.command), copy,
+          n.action ? el("button", { class: "btn primary", type: "button", onclick: function () { openWindow(c, n.action); } }, n.action === "signin" ? "Sign in" : "Install") : null]));
+      }
+      if (c.manual_gone) box.appendChild(el("div", { class: "small err" }, "The program you pointed to is not there any more."));
+      var acts = el("div", { class: "cli-acts" }, [
+        n.url ? linkNode("Install help", n.url, [String(n.url)]) : null,
+        el("button", { class: "link-btn", type: "button", "aria-expanded": pathOpen ? "true" : "false", onclick: function () { pathOpen = !pathOpen; pathMsg = ""; render(); } }, c.state === "ready" ? "Use another copy…" : "Point to the program…"),
+        c.manual ? el("button", { class: "link-btn", type: "button", onclick: function () { savePath(c, null); } }, "Find it automatically again") : null]);
+      box.appendChild(acts);
+      if (pathOpen) {
+        var inp = el("input", { type: "text", spellcheck: "false", autocomplete: "off", placeholder: "Full path of " + c.command + " or its folder", "aria-label": "Path of the program" });
+        inp.value = pathText;
+        inp.addEventListener("input", function () { pathText = inp.value; });
+        inp.addEventListener("keydown", function (e) { if (e.key === "Enter" && pathText.trim()) savePath(c, pathText.trim()); });
+        box.appendChild(el("div", { class: "cli-cmd" }, [inp, el("button", { class: "btn", type: "button", onclick: function () { if (pathText.trim()) savePath(c, pathText.trim()); } }, "Check and save")]));
+        box.appendChild(el("div", { class: "small " + (pathMsg && pathMsg !== "Checking…" ? "err" : "muted") }, pathMsg ||
+          "In a window where the tool works, “where.exe " + c.command + "” (Windows) or “which " + c.command + "” (macOS, Linux) shows its path. It is started once to check it, and saved only if it answers."));
+      }
+      return box;
+    }
+    function toolsSection(sec) {
+      clis().forEach(function (c) {
+        var r = el("input", { type: "radio", name: "ai-cli", value: c.id }), on = cfg.cli === c.id;
+        r.checked = on;
+        r.addEventListener("change", function () { switchTo(function () { cfg.cli = c.id; }); });
+        var state = (asking || c.pending) && c.state !== "ready" ? "checking" : c.state;
+        sec.appendChild(el("label", { class: "cli-row" + (on ? " on" : "") }, [r, el("b", null, String(c.label || c.id)),
+          el("span", { class: "key-badge " + (state === "ready" ? "on" : state === "not_found" || state === "checking" ? "off" : "warn") }, TOOL_STATE[state] || "Unknown"),
+          cfg.allowed_providers.indexOf("acp:" + c.id) >= 0 ? el("span", { class: "key-badge on" }, "Allowed") : null,
+          el("span", { class: "muted small" }, [c.version ? "Version " + c.version : "", c.where || ""].filter(Boolean).join(" · ") || String(c.note || ""))]));
+        if (on) sec.appendChild(toolPanel(c));
+      });
+      sec.appendChild(el("div", { class: "cli-acts" }, [
+        el("button", { class: "btn", type: "button", disabled: asking, onclick: function () { askTools(true); } }, asking ? "Checking…" : "Check again"),
+        el("button", { class: "link-btn", type: "button", "aria-expanded": report != null ? "true" : "false", onclick: function () {
+          if (report != null) { report = null; render(); return; }
+          getJSON("/api/ai/tools/report").then(function (j) { report = String(j.report || ""); if (here()) render(); }, function (e) { T.toast("No report: " + errText(e), true); });
+        } }, report != null ? "Hide the report" : "Why was a tool not found?")]));
+      if (toolErr) sec.appendChild(el("div", { class: "small err" }, toolErr));
+      if (report != null) {
+        var cp = el("button", { class: "btn", type: "button" }, "Copy report");
+        cp.addEventListener("click", function () { copyToClipboard(report, cp, "Report"); });
+        sec.appendChild(el("div", { class: "cli-report" }, [el("pre", { tabindex: "0" }, report), el("div", { class: "cli-acts" }, [cp, el("span", { class: "muted small" }, "It holds no user name, path, account or key.")])]));
+      }
+    }
+    function warnLine(text) { return el("div", { class: "small ai-warn-line" }, text); }
+    function toolModel(sec) {
+      var c = toolNow(), label = c ? c.label : "the tool", all = c && Array.isArray(c.models) ? c.models : [];
+      var dflt = all.filter(function (m) { return m["default"]; })[0] || null, models = all.filter(function (m) { return m.id !== "default"; });
+      var cur = cfg.cli_model ? all.filter(function (m) { return m.id === cfg.cli_model; })[0] || null : dflt;
+      sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Model")].concat(modelPicker({ value: cfg.cli_model || "", models: models,
+        blank: "The tool's own default" + (dflt && dflt.id !== "default" ? " (now " + dflt.name + ")" : ""),
+        onPick: function (v) { cfg.cli_model = v; }, onCommit: render }))));
+      if (cur && cur.hint) sec.appendChild(el("div", { class: "muted small ai-field-note" }, cur.hint));
+      if (cfg.cli_model && all.length && !cur) sec.appendChild(warnLine("“" + cfg.cli_model + "” is not in the list " + label + " gives now. If it is refused, the tool's own default answers and the chat says so."));
+      else if (!all.length && c && c.state === "ready") sec.appendChild(el("div", { class: "muted small ai-field-note" }, label + " does not list its models. Its own default is used, or type a name."));
+      var given = cur && Array.isArray(cur.efforts) ? cur.efforts : null, levels = given || (st.cli_efforts || []).filter(Boolean);
+      var eff = el("select", { "aria-label": "Thinking level" }, [""].concat(levels, cfg.cli_effort && levels.indexOf(cfg.cli_effort) < 0 ? [cfg.cli_effort] : []).map(function (e) {
+        return el("option", { value: e }, (EFFORT_LABELS[e] || e) + (e && levels.indexOf(e) < 0 ? " (not offered)" : "")); }));
+      eff.value = cfg.cli_effort || "";
+      eff.disabled = !!(given && !given.length && !cfg.cli_effort);
+      eff.addEventListener("change", function () { cfg.cli_effort = eff.value; render(); });
+      sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Thinking"), eff,
+        given && !given.length ? el("span", { class: "muted small" }, "This model has no levels to choose.") : null]));
+      if (given && cfg.cli_effort && given.indexOf(cfg.cli_effort) < 0) sec.appendChild(warnLine("This model does not offer the saved level “" + cfg.cli_effort + "”. The tool picks its own, and the chat says so."));
+      else if (!given && c && c.state === "ready") sec.appendChild(el("div", { class: "muted small ai-field-note" }, label + " does not say which levels this model has. The chat says so if a level is refused."));
+      sec.appendChild(el("div", { class: "muted small" }, "While this page is open the tools are asked only for their version, sign-in and models. Nothing is sent to a model until you allow the tool below. The unmodified program runs with your own sign-in."));
+    }
+    /** The list of an API provider or a local server. Asked on its own only for a provider the person allowed. */
+    function listFor(force) {
+      var key = providerKeyOf(cfg), slot = key + "|" + (cfg.mode === "local" ? cfg.local_endpoint || "" : "");
+      var hit = lists[slot];
+      if (cfg.mode === "local" && (cfg.private_only !== false) !== (st.config.private_only !== false))
+        return { state: "failed", models: [], message: "Save first: Local-Only Private Mode was changed here but not saved." };
+      if (hit && !force) return hit;
+      if (!force && cfg.allowed_providers.indexOf(key) < 0) return null;
+      hit = lists[slot] = { state: "asking", models: hit ? hit.models : [], message: "" };
+      var body = { mode: cfg.mode, force: !!force };
+      if (cfg.mode === "local") { body.local_provider = cfg.local_provider; body.local_endpoint = cfg.local_endpoint || ""; }
+      else body.byok_provider = cfg.byok_provider;
+      postJSON("/api/ai/models", body).then(function (j) { lists[slot] = j; }, function (e) { lists[slot] = { state: "failed", models: [], message: errText(e) }; })
+        .then(repaint);
+      return hit;
+    }
+    function listModel(sec, field) {
+      var lst = listFor(false), models = lst && Array.isArray(lst.models) ? lst.models : [], busy = !!(lst && lst.state === "asking");
+      sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Model")].concat(modelPicker({ value: cfg[field] || "", models: models, blank: "",
+        onPick: function (v) { cfg[field] = v; }, onCommit: render }), [
+        el("button", { class: "btn", type: "button", disabled: busy, onclick: function () { listFor(true); render(); } }, busy ? "Asking…" : lst ? "Refresh the list" : "Get the list")])));
+      if (lst && lst.message) sec.appendChild(warnLine(lst.message));
+      else if (cfg[field] && models.length && !models.some(function (m) { return m.id === cfg[field]; }))
+        sec.appendChild(warnLine("“" + cfg[field] + "” is not in the list the provider gives now. Choose another if questions fail: no other model is used in its place."));
+      else if (models.length) sec.appendChild(el("div", { class: "muted small ai-field-note" }, models.length + " model" + (models.length === 1 ? "" : "s") + " offered now."));
+    }
     function render() {
+      dirty = false;
+      var keep = host.scrollTop, act = document.activeElement, back = act && host.contains(act) ? act : null;
       host.textContent = "";
+      host.appendChild(mark);
       if (!Array.isArray(cfg.allowed_providers)) cfg.allowed_providers = [];
       var curKey = providerKeyOf(cfg);
       var curAllowed = cfg.allowed_providers.indexOf(curKey) >= 0;
@@ -2167,82 +2379,45 @@
         if (st.modes && st.modes.indexOf(m.id) < 0) return;
         var r = el("input", { type: "radio", name: "ai-mode", value: m.id });
         r.checked = cfg.mode === m.id;
-        r.addEventListener("change", function () { cfg.mode = m.id; render(); });
+        r.addEventListener("change", function () { switchTo(function () { cfg.mode = m.id; }); if (cfg.mode === "acp") askTools(false); });
         modes.appendChild(el("label", { class: "ai-mode" + (cfg.mode === m.id ? " on" : ""), title: m.tip }, [r, el("span", null, [el("b", null, m.label), el("div", { class: "muted small" }, m.tip)])]));
       });
       host.appendChild(modes);
       var sec = el("div", { class: "ai-mode-body" });
       host.appendChild(sec);
       if (cfg.mode === "acp") {
-        var clis = Array.isArray(st.clis) ? st.clis : [];
-        if (!clis.length) sec.appendChild(el("div", { class: "muted" }, "No command-line assistants are known to this version."));
-        clis.forEach(function (c) {
-          var r = el("input", { type: "radio", name: "ai-cli", value: c.id });
-          r.checked = cfg.cli === c.id;
-          r.addEventListener("change", function () { cfg.cli = c.id; render(); });
-          var cliAllowed = cfg.allowed_providers.indexOf("acp:" + c.id) >= 0;
-          sec.appendChild(el("label", { class: "cli-row" }, [r, el("b", null, String(c.label || c.id)),
-            el("span", { class: "key-badge " + (c.available ? "on" : "off") }, c.available ? "Installed" : "Not found"),
-            cliAllowed ? el("span", { class: "key-badge on" }, "Allowed") : null,
-            c.command ? el("code", null, String(c.command)) : null, c.note ? el("span", { class: "muted small" }, String(c.note)) : null]));
-        });
-        var cModel = el("input", { type: "text", spellcheck: "false", placeholder: "CLI default (leave blank)" });
-        cModel.value = cfg.cli_model || "";
-        cModel.addEventListener("input", function () { cfg.cli_model = cModel.value.trim(); });
-        var presets = CLI_MODEL_PRESETS[cfg.cli] || [];
-        var cPick = presets.length ? el("select", null, [el("option", { value: "" }, "Presets…")].concat(presets.map(function (m) { return el("option", { value: m }, m); }))) : null;
-        if (cPick) cPick.addEventListener("change", function () { if (cPick.value) { cModel.value = cPick.value; cfg.cli_model = cPick.value; } });
-        var effOpts = Array.isArray(st.cli_efforts) && st.cli_efforts.length ? st.cli_efforts : ["", "low", "medium", "high", "xhigh", "max"];
-        var cEffort = el("select", null, effOpts.map(function (e) { return el("option", { value: e }, EFFORT_LABELS[e] || e); }));
-        cEffort.value = cfg.cli_effort || "";
-        cEffort.addEventListener("change", function () { cfg.cli_effort = cEffort.value; });
-        sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Model"), cModel, cPick]));
-        sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Effort"), cEffort,
-          el("span", { class: "muted small" }, "Passed to CLIs that support model / reasoning effort; ignored otherwise.")]));
-        sec.appendChild(el("div", { class: "muted small" }, "Runs the unmodified local CLI over its official protocol (ACP, Codex app-server or Claude Code print mode) using your own sign-in. Nothing connects until you allow a provider below."));
+        toolsSection(sec);
+        toolModel(sec);
       } else if (cfg.mode === "local") {
         var prov = el("select", null, (st.local_providers || ["ollama", "lmstudio"]).map(function (p) { return el("option", { value: p }, LOCAL_LABEL[p] || p); }));
         prov.value = cfg.local_provider || "ollama";
-        prov.addEventListener("change", function () { cfg.local_provider = prov.value; cfg.local_endpoint = ""; render(); });
-        var info = st.local && Array.isArray(st.local.providers) ? st.local.providers.filter(function (p) { return p.id === prov.value; })[0] : null;
-        var ep = el("input", { type: "text", spellcheck: "false", placeholder: info && info.endpoint ? String(info.endpoint) : "http://127.0.0.1:11434" });
+        prov.addEventListener("change", function () { switchTo(function () { cfg.local_provider = prov.value; cfg.local_endpoint = ""; }); });
+        var ep = el("input", { type: "text", spellcheck: "false", "aria-label": "Endpoint", placeholder: prov.value === "lmstudio" ? "http://127.0.0.1:1234" : "http://127.0.0.1:11434" });
         ep.value = cfg.local_endpoint || "";
         ep.addEventListener("input", function () { cfg.local_endpoint = ep.value.trim(); });
         var priv = el("input", { type: "checkbox" });
         priv.checked = cfg.private_only !== false;
         priv.addEventListener("change", function () { cfg.private_only = priv.checked; });
-        var models = info && Array.isArray(info.models) ? info.models : [];
-        var model = el("input", { type: "text", spellcheck: "false", placeholder: "Model name" });
-        model.value = cfg.local_model || "";
-        model.addEventListener("input", function () { cfg.local_model = model.value.trim(); });
-        var pick = models.length ? el("select", null, [el("option", { value: "" }, "Detected models…")].concat(models.map(function (m) { return el("option", { value: String(m) }, String(m)); }))) : null;
-        if (pick) pick.addEventListener("change", function () { if (pick.value) { model.value = pick.value; cfg.local_model = pick.value; } });
         sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Server"), prov]));
         sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Endpoint"), ep]));
         sec.appendChild(el("label", { class: "ai-check" }, [priv, el("span", null, [el("b", null, "Local-Only Private Mode"),
           el("div", { class: "muted small" }, "On: the model must run on this computer (a loopback address), so your questions and the data on screen never leave the machine. Turn off only to use a model server elsewhere on your network.")])]));
-        sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Model"), model, pick,
-          el("button", { class: "btn", type: "button", onclick: probe }, "Detect local models")]));
-        if (info) sec.appendChild(el("div", { class: "small " + (info.available ? "muted" : "err") }, info.available ? (LOCAL_LABEL[info.id] || info.id) + " answered: " + models.length + " model" + (models.length === 1 ? "" : "s") + " found"
-          : (LOCAL_LABEL[info.id] || info.id) + " did not answer" + (info.error ? ": " + String(info.error).slice(0, 160) : "")));
-        if (st.local_note || (st.local && st.local.note)) sec.appendChild(el("div", { class: "muted small" }, String(st.local_note || st.local.note)));
+        listModel(sec, "local_model");
+        if (st.local_note) sec.appendChild(el("div", { class: "muted small" }, String(st.local_note)));
       } else if (cfg.mode === "byok") {
         var plist = Array.isArray(st.byok_providers) ? st.byok_providers : [];
         var bp = el("select", null, plist.map(function (p) { return el("option", { value: p }, String(p)); }));
         bp.value = cfg.byok_provider || plist[0] || "";
         cfg.byok_provider = bp.value;
-        bp.addEventListener("change", function () { cfg.byok_provider = bp.value; render(); });
-        var bm = el("input", { type: "text", spellcheck: "false", placeholder: "Model id" });
-        bm.value = cfg.byok_model || "";
-        bm.addEventListener("input", function () { cfg.byok_model = bm.value.trim(); });
+        bp.addEventListener("change", function () { switchTo(function () { cfg.byok_provider = bp.value; }); });
         sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Provider"), bp]));
-        sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Model"), bm]));
         if (cfg.byok_provider === "custom") {
-          var bu = el("input", { type: "text", spellcheck: "false", placeholder: "https://…/v1" });
+          var bu = el("input", { type: "text", spellcheck: "false", "aria-label": "Base URL", placeholder: "https://…/v1" });
           bu.value = cfg.byok_base_url || "";
           bu.addEventListener("input", function () { cfg.byok_base_url = bu.value.trim(); });
           sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Base URL"), bu]));
         }
+        listModel(sec, "byok_model");
         var k = (Array.isArray(st.keys) ? st.keys : []).filter(function (x) { return x && x.provider === cfg.byok_provider; })[0];
         sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Key"), badge(!!(k && k.configured), k && k.last4),
           el("button", { class: "btn jump", type: "button", onclick: goKeys }, k && k.configured ? "Manage key" : "Add key in API Keys")]));
@@ -2262,10 +2437,15 @@
         if (nextAllowed === true && idx < 0) list.push(curKey);
         if (nextAllowed === false && idx >= 0) list.splice(idx, 1);
         var payload = Object.assign({}, cfg, { allowed_providers: list });
+        var sent = JSON.stringify(cfg);
         saveBtn.disabled = true; connBtn.disabled = true;
         postJSON("/api/ai/config", { config: payload }).then(function (j) {
           saveBtn.disabled = false; connBtn.disabled = false;
-          if (j.config) { cfg = Object.assign({}, j.config); st.config = j.config; }
+          if (j.config) {
+            // a choice made while the answer was on its way stays
+            if (JSON.stringify(cfg) === sent) cfg = Object.assign({}, j.config); else cfg.allowed_providers = j.config.allowed_providers.slice();
+            st.config = j.config; lists = {};
+          }
           if (typeof j.connected === "boolean") st.connected = j.connected;
           if (A.status) { A.status.config = st.config; A.status.connected = st.connected; }
           paintLiveDot();
@@ -2282,13 +2462,16 @@
         el("span", { class: "key-badge " + (curAllowed ? "on" : "off") }, curAllowed ? "Connected" : "Not connected"),
         el("span", { class: "spacer" }), connBtn, saveBtn
       ]));
-    }
-    function probe() {
-      return getJSON("/api/ai/status?probe=1").then(function (s) { st = s; A.status = s; paintLiveDot(); render(); }, function (e) { T.toast("Detection failed: " + errText(e)); render(); });
+      // a repaint keeps the place and the field the person is at
+      var again = back && [].filter.call(host.querySelectorAll("input, select"), function (x) {
+        return x.type === "radio" ? x.name === back.name && x.value === back.value && back.type === "radio" : back.getAttribute("aria-label") && x.getAttribute("aria-label") === back.getAttribute("aria-label"); })[0];
+      if (again && !again.classList.contains("hidden")) again.focus({ preventScroll: true });
+      host.scrollTop = keep;
     }
     getJSON("/api/ai/status").then(function (s) {
       st = s; A.status = s; paintLiveDot(); cfg = Object.assign({}, s.config || {});
       render();
+      if (cfg.mode === "acp") askTools(false); else plan();
     }, function (e) { host.textContent = ""; host.appendChild(el("div", { class: "ai-error" }, "AI connection status could not be read: " + errText(e))); });
   }
   function openSettings(tab) {
@@ -2322,6 +2505,7 @@
     _test: {
       safeUrl: safeUrl, sseParser: sseParser, isolatedCtx: isolatedCtx, renderItem: renderItem,
       normToolStatus: normToolStatus, cleanToolName: cleanToolName, fmtValue: fmtValue, chartSpec: chartSpec,
+      askTools: function () { return settingsAsk && settingsAsk(false); },
       messageNode: messageNode, paintLast: paintLastKey, msgsFor: msgsFor,
       state: function () { return A; }, send: send, cancel: cancelTurn,
       view: function () { return A.view; },

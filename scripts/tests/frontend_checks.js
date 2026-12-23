@@ -4990,9 +4990,10 @@ window.__fcPromise = (async function (T) {
     var card = { id: "c1", kind: "card", backend: "x", widgetId: "x_snapshot", params: { symbol: "AAPL" }, title: "Snapshot", coverage: "ok", x: 20, y: 0, w: 20, h: 12 };
     var ws = { id: "ws1", v: 1, title: "Apple check", created: 1, updated: 2, can_undo: false, can_redo: false, cards: 1, chat: [], items: [brief, card, chart, table] };
     function wsCopy() { return JSON.parse(JSON.stringify(ws)); }
-    var STATUS = { config: { mode: "local", cli: "local-cli", local_provider: "ollama", local_endpoint: "", local_model: "", private_only: true, byok_provider: "openrouter", byok_model: "", byok_base_url: "", cloud_notice_accepted: false, allowed_providers: ["local:ollama"] },
+    var STATUS = { config: { mode: "local", cli: "tool-a", cli_model: "", cli_effort: "", saved_models: { "acp:tool-b": { cli_model: "gpt-gone", cli_effort: "" } }, local_provider: "ollama", local_endpoint: "", local_model: "", private_only: true, byok_provider: "openrouter", byok_model: "", byok_base_url: "", cloud_notice_accepted: false, allowed_providers: ["local:ollama"] },
       connected: true, active_provider: "local:ollama",
-      modes: ["acp", "local", "byok"], clis: [{ id: "local-cli", label: "Local CLI", available: true, command: "local-cli", note: "print mode" }], byok_providers: ["openrouter", "groq", "custom"],
+      modes: ["acp", "local", "byok"], clis: [{ id: "tool-a", label: "Tool A", available: true, state: "checking", version: "", models: [], next: {}, command: "tool-a", note: "print mode" },
+        { id: "tool-b", label: "Tool B", available: false, state: "checking", version: "", models: [], next: {}, command: "tool-b", note: "app-server" }], cli_efforts: ["", "low", "high"], byok_providers: ["openrouter", "groq", "custom"],
       local_providers: ["ollama", "lmstudio"], cloud_notice: "Questions go to the provider.", local_note: "Runs on this computer.", active_turns: [],
       limits: { cards: 8, items: 16, steps: 10, tool_calls: 30, timeout_s: 180 }, keys: [{ provider: "openrouter", label: "OpenRouter", configured: true, last4: "9876" }] };
     var KEYS = { keys: [
@@ -5000,10 +5001,15 @@ window.__fcPromise = (async function (T) {
       { id: "bad", env_name: "X_API_KEY", label: "X data", description: "", signup_url: "javascript:alert(1)", tier: "paid", is_secret: true, configured: false, last4: "", needs_restart: true },
       { id: "tt", env_name: "TRADIER_ACCOUNT_TYPE", label: "Tradier account type", description: "", signup_url: "", tier: "paid", is_secret: false, configured: true, last4: "", value: "sandbox", needs_restart: false }],
       ai_keys: [{ provider: "openrouter", label: "OpenRouter", configured: true, last4: "9876" }, { provider: "groq", label: "Groq", configured: false, last4: "" }], restart_needed: true };
+    var TOOLS = [{ id: "tool-a", label: "Tool A", available: true, state: "ready", version: "2.1.357", where: "the tool's own installer", next: {}, command: "tool-a", note: "",
+        models: [{ id: "default", name: "Default", hint: "Best for most work", efforts: ["low", "high"], "default": true }, { id: "opus", name: "Opus 9", hint: "Deep work", efforts: ["low", "high", "newlevel"], "default": false },
+          { id: "haiku", name: "Haiku 9", hint: "", efforts: [], "default": false }] },
+      { id: "tool-b", label: "Tool B", available: false, state: "signed_out", version: "0.180.0", where: "the copy inside the desktop app", command: "tool-b", note: "", models: [],
+        next: { text: "Sign in with your own account.", command: "tool-b login", action: "signin" } }];
     var EXPORT_ID = "user:apple-check-ab12";
     var finalText = "Revenue rose to $416.2B, margin 99.9%. See [docs](https://evil.example/q).";
     var fAt = finalText.indexOf("99.9%");
-    var chatTurn = 0;
+    var chatTurn = 0, holdConfig = null;
     function sse() {
       chatTurn++;
       if (chatTurn === 2) {
@@ -5012,6 +5018,7 @@ window.__fcPromise = (async function (T) {
           + "event: tool\ndata: " + JSON.stringify({ name: "market_board", status: "running" }) + "\n\n"
           + "event: tool\ndata: " + JSON.stringify({ name: "market_board", status: "done", tool_call_id: "t1" }) + "\n\n"
           + "event: tool\ndata: " + JSON.stringify({ name: "Run mcp_libre-terminal_market_board", status: "completed", tool_call_id: "acp-1" }) + "\n\n"
+          + "event: notice\ndata: " + JSON.stringify({ message: "The saved model “old” is not available any more." }) + "\n\n"
           + "event: final\ndata: " + JSON.stringify({ text: "Market board checked.", verification: { verified: [], unverified: [], checked: 0 },
             allowed_urls: [], links_removed: 0, sources: [], tool_calls: 1, stopped: null }) + "\n\n"
           + "event: done\ndata: " + JSON.stringify({ turn_id: "turn-2", cancelled: false }) + "\n\n";
@@ -5038,7 +5045,17 @@ window.__fcPromise = (async function (T) {
       if (body) posts[su] = body;
       if (m === "PUT" && su.indexOf("/api/state") === 0) { statePuts++; return json({ rev: T.S.state._rev }); }        // counted, never written
       if (su.indexOf("/x/snapshot") >= 0) return json("Apple Inc. snapshot");
-      if (su === "/api/ai/status" || su === "/api/ai/status?probe=1") return json(Object.assign({}, STATUS, su.indexOf("probe") > 0 ? { local: { providers: [{ id: "ollama", label: "Ollama", endpoint: "http://127.0.0.1:11434", available: true, models: ["m-small", "m-large"] }], note: "" } } : {}));
+      if (su === "/api/ai/status") return json(STATUS);
+      if (su === "/api/ai/tools") return json({ clis: TOOLS });
+      if (su === "/api/ai/config" && holdConfig) {
+        var held = holdConfig, conf = JSON.parse(body).config;
+        return new Promise(function (res) { held.answer = function () { res(json({ ok: true, config: conf, connected: false })); }; });
+      }
+      if (su === "/api/ai/tools/report") return json({ report: "Tool B: installed, not signed in" });
+      if (su === "/api/ai/tools/window") return json({ ok: true, opened: true });
+      if (su === "/api/ai/tools/path") return json({ error: { message: "There is no file at that path." } }, 400);
+      if (su === "/api/ai/models") return json(JSON.parse(body).mode === "local" ? { state: "listed", message: "", models: [{ id: "m-small", name: "m-small" }, { id: "m-large", name: "m-large" }] }
+        : { state: "no_key", message: "Add the key first.", models: [] });
       if (su === "/api/ai/workspaces" && m === "GET") return json({ workspaces: [{ id: "ws1", title: ws.title, updated: 2, items: ws.items.length }] });
       if (su === "/api/ai/workspaces/ws1") return json({ workspace: wsCopy() });
       if (su === "/api/ai/workspaces/ws1/update") {
@@ -5340,6 +5357,7 @@ window.__fcPromise = (async function (T) {
       var chips2 = bot2 ? bot2.querySelectorAll(".ai-tool-chip") : [];
       ok(chips2.length === 1 && chips2[0].classList.contains("done") && /market board/.test(chips2[0].textContent),
         "ACP + bridge 4-event sequence produces exactly 1 done chip (no duplicate)");
+      ok(bot2 && /“old” is not available any more/.test((bot2.querySelector(".ai-model-note") || {}).textContent || ""), "a model that was replaced is said above the answer");
 
       // full workspace: four item kinds, real card mounted in isolation
       await T.ai.openWorkspace("ws1");
@@ -5421,13 +5439,79 @@ window.__fcPromise = (async function (T) {
       ok(await until(function () { return modal.querySelectorAll(".key-row").length === 5 && modal.querySelector("input[type=password]").value === ""; }), "settings: after saving, the value is not shown again");
       modal.querySelectorAll(".ai-tab")[1].click();
       ok(await until(function () { return modal.querySelectorAll(".ai-mode").length === 3; }), "AI connection: three modes rendered");
-      ok(calls.indexOf("GET /api/ai/status?probe=1") < 0 && modal.querySelector(".ai-check input").checked, "AI connection: no auto-probe on open; local-only private mode on");
-      [].filter.call(modal.querySelectorAll(".ai-mode-body .btn"), function (b) { return /Detect local models/.test(b.textContent); })[0].click();
-      ok(await until(function () { return calls.indexOf("GET /api/ai/status?probe=1") >= 0 && /m-large/.test(modal.textContent); }), "AI connection: explicit Detect local models probes and lists models");
+      ok(calls.indexOf("POST /api/ai/tools") < 0 && modal.querySelector(".ai-check input").checked, "AI connection: no tool is started while another mode is chosen; local-only private mode on");
+      ok(await until(function () { return /m-large/.test(modal.textContent); }), "AI connection: the allowed local server's models are listed without a click");
+      function field(name) { return modal.querySelector(".ai-mode-body [aria-label='" + name + "']"); }
+      function pick(node, v) { node.value = v; node.dispatchEvent(new Event("change", { bubbles: true })); }
+      function button(re) { return [].filter.call(modal.querySelectorAll(".ai-mode-body button"), function (b) { return re.test(b.textContent); })[0]; }
       modal.querySelector(".ai-mode input[value=acp]").click();
-      ok(await until(function () { return modal.querySelectorAll(".ai-mode-body .ai-field").length === 2 && /Effort/.test(modal.textContent); }), "AI connection: CLI mode exposes Model and Effort pickers");
+      ok(await until(function () { return /Ready/.test(modal.textContent) && /Not signed in/.test(modal.textContent) && /2\.1\.357/.test(modal.textContent); }), "AI connection: each tool shows its own state and version");
+      ok([].map.call(field("Model").options, function (o) { return o.value; }).join() === ",opus,haiku, type", "the models are the tool's own list, its default and a typed name");
+      pick(field("Model"), "opus");
+      ok([].map.call(field("Thinking level").options, function (o) { return o.value; }).join() === ",low,high,newlevel" && /Deep work/.test(modal.textContent), "the levels are those of the chosen model, a new one included");
+      pick(field("Thinking level"), "newlevel");
+      pick(field("Model"), "haiku");
+      ok(/does not offer the saved level “newlevel”/.test(modal.textContent), "a level the model does not offer is said, not dropped in silence");
+      pick(field("Model"), " type");
+      ok(!field("Model name").classList.contains("hidden") && document.activeElement === field("Model name"), "a model's name can be typed");
+      modal.querySelector("input[name=ai-cli][value=tool-b]").click();
+      ok(field("Model").value === "gpt-gone" && /tool-b login/.test(modal.textContent) && /Sign in with your own account/.test(modal.textContent), "another tool brings its own saved model back and shows its one next step");
+      modal.querySelector("input[name=ai-cli][value=tool-a]").click();
+      ok(field("Model").value === "haiku", "and the first tool keeps the model chosen for it");
+      modal.querySelector("input[name=ai-cli][value=tool-b]").click();
+      button(/^Sign in$/).click();
+      ok(await until(function () { return posts["/api/ai/tools/window"]; }) && posts["/api/ai/tools/window"] === JSON.stringify({ cli: "tool-b", action: "signin" }), "Sign in sends only the tool and the action");
+      button(/Point to the program/).click();
+      field("Path of the program").value = "C:\\nowhere\\tool-b.exe";
+      field("Path of the program").dispatchEvent(new Event("input", { bubbles: true }));
+      button(/Check and save/).click();
+      ok(await until(function () { return /There is no file at that path/.test(modal.textContent); }) && field("Path of the program").value === "C:\\nowhere\\tool-b.exe", "a wrong path is refused beside the field, and stays to be corrected");
+      button(/Why was a tool not found/).click();
+      ok(await until(function () { return /installed, not signed in/.test((modal.querySelector(".cli-report pre") || {}).textContent || "") && button(/Copy report/); }), "the report can be read and copied");
+      TOOLS[1] = Object.assign({}, TOOLS[1], { state: "ready", available: true, next: {}, models: [{ id: "gpt-9", name: "GPT-9", hint: "", efforts: ["low"], "default": true }] });
+      button(/Check again/).click();
+      ok(await until(function () { return /“gpt-gone” is not in the list Tool B gives now/.test(modal.textContent); }) && JSON.parse(posts["/api/ai/tools"]).force === true, "after signing in: ready, and a saved model that has gone is named");
+      // an answer that comes in while a name is typed waits, and is painted afterwards
+      pick(field("Model"), " type");
+      var typed = field("Model name");
+      typed.value = "my-mo"; typed.dispatchEvent(new Event("input", { bubbles: true }));
+      TOOLS[1] = Object.assign({}, TOOLS[1], { version: "0.999.0" });
+      button(/Check again/).click();
+      typed = field("Model name"); typed.classList.remove("hidden"); typed.focus();
+      await tick(700);
+      ok(field("Model name") === typed && document.activeElement === typed && !/0\.999\.0/.test(modal.textContent), "an answer does not close a half-typed name");
+      typed.blur();
+      ok(await until(function () { return /0\.999\.0/.test(modal.textContent); }), "and it is shown as soon as the field is left");
+      pick(field("Model"), "gpt-gone");
+      // the same under an open list (a script cannot open one: the page is told that it is)
+      var openList = field("Model"), realMatches = openList.matches;
+      openList.focus();
+      openList.matches = function (q) { return q === ":open" ? true : realMatches.call(this, q); };
+      TOOLS[1] = Object.assign({}, TOOLS[1], { version: "0.999.1" });
+      T.ai._test.askTools();
+      await tick(900);
+      ok(field("Model") === openList && !/0\.999\.1/.test(modal.textContent), "an answer does not close an open list");
+      delete openList.matches;
+      ok(await until(function () { return /0\.999\.1/.test(modal.textContent); }), "and it is shown once the list is closed, with the field still in use");
+      // another tool chosen while Save is on its way
+      var late = holdConfig = {};
+      [].filter.call(modal.querySelectorAll(".ai-save-row .btn"), function (b) { return b.textContent === "Save"; })[0].click();
+      ok(await until(function () { return late.answer; }), "Save is on its way");
+      modal.querySelector("input[name=ai-cli][value=tool-a]").click();
+      late.answer(); holdConfig = null; delete posts["/api/ai/config"];
+      await tick(300);
+      ok(modal.querySelector("input[name=ai-cli][value=tool-a]").checked, "another tool chosen while Save runs stays chosen");
+      modal.querySelector("input[name=ai-cli][value=tool-b]").click();
+      ok(/now GPT-9/.test(field("Model").options[0].textContent), "the tool's default is shown by name");
+      modal.querySelector(".ai-mode input[value=local]").click();
+      modal.querySelector(".ai-check input").click();
+      await until(function () { return button(/the list/); });
+      button(/the list/).click();
+      ok(/Private Mode was changed here but not saved/.test(modal.textContent), "a list under an unsaved Private Mode change asks to save first");
+      modal.querySelector(".ai-check input").click();
       modal.querySelector(".ai-mode input[value=byok]").click();
       ok(await until(function () { return /Cloud Privacy Notice/.test(modal.textContent) && /••••9876/.test(modal.textContent); }), "AI connection: cloud notice and saved-key status for BYOK");
+      ok(JSON.parse(posts["/api/ai/models"]).mode === "local" && button(/Get the list/), "a cloud provider that is not allowed yet is asked only on a click");
       modal.querySelector(".ai-save-row .btn.primary").click();
       ok(!modal.querySelector(".ai-error").classList.contains("hidden") && !posts["/api/ai/config"], "AI connection: BYOK needs the notice accepted before connecting");
       document.querySelector(".modal-bg").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));

@@ -34,7 +34,7 @@ import local_paths
 import mcp_server
 import redact
 
-from . import providers
+from . import discover, providers
 
 MCP_NAME = "libre-terminal"
 TOOL_PREFIX = f"mcp__{MCP_NAME}__"
@@ -101,7 +101,6 @@ def prepare_workdir(turn_id: str | None = None) -> Path:
     base = workdir()
     if _inside(base, local_paths.PROJECT) or _inside(base, local_paths.LOCAL):
         raise RuntimeError("The AI working folder must be outside the Libre Terminal folder.")
-    base.mkdir(parents=True, exist_ok=True)
     if turn_id is None:
         d = base
     else:
@@ -116,7 +115,14 @@ def prepare_workdir(turn_id: str | None = None) -> Path:
                     p.unlink()
             except OSError:
                 pass
-    d.mkdir(parents=True, exist_ok=True)
+    for left in (2, 1, 0):                               # a program that ends just now may remove the shared folder above
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            break
+        except OSError:
+            if not left:
+                raise
+            time.sleep(0.05)
     return d
 
 
@@ -166,44 +172,65 @@ def write_mcp_config(folder: Path) -> Path:
     return p
 
 
-def build_command(cli_id: str, mcp_config: Path | None = None, which=None, *, model: str = "", effort: str = "",
-                  system_prompt_file: Path | None = None) -> list:
-    """The argv of one CLI (resolved on PATH or standard install locations). Raises RuntimeError when not installed."""
+CLAUDE_FLAGS = ["--output-format", "stream-json", "--verbose", "--include-partial-messages", "--strict-mcp-config"]
+CLAUDE_LIMITS = ["--no-session-persistence", "--setting-sources", "project", "--disable-slash-commands"]
+
+
+def program(cli_id: str, which=None) -> tuple[list, object]:
+    """([program, ...], the Found it came from) that starts the CLI. Raises RuntimeError with the way to fix it."""
     spec = providers.CLIS.get(cli_id)
     if spec is None:
         raise RuntimeError(f"Unknown CLI {cli_id!r}.")
-    exe = providers.resolve_cli(cli_id, which=which)
+    if which is not None:
+        exe = which(spec["exe"])
+        found = None
+    else:
+        found = discover.launch(cli_id)
+        exe = found and found.argv
     if not exe:
-        raise RuntimeError(f"{spec['label']} ({spec['exe']}) is not installed or not found.")
+        raise RuntimeError(f"{spec['label']} was not found on this computer, or may not be started. "
+                           "Settings → AI Connection shows why and how to fix it.")
+    return (list(exe) if isinstance(exe, list) else [str(exe)]), found
+
+
+def build_command(cli_id: str, mcp_config: Path | None = None, which=None, *, model: str = "", effort: str = "",
+                  system_prompt_file: Path | None = None, start: list | None = None) -> list:
+    """The argv of one CLI (`start`: what program() answered). Raises RuntimeError when it is not installed."""
+    start = start or program(cli_id, which)[0]
+    spec = providers.CLIS[cli_id]
     model = (model or "").strip()
     effort = (effort or "").strip()
     if spec["kind"] == "stream-json":
         if mcp_config is None:
             raise RuntimeError("Claude Code needs the MCP config file.")
-        argv = [exe, "-p", "--output-format", "stream-json", "--verbose",
-                "--include-partial-messages", "--strict-mcp-config", "--mcp-config", str(mcp_config), "--tools", "",
-                "--allowedTools", f"{TOOL_PREFIX}*", "--no-session-persistence", "--setting-sources", "project",
-                "--disable-slash-commands"]
+        argv = [*start, "-p", *CLAUDE_FLAGS, "--mcp-config", str(mcp_config), "--tools", "",
+                "--allowedTools", f"{TOOL_PREFIX}*", *CLAUDE_LIMITS]
         if system_prompt_file is not None:
             argv += ["--system-prompt-file", str(system_prompt_file)]
         if model:
             argv += ["--model", model]
         if effort:
             argv += ["--effort", effort]
-        return argv
-    argv = [exe, *spec.get("args", [])]
+        return discover.check_args(argv)
+    argv = [*start, *spec.get("args", [])]
     if cli_id == "gemini" and model:
         argv += ["--model", model]
-    return argv
+    return discover.check_args(argv)
 
 
-def child_env(token: str, port: int, base: dict | None = None) -> dict:
-    """The CLI's environment: the owner's (for its own sign-in), plus the turn token and the UI port."""
+def clean_env(base: dict | None = None) -> dict:
+    """The owner's environment without the marks of a surrounding agent session or an earlier turn."""
     env = dict(os.environ if base is None else base)
     for k in list(env):
         ku = k.upper()
         if ku in _STRIP_ENV_EXACT or ku.startswith(_STRIP_ENV_PREFIXES):
             env.pop(k)
+    return env
+
+
+def child_env(token: str, port: int, base: dict | None = None) -> dict:
+    """The CLI's environment: the owner's (for its own sign-in), plus the turn token and the UI port."""
+    env = clean_env(base)
     env["LT_TURN_TOKEN"] = token
     env["TERMINAL_UI_PORT"] = str(int(port))
     env["PYTHONIOENCODING"] = "utf-8"
@@ -220,8 +247,9 @@ def spawn(argv: list, env: dict, cwd: Path):
                             env=env, **kw)
 
 
-def kill_tree(proc) -> None:
-    """End the process and all its children (no orphaned node or MCP server)."""
+def kill_tree(proc, *, close: bool = True) -> None:
+    """End the process and all its children (no orphaned node or MCP server). close=False leaves the pipes to the thread that
+    reads them: closing one waits for that thread, which a surviving helper of the tool can hold up."""
     if proc is None or (proc.poll() is not None and not _WIN):
         return
     try:
@@ -237,7 +265,7 @@ def kill_tree(proc) -> None:
             proc.kill()
     except Exception:  # noqa: BLE001
         pass
-    for f in (proc.stdin, proc.stdout, proc.stderr):
+    for f in (proc.stdin, proc.stdout, proc.stderr) if close else ():
         try:
             if f:
                 f.close()
@@ -503,11 +531,47 @@ def acp_effort_request(session: str, opts, effort: str):
     return "session/set_config_option", {"sessionId": session, "configId": opt["id"], "value": v}
 
 
+def _current_name(opts) -> str:
+    """The display name of the model the agent uses now, or ""."""
+    opt = _config_option(opts, ("model",)) or {}
+    cur = opt.get("currentValue")
+    stack = list(opt.get("options") or [])
+    while stack:
+        o = stack.pop(0)
+        if isinstance(o, dict) and isinstance(o.get("options"), list):
+            stack[:0] = o["options"]
+        elif isinstance(o, dict) and cur is not None and o.get("value") == cur:
+            return str(o.get("name") or cur)[:80]
+    return str(cur or "")[:80]
+
+
+def model_notice(model: str, used: str = "") -> str:
+    """Shown with the answer when the saved model could not be used."""
+    return (f"The saved model “{model}” is not available any more, so this answer comes from "
+            + (used if used else "the tool's default model") + ". Choose a model in Settings → AI Connection.")
+
+
+def effort_notice(effort: str) -> str:
+    return f"This model does not offer the saved thinking level “{effort}”; its own default was used."
+
+
+_MODEL_REFUSED = re.compile(
+    r"issue with the selected model|model_not_found|(unknown|invalid|unsupported|unrecognized) model"
+    r"|model\b.{0,120}?(not found|not supported|not available|not exist|n't exist|is unknown|is invalid|no longer|deprecated|retired|decommissioned)", re.I | re.S)
+_BUSY = re.compile(r"overload|capacity|demand|rate.?limit|quota|too many|try again", re.I)
+
+
+def model_refused(error: str | None) -> bool:
+    """True when an error says that the model itself is gone or not allowed (not that it is busy)."""
+    return bool(error and _MODEL_REFUSED.search(error) and not _BUSY.search(error))
+
+
 def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cancel=None, timeout: float = TURN_TIMEOUT,
-            log=_noop, on_proc=_noop, cwd: Path | None = None, model: str = "", effort: str = "") -> dict:
+            log=_noop, on_proc=_noop, cwd: Path | None = None, model: str = "", effort: str = "", env: dict | None = None,
+            notice=_noop) -> dict:
     """One prompt through an ACP agent. Returns {text, stop_reason, stopped, denied, error}."""
     cwd = cwd or prepare_workdir()
-    p = _Proc(argv, child_env(token, port), cwd)
+    p = _Proc(argv, child_env(token, port, env), cwd)
     on_proc(p.proc)
     deadline = time.monotonic() + timeout
     text, denied, stopped, error, stop_reason = [], [], None, None, None
@@ -520,15 +584,17 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
         p.send({"jsonrpc": "2.0", "id": next_id[0], "method": method, "params": params})
         return next_id[0]
 
-    state = {"session": None, "pre_prompt": [], "perm_denied_round": 0, "deny_retries": 0, "config": []}
+    state = {"session": None, "pre_prompt": [], "perm_denied_round": 0, "deny_retries": 0, "config": [], "setting": "model"}
 
     def send_next_or_prompt():
         while state["pre_prompt"]:
             m_name, m_params = state["pre_prompt"].pop(0)
-            if callable(m_params):          # built when its turn comes, from the options the agent reports by then
+            if callable(m_params):          # the level: built when its turn comes, from the options the agent reports by then
+                state["setting"] = "effort"
                 m_name, m_params = m_params()
                 if m_name is None:
                     log("acp_option_ignored", method="session/set_config_option", message=str(m_params)[:200])
+                    notice(effort_notice(effort))
                     continue
             request(m_name, m_params)
             return
@@ -599,6 +665,7 @@ def run_acp(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cance
                     err = msg.get("error") or {}
                     if what_req in ("session/set_model", "session/set_config_option"):
                         log("acp_option_ignored", method=what_req, message=str(err.get("message") or err)[:200])
+                        notice(model_notice(model, _current_name(state["config"])) if state["setting"] == "model" else effort_notice(effort))
                         send_next_or_prompt()
                         continue
                     error = f"The CLI refused {what_req}: {str(err.get('message') or err)[:300]}"
@@ -666,11 +733,11 @@ def _codex_thread_params(inherited, cwd, model, system_prompt):
 
 def run_codex(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cancel=None, timeout: float = TURN_TIMEOUT,
               log=_noop, on_proc=_noop, cwd: Path | None = None, model: str = "", effort: str = "",
-              system_prompt: str = "") -> dict:
+              system_prompt: str = "", env: dict | None = None, notice=_noop) -> dict:
     """One ephemeral app-server turn. Service server requests even while waiting for handshake replies."""
     cwd = cwd or prepare_workdir()
     model, effort = (model or "").strip(), (effort or "").strip()
-    p = _Proc(argv, child_env(token, port), cwd)
+    p = _Proc(argv, child_env(token, port, env), cwd)
     deadline = time.monotonic() + timeout
     text, denied, streamed = [], [], set()
     stopped = error = stop_reason = thread_id = turn_id = None
@@ -739,6 +806,7 @@ def run_codex(argv: list, prompt: str, *, token: str, port: int, emit=_noop, can
                         continue
                     if pending == "turn/start" and "effort" in sent and re.search("effort|reasoning", detail, re.I):
                         log("codex_option_ignored", method=pending, option="effort", message=detail)
+                        notice(effort_notice(effort))
                         request(pending, {k: v for k, v in sent.items() if k != "effort"})
                         continue
                     error = f"Codex refused {pending}: {detail}"
@@ -816,11 +884,15 @@ def run_codex(argv: list, prompt: str, *, token: str, port: int, emit=_noop, can
     return {"text": "".join(text), "stop_reason": stop_reason, "stopped": stopped, "denied": denied, "error": error}
 
 
+def _model_base(name: str) -> str:
+    return re.sub(r"(-\d{8})?(\[\w+\])?$", "", name)
+
+
 def run_claude(argv: list, prompt: str, *, token: str, port: int, emit=_noop, cancel=None, timeout: float = TURN_TIMEOUT,
-               log=_noop, on_proc=_noop, cwd: Path | None = None) -> dict:
+               log=_noop, on_proc=_noop, cwd: Path | None = None, model: str = "", env: dict | None = None, notice=_noop) -> dict:
     """One prompt through Claude Code's print mode (stream-json): the prompt on stdin, text deltas streamed."""
     cwd = cwd or prepare_workdir()
-    p = _Proc(argv, child_env(token, port), cwd)
+    p = _Proc(argv, child_env(token, port, env), cwd)
     on_proc(p.proc)
     deadline = time.monotonic() + timeout
     text, final, stopped, error, denied = [], None, None, None, []
@@ -836,7 +908,11 @@ def run_claude(argv: list, prompt: str, *, token: str, port: int, emit=_noop, ca
             except ValueError:
                 continue
             t = msg.get("type") if isinstance(msg, dict) else None
-            if t == "stream_event":
+            if t == "system" and msg.get("subtype") == "init":
+                used = str(msg.get("model") or "")
+                if model.startswith("claude-") and used.startswith("claude-") and _model_base(used) != _model_base(model):
+                    notice(model_notice(model, used[:80]))       # an old name that the CLI itself maps to a newer model
+            elif t == "stream_event":
                 ev = msg.get("event") or {}
                 d = ev.get("delta") or {}
                 if ev.get("type") == "content_block_delta" and d.get("type") == "text_delta" and d.get("text"):
@@ -861,34 +937,50 @@ def run_claude(argv: list, prompt: str, *, token: str, port: int, emit=_noop, ca
         error = error or f"The CLI could not be driven ({type(e).__name__})."
     finally:
         kill_tree(p.proc)
-    out_text = final if final is not None else "".join(text)
+    # the result text of a failed run is the error itself, never an answer
+    out_text = final if final is not None and not error else "".join(text)
     return {"text": out_text, "stop_reason": "end_turn" if final is not None else None, "stopped": stopped, "denied": denied,
             "error": error}
 
 
 def run_cli(cli_id: str, prompt: str, *, token: str, port: int, emit=_noop, cancel=None, timeout: float = TURN_TIMEOUT,
             log=_noop, on_proc=_noop, which=None, turn_id: str | None = None, model: str = "", effort: str = "",
-            system_prompt: str = "") -> dict:
-    """One prompt through the configured CLI, in the empty working folder."""
+            system_prompt: str = "", notice=_noop) -> dict:
+    """One prompt through the configured CLI, in the empty working folder. A saved model that the CLI refuses is asked
+    once more without it, and `notice` says so: never a silent switch."""
     cwd = prepare_workdir(turn_id)
     spec = providers.CLIS.get(cli_id) or {}
+    kind = spec.get("kind")
+    model, effort = (model or "").strip(), (effort or "").strip()
+    deadline = time.monotonic() + timeout
     mcp_cfg = None
     sys_file = None
+
+    def once(use_model: str) -> dict:
+        kw = dict(token=token, port=port, emit=emit, cancel=cancel, timeout=max(1.0, deadline - time.monotonic()), log=log,
+                  on_proc=on_proc, cwd=cwd, env=env, notice=notice)
+        argv = build_command(cli_id, mcp_cfg, which=which, model=use_model, effort=effort, system_prompt_file=sys_file, **opts)
+        if kind == "stream-json":
+            return run_claude(argv, prompt, **kw, model=use_model)
+        if kind == "codex":
+            return run_codex(argv, prompt, **kw, model=use_model, effort=effort, system_prompt=system_prompt)
+        return run_acp(argv, prompt, **kw, model=use_model, effort=effort)
     try:
-        if spec.get("kind") == "stream-json":
+        opts, env = {}, None
+        if which is None and cli_id in providers.CLIS:
+            start, found = program(cli_id)
+            opts, env = {"start": start}, discover.child_env(found=found)
+        if kind == "stream-json":
             mcp_cfg = write_mcp_config(cwd)
             if system_prompt:
                 sys_file = cwd / "lt-system.txt"
                 sys_file.write_text(system_prompt, encoding="utf-8")
-            argv = build_command(cli_id, mcp_cfg, which=which, model=model, effort=effort, system_prompt_file=sys_file)
-            return run_claude(argv, prompt, token=token, port=port, emit=emit, cancel=cancel, timeout=timeout, log=log,
-                              on_proc=on_proc, cwd=cwd)
-        argv = build_command(cli_id, which=which, model=model, effort=effort)
-        if spec.get("kind") == "codex":
-            return run_codex(argv, prompt, token=token, port=port, emit=emit, cancel=cancel, timeout=timeout, log=log,
-                             on_proc=on_proc, cwd=cwd, model=model, effort=effort, system_prompt=system_prompt)
-        return run_acp(argv, prompt, token=token, port=port, emit=emit, cancel=cancel, timeout=timeout, log=log,
-                       on_proc=on_proc, cwd=cwd, model=model, effort=effort)
+        res = once(model)
+        if model and res.get("error") and not res.get("text") and not res.get("stopped") and model_refused(res["error"]):
+            log("cli_model_refused", cli=cli_id, model=model, message=str(res["error"])[:200])
+            notice(model_notice(model))
+            res = once("")
+        return res
     finally:
         if not turn_id:
             for p in (mcp_cfg, sys_file):
