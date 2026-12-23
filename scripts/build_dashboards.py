@@ -437,6 +437,8 @@ def build(report=False):
             item["chart"] = dict(spec["plot"])
         if spec.get("only"):
             item["srcOnly"] = list(spec["only"])
+        if spec.get("news"):
+            item["news"] = dict(spec["news"])
         # boards and rankings read better without their settings strip (the gear on the card brings it back)
         if spec["compact"] or (spec["compact"] is None and wid in ("x_board", "x_perf_bars", "x_style_box", "x_global_yields", "x_policy_rates", "x_rates_by_country", "x_macro", "x_compare", "x_chokepoints", "x_gpr_table")):
             item["compact"] = True

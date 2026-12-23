@@ -75,6 +75,7 @@
     });
     return matches;
   }
+  T.newsMatches = newsMatches;
   T.newsForList = function (rows, symbols) {
     var matches = newsMatches(rows, symbols);
     return (rows || []).filter(function (r) { return matches.has(r); });
@@ -832,6 +833,7 @@
         return T.selection.entity(n) && (own(live, n) || ctx.groupOf(item, n)) &&
           n !== def.titleParam && !(item.titleParam && item.titleParam.param === n);
       });
+      if (newsListOn()) t += " · my list";
       if (identity && !newsListOn()) {                 // a list's news is not about the dashboard's symbol
         var value = eff()[identity.paramName];
         if (!empty(value) && identity.paramName === "country") {                 // "United States", not the code the sources take
@@ -1170,9 +1172,9 @@
       paintTitle();
       refresh(false);
     }
-    function pickList(id) { T.lists.select(item, id); newsListId = null; listsChanged(); }
+    function pickList(id) { T.lists.select(item, id); listsChanged(); }
     function listsChanged() {
-      if (newsBar) newsChanged(false);
+      if (news) news.lists();
       if (tv && wlFilter && tv.hasSymbolCol()) tv.setWatchlistFilter(watchlistSymbols());
       if (def.symbolList || scatterList) { invalidate(); drawParams(); paintTitle(); refresh(false); }
       drawTools();
@@ -1357,49 +1359,12 @@
     }
 
     // ---------- body states ----------
-    // "My list" on a news card. The terminal's own news asks this computer for the list's stories (POST, never an address);
-    // any other feed, and the frozen preview, filters the stories it already loaded. The choice is not saved.
-    var newsListId = null, visibleNews = null, applyNews = null, newsAsked = null, newsToggle, newsChooser, newsCount;
-    function newsList() { return T.lists.all().find(function (l) { return l.id === newsListId; }) || T.lists.current(item); }
-    function newsListOn() { return wlFilter && def.widgetId === "x_news" && !T.DEMO; }
-    function newsSymbols() { return (newsList().symbols || []).join(","); }
-    /** What the list's answer leaves out, in words. */
-    function newsCoverage(c) {
-      if (!c) return "";
-      var none = Array.isArray(c.without_news_source) ? c.without_news_source : [];
-      return [c.over_limit ? "Only the first " + (c.symbols - c.over_limit) + " of " + c.symbols + " symbols are followed." : "",
-        c.waiting ? c.waiting + (c.waiting === 1 ? " company's own feed is" : " companies' own feeds are") + " read on the next refreshes." : "",
-        none.length ? "No company news for " + none.join(", ") + "." : ""].filter(Boolean).join(" ");
-    }
-    function paintNewsBar() {
-      var selected = newsList(), local = def.widgetId !== "x_news" || T.DEMO;
-      if (!T.lists.all().some(function (l) { return l.id === newsListId; })) newsListId = null;
-      newsChooser.textContent = "";
-      T.lists.all().forEach(function (l) { newsChooser.appendChild(el("option", { value: l.id }, l.name)); });
-      newsChooser.value = selected.id;
-      newsChooser.title = selected.name;
-      newsToggle.classList.toggle("on", wlFilter);
-      newsToggle.setAttribute("aria-pressed", String(wlFilter));
-      newsToggle.title = wlFilter ? (local ? "Show all stories" : "Back to this card's subject")
-        : local ? "Show only stories about this watchlist" : "News about this watchlist's companies. The list itself stays on this computer.";
-    }
-    /** The switch or the list changed: ask again (a late answer about the previous one is dropped) or filter what is here. */
-    function newsChanged(switched) {
-      paintNewsBar();
-      if (def.widgetId === "x_news" && !T.DEMO && (switched ? true : wlFilter && newsAsked !== newsSymbols())) {
-        invalidate(); paintTitle(); refresh(false);
-      } else if (applyNews) applyNews();
-    }
-    if (newsBar) {
-      newsToggle = el("button", { class: "icon-btn wl-filter-btn", type: "button", onclick: function () { wlFilter = !wlFilter; newsChanged(true); } }, "My list");
-      newsChooser = el("select", { class: "news-wl-select", "aria-label": "News watchlist", onchange: function () { newsListId = newsChooser.value; newsChanged(false); } });
-      newsCount = el("span", { class: "news-wl-count", "aria-live": "polite" });
-      [newsToggle, newsChooser, newsCount].forEach(function (n) { newsBar.appendChild(n); });
-      paintNewsBar();
-    }
+    // A news card's list, filters and stories: static/news.js.
+    var news = newsBar ? T.newsCard({ item: item, def: def, bar: newsBar, eff: eff, pref: pref, place: ctx.initialPlace, reload: function () { invalidate(); paintTitle(); refresh(false); } }) : null;
+    function newsListOn() { return !!news && news.asksList(); }
+    if (newsListOn()) paintTitle();
     function clearBody() {
-      visibleNews = null; applyNews = null;
-      if (newsCount) newsCount.textContent = "";
+      if (news) news.clear();
       if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; }
       if (frameHardTimer) { clearTimeout(frameHardTimer); frameHardTimer = null; }
       if (chartMsgHandler) { window.removeEventListener("message", chartMsgHandler); chartMsgHandler = null; }
@@ -1493,7 +1458,7 @@
       return T.figureCSV(plotNode, sep);
     }
     function newsCSV(sep) {
-      var rows = (visibleNews || []).map(function (r) {
+      var rows = news.rows().map(function (r) {
         return { date: r.date, title: T.plain(r.title || r.headline || ""), source: T.plain(r.source || r.author || ""), url: r.url || r.link || "" };
       });
       // Preserve the feed's order even when the provider ranks an older story first.
@@ -1832,75 +1797,17 @@
       stamp(pe ? "period ending " + pe : "");
     }
     function renderNews(d) {
-      var rows = T.normalizeRows(d).slice();
+      var rows = T.normalizeRows(d);
       // a terminal news view says what it is about, why it is empty, and whether its order is a ranking (kept) or time
       var meta0 = lastJson && typeof lastJson === "object" && !Array.isArray(lastJson) ? lastJson : {};
-      var cover = newsListOn() ? newsCoverage(meta0.coverage) : "";
       if (!rows.length) {
-        message("info", meta0.empty || "No articles found.", cover);
+        message("info", meta0.empty || "No articles found.", news.empty(meta0));
+        if (meta0.day) body.insertBefore(news.dayLine(meta0.day), body.firstChild);
         if (meta0.subject) stamp({ text: meta0.subject });
         return;
       }
-      if (meta0.order !== "rank") rows.sort(function (a, b) { return String(b.date || "").localeCompare(String(a.date || "")); });
-      var list = el("div", { class: "news" });
-      var noMatch = el("div", { class: "news-item news-wl-empty" }, "No stories match this watchlist.");
-      var fromList = newsListOn();
-      /** Shows the loaded stories, or those about the list. Open story bodies stay open across list edits. */
-      applyNews = function () {
-        var matches = new Map(), filter = wlFilter && !fromList;
-        if (fromList) rows.forEach(function (r) {
-          if (Array.isArray(r.matched_symbols)) matches.set(r, { symbols: r.matched_symbols, how: r.match_kind });
-        }); else if (filter) matches = newsMatches(rows, newsList().symbols);
-        visibleNews = filter ? rows.filter(function (r) { return matches.has(r); }) : rows;
-        rows.forEach(function (r, i) {
-          var story = list.children[i], pills = story.querySelector(".news-syms"), match = matches.get(r);
-          story.hidden = filter && !match;
-          pills.textContent = "";
-          var syms = match ? match.symbols : [], how = !match ? "" : match.how === "context" ? "Named by a product or person of the company"
-            : match.how === "exact" || match.exact ? "Ticker, provider tag or the company's own filing" : match.how ? "Company name in the headline" : "Ticker or company name in the text";
-          syms.slice(0, 4).forEach(function (s) { pills.appendChild(el("span", { class: "news-tag news-match", title: how }, s)); });
-          if (syms.length > 4) pills.appendChild(el("span", { class: "news-more", title: syms.slice(4).join(", ") }, "+" + (syms.length - 4)));
-        });
-        var c = fromList && meta0.coverage;
-        newsCount.textContent = c ? rows.length + (rows.length === 1 ? " story" : " stories") + " · " + c.with_news + "/" + c.symbols + " symbols"
-          : filter ? visibleNews.length + "/" + rows.length + " stories" : "";
-        if (!visibleNews.length) list.appendChild(noMatch); else noMatch.remove();
-      };
-      rows.forEach(function (r) {
-        var bodyBox = null;
-        var it = el("div", { class: "news-item" });
-        var t = el("div", { class: "t" }, T.plain(r.title || r.headline || "(untitled)"));
-        var url = T.safeUrl(r.url || r.link);
-        // spans, not bare text: adjacent text nodes form one flex item and the gap vanished ("03:33Top stories")
-        // an event says what happened; a preview or an update is not the result itself
-        var event = r.event_type ? T.plain(r.event_type) + (r.stage === "preview" || r.stage === "update" ? " " + r.stage : "") : "";
-        var src = T.plain(r.author || r.source || ""), n = Number(r.sources_n) || 0;
-        if (n > 1) src = src.replace(/ \+\d+$/, "");
-        var meta = el("div", { class: "m" }, [r.tag ? el("span", { class: "news-tag", title: r.tag === "Official" ? "Primary source: the institution's own release" : "Shown as a driver of the subject: " + r.tag }, T.plain(r.tag)) : null,
-          event ? el("span", { class: "news-tag news-event", title: "Kind of event, read from the headline" }, event) : null,
-          r.date ? el("span", null, T.fmtDate(r.date)) : null, src ? el("span", null, src) : null,
-          n > 1 ? el("span", { class: "news-n", title: "Publishers with this story" }, n + " sources") : null]);
-        if (url) meta.appendChild(el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, "open ↗"));
-        meta.appendChild(el("span", { class: "news-syms" }));
-        it.appendChild(t); it.appendChild(meta);
-        var ex = T.plain(r.excerpt || r.summary || r.text || "");
-        if (ex) it.appendChild(el("div", { class: "e" }, ex));
-        var full = r.body || r.content;
-        // a body that is only a link to the article (x_news fills it for contract clients) adds nothing to "open ↗": the title opens the article
-        if (full && url && /^\s*\[[^\]]*\]\([^)\s]*\)\s*$/.test(full)) full = null;
-        t.addEventListener("click", function () {
-          if (!full) { if (url) window.open(url, "_blank", "noopener"); return; }
-          if (bodyBox) { bodyBox.remove(); bodyBox = null; return; }
-          bodyBox = el("div", { class: "md" });
-          bodyBox.innerHTML = T.md(full);
-          it.appendChild(bodyBox);
-        });
-        list.appendChild(it);
-      });
-      if (cover) body.appendChild(el("div", { class: "news-cover" }, cover));
-      body.appendChild(list);
-      applyNews();
-      stamp({ text: [meta0.subject, meta0.order === "rank" ? "most material first" : ""].filter(Boolean).join(" · "),
+      news.render(body, rows, meta0);
+      stamp({ text: [meta0.subject, meta0.order === "rank" ? "most material first" : meta0.order === "theme" ? "most material first under each theme" : ""].filter(Boolean).join(" · "),
               details: [rows.length + (meta0.order ? " stories" : " articles")] });
     }
     function renderFiles(list) {
@@ -2223,12 +2130,9 @@
           list = { url: "/api/list-view/market_scatter", body: { symbols: sample, x: p.x, y: p.y } };
         }
         if (newsListOn()) {
-          newsAsked = newsSymbols();
-          if (!newsAsked) { drawTools(); clearFoot(); return message("info", "This watchlist has no symbols yet.", "Add some in the watchlist editor, or choose another list above."); }
-          var monitor = p.mode === "monitor";            // as on the card itself, the feeds choice belongs to the monitor
-          list = { url: "/api/list-view/news", body: { symbols: newsAsked, mode: monitor ? "monitor" : "top", feeds: monitor ? String(p.feeds || "all") : "all",
-            hours: empty(p.hours) ? "" : String(p.hours) } };
-        }
+          list = news.request(p);
+          if (!list) { drawTools(); clearFoot(); return message("info", "This watchlist has no symbols yet.", "Add some in the watchlist editor, or choose another list above."); }
+        } else if (news) p = news.params(p);
         var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
@@ -2409,7 +2313,7 @@
       var had = Object.keys(live).length > 0;
       live = {};
       filterVal = "";
-      if (def.type !== "newsfeed") wlFilter = false;
+      wlFilter = false;
       if (clearDepParams(changedParam, "live")) had = true;
       if (had || changedParam) invalidate();
       drawParams(); paintTitle(); paintSource();
@@ -2439,6 +2343,7 @@
       },
       clearLive: clearLive,
       liveParams: function () { return Object.assign({}, live); },
+      place: function () { return news ? news.place() : null; },          // where the reader is in the stories, for Back
       effParams: function () { return eff(); },    // the parameters the next request sends (checks read them)
       hasParam: function (name) {
         return def.params.some(function (p) {

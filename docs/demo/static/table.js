@@ -832,8 +832,24 @@
       }
       if (wid === "ustreasury_recipient_search_us_treasury_obb" && c.field === "name")
         def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "recipient_id", valueField: "recipient_id" } } };
-      if (/^ustreasury_(award_search|recipient_awards)_/.test(wid) && /^(award_number|award_id)$/.test(c.field))
+      if (/^ustreasury_(award_search|recipient_awards)_/.test(wid) && c.field === "recipient_name" && row.recipient_id)
+        def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "recipient_id", valueField: "recipient_id" } } };
+      if (wid === "ustreasury_spending_explorer_us_treasury_obb" && c.field === "name" && row.code && opts.sourceCard.params && opts.sourceCard.params.explorer_type === "agency")
+        def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "agency", valueField: "name" } } };
+      if (/^ustreasury_(award_search|recipient_awards)_/.test(wid) && /^(award_number|award_id|description)$/.test(c.field) && row.award_id)
         def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "award_id", valueField: "award_id" } } };
+      if (/^uscongress_/.test(wid) && !c.perRow) {
+        // the source's own tables: a bill, a member and a law open from their name as well as from their code, and codes read as people write them
+        var law = (c.field === "title" || c.field === "law_id") && row.law_id, bill = !law && (c.field === "bill_id" || c.field === "title" || c.field === "amended_bill") && (row.bill_id || (row.amended_bill && T.billId((row.congress || "") + "-" + row.amended_bill)));
+        var opens = law ? ["law_id", row.law_id] : bill ? ["bill_id", bill] : c.field === "name" && row.bioguide_id ? ["bioguide_id", row.bioguide_id] :
+          c.field === "amendment_id" ? ["amendment_id", v] : c.field === "title" && row.package_id ? ["package_id", row.package_id] : null;
+        if (opens) {
+          var words = c.field === "title" || c.field === "name" ? String(v) : T.idLabel(opens[0], opens[1]);
+          td.className = cls + " click"; td.textContent = words.length > 160 ? words.slice(0, 160) + "…" : words; td.title = words;
+          td.addEventListener("click", function () { if (opts.onAction) opts.onAction(opens[0], opens[1], row); });
+          return td;
+        }
+      }
       if ((wid === "economy_fred_search_fred_obb" && c.field === "series_id") ||
           (wid === "economy_survey_bls_search_bls_obb" && c.field === "symbol")) {
         td.className = cls + " click"; td.textContent = v + " · Chart ↗";
@@ -902,6 +918,7 @@
         var s = String(v);
         var url = T.safeUrl(s);
         var act = def.renderFn === "cellOnClick" && def.renderFnParams;
+        if (act && act.groupBy && act.groupBy.valueField && !c.perRow && (row[act.groupBy.valueField] == null || row[act.groupBy.valueField] === "")) act = null;      // nothing to open: plain text
         if (act) {
           cls += " click";
           td.textContent = url ? "Open ↗" : s;

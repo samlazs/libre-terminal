@@ -4,6 +4,7 @@ The list never leaves this computer as a list. What a source can see:
 - the general press, regional and theme feeds: nothing (whole feeds, matched here);
 - Yahoo, the SEC and TMX: one company per request, for at most ENRICH_MAX issuers an answer, as when a company page opens;
 - Yahoo's chart header: one symbol per request, once a week for each listed company whose name is not known here yet;
+- Yahoo's chart header again for the moves beside the stories (news_themes.moves): one symbol per request, kept in memory;
 - Google News: at most one search an answer, naming one company.
 Nothing here logs or saves the list: the state below lives in memory, one entry per symbol. Filings and releases are read from the
 SEC and TMX directly, not through the data service, whose log and response cache on disk would name the companies. AI tools and

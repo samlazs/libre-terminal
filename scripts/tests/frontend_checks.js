@@ -2391,7 +2391,7 @@ window.__fcPromise = (async function (T) {
     }
     try {
       T.saveState = function () {};
-      T.request = function (u) { urls.push(u); return Promise.resolve({ ok: /api.state/.test(u), status: 503, json: function () { return Promise.resolve({}); } }); };
+      T.request = function (u) { urls.push(u); return Promise.resolve({ ok: /api.state/.test(u), status: 503, json: function () { return Promise.resolve({}); }, text: function () { return Promise.resolve("{}"); } }); };
       S.state = { v: 4, dashboards: {}, groups: {}, viewsel: { "d:markets": { "c-0": { view: "spread" } } } };
       S.widgets = Object.assign({}, S.widgets, { x: { x_chart: chart } });
       S.byId = Object.assign({}, S.byId, { x: { id: "x", url: "", up: true, name: "Terminal" } });
@@ -2639,6 +2639,50 @@ window.__fcPromise = (async function (T) {
       T.S.layoutRev = "";
       T.S.state = { v: 4, dashboards: {}, srcsel: { "d:a": { "t1-0": "A" } } };
       ok(!T.applyUidMoves(false).save && T.S.state.uidrev === undefined, "uid moves: dashboards without a layout release change nothing");
+    } finally { T.S.state = keepSt; T.S.generated = keepGen; T.S.layoutRev = keepRev; }
+  })();
+
+  // the real layouts: a state saved by the last release, and one saved by a build that ran since, both end on the right cards
+  (function () {
+    var real = window.__uidMoves;
+    if (!real) return;                                      // no recorded catalog yet
+    var keepSt = T.S.state, keepGen = T.S.generated, keepRev = T.S.layoutRev;
+    var bags = ["cardview", "srcsel", "viewsel", "colsel", "libsel"], tabOf = function (u) { return u.replace(/-\d+$/, ""); };
+    try {
+      T.S.generated = real.dashboards; T.S.layoutRev = real.rev;
+      real.states.forEach(function (from) {
+        var st = { v: 4, uidrev: from.rev, dashboards: {}, groups: {}, ui: { collapsed: {} } }, total = 0, moved = 0;
+        bags.forEach(function (b) { st[b] = {}; });
+        Object.keys(from.cards).forEach(function (did) {
+          var ovs = {};
+          Object.keys(from.cards[did]).forEach(function (u) {
+            bags.forEach(function (b) { (st[b][did] = st[b][did] || {})[u] = "pick of " + u; });
+            var t = ovs[tabOf(u)] = ovs[tabOf(u)] || { hidden: [], cards: {} };
+            t.hidden.push(u); t.cards[u] = { sig: "s", title: "title of " + u };
+          });
+          st.dashboards[did] = { id: did, mode: "overrides", overrides: ovs };
+        });
+        T.S.state = JSON.parse(JSON.stringify(st));
+        T.applyUidMoves({});
+        var now = T.S.state, bad = [];
+        Object.keys(from.cards).forEach(function (did) {
+          var want = {}, ovs = (now.dashboards[did] || {}).overrides || {};
+          Object.keys(from.cards[did]).forEach(function (u) { var to = from.cards[did][u]; total++; if (to) want[to] = u; if (to !== u) moved++; });
+          bags.forEach(function (b) {
+            var got = now[b][did] || {};
+            if (Object.keys(got).sort().join() !== Object.keys(want).sort().join() || Object.keys(want).some(function (t) { return got[t] !== "pick of " + want[t]; })) bad.push(did + " " + b);
+          });
+          var hid = [], titles = {};
+          Object.keys(ovs).forEach(function (tid) {
+            (ovs[tid].hidden || []).forEach(function (u) { hid.push(u); if (tabOf(u) !== tid) bad.push(did + " " + u + " hidden under " + tid); });
+            Object.keys(ovs[tid].cards || {}).forEach(function (u) { titles[u] = ovs[tid].cards[u].title; });
+          });
+          if (hid.sort().join() !== Object.keys(want).sort().join()) bad.push(did + " hidden");
+          if (Object.keys(want).some(function (t) { return titles[t] !== "title of " + want[t]; })) bad.push(did + " own titles");
+        });
+        ok(total > 500 && moved > 20 && !bad.length && now.uidrev === real.rev,
+          "uid moves: every pick, hidden mark and own title of a state from " + from.rev + " is on the right card (" + total + " cards, " + moved + " moved or gone; " + bad.slice(0, 6).join(", ") + ")");
+      });
     } finally { T.S.state = keepSt; T.S.generated = keepGen; T.S.layoutRev = keepRev; }
   })();
 
@@ -4030,7 +4074,11 @@ window.__fcPromise = (async function (T) {
       "news list: a cashtag, an exchange, a four-letter ticker or the company's name is one");
 
     var saved = { cards: T.S.cards, all: T.lists.all, fetch: window.fetch, menu: T.menu, copy: T.copyText, download: T.download };
-    var before = JSON.stringify(T.S.state), requests = 0, card, menu, copied, csv;
+    var requests = 0, card, menu, copied, csv, prefs = [];
+    // the switch, the filters and the chosen list are kept (cardview, wlsel); no symbol and no list name ever is
+    function kept() { return JSON.stringify(Object.assign({}, T.S.state, { private: Object.assign({}, T.S.state.private, { wlsel: null }), _rev: 0 })); }
+    function setPref(it, key, value) { prefs.push([key, value]); if (value === undefined) delete it[key]; else it[key] = value; }
+    var before = kept(), picks = JSON.stringify(T.S.state.private.wlsel || null);
     var lists = [{ id: "core", name: "Core", symbols: symbols }, { id: "chips", name: "Chips", symbols: ["NVDA"] }];
     var feed = { results: rows, order: "rank", sources: [{ name: "Fixture" }], as_of: "2026-12-01" };
     var stage = T.el("div", { style: { position: "fixed", width: "640px", height: "420px", top: "0" } });
@@ -4066,7 +4114,7 @@ window.__fcPromise = (async function (T) {
       card = T.widget({
         item: { uid: "news-test", params: {} }, backend: { id: "x", url: "" }, scroller: stage,
         def: { widgetId: "news_test", type: "newsfeed", name: "News", endpoint: "/__news_list_test", params: [], data: { dataKey: "results" } },
-        groupOf: function () {}, overrides: function () { return {}; }, onChange: function () { throw new Error("news list saved a change"); }
+        setPref: setPref, groupOf: function () {}, overrides: function () { return {}; }, onChange: function () { throw new Error("a news filter edited the layout"); }
       });
       T.S.cards = [card];
       card.node.style.cssText = "width:640px;height:420px";
@@ -4112,11 +4160,12 @@ window.__fcPromise = (async function (T) {
       await reload();
       ok(!q(".news-wl-empty") && q(".msg").textContent === feed.empty, "news list: provider empty message survives an active filter");
       ok(q(".wl-filter-btn.on") && q(".news-wl-select").options.length === 2 && !q(".news-wl-count").textContent, "news list: an empty feed keeps the switch and the list chooser");
-      ok(JSON.stringify(T.S.state) === before, "news list: saved state stays byte-identical");
+      ok(kept() === before && prefs.length && prefs.every(function (p) { return p[0] === "news" && (p[1] === undefined || JSON.stringify(p[1]) === '{"list":true}'); }),
+        "news list: the card remembers that the list is on, never its symbols or name");
       card.destroy(); card.node.remove();
 
       // ---- the terminal's own news asks this computer for the list, by POST, and drops a late answer about another list
-      var sent = [], held = [], hold = false;
+      var sent = [], held = [], hold = false, asked = [];
       var plain = { results: [{ title: "Fed holds rates", date: "2026-12-01", source: "Reuters", author: "Reuters", event_type: "Policy", stage: "reported", sources_n: 1 }],
         order: "rank", subject: "the market", as_of: "2026-12-01", sources: [{ name: "Fixture" }] };
       function listAnswer(symbols) {
@@ -4131,6 +4180,10 @@ window.__fcPromise = (async function (T) {
       window.fetch = function (url, opts) {
         url = String(url);
         if (!/\/x\/news|list-view/.test(url)) return saved.fetch(url, opts);
+        if (/list-view\/moves$/.test(url)) {
+          asked.push(JSON.parse(opts.body).symbols);
+          return Promise.resolve(new Response(JSON.stringify({ results: [{ symbol: "AAPL", chg_pct: 0.0213, chg_bp: null, since: null, as_of: "2026-12-02" }] }), { headers: { "Content-Type": "application/json" } }));
+        }
         sent.push({ url: url, method: (opts && opts.method) || "GET", body: opts && opts.body ? JSON.parse(opts.body) : null });
         function answer() { return new Response(JSON.stringify(opts && opts.body ? listAnswer(JSON.parse(opts.body).symbols) : plain), { headers: { "Content-Type": "application/json" } }); }
         // held answers ignore the abort: the card itself must refuse them
@@ -4142,7 +4195,7 @@ window.__fcPromise = (async function (T) {
       card = T.widget({
         item: { uid: "news-list-test", params: { mode: "top", feeds: "wires", hours: 72 } }, backend: { id: "x", url: "" }, scroller: stage,
         def: { widgetId: "x_news", type: "newsfeed", name: "News", endpoint: "/x/news", params: [param("symbol", "TSLA"), param("mode", "top"), param("feeds", "all"), param("hours", "")], data: { dataKey: "results" } },
-        groupOf: function () {}, overrides: function () { return {}; }, onChange: function () { throw new Error("news list saved a change"); }
+        setPref: setPref, groupOf: function () {}, overrides: function () { return {}; }, onChange: function () { throw new Error("a news filter edited the layout"); }
       });
       T.S.cards = [card]; card.node.style.cssText = "width:640px;height:420px"; stage.appendChild(card.node);
       T.clearAllCaches();
@@ -4159,6 +4212,8 @@ window.__fcPromise = (async function (T) {
       ok(pills.join() === "AAPL,MSFT,NVDA,RY.TO" && q(".news-more").textContent === "+2" && q(".news-more").title === "ON, IT", "my list news: four symbols a story, the others counted and named on hover");
       ok(q(".news-wl-count").textContent === "2 stories · 2/30 symbols" && /first 25 of 30/.test(q(".news-cover").textContent) && /15 companies' own feeds/.test(q(".news-cover").textContent) && /\^GSPC/.test(q(".news-cover").textContent),
         "my list news: what the answer leaves out is said");
+      ok(asked.length === 1 && /AAPL/.test(asked[0]) && q(".news-item .news-mv").textContent === "+2.1%" && q(".news-strip .news-co").textContent.indexOf("AAPL+2.1%2") === 0,
+        "my list news: one request for the moves; each company shows its move and its number of stories, the largest move first");
       ok(!/TSLA|Secret/.test(q(".w-title").textContent), "my list news: the title names neither the dashboard's symbol nor the list");
       checkListExport();
       hold = true;
@@ -4183,14 +4238,132 @@ window.__fcPromise = (async function (T) {
       chooser.value = "chips"; chooser.dispatchEvent(new Event("change")); await settle();
       ok(q(".msg") && q(".wl-filter-btn.on") && !q(".wl-filter-btn").disabled && q(".news-wl-select").options.length === 3, "my list news: a failed answer keeps the switch and the chooser");
       ok(!Array.from(T._dataCache.keys()).some(function (k) { return /list-view|MSFT/.test(k); }), "my list news: list answers stay out of the page's memory cache");
-      ok(JSON.stringify(T.S.state) === before, "my list news: nothing is saved");
+      ok(kept() === before && !/MSFT|NVDA|Secret|Renamed/.test(JSON.stringify(prefs)), "my list news: only the switch is saved");
       function checkListExport() {
         copied = null; q('button[title^="Export:"]').click();
         menu.find(function (x) { return x.label === "Copy headlines"; }).onClick();
         ok(/AAPL to report results/.test(copied) && /Filing/.test(copied) && !/Secret|TSLA/.test(copied), "my list news: exports hold the stories, not the list's name");
       }
+      card.destroy(); card.node.remove();
+
+      // ---- filters, themes, sources and where a story leads
+      var ago = function (min) { return new Date(Date.now() - min * 60000).toISOString().replace(/\.\d+Z$/, "Z"); };
+      var stories = [
+        { title: "Oil jumps as OPEC <img src=x onerror=alert(1)> cuts", url: "https://a.test/1", date: ago(34), first_seen: ago(34), kind: "press", themes: ["energy"], section: "energy", sources_n: 2, source: "Reuters +1", author: "Reuters +1",
+          publishers: [{ name: "Reuters", title: "Oil jumps", url: "https://a.test/1", date: ago(34) }, { name: "Blog", title: "Oil <b>up</b>", url: "javascript:alert(1)", date: ago(20) }],
+          companies: [{ symbol: "XOM", name: "ExxonMobil" }, { symbol: "BP", name: "BP" }], summary: "A short summary the source gives.", time_known: true },
+        { title: "Turmoil in bonds as Fed raises rates", url: "javascript:alert(2)", date: ago(200), first_seen: ago(200), kind: "press", themes: ["rates"], section: "rates", sources_n: 1, source: "Bloomberg", publishers: [], companies: [] },
+        { title: "Minutes of the meeting", url: "https://a.test/3", date: "2026-12-21T23:00:00Z", first_seen: "2026-12-21T23:00:00Z", day: "2026-12-22", time_known: false, kind: "official", tag: "Official", themes: ["rates"], section: "rates", sources_n: 1, source: "SNB", publishers: [], companies: [] },
+        { title: "XOM · Results · 8-K", url: "https://www.sec.gov/i", document: "https://www.sec.gov/Archives/d.htm", date: ago(60 * 30), first_seen: ago(60 * 30), kind: "filing", themes: [], section: "companies", sources_n: 1, source: "SEC EDGAR (8-K)", publishers: [],
+          companies: [{ symbol: "XOM", name: "ExxonMobil" }] }];
+      var wide = { results: stories, order: "theme", subject: "The market", as_of: "2026-12-23", sources: [{ name: "Fixture" }],
+        sections: [{ key: "markets", name: "Stocks & markets", watch: [] }, { key: "companies", name: "Companies & deals", watch: [] }, { key: "rates", name: "Rates", watch: [{ symbol: "^TNX", name: "U.S. 10Y" }] }, { key: "energy", name: "Energy", watch: [] }] };
+      var item = { uid: "news-theme-test", params: {} }, urls = [], jumps = [], places = null, jump = T.jumpTo;
+      T.jumpTo = function (l) { jumps.push(l); };
+      window.fetch = function (url, opts) {
+        url = String(url);
+        if (/list-view\/moves$/.test(url)) return Promise.resolve(new Response(JSON.stringify({ results: [{ symbol: "^TNX", chg_bp: 1.4, chg_pct: null, as_of: "2026-12-23" }] }), { headers: { "Content-Type": "application/json" } }));
+        if (!/\/x\/news|list-view\/news/.test(url)) return saved.fetch(url, opts);
+        urls.push(url);
+        return Promise.resolve(new Response(JSON.stringify(wide), { headers: { "Content-Type": "application/json" } }));
+      };
+      localStorage.setItem("terminal.news.seen", JSON.stringify({ last: Date.now() - 100 * 60000, before: 0 }));
+      function make() {
+        if (card) { card.destroy(); card.node.remove(); }
+        T.clearAllCaches();
+        card = T.widget({ item: item, backend: { id: "x", url: "" }, scroller: stage, setPref: setPref, initialPlace: places,
+          def: { widgetId: "x_news", type: "newsfeed", name: "News", endpoint: "/x/news", params: [param("symbol", ""), param("mode", "themes"), param("hours", ""), param("day", "")], data: { dataKey: "results" } },
+          groupOf: function () {}, overrides: function () { return {}; }, onChange: function () { throw new Error("a news filter edited the layout"); } });
+        T.S.cards = [card]; card.node.style.cssText = "width:1100px;height:420px"; stage.appendChild(card.node);
+        return reload();
+      }
+      function shownIn(name) { var h = Array.from(card.node.querySelectorAll(".news-sec")).find(function (x) { return x.querySelector("h4").textContent === name; }); return h ? h.querySelectorAll(".news-item").length : 0; }
+      await make();
+      ok(shown().length === 4 && shownIn("Rates") === 2 && shownIn("Energy") === 1 && !shownIn("Stocks & markets") && !card.node.querySelector("img"), "news: stories stand under their theme; markup in a headline is text; an empty theme is not drawn");
+      ok(q(".news-watch .news-mv").textContent === "+1.4 bp" && /Since the previous close/.test(q(".news-watch .news-mv").title), "news: a yield moves in basis points");
+      var first = Array.from(card.node.querySelectorAll(".news-item")).find(function (n) { return /Oil jumps/.test(n.textContent); });
+      ok(first.querySelector(".t").href === "https://a.test/1" && first.querySelector(".t").rel === "noopener noreferrer" && first.querySelector(".news-age").textContent === "34 min" && /Montreal time/.test(first.querySelector(".news-age").title), "news: the title opens the article; age, and the time on hover");
+      var bad = Array.from(card.node.querySelectorAll(".news-item")).find(function (n) { return /Turmoil/.test(n.textContent); });
+      ok(!bad.querySelector("a") && !/javascript:/.test(card.node.innerHTML), "news: a link that is not http(s) is no link");
+      var dated = Array.from(card.node.querySelectorAll(".news-item")).find(function (n) { return /Minutes/.test(n.textContent); });
+      ok(dated.querySelector(".news-age").textContent === "12-22" && /no time/.test(dated.querySelector(".news-age").title), "news: a story without a time shows its date and says so");
+      first.querySelector(".news-n").click();
+      var pubs = first.querySelectorAll(".news-pubs > div");
+      ok(pubs.length === 2 && pubs[0].querySelector("a").href === "https://a.test/1" && !pubs[1].querySelector("a") && pubs[1].textContent.indexOf("Oil up") >= 0 && /A short summary/.test(first.textContent), "news: a repeated story opens to its sources and the source's summary");
+      first.querySelector(".news-co").click();
+      ok(menu.filter(Boolean).map(function (x) { return x.label; }).join("|").indexOf("Price and news that day|Filings|Open XOM") === 0 && first.querySelectorAll(".news-co").length === 2, "news: each company named leads on");
+      menu[0].onClick();
+      ok(jumps[0].dash === "d:news" && jumps[0].value === "XOM" && card.liveParams().day === "XOM@" + stories[0].first_seen, "news: to its price and news on the day of the story");
+      card.setParamValue("day", ""); await settle();
+
+      // new since the last visit, a hundred minutes ago
+      ok(q(".news-new").textContent === "1 new" && card.node.querySelectorAll(".is-new").length === 1, "news: what came since the last visit is counted and marked");
+      q(".news-new").click();
+      ok(shown().length === 1 && /new only — 1 of 4 stories shown/.test(q(".news-hid").textContent), "news: and can be read alone");
+      q(".news-new").click();
+
+      // filters: kept, and never silent
+      var n0 = urls.length;
+      q(".news-filter").click();
+      var form = document.querySelector(".news-form"), word = form.querySelectorAll("input[type=text]");
+      word[0].value = "oil"; word[0].dispatchEvent(new Event("input")); await new Promise(function (resolve) { setTimeout(resolve, 300); });
+      ok(shown().length === 1 && /Filtered: with oil — 1 of 4/.test(q(".news-hid").textContent) && q(".news-filter.on"), "news: whole words only (oil, not turmoil), and the card says what it hides");
+      T.closePop();
+      await make();
+      ok(shown().length === 1 && /with oil/.test(q(".news-hid").textContent) && JSON.stringify(item.news) === '{"words":"oil"}', "news: a filter survives a reload");
+      q(".news-hid .btn").click();
+      ok(shown().length === 4 && !q(".news-hid") && item.news === undefined && urls.length === n0 + 1, "news: clearing it needs no new request and leaves nothing behind");
+      item.news = { types: ["filing"], themes: ["nonsense", 4], age: "9999", company: "<b>", list: "yes" };
+      await make();
+      ok(shown().join() === "XOM · Results · 8-K" && /Company filings/.test(q(".news-hid").textContent), "news: a saved filter is read as data; what is not a choice is ignored");
+      q(".news-open").click();
+      Array.from(card.node.querySelectorAll(".news-acts button")).find(function (b) { return /Read the filing/.test(b.textContent); }).click();
+      ok(jumps[jumps.length - 1].param === "document_url" && jumps[jumps.length - 1].value === stories[3].document, "news: a filing opens in the terminal's reader");
+      places = card.place(); delete item.news;
+      await make();
+      ok(card.node.querySelectorAll(".news-more-box").length === 1 && places.open.length === 1, "news: back again, the story that was open is open");
+      places = null; item.news = { age: "12" };
+      await make();
+      ok(/hours=12/.test(urls[urls.length - 1]) && shown().length === 2, "news: an age also asks for that many hours; an undated or older story is not in it");
+      delete item.news;
+      wide = { results: [], empty: "No news or filing found for X between these two closes.", as_of_na: "none", sources: [{ name: "Fixture" }], day: { symbol: "XOM", day: "2026-12-21", chg_pct: 0.05, since: null, city: "New York" } };
+      await make();
+      ok(/No news or filing found/.test(q(".msg").textContent) && /XOM \+5\.0% that day/.test(q(".news-day").textContent) && /not a cause/.test(q(".news-day").textContent), "news: an empty day says so and keeps the way back");
+
+      // a card that opens on the reader's list (the News page): switched off, it stays off
+      wide = { results: stories, order: "rank", sources: [{ name: "Fixture" }] };
+      item._vbase = { news: { list: true } }; item.news = { list: true };
+      await make();
+      ok(/· my list$/.test(q(".w-title, .title").textContent.trim()) && q(".wl-filter-btn").getAttribute("aria-pressed") === "true", "news: a card can open on the reader's own list, and its title says so");
+      q(".wl-filter-btn").click(); await settle();
+      ok(JSON.stringify(item.news) === "{}" && !/my list/.test(q(".w-title, .title").textContent), "news: switched off, the choice is kept as one");
+      delete item._vbase; delete item.news;
+
+      // every theme shows three stories; what room is left goes round
+      var many = [];
+      ["markets", "companies", "rates", "energy"].forEach(function (s) { for (var i = 0; i < 9; i++) many.push({ title: s + " story " + i, url: "https://a.test/" + s + i, date: ago(5), kind: "press", section: s, themes: [], publishers: [], companies: [] }); });
+      wide = { results: many, order: "theme", sources: [{ name: "Fixture" }], sections: ["markets", "companies", "rates", "energy"].map(function (s) { return { key: s, name: s, watch: [] }; }) };
+      await make();
+      for (var wait = 0; wait < 40 && (q(".news").scrollHeight > q(".news").clientHeight || wait < 2); wait++) await new Promise(function (resolve) { setTimeout(resolve, 50); });      // the footer takes its place a moment later
+      var list = q(".news"), per = Array.from(card.node.querySelectorAll(".news-sec")).map(function (s) { return Array.from(s.querySelectorAll(".news-item")).filter(function (x) { return x.offsetParent; }).length; });
+      ok(per.every(function (n) { return n >= 3 && n < 9; }) && Math.max.apply(null, per) > 3 && list.scrollHeight <= list.clientHeight, "news: the themes fill the card and no more (" + per + "; " + list.scrollHeight + " of " + list.clientHeight + ")");
+      ok(new RegExp("^" + (9 - per[0]) + " more on markets$").test(q(".news-rest").textContent), "news: and each says how many are left");
+      q(".news-rest").click();
+      ok(Array.from(card.node.querySelector(".news-sec").querySelectorAll(".news-item")).filter(function (x) { return x.offsetParent; }).length === 9 && q(".news-rest").textContent === "Fewer", "news: one click shows them");
+
+      // one day's stories: a saved age does not empty it, and a story dated without a time is not said to come before the close
+      item.news = { age: "24" };
+      wide = { results: [{ title: "After hours", url: "https://a.test/9", date: "2026-11-02T08:00:00Z", day: "2026-11-02", time_known: false, undated: true, kind: "press", publishers: [], companies: [] },
+        { title: "At noon", url: "https://a.test/8", date: "2026-11-02T17:00:00Z", time_known: true, kind: "press", publishers: [], companies: [] }], order: "rank", sources: [{ name: "Fixture" }],
+        day: { symbol: "XOM", day: "2026-11-02", chg_pct: -0.018, since: null, city: "New York" } };
+      await make();
+      ok(shown().join() === "At noon,After hours" && !q(".news-hid") && /without a time/.test(q(".news-undated").textContent) && q(".news-undated").nextSibling.textContent.indexOf("After hours") >= 0, "news: a day's stories with no time stand apart, whatever age is saved");
+      delete item.news;
+      T.jumpTo = jump; localStorage.removeItem("terminal.news.seen");
     } finally {
       if (card) card.destroy();
+      if (jump) T.jumpTo = jump;
+      T.closePop(); if (JSON.parse(picks)) T.S.state.private.wlsel = JSON.parse(picks); else delete T.S.state.private.wlsel;
       stage.remove(); T.S.cards = saved.cards; T.lists.all = saved.all; window.fetch = saved.fetch;
       T.menu = saved.menu; T.copyText = saved.copy; T.download = saved.download;
     }

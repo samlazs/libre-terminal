@@ -98,5 +98,21 @@ else:
     bad = mv.problems(BASE["dashboards"], cur, mv.MOVED_UIDS.get(BASE["rev"], {}))   # no key yet: nothing may have moved
     check(not bad, f"every card of the last release keeps its id or is in MOVED_UIDS[{BASE['rev']!r}] "
                    f"(run local/tools/derive_uid_moves.py): {bad[:6]}")
+    # a state saved on any layout still in use (the last release, and one that ran between two releases) ends on the same cards
+    for first, layout in {**BASE.get("earlier", {}), BASE["rev"]: BASE["dashboards"]}.items():
+        wrong, lost, kept = [], [], 0
+        for did, old in layout.items():
+            new, ends = cur.get(did, {}), {}
+            for u, s in old.items():
+                t = mv.follow(did, u, first)
+                if t is None:
+                    if s in new.values() and s not in [old.get(v) for v, x in new.items() if x == s]:
+                        lost.append(f"{did}: {u}")
+                elif new.get(t) != s or t in ends:
+                    wrong.append(f"{did}: {u} -> {t}")
+                else:
+                    ends[t], kept = u, kept + 1
+        check(kept > 600 and not wrong, f"a state from before {first}: every saved pick ends on its own card ({kept} cards, {wrong[:6]})")
+        check(not lost, f"a state from before {first}: a card still on its dashboard keeps its picks ({lost[:6]})")
 
 done("test_uid_moves")

@@ -4,6 +4,9 @@ temporary local/ folder and no data backends. Skipped with a notice when Edge (o
 The page is the real index.html with every script, plus frontend_checks.js at the end; its result is read from the DOM.
 """
 
+import contextlib
+import io
+import json
 import re
 import shutil
 import subprocess
@@ -12,7 +15,7 @@ import tempfile
 import threading
 
 from _browser import CAPTURE, REPORT, find_browser
-from _common import ROOT, browser_server, check, done
+from _common import REAL_LOCAL, ROOT, browser_server, check, done
 
 
 browser = find_browser()
@@ -29,9 +32,43 @@ STATIC = ROOT / "terminal" / "static"
 CHECKS = (ROOT / "scripts" / "tests" / "frontend_checks.js").read_text(encoding="utf-8")
 page = (STATIC / "index.html").read_text(encoding="utf-8").replace(
     "</body>", '<script src="/__capture.js"></script><script src="/__checks.js"></script><script src="/__report.js"></script>\n</body>')
+
+
+def uid_moves():
+    """The built-in layouts of today and of every state still in use, for the real run of the page's card moves (null before the first start).
+    A card's place today is looked up by what it shows, not by the table of moves."""
+    cat = REAL_LOCAL / "cache" / "catalog-v5.json"
+    if not cat.exists():
+        return None
+    import build_dashboards as bd
+    import xwidgets
+    from dashboards import moved as mv
+    bd.load = lambda: {"x": xwidgets.widgets(), "v5": json.loads(cat.read_text(encoding="utf-8")), "v4": {}}
+    bd.credentials = lambda: set(bd.KEYS.values())
+    with contextlib.redirect_stdout(io.StringIO()):
+        out = bd.build()
+    local_paths.DASHBOARDS_FILE.unlink(missing_ok=True)       # the page of this test starts without built dashboards
+    now = mv.layout_sigs(out["dashboards"])
+    base = json.loads((ROOT / "scripts" / "dashboards" / "uid_baseline.json").read_text(encoding="utf-8"))
+    revs, states = list(mv.MOVED_UIDS), []
+    for first, layout in {**base.get("earlier", {}), base["rev"]: base["dashboards"]}.items():
+        cards = {}
+        for did, old in layout.items():
+            for u, s in old.items():
+                at = [t for t, x in now.get(did, {}).items() if x == s and old.get(t) != s]
+                if now.get(did, {}).get(u) == s:
+                    at = [u]
+                if len(at) < 2 and list(old.values()).count(s) == 1:             # one of a kind: its place today is certain
+                    cards.setdefault(did, {})[u] = at[0] if at else None
+        states.append({"rev": revs[revs.index(first) - 1], "cards": cards})
+    dash = [{"id": d["id"], "tabs": [{"id": t["id"], "items": [{"uid": i["uid"]} for i in t["items"]]} for t in d["tabs"]], "moved": d.get("moved", [])}
+            for d in out["dashboards"] if d["id"].startswith("d:")]
+    return {"rev": out["layoutRev"], "dashboards": dash, "states": states}
+
+
 SCRIPTS = {
     "/__capture.js": CAPTURE,
-    "/__checks.js": "try {\n" + CHECKS + "\n} catch (e) { window.__fcError = String(e && e.message || e); }\n",
+    "/__checks.js": "window.__uidMoves = " + json.dumps(uid_moves()) + ";\ntry {\n" + CHECKS + "\n} catch (e) { window.__fcError = String(e && e.message || e); }\n",
     "/__report.js": REPORT,
 }
 

@@ -17,6 +17,8 @@ Release workflow (layout changes only; nothing to do when no card moved):
 4. scripts/tests/test_uid_moves.py fails until every baseline card either kept its id or is mapped here.
 5. After the release, regenerate the baseline at the release tag with the next rev:
    local/tools/derive_uid_moves.py --baseline <checkout of the tag> --rev <next release>.
+A layout that ran on somebody's computer between two releases is a baseline too: then "earlier" in uid_baseline.json holds the
+layouts before it ({<rev its moves start at>: dashboards}), and the tests follow a saved state from each of them.
 """
 
 from __future__ import annotations
@@ -445,6 +447,17 @@ MOVED_UIDS = {
         },
     },
     "1.9.2": {
+        # News: a morning tab (by theme, my list, newest first, official), a company tab with its price and days, the regions on their own
+        "d:news": {
+            "markets-0": "markets-2",
+            "markets-1": "markets-3",
+            "markets-2": "markets-1",
+            "markets-3": None,              # the wires: a choice of the monitor's Feeds menu
+            "company-regional-0": "company-1",
+            "company-regional-1": "company-3",
+            "company-regional-2": "regions-0",
+            "company-regional-3": "regions-1",
+        },
         # Congress: a tab for each step (this week, one bill, votes, a member and a committee, laws). The source's own lists of bills, bill info,
         # committee info and members of a committee are choices of one library card; the vote and bill lists in plain words are new cards
         "d:congress": {
@@ -486,6 +499,15 @@ def layout_rev():
 def moved_for(dash_id):
     """[[rev, {old: new}], ...] for one dashboard, only the releases that moved one of its cards."""
     return [[rev, dict(m[dash_id])] for rev, m in MOVED_UIDS.items() if m.get(dash_id)]
+
+
+def follow(dash_id, uid, rev):
+    """Where a card of the layout before `rev` is now: its id after the moves of `rev` and every later release, None when it is gone."""
+    first = tuple(int(x) for x in rev.split("."))
+    for r, m in MOVED_UIDS.items():
+        if uid is not None and tuple(int(x) for x in r.split(".")) >= first:
+            uid = m.get(dash_id, {}).get(uid, uid)
+    return uid
 
 
 def card_sig(item):

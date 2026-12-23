@@ -493,7 +493,7 @@ def chart_summary(fig: dict, data: dict | None = None) -> dict:
     return out
 
 
-_NEWS_DROP = ("author", "body")       # the newsfeed contract's copies of source and url
+_NEWS_DROP = ("author", "body", "publishers")       # the newsfeed contract's copies of source and url, and the links of every source
 
 
 def _compact_rows(view: str, rows: list) -> tuple:

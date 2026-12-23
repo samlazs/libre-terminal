@@ -91,6 +91,7 @@ CLICK_TICKER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "gro
 OPEN_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "__open", "valueField": "symbol"}}}
 OPEN_TICKER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "__open", "valueField": "ticker"}}}
 CLICK_COUNTRY ={"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "country", "valueField": "key"}}}
+CLICK_DAY = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "day", "valueField": "pick"}}}
 CLICK_REPORT = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "report", "valueField": "date"}}}
 # which earnings report the scorecard and the release show: the latest, or one picked from the company's own list
 REPORT_PARAM = {"paramName": "report", "label": "Report", "value": "", "type": "endpoint", "optionsEndpoint": "/x/earnings_reports",
@@ -532,15 +533,32 @@ def widgets():
            "newsfeed", "/x/news",
            [_p("subject", "Subject", "symbol", "What the headlines are about: the dashboard's symbol or country, the whole market, a theme (rates, macro "
                "data, credit, technology, energy, geopolitics), or a commodity, currency pair or coin.", options=news.SUBJECT_OPTIONS),
-            _p("mode", "View", "top", "Top: ranked, most material first. Monitor: newest first, every curated feed.", typ="tabs",
-               options=[{"label": "Top", "value": "top"}, {"label": "Monitor", "value": "monitor"}]),
+            _p("mode", "View", "top", "Top: ranked, most material first. Monitor: newest first, every curated feed. By theme: the market's news of the last day under rates, macro data, companies, technology, energy, geopolitics and credit, each story once.", typ="tabs",
+               options=[{"label": "Top", "value": "top"}, {"label": "Monitor", "value": "monitor"}, {"label": "By theme", "value": "themes"}]),
             _p("feeds", "Feeds (monitor)", "all", "Which feeds the monitor reads. Any choice but 'All' reads those feeds alone, without Google News or Yahoo.", options=news.FEED_OPTIONS,
                when={"mode": "monitor"}),
             _p("hours", "Hours", "", "How far back: 48 h for Top, 24 h for the monitor (7 days for official releases) unless set."),
             {"paramName": "symbol", "value": "", "show": False}, {"paramName": "country", "value": "", "show": False},
-            {"paramName": "listing", "value": "", "show": False}],
+            {"paramName": "listing", "value": "", "show": False}, {"paramName": "day", "value": "", "show": False}],
            "News", ["Terminal news"], w=20, h=16, refetch=300000, dynamicSource=True,
            data={"dataKey": "results", "table": {"showAll": True}}),
+        _w("x_news_price", "Price and News Days", "The closing price of the last 60 sessions with a mark on each day that had a company filing, a press story or an unusual move (at least twice the "
+           "average daily move of the 20 sessions before). Click a day to read its stories in the company news card. Same day only: no cause is claimed.",
+           "chart", "/x/news_price", [{"paramName": "symbol", "value": "AAPL", "show": False}, {"paramName": "listing", "value": "", "show": False}, {"paramName": "day", "value": "", "show": False}],
+           "News", ["Yahoo Finance", "SEC", "Terminal news"], w=24, h=14, raw=True),
+        _w("x_news_days", "Days: Move, Filings and Stories", "Each of the last 60 sessions: the move beside its home index and against its usual size, volume, and what was filed or published between the "
+           "previous close and that close. Click a day to read its stories in the company news card. Same day only: no cause is claimed.",
+           "table", "/x/news_days", [{"paramName": "symbol", "value": "AAPL", "show": False}, {"paramName": "listing", "value": "", "show": False}], "News", ["Yahoo Finance", "SEC", "Terminal news"], w=24, h=14,
+           cols=[_col("label", "Day", "text", "The session: from the previous close to this one. Click to read its stories.", pinned="left", **CLICK_DAY),
+                 _pct("chg_pct", "Move", "Close against the close before, price only."), _pct("index_pct", "Index", "The home index the same day (named in the footer).", heat=False),
+                 _col("times_usual", "x usual", tip="The size of the move against the average size of the 20 daily moves before it. 2 or more is marked on the chart.", decimalPlaces=1, unit="x"),
+                 _col("volume_ratio", "Volume x", tip="Shares traded against the average of the 20 sessions before. A session still open is lower.", decimalPlaces=1, unit="x"),
+                 _col("filings", "Filed", "text", "SEC forms, or releases of a Canadian company, that came out in the session."),
+                 _col("stories", "Stories", tip="Distinct press stories in the session. Blank: older than the feeds reach; click the day to search it.", formatterFn="int", unit="count"),
+                 _col("headline", "First headline", "text", "The highest-ranked story of the session, or its filing."),
+                 _col("close", "Close", tip="Closing price in the trading currency; the latest price during a session.", decimalPlaces=2, unit="row"),
+                 _col("since", "Change since", "text", "Filled when the close before is not the previous weekday's: a holiday, or a session Yahoo has no price for.", hide=True, showIfAny=True),
+                 _col("day", "Day", "text", hide=True), _col("pick", "Pick", "text", hide=True)]),
         _w("x_bank_failures", "U.S. Bank Failures (FDIC)", "Failed FDIC-insured banks, newest first: assets and deposits at failure, the FDIC's estimated loss to "
            "the Deposit Insurance Fund, and who took the bank over.", "table", "/x/bank_failures", [], "Banking", ["FDIC"], w=20, h=16, refetch=3600000,
            cols=[_col("failed", "Failed", "dateString", pinned="left"), _col("bank", "Bank", "text"), _col("location", "Location", "text"),
