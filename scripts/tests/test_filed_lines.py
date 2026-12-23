@@ -23,7 +23,7 @@ from composite.equity import ratios as R
 M = 1e6
 NAMES = {"rev": "RevenueFromContractWithCustomerExcludingAssessedTax", "revs": "Revenues", "op": "OperatingIncomeLoss", "da": "DepreciationDepletionAndAmortization", "rest": "OtherDepreciationAndAmortization",
          "dep": "Depreciation", "amort": "AmortizationOfIntangibleAssets", "adj": "AdjustmentForAmortization", "pre": L.PRETAX[0], "int": "InterestExpense", "ocf": L.OCF, "ocfk": L.OCF_KEPT, "ocfs": L.OCF_SOLD,
-         "capex": "PaymentsToAcquirePropertyPlantAndEquipment", "ni": "NetIncomeLoss", "nis": L.NI_SOLD[0], "assets": "Assets", "cash": "CashAndCashEquivalentsAtCarryingValue", "debt": "DebtLongtermAndShorttermCombinedAmount",
+         "capex": "PaymentsToAcquirePropertyPlantAndEquipment", "util": "RegulatedAndUnregulatedOperatingRevenue", "ni": "NetIncomeLoss", "nis": L.NI_SOLD[0], "assets": "Assets", "cash": "CashAndCashEquivalentsAtCarryingValue", "debt": "DebtLongtermAndShorttermCombinedAmount",
          "later": "LongTermDebtNoncurrent", "part": "LongTermDebtCurrent", "whole": "LongTermDebt", "short": "ShortTermBorrowings", "paper": "CommercialPaper", "due": "DebtCurrent", "leases": "FinanceLeaseLiability",
          "lease1": "FinanceLeaseLiabilityCurrent", "lease2": "FinanceLeaseLiabilityNoncurrent", "later_l": "LongTermDebtAndCapitalLeaseObligations", "part_l": "LongTermDebtAndCapitalLeaseObligationsCurrent",
          "whole_l": "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "bank": "ShortTermBankLoansAndNotesPayable", "held": "AssetsOfDisposalGroupIncludingDiscontinuedOperationCurrent"}
@@ -119,6 +119,18 @@ MET = book(("10-K", "2026-02-19", "2025-01-01", "2025-12-31", dict(rev=2436, rev
 check([mn(MET.as_known("2026-12-22", "2026-09-30", like=x)["revenue"]) for x in (82564 * M, None)] == [82564, 82564], "MetLife: 77,084 + 58,750 - 53,270, not the 2,787 of fees under the usual name of revenue (P/S 0.70, not 20.8)")
 check(MET.growth("revenue", "2025-12-31", False, 77084 * M) is None or MET.growth("revenue", "2025-12-31", False, 77084 * M)[0] == 77084 * M, "nor in a growth rate")
 
+# NVIDIA went from one name of revenue to another within a year; its comparatives of a year before are the figures of then
+NVDA = book(("10-Q", "2020-11-19", "2020-01-27", "2020-10-25", dict(rev=11672, da=810), None, {}), ("10-K", "2021-02-26", "2020-01-27", "2021-01-31", dict(rev=16675, da=1098), None, {}),
+            ("10-Q", "2021-11-22", "2021-02-01", "2021-10-31", dict(revs=19271, da=865), ("2020-01-27", "2020-10-25", dict(revs=11672, da=810)), {}))
+known = NVDA.as_known("2022-01-28", "2021-10-31")
+check(not NVDA.restated("2021-10-31") and (mn(known["revenue"]), mn(known["da"])) == (24274, 1153), f"16,675 + 19,271 - 11,672 and 1,098 + 865 - 810 ({known})")
+# NextEra: the standard statements give revenue under contracts with customers, a line in the notes; its income statement has 27,412
+NEE = book(("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(rev=25800, util=27412, op=8280, da=6580), None, {}))
+check(mn(NEE.all_revenue("2025-12-31", False, 25800 * M)) == 27412 and mn(NEE.all_revenue("2025-12-31", False, 20000 * M)) == 20000 and mn(NVDA.all_revenue("2021-01-31", False, 16675 * M)) == 16675, "all operating revenue of a utility, any other revenue as it is")
+# CoreWeave had no annual report before 2025: 2024 stands in the first one beside it
+CRWV = book(("10-K", "2026-03-02", "2025-01-01", "2025-12-31", dict(rev=5131, da=2454), ("2024-01-01", "2024-12-31", dict(rev=1915, da=863)), {}))
+check(mn(CRWV.year("da", "2024-12-31", 1915 * M)) == 863 and CRWV.sale("2024-12-31", 1915 * M, year=True) == (True, False), "a year known from the comparative of the next")
+
 # ---------------------------------------------------------------- a REIT
 SPG = book(("10-K", "2025-02-21", "2024-01-01", "2024-12-31", dict(revs=5963.8, op=3092.8, da=1265.3), None, {}),
            ("10-Q", "2025-11-06", "2025-01-01", "2025-09-30", dict(revs=4573.0, op=2284.7, da=1005.7), ("2024-01-01", "2024-09-30", dict(revs=4381.6, op=2257.1, da=937.7)), dict(cash=553.1, whole=25900.0)))
@@ -175,6 +187,14 @@ check(L.debt_on_face([*face[:5], ("Total liabilities", 260.0), face[6]]) == (Non
 check(L.debt_on_face([*face[:5], ("Senior notes", 60.0), ("Total liabilities", 260.0), face[6]]) == (60.0, False), "the line that makes the total")
 check(L.debt_on_face([*face[:5], ("Short-term debt", 10.0), ("Long-term debt and finance leases", 50.0), ("Total liabilities", 260.0), face[6]]) == (60.0, True), "with leases where a line says so")
 check(L.debt_on_face([*face[:5], ("Repurchase agreements", 600.0), ("Total liabilities", 800.0), face[6]]) == (600.0, False), "a mortgage REIT borrows against its securities")
+cat = [("Total assets", 80907.0), ("Short-term borrowings:", None), ("Accounts payable", 8260.0), ("Accrued expenses", 4013.0), ("Accrued wages, salaries and employee benefits", 2204.0), ("Customer advances", 1831.0), ("Dividends payable", 0.0),
+       ("Other current liabilities", 2878.0), ("Long-term debt due within one year:", None), ("Total current liabilities", 30202.0), ("Liability for postemployment benefits", 5038.0), ("Other liabilities", 4536.0), ("Total liabilities", 65285.0),
+       ("Total shareholders' equity", 15622.0), ("Machinery, Energy & Transportation", None), ("Short-term borrowings", 3.0), ("Long-term debt due within one year", 120.0), ("Long-term debt due after one year", 9479.0),
+       ("Financial Products", None), ("Short-term borrowings", 4199.0), ("Long-term debt due within one year", 6694.0), ("Long-term debt due after one year", 16030.0)]
+check(L.debt_on_face(cat) == (36525.0, False), "Caterpillar, September 2022: 9,602 of machinery and 26,923 of its finance arm, as 65,285 less the other liabilities")
+brk = [("Total assets", 1000.0), ("Payable for purchases of Treasury Bills", 205.0), ("Total liabilities", 505.0), ("Total shareholders' equity", 495.0), ("Insurance", None), ("Liabilities:", None), ("Unpaid losses", 100.0), ("Payable for purchases of Treasury Bills", 204.0),
+       ("Notes payable and other borrowings", 90.0), ("Railroad", None), ("Liabilities:", None), ("Accounts payable", 30.0), ("Notes payable and other borrowings", 80.0)]
+check(L.debt_on_face(brk) == (170.0, False), "a line given for the group is not added again from its parts (Berkshire)")
 
 # ---------------------------------------------------------------- a source that does not answer, one that has no figures
 with patch.object(L.sec_events, "cik_for", lambda s: None):

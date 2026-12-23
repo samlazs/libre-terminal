@@ -397,6 +397,11 @@ class Statements:
 
     def _flows(self, income, cash, end, quarter):
         f = flows(self.provider, income, cash)
+        if self.filed is not None and f.get("revenue"):
+            whole = self.filed.all_revenue(end, quarter, f["revenue"])
+            if whole != f["revenue"]:
+                income = income | {LINES[self.provider]["income"]["revenue"][0]: whole}
+                f = flows(self.provider, income, cash)
         own = self._own(f, end, quarter)
         return self._settle(flows(self.provider, income, cash, own) if own else f, end)
 
