@@ -5486,7 +5486,8 @@ window.__fcPromise = (async function (T) {
     T.plotFigure(fig, { data: [{ type: "scatter", x: [1, 2], y: [1, 2] }], layout: { template: {}, title: { text: "Buy Call Spread for $4.20<br>Buy 250 Call, Sell 260 Call" } } });
     var two = fig.layout.margin.t, box = fig.querySelector(".gtitle").getBoundingClientRect(), top = box.top - fig.getBoundingClientRect().top;
     ok(top >= 0 && top + box.height <= two && box.height > 20, "both lines of a title stand inside a low card, above the plot (" + [top, top + box.height] + ")");
-    T.plotFigure(fig, { data: [{ type: "scatter", x: [1, 2], y: [1, 2] }], layout: { template: {}, title: "One line", annotations: [{ text: "Source: IMF", xref: "paper", yref: "paper", x: 0, y: 1 }] } });
+    T.plotFigure(fig, { data: [{ type: "scatter", x: [1, 2], y: [1, 2] }], layout: { template: {}, title: "One line", annotations: [{ text: "Source: IMF", xref: "paper", yref: "paper", x: 0, y: 1 }, { text: "Spot", x: 1, y: 1, bgcolor: "white", opacity: 0.8 }] } });
+    ok(fig.layout.annotations[1].bgcolor === "#1a1a19" && !fig.layout.annotations[0].bgcolor, "a label in a white box takes the card's ground");
     ok(two === 45 && fig.layout.margin.t === 46, "room for a second title line and for a source line above the plot (" + [two, fig.layout.margin.t] + ")");
     fig.remove();
     var flip = T.table(document.createElement("div"), { data: hourly.map(function (r) { return { date: r.date, apr: r.apr, b: 1, c: 2 }; }),

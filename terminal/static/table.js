@@ -1169,6 +1169,8 @@
     if (lines) layout.title = { text: title.text, font: { size: 12, color: INK.text2 }, x: 0.01, xanchor: "left", y: 0.98, yanchor: "top", yref: "container", pad: { t: 8 * (lines - 1) } };
     var above = (layout.annotations || []).some(function (a) { return a && a.yref === "paper" && a.y >= 1 && a.text; });
     layout.margin = { l: 44, r: 14, t: (lines ? 15 + 15 * lines : 12) + (above ? 16 : 0), b: 30 };
+    // labels in white boxes (break-even and spot of a payoff): the card's own ground, so their text can be read
+    if (layout.annotations) layout.annotations = layout.annotations.map(function (a) { return a && a.bgcolor ? Object.assign({}, a, { bgcolor: INK.surface, opacity: 1 }) : a; });
     if (layout.legend) layout.legend = Object.assign({}, layout.legend, { font: cap(layout.legend.font, 11) });
     Object.keys(layout).filter(function (k) { return /^[xy]axis\d*$/.test(k); }).concat(["xaxis", "yaxis"]).forEach(function (k) {
       var a = layout[k] || {}, t = typeof a.title === "string" ? { text: a.title } : a.title;
