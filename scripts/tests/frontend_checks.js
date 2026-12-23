@@ -5483,7 +5483,15 @@ window.__fcPromise = (async function (T) {
       layout: { template: { layout: { xaxis: { mirror: true, showline: true } } }, title: { text: "Historical Prices" }, font: { size: 18 }, yaxis: { tickfont: { size: 16 } }, yaxis2: { overlaying: "y" } } });
     ok(fig.layout.font.size === 11 && fig.layout.yaxis.tickfont.size === 11 && fig.layout.title.font.size === 12 && fig.layout.xaxis.mirror === false &&
       fig.layout.yaxis2.showticklabels === false && fig.layout.yaxis.showticklabels !== false, "a chart of the data service fits a card");
+    T.plotFigure(fig, { data: [{ type: "scatter", x: [1, 2], y: [1, 2] }], layout: { template: {}, title: { text: "Buy Call Spread for $4.20<br>Buy 250 Call, Sell 260 Call" } } });
+    var two = fig.layout.margin.t;
+    T.plotFigure(fig, { data: [{ type: "scatter", x: [1, 2], y: [1, 2] }], layout: { template: {}, title: "One line", annotations: [{ text: "Source: IMF", xref: "paper", yref: "paper", x: 0, y: 1 }] } });
+    ok(two === 45 && fig.layout.margin.t === 46, "room for a second title line and for a source line above the plot (" + [two, fig.layout.margin.t] + ")");
     fig.remove();
+    var flip = T.table(document.createElement("div"), { data: hourly.map(function (r) { return { date: r.date, apr: r.apr, b: 1, c: 2 }; }),
+      colDefs: hourDefs.concat([{ field: "b", cellDataType: "number" }, { field: "c", cellDataType: "number" }]) });
+    flip.setTranspose(true);
+    ok(flip.isTransposed() && /2026-12-22 19:00/.test(flip.toCSV().split(/\r\n/)[0]), "a flipped hourly table names every hour (" + flip.toCSV().split(/\r\n/)[0] + ")");
     ok(px[0] < px[1] && px[1] < px[2] && T.toMtl("2026-12-23T00:00:00Z") === "2026-12-23", "an hourly line never runs back in time (" + px.join() + ")");
     var insiders = T.rowUnits({ category: "% Buy Shares", shares: 0.003 });
     ok(insiders._fmt && T.fmtNum(insiders.shares, insiders._fmt.shares) === "0.3%" && !T.rowUnits({ category: "Purchases", shares: 5 })._fmt, "a '% ...' row of insider purchases is a percent, the share counts stay counts");

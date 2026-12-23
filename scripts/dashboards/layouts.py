@@ -598,10 +598,10 @@ DASHBOARDS = [
         # coins, then funding and implied volatility (what a crypto desk reads next to price)
         T("Board", rows=[[X("board", 16, 20, preset="crypto"), PERF("BTC-USD,ETH-USD,SOL-USD,XRP-USD", "1Y", w=24, h=20, title="Normalized Performance: major coins")],
                          [W("crypto/price/historical", 24, 20, chart=True, params={"symbol": "BTCUSD"}, title="Bitcoin price chart"), NEWS(16, 20, subject="btc", title="Crypto news", groups=[])],
-                         [X("crypto_vol", 20, 18), W("deribit/rates/funding_history", 20, 18, title="Bitcoin perpetual funding, % a year (Deribit)", plot={"x": "date", "ys": ["funding_apr_8h"], "split": "", "type": "line"})],
-                         [W("deribit/volatility/index", 14, 16, title="Deribit volatility index (DVOL)", plot={"x": "date", "ys": ["close"], "split": "", "type": "line"}),
-                          W("deribit/volatility/realized", 13, 16, title="Realised volatility, hourly (Deribit)", plot={"x": "date", "ys": ["volatility"], "split": "", "type": "line"}),
-                          W("deribit/rates/apr_history", 13, 16, title="Yield on coins held at Deribit", plot={"x": "date", "ys": ["apr"], "split": "", "type": "line"})]],
+                         [X("crypto_vol", 20, 18), W("deribit/rates/funding_history", 20, 18, title="Perpetual funding, % a year (Deribit)", plot={"x": "date", "ys": ["funding_apr_8h"], "split": "symbol", "type": "line"})],
+                         [W("deribit/volatility/index", 14, 16, title="Deribit volatility index (DVOL)", plot={"x": "date", "ys": ["close"], "split": "currency", "type": "line"}),
+                          W("deribit/volatility/realized", 13, 16, title="Realised volatility, hourly (Deribit)", plot={"x": "date", "ys": ["volatility"], "split": "currency", "type": "line"}),
+                          W("deribit/rates/apr_history", 13, 16, title="Yield on coins held at Deribit", plot={"x": "date", "ys": ["apr"], "split": "currency", "type": "line"})]],
           auto=["deribit/volatility/*", "deribit/rates/*",
                 X("tff_positions", 40, 9, group="crypto"),
                 X("cot_history", 40, 18, code="133741"), X("crypto_perps", 40, 18), X("stablecoin_supply", 20, 18), X("onchain_history", 20, 18)]),     # review H4: DVOL against realised

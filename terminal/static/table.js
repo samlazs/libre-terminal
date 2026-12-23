@@ -749,11 +749,11 @@
             if (Object.keys(uniq).length === rows.length) hk = k;
           }
         }
-        var src = rows.slice();
+        var src = rows.slice(), hClock = !!hk && T.hasClock(rows, hk);
         if (hk && src.length && DATE_RE.test(String(src[0][hk]))) src.sort(function (a, b) { return cmp(a[hk], b[hk]); });
         var cols = [{ field: "__f", name: hk ? pretty(hk) : "Field", type: "text", pin: true, def: {} }];
         src.forEach(function (r, j) {
-          cols.push({ field: "c" + j, name: hk ? T.fmtDate(r[hk]) : (src.length > 1 ? "#" + (j + 1) : "Value"), type: "mixed", def: {}, perRow: true });
+          cols.push({ field: "c" + j, name: hk ? T.fmtDate(r[hk], hClock) : (src.length > 1 ? "#" + (j + 1) : "Value"), type: "mixed", def: {}, perRow: true });
         });
         var out = [], numRows = 0, txtRows = 0;
         visCols.forEach(function (c) {
@@ -1165,7 +1165,10 @@
     layout.font = Object.assign({}, cap(layout.font, 11), { family: 'system-ui, -apple-system, "Segoe UI", sans-serif' });
     var title = typeof layout.title === "string" ? { text: layout.title } : layout.title;
     if (title && title.text) layout.title = { text: title.text, font: { size: 12, color: INK.text2 }, x: 0.01, xanchor: "left", y: 0.98, yanchor: "top", yref: "container" };
-    layout.margin = { l: 44, r: 14, t: title && title.text ? 30 : 12, b: 30 };
+    // room above the plot for every line of the title, and for a source line the figure writes there
+    var lines = title && title.text ? String(title.text).split(/<br\s*\/?>/i).length : 0;
+    var above = (layout.annotations || []).some(function (a) { return a && a.yref === "paper" && a.y >= 1 && a.text; });
+    layout.margin = { l: 44, r: 14, t: (lines ? 15 + 15 * lines : 12) + (above ? 16 : 0), b: 30 };
     if (layout.legend) layout.legend = Object.assign({}, layout.legend, { font: cap(layout.legend.font, 11) });
     Object.keys(layout).filter(function (k) { return /^[xy]axis\d*$/.test(k); }).concat(["xaxis", "yaxis"]).forEach(function (k) {
       var a = layout[k] || {}, t = typeof a.title === "string" ? { text: a.title } : a.title;

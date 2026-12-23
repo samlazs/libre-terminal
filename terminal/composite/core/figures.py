@@ -31,7 +31,7 @@ def _layout(multi, **extra):
 def _note(text):
     """A short note inside the plot area (bottom right): never placed in the margin, where it would be clipped."""
     return {"text": text, "xref": "paper", "yref": "paper", "x": 1, "y": 0, "xanchor": "right", "yanchor": "bottom", "showarrow": False,
-            "font": {"color": INK["muted"], "size": 10}, "bgcolor": "rgba(26,26,25,0.75)"}
+            "align": "right", "font": {"color": INK["muted"], "size": 10}, "bgcolor": "rgba(26,26,25,0.75)"}
 
 
 RECESSION_FILL = "rgba(152,152,152,0.16)"

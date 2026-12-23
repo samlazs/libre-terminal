@@ -556,11 +556,13 @@ def perf_bars(preset="us_sectors", period="1D", symbols=None, **_):
     if vs_usd:          # under the axis, where it cannot cover the lowest bar
         lay["margin"]["b"] = 40
         lay["xaxis"]["title"] = {"text": "Against USD · right = stronger", "font": {"size": 10}}
-    text = "; ".join(([] if bp or vs_usd else [C.CONVENTION_SHORT[basis] if period == "1D" else _basis_text([s for _, s in items], basis)]) + (["Not ranked (yields; see the board for their change in bp): " + ", ".join(left_out)] if left_out else []))
-    if text:            # under the axis too, a line per remark
+    remarks = [] if bp or vs_usd else (C.CONVENTION_SHORT[basis] if period == "1D" else _basis_text([s for _, s in items], basis)).split("; ")
+    if left_out:
+        remarks.append("Not ranked (yields; see the board for their change in bp): " + ", ".join(left_out))
+    if remarks:         # under the axis too, a line per remark
         above = lay["margin"]["b"]
-        lay["margin"]["b"] = above + 14 * (text.count("; ") + 1)
-        lay["annotations"] = [{"text": text.replace("; ", "<br>"), "xref": "paper", "yref": "paper", "x": 1, "y": 0, "yanchor": "top", "yshift": -above + 4, "align": "right",
+        lay["margin"]["b"] = above + 14 * len(remarks)
+        lay["annotations"] = [{"text": "<br>".join(remarks), "xref": "paper", "yref": "paper", "x": 1, "y": 0, "yanchor": "top", "yshift": -above + 4, "align": "right",
                                "xanchor": "right", "showarrow": False, "font": {"color": C.INK["muted"], "size": 10}}]
     fmt = (lambda v: f"{v:+.0f} bp") if bp else (lambda v: f"{v:+.2f}%")
     longest = max(abs(v) for _, v in vals)          # currencies: the longest bars carry their value inside, clear of the names

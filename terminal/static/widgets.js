@@ -831,7 +831,7 @@
         if (!empty(value) && identity.paramName === "country") {                 // "United States", not the code the sources take
           value = String(value).split(",").map(function (c) {
             var o = (identity.options || []).filter(function (x) { return String(x.value) === c; })[0];
-            return o && o.label && o.label !== c ? o.label : /^[a-z_]+$/.test(c) ? c.replace(/_/g, " ").replace(/\b(?!and\b|of\b|the\b)[a-z]/g, function (l) { return l.toUpperCase(); }) : c;
+            return o && o.label && o.label !== c ? o.label : /^([a-z]{2,3}|oecd)$/.test(c) ? c.toUpperCase() : /^[a-z_]+$/.test(c) ? c.replace(/_/g, " ").replace(/\b(?!and\b|of\b|the\b)[a-z]/g, function (l) { return l.toUpperCase(); }) : c;
           }).join(", ");
         }
         if (!empty(value) && t.indexOf(String(value)) < 0) t += " · " + value;
