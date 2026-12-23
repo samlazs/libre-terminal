@@ -393,24 +393,35 @@ def _is_cacheable_result(value) -> bool:
 
 
 SHORT_ANSWER_TTL = 3600
-OECD_RETRY_AFTER = 600          # after a failed or partial OECD answer the saved copy is shown this long before the next request
+OECD_RETRY_AFTER = 600          # after a failed OECD answer the saved copy is shown this long before the next request
 
 
-def _short_oecd_answer(prov: str, params, value) -> bool:
+def _first_date(value):
+    """The first date of a dated series, or None."""
+    from datetime import date as _date
+
+    rows = value.result if hasattr(value, "result") and hasattr(value, "metadata") else value
+    try:
+        return _date.fromisoformat(min(str(r.date)[:10] for r in rows if getattr(r, "date", None))) if isinstance(rows, list) else None
+    except ValueError:      # no dated row, or a date that is not one
+        return None
+
+
+def _short_oecd_answer(prov: str, params, value, saved=None) -> bool:
     """OECD now and then answers 200 with only part of a series (13 months of 16 years, complete minutes later). Nothing in the
     answer tells it from a series that is short by nature, so one that starts over a year after the date asked is kept an hour,
-    not half a day."""
+    not half a day. With `saved`: whether the answer starts that much after the copy already on disk."""
     from datetime import date as _date
 
     asked = params.get("start_date") if prov == "openbb_oecd" and isinstance(params, dict) else None
-    rows = value.result if hasattr(value, "result") and hasattr(value, "metadata") else value
-    if not asked or not isinstance(rows, list):
+    first = _first_date(value) if asked else None
+    if first is None:
         return False
     try:
-        first = min(str(r.date)[:10] for r in rows if getattr(r, "date", None))
-        return (_date.fromisoformat(first) - _date.fromisoformat(str(asked)[:10])).days > 366
-    except ValueError:      # no dated row, or a date that is not one
+        since = _date.fromisoformat(str(asked)[:10]) if saved is None else _first_date(saved)
+    except ValueError:
         return False
+    return since is not None and (first - since).days > 366
 
 
 def install_fetch_cache(applied: list):
@@ -495,8 +506,8 @@ def install_fetch_cache(applied: list):
             for attempt in range(attempts):
                 try:
                     value = await orig(cls, params, credentials, **kwargs)
-                    if oecd_copy and _short_oecd_answer(prov, params, value) and not _short_oecd_answer(prov, params, saved):
-                        retry_at[key] = time.time() + OECD_RETRY_AFTER         # part of a series never replaces the whole of it
+                    if oecd_copy and _short_oecd_answer(prov, params, value, saved):
+                        retry_at[key] = time.time() + SHORT_ANSWER_TTL         # part of a series never replaces more of it
                         return saved_copy()
                     if _is_cacheable_result(value):
                         await asyncio.to_thread(write, p, value)

@@ -960,6 +960,9 @@ with tempfile.TemporaryDirectory() as td_w8:
         check(_view(whole, "USA", force=True) == (whole[0], 0, 1) and _view(part, "USA") == (whole[0], 0, 0), "a refresh by hand asks at once and the new copy is fresh")
         check(_view("fail", "USA", 13) == (whole[0], 1, 1) and _view("fail", "USA") == (whole[0], 1, 0), "a failing OECD is not asked again on every view")
         check(_view(part, "CAN") == (part[0], 0, 1) and _view("fail", "CAN", 2) == (part[0], 1, 1), "a short copy still stands in for a failing OECD")
+        late = ("2015-01-01", "2026-11-01")
+        check(_view(late, "EST") == (late[0], 0, 1) and _view(part, "EST", 2) == (late[0], 1, 1) and _view(late, "EST", 2, force=True) == (late[0], 0, 1),
+              "a series that begins long after the date asked is not replaced by part of itself either")
         policy = rb.CACHE_POLICY["openbb_oecd"]
         rb.CACHE_POLICY["openbb_oecd"] = (policy[0], 0.1, *policy[2:])
         try:
