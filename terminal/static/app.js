@@ -1670,10 +1670,8 @@
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
     S.cur = d;
-    changes.forEach(function (value, g) {
-      g.value = value;
-      if (returning && returning.starts.indexOf(g.name) >= 0) { started.set(g, value); forgetGroup(g); } else { started.delete(g); rememberGroup(g); }
-    });
+    changes.forEach(function (value, g) { g.value = value; started.delete(g); if (!returning || returning.starts.indexOf(g.name) < 0) rememberGroup(g); });
+    if (returning) d.groups.forEach(function (g) { if (returning.starts.indexOf(g.name) >= 0) { started.set(g, g.value); forgetGroup(g); } });
     d.groups.forEach(function (g) {
       if (refs && Object.prototype.hasOwnProperty.call(refs, g.name)) groupRefs.set(g, refs[g.name]);
       else if (changes.has(g)) groupRefs.delete(g);
@@ -1819,15 +1817,19 @@
     if (Array.isArray(v) && !v.length) v = null;
     var changes = T.selection.changes(S.cur.groups, Object.assign({ [g.name]: v === "" ? null : v }, more));
     // a pick is kept with what it belongs to, also when that is what the dashboard opened on
-    if (!automatic && v) S.cur.groups.forEach(function (o) {
-      if (o.value && started.get(o) === o.value && (o === g || belongs(g, o)) && !(changes.has(o))) { started.delete(o); rememberGroup(o); }
-    });
+    var keepParents = function () {
+      if (!automatic && v) S.cur.groups.forEach(function (o) {
+        if (o.value && started.get(o) === o.value && (o === g || belongs(g, o)) && !changes.has(o)) { started.delete(o); rememberGroup(o); }
+      });
+    };
     if (!changes.size) {
+      keepParents();
       if (ref) { groupRefs.set(g, ref); paintGroups(); }
       return;
     }
     if (g.name === "Bank") ++certRequest;
     if (!automatic && T.selection.entity(g.paramName)) pushOrigin();
+    keepParents();
     syncing.forEach(function (ctl, child) {
       if (changes.has(child) || child.syncFrom === g.name) { ctl.abort(); syncing.delete(child); }
     });
@@ -2271,7 +2273,7 @@
       var dest = (S.cur.tabs || []).filter(function (t) { return (t.items || []).some(function (it) { return (it.groups || []).indexOf(gOther.name) >= 0; }); })[0];
       var changed = gOther.value !== value;
       setGroup(gOther, value, null, false, ref, more);
-      if (dest && dest !== tab) { openTab(dest.id, false, changed && T.selection.entity(param) && !gOther.startUrl); showGroup(gOther); T.toast("Opened " + said + " in " + dest.name); }
+      if (dest && dest !== tab) { openTab(dest.id, false, changed && T.selection.entity(param)); showGroup(gOther); T.toast("Opened " + said + " in " + dest.name); }
       else T.toast(gOther.name + " set to " + said);
       return true;
     }

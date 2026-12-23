@@ -48,6 +48,11 @@ for kind, text, want in (
         ("hr", "Motion by Senator Thune to reconsider the vote by which cloture on the motion to proceed to the measure was not invoked entered in Senate.", "Passed by the House, blocked in the Senate"),
         ("hres", "On agreeing to the resolution Agreed to without objection.", "Agreed to by the House"), ("hr", "Sponsor introductory remarks on measure. (CR H6339)", "Other step"),
         ("sres", "Motion to discharge Senate Committee on Foreign Relations rejected by Yea-Nay Vote. 46 - 50. Record Vote Number: 302.", "A vote to take it out of committee failed"),
+        ("hres", "On motion to commit with instructions Failed by the Yeas and Nays: 193 - 236 (Roll no. 5).", "A vote to send it back to committee"),
+        ("hr", "Two-thirds of the Members present having voted in the affirmative the bill is passed, the objections of the President to the contrary notwithstanding. Passed by the Yeas and Nays: 415 - 5", "Vetoed; the House voted to override it"),
+        ("hres", "On motion to suspend the rules and agree to the resolution, as amended Agreed to by voice vote.", "Agreed to by the House"), ("hres", "On agreeing to the resolution, as amended Agreed to by voice vote.", "Agreed to by the House"),
+        ("s", "Motion to proceed to consideration of measure agreed to in Senate by Voice Vote.", "Taken up by the Senate"), ("hres", "On motion to table the measure Agreed to by the Yeas and Nays: 214 - 213 (Roll no. 276).", "Set aside by the House"),
+        ("hr", "Rule H. Res. 954 passed House.", "Other step"),
         ("hr", "Veto message received in Senate. Ordered held at the desk.", "Vetoed, sent back to Congress")):
     check(B.standing(kind, text)[1] == want, f"{kind}: '{text[:60]}' is '{want}' ({B.standing(kind, text)[1]})")
 
@@ -167,6 +172,9 @@ dates = [r["action_date"] for r in run("congress_bills", routes=vague, kind="all
 check(dates == sorted(dates, reverse=True), f"newest first, also after a bill's own file moved its date ({dates})")
 check("Both agreed on the same text; it goes to the President next." in run("congress_bill", bill_id="s6")["content"], "the House passed it as the Senate wrote it")
 check(len(run("congress_bill_actions", bill_id="hr185")["results"]) == 2, "a vote over a veto stands there once")
+committed = {r"BILLSTATUS-119hres5\.xml": bill_file("Rules of the House", [action("2025-01-03", "On agreeing to the resolution Agreed to by the Yeas and Nays: 215 - 209 (Roll no. 4)."),
+    action("2025-01-03", "On motion to commit with instructions Failed by the Yeas and Nays: 209 - 216 (Roll no. 3).")]), **ROUTES}
+check("**Agreed to by the House.**" in run("congress_bill", bill_id="119-hres-5", routes=committed)["content"], "a failed motion to send it back does not hide that the House agreed to it")
 # the data service hands over every vote and veto of a bill, not only its last action, which is often a formality or an older committee's paper
 STAR, HEARD = "Star Print ordered on report 119-147.", "Committee on the Judiciary. Hearings held."
 MOVES = {"119-hr-2400": ("2026-12-09", STAR, [["2026-12-09", "", STAR], ["2026-12-02", "36000", "Became Public Law No: 119-20."], ["2026-12-02", "36000", "Signed by President."], ["2026-11-24", "28000", "Presented to President."]]),

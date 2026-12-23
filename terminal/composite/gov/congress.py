@@ -105,6 +105,9 @@ _RULES = (
     ("veto", r"vetoed|pocket veto", "Vetoed"),
     ("signed", r"signed by president", "Signed by the President"),
     ("president", r"presented to president", "At the White House"),
+    ("other", r"^rule h\.? ?res\.? ?\d+ passed", "Other step"),                    # the terms of the debate, not the bill
+    ("discharge", r"motion to (?:re)?commit\b", "A vote to send it back to committee"),
+    ("calendar", r"motion to proceed.*(?<!not )agreed to in senate", "Taken up by the Senate"),
     ("discharge", r"motion to discharge.*(?:rejected|not agreed|failed)", "A vote to take it out of committee failed"),
     ("blocked", r"motion to proceed.*(?:rejected|not agreed)|cloture.*not invoked|failed.*cloture", "Blocked in the Senate"),
     ("failed", r"failed of passage|\bfailed (?:by|passage)|\bfailed\b.*(?:yeas and nays|voice vote|recorded vote)|resolution (?:failed|not agreed)", "Voted down"),
@@ -117,8 +120,9 @@ _RULES = (
     ("other_chamber", r"received in the senate", "Passed by the House, waiting in the Senate"),
     ("other_chamber", r"held at the desk", ("Waiting at the House desk", "Passed by the Senate, waiting in the House")),
     ("passed", r"passed senate|passed/agreed to in senate|introduced in the senate.*\bpassed\b", "Passed by the Senate"),
-    ("passed", r"passed house|passed/agreed to in house|suspend the rules and (?:pass|agree).*agreed to|on passage.*passed", "Passed by the House"),
-    ("agreed", r"(?:considered,? and|resolution) agreed to|agreed to in (?:the )?(?:senate|house)", ("Agreed to by the House", "Agreed to by the Senate")),
+    ("passed", r"passed house|passed/agreed to in house|suspend the rules and (?:pass|agree).*agreed to|on passage.*passed|^two-thirds of the members present having voted in the affirmative", "Passed by the House"),
+    ("agreed", r"motion to table(?: the measure)? agreed to", "Set aside by the House"),
+    ("agreed", r"(?:considered,? and|resolution(?:, as amended,?)?) agreed to|agreed to in (?:the )?(?:senate|house)", ("Agreed to by the House", "Agreed to by the Senate")),
     ("voted", r"motion to reconsider laid on the table", "Voted on in the House"),       # follows a vote that carried and one that failed
     ("calendar", r"placed on (?:the )?senate legislative calendar", "Waiting for a Senate vote"),
     ("calendar", r"placed on the (?:union|house|private|discharge) calendar", "Waiting for a House vote"),

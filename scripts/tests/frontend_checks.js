@@ -5642,6 +5642,8 @@ window.__fcPromise = (async function (T) {
       await open(null);
       T.setGroup(T.S.cur.groups[1], "a-listed");
       ok(kept().Award === "a-listed" && kept().Recipient === "r-start", "also when it is taken from the list at the top (" + JSON.stringify(kept()) + ")");
+      document.getElementById("session-back").click();
+      ok(!("Recipient" in kept()) && !("Award" in kept()), "Back from that award keeps neither as a pick (" + JSON.stringify(kept()) + ")");
       T.S.state.groups["user:own"] = { Award: "a-kept" };
       var alone = await open(null);
       ok(alone === ",a-kept", "a kept award is never cleared by the start of its recipient (" + alone + ")");
