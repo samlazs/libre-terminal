@@ -140,6 +140,20 @@ CSCO = book(("10-K", "2022-09-08", "2021-08-01", "2022-07-30", dict(rev=51557, d
 check([mn(CSCO.period("da", e, r * M)) for e, r in (("2025-07-26", 56654), ("2022-07-30", 51557))] == [2811, 1957], "every line is held against the cash flow statement")
 check(CSCO.own["2022-07-30"].da_tagged(("2021-08-01", "2022-07-30")) == 800 * M, "which the names alone do not tell")
 
+# Stanley's 10-Q of October 2024 names plant (327.3) and intangibles (122.6); from 2025 on it names their total too. That the latest agrees says nothing of the older kind
+NAMES["both"] = "DepreciationAndAmortization"
+STAN = book(("10-Q", "2024-10-29", "2023-12-31", "2024-09-28", dict(rev=11645.2, da=327.3, amort=122.6), None, {}), ("10-Q", "2025-11-04", "2024-12-29", "2025-09-27", dict(rev=11400, da=274, amort=111, both=385), None, {}),
+            pages={(d, "cash"): two(9, e, ("Depreciation and amortization of property, plant and equipment", "us-gaap_X", a), (*GOODWILL, b)) for d, e, a, b in (("2024-10-29", "2024-09-28", 327.3, 122.6), ("2025-11-04", "2025-09-27", 274, 111))})
+check([mn(STAN.own[e].da(STAN.own[e].spans(e)[0])) for e in ("2025-09-27", "2024-09-28")] == [385, 449.9], "each kind of filing is checked")
+# Simon Property charges 1,265.3 in its income statement; the 1,359.9 of its cash flow statement have financing costs in them
+SPG2 = book(("10-K", "2025-02-21", "2024-01-01", "2024-12-31", dict(revs=5963.8, da=1265.3), None, {}), pages={("2025-02-21", "cash"): two(12, "2024-12-31", ("Depreciation and amortization", "spg_X", 1359.9)),
+            ("2025-02-21", "income"): {"title": "Operations", "columns": [(12, "2024-12-31")], "rows": [("Depreciation and amortization", "us-gaap_Y", [1265.3 * M])]}})
+check(mn(SPG2.period("da", "2024-12-31", 5963.8 * M)) == 1265.3, "what was taken off operating income is what is added back")
+check(mn(L.worn(two(12, "2025-12-31", ("Depreciation and tooling amortization (Note 12)", "f_X", 7834), ("Other amortization", "f_Y", -1839), ("EV asset impairment/program cancellation asset write-downs (including depreciation)", "f_Z", 9435)))[(12, "2025-12-31")]) == 7834,
+      "Ford 2025: no write-down, and no income spread over years")
+check([bool(L.PAGES["income"].search(x)) for x in ("Consolidated Statements of Operations and Comprehensive Income - USD ($)", "Consolidated Statements of Income", "Consolidated Statements of Comprehensive Income - USD ($)", "Consolidated Statements of Cash Flows", "Statements of Changes in Equity")]
+      == [True, True, False, False, False], "which page is the income statement")
+
 # ---------------------------------------------------------------- Intel: a loss after next to nothing
 check(R.growth(-4.48, 0.02, R.WILD) == R.NM and round(R.growth(-4.38, 0.4), 1) == -1195.0 and R.growth(-4.38, 0.4, R.WILD) == R.NM and round(R.growth(0.4, 1.94, R.WILD), 2) == -79.38,
       "Intel: EPS from 0.40 to -4.38 is a change of -1,195%, which says nothing; from 1.94 to 0.40 it does")

@@ -435,9 +435,9 @@ def sheet(page):
     return {"title": title, "columns": columns, "rows": rows}
 
 
-PAGES = {"cover": re.compile(r"cover|document and entity", re.I), "income": re.compile(r"^(?!.*comprehensive (?:income|loss|earnings) - ).*(?:statements? of|results of|income statement).*", re.I), "balance": re.compile(r"balance sheet|financial (?:position|condition)", re.I), "cash": re.compile(r"cash flow", re.I)}
+PAGES = {"cover": re.compile(r"cover|document and entity", re.I), "income": re.compile(r"^(?!.*(?:cash flow|equity|deficit|capital|financial (?:position|condition)|statements? of (?:other |consolidated )?comprehensive)).*(?:statements? of|results of|income statement).*", re.I), "balance": re.compile(r"balance sheet|financial (?:position|condition)", re.I), "cash": re.compile(r"cash flow", re.I)}
 WORN = re.compile(r"depreciation|amorti[sz]ation|depletion", re.I)          # and of what it is no depreciation:
-NOT_WORN = re.compile(r"\b(?:debt|discounts?|premiums?|financing|issuance|securities|investments?|stock|share-based|compensation|contracts?|commissions?|acquisition costs?|deferred|lease|right-of-use|content|"
+NOT_WORN = re.compile(r"\b(?:debt|discounts?|premiums?|financing|issuance|securities|investments?|stock|share-based|compensation|contracts?|commissions?|acquisition costs?|deferred|leases?|benefits?|right-of-use|content|"
                       r"film|nuclear|programming|pension|actuarial|inventor(?:y|ies)|step-up)\b", re.I)
 
 JOINED = re.compile(r"^(?!.*market).*(?:intangibles?(?: assets)?,? and\b|and (?:other )?intangible|depreciation)", re.I)       # on a line that NOT_WORN leaves out
@@ -450,13 +450,16 @@ def worn(page):
     for label, _, values in page["rows"]:
         if re.match(r"(total )?(net )?cash (flows? )?(provided|used|from|generated|\(used).*operati", label, re.I) and any(v is not None for v in values):
             break
-        if WORN.search(label) and not NOT_WORN.search(label) and not (re.search("impairment", label, re.I) and not re.search("depreciation", label, re.I)) and any(v is not None for v in values):
+        name = re.sub(r"\([^)]*(?:\)|$)", "", label)          # what a bracket includes or leaves out is not the line
+        if not WORN.search(name) or (re.search("impairment", name, re.I) and not re.match(r"(?:total )?(?:depreciation|depletion|amorti[sz]ation of [^,]*, depreciation)", name, re.I)):
+            continue
+        if not NOT_WORN.search(name):
             rows.append(values)
-        elif WORN.search(label) and JOINED.search(label) and any(values):
+        elif JOINED.search(name) and any(values):
             return {}
     out = {}
     for i, c in enumerate(page["columns"]):
-        got = [v[i] for v in rows if i < len(v) and v[i] is not None]
+        got = [v[i] for v in rows if i < len(v) and v[i] is not None and v[i] >= 0]        # one with a minus is income spread over years (Ford)
         if c and got:
             out[c] = sum(got)
     return out
@@ -586,7 +589,7 @@ class Filed:
                     return got | {"n": n}
             return {}
         try:
-            got = C.cached_disk(C.disk_name("sec_sheet6_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
+            got = C.cached_disk(C.disk_name("sec_sheet7_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
         except C.CompositeError as e:
             C.partial_from(e, "a statement of a filing as filed (SEC EDGAR)")
             return {}
@@ -613,32 +616,45 @@ class Filed:
             last = self._last(r.yearly)
             self._named[key] = bool(last and self.cik and self.earned(last).get(what))
             if self._named[key]:
-                self._ahead("income", r.yearly)
+                self._ahead("income", [x for _, x in sorted(self.own.items(), reverse=True) if x.yearly == r.yearly])
         return self._named[key]
 
     def _last(self, yearly):
         return next((x for x in sorted(self.own.values(), key=lambda x: x.end, reverse=True) if x.yearly == yearly), None)
 
-    def _ahead(self, kind, yearly):
+    def _ahead(self, kind, filings):
         """Ask for the statement of the filings of the years shown side by side, as each is a page of its own."""
-        todo = [r for e, r in sorted(self.own.items(), reverse=True) if r.yearly == yearly][:7 if yearly else 12]
         with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
-            list(ex.map(lambda r: self.page(r, kind), todo))
+            list(ex.map(lambda r: self.page(r, kind), filings[:7 if filings[0].yearly else 12]))
+
+    def _lines(self, r):
+        """Which lines of depreciation a filing names: those that name the same are of one kind."""
+        span = self._to_date(r, r.end)
+        return r.yearly, tuple(t for t in (*DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION) if r.flow(span, t) is not None) if span else ()
 
     def paged(self, r):
-        """Is depreciation of filings like this one, yearly or quarterly, to be read from the cash flow statement itself? So where the names of the lines lead elsewhere in the latest one, or in
-        the yearly one three years before it (each gives three years): to a line of the company's own (Microsoft), to a note on plant alone (Cisco: 700 and not 2,507), past a second line
-        (General Electric)."""
-        if r.yearly not in self._named:
-            self._named[r.yearly] = False
+        """Is depreciation of filings like this one (_lines) to be read from the cash flow statement itself? So where the names of the lines lead elsewhere in the latest of them, or in a
+        yearly one three years before it (each gives three years): to a line of the company's own (Microsoft), to a note on plant alone (Cisco: 700 and not 2,507), past a second line
+        (General Electric). A quarterly report also where the yearly ones do."""
+        kind = self._lines(r)
+        if kind not in self._named:
+            self._named[kind] = False
             if self.cik:
-                last = self._last(r.yearly)
-                older = next((x for e, x in sorted(self.own.items(), reverse=True) if x.yearly and 2.5 * 365 < _gap(last.end, e) < 3.5 * 365), None) if last and r.yearly else None
-                self._named[r.yearly] = any(not same(x.da_tagged(s), page, 0.01) for x in (last, older) if x for s, page in self.worn(x).items()) or \
+                like = [x for _, x in sorted(self.own.items(), reverse=True) if self._lines(x) == kind] or [r]
+                older = next((x for x in like if r.yearly and _gap(like[0].end, x.end) > 2.5 * 365), None)
+                self._named[kind] = any(not self._agrees(x, s, page) for x in (like[0], older) if x for s, page in self.worn(x).items()) or \
                     (not r.yearly and (year := self._last(True)) is not None and self.paged(year))
-                if self._named[r.yearly]:
-                    self._ahead("cash", r.yearly)
-        return self._named[r.yearly]
+                if self._named[kind]:
+                    self._ahead("cash", like)
+        return self._named[kind]
+
+    def _agrees(self, r, span, page):
+        """Is depreciation by the names of the lines that of the cash flow statement (page), or the one charged in the income statement, which can be a little less: a landlord's cash flow line
+        has the amortization of financing costs too (Simon Property 2024: 1,265 and 1,360)?"""
+        v = r.da_tagged(span)
+        if same(v, page, 0.01) or v is None or not 0.9 * page < v < page:
+            return v is not None and same(v, page, 0.01)
+        return any(WORN.search(label) and any(same(v, x, 1e-6) for x in values if x) for label, _, values in (self.page(r, "income") or {}).get("rows", ()))
 
     def worn(self, r):
         """{(start, end): depreciation and amortization} of the cash flow statement of a filing."""
