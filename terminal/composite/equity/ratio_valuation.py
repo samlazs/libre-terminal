@@ -41,6 +41,12 @@ def _close(closes, day):
     return got if got and px_ok(got[1]) and (F._d(day) - F._d(got[0])).days <= CLOSE_AGE else None
 
 
+def twelve_months(ends, end):
+    """The quarters among `ends` that make the twelve months to `end`, latest first. After a change of the fiscal year a later filing gives quarters that lap over
+    those of before (FedEx: one to September 2025 between those to August and to November); one a month off is not of the row."""
+    return sorted((e for e in ends if 0 <= (days := (F._d(end) - F._d(e)).days) < 300 and abs(days - round(days / 91.3) * 91.3) < 26), reverse=True)
+
+
 def px_ok(px):
     return C.num(px) is not None and px > 0
 
@@ -185,7 +191,7 @@ class Restated:
             until = beside if beside and beside > day and (i + 1 == len(rows) or beside < rows[i + 1][0]) else day      # given again, and the same
             on = set(range(self._footing(day), self._footing(until) + 1))
             if fourth:          # no filing gives it: the year less its three quarters, as they stood that day
-                for s, e in [("annual", end), *(k for k in self.filed if k[0] == "quarter" and 0 < (F._d(end) - F._d(k[1])).days < 300)]:
+                for s, e in [("annual", end), *(("quarter", e) for e in twelve_months([e for s, e in self.filed if s == "quarter"], end) if e != end)]:
                     on &= set().union(*(f for _, f in self._version(s, e, day)))
             out.append((value, on))
         return out
@@ -210,10 +216,10 @@ class Restated:
             return None
         if end in self.st.years:
             return self.footings("annual", end)
-        four = [e for e in self.st.quarters["income"] if 0 <= (F._d(end) - F._d(e)).days < 300]
+        four = twelve_months(self.st.quarters["income"], end)
         on, base = self._common([self.footings("quarter", e) for e in four]), next((e for e in four if e in self.st.years), None)
         if on == set() and base:        # a fourth quarter over two footings can still leave a sound sum: the fiscal year, plus the quarters since, less those of a year before
-            year = [e for e in self.st.quarters["income"] if 0 < (F._d(base) - F._d(e)).days < 300]
+            year = [e for e in twelve_months(self.st.quarters["income"], base) if e != base]
             parts = [self.st.year(base).get("revenue"), self.st.quarter(base).get("revenue"), *(self.st.quarter(e).get("revenue") for e in year)]
             if len(year) == 3 and None not in parts and self._same(sum(parts[1:]), parts[0]):
                 return self._common([self.footings("annual", base), *(self.footings("quarter", e) for e in {*four, *year} - {base} if (e in four) != (e in year))])
@@ -283,7 +289,7 @@ class Restated:
             return sale(self.st, end)
         if span == "annual" and end not in self.st.years:
             # the fiscal year before and the quarters since, less those of a year before: what those are is in the footings
-            base, four = max((y for y in self.st.years if y < end), default=""), [e for e in self.st.quarters["income"] if 0 <= (F._d(end) - F._d(e)).days < 300]
+            base, four = max((y for y in self.st.years if y < end), default=""), twelve_months(self.st.quarters["income"], end)
             return bool(base and self.lighter("annual", base)) or any(self.lighter("quarter", e) for e in four if e > base) or \
                 any(q.get("cash_gone") and q.get("ocf_sold") is None and not self.lighter("quarter", e) for e in four for q in [self.st.quarter(e)])
         rows, now = self.filed.get((span, end)), (self.st.year if span == "annual" else self.st.quarter)(end).get("revenue")
@@ -350,7 +356,7 @@ class Restated:
         if on < C._today() and point and point[0] == end and not self._same(point[1], figures["revenue"]):
             if grid and self._footing(day) in grid:
                 return self._apart(figures, end)
-            then = self._common([set().union(*(f for _, f in self._version("quarter", e, day))) for (span, e) in self.filed if span == "quarter" and 0 <= (F._d(end) - F._d(e)).days < 300])
+            then = self._common([set().union(*(f for _, f in self._version("quarter", e, day))) for e in twelve_months([e for s, e in self.filed if s == "quarter"], end)])
             if then or end in self.st.years:
                 if self.more is None:
                     got, err = F._attempt(valuation.sec_figures, self.sym, items=("operating_income", "da"))
@@ -376,7 +382,7 @@ class Restated:
 
     def _apart(self, figures, end):
         """Without the cash flows of twelve months of which a quarter was stated again: the price can be of after the sale even when none of them is."""
-        again = self.lighter("annual", end) or any(self.lighter("quarter", e) for e in self.st.quarters["income"] if 0 <= (F._d(end) - F._d(e)).days < 300)
+        again = self.lighter("annual", end) or any(self.lighter("quarter", e) for e in twelve_months(self.st.quarters["income"], end))
         return {**figures, "da": None, "fcf": None, "cash_mixed": True} if again and not figures.get("split") else figures
 
     def notes(self):

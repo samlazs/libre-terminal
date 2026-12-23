@@ -254,6 +254,8 @@ class Report:
             out = add(dep, amort)
         elif amort and (whole < amort or (dep is not None and abs(whole - dep) < abs(whole - dep - amort) and same(whole, dep, 0.02)) or (whole == rest and dep is not None and whole < 0.98 * (dep + amort))):
             out = whole + amort         # the line leaves the amortization of acquired intangibles to a line of its own
+        elif amort and self.book and amort > 0.01 * whole and (dep is None or whole < 0.98 * (dep + amort)) and self.book.two_lines(self):
+            out = self.book.lines_of(self).get(span, whole if self.book.one_line(self) else None)      # General Electric: plant and equipment, and intangible assets, on two lines
         elif dep is not None and whole < 0.98 * dep:
             out = None                  # a part of the company
         else:
@@ -439,23 +441,28 @@ def sheet(page):
 PAGES = {"cover": re.compile(r"cover|document and entity", re.I), "income": re.compile(r"^(?!.*comprehensive (?:income|loss|earnings) - ).*(?:statements? of|results of|income statement).*", re.I), "balance": re.compile(r"balance sheet|financial (?:position|condition)", re.I), "cash": re.compile(r"cash flow", re.I)}
 WORN = re.compile(r"depreciation|amorti[sz]ation|depletion", re.I)          # and of what it is no depreciation:
 NOT_WORN = re.compile(r"\b(?:debt|discounts?|premiums?|financing|issuance|securities|investments?|stock|share-based|compensation|contracts?|commissions?|acquisition costs?|deferred|lease|right-of-use|content|"
-                      r"film|programming|pension|actuarial)\b", re.I)
+                      r"film|programming|pension|actuarial|inventor(?:y|ies)|step-up)\b", re.I)
 
 
 def worn(page):
-    """({(months, day): depreciation and amortization}, does a line of it stand under a name that Report.da does not read?) of a cash flow statement: its lines before the operating total."""
+    """({(months, day): depreciation and amortization}, does a line of it stand under a name that Report.da does not read?, {(months, day): the same} where amortization has a line
+    beside one with the name of a total, else {}) of a cash flow statement: its lines before the operating total."""
     rows = []
     for label, tag, values in page["rows"]:
         if re.match(r"(total )?(net )?cash (flows? )?(provided|used|from|generated|\(used).*operati", label, re.I) and any(v is not None for v in values):
             break
         if WORN.search(label) and not NOT_WORN.search(label) and not (re.search("impairment", label, re.I) and not re.search("depreciation", label, re.I)) and any(v is not None for v in values):
-            rows.append((tag, values))
-    out = {}
-    for i, c in enumerate(page["columns"]):
-        got = [v[i] for _, v in rows if i < len(v) and v[i] is not None]
-        if c and got:
-            out[c] = sum(got)
-    return out, any(t.removeprefix("us-gaap_") not in {*DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION} for t, _ in rows)
+            rows.append((tag.removeprefix("us-gaap_"), values))
+
+    def added(rows):
+        out = {}
+        for i, c in enumerate(page["columns"]):
+            got = [v[i] for _, v in rows if i < len(v) and v[i] is not None]
+            if c and got:
+                out[c] = sum(got)
+        return out
+    main, beside = ([r for r in rows if r[0] in names] for names in ((*DA_TOTAL, DA_REST), AMORTIZATION))
+    return added(rows), any(t not in {*DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION} for t, _ in rows), added(main + beside) if main and beside else {}
 
 
 SOLD_FOR = re.compile(r"^(?:total |other )?costs? of (?:goods|products?|equipment|sales|services?|(?:net )?revenues?)\b", re.I)
@@ -623,22 +630,38 @@ class Filed:
 
     def own_name(self, r):
         """Does the company give depreciation in its cash flow statement under a name that is not read here, as one of its own? Asked of its latest yearly and quarterly filing only."""
+        return self._worn_as(r)[0]
+
+    def two_lines(self, r):
+        """Does the company give amortization on a line beside that of depreciation, which has the name of a total? Asked of the same two filings."""
+        return self._worn_as(r)[1]
+
+    def _worn_as(self, r):
         if r.yearly not in self._named:
             last = self._last(r.yearly)
             page = self.page(last, "cash") if last and self.cik else None
-            self._named[r.yearly] = bool(page) and worn(page)[1]
-            if self._named[r.yearly]:
+            self._named[r.yearly] = tuple(map(bool, worn(page)[1:])) if page else (False, False)
+            if any(self._named[r.yearly]):
                 self._ahead("cash", r.yearly)
         return self._named[r.yearly]
 
     def worn(self, r):
         """{(start, end): depreciation and amortization} of the cash flow statement of a filing."""
+        return self._read(r)[0]
+
+    def lines_of(self, r):
+        """The same where amortization has a line of its own beside the main one in this filing, else {}."""
+        return self._read(r)[1]
+
+    def one_line(self, r):
+        """Does this filing, which can be read, have it all on one line?"""
+        return bool(self._read(r)[0]) and not self._read(r)[1]
+
+    def _read(self, r):
         if r.accn not in self._worn:
-            page, out = self.page(r, "cash"), {}
-            for (months, day), v in (worn(page)[0] if page else {}).items():
-                if span := self._spanned(r, months, day):
-                    out[span] = v
-            self._worn[r.accn] = out
+            page = self.page(r, "cash")
+            got = worn(page) if page else ({}, False, {})
+            self._worn[r.accn] = tuple({span: v for (months, day), v in of.items() if (span := self._spanned(r, months, day))} for of in (got[0], got[2]))
         return self._worn[r.accn]
 
     def shares(self, end):
@@ -783,7 +806,7 @@ class Filed:
             if quarter and len(parts) > 1 and UTILITY in got and REVENUE[0] not in got and end in self.fiscal and same(got[UTILITY], revenue, 0.25):
                 return got[UTILITY]         # a fourth quarter is the year less nine months; the source may have a rounded one out of the notes (NextEra: 6.0 for 6.5 billion)
             if (whole := got.get(UTILITY)) and same(got.get(REVENUE[0], got.get(REVENUE[2])), revenue):
-                return max(whole, revenue)
+                return whole            # below the contracts when hedges lost (NextEra 2021: 17,069, and 18,800 under contracts)
         return revenue
 
     def versions(self, end, quarter):
@@ -792,11 +815,15 @@ class Filed:
         return self._made[(end, quarter)]
 
     def _versions(self, end, quarter):
-        """The ways the filings make up the period to `end`, the latest first: [parts]. A quarter without a figure of its own is the
+        """The ways the filings make up the period to `end`, the latest first: [parts]. A quarter whose cash flows have no column of their own is the
         year to date less that of the quarter before, both from filings of one year."""
         out = []
         for r in sorted((x for x in self.reports.values() if x.end >= end), key=lambda x: x.filed, reverse=True):
             spans = r.spans(end)
+            alone = [[(r, s, 1)] for s in spans if 60 <= _gap(end, s[0]) + 1 <= 120][:1]
+            if quarter and alone and r.flow(alone[0][0][1], OCF) is not None:       # its cash flow statement has the quarter in a column of its own (Microsoft)
+                out += alone
+                alone = []
             if not quarter:
                 out += [[(r, s, 1)] for s in spans if 335 <= _gap(end, s[0]) + 1 <= 385][:1]
                 continue
@@ -808,7 +835,7 @@ class Filed:
                     if s:
                         out.append([(r, long, 1), (x, s, -1)])
                         break
-            out += [[(r, s, 1)] for s in spans if 60 <= _gap(end, s[0]) + 1 <= 120][:1]
+            out += alone
         return out
 
     def period(self, name, end, revenue, quarter=False):
@@ -872,12 +899,21 @@ class Filed:
         return v
 
     def apart(self, end):
-        """The part of the day's assets that is a business held for sale which the filing leaves out of revenue: one that earns or loses something beside it."""
+        """The part of the day's assets that is a business held for sale which the filing leaves out of revenue: one that earns or loses something beside it, or that
+        the year before is stated again without, whatever it earned (Stanley's security business, 2021: 0.6% of revenue)."""
         r = self.own.get(end)
         span = r and self._to_date(r, end)
         v, assets = (None, None) if r is None else (r.stock(end, *HELD), r.stock(end, "Assets"))
         gone, revenue = (r.flow(span, *NI_SOLD), r.revenues(span)) if span else (None, None)
-        return v / assets if v and assets and gone and revenue and abs(gone) > 2 * SOLD * abs(max(revenue)) else 0.0
+        return v / assets if v and assets and gone and revenue and (abs(gone) > 2 * SOLD * abs(max(revenue)) or self._smaller(r, span)) else 0.0
+
+    def _smaller(self, r, span):
+        """Does the filing give the revenue of the year before by more than a hundredth less than the filing of then did?"""
+        ago = self._before(r, span)
+        first = next((x for e, x in self.own.items() if ago and abs(_gap(e, ago[1])) <= 7), None)
+        old = next((s for s in first.spans(ago[1]) if abs(_gap(s[0], ago[0])) <= 7), None) if first else None
+        now, then = (r.revenues(ago), first.revenues(old)) if old else ((), ())
+        return bool(now and then) and max(now) < 0.99 * max(then)
 
     def held_out(self, end, worth):
         """Does the filing for `end` leave a business out of revenue that is still held for sale that day, so in the market value, and more than a trifle of it (worth)?"""

@@ -335,11 +335,11 @@ def _sec_rows(sym, tags, instant=False, cache_key=None, point_in_time=False, str
         if not merged and err is not None and (strict or "CIK" in str(err)):
             raise err
         flat = [rec for vers in merged.values() for rec in vers]
-        have = {(r["span"], r["end"]) for r in flat}
+        have = set() if point_in_time else {(r["span"], r["end"]) for r in flat}         # a period the new registrant gives again was public when the old one filed it
         flat += [r for r in filed_lines.older(sym, tags) if (r["span"] == "instant") == bool(instant) and (r["span"], r["end"]) not in have]
         return sorted(flat, key=lambda r: (r["end"], r["span"], r["filed"]))
     from composite.equity import filed_lines            # imported late: composite imports this module
-    prefix = "secval9_pit_" if point_in_time else "secval7_"
+    prefix = "secval10_pit_" if point_in_time else "secval7_"
     return C.cached_disk(C.disk_name(prefix, sym + "_" + (cache_key or tags[0])), 12 * 3600, run)
 
 

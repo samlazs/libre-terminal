@@ -144,6 +144,12 @@ def mean(a, b):
     return None if a is None or b is None else (a + b) / 2
 
 
+def capital(bal, bal0):
+    """Average invested capital; nil where it is next to nothing beside the assets, as customers' advances leave it (GE Vernova): a return on that says nothing."""
+    v, assets = mean(bal.get("invested"), bal0.get("invested")), mean(bal.get("assets"), bal0.get("assets"))
+    return 0.0 if v is not None and assets and 0 < v < 0.01 * assets else v
+
+
 def tax_rate(tax, pretax):
     """Tax expense / pre-tax income between 0 and 35%; 0 in a year without a profit. None when either is missing."""
     if tax is None or pretax is None:
@@ -166,7 +172,7 @@ WORDS = {"ebit": "operating income", "da": "all depreciation and amortization", 
          "shares_end": "the shares outstanding that day"}
 RETURNS = ("roic", "roe", "roa", "asset_turnover", "inventory_turnover", "provision_loans")
 MEANS_NOTHING = {"pe": "No profit over the twelve months.", "ev_ebitda": "EBITDA was zero or negative, or there was more net cash than market value.", "ev_sales": "More net cash than market value.", "pb": "Equity was zero or negative.",
-                 "net_debt_ebitda": "EBITDA was zero or negative.", "debt_equity": "Equity was zero or negative.", "roe": "Average equity was zero or negative.", "roic": "Average invested capital was zero or negative.",
+                 "net_debt_ebitda": "EBITDA was zero or negative.", "debt_equity": "Equity was zero or negative.", "roe": "Average equity was zero or negative.", "roic": "Average invested capital was zero, negative or next to nothing.",
                  "interest_coverage": "No interest expense.", "inventory_turnover": "No inventory."}
 KEPT = "The business that goes on only: the filing tells the cash flow of the one sold apart, which revenue leaves out too."
 COSTS = "Cost of revenue without depreciation and amortization, which the company states apart."
@@ -183,6 +189,8 @@ def why_blank(metric, c):
         return "The source has no figures for the period a year before."
     if any(k == "bal0" for k, _ in lack) and not of["bal0"]:
         return "It needs the average of two balance sheets, and the source has none of a year before."
+    if any(k == "year" for k, _ in lack) and not of["year"] and of["now"]:
+        return "The filings do not make up twelve months to this day, as in the first quarters after a change of the fiscal year."
     for k, n in lack:
         if n == "debt" and of[k].get("no_debt"):
             return f"Debt left open{' a year before' if k == 'bal0' else ''}: {of[k]['no_debt']}."
@@ -386,11 +394,13 @@ class Statements:
         self.deposits = {}          # {day: total deposits as the filing states them}, asked for only for a bank
         self.quarters = {s: {p.end.isoformat(): p.row for p in F._periods(self.interim[s]) if F._is_quarter(p)} for s in ("income", "cash")}
 
-    def counts(self):
-        """[(end, diluted share count)] of the quarters and years, as the source has them."""
+    def counts(self, filed=None, splits=()):
+        """[(end, diluted share count)] of the quarters and years, as the source has them: it may state those of before a split again. So also the shares outstanding by the
+        filings (filed_lines.Filed) of around a spin-off in the list of splits, as counted that day."""
         names = LINES[self.provider]["income"]["shares"]
         rows = {r["period_ending"]: _pick(r, names) for r in self.annual["income"]} | {e: _pick(r, names) for e, r in self.quarters["income"].items() if e not in self.years}
-        return sorted(rows.items())
+        odd = ratio_valuation.spun_off(splits) if filed and splits else ()
+        return sorted([*rows.items(), *((e, filed.shares(e)[0]) for e in filed.own if any(abs(_gap(e, d)) < 200 for d in odd))] if odd else rows.items(), key=lambda x: x[0])
 
     def use_filings(self, filed, splits=None, borrows=True):
         """Take the lines the standard statements leave out from the filings, and the profit that stands for operating income (filed_lines.Filed.basis): one for every period."""
@@ -442,7 +452,8 @@ class Statements:
         base = next((r for r in self.annual[statement] if r["period_ending"] < end), None)
         if base and not self._whole_year(statement, base):
             return None             # a short year after a change of year end is no base for twelve months
-        got = F.ltm(base, [r for r in self.interim[statement] if r["period_ending"] <= end])[0] if base else None
+        lapping = {e for e in self.quarters[statement] if 0 <= _gap(end, e) < 300} - {*ratio_valuation.twelve_months(self.quarters[statement], end)}
+        got = F.ltm(base, [r for r in self.interim[statement] if r["period_ending"] <= end and r["period_ending"] not in lapping])[0] if base else None
         return got if got and got["period_ending"] == end else None
 
     def year(self, end):
@@ -503,9 +514,10 @@ def share_splits(splits, periods):
     for d, r in splits or []:
         if d in odd:
             told = sorted((e, n) for e, n in periods if n)
-            before, after = [n for e, n in told if e < d][-4:], next((n for e, n in told if e >= d), None)
+            late = sorted({e for e, _ in told if e < d})[-4:]
+            before, after = [n for e, n in told if e in late], [n for e, n in told if e == min((x for x, _ in told if x >= d), default=None)]
             ways = [f for k in range(2, 21) for f in (1 / k, float(k)) if 1 < r / f <= 4]          # what is left is the spin-off: it takes value out
-            near = [(abs(math.log(after / n / f)), f) for n in before for f in ways] if after else []
+            near = [(abs(math.log(m / n / f)), f) for n in before for m in after for f in ways]
             r = min(near)[1] if near and min(near)[0] < 0.05 else 1.0
         if r != 1.0:
             out.append((d, r))
@@ -546,7 +558,7 @@ class PerShare:
             of = self.years if e in st.years else self.quarters
             of[e] = {"eps": None if f.get("eps") is None or not k else f["eps"] / k, "shares": None if f.get("shares") is None or not k else f["shares"] * k}
         for e, y in self.years.items():
-            three = [q for d, q in self.quarters.items() if d not in self.years and 0 < _gap(e, d) < 300]
+            three = [self.quarters[d] for d in ratio_valuation.twelve_months(self.quarters, e) if d not in self.years]
             if len(three) == 3 and y["shares"] and all(q["shares"] for q in three):
                 n = 4 * y["shares"] - sum(q["shares"] for q in three)
                 n = n if n > 0 and abs(math.log(n / y["shares"])) < SHARE_STEP else None
@@ -566,7 +578,7 @@ class PerShare:
     def year(self, end):
         if end is None or end in self.years:
             return self.years.get(end, {})
-        four = [q for d, q in self.quarters.items() if 0 <= _gap(end, d) < 300]
+        four = [self.quarters[d] for d in ratio_valuation.twelve_months(self.quarters, end)]
         if len(four) != 4:
             return {}
         return {"eps": add(*(q["eps"] for q in four)), "shares": None if any(q["shares"] is None for q in four) else sum(q["shares"] for q in four) / 4}
@@ -583,7 +595,7 @@ def column(now, before, year, bal, bal0, per=None, per0=None):
         "revenue_yoy": g(n("revenue"), p("revenue")), "ebit_yoy": g(n("ebit"), p("ebit"), WILD), "eps_yoy": g(eps, eps0, WILD), "ocf_yoy": g(n("ocf"), p("ocf"), WILD), "fcf_yoy": g(n("fcf"), p("fcf"), WILD),
         "gross_margin": ratio(n("gross"), n("revenue"), 100), "ebitda_margin": ratio(n("ebitda"), n("revenue"), 100), "operating_margin": ratio(n("ebit"), n("revenue"), 100),
         "net_margin": ratio(n("ni_margin", n("ni")), n("revenue"), 100), "fcf_margin": ratio(n("fcf"), n("revenue"), 100),
-        "roic": ratio(y("nopat"), mean(b("invested"), b0("invested")), 100), "roe": ratio(y("ni"), mean(b("equity"), b0("equity")), 100),
+        "roic": ratio(y("nopat"), capital(bal, bal0), 100), "roe": ratio(y("ni"), mean(b("equity"), b0("equity")), 100),
         "roa": ratio(y("ni"), mean(b("assets"), b0("assets")), 100), "asset_turnover": ratio(y("revenue"), mean(b("assets"), b0("assets"))),
         "inventory_turnover": None if b("no_stock") else ratio(y("cogs"), mean(b("inventory"), b0("inventory"))),
         "net_debt_ebitda": net, "debt_equity": ratio(b("debt"), b("equity")), "interest_coverage": ratio(y("ebit"), y("interest")),
@@ -612,6 +624,9 @@ def uneven(restated, end, ago):
     for names, part in ((("roic", "asset_turnover", "inventory_turnover"), (now + before) / 2), (("net_debt_ebitda",), now)):
         text = HEAVIER.format("of that day" if now >= before else "a year before")
         (blank if part > 0.05 else mark if part > 0.005 else {}).update(dict.fromkeys(names, text))
+    gone = max((g for g in restated.spun if end and restated.holds(g, C._today(), end)), default=None)
+    if gone and gone <= end:
+        mark |= {k: " ".join(filter(None, (mark.get(k), SPUN.format(gone)))) for k in ("roic", "asset_turnover", "inventory_turnover", "net_debt_ebitda") if k not in blank}
     return blank, mark
 
 
@@ -708,9 +723,10 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     if per_share and got["provider"] == "yfinance":
         got = _with_shares(sym, got)
     st = Statements(got)
-    splits = share_splits(_splits(sym), st.counts()) if per_share else None
+    filed, listed = _filings(sym, st), _splits(sym) if per_share else None
+    splits = share_splits(listed, st.counts(filed, listed)) if per_share else None
     borrows = rules.invested_capital_means_something(kind)
-    st.use_filings(_filings(sym, st), splits, borrows)
+    st.use_filings(filed, splits, borrows)
     st.debt_tags = _debt_tags(sym, st) if borrows and st.filed is None else {}
     st.leases = bool(st.debt_tags) and holds_leases(st.recent, st.debt_tags)
     st.deposits = (_by_day(sym, "Deposits", "deposits") if kind == "bank" and st.provider == "sec" else None) or {}
@@ -761,6 +777,7 @@ RESTATED = "The filings state some of these periods again, as after a business i
 WITH = "With the cash flow of a business sold or spun off, which the filing does not tell apart."
 WHOLE = "Net income or cash flow still has a business sold or spun off that revenue leaves out."
 HEAVIER = "The balance sheet {} still has a business sold, spun off or held for sale that revenue and profit leave out."
+SPUN = "A business was spun off on {}: revenue and profit of the twelve months still have it up to then, the balance sheet has not."
 GROWN = {"revenue_yoy": "revenue", "ebit_yoy": "ebit", "ocf_yoy": "ocf", "fcf_yoy": "fcf"}
 
 

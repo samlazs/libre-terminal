@@ -551,6 +551,15 @@ try:
     lrcx_debt = v._sec_rows("LRCX", v.INSTANT["debt"], instant=True, point_in_time=True)
     check([(r["end"], r["value"]) for r in lrcx_debt] == [("2026-06-28", 3730.0), ("2026-09-27", 3732.0)],
           f"LRCX picks single consistent lease-inclusive debt tag across all periods: {lrcx_debt}")
+    # Exxon Mobil's new holding company repeats the quarter to September 2025 in its first 10-Q (November 2026). It was public when the old company filed it, on 3 November 2025
+    c.api = lambda path, params=None, **_k: [{"span": "quarter", "period_ending": "2025-09-30", "period_beginning": "2025-07-01", "value": 7548.0, "reported_date": "2026-11-02", "form": "10-Q", "unit": "USD"}]
+    old = [{"span": "quarter", "end": "2025-09-30", "begin": "2025-07-01", "value": 7548.0, "filed": "2025-11-03", "form": "10-Q"}]
+    older, filed_lines.older = filed_lines.older, lambda sym, tags: old
+    try:
+        first, last = (v._sec_rows("XOM", ["NetIncomeLoss"], point_in_time=pit) for pit in (True, False))
+    finally:
+        filed_lines.older = older
+    check([r["filed"] for r in first] == ["2025-11-03", "2026-11-02"] and [r["filed"] for r in last] == ["2026-11-02"], f"both filings count, the first for the day it was public ({first}, {last})")
 finally:
     c.api, v._splits = saved_api
     c.reset_runtime_caches()

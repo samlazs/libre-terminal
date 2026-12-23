@@ -123,6 +123,12 @@ check(list(R.share_factors([("2025-12-31", None), ("2023-12-31", 10.0)], [("2024
 hon = [("2025-06-30", 320.5), ("2025-09-30", 319.4), ("2025-12-31", 642.8), ("2026-03-31", 638.4), ("2026-06-30", 318.6), ("2026-09-30", 319.2)]
 shares_only = R.share_splits([("2025-10-30", 1.061), ("2026-06-29", 0.9534883720930233)], hon)
 check(shares_only == [("2026-06-29", 0.5)] and list(R.share_factors(hon[::-1], shares_only).values()) == [1.0, 1.0, 0.5, 0.5, 1.0, 1.0], f"the split alone, for the periods not stated again ({shares_only})")
+# from 2027 on every count of before is stated again, 1:1 with those after. The shares outstanding, 633.7m on the 10-Q to March 2026 and 316.9m to June, stay as they were filed
+again = [(e, n if n < 400 else n / 2) for e, n in hon]
+check(R.share_splits([("2026-06-29", 0.9534883720930233)], sorted([*again, ("2026-03-31", 633.7), ("2026-06-30", 316.9)])) == [("2026-06-29", 0.5)], "the split is still seen, and found done in each count")
+check(list(R.share_factors(again[::-1], [("2026-06-29", 0.5)]).values()) == [1.0] * 6, "so nothing is halved twice")
+check(R.ratio(5.0, R.capital({"invested": -1400.0, "assets": 86220.0}, {"invested": 2063.0, "assets": 54398.0}), 100) == R.NM and R.capital({"invested": 40.0, "assets": 100.0}, {"invested": 20.0, "assets": 100.0}) == 30.0,
+      "GE Vernova: 331.5 of invested capital beside 70,309 of assets, no return of 853%")
 check(R.share_splits([("2026-06-01", 1.241)], [("2025-05-31", 243.0), ("2026-05-31", 239.0), ("2026-08-31", 240.0)]) == [] and R.share_splits([("2025-11-03", 2.39), ("2024-06-10", 10.0)], [("2025-09-30", 419.0), ("2025-12-31", 419.1)]) == [("2024-06-10", 10.0)],
       "FedEx without FedEx Freight, DuPont without Qnity: as many shares as before; a split stays")
 # Stanley Black & Decker 2022: 1,062.5 with the security business sold, 6.76 a share on 156.6m; the source's line for the common shareholders is of what was kept, 164.3

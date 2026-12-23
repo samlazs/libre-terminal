@@ -41,6 +41,15 @@ check(V.multiple("ev_ebitda", 100.0, {**f, "da": None, "ebitda": 6.0}.get) == 20
       V.multiple("pe", 100.0, {}.get) is None and V.multiple("pe", 100.0, {"net_income": 0.0}.get) == V.NM and V.multiple("fcf_yield", 100.0, {"fcf": 0.0}.get) == 0.0, "blank for a missing figure, debt never taken as nil; nothing earned: NM")
 check(V.NM == R.NM, "one word for it")
 
+# FedEx moved its year end from May to December: its 10-Q of October 2026 gives the quarter to September 2025, which laps over those to August and November
+fdx = ["2025-02-28", "2025-05-31", "2025-08-31", "2025-09-30", "2025-11-30", "2026-02-28", "2026-05-31", "2026-09-30"]
+check([W.twelve_months(fdx, e) for e in ("2025-11-30", "2026-05-31")] == [["2025-11-30", "2025-08-31", "2025-05-31", "2025-02-28"], ["2026-05-31", "2026-02-28", "2025-11-30", "2025-08-31"]], "four quarters back to back")
+check(len(W.twelve_months(["2025-12-27", "2026-03-21", "2026-06-13", "2026-09-05"], "2026-09-05")) == 4 == len(W.twelve_months(["2025-08-31", "2025-11-23", "2026-02-15", "2026-05-10"], "2026-05-10")), "PepsiCo and Costco: twelve and sixteen weeks")
+frow = lambda e, r, fp="Q", **k: {"period_ending": e, "fiscal_period": fp, "total_revenue": r * M, "net_income": r * M / 20, **k}
+st = R.Statements({"provider": "sec", "standard": "US GAAP", "annual": {"income": [frow("2025-05-31", 87926, "FY")], "cash": [], "balance": []}, "interim": {"cash": [], "balance": [], "income":
+                   [frow(e, r, period_beginning=b) for b, e, r in (("2024-12-01", "2025-02-28", 22160), ("2025-03-01", "2025-05-31", 22220), ("2025-06-01", "2025-08-31", 22244), ("2025-07-01", "2025-09-30", 20432), ("2025-09-01", "2025-11-30", 23469))]}})
+check(st.year("2025-11-30").get("revenue") == (22160 + 22220 + 22244 + 23469) * M and "twelve months" in R.why_blank("roe", {"now": {"ni": 1.0}, "bal": {"equity": 1.0}, "bal0": {"equity": 1.0}, "year": {}}), "and their sum, 90,093; without one the reason is that")
+
 # ---------------------------------------------------------------- the grid of a U.S. filer
 ENDS = [f"{y}-{d}" for y in (2024, 2025, 2026) for d in ("03-31", "06-30", "09-30", "12-31")][:11]
 

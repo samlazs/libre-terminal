@@ -107,6 +107,28 @@ check((mn(MSFT.as_known("2026-06-30", "2026-03-31")["da"]), ev_ebitda(MSFT, "202
 check((mn(MSFT.as_known("2026-12-22", "2026-09-30")["da"]), ev_ebitda(MSFT, "2026-12-22", "2026-09-30", 458.91, 7446)) == (38534 + 11744 - 8147, 16.72), "today: the year of July 2026 is on the new split, so is the quarter that comes off it")
 check(MSFT.debt("2026-03-31") == (40262 * M, False, None), "debt without the 62,932 of finance leases")
 
+# Its 10-Q of January 2026 gives the quarter in a column of its own: 9,198. The six months on the new split less the first quarter on the old would be 17,345 - 13,061 = 4,284
+half = flows_page(6, "2025-12-31", "2024-12-31", 17345, 11993)
+half |= {"columns": [(3, "2025-12-31"), (3, "2024-12-31"), *half["columns"]], "rows": [(n, t, [v[0] if t != "msft_DepreciationAmortizationAndOther" else x * M, v[0], *v]) for n, t, v in half["rows"] for x in (9198,)]}
+QTR = book(("10-Q", "2025-10-29", "2025-07-01", "2025-09-30", dict(rev=77673, op=37961, ocf=45057), None, {}),
+           ("10-Q", "2026-01-28", "2025-10-01", "2025-12-31", dict(rev=81273, op=38275, ocf=35758), ("2025-07-01", "2025-12-31", dict(rev=158946, op=76236, ocf=80815)), {}),
+           pages={("2025-10-29", "cash"): flows_page(3, "2025-09-30", "2024-09-30", 13061, 7383), ("2026-01-28", "cash"): half})
+check(mn(QTR.period("da", "2025-12-31", 81273 * M, True)) == 9198, "the quarter the filing gives, before one worked out of two filings")
+
+
+# ---------------------------------------------------------------- General Electric: plant and equipment 863 and intangible assets 357 on two lines, the first with the name of a total
+def two(n, day, *rows):
+    return {"title": "STATEMENT OF CASH FLOWS", "columns": [(n, day)], "n": 6, "rows": [(label, tag, [v * M]) for label, tag, v in rows] + [("Cash from operating activities", "us-gaap_NetCashProvidedByUsedInOperatingActivities", [1e9])]}
+
+
+NAMES["dda"] = "DepreciationAmortizationAndAccretionNet"
+PLANT, GOODWILL = ("Depreciation and amortization of property, plant and equipment", "us-gaap_DepreciationAmortizationAndAccretionNet"), ("Amortization of intangible assets", "us-gaap_AmortizationOfIntangibleAssets")
+GE = book(("10-K", "2025-02-03", "2024-01-01", "2024-12-31", dict(revs=38702, dda=1184, amort=350), None, {}), ("10-K", "2026-01-29", "2025-01-01", "2025-12-31", dict(revs=45855, dda=863, amort=357), None, {}),
+          pages={("2025-02-03", "cash"): two(12, "2024-12-31", ("Depreciation and amortization", PLANT[1], 1184)), ("2026-01-29", "cash"): two(12, "2025-12-31", (*PLANT, 863), (*GOODWILL, 357), ("Inventory step-up amortization", "ge_X", 80))})
+check([mn(GE.period("da", f"{y}-12-31", r * M)) for y, r in ((2025, 45855), (2024, 38702))] == [1220, 1184], "both lines; in a filing with one line, that one holds both and the 350 of its notes are in it")
+step = L.worn(two(12, "2022-12-31", ("Depreciation and amortization of property, plant and equipment", "us-gaap_DepreciationDepletionAndAmortization", 369.7), (*GOODWILL, 202.5), ("Inventory step-up amortization", "swk_X", 80.0)))
+check(mn(step[0][(12, "2022-12-31")]) == mn(step[2][(12, "2022-12-31")]) == 572.2 and not step[1], f"Stanley 2022: the step-up of inventory is a cost of what was sold ({step})")
+
 # ---------------------------------------------------------------- Intel: a loss after next to nothing
 check(R.growth(-4.48, 0.02, R.WILD) == R.NM and round(R.growth(-4.38, 0.4), 1) == -1195.0 and R.growth(-4.38, 0.4, R.WILD) == R.NM and round(R.growth(0.4, 1.94, R.WILD), 2) == -79.38,
       "Intel: EPS from 0.40 to -4.38 is a change of -1,195%, which says nothing; from 1.94 to 0.40 it does")
@@ -130,6 +152,8 @@ check(not NVDA.restated("2021-10-31") and (mn(known["revenue"]), mn(known["da"])
 NEE = book(("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(rev=25800, util=27412, op=8280, da=6580), None, {}))
 check(mn(NEE.all_revenue("2025-12-31", False, 25800 * M)) == 27412 and mn(NEE.all_revenue("2025-12-31", False, 20000 * M)) == 20000 and mn(NVDA.all_revenue("2021-01-31", False, 16675 * M)) == 16675, "all operating revenue of a utility, any other revenue as it is")
 # NextEra's last quarter of 2025: 27,412 less the 20,912 of nine months. The source has 6,000, a figure of the notes in billions
+LOSS = book(("10-K", "2023-02-17", "2022-01-01", "2022-12-31", dict(rev=23000, util=20956), ("2021-01-01", "2021-12-31", dict(rev=18800, util=17069)), {}))
+check([mn(LOSS.all_revenue(f"{y}-12-31", False, r * M)) for y, r in ((2022, 23000), (2021, 18800))] == [20956, 17069], "NextEra 2021 and 2022: less than under contracts, as its hedges lost")
 NEQ = book(("10-Q", "2025-10-28", "2025-01-01", "2025-09-30", dict(rev=0, util=20912), None, {}), ("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(util=27412), None, {}))
 check(mn(NEQ.all_revenue("2025-12-31", True, 6000 * M)) == 6500 and mn(NEQ.all_revenue("2025-12-31", True, 3000 * M)) == 3000, "the year less nine months; a figure far from it is something else")
 # CoreWeave had no annual report before 2025: 2024 stands in the first one beside it
@@ -163,6 +187,10 @@ BAX = book(("10-K", "2024-02-08", "2023-01-01", "2023-12-31", dict(rev=14813, op
            ("10-Q", "2024-11-12", "2024-01-01", "2024-09-30", dict(rev=7883, op=449, da=752, ni=-137, nis=-299, ocf=531), ("2023-01-01", "2023-09-30", dict(rev=7634, op=403, da=720, ni=2411, nis=2449)), dict(assets=26676, held=2892)))
 check(BAX.held("2024-09-30") and not BAX.held("2023-12-31") and BAX.held_out("2024-09-30", 15000 * M) and not BAX.held_out("2024-09-30", 100000 * M), "Baxter, September 2024: kidney care, 2,892 of 26,676, is still on its balance sheet and out of revenue")
 st = type("S", (), {"filed": BAX, "ends": [], "provider": "sec"})()
+SWK = book(("10-K", "2021-02-18", "2019-12-29", "2021-01-02", dict(rev=14534.6), None, {}), ("10-K", "2022-02-22", "2021-01-03", "2022-01-01", dict(rev=15617.2, nis=94.3), ("2019-12-29", "2021-01-02", dict(rev=13057.7, nis=100.0)), dict(assets=28180.1, held=3000)))
+check(round(SWK.apart("2022-01-01"), 3) == 0.106, "Stanley, end of 2021: the security business earned 0.6% of revenue, and revenue of the year before is stated again without it")
+NEM = book(("10-K", "2024-02-29", "2023-01-01", "2023-12-31", dict(rev=11812), None, {}), ("10-K", "2025-02-21", "2024-01-01", "2024-12-31", dict(rev=18682, nis=68), ("2023-01-01", "2023-12-31", dict(rev=11812, nis=27)), dict(assets=56349, held=4600)))
+check(NEM.apart("2024-12-31") == 0.0, "Newmont: mines held for sale whose revenue is still in")
 check(W.Restated.leaves.__doc__ is not None and st.filed.held("2024-09-30"), "so it was not spun off by then")
 
 # ---------------------------------------------------------------- interest: one line in every period
