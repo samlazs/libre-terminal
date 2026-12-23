@@ -955,21 +955,29 @@ def dupont_rows(cols, bank=False):
 
 def roic_dupont(symbol="AAPL", **_):
     from composite.equity import financials as F    # imported late: composite imports this module
-    from composite.equity import ratio_rules
+    from composite.equity import ratio_rules, ratio_valuation
     from composite.equity import ratios as R
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
     kind = R.company_kind(sym)
     lender = not ratio_rules.invested_capital_means_something(kind)
     got, st, cols, _notes = R.engine(sym, "annual", "auto", kind, per_share=False)
     cols = [c for c in cols if c["key"] != "LTM"]
+    restated, left = ratio_valuation.filed_again(sym, st, R._splits(sym)), {}
+    for c in cols:                      # blank where the grid is: returns that would mix the company with and without a business
+        why = dict.fromkeys(restated.blanks(c["end"], c["ago"], False), R.RESTATED) | R.uneven(restated, c["end"], c["ago"])[0]
+        for k in ("roic", "asset_turnover"):
+            if why.get(k) and c["cells"][k] is not None:
+                c["cells"][k] = None
+                left.setdefault(why[k].rstrip("."), {})[c["end"][:4]] = True
     sec = got["provider"] == "sec"
     basis = f"{'SEC EDGAR' if sec else 'Yahoo Finance'} annual statements ({got['currency']})"
     extra = [R.LONG_ONLY] if not lender and any(c["bal"].get("long_only") for c in cols) else []
     held = [c["end"][:4] for c in cols if c["year"].get("ni_clean")]
     if held:
         extra.append(f"net margin with the profit of the business sold, so that the parts multiply to ROE; Financial ratios leaves it out ({', '.join(held)})")
+    extra += [f"ROIC and asset turnover blank in {', '.join(years)}: {text[0].lower()}{text[1:]}" for text, years in left.items()]
     if not lender:
-        extra += [text for text, on in ((R.ratio_valuation.EBIT.get(st.ebit), st.ebit in R.ratio_valuation.EBIT), (R.ratio_valuation.LEASED, st.with_leases)) if on]
+        extra += [text for text, on in ((ratio_valuation.EBIT.get(st.ebit), st.ebit in ratio_valuation.EBIT), (ratio_valuation.LEASED, st.with_leases)) if on]
     return _dupont_out(sym, dupont_rows(cols, lender), lender, basis, [F.SEC_SRC if sec else F.YAHOO_SRC], got["currency"], extra)
 
 

@@ -202,7 +202,7 @@ def marked(c, basis):
     kept = now.get("cash_clean") and abs(now.get("ocf_sold") or 0.0) > filed_lines.SOLD * abs(now.get("revenue") or 0.0)
     out = {}
     for text, on, names in ((ratio_valuation.LEASED, bal.get("leased"), ("roic", "net_debt_ebitda", "debt_equity")), (ratio_valuation.EBIT.get(basis), basis in ratio_valuation.EBIT, ("ebit_yoy", "ebitda_margin", "operating_margin", "roic", "net_debt_ebitda", "interest_coverage")),
-                            (KEPT, kept, ("ocf_yoy", "fcf_yoy", "fcf_margin", "fcf_share", "capex_revenue")), (KEPT_NI, now.get("ni_clean") and now.get("ni_gone"), ("net_margin",)),
+                            (KEPT, kept, ("ocf_yoy", "fcf_yoy", "fcf_margin", "fcf_share", "capex_revenue")), (WITH, c.get("whole_cash"), ("fcf_share",)), (KEPT_NI, now.get("ni_clean") and now.get("ni_gone"), ("net_margin",)),
                             (COSTS, now.get("cost_filed"), ("gross_margin", "inventory_turnover")),
                             ("Over interest expense after interest earned: the company's quarterly reports give no other.", (c.get("year") or {}).get("interest_net"), ("interest_coverage",)),
                             (f"Shares as counted on {bal.get('shares_day')}, on the cover of the filing.", bal.get("shares_day") not in (None, c["end"]), ("book_share",)),
@@ -274,6 +274,8 @@ def flows(provider, income, cash, filed=None):
         sh = basic                  # nothing dilutes: Exxon gives one count
     if f["eps"] and ni and sh:      # a count filed without its scale, in millions
         sh = f["shares"] = next((sh * k for k in (1.0, 1e3, 1e6, 1e-3, 1e-6) if abs(f["eps"] - ni / (sh * k)) <= 0.05 * abs(f["eps"])), f["shares"])
+    if None not in (f["eps"], f["ni"], ni, sh) and f["ni_sold"] and abs(f["ni"] - ni - f["ni_sold"]) < 0.02 * abs(f["ni"]) < min(abs(f["ni_sold"]), abs(f["eps"] * sh - ni)) and abs(f["eps"] * sh - f["ni"]) < 0.02 * abs(f["ni"]):
+        ni = f["ni_common"] = f["ni"]           # the source's line for the common shareholders leaves out a business sold; the EPS filed has it (Stanley Black & Decker)
     if f["eps"] is not None and ni is not None and sh and abs(f["eps"] - ni / sh) > max(0.03, EPS_OFF * abs(f["eps"])):
         f["eps"] = None             # an EPS worked out across a split, or on another share class
     return f
@@ -384,6 +386,12 @@ class Statements:
         self.deposits = {}          # {day: total deposits as the filing states them}, asked for only for a bank
         self.quarters = {s: {p.end.isoformat(): p.row for p in F._periods(self.interim[s]) if F._is_quarter(p)} for s in ("income", "cash")}
 
+    def counts(self):
+        """[(end, diluted share count)] of the quarters and years, as the source has them."""
+        names = LINES[self.provider]["income"]["shares"]
+        rows = {r["period_ending"]: _pick(r, names) for r in self.annual["income"]} | {e: _pick(r, names) for e, r in self.quarters["income"].items() if e not in self.years}
+        return sorted(rows.items())
+
     def use_filings(self, filed, splits=None, borrows=True):
         """Take the lines the standard statements leave out from the filings, and the profit that stands for operating income (filed_lines.Filed.basis): one for every period."""
         self.filed, self.splits, self.borrows = filed, splits, borrows
@@ -453,6 +461,14 @@ class Statements:
             f["ni"] = None
         return f
 
+    def _filed_last(self):
+        """The day of the latest report: figures per share are on the shares of then, EPS as filed among them. A split since is said in a note (split_since)."""
+        return max(r.filed for r in self.filed.own.values())
+
+    def split_since(self):
+        """[(day, ratio)] of the splits after the latest report."""
+        return [(d, r) for d, r in self.splits or [] if self.filed and self.filed.own and d > self._filed_last() and max(r, 1 / r) >= SPLIT]
+
     def balance(self, end):
         if end not in self.pool:
             return {}
@@ -471,11 +487,29 @@ class Statements:
         if b["inventory"] is None and b["current_assets"] is not None and self.filed.stock:
             b["inventory"] = self.filed.goods(end)
         n, day = self.filed.shares(end)
-        after = None if day is None or self.splits is None else math.prod(r for d, r in self.splits if r > 0 and max(r, 1 / r) >= SPLIT and d > max(day, self.filed.own[end].filed if day == end else day))
+        after = None if day is None or self.splits is None else math.prod(r for d, r in self.splits if r > 0 and max(r, 1 / r) >= SPLIT and self._filed_last() >= d > max(day, self.filed.own[end].filed if day == end else day))
         b["shares_end"], b["shares_day"] = None if after is None else n * after, day
         if b["inventory"] is None and not self.filed.stock and b["current_assets"] is not None:
             b["inventory"], b["no_stock"] = 0.0, True       # no filing of the company names any
         return _capital(b)
+
+
+def share_splits(splits, periods):
+    """Yahoo's list with the share splits alone. A spin-off stands in it as the ratio that takes the business out of older closes, whatever its size (FedEx 1.241, DuPont 2.39), and
+    one on the day of a split as the product of the two (Honeywell 0.9535: one share for two, and a business of nearly half its value). What became of the shares is read from
+    the counts: [(end, share count)], those of before perhaps stated again. None stays None."""
+    odd = set(ratio_valuation.spun_off(splits))
+    out = []
+    for d, r in splits or []:
+        if d in odd:
+            told = sorted((e, n) for e, n in periods if n)
+            before, after = [n for e, n in told if e < d][-4:], next((n for e, n in told if e >= d), None)
+            ways = [f for k in range(2, 21) for f in (1 / k, float(k)) if 1 < r / f <= 4]          # what is left is the spin-off: it takes value out
+            near = [(abs(math.log(after / n / f)), f) for n in before for f in ways] if after else []
+            r = min(near)[1] if near and min(near)[0] < 0.05 else 1.0
+        if r != 1.0:
+            out.append((d, r))
+    return None if splits is None else out
 
 
 def share_factors(periods, splits):
@@ -568,6 +602,17 @@ def sold(now, before, lighter=False, lighter0=False, year=None, lighter12=False)
     ni_gone = (now.get("ni_gone") or (lighter and now.get("ni_sold") is None)) and not now.get("ni_clean")
     return {k for k, on in (("ebitda_margin", now["da_gone"]), ("net_debt_ebitda", lighter12 and (year or {}).get("ocf_sold") is None and not (year or {}).get("da_clean"))) if on} | {k for k, on in (("net_margin", ni_gone), ("fcf_margin", now.get("cash_gone")), ("capex_revenue", now.get("cash_gone")),
                             ("ocf_yoy", now.get("cash_gone") or before.get("cash_gone")), ("fcf_yoy", now.get("cash_gone") or before.get("cash_gone"))) if on}
+
+
+def uneven(restated, end, ago):
+    """({ratio: why it is blank}, {ratio: mark}) of those that set revenue or profit without a business against a balance sheet that still has it: blank where it is more than a
+    twentieth of the average they are over."""
+    now, before = restated.heavier(end, ago)
+    blank, mark = {}, {}
+    for names, part in ((("roic", "asset_turnover", "inventory_turnover"), (now + before) / 2), (("net_debt_ebitda",), now)):
+        text = HEAVIER.format("of that day" if now >= before else "a year before")
+        (blank if part > 0.05 else mark if part > 0.005 else {}).update(dict.fromkeys(names, text))
+    return blank, mark
 
 
 def columns(st, period):
@@ -663,7 +708,7 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     if per_share and got["provider"] == "yfinance":
         got = _with_shares(sym, got)
     st = Statements(got)
-    splits = _splits(sym) if per_share else None
+    splits = share_splits(_splits(sym), st.counts()) if per_share else None
     borrows = rules.invested_capital_means_something(kind)
     st.use_filings(_filings(sym, st), splits, borrows)
     st.debt_tags = _debt_tags(sym, st) if borrows and st.filed is None else {}
@@ -684,6 +729,8 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
         notes.append(LONG_ONLY)
     if no_ltm(st, cols):
         notes.append(NO_LTM)
+    if per and st.split_since():
+        notes.append("The shares were split since the latest report (" + ", ".join(f"{f'{r:g} for 1' if r > 1 else f'1 for {1 / r:g}'} on {d}" for d, r in st.split_since()) + "): figures per share are on the shares of before, the multiples on those of today.")
     if per and per.restated(cols[-1]["end"]):
         notes.append("Per-share figures from before a stock split are restated on the shares of the latest period shown.")
     return got, st, cols, notes
@@ -711,7 +758,9 @@ def ratios(symbol="AAPL", period="annual", source="auto", **_):
 
 
 RESTATED = "The filings state some of these periods again, as after a business is sold or spun off, and others not: this would mix the two."
+WITH = "With the cash flow of a business sold or spun off, which the filing does not tell apart."
 WHOLE = "Net income or cash flow still has a business sold or spun off that revenue leaves out."
+HEAVIER = "The balance sheet {} still has a business sold, spun off or held for sale that revenue and profit leave out."
 GROWN = {"revenue_yoy": "revenue", "ebit_yoy": "ebit", "ocf_yoy": "ocf", "fcf_yoy": "fcf"}
 
 
@@ -757,13 +806,20 @@ def _grid(sym, period, source, ask):
                 said.append(c["label"])
                 mixed |= keys
                 c["why"] |= dict.fromkeys(keys, WHOLE if said is whole else RESTATED)
+        uneven_why, uneven_mark = uneven(restated, c["end"], c["ago"])
+        for k, text in uneven_why.items():
+            if k not in mixed and c["cells"].get(k) is not None:
+                mixed.add(k)
+                c["why"][k] = text
         c["cells"] = {**(worth["cells"][i] if worth else dict.fromkeys(ratio_valuation.MEASURES)), **{k: None if k in mixed else v for k, v in c["cells"].items()}}
         for k, v in c["cells"].items():
             if v is None and k not in c["why"]:
                 c["why"][k] = (worth["whys"][i].get(k) if worth and not worth["why"] else f"{why[0].upper()}{why[1:]}.") if k in ratio_valuation.MEASURES else why_blank(k, c)
             elif v == NM:
                 c["why"][k] = ("Grown from next to nothing a year before: a change beyond 1,000% says nothing." if _wild(c, k) else "The figure a year before was zero or a loss.") if k.endswith("_yoy") else MEANS_NOTHING.get(k, "The denominator is zero or negative.")
-        c["marks"] = {k: t for k, t in {**marked(c, st.ebit), **(worth["marks"][i] if worth else {}), **c["marks"]}.items() if c["cells"].get(k) not in (None, NM)}
+        c["whole_cash"] = c["why"].get("fcf_margin") == WHOLE
+        told = [marked(c, st.ebit), worth["marks"][i] if worth else {}, c["marks"], uneven_mark]
+        c["marks"] = {k: " ".join(m[k] for m in told if k in m) for k in c["cells"] if any(k in m for m in told) and c["cells"][k] not in (None, NM)}
     if parts:
         notes.append({True: "SEC EDGAR did not say which past periods were stated again since, as after a business is sold or spun off: growth, margins and returns that may mix",
                       False: "The filings stated some past periods again, as after a business is sold or spun off, and others not: growth, margins and returns that would mix",

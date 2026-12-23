@@ -242,6 +242,12 @@ check(near(row(out, "fcf_yield")[1], 95 * .15 / 500 * 100) and near(row(out, "ev
 out, _ = run("HALF", grid({Q24[0]: 40.0, Q24[1]: 40.0, Y24: -20.0}), figures=filings({**had, "2025-09-30": 25.0}, summer))
 check([row(out, k)[1] for k in ("ps", "ev_sales", "ev_ebitda", "fcf_yield")] == [None] * 4 and near(row(out, "pe")[1], 500 / 19) and said(out, "over the twelve months to 2025-09-30 are left blank"), f"blank, said ({row(out, 'ps')})")
 
+# DuPont spun off Qnity in November 2025: revenue of 2024, 12,386 as first filed, stands as 6,719 in the 10-K for 2025, beside a balance sheet of December 2024 with all of it. Here half
+# the revenue of 2024 went, and the business with it in January 2026: the balance sheets of both years have it, revenue of neither
+out, _ = run("SPUN", grid(was), figures=filings(had, [(e, K25, 25.0) for e in Q25] + [(Y24, K25, 80.0), (Y25, K25, 100.0)]))
+check(cell(out, "roic", Y25) is None and cell(out, "asset_turnover", Y25) is None and said(out, "still has a business sold") and cell(out, "roa", Y25) is not None and cell(out, "debt_equity", Y25) is not None,
+      "no revenue or profit without a business over capital with it; net income and equity have it both")
+
 # another business gone in the summer of 2026: the 10-Q to September states that quarter without it (12) and the one a year before (10), nothing else.
 # The source works out 100 - 25 - 25 - 10 = 40 for the last quarter of 2025, and 12 + 30 + 30 + 40 for twelve months
 mixed = {**was, "2025-09-30": 10.0, Y25: 40.0, "2026-09-30": 12.0}
@@ -254,7 +260,7 @@ out, _ = run("TWICE", grid(mixed), figures=twice, period="quarter")
 check(near(cell(out, "revenue_yoy", "2026-09-30"), 20.0) and near(cell(out, "revenue_yoy", "2026-06-30"), 20.0) and cell(out, "revenue_yoy", Y25) is None and cell(out, "net_margin", Y25) is None and cell(out, "net_margin", "2026-09-30") is not None,
       f"a quarter beside that of a year before, both as one filing has them ({row(out, 'revenue_yoy')})")
 # 30 June 2026: figures to March, 100 + 30 - 25 = 105 whatever the last quarter of 2025 is said to be
-check(near(cell(out, "ps", "2026-06-30"), 550 / 105) and cell(out, "asset_turnover", "2026-06-30") is not None and cell(out, "ps", "2026-09-30") is None and cell(out, "pe", "2026-09-30") is not None, f"the fiscal year and the quarters since are on one footing ({row(out, 'ps')})")
+check(near(cell(out, "ps", "2026-06-30"), 550 / 105) and cell(out, "asset_turnover", "2026-06-30") is None and said(out, "still has a business sold") and cell(out, "ps", "2026-09-30") is None and cell(out, "pe", "2026-09-30") is not None, f"the fiscal year and the quarters since are on one footing ({row(out, 'ps')})")
 
 # BDX: sold in 2026 before its 10-K, whose year no filing has stated again. The last quarter the filings lead to is not the one of the grid
 only = filings({**had, Y25: 170.0}, [("2024-09-30", "2025-11-04", 20.0)])
@@ -275,6 +281,10 @@ check(len(one.starts) == 1 and one.footings("quarter", Y25) == {1} and two.start
 # cash flows are taken to still have a business when a tenth or more of revenue went, or beside a discontinued line; a change of accounting is neither
 small, large = (told({Q25[1]: v}, [(Q25[1], "2026-08-04", 25.0)]) for v in (26.0, 28.0))
 check([r.lighter("quarter", Q25[1]) for r in (small, large)] == [False, True] and not large.lighter("quarter", Q25[0]) and not large.lighter("quarter", None), "26 to 25, 28 to 25")
+r = told({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 27.0)])
+r.lighter, r._cut = (lambda span, e: False), (lambda *_a: True)
+check([round(x, 3) for x in r.heavier("2026-06-30", Q25[1])] == [0.0, 0.036] and R.uneven(r, "2026-06-30", Q25[1])[0] == {} and set(R.uneven(r, "2026-06-30", Q25[1])[1]) == {"roic", "asset_turnover", "inventory_turnover"},
+      "a business of 3.6% of revenue in one of the two balance sheets: shown, and marked")
 # a change of accounting for insurers: 28 to 25 of revenue, and net income another
 r = told({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
 for income, cut in (((5.0, 5.2), True), ((5.0, 6.0), False), ((5.0,), True)):

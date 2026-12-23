@@ -250,6 +250,21 @@ class Restated:
         own, before = (self.footings("quarter", end), self.footings("quarter", ago) if ago else None) if quarterly else (year, self.twelve(ago))
         return {k for names, on in ((self.OWN, own), (self.GROWTH, self._common([own, before])), (self.TWELVE, year)) if on == set() for k in names} | parted
 
+    def heavier(self, end, ago):
+        """(of the balance sheet of the day, of that of a year before: the part that is a business which the twelve months to `end` leave out). A later filing takes a business out of
+        past revenue and profit, not out of the balance sheet of then: its part of revenue stands for that of the assets. One held for sale is out of revenue at once and in the assets until it goes."""
+        def cut(e):
+            """(part of the revenue a later filing took out, the day it did)"""
+            rows = self.filed.get(("annual" if e in self.st.years else "quarter", e)) or []
+            return (1 - rows[-1][1] / rows[0][1], next(d for d, v in rows if self._same(v, rows[-1][1]))) if len(rows) > 1 and self._cut("annual" if e in self.st.years else "quarter", e, rows[0], rows[-1]) else (0.0, "")
+
+        def held(e):
+            return self.st.filed.apart(e) if e and getattr(self.st, "filed", None) else 0.0
+        if not self.known:
+            return held(end), held(ago)
+        now, (before, day), on = cut(end)[0] if self.lighter("annual" if end in self.st.years else "quarter", end) else 0.0, cut(ago) if ago else (0.0, ""), self.twelve(end)
+        return max(now, held(end)), max(before if on is None or not on or max(on) >= self._footing(day) else 0.0, held(ago))
+
     def holds(self, gone, on, end):
         """Do the figures to `end`, the latest public on the day `on`, still have a business spun off on the day `gone`? They do until a filing states a
         period again, or all twelve months are of after it. A fiscal year of Yahoo's is without it."""
@@ -452,7 +467,7 @@ def reasons(day, last, end, count, cap, figures, parted, unlike, earned):
         elif m == "pe" and earned:
             out[m] = "Net income of the twelve months still has that of a business spun off in them."
         elif lack and figures.get("held") and m not in ("pe", "pb"):
-            out[m] = "A business held for sale was still the company's that day, so it is in the price, and the figures public by then leave it out."
+            out[m] = "A business was held for sale at the date of the latest figures public by then, which leave its revenue out: the price has it, or what it was sold for."
         elif lack and figures.get("mixed") and m not in ("pe", "pb"):
             out[m] = MIXED
         elif lack and figures.get("cash_mixed"):

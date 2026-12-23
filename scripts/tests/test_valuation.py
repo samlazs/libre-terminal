@@ -160,8 +160,9 @@ finally:
     c._cache.clear()
 
 # review R10: roic_dupont through dispatch, the figures of the DuPont check above x 1e6, shown in millions.
-saved = v._profile, F.statement_set, v._sec_rows
+saved, splits_of = (v._profile, F.statement_set, v._sec_rows), v._splits
 try:
+    v._splits = lambda sym, ttl=0: []           # no spin-off: which returns the card leaves blank depends on them
     v._sec_rows = lambda *a, **k: []            # the filing's own debt lines: none
     v._profile = lambda sym: {"industry": "Consumer Electronics", "currency": "USD"}
 
@@ -183,7 +184,7 @@ try:
     out = c.dispatch("roic_dupont", {"symbol": "TSTB"})
     check(out["results"][0]["roe"] == 20.0 and out["results"][0]["roic"] is None and "ROIC not computed" in out["note"], "roic_dupont of a bank")
 finally:
-    v._profile, F.statement_set, v._sec_rows = saved
+    (v._profile, F.statement_set, v._sec_rows), v._splits = saved, splits_of
     c._cache.clear()
 
 check("valuation_bands" in c.ROUTES and "roic_dupont" in c.ROUTES and c.static_sources("valuation_bands", {"symbol": "AAPL"})[0]["name"] == "SEC"

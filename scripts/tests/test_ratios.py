@@ -119,6 +119,16 @@ check(list(R.share_factors(years, None).values()) == [1.0, 1.0, 1.0, None, None]
 check(list(R.share_factors([("2025-12-31", 436.0), ("2024-12-31", 218.0)], []).values()) == [1.0, 1.0], "twice the shares and no split: they were sold")
 check(list(R.share_factors([("2025-12-31", 908.0), ("2020-12-31", 345.0)], [("2021-11-15", 1.032)]).values()) == [1.0, 1.0], "a spin-off in Yahoo's list is no split")
 check(list(R.share_factors([("2025-12-31", None), ("2023-12-31", 10.0)], [("2024-06-10", 2.0)]).values()) == [1.0, None], "a split and no share count: unknown")
+# Honeywell, 29 June 2026: one share for two and a business spun off, 0.9535 in Yahoo's list; diluted shares 638.4m to March, 318.6m to June, and the quarter to September 2025 stated again (319.4m)
+hon = [("2025-06-30", 320.5), ("2025-09-30", 319.4), ("2025-12-31", 642.8), ("2026-03-31", 638.4), ("2026-06-30", 318.6), ("2026-09-30", 319.2)]
+shares_only = R.share_splits([("2025-10-30", 1.061), ("2026-06-29", 0.9534883720930233)], hon)
+check(shares_only == [("2026-06-29", 0.5)] and list(R.share_factors(hon[::-1], shares_only).values()) == [1.0, 1.0, 0.5, 0.5, 1.0, 1.0], f"the split alone, for the periods not stated again ({shares_only})")
+check(R.share_splits([("2026-06-01", 1.241)], [("2025-05-31", 243.0), ("2026-05-31", 239.0), ("2026-08-31", 240.0)]) == [] and R.share_splits([("2025-11-03", 2.39), ("2024-06-10", 10.0)], [("2025-09-30", 419.0), ("2025-12-31", 419.1)]) == [("2024-06-10", 10.0)],
+      "FedEx without FedEx Freight, DuPont without Qnity: as many shares as before; a split stays")
+# Stanley Black & Decker 2022: 1,062.5 with the security business sold, 6.76 a share on 156.6m; the source's line for the common shareholders is of what was kept, 164.3
+f = R.flows("sec", {"total_revenue": 16947.4e6, "net_income": 1062.7e6, "net_income_continuing": 170.3e6, "net_income_discontinued": 892.4e6, "net_income_to_common": 164.3e6, "diluted_eps": 6.76, "weighted_ave_diluted_shares_os": 156.553e6}, {})
+check((f["eps"], f["ni_common"]) == (6.76, f["ni"]), f"the EPS filed stays, and P/E is over the same profit ({f['eps']}, {f['ni_common']})")
+check(R.share_splits(None, hon) is None and R.share_splits([("2026-06-29", 0.9534883720930233)], []) == [], "no list: not known; no count: a spin-off leaves the shares as they are")
 check(list(R.share_factors([("2026-09-30", 753.0), ("2025-12-31", None), ("2025-09-30", 814.0), ("2024-12-31", 34.1)], [("2026-04-06", 25.0)]).values()) == [1.0, None, 1.0, 25.0], "Booking, 25-for-1: a period without a count is passed over")
 
 
@@ -408,7 +418,7 @@ def asked_set(standard, words, yahoo_fails=False):
     for p in C.CACHE_DIR.glob("finset_*.json") if C.CACHE_DIR.exists() else []:
         p.unlink()
     with patch.object(F, "_get", get), patch.object(F, "_standard", lambda extra: (standard, None)), patch.object(C, "_today", lambda: TODAY), \
-            patch.object(valuation, "_profile", lambda s: {}), patch.object(valuation, "_sec_rows", lambda *a, **k: []):
+            patch.object(valuation, "_profile", lambda s: {}), patch.object(valuation, "_sec_rows", lambda *a, **k: []), patch.object(valuation, "_splits", lambda *a, **k: []):
         return C.dispatch("roic_dupont", {"symbol": "NVO"})
 
 

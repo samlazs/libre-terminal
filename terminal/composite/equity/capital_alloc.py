@@ -83,7 +83,7 @@ def capital_alloc(symbol="AAPL", **_):
     st.use_filings(R._filings(sym, st), None, False)        # free cash flow as in the ratio grid
     cols = R.columns(st, "annual")
     counted = any(C.num(r.get(n)) is not None for r in st.annual["income"] for n in R.LINES["sec"]["income"]["shares"])
-    per = R.PerShare(st, R._splits(sym)) if counted else None
+    per = R.PerShare(st, R.share_splits(R._splits(sym), st.counts())) if counted else None
 
     def shares(end):
         return per.year(end).get("shares") if per and end else None

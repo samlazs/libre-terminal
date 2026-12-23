@@ -425,7 +425,8 @@ def sheet(page):
         span = re.match(r"(\d+) Months? Ended", over[at]) if at < len(over) else None
         at += n
         columns.append((int(span[1]) if span else 0, dt.datetime.strptime(" ".join(m.groups()), "%b %d %Y").date().isoformat()) if m else None)
-    scale = 1e9 if "in Billions" in title else 1e6 if "in Millions" in title else 1e3 if "in Thousands" in title else 1.0
+    units = re.search(r"\$ in (Billions|Millions|Thousands)", title) or re.search(r"(?<!shares) in (Billions|Millions|Thousands)", title)     # Berkshire: "€ in Millions, $ in Millions, ¥ in Billions"
+    scale = {"Billions": 1e9, "Millions": 1e6, "Thousands": 1e3}[units[1]] if units else 1.0
     rows = []
     for r in parts:
         cells = [c for a, c in re.findall(r"<td([^>]*)>(.*?)</td>", r, re.S) if not re.search(r'class="(?:th|fn)"', a)]
@@ -581,7 +582,7 @@ class Filed:
                     return got | {"n": n}
             return {}
         try:
-            got = C.cached_disk(C.disk_name("sec_sheet4_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
+            got = C.cached_disk(C.disk_name("sec_sheet5_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
         except C.CompositeError as e:
             C.partial_from(e, "a statement of a filing as filed (SEC EDGAR)")
             return {}
@@ -779,6 +780,8 @@ class Filed:
         """The operating revenue of a utility where `revenue`, that of the standard statements, is only the part under contracts with customers; else `revenue`."""
         for parts in self.versions(end, quarter) if quarter or end in self.fiscal or end not in self.own else [p for p in [self.year_parts(end)] if p]:
             got = self.revenues(parts)
+            if quarter and len(parts) > 1 and UTILITY in got and REVENUE[0] not in got and end in self.fiscal and same(got[UTILITY], revenue, 0.25):
+                return got[UTILITY]         # a fourth quarter is the year less nine months; the source may have a rounded one out of the notes (NextEra: 6.0 for 6.5 billion)
             if (whole := got.get(UTILITY)) and same(got.get(REVENUE[0], got.get(REVENUE[2])), revenue):
                 return max(whole, revenue)
         return revenue
@@ -867,6 +870,14 @@ class Filed:
         if v is None and r and self.cik:
             v = next((v for label, v in self._on_face(r, end) if v is not None and re.match(r"(?:total |merchandise )?inventor(?:y|ies)\b", label, re.I)), None)
         return v
+
+    def apart(self, end):
+        """The part of the day's assets that is a business held for sale which the filing leaves out of revenue: one that earns or loses something beside it."""
+        r = self.own.get(end)
+        span = r and self._to_date(r, end)
+        v, assets = (None, None) if r is None else (r.stock(end, *HELD), r.stock(end, "Assets"))
+        gone, revenue = (r.flow(span, *NI_SOLD), r.revenues(span)) if span else (None, None)
+        return v / assets if v and assets and gone and revenue and abs(gone) > 2 * SOLD * abs(max(revenue)) else 0.0
 
     def held_out(self, end, worth):
         """Does the filing for `end` leave a business out of revenue that is still held for sale that day, so in the market value, and more than a trifle of it (worth)?"""

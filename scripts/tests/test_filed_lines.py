@@ -129,6 +129,9 @@ check(not NVDA.restated("2021-10-31") and (mn(known["revenue"]), mn(known["da"])
 # NextEra: the standard statements give revenue under contracts with customers, a line in the notes; its income statement has 27,412
 NEE = book(("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(rev=25800, util=27412, op=8280, da=6580), None, {}))
 check(mn(NEE.all_revenue("2025-12-31", False, 25800 * M)) == 27412 and mn(NEE.all_revenue("2025-12-31", False, 20000 * M)) == 20000 and mn(NVDA.all_revenue("2021-01-31", False, 16675 * M)) == 16675, "all operating revenue of a utility, any other revenue as it is")
+# NextEra's last quarter of 2025: 27,412 less the 20,912 of nine months. The source has 6,000, a figure of the notes in billions
+NEQ = book(("10-Q", "2025-10-28", "2025-01-01", "2025-09-30", dict(rev=0, util=20912), None, {}), ("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(util=27412), None, {}))
+check(mn(NEQ.all_revenue("2025-12-31", True, 6000 * M)) == 6500 and mn(NEQ.all_revenue("2025-12-31", True, 3000 * M)) == 3000, "the year less nine months; a figure far from it is something else")
 # CoreWeave had no annual report before 2025: 2024 stands in the first one beside it
 CRWV = book(("10-K", "2026-03-02", "2025-01-01", "2025-12-31", dict(rev=5131, da=2454), ("2024-01-01", "2024-12-31", dict(rev=1915, da=863)), {}))
 check(mn(CRWV.year("da", "2024-12-31", 1915 * M)) == 863 and CRWV.sale("2024-12-31", 1915 * M, year=True) == (True, False), "a year known from the comparative of the next")
@@ -196,6 +199,9 @@ PAGE = """<table class="report"><tr><th class="tl" colspan="1" rowspan="2"><div>
 <tr><td class="fn">[1]</td><td>In 2025 there were 7 of them</td></tr></table>"""
 sheet = L.sheet(PAGE)
 check([c[1] for c in sheet["columns"] if c][0] == "2025-12-31" and sheet["rows"][0][:2] == ["Total assets", "us-gaap_Assets"] and sheet["rows"][0][2][0] == 1000 * M and sheet["rows"][1][2][0] == -5 * M and len(sheet["rows"]) == 2, f"a statement read by its lines, footnotes left out ({sheet})")
+BRK_TITLE = "Consolidated Balance Sheets - USD ($)<br> € in Millions, £ in Millions, $ in Millions, ¥ in Billions"
+check([L.sheet(PAGE.replace("CONSOLIDATED BALANCE SHEETS - USD ($)<br> $ in Millions", t))["rows"][0][2][0] for t in (BRK_TITLE, "X - USD ($)<br> $ in Thousands, shares in Millions", "X - USD ($)<br> shares in Millions", "X - EUR (€)<br> € in Millions")]
+      == [1000 * M, 1e6, 1000.0, 1000 * M], "the scale of the dollars, not of Berkshire's yen or of the shares")
 face = [("Total assets", 1000.0), ("Accounts payable", 100.0), ("Accrued liabilities", 60.0), ("Total current liabilities", 160.0), ("Deferred revenue", 40.0), ("Total liabilities", 200.0), ("Total equity", 800.0)]
 check(L.debt_on_face(face) == (0.0, False), "the liabilities add up to their total without a line of debt: none (Palantir)")
 check(L.debt_on_face([*face[:5], ("Total liabilities", 260.0), face[6]]) == (None, False), "60 are missing: unknown, not nil")
