@@ -42,10 +42,13 @@ terminal/dpapi.py            Windows DPAPI sealing (0600 fallback elsewhere)
 terminal/keys_api.py         Same-origin /api/keys handler and sealed AI key vault (local/ai/keys.sealed)
 terminal/ai/                 Lazy-loaded Agent Workspace backend (discover, probe, model_lists, providers, acp_client, http_client, datasets, tools, skills, workspaces, verify, service, http_api)
 terminal/chat/               Opt-in lazy-loaded Nostr Libre Chat (crypto, events, relay, room, dm, moderation, cards, store, service, http_api)
-terminal/composite/          Computed /x/* views by topic (core/, markets/, rates/, macro/, geo/, equity/); core/{contract,num,http,cache}.py, warm.py
-terminal/*.py                Standalone view modules (news, banks, bonds, bond_math, cds, policy_path, cryptovol, links, econcal, multpl, keydev, heatmap, valuation, risk, etfs, optionsx, fred_public, chart_drawings, xwidgets, columns, option_math, redact, extra_origins, local_paths)
+terminal/composite/          Computed /x/* views by topic (core/, markets/, rates/, credit/, macro/, geo/, gov/, equity/); core/{contract,num,http,cache}.py, warm.py
+terminal/news*.py            News: news (feeds, /x/news), news_companies and news_entities (which company a headline means), news_days (stories beside sessions), news_lists (private watchlists), news_rank, news_story, news_themes, news_topics
+terminal/day_close.py        The close of a session missing from Yahoo's daily bars, used by the data backend and the views
+terminal/congress_store.py   Keeps the data backend's bills, laws, calendars and roll calls current; usda_ers.py repairs three USDA readers (both installed by run_backend.py)
+terminal/*.py                Standalone view modules (banks, bonds, bond_math, cds, policy_path, ois_calendar, vol_regime, cot_semiweekly, cryptovol, crypto_perps, crypto_onchain, securitized_math, links, econcal, earncal, multpl, keydev, heatmap, valuation, risk, etfs, optionsx, fred_public, chart_drawings, xwidgets, columns, option_math, redact, extra_origins, local_paths)
 terminal/health.json         Upstream-broken functions parked as click-to-load in Data Explorers > Data status
-terminal/static/             Build-free browser UI: request.js (sole fetch() caller), app.js, widgets.js, table.js, statements.js, grid.js, controls.js, md.js, securities.js, chat.js, ai.js (lazy), app.css
+terminal/static/             Build-free browser UI: request.js (sole fetch() caller), app.js, widgets.js, table.js, statements.js, news.js, transcript.js, grid.js, controls.js, selection.js, entities.js, md.js, securities.js, chat.js, ai.js (lazy), app.css
 config/                      api_keys.example.env, requirements-v5/v4 lock files, mcp.example.json
 ruff.toml                    Static lint config for terminal/ and scripts/
 ```
@@ -73,6 +76,7 @@ Defined and validated in `terminal/composite/core/{contract,num,http,cache}.py`:
 - **Admission & endpoints:** Max 24 concurrent `/x/*` slots (`TERMINAL_X_SLOTS`, 5 s wait -> `503 unavailable`); page/static/state/status/keys/ai/chat never wait for a slot; `HEAD` on `/x/*` returns 405. Static files use ETag `304`; JSON/text responses gzip. Daily `local_paths.prune_local()` trims stale cache/freeze files (`<= 250 MB`; history stores such as `consrev_*`, the EPS consensus seen on each visit, are never trimmed).
 - **Security:** Strictly `127.0.0.1` with Host allow-list (`127.0.0.1`/`localhost`, blocking DNS rebinding). Same-origin (`Origin`/`Sec-Fetch-Site`) enforced on `/x/*` and all state/control writes. Optional `TERMINAL_EXTRA_ORIGINS` (exact `scheme://host[:port]`, no wildcards) grants read-only access to `/widgets.json` and `/x/*` only — never state/keys/restart/chat/AI. CSP sets `script-src 'self'`, `object-src 'none'`, `X-Frame-Options: SAMEORIGIN`, `nosniff`, `no-referrer`.
 - **Saved state (`local/state/state.json`):** Revision-checked (`_rev`, stale `PUT` -> `409`), written atomically with daily backups; corrupt files are moved aside and restored from backup (else `503`). Only `dashboards` marks tabs edited (v4 per-card override records merged over defaults); `groups`, `watchlists`, `wlsel`, `peers`, `libsel`, `srcsel`, `viewsel`, `colsel`, `cardview`, `ui`, `last` are preferences that never mark a tab edited (`ctx.setPref`). TradingView chart drawings save beside it in `local/state/chart-drawings.json` (per-ticker rev, merge on 409, capped at 1,000 drawings / 256 KB per ticker, 5,000 tickers).
+- **Private lists (`POST /api/list-view/<view>`):** The symbols of a watchlist or peer list reach the views that need them (quotes, comps, filings, risk, news) in a same-origin POST body, never in an address. AI tools and MCP read `/x/*` only and cannot ask for them. `news_lists.py` states what each news source can see of a list.
 - **Libre Chat (`terminal/chat/`):** Off at every launch and imported lazily only after `POST /api/chat/enable`. Closed rooms and NIP-17/59 gift-wrapped DMs derive Libre-Terminal-only HKDF keys over NIP-44 v2 (`crypto.py`, `room.py`, `dm.py`, no public profile or moderator); local SQLite WAL + DPAPI-sealed secrets (`store.py`, registered with `redact.py`); strict `wss://` allow-list, 16 KiB event cap, 60/s pre-decrypt cap, per-author flood caps, local mutes, DOM-safe `textContent`-only drawer (`chat.js`).
 
 <!-- ai-providers-start -->
@@ -122,7 +126,7 @@ python scripts/probe.py --view <v> --inputs ...        # concurrency & p50/p95 l
 python scripts/build_demo.py --static-only             # sync docs/demo/static after editing terminal/static/
 ```
 
-`scripts/tests/run_all.py` executes every `scripts/tests/test_*.py` module in an isolated process with a temporary `local/` directory (never writing owner `state.json`). Shared fault injection (`fault()`, `serve()`, `fixture()`) lives in `scripts/tests/_fixtures.py` over the single `composite._transport` seam. Headless Edge/Chrome suites (`test_frontend.py`, `test_viewing.py`, `test_legend_change.py`, `test_chart_drawings.py`, `test_demo.py`) run automatically unless `--fast` is passed; `test_lifecycle.py` requires `--live`.
+`scripts/tests/run_all.py` executes every `scripts/tests/test_*.py` module in an isolated process with a temporary `local/` directory (never writing owner `state.json`). Shared fault injection (`fault()`, `serve()`, `fixture()`) lives in `scripts/tests/_fixtures.py` over the single `composite._transport` seam. Headless Edge/Chrome suites (`test_frontend.py`, `test_viewing.py`, `test_legend_change.py`, `test_chart_drawings.py`, `test_demo.py`) run automatically; `--fast` skips the first three; `test_lifecycle.py` requires `--live`.
 
 ## Conventions & Python/MCP usage
 

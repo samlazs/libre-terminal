@@ -2,15 +2,17 @@
 
 [English](../README.md) &nbsp;·&nbsp; [简体中文](README.zh-CN.md) &nbsp;·&nbsp; [日本語](README.ja.md) &nbsp;·&nbsp; [한국어](README.ko.md) &nbsp;·&nbsp; **Español**
 
-> *Sincronizado con v1.6.0 · Consulte el [README en inglés](../README.md) para ver la lista completa de paneles, atajos, claves API y solución de problemas.*
+> *Sincronizado con v1.9.0 · Consulte el [README en inglés](../README.md) para ver la lista completa de paneles, atajos, claves API y solución de problemas.*
 
 Un terminal de análisis de mercados gratuito y de código abierto con chat de IA integrado, que se ejecuta en su propio equipo y se abre en el navegador.
 
-Incluye **28 paneles** con renta variable, opciones, curvas soberanas, bonos corporativos de FINRA TRACE, diferenciales de crédito, divisas, materias primas, energía, transporte marítimo, macroeconomía, presentaciones ante la SEC y noticias. Los datos provienen de fuentes públicas y oficiales (Reserva Federal, BCE, BPI, FMI, OCDE, SEC, FINRA, CFTC, EIA, FDIC, Yahoo Finance, Nasdaq, TMX y Deribit) a través de [OpenBB Platform](https://github.com/OpenBB-finance/OpenBB). La mayoría funciona de inmediato sin cuenta ni clave API.
+Incluye **28 paneles** con renta variable, opciones, curvas soberanas, bonos corporativos de FINRA TRACE, diferenciales de crédito, divisas, materias primas, energía, transporte marítimo, macroeconomía, presentaciones ante la SEC y noticias. Los datos provienen de fuentes públicas y oficiales (Reserva Federal, BCE, BPI, FMI, OCDE, SEC, FINRA, CFTC, EIA, FDIC, Yahoo Finance, Nasdaq, TMX y Deribit) a través de [OpenBB Platform](https://github.com/openbq-org/OpenBB). La mayoría funciona de inmediato sin cuenta ni clave API.
 
 **[Probar la demo interactiva](https://samlazs.github.io/libre-terminal/)** *(interfaz real sobre una instantánea fija del mercado)*
 
 ![Resumen de mercados multiactivo en Libre Terminal](markets-summary.jpg)
+
+**Novedades de la 1.9:** transcripciones de conferencias de resultados sin clave, ratios por año y trimestre, quién compra y vende cada acción, rendimientos soberanos diarios de 15 economías, noticias por tema y por su lista de valores, y páginas claras sobre el Congreso y los contratos federales de EE. UU.
 
 ## Descarga e instalación (Windows 10 / 11, 64 bits)
 
@@ -26,14 +28,14 @@ Pulse **AI Chat** en la barra superior (`Ctrl+Shift+A`) para abrir el panel late
 
 - **Respuestas basadas en los datos del terminal:** Consulta directamente informes 10-K/10-Q/8-K de la SEC, estados financieros LTM/MRQ, volumen corto de FINRA y las vistas de mercado del terminal.
 - **Cifras verificadas y cálculo exacto:** Las ratios, diferenciales y tasas de crecimiento se calculan con una calculadora integrada. Cada cifra de la respuesta se contrasta con los datos obtenidos en ese turno y cualquier dato sin origen verificable se marca en el texto.
-- **Usted decide dónde se ejecuta:** Permanece desactivado hasta que habilite un proveedor en **Keys › AI Connection**. Admite modelos locales (Ollama y LM Studio, con modo privado local activo por defecto), herramientas de línea de comandos ya autenticadas en su equipo o su propia clave API en la nube (guardada cifrada localmente).
+- **Usted decide dónde se ejecuta:** Permanece desactivado hasta que habilite un proveedor en **Keys › AI Connection**. Admite modelos locales (Ollama y LM Studio, con modo privado local activo por defecto), herramientas de IA ya instaladas en su equipo (el terminal las busca solo e indica qué falta si alguna no funciona) o su propia clave API en la nube (guardada cifrada localmente).
 
 ## Qué conviene saber sobre los datos
 
 - **Cifra correcta o en blanco con nota:** Cada tarjeta indica su fuente, fecha, unidad y divisa; los cálculos implausibles quedan en blanco con una nota. Pulse `/` o `Ctrl+G` para buscar tickers o usar códigos mnemotécnicos (`NVDA FA`, `AAPL ERN`, `JPM BND`, `WIRP`, `HMAP`).
 - **Precios diferidos, sin operativa:** Las cotizaciones proceden de Yahoo Finance y pueden llegar con retraso. No hay streaming en tiempo real ni envío de órdenes.
-- **Límites de cobertura:** Los CDS cubren índices a 5 años de la CFTC (sin CDS sobre emisores individuales). Los bonos corporativos vienen de FINRA TRACE y no hay cotizaciones individuales de bonos del Tesoro de EE. UU. Las curvas soberanas oficiales diarias cubren EE. UU., zona del euro, Alemania, Reino Unido, Japón, Canadá, Suecia y Brasil; unos 30 países adicionales usan series mensuales de la OCDE. No se incluyen transcripciones de conferencias de resultados.
-- **Claves API gratuitas opcionales:** Pulse **Keys** en la barra superior para añadir claves gratuitas de FRED, EIA, BLS y Congress.gov y ampliar datos macro, energéticos, laborales y legislativos de EE. UU.
+- **Límites de cobertura:** Los CDS cubren índices a 5 años de la CFTC (sin CDS sobre emisores individuales). Los bonos corporativos vienen de FINRA TRACE y no hay cotizaciones individuales de bonos del Tesoro de EE. UU. Hay rendimientos oficiales diarios de 15 economías: EE. UU., zona del euro, Alemania, Francia, España, Reino Unido, Suiza (solo a 10 años), Noruega, Suecia, Japón, China, Singapur, Australia, Canadá y Brasil; las demás usan series mensuales de la OCDE. La transcripción de la última conferencia de resultados está disponible para empresas de todo el mundo y las anteriores solo para valores de EE. UU.; faltan algunas.
+- **Claves API gratuitas opcionales:** Pulse **Keys** en la barra superior para añadir claves gratuitas de EIA (energía), BLS (precios y empleo) y FRED (búsqueda de series). El Congreso funciona sin clave; la de Congress.gov solo añade legislaturas anteriores a 2003.
 - **Libre Chat (opcional, experimental):** Chat sobre Nostr desactivado al iniciar; consulte [LIBRE-CHAT.md](LIBRE-CHAT.md) para detalles y privacidad. No lo utilice para comunicaciones comerciales en entidades reguladas.
 
 ---

@@ -4,9 +4,9 @@
 
 A free, open-source market research terminal with built-in AI chat, running locally on your computer and opening in your browser.
 
-**New in 1.8:** Connected cross-desk workflows with typed entity routing and one-click session Back, cache-bypassing Refresh with export provenance and typed comparisons, separated private research lists with SEC 8-K morning review, and read-only catalog card queries with screen-context preview in [AI Chat and Agent Workspace](#ai-chat-and-agent-workspace).
+**New in 1.9:** earnings call transcripts without a key, a ratio grid by year and quarter, an ownership page that shows who is buying and selling, daily government yields for 15 countries, news by theme and by your own watchlist, and plain-language pages for Congress and federal contracts. See the [release notes](https://github.com/samlazs/libre-terminal/releases/latest).
 
-28 dashboards covering equities, options, sovereign yield curves, TRACE corporate bonds, credit spreads, FX, commodities, energy, maritime shipping, macro data, SEC filings, and news. Data comes from public and official sources (Federal Reserve, ECB, BIS, IMF, OECD, SEC, FINRA, CFTC, EIA, FDIC, Yahoo Finance, Nasdaq, TMX, and Deribit) via the [OpenBB Platform](https://github.com/OpenBB-finance/OpenBB). Most screens work immediately with no account, login, or API key.
+28 dashboards cover stocks, options, government and corporate bonds, credit spreads, currencies, commodities, energy, shipping, the economy, company filings, and news. The data comes from public and official sources (among them the Federal Reserve, U.S. Treasury, ECB, BIS, IMF, OECD, SEC, FINRA, CFTC, EIA, FDIC, Yahoo Finance, Nasdaq, TMX, and Deribit), partly through the [OpenBB Platform](https://github.com/openbq-org/OpenBB). Most screens work right away, with no account, login, or API key.
 
 **[Try the interactive demo](https://samlazs.github.io/libre-terminal/)** *(live UI on a frozen market snapshot)*
 
@@ -22,7 +22,7 @@ No Python, coding tools, or accounts needed: just an internet connection and abo
 
 Prefer a portable folder with no installer? Download **[Libre-Terminal-Windows.zip](https://github.com/samlazs/libre-terminal/releases/latest/download/Libre-Terminal-Windows.zip)** (not *Source code (zip)*), extract it to a short local path like `C:\Libre-Terminal`, and run `Install.cmd` then `Start.cmd`. Checksums for both files are in `SHA256SUMS.txt`.
 
-Everything runs on your machine. Outbound traffic goes only to the data providers you view, the GitHub update check, and any AI provider or Libre Chat relays you turn on.
+Everything runs on your machine. It connects only to the data providers you view, GitHub (to check for updates), and any AI provider or chat relays you turn on yourself.
 
 > Unofficial project, not affiliated with OpenBB or any data provider. Built for research only: market data can be delayed, incomplete, or revised, and nothing here is investment advice. See [License and disclaimer](#license-and-disclaimer).
 
@@ -33,41 +33,49 @@ Click **AI Chat** in the top bar (or press `Ctrl+Shift+A`) to open a side panel 
 
 Ask about the cards on your screen, tag individual cards as context, or ask a cross-company question such as *"Compare NVDA and AMD LTM gross margin from their SEC filings, and summarize what each latest 10-Q says drove the change."*
 
-- **Grounded in terminal data:** Pulls directly from SEC 10-K/10-Q/8-K filings, LTM/MRQ financial statements, FINRA short volume, and the terminal's market views rather than the model's training data.
-- **Checked numbers, exact math:** Ratios, spreads, and growth rates run through a built-in calculator instead of the model doing the math itself. Every number in a reply is checked against the data fetched in that turn, and any figure that cannot be traced is flagged inline.
-- **Workspace canvases:** In **Agent Workspace**, run multiple research desks at once, build charts, tables, and KPI strips bound directly to fetched data, and click **Save as Dashboard** to turn a desk into a permanent tab.
+- **Answers from the terminal's data:** SEC filings, financial statements, earnings calls, short volume, and the terminal's market views, rather than what a model remembers.
+- **Numbers are checked:** Ratios, spreads, and growth rates run through a built-in calculator. Every number in a reply is compared with the data fetched for it, and a figure that cannot be traced is flagged in the text.
+- **Compare two earnings calls:** Ask what changed; the answer quotes speaker, date, and source.
+- **Research desks:** In **Agent Workspace**, run several desks at once, build charts and tables from fetched data, and click **Save as Dashboard** to keep one.
 
-Nothing connects until you explicitly allow a provider in **Keys › AI Connection**:
+Nothing connects until you allow a provider in **Keys › AI Connection**:
 
-| Mode | Supported providers | Where data goes |
+| Mode | Supported | Where your questions go |
 |---|---|---|
-| **Local model** | Ollama, LM Studio | Stays on your PC (**Local-Only Private Mode** is on by default) |
-| **Local CLI** | Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, OpenCode | Uses your existing CLI sign-in inside an isolated temp folder with no disk or shell access |
-| **Own cloud key** | OpenRouter, OpenAI, Anthropic, Gemini, Groq, DeepSeek, custom HTTPS | Sent to your chosen provider under its terms; your key is encrypted locally with your Windows account |
+| **Local model** | Ollama, LM Studio | Stay on your PC (**Local-Only Private Mode** is on by default) |
+| **AI tool on this PC** | Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, OpenCode | To that tool's provider, with the sign-in you already have. The tool runs in an empty temporary folder |
+| **Own cloud key** | OpenRouter, OpenAI, Anthropic, Gemini, Groq, DeepSeek, custom HTTPS | To the provider you choose, under its terms. The key is stored encrypted on your PC |
+
+The terminal finds installed AI tools by itself and lists the models each one offers today. When a tool cannot be used, the page says why and gives the next step: sign in, install, or update.
 <!-- ai-providers-end -->
 
 ## Jump straight to any screen
 
-Press `/` or `Ctrl+G` from anywhere to search tickers, company names, CIKs, CUSIPs, datasets, or Bloomberg-style mnemonics:
+Press `/` or `Ctrl+G` and type a ticker, a company name, a dataset, or a short command:
 
 ```text
-NVDA FA       Company financials (SEC LTM/MRQ statements)
-NVDA FG       Multi-metric fundamental chart (revenue, margins, YoY/QoQ)
-AAPL ERN      Earnings scorecard, surprises, and SEC 8-K press release
-JPM BND       Issuer corporate bonds on FINRA TRACE, curve, and pricer
-SAP.DE RV     Relative valuation and editable peer comps
-WIRP          OIS-implied central bank policy paths from CFTC swaps
-HMAP          Cap-weighted S&P 500 sector and stock heatmap
-MSC           Cross-sectional Market Scatter (returns vs. valuation/profitability)
+NVDA FA       Financial statements
+NVDA FG       Chart of revenue, margins, and growth
+AAPL ERN      Earnings against estimates, press release, and call transcript
+AAPL VAL      Ratio grid and valuation history
+AAPL OWN      Who owns it, and what insiders do
+JPM BND       The company's bonds, their curve, and a bond pricer
+SAP.DE RV     Comparison with its peers
+AAPL CN       Company news beside its price
+DE10Y         German 10-year yield (also US2Y, YIELD:JP10Y, ...)
+WIRP          Interest rate path the swap market expects, six central banks
+HMAP          Heatmap of the largest S&P 500 stocks
+MSC           Scatter of returns against valuation and profitability
 ```
 
-Daily workflow tools built into every screen:
+Useful on every screen:
 
-- **Watchlists & My list:** Track custom lists with five return horizons, 3-month sparklines, and 52-week ranges, then filter any symbol table or news feed to your active watchlist with **My list**.
-- **Editable comps:** Auto-selected peers with USD-converted market cap and EV, peer median/mean/high/low rows, and one-click outlier exclusion.
-- **Compare chart:** Plot up to eight securities or FRED series (`FRED:DGS10`) as price, percent change, ratio, spread, or drawdown, with moving averages, log scale, and NBER recession shading.
-- **Source switching on every card:** Click `Source: SEC` (or any provider badge) in a card header to swap providers or open the original source page. Tickers route automatically to the covering exchange (U.S. options via Yahoo/Nasdaq/Cboe, Canadian via TMX, crypto via Deribit).
-- **Exports, templates, links & custom layouts:** Export any table to CSV, calendars to `.ics`, or charts to PNG. Save reusable chart templates on Fundamental Chart and Market Scatter, copy direct `?goto=...` deep links from card menus, and keep TradingView drawings per ticker locally. Add tabs or dashboards with `+`, import/export layouts as JSON, or restore defaults via **⋯ › Reset to default layout**. Press `?` for shortcuts.
+- **Watchlists:** Keep several lists with returns from one day to one year, a 3-month trend, and the 52-week range. **My list** narrows a table or a news card to your list.
+- **Compare chart:** Up to eight stocks, FRED series (`FRED:DGS10`), or government yields as price, percent change, ratio, spread, or drawdown, with moving averages and recession shading.
+- **Peers you can edit:** Chosen automatically, compared in U.S. dollars, with the peer median and one-click removal of an outlier.
+- **Choice of source:** Click `Source: ...` in a card's header to switch provider or open the original page.
+- **Back:** One press returns to the page, place, and choices you came from.
+- **Export and layout:** Tables to CSV, calendars to `.ics`, charts to PNG. Move, resize, add, or remove any card, build your own dashboards with `+`, and return with **⋯ › Reset to default layout**. Press `?` for all shortcuts.
 
 ## Inside the terminal
 
@@ -113,42 +121,53 @@ Daily workflow tools built into every screen:
 
 ## Coverage by dashboard
 
-| Area | Dashboards and key views |
+| Area | Dashboards and what they show |
 |---|---|
-| **Overview** | **Markets Summary** (cross-asset boards, S&P 500 Market Heatmap, Market Scatter `MSC`, watchlists, normalized performance, futures, G10 yields, style box, chokepoints, watchlist-filtered news), **Calendars & Events** (economic and earnings with beat/miss coloring, dividends, IPOs) |
-| **Equities** | **Company** (overview, SEC/Yahoo financial statements with LTM/MRQ and accounting-standard badge, multi-metric Fundamental Chart `FG`, estimates and 8-K releases, decoded 8-K Key Developments, editable comps, 3/5/10Y valuation bands, ROIC/DuPont, insiders, 13F holders, FINRA daily short volume and weekly ATS/dark pool, extracted 10-K/10-Q sections, options), **Screeners & Movers**, **Canada (TMX)**, **Nordics (Nasdaq Nordic)** |
-| **Indices, ETFs & Factors** | **Indices** (world boards, constituents, S&P 500 multiples back to 1871 incl. Shiller CAPE, VIX curve), **ETFs & Mutual Funds** (holdings, exposures, N-PORT, fund overlap), **Factors & Styles** (Relative Rotation Graph, correlations, Fama-French) |
-| **Rates & Credit** | **Rates & Curves** (45-country yields matrix, daily official curves for US, Euro area, DE, UK, JP, CA, SE, BR plus ~30 monthly OECD countries, CFTC OIS policy paths for 6 central banks, FOMC documents), **Credit** (ICE BofA OAS, CFTC 5Y CDX/iTraxx, private credit/BDCs, Structured Credit holders via Fed Z.1/ECB FVC, NY Fed ABS/MBS dealer positions, SEC ABS-15G pipeline, MBS/ABS pool & tranche pricer, FINRA TRACE bond lookup, issuer curve, pricer, 10-K maturity wall), **Government Finance** (public debt, TGA, auctions, Fed balance sheet, dealer fails) |
-| **Derivatives** | **Equity Options** (chains, term structure, IV smile, 3D surface, dealer gamma & Max Pain, vol cone, strategy payoffs), **Futures & Positioning** (cross-asset front-month board, VIX/Fed funds/WTI curves, CFTC COT) |
-| **Currencies** | **Currencies** (spot board, 8-major currency strength, cross-rate matrix, 2Y rate differentials, REER, reserves, CFTC FX forwards, implied vol, COT) |
-| **Commodities & Energy** | **Commodities** (boards, WTI/gas/gold/copper curves, COT), **Energy** (crude, refining cracks, TTF vs. Henry Hub, EIA 5Y seasonal stocks, LNG, hourly U.S. grid & nuclear outages, uranium, JODI, STEO), **Agriculture & Food** (grains/softs/livestock curves, WASDE/PSD, USDA) |
-| **Crypto** | **Crypto** (spot boards, Deribit order books, option chains, vol smile/surface, funding rates, DVOL vs. 30D realized vol) |
-| **Macro & Economy** | **Economy by Country** (17-economy Country Monitor, OECD, external accounts, Caldara-Iacoviello geopolitical risk, IMF WEO), **U.S. Economy** (GDPNow, Cleveland Fed inflation nowcasts, BLS CPI/PPI/payrolls/JOLTS, housing/CRE, all 12 regional Feds), **Money & Banking** (delinquencies, FDIC failures, FFIEC UBPR bank peer percentiles, Fed/ECB liquidity), **Trade & Shipping** (IMF PortWatch chokepoints, disruption maps, bilateral tariffs), **Data Explorers** (FRED, BLS, IMF, OECD, ECB, Fed search + Data Status) |
-| **Government** | **U.S. Congress** (bills, votes, amendments, members, calendars), **Federal Spending** (USAspending budgets, awards, top recipients) |
-| **News & Research** | **News** (deduplicated market wire, official central bank and regulator feed, company/regional news), **SEC Filings & Enforcement** (EDGAR full-text search, filing viewer, extracted sections, SEC litigation, Form ADV) |
+| **Overview** | **Markets Summary** (stocks, rates, currencies, commodities, and crypto on one screen, watchlists, heatmap, Market Scatter, financial stress), **Calendars & Events** (economic releases, earnings, dividends, splits, IPOs, new share and bond offerings) |
+| **Stocks** | **Company** (see below), **Screeners & Movers** (screener, movers, sectors, themes, recent insider buys, holdings of well-known investors), **Canada (TMX)**, **Nordics (Nasdaq Nordic)** |
+| **Indices & funds** | **Indices** (world indices, S&P 500 valuation since 1871, volatility and tail risk), **ETFs & Mutual Funds** (holdings, exposures, overlap of two funds), **Factors & Styles** (relative rotation, correlations, Fama-French exposures of any stock or fund) |
+| **Rates & credit** | **Rates & Curves** (yields of 43 economies, daily official yields for 15, butterflies, carry and roll-down, TIPS breakevens, repo, expected policy path of six central banks), **Credit** (spreads by rating, CDS indices, loan marks of private credit funds, structured credit, U.S. corporate bond lookup with pricer and maturity wall), **Government Finance** (debt, Treasury cash and maturities, auctions, foreign holders, Fed balance sheet) |
+| **Derivatives** | **Equity Options** (chains, volatility smile and surface, dealer gamma, strategy payoffs), **Futures & Positioning** (prices, curves, CFTC positions by type of trader) |
+| **Currencies** | **Currencies** (spot board, currency strength, cross rates, rate differentials, forwards and carry, implied volatility, positioning) |
+| **Commodities** | **Commodities** (prices, curves, positioning), **Energy** (oil, gas, power, uranium, weekly stocks and an oil scorecard, forecasts), **Agriculture & Food** (prices, world crop balances, food prices, USDA data) |
+| **Crypto** | **Crypto** (prices, options and volatility, funding and basis on three exchanges, stablecoin supply, bitcoin and ether network figures) |
+| **Economy** | **Economy by Country** (17 economies side by side, debt and deficits, credit and property cycles, geopolitical risk), **U.S. Economy** (growth, inflation, jobs, housing, business surveys, all 12 regional Feds), **Money & Banking** (credit quality, bank lookup against peers, balance-sheet stress), **Trade & Shipping** (chokepoints, disruptions, ports, tariffs, customs duties), **Data Explorers** (search FRED, BLS, IMF, OECD, ECB, and Fed data; data status) |
+| **Government** | **U.S. Congress** (what moved, what is next, bills in plain words, votes, members, committees, laws), **Federal Spending** (new contracts and grants, recipients, and the listed company behind them) |
+| **News & filings** | **News** (by theme, by company beside its price, by region), **SEC Filings & Enforcement** (full-text search, filing viewer, late-filing notices, deal and activist filings, SEC litigation, advisers) |
+
+**Inside Company:**
+
+- **Financials:** statements by year, quarter, or last twelve months, with the filing behind each column (U.S. filers), shown in USD, EUR, GBP, or JPY if you like, and revenue and profit by business, region, and product.
+- **Growth & Ratios:** one row per ratio over years or quarters, forward multiples, valuation bands over 3, 5, or 10 years, and buybacks, dividends, and share count.
+- **Estimates:** reported against expected, the press release, how the consensus moved, and the call transcript with search, speaker filter, and export.
+- **Ownership & Insiders:** who owns the company, whether institutions add or leave, stakes of 5% or more, and insider trades by choice kept apart from planned and routine ones.
+- **Also:** peers, daily short volume and short interest, fails to deliver, dividends, 8-K events, options, and filings.
 
 ## What to know about the data
 
-- **Right or blank with a note.** Every card names its source and latest data date, declares units and currencies per column, and blanks implausible derived figures with a note rather than displaying a guess. Substitutes, cached copies, and partial responses are flagged on the card.
-- **Delayed quotes, no trading.** Market prices come from Yahoo Finance. No real-time tick streaming, order entry, or price alerts.
-- **Credit and rates limits.** CDS covers on-the-run 5-year index CDS from CFTC swap prints; no single-name CDS. Corporate bonds come from FINRA TRACE last-sale reports; individual U.S. Treasury security quotes are not included. Daily official sovereign curves cover the U.S., Euro area, Germany, U.K., Japan, Canada, Sweden, and Brazil; ~30 other countries use monthly 3M/10Y OECD series (so BTP-Bund and OAT-Bund are monthly).
-- **Earnings timing.** **Company › Estimates** uses Yahoo Finance for consistent consensus and reported EPS; the Earnings calendar uses Investing.com (Nasdaq fallback), so figures can differ slightly. The SEC 8-K Exhibit 99.1 press release loads immediately from EDGAR while Yahoo updates. Earnings call transcripts need no key: the newest call of a company comes from Yahoo Finance, earlier calls (U.S. companies) from the DefeatBeta dataset; some calls are missing.
-- **Total return vs. price return.** Stock-and-ETF-only boards show total return; mixed boards (with indices, futures, FX, or crypto) show price return. Each board's footer states which one it displays.
-- **Macro actuals only.** Macro dashboards show official releases and IMF forecasts, not PMI surveys. Economist consensus appears only on the Economic calendar (Investing.com, Nasdaq fallback).
-- **Geographic scope & upstream fallbacks.** Prices, statements, estimates, holders, and comps work globally; SEC, FINRA TRACE, FINRA short volume, FDIC/FFIEC, and U.S. options analytics apply to U.S. issuers (Canada and Nordics have dedicated dashboards). When upstream feeds throttle or fail, automatic fallbacks kick in (Cboe options → Yahoo chains with local Black-76 Greeks; `multpl.com` → Shiller's `ie_data.xls`), always labelled on the card. Check **Data Explorers › Data status** for live feed health.
+- **Right, or blank with a note.** Every card names its source and the date of its data. An implausible or incomplete figure stays blank and the card says why. Substitutes, saved copies, and partial answers are marked.
+- **Delayed prices, no trading.** Prices come from Yahoo Finance and are delayed. When Yahoo leaves out a session, its close is put back if it can be confirmed; otherwise the one-day change stays blank. There is no real-time stream, order entry, or price alert.
+- **Mostly U.S. filings.** Prices, statements, estimates, ratios, peers, and news work worldwide. Segments, manager holdings (13F), insider trades, short data, corporate bonds, and bank data cover companies that report in the U.S. Cards that cannot serve a foreign company are hidden, and the page says so.
+- **Transcripts.** The newest call comes from Yahoo Finance, for listings worldwide; older calls, for U.S. tickers only, from the DefeatBeta archive. Some calls have no text, and the card says which.
+- **Holdings are old by nature.** Managers report within 45 days after a quarter ends. Defense contracts are published about 90 days late.
+- **Government yields.** Daily official yields: U.S., euro area, Germany, France, Spain, U.K., Switzerland (10-year only), Norway, Sweden, Japan, China, Singapore, Australia, Canada, and Brazil. The other economies use monthly OECD rates, with a dated market quote for the 10-year beside them where one exists.
+- **Credit.** CDS covers 5-year indices only, not single companies. Corporate bond prices are last trades reported to FINRA, not dealer quotes. Prices of individual Treasury securities are not included.
+- **Total or price return.** Boards of stocks and ETFs show total return; boards that mix in indices, futures, currencies, or crypto show price return. The footer says which.
+- **Estimates and forecasts.** Company estimates come from Yahoo Finance and calendars from Investing.com or Nasdaq, so the two can differ slightly. Consensus for economic data appears only on the economic calendar. PMI surveys are not included.
+- **When a source is down.** The card uses a second source or a saved copy and says so. **Data Explorers › Data status** lists what is out of order.
 
 ## Optional free API keys
 
-Nearly every opening tab works keyless. Cards requiring a key say so and sit after keyless cards. Click **Keys** in the top bar (or run `Setup-Keys.cmd`) to add any of these free public keys:
+You can start without any. Cards that need a key say so and stand after the others. To add one, click **Keys** in the top bar (or run `Setup-Keys.cmd`):
 
 | Provider | What the key adds | Sign-up |
 |---|---|---|
-| **FRED** | Full U.S. macro history, ICE BofA credit spreads, commodity spot prices, U.S. Economy dashboard *(many overview charts also work keyless via public CSVs)* | [fredaccount.stlouisfed.org/apikeys](https://fredaccount.stlouisfed.org/apikeys) |
-| **EIA** | Crude, product, and natural gas inventories, 5-year seasonal ranges, LNG exports, hourly grid data, STEO forecasts | [eia.gov/opendata/register.php](https://www.eia.gov/opendata/register.php) |
-| **BLS** | CPI, PPI, Employment Situation, JOLTS, real earnings, and productivity tables | [data.bls.gov/registrationEngine](https://data.bls.gov/registrationEngine/) |
-| **Congress.gov** | U.S. House and Senate bills, votes, amendments, members, and committee reports | [api.congress.gov/sign-up](https://api.congress.gov/sign-up/) |
+| **EIA** | Most of the Energy dashboard: U.S. oil, product, and gas stocks with their 5-year range, LNG exports, power grid data, forecasts *(the weekly oil scorecard works without)* | [eia.gov/opendata/register.php](https://www.eia.gov/opendata/register.php) |
+| **BLS** | Tables of consumer and producer prices, employment, job openings, and productivity | [data.bls.gov/registrationEngine](https://data.bls.gov/registrationEngine/) |
+| **FRED** | Search across all FRED series, release tables, and state data *(the charts themselves work without)* | [fredaccount.stlouisfed.org/apikeys](https://fredaccount.stlouisfed.org/apikeys) |
+| **Congress.gov** | Congresses before 2003 *(everything newer works without)* | [api.congress.gov/sign-up](https://api.congress.gov/sign-up/) |
 
-Keys are stored locally, never logged or returned after saving, and sent only to their respective provider.
+Keys stay on your computer, are never logged or shown again, and are sent only to their own provider.
 
 ## Libre Chat (optional, experimental)
 
@@ -165,7 +184,7 @@ It supports contacts-first encrypted DMs, message requests for strangers, QR con
 2. Double-click **`Install.cmd`** (2 to 5 minutes; click **More info › Run anyway** if SmartScreen prompts).
 3. Double-click **`Start.cmd`**. The first launch takes about a minute and opens `http://127.0.0.1:6950`. Use the top-bar **Stop** button or **`Stop.cmd`** to shut down.
 
-- **Updating:** Starting Libre Terminal checks GitHub for newer releases and offers to update in place while keeping your `local` folder (watchlists, layouts, peer lists, keys, Agent Workspaces, and Libre Chat data). To migrate a ZIP install to `Libre-Terminal-Setup.exe`, select your old folder on the installer's *Import your data* page.
+- **Updating:** Libre Terminal looks for a newer release when it starts and offers to update in place. Your `local` folder (watchlists, layouts, peer lists, keys, research desks, and chat data) is kept, and cards that moved take their settings with them. To migrate a ZIP install to `Libre-Terminal-Setup.exe`, select your old folder on the installer's *Import your data* page.
 - **Backing up or moving PCs:** Stop the terminal and copy the `local` folder. If you use Libre Chat, export your chat key (**Chat › Settings › Export ncryptsec**) before moving accounts or machines.
 - **Uninstall:** Installer users can remove it from **Apps › Installed apps** (your `local` data folder is kept unless you choose to delete it). ZIP users can run `Stop.cmd` and delete the folder. Silent install for IT: `Libre-Terminal-Setup.exe /VERYSILENT /NORESTART`.
 
@@ -179,7 +198,10 @@ It supports contacts-first encrypted DMs, message requests for strangers, QR con
 | Install stops partway through | Usually a corporate proxy, VPN, firewall, or antivirus. Allow `astral.sh`, `github.com`, and `pypi.org` (or try another network) and re-run setup; it resumes where it stopped. |
 | Browser did not open | Open `http://127.0.0.1:6950` manually, or re-run `Start.cmd` and check the last lines in its window. |
 | Port already in use | Run `Start.cmd --ui-port 7950 --v5-port 7900` inside the folder (saved for future launches). |
-| Slow first start or stalled cards | First launch takes up to ~90 seconds while data services start. Click **Restart** in the top bar to reset stalled services and clear cached errors; check `local/logs/` for details. |
+| Slow first start | The first launch takes up to about 90 seconds. Some cards also take longer the first time (Growth & Ratios up to 30 seconds, the listed companies behind federal contracts a few minutes) and are fast afterwards. |
+| A card is empty or stuck | Read its note: often the source is down and the terminal asks again by itself. Otherwise press `↻` on the card, then **Restart** in the top bar (in the `⋯` menu on a narrow window). |
+| An AI tool is not found or cannot be used | Open **Keys › AI Connection**, pick the tool, and follow the step shown. After installing or signing in, click **Check again**; if it is still missing, point to the program by hand. |
+| A number looks wrong | [Open an issue](https://github.com/samlazs/libre-terminal/issues/new?labels=bug&title=Wrong+number%3A+) with the card, the symbol, and what you expected. |
 | A card asks for an API key | Click **Keys** in the top bar (or run `Setup-Keys.cmd`), add the free key, and restart services if prompted. |
 | Want the default layout back | Click **⋯** on the dashboard and choose **Reset to default layout**. |
 
@@ -193,8 +215,8 @@ It supports contacts-first encrypted DMs, message requests for strangers, QR con
 - **Skip the first-launch wait:** `Start.cmd --no-wait` opens the browser while data services finish warming up.
 - **Manage update checks:** `Start.cmd --no-update` (or `TERMINAL_NO_UPDATE=1`) skips the check once. Run `.venv-v5\Scripts\python.exe scripts\launcher.py update` (`--check`, `--yes`, or `--enable`) to manage updates manually.
 - **Start menu / Desktop shortcuts (ZIP installs):** `.venv-v5\Scripts\python.exe scripts\launcher.py shortcut --desktop` (`shortcut --remove` deletes them).
-- **Legacy V4 backend (+480 MB):** `Install.cmd --with-v4` and `Start.cmd --with-v4` adds 39 legacy cards (FMP, Intrinio, Finviz, EconDB, WSJ); an optional free [FMP key](https://site.financialmodelingprep.com/developer/docs) fills in the FMP cards.
-- **Custom data path & desktop-app origins:** Set `TERMINAL_LOCAL_DIR` to move `local/`. Set `TERMINAL_EXTRA_ORIGINS` to exact trusted origins (no `*`) for read-only desktop app integration. Services bind strictly to `127.0.0.1`.
+- **Legacy V4 backend (+480 MB):** `Install.cmd --with-v4` and `Start.cmd --with-v4` add older cards from FMP, Intrinio, Finviz, EconDB, and WSJ; an optional free [FMP key](https://site.financialmodelingprep.com/developer/docs) fills in the FMP cards.
+- **Custom data path and desktop apps:** Set `TERMINAL_LOCAL_DIR` to move `local/`. Set `TERMINAL_EXTRA_ORIGINS` to the exact address of a desktop app that may read the terminal's data (no `*`). The terminal answers only on `127.0.0.1`.
 
 ### macOS / Linux (experimental, untested)
 
