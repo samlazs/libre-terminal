@@ -101,7 +101,7 @@ def stop() -> None:
     """The server ends: end every program that is being asked, and start no other."""
     _stopping.set()
     for p in list(_procs):
-        acp_client.kill_tree(p, close=False)
+        acp_client.kill_tree(p)
 
 
 def _workdir() -> Path:

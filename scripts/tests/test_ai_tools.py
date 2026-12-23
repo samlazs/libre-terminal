@@ -249,6 +249,31 @@ for d in ("code/site/node_modules/.bin", "repo/tools", "here"):
 (h.home / "repo/.git").mkdir()
 f = discover.find("claude", h)
 check([x.refused for x in f] == ["project"] * 3 and all(x.argv is None for x in f), f"PATH entries inside projects and the current folder are not used ({[x.refused for x in f]})")
+for name, rel in (("NPM_CONFIG_PREFIX", ""), ("PNPM_HOME", ""), ("PNPM_HOME", "bin"), ("NVM_SYMLINK", ""), ("BUN_INSTALL", "bin"), ("VOLTA_HOME", "bin")):
+    h = windows("variable", env=lambda home: {name: str(home / "repo/tools")})
+    exe = put(h.home / "repo/tools" / rel / "claude.exe")
+    check(only("claude", h) is not None, f"{name} names a folder of its own: used")
+    (h.home / "repo/.git").mkdir()
+    check(only("claude", h) is None, f"{name} names a folder in a project: not used")
+h = windows("cli-path", env=lambda home: {"CODEX_CLI_PATH": str(home / "repo/codex.exe")})
+put(h.home / "repo/codex.exe")
+(h.home / "repo/.git").mkdir()
+check(only("codex", h) is None, "CODEX_CLI_PATH names a program in a project: not used")
+h = windows("dot", env=lambda home: {"NPM_CONFIG_PREFIX": ".", "PNPM_HOME": "tools"})
+check(not [p for p in discover.places("claude", h) if not p.dir.is_absolute()], "a variable that is no full path (the current folder) is not used")
+h = unix("nvm-dir", "linux", env=lambda home: {"NVM_DIR": str(home / "tools/nvm")})
+exe = put(h.home / "tools/nvm/versions/node/v22.1.0/bin/claude")
+(h.home / "tools/nvm/.git").mkdir()
+check(only("claude", h) is not None, "NVM_DIR is a git checkout itself: used")
+(h.home / "tools/.git").mkdir()
+check(only("claude", h) is None, "NVM_DIR inside a project: not used")
+for where, ok in (("AppData/Local/Yarn/Data/global/node_modules/.bin", True), ("repo/tools", False)):
+    h = windows("wrapper")
+    put(h.home / where / "claude.exe")
+    put(h.home / "AppData/Local/Yarn/bin/claude.cmd", f'@"{h.home / where / "claude.exe"}" %*\r\n')
+    (h.home / "repo/.git").mkdir(parents=True, exist_ok=True)
+    f = discover.find("claude", h)
+    check(bool(f[0].argv) == ok and f[0].refused == (None if ok else "project"), f"a wrapper in a good place that starts a program in {where.split('/')[0]}: {'used' if ok else 'refused'}")
 h = windows("dotfiles", path=["bin"])
 (h.home / ".git").mkdir()
 put(h.home / "bin/claude.exe")
@@ -315,6 +340,11 @@ def die(text, code): sys.stderr.write(text + "\n"); sys.exit(code)
 with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"cli": cli, "args": args, "cwd": os.getcwd(), "files": os.listdir("."), "token": os.environ.get("LT_TURN_TOKEN")}) + "\n")
 if mode == "hang": time.sleep(60)
+if mode == "helper":
+    import subprocess
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(25)"])
+    print("2.1.357", flush=True)
+    os._exit(0)
 if mode == "half": die("Error: claude native binary not installed.", 1)
 if mode == "crash": die("boom at C:\\Users\\someone\\secret", 3)
 if args == ["--version"] and mode == "ancient": print("2.0.76 (Claude Code)"); sys.exit(0)
@@ -409,6 +439,14 @@ with patch.object(probe, "TIMEOUT", 1.0):
         check(False, "a tool that hangs is ended")
     except probe.ProbeError as e:
         check(e.state == "failed" and time.monotonic() - t < 15, "a tool that hangs is ended")
+    for what, ask in (("one command", lambda until: probe._run([sys.executable, str(FAKE), "claude", "helper"], dict(os.environ), until)),
+                      ("a conversation", lambda until: probe._talk([sys.executable, str(FAKE), "claude", "helper"], dict(os.environ), [], lambda m, send: None, until))):
+        t = time.monotonic()
+        try:
+            ask(t + 2.0)
+            check(False, f"{what}: a tool that ended and left a helper on its pipes is given up in time")
+        except probe.ProbeError as e:
+            check(e.state == "failed" and time.monotonic() - t < 12, f"{what}: a tool that ended and left a helper on its pipes is given up in time ({time.monotonic() - t:.1f} s)")
 
 with patch.object(probe, "TIMEOUT", 8.0), patch.object(probe, "NEXT_COPY", 0.3), patch.object(probe, "GRACE", 0.3):
     t = time.monotonic()

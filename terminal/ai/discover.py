@@ -248,6 +248,17 @@ def _extension_places(cli: str, host: Host, prefix: str) -> list[Place]:
     return out
 
 
+def _var_dir(env: dict, host: Host, name: str, *tail: str, up: bool = False) -> Path | None:
+    """The folder an installer's variable names (up: the folder of the file it names), or None when it is no full path or
+    lies in a project: a variable is no better a promise than PATH. NVM_DIR is a git checkout itself, so its parent counts."""
+    base = Path(env.get(name) or "")
+    if not base.is_absolute():
+        return None
+    base = Path(base.parent if up else base, *tail)
+    judged = base.parent if name == "NVM_DIR" else base
+    return None if project_folder(judged, host) or project_folder(_real(judged), host) else base
+
+
 def _windows_places(cli: str, host: Host, env: dict) -> list[Place]:
     home = host.home
     local = Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local")
@@ -260,7 +271,7 @@ def _windows_places(cli: str, host: Host, env: dict) -> list[Place]:
         out.extend(Place(how, name, Path(d)) for d in dirs if d)
 
     def var(name, *tail):
-        return Path(env[name], *tail) if env.get(name) else None
+        return _var_dir(env, host, name, *tail)
 
     add("installer", r"%USERPROFILE%\.local\bin", home / ".local" / "bin")
     if cli == "claude":
@@ -306,8 +317,7 @@ def _windows_places(cli: str, host: Host, env: dict) -> list[Place]:
     add("cargo", r"%USERPROFILE%\.cargo\bin", home / ".cargo" / "bin")
     # copies that a desktop app or an editor extension keeps for itself
     if cli == "codex":
-        cli_path = var("CODEX_CLI_PATH")                 # the variable the Codex app itself reads
-        add("installer", "CODEX_CLI_PATH", cli_path.parent if cli_path else None)
+        add("installer", "CODEX_CLI_PATH", _var_dir(env, host, "CODEX_CLI_PATH", up=True))      # the Codex app itself reads it
         add("app", r"%LOCALAPPDATA%\OpenAI\Codex\bin", *_by_time(local / "OpenAI" / "Codex" / "bin"))
         add("app", "Microsoft Store app", *(d / "app" / "resources" for d in _store_dirs(host, "OpenAI.Codex", "2p2nqsd0c76g0")))
     if cli == "claude":
@@ -327,7 +337,7 @@ def _unix_places(cli: str, host: Host, env: dict) -> list[Place]:
         out.extend(Place(how, name, Path(d)) for d in dirs if d)
 
     def var(name, *tail):
-        return Path(env[name], *tail) if env.get(name) else None
+        return _var_dir(env, host, name, *tail)
 
     add("installer", "~/.local/bin", home / ".local" / "bin")
     if cli == "claude":
@@ -441,11 +451,14 @@ def _under(child: Path, parent: Path) -> bool:
 # ------------------------------------------------------------------ may it be run?
 def project_folder(folder: Path, host: Host) -> bool:
     """True for the current folder, the Libre Terminal folder and any folder of somebody's project."""
+    parts = [x.lower() for x in folder.parts]
+    return ("node_modules" in parts and parts[-1] == ".bin") or _in_checkout(folder, host)
+
+
+def _in_checkout(folder: Path, host: Host) -> bool:
+    """project_folder() without node_modules/.bin, which Yarn's own global wrappers point into."""
     cwd = host.cwd or Path.cwd()
     if _norm(folder) == _norm(cwd) or _under(folder, local_paths.PROJECT) or _under(folder, local_paths.LOCAL):
-        return True
-    parts = [x.lower() for x in folder.parts]
-    if "node_modules" in parts and parts[-1] == ".bin":
         return True
     top = _norm(host.home)
     for d in (folder, *folder.parents):
@@ -709,6 +722,10 @@ def _open(cli: str, place: Place, path: Path, host: Host) -> Found:
                 break
             if _desktop_launcher(cli, nxt, host):
                 f.app = True
+                return f
+            real = _real(nxt).parent
+            if not _under(real, _real(path.parent)) and _in_checkout(real, host):
+                f.refused = "project"                    # the wrapper is in a good place, the program it starts is not
                 return f
             if host.shared(nxt):
                 f.refused = _shared_why(nxt, host)
