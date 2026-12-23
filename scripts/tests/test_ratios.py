@@ -171,7 +171,8 @@ def run(sym, data, period="annual", source="auto", splits=(), whole=None, fails=
     for p in C.CACHE_DIR.glob("finset_*.json") if C.CACHE_DIR.exists() else []:
         p.unlink()
     with no_retry_delays(), serve({r"/equity/fundamental/": answer}), patch.object(C, "_today", lambda: TODAY), patch.object(valuation, "_splits", lambda s: list(splits)), \
-            patch.object(valuation, "_sec_rows", sec_rows), patch.object(valuation, "_profile", lambda s: {"industry": industry}):
+            patch.object(valuation, "_sec_rows", sec_rows), patch.object(valuation, "_profile", lambda s: {"industry": industry}), \
+            patch.object(R.earnings, "estimates_raw", side_effect=C.CompositeError("none", kind="not_covered")):
         try:
             return view() if view else R.ratios(sym, period, source), asked
         except C.CompositeError as e:

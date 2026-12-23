@@ -26,6 +26,7 @@ import math
 
 import composite as C
 
+from . import earnings
 from . import financials as F
 from . import ratio_rules as rules
 from . import ratio_valuation
@@ -38,6 +39,7 @@ EPS_OFF = 0.10                      # reported EPS against net income / shares: 
 SHARE_STEP = math.log(1.35)         # most the share count may move in a period besides a split
 LONG_ONLY = "The balance sheets name no short-term debt: debt is the long-term debt they give."
 NO_LTM = "The last twelve months cannot be put together from the interim statements the source has."
+ESTIMATE_WAIT = 10.0                # seconds the grid waits for the consensus once its own figures are ready
 LINE = 0.02                         # two debt lines closer than this are one line given twice
 DEBT_TAGS = {"whole": "LongTermDebt", "later": "LongTermDebtNoncurrent", "due": "DebtCurrent", "leased": "LongTermDebtAndCapitalLeaseObligations"}        # the filing's own lines that settle the standard ones
 SPLIT = 1.2                         # smaller steps in Yahoo's list are spin-offs and stock dividends, which past figures are not restated for
@@ -477,6 +479,16 @@ def ratios(symbol="AAPL", period="annual", source="auto", **_):
         raise C.CompositeError(f"Choose a source: {', '.join(F.SOURCES)}.", kind="input", status=400)
     if source == "sec":
         C.us_only(sym, "SEC EDGAR")
+    ex = C.cf.ThreadPoolExecutor(max_workers=1)
+    try:
+        ask = ex.submit(F._attempt, earnings.estimates_raw, sym)
+        return _grid(sym, period, source, ask)
+    finally:
+        ex.shutdown(wait=False)
+
+
+def _grid(sym, period, source, ask):
+    """The answer of ratios(); ask: the consensus, still on its way."""
     kind = company_kind(sym)
     got, st, cols, notes = engine(sym, period, source, kind)
     if cols[0]["key"] != "LTM":     # the latest twelve months are the fiscal year; the first column carries the multiples of today
@@ -492,6 +504,9 @@ def ratios(symbol="AAPL", period="annual", source="auto", **_):
         notes.append(rules.RULES[kind][2])
     notes += worth["notes"] if worth else [f"Valuation multiples are not shown: {why}."]
 
+    ahead = _ahead(sym, st, got["currency"], worth, ask, rules.RULES[kind][0]) if worth else None
+    notes += ahead["notes"] if ahead else []
+
     def shown(v):
         return round(v, 4) if isinstance(v, float) else v
     rows = [{"key": k, "section": m[0], "label": m[1], "unit": m[2], "formula": m[3], "values": [shown(c["cells"][k]) for c in cols]} for k in keys for m in [METRICS[k]]]
@@ -499,7 +514,24 @@ def ratios(symbol="AAPL", period="annual", source="auto", **_):
     return {"symbol": sym, "company_kind": kind, "period": period, "source_provider": got["provider"], "currency": got["currency"], "accounting_standard": got["standard"],
             "columns": [{"key": c["key"], "label": c["label"], "period_ending": c["end"], "is_ltm": c["key"] == "LTM", **{k: d.get(k) for k in ("price_date", "close", "figures_to")}} for c, d in zip(cols, days)],
             "price_currency": worth["price_currency"] if worth else None, "rows": rows, "notes": notes,
-            "as_of": cols[0]["end"], "sources": C.uniq_sources([F.SEC_SRC if got["provider"] == "sec" else F.YAHOO_SRC, *(worth["sources"] if worth else [])])}
+            "forward": {k: v for k, v in ahead.items() if k not in ("notes", "sources")} if ahead and ahead["rows"] else None,
+            "as_of": cols[0]["end"], "sources": C.uniq_sources([F.SEC_SRC if got["provider"] == "sec" else F.YAHOO_SRC, *(worth["sources"] if worth else []), *(ahead["sources"] if ahead else [])])}
+
+
+def _ahead(sym, st, currency, worth, ask, hidden):
+    """ratio_valuation.forward of this company, None without estimates. They never hold back the grid for long."""
+    left = C.time_left()
+    try:
+        raw, err = ask.result(timeout=ESTIMATE_WAIT if left is None else max(0.1, min(ESTIMATE_WAIT, left - 3)))
+    except C.cf.TimeoutError:
+        C.note_partial(["the consensus estimates (still being collected)"])
+        return None
+    if err is None and {"eps", "rev"} & set(raw.get("_failed") or []):
+        C.note_partial(["Yahoo Finance's consensus estimates"])
+    if err is not None:
+        C.partial_from(err, "Yahoo Finance's consensus estimates")
+        return None
+    return ratio_valuation.forward(sym, earnings.annual_estimates(raw, st.years[0]), worth, currency, hidden)
 
 
 def _worth(sym, st, currency, cols):

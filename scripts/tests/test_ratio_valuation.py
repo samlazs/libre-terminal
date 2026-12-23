@@ -73,7 +73,7 @@ def facts(shares=10.0, splits=()):
 CLOSES = [("2024-12-31", 40.0), ("2025-09-30", 45.0), ("2025-12-31", 50.0), ("2026-02-20", 52.0), ("2026-06-30", 55.0), ("2026-09-30", 58.0), ("2026-12-22", 60.0)]
 
 
-def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=None, fx=None):
+def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=None, fx=None, est=None):
     prof = {"industry": "Software", "currency": "USD", "market_cap": 600 * M, **(prof or {})}
 
     def answer(v):
@@ -85,9 +85,10 @@ def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=
     with patch.object(F, "statement_set", lambda s, source="auto": got), patch.object(C, "_today", lambda: TODAY), patch.object(V, "_splits", lambda s: list(answer(splits))), \
             patch.object(V, "_sec_rows", lambda *a, **k: []), patch.object(V, "_profile", lambda s: prof), patch.object(C, "history", lambda syms, start: {syms[0]: answer(closes)}), \
             patch.object(V, "sec_figures", lambda s, items=None: answer(figures or facts())), patch.object(statement_fx, "rates", lambda a, b, start: answer(fx)), \
+            patch.object(R.earnings, "estimates_raw", lambda s: answer(est or C.CompositeError("no estimates", kind="not_covered"))), patch.object(C, "note_partial", lambda m: notes.append(("part", m[0]))), \
             patch.object(C, "partial_from", lambda e, what: notes.append((C.kind_of(e), what))):
         out = R.ratios(sym, period)
-    return out, notes
+    return out, [n for n in notes if n != ("not_covered", "Yahoo Finance's consensus estimates")]
 
 
 def row(out, key):
@@ -164,5 +165,34 @@ for splits, kind in (([("2026-11-02", 3.0)], "not_covered"), (C.CompositeError("
     else:
         out, missing = run("TWCO", yahoo(), splits=splits, **ADR)
         check(missing[-1][0] == kind and any("split its shares after the latest balance sheet" in n for n in out["notes"]), f"a split since the last balance sheet: not known which shares it counts ({missing})")
+
+# ---------------------------------------------------------------- forward multiples: today's price over the consensus of the years ahead
+def years_ahead(eps, rev, ccy="USD", rev_ccy="USD", n=(12, 2), **kw):
+    ends = ("2026-12-31", "2027-12-31")
+    return {"eps": [{"period": p, "end_date": e, "mean": v, "number_of_analysts": k, "currency": ccy, "methodology": "nongaap", "default_methodology": "nongaap"} for p, e, v, k in zip(("0y", "+1y"), ends, eps, n)],
+            "rev": [{"period": p, "mean": v, "number_of_analysts": 9, "currency": rev_ccy} for p, v in zip(("0y", "+1y"), rev)], **kw}
+
+
+out, missing = run("USCO", us(), est=years_ahead((2.5, 3.0), (126 * M, 140 * M)))
+fw = out["forward"]
+# close 60 / 2.5 and / 3; EV 630 / 126 and / 140
+check({r["key"]: r["values"] for r in fw["rows"]} == {"forward_pe": [24.0, 20.0], "forward_ev_sales": [5.0, 4.5]} and fw["basis"] == "Non-GAAP" and missing == [], f"by hand ({fw})")
+check([(c["key"], c["period_ending"], c["eps_analysts"], c["revenue_analysts"], c["thin"]) for c in fw["columns"]] == [("FY+1E", "2026-12-31", 12, 9, False), ("FY+2E", "2027-12-31", 2, 9, True)] and
+      any("fewer than 3 analysts for FY+2E" in n for n in out["notes"]) and any("consensus" in s["detail"] for s in out["sources"]), "analysts by year, thin coverage said, the source named")
+fw = run("LOSS", us(), est=years_ahead((-1.0, 0.0), (126 * M, 140 * M), rev_ccy="EUR"))[0]["forward"]
+check([(r["key"], r["values"]) for r in fw["rows"]] == [("forward_pe", [R.NM, R.NM])], "a loss expected: NM; revenue in another currency than the statements: no multiple")
+check([r["key"] for r in run("BANK", us(), prof={"industry": "Banks - Regional"}, est=years_ahead((2.5, 3.0), (126 * M, 140 * M)))[0]["forward"]["rows"]] == ["forward_pe"], "a bank: no enterprise value")
+check(run("NONE", us())[0]["forward"] is None and run("NONE", us(), est=years_ahead((None, None), (None, None)))[0]["forward"] is None, "no estimates: no forward part")
+out, missing = run("DOWN", us(), est=C.CompositeError("throttled", kind="rate_limited"))
+check(out["forward"] is None and missing == [("rate_limited", "Yahoo Finance's consensus estimates")] and row(out, "pe"), f"estimates did not answer: partial, the grid stays ({missing})")
+check(run("PART", us(), est=years_ahead((2.5, 3.0), (None, None), _failed=["rev"]))[1] == [("part", "Yahoo Finance's consensus estimates")] and run("PART", us(), est=years_ahead((2.5, 3.0), (1.0, 1.0), _failed=["trend"]))[1] == [], "only a part that is used is missed")
+# the ADR: EPS in dollars, the currency it is quoted in and not that of its statements, is for the ADR; in TWD it can be for the ordinary share
+out, _ = run("TWCO", yahoo(), est=years_ahead((20.0, 25.0), (500e3 * M, 600e3 * M), rev_ccy="TWD"), **ADR)
+check([r["values"] for r in out["forward"]["rows"]] == [[15.0, 12.0], [3.7, round(1850 / 600, 4)]], f"300 / 20 and 1850 / 500 billion ({out['forward']})")
+out, _ = run("TWCO", yahoo(), est=years_ahead((100.0, 120.0), (None, None), ccy="TWD"), **ADR)
+check(out["forward"] is None and any("do not say whether they are for the share or ADR quoted" in n for n in out["notes"]), "not known which share: left out, said")
+out, _ = run("ONE", yahoo(200.0), est=years_ahead((600.0, 900.0), (None, None), ccy="TWD"), **ADR)
+check([r["values"] for r in out["forward"]["rows"]] == [[15.0, 10.0]], f"an ADR for one share: 300 USD x 30 / 600 TWD ({out['forward']})")
+
 C.reset_runtime_caches()
 done("test_ratio_valuation")

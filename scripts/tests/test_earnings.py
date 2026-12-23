@@ -1000,4 +1000,22 @@ if yfe is not None:
         if o_e is not None:
             fx.extract_data = o_e
 
+# ---- the yearly consensus for the ratio grid: which fiscal year a figure is for comes from its period end
+from composite.equity import earnings as E  # noqa: E402
+
+
+def yr(period, end, mean, n=10, basis="nongaap", **kw):
+    return {"period": period, "end_date": end, "mean": mean, "low": mean - 1, "high": mean + 1, "number_of_analysts": n, "currency": "USD", "methodology": basis, "default_methodology": "nongaap", **kw}
+
+
+raw = {"eps": [yr("0q", "2026-12-31", 1.0), yr("0y", "2027-09-30", 9.4, 40), yr("+1y", "2028-09-30", 10.6, 2)], "rev": [{"period": "0y", "mean": 500e9, "number_of_analysts": 35, "currency": "USD"}, {"period": "+1y", "mean": 550e9, "number_of_analysts": 34, "currency": "USD"}]}
+got = E.annual_estimates(raw, "2026-09-26")
+check([(r["years_ahead"], r["end"], r["eps"], r["eps_n"], r["revenue"], r["revenue_n"]) for r in got["rows"]] == [(1, "2027-09-30", 9.4, 40, 500e9, 35), (2, "2028-09-30", 10.6, 2, 550e9, 34)] and
+      (got["basis"], got["eps_currency"], got["revenue_currency"]) == ("Non-GAAP", "USD", "USD"), f"Apple's 52-week year against Yahoo's month end ({got})")
+check([(r["years_ahead"], r["end"]) for r in E.annual_estimates(raw, "2027-09-25")["rows"]] == [(1, "2028-09-30")], "a year already reported is no estimate: next year's stays next year's")
+check([r["years_ahead"] for r in E.annual_estimates(raw, "2025-09-27")["rows"]] == [2, 3], "statements a year behind: the nearest estimate is two years ahead of them, and says so")
+check(E.annual_estimates(raw, "2026-06-30")["rows"] == [] and E.annual_estimates({"eps": [yr("0y", None, 1.0)], "rev": raw["rev"]}, "2026-09-26")["rows"] == [], "another year end, or none given: not guessed")
+two = E.annual_estimates({"eps": [yr("0y", "2027-09-30", 9.4, basis="gaap"), yr("+1y", "2028-09-30", 10.6, currency="EUR")], "rev": []}, "2026-09-26")
+check([r["eps"] for r in two["rows"]] == [None, 10.6] and two["basis"] == "Non-GAAP" and two["eps_currency"] is None and two["revenue_currency"] is None, f"never two bases in one line, no currency when two are named ({two})")
+
 done("test_earnings")

@@ -1025,6 +1025,37 @@ def _nasdaq_consensus(sym):
     return out
 
 
+def estimates_raw(sym):
+    """C._est_raw for a card that needs only the yearly consensus: the other parts of Yahoo's answer may fail without a word there."""
+    from ..core.cache import Partial, _collect
+    got = _collect(lambda: C._est_raw(sym))
+    return got.value if isinstance(got, Partial) else got
+
+
+YEAR_OFF = 20                       # days a fiscal year end may lie from the same day a year later (52-53 week years, Yahoo's month ends)
+
+
+def annual_estimates(raw, last_fy):
+    """Yahoo's consensus for the fiscal years after the one that ended on `last_fy`, from an answer of estimates_raw:
+    {"rows": [{"years_ahead", "end", "eps", "eps_low", "eps_high", "eps_n", "revenue", "revenue_n"}], "basis", "eps_currency", "revenue_currency"}, nearest first.
+    Which year an estimate is for is read from the period end Yahoo gives, never from its place in the list: a year already
+    reported, one without an end or one that ends on another day of the year is left out. All EPS on one accounting basis."""
+    eps, rev = ({str(r.get("period")): r for r in raw.get(k) or [] if str(r.get("period")) in ("0y", "+1y")} for k in ("eps", "rev"))
+    pick = _pick_basis(list(eps.values()))
+    rows = []
+    for key in ("0y", "+1y"):
+        e, r = eps.get(key) or {}, rev.get(key) or {}
+        end = _iso_date(e.get("end_date"))
+        ahead = (dt.date.fromisoformat(end) - dt.date.fromisoformat(last_fy)).days if end else 0
+        n = round(ahead / 365.25)
+        if n < 1 or abs(ahead - n * 365.25) > YEAR_OFF:
+            continue
+        f = _yahoo_basis_figures(e).get(pick) or {}
+        rows.append({"years_ahead": n, "end": end, "eps": f.get("mean"), "eps_low": f.get("low"), "eps_high": f.get("high"), "eps_n": f.get("n"),
+                     "revenue": C._f(r.get("mean")), "revenue_n": _count(r.get("number_of_analysts"))})
+    return {"rows": rows, "basis": _BASIS_LABEL.get(pick), "eps_currency": _named_ccy(eps.values()) or None, "revenue_currency": _named_ccy(rev.values()) or None}
+
+
 def consensus(symbol="AAPL", source="yahoo", basis=None, **_):
     """Consensus by period. Yahoo Finance (default, any listing): this and next quarter and fiscal year, EPS and revenue,
     and how the EPS consensus has moved, all on one accounting basis (GAAP or Non-GAAP: `basis`, default Yahoo's headline
