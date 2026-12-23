@@ -1,7 +1,7 @@
 """Which listed company stands behind a federal award recipient, only when it can be shown.
 
 A match needs all three, else the ticker stays blank and the card says what was missing:
-1. the owner: the ultimate parent named on the recipient's newest contract record. The recipient's profile page keeps former owners
+1. the owner: the ultimate parent its newest contract records agree on (spending.owner). The recipient's profile page keeps former owners
    (it gives Sikorsky, sold to Lockheed Martin in 2015, to RTX), so it is not used for this.
 2. the name: that parent's legal name equals the name of exactly one company in the SEC's ticker list. Only the way a name is written may
    differ: capitals, punctuation, "The", and the legal form at its end (Inc, Corp, Co, ...). A shorter, longer or similar name is no match.
@@ -21,7 +21,7 @@ FORMS = {"INC", "INCORPORATED", "CORP", "CORPORATION", "CO", "COMPANY", "LTD", "
 LATER = "Not looked up yet: asked again within a minute."
 KEEP = 30 * 86400                                    # owners and head offices change rarely
 SRC_SEC = C.src("SEC EDGAR", "names, tickers and business addresses of listed companies", "https://www.sec.gov/files/company_tickers.json")
-RULE = ("Listed company: the owner named on the recipient's newest contract, shown only when its legal name is that of one company in the SEC's ticker list and both give "
+RULE = ("Listed company: the owner the recipient's newest contracts agree on, shown only when its legal name is that of one company in the SEC's ticker list and both give "
         "the same head-office city or ZIP code.")
 
 
@@ -116,37 +116,43 @@ def match(parent_name, parent_id=None):
             seen = True
             place = same_place(loc, sec["address"])
             if place:
-                return {"ticker": ticker, "company": title, "why": f"Its newest contract names {parent_name} as owner: the legal name of {title} at the SEC, with the same head office, {place}."}
+                return {"ticker": ticker, "company": title, "why": f"Its newest contracts name {parent_name} as owner: the legal name of {title} at the SEC, with the same head office, {place}."}
         return {"ticker": None, "company": None, "why": f"Its owner, {parent_name}, has the legal name of {title} ({ticker}), but " + (
             "USAspending and the SEC give different head offices: not shown as a match." if seen else "USAspending gives no address to confirm it: not shown as a match.")}
-    return C.cached_disk(f"gov_listed_{cik}_{re.sub(r'[^0-9a-zA-Z-]', '', str(parent_id or 'x'))[:40]}", lambda v: KEEP if v.get("ticker") else 3 * 86400, load)
+    return C.cached_disk(f"gov_match_{cik}_{re.sub(r'[^0-9a-zA-Z-]', '', str(parent_id or 'x'))[:40]}", lambda v: KEEP if v.get("ticker") else 3 * 86400, load)
 
 
 # ---------------------------------------------------------------- many recipients at once
-_pool = C.cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="gov-listed")
+_pool = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-listed")
 _running: dict = {}
 _lock = threading.Lock()
 
 
-def behind(recipient_id, award_id=None):
+def owner_ttl(who):
+    """An owner changes rarely; that none was found can be a record not finished yet."""
+    return KEEP if who.get("name") else 6 * 3600
+
+
+def behind(recipient_id):
     """The match of one recipient; {ticker, company, why, parent, parent_id}."""
     from composite.gov import spending as S
-    who = C.cached_disk(f"gov_owner_{re.sub(r'[^0-9a-zA-Z-]', '', str(recipient_id))[:40]}", KEEP, lambda: S.owner(recipient_id, award_id) or {})
+    who = C.cached_disk(f"gov_parent_{re.sub(r'[^0-9a-zA-Z-]', '', str(recipient_id))[:40]}", owner_ttl, lambda: S.owner(recipient_id))
     if not who.get("name"):
-        return {"ticker": None, "company": None, "why": "No contract record names its owner.", "parent": None, "parent_id": None}
+        why = f"Its newest contracts name different owners: {', '.join(who['names'][:4])}." if who.get("names") else "None of its newest contracts names its owner."
+        return {"ticker": None, "company": None, "why": why, "parent": None, "parent_id": None}
     return {**match(who["name"], who["id"]), "parent": who["name"], "parent_id": who["id"]}
 
 
-def behind_many(pairs, seconds=20):
-    """{recipient id: match} for [(recipient id, award id or None)]. What is not known after `seconds` goes on in the background: the
+def behind_many(ids, seconds=20):
+    """{recipient id: match}. What is not known after `seconds` goes on in the background: the
     answer says how many are still being looked up, and the next one has them."""
     jobs = {}
     with _lock:
-        for rid, award in dict(pairs).items():
+        for rid in dict.fromkeys(ids):
             if rid:
                 job = _running.get(rid)
                 if job is None or job.done():
-                    job = _running[rid] = _pool.submit(behind, rid, award)
+                    job = _running[rid] = _pool.submit(behind, rid)
                 jobs[rid] = job
         for rid in [r for r, j in _running.items() if j.done() and r not in jobs]:
             _running.pop(rid)

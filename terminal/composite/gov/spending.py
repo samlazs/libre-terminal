@@ -165,25 +165,34 @@ def award(award_id):
     return C.cache(("usaspending", path), ANSWER_TTL, load)
 
 
-def owner(recipient_id, award_id=None):
-    """{name, id} of the ultimate parent on the recipient's newest contract; None when no contract names one. The search lists an award
-    some days before its own page exists: such an award is passed over for the next newest."""
-    def of(aid):
+OWNER_AGREE, OWNER_READ = 3, 7                       # so many newest contracts must name one owner; else more than half of so many
+
+
+def owner(recipient_id):
+    """{name, id} of the ultimate parent the recipient's newest contracts agree on; {names: [...]} when they do not, {} when none names one.
+    One record is not enough: some keep a former owner, and one of Raytheon's named an Australian unit of the same group."""
+    got = post("search/spending_by_transaction/", {
+        "filters": filters("contracts", dt.date(2007, 10, 1), _today(), recipient_id=asked_recipient(recipient_id)), "fields": ["Award ID", "Action Date"],
+        "sort": "Action Date", "order": "desc", "limit": 100, "page": 1})
+    newest = [x for x in dict.fromkeys(r.get("generated_internal_id") for r in got.get("results") or []) if x]
+    seen = []                                        # (legal name, name, id), newest contract first
+    for aid in newest[:OWNER_READ + 5]:              # the search lists an award some days before its own page exists: passed over
         try:
             who = award(aid).get("recipient") or {}
         except C.CompositeError as e:
             if getattr(e, "kind", None) == "input":
-                return None
+                continue
             raise
-        return {"name": clean_title(who.get("parent_recipient_name")), "id": who.get("parent_recipient_hash")} if clean_title(who.get("parent_recipient_name")) else None
-    first = of(award_id) if award_id else None
-    if first:
-        return first
-    got = post("search/spending_by_transaction/", {
-        "filters": filters("contracts", dt.date(2007, 10, 1), _today(), recipient_id=asked_recipient(recipient_id)), "fields": ["Award ID", "Action Date"],
-        "sort": "Action Date", "order": "desc", "limit": 50, "page": 1})
-    newest = [x for x in dict.fromkeys(r.get("generated_internal_id") for r in got.get("results") or []) if x and x != award_id]
-    return next((who for who in map(of, newest[:8]) if who), None)
+        name = clean_title(who.get("parent_recipient_name"))
+        if name:
+            seen.append((L.legal_name(name), name, who.get("parent_recipient_hash")))
+        if len(seen) >= OWNER_READ or len(seen) == OWNER_AGREE and len({s[0] for s in seen}) == 1:
+            break
+    if not seen:
+        return {}
+    names = [s[0] for s in seen]
+    first = next((s for s in seen if names.count(s[0]) * 2 > len(names)), None)
+    return {"name": first[1], "id": next((s[2] for s in seen if s[0] == first[0] and s[2]), None)} if first else {"names": list(dict.fromkeys(s[1] for s in seen))}
 
 
 def tidy(name):
@@ -251,7 +260,7 @@ def spending_new(kind="new", days="30", agency="", industry="", **_):
     notes += ["The kind 'New grants' has no industry: that picker is not used here."] if kind == "grants" and industry else []
     if kind != "grants":
         fill = _ceilings(rows) if kind == "new" else None
-        behind = L.behind_many([(r["recipient_id"], r["award_id"]) for r in rows], seconds=LOOKUP_S)
+        behind = L.behind_many([r["recipient_id"] for r in rows], seconds=LOOKUP_S)
         for r in rows:
             m = behind.get(r["recipient_id"]) or {}
             r["ticker"], r["match"] = m.get("ticker"), m.get("why") or L.LATER
@@ -353,7 +362,8 @@ def spending_recipients(q="", year="latest", kind="contracts", agency="", indust
         got = post("recipient/", {"keyword": query, "award_type": kind, "sort": "amount", "order": "desc", "limit": 50, "page": 1})
         rows = [{"recipient": tidy(r.get("name")), "level": "Owner, with units" if r.get("recipient_level") == "P" else "One unit", "recent": C.num(r.get("amount")), "recipient_id": r.get("id")}
                 for r in got.get("results") or [] if r.get("name") and r.get("id")]
-        out = {"results": rows, "sources": [SRC], "currency": "USD", "convention": f"Recipients named like '{query}', by {kind} obligated in the last 12 months. 'Owner, with units' adds up the records that name it as owner.",
+        out = {"results": rows, "sources": [SRC], "currency": "USD", "convention": f"Recipients named like '{query}', by {kind} obligated in the last 12 months. 'Owner, with units' adds up the records that name it as owner."
+               + (" The agency and industry picked are not used in a search by name." if str(agency or "").strip() or str(industry or "").strip() else ""),
                "empty": f"No recipient is named like '{query}'. Try one word of the name."}
         return dict(out, as_of=updated()) if rows else dict(out, as_of_na=out["empty"])
     industry = industry if kind == "contracts" else ""
@@ -369,7 +379,7 @@ def spending_recipients(q="", year="latest", kind="contracts", agency="", indust
             r["previous"] = r["change"] = None
     notes = defense_note(end, agency) if kind == "contracts" else []
     if kind == "contracts":
-        behind = L.behind_many([(r["recipient_id"], None) for r in rows[:LISTED_UNITS]], seconds=LOOKUP_S)
+        behind = L.behind_many([r["recipient_id"] for r in rows[:LISTED_UNITS]], seconds=LOOKUP_S)
         for i, r in enumerate(rows):
             m = behind.get(r["recipient_id"]) or {}
             r["ticker"], r["match"] = m.get("ticker"), m.get("why") or (L.LATER if i < LISTED_UNITS and r["recipient_id"] else f"Looked up for the first {LISTED_UNITS} only: open the recipient.")
@@ -389,7 +399,7 @@ def spending_listed(year="latest", agency="", industry="", **_):
     got = _together(now=lambda: _category("recipient", filters("contracts", start, end, agency, industry)), old=lambda: _category("recipient", filters("contracts", *old, agency, industry)))
     units = [r for r in got["now"] if r.get("recipient_id")][:LISTED_UNITS]
     then = {r.get("recipient_id"): C.num(r.get("amount")) for r in got["old"]}
-    behind = L.behind_many([(r["recipient_id"], None) for r in units], seconds=15)
+    behind = L.behind_many([r["recipient_id"] for r in units], seconds=15)
     groups = {}
     for r in units:                                  # largest first, so the first unit is the one a click opens
         m = behind.get(r["recipient_id"])
@@ -411,10 +421,14 @@ def spending_listed(year="latest", agency="", industry="", **_):
     rows = sorted(groups.values(), key=lambda r: r["amount"], reverse=True)
     for r in rows:
         r.pop("_ids", None)
-    out = {"results": rows, "sources": [SRC, L.SRC_SEC], "currency": "USD", "notes": defense_note(end, agency) + [L.RULE],
+    loose = [f"{tidy(r.get('name'))} ({money(C.num(r.get('amount')))})" for r in units if behind.get(r["recipient_id"]) and not behind[r["recipient_id"]]["ticker"]][:4]
+    waiting = sum(r["recipient_id"] not in behind for r in units)
+    notes = defense_note(end, agency) + ([f"The largest recipients not tied to a listed company, some of them owned by one: {', '.join(loose)}. Open one to read why."] if loose else []) + [L.RULE]
+    out = {"results": rows, "sources": [SRC, L.SRC_SEC], "currency": "USD", "notes": notes,
            "convention": f"Contracts obligated in {said} to the units of each company that are among the {len(units)} largest recipients, and to the same units a year earlier. At least: smaller units, and units "
                          f"whose owner is not certain, are not counted.{_said_filter(agency, industry)}",
-           "empty": f"None of the {len(units)} largest contract recipients of {said}{_where(agency, industry)} could be tied to a listed company with certainty."}
+           "empty": f"The owners of {waiting} of the {len(units)} largest recipients are still being looked up; this card asks again within a minute." if waiting else
+           f"None of the {len(units)} largest contract recipients of {said}{_where(agency, industry)} could be tied to a listed company with certainty."}
     return dict(out, as_of=updated()) if rows else dict(out, as_of_na=out["empty"])
 
 
@@ -465,7 +479,7 @@ def spending_recipient_company(recipient_id="", **_):
     if not m["ticker"]:
         return {"results": [], "sources": [SRC, L.SRC_SEC], "empty": m["why"], "as_of_na": m["why"]}
     return {"results": [{"ticker": m["ticker"], "company": m["company"], "parent": m["parent"], "match": m["why"], "recipient_id": m["parent_id"]}], "sources": [SRC, L.SRC_SEC],
-            "convention": "Click the ticker: the company's own dashboard. Click the owner: its own page here.", "as_of_na": "The owner on its newest contract, not dated data."}
+            "convention": "Click the ticker: the company's own dashboard. Click the owner: its own page here.", "as_of_na": "The owner on its newest contracts, not dated data."}
 
 
 def spending_recipient_history(recipient_id="", **_):
@@ -480,11 +494,14 @@ def spending_recipient_history(recipient_id="", **_):
     said = "Obligated in each fiscal year (October to September)."
     if rid.endswith("P"):
         # an owner's own yearly totals follow whoever each record named as owner (RTX: $0.01 billion in 2025), so its units of today are added up
-        units = [r["recipient_id"] for r in _category("recipient", filters("contracts", *span("latest")[:2], recipient_id=rid), OWNER_UNITS) if r.get("recipient_id")]
+        def units(kind):
+            return [r["recipient_id"] for r in _category("recipient", filters(kind, *span("latest")[:2], recipient_id=rid), OWNER_UNITS) if r.get("recipient_id")]
+        of = _together(contracts=lambda: units("contracts"), grants=lambda: units("grants"))
         with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
-            each = list(ex.map(lambda u: years("contracts", u), units))
-        got = {"contracts": {y: sum(e.get(y) or 0 for e in each) for y in {y for e in each for y in e}}, "grants": {}}
-        said = f"Contracts obligated in each fiscal year (October to September) to the {len(units)} largest units it owns now, whoever owned them then." if len(units) > 1 else said
+            each = {kind: list(ex.map(lambda u, k=kind: years(k, u), of[kind])) for kind in KINDS}
+        got = {kind: {y: sum(e.get(y) or 0 for e in each[kind]) for y in {y for e in each[kind] for y in e}} for kind in KINDS}
+        if max(len(v) for v in of.values()) > 1:
+            said = f"Obligated in each fiscal year (October to September) to the units it owns now, at most the {OWNER_UNITS} largest, whoever owned them then: that can be more than the owner's own total beside it, which counts only records naming this owner."
     else:
         got = _together(contracts=lambda: years("contracts", rid), grants=lambda: years("grants", rid))
     traces = []

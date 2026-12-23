@@ -48,11 +48,12 @@ AWARD = {rid: f"CONT_AWD_X{i}_9700" for i, rid in enumerate(OWNERS)}
 PLACES = {OWNER: ("TROY", "MI"), uid(9, "P"): ("HAWTHORNE", "CA")}
 NAMES = {A: "ACME YARD", B: "ACME TOOLS", BAKERY: "BAKERY", SPACE: "SPACE CO", OWNER: "ACME CORP"}
 asked = []
+CONTRACTS = {}                                       # recipient: the ids of its contracts, newest first; "<owner's recipient>@n" is one naming that owner
 
 
 def award_page(url):
     aid = url.rstrip("/").rsplit("/", 1)[1]
-    rid = next((r for r, a in AWARD.items() if a == aid), None)
+    rid = next((r for r, a in AWARD.items() if a == aid), None) or next((r for r in OWNERS if aid.startswith("CONT_AWD_" + r[:8])), None)
     if rid is None:
         return "http404"
     name, owner = OWNERS[rid]
@@ -93,6 +94,8 @@ def fake_post(path, body):
     if path == "search/spending_by_transaction/":
         if "recipient_id" in f:                      # the newest contracts of one unit: the first has no page yet
             rid = f["recipient_id"]
+            if rid in CONTRACTS:
+                return {"results": [{"generated_internal_id": a} for a in CONTRACTS[rid]]}
             return {"results": [{"generated_internal_id": "CONT_AWD_NOPAGE_9700"}, {"generated_internal_id": AWARD[rid]}] if rid in AWARD else []}
         row = {"Award ID": "X", "Recipient Name": "ACME YARD", "Action Date": "2026-12-10", "Transaction Amount": 9e6, "naics_code": "336611", "naics_description": "SHIP BUILDING", "recipient_id": A, "generated_internal_id": AWARD[A]}
         return {"results": [dict(row, Mod="0", **{"Transaction Amount": 50e6}), dict(row, Mod="P00001")]}
@@ -104,7 +107,7 @@ def fake_post(path, body):
         return {"results": [{"name": "Department of Defense", "code": "336611", "amount": 90.0 if year == 2026 else 60.0}, {"name": "Department of Energy", "code": "541330", "amount": 30.0}][:2 if year == 2026 else 1]}
     if path == "search/spending_over_time/":
         if "02" in f["award_type_codes"]:
-            return {"results": []}
+            return {"results": [{"time_period": {"fiscal_year": "2026"}, "aggregated_amount": 7.0}] if f.get("recipient_id") == B else []}
         one = {B: {"2025": 10.0, "2026": 30.0}, A: {"2025": 40.0, "2026": 60.0}, None: {"2026" if year == 2026 else "2025": 120.0}}[f.get("recipient_id")]
         return {"results": [{"time_period": {"fiscal_year": y}, "aggregated_amount": v} for y, v in one.items() if f["time_period"][0]["start_date"] == "2011-10-01" or int(y) == year]}
     if path == "transactions/":
@@ -169,12 +172,42 @@ check("zebra" in run("spending_recipients", q="zebra")["empty"], "a name nobody 
 out = run("spending_listed")
 check([(r["ticker"], r["units"], r["amount"], r["previous"], round(r["change"], 6), r["recipient_id"]) for r in out["results"]] == [("ACME", 2, 90.0, 50.0, 0.8, A)], f"a listed company is the sum of its units, a year earlier the same units ({out['results']})")
 check("At least" in out["convention"], "smaller units are not counted, and the card says so")
+check(any("BAKERY ($10)" in n and "not tied" in n for n in out["notes"]), f"the largest units left out are named ({out['notes']})")
+searched = run("spending_recipients", q="acme", agency="Department of Energy")
+check("The agency and industry picked are not used" in searched["convention"] and "are not used" not in found["convention"], "a search by name says it looks past the pickers")
+keep_wait = L.behind_many
+L.behind_many = lambda ids, seconds=20: {}
+slow = run("spending_listed")
+L.behind_many = keep_wait
+check(slow["results"] == [] and "still being looked up" in slow["empty"] and "could be tied" not in slow["empty"], f"nothing found yet is not 'nothing there' ({slow['empty']})")
+
+# the owner is the one the newest contracts agree on: one record can name a former or a foreign one
+of = lambda rid, n: f"CONT_AWD_{rid[:8]}_{n}"  # noqa: E731
+for contracts, want, why in (
+        ([of(BAKERY, 0), of(A, 1), of(A, 2), of(A, 3), of(A, 4)], "ACME CORP", "one odd record among the newest does not decide"),
+        ([of(A, 1), of(A, 2), of(A, 3), of(BAKERY, 4), of(BAKERY, 5), of(BAKERY, 6), of(BAKERY, 7)], "ACME CORP", "three newest that agree decide: a former owner stands on the older ones"),
+        ([of(BAKERY, 1), of(A, 2), of(BAKERY, 3), of(A, 4)], None, "two against two is no owner"),
+        ([of(A, 1)], "ACME CORP", "a unit with one contract has that one's owner"),
+        (["CONT_AWD_NOPAGE_1", "CONT_AWD_NOPAGE_2"], None, "no readable contract, no owner")):
+    CONTRACTS[A] = contracts
+    got = run("spending_recipient_company", recipient_id=A)
+    check((got["results"][0]["parent"] if got["results"] else None) == want, f"{why} ({got['results'] or got['empty']})")
+    if len(contracts) == 4:
+        check("name different owners: BAKERS LLC, ACME CORP" in got["empty"], f"and the card names them ({got['empty']})")
+CONTRACTS.clear()
+CONTRACTS[A] = [of(A, 1), of(A, 2), of(A, 3)]
+AWARD[A], keep = of(BAKERY, 9), AWARD[A]             # money added to an old contract, from the time of another owner
+check([r["ticker"] for r in run("spending_new", kind="added")["results"]] == ["ACME"], "the contract in the row does not decide who owns the unit today")
+AWARD[A] = keep
+CONTRACTS.clear()
+check(L.owner_ttl({"name": "X"}) > 20 * 86400 and L.owner_ttl({}) <= 86400, "an owner is kept for weeks, 'none found' is asked again the same day")
 
 # ---------------------------------------------------------------- one recipient, one award
 out = run("spending_recipient", recipient_id=A)
 check("| Contracts, fiscal 2026 | $60 |" in out["content"] and "| Contracts, fiscal 2025 | $40 |" in out["content"] and "Department of Defense: $90" in out["content"], "a unit: this year, the year before, its agencies")
 hist = run("spending_recipient_history", recipient_id=OWNER)
-check([t["name"] for t in hist["data"]] == ["Contracts"] and [v * 1e9 for v in hist["data"][0]["y"]] == [50.0, 90.0] and "2 largest units it owns now" in hist["convention"], "an owner's years are those of its units of today")
+check([t["name"] for t in hist["data"]] == ["Contracts", "Grants"] and [v * 1e9 for v in hist["data"][0]["y"]] == [50.0, 90.0] and "units it owns now, at most the 10 largest" in hist["convention"], "an owner's years are those of its units of today")
+check([(x, round(v * 1e9, 6)) for x, v in zip(hist["data"][1]["x"], hist["data"][1]["y"])] == [("2026", 7.0)], "its grants too: a state lives on them")
 one = run("spending_recipient_company", recipient_id=A)["results"]
 check([(r["ticker"], r["parent"], r["recipient_id"]) for r in one] == [("ACME", "ACME CORP", OWNER)], "the listed company behind a unit, and its owner")
 none = run("spending_recipient_company", recipient_id=SPACE)

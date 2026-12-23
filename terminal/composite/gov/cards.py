@@ -165,7 +165,7 @@ def spending(_w, _p, _col):
         _w("x_spending_recipient_company", "The listed company behind it", "The company with a ticker that owns this recipient, only when that is certain, and how it was matched.",
            "table", "/x/spending_recipient_company", [recipient_param], sub, both, w=26, h=6, refetch=3600000,
            cols=[_col("ticker", "Ticker", "text", "Click: open it in the Company dashboard.", pinned="left", **TICKER), _col("company", "Company", "text", "Click: open it in the Company dashboard.", **TICKER),
-                 _col("parent", "Owner on its newest contract", "text", "Click: open the owner.", **RECIPIENT), _col("match", "How it was matched", "text", money.L.RULE),
+                 _col("parent", "Owner on its newest contracts", "text", "Click: open the owner.", **RECIPIENT), _col("match", "How it was matched", "text", money.L.RULE),
                  hidden("recipient_id", "Recipient ID")]),
         _w("x_spending_recipient_history", "Its contracts and grants by year", "What was obligated to the recipient in each fiscal year since 2012.", "chart", "/x/spending_recipient_history", [recipient_param],
            sub, usa, w=26, h=18, refetch=3600000),
