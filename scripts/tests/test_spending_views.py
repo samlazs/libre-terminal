@@ -201,6 +201,13 @@ check([r["ticker"] for r in run("spending_new", kind="added")["results"]] == ["A
 AWARD[A] = keep
 CONTRACTS.clear()
 import threading, time  # noqa: E401, E402
+gate, S.LOOKUP_S, real_total = threading.Event(), 1, S._total
+S._total = lambda *a, **k: gate.wait(20) and 0
+late = run("spending_listed")
+S._total, S.LOOKUP_S = real_total, 8
+gate.set()
+check([(r["ticker"], r["amount"], r["previous"], r["change"]) for r in late["results"]] == [("ACME", 90.0, None, None)] and late["status"] == "partial" and any("the year before of 1 compan" in n for n in late["notes"]),
+      f"a slow year before leaves its column blank and says so, the card does not wait for it ({late['results']})")
 gate, keep_owner = threading.Event(), S.owner
 run("spending_recipient_company", recipient_id=A)    # A's owner is on disk now
 C._cache.clear()

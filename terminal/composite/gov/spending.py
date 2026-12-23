@@ -412,15 +412,16 @@ def spending_listed(year="latest", agency="", industry="", **_):
     def one(rid):
         return then[rid] if rid in then else _total("contracts", *old, agency, industry, recipient_id=rid)
     jobs = {rid: _pool.submit(one, rid) for g in groups.values() for rid in g["_ids"]}
+    by, missing = time.monotonic() + LOOKUP_S, 0
     for g in groups.values():
         try:
-            g["previous"] = sum(jobs[rid].result() or 0 for rid in g.pop("_ids")) or None
-        except C.CompositeError as e:
-            g["previous"] = C.partial_from(e, f"the year before of {g['company']}")
+            g["previous"] = sum(jobs[rid].result(timeout=max(0.0, by - time.monotonic())) or 0 for rid in g.pop("_ids")) or None
+        except (C.cf.TimeoutError, C.CompositeError):             # a sum without one unit would look like growth: blank
+            g["previous"], missing = None, missing + 1
         g["change"] = g["amount"] / g["previous"] - 1 if g["previous"] and g["previous"] > 0 else None
+    if missing:
+        C.note_partial([f"the year before of {missing} compan{'ies' if missing > 1 else 'y'}"])
     rows = sorted(groups.values(), key=lambda r: r["amount"], reverse=True)
-    for r in rows:
-        r.pop("_ids", None)
     loose = [f"{tidy(r.get('name'))} ({money(C.num(r.get('amount')))})" for r in units if behind.get(r["recipient_id"]) and not behind[r["recipient_id"]]["ticker"]][:4]
     waiting = sum(r["recipient_id"] not in behind for r in units)
     notes = defense_note(end, agency) + ([f"The largest recipients not tied to a listed company, some of them owned by one: {', '.join(loose)}. Open one to read why."] if loose else []) + [L.RULE]
