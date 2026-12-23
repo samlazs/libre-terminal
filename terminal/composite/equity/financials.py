@@ -281,7 +281,7 @@ def yahoo_currencies(sym):
                     if x and _ISO_CCY.match(str(x.get("currencyCode") or "")):
                         got[str(x.get("asOfDate"))[:10]] = x["currencyCode"]
         return got | ({"": got[max(got)]} if got else {})
-    return C.cached_disk(C.disk_name("yccy_", sym), 86400, run)
+    return C.cached_disk(C.disk_name("yccy_", sym), lambda got: 86400 if got else 900, run)
 
 
 def _get(sym, statement, provider, period, limit):
@@ -294,7 +294,10 @@ def _get(sym, statement, provider, period, limit):
     rows.sort(key=lambda r: r["period_ending"], reverse=True)
     extra = j.get("extra") or {}
     if provider == "yfinance" and rows:
-        named = yahoo_currencies(sym)
+        named, err = _attempt(yahoo_currencies, sym)
+        if err is not None:
+            C.partial_from(err, "the currency of Yahoo Finance's statements")
+            named = {}
         for r in rows:
             r["reported_currency"] = named.get(r["period_ending"]) or named.get("")
         kept = [r for r in rows if r["reported_currency"] == rows[0]["reported_currency"]]
@@ -448,6 +451,8 @@ def _set_of(sym, provider):
         raise C.CompositeError(f"{label} gives the statements of {sym} on different accounting standards.", kind="not_covered")
     ccy = str(annual["income"][0].get("reported_currency") or "").upper()
     if not _ISO_CCY.match(ccy):
+        if provider == "yfinance":
+            yahoo_currencies(sym)               # when that is what failed, the failure: ask again later
         raise C.CompositeError(f"{label} does not name the reporting currency of {sym}.", kind="not_covered")
 
     def same(rows):                     # a year reported in another currency is no part of the series

@@ -128,11 +128,31 @@ check(out["columns"][i]["figures_to"] == "2025-06-30" and near(row(out, "ps")[i]
 
 # a business sold in 2026: the twelve months to September 2025 had revenue of 190 and not 95 when 2025 ended
 told = facts() | {"revenue": [("2025-09-30", 190 * M, dt.date(2025, 11, 4)), ("2026-09-30", 115 * M, dt.date(2026, 11, 4))], "operating_income": [("2025-09-30", 30 * M, dt.date(2025, 11, 4))], "da": []}
-out, _ = run("SPUN", us(), figures=told)
+
+
+def told_by(quarter, before=(40.0, 40.0)):
+    """`told` with the quarter to September 2025 as filed that November (the grid now says 25), and the same quarter of 2024 as first filed and as filed again beside it."""
+    rows = [("2025-09-30", quarter, "2025-11-04"), ("2024-09-30", before[0], "2024-11-04"), ("2024-09-30", before[1], "2025-11-04")]
+    return told | {"_annual": told["_annual"] | {"revenue": [{"span": "quarter", "end": e, "begin": "", "value": v * M, "filed": f, "form": "10-Q"} for e, v, f in rows]}}
+
+
+sold = told_by(50.0)
+out, _ = run("SPUN", us(), figures=sold)
 check(near(row(out, "ps")[1], 500 / 190) and near(row(out, "ev_sales")[1], 530 / 190) and row(out, "ev_ebitda")[1] is None and row(out, "fcf_yield")[1] is None and near(row(out, "pe")[1], 500 / 19) and near(row(out, "ps")[0], 600 / 115),
       f"market value of the day over the revenue known that day; no depreciation first filed: blank ({row(out, 'ps')})")
-check(any("2025-09-30 was stated again later" in n for n in out["notes"]) and not any("stated again" in n for n in run("USCO", us(), figures=told | {"revenue": [("2025-09-30", 190 * M, dt.date(2025, 11, 4)), ("2026-09-30", 150 * M, dt.date(2026, 11, 4))]})[0]["notes"]),
+check(any("2025-09-30 was stated again later" in n for n in out["notes"]) and not any("stated again" in n for n in run("USCO", us(), figures=sold | {"revenue": [("2025-09-30", 190 * M, dt.date(2025, 11, 4)), ("2026-09-30", 150 * M, dt.date(2026, 11, 4))]})[0]["notes"]),
       "said; a tag that is not the grid's revenue today tells nothing about the past")
+
+# sold in the summer of 2025: the quarter to September is filed without it, the three before with it. 95 + 65 is the revenue of no company: the grid's 95 is
+after = {**told_by(25.0, (40.0, 20.0)), "revenue": [("2025-09-30", 160 * M, dt.date(2025, 11, 4)), ("2026-09-30", 115 * M, dt.date(2026, 11, 4))]}
+out, _ = run("PAST", us(), figures=after)
+check(near(row(out, "ps")[1], 500 / 95) and row(out, "fcf_yield")[1] is not None and not any("without a business sold" in n or "sold in or near" in n for n in out["notes"]), f"the day after a sale: the company as it is now ({row(out, 'ps')})")
+# one business sold in the twelve months (the quarter of the year before was stated again), another after them: neither footing holds, and only the P/E stays
+out, _ = run("TWICE", us(), figures=told_by(50.0, (60.0, 40.0)))
+check(row(out, "ps")[1] is None and row(out, "ev_ebitda")[1] is None and near(row(out, "pe")[1], 500 / 19) and any("sold in or near them" in n for n in out["notes"]), f"blank, said ({row(out, 'ps')})")
+
+out, _ = run("LEFT", us(), figures=sold, splits=[("2025-10-02", 1.1)])
+check(row(out, "ps")[1] is None and any("sold in or near them" in n for n in out["notes"]), "spun off after the quarter and before the day of the price: the quarter filed has it, the price has not")
 
 # the filings give a share count from 2026 on only
 short = facts()
@@ -267,6 +287,23 @@ with patch.object(C, "cached_disk", lambda name, ttl, fn: fn()), patch.object(C,
 check([(r["period_ending"], r["reported_currency"]) for r in rows] == [("2025-12-31", "USD")] and extra["other_currency"] == ["2024-12-31"], f"a year in pesos is no part of a series in dollars ({rows}, {extra})")
 with patch.object(C, "cached_disk", lambda name, ttl, fn: fn()), patch.object(C, "fetch", lambda url, **k: {"timeseries": {"result": []}}):
     check(F.yahoo_currencies("NONE") == {}, "no currency named: none guessed")
+    try:
+        V._yahoo_pack("NONE", "USD")
+        got = None
+    except C.CompositeError as e:
+        got = e
+    check(got is not None and got.kind == "not_covered" and "does not name the currency" in str(got), f"bands: no rate of one taken for granted ({got})")
+said = []
+with patch.object(F, "yahoo_currencies", side_effect=C.CompositeError("slow", kind="timeout")), patch.object(C, "api_full", lambda *a, **k: {"results": [{"period_ending": "2025-12-31", "total_revenue": 5.0}]}), \
+        patch.object(C, "partial_from", lambda e, what: said.append((C.kind_of(e), what))):
+    rows, _ = F._get("SLOW", "income", "yfinance", "annual", 5)
+    check(len(rows) == 1 and rows[0]["reported_currency"] is None and said == [("timeout", "the currency of Yahoo Finance's statements")], f"the statement stays, without a currency, and it is said ({rows}, {said})")
+    try:
+        F._set_of("SLOW", "yfinance")
+        got = None
+    except C.CompositeError as e:
+        got = e
+    check(got is not None and got.kind == "timeout", f"no ratio over amounts of an unknown currency, asked again later ({got})")
 
 for p in ({"currency": "CHF"}, {"period": "monthly"}, {"source": "bloomberg"}):
     refused("ratios", {"symbol": "AAPL", **p}, "input")

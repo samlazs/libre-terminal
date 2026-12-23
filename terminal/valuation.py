@@ -535,6 +535,8 @@ def _yahoo_pack(sym, px_ccy, prof=None, last_px=None):
     from composite.equity.financials import yahoo_currencies    # imported late: composite imports this module
     named = yahoo_currencies(sym)
     fin_ccy = named.get("")
+    if not fin_ccy:
+        raise C.CompositeError(f"Yahoo Finance does not name the currency of the statements of {sym}, so no multiple is computed.", kind="not_covered")
     rate, conv = 1.0, ""
     if fin_ccy and px_ccy and fin_ccy != px_ccy:
         r = C._usd_rates({fin_ccy, px_ccy})
