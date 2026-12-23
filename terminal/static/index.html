@@ -28,8 +28,8 @@
     <header id="topbar">
       <button id="btn-expand" class="icon-btn hidden" title="Show sidebar">»</button>
       <div id="ws-switch" class="ws-switch" role="tablist" aria-label="Workspace mode">
-        <button id="btn-ws-human" class="ws-tab on" type="button" role="tab" aria-selected="true" title="Human Workspace: standard terminal dashboards">Human Workspace</button>
-        <button id="btn-ws-ai" class="ws-tab" type="button" role="tab" aria-selected="false" title="Agent Workspace: full-screen research desks">Agent Workspace</button>
+        <button id="btn-ws-human" class="ws-tab on" type="button" role="tab" aria-selected="true" title="Human Workspace: standard terminal dashboards">Human<span class="tb-lbl"> Workspace</span></button>
+        <button id="btn-ws-ai" class="ws-tab" type="button" role="tab" aria-selected="false" title="Agent Workspace: full-screen research desks">Agent<span class="tb-lbl"> Workspace</span></button>
       </div>
       <span class="tb-sep" aria-hidden="true"></span>
       <button type="button" class="btn hidden" id="session-back"></button>
@@ -38,9 +38,9 @@
       <div class="spacer"></div>
       <input id="goto" type="search" placeholder="Ticker, company, data…  / or Ctrl+G" autocomplete="off" spellcheck="false" title="Type a ticker or a company name (AAPL, toyota, 7203.T, SHEL.L) to open it, or the name of a dashboard, tab or dataset (cpi, sofr, options) to jump there. Mnemonics work too: &lt;TICKER&gt; &lt;CODE&gt; (NVDA FA, AAPL ERN) or a standalone code (WIRP). Press / or Ctrl+G from anywhere.">
       <button id="btn-add" class="btn primary" title="Add a widget (Ctrl+K)">+ Widget</button>
-      <button id="btn-refresh" class="btn" title="Reload every widget on this tab">Refresh</button>
-      <button id="btn-restart" class="btn" title="Restart the data services and clear cached errors if charts or data stop responding">Restart</button>
-      <button id="btn-stop" class="btn" title="Stop Libre Terminal: the data services and this page. Start it again from the Start menu, the Desktop icon or Start.cmd">Stop</button>
+      <button id="btn-refresh" class="btn" title="Reload every widget on this tab" aria-label="Refresh"><span class="tb-ico" aria-hidden="true">↻</span><span class="tb-lbl">Refresh</span></button>
+      <button id="btn-restart" class="btn tb-extra" title="Restart the data services and clear cached errors if charts or data stop responding">Restart</button>
+      <button id="btn-stop" class="btn tb-extra" title="Stop Libre Terminal: the data services and this page. Start it again from the Start menu, the Desktop icon or Start.cmd">Stop</button>
       <button id="btn-more" class="btn" title="Dashboard actions">⋯</button>
       <button id="btn-chat" class="btn" title="Libre Chat (experimental)" aria-expanded="false"><span class="chat-ico-wrap" aria-hidden="true"><svg class="chat-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.75 2.75h10.5a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7.25L4.25 13.5v-2.25h-1.5a1 1 0 0 1-1-1v-6.5a1 1 0 0 1 1-1z"/></svg><span id="chat-live" class="chat-live hidden"></span></span><span class="chat-btn-label">Chat</span><span id="chat-badge" class="chat-badge hidden"></span></button>
       <button id="btn-ai" class="btn" title="AI Chat drawer (Ctrl+Shift+A)" aria-expanded="false"><span class="ai-ico-wrap" aria-hidden="true"><svg class="chat-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 2l1.6 3.9L13.5 7.5l-3.9 1.6L8 13l-1.6-3.9L2.5 7.5l3.9-1.6z"/></svg><span id="ai-live" class="ai-live hidden"></span></span><span class="chat-btn-label">AI Chat</span></button>

@@ -1637,7 +1637,9 @@
   function paintBack() {
     var b = $("session-back"), last = returns[returns.length - 1];
     b.classList.toggle("hidden", !last);
-    b.title = b.textContent = last ? "← Back to " + last.label : "";
+    b.textContent = "";
+    b.title = last ? "← Back to " + last.label : "";
+    if (last) b.append("←", el("span", { class: "tb-lbl" }, " Back to"), " " + last.label);
     b.onclick = function () {
       var frame;
       while ((frame = returns.pop())) {
@@ -1906,43 +1908,49 @@
     else T.openSecurity(pair + "=X");
   };
   function paintJumps(box) {
+    // links in a row where the bar has room, one "Open in" menu where it does not (.tb-l)
+    var holder = el("div", { class: "jumps" }), menu = el("button", { class: "btn jump jump-menu", type: "button" }, "Open in ▾"), items = [];
+    menu.addEventListener("click", function () { T.menu(menu, items); });
+    function addJump(label, fn, title) {
+      items.push({ label: label, onClick: fn });
+      holder.insertBefore(el("button", { class: "btn jump", type: "button", title: title || "Open " + label, onclick: fn }, label + " ↗"), menu);
+    }
     if (S.cur && /^(d:macro-country|d:rates)$/.test(S.cur.id)) {
       var group = S.cur.groups.find(function (g) { return g.name === "Country"; });
       var country = group && group.value, currency = T.policyCurrency(country);
       var pair = T.fxPair(currency);
-      function link(label, fn) { box.appendChild(el("button", { class: "btn jump", type: "button", onclick: fn }, label + " ↗")); }
-      if (country && S.cur.id === "d:macro-country") link("Rates", function () {
+      holder.appendChild(menu);
+      if (country && S.cur.id === "d:macro-country") addJump("Rates", function () {
         openDashboard("d:rates", "by-country", false, { Country: country });
       });
-      if (currency && S.tabId === "by-country") link("Policy · " + (currency === "EUR" ? "ECB" : currency === "USD" ? "Fed (EFFR)" : currency), function () {
+      if (currency && S.tabId === "by-country") addJump("Policy · " + (currency === "EUR" ? "ECB" : currency === "USD" ? "Fed (EFFR)" : currency), function () {
         openDashboard("d:rates", "policy-expectations");
         S.cards.forEach(function (c) {
           if (c.def && /^x_policy_path(_table)?$/.test(c.def.widgetId)) c.setParamValue("currency", currency);
         });
       });
-      if (pair && S.tabId === "by-country") link("FX · " + pair, function () { T.openFxPair(pair); });
+      if (pair && S.tabId === "by-country") addJump("FX · " + pair, function () { T.openFxPair(pair); });
+      if (items.length) box.appendChild(holder);
       return;
     }
     if (!S.cur || S.cur.id !== "d:eq-company") return;
     var g = S.cur.groups.filter(function (x) { return x.paramName === "symbol"; })[0];
     var sym = g && typeof g.value === "string" ? g.value.trim().toUpperCase() : "";
     if (!sym) return;
-    var holder = el("div", { class: "jumps", title: "Open this company elsewhere" });
     box.appendChild(holder);
     function draw(j) {
-      if (!holder.isConnected) return;
-      holder.textContent = "";
-      ((j && j.results) || []).forEach(function (l) {
-        var b = el("button", { class: "btn jump", type: "button", title: "Open " + l.label + " for " + (l.value || sym) }, l.label + " ↗");
-        b.addEventListener("click", function () {
+      if (!holder.isConnected || !j || !(j.results || []).length) return;
+      menu.title = "Open this company elsewhere";
+      holder.appendChild(menu);
+      j.results.forEach(function (l) {
+        addJump(l.label, function () {
           var context = groupRef(g);
           if (l.group === "Symbol" && j.listing && j.listing.symbol === sym) {
             context = T.entities.resolve("symbol", sym, { venue: context && context.venue || j.listing.exchange,
               currency: context && context.currency || j.listing.currency, name: j.name });
           }
           jumpTo(l.group === "Symbol" ? Object.assign({}, l, { entity: context }) : l);
-        });
-        holder.appendChild(b);
+        }, "Open " + l.label + " for " + (l.value || sym));
       });
     }
     if (!jumpCache[sym]) jumpCache[sym] = T.request("/x/company_links?symbol=" + encodeURIComponent(sym), { timeout: 20000 }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
@@ -2397,6 +2405,12 @@
         .then(function (ok) { if (ok) download("-private.json", T.privateBackup()); });
     } });
     items.push({ label: "Restore private backup (JSON)…", onClick: function () { importLayouts(true); } });
+    // a narrow bar leaves out Restart and Stop: they are here then (the demo page has neither)
+    if ($("btn-stop") && !$("btn-stop").offsetParent) {
+      items.push("sep");
+      items.push({ label: "Restart the data services", onClick: restartServices });
+      items.push({ label: "Stop Libre Terminal…", onClick: stopTerminal });
+    }
     T.menu($("btn-more"), items);
   }
   // ---------- layout import ----------
@@ -3227,11 +3241,28 @@
   }
   T.stopTerminal = stopTerminal;
 
+  /** The top bar drops labels by its own width, not the window's: the sidebar and a docked chat take room from it too. */
+  function fitTopbar() {
+    var bar = $("topbar");
+    if (!bar || !window.ResizeObserver) return;
+    function fit() {
+      var w = bar.clientWidth;
+      if (!w) return;
+      bar.classList.toggle("tb-l", w < 1880);
+      bar.classList.toggle("tb-m", w < 1580);
+      bar.classList.toggle("tb-s", w < 1080);
+    }
+    new ResizeObserver(fit).observe(bar);
+    fit();
+    T.fitTopbar = fit;
+  }
+
   async function boot() {
     S.grid = T.grid($("canvas"), $("canvas-wrap"), { onChange: function () { touch(); checkAll(); } });
     var lazy = T.debounce(checkAll, 80);
     $("canvas-wrap").addEventListener("scroll", lazy, { passive: true });
     window.addEventListener("resize", lazy);
+    fitTopbar();
     $("btn-add").addEventListener("click", function () { openLibrary(); });
     $("btn-refresh").addEventListener("click", function () { S.cards.forEach(function (c) { c.refresh(true); }); T.toast("Reloading " + S.cards.length + " widgets"); });
     var rstBtn = $("btn-restart");

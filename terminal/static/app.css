@@ -71,8 +71,24 @@ a:hover { text-decoration: underline; }
 /* ---------- top ---------- */
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #topbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--surface-1); border-bottom: 1px solid var(--hair); min-height: 46px; }
-.dash-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 34vw; }
-.groups { display: flex; align-items: center; gap: 10px; margin-left: 12px; flex-wrap: wrap; }
+.dash-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 72px; max-width: 420px; }
+.dash-title .crumb { font-weight: 400; }
+.groups { display: flex; align-items: center; gap: 8px; margin-left: 4px; flex: none; }
+.groups:empty { display: none; }
+#topbar > .btn { flex: none; }
+/* widths of the bar itself (fitTopbar): l = links in one menu; m = short labels, Restart and Stop in the ... menu; s = two rows */
+.tb-ico { display: none; }
+.tb-m .tb-lbl, .tb-m .tb-extra, .tb-m .chat-btn-label, .tb-m .dash-title .crumb { display: none; }
+.tb-m .tb-ico { display: inline; }
+.tb-m .dash-title { max-width: 230px; }
+#topbar.tb-m { gap: 6px; padding: 7px 10px; }
+#topbar.tb-m > .btn { padding: 4px 8px; }
+#topbar.tb-m #session-back { max-width: 130px; flex: 0 1 auto; }
+#topbar.tb-m #goto { width: 240px; }
+#topbar.tb-s { flex-wrap: wrap; row-gap: 6px; }
+#topbar.tb-s .spacer { flex: 0 0 0; }
+#topbar.tb-s #goto { flex: 1 1 130px; width: auto; min-width: 110px; }
+#topbar.tb-s .groups { order: 10; flex: 1 1 100%; margin-left: 0; flex-wrap: wrap; row-gap: 6px; }
 .group { display: flex; align-items: center; gap: 6px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 2px 4px 2px 8px; }
 .group label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
 .group input { width: 110px; border: none; background: transparent; font-weight: 600; font-family: var(--mono); padding: 4px; }
@@ -360,9 +376,7 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .le-foot { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--hair); }
 @media (max-width: 900px) {
   #topbar { flex-wrap: wrap; row-gap: 6px; }
-  .dash-title { max-width: 26vw; }
-  .dash-title .crumb { display: none; }
-  .groups { margin-left: 4px; }
+
   #goto { order: 10; flex: 1 1 100%; max-width: none; width: auto; }
 }
 .w.flash { outline: 2px solid var(--accent); outline-offset: 1px; transition: outline-color .4s; }
@@ -485,7 +499,9 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 /* Company jump buttons (HANDOFF P3-4) */
 .jumps { display: flex; gap: 4px; align-items: center; }
 .btn.jump { padding: 3px 8px; font-size: 12px; }
-#session-back { border-radius: 999px; max-width: 18vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.btn.jump-menu, .tb-l .jumps .btn.jump { display: none; }
+.tb-l .jumps .btn.jump-menu { display: inline-block; }
+#session-back { border-radius: 999px; max-width: 220px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .stmt-views { display: inline-flex; gap: 4px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--hair); }
 .stmt-bar .chip[disabled] { opacity: .45; cursor: not-allowed; }
 
@@ -766,16 +782,7 @@ body.ai-drawer-open .w-ai-tag.on { color: var(--accent); background: color-mix(i
 body.ai-drawer-open .w.ai-tagged { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent); border-color: color-mix(in srgb, var(--accent) 65%, var(--border)); }
 body.ai-picking #canvas .w { cursor: pointer; }
 body.ai-picking #canvas .w:hover { outline: 1px dashed var(--accent); outline-offset: -1px; }
-body.ai-drawer-open #topbar { gap: 5px; padding: 7px 10px; }
-body.ai-drawer-open #goto { width: 200px; min-width: 110px; }
-body.ai-drawer-open .dash-title { max-width: 18vw; }
-body.ai-drawer-open #topbar .btn { padding: 4px 8px; }
-@media (max-width: 1400px) {
-  #topbar { gap: 5px; padding: 7px 10px; }
-  #goto { width: 210px; min-width: 120px; }
-  .dash-title { max-width: 20vw; }
-  #topbar .btn { padding: 4px 8px; }
-}
+
 .ai-drawer { position: relative; flex: none; width: 420px; min-width: 320px; max-width: 55vw; height: 100vh; display: flex; flex-direction: column; background: var(--surface-1); border-left: 1px solid var(--hair); color: var(--text); z-index: 20; }
 .ai-grip-dock { position: absolute; left: -4px; top: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 3; touch-action: none; }
 .ai-grip-dock:hover, .ai-drawer.moving .ai-grip-dock { background: linear-gradient(to right, transparent 2px, var(--accent) 3px, var(--accent) 4px, transparent 5px); }

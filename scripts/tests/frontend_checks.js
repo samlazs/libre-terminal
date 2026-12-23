@@ -5448,6 +5448,38 @@ window.__fcPromise = (async function (T) {
       "cleanup: drawer closed, saved blocks hidden elsewhere");
   })();
 
+  // the top bar fits its own width with every control reachable (2560, 1920, 1440 and 1024 px windows beside the sidebar)
+  (function () {
+    var bar = document.getElementById("topbar"), back = document.getElementById("session-back"), stop = document.getElementById("btn-stop");
+    var keepCur = T.S.cur, keepTab = T.S.tabId, keepStyle = bar.getAttribute("style"), keepBack = back.className, keepText = back.textContent;
+    T.S.state.dashboards["user:bar"] = { id: "user:bar", name: "Economy by Country and Region", description: "", source: "user", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };
+    try {
+      T.openDashboard("user:bar", null, true);
+      var groups = document.getElementById("groups");
+      groups.innerHTML = '<div class="group"><label>Symbol</label><input type="text" value="AAPL"></div><div class="jumps">' +
+        ["Options", "Filings", "Bonds", "News"].map(function (l) { return '<button class="btn jump">' + l + " ↗</button>"; }).join("") + '<button class="btn jump jump-menu">Open in ▾</button></div>';
+      back.className = "btn"; back.innerHTML = '←<span class="tb-lbl"> Back to</span> Economy by Country › Country Monitor';
+      [[2312, "", true], [1672, "tb-l", true], [1192, "tb-l tb-m", false], [776, "tb-l tb-m tb-s", false]].forEach(function (c) {
+        bar.style.cssText = "width:" + c[0] + "px;flex:none;box-sizing:border-box";
+        T.fitTopbar();
+        var title = document.getElementById("dash-title"), links = groups.querySelectorAll(".btn.jump"), right = bar.getBoundingClientRect().right + 1;
+        var out = [].filter.call(bar.querySelectorAll("button, input"), function (b) { return b.offsetParent && b.getBoundingClientRect().right > right; });
+        ok(bar.className === c[1] && bar.scrollWidth <= bar.clientWidth + 1 && !out.length && title.offsetWidth >= 72, "top bar fits " + c[0] + " px with its title (" + [bar.className, bar.scrollWidth, title.offsetWidth, out.map(function (b) { return b.id; })] + ")");
+        ok(!!links[0].offsetParent === !c[1] && !!links[4].offsetParent === !!c[1] && !!stop.offsetParent === c[2], "top bar at " + c[0] + " px: links or their menu, Stop on the bar or in the menu");
+        document.getElementById("btn-more").click();
+        var menu = document.getElementById("pop-root").textContent;
+        ok(/Stop Libre Terminal/.test(menu) === !c[2] && /Restart the data services/.test(menu) === !c[2], "the ... menu has Restart and Stop only when the bar leaves them out");
+        T.closePop();
+      });
+    } finally {
+      if (keepStyle == null) bar.removeAttribute("style"); else bar.setAttribute("style", keepStyle);
+      T.fitTopbar();
+      if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
+      delete T.S.state.dashboards["user:bar"];
+      back.className = keepBack; back.textContent = keepText;
+    }
+  })();
+
   console.log("frontend checks: " + n + " passed");
   return n;
 })(window.T);
