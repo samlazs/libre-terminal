@@ -256,4 +256,33 @@ check([r["value"] for r in run("spending_agency_choices")["results"]] == ["", "D
 labels = {r["value"]: r["label"] for r in run("spending_award_choices", recipient_id=A, award_id="CONT_AWD_X2_9700")["results"]}
 check(labels[AWARD[A]] == "$50.00 million · Build a yard · X", f"an award is named by its amount and purpose ({labels[AWARD[A]]})")
 
+# ---------------------------------------------------------------- the date of each answer: the day USAspending last took in records; an award's own last change
+STALE = {r"usaspending\.gov/api/v2/awards/last_updated": {"last_updated": "12/19/2026"}, **{k: v for k, v in ROUTES.items() if "last_updated" not in k}}
+check_as_of("spending_new", run("spending_new", routes=STALE), "2026-12-19")
+check_as_of("spending_by", run("spending_by", by="agency"), "2026-12-22")
+check_as_of("spending_by", run("spending_by", by="agency", routes=STALE), "2026-12-19")
+check_as_of("spending_recipients", run("spending_recipients"), "2026-12-22")
+check_as_of("spending_recipients", run("spending_recipients", routes=STALE), "2026-12-19")
+check_as_of("spending_listed", run("spending_listed"), "2026-12-22")
+check_as_of("spending_listed", run("spending_listed", routes=STALE), "2026-12-19")
+check_as_of("spending_recipient", run("spending_recipient", recipient_id=A), "2026-12-22")
+check_as_of("spending_recipient", run("spending_recipient", recipient_id=A, routes=STALE), "2026-12-19")
+check_as_of("spending_recipient_history", run("spending_recipient_history", recipient_id=OWNER), "2026-12-22")
+check_as_of("spending_recipient_history", run("spending_recipient_history", recipient_id=OWNER, routes=STALE), "2026-12-19")
+check_as_of("spending_recipient_awards", run("spending_recipient_awards", recipient_id=A), "2026-12-22")
+check_as_of("spending_recipient_awards", run("spending_recipient_awards", recipient_id=A, routes=STALE), "2026-12-19")
+check_as_of("spending_industry_choices", run("spending_industry_choices"), "2026-12-22")
+check_as_of("spending_industry_choices", run("spending_industry_choices", routes=STALE), "2026-12-19")
+check_as_of("spending_recipient_choices", run("spending_recipient_choices"), "2026-12-22")
+check_as_of("spending_recipient_choices", run("spending_recipient_choices", routes=STALE), "2026-12-19")
+check_as_of("spending_award_choices", run("spending_award_choices"), "2026-12-22")
+check_as_of("spending_award_choices", run("spending_award_choices", routes=STALE), "2026-12-19")
+check_as_of("spending_award", run("spending_award", award_id=AWARD[A]), "2026-12-16")
+unchanged = {**award_page("/" + AWARD[A]), "period_of_performance": {"start_date": "2026-12-15"}}
+check_as_of("spending_award", run("spending_award", award_id=AWARD[A], routes={r"usaspending\.gov/api/v2/awards/CONT_AWD_X0": unchanged, **ROUTES}), "2026-12-15", "never changed: the day it was signed")
+check_as_of("spending_award_actions", run("spending_award_actions", award_id=AWARD[A]), "2026-12-20")
+S.post = lambda path, body: {**fake_post(path, body), "results": fake_post(path, body)["results"][1:]} if path == "transactions/" else fake_post(path, body)
+check_as_of("spending_award_actions", run("spending_award_actions", award_id=AWARD[A]), "2026-12-15", "only the first signature")
+S.post = fake_post
+
 done("test_spending_views")

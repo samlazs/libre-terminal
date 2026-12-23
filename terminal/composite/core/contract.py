@@ -41,6 +41,14 @@ UNDATED = {
     "comps": "Yahoo Finance key statistics carry no date: these are Yahoo's current figures (asked again every hour).",
     "consensus": "Yahoo Finance gives its analyst consensus no date: these are its current figures.",
     "mbs_pricer": "A calculation on the pool and tranche inputs you entered, not market data.",
+    "congress_start": "The choices the pickers open on, not dated data.",
+    "congress_member_choices": "Members now in office, not dated data.",
+    "congress_committee_choices": "Committees of the sitting Congress, not dated data.",
+    "congress_committee_members": "Members now in office, not dated data.",
+    "congress_member_committees": "Seats now held, not dated data.",
+    "spending_start": "The choices the pickers open on, not dated data.",
+    "spending_agency_choices": "The agencies there are, not dated data.",
+    "spending_recipient_company": "The owner on its newest contracts, not dated data.",
 }
 # Which inputs a view taking a symbol, company or currency covers (P3-05; test_contract holds every such route to it):
 #   global: any market; offline fixtures for a U.S. input and a non-U.S. one quoted in another currency (EUR, GBp, JPY).

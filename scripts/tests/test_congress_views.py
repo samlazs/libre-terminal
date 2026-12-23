@@ -284,6 +284,39 @@ except C.CompositeError as e:
     check(e.kind in ("upstream", "timeout"), f"nothing answered is an error, not an empty week ({e})")
 check(V._cased("McCONNELL") == "McConnell" and V._cased("CORTEZ MASTO") == "Cortez Masto" and V._cased("O'ROURKE") == "O'Rourke", "names as written")
 
+# ---------------------------------------------------------------- the date of each answer
+# H.R. 9's newest action is of 2026-12-21; the file of H.R. 1 was introduced (2026-01-05) after its last action (2025-07-04), so that day is its newest
+check_as_of("congress_bill", run("congress_bill", bill_id="H.R. 9"), "2026-12-21")
+check_as_of("congress_bill", run("congress_bill", bill_id="hr1"), "2026-01-05")
+check_as_of("congress_bill_actions", run("congress_bill_actions", bill_id="H.R. 9"), "2026-12-21")
+check_as_of("congress_bill_actions", run("congress_bill_actions", bill_id="hr1"), "2026-01-05")
+check_as_of("congress_bill_people", run("congress_bill_people", bill_id="H.R. 9"), "2026-12-21")
+check_as_of("congress_bill_people", run("congress_bill_people", bill_id="hr1"), "2026-01-05")
+check_as_of("congress_bill_committees", run("congress_bill_committees", bill_id="H.R. 9"), "2026-12-21")
+check_as_of("congress_bill_committees", run("congress_bill_committees", bill_id="hr1"), "2026-01-05")
+check_as_of("congress_bill_texts", run("congress_bill_texts", bill_id="H.R. 9"), "2026-12-21")
+check_as_of("congress_bill_texts", run("congress_bill_texts", bill_id="hr1"), "2026-01-05")
+check_as_of("congress_bill_votes", run("congress_bill_votes", bill_id="H.R. 9"), "2026-12-20")
+check_as_of("congress_bill_votes", run("congress_bill_votes", bill_id="S. 5"), "2026-10-19")
+check_as_of("congress_bills", run("congress_bills", q="118-hr-7"), "2024-12-20", "a law of an earlier Congress")
+check_as_of("congress_bill_choices", run("congress_bill_choices"), "2026-12-21")
+early = {"results": [r for r in BILLS["results"] if r["latest_action_date"] <= "2026-12-20"]}
+check_as_of("congress_bill_choices", run("congress_bill_choices", routes={**ROUTES, r"/uscongress/bills\?": early}), "2026-12-20", "nothing after the 20th")
+check_as_of("congress_laws", run("congress_laws"), "2025-07-04")
+check_as_of("congress_laws", run("congress_laws", routes=whole), "2026-12-02", "a law the bills know before the list of laws does")
+check_as_of("congress_committee_papers", run("congress_committee_papers", committee="hsag00"), "2026-12-22")
+older = {"results": [{"date": "2026-12-01", "doc_type": "report", "citation": "H. Rept. 119-1", "title": "Report", "package_id": "CRPT-119hrpt1", "doc_url": "https://www.govinfo.gov/r.pdf"}]}
+check_as_of("congress_committee_papers", run("congress_committee_papers", committee="hsag00", routes={**ROUTES, r"/uscongress/committee_documents": older}), "2026-12-01")
+check_as_of("congress_schedule", run("congress_schedule"), "2026-12-23", "the House calendar as it stands today")
+check_as_of("congress_schedule", run("congress_schedule", committee="ssfi00"), "2026-12-21", "the Senate's meetings: the newest Record")
+check_as_of("congress_vote", run("congress_vote", vote_id="119-h-2-12"), "2026-12-10")
+check_as_of("congress_vote", run("congress_vote", vote_id="119-s-2-42"), "2026-10-19")
+check_as_of("congress_vote_members", run("congress_vote_members", vote_id="119-h-2-12"), "2026-12-10")
+check_as_of("congress_vote_members", run("congress_vote_members", vote_id="119-h-2-11", routes={**ROUTES, r"H119_votes": VOTES.replace(",400,", ",399,")}), "2026-11-02")
+check_as_of("congress_votes", run("congress_votes", routes={**ROUTES, r"S119_rollcalls": SENATE.replace("2026-12-20", "2026-12-18")}), "2026-12-19")
+check_as_of("congress_vote_choices", run("congress_vote_choices"), "2026-12-20")
+check_as_of("congress_vote_choices", run("congress_vote_choices", routes={**ROUTES, r"S119_rollcalls": SENATE.replace("2026-12-20", "2026-12-18")}), "2026-12-19")
+
 # ---------------------------------------------------------------- one Congress follows another: Monday 2027-01-04, the 120th sits since Sunday
 from composite.core import contract  # noqa: E402
 

@@ -19,6 +19,9 @@ ALLOWED = {
     "composite/markets/prices.py::_fetch_history": "retried symbol by symbol below; history() reports symbols still missing",
     "composite/markets/prices.py::_ohlc.run": "retried once; an empty result raises below",
     "composite/rates/curves.py::market_quotes.run": "a market yield that does not answer leaves its marker or cell empty beside the official one; the views say so when none answers",
+    "composite/gov/calendar.py::congress_schedule": "a meeting whose committee cannot be looked up stays in the list; its name only does not lead to the committee",
+    "composite/gov/votes.py::_titles": "a bill keeps its long official title when the list of short ones does not answer",
+    "news_companies.py::load": "the names checked by hand work alone meanwhile; the SEC's list is asked for again after ten minutes",
     "valuation.py::bands": "SEC figures fall back to Yahoo; the basis used is named in the answer",
 }
 # the sites the 1.0 audit found (P2-01 problem_evidence): they must stay migrated, never allow-listed
