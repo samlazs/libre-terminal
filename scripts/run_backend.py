@@ -393,6 +393,7 @@ def _is_cacheable_result(value) -> bool:
 
 
 SHORT_ANSWER_TTL = 3600
+OECD_RETRY_AFTER = 600          # after a failed or partial OECD answer the saved copy is shown this long before the next request
 
 
 def _short_oecd_answer(prov: str, params, value) -> bool:
@@ -424,6 +425,7 @@ def install_fetch_cache(applied: list):
 
     orig = Fetcher.fetch_data.__func__
     inflight: dict = {}
+    retry_at: dict = {}         # OECD only (hourly quota): query -> when it may be asked again after a failed or partial answer
 
     def path_for(key, prov):
         return BACKEND_CACHE / prov / f"{key}.pkl.gz"
@@ -474,11 +476,28 @@ def install_fetch_cache(applied: list):
                 cache_status[:] = ["hit"]
             return saved
 
+        oecd_copy = prov == "openbb_oecd" and saved is not None and time.time() - t < STALE_FOR
+
+        def saved_copy():
+            notes = STALE_NOTES.get()
+            if notes is not None:
+                notes.append(stale_message(label, t))
+            if cache_status is not None:
+                cache_status[:] = ["stale"]
+            return saved
+
+        if oecd_copy and not force and time.time() < retry_at.get(key, 0):
+            return saved_copy()
+
         async def run():
             last = None
+            retry_at.pop(key, None)
             for attempt in range(attempts):
                 try:
                     value = await orig(cls, params, credentials, **kwargs)
+                    if oecd_copy and _short_oecd_answer(prov, params, value) and not _short_oecd_answer(prov, params, saved):
+                        retry_at[key] = time.time() + OECD_RETRY_AFTER         # part of a series never replaces the whole of it
+                        return saved_copy()
                     if _is_cacheable_result(value):
                         await asyncio.to_thread(write, p, value)
                     return value
@@ -491,12 +510,9 @@ def install_fetch_cache(applied: list):
             if saved is not None and time.time() - t < STALE_FOR:
                 # the source is failing: the last good answer is better than nothing, and the card says so (HANDOFF P2):
                 # noted for this request, sent as the X-Terminal-Stale header by the guard
-                notes = STALE_NOTES.get()
-                if notes is not None:
-                    notes.append(stale_message(label, t))
-                if cache_status is not None:
-                    cache_status[:] = ["stale"]
-                return saved
+                if oecd_copy:
+                    retry_at[key] = time.time() + OECD_RETRY_AFTER
+                return saved_copy()
             if prov == "openbb_imf":
                 fallback = await asyncio.to_thread(_stale_chokepoint_fallback, cls, params, read, path_for)
                 if fallback is not None:
@@ -519,6 +535,8 @@ def install_fetch_cache(applied: list):
             try:
                 res = await asyncio.wait_for(asyncio.shield(task), timeout=bound)
             except asyncio.TimeoutError:
+                if oecd_copy:               # the fetch goes on; its answer is there for the next view
+                    return saved_copy()
                 raise OpenBBError(f"{label} is slow to answer the first request for this dataset. It keeps loading in the background and is "
                                   f"kept for later: reload this card in a minute.") from None
         if cache_status is not None and not cache_status:

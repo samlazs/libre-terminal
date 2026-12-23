@@ -918,6 +918,54 @@ with tempfile.TemporaryDirectory() as td_w8:
         check(_calls_for_two_hour_old_copy("openbb_oecd.models.a", "2025-11-01") == (1, 2), "a short OECD answer is asked again after an hour")
         check(_calls_for_two_hour_old_copy("openbb_oecd.models.b", "2010-01-01") == (1, 1), "a full OECD answer is kept half a day")
         check(_calls_for_two_hour_old_copy("openbb_oecd.models.c", "2025-11-01", None) == (1, 1), "no start date asked: nothing to call short")
+
+        # ... and never replaces a full copy; a failing or slow OECD leaves the saved copy on the card without a request per view
+        whole, part = ("2010-01-01", "2026-11-01"), ("2025-11-01", "2026-11-01")
+        seen = {"calls": 0, "mode": whole}
+
+        class _Series(Fetcher):
+            @staticmethod
+            def transform_query(params, **kwargs):
+                return dict(params)
+
+            @staticmethod
+            async def aextract_data(query, credentials=None, **kwargs):
+                seen["calls"] += 1
+                if seen["mode"] == "fail":
+                    raise RuntimeError("HTTP 429 rate limit")
+                if seen["mode"] == "slow":
+                    await asyncio.sleep(0.5)
+                return [types.SimpleNamespace(date=d) for d in (whole if seen["mode"] == "slow" else seen["mode"])]
+
+            @staticmethod
+            def transform_data(query, data, **kwargs):
+                return data
+
+        _Series.__module__, _Series.__qualname__ = "openbb_oecd.models.e", "_Series"
+
+        def _view(mode, country, old_hours=0, force=False):
+            """(first date shown, stale notes, requests sent) of one view of the series."""
+            seen["mode"], before, notes = mode, seen["calls"], []
+            for f in Path(td_w8).rglob("*.pkl.gz") if old_hours else ():
+                os.utime(f, (_time.time() - old_hours * 3600,) * 2)
+            t1, t2 = rb.STALE_NOTES.set(notes), rb.FORCE_REFRESH.set(force)
+            try:
+                rows = asyncio.run(_Series.fetch_data({"country": country, "start_date": "2010-01-01"}))
+            finally:
+                rb.FORCE_REFRESH.reset(t2); rb.STALE_NOTES.reset(t1)
+            return min(r.date for r in rows), len(notes), seen["calls"] - before
+
+        check(_view(whole, "USA") == (whole[0], 0, 1) and _view(part, "USA", 13) == (whole[0], 1, 1), "part of a series never replaces the whole of it, and the card says its copy is old")
+        check(_view(whole, "USA") == (whole[0], 1, 0), "after a partial answer the next request waits")
+        check(_view(whole, "USA", force=True) == (whole[0], 0, 1) and _view(part, "USA") == (whole[0], 0, 0), "a refresh by hand asks at once and the new copy is fresh")
+        check(_view("fail", "USA", 13) == (whole[0], 1, 1) and _view("fail", "USA") == (whole[0], 1, 0), "a failing OECD is not asked again on every view")
+        check(_view(part, "CAN") == (part[0], 0, 1) and _view("fail", "CAN", 2) == (part[0], 1, 1), "a short copy still stands in for a failing OECD")
+        policy = rb.CACHE_POLICY["openbb_oecd"]
+        rb.CACHE_POLICY["openbb_oecd"] = (policy[0], 0.1, *policy[2:])
+        try:
+            check(_view(whole, "FRA") == (whole[0], 0, 1) and _view("slow", "FRA", 13) == (whole[0], 1, 1), "a slow OECD shows the saved copy, not an error")
+        finally:
+            rb.CACHE_POLICY["openbb_oecd"] = policy
         check(_calls_for_two_hour_old_copy("openbb_imf.models.d", "2025-11-01") == (1, 1), "other sources keep their own time")
     finally:
         Fetcher.fetch_data = orig_fetch_data
