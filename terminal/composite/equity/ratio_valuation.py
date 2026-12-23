@@ -76,11 +76,19 @@ def _known(st, on, public):
     return None, {}
 
 
-def spun_off(splits, counts=()):
+def sale(st, day):
+    """Do the statements name net income or cash flow of a discontinued business within some two years of `day`?"""
+    from . import ratios as R
+    lines = [n for s in ("income", "cash") for k in ("ni_sold", "ocf_sold") for n in R.LINES[st.provider][s].get(k, ())]
+    return any(C.num(r.get(n)) and abs((F._d(r["period_ending"]) - F._d(day)).days) <= 800 for part in (st.annual, st.interim) for s in ("income", "cash") for r in part[s] for n in lines)
+
+
+def spun_off(splits, counts=(), st=None):
     """The days of spin-offs: Yahoo lists them among the splits, as the odd ratio that takes the business out of older prices (1.323, or 0.9535 with a reverse
     split on the same day). A split is a small fraction. A small step up that is none can be a share dividend too: that one comes again a
     year later (3% every spring) or raises the share count. What the counts do not tell yet is held to be a spin-off.
-    counts: rows of the share count as filed (the SEC's diluted average, or Yahoo's balance sheets)."""
+    counts: rows of the diluted share count as the SEC has them. st: Yahoo's statements, whose share counts are stated again after a share dividend and tell nothing: there
+    a step of whole percents is a spin-off only beside a discontinued business."""
     def fraction(r, below):
         return any(abs(x * q - round(x * q)) <= 2e-4 * x * q for x in (r, 1 / r) if x >= 1 for q in range(1, below))
 
@@ -90,9 +98,12 @@ def spun_off(splits, counts=()):
         after = next((v for f, e, v in rows if f >= day and e >= day), None)
         return bool(before and after) and abs(after / before - r) < abs(after / before - 1)
 
+    def given(day, r):
+        return dividend(day, r) if st is None else abs(r * 100 - round(r * 100)) < 0.05 and not sale(st, day)
+
     def yearly(day, r):
         return r < 1.15 and any(1 < x < 1.15 and F.YEAR_AGO[0] <= abs((F._d(d) - F._d(day)).days) <= F.YEAR_AGO[1] for d, x in splits)
-    return [d for d, r in splits or [] if r > 0 and not fraction(r, 5 if 1 < r < 1.5 else 6 if r > 1 else 11) and not (1 < r < 1.5 and (yearly(d, r) or dividend(d, r)))]
+    return [d for d, r in splits or [] if r > 0 and not fraction(r, 5 if 1 < r < 1.5 else 6 if r > 1 else 11) and not (abs(r * 10 - round(r * 10)) < 1e-3 and r >= 1.5) and not (1 < r < 1.5 and (yearly(d, r) or given(d, r)))]
 
 
 class Restated:
@@ -105,11 +116,11 @@ class Restated:
     TWELVE = ("roic", "asset_turnover", "inventory_turnover", "net_debt_ebitda", "interest_coverage")
     GROWTH = ("revenue_yoy", "ebit_yoy", "ocf_yoy", "fcf_yoy")
 
-    def __init__(self, sym, st, revenue, rows, silent=False, gone=()):
+    def __init__(self, sym, st, revenue, rows, silent=False, gone=(), spun=()):
         """silent: the filings did not answer, so what may mix footings is taken to. gone: spin-offs of a company on Yahoo's statements, which name no
-        filings: quarters of before one are not known to be stated again; fiscal years are."""
+        filings: quarters of before one are not known to be stated again; the fiscal year with it and the two before it are. spun: those of a filer with the SEC."""
         import valuation
-        self.silent, self.gone = silent, gone
+        self.silent, self.gone, self.spun = silent, gone, spun
         self.sym, self.st, self.told = sym, st, valuation.AsOf(revenue or [])
         self.more, self.then_ends, self.blank, self.unsure = None, [], [], []
         self.filed = {}         # {("quarter" or "annual", period end): [(day filed, revenue)]}, oldest first
@@ -203,6 +214,17 @@ class Restated:
         """Was a business spun off in the `days` to `end`? Only for Yahoo's quarters."""
         return end is not None and end not in self.st.years and any(0 <= (F._d(end) - F._d(g)).days < days for g in self.gone)
 
+    def _older(self, end, ago):
+        """Was the year `end` stated again after a spin-off and the one before it not? A 10-K gives three years."""
+        bases = {min((y for y in self.st.years if y >= g), default=None) for g in self.gone} - {None}
+        return end in self.st.years and ago is not None and any((F._d(b) - F._d(end)).days < 915 < (F._d(b) - F._d(ago)).days for b in bases)
+
+    def _parted(self, span, end, ago):
+        """Was the period first filed after a spin-off, and the one it is compared with neither filed nor given again since? So after a change of the fiscal year."""
+        now, was = (self.filed.get((span, e)) if e else None for e in (end, ago))
+        beside = self._year_on(span, ago) if ago else None
+        return bool(now and was) and any(was[-1][0] < g <= now[0][0] and (beside is None or beside < g) for g in self.spun)
+
     def blanks(self, end, ago, quarterly):
         """The ratios of a column that would mix footings, or that may."""
         if self.silent or self.gone:
@@ -210,13 +232,14 @@ class Restated:
             year = end not in self.st.years if self.silent else self._spanned(end, TWELVE_MONTHS)
             # Yahoo's last quarter is the year, perhaps stated again, less three quarters of before
             own = not filed if self.silent else year if not quarterly else end in self.st.years and any(-TWELVE_MONTHS - 45 < (F._d(end) - F._d(g)).days < TWELVE_MONTHS for g in self.gone)
-            grown = self.silent or own or self._spanned(end, TWELVE_MONTHS if quarterly else 2 * TWELVE_MONTHS)
+            grown = self.silent or own or self._spanned(end, TWELVE_MONTHS if quarterly else 2 * TWELVE_MONTHS) or self._older(end, ago)
             return {k for names, on in ((self.OWN, own), (self.GROWTH, grown), (self.TWELVE, year)) if on for k in names}
+        parted = set(self.GROWTH) if self.tells and self._parted("quarter" if quarterly else "annual", end, ago) else set()
         if not self.known:
-            return set()
+            return parted
         year = self.twelve(end)
         own, before = (self.footings("quarter", end), self.footings("quarter", ago) if ago else None) if quarterly else (year, self.twelve(ago))
-        return {k for names, on in ((self.OWN, own), (self.GROWTH, self._common([own, before])), (self.TWELVE, year)) if on == set() for k in names}
+        return {k for names, on in ((self.OWN, own), (self.GROWTH, self._common([own, before])), (self.TWELVE, year)) if on == set() for k in names} | parted
 
     def holds(self, gone, on, end):
         """Do the figures to `end`, the latest public on the day `on`, still have a business spun off on the day `gone`? They do until a filing states a
@@ -229,9 +252,11 @@ class Restated:
 
     def lighter(self, span, end):
         """Is the revenue of the grid that of a later filing, without a business the first one had? Its cash flow statement is not stated again as a
-        rule: cash flow and depreciation still have the business."""
-        if not self.known or end is None:
+        rule: cash flow and depreciation still have the business. Revenue is stated again for other reasons too: only beside a discontinued business."""
+        if end is None or not (self.known or self.silent) or not sale(self.st, end):
             return False
+        if self.silent:
+            return True
         if span == "annual" and end not in self.st.years:
             return any(self.lighter("quarter", e) for e in self.st.quarters["income"] if 0 <= (F._d(end) - F._d(e)).days < 300)
         rows, now = self.filed.get((span, end)), (self.st.year if span == "annual" else self.st.quarter)(end).get("revenue")
@@ -275,23 +300,19 @@ class Restated:
                  "operating income and depreciation filed by then, and the free cash flow yield is left blank."] if self.then_ends else []) + \
                ([f"EV multiples, P/S and free cash flow yield over the twelve months to {days(self.blank)} are left blank: some of those months were stated again, as after a business is sold or "
                  "spun off, and others not."] if self.blank else []) + \
-               (["EV multiples, P/S and free cash flow yield are left blank: SEC EDGAR did not say which periods were stated again since."] if self.unsure else [])
-
-
-def _counts(st):
-    """The share counts of Yahoo's balance sheets, as rows of spun_off()."""
-    return [{"span": "instant", "end": e, "filed": e, "value": v} for e, r in st.pool.items() if (v := C.num(r.get("ordinary_shares_number")))]
+               ([f"EV multiples, P/S and free cash flow yield at {days(self.unsure)} are left blank: SEC EDGAR did not say which periods were stated again since."] if self.unsure else [])
 
 
 def filed_again(sym, st, splits):
     """Restated of this company. It needs neither a price nor a share count, so the ratios can lean on it without them."""
     import valuation
     if st.provider != "sec":
-        return Restated(sym, st, [], [], gone=spun_off(splits, _counts(st)))
+        return Restated(sym, st, [], [], gone=spun_off(splits, st=st))
     got, err = F._attempt(valuation.sec_figures, sym, items=("revenue",))
     if err is not None:
         C.partial_from(err, "the filings that state past periods again")
-    return Restated(sym, st, (got or {}).get("revenue"), ((got or {}).get("_annual") or {}).get("revenue"), silent=err is not None and C.kind_of(err) not in ("not_covered", "input"))
+    return Restated(sym, st, (got or {}).get("revenue"), ((got or {}).get("_annual") or {}).get("revenue"), silent=err is not None and C.kind_of(err) not in ("not_covered", "input"),
+                    spun=spun_off(splits))
 
 
 def _shares(sym, st, splits, prof, price_ccy, last):
@@ -299,7 +320,7 @@ def _shares(sym, st, splits, prof, price_ccy, last):
     import valuation
 
     from . import ratios as R
-    filed = _counts(st)
+    filed = []
     if st.provider == "sec":
         try:
             got = valuation.sec_figures(sym, items=("shares", "net_income"))
@@ -354,7 +375,7 @@ def snapshots(sym, st, currency, ends, splits, prof, restated):
     public = _public(st, rows, today)
     # Yahoo's balances count from the day their statements do; the SEC's share counts carry their own dates
     shares = valuation.AsOf(pts if st.provider == "sec" else [(e, n, public(e)) for e, n, _ in pts])
-    gone, parted, unlike = spun_off(splits, counts), [], []
+    gone, parted, unlike = spun_off(splits, counts) if st.provider == "sec" else restated.gone, [], []
     cells, days = [], []
     for on in [today, *(F._d(e) for e in ends)]:
         last = _close(closes, on.isoformat())

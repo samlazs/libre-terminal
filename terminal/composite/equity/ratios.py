@@ -399,11 +399,11 @@ def column(now, before, year, bal, bal0, per=None, per0=None):
     }
 
 
-def sold(now, before, lighter=False, lighter0=False):
+def sold(now, before, lighter=False, lighter0=False, year=None, lighter12=False):
     """The ratios of a column that would set profit or cash of a business sold or spun off against revenue without it, or against a year without it.
-    lighter, lighter0: is the revenue of the period, and of the one before, a later filing's (Restated.lighter)?"""
+    lighter, lighter0: is the revenue of the period, and of the one before, a later filing's (Restated.lighter)? year, lighter12: the same of the twelve months."""
     now, before = (f | {"cash_gone": f.get("cash_gone") or (on and f.get("ocf_sold") is None), "da_gone": on and f.get("ocf_sold") is None} for f, on in ((now, lighter), (before, lighter0)))
-    return {k for k, on in (("ebitda_margin", now["da_gone"]), ("net_debt_ebitda", now["da_gone"])) if on} | {k for k, on in (("net_margin", now.get("ni_gone")), ("fcf_margin", now.get("cash_gone")), ("capex_revenue", now.get("cash_gone")),
+    return {k for k, on in (("ebitda_margin", now["da_gone"]), ("net_debt_ebitda", lighter12 and (year or {}).get("ocf_sold") is None)) if on} | {k for k, on in (("net_margin", now.get("ni_gone")), ("fcf_margin", now.get("cash_gone")), ("capex_revenue", now.get("cash_gone")),
                             ("ocf_yoy", now.get("cash_gone") or before.get("cash_gone")), ("fcf_yoy", now.get("cash_gone") or before.get("cash_gone"))) if on}
 
 
@@ -526,7 +526,7 @@ def _grid(sym, period, source, ask):
     parts, whole = [], []
     for i, c in enumerate(cols):
         mixed, span = set(), "quarter" if c["quarterly"] else "annual"
-        for keys, said in ((restated.blanks(c["end"], c["ago"], c["quarterly"]), parts), (sold(c["now"], c["before"], restated.lighter(span, c["end"]), restated.lighter(span, c["ago"])), whole)):
+        for keys, said in ((restated.blanks(c["end"], c["ago"], c["quarterly"]), parts), (sold(c["now"], c["before"], restated.lighter(span, c["end"]), restated.lighter(span, c["ago"]), c["year"], restated.lighter("annual", c["end"])), whole)):
             keys = {k for k in keys - mixed if c["cells"].get(k) is not None}
             if keys:
                 said.append(c["label"])
