@@ -36,6 +36,7 @@ NM = "NM"
 ANNUAL_COLUMNS, QUARTER_COLUMNS = 5, 8
 MAX_TAX = 0.35
 SAME = 0.05                         # two statements that give one line may differ by this much
+SOLD = 0.01                         # of revenue: net income or cash flow of a business sold or spun off beyond it, and margins and growth would mix two companies
 EPS_OFF = 0.10                      # reported EPS against net income / shares: beyond it the EPS is on other shares
 SHARE_STEP = math.log(1.35)         # most the share count may move in a period besides a split
 LONG_ONLY = "The balance sheets name no short-term debt: debt is the long-term debt they give."
@@ -50,10 +51,10 @@ LINES = {
     "sec": {
         "income": {"revenue": ("total_revenue",), "gross": ("total_gross_profit",), "cogs": ("total_cost_of_revenue",), "ebit": ("total_operating_income",),
                    "pretax": ("total_pretax_income",), "tax": ("income_tax_expense",), "interest": ("total_interest_expense",), "all_income": ("net_income",),
-                   "minority": ("net_income_to_noncontrolling_interest",), "ni_common": ("net_income_to_common",), "eps": ("diluted_eps",),
+                   "ni_kept": ("net_income_continuing",), "minority": ("net_income_to_noncontrolling_interest",), "ni_common": ("net_income_to_common",), "eps": ("diluted_eps",),
                    "shares": ("weighted_ave_diluted_shares_os",), "da_income": ("depreciation_and_amortization",), "nii": ("net_interest_income",),
                    "nonint_income": ("total_noninterest_income",), "nonint_expense": ("total_noninterest_expense",), "provision": ("provision_for_credit_losses",)},
-        "cash": {"ocf": ("net_cash_from_operating_activities",), "capex_signed": ("purchase_of_plant_property_and_equipment",), "da_cash": ("depreciation_and_amortization",)},
+        "cash": {"ocf": ("net_cash_from_operating_activities",), "ocf_kept": ("net_cash_from_continuing_operating_activities",), "ocf_sold": ("net_cash_from_discontinued_operating_activities",), "capex_signed": ("purchase_of_plant_property_and_equipment",), "da_cash": ("depreciation_and_amortization",)},
         "balance": {"assets": ("total_assets",), "current_assets": ("total_current_assets",), "current_liabilities": ("total_current_liabilities",), "inventory": ("net_inventory",),
                     "cash": ("cash_and_equivalents",), "equity": ("total_equity",), "common_equity": ("total_common_equity",), "minority_equity": ("noncontrolling_interests",),
                     "all_equity": ("total_equity_and_noncontrolling_interests",), "redeemable": ("temporary_equity",), "long_debt": ("long_term_debt",),
@@ -61,10 +62,10 @@ LINES = {
     },
     "yfinance": {
         "income": {"revenue": ("total_revenue",), "gross": ("gross_profit",), "cogs": ("cost_of_revenue",), "ebit": ("total_operating_income_as_reported", "operating_income"),
-                   "pretax": ("total_pre_tax_income",), "tax": ("tax_provision",), "interest": ("interest_expense", "interest_expense_non_operating"), "ni": ("net_income",),
+                   "pretax": ("total_pre_tax_income",), "tax": ("tax_provision",), "interest": ("interest_expense", "interest_expense_non_operating"), "ni": ("net_income",), "ni_sold": ("net_income_discontinuous_operations",),
                    "ni_common": ("net_income_attributable_to_common_shareholders",), "eps": ("diluted_earnings_per_share",), "shares": ("weighted_average_diluted_shares_outstanding",),
                    "da_income": ("reconciled_depreciation",), "operating_revenue": ("operating_revenue",), "nii": ("net_interest_income",)},
-        "cash": {"ocf": ("operating_cash_flow",), "capex_signed": ("capital_expenditure",), "da_cash": ("depreciation_and_amortization", "depreciation_amortization_depletion")},
+        "cash": {"ocf": ("operating_cash_flow",), "ocf_sold": ("cash_from_discontinued_operating_activities",), "capex_signed": ("capital_expenditure",), "da_cash": ("depreciation_and_amortization", "depreciation_amortization_depletion")},
         "balance": {"assets": ("total_assets",), "current_assets": ("total_current_assets",), "current_liabilities": ("current_liabilities",), "inventory": ("inventories",),
                     "cash": ("cash_and_cash_equivalents",), "equity": ("total_common_equity", "common_stock_equity"), "common_equity": ("common_stock_equity",), "minority_equity": ("minority_interest",),
                     "all_equity": ("total_equity_non_controlling_interests",), "redeemable": ("preferred_securities_outside_stock_equity",), "long_debt": ("long_term_debt",),
@@ -154,6 +155,14 @@ def flows(provider, income, cash):
     if provider == "sec":           # the filing's bottom line is with minority interests; ni_minority_unknown is settled with the balance
         f["ni"] = None if f["all_income"] is None else f["all_income"] - (f["minority"] or 0.0)
         f["ni_minority_unknown"] = f["minority"] is None
+        if f["ni_common"] is not None and f["ni"] is not None and abs(f["ni_common"]) < 1e3 < 1e-3 * abs(f["ni"]):
+            f["ni_common"] = None   # an amount per share on the line of the total
+        # what is left out of the continuing amount: the discontinued line can come from a later filing than the total
+        f["ni_sold"], cash_sold = (None if None in (f[a], f[b]) else f[a] - f[b] for a, b in (("all_income", "ni_kept"), ("ocf", "ocf_kept")))
+        f["ocf_sold"] = None if f["ocf_sold"] is None else cash_sold
+    # is a business that revenue leaves out in net income, and in the cash flow? Cash flows that do not tell the two apart have what net income has
+    f["ni_gone"] = bool(f["revenue"] and f["ni_sold"]) and abs(f["ni_sold"]) > SOLD * abs(f["revenue"])
+    f["cash_gone"] = f["ni_gone"] if f["ocf_sold"] is None else bool(f["revenue"]) and abs(f["ocf_sold"]) > SOLD * abs(f["revenue"])
     a, b = f["da_income"], f["da_cash"]
     f["da"] = b if a is None else a if b is None else b if abs(a - b) <= SAME * max(abs(a), abs(b)) else None      # they disagree: neither
     f["ebitda"] = add(f["ebit"], f["da"])
@@ -386,6 +395,12 @@ def column(now, before, year, bal, bal0, per=None, per0=None):
     }
 
 
+def sold(now, before):
+    """The ratios of a column that would set profit or cash of a business sold or spun off against revenue without it, or against a year without it."""
+    return {k for k, on in (("net_margin", now.get("ni_gone")), ("fcf_margin", now.get("cash_gone")), ("capex_revenue", now.get("cash_gone")),
+                            ("ocf_yoy", now.get("cash_gone") or before.get("cash_gone")), ("fcf_yoy", now.get("cash_gone") or before.get("cash_gone"))) if on}
+
+
 def columns(st, period):
     """[{"key", "label", "end", "now", "before", "year", "bal", "bal0"}], latest first."""
     newest = max(st.years[0], max((r["period_ending"] for r in st.interim["income"]), default=""))
@@ -498,16 +513,23 @@ def _grid(sym, period, source, ask):
     got, st, cols, notes = engine(sym, period, source, kind)
     if cols[0]["key"] != "LTM":     # the latest twelve months are the fiscal year; the first column carries the multiples of today
         cols = [dict(cols[0], key="LTM", label=f"LTM to {cols[0]['end']}", cells=cols[0]["cells"] if period == "annual" else dict.fromkeys(cols[0]["cells"]))] + cols
-    worth, why = _worth(sym, st, got["currency"], cols)
+    restated = ratio_valuation.filed_again(sym, st)
+    worth, why = _worth(sym, st, got["currency"], cols, restated)
     why = why or worth["why"]
-    parts = []
+    parts, whole = [], []
     for i, c in enumerate(cols):
-        mixed = {k for k in worth["restated"].blanks(c["end"], c["ago"], c["quarterly"]) if c["cells"].get(k) is not None} if worth else set()
-        if mixed:
-            parts.append(c["label"])
+        mixed = set()
+        for keys, said in ((restated.blanks(c["end"], c["ago"], c["quarterly"]), parts), (sold(c["now"], c["before"]), whole)):
+            keys = {k for k in keys - mixed if c["cells"].get(k) is not None}
+            if keys:
+                said.append(c["label"])
+                mixed |= keys
         c["cells"] = {**(worth["cells"][i] if worth else dict.fromkeys(ratio_valuation.MEASURES)), **{k: None if k in mixed else v for k, v in c["cells"].items()}}
     if parts:
         notes.append(f"The filings stated some past periods again, as after a business is sold or spun off, and others not: growth, margins and returns that would mix the two are left blank ({', '.join(parts)}).")
+    if whole:
+        notes.append("Net income or cash flow includes a business sold or spun off that revenue leaves out, there or a year before: its margins and the growth of cash flows are left blank "
+                     f"({', '.join(whole)}).")
     keys, blank = rules.layout(kind, METRICS, {k: [c["cells"][k] for c in cols] for k in METRICS})
     blank = [k for k in blank if not why or k not in ratio_valuation.MEASURES]
     if blank:
@@ -546,11 +568,11 @@ def _ahead(sym, st, currency, worth, ask, hidden):
     return ratio_valuation.forward(sym, earnings.annual_estimates(raw, st.years[0]), worth, currency, hidden)
 
 
-def _worth(sym, st, currency, cols):
+def _worth(sym, st, currency, cols, restated):
     """(ratio_valuation.snapshots of these columns, None), or (None, why) when a price, a share count or a rate is missing: the ratios stay."""
     import valuation                # imported late: valuation.py imports composite
     try:
-        return ratio_valuation.snapshots(sym, st, currency, [c["end"] for c in cols[1:]], _splits(sym), valuation._profile(sym)), None
+        return ratio_valuation.snapshots(sym, st, currency, [c["end"] for c in cols[1:]], _splits(sym), valuation._profile(sym), restated), None
     except C.CompositeError as e:
         C.partial_from(e, "valuation multiples")
         return None, str(e).rstrip(".")

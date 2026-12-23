@@ -45,6 +45,19 @@ sec_income = {"total_revenue": 100.0, "total_operating_income": 20.0, "depreciat
               "diluted_eps": 0.95, "weighted_ave_diluted_shares_os": 10.0, "total_pretax_income": 16.0, "income_tax_expense": 4.0}
 f = R.flows("sec", sec_income, {"net_cash_from_operating_activities": 30.0, "purchase_of_plant_property_and_equipment": -8.0, "depreciation_and_amortization": 5.1})
 check(f["ni"] == 10.0 and f["ebitda"] == 25.1 and f["fcf"] == 22.0 and f["capex"] == 8.0 and f["nopat"] == 15.0 and f["eps"] == 0.95, f"net income without the minority's part, capital expenditure an outflow ({f})")
+# a business sold: the part of profit and cash that revenue of 100 leaves out. 3 of net income, 4 of cash flow; a filing that does not split its cash flows; a line of another filing
+sale = {"total_revenue": 100.0, "net_income": 12.0, "net_income_continuing": 9.0, "net_income_discontinued": 3.0}
+cash = {"net_cash_from_operating_activities": 30.0, "net_cash_from_continuing_operating_activities": 26.0, "net_cash_from_discontinued_operating_activities": 4.0}
+same = {"net_cash_from_operating_activities": 30.0, "net_cash_from_continuing_operating_activities": 30.0}
+gone = [tuple(R.flows("sec", a, b)[k] for k in ("ni_gone", "cash_gone")) for a, b in ((sale, cash), (sale, same), (sale, same | {"net_cash_from_discontinued_operating_activities": 0.0}), ({**sale, "net_income": 9.0}, cash),
+        ({**sale, "net_income": 9.9}, same), ({"total_revenue": 100.0, "net_income": 12.0}, same), (sale | {"total_revenue": None}, cash))]
+check(gone == [(True, True), (True, True), (True, False), (False, True), (False, False), (False, False), (False, False)], f"{gone}")
+gone = [tuple(R.flows("yfinance", {"total_revenue": 100.0, "net_income": 12.0, "net_income_discontinuous_operations": a}, {"operating_cash_flow": 30.0, "cash_from_discontinued_operating_activities": b})[k] for k in ("ni_gone", "cash_gone"))
+        for a, b in ((3.0, 4.0), (-3.0, None), (0.5, 0.5), (None, None))]
+check(gone == [(True, True), (True, True), (False, False), (False, False)], f"Yahoo's lines ({gone})")
+check(R.sold({"ni_gone": True, "cash_gone": True}, {}) == {"net_margin", "fcf_margin", "capex_revenue", "ocf_yoy", "fcf_yoy"} and R.sold({}, {"ni_gone": True, "cash_gone": True}) == {"ocf_yoy", "fcf_yoy"} and R.sold({}, {}) == set(), "margins of the period, growth from it and to it")
+f = R.flows("sec", {"total_revenue": 15655e6, "net_income": 1769e6, "net_income_to_common": 2.37}, {})
+check(f["ni_common"] is None and R.flows("sec", {"net_income": 1769e6, "net_income_to_common": 1759e6}, {})["ni_common"] == 1759e6, "2.37 dollars a share on the line of the total is not 2.37 dollars of net income")
 f = R.flows("sec", sec_income, {"net_cash_from_operating_activities": 30.0, "depreciation_and_amortization": 9.0})
 check(f["fcf"] is None and f["capex"] is None and f["da"] is None and f["ebitda"] is None, "no capital expenditure named: no free cash flow; two unlike depreciations: neither")
 check(R.flows("sec", {}, {"net_cash_from_operating_activities": 30.0, "purchase_of_plant_property_and_equipment": 8.0})["fcf"] is None, "an outflow with the wrong sign is not guessed at")
@@ -163,6 +176,8 @@ def run(sym, data, period="annual", source="auto", splits=(), whole=None, fails=
     def sec_rows(_sym, tags, instant=False, **kw):
         if isinstance(whole, Exception):
             raise whole
+        if kw.get("point_in_time"):
+            return []               # the revenue of every filing: test_ratio_valuation
         check(kw.get("strict") is True, "a request that failed is not taken for an empty answer")
         return [{"end": d, "value": v, "span": "instant"} for d, v in by_tag.get(tags[0], {}).items()]
     C.reset_runtime_caches()
