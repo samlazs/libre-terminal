@@ -11,6 +11,8 @@ Microsoft split its depreciation line anew in 2026: nine months to March 2025 we
   (32,681 + 12,271 - 12,338) would hold health care in one part and not in the others."""
 
 import datetime as dt
+import json
+import re
 from unittest.mock import patch
 
 from _common import check, done
@@ -210,6 +212,14 @@ brk = [("Total assets", 1000.0), ("Payable for purchases of Treasury Bills", 205
 check(L.debt_on_face(brk) == (170.0, False), "a line given for the group is not added again from its parts (Berkshire)")
 
 # ---------------------------------------------------------------- what trim() keeps of the SEC's company facts
+# a page saved to disk comes back from JSON after a restart: the same page as when it was read
+one = book(("10-K", "2026-02-24", "2025-01-01", "2025-12-31", dict(revs=5700), None, {}))
+one.cik = 1
+with patch.object(L, "_paced", lambda url: PAGE), patch.object(C, "cached_disk", lambda _n, _t, run: json.loads(json.dumps(run()))), patch.object(L, "PAGES", {"any": re.compile("")}):
+    again = L.Filed.page(one, one.own["2025-12-31"], "any")
+check(again["columns"] == sheet["columns"] and all(isinstance(c, tuple) for c in again["columns"]) and again["rows"] == sheet["rows"], f"columns are keys: {again['columns']}")
+
+
 def fact(v, end, start=None, accn="1", form="10-K", filed="2026-02-02"):
     return {"val": v, "end": end, "accn": accn, "form": form, "filed": filed} | ({"start": start} if start else {})
 

@@ -585,9 +585,10 @@ class Filed:
         except C.CompositeError as e:
             C.partial_from(e, "a statement of a filing as filed (SEC EDGAR)")
             return {}
-        if got:
-            self.at[(kind, r.yearly)] = got["n"]
-        return got
+        if not got:
+            return {}
+        self.at[(kind, r.yearly)] = got["n"]
+        return got | {"columns": [c and tuple(c) for c in got["columns"]]}      # keys further on: the saved copy has lists
 
     def _spanned(self, r, months, day):
         return next((s for s in r.spans(day) if s[0] and abs((_gap(day, s[0]) + 1) / 30.44 - months) < 0.75), None)
