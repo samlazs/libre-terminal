@@ -1,0 +1,203 @@
+"""A session missing from Yahoo's daily bars (terminal/day_close.py, its place in run_backend.py and in the shared price history).
+
+The answers are Yahoo's own of 2026-12-23, when it had no bar for 2026-12-22 (fixtures/yahoo). The official closes of 2026-12-22 used here
+come from Nasdaq's price history: NVDA 134.93, SPY 728.70, STX 588.95 (Yahoo's quote says 588.19: less the dividend of 0.76)."""
+
+import copy
+import datetime as dt
+import json
+import pathlib
+import sys
+from unittest.mock import patch
+
+from _common import TMP_LOCAL, check, done
+from _fixtures import fixture
+
+import composite as C
+import day_close as D
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import run_backend as rb  # noqa: E402
+
+FIX = fixture("yahoo", "missing_session_2026_12_23")
+LAST, LOST, BEFORE = "2026-12-23", "2026-12-22", "2026-12-21"
+
+
+def chart(symbol):
+    return copy.deepcopy(FIX["charts"][symbol])
+
+
+def near(a, b, tol=1e-4):
+    return a is not None and b is not None and abs(a - b) <= tol * abs(b)
+
+
+def asked(symbol, **meta):
+    c = chart(symbol)
+    c["meta"].update(meta)
+    return D.put_back(c)
+
+
+# ---- the close the quote counts from
+for sym, close in (("NVDA", 134.93), ("SPY", 728.70), ("RY.TO", 259.70), ("PLUG", 1.09), ("^GSPC", 7318.07), ("^HSI", 22230.68), ("^AXJO", 8890.6), ("^N225", 61013.6), ("^GDAXI", 25939.93)):
+    rows, ask = asked(sym)
+    check(ask and ask.day == LOST and near(ask.close, close, 2e-6) and D.agrees(ask, FIX["hourly"].get(sym) or {"timestamp": [chart(sym)["timestamp"][-2]], "close": [close]}), f"{sym}: 2026-12-22 closed at {close}: {ask}")
+check(FIX["charts"]["^HSI"]["meta"]["regularMarketPrice"] == 22593.49 and FIX["spark_1d"]["^HSI"]["chartPreviousClose"] == 22006.6, "chartPreviousClose of ^HSI is that of 2026-12-18: never used alone")
+check(D.previous(198.28, 0.77, 0.375) == 197.54, "after hours the change drifts and the percent does not (IWN)")
+check(D.previous(0.0) is None and D.previous(10, 1, None) is None and D.previous(10, None, -100) is None, "no percent, no close")
+check(D.previous(7361.45, 43.38, 0.593) == 7318.07, "above 200 the change is the sharper of the two")
+check(asked("^N225")[0] and list(asked("^N225")[0].values()) == [60196.63] and list(asked("7203.T")[0].values()) == [3595.0], "the quoted session itself has its close too, when only that is empty")
+
+# ---- nothing is put back where nothing is missing, or nobody knows
+for sym, why in (("SAP.DE", "every bar is there"), ("ES=F", "a future with every bar"), ("EURUSD=X", "currencies have closes of their own"), ("BTC-USD", "a coin"), ("CRMT", "no longer trades: no bar at all")):
+    check(asked(sym) == ({}, None), f"{sym}: {why}")
+check(asked("SXR8.DE")[1] is None, "two older empty bars: the quote says nothing about them")
+for sym, close in (("STX", 588.95), ("NVDS", 26.64)):
+    rows, ask = asked(sym)
+    check(ask and ask.close < close and not D.agrees(ask, FIX["hourly"][sym]), f"{sym} was ex-dividend: Yahoo's previous close {ask.close} is not the close {close}")
+check(asked("IRE") == ({}, None), "a reverse split on the day: the two sides are not compared")
+flat = asked("DWAW")[1]
+check(flat and flat.limit == 0 and D.agrees(flat, FIX["hourly"]["DWAW"]) and not D.agrees(flat._replace(close=43.80), FIX["hourly"]["DWAW"]), "a quote without a change needs the very same price")
+fund = asked("VTSAX")
+check(list(fund[0].values()) == [174.84] and chart("VTSAX")["timestamp"][next(iter(fund[0]))] == chart("VTSAX")["timestamp"][-2] and fund[1] is None, "a fund's value published on the morning of the 23rd is that of the 22nd")
+
+# holidays: Yahoo sends an empty bar for some (^VIX on 2026-01-19), the quote then counts from the close before
+hol = chart("NVDA")
+hol["meta"].update(regularMarketPrice=138.981, regularMarketChangePercent=(138.981 / 141.44 - 1) * 100, fulldayChange=138.981 - 141.44, fulldayPrice=138.981)
+check(D.put_back(hol) == ({}, None), "an empty bar on a holiday stays empty")
+check(not D.agrees(asked("NVDA")[1], {"timestamp": FIX["charts"]["NVDA"]["timestamp"][-1:], "close": [134.93]}), "no hourly price on that day: it was not a session")
+sunday = chart("DX-Y.NYB")
+check(D.put_back(sunday)[1].day == LOST and all(dt.date.fromisoformat(d).weekday() < 5 for d in (D.put_back(sunday)[1].day,)), "a Sunday evening bar is no session")
+evening = int(dt.datetime(2026, 12, 23, 23, 30, tzinfo=dt.timezone.utc).timestamp())
+check(asked("DX-Y.NYB", regularMarketTime=evening) == ({}, None) and D.quoted({**FIX["charts"]["ES=F"]["meta"], "regularMarketTime": evening}) is None, "from 17:00 New York a future trades for the next day: its quote is not dated here")
+early = asked("NVDA", regularMarketTime=int(dt.datetime(2026, 12, 21, 21, 0, tzinfo=dt.timezone.utc).timestamp()))
+check(early == ({}, None), "a quote of an older session says nothing about the ones after it")
+split = chart("NVDA")
+split["events"] = {"splits": {"x": {"date": split["timestamp"][-1], "numerator": 2, "denominator": 1, "splitRatio": "2:1"}}}
+check(D.put_back(split) == ({}, None), "a split between the two closes: not put back")
+due = chart("NVDA")
+due["events"] = {"dividends": {str(i): {"date": due["timestamp"][-1] - 91 * 86400 * i, "amount": 0.30} for i in (1, 2, 3)}}
+check(D.put_back(due)[1].limit == 0.15 and asked("NVDA")[1].limit < 0.6, "a dividend is due: less than half of it may separate the hourly price from the close")
+
+# ---- kept on disk until Yahoo sends the real one
+path = TMP_LOCAL / "put-back.json"
+kept = D.Kept(path)
+kept.set("NVDA", {LOST: 134.93, "2020-01-02": 1.0})
+check(D.Kept(path).of("NVDA") == {LOST: 134.93}, "remembered across a restart, old ones dropped")
+nextday = chart("NVDA")                       # the 24th: the header now counts from the 23rd, the 22nd is still empty
+nextday["timestamp"] = [*nextday["timestamp"], nextday["timestamp"][-1] + 86400]
+for f, v in nextday["indicators"]["quote"][0].items():
+    v.append(v[-1])
+nextday["meta"].update(regularMarketTime=nextday["timestamp"][-1] + 3600)
+check(D.put_back(nextday, D.Kept(path))[0] == {6: 134.93}, "the next day it is still there")
+nextday["events"] = {"splits": {"x": {"date": nextday["timestamp"][-1]}}}
+check(D.put_back(nextday, D.Kept(path))[0] == {}, "but not across a split")
+real = chart("NVDA")
+real["indicators"]["quote"][0]["close"][-2] = 134.95
+check(D.put_back(real, D.Kept(path)) == ({}, None) and D.Kept(path).of("NVDA") == {}, "Yahoo's own close is never touched, and the kept one is dropped")
+path.write_text("not json", encoding="utf-8")
+check(D.Kept(path).of("NVDA") == {}, "a damaged file is an empty one")
+
+# ---- the data service: every Yahoo daily bar passes yfinance's parse_quotes
+import openbb_yfinance.utils.helpers as yh  # noqa: E402
+import pandas as pd  # noqa: E402
+from yfinance import utils as yfu  # noqa: E402
+
+requests = []
+
+
+def hourly(symbols):
+    requests.append(list(symbols))
+    return {s: FIX["hourly"].get(s) for s in symbols}
+
+
+def raw_download(symbol, start_date=None, end_date=None, interval="1d", *a, **k):
+    """What openbb's yf_download makes of the parsed bars: rows without an open are dropped."""
+    parts = []
+    for s in symbol.split(","):
+        f = yfu.parse_quotes(chart(s)).dropna(how="all").reset_index()
+        f.columns = [str(x).lower().replace(" ", "_") for x in f.columns]
+        f = f.rename(columns={"index": "date"}).drop(columns=["adj_close"])
+        parts.append(f[f["open"] > 0].assign(date=lambda x: x["date"].dt.strftime("%Y-%m-%d"), symbol=s))
+    return pd.concat(parts, ignore_index=True)
+
+
+saved = yfu.parse_quotes, yh.yf_download
+try:
+    rb.install_yfinance_null_close_fix([])
+    yh.yf_download = raw_download
+    kept = D.Kept(TMP_LOCAL / "backend-kept.json")
+    fix = rb.install_missing_sessions([], kept, hourly)
+    frame = yh.yf_download("NVDA,SPY,STX,SAP.DE,^HSI", interval="1d")
+    closes = {s: dict(zip(g["date"], g["close"], strict=True)) for s, g in frame.groupby("symbol")}
+    check(len(requests) == 1 and sorted(requests[0]) == ["NVDA", "SPY", "STX", "^HSI"], f"one request for the symbols with a gap: {requests}")
+    check(closes["NVDA"][LOST] == 134.93 and closes["SPY"][LOST] == 728.7 and near(closes["^HSI"][LOST], 22230.68, 2e-6) and near(closes["^HSI"][LAST], 22593.49, 1e-6), "the missing session is back")
+    check(LOST not in closes["STX"] and closes["STX"][BEFORE], "the ex-dividend one is not")
+    row = frame[(frame["symbol"] == "NVDA") & (frame["date"] == LOST)].iloc[0]
+    check(all(pd.isna(row[k]) for k in ("open", "high", "low", "volume")) and pd.notna(frame[(frame["symbol"] == "NVDA") & (frame["date"] == LAST)].iloc[0]["open"]), "its open, high, low and volume stay unknown")
+    yh.yf_download("NVDA,SPY,STX,SAP.DE,^HSI", interval="1d")
+    check(len(requests) == 1, "asked again: nothing to ask, the closes are kept and the refusal remembered")
+    single = yfu.parse_quotes(chart("PLUG"))          # the TradingView chart reads a ticker on its own
+    check(len(requests) == 2 and float(single["Close"].iloc[-2]) == 1.09 and float(single["Adj Close"].iloc[-2]) == 1.09, "a ticker read on its own is checked at once")
+    fix.get = lambda symbols: 1 / 0
+    fix.kept = D.Kept()
+    broken = yh.yf_download("NVDA", interval="1d")
+    check(LOST not in set(broken["date"]) and LAST in set(broken["date"]), "no hourly prices: the day stays empty")
+    fix.get = hourly
+    check(LOST in set(yh.yf_download("NVDA", interval="1d")["date"]), "and is asked again the next time")
+finally:
+    yfu.parse_quotes, yh.yf_download = saved
+
+# ---- quotes: the previous close of a quote card
+hsi = {"regularMarketPrice": 22593.49, "regularMarketChange": 362.81055, "regularMarketChangePercent": 1.6320263, "regularMarketPreviousClose": 22006.6, "previousClose": 22006.6, "quoteType": "INDEX"}
+rec = rb.yahoo_quote_record(hsi, [])
+check(rec["previousClose"] == 22230.6795 and near(rec["change_percent"], 0.016320263) and near(rb.index_snapshot_row("HSI", hsi)["price_change_percent"], 1.6320263), "^HSI: +1.63%, not +2.67% from an older close")
+coin = {"regularMarketPrice": 46910.09, "regularMarketChange": 1655.3, "regularMarketChangePercent": 3.6577542, "previousClose": 47973.51, "quoteType": "CRYPTOCURRENCY"}
+check(rb.yahoo_quote_record(coin, [])["previousClose"] == 47973.51, "a coin's change runs over 24 hours: its previous close stays")
+
+# ---- the shared history: a change over a gap nobody explained is not shown
+C.reset_runtime_caches()
+gone = [("2026-12-18", 141.22), (BEFORE, 141.44), (LAST, 138.981)]
+flatday = [("2026-12-18", 50.0), (BEFORE, 141.44), (LAST, 138.981)]
+same = {"timestamp": FIX["spark_1d"]["NVDA"]["timestamp"], "close": [138.981], "chartPreviousClose": 141.44}
+with patch.object(C, "fetch", return_value={"NVDA": FIX["spark_1d"]["NVDA"], "HOL": same}) as fetch:
+    got = C.unknown_day_base({"NVDA": gone, "HOL": flatday, "FULL": [(LOST, 1.0), (LAST, 2.0)], "BTC-USD": [(BEFORE, 1.0), (LAST, 2.0)], "EURUSD=X": gone, "GBPUSD=X": [("2026-12-24", 1.0), ("2026-12-28", 1.1)], "WK": [("2026-12-18", 1.0), (BEFORE, 2.0)]})
+    check(got == {"NVDA": (LAST, None), "BTC-USD": (LAST, None), "EURUSD=X": (LAST, None)}, f"a holiday (the quote counts from the same close), Christmas and weekends are no gaps: {got}")
+    check(fetch.call_count == 1 and "HOL" in fetch.call_args[0][0] and "FULL" not in fetch.call_args[0][0], "one request, for the symbols with a gap")
+    C.unknown_day_base({"HOL": flatday})
+    check(fetch.call_count == 1, "a holiday is asked about once")
+with patch.object(C, "fetch", side_effect=C.CompositeError("down")):
+    check(C.unknown_day_base({"NEW": gone}) == {"NEW": (LAST, None)}, "without an answer the change is not known")
+check(C.day_base(gone, (LAST, None)) is None and C.day_base(gone) == 141.44 and C.day_base(gone, (BEFORE, None)) == 141.44 and C.day_return(gone, (LAST, None)) is None, "day_base: never an older close")
+
+hist = C.PriceHistory({"NVDA": gone, "SPY": [(LOST, 728.7), (LAST, 732.91)], "^TNX": gone})
+hist.prev_close = {"NVDA": (LAST, None), "^TNX": (LAST, None)}
+with patch.object(C, "history", return_value=hist), patch.object(C, "_meta", return_value={}), patch.object(C, "_today", return_value=dt.date(2026, 12, 23)):
+    for view in ("board", "watchlist"):
+        out = C.dispatch(view, {"symbols": "NVDA,SPY,^TNX"})
+        rows = {r["symbol"]: r for r in out["results"]}
+        check(rows["NVDA"]["chg"] is None and rows["NVDA"]["chg_pct"] is None and rows["NVDA"]["price"] == 138.981 and rows["^TNX"]["chg"] is None and near(rows["SPY"]["chg_pct"], 732.91 / 728.7 - 1), f"{view}: no 1D for NVDA, its price stays")
+        check("No 1D change for NVDA, ^TNX: Yahoo Finance gives no usable close between 2026-12-21 and 2026-12-23" in out["warning"], f"{view} says why: {out.get('warning')}")
+    bars = C.dispatch("perf_bars", {"symbols": "NVDA,SPY", "period": "1D"})
+    check(bars["data"][0]["y"] == ["SPY"] and "NVDA" in bars["warning"], "bars: left out and named")
+    line = C.dispatch("performance", {"symbols": "NVDA,SPY", "period": "1D"})
+    check(len(line["data"]) == 1 and "NVDA" in line["warning"], "performance: left out and named")
+    import heatmap
+    check(heatmap._returns(["NVDA", "SPY"], "1D")[0]["NVDA"][0] is None and heatmap._returns(["NVDA"], "1M")[0]["NVDA"][1] == 138.981, "heat map: no return for the day")
+
+# ---- the copy on disk: one saved before gaps were checked shows no change; a later full answer replaces it
+C.reset_runtime_caches()
+file = C._sym_hist_path("DISKGAP")
+file.parent.mkdir(parents=True, exist_ok=True)
+file.write_text(json.dumps({"t": C.time.time() - 600, "start": "2026-12-01", "rows": [list(r) for r in gone], "divs": {}}), encoding="utf-8")
+with patch.object(C, "_bg_refresh_history"):
+    h = C.history(["DISKGAP"], dt.date(2026, 12, 1))
+    check(h.prev_close["DISKGAP"] == (LAST, None), "an old copy with a gap: no change over it")
+C._sym_hist_save("DISKGAP", "1d", "2026-12-01", [*gone[:2], (LOST, 134.93), gone[2]], {})
+saved_file = json.loads(file.read_text(encoding="utf-8"))
+check([LOST, 134.93] in saved_file["rows"] and "pc" not in saved_file, "the next answer fills it")
+C._sym_hist_save("DISKGAP", "1d", "2026-12-01", [*gone[:2], (LOST, 134.95), gone[2]], {})
+check([LOST, 134.95] in json.loads(file.read_text(encoding="utf-8"))["rows"], "and Yahoo's own close replaces the one put back")
+file.unlink()
+C.reset_runtime_caches()
+
+done("test_day_close")

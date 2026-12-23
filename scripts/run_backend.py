@@ -38,6 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT / "terminal"))        # appended, so no module there can shadow one OpenBB imports
+import day_close  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
 from redact import redact  # noqa: E402
@@ -1971,7 +1972,7 @@ def index_snapshot_row(symbol: str, info: dict):
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    last, prev = info.get("regularMarketPrice"), info.get("regularMarketPreviousClose")
+    last, prev = info.get("regularMarketPrice"), counted_close(info, info.get("regularMarketPreviousClose"))
     if not last:
         return None
     stamp = info.get("regularMarketTime")
@@ -4449,7 +4450,7 @@ def yahoo_quote_record(info: dict, fields) -> dict:
         return None
 
     last = price("currentPrice", "regularMarketPrice")
-    prev = price("previousClose", "regularMarketPreviousClose")
+    prev = counted_close(info, price("previousClose", "regularMarketPreviousClose"))
     if last is not None:
         rec["currentPrice"] = last
     if prev is not None:
@@ -4458,6 +4459,17 @@ def yahoo_quote_record(info: dict, fields) -> dict:
         rec["change"] = last - prev
         rec["change_percent"] = (last - prev) / prev
     return rec
+
+
+def counted_close(info: dict, prev):
+    """The previous close of a Yahoo quote: the one its own change counts from, where its previous-close field is an older session's
+    (2026-12-23: ^HSI gave 22006.60 of 2026-12-18, while its change of +1.63% counts from 22230.68). A coin's change runs over 24 hours."""
+    last, change, percent = (_safe_finite_float(info.get("regularMarket" + k)) for k in ("Price", "Change", "ChangePercent"))
+    if prev is None or not last or change is None or percent is None or percent <= -100 or str(info.get("quoteType")).upper() == "CRYPTOCURRENCY":
+        return prev
+    counted = last - change
+    agree = counted > 0 and abs(last / (1 + percent / 100) - counted) <= 2e-5 * counted
+    return round(counted, 4) if agree and abs(counted - prev) > max(1e-4 * counted, 0.006) else prev
 
 
 def install_yfinance_quote_regular_market(applied: list):
@@ -4610,6 +4622,140 @@ def install_yfinance_null_close_fix(applied: list):
     parse_quotes._terminal_null_close_patched = True
     yfu.parse_quotes = parse_quotes
     applied.append("Yahoo daily bars: trailing null close filled from regularMarketPrice on the same exchange day")
+
+
+class MissingSessions:
+    """Yahoo's empty daily bars get the close of their session (day_close.put_back) before anything reads them: every price view, card,
+    chart and export of the data service takes its Yahoo bars through yfinance's parse_quotes.
+
+    A close read from the quote's change is held against the day's hourly prices, 20 symbols a request, once per symbol and day: an
+    accepted one is kept (on disk) until Yahoo sends its own, a refused one is not asked again for REFUSED_S. In a many-symbol
+    download the bars are read first and the questions asked together (yf_download); one refused is taken out again."""
+    REFUSED_S = 1800
+
+    def __init__(self, kept, get=None):
+        self.kept, self.get = kept, get or self._spark
+        self.refused, self.filled, self.lock, self.batch = {}, {}, threading.Lock(), threading.local()
+
+    @staticmethod
+    def _spark(symbols):
+        import urllib.parse
+
+        from yfinance.data import YfData
+
+        return YfData().get("https://query1.finance.yahoo.com/v8/finance/spark?range=5d&interval=1h&symbols=" + urllib.parse.quote(",".join(symbols)), timeout=8).json()
+
+    def confirm(self, asks):
+        """The asks whose day's hourly prices agree. A request that fails refuses nothing for later: it is asked again next time."""
+        now, good = time.monotonic(), []
+        with self.lock:
+            told = {a: self.refused.get((a.symbol, a.day, a.close), (0, 0)) for a in asks}
+            due = [a for a, (until, limit) in told.items() if until <= now or a.limit > limit]        # a longer history can allow more
+        for i in range(0, len(due), 20):
+            part = due[i:i + 20]
+            try:
+                answer = self.get([a.symbol for a in part])
+            except Exception as e:  # noqa: BLE001 - without the check the day stays empty, and the views say so
+                print(f"missing session: no hourly prices for {len(part)} symbols ({type(e).__name__})", flush=True)
+                continue
+            for a in part:
+                if day_close.agrees(a, (answer or {}).get(a.symbol)):
+                    good.append(a)
+                    self.kept.set(a.symbol, {**self.kept.of(a.symbol), a.day: a.close})
+                else:
+                    with self.lock:
+                        self.refused[a.symbol, a.day, a.close] = now + self.REFUSED_S, a.limit
+                        while len(self.refused) > 5000:
+                            del self.refused[next(iter(self.refused))]
+        return good
+
+    def fill(self, data):
+        """One symbol's chart answer with its known closes in (a copy; the answer itself when nothing is missing)."""
+        rows, ask = day_close.put_back(data, self.kept)
+        waiting = getattr(self.batch, "asks", None)
+        if ask and (waiting is not None or self.confirm([ask])):
+            rows = {**rows, ask.row: ask.close}
+            if waiting is not None:
+                waiting.append(ask)
+        if not rows:
+            with self.lock:
+                self.filled.pop(str((data.get("meta") or {}).get("symbol")).upper(), None)
+            return data
+        quote = data["indicators"]["quote"][0]
+        fields = {k: list(quote.get(k) or [None] * len(data["timestamp"])) for k in ("open", "high", "low", "close", "volume")}
+        adjusted = list(((data["indicators"].get("adjclose") or [{}])[0] or {}).get("adjclose") or [])
+        flat = set()
+        for i, close in rows.items():
+            fields["close"][i] = close
+            if not all(_yf_finite_pos(fields[k][i]) for k in ("open", "high", "low")):
+                for k in ("open", "high", "low"):          # yfinance and OpenBB drop a bar without them: tidy() blanks them again
+                    fields[k][i] = close
+                fields["volume"][i] = 0
+                flat.add(i)
+            if adjusted:                        # as the bar after it: no distribution is known between the two
+                near = next((j for j in [*range(i + 1, len(adjusted)), *range(i - 1, -1, -1)] if _yf_finite_pos(adjusted[j]) and _yf_finite_pos(quote["close"][j])), None)
+                adjusted[i] = close * adjusted[near] / quote["close"][near] if near is not None else close
+        indicators = {**data["indicators"], "quote": [{**quote, **fields}]}
+        if adjusted:
+            indicators["adjclose"] = [{"adjclose": adjusted}]
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo(data["meta"]["exchangeTimezoneName"])
+        with self.lock:
+            self.filled[data["meta"]["symbol"].upper()] = {dt.datetime.fromtimestamp(data["timestamp"][i], tz).date().isoformat() for i in flat}
+        return {**data, "indicators": indicators}
+
+    def tidy(self, frame, symbols, asks):
+        """A download's rows without the refused closes, and without an open, high and low nobody knows."""
+        if "date" not in getattr(frame, "columns", []) or not len(frame):
+            return frame
+        good = {(a.symbol, a.day) for a in self.confirm(asks)}
+        drop = {(a.symbol, a.day) for a in asks} - good
+        with self.lock:
+            blank = {(s, d) for s in symbols for d in self.filled.get(s, ())} - drop
+        if not drop and not blank:
+            return frame
+        names = frame["symbol"].astype(str) if "symbol" in frame.columns else [symbols[0]] * len(frame)
+        keys = list(zip(names, frame["date"].astype(str).str[:10], strict=True))
+        flat = (frame["open"] == frame["close"]) & (frame["high"] == frame["low"])
+        frame = frame.copy()
+        here = [k in blank and bool(f) for k, f in zip(keys, flat, strict=True)]
+        cols = [c for c in ("open", "high", "low", "volume") if c in frame.columns]
+        if any(here):
+            frame[cols] = frame[cols].astype("float64")
+            frame.loc[here, cols] = float("nan")
+        return frame[[k not in drop for k in keys]]
+
+
+def install_missing_sessions(applied: list, kept=None, get=None):
+    """Yahoo's empty daily bars (MissingSessions). Installed after every other wrapper of parse_quotes and yf_download."""
+    import openbb_yfinance.utils.helpers as yh
+    from yfinance import utils as yfu
+
+    fix = MissingSessions(kept or day_close.Kept(BACKEND_CACHE / "put-back-closes.json"), get)
+    parse, download = yfu.parse_quotes, yh.yf_download
+
+    def parse_quotes(data, _orig=parse):
+        try:
+            data = fix.fill(data)
+        except Exception as e:  # noqa: BLE001 - an answer of another shape goes on as it came
+            print(f"missing session: {type(e).__name__}", flush=True)
+        return _orig(data)
+
+    def yf_download(symbol, start_date=None, end_date=None, interval="1d", *args, _orig=download, **kwargs):
+        if str(interval) != "1d" or getattr(fix.batch, "asks", None) is not None:
+            return _orig(symbol, start_date, end_date, interval, *args, **kwargs)
+        fix.batch.asks = asks = []
+        try:
+            frame = _orig(symbol, start_date, end_date, interval, *args, **kwargs)
+        finally:
+            fix.batch.asks = None
+        return fix.tidy(frame, str(symbol).upper().split(","), asks)
+
+    yfu.parse_quotes, yh.yf_download = parse_quotes, yf_download
+    applied.append("Yahoo daily bars: a missing session gets its close back from the quote, checked against that day's hourly prices")
+    return fix
 
 
 def sec_standalone_quarters(records: list, frames) -> list:
@@ -7356,6 +7502,7 @@ PATCHES = [
     Patch("yfinance_quote_regular_market", "Yahoo quote last price for funds and day change", install_yfinance_quote_regular_market, targets=_targets("openbb-yfinance")),
     Patch("yfinance_historical_end_date", "Yahoo historical default end date across time zones", install_yfinance_historical_end_date, targets=_targets("openbb-yfinance")),
     Patch("yfinance_null_close_fix", "Yahoo daily bar trailing null close recovery", install_yfinance_null_close_fix, targets=_targets("yfinance", "openbb-yfinance")),
+    Patch("yfinance_missing_sessions", "Yahoo daily bars missing a session", install_missing_sessions, targets=_targets("yfinance", "openbb-yfinance")),
     Patch("yfinance_fund_multiples_fix", "Yahoo fund multiples", install_yfinance_fund_multiples_fix, targets=_targets("openbb-yfinance")),
     Patch("yfinance_recommendations_months", "Yahoo recommendations readable months", install_yfinance_recommendations_months, targets=_targets("openbb-yfinance")),
     Patch("yfinance_estimates_meta", "Yahoo EPS estimates period end and accounting basis", install_yfinance_estimates_meta, targets=_targets("yfinance", "openbb-yfinance")),

@@ -1,10 +1,13 @@
 """The previous session's close where Yahoo's daily prices miss it (standard library only; used by the data service and the views).
 
-Some mornings Yahoo's daily bars hold an empty bar for the session before: 2026-12-23 every U.S. and Canadian symbol and most
+Some mornings Yahoo's daily bars hold an empty bar for the session before: on 2026-12-23 every U.S. and Canadian symbol and most
 indices had none for 2026-12-22, so "1 day" ran from 2026-12-21 (NVDA -1.7% for +3.0%). The same answer's header carries the
-quote: the last price, its time and its change. Price minus change is the close of the session before the quoted one. It is used
-only for that session, and a close Yahoo sends later replaces it. (Its field chartPreviousClose can be older: ^HSI and ^AXJO
-gave 2026-12-18's.)"""
+quote: the last price, its time and its change. Price minus change is the close of the session before the quoted one. (Its
+field chartPreviousClose can be older: ^HSI and ^AXJO gave 2026-12-18's.)
+
+On an ex-dividend day every previous close Yahoo gives is reduced by the dividend, and its answer does not say so (probed
+2026-12-23: NVDS 24.17 for a close of 26.64). So a close is put back only when Yahoo's hourly prices of that same day agree with
+it (agrees); otherwise the day stays empty and the change over it is not shown. A close Yahoo sends later replaces it."""
 
 import datetime as dt
 import json
@@ -12,6 +15,7 @@ import math
 import os
 import threading
 from pathlib import Path
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 # Yahoo suffix: (time zone, regular close, home index). Early closes (24 December...) are not known here.
@@ -58,17 +62,15 @@ def same(a, b):
 
 
 def previous(last, change=None, percent=None, hint=2):
-    """The close `last` is counted from, by the quote's own change (rounded to 3 decimals) and percent (3 decimals); None when they disagree."""
+    """The close `last` is counted from. The percent decides (3 decimals); the change only sharpens it where the two agree: Yahoo's
+    "fullday" change drifts after hours (IWN 2026-12-23: 0.77 for the 0.74 of the regular session)."""
     last, change, percent, hint = _pos(last), _num(change), _num(percent), int(_num(hint) or 2)
-    found = []
-    if change is not None and change < last if last else False:
-        found.append((0.001, last - change))
-    if last and percent is not None and percent > -100:
-        base = last / (1 + percent / 100)
-        found.append((base * 5e-6 / (1 + percent / 100) + 5e-7, base))
-    if not found or (len(found) == 2 and abs(found[0][1] - found[1][1]) > 2 * (found[0][0] + found[1][0])):
+    if last is None or percent is None or percent <= -100:
         return None
-    err, value = min(found)
+    grown = 1 + percent / 100
+    value, err = last / grown, last * 5e-6 / grown ** 2 + 5e-7
+    if change is not None and change < last and err > 0.001 and abs(last - change - value) <= err + 0.001:
+        value, err = last - change, 0.001
     tick = round(value, hint)
     return tick if tick > 0 and abs(tick - value) <= err else round(value, 6)
 
@@ -140,41 +142,73 @@ class Kept:
                 tmp.unlink(missing_ok=True)
 
 
+class Ask(NamedTuple):
+    """A close the header gives for an empty bar, to be held against that day's hourly prices."""
+    symbol: str
+    day: str
+    row: int
+    close: float
+    limit: float                 # how far (in price) the last hourly price may lie from it
+    cents: bool                  # a price quoted in cents: one with more decimals was reduced by a dividend
+    zone: str
+
+
+def _limit(chart, kind, close, dates, tz):
+    """How far the last hourly price of a day may lie from its close: the closing auction moves a price a little, a dividend more.
+    When a payer's next dividend is due, less than half of it; without a year of history to tell a payer, hardly at all."""
+    if kind not in ("EQUITY", "ETF"):
+        return 0.01 * close
+    paid = sorted((dt.datetime.fromtimestamp(int(d["date"]), tz).date(), float(d["amount"])) for d in ((chart.get("events") or {}).get("dividends") or {}).values()
+                  if _num(d.get("date")) and _pos(d.get("amount")))
+    if paid:
+        gaps = sorted((b[0] - a[0]).days for a, b in zip(paid, paid[1:], strict=False))
+        if not gaps or (dates[-1] - paid[-1][0]).days >= 0.7 * gaps[len(gaps) // 2]:
+            return min(paid[-1][1] / 2, 0.004 * close)
+    elif (dates[-1] - dates[0]).days < 360:
+        return max(0.001 * close, 0.0051)
+    return max(0.004 * close, 0.0101)
+
+
 def put_back(chart, kept=None):
-    """({row: close}, chart) for one symbol's daily chart answer (chart.result[0]): the empty bars whose close is known.
+    """({row: close}, Ask or None) for one symbol's daily chart answer (chart.result[0]): the empty bars whose close is known.
 
     - the quoted session itself, when its bar is there without a price and the quote says it traded;
-    - the session before it, from the quote's own change;
-    - an earlier one put back before (kept) that Yahoo still leaves empty.
-    A bar that has a close is never touched. An empty bar on a day the exchange was shut stays empty: the quote then counts
-    from the last close there is. So does one before a split, where the quote's side of the split is not known."""
+    - an earlier one put back before (kept) that Yahoo still leaves empty;
+    - the session before the quoted one, from the quote's own change: an Ask, until the day's hourly prices agree with it.
+    A bar that has a close is never touched. An empty bar on a day the exchange was shut stays empty: the quote then counts from
+    the last close there is."""
+    nothing = {}, None
     chart = chart if isinstance(chart, dict) else {}
     meta = chart.get("meta") or {}
-    symbol = str(meta.get("symbol") or "").upper()
-    if str(meta.get("dataGranularity") or "").lower() != "1d" or around_the_clock(symbol, meta.get("instrumentType")):
-        return {}
+    symbol, kind = str(meta.get("symbol") or "").upper(), str(meta.get("instrumentType") or "").upper()
+    if str(meta.get("dataGranularity") or "").lower() != "1d" or around_the_clock(symbol, kind):
+        return nothing
     stamps = chart.get("timestamp") or []
     closes = (((chart.get("indicators") or {}).get("quote") or [{}])[0] or {}).get("close") or []
     if not stamps or len(stamps) != len(closes):
-        return {}
+        return nothing
+    name = str(meta.get("exchangeTimezoneName") or "").strip()
     try:
-        tz = ZoneInfo(str(meta.get("exchangeTimezoneName") or "").strip())
+        tz = ZoneInfo(name)
     except Exception:  # noqa: BLE001 - without the zone no bar has a day
-        return {}
+        return nothing
     dates = [dt.datetime.fromtimestamp(t, tz).date() for t in stamps]
     days = [d.isoformat() for d in dates]
     have = {days[i]: _pos(closes[i]) for i in range(len(days)) if _pos(closes[i])}
     weekends = any(dt.date.fromisoformat(d).weekday() > 4 for d in have)          # Riyadh and others trade on Sundays
     empty = {days[i]: i for i in range(len(days)) if days[i] not in have and (weekends or dates[i].weekday() < 5)}
+    known = kept.of(symbol) if kept else {}
+    if any(d in have for d in known):
+        kept.set(symbol, {d: v for d, v in known.items() if d not in have})       # Yahoo has sent the real close
     if not empty or not have:
-        return {}
+        return nothing
     splits = [dt.datetime.fromtimestamp(int(s["date"]), tz).date().isoformat() for s in ((chart.get("events") or {}).get("splits") or {}).values() if _num(s.get("date"))]
-    known = {d: v for d, v in (kept.of(symbol) if kept else {}).items() if d in empty and not any(d < s for s in splits)}
-    out, q = dict(known), quoted(meta)
+    out, ask = {d: v for d, v in known.items() if d in empty and not any(d < s for s in splits)}, None
+    q = quoted(meta)
     if q:
         day, last, prev, moved = q
         before = max((d for d in have if d < day), default=None)
-        if str(meta.get("instrumentType")).upper() == "MUTUALFUND":
+        if kind == "MUTUALFUND":
             # a fund's value is published the morning after its session: it belongs to the first one after the close it counts from
             newest = max(have)
             due = min((d for d in empty if newest < d <= day), default=None)
@@ -184,12 +218,25 @@ def put_back(chart, kept=None):
             if day in empty and moved and 0.2 < last / have[before] < 5:
                 out[day] = last
             gap = max((d for d in empty if before < d < day), default=None)
-            if (gap and (day in have or day in out) and moved and prev and not same(prev, have[before]) and 0.2 < prev / have[before] < 5
+            if (gap and gap not in out and (day in have or day in out) and prev and not same(prev, have[before]) and 0.2 < prev / have[before] < 5
                     and not any(before < s <= day for s in splits)):
-                out[gap] = known[gap] = prev
-    if kept:
-        kept.set(symbol, known)
-    return {empty[d]: v for d, v in out.items()}
+                cents = kind in ("EQUITY", "ETF") and prev >= 1 and str(meta.get("currency")).upper() in ("USD", "CAD")
+                # an unmoved quote can be one Yahoo has already reset for the next day: only the same price proves it
+                ask = Ask(symbol, gap, empty[gap], prev, _limit(chart, kind, prev, dates, tz) if moved else 0.0, cents, name)
+    return {empty[d]: v for d, v in out.items()}, ask
+
+
+def agrees(ask, answer):
+    """Whether the hourly prices of the day (spark, 5 days) show that it traded and closed where the quote says."""
+    q, tz = answer if isinstance(answer, dict) else {}, ZoneInfo(ask.zone)
+    traded = [v for t, v in zip(q.get("timestamp") or [], q.get("close") or [], strict=False)
+              if _pos(v) and dt.datetime.fromtimestamp(t, tz).date().isoformat() == ask.day]
+    if not traded:
+        return False
+    off = abs(traded[-1] - ask.close)
+    if off <= max(1e-5 * ask.close, 0.00051):
+        return True
+    return off <= ask.limit and not (ask.cents and abs(ask.close * 100 - round(ask.close * 100)) > 0.011)
 
 
 def spark_quote(symbol, answer):
@@ -214,10 +261,3 @@ def since(before, day):
     """The day of the close before, when a weekday lies between the two: a holiday, or a session Yahoo gives no price for. The change then covers both."""
     a, b = dt.date.fromisoformat(before), dt.date.fromisoformat(day)
     return before if any((a + dt.timedelta(days=i)).weekday() < 5 for i in range(1, (b - a).days)) else None
-
-
-def weekday_before(day):
-    d = dt.date.fromisoformat(day) - dt.timedelta(days=1)
-    while d.weekday() > 4:
-        d -= dt.timedelta(days=1)
-    return d.isoformat()

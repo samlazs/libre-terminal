@@ -141,9 +141,8 @@ def _returns(syms, period):
         if len(ser) < 2:
             out[s] = (None, None, ser[-1][0] if ser else None)
             continue
-        pc = pcs.get(s) if period == "1D" else None
-        if isinstance(pc, (list, tuple)) and len(pc) == 2 and str(pc[0])[:10] == str(ser[-1][0])[:10] and (C.num(pc[1]) or 0) > 0:
-            r = C.banded("daily_return", ser[-1][1] / float(pc[1]) - 1)
+        if period == "1D" and pcs.get(s):
+            r = C.day_return(ser, pcs[s])          # None when the session before has no known close
         else:
             r = C._ret(C.total_return(ser, divs.get(s)) if basis == "total" else ser, period)
         out[s] = (r, C.num(ser[-1][1]), ser[-1][0])
