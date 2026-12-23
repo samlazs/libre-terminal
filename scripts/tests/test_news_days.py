@@ -19,6 +19,8 @@ check(S.of(at(2026, 12, 18, 21, 1)) == "2026-12-21" and S.of(at(2026, 12, 19, 15
 check(S.of(at(2026, 12, 22, 15, 0)) == "2026-12-23", "a day Yahoo has no price for goes with the next one")
 check(S.of(at(2026, 12, 23, 21, 30)) == D.NEXT and S.of(at(2026, 12, 1, 12, 0)) is None, "after the last close; before the first")
 check(S.of(at(2026, 12, 22, 5, 0), "2026-12-21") == "2026-12-21", "a story with a date and no time stays on its date")
+check(S.may_be("2026-12-21") == ["2026-12-21", "2026-12-23"] and S.may_be("2026-12-23") == ["2026-12-23", "next"] and S.may_be("2026-12-19") == ["2026-12-21"] and S.may_be("2020-01-01") == [],
+      "a date without a time may lie before or after that day's close; a weekend date can only be the next session's")
 check(S.span("2026-12-21") == (at(2026, 12, 18, 21, 0), at(2026, 12, 21, 21, 0)) and S.span("next") == (at(2026, 12, 23, 21, 0), None) and S.span("2026-12-20") is None, "the hours of a session")
 summer = D.Sessions("7203.T", ["2026-07-15", "2026-07-16"])
 check(summer.of(at(2026, 7, 15, 6, 31)) == "2026-07-16" and summer.of(at(2026, 7, 15, 6, 29)) == "2026-07-15", "Tokyo closes at 15:30 there")
@@ -86,6 +88,13 @@ with patch.object(C, "_ohlc", return_value=bars), patch.object(C, "history", ret
     q = collect.call_args[0][0].queries[0][0]
     check(collect.call_args[0][1] == [] and "when:" not in q and f"after:{(dt.date.fromisoformat(bars[-41][0]) - dt.timedelta(days=1))}" in q and "before:" in q, f"an older day is one search for its dates: {q}")
     check(empty["results"] == [] and "between these two closes" in empty["empty"], "nothing found is said")
+    # AAPL reported after the close of 2026-11-02; Google gives such stories a date and no time
+    late = dict(story, title="Zeta Works beats estimates after hours", date=dt.datetime.fromisoformat(prior + "T12:00:00+00:00"), time_known=False)
+    collect.return_value = ([story, late], {"gnews"})
+    for day in (prior, last):
+        got = C.dispatch("news", {"symbol": "ZETA", "day": f"ZETA@{day}"})["results"]
+        check([r.get("undated") for r in got if r["title"] == late["title"]] == [True] and not any(r.get("undated") for r in got if r["title"] != late["title"]), f"a story with a date alone stands on both days it can belong to, and says so ({day})")
+    collect.return_value = ([story], {"gnews"})
     plain = C.dispatch("news", {"symbol": "ZETA", "day": f"AAPL@{last}"})
     check("day" not in plain, "a day picked for another company changes nothing")
     try:
@@ -102,6 +111,14 @@ with patch.object(C, "_ohlc", return_value=bars[:-1]) as ohlc, patch.object(C, "
     check(ohlc.call_args[0][0] == "ZETA.TO", "priced on its own exchange")
     covered("news_days", "eur", C.dispatch("news_days", {"symbol": "ZETA.DE"}))
     covered("news_price", "eur", C.dispatch("news_price", {"symbol": "ZETA.DE"}))
+# ---- a Canadian issuer's releases: TMX files market round-ups under it too
+rows = [{"title": t, "date": "2026-12-21T09:00:00-05:00", "url": f"https://x.test/{len(t)}"} for t in ("RBC announces change to prime rate", "Royal Bank of Canada declares dividends", "Stocks Surge Into Year End as Volatility Gauges Tumble")]
+bank = news.equity_subject("RY.TO", {"name": "Royal Bank of Canada"})
+with patch.object(news, "_tmx_releases", return_value=news.release_items(rows)):
+    kept = D.filed("RY.TO", bank)
+check([it["title"] for it in kept] == [r["title"] for r in rows[:2]], f"only releases that name the company: {[it['title'] for it in kept]}")
+check(len(news.rank(bank, kept, hours=24 * 14, now=at(2026, 12, 22, 12))) == 2, "and the day's list shows each release the chart marks")
+
 for sym in ("", "^GSPC"):
     try:
         C.dispatch("news_days", {"symbol": sym})

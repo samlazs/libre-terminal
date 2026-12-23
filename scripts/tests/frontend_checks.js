@@ -4210,7 +4210,7 @@ window.__fcPromise = (async function (T) {
       T.jumpTo = function (l) { jumps.push(l); };
       window.fetch = function (url, opts) {
         url = String(url);
-        if (/list-view\/moves$/.test(url)) return Promise.resolve(new Response(JSON.stringify({ results: [{ symbol: "^TNX", chg_bp: 1.4, chg_pct: null, since: "2026-12-21", as_of: "2026-12-23" }] }), { headers: { "Content-Type": "application/json" } }));
+        if (/list-view\/moves$/.test(url)) return Promise.resolve(new Response(JSON.stringify({ results: [{ symbol: "^TNX", chg_bp: 1.4, chg_pct: null, as_of: "2026-12-23" }] }), { headers: { "Content-Type": "application/json" } }));
         if (!/\/x\/news|list-view\/news/.test(url)) return saved.fetch(url, opts);
         urls.push(url);
         return Promise.resolve(new Response(JSON.stringify(wide), { headers: { "Content-Type": "application/json" } }));
@@ -4228,7 +4228,7 @@ window.__fcPromise = (async function (T) {
       function shownIn(name) { var h = Array.from(card.node.querySelectorAll(".news-sec")).find(function (x) { return x.querySelector("h4").textContent === name; }); return h ? h.querySelectorAll(".news-item").length : 0; }
       await make();
       ok(shown().length === 4 && shownIn("Rates") === 2 && shownIn("Energy") === 1 && !shownIn("Stocks & markets") && !card.node.querySelector("img"), "news: stories stand under their theme; markup in a headline is text; an empty theme is not drawn");
-      ok(q(".news-watch .news-mv").textContent === "+1.4 bp" && /Since the close of 2026-12-21/.test(q(".news-watch .news-mv").title), "news: a yield moves in basis points, and a missing session is named");
+      ok(q(".news-watch .news-mv").textContent === "+1.4 bp" && /Since the previous close/.test(q(".news-watch .news-mv").title), "news: a yield moves in basis points");
       var first = Array.from(card.node.querySelectorAll(".news-item")).find(function (n) { return /Oil jumps/.test(n.textContent); });
       ok(first.querySelector(".t").href === "https://a.test/1" && first.querySelector(".t").rel === "noopener noreferrer" && first.querySelector(".news-age").textContent === "34 min" && /Montreal time/.test(first.querySelector(".news-age").title), "news: the title opens the article; age, and the time on hover");
       var bad = Array.from(card.node.querySelectorAll(".news-item")).find(function (n) { return /Turmoil/.test(n.textContent); });
@@ -4291,12 +4291,22 @@ window.__fcPromise = (async function (T) {
       var many = [];
       ["markets", "companies", "rates", "energy"].forEach(function (s) { for (var i = 0; i < 9; i++) many.push({ title: s + " story " + i, url: "https://a.test/" + s + i, date: ago(5), kind: "press", section: s, themes: [], publishers: [], companies: [] }); });
       wide = { results: many, order: "theme", sources: [{ name: "Fixture" }], sections: ["markets", "companies", "rates", "energy"].map(function (s) { return { key: s, name: s, watch: [] }; }) };
-      await make(); await new Promise(function (resolve) { setTimeout(resolve, 100); });
+      await make();
+      for (var wait = 0; wait < 40 && (q(".news").scrollHeight > q(".news").clientHeight || wait < 2); wait++) await new Promise(function (resolve) { setTimeout(resolve, 50); });      // the footer takes its place a moment later
       var list = q(".news"), per = Array.from(card.node.querySelectorAll(".news-sec")).map(function (s) { return Array.from(s.querySelectorAll(".news-item")).filter(function (x) { return x.offsetParent; }).length; });
-      ok(per.every(function (n) { return n >= 3 && n < 9; }) && Math.max.apply(null, per) > 3 && list.scrollHeight <= list.clientHeight, "news: the themes fill the card and no more (" + per + ")");
+      ok(per.every(function (n) { return n >= 3 && n < 9; }) && Math.max.apply(null, per) > 3 && list.scrollHeight <= list.clientHeight, "news: the themes fill the card and no more (" + per + "; " + list.scrollHeight + " of " + list.clientHeight + ")");
       ok(new RegExp("^" + (9 - per[0]) + " more on markets$").test(q(".news-rest").textContent), "news: and each says how many are left");
       q(".news-rest").click();
       ok(Array.from(card.node.querySelector(".news-sec").querySelectorAll(".news-item")).filter(function (x) { return x.offsetParent; }).length === 9 && q(".news-rest").textContent === "Fewer", "news: one click shows them");
+
+      // one day's stories: a saved age does not empty it, and a story dated without a time is not said to come before the close
+      item.news = { age: "24" };
+      wide = { results: [{ title: "After hours", url: "https://a.test/9", date: "2026-11-02T08:00:00Z", day: "2026-11-02", time_known: false, undated: true, kind: "press", publishers: [], companies: [] },
+        { title: "At noon", url: "https://a.test/8", date: "2026-11-02T17:00:00Z", time_known: true, kind: "press", publishers: [], companies: [] }], order: "rank", sources: [{ name: "Fixture" }],
+        day: { symbol: "XOM", day: "2026-11-02", chg_pct: -0.018, since: null, city: "New York" } };
+      await make();
+      ok(shown().join() === "At noon,After hours" && !q(".news-hid") && /without a time/.test(q(".news-undated").textContent) && q(".news-undated").nextSibling.textContent.indexOf("After hours") >= 0, "news: a day's stories with no time stand apart, whatever age is saved");
+      delete item.news;
       T.jumpTo = jump; localStorage.removeItem("terminal.news.seen");
     } finally {
       if (card) card.destroy();

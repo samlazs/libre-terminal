@@ -86,11 +86,20 @@ with patch.object(news, "collect", return_value=([], set())):
     out = C.dispatch("news", {"mode": "themes"})
 check(out["results"] == [] and "No market news" in out["empty"], "nothing found is said")
 
-# ---- moves: percent, basis points for a yield, and the date when a session is missing
-hist = C.PriceHistory({"AAPL": [("2026-12-21", 100.0), ("2026-12-23", 103.0)], "^TNX": [("2026-12-22", 5.01), ("2026-12-23", 5.024)], "ZZZZ": []})
-with patch.object(C, "history", return_value=hist), patch.object(C, "fetch", side_effect=C.CompositeError("down")):
-    out = T.moves("AAPL,^TNX,ZZZZ")["results"]
-    check([(m["symbol"], round(m["chg_pct"] or 0, 4), m["chg_bp"], m["since"]) for m in out] == [("AAPL", 0.03, None, "2026-12-21"), ("^TNX", 0, 1.4, None)], f"moves: {out}")
+# ---- moves: percent, basis points for a yield; a settled future has no previous settlement here, so no move
+def quote(url, **_):
+    sym = url.split("/chart/")[1].split("?")[0]
+    asked.append(url)
+    price, prev, at, bar = {"AAPL": (103.0, 100.0, 1798050334, 1798050334), "%5ETNX": (5.024, 5.01, 1798049426, 1798049426), "GC%3DF": (3619.1, 3619.1, 1798050000, 1798000000)}.get(sym) or (None, None, 0, 0)
+    return {"chart": {"result": [{"meta": {"regularMarketPrice": price, "chartPreviousClose": prev, "regularMarketTime": at, "gmtoffset": -18000}, "timestamp": [bar]}]}}
+
+
+asked = []
+C._cache.clear()
+with patch.object(C, "fetch", side_effect=quote), patch.object(C, "history", side_effect=AssertionError("the data service logs and stores the symbols it is asked for")):
+    out = T.moves("AAPL,^TNX,ZZZZ,GC=F")["results"]
+check([(m["symbol"], round(m["chg_pct"] or 0, 4), m["chg_bp"], m["as_of"]) for m in out] == [("AAPL", 0.03, None, "2026-12-23"), ("^TNX", 0, 1.4, "2026-12-23")], f"moves: {out}")
+check(len(asked) == 4 and not any("," in u or "%2C" in u for u in asked), "a private list is never one request: each symbol is asked alone")
 check("moves" not in C.ROUTES, "a private list's moves are asked by POST only: no address carries the symbols")
 
 done("test_news_story")

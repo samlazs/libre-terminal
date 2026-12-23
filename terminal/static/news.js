@@ -41,7 +41,7 @@
     var text = m.chg_bp != null ? v.toFixed(1) + " bp" : v.toFixed(1) + "%", flat = !/[1-9]/.test(text);
     if (flat) text = text.replace("-", ""); else if (v > 0) text = "+" + text;
     return el("span", { class: "news-mv " + (flat ? "" : v > 0 ? "up" : "down"), "data-sym": symbol,
-      title: (m.since ? "Since the close of " + m.since : "Since the previous close") + " · prices of " + m.as_of + " (Yahoo Finance, delayed)" }, text);
+      title: "Since the previous close · prices of " + m.as_of + " (Yahoo Finance, delayed)" }, text);
   }
 
   // ---------- since the last visit ----------
@@ -52,6 +52,7 @@
     try { s = JSON.parse(localStorage.getItem(SEEN) || "{}") || {}; } catch (e) { /* starts again */ }
     var last = Number(s.last) || 0, before = Number(s.before) || 0;
     if (last && now - last > VISIT_MS) before = last;
+    if (document.hidden) return before;                  // refreshed in the background: nobody saw it
     try { localStorage.setItem(SEEN, JSON.stringify({ last: now, before: before })); } catch (e) { /* private window */ }
     return before;
   }
@@ -174,7 +175,7 @@
       if (theCompany()) out.push("about " + theCompany());
       if (cfg.types) out.push(cfg.types.map(name(TYPES)).join(" or ").replace(/ \(.*?\)/g, ""));
       if (cfg.sources) out.push("from " + cfg.sources.join(", "));
-      if (cfg.age) out.push(name(AGES)(cfg.age).toLowerCase());
+      if (cfg.age && !meta.day) out.push(name(AGES)(cfg.age).toLowerCase());
       if (words(cfg.words).length) out.push("with " + words(cfg.words).join(" or "));
       if (words(cfg.without).length) out.push("without " + words(cfg.without).join(", "));
       if (fresh) out.push("new only");
@@ -207,7 +208,7 @@
           var names = [sourceOf(r)].concat((r.publishers || []).map(function (p) { return T.plain(p.name); }));
           if (!names.some(function (n) { return cfg.sources.indexOf(n) >= 0; })) return false;
         }
-        if (oldest && when(r.date) && when(r.date) < oldest) return false;
+        if (oldest && !meta.day && when(r.date) && when(r.date) < oldest) return false;
         var text = T.plain(r.title || r.headline || "") + "\n" + T.plain(r.summary || r.excerpt || "");
         if (yes && !yes.test(text)) return false;
         if (no && no.test(text)) return false;
@@ -303,7 +304,7 @@
       return el("button", { class: "news-co", type: "button", "aria-haspopup": "menu", title: c.name + (how ? " · " + how : ""), onclick: function (e) {
         T.menu(e.currentTarget, hop(c.symbol, c.name, r).concat([{ label: theCompany() === c.symbol ? "All companies again" : "Only stories about " + c.symbol,
           onClick: function () { setCompany(theCompany() === c.symbol ? "" : c.symbol); } }]));
-      } }, [label, moveNode(c.symbol)]);
+      } }, [label, meta.day ? null : moveNode(c.symbol)]);        // beside a past day, today's move would be read as that day's
     }
     function story(r, match) {
       var key = keyOf(r), url = T.safeUrl(r.url || r.link), title = T.plain(r.title || r.headline || "(untitled)");
@@ -404,6 +405,12 @@
       if (!rows || !root) return;
       var scroller = root.querySelector(".news"), top = scroller ? scroller.scrollTop : 0;
       var matches = pick(), hid = hiding(), c = listOn() && asks && meta.coverage, body = el("div", { class: "news" + (byTheme() ? " by-theme" : "") });
+      count.textContent = c ? rows.length + (rows.length === 1 ? " story" : " stories") + " · " + c.with_news + "/" + c.symbols + " symbols"
+        : listOn() && !asks ? shown.length + "/" + rows.length + " stories" : "";
+      var n = rows.filter(isNew).length;
+      newer.classList.toggle("hidden", !own || T.DEMO || (!n && !fresh));
+      newer.textContent = n + " new"; newer.title = "Published since your last visit, " + T.mtlParts(new Date(before)).slice(0, 16);
+      press(newer, fresh);
       root.textContent = "";
       var said = coverage(meta.coverage);
       if (meta.day) root.appendChild(dayLine(meta.day));
@@ -415,16 +422,15 @@
       if (!shown.length) body.appendChild(el("div", { class: "news-item news-wl-empty" }, listOn() && !asks && !hid.length ? "No stories match this watchlist." : "No story here passes the filter."));
       else if (byTheme()) sections(body, matches);
       else {
-        lines(body, shown.slice(0, drawn), matches);
-        if (shown.length > drawn) body.appendChild(el("button", { class: "news-rest", type: "button", onclick: function () { drawn += PAGE; paint(); } }, "Show " + Math.min(PAGE, shown.length - drawn) + " more"));
+        var sure = meta.day ? shown.filter(function (r) { return !r.undated; }) : shown.slice(0, drawn), unsure = meta.day ? shown.filter(function (r) { return r.undated; }) : [];
+        lines(body, sure, matches);
+        if (unsure.length) {
+          body.appendChild(el("div", { class: "news-undated" }, "Dated without a time: these may have come out before or after a close, so also on the day beside this one"));
+          lines(body, unsure, matches);
+        }
+        if (!meta.day && shown.length > drawn) body.appendChild(el("button", { class: "news-rest", type: "button", onclick: function () { drawn += PAGE; paint(); } }, "Show " + Math.min(PAGE, shown.length - drawn) + " more"));
       }
       body.scrollTop = top;
-      count.textContent = c ? rows.length + (rows.length === 1 ? " story" : " stories") + " · " + c.with_news + "/" + c.symbols + " symbols"
-        : listOn() && !asks ? shown.length + "/" + rows.length + " stories" : "";
-      var n = rows.filter(isNew).length;
-      newer.classList.toggle("hidden", !own || T.DEMO || (!n && !fresh));
-      newer.textContent = n + " new"; newer.title = "Published since your last visit, " + T.mtlParts(new Date(before)).slice(0, 16);
-      press(newer, fresh);
     }
     function watched() {
       if (!own) return [];
@@ -471,9 +477,10 @@
         if (sizer) sizer.disconnect();
         sizer = null;
         if (byTheme()) {                                   // the lines a theme gets depend on the height the card has: its footer, a resize
-          var high = root.clientHeight;
-          sizer = new ResizeObserver(function () { if (root && root.isConnected && root.clientHeight && root.clientHeight !== high) { high = root.clientHeight; paint(); } });
+          var high = root.clientHeight, refit = function () { if (root && root.isConnected && root.clientHeight && root.clientHeight !== high) { high = root.clientHeight; paint(); } };
+          sizer = new ResizeObserver(refit);
           sizer.observe(root);
+          setTimeout(refit, 0);
         }
         fillMoves();
         if (place) { var s = root.querySelector(".news"); if (s) s.scrollTop = place.scroll || 0; place = null; }

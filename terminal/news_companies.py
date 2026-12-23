@@ -83,17 +83,20 @@ STRICT = {"V": "Visa", "TGT": "Target", "GAP": "Gap", "XYZ": "Block", "DAL": "De
 AFTER = (r"(?=(?:'s|,? Inc\b|,? Corp\b|,? Co\b\.?|,? plc\b| Plc\b| AG\b)| (?i:shares?|stock|CEO|CFO|chief|earnings|results|profits?|revenues?|sales|stores|quarterly|"
          r"investors|shareholders|dividend|buyback|bonds?|unit|workers|executives?|layoffs|to (?:buy|acquire|cut|sell|report|raise|close|lay|pay|invest)|raises|cuts|posts|reports|beats|misses|"
          r"agrees|acquires|buys|sells|sues|sued)\b)")
+VERBS = {"XYZ", "V"}                       # "to Block Sales", "Visa Workers": a verb and a permit where a headline puts capitals on every word
 # what follows the name of something else: the river, the fruit, a shell company, the study
 NOT_AFTER = {"AMZN": r"(?! (?i:rain ?forest|river|basin|jungle|deforestation|fires|region|countries)\b)", "AAPL": r"(?! (?i:pie|cider|juice|orchards?|growers?|picking|trees?|harvest)\b)",
              "SHEL": r"(?!-| (?i:compan(?:y|ies)|games?|casings?|shock|corporations?|firms?|entit(?:y|ies)|script)\b)", "META": r"(?!-| (?i:analys\w+|description|tags?)\b)",
              "ORCL": r"(?! (?i:of|bones?)\b)", "BP": r"(?! (?i:increase|rise|cut|hike|move)\b)", "ML.PA": r"(?![- ](?i:stars?|starred|guide)\b)", "LLOY.L": r"(?! (?i:metals|of london|list)\b)",
              "ADP": r"(?! (?i:private|payrolls?|employment|jobs|data|weekly|report|national|says)\b)", "SPGI": r"(?! (?i:flash|PMI|manufacturing|services|composite|ratings|market intelligence|mobility)\b)",
-             "MMM": r"(?! (?i:Euribor|Treasury|average|yield|SOFR|term|bill)\b|-)", "RDDT": r"(?! (?i:thread|post|users?|forum)\b)"}
-NOT_BEFORE = {"F": r"(?<!Doug )(?<!Rob )(?<!Harrison )(?<!Gerald )(?<!Betty )(?<!Premier )(?<!Tom )", "HLT": r"(?<!Paris )", "SCHW": r"(?<!Klaus )"}
+             "MMM": r"(?! (?i:Euribor|Treasury|average|yield|SOFR|term|bill)\b|-)", "RDDT": r"(?! (?i:thread|post|users?|forum)\b)", "FCX": r"(?!-McMoRan)(?! (?i:LNG|terminal|plant|Texas|Bahamas|port|residents?|police|mayor)\b)",
+             "INTC": r"(?! (?i:committees?|agenc(?:y|ies)|officers?|officials?|panel|chair\w*|community|sharing|briefings?|leaks?|sources?|assessments?|head)\b)"}
+NOT_BEFORE = {"F": r"(?<!Doug )(?<!Rob )(?<!Harrison )(?<!Gerald )(?<!Betty )(?<!Premier )(?<!Tom )", "HLT": r"(?<!Paris )", "SCHW": r"(?<!Klaus )", "INTC": r"(?<!Senate )(?<!House )(?<!Military )(?<!U\.S\. )(?<!US )(?<!Russian )(?<!Israeli )(?<!Ukrainian )",
+              "XYZ": r"(?<![Tt]o )(?<!Not )(?<!Will )(?<!Could )(?<!Would )(?<!Can )(?<!May )(?<!Might )(?<!Must )(?<!Should )(?<!Judges )(?<!Lawmakers )(?<!Senators )", "V": r"(?<!H-1B )(?<!Work )(?<!Student )(?<!Travel )(?<!Tourist )"}
 TICKER = re.compile(r"(?:\$|\((?:NYSE|NASDAQ|Nasdaq|AMEX|NYSE American)?:?\s?|\b(?:NYSE|NASDAQ|Nasdaq):\s?)([A-Z]{1,5}(?:[.-][A-Z])?)(?![\w%])")
 _WORD = re.compile(r"[^\W_][^\W_]*")
 SAME = {"GOOG": "GOOGL", "BRK-A": "BRK-B", "FOX": "FOXA"}      # a second share class of the same company
-NOT_NAMES = {("financial", "institutions"), ("w", "p", "carey")}      # filers named like an ordinary phrase or a person
+NOT_NAMES = {("financial", "institutions"), ("w", "p", "carey"), ("critical", "metals")}      # filers named like an ordinary phrase or a person
 # banks and brokers are often only the voice of a story ("Jefferies raises its target"): the other companies come first
 VOICES = set("GS MS JPM BAC C WFC JEF 8604.T UBSG.SW DBK.DE BARC.L HSBA.L RJF BMO.TO RY.TO CM.TO NA.TO BNS.TO TD.TO MQG.AX 8306.T INGA.AS".split())
 MOST = 6                                  # a headline that names more is a list of movers; the first ones are shown
@@ -113,7 +116,7 @@ def _named():
     for sym, name in STRICT.items():
         shown.setdefault(sym, name)
         owner.setdefault(name, sym)
-        parts.append(re.escape(name) + AFTER)
+        parts.append(NOT_BEFORE.get(sym, "") + re.escape(name) + (AFTER.replace("|sales|", "|").replace("|workers|", "|").replace("|stock|", "|") if sym in VERBS else AFTER))
     return shown, owner, re.compile(r"(?<![\w&$.-])(" + "|".join(parts) + ")")
 
 
@@ -192,12 +195,17 @@ def named(title, extra=()):
             found.setdefault(m.start(), SAME.get(sym, sym))
     words = [(m.group(), m.start()) for m in _WORD.finditer(text)]
     shouted = text == text.upper()
+    inside = 0                             # a name within a longer one (Energy Fuels in Clean Energy Fuels) is not another company
     for i, (word, at) in enumerate(words):
-        for name, sym in idx["at"].get(word.casefold(), ()):
+        if at < inside:
+            continue
+        for name, sym in sorted(idx["at"].get(word.casefold(), ()), key=lambda x: -len(x[0])):
             run = words[i:i + len(name)]
             # as a name is written: every word with a capital or a digit first ("on holding" and "hub group" are not names)
             if (not shouted and len(run) == len(name) and all(w.casefold() == n and not w[0].islower() for (w, _), n in zip(run, name, strict=True))
                     and re.fullmatch(r"[\w&.,'\- ]*", text[at:run[-1][1]]) and at not in found):
                 found[at] = sym
+                inside = run[-1][1] + 1
+                break
     out = [SAME.get(s, s) for s in dict.fromkeys([*extra, *(found[k] for k in sorted(found) if found[k])])]
     return sorted(dict.fromkeys(out), key=lambda s: s in VOICES)[:MOST]

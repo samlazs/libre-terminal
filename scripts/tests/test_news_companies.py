@@ -8,7 +8,7 @@ import composite as C
 import news_companies as N
 
 FILERS = {"HUBG": "Hub Group, Inc.", "PBF": "PBF Energy Inc.", "FISI": "FINANCIAL INSTITUTIONS INC", "WPC": "W. P. Carey Inc.", "ONON": "On Holding AG", "CLYM": "Climb Bio, Inc.", "DJT": "Trump Media",
-          "MSTR": "Strategy Inc", "GOOG": "Alphabet Inc.", "AAPL": "Apple Inc.", "GEVO": "Gevo, Inc.", "NDAQ": "NASDAQ, INC.", "PDI": "PIMCO Dynamic Income Fund", "PRU": "PRUDENTIAL FINANCIAL INC"}
+          "MSTR": "Strategy Inc", "GOOG": "Alphabet Inc.", "AAPL": "Apple Inc.", "GEVO": "Gevo, Inc.", "CLNE": "Clean Energy Fuels Corp.", "UUUU": "Energy Fuels Inc", "CRML": "Critical Metals Corp.", "NDAQ": "NASDAQ, INC.", "PDI": "PIMCO Dynamic Income Fund", "PRU": "PRUDENTIAL FINANCIAL INC"}
 N._INDEX.update(at=N.index(FILERS), names=FILERS)
 
 NAMED = [
@@ -23,6 +23,8 @@ NAMED = [
     ("Altria and Japan Tobacco raise Imperial Brands bid", ["MO", "2914.T", "IMB.L"]),
     ("SAP targets French AI start-up", ["SAP.DE"]), ("Société Générale cuts jobs", ["GLE.PA"]), ("LVMH and L'Oréal gain", ["MC.PA", "OR.PA"]),
     ("Nomura hikes Tesla target price", ["TSLA", "8604.T"]),                       # the broker is only the voice
+    ("Clean Energy Fuels Announces New Station Deals", ["CLNE"]), ("Energy Fuels raises output", ["UUUU"]),      # the longer name is the one meant
+    ("Intel shares jump", ["INTC"]), ("Block shares fall", ["XYZ"]), ("Visa profit rises", ["V"]), ("Freeport cuts copper guidance", ["FCX"]),
     ("Shell to Exit Silicon Ranch", ["SHEL"]), ("BP, Gabon Sign Preliminary Deal", ["BP"]),
 ]
 for title, want in NAMED:
@@ -31,7 +33,8 @@ for title, want in NAMED:
 NOBODY = ["Trump says tariffs stay", "On Wednesday, stocks climb", "Nasdaq slips 1%", "Fed strategy review ends", "Climb in yields unsettles bonds", "Amazon rainforest fires reach a record",
           "Apple pie recipe", "US visa rules tighten", "Inflation target missed again", "Roadblock at the border: block by block", "Doug Ford to meet Carney", "Michelin stars for Lyon",
           "Principal Figures of Financial Institutions (Nov.)", "How W. P. Carey scholarship reaches decision-makers", "ADP payrolls rise by 40,000", "S&P Global PMI falls to 49", "Lloyds Metals signs term sheet",
-          "Fuel shell companies fined", "intel agencies warn", "hub group of cities meets", "GEVO", "Pimco Dynamic Income Fund pays", "3M Treasury yield falls", "CEO (CEO) named", ""]
+          "FERC authorizes Freeport LNG to raise output", "Warner plans AI focus as Senate Intel Committee chair", "House Intel Chair Seeks Briefing", "Iceland Eyes Greenland's Critical Metals", "H-1B Visa Workers Face New Fee",
+          "Judge to Block Sales of Seized Oil", "Court Could Block Stock Sale", "Fuel shell companies fined", "intel agencies warn", "hub group of cities meets", "GEVO", "Pimco Dynamic Income Fund pays", "3M Treasury yield falls", "CEO (CEO) named", ""]
 for title in NOBODY:
     check(N.named(title) == [], f"{title!r} names nobody, got {N.named(title)}")
 

@@ -33,6 +33,7 @@ import xml.etree.ElementTree as ET
 
 import composite as C
 import keydev
+import news_companies
 import news_rank
 import news_story
 from news_entities import TRADE, Confidence, aliases_from_name, company_terms, fold
@@ -348,7 +349,7 @@ OPINION = re.compile(r"\b(should you|better buy|is it time to|here'?s why|here i
                      r"what to know before|stock (price|quote).{0,20}(news|history)|my (husband|wife)|ask an advisor)", re.I)
 QUOTE_PAGE = re.compile(r"\b(stock price|share price)\b.{0,30}\b(quote|news|history|chart)\b|seasonal returns chart|price dynamics|stock forecast|"
                         r"\bstock quote price\b|\bprice and forecast\b|\bmarket cap(?:italization)? [-–|] (?:NASDAQ|NYSE)\b|^[A-Z.]{1,6}: (?:Amendment: )?SEC Form \S+ filed by\b|"
-                        r"\binteractive stock chart\b|\b(options chain|stock historical prices & data|stock price and data)(?: - Yahoo Finance)?$", re.I)
+                        r"\binteractive stock chart\b|\b(options chain|stock historical prices & data|stock price and data)(?: - Yahoo Finance)?$|\bstock options chain\b|\b(?:buffer|barrier|autocallable|contingent (?:coupon|income)) notes? [A-Z]{5,7}\b|\bcompany profile & facts\b", re.I)
 
 
 def materiality(title):
@@ -400,6 +401,8 @@ class Subject:
         """Strongest independent evidence in a headline, plus a label for indirect hits."""
         if self.equity:
             text = fold(text)                       # company_terms() folds the names the same way
+            if feed == "tmx" and any(s.split(".")[0] == self.key.removeprefix("eq:").split(".")[0] for s in news_companies.named(text)):
+                return Confidence.STRONG, ""         # its own release under its short name: "RBC announces..."
         if self.exclude and self.exclude.search(text):
             return Confidence.REJECT, ""
         if self.verified and self.verified.search(text):

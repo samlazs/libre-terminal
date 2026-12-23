@@ -769,7 +769,7 @@ DASHBOARDS = [
         T("Company", rows=[[X("news_price", 24, 22, title="Price and the days with news"), NEWS(16, 22, subject="symbol", title="Company news", compact=True)],
                                       [X("news_days", 24, 34, title="Days: move, filings and stories"), LIB("Raw news feeds (unfiltered)", ["news/company", "news/rss", "yfinance/news"], 16, 34, first="news/company")]]),
         # the regional feeds (not linked to the Symbol); world news needs a paid FMP plan (last)
-        T("Regions", rows=[[NEWS(20, 26, subject="market", mode="monitor", feeds="ea", title="Regional news monitor", groups=[]), W("nasdaq/nordic/news", 20, 26, groups=[])]],
+        T("Regions", rows=[[NEWS(20, 46, subject="market", mode="monitor", feeds="ea", title="Regional news monitor", groups=[]), W("nasdaq/nordic/news", 20, 46, groups=[])]],
           auto=["news/world"]),
     ], groups=[dict(SYMBOL, value="AAPL")], more=["news/*"]),
     # SEC filings, plus the SEC's enforcement and adviser data (folded in from the former SEC & Regulation dashboard)

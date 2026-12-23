@@ -3,8 +3,10 @@
 It reads the feeds the market monitor reads, so it asks for nothing more. A story goes to the theme its headline names first; a story about a
 company's own results, deal, rating or filing goes to "Companies & deals"; one that names neither goes to "Stocks & markets" when it is about them."""
 
+import contextvars
 import datetime as dt
 import re
+import urllib.parse
 
 import composite as C
 import news
@@ -98,26 +100,42 @@ def themes(hours=""):
     return out
 
 
+def _move(sym):
+    """One symbol's price now against its previous close, from the header of Yahoo's one-day chart; None without both."""
+    def run():
+        j = C.fetch(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym, safe='')}?range=1d&interval=1d", provider="yahoo_chart", parse="json", timeout=8)
+        meta = (((j.get("chart") or {}).get("result") or [{}])[0] or {}).get("meta") or {}
+        last, prev, at = C.num(meta.get("regularMarketPrice")), C.num(meta.get("chartPreviousClose")), C.num(meta.get("regularMarketTime"))
+        if sym.endswith("=F"):                     # between two sessions Yahoo gives a future's own settlement as its previous one
+            prev = (C.futures_prev_from_chart(j) or (None, None))[1]
+        if last is None or not prev or not at:
+            return {}
+        return {"last": last, "prev": prev, "as_of": dt.datetime.fromtimestamp(at + int(C.num(meta.get("gmtoffset")) or 0), dt.timezone.utc).date().isoformat()}
+    return C.cached(("news_move", sym), 300, run)
+
+
 def moves(symbols="", **_):
-    """The last day's move of each symbol, for the page's news cards: {symbol, name, last, chg_pct or chg_bp, as_of, since (news_days.since)}. A symbol without a price is left out."""
+    """The day's move of each symbol, for the page's news cards: {symbol, name, last, chg_pct or chg_bp, as_of}. A symbol without a price is left out.
+    The symbols may come from a private list: each is asked alone and kept in memory only, never through the data service, whose log and
+    price files would name them (news_lists.py)."""
     syms = C._syms(symbols, 60)
     if not syms:
         raise C.CompositeError("No symbols given.", kind="input")
-    from news_days import mended, since
-    hist = C.history(syms, dt.date.today() - dt.timedelta(days=12))
-    whole = mended({s: hist.get(s) or [] for s in syms})
+    got, failed = {}, 0
+    with C.cf.ThreadPoolExecutor(max_workers=6) as ex:
+        jobs = {ex.submit(contextvars.copy_context().run, _move, s): s for s in syms}
+        for job in C.cf.as_completed(jobs):
+            try:
+                got[jobs[job]] = job.result()
+            except C.CompositeError:
+                failed += 1
     rows = []
     for s in syms:
-        ser = whole[s]
-        if len(ser) < 2:
-            continue
-        last, prev = ser[-1][1], C._day_prev(ser, getattr(hist, "prev_close", {}).get(s))
-        row = {"symbol": s, "name": news_companies.company_name(s) or s, "last": last, "chg_pct": None, "chg_bp": None, "as_of": ser[-1][0], "since": since(ser[-2][0], ser[-1][0])}
-        if C.is_yield(s):
-            row["chg_bp"] = round((last - prev) * 100, 1)
-        elif prev:
-            row["chg_pct"] = last / prev - 1
-        rows.append(row)
+        m = got.get(s)
+        if m:
+            y = C.is_yield(s)
+            rows.append({"symbol": s, "name": news_companies.company_name(s) or s, "last": m["last"], "as_of": m["as_of"],
+                         "chg_pct": None if y else m["last"] / m["prev"] - 1, "chg_bp": round((m["last"] - m["prev"]) * 100, 1) if y else None})
     if not rows:
-        raise C.CompositeError("Yahoo Finance returned no prices.", transient=True)
+        raise C.CompositeError("Yahoo Finance returned no prices.", transient=bool(failed))
     return {"results": rows, "sources": [C.yahoo_source(syms)]}

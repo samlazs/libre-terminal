@@ -88,6 +88,16 @@ class Sessions:
         i = bisect.bisect_left(self.days, at)
         return self.days[i] if i < len(self.days) else NEXT
 
+    def may_be(self, day):
+        """The sessions a story dated `day` without a time can belong to: that day's, and the next one when it came out after the close."""
+        first = self.of(None, day) if day else None
+        if first is None:
+            return []
+        if first != day:                            # a weekend, or a date after the last session
+            return [first]
+        i = self.days.index(day) + 1
+        return [day, self.days[i] if i < len(self.days) else NEXT]
+
     def resolve(self, value):
         """The session of a picked value: a day, 'next', or the time a story came out; None before the first one."""
         if value == NEXT:
@@ -107,11 +117,12 @@ class Sessions:
         return start, None if day == NEXT else self.end(day)
 
 
-def filed(sym):
-    """News lines of a U.S. filer's reports, the newest first, from its submissions file at the SEC: 8-Ks by their item codes, the others by form."""
+def filed(sym, subj):
+    """News lines of a U.S. filer's reports, the newest first, from its submissions file at the SEC: 8-Ks by their item codes, the others by form.
+    A Canadian issuer's releases that name it (TMX lists market round-ups under a company too)."""
     base, suf = news._split_symbol(sym)
     if suf or news.OTHER_EXCHANGE.search(base):
-        return news._tmx_releases(base) if news.HOME.get(suf, ("",))[0] == "ca" else []
+        return [it for it in news._tmx_releases(base) if subj.match(it["title"], "tmx")[0]] if news.HOME.get(suf, ("",))[0] == "ca" else []
 
     def run():
         cik = sec_events.cik_for(base)
@@ -149,15 +160,12 @@ def since(before, day):
 def mended(closes):
     """{symbol: [(day, close)]} with the session before the last one put back where Yahoo's daily prices miss it (some mornings they
     do, for every U.S. and Canadian symbol). Its close is the previous close of the same symbol's quote; one request for the symbols with a gap."""
-    gaps = sorted(s for s, ser in closes.items() if len(ser) > 1 and since(ser[-2][0], ser[-1][0]) and not s.upper().endswith("=F"))[:60]
+    gaps = sorted(s for s, ser in closes.items() if len(ser) > 1 and since(ser[-2][0], ser[-1][0]) and not s.upper().endswith("=F"))[:20]
     if not gaps:
         return closes
 
     def run():
-        got = {}
-        for i in range(0, len(gaps), 20):
-            got.update(C.fetch(f"https://query1.finance.yahoo.com/v8/finance/spark?symbols={urllib.parse.quote(','.join(gaps[i:i + 20]))}&range=1d&interval=1d", provider="yahoo_chart", parse="json", timeout=8))
-        return got
+        return C.fetch(f"https://query1.finance.yahoo.com/v8/finance/spark?symbols={urllib.parse.quote(','.join(gaps))}&range=1d&interval=1d", provider="yahoo_chart", parse="json", timeout=8)
     try:
         quotes = C.cached(("news_prev_close", ",".join(gaps)), 300, run)
     except C.CompositeError:
@@ -206,10 +214,10 @@ def days(sym):
     for r in rows:
         when = news._ptime(r["first_seen"])
         stories.setdefault(sessions.of(when, r.get("day", "")), []).append(r)
-    for it in filed(sym):
+    for it in filed(sym, subj):
         if it.get("date"):
             filings.setdefault(_session(it, sessions), []).append(it)
-    reach = (now - dt.timedelta(days=PRESS_DAYS)).astimezone(sessions.zone).date().isoformat()
+    reach = now - dt.timedelta(days=PRESS_DAYS)
     out, moves = [], [b[4] / a[4] - 1 if a[4] else None for a, b in zip(bars, bars[1:], strict=False)]
     for i, b in enumerate(bars):
         if i < len(bars) - SESSIONS:
@@ -220,7 +228,7 @@ def days(sym):
         usual = sum(before) / len(before) if len(before) >= USUAL // 2 else None
         out.append({"day": b[0], "close": b[4], "chg_pct": chg, "index_pct": index.get((bars[i - 1][0], b[0])) if i else None, "times_usual": round(abs(chg) / usual, 1) if usual and chg is not None else None,
                     "since": since(bars[i - 1][0], b[0]) if i else None,
-                    "volume_ratio": round(b[5] / (sum(vols) / len(vols)), 2) if b[5] and len(vols) >= USUAL // 2 else None, **_beside(sym, b[0], stories, filings, b[0] > reach)})
+                    "volume_ratio": round(b[5] / (sum(vols) / len(vols)), 2) if b[5] and len(vols) >= USUAL // 2 else None, **_beside(sym, b[0], stories, filings, bool(i) and sessions.end(bars[i - 1][0]) >= reach)})
     after = _beside(sym, NEXT, stories, filings, True)
     if after["stories"] or after["filings"]:
         out.append({"day": None, "close": None, "chg_pct": None, "index_pct": None, "times_usual": None, "since": None, "volume_ratio": None, **after})
@@ -228,7 +236,7 @@ def days(sym):
 
 
 def _beside(sym, day, stories, filings, covered):
-    got, docs = sorted(stories.get(day, []), key=lambda r: -r["score"]), filings.get(day, [])
+    got, docs = sorted(stories.get(day, []), key=lambda r: (r.get("time_known") is False, -r["score"])), filings.get(day, [])
     kinds = list(dict.fromkeys(it.get("form") or "Release" for it in docs))
     lead = docs[0]["title"].split(" · ", 1)[-1] if docs else ""
     return {"stories": len(got) if covered else None, "filings": ", ".join(kinds), "headline": got[0]["title"] if got else lead, "pick": f"{sym}@{day}"}
@@ -334,12 +342,13 @@ def day_news(sym, day, mode="top", limit=40):
         subj.queries = [_query(subj, start, end or now)]
     subj.primary = None
     items, used = news.collect(subj, subj.feeds if recent else [], queries=True)
-    docs = filed(sym)
+    docs = filed(sym, subj)
     used |= {it["feed"] for it in docs}
     items = [it for it in items if it.get("date") and it["date"] <= now] + docs
-    items = [it for it in items if it.get("date") and _session(it, sessions) == day]
+    items = [it for it in items if it.get("date") and day in (sessions.may_be(news_story.day_only(it)) or [_session(it, sessions)])]
     until = end or now
     rows = news.rank(subj, items, mode=mode, hours=(until - start).total_seconds() / 3600 + 48, now=until, limit=limit)
+    rows = [dict(r, undated=True) if r.get("day") and len(sessions.may_be(r["day"])) > 1 else r for r in rows]       # before or after that close: the source does not say
     i = len(bars) if day == NEXT else sessions.days.index(day)
     chg = bars[i][4] / bars[i - 1][4] - 1 if day != NEXT and i and bars[i - 1][4] else None
     out = {"results": rows, "order": "time" if mode == "monitor" else "rank", "subject": subj.name, "sources": news._sources(used, subj, rows),
