@@ -6,6 +6,7 @@ company's own results, deal, rating or filing goes to "Companies & deals"; one t
 import contextvars
 import datetime as dt
 import re
+import time
 import urllib.parse
 
 import composite as C
@@ -108,7 +109,7 @@ def _move(sym):
         last, prev, at = C.num(meta.get("regularMarketPrice")), C.num(meta.get("chartPreviousClose")), C.num(meta.get("regularMarketTime"))
         if sym.endswith("=F"):                     # between two sessions Yahoo gives a future's own settlement as its previous one
             prev = (C.futures_prev_from_chart(j) or (None, None))[1]
-        if last is None or not prev or not at:
+        if last is None or not prev or not at or time.time() - at > 12 * 86400:         # no price beyond the longest holiday: a listing that no longer trades
             return {}
         return {"last": last, "prev": prev, "as_of": dt.datetime.fromtimestamp(at + int(C.num(meta.get("gmtoffset")) or 0), dt.timezone.utc).date().isoformat()}
     return C.cached(("news_move", sym), 300, run)

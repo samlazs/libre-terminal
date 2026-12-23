@@ -349,7 +349,7 @@ OPINION = re.compile(r"\b(should you|better buy|is it time to|here'?s why|here i
                      r"what to know before|stock (price|quote).{0,20}(news|history)|my (husband|wife)|ask an advisor)", re.I)
 QUOTE_PAGE = re.compile(r"\b(stock price|share price)\b.{0,30}\b(quote|news|history|chart)\b|seasonal returns chart|price dynamics|stock forecast|"
                         r"\bstock quote price\b|\bprice and forecast\b|\bmarket cap(?:italization)? [-–|] (?:NASDAQ|NYSE)\b|^[A-Z.]{1,6}: (?:Amendment: )?SEC Form \S+ filed by\b|"
-                        r"\binteractive stock chart\b|\b(options chain|stock historical prices & data|stock price and data)(?: - Yahoo Finance)?$|\bstock options chain\b|\b(?:buffer|barrier|autocallable|contingent (?:coupon|income)) notes? [A-Z]{5,7}\b|\bcompany profile & facts\b", re.I)
+                        r"\binteractive stock chart\b|\b(options chain|stock historical prices & data|stock price and data)(?: - Yahoo Finance)?$|\bstock options chain\b|\b(?:buffer|barrier|autocallable|contingent (?:coupon|income)) notes? (?-i:[A-Z]{5,7})\b|\bcompany profile & facts\b", re.I)
 
 
 def materiality(title):
@@ -974,7 +974,7 @@ def rank(subj, items, mode="top", hours=48, now=None, limit=20, require_market=T
             continue
         t = it["title"]
         tier = it.get("tier", 3)
-        opinion = it.get("feed") != "sec_8k" and bool(OPINION.search(t))           # 'Retirement of Treasury Shares' is a filing, not advice
+        opinion = it.get("feed") not in ("sec_8k", "tmx") and bool(OPINION.search(t))      # 'Retirement of Treasury Shares' is a filing, not advice
         mat, kinds = materiality(t)
         text = t + " " + (it.get("summary") or "")[:200] if tier == 1 else t
         if subj.market:

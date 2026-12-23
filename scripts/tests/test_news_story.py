@@ -87,19 +87,24 @@ with patch.object(news, "collect", return_value=([], set())):
 check(out["results"] == [] and "No market news" in out["empty"], "nothing found is said")
 
 # ---- moves: percent, basis points for a yield; a settled future has no previous settlement here, so no move
+T0 = int(dt.datetime.now(UTC).timestamp())
+
+
 def quote(url, **_):
     sym = url.split("/chart/")[1].split("?")[0]
     asked.append(url)
-    price, prev, at, bar = {"AAPL": (103.0, 100.0, 1798050334, 1798050334), "%5ETNX": (5.024, 5.01, 1798049426, 1798049426), "GC%3DF": (3619.1, 3619.1, 1798050000, 1798000000)}.get(sym) or (None, None, 0, 0)
+    price, prev, at, bar = {"AAPL": (103.0, 100.0, T0, T0), "%5ETNX": (5.024, 5.01, T0, T0), "GC%3DF": (3619.1, 3619.1, T0, T0 - 50000), "NATH": (90.0, 90.0, T0 - 60 * 86400, T0 - 60 * 86400)}.get(sym) or (None, None, 0, 0)
     return {"chart": {"result": [{"meta": {"regularMarketPrice": price, "chartPreviousClose": prev, "regularMarketTime": at, "gmtoffset": -18000}, "timestamp": [bar]}]}}
 
 
-asked = []
+asked, DAY = [], dt.datetime.fromtimestamp(T0 - 18000, UTC).date().isoformat()
 C._cache.clear()
 with patch.object(C, "fetch", side_effect=quote), patch.object(C, "history", side_effect=AssertionError("the data service logs and stores the symbols it is asked for")):
-    out = T.moves("AAPL,^TNX,ZZZZ,GC=F")["results"]
-check([(m["symbol"], round(m["chg_pct"] or 0, 4), m["chg_bp"], m["as_of"]) for m in out] == [("AAPL", 0.03, None, "2026-12-23"), ("^TNX", 0, 1.4, "2026-12-23")], f"moves: {out}")
-check(len(asked) == 4 and not any("," in u or "%2C" in u for u in asked), "a private list is never one request: each symbol is asked alone")
+    out = T.moves("AAPL,^TNX,ZZZZ,GC=F,NATH")["results"]
+check([(m["symbol"], round(m["chg_pct"] or 0, 4), m["chg_bp"], m["as_of"]) for m in out] == [("AAPL", 0.03, None, DAY), ("^TNX", 0, 1.4, DAY)], f"moves, none for a listing last priced two months ago: {out}")
+check(len(asked) == 5 and not any("," in u or "%2C" in u for u in asked), "a private list is never one request: each symbol is asked alone")
+check(not news.QUOTE_PAGE.search("SEC warns on contingent income notes after fraud") and not news.QUOTE_PAGE.search("Barrier Notes Marked Down")
+      and news.QUOTE_PAGE.search("Royal Bank of Canada Capped Point to Point Buffer Note ACDIFXX (ACDIFXX)"), "a structured note's page is no news; a story about such notes is")
 check("moves" not in C.ROUTES, "a private list's moves are asked by POST only: no address carries the symbols")
 
 done("test_news_story")

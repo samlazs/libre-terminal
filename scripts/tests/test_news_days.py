@@ -112,7 +112,7 @@ with patch.object(C, "_ohlc", return_value=bars[:-1]) as ohlc, patch.object(C, "
     covered("news_days", "eur", C.dispatch("news_days", {"symbol": "ZETA.DE"}))
     covered("news_price", "eur", C.dispatch("news_price", {"symbol": "ZETA.DE"}))
 # ---- a Canadian issuer's releases: TMX files market round-ups under it too
-rows = [{"title": t, "date": "2026-12-21T09:00:00-05:00", "url": f"https://x.test/{len(t)}"} for t in ("RBC announces change to prime rate", "Royal Bank of Canada declares dividends", "Stocks Surge Into Year End as Volatility Gauges Tumble")]
+rows = [{"title": t, "date": "2026-12-21T09:00:00-05:00", "url": f"https://x.test/{len(t)}"} for t in ("RBC announces change to prime rate", "Royal Bank of Canada declares dividends: Black Friday deals", "Stocks Surge Into Year End as Volatility Gauges Tumble")]
 bank = news.equity_subject("RY.TO", {"name": "Royal Bank of Canada"})
 with patch.object(news, "_tmx_releases", return_value=news.release_items(rows)):
     kept = D.filed("RY.TO", bank)
