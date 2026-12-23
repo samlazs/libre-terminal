@@ -566,7 +566,7 @@ _contract.COLUMNS["insider_trades"] = {
     "shares": ("count", "negative for shares given up; restated for splits"), "price": ("usd", "share-weighted, restated for splits"),
     "value_usd": ("usd", "shares x price of purchases and sales, sales negative; blank for the other kinds"),
     "pct_holding": ("fraction", "of the shares held the same way before the trade"), "held_after": ("count", "held the same way after the trade"),
-    "sold_3m": ("count", "notices only: sold in the three months before, by the seller and related persons, as stated"), "pct_out": ("percent", "notices only: proposed shares / shares outstanding stated in the notice"),
+    "sold_3m": ("count", "notices only: sold in the three months before, by the seller and related persons, as stated"), "pct_out": ("pct", "notices only: proposed shares / shares outstanding stated in the notice"),
 }
 _contract.COLUMNS["insider_flow"] = {
     "bought": ("usd", "by choice, in the calendar month"), "sold": ("usd", "by choice, in the calendar month"), "planned": ("usd", "sold under Rule 10b5-1 plans"), "planned_bought": ("usd", "bought under Rule 10b5-1 plans"), "from_company": ("usd", "bought from the company: placements and offerings"), "net": ("usd", "bought - sold by choice"),

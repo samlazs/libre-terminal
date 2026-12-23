@@ -346,8 +346,9 @@ def test_holders():
     """Each manager's own shares at the last two quarter ends."""
     reset()
     with sec():
-        out = C.dispatch("top_holders", {"symbol": "AAA"})
+        out, first = C.dispatch("top_holders", {"symbol": "AAA"}), C.dispatch("holder_moves", {"symbol": "AAA"})
     check_as_of("top_holders", out, "2026-09-30", "newest quarter")
+    check_as_of("holder_moves", first, "2026-09-30", "newest quarter")
     rows = {r["holder"]: r for r in out["results"]}
     one = rows["MANAGER 1"]
     check([r["holder"] for r in out["results"]][:3] == ["MANAGER 3", "MANAGER 2", "MANAGER 1"], f"largest first ({list(rows)})")
@@ -358,9 +359,11 @@ def test_holders():
     reset()
     with sec(sets={"01sep2026-30nov2026": SEP2, "01jun2026-31aug2026": JUN2}):
         rows = {r["holder"]: r for show in ("largest", "sold", "out") for r in C.dispatch("top_holders", {"symbol": "AAA", "show": show})["results"]}
-        moves = C.dispatch("holder_moves", {"symbol": "AAA"})
+        moves, top = C.dispatch("holder_moves", {"symbol": "AAA"}), C.dispatch("top_holders", {"symbol": "AAA"})
         was = C.dispatch("holders_13f", {"symbol": "AAA"})
         shown = {k: [r["holder"] for r in C.dispatch("top_holders", {"symbol": "AAA", "show": k})["results"]] for k in ("bought", "sold", "new", "out")}
+    check_as_of("top_holders", top, "2026-09-30", "a manager that reports nothing now")
+    check_as_of("holder_moves", moves, "2026-09-30", "a manager that reports nothing now")
     check(rows["MANAGER 1"]["change"] == 50 and rows["MANAGER 1"]["status"] == "Added", f"150 against 50 before a 2-for-1 split ({rows['MANAGER 1']})")
     check(shown == {"bought": ["MANAGER 2", "MANAGER 1"], "sold": ["MANAGER 9"], "new": ["MANAGER 2"], "out": ["MANAGER 9"]}, f"each list ({shown})")
     check(rows["MANAGER 9"]["shares"] == 0 and rows["MANAGER 9"]["change"] == -120, "it reports other stock now: sold out")

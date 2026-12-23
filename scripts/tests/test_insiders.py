@@ -250,6 +250,23 @@ def test_people():
     check(names["results"][0] == {"label": "Everyone", "value": ""} and {"label": "Ann Chief (CEO)", "value": "0000000001"} in names["results"], f"the picker ({names['results']})")
 
 
+def test_dates():
+    """Each view is dated by the newest filing it read: with the two newest left out of the list, by the third."""
+    recent = SUBMISSIONS["filings"]["recent"]
+    older = {**ROUTES, r"CIK0000000077\.json": {"filings": {"recent": {k: v[2:] for k, v in recent.items()}}}}
+    now = {v: ask(v, symbol="TST")[0] for v in ("insider_people", "insider_flow", "insider_names")}
+    clear()
+    was = {v: ask(v, older, symbol="TST")[0] for v in ("insider_people", "insider_flow", "insider_names", "insider_trades")}
+    clear()
+    check_as_of("insider_people", now["insider_people"], "2026-12-11", "the newest filing")
+    check_as_of("insider_people", was["insider_people"], "2026-11-23", "the third")
+    check_as_of("insider_flow", now["insider_flow"], "2026-12-11", "the newest filing, not the last month")
+    check_as_of("insider_flow", was["insider_flow"], "2026-11-23", "the third")
+    check_as_of("insider_names", now["insider_names"], "2026-12-11", "the newest filing")
+    check_as_of("insider_names", was["insider_names"], "2026-11-23", "the third")
+    check_as_of("insider_trades", was["insider_trades"], "2026-11-23", "the third")
+
+
 def test_quiet():
     """Nobody bought or sold: whoever filed is shown, and it is said."""
     load, insiders.load = insiders.load, lambda sym: {**load(sym), "rows": [r for r in load(sym)["rows"] if not insiders.is_trade(r)]}
@@ -346,6 +363,7 @@ def test_summary():
     try:
         out, _ = ask("ownership", symbol="TST")
         covered("ownership", "us", out)
+        check_as_of("ownership", out, "2026-12-11", "the insiders' newest filing")
         t = {x["question"]: x for x in out["tiles"]}
         own, moves, ins, act = (t[k] for k in (ownership.OWNS, ownership.MOVES, ownership.INSIDE, ownership.STAKES))
         check(own["value"] == "6.0%" and "Sep 30, 2026" in own["as_of"], f"600 of 10,000 shares ({own})")
@@ -375,6 +393,7 @@ def test_summary():
         holdings_13f.sides = broken
         C._cache.clear()
         out, _ = ask("ownership", symbol="TST")
+        check_as_of("ownership", out, "2026-12-11", "without the holders")
         check(out["status"] == "partial" and [x["value"] for x in out["tiles"]] == ["Not read yet", "Not read yet", "Net buying", "1 holder on 13D"], f"one source down: the others stand ({out['status']})")
         trade = lambda day, who, code, n, v: {"transaction_date": day, "owner_name": who, "transaction_type_code": code, "securities_transacted": n, "market_value": v}  # noqa: E731
         api, C.api = C.api, lambda *a, **k: [trade("2026-11-02", "A", 1, -100, -4_000_000), trade("2026-02-02", "B", 1, 10, 500_000), trade("2026-11-03", "A", 5, 100, 9e9), trade("2025-01-02", "A", 1, -1, -9e9)]
@@ -413,6 +432,7 @@ if __name__ == "__main__":
     try:
         test_trades()
         test_people()
+        test_dates()
         test_quiet()
         test_notices()
         test_flow()
