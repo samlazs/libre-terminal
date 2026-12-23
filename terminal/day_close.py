@@ -54,9 +54,13 @@ def date_of(stamp, tz):
 
 
 def zone(symbol):
-    """The time zone a symbol's sessions are dated in."""
+    """The time zone a symbol's sessions are dated in, None when not known here."""
     s = str(symbol or "").upper()
-    return ZoneInfo(_INDEX_ZONE.get(s) or EXCHANGES.get(s.rsplit(".", 1)[1] if "." in s else "", EXCHANGES[""])[0])
+    if s.startswith("^"):
+        name = _INDEX_ZONE.get(s)
+    else:
+        name = EXCHANGES.get(s.rsplit(".", 1)[1] if "." in s and not s.endswith(".NYB") else "", (None,))[0]
+    return ZoneInfo(name) if name else None
 
 
 def around_the_clock(symbol, kind=""):
@@ -66,8 +70,8 @@ def around_the_clock(symbol, kind=""):
 
 
 def same(a, b):
-    """Two closes that differ only by rounding."""
-    return abs(a - b) <= max(1e-5 * abs(b), 0.00051)
+    """Two closes that differ only by rounding (of the third decimal; under 50 cents of less)."""
+    return abs(a - b) <= max(1e-5 * abs(b), min(0.00051, 0.001 * abs(b)))
 
 
 def previous(last, change=None, percent=None, hint=2):
@@ -163,20 +167,22 @@ class Ask(NamedTuple):
     zone: str
 
 
-def _limit(chart, kind, close, dates, tz):
+def _limit(chart, kind, close, dates, tz, gap):
     """How far the last hourly price of a day may lie from its close: the closing auction moves a price a little, a dividend more.
     When a payer's next dividend is due, less than half of it; without a year of history to tell a payer, hardly at all."""
     if kind not in ("EQUITY", "ETF"):
         return 0.01 * close
     paid = sorted((date_of(d["date"], tz), float(d["amount"])) for d in ((chart.get("events") or {}).get("dividends") or {}).values()
                   if _num(d.get("date")) and _pos(d.get("amount")))
+    if any(d.isoformat() > gap for d, _ in paid):
+        return 0.0                                # the quote's previous close is less this dividend
     if paid:
         gaps = sorted((b[0] - a[0]).days for a, b in zip(paid, paid[1:], strict=False))
         if not gaps or (dates[-1] - paid[-1][0]).days >= 0.7 * gaps[len(gaps) // 2]:
             return min(paid[-1][1] / 2, 0.004 * close)
     elif (dates[-1] - dates[0]).days < 360:
-        return max(0.001 * close, 0.0051)
-    return max(0.004 * close, 0.0101)
+        return max(0.001 * close, min(0.0051, 0.01 * close))
+    return max(0.004 * close, min(0.0101, 0.01 * close))
 
 
 def put_back(chart, kept=None):
@@ -234,7 +240,7 @@ def put_back(chart, kept=None):
                     and not any(before < s <= day for s in splits)):
                 cents = kind in ("EQUITY", "ETF") and prev >= 1 and str(meta.get("currency")).upper() in ("USD", "CAD")
                 # an unmoved quote can be one Yahoo has already reset for the next day: only the same price proves it
-                ask = Ask(symbol, gap, empty[gap], prev, _limit(chart, kind, prev, dates, tz) if moved else 0.0, cents, name)
+                ask = Ask(symbol, gap, empty[gap], prev, _limit(chart, kind, prev, dates, tz, gap) if moved else 0.0, cents, name)
     return {empty[d]: v for d, v in out.items()}, ask
 
 
@@ -246,27 +252,33 @@ def agrees(ask, answer):
     if not traded:
         return False
     off = abs(traded[-1] - ask.close)
-    if off <= max(1e-5 * ask.close, 0.00051):
+    if same(traded[-1], ask.close):
         return True
     return off <= ask.limit and not (ask.cents and abs(ask.close * 100 - round(ask.close * 100)) > 0.011)
 
 
-def spark_quote(symbol, answer):
-    """(exchange day, last price, previous close or None) from Yahoo's many-symbol quote answer (spark, one day); None without a price."""
-    q = answer if isinstance(answer, dict) else {}
-    stamps, closes = q.get("timestamp") or [], q.get("close") or []
-    last, at = _pos(closes[-1]) if closes else None, _pos(stamps[-1]) if stamps else None
-    if last is None or at is None:
-        return None
-    when = dt.datetime.fromtimestamp(at, zone(symbol))
-    if when.hour >= 17 and str(symbol).upper().endswith((".NYB", "=F")):
-        return None
-    full, change, prev = _num(q.get("fulldayPrice")), _num(q.get("fulldayChange")), _pos(q.get("chartPreviousClose"))
-    if full is not None and change is not None and abs(full - last) < 0.0011:
-        counted = last - change
-        if prev is None or abs(prev - counted) > 0.0011 + 1e-5 * counted:
-            prev = round(counted, 6) if change and counted > 0 else None
-    return when.date().isoformat(), last, prev
+def counts_from(symbol, answer, day, last, base, dividend=0):
+    """Whether the quote of `day` (Yahoo's many-symbol answer: spark, one day) counts from the close `base`: no session lies between the two.
+
+    Only the quote's own change says so; chartPreviousClose can be older. On an ex-dividend day the change counts from the close less
+    the dividend. Where the exchange's time zone is not known here, the quote may be of `day` anywhere in the world."""
+    q, s = answer if isinstance(answer, dict) else {}, str(symbol).upper()
+    price, change, percent = _pos(q.get("fulldayPrice")), _num(q.get("fulldayChange")), _num(q.get("fulldayChangePercent"))
+    if price is None or change is None:
+        return False
+    counted = previous(price, change, percent) if percent is not None else price - change
+    stamps = q.get("timestamp") or []
+    if not stamps:                               # a fund: its value has no time, so it must be the last bar's
+        if not same(price, last):
+            return False
+    else:
+        tz = zone(s)
+        zones = [tz] if tz else [dt.timezone(dt.timedelta(hours=h)) for h in range(-8, 14)]
+        if day not in {date_of(stamps[-1], z).isoformat() for z in zones}:
+            return False
+        if s.endswith((".NYB", "=F")) and (_EPOCH + dt.timedelta(seconds=int(stamps[-1]))).astimezone(ZoneInfo(EXCHANGES[""][0])).hour >= 17:
+            return False
+    return bool(counted and (same(counted, base) or dividend and same(counted, base - dividend)))
 
 
 def since(before, day):

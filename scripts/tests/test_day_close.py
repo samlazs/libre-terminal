@@ -60,6 +60,22 @@ check(flat and flat.limit == 0 and D.agrees(flat, FIX["hourly"]["DWAW"]) and not
 fund = asked("VTSAX")
 check(list(fund[0].values()) == [174.84] and chart("VTSAX")["timestamp"][next(iter(fund[0]))] == chart("VTSAX")["timestamp"][-2] and fund[1] is None, "a fund's value published on the morning of the 23rd is that of the 22nd")
 
+def penny(before, lost, last):
+    """PLUG's answer at the prices of a stock under five cents."""
+    c = chart("PLUG")
+    c["indicators"]["quote"][0]["close"][-3:] = [before, None, last]
+    c["meta"].update(regularMarketPrice=last, fulldayPrice=last, fulldayChange=round(last - lost, 6), regularMarketChangePercent=round((last / lost - 1) * 100, 3), priceHint=4)
+    return c
+
+
+for before, lost, last in ((0.0010, 0.0014, 0.0012), (0.0100, 0.0105, 0.0110)):
+    ask = D.put_back(penny(before, lost, last))[1]
+    check(ask and near(ask.close, lost), f"under five cents half a tenth of a cent is no rounding: {ask}")
+    lost_day = {"timestamp": [chart("PLUG")["timestamp"][-2]]}
+    check(D.agrees(ask, {**lost_day, "close": [lost]}) and not D.agrees(ask, {**lost_day, "close": [before]}), "and the hourly price must be as near")
+paid_today = chart("STX")
+paid_today.setdefault("events", {}).setdefault("dividends", {})["now"] = {"date": paid_today["timestamp"][-1], "amount": 0.76}
+check(not D.agrees(D.put_back(paid_today)[1], FIX["hourly"]["STX"]), "a dividend Yahoo lists for the day itself: the reduced close is not taken either")
 since_1927 = chart("^GSPC")
 since_1927["timestamp"] = [-1325583000, *since_1927["timestamp"][1:]]
 check(D.put_back(since_1927)[1].close == 7318.07, "a chart that starts in 1927 (Windows cannot convert its first days)")
@@ -155,6 +171,8 @@ finally:
 hsi = {"regularMarketPrice": 22593.49, "regularMarketChange": 362.81055, "regularMarketChangePercent": 1.6320263, "regularMarketPreviousClose": 22006.6, "previousClose": 22006.6, "quoteType": "INDEX"}
 rec = rb.yahoo_quote_record(hsi, [])
 check(rec["previousClose"] == 22230.6795 and near(rec["change_percent"], 0.016320263) and near(rb.index_snapshot_row("HSI", hsi)["price_change_percent"], 1.6320263), "^HSI: +1.63%, not +2.67% from an older close")
+cheap = {"regularMarketPrice": 0.30, "regularMarketChange": 0.006, "regularMarketChangePercent": 2.040816, "regularMarketPreviousClose": 0.299, "previousClose": 0.299, "quoteType": "EQUITY"}
+check(rb.yahoo_quote_record(cheap, [])["previousClose"] == 0.294, "half a cent is no rounding for a stock at 30 cents")
 coin = {"regularMarketPrice": 46910.09, "regularMarketChange": 1655.3, "regularMarketChangePercent": 3.6577542, "previousClose": 47973.51, "quoteType": "CRYPTOCURRENCY"}
 check(rb.yahoo_quote_record(coin, [])["previousClose"] == 47973.51, "a coin's change runs over 24 hours: its previous close stays")
 
@@ -162,7 +180,20 @@ check(rb.yahoo_quote_record(coin, [])["previousClose"] == 47973.51, "a coin's ch
 C.reset_runtime_caches()
 gone = [("2026-12-18", 141.22), (BEFORE, 141.44), (LAST, 138.981)]
 flatday = [("2026-12-18", 50.0), (BEFORE, 141.44), (LAST, 138.981)]
-same = {"timestamp": FIX["spark_1d"]["NVDA"]["timestamp"], "close": [138.981], "chartPreviousClose": 141.44}
+same = {"timestamp": FIX["spark_1d"]["NVDA"]["timestamp"], "close": [138.981], "chartPreviousClose": 141.44, "fulldayPrice": 138.981, "fulldayChange": -2.459}
+# whose quote counts from the close before the gap (a holiday): (symbol, Yahoo's answer, last close, the close before, dividend)
+KL = {"timestamp": [1797987600], "close": [9.96], "chartPreviousClose": 10.0, "fulldayPrice": 9.96, "fulldayChange": -0.04, "fulldayChangePercent": -0.4}
+FUND = {"timestamp": [], "close": None, "chartPreviousClose": 176.19, "fulldayPrice": 174.84, "fulldayChange": -1.35, "fulldayChangePercent": -0.766}
+NZ = {"timestamp": [1798064737], "close": [49.68], "chartPreviousClose": 49.45, "fulldayPrice": 49.68, "fulldayChange": 0.23, "fulldayChangePercent": 0.465}
+STALE = {**same, "fulldayPrice": 139.4, "fulldayChange": 4.47}
+for sym, q, last, before, paid, want, why in (
+        ("1155.KL", KL, 9.96, 10.0, 0, True, "an exchange whose zone is not known here"), ("1155.KL", KL, 9.96, 9.9, 0, False, "but not from another close"),
+        ("FPH.NZ", {**NZ, "timestamp": [1798064737 - 86400]}, 49.68, 49.45, 0, True, "New Zealand is a day ahead"),
+        ("VTSAX", FUND, 174.84, 176.19, 0, True, "a fund's quote has no time: its value is that of the last bar"), ("VTSAX", FUND, 175.5, 176.19, 0, False, "or of another day"),
+        ("HOL", same, 138.981, 141.94, 0.5, True, "ex-dividend on the first session after the holiday"), ("HOL", same, 138.981, 141.94, 0, False, "without the dividend it is another close"),
+        ("NVDA", STALE, 138.981, 141.44, 0, False, "chartPreviousClose alone proves nothing"), ("NVDA", {**same, "timestamp": [FIX["spark_1d"]["NVDA"]["timestamp"][0] - 86400]}, 138.981, 141.44, 0, False, "a quote of another day"),
+        ("PENNY", {**same, "fulldayPrice": 0.0012, "fulldayChange": -0.0002, "fulldayChangePercent": -14.286}, 0.0012, 0.0010, 0, False, "a tenth of a cent is a lot under five cents")):
+    check(D.counts_from(sym, q, LAST, last, before, paid) is want, f"{sym}: {why}")
 with patch.object(C, "fetch", return_value={"NVDA": FIX["spark_1d"]["NVDA"], "HOL": same}) as fetch:
     got = C.unknown_day_base({"NVDA": gone, "HOL": flatday, "FULL": [(LOST, 1.0), (LAST, 2.0)], "BTC-USD": [(BEFORE, 1.0), (LAST, 2.0)], "EURUSD=X": gone, "GBPUSD=X": [("2026-12-24", 1.0), ("2026-12-28", 1.1)], "WK": [("2026-12-18", 1.0), (BEFORE, 2.0)]})
     check(got == {"NVDA": (LAST, None), "BTC-USD": (LAST, None), "EURUSD=X": (LAST, None)}, f"a holiday (the quote counts from the same close), Christmas and weekends are no gaps: {got}")
@@ -171,6 +202,10 @@ with patch.object(C, "fetch", return_value={"NVDA": FIX["spark_1d"]["NVDA"], "HO
     check(fetch.call_count == 1, "a holiday is asked about once")
 with patch.object(C, "fetch", side_effect=C.CompositeError("down")):
     check(C.unknown_day_base({"NEW": gone}) == {"NEW": (LAST, None)}, "without an answer the change is not known")
+paid_hist = C.PriceHistory({"EXDIV": [(BEFORE, 141.94), (LAST, 138.981)]})
+paid_hist.divs["EXDIV"] = {LAST: 0.5}
+with patch.object(C, "fetch", return_value={"EXDIV": same}):
+    check("EXDIV" not in C.unknown_day_base(paid_hist, paid_hist.divs), "a holiday before an ex-dividend day")
 check(C.day_base(gone, (LAST, None)) is None and C.day_base(gone) == 141.44 and C.day_base(gone, (BEFORE, None)) == 141.44 and C.day_return(gone, (LAST, None)) is None, "day_base: never an older close")
 
 hist = C.PriceHistory({"NVDA": gone, "SPY": [(LOST, 728.7), (LAST, 732.91)], "^TNX": gone})
@@ -180,13 +215,27 @@ with patch.object(C, "history", return_value=hist), patch.object(C, "_meta", ret
         out = C.dispatch(view, {"symbols": "NVDA,SPY,^TNX"})
         rows = {r["symbol"]: r for r in out["results"]}
         check(rows["NVDA"]["chg"] is None and rows["NVDA"]["chg_pct"] is None and rows["NVDA"]["price"] == 138.981 and rows["^TNX"]["chg"] is None and near(rows["SPY"]["chg_pct"], 732.91 / 728.7 - 1), f"{view}: no 1D for NVDA, its price stays")
-        check("No 1D change for NVDA, ^TNX: Yahoo Finance gives no usable close between 2026-12-21 and 2026-12-23" in out["warning"], f"{view} says why: {out.get('warning')}")
+        check("No 1D change for NVDA, ^TNX: the close before 2026-12-23 could not be confirmed (Yahoo Finance's last one is of 2026-12-21)" in out["warning"], f"{view} says why: {out.get('warning')}")
     bars = C.dispatch("perf_bars", {"symbols": "NVDA,SPY", "period": "1D"})
     check(bars["data"][0]["y"] == ["SPY"] and "NVDA" in bars["warning"], "bars: left out and named")
     line = C.dispatch("performance", {"symbols": "NVDA,SPY", "period": "1D"})
     check(len(line["data"]) == 1 and "NVDA" in line["warning"], "performance: left out and named")
     import heatmap
     check(heatmap._returns(["NVDA", "SPY"], "1D")[0]["NVDA"][0] is None and heatmap._returns(["NVDA"], "1M")[0]["NVDA"][1] == 138.981, "heat map: no return for the day")
+    with patch.object(heatmap, "_caps", return_value=({"NVDA": 5.0, "SPY": 5.0}, {})), patch.object(heatmap, "LEADERS", ["NVDA", "SPY", "NONE"]), patch.object(heatmap, "SECTOR_OF", {}):
+        notes = heatmap.heatmap(period="1D")["notes"]
+        check(notes == ["Left out (the close of the session before could not be confirmed): NVDA", "Left out (no return or market cap right now): NONE"], f"heat map says why: {notes}")
+
+# ---- risk: a return over the gap is never set against another symbol's one-day return
+import risk  # noqa: E402
+
+days = [(dt.date(2026, 9, 1) + dt.timedelta(days=i)).isoformat() for i in range(60) if (dt.date(2026, 9, 1) + dt.timedelta(days=i)).weekday() < 5]
+market = [(d, 100 * 1.01 ** (i % 3) * (3 if i == 30 else 1)) for i, d in enumerate(days)]
+holed = [row for i, row in enumerate(market) if i != 30]
+al, common = risk._aligned({"A": market, "B": holed}, "daily")
+check(al["A"] == al["B"] and days[31] not in common and days[32] in common, "correlation: only returns over the same days")
+with patch.object(C, "history", lambda syms, start: C.PriceHistory({"A": market, "B": holed})), patch.object(C, "_fred", return_value=({"DGS3MO": []}, {})):
+    check(risk.risk_stats("B", benchmark="A", freq="daily", today=dt.date(2026, 11, 1))["results"][0]["beta"] == 1.0, "beta: the same")
 
 # ---- the copy on disk: one saved before gaps were checked shows no change; a later full answer replaces it
 C.reset_runtime_caches()

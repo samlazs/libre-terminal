@@ -4469,7 +4469,7 @@ def counted_close(info: dict, prev):
         return prev
     counted = last - change
     agree = counted > 0 and abs(last / (1 + percent / 100) - counted) <= 2e-5 * counted
-    return round(counted, 4) if agree and abs(counted - prev) > max(1e-4 * counted, 0.006) else prev
+    return round(counted, 4) if agree and abs(counted - prev) > max(1e-4 * counted, min(0.006, 0.005 * counted)) else prev
 
 
 def install_yfinance_quote_regular_market(applied: list):

@@ -201,7 +201,10 @@ def heatmap(universe="leaders", period="1D", **_):
                                                           else " · tile size = market cap in USD bn (Yahoo profile), sector = cap-weighted return"),
                "controls": {"period": per, "universe": u}}
         if fig["dropped"]:
-            out["notes"] = ["Left out (no return or market cap right now): " + ", ".join(fig["dropped"])]
+            unsure = [s for s in fig["dropped"] if per == "1D" and rets[s][1] is not None and rets[s][0] is None]
+            other = [s for s in fig["dropped"] if s not in unsure]
+            out["notes"] = [f"Left out ({why}): {', '.join(names_)}" for why, names_ in
+                            (("the close of the session before could not be confirmed", unsure), ("no return or market cap right now", other)) if names_]
         if as_of:
             out["as_of"] = as_of
         else:

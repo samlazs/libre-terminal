@@ -85,6 +85,11 @@ def returns(closes):
     return {closes[i][0]: closes[i][1] / closes[i - 1][1] - 1 for i in range(1, len(closes)) if closes[i - 1][1] and closes[i][1]}
 
 
+def spans(closes):
+    """{date: the date its return starts from}: a return over a missing session is not comparable with another symbol's one-day return."""
+    return {b[0]: a[0] for a, b in zip(closes, closes[1:], strict=False)}
+
+
 def _mean(x):
     if not x:
         return None
@@ -181,6 +186,9 @@ def _aligned(series, freq):
     """{sym: {date: return}} on the dates every symbol has."""
     rets = {s: returns(resample(v, freq)) for s, v in series.items() if len(v) > 2}
     common = sorted(set.intersection(*(set(r) for r in rets.values()))) if rets else []
+    if freq == "daily":
+        starts = [spans(series[s]) for s in rets]
+        common = [d for d in common if len({s[d] for s in starts}) == 1]
     return {s: [r[d] for d in common] for s, r in rets.items()}, common
 
 
@@ -247,6 +255,9 @@ def risk_stats(symbols=DEFAULT, benchmark="SPY", range="1Y", freq="auto", symbol
             if sd and rf is not None:
                 row["sharpe"] = round((_mean(r) - rf / per) * per / (sd * math.sqrt(per)), 2)
             shared = sorted(set(rd) & set(rb))
+            if f == "daily":
+                mine, theirs = spans(series[s]), spans(series[bench])
+                shared = [d for d in shared if mine[d] == theirs[d]]
             if s == bench:
                 row["beta"] = 1.0
             elif len(shared) > 2:

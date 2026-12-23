@@ -92,7 +92,7 @@ def missing_before_last(symbol, ser):
 _GAP_CHECKED = C.LRUSet()                  # (symbol, day before, last day) whose quote counts from that day before: a holiday lies between
 
 
-def unknown_day_base(closes):
+def unknown_day_base(closes, divs=None):
     """{symbol: (last day, None)} for the symbols whose last change would run over a session without a close.
 
     The data service puts such a close back where it can (day_close). What still has a gap is a holiday when the quote counts from the
@@ -108,8 +108,7 @@ def unknown_day_base(closes):
             C.partial_from(e, "Yahoo Finance quotes (previous close)")
     for s in ask:
         (before, base), (last, _) = closes[s][-2], closes[s][-1]
-        q = day_close.spark_quote(s, quotes.get(s))
-        if q and q[0] == last and q[2] and day_close.same(q[2], base):
+        if day_close.counts_from(s, quotes.get(s), last, closes[s][-1][1], base, ((divs or {}).get(s) or {}).get(last) or 0):
             _GAP_CHECKED.add((s, before, last))
     return {s: (closes[s][-1][0], None) for s in gaps if (s, closes[s][-2][0], closes[s][-1][0]) not in _GAP_CHECKED}
 
@@ -131,7 +130,7 @@ def day_return(ser, prev_close=None):
 
 def _gaps_named(out, interval):
     if interval == "1d":
-        out.prev_close.update(C.unknown_day_base({s: ser for s, ser in out.items() if s not in out.prev_close}))
+        out.prev_close.update(C.unknown_day_base({s: ser for s, ser in out.items() if s not in out.prev_close}, out.divs))
     return out
 
 
@@ -142,7 +141,7 @@ def no_day_change(hist, syms):
         ser, pc = hist.get(s) or [], pcs.get(s)
         if len(ser) > 1 and pc and C.day_base(ser, pc) is None:
             lost.setdefault((ser[-1][0], ser[-2][0]), []).append(C.fx_pair_label(s) or s)
-    text = [f"No 1D change for {', '.join(names[:6])}{f' and {len(names) - 6} more' if len(names) > 6 else ''}: Yahoo Finance gives no usable close between {before} and {last}"
+    text = [f"No 1D change for {', '.join(names[:6])}{f' and {len(names) - 6} more' if len(names) > 6 else ''}: the close before {last} could not be confirmed (Yahoo Finance's last one is of {before})"
             for (last, before), names in lost.items()]
     return "; ".join(text) or None
 
