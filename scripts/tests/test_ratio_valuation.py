@@ -284,6 +284,35 @@ check(proxy.income == {("annual", Y25): [(K25, 20 * M)]}, f"{proxy.income}")
 # sold before March 2026, whose 10-Q states March 2025 again: that the next one does so for June is no second sale
 again = told({Q25[0]: 28.0, Q25[1]: 28.0}, [(Q25[0], "2026-05-05", 25.0), (Q25[1], "2026-08-04", 25.0)])
 check(len(again.starts) == 1 and again.leaves(dt.date(2026, 3, 31), Y25) == "revenue" and again.leaves(dt.date(2026, 6, 30), "2026-03-31") is None, f"{again.starts}")
+check(again._left(again.starts[0]) == 1 - 25 / 28 and again._left("2026-08-04") == 1 - 25 / 28 and again._left("2026-08-05") == 0.0, "the part of revenue that a filing left out")
+bigger = told({Q25[0]: 28.0, Q25[1]: 40.0}, [(Q25[0], "2026-05-05", 25.0), (Q25[1], "2026-08-04", 25.0)])
+check(bigger.leaves(dt.date(2026, 6, 30), "2026-03-31") == "revenue", "an eighth went first, then three: a second business")
+nothing = told({Q25[0]: 28.0, Q25[1]: 28.0}, [(Q25[0], "2026-05-05", 25.0), (Q25[1], "2026-08-04", 25.0)])
+nothing.income = {("quarter", Q25[0]): [("2025-05-05", 5 * M), ("2026-05-05", 9 * M)]}
+check(nothing.leaves(dt.date(2026, 6, 30), "2026-03-31") == "revenue", "the footing before began with a change of accounting: this is the first sale")
+# held for sale: revenue has left it out since the 10-Q to March, the price has not
+owned = us()
+next(x for x in owned["interim"]["income"] if x["period_ending"] == "2026-06-30").update({"net_income_continuing": 4 * M, "net_income_discontinued": 2 * M})
+again.st = R.Statements(owned)
+check(again._held("2026-06-30") and not again._held("2026-09-30") and again.leaves(dt.date(2026, 6, 30), "2026-03-31") == "revenue", "still earning in the quarter after: not gone")
+# more than a tenth gone beside a discontinued line is a sale whatever net income did; the net income of the two filings is asked, not one of before or after
+line = told({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
+line.income = {("quarter", Q25[1]): [("2025-08-04", 5 * M), ("2026-08-04", 9 * M)]}
+check(not line.lighter("quarter", Q25[1]), "no discontinued line: accounting")
+line.st = R.Statements(named(us()))
+check(line.lighter("quarter", Q25[1]), "beside one: a sale")
+line = told({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
+for rows, cut in (((("2025-08-04", 5), ("2026-08-04", 5), ("2027-02-20", 9)), True), ((("2025-08-04", 5), ("2026-08-04", 9), ("2027-02-20", 5)), False)):
+    line.income = {("quarter", Q25[1]): [(d, v * M) for d, v in rows]}
+    check(line.lighter("quarter", Q25[1]) is cut, f"{rows}")
+check(line._cut("quarter", Q25[1], ("2026-08-04", 28.0), ("2027-02-20", 25.0)) is False and line._cut("quarter", Q25[1], ("2025-08-04", 28.0), ("2027-02-20", 25.0)) is True, "from the filing before, not from the first")
+# a loss that is less than three quarters of the equity gone does not explain it (TDS)
+for ni, how in ((-10, "revenue"), (-8, "revenue"), (-7, "all"), (5, "all")):
+    fell = us()
+    next(b for b in fell["interim"]["balance"] if b["period_ending"] == "2026-06-30")["total_equity"] = 70 * M
+    next(x for x in fell["interim"]["income"] if x["period_ending"] == "2026-06-30")["net_income"] = ni * M
+    r.st = R.Statements(fell)
+    check(r.leaves(dt.date(2026, 6, 30), "2026-03-31") == how, f"10 of 80 gone, net income {ni}")
 one = filings({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
 for of, kept in ((us(), True), (poor, False)):
     out, _ = run("APTX", of, figures=one, period="quarter")
@@ -387,6 +416,18 @@ for ratio in (1.323, 6.665, 0.9535):
     check([row(out, k)[1] for k in W.MEASURES] == [None] * 6 and near(row(out, "pe")[0], 600 / 23) and said(out, "No multiples at 2025-12-31: a business was spun off by then") and not said(out, "give no share count") and not said(out, "filed by then"), f"{row(out, 'pe')} {out['notes']}")
 for ratio in (1.5, 2.0):
     check(near(row(run("LEFT", grid(was), figures=sold, splits=[("2025-10-02", ratio)])[0], "ps")[1], 500 / 190), "a split is not one")
+# spun off on 2 February 2026 and out of revenue since: net income of the twelve months still has its profit, until they are all of after that day
+for sold_part, shown in ((2.0, False), (0.01, True), (None, False)):
+    profit = us()
+    for x in profit["interim"]["income"] + profit["annual"]["income"]:
+        if x["period_ending"] == "2026-03-31" and sold_part is not None:
+            x.update({"net_income_continuing": (6 - sold_part) * M, "net_income_discontinued": sold_part * M})
+        elif sold_part is not None:
+            x.update({"net_income_continuing": x["net_income"], "net_income_discontinued": 0.0})
+    out, _ = run("MMMX", profit, figures=filings({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)]), splits=[("2026-02-02", 1.196)], period="quarter")
+    check((cell(out, "pe", "LTM") is not None) is shown and cell(out, "pb", "LTM") is not None and said(out, "No P/E at 2026-12-22") is not shown, f"{sold_part}: {row(out, 'pe')} {out['notes']}")
+r = W.Restated("X", R.Statements(us()), [], [])
+check([r.earns(d, "2026-09-30") for d in ("2025-09-30", "2025-11-03", "2026-09-30", "2026-10-01")] == [False, True, True, False], "of the twelve months to that day")
 out, _ = run("TODAY", us(), figures=filings(), splits=[("2026-10-01", 6.665)], est=years_ahead((2.5, 3.0), (126 * M, 140 * M)))
 check([(row(out, k) or [None])[0] for k in W.MEASURES] == [None] * 6 and [r["key"] for r in out["forward"]["rows"]] == ["forward_pe"] and near(cell(out, "pe", Y25), 500 / 19), f"today's price without it, the latest figures with it; before it both have it ({row(out, 'pe')})")
 # two days before the quarter ended: its 10-Q still has the business, the next one states it again

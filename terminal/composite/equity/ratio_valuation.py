@@ -277,28 +277,38 @@ class Restated:
         kept, big = None in (a, b) or abs(b - a) <= 0.05 * abs(a), now[1] < 0.9 * was[1]
         return now[1] < was[1] and not self._same(was[1], now[1]) and ((kept or big) if sale(self.st, end) else (kept and big))
 
+    def _of(self, end):
+        return self.st.quarter(end) if end in self.st.quarters["income"] else self.st.year(end)
+
+    def _held(self, end):
+        """Does the period have the income or cash flow of a business that its revenue leaves out: one held for sale, or sold in it?"""
+        return bool(self._of(end).get("ni_gone") or self._of(end).get("cash_gone"))
+
     def _left(self, day):
-        """Did the filing of that day state a period again without a business?"""
-        return any(b[0] == day and self._cut(*k, a, b) for k, rows in self.filed.items() for a, b in zip(rows, rows[1:]))
+        """The largest part of a period's revenue that the filing of that day left out as a business gone, or 0."""
+        return max((1 - b[1] / a[1] for k, rows in self.filed.items() for a, b in zip(rows, rows[1:]) if b[0] == day and self._cut(*k, a, b)), default=0.0)
 
     def leaves(self, on, end):
         """Was a business gone from the quarter after `end`, over by the day `on`, when that quarter was first filed? Yahoo's list does not have every spin-off.
-        "all" when a tenth of the equity went with it and not in a loss, as in a spin-off: then no multiple holds. "revenue" when it was sold: income and equity stay.
-        None when the filing of `end` was without it already: each 10-Q after states one more quarter again."""
+        "all" when a tenth of the equity went with it, as in a spin-off, and not for three quarters in a loss: then no multiple holds. "revenue" when it was sold: income and equity stay.
+        None when the filing of `end` was without it already, as each 10-Q after states one more quarter again: but not for a larger part of revenue, nor while the business
+        still earns in the quarter after, as one held for sale does: that one is in the price."""
         after = next((e for e in self.st.ends if e > end), None)
         first, public = (min((rows[0][0] for (_, e), rows in self.filed.items() if e == x), default=None) for x in (after, end))
         if not self.known or first is None or after > on.isoformat():
             return None
         began = self.starts[self._footing(first) - 1] if self._footing(first) else None
-        if began and public and began <= public and self._left(began):
-            return None
         beside = [(k, *([(d, v) for d, v in rows if part(d)] for part in (lambda d: d < first, lambda d: d == first))) for k, rows in self.filed.items()
                   if F.YEAR_AGO[0] <= (F._d(after) - F._d(k[1])).days <= F.YEAR_AGO[1]]
-        if not any(old and new and self._cut(*k, old[-1], new[-1]) for k, old, new in beside):
+        part = max((1 - new[-1][1] / old[-1][1] for k, old, new in beside if old and new and self._cut(*k, old[-1], new[-1])), default=None)
+        if part is None:
             return None
-        was, now = (self.st.balance(e).get("equity") for e in (end, after))
-        lost = min((self.st.quarter(after) if after in self.st.quarters["income"] else self.st.year(after)).get("ni") or 0.0, 0.0)
-        return "all" if was and now is not None and was + lost - now > 0.1 * abs(was) else "revenue"
+        now = self._of(after)
+        if began and public and began <= public and part < 1.5 * self._left(began) and not self._held(after):
+            return None
+        was, left = (self.st.balance(e).get("equity") for e in (end, after))
+        fell = was - left if was and left is not None else 0.0
+        return "all" if fell > 0.1 * abs(was or 0.0) and -(now.get("ni") or 0.0) < 0.75 * fell else "revenue"
 
     def at(self, on, end, figures):
         """The figures of the twelve months to `end` that go with the market value of the day `on`."""
@@ -327,6 +337,14 @@ class Restated:
             self.blank.append(end)
             return {**figures, "revenue": None, "operating_income": None, "da": None, "fcf": None}
         return self._apart(figures, end)
+
+    def earns(self, gone, end):
+        """Does net income of the twelve months to `end` have that of a business spun off in them, on the day `gone`? No filing states it again without."""
+        if not 0 <= (F._d(end) - F._d(gone)).days < TWELVE_MONTHS:
+            return False
+        year = self.st.year(end)
+        sold, ni = year.get("ni_sold"), year.get("ni")
+        return self.st.provider == "sec" if sold is None or ni is None else abs(sold) > 0.01 * abs(ni)
 
     def _apart(self, figures, end):
         """Without the cash flows of twelve months of which a quarter was stated again: the price can be of after the sale even when none of them is."""
@@ -416,7 +434,7 @@ def snapshots(sym, st, currency, ends, splits, prof, restated):
     public = _public(st, rows, today)
     # Yahoo's balances count from the day their statements do; the SEC's share counts carry their own dates
     shares = valuation.AsOf(pts if st.provider == "sec" else [(e, n, public(e)) for e, n, _ in pts])
-    gone, parted, unlike = spun_off(splits, counts) if st.provider == "sec" else restated.gone, [], []
+    gone, parted, unlike, earned = spun_off(splits, counts) if st.provider == "sec" else restated.gone, [], [], []
     cells, days = [], []
     for on in [today, *(F._d(e) for e in ends)]:
         last = _close(closes, on.isoformat())
@@ -431,6 +449,9 @@ def snapshots(sym, st, currency, ends, splits, prof, restated):
             cap = None
         elif end and cap is not None:
             figures = restated.at(on, end, figures)
+            if any(d <= on.isoformat() and restated.earns(d, end) for d in gone):
+                earned.append(on.isoformat())
+                figures["net_income"] = None
         got = {m: None if cap is None else valuation.multiple(m, cap, figures.get) for m in MEASURES}
         cells.append({m: valuation.NM if m.startswith("ev_") and isinstance(v, float) and v < 0 else v for m, v in got.items()})       # more net cash than market value
         ev = None if None in (cap, figures.get("debt"), figures.get("cash")) else cap + figures["debt"] - figures["cash"]
@@ -447,6 +468,8 @@ def snapshots(sym, st, currency, ends, splits, prof, restated):
     notes += restated.notes()
     if parted:
         notes.append(f"No multiples at {', '.join(parted)}: a business was spun off by then that the figures public that day still have.")
+    if earned:
+        notes.append(f"No P/E at {', '.join(earned)}: net income of the twelve months still has that of a business spun off in them.")
     if unlike:
         notes.append(f"No multiples at {', '.join(unlike)}: a business was spun off since, which Yahoo Finance's closes of before are adjusted for and its share counts are not.")
     late = [d["price_date"] for d, c, on in zip(days, cells, [today.isoformat(), *ends]) if on not in (*parted, *unlike) and d["price_rate"] and d["figures_to"] and all(v is None for v in c.values())]
