@@ -192,7 +192,7 @@ def why_blank(metric, c):
 def marked(c, basis):
     """{ratio: what is to be known of it} of a column: figures on another line or footing than the usual one. basis: Statements.ebit."""
     now, bal = c["now"], c["bal"]
-    kept = now.get("cash_clean") and abs(now.get("ocf_sold") or 0.0) > SOLD * abs(now.get("revenue") or 0.0)
+    kept = now.get("cash_clean") and abs(now.get("ocf_sold") or 0.0) > filed_lines.SOLD * abs(now.get("revenue") or 0.0)
     out = {}
     for text, on, names in ((ratio_valuation.LEASED, bal.get("leased"), ("roic", "net_debt_ebitda", "debt_equity")), (ratio_valuation.EBIT.get(basis), basis in ratio_valuation.EBIT, ("ebit_yoy", "ebitda_margin", "operating_margin", "roic", "net_debt_ebitda", "interest_coverage")),
                             (KEPT, kept, ("ocf_yoy", "fcf_yoy", "fcf_margin", "fcf_share", "capex_revenue")), (KEPT_NI, now.get("ni_clean") and now.get("ni_gone"), ("net_margin",)),
@@ -241,8 +241,9 @@ def flows(provider, income, cash, filed=None):
         f["ni_sold"] = filed.get("ni_sold") or None
         f["ocf_sold"] = f["ocf_sold"] if filed.get("names_sale") else None
     # is a business that revenue leaves out in net income, and in the cash flow? Cash flows that do not tell the two apart have what net income has
-    f["ni_gone"] = bool(f["revenue"] and f["ni_sold"]) and abs(f["ni_sold"]) > SOLD * abs(f["revenue"])
-    f["cash_gone"] = f["ni_gone"] if f["ocf_sold"] is None else bool(f["revenue"]) and abs(f["ocf_sold"]) > SOLD * abs(f["revenue"])
+    least = filed_lines.SOLD if filed.get("told") else SOLD         # the filing itself names the business: its cash flows can be a larger part than its profit
+    f["ni_gone"] = bool(f["revenue"] and f["ni_sold"]) and abs(f["ni_sold"]) > least * abs(f["revenue"])
+    f["cash_gone"] = f["ni_gone"] if f["ocf_sold"] is None else bool(f["revenue"]) and abs(f["ocf_sold"]) > least * abs(f["revenue"])
     # the filing with this revenue names the business sold: its own lines leave it out
     f["ni_clean"] = bool(f["ni_gone"] or f["ni_sold"] is None) and bool(filed.get("names_sale")) and filed.get("ni_kept") is not None
     f["cash_clean"] = bool(filed.get("names_sale")) and filed.get("ocf") is not None

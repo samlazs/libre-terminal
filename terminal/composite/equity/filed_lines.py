@@ -12,7 +12,8 @@ that everything in it stands on the same footing.
   EBIT            profit before tax + interest expense, for a company that states no operating income
   shares          common shares outstanding on the day; else issued less treasury shares; else the count on the filing's cover
   twelve months   fiscal year + year to date - the same of a year before, the last two from one filing; blank when that filing states the
-                  year before again for a business that has gone, as the fiscal year still has it
+                  year before again for a business that has gone, as the fiscal year still has it. Where it only splits a line anew, the
+                  year before is taken as it was filed with that fiscal year
 
 Every flow is checked against revenue: a figure is used only when the same filings give, for the same period, the revenue it is
 set against."""
@@ -312,6 +313,8 @@ def debt_of(t):
     if short and same(short, part, 0.001):
         short = 0.0                     # one amount on both lines
     if given is None and part and short and part <= short <= 1.05 * part and get("CommercialPaper") is None:
+        if later is not None and same(get(TOTALS[0]), later + short, 0.001):
+            return get(TOTALS[0]), False, None          # the total of the filing settles it: it does
         return None, False, "it does not say whether its short-term debt holds the current part of the long-term debt"
     lines = None if part is None and short is None else (part or 0.0) + (short or 0.0)
     combined = next((get(n) for n in TOTALS if get(n) is not None), None)
@@ -386,7 +389,7 @@ def sheet(page):
     rows = []
     for r in parts:
         cells = [c for a, c in re.findall(r"<td([^>]*)>(.*?)</td>", r, re.S) if not re.search(r'class="(?:th|fn)"', a)]
-        tag = re.search(r"defref_(\w+)", cells[0]) if len(cells) >= 2 else None        # the explanations under the statement have none
+        tag = re.search(r"defref_([\w-]+)", cells[0]) if len(cells) >= 2 else None        # the explanations under the statement have none
         if tag:
             rows.append([text(cells[0]), tag[1], [None if (v := _figure(text(c))) is None else v * scale for c in cells[1:]]])
     return {"title": title, "columns": columns, "rows": rows}
@@ -399,7 +402,7 @@ NOT_WORN = re.compile(r"\b(?:debt|discounts?|premiums?|financing|issuance|securi
 
 
 def worn(page):
-    """({(months, day): depreciation and amortization}, does a line of it stand under a name of the company's own?) of a cash flow statement: its lines before the operating total."""
+    """({(months, day): depreciation and amortization}, does a line of it stand under a name that Report.da does not read?) of a cash flow statement: its lines before the operating total."""
     rows = []
     for label, tag, values in page["rows"]:
         if re.match(r"(total )?(net )?cash (flows? )?(provided|used|from|generated|\(used).*operati", label, re.I) and any(v is not None for v in values):
@@ -411,7 +414,7 @@ def worn(page):
         got = [v[i] for _, v in rows if i < len(v) and v[i] is not None]
         if c and got:
             out[c] = sum(got)
-    return out, any(not t.startswith("us-gaap_") for t, _ in rows)
+    return out, any(t.removeprefix("us-gaap_") not in {*DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION} for t, _ in rows)
 
 
 SOLD_FOR = re.compile(r"^(?:total |other )?costs? of (?:goods|products?|equipment|sales|services?|(?:net )?revenues?)\b", re.I)
@@ -489,7 +492,7 @@ class Filed:
                 else:
                     r.stocks.setdefault(tag, {})[end] = v
         self.at, self._named, self._worn, self._earned = {}, {}, {}, {}         # the page of a statement in the last filing; own_name() and named(); worn(); earned()
-        self._basis = None
+        self._basis = self._top = None
         self._made = {}                 # versions() worked out already
         self.own = {}                   # {period end: the first filing for the period that ends on it}
         for r in sorted(self.reports.values(), key=lambda r: (r.filed, r.accn)):
@@ -537,7 +540,7 @@ class Filed:
                     return got | {"n": n}
             return {}
         try:
-            got = C.cached_disk(C.disk_name("sec_sheet3_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
+            got = C.cached_disk(C.disk_name("sec_sheet4_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
         except C.CompositeError as e:
             C.partial_from(e, "a statement of a filing as filed (SEC EDGAR)")
             return {}
@@ -576,7 +579,7 @@ class Filed:
             list(ex.map(lambda r: self.page(r, kind), todo))
 
     def own_name(self, r):
-        """Does the company give depreciation in its cash flow statement under a name of its own? Asked of its latest yearly and quarterly filing only."""
+        """Does the company give depreciation in its cash flow statement under a name that is not read here, as one of its own? Asked of its latest yearly and quarterly filing only."""
         if r.yearly not in self._named:
             last = self._last(r.yearly)
             page = self.page(last, "cash") if last and self.cik else None
@@ -687,13 +690,40 @@ class Filed:
         pairs = [(a, b) for t in REVENUE if (a := r.flow(ago, t)) is not None and (b := first.flow(old, t)) is not None]
         return bool(pairs) and not any(same(a, b) for a, b in pairs)
 
+    def whole(self, parts, name):
+        """total(), with the year to date of a year before on the footing of the fiscal year it comes off. The latest filing can split a line anew (Microsoft's depreciation
+        in 2026): what it gives for the year before then does not belong to the year as it was filed, and the figure of the time does."""
+        if parts and len(parts) == 3:
+            (base, full, _), _new, (r, ago, _) = parts
+            first = next((x for e, x in self.own.items() if abs(_gap(e, ago[1])) <= 7), None)
+            old = next((s for s in first.spans(ago[1]) if abs(_gap(s[0], ago[0])) <= 7), None) if first and first is not r else None
+            if old and None not in (a := (first.line(name, old), r.line(name, ago))) and not same(*a, 0.002) and self._as_first(name, first, base, full):
+                return self.total([*parts[:2], (first, old, -1)], name)
+        return self.total(parts, name)
+
+    def _as_first(self, name, first, base, full):
+        """Is the year of `base` on the footing the line had in `first`, a filing of that year? Not when the line was split anew in between: a later annual report then gives the
+        same for the year; without one, a filing in between gives another figure for a year before than was first filed."""
+        v = base.line(name, full)
+        later = next((x for x in sorted(self.reports.values(), key=lambda x: x.filed) if x.yearly and x.filed > base.filed and x.line(name, full) is not None), None)
+        if later:
+            return not same(v, later.line(name, full), 0.002)
+        for r in self.reports.values():
+            span = self._to_date(r, r.end) if r.end and first.filed < r.filed <= base.filed else None
+            ago = self._before(r, span) if span else None
+            was = next((x for e, x in self.own.items() if ago and abs(_gap(e, ago[1])) <= 7), None)
+            old = next((s for s in was.spans(ago[1]) if abs(_gap(s[0], ago[0])) <= 7), None) if was and was is not r else None
+            if old and None not in (a := (was.line(name, old), r.line(name, ago))) and not same(*a, 0.002):
+                return False
+        return True
+
     @staticmethod
     def total(parts, name):
         """One line over year_parts; None when a part lacks it."""
         raw = False
         if len(parts) > 1 and name in ("da", "ocf", "fcf") and any(r.mixed(s) for r, s, _ in parts):
             # a business gone before the periods the two parts do not share is in both, and goes out with the difference
-            left, revenue = sum((r.flow(s, *NI_SOLD) or 0.0) * sign for r, s, sign in parts), Filed.revenue(parts)
+            left, revenue = sum((r.flow(s, *NI_SOLD) or 0.0) * sign for r, s, sign in parts), max(Filed.revenues(parts).values(), default=None)
             raw = bool(revenue) and abs(left) <= 0.002 * abs(revenue) and all(not r.revenues(s) or r.mixed(s) for r, s, _ in (parts if len(parts) == 2 else (parts[0], parts[2])))
         got = [(r.line(name, s, raw), sign) for r, s, sign in parts]
         return None if any(v is None for v, _ in got) else sum(v * sign for v, sign in got)
@@ -748,7 +778,7 @@ class Filed:
         if end in self.fiscal:
             return self.period(name, end, revenue)
         parts = self.year_parts(end)
-        return self.total(parts, name) if parts and self.told(parts, revenue) else None
+        return self.whole(parts, name) if parts and self.told(parts, revenue) else None
 
     def sale(self, end, revenue, quarter=False, year=False):
         """(do filings give this revenue for the period? do they name a business sold beside it, so that profit and cash flow without it are known?). year: the twelve months to `end`."""
@@ -777,7 +807,7 @@ class Filed:
         r = self.own.get(end)
         span = self._to_date(r, end)
         gone, revenue = (r.flow(span, *NI_SOLD), r.revenues(span)) if span else (None, None)
-        return bool(gone and revenue) and abs(gone) > SOLD * abs(max(revenue)) and self.held(end) and r.stock(end, *HELD) > 0.05 * worth
+        return bool(gone and revenue) and abs(gone) > 2 * SOLD * abs(max(revenue)) and self.held(end) and r.stock(end, *HELD) > 0.05 * worth
 
     def _on_face(self, r, end):
         """[(label, value of the day)] of the balance sheet of a filing as the SEC shows it."""
@@ -793,7 +823,11 @@ class Filed:
             told = self.told(parts, revenue)
             if any(s is None for _, s, _ in before) or (len(parts) > 1 and not (whole and told)):
                 continue
-            a, b = (self.revenue(p) if name == "revenue" else self.total(p, name) for p in (parts, before))
+            if name == "revenue":
+                line, a = self.top(parts, revenue)
+                b = self.revenues(before).get(line)
+            else:
+                a, b = self.total(parts, name), self.total(before, name)
             if a is not None and b is not None:
                 return a, b, told
         return None
@@ -818,19 +852,27 @@ class Filed:
                 out[k].append((end, v, _d(r.filed)))
         return out
 
-    def as_known(self, on, end, ebit="operating_income"):
-        """The flows of the twelve months to `end` as the filings out by the day `on` had them, or None when they do not make them up on one footing."""
+    def as_known(self, on, end, ebit="operating_income", like=None):
+        """The flows of the twelve months to `end` as the filings out by the day `on` had them, or None when they do not make them up on one footing. like: their revenue in
+        the standard statements, which can be of a later filing."""
         parts = self.year_parts(end, by=on)
-        revenue = self.revenue(parts) if parts and not self.restated(end) else None
+        revenue = self.top(parts, like)[1] if parts and not self.restated(end) else None
         if revenue is None:
             return None
-        return {"revenue": revenue, "operating_income": self.total(parts, ebit), "da": self.total(parts, "da"), "fcf": self.total(parts, "fcf")}
+        return {"revenue": revenue, "operating_income": self.whole(parts, ebit), "da": self.whole(parts, "da"), "fcf": self.whole(parts, "fcf")}
 
     @staticmethod
-    def revenue(parts):
-        """Revenue over year_parts: of the first name that every part has."""
-        for t in REVENUE:
-            got = [(r.flow(s, t), sign) for r, s, sign in parts]
-            if all(v is not None for v, _ in got):
-                return sum(v * sign for v, sign in got)
-        return None
+    def revenues(parts):
+        """{name: revenue over the parts}, of each name that every part has. Companies tag their fees or their leases alone with the same names."""
+        got = {t: [(r.flow(s, t), sign) for r, s, sign in parts] for t in REVENUE}
+        return {t: sum(v * sign for v, sign in line) for t, line in got.items() if all(v is not None for v, _ in line)}
+
+    def top(self, parts, like):
+        """(name, amount) of all revenue over the parts: the line that gives `like`, the revenue of the standard statements; else, as in a filing from before a restatement,
+        the line that gave it in a later period, else the largest."""
+        got = self.revenues(parts)
+        name = min((t for t, v in got.items() if same(v, like)), key=lambda t: abs(got[t] - like), default=None)
+        if name:
+            self._top = name
+        name = name or (self._top if self._top in got else max(got, key=got.get, default=None))
+        return name, got.get(name)

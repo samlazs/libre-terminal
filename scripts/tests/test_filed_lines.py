@@ -1,0 +1,193 @@
+"""The lines read out of the filings themselves (terminal/composite/equity/filed_lines.py), offline. Figures in USD millions as the filings give them.
+
+AMD, EV/EBITDA at each year end of the page: market value = close x diluted average shares of the latest quarter filed by then; EV = market value + debt - cash of that balance
+sheet; EBITDA = operating income + all depreciation and amortization of the twelve months: last annual report + year to date - the same of a year before.
+  FY2025  214.99 x 1641 = 352,799; debt 3,220, cash 4,808; EBITDA 1,900 + 1,942 - 1,029 + 3,064 + 2,253 - 2,309 = 5,821: 351,211 / 5,821 = 60.34
+          depreciation of 2024 is 671 + 2,393 (other + acquired intangibles) = 3,064 in the 10-K of February 2025, which splits in two what one line of 3,453 held a year before
+  FY2022  64.77 x 1625 = 105,251; debt 2,466, cash 3,398; EBITDA 3,648 + 1,413 - 2,441 + 407 + 2,954 - 289 = 5,692: 104,319 / 5,692 = 18.33
+Microsoft split its depreciation line anew in 2026: nine months to March 2025 were 22,950 as filed and 20,116 a year later. The year 34,153 of July 2025 holds the 22,950:
+  twelve months to March 2026 = 34,153 + 27,512 - 22,950 = 38,715, not 41,549; EBITDA 148,957 + 38,715 = 187,672; EV 373.02 x 7,445 + 40,262 - 32,105 = 2,785,291: 14.84
+3M spun Solventum off on 1 April 2024: revenue of 2023 is 32,681 in the 10-K of February 2024 and 24,610 in the next. Year + half year - half year of a year before
+  (32,681 + 12,271 - 12,338) would hold health care in one part and not in the others."""
+
+import datetime as dt
+from unittest.mock import patch
+
+from _common import check, done
+
+import composite as C
+from composite.equity import filed_lines as L
+from composite.equity import ratio_valuation as W
+from composite.equity import ratios as R
+
+M = 1e6
+NAMES = {"rev": "RevenueFromContractWithCustomerExcludingAssessedTax", "revs": "Revenues", "op": "OperatingIncomeLoss", "da": "DepreciationDepletionAndAmortization", "rest": "OtherDepreciationAndAmortization",
+         "dep": "Depreciation", "amort": "AmortizationOfIntangibleAssets", "adj": "AdjustmentForAmortization", "pre": L.PRETAX[0], "int": "InterestExpense", "ocf": L.OCF, "ocfk": L.OCF_KEPT, "ocfs": L.OCF_SOLD,
+         "capex": "PaymentsToAcquirePropertyPlantAndEquipment", "ni": "NetIncomeLoss", "nis": L.NI_SOLD[0], "assets": "Assets", "cash": "CashAndCashEquivalentsAtCarryingValue", "debt": "DebtLongtermAndShorttermCombinedAmount",
+         "later": "LongTermDebtNoncurrent", "part": "LongTermDebtCurrent", "whole": "LongTermDebt", "short": "ShortTermBorrowings", "paper": "CommercialPaper", "due": "DebtCurrent", "leases": "FinanceLeaseLiability",
+         "lease1": "FinanceLeaseLiabilityCurrent", "lease2": "FinanceLeaseLiabilityNoncurrent", "later_l": "LongTermDebtAndCapitalLeaseObligations", "part_l": "LongTermDebtAndCapitalLeaseObligationsCurrent",
+         "whole_l": "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "bank": "ShortTermBankLoansAndNotesPayable", "held": "AssetsOfDisposalGroupIncludingDiscontinuedOperationCurrent"}
+
+
+def book(*filings, pages=None):
+    """Filed of (form, filed, start, end, flows, start and flows of the comparative or None, balance). pages: {(day filed, kind): statement as the SEC shows it}."""
+    got = {"filings": {}, "rows": {}, "stock": True, "cik": 1 if pages is not None else None, "of": {}}
+    for i, (form, filed, start, end, now, was, sheet) in enumerate(filings):
+        accn = f"{i:04}"
+        got["filings"][accn] = [filed, form]
+        for a, b, lines in ((start, end, now), *([was] if was else []), ("", end, {"assets": 1e6} | sheet)):
+            for k, v in lines.items():
+                got["rows"].setdefault(NAMES[k], []).append([a, b, v * M, accn])
+    out = L.Filed(got)
+    out.page = lambda r, kind: (pages or {}).get((r.filed, kind), {})
+    return out
+
+
+def mn(v):
+    return None if v is None else round(v / M, 3)
+
+
+def ev_ebitda(filed, day, end, close, shares):
+    known, debt, cash = filed.as_known(day, end, filed.basis()), filed.debt(end)[0], filed.cash(end)
+    return round((close * shares * M + debt - cash) / (known["operating_income"] + known["da"]), 2)
+
+
+# ---------------------------------------------------------------- AMD, every year of the page
+AMD = book(
+    ("10-K", "2021-01-29", "2019-12-29", "2020-12-26", dict(rev=9763, op=1369, rest=312, dep=217, ocf=1071, capex=294, ni=2490), None, dict(cash=1595, whole=330, later=330)),
+    ("10-Q", "2021-10-27", "2020-12-27", "2021-09-25", dict(rev=11608, op=2441, rest=289, ocf=2699, capex=215, ni=2188), ("2019-12-29", "2020-09-26", dict(rev=6519, op=799, rest=222, ocf=517, capex=220, ni=709)), dict(cash=2440, debt=313, later=1, short=312)),
+    ("10-K", "2022-02-03", "2020-12-27", "2021-12-25", dict(rev=16434, op=3648, rest=407, dep=296, ocf=3521, capex=301, ni=3162), None, dict(cash=2535, debt=313, whole=1, later=1, short=312)),
+    ("10-Q", "2022-11-02", "2021-12-26", "2022-09-24", dict(rev=18002, op=1413, rest=2954, ocf=2998, capex=326, ni=1299), ("2020-12-27", "2021-09-25", dict(rev=11608, op=2441, rest=289, ocf=2699, capex=215, ni=2188)), dict(cash=3398, debt=2466, later=2466, short=0)),
+    ("10-K", "2023-02-27", "2021-12-26", "2022-12-31", dict(rev=23601, op=1264, rest=4174, dep=439, ocf=3565, capex=450, ni=1320), None, dict(cash=4835, debt=2467, later=2467, short=0)),
+    ("10-Q", "2023-11-01", "2023-01-01", "2023-09-30", dict(rev=16512, op=59, da=2654, amort=2200, ocf=1286, capex=407, ni=187), ("2021-12-26", "2022-09-24", dict(rev=18002, op=1413, da=2954, amort=2500, ocf=2998, capex=326, ni=1299)), dict(cash=3561, debt=2467, part=750, later=1715, short=752)),
+    ("10-K", "2024-01-31", "2023-01-01", "2023-12-30", dict(rev=22680, op=401, rest=3453, dep=441, ocf=1667, capex=546, ni=854), None, dict(cash=3933, debt=2468, later=1717, short=751)),
+    ("10-Q", "2024-10-30", "2023-12-31", "2024-09-28", dict(rev=18127, op=1029, rest=2309, ocf=1742, capex=428, ni=1159), ("2023-01-01", "2023-09-30", dict(rev=16512, op=59, rest=2654, ocf=1286, capex=407, ni=187)), dict(cash=3897, debt=1720, part=0, later=1720, short=0)),
+    ("10-K", "2025-02-05", "2023-12-31", "2024-12-28", dict(rev=25785, op=1900, rest=671, dep=454, amort=2400, adj=2393, ocf=3041, capex=636, ni=1641),
+     ("2023-01-01", "2023-12-30", dict(rev=22680, op=401, rest=642, dep=441, amort=2800, adj=2811, ocf=1667, capex=546, ni=854)), dict(cash=3787, debt=1721, part=0, later=1721, short=0)),
+    ("10-Q", "2025-11-05", "2024-12-29", "2025-09-27", dict(rev=24369, op=1942, rest=556, amort=1697, ocf=5109, ocfk=4189, ocfs=920, capex=752, ni=2824, nis=175),
+     ("2023-12-31", "2024-09-28", dict(rev=18127, op=1029, rest=499, amort=1810, ocf=1742, ocfk=1742, capex=428, ni=1159)), dict(cash=4808, debt=3220, part=873, later=2347)),
+    ("10-K", "2026-02-04", "2024-12-29", "2025-12-27", dict(rev=34639, op=3694, rest=750, dep=521, amort=2300, adj=2254, ocf=7709, ocfk=6493, ocfs=1216, capex=974, ni=4335, nis=66),
+     ("2023-12-31", "2024-12-28", dict(rev=25785, op=1900, rest=671, dep=454, amort=2400, adj=2393, ocf=3041, ocfk=3041, capex=636, ni=1641)), dict(cash=5539, debt=3222, part=874, later=2348, short=874)),
+    ("10-Q", "2026-11-04", "2025-12-28", "2026-09-26", dict(rev=35166, op=6298, rest=666, amort=1629, ocf=6523, ocfk=6523, ocfs=0, capex=1845, ni=6108, nis=3),
+     ("2024-12-29", "2025-09-27", dict(rev=24369, op=1942, rest=556, amort=1697, ocf=5109, ocfk=4189, ocfs=920, capex=752, ni=2824, nis=175)), dict(cash=7404, debt=7079, part=0, later=7079)),
+)
+got = [ev_ebitda(AMD, *x) for x in (("2026-12-22", "2026-09-26", 475.64, 1661), ("2025-12-26", "2025-09-27", 214.99, 1641), ("2024-12-27", "2024-09-28", 125.19, 1636), ("2023-12-29", "2023-09-30", 147.41, 1629),
+                                    ("2022-12-30", "2022-09-24", 64.77, 1625), ("2021-12-23", "2021-09-25", 146.14, 1230))]
+check(got == [71.17, 60.34, 45.24, 63.17, 18.33, 52.4], f"AMD: EV/EBITDA of the latest close and of the five fiscal years, by hand from the filings ({got})")
+got = {e: mn(AMD.period("da", e, r * M)) for e, r in (("2025-12-27", 34639), ("2024-12-28", 25785), ("2023-12-30", 22680), ("2022-12-31", 23601), ("2021-12-25", 16434))}
+check(got == {"2025-12-27": 3004, "2024-12-28": 3064, "2023-12-30": 3453, "2022-12-31": 4174, "2021-12-25": 407}, f"all depreciation and amortization of the year, one line or two ({got}); depreciation alone was 439 in 2022")
+check((mn(AMD.period("ocf", "2025-12-27", 34639 * M)), mn(AMD.period("ocf_whole", "2025-12-27", 34639 * M)), mn(AMD.period("ni_kept", "2025-12-27", 34639 * M))) == (6493, 7709, 4269),
+      "2025: cash flow and profit of the business that goes on, 1,216 and 66 of the one sold left out as revenue has none of it")
+check([mn(x) for x in AMD.growth("ocf", "2025-12-27", False, 34639 * M)[:2]] == [6493, 3041], "both years of a growth rate from one filing")
+check(AMD.as_known("2025-11-04", "2025-09-27") is None and AMD.as_known("2025-11-05", "2025-09-27")["revenue"] == (25785 + 24369 - 18127) * M, "a filing counts from the day it was filed")
+check(AMD.period("da", "2025-12-27", 30000 * M) is None and AMD.period("da", "2019-12-28", 6731 * M) is None, "no figure beside another revenue, none for a year no filing has")
+
+
+# ---------------------------------------------------------------- Microsoft: a line of its own name, split anew
+def flows_page(n, day, before, now, was):
+    return {"title": "CASH FLOWS STATEMENTS", "columns": [(n, day), (n, before)], "n": 6, "rows": [("Net income", "us-gaap_NetIncomeLoss", [9e9, 9e9]), ("Depreciation, amortization, and other", "msft_DepreciationAmortizationAndOther", [now * M, was * M]),
+            ("Amortization of debt discount", "msft_X", [5e9, 5e9]), ("Net cash from operations", "us-gaap_NetCashProvidedByUsedInOperatingActivities", [1e9, 1e9]), ("Depreciation of what comes later", "us-gaap_Y", [7e9, 7e9])]}
+
+
+MSFT = book(
+    ("10-K", "2024-07-30", "2023-07-01", "2024-06-30", dict(rev=245122, op=109433), None, {}),
+    ("10-Q", "2025-04-30", "2024-07-01", "2025-03-31", dict(rev=205283, op=94205), ("2023-07-01", "2024-03-31", dict(rev=180395, op=81508)), dict(cash=28828, paper=0, whole=42881, part=2999, later=39882, leases=39214)),
+    ("10-K", "2025-07-30", "2024-07-01", "2025-06-30", dict(rev=281724, op=128528), ("2023-07-01", "2024-06-30", dict(rev=245122, op=109433)), dict(cash=30242, paper=0, whole=43151, part=2999, later=40152, leases=46172)),
+    ("10-Q", "2025-10-29", "2025-07-01", "2025-09-30", dict(rev=77673, op=37961), ("2024-07-01", "2024-09-30", dict(rev=65585, op=30552)), {}),
+    ("10-Q", "2026-04-29", "2025-07-01", "2026-03-31", dict(rev=241832, op=114634), ("2024-07-01", "2025-03-31", dict(rev=205283, op=94205)), dict(cash=32105, whole=40262, part=8839, later=31423, leases=62932)),
+    ("10-K", "2026-07-29", "2025-07-01", "2026-06-30", dict(rev=331839, op=155237), ("2024-07-01", "2025-06-30", dict(rev=281724, op=128528)), dict(cash=20935, whole=40294, part=9227, later=31067, leases=66594)),
+    ("10-Q", "2026-10-28", "2026-07-01", "2026-09-30", dict(rev=92279, op=45915), ("2025-07-01", "2025-09-30", dict(rev=77673, op=37961)), dict(cash=20281, whole=35481, part=4391, later=31090, leases=70973)),
+    pages={("2024-07-30", "cash"): flows_page(12, "2024-06-30", "2023-06-30", 22287, 13861), ("2025-04-30", "cash"): flows_page(9, "2025-03-31", "2024-03-31", 22950, 15907),
+           ("2025-07-30", "cash"): flows_page(12, "2025-06-30", "2024-06-30", 34153, 22287), ("2025-10-29", "cash"): flows_page(3, "2025-09-30", "2024-09-30", 13061, 7383),
+           ("2026-04-29", "cash"): flows_page(9, "2026-03-31", "2025-03-31", 27512, 20116), ("2026-07-29", "cash"): flows_page(12, "2026-06-30", "2025-06-30", 38534, 29433),
+           ("2026-10-28", "cash"): flows_page(3, "2026-09-30", "2025-09-30", 11744, 8147)})
+check((mn(MSFT.as_known("2026-06-30", "2026-03-31")["da"]), ev_ebitda(MSFT, "2026-06-30", "2026-03-31", 373.02, 7445)) == (38715, 14.84), "Microsoft, June 2026: nine months of a year before as they were filed with that year")
+check((mn(MSFT.as_known("2026-12-22", "2026-09-30")["da"]), ev_ebitda(MSFT, "2026-12-22", "2026-09-30", 458.91, 7446)) == (38534 + 11744 - 8147, 16.72), "today: the year of July 2026 is on the new split, so is the quarter that comes off it")
+check(MSFT.debt("2026-03-31") == (40262 * M, False, None), "debt without the 62,932 of finance leases")
+
+# ---------------------------------------------------------------- Intel: a loss after next to nothing
+check(R.growth(-4.48, 0.02, R.WILD) == R.NM and round(R.growth(-4.38, 0.4), 1) == -1195.0 and R.growth(-4.38, 0.4, R.WILD) == R.NM and round(R.growth(0.4, 1.94, R.WILD), 2) == -79.38,
+      "Intel: EPS from 0.40 to -4.38 is a change of -1,195%, which says nothing; from 1.94 to 0.40 it does")
+INTC = book(("10-K", "2025-01-31", "2023-12-31", "2024-12-28", dict(rev=53101, op=-11678, dep=9951, amort=1428, ni=-18756), None, dict(cash=8249, paper=0, due=3729, whole=50011, part=3729, later=46282)))
+check(mn(INTC.period("da", "2024-12-28", 53101 * M)) == 11379 and INTC.debt("2024-12-28")[0] == 50011 * M, "Intel 2024: depreciation 9,951 and amortization 1,428 on two lines; debt 46,282 + 3,729")
+
+# ---------------------------------------------------------------- a bank and an insurer: which line is all revenue
+JPM = book(("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(revs=182447, ni=57048), None, dict(whole_l=435206, short=64776)))
+check(mn(JPM.as_known("2026-02-13", "2025-12-31", like=182447 * M)["revenue"]) == 182447 and round(57048 / 182447 * 100, 2) == 31.27, "JPMorgan 2025: net margin 31.27%")
+MET = book(("10-K", "2026-02-19", "2025-01-01", "2025-12-31", dict(rev=2436, revs=77084, ni=3379), None, dict(short=355, whole_l=14467)),
+           ("10-Q", "2026-11-06", "2026-01-01", "2026-09-30", dict(rev=2187, revs=58750, ni=4318), ("2025-01-01", "2025-09-30", dict(rev=1836, revs=53270, ni=2570)), dict(short=289, whole_l=14301)))
+check([mn(MET.as_known("2026-12-22", "2026-09-30", like=x)["revenue"]) for x in (82564 * M, None)] == [82564, 82564], "MetLife: 77,084 + 58,750 - 53,270, not the 2,787 of fees under the usual name of revenue (P/S 0.70, not 20.8)")
+check(MET.growth("revenue", "2025-12-31", False, 77084 * M) is None or MET.growth("revenue", "2025-12-31", False, 77084 * M)[0] == 77084 * M, "nor in a growth rate")
+
+# ---------------------------------------------------------------- a REIT
+SPG = book(("10-K", "2025-02-21", "2024-01-01", "2024-12-31", dict(revs=5963.8, op=3092.8, da=1265.3), None, {}),
+           ("10-Q", "2025-11-06", "2025-01-01", "2025-09-30", dict(revs=4573.0, op=2284.7, da=1005.7), ("2024-01-01", "2024-09-30", dict(revs=4381.6, op=2257.1, da=937.7)), dict(cash=553.1, whole=25900.0)))
+known = SPG.as_known("2025-12-31", "2025-09-30")
+check((mn(known["operating_income"] + known["da"]), mn(SPG.debt("2025-09-30")[0])) == (4453.7, 25900), f"Simon Property: 3,092.8 + 2,284.7 - 2,257.1 and 1,265.3 + 1,005.7 - 937.7; one line for all debt ({known})")
+
+# ---------------------------------------------------------------- 3M: a real spin-off
+MMM = book(
+    ("10-Q", "2023-07-25", "2023-01-01", "2023-06-30", dict(revs=16356, op=-7717, da=915, ocf=2784, ni=-5865), ("2022-01-01", "2022-06-30", dict(revs=17531, op=1751, da=921, ocf=2138, ni=1377)), {}),
+    ("10-K", "2024-02-07", "2023-01-01", "2023-12-31", dict(revs=32681, op=-9128, da=1987, ocf=6680, ni=-6995), ("2022-01-01", "2022-12-31", dict(revs=34229, op=6539, da=1831, ocf=5591, ni=5777)), {}),
+    ("10-Q", "2024-07-26", "2024-01-01", "2024-06-30", dict(revs=12271, op=2421, da=731, ocf=1788, ni=2073, nis=164), ("2023-01-01", "2023-06-30", dict(revs=12338, op=-8492, da=915, ocf=2784, ni=-5865, nis=644)), {}),
+    ("10-K", "2025-02-05", "2024-01-01", "2024-12-31", dict(revs=24575, op=4822, da=1363, ocf=1819, ni=4173, nis=164), ("2023-01-01", "2023-12-31", dict(revs=24610, op=-10689, da=1987, ocf=6680, ni=-6995, nis=1407)), {}))
+check(MMM.restated("2024-06-30") and MMM.as_known("2024-12-31", "2024-06-30") is None, "3M, June 2024: the year has Solventum and the half years have not, no twelve months")
+check([mn(x) for x in MMM.growth("revenue", "2024-12-31", False, 24575 * M)[:2]] == [24575, 24610], "revenue growth of 2024 on 2023 as the same filing states it: -0.14%, not -24.8% against 32,681")
+check(MMM.period("ocf", "2024-12-31", 24575 * M) is None and MMM.period("da", "2024-12-31", 24575 * M) is None and mn(MMM.period("ocf_whole", "2024-12-31", 24575 * M)) == 1819,
+      "its cash flows of 2024 have a quarter of Solventum and do not tell it apart: neither cash flow nor depreciation is that of 3M alone")
+check(MMM.sale("2024-12-31", 24575 * M) == (True, True) and MMM.sale("2023-12-31", 32681 * M) == (True, False), "which filing names a business sold")
+f = R.flows("sec", {"total_revenue": 24575 * M, "net_income": 4189 * M, "net_income_to_noncontrolling_interest": 16 * M}, {"net_cash_from_operating_activities": 1819 * M, "purchase_of_plant_property_and_equipment": -1181 * M},
+            {"ni": 4173 * M, "ni_kept": 4009 * M, "ni_sold": 164 * M, "da": None, "ocf": None, "told": True, "names_sale": True})
+check({"fcf_margin", "capex_revenue", "ebitda_margin"} & R.sold(f, {}) == {"fcf_margin", "capex_revenue"} and f["ebitda"] is None and round(R.column(f, {}, f, {}, {})["net_margin"], 2) == 16.31,
+      "so no free cash flow margin and no EBITDA, and a net margin of what goes on: 4,009 / 24,575")
+
+# ---------------------------------------------------------------- Baxter: held for sale is not gone
+BAX = book(("10-K", "2024-02-08", "2023-01-01", "2023-12-31", dict(rev=14813, op=390, da=1263, ni=2656), None, dict(assets=28276, held=0)),
+           ("10-Q", "2024-11-12", "2024-01-01", "2024-09-30", dict(rev=7883, op=449, da=752, ni=-137, nis=-299, ocf=531), ("2023-01-01", "2023-09-30", dict(rev=7634, op=403, da=720, ni=2411, nis=2449)), dict(assets=26676, held=2892)))
+check(BAX.held("2024-09-30") and not BAX.held("2023-12-31") and BAX.held_out("2024-09-30", 15000 * M) and not BAX.held_out("2024-09-30", 100000 * M), "Baxter, September 2024: kidney care, 2,892 of 26,676, is still on its balance sheet and out of revenue")
+st = type("S", (), {"filed": BAX, "ends": [], "provider": "sec"})()
+check(W.Restated.leaves.__doc__ is not None and st.filed.held("2024-09-30"), "so it was not spun off by then")
+
+# ---------------------------------------------------------------- the debt lines of one balance sheet
+for name, lines, want in (
+        ("AT&T 2025: the total without its leases", dict(paper=0, due=9011, leases=1382, whole=134718, later_l=127089, part_l=9011, whole_l=136100), (134718, False)),
+        ("IBM 2025: only with finance leases; the current part stands on two lines", dict(leases=1153, later_l=54836, part_l=6424, whole_l=61259, later=54836, short=6424), (61260, True)),
+        ("Chevron 2025: 10,918 due within a year in the notes and 977 on the balance sheet, which settles it (below)", dict(paper=4642, due=10918, leases=1445, later_l=39781, whole_l=39781, part=2345, bank=96, short=977), (None, False)),
+        ("Occidental 2025", dict(leases=999, whole=21397, later_l=20623, part_l=1773, whole_l=22396), (21397, False)),
+        ("CoreWeave 2025", dict(lease1=38, lease2=216, whole=21373, part=6708, later=14665, leases=254), (21373, False)),
+        ("Stanley Black & Decker 2025", dict(whole=5258.1, part=554.8, later=4703.3, short=605.6), (5863.7, False)),
+        ("one figure for all long-term debt and for what is due after a year", dict(whole=900, later=900, part=100), (None, False)),
+        ("no line for long-term debt", dict(part=100, short=50), (None, False)),
+        ("no line of debt at all is not nil", {}, (None, False))):
+    out = L.debt_of({NAMES[k]: v * M for k, v in lines.items()})
+    check((mn(out[0]), out[1]) == want and (out[0] is not None or out[2]), f"{name}: {out}")
+
+# ---------------------------------------------------------------- the statement as the SEC shows it
+PAGE = """<table class="report"><tr><th class="tl" colspan="1" rowspan="2"><div><strong>CONSOLIDATED BALANCE SHEETS - USD ($)<br> $ in Millions</strong></div></th><th class="th" colspan="2"><div>Dec. 31, 2025</div></th><th class="th"><div>Dec. 31, 2024</div></th></tr>
+<tr class="re"><td class="pl"><a onclick="Show.showAR( this, 'defref_us-gaap_Assets', window );">Total assets</a></td><td class="nump">$ 1,000<span></span></td><td class="fn"><sup>[1]</sup></td><td class="nump">$ 900</td></tr>
+<tr class="re"><td class="pl"><a onclick="Show.showAR( this, 'defref_x_Other', window );">Other</a></td><td class="num">(5)</td><td class="fn"></td><td class="text">&#160;</td></tr>
+<tr><td class="fn">[1]</td><td>In 2025 there were 7 of them</td></tr></table>"""
+sheet = L.sheet(PAGE)
+check([c[1] for c in sheet["columns"] if c][0] == "2025-12-31" and sheet["rows"][0][:2] == ["Total assets", "us-gaap_Assets"] and sheet["rows"][0][2][0] == 1000 * M and sheet["rows"][1][2][0] == -5 * M and len(sheet["rows"]) == 2, f"a statement read by its lines, footnotes left out ({sheet})")
+face = [("Total assets", 1000.0), ("Accounts payable", 100.0), ("Accrued liabilities", 60.0), ("Total current liabilities", 160.0), ("Deferred revenue", 40.0), ("Total liabilities", 200.0), ("Total equity", 800.0)]
+check(L.debt_on_face(face) == (0.0, False), "the liabilities add up to their total without a line of debt: none (Palantir)")
+check(L.debt_on_face([*face[:5], ("Total liabilities", 260.0), face[6]]) == (None, False), "60 are missing: unknown, not nil")
+check(L.debt_on_face([*face[:5], ("Senior notes", 60.0), ("Total liabilities", 260.0), face[6]]) == (60.0, False), "the line that makes the total")
+check(L.debt_on_face([*face[:5], ("Short-term debt", 10.0), ("Long-term debt and finance leases", 50.0), ("Total liabilities", 260.0), face[6]]) == (60.0, True), "with leases where a line says so")
+check(L.debt_on_face([*face[:5], ("Repurchase agreements", 600.0), ("Total liabilities", 800.0), face[6]]) == (600.0, False), "a mortgage REIT borrows against its securities")
+
+# ---------------------------------------------------------------- a source that does not answer, one that has no figures
+with patch.object(L.sec_events, "cik_for", lambda s: None):
+    check(L.load("XX") is None, "no company of the SEC")
+
+
+def refuse(*_a, **_k):
+    raise C.CompositeError("SEC EDGAR did not answer", kind="upstream")
+
+
+st = type("S", (), {"provider": "sec", "standard": "US GAAP"})()
+said = []
+with patch.object(L, "load", refuse), patch.object(C, "partial_from", lambda e, what: said.append(what)):
+    check(R._filings("XX", st) is None and said == ["SEC EDGAR filed figures"], "without the filings the standard statements stand alone, and it is said")
+check(dt.date.fromisoformat(max(AMD.own)) == dt.date(2026, 9, 26), "the newest balance sheet")
+done("test_filed_lines")

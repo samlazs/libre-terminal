@@ -76,6 +76,13 @@ def dupont(got, bank=False):
 r, oldest = dupont(filed())
 check((r["net_margin"], r["asset_turnover"], r["equity_multiplier"], r["roe"]) == (10.0, 0.5, 4.0, 20.0), "DuPont parts multiply to ROE: " + str(r))
 check((r["tax_rate"], r["nopat"], r["invested_capital"], r["roic"]) == (35.0, 19.5, 120.0, 16.25), "ROIC with the tax rate clipped at 35%")
+# a business sold in the year: the ratio table's net margin leaves it out (8.0%), this card keeps all net income so that its parts still multiply to ROE
+kept = R.columns(R.Statements(filed()), "annual")
+for col in kept:
+    col["now"]["ni_margin"], col["now"]["ni_clean"] = col["now"]["ni"] * 0.8, True
+    col["cells"] = R.column(col["now"], col["before"], col["year"], col["bal"], col["bal0"])
+r = v.dupont_rows(kept)[0]
+check(kept[0]["cells"]["net_margin"] == 8.0 and (r["net_margin"], r["roe"]) == (10.0, 20.0) and round(r["net_margin"] * r["asset_turnover"] * r["equity_multiplier"], 6) == r["roe"], "DuPont parts multiply to ROE in the year of a sale: " + str(r))
 check(oldest["net_margin"] == 10.0 and oldest["nopat"] == 19.5 and all(oldest[k] is None for k in ("asset_turnover", "equity_multiplier", "roe", "invested_capital", "roic")),
       "the oldest year has no balance a year before: no average, never the year end instead")
 rb = dupont(filed(), bank=True)[0]

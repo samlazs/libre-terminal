@@ -73,7 +73,7 @@ def _known(st, on, public):
         year, balance = st.year(end), st.balance(end)
         if year.get("revenue") is not None or year.get("ni") is not None:
             figures = _figures(year, balance) | {"leased": bool(balance.get("leased"))}
-            told = st.filed.as_known(on.isoformat(), end, st.ebit) if getattr(st, "filed", None) else None
+            told = st.filed.as_known(on.isoformat(), end, st.ebit, figures["revenue"]) if getattr(st, "filed", None) else None
             if told:            # the filings out by that day make the twelve months up on one footing
                 if told["operating_income"] is None and st.ebit == "operating_income" and Restated._same(told["revenue"], figures["revenue"]):
                     told["operating_income"] = figures["operating_income"]

@@ -858,7 +858,8 @@ def _round4(v):
 
 def dupont_rows(cols, bank=False):
     """Fiscal-year columns of the ratio engine (composite.equity.ratios) -> rows newest first, in percent, times and units
-    of currency. The ratios are the engine's own, so this card and the ratio grid cannot differ; None where it says NM."""
+    of currency. The ratios are the engine's own, so this card and the ratio grid cannot differ, but for the net margin of a year in which a
+    business was sold: all net income here, so that the parts multiply to ROE. None where the engine says NM."""
     from composite.equity import ratios as R    # imported late: it imports this module
 
     def num(v):
@@ -867,7 +868,7 @@ def dupont_rows(cols, bank=False):
     for c in cols:
         x, year, bal, bal0 = c["cells"], c["year"], c["bal"], c["bal0"]
         t = year.get("tax_rate")
-        row = {"fiscal_year_end": c["end"], "net_margin": x["net_margin"], "asset_turnover": x["asset_turnover"],
+        row = {"fiscal_year_end": c["end"], "net_margin": R.ratio(year.get("ni"), year.get("revenue"), 100), "asset_turnover": x["asset_turnover"],
                "equity_multiplier": R.ratio(R.mean(bal.get("assets"), bal0.get("assets")), R.mean(bal.get("equity"), bal0.get("equity"))), "roe": x["roe"],
                "tax_rate": None if bank or t is None else t * 100, "nopat": None if bank else year.get("nopat"),
                "invested_capital": None if bank else R.mean(bal.get("invested"), bal0.get("invested")), "roic": None if bank else x["roic"]}
@@ -882,11 +883,16 @@ def roic_dupont(symbol="AAPL", **_):
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
     kind = R.company_kind(sym)
     lender = not ratio_rules.invested_capital_means_something(kind)
-    got, _st, cols, _notes = R.engine(sym, "annual", "auto", kind, per_share=False)
+    got, st, cols, _notes = R.engine(sym, "annual", "auto", kind, per_share=False)
     cols = [c for c in cols if c["key"] != "LTM"]
     sec = got["provider"] == "sec"
     basis = f"{'SEC EDGAR' if sec else 'Yahoo Finance'} annual statements ({got['currency']})"
     extra = [R.LONG_ONLY] if not lender and any(c["bal"].get("long_only") for c in cols) else []
+    held = [c["end"][:4] for c in cols if c["year"].get("ni_clean")]
+    if held:
+        extra.append(f"net margin with the profit of the business sold, so that the parts multiply to ROE; Financial ratios leaves it out ({', '.join(held)})")
+    if not lender:
+        extra += [text for text, on in ((R.ratio_valuation.EBIT.get(st.ebit), st.ebit in R.ratio_valuation.EBIT), (R.ratio_valuation.LEASED, st.with_leases)) if on]
     return _dupont_out(sym, dupont_rows(cols, lender), lender, basis, [F.SEC_SRC if sec else F.YAHOO_SRC], got["currency"], extra)
 
 
