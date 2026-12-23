@@ -8,6 +8,7 @@ import datetime as dt
 import re
 
 import composite as C
+from composite.core import names as N
 from composite.equity import holdings_13f, insiders, sec_events
 
 SMALL = 100_000                     # USD: net trades under it get no colour
@@ -47,6 +48,10 @@ def _short(name, most=44):
     return name if len(name) <= most else name[:most].rsplit(" ", 1)[0].rstrip(" ,;") + "..."
 
 
+def _firm(row):
+    return _short(N.firm(row["holder"]))
+
+
 def _plural(n, one):
     return f"{n:,} {one}{'' if n == 1 else 's'}"
 
@@ -65,7 +70,7 @@ def _majors(sym):
 def _owns(d):
     rows = d["rows"]
     share = d["shares"] / d["outstanding"] if d["outstanding"] else None
-    top = [f"{_short(r['holder'])} {_pct(r['pct_out'])}" if r["pct_out"] is not None else _short(r["holder"]) for r in rows[:3] if r["shares"] > 0]
+    top = [f"{_firm(r)} {_pct(r['pct_out'])}" if r["pct_out"] is not None else _firm(r) for r in rows[:3] if r["shares"] > 0]
     return _tile(OWNS, _pct(share) if share is not None else f"{_count(d['shares'])} shares", "of the shares are reported by 13F managers" if share is not None else "reported by 13F managers",
                  ["Largest: " + "; ".join(top) if top else None,
                   "Over 100%: two managers can report the same shares, lent ones for instance" if share and share > 1 else None,
@@ -80,7 +85,7 @@ def _moves(d):
     gone = holdings_13f._gone_note(d, short=True)
     return _tile(MOVES, word or "No earlier quarter", f"{100 * chg:+.1f}% in shares held, {_quarter(d['period'])}" if chg is not None else "to compare with",
                  [f"{n['Added']:,} managers added, {n['Trimmed']:,} trimmed; {n['New']:,} new, {n['Sold out']:,} sold out",
-                  f"Bought most: {_short(up[0]['holder'])}, +{_count(up[0]['change'])} shares" if up else None, f"Sold most: {_short(down[0]['holder'])}, -{_count(down[0]['change'])} shares" if down else None, gone or None],
+                  f"Bought most: {_firm(up[0])}, +{_count(up[0]['change'])} shares" if up else None, f"Sold most: {_firm(down[0])}, -{_count(down[0]['change'])} shares" if down else None, gone or None],
                  f"{_day(d['prev'])} to {_day(d['period'])}", "flat" if chg is None or abs(chg) < 0.005 else "up" if chg > 0 else "down", "x_holder_moves")
 
 
@@ -97,7 +102,7 @@ def _inside(d):
     done = None
     if last:
         part = f", {_pct(abs(last['pct_holding']))} of the shares held" if last["pct_holding"] is not None and last["shares"] < 0 else ""
-        done = (f"Latest{' by choice' if insiders.by_choice(last) and y['planned'] else ''}: {last['insider']} {'bought' if last['shares'] > 0 else 'sold'} {abs(last['shares']):,.0f}" + (f" at ${last['price']:,.2f}" if last["price"] else "")
+        done = (f"Latest{' by choice' if insiders.by_choice(last) and y['planned'] else ''}: {N.person(last['insider'], True)} {'bought' if last['shares'] > 0 else 'sold'} {abs(last['shares']):,.0f}" + (f" at ${last['price']:,.2f}" if last["price"] else "")
                 + f" on {_day(last['trade_date'] or last['filing_date'])}{part}" + (" (10b5-1 plan)" if insiders.planned(last) else " (from the company)" if last["kind"].endswith(insiders.FROM_COMPANY) else ""))
     big = y["holders_net"]
     small = abs(q["net"]) < SMALL                            # a colour would say more than the amount
@@ -118,7 +123,7 @@ def _since_then(row, ins, outstanding):
         if held and any(sec_events.same_holder(sec_events._holder_key(o["name"]), k) for k in keys) and held["as_of"] > (row["filing_date"] or "") and outstanding:
             pct = (held["direct"] + held["indirect"]) / outstanding
             if pct >= 0.05:
-                return o["name"], pct, held["as_of"]
+                return N.person(o["name"], True), pct, held["as_of"]
     return None
 
 
@@ -134,7 +139,7 @@ def _stakes(got, ins=None, outstanding=None):
     left = [r for r in got["results"] if r["kind"].startswith("13D") and r["pct_class"] is not None and r["pct_class"] < 5 and (r["filing_date"] or "") >= year]
     back = [x for x in (_since_then(r, ins, outstanding) for r in left) if x]
     left = [r for r in left if not _since_then(r, ins, outstanding)]
-    say = lambda r: f"{r['filer']} {r['pct_class']:.1f}%{(' of ' if r['class'].startswith('CUSIP') else ' of Class ') + r['class'] if r.get('class') else ''} ({(r['filing_date'] or '')[:7]})"  # noqa: E731
+    say = lambda r: f"{N.person(r['filer'])} {r['pct_class']:.1f}%{(' of ' if r['class'].startswith('CUSIP') else ' of Class ') + r['class'] if r.get('class') else ''} ({(r['filing_date'] or '')[:7]})"  # noqa: E731
     return _tile(STAKES, f"{_plural(len(act), 'holder')} on 13D" if act else "No 13D stake", "which allows it to seek influence" if len(act) == 1 else "which allows them to seek influence" if act else "of 5% or more reported",
                  ["13D: " + "; ".join(say(r) for r in act[:3]) + (f" and {len(act) - 3} more" if len(act) > 3 else "") if act else None,
                   "Passive (13G): " + "; ".join(say(r) for r in passive[:3]) + (f" and {len(passive) - 3} more" if len(passive) > 3 else "") if passive else None if blind else "No passive holder of 5% reported",
@@ -212,7 +217,7 @@ def _yahoo_trades(sym):
     day, was_sale, r = done[0]
     n = C.num(r.get("securities_transacted"))
     return (_tile(INSIDE, f"{_plural(sold, 'sale')}, {_plural(len(done) - sold, 'purchase')}", "in 12 months",
-                  [f"Latest: {r.get('owner_name')} {'sold' if was_sale else 'bought'}" + (f" {n:,.0f} shares" if n else "") + f" on {_day(day)}", "The source does not say which were planned, or part of a share plan"],
+                  [f"Latest: {N.person(r.get('owner_name'), True)} {'sold' if was_sale else 'bought'}" + (f" {n:,.0f} shares" if n else "") + f" on {_day(day)}", "The source does not say which were planned, or part of a share plan"],
                   f"trades to {_day(day)}, Yahoo Finance"), C.src("Yahoo Finance", "insider transactions", f"https://finance.yahoo.com/quote/{sym}/insider-transactions/"))
 
 

@@ -356,7 +356,7 @@ MOVED_UIDS = {
             "estimates-6": "estimates-8",
             "estimates-7": "estimates-9",
             # ownership-insiders: four answers, holders beside their moves, insiders beside their trades by month, stakes over 5%, every insider
-            # trade, management and pay; the sources' own tables in one library
+            # trade with the notices of sales, management and pay; the sources' own tables in one library
             "ownership-insiders-0": None,
             "ownership-insiders-1": None,
             "ownership-insiders-2": "ownership-insiders-6",
@@ -365,8 +365,8 @@ MOVED_UIDS = {
             "ownership-insiders-5": None,
             "ownership-insiders-6": None,
             "ownership-insiders-7": None,
-            "ownership-insiders-8": "ownership-insiders-10",
-            "ownership-insiders-9": "ownership-insiders-11",
+            "ownership-insiders-8": "ownership-insiders-9",
+            "ownership-insiders-9": "ownership-insiders-10",
             "ownership-insiders-10": None,
             "ownership-insiders-11": None,
             "ownership-insiders-12": "ownership-insiders-7",

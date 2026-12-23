@@ -34,6 +34,7 @@ from urllib.parse import urljoin, urlsplit
 
 import composite as C
 import valuation
+from composite.core import names as N
 from composite.core.cache import REFRESH_SINCE
 from composite.credit import bdc_soi
 from composite.equity import sec_events, shorts
@@ -1016,8 +1017,8 @@ def _gone_note(d, short=False):
     if not big:
         return ""
     if short:
-        return f"{big[0]['holder']} ({big[0]['shares_prev'] / 1e6:,.1f} mn before) reports no position now: not counted as a sale"
-    return f" {big[0]['holder']} ({big[0]['shares_prev'] / 1e6:,.1f} mn shares the quarter before) now reports no position in any stock: not counted as a sale."
+        return f"{N.firm(big[0]['holder'])} ({big[0]['shares_prev'] / 1e6:,.1f} mn before) reports no position now: not counted as a sale"
+    return f" {N.firm(big[0]['holder'])} ({big[0]['shares_prev'] / 1e6:,.1f} mn shares the quarter before) now reports no position in any stock: not counted as a sale."
 
 
 def _sym(symbol):
@@ -1053,7 +1054,7 @@ def top_holders(symbol="AAPL", show="largest", **_):
     changed = _count_changed(d)
     if changed:
         notes.append(changed + ".")
-    out = {"results": [dict(r) for r in rows[:HOLDERS_SHOWN]], "as_of": d["period"], "previous": d["prev"], "currency": "USD",
+    out = {"results": [N.shown(dict(r), holder=N.firm(r["holder"])) for r in rows[:HOLDERS_SHOWN]], "as_of": d["period"], "previous": d["prev"], "currency": "USD",
            "sources": [SRC_SETS, SRC_MAP, SRC_SPLITS, C.src("SEC", "shares outstanding on the cover of the 10-Q or 10-K", "https://data.sec.gov/api/xbrl/") if d["outstanding_day"] else
                        C.src("Yahoo Finance", "shares outstanding", f"https://finance.yahoo.com/quote/{sym}/key-statistics/")], "notes": notes,
            "convention": f"Shares at the quarter end {d['period']} as each manager reports them on Form 13F, up to 45 days later: not today's position. {OVERLAP}. "
@@ -1071,6 +1072,7 @@ def holder_moves(symbol="AAPL", **_):
         raise C.CompositeError(f"No manager changed its position in {sym} between {d['prev']} and {d['period']}.", kind="not_covered")
 
     def short(name):
+        name = N.firm(name)
         name = re.sub(r"(?i)[,.]?\s+(l\.?l\.?c|inc|l\.?p|l\.?l\.?p|ltd|corp|co|plc)\.?(?=$|\s|/)", "", name).strip(" ,./&")
         return name if len(name) <= 30 else name[:29].rstrip() + "…"
     unit, by = ("mn", 1e6) if max(abs(r["change"]) for r in rows) >= 1e6 else ("thousand", 1e3)
@@ -1081,9 +1083,9 @@ def holder_moves(symbol="AAPL", **_):
     layout["xaxis"].update(title={"text": f"change in {unit} shares, {d['prev']} to {d['period']}"}, showgrid=True, gridcolor=C.INK["grid"], zeroline=True, zerolinecolor=C.INK["axis"], separatethousands=True)
     layout["hovermode"] = "closest"
     res = {"data": [{"type": "bar", "orientation": "h", "y": label, "x": [r["change"] / by for r in rows], "marker": {"color": [C.UP if r["change"] > 0 else C.DOWN for r in rows]},
-                     "customdata": [[r["holder"], r["status"], r["shares"]] for r in rows],
+                     "customdata": [[N.firm(r["holder"]), r["status"], r["shares"]] for r in rows],
                      "hovertemplate": "%{customdata[0]}<br>%{customdata[1]}: %{x:+,.2f} " + unit + " shares<br>now %{customdata[2]:,.0f}<extra></extra>"}],
-           "layout": layout, "results": [dict(r) for r in rows], "as_of": d["period"], "currency": "USD", "sources": [SRC_SETS, SRC_MAP, SRC_SPLITS],
+           "layout": layout, "results": [N.shown(dict(r), holder=N.firm(r["holder"])) for r in rows], "as_of": d["period"], "currency": "USD", "sources": [SRC_SETS, SRC_MAP, SRC_SPLITS],
            "notes": [_moves_note(d)],
            "convention": f"Change in reported shares between two quarter ends (Form 13F, up to 45 days late), restated for splits: not the dates of the trades. {OVERLAP}"}
     return res

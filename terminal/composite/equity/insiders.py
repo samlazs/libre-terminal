@@ -23,6 +23,7 @@ import re
 
 import composite as C
 import valuation
+from composite.core import names as N
 from composite.equity import holdings_13f, sec_events
 
 VIEW_TTL = 15 * 60
@@ -36,7 +37,9 @@ TRADES_SHOWN = 400
 CODES = {"P": "Purchase", "S": "Sale", "M": "Exercise or vesting", "X": "Exercise or vesting", "O": "Exercise or vesting", "C": "Conversion", "F": "Withheld for taxes",
          "G": "Gift", "A": "Grant", "D": "Returned to the company", "U": "Tendered in an offer", "W": "Inheritance", "J": "Other", "I": "Employee plan", "L": "Small purchase"}
 PLANNED, FOR_TAXES, FROM_COMPANY = " (10b5-1 plan)", " to pay taxes", " from the company"
-SHOWS = {"trades": "Buys and sells", "choice": "By choice", "planned": "10b5-1 plans", "routine": "Exercises, taxes, gifts, grants", "all": "All"}
+SHOWS = {"trades": "Buys and sells", "choice": "By choice", "planned": "10b5-1 plans", "routine": "Exercises, taxes, gifts, grants", "all": "All", "notices": "Planned (Form 144)"}
+PEOPLE = {"traded": "Bought or sold", "all": "Everyone"}
+NOTICE_DAYS = 90                    # a Form 144 stands for sales over three months
 _PLAN = re.compile(r"10b5-?\s?1", re.I)
 _POLICY = re.compile(r"\bexcept\s+(?:pursuant to|under|in accordance with)\b[^.]{0,60}10b5-?\s?1", re.I)     # when the company lets its people trade: not whether this trade was planned
 _NO_PLAN = re.compile(r"\b(not|without|outside|other than)\b[^.]{0,60}10b5-?\s?1", re.I)
@@ -342,9 +345,9 @@ def _load(sym):
     if len(listed) > READ_MAX:
         notes.append(f"The {READ_MAX} newest of {len(listed)} filings of the last twelve months are read, back to {found[-1][1]}.")
     if odd:
-        notes.append("No value for trades whose stated price is under half or over twice the market's that day: " + ", ".join(f"{r['insider']} on {r['trade_date']} ({r['price']:,.2f} USD)" for r in odd[:3])
+        notes.append("No value for trades whose stated price is under half or over twice the market's that day: " + ", ".join(f"{N.person(r['insider'], True)} on {r['trade_date']} ({r['price']:,.2f} USD)" for r in odd[:3])
                      + (f" and {len(odd) - 3} more." if len(odd) > 3 else "."))
-    names = {o["cik"]: o["name"] for d in read for o in d["owners"]}
+    names = {o["cik"]: N.person(o["name"], True) for d in read for o in d["owners"]}
     open_ = [names.get(cik, cik) for cik, keys in _follow(read, factor)[3].items() if keys]
     if open_:
         notes.append(f"No holding is stated for {', '.join(open_[:3])}{' and others' if len(open_) > 3 else ''}: the filings do not tell the accounts apart, or how many shares a class converts into.")
@@ -410,8 +413,11 @@ def _answer(d, rows, sym, **more):
             "as_of": d["filed"], **({"notes": list(d["notes"])} if d["notes"] else {}), "convention": BASIS, **more}
 
 
-def insider_people(symbol="AAPL", **_):
-    """One row per insider who filed in the last twelve months: net value traded by choice over 3 and 12 months, planned sales, what it did to the holding, the last trade."""
+def insider_people(symbol="AAPL", show="traded", **_):
+    """One row per insider who bought or sold in the last twelve months, or who filed at all: net value traded by choice over 3 and 12 months, planned sales, what it did to the holding, the last trade."""
+    show = str(show or "traded").strip().lower()
+    if show not in PEOPLE:
+        raise _bad(f"Choose whom to show: {', '.join(PEOPLE)}.")
     sym = _sym(symbol)
     d = load(sym)
     q = totals(d, QUARTER_DAYS)["since"]
@@ -427,13 +433,53 @@ def insider_people(symbol="AAPL", **_):
         last = trades[0] if trades else mine[0] if mine else None
         lead = next((d["owners"][r["owner_cik"]]["name"] for r in trades if r["owner_cik"] != cik and r["owner_cik"] in d["owners"]), None)
         value = lambda rs: sum(r["value_usd"] or 0 for r in rs) if any(r["value_usd"] is not None for r in rs) else None  # noqa: E731
-        rows.append({"insider": o["name"], "role": "; ".join(x for x in (o["role"], f"same trades as {lead}" if lead else "") if x) or None, "net_3m": value([r for r in own if (r["trade_date"] or r["filing_date"]) >= q]), "net_12m": value(own),
+        rows.append({"insider": o["name"], "role": "; ".join(x for x in (o["role"], f"same trades as {N.person(lead, True)}" if lead else "") if x) or None, "net_3m": value([r for r in own if (r["trade_date"] or r["filing_date"]) >= q]), "net_12m": value(own),
                      "planned_12m": value([r for r in trades if planned(r)]), "holding_chg": moved / before if trades and before and before > 0 else None,
                      "last_date": last["trade_date"] or last["filing_date"] if last else o["filed"], "last_kind": last["kind"] if last else "No share transaction",
                      "last_shares": last["shares"] if last else None, "last_price": last["price"] if last else None, "held": now, "held_direct": held.get("direct") if held.get("as_of") else None,
                      "owner_cik": cik, "owner_url": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type=4&dateb=&owner=include&count=40", "_t": bool(trades)})
-    rows.sort(key=lambda r: (r.pop("_t"), r["last_date"] or ""), reverse=True)
-    return _answer(d, rows, sym)
+    rows.sort(key=lambda r: (r["_t"], r["last_date"] or ""), reverse=True)
+    traded = sum(r.pop("_t") for r in rows)
+    out = _answer(d, [N.shown(r, insider=N.person(r["insider"], True)) for r in (rows[:traded] if show == "traded" and traded else rows)], sym)
+    if show == "traded" and len(rows) > traded:
+        said = f"{len(rows) - traded} more filed without buying or selling: under {PEOPLE['all']}." if traded else f"Nobody bought or sold since {d['start']}: everyone who filed is shown."
+        out["notes"] = [said, *out.get("notes", [])]
+    return out
+
+
+def _notices(sym, d, who, name):
+    """The notices of proposed sales (Form 144) in the columns of the transactions, each with whether a sale followed on a Form 4. That is only said of a seller who is one of the insiders by name, and
+    only while no filing is unread: a trust may sell without a Form 4, and a filing not read yet may hold the sale."""
+    got = sec_events.form_144(sym)
+    keys = {cik: sec_events._holder_key(o["name"]) for cik, o in d["owners"].items()}
+    recent = (dt.date.fromisoformat(d["today"]) - dt.timedelta(days=NOTICE_DAYS)).isoformat()
+    rows, waiting = [], []
+    for r in got["results"]:
+        mine = [cik for cik, k in keys.items() if r["seller"] and sec_events.same_holder(k, sec_events._holder_key(r["seller"]))]
+        cik = mine[0] if len(mine) == 1 else None
+        if who and cik != who:
+            continue
+        day, followed = r["sale_date"] or r["filing_date"], None
+        if cik:
+            first, last = ((dt.date.fromisoformat(x) + dt.timedelta(days=n)).isoformat() for x, n in ((min(day, r["filing_date"]), -1), (max(day, r["filing_date"]), NOTICE_DAYS)))
+            sold = any(t["shares"] < 0 and t["kind"].startswith("Sale") and (t["owner_cik"] == cik or cik in t["also"]) and first <= (t["trade_date"] or t["filing_date"]) <= last for t in d["rows"])
+            followed = "Sale reported" if sold else None if d["unread"] else "None yet" if r["filing_date"] >= recent else "No sale reported"
+        label = N.person(d["owners"][cik]["name"], True) if cik else N.person(r["seller"])
+        if followed == "None yet":
+            waiting.append(f"{label} ({r['filing_date']})")
+        row = {"trade_date": day, "filing_date": r["filing_date"], "insider": r["seller"], "role": r["relationship"], "kind": "Planned sale", "shares": -r["shares"] if r["shares"] else None, "price": r["price"],
+               "value_usd": -r["value_usd"] if r["value_usd"] else None, "followed": followed, "plan_date": r["plan_date"], "sold_3m": r["sold_3m"], "acquired_by": r["acquired_by"], "security": r["security"], "pct_out": r["pct_out"], "broker": r["broker"],
+               "form": r["form"], "document_url": r["document_url"], "owner_cik": cik}
+        rows.append(N.shown(row if cik else dict(row, _fmt={"insider": {"renderFn": None}}), insider=label))
+    notes = list(got.get("notes") or [])
+    if waiting:
+        notes.insert(0, f"{len(waiting)} notice{'s' if len(waiting) > 1 else ''} of the last {NOTICE_DAYS} days {'have' if len(waiting) > 1 else 'has'} no sale on a Form 4 yet: {', '.join(waiting[:4])}{' and others' if len(waiting) > 4 else ''}.")
+    if who and not rows:
+        notes.insert(0, f"{name} gave no notice of a sale since {d['start']}.")
+    out = {**{k: v for k, v in got.items() if k in ("as_of", "as_of_na", "currency")}, "results": rows, "sources": [*got["sources"], d["source"]]}
+    if got.get("convention"):
+        out["convention"] = f"{got['convention']} Form 4: whether that person reported a sale from the day before the notice to {NOTICE_DAYS} days after; blank when the seller files none under that name"
+    return {**out, "notes": notes} if notes else out
 
 
 def insider_trades(symbol="AAPL", show="trades", insider="", **_):
@@ -446,14 +492,17 @@ def insider_trades(symbol="AAPL", show="trades", insider="", **_):
         raise _bad("Choose an insider from the list (an SEC number).")
     sym = _sym(symbol)
     d = load(sym)
-    pick = {"trades": is_trade, "choice": by_choice, "planned": planned, "routine": lambda r: not is_trade(r), "all": lambda r: True}[show]
     name = (d["owners"].get(who.zfill(10)) or {}).get("name") if who else None
+    name = N.person(name, True) if name else None
+    if show == "notices":
+        return _notices(sym, d, who.zfill(10) if name else "", name)
+    pick = {"trades": is_trade, "choice": by_choice, "planned": planned, "routine": lambda r: not is_trade(r), "all": lambda r: True}[show]
     if who and not name:
         who = ""                                             # picked on another company: everyone, as the picker then shows
     mine = [r for r in d["rows"] if not who or r["owner_cik"] == who.zfill(10) or who.zfill(10) in r["also"]]
     shown = [r for r in mine if pick(r)]
     only = bool(who and mine and not shown and show == "trades")          # a click on a name leads somewhere: grants and exercises, when that is all there is
-    rows = [{k: v for k, v in r.items() if k not in ("inside", "also")} for r in (mine if only else shown)]
+    rows = [N.shown({k: v for k, v in r.items() if k not in ("inside", "also")}, insider=N.person(r["insider"], True)) for r in (mine if only else shown)]
     out = _answer(d, rows[:TRADES_SHOWN], sym)
     notes = out.setdefault("notes", [])
     if only:
@@ -470,7 +519,7 @@ def insider_trades(symbol="AAPL", show="trades", insider="", **_):
 def insider_names(symbol="AAPL", **_):
     """Choices of the Insider picker: everyone, then each person or fund that filed in the last twelve months."""
     d = load(_sym(symbol))
-    rows = [{"label": "Everyone", "value": ""}] + [{"label": o["name"] + (f" ({o['role']})" if o["role"] else ""), "value": cik} for cik, o in sorted(d["owners"].items(), key=lambda x: x[1]["name"])]
+    rows = [{"label": "Everyone", "value": ""}] + sorted(({"label": N.person(o["name"], True) + (f" ({o['role']})" if o["role"] else ""), "value": cik} for cik, o in d["owners"].items()), key=lambda x: x["label"])
     return {"results": rows, "sources": [d["source"]], **({"as_of": d["filed"]} if d["filed"] else {"as_of_na": "No insider filing in twelve months."})}
 
 

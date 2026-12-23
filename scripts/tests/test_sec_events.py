@@ -351,6 +351,12 @@ try:
     check([(r["filer"], r["pct_class"], r["pct_prev"]) for r in got] == [("THE VANGUARD GROUP", 9.0, 9.5), ("Icahn Partners LP", 3.3, 6.7)] and near(got[1]["pct_chg"], -3.4) and near(got[0]["pct_chg"], -0.5),
           f"one row a holder under any of its names, against its filing before; a stake fallen under 5% last ({got})")
     cls = lambda r, c, n=1: dict(r, shares=n, **{"class": c})  # noqa: E731
+    gone = S.latest_13([dict(row("2026-03-26", ["THE VANGUARD GROUP"], 0.0, "13G (passive)"), shares=0), dict(row("2026-02-01", ["ACTIVE LP"], 0.0), shares=0), row("2026-02-01", ["SMALL LP"], 2.0, "13G (passive)"),
+                        dict(row("2025-02-13", ["VANGUARD GROUP INC"], 8.8, "13G (passive)"), shares=100)])
+    check([r["filer"] for r in gone] == ["SMALL LP", "ACTIVE LP", "THE VANGUARD GROUP"] and [S.has_left(r) for r in gone] == [False, True, True] and gone[2]["shares_chg"] == -100, f"who holds nothing now comes last ({gone})")
+    said = S.readable_13(gone[2], True)
+    check(said["_text"] == {"filer": "The Vanguard Group", "kind": "Left", "pct_class": "none", "shares": "none"} and (said["kind"], said["shares"]) == ("13G (passive)", 0), f"and says so; the filed figures stay ({said})")
+    check("kind" not in S.readable_13(gone[2], False)["_text"] and not S.has_left(dict(gone[0], pct_class=0.0, shares=5)), "a filing among all filings reads as filed; a small stake is one")
     got = S.latest_13([cls(row("2026-04-01", ["VANGUARD"], 7.0), "A", 70), cls(row("2026-04-01", ["VANGUARD"], 6.0), "C", 60), cls(row("2026-01-01", ["VANGUARD"], 8.0), "A", 80), cls(row("2024-01-01", ["VANGUARD"], 9.0), None, 90)])
     check([(r["class"], r["pct_class"], r["pct_prev"], r["shares_chg"]) for r in got] == [("A", 7.0, 8.0, -10), ("C", 6.0, None, None)], f"each class against its own past ({got})")
     got = S.latest_13([row("2026-02-01", ["D. VICTOR PERLROTH, M.D."], 9.9), row("2024-02-01", ["PERLROTH VICTOR"], 10.4)])

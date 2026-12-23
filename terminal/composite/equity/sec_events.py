@@ -36,6 +36,7 @@ import xml.etree.ElementTree as ET
 
 import composite as C
 import valuation
+from composite.core import names as N
 from version import VERSION
 
 ARCHIVES = "https://www.sec.gov/Archives/edgar"
@@ -677,7 +678,7 @@ def _is_debt(cusip):
 def latest_13(rows):
     """The newest filing of each holder, with its percent before; rows: newest first. Joint filers are one holder: a filing belongs to the holder one of its
     persons filed with later. Each class of shares is a stake of its own (a filing from before December 2024 does not say which: it counts when there is one only).
-    Two filers that state the same shares and percent have one stake. Those of 5% or more come first, 13D before 13G, then those that fell under it."""
+    Two filers that state the same shares and percent have one stake. Those of 5% or more come first, 13D before 13G, then those that fell under it, last those with nothing left."""
     groups = []
     for r in rows:
         keys, cls = {k for k in map(_holder_key, r.get("people") or [r["filer"]]) if k} or {r["document_url"]}, r.get("class")
@@ -702,7 +703,17 @@ def latest_13(rows):
             top["shares_chg"] = top["shares"] - r["shares"] if top["shares"] is not None and r["shares"] is not None and not _apart(top, r) else None
             if not r["filer"] or r["filer"] == NAMELESS:     # it need not be the same one
                 top["pct_prev"] = top["pct_chg"] = top["shares_chg"] = None
-    return sorted((g[1] for g in groups), key=lambda r: ((r["pct_class"] or 0) >= 5, r["kind"].startswith("13D"), r["pct_class"] or 0, r["filing_date"] or ""), reverse=True)
+    return sorted((g[1] for g in groups), key=lambda r: (not has_left(r), (r["pct_class"] or 0) >= 5, r["kind"].startswith("13D"), r["pct_class"] or 0, r["filing_date"] or ""), reverse=True)
+
+
+def has_left(r):
+    """Whether a filing reports that nothing is held any more."""
+    return not r["pct_class"] and not r["shares"] and (r["pct_class"] == 0 or r["shares"] == 0)
+
+
+def readable_13(r, newest):
+    """A row with the holder's name in its readable form; newest: the row stands for the holder, who may have left."""
+    return N.shown(r, filer=N.person(r["filer"]), **(dict(kind="Left", pct_class="none", shares="none") if newest and has_left(r) else {}))
 
 
 def schedule_13d(symbol="AAPL", limit=LIMIT_13D, show="holders", **_):
@@ -732,7 +743,7 @@ def schedule_13d(symbol="AAPL", limit=LIMIT_13D, show="holders", **_):
         if nameless > 1:
             out["notes"] = [*out.get("notes", []), f"{nameless} filings do not name their holder in the header: the newest is shown, the others are under All filings."]
     out.pop("as_reported", None)
-    out["results"] = [{k: v for k, v in r.items() if k not in ("people", "cusip")} for r in out["results"]]
+    out["results"] = [readable_13({k: v for k, v in r.items() if k not in ("people", "cusip")}, show == "holders") for r in out["results"]]
     return out
 
 
@@ -934,8 +945,8 @@ def _proposed(sym):
         notes.append(f"{unread} notice(s) could not be read as data: open the filing.")
     odd = _odd_prices(rows)
     if odd:
-        notes.append("Stated value and shares give a price far from the other notices of those weeks (an error in the filing, or a stock split in between): " + ", ".join(f"{r['seller']} on {r['filing_date']} ({r['price']:,.2f} USD)" for r in odd[:4]) + ".")
-    out = {"results": rows, "sources": [src], "currency": "USD", "as_of": C.newest_date([r["filing_date"] for r in rows]),
+        notes.append("Stated value and shares give a price far from the other notices of those weeks (an error in the filing, or a stock split in between): " + ", ".join(f"{N.person(r['seller'])} on {r['filing_date']} ({r['price']:,.2f} USD)" for r in odd[:4]) + ".")
+    out = {"results": [N.shown(r, seller=N.person(r["seller"])) for r in rows], "sources": [src], "currency": "USD", "as_of": C.newest_date([r["filing_date"] for r in rows]),
            "convention": f"Proposed sales, not confirmed executions: a Form 144 announces an intention, and the sale may be smaller, later or never happen (sales by "
                          f"officers and directors are confirmed on Form 4). Since {start}. Shares and value as the seller states them; price = value / shares."}
     if notes:

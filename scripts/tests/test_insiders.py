@@ -131,7 +131,7 @@ def test_trades():
     p = rows["FINANCE BOB", "2026-11-16", "Purchase"]
     check(p["shares"] == 1100 and near(p["value_usd"], 50_600), f"the amendment replaces the line ({p})")
     d = rows["DIRECTOR DAN", "2026-10-20", "Sale"]
-    check(d["value_usd"] is None and any("DIRECTOR DAN on 2026-10-20" in n for n in out["notes"]), f"a price 100 times the market's: no value, with a note ({out['notes']})")
+    check(d["value_usd"] is None and any("Dan Director on 2026-10-20" in n for n in out["notes"]), f"a price 100 times the market's: no value, with a note ({out['notes']})")
     check(sum(r["trade_date"] == "2026-10-05" for r in out["results"]) == 1 and any("counted once" in n for n in out["notes"]), "one trade reported by the fund and by its manager")
     through = {"By Trust": "By Trust", "Please see footnotes": "Indirect", "See Footnote (1)": "Indirect", "By LLC (see footnote 2)": "By LLC", "Footnote 3": "Indirect", "": "Indirect",
                "By Seeley Family Trust": "By Seeley Family Trust"}
@@ -141,7 +141,7 @@ def test_trades():
     check(kinds("routine") == ["Exercise or vesting", "Gift", "Withheld for taxes"], f"routine ({kinds('routine')})")
     check(kinds("trades", insider="4") == ["Purchase"] and kinds("trades", insider="3") == ["Purchase"], "either reporter of the shared trade finds it")
     out, _ = ask("insider_trades", symbol="TST", insider="6")
-    check(out["results"] == [] and any("NEW NED reported nothing" in n for n in out["notes"]), "a person without a trade: said so")
+    check(out["results"] == [] and any("Ned New reported nothing" in n for n in out["notes"]), "a person without a trade: said so")
     rows, load = [dict(r, kind="Gift") for r in insiders.load("TST")["rows"] if r["owner_cik"] == "0000000005"], insiders.load
     insiders.load = lambda sym: dict(load(sym), rows=rows)
     try:
@@ -231,9 +231,13 @@ def test_people():
     q, y = insiders.totals(d, 91), insiders.totals(d, 365)
     check(near(q["bought"], 450_600) and near(q["sold"], 76_000) and near(q["net"], 374_600) and near(q["planned"], 98_000) and near(q["taxes"], 18_800), f"three months ({q})")
     check(near(y["sold"], 85_000) and near(y["net"], 365_600) and near(y["holders_net"], 400_000), f"twelve months ({y})")
-    out, _ = ask("insider_people", symbol="TST")
+    short, _ = ask("insider_people", symbol="TST")
+    out, _ = ask("insider_people", symbol="TST", show="all")
+    check([r["insider"] for r in short["results"]] == [r["insider"] for r in out["results"]][:-1] and any("1 more filed without buying or selling: under Everyone" in n for n in short["notes"]), f"those who traded, and how many did not ({short.get('notes')})")
+    refused("insider_people", {"symbol": "TST", "show": "nobody"}, "input")
     rows = {r["insider"]: r for r in out["results"]}
     a = rows["CHIEF ANN"]
+    check(rows["DIRECTOR DAN"]["_text"] == {"insider": "Dan Director"} and rows["FUND LP"]["_text"] == {"insider": "Fund LP"}, f"given name first, the filed name kept ({rows['DIRECTOR DAN']})")
     check(near(a["net_3m"], -76_000) and near(a["net_12m"], -85_000) and near(a["planned_12m"], -98_000), f"planned sales stay apart ({a})")
     check(a["held"] == 8500 and near(a["holding_chg"], -3700 / 12200), f"sold 3,700 in twelve months, 8,500 left ({a})")
     check(rows["FINANCE BOB"]["held"] == 2700 and near(rows["FINANCE BOB"]["net_12m"], 50_600), f"CFO ({rows['FINANCE BOB']})")
@@ -243,7 +247,50 @@ def test_people():
     check(sorted("same trades as" in (rows[n]["role"] or "") for n in ("FUND LP", "PARTNER PAT")) == [False, True], "and one row names the other")
     check(list(rows)[-1] == "NEW NED" and list(rows)[0] == "CHIEF ANN", f"latest traders first ({list(rows)})")
     names, _ = ask("insider_names", symbol="TST")
-    check(names["results"][0] == {"label": "Everyone", "value": ""} and {"label": "CHIEF ANN (CEO)", "value": "0000000001"} in names["results"], f"the picker ({names['results']})")
+    check(names["results"][0] == {"label": "Everyone", "value": ""} and {"label": "Ann Chief (CEO)", "value": "0000000001"} in names["results"], f"the picker ({names['results']})")
+
+
+def test_quiet():
+    """Nobody bought or sold: whoever filed is shown, and it is said."""
+    load, insiders.load = insiders.load, lambda sym: {**load(sym), "rows": [r for r in load(sym)["rows"] if not insiders.is_trade(r)]}
+    try:
+        out, _ = ask("insider_people", symbol="TST")
+    finally:
+        insiders.load = load
+    check(len(out["results"]) >= 5 and "Nobody bought or sold since 2025-12-22" in out["notes"][0], f"everyone, and why ({out['notes'][:1]})")
+
+
+def test_notices():
+    """Form 144 beside the Form 4 that should follow. ANN's notice of 10 December: sold that day. Of 21 December: nothing yet. BOB, who only sold for taxes on 15 November, gave notice on the 14th: a sale, reported.
+    PAT gave notice in January and never sold. A trust that files no Form 4 is not judged."""
+    note = lambda filed, who, n, sale=None, price=50.0: {"filing_date": filed, "sale_date": sale or filed, "seller": who, "relationship": "Officer", "shares": n, "value_usd": n * price, "price": price, "pct_out": 0.01, "sold_3m": 0,  # noqa: E731
+                                                         "plan_date": None, "acquired_by": "Restricted Stock", "broker": "B", "security": "Common", "form": "144", "document_url": f"https://www.sec.gov/{filed}"}
+    got = {"results": [note("2026-12-21", "ANN CHIEF", 700), note("2026-12-10", "Ann Chief", 1500), note("2026-11-14", "BOB FINANCE", 400), note("2026-11-02", "SMITH FAMILY TRUST", 5), note("2026-01-05", "Pat Partner", 9)],
+           "sources": [C.src("SEC EDGAR", "Form 144", "https://www.sec.gov/")], "currency": "USD", "as_of": "2026-12-21", "convention": "Proposed sales.", "notes": ["One could not be read."]}
+    old, sec_events.form_144 = sec_events.form_144, lambda symbol, **_: got
+    try:
+        out, _ = ask("insider_trades", symbol="TST", show="notices")
+        one, _ = ask("insider_trades", symbol="TST", show="notices", insider="0000000001")
+        load, insiders.load = insiders.load, lambda sym: {**load(sym), "unread": 2}
+        try:
+            C._cache.clear()
+            blind, _ = ask("insider_trades", symbol="TST", show="notices")
+        finally:
+            insiders.load = load
+        got = {"results": [], "sources": got["sources"], "currency": "USD", "as_of_na": "No Form 144 notice about TST since 2025-12-22."}
+        C._cache.clear()
+        none, _ = ask("insider_trades", symbol="TST", show="notices")
+    finally:
+        sec_events.form_144 = old
+    rows = out["results"]
+    check([r["followed"] for r in rows] == ["None yet", "Sale reported", "Sale reported", None, "No sale reported"], f"the Form 4 that followed ({[r['followed'] for r in rows]})")
+    a, trust = rows[0], rows[3]
+    check((a["trade_date"], a["shares"], a["value_usd"], a["price"], a["kind"], a["owner_cik"], a["_text"]["insider"]) == ("2026-12-21", -700, -35_000, 50.0, "Planned sale", "0000000001", "Ann Chief"), f"in the columns of the card ({a})")
+    check(trust["owner_cik"] is None and trust["_fmt"] == {"insider": {"renderFn": None}} and trust["_text"]["insider"] == "Smith Family Trust", f"no click without a number ({trust})")
+    check(out["notes"][0] == "1 notice of the last 90 days has no sale on a Form 4 yet: Ann Chief (2026-12-21)." and "One could not be read." in out["notes"] and out["as_of"] == "2026-12-21", f"what is still to come is named ({out['notes']})")
+    check([r["filing_date"] for r in one["results"]] == ["2026-12-21", "2026-12-10"], "one person's notices")
+    check({r["followed"] for r in blind["results"]} == {"Sale reported", None}, "with filings unread, a missing sale is not claimed")
+    check(none["results"] == [] and "No Form 144 notice" in none["as_of_na"], "none: a reason")
 
 
 def test_flow():
@@ -302,9 +349,9 @@ def test_summary():
         t = {x["question"]: x for x in out["tiles"]}
         own, moves, ins, act = (t[k] for k in (ownership.OWNS, ownership.MOVES, ownership.INSIDE, ownership.STAKES))
         check(own["value"] == "6.0%" and "Sep 30, 2026" in own["as_of"], f"600 of 10,000 shares ({own})")
-        check(moves["value"] == "Adding" and moves["label"].startswith("+20.0%") and any("GONE LP" in x and "not counted as a sale" in x for x in moves["lines"]), f"the direction leaves out a manager without a report ({moves})")
-        check(ins["value"] == "Net buying" and ins["label"].startswith("+$375 k") and any("Under 10b5-1 plans in 12 months: $98 k sold" == x for x in ins["lines"]) and any("CHIEF ANN sold 1,500" in x and "15.0% of the shares held" in x for x in ins["lines"]), f"insiders ({ins})")
-        check(act["value"] == "1 holder on 13D" and act["lines"][0] == "13D: ACTIVE LP 9.1% (2026-11)" and "On 13D until it fell under 5%: LEFT LP 3.0% (2026-11)" in act["lines"], f"a stake under 5% is no stake, and is named as gone ({act})")
+        check(moves["value"] == "Adding" and moves["label"].startswith("+20.0%") and any("Gone LP" in x and "not counted as a sale" in x for x in moves["lines"]), f"the direction leaves out a manager without a report ({moves})")
+        check(ins["value"] == "Net buying" and ins["label"].startswith("+$375 k") and any("Under 10b5-1 plans in 12 months: $98 k sold" == x for x in ins["lines"]) and any("Ann Chief sold 1,500" in x and "15.0% of the shares held" in x for x in ins["lines"]), f"insiders ({ins})")
+        check(act["value"] == "1 holder on 13D" and act["lines"][0] == "13D: Active LP 9.1% (2026-11)" and "On 13D until it fell under 5%: Left LP 3.0% (2026-11)" in act["lines"], f"a stake under 5% is no stake, and is named as gone ({act})")
         check(len(out["results"]) == 4 and "Net buying" in out["content"] and out["as_of"] == "2026-12-11", "the same as rows and as text")
 
         load, insiders.load = insiders.load, lambda sym: {**load(sym), "rows": [dict(r, kind="Purchase (10b5-1 plan)", shares=10, value_usd=59_367) for r in load(sym)["rows"][:1]]}
@@ -320,7 +367,7 @@ def test_summary():
         blind = ownership._stakes({"results": [dict(stake("FMR LLC", None, "13G (passive)"), note=None)], "as_of": "2026-11-01"})["lines"]
         check(blind == ["1 holder without a readable percent: see the table"], f"a percent that could not be read is not 'no holder' ({blind})")
         lines = ownership._stakes(got, ins, 10_000)["lines"]
-        check(not any("until it fell" in x for x in lines) and "By a newer insider filing: RESSLER RICHARD S about 15.0% (2026-12)" in lines and any("38.4% of Class A" in x for x in lines), f"a newer Form 4 overrules an old 13D ({lines})")
+        check(not any("until it fell" in x for x in lines) and "By a newer insider filing: Richard S. Ressler about 15.0% (2026-12)" in lines and any("38.4% of Class A" in x for x in lines), f"a newer Form 4 overrules an old 13D ({lines})")
         check(any("until it fell" in x for x in ownership._stakes(got, ins, 10 ** 6)["lines"]), "but only with 5% or more")
 
         def broken(sym):
@@ -366,6 +413,8 @@ if __name__ == "__main__":
     try:
         test_trades()
         test_people()
+        test_quiet()
+        test_notices()
         test_flow()
         test_accounts()
         test_reasons()

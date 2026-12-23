@@ -1516,10 +1516,12 @@ def _sec_events():
            "and whether a holder has filed a Schedule 13D, which allows it to seek influence. Each with its date; click one for the card behind it. Outside the U.S.: what Yahoo Finance "
            "and, for Canada, TMX publish.",
            "markdown", "/x/ownership", [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker.")], "Fundamentals", ["SEC EDGAR", "Yahoo Finance"], w=40, h=8, refetch=3600000),
-        _w("x_insider_people", "Insiders: who acted, and with how much (Forms 3, 4, 5)", "One row for each officer, director and large holder that filed in the last twelve months, latest trader first: "
+        _w("x_insider_people", "Insiders: who acted, and with how much (Forms 3, 4, 5)", "One row for each officer, director and large holder that bought or sold in the last twelve months, or that filed at all, latest trader first: "
            "what they bought minus sold by their own choice, the sales under 10b5-1 plans apart, and how much of the holding that moved. Click a name for that person's transactions. "
            "U.S. SEC filers only.",
-           "table", "/x/insider_people", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer.")], "Fundamentals", ["SEC EDGAR"], w=24, h=20, refetch=3600000,
+           "table", "/x/insider_people", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."),
+                                         _p("show", "Show", "traded", "Those who bought or sold in twelve months, or everyone who filed.", options=[{"label": n, "value": k} for k, n in ins.PEOPLE.items()])],
+           "Fundamentals", ["SEC EDGAR"], w=24, h=20, refetch=3600000, strip=[{"param": "show", "kind": "param"}],
            cols=[_col("insider", "Insider", "text", "Click for this person's transactions.", pinned="left", **CLICK_INSIDER),
                  _col("net_3m", "Net, 3 months", tip="Bought minus sold in the market by choice, USD: no 10b5-1 plan, no tax sale, nothing bought from the company. Blank: none.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
                  _col("net_12m", "Net, 12 months", tip="Bought minus sold by choice, USD: no 10b5-1 plan, no tax sale. Blank: none.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
@@ -1541,8 +1543,8 @@ def _sec_events():
                  _col("planned", "Sold under plans", tip="Under Rule 10b5-1 plans, USD.", formatterFn="int", prefix="$", unit="USD"),
                  _col("planned_bought", "Bought under plans", tip="Under Rule 10b5-1 plans, USD.", formatterFn="int", prefix="$", unit="USD"),
                  _col("from_company", "From the company", tip="Bought in a placement or an offering, USD.", formatterFn="int", prefix="$", unit="USD")]),
-        _w("x_insider_trades", "Insider transactions (Forms 4, 5)", "Every purchase and sale by officers, directors and large holders over twelve months, newest first: price, value and what part of the "
-           "holding it was. By choice, under a 10b5-1 plan and routine ones (exercises, tax withholding, gifts, grants) are kept apart. U.S. SEC filers only.",
+        _w("x_insider_trades", "Insider transactions (Forms 4, 5, 144)", "Every purchase and sale by officers, directors and large holders over twelve months, newest first: price, value and what part of the "
+           "holding it was. By choice, under a 10b5-1 plan and routine ones (exercises, tax withholding, gifts, grants) are kept apart. Planned (Form 144): the notices of proposed sales, and whether a sale followed. U.S. SEC filers only.",
            "table", "/x/insider_trades",
            [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."),
             _p("show", "Show", "trades", "Which transactions.", options=[{"label": n, "value": k} for k, n in ins.SHOWS.items()]),
@@ -1552,12 +1554,18 @@ def _sec_events():
            cols=[_col("trade_date", "Date", "dateString", "Day of the transaction.", pinned="left"),
                  _col("insider", "Insider", "text", "Click for this person's transactions only.", **CLICK_INSIDER), _col("role", "Role", "text", "Officer title, Director or 10% owner, as filed."),
                  _col("kind", "What", "text", "By choice unless the row says otherwise.", renderFn="textClass", renderFnParams={"classes": KINDS}),
+                 _col("followed", "Form 4", "text", "Whether that person reported a sale on Form 4, from the day before the notice to 90 days after. None yet: the notice is of the last 90 days, and a Form 4 may still come. Blank: the seller files no Form 4 under that name.",
+                      renderFn="textClass", renderFnParams={"classes": {"None yet": "sec-13d", "No sale reported": "strong", "Sale reported": "imp-low"}}),
                  _col("shares", "Shares", tip="Minus = disposed of. Restated for splits since.", formatterFn="int", unit="count", renderFn="greenRed"),
                  _col("price", "Price", tip="Average over the lots, USD, restated for splits since.", decimalPlaces=2, prefix="$", unit="USD"),
                  _col("value_usd", "Value", tip="Shares x price, USD; purchases and sales only.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
                  _col("pct_holding", "% of holding", tip="Shares / all the person's shares before the transaction: every account and class of common stock on the filings.", renderFn="greenRed", decimalPlaces=1, **frac),
                  _col("held_after", "Held after", tip="In the same account (direct, or the trust or fund named).", formatterFn="int", unit="count"),
                  _col("held_as", "Held", "text", "Direct, or through whom."),
+                 _col("plan_date", "10b5-1 plan", "dateString", "Adoption date of the trading plan the notice names; blank when it names none."),
+                 _col("sold_3m", "Sold in 3 months", tip="Shares the notice lists as sold in the three months before it, by the seller and related persons, all share classes together.", formatterFn="int", unit="count"),
+                 _col("acquired_by", "Acquired by", "text", "How the shares were acquired, as stated in the notice."),
+                 _col("pct_out", "% of shares", tip="Proposed shares / shares outstanding stated in the notice.", decimalPlaces=4, suffix="%", hide=True), _col("broker", "Broker", "text", hide=True), _col("form", "Form", "text", hide=True),
                  _col("filing_date", "Filed", "dateString", "Day the form was filed.", hide=True), _col("security", "Security", "text", hide=True),
                  _col("note", "Footnote", "text", "First footnote of the transaction, shortened.", hide=True), _col("owner_cik", "CIK", "text", hide=True), link]),
         _w("x_form_144", "Proposed insider sales (Form 144)", "Notices of proposed sale by officers, directors, large holders and other affiliates over the last "

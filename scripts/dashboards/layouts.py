@@ -229,19 +229,18 @@ DASHBOARDS = [
              W("yfinance/estimates/eps_revisions", 17, 14, title="Analysts raising vs cutting EPS (7 and 30 days)")],
             [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps", "equity/fundamental/transcript"], w=40, h=12)]]),
         # four answers first, then holders and insiders as a table beside a chart: that is the first screen. Below, in the same order: more on
-        # the holders, stakes over 5%, every insider trade and the sales announced, who runs the company and what they are paid. Cards
-        # that only read SEC filings fold away for a company listed elsewhere (mk)
+        # the holders, stakes over 5%, every insider trade (the sales announced on Form 144 are a choice of that card), who runs the company
+        # and what they are paid. Cards that only read SEC filings fold away for a company listed elsewhere (mk)
         T("Ownership & Insiders", rows=[
             [X("ownership", 40, 13)],
             [X("top_holders", 24, 19), X("holder_moves", 16, 19, mk=["us"])],
-            [X("insider_people", 24, 19, mk=["us"]), X("insider_flow", 16, 19, mk=["us"])],
-            [X("holders_13f", 20, 16, mk=["us"]), W("yfinance/ownership/mutual_fund", 20, 16, title="Largest funds holding it", sort="percent_held:desc")],
-            [X("schedule_13d", 40, 10, title="Large holders: 13D (active) and 13G (passive)", mk=["us"])],
-            [X("insider_trades", 40, 18)],
-            [X("form_144", 40, 14, mk=["us"])],
-            [W("equity/fundamental/management", 20, 16), W("sec/executive_compensation", 20, 16, compact=True, mk=["us"])],
+            [X("insider_people", 24, 17, mk=["us"]), X("insider_flow", 16, 17, mk=["us"])],
+            [X("holders_13f", 20, 14, mk=["us"]), W("yfinance/ownership/mutual_fund", 20, 14, title="Largest funds holding it", sort="percent_held:desc")],
+            [X("schedule_13d", 40, 9, title="Large holders: 13D (active) and 13G (passive)", mk=["us"])],
+            [X("insider_trades", 40, 15)],
+            [W("equity/fundamental/management", 20, 12), W("sec/executive_compensation", 20, 12, compact=True, mk=["us"])],
             [LIB("More on ownership and pay", ["sec/beneficial_ownership", "sec/pay_versus_performance", "sec/management_profiles", "equity/fundamental/management_compensation",
-                                               "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/major_holders"], w=40, h=16,
+                                               "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/major_holders", "x:form_144"], w=40, h=9,
                  first="equity/ownership/share_statistics")],
         ], whole=True),
         # the four charts first, each beside the one it is read with, then the three tables behind them

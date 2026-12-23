@@ -351,6 +351,7 @@ def test_holders():
     rows = {r["holder"]: r for r in out["results"]}
     one = rows["MANAGER 1"]
     check([r["holder"] for r in out["results"]][:3] == ["MANAGER 3", "MANAGER 2", "MANAGER 1"], f"largest first ({list(rows)})")
+    check(one["_text"] == {"holder": "Manager 1"}, f"read in words, kept as filed ({one})")
     check((one["shares"], one["shares_prev"], one["change"], one["status"]) == (150, 800, -650, "Trimmed") and near(one["change_pct"], -0.8125), f"June in shares of after the split ({one})")
     check(near(one["pct_out"], 0.15) and one["value_usd"] == 1500 and one["cik"].lstrip("0") == "1", f"150 of 1,000 shares, 1,500 USD ({one})")
     check(all(rows[m]["status"] == "New filer" and rows[m]["change"] is None and rows[m]["shares_prev"] is None for m in ("MANAGER 2", "MANAGER 3")), "no report in June: no purchase is read from it")
@@ -363,10 +364,10 @@ def test_holders():
     check(rows["MANAGER 1"]["change"] == 50 and rows["MANAGER 1"]["status"] == "Added", f"150 against 50 before a 2-for-1 split ({rows['MANAGER 1']})")
     check(shown == {"bought": ["MANAGER 2", "MANAGER 1"], "sold": ["MANAGER 9"], "new": ["MANAGER 2"], "out": ["MANAGER 9"]}, f"each list ({shown})")
     check(rows["MANAGER 9"]["shares"] == 0 and rows["MANAGER 9"]["change"] == -120, "it reports other stock now: sold out")
-    check("MANAGER 6" not in {r["holder"] for r in moves["results"]} and any("MANAGER 6 (0.0 mn shares the quarter before) now reports no position" in n for n in moves["notes"]), f"an empty report is no sale ({moves['notes']})")
+    check("MANAGER 6" not in {r["holder"] for r in moves["results"]} and any("Manager 6 (0.0 mn shares the quarter before) now reports no position" in n for n in moves["notes"]), f"an empty report is no sale ({moves['notes']})")
     check([r["change"] for r in moves["results"]] == [200, 50, -120] and list(moves["data"][0]["x"]) == [0.2, 0.05, -0.12], f"bars, in thousand shares ({moves['data'][0]['x']})")
     pale = next(t for t in was["data"] if "no report now" in t["name"])
-    check(was["notes"][0].startswith("The grey part of the latest bar is not a sale. MANAGER 6") and pale["y"][:-1] == [None] * (len(pale["y"]) - 1) and pale["y"][-1] > 0 and was["layout"]["barmode"] == "stack",
+    check(was["notes"][0].startswith("The grey part of the latest bar is not a sale. Manager 6") and pale["y"][:-1] == [None] * (len(pale["y"]) - 1) and pale["y"][-1] > 0 and was["layout"]["barmode"] == "stack",
           f"the count by quarter shows them apart ({was['notes']})")
     d = H.sides("AAA")
     check(near(d["change"], (150 + 200) / (100 + 120) - 1), f"the total moves by those with a report on both sides only ({d['change']})")

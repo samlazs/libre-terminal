@@ -3931,6 +3931,26 @@ window.__fcPromise = (async function (T) {
       Array.prototype.filter.call(trHost.querySelectorAll("tbody tr"), function (r) { return r.textContent.indexOf("Q4") >= 0; })[0].querySelector(".comp-excl-btn").click();
       ok(trRow().pe === 13, "comps: the trimmed-mean row is recomputed when a peer is left out (10, 12, 14, 16 -> 13)");
 
+      // a filed name read in words ("_text"): on the screen and in the filter; the click, the export and the sort keep the filed one
+      var nameHost = document.createElement("div"), clicked = [];
+      var nameTable = T.table(nameHost, { curated: true, onAction: function (p, v) { clicked.push(p + "=" + v); return true; },
+        colDefs: [{ field: "insider", headerName: "Insider", cellDataType: "text", renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "insider", valueField: "cik" } } },
+          { field: "firm", headerName: "Firm", cellDataType: "text" }, { field: "shares", headerName: "Shares", cellDataType: "number" }, { field: "cik", headerName: "CIK", cellDataType: "text", hide: true }],
+        data: [{ insider: "Su Lisa T", firm: "STATE STREET CORP", shares: 0, cik: "7", _text: { insider: "Lisa T. Su", firm: "State Street Corp", shares: "none" } }, { insider: "Hu Jean", firm: "FMR LLC", shares: 5, cik: "8" }] });
+      var nameCells = function () { return Array.prototype.map.call(nameHost.querySelectorAll("tbody td"), function (c) { return c.textContent; }).join("|"); };
+      var filedCell = nameHost.querySelector("tbody td");
+      ok(nameCells() === "Lisa T. Su|State Street Corp|none|Hu Jean|FMR LLC|5" && filedCell.title === "Filed as Su Lisa T", "table: a filed name reads in words, the filed one on hover (" + nameCells() + ")");
+      filedCell.click();
+      ok(clicked.join() === "insider=7" && /Su Lisa T,STATE STREET CORP,0/.test(nameTable.toCSV()), "table: the click and the export keep what was filed (" + clicked.join() + ")");
+      nameTable.setFilter("state su lisa");
+      var byFiled = nameCells();
+      nameTable.setFilter("lisa t. su");
+      ok(/^Lisa T\. Su\|/.test(byFiled) && nameCells() === byFiled && byFiled.indexOf("Hu Jean") < 0, "table: the filter finds a name written either way");
+      var fundName = function (h) { return (T.rowUnits({ holder: h, percent_held: 0.01 })._text || {}).holder; };
+      ok(fundName("VANGUARD INDEX FUNDS-Vanguard Growth Index Fund") === "Vanguard Growth Index Fund" && fundName("SELECT SECTOR SPDR TRT-State Street Technology Select Sector SPDR ETF") === "State Street Technology Select Sector SPDR ETF"
+        && fundName("GROWTH FUND OF AMERICA-Growth Fund of America") === "Growth Fund of America" && !fundName("Invesco QQQ Trust, Series 1") && !fundName("Multi-Manager Growth Fund") && !T.rowUnits({ holder: "X TRUST-Y Z" })._text,
+        "table: a fund reads without the trust it is part of");
+
       // UI polish: linkLabel ("EDGAR ↗"), tipField on numeric & null cells, and pin-first / pin-sub on multi-row pinned footers
       var uiHost = document.createElement("div");
       T.table(uiHost, {
