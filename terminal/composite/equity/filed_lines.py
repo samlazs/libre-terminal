@@ -612,7 +612,7 @@ class Filed:
         elif self.cik and got[0] and self._leaves_due(r, end):
             seen, leases = debt_on_face(self._on_face(r, end))[0], self.leases(end) or 0.0
             if seen is None:
-                return None, False, "it does not say what part of its long-term debt is due within a year"
+                return None, False, "it does not say what part of its long-term debt is due within a year" if self.page(r, "balance") else "the SEC did not show its balance sheet, which has the part due within a year"
             if seen > got[0] * 1.005 and seen - got[0] > 1.05 * leases:
                 return seen, self._leased(r, end), None
         return got

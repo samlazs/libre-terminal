@@ -380,6 +380,8 @@ cat = [("Total assets", "", 98585), ("Accounts payable", "", 34000), ("Long-term
        ("Machinery | Long-term debt due after one year", "", 10678), ("Financial Products | Long-term debt due within one year", "", 7085), ("Financial Products | Long-term debt due after one year", "", 20018)]
 check(owing({"short": 5514, "later": 30696}, cat, {"part": 7000})[0] == 43330, "Caterpillar 2025: 5,514 + 35 + 7,085 + 10,678 + 20,018, and not 36,210 without the part due within a year")
 check(owing({"short": 5514, "later": 30696}, cat[:-1], {"part": 7000})[0] is None, "a balance sheet that does not add up leaves it open")
+check("did not show" in book(("10-Q", "2025-11-01", "2025-07-01", "2025-09-30", dict(rev=1), None, {"part": 7000}), ("10-K", "2026-02-13", "2025-01-01", "2025-12-31", dict(rev=4), None, {"short": 5514, "later": 30696}), pages={}).debt("2025-12-31")[2],
+      "without its page it is said to be missing, not the filing's silence")
 adobe = [("Total assets", "", 29000), ("Trade payables", "", 11000), ("Debt", "", 1597), ("Debt", "", 4766), ("Total liabilities", "", 17363)]
 check(owing({"whole": 4766, "due": 1597}, adobe)[0] == 6363, "Adobe, August 2026: 1,597 + 4,766")
 micro = [("Total assets", "", 20000), ("Accounts payable", "", 3000), ("Lines of credit and term loans, current", "", 2039.774), ("Lines of credit and term loans, non-current", "", 2016.374), ("Convertible notes", "", 4664.139), ("Total liabilities", "", 11720.287)]
