@@ -186,5 +186,6 @@ with patch.object(c, "CACHE_DIR", make_tmp_dir()):
 cards = xwidgets.widgets()
 check(cards["x_consensus_revisions"]["endpoint"] == "/x/consensus_revisions", "the card")
 tab = next(t for d in layouts.DASHBOARDS if d["id"] == "eq-company" for t in d["tabs"] if t["name"] == "Estimates")
-check(tab["rows"][-1][0]["ep"] == "x:consensus_revisions", "last on Company > Estimates")
+held = [[card["ep"] for card in r] for r in tab["rows"] if any(card.get("ep") == "x:consensus_revisions" for card in r)]
+check(held == [["equity/estimates/price_target", "x:consensus_revisions"]], f"once on Company > Estimates, beside the analyst actions ({held})")
 done("test_revisions")
