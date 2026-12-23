@@ -3948,7 +3948,7 @@ window.__fcPromise = (async function (T) {
       ok(/^Lisa T\. Su\|/.test(byFiled) && nameCells() === byFiled && byFiled.indexOf("Hu Jean") < 0, "table: the filter finds a name written either way");
       var fundName = function (h) { return (T.rowUnits({ holder: h, percent_held: 0.01 })._text || {}).holder; };
       ok(fundName("VANGUARD INDEX FUNDS-Vanguard Growth Index Fund") === "Vanguard Growth Index Fund" && fundName("SELECT SECTOR SPDR TRT-State Street Technology Select Sector SPDR ETF") === "State Street Technology Select Sector SPDR ETF"
-        && fundName("GROWTH FUND OF AMERICA-Growth Fund of America") === "Growth Fund of America" && !fundName("Invesco QQQ Trust, Series 1") && !fundName("Multi-Manager Growth Fund") && !T.rowUnits({ holder: "X TRUST-Y Z" })._text,
+        && fundName("GROWTH FUND OF AMERICA-Growth Fund of America") === "Growth Fund of America" && fundName("CAUSEWAY INTERNATIONAL VALUE FUND") === "Causeway International Value Fund" && fundName("DFA EQUITY FUND") === "DFA Equity Fund" && !fundName("Invesco QQQ Trust, Series 1") && !fundName("Multi-Manager Growth Fund") && !T.rowUnits({ holder: "X TRUST-Y Z" })._text,
         "table: a fund reads without the trust it is part of");
 
       // UI polish: linkLabel ("EDGAR ↗"), tipField on numeric & null cells, and pin-first / pin-sub on multi-row pinned footers

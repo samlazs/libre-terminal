@@ -441,8 +441,10 @@
       return Object.assign({}, r, { _fmt: Object.assign({}, r._fmt, { shares: { formatterFn: "normalizedPercent", decimalPlaces: 1 } }) });
     // Yahoo names a fund after its trust: "VANGUARD INDEX FUNDS-Vanguard Growth Index Fund" reads as the fund; the filed name stays in the row
     var m = r && typeof r === "object" && typeof r.holder === "string" && r.percent_held != null && (/\b(?:trust|trt|funds?|inc\.?|series|portfolios?|corp\.?|company)-(\w.*\s.*)$/i.exec(r.holder) || /^[^a-z]*\s[^a-z]*?-(\w.*\s.*[a-z].*)$/.exec(r.holder));
-    if (m) return Object.assign({}, r, { _text: Object.assign({}, r._text, { holder: m[1] }) });
-    return r;
+    var fund = m ? m[1] : r && r.holder;
+    if (r && typeof fund === "string" && r.percent_held != null && !/[a-z]|\bISHARES\b/.test(fund))        // all in capitals: the long words, which are no acronyms
+      fund = fund.replace(/\b(?:[A-Z]{5,}|FUNDS?)\b/g, function (w) { return w.charAt(0) + w.slice(1).toLowerCase(); });
+    return r && typeof fund === "string" && r.percent_held != null && fund !== r.holder ? Object.assign({}, r, { _text: Object.assign({}, r._text, { holder: fund }) }) : r;
   };
 
   // ---------- calendar export (RFC 5545) ----------
