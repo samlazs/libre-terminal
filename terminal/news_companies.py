@@ -83,9 +83,10 @@ STRICT = {"V": "Visa", "TGT": "Target", "GAP": "Gap", "XYZ": "Block", "DAL": "De
 AFTER = (r"(?=(?:'s|,? Inc\b|,? Corp\b|,? Co\b\.?|,? plc\b| Plc\b| AG\b)| (?i:shares?|stock|CEO|CFO|chief|earnings|results|profits?|revenues?|sales|stores|quarterly|"
          r"investors|shareholders|dividend|buyback|bonds?|unit|workers|executives?|layoffs|to (?:buy|acquire|cut|sell|report|raise|close|lay|pay|invest)|raises|cuts|posts|reports|beats|misses|"
          r"agrees|acquires|buys|sells|sues|sued)\b)")
+# "Visa Cuts Hurt Universities": what a company cuts is named next.
 # Block and Visa are also a verb and a permit ("to Block Sales", "Visa Bond Requirement", "Democrats Block Dividend Tax"): fewer words tell
 VERBS = {"XYZ", "V"}
-AFTER_VERB = (r"(?=(?:'s|,? Inc\b\.?)| (?i:shares|CEO|CFO|earnings|results|profits?|revenues?|quarterly|shareholders|layoffs|to (?:buy|acquire|cut|sell|report|lay|pay|invest)|raises|cuts(?!$)|posts|reports|"
+AFTER_VERB = (r"(?=(?:'s|,? Inc\b\.?)| (?i:shares|CEO|CFO|earnings|results|profits?|revenues?|quarterly|shareholders|layoffs|to (?:buy|acquire|cut|sell|report|lay|pay|invest)|raises|cuts(?= (?:its|about|around|nearly|over|more than|hundreds|thousands|jobs|staff|workforce|headcount|roles|positions|costs|spending|fees|prices|forecasts?|guidance|outlook|dividend|targets?|full-year|annual|[$€£\d]))|posts|reports|"
               r"beats|misses|agrees|acquires|buys|sells|sues|sued|stock(?=$|[,:;]| (?:is|was|rises|rose|falls|fell|jumps|jumped|drops|dropped|slides|slid|climbs|gains|slips|surges|sinks|soars|plunges|tumbles|"
               r"rallies|hits|dips|pops|up|down|after|as|on|at)\b))\b)")
 # what follows the name of something else: the river, the fruit, a shell company, the study
@@ -94,7 +95,7 @@ NOT_AFTER = {"AMZN": r"(?! (?i:rain ?forest|river|basin|jungle|deforestation|fir
              "ORCL": r"(?! (?i:of|bones?)\b)", "BP": r"(?! (?i:increase|rise|cut|hike|move)\b)", "ML.PA": r"(?![- ](?i:stars?|starred|guide)\b)", "LLOY.L": r"(?! (?i:metals|of london|list)\b)",
              "ADP": r"(?! (?i:private|payrolls?|employment|jobs|data|weekly|report|national|says)\b)", "SPGI": r"(?! (?i:flash|PMI|manufacturing|services|composite|ratings|market intelligence|mobility)\b)",
              "MMM": r"(?! (?i:Euribor|Treasury|average|yield|SOFR|term|bill)\b|-)", "RDDT": r"(?! (?i:thread|post|users?|forum)\b)", "FCX": r"(?!-McMoRan)(?! (?i:LNG|terminal|plant|Texas|Bahamas|port|residents?|police|mayor)\b)(?!, (?:Texas|TX|Tex|Maine|Bahamas|Grand Bahama|N\.Y|New York|Ill)\b)",
-             "INTC": r"(?! (?i:committees?|agenc(?:y|ies)|officers?|officials?|panel|community|sharing|briefings?|leaks?|sources?|assessments?|head|chair(?:man|woman)?(?! (?:frank|yeary|of the board|to step|steps))|chief(?! (?:executive|financial|lip-bu|tan)))\b)"}
+             "INTC": r"(?! (?i:committees?|agenc(?:y|ies)|officers?|officials?|panel|community|sharing|briefings?|leaks?|sources?|assessments?|head|ranking|director|vice chair(?:man|woman)?|chair(?:man|woman)?(?! (?:frank|yeary|of the board|to step|steps|retires|resigns))|chief(?! (?:executive|financial|lip-bu|tan)))\b)"}
 NOT_BEFORE = {"F": r"(?<!Doug )(?<!Rob )(?<!Harrison )(?<!Gerald )(?<!Betty )(?<!Premier )(?<!Tom )", "HLT": r"(?<!Paris )", "SCHW": r"(?<!Klaus )", "INTC": r"(?<!Senate )(?<!House )(?<!Military )(?:(?<!U\.S\. )(?<!US )|(?=Intel (?i:stake|shares|stock|deal|investment|holding|chips?|fabs?|plants?|CEO)\b))(?<!Russian )(?<!Israeli )(?<!Ukrainian )",
               "XYZ": r"(?<![Tt]o )(?<!Not )(?<!Will )(?<!Could )(?<!Would )(?<!Can )(?<!May )(?<!Might )(?<!Must )(?<!Should )(?<!Judges )(?<!Lawmakers )(?<!Senators )(?<!Democrats )(?<!Republicans )(?<!Courts )(?<!Regulators )(?<!States )", "V": r"(?<!H-1B )(?<!Work )(?<!Student )(?<!Travel )(?<!Tourist )(?<!U\.S\. )(?<!US )"}
 TICKER = re.compile(r"(?:\$|\((?:NYSE|NASDAQ|Nasdaq|AMEX|NYSE American)?:?\s?|\b(?:NYSE|NASDAQ|Nasdaq):\s?)([A-Z]{1,5}(?:[.-][A-Z])?)(?![\w%])")
@@ -102,7 +103,7 @@ _WORD = re.compile(r"[^\W_][^\W_]*")
 SAME = {"GOOG": "GOOGL", "BRK-A": "BRK-B", "FOX": "FOXA"}      # a second share class of the same company
 NOT_NAMES = {("financial", "institutions"), ("w", "p", "carey")}      # filers named like an ordinary phrase or a person
 THINGS = {("critical", "metals")}         # and one named like a thing: only where the next word makes it the company
-THING_BEFORE = re.compile(r"(?:^|(?<![\w'-])[a-z][\w'-]* |[^\w\s] |\b(?:Why|Is|Are|How|Will|Can|Should|What|When|And) )$")      # not "Core Critical Metals Corp."
+THING_BEFORE = re.compile(r"(?:^|(?<![\w'-])[a-z][\w'-]* |[^\w\s.] |\b(?:Why|Is|Are|How|Will|Can|Should|What|When|And|With|On|In|Of|For|As|After|Buy|Sell|Eyes|Miner) )$")      # not "Core Critical Metals Corp."
 THING_AFTER = re.compile(r"'s\b|,? Corp\b| (?i:shares|stock|CEO)\b| \((?i:NASDAQ|CRML)")
 # banks and brokers are often only the voice of a story ("Jefferies raises its target"): the other companies come first
 VOICES = set("GS MS JPM BAC C WFC JEF 8604.T UBSG.SW DBK.DE BARC.L HSBA.L RJF BMO.TO RY.TO CM.TO NA.TO BNS.TO TD.TO MQG.AX 8306.T INGA.AS".split())
