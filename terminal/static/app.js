@@ -929,6 +929,12 @@
     (S.state.groups[S.cur.id] = S.state.groups[S.cur.id] || {})[g.name] = g.value;
     T.saveState();
   }
+  function forgetGroup(g) {
+    var kept = S.cur && (S.state.groups || {})[S.cur.id];
+    if (!kept || !(g.name in kept)) return;
+    delete kept[g.name];
+    T.saveState();
+  }
   /**
    * Where the user is. Kept in this browser (localStorage) and written to the saved state only together with a real
    * change: opening a tab must not rewrite the layout file (viewing never changes the saved state).
@@ -1614,23 +1620,25 @@
   T.memberOf = memberOf; T.alternatives = alternatives; T.applySource = applySource; T.routeItem = routeItem; T.pickSource = pickSource; T.findDashboard = findDashboard;
   // Only navigation state belongs in a ReturnFrame. Reopen the current layout,
   // including any edits made since the jump, and restore transient row picks.
-  var returns = [], syncing = new Map(), groupRefs = new WeakMap();
+  var returns = [], syncing = new Map(), groupRefs = new WeakMap(), started = new WeakMap();       // started: what a picker opened on, not a pick
   function groupRef(g) {
     return groupRefs.get(g) || T.entities.resolve(g.paramName, g.value);
   }
   function pushOrigin() {
     var tab = curTab();
     if (!tab) return;
-    var groups = Object.create(null), refs = Object.create(null), live = new Map(), label = S.cur.name + " › " + tab.name;
+    var groups = Object.create(null), refs = Object.create(null), starts = [], live = new Map(), label = S.cur.name + " › " + tab.name;
     S.cur.groups.forEach(function (g) {
       groups[g.name] = g.value;
       refs[g.name] = groupRef(g);
-      if (T.selection.entity(g.paramName) && g.value) label += " · " + (refs[g.name] ? refs[g.name].id : g.value);
+      if (g.value && started.get(g) === g.value) starts.push(g.name);
+      var named = g.value && T.selection.entity(g.paramName) && (refs[g.name] && g.paramName !== "bill_id" ? refs[g.name].id : T.idLabel(g.paramName, g.value));
+      if (named && (!g.startUrl || g.paramName === "bill_id")) label += " · " + named;
     });
     S.cards.forEach(function (c) {
       if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams() });
     });
-    returns.push({ dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs });
+    returns.push({ dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, starts: starts });
     if (returns.length > 32) returns.shift();
     paintBack();
   }
@@ -1662,7 +1670,8 @@
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
     S.cur = d;
-    changes.forEach(function (value, g) { g.value = value; rememberGroup(g); });
+    changes.forEach(function (value, g) { g.value = value; started.delete(g); if (!returning || returning.starts.indexOf(g.name) < 0) rememberGroup(g); });
+    if (returning) d.groups.forEach(function (g) { if (returning.starts.indexOf(g.name) >= 0) { started.set(g, g.value); forgetGroup(g); } });
     d.groups.forEach(function (g) {
       if (refs && Object.prototype.hasOwnProperty.call(refs, g.name)) groupRefs.set(g, refs[g.name]);
       else if (changes.has(g)) groupRefs.delete(g);
@@ -1678,6 +1687,7 @@
     d.groups.forEach(function (g) {
       if (changes.has(g) || d.groups.some(function (o) { return o.syncFrom === g.name && !o.value; })) syncDependentGroups(g, picks);
     });
+    startGroups();
     return true;
   }
   function openDefault(preserveLast) {
@@ -1767,20 +1777,63 @@
         .finally(function () { if (syncing.get(o) === ctl) syncing.delete(o); });
     });
   }
-  function setGroup(g, v, sourceWin, automatic, ref) {
+  /** True when the choices of `child` depend on `parent` (an award on its recipient). */
+  function belongs(child, parent) {
+    return child !== parent && T.selection.anchors(child.paramName, child.optionsParams, function (n) { return n === parent.paramName; }).indexOf(parent.paramName) >= 0;
+  }
+  /** An empty picker with a startUrl opens on what the terminal names (the bill that moved last). Shown like a pick, never saved as one.
+      A choice that belongs to another picker (an award to its recipient) is taken only when that one stands on the same start,
+      and a picker stays empty beside a kept choice that belongs to it: filling it would clear that choice.
+      One request serves all pickers; one the answer left out (its source was slow) is asked again twice. */
+  function startGroups(tries) {
+    var dash = S.cur, open = dash.groups.filter(function (g) { return g.startUrl && (g.value == null || g.value === ""); });
+    Array.from(new Set(open.map(function (g) { return g.startUrl; }))).forEach(function (url) {
+      T.request(url).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (j) {
+        var missing = open.filter(function (g) {
+          if (g.startUrl !== url || S.cur !== dash || (g.value != null && g.value !== "")) return false;
+          if (dash.groups.some(function (o) { return o.value && started.get(o) !== o.value && belongs(o, g); })) return false;
+          if (j && T.selection.anchors(g.paramName, g.optionsParams, function () { return true; }).some(function (p) {
+            var of = dash.groups.find(function (o) { return o.paramName === p; });
+            return of && j[p] != null && String(of.value || "") !== String(j[p]);
+          })) return false;
+          if (j && j[g.paramName]) { if ((j.labels || {})[g.paramName]) groupSaid.set(g, { [j[g.paramName]]: j.labels[g.paramName] }); setGroup(g, String(j[g.paramName]), null, "start"); return false; }
+          return true;
+        });
+        if (missing.length && (tries || 0) < 2) setTimeout(function () { if (S.cur === dash) startGroups((tries || 0) + 1); }, 8000);
+      });
+    });
+  }
+  /** After a click elsewhere: bring the first card that follows this picker into view and mark it, so the change is seen. */
+  function showGroup(g) {
+    if (!g.startUrl) return;
+    var cards = S.cards.filter(function (c) { return (c.item.groups || []).indexOf(g.name) >= 0; });
+    if (!cards.length) return;
+    cards[0].node.scrollIntoView({ block: "nearest" });
+    cards.forEach(function (c) { c.node.classList.add("flash"); setTimeout(function () { c.node.classList.remove("flash"); }, 1200); });
+  }
+  /** `more`: picks of other pickers that belong to this one ({Recipient: id} with an award), changed and saved in the same step. */
+  function setGroup(g, v, sourceWin, automatic, ref, more) {
     if (typeof v === "string") { v = v.trim(); if (g.paramName === "symbol") v = v.toUpperCase(); }
     if (Array.isArray(v) && !v.length) v = null;
-    var changes = T.selection.changes(S.cur.groups, { [g.name]: v === "" ? null : v });
+    var changes = T.selection.changes(S.cur.groups, Object.assign({ [g.name]: v === "" ? null : v }, more));
+    // a pick is kept with what it belongs to, also when that is what the dashboard opened on
+    var keepParents = function () {
+      if (!automatic && v) S.cur.groups.forEach(function (o) {
+        if (o.value && started.get(o) === o.value && (o === g || belongs(g, o)) && !changes.has(o)) { started.delete(o); rememberGroup(o); }
+      });
+    };
     if (!changes.size) {
+      keepParents();
       if (ref) { groupRefs.set(g, ref); paintGroups(); }
       return;
     }
     if (g.name === "Bank") ++certRequest;
     if (!automatic && T.selection.entity(g.paramName)) pushOrigin();
+    keepParents();
     syncing.forEach(function (ctl, child) {
       if (changes.has(child) || child.syncFrom === g.name) { ctl.abort(); syncing.delete(child); }
     });
-    changes.forEach(function (value, o) { o.value = value; groupRefs.delete(o); rememberGroup(o); });
+    changes.forEach(function (value, o) { o.value = value; groupRefs.delete(o); if (automatic === "start") started.set(o, value); else { started.delete(o); rememberGroup(o); } });
     if (ref) groupRefs.set(g, ref);
     if (S.cur && S.cur.id.indexOf("d:") !== 0 && S.state.dashboards[S.cur.id]) S.state.dashboards[S.cur.id] = S.cur;
     paintGroups();
@@ -1833,18 +1886,24 @@
       var control;
       if (g.optionsEndpoint) {
         // choices that depend on another group (Report: the reports of the company in Symbol), asked of the terminal
-        control = T.dropdown({ value: g.value == null ? "" : g.value, options: groupOptions(g), allowFree: false, width: 320, placeholder: "latest",
-          onChange: function (v) { setGroup(g, v); } });
+        control = T.dropdown({ value: g.value == null ? "" : g.value, options: groupOptions(g), said: (groupSaid.get(g) || {})[g.value] || (g.startUrl ? T.idLabel(g.paramName, g.value) || "…" : ""), allowFree: !!g.free, width: g.startUrl ? 420 : 320, placeholder: g.placeholder || (g.startUrl ? "choose…" : "latest"),
+          onChange: function (v) {
+            var bill = g.paramName === "bill_id" && v ? T.billId(v) : v;
+            if (bill == null && v) { paintGroups(); return T.toast("Not a bill number. Write it like H.R. 1 or S. 5; look for a topic in Find a bill."); }
+            setGroup(g, bill);
+          } });
         control.classList.add("group-dd");
       } else if (g.options && g.options.length) {
         control = T.dropdown({ value: g.value, options: g.options, multi: !!g.multi, allowFree: true, width: 280, placeholder: "choose…", onChange: function (v) { setGroup(g, v); } });
         control.classList.add("group-dd");
       } else {
         var isSym = g.paramName === "symbol";
-        control = el("input", { type: "text", "data-group-param": g.paramName, value: g.value == null ? "" : Array.isArray(g.value) ? g.value.join(",") : g.value, spellcheck: "false", autocomplete: "off",
+        var written = function () { return g.value == null ? "" : Array.isArray(g.value) ? g.value.join(",") : g.startUrl ? T.idLabel(g.paramName, g.value) || g.value : g.value; };
+        control = el("input", { type: "text", "data-group-param": g.paramName, value: written(), spellcheck: "false", autocomplete: "off",
           placeholder: isSym ? "ticker or name" : "", title: isSym ? "Type a ticker or a company name (toyota, 7203.T, SHEL.L) and pick a match. Press s from anywhere to focus. Every linked widget on this dashboard follows." : "Type a value and press Enter. Every linked widget on this dashboard follows." });
+        if (g.startUrl) control.style.width = Math.max(14, String(written()).length + 4) + "ch";       // a name, longer than a code
         function cancelGroupInput() {
-          control.value = g.value == null ? "" : Array.isArray(g.value) ? g.value.join(",") : g.value;
+          control.value = written();
           T.closePop();
           control.blur();
         }
@@ -1877,7 +1936,10 @@
           if (e.key === "Enter") control.blur();
           else if (e.key === "Escape") { cancelGroupInput(); e.stopPropagation(); }
         });
-        control.addEventListener("change", function () { var v = control.value.trim(); if (isSym && takeYield(v)) return; if ((isSym ? v.toUpperCase() : v) !== (g.value || "")) setGroup(g, v); });
+        control.addEventListener("change", function () { var v = control.value.trim(); if (isSym && takeYield(v)) return;
+          if (g.startUrl && v === String(written())) return;
+          if (g.startUrl && v) { v = T.paperId(g.paramName, v); if (!v) { cancelGroupInput(); return T.toast("Not found. Write it like " + (g.paramName === "law_id" ? "119-21." : "S.Amdt. 12.")); } }
+          if ((isSym ? v.toUpperCase() : v) !== (g.value || "")) setGroup(g, v); });
       }
       var ref = groupRef(g), detail = ref && T.entities.detail(ref);
       box.appendChild(el("div", { class: "group", title: "Drives every linked widget on this dashboard" },
@@ -2109,6 +2171,15 @@
     } catch (e) { if (request === certRequest) T.toast("No verified active bank for CERT " + cert); }
   };
 
+  /** What a pick is called on the screen: the bill's number, or the name in the row clicked, not the id behind it. */
+  var groupSaid = new WeakMap();                 // picker -> {value: the name it was clicked by}
+  function groupLabel(param, value, row) {
+    row = row || {};
+    var named = { bioguide_id: row.name, committee: row.committee_name, recipient_id: row.recipient_name || row.name || row.recipient || row.parent || row.company, award_id: row.award_number || row.award,
+      agency: row.agency_name, industry: row.industry_name || row.name };
+    return Object.prototype.hasOwnProperty.call(named, param) && named[param] ? named[param] : T.idLabel(param, value) || value;
+  }
+
   function broadcast(from, param, value, row) {
     if (param === "cert" && S.cur && (S.cur.id === "d:banking" || (from && from.widgetId === "x_bank_ndfi_leaders"))) { T.insuredBank(value); return true; }
     if (from && /^index_constituents_/.test(from.widgetId) && (param === "symbol" || param === "__open")) {
@@ -2186,15 +2257,24 @@
     }
     var tab = curTab();
     var gOnTab = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param && tab && tab.items.some(function (it) { return (it.groups || []).indexOf(x.name) >= 0; }); })[0];
-    if (gOnTab) { setGroup(gOnTab, value, null, false, ref); T.toast(gOnTab.name + " set to " + value); return true; }
+    var said = groupLabel(param, value, row);
+    S.cur.groups.forEach(function (x) { if (x.paramName === param && x.optionsEndpoint && said) groupSaid.set(x, { [value]: said }); });
+    var its = param === "award_id" && row && row.recipient_id && S.cur && S.cur.groups.filter(function (x) { return x.paramName === "recipient_id"; })[0], more = null;
+    // an award opens with its own recipient, whoever was picked before; one from the list of an owner (its units' awards) leaves the owner
+    if (its && its.value && S.cards.some(function (c) { return c.item === from && c.effParams && c.effParams().recipient_id === its.value; })) its = null;
+    if (its) {
+      more = { [its.name]: row.recipient_id };
+      if (its.value !== row.recipient_id && (row.recipient || row.recipient_name)) groupSaid.set(its, { [row.recipient_id]: row.recipient || row.recipient_name });
+    }
+    if (gOnTab) { setGroup(gOnTab, value, null, false, ref, more); showGroup(gOnTab); T.toast(gOnTab.name + " set to " + said); return true; }
     var gOther = S.cur && S.cur.groups.filter(function (x) { return x.paramName === param; })[0];
     if (gOther) {
       // Some destinations live on another tab (e.g. the Nordic company view).
       var dest = (S.cur.tabs || []).filter(function (t) { return (t.items || []).some(function (it) { return (it.groups || []).indexOf(gOther.name) >= 0; }); })[0];
       var changed = gOther.value !== value;
-      setGroup(gOther, value, null, false, ref);
-      if (dest && dest !== tab) { openTab(dest.id, false, changed && T.selection.entity(param)); T.toast("Opened " + value + " in " + dest.name); }
-      else T.toast(gOther.name + " set to " + value);
+      setGroup(gOther, value, null, false, ref, more);
+      if (dest && dest !== tab) { openTab(dest.id, false, changed && T.selection.entity(param)); showGroup(gOther); T.toast("Opened " + said + " in " + dest.name); }
+      else T.toast(gOther.name + " set to " + said);
       return true;
     }
     var hit = false, targets = [];
@@ -2206,6 +2286,8 @@
       if (c.item === from || !c.def || param === "symbol") return;
       if (param === "port_code" && c.def.widgetId !== "economy_shipping_port_volume_imf_obb") return;
       if (param === "event_id" && c.def.widgetId !== "imf_portwatch_disruption_sankey_imf_obb") return;
+      // each list of congressional documents has its own viewer (calendars > calendar viewer, search > search viewer)
+      if (param === "package_id" && c.def.widgetId !== String(from && from.widgetId).replace(/s?_congress_gov_obb$/, "_viewer_congress_gov_obb")) return;
       if (param === "recipient_id" && /^ustreasury_award(_info)?_us_treasury_obb$/.test(c.def.widgetId)) {
         c.setParamValue("award_id", null); return;
       }

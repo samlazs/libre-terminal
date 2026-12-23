@@ -840,6 +840,7 @@
             return o && o.label && o.label !== c ? o.label : T.placeName(c);
           }).join(", ");
         }
+        else if (!empty(value)) value = T.idLabel(identity.paramName, value);
         if (!empty(value) && t.indexOf(String(value)) < 0) t += " · " + value;
       }
       if (live.symbol && /^economy_(fred_series_fred|survey_bls_series_bls)_obb$/.test(def.widgetId))
@@ -1281,6 +1282,15 @@
           strip.appendChild(din);
           return;
         }
+        if (s.kind === "text") {                    // words to look for, typed on the card (a view choice, like the chips: never an edit)
+          var said = empty(cur[s.param]) ? "" : String(cur[s.param]);
+          var words = el("input", { type: "search", class: "strip-text" + (said ? " on" : ""), value: said, placeholder: s.label, title: s.tip || s.label, "aria-label": s.label,
+            onkeydown: function (e) { if (e.key === "Enter") words.blur(); },
+            onchange: function () { if (ctx.setView && words.value.trim() !== said) ctx.setView(item, s.param, words.value.trim() || null); } });
+          if (i && strip.children.length) strip.appendChild(el("span", { class: "sep" }));
+          strip.appendChild(words);
+          return;
+        }
         var p = null;
         if (s.kind === "range") {
           opts = (ctl.ranges || ["1Y", "3Y", "5Y", "10Y", "MAX"]).map(function (r) { return { label: r === "MAX" ? "Max" : r, value: r }; });
@@ -1437,6 +1447,7 @@
     }
     /** Says which source answered empty (P4: a blank copper curve read as a fault here, not "Yahoo has no copper curve"). */
     function noData() {
+      if (lastJson && typeof lastJson.empty === "string" && lastJson.empty) return lastJson.empty;         // the view says in its own words why it is empty
       if (def.widgetId === "economy_shipping_port_info_imf_obb") return "IMF PortWatch returned no port records. Check country or continent and retry. Empty coverage does not mean zero traffic.";
       if (def.widgetId === "imf_portwatch_disruption_sankey_imf_obb") return "No spillover edges for event " + eff().event_id + ".";
       var pn = T.providerName(def);
@@ -1922,7 +1933,7 @@
       if (fileParam && def.widgetId === "uscongress_bill_text_congress_gov_obb") {
         var params = eff(), urls = params[fileParam.paramName];
         [].concat(urls || []).forEach(function (url) {
-          if (T.billDocument(params.bill_id, url)) bar.appendChild(el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, params.bill_id + " PDF ↗"));
+          if (T.billDocument(params.bill_id, url)) bar.appendChild(el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, (T.billLabel(params.bill_id) || params.bill_id) + " PDF ↗"));
         });
       }
       if (bar.children.length > 1) body.appendChild(bar);

@@ -115,7 +115,7 @@ RENAMED_TABS = {
     "energy": {"global-supply-geopolitics": "global-supply-flows"},
     "banking": {"bank-reports-ffiec": "regulators-reports", "federal-reserve": "regulators-reports", "fed-banks": "regulators-reports"},
     "trade": {"freight-shipping-stocks": "chokepoints"},
-    "spending": {"spending": "spending-awards", "recipients": "spending-awards"},
+    "spending": {"spending": "awards-agencies", "recipients": "recipient-award", "spending-awards": "awards-agencies"},
     "filings": {"search": "search-read", "read": "search-read"},
     "factors": {"rotation": "live", "correlation-risk": "live"},
     "news": {"company-world": "company-regional", "regional": "company-regional"},

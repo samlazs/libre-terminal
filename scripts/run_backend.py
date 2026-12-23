@@ -267,6 +267,20 @@ CACHE_POLICY = {
     "openbb_fred": (3 * 3600, 45, 2, "FRED"),
     "openbb_jodi": (12 * 3600, 45, 2, "JODI"),
 }
+# parts of a provider's package with their own policy: Congress is read from a local database that checks GovInfo itself every
+# half hour (congress_store.py), so its answers are not kept three hours on top; award data is USAspending's, not FiscalData's
+CACHE_PARTS = {
+    "openbb_government_us.congress": (600, 45, 2, "GovInfo / Congress.gov"),
+    "openbb_government_us.treasury.models.usaspending": (3 * 3600, 45, 2, "USAspending"),
+}
+
+
+def cache_policy(module: str):
+    """(seconds kept, bound, attempts, source name) for the answers of a fetcher in `module`, or None: not kept."""
+    part = next((v for k, v in CACHE_PARTS.items() if module.startswith(k)), None)
+    return part or CACHE_POLICY.get(module.split(".")[0])
+
+
 STALE_FOR = 14 * 86400          # a failed refresh serves the last good answer up to this old
 
 
@@ -465,7 +479,7 @@ def install_fetch_cache(applied: list):
 
     async def fetch_data(cls, params, credentials=None, **kwargs):
         prov = (cls.__module__ or "").split(".")[0]
-        policy = CACHE_POLICY.get(prov)
+        policy = cache_policy(cls.__module__ or "")
         if not policy or getattr(cls, "is_streaming", False) is True:
             return await orig(cls, params, credentials, **kwargs)
         ttl, bound, attempts, label = policy
@@ -2094,6 +2108,16 @@ def install_congress_search_bill_id(applied: list):
 
     F.transform_data = staticmethod(transform_data)
     applied.append("Congressional search rows of bills carry their bill id (119-hr-4930)")
+
+
+def install_congress_current(applied: list):
+    """Bills, laws, calendars and roll calls stay current (terminal/congress_store.py says why they did not)."""
+    try:
+        import openbb_government_us.congress.utils.bulk  # noqa: F401
+    except ImportError:
+        return
+    import congress_store
+    congress_store.install(applied)
 
 
 FRED_BOND_INDEX_UNITS = {"yield": "percent (effective yield)", "yield_to_worst": "percent (yield to worst)",
@@ -7363,6 +7387,7 @@ PATCHES = [
     Patch("tmx_holdings_currency_fix", "TMX ETF holdings currency", install_tmx_holdings_currency_fix, targets=_targets("openbb-tmx")),
     Patch("tmx_asset_info_escape_fix", "TMX Asset Info escaping", install_tmx_asset_info_escape_fix, targets=_targets("openbb-tmx")),
     Patch("congress_search_bill_id", "Congressional search bill id", install_congress_search_bill_id, targets=_targets("openbb-congress-gov")),
+    Patch("congress_current", "Congressional records kept current", install_congress_current, targets=_targets("openbb-government-us")),
     Patch("fred_bond_index_unit", "FRED bond index unit column", install_fred_bond_index_unit, targets=_targets("openbb-fred")),
     Patch("tmx_quote_symbol_order", "TMX quote symbol order", install_tmx_quote_symbol_order, targets=_targets("openbb-tmx")),
     Patch("cboe_chain_symbols", "Cboe chain contract symbols", install_cboe_chain_symbols, targets=_targets("openbb-cboe")),

@@ -682,7 +682,9 @@ _SLOW_VIEWS = ("global_yields", "country_monitor", "policy_path", "yield_curves"
                "correlation", "risk_stats", "fx_rate_diff", "factor_exposures", "factor_history", "key_developments", "sp500_multiples", "financials", "fundamental_chart",
                "short_volume", "insider_buys", "earnings_calendar", "credit_holders", "abs_pipeline", "bank_ndfi_leaders", "bdc_soi",
                "bank_ndfi_mix", "bank_securitizations", "segments", "segment_chart",
-               "filer_13f", "holders_13f", "form_144", "offerings", "late_filings", "deals_activism")
+               "filer_13f", "holders_13f", "form_144", "offerings", "late_filings", "deals_activism",
+               "congress_bills", "congress_start", "congress_schedule", "congress_vote", "congress_vote_members",
+               "spending_new", "spending_by", "spending_recipients", "spending_listed", "spending_recipient", "spending_recipient_history", "spending_recipient_awards", "spending_start")
 _FAST_VIEWS = ("board", "watchlist", "perf_bars", "performance", "style_box", "snapshot", "comps", "news", "fx_matrix", "fx_moves",
                "fx_trend", "crypto_vol", "cds_indices", "mbs_pricer")
 ROUTE_BUDGETS = {

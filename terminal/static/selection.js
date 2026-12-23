@@ -20,7 +20,7 @@
     return out;
   }
   function entity(name) {
-    return /^(symbol|company|cusip|rssd_id|cert|crd|bill_id|country|bank|underlying|commodity|crop|contract|contract_id|eventid|event_id)$/.test(name);
+    return /^(symbol|company|cusip|rssd_id|cert|crd|bill_id|bioguide_id|committee|vote_id|law_id|amendment_id|recipient_id|award_id|country|bank|underlying|commodity|crop|contract|contract_id|eventid|event_id)$/.test(name);
   }
   // Expand resets transitively before changing any controls. Explicit siblings
   // supplied together (issuer + bond, bank + RSSD) win over implicit resets.
@@ -60,6 +60,40 @@
         ratio[year] = Math.round(10000 * v[0] / (v[1] + v[2])) / 100;
     });
     return rows.concat([ratio]);
+  };
+
+  // A bill number as people write it ("H.R. 1", "s 5", "118-hr-2") as the id the cards use; a number alone is of the sitting Congress.
+  var billTypes = { hr: "H.R.", s: "S.", hjres: "H.J.Res.", sjres: "S.J.Res.", hconres: "H.Con.Res.", sconres: "S.Con.Res.", hres: "H.Res.", sres: "S.Res." };
+  function sitting() {
+    var d = new Date(), year = d.getUTCFullYear();
+    if (year % 2 && d.getUTCMonth() === 0 && d.getUTCDate() < 3) year--;
+    return Math.floor((year - 1789) / 2) + 1;
+  }
+  T.billId = function (text) {
+    var m = /^(?:(\d{2,3})(?:th|st|nd|rd)?(?:congress)?-?)?(hjres|sjres|hconres|sconres|hres|sres|hr|s)-?([1-9]\d{0,5})$/.exec(String(text == null ? "" : text).toLowerCase().replace(/[\s.,]+/g, ""));
+    return m ? (m[1] || sitting()) + "-" + m[2] + "-" + m[3] : null;
+  };
+  T.billLabel = function (id) {
+    var m = /^(\d{2,3})-([a-z]+)-(\d+)$/i.exec(String(id == null ? "" : id)), type = m && billTypes[m[2].toLowerCase()];
+    return type ? type + " " + m[3] + (Number(m[1]) === sitting() ? "" : " (" + m[1] + "th)") : null;
+  };
+
+  // A law or an amendment as people write it ("Public Law 119-21", "S.Amdt. 12") as its id; null when it is neither.
+  T.paperId = function (param, text) {
+    var s = String(text).toLowerCase().replace(/[\s.]+/g, ""), m;
+    if (param === "law_id") return (m = /^(?:p(?:ublic)?l(?:aw)?(?:no:?)?)?(\d{2,3}-\d{1,4})$/.exec(s)) ? m[1] : null;
+    if (param === "amendment_id") return (m = /^(?:(\d{2,3})-)?([hs])amdt-?(\d+)$/.exec(s)) ? (m[1] || sitting()) + "-" + m[2] + "amdt-" + m[3] : null;
+    return String(text);
+  };
+
+  // What an id is called on the screen. "" for ids that say nothing to a reader (a member, a committee, an award): the picker or the card's own text names those.
+  T.idLabel = function (param, value) {
+    var v = String(value == null ? "" : value), m;
+    if (param === "bill_id") return T.billLabel(v) || v;
+    if (param === "law_id") return "Public Law " + v;
+    if (param === "amendment_id" && (m = /^\d+-([hs])amdt-(\d+)$/i.exec(v))) return m[1].toUpperCase() + ".Amdt. " + m[2];
+    if (param === "vote_id" && (m = /^\d+-([hs])-\d-(\d+)$/i.exec(v))) return (m[1].toLowerCase() === "h" ? "House" : "Senate") + " vote " + m[2];
+    return /^(bioguide_id|committee|recipient_id|award_id)$/.test(param) ? "" : v;
   };
 
   T.billDocument = function (id, url) {

@@ -754,6 +754,11 @@ for _p, _ttl, _att in (
 for _live_p in ("openbb_yfinance", "openbb_cboe", "openbb_tmx", "openbb_nasdaq", "openbb_deribit", "openbb_sec", "openbb_news"):
     check(_live_p not in rb.CACHE_POLICY, f"W8: live/equity fetcher {_live_p} excluded from CACHE_POLICY")
 
+check(rb.cache_policy("openbb_government_us.congress.models.bills")[0] <= 900 and "GovInfo" in rb.cache_policy("openbb_government_us.congress.models.bills")[3]
+      and rb.cache_policy("openbb_government_us.treasury.models.usaspending_award")[3] == "USAspending"
+      and rb.cache_policy("openbb_government_us.treasury.models.debt_to_penny") == rb.CACHE_POLICY["openbb_government_us"] and rb.cache_policy("openbb_yfinance.models.x") is None,
+      "bills are not kept three hours on top of the half-hourly check, and a failed answer names its own source")
+
 from openbb_core.provider.abstract.annotated_result import AnnotatedResult  # noqa: E402
 from openbb_core.provider.abstract.fetcher import Fetcher  # noqa: E402
 
