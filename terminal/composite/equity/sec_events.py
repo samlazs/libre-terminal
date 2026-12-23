@@ -56,7 +56,7 @@ WORKERS = 4
 DAY_TTL = 400 * 86400               # a past day's filings do not change
 VIEW_TTL = 15 * 60
 LIMIT_13D = 40
-PARSER_13 = 4                       # in the name of the saved filings: a new number reads them again
+PARSER_13 = 5                       # in the name of the saved filings: a new number reads them again
 OLDER_LISTS = 6                     # older filing lists read per company, for those that file thousands a year
 YEARS_13 = 3                        # a holder's last filing older than this is history, not a holding
 SHOW_13 = {"holders": "Latest of each holder", "all": "All filings"}
@@ -385,6 +385,10 @@ def _num(s):
     return C.num(str(s or "").replace(",", "").rstrip("%").strip())
 
 
+def _joint(names):
+    return names[0] + (f" (+{len(names) - 1} joint filer{'s' if len(names) > 2 else ''})" if len(names) > 1 else "")
+
+
 def parse_schedule(text):
     """{filer, pct_class, shares, event_date} from a structured Schedule 13D / 13G primary_doc.xml; None when unreadable."""
     root = _xml(text)
@@ -407,9 +411,7 @@ def parse_schedule(text):
         top = max(people, key=lambda x: (x[1] is not None, x[1] or 0))  # the group total is the largest stake reported
         pct, shares = top[1], top[2]
     small = pct is None and any(str(x.text or "").strip().upper() in ("Y", "YES", "TRUE", "1") for x in root.iter("classOwnership5PercentOrLess"))
-    filer = names[0] if names else _t(root, ".//item2/filingPersonName")
-    if len(names) > 1:
-        filer += f" (+{len(names) - 1} joint filer{'s' if len(names) > 2 else ''})"
+    filer = _joint(names) if names else _t(root, ".//item2/filingPersonName")
     ev = _t(root, ".//coverPageHeader/dateOfEvent") or _t(root, ".//coverPageHeader/eventDateRequiresFilingThisStatement")
     issuer = _t(root, ".//issuerInfo/issuerCIK") or _t(root, ".//issuerInfo/issuerCik")
     return {"filer": filer or None, "people": names, "pct_class": pct, "shares": shares, "event_date": _iso(ev), "subject": issuer.zfill(10) if issuer else None,
@@ -436,6 +438,17 @@ def parse_legacy(text):
     counts = [m for m in _SHARES_ROW.finditer(plain) if m.start() < top.start()]      # on the same cover page, a few lines up
     near = counts[-1] if counts and top.start() - counts[-1].start() < 900 and not _PCT_ROW.search(plain, counts[-1].start(), top.start()) else None
     return float(top[1]), _num(near[1]) if near else None
+
+
+_COVER_NAME = re.compile(r"\bnames?\s+of\s+reporting\s+persons?\b[\s.:]*(?:\(?\s*(?:s\.s\.\s+or\s+)?i\.?r\.?s\.?\s+identification\s+nos?\.?\s+of\s+above\s+persons?(?:\s*\(entities\s+only\))?[\s.:)]*)?"
+                         r"(\w.{1,300}?)\s*(?:\(?2[.)]*\s*)?check\s+the\s+appropriate", re.I)
+
+
+def parse_legacy_people(text):
+    """The reporting persons the cover pages of a Schedule 13D / 13G document name, in their order; [] when they do not."""
+    plain = " ".join(re.sub(r"[\u200b\ufeff]", " ", html.unescape(re.sub(r"<[^>]*>", " ", str(text or "")))).split())
+    names = [m[1].strip(" .-:") if not re.search(r"\b(?:inc|corp|ltd|co|l\.p|jr|sr|m\.d)\.$", m[1], re.I) else m[1] for m in _COVER_NAME.finditer(plain)]
+    return list(dict.fromkeys(n if len(n) <= 90 else n[:90].rsplit(" ", 1)[0] + "…" for n in names if n))
 
 
 def parse_header_filer(text):
@@ -496,8 +509,10 @@ def _read_13(cik, form, acc, doc):
     name, subject = parse_header_filer(head), re.search(r"<SUBJECT-COMPANY>.*?<CONFORMED-NAME>([^\r\n<]+)(?:\s*<CIK>(\d+))?", head or "", re.S)
     if name and subject and name == subject.group(1).strip():
         name = None                                         # sent in through the company's own account: who holds is in the document
-    pct, shares = parse_legacy(_get(f"{base}/{doc.rsplit('/', 1)[-1]}")) if doc else (None, None)
-    return {"filer": name, "people": [name] if name else [], "pct_class": pct, "shares": shares,
+    page = _get(f"{base}/{doc.rsplit('/', 1)[-1]}") if doc else ""
+    pct, shares = parse_legacy(page)
+    people = [name] if name else parse_legacy_people(page)
+    return {"filer": _joint(people) if people else None, "people": people, "pct_class": pct, "shares": shares,
             "event_date": None, "subject": subject[2].zfill(10) if subject and subject[2] else None, "class": None, "note": None if pct is not None else LEGACY_NOTE}
 
 

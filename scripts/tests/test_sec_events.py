@@ -357,6 +357,14 @@ try:
     same = lambda a, b: S.same_holder(S._holder_key(a), S._holder_key(b))  # noqa: E731
     check(same("Ellison Lawrence Joseph", "Lawrence J. Ellison") and not same("Capital International Investors", "Capital International Inc") and not same("Walton Jim C", "Walton S Robson"), "a middle name; not two firms, nor two of a family")
     check(S.parse_legacy("<p>Item 9: 998,190,803 Item 11: 4.069% Item 12: HC</p>") == (4.069, 998190803), "a cover page by item numbers")
+    cover = "<p>1.</p><p>Names of Reporting Persons</p><p>{}</p><p>2.</p><p>Check the Appropriate Box if a Member of a Group</p>"
+    got = S.parse_legacy_people(cover.format("Richard Ressler") + cover.format("Avraham Shemesh") + cover.format("Richard Ressler"))
+    check(got == ["Richard Ressler", "Avraham Shemesh"] and S.same_holder(S._holder_key(got[0]), S._holder_key("RESSLER RICHARD S")), f"the cover pages name who holds, each once ({got})")
+    got = S.parse_legacy_people("NAME OF REPORTING PERSON I.R.S. IDENTIFICATION NO. OF ABOVE PERSON The Plan Trust, Inc. 2. CHECK THE APPROPRIATE [LINE]")
+    check(got == ["The Plan Trust, Inc."], f"the heading's second line is not part of the name ({got})")
+    got = S.parse_legacy_people(cover.format("United Bancorp, Inc., as Administrator of the United Bancorp, Inc. of Martins Ferry, Ohio Employee Stock Ownership Plan The United Bancorp, Inc."))
+    check(len(got) == 1 and len(got[0]) <= 91 and got[0].endswith("…"), f"a very long name is cut at a word ({got})")
+    check(S.parse_legacy_people("<p>Nothing of the kind</p>") == [], "a document without cover pages names no one")
     prose = S.parse_schedule(G13.replace("<amountBeneficiallyOwned>1099168953<", "<amountBeneficiallyOwned>See row 9 of the cover page.<"))
     check(prose["shares"] == 1099168953, f"a sentence in item 4: the count is on the cover page ({prose})")
     small = S.parse_schedule(re.sub(r"<classPercent>[^<]*</classPercent>", "", G13).replace("</item4>", "</item4><item5><classOwnership5PercentOrLess>Y</classOwnership5PercentOrLess></item5>"))
@@ -410,7 +418,7 @@ try:
         for t in ts13:
             t.join()
     doc_hits = [u for u in rec13.urls if "primary_doc.xml" in u or u.endswith(".hdr.sgml")]
-    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg4_0000320193.json").read_text(encoding="utf-8"))
+    saved_13 = json.loads((C.CACHE_DIR / "sec_13dg5_0000320193.json").read_text(encoding="utf-8"))
     check(not errs13 and len(doc_hits) == 3 and len(set(doc_hits)) == 3 and len(saved_13) == 3
           and len(got13[0]["results"]) == 1 and len(got13[1]["results"]) == 3,
           f"concurrent schedule_13d: 3 unique filing fetches and 3 saved ({len(doc_hits)}, {len(saved_13)})")

@@ -89,7 +89,7 @@ def _verb(net):
 
 
 def _inside(d):
-    waiting = f"{d['unread']} filings not read yet: these figures can change" if d.get("unread") else None
+    waiting = f"{d['unread']} filing{'s' if d['unread'] > 1 else ''} not read yet: these figures can change" if d.get("unread") else None
     if not d["filed"]:
         return _tile(INSIDE, "No filing", f"since {_day(d['start'])}", ["No Form 3, 4 or 5 about this company in twelve months"], _day(d["today"]), "na", "x_insider_people")
     q, y = insiders.totals(d, insiders.QUARTER_DAYS), insiders.totals(d, insiders.DAYS)
@@ -123,7 +123,7 @@ def _since_then(row, ins, outstanding):
 
 
 def _stakes(got, ins=None, outstanding=None):
-    waiting = f"{got['unread']} filings not read yet: a holder may be missing" if got.get("unread") else None
+    waiting = f"{got['unread']} filing{'s' if got['unread'] > 1 else ''} not read yet: a holder may be missing" if got.get("unread") else None
     if not got["results"]:
         return _tile(STAKES, "None found", "no Schedule 13D or 13G in the last three years", [], None, "flat", "x_schedule_13d")
     rows = [r for r in got["results"] if (r["pct_class"] or 0) >= 5]
