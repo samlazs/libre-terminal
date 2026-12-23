@@ -418,7 +418,7 @@ with patch.object(probe, "_ask", return_value=("9.9", [probe._model("opus")])):
     r = probe.set_program("claude", str(good.parent))
     check(r["state"] == "ready" and r["manual"] and r["where"] == "the program you pointed to" and discover.manual_paths() == {"claude": str(good)},
           "by hand: a folder is enough, checked, then saved")
-    check(str(good) not in json.dumps(r) and "manual" not in providers.load_config() and str(box) not in json.dumps(http_api._status("")), "the saved path never reaches the page")
+    check(str(good) not in json.dumps(r) and "manual" not in providers.load_config() and str(box) not in json.dumps(http_api._status()), "the saved path never reaches the page")
     good.unlink()
     r = probe.row("claude", force=True)
     check(r.get("manual_gone") is True, "a chosen program that has gone is said")

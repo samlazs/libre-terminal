@@ -12,7 +12,6 @@ import json
 import queue
 import re
 import threading
-from urllib.parse import parse_qs
 
 import redact
 from composite.core.num import finite
@@ -114,17 +113,14 @@ def _json_body(body: bytes, headers):
     return obj
 
 
-def _status(query: str) -> dict:
+def _status() -> dict:
     cfg = providers.load_config()
-    q = parse_qs(query or "")
     out = {"config": cfg, "connected": providers.is_allowed(cfg), "active_provider": providers.provider_key(cfg),
            "modes": list(providers.MODES), "clis": probe.known_rows(), "cli_efforts": list(providers.CLI_EFFORTS),
            "byok_providers": list(providers.BYOK_PROVIDERS), "local_providers": list(providers.LOCAL_PROVIDERS),
            "cloud_notice": providers.CLOUD_NOTICE, "local_note": providers.LOCAL_NOTE, "active_turns": service.active_turns(),
            "limits": {"cards": workspaces.MAX_CARDS, "items": workspaces.MAX_ITEMS, "steps": service.MAX_STEPS,
                       "tool_calls": service.MAX_TOOL_CALLS, "all_calls": service.MAX_ALL_CALLS, "timeout_s": service.TURN_TIMEOUT}}
-    if q.get("probe", [""])[-1] in ("1", "yes", "true"):
-        out["local"] = providers.detect_local_models(cfg)
     try:
         import keys_api  # noqa: PLC0415
         out["keys"] = keys_api.list_ai_keys()
@@ -153,7 +149,7 @@ def handle(method: str, path: str, query: str, body: bytes, headers, *, port: in
             ctx = service.normalize_context(req.get("context"))
             return _ok({"evidence": service.context_block(ctx)})
         if path == "/api/ai/status" and method == "GET":
-            return _ok(_status(query))
+            return _ok(_status())
         if path == "/api/ai/config":
             if method == "GET":
                 cfg = providers.load_config()

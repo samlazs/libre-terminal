@@ -18,7 +18,7 @@ TTL = 600.0
 TIMEOUT = 15.0
 MAX = 1000
 # Entries of OpenAI-style lists that cannot hold a tool-using text chat
-_NOT_CHAT = re.compile(r"embed|whisper|tts|dall-?e|moderation|transcri|realtime|sora|davinci|babbage|imagen|veo|lyria|-image|image-|guard|aqa|rerank", re.I)
+_NOT_CHAT = re.compile(r"embed|whisper|tts|dall-?e|moderation|transcri|realtime|sora|davinci|babbage|imagen|veo|lyria|-image|image-|guard|aqa|rerank|:batch$", re.I)
 _cache: dict = {}
 _lock = threading.Lock()
 
