@@ -1,0 +1,208 @@
+"""/x/ownership: the four questions people bring to a company's owners, answered in a line each: who owns it, whether institutions add or leave, whether insiders buy or
+sell, and whether a holder has filed a Schedule 13D. Nothing is counted here: each answer comes from the view that shows the detail (top_holders, insider_people,
+schedule_13d), with that view's own date. A listing outside the U.S. has no such filings: Yahoo Finance's totals, and for Canada the insider reports on TMX (SEDI)."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import composite as C
+from composite.equity import holdings_13f, insiders, sec_events
+
+PUBLIC_MARKET = 1                   # SEDI: acquisition or disposition in the public market
+
+
+def static_sources(name=None, params=None):
+    return [holdings_13f.SRC_SETS, *insiders.static_sources(), C.src("SEC EDGAR", "Schedule 13D / 13G filings", "https://www.sec.gov/edgar/search/")]
+
+
+def _money(v, ccy="$"):
+    a = abs(v)
+    text = f"{a / 1e9:,.2f} bn" if a >= 1e9 else f"{a / 1e6:,.1f} mn" if a >= 1e6 else f"{a / 1e3:,.0f} k" if a >= 1e3 else f"{a:,.0f}"
+    return f"{'-' if v < 0 else '+' if v > 0 else ''}{ccy}{text}"
+
+
+def _count(n):
+    a = abs(n)
+    return f"{a / 1e6:,.1f} mn" if a >= 1e6 else f"{a / 1e3:,.0f} k" if a >= 1e4 else f"{a:,.0f}"
+
+
+def _day(iso):
+    d = dt.date.fromisoformat(iso[:10])
+    return f"{d:%b} {d.day}, {d.year}"
+
+
+def _quarter(iso):
+    d = dt.date.fromisoformat(iso[:10])
+    return f"Q{(d.month - 1) // 3 + 1} {d.year}"
+
+
+def _pct(v, digits=1):
+    return f"{100 * v:,.{digits}f}%"
+
+
+def _short(name, most=44):
+    return name if len(name) <= most else name[:most].rsplit(" ", 1)[0].rstrip(" ,;") + "..."
+
+
+def _plural(n, one):
+    return f"{n:,} {one}{'' if n == 1 else 's'}"
+
+
+def _tile(question, value, label, lines, as_of, tone="flat", card=None):
+    return {"question": question, "value": value, "label": label, "lines": [x for x in lines if x], "as_of": as_of, "tone": tone, "card": card}
+
+
+OWNS, MOVES, INSIDE, STAKES = "Who owns it?", "Are institutions adding or leaving?", "Are insiders buying or selling?", "Is there an activist or a 5% holder?"
+
+
+def _majors(sym):
+    return C._first("yfinance/ownership/major", sym)
+
+
+def _owns(d, major):
+    rows, inside = d["rows"], C.num(major.get("insiders_percent_held"))
+    share = d["shares"] / d["outstanding"] if d["outstanding"] else None
+    top = [f"{_short(r['holder'])} {_pct(r['pct_out'])}" if r["pct_out"] is not None else _short(r["holder"]) for r in rows[:3] if r["shares"] > 0]
+    return _tile(OWNS, _pct(share) if share is not None else f"{_count(d['shares'])} shares", "of the shares are reported by 13F managers" if share is not None else "reported by 13F managers",
+                 ["Largest: " + "; ".join(top) if top else None,
+                  f"Insiders hold {_pct(inside, 2)} (Yahoo Finance)" if inside is not None else None,
+                  "Over 100%: lent shares are reported by two managers" if share and share > 1 else None], f"{_day(d['period'])}, reported up to 45 days later", card="x_top_holders")
+
+
+def _moves(d):
+    n = {k: sum(r["status"] == k for r in d["rows"]) for k in ("Added", "Trimmed", "New", "Sold out")}
+    chg = d["change"]
+    up, down = holdings_13f._moved(d["rows"], True)[:1], holdings_13f._moved(d["rows"], False)[:1]
+    word = None if chg is None else "Little changed" if abs(chg) < 0.005 else "Adding" if chg > 0 else "Cutting"
+    gone = holdings_13f._gone_note(d)
+    return _tile(MOVES, word or "No earlier quarter", f"{100 * chg:+.1f}% in shares held, {_quarter(d['period'])}" if chg is not None else "to compare with",
+                 [f"{n['Added']:,} managers added, {n['Trimmed']:,} trimmed; {n['New']:,} new, {n['Sold out']:,} sold out",
+                  f"Bought most: {_short(up[0]['holder'])}, +{_count(up[0]['change'])} shares" if up else None, f"Sold most: {_short(down[0]['holder'])}, -{_count(down[0]['change'])} shares" if down else None, gone.strip() or None],
+                 f"{_day(d['prev'])} to {_day(d['period'])}", "flat" if chg is None or abs(chg) < 0.005 else "up" if chg > 0 else "down", "x_holder_moves")
+
+
+def _verb(net):
+    return "Net buying" if net > 0 else "Net selling" if net < 0 else "No trade by choice"
+
+
+def _inside(d):
+    if not d["filed"]:
+        return _tile(INSIDE, "No filing", f"since {_day(d['start'])}", ["No Form 3, 4 or 5 about this company in twelve months"], _day(d["today"]), "na", "x_insider_people")
+    q, y = insiders.totals(d, insiders.QUARTER_DAYS), insiders.totals(d, insiders.DAYS)
+    last = next((r for r in d["rows"] if insiders.by_choice(r)), None) or next((r for r in d["rows"] if insiders.is_trade(r)), None)
+    done = None
+    if last:
+        part = f", {_pct(abs(last['pct_holding']))} of that holding" if last["pct_holding"] is not None and last["shares"] < 0 else ""
+        done = (f"Latest{' by choice' if insiders.by_choice(last) and y['planned'] else ''}: {last['insider']} {'bought' if last['shares'] > 0 else 'sold'} {abs(last['shares']):,.0f}" + (f" at ${last['price']:,.2f}" if last["price"] else "")
+                + f" on {_day(last['trade_date'] or last['filing_date'])}{part}" + (" (10b5-1 plan)" if insiders.planned(last) else ""))
+    big = y["holders_net"]
+    return _tile(INSIDE, _verb(q["net"]) if q["trades"] else "No trade by choice", (f"{_money(q['net'])} by choice in 3 months" if q["trades"] else "in 3 months"),
+                 [f"12 months: {_money(y['net'])} by choice ({_plural(y['buyers'], 'buyer')}, {_plural(y['sellers'], 'seller')})" if y["trades"] else "12 months: no trade by choice",
+                  f"Sold under 10b5-1 plans in 12 months: {_money(y['planned'])[1:]}" if y["planned"] else "No sale under a 10b5-1 plan in 12 months",
+                  f"Of the 12 months, {_money(big)} by 10% holders" if big else None, done], f"filings to {_day(d['filed'])}",
+                 "up" if q["net"] > 0 else "down" if q["net"] < 0 else "flat", "x_insider_people")
+
+
+def _stakes(got):
+    if not got["results"]:
+        return _tile(STAKES, "None found", "no Schedule 13D or 13G in the last three years", [], None, "flat", "x_schedule_13d")
+    rows = [r for r in got["results"] if (r["pct_class"] or 0) >= 5]
+    act, passive = ([r for r in rows if r["kind"].startswith(k)] for k in ("13D", "13G"))
+    unread = [r for r in got["results"] if r["pct_class"] is None and r["kind"].startswith("13D")]
+    say = lambda r: f"{r['filer']} {r['pct_class']:.1f}% ({(r['filing_date'] or '')[:7]})"  # noqa: E731
+    return _tile(STAKES, f"{_plural(len(act), 'holder')} on 13D" if act else "No 13D stake", "which allows it to seek influence" if len(act) == 1 else "which allows them to seek influence" if act else "of 5% or more reported",
+                 ["13D: " + "; ".join(say(r) for r in act[:3]) + (f" and {len(act) - 3} more" if len(act) > 3 else "") if act else None,
+                  "Passive (13G): " + "; ".join(say(r) for r in passive[:3]) + (f" and {len(passive) - 3} more" if len(passive) > 3 else "") if passive else "No passive holder of 5% reported",
+                  f"{len(unread)} 13D without a readable percent: see the table" if unread else None], f"newest filing {_day(got['as_of'])}" if got.get("as_of") else None,
+                 "warn" if act else "flat", "x_schedule_13d")
+
+
+def _failed(question, e, card):
+    return _tile(question, "Not read yet" if C.kind_of(e) in ("timeout", "rate_limited") else "Not available", "", [str(e)], None, "na", card)
+
+
+def _us(sym):
+    jobs = {"held": lambda: holdings_13f.sides(sym), "in": lambda: insiders.load(sym), "stakes": lambda: sec_events.schedule_13d(sym), "major": lambda: _majors(sym)}
+    got, sources = {}, []
+
+    def one(k):
+        try:
+            return k, jobs[k]()
+        except C.CompositeError as e:
+            if C.kind_of(e) not in ("not_covered", "input"):
+                C.partial_from(e, {"held": "Form 13F holders", "in": "insider filings", "stakes": "Schedule 13D / 13G filings", "major": "Yahoo Finance holders"}[k])
+            return k, e
+    with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
+        got = dict(ex.map(one, jobs))
+    held, ins, stakes, major = (got[k] for k in ("held", "in", "stakes", "major"))
+    major = {} if isinstance(major, Exception) else major
+    bad = lambda x: isinstance(x, Exception)  # noqa: E731
+    tiles = [_failed(OWNS, held, "x_top_holders") if bad(held) else _owns(held, major), _failed(MOVES, held, "x_holder_moves") if bad(held) else _moves(held),
+             _failed(INSIDE, ins, "x_insider_people") if bad(ins) else _inside(ins), _failed(STAKES, stakes, "x_schedule_13d") if bad(stakes) else _stakes(stakes)]
+    if not bad(held):
+        sources.append(holdings_13f.SRC_SETS)
+    if not bad(ins):
+        sources.append(ins["source"])
+    if not bad(stakes):
+        sources += stakes["sources"]
+    if major:
+        sources.append(C.src("Yahoo Finance", "percent held by insiders, shares outstanding", f"https://finance.yahoo.com/quote/{sym}/holders/"))
+    dates = [x for x in (None if bad(held) else held["period"], None if bad(ins) else ins["filed"], None if bad(stakes) else stakes.get("as_of")) if x]
+    return tiles, sources or static_sources(), max(dates, default=None)
+
+
+def _canada(sym):
+    """(tile, source) of the insider reports on TMX: public-market trades of the last twelve months."""
+    rows = C.api(C.V5, "tmx/equity/ownership/insider_transactions", symbol=sym.rsplit(".", 1)[0]) or []
+    today = dt.date.fromisoformat(C._today().isoformat())
+    rows = [r for r in rows if r.get("transaction_type_code") == PUBLIC_MARKET and str(r.get("transaction_date") or "") >= (today - dt.timedelta(days=insiders.DAYS)).isoformat()]
+    since = (today - dt.timedelta(days=insiders.QUARTER_DAYS)).isoformat()
+    val = lambda rs: sum(C.num(r.get("market_value")) or 0 for r in rs)  # noqa: E731
+    late = [r for r in rows if str(r["transaction_date"]) >= since]
+    q, y = val(late), val(rows)
+    buyers, sellers = (len({r["owner_name"] for r in rows if (C.num(r.get("securities_transacted")) or 0) * s > 0}) for s in (1, -1))
+    newest = max((str(r["transaction_date"])[:10] for r in rows), default=None)
+    return (_tile(INSIDE, _verb(q) if late else "No market trade", f"{_money(q, 'C$')} in the public market in 3 months" if late else "in the public market in 3 months",
+                  [f"12 months: {_money(y, 'C$')} ({_plural(buyers, 'buyer')}, {_plural(sellers, 'seller')})" if rows else "None in 12 months either",
+                   "Canadian reports do not say which sales follow a trading plan"], f"trades to {_day(newest)}" if newest else None,
+                  "up" if q > 0 else "down" if q < 0 else "flat"), C.src("TMX", "insider transactions reported to SEDI", "https://money.tmx.com/"))
+
+
+def _elsewhere(sym):
+    major, tiles, sources = _majors(sym), [], []
+    inst, ins, n = (C.num(major.get(k)) for k in ("institutions_percent_held", "insiders_percent_held", "institutions_count"))
+    if inst is not None or ins is not None:
+        tiles.append(_tile(OWNS, _pct(inst) if inst is not None else "-", "of the shares held by institutions",
+                           [f"Insiders and related holders: {_pct(ins, 2)}" if ins is not None else None, f"{n:,.0f} institutions" if n else None], "Yahoo Finance, which gives no date"))
+        sources.append(C.src("Yahoo Finance", "major holders", f"https://finance.yahoo.com/quote/{sym}/holders/"))
+    if sym.endswith((".TO", ".V", ".CN", ".NE")):
+        try:
+            tile, src = _canada(sym)
+            tiles.append(tile)
+            sources.append(src)
+        except C.CompositeError as e:
+            C.partial_from(e, "insider transactions (TMX)")
+    if not tiles:
+        raise C.CompositeError(f"No free source gives the owners of {sym}.", kind="not_covered")
+    return tiles, sources
+
+
+def ownership(symbol="AAPL", **_):
+    """Who owns the company, what institutions and insiders did lately, and whether a holder may seek influence: a line each, with its date."""
+    sym = (C._syms(symbol, 1) or [""])[0]
+    if not sym:
+        raise C.CompositeError("Enter a ticker.", kind="input", status=400)
+
+    def run():
+        try:
+            C.us_only(sym, "SEC EDGAR")
+        except C.CompositeError:
+            tiles, sources = _elsewhere(sym)
+            return tiles, sources, None
+        return _us(sym)
+    tiles, sources, day = C.cache(("ownership", sym), 15 * 60, run)
+    rows = [{"question": t["question"], "answer": " ".join(x for x in (t["value"], t["label"]) if x), "detail": ". ".join(t["lines"]), "as_of": t["as_of"]} for t in tiles]
+    text = "\n\n".join(f"**{r['question']}** {r['answer']}. {r['detail']}" + (f" ({r['as_of']})" if r["as_of"] else "") for r in rows)
+    return {"results": rows, "tiles": tiles, "content": text, "sources": sources, **({"as_of": day} if day else {"as_of_na": "Each answer names its own date."}),
+            "convention": "By choice: trades that no 10b5-1 plan or tax on an award explains. " + holdings_13f.OVERLAP}

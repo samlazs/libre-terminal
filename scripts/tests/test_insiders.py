@@ -1,0 +1,239 @@
+"""Insiders of one company (composite/equity/insiders.py) and the summary of its owners (composite/equity/ownership.py), offline. Today is 2026-12-22; three months = since
+2026-09-22. A 2-for-1 split on 2026-06-01. Every figure is worked by hand, in shares of after the split:
+
+  CEO    2026-12-10  sells 1,000 at 50 + 500 at 52: 1,500 sh, 76,000 USD, by choice, 8,500 held after: 1,500 / 10,000 = 15% of the holding
+         2026-12-01  sells 2,000 at 49 with the 10b5-1 box: 98,000 planned
+         2026-11-20  exercise of 3,000 at 10, 1,200 withheld for taxes at 48, a gift of 100: routine, no value traded
+         2026-05-01  sells 100 at 90 before the split: 200 sh at 45 = 9,000 by choice
+  CFO    2026-11-15  sells 400 at 47 "to cover tax withholding obligations": 18,800 for taxes
+         2026-11-16  buys 1,000 at 46 = 46,000; a 4/A of 2026-11-20 says 1,100 at 46 = 50,600: that one counts
+  FUND   10% holder, 2026-10-05 buys 10,000 at 40 = 400,000; its manager PAT, a director, reports the same trade: counted once
+  DIR    2026-10-20  sells 100 at 4,500 (a total written as a price; the market is at 45): no value
+         a Form 3 with 700 shares held, no trade by NEW
+  Three months: bought 50,600 + 400,000 = 450,600; sold 76,000; net 374,600; planned 98,000; taxes 18,800. Twelve: sold 85,000, net 365,600.
+"""
+
+import datetime as dt
+
+from _common import check, check_as_of, covered, done, refused
+
+import composite as C
+import valuation
+from _fixtures import no_retry_delays, serve
+from composite.equity import holdings_13f, insiders, ownership, sec_events
+
+CIK = "0000000077"
+TODAY = dt.date(2026, 12, 22)
+
+
+def near(a, b, tol=1e-6):
+    return a is not None and b is not None and abs(a - b) <= tol
+
+
+def line(code, shares, price, day, post, note="", own="D", nature="", security="Common Stock"):
+    out = "D" if code in "SFGD" else "A"
+    return (f"<nonDerivativeTransaction><securityTitle><value>{security}</value></securityTitle><transactionDate><value>{day}</value></transactionDate>"
+            f"<transactionCoding><transactionCode>{code}</transactionCode>{f'<footnoteId id={chr(34)}{note}{chr(34)}/>' if note else ''}</transactionCoding><transactionAmounts>"
+            f"<transactionShares><value>{shares}</value></transactionShares><transactionPricePerShare><value>{price}</value></transactionPricePerShare>"
+            f"<transactionAcquiredDisposedCode><value>{out}</value></transactionAcquiredDisposedCode></transactionAmounts><postTransactionAmounts><sharesOwnedFollowingTransaction><value>{post}</value>"
+            f"</sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>{own}</value></directOrIndirectOwnership>"
+            f"<natureOfOwnership><value>{nature}</value></natureOfOwnership></ownershipNature></nonDerivativeTransaction>")
+
+
+def holding(post):
+    return (f"<nonDerivativeHolding><securityTitle><value>Common Stock</value></securityTitle><postTransactionAmounts><sharesOwnedFollowingTransaction><value>{post}</value>"
+            "</sharesOwnedFollowingTransaction></postTransactionAmounts><ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature></nonDerivativeHolding>")
+
+
+ROLES = {1: ("CHIEF ANN", "<isOfficer>1</isOfficer><officerTitle>CEO</officerTitle>"), 2: ("FINANCE BOB", "<isOfficer>1</isOfficer><officerTitle>CFO</officerTitle>"),
+         3: ("FUND LP", "<isTenPercentOwner>1</isTenPercentOwner>"), 4: ("PARTNER PAT", "<isDirector>1</isDirector>"), 5: ("DIRECTOR DAN", "<isDirector>1</isDirector>"),
+         6: ("NEW NED", "<isDirector>1</isDirector>")}
+NOTES = {"T": "Shares sold to cover tax withholding obligations upon the vesting of restricted stock units.", "N": "This sale was not made pursuant to a Rule 10b5-1 trading plan.",
+         "P": "Sold under a Rule 10b5-1 trading plan adopted on March 1, 2026."}
+
+
+def form(owner, *lines, kind="4", plan=False, issuer=CIK):
+    name, rel = ROLES[owner]
+    return (f"<?xml version=\"1.0\"?><ownershipDocument><documentType>{kind}</documentType><issuer><issuerCik>{issuer}</issuerCik></issuer><aff10b5One>{int(plan)}</aff10b5One>"
+            f"<reportingOwner><reportingOwnerId><rptOwnerCik>{owner:010d}</rptOwnerCik><rptOwnerName>{name}</rptOwnerName></reportingOwnerId><reportingOwnerRelationship>{rel}</reportingOwnerRelationship>"
+            f"</reportingOwner><nonDerivativeTable>{''.join(lines)}</nonDerivativeTable><footnotes>{''.join(f'<footnote id={chr(34)}{k}{chr(34)}>{v}</footnote>' for k, v in NOTES.items())}</footnotes></ownershipDocument>")
+
+
+BUY = ("P", 10000, 40, "2026-10-05", 60000)
+FILINGS = [        # (accession, form, filed, document)
+    ("0000000001-26-000009", "4", "2026-12-11", form(1, line("S", 1000, 50, "2026-12-10", 9000, "N"), line("S", 500, 52, "2026-12-10", 8500, "N"))),
+    ("0000000001-26-000008", "4", "2026-12-02", form(1, line("S", 2000, 49, "2026-12-01", 10000), plan=True)),
+    ("0000000001-26-000007", "4", "2026-11-23", form(1, line("M", 3000, 10, "2026-11-20", 13300), line("F", 1200, 48, "2026-11-20", 12100), line("G", 100, 0, "2026-11-20", 12000))),
+    ("0000000002-26-000003", "4/A", "2026-11-20", form(2, line("P", 1100, 46, "2026-11-16", 2700), kind="4/A")),
+    ("0000000002-26-000002", "4", "2026-11-18", form(2, line("S", 400, 47, "2026-11-15", 1600, "T"), line("P", 1000, 46, "2026-11-16", 2600))),
+    ("0000000005-26-000001", "4", "2026-10-21", form(5, line("S", 100, 4500, "2026-10-20", 900))),
+    ("0000000004-26-000001", "4", "2026-10-07", form(4, line(*BUY, own="I", nature="By Fund LP"))),
+    ("0000000003-26-000001", "4", "2026-10-06", form(3, line(*BUY, own="I", nature="By Fund LP"))),
+    ("0000000006-26-000001", "3", "2026-08-01", form(6, holding(700), kind="3")),
+    ("0000000001-26-000001", "4", "2026-05-04", form(1, line("S", 100, 90, "2026-05-01", 5000))),
+    ("0000000001-26-000005", "4", "2026-04-01", form(1, line("S", 9999, 90, "2026-03-31", 1), issuer="0000000555")),        # the CEO's trade in another company, listed here
+    ("0000000001-25-000001", "4", "2025-11-04", "<never asked for>"),
+]
+BY_ACC = {f[0].replace("-", ""): f[3] for f in FILINGS}
+SUBMISSIONS = {"filings": {"recent": {"accessionNumber": [f[0] for f in FILINGS], "form": [f[1] for f in FILINGS], "filingDate": [f[2] for f in FILINGS],
+                                      "primaryDocument": ["xslF345X06/form4.xml" for _ in FILINGS]}}}
+ROUTES = {r"company_tickers\.json": {"0": {"cik_str": 77, "ticker": "TST", "title": "Test"}, "1": {"cik_str": 78, "ticker": "NIL", "title": "Nil"}},
+          r"CIK0000000077\.json": SUBMISSIONS, r"CIK0000000078\.json": {"filings": {"recent": {"accessionNumber": [], "form": [], "filingDate": [], "primaryDocument": []}}},
+          r"/edgar/data/77/\d{18}/form4\.xml$": lambda url: BY_ACC[url.split("/")[-2]]}
+
+
+class Clock(dt.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(TODAY.year, TODAY.month, TODAY.day, 12, tzinfo=tz)
+
+
+def clear():
+    C._cache.clear()
+    for pat in ("sec_form4_*_00000000*.json", "sec_13dg*_00000000*.json", "sec_submissions_00000000*.json", "sec_company_tickers.json"):
+        for f in C.CACHE_DIR.glob(pat):
+            f.unlink()
+
+
+def ask(view, routes=None, **params):
+    with no_retry_delays(), serve(routes or ROUTES) as rec:
+        return C.dispatch(view, params), rec
+
+
+def fails(view, params, kind, text):
+    try:
+        ask(view, **params)
+    except C.CompositeError as e:
+        check(C.kind_of(e) == kind and text in str(e), f"{view} {params}: {kind}, {text!r} (got {C.kind_of(e)}: {e})")
+        return
+    check(False, f"{view} {params}: answered instead of {kind}")
+
+
+def test_trades():
+    out, rec = ask("insider_trades", symbol="TST")
+    check_as_of("insider_trades", out, "2026-12-11", "the newest filing")
+    check(not any("000000000125000001" in u for u in rec.urls), "older than twelve months: not read")
+    rows = {(r["insider"], r["trade_date"], r["kind"]): r for r in out["results"]}
+    check([r["trade_date"] for r in out["results"]] == sorted((r["trade_date"] for r in out["results"]), reverse=True) and len(rows) == 7, f"newest first, each trade once ({list(rows)})")
+    a = rows["CHIEF ANN", "2026-12-10", "Sale"]
+    check(a["shares"] == -1500 and near(a["value_usd"], -76_000) and near(a["price"], 76_000 / 1500) and near(a["pct_holding"], -0.15) and a["held_after"] == 8500, f"two lots, one sale of 15% of the holding ({a})")
+    check(near(rows["CHIEF ANN", "2026-12-01", "Sale (10b5-1 plan)"]["value_usd"], -98_000), "the box of the form: planned")
+    b = rows["CHIEF ANN", "2026-05-01", "Sale"]
+    check(b["shares"] == -200 and near(b["price"], 45) and near(b["value_usd"], -9000) and b["held_after"] == 10000, f"before the split: restated ({b})")
+    check(near(rows["FINANCE BOB", "2026-11-15", "Sale to pay taxes"]["value_usd"], -18_800), "the footnote says why")
+    p = rows["FINANCE BOB", "2026-11-16", "Purchase"]
+    check(p["shares"] == 1100 and near(p["value_usd"], 50_600), f"the amendment replaces the line ({p})")
+    d = rows["DIRECTOR DAN", "2026-10-20", "Sale"]
+    check(d["value_usd"] is None and any("DIRECTOR DAN on 2026-10-20" in n for n in out["notes"]), f"a price 100 times the market's: no value, with a note ({out['notes']})")
+    check(sum(r["trade_date"] == "2026-10-05" for r in out["results"]) == 1 and any("counted once" in n for n in out["notes"]), "one trade reported by the fund and by its manager")
+    kinds = lambda show, **more: sorted(r["kind"] for r in ask("insider_trades", symbol="TST", show=show, **more)[0]["results"])  # noqa: E731
+    check(kinds("choice") == ["Purchase", "Purchase", "Sale", "Sale", "Sale"] and kinds("planned") == ["Sale (10b5-1 plan)"], f"by choice, planned ({kinds('choice')})")
+    check(kinds("routine") == ["Exercise or vesting", "Gift", "Withheld for taxes"], f"routine ({kinds('routine')})")
+    check(kinds("trades", insider="4") == ["Purchase"] and kinds("trades", insider="3") == ["Purchase"], "either reporter of the shared trade finds it")
+    out, _ = ask("insider_trades", symbol="TST", insider="6")
+    check(out["results"] == [] and any("NEW NED reported nothing" in n for n in out["notes"]), "a person without a trade: said so")
+    check(len(ask("insider_trades", symbol="TST", insider="123456")[0]["results"]) == 7, "a person of another company: everyone")
+    fails("insider_trades", {"symbol": "TST", "show": "x"}, "input", "Choose what to show")
+    fails("insider_trades", {"symbol": "TST", "insider": "x"}, "input", "Choose an insider")
+    fails("insider_trades", {"symbol": "ZZZZ"}, "not_covered", "not in SEC EDGAR")
+
+
+def test_people():
+    d = insiders.load("TST")
+    q, y = insiders.totals(d, 91), insiders.totals(d, 365)
+    check(near(q["bought"], 450_600) and near(q["sold"], 76_000) and near(q["net"], 374_600) and near(q["planned"], 98_000) and near(q["taxes"], 18_800), f"three months ({q})")
+    check(near(y["sold"], 85_000) and near(y["net"], 365_600) and near(y["holders_net"], 400_000), f"twelve months ({y})")
+    out, _ = ask("insider_people", symbol="TST")
+    rows = {r["insider"]: r for r in out["results"]}
+    a = rows["CHIEF ANN"]
+    check(near(a["net_3m"], -76_000) and near(a["net_12m"], -85_000) and near(a["planned_12m"], -98_000), f"planned sales stay apart ({a})")
+    check(a["held"] == 8500 and near(a["holding_chg"], -3700 / 12200), f"sold 3,700 in twelve months, 8,500 left ({a})")
+    check(rows["FINANCE BOB"]["held"] == 2700 and near(rows["FINANCE BOB"]["net_12m"], 50_600), f"CFO ({rows['FINANCE BOB']})")
+    n = rows["NEW NED"]
+    check((n["held"], n["net_12m"], n["last_kind"]) == (700, None, "No share transaction"), f"a Form 3: a holding, no trade ({n})")
+    check(near(rows["FUND LP"]["net_3m"], 400_000) and near(rows["PARTNER PAT"]["net_3m"], 400_000), "both reporters of the shared trade show it")
+    check(list(rows)[-1] == "NEW NED" and list(rows)[0] == "CHIEF ANN", f"latest traders first ({list(rows)})")
+    names, _ = ask("insider_names", symbol="TST")
+    check(names["results"][0] == {"label": "Everyone", "value": ""} and {"label": "CHIEF ANN (CEO)", "value": "0000000001"} in names["results"], f"the picker ({names['results']})")
+
+
+def test_flow():
+    out, _ = ask("insider_flow", symbol="TST")
+    m = {r["month"]: r for r in out["results"]}
+    check(near(m["2026-12"]["sold"], 76_000) and near(m["2026-12"]["planned"], 98_000) and near(m["2026-11"]["bought"], 50_600) and near(m["2026-05"]["sold"], 9000), f"by month ({m['2026-12']})")
+    check(len(m) == 13 and out["data"][1]["y"][-1] == -76 and out["data"][0]["y"][-3] == 400, f"thousands of USD, sales downward ({out['data'][1]['y']})")
+    out, _ = ask("insider_trades", symbol="NIL")
+    check(out["results"] == [] and "No insider filing" in out["as_of_na"], "no filing: a reason")
+    fails("insider_flow", {"symbol": "NIL"}, "not_covered", "No insider filing")
+    refused("insider_people", {"symbol": "SAP.DE"}, "not_covered")
+
+
+def test_partial():
+    clear()
+    routes = dict(ROUTES)
+    routes = {r"/77/000000000226000003/form4\.xml$": "http5xx", **routes}
+    out, _ = ask("insider_trades", routes, symbol="TST")
+    p = next(r for r in out["results"] if r["insider"] == "FINANCE BOB" and r["kind"] == "Purchase")
+    check(out["status"] == "partial" and p["shares"] == 1000, "a filing that fails: partial, the rest stands")
+
+
+def test_summary():
+    clear()
+    held = {"rows": [{"holder": "BIG FUND", "status": "Added", "shares": 600, "pct_out": 0.06, "shares_prev": 500, "change": 100}, {"holder": "GONE LP", "status": "No report", "shares": 0, "pct_out": 0,
+                                                                                                                                  "shares_prev": 300, "change": None}],
+            "period": "2026-09-30", "prev": "2026-06-30", "outstanding": 10_000, "shares": 600, "shares_prev": 800, "change": 0.2, "gone": []}
+    held["gone"] = held["rows"][1:]
+    old = holdings_13f.sides, sec_events.schedule_13d, ownership._majors
+    stake = lambda who, pct, kind: {"filer": who, "pct_class": pct, "kind": kind, "filing_date": "2026-11-01"}  # noqa: E731
+    holdings_13f.sides, ownership._majors = lambda sym: held, lambda sym: {"insiders_percent_held": 0.0123, "institutions_percent_held": 0.4, "institutions_count": 12}
+    sec_events.schedule_13d = lambda sym: {"results": [stake("ACTIVE LP", 9.1, "13D (active)"), stake("INDEX CO", 7.0, "13G (passive)"), stake("LEFT LP", 3.0, "13D (active)")], "sources": [], "as_of": "2026-11-01"}
+    try:
+        out, _ = ask("ownership", symbol="TST")
+        covered("ownership", "us", out)
+        t = {x["question"]: x for x in out["tiles"]}
+        own, moves, ins, act = (t[k] for k in (ownership.OWNS, ownership.MOVES, ownership.INSIDE, ownership.STAKES))
+        check(own["value"] == "6.0%" and "Sep 30, 2026" in own["as_of"] and "Insiders hold 1.23% (Yahoo Finance)" in own["lines"], f"600 of 10,000 shares ({own})")
+        check(moves["value"] == "Adding" and moves["label"].startswith("+20.0%") and any("GONE LP" in x and "not counted as a sale" in x for x in moves["lines"]), f"the direction leaves out a manager without a report ({moves})")
+        check(ins["value"] == "Net buying" and ins["label"].startswith("+$375 k") and any("Sold under 10b5-1 plans in 12 months: $98 k" in x for x in ins["lines"]) and any("CHIEF ANN sold 1,500" in x and "15.0% of that holding" in x for x in ins["lines"]), f"insiders ({ins})")
+        check(act["value"] == "1 holder on 13D" and "ACTIVE LP 9.1% (2026-11)" in act["lines"][0] and "LEFT" not in str(act), f"a stake under 5% is none ({act})")
+        check(len(out["results"]) == 4 and "Net buying" in out["content"] and out["as_of"] == "2026-12-11", "the same as rows and as text")
+
+        def broken(sym):
+            raise C.CompositeError("busy", kind="timeout")
+        holdings_13f.sides = broken
+        C._cache.clear()
+        out, _ = ask("ownership", symbol="TST")
+        check(out["status"] == "partial" and [x["value"] for x in out["tiles"]] == ["Not read yet", "Not read yet", "Net buying", "1 holder on 13D"], f"one source down: the others stand ({out['status']})")
+        trade = lambda day, who, code, n, v: {"transaction_date": day, "owner_name": who, "transaction_type_code": code, "securities_transacted": n, "market_value": v}  # noqa: E731
+        api, C.api = C.api, lambda *a, **k: [trade("2026-11-02", "A", 1, -100, -4_000_000), trade("2026-02-02", "B", 1, 10, 500_000), trade("2026-11-03", "A", 5, 100, 9e9), trade("2025-01-02", "A", 1, -1, -9e9)]
+        try:
+            out, _ = ask("ownership", symbol="ABC.TO")
+        finally:
+            C.api = api
+        t = {x["question"]: x for x in out["tiles"]}
+        check(len(t) == 2 and t[ownership.OWNS]["value"] == "40.0%" and t[ownership.INSIDE]["label"].startswith("-C$4.0 mn") and "12 months: -C$3.5 mn (1 buyer, 1 seller)" in t[ownership.INSIDE]["lines"], f"Canada ({t})")
+        out, _ = ask("ownership", symbol="ABC.DE")
+        covered("ownership", "eur", out)
+        check(len(out["tiles"]) == 1 and out.get("as_of_na"), "elsewhere: what there is")
+    finally:
+        holdings_13f.sides, sec_events.schedule_13d, ownership._majors = old
+
+
+if __name__ == "__main__":
+    days = [(TODAY - dt.timedelta(days=i)).isoformat() for i in range(400, -1, -1)]
+    valuation._splits = lambda sym, ttl=0: [("2026-06-01", 2.0)]
+    C.history = lambda syms, start: {syms[0]: [(d, 45.0) for d in days]}
+    C._today = lambda: TODAY
+    for module in (insiders, sec_events):
+        module.dt = type("dt", (), {**{k: getattr(dt, k) for k in ("date", "timedelta", "timezone")}, "datetime": Clock})
+    clear()
+    try:
+        test_trades()
+        test_people()
+        test_flow()
+        test_partial()
+        test_summary()
+    finally:
+        clear()
+        C._cache.clear()
+    done("test_insiders")

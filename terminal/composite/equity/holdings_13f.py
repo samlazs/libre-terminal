@@ -1,10 +1,12 @@
 """/x/filer_13f, /x/holders_13f: what investment managers report on Form 13F, quarter against quarter.
 
 Managers of 100 million USD or more list their long U.S. stock, option and convertible positions at each quarter end, within 45 days
-after it. No short positions, no cash, no foreign listings. Two views, two SEC sources:
+after it. No short positions, no cash, no foreign listings. Views on two SEC sources:
   /x/filer_13f     one manager: the information tables (XML) of its last two reports, compared line by line
   /x/holders_13f   one stock: all managers together over eight quarters, from the SEC's Form 13F Data Sets (one ZIP of ~110 MB per
                    quarter). A ZIP is read once, as a stream by byte ranges; only counts and sums per security are kept (~2 MB).
+  /x/top_holders   one stock: each manager's shares at the latest quarter end against the quarter before, from the same files. For these two quarters
+                   every manager's line is kept as well (~15 MB each, sec13fh_*.zip).
 
 A report is changed by amendments: a RESTATEMENT replaces it, NEW HOLDINGS adds lines to it. Puts and calls are lines of their own
 (shares and value are those of the underlying stock) and never count as stock held. A security is known by its CUSIP; the ticker of
@@ -18,6 +20,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import math
+import os
 import re
 import statistics
 import xml.etree.ElementTree as ET
@@ -47,6 +50,11 @@ DOLLARS_FROM = "2023-01-03"         # reports filed before give values in thousa
 SPLITS_MAX = 40                     # split lists fetched per request; the next request goes on
 MANY = 10                           # managers that make a CUSIP widely held
 EXITS_SHOWN = 100                   # lines kept for closed positions when a list is cut
+LISTED_QUARTERS = 2                 # quarters whose managers are kept one by one
+BUCKETS = 512                       # parts of such a file: a stock reads one of them
+HOLDERS_SHOWN = 50
+MOVES_SHOWN = 8                     # buyers and sellers in the chart
+SHOWS = {"largest": "Largest", "bought": "Bought most", "sold": "Sold most", "new": "New", "out": "Sold out"}
 
 SRC = C.src("SEC EDGAR", "Form 13F-HR information tables", "https://www.sec.gov/edgar/search/#/forms=13F-HR")
 SRC_SETS = C.src("SEC", "Form 13F Data Sets: all managers' reports of a quarter", INDEX)
@@ -64,6 +72,7 @@ FILERS = {
     "0001112520": "Akre Capital", "0001569205": "Fundsmith", "0001358706": "Abrams Capital", "0001029160": "Soros Fund Management",
     "0001350694": "Bridgewater", "0001697748": "ARK Invest", "0001166559": "Gates Foundation Trust",
 }
+OVERLAP = "Two managers can report the same shares, so the managers' shares can add up to more than exist"
 CHANGES = {"all": "All", "moves": "Changes", "new": "New", "added": "Added", "trimmed": "Trimmed", "exited": "Exited"}
 
 _SET = re.compile(r"/files/(?:[\w-]+/)+(\d{2}[a-z]{3}\d{4})-(\d{2}[a-z]{3}\d{4})_form13f\.zip", re.ASCII)
@@ -520,15 +529,17 @@ def _head(f, *names):
 
 
 def _pick(z):
-    """(quarter end, {accession: manager number}): the reports that count for the file's own quarter. Per manager the latest full report
-    (original or restatement) and the additions filed after it."""
-    amend = {}
+    """(quarter end, {accession: manager number}, [(CIK, name)] by manager number): the reports that count for the file's own quarter. Per manager the
+    latest full report (original or restatement) and the additions filed after it."""
+    amend, names = {}, {}
     with _tsv(z, "COVERPAGE.TSV") as f:
-        a, t = _head(f, "ACCESSION_NUMBER", "AMENDMENTTYPE")
+        cols = f.readline().decode("utf-8", "replace").rstrip("\r\n").split("\t")
+        a, t, who = cols.index("ACCESSION_NUMBER"), cols.index("AMENDMENTTYPE"), cols.index("FILINGMANAGER_NAME") if "FILINGMANAGER_NAME" in cols else None
         for line in f:
             r = line.decode("utf-8", "replace").rstrip("\r\n").split("\t")
             if len(r) > t:
                 amend[r[a]] = r[t].strip().upper()
+                names[r[a]] = r[who].strip() if who is not None and len(r) > who else ""
     subs = []
     with _tsv(z, "SUBMISSION.TSV") as f:
         a, d, t, c, p = _head(f, "ACCESSION_NUMBER", "FILING_DATE", "SUBMISSIONTYPE", "CIK", "PERIODOFREPORT")
@@ -545,7 +556,12 @@ def _pick(z):
             keep[c].append(acc)
         else:
             keep[c] = [acc]
-    return dt.datetime.strptime(period, "%d-%b-%Y").date().isoformat(), {acc.encode(): i for i, accs in enumerate(keep.values()) for acc in accs}
+    return dt.datetime.strptime(period, "%d-%b-%Y").date().isoformat(), {acc.encode(): i for i, accs in enumerate(keep.values()) for acc in accs}, [(c, names.get(accs[-1], "")) for c, accs in keep.items()]
+
+
+def _true_price(p, px):
+    """Whether a line's own price is the security's, or off by the thousands its value is written in."""
+    return 0.5 <= p / px <= 2 or 0.5 <= 1000 * p / px <= 2 or 0.5 <= p / px / 1000 <= 2
 
 
 def _settle(shares, prices):
@@ -554,11 +570,39 @@ def _settle(shares, prices):
     px = statistics.median_high(prices)                      # never between a value in dollars and one in thousands
     if px <= 0:
         return sum(shares), 0.0
-    return sum(n for n, p in zip(shares, prices) if 0.5 <= p / px <= 2 or 0.5 <= 1000 * p / px <= 2 or 0.5 <= p / px / 1000 <= 2), px
+    return sum(n for n, p in zip(shares, prices) if _true_price(p, px)), px
 
 
-def read_set(raw):
-    """A quarterly ZIP -> {"period", "rows"}: rows is one text, "\\nCUSIP,holders,shares,price,call shares,put shares" per security (compact on disk and in memory)."""
+def _write_lists(path, ciks, held, settled):
+    """Every manager's shares of every security, one ZIP: managers.txt ("CIK<tab>lines of stock<tab>name" by manager number) and BUCKETS parts, chosen by the CUSIP, with one
+    line "CUSIP;manager,shares;manager,shares..." per security. Lines left out of the sums are left out here too."""
+    parts, count = [[] for _ in range(BUCKETS)], Counter()
+    for cusip, got in held.items():
+        parts[zlib.crc32(cusip) % BUCKETS].append(cusip)
+        count.update(set(got[4]))
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("managers.txt", "\n".join(f"{c}\t{count[i]}\t{n}" for i, (c, n) in enumerate(ciks)))
+            for i, part in enumerate(parts):
+                lines = []
+                for cusip in part:
+                    _, _, shares, prices, whose = held[cusip]
+                    px, by = settled[cusip], {}
+                    for who, n, p in zip(whose, shares, prices):
+                        if px <= 0 or _true_price(p, px):
+                            by[who] = by.get(who, 0.0) + n
+                    lines.append(f"{cusip.decode('ascii', 'replace')};" + ";".join(f"{w},{n:.0f}" for w, n in by.items()))
+                z.writestr(f"{i}.txt", "\n".join(lines))
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def read_set(raw, lists=None):
+    """A quarterly ZIP -> {"period", "rows"}: rows is one text, "\\nCUSIP,holders,shares,price,call shares,put shares" per security (compact on disk and in memory).
+    lists: the file to write every manager's shares to, by security."""
     held, calls, puts, parts = {}, {}, {}, {}
 
     def add(who, cusip, side, n, value):
@@ -568,15 +612,17 @@ def read_set(raw):
             return
         got = held.get(cusip)
         if got is None:
-            got = held[cusip] = [-1, 0, array("d"), array("d")]      # last manager seen (its lines stand together), managers, shares, prices
+            got = held[cusip] = [-1, 0, array("d"), array("d"), array("I")]      # last manager seen (its lines stand together), managers, shares, prices, whose line
         if got[0] != who:
             got[0] = who
             got[1] += 1
         got[2].append(n)
         got[3].append(value / n)
+        if lists:
+            got[4].append(who)
     try:
         with zipfile.ZipFile(raw) as z:
-            period, keep = _pick(z)
+            period, keep, ciks = _pick(z)
             several = {w for w, n in Counter(keep.values()).items() if n > 1}
             with _tsv(z, "INFOTABLE.TSV", MEMBER_MAX) as f:
                 at = _head(f, "ACCESSION_NUMBER", "CUSIP", "VALUE", "SSHPRNAMT", "SSHPRNAMTTYPE", "PUTCALL")
@@ -610,10 +656,13 @@ def read_set(raw):
         raise _unreadable("Form 13F data set") from e
     if not held:
         raise _unreadable("Form 13F data set")
-    out = []
-    for cusip, (_, holders, shares, prices) in held.items():
+    out, settled = [], {}
+    for cusip, (_, holders, shares, prices, _) in held.items():
         n, px = _settle(shares, prices)
+        settled[cusip] = px
         out.append(f"{cusip.decode('ascii', 'replace')},{holders},{n:.0f},{px:.6g},{calls.get(cusip, 0):.0f},{puts.get(cusip, 0):.0f}")
+    if lists:
+        _write_lists(lists, ciks, held, settled)
     return {"period": period, "rows": "\n" + "\n".join(out) + "\n"}
 
 
@@ -622,7 +671,52 @@ def _sets():
 
 
 def _read_kept(name, url):
-    return _kept(("sec_13f_set", name), f"sec13fq_{name}", lambda: read_set(io.BufferedReader(bdc_soi._RangeFile(url, "Form 13F data set"), BLOCK)))
+    new = name in [n for n, _ in _sets()[:LISTED_QUARTERS]]
+    return _kept(("sec_13f_set", name), f"sec13fq_{name}", lambda: _read(name, url, new))
+
+
+def _lists_path(name):
+    return C.CACHE_DIR / f"sec13fh_{name}.zip"
+
+
+def _read(name, url, lists=False):
+    got = read_set(io.BufferedReader(bdc_soi._RangeFile(url, "Form 13F data set"), BLOCK), _lists_path(name) if lists else None)
+    if lists:
+        keep = {_lists_path(n).name for n, _ in _sets()[:LISTED_QUARTERS + 1]}      # this view's own files of quarters it no longer shows
+        for old in C.CACHE_DIR.glob("sec13fh_*.zip"):
+            if old.name not in keep:
+                try:
+                    old.unlink()
+                except OSError:                                                      # open in another request: the next quarter's file tries again
+                    pass
+    return got
+
+
+def _holding(name, url, cusips):
+    """({CIK: [name, {CUSIP: shares}]} of the managers holding any of these, {CIK} of all managers that report any stock) at a listed quarter."""
+    path = _lists_path(name)
+    with sec_events._file_lock(path.name):
+        if not path.exists():                                # the counts were saved before the lists were, or the cache was trimmed
+            if _short_of_time():
+                C.note_partial(["the managers' own lines (one large SEC file per quarter, read once: refresh to go on)"])
+                return None
+            _read(name, url, True)
+        try:
+            with zipfile.ZipFile(path) as z:
+                managers = [line.split("\t", 2) for line in z.read("managers.txt").decode("utf-8").split("\n")]
+                out = {}
+                for cusip in cusips:
+                    text = "\n" + z.read(f"{zlib.crc32(cusip.encode()) % BUCKETS}.txt").decode("utf-8") + "\n"
+                    at = text.find(f"\n{cusip};")
+                    for x in text[at + 11:text.index("\n", at + 1)].split(";") if at >= 0 else ():
+                        who, n = x.split(",")
+                        cik, _, filer = managers[int(who)]
+                        filer = filer.strip(" \\")
+                        out.setdefault(cik, [filer or f"CIK {int(cik)}", {}])[1][cusip] = float(n)
+        except (OSError, ValueError, IndexError, KeyError, zipfile.BadZipFile, zlib.error) as e:
+            path.unlink(missing_ok=True)                     # read again next time
+            raise _unreadable("saved list of 13F holders") from e
+    return out, {c for c, lines, _ in managers if int(lines)}     # one that files a report without a line has not sold everything
 
 
 def _is_kept(name):
@@ -634,9 +728,9 @@ def _short_of_time():
     return left is not None and left < QUARTER_S
 
 
-def _quarters():
-    """The data sets of the last QUARTERS quarters, newest first, as far as this request's time allows: [{"period", "rows"}]."""
-    sets = _sets()[:QUARTERS]
+def _quarters(count=QUARTERS):
+    """The data sets of the last quarters, newest first, as far as this request's time allows: [{"period", "rows"}]."""
+    sets = _sets()[:count]
     out, failed = [], None
     for i, (name, url) in enumerate(sets):
         if i and not _is_kept(name) and _short_of_time():
@@ -775,8 +869,168 @@ def holders_13f(symbol="AAPL", **_):
     res = {"data": data, "layout": layout, "results": out, "as_of": out[0]["date"], "currency": "USD", "cusip": ", ".join(d["cusips"]),
            "sources": [SRC_SETS, SRC_MAP, *([SRC_SPLITS] if d["splits"] else [])],
            "convention": "Positions at quarter ends, reported up to 45 days later. Managers of 100 mn USD or more, long positions only; two managers can report the "
-                         "same shares, so the sum can exceed the float. Reports filed more than two months after the quarter are missing, and lines whose own price is far from the median are left "
+                         "same shares, so the sum can exceed the float. The number of managers rises with the share price and with the number of managers that report at all: a small position (under 10,000 "
+                         "shares and 200,000 USD) may be left out; read the shares for the direction. Reports filed more than two months after the quarter are missing, and lines whose own price is far from the median are left "
                          "out of the shares. Price = the managers' median value per share. Options are in underlying shares, not counted as held"}
-    if d["notes"]:
-        res["notes"] = d["notes"]
+    notes = list(d["notes"])
+    try:
+        now = sides(sym)
+        if now["period"] == out[0]["date"] and (gone := _gone_note(now)):
+            notes.append(f"The latest bar is too low.{gone}")
+    except C.CompositeError as e:
+        if C.kind_of(e) != "not_covered":
+            C.partial_from(e, "the managers' own lines of the last two quarters")
+    if notes:
+        res["notes"] = notes
+    return res
+
+
+def _outstanding(sym):
+    """Shares outstanding now, as Yahoo gives them, or None."""
+    n = C.num((C._first("equity/ownership/share_statistics", sym, provider="yfinance") or {}).get("outstanding_shares"))
+    return n if n and n > 0 else None
+
+
+def _sides(sym):
+    """Every manager's shares of a stock at the last two quarter ends, side by side, in shares of today: {"period", "prev", "rows", ...}."""
+    quarters = _quarters(LISTED_QUARTERS)
+    cusips = _cusips(sym, quarters)
+    if len(quarters) < 2:
+        raise C.CompositeError("The SEC's files of the last two quarters are still being read: refresh in a minute.", kind="timeout")
+    sets = _sets()[:LISTED_QUARTERS]
+    sides, filers, totals, prices = [], [], [], []
+    for (name, url), q in zip(sets, quarters):
+        px = {c: x[2] for c in cusips if (x := _find(q["rows"], c))}
+        top = max(px, key=lambda c: _find(q["rows"], c)[0], default=None)
+        got = _holding(name, url, cusips) if top else ({}, set())
+        if got is None:
+            raise C.CompositeError("The SEC's files of the last two quarters are still being read: refresh in a minute.", kind="timeout")
+        main = px.get(top)                                   # a few managers still use the old CUSIP, with the count before a split
+        side = {cik: [who, sum(n if not main or not px.get(c) or 0.7 < px[c] / main < 1.4 else n * px[c] / main for c, n in by.items())] for cik, (who, by) in got[0].items()}
+        sides.append(side)
+        filers.append(got[1])
+        totals.append(sum(n for _, n in side.values()))
+        prices.append(main)
+    now, was = sides
+    if not now and not was:
+        raise C.CompositeError(f"No manager reports {sym} on Form 13F.", kind="not_covered")
+    period, prev = (q["period"] for q in quarters)
+    f0 = f1 = 1.0
+    try:
+        events = valuation._splits(sym, ttl=86400)
+        f0 = _factor(events, period, "9999-12-31")[0]
+        f1 = f0 * _factor(events, prev, period, totals[0] / totals[1] if totals[1] else None)[0]
+    except C.CompositeError as e:
+        C.partial_from(e, "stock splits (Yahoo Finance): share counts are as reported")
+    price = prices[0] / f0 if prices[0] else None
+    out = _outstanding(sym)
+    rows = []
+    for cik in {**now, **was}:
+        a, b = now.get(cik), was.get(cik)
+        n0, n1 = a[1] * f0 if a else 0.0, b[1] * f1 if b else 0.0
+        if a and b:
+            status = "Unchanged" if abs(n0 - n1) <= 0.5 + 1e-6 * n1 else "Added" if n0 > n1 else "Trimmed"
+        elif a:
+            status = "New" if cik in filers[1] else "New filer"
+        else:
+            status = "Sold out" if cik in filers[0] else "No report"
+        known = status not in ("New filer", "No report")     # another entity of the same group can report the position now, or did before
+        rows.append({"holder": (a or b)[0], "status": status, "shares": n0, "pct_out": n0 / out if out else None, "value_mn": n0 * price / 1e6 if price else None,
+                     "shares_prev": n1 if b or known else None, "change": n0 - n1 if known else None, "change_pct": n0 / n1 - 1 if a and b and n1 else None, "cik": cik})
+    rows.sort(key=lambda r: -r["shares"])
+    both = [r for r in rows if r["change"] is not None]
+    was_held = sum(r["shares_prev"] for r in both)
+    return {"rows": rows, "period": period, "prev": prev, "cusips": cusips, "outstanding": out, "split": f1 != 1.0, "shares": totals[0] * f0, "shares_prev": totals[1] * f1,
+            "change": sum(r["shares"] for r in both) / was_held - 1 if was_held else None,          # of the managers with a report at both quarter ends
+            "gone": sorted((r for r in rows if r["status"] == "No report"), key=lambda r: -r["shares_prev"])}
+
+
+def sides(sym):
+    return C.cache(("holders_sides", sym), VIEW_TTL, lambda: _sides(sym))
+
+
+def _moved(rows, up):
+    """Rows of managers that bought (up) or sold, largest move first; a manager without a report on one side is not among them."""
+    return sorted((r for r in rows if r["change"] and (r["change"] > 0) == up and r["status"] != "Unchanged"), key=lambda r: -abs(r["change"]))
+
+
+def _moves_note(d):
+    n = Counter(r["status"] for r in d["rows"])
+    text = f"From {d['prev']} to {d['period']}: {n['Added']:,} managers added, {n['Trimmed']:,} trimmed, {n['New']:,} are new and {n['Sold out']:,} sold out."
+    if n["New filer"] or n["No report"]:
+        text += (f" {n['New filer']:,} holders reported no stock at all the quarter before and {n['No report']:,} report none now: no purchase or sale is read from that, "
+                 "it can be a report still to come or another company of the same group.")
+    return text + _gone_note(d)
+
+
+def _gone_note(d):
+    """Names a large holder without a report now, when it alone moves the total by a quarter of a percent or more."""
+    big = [r for r in d["gone"] if d["shares_prev"] and r["shares_prev"] / d["shares_prev"] >= 0.0025]
+    if not big:
+        return ""
+    return f" {big[0]['holder']} held {big[0]['shares_prev'] / 1e6:,.1f} mn shares on {d['prev']} and lists no position at all on {d['period']}: this is not counted as a sale."
+
+
+def _sym(symbol):
+    sym = (C._syms(symbol, 1) or [""])[0]
+    if not sym:
+        raise _bad("Enter a ticker (U.S. listing).")
+    C.us_only(sym, "Form 13F")
+    return sym
+
+
+def top_holders(symbol="AAPL", show="largest", **_):
+    """Managers holding a stock at the latest quarter end against the quarter before: the largest, or those that bought, sold, came in or left."""
+    show = str(show or "largest").strip().lower()
+    if show not in SHOWS:
+        raise _bad(f"Choose what to show: {', '.join(SHOWS)}.")
+    sym = _sym(symbol)
+    d = sides(sym)
+    rows = d["rows"]
+    if show == "largest":
+        rows = [r for r in rows if r["shares"] > 0]
+    elif show in ("bought", "sold"):
+        rows = _moved(rows, show == "bought")
+    else:
+        rows = [r for r in rows if r["status"] == ("New" if show == "new" else "Sold out")]
+        rows.sort(key=lambda r: -abs(r["change"] or 0))
+    notes = [_moves_note(d)]
+    if len(rows) > HOLDERS_SHOWN:
+        notes.append(f"The {HOLDERS_SHOWN} largest of {len(rows):,}.")
+    if d["split"]:
+        notes.append("Share counts are restated for stock splits since.")
+    if d["outstanding"] is None:
+        notes.append("The percent of shares is blank: Yahoo Finance gives no count of shares outstanding.")
+    out = {"results": [dict(r) for r in rows[:HOLDERS_SHOWN]], "as_of": d["period"], "previous": d["prev"], "currency": "USD",
+           "sources": [SRC_SETS, SRC_MAP, SRC_SPLITS, C.src("Yahoo Finance", "shares outstanding", f"https://finance.yahoo.com/quote/{sym}/key-statistics/")], "notes": notes,
+           "convention": f"Shares at the quarter end {d['period']} as each manager reports them on Form 13F, up to 45 days later: not today's position. {OVERLAP}. "
+                         "% of shares = shares / shares outstanding now. Value = shares x the managers' median price at the quarter end"}
+    return out
+
+
+def holder_moves(symbol="AAPL", **_):
+    """The managers that bought and sold most of a stock in the latest quarter, as bars."""
+    sym = _sym(symbol)
+    d = sides(sym)
+    up, down = _moved(d["rows"], True)[:MOVES_SHOWN], _moved(d["rows"], False)[:MOVES_SHOWN]
+    rows = [*up, *down[::-1]]
+    if not rows:
+        raise C.CompositeError(f"No manager changed its position in {sym} between {d['prev']} and {d['period']}.", kind="not_covered")
+
+    def short(name):
+        name = re.sub(r"(?i)[,.]?\s+(l\.?l\.?c|inc|l\.?p|l\.?l\.?p|ltd|corp|co|plc)\.?(?=$|\s|/)", "", name).strip(" ,./")
+        return name if len(name) <= 30 else name[:29].rstrip() + "…"
+    unit, by = ("mn", 1e6) if max(abs(r["change"]) for r in rows) >= 1e6 else ("thousand", 1e3)
+    seen = Counter(short(r["holder"]) for r in rows)
+    label = [short(r["holder"]) + (f" ({int(r['cik'])})" if seen[short(r["holder"])] > 1 else "") for r in rows]
+    layout = C._layout(False, margin={"l": 8, "r": 16, "t": 10, "b": 40})
+    layout["yaxis"].update(autorange="reversed", type="category", showgrid=False, automargin=True)
+    layout["xaxis"].update(title={"text": f"change in {unit} shares, {d['prev']} to {d['period']}"}, showgrid=True, gridcolor=C.INK["grid"], zeroline=True, zerolinecolor=C.INK["axis"], separatethousands=True)
+    layout["hovermode"] = "closest"
+    res = {"data": [{"type": "bar", "orientation": "h", "y": label, "x": [r["change"] / by for r in rows], "marker": {"color": [C.UP if r["change"] > 0 else C.DOWN for r in rows]},
+                     "customdata": [[r["holder"], r["status"], r["shares"]] for r in rows],
+                     "hovertemplate": "%{customdata[0]}<br>%{customdata[1]}: %{x:+,.2f} " + unit + " shares<br>now %{customdata[2]:,.0f}<extra></extra>"}],
+           "layout": layout, "results": [dict(r) for r in rows], "as_of": d["period"], "currency": "USD", "sources": [SRC_SETS, SRC_MAP, SRC_SPLITS],
+           "notes": [_moves_note(d)],
+           "convention": f"Change in reported shares between two quarter ends (Form 13F, up to 45 days late), restated for splits: not the dates of the trades. {OVERLAP}"}
     return res

@@ -13,6 +13,9 @@ Manager 2 files in thousands of dollars: 100,000 = 100 mn. Manager 3 files notic
 Data sets, AAA: 30 September: M1 100 sh + 50 sh (two lines) at 10, M2 200 at 10 with the CUSIP in small letters, M3 300 at 10 in thousands; M4 has a wrong
 share count (4 mn at 0.0005): left out of the shares, counted as a holder. Shares 650, 4 managers, 6,500 USD; calls 40, puts 10.
 30 June: M1 400 at 12, before a 2-for-1 split on 15 July: 800 shares at 6, 1 manager.
+The holders of AAA, September against June in shares of today (one manager in June, 400 sh -> 800), 1,000 shares outstanding, 10 USD a share:
+  M1 150 of 800: Trimmed, -650, -81.25%; M2 200, M3 300: no report at all in June, New filer, no change; M4 (4 mn at 0.0005) is not a line at the market price.
+  With SEP2 / JUN2: M2 New (it reported other stock in June), M9 Sold out (60 -> 120 sh; reports other stock now), M6 filed a report without a line now: No report.
 Manager 4: a spin-off (SPN, listed by Yahoo as a split of 1.437) with 1,000 -> 1,050 shares is a purchase of 5%; a 3-for-2 split (THR) with 1,000 -> 1,500 shares
 at 70.6667 is no purchase. Its amendment "adds" the same two lines and a third: 21,000 + 106,000 + 1,000 = 128,000 USD, not 255,000.
 Manager 5 reports in thousands, its one-line amendment too: 300 + 200 = 500 mn and so on.
@@ -108,7 +111,7 @@ def data_set(period, subs, info, head="ACCESSION_NUMBER\tINFOTABLE_SK\tNAMEOFISS
     """subs: (accession, filed, form, cik, period or None[, amendment type]); info: (accession, cusip, value, shares[, type, put/call])."""
     return zipped(**{
         "SUBMISSION.tsv": "ACCESSION_NUMBER\tFILING_DATE\tSUBMISSIONTYPE\tCIK\tPERIODOFREPORT\n" + "".join(f"{a}\t{d}\t{f}\t{c}\t{p or period}\n" for a, d, f, c, p, *_ in subs),
-        "COVERPAGE.tsv": "ACCESSION_NUMBER\tREPORTCALENDARORQUARTER\tISAMENDMENT\tAMENDMENTNO\tAMENDMENTTYPE\n" + "".join(f"{s[0]}\t{period}\t\t\t{s[5] if len(s) > 5 else ''}\n" for s in subs),
+        "COVERPAGE.tsv": "ACCESSION_NUMBER\tREPORTCALENDARORQUARTER\tISAMENDMENT\tAMENDMENTNO\tAMENDMENTTYPE\tFILINGMANAGER_NAME\n" + "".join(f"{s[0]}\t{period}\t\t\t{s[5] if len(s) > 5 else ''}\tMANAGER {s[3]}\n" for s in subs),
         "INFOTABLE.tsv": head + "\n" + "".join(f"{a}\t1\tX\tCOM\t{c}\t\t{v}\t{n}\t{(k or ['SH'])[0]}\t{k[1] if len(k) > 1 else ''}\tSOLE\t\n" for a, c, v, n, *k in info)})
 
 
@@ -125,6 +128,10 @@ SEP = data_set("30-SEP-2026", [("a1", "12-NOV-2026", "13F-HR", "1", None), ("a2"
                 ("c1", "00000R100", 700, 70), ("c1", "00000Q100", 50, 5), ("c2", "00000R100", 700, 70), ("c2", "00000Q100", 50, 5), ("c2", "00000Y999", 10, 1)])
 JUN = data_set("30-JUN-2026", [("b1", "12-AUG-2026", "13F-HR", "1", None)], [("b1", AAA, 4800, 400), ("b1", "00000C101", 900, 100), ("b1", "00000S200", 200, 20), ("b1", "00000S100", 200, 10),
                                                                                                 ("b1", SPN, 3100, 100), ("b1", "00000H100", 21_000, 100)])
+SEP2 = data_set("30-SEP-2026", [(f"a{i}", "12-NOV-2026", "13F-HR", str(i), None) for i in (1, 2, 5, 6, 9)],
+                [("a1", AAA, 1500, 150), ("a2", AAA, 2000, 200), ("a5", AAA, 1000, 100), ("a9", "00000Y999", 100, 10)])
+JUN2 = data_set("30-JUN-2026", [(f"b{i}", "12-AUG-2026", "13F-HR", str(i), None) for i in (1, 2, 6, 9)],
+                [("b1", AAA, 600, 50), ("b2", "00000Y999", 100, 10), ("b6", AAA, 480, 40), ("b9", AAA, 720, 60)])
 SETS = {"01sep2026-30nov2026": SEP, "01jun2026-31aug2026": JUN}
 SET_PAGE = "".join(f'<a href="/files/structureddata/data/form-13f-data-sets/{n}_form13f.zip">x</a>' for n in reversed(list(SETS))) + (
     '<a href="https://evil.example/files/data/form-13f-data-sets/01dec2026-28feb2027_form13f.zip">x</a><a href="/files/data/form-13f-data-sets/2019q1_form13f.zip">x</a>')
@@ -168,7 +175,7 @@ def reset():
     C._backoff.clear()
     C._neg.clear()
     HTTP.reset_outbound()
-    for pat in ("sec13f*", "sec_13f*", "sec_cusip*", "sec_submissions*"):
+    for pat in ("sec13fh*", "sec13f*", "sec_13f*", "sec_cusip*", "sec_submissions*"):
         for f in C.CACHE_DIR.glob(pat):
             f.unlink()
 
@@ -329,6 +336,36 @@ def test_stock():
     refused("holders_13f", {"symbol": "SAP.DE"}, "not_covered")
 
 
+def test_holders():
+    """Each manager's own shares at the last two quarter ends."""
+    reset()
+    with sec():
+        out = C.dispatch("top_holders", {"symbol": "AAA"})
+    check_as_of("top_holders", out, "2026-09-30", "newest quarter")
+    rows = {r["holder"]: r for r in out["results"]}
+    one = rows["MANAGER 1"]
+    check([r["holder"] for r in out["results"]][:3] == ["MANAGER 3", "MANAGER 2", "MANAGER 1"], f"largest first ({list(rows)})")
+    check((one["shares"], one["shares_prev"], one["change"], one["status"]) == (150, 800, -650, "Trimmed") and near(one["change_pct"], -0.8125), f"June in shares of after the split ({one})")
+    check(near(one["pct_out"], 0.15) and near(one["value_mn"], 0.0015) and one["cik"].lstrip("0") == "1", f"150 of 1,000 shares, 1,500 USD ({one})")
+    check(all(rows[m]["status"] == "New filer" and rows[m]["change"] is None and rows[m]["shares_prev"] is None for m in ("MANAGER 2", "MANAGER 3")), "no report in June: no purchase is read from it")
+    reset()
+    with sec(sets={"01sep2026-30nov2026": SEP2, "01jun2026-31aug2026": JUN2}):
+        rows = {r["holder"]: r for show in ("largest", "sold", "out") for r in C.dispatch("top_holders", {"symbol": "AAA", "show": show})["results"]}
+        moves = C.dispatch("holder_moves", {"symbol": "AAA"})
+        was = C.dispatch("holders_13f", {"symbol": "AAA"})
+        shown = {k: [r["holder"] for r in C.dispatch("top_holders", {"symbol": "AAA", "show": k})["results"]] for k in ("bought", "sold", "new", "out")}
+    check(rows["MANAGER 1"]["change"] == 50 and rows["MANAGER 1"]["status"] == "Added", f"150 against 50 before a 2-for-1 split ({rows['MANAGER 1']})")
+    check(shown == {"bought": ["MANAGER 2", "MANAGER 1"], "sold": ["MANAGER 9"], "new": ["MANAGER 2"], "out": ["MANAGER 9"]}, f"each list ({shown})")
+    check(rows["MANAGER 9"]["shares"] == 0 and rows["MANAGER 9"]["change"] == -120, "it reports other stock now: sold out")
+    check("MANAGER 6" not in {r["holder"] for r in moves["results"]} and any("MANAGER 6 held 0.0 mn shares on 2026-06-30 and lists no position" in n for n in moves["notes"]), f"an empty report is no sale ({moves['notes']})")
+    check([r["change"] for r in moves["results"]] == [200, 50, -120] and list(moves["data"][0]["x"]) == [0.2, 0.05, -0.12], f"bars, in thousand shares ({moves['data'][0]['x']})")
+    check(any("latest bar is too low" in n for n in was["notes"]), "the count by quarter says so too")
+    d = H.sides("AAA")
+    check(near(d["change"], (150 + 200) / (100 + 120) - 1), f"the total moves by those with a report on both sides only ({d['change']})")
+    fails("top_holders", {"symbol": "AAA", "show": "x"}, "input", "Choose what to show")
+    refused("top_holders", {"symbol": "SAP.DE"}, "not_covered")
+
+
 def test_budget_and_damage():
     reset()
     left, C.time_left = C.time_left, lambda cap=None: 10.0
@@ -353,6 +390,7 @@ def test_budget_and_damage():
 
 
 if __name__ == "__main__":
+    H._outstanding = lambda sym: 1000.0
     H.valuation._splits = lambda sym, ttl=0: SPLITS.get(sym, [])
     today, C._today = C._today, lambda: H.dt.date(2026, 12, 22)
     reset()
@@ -362,5 +400,6 @@ if __name__ == "__main__":
         test_amendments_and_splits()
         test_stock()
     test_no_tickers()
+    test_holders()
     test_budget_and_damage()
     done("test_13f")
