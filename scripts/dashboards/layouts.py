@@ -77,10 +77,11 @@ def X(name, w=None, h=None, title=None, groups=None, cols=None, **params):
     return W("x:" + name, w, h, params=params, title=title, groups=groups, cols=cols)
 
 
-def NEWS(w=None, h=None, title=None, groups=None, compact=None, **params):
+def NEWS(w=None, h=None, title=None, groups=None, compact=None, prefs=None, **params):
     """Ranked or monitor headlines (terminal/news.py): subject="symbol" follows the dashboard ticker, "country" its country,
-    "market" the whole market; mode="monitor" lists newest first (the situation room)."""
-    return W("x:news", w, h, params=params, title=title, groups=groups, compact=compact)
+    "market" the whole market; mode="monitor" lists newest first (the situation room), "themes" sorts the day under rates, macro, companies...
+    prefs: how the card opens (static/news.js), {"list": True} on the reader's own list."""
+    return dict(W("x:news", w, h, params=params, title=title, groups=groups, compact=compact), news=prefs)
 
 
 def OVB(preset, h):
@@ -759,16 +760,16 @@ DASHBOARDS = [
 
     # ============================================================ NEWS & RESEARCH
     D("news", "News", "research", "Market, economy and company news; regional exchange feeds.", [
-        # the situation room: every curated feed newest first (duplicates folded), official releases beside it; then the ranked view
-        T("Markets", rows=[[NEWS(26, 30, subject="market", mode="monitor", title="Market monitor (newest first)", groups=[]),
-                            NEWS(14, 30, subject="market", mode="monitor", feeds="official", title="Official releases (central banks, statistics, regulators)", groups=[])],
-                           [NEWS(20, 22, subject="market", title="Top market news (most material first)", groups=[]),
-                            NEWS(20, 22, subject="market", mode="monitor", feeds="wires", title="Wires & financial press (newest first)", groups=[])]]),
-        # company news follows the Symbol at the top (ranked: issuer filings, press, home-market press), the regional feeds below
-        # (not linked to the Symbol); world news needs a paid FMP plan (last). Layout review 1.4: one tab instead of two thin ones
-        T("Company & Regional", rows=[[NEWS(24, 24, subject="symbol", title="Company news"), LIB("Raw news feeds (unfiltered)", ["news/company", "news/rss", "yfinance/news"], 16, 24, first="news/company")],
-                                      [NEWS(20, 26, subject="market", mode="monitor", feeds="ea", title="Regional news monitor", groups=[]),
-                                       W("nasdaq/nordic/news", 20, 26, groups=[])]],
+        # the morning screen: what matters now by theme beside the reader's own list; then everything newest first, and the official releases
+        T("Markets", rows=[[NEWS(26, 36, subject="market", mode="themes", title="Today by theme", groups=[], compact=True),
+                            NEWS(14, 36, subject="market", title="News on my list", groups=[], compact=True, prefs={"list": True})],
+                           [NEWS(26, 20, subject="market", mode="monitor", title="Market monitor (newest first)", groups=[], compact=True),
+                            NEWS(14, 20, subject="market", mode="monitor", feeds="official", title="Official releases (central banks, statistics, regulators)", groups=[], compact=True)]]),
+        # one company: its price with the days that had news, those days in figures, and the stories of the day picked in either
+        T("Company", rows=[[X("news_price", 24, 17, title="Price and the days with news"), NEWS(16, 17, subject="symbol", title="Company news", compact=True)],
+                                      [X("news_days", 24, 20, title="Days: move, filings and stories"), LIB("Raw news feeds (unfiltered)", ["news/company", "news/rss", "yfinance/news"], 16, 20, first="news/company")]]),
+        # the regional feeds (not linked to the Symbol); world news needs a paid FMP plan (last)
+        T("Regions", rows=[[NEWS(20, 26, subject="market", mode="monitor", feeds="ea", title="Regional news monitor", groups=[]), W("nasdaq/nordic/news", 20, 26, groups=[])]],
           auto=["news/world"]),
     ], groups=[dict(SYMBOL, value="AAPL")], more=["news/*"]),
     # SEC filings, plus the SEC's enforcement and adviser data (folded in from the former SEC & Regulation dashboard)

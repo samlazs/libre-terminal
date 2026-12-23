@@ -2016,7 +2016,7 @@
     add("OMON OPT", "d:options", "chain", "Symbol", "Option chain", "Options › Chain");
     add("OVME VOL GEX", "d:options", "volatility", "Symbol", "Options volatility & GEX", "Options › Volatility");
     add("G GP CHART", "d:markets", "chart", "Symbol", "Compare chart", "Markets Summary › Chart");
-    add("CN NEWS", "d:news", "company-regional", "Symbol", "Company news", "News › Company & Regional");
+    add("CN NEWS", "d:news", "company", "Symbol", "Company news", "News › Company");
     add("BND DDIS TRACE DEBT", "d:credit", "bond-lookup-trace", "Issuer", "Corporate bonds (TRACE)", "Credit › Bond Lookup");
     add("ETF HOLD", "d:etfs", "etf-profile", "Symbol", "ETF profile & holdings", "ETFs › Profile");
     add("BANK UBPR", "d:banking", "bank-lookup", "Bank", "Bank peer ratios (UBPR)", "Money & Banking › Bank Lookup");

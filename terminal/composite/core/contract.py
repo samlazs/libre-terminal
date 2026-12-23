@@ -488,7 +488,7 @@ def _newest(values) -> str | None:
     for v in values:
         if is_iso(v):
             v = v.strip()
-            if best is None or v[:10] > best[:10] or (v[:10] == best[:10] and len(v) > len(best)):
+            if best is None or (v[:10], len(v), v) > (best[:10], len(best), best):
                 best = v
     return best
 

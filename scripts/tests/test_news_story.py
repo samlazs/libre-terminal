@@ -86,7 +86,7 @@ check(out["results"] == [] and "No market news" in out["empty"], "nothing found 
 
 # ---- moves: percent, basis points for a yield, and the date when a session is missing
 hist = C.PriceHistory({"AAPL": [("2026-12-21", 100.0), ("2026-12-23", 103.0)], "^TNX": [("2026-12-22", 5.01), ("2026-12-23", 5.024)], "ZZZZ": []})
-with patch.object(C, "history", return_value=hist):
+with patch.object(C, "history", return_value=hist), patch.object(C, "fetch", side_effect=C.CompositeError("down")):
     out = T.moves("AAPL,^TNX,ZZZZ")["results"]
     check([(m["symbol"], round(m["chg_pct"] or 0, 4), m["chg_bp"], m["since"]) for m in out] == [("AAPL", 0.03, None, "2026-12-21"), ("^TNX", 0, 1.4, None)], f"moves: {out}")
 check("moves" not in C.ROUTES, "a private list's moves are asked by POST only: no address carries the symbols")

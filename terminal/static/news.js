@@ -91,7 +91,7 @@
   }
   /** The company's news page on the day a story came out: the server turns its time into a trading day. */
   function openDay(symbol, row) {
-    T.jumpTo({ dash: "d:news", tab: "company-regional", group: "Symbol", value: symbol });
+    T.jumpTo({ dash: "d:news", tab: "company", group: "Symbol", value: symbol });
     var at = !row ? "" : row.time_known === false ? String(row.day || row.date || "").slice(0, 10) : String(row.first_seen || row.date || "");
     if (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$/.test(at)) pickDay(symbol + "@" + at);
   }
@@ -110,7 +110,7 @@
     var company = "", place = host.place || null;       // a company picked while a private list is on stays in this page
     if (place) { fresh = !!place.fresh; company = place.company || ""; (place.open || []).forEach(function (k) { open.add(k); }); drawn = Math.max(PAGE, place.drawn || 0); }
 
-    function save() { cfg = clean(cfg); host.pref("news", Object.keys(cfg).length ? clean(cfg) : undefined); }
+    function save() { cfg = clean(cfg); host.pref("news", Object.keys(cfg).length || (item._vbase && item._vbase.news) ? clean(cfg) : undefined); }
     function set(key, value) {
       if (value === "" || value == null || (Array.isArray(value) && !value.length) || value === false) delete cfg[key]; else cfg[key] = value;
       save(); drawn = PAGE;
@@ -369,10 +369,10 @@
         el("span", null, "Same day, not a cause."), el("button", { class: "btn", type: "button", onclick: function () { pickDay(""); } }, "Latest news")]);
     }
     function lines(into, list_, matches) { list_.forEach(function (r) { into.appendChild(story(r, matches.get(r))); }); }
-    function sections(into, matches) {
+    function sections(into, matches, most) {
       var height = into.clientHeight || 700, cols = into.clientWidth > 1040 ? 2 : 1, live = meta.sections.filter(function (s) { return shown.some(function (r) { return r.section === s.key; }); });
       // as many lines a theme as the card has room for: about 27 px a line and 30 px a heading
-      var fit = Math.max(3, Math.min(12, Math.floor((height * cols / Math.max(1, live.length) - 34) / 31)));
+      var fit = most || Math.max(3, Math.min(12, Math.floor((height * cols / Math.max(1, live.length) - 34) / 27)));
       var flow = el("div", { class: "news-sections" });
       live.forEach(function (s) {
         var mine = shown.filter(function (r) { return r.section === s.key; }), key = "section:" + s.key, all = open.has(key) || live.length < 3;
@@ -386,7 +386,9 @@
           all ? "Fewer" : (mine.length - fit) + " more on " + s.name));
         flow.appendChild(sec);
       });
+      into.textContent = "";
       into.appendChild(flow);
+      if (fit > 3 && !open.size && into.scrollHeight > into.clientHeight + 4) sections(into, matches, fit - 1);        // long headlines take two lines: one story less each, until all themes show
     }
     function paint() {
       paintBar();
@@ -425,6 +427,8 @@
     function fillMoves() {
       movesFor(watched(), function () {
         if (!root || !root.isConnected) return;
+        var old = root.querySelector(".news-strip");
+        if (old) old.replaceWith(strip());               // the largest move first, now that the moves are known
         Array.prototype.forEach.call(root.querySelectorAll(".news-mv"), function (n) { if (!n.textContent) n.replaceWith(moveNode(n.dataset.sym)); });
       });
     }

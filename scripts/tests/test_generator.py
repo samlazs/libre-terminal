@@ -326,7 +326,7 @@ else:
     def _wids(t):
         return [it["widgetId"] for it in (t or {}).get("items", [])]
 
-    check(sum(len(d["tabs"]) for d in dashes) == 114, f"114 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
+    check(sum(len(d["tabs"]) for d in dashes) == 115, f"115 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
     _own = _tab("d:eq-company", "ownership-insiders")["items"]
     _ow = [it["widgetId"] for it in _own]
     check([it["uid"] for it in _own] == [f"ownership-insiders-{i}" for i in range(len(_own))]
@@ -391,8 +391,12 @@ else:
     check(_wids(_tab("d:eq-nordic", "market"))[-2:] == ["nasdaq_nordic_holidays_nasdaq_obb", "nasdaq_nordic_trading_hours_nasdaq_obb"],
           "Nordics > Market ends with holidays and trading hours")
     check(_wids(_tab("d:factors", "live"))[-2:] == ["x_correlation", "x_risk_stats"], "Factors > Live ends with correlation and risk")
-    check({"nasdaq_nordic_news_nasdaq_obb", "x_news", "news_company_yfinance_obb"} <= set(_wids(_tab("d:news", "company-regional"))),
-          "News > Company & Regional holds company news, raw feeds and the regional feeds")
+    check([it["widgetId"] for it in _tab("d:news", "company")["items"]] == ["x_news_price", "x_news", "x_news_days", "news_company_yfinance_obb"],
+          "News > Company: the price, the company's news, its days and the raw feeds")
+    check({"nasdaq_nordic_news_nasdaq_obb", "x_news"} <= set(_wids(_tab("d:news", "regions"))), "News > Regions holds the regional feeds")
+    _nm = _tab("d:news", "markets")["items"]
+    check([(it["params"].get("mode"), it.get("news")) for it in _nm] == [("themes", None), (None, {"list": True}), ("monitor", None), ("monitor", None)],
+          "News > Markets opens by theme beside the reader's own list, then newest first and the official releases")
     _dc = [it["params"].get("preset") for it in _tab("d:govfin", "debt-cash")["items"]]
     check("trade_uncertainty" not in _dc and "ustreasury_bulletin_us_treasury_obb" in _wids(_tab("d:govfin", "debt-cash")),
           "Government Finance > Debt & Cash: trade policy uncertainty left to Trade & Shipping")
@@ -436,11 +440,11 @@ check(_tids("eq-company") == ["overview", "price-peers", "financials", "growth-r
                               "dividends-events", "options", "filings-sec-data"], f"Company tabs in analyst order, Segments merged ({_tids('eq-company')})")
 check(_tids("eq-screen") == ["screener-movers", "sectors-industries", "themes", "lookup-reference"], f"Screeners & Movers: Screener & Movers first ({_tids('eq-screen')})")
 check(_tids("eq-nordic") == ["market", "company", "rates-derivatives"], f"Nordics: Reference merged into Market ({_tids('eq-nordic')})")
-check(_tids("news") == ["markets", "company-regional"], f"News: Company & Regional ({_tids('news')})")
+check(_tids("news") == ["markets", "company", "regions"], f"News: the morning, a company, the regions ({_tids('news')})")
 check(_tids("factors") == ["live", "fama-french"], f"Factors & Styles: Correlation & Risk merged into Live ({_tids('factors')})")
 check(_tids("govfin") == ["debt-cash", "auctions", "fed-holdings-primary-dealers"], f"Government Finance: Fed Holdings & Primary Dealers ({_tids('govfin')})")
 _ren_new = {"eq-company": {"segments-kpis": "financials"}, "eq-screen": {"screener": "screener-movers", "movers": "screener-movers"},
-            "eq-nordic": {"reference": "market"}, "news": {"company-world": "company-regional", "regional": "company-regional"},
+            "eq-nordic": {"reference": "market"}, "news": {"company-world": "company", "company-regional": "company", "regional": "regions"},
             "factors": {"correlation-risk": "live"}, "govfin": {"fed-balance-sheet-dealers": "fed-holdings-primary-dealers"}}
 for _did, _m in _ren_new.items():
     for _old, _new in _m.items():
@@ -449,7 +453,7 @@ for _did, _m in _ren_new.items():
 for _did, _m in bd.RENAMED_TABS.items():
     check(not set(_m) & set(_m.values()), f"{_did}: a renamed-tab target is never itself an old id ({sorted(set(_m) & set(_m.values()))})")
     check(not set(_m) & set(_tids(_did)), f"{_did}: no built tab reuses an old renamed id ({sorted(set(_m) & set(_tids(_did)))})")
-check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 113, f"113 tab definitions after the layout review merges ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
+check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 114, f"114 tab definitions after the layout review merges ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
 _gov, _spd = _spec["govfin"]["desc"], _spec["spending"]["desc"]
 check("Federal Spending" in _gov and "Government Finance" in _spd, "Government Finance and Federal Spending descriptions point to each other")
 for _ep, _t in (("index/available", "Available indices"), ("nasdaq/markets/status", "Market status and trading hours"), ("sec/schema_files", "SEC XBRL schema files"),

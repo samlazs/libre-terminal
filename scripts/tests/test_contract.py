@@ -16,6 +16,7 @@ from composite.core import contract as K  # noqa: E402
 # ---- unit: as_of derivation (hand-picked newest dates)
 check(K.derive_as_of({"as_of": "2026-01-06"}) == "2026-01-06", "own as_of wins")
 check(K.derive_as_of({"results": [{"date": "2026-01-02"}, {"date": "2026-01-06"}, {"date": "2025-12-31"}]}) == "2026-01-06", "newest row date")
+check(K.derive_as_of({"results": [{"date": "2026-01-06T10:39:00Z"}, {"date": "2026-01-06T17:54:00Z"}, {"date": "2026-01-06"}]}) == "2026-01-06T17:54:00Z", "newest time within a day, whatever the order of the rows")
 check(K.derive_as_of({"rows": [{"as_of": "2026-01-02"}, {"period": "2026-03"}]}) == "2026-03", "month periods count")
 check(K.derive_as_of({"data": [{"x": ["2025-01-02", "2026-02-03"], "y": [1, 2]}]}) == "2026-02-03", "plotly trace x values")
 check(K.derive_as_of({"figure": {"data": [{"x": ["2026-02-03T15:30:00Z"]}]}}) == "2026-02-03T15:30:00Z", "datetime x values in a figure")

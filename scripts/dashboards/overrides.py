@@ -118,7 +118,7 @@ RENAMED_TABS = {
     "spending": {"spending": "spending-awards", "recipients": "spending-awards"},
     "filings": {"search": "search-read", "read": "search-read"},
     "factors": {"rotation": "live", "correlation-risk": "live"},
-    "news": {"company-world": "company-regional", "regional": "company-regional"},
+    "news": {"company-world": "company", "company-regional": "company", "regional": "regions"},
 }
 
 # Lists that must open in their own order (whatever order the provider sends)

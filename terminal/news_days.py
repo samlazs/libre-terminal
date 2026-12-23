@@ -9,6 +9,7 @@ the same day, which is all these cards say; none of them names a cause.
 import bisect
 import datetime as dt
 import re
+import urllib.parse
 from zoneinfo import ZoneInfo
 
 import composite as C
@@ -145,8 +146,40 @@ def since(before, day):
     return before if any((a + dt.timedelta(days=i)).weekday() < 5 for i in range(1, (b - a).days)) else None
 
 
+def mended(closes):
+    """{symbol: [(day, close)]} with the session before the last one put back where Yahoo's daily prices miss it (some mornings they
+    do, for every U.S. and Canadian symbol). Its close is the previous close of the same symbol's quote; one request for the symbols with a gap."""
+    gaps = sorted(s for s, ser in closes.items() if len(ser) > 1 and since(ser[-2][0], ser[-1][0]) and not s.upper().endswith("=F"))[:60]
+    if not gaps:
+        return closes
+
+    def run():
+        got = {}
+        for i in range(0, len(gaps), 20):
+            got.update(C.fetch(f"https://query1.finance.yahoo.com/v8/finance/spark?symbols={urllib.parse.quote(','.join(gaps[i:i + 20]))}&range=1d&interval=1d", provider="yahoo_chart", parse="json", timeout=8))
+        return got
+    try:
+        quotes = C.cached(("news_prev_close", ",".join(gaps)), 300, run)
+    except C.CompositeError:
+        return closes                              # the change then says since when it counts
+    out = dict(closes)
+    for s in gaps:
+        ser, q = closes[s], quotes.get(s) or {}
+        prev, stamps = C.num(q.get("chartPreviousClose")), q.get("timestamp") or []
+        if not prev or not stamps or dt.datetime.fromtimestamp(stamps[-1], dt.timezone.utc).date().isoformat() != ser[-1][0]:
+            continue
+        if abs(prev / ser[-2][1] - 1) > 1e-5:      # the same close: a holiday, nothing is missing
+            day = dt.date.fromisoformat(ser[-1][0]) - dt.timedelta(days=1)
+            while day.weekday() > 4:
+                day -= dt.timedelta(days=1)
+            out[s] = [*ser[:-1], (day.isoformat(), prev), ser[-1]]
+    return out
+
+
 def _bars(sym):
-    return C._ohlc(sym, (dt.date.today() - dt.timedelta(days=150)).isoformat(), "1d")
+    bars = C._ohlc(sym, (dt.date.today() - dt.timedelta(days=150)).isoformat(), "1d")
+    whole = mended({sym: [(b[0], b[4]) for b in bars]})[sym]
+    return bars if len(whole) == len(bars) else [*bars[:-1], [whole[-2][0], None, None, None, whole[-2][1], None, None], bars[-1]]
 
 
 def _session(it, sessions):
@@ -163,8 +196,8 @@ def days(sym):
     index = {}
     if where:
         try:
-            ser = C.history([where[2]], dt.date.today() - dt.timedelta(days=150)).get(where[2]) or []
-            index = {b[0]: b[1] / a[1] - 1 for a, b in zip(ser, ser[1:], strict=False) if a[1]}
+            ser = mended({where[2]: C.history([where[2]], dt.date.today() - dt.timedelta(days=150)).get(where[2]) or []})[where[2]]
+            index = {(a[0], b[0]): b[1] / a[1] - 1 for a, b in zip(ser, ser[1:], strict=False) if a[1]}
         except C.CompositeError as e:
             C.partial_from(e, where[3])
     found, used = news.collect(subj, subj.feeds, queries=True)
@@ -185,7 +218,7 @@ def days(sym):
         vols = [x[5] for x in bars[max(0, i - USUAL):i] if x[5]]
         chg = moves[i - 1] if i else None
         usual = sum(before) / len(before) if len(before) >= USUAL // 2 else None
-        out.append({"day": b[0], "close": b[4], "chg_pct": chg, "index_pct": index.get(b[0]), "times_usual": round(abs(chg) / usual, 1) if usual and chg is not None else None,
+        out.append({"day": b[0], "close": b[4], "chg_pct": chg, "index_pct": index.get((bars[i - 1][0], b[0])) if i else None, "times_usual": round(abs(chg) / usual, 1) if usual and chg is not None else None,
                     "since": since(bars[i - 1][0], b[0]) if i else None,
                     "volume_ratio": round(b[5] / (sum(vols) / len(vols)), 2) if b[5] and len(vols) >= USUAL // 2 else None, **_beside(sym, b[0], stories, filings, b[0] > reach)})
     after = _beside(sym, NEXT, stories, filings, True)

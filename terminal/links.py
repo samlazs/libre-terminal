@@ -111,7 +111,7 @@ def links(symbol="AAPL", **_):
             partial = partial or failed
             if bank:
                 out.append({"key": "bank", "label": "Bank", "dash": "d:banking", "tab": "bank-lookup", "group": "Bank", "value": bank})
-        out.append({"key": "news", "label": "News", "dash": "d:news", "tab": "company-regional", "group": "Symbol", "value": sym})
+        out.append({"key": "news", "label": "News", "dash": "d:news", "tab": "company", "group": "Symbol", "value": sym})
         # Provider-specific route values can drop the exchange suffix. Keep the listing separate from issuer and bank lookups.
         identity = {"symbol": sym, "exchange": yprof.get("exchange"), "currency": yprof.get("currency")}
         return {"results": out, "name": name, "listing": identity, "sources": SOURCES, "_partial": partial}

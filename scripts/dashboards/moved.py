@@ -329,6 +329,17 @@ MOVED_UIDS = {
         },
     },
     "1.7.1": {
+        # News: a morning tab (by theme, my list, newest first, official), a company tab with its price and days, the regions on their own
+        "d:news": {
+            "markets-0": "markets-2",
+            "markets-1": "markets-3",
+            "markets-2": "markets-1",
+            "markets-3": None,              # the wires: a choice of the monitor's Feeds menu
+            "company-regional-0": "company-1",
+            "company-regional-1": "company-3",
+            "company-regional-2": "regions-0",
+            "company-regional-3": "regions-1",
+        },
         # Company: tabs laid out again for a 1440 px window
         "d:eq-company": {
             # price-peers: peer risk up beside the multiples; metrics, quote and profile in one row

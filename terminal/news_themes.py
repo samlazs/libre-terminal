@@ -100,11 +100,12 @@ def moves(symbols="", **_):
     syms = C._syms(symbols, 60)
     if not syms:
         raise C.CompositeError("No symbols given.", kind="input")
-    from news_days import since
+    from news_days import mended, since
     hist = C.history(syms, dt.date.today() - dt.timedelta(days=12))
+    whole = mended({s: hist.get(s) or [] for s in syms})
     rows = []
     for s in syms:
-        ser = hist.get(s) or []
+        ser = whole[s]
         if len(ser) < 2:
             continue
         last, prev = ser[-1][1], C._day_prev(ser, getattr(hist, "prev_close", {}).get(s))

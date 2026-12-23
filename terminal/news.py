@@ -1089,7 +1089,7 @@ def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", l
         hours = 48
     hours = max(1.0, min(hours, 24 * 14))
     try:
-        limit = int(limit) if limit not in ("", None) else (80 if mode == "monitor" else 20)
+        limit = int(limit) if limit not in ("", None) else ((200 if subj.market else 80) if mode == "monitor" else 20)    # the page filters what it was given
     except ValueError:
         limit = 20
     feed_ids = subj.feeds
