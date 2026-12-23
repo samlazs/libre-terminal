@@ -22,8 +22,8 @@ from composite.equity import ratios as R
 
 M = 1e6
 NAMES = {"rev": "RevenueFromContractWithCustomerExcludingAssessedTax", "revs": "Revenues", "op": "OperatingIncomeLoss", "da": "DepreciationDepletionAndAmortization", "rest": "OtherDepreciationAndAmortization",
-         "dep": "Depreciation", "amort": "AmortizationOfIntangibleAssets", "adj": "AdjustmentForAmortization", "pre": L.PRETAX[0], "int": "InterestExpense", "ocf": L.OCF, "ocfk": L.OCF_KEPT, "ocfs": L.OCF_SOLD,
-         "capex": "PaymentsToAcquirePropertyPlantAndEquipment", "util": "RegulatedAndUnregulatedOperatingRevenue", "ni": "NetIncomeLoss", "nis": L.NI_SOLD[0], "assets": "Assets", "cash": "CashAndCashEquivalentsAtCarryingValue", "debt": "DebtLongtermAndShorttermCombinedAmount",
+         "dep": "Depreciation", "amort": "AmortizationOfIntangibleAssets", "adj": "AdjustmentForAmortization", "pre": L.PRETAX[1], "gains": L.GAINS, "int": "InterestExpense", "ocf": L.OCF, "ocfk": L.OCF_KEPT, "ocfs": L.OCF_SOLD,
+         "capex": "PaymentsToAcquirePropertyPlantAndEquipment", "util": "RegulatedAndUnregulatedOperatingRevenue", "ni": "NetIncomeLoss", "nis": L.NI_SOLD[0], "assets": "Assets", "cash": "CashAndCashEquivalentsAtCarryingValue", "intx": "InterestExpenseNonoperating", "intd": "InterestExpenseDebt", "debt": "DebtLongtermAndShorttermCombinedAmount",
          "later": "LongTermDebtNoncurrent", "part": "LongTermDebtCurrent", "whole": "LongTermDebt", "short": "ShortTermBorrowings", "paper": "CommercialPaper", "due": "DebtCurrent", "leases": "FinanceLeaseLiability",
          "lease1": "FinanceLeaseLiabilityCurrent", "lease2": "FinanceLeaseLiabilityNoncurrent", "later_l": "LongTermDebtAndCapitalLeaseObligations", "part_l": "LongTermDebtAndCapitalLeaseObligationsCurrent",
          "whole_l": "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "bank": "ShortTermBankLoansAndNotesPayable", "held": "AssetsOfDisposalGroupIncludingDiscontinuedOperationCurrent"}
@@ -159,6 +159,19 @@ BAX = book(("10-K", "2024-02-08", "2023-01-01", "2023-12-31", dict(rev=14813, op
 check(BAX.held("2024-09-30") and not BAX.held("2023-12-31") and BAX.held_out("2024-09-30", 15000 * M) and not BAX.held_out("2024-09-30", 100000 * M), "Baxter, September 2024: kidney care, 2,892 of 26,676, is still on its balance sheet and out of revenue")
 st = type("S", (), {"filed": BAX, "ends": [], "provider": "sec"})()
 check(W.Restated.leaves.__doc__ is not None and st.filed.held("2024-09-30"), "so it was not spun off by then")
+
+# ---------------------------------------------------------------- interest: one line in every period
+MMM25 = book(("10-K", "2025-02-05", "2024-01-01", "2024-12-31", dict(rev=24575, op=4822, intd=472, intx=1191), None, {}),
+             ("10-Q", "2025-10-21", "2025-01-01", "2025-09-30", dict(rev=18815, op=3833, intd=340, intx=724), ("2024-01-01", "2024-09-30", dict(rev=18565, op=3737, intx=939)), {}))
+check(mn(MMM25.year("interest", "2024-12-31", 24575 * M)) == 1191 and mn(MMM25.year("interest", "2025-09-30", (24575 + 18815 - 18565) * M)) == 1191 + 724 - 939 and MMM25.interest_line()[0] == NAMES["intx"] and not MMM25.interest_line()[2],
+      "3M 2024: 4,822 / 1,191 of interest expense is 4.05x; the 472 on debt alone would make it 10.2x")
+LIN = book(("10-K", "2025-02-26", "2024-01-01", "2024-12-31", dict(rev=33005, op=8635, intd=555, intx=256), None, {}), ("10-K", "2026-02-25", "2025-01-01", "2025-12-31", dict(rev=33986, op=8923, intd=575, intx=255), None, {}),
+           ("10-Q", "2026-10-29", "2026-01-01", "2026-09-30", dict(rev=27474, op=7143, intx=194), ("2025-01-01", "2025-09-30", dict(rev=25222, op=6905, intx=191)), {}))
+check(mn(LIN.year("interest", "2025-12-31", 33986 * M)) == 255 and LIN.interest_line()[2], "Linde: its quarters give interest after interest earned only, so every period is on that and says so")
+
+# Berkshire states no operating income: 108,535 before tax in 2024 has 52,799 of gains on its shares
+BRK = book(("10-K", "2025-02-24", "2024-01-01", "2024-12-31", dict(revs=371433, pre=108535, gains=52799, int=5200), None, {}), ("10-K", "2026-03-02", "2025-01-01", "2025-12-31", dict(revs=371444, pre=92049, gains=39078, int=5069), None, {}))
+check(BRK.basis() == "ebit_core" and mn(BRK.year(BRK.basis(), "2024-12-31", 371433 * M)) == 60936 and BRK.basis() in W.EBIT, "108,535 - 52,799 + 5,200 = 60,936, 16.4% of revenue")
 
 # ---------------------------------------------------------------- the debt lines of one balance sheet
 for name, lines, want in (

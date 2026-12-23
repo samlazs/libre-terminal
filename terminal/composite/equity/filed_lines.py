@@ -52,12 +52,13 @@ OCF, OCF_KEPT, OCF_SOLD = "NetCashProvidedByUsedInOperatingActivities", "NetCash
 PRETAX = ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments")
 PRETAX_PARTS = ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesDomestic", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesForeign")
 INTEREST = ("InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt", "InterestAndDebtExpense", "InterestExpenseOperating")
+GAINS = "GainLossOnInvestments"
 NET_INTEREST = "InterestIncomeExpenseNonoperatingNet"   # income is positive
 COST = "CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization"
 AVERAGE = ("WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic")
 NI_SOLD = ("IncomeLossFromDiscontinuedOperationsNetOfTaxAttributableToReportingEntity", "IncomeLossFromDiscontinuedOperationsNetOfTax")
 FLOWS = {*REVENUE, *DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION, *DA_SOLD, *CAPEX, OCF, OCF_KEPT, OCF_SOLD, *PRETAX, *PRETAX_PARTS, *INTEREST, *NI_SOLD, "NetIncomeLoss", "ProfitLoss", "OperatingIncomeLoss",
-         "NetIncomeLossAvailableToCommonStockholdersBasic", NET_INTEREST, COST, *AVERAGE}
+         "NetIncomeLossAvailableToCommonStockholdersBasic", NET_INTEREST, GAINS, COST, *AVERAGE}
 
 # the debt lines of a balance sheet. Each group: the first line a filing gives
 DUE_LONG = ("LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "NotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent", "ConvertibleDebtCurrent", "SecuredDebtCurrent",
@@ -156,7 +157,7 @@ def load(sym):
             for tag, got in part["rows"].items():
                 out["rows"].setdefault(tag, []).extend(got)
         return out
-    got = C.cached_disk(C.disk_name("filedlines4_", sym), TTL, run)
+    got = C.cached_disk(C.disk_name("filedlines5_", sym), TTL, run)
     return Filed(got) if got.get("filings") else None
 
 
@@ -246,10 +247,17 @@ class Report:
 
     def interest(self, span):
         """Interest expense, before interest earned."""
-        v = self.flow(span, *INTEREST)
+        tag, other, _net = self.book.interest_line() if self.book else (None, INTEREST, False)
+        v = self.flow(span, tag) if tag else None
+        v = self.flow(span, *other) if v is None else v
         if v is None and self.book and not self.flows.get(NET_INTEREST) and self.book.named("interest", self):
             v = self.book.earned(self).get("interest", {}).get(span)
         return None if v is None else abs(v)
+
+    def ebit_core(self, span):
+        """ebit() without gains and losses on investments, for a company that gives them a line of their own: Berkshire's profit moves with the prices of its shares."""
+        gains = self.flow(span, GAINS)
+        return None if gains is None else add(self.ebit(span), -gains)
 
     def ebit_net(self, span):
         """Profit before tax and net interest, for a company that gives no interest expense but what is left of it after interest earned."""
@@ -290,7 +298,7 @@ class Report:
             return self.flow(span, OCF, OCF_KEPT)
         if name == "ni_kept":
             return self.ni_kept(span)
-        if name in ("interest", "ebit_net", "cost"):
+        if name in ("interest", "ebit_core", "ebit_net", "cost"):
             return getattr(self, name)(span)
         if name == "fcf":
             return None if None in (got := (self.ocf(span, raw), self.capex(span))) else got[0] - got[1]
@@ -494,7 +502,7 @@ class Filed:
                 else:
                     r.stocks.setdefault(tag, {})[end] = v
         self.at, self._named, self._worn, self._earned = {}, {}, {}, {}         # the page of a statement in the last filing; own_name() and named(); worn(); earned()
-        self._basis = self._top = None
+        self._basis = self._top = self._interest = None
         self._made = {}                 # versions() worked out already
         self.own = {}                   # {period end: the first filing for the period that ends on it}
         for r in sorted(self.reports.values(), key=lambda r: (r.filed, r.accn)):
@@ -838,12 +846,23 @@ class Filed:
 
     def basis(self):
         """The profit that stands for operating income in every period of the company: the one it states, or for a company that states none profit before tax + interest
-        expense ("ebit"), or before net interest ("ebit_net"). Told by its filings of the last years."""
+        expense ("ebit"), without gains on investments where they have a line ("ebit_core"), or before net interest ("ebit_net"). Told by its filings of the last years."""
         if self._basis is None:
             spans = [(r, s) for e, r in sorted(self.own.items(), reverse=True)[:16] if (s := self._to_date(r, e))]
-            have = {k: sum(r.line(k, s) is not None for r, s in spans) for k in ("operating_income", "ebit", "ebit_net")}
+            have = {k: sum(r.line(k, s) is not None for r, s in spans) for k in ("operating_income", "ebit_core", "ebit", "ebit_net")}
             self._basis = "operating_income" if have["operating_income"] >= 0.6 * len(spans) else max(have, key=have.get)
         return self._basis
+
+    def interest_line(self):
+        """(name of the interest expense most filings of the last years give, the names that may stand in for it in one that does not, is it after interest earned?). A filing
+        can hold several: 3M's 1,191 of interest expense and the 472 of it on debt, Linde's 256 after interest earned and 555 before."""
+        if self._interest is None:
+            seen = [of for e, r in sorted(self.own.items(), reverse=True)[:24] if (s := self._to_date(r, e)) and (of := {t: v for t in INTEREST if (v := r.flow(s, t)) is not None})]
+            good = [t for t in INTEREST if any(t in of for of in seen) and not any(of.get(t, 0) < 0 for of in seen)]
+            tag = max(good, key=lambda t: sum(t in of for of in seen), default=None)
+            both = [(of[tag], of[t], t) for of in seen if tag in of for t in of if t != tag]
+            self._interest = tag, tuple(t for t in (good if tag else ()) if t != tag and all(same(a, b, NEAR) for a, b, x in both if x == t)), len(net := [b > 1.2 * a for a, b, t in both if t == "InterestExpenseDebt"]) > 1 and all(net)
+        return self._interest
 
     def series(self, since):
         """{"operating_income", "da", "debt", "cash": [(period end, value or None, day public)]}: the lines of an EV multiple as each filing first gave them, for periods from `since` on."""

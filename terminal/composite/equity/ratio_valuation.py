@@ -421,6 +421,7 @@ def _shares(sym, st, splits, prof, price_ccy, last):
 
 LEASED = "Debt with finance leases: the filings here do not give it without them on every day shown."
 EBIT = {"ebit": "On profit before tax + interest expense: the company states no operating income.",
+        "ebit_core": "On profit before tax, interest expense and gains on investments: the company states no operating income.",
         "ebit_net": "On profit before tax and net interest: the company states neither operating income nor interest expense."}
 MIXED = "A filing around then states some periods again, as after a business is sold or spun off, and others not: the two do not add up to twelve months of one company."
 NEEDS = {"pe": (("net_income", "net income"),), "ev_ebitda": (("debt", "debt"), ("cash", "cash"), ("operating_income", "operating income"), ("da", "all depreciation and amortization")),

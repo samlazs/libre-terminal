@@ -197,6 +197,7 @@ def marked(c, basis):
     for text, on, names in ((ratio_valuation.LEASED, bal.get("leased"), ("roic", "net_debt_ebitda", "debt_equity")), (ratio_valuation.EBIT.get(basis), basis in ratio_valuation.EBIT, ("ebit_yoy", "ebitda_margin", "operating_margin", "roic", "net_debt_ebitda", "interest_coverage")),
                             (KEPT, kept, ("ocf_yoy", "fcf_yoy", "fcf_margin", "fcf_share", "capex_revenue")), (KEPT_NI, now.get("ni_clean") and now.get("ni_gone"), ("net_margin",)),
                             (COSTS, now.get("cost_filed"), ("gross_margin", "inventory_turnover")),
+                            ("Over interest expense after interest earned: the company's quarterly reports give no other.", (c.get("year") or {}).get("interest_net"), ("interest_coverage",)),
                             (f"Shares as counted on {bal.get('shares_day')}, on the cover of the filing.", bal.get("shares_day") not in (None, c["end"]), ("book_share",)),
                             ("No filing of the company names an inventory.", bal.get("no_stock"), ("quick_ratio",))):
         for k in names if on else ():
@@ -229,9 +230,9 @@ def flows(provider, income, cash, filed=None):
     f |= {k: filed[k] for k in ("ebit",) if k in filed}
     if filed.get("cost") is not None:
         f["cogs"], f["gross"], f["cost_filed"] = filed["cost"], add(f["revenue"], -filed["cost"]), True
-    if f.get("interest") is None and filed.get("interest"):
-        f["interest"] = filed["interest"]
-    if f.get("capex_signed") is None and filed.get("capex") is not None:
+    if (filed.get("interest") or 0) > 0:        # one line in every period, where a filing gives several
+        f["interest"], f["interest_net"] = filed["interest"], filed.get("interest_net")
+    if filed.get("capex") is not None:          # of the same filings as the cash flow it comes off
         f["capex_signed"] = -filed["capex"]
     if filed.get("ocf") is not None and filed.get("ocf_whole") is not None:     # without the business sold where the filing tells it apart
         f["ocf"], f["ocf_sold"] = filed["ocf"], filed["ocf_whole"] - filed["ocf"] or None
@@ -388,6 +389,7 @@ class Statements:
         out = {k: get(k) for k in ("ni", "da", "interest", "capex", "ocf", "ocf_whole", "ni_kept")}
         out["told"], out["names_sale"] = self.filed.sale(end, f["revenue"], quarter, not quarter)
         out["ni_sold"] = None if None in (out["ni"], out["ni_kept"]) else out["ni"] - out["ni_kept"]
+        out["interest_net"] = self.filed.interest_line()[2]
         stated = get(self.ebit)
         if self.ebit != "operating_income" or f.get("ebit") is None:
             out["ebit"] = stated
