@@ -129,7 +129,7 @@ def spending(_w, _p, _col):
                   tipField="match", **TICKER)
     how = _col("match", "How it was matched", "text", money.L.RULE, hide=True)
     year_cols = [usd("amount", "Obligated", "Money committed in the fiscal year picked."), usd("previous", "Year before", "Obligated in the same months a year earlier. Blank: not among the largest then."),
-                 _col("change", "Change", tip="Against the year before.", signed=True, **pct)]
+                 _col("change", "YoY change", tip="Percentage change in obligations versus the same fiscal period a year earlier (blank when not in the prior-year top list).", signed=True, **pct)]
     share = _col("share", "Share", tip="Of everything obligated under the same filters.", **pct)
     award_cols = [_col("award", "Award", "text", "Click: open this award.", **AWARD), hidden("award_id", "Award ID"), hidden("recipient_id", "Recipient ID")]
     return [
@@ -158,8 +158,9 @@ def spending(_w, _p, _col):
            "table", "/x/spending_recipients",
            [_p("q", "Name", "", "A word of the recipient's name. Blank: the largest."), year_param, kind_param, agency_param, industry_param], sub, both, w=24, h=22, refetch=3600000,
            strip=[words("q", "Name of a recipient, then Enter", "A word of the name finds any recipient of a contract or grant. Empty: the largest."), *strip("year", "kind")],
-           cols=[who, *year_cols, ticker, share, usd("recent", "Last 12 months", "Obligated in the last 12 months."), _col("level", "Covers", "text", "One unit that signs contracts, or an owner with the units whose records name it."),
-                 hidden("recipient_id", "Recipient ID"), how]),
+           cols=[who, _col("unit", "Unit", "text", "Signing unit location and UEI when a company appears more than once under the same name.", showIfAny=True),
+                 *year_cols, ticker, share, usd("recent", "Last 12 months", "Obligated in the last 12 months."), _col("level", "Covers", "text", "One unit that signs contracts, or an owner with the units whose records name it."),
+                 _col("uei", "UEI", "text", "SAM.gov Unique Entity Identifier for this signing unit.", hide=True), hidden("recipient_id", "Recipient ID"), how]),
         _w("x_spending_recipient", "The recipient", "One recipient: what was committed to it, by which agencies and for what.", "markdown", "/x/spending_recipient", [recipient_param], sub, usa, w=14, h=24,
            refetch=3600000),
         _w("x_spending_recipient_company", "The listed company behind it", "The company with a ticker that owns this recipient, only when that is certain, and how it was matched.",
@@ -173,12 +174,13 @@ def spending(_w, _p, _col):
            "table", "/x/spending_recipient_awards", [recipient_param, kind_param], sub, usa, w=24, h=24, refetch=3600000, strip=strip("kind"),
            cols=[_col("about", "What for", "text", "In the agency's words. Click: open this award.", pinned="left", **AWARD), usd("obligated", "Obligated", "Money committed over the award's whole life."),
                  usd("paid", "Paid, as reported", "Paid out, only as far as agencies reported it (since 2020, most later): not the whole life of an older award. Blank: nothing reported."), _col("agency", "Agency", "text"), _col("start", "Start", "dateString"), _col("end", "End", "dateString"),
-                 _col("changed", "Last change", "dateString"), _col("recipient", "Unit", "text", "Click: open this unit.", **RECIPIENT), _col("office", "Office", "text", hide=True), *award_cols]),
+                 _col("changed", "Last modified", "dateString", "Date of the most recent contract or grant modification recorded by USAspending."), _col("recipient", "Unit", "text", "Click: open this unit.", **RECIPIENT), _col("office", "Office", "text", hide=True), *award_cols]),
         _w("x_spending_award", "The award", "One award: what it is for, what is committed, paid and possible, and how it was given.", "markdown", "/x/spending_award", [award_param], sub, usa, w=16, h=24,
            refetch=3600000),
         _w("x_spending_award_actions", "Every change to the award", "Each change, newest first, and what it added to or took from the money committed.",
            "table", "/x/spending_award_actions", [award_param], sub, usa, w=40, h=16, refetch=3600000,
-           cols=[_col("date", "Date", "dateString", pinned="left"), usd("added", "Added", "Money committed by this change; negative when it was taken back.", renderFn="greenRed"), _col("change", "Change", "text"),
+           cols=[_col("date", "Date", "dateString", pinned="left"), usd("added", "Added", "Money committed by this change; negative when it was taken back.", renderFn="greenRed"),
+                 _col("change", "Action type", "text", "Modification action type recorded by the awarding agency (e.g. First signed, Funding only action, Exercise an option)."),
                  _col("about", "In the agency's words", "text"), _col("number", "Number", "text", hide=True)]),
     ]
 

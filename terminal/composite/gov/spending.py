@@ -43,7 +43,8 @@ NEW_ROWS, TOP_ROWS, LISTED_UNITS = 40, 100, 60
 LOOKUP_S = 8                                         # seconds a list waits for its listed companies and ceilings; the rest follows with the next answer
 OWNER_UNITS = 10
 OWNER_YEARS = "A record keeps the owner it named at the time. What a unit received under an earlier owner, or under another record of the same owner, is not counted here."
-_pool = C.cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="gov-spending")
+_ceilings_pool = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-ceilings")
+_listed_pool = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-listed-prev")
 _RECIPIENT = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[RCP]$")
 _AWARD = re.compile(r"^(?:CONT|ASST)_[A-Z]+_[A-Za-z0-9 ._()/&+,:#-]{1,200}$")
 
@@ -149,7 +150,8 @@ def asked_award(value):
 
 
 def profile(recipient_id):
-    return get(f"recipient/{asked_recipient(recipient_id)}/?year=latest")
+    rid = asked_recipient(recipient_id)
+    return C.cached_disk(f"gov_profile_{rid}", ANSWER_TTL, lambda: _object(C.fetch(API + f"recipient/{rid}/?year=latest", provider="usaspending", parse="json")))
 
 
 def award(award_id):
@@ -287,14 +289,16 @@ def _ceilings(rows):
             if getattr(e, "kind", None) == "input":                       # no page yet
                 return None
             raise
-    jobs, end = [(r, _pool.submit(one, r)) for r in rows], time.monotonic() + LOOKUP_S
+    jobs, end = [(r, _ceilings_pool.submit(one, r)) for r in rows], time.monotonic() + min(LOOKUP_S, max(0.5, C.time_left(LOOKUP_S)))
 
     def fill():
         late = 0
         for r, job in jobs:
+            rem = max(0.0, end - time.monotonic())
             try:
-                top = job.result(timeout=max(0.0, end - time.monotonic()))
+                top = job.result(timeout=rem)
             except (C.cf.TimeoutError, C.CompositeError):
+                job.cancel()
                 top, late = None, late + 1
             r["ceiling"] = top if top and top >= (r["obligated"] or 0) else None   # a ceiling below what is obligated is a record not kept up
         if late:
@@ -315,7 +319,7 @@ def _total(kind, start, end, agency="", industry="", **more):
 
 def _together(**jobs):
     """{name: answer} of several questions asked at once; the first error is raised."""
-    with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
+    with C.cf.ThreadPoolExecutor(max_workers=min(6, max(1, len(jobs)))) as ex:
         running = {k: ex.submit(fn) for k, fn in jobs.items()}
     return {k: j.result() for k, j in running.items()}
 
@@ -352,6 +356,38 @@ def spending_by(by="agency", year="latest", kind="contracts", agency="", industr
     return dict(out, as_of=updated()) if rows else dict(out, as_of_na=out["empty"])
 
 
+def _unit_place(rid):
+    loc = (profile(rid).get("location") or {})
+    city = str(loc.get("city_name") or "").strip().title()
+    state = str(loc.get("state_code") or "").strip().upper() or str(loc.get("country_name") or "").strip().title()
+    return ", ".join(x for x in (city, state) if x) or None
+
+
+def _disambiguate_units(rows, budget=3.0):
+    """Add unit location + UEI when multiple contracting units share the same recipient name."""
+    counts = {}
+    for r in rows:
+        key = str(r.get("recipient") or "").upper()
+        if key:
+            counts[key] = counts.get(key, 0) + 1
+    dup_rids = [r["recipient_id"] for r in rows[:30] if r.get("recipient_id") and counts.get(str(r.get("recipient") or "").upper(), 0) > 1]
+    places = {}
+    if dup_rids and budget > 0:
+        end = time.monotonic() + min(budget, max(0.5, C.time_left(budget + 1.0) - 1.0))
+        with C.cf.ThreadPoolExecutor(max_workers=min(6, len(dup_rids))) as ex:
+            jobs = {rid: ex.submit(_unit_place, rid) for rid in dict.fromkeys(dup_rids)}
+            for rid, job in jobs.items():
+                try:
+                    places[rid] = job.result(timeout=max(0.0, end - time.monotonic()))
+                except (C.cf.TimeoutError, C.CompositeError):
+                    job.cancel()
+    for r in rows:
+        is_dup = counts.get(str(r.get("recipient") or "").upper(), 0) > 1
+        place = places.get(r.get("recipient_id")) if is_dup else None
+        uei = r.get("uei") or None
+        r["unit"] = " · ".join(x for x in (place, uei) if x) if is_dup else None
+
+
 # ---------------------------------------------------------------- recipients
 def spending_recipients(q="", year="latest", kind="contracts", agency="", industry="", **_):
     """The largest recipients of a fiscal year, or the recipients whose name holds the words asked for."""
@@ -360,8 +396,9 @@ def spending_recipients(q="", year="latest", kind="contracts", agency="", indust
     query = re.sub(r"\s+", " ", str(q or "")).strip()[:80]
     if query:
         got = post("recipient/", {"keyword": query, "award_type": kind, "sort": "amount", "order": "desc", "limit": 50, "page": 1})
-        rows = [{"recipient": tidy(r.get("name")), "level": "Owner, with units" if r.get("recipient_level") == "P" else "One unit", "recent": C.num(r.get("amount")), "recipient_id": r.get("id")}
+        rows = [{"recipient": tidy(r.get("name")), "level": "Owner, with units" if r.get("recipient_level") == "P" else "One unit", "recent": C.num(r.get("amount")), "recipient_id": r.get("id"), "uei": r.get("uei") or None}
                 for r in got.get("results") or [] if r.get("name") and r.get("id")]
+        _disambiguate_units(rows)
         out = {"results": rows, "sources": [SRC], "currency": "USD", "convention": f"Recipients named like '{query}', by {kind} obligated in the last 12 months. 'Owner, with units' adds up the records that name it as owner."
                + (" The agency and industry picked are not used in a search by name." if str(agency or "").strip() or str(industry or "").strip() else ""),
                "empty": f"No recipient is named like '{query}'. Try one word of the name."}
@@ -371,19 +408,24 @@ def spending_recipients(q="", year="latest", kind="contracts", agency="", indust
     old = before(start, end)
     got = _together(now=lambda: _category("recipient", filters(kind, start, end, agency, industry)), old=lambda: _category("recipient", filters(kind, *old, agency, industry)),
                     total=lambda: _total(kind, start, end, agency, industry))
-    rows = [{"recipient": tidy(r.get("name")), "amount": C.num(r.get("amount")), "recipient_id": r.get("recipient_id"), "uei": r.get("uei")} for r in got["now"]]
+    rows = [{"recipient": tidy(r.get("name")), "amount": C.num(r.get("amount")), "recipient_id": r.get("recipient_id"), "uei": r.get("uei") or None} for r in got["now"]]
     rows = _compare(rows, got["old"], "recipient_id", got["total"])
     for r in rows:
-        r.pop("uei")
         if not r["recipient_id"]:                    # 'MULTIPLE RECIPIENTS', 'REDACTED DUE TO PII': no one to open, nothing to compare
             r["previous"] = r["change"] = None
     notes = defense_note(end, agency) if kind == "contracts" else []
     if kind == "contracts":
-        behind = L.behind_many([r["recipient_id"] for r in rows[:LISTED_UNITS]], seconds=LOOKUP_S)
+        got_meta = _together(
+            behind=lambda: L.behind_many([r["recipient_id"] for r in rows[:LISTED_UNITS]], seconds=LOOKUP_S),
+            units=lambda: _disambiguate_units(rows, budget=3.0),
+        )
+        behind = got_meta["behind"]
         for i, r in enumerate(rows):
             m = behind.get(r["recipient_id"]) or {}
             r["ticker"], r["match"] = m.get("ticker"), m.get("why") or (L.LATER if i < LISTED_UNITS and r["recipient_id"] else f"Looked up for the first {LISTED_UNITS} only: open the recipient.")
         notes.append(L.RULE)
+    else:
+        _disambiguate_units(rows, budget=3.0)
     out = {"results": rows, "sources": [SRC] + ([L.SRC_SEC] if kind == "contracts" else []), "currency": "USD", "notes": notes,
            "convention": f"The {len(rows)} largest recipients of {kind} in {said}, by what was obligated. A company can stand here several times, once for each unit that signs contracts."
                          f"{_said_filter(agency, industry)}",
@@ -411,12 +453,15 @@ def spending_listed(year="latest", agency="", industry="", **_):
 
     def one(rid):
         return then[rid] if rid in then else _total("contracts", *old, agency, industry, recipient_id=rid)
-    jobs = {rid: _pool.submit(one, rid) for g in groups.values() for rid in g["_ids"]}
-    by, missing = time.monotonic() + LOOKUP_S, 0
+    jobs = {rid: _listed_pool.submit(one, rid) for g in groups.values() for rid in g["_ids"]}
+    by, missing = time.monotonic() + min(LOOKUP_S, max(0.5, C.time_left(LOOKUP_S))), 0
     for g in groups.values():
+        ids = g.pop("_ids")
         try:
-            g["previous"] = sum(jobs[rid].result(timeout=max(0.0, by - time.monotonic())) or 0 for rid in g.pop("_ids")) or None
+            g["previous"] = sum(jobs[rid].result(timeout=max(0.0, by - time.monotonic())) or 0 for rid in ids) or None
         except (C.cf.TimeoutError, C.CompositeError):             # a sum without one unit would look like growth: blank
+            for rid in ids:
+                jobs[rid].cancel()
             g["previous"], missing = None, missing + 1
         g["change"] = g["amount"] / g["previous"] - 1 if g["previous"] and g["previous"] > 0 else None
     if missing:
@@ -498,8 +543,21 @@ def spending_recipient_history(recipient_id="", **_):
         def units(kind):
             return [r["recipient_id"] for r in _category("recipient", filters(kind, *span("latest")[:2], recipient_id=rid), OWNER_UNITS) if r.get("recipient_id")]
         of = _together(contracts=lambda: units("contracts"), grants=lambda: units("grants"))
-        with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
-            each = {kind: list(ex.map(lambda u, k=kind: years(k, u), of[kind])) for kind in KINDS}
+        tasks = [(kind, u) for kind in KINDS for u in of[kind]]
+        each = {kind: [] for kind in KINDS}
+        missed = 0
+        if tasks:
+            end = time.monotonic() + min(18.0, max(2.0, C.time_left(20.0) - 2.0))
+            with C.cf.ThreadPoolExecutor(max_workers=min(6, len(tasks))) as ex:
+                jobs = [(kind, ex.submit(years, kind, u)) for kind, u in tasks]
+                for kind, job in jobs:
+                    try:
+                        each[kind].append(job.result(timeout=max(0.0, end - time.monotonic())))
+                    except (C.cf.TimeoutError, C.CompositeError):
+                        job.cancel()
+                        missed += 1
+        if missed:
+            C.note_partial([f"history of {missed} unit{'s' if missed > 1 else ''}"])
         got = {kind: {y: sum(e.get(y) or 0 for e in each[kind]) for y in {y for e in each[kind] for y in e}} for kind in KINDS}
         if max(len(v) for v in of.values()) > 1:
             said = f"Obligated in each fiscal year (October to September) to the units it owns now, at most the {OWNER_UNITS} largest, whoever owned them then: that can be more than the owner's own total beside it, which counts only records naming this owner."
@@ -631,7 +689,17 @@ def spending_industry_choices(industry="", **_):
 
 def spending_recipient_choices(recipient_id="", **_):
     start, end, _said = span("latest")
-    rows = [{"label": short(tidy(r["name"]), 60), "value": r["recipient_id"], "extra": r.get("uei")} for r in _category("recipient", filters("contracts", start, end)) if r.get("recipient_id") and r.get("name")]
+    raw = [r for r in _category("recipient", filters("contracts", start, end)) if r.get("recipient_id") and r.get("name")]
+    counts = {}
+    for r in raw:
+        nm = str(tidy(r["name"]) or "").upper()
+        counts[nm] = counts.get(nm, 0) + 1
+    rows = []
+    for r in raw:
+        nm = tidy(r["name"]) or ""
+        uei = r.get("uei") or None
+        lbl = f"{short(nm, 46)} ({uei})" if uei and counts.get(nm.upper(), 0) > 1 else short(nm, 60)
+        rows.append({"label": lbl, "value": r["recipient_id"], "extra": uei})
     if str(recipient_id or "").strip() and all(r["value"] != recipient_id for r in rows):
         try:
             rows.insert(0, {"label": short(tidy(profile(recipient_id).get("name")) or "Unnamed recipient", 60), "value": recipient_id})
@@ -655,7 +723,15 @@ def _award_label(number, amount, about):
 def spending_award_choices(award_id="", recipient_id="", **_):
     """The awards of the recipient picked, else the newest large ones: the award picked is always among them."""
     if str(recipient_id or "").strip():
-        rows = [{"label": _award_label(r["award"], r["obligated"], r["about"]), "value": r["award_id"], "extra": r["about"]} for kind in KINDS for r in spending_recipient_awards(recipient_id, kind)["results"]]
+        def of_kind(kind):
+            try:
+                return spending_recipient_awards(recipient_id, kind)["results"]
+            except C.CompositeError as e:
+                if getattr(e, "kind", None) not in ("not_covered", "input"):
+                    C.partial_from(e, f"{kind} of this recipient")
+                return []
+        by_kind = _together(**{kind: (lambda k=kind: of_kind(k)) for kind in KINDS})
+        rows = [{"label": _award_label(r["award"], r["obligated"], r["about"]), "value": r["award_id"], "extra": r["about"]} for kind in KINDS for r in by_kind[kind]]
     else:
         rows = [{"label": _award_label(tidy(r.get("Recipient Name")), r.get("Award Amount"), r.get("Description")), "value": r["generated_internal_id"], "extra": words(r.get("Description"))} for r in _newest()]
     if str(award_id or "").strip() and all(r["value"] != award_id for r in rows):

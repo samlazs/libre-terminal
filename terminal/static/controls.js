@@ -74,7 +74,7 @@
     function vals() { return value == null || value === "" ? [] : Array.isArray(value) ? value : cfg.multi ? String(value).split(",").filter(Boolean) : [value]; }
     function labelOf(v) {
       if (known) for (var i = 0; i < known.length; i++) if (String(known[i].value) === String(v)) return known[i].label;
-      return !known && cfg.said && String(v) === String(cfg.value) ? cfg.said : String(v);        // the name it was picked by, until the choices are here
+      return cfg.said && String(v) === String(cfg.value) ? cfg.said : String(v);        // the name it was picked by, until the choices include it
     }
     function paint() {
       var v = vals();
@@ -88,7 +88,7 @@
     if (!known && typeof cfg.options === "function" && vals().length) {
       setTimeout(function () {
         if (known || !btn.isConnected) return;
-        Promise.resolve().then(cfg.options).then(function (o) { if (!known && Array.isArray(o)) { known = normOpts(o); paint(); } }).catch(function () { /* the raw value stays */ });
+        Promise.resolve().then(cfg.options).then(function (o) { if (!known && Array.isArray(o) && o.length) { known = normOpts(o); paint(); } }).catch(function () { /* the raw value stays */ });
       }, 1500);
     }
 

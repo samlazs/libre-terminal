@@ -2216,7 +2216,7 @@
       if (S.cur.id === "d:trade" && S.tabId === "disruptions") openDashboard("d:trade", "ports-trade-volumes");
     }
     if ((param === "recipient_id" && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}-[PCR]$/i.test(value)) ||
-        (param === "award_id" && !/^(CONT|ASST)_[A-Z0-9_.-]{1,200}$/i.test(value))) {
+        (param === "award_id" && !/^(?:CONT|ASST)_[A-Z]+_[A-Za-z0-9 ._()/&+,:#-]{1,200}$/i.test(value))) {
       T.toast("No validated USAspending identifier."); return true;
     }
     if (param === "chart_series") {

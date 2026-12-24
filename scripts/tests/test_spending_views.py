@@ -256,6 +256,29 @@ check([r["value"] for r in run("spending_agency_choices")["results"]] == ["", "D
 labels = {r["value"]: r["label"] for r in run("spending_award_choices", recipient_id=A, award_id="CONT_AWD_X2_9700")["results"]}
 check(labels[AWARD[A]] == "$50.00 million · Build a yard · X", f"an award is named by its amount and purpose ({labels[AWARD[A]]})")
 
+# Duplicate recipient names keep UEI and show unit location + UEI; recipients without UEI do not break award choices
+_dup_cat = {2026: [(A, "ACME YARD", 60.0), (B, "ACME YARD", 30.0)], 2025: [(A, "ACME YARD", 40.0)]}
+_old_cat = dict(CATEGORY)
+CATEGORY.clear()
+CATEGORY.update(_dup_cat)
+PLACES[A], PLACES[B] = ("FORT WORTH", "TX"), ("GRAND PRAIRIE", "TX")
+try:
+    _dup_out = run("spending_recipients")["results"]
+    check(all(r.get("uei") == "U" for r in _dup_out), "spending_recipients preserves uei")
+    check([r.get("unit") for r in _dup_out] == ["Fort Worth, TX · U", "Grand Prairie, TX · U"], f"duplicate names carry unit location + UEI ({[r.get('unit') for r in _dup_out]})")
+    _dup_choices = run("spending_recipient_choices")["results"]
+    check(all("(U)" in r["label"] for r in _dup_choices), f"duplicate choices disambiguated by UEI ({_dup_choices})")
+finally:
+    CATEGORY.clear()
+    CATEGORY.update(_old_cat)
+    PLACES.pop(A, None)
+    PLACES.pop(B, None)
+
+_no_uei_routes = {**ROUTES, r"usaspending\.gov/api/v2/recipient/": lambda u: {"name": "NO UEI UNIT", "uei": None, "location": {}}}
+_aw_no_uei = run("spending_award_choices", routes=_no_uei_routes, recipient_id=A, award_id=AWARD[A])["results"]
+check([r["value"] for r in _aw_no_uei] == [AWARD[A]], f"spending_award_choices survives missing UEI and keeps open award ({_aw_no_uei})")
+check(S._ceilings_pool is not S._listed_pool, "ceilings and listed lookups use separate pools")
+
 # ---------------------------------------------------------------- the date of each answer: the day USAspending last took in records; an award's own last change
 STALE = {r"usaspending\.gov/api/v2/awards/last_updated": {"last_updated": "12/19/2026"}, **{k: v for k, v in ROUTES.items() if "last_updated" not in k}}
 check_as_of("spending_new", run("spending_new", routes=STALE), "2026-12-19")
