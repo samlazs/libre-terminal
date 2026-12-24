@@ -595,7 +595,7 @@ def _with_filings(sym, figs, need, start):
         C.partial_from(e, "SEC EDGAR filed figures")
         return figs | {k: [] for k in ("da",) if k in need}        # a single name can be a part of it
     told = filed.series((start - dt.timedelta(days=MAX_AGE)).isoformat()) if filed else {}
-    return figs | {k: told[k] for k in need if k in told and any(v is not None for _, v, _ in told[k])}
+    return figs | {k: told[k] for k in need if k in told and (k == "debt" or any(v is not None for _, v, _ in told[k]))}
 
 
 def _denom_ok(figs, measure):
@@ -983,6 +983,11 @@ def roic_dupont(symbol="AAPL", **_):
         extra.append(f"equity multiplier and ROE blank where average equity is next to nothing ({', '.join(next_to_none)})")
     extra += [f"ROIC and asset turnover blank in {', '.join(years)}: {text[0].lower()}{text[1:]}" for text, years in left.items()]
     if not lender:
+        debt_left = {}
+        for c in cols:
+            if c["cells"]["roic"] is None and (why_d := c["bal"].get("no_debt") or c["bal0"].get("no_debt")):
+                debt_left.setdefault(why_d.rstrip("."), {})[c["end"][:4]] = True
+        extra += [f"ROIC and invested capital blank in {', '.join(years)}: debt left open ({text})" for text, years in debt_left.items()]
         extra += [text for text, on in ((ratio_valuation.EBIT.get(st.ebit), st.ebit in ratio_valuation.EBIT), (ratio_valuation.LEASED, st.with_leases)) if on]
     return _dupont_out(sym, dupont_rows(cols, lender), lender, basis, [F.SEC_SRC if sec else F.YAHOO_SRC], got["currency"], extra)
 

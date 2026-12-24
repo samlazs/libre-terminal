@@ -91,6 +91,13 @@ def flows_page(n, day, before, now, was):
             ("Amortization of debt discount", "msft_X", [5e9, 5e9]), ("Net cash from operations", "us-gaap_NetCashProvidedByUsedInOperatingActivities", [1e9, 1e9]), ("Depreciation of what comes later", "us-gaap_Y", [7e9, 7e9])]}
 
 
+def bal_page(day, part, later):
+    return {"title": "BALANCE SHEETS - USD ($)", "columns": [(0, day)], "n": 4, "rows": [
+        ("Total assets", "us-gaap_Assets", [(part + later + 100000) * M]), ("Accounts payable", "us-gaap_AccountsPayableCurrent", [50000 * M]),
+        ("Current portion of long-term debt", "us-gaap_LongTermDebtCurrent", [part * M]), ("Long-term debt", "us-gaap_LongTermDebtNoncurrent", [later * M]),
+        ("Total liabilities", "us-gaap_Liabilities", [(part + later + 50000) * M])]}
+
+
 MSFT = book(
     ("10-K", "2024-07-30", "2023-07-01", "2024-06-30", dict(rev=245122, op=109433), None, {}),
     ("10-Q", "2025-04-30", "2024-07-01", "2025-03-31", dict(rev=205283, op=94205), ("2023-07-01", "2024-03-31", dict(rev=180395, op=81508)), dict(cash=28828, paper=0, whole=42881, part=2999, later=39882, leases=39214)),
@@ -102,7 +109,8 @@ MSFT = book(
     pages={("2024-07-30", "cash"): flows_page(12, "2024-06-30", "2023-06-30", 22287, 13861), ("2025-04-30", "cash"): flows_page(9, "2025-03-31", "2024-03-31", 22950, 15907),
            ("2025-07-30", "cash"): flows_page(12, "2025-06-30", "2024-06-30", 34153, 22287), ("2025-10-29", "cash"): flows_page(3, "2025-09-30", "2024-09-30", 13061, 7383),
            ("2026-04-29", "cash"): flows_page(9, "2026-03-31", "2025-03-31", 27512, 20116), ("2026-07-29", "cash"): flows_page(12, "2026-06-30", "2025-06-30", 38534, 29433),
-           ("2026-10-28", "cash"): flows_page(3, "2026-09-30", "2025-09-30", 11744, 8147)})
+           ("2026-10-28", "cash"): flows_page(3, "2026-09-30", "2025-09-30", 11744, 8147),
+           ("2026-04-29", "balance"): bal_page("2026-03-31", 8839, 31423), ("2026-10-28", "balance"): bal_page("2026-09-30", 4391, 31090)})
 check((mn(MSFT.as_known("2026-06-30", "2026-03-31")["da"]), ev_ebitda(MSFT, "2026-06-30", "2026-03-31", 373.02, 7445)) == (38715, 14.84), "Microsoft, June 2026: nine months of a year before as they were filed with that year")
 check((mn(MSFT.as_known("2026-12-22", "2026-09-30")["da"]), ev_ebitda(MSFT, "2026-12-22", "2026-09-30", 458.91, 7446)) == (38534 + 11744 - 8147, 16.72), "today: the year of July 2026 is on the new split, so is the quarter that comes off it")
 check(MSFT.debt("2026-03-31") == (40262 * M, False, None), "debt without the 62,932 of finance leases")
@@ -386,7 +394,10 @@ adobe = [("Total assets", "", 29000), ("Trade payables", "", 11000), ("Debt", ""
 check(owing({"whole": 4766, "due": 1597}, adobe)[0] == 6363, "Adobe, August 2026: 1,597 + 4,766")
 micro = [("Total assets", "", 20000), ("Accounts payable", "", 3000), ("Lines of credit and term loans, current", "", 2039.774), ("Lines of credit and term loans, non-current", "", 2016.374), ("Convertible notes", "", 4664.139), ("Total liabilities", "", 11720.287)]
 check(owing({"conv": 4664.139, "both": 4056.148}, micro)[0] == 8720.287, "Super Micro, June 2026: 2,040 + 2,016 of loans beside 4,664 of notes")
-check(owing({"whole": 4766, "leases": 600}, adobe, {"part": 5})[0] == 6363 and owing({"whole": 5800, "leases": 600}, adobe, {"part": 5})[0] == 5800, "a difference that is the finance leases is none")
+adobe_leased = [("Total assets", "", 29000), ("Trade payables", "", 11000), ("Debt", "", 1597), ("Debt and finance leases", "", 4766), ("Total liabilities", "", 17363)]
+check(owing({"whole": 4766, "leases": 600}, adobe, {"part": 5}) == (6363, False) and owing({"whole": 5800, "leases": 600}, adobe, {"part": 5}) == (6363, False)
+      and owing({"whole": 5763, "leases": 600}, adobe_leased) == (5763, False) and owing({"whole": 5700, "leases": 600}, adobe_leased) == (6363, True),
+      "finance leases are subtracted only when bundled on the face and reconciled to ex-lease debt")
 
 # Balance sheets with totals under other names, subtotals under any name, or a line that names debt otherwise (in millions, each as filed)
 TOTAL, OWES, BOTH, EQUITY = ("us-gaap_Assets", "us-gaap_Liabilities", "us-gaap_LiabilitiesAndStockholdersEquity", "us-gaap_StockholdersEquity")

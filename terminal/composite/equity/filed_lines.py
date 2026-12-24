@@ -76,9 +76,18 @@ SHARES = ("CommonStockSharesOutstanding", "CommonStockSharesIssued", "TreasurySt
 HELD = ("AssetsOfDisposalGroupIncludingDiscontinuedOperation", "AssetsOfDisposalGroupIncludingDiscontinuedOperationCurrent", "DisposalGroupIncludingDiscontinuedOperationAssetsCurrent")
 CASH = ("CashAndCashEquivalentsAtCarryingValue", "Cash")
 GOODS = ("InventoryNet", "InventoryNetOfAllowancesCustomerAdvancesAndProgressBillings", "InventoryFinishedGoodsNetOfReserves")
-STOCKS = {*DUE_LONG, *SHORT, *LATER, *TOTALS, *SHARES, "LongTermDebt", "DebtCurrent", "NotesPayable", "SeniorNotes", "Assets", "StockholdersEquity", "FinanceLeaseLiability", "FinanceLeaseLiabilityCurrent",
-          "FinanceLeaseLiabilityNoncurrent", *HELD, *CASH, *GOODS, LAND, "AssetsCurrent", "LiabilitiesCurrent", "SecuredDebt"}
-OWED = {*DUE_LONG, *SHORT, *LATER, *TOTALS, "LongTermDebt", "DebtCurrent", "NotesPayable", "OtherNotesPayable", "SeniorNotes", "SecuredDebt", "UnsecuredDebt", "LineOfCredit"}      # names of debt on a balance sheet, whatever its label
+STOCKS = {*DUE_LONG, *SHORT, *LATER, *TOTALS, *SHARES, "LongTermDebt", "DebtCurrent", "NotesPayable", "SeniorNotes", "Assets", "Liabilities", "StockholdersEquity", "FinanceLeaseLiability", "FinanceLeaseLiabilityCurrent",
+          "FinanceLeaseLiabilityNoncurrent", "CapitalLeaseObligations", "CapitalLeaseObligationsCurrent", "CapitalLeaseObligationsNoncurrent", *HELD, *CASH, *GOODS, LAND, "AssetsCurrent", "LiabilitiesCurrent", "SecuredDebt"}
+OWED = {*DUE_LONG, *SHORT, *LATER, *TOTALS, "LongTermDebt", "DebtCurrent", "NotesPayable", "OtherNotesPayable", "SeniorNotes", "SecuredDebt", "UnsecuredDebt", "LineOfCredit",
+        "LoansPayable", "OtherBorrowings", "ConvertibleDebt", "CollateralizedFinancings", "JuniorSubordinatedDebentureOwedToUnconsolidatedSubsidiaryTrust",
+        "JuniorSubordinatedNotes", "SubordinatedDebt", "SubordinatedLongTermDebt", "SubordinatedShortTermDebt", "MediumTermNotes"}      # names of debt on a balance sheet, whatever its label
+NON_DEBT_TAGS = {"OperatingLeaseLiability", "OperatingLeaseLiabilityCurrent", "OperatingLeaseLiabilityNoncurrent", "FinanceLeaseLiability", "FinanceLeaseLiabilityCurrent",
+                 "FinanceLeaseLiabilityNoncurrent", "CapitalLeaseObligations", "CapitalLeaseObligationsCurrent", "CapitalLeaseObligationsNoncurrent", "BankOverdrafts",
+                 "ServicingLiability", "AccountsPayableCurrent", "AccountsPayableCurrentAndNoncurrent", "AccruedLiabilitiesCurrent", "AccruedLiabilitiesCurrentAndNoncurrent",
+                 "ContractWithCustomerLiability", "ContractWithCustomerLiabilityCurrent", "ContractWithCustomerLiabilityNoncurrent", "DeferredRevenueCurrent",
+                 "DeferredRevenueNoncurrent", "InterestPayableCurrent", "InterestPayableCurrentAndNoncurrent", "DividendsPayableCurrent", "DividendsPayableCurrentAndNoncurrent",
+                 "SecurityDepositLiability", "CustomerDepositsCurrent", "DerivativeLiabilities", "Deposits"}
+DUPLICATE_ENTITY_AXES = ("dei_LegalEntityAxis", "srt_ConsolidatedEntitiesAxis", "us-gaap_ConsolidationItemsAxis")
 INVENTORY = re.compile(r"^Inventor(y|ies)(Net|Gross|FinishedGoods\w*|RealEstate\w*|Noncurrent\w*|LIFO\w*|\w*Net\w*)?$")
 COVER = 100                             # days after the period that the share count on the cover of its filing may be of
 
@@ -163,7 +172,7 @@ def load(sym):
             for tag, got in part["rows"].items():
                 out["rows"].setdefault(tag, []).extend(got)
         return out
-    got = C.cached_disk(C.disk_name("filedlines8_", sym), TTL, run)
+    got = C.cached_disk(C.disk_name("filedlines9_", sym), TTL, run)
     return Filed(got) if got.get("filings") else None
 
 
@@ -382,22 +391,21 @@ def debt_of(t):
         due = whole - later
     total = later + (due or 0.0)
     leases = get("FinanceLeaseLiability") if get("FinanceLeaseLiability") is not None else add(get("FinanceLeaseLiabilityCurrent"), get("FinanceLeaseLiabilityNoncurrent"))
+    if leases is None:
+        leases = get("CapitalLeaseObligations") if get("CapitalLeaseObligations") is not None else add(get("CapitalLeaseObligationsCurrent"), get("CapitalLeaseObligationsNoncurrent"))
     if not {later_tag, due_tag} & LEASED and not (leases and "DebtLongtermAndShorttermCombinedAmount" not in t and same(combined, total, 0.001)):
         if same(later, whole, 0.001) and (part or short) and not (part is not None and same(later + part, whole, 1e-6)):
             if same(combined, total, 0.001):        # the total of the filing settles it
                 return total, False, None
             return None, False, "it gives one figure for all long-term debt and for the part due after a year"
         return total, False, None
-    # finance leases stand in the debt of the balance sheet. The filing's own long-term debt without them, or the leases themselves, take them out
+    # finance leases stand in the debt of the balance sheet. Subtract them only when the filing's own ex-lease debt reconciles exactly
     if not {later_tag, due_tag} & LEASED:
         return total - leases, False, None
-    if whole is not None:
+    if whole is not None and leases:
         for y, free in ((total, whole), *((total, whole + x) for x in (short or 0.0, *paper)), (combined, whole + (short or 0.0)), (combined, whole)):
-            if leases and same(free + leases, y, 0.005):
+            if same(free + leases, y, 0.005):
                 return free, False, None
-        free = whole if due is not None and given is not None and short is None else whole + (short or 0.0)
-        if 0.75 * total < free <= total and not same(whole, later, 0.001):
-            return free, False, None
     return total, True, None
 
 
@@ -405,8 +413,8 @@ NO_LONG = "it names no long-term debt"
 OPEN = "the debt on its balance sheet could not be told from its other liabilities"
 WHOLE = {"Assets": "Total assets", "Liabilities": "Total liabilities", "LiabilitiesAndStockholdersEquity": "Total liabilities and equity",        # the totals of a balance sheet, whatever their label
          "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": "Total equity"}
-MONEY = re.compile(r"\b(debt|indebtedness|borrowings?|notes? (?:and loans? )?payable|commercial paper|loans? (?:and notes? )?payable|(?:senior|convertible|secured|unsecured) (?:\w+ )?notes?|term loans?|debentures?|mortgages?|credit facilit(?:y|ies)|bank loans?|lines? of credit|term notes?|bonds?|secur(?:ed|itized) financing)\b", re.I)
-NOT_MONEY = re.compile(r"accounts|overdraft|trade|accrued|interest payable|securities sold|operating lease|securit(?:y|ies)|receivable|deferred|derivative|definition", re.I)
+MONEY = re.compile(r"\b(debt|indebtedness|borrowings?|notes? (?:and loans? )?payable|commercial paper|loans? (?:and notes? )?payable|(?:senior|convertible|exchangeable|subordinated|secured|unsecured) (?:\w+ )?notes?|term loans?|debentures?|mortgages?|credit facilit(?:y|ies)|bank loans?|lines? of credit|term notes?|bonds?|secur(?:ed|itized) (?:financing|debt|borrowings?)|collateralized (?:loan|debt) obligations?)\b", re.I)
+NOT_MONEY = re.compile(r"accounts|overdraft|trade|accrued|interest payable|securities (?:sold|loaned|borrowed)|(?:marketable|equity|debt) securities|operating lease|receivable|deferred|derivative|definition|servicing|variable interest|\bvie\b", re.I)
 
 PLEDGED = re.compile(r"repurchase agreements|sold under agreements|secured financing|issued by securitization|securitized debt|participations issued", re.I)
 
@@ -534,7 +542,8 @@ def _sums(part):
         if at is None:
             out.append((n, v))
         elif owed(n):
-            out[at:] = [(m if x is None or owed(m) else f"{m} (debt)", x) for m, x in out[at:]]
+            has_lease = any(re.search(r"lease", m, re.I) for m, x in out[at:] if x is not None)
+            out[at:] = [(f"{n} (lease)" if has_lease and not re.search(r"lease", n, re.I) else n, v)]
     return out
 
 
@@ -560,19 +569,27 @@ def _owing(rows):
     as they stand down to their total (enough where each has a figure), with the lines further down, and without the sums among them."""
     first = next((i for i, (n, _) in enumerate(rows) if re.match(r"total assets", n, re.I)), None)
     last = next((i for i, (n, v) in enumerate(rows) if v is not None and re.match(r"total liabilities$", n.strip(), re.I)), None)
+    end = next((i for i, (n, v) in enumerate(rows) if first is not None and i > first and v is not None and re.match(r"total liabilities.* and .*(?:equity|deficit|capital)", n, re.I)), None)
     total = None if last is None else rows[last][1]
-    if first is not None and last is None:          # no line for all liabilities: they are what equity leaves of both together
-        last = next((i for i, (n, _) in enumerate(rows) if i > first and not re.match(r"liabilities", n, re.I) and re.search(r"(?:hold|own)ers.{0,3} (?:equity|deficit)|^(?:total )?equity|preferred stock|common stock", n, re.I)), None)
-        end = next((i for i, (n, v) in enumerate(rows) if i > first and v is not None and re.match(r"total liabilities.* and .*(?:equity|deficit)", n, re.I)), None)
-        equity = None if end is None else next((v for n, v in reversed(rows[first:end]) if v is not None and re.match(r"total (?:.*(?:holders|owners).{0,3} )?\(?(?:equity|deficit)", n, re.I)), None)
-        total = None if equity is None else rows[end][1] - equity
-    if first is None or last is None or last <= first or total is None:
+    if first is not None and last is None:          # no line for all liabilities: sum current + noncurrent, else what equity leaves of both together
+        last = next((i for i, (n, _) in enumerate(rows) if i > first and not re.match(r"liabilities", n, re.I) and re.search(r"redeemable|temporary equity|(?:hold|own)ers.{0,3} (?:equity|deficit)|^(?:total )?equity|preferred stock|common stock", n, re.I)), None)
+        cur = next((v for n, v in rows[first:last] if v is not None and re.match(r"total current liabilities$", n.strip(), re.I)), None) if last else None
+        noncur = next((v for n, v in rows[first:last] if v is not None and re.match(r"total non-?current liabilities$", n.strip(), re.I)), None) if last else None
+        if cur is not None and noncur is not None:
+            total = cur + noncur
+        elif end is not None:
+            eq_i = next((i for i in range(end - 1, first, -1) if rows[i][1] is not None and re.match(r"total (?:.*(?:holders|owners).{0,3} )?\(?(?:equity|deficit)", rows[i][0], re.I)), None)
+            if eq_i is not None:
+                temp = sum(v for n, v in rows[last:eq_i] if v is not None and re.search(r"redeemable|temporary equity", n, re.I)) if last is not None else 0.0
+                total = rows[end][1] - rows[eq_i][1] - temp
+    if first is None or last is None or last <= first or total is None or total <= 0:
         return [], None
     rows = _headed(rows)
     lines = lambda part: [(n, v) for n, v in part if not re.search(r"^total\b(?! debt payable within)|\btotal$|^(?:current|non-?current) liabilities$", n.strip(), re.I)]
     main, head = rows[first + 1:last], ""
     whole, more = {n for n, v in main if v is not None}, []
-    for n, v in rows[last + 1:]:                    # lines told apart by party or part of the business stand once more under the statement
+    scan_from = (end if end is not None and end > last else last) + 1
+    for n, v in rows[scan_from:]:                    # lines told apart by party or part of the business stand once more under the statement
         head = n if v is None else head
         if v is not None and n not in whole and (re.search(r"liabilities", head, re.I) or owed(n)):
             more.append((n, v))
@@ -616,8 +633,8 @@ class Filed:
                     r.flows.setdefault(tag, {})[(start, end)] = v
                 else:
                     r.stocks.setdefault(tag, {})[end] = v
-        self.at, self._named, self._worn, self._earned = {}, {}, {}, {}         # the page of a statement in the last filing; own_name() and named(); worn(); earned()
-        self._basis = self._top = self._interest = self._part = self._dues = None
+        self.at, self._named, self._worn, self._earned, self._debt = {}, {}, {}, {}, {}         # the page of a statement in the last filing; own_name() and named(); worn(); earned(); debt()
+        self._basis = self._top = self._interest = self._part = None
         self._made = {}                 # versions() worked out already
         self.own = {}                   # {period end: the first filing for the period that ends on it}
         for r in sorted(self.reports.values(), key=lambda r: (r.filed, r.accn)):
@@ -657,78 +674,90 @@ class Filed:
 
     # ---- balances
     def debt(self, end):
-        """(debt, with leases?, why not) of the balance sheet of the day."""
+        """(debt, with leases?, why not) of the balance sheet of the day.
+        For SEC filers (cik set), total debt is read face-first from the consolidated balance sheet with mandatory
+        control-total verification against Total Liabilities; isolated companyfacts tags never override or fill a
+        missing/unreconciled balance sheet (fail closed)."""
+        if end in self._debt:
+            return self._debt[end]
+        out = self._debt_of(end)
+        self._debt[end] = out
+        return out
+
+    def _debt_of(self, end):
         r = self.own.get(end) or min((x for x in self.reports.values() if end in x.stocks.get("Assets", ())), key=lambda x: x.filed, default=None)      # before its first report: a comparative
         if r is None:
             return None, False, "the filings have no balance sheet of that day"
-        got = r.debt(end)
-        if got[0] is None and self.cik:
-            seen = debt_on_face(self._on_face(r, end))
-            if seen[0] == 0.0:          # no line of debt on it: what the notes name is in "other liabilities"
-                told = [v for t in (*DUE_LONG, *SHORT, "DebtCurrent") if (v := r.stocks.get(t, {}).get(end))]
-                return max(told, default=0.0), False, None
-            if seen[0] is not None:
-                return self._unleased(r, end, *seen)
-            if got[2].startswith("it names no") and any(owed(n) for n, _ in self._on_face(r, end)):
-                return None, False, OPEN
-        elif self.cik and got[0] and self._leaves_due(r, end):
-            return self._by_face(r, end, got)
-        return got
+        if not self.cik:
+            return r.debt(end)
+        page = self.page(r, "balance")
+        if not page:
+            return None, False, "its balance sheet could not be read at the SEC"
+        at = next((i for i, c in enumerate(page["columns"]) if c and c[1] == end), None)
+        if at is None:
+            return None, False, "the balance sheet of that filing does not have a column for that day"
+        raw_rows = self._face_rows(page, at)
+        if not self._scale_ok(r, end, raw_rows):
+            return None, False, "the scale of its balance sheet could not be confirmed against the filing"
+        face = self._face_pairs(raw_rows)
+        lines, seen = _lines_of_debt(face)
+        if seen is None:
+            return None, False, OPEN
+        if seen == 0.0:          # no line of debt on the face: non-debt liabilities reconcile to Total Liabilities
+            told = [v for t in (*DUE_LONG, *SHORT, "DebtCurrent") if (v := r.stocks.get(t, {}).get(end))]
+            return max(told, default=0.0), False, None
+        leased = any(re.search(r"lease", n, re.I) for n, _ in lines) or self._leased(raw_rows)
+        return self._unleased(r, end, seen, leased, lines, raw_rows)
 
-    def _by_face(self, r, end, got):
-        """debt() where the names of the lines, which make `got`, are not enough: as its balance sheet adds up."""
-        rows, leases = self._on_face(r, end), self.leases(end) or 0.0
-        lines, seen = _lines_of_debt(rows)
-        if seen is None:                # still sure where the lines of debt alone make what is counted
-            sure = any(x and all(v is not None for _, v in x) and same(sum(v for _, v in x), got[0], 0.005) for x, _ in _owing(rows)[0])
-            return got if sure else (None, False, OPEN if rows else "its balance sheet could not be read at the SEC, which has the part due within a year")
-        if not seen:                    # it stands in other liabilities, and the notes name it
-            return got
-        leased = any(re.search(r"lease", n, re.I) for n, _ in lines)
-        free = self._unleased(r, end, seen, leased)
-        if same(free[0], got[0], 0.001):
-            return got[0], free[1] and leased or got[1], None
-        if free[0] > got[0]:
-            return free if free[0] - got[0] > (0.0 if leased else 1.05 * leases) else got
-        # less than the names make: they count one amount twice (GATX 2022), if a line beside the long-term debt has it in it
-        later = [v for t in LATER if (v := r.stocks.get(t, {}).get(end))]
-        return free if any(v and v >= 0.98 * (got[0] - free[0]) and not any(same(v, x, 0.001) for x in later) for _, v in lines) else got
+    def _scale_ok(self, r, end, raw_rows):
+        """Verify the HTML balance sheet scale matches XBRL Liabilities/StockholdersEquity when present on the filing."""
+        for tag in ("Liabilities", "StockholdersEquity"):
+            xbrl = r.stock(end, tag)
+            if xbrl is None or xbrl == 0:
+                continue
+            face_val = next((v for _, t, v in raw_rows if t.removeprefix("us-gaap_") == tag and v is not None), None)
+            if face_val is not None and not same(face_val, xbrl, 0.01):
+                return False
+        return True
 
-    def _unleased(self, r, end, debt, leased):
-        """debt() out of a balance sheet with a line of debt and finance leases (Tesla): less the leases where the filing also names the debt that this leaves of such lines, else marked."""
-        of = {k: v[end] for k, v in r.stocks.items() if end in v}
-        leases, long = self.leases(end), of.get("LongTermDebt")
-        held = sum(v or 0.0 for n, v in _lines_of_debt(self._on_face(r, end))[0] if re.search(r"lease", n, re.I))
-        named = [x for x in (long, of.get(TOTALS[0]), *(add(of.get(due), x) for due in ("DebtCurrent", "LongTermDebtCurrent") for x in (long, of.get("LongTermDebtNoncurrent")))) if x]
-        if leased and leases and any(same(held - leases, x, 0.005) for x in named):
-            return debt - leases, False, None
-        return debt, leased or self._leased(r, end), None
+    def _unleased(self, r, end, debt, leased, lines, raw_rows):
+        """When debt lines on the balance sheet bundle finance/capital leases, subtract disclosed finance/capital leases
+        only when the filing's own ex-lease debt tags reconcile cleanly to bundled - leases; otherwise keep bundled and mark."""
+        if not leased:
+            return debt, False, None
+        leases = self.leases(end)
+        if leases and 0 < leases < debt:
+            of = {k: v[end] for k, v in r.stocks.items() if end in v}
+            long = of.get("LongTermDebt")
+            held = sum(v or 0.0 for n, v in lines if re.search(r"lease", n, re.I)) or debt
+            named = [x for x in (long, of.get(TOTALS[0]),
+                                 *(add(of.get(due), x) for due in ("DebtCurrent", "LongTermDebtCurrent") for x in (long, of.get("LongTermDebtNoncurrent")))) if x]
+            if any(same(target - leases, x, 0.005) for target in (held, debt) for x in named if target > leases):
+                return debt - leases, False, None
+        return debt, True, None
 
-    def _leased(self, r, end):
-        """Has a debt line of the balance sheet a name that takes in finance leases, and do these not stand on a line of their own (Cheniere)?"""
-        rows = self.page(r, "balance").get("rows", ())
-        if any(re.search(r"(?:finance|capital) lease", n, re.I) and not MONEY.search(n) and any(v) for n, _, v in rows):
+    def _leased(self, raw_rows):
+        """Does a balance sheet debt line carry a LEASED taxonomy tag without a standalone finance/capital lease line on the face?"""
+        if any((t.removeprefix("us-gaap_") in ("FinanceLeaseLiability", "FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent",
+                                               "CapitalLeaseObligations", "CapitalLeaseObligationsCurrent", "CapitalLeaseObligationsNoncurrent")
+                or (re.search(r"(?:finance|capital) lease", n, re.I) and not MONEY.search(n))) and v for n, t, v in raw_rows):
             return False
-        return any(t.removeprefix("us-gaap_") in LEASED and any(v) and not re.match(r"total", n, re.I) for n, t, v in rows) if rows else any(end in r.stocks.get(t, ()) for t in LEASED)
-
-    def _leaves_due(self, r, end):
-        """May the names of the lines leave out debt due within a year that the balance sheet has: a line it splits by parts of the business (Caterpillar 2025: 7,120), or gives a name
-        the long-term one does not go with (Adobe, Chevron, Super Micro), or borrowings against receivables beside the others (Deere 2021: 4,605)? Only where there is something to it:
-        another filing names such debt, or this one has more than is counted."""
-        t = {k: of[end] for k, of in r.stocks.items() if end in of}
-        if t.get("SecuredDebt") and t.get("DebtCurrent"):
-            return True
-        if any(k in t for k in DUE_LONG) or ("DebtCurrent" in t and any(k in t for k in LATER)):
-            return False
-        if self._dues is None:
-            self._dues = any(v for x in self.reports.values() for k in (*DUE_LONG, "DebtCurrent") for v in x.stocks.get(k, {}).values())
-        return self._dues or any(t.get(k) for k in SHORT) or "DebtLongtermAndShorttermCombinedAmount" in t
+        return any(t.removeprefix("us-gaap_") in LEASED and v and not re.match(r"total\b(?! debt payable within)", n, re.I) for n, t, v in raw_rows)
 
     def leases(self, end):
-        """The finance leases of the day, None where its filing does not tell them."""
-        r = self.own.get(end)
-        whole, parts = (None, None) if r is None else (r.stock(end, "FinanceLeaseLiability"), add(r.stock(end, "FinanceLeaseLiabilityCurrent"), r.stock(end, "FinanceLeaseLiabilityNoncurrent")))
-        return whole if whole is not None else parts
+        """The finance or capital leases of the day, None where its filing does not tell them."""
+        r = self.own.get(end) or min((x for x in self.reports.values() if end in x.stocks.get("Assets", ())), key=lambda x: x.filed, default=None)
+        if r is None:
+            return None
+        for whole_t, cur_t, noncur_t in (("FinanceLeaseLiability", "FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent"),
+                                         ("CapitalLeaseObligations", "CapitalLeaseObligationsCurrent", "CapitalLeaseObligationsNoncurrent")):
+            whole = r.stock(end, whole_t)
+            if whole is not None:
+                return whole
+            parts = add(r.stock(end, cur_t), r.stock(end, noncur_t))
+            if parts is not None:
+                return parts
+        return None
 
     def page(self, r, kind):
         """The balance sheet or cash flow statement of a filing as the SEC shows it, {} without one: for a line under a name of the company's own, which has no
@@ -1078,15 +1107,35 @@ class Filed:
         gone, revenue = (r.flow(span, *NI_SOLD), r.revenues(span)) if span else (None, None)
         return bool(gone and revenue) and abs(gone) > 2 * SOLD * abs(max(revenue)) and self.held(end) and r.stock(end, *HELD) > 0.05 * worth
 
+    def _face_rows(self, page, at):
+        """[(label, tag, value)] of the parent entity's consolidated balance sheet for column `at`, stopping before any
+        co-registrant, subsidiary, or consolidated-VIE duplicate balance sheet axis."""
+        out, started = [], False
+        for label, tag, vals in page["rows"]:
+            short = tag.removeprefix("us-gaap_")
+            if short == "Assets" or re.match(r"total assets", label, re.I):
+                started = True
+            if started and tag in DUPLICATE_ENTITY_AXES:
+                break
+            out.append((label, tag, vals[at] if at < len(vals) else None))
+        return out
+
+    def _face_pairs(self, raw_rows):
+        """[(normalized_label, value)] for _owing / _lines_of_debt."""
+        def name(label, tag, v):
+            short = tag.removeprefix("us-gaap_")
+            if v is not None and short in WHOLE:
+                return WHOLE[short]
+            if v is None or short in NON_DEBT_TAGS or "VariableInterestEntityLiabilities" in short or NOT_MONEY.search(label):
+                return label
+            return f"{label} (debt)" if short in OWED and not MONEY.search(label) else label
+        return [(name(label, tag, v), v) for label, tag, v in raw_rows]
+
     def _on_face(self, r, end):
         """[(label, value of the day)] of the balance sheet of a filing as the SEC shows it."""
         page = self.page(r, "balance")
         at = next((i for i, c in enumerate(page["columns"]) if c and c[1] == end), None) if page else None
-        def name(label, tag, v):
-            tag = tag.removeprefix("us-gaap_")
-            return WHOLE.get(tag, label) if v is not None and tag in WHOLE else label if v is None or tag not in OWED or MONEY.search(label) else f"{label} (debt)"
-        rows = [] if at is None else [(label, tag, v[at] if at < len(v) else None) for label, tag, v in page["rows"]]
-        return [(name(label, tag, v), v) for label, tag, v in rows]
+        return [] if at is None else self._face_pairs(self._face_rows(page, at))
 
     def growth(self, name, end, quarter, revenue, whole=True):
         """(figure, the same a year before, do these filings give this revenue for the period?) out of the latest filing that gives both years, so on one footing; None without

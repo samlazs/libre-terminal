@@ -380,10 +380,14 @@ def balances(provider, row, named, tags=None, standard=None):
             b["debt"] = sec_debt(b["long_debt"], *(C.num((row or {}).get(n)) for n in ("current_portion_of_long_term_debt", "short_term_debt")), named, **tags)
     else:
         part, total, leases = (C.num((row or {}).get(k)) for k in ("current_debt", "total_debt", "capital_lease_obligations"))
+        if leases is not None and leases < 0:
+            leases = None
         if b["long_debt"] is not None and (part is not None or not named):
             b["debt"], b["long_only"] = b["long_debt"] + (part or 0.0), part is None
         elif total is not None and total - (leases or 0.0) >= max(part or 0.0, b["long_debt"] or 0.0):
             b["debt"] = total - (leases or 0.0)                 # Yahoo's own total says what the missing part is
+        if b["debt"] is None and any(x is not None for x in (b["long_debt"], part, total)):
+            b["no_debt"] = "the balance sheet does not give a consistent total of short- and long-term debt"
     if b["all_equity"] is None:
         b["all_equity"] = None if b["equity"] is None else b["equity"] + (b["minority_equity"] or 0.0)
     return _capital(b)
@@ -443,6 +447,8 @@ class Statements:
         self.splits = None          # [(day, ratio)], for the share counts of the filings
         self.ebit = "operating_income"      # or "ebit": see use_filings
         self.borrows = True         # does debt describe the company? Not a bank's
+        self.kind = "general"
+        self.cross_debt = {}        # {period_ending: (ex_lease, with_lease)} from second source (block-only)
         self.with_leases = False    # does its debt hold finance leases? One footing for every day
         self.deposits = {}          # {day: total deposits as the filing states them}, asked for only for a bank
         self.quarters = {s: {p.end.isoformat(): p.row for p in F._periods(self.interim[s]) if F._is_quarter(p)} for s in ("income", "cash")}
@@ -455,14 +461,19 @@ class Statements:
         odd = ratio_valuation.spun_off(splits) if filed and splits else ()
         return sorted([*rows.items(), *((e, filed.shares(e)[0]) for e in filed.own if any(abs(_gap(e, d)) < 200 for d in odd))] if odd else rows.items(), key=lambda x: x[0])
 
-    def use_filings(self, filed, splits=None, borrows=True):
+    def use_filings(self, filed, splits=None, borrows=True, kind="general", cross_debt=None):
         """Take the lines the standard statements leave out from the filings, and the profit that stands for operating income (filed_lines.Filed.basis): one for every period."""
-        self.filed, self.splits, self.borrows = filed, splits, borrows
+        self.filed, self.splits, self.borrows, self.kind = filed, splits, borrows, kind
+        self.cross_debt = cross_debt or {}
         if filed is None:
             return
         self.ebit = filed.basis()
         shown = [*self.years[:ANNUAL_COLUMNS + 1], *sorted(self.quarters["income"], reverse=True)[:QUARTER_COLUMNS + 4]]
-        self.with_leases = borrows and any(filed.own[e].debt(e)[1] for e in shown if e in filed.own)
+        if borrows and filed.cik:
+            filings = [filed.own[e] for e in dict.fromkeys(shown) if e in filed.own]
+            if filings:
+                filed._ahead("balance", filings)
+        self.with_leases = borrows and any(filed.debt(e)[1] for e in shown if e in filed.own)
 
     def _own(self, f, end, quarter):
         """The lines of a period from the filings that give the same revenue for it: what flows() takes in place of the source's. {} without filings."""
@@ -538,6 +549,24 @@ class Statements:
         """[(day, ratio)] of the splits after the latest report."""
         return [(d, r) for d, r in self.splits or [] if self.filed and self.filed.own and d > self._filed_last() and max(r, 1 / r) >= SPLIT]
 
+    def _cross_block(self, end, debt):
+        """Second-source cross-check (block only, never supply or clear). Returns plain-English reason if a second
+        source of the same currency and period contradicts the filing's debt figure materially, else None."""
+        if debt is None or not self.cross_debt:
+            return None
+        match = min((e for e in self.cross_debt if abs(_gap(end, e)) <= 10), key=lambda e: abs(_gap(end, e)), default=None)
+        if match is None:
+            return None
+        y_ex, y_all = self.cross_debt[match]
+        row = self.pool.get(end) or {}
+        scale_ref = C.num(row.get("total_liabilities")) or C.num(row.get("total_assets"))
+        floor = max(5e6, 0.01 * scale_ref) if scale_ref and scale_ref > 0 else 5e6
+        if y_ex is not None and y_ex > debt * 1.10 and (y_ex - debt) > floor:
+            return "a second source (Yahoo Finance) reports materially higher debt for the same period"
+        if self.kind != "mortgage_reit" and y_all is not None and debt > y_all * 1.15 and (debt - y_all) > floor:
+            return "a second source (Yahoo Finance) reports materially lower debt for the same period"
+        return None
+
     def balance(self, end):
         if end not in self.pool:
             return {}
@@ -547,8 +576,13 @@ class Statements:
             return b
         if self.borrows:
             b["debt"], b["leased"], b["no_debt"] = self.filed.debt(end)
+            if b["debt"] is not None:
+                if block := self._cross_block(end, b["debt"]):
+                    b["debt"], b["leased"], b["no_debt"] = None, False, block
             if self.with_leases and b["debt"] is not None and not b["leased"] and (held := self.filed.leases(end)) is not None:      # other days have it with them only
                 b["debt"], b["leased"] = b["debt"] + held, True
+        else:
+            b["debt"], b["leased"], b["no_debt"] = None, False, None
         if b["loans"] is None and self.deposits:
             b["loans"] = self.filed.loans(end)
         b["cash"] = b["cash"] if b["cash"] is not None else self.filed.cash(end)
@@ -777,6 +811,46 @@ def company_kind(sym):
     return rules.kind_of(valuation._profile(sym).get("industry"))
 
 
+def _cross_debt(sym, currency):
+    """{period_ending: (ex_lease, with_lease)} from Yahoo Finance balance sheets of the same currency, for block-only
+    cross-checking of SEC filings. Never supplies or clears a filing figure; returns {} quietly when unavailable."""
+    if not currency:
+        return {}
+    ccy = str(currency).upper()
+
+    def run():
+        out = {}
+        for period in ("annual", "quarter"):
+            try:
+                rows, _ = F._get(sym, "balance", "yfinance", period, F.YAHOO_MAX_LIMIT)
+            except C.CompositeError:
+                continue
+            for r in rows or []:
+                end = r.get("period_ending")
+                r_ccy = str(r.get("reported_currency") or r.get("currency") or "").upper()
+                if not end or r_ccy != ccy:
+                    continue
+                total, leases = C.num(r.get("total_debt")), C.num(r.get("capital_lease_obligations"))
+                ltd, cur = C.num(r.get("long_term_debt")), C.num(r.get("current_debt"))
+                if total is not None and leases is not None and 0 <= leases <= total:
+                    ex = total - leases
+                elif ltd is not None and cur is not None:
+                    ex = ltd + cur
+                elif total is not None and leases is None:
+                    ex = total
+                else:
+                    ex = None
+                all_d = total if total is not None else ex
+                if ex is not None or all_d is not None:
+                    out.setdefault(end, [ex, all_d])
+        return out
+    try:
+        got = C.cached_disk(C.disk_name("ydebt1_", f"{sym}_{ccy}"), 12 * 3600, run)
+        return {k: (v[0], v[1]) for k, v in (got or {}).items()}
+    except C.CompositeError:
+        return {}
+
+
 def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     """(statement set, Statements, columns with their "cells", notes): every ratio of every period shown. per_share=False
     leaves the per-share figures out, and with them the question for stock splits."""
@@ -786,8 +860,9 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     st = Statements(got)
     filed, listed = _filings(sym, st), _splits(sym) if per_share else None
     splits = share_splits(listed, st.counts(filed, listed)) if per_share else None
-    borrows = rules.invested_capital_means_something(kind)
-    st.use_filings(filed, splits, borrows)
+    borrows = "debt_equity" not in rules.RULES[kind][0]
+    cross = _cross_debt(sym, got.get("currency")) if borrows and filed is not None and filed.cik else {}
+    st.use_filings(filed, splits, borrows, kind=kind, cross_debt=cross)
     st.debt_tags = _debt_tags(sym, st) if borrows and st.filed is None else {}
     st.leases = bool(st.debt_tags) and holds_leases(st.recent, st.debt_tags)
     st.deposits = (_by_day(sym, "Deposits", "deposits") if kind == "bank" and st.provider == "sec" else None) or {}
@@ -802,7 +877,7 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
         c["per"], c["per0"] = of and of(c["end"]), of and of(c["ago"])
         c["cells"] = column(c["now"], c["before"], c["year"], c["bal"], c["bal0"], c["per"], c["per0"])
     notes = []
-    if any(c["bal"].get("long_only") for c in cols) and rules.invested_capital_means_something(kind):
+    if any(c["bal"].get("long_only") for c in cols) and borrows:
         notes.append(LONG_ONLY)
     if no_ltm(st, cols):
         notes.append(NO_LTM)

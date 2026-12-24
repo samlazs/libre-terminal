@@ -31,7 +31,7 @@ def _figures(year, balance):
     def first(of, *names):
         return next((of[n] for n in names if of.get(n) is not None), None)
     return {"net_income": first(year, "ni_common", "ni"), "revenue": year.get("revenue"), "operating_income": year.get("ebit"), "da": year.get("da"), "fcf": None if year.get("cash_gone") and not year.get("cash_clean") else year.get("fcf"),
-            "equity": first(balance, "common_equity", "equity"), "debt": balance.get("debt"), "cash": balance.get("cash"),
+            "equity": first(balance, "common_equity", "equity"), "debt": balance.get("debt"), "no_debt": balance.get("no_debt"), "cash": balance.get("cash"),
             "split": year.get("ocf_sold") is not None}      # do the cash flows tell a business sold apart?
 
 
@@ -478,6 +478,9 @@ def reasons(day, last, end, count, cap, figures, parted, unlike, earned):
             out[m] = MIXED
         elif lack and figures.get("cash_mixed"):
             out[m] = "Cash flow and depreciation of the twelve months still have a business sold or spun off that revenue leaves out."
+        elif "debt" in lack and figures.get("no_debt"):
+            other = [name for name in lack if name != "debt"]
+            out[m] = f"Debt left open: {figures['no_debt']}." + (f" Also missing: {', '.join(other)}." if other else "")
         elif lack:
             out[m] = f"The filings public by {day} do not give, or leave open: {', '.join(lack)}."
     return out
