@@ -8,7 +8,8 @@ import composite as C
 import news_companies as N
 
 FILERS = {"HUBG": "Hub Group, Inc.", "PBF": "PBF Energy Inc.", "FISI": "FINANCIAL INSTITUTIONS INC", "WPC": "W. P. Carey Inc.", "ONON": "On Holding AG", "CLYM": "Climb Bio, Inc.", "DJT": "Trump Media",
-          "MSTR": "Strategy Inc", "GOOG": "Alphabet Inc.", "AAPL": "Apple Inc.", "GEVO": "Gevo, Inc.", "CLNE": "Clean Energy Fuels Corp.", "UUUU": "Energy Fuels Inc", "CRML": "Critical Metals Corp.", "NDAQ": "NASDAQ, INC.", "PDI": "PIMCO Dynamic Income Fund", "PRU": "PRUDENTIAL FINANCIAL INC"}
+          "MSTR": "Strategy Inc", "GOOG": "Alphabet Inc.", "AAPL": "Apple Inc.", "GEVO": "Gevo, Inc.", "CLNE": "Clean Energy Fuels Corp.", "UUUU": "Energy Fuels Inc", "CRML": "Critical Metals Corp.", "NDAQ": "NASDAQ, INC.", "PDI": "PIMCO Dynamic Income Fund", "PRU": "PRUDENTIAL FINANCIAL INC",
+          "AI": "C3.ai, Inc.", "IT": "Gartner, Inc.", "NOW": "ServiceNow, Inc.", "ON": "ON Semiconductor Corp.", "ALL": "Allstate Corp.", "ARE": "Alexandria Real Estate Equities, Inc.", "WELL": "Welltower Inc.", "GDP": "Goodrich Petroleum Corp."}
 N._INDEX.update(at=N.index(FILERS), names=FILERS)
 
 NAMED = [
@@ -30,6 +31,11 @@ NAMED = [
     ("What's Going On With Critical Metals Stock?", ["CRML"]), ("Visa Cuts Interchange Fees", ["V"]), ("Visa cuts 400 jobs", ["V"]), ("Block cuts $300mn of costs", ["XYZ"]), ("Visa cuts revenue forecast", ["V"]), ("Block Cuts Profit Forecast", ["XYZ"]),
     ("Payments: Visa cuts 5% of staff", ["V"]), ("Jack Dorsey's Block cuts nearly half its staff", ["XYZ"]), ("Intel Director Lip-Bu Tan Quits Board", ["INTC"]), ("Intel Chief Executive Lip-Bu Tan speaks", ["INTC"]), ("Freeport-McMoRan cuts guidance", ["FCX"]),
     ("Shell to Exit Silicon Ranch", ["SHEL"]), ("BP, Gabon Sign Preliminary Deal", ["BP"]),
+    ("C3.ai shares rise on enterprise software demand", ["AI"]),
+    ("C3.ai (NYSE: AI) beats estimates", ["AI"]),
+    ("$AI jumps after contract win", ["AI"]),
+    ("ServiceNow (NYSE: NOW) raises outlook", ["NOW"]),
+    ("ON Semiconductor (NASDAQ: ON) cuts forecast", ["ON"]),
 ]
 for title, want in NAMED:
     check(N.named(title) == want, f"{title!r}: {N.named(title)} is not {want}")
@@ -42,7 +48,24 @@ NOBODY = ["Trump says tariffs stay", "On Wednesday, stocks climb", "Nasdaq slips
           "Intel Vice Chair Warner Demands Answers", "Intel Vice Chairman Rubio Warns on China", "Intel Director Gabbard Fires Two", "Intel Ranking Member Himes Objects", "Intel Chair Resigns Over Leak", "Former Intel Chairman Retires From Congress",
           "Intel Vice-Chair Warner Demands Answers", "Top Intel Democrat Himes Objects", "Intel Democrats Demand Answers", "Intel Republicans Split", "UK Visa Cuts Target Students",
           "Trump Visa Cuts Over Gaza Protests Spark Lawsuit", "UK Visa Cuts Fees for Scientists", "Visa Cuts Threaten Jobs", "Trump's Visa Cuts Over 1,000 Students",
-          "Golden Miner Critical Metals Corp. Starts Drilling", "Japan to Buy Critical Metals Stock for Emergencies", "US Intel Shows Troop Moves", "US Raises Visa Bond Requirement", "Freeport, Texas chemical fire kills two", "Democrats Block Dividend Tax", "Judge to Block Sales of Seized Oil", "Court Could Block Stock Sale", "Fuel shell companies fined", "intel agencies warn", "hub group of cities meets", "GEVO", "Pimco Dynamic Income Fund pays", "3M Treasury yield falls", "CEO (CEO) named", ""]
+          "Golden Miner Critical Metals Corp. Starts Drilling", "Japan to Buy Critical Metals Stock for Emergencies", "US Intel Shows Troop Moves", "US Raises Visa Bond Requirement", "Freeport, Texas chemical fire kills two", "Democrats Block Dividend Tax", "Judge to Block Sales of Seized Oil", "Court Could Block Stock Sale", "Fuel shell companies fined", "intel agencies warn", "hub group of cities meets", "GEVO", "Pimco Dynamic Income Fund pays", "3M Treasury yield falls", "CEO (CEO) named",
+          "Speech by Governor UEDA at the Meeting of Councillors of Keidanren (AI and Japan's Economy)",
+          "Artificial Intelligence (AI) and productivity growth",
+          "Information Technology (IT) spending slows across Europe",
+          "Central bank policy (ALL) review published",
+          "Inflation outlook (NOW) faces renewed pressure",
+          "Gross Domestic Product (GDP) revised higher",
+          "Onshore wind capacity (ON) expands in Q3",
+          "Commercial real estate (ARE) vacancy rises",
+          "Sovereign wealth outlook (WELL) for 2027",
+          "European Union (EU) trade talks resume",
+          "United Kingdom (UK) gilts steady",
+          "Prime Minister (PM) outlines budget",
+          "Personal computer (PC) shipments fall",
+          "Washington (DC) budget impasse deepens",
+          "Intellectual property (IP) rules tighten",
+          "Human resources (HR) software slows",
+          ""]
 for title in NOBODY:
     check(N.named(title) == [], f"{title!r} names nobody, got {N.named(title)}")
 

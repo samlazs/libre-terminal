@@ -107,7 +107,7 @@ TOPIC_DEF = {
 # "Chip" would otherwise find "Chipotle". The second list holds whole words and compound ends.
 _DE = {
     "rates": (["Zins", "Leitzins", "Bauzins", "Notenbank", "Zentralbank", "Geldpolitik", "Staatsanleihe", "Bundesanleihe", "Bundesbank", "Renditen"], ["EZB", "Fed"]),
-    "macro": (["Inflation", "Erzeugerpreis", "Verbraucherpreis", "Großhandelspreis", "Einfuhrpreis", "Konjunktur", "Rezession", "Wirtschaftswachstum", "Wirtschaft schrumpf", "Wirtschaft wächst",
+    "macro": (["Inflation", "Erzeugerpreis", "Verbraucherpreis", "Großhandelspreis", "Einfuhrpreis", "Importpreis", "Konjunktur", "Rezession", "Wirtschaftswachstum", "Wirtschaft schrumpf", "Wirtschaft wächst",
                "Bruttoinlandsprodukt", "Arbeitslos", "Arbeitsmarkt", "Erwerbstätig", "Reallöhne", "Außenhandel", "Exporte", "Importe", "Auftragseing",
                "Industrieproduktion", "Produktion im", "Einzelhandelsumsatz", "Baugenehmigung", "Gastgewerbeumsatz", "Insolvenzen im"],
               ["BIP", "Ifo", "ZEW"]),

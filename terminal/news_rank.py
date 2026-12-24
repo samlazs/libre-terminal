@@ -5,6 +5,10 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+import news_companies
+import news_entities
+import news_story
+
 STAGE_WEIGHT = {"preview": 0.25, "commentary": 0.1, "reported": 1.0, "update": 1.0}
 PREVIEW = re.compile(r"\b(previews?|what to expect|analysts? expect[s]?|ahead of|before .{0,30}earnings|expected to|set to|due to report|"
                      r"to (report|release|announce|post)|will (report|release|announce|post)|estimates? ahead|week ahead)\b", re.I)
@@ -20,7 +24,14 @@ GUIDANCE = re.compile(r"\b(guidance|outlook|forecast[s]?|profit warning|prognose
 EVENTS = (("legal", "Legal"), ("deal", "M&A"), ("rating", "Rating"), ("policy", "Policy"), ("policy-trade", "Policy"),
           ("data", "Macro"), ("supply", "Supply"), ("disruption", "Supply"), ("results", "Earnings"))
 # The badge on the card says less than the clustering uses: a word such as "forecast", "sales" or "settle" is not yet an event.
-EARNINGS = re.compile(r"\b(results|earnings|EPS|profits?|revenues?|Quartal\w*|Gewinn\w*|Umsatz\w*|Ergebnis\w*)\b", re.I)
+EARNINGS = re.compile(r"\b(results|earnings|EPS|profits?|revenues?|Quartal(?:szahlen|sergebnis\w*|sgewinn\w*|sbericht\w*|sumsatz\w*)|Gewinn\w*|Umsatz\w*|Ergebnis\w*)\b", re.I)
+NON_EARNINGS_RESULTS = re.compile(
+    r"\b(?:poll|election|vote|voting|referendum|survey|census|auction|tender|stress[- ]?test|trial|study|research|statistical|statistics|"
+    r"investment|revised|preliminary|provisional)\b.{0,45}\bresults?\b"
+    r"|\bresults? of (?:the )?(?:BIS|ECB|Fed|BoJ|BoE|IMF|OECD|SNB|ONS|Destatis|survey|poll|election|auction|tender|stress[- ]?test|census|"
+    r"banking|international|monthly|quarterly|annual)\b",
+    re.I,
+)
 CREDIT_RATING = re.compile(r"\b(downgrad\w+|credit rating|Moody's|Fitch|S&P Global Ratings|outlook to (?:negative|positive))\b", re.I)
 SUPPLY = re.compile(r"\b(OPEC\+?|suppl(?:y|ies)|output|production|inventor(?:y|ies)|stockpiles?|crude|blockade)\b", re.I)
 DISRUPTION = re.compile(r"\b(outages?|strikes?|explosion|fire at|attack(?:s|ed)?|disruptions?|recalls?|hack(?:ed)?|breach(?:es)?|default(?:s|ed)?|bankruptcy|insolvency|"
@@ -35,11 +46,18 @@ RATED_BUY = re.compile(r"\b(upgrad\w+|downgrad\w+|initiat\w+|reiterat\w+|rating|
 SHOPPING = re.compile(r"\b(reasons?|stocks?|shares|ETFs?|time|names)(?: (?!offer|bid|deal|swap|plan)\w+)? to buy\b|\bto buy\b.{0,30}\b(now|today|dip)\b", re.I)
 
 
-def shown_event(event, title, company):
+def _is_official_feed(feed):
+    return bool(feed) and feed not in ("sec_8k", "tmx") and news_story.kind_of({"feed": feed}) == "official"
+
+
+def shown_event(event, title, company, official=False):
     """The event as printed: only when the headline says so. company: the story was matched to a company."""
+    if official and event in ("Earnings", "Guidance"):
+        return ""
     if event == "M&A" and RATED_BUY.search(title):
         return "Rating"
-    if (event == "Guidance" and not company or event == "Earnings" and not EARNINGS.search(title)
+    if (event == "Guidance" and not company
+            or event == "Earnings" and (not EARNINGS.search(title) or NON_EARNINGS_RESULTS.search(title))
             or event == "Rating" and not company and not CREDIT_RATING.search(title)
             or event == "Legal" and not SETTLE.search(title) or event == "M&A" and SHOPPING.search(title)):
         return ""
@@ -50,12 +68,15 @@ def shown_event(event, title, company):
 
 def classify(title, kinds, feed, opinion):
     """Classify independently of subject relevance and the card's source/driver label."""
+    official = _is_official_feed(feed)
     if feed == "sec_8k" or FILING.search(title):
         event = "Filing"
-    elif GUIDANCE.search(title) and not {"rating", "policy", "data"}.intersection(kinds):
+    elif not official and GUIDANCE.search(title) and not {"rating", "policy", "data"}.intersection(kinds):
         event = "Guidance"
     else:
-        event = next((name for kind, name in EVENTS if kind in kinds), "")
+        event = next((name for kind, name in EVENTS if kind in kinds and not (official and name == "Earnings")), "")
+        if event == "Earnings" and NON_EARNINGS_RESULTS.search(title):
+            event = "Macro" if "data" in kinds else ""
     if opinion or COMMENT.search(title):
         stage = "commentary"
     elif PREVIEW.search(title):
@@ -69,7 +90,20 @@ def classify(title, kinds, feed, opinion):
 
 SPAN = dt.timedelta(hours=6)
 ACCESSION = re.compile(r"(?<!\d)(\d{10})-?(\d{2})-?(\d{6})(?!\d)")
-STOP = set("a an the of to in on for and or at by with from as is are was be it its this that after over amid into new says say said vs".split())
+STOP = set("a an the of to in on for and or at by with from as is are was be it its this that after over amid into new says say said vs "
+           "will ll he she his her they their now how more most report reports reported reportedly source sources corp inc corporation co ltd plc".split())
+STEMS = {
+    "chips": "chip", "controls": "control", "exports": "export", "rates": "rate", "hikes": "hike", "talks": "talk",
+    "shares": "share", "stocks": "stock", "charges": "charge", "orders": "order", "deals": "deal", "returns": "return",
+    "surges": "surge", "surged": "surge", "jumps": "jump", "jumped": "jump", "raises": "raise", "raised": "raise",
+    "rises": "rise", "rose": "rise", "falls": "fall", "fell": "fall", "drops": "drop", "dropped": "drop",
+    "gains": "gain", "gained": "gain", "slides": "slide", "slid": "slide", "cuts": "cut", "plans": "plan",
+    "planned": "plan", "faces": "face", "faced": "face", "backs": "back", "backed": "back", "nears": "near",
+    "neared": "near", "beats": "beat", "misses": "miss", "eyes": "eye", "sees": "see", "weighs": "weigh",
+    "weighed": "weigh", "detracts": "detract", "detracted": "detract", "billion": "bn", "million": "mn",
+}
+_SCALE_NUM = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:b|bn|billion)\b")
+_SCALE_MN = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:m|mn|million)\b")
 PERIOD = re.compile(r"\b(q[1-4]|[1-4]q|(?:first|second|third|fourth)[ -]quarter|fy\s*\d{2,4}|20\d\d|"
                     r"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
                     r"sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b")
@@ -117,6 +151,7 @@ class Candidate:
     periods: frozenset
     accession: str
     about: frozenset = frozenset()       # a private list's companies in the story: one link never joins two companies' stories
+    companies: frozenset = frozenset()   # companies named in a broad headline: disjoint issuers never cluster
 
     @property
     def tier(self):
@@ -135,23 +170,38 @@ class Candidate:
         return self.quality, self.date, self.item["publisher"], self.item["title"], self.item.get("url") or "", self.item.get("feed") or ""
 
 
+def _norm_words(title):
+    s = news_entities.fold(PREFIX.sub("", title)).casefold()
+    s = re.sub(r"\bu\.s\.a?\b", "us", s)
+    s = re.sub(r"\ba\.i\.\b", "ai", s)
+    s = re.sub(r"['’]s\b", "", s)
+    s = BANK_NAME.sub(lambda m: BANKS[m.group()], s)
+    s = _SCALE_NUM.sub(r"\1bn", s)
+    s = _SCALE_MN.sub(r"\1mn", s)
+    return s, [STEMS.get(w, w) for w in re.findall(r"\w+", s) if w not in STOP]
+
+
 def candidate(item, hit, label, opinion, mat, kinds, equity):
     title = item["title"]
     event, stage = classify(title, kinds, item.get("feed"), opinion)
-    normalized = BANK_NAME.sub(lambda m: BANKS[m.group()], PREFIX.sub("", title).casefold())
-    words = [w for w in re.findall(r"\w+", normalized) if w not in STOP]
+    normalized, words = _norm_words(title)
     # A company card already verifies the issuer. Broad cards need a matching headline subject.
     subject = "" if equity else next(iter(words), "")
+    companies = frozenset() if equity else frozenset(news_companies.named(title))
     weight = (mat + item.get("boost", 0)) * STAGE_WEIGHT[stage]
     return Candidate(item, hit, label, opinion, event, stage, weight, frozenset(words), subject,
-                     frozenset(PERIOD.findall(normalized)), accession(item))
+                     frozenset(PERIOD.findall(normalized)), accession(item), companies=companies)
 
 
 def _title_overlap(a, b):
     if a.tokens == b.tokens:
-        return 1
+        return 1.0
     common = len(a.tokens & b.tokens)
-    return common / min(len(a.tokens), len(b.tokens)) if common >= 3 else 0
+    if common < 3:
+        return 0.0
+    ratio = common / min(len(a.tokens), len(b.tokens))
+    # Four or more shared normalized content words in the same window reliably mark near-identical wire pickups.
+    return max(ratio, 0.6) if common >= 4 and ratio >= 0.55 else ratio
 
 
 def _other_company(a, b):
@@ -201,7 +251,13 @@ class Cluster:
 
     def similarity(self, story):
         a = self.anchor
-        if story.date - a.date > SPAN or story.event != a.event or story.subject != a.subject:
+        if story.date - a.date > SPAN:
+            return 0
+        if story.event and a.event and story.event != a.event:
+            return 0
+        if a.companies and story.companies and not (a.companies & story.companies):
+            return 0
+        if a.subject and story.subject and a.subject != story.subject and a.subject not in story.tokens and story.subject not in a.tokens:
             return 0
         if story.accession and self.accession and story.accession != self.accession:
             return 0

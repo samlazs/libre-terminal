@@ -424,4 +424,31 @@ for listed in ("(BVC: ECOPETROL; NYSE: EC)", "(BSE: 507685, NYSE: WIT)", "(SEHK:
     check(keydev._DEFINED.sub("", f"Acme S.A. {listed} announces a deal") == "Acme S.A. announces a deal", f"a listing on two exchanges is left out: {listed}")
 check(keydev._DEFINED.sub("", "All markets (except Nasdaq) open") == "All markets (except Nasdaq) open", "words about an exchange stay")
 
+# ---- undated standing feed items (e.g. SNB Web-TV stamped with channel dcterms:created) never fake current timestamps
+_snb_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/">
+<channel>
+  <title>SNB</title>
+  <dc:date>2026-12-24T23:20:02Z</dc:date>
+  <dcterms:created>2026-12-24T23:20:02Z</dcterms:created>
+  <item><title>2026-12-22 - Press release - Balance of payments</title><link>https://www.snb.ch/a</link><dc:date>2026-12-22T08:00:00Z</dc:date></item>
+  <item><title>2026-12-25 - Web-TV - Web TV: SNB events</title><link>https://www.snb.ch/webtv</link><dc:date>2026-12-24T23:20:02Z</dc:date></item>
+</channel></rss>"""
+_snb_parsed = news.parse_feed(_snb_xml)
+check(len(_snb_parsed) == 2 and _snb_parsed[0]["date"] is not None and _snb_parsed[1]["date"] is None,
+      "SNB standing item stamped with channel dcterms:created is treated as undated")
+_bea_xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <title>BEA</title><pubDate>Wed, 23 Dec 2026 08:30:00 EST</pubDate><lastBuildDate>Wed, 23 Dec 2026 08:30:00 EST</lastBuildDate>
+  <item><title>Personal Income and Outlays</title><link>https://apps.bea.gov/a</link><pubDate>Wed, 23 Dec 2026 08:30:00 EST</pubDate></item>
+</channel></rss>"""
+check(news.parse_feed(_bea_xml)[0]["date"] is not None, "BEA first item matching channel lastBuildDate stays dated")
+
+# ---- regional monitor keeps regional business stories without English-only market-keyword filtering
+with patch.object(news, "collect", return_value=([it("Handelsblatt: Mittelstand investiert mehr im Inland", "Handelsblatt", 2, 10, "handelsblatt")], {"handelsblatt"})), \
+        patch.object(news.dt, "datetime", wraps=dt.datetime) as _clock:
+    _clock.now.return_value = NOW
+    _ea = news.news(subject="market", mode="monitor", feeds="ea")
+check(len(_ea["results"]) == 1, "regional monitor keeps regional business items")
+
 done("test_news")

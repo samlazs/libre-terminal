@@ -192,6 +192,16 @@ def parse_feed(body):
                       (f"&#{ord(html.unescape(m.group(0)))};" if len(html.unescape(m.group(0))) == 1 else "&amp;" + m.group(1) + ";"), text)
         root = ET.fromstring(re.sub(r"^<\?xml[^>]*\?>", "", text.lstrip("﻿ \r\n")))
     out = []
+    ch_created, ch_build = None, None
+    for el in root.iter():
+        if el.tag.split("}")[-1] == "channel":
+            for c in el:
+                t = c.tag.split("}")[-1]
+                if t == "created" and ch_created is None:
+                    ch_created = _ptime(c.text)
+                elif t in ("lastBuildDate", "date") and ch_build is None:
+                    ch_build = _ptime(c.text)
+            break
     for el in root.iter():
         if el.tag.split("}")[-1] not in ("item", "entry"):
             continue
@@ -215,6 +225,14 @@ def parse_feed(body):
                 r["summary"] = _text(c.text)[:300]
         if r["title"]:
             out.append(r)
+    # Standing/undated items in some official feeds (e.g. SNB Web-TV) inherit the channel's own build/creation timestamp.
+    first_date = out[0]["date"] if out else None
+    for i, r in enumerate(out):
+        d = r["date"]
+        if d is None:
+            continue
+        if (ch_created is not None and d == ch_created) or (i > 0 and ch_build is not None and d == ch_build and first_date is not None and d > first_date):
+            r["date"] = None
     return out
 
 
@@ -329,13 +347,13 @@ MATERIAL = [   # (pattern, weight, kind)
     (r"\b(CPI|PCE|PPI|inflation|payrolls|jobs report|jobless|unemployment|GDP|PMI|retail sales|industrial production|housing starts|trade balance|"
      r"trade deficit|consumer confidence|Inflation|Arbeitslos|Konjunktur|BIP|Ifo|ZEW|Tankan|core prices)\b", 2.0, "data"),
     (r"\b(results|earnings|EPS|quarterly|profit|revenue|sales|guidance|outlook|forecast|beats?|misses|tops estimates|"
-     r"profit warning|Quartal|Gewinn|Umsatz|Prognose|Gewinnwarnung|Ergebnis)\b", 1.8, "results"),
+     r"profit warning|Quartal(?:szahlen|sergebnis\w*|sgewinn\w*|sbericht\w*|sumsatz\w*)|Gewinn|Umsatz|Prognose|Gewinnwarnung|Ergebnis)\b", 1.8, "results"),
     (r"\b(M&A|acquire[sd]?|acquisition|merger|merge|takeover|buyout|bid for|to buy|deal to|stake in|divest|spin[- ]?off|Übernahme|Fusion)\b", 2.0, "deal"),
     (r"\b(downgrades?|upgrades?|downgraded|upgraded|credit rating|outlook (to )?negative|outlook (to )?positive|Moody's|Fitch|price target)\b", 1.4, "rating"),
     (r"\b(sanctions?|tariffs?|embargo|export (ban|controls?|curbs?)|price cap|Zölle?)\b", 1.6, "policy-trade"),
     (r"\b(outage|strike|halt(s|ed)?|shut(s|down)?|explosion|fire at|attack(s|ed)?|disruption|blockade|recall|hack(ed)?|breach|default(s|ed)?|"
      r"bankruptcy|insolvency|leak|spill|Insolvenz|Streik)\b", 1.6, "disruption"),
-    (r"\b(lawsuits?|sues?|sued|probe|investigation|charged|fine[sd]?|settle(s|ment)?|antitrust|SEC charges|Klage|Ermittlung)\b", 1.2, "legal"),
+    (r"\b(lawsuits?|sues?|sued|probe|investigation|charged|criminal charges|fraud charges|SEC charges|fine[sd]?|settle(s|ment)?|antitrust|Klage|Ermittlung)\b", 1.2, "legal"),
     (r"\b(OPEC\+?|supply (cuts?|shortages?|chain)|output (cuts?|increase)|production (cuts?|quota)|inventor(y|ies)|stockpiles?|crude stocks?)\b", 1.6, "supply"),
     (r"\b(plunges?|plummets?|surges?|soars?|tumbles?|slumps?|sinks?|jumps?|crash(es)?|sell-?off|rout|record high|record low|worst (day|week)|best (day|week)|"
      r"all-time high|bricht ein|Kurssturz|Rekordhoch)\b", 1.0, "move"),
@@ -959,7 +977,7 @@ def row_of(cluster, now, market=False, company=False, symbols=()):
             "first_seen": _stamp(cluster.anchor.date), "published_at": _stamp(lead.date), "updated_at": updated,
             "source": src, "author": src, "body": read_link(it["publisher"], it.get("url")),
             "tag": lead.label or ("Official" if lead.tier == 1 else ""), "is_driver": bool(lead.label),
-            "event_type": news_rank.shown_event(lead.event, it["title"], company), "stage": lead.stage,
+            "event_type": news_rank.shown_event(lead.event, it["title"], company, official=news_story.kind_of(it) == "official"), "stage": lead.stage,
             "excerpt": "Also: " + ", ".join(others[:5]) if others else "", "tier": lead.tier,
             "score": round(score, 2), "sources_n": n, "feed": it.get("feed") or "", **news_story.details(cluster, symbols)}
 
@@ -1091,8 +1109,9 @@ def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", l
     except ValueError:
         hours = 48
     hours = max(1.0, min(hours, 24 * 14))
+    limit_default = limit in ("", None)
     try:
-        limit = int(limit) if limit not in ("", None) else ((200 if subj.market else 80) if mode == "monitor" else 20)    # the page filters what it was given
+        limit = int(limit) if not limit_default else ((200 if subj.market else 80) if mode == "monitor" else 20)    # the page filters what it was given
     except ValueError:
         limit = 20
     feed_ids = subj.feeds
@@ -1116,18 +1135,19 @@ def news(subject="", symbol="", country="", mode="top", feeds="all", hours="", l
         elif f in REGIONS:
             feed_ids = REGIONS[f][1]
             if not (subj.equity and explicit):
-                hours = max(hours, 24 * 14 if f == "banks" else 48)       # supervisors publish weekly, not hourly
+                hours = max(hours, 24 * 14 if f == "banks" else 24 * 7 if f in ("jp", "uk") else 96)       # supervisors publish weekly, regional desks slower than global wires
         elif subj.market:
             feed_ids = monitor_feeds()
     items, used = collect(subj, feed_ids, queries=queries and bool(subj.queries))
     # Apply literal company cutoffs to the same snapshot. Count distinct stories after filtering
     # and clustering, independent of small display limits. Weekend padding is for other subjects.
     windows = (48, 96, 168) if adaptive else (hours if subj.equity else _window(hours),)
+    min_direct = 14 if limit_default else 3
     now = dt.datetime.now(dt.timezone.utc)
     for win in windows:
-        rows = rank(subj, items, mode=mode, hours=win, now=now, limit=max(3, limit) if adaptive else limit,
-                    require_market=not (mode == "monitor" and str(feeds).lower() in ("official", "banks")))
-        if sum(map(_direct, rows)) >= 3:
+        rows = rank(subj, items, mode=mode, hours=win, now=now, limit=max(min_direct, limit) if adaptive else limit,
+                    require_market=not (mode == "monitor" and str(feeds).lower() in ("official", "banks", *REGIONS)))
+        if sum(map(_direct, rows)) >= min_direct:
             break
     rows = rows[:limit]
     out = {"results": rows, "order": "time" if mode == "monitor" else "rank", "subject": subj.name, "sources": _sources(used, subj, rows)}

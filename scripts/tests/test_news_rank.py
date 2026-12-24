@@ -150,4 +150,38 @@ for short, long in (("Fed", "Federal Reserve"), ("ECB", "European Central Bank")
     rows = rank([story(name + " raises interest rates by 25 basis points", pub=name) for name in (short, long)], subject=MARKET)
     check(len(rows) == 1 and rows[0]["sources_n"] == 2, short + " policy synonyms")
 
+# Official statistical / central-bank releases are never corporate Earnings (Destatis, BoJ/BIS, ONS)
+for feed_id, pub, title in (
+    ("destatis", "Destatis", "Preise für Wohnimmobilien im 3. Quartal 2026: -0,3 % zum Vorjahresquartal"),
+    ("destatis", "Destatis", "Öffentliche Schulden im 3. Quartal 2026 um 1,9 % höher als im Vorquartal"),
+    ("boj", "Bank of Japan", "Results of BIS International Locational Banking Statistics in Japan"),
+    ("ons", "ONS", "Business investment in the UK: July to September 2026 revised results"),
+):
+    rows = news.rank(MARKET, [story(title, pub=pub, tier=1, feed=feed_id)], mode="monitor", hours=72, now=NOW, limit=10, require_market=False)
+    check(len(rows) == 1 and rows[0]["event_type"] == "", f"official stats never Earnings: {title}")
+check(rank([story("Acme meldet starke Quartalszahlen und höheren Gewinn")])[0]["event_type"] == "Earnings",
+      "German corporate Quartalszahlen stays Earnings")
+
+# Near-identical wire pickups collapse cleanly even with different lead words, inflections, or one missing event tag
+nvda_dups = [
+    story("Megaspeed, linked to Nvidia in chip smuggling probe, to face criminal charges in Singapore", 2, "CBS News"),
+    story("Former Nvidia Partner Megaspeed Faces Criminal Charges in Singapore", 1, "Wall Street Journal"),
+]
+check(len(rank(nvda_dups, subject=MARKET)) == 1 and rank(nvda_dups, subject=MARKET)[0]["sources_n"] == 2,
+      "near-identical wire headlines with different lead words cluster cleanly")
+ueda_dups = [
+    story("Ueda Sees AI as Key Factor for Timing, Pace of Rate Hikes", 1, "Bloomberg"),
+    story("BOJ Gov. Ueda says AI is now a key factor in how fast the BOJ raises rates", 0, "investingLive"),
+]
+check(len(rank(ueda_dups, subject=MARKET)) == 1 and rank(ueda_dups, subject=MARKET)[0]["sources_n"] == 2,
+      "BoJ Ueda wire variations cluster cleanly")
+trump_dups = [
+    story("Trump Says He Will Sign Chip Export Control Legislation", 1, "Bloomberg"),
+    story("Trump says he will sign sweeping chip export controls. US stocks move lower", 0, "investingLive"),
+]
+check(len(rank(trump_dups, subject=MARKET)) == 1, "wire variations with inflections and extra clause cluster cleanly")
+check(len(rank([story("Apple shares jump 5% after quarterly results", 0, "A"),
+                story("Nvidia shares jump 5% after quarterly results", 0, "B")], subject=MARKET)) == 2,
+      "different named companies never cluster")
+
 done("test_news_rank")

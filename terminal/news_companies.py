@@ -16,7 +16,7 @@ import time
 
 import composite as C
 from composite.equity import sec_events
-from news_entities import FIRST_WORDS, GENERIC_PREFIXES, NAME_SUFFIX, fold
+from news_entities import FIRST_WORDS, GENERIC_PREFIXES, NAME_SUFFIX, WORD_TICKERS, fold
 
 # Yahoo symbol = names, the first one shown. A listing abroad is named where the U.S. line is thin or missing.
 NAMED = """
@@ -26,7 +26,7 @@ XOM=ExxonMobil,Exxon Mobil,Exxon|ORCL=Oracle|MA=Mastercard|UNH=UnitedHealth|COST
 NFLX=Netflix|BAC=Bank of America,BofA|ABBV=AbbVie|KO=Coca-Cola|CVX=Chevron|MRK=Merck & Co|AMD=AMD,Advanced Micro Devices|CRM=Salesforce|ADBE=Adobe|PEP=PepsiCo
 CSCO=Cisco|TMO=Thermo Fisher|INTC=Intel|QCOM=Qualcomm|TXN=Texas Instruments|MU=Micron|AMAT=Applied Materials|LRCX=Lam Research|KLAC=KLA Corp|ADI=Analog Devices
 ASML=ASML|ARM=Arm Holdings|SMCI=Super Micro,Supermicro|DELL=Dell Technologies,Dell|HPQ=HP Inc|HPE=Hewlett Packard Enterprise|IBM=IBM|NOW=ServiceNow|INTU=Intuit
-PLTR=Palantir|SNOW=Snowflake Inc|CRWD=CrowdStrike|PANW=Palo Alto Networks|FTNT=Fortinet|ZS=Zscaler|NET=Cloudflare|DDOG=Datadog|MDB=MongoDB|OKTA=Okta|TEAM=Atlassian
+PLTR=Palantir|SNOW=Snowflake Inc|AI=C3.ai|CRWD=CrowdStrike|PANW=Palo Alto Networks|FTNT=Fortinet|ZS=Zscaler|NET=Cloudflare|DDOG=Datadog|MDB=MongoDB|OKTA=Okta|TEAM=Atlassian
 SHOP=Shopify|UBER=Uber|LYFT=Lyft|ABNB=Airbnb|BKNG=Booking Holdings,Booking.com|EXPE=Expedia|DASH=DoorDash|SPOT=Spotify|PINS=Pinterest|SNAP=Snap Inc,Snapchat|RDDT=Reddit
 RBLX=Roblox|TTWO=Take-Two|COIN=Coinbase|HOOD=Robinhood|PYPL=PayPal|SOFI=SoFi|AFRM=Affirm Holdings|MSTR=MicroStrategy|CRWV=CoreWeave|CORZ=Core Scientific
 CBRS=Cerebras|CRCL=Circle Internet|IONQ=IonQ|RGTI=Rigetti|QBTS=D-Wave|SNDK=Sandisk,SanDisk|WDC=Western Digital|STX=Seagate|MRVL=Marvell|ANET=Arista Networks,Arista
@@ -101,7 +101,20 @@ NOT_AFTER = {"AMZN": r"(?! (?i:rain ?forest|river|basin|jungle|deforestation|fir
              "INTC": r"(?! (?i:committees?|agenc(?:y|ies)|officers?|officials?|panel|community|sharing|briefings?|leaks?|sources?|assessments?|head|ranking|democrats?|republicans?|director(?! lip-bu)|vice[ -]chair(?:man|woman)?|chair(?:man|woman)?(?! (?:frank|yeary|of the board))|chief(?! (?:executive|financial|lip-bu|tan)))\b)"}
 NOT_BEFORE = {"F": r"(?<!Doug )(?<!Rob )(?<!Harrison )(?<!Gerald )(?<!Betty )(?<!Premier )(?<!Tom )", "HLT": r"(?<!Paris )", "SCHW": r"(?<!Klaus )", "INTC": r"(?<!Senate )(?<!House )(?<!Military )(?:(?<!U\.S\. )(?<!US )|(?=Intel (?i:stake|shares|stock|deal|investment|holding|chips?|fabs?|plants?|CEO)\b))(?<!Russian )(?<!Israeli )(?<!Ukrainian )",
               "XYZ": r"(?<![Tt]o )(?<!Not )(?<!Will )(?<!Could )(?<!Would )(?<!Can )(?<!May )(?<!Might )(?<!Must )(?<!Should )(?<!Judges )(?<!Lawmakers )(?<!Senators )(?<!Democrats )(?<!Republicans )(?<!Courts )(?<!Regulators )(?<!States )", "V": r"(?<!H-1B )(?<!Work )(?<!Student )(?<!Travel )(?<!Tourist )(?<!U\.S\. )(?<!US )"}
-TICKER = re.compile(r"(?:\$|\((?:NYSE|NASDAQ|Nasdaq|AMEX|NYSE American)?:?\s?|\b(?:NYSE|NASDAQ|Nasdaq):\s?)([A-Z]{1,5}(?:[.-][A-Z])?)(?![\w%])")
+EXPLICIT_TICKER = re.compile(
+    r"(?:\$([A-Z]{1,5}(?:[.-][A-Z])?)(?![\w%])"
+    r"|\(\s*(?:NYSE|NASDAQ|Nasdaq|AMEX|NYSE American|TSX|LSE):\s*([A-Z]{1,5}(?:[.-][A-Z])?)\s*\)"
+    r"|\b(?:NYSE|NASDAQ|Nasdaq|AMEX|NYSE American|TSX|LSE):\s*([A-Z]{1,5}(?:[.-][A-Z])?)(?![\w%]))"
+)
+# Bare parenthesized tickers like "(HUBG)" must close with ")" and exclude short/generic words and macro acronyms.
+PAREN_TICKER = re.compile(r"(?<!\w)\(([A-Z]{1,5}(?:[.-][A-Z])?)\)")
+PAREN_SKIP = WORD_TICKERS | set("""
+    ABS AGI API AUD AUM BEA BIS BLS BOC BOE BOJ BRL BTC CAD CBO CDO CDS CFO CFTC CHF CIO CLO CMO CNY COO CPI CPU
+    CTO DCF DHS DOD DOE DOJ EBA ECB EIA EPA EPS ESG ETF ETH EUR FAA FBI FCC FDA FDIC FED FIN FINRA FOMC FSB FTC
+    GAAP GAO GBP GDP GPU HKD IEA IFRS IMF INR IPO IRR IRS ISM JPY KRW LBO LLM LNG MBS MOM MXN NASA NATO NAV
+    NHTSA NOAA NPV NSA NYC OCC OECD ONS OPEC PBOC PCE PMI PPI RBA RBNZ REIT RMB ROA ROE ROI SDK SEC SNB SOFR
+    SPAC TIPS UAE USD USDA WHO WTI WTO YTD YOY
+""".split())
 _WORD = re.compile(r"[^\W_][^\W_]*")
 SAME = {"GOOG": "GOOGL", "BRK-A": "BRK-B", "FOX": "FOXA"}      # a second share class of the same company
 NOT_NAMES = {("financial", "institutions"), ("w", "p", "carey")}      # filers named like an ordinary phrase or a person
@@ -202,9 +215,14 @@ def named(title, extra=()):
     text = fold(title)
     found = {m.start(): _OWNER.get(m.group(1)) for m in _RX.finditer(text)}
     idx = _INDEX
-    for m in TICKER.finditer(text):
-        sym = m.group(1).replace(".", "-")
+    for m in EXPLICIT_TICKER.finditer(text):
+        raw = m.group(1) or m.group(2) or m.group(3)
+        sym = raw.replace(".", "-")
         if sym in idx["names"] or sym in SHOWN:
+            found.setdefault(m.start(), SAME.get(sym, sym))
+    for m in PAREN_TICKER.finditer(text):
+        sym = m.group(1).replace(".", "-")
+        if len(sym) >= 3 and sym not in PAREN_SKIP and (sym in idx["names"] or sym in SHOWN):
             found.setdefault(m.start(), SAME.get(sym, sym))
     words = [(m.group(), m.start()) for m in _WORD.finditer(text)]
     shouted = text == text.upper()
