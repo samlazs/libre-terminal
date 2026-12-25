@@ -22,7 +22,9 @@ ALLOWED = {
     "composite/gov/calendar.py::congress_schedule": "a meeting whose committee cannot be looked up stays in the list; its name only does not lead to the committee",
     "composite/gov/votes.py::_titles": "a bill keeps its long official title when the list of short ones does not answer",
     "news_companies.py::load": "the names checked by hand work alone meanwhile; the SEC's list is asked for again after ten minutes",
-    "valuation.py::bands": "SEC figures fall back to Yahoo; the basis used is named in the answer",
+    "composite/equity/ratios.py::_cross_debt": "optional block-only Yahoo cross-check of SEC filings; run() re-raises on total outage so {} is never disk-cached, and it never supplies or clears a filing figure",
+    "valuation.py::_by_lines": "SEC figures fall back to Yahoo; the basis used is named in the answer",
+    "valuation.py::_joined": "when older single-line SEC history is unavailable, the chart keeps the ratio-grid window and states 'no older figures' in its tail note",
 }
 # the sites the 1.0 audit found (P2-01 problem_evidence): they must stay migrated, never allow-listed
 MIGRATED = ("bonds.py::maturity_wall.run", "valuation.py::_splits.run", "composite/macro/sources.py::_fred_any.one",

@@ -229,7 +229,7 @@ DASHBOARDS = [
             [W("equity/estimates/price_target", 23, 16, title="Analyst actions", **ANALYST_ACTIONS), X("consensus_revisions", 17, 16)],
             [X("consensus", 23, 14, source="nasdaq", title="Extended EPS consensus (4FY / 5Q)",
                cols=["period", "eps", "eps_low", "eps_high", "eps_n", "eps_growth", "up_30d", "down_30d", "note"]),
-             W("yfinance/estimates/eps_revisions", 17, 14, title="EPS Revision Breadth (7D / 30D)")],
+             W("yfinance/estimates/eps_revisions", 17, 14, title="EPS Revision Breadth (7 and 30 days)")],
             [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps", "equity/fundamental/transcript"], w=40, h=12)]]),
         # four answers first, then holders and insiders as a table beside a chart: that is the first screen. Below, in the same order: more on
         # the holders, stakes over 5%, every insider trade (the sales announced on Form 144 are a choice of that card), who runs the company

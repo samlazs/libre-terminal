@@ -825,11 +825,14 @@ def _cross_debt(sym, currency):
     ccy = str(currency).upper()
 
     def run():
-        out = {}
+        out, ok = {}, False
         for period in ("annual", "quarter"):
             try:
                 rows, _ = F._get(sym, "balance", "yfinance", period, F.YAHOO_MAX_LIMIT)
+                ok = True
             except C.CompositeError:
+                if not ok and period == "quarter":
+                    raise
                 continue
             for r in rows or []:
                 end = r.get("period_ending")
