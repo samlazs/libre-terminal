@@ -196,6 +196,9 @@ PROVIDERS = {
     # 6,000 requests in 20 s
     "coinmetrics": dict(timeout=(20, 12), attempts=2, retry_on=(500, 502, 503, 504, _NET), max_concurrency=2, min_interval=0.0,
                         cooldown_on_429=60, down_for=60, ua=DEFAULT_UA),
+    # USDA Foreign Agricultural Service PSD bulk CSV ZIPs: bounded single attempt with short connect timeout and 2 min outage gate
+    "usda_fas":    dict(timeout=35, connect=5, attempts=1, retry_on=(), max_concurrency=2, min_interval=0.0,
+                        cooldown_on_429=300, down_for=120, ua=DEFAULT_UA),
     "default":     dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=None, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=DEFAULT_UA),
 }
@@ -315,6 +318,8 @@ def provider_of(url: str) -> str:
         return "yahoo_transcript"
     if host == "huggingface.co" and path.startswith(("/datasets/defeatbeta/yahoo-finance-data/", "/api/datasets/defeatbeta/yahoo-finance-data/")):
         return "hf_defeatbeta"
+    if host == "apps.fas.usda.gov":
+        return "usda_fas"
     return "default"
 
 

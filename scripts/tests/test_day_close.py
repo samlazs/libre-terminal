@@ -181,6 +181,36 @@ try:
     check(LOST not in set(broken["date"]) and LAST in set(broken["date"]), "no hourly prices: the day stays empty")
     fix.get = hourly
     check(LOST in set(yh.yf_download("NVDA", interval="1d")["date"]), "and is asked again the next time")
+
+    # B-S2: interleaved 1h / normal 1d parse_quotes (same thread or concurrent thread) must not wipe filled and leak flat OHLC + volume=0
+    import threading
+    t1 = int(dt.datetime(2026, 12, 21, 14, 30, tzinfo=dt.timezone.utc).timestamp())
+    t2 = int(dt.datetime(2026, 12, 22, 14, 30, tzinfo=dt.timezone.utc).timestamp())
+    t3 = int(dt.datetime(2026, 12, 23, 14, 30, tzinfo=dt.timezone.utc).timestamp())
+    iso_fix = rb.MissingSessions(D.Kept(None), get=lambda syms: {})
+    iso_fix.kept.set("AAPL", {"2026-12-22": 255.0})
+    chart_1d = {"meta": {"symbol": "AAPL", "dataGranularity": "1d", "instrumentType": "EQUITY", "exchangeTimezoneName": "America/New_York"},
+                "timestamp": [t1, t2, t3],
+                "indicators": {"quote": [{"open": [250.0, None, 256.0], "high": [252.0, None, 258.0], "low": [249.0, None, 255.0],
+                                          "close": [251.0, None, 257.0], "volume": [100, None, 120]}]}}
+    chart_1h = {"meta": {"symbol": "AAPL", "dataGranularity": "1h", "instrumentType": "EQUITY", "exchangeTimezoneName": "America/New_York"},
+                "timestamp": [t3],
+                "indicators": {"quote": [{"open": [256.0], "high": [258.0], "low": [255.0], "close": [257.0], "volume": [120]}]}}
+    chart_1d_ok = {"meta": {"symbol": "AAPL", "dataGranularity": "1d", "instrumentType": "EQUITY", "exchangeTimezoneName": "America/New_York"},
+                   "timestamp": [t3],
+                   "indicators": {"quote": [{"open": [256.0], "high": [258.0], "low": [255.0], "close": [257.0], "volume": [120]}]}}
+    iso_fix.fill(chart_1d)
+    iso_fix.fill(chart_1h)
+    other_thread = threading.Thread(target=lambda: iso_fix.fill(chart_1d_ok))
+    other_thread.start()
+    other_thread.join()
+    df_aapl = pd.DataFrame({"date": ["2026-12-21", "2026-12-22", "2026-12-23"], "open": [250.0, 255.0, 256.0],
+                            "high": [252.0, 255.0, 258.0], "low": [249.0, 255.0, 255.0],
+                            "close": [251.0, 255.0, 257.0], "volume": [100.0, 0.0, 120.0]})
+    tidied = iso_fix.tidy(df_aapl, ["AAPL"], [])
+    mid = tidied[tidied["date"] == "2026-12-22"].iloc[0]
+    check(all(pd.isna(mid[k]) for k in ("open", "high", "low", "volume")) and mid["close"] == 255.0,
+          f"B-S2: interleaved 1h and concurrent 1d fills preserve NaN blanking of flat OHLC/volume ({mid.to_dict()})")
 finally:
     yfu.parse_quotes, yh.yf_download = saved
 

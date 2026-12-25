@@ -106,7 +106,7 @@ def read_balance(body, crop):
 
 def balance(key):
     crop = CROPS[key]
-    return C.cached_disk("psd_balance_" + key, TTL, lambda: read_balance(C.fetch(FILES.format(crop.file), timeout=40), crop))
+    return C.cached_disk("psd_balance_" + key, TTL, lambda: read_balance(C.fetch(FILES.format(crop.file)), crop))
 
 
 def region(years, year, name, crop):

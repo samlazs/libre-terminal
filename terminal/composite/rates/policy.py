@@ -109,29 +109,69 @@ def _ecb_dfr():
 OFFICIAL = {"US": (lambda: C._fed_target(), FED_SOURCE, "the New York Fed"), "XM": (lambda: C._ecb_dfr(), ECB_SOURCE, "the ECB")}
 
 
-def _policy_feeds(codes=tuple(OFFICIAL)):
+def _policy_feeds(codes=None, *, official_first=False):
     """(monthly, daily, meta). monthly and daily are the BIS series, except that in daily a bank of OFFICIAL has its own
     series when that is at least as recent. Both give the same rate on the same days, so nothing is spliced.
     A part that fails is noted or put in meta["gap"]; with neither BIS file nor an official series, the BIS error is raised.
     meta: {"src": {iso: source used}, "gap": {iso: bank whose own series is unavailable}, "note": {iso: what the rate is}}."""
     today = C._today().isoformat()
     cutoff = (C._today() - dt.timedelta(days=C.DAILY_POLICY_MAX_AGE)).isoformat()
+    recent = (C._today() - dt.timedelta(days=14)).isoformat()
+    ask_own = tuple(OFFICIAL) if codes is None else tuple(iso for iso in OFFICIAL if iso in codes)
+    official_only = bool(official_first and codes and set(codes) <= set(OFFICIAL))
     meta = {"src": {}, "gap": {}, "note": {}}
+    prefetched = {}
+    if official_only:
+        with C.cf.ThreadPoolExecutor(max_workers=max(1, len(ask_own))) as ex:
+            jobs = {iso: ex.submit(C._collect, OFFICIAL[iso][0]) for iso in ask_own}
+            for iso, job in jobs.items():
+                try:
+                    prefetched[iso] = (job.result(), None)
+                except C.CompositeError as e:
+                    prefetched[iso] = (None, e)
+        fresh = {}
+        for iso in ask_own:
+            got, err = prefetched[iso]
+            if err is not None or isinstance(got, C.Partial):
+                break
+            pts = [(d, v) for d, v in got["pts"] if d <= today]
+            pts += [(d, v) for d, v in got.get("changes") or [] if pts and pts[-1][0] < d <= today]
+            if not pts or pts[-1][0] < recent:
+                break
+            fresh[iso] = (got, pts)
+        if len(fresh) == len(ask_own):
+            daily = {}
+            for iso, (got, pts) in fresh.items():
+                _, source, _ = OFFICIAL[iso]
+                got = C._serve(got)
+                daily[iso], meta["src"][iso] = pts, source
+                ahead = next(((d, v) for d, v in got.get("changes") or [] if d > today and v != pts[-1][1]), None)
+                meta["note"][iso] = got.get("note") or "deposit facility rate" + (f"; {ahead[1]:.2f}% from {ahead[0]}" if ahead else "")
+            return {}, daily, meta
+
     with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
-        month, day = ex.submit(C._bis_policy), ex.submit(C._bis_policy_daily)
-        own = {iso: ex.submit(C._collect, OFFICIAL[iso][0]) for iso in OFFICIAL if iso in codes}
+        month = ex.submit(C._collect, C._bis_policy)
+        day = ex.submit(C._collect, C._bis_policy_daily)
+        own = {iso: ex.submit(C._collect, OFFICIAL[iso][0]) for iso in ask_own if iso not in prefetched}
+    day_got, day_err = None, None
     try:
-        daily = dict(day.result())
+        day_got = day.result()
+        daily = dict(day_got.value if isinstance(day_got, C.Partial) else day_got)
     except C.CompositeError as e:
-        C.partial_from(e, "BIS daily policy rates")
-        daily = {}
-    for iso, job in own.items():
+        day_err, daily = e, {}
+    for iso in ask_own:
         _, source, bank = OFFICIAL[iso]
-        try:
-            got = job.result()
-        except C.CompositeError:
-            meta["gap"][iso] = bank                       # policy_sources says so on the views that show this bank
-            continue
+        if iso in prefetched:
+            got, err = prefetched[iso]
+            if err is not None:
+                meta["gap"][iso] = bank
+                continue
+        else:
+            try:
+                got = own[iso].result()
+            except C.CompositeError:
+                meta["gap"][iso] = bank                       # policy_sources says so on the views that show this bank
+                continue
         saved = isinstance(got, C.Partial)                # a copy kept from before the bank stopped answering
         body = got.value if saved else got
         pts = [(d, v) for d, v in body["pts"] if d <= today]
@@ -145,13 +185,27 @@ def _policy_feeds(codes=tuple(OFFICIAL)):
         daily[iso], meta["src"][iso] = pts, source
         ahead = next(((d, v) for d, v in got.get("changes") or [] if d > today and v != pts[-1][1]), None)
         meta["note"][iso] = got.get("note") or "deposit facility rate" + (f"; {ahead[1]:.2f}% from {ahead[0]}" if ahead else "")
+    month_got, month_err = None, None
     try:
-        monthly = month.result()
+        month_got = month.result()
+        monthly = month_got.value if isinstance(month_got, C.Partial) else month_got
     except C.CompositeError as e:
         if not daily:
             raise
-        C.partial_from(e, "BIS monthly policy rates")
-        monthly = {}
+        month_err, monthly = e, {}
+    bis_codes = None if codes is None else [iso for iso in codes if iso not in meta["src"]]
+    uses_bis_day = codes is None or bool(bis_codes)
+    uses_bis_month = codes is None or not official_first or any(not (daily.get(iso) and daily[iso][-1][0] >= cutoff) for iso in bis_codes)
+    if uses_bis_day:
+        if day_err is not None:
+            C.partial_from(day_err, "BIS daily policy rates")
+        elif day_got is not None:
+            C._serve(day_got)
+    if uses_bis_month:
+        if month_err is not None:
+            C.partial_from(month_err, "BIS monthly policy rates")
+        elif month_got is not None:
+            C._serve(month_got)
     return monthly, daily, meta
 
 
@@ -170,11 +224,11 @@ def policy_sources(meta, codes):
 DAILY_POLICY_MAX_AGE = 120          # days: an older daily series is not used (the monthly one then speaks, labelled)
 
 
-def _policy_series(codes=tuple(OFFICIAL)):
+def _policy_series(codes=None):
     """{iso2: [(date, rate), ...]}: the daily series where it is current, else the monthly one (month-end values).
     For views that show only the latest policy rate (Global Yields, Country Monitor, Policy Path). "__meta__" is for
     policy_sources: whose series each rate is. codes: the banks shown, so that no other bank's own series is waited for."""
-    monthly, daily, meta = C._policy_feeds(codes)
+    monthly, daily, meta = C._policy_feeds(codes, official_first=True)
     out = dict(monthly, __meta__=meta)
     cutoff = (C._today() - dt.timedelta(days=C.DAILY_POLICY_MAX_AGE)).isoformat()
     out.update({iso: s for iso, s in daily.items() if s and s[-1][0] >= cutoff})

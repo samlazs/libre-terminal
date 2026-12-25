@@ -188,4 +188,36 @@ with patch.object(C, "api", lambda *_a, **_k: prints), patch.object(pp.ois_calen
         check((out["results"][0]["rate"], names(out)[1], len(asked)) == want, f"policy path {ccy}: {out['results'][0]} {names(out)} {len(asked)}")
         check((out["status"] == "fallback") == (want[:2] == (3.875, "BIS")), f"policy path {ccy}: status {out['status']}")
 
+    # B-S1: fresh USD/EUR policy path skips BIS completely and never leaks BIS stale warnings when BIS is down/stale
+    bis_hits = []
+    def stale_bis_daily():
+        bis_hits.append("daily")
+        C._note_stale_ts(time.time() - 3 * 86400)
+        return BIS_D
+    def stale_bis_monthly():
+        bis_hits.append("monthly")
+        C._note_stale_ts(time.time() - 3 * 86400)
+        return BIS_M
+    for ccy in ("USD", "EUR"):
+        bis_hits.clear()
+        C.reset_runtime_caches()
+        with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", lambda url, **_: FED if "newyorkfed" in url else ECB), \
+                patch.object(C, "_today", lambda: MON), patch.object(C._contract, "latest_possible", lambda: "2026-12-22"), \
+                patch.object(C, "_bis_policy", stale_bis_monthly), patch.object(C, "_bis_policy_daily", stale_bis_daily):
+            out = C.dispatch("policy_path_table", {"currency": ccy, "today": MON})
+        check(not bis_hits and "stale" not in out and out["status"] == "ok",
+              f"B-S1 {ccy}: fresh official feed skips BIS and carries no false stale banner ({bis_hits}, {out.get('stale')})")
+
+    # Even when an official feed is a saved copy (so BIS IS checked for freshness), unused BIS stale warning must not leak
+    bis_hits.clear()
+    C.reset_runtime_caches()
+    fed_copy = {"pts": [["2026-12-10", 4.125], ["2026-12-18", 4.125]], "note": "midpoint of the 4.00\u20134.25% target range"}
+    with patch.object(C, "CACHE_DIR", make_tmp_dir()), patch.object(C, "fetch", side_effect=DOWN), \
+            patch.object(C, "_today", lambda: MON), patch.object(C._contract, "latest_possible", lambda: "2026-12-22"), \
+            patch.object(C, "_bis_policy", stale_bis_monthly), patch.object(C, "_bis_policy_daily", stale_bis_daily):
+        (C.CACHE_DIR / "fed_target_daily.json").write_text(json.dumps({"t": time.time() - 3600, "v": fed_copy}), encoding="utf-8")
+        out = C.dispatch("policy_path_table", {"currency": "USD", "today": MON})
+    check(bis_hits and "NY Fed" in names(out) and "BIS" not in names(out) and "3 days old" not in str(out.get("stale") or ""),
+          f"B-S1 saved NY Fed beats older stale BIS without leaking BIS stale note ({out.get('stale')})")
+
 done("test_policy_overlay")

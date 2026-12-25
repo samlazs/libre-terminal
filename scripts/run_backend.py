@@ -525,7 +525,7 @@ def _short_oecd_answer(prov: str, params, value, saved=None) -> bool:
     from datetime import date as _date
 
     asked = params.get("start_date") if prov == "openbb_oecd" and isinstance(params, dict) else None
-    first = _first_date(value) if asked else None
+    first = _first_date(value) if prov == "openbb_oecd" and (asked or saved is not None) else None
     if first is None:
         return False
     try:
@@ -600,18 +600,20 @@ def install_fetch_cache(applied: list):
 
         oecd_copy = prov == "openbb_oecd" and saved is not None and time.time() - t < STALE_FOR
 
-        def saved_copy():
-            notes = STALE_NOTES.get()
-            if notes is not None:
-                notes.append(stale_message(label, t))
+        def apply_stale(stale_msg):
+            if stale_msg:
+                notes = STALE_NOTES.get()
+                if notes is not None:
+                    notes.append(stale_msg)
             if cache_status is not None:
                 cache_status[:] = ["stale"]
-            return saved
 
         if oecd_copy and not force and time.time() < retry_at.get(key, 0):
-            return saved_copy()
+            apply_stale(stale_message(label, t))
+            return saved
 
         async def run():
+            # Return (value, stale_msg) without mutating ContextVars so coalesced inflight waiters get identical status/notes.
             last = None
             retry_at.pop(key, None)
             for attempt in range(attempts):
@@ -619,10 +621,10 @@ def install_fetch_cache(applied: list):
                     value = await orig(cls, params, credentials, **kwargs)
                     if oecd_copy and _short_oecd_answer(prov, params, value, saved):
                         retry_at[key] = time.time() + SHORT_ANSWER_TTL         # part of a series never replaces more of it
-                        return saved_copy()
+                        return saved, stale_message(label, t)
                     if _is_cacheable_result(value):
                         await asyncio.to_thread(write, p, value)
-                    return value
+                    return value, None
                 except Exception as e:  # noqa: BLE001
                     last = e
                     if attempt + 1 < attempts and _transient(e):
@@ -631,16 +633,14 @@ def install_fetch_cache(applied: list):
                     break
             if saved is not None and time.time() - t < STALE_FOR:
                 # the source is failing: the last good answer is better than nothing, and the card says so (HANDOFF P2):
-                # noted for this request, sent as the X-Terminal-Stale header by the guard
+                # noted for each caller's request context, sent as the X-Terminal-Stale header by the guard
                 if oecd_copy:
                     retry_at[key] = time.time() + OECD_RETRY_AFTER
-                return saved_copy()
+                return saved, stale_message(label, t)
             if prov == "openbb_imf":
                 fallback = await asyncio.to_thread(_stale_chokepoint_fallback, cls, params, read, path_for)
                 if fallback is not None:
-                    if cache_status is not None:
-                        cache_status[:] = ["stale"]
-                    return fallback
+                    return fallback, ""
             if _transient(last):
                 raise OpenBBError(f"{label} is not answering right now (the connection was dropped or timed out). Try again later.") from None
             raise last
@@ -652,16 +652,19 @@ def install_fetch_cache(applied: list):
             task.add_done_callback(lambda _t, k=key: inflight.pop(k, None) if inflight.get(k) is _t else None)
             task.add_done_callback(lambda _t: _t.exception() if not _t.cancelled() else None)    # never "exception was never retrieved"
         if bound is None:
-            res = await asyncio.shield(task)
+            res, stale_msg = await asyncio.shield(task)
         else:
             try:
-                res = await asyncio.wait_for(asyncio.shield(task), timeout=bound)
+                res, stale_msg = await asyncio.wait_for(asyncio.shield(task), timeout=bound)
             except asyncio.TimeoutError:
                 if oecd_copy:               # the fetch goes on; its answer is there for the next view
-                    return saved_copy()
+                    apply_stale(stale_message(label, t))
+                    return saved
                 raise OpenBBError(f"{label} is slow to answer the first request for this dataset. It keeps loading in the background and is "
                                   f"kept for later: reload this card in a minute.") from None
-        if cache_status is not None and not cache_status:
+        if stale_msg is not None:
+            apply_stale(stale_msg)
+        elif cache_status is not None and not cache_status:
             cache_status[:] = ["refresh" if force else "miss"]
         return res
 
@@ -4755,7 +4758,14 @@ class MissingSessions:
 
     def __init__(self, kept, get=None):
         self.kept, self.get = kept, get or self._spark
-        self.refused, self.filled, self.lock, self.batch = {}, {}, threading.Lock(), threading.local()
+        self.refused, self.lock, self.batch = {}, threading.Lock(), threading.local()
+
+    def _batch_filled(self):
+        filled = getattr(self.batch, "filled", None)
+        if filled is None:
+            filled = {}
+            self.batch.filled = filled
+        return filled
 
     @staticmethod
     def _spark(symbols):
@@ -4791,6 +4801,8 @@ class MissingSessions:
 
     def fill(self, data):
         """One symbol's chart answer with its known closes in (a copy; the answer itself when nothing is missing)."""
+        if str((data.get("meta") or {}).get("dataGranularity") or "").lower() != "1d":
+            return data
         rows, ask = day_close.put_back(data, self.kept)
         waiting = getattr(self.batch, "asks", None)
         if ask and (waiting is not None or self.confirm([ask])):
@@ -4799,8 +4811,6 @@ class MissingSessions:
                 waiting.append(ask)
         rows = {**day_close.bare(data, rows), **rows}
         if not rows:
-            with self.lock:
-                self.filled.pop(str((data.get("meta") or {}).get("symbol")).upper(), None)
             return data
         quote = data["indicators"]["quote"][0]
         fields = {k: list(quote.get(k) or [None] * len(data["timestamp"])) for k in ("open", "high", "low", "close", "volume")}
@@ -4819,33 +4829,38 @@ class MissingSessions:
         indicators = {**data["indicators"], "quote": [{**quote, **fields}]}
         if adjusted:
             indicators["adjclose"] = [{"adjclose": adjusted}]
-        from zoneinfo import ZoneInfo
+        if flat:
+            from zoneinfo import ZoneInfo
 
-        tz = ZoneInfo(data["meta"]["exchangeTimezoneName"])
-        with self.lock:
-            self.filled[data["meta"]["symbol"].upper()] = {day_close.date_of(data["timestamp"][i], tz).isoformat() for i in flat}
+            tz = ZoneInfo(data["meta"]["exchangeTimezoneName"])
+            sym = data["meta"]["symbol"].upper()
+            self._batch_filled().setdefault(sym, set()).update(day_close.date_of(data["timestamp"][i], tz).isoformat() for i in flat)
         return {**data, "indicators": indicators}
 
-    def tidy(self, frame, symbols, asks):
+    def tidy(self, frame, symbols, asks, filled=None):
         """A download's rows without the refused closes, and without an open, high and low nobody knows."""
-        if "date" not in getattr(frame, "columns", []) or not len(frame):
-            return frame
-        good = {(a.symbol, a.day) for a in self.confirm(asks)}
-        drop = {(a.symbol, a.day) for a in asks} - good
-        with self.lock:
-            blank = {(s, d) for s in symbols for d in self.filled.get(s, ())} - drop
-        if not drop and not blank:
-            return frame
-        names = frame["symbol"].astype(str) if "symbol" in frame.columns else [symbols[0]] * len(frame)
-        keys = list(zip(names, frame["date"].astype(str).str[:10], strict=True))
-        flat = (frame["open"] == frame["close"]) & (frame["high"] == frame["low"])
-        frame = frame.copy()
-        here = [k in blank and bool(f) for k, f in zip(keys, flat, strict=True)]
-        cols = [c for c in ("open", "high", "low", "volume") if c in frame.columns]
-        if any(here):
-            frame[cols] = frame[cols].astype("float64")
-            frame.loc[here, cols] = float("nan")
-        return frame[[k not in drop for k in keys]]
+        try:
+            if "date" not in getattr(frame, "columns", []) or not len(frame):
+                return frame
+            good = {(a.symbol, a.day) for a in self.confirm(asks)}
+            drop = {(a.symbol, a.day) for a in asks} - good
+            src = filled if filled is not None else (getattr(self.batch, "filled", None) or {})
+            blank = {(s, d) for s in symbols for d in src.get(s, ())} - drop
+            if not drop and not blank:
+                return frame
+            names = frame["symbol"].astype(str) if "symbol" in frame.columns else [symbols[0]] * len(frame)
+            keys = list(zip(names, frame["date"].astype(str).str[:10], strict=True))
+            flat = (frame["open"] == frame["close"]) & (frame["high"] == frame["low"])
+            frame = frame.copy()
+            here = [k in blank and bool(f) for k, f in zip(keys, flat, strict=True)]
+            cols = [c for c in ("open", "high", "low", "volume") if c in frame.columns]
+            if any(here):
+                frame[cols] = frame[cols].astype("float64")
+                frame.loc[here, cols] = float("nan")
+            return frame[[k not in drop for k in keys]]
+        finally:
+            if filled is None:
+                self.batch.filled = None
 
 
 def install_missing_sessions(applied: list, kept=None, get=None):
@@ -4867,11 +4882,13 @@ def install_missing_sessions(applied: list, kept=None, get=None):
         if str(interval) != "1d" or getattr(fix.batch, "asks", None) is not None:
             return _orig(symbol, start_date, end_date, interval, *args, **kwargs)
         fix.batch.asks = asks = []
+        fix.batch.filled = filled = {}
         try:
             frame = _orig(symbol, start_date, end_date, interval, *args, **kwargs)
         finally:
             fix.batch.asks = None
-        return fix.tidy(frame, str(symbol).upper().split(","), asks)
+            fix.batch.filled = None
+        return fix.tidy(frame, str(symbol).upper().split(","), asks, filled=filled)
 
     yfu.parse_quotes, yh.yf_download = parse_quotes, yf_download
     applied.append("Yahoo daily bars: a missing session gets its close back from the quote, checked against that day's hourly prices")

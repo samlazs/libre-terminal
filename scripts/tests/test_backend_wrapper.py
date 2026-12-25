@@ -968,6 +968,64 @@ with tempfile.TemporaryDirectory() as td_w8:
         late = ("2015-01-01", "2026-11-01")
         check(_view(late, "EST") == (late[0], 0, 1) and _view(part, "EST", 2) == (late[0], 1, 1) and _view(late, "EST", 2, force=True) == (late[0], 0, 1),
               "a series that begins long after the date asked is not replaced by part of itself either")
+
+        # B-S3: _short_oecd_answer protects a multi-year saved cache even when start_date is omitted from params
+        full_rows = [types.SimpleNamespace(date=d) for d in whole]
+        part_rows = [types.SimpleNamespace(date=d) for d in part]
+        check(rb._short_oecd_answer("openbb_oecd", {"country": "USA"}, part_rows, saved=full_rows) is True,
+              "B-S3: saved multi-year OECD cache is protected even when start_date is omitted")
+        check(rb._short_oecd_answer("openbb_oecd", {"country": "USA"}, part_rows, saved=None) is False,
+              "B-S3: without saved cache and without start_date, answer is not flagged short")
+        check(rb._short_oecd_answer("openbb_imf", {"country": "USA"}, part_rows, saved=full_rows) is False,
+              "B-S3: non-OECD provider unaffected")
+
+        # B-S4: coalesced inflight waiters must BOTH receive STALE_NOTES and CACHE_STATUS=['stale'] on stale fallback
+        class _SlowFailOecd(Fetcher):
+            mode = "ok"
+
+            @staticmethod
+            def transform_query(params, **kwargs):
+                return dict(params)
+
+            @staticmethod
+            async def aextract_data(query, credentials=None, **kwargs):
+                await asyncio.sleep(0.08)
+                if _SlowFailOecd.mode == "fail":
+                    raise RuntimeError("OECD 503")
+                if _SlowFailOecd.mode == "part":
+                    return list(part_rows)
+                return list(full_rows)
+
+            @staticmethod
+            def transform_data(query, data, **kwargs):
+                return data
+
+        _SlowFailOecd.__module__, _SlowFailOecd.__qualname__ = "openbb_oecd.models.coalesce", "_SlowFailOecd"
+
+        async def _run_coalesce(mode, country):
+            _SlowFailOecd.mode = "ok"
+            await _SlowFailOecd.fetch_data({"country": country, "start_date": "2010-01-01"})
+            for f in Path(td_w8).rglob("*.pkl.gz"):
+                os.utime(f, (_time.time() - 13 * 3600,) * 2)
+            _SlowFailOecd.mode = mode
+
+            async def caller():
+                notes, status = [], []
+                t1, t2 = rb.STALE_NOTES.set(notes), rb.CACHE_STATUS.set(status)
+                try:
+                    res = await _SlowFailOecd.fetch_data({"country": country, "start_date": "2010-01-01"})
+                    return min(r.date for r in res), notes, status
+                finally:
+                    rb.STALE_NOTES.reset(t1); rb.CACHE_STATUS.reset(t2)
+
+            return await asyncio.gather(caller(), caller())
+
+        for mode, country in (("fail", "JPN"), ("part", "GBR")):
+            c1, c2 = asyncio.run(_run_coalesce(mode, country))
+            check(c1[0] == whole[0] and c2[0] == whole[0]
+                  and c1[2] == ["stale"] and c2[2] == ["stale"]
+                  and len(c1[1]) == 1 and len(c2[1]) == 1 and "OECD not answering" in c1[1][0] and "OECD not answering" in c2[1][0],
+                  f"B-S4 ({mode}): creator and coalesced waiter both get stale status + X-Terminal-Stale ({c1}, {c2})")
         policy = rb.CACHE_POLICY["openbb_oecd"]
         rb.CACHE_POLICY["openbb_oecd"] = (policy[0], 0.1, *policy[2:])
         try:
