@@ -251,7 +251,7 @@ class Keeper:
             if old:
                 await self.bulk._db_write(self.store.put_parsed, name, old)
                 self.bulk.BillsState().bulk[memo] = old
-                self.store.put_parsed("checked:" + name, self.clock() - KEEP[kind] + 600)      # asked again in ten minutes
+                await self.bulk._db_write(self.store.put_parsed, "checked:" + name, self.clock() - KEEP[kind] + 600)      # asked again in ten minutes
                 return old
             await self.bulk._db_write(self.store.delete_parsed, name)
             return got

@@ -105,7 +105,8 @@ _RULES = (
     ("veto", r"vetoed|pocket veto", "Vetoed"),
     ("signed", r"signed by president", "Signed by the President"),
     ("president", r"presented to president", "At the White House"),
-    ("calendar", r"^rule h\.? ?res\.? ?\d+ (?:passed|failed)|^rules committee resolution", "Waiting for a House vote"),       # the terms of its debate, not the bill
+    ("rule_failed", r"^rule h\.? ?res\.? ?\d+ failed", "House debate rule failed"),
+    ("calendar", r"^rule h\.? ?res\.? ?\d+ passed|^rules committee resolution", "Waiting for a House vote"),       # the terms of its debate, not the bill
     ("discharge", r"^on motion to (?:re)?commit\b", "A vote to send it back to committee"),
     ("calendar", r"motion to proceed.*(?<!not )agreed to in senate", "Taken up by the Senate"),
     ("discharge", r"motion to discharge.*(?:rejected|not agreed|failed)", "A vote to take it out of committee failed"),
@@ -136,7 +137,7 @@ _RULES = (
 )
 _RULES = tuple((k, re.compile(rx, re.I | re.S), w) for k, rx, w in _RULES)
 STILL = ("committee", "other")                       # not a move: introduced and referred, or a formality
-WEIGHT = {k: i for i, k in enumerate(("law", "veto", "signed", "president", "back", "passed", "other_chamber", "failed", "agreed", "voted", "returned", "blocked", "calendar", "reported",
+WEIGHT = {k: i for i, k in enumerate(("law", "veto", "signed", "president", "back", "passed", "other_chamber", "failed", "agreed", "voted", "returned", "blocked", "rule_failed", "calendar", "reported",
                                       "discharge", "subcommittee", "hearing", "committee", "other"))}
 
 
@@ -145,6 +146,8 @@ def standing(kind, action, step=False):
     text = re.sub(r"\s+", " ", str(action or ""))
     for key, rx, words in _RULES:
         if rx.search(text):
+            if step and key == "voted":
+                return key, "Vote made final (reconsideration tabled)"
             words = words if isinstance(words, str) else words[0 if kind.startswith("h") else 1]
             words = words if step else _with_before(kind, key, words, text)
             return key, words if kind in LAWMAKING else words.replace("Passed by", "Agreed to by")
@@ -184,7 +187,9 @@ def placed(key, rec, sure=True):
     where = stands(rec, key)[0]
     if where == "Law":
         k, words = "law", "Became law"
-    elif where == "Out of committee" and k in ("calendar", "reported") or ", now in the " in where and k == "other_chamber" or where == "In committee" and (k != "other" or not sure):
+    elif where == "House debate rule failed":
+        k, words = "rule_failed", where
+    elif where in ("Out of committee", "Waiting for a House vote") and k in ("calendar", "reported") or ", now in the " in where and k == "other_chamber" or where == "In committee" and (k != "other" or not sure):
         pass
     else:
         k, words = ("committee" if where == "In committee" else "other_chamber" if ", now in the " in where else "back" if "both chambers" in where else k), where
@@ -520,11 +525,16 @@ def _same_words(rec, second):
         re.match(rf"passed(?:/agreed to in)? {second}\b", a["text"], re.I) and re.search(r"without amendment|pass the bill agreed to", a["text"], re.I) for a in rec["actions"])
 
 
+_RULE_ACTION = re.compile(r"^(?:rule h\.? ?res\.? ?\d+|rules committee resolution)", re.I)
+_OUT_OF_COMM = re.compile(r"placed on (?:the )?(?:senate legislative|union|house|private|discharge) calendar|ordered to be reported|\breported (?:\(amended\) )?by|^by senator .* from .*committee|committee .*discharged|discharged by", re.I)
+
+
 def stands(rec, key):
     """(plain words, what happens next) from every step the bill has taken."""
     done, last = steps(rec), last_action(rec)
     word_key, words = standing(key[1], last["text"] if last else "")
     end = began(key[0] + 1)
+    end_day = fmt_day(end.isoformat())
     first, other = ("House", "Senate") if key[1].startswith("h") else ("Senate", "House")
     if "law" in done:
         return "Law", f"It is {rec['laws'][0]}." if rec["laws"] else "It is law."
@@ -537,12 +547,14 @@ def stands(rec, key):
     if "president" in done and "veto" not in done and _today() < end + dt.timedelta(days=21):       # it can be signed after the Congress ends
         return "At the White House", "The President has ten days, Sundays not counted, to sign or veto it."
     if _today() >= end:
-        return "Expired", f"The {nth(key[0])} Congress ended on {end:%B} {end.day}, {end.year} before it became law; it would have to start again."
-    limit = f"If it is not law by {end:%B} {end.day}, {end.year}, when this Congress ends, it has to start again."
+        return "Expired", f"The {nth(key[0])} Congress ended on {end_day} before it became law; it would have to start again."
+    limit = f"If it is not law by {end_day}, when this Congress ends, it has to start again."
     if key[1] in ("hres", "sres"):
         return words, "It concerns one chamber only and does not become law."
     if word_key in ("failed", "blocked"):            # the newest vote, whatever the bill had passed before
         return words, ("Both chambers have passed it, but not the same text. " if "house" in done and "senate" in done else "") + f"It can be brought up again. {limit}"
+    if word_key == "rule_failed":
+        return "House debate rule failed", f"The House rejected the rule for debating it; it needs a new rule or a suspension vote. {limit}"
     if "house" in done and "senate" in done:
         if _same_words(rec, other):
             return "Passed by both chambers", f"Both agreed on the same text; it goes to the President next. {limit}"
@@ -550,6 +562,8 @@ def stands(rec, key):
     if first.lower() in done:
         return f"Passed by the {first}, now in the {other}", f"The {other} has to pass the same text. {limit}"
     if word_key in ("calendar", "reported"):
+        if word_key == "calendar" and last and _RULE_ACTION.search(last["text"]) and not any(_OUT_OF_COMM.search(a["text"]) for a in rec["actions"]):
+            return "Waiting for a House vote", f"The House Rules Committee set terms for floor debate. {limit}"
         return "Out of committee", f"The {first} can now take it up. {limit}"
     if word_key in ("committee", "other"):
         return "In committee", f"The committee has to act before the {first} votes. {limit}"

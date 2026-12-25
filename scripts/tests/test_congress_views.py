@@ -53,10 +53,11 @@ for kind, text, want in (
         ("hres", "On motion to suspend the rules and agree to the resolution, as amended Agreed to by voice vote.", "Agreed to by the House"), ("hres", "On agreeing to the resolution, as amended Agreed to by voice vote.", "Agreed to by the House"),
         ("s", "Motion to proceed to consideration of measure agreed to in Senate by Voice Vote.", "Taken up by the Senate"), ("hres", "On motion to table the measure Agreed to by the Yeas and Nays: 214 - 213 (Roll no. 276).", "Set aside by the House"),
         ("hr", "Rule H. Res. 954 passed House.", "Waiting for a House vote"),
-        ("hr", "Rule H. Res. 1175 failed passage of House.", "Waiting for a House vote"),
+        ("hr", "Rule H. Res. 1175 failed passage of House.", "House debate rule failed"),
         ("hr", "Rules Committee Resolution H. Res. 1700 Reported to House. Rule provides for consideration of H.R. 11245 with 1 hour of general debate. Motion to recommit allowed.", "Waiting for a House vote"),
         ("hr", "Veto message received in Senate. Ordered held at the desk.", "Vetoed, sent back to Congress")):
     check(B.standing(kind, text)[1] == want, f"{kind}: '{text[:60]}' is '{want}' ({B.standing(kind, text)[1]})")
+check(B.standing("hr", "Motion to reconsider laid on the table Agreed to without objection.", step=True)[1] == "Vote made final (reconsideration tabled)", "motion to reconsider explained in plain English on bill actions")
 
 # ---------------------------------------------------------------- canned sources
 LIST = [("119-hr-1", "One Big Bill", "2025-07-04", "Became Public Law No: 119-21."), ("119-hr-9", "Farm Act", "2026-12-21", "Message on Senate action sent to the House."),
@@ -214,7 +215,23 @@ check("**Passed by both chambers.** Both must agree on the same text" in bill["c
       "one bill: where it stands, its steps, its sponsor")
 check("**Law.** It is Public Law 119-21." in run("congress_bill", bill_id="hr1")["content"], "a law says its number")
 check("Both agreed on the same text; it goes to the President next." in run("congress_bill", bill_id="hr30")["content"], "the second chamber passed it unchanged: the President is next")
-check("**In committee.** The committee has to act before the House votes. If it is not law by January 3, 2027" in run("congress_bill", bill_id="119-hr-20")["content"], "a new bill: what has to happen, and until when")
+check("**In committee.** The committee has to act before the House votes. If it is not law by Jan 3, 2027" in run("congress_bill", bill_id="119-hr-20")["content"], "a new bill: what has to happen, and until when")
+# H.R. 8035 regression: failed House debate rule (never reported by committee) is neither 'Out of committee' nor 'Waiting for a House vote'
+hr8035 = {r"BILLSTATUS-119hr8035\.xml": bill_file("Border Bill", [
+    action("2026-04-17", "Rule H. Res. 1175 failed passage of House."),
+    action("2026-04-15", "Rules Committee Resolution H. Res. 1175 Reported to House."),
+    action("2026-03-24", "Referred to the House Committee on the Judiciary.", "H11100", "IntroReferral")]),
+    r"BILLSTATUS-119hr8036\.xml": bill_file("Direct Floor Bill", [
+    action("2026-04-15", "Rules Committee Resolution H. Res. 1176 Reported to House."),
+    action("2026-03-24", "Referred to the House Committee on the Judiciary.", "H11100", "IntroReferral")]), **ROUTES}
+b8035 = run("congress_bill", bill_id="H.R. 8035", routes=hr8035)["content"]
+check("**House debate rule failed.**" in b8035 and "Out of committee" not in b8035 and "Waiting for a House vote" not in b8035, f"H.R. 8035 failed debate rule ({b8035[:220]})")
+b8036 = run("congress_bill", bill_id="H.R. 8036", routes=hr8035)["content"]
+check("**Waiting for a House vote.**" in b8036 and "Out of committee" not in b8036, f"Rules Committee resolution without committee report is not 'Out of committee' ({b8036[:220]})")
+recons = {r"BILLSTATUS-119hr99\.xml": bill_file("Finalized Bill", [
+    action("2026-12-10", "Motion to reconsider laid on the table Agreed to without objection."),
+    action("2026-12-10", "On passage Passed by the Yeas and Nays: 220 - 200 (Roll no. 12).", "H37300", roll=12)]), **ROUTES}
+check(run("congress_bill_actions", bill_id="H.R. 99", routes=recons)["results"][0]["step"] == "Vote made final (reconsideration tabled)", "bill action timeline explains motion to reconsider")
 check("H.R. 9 ·" in run("congress_bill")["content"], "without a pick: the bill that moved last")
 for bad, words in (("farm", "not a bill number"), ("H.R. 99", "There is no H.R. 99"), ("100-hr-1", "start with the 108th")):
     try:
@@ -328,7 +345,7 @@ out = run("congress_bills", routes=JAN, days="30")
 check([(r["bill"], r["stage"]) for r in out["results"]] == [("H.R. 9 (119th)", "Expired"), ("S. 8 (119th)", "Expired"), ("S. 5 (119th)", "Expired")] or {r["stage"] for r in out["results"]} == {"Expired"},
       f"before the new Congress has files: the last one's bills, expired ({[(r['bill'], r['stage']) for r in out['results']]})")
 check(any("120th Congress began on Jan 3, 2027; GovInfo has no bills of it yet" in n for n in out["notes"]) and out["status"] == "ok" and "still wait" not in out["convention"], f"and the card says so ({out['notes']})")
-check("**Expired.** The 119th Congress ended on January 3, 2027" in run("congress_bill", routes=JAN)["content"], "the bill card opens on the last Congress's newest bill")
+check("**Expired.** The 119th Congress ended on Jan 3, 2027" in run("congress_bill", routes=JAN)["content"], "the bill card opens on the last Congress's newest bill")
 start = run("congress_start", routes=JAN)
 check((start["bill_id"], start["vote_id"], start["law_id"]) == ("119-hr-9", "119-s-2-44", "119-21") and start["status"] == "ok", f"the pickers open ({start})")
 check([r["vote"] for r in run("congress_votes", routes=JAN, days="30")["results"]] == ["Senate vote 44", "Senate vote 43", "House vote 12"], "December's votes stay among the recent ones")

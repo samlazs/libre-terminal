@@ -1396,7 +1396,7 @@ def _form_13f():
            "table", "/x/top_holders", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing."),
                                        _p("show", "Show", "largest", "Which managers.", options=[{"label": n, "value": k} for k, n in
                                                                                                (("largest", "Largest"), ("bought", "Bought most"), ("sold", "Sold most"), ("new", "New"), ("out", "Sold out"))])],
-           "Fundamentals", ["SEC"], w=24, h=20, refetch=3600000, strip=[{"param": "show", "kind": "param"}],
+           "Fundamentals", ["SEC EDGAR"], w=24, h=20, refetch=3600000, strip=[{"param": "show", "kind": "param"}],
            cols=[_col("holder", "Manager", "text", "As it signs its Form 13F. Click for everything it holds.", pinned="left", **CLICK_MANAGER),
                  _col("pct_out", "% of shares", tip="Shares held / shares outstanding nearest the quarter end (cover of the 10-Q or 10-K; without one, today's count). Managers can overlap: the rows do not add up.", decimalPlaces=2, **pct),
                  _col("change_pct", "Change %", tip="Blank for a new or closed position.", renderFn="greenRed", decimalPlaces=1, **pct),
@@ -1409,7 +1409,7 @@ def _form_13f():
                  _col("cik", "CIK", "text", "The manager's number at the SEC.", hide=True)]),
         _w("x_holder_moves", "Who bought and sold most (Form 13F)", "The eight largest increases and the eight largest decreases among the managers' reported shares over the latest quarter. "
            "Managers without a report on one side are left out: no purchase or sale is read from that. U.S. listings only.",
-           "chart", "/x/holder_moves", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing.")], "Fundamentals", ["SEC"], w=16, h=20, raw=True, refetch=3600000,
+           "chart", "/x/holder_moves", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing.")], "Fundamentals", ["SEC EDGAR"], w=16, h=20, raw=True, refetch=3600000,
            cols=[_col("holder", "Manager", "text", pinned="left", **CLICK_MANAGER), _col("status", "Move", "text"),
                  _col("change", "Change", tip="Shares against the quarter before.", formatterFn="int", unit="count", renderFn="greenRed"),
                  _col("change_pct", "Change %", tip="Blank for a new or closed position.", renderFn="greenRed", decimalPlaces=1, **pct),
@@ -1418,7 +1418,7 @@ def _form_13f():
            "the last eight quarter ends, with the shares under their call and put positions. Counted from the SEC's data sets of all Form 13F reports. "
            "Several managers can report the same shares, so the total can pass the float. The first view reads one large SEC file per quarter and can "
            "need a few refreshes to complete. U.S. listings only.",
-           "chart", "/x/holders_13f", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing.")], "Fundamentals", ["SEC"], w=40, h=18, raw=True, refetch=3600000,
+           "chart", "/x/holders_13f", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing.")], "Fundamentals", ["SEC EDGAR"], w=40, h=18, raw=True, refetch=3600000,
            cols=[_col("date", "Quarter end", "dateString", pinned="left"),
                  _col("holders", "Managers", tip="Managers with a long stock position.", formatterFn="int", unit="count"),
                  _col("holders_chg", "Managers chg", tip="Against the quarter before.", formatterFn="int", unit="count", renderFn="greenRed"),

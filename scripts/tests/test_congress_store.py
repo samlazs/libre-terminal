@@ -166,7 +166,20 @@ check(law() == [{"law_number": 163}], "laws: then they are loaded again")
 now[0] += CS.KEEP["plaw"] + 1
 laws["v"] = None
 restart()
-check(law() == [{"law_number": 163}], "laws: source down, the old copy stays")
+db_writes = []
+orig_db_write = bulk._db_write
+
+
+async def spy_db_write(fn, *args, **kw):
+    db_writes.append((fn, args))
+    return await orig_db_write(fn, *args, **kw)
+
+bulk._db_write = spy_db_write
+try:
+    check(law() == [{"law_number": 163}], "laws: source down, the old copy stays")
+finally:
+    bulk._db_write = orig_db_write
+check(any(args and args[0] == "checked:plaw-119-public" for _, args in db_writes), "fallback checked-stamp uses _db_write off the event loop")
 
 
 async def votes(kind, congress, chamber, parser):

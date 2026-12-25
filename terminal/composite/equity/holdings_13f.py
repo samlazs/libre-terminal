@@ -60,8 +60,8 @@ MOVES_SHOWN = 8                     # buyers and sellers in the chart
 SHOWS = {"largest": "Largest", "bought": "Bought most", "sold": "Sold most", "new": "New", "out": "Sold out"}
 
 SRC = C.src("SEC EDGAR", "Form 13F-HR information tables", "https://www.sec.gov/edgar/search/#/forms=13F-HR")
-SRC_SETS = C.src("SEC", "Form 13F Data Sets: all managers' reports of a quarter", INDEX)
-SRC_MAP = C.src("SEC", "fails-to-deliver files (ticker of a CUSIP)", shorts.SEC_INDEX)
+SRC_SETS = C.src("SEC EDGAR", "Form 13F Data Sets: all managers' reports of a quarter", INDEX)
+SRC_MAP = C.src("SEC EDGAR", "fails-to-deliver files (ticker of a CUSIP)", shorts.SEC_INDEX)
 SRC_SPLITS = C.src("Yahoo Finance", "stock splits", "https://finance.yahoo.com/")
 
 # CIK -> name shown. Concentrated, long-horizon or activist managers: a report with thousands of lines says little
@@ -1055,11 +1055,16 @@ def top_holders(symbol="AAPL", show="largest", **_):
     if changed:
         notes.append(changed + ".")
     out = {"results": [N.shown(dict(r), holder=N.firm(r["holder"])) for r in rows[:HOLDERS_SHOWN]], "as_of": d["period"], "previous": d["prev"], "currency": "USD",
-           "sources": [SRC_SETS, SRC_MAP, SRC_SPLITS, C.src("SEC", "shares outstanding on the cover of the 10-Q or 10-K", "https://data.sec.gov/api/xbrl/") if d["outstanding_day"] else
+           "sources": [SRC_SETS, SRC_MAP, SRC_SPLITS, C.src("SEC EDGAR", "shares outstanding on the cover of the 10-Q or 10-K", "https://data.sec.gov/api/xbrl/") if d["outstanding_day"] else
                        C.src("Yahoo Finance", "shares outstanding", f"https://finance.yahoo.com/quote/{sym}/key-statistics/")], "notes": notes,
            "convention": f"Shares at the quarter end {d['period']} as each manager reports them on Form 13F, up to 45 days later: not today's position. {OVERLAP}. "
                          f"% of shares = shares / shares outstanding {'on ' + d['outstanding_day'] if d['outstanding_day'] else 'now'}. Value = shares x the managers' median price at the quarter end"}
     return out
+
+
+def _q_label(iso):
+    d = dt.date.fromisoformat(iso[:10])
+    return f"Q{(d.month - 1) // 3 + 1}", d.year
 
 
 def holder_moves(symbol="AAPL", **_):
@@ -1067,20 +1072,27 @@ def holder_moves(symbol="AAPL", **_):
     sym = _sym(symbol)
     d = sides(sym)
     up, down = _moved(d["rows"], True)[:MOVES_SHOWN], _moved(d["rows"], False)[:MOVES_SHOWN]
-    rows = [*up, *down[::-1]]
+    rows = [*up, *down]
     if not rows:
         raise C.CompositeError(f"No manager changed its position in {sym} between {d['prev']} and {d['period']}.", kind="not_covered")
 
     def short(name):
         name = N.firm(name)
-        name = re.sub(r"(?i)[,.]?\s+(l\.?l\.?c|inc|l\.?p|l\.?l\.?p|ltd|corp|co|plc)\.?(?=$|\s|/)", "", name).strip(" ,./&")
-        return name if len(name) <= 30 else name[:29].rstrip() + "…"
+        name = re.sub(r"(?i),?\s+a distinct business unit of\b.*", "", name)
+        name = re.sub(r"(?i)[,.]?\s+(limited partnership|l\.?l\.?c|inc|l\.?p|l\.?l\.?p|ltd|corp|co|plc)\.?(?=$|\s|/)", "", name).strip(" ,./&")
+        if len(name) <= 24:
+            return name
+        cut = name[:24].rsplit(" ", 1)[0]
+        return (cut if len(cut) >= 12 else name[:23]).rstrip(" ,./&-") + "…"
     unit, by = ("mn", 1e6) if max(abs(r["change"]) for r in rows) >= 1e6 else ("thousand", 1e3)
     seen = Counter(short(r["holder"]) for r in rows)
     label = [short(r["holder"]) + (f" ({int(r['cik'])})" if seen[short(r["holder"])] > 1 else "") for r in rows]
+    q0, y0 = _q_label(d["prev"])
+    q1, y1 = _q_label(d["period"])
+    span = f"{q0}–{q1} {y1}" if y0 == y1 else f"{q0} {y0}–{q1} {y1}"
     layout = C._layout(False, margin={"l": 8, "r": 16, "t": 10, "b": 40})
     layout["yaxis"].update(autorange="reversed", type="category", showgrid=False, automargin=True)
-    layout["xaxis"].update(title={"text": f"change in {unit} shares, {d['prev']} to {d['period']}"}, showgrid=True, gridcolor=C.INK["grid"], zeroline=True, zerolinecolor=C.INK["axis"], separatethousands=True)
+    layout["xaxis"].update(title={"text": f"Share change ({unit}), {span}"}, showgrid=True, gridcolor=C.INK["grid"], zeroline=True, zerolinecolor=C.INK["axis"], separatethousands=True)
     layout["hovermode"] = "closest"
     res = {"data": [{"type": "bar", "orientation": "h", "y": label, "x": [r["change"] / by for r in rows], "marker": {"color": [C.UP if r["change"] > 0 else C.DOWN for r in rows]},
                      "customdata": [[N.firm(r["holder"]), r["status"], r["shares"]] for r in rows],

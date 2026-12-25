@@ -395,6 +395,7 @@ def test_summary():
     try:
         out, _ = ask("ownership", symbol="TST")
         covered("ownership", "us", out)
+        check({s["name"] for s in out["sources"]} == {"SEC EDGAR"}, f"no duplicate SEC + SEC EDGAR source ({[s['name'] for s in out['sources']]})")
         check_as_of("ownership", out, "2026-12-11", "the insiders' newest filing")
         t = {x["question"]: x for x in out["tiles"]}
         own, moves, ins, act = (t[k] for k in (ownership.OWNS, ownership.MOVES, ownership.INSIDE, ownership.STAKES))
