@@ -453,4 +453,128 @@ check(R.holds_leases({"a": {"current_portion_of_long_term_debt": 2130.0}}, {"lea
 C.reset_runtime_caches()
 with patch.object(C, "api", side_effect=C.CompositeError("No split data found for CRWV")):
     check(valuation._splits("NEVERSPLIT") == [], "no split data is an answer: no splits")
+
+# ---------------------------------------------------------------- Fail-closed debt engine: cross-source block, cascades across all cards, mortgage REIT & bank
+def _stub_filed(debt_map):
+    """Minimal Filed stub exposing debt(end) -> (val, leased, why) with cik set for cross-check testing."""
+    class StubFiled:
+        cik = 999
+        stock = True
+        reports = {}
+        own = {e: type("R", (), {"filed": "2026-11-03", "yearly": True, "stock": lambda *a: None})() for e in debt_map}
+        def basis(self): return "operating_income"
+        def _ahead(self, *_a): pass
+        def debt(self, end): return debt_map.get(end, (None, False, "the balance sheet of the filing could not be read"))
+        def leases(self, end): return None
+        def cash(self, end): return None
+        def goods(self, end): return None
+        def loans(self, end): return None
+        def shares(self, end): return (None, None)
+        def all_revenue(self, end, quarter, rev): return rev
+        def period(self, *_a): return None
+        def year(self, *_a): return None
+        def sale(self, *_a): return (False, False)
+        def interest_line(self): return (None, (), False)
+        def part_cost(self): return None
+        def eps_kept(self, *_a): return None
+        def apart(self, *_a): return 0.0
+        def held(self, *_a): return False
+        def held_out(self, *_a): return False
+        def as_known(self, *_a): return None
+        def series(self, since): return {"debt": [(e, v[0], dt.date(2026, 11, 3)) for e, v in sorted(debt_map.items()) if e >= since]}
+    return StubFiled()
+
+
+# 1. Cross-source block rules (block only; never supply or clear)
+st_x = R.Statements({"provider": "sec", "standard": "US GAAP", "annual": {"income": AAPL["income", "annual"], "cash": AAPL["cash", "annual"], "balance": AAPL["balance", "annual"]}, "interim": {"income": [], "cash": [], "balance": []}})
+# Yahoo reports materially higher ex-lease debt (120B vs 80.1B filing) -> blocked to None with reason
+st_x.use_filings(_stub_filed({"2026-09-26": (80111 * M, False, None)}), kind="general", cross_debt={"2026-09-30": (120000 * M, 125000 * M)})
+bx = st_x.balance("2026-09-26")
+check(bx["debt"] is None and bx["invested"] is None and bx["net_debt"] is None and "Yahoo Finance" in (bx.get("no_debt") or "") and "higher" in bx["no_debt"],
+      f"cross-source higher debt blocks filing figure ({bx.get('no_debt')})")
+# Yahoo reports materially lower total debt incl. leases (50B vs 80.1B filing) on general corporate -> blocked
+st_x.use_filings(_stub_filed({"2026-09-26": (80111 * M, False, None)}), kind="general", cross_debt={"2026-09-26": (48000 * M, 50000 * M)})
+bx = st_x.balance("2026-09-26")
+check(bx["debt"] is None and "lower" in (bx.get("no_debt") or ""), f"cross-source lower debt blocks general corporate ({bx.get('no_debt')})")
+# Mortgage REIT (STWD): Yahoo drops repo/securitized debt (13.2B vs 22.1B SEC) -> NOT blocked; undercount IS still blocked
+st_x.use_filings(_stub_filed({"2026-09-26": (22094.24 * M, False, None)}), kind="mortgage_reit", cross_debt={"2026-09-26": (13204 * M, 13204 * M)})
+check(near(st_x.balance("2026-09-26")["debt"], 22094.24 * M), "mortgage REIT: lower Yahoo total debt is not blocked")
+st_x.use_filings(_stub_filed({"2026-09-26": (10000 * M, False, None)}), kind="mortgage_reit", cross_debt={"2026-09-26": (22094 * M, 22094 * M)})
+check(st_x.balance("2026-09-26")["debt"] is None and "higher" in (st_x.balance("2026-09-26").get("no_debt") or ""), "mortgage REIT: higher Yahoo ex-lease debt still blocks undercount")
+# Never supply or clear: filing returned None -> Yahoo CANNOT supply debt
+st_x.use_filings(_stub_filed({"2026-09-26": (None, False, "the debt lines on the balance sheet could not be told with certainty")}), kind="general", cross_debt={"2026-09-26": (80111 * M, 80111 * M)})
+bx = st_x.balance("2026-09-26")
+check(bx["debt"] is None and "could not be told" in (bx.get("no_debt") or ""), "second source never supplies or clears a blank filing debt")
+# Period gap > 10 days -> ignored
+st_x.use_filings(_stub_filed({"2026-09-26": (80111 * M, False, None)}), kind="general", cross_debt={"2026-10-20": (120000 * M, 125000 * M)})
+check(near(st_x.balance("2026-09-26")["debt"], 80111 * M), "period gap > 10d does not falsely block")
+# _cross_debt currency filter: ignores non-matching currency rows
+C.reset_runtime_caches()
+for p in C.CACHE_DIR.glob("ydebt1_*.json") if C.CACHE_DIR.exists() else []:
+    p.unlink()
+with patch.object(F, "_get", lambda sym, s, prov, per, lim: ([{"period_ending": "2026-09-26", "reported_currency": "EUR", "total_debt": 200e9, "capital_lease_obligations": 0.0}], {})):
+    check(R._cross_debt("EURONLY", "USD") == {}, "_cross_debt ignores balance sheets in another currency")
+
+# 2. Fail-closed cascade across /x/ratios, forward EV/Sales, /x/roic_dupont, and valuation._with_filings
+fail_why = "the debt lines on the balance sheet could not be told with certainty"
+fail_filed = _stub_filed({"2026-09-26": (None, False, fail_why), "2025-09-27": (None, False, fail_why)})
+with patch.object(filed_lines, "load", lambda sym: fail_filed), patch.object(R, "_cross_debt", lambda sym, ccy: {}), \
+        patch.object(C, "history", lambda syms, start: {syms[0]: [("2026-12-22", 250.0), ("2026-09-25", 240.0), ("2025-09-26", 200.0)]}), \
+        patch.object(valuation, "sec_figures", lambda sym, items=None: {"shares": [("2026-09-26", 15000 * M, dt.date(2026, 11, 3))], "revenue": [], "_annual": {}}):
+    grid, _ = run("FAILDEBT", AAPL)
+    for k in ("debt_equity", "net_debt_ebitda", "roic", "ev_ebitda", "ev_sales"):
+        row = next((r for r in grid["rows"] if r["key"] == k), None)
+        check(row is None or all(v is None for v in row["values"]), f"cascade to blank: {k} must have no figure when debt is open ({row})")
+    # verify non-debt metrics remain intact
+    check(cells(grid, "roe")[0] is not None and cells(grid, "gross_margin")[0] is not None and cells(grid, "current_ratio")[0] is not None,
+          "non-debt ratios stay populated when debt fails closed")
+    # check exact why reason propagated to blank ratios and valuation multiples
+    (_, st_fail, cols_fail, _), _ = run("FAILDEBT", AAPL, view=lambda: R.engine("FAILDEBT", "annual", "sec", "general"))
+    for k in ("debt_equity", "net_debt_ebitda", "roic"):
+        w = R.why_blank(k, cols_fail[0])
+        check("Debt left open" in w and fail_why in w, f"plain-English debt reason on {k}: {w}")
+    # valuation multiples (EV/EBITDA, EV/Sales) cascade to blank with exact debt reason while P/E stays intact
+    from composite.equity import ratio_valuation as RV
+    with patch.object(C, "_today", lambda: TODAY), patch.object(valuation, "_splits", lambda s, ttl=0: []), \
+            patch.object(valuation, "sec_figures", lambda sym, items=None: {"shares": [("2026-09-26", 15000 * M, dt.date(2026, 11, 3))], "revenue": [], "_annual": {}}):
+        rdr = RV.Reader("FAILDEBT", st_fail, "USD", [], {"currency": "USD"}, RV.Restated("FAILDEBT", st_fail, [], []), dt.date(2025, 1, 1), 250.0)
+        last = (TODAY.isoformat(), 250.0)
+        x_fail = rdr.on(TODAY, last)
+        vals_fail = {m: rdr.multiple(m, x_fail) for m in ("ev_ebitda", "ev_sales", "pe")}
+        why_fail = rdr.why_blank(TODAY, last, x_fail)
+        check(vals_fail["ev_ebitda"] is None and vals_fail["ev_sales"] is None and vals_fail["pe"] is not None
+              and "Debt left open" in (why_fail.get("ev_ebitda") or "") and fail_why in why_fail["ev_ebitda"]
+              and "Debt left open" in (why_fail.get("ev_sales") or "") and fail_why in why_fail["ev_sales"],
+              f"EV multiples cascade to blank with debt reason while P/E stays ({vals_fail}, {why_fail})")
+    # DuPont card cascades invested_capital and roic to None with note
+    dup, _ = run("FAILDEBT", AAPL, view=lambda: C.dispatch("roic_dupont", {"symbol": "FAILDEBT"}))
+    check(all(r["roic"] is None and r["invested_capital"] is None for r in dup["results"]) and dup["results"][0]["roe"] is not None
+          and "debt left open" in dup["note"].lower(), f"DuPont cascades debt failure to blank with note ({dup['note']})")
+    # valuation._with_filings replaces debt even when all values are None (never falls back to single-tag INSTANT debt)
+    raw_figs = {"debt": [("2026-09-26", 1234 * M, dt.date(2026, 11, 3))], "cash": [("2026-09-26", 36305 * M, dt.date(2026, 11, 3))]}
+    patched = valuation._with_filings("FAILDEBT", raw_figs, ["debt", "cash"], dt.date(2025, 1, 1))
+    check(patched["debt"] and all(v is None for _, v, _ in patched["debt"]), f"_with_filings replaces single-tag debt with None ({patched['debt']})")
+
+# valuation._with_filings also fails closed when filed_lines.load raises CompositeError
+with patch.object(filed_lines, "load", side_effect=C.CompositeError("SEC unavailable", kind="upstream")):
+    raw_figs = {"debt": [("2026-09-26", 1234 * M, dt.date(2026, 11, 3))]}
+    patched = valuation._with_filings("FAILDEBT", raw_figs, ["debt"], dt.date(2025, 1, 1))
+    check(patched["debt"] == [("0001-01-01", None, dt.date.min)], f"_with_filings fails closed on SEC error ({patched['debt']})")
+
+# 3. Mortgage REIT (STWD) computes debt_equity from filed.debt() while hiding EV/ROIC/ND-EBITDA; Bank (JPM) omits all debt ratios
+stwd_bs = {("income", "annual"): [srow("2025-12-31", total_revenue=2000, net_income=400, total_operating_income=600, total_pretax_income=450, income_tax_expense=50),
+                                  srow("2024-12-31", total_revenue=1900, net_income=380, total_operating_income=550, total_pretax_income=420, income_tax_expense=40)],
+           ("cash", "annual"): [cf("2025-12-31", 500, 10, 20), cf("2024-12-31", 450, 10, 20)],
+           ("balance", "annual"): [srow("2025-12-31", total_assets=62489.37, total_equity=6795.52, total_liabilities=55693.85, cash_and_equivalents=500),
+                                   srow("2024-12-31", total_assets=61800.14, total_equity=6437.11, total_liabilities=55363.03, cash_and_equivalents=400)]}
+stwd_filed = _stub_filed({"2025-12-31": (22094.24 * M, False, None), "2024-12-31": (17342.67 * M, False, None)})
+with patch.object(filed_lines, "load", lambda sym: stwd_filed), patch.object(R, "_cross_debt", lambda sym, ccy: {"2025-12-31": (13204 * M, 13204 * M)}):
+    out_stwd, _ = run("STWD", stwd_bs, industry="REIT - Mortgage")
+    check(near(cells(out_stwd, "debt_equity")[0], 22094.24 / 6795.52, 1e-3) and near(cells(out_stwd, "debt_equity")[1], 17342.67 / 6437.11, 1e-3)
+          and not {"roic", "ev_ebitda", "ev_sales", "net_debt_ebitda"} & {r["key"] for r in out_stwd["rows"]},
+          f"STWD mortgage REIT: debt_equity from filed.debt() ({cells(out_stwd, 'debt_equity')}), EV/ROIC/ND-EBITDA hidden")
+with patch.object(filed_lines, "load", lambda sym: _stub_filed({"2025-12-31": (500000 * M, False, None)})), patch.object(R, "_cross_debt", lambda sym, ccy: {}):
+    out_jpm, _ = run("JPM", JPM, whole=DEP, industry=BANK)
+    check(not {"debt_equity", "net_debt_ebitda", "roic", "ev_ebitda", "ev_sales"} & {r["key"] for r in out_jpm["rows"]},
+          "JPM bank: debt_equity and all corporate debt/EV/ROIC metrics omitted")
 done("test_ratios")

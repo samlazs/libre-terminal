@@ -478,4 +478,163 @@ said = []
 with patch.object(L, "load", refuse), patch.object(C, "partial_from", lambda e, what: said.append(what)):
     check(R._filings("XX", st) is None and said == ["SEC EDGAR filed figures"] and st.unread, "without the filings the standard statements stand alone, and it is said")
 check(dt.date.fromisoformat(max(AMD.own)) == dt.date(2026, 9, 26), "the newest balance sheet")
+
+# ---------------------------------------------------------------- Fail-closed face-first debt engine: 15 non-bank truth-table cases & fail-closed boundaries
+NAMES |= {"liab": "Liabilities", "eq": "StockholdersEquity", "cap_l": "CapitalLeaseObligations"}
+
+
+def truth_debt(day, filed_on, face, sheet=None, want_scale=True):
+    """Build a single-filing Filed with a real balance-sheet face (in USD millions) and return (debt_M, leased, why)."""
+    page = {"columns": [(0, day)], "rows": [[n, t, [None if v is None else v * M]] for n, t, v in face]}
+    bs = dict(sheet or {})
+    if want_scale:
+        tl = next((v for n, t, v in face if t == OWES and v is not None), None)
+        if tl is not None:
+            bs.setdefault("liab", tl)
+    f = book(("10-K", filed_on, f"{int(day[:4]) - 1}-01-01", day, dict(rev=100), None, bs), pages={(filed_on, "balance"): page})
+    d, leased, why = f.debt(day)
+    return (None if d is None else round(d / M, 2)), leased, why
+
+
+# 1. HST FY25: 3986 + 996 + 95 = 5077 (footnote LongTermDebt=1274 ignored)
+hst = [("Total assets", TOTAL, 13000), ("Senior notes", "", 3986), ("Credit facility", "", 996), ("Mortgage and other debt", "", 95),
+       ("Total debt", "us-gaap_DebtLongtermAndShorttermCombinedAmount", 5077), ("Lease liabilities", "us-gaap_OperatingLeaseLiability", 563),
+       ("Accounts payable and accrued expenses", "", 677), ("Total liabilities", OWES, 6317)]
+check(truth_debt("2025-12-31", "2026-02-25", hst, {"whole": 1274})[:2] == (5077.0, False), "HST FY25: 5,077M, not footnote 1,274M")
+
+# 2. PHM FY25: 532.34 + 1631.10 = 2163.44 (book overdrafts in AP & op leases excluded; footnote LongTermDebt=43.90 ignored)
+phm = [("Total assets", TOTAL, 18048.42), ("Accounts payable", "", 640.00), ("Book overdrafts", "us-gaap_BankOverdrafts", 78.61),
+       ("Operating lease liabilities", "us-gaap_OperatingLeaseLiability", 133.24), ("Accrued and other liabilities", "", 2047.69),
+       ("Financial Services debt", "phm_FinancialServicesDebt", 532.34), ("Notes payable", "us-gaap_NotesPayable", 1631.10),
+       ("Total liabilities", OWES, 5062.98)]
+check(truth_debt("2025-12-31", "2026-02-04", phm, {"whole": 43.90})[:2] == (2163.44, False), "PHM FY25: 2,163.44M, not footnote 43.90M")
+
+# 3. AAL FY25: no Total liabilities line (Current 20686 + Noncurrent 46529 = 67215), fuel financing on DebtInstrumentAxis, fin leases 727 cleanly subtracted
+aal = [("Total assets", TOTAL, 63488), ("Current maturities of long-term debt and finance leases", "us-gaap_LongTermDebtAndCapitalLeaseObligationsCurrent", 3753),
+       ("Accounts payable and accrued", "", 15000), ("Operating lease liabilities, current", "us-gaap_OperatingLeaseLiabilityCurrent", 1933),
+       ("Total current liabilities", "us-gaap_LiabilitiesCurrent", 20686),
+       ("Long-term debt and finance leases, net of current maturities", "us-gaap_LongTermDebtAndCapitalLeaseObligations", 25254),
+       ("Operating lease liabilities", "us-gaap_OperatingLeaseLiabilityNoncurrent", 5030), ("Other noncurrent liabilities", "", 15331),
+       ("Total noncurrent liabilities", "us-gaap_LiabilitiesNoncurrent", 46529), ("Total stockholders' deficit", EQUITY, -3727),
+       ("Total liabilities and stockholders' equity", BOTH, 63488),
+       ("Fuel Financing | Short-term borrowings", "us-gaap_DebtInstrumentAxis", None), ("Fuel financing", "us-gaap_OtherShortTermBorrowings", 914)]
+check(truth_debt("2025-12-31", "2026-02-18", aal, {"part": 3641, "later": 24639, "leases": 727, "liab": 67215})[:2] == (29194.0, False),
+      "AAL FY25: 3,753 + 25,254 + 914 - 727 = 29,194M")
+
+# 4. KMX FY26: includes $15.8B non-recourse notes payable
+kmx = [("Total assets", TOTAL, 26367.91), ("Current portion of long-term debt", "us-gaap_LongTermDebtCurrent", 217.32),
+       ("Current portion of non-recourse notes payable", "us-gaap_SecuredDebtCurrent", 544.65),
+       ("Accounts payable and accrued", "", 1934.49), ("Operating lease liabilities", "us-gaap_OperatingLeaseLiability", 522.04),
+       ("Long-term debt, excluding current portion", "us-gaap_LongTermDebtNoncurrent", 2006.22),
+       ("Non-recourse notes payable, excluding current portion", "us-gaap_SecuredDebt", 15254.33),
+       ("Total liabilities", OWES, 20479.05)]
+check(truth_debt("2026-02-28", "2026-04-15", kmx, {"whole": 2223.54})[:2] == (18022.52, False), "KMX FY26: 18,022.52M including non-recourse notes")
+
+# 5. VNO FY25: includes $4.92B mortgages payable (footnote LongTermDebt=2264.96 ignored)
+vno = [("Total assets", TOTAL, 14703.32), ("Mortgages payable, net", "us-gaap_SecuredDebt", 4920.67),
+       ("Senior unsecured notes, net", "us-gaap_SeniorNotes", 747.20), ("Unsecured term loan, net", "us-gaap_UnsecuredDebt", 797.34),
+       ("Unsecured revolving credit facilities", "us-gaap_LineOfCredit", 720.42), ("Operating lease liabilities", "us-gaap_OperatingLeaseLiability", 699.64),
+       ("Other liabilities", "", 831.33), ("Total liabilities", OWES, 8716.59)]
+check(truth_debt("2025-12-31", "2026-02-09", vno, {"whole": 2264.96})[:2] == (7185.63, False), "VNO FY25: 7,185.63M including mortgages")
+
+# 6. SLG FY25: trust preferred debentures 100M included; CMBS ServicingLiability & standalone leases excluded
+slg = [("Total assets", TOTAL, 10400.68), ("Mortgages and other loans payable, net", "us-gaap_SecuredDebt", 2146.05),
+       ("Revolving credit facility, net", "us-gaap_LineOfCredit", 637.80), ("Unsecured term loans, net", "us-gaap_UnsecuredDebt", 1147.59),
+       ("Unsecured notes, net", "us-gaap_SeniorNotes", 0.0), ("Junior subordinated deferrable interest debentures held by trusts that issued trust preferred securities", "us-gaap_JuniorSubordinatedDebentureOwedToUnconsolidatedSubsidiaryTrust", 100.00),
+       ("Senior obligations of consolidated securitization vehicles", "us-gaap_ServicingLiability", 1023.88),
+       ("Finance lease liabilities", "us-gaap_FinanceLeaseLiability", 108.18), ("Operating lease liabilities", "us-gaap_OperatingLeaseLiability", 805.19),
+       ("Accounts payable and accrued expenses", "", 760.83), ("Total liabilities", OWES, 6729.52)]
+check(truth_debt("2025-12-31", "2026-02-17", slg)[:2] == (4031.44, False), "SLG FY25: 4,031.44M with trust preferred debentures, excluding CMBS & leases")
+
+# 7. KIM FY25: notes + mortgages, co-registrant OP balance sheet under dei_LegalEntityAxis truncated
+kim = [("Total assets", TOTAL, 19512.21), ("Notes payable, net", "us-gaap_SeniorNotes", 7718.73), ("Mortgages payable, net", "us-gaap_SecuredDebt", 467.20),
+       ("Operating lease liabilities", "us-gaap_OperatingLeaseLiability", 120.08), ("Other liabilities", "", 814.36), ("Total liabilities", OWES, 9120.37),
+       ("Total equity", EQUITY, 10391.84), ("Total liabilities and equity", BOTH, 19512.21),
+       ("Kimco Realty OP, LLC [Member]", "dei_LegalEntityAxis", None), ("Notes payable, net", "us-gaap_SeniorNotes", 7718.73), ("Mortgages payable, net", "us-gaap_SecuredDebt", 467.20)]
+check(truth_debt("2025-12-31", "2026-02-20", kim, {"whole": 7718.70})[:2] == (8185.93, False), "KIM FY25: 8,185.93M, OP co-registrant excluded")
+
+# 8. BXP FY25 & FY21: fin leases separate; FY21 footnote LongTermDebt=3300 ignored
+bxp25 = [("Total assets", TOTAL, 23621.11), ("Mortgage notes payable, net", "", 4280.07), ("Unsecured senior notes, net", "", 9806.10),
+         ("Unsecured exchangeable senior notes, net", "", 976.26), ("Unsecured line of credit", "", 0.0), ("Unsecured term loans, net", "", 797.05),
+         ("Commercial paper", "", 750.00), ("Finance lease liabilities", "us-gaap_FinanceLeaseLiability", 360.04), ("Other liabilities", "", 1504.40),
+         ("Total liabilities", OWES, 18473.92)]
+bxp21 = [("Total assets", TOTAL, 20156.48), ("Mortgage notes payable, net", "", 3267.914), ("Unsecured senior notes, net", "", 9483.693),
+         ("Unsecured line of credit", "", 145.00), ("Unsecured term loan", "", 0.0), ("Finance lease liabilities", "us-gaap_FinanceLeaseLiability", 244.42),
+         ("Other liabilities", "", 1181.433), ("Total liabilities", OWES, 14322.46)]
+check(truth_debt("2025-12-31", "2026-02-27", bxp25)[:2] == (16609.48, False) and truth_debt("2021-12-31", "2022-02-25", bxp21, {"whole": 3300})[:2] == (12896.61, False),
+      "BXP FY25 (16,609.48M) & FY21 (12,896.61M, not 3,300M)")
+
+# 9. EQIX FY25 & FY24: both mortgages/loans and senior notes included; standalone fin leases excluded
+eqix25 = [("Total assets", TOTAL, 40119), ("Current portion of mortgage and loans payable", "", 17), ("Current portion of senior notes", "", 1299),
+          ("Mortgage and loans payable", "", 686), ("Senior notes", "", 16910), ("Finance lease liabilities", "us-gaap_FinanceLeaseLiability", 2355),
+          ("Other liabilities", "", 4696), ("Total liabilities", OWES, 25963)]
+eqix24 = [("Total assets", TOTAL, 35061), ("Current portion of mortgage and loans payable", "", 5), ("Current portion of senior notes", "", 1199),
+          ("Mortgage and loans payable", "", 644), ("Senior notes", "", 13363), ("Finance lease liabilities", "us-gaap_FinanceLeaseLiability", 2275),
+          ("Other liabilities", "", 4047), ("Total liabilities", OWES, 21533)]
+check(truth_debt("2025-12-31", "2026-02-11", eqix25, {"whole": 18209})[:2] == (18912.0, False) and truth_debt("2024-12-31", "2025-02-12", eqix24, {"whole": 1843})[:2] == (15211.0, False),
+      "EQIX FY25 (18,912M) & FY24 (15,211M)")
+
+# 10. TSLA FY25 & FY17: fin leases & pre-ASC-842 CapitalLeaseObligations cleanly subtracted when reconciled
+tsla25 = [("Total assets", TOTAL, 130000), ("Current portion of debt and finance leases", "tsla_Curr", 1640),
+          ("Debt and finance leases, net of current portion", "tsla_LT", 6736), ("Other liabilities", "", 39487), ("Total liabilities", OWES, 47863)]
+tsla17 = [("Total assets", TOTAL, 28655.37), ("Current portion of long-term debt and capital leases", "tsla_Curr17", 796.55),
+          ("Long-term debt and capital leases, net of current portion", "tsla_LT17", 9415.70),
+          ("Convertible senior notes issued to related parties", "", 2.52), ("Other liabilities", "", 14103.26), ("Total liabilities", OWES, 24418.13),
+          ("Total equity", EQUITY, 4237.24), ("Total liabilities and equity", BOTH, 28655.37),
+          ("Solar Bonds | Related Party", "us-gaap_DebtInstrumentAxis", None), ("Solar bonds issued to related parties, current", "", 100.00),
+          ("Solar bonds issued to related parties, noncurrent", "", 0.10)]
+check(truth_debt("2025-12-31", "2026-01-29", tsla25, {"due": 1569, "whole": 6584, "leases": 223})[:2] == (8153.0, False)
+      and truth_debt("2017-12-31", "2018-02-23", tsla17, {"due": 799.85, "whole": 8828.99, "cap_l": 686.03})[:2] == (9628.84, False),
+      "TSLA FY25 (8,153M) & FY17 (9,628.84M with CapitalLeaseObligations subtracted)")
+
+# 11. AMAT FY26: ST 1299 + LT 5233 = 6532 (footnote LongTermDebtCurrent=1200 not double-counted)
+amat = [("Total assets", TOTAL, 45400), ("Short-term debt", "us-gaap_ShortTermBorrowings", 1299), ("Long-term debt", "us-gaap_LongTermDebtNoncurrent", 5233),
+        ("Other liabilities", "", 12762), ("Total liabilities", OWES, 19294)]
+check(truth_debt("2026-10-25", "2026-12-11", amat, {"short": 1299, "part": 1200, "later": 5233})[:2] == (6532.0, False), "AMAT FY26: 6,532M, not 7,732M")
+
+# 12. ADI FY26: no Total liabilities line (Curr 3648.61 + Noncurr 13969.40 = 17618.01), STBorrowings=1680.59 not double-counted
+adi = [("Total assets", TOTAL, 51526.68), ("Debt, current", "us-gaap_LongTermDebtCurrent", 1343.02), ("Commercial paper notes", "us-gaap_CommercialPaper", 340.38),
+       ("Other current liabilities", "", 1965.21), ("Total current liabilities", "us-gaap_LiabilitiesCurrent", 3648.61),
+       ("Long-term debt", "us-gaap_LongTermDebtNoncurrent", 9743.89), ("Other noncurrent liabilities", "", 4225.51),
+       ("Total noncurrent liabilities", "us-gaap_LiabilitiesNoncurrent", 13969.40), ("Total equity", EQUITY, 33908.67), ("Total liabilities and equity", BOTH, 51526.68)]
+check(truth_debt("2026-10-31", "2026-11-24", adi, {"short": 1680.59, "part": 1343.02, "later": 9743.89, "liab": 17618.01})[:2] == (11427.29, False),
+      "ADI FY26: 11,427.29M, not 12,767.50M")
+
+# 13. STWD FY25 & FY24: repo/secured + securitized/CLO + senior notes; CMBS VIE liabilities excluded
+stwd25 = [("Total assets", TOTAL, 62489.37), ("Secured financing agreements, net", "us-gaap_SecuredDebt", 12678.95),
+          ("Securitized financing, net", "us-gaap_CollateralizedFinancings", 5131.45), ("Unsecured senior notes, net", "us-gaap_SeniorNotes", 4283.84),
+          ("VIE liabilities, at fair value", "", 32803.81), ("Accounts payable and other", "", 795.80), ("Total liabilities", OWES, 55693.85)]
+stwd24 = [("Total assets", TOTAL, 61800.14), ("Secured financing agreements, net", "us-gaap_SecuredDebt", 11151.56),
+          ("Collateralized loan obligations and SASB, net", "us-gaap_CollateralizedFinancings", 3196.43), ("Unsecured senior notes, net", "us-gaap_SeniorNotes", 2994.68),
+          ("VIE liabilities, at fair value", "", 37000.00), ("Accounts payable and other", "", 1020.36), ("Total liabilities", OWES, 55363.03)]
+check(truth_debt("2025-12-31", "2026-02-25", stwd25)[:2] == (22094.24, False) and truth_debt("2024-12-31", "2025-02-27", stwd24)[:2] == (17342.67, False),
+      "STWD FY25 (22,094.24M) & FY24 (17,342.67M with CLOs, excluding CMBS VIEs)")
+
+# 14. CAT FY25: segment debt tagged with capital lease obligations, no separate lease disclosure -> flagged leased=True
+cat25 = [("Total assets", TOTAL, 98585), ("Short-term borrowings", "us-gaap_ShortTermBorrowings", 5514), ("Other liabilities", "", 33937),
+         ("Total liabilities", OWES, 77267), ("Total equity", EQUITY, 21318), ("Total liabilities and equity", BOTH, 98585),
+         ("Machinery | Long-term debt due within one year", "us-gaap_LongTermDebtAndCapitalLeaseObligationsCurrent", 35),
+         ("Machinery | Long-term debt due after one year", "us-gaap_LongTermDebtAndCapitalLeaseObligations", 10678),
+         ("Financial Products | Long-term debt due within one year", "us-gaap_LongTermDebtAndCapitalLeaseObligationsCurrent", 7085),
+         ("Financial Products | Long-term debt due after one year", "us-gaap_LongTermDebtAndCapitalLeaseObligations", 20018)]
+check(truth_debt("2025-12-31", "2026-02-13", cat25)[:2] == (43330.0, True), "CAT FY25: 43,330M flagged leased=True")
+
+# 15. AAPL FY26: clean control case
+aapl26 = [("Total assets", TOTAL, 404548), ("Commercial paper", "us-gaap_CommercialPaper", 1997), ("Term debt, current", "us-gaap_LongTermDebtCurrent", 9906),
+          ("Term debt, noncurrent", "us-gaap_LongTermDebtNoncurrent", 68208), ("Other liabilities", "", 212344), ("Total liabilities", OWES, 292455)]
+check(truth_debt("2026-09-26", "2026-11-03", aapl26, {"paper": 1997, "part": 9906, "later": 68208})[:2] == (80111.0, False), "AAPL FY26: 80,111M control case")
+
+# Fail-closed boundaries: missing page, missing column, scale mismatch, unreconciled control total, consolidated-entity duplicate axis
+no_page = book(("10-K", "2026-02-25", "2025-01-01", "2025-12-31", dict(rev=100), None, {"whole": 5000, "liab": 6000}), pages={})
+check(no_page.debt("2025-12-31")[0] is None and "could not be read" in no_page.debt("2025-12-31")[2], "missing balance-sheet page fails closed (no XBRL fallback)")
+wrong_col = book(("10-K", "2026-02-25", "2025-01-01", "2025-12-31", dict(rev=100), None, {"whole": 5000, "liab": 6000}),
+                 pages={("2026-02-25", "balance"): {"columns": [(0, "2024-12-31")], "rows": [[n, t, [v * M]] for n, t, v in aapl26]}})
+check(wrong_col.debt("2025-12-31")[0] is None and "column for that day" in wrong_col.debt("2025-12-31")[2], "missing target period column fails closed")
+bad_scale = truth_debt("2026-09-26", "2026-11-03", aapl26, {"liab": 292455 * 1000}, want_scale=False)
+check(bad_scale[0] is None and "scale" in bad_scale[2], f"scale mismatch vs XBRL Liabilities fails closed ({bad_scale})")
+bad_ctrl = truth_debt("2026-09-26", "2026-11-03", [("Total assets", TOTAL, 404548), ("Term debt", "", 80111), ("Other liabilities", "", 100000), ("Total liabilities", OWES, 292455)])
+check(bad_ctrl[0] is None and "could not be told" in bad_ctrl[2], f"unreconciled control total fails closed ({bad_ctrl})")
+dup_ent = [*aapl26, ("Total equity", EQUITY, 112093), ("Total liabilities and equity", BOTH, 404548),
+           ("Consolidated Subsidiaries [Member]", "srt_ConsolidatedEntitiesAxis", None), ("Term debt", "", 50000)]
+check(truth_debt("2026-09-26", "2026-11-03", dup_ent)[:2] == (80111.0, False), "srt_ConsolidatedEntitiesAxis duplicate debt is truncated")
 done("test_filed_lines")

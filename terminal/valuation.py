@@ -593,7 +593,7 @@ def _with_filings(sym, figs, need, start):
         filed = filed_lines.load(sym)
     except C.CompositeError as e:
         C.partial_from(e, "SEC EDGAR filed figures")
-        return figs | {k: [] for k in ("da",) if k in need}        # a single name can be a part of it
+        return figs | {k: [] for k in ("da",) if k in need} | ({"debt": [("0001-01-01", None, dt.date.min)]} if "debt" in need else {})        # fail closed on unverified debt and partial DA
     told = filed.series((start - dt.timedelta(days=MAX_AGE)).isoformat()) if filed else {}
     return figs | {k: told[k] for k in need if k in told and (k == "debt" or any(v is not None for _, v, _ in told[k]))}
 
