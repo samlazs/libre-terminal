@@ -481,7 +481,8 @@
     var next = periods.filter(function (p) { return !p.lead; })[0];
     return periods.filter(function (p) {
       return !p.lead || metric.section === "Valuation" || !(p.apart || (next && next.row.period_ending === p.row.period_ending));
-    }).map(function (p) { return { label: p.label, value: fin(p.row[metric.key]), nm: (p.row.nm || []).indexOf(metric.key) >= 0, lead: p.lead }; }).reverse();
+    }).map(function (p) { return { label: p.label, value: fin(p.row[metric.key]), nm: (p.row.nm || []).indexOf(metric.key) >= 0, lead: p.lead,
+      why: (p.row.why || {})[metric.key], mark: (p.row.marks || {})[metric.key] }; }).reverse();
   };
 
   /** The history of one ratio as columns from zero, drawn from what the card already has. */
@@ -495,9 +496,15 @@
       if (!none) box.appendChild(el("i", { class: "rg-bar" + (h.value < 0 ? " below" : "") + (h.lead ? " lead" : ""), style: { top: Math.min(zero, top) + "px", height: Math.max(1, Math.abs(top - zero)) + "px" } }));
       box.appendChild(el("b", { class: none ? "muted" : "", style: { top: (h.value < 0 ? top + 1 : top - 15) + "px" } }, text));
       said.push(h.label + ": " + (none ? (h.nm ? "not meaningful" : "no figure") : text));
-      return el("div", { class: "rg-slot", title: said[said.length - 1] }, [box, el("span", null, h.label)]);
+      return el("div", { class: "rg-slot", title: said[said.length - 1] + (h.why || h.mark ? " — " + (h.why || h.mark) : "") }, [box, el("span", null, h.label + (h.mark ? "*" : ""))]);
     }));
-    return el("div", { class: "rg-chart", role: "img", "aria-label": name + ". " + said.join(", ") }, [el("div", { class: "rg-cap" }, [el("b", null, name), " = " + formula]), plot]);
+    var notes = [];         // what a hover on each cell says, for a reader without a mouse: periods with the same reason together
+    hist.slice().reverse().forEach(function (h) {
+      var text = h.why || h.mark, kind = h.why ? (h.nm ? "Not meaningful" : "No figure") : "*", same = notes.filter(function (n) { return n.text === text && n.kind === kind; })[0];
+      if (text && same) same.at.push(h.label); else if (text) notes.push({ kind: kind, text: text, at: [h.label] });
+    });
+    return el("div", { class: "rg-chart", role: "img", "aria-label": name + ". " + said.join(", ") }, [el("div", { class: "rg-cap" }, [el("b", null, name), " = " + formula]), plot]
+      .concat(notes.map(function (n) { return el("div", { class: "rg-why" }, [el("b", null, n.kind + " " + n.at.join(", ") + ": "), n.text]); })));
   }
 
   /** The latest price over the consensus of the next fiscal years: its columns are not those of the grid, so it is a small table of its own. */
@@ -534,7 +541,8 @@
       data.push({ _section: s });
       metrics.filter(function (m) { return m.section === s; }).forEach(function (m) {
         var fmt = UNIT[m.unit] || {}, hist = T.ratioHistory(m, periods), vals = hist.map(function (h) { return h.value; });
-        var r = { line: m.label + (m.unit === "ccy" && ccy ? " (" + ccy + ")" : ""), _metric: m, _in: s, _fmt: {} };
+        var r = { line: m.label + (m.unit === "ccy" && ccy ? " (" + ccy + ")" : ""), _metric: m, _in: s, _fmt: {}, _why: {}, _marks: {} };
+        periods.forEach(function (p, j) { r._why["p" + j] = (p.row.why || {})[m.key]; r._marks["p" + j] = (p.row.marks || {})[m.key]; });
         periods.forEach(function (p, j) { r["p" + j] = (p.row.nm || []).indexOf(m.key) >= 0 ? "NM" : fin(p.row[m.key]); r._fmt["p" + j] = fmt; });
         r.trend = vals.filter(function (v) { return v != null; }).length > 1 ? vals : null;
         r._fmt.trend = { hist: { labels: hist.map(function (h) { return h.label + (h.nm ? " (NM)" : ""); }), fmt: fmt, better: /^quarter/.test(cur) && SEASONAL.test(m.key) ? null : DOWN.test(m.key) ? "down" : UP.test(m.key) ? "up" : null } };
@@ -556,7 +564,7 @@
     bar.appendChild(all);
     if (a.accounting_standard) bar.appendChild(el("span", { class: "stmt-meta" }, [el("span", { class: "stmt-std", title: "Accounting standard of the statements the ratios come from" }, a.accounting_standard),
       " · per share in " + (ccy || "the reporting currency") + (a.as_of ? " · statements to " + a.as_of : "")]));
-    bar.appendChild(el("span", { class: "stmt-note" }, "Newest first · hover a ratio for its formula, click it for its history"));
+    bar.appendChild(el("span", { class: "stmt-note" }, "Newest first · hover a ratio for its formula, click it for its history · hover a blank (–), NM or a figure with * for the reason"));
     host.appendChild(bar);
 
     function again(key) {

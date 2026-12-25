@@ -10,7 +10,7 @@ Two local processes run by default on `127.0.0.1`, plus an optional legacy V4 ba
 |---|---|---|
 | Terminal UI | `6950` | `terminal/server.py` (stdlib only): serves `terminal/static/` (plain HTML/CSS/JS, no build step), `local/dashboards.json`, saved state, `/x/*` computed views, and lazy `/api/keys`, `/api/ai/*`, `/api/chat/*`. |
 | Data backend V5 | `6900` | OpenBB Platform 5.0 in `.venv-v5` (default), wrapped by `scripts/run_backend.py`. |
-| Legacy backend V4 *(opt-in)* | `6901` | OpenBB 4.7 in `.venv-v4` (~480 MB extra) for 39 legacy cards (FMP, Intrinio, Finviz, EconDB, WSJ). Opt-in via `--with-v4` (`--skip-v4` forces V5-only). |
+| Legacy backend V4 *(opt-in)* | `6901` | OpenBB 4.7 in `.venv-v4` (~480 MB extra) for legacy cards (FMP, Intrinio, Finviz, EconDB, WSJ). Opt-in via `--with-v4` (`--skip-v4` forces V5-only). |
 
 The browser calls the backends directly for raw OpenBB widgets and calls the UI server for `/x/*` views. `scripts/launcher.py` (wrapped by root `.cmd`/`.sh` files) manages install, start, stop, restart, tests, and checks. Ports resolve in order: CLI flags (`--ui-port`/`--v5-port`/`--v4-port`), env vars (`TERMINAL_*_PORT`), `local/run/ports.json`, defaults.
 
@@ -19,7 +19,7 @@ The browser calls the backends directly for raw OpenBB widgets and calls the UI 
 ## File map
 
 ```
-scripts/launcher.py          CLI entry: install/start/stop/restart/status/logs/keys/smoke/health/dashboards/test/gate/check/snapshot/diff/update/query/mcp/run
+scripts/launcher.py          CLI entry: install/start/stop/restart/status/logs/keys/smoke/health/dashboards/test/gate/check/snapshot/diff/update/query/mcp/shortcut/run
 scripts/updater.py           GitHub release check, ZIP verification, staged in-place update with rollback
 scripts/install.ps1          Windows installer behind Install.cmd (MAX_PATH <= 83-char guard, installs uv, runs launcher.py install)
 scripts/installer/           Inno Setup 6 per-user installer (libre-terminal.iss, build_installer.ps1), winget manifests, experimental build_macos_dmg.sh
@@ -55,7 +55,7 @@ ruff.toml                    Static lint config for terminal/ and scripts/
 
 ## Dashboards and the generator
 
-`scripts/dashboards/{layouts,overrides,moved}.py` define the dashboard tree and card metadata; `scripts/build_dashboards.py` compiles them into `local/dashboards.json` on every start. Run `scripts/build_dashboards.py --report` for live counts and coverage: **100% of backend functions must stay placed with 0 fallback** (upstream-broken endpoints are parked in `terminal/health.json` under *Data Explorers > Data status*).
+`scripts/dashboards/{layouts,overrides,moved}.py` define the dashboard tree (**28 dashboards, 121 tabs, 827 widget placements**) and card metadata; `scripts/build_dashboards.py` compiles them into `local/dashboards.json` on every start. Run `scripts/build_dashboards.py --report` for live counts and coverage: **100% of backend functions must stay placed with 0 fallback** (upstream-broken endpoints are parked in `terminal/health.json` under *Data Explorers > Data status*).
 
 - **DSL helpers:** `W(endpoint)`, `X(view)`, `M(preset)`, `C(group, fact)`, `LIB(title, selectors)`, `CURVE()`, `METRICS`, `PERF`, `WATCH`. Relative date defaults support `"@days:-90"`, `"@bday:-1"`.
 - **Stability & routing:** Tab and card IDs (`<tab>-<n>`) are persisted in user state — never renumber; track renames/moves in `RENAMED_TABS` and `MOVED_UIDS` (`scripts/dashboards/moved.py`). `CONCEPTS` groups multi-provider equivalents (`mk`, `sym`, `rn`/`dp`/`p`, `paid`); `app.js routeItem` automatically picks the first free member covering the ticker's market (`T.marketOf`), honoring a user's `srcsel` pick when it covers the ticker and falling back to routing if a picked member is removed.
@@ -86,7 +86,7 @@ Defined and validated in `terminal/composite/core/{contract,num,http,cache}.py`:
 - **Confinement:** Local CLIs (`claude` stream-json, `codex` app-server over stdio, and `agy`, `gemini`, `opencode` via ACP) run in a fresh `%TEMP%` folder outside the repo. ACP advertises zero client capabilities. Codex uses ephemeral read-only threads with other MCP servers disabled. The client denies non-`libre-terminal` tool requests, supplies an ephemeral per-turn `X-LT-Turn-Token`, and kills the process tree on cancel or timeout. Local-Only Private Mode blocks non-loopback local endpoints. BYOK keys are DPAPI-sealed and require Cloud Privacy Notice acceptance.
 - **Finding the CLIs (`discover.py`):** Looked for anew on every check: the program the person chose (`local/ai/cli-paths.json`; while it exists, no other copy is shown or started), this process's PATH, the PATH a new window would get (registry, `/etc/paths`), installer and package-manager folders, copies inside desktop apps (including the Codex Store package) and editor extensions, then npm's own prefix. Never run: anything in the current folder or a project, anything another account can change (Windows access lists, POSIX modes), a desktop app's launcher. Package-manager `.cmd` wrappers are read and their target is started directly. A path never reaches the browser; the one exception inbound is the path a person types, checked before it is saved and never repeated.
 - **States & models (`probe.py`, `model_lists.py`):** `ready`, `signed_out`, `too_old`, `app_only`, `not_found`, `blocked`, `failed`, each with one next step. Models and thinking levels come from the tool (Claude Code `initialize`, Codex `model/list`, `agy models`, ACP `session/new`, `opencode models`), the provider's `/models` or the local server; no list is written in the code. The model is remembered per provider. A CLI that refuses the saved model answers once more with its own default and a `notice` in the chat; API and local providers get no stand-in, only names to choose from. Add a CLI: `providers.CLIS`, its places in `discover.py`, a probe and `HELP` in `probe.py`, fakes in `test_ai_tools.py`.
-- **Tools & grounding (`tools.py`, `datasets.py`, `verify.py`):** Read-only audited `/x/*` views + `sec_8k`, `sec_filing_text`, `data_read`, AST `calc`, `find_widgets`, and turn-scoped `workspace_*` tools (capped at 12 live cards / 24 items). Tool outputs wrap in `<<<UNTRUSTED_DATA>>>` fences; large tables store server-side in `DatasetStore` and return compact digests; `verify.py` checks reply figures against shown payloads and flags untraced figures inline (`.ai-unverified`).
+- **Tools & grounding (`tools.py`, `datasets.py`, `verify.py`):** Read-only audited `/x/*` views + `sec_8k`, `sec_filing_text`, `data_read`, AST `calc`, `find_widgets`, and turn-scoped `workspace_*` tools (capped at 12 live cards / 24 items). Tool outputs wrap in `<<<UNTRUSTED_DATA>>>` fences; large tables store server-side in `DatasetStore` and return compact digests; `verify.py` scans reply figures and marks any figure found nowhere in the turn's shown payloads or `calc` results inline (`.ai-unverified`).
 <!-- ai-providers-end -->
 
 ## Adding a view, a source, or a fix

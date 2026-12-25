@@ -536,6 +536,9 @@ button.own-t { cursor: pointer; } button.own-t:hover, button.own-t:focus-visible
 .tv td.ind { padding-left: 22px; color: var(--text-2); }
 /* financial ratios: groups that fold, a ratio's history under its row, the forward multiples */
 .tv td.nm { color: var(--muted); cursor: help; }
+.tv td.why, .tv td.marked { cursor: help; }
+.tv td.marked { position: relative; }
+.tv td.marked::after { content: "*"; position: absolute; right: 1px; color: var(--accent); }
 .rg-btn { background: none; border: 0; padding: 0; margin: 0; text-align: left; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .rg-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .rg-caret { display: inline-block; width: 14px; font-style: normal; color: var(--muted); }
@@ -544,6 +547,8 @@ button.own-t { cursor: pointer; } button.own-t:hover, button.own-t:focus-visible
 .rg-chart { width: min(760px, 100%); }
 .rg-cap { color: var(--muted); font-size: 11px; white-space: normal; }
 .rg-cap b { color: var(--text); font-weight: 600; }
+.rg-why { color: var(--muted); font-size: 11px; white-space: normal; margin-top: 2px; }
+.rg-why b { font-weight: 600; }
 .rg-plot { display: flex; }
 .rg-slot { flex: 1 1 0; min-width: 0; text-align: center; font-size: 11px; }
 .rg-slot > span { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }

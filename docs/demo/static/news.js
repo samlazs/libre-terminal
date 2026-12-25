@@ -107,14 +107,14 @@
    */
   T.newsCard = function (host) {
     var item = host.item, own = host.def.widgetId === "x_news", asks = own && !T.DEMO, bar = host.bar;
-    var cfg = clean(item.news), rows = null, meta = {}, root = null, shown = [], open = new Set(), drawn = PAGE, asked = null, fresh = false, before = 0, clock = null, sizer = null;
+    var cfg = clean(item.news), rows = null, meta = {}, root = null, shown = [], open = new Set(), drawn = PAGE, asked = null, fresh = false, before = 0, clock = null, sizer = null, resetScroll = false;
     var company = "", place = host.place || null;       // a company picked while a private list is on stays in this page
     if (place) { fresh = !!place.fresh; company = place.company || ""; (place.open || []).forEach(function (k) { open.add(k); }); drawn = Math.max(PAGE, place.drawn || 0); }
 
     function save() { cfg = clean(cfg); host.pref("news", Object.keys(cfg).length || (item._vbase && item._vbase.news) ? clean(cfg) : undefined); }
     function set(key, value) {
       if (value === "" || value == null || (Array.isArray(value) && !value.length) || value === false) delete cfg[key]; else cfg[key] = value;
-      save(); drawn = PAGE;
+      save(); drawn = PAGE; resetScroll = true;
     }
     function listOn() { return !!cfg.list; }
     function theCompany() { return company || cfg.company || ""; }
@@ -183,7 +183,7 @@
     }
     function clearFilters() {
       var aged = !!cfg.age;
-      company = ""; fresh = false; drawn = PAGE;
+      company = ""; fresh = false; drawn = PAGE; resetScroll = true;
       ["themes", "company", "types", "sources", "age", "words", "without"].forEach(function (k) { delete cfg[k]; });
       save();
       if (aged && asks) host.reload(); else paint();
@@ -259,7 +259,7 @@
       var full = T.fmtDate(s), age = Date.now() - when(s), timed = when(s) && /[T ]\d/.test(String(s)) && full.length > 10;
       // a frozen preview and a bare date have no age
       if (T.DEMO || !timed || age < -3600000) return el("span", { class: "news-age", title: full }, full.slice(5));
-      return el("span", { class: "news-age", title: full + " Montreal time", "data-at": String(when(s)) }, ageText(Math.max(0, age)));
+      return el("span", { class: "news-age", title: full + " ET", "data-at": String(when(s)) }, ageText(Math.max(0, age)));
     }
     function shut(row, key) { open.delete(key); var d = row.querySelector(".news-more-box"); if (d) d.remove(); row.querySelector(".news-open").setAttribute("aria-expanded", "false"); }
     function toggleOpen(row, r, key) {
@@ -364,9 +364,10 @@
       return box;
     }
     function dayLine(d) {
-      var name = d.symbol, pct = d.chg_pct == null ? "" : (d.chg_pct > 0 ? "+" : "") + (d.chg_pct * 100).toFixed(1) + "%";
+      var name = d.symbol, pct = d.chg_pct == null ? "" : (d.chg_pct * 100).toFixed(1) + "%", flat = !pct || !/[1-9]/.test(pct);
+      if (flat) pct = pct.replace("-", ""); else if (d.chg_pct > 0) pct = "+" + pct;
       var text = d.day ? "Stories from the close before to the close of " + d.day + (d.city ? " (" + d.city + ")" : "") : "Stories since the last close";
-      return el("div", { class: "news-day" }, [el("b", null, text), pct ? el("span", { class: d.chg_pct > 0 ? "up" : d.chg_pct < 0 ? "down" : null }, name + " " + pct + (d.since ? " since " + d.since : " that day")) : null,
+      return el("div", { class: "news-day" }, [el("b", null, text), pct ? el("span", { class: flat ? null : d.chg_pct > 0 ? "up" : "down" }, name + " " + pct + (d.since ? " since " + d.since : " that day")) : null,
         el("span", null, "Same day, not a cause."), el("button", { class: "btn", type: "button", onclick: function () { pickDay(""); } }, "Latest news")]);
     }
     function lines(into, list_, matches) { list_.forEach(function (r) { into.appendChild(story(r, matches.get(r))); }); }
@@ -403,7 +404,8 @@
     function paint() {
       paintBar();
       if (!rows || !root) return;
-      var scroller = root.querySelector(".news"), top = scroller ? scroller.scrollTop : 0;
+      var scroller = root.querySelector(".news"), top = resetScroll ? 0 : (scroller ? scroller.scrollTop : 0);
+      resetScroll = false;
       var matches = pick(), hid = hiding(), c = listOn() && asks && meta.coverage, body = el("div", { class: "news" + (byTheme() ? " by-theme" : "") });
       count.textContent = c ? rows.length + (rows.length === 1 ? " story" : " stories") + " · " + c.with_news + "/" + c.symbols + " symbols"
         : listOn() && !asks ? shown.length + "/" + rows.length + " stories" : "";
