@@ -46,6 +46,21 @@ check(a.at(D(2026, 6, 15))[0] == "2026-03-31", "AsOf keeps the latest period end
 # invested capital 30 + 60 - 10 = 80 and 70 + 140 - 50 = 160, average 120; ROIC 16.25%
 from composite.equity import financials as F  # noqa: E402
 from composite.equity import ratios as R  # noqa: E402
+from composite.equity import filed_lines  # noqa: E402
+
+filed_lines.load = lambda sym: None          # the standard statements alone here; the filings' own lines: test_filed_lines.py
+filed_lines.older = lambda sym, tags: []
+by_grid, v._by_grid = v._by_grid, lambda *a: None       # the chart off single lines here, as for a company without the statements of the grid; the two together: test_ratio_valuation.py
+
+# the days before the grid's statements begin come from single lines of the filings only where the two readings agree
+new = {"rows": [("2021-03-01", 20.0), ("2021-03-02", None), ("2021-03-03", 22.0)], "why": {"2021-03-02": "No close on 2021-03-02."}, "basis": "B", "sources": [v.SEC_SRC], "tail": "", "young": False}
+for level, want in ((20.8, ["2021-02-26", "2021-03-01", "2021-03-02", "2021-03-03"]), (24.0, ["2021-03-01", "2021-03-02", "2021-03-03"])):
+    rows, _, _, tail, _ = v._joined(new, lambda x=level: {"rows": [("2021-02-26", 19.0), ("2021-03-01", x), ("2021-03-03", 22.0 * x / 20)], "sources": [v.YAHOO_SRC], "tail": ""}, "2021-02-26")
+    check([d for d, _ in rows] == want and ("before 2021-03-01 from single lines" in tail) == (len(want) == 4) and ("not on the same definitions" in tail) == (len(want) == 3), f"4% apart: drawn; 20% apart: left out and said ({tail})")
+check(v._joined(new, lambda: 1 / 0, "2021-03-01")[0] == new["rows"], "nothing older on the chart: the single lines are not asked for")
+check(v._joined({**new, "young": True}, lambda: 1 / 0, "2021-02-26")[0] == new["rows"], "a company just listed: nothing from before its first twelve months, as in the grid")
+gaps = v._gaps({"2021-03-01": "Net income is of before a spin-off.", "2021-03-02": "Net income is of before a spin-off.", "2021-05-03": "No closing price on 2021-05-03."})
+check(gaps == ["Blank 2021-03-01 to 2021-03-02: Net income is of before a spin-off.", "Blank on 2021-05-03: No closing price on then."], f"each gap once, with its reason ({gaps})")
 
 INC = {"total_revenue": 200.0, "net_income": 20.0, "total_operating_income": 30.0, "total_pretax_income": 25.0, "income_tax_expense": 10.0}
 BAL = [{"total_assets": 440.0, "total_equity": 140.0, "long_term_debt": 60.0, "current_portion_of_long_term_debt": 4.0, "short_term_debt": 6.0, "cash_and_equivalents": 50.0},
@@ -72,6 +87,13 @@ def dupont(got, bank=False):
 r, oldest = dupont(filed())
 check((r["net_margin"], r["asset_turnover"], r["equity_multiplier"], r["roe"]) == (10.0, 0.5, 4.0, 20.0), "DuPont parts multiply to ROE: " + str(r))
 check((r["tax_rate"], r["nopat"], r["invested_capital"], r["roic"]) == (35.0, 19.5, 120.0, 16.25), "ROIC with the tax rate clipped at 35%")
+# a business sold in the year: the ratio table's net margin leaves it out (8.0%), this card keeps all net income so that its parts still multiply to ROE
+kept = R.columns(R.Statements(filed()), "annual")
+for col in kept:
+    col["now"]["ni_margin"], col["now"]["ni_clean"] = col["now"]["ni"] * 0.8, True
+    col["cells"] = R.column(col["now"], col["before"], col["year"], col["bal"], col["bal0"])
+r = v.dupont_rows(kept)[0]
+check(kept[0]["cells"]["net_margin"] == 8.0 and (r["net_margin"], r["roe"]) == (10.0, 20.0) and round(r["net_margin"] * r["asset_turnover"] * r["equity_multiplier"], 6) == r["roe"], "DuPont parts multiply to ROE in the year of a sale: " + str(r))
 check(oldest["net_margin"] == 10.0 and oldest["nopat"] == 19.5 and all(oldest[k] is None for k in ("asset_turnover", "equity_multiplier", "roe", "invested_capital", "roic")),
       "the oldest year has no balance a year before: no average, never the year end instead")
 rb = dupont(filed(), bank=True)[0]
@@ -102,6 +124,23 @@ try:
         check(False, "bank EV/Sales must be refused")
     except c.CompositeError as e:
         check("no meaning for a bank" in str(e), "bank: EV/Sales refused with the reason")
+    # Review R1 S3: mortgage REIT refuses EV/EBITDA and EV/Sales while still allowing P/E
+    v._profile = lambda sym: {"industry": "REIT - Mortgage", "currency": "USD"}
+    for m_ref in ("ev_ebitda", "ev_sales"):
+        try:
+            v.bands(symbol="tst", measure=m_ref, today=D(2026, 1, 11))
+            check(False, f"mortgage REIT {m_ref} must be refused")
+        except c.CompositeError as e:
+            check("no meaning for a mortgage REIT" in str(e), f"mortgage REIT: {m_ref} refused with the reason")
+    check(v.bands(symbol="tst", measure="pe", today=D(2026, 1, 11))["summary"]["current"] == 10.0, "mortgage REIT: P/E stays available")
+    # Review R1 Minor #1: SEC _by_lines fails closed when debt is empty (never injects debt=0.0)
+    v._profile = lambda sym: {"industry": "Consumer Electronics", "currency": "USD"}
+    v.sec_figures = lambda sym, items=None: {"shares": [("2025-09-30", 1.0, D(2025, 11, 1))], "revenue": [("2025-09-30", 10.0, D(2025, 11, 1))], "cash": [("2025-09-30", 2.0, D(2025, 11, 1))], "debt": []}
+    try:
+        v._by_lines("TST", {"currency": "USD"}, "ev_sales", 5, D(2026, 1, 11), D(2025, 1, 1), [(f"2026-01-{i:02d}", float(i)) for i in range(1, 11)])
+        check(False, "SEC empty debt must fail closed in _by_lines")
+    except c.CompositeError as e:
+        check("no debt figures" in str(e), f"SEC empty debt fails closed rather than assuming 0 ({e})")
 finally:
     v.sec_figures, v._profile, c.history = saved
 
@@ -138,8 +177,9 @@ finally:
     c._cache.clear()
 
 # review R10: roic_dupont through dispatch, the figures of the DuPont check above x 1e6, shown in millions.
-saved = v._profile, F.statement_set, v._sec_rows
+saved, splits_of = (v._profile, F.statement_set, v._sec_rows), v._splits
 try:
+    v._splits = lambda sym, ttl=0: []           # no spin-off: which returns the card leaves blank depends on them
     v._sec_rows = lambda *a, **k: []            # the filing's own debt lines: none
     v._profile = lambda sym: {"industry": "Consumer Electronics", "currency": "USD"}
 
@@ -161,7 +201,7 @@ try:
     out = c.dispatch("roic_dupont", {"symbol": "TSTB"})
     check(out["results"][0]["roe"] == 20.0 and out["results"][0]["roic"] is None and "ROIC not computed" in out["note"], "roic_dupont of a bank")
 finally:
-    v._profile, F.statement_set, v._sec_rows = saved
+    (v._profile, F.statement_set, v._sec_rows), v._splits = saved, splits_of
     c._cache.clear()
 
 check("valuation_bands" in c.ROUTES and "roic_dupont" in c.ROUTES and c.static_sources("valuation_bands", {"symbol": "AAPL"})[0]["name"] == "SEC"
@@ -528,6 +568,15 @@ try:
     lrcx_debt = v._sec_rows("LRCX", v.INSTANT["debt"], instant=True, point_in_time=True)
     check([(r["end"], r["value"]) for r in lrcx_debt] == [("2026-06-28", 3730.0), ("2026-09-27", 3732.0)],
           f"LRCX picks single consistent lease-inclusive debt tag across all periods: {lrcx_debt}")
+    # Exxon Mobil's new holding company repeats the quarter to September 2025 in its first 10-Q (November 2026). It was public when the old company filed it, on 3 November 2025
+    c.api = lambda path, params=None, **_k: [{"span": "quarter", "period_ending": "2025-09-30", "period_beginning": "2025-07-01", "value": 7548.0, "reported_date": "2026-11-02", "form": "10-Q", "unit": "USD"}]
+    old = [{"span": "quarter", "end": "2025-09-30", "begin": "2025-07-01", "value": 7548.0, "filed": "2025-11-03", "form": "10-Q"}]
+    older, filed_lines.older = filed_lines.older, lambda sym, tags: old
+    try:
+        first, last = (v._sec_rows("XOM", ["NetIncomeLoss"], point_in_time=pit) for pit in (True, False))
+    finally:
+        filed_lines.older = older
+    check([r["filed"] for r in first] == ["2025-11-03", "2026-11-02"] and [r["filed"] for r in last] == ["2026-11-02"], f"both filings count, the first for the day it was public ({first}, {last})")
 finally:
     c.api, v._splits = saved_api
     c.reset_runtime_caches()

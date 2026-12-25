@@ -15,7 +15,11 @@ from _common import check, check_as_of, done, refused
 import composite as C
 import valuation
 from composite.equity import capital_alloc as K
+from composite.equity import filed_lines
 from composite.equity import financials as F
+
+filed_lines.load = lambda sym: None          # the standard statements alone here; the filings' own lines: test_filed_lines.py
+filed_lines.older = lambda sym, tags: []
 
 M = 1e6
 
@@ -100,6 +104,11 @@ try:
     check(False, "nothing to show should be not_covered")
 except C.CompositeError as e:
     check(C.kind_of(e) == "not_covered" and "HOLD" in str(e), f"no line at all: not_covered ({e})")
+check(any("intangible assets" in n for n in out["notes"]) is False, "nothing about IFRS under U.S. GAAP")
+# Honeywell, September 2026: the year 2025 (5,089) and two quarters stated again without Aerospace, others not: 5,089 + 563 - 2,235 is the cash flow of no company
+with patch.object(K.ratio_valuation, "filed_again", lambda *_a: type("A", (), {"blanks": lambda _s, end, *_b: {"fcf_share"} if end == "2026-09-30" else set()})()):
+    rows = [{"period_ending": e, "buybacks": 1100.0, "fcf": f, "sbc": 263.0, "returned_fcf": 107.6, "sbc_revenue": 0.7, "sbc_fcf": 7.7} for e, f in (("2026-09-30", 3417.0), ("2025-12-31", 5089.0))]
+    check(K._mixed(rows, type("S", (), {"filed": object()})(), "HON", []) == ["2026-09-30"] and rows[0]["fcf"] is rows[0]["sbc"] is rows[0]["returned_fcf"] is None and rows[0]["buybacks"] == 1100.0 and rows[1]["fcf"] == 5089.0, f"blank as in the ratio grid ({rows})")
 refused("capital_alloc", {"symbol": "SAP.DE"}, "not_covered")
 refused("capital_alloc", {"symbol": "7203.T"}, "not_covered")
 C.reset_runtime_caches()

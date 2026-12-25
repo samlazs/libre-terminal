@@ -15,11 +15,15 @@ from _common import check, check_as_of, covered, done, refused
 
 import composite as C
 import valuation as V
+from composite.equity import filed_lines
 from composite.equity import financials as F
 from composite.equity import ratio_valuation as W
 from composite.equity import ratios as R
 from composite.core import contract as K
 from composite.equity import statement_fx
+
+filed_lines.load = lambda sym: None          # the standard statements alone here; the filings' own lines: test_filed_lines.py
+filed_lines.older = lambda sym, tags: []
 
 TODAY = dt.date(2026, 12, 22)
 M = 1e6
@@ -36,6 +40,15 @@ check(got == {"pe": 20.0, "ev_ebitda": 12.0, "ev_sales": 2.4, "pb": V.NM, "ps": 
 check(V.multiple("ev_ebitda", 100.0, {**f, "da": None, "ebitda": 6.0}.get) == 20.0 and V.multiple("ev_ebitda", 100.0, {**f, "debt": None}.get) is None and V.multiple("pe", None, f.get) is None and
       V.multiple("pe", 100.0, {}.get) is None and V.multiple("pe", 100.0, {"net_income": 0.0}.get) == V.NM and V.multiple("fcf_yield", 100.0, {"fcf": 0.0}.get) == 0.0, "blank for a missing figure, debt never taken as nil; nothing earned: NM")
 check(V.NM == R.NM, "one word for it")
+
+# FedEx moved its year end from May to December: its 10-Q of October 2026 gives the quarter to September 2025, which laps over those to August and November
+fdx = ["2025-02-28", "2025-05-31", "2025-08-31", "2025-09-30", "2025-11-30", "2026-02-28", "2026-05-31", "2026-09-30"]
+check([W.twelve_months(fdx, e) for e in ("2025-11-30", "2026-05-31")] == [["2025-11-30", "2025-08-31", "2025-05-31", "2025-02-28"], ["2026-05-31", "2026-02-28", "2025-11-30", "2025-08-31"]], "four quarters back to back")
+check(len(W.twelve_months(["2025-12-27", "2026-03-21", "2026-06-13", "2026-09-05"], "2026-09-05")) == 4 == len(W.twelve_months(["2025-08-31", "2025-11-23", "2026-02-15", "2026-05-10"], "2026-05-10")), "PepsiCo and Costco: twelve and sixteen weeks")
+frow = lambda e, r, fp="Q", **k: {"period_ending": e, "fiscal_period": fp, "total_revenue": r * M, "net_income": r * M / 20, **k}
+st = R.Statements({"provider": "sec", "standard": "US GAAP", "annual": {"income": [frow("2025-05-31", 87926, "FY")], "cash": [], "balance": []}, "interim": {"cash": [], "balance": [], "income":
+                   [frow(e, r, period_beginning=b) for b, e, r in (("2024-12-01", "2025-02-28", 22160), ("2025-03-01", "2025-05-31", 22220), ("2025-06-01", "2025-08-31", 22244), ("2025-07-01", "2025-09-30", 20432), ("2025-09-01", "2025-11-30", 23469))]}})
+check(st.year("2025-11-30").get("revenue") == (22160 + 22220 + 22244 + 23469) * M and "twelve months" in R.why_blank("roe", {"now": {"ni": 1.0}, "bal": {"equity": 1.0}, "bal0": {"equity": 1.0}, "year": {}}), "and their sum, 90,093; without one the reason is that")
 
 # ---------------------------------------------------------------- the grid of a U.S. filer
 ENDS = [f"{y}-{d}" for y in (2024, 2025, 2026) for d in ("03-31", "06-30", "09-30", "12-31")][:11]
@@ -74,6 +87,23 @@ def facts(shares=10.0, splits=()):
 CLOSES = [("2024-12-31", 40.0), ("2025-09-30", 45.0), ("2025-12-31", 50.0), ("2026-02-20", 52.0), ("2026-06-30", 55.0), ("2026-09-30", 58.0), ("2026-12-22", 60.0)]
 
 
+compared = []
+
+
+def same_chart(sym, out, prof):
+    """Valuation bands on the days of the grid's columns: the same multiple, or none where the grid has none. Called for every company of this file."""
+    for m in ("pe", "ps", "pb") if C.is_bank(prof["industry"]) else V.MEASURES:
+        try:
+            chart = {r["date"]: r["multiple"] for r in V.bands(sym, m, "10", today=TODAY)["results"]}
+        except C.CompositeError:
+            chart = {}
+        for col, v in zip(out["columns"], row(out, m) or ()):
+            v = v if isinstance(v, float) and v <= V.MAX_MULT[m] else None
+            on_chart = chart.get(col["price_date"])
+            assert (v is None) == (on_chart is None) and (v is None or abs(v - on_chart) <= 6e-4), f"FAILED: {sym} {m} at {col['price_date']}: grid {v}, chart {on_chart}"
+            compared.append(v)
+
+
 def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=None, fx=None, est=None, route=None):
     prof = {"industry": "Software", "currency": "USD", "market_cap": 600 * M, **(prof or {})}
 
@@ -89,6 +119,10 @@ def run(sym, got, closes=CLOSES, period="annual", prof=None, splits=(), figures=
             patch.object(R.earnings, "estimates_raw", lambda s: answer(est or C.CompositeError("no estimates", kind="not_covered"))), patch.object(C, "note_partial", lambda m: notes.append(("part", m[0]))), \
             patch.object(C, "partial_from", lambda e, what: notes.append((C.kind_of(e), what))):
         out = C.dispatch("ratios", {"symbol": sym, "period": period, **route}) if route is not None else R.ratios(sym, period)
+        kept = list(notes)
+        if isinstance(out, dict) and out.get("rows") and closes and not isinstance(closes, Exception):
+            same_chart(sym, out, prof)
+        notes[:] = kept
     return out, [n for n in notes if n != ("not_covered", "Yahoo Finance's consensus estimates")]
 
 
@@ -217,6 +251,12 @@ check(near(row(out, "fcf_yield")[1], 95 * .15 / 500 * 100) and near(row(out, "ev
 out, _ = run("HALF", grid({Q24[0]: 40.0, Q24[1]: 40.0, Y24: -20.0}), figures=filings({**had, "2025-09-30": 25.0}, summer))
 check([row(out, k)[1] for k in ("ps", "ev_sales", "ev_ebitda", "fcf_yield")] == [None] * 4 and near(row(out, "pe")[1], 500 / 19) and said(out, "over the twelve months to 2025-09-30 are left blank"), f"blank, said ({row(out, 'ps')})")
 
+# DuPont spun off Qnity in November 2025: revenue of 2024, 12,386 as first filed, stands as 6,719 in the 10-K for 2025, beside a balance sheet of December 2024 with all of it. Here half
+# the revenue of 2024 went, and the business with it in January 2026: the balance sheets of both years have it, revenue of neither
+out, _ = run("SPUN", grid(was), figures=filings(had, [(e, K25, 25.0) for e in Q25] + [(Y24, K25, 80.0), (Y25, K25, 100.0)]))
+check(cell(out, "roic", Y25) is None and cell(out, "asset_turnover", Y25) is None and said(out, "still has a business sold") and cell(out, "roa", Y25) is not None and cell(out, "debt_equity", Y25) is not None,
+      "no revenue or profit without a business over capital with it; net income and equity have it both")
+
 # another business gone in the summer of 2026: the 10-Q to September states that quarter without it (12) and the one a year before (10), nothing else.
 # The source works out 100 - 25 - 25 - 10 = 40 for the last quarter of 2025, and 12 + 30 + 30 + 40 for twelve months
 mixed = {**was, "2025-09-30": 10.0, Y25: 40.0, "2026-09-30": 12.0}
@@ -229,7 +269,7 @@ out, _ = run("TWICE", grid(mixed), figures=twice, period="quarter")
 check(near(cell(out, "revenue_yoy", "2026-09-30"), 20.0) and near(cell(out, "revenue_yoy", "2026-06-30"), 20.0) and cell(out, "revenue_yoy", Y25) is None and cell(out, "net_margin", Y25) is None and cell(out, "net_margin", "2026-09-30") is not None,
       f"a quarter beside that of a year before, both as one filing has them ({row(out, 'revenue_yoy')})")
 # 30 June 2026: figures to March, 100 + 30 - 25 = 105 whatever the last quarter of 2025 is said to be
-check(near(cell(out, "ps", "2026-06-30"), 550 / 105) and cell(out, "asset_turnover", "2026-06-30") is not None and cell(out, "ps", "2026-09-30") is None and cell(out, "pe", "2026-09-30") is not None, f"the fiscal year and the quarters since are on one footing ({row(out, 'ps')})")
+check(near(cell(out, "ps", "2026-06-30"), 550 / 105) and cell(out, "asset_turnover", "2026-06-30") is None and said(out, "still has a business sold") and cell(out, "ps", "2026-09-30") is None and cell(out, "pe", "2026-09-30") is not None, f"the fiscal year and the quarters since are on one footing ({row(out, 'ps')})")
 
 # BDX: sold in 2026 before its 10-K, whose year no filing has stated again. The last quarter the filings lead to is not the one of the grid
 only = filings({**had, Y25: 170.0}, [("2024-09-30", "2025-11-04", 20.0)])
@@ -250,6 +290,10 @@ check(len(one.starts) == 1 and one.footings("quarter", Y25) == {1} and two.start
 # cash flows are taken to still have a business when a tenth or more of revenue went, or beside a discontinued line; a change of accounting is neither
 small, large = (told({Q25[1]: v}, [(Q25[1], "2026-08-04", 25.0)]) for v in (26.0, 28.0))
 check([r.lighter("quarter", Q25[1]) for r in (small, large)] == [False, True] and not large.lighter("quarter", Q25[0]) and not large.lighter("quarter", None), "26 to 25, 28 to 25")
+r = told({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 27.0)])
+r.lighter, r._cut = (lambda span, e: False), (lambda *_a: True)
+check([round(x, 3) for x in r.heavier("2026-06-30", Q25[1])] == [0.0, 0.036] and R.uneven(r, "2026-06-30", Q25[1])[0] == {} and set(R.uneven(r, "2026-06-30", Q25[1])[1]) == {"roic", "asset_turnover", "inventory_turnover"},
+      "a business of 3.6% of revenue in one of the two balance sheets: shown, and marked")
 # a change of accounting for insurers: 28 to 25 of revenue, and net income another
 r = told({Q25[1]: 28.0}, [(Q25[1], "2026-08-04", 25.0)])
 for income, cut in (((5.0, 5.2), True), ((5.0, 6.0), False), ((5.0,), True)):
@@ -330,7 +374,7 @@ r.st = R.Statements(apart)
 check([r.lighter("annual", e) for e in ("2026-03-31", "2026-06-30", "2026-09-30")] == [True, True, False], "a quarter whose profit has the business sold: so do its cash flows, for as long as it is one of the four")
 r = told({Q25[2]: 28.0}, [(Q25[2], "2026-11-04", 25.0)])
 r.st = R.Statements(apart)
-check(r._apart({"fcf": 1.0, "da": 1.0}, "2026-03-31") == {"fcf": None, "da": None} and r._apart({"fcf": 1.0, "da": 1.0, "split": True}, "2026-03-31")["fcf"] == 1.0, "a price can be of after the sale all the same")
+check(r._apart({"fcf": 1.0, "da": 1.0}, "2026-03-31") == {"fcf": None, "da": None, "cash_mixed": True} and r._apart({"fcf": 1.0, "da": 1.0, "split": True}, "2026-03-31")["fcf"] == 1.0, "a price can be of after the sale all the same")
 check(not r.lighter("annual", "2026-03-31") and r.lighter("quarter", Q25[2]), "the line came with the quarter as stated again: the fiscal year has the business in all of it")
 
 # spun off in June 2026: the quarter to September first filed after it, the one it is set against before it and never given again (another fiscal calendar)
@@ -593,4 +637,6 @@ for p in ({"currency": "CHF"}, {"period": "monthly"}, {"source": "bloomberg"}):
     refused("ratios", {"symbol": "AAPL", **p}, "input")
 refused("ratios", {"symbol": "SAP.DE", "source": "sec"}, "not_covered")
 C.reset_runtime_caches()
+check(sum(v is not None for v in compared) > 200 and compared.count(None) > 100, f"grid and chart compared on every day above: {len(compared)} cells, {compared.count(None)} of them blank in both")
+
 done("test_ratio_valuation")

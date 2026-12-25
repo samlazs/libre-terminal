@@ -827,7 +827,9 @@
       if (v == null || v === "") {
         var ntip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
         td.className = cls + (type === "number" ? " n" : "") + " null" + (ntip ? " has-tip" : "");
-        if (ntip) td.title = ntip;
+        var nwhy = !c.perRow && row._why && row._why[c.field];
+        if (nwhy) td.className += " why";
+        if (nwhy || ntip) td.title = nwhy || ntip;
         td.textContent = c.field === "__f" ? "" : "–";
         return td;
       }
@@ -976,6 +978,10 @@
           }
         }
       }
+      // why a cell has no figure, and what is to be known of one that has: said by the row itself, on hover
+      var why = !c.perRow && row._why && row._why[c.field], mark = !c.perRow && row._marks && row._marks[c.field];
+      if (why) { td.title = why; cls += " why"; }
+      if (mark) { td.title = td.title + " — " + mark; cls += " marked"; }
       td.className = cls;
       return td;
     }

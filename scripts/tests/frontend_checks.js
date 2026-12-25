@@ -4938,7 +4938,22 @@ window.__fcPromise = (async function (T) {
     ok(chip.textContent === "Expand all" && g.names() === "", "Collapse all");
     // exports hold every ratio whatever is folded, figures as numbers and their unit apart
     var csv = g.tv.toCSV(",").split("\r\n");
-    ok(csv[0] === "Group,Ratio,Unit,LTM (Sep 2026),FY2026,FY2025,FY2024" && csv[1] === "Valuation,P/E,x,38.037,35,NM,30" && csv[6] === "Cash flow and per share,Diluted EPS,EUR,8.98,8.98,7.46,6.08" && csv[8] === "Group,Ratio,Unit,FY+1E (Sep 2027),FY+2E (Sep 2028),Analysts FY+1E,Analysts FY+2E,Basis" && csv[9] === 'Forward,Forward P/E,x,36.2,NM,40,2,"Consensus EPS, GAAP"' && csv.length === 11, "ratio CSV: " + csv.join(" | "));
+    ok(csv[0] === "Group,Ratio,Unit,LTM (Sep 2026),FY2026,FY2025,FY2024" && csv[1] === "Valuation,P/E,x,38.037,35,NM,30" && csv[6] === "Cash flow and per share,Diluted EPS,EUR,8.98,8.98,7.46,6.08" && csv[8] === "Group,Ratio,Unit,FY+1E (Sep 2027),FY+2E (Sep 2028),Analysts FY+1E,Analysts FY+2E,Basis" && csv[9] === 'Forward,Forward P/E,x,36.2,NM,40,2,"Consensus EPS, GAAP"' && csv[10] === "Forward,Forward EV / Sales,x,9.59,,35,,Consensus revenue" && csv.length === 11, "ratio CSV: " + csv.join(" | "));
+    // fail-closed blank debt cells export as empty strings (never 0/NaN) and keep plain-English hover reasons
+    var fh = document.createElement("div"), fwhy = "Debt left open: a second source (Yahoo Finance) reports materially higher debt for the same period.";
+    document.body.appendChild(fh);
+    var fa = { currency: "USD", accounting_standard: "US GAAP", as_of: "2026-09-26", period: "annual",
+      metrics: [metric("ev_ebitda", "Valuation", "EV / EBITDA", "x"), metric("roic", "Capital efficiency", "ROIC", "pct"), metric("roe", "Capital efficiency", "ROE", "pct"), metric("debt_equity", "Financial health", "Debt / equity", "x")],
+      results: [row("FY", "2026-09-26", { ev_ebitda: null, roic: null, roe: 25, debt_equity: null, why: { ev_ebitda: fwhy, roic: fwhy, debt_equity: fwhy } })],
+      forward: { basis: "GAAP", columns: [{ key: "FY+1E", period_ending: "2027-09-30", eps_analysts: 10, revenue_analysts: 10, thin: false }],
+        rows: [{ key: "forward_ev_sales", label: "EV / Sales", unit: "x", formula: "f", values: [null] }] } };
+    var fg = T.statement(fh, { kind: "ratios", answer: fa, data: fa.results, period: "annual", memo: {} });
+    var fcsv = fg.toCSV(",").split("\r\n");
+    ok(fcsv[1] === "Valuation,EV / EBITDA,x," && fcsv[2] === "Capital efficiency,ROIC,%," && fcsv[3] === "Capital efficiency,ROE,%,25" && fcsv[4] === "Financial health,Debt / equity,x," && fcsv[7] === "Forward,Forward EV / Sales,x,,10,Consensus revenue",
+      "fail-closed blank debt ratios export empty cells, never 0: " + fcsv.join(" | "));
+    var evTd = fh.querySelector("tr.rg-row").querySelectorAll("td")[1];
+    ok(evTd && evTd.textContent === "–" && evTd.title === fwhy, "blank debt cell shows dash and carries plain-English reason: " + (evTd && (evTd.textContent + "|" + evTd.title)));
+    fh.remove();
     g.tv.setFilter("equity");
     ok(g.names() === "Debt / equity", "a filter finds folded ratios");
     g.button("debt_equity").click();
