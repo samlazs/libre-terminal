@@ -39,7 +39,7 @@ FORMS = ("10-K", "10-KT", "20-F", "40-F")
 VIEW_TTL = 6 * 3600
 FILE_TTL = 400 * 86400               # a filed report does not change
 MAX_BYTES = 120 * 1024 * 1024        # an unpacked file longer than this is not read (the largest banks file 15-40 MB)
-PARSER = 5                           # part of the cache name: raise it when read_report changes what it returns
+PARSER = 6                           # part of the cache name: raise it when read_report changes what it returns
 VARIANTS = 4
 NEAR = 0.03                          # breakdowns that miss the reported revenue by less than this are as good as each other
 SEARCH_MAX = 16                      # names a subset search takes (2^16 sums)
@@ -295,6 +295,7 @@ def read_report(xml, meta=None):
         return empty
     ccy = max(lines, key=lambda c: len(lines[c]))           # a convenience translation covers the latest year only
     line = lines[ccy]
+    top_tag = "OperatingIncome" if _bank_operating_income(plain[ccy]) else None
     end = max(line)
     focus = C.num(other.get("DocumentFiscalYearFocus"))
     main = _fiscal_year(end, int(focus) if focus else None)
@@ -307,10 +308,10 @@ def read_report(xml, meta=None):
     for kind in BY:
         found = []
         for tag, by_ccy in facts.items():
-            if not tag.startswith(NET_REVENUE) and tag not in TOP_LINE and (not _REVENUE.search(tag) or _NOT_REVENUE.search(tag)):
+            if tag != top_tag and not tag.startswith(NET_REVENUE) and tag not in TOP_LINE and (not _REVENUE.search(tag) or _NOT_REVENUE.search(tag)):
                 continue
             for rest, axes in by_ccy.get(ccy, {}).items():
-                got = _variant(kind, tag, rest, axes.get(kind) or {}, fy, total)
+                got = _variant(kind, tag, rest, axes.get(kind) or {}, fy, total, top_tag=top_tag)
                 if got:
                     found.append(got)
         for i, v in enumerate(found):
@@ -326,8 +327,12 @@ def read_report(xml, meta=None):
                 v["gross"], v["tagged"] = _gross(v, facts, ccy, fy, total)
             else:
                 v["own"] = _profit(v, facts, plain[ccy], ccy, fy, kind)          # for a newer report that has these rows as segments
-        # nearly equal ways to tag the revenue: the one whose names also carry the profit, then the one nearest to the total
-        found.sort(key=lambda v: (max(NEAR, round(abs(v["gap"]), 3)), -_covered(v), round(abs(v["gap"]), 3), -len(v["members"]), len(v["rest"]), v["tag"]))
+        # nearly equal ways to tag the revenue: the one whose names also carry the profit, then the income-statement line without extra slice dimensions
+        def _rank(v):
+            is_top = v["tag"] == top_tag or v["tag"] in TOP_LINE or v["tag"].startswith(NET_REVENUE)
+            extra_dims = sum(not r.split("=")[0].endswith("ConsolidationItemsAxis") and not r.startswith(GROUPS) for r in v["rest"])
+            return (max(NEAR, round(abs(v["gap"]), 3)), -_covered(v), not is_top, extra_dims, round(abs(v["gap"]), 3), -len(v["members"]), len(v["rest"]), v["tag"])
+        found.sort(key=_rank)
         for v in found[:VARIANTS]:
             v["names"] = {m: names.get(m.rsplit("|", 1)[-1]) or _name(m) for m in v["members"]}
             out["by"].setdefault(kind, []).append(v)
@@ -339,10 +344,25 @@ def _covered(variant):
     return len((variant["profit"] or {}).get("members") or ()) / len(variant["members"])
 
 
+def _bank_operating_income(plain):
+    """IFRS banks (e.g. Barclays 20-F) report total net income under OperatingIncome while RevenueFromContractsWithCustomers is fee income only."""
+    if NET_REVENUE in plain or "Revenue" in plain or "Revenues" in plain:
+        return None
+    if "InterestRevenueExpense" in plain and "OperatingIncome" in plain:
+        oi, nii = plain["OperatingIncome"], plain["InterestRevenueExpense"]
+        last = max(oi)
+        if last in nii and oi[last][1] >= nii[last][1] > 0:
+            return oi
+    return None
+
+
 def _top_line(plain):
     """{end: (step, value)}: the revenue line of the income statement."""
     if NET_REVENUE in plain:
         return plain[NET_REVENUE]
+    bank_oi = _bank_operating_income(plain)
+    if bank_oi is not None:
+        return bank_oi
     most = {}
     for tag in TOP_LINE:
         for end, (_, v) in (plain.get(tag) or {}).items():
@@ -355,7 +375,7 @@ def _top_line(plain):
     return out
 
 
-def _variant(kind, tag, rest, tagged, fy, total):
+def _variant(kind, tag, rest, tagged, fy, total, top_tag=None):
     members = {m: {fy[e]: v for e, (_, v) in at.items() if fy.get(e) in total} for m, at in tagged.items()}
     members = {m: v for m, v in members.items() if any(v.values()) and not _AGGREGATE.search(m)}
     if len(members) < 2:
@@ -367,8 +387,11 @@ def _variant(kind, tag, rest, tagged, fy, total):
         return None
     last = max(years)
     gap = 1 - sum(members[m].get(last, 0.0) for m in keep) / total[last]
-    known = tag.startswith(NET_REVENUE) or tag in TOP_LINE or tag == "RevenueForReportableSegments"
-    if abs(gap) > (GAP_MAX[kind] if known else 0.05) or (kind != "segment" and gap < -OVER_MAX) or last != max(total):
+    known = tag == top_tag or tag.startswith(NET_REVENUE) or tag in TOP_LINE or tag == "RevenueForReportableSegments"
+    # A cross-tab slice (filtered by another breakdown axis, e.g. one segment's products) is only valid if it covers ~100% of total revenue.
+    cross_axis = any(r.split("=")[0] in AXES for r in rest)
+    max_gap = 0.05 if cross_axis else (GAP_MAX[kind] if known else 0.05)
+    if abs(gap) > max_gap or (kind != "segment" and gap < -OVER_MAX) or last != max(total):
         return None
     return {"tag": tag, "rest": list(rest), "gap": gap,
             "members": {m: {str(y): v for y, v in members[m].items() if y in years} for m in keep}}

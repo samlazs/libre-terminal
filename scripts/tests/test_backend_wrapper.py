@@ -1878,4 +1878,79 @@ if _oa is not None:
     finally:
         _oa.process_parameter = _saved_pp
 
+# ---- Windows ProactorEventLoop transient AcceptEx error (WinError 64): never close listening socket
+win64 = OSError(22, "The specified network name is no longer available", None, 64)
+win_other = OSError(22, "Other", None, 10038)
+check(rb._transient_accept_error(win64) and rb._transient_accept_error(ConnectionResetError()) and not rb._transient_accept_error(win_other),
+      "transient AcceptEx errors classified cleanly")
+if sys.platform == "win32":
+    import asyncio.proactor_events as _pe
+    check(rb.guard_proactor_accept() is True and getattr(_pe.BaseProactorEventLoop._start_serving, "_lt_proactor_guarded", False),
+          "proactor accept guard installed on Windows")
+
+    class _FakeSock:
+        def __init__(self):
+            self.closed = False
+
+        def fileno(self):
+            return -1 if self.closed else 42
+
+        def close(self):
+            self.closed = True
+
+    class _FakeFut:
+        def __init__(self, exc=None):
+            self._exc = exc
+            self.cbs = []
+
+        def result(self):
+            if self._exc:
+                raise self._exc
+            return None, None
+
+        def add_done_callback(self, cb):
+            self.cbs.append(cb)
+
+    class _FakeProactor:
+        def __init__(self):
+            self.calls = 0
+            self.futs = []
+
+        def accept(self, sock):
+            self.calls += 1
+            f = _FakeFut(win64 if self.calls == 1 else None)
+            self.futs.append(f)
+            return f
+
+    class _FakeLoop:
+        def __init__(self):
+            self._proactor = _FakeProactor()
+            self._accept_futures = {}
+            self.errors = []
+            self._soon = []
+
+        def is_closed(self):
+            return False
+
+        def call_soon(self, fn):
+            self._soon.append(fn)
+
+        def call_exception_handler(self, ctx):
+            self.errors.append(ctx)
+
+    fl, fs = _FakeLoop(), _FakeSock()
+    _pe.BaseProactorEventLoop._start_serving(fl, lambda: None, fs)
+    fl._soon.pop(0)()                             # arm first accept
+    f1 = fl._proactor.futs[0]
+    f1.cbs[0](f1)                                 # fire WinError 64 on first accept
+    check(not fs.closed and fl._proactor.calls == 2 and not fl.errors,
+          f"WinError 64 re-arms accept without closing listening socket (closed={fs.closed}, calls={fl._proactor.calls})")
+
+# ---- render_check.py detects "Building in the background" / spinners and flags stuck loading cards
+_rc_path = ROOT / "local" / "tools" / "render_check.py"
+if _rc_path.is_file():
+    rc_src = _rc_path.read_text(encoding="utf-8")
+    check("Building in the background" in rc_src and ".msg.load" in rc_src and "card still loading" in rc_src,
+          "render_check.py detects background-build / spinner states and reports stuck loading cards in problems")
+
 done("test_backend_wrapper")

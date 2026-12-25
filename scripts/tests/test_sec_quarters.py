@@ -59,6 +59,10 @@ if frames is not None:
     got = {(d["symbol"], d["end"]): d["val"] for d in rb.sec_standalone_quarters(fy1[:2] + other, frames)}
     check(got == {("X", "2024-11-30"): 150.0, ("Y", "2024-11-30"): 15.0}, "two companies with the same dates stay apart")
     check(rb.sec_standalone_quarters([], frames) == [], "no records -> nothing")
+    # Post-spinoff comparative restatement (APTV pattern): 9M 2025 restated in Nov 2026 after a spinoff must NOT be subtracted from pre-spinoff FY 2025 filed Feb 2026
+    restated_chain = [entry("2025-01-01", "2025-09-30", 11151.0, 2026, "Q3", "2026-11-03", "APTV"),
+                      entry("2025-01-01", "2025-12-31", 20398.0, 2025, "FY", "2026-02-06", "APTV")]
+    check(rb.sec_standalone_quarters(restated_chain, frames) == [], "later-filed restated 9M is never subtracted from earlier un-restated FY")
 
     # the install replaces the provider function and says so; the legacy backend (no such function) is left alone
     saved = frames._derive_standalone_quarters

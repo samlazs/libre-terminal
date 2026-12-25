@@ -585,7 +585,7 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
     info = C._report_info(sym, d)
     # reported revenue: Yahoo's quarterly statement for the quarter Nasdaq names, else a quarter ending up to 80 days before
     lo = (dt.date.fromisoformat(d) - dt.timedelta(days=80)).isoformat()
-    quarters = sorted(((str(r.get("period_ending") or "")[:10], C._f(r.get("total_revenue"))) for r in raw["inc"]), reverse=True)
+    quarters = sorted(((str(r.get("period_ending") or "")[:10], C._f(r.get("total_revenue") if r.get("total_revenue") is not None else r.get("operating_revenue"))) for r in raw["inc"]), reverse=True)
     r_act = next((v for p, v in quarters if v is not None and (p[:7] == info["period"] if info.get("period") else lo <= p <= d)), None)
     ccy = next((r.get("currency") for r in raw["eps"] if r.get("currency")), None) or ""
     rev_from = None if r_act is None else "statement"

@@ -259,7 +259,7 @@
       var full = T.fmtDate(s), age = Date.now() - when(s), timed = when(s) && /[T ]\d/.test(String(s)) && full.length > 10;
       // a frozen preview and a bare date have no age
       if (T.DEMO || !timed || age < -3600000) return el("span", { class: "news-age", title: full }, full.slice(5));
-      return el("span", { class: "news-age", title: full + " Montreal time", "data-at": String(when(s)) }, ageText(Math.max(0, age)));
+      return el("span", { class: "news-age", title: full + " ET", "data-at": String(when(s)) }, ageText(Math.max(0, age)));
     }
     function shut(row, key) { open.delete(key); var d = row.querySelector(".news-more-box"); if (d) d.remove(); row.querySelector(".news-open").setAttribute("aria-expanded", "false"); }
     function toggleOpen(row, r, key) {

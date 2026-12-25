@@ -359,6 +359,35 @@ def test_chart():
     seg_w = next(w for w in xwidgets.widgets().values() if w["widgetId"] == "x_segments")
     fy_cols = [c["field"] for c in seg_w["data"]["table"]["columnsDefs"] if c["field"].startswith("FY")]
     check(fy_cols == sorted(fy_cols), f"x_segments table columns run oldest-to-newest like chart ({fy_cols})")
+    # Barclays (IFRS bank) pattern: OperatingIncome (29,140) beats fee-only RevenueFromContractsWithCustomers (11,110)
+    bcs_xml = instance(2025, [
+        ("us-gaap:InterestRevenueExpense", [], yr(2025, 14501, 12936)),
+        ("us-gaap:OperatingIncome", [], yr(2025, 29140, 26788)),
+        ("us-gaap:RevenueFromContractsWithCustomers", [], yr(2025, 11110, 10710)),
+        ("us-gaap:OperatingIncome", [(SEG, "aaa:UkMember")], yr(2025, 8708, 8100)),
+        ("us-gaap:OperatingIncome", [(SEG, "aaa:IbMember")], yr(2025, 13055, 11800)),
+        ("us-gaap:OperatingIncome", [(SEG, "aaa:UsMember")], yr(2025, 7377, 6888)),
+        ("us-gaap:RevenueFromContractsWithCustomers", [(PROD, "aaa:TransMember")], yr(2025, 5053, 4970)),
+        ("us-gaap:RevenueFromContractsWithCustomers", [(PROD, "aaa:AdvMember")], yr(2025, 6057, 5740)),
+    ]).encode("utf-8")
+    bcs_rep = S.read_report(bcs_xml)
+    check(bcs_rep["total"]["2025"] == 29140e6 and bcs_rep["by"]["segment"][0]["tag"] == "OperatingIncome" and "product" not in bcs_rep["by"],
+          f"IFRS bank uses OperatingIncome total and rejects fee-only product split ({bcs_rep['total']}, {list(bcs_rep['by'])})")
+    # CNQ pattern: reject single-segment product slice (44% gap) and prefer top-line Revenue over oil-only reserve slice
+    cnq_xml = instance(2025, [
+        ("us-gaap:Revenue", [], yr(2025, 38762, 35656)),
+        ("us-gaap:Revenue", [(SEG, "aaa:NaMember"), CONS], yr(2025, 18952, 17500)),
+        ("us-gaap:Revenue", [(SEG, "aaa:OsMember"), CONS], yr(2025, 17449, 16200)),
+        ("us-gaap:Revenue", [(SEG, "aaa:MidMember"), CONS], yr(2025, 1285, 1100)),
+        ("us-gaap:RevenueFromSaleOfOilAndGasProducts", [(SEG, "aaa:NaMember"), ("aaa:ReserveQuantitiesByTypeOfReserveAxis", "aaa:OilReservesMember")], yr(2025, 19102, 18000)),
+        ("us-gaap:RevenueFromSaleOfOilAndGasProducts", [(SEG, "aaa:OsMember"), ("aaa:ReserveQuantitiesByTypeOfReserveAxis", "aaa:OilReservesMember")], yr(2025, 20112, 18200)),
+        ("us-gaap:RevenueFromSaleOfOilAndGasProducts", [(SEG, "aaa:MidMember"), ("aaa:ReserveQuantitiesByTypeOfReserveAxis", "aaa:OilReservesMember")], yr(2025, 580, 400)),
+        ("us-gaap:Revenue", [(SEG, "aaa:NaMember"), (PROD, "aaa:CrudeMember")], yr(2025, 21481, 20161)),
+        ("us-gaap:Revenue", [(SEG, "aaa:NaMember"), (PROD, "aaa:OtherRevMember")], yr(2025, 92, 6)),
+    ]).encode("utf-8")
+    cnq_rep = S.read_report(cnq_xml)
+    check(cnq_rep["by"]["segment"][0]["tag"] == "Revenue" and cnq_rep["by"]["segment"][0]["members"]["NaMember"]["2025"] == 18952e6 and "product" not in cnq_rep["by"],
+          f"CNQ prefers top-line Revenue over oil-only slice and rejects single-segment product cross-tab ({cnq_rep['by'].get('segment', [{}])[0].get('tag')}, {list(cnq_rep['by'])})")
 
 
 if __name__ == "__main__":

@@ -242,6 +242,12 @@ try:
     c._cache.clear()
     m = c._earn_model("NVDA", today=dt.date(2026, 11, 20))
     check(m["latest"]["rev"]["actual"] == 110.0e9 and m["latest"]["rev_from"] == "statement", "statement has the quarter: its 110.0B, summary not asked")
+    # Aptiv (APTV) pattern: Yahoo quarterly income puts revenue under operating_revenue when total_revenue is absent
+    inc_op = [{"period_ending": "2026-10-31", "total_revenue": None, "operating_revenue": 3.199e9}]
+    install(dict(lag, inc=inc_op), closes2, None, chart=boom)
+    c._cache.clear()
+    m = c._earn_model("NVDA", today=dt.date(2026, 11, 20))
+    check(m["latest"]["rev"]["actual"] == 3.199e9 and m["latest"]["rev_from"] == "statement", "operating_revenue used when total_revenue is blank (APTV)")
 
     # ---- rolled before the actual, and nothing was saved before the roll: "not recorded", never the next quarter's numbers
     (c.CACHE_DIR / "earnings_consensus.json").unlink()

@@ -173,6 +173,7 @@ def guard_output():
             pass
 
     be.BaseEventLoop.call_exception_handler = call_exception_handler
+    guard_proactor_accept()
 
     orig_thread_hook = getattr(threading, "excepthook", None)
 
@@ -187,6 +188,101 @@ def guard_output():
 
     if hasattr(threading, "excepthook"):
         threading.excepthook = _redacted_thread_hook
+
+
+def _transient_accept_error(exc: BaseException) -> bool:
+    """Client vanished before AcceptEx completed (Windows IOCP): never a reason to close the listening socket."""
+    return isinstance(exc, (ConnectionAbortedError, ConnectionResetError)) or getattr(exc, "winerror", None) in (64, 1236, 10053, 10054)
+
+
+def guard_proactor_accept():
+    """Keep the Windows ProactorEventLoop listening socket alive across transient AcceptEx client-disconnect errors.
+
+    CPython 3.12's BaseProactorEventLoop._start_serving catches any OSError from AcceptEx (including WinError 64
+    ERROR_NETNAME_DELETED when a client aborts mid-handshake under cold-start fan-out) and unconditionally calls
+    sock.close(), leaving uvicorn alive and idle until the watchdog restarts it 52 s later. Re-arm accept(sock)
+    instead for transient client-disconnect errors, and close the orphaned accept socket in IocpProactor.accept."""
+    if sys.platform != "win32":
+        return False
+    import asyncio.proactor_events as pe
+    import asyncio.windows_events as we
+
+    if getattr(pe.BaseProactorEventLoop._start_serving, "_lt_proactor_guarded", False):
+        return True
+
+    def _safe_accept(self, listener):
+        import socket as _sock
+        import struct as _struct
+        from asyncio import exceptions as _exc, tasks as _tasks
+
+        self._register_with_iocp(listener)
+        conn = self._get_accept_socket(listener.family)
+        ov = we._overlapped.Overlapped(we.NULL)
+        ov.AcceptEx(listener.fileno(), conn.fileno())
+
+        def finish_accept(trans, key, ov):
+            ov.getresult()
+            buf = _struct.pack("@P", listener.fileno())
+            conn.setsockopt(_sock.SOL_SOCKET, we._overlapped.SO_UPDATE_ACCEPT_CONTEXT, buf)
+            conn.settimeout(listener.gettimeout())
+            return conn, conn.getpeername()
+
+        async def accept_coro(future, conn):
+            try:
+                await future
+            except _exc.CancelledError:
+                conn.close()
+                raise
+            except OSError:
+                conn.close()
+
+        future = self._register(ov, listener, finish_accept)
+        _tasks.ensure_future(accept_coro(future, conn), loop=self._loop)
+        return future
+
+    def _safe_start_serving(self, protocol_factory, sock, sslcontext=None, server=None, backlog=100,
+                            ssl_handshake_timeout=None, ssl_shutdown_timeout=None):
+        from asyncio import exceptions as _exc, trsock as _trsock
+
+        def loop(f=None):
+            try:
+                if f is not None:
+                    try:
+                        conn, addr = f.result()
+                    except OSError as exc:
+                        if _transient_accept_error(exc) and sock.fileno() != -1 and not self.is_closed():
+                            f = self._proactor.accept(sock)
+                            self._accept_futures[sock.fileno()] = f
+                            f.add_done_callback(loop)
+                            return
+                        raise
+                    protocol = protocol_factory()
+                    if sslcontext is not None:
+                        self._make_ssl_transport(conn, protocol, sslcontext, server_side=True,
+                                                 extra={"peername": addr}, server=server,
+                                                 ssl_handshake_timeout=ssl_handshake_timeout,
+                                                 ssl_shutdown_timeout=ssl_shutdown_timeout)
+                    else:
+                        self._make_socket_transport(conn, protocol, extra={"peername": addr}, server=server)
+                if self.is_closed():
+                    return
+                f = self._proactor.accept(sock)
+            except OSError as exc:
+                if sock.fileno() != -1:
+                    self.call_exception_handler({"message": "Accept failed on a socket", "exception": exc, "socket": _trsock.TransportSocket(sock)})
+                    sock.close()
+            except _exc.CancelledError:
+                sock.close()
+            else:
+                self._accept_futures[sock.fileno()] = f
+                f.add_done_callback(loop)
+
+        self.call_soon(loop)
+
+    _safe_start_serving._lt_proactor_guarded = True
+    we.IocpProactor.accept = _safe_accept
+    pe.BaseProactorEventLoop._start_serving = _safe_start_serving
+    return True
 
 
 def say(msg: str):
@@ -4801,12 +4897,15 @@ def sec_standalone_quarters(records: list, frames) -> list:
             chains[(r.get("symbol"), r.get("unit"), r["start"])].append(r)
     derived = []
     for (sym, unit, _start), entries in chains.items():
-        prev = None                                   # (value, inclusive days, end) of the previous link
+        prev = None                                   # (value, inclusive days, end, filed) of the previous link
         for e in sorted(entries, key=lambda x: x["end"]):
             days = frames._span_days(e)
             if days is None:
                 continue
-            if prev is not None and e.get("span") != "quarter" and 60 <= days - prev[1] <= 120 and (sym, unit, e["end"]) not in reported:
+            cur_filed = str(e.get("filed") or "")
+            # Never subtract a later-filed comparative restatement (e.g. post-spinoff 9M) from an earlier un-restated FY.
+            basis_ok = not (prev is not None and prev[3] and cur_filed and prev[3] > cur_filed)
+            if prev is not None and basis_ok and e.get("span") != "quarter" and 60 <= days - prev[1] <= 120 and (sym, unit, e["end"]) not in reported:
                 new = dict(e)
                 new["val"] = e["val"] - prev[0]
                 new["start"] = (date.fromisoformat(prev[2]) + timedelta(days=1)).isoformat()
@@ -4818,7 +4917,7 @@ def sec_standalone_quarters(records: list, frames) -> list:
                 new["derived"] = True
                 reported.add((sym, unit, e["end"]))
                 derived.append(new)
-            prev = (e["val"], days, e["end"])
+            prev = (e["val"], days, e["end"], cur_filed)
     return derived
 
 

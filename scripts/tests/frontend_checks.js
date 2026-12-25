@@ -4309,7 +4309,7 @@ window.__fcPromise = (async function (T) {
       ok(shown().length === 4 && shownIn("Rates") === 2 && shownIn("Energy") === 1 && !shownIn("Stocks & markets") && !card.node.querySelector("img"), "news: stories stand under their theme; markup in a headline is text; an empty theme is not drawn");
       ok(q(".news-watch .news-mv").textContent === "+1.4 bp" && /Since the previous close/.test(q(".news-watch .news-mv").title), "news: a yield moves in basis points");
       var first = Array.from(card.node.querySelectorAll(".news-item")).find(function (n) { return /Oil jumps/.test(n.textContent); });
-      ok(first.querySelector(".t").href === "https://a.test/1" && first.querySelector(".t").rel === "noopener noreferrer" && first.querySelector(".news-age").textContent === "34 min" && /Montreal time/.test(first.querySelector(".news-age").title), "news: the title opens the article; age, and the time on hover");
+      ok(first.querySelector(".t").href === "https://a.test/1" && first.querySelector(".t").rel === "noopener noreferrer" && first.querySelector(".news-age").textContent === "34 min" && /\bET$/.test(first.querySelector(".news-age").title), "news: the title opens the article; age, and the time on hover");
       var bad = Array.from(card.node.querySelectorAll(".news-item")).find(function (n) { return /Turmoil/.test(n.textContent); });
       ok(!bad.querySelector("a") && !/javascript:/.test(card.node.innerHTML), "news: a link that is not http(s) is no link");
       var dated = Array.from(card.node.querySelectorAll(".news-item")).find(function (n) { return /Minutes/.test(n.textContent); });
