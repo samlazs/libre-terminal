@@ -67,7 +67,7 @@ FLOWS = {*REVENUE, *DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION, *DA_SOLD, *
 # the debt lines of a balance sheet. Each group: the first line a filing gives
 DUE_LONG = ("LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "NotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent", "ConvertibleDebtCurrent", "SecuredDebtCurrent",
             "NotesAndLoansPayableCurrent", "LoansPayableCurrent", "OtherLongTermDebtCurrent", "UnsecuredDebtCurrent")
-SHORT = ("ShortTermBorrowings", "CommercialPaper", "OtherShortTermBorrowings", "LinesOfCreditCurrent", "OtherLoansPayableCurrent", "ShortTermBankLoansAndNotesPayable")
+SHORT = ("ShortTermBorrowings", "CommercialPaper", "OtherShortTermBorrowings", "LinesOfCreditCurrent", "OtherLoansPayableCurrent", "ShortTermBankLoansAndNotesPayable", "ShortTermNonBankLoansAndNotesPayable")
 LATER = ("LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "LongTermNotesAndLoans", "LongTermNotesPayable", "SeniorLongTermNotes", "ConvertibleLongTermNotesPayable", "ConvertibleDebtNoncurrent",
          "UnsecuredLongTermDebt", "SecuredLongTermDebt", "LongTermLoansPayable", "LongTermLineOfCredit", "OtherLongTermDebtNoncurrent")
 LEASED = {"LongTermDebtAndCapitalLeaseObligations", "LongTermDebtAndCapitalLeaseObligationsCurrent", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "DebtAndCapitalLeaseObligations"}
@@ -172,7 +172,7 @@ def load(sym):
             for tag, got in part["rows"].items():
                 out["rows"].setdefault(tag, []).extend(got)
         return out
-    got = C.cached_disk(C.disk_name("filedlines9_", sym), TTL, run)
+    got = C.cached_disk(C.disk_name("filedlines10_", sym), TTL, run)
     return Filed(got) if got.get("filings") else None
 
 
@@ -704,8 +704,7 @@ class Filed:
         if seen is None:
             return None, False, OPEN
         if seen == 0.0:          # no line of debt on the face: non-debt liabilities reconcile to Total Liabilities
-            told = [v for t in (*DUE_LONG, *SHORT, "DebtCurrent") if (v := r.stocks.get(t, {}).get(end))]
-            return max(told, default=0.0), False, None
+            return 0.0, False, None
         leased = any(re.search(r"lease", n, re.I) for n, _ in lines) or self._leased(raw_rows)
         return self._unleased(r, end, seen, leased, lines, raw_rows)
 
@@ -730,8 +729,10 @@ class Filed:
             of = {k: v[end] for k, v in r.stocks.items() if end in v}
             long = of.get("LongTermDebt")
             held = sum(v or 0.0 for n, v in lines if re.search(r"lease", n, re.I)) or debt
-            named = [x for x in (long, of.get(TOTALS[0]),
-                                 *(add(of.get(due), x) for due in ("DebtCurrent", "LongTermDebtCurrent") for x in (long, of.get("LongTermDebtNoncurrent")))) if x]
+            base = [x for x in (long, of.get(TOTALS[0]),
+                                *(add(of.get(due), x) for due in ("DebtCurrent", "LongTermDebtCurrent") for x in (long, of.get("LongTermDebtNoncurrent")))) if x]
+            shorts = [v for s in SHORT if (v := of.get(s))]
+            named = [*base, *(x + sv for x in base for sv in shorts)]
             if any(same(target - leases, x, 0.005) for target in (held, debt) for x in named if target > leases):
                 return debt - leases, False, None
         return debt, True, None

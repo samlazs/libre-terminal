@@ -654,4 +654,26 @@ hst22 = [("Total assets", TOTAL, 12269), ("Senior notes", "", 3115), ("Credit fa
          ("Total debt", "", 4215), ("Total lease liabilities", "us-gaap_OperatingLeaseLiability", 568), ("Accounts payable", "", 372),
          ("Due to managers", "", 67), ("Other", "", 168), ("Total liabilities", OWES, 5390)]
 check(truth_debt("2022-12-31", "2023-02-22", hst22)[:2] == (4215.0, False), "HST FY22: standalone Total lease liabilities is preserved for control total (4,215M)")
+# Review R1 S1: DAL FY25 Fuel card obligation (ShortTermNonBankLoansAndNotesPayable=1,100M) + bundled debt & fin leases (1,605 + 12,507) - fin leases (805) = 14,407M
+NAMES |= {"nonbank": "ShortTermNonBankLoansAndNotesPayable", "other_st": "OtherShortTermBorrowings"}
+dal25 = [("Total assets", TOTAL, 81317), ("Current maturities of debt and finance leases", "us-gaap_LongTermDebtAndCapitalLeaseObligationsCurrent", 1605),
+         ("Current maturities of operating leases", "us-gaap_OperatingLeaseLiabilityCurrent", 809),
+         ("Fuel card obligation", "us-gaap_ShortTermNonBankLoansAndNotesPayable", 1100), ("Other current liabilities", "", 24110),
+         ("Total current liabilities", "us-gaap_LiabilitiesCurrent", 27624),
+         ("Debt and finance leases", "us-gaap_LongTermDebtAndCapitalLeaseObligations", 12507),
+         ("Noncurrent operating leases", "us-gaap_OperatingLeaseLiabilityNoncurrent", 5353), ("Other noncurrent liabilities", "", 14980),
+         ("Total noncurrent liabilities", "us-gaap_LiabilitiesNoncurrent", 32840), ("Total stockholders' equity", EQUITY, 20853),
+         ("Total liabilities and stockholders' equity", BOTH, 81317)]
+check(truth_debt("2025-12-31", "2026-02-11", dal25, {"whole": 13308, "leases": 805, "nonbank": 1100, "liab": 60464})[:2] == (14407.0, False),
+      "DAL FY25: 1,605 + 12,507 + 1,100 - 805 = 14,407M (ShortTermNonBankLoansAndNotesPayable included, fin leases subtracted)")
+# Reconciling bundled debt + short-term nonbank debt against LongTermDebt + ShortTermNonBankLoansAndNotesPayable when on one bundled line
+dal_one = [("Total assets", TOTAL, 81317), ("Debt, fuel card and finance leases", "us-gaap_DebtAndCapitalLeaseObligations", 15212),
+           ("Other liabilities", "", 45252), ("Total liabilities", OWES, 60464)]
+check(truth_debt("2025-12-31", "2026-02-11", dal_one, {"whole": 13308, "leases": 805, "nonbank": 1100})[:2] == (14407.0, False),
+      "_unleased reconciles bundled debt against LongTermDebt + ShortTermNonBankLoansAndNotesPayable")
+# Review R1 S2: debt-free balance sheet with a $50M book overdraft tagged OtherShortTermBorrowings returns 0.0 (never leaks XBRL stock tag)
+debt_free = [("Total assets", TOTAL, 5000), ("Accounts payable", "", 800), ("Book overdraft", "us-gaap_OtherShortTermBorrowings", 50),
+             ("Accrued expenses", "", 350), ("Total liabilities", OWES, 1200)]
+check(truth_debt("2025-12-31", "2026-02-20", debt_free, {"other_st": 50}) == (0.0, False, None),
+      "debt-free reconciled balance sheet with book overdraft returns 0.0 without leaking OtherShortTermBorrowings")
 done("test_filed_lines")

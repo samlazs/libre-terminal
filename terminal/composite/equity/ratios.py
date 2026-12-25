@@ -582,8 +582,11 @@ class Statements:
             if b["debt"] is not None:
                 if block := self._cross_block(end, b["debt"]):
                     b["debt"], b["leased"], b["no_debt"] = None, False, block
-            if self.with_leases and b["debt"] is not None and not b["leased"] and (held := self.filed.leases(end)) is not None:      # other days have it with them only
-                b["debt"], b["leased"] = b["debt"] + held, True
+            if self.with_leases and b["debt"] is not None and not b["leased"]:      # other days have it with them only
+                if (held := self.filed.leases(end)) is not None:
+                    b["debt"], b["leased"] = b["debt"] + held, True
+                else:
+                    b["debt"], b["leased"], b["no_debt"] = None, False, "other periods include finance leases, and this filing does not state its finance leases"
         else:
             b["debt"], b["leased"], b["no_debt"] = None, False, None
         if b["loans"] is None and self.deposits:

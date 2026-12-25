@@ -521,9 +521,10 @@ def _profile(sym):
 
 
 def _subject(symbol):
+    from composite.equity import ratio_rules    # imported late: composite imports this module
     sym = (C._syms(symbol, 1) or ["AAPL"])[0]
     prof = _profile(sym)
-    return sym, prof, C.is_bank(prof.get("industry"))
+    return sym, prof, ratio_rules.kind_of(prof.get("industry"))
 
 
 def _adr_scale(yfigs, prof, px_ccy, last_px):
@@ -686,13 +687,13 @@ def _by_lines(sym, prof, measure, yrs, today, start, closes):
             sec_denom_bad = (not s_ok) or any((today - _d(_latest_end(s))).days > MAX_AGE for s in s_ser)
             sec_cash_bad = measure in ("ev_ebitda", "ev_sales") and (not figs.get("cash") or (today - _d(_latest_end(figs["cash"]))).days > MAX_AGE)
             if y_fresh and (sec_shares_bad or sec_denom_bad or sec_cash_bad or _distinct_ends(y_ser[0]) > _distinct_ends(s_ser[0]) or y_latest > s_latest):
-                figs, basis, sources = yfigs, ybasis, ysources
+                figs, basis, sources, from_sec = yfigs, ybasis, ysources, False
         except C.CompositeError:
             pass
     if measure == "ev_ebitda" and figs.get("ebitda") and not (figs.get("operating_income") and figs.get("da")):
         need = ["ebitda", "debt", "cash"]
-    no_debt = measure in ("ev_ebitda", "ev_sales") and not figs.get("debt")
-    if no_debt:                               # no debt line filed: EV = market cap - cash
+    no_debt = measure in ("ev_ebitda", "ev_sales") and not figs.get("debt") and not from_sec
+    if no_debt:                               # Yahoo only: no debt line -> EV = market cap - cash
         figs = dict(figs, debt=[("0001-01-01", 0.0, dt.date.min)])
     missing = [k for k in need + ["shares"] if not figs.get(k)]
     if missing:
@@ -778,11 +779,13 @@ def _joined(grid, ask, first):
 
 
 def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
-    sym, prof, bank = _subject(symbol)
+    sym, prof, kind = _subject(symbol)
     measure = measure if measure in MEASURES else "pe"
     yrs = int(years) if str(years) in ("3", "5", "10") else YEARS
-    if bank and measure in ("ev_ebitda", "ev_sales"):
+    if kind == "bank" and measure in ("ev_ebitda", "ev_sales"):
         raise C.CompositeError(f"{MEASURES[measure]} carries no meaning for a bank (deposits are its raw material, not debt): pick P/E, P/S or P/B.")
+    if kind == "mortgage_reit" and measure in ("ev_ebitda", "ev_sales"):
+        raise C.CompositeError(f"{MEASURES[measure]} carries no meaning for a mortgage REIT (borrowing is its trade, not corporate leverage): pick P/E, P/S or P/B.")
     today = today or dt.date.today()
     start = C.minus_months(today, 12 * yrs)
     closes = (C.history([sym], start) or {}).get(sym) or []

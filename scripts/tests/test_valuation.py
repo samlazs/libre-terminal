@@ -124,6 +124,23 @@ try:
         check(False, "bank EV/Sales must be refused")
     except c.CompositeError as e:
         check("no meaning for a bank" in str(e), "bank: EV/Sales refused with the reason")
+    # Review R1 S3: mortgage REIT refuses EV/EBITDA and EV/Sales while still allowing P/E
+    v._profile = lambda sym: {"industry": "REIT - Mortgage", "currency": "USD"}
+    for m_ref in ("ev_ebitda", "ev_sales"):
+        try:
+            v.bands(symbol="tst", measure=m_ref, today=D(2026, 1, 11))
+            check(False, f"mortgage REIT {m_ref} must be refused")
+        except c.CompositeError as e:
+            check("no meaning for a mortgage REIT" in str(e), f"mortgage REIT: {m_ref} refused with the reason")
+    check(v.bands(symbol="tst", measure="pe", today=D(2026, 1, 11))["summary"]["current"] == 10.0, "mortgage REIT: P/E stays available")
+    # Review R1 Minor #1: SEC _by_lines fails closed when debt is empty (never injects debt=0.0)
+    v._profile = lambda sym: {"industry": "Consumer Electronics", "currency": "USD"}
+    v.sec_figures = lambda sym, items=None: {"shares": [("2025-09-30", 1.0, D(2025, 11, 1))], "revenue": [("2025-09-30", 10.0, D(2025, 11, 1))], "cash": [("2025-09-30", 2.0, D(2025, 11, 1))], "debt": []}
+    try:
+        v._by_lines("TST", {"currency": "USD"}, "ev_sales", 5, D(2026, 1, 11), D(2025, 1, 1), [(f"2026-01-{i:02d}", float(i)) for i in range(1, 11)])
+        check(False, "SEC empty debt must fail closed in _by_lines")
+    except c.CompositeError as e:
+        check("no debt figures" in str(e), f"SEC empty debt fails closed rather than assuming 0 ({e})")
 finally:
     v.sec_figures, v._profile, c.history = saved
 

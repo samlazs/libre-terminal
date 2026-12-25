@@ -583,4 +583,16 @@ with patch.object(filed_lines, "load", side_effect=C.CompositeError("SEC 504", k
     for k in ("debt_equity", "net_debt_ebitda", "roic"):
         row = next((r for r in out_unread["rows"] if r["key"] == k), None)
         check(row is None or all(v is None for v in row["values"]), f"SEC outage fails closed on {k} ({row})")
+# 5. Review R1 Minor #3: when st.with_leases is True, a period with leased=False and no disclosed finance leases fails closed (never mixes bases)
+mix_filed = _stub_filed({"2026-09-26": (80000 * M, True, None), "2025-09-27": (90000 * M, False, None)})
+st_mix = R.Statements({"provider": "sec", "standard": "US GAAP", "annual": {"income": AAPL["income", "annual"], "cash": AAPL["cash", "annual"], "balance": AAPL["balance", "annual"]}, "interim": {"income": [], "cash": [], "balance": []}})
+st_mix.use_filings(mix_filed, kind="general", cross_debt={})
+b_new, b_old = st_mix.balance("2026-09-26"), st_mix.balance("2025-09-27")
+check(st_mix.with_leases and b_new["debt"] == 80000 * M and b_new["leased"] is True
+      and b_old["debt"] is None and b_old["invested"] is None and b_old["net_debt"] is None
+      and "finance leases" in (b_old.get("no_debt") or ""),
+      f"with_leases unreconciled period fails closed instead of mixing bases ({b_old.get('debt')}, {b_old.get('no_debt')})")
+mix_filed.leases = lambda end: 2000 * M if end == "2025-09-27" else None
+b_old_ok = st_mix.balance("2025-09-27")
+check(b_old_ok["debt"] == 92000 * M and b_old_ok["leased"] is True, "with_leases period with disclosed finance leases adds them cleanly")
 done("test_ratios")
