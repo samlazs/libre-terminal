@@ -355,7 +355,7 @@ def test_chart():
         "profit_label": "Operating income", "profit_total": {}, "sources": [S.SRC], "gaps": [], "reorg": None,
         "rows": [{"id": "a", "label": "Alpha", "revenue": {"2026": 10.0}, "profit": {"2026": -25.0}, "base": {"2026": 10.0}}]
     }):
-        fails("segment_chart", {"symbol": "AAA", "measure": "margin"}, "not_covered", "no usable segment")
+        fails("segment_chart", {"symbol": "AAA", "measure": "margin"}, "not_covered", "no usable segment margin")
     # Two-axis regional split (NFLX pattern): segment says Available: Geography, geography returns all 4 regions
     fails("segments", {"symbol": "LLL", "by": "segment"}, "not_covered", "reports one segment. Available: Geography")
     geo = C.dispatch("segments", {"symbol": "LLL", "by": "geography"})

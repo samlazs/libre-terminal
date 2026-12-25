@@ -220,4 +220,14 @@ with patch.object(C, "api", lambda *_a, **_k: prints), patch.object(pp.ois_calen
     check(bis_hits and "NY Fed" in names(out) and "BIS" not in names(out) and "3 days old" not in str(out.get("stale") or ""),
           f"B-S1 saved NY Fed beats older stale BIS without leaking BIS stale note ({out.get('stale')})")
 
+    # Complete BIS outage without cache: GBP must surface status="partial" with BIS note, while USD/EUR stay status="ok"
+    bis_err = C.CompositeError("BIS down", kind="upstream")
+    gbp_out, _, _ = ask("policy_path_table", {"currency": "GBP", "today": MON}, fed_body=FED, ecb_body=ECB, daily=bis_err, monthly=bis_err)
+    check(gbp_out["status"] == "partial" and any("BIS policy rate (Bank of England)" in n for n in gbp_out.get("notes") or []),
+          f"S1 GBP reports partial with missing BIS note on complete BIS outage ({gbp_out.get('status')}, {gbp_out.get('notes')})")
+    for ccy in ("USD", "EUR"):
+        ok_out, _, _ = ask("policy_path_table", {"currency": ccy, "today": MON}, fed_body=FED, ecb_body=ECB, daily=bis_err, monthly=bis_err)
+        check(ok_out["status"] == "ok" and "stale" not in ok_out,
+              f"S1 {ccy} remains ok during complete BIS outage ({ok_out.get('status')}, {ok_out.get('notes')})")
+
 done("test_policy_overlay")

@@ -317,7 +317,8 @@ def _policy_rate(ccy):
     iso = BANKS[ccy][0]
     try:
         pol = C._policy_series((iso,))
-    except C.CompositeError:
+    except C.CompositeError as e:
+        C.partial_from(e, f"BIS policy rate ({BANKS[ccy][1]})")
         return None, None, []
     ser = pol.get(iso) or []
     return (ser[-1][1], ser[-1][0], C.policy_sources(pol.get("__meta__"), [iso])) if ser else (None, None, [])

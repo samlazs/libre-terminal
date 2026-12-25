@@ -44,8 +44,8 @@ def _date_us(s):
 
 
 _BANK_WORDS = {"JPMORGAN": "JPMorgan", "USA": "USA", "PNC": "PNC", "HSBC": "HSBC", "TD": "TD",
-               "BMO": "BMO", "UBS": "UBS", "BNY": "BNY", "FSB": "FSB", "SSB": "SSB",
-               "N.A.": "N.A.", "NA": "N.A."}
+               "BMO": "BMO", "UBS": "UBS", "BNY": "BNY", "FSB": "FSB", "SSB": "SSB", "NB": "NB",
+               "N.A": "N.A.", "N.A.": "N.A.", "NA": "N.A."}
 
 
 def _title(s):
@@ -58,7 +58,8 @@ def _title(s):
         if "&" in w:
             words.append(w)
         elif up in _BANK_WORDS:
-            words.append(_BANK_WORDS[up] + tail)
+            val = _BANK_WORDS[up]
+            words.append(val + (tail.lstrip(".") if val.endswith(".") else tail))
         else:
             words.append(w.capitalize())
     out = " ".join(words)
@@ -315,7 +316,7 @@ def bank_stress_board(**_):
             notes.append("Showing the prior quarter because fewer banks with at least $500bn in assets reported in the latest quarter.")
         return {"results": rows, "notes": notes, "as_of": rows[0]["date"]}
 
-    got = C.cached_disk("fdic_bank_stress_board", 12 * 3600, run)
+    got = C.cached_disk("fdic_bank_stress_board_v2", 12 * 3600, run)
     return {**got, "sources": [FDIC_SRC],
             "convention": "Assets in USD billions. " + STRESS_CONVENTION}
 
@@ -349,7 +350,7 @@ def bank_stress(symbol=None, cert=None, **_):
         rows = [stress_row(r) for r in reports if str(r.get("CERT")) == cert and _stress_quarter(r)]
         return sorted(rows, key=lambda row: row["date"])
 
-    rows = C.cached_disk("fdic_bank_stress_" + cert, 12 * 3600, run)
+    rows = C.cached_disk("fdic_bank_stress_v2_" + cert, 12 * 3600, run)
     traces = []
     for i, (field, (label, _tip)) in enumerate(C.BANK_STRESS_RATIOS.items()):
         values = [r[field] for r in rows]

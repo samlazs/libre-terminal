@@ -168,11 +168,13 @@ check(cecl_row["afs_gl_t1_pct"] == -5.0 and cecl_row["htm_gl_t1_pct"] is None,
       "missing HTM cost blanks only HTM, leaving SCAF - SCAA exact (-5.0%)")
 # Bank acronym capitalization in _title()
 check(banks._title("JPMORGAN CHASE BANK NA") == "JPMorgan Chase Bank, N.A."
+      and banks._title("BANK OF AMERICA, N.A.") == "Bank Of America, N.A."
+      and banks._title("AMERICAN EXPRESS NB") == "American Express NB"
       and banks._title("HSBC BANK USA NA") == "HSBC Bank USA, N.A."
       and banks._title("PNC BANK, NA") == "PNC Bank, N.A."
       and banks._title("ZIONS BCORP N A") == "Zions Bcorp, N.A."
       and banks._title("UBS BANK USA") == "UBS Bank USA",
-      "bank acronym capitalization preserves JPMorgan, N.A., USA, HSBC, PNC, UBS")
+      "bank acronym capitalization preserves JPMorgan, N.A., NB, USA, HSBC, PNC, UBS")
 stress_cols = {col["field"]: col for col in xwidgets.widgets()["x_bank_stress_board"]["data"]["table"]["columnsDefs"]}
 check(stress_cols["bank"]["renderFnParams"]["groupBy"] == {"paramName": "cert", "valueField": "cert"}
       and all(stress_cols[k]["suffix"] == "%" for k in (*metrics, "uninsured_global_pct"))
