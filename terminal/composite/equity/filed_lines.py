@@ -574,7 +574,7 @@ def _owing(rows):
     if first is not None and last is None:          # no line for all liabilities: sum current + noncurrent, else what equity leaves of both together
         last = next((i for i, (n, _) in enumerate(rows) if i > first and not re.match(r"liabilities", n, re.I) and re.search(r"\bredeemable|temporary equity|(?:hold|own)ers.{0,3} (?:equity|deficit)|^(?:total )?equity|preferred stock|common stock", n, re.I)), None)
         cur = next((v for n, v in rows[first:last] if v is not None and re.match(r"total current liabilities$", n.strip(), re.I)), None) if last else None
-        noncur = next((v for n, v in rows[first:last] if v is not None and re.match(r"total non-?current liabilities$", n.strip(), re.I)), None) if last else None
+        noncur = next((v for n, v in rows[first:last] if v is not None and re.match(r"total (?:non-?current|long[- ]term) liabilities$", n.strip(), re.I)), None) if last else None
         if cur is not None and noncur is not None:
             total = cur + noncur
         elif end is not None:
@@ -585,7 +585,7 @@ def _owing(rows):
     if first is None or last is None or last <= first or total is None or total <= 0:
         return [], None
     rows = _headed(rows)
-    lines = lambda part: [(n, v) for n, v in part if not re.search(r"^total (?:current |non-?current )?liabilities\b|^total (?:(?:short|long)[- ]term )?(?:debt|borrowings)\b(?! payable within)|\btotal$|^(?:current|non-?current) liabilities$", n.strip(), re.I)]
+    lines = lambda part: [(n, v) for n, v in part if not re.search(r"^total (?:current |non-?current |long[- ]term )?liabilities\b|^total (?:(?:short|long)[- ]term )?(?:debt|borrowings)\b(?! payable within)|\btotal$|^(?:current|non-?current|long[- ]term) liabilities$", n.strip(), re.I)]
     main, head = rows[first + 1:last], ""
     whole, more = {n for n, v in main if v is not None}, []
     scan_from = (end if end is not None and end > last else last) + 1
@@ -732,7 +732,8 @@ class Filed:
             base = [x for x in (long, of.get(TOTALS[0]),
                                 *(add(of.get(due), x) for due in ("DebtCurrent", "LongTermDebtCurrent") for x in (long, of.get("LongTermDebtNoncurrent")))) if x]
             shorts = [v for s in SHORT if (v := of.get(s))]
-            named = [*base, *(x + sv for x in base for sv in shorts)]
+            short_adds = [*shorts, *([sum(shorts)] if len(shorts) > 1 else [])]
+            named = [*base, *(x + sv for x in base for sv in short_adds)]
             if any(same(target - leases, x, 0.005) for target in (held, debt) for x in named if target > leases):
                 return debt - leases, False, None
         return debt, True, None

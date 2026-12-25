@@ -676,4 +676,23 @@ debt_free = [("Total assets", TOTAL, 5000), ("Accounts payable", "", 800), ("Boo
              ("Accrued expenses", "", 350), ("Total liabilities", OWES, 1200)]
 check(truth_debt("2025-12-31", "2026-02-20", debt_free, {"other_st": 50}) == (0.0, False, None),
       "debt-free reconciled balance sheet with book overdraft returns 0.0 without leaking OtherShortTermBorrowings")
+# Review R2 S1: "Total long-term liabilities" + axis-disaggregated Long-term debt (TMUS Q3'26: 6,343 + 77,323 = 83,666M)
+tmus_q3 = [("Total assets", TOTAL, 213104), ("Accounts payable and accrued liabilities", "", 8624),
+           ("Short-term debt", "us-gaap_ShortTermBorrowings", 6343), ("Deferred revenue", "", 1407),
+           ("Short-term operating lease liabilities", "us-gaap_OperatingLeaseLiabilityCurrent", 3644),
+           ("Short-term financing lease liabilities", "us-gaap_FinanceLeaseLiabilityCurrent", 1158),
+           ("Other current liabilities", "", 2815), ("Total current liabilities", "us-gaap_LiabilitiesCurrent", 23991),
+           ("Tower obligations", "", 3419), ("Deferred tax liabilities", "", 21715),
+           ("Operating lease liabilities", "us-gaap_OperatingLeaseLiabilityNoncurrent", 25017),
+           ("Financing lease liabilities", "us-gaap_FinanceLeaseLiabilityNoncurrent", 1136),
+           ("Other long-term liabilities", "", 4196), ("Total long-term liabilities", "us-gaap_LiabilitiesNoncurrent", 132806),
+           ("Total stockholders' equity", EQUITY, 56307), ("Total liabilities and stockholders' equity", BOTH, 213104),
+           ("Long-term debt", "us-gaap_LongTermDebtNoncurrent", 77323), ("Long-term debt", "us-gaap_LongTermDebtNoncurrent", 0)]
+check(truth_debt("2026-09-30", "2026-10-28", tmus_q3, {"short": 6343, "later": 77323, "liab": 156797})[:2] == (83666.0, False),
+      "TMUS Q3'26: Total long-term liabilities stripped and axis-disaggregated LT debt included (6,343 + 77,323 = 83,666M)")
+# Review R2 Minor #1: _unleased reconciles bundled debt against LongTermDebt + sum of two distinct SHORT tags
+two_short = [("Total assets", TOTAL, 50000), ("Debt, commercial paper, fuel card and finance leases", "us-gaap_DebtAndCapitalLeaseObligations", 16000),
+             ("Other liabilities", "", 20000), ("Total liabilities", OWES, 36000)]
+check(truth_debt("2025-12-31", "2026-02-20", two_short, {"whole": 13500, "leases": 800, "paper": 600, "nonbank": 1100})[:2] == (15200.0, False),
+      "_unleased reconciles bundled debt against LongTermDebt + sum of multiple SHORT tags (13,500 + 600 + 1,100 = 15,200M)")
 done("test_filed_lines")
