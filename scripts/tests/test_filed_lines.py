@@ -695,4 +695,23 @@ two_short = [("Total assets", TOTAL, 50000), ("Debt, commercial paper, fuel card
              ("Other liabilities", "", 20000), ("Total liabilities", OWES, 36000)]
 check(truth_debt("2025-12-31", "2026-02-20", two_short, {"whole": 13500, "leases": 800, "paper": 600, "nonbank": 1100})[:2] == (15200.0, False),
       "_unleased reconciles bundled debt against LongTermDebt + sum of multiple SHORT tags (13,500 + 600 + 1,100 = 15,200M)")
+# Review R3 S1a: KMI-style single debt heading + custom-tagged "Outstanding" + "Total long-term debt" subtotal (FY25: 1,226 + 30,597 + 180 = 32,003M)
+kmi25 = [("Total Assets", TOTAL, 72748), ("Current portion of debt", "us-gaap_DebtCurrent", 1226), ("Accounts payable", "", 1500),
+         ("Other current liabilities", "", 2000), ("Total current liabilities", "us-gaap_LiabilitiesCurrent", 4726),
+         ("Long-term debt", "us-gaap_LongTermDebtNoncurrentAbstract", None),
+         ("Outstanding", "kmi_DebtInstrumentCarryingAmountOfLongTermDebt", 30597),
+         ("Debt fair value adjustments", "kmi_DebtFairValueAdjustments", 180),
+         ("Total long-term debt", "us-gaap_LongTermDebtNoncurrent", 30777),
+         ("Deferred income taxes", "", 2500), ("Other long-term liabilities and deferred credits", "", 2296),
+         ("Total long-term liabilities and deferred credits", "us-gaap_LiabilitiesNoncurrent", 35573),
+         ("Total Liabilities", OWES, 40299)]
+check(truth_debt("2025-12-31", "2026-02-11", kmi25)[:2] == (32003.0, False),
+      "KMI FY25: debt heading + Outstanding + Debt fair value adjustments -> Total long-term debt recovers 32,003M")
+# Review R3 S1b: structural face debt floor fails closed if an OWED-tagged face debt line/subtotal materially exceeds seen
+floor_fail = [("Total Assets", TOTAL, 72748), ("Current portion of debt", "us-gaap_DebtCurrent", 1226),
+              ("Other liabilities", "", 8296), ("Unrecognized obligation", "", 30777),
+              ("Total long-term debt", "us-gaap_LongTermDebtNoncurrent", 30777),
+              ("Total Liabilities", OWES, 40299)]
+check(truth_debt("2025-12-31", "2026-02-11", floor_fail)[0] is None and "could not be told" in truth_debt("2025-12-31", "2026-02-11", floor_fail)[2],
+      "structural face OWED-tagged debt floor fails closed when LongTermDebtNoncurrent materially exceeds seen")
 done("test_filed_lines")

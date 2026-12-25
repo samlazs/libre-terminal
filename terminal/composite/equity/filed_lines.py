@@ -548,7 +548,8 @@ def _sums(part):
 
 
 def _headed(rows):
-    """The rows with the names that stand under more than one heading of debt taken as debt: "Financial Products" under "Short-term borrowings:" and "Long-term debt due within one year:" (Caterpillar 2019)."""
+    """Tag child lines under debt headings: (1) labels repeating under 2+ debt headings (Caterpillar 2019), and
+    (2) child lines between a debt heading (v is None) and a matching debt subtotal whose value equals their sum (Kinder Morgan)."""
     under, head, seen = {}, None, []
     for n, v in rows:
         if v is None:
@@ -557,10 +558,23 @@ def _headed(rows):
             seen.append(n)
             under.setdefault(n, []).append((head, len(seen)))
     twice = {n for n, at in under.items() if len({h for h, _ in at}) > 1 and len({i for _, i in at}) == 1 and not owed(n)}
+    block, start = set(), None
+    for i, (n, v) in enumerate(rows):
+        if v is None:
+            start = i + 1 if owed(n) else None
+        elif start is not None:
+            if re.match(r"^total (?:current |non-?current |long[- ]term )?liabilities\b", n.strip(), re.I):
+                start = None
+            elif owed(n) and i > start:
+                kids = [(k, rows[k][1]) for k in range(start, i) if rows[k][1] is not None]
+                run = sum(x for _, x in kids)
+                if kids and any(x != 0 for _, x in kids) and abs(v - run) <= max(2e-4 * abs(v), 1e-6):
+                    block.update(k for k, _ in kids if not owed(rows[k][0]) and not NOT_MONEY.search(rows[k][0]))
+                    start = None
     out, head = [], None
-    for n, v in rows:
+    for i, (n, v) in enumerate(rows):
         head = head if v is not None else n if owed(n) else None
-        out.append((f"{n} (debt)" if v is not None and head and n in twice else n, v))
+        out.append((f"{n} (debt)" if v is not None and (i in block or (head and n in twice)) else n, v))
     return out
 
 
@@ -701,12 +715,43 @@ class Filed:
             return None, False, "the scale of its balance sheet could not be confirmed against the filing"
         face = self._face_pairs(raw_rows)
         lines, seen = _lines_of_debt(face)
-        if seen is None:
+        if seen is None or self._below_face_debt(r, end, raw_rows, seen):
             return None, False, OPEN
         if seen == 0.0:          # no line of debt on the face: non-debt liabilities reconcile to Total Liabilities
             return 0.0, False, None
         leased = any(re.search(r"lease", n, re.I) for n, _ in lines) or self._leased(raw_rows)
         return self._unleased(r, end, seen, leased, lines, raw_rows)
+
+    def _below_face_debt(self, r, end, raw_rows, seen):
+        """Structural fail-closed floor: if any standard OWED-tagged face balance-sheet debt line/subtotal (or
+        disjoint current + noncurrent face debt pair) materially exceeds `seen`, fail closed rather than emit partial debt."""
+        started, tl = False, None
+        all_v, cur_v, noncur_v = [], [], []
+        cur_tags = {"DebtCurrent", "LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent"}
+        noncur_tags = {"LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"}
+        for label, tag, v in raw_rows:
+            short = tag.removeprefix("us-gaap_")
+            if not started:
+                if short == "Assets" or re.match(r"total assets", label, re.I):
+                    started = True
+                continue
+            if v is None:
+                continue
+            if tl is None and (short == "Liabilities" or re.match(r"total liabilities$", label.strip(), re.I)):
+                tl = v
+            if v <= 0 or short not in OWED or short in NON_DEBT_TAGS or "VariableInterestEntityLiabilities" in short or NOT_MONEY.search(label):
+                continue
+            all_v.append(v)
+            if short in cur_tags:
+                cur_v.append(v)
+            elif short in noncur_tags:
+                noncur_v.append(v)
+        if not all_v:
+            return False
+        tl = tl or r.stock(end, "Liabilities") or 0.0
+        floor_gap = max(5e6, 0.01 * tl) if tl > 0 else 5e6
+        need = max(max(all_v), (max(cur_v) + max(noncur_v)) if (cur_v and noncur_v) else 0.0)
+        return need > seen * 1.02 and (need - seen) > floor_gap
 
     def _scale_ok(self, r, end, raw_rows):
         """Verify the HTML balance sheet scale matches XBRL Liabilities/StockholdersEquity when present on the filing."""
