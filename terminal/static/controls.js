@@ -2,44 +2,81 @@
 (function (T) {
   "use strict";
   var el = T.el;
-  var openPop = null;
-
-  T.closePop = function () {
-    if (openPop) { openPop.node.remove(); if (openPop.onClose) openPop.onClose(); openPop = null; }
+  var popStack = [];
+  function topPop() { return popStack.length ? popStack[popStack.length - 1] : null; }
+  function closeFrom(idx) {
+    while (popStack.length > idx) {
+      var p = popStack.pop();
+      p.node.remove();
+      if (p.onClose) p.onClose();
+    }
     watchAnchor();
+  }
+
+  T.closePop = function (node) {
+    if (node) {
+      var idx = popStack.findIndex(function (p) { return p.node === node; });
+      if (idx >= 0) return closeFrom(idx);
+    }
+    closeFrom(0);
   };
 
   document.addEventListener("mousedown", function (e) {
-    if (openPop && !openPop.node.contains(e.target) && !(openPop.anchor && openPop.anchor.contains(e.target))) T.closePop();
+    if (!popStack.length) return;
+    var keep = -1;
+    for (var i = popStack.length - 1; i >= 0; i--) {
+      var p = popStack[i];
+      if (p.node.contains(e.target) || (p.anchor && p.anchor.contains(e.target))) { keep = i; break; }
+    }
+    if (keep < popStack.length - 1) closeFrom(keep + 1);
   }, true);
   document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || !openPop) return;
-    var esc = openPop.onEscape, from = openPop.anchor, inside = openPop.node.contains(document.activeElement);
-    T.closePop();
+    if (e.key !== "Escape" || !popStack.length) return;
+    var p = topPop();
+    var esc = p.onEscape, from = p.anchor, inside = p.node.contains(document.activeElement);
+    closeFrom(popStack.length - 1);
     if (inside && from && from.isConnected) from.focus();                       // back to the button that opened it
     if (esc) esc();
     e.stopPropagation();
   }, true);
   window.addEventListener("resize", function () { T.closePop(); });
-  // a popover is placed once under its anchor: it closes when the page scrolls under it or its anchor is gone (dashboard
-  // or tab switch), instead of floating mid-screen (review D3)
+  // a popover is placed once under its anchor: it closes only when the page or an ancestor of its anchor scrolls,
+  // never when a sibling card scroller or a list inside the popover scrolls (review D3 / D-S2)
   document.addEventListener("scroll", function (e) {
-    if (openPop && !(e.target && e.target.nodeType === 1 && openPop.node.contains(e.target))) T.closePop();
+    if (!popStack.length) return;
+    var t = e.target;
+    for (var i = 0; i < popStack.length; i++) {
+      var p = popStack[i];
+      if (t && t.nodeType === 1 && p.node.contains(t)) return;
+      if (t === document || t === document.documentElement || t === document.body ||
+          (t && t.nodeType === 1 && p.anchor && t.contains(p.anchor))) {
+        closeFrom(i);
+        return;
+      }
+    }
   }, true);
   // The anchor check runs only while a popover is open and the page is visible, so a long
   // session keeps no timer running for nothing (P1-09).
   var anchorTimer = null;
-  function anchorGone() { if (openPop && openPop.anchor && !openPop.anchor.isConnected) T.closePop(); }
+  function anchorGone() {
+    for (var i = 0; i < popStack.length; i++) {
+      if (popStack[i].anchor && !popStack[i].anchor.isConnected) { closeFrom(i); return; }
+    }
+  }
   function watchAnchor() {
-    var want = !!(openPop && openPop.anchor) && !document.hidden;
+    var want = popStack.some(function (p) { return !!p.anchor; }) && !document.hidden;
     if (want && !anchorTimer) anchorTimer = setInterval(anchorGone, 400);
     else if (!want && anchorTimer) { clearInterval(anchorTimer); anchorTimer = null; }
   }
   document.addEventListener("visibilitychange", function () { if (!document.hidden) anchorGone(); watchAnchor(); });
 
-  /** Show `node` as a popover under `anchor`. */
+  /** Show `node` as a popover under `anchor`. Keeps parent popovers when `anchor` lives inside one. */
   T.popover = function (anchor, node, opts) {
-    T.closePop();
+    var parentIdx = -1;
+    for (var i = popStack.length - 1; i >= 0; i--) {
+      if (popStack[i].node.contains(anchor)) { parentIdx = i; break; }
+    }
+    closeFrom(parentIdx + 1);
     opts = opts || {};
     node.classList.add("pop");
     if (opts.width) node.style.width = Math.min(opts.width, window.innerWidth - 16) + "px";
@@ -50,7 +87,7 @@
     var top = r.bottom + 4;
     if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 4);
     node.style.left = left + "px"; node.style.top = top + "px";
-    openPop = { node: node, anchor: anchor, onClose: opts.onClose, onEscape: opts.onEscape };
+    popStack.push({ node: node, anchor: anchor, onClose: opts.onClose, onEscape: opts.onEscape });
     watchAnchor();
     return node;
   };
@@ -106,7 +143,7 @@
           if (i >= 0) cur.splice(i, 1); else cur.push(s);
           commit(cur);
           draw();
-        } else { commit(o.value); T.closePop(); }
+        } else { commit(o.value); T.closePop(box); }
       }
       function draw() {
         var q = search.value.trim().toLowerCase(), cur = vals().map(String);
@@ -131,7 +168,7 @@
         foot.appendChild(el("span", null, loading ? "Loading options…" : err ? err : !total ? "No options" + (cfg.allowFree ? " — type a value and press Enter" : "") : shown.length + (shown.length < total ? " of " + total : "") + " options"));
         if (vals().length) {
           var clr = el("a", { href: "#", style: { marginLeft: "auto" } }, "Clear");
-          clr.addEventListener("mousedown", function (e) { e.preventDefault(); commit(cfg.multi ? [] : null); if (!cfg.multi) T.closePop(); else draw(); });
+          clr.addEventListener("mousedown", function (e) { e.preventDefault(); commit(cfg.multi ? [] : null); if (!cfg.multi) T.closePop(box); else draw(); });
           foot.appendChild(clr);
         }
       }
@@ -153,9 +190,9 @@
           if (exact) pick(exact);
           else if (cfg.allowFree && q && (!shown.length || e.ctrlKey || !known || !known.length)) {
             if (cfg.multi) { var cur = vals().map(String); q.split(",").forEach(function (p) { p = p.trim(); if (p && cur.indexOf(p) < 0) cur.push(p); }); commit(cur); search.value = ""; draw(); }
-            else { commit(q); T.closePop(); }
+            else { commit(q); T.closePop(box); }
           } else if (shown[hl]) pick(shown[hl]);
-          else if (cfg.allowFree && q) { commit(cfg.multi ? vals().concat([q]) : q); if (!cfg.multi) T.closePop(); }
+          else if (cfg.allowFree && q) { commit(cfg.multi ? vals().concat([q]) : q); if (!cfg.multi) T.closePop(box); }
         }
       });
       T.popover(btn, box, { width: cfg.width || 320 });
@@ -167,7 +204,10 @@
           .catch(function (e) { loading = false; err = "Could not load options: " + T.userText(e); if (document.body.contains(box)) draw(); });
       }
     }
-    btn.addEventListener("click", function () { if (openPop && openPop.anchor === btn) T.closePop(); else open(); });
+    btn.addEventListener("click", function () {
+      var cur = popStack.findIndex(function (p) { return p.anchor === btn; });
+      if (cur >= 0) closeFrom(cur); else open();
+    });
     btn.setValue = function (v) { value = v; paint(); };
     btn.setOptions = function (list, v) { known = normOpts(list); value = v; paint(); if (relist) relist(); };
     return btn;

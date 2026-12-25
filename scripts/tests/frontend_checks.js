@@ -4385,6 +4385,31 @@ window.__fcPromise = (async function (T) {
         day: { symbol: "XOM", day: "2026-11-02", chg_pct: -0.018, since: null, city: "New York" } };
       await make();
       ok(shown().join() === "At noon,After hours" && !q(".news-hid") && /without a time/.test(q(".news-undated").textContent) && q(".news-undated").nextSibling.textContent.indexOf("After hours") >= 0, "news: a day's stories with no time stand apart, whatever age is saved");
+
+      // D-S3: tiny moves (< 0.05%) display neutral 0.0% without minus sign or red/green color
+      wide = { results: [{ title: "Quiet day", url: "https://a.test/10", date: "2026-11-02T17:00:00Z", time_known: true, kind: "press", publishers: [], companies: [] }], order: "rank", sources: [{ name: "Fixture" }],
+        day: { symbol: "XOM", day: "2026-11-02", chg_pct: -0.0002, since: null, city: "New York" } };
+      await make();
+      var mvSpan = q(".news-day span");
+      ok(mvSpan && mvSpan.textContent.indexOf("XOM 0.0%") >= 0 && mvSpan.textContent.indexOf("-0.0%") < 0 && !mvSpan.classList.contains("down") && !mvSpan.classList.contains("up"), "news: dayLine renders tiny moves as neutral 0.0%");
+
+      // D-S1 & D-S2: nested Source dropdown inside News Filter popover stays attached and card scrolling does not close Filter
+      wide = { results: Array.from({ length: 30 }, function (_, i) {
+        return { title: "Story " + i, url: "https://a.test/s" + i, date: ago(i + 1), kind: "press", themes: ["macro"], publishers: [{ name: i % 2 ? "Reuters" : "Bloomberg", url: "https://a.test/s" + i, title: "Story " + i, date: ago(i + 1) }], companies: [] };
+      }), order: "rank", sources: [{ name: "Fixture" }] };
+      await make();
+      q(".news").scrollTop = 120;
+      q(".news-filter").click();
+      var nf = document.querySelector(".news-form");
+      ok(!!nf, "news: Filter popover opens");
+      q(".news").dispatchEvent(new Event("scroll"));
+      ok(document.querySelector(".news-form") === nf, "news: card body scroll does not close Filter popover");
+      var srcBtn = nf.querySelector(".dd-btn");
+      ok(!!srcBtn, "news: Source dropdown button present in Filter popover");
+      srcBtn.click();
+      ok(document.querySelector(".news-form") === nf && document.querySelectorAll("#pop-root .pop").length === 2, "news: opening Source dropdown keeps parent Filter popover open");
+      T.closePop();
+
       delete item.news;
       T.jumpTo = jump; localStorage.removeItem("terminal.news.seen");
     } finally {
