@@ -577,4 +577,10 @@ with patch.object(filed_lines, "load", lambda sym: _stub_filed({"2025-12-31": (5
     out_jpm, _ = run("JPM", JPM, whole=DEP, industry=BANK)
     check(not {"debt_equity", "net_debt_ebitda", "roic", "ev_ebitda", "ev_sales"} & {r["key"] for r in out_jpm["rows"]},
           "JPM bank: debt_equity and all corporate debt/EV/ROIC metrics omitted")
+# 4. SEC EDGAR filed_lines outage (st.unread=True) fails closed on debt rather than falling back to unverified tags
+with patch.object(filed_lines, "load", side_effect=C.CompositeError("SEC 504", kind="upstream")):
+    out_unread, _ = run("UNREAD", AAPL)
+    for k in ("debt_equity", "net_debt_ebitda", "roic"):
+        row = next((r for r in out_unread["rows"] if r["key"] == k), None)
+        check(row is None or all(v is None for v in row["values"]), f"SEC outage fails closed on {k} ({row})")
 done("test_ratios")

@@ -573,6 +573,9 @@ class Statements:
         tags = None if self.debt_tags is None else {k: days.get(end) for k, days in self.debt_tags.items()} | {"leases": self.leases}
         b = balances(self.provider, self.pool[end], self.named, tags, self.standard) | {"deposits": self.deposits.get(end)}
         if self.filed is None:
+            if self.unread and self.borrows:
+                b["debt"], b["leased"], b["no_debt"] = None, False, "SEC EDGAR filed figures did not answer"
+                return _capital(b)
             return b
         if self.borrows:
             b["debt"], b["leased"], b["no_debt"] = self.filed.debt(end)
@@ -863,7 +866,7 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     borrows = "debt_equity" not in rules.RULES[kind][0]
     cross = _cross_debt(sym, got.get("currency")) if borrows and filed is not None and filed.cik else {}
     st.use_filings(filed, splits, borrows, kind=kind, cross_debt=cross)
-    st.debt_tags = _debt_tags(sym, st) if borrows and st.filed is None else {}
+    st.debt_tags = _debt_tags(sym, st) if borrows and st.filed is None and not st.unread else {}
     st.leases = bool(st.debt_tags) and holds_leases(st.recent, st.debt_tags)
     st.deposits = (_by_day(sym, "Deposits", "deposits") if kind == "bank" and st.provider == "sec" else None) or {}
     cols = columns(st, period)

@@ -637,4 +637,21 @@ check(bad_ctrl[0] is None and "could not be told" in bad_ctrl[2], f"unreconciled
 dup_ent = [*aapl26, ("Total equity", EQUITY, 112093), ("Total liabilities and equity", BOTH, 404548),
            ("Consolidated Subsidiaries [Member]", "srt_ConsolidatedEntitiesAxis", None), ("Term debt", "", 50000)]
 check(truth_debt("2026-09-26", "2026-11-03", dup_ent)[:2] == (80111.0, False), "srt_ConsolidatedEntitiesAxis duplicate debt is truncated")
+# Regression: Nonredeemable NCI inside Total equity must not be double-subtracted (WMT), and standalone "Total lease liabilities" is not stripped (HST FY22)
+wmt26 = [("Total assets", TOTAL, 284668), ("Short-term borrowings", "us-gaap_ShortTermBorrowings", 6596), ("Accounts payable", "", 63061),
+         ("Accrued liabilities", "", 31187), ("Accrued income taxes", "", 596), ("Long-term debt due within one year", "us-gaap_LongTermDebtCurrent", 3542),
+         ("Operating lease obligations due within one year", "us-gaap_OperatingLeaseLiabilityCurrent", 1631),
+         ("Finance lease obligations due within one year", "us-gaap_FinanceLeaseLiabilityCurrent", 856),
+         ("Total current liabilities", "us-gaap_LiabilitiesCurrent", 107469), ("Long-term debt", "us-gaap_LongTermDebtNoncurrent", 34624),
+         ("Long-term operating lease obligations", "us-gaap_OperatingLeaseLiabilityNoncurrent", 13941),
+         ("Long-term finance lease obligations", "us-gaap_FinanceLeaseLiabilityNoncurrent", 5905),
+         ("Deferred income taxes and other", "", 16549), ("Redeemable noncontrolling interest", "", 293),
+         ("Shareholders' equity:", "", None), ("Total Walmart shareholders' equity", EQUITY, 99617),
+         ("Nonredeemable noncontrolling interest", "", 6270), ("Total shareholders' equity", WHOLE_EQUITY, 105887),
+         ("Total liabilities, redeemable noncontrolling interest, and equity", BOTH, 284668)]
+check(truth_debt("2026-01-31", "2026-03-19", wmt26)[:2] == (44762.0, False), "WMT FY26: Nonredeemable NCI is not double-subtracted (44,762M)")
+hst22 = [("Total assets", TOTAL, 12269), ("Senior notes", "", 3115), ("Credit facility", "", 994), ("Mortgage and other debt", "", 106),
+         ("Total debt", "", 4215), ("Total lease liabilities", "us-gaap_OperatingLeaseLiability", 568), ("Accounts payable", "", 372),
+         ("Due to managers", "", 67), ("Other", "", 168), ("Total liabilities", OWES, 5390)]
+check(truth_debt("2022-12-31", "2023-02-22", hst22)[:2] == (4215.0, False), "HST FY22: standalone Total lease liabilities is preserved for control total (4,215M)")
 done("test_filed_lines")

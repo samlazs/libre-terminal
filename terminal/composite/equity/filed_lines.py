@@ -572,7 +572,7 @@ def _owing(rows):
     end = next((i for i, (n, v) in enumerate(rows) if first is not None and i > first and v is not None and re.match(r"total liabilities.* and .*(?:equity|deficit|capital)", n, re.I)), None)
     total = None if last is None else rows[last][1]
     if first is not None and last is None:          # no line for all liabilities: sum current + noncurrent, else what equity leaves of both together
-        last = next((i for i, (n, _) in enumerate(rows) if i > first and not re.match(r"liabilities", n, re.I) and re.search(r"redeemable|temporary equity|(?:hold|own)ers.{0,3} (?:equity|deficit)|^(?:total )?equity|preferred stock|common stock", n, re.I)), None)
+        last = next((i for i, (n, _) in enumerate(rows) if i > first and not re.match(r"liabilities", n, re.I) and re.search(r"\bredeemable|temporary equity|(?:hold|own)ers.{0,3} (?:equity|deficit)|^(?:total )?equity|preferred stock|common stock", n, re.I)), None)
         cur = next((v for n, v in rows[first:last] if v is not None and re.match(r"total current liabilities$", n.strip(), re.I)), None) if last else None
         noncur = next((v for n, v in rows[first:last] if v is not None and re.match(r"total non-?current liabilities$", n.strip(), re.I)), None) if last else None
         if cur is not None and noncur is not None:
@@ -580,12 +580,12 @@ def _owing(rows):
         elif end is not None:
             eq_i = next((i for i in range(end - 1, first, -1) if rows[i][1] is not None and re.match(r"total (?:.*(?:holders|owners).{0,3} )?\(?(?:equity|deficit)", rows[i][0], re.I)), None)
             if eq_i is not None:
-                temp = sum(v for n, v in rows[last:eq_i] if v is not None and re.search(r"redeemable|temporary equity", n, re.I)) if last is not None else 0.0
+                temp = sum(v for n, v in rows[last:eq_i] if v is not None and re.search(r"\bredeemable|temporary equity", n, re.I)) if last is not None else 0.0
                 total = rows[end][1] - rows[eq_i][1] - temp
     if first is None or last is None or last <= first or total is None or total <= 0:
         return [], None
     rows = _headed(rows)
-    lines = lambda part: [(n, v) for n, v in part if not re.search(r"^total\b(?! debt payable within)|\btotal$|^(?:current|non-?current) liabilities$", n.strip(), re.I)]
+    lines = lambda part: [(n, v) for n, v in part if not re.search(r"^total (?:current |non-?current )?liabilities\b|^total (?:(?:short|long)[- ]term )?(?:debt|borrowings)\b(?! payable within)|\btotal$|^(?:current|non-?current) liabilities$", n.strip(), re.I)]
     main, head = rows[first + 1:last], ""
     whole, more = {n for n, v in main if v is not None}, []
     scan_from = (end if end is not None and end > last else last) + 1
