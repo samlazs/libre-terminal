@@ -714,4 +714,38 @@ floor_fail = [("Total Assets", TOTAL, 72748), ("Current portion of debt", "us-ga
               ("Total Liabilities", OWES, 40299)]
 check(truth_debt("2025-12-31", "2026-02-11", floor_fail)[0] is None and "could not be told" in truth_debt("2025-12-31", "2026-02-11", floor_fail)[2],
       "structural face OWED-tagged debt floor fails closed when LongTermDebtNoncurrent materially exceeds seen")
+# Review R4 #1: AEP FY25 securitized receivables debt (900 + 608 = 1,508 + 3,194 + 44,128 = 48,830M)
+aep25 = [("Total Assets", TOTAL, 114488), ("Short-term Debt:", "us-gaap_ShortTermBorrowingsAbstract", None),
+         ("Securitized Debt for Receivables – AEP Credit", "us-gaap_TransfersAccountedForAsSecuredBorrowingsAssociatedLiabilitiesCarryingAmount", 900),
+         ("Other Short-term Debt", "us-gaap_ShortTermBankLoansAndNotesPayable", 608),
+         ("Total Short-term Debt", "us-gaap_ShortTermBorrowings", 1508),
+         ("Long-term Debt Due Within One Year", "us-gaap_LongTermDebtCurrent", 3194),
+         ("Other Current Liabilities", "", 7500), ("TOTAL CURRENT LIABILITIES", "us-gaap_LiabilitiesCurrent", 12202),
+         ("Long-term Debt", "us-gaap_LongTermDebtNoncurrent", 44128),
+         ("Other Noncurrent Liabilities", "", 27020), ("TOTAL NONCURRENT LIABILITIES", "us-gaap_LiabilitiesNoncurrent", 71148),
+         ("TOTAL LIABILITIES", OWES, 83350)]
+check(truth_debt("2025-12-31", "2026-02-12", aep25)[:2] == (48830.0, False),
+      "AEP FY25: Securitized Debt for Receivables (900) + Other ST (608) + LT Due 1Y (3,194) + LT Debt (44,128) = 48,830M")
+# Review R4 #2: verified debt subtotal block bundling a NOT_MONEY child (operating lease) fails closed instead of silently dropping it
+poison_blk = [("Total Assets", TOTAL, 114488), ("Short-term Debt:", "us-gaap_ShortTermBorrowingsAbstract", None),
+              ("Operating lease liabilities, current", "us-gaap_OperatingLeaseLiabilityCurrent", 900),
+              ("Other Short-term Debt", "us-gaap_ShortTermBankLoansAndNotesPayable", 608),
+              ("Total Short-term Debt", "us-gaap_ShortTermBorrowings", 1508),
+              ("Long-term Debt Due Within One Year", "us-gaap_LongTermDebtCurrent", 3194),
+              ("Other Current Liabilities", "", 7500), ("TOTAL CURRENT LIABILITIES", "us-gaap_LiabilitiesCurrent", 12202),
+              ("Long-term Debt", "us-gaap_LongTermDebtNoncurrent", 44128),
+              ("Other Noncurrent Liabilities", "", 27020), ("TOTAL NONCURRENT LIABILITIES", "us-gaap_LiabilitiesNoncurrent", 71148),
+              ("TOTAL LIABILITIES", OWES, 83350)]
+check(truth_debt("2025-12-31", "2026-02-12", poison_blk)[0] is None and "could not be told" in truth_debt("2025-12-31", "2026-02-12", poison_blk)[2],
+      "debt-heading subtotal block containing an excluded child (operating lease) fails closed")
+# Review R4 #3: 3-way disjoint SHORT + DUE + NONCUR face debt floor fails closed when short-term debt is dropped
+floor_3way = [("Total Assets", TOTAL, 114488), ("Unrecognized ST facility", "", 1508),
+              ("Total Short-term Debt", "us-gaap_ShortTermBorrowings", 1508),
+              ("Long-term Debt Due Within One Year", "us-gaap_LongTermDebtCurrent", 3194),
+              ("Other Current Liabilities", "", 7500), ("TOTAL CURRENT LIABILITIES", "us-gaap_LiabilitiesCurrent", 12202),
+              ("Long-term Debt", "us-gaap_LongTermDebtNoncurrent", 44128),
+              ("Other Noncurrent Liabilities", "", 27020), ("TOTAL NONCURRENT LIABILITIES", "us-gaap_LiabilitiesNoncurrent", 71148),
+              ("TOTAL LIABILITIES", OWES, 83350)]
+check(truth_debt("2025-12-31", "2026-02-12", floor_3way)[0] is None and "could not be told" in truth_debt("2025-12-31", "2026-02-12", floor_3way)[2],
+      "3-way disjoint ShortTermBorrowings + LongTermDebtCurrent + LongTermDebtNoncurrent face floor fails closed")
 done("test_filed_lines")

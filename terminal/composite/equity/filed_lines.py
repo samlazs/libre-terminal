@@ -67,7 +67,8 @@ FLOWS = {*REVENUE, *DA_TOTAL, DA_REST, *DEPRECIATION, *AMORTIZATION, *DA_SOLD, *
 # the debt lines of a balance sheet. Each group: the first line a filing gives
 DUE_LONG = ("LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent", "NotesPayableCurrent", "SeniorNotesCurrent", "ConvertibleNotesPayableCurrent", "ConvertibleDebtCurrent", "SecuredDebtCurrent",
             "NotesAndLoansPayableCurrent", "LoansPayableCurrent", "OtherLongTermDebtCurrent", "UnsecuredDebtCurrent")
-SHORT = ("ShortTermBorrowings", "CommercialPaper", "OtherShortTermBorrowings", "LinesOfCreditCurrent", "OtherLoansPayableCurrent", "ShortTermBankLoansAndNotesPayable", "ShortTermNonBankLoansAndNotesPayable")
+SHORT = ("ShortTermBorrowings", "CommercialPaper", "OtherShortTermBorrowings", "LinesOfCreditCurrent", "OtherLoansPayableCurrent", "ShortTermBankLoansAndNotesPayable", "ShortTermNonBankLoansAndNotesPayable",
+         "TransfersAccountedForAsSecuredBorrowingsAssociatedLiabilitiesCarryingAmount")
 LATER = ("LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "LongTermNotesAndLoans", "LongTermNotesPayable", "SeniorLongTermNotes", "ConvertibleLongTermNotesPayable", "ConvertibleDebtNoncurrent",
          "UnsecuredLongTermDebt", "SecuredLongTermDebt", "LongTermLoansPayable", "LongTermLineOfCredit", "OtherLongTermDebtNoncurrent")
 LEASED = {"LongTermDebtAndCapitalLeaseObligations", "LongTermDebtAndCapitalLeaseObligationsCurrent", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "DebtAndCapitalLeaseObligations"}
@@ -172,7 +173,7 @@ def load(sym):
             for tag, got in part["rows"].items():
                 out["rows"].setdefault(tag, []).extend(got)
         return out
-    got = C.cached_disk(C.disk_name("filedlines10_", sym), TTL, run)
+    got = C.cached_disk(C.disk_name("filedlines11_", sym), TTL, run)
     return Filed(got) if got.get("filings") else None
 
 
@@ -414,7 +415,13 @@ OPEN = "the debt on its balance sheet could not be told from its other liabiliti
 WHOLE = {"Assets": "Total assets", "Liabilities": "Total liabilities", "LiabilitiesAndStockholdersEquity": "Total liabilities and equity",        # the totals of a balance sheet, whatever their label
          "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": "Total equity"}
 MONEY = re.compile(r"\b(debt|indebtedness|borrowings?|notes? (?:and loans? )?payable|commercial paper|loans? (?:and notes? )?payable|(?:senior|convertible|exchangeable|subordinated|secured|unsecured) (?:\w+ )?notes?|term loans?|debentures?|mortgages?|credit facilit(?:y|ies)|bank loans?|lines? of credit|term notes?|bonds?|secur(?:ed|itized) (?:financing|debt|borrowings?)|collateralized (?:loan|debt) obligations?)\b", re.I)
-NOT_MONEY = re.compile(r"accounts|overdraft|trade|accrued|interest payable|securities (?:sold|loaned|borrowed)|(?:marketable|equity|debt) securities|operating lease|receivable|deferred|derivative|definition|servicing|variable interest|\bvie\b", re.I)
+NOT_MONEY = re.compile(r"accounts|overdraft|trade|accrued|interest payable|securities (?:sold|loaned|borrowed)|(?:marketable|equity|debt) securities|operating lease|deferred|derivative|definition|servicing|variable interest|\bvie\b", re.I)
+SECURITIZED_RECV = re.compile(r"securit\w*.*receivable|receivable.*securit", re.I)
+
+
+def _excluded(label):
+    """Is a balance-sheet line explicitly excluded from debt? Excludes asset-side receivables while allowing receivables securitization borrowings."""
+    return bool(NOT_MONEY.search(label) or (re.search(r"receivable", label, re.I) and not SECURITIZED_RECV.search(label)))
 
 PLEDGED = re.compile(r"repurchase agreements|sold under agreements|secured financing|issued by securitization|securitized debt|participations issued", re.I)
 
@@ -526,7 +533,7 @@ def earned(page):
 
 def owed(label):
     """Is a line of the liabilities one of debt?"""
-    return bool(MONEY.search(label) and not NOT_MONEY.search(label))
+    return bool(MONEY.search(label) and not _excluded(label))
 
 
 def _sums(part):
@@ -549,7 +556,8 @@ def _sums(part):
 
 def _headed(rows):
     """Tag child lines under debt headings: (1) labels repeating under 2+ debt headings (Caterpillar 2019), and
-    (2) child lines between a debt heading (v is None) and a matching debt subtotal whose value equals their sum (Kinder Morgan)."""
+    (2) child lines between a debt heading (v is None) and a matching debt subtotal whose value equals their sum (Kinder Morgan).
+    Returns (rows, poisoned): poisoned is True when a verified debt subtotal bundles a nonzero excluded child (fail closed)."""
     under, head, seen = {}, None, []
     for n, v in rows:
         if v is None:
@@ -558,7 +566,7 @@ def _headed(rows):
             seen.append(n)
             under.setdefault(n, []).append((head, len(seen)))
     twice = {n for n, at in under.items() if len({h for h, _ in at}) > 1 and len({i for _, i in at}) == 1 and not owed(n)}
-    block, start = set(), None
+    block, poisoned, start = set(), False, None
     for i, (n, v) in enumerate(rows):
         if v is None:
             start = i + 1 if owed(n) else None
@@ -569,13 +577,16 @@ def _headed(rows):
                 kids = [(k, rows[k][1]) for k in range(start, i) if rows[k][1] is not None]
                 run = sum(x for _, x in kids)
                 if kids and any(x != 0 for _, x in kids) and abs(v - run) <= max(2e-4 * abs(v), 1e-6):
-                    block.update(k for k, _ in kids if not owed(rows[k][0]) and not NOT_MONEY.search(rows[k][0]))
+                    if any(_excluded(rows[k][0]) and x != 0 for k, x in kids):
+                        poisoned = True
+                    else:
+                        block.update(k for k, _ in kids if not owed(rows[k][0]))
                     start = None
     out, head = [], None
     for i, (n, v) in enumerate(rows):
         head = head if v is not None else n if owed(n) else None
         out.append((f"{n} (debt)" if v is not None and (i in block or (head and n in twice)) else n, v))
-    return out
+    return out, poisoned
 
 
 def _owing(rows):
@@ -598,7 +609,9 @@ def _owing(rows):
                 total = rows[end][1] - rows[eq_i][1] - temp
     if first is None or last is None or last <= first or total is None or total <= 0:
         return [], None
-    rows = _headed(rows)
+    rows, poisoned = _headed(rows)
+    if poisoned:
+        return [], None
     lines = lambda part: [(n, v) for n, v in part if not re.search(r"^total (?:current |non-?current |long[- ]term )?liabilities\b|^total (?:(?:short|long)[- ]term )?(?:debt|borrowings)\b(?! payable within)|\btotal$|^(?:current|non-?current|long[- ]term) liabilities$", n.strip(), re.I)]
     main, head = rows[first + 1:last], ""
     whole, more = {n for n, v in main if v is not None}, []
@@ -724,10 +737,14 @@ class Filed:
 
     def _below_face_debt(self, r, end, raw_rows, seen):
         """Structural fail-closed floor: if any standard OWED-tagged face balance-sheet debt line/subtotal (or
-        disjoint current + noncurrent face debt pair) materially exceeds `seen`, fail closed rather than emit partial debt."""
+        3-way disjoint short-term + current-maturities + noncurrent face debt combination) materially exceeds `seen`,
+        fail closed rather than emit partial debt."""
         started, tl = False, None
-        all_v, cur_v, noncur_v = [], [], []
-        cur_tags = {"DebtCurrent", "LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent"}
+        all_v, debt_cur_v, short_v, due_v, noncur_v = [], [], [], [], []
+        short_tags = {"ShortTermBorrowings", "CommercialPaper", "ShortTermBankLoansAndNotesPayable",
+                      "ShortTermNonBankLoansAndNotesPayable", "OtherShortTermBorrowings",
+                      "TransfersAccountedForAsSecuredBorrowingsAssociatedLiabilitiesCarryingAmount"}
+        due_tags = {"LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent"}
         noncur_tags = {"LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"}
         for label, tag, v in raw_rows:
             short = tag.removeprefix("us-gaap_")
@@ -739,19 +756,24 @@ class Filed:
                 continue
             if tl is None and (short == "Liabilities" or re.match(r"total liabilities$", label.strip(), re.I)):
                 tl = v
-            if v <= 0 or short not in OWED or short in NON_DEBT_TAGS or "VariableInterestEntityLiabilities" in short or NOT_MONEY.search(label):
+            if v <= 0 or short not in OWED or short in NON_DEBT_TAGS or "VariableInterestEntityLiabilities" in short or _excluded(label):
                 continue
             all_v.append(v)
-            if short in cur_tags:
-                cur_v.append(v)
+            if short == "DebtCurrent":
+                debt_cur_v.append(v)
+            elif short in short_tags:
+                short_v.append(v)
+            elif short in due_tags:
+                due_v.append(v)
             elif short in noncur_tags:
                 noncur_v.append(v)
         if not all_v:
             return False
         tl = tl or r.stock(end, "Liabilities") or 0.0
         floor_gap = max(5e6, 0.01 * tl) if tl > 0 else 5e6
-        need = max(max(all_v), (max(cur_v) + max(noncur_v)) if (cur_v and noncur_v) else 0.0)
-        return need > seen * 1.02 and (need - seen) > floor_gap
+        cur_floor = max(max(debt_cur_v, default=0.0), max(short_v, default=0.0) + max(due_v, default=0.0))
+        need = max(max(all_v), cur_floor + max(noncur_v, default=0.0))
+        return need > seen * 1.015 and (need - seen) > floor_gap
 
     def _scale_ok(self, r, end, raw_rows):
         """Verify the HTML balance sheet scale matches XBRL Liabilities/StockholdersEquity when present on the filing."""
@@ -1173,7 +1195,7 @@ class Filed:
             short = tag.removeprefix("us-gaap_")
             if v is not None and short in WHOLE:
                 return WHOLE[short]
-            if v is None or short in NON_DEBT_TAGS or "VariableInterestEntityLiabilities" in short or NOT_MONEY.search(label):
+            if v is None or short in NON_DEBT_TAGS or "VariableInterestEntityLiabilities" in short or _excluded(label):
                 return label
             return f"{label} (debt)" if short in OWED and not MONEY.search(label) else label
         return [(name(label, tag, v), v) for label, tag, v in raw_rows]
