@@ -66,7 +66,7 @@ HMAP          S&P 500 leaders heatmap
 MSC           Market scatter (returns vs. valuation and profitability)
 ```
 
-- **Watchlists:** Track multiple lists (1D–1Y returns, 3M trend, 52W range). **My list** filters tables, scatter plots, and news locally without sending your list out.
+- **Watchlists:** Track multiple lists (1D–1Y returns, 3M trend, 52W range). **My list** filters tables locally and powers scatter plots and watchlist news without sending your list as a list, putting tickers in URLs or logs, or exposing it to AI/MCP (quotes, filings, and company feeds are still fetched per ticker).
 - **Compare chart:** Plot up to eight stocks, FRED series (`FRED:DGS10`), or government yields as price, percent change, ratio, spread, or drawdown, with moving averages and recession shading.
 - **Editable peers, Source menu & Back:** Automatic USD peer groups with medians and one-click outlier removal. Click `Source: ...` to switch providers or open the origin page; click **Back** to return to your prior page, scroll position, and picks.
 - **Export & layouts:** CSV tables, `.ics` calendars, PNG charts. Rearrange cards, build custom dashboards (`+`), or reset via **⋯ › Reset to default layout**. Press `?` for shortcuts.
@@ -140,7 +140,7 @@ MSC           Market scatter (returns vs. valuation and profitability)
 
 ## What to know about the data
 
-- **Right, or blank with a note.** Every card names its source and data date; implausible, incomplete, or unreconciled figures stay blank with the reason. In **Growth & Ratios**, debt ships only when the filing reconciles amount, scope, units, period, and lease treatment — otherwise debt and dependent ratios stay blank with the reason (first load of a company can take up to a minute). Substitutes, saved copies, and partial answers are labelled.
+- **Right, or blank with a note.** Every card names its source and data date; implausible, incomplete, or unreconciled figures stay blank with the reason. In **Growth & Ratios**, for SEC filers, debt ships only when the filing reconciles amount, scope, units, period, and lease treatment — otherwise debt and dependent ratios stay blank with the reason (first load of a company can take up to a minute). Substitutes, saved copies, and partial answers are labelled.
 - **Delayed prices, no trading.** Quotes from Yahoo Finance can be delayed. Missing daily closes are restored when confirmed, or 1-day changes stay blank. No real-time stream, order entry, or alerts.
 - **U.S. vs. global coverage.** Prices, statements, estimates, ratios, peers, and news work worldwide. Segments, 13F holdings, insider trades, shorts, corporate bonds, and bank data cover U.S.-reporting companies; unsupported cards are hidden on foreign tickers and noted.
 - **Transcripts.** Latest call from Yahoo Finance (worldwide); older calls from the public DefeatBeta archive (U.S. tickers only). Calls without text are marked.
