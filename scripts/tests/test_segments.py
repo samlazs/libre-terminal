@@ -348,6 +348,14 @@ def test_chart():
     fails("segment_chart", {"symbol": "AAA", "by": "product", "measure": "margin"}, "input", "by segment only")
     fails("segment_chart", {"symbol": "BBB", "measure": "profit"}, "not_covered", "no segment profit")
     fails("segment_chart", {"symbol": "AAA", "measure": "moon"}, "input", "Choose a measure")
+    # All segment margins blanked (>100%): segment_chart must fail with not_covered rather than return empty traces.
+    from unittest.mock import patch
+    with patch.object(S, "_segments", return_value={
+        "years": ["2026"], "ends": {"2026": "2026-12-31"}, "currency": "USD", "total": {"2026": 100.0},
+        "profit_label": "Operating income", "profit_total": {}, "sources": [S.SRC], "gaps": [], "reorg": None,
+        "rows": [{"id": "a", "label": "Alpha", "revenue": {"2026": 10.0}, "profit": {"2026": -25.0}, "base": {"2026": 10.0}}]
+    }):
+        fails("segment_chart", {"symbol": "AAA", "measure": "margin"}, "not_covered", "no usable segment")
     # Two-axis regional split (NFLX pattern): segment says Available: Geography, geography returns all 4 regions
     fails("segments", {"symbol": "LLL", "by": "segment"}, "not_covered", "reports one segment. Available: Geography")
     geo = C.dispatch("segments", {"symbol": "LLL", "by": "geography"})

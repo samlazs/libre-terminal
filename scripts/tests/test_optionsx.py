@@ -137,4 +137,11 @@ check(padded["summary"]["expiries"] == ["2027-01-15"], "padded session dates den
 check(quote_time_et("2026-03-08 02:15").isoformat() == "2026-03-08T03:00:00-04:00", "shift DST gap forward")
 check(quote_time_et("2026-11-01 01:15").isoformat() == "2026-11-01T01:15:00-04:00", "choose first DST fold")
 
+# Row-0 invalid underlying_price (0, NaN, bool, negative) must not abort the chain when later rows have a valid spot.
+for bad_spot in (0, float("nan"), True, -5.0):
+    dirty = [dict(contract("SPY", 100, "call", 1000), underlying_price=bad_spot),
+             contract("SPY", 100, "put", 500)]
+    out_spot = view(dirty, [], "SPY")
+    check(out_spot["results"] and out_spot["summary"]["spot"] == 100.0, f"skip invalid row-0 spot {bad_spot!r}")
+
 done("test_optionsx")

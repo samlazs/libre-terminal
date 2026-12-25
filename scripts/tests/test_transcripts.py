@@ -150,6 +150,11 @@ with offline(tmp):
         for NAMES["AAPL"], named in (("McTest's Corporation", True), ("M\u00e7Test\u2019s Inc.", True), ("Joint Stock Company McTest.kz", True), ("Otherco", False)):
             fresh()
             check(any("not named anywhere" in n for n in view(symbol="AAPL", report="2026Q3")["notes"]) is not named, f"{NAMES['AAPL']} in a text that says McTest\u2019s")
+        # Multi-word foreign legal name whose common name is at the end (e.g. Petrobras) must not trigger a false warning.
+        NAMES["AAPL"] = "Petr\u00f3leo Brasileiro S.A. - McTest"
+        fresh()
+        check(not any("not named anywhere" in n for n in view(symbol="AAPL", report="2026Q3")["notes"]),
+              "trailing common name after foreign legal name matches transcript without false warning")
         del NAMES["AAPL"]
 
     # ============================================================ the AI tools read all of it

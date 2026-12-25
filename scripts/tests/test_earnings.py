@@ -1021,6 +1021,9 @@ check([(r["years_ahead"], r["end"], r["eps"], r["eps_n"], r["revenue"], r["reven
 check([(r["years_ahead"], r["end"]) for r in E.annual_estimates(raw, "2027-09-25")["rows"]] == [(1, "2028-09-30")], "a year already reported is no estimate: next year's stays next year's")
 check([r["years_ahead"] for r in E.annual_estimates(raw, "2025-09-27")["rows"]] == [2, 3], "statements a year behind: the nearest estimate is two years ahead of them, and says so")
 check(E.annual_estimates(raw, "2026-06-30")["rows"] == [] and E.annual_estimates({"eps": [yr("0y", None, 1.0)], "rev": raw["rev"]}, "2026-09-26")["rows"] == [], "another year end, or none given: not guessed")
+rev_only = E.annual_estimates({"eps": [], "rev": [{"period": "0y", "end_date": "2027-09-30", "mean": 500e9, "number_of_analysts": 12, "currency": "USD"}]}, "2026-09-26")
+check(len(rev_only["rows"]) == 1 and rev_only["rows"][0]["end"] == "2027-09-30" and rev_only["rows"][0]["revenue"] == 500e9 and rev_only["rows"][0]["eps"] is None,
+      f"revenue-only forward estimate uses rev.end_date when eps row is absent ({rev_only})")
 two = E.annual_estimates({"eps": [yr("0y", "2027-09-30", 9.4, basis="gaap"), yr("+1y", "2028-09-30", 10.6, currency="EUR")], "rev": []}, "2026-09-26")
 check([r["eps"] for r in two["rows"]] == [None, 10.6] and two["basis"] == "Non-GAAP" and two["eps_currency"] is None and two["revenue_currency"] is None, f"never two bases in one line, no currency when two are named ({two})")
 

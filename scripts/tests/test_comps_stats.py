@@ -119,4 +119,29 @@ with patch.object(C, "api", yahoo), patch.object(C, "_meta", return_value={s: {"
     CM._METRICS.clear()
     C._cache.clear()
 
+# ---- A-S2: banks never emit false "revenue/EBITDA zero or negative" blank-notes; non-banks distinguish negative EV
+neg_ev_bank = {"symbol": "C", "currency": "USD", "market_cap": 150e9, "enterprise_value": -80e9,
+               "enterprise_to_revenue": -0.934, "enterprise_to_ebitda": -4.2, "price_to_book": 0.85, "pe_ratio": 11.0}
+neg_ev_cash = {"symbol": "CASH", "currency": "USD", "market_cap": 10e9, "enterprise_value": -2e9,
+               "enterprise_to_revenue": -0.5, "enterprise_to_ebitda": -2.0, "price_to_book": 1.2, "pe_ratio": 15.0}
+neg_ebitda = {"symbol": "LOSS", "currency": "USD", "market_cap": 10e9, "enterprise_value": 12e9,
+              "enterprise_to_revenue": 2.0, "enterprise_to_ebitda": -6.0, "price_to_book": 2.5}
+M_S2 = {r["symbol"]: r for r in (neg_ev_bank, neg_ev_cash, neg_ebitda)}
+with patch.object(C, "api", side_effect=lambda base, path, **kw: [dict(M_S2[x]) for x in kw["symbol"].split(",") if x in M_S2]), \
+     patch.object(C, "_meta", side_effect=lambda syms: {x: {"name": x, "currency": "USD"} for x in syms}), \
+     patch.object(C, "_profiles", side_effect=lambda syms: {"C": {"industry": "Banks - Diversified"},
+                                                            "CASH": {"industry": "Software"},
+                                                            "LOSS": {"industry": "Software"}}), \
+     patch.object(C, "_usd_rates", return_value={"USD": 1.0}):
+    C._cache.clear(); CM._METRICS.clear()
+    bank_out = C.dispatch("comps", {"symbol": "C", "peers": "CASH,LOSS"})
+    notes = bank_out.get("notes") or []
+    check(not any("for C left blank" in n for n in notes), f"bank C must not emit false EV/sales blank note ({notes})")
+    check(any("EV/sales for CASH left blank: enterprise value zero or negative" in n for n in notes)
+          and any("EV/EBITDA for CASH left blank: enterprise value zero or negative" in n for n in notes),
+          f"non-bank negative EV distinguished from zero/negative revenue or EBITDA ({notes})")
+    check(any("EV/EBITDA for LOSS left blank: EBITDA zero or negative" in n for n in notes),
+          f"non-bank positive EV with negative EBITDA still cites EBITDA ({notes})")
+    C._cache.clear(); CM._METRICS.clear()
+
 done("test_comps_stats")

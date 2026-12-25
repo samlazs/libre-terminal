@@ -274,8 +274,8 @@ def gex(symbol="SPY", expiry="monthly", today=None, **_):
     if session:
         raise C.CompositeError(f"{session}. Live gamma exposure unavailable.", kind="unavailable")
     chain_src = CBOE if prov == "cboe" else YAHOO
-    spot = next((r.get("underlying_price") for r in raw if isinstance(r.get("underlying_price"), (int, float))), None)
-    if not C.num(spot) or spot <= 0:
+    spot = next((v for r in raw if (v := C.num(r.get("underlying_price"))) and v > 0), None)
+    if not spot:
         raise C.CompositeError(f"The {sym} chain carries no underlying price.")
     rows = _rows(raw, prov, sym)
     mode = expiry if expiry in ("monthly", "60d") else "monthly"

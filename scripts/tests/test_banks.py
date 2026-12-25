@@ -55,19 +55,20 @@ finally:
 
 # FDIC BankFind financials, 2026-09-30. Dollar fields are in thousands.
 key = dict(CERT=17534, NAME="KEYBANK NATIONAL ASSN", REPDTE="20260930", ASSET=190145733,
-           SC=45927777, SCHA=9612320, SCHF=8794480, SCAA=40245234, RBCT1J=18512524, RBCT2=2642968,
+           SCAF=36315457, SCHA=9612320, SCHF=8794480, SCAA=40245234, RBCT1J=18512524, RBCT2=2642968,
            DEPUNINS=83065378, DEPDOM=158474675, DEPFOR=0, DEP=158474675,
            LNRECONS=2919279, LNREMULT=5473818, LNRENROT=5704615, LNRENROW=3016558)
 zions = dict(CERT=2270, NAME="ZIONS BCORP N A", REPDTE="20260930", ASSET=90920537,
-             SC=17128999, SCHA=8267960, SCHF=7856157, SCAA=10256694, RBCT1J=8334531, RBCT2=1444311,
+             SCAF=8861039, SCHA=8267960, SCHF=7856157, SCAA=10256694, RBCT1J=8334531, RBCT2=1444311,
              DEPUNINS=36697600, DEPDOM=77947756, DEPFOR=None, DEP=77947756,
              LNRECONS=3429879, LNREMULT=3334837, LNRENROT=8377241, LNRENROW=8599629)
+# JPM carries $506M of RC 2.c equity securities in SC; AFS fair value (SCAF = 547,189,000) gives -4.39%, not -4.22%.
 jpm = dict(CERT=628, NAME="JPMORGAN CHASE BANK NA", REPDTE="20260930", ASSET=4174631000,
-           SC=822299000, SCHA=274604000, SCHF=248734000, SCAA=560206000, RBCT1J=296414000, RBCT2=24701000,
+           SC=822299000, SCAF=547189000, SCHA=274604000, SCHF=248734000, SCAA=560206000, RBCT1J=296414000, RBCT2=24701000,
            DEPUNINS=1436864000, DEPDOM=2285468000, DEPFOR=615848000, DEP=2901316000,
            LNRECONS=19206000, LNREMULT=109784000, LNRENROT=38940000, LNRENROW=14228000)
 expected = {"17534": (-4.42, -21.23, 52.4, 66.6), "2270": (-4.94, -16.75, 47.1, 154.8),
-            "628": (-8.73, -4.22, 62.9, 52.3)}
+            "628": (-8.73, -4.39, 62.9, 52.3)}
 metrics = ("htm_gl_t1_pct", "afs_gl_t1_pct", "uninsured_dom_pct", "noo_cre_totcap_pct")
 
 
@@ -147,10 +148,24 @@ for changes in (dict(ASSET=999999), dict(DEPUNINS=None), dict(DEPDOM=0, DEP=0)):
     check(ratios["uninsured_dom_pct"] is None and ratios["uninsured_global_pct"] is None,
           "unreported or undefined uninsured shares are blank")
 check(banks.stress_row(dict(key, ASSET=1000000, DEPUNINS=0))["uninsured_dom_pct"] == 0, "zero reported at $1bn is valid")
-for changes in (dict(RBCT1J=0, RBCT2=0), dict(SCHA=None, LNRENROT=None)):
+for changes in (dict(RBCT1J=0, RBCT2=0), dict(SCHA=None, SCAF=None, LNRENROT=None)):
     ratios = banks.stress_row(dict(key, **changes))
     check(all(ratios[k] is None for k in ("htm_gl_t1_pct", "afs_gl_t1_pct", "noo_cre_totcap_pct")),
           "zero capital and incomplete amounts cannot produce a ratio")
+# A-S1: SCAF - SCAA must never be contaminated by RC 2.c equity securities or CECL HTM ACL inside SC.
+check("SCAF" in banks.STRESS_FIELDS.split(",") and "SC" not in banks.STRESS_FIELDS.split(","),
+      "STRESS_FIELDS requests SCAF (RC 2.b AFS fair value) instead of total securities SC")
+# Hand-computed AmEx NB sign-flip case: SC - SCHA - SCAA = +38,300 (+0.20%), true SCAF - SCAA = -72,700 (-0.38%).
+amex = dict(CERT=27471, NAME="AMERICAN EXPRESS NATIONAL BANK", REPDTE="20260930", ASSET=150000000,
+            SC=11500000, SCHA=500000, SCHF=490000, SCAA=10961700, SCAF=10889000, RBCT1J=19130000, RBCT2=0)
+amex_row = banks.stress_row(amex)
+check(amex_row["afs_gl_t1_pct"] == -0.38 and amex_row["htm_gl_t1_pct"] == -0.05,
+      f"AFS uses SCAF - SCAA (-0.38%), not SC - SCHA - SCAA (+0.20%) ({amex_row['afs_gl_t1_pct']})")
+# CECL HTM ACL case where SC - SCHA < SCAF: SCAF - SCAA stays exact and independent of SCHA.
+cecl = dict(amex, CERT=7213, SC=10000000, SCHA=None, SCHF=None, SCAA=10000000, SCAF=9500000, RBCT1J=10000000)
+cecl_row = banks.stress_row(cecl)
+check(cecl_row["afs_gl_t1_pct"] == -5.0 and cecl_row["htm_gl_t1_pct"] is None,
+      "missing HTM cost blanks only HTM, leaving SCAF - SCAA exact (-5.0%)")
 stress_cols = {col["field"]: col for col in xwidgets.widgets()["x_bank_stress_board"]["data"]["table"]["columnsDefs"]}
 check(stress_cols["bank"]["renderFnParams"]["groupBy"] == {"paramName": "cert", "valueField": "cert"}
       and all(stress_cols[k]["suffix"] == "%" for k in (*metrics, "uninsured_global_pct"))

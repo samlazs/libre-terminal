@@ -231,7 +231,7 @@ def bank_quality(symbol="JPM", **_):
     return {"data": traces, "layout": lay, "sources": [FFIEC_SRC, FDIC_SRC]}
 
 
-STRESS_FIELDS = ("CERT,NAME,REPDTE,ASSET,SC,SCHA,SCHF,SCAA,RBCT1J,RBCT2,DEPUNINS,DEPDOM,DEPFOR,DEP,"
+STRESS_FIELDS = ("CERT,NAME,REPDTE,ASSET,SCAF,SCHA,SCHF,SCAA,RBCT1J,RBCT2,DEPUNINS,DEPDOM,DEPFOR,DEP,"
                  "LNRECONS,LNREMULT,LNRENROT")
 STRESS_CONVENTION = ("HTM and AFS unrealized gains or losses are separate percentages of Tier 1 capital. "
                      "Category I/II banks include AOCI in capital. Category III/IV banks can opt out. "
@@ -257,10 +257,10 @@ def stress_row(report):
 
     assets = C.num(report.get("ASSET"))
     t1, t2 = C.num(report.get("RBCT1J")), C.num(report.get("RBCT2"))
-    sc, cost, fair, afs_cost = (C.num(report.get(k)) for k in ("SC", "SCHA", "SCHF", "SCAA"))
-    # SC carries HTM at cost and AFS at fair value. SCHF - SCHA measures HTM fair value less cost.
+    afs_fair, cost, fair, afs_cost = (C.num(report.get(k)) for k in ("SCAF", "SCHA", "SCHF", "SCAA"))
+    # SCHF - SCHA measures HTM fair value less cost; SCAF - SCAA measures AFS fair value less cost.
     htm = fair - cost if None not in (fair, cost) else None
-    afs = sc - cost - afs_cost if None not in (sc, cost, afs_cost) else None
+    afs = afs_fair - afs_cost if None not in (afs_fair, afs_cost) else None
     uninsured = C.num(report.get("DEPUNINS")) if assets is not None and assets >= 1_000_000 else None
     foreign = C.num(report.get("DEPFOR"))
     worldwide = total(uninsured, foreign) if foreign is not None and foreign > 0 else None

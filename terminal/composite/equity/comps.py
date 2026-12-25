@@ -443,15 +443,23 @@ def multiple(field, raw, what=None):
     return C.banded(field, v, what) if field in C.BANDS else v
 
 
-def _ev_parts(m, ccy, fx, what=None):
+def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     """_ev_figures with every multiple through the one rule (multiple()): a figure Yahoo sent as zero, negative,
     non-finite or outside its band is blank with a note naming `what` (the symbol)."""
     out = C._ev_figures(m, ccy, fx)
-    for f, key in (("ev_ebitda", "enterprise_to_ebitda"), ("ev_sales", "enterprise_to_revenue"), ("pb", "price_to_book")):
+    ev = C.num(m.get("enterprise_value"))
+    checks = (("pb", "price_to_book"),) if bank else (("ev_ebitda", "enterprise_to_ebitda"), ("ev_sales", "enterprise_to_revenue"), ("pb", "price_to_book"))
+    for f, key in checks:
         if out[f] is not None:
             out[f] = multiple(f, out[f], what)
         elif _source_error(m.get(key)):
-            multiple(f, m.get(key), what)            # blank already: say why
+            raw = m.get(key)
+            if f in ("ev_ebitda", "ev_sales") and ev is not None and ev <= 0 and C.num(raw) is not None and raw <= 0:
+                label = MULTIPLES[f][0]
+                who = f" for {what}" if what else ""
+                C.note_blank(f"{label}{who} left blank: enterprise value zero or negative ({raw:,.4g}x)")
+            else:
+                multiple(f, raw, what)            # blank already: say why
     return out
 
 
@@ -577,8 +585,9 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         if not m:
             rows.append({"name": name, "symbol": s, "note": "no data on Yahoo Finance", "_hl": s == sym})
             continue
+        bank = is_bank((prof.get(s) or {}).get("industry"))
         ccy = q.get("currency")
-        e = C._ev_parts(m, ccy, fx, s)                    # EV rebuilt in one currency (ADRs, dollar reporters listed abroad)
+        e = C._ev_parts(m, ccy, fx, s, bank=bank)         # EV rebuilt in one currency (ADRs, dollar reporters listed abroad)
         reporting = m.get("currency")
         if not ccy or not reporting:
             e.update(ev_usd=None, ev_ebitda=None, ev_sales=None, pb=None, nd_ebitda=None,
@@ -597,7 +606,7 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
             "beta": m.get("beta"), "ret_1y": m.get("price_return_1y"), "_hl": s == sym,
             "note": e["note"],
         })
-        if is_bank((prof.get(s) or {}).get("industry")):
+        if bank:
             rows[-1].update({f: None for f in BANK_BLANK})
             rows[-1]["note"] = "; ".join(x for x in (e["note"], "bank: EV, EBITDA and gross margin " + BANK_NA) if x)
     out = {"convention": "Trailing 12-month P/E, EV/sales and EV/EBITDA. Forward P/E is consensus. Amounts in USD billions.",

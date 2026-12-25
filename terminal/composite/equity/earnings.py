@@ -1045,7 +1045,7 @@ def annual_estimates(raw, last_fy):
     rows = []
     for key in ("0y", "+1y"):
         e, r = eps.get(key) or {}, rev.get(key) or {}
-        end = _iso_date(e.get("end_date"))
+        end = _iso_date(e.get("end_date")) or _iso_date(r.get("end_date"))
         ahead = (dt.date.fromisoformat(end) - dt.date.fromisoformat(last_fy)).days if end else 0
         n = round(ahead / 365.25)
         if n < 1 or abs(ahead - n * 365.25) > YEAR_OFF:
@@ -1081,7 +1081,7 @@ def consensus(symbol="AAPL", source="yahoo", basis=None, **_):
         notes.append(f"No {_BASIS_LABEL[asked]} estimates on Yahoo for {sym}: showing {lab}.")
     for key in present:
         e, r = eps.get(key) or {}, rev.get(key) or {}
-        end = _iso_date(e.get("end_date"))
+        end = _iso_date(e.get("end_date")) or _iso_date(r.get("end_date"))
         if key == "0q" and hide_q0:
             # a quarter already reported is not a forecast: left out, flagged in the footer as stale (Yahoo has not rolled yet)
             on = f" on {stale['reported_on']}" if stale.get("reported_on") else ""

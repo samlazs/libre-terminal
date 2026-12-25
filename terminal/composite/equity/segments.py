@@ -926,6 +926,8 @@ def segment_chart(symbol="AAPL", by="segment", measure="revenue", **_):
         traces.append(t)
         results += [{"date": d["ends"][k], "fiscal_year": f"FY{k}", "segment": _label(r), "value": v, "unit": "fraction" if share else f"{d['currency']} mn"}
                     for k, v in zip(years, y) if v is not None]
+    if not traces:
+        raise C.CompositeError(f"{sym} has no usable segment {MEASURES[measure].lower()}.", kind="not_covered")
     layout = C._layout(True, barmode="relative")
     layout["xaxis"].update(type="category", categoryorder="array", categoryarray=x)
     layout["yaxis"].update(**({"tickformat": ".0%"} if share else {"title": {"text": f"{d['currency']} mn"}, "separatethousands": True}))

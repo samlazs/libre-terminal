@@ -279,7 +279,7 @@ def earnings_transcript(symbol="AAPL", report=None, source="auto", **_):
             words = [w for w in map(_plain, re.split(r"[\s.-]+", name)) if w and w not in _LEGAL]
             words = [w for w in words if len(w) > 2] or words
             heard = _plain(" ".join(w for pair in turns for w in pair))
-            if words and not any(w in heard for w in words[:2]):
+            if words and not any(w in heard for w in words[:2] + words[-1:]):
                 notes.append(f"{name} is not named anywhere in this transcript: it may be an earlier name of the company, or a call of another company filed under {sym}.")
             opening = " ".join(said for _, said in turns[:3])
             if not call["kind"] and (kind := re.search(r"(?i)\bpost[- ]earnings\b[^.]{0,20}\bcall\b|\bpress conference\b", opening)):

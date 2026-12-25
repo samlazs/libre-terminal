@@ -402,16 +402,29 @@ def _build(sym, statement, period, limit, provider):
 def _compute(sym, statement, period, source, limit):
     if source == "yfinance" or (source == "auto" and C.non_us_listing(sym)):
         return _build(sym, statement, period, limit, "yfinance")
-    try:
+    if source == "sec":
         return _build(sym, statement, period, limit, "sec")
+    try:
+        sec_got = C._collect(lambda: _build(sym, statement, period, limit, "sec"))
     except C.CompositeError as e:
-        if source == "sec":
-            raise
         kind = C.kind_of(e)
         why = (str(e).split(":")[0] if MIXED in str(e) else f"SEC EDGAR has no XBRL {NAMES[statement]} for {sym}" if kind in ("not_covered", "input")
                else f"SEC EDGAR did not answer just now ({kind.replace('_', ' ')})")
         C.note_fallback("Yahoo Finance statements", why)
-    return _build(sym, statement, period, limit, "yfinance")
+        return _build(sym, statement, period, limit, "yfinance")
+    sec_res = sec_got.value if isinstance(sec_got, C.Partial) else sec_got
+    if (C._today() - _d(sec_res["as_of"])).days <= STALE_YEAR:
+        return C._serve(sec_got)
+    try:
+        yf_got = C._collect(lambda: _build(sym, statement, period, limit, "yfinance"))
+    except C.CompositeError as e:
+        C.partial_from(e, f"Yahoo Finance {NAMES[statement]}, asked because SEC EDGAR's stops at {sec_res['as_of']}")
+        return C._serve(sec_got)
+    yf_res = yf_got.value if isinstance(yf_got, C.Partial) else yf_got
+    if yf_res["as_of"] > sec_res["as_of"]:
+        C.note_fallback("Yahoo Finance statements", f"SEC EDGAR's XBRL {NAMES[statement]} for {sym} stops at {sec_res['as_of']}")
+        return C._serve(yf_got)
+    return C._serve(sec_got)
 
 
 # ---------------------------------------------------------------- one source for all three statements (ratios.py)
@@ -539,7 +552,7 @@ def financials(symbol="AAPL", statement="income", period="annual", source="auto"
     period = "quarter" if period == "quarterly" else period
     if source == "sec":
         C.us_only(sym, "SEC EDGAR")
-    key = ("financials", 5, sym, statement, period, source, n)
+    key = ("financials", 6, sym, statement, period, source, n)
     return C.cache(key, TTL, lambda: _compute(sym, statement, period, source, n), disk=C.disk_name("fin_", repr(key)))
 
 

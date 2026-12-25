@@ -281,6 +281,24 @@ out, _ = run({"symbol": "AAPL"}, data)
 check(out["status"] == "fallback" and out["source_provider"] == "yfinance" and any("used instead" in n for n in out["notes"]),
       f"SEC without filings: Yahoo, status fallback ({out.get('status')})")
 
+# ---- SEC stale (> STALE_YEAR): auto falls back to newer Yahoo statements (e.g. PBR), explicit source="sec" keeps SEC
+stale_data = dict(DATA)
+stale_data[("income", "sec", "PBR", "annual")] = sec([
+    {"period_ending": "2024-12-31", "fiscal_period": "FY", "fiscal_year": 2024, "revenue": 90000, "net_income": 15000}
+])
+stale_data[("income", "sec", "PBR", "quarterly")] = sec([])
+stale_data[("income", "yfinance", "PBR", "annual")] = yf(SAP_INC_A)
+stale_data[("income", "yfinance", "PBR", "quarter")] = yf(SAP_INC_Q)
+CCY["PBR"] = "USD"
+with patch.object(C, "_today", return_value=F._d("2026-12-25")):
+    out_auto, _ = run({"symbol": "PBR"}, stale_data)
+    check(out_auto["status"] == "fallback" and out_auto["source_provider"] == "yfinance" and out_auto["as_of"] == "2026-09-30"
+          and any("stops at 2024-12-31" in n for n in out_auto["notes"]),
+          f"stale SEC falls back to newer Yahoo in auto mode ({out_auto.get('status')}, {out_auto.get('as_of')})")
+    out_sec, _ = run({"symbol": "PBR", "source": "sec"}, stale_data)
+    check(out_sec["source_provider"] == "sec" and out_sec["as_of"] == "2024-12-31",
+          "explicit source='sec' still serves SEC even when stale")
+
 # ---- inputs
 refused("financials", {"symbol": "SAP.DE", "source": "sec"}, "not_covered")
 for bad in ({"statement": "ratios"}, {"period": "ttm"}, {"source": "fmp"}, {"limit": 0}, {"limit": 41}):
