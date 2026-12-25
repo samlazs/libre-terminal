@@ -374,13 +374,16 @@ def _disambiguate_units(rows, budget=3.0):
     places = {}
     if dup_rids and budget > 0:
         end = time.monotonic() + min(budget, max(0.5, C.time_left(budget + 1.0) - 1.0))
-        with C.cf.ThreadPoolExecutor(max_workers=min(6, len(dup_rids))) as ex:
+        ex = C.cf.ThreadPoolExecutor(max_workers=min(6, len(dup_rids)))
+        try:
             jobs = {rid: ex.submit(_unit_place, rid) for rid in dict.fromkeys(dup_rids)}
             for rid, job in jobs.items():
                 try:
                     places[rid] = job.result(timeout=max(0.0, end - time.monotonic()))
                 except (C.cf.TimeoutError, C.CompositeError):
                     job.cancel()
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
     for r in rows:
         is_dup = counts.get(str(r.get("recipient") or "").upper(), 0) > 1
         place = places.get(r.get("recipient_id")) if is_dup else None
@@ -548,7 +551,8 @@ def spending_recipient_history(recipient_id="", **_):
         missed = 0
         if tasks:
             end = time.monotonic() + min(18.0, max(2.0, C.time_left(20.0) - 2.0))
-            with C.cf.ThreadPoolExecutor(max_workers=min(6, len(tasks))) as ex:
+            ex = C.cf.ThreadPoolExecutor(max_workers=min(6, len(tasks)))
+            try:
                 jobs = [(kind, ex.submit(years, kind, u)) for kind, u in tasks]
                 for kind, job in jobs:
                     try:
@@ -556,6 +560,8 @@ def spending_recipient_history(recipient_id="", **_):
                     except (C.cf.TimeoutError, C.CompositeError):
                         job.cancel()
                         missed += 1
+            finally:
+                ex.shutdown(wait=False, cancel_futures=True)
         if missed:
             C.note_partial([f"history of {missed} unit{'s' if missed > 1 else ''}"])
         got = {kind: {y: sum(e.get(y) or 0 for e in each[kind]) for y in {y for e in each[kind] for y in e}} for kind in KINDS}

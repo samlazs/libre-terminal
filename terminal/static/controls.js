@@ -16,7 +16,8 @@
   T.closePop = function (node) {
     if (node) {
       var idx = popStack.findIndex(function (p) { return p.node === node; });
-      if (idx >= 0) return closeFrom(idx);
+      if (idx >= 0) closeFrom(idx);
+      return;
     }
     closeFrom(0);
   };
@@ -37,7 +38,8 @@
     closeFrom(popStack.length - 1);
     if (inside && from && from.isConnected) from.focus();                       // back to the button that opened it
     if (esc) esc();
-    e.stopPropagation();
+    e.preventDefault();
+    e.stopImmediatePropagation();
   }, true);
   window.addEventListener("resize", function () { T.closePop(); });
   // a popover is placed once under its anchor: it closes only when the page or an ancestor of its anchor scrolls,
@@ -254,7 +256,7 @@
       if (onClose) onClose();
     }
     function key(e) {
-      if (e.key !== "Escape" || openPop || e.defaultPrevented || modals[modals.length - 1] !== bg) return;
+      if (e.key !== "Escape" || popStack.length || e.defaultPrevented || modals[modals.length - 1] !== bg) return;
       if (e.target && e.target.closest && e.target.closest("[data-own-esc]")) return;     // a field that cancels itself on Escape
       e.stopPropagation(); e.preventDefault(); close();
     }

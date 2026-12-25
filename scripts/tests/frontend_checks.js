@@ -4408,7 +4408,24 @@ window.__fcPromise = (async function (T) {
       ok(!!srcBtn, "news: Source dropdown button present in Filter popover");
       srcBtn.click();
       ok(document.querySelector(".news-form") === nf && document.querySelectorAll("#pop-root .pop").length === 2, "news: opening Source dropdown keeps parent Filter popover open");
+      T.closePop(document.createElement("div"));
+      ok(document.querySelectorAll("#pop-root .pop").length === 2, "controls: T.closePop(unknownNode) leaves unrelated popovers open");
       T.closePop();
+
+      // Modal Escape with and without a popover inside it (no openPop ReferenceError; Escape closes popover first, then modal)
+      var modalClosed = 0;
+      var m1 = T.modal(T.el("div", { class: "modal-box" }, "Standalone"), function () { modalClosed++; });
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      ok(modalClosed === 1 && !m1.el.isConnected, "controls: Escape closes a standalone T.modal cleanly");
+      var m2Closed = 0;
+      var m2Btn = T.el("button", { type: "button" }, "Open");
+      var m2 = T.modal(T.el("div", { class: "modal-box" }, m2Btn), function () { m2Closed++; });
+      var popBox = T.el("div", {}, "Menu");
+      T.popover(m2Btn, popBox);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      ok(m2Closed === 0 && m2.el.isConnected && document.querySelectorAll("#pop-root .pop").length === 0, "controls: Escape inside a modal with a popover closes only the popover");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      ok(m2Closed === 1 && !m2.el.isConnected, "controls: a second Escape then closes the modal");
 
       delete item.news;
       T.jumpTo = jump; localStorage.removeItem("terminal.news.seen");

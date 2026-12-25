@@ -192,7 +192,7 @@ def guard_output():
 
 def _transient_accept_error(exc: BaseException) -> bool:
     """Client vanished before AcceptEx completed (Windows IOCP): never a reason to close the listening socket."""
-    return isinstance(exc, (ConnectionAbortedError, ConnectionResetError)) or getattr(exc, "winerror", None) in (64, 1236, 10053, 10054)
+    return isinstance(exc, (ConnectionAbortedError, ConnectionResetError)) or getattr(exc, "winerror", None) in (64, 1236, 10053, 10054, 10057)
 
 
 def guard_proactor_accept():

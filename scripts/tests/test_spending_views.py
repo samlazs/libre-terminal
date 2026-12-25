@@ -278,6 +278,20 @@ _no_uei_routes = {**ROUTES, r"usaspending\.gov/api/v2/recipient/": lambda u: {"n
 _aw_no_uei = run("spending_award_choices", routes=_no_uei_routes, recipient_id=A, award_id=AWARD[A])["results"]
 check([r["value"] for r in _aw_no_uei] == [AWARD[A]], f"spending_award_choices survives missing UEI and keeps open award ({_aw_no_uei})")
 check(S._ceilings_pool is not S._listed_pool, "ceilings and listed lookups use separate pools")
+# _disambiguate_units returns promptly when a slow _unit_place exceeds budget (does not block on shutdown(wait=True))
+import threading as _th, time as _tm  # noqa: E401, E402
+_slow_ev = _th.Event()
+_orig_up = S._unit_place
+S._unit_place = lambda rid: (_slow_ev.wait(3.0), None)[1]
+try:
+    _t0 = _tm.monotonic()
+    _slow_rows = [{"recipient": "ACME YARD", "recipient_id": A, "uei": "U1"}, {"recipient": "ACME YARD", "recipient_id": B, "uei": "U2"}]
+    S._disambiguate_units(_slow_rows, budget=0.15)
+    _dt = _tm.monotonic() - _t0
+    check(_dt < 0.8 and [r["unit"] for r in _slow_rows] == ["U1", "U2"], f"_disambiguate_units returns promptly on timeout ({_dt:.2f}s, {_slow_rows})")
+finally:
+    _slow_ev.set()
+    S._unit_place = _orig_up
 
 # ---------------------------------------------------------------- the date of each answer: the day USAspending last took in records; an award's own last change
 STALE = {r"usaspending\.gov/api/v2/awards/last_updated": {"last_updated": "12/19/2026"}, **{k: v for k, v in ROUTES.items() if "last_updated" not in k}}

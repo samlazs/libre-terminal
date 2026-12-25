@@ -65,7 +65,9 @@ NOBODY = ["Trump says tariffs stay", "On Wednesday, stocks climb", "Nasdaq slips
           "Washington (DC) budget impasse deepens",
           "Intellectual property (IP) rules tighten",
           "Human resources (HR) software slows",
+          "Trade talks with United States (USA) resume",
           ""]
+check("USA" in N.PAREN_SKIP, "USA excluded from bare parenthesized ticker matching")
 for title in NOBODY:
     check(N.named(title) == [], f"{title!r} names nobody, got {N.named(title)}")
 

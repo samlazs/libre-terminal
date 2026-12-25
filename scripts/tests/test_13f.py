@@ -376,7 +376,7 @@ def test_holders():
         "rows": [
             {"holder": "UBS AM, a distinct business unit of UBS ASSET MANAGEMENT AMERICAS LLC", "cik": "10", "shares": 5_000_000, "shares_prev": 1_000_000, "change": 4_000_000, "change_pct": 4.0, "status": "Added"},
             {"holder": "ARROWSTREET CAPITAL, LIMITED PARTNERSHIP", "cik": "11", "shares": 2_000_000, "shares_prev": 14_000_000, "change": -12_000_000, "change_pct": -0.857, "status": "Trimmed"},
-            {"holder": "CALIFORNIA PUBLIC EMPLOYEES RETIREMENT SYSTEM", "cik": "12", "shares": 8_000_000, "shares_prev": 13_000_000, "change": -5_000_000, "change_pct": -0.385, "status": "Trimmed"},
+            {"holder": "SUSQUEHANNA INTERNATIONAL GROUP, LLP", "cik": "12", "shares": 8_000_000, "shares_prev": 13_000_000, "change": -5_000_000, "change_pct": -0.385, "status": "Trimmed"},
         ],
         "period": "2026-09-30", "prev": "2026-06-30", "split": False, "outstanding": 1e9, "outstanding_now": 1e9, "outstanding_day": "2026-09-30", "shares": 15e6, "shares_prev": 28e6, "change": -0.46, "gone": [],
     }
@@ -385,7 +385,7 @@ def test_holders():
     finally:
         H.sides = old_sides
     check(list(m2["data"][0]["x"]) == [4.0, -12.0, -5.0], f"buyers descending, then sellers descending ({m2['data'][0]['x']})")
-    check(list(m2["data"][0]["y"])[0] == "UBS AM" and list(m2["data"][0]["y"])[1] == "Arrowstreet Capital" and all(len(y) <= 25 for y in m2["data"][0]["y"]), f"concise clean y labels ({m2['data'][0]['y']})")
+    check(list(m2["data"][0]["y"]) == ["UBS AM", "Arrowstreet Capital", "Susquehanna…"] and all(len(y) <= 25 for y in m2["data"][0]["y"]), f"concise clean y labels without mid-word clip ({m2['data'][0]['y']})")
     check(m2["layout"]["xaxis"]["title"]["text"] == "Share change (mn), Q2–Q3 2026", f"compact quarter x-axis title ({m2['layout']['xaxis']['title']})")
     pale = next(t for t in was["data"] if "no report now" in t["name"])
     check(was["notes"][0].startswith("The grey part of the latest bar is not a sale. Manager 6") and pale["y"][:-1] == [None] * (len(pale["y"]) - 1) and pale["y"][-1] > 0 and was["layout"]["barmode"] == "stack",

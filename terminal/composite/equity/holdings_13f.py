@@ -1082,8 +1082,8 @@ def holder_moves(symbol="AAPL", **_):
         name = re.sub(r"(?i)[,.]?\s+(limited partnership|l\.?l\.?c|inc|l\.?p|l\.?l\.?p|ltd|corp|co|plc)\.?(?=$|\s|/)", "", name).strip(" ,./&")
         if len(name) <= 24:
             return name
-        cut = name[:24].rsplit(" ", 1)[0]
-        return (cut if len(cut) >= 12 else name[:23]).rstrip(" ,./&-") + "…"
+        cut = name[:24].rsplit(" ", 1)[0] if " " in name[:24] else ""
+        return (cut if len(cut) >= 6 else name[:23]).rstrip(" ,./&-") + "…"
     unit, by = ("mn", 1e6) if max(abs(r["change"]) for r in rows) >= 1e6 else ("thousand", 1e3)
     seen = Counter(short(r["holder"]) for r in rows)
     label = [short(r["holder"]) + (f" ({int(r['cik'])})" if seen[short(r["holder"])] > 1 else "") for r in rows]
