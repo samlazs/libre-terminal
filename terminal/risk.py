@@ -693,7 +693,7 @@ def factor_history(symbol="QQQ", window="36M", region="auto", range="10Y", **_):
     now = _figures(last)
     traces = [line(f"{name} {now[k]:+.2f}", [None if f is None else round(f["coef"][i + 1], 3) for f in fits], colors[i], "y", "+.2f", name, 2.2 if i == 0 else 1.6)
               for i, (k, name) in enumerate(FACTORS.items())]
-    traces.append(line(f"Alpha {now['alpha']:+.1f}% a year", [None if f is None else round(f["coef"][0] * 12, 2) for f in fits], C.INK["text2"], "y2", "+.1f", "Alpha, % a year"))
+    traces.append(line(f"Alpha {now['alpha']:+.1f}%/yr", [None if f is None else round(f["coef"][0] * 12, 2) for f in fits], C.INK["text2"], "y2", "+.1f", "Alpha (%/yr)"))
     traces.append(line("R²" + ("" if now["r2"] is None else f" {now['r2']:.2f}"), [None if f is None or f["r2"] is None else round(f["r2"], 3) for f in fits],
                        C.INK["muted"], "y3", ".2f", "R²"))
     lay = C._layout(True)
@@ -703,7 +703,7 @@ def factor_history(symbol="QQQ", window="36M", region="auto", range="10Y", **_):
     lay["yaxis2"] = dict(base, domain=[0.2, 0.36], title=title("Alpha"), ticksuffix="%", nticks=4)
     lay["yaxis3"] = dict(base, domain=[0, 0.14], title=title("R²"), range=[0, 1.02], nticks=3)
     lay["xaxis"].update(anchor="y3")
-    note = f"{sym} · {REGIONS[reg]} factors · windows of {n} months · to {day:%B %Y}"
+    note = f"{sym} · {REGIONS[reg]} factors · {n}M rolling · through {day:%b %Y}"
     lay["annotations"] = [dict(C._note(note), y=0.415, yanchor="top")]
     notes = [_lag_note(end)]
     if currency[sym] != "USD":

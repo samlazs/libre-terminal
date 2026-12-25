@@ -64,7 +64,7 @@ check(net["y"] == [31.354, 30.756, None, None, None, None, None, -0.042, -25.556
 check(gross["y"][-1] == 25.575 and refunds["y"][-1] == -5.672 and gross["type"] == refunds["type"] == "bar" and out["layout"]["barmode"] == "relative", "refunds are drawn below zero")
 check([t["name"] for t in out["data"]] == ["Gross receipts  $25.6 bn", "Refunds  $5.7 bn", "Net receipts  $19.9 bn"], f"{[t['name'] for t in out['data']]}")
 # 39.120452732 / 62.109453102 - 1 = -37.01%; 51.526131822 / 64.823500656 - 1 = -20.51%
-check(out["layout"]["annotations"][0]["text"] == "Nov 2026: net $19.9 bn = gross $25.6 bn − refunds $5.7 bn<br>FY2027 to date (2 months): net $39.1 bn, a year earlier $62.1 bn (−37.0%)",
+check(out["layout"]["annotations"][0]["text"] == "Nov 2026: net $19.9 bn = gross $25.6 bn − refunds $5.7 bn<br>FY2027 YTD (2M): net $39.1 bn vs. $62.1 bn prior year (−37.0%)",
       out["layout"]["annotations"][0]["text"])
 check(out["summary"] == {"month": "2026-11", "gross_bn": 25.575, "refunds_bn": 5.672, "net_bn": 19.903, "fytd_gross_bn": 51.526, "fytd_refunds_bn": 12.406, "fytd_net_bn": 39.12,
                          "prior_fytd_net_bn": 62.109, "fytd_net_yoy": -37.0, "fytd_gross_yoy": -20.5}, f"{out['summary']}")
@@ -91,7 +91,7 @@ check(out["controls"]["ranges"] == [] and out["layout"]["annotations"][0]["text"
 early = {k: v for k, v in DATA.items() if k <= "2026-10-31"}
 out, _, _ = ask({"view": "fytd"}, statement(early))
 check_as_of("customs_duties", out, "2026-10-31", "the statement a month earlier")
-check(out["layout"]["annotations"][0]["text"].endswith("FY2027 to date (1 month): net $19.2 bn, a year earlier $31.4 bn (−38.7%)"), out["layout"]["annotations"][0]["text"])      # 19.217 / 31.354 - 1
+check(out["layout"]["annotations"][0]["text"].endswith("FY2027 YTD (1M): net $19.2 bn vs. $31.4 bn prior year (−38.7%)"), out["layout"]["annotations"][0]["text"])      # 19.217 / 31.354 - 1
 
 # ---- arithmetic
 check([customs._fiscal(d) for d in ("2026-09-30", "2026-10-31", "2026-12-31", "2027-01-31")] == [(2026, 12), (2027, 1), (2027, 3), (2027, 4)], "the fiscal year turns on 1 October")

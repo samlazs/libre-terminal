@@ -536,7 +536,7 @@ CRYPTO_DEF = {
             "bitcoin"),
     "eth": ("Ether", ["Ethereum", "Ether"], ["ETH"], [], [("crypto", ["crypto", "cryptocurrency", "stablecoin", "digital assets"], False)], "ethereum"),
 }
-SUBJECT_OPTIONS = ([{"label": "The market (most important)", "value": "market"}, {"label": "Dashboard symbol", "value": "symbol"},
+SUBJECT_OPTIONS = ([{"label": "Markets (Top)", "value": "market"}, {"label": "Dashboard symbol", "value": "symbol"},
                     {"label": "Dashboard country", "value": "country"}]
                    + [{"label": v["name"], "value": k} for k, v in TOPIC_DEF.items()]
                    + [{"label": v[0], "value": k} for k, v in COMMODITY_DEF.items()]

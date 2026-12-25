@@ -383,7 +383,7 @@ def curve_rv_history(country="united_states", measure="fly_2s5s10s", range=DEFAU
         traces[1].pop("fill")                   # a broken band would be filled across the hole
     lay = C._layout(True)
     lay["yaxis"].update(domain=[0.34, 1], ticksuffix=" bp", zeroline=True, zerolinecolor=C.INK["muted"])
-    lay["yaxis2"] = dict(C._layout(True)["yaxis"], domain=[0, 0.26], zeroline=True, zerolinecolor=C.INK["muted"], title={"text": "z-score", "font": {"size": 10}})
+    lay["yaxis2"] = dict(C._layout(True)["yaxis"], domain=[0, 0.26], zeroline=True, zerolinecolor=C.INK["muted"], title={"text": "Z-score", "font": {"size": 10}})
     lay["xaxis"].update(anchor="y2")
     lay["shapes"] = [{"type": "line", "xref": "paper", "yref": "y2", "x0": 0, "x1": 1, "y0": k, "y1": k, "line": {"color": C.INK["muted"], "width": 0.8, "dash": "dot"}} for k in (-2, 2)]
     lay["annotations"] = [dict(C._note(f"{name} · {curve.basis.label.lower()} · {day}"), y=0.34)]

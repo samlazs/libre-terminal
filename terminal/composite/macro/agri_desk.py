@@ -56,7 +56,7 @@ COUNTRIES = frozenset(KEYS) - {"World", "World without China"}
 FAO_URL = "https://www.fao.org/media/docs/worldfoodsituationlibraries/wfs-library/food_price_indices_data.csv?download=true"
 FAO_COLUMNS = {"Food Price Index": "food", "Cereals": "cereals", "Oils": "oils", "Meat": "meat", "Dairy": "dairy", "Sugar": "sugar"}
 FAO_NAMES = {"food": "All food", "cereals": "Cereals", "oils": "Vegetable oils", "meat": "Meat", "dairy": "Dairy", "sugar": "Sugar"}
-FAO_VIEWS = {"level": "Index", "yoy": "Change over a year"}
+FAO_VIEWS = {"level": "Index", "yoy": "YoY %"}
 FAO_SOURCE = C.src("FAO", "Food Price Index and its five commodity groups, monthly, nominal, 2014-2016 = 100", "https://www.fao.org/worldfoodsituation/foodpricesindex/en/")
 
 
@@ -267,11 +267,11 @@ def food_price_index(view="level", range="10Y", **_):
     now, peak = rows[last]["food"], max((m for m in rows if rows[m]["food"] is not None), key=lambda m: rows[m]["food"])
     mom, yoy = _change(rows, last, "food", 1), _change(rows, last, "food", 12)
     said = lambda v: "n/a" if v is None else f"{v:+.1f}%".replace("-", "\u2212")  # noqa: E731
-    top = "its highest on record" if peak == last else f"{said((now / rows[peak]['food'] - 1) * 100)} from its peak ({rows[peak]['food']:.1f}, {_month(peak)})"
+    top = "record high" if peak == last else f"{said((now / rows[peak]['food'] - 1) * 100)} vs. peak ({rows[peak]['food']:.1f}, {_month(peak)})"
     layout = C._layout(True)
     layout["xaxis"].update(type="date", hoverformat="%b %Y")
-    layout["yaxis"].update(title={"text": "2014-2016 = 100" if view == "level" else "Change over a year"}, ticksuffix="" if view == "level" else "%")
-    layout["annotations"] = [C._note(f"{_month(last)}: {now:.1f}, {said(mom)} on the month, {said(yoy)} on the year, {top}")]
+    layout["yaxis"].update(title={"text": "2014-2016 = 100" if view == "level" else "YoY change"}, ticksuffix="" if view == "level" else "%")
+    layout["annotations"] = [C._note(f"{_month(last)}: {now:.1f} ({said(mom)} MoM, {said(yoy)} YoY · {top})")]
     table = [{"month": m, **rows.get(m, dict.fromkeys(FAO_NAMES)), "food_mom": _change(rows, m, "food", 1), "food_yoy": _change(rows, m, "food", 12)} for m in reversed(months)]
     end_day = dt.date.fromisoformat(_before(last, -1) + "-01") - dt.timedelta(days=1)
     return {"data": traces, "layout": layout, "summary": table[0], "results": table, "as_of": end_day.isoformat(), "sources": [FAO_SOURCE],

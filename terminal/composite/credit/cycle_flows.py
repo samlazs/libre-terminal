@@ -114,7 +114,7 @@ def credit_cycle(view="spread", range="MAX", shade="rec", **_):
     else:
         traces = [line("Recession probability", 3, C.PALETTE[0], "%")]
         lay["yaxis"].update(ticksuffix="%", rangemode="tozero")
-        text = f"{month}  {last[3]:.0f}% chance of a recession starting within 12 months" if last[3] is not None else month
+        text = f"{month} · 12M recession probability: {last[3]:.0f}%" if last[3] is not None else month
     lay["annotations"] = [C._note(text)]
     sources = [EBP_SRC]
     if str(shade or "").lower() == "rec":
@@ -189,7 +189,7 @@ def dealer_transactions(group="credit", range="3Y", today=None, **_):
     as_of = max(max(pts) for _, pts in got)
     lay = C._layout(True)
     lay["yaxis"].update(tickprefix="$", ticksuffix=" bn", tickformat=",~f", rangemode="tozero",
-                        title={"text": "traded during the week, USD bn", "font": {"size": 10}})
+                        title={"text": "Weekly volume", "font": {"size": 10}})
     lay["shapes"] = [{"type": "line", "xref": "x", "yref": "paper", "x0": b, "x1": b, "y0": 0, "y1": 1,
                       "line": {"color": C.INK["muted"], "width": 1, "dash": "dot"}} for b in dealers.SERIES_BREAKS if weeks[0] < b]
     lay["annotations"] = [C._note(f"NY Fed primary dealers, week ended {as_of}" + (" · dotted: reporting-form change" if lay["shapes"] else ""))]

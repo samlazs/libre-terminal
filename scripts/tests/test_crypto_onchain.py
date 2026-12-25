@@ -120,12 +120,12 @@ by = {(r["coin"], r["measure"]): r for r in out["results"]}
 check(len(asked) == 2 and len(by) == 13 and ("ETH", "Hash rate") not in by and out["status"] == "ok", "seven measures of bitcoin, six of ether: its hash rate ended in 2022, no gap")
 m = by["BTC", "MVRV ratio"]
 check(m["latest"] == 0.91 and m["avg_7d"] == 0.99 and m["avg_1y"] == 1.0 and m["rank_1y"] == 0.3 and m["date"] == "2026-12-21", f"(0.9051 + 6) / 7; the lowest of 365 days: 1 / 365 ({m})")
-f = by["BTC", "Net flow to exchanges"]
+f = by["BTC", "Net exchange flow"]
 check(f["latest"] == 1 and f["avg_7d"] == -600 and f["avg_30d"] == -677 and f["rank_1y"] == 100, f"1165.2 - 1164.4 = 0.8; (0.8 - 6 x 700) / 7; (0.8 - 29 x 700) / 30 ({f})")
 h, a = by["BTC", "Hash rate"], by["BTC", "Active addresses"]
 check(h["latest"] == 790 and h["avg_7d"] == 970 and h["unit"] == "EH/s", "789,985,162 TH/s = 790 EH/s; (790 + 6,000) / 7")
 check(a["latest"] == 604 and a["avg_7d"] == 689 and a["unit"] == "thousand", "(603.942 + 6 x 700 + 21) / 7 = 689.3")
-e = by["ETH", "Net flow to exchanges"]
+e = by["ETH", "Net exchange flow"]
 check(e["latest"] == -6 and e["date"] == "2026-12-20" and by["ETH", "New coins issued"]["latest"] == 4.5, "each row carries its own day")
 short = {**COIN, "eth": rows("eth", 20, CapMVRVCur=0.79, FlowInExUSD=3e8, FlowOutExUSD=3e8, AdrActCnt=788000, HashRate=None, IssTotUSD=4.5e6)}
 r = next(r for r in ask("onchain_metrics", short)[0]["results"] if r["coin"] == "ETH")
@@ -133,7 +133,7 @@ check(r["avg_7d"] == 0.79 and r["avg_30d"] is None and r["avg_1y"] is None and r
 gone = {**COIN, "btc": [{k: v for k, v in x.items() if k != "FlowOutExUSD"} for x in COIN["btc"]]}
 out, _ = ask("onchain_metrics", gone)
 got = {r["measure"] for r in out["results"] if r["coin"] == "BTC"}
-check(told(out, "CoinMetrics BTC FlowOutExUSD") and "Sent to exchanges" in got and "Net flow to exchanges" not in got and ask.saved == ["coinmetrics_eth.json"], "half of a flow is no net flow, and nothing incomplete is saved")
+check(told(out, "CoinMetrics BTC FlowOutExUSD") and "Exchange inflows" in got and "Net exchange flow" not in got and ask.saved == ["coinmetrics_eth.json"], "half of a flow is no net flow, and nothing incomplete is saved")
 check(told(ask("onchain_metrics", {**COIN, "eth": GONE})[0], "CoinMetrics ETH"), "one coin missing is said")
 out, _ = ask("onchain_metrics", {**COIN, "btc": DOWN})
 check_as_of("onchain_metrics", out, "2026-12-20", "ether alone")

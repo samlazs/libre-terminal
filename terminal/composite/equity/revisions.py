@@ -221,7 +221,7 @@ def consensus_revisions(symbol="AAPL", period="0y", basis=None, **_):
     traces.append({"type": "scatter", "mode": "lines+markers", "name": f"Mean  {last[MEAN]:,.2f} {ccy}{dated}", "x": x, "y": mean, "text": hover, "connectgaps": False, "line": {"color": colour, "width": 1.8},
                    "marker": {"size": 7, "color": colour, "symbol": ["circle-open" if len(seen[d]) == 6 else "circle" for d in x]}, "hovertemplate": "%{text}<extra>Mean</extra>"})
     lay = C._layout(True)
-    lay["yaxis"].update(title={"text": f"EPS, {ccy}", "font": {"size": 10}}, tickformat=",.2f")
+    lay["yaxis"].update(title={"text": f"EPS ({ccy})", "font": {"size": 10}}, tickformat=",.2f")
     lay["xaxis"].update(type="date")
     lay["shapes"] = [{"type": "line", "xref": "x", "yref": "paper", "x0": d, "x1": d, "y0": 0, "y1": 1, "line": {"color": C.INK["muted"], "width": 1, "dash": "dot"}} for d, _ in shown]
     lay["annotations"] = [dict(C._note(f"{_times(f)} split"), x=d, xref="x", y=1, yanchor="top", xanchor="left") for d, f in shown] + \

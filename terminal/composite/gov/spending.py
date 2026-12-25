@@ -33,7 +33,7 @@ API = "https://api.usaspending.gov/api/v2/"
 SITE = "https://www.usaspending.gov"
 SRC = C.src("USAspending", "federal contracts and grants, U.S. Treasury", f"{SITE}/search")
 KINDS = {"contracts": ("A", "B", "C", "D"), "grants": ("02", "03", "04", "05")}
-NEW_KINDS = {"new": "New contracts", "added": "Money added to contracts", "grants": "New grants"}
+NEW_KINDS = {"new": "New contracts", "added": "Contract modifications", "grants": "New grants"}
 KIND_OPTIONS = {"contracts": "Contracts", "grants": "Grants"}
 DAY_OPTIONS = {"7": "7 days", "30": "30 days", "120": "120 days"}
 BY = {"agency": "Agency", "industry": "Industry"}
@@ -513,7 +513,7 @@ def spending_recipient(recipient_id="", **_):
     if ok["grants"]:
         lines.append(f"| Grants, fiscal {end.year} | {money(ok['grants'])} |")
     md.append("| Obligated | |\n|---|---|\n" + "\n".join(lines))
-    for title, rows in ((f"Who it works for (contracts, fiscal {end.year})", ok["agencies"]), ("What it is paid for", ok["work"])):
+    for title, rows in ((f"Top Awarding Agencies (FY{end.year})", ok["agencies"]), ("Top Industries", ok["work"])):
         top = [r for r in rows or [] if (C.num(r.get("amount")) or 0) > 0]
         if top:
             md.append(f"### {title}\n\n" + "\n".join(f"- {_esc(r['name'])}: {money(C.num(r['amount']))}" for r in top))
@@ -579,7 +579,7 @@ def spending_recipient_history(recipient_id="", **_):
         raise C.CompositeError("No contract or grant is recorded for this recipient since 2012.", kind="not_covered")
     lay = C._layout(len(traces) > 1, barmode="group")
     lay["xaxis"]["type"] = "category"
-    lay["yaxis"].update(title={"text": "Obligated, $ billion"}, tickprefix="$", ticksuffix="bn")
+    lay["yaxis"].update(title={"text": "Obligated"}, tickprefix="$", ticksuffix="bn")
     return {"data": traces, "layout": lay, "sources": [SRC], "currency": "USD", "as_of": updated(), "convention": said, "notes": defense_note(_today())}
 
 
@@ -626,9 +626,9 @@ def spending_award(award_id="", **_):
         used, most = C.num(a.get("base_exercised_options")), C.num(a.get("base_and_all_options"))
         used, most = (v if v and v >= (C.num(a.get("total_obligation")) or 0) else None for v in (used, most))       # below what is obligated: a record not kept up
         if used:
-            lines.append(f"| Value with the options taken up | {money(used)} |")
+            lines.append(f"| Exercised options | {money(used)} |")
         if most:
-            lines.append(f"| Ceiling, if every option is used | {money(most)} |")
+            lines.append(f"| Contract ceiling | {money(most)} |")
     elif C.num(a.get("total_funding")):
         lines.append(f"| With the recipient's own share | {money(C.num(a.get('total_funding')))} |")
     md.append("| Amount | |\n|---|---|\n" + "\n".join(lines))
@@ -639,17 +639,17 @@ def spending_award(award_id="", **_):
              f"could run to {fmt_day(str(when['potential_end_date'])[:10])}" if when.get("potential_end_date") and str(when["potential_end_date"])[:10] > str(when.get("end_date") or "") else ""]
     if any(dates):
         said = ", ".join(d for d in dates if d)
-        md.append(f"**When:** {said[0].upper() + said[1:]}.")
+        md.append(f"**Period:** {said[0].upper() + said[1:]}.")
     if contract:
         how = [str(data.get("extent_competed_description") or "").capitalize(), _people(data["number_of_offers_received"]) if data.get("number_of_offers_received") else "",
                str(data.get("type_of_contract_pricing_description") or "").lower()]
         if any(how):
-            md.append("**How it was given:** " + ", ".join(_esc(h) for h in how if h) + ".")
+            md.append("**Award terms:** " + ", ".join(_esc(h) for h in how if h) + ".")
         if data.get("naics_description"):
             md.append(f"**Industry:** {_esc(str(data['naics_description']).capitalize())}")
     owner_name = tidy(who.get("parent_recipient_name"))
     if owner_name and L.legal_name(owner_name) != L.legal_name(who.get("recipient_name")):
-        md.append(f"**Owner named on the record:** {_esc(owner_name)}")
+        md.append(f"**Parent entity:** {_esc(owner_name)}")
     md.append(f"[Award {_esc(a.get('piid') or a.get('fain') or a.get('uri') or '')} on USAspending]({SITE}/award/{urllib.parse.quote(aid, safe='')})")
     changed = str(when.get("last_modified_date") or a.get("date_signed") or "")[:10]
     return {"content": "\n\n".join(md), "award_id": aid, "sources": [SRC], "currency": "USD", "as_of": changed or updated()}

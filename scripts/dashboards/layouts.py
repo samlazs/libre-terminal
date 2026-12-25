@@ -166,7 +166,7 @@ DASHBOARDS = [
         ], rows=[[X("chokepoint_monitor", 24, 16), M("policy_uncertainty", 16, 16, since="2019")],
                  [X("ofr_fsi", 40, 16)]]),
         # earnings and IPO calendars are one click away in Calendars & Events (layout review 1.1)
-        T("News & Calendar", rows=[[NEWS(27, 22, subject="market", mode="monitor", title="Market monitor (newest first)", groups=[]), W("x:econ_calendar", 13, 22, title="Economic calendar", **ECON_CAL)]]),
+        T("News & Calendar", rows=[[NEWS(27, 22, subject="market", mode="monitor", title="Market Monitor", groups=[]), W("x:econ_calendar", 13, 22, title="Economic calendar", **ECON_CAL)]]),
     ], groups=[dict(SYMBOL, value="^GSPC")]),
 
     # layout review 1.1: a "what's coming" view for every user, not only equities (id kept: saved state is keyed by it)
@@ -206,7 +206,7 @@ DASHBOARDS = [
                  "equity/fundamental/historical_attributes", "equity/fundamental/latest_attributes", "equity/fundamental/search_attributes",
                  "equity/fundamental/esg_score"]),
         T("Segments", rows=[
-            [X("segments", 22, 32, title="Segments: revenue, share, profit and margin (SEC)"), X("segment_chart", 18, 32)],      # the figures and their picture
+            [X("segments", 22, 32, title="Segments (SEC)"), X("segment_chart", 18, 32)],      # the figures and their picture
         ], auto=["equity/fundamental/revenue_per_segment", "equity/fundamental/revenue_per_geography"]),
         # every ratio over time first; then where the multiple sits in its own history beside the market cap; what drives the
         # returns and what the company does with its cash, five years each at full width; the sources' own tables in one library
@@ -216,7 +216,7 @@ DASHBOARDS = [
              W("equity/historical_market_cap", 16, 18, title="Market cap history", plot={"x": "date", "ys": ["market_cap"], "split": "", "type": "line"})],
             [X("roic_dupont", 40, 10)],
             [X("capital_alloc", 40, 10, title="Capital allocation and dilution")],
-            [LIB("Detailed growth & provider ratios", ["equity/fundamental/income_growth", "equity/fundamental/balance_growth", "equity/fundamental/cash_growth",
+            [LIB("Growth & Provider Ratios", ["equity/fundamental/income_growth", "equity/fundamental/balance_growth", "equity/fundamental/cash_growth",
                                                        "equity/fundamental/ratios", "equity/fundamental/trailing_dividend_yield", "equity/price/performance"], w=40, h=12)],
         ]),
         # EE / ANR, earnings day first: the report against the consensus (with the reaction and the next quarter the company
@@ -229,7 +229,7 @@ DASHBOARDS = [
             [W("equity/estimates/price_target", 23, 16, title="Analyst actions", **ANALYST_ACTIONS), X("consensus_revisions", 17, 16)],
             [X("consensus", 23, 14, source="nasdaq", title="Extended EPS consensus (4FY / 5Q)",
                cols=["period", "eps", "eps_low", "eps_high", "eps_n", "eps_growth", "up_30d", "down_30d", "note"]),
-             W("yfinance/estimates/eps_revisions", 17, 14, title="Analysts raising vs cutting EPS (7 and 30 days)")],
+             W("yfinance/estimates/eps_revisions", 17, 14, title="EPS Revision Breadth (7D / 30D)")],
             [LIB("More estimates", ["rest:yfinance/estimates/*", "rest:equity/estimates/*", "equity/fundamental/historical_eps", "equity/fundamental/transcript"], w=40, h=12)]]),
         # four answers first, then holders and insiders as a table beside a chart: that is the first screen. Below, in the same order: more on
         # the holders, stakes over 5%, every insider trade (the sales announced on Form 144 are a choice of that card), who runs the company
@@ -238,11 +238,11 @@ DASHBOARDS = [
             [X("ownership", 40, 13)],
             [X("top_holders", 24, 19), X("holder_moves", 16, 19, mk=["us"])],
             [X("insider_people", 24, 17, mk=["us"]), X("insider_flow", 16, 17, mk=["us"])],
-            [X("holders_13f", 20, 14, mk=["us"]), W("yfinance/ownership/mutual_fund", 20, 14, title="Largest funds holding it", sort="percent_held:desc")],
-            [X("schedule_13d", 40, 9, title="Large holders: 13D (active) and 13G (passive)", mk=["us"])],
+            [X("holders_13f", 20, 14, mk=["us"]), W("yfinance/ownership/mutual_fund", 20, 14, title="Top Mutual-Fund Holders", sort="percent_held:desc")],
+            [X("schedule_13d", 40, 9, title="5%+ Holders (Schedule 13D / 13G)", mk=["us"])],
             [X("insider_trades", 40, 15)],
             [W("equity/fundamental/management", 20, 12), W("sec/executive_compensation", 20, 12, compact=True, mk=["us"])],
-            [LIB("More on ownership and pay", ["sec/beneficial_ownership", "sec/pay_versus_performance", "sec/management_profiles", "equity/fundamental/management_compensation",
+            [LIB("More Ownership & Pay", ["sec/beneficial_ownership", "sec/pay_versus_performance", "sec/management_profiles", "equity/fundamental/management_compensation",
                                                "equity/ownership/share_statistics", "yfinance/ownership/*", "equity/ownership/major_holders", "x:form_144"], w=40, h=9,
                  first="equity/ownership/share_statistics")],
         ], whole=True),
@@ -602,10 +602,10 @@ DASHBOARDS = [
         # coins, then funding and implied volatility (what a crypto desk reads next to price)
         T("Board", rows=[[X("board", 16, 20, preset="crypto"), PERF("BTC-USD,ETH-USD,SOL-USD,XRP-USD", "1Y", w=24, h=20, title="Normalized Performance: major coins")],
                          [W("crypto/price/historical", 24, 20, chart=True, params={"symbol": "BTCUSD"}, title="Bitcoin price chart"), NEWS(16, 20, subject="btc", title="Crypto news", groups=[])],
-                         [X("crypto_vol", 20, 18), W("deribit/rates/funding_history", 20, 18, title="Perpetual funding, % a year (Deribit)", plot={"x": "date", "ys": ["funding_apr_8h"], "split": "symbol", "type": "line"})],
+                         [X("crypto_vol", 20, 18), W("deribit/rates/funding_history", 20, 18, title="Perpetual Funding Rate (Deribit)", plot={"x": "date", "ys": ["funding_apr_8h"], "split": "symbol", "type": "line"})],
                          [W("deribit/volatility/index", 14, 16, title="Deribit volatility index (DVOL)", plot={"x": "date", "ys": ["close"], "split": "currency", "type": "line"}),
-                          W("deribit/volatility/realized", 13, 16, title="Realised volatility, hourly (Deribit)", plot={"x": "date", "ys": ["volatility"], "split": "currency", "type": "line"}),
-                          W("deribit/rates/apr_history", 13, 16, title="Yield on coins held at Deribit", plot={"x": "date", "ys": ["apr"], "split": "currency", "type": "line"})]],
+                          W("deribit/volatility/realized", 13, 16, title="Realized Volatility, Hourly (Deribit)", plot={"x": "date", "ys": ["volatility"], "split": "currency", "type": "line"}),
+                          W("deribit/rates/apr_history", 13, 16, title="Coin Yield History (Deribit)", plot={"x": "date", "ys": ["apr"], "split": "currency", "type": "line"})]],
           auto=["deribit/volatility/*", "deribit/rates/*",
                 X("tff_positions", 40, 9, group="crypto"),
                 X("cot_history", 40, 18, code="133741"), X("crypto_perps", 40, 18), X("stablecoin_supply", 20, 18), X("onchain_history", 20, 18)]),     # review H4: DVOL against realised
@@ -623,8 +623,8 @@ DASHBOARDS = [
         # ECST-style: every main economy on one screen first (keyless, one OECD request per 12 hours), then the picked countries
         T("Country Monitor", rows=[[X("country_monitor", 40, 16, groups=[])],
                                    [X("cpi_history", 20, 16, start="2018", title="Consumer prices, y/y % (IMF)"), W("x:policy_rate_history", 20, 16, params={"start": "2018"}, compact=True, title="Policy rate history")],
-                                   [X("yield_curves", 20, 16, compare="1Y", title="Government yield curve: now and a year ago"), X("rate_history", 20, 16, duration="long", start="2010", title="10-year yields")],
-                                   [W("economy/indicators", 24, 16, provider="imf", params={"symbol": "WEO::NGDP_RPCH", "start_date": "2000-01-01"}, title="Real GDP growth, % a year, with IMF forecasts",
+                                   [X("yield_curves", 20, 16, compare="1Y", title="Government Yield Curve (vs. 1Y Ago)"), X("rate_history", 20, 16, duration="long", start="2010", title="10-year yields")],
+                                   [W("economy/indicators", 24, 16, provider="imf", params={"symbol": "WEO::NGDP_RPCH", "start_date": "2000-01-01"}, title="Real GDP Growth & IMF Forecast (%)",
                                       plot={"x": "date", "ys": ["value"], "split": "country", "type": "line"}),
                                     NEWS(16, 16, subject="country", title="Country news")]]),
         # one picture per topic, in pairs: output and prices, jobs and rates, the cycle, housing, public finances, credit and GDP levels
@@ -750,29 +750,29 @@ DASHBOARDS = [
     # ============================================================ GOVERNMENT
     # Journey: a bill (by topic or number) > who is behind it and how they voted > the member > the committee and its calendar. What is selected
     # stands in the pickers at the top; a click on any bill, name, committee or vote sets its picker and opens the tab that shows it
-    D("congress", "U.S. Congress", "policy", "What Congress did this week and does next; any bill in plain words, with its votes, sponsors and text; members and committees.", [
-        T("This Week", rows=[[X("congress_bills", 24, 34, title="What moved"), X("congress_schedule", 16, 34, groups=[])],
-                             [X("congress_votes", 24, 27), X("congress_laws", 16, 27, title="Newest laws")]]),
-        T("Legislation", rows=[[X("congress_bills", 20, 26, title="Find a bill", cols=["bill", "stage", "title", "action_date", "found_in"], days="30"), X("congress_bill", 20, 26)],
+    D("congress", "U.S. Congress", "policy", "Recent legislative activity, upcoming floor and committee schedules, bill text and roll-call votes, members, and committees.", [
+        T("This Week", rows=[[X("congress_bills", 24, 34, title="Active Bills"), X("congress_schedule", 16, 34, groups=[])],
+                             [X("congress_votes", 24, 27), X("congress_laws", 16, 27, title="Recent Laws")]]),
+        T("Legislation", rows=[[X("congress_bills", 20, 26, title="Bill Search", cols=["bill", "stage", "title", "action_date", "found_in"], days="30"), X("congress_bill", 20, 26)],
                                [X("congress_bill_actions", 24, 16), X("congress_bill_votes", 16, 16)],
                                [X("congress_bill_people", 14, 14), X("congress_bill_committees", 14, 14), X("congress_bill_texts", 12, 14)],
-                               [W("uscongress/bill_text", 40, 30, title="Read the bill")]]),
+                               [W("uscongress/bill_text", 40, 30, title="Bill Text")]]),
         T("Votes", columns=[(20, [X("congress_votes", None, 61, title="Votes", days="30", cols=["date", "vote", "bill", "about", "result", "yeas", "nays"])]),
                             (20, [X("congress_vote", None, 21), X("congress_vote_members", None, 40)])]),
-        T("Members & Committees", rows=[[W("uscongress/member_info", 16, 20, title="The member"), X("congress_member_committees", 24, 20)],
-                                        [W("uscongress/member_legislation", 20, 18, title="The member's bills", compact=True), W("uscongress/member_votes", 20, 18, title="The member's votes on bills", params={"limit": 100}, compact=True)],
+        T("Members & Committees", rows=[[W("uscongress/member_info", 16, 20, title="Member Profile"), X("congress_member_committees", 24, 20)],
+                                        [W("uscongress/member_legislation", 20, 18, title="Member Legislation", compact=True), W("uscongress/member_votes", 20, 18, title="Member Voting Record", params={"limit": 100}, compact=True)],
                                         [X("congress_committee_members", 16, 20), X("congress_committee_papers", 24, 20)],
-                                        [X("congress_schedule", 40, 12, title="The committee's meetings", groups=["Committee"], kind="committee")],
-                                        [W("uscongress/members", 40, 18, title="Everyone in Congress", groups=[])]]),
-        T("Laws & Amendments", rows=[[X("congress_laws", 20, 26, title="Laws"), W("uscongress/bill_text", 20, 26, wid="uscongress_law_viewer_congress_gov_obb", title="Read the law")],
-                                     [W("uscongress/amendments", 24, 20, title="Amendments", groups=[]), W("uscongress/amendment_info", 16, 20, title="The amendment")],
-                                     [W("uscongress/amendment_text", 40, 26, title="Read the amendment")]]),
-        T("Calendars & Reports", rows=[[W("uscongress/calendars", 16, 22, title="Printed calendars of each chamber", groups=[], sort="calendar_date:desc", compact=True, cols=["title", "calendar_date", "pdf"]),
-                                        W("uscongress/bill_text", 24, 22, wid="uscongress_calendar_viewer_congress_gov_obb", title="Read the calendar", groups=[])],
-                                       [W("uscongress/search", 20, 20, title="Search all congressional documents", groups=[]),
-                                        W("uscongress/bill_text", 20, 20, wid="uscongress_search_viewer_congress_gov_obb", title="Read the document found", groups=[])],
-                                       [W("uscongress/bill_text", 40, 24, wid="uscongress_committee_document_viewer_congress_gov_obb", title="Read a committee document", groups=[], params={"chamber": "senate", "committee": "ssju00"})],
-                                       [LIB("The same data as the source gives it", ["uscongress/bills", "uscongress/bill_info", "uscongress/committee_info", "uscongress/committee_members", "rest:uscongress/*"], 40, 22,
+                                        [X("congress_schedule", 40, 12, title="Committee Schedule", groups=["Committee"], kind="committee")],
+                                        [W("uscongress/members", 40, 18, title="All Members of Congress", groups=[])]]),
+        T("Laws & Amendments", rows=[[X("congress_laws", 20, 26, title="Laws"), W("uscongress/bill_text", 20, 26, wid="uscongress_law_viewer_congress_gov_obb", title="Law Text")],
+                                     [W("uscongress/amendments", 24, 20, title="Amendments", groups=[]), W("uscongress/amendment_info", 16, 20, title="Amendment Summary")],
+                                     [W("uscongress/amendment_text", 40, 26, title="Amendment Text")]]),
+        T("Calendars & Reports", rows=[[W("uscongress/calendars", 16, 22, title="Chamber Calendars", groups=[], sort="calendar_date:desc", compact=True, cols=["title", "calendar_date", "pdf"]),
+                                        W("uscongress/bill_text", 24, 22, wid="uscongress_calendar_viewer_congress_gov_obb", title="Calendar Viewer", groups=[])],
+                                       [W("uscongress/search", 20, 20, title="Congressional Document Search", groups=[]),
+                                        W("uscongress/bill_text", 20, 20, wid="uscongress_search_viewer_congress_gov_obb", title="Document Viewer", groups=[])],
+                                       [W("uscongress/bill_text", 40, 24, wid="uscongress_committee_document_viewer_congress_gov_obb", title="Committee Document Viewer", groups=[], params={"chamber": "senate", "committee": "ssju00"})],
+                                       [LIB("Raw Congress.gov Tables", ["uscongress/bills", "uscongress/bill_info", "uscongress/committee_info", "uscongress/committee_members", "rest:uscongress/*"], 40, 22,
                                             groups=[], first="uscongress/bills")]]),
     ], groups=[{"name": "Bill", "paramName": "bill_id", "value": None, "optionsEndpoint": "/x/congress_bill_choices", "optionsParams": {"bill_id": "$bill_id"}, "startUrl": "/x/congress_start", "free": True,
                 "prompt": "Choose a bill: click one in any list, or type its number (H.R. 1) in Bill at the top."},
@@ -784,7 +784,7 @@ DASHBOARDS = [
                 "prompt": "Choose a committee: click one in any list, or pick it in Committee at the top."},
                {"name": "Law", "paramName": "law_id", "value": None, "startUrl": "/x/congress_start", "prompt": "Click a law in the list to read it here."},
                {"name": "Amendment", "paramName": "amendment_id", "value": None, "startUrl": "/x/congress_start", "prompt": "Click an amendment in the list to read it here."}]),
-    D("spending", "Federal Spending", "policy", "Who is paid by the U.S. government: new contracts, agencies and industries, recipients and the listed companies behind them. "
+    D("spending", "Federal Spending", "policy", "U.S. federal contracts and grants by agency, industry, recipient, and listed parent company. "
       "Deficit, debt, Treasury cash and auctions: Government Finance.", [
         T("Awards & Agencies", rows=[[X("spending_new", 25, 24), X("spending_listed", 15, 24)],
                                      [W("x:spending_by", 20, 20, wid="x_spending_agencies"), W("x:spending_by", 20, 20, wid="x_spending_industries")],
@@ -793,9 +793,9 @@ DASHBOARDS = [
                                      [X("spending_recipient_company", 40, 6)],
                                      [X("spending_recipient_awards", 24, 24), X("spending_award", 16, 24)],
                                      [X("spending_award_actions", 40, 16)]]),
-        T("Search & Whole Budget", rows=[[W("ustreasury/spending_explorer", 16, 24, title="The whole budget", params={"explorer_type": "agency"}, groups=[]),
-                                          W("ustreasury/award_search", 24, 24, title="Search all awards", sort="award_amount:desc", params={"start_date": "@days:-365"}, groups=[])],
-                                         [LIB("The same data as the source gives it", ["ustreasury/recipient_awards", "ustreasury/award", "ustreasury/award_info", "ustreasury/recipient_info", "ustreasury/recipient_search"],
+        T("Search & Whole Budget", rows=[[W("ustreasury/spending_explorer", 16, 24, title="Federal Budget Breakdown", params={"explorer_type": "agency"}, groups=[]),
+                                          W("ustreasury/award_search", 24, 24, title="Award Search", sort="award_amount:desc", params={"start_date": "@days:-365"}, groups=[])],
+                                         [LIB("Raw USAspending Tables", ["ustreasury/recipient_awards", "ustreasury/award", "ustreasury/award_info", "ustreasury/recipient_info", "ustreasury/recipient_search"],
                                               40, 24, first="ustreasury/recipient_awards")]]),
     ], groups=[{"name": "Agency", "paramName": "agency", "value": "", "optionsEndpoint": "/x/spending_agency_choices", "placeholder": "All agencies"},
                {"name": "Industry", "paramName": "industry", "value": "", "optionsEndpoint": "/x/spending_industry_choices", "optionsParams": {"industry": "$industry"}, "placeholder": "All industries"},
@@ -811,11 +811,11 @@ DASHBOARDS = [
         # the morning screen: what matters now by theme beside the reader's own list; then everything newest first, and the official releases
         T("Markets", rows=[[NEWS(26, 36, subject="market", mode="themes", title="Today by theme", groups=[], compact=True),
                             NEWS(14, 36, subject="market", title="Top news", groups=[], compact=True, prefs={"list": True})],
-                           [NEWS(26, 20, subject="market", mode="monitor", title="Market monitor (newest first)", groups=[], compact=True),
-                            NEWS(14, 20, subject="market", mode="monitor", feeds="official", title="Official releases (central banks, statistics, regulators)", groups=[], compact=True)]]),
+                           [NEWS(26, 20, subject="market", mode="monitor", title="Market Monitor", groups=[], compact=True),
+                            NEWS(14, 20, subject="market", mode="monitor", feeds="official", title="Official Releases", groups=[], compact=True)]]),
         # one company: its price with the days that had news, those days in figures, and the stories of the day picked in either
-        T("Company", rows=[[X("news_price", 24, 22, title="Price and the days with news"), NEWS(16, 22, subject="symbol", title="Company news", compact=True)],
-                                      [X("news_days", 24, 34, title="Days: move, filings and stories"), LIB("Raw news feeds (unfiltered)", ["news/company", "news/rss", "yfinance/news"], 16, 34, first="news/company")]]),
+        T("Company", rows=[[X("news_price", 24, 22, title="Price & News Events"), NEWS(16, 22, subject="symbol", title="Company news", compact=True)],
+                                      [X("news_days", 24, 34, title="Session Log: Moves, Filings & News"), LIB("Raw News Feeds", ["news/company", "news/rss", "yfinance/news"], 16, 34, first="news/company")]]),
         # the regional feeds (not linked to the Symbol); world news needs a paid FMP plan (last)
         T("Regions", rows=[[NEWS(20, 46, subject="market", mode="monitor", feeds="ea", title="Regional news monitor", groups=[]), W("nasdaq/nordic/news", 20, 46, groups=[])]],
           auto=["news/world"]),

@@ -60,7 +60,7 @@ def _tile(question, value, label, lines, as_of, tone="flat", card=None):
     return {"question": question, "value": value, "label": label, "lines": [x for x in lines if x], "as_of": as_of, "tone": tone, "card": card}
 
 
-OWNS, MOVES, INSIDE, STAKES = "Who owns it?", "Are institutions adding or leaving?", "Are insiders buying or selling?", "Is there an activist or a 5% holder?"
+OWNS, MOVES, INSIDE, STAKES = "Institutional Ownership", "Quarterly 13F Flow", "Insider Activity", "Activist & 5%+ Stakes"
 
 
 def _majors(sym):
@@ -90,7 +90,7 @@ def _moves(d):
 
 
 def _verb(net):
-    return "Net buying" if net > 0 else "Net selling" if net < 0 else "No trade by choice"
+    return "Net buying" if net > 0 else "Net selling" if net < 0 else "No discretionary trades"
 
 
 def _inside(d):
@@ -106,8 +106,8 @@ def _inside(d):
                 + f" on {_day(last['trade_date'] or last['filing_date'])}{part}" + (" (10b5-1 plan)" if insiders.planned(last) else " (from the company)" if last["kind"].endswith(insiders.FROM_COMPANY) else ""))
     big = y["holders_net"]
     small = abs(q["net"]) < SMALL                            # a colour would say more than the amount
-    return _tile(INSIDE, _verb(q["net"]) if q["trades"] else "No trade by choice", (f"{_money(q['net'])} by choice in 3 months" if q["trades"] else "in 3 months"),
-                 [f"12 months: {_money(y['net'])} by choice ({_plural(y['buyers'], 'buyer')}, {_plural(y['sellers'], 'seller')})" if y["trades"] else "12 months: no trade by choice",
+    return _tile(INSIDE, _verb(q["net"]) if q["trades"] else "No discretionary trades", (f"{_money(q['net'])} discretionary (3M)" if q["trades"] else "in 3 months"),
+                 [f"12 months: {_money(y['net'])} discretionary ({_plural(y['buyers'], 'buyer')}, {_plural(y['sellers'], 'seller')})" if y["trades"] else "12 months: no discretionary trades",
                   "Under 10b5-1 plans in 12 months: " + " and ".join(f"{_money(y[k])[1:]} {what}" for k, what in (("planned", "sold"), ("planned_bought", "bought")) if y[k])
                   if y["planned"] or y["planned_bought"] else "No trade under a 10b5-1 plan in 12 months",
                   f"Bought from the company in 12 months (placement or offering): {_money(y['from_company'])[1:]}" if y["from_company"] else None,
@@ -241,7 +241,7 @@ def _elsewhere(sym):
         tile, src = _yahoo_trades(sym)
         tiles.append(tile)
         sources += [src] if src else []
-    tiles.append(_tile("Institutions' moves, activists and 5% holders", "No free source", "outside the U.S.", ["Form 13F and Schedule 13D cover companies listed in the U.S."], None, "na"))
+    tiles.append(_tile("13F Flows & 5%+ Stakes", "No free source", "outside the U.S.", ["Form 13F and Schedule 13D cover companies listed in the U.S."], None, "na"))
     return tiles, sources
 
 

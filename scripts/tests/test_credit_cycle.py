@@ -52,7 +52,7 @@ check(any("ICE BofA" in n and "never join" in n for n in out["notes"]) and not a
 
 prob, _ = ask(FULL, view="prob", range="10Y", shade="none")
 check(len(prob["data"]) == 1 and prob["data"][0]["x"][0] == "2020-04-01" and prob["data"][0]["y"] == [49.1, 10.0, 9.2, 12.1, 17.4], "the 0-1 probability as percent, last ten years")
-check("17% chance of a recession" in prob["layout"]["annotations"][0]["text"] and "shapes" not in prob["layout"] and len(prob["sources"]) == 1, "no shading when it is off")
+check("12M recession probability: 17%" in prob["layout"]["annotations"][0]["text"] and "shapes" not in prob["layout"] and len(prob["sources"]) == 1, "no shading when it is off")
 
 old, _ = ask(HEAD + OCT08 + SEP26 + "2026-10-01,,,\n")
 check_as_of("credit_cycle", old, "2026-09-01", "newest month still empty")

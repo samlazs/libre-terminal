@@ -139,7 +139,7 @@ def tips_curve(view="breakeven", range="10Y", **_):
         picks += [("Breakeven", now, 2, C.PALETTE[2], "dash", 2.0)]
         traces = [{"type": "scatter", "mode": "lines+markers", "name": f"{name}  {c[0]}", "x": list(TENORS), "y": c[k], "line": {"color": color, "width": w, "dash": dash},
                    "marker": {"size": 4, "color": color}, "hovertemplate": "%{y:.2f}%<extra>" + name + "</extra>"} for name, c, k, color, dash, w in picks]
-        lay["xaxis"].update(ticksuffix="Y", title={"text": "years to maturity", "font": {"size": 10}})
+        lay["xaxis"].update(ticksuffix="Y", title={"text": "Maturity", "font": {"size": 10}})
         lay["annotations"] = [C._note(f"Par curves fitted to TIPS, 2 to 20 years · {now[0]}")]
         as_of, controls = now[0], {"freq": "daily", "ranges": []}
         units["curve"] = "pct"
@@ -268,7 +268,7 @@ def fed_operations(view="repo", range="1Y", today=None, **_):
                 traces.append({"type": "bar", "name": label, "x": x, "y": [r["repo"][i] for _, r in rows], "marker": {"color": C.PALETTE[i], "line": {"width": 0}},
                                "hovertemplate": "$%{y:,.3f} bn<extra>" + label + "</extra>"})
             lay.update(barmode="stack", bargap=0)
-            text = f"{as_of}  ${summary['accepted']:,.3f} bn lent against collateral{tail}"
+            text = f"{as_of} · SRF accepted: ${summary['accepted']:,.2f} bn{tail}"
             if len(rows) > 1 and last["n"] < rows[-2][1]["n"]:
                 notes.append(f"{as_of}: {last['n']} operation reported so far, against {rows[-2][1]['n']} the day before.")
             if rng == "MAX":
@@ -280,7 +280,7 @@ def fed_operations(view="repo", range="1Y", today=None, **_):
         else:
             traces.append({"type": "scatter", "mode": "lines", "name": "Overnight reverse repo", "x": x, "y": [r["rrp"] for _, r in rows], "fill": "tozeroy",
                            "line": {"width": 1.5, "color": C.PALETTE[0]}, "hovertemplate": "$%{y:,.3f} bn<extra>Overnight reverse repo</extra>"})
-            text = f"{as_of}  ${summary['accepted']:,.3f} bn placed at the Fed{tail}"
+            text = f"{as_of} · ON RRP accepted: ${summary['accepted']:,.2f} bn{tail}"
             notes.append("Cash money funds, banks and dealers place at the Fed overnight against Treasuries; term operations and small value exercises are left out.")
     lay["annotations"] = [C._note(text)]
     return {"data": traces, "layout": lay, "summary": summary, "sources": sources, "as_of": as_of, "notes": notes,

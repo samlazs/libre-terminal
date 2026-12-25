@@ -37,8 +37,8 @@ TRADES_SHOWN = 400
 CODES = {"P": "Purchase", "S": "Sale", "M": "Exercise or vesting", "X": "Exercise or vesting", "O": "Exercise or vesting", "C": "Conversion", "F": "Withheld for taxes",
          "G": "Gift", "A": "Grant", "D": "Returned to the company", "U": "Tendered in an offer", "W": "Inheritance", "J": "Other", "I": "Employee plan", "L": "Small purchase"}
 PLANNED, FOR_TAXES, FROM_COMPANY = " (10b5-1 plan)", " to pay taxes", " from the company"
-SHOWS = {"trades": "Buys and sells", "choice": "By choice", "planned": "10b5-1 plans", "routine": "Exercises, taxes, gifts, grants", "all": "All", "notices": "Planned (Form 144)"}
-PEOPLE = {"traded": "Bought or sold", "all": "Everyone"}
+SHOWS = {"trades": "Buys and sells", "choice": "Discretionary", "planned": "10b5-1 plans", "routine": "Routine & awards", "all": "All", "notices": "Form 144 notices"}
+PEOPLE = {"traded": "Active (12M)", "all": "All filers"}
 NOTICE_DAYS = 90                    # a Form 144 stands for sales over three months
 FRESH_DAYS = 10                     # a sale just announced can still be on its way to a Form 4
 _PLAN = re.compile(r"10b5-?\s?1", re.I)
@@ -583,8 +583,8 @@ def insider_flow(symbol="AAPL", **_):
     x = [m + "-01" for m in months]
     bar = lambda name, key, sign, color: {"type": "bar", "name": name, "x": x, "xperiod": "M1", "xperiodalignment": "middle", "y": [sign * s[key] / by for s in rows], "marker": {"color": color},  # noqa: E731
                                           "hovertemplate": "%{y:,.2f} " + unit + "<extra>" + name + "</extra>"}
-    data = [bar("Bought", "bought", 1, C.UP), bar("Sold by choice", "sold", -1, C.DOWN), bar("Sold under 10b5-1 plans", "planned", -1, C.PALETTE[3])]
-    data += [bar(name, key, 1, color) for name, key, color in (("Bought under 10b5-1 plans", "planned_bought", C.PALETTE[2]), ("Bought from the company", "from_company", C.PALETTE[0])) if any(s[key] for s in rows)]
+    data = [bar("Discretionary buys", "bought", 1, C.UP), bar("Discretionary sales", "sold", -1, C.DOWN), bar("10b5-1 sales", "planned", -1, C.PALETTE[3])]
+    data += [bar(name, key, 1, color) for name, key, color in (("10b5-1 buys", "planned_bought", C.PALETTE[2]), ("Issuer purchases", "from_company", C.PALETTE[0])) if any(s[key] for s in rows)]
     closes = [(day, c) for day, c in d["closes"] if day >= x[0]]
     layout = C._layout(True)
     layout.update(barmode="relative", bargap=0.35)

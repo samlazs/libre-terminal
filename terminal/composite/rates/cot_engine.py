@@ -343,7 +343,7 @@ def cot_history(code="13874A", basis="futures", range="3Y", today=None):
                        "line": {"width": 1.6, "color": C.PALETTE[i]}, "hovertemplate": "%{y:+.1f}%<extra>" + t.label + "</extra>"})
     lay = C._layout(True)
     lay["yaxis"].update(ticksuffix="%", zeroline=True, zerolinecolor=C.INK["muted"], zerolinewidth=1,
-                        title={"text": "net, % of open interest", "font": {"size": 10}})
+                        title={"text": "Net % of open interest", "font": {"size": 10}})
     drawn = [v for tr in traces for v in tr["y"] if v is not None] + [0]
     room = max(max(drawn) - min(drawn), 1) * 0.05
     lay["yaxis"]["range"] = [min(drawn) - 4 * room, max(drawn) + room]          # the note below the lines, not across them

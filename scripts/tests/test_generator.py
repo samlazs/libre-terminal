@@ -82,8 +82,8 @@ for _scid in ("company.income", "company.balance", "company.cash"):
                                                           "company.cash": "x_financials_cash"}[_scid], f"{_scid}: the statement's own /x/financials card")
 for _ep in ("equity/fundamental/income", "equity/fundamental/balance", "equity/fundamental/cash"):
     check(_ep in bd.SKIP, f"{_ep} is reached through the statement cards' source picker")
-check(route("own.insiders", "AAPL") == "SEC Forms 4 and 5, by choice and planned apart" and route("own.insiders", "RY.TO") == "TMX (Canada)" and route("own.insiders", "SAP.DE") == "Yahoo Finance", "own.insiders: US/CA/Euro")
-check(route("own.institutional", "AAPL") == "SEC Form 13F, with the quarter's moves" and route("own.institutional", "RY.TO") == route("own.institutional", "VOLV-B.ST") == "Yahoo Finance", "own.institutional: US/CA/Nordic")
+check(route("own.insiders", "AAPL") == "SEC Forms 4 & 5 (discretionary vs. 10b5-1)" and route("own.insiders", "RY.TO") == "TMX (Canada)" and route("own.insiders", "SAP.DE") == "Yahoo Finance", "own.insiders: US/CA/Euro")
+check(route("own.institutional", "AAPL") == "SEC Form 13F (quarterly changes)" and route("own.institutional", "RY.TO") == route("own.institutional", "VOLV-B.ST") == "Yahoo Finance", "own.institutional: US/CA/Nordic")
 check("equity/fundamental/filings" in bd.SKIP, "equity/fundamental/filings reached via company.filings source picker")
 check(bd.REQUIRED_PARAMS.get("sec/filing_viewer_app") == ["document_url"], "sec/filing_viewer_app requires document_url")
 
@@ -329,7 +329,7 @@ else:
     def _wids(t):
         return [it["widgetId"] for it in (t or {}).get("items", [])]
 
-    check(sum(len(d["tabs"]) for d in dashes) == 120, f"120 built tabs (one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
+    check(sum(len(d["tabs"]) for d in dashes) == 121, f"121 built tabs (Company > Segments added; one long tab splits in two) ({sum(len(d['tabs']) for d in dashes)})")
     _own = _tab("d:eq-company", "ownership-insiders")["items"]
     _ow = [it["widgetId"] for it in _own]
     check([it["uid"] for it in _own] == [f"ownership-insiders-{i}" for i in range(len(_own))]
@@ -356,8 +356,11 @@ else:
           and [d["id"] for d in dashes].index("d:eq-calendar") == [d["id"] for d in dashes].index("d:markets") + 1,
           "built: Calendars & Events is in Overview right after Markets Summary")
     _fin = _wids(_tab("d:eq-company", "financials"))
-    check(_fin[:6] == ["x_financials", "x_financials_balance", "x_financials_cash", "x_segments", "x_segment_chart", "x_fundamental_chart"],
-          f"Company > Financials: statements, then segments as the 4th card with their history beside them, then the fundamental chart ({_fin})")
+    check(_fin[:4] == ["x_financials", "x_financials_balance", "x_financials_cash", "x_fundamental_chart"],
+          f"Company > Financials: statements, then the fundamental chart ({_fin})")
+    _seg = _wids(_tab("d:eq-company", "segments"))
+    check(_seg[:2] == ["x_segments", "x_segment_chart"],
+          f"Company > Segments: segments table beside segment history chart ({_seg})")
     check([m["w"] for m in out["concepts"]["company.segments"]["members"]] == ["x_segments", "sec_segment_revenue_sec_obb"], "the 10-K text is a source of the segments card")
     _est = _wids(_tab("d:eq-company", "estimates"))
     check("equity_fundamental_historical_eps_yfinance_obb" not in _est
@@ -443,8 +446,8 @@ def _tids(did):
     return [bd.slug(t["name"]) for t in _spec[did]["tabs"]]
 
 
-check(_tids("eq-company") == ["overview", "price-peers", "financials", "growth-ratios", "estimates", "ownership-insiders", "shorts-dark-pool",
-                              "dividends-events", "options", "filings-sec-data"], f"Company tabs in analyst order, Segments merged ({_tids('eq-company')})")
+check(_tids("eq-company") == ["overview", "price-peers", "financials", "segments", "growth-ratios", "estimates", "ownership-insiders", "shorts-dark-pool",
+                              "dividends-events", "options", "filings-sec-data"], f"Company tabs in analyst order, Segments tab after Financials ({_tids('eq-company')})")
 check(_tids("eq-screen") == ["screener-movers", "sectors-industries", "themes", "lookup-reference"], f"Screeners & Movers: Screener & Movers first ({_tids('eq-screen')})")
 check(_tids("eq-nordic") == ["market", "company", "rates-derivatives"], f"Nordics: Reference merged into Market ({_tids('eq-nordic')})")
 check(_tids("news") == ["markets", "company", "regions"], f"News: the morning, a company, the regions ({_tids('news')})")
@@ -460,7 +463,7 @@ for _did, _m in _ren_new.items():
 for _did, _m in bd.RENAMED_TABS.items():
     check(not set(_m) & set(_m.values()), f"{_did}: a renamed-tab target is never itself an old id ({sorted(set(_m) & set(_m.values()))})")
     check(not set(_m) & set(_tids(_did)), f"{_did}: no built tab reuses an old renamed id ({sorted(set(_m) & set(_tids(_did)))})")
-check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 119, f"119 tab definitions after the layout review merges ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
+check(sum(len(d["tabs"]) for d in bd.DASHBOARDS) == 120, f"120 tab definitions after Company > Segments tab ({sum(len(d['tabs']) for d in bd.DASHBOARDS)})")
 _gov, _spd = _spec["govfin"]["desc"], _spec["spending"]["desc"]
 check("Federal Spending" in _gov and "Government Finance" in _spd, "Government Finance and Federal Spending descriptions point to each other")
 for _ep, _t in (("index/available", "Available indices"), ("nasdaq/markets/status", "Market status and trading hours"), ("sec/schema_files", "SEC XBRL schema files"),

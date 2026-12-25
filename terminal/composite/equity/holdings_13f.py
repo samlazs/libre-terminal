@@ -874,12 +874,12 @@ def holders_13f(symbol="AAPL", **_):
     gone = _gone_note(now) if now and now["period"] == out[0]["date"] else ""
     data = [{"type": "bar", "name": "Shares held (mn)", "x": x, "y": [r["shares_mn"] for r in old], "marker": {"color": C.PALETTE[0]},
              "hovertemplate": "%{y:,.1f} mn shares<extra></extra>"},
-            {"type": "scatter", "mode": "lines+markers", "name": "Managers holding it (right)", "x": x, "y": [r["holders"] for r in old], "yaxis": "y2",
+            {"type": "scatter", "mode": "lines+markers", "name": "Managers (right)", "x": x, "y": [r["holders"] for r in old], "yaxis": "y2",
              "line": {"color": C.PALETTE[1], "width": 2}, "hovertemplate": "%{y:,} managers<extra></extra>"}]
     layout = C._layout(True)
     layout["xaxis"].update(type="category")
-    layout["yaxis"].update(title={"text": "mn shares"}, separatethousands=True, rangemode="tozero")
-    layout["yaxis2"] = {"overlaying": "y", "side": "right", "showgrid": False, "zeroline": False, "automargin": True, "title": {"text": "managers", "standoff": 8}, "separatethousands": True}
+    layout["yaxis"].update(title={"text": "Shares (mn)"}, separatethousands=True, rangemode="tozero")
+    layout["yaxis2"] = {"overlaying": "y", "side": "right", "showgrid": False, "zeroline": False, "automargin": True, "title": {"text": "Managers", "standoff": 8}, "separatethousands": True}
     res = {"data": data, "layout": layout, "results": out, "as_of": out[0]["date"], "currency": "USD", "cusip": ", ".join(d["cusips"]),
            "sources": [SRC_SETS, SRC_MAP, *([SRC_SPLITS] if d["splits"] else [])],
            "convention": "Positions at quarter ends, reported up to 45 days later. Managers of 100 mn USD or more, long positions only; two managers can report the "
@@ -888,7 +888,7 @@ def holders_13f(symbol="AAPL", **_):
                          "out of the shares. Price = the managers' median value per share. Options are in underlying shares, not counted as held"}
     if gone:                                                 # said in the picture too: the bar alone would read as selling
         missing = sum(r["shares_prev"] for r in now["gone"]) / 1e6
-        data.insert(1, {"type": "bar", "name": "Of managers with no report now, a quarter before (mn)", "x": x, "y": [None] * (len(x) - 1) + [missing],
+        data.insert(1, {"type": "bar", "name": "Prior-Q shares (non-reporting managers)", "x": x, "y": [None] * (len(x) - 1) + [missing],
                         "marker": {"color": C.INK["muted"]}, "hovertemplate": "%{y:,.1f} mn shares a quarter before, no report now<extra></extra>"})
         layout["barmode"] = "stack"
         notes.insert(0, f"The grey part of the latest bar is not a sale.{gone}")

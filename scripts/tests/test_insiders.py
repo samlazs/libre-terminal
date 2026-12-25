@@ -233,7 +233,7 @@ def test_people():
     check(near(y["sold"], 85_000) and near(y["net"], 365_600) and near(y["holders_net"], 400_000), f"twelve months ({y})")
     short, _ = ask("insider_people", symbol="TST")
     out, _ = ask("insider_people", symbol="TST", show="all")
-    check([r["insider"] for r in short["results"]] == [r["insider"] for r in out["results"]][:-1] and any("1 more filed without buying or selling: under Everyone" in n for n in short["notes"]), f"those who traded, and how many did not ({short.get('notes')})")
+    check([r["insider"] for r in short["results"]] == [r["insider"] for r in out["results"]][:-1] and any("1 more filed without buying or selling: under All filers" in n for n in short["notes"]), f"those who traded, and how many did not ({short.get('notes')})")
     refused("insider_people", {"symbol": "TST", "show": "nobody"}, "input")
     rows = {r["insider"]: r for r in out["results"]}
     a = rows["CHIEF ANN"]
@@ -411,7 +411,7 @@ def test_summary():
             ins = next(x for x in ask("ownership", symbol="TST")[0]["tiles"] if x["question"] == ownership.INSIDE)
         finally:
             insiders.load = load
-        check(ins["lines"][1] == "Under 10b5-1 plans in 12 months: $59 k bought" and ins["value"] == "No trade by choice", f"a purchase under a plan is named ({ins})")
+        check(ins["lines"][1] == "Under 10b5-1 plans in 12 months: $59 k bought" and ins["value"] == "No discretionary trades", f"a purchase under a plan is named ({ins})")
 
         got = {"results": [dict(stake("RESSLER RICHARD S (+6 joint filers)", 4.6, "13D (active)"), filing_date="2026-02-01"), dict(stake("BIG B", 38.4, "13D (active)"), **{"class": "A"})], "as_of": "2026-11-01"}
         ins = {"owners": {"9": {"name": "RESSLER RICHARD S"}}, "held": {"9": {"direct": 100, "indirect": 1400, "as_of": "2026-12-22"}}}

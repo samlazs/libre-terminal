@@ -30,7 +30,7 @@ TYPES = {"hr": "H.R.", "s": "S.", "hjres": "H.J.Res.", "sjres": "S.J.Res.", "hco
 PAGES = {"hr": "house-bill", "s": "senate-bill", "hjres": "house-joint-resolution", "sjres": "senate-joint-resolution", "hconres": "house-concurrent-resolution",
          "sconres": "senate-concurrent-resolution", "hres": "house-resolution", "sres": "senate-resolution"}
 LAWMAKING = ("hr", "s", "hjres", "sjres")           # the others cannot become law
-KINDS = {"law": "Bills that can become law", "all": "Bills and resolutions"}
+KINDS = {"law": "Bills only", "all": "Bills and resolutions"}
 DAY_OPTIONS = {"7": "7 days", "14": "14 days", "30": "30 days", "90": "90 days"}
 LIST_TTL, BILL_TTL = 600, 600
 MAX_ROWS = 400
@@ -624,9 +624,9 @@ def congress_bill(bill_id="", **_):
         text = re.sub(r"(?m)^(- [^\n]*)\n\n(?=- )", r"\1\n", text)
         head = _esc(rec["title"])
         text = re.sub(r"^ of \d{4}(?=\s)", "", text[len(head):]).strip() if text.lower().startswith(head.lower()) else text       # the summary's title may carry the year
-        md.append(f"### What it does\n\n{text[:2500].rsplit(' ', 1)[0] + ' …' if len(text) > 2500 else text}\n\nSummary by the Congressional Research Service ({_esc(rec['summary']['stage'])}, {fmt_day(rec['summary']['date'])}).")
+        md.append(f"### CRS Summary\n\n{text[:2500].rsplit(' ', 1)[0] + ' …' if len(text) > 2500 else text}\n\nSummary by the Congressional Research Service ({_esc(rec['summary']['stage'])}, {fmt_day(rec['summary']['date'])}).")
     else:
-        md.append("### What it does\n\nThe Congressional Research Service has not written its summary yet. Open the text below.")
+        md.append("### CRS Summary\n\nThe Congressional Research Service has not written its summary yet. Open the text below.")
     rel = [r for r in rec["related"] if r["type"] in TYPES and str(r["number"]).isdigit() and str(r["congress"]).isdigit()][:8]
     if rel:
         md.append("### Related bills\n\n" + "\n".join(f"- {number((int(r['congress']), r['type'], int(r['number'])))}: {_esc(r['title'])} ({_esc(r['why']).lower() or 'related'})" for r in rel))

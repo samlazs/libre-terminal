@@ -28,9 +28,9 @@ SINCE = "2016-01-01"
 # measure -> (name, unit, factor from the source's unit, decimals)
 MEASURES = {
     "mvrv": ("MVRV ratio", "x", 1, 2),
-    "inflow": ("Sent to exchanges", "USD mn", 1e-6, 0),
-    "outflow": ("Withdrawn from exchanges", "USD mn", 1e-6, 0),
-    "netflow": ("Net flow to exchanges", "USD mn", 1e-6, 0),
+    "inflow": ("Exchange inflows", "USD mn", 1e-6, 0),
+    "outflow": ("Exchange outflows", "USD mn", 1e-6, 0),
+    "netflow": ("Net exchange flow", "USD mn", 1e-6, 0),
     "addresses": ("Active addresses", "thousand", 1e-3, 0),
     "hashrate": ("Hash rate", "EH/s", 1e-6, 0),
     "issuance": ("New coins issued", "USD mn", 1e-6, 1),
@@ -191,7 +191,7 @@ def stablecoin_supply(view="supply", range="3Y", **_):
     colors = dict(zip(("Total", "USDT", "USDC"), C.PALETTE))
     if view == "supply":
         traces = [_line(a, supply[a], start, colors[a], 2, " bn") for a in ("Total", "USDT", "USDC") if supply.get(a)]
-        layout["yaxis"]["title"] = {"text": "billion tokens", "font": {"size": 10}}
+        layout["yaxis"]["title"] = {"text": "Supply (bn tokens)", "font": {"size": 10}}
     else:
         n = int(view[3:])
         moves = {a: change(s, n) for a, s in supply.items()}
@@ -199,7 +199,7 @@ def stablecoin_supply(view="supply", range="3Y", **_):
         if moves.get("Total"):
             traces.append(_line("Total", moves["Total"], start, C.INK["text"], 2, " bn", width=1.5))
         layout["barmode"], layout["bargap"] = "relative", 0
-        layout["yaxis"]["title"] = {"text": f"billion tokens over {n} days", "font": {"size": 10}}
+        layout["yaxis"]["title"] = {"text": f"{n}D net issuance (bn tokens)", "font": {"size": 10}}
     if not traces:
         raise C.CompositeError("CoinMetrics' stablecoin history is too short for that view.", kind="upstream")
     return {"data": traces, "layout": layout, "summary": summary, "units": units, "as_of": last, "sources": static_sources("stablecoin_supply"),
@@ -268,7 +268,7 @@ def onchain_history(currency="BTC", metric="mvrv", range="3Y", **_):
     suffix = "" if unit == "x" else f" {unit}"
     sign = "+" if metric == "netflow" else ""
     layout, notes = C._layout(True), []
-    layout["yaxis"]["title"] = {"text": "ratio" if unit == "x" else unit, "font": {"size": 10}}
+    layout["yaxis"]["title"] = {"text": "MVRV ratio" if unit == "x" else unit, "font": {"size": 10}}
     summary, units = {"latest": _r(s[last], digits), "rank_1y": rank(s, last)}, {"latest": "ratio" if unit == "x" else "count", "rank_1y": "pct"}
     if metric == "mvrv":
         traces = [_line(name, s, start, C.PALETTE[0], digits, suffix)]
@@ -282,15 +282,25 @@ def onchain_history(currency="BTC", metric="mvrv", range="3Y", **_):
             if last in week:
                 summary["avg_7d"], units["avg_7d"] = _r(week[last], digits), "count"
         layout["bargap"] = 0
+    def _usd_mn(v, signed=False):
+        if signed:
+            return f"+${v:,.0f} mn" if v > 0 else f"-${abs(v):,.0f} mn" if v < 0 else "$0 mn"
+        return f"${v:,.0f} mn"
+
     summary = {k: v for k, v in summary.items() if v is not None}
-    text = f"{COINS[asset]} · {last} · {name} {summary['latest']:{sign},.{digits}f}{suffix}"
-    if "avg_7d" in summary:
-        text += f" · 7-day average {summary['avg_7d']:{sign},.{digits}f}"
+    if metric == "netflow":
+        text = f"{COINS[asset]} · {last} · {name} {_usd_mn(summary['latest'], signed=True)}"
+        if "avg_7d" in summary:
+            text += f" · 7-day average {_usd_mn(summary['avg_7d'], signed=True)}"
+    else:
+        text = f"{COINS[asset]} · {last} · {name} {summary['latest']:{sign},.{digits}f}{suffix}"
+        if "avg_7d" in summary:
+            text += f" · 7-day average {summary['avg_7d']:{sign},.{digits}f}"
     if "rank_1y" in summary:
         text += f" · 1-year rank {summary['rank_1y']:.0f}%"
         summary["rank_1y"] = round(summary["rank_1y"], 1)
     if metric == "netflow":
-        text += f"<br>Sent to exchanges {got['inflow'][last]:,.0f}{suffix} · withdrawn {got['outflow'][last]:,.0f}{suffix}"
+        text += f"<br>Inflows {_usd_mn(got['inflow'][last])} · Outflows {_usd_mn(got['outflow'][last])}"
         summary.update(inflow=round(got["inflow"][last]), outflow=round(got["outflow"][last]))
         units.update(inflow="count", outflow="count")
         notes = [FLOW_NOTE]

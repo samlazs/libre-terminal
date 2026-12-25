@@ -236,9 +236,9 @@ check(none["results"] == [] and "different head offices" in none["empty"], "a co
 run("spending_recipient_awards", recipient_id=A)
 check(asked[0][1]["filters"]["recipient_search_text"] == ["UEI00000001"] and "recipient_id" not in asked[0][1]["filters"], "awards are asked for by the entity id: that search ignores a recipient id")
 out = run("spending_award", award_id=AWARD[A])
-check("| Obligated so far | $50.00 million |" in out["content"] and "| Ceiling, if every option is used | $80.00 million |" in out["content"] and "not reported" in out["content"]
+check("| Obligated so far | $50.00 million |" in out["content"] and "| Contract ceiling | $80.00 million |" in out["content"] and "not reported" in out["content"]
       and "Full and open competition, 2 offers, firm fixed price." in out["content"] and "could run to Dec 14, 2030" in out["content"], "one award: obligated, paid and ceiling apart")
-check("Ceiling" not in run("spending_award", award_id=AWARD[BAKERY])["content"], "a ceiling under the money committed is left out")
+check("Contract ceiling" not in run("spending_award", award_id=AWARD[BAKERY])["content"], "a ceiling under the money committed is left out")
 rows = run("spending_award_actions", award_id=AWARD[A])["results"]
 check([(r["added"], r["change"]) for r in rows] == [(-1e6, None), (51e6, "First signed")], "each change, also money taken back")
 try:

@@ -133,12 +133,12 @@ top, table = out["results"][0], {r["month"]: r for r in out["results"]}
 check(top == {"month": "2026-11", "food": 126.0, "cereals": 30.0, "oils": 40.0, "meat": 10.0, "dairy": 20.0, "sugar": 50.0, "food_mom": 1.6, "food_yoy": 23.5}, f"126/124 and 126/102, columns by name ({top})")
 check(len(table) == 14 and table["2026-07"]["food"] is None and table["2026-08"]["food_mom"] is None and table["2026-03"]["oils"] is None and table["2026-08"]["food_yoy"] is None,
       "a missing month is a gap, never a change over two months")
-check("highest on record" in out["layout"]["annotations"][0]["text"] and set(top) == set(K.COLUMNS["food_price_index"]), "at its peak, columns declared")
+check("record high" in out["layout"]["annotations"][0]["text"] and set(top) == set(K.COLUMNS["food_price_index"]), "at its peak, columns declared")
 check_as_of("food_price_index", out, "2026-11-30", "November 2026")
 sheet["2026-05"][0] = 252
 early = FAO + "".join(f"{m},{','.join(map(str, v))}\r\n" for m, v in sheet.items() if m != "2026-11")
 out = ask("food_price_index", {"view": "yoy", "range": "MAX"}, fao=early.encode())
-check(out["data"][0]["y"][-1] == 24.0 and out["data"][0]["y"][0] is None and "\u221250.8% from its peak (252.0, May 2026)" in out["layout"]["annotations"][0]["text"], "124/100 over the year; 124/252 from the peak")
+check(out["data"][0]["y"][-1] == 24.0 and out["data"][0]["y"][0] is None and "\u221250.8% vs. peak (252.0, May 2026)" in out["layout"]["annotations"][0]["text"], "124/100 over the year; 124/252 from the peak")
 check_as_of("food_price_index", out, "2026-10-31", "October 2026")
 refuses("input", "level or yoy", "food_price_index", {"view": "real"})
 for what, bad in (("another base", text.replace("2014-2016", "2002-2004")), ("a column gone", text.replace("Sugar", "Sweets")), ("a page", "<html></html>"), ("no months", FAO)):

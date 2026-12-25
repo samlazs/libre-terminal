@@ -43,9 +43,26 @@ def _date_us(s):
         return None
 
 
+_BANK_WORDS = {"JPMORGAN": "JPMorgan", "USA": "USA", "PNC": "PNC", "HSBC": "HSBC", "TD": "TD",
+               "BMO": "BMO", "UBS": "UBS", "BNY": "BNY", "FSB": "FSB", "SSB": "SSB",
+               "N.A.": "N.A.", "NA": "N.A."}
+
+
 def _title(s):
-    """FDIC names are upper case: title case, but abbreviations with "&" stay as written ("KENTLAND FS&LA" -> "Kentland FS&LA")."""
-    return " ".join(w if "&" in w else w.capitalize() for w in str(s or "").split())
+    """FDIC names are upper case: title case, preserving common bank acronyms and "&" abbreviations."""
+    words = []
+    for w in str(s or "").split():
+        core = w.rstrip(",.")
+        tail = w[len(core):]
+        up = core.upper()
+        if "&" in w:
+            words.append(w)
+        elif up in _BANK_WORDS:
+            words.append(_BANK_WORDS[up] + tail)
+        else:
+            words.append(w.capitalize())
+    out = " ".join(words)
+    return re.sub(r"(?<!,)\s+N\.?\s*A\.?$", ", N.A.", out)
 
 
 def failure_rows(raw):

@@ -208,7 +208,7 @@ refused("congress_bills", {"days": "5"}, "input")
 
 down = run("congress_bill", bill_id="S. 5")["content"]
 check("**Passed by the Senate, voted down in the House.** It can be brought up again." in down, "a bill voted down says so in its headline, as the list does")
-check("### What it does\n\nThis bill mends rails." in down, "the summary starts after the bill's own title, its year included")
+check("### CRS Summary\n\nThis bill mends rails." in down, "the summary starts after the bill's own title, its year included")
 check(len(run("congress_bill_actions", bill_id="S. 5")["results"]) == 2, "a failed vote stands there once, not again in the Library's words")
 bill = run("congress_bill", bill_id="H.R. 9")
 check("**Passed by both chambers.** Both must agree on the same text" in bill["content"] and "| Passed by the House | Dec 10, 2026 |" in bill["content"] and "Ann Alder (Republican, IA), with 1 cosponsor: 1 Democrat" in bill["content"],

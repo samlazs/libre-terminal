@@ -2150,7 +2150,7 @@
     { id: "byok", label: "Bring Your Own Cloud Key (BYOK)", tip: "A cloud model through your own API key. Questions and tool data are sent to that provider." }
   ];
   var LOCAL_LABEL = { ollama: "Ollama", lmstudio: "LM Studio" };
-  var EFFORT_LABELS = { "": "The tool's own default", none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+  var EFFORT_LABELS = { "": "Tool default", none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
   /** What the page says for each state a tool can be in (terminal/ai/probe.py). */
   var TOOL_STATE = { ready: "Ready", signed_out: "Not signed in", too_old: "Too old", app_only: "Only the desktop app", not_found: "Not found",
     blocked: "Found, not used", failed: "Does not answer", checking: "Checking…" };
@@ -2278,8 +2278,8 @@
       if (c.manual_gone) box.appendChild(el("div", { class: "small err" }, "The program you pointed to is not there any more."));
       var acts = el("div", { class: "cli-acts" }, [
         n.url ? linkNode("Install help", n.url, [String(n.url)]) : null,
-        el("button", { class: "link-btn", type: "button", "aria-expanded": pathOpen ? "true" : "false", onclick: function () { pathOpen = !pathOpen; pathMsg = ""; render(); } }, c.state === "ready" ? "Use another copy…" : "Point to the program…"),
-        c.manual ? el("button", { class: "link-btn", type: "button", onclick: function () { savePath(c, null); } }, "Find it automatically again") : null]);
+        el("button", { class: "link-btn", type: "button", "aria-expanded": pathOpen ? "true" : "false", onclick: function () { pathOpen = !pathOpen; pathMsg = ""; render(); } }, c.state === "ready" ? "Use another copy…" : "Set path manually…"),
+        c.manual ? el("button", { class: "link-btn", type: "button", onclick: function () { savePath(c, null); } }, "Use automatic detection") : null]);
       box.appendChild(acts);
       if (pathOpen) {
         var inp = el("input", { type: "text", spellcheck: "false", autocomplete: "off", placeholder: "Full path of " + c.command + " or its folder", "aria-label": "Path of the program" });
@@ -2309,7 +2309,7 @@
         el("button", { class: "link-btn", type: "button", "aria-expanded": report != null ? "true" : "false", onclick: function () {
           if (report != null) { report = null; render(); return; }
           getJSON("/api/ai/tools/report").then(function (j) { report = String(j.report || ""); if (here()) render(); }, function (e) { T.toast("No report: " + errText(e), true); });
-        } }, report != null ? "Hide the report" : "Why was a tool not found?")]));
+        } }, report != null ? "Hide report" : "Detection report")]));
       if (toolErr) sec.appendChild(el("div", { class: "small err" }, toolErr));
       if (report != null) {
         var cp = el("button", { class: "btn", type: "button" }, "Copy report");
@@ -2323,7 +2323,7 @@
       var dflt = all.filter(function (m) { return m["default"]; })[0] || null, models = all.filter(function (m) { return m.id !== "default"; });
       var cur = cfg.cli_model ? all.filter(function (m) { return m.id === cfg.cli_model; })[0] || null : dflt;
       sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Model")].concat(modelPicker({ value: cfg.cli_model || "", models: models,
-        blank: "The tool's own default" + (dflt && dflt.id !== "default" ? " (now " + dflt.name + ")" : ""),
+        blank: "Tool default" + (dflt && dflt.id !== "default" ? " (now " + dflt.name + ")" : ""),
         onPick: function (v) { cfg.cli_model = v; }, onCommit: render }))));
       if (cur && cur.hint) sec.appendChild(el("div", { class: "muted small ai-field-note" }, cur.hint));
       if (cfg.cli_model && all.length && !cur) sec.appendChild(warnLine("“" + cfg.cli_model + "” is not in the list " + label + " gives now. If it is refused, the tool's own default answers and the chat says so."));
@@ -2360,7 +2360,7 @@
       var lst = listFor(false), models = lst && Array.isArray(lst.models) ? lst.models : [], busy = !!(lst && lst.state === "asking");
       sec.appendChild(el("div", { class: "ai-field" }, [el("label", null, "Model")].concat(modelPicker({ value: cfg[field] || "", models: models, blank: "",
         onPick: function (v) { cfg[field] = v; }, onCommit: render }), [
-        el("button", { class: "btn", type: "button", disabled: busy, onclick: function () { listFor(true); render(); } }, busy ? "Asking…" : lst ? "Refresh the list" : "Get the list")])));
+        el("button", { class: "btn", type: "button", disabled: busy, onclick: function () { listFor(true); render(); } }, busy ? "Asking…" : lst ? "Refresh models" : "Fetch models")])));
       if (lst && lst.message) sec.appendChild(warnLine(lst.message));
       else if (cfg[field] && models.length && !models.some(function (m) { return m.id === cfg[field]; }))
         sec.appendChild(warnLine("“" + cfg[field] + "” is not in the list the provider gives now. Choose another if questions fail: no other model is used in its place."));

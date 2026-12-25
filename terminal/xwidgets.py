@@ -545,17 +545,17 @@ def widgets():
             {"paramName": "listing", "value": "", "show": False}, {"paramName": "day", "value": "", "show": False}],
            "News", ["Terminal news"], w=20, h=16, refetch=300000, dynamicSource=True,
            data={"dataKey": "results", "table": {"showAll": True}}),
-        _w("x_news_price", "Price and News Days", "The closing price of the last 60 sessions with a mark on each day that had a company filing, a press story or an unusual move (at least twice the "
+        _w("x_news_price", "Price & News Events", "The closing price of the last 60 sessions with a mark on each day that had a company filing, a press story or an unusual move (at least twice the "
            "average daily move of the 20 sessions before). Click a day to read its stories in the company news card. Same day only: no cause is claimed.",
            "chart", "/x/news_price", [{"paramName": "symbol", "value": "AAPL", "show": False}, {"paramName": "listing", "value": "", "show": False}, {"paramName": "day", "value": "", "show": False}],
            "News", ["Yahoo Finance", "SEC", "Terminal news"], w=24, h=14, raw=True),
-        _w("x_news_days", "Days: Move, Filings and Stories", "Each of the last 60 sessions: the move beside its home index and against its usual size, volume, and what was filed or published between the "
+        _w("x_news_days", "Session Log: Moves, Filings & News", "Each of the last 60 sessions: the move beside its home index and against its usual size, volume, and what was filed or published between the "
            "previous close and that close. Click a day to read its stories in the company news card. Same day only: no cause is claimed.",
            "table", "/x/news_days", [{"paramName": "symbol", "value": "AAPL", "show": False}, {"paramName": "listing", "value": "", "show": False}], "News", ["Yahoo Finance", "SEC", "Terminal news"], w=24, h=14,
            cols=[_col("label", "Day", "text", "The session: from the previous close to this one. Click to read its stories.", pinned="left", **CLICK_DAY),
                  _pct("chg_pct", "Move", "Close against the close before, price only."), _pct("index_pct", "Index", "The home index the same day (named in the footer).", heat=False),
-                 _col("times_usual", "x usual", tip="The size of the move against the average size of the 20 daily moves before it. 2 or more is marked on the chart.", decimalPlaces=1, unit="x"),
-                 _col("volume_ratio", "Volume x", tip="Shares traded against the average of the 20 sessions before. A session still open is lower.", decimalPlaces=1, unit="x"),
+                 _col("times_usual", "Move / Avg", tip="The size of the move against the average size of the 20 daily moves before it. 2 or more is marked on the chart.", decimalPlaces=1, unit="x"),
+                 _col("volume_ratio", "Rel. Vol", tip="Shares traded against the average of the 20 sessions before. A session still open is lower.", decimalPlaces=1, unit="x"),
                  _col("filings", "Filed", "text", "SEC forms, or releases of a Canadian company, that came out in the session."),
                  _col("stories", "Stories", tip="Distinct press stories in the session. Blank: older than the feeds reach; click the day to search it.", formatterFn="int", unit="count"),
                  _col("headline", "First headline", "text", "The highest-ranked story of the session, or its filing."),
@@ -845,7 +845,7 @@ def _stage3():
                _col("r2", "R²", tip="Share of the monthly variation the six factors explain, 0 to 1.", decimalPlaces=2, unit="ratio"),
                _col("months", "Months", tip="Monthly returns in the regression.", formatterFn="int", unit="count"),
                _col("region", "Factors", "text", "Region of the factors used."), _col("to", "To", "date", "End of the last month used.", hide=True)]),
-        _w("x_factor_history", "Fama-French factor exposures over time", "One stock, fund or index: its loading on each of the five Fama-French factors and momentum, its alpha and R², estimated again "
+        _w("x_factor_history", "Rolling Fama-French Factor Exposures", "One stock, fund or index: its loading on each of the five Fama-French factors and momentum, its alpha and R², estimated again "
            "every month over the 24, 36 or 60 months ending there. Shows a change of style; one unusual month stays in the figures for the whole window.",
            "chart", "/x/factor_history", [_p("symbol", "Symbol", "QQQ", "Yahoo Finance ticker of a stock, fund or stock index."), ff_window, ff_region],
            "Risk", ["Fama-French", "Yahoo Finance"], w=40, h=20, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "window", "kind": "param"}]),
@@ -942,7 +942,7 @@ def _plumbing():
            "SOFR 1st percentile, in basis points. NY Fed SOFR percentiles against FRED IORB, matched on the same business day only: a day "
            "without an IORB value of its own is left blank, never filled from the day before.",
            "chart", "/x/sofr_spreads", [], "Rates", ["NY Fed", "FRED"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP]),
-        _w("x_vol_regime", "Cboe volatility term structure, tail risk and correlation", "Compare short and long volatility indices. "
+        _w("x_vol_regime", "Cboe Volatility Regime", "Compare short and long volatility indices. "
            "VIX/VIX3M above 1 signals backwardation and below 1 contango. Spot ratios differ from tradable VX futures carry. "
            "Tail risk shows VVIX and SKEW, Correlation the implied correlation and dispersion of S&P 500 stocks (COR1M, COR3M, DSPX, VIXEQ), "
            "Treasuries & EM the implied volatility of the TLT Treasury fund's price and of emerging-market stocks (VXTLT, VXEEM): levels with full-history percentile ranks.",
@@ -989,7 +989,7 @@ def _treasury_supply():
     bn = dict(decimalPlaces=1, unit="USD bn")
     flow = dict(bn, renderFn="greenRed")
     return [
-        _w("x_treasury_maturity_wall", "Treasury maturity wall (marketable debt)", "Unmatured marketable Treasury debt by time left to maturity "
+        _w("x_treasury_maturity_wall", "U.S. Treasury Maturity Wall", "Unmatured marketable Treasury debt by time left to maturity "
            "(six buckets counted from the statement date) and security class: Bills, Notes, Bonds, TIPS, FRNs, USD bn. Latest Monthly Statement of the "
            "Public Debt. With the weighted average maturity (WAM) of all of it and the average coupon (WAC) of nominal Notes and Bonds only. "
            "A static schedule of existing debt: no future issuance or refinancing is assumed.",
@@ -1088,7 +1088,7 @@ def _tips_ops():
     """Fitted TIPS curves and the NY Fed's repo operations: composite/rates/tips_ops.py."""
     from composite.rates import tips_ops as to      # imported late: the module imports composite
     return [
-        _w("x_tips_curve", "TIPS curve: breakevens, real yields and 5Y5Y", "Federal Reserve staff curves fitted to TIPS, daily since 1999, percent: par breakevens or "
+        _w("x_tips_curve", "TIPS Breakevens & Real Yields", "Federal Reserve staff curves fitted to TIPS, daily since 1999, percent: par breakevens or "
            "par real yields at 5, 10 and 20 years with the five-year rate five years forward, or the whole 2- to 20-year curve now, a month and a year ago. "
            "A breakeven includes risk and liquidity premiums, so it is not an inflation forecast. Staff research, about a week behind.",
            "chart", "/x/tips_curve", [_p("view", "Show", "breakeven", "Breakevens, real yields, or the curves by maturity.", typ="tabs", options=to.TIPS_VIEW_OPTIONS)],
@@ -1106,12 +1106,12 @@ def _fx_carry():
     from composite.markets import fx_carry as fc      # imported late: the module imports composite
     pct = {"decimalPlaces": 2, "suffix": "%"}
     return [
-        _w("x_fx_carry", "FX forward carry vs the dollar (annualized)", "What holding each currency through a 1- or 3-month forward earns or costs a year against the "
+        _w("x_fx_carry", "FX Forward Carry vs. USD (Ann.)", "What holding each currency through a 1- or 3-month forward earns or costs a year against the "
            "U.S. dollar if spot does not move, from forwards reported to the U.S. swap data repository over five weekdays, each set against spot at its own minute. "
            "Beside it, the carry that overnight index swaps of the same term imply. Medians of reported trades, not dealer quotes.",
            "table", "/x/fx_carry", [_p("tenor", "Term", "3M", "Forward term.", typ="tabs", options=fc.TENOR_OPTIONS)],
            "Currencies", ["CFTC", "Yahoo Finance"], w=40, h=14, refetch=3600000, strip=[{"param": "tenor", "kind": "param"}],
-           titleParam="tenor", titlePrefix="FX forward carry vs the dollar (annualized): ", cols=[
+           titleParam="tenor", titlePrefix="FX Forward Carry vs. USD: ", cols=[
                _col("name", "Currency", "text", "Currency held against the U.S. dollar.", pinned="left"),
                _col("currency", "Code", "text", "Currency code.", hide=True),
                _col("pair", "Pair", "text", "The market's quote: EUR/USD is dollars per euro, USD/JPY yen per dollar."),
@@ -1134,7 +1134,7 @@ def _crypto_perps():
     """Funding, basis and open interest of crypto perpetuals: terminal/crypto_perps.py."""
     import crypto_perps as cp                         # imported late: the module imports composite
     return [
-        _w("x_crypto_perps", "Crypto perpetuals: funding, basis and open interest", "Bitcoin, ether and solana perpetual futures on OKX, Bybit and Deribit: the funding "
+        _w("x_crypto_perps", "Crypto Perpetuals: Funding & OI", "Bitcoin, ether and solana perpetual futures on OKX, Bybit and Deribit: the funding "
            "rate a year, each contract's mark price against its index, and open interest in dollars counted the same way on every venue, with the total of each coin.",
            "table", "/x/crypto_perps", [_p("currency", "Coin", "ALL", "One coin, or all three.", typ="tabs", options=cp.OPTIONS)],
            "Crypto", ["OKX", "Bybit", "Deribit"], w=40, h=18, refetch=120000, strip=[{"param": "currency", "kind": "param"}], cols=[
@@ -1161,16 +1161,16 @@ def _crypto_onchain():
     choices = lambda d: [{"label": v, "value": k} for k, v in d.items()]  # noqa: E731
     row = "in the row's unit."
     return [
-        _w("x_stablecoin_supply", "Stablecoin supply and net issuance (USDT, USDC)", "Tokens of the two largest dollar stablecoins outstanding, together and apart, and how many were "
+        _w("x_stablecoin_supply", "Stablecoin Supply & Net Issuance", "Tokens of the two largest dollar stablecoins outstanding, together and apart, and how many were "
            "issued net of those burned over 30 or 90 days, the issuers' own stock included.",
            "chart", "/x/stablecoin_supply", [_p("view", "Show", "supply", "Supply, or its change over 30 or 90 days.", typ="tabs", options=choices(co.VIEWS))],
            "Crypto", ["CoinMetrics"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
-        _w("x_onchain_history", "On-chain history: bitcoin and ether", "Daily network data of bitcoin or ether: market value against the price coins last moved at (MVRV), dollars moving "
+        _w("x_onchain_history", "On-Chain History (BTC / ETH)", "Daily network data of bitcoin or ether: market value against the price coins last moved at (MVRV), dollars moving "
            "to and from exchanges, active addresses, hash rate (bitcoin) and the value of new coins.",
            "chart", "/x/onchain_history", [_p("currency", "Coin", "BTC", "Bitcoin or ether.", options=[{"label": k, "value": k} for k in co.COINS]),
                                            _p("metric", "Measure", "mvrv", "What to draw. Ether has no hash rate.", typ="tabs", options=choices(co.CHARTS))],
            "Crypto", ["CoinMetrics"], w=20, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "metric", "kind": "param"}]),
-        _w("x_onchain_metrics", "Network fundamentals: bitcoin and ether", "The latest day of each network measure beside its averages over a week, a month and a year, and where it "
+        _w("x_onchain_metrics", "On-Chain Metrics (BTC / ETH)", "The latest day of each network measure beside its averages over a week, a month and a year, and where it "
            "stands in its own last 365 days.",
            "table", "/x/onchain_metrics", [], "Crypto", ["CoinMetrics"], w=40, h=16, refetch=3600000, cols=[
                _col("coin", "Coin", "text", "Bitcoin or ether.", pinned="left"),
@@ -1210,24 +1210,24 @@ def _cot():
                       _col("week_ago", "1W Base", "date", "Report the 1-week changes are measured from.", hide=True)]
 
     return [
-        _w("x_tff_positions", "Futures positions by type of trader (CFTC TFF)", "Leveraged funds, asset managers and dealers in Treasury, "
+        _w("x_tff_positions", "Financial Futures Positioning (CFTC TFF)", "Leveraged funds, asset managers and dealers in Treasury, "
            "SOFR, equity index, currency and CME crypto futures: net contracts, net as a percent of open interest, change over a week and percentile of net % OI over "
            "3 and 5 years. CFTC Traders in Financial Futures. " + dates,
            "table", "/x/tff_positions", [_p("group", "Markets", "all", "Which futures to list.", typ="tabs", options=ce.group_options("tff")), basis],
            "Positioning", ["CFTC"], w=40, h=16, refetch=3600000, strip=strip,
-           titleParam="group", titlePrefix="Futures positions by type of trader (CFTC TFF): ", cols=columns_of("tff", {"lev": "Lev", "am": "AM", "dealer": "Dealer"})),
-        _w("x_disagg_positions", "Commodity futures positions by type of trader (CFTC disaggregated)", "Managed money, producers and merchants, and swap "
+           titleParam="group", titlePrefix="CFTC Positioning (TFF): ", cols=columns_of("tff", {"lev": "Lev", "am": "AM", "dealer": "Dealer"})),
+        _w("x_disagg_positions", "Commodity Futures Positioning (CFTC)", "Managed money, producers and merchants, and swap "
            "dealers in energy, metal and farm futures: net contracts, net as a percent of open interest, change over a week and percentile of net "
            "% OI over 3 and 5 years. CFTC Disaggregated Commitments of Traders. " + dates,
            "table", "/x/disagg_positions", [_p("group", "Markets", "all", "Which commodities to list.", typ="tabs", options=ce.group_options("disagg")), basis],
            "Positioning", ["CFTC"], w=40, h=18, refetch=3600000, strip=strip,
-           titleParam="group", titlePrefix="Commodity futures positions by type of trader (CFTC): ",
+           titleParam="group", titlePrefix="CFTC Commodity Positioning: ",
            cols=columns_of("disagg", {"mm": "MM", "prod": "Prod", "swap": "Swap"})),
-        _w("x_cot_history", "Net positions by type of trader, % of open interest (CFTC)", "Net position of each type of trader in one futures contract as a "
+        _w("x_cot_history", "CFTC Positioning History (% OI)", "Net position of each type of trader in one futures contract as a "
            "percent of its open interest, report by report, with the 3-year percentile of the latest. " + dates,
            "chart", "/x/cot_history", [_p("code", "Contract", "13874A", "Futures contract (CFTC contract market code).", options=ce.CODE_OPTIONS), basis],
            "Positioning", ["CFTC"], w=20, h=18, raw=True, refetch=3600000, titleParam="code",
-           titlePrefix="Net positions by type of trader: ", strip=[RANGE_STRIP, {"param": "basis", "kind": "param"}]),
+           titlePrefix="CFTC Positioning (% OI): ", strip=[RANGE_STRIP, {"param": "basis", "kind": "param"}]),
     ]
 
 
@@ -1235,13 +1235,13 @@ def _bis():
     """BIS statistics: composite/macro/bis_macro.py."""
     from composite.macro import bis_macro as bis      # imported late: the module imports composite
     return [
-        _w("x_bis_global_liquidity", "Global liquidity: offshore dollar, euro and yen credit (BIS)", "Bank loans and debt securities in U.S. dollars, euros and yen "
+        _w("x_bis_global_liquidity", "Offshore Credit & Global Liquidity (BIS)", "Bank loans and debt securities in U.S. dollars, euros and yen "
            "owed by non-bank borrowers outside each currency's home area: growth against a year earlier, or the amount of one currency split into loans and "
            "securities, in trillions of that currency. Quarterly, published several months after the quarter ends.",
            "chart", "/x/bis_global_liquidity", [_p("view", "Show", "growth", "Growth of the three currencies, or the amount of one.", typ="tabs",
                                                    options=[{"label": v, "value": k} for k, v in bis.GLI_VIEWS.items()])],
            "Economy", ["BIS"], w=20, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, VIEW_STRIP]),
-        _w("x_bis_eer", "Effective exchange rates, 64 economies (BIS)", "Trade-weighted value of a currency against the BIS broad basket of 64 economies, monthly average, "
+        _w("x_bis_eer", "Effective Exchange Rates (BIS)", "Trade-weighted value of a currency against the BIS broad basket of 64 economies, monthly average, "
            "2020 = 100 (up = stronger): real (adjusted for relative consumer prices) or nominal. Up to eight countries.",
            "chart", "/x/bis_eer", [_p("country", "Countries", bis.EER_DEFAULT, "One or more of 64 economies.", options=bis.COUNTRY_OPTIONS, multiSelect=True),
                                    _p("view", "Basis", "real", "Adjusted for relative consumer prices, or not.", typ="tabs",
@@ -1265,7 +1265,7 @@ def _agri_desk():
     crop_strip = [{"param": "crop", "kind": "param"}]
     tonnes, pct, points = {"decimalPlaces": 1, "unit": "mn tonnes"}, {"decimalPlaces": 1, "suffix": "%"}, {"decimalPlaces": 1, "suffix": " pp", "signed": True}
     return [
-        _w("x_crop_stocks_use", "Crop stocks-to-use: exporters and the world without China", "Ending stocks in percent of a year's use by marketing year, for corn, soybeans or wheat: the main "
+        _w("x_crop_stocks_use", "Crop Stocks-to-Use (USDA)", "Ending stocks in percent of a year's use by marketing year, for corn, soybeans or wheat: the main "
            "exporters, the world and the world without China (USDA). The lower, the less there is to cover a bad harvest. A country's use counts its exports; the world's does not.",
            "chart", "/x/crop_stocks_use", [crop], "Agriculture", ["USDA"], w=20, h=22, raw=True, refetch=3600000, strip=[RANGE_STRIP, *crop_strip]),
         _w("x_food_price_index", "World food prices (FAO)", "The FAO Food Price Index and its five groups (cereals, vegetable oils, meat, dairy, sugar), monthly from 1990, 2014-2016 = 100, "
@@ -1308,7 +1308,7 @@ def _customs():
     """Customs duties in the Monthly Treasury Statement: composite/macro/customs.py."""
     from composite.macro import customs     # imported late: the module imports composite
     return [
-        _w("x_customs_duties", "Customs duties: receipts and refunds (Treasury)", "U.S. customs duties as cash, from the Monthly Treasury Statement: gross receipts, refunds and net "
+        _w("x_customs_duties", "U.S. Customs Duties (Treasury)", "U.S. customs duties as cash, from the Monthly Treasury Statement: gross receipts, refunds and net "
            "receipts by month, or each fiscal year's net receipts to date against the years before, USD bn. Published around the eighth business day of the next month, history from "
            "March 2015. Cash, not the tariff rate in law nor the effective rate (duties over the value of imports).",
            "chart", "/x/customs_duties", [_p("view", "Show", "monthly", "Each month, or the fiscal year to date.", typ="tabs",
@@ -1339,7 +1339,7 @@ def _segments():
             options=[{"label": v, "value": k} for k, v in sg.BY.items()])
     strip = [{"param": "by", "kind": "param"}]
     return [
-        _w("x_segments", "Segments: revenue, share, profit and margin (SEC)", "Revenue by business segment, place or product over five fiscal years, with "
+        _w("x_segments", "Segments (SEC)", "Revenue by business segment, place or product over five fiscal years, with "
            "each part's share and, for segments, the company's own profit measure and margin. Read from the tagged figures of 10-K, 20-F and 40-F "
            "reports and tied to the revenue of the income statement: what the rows leave is shown as Other. After a reorganisation the older years "
            "stand in rows of their own. U.S. SEC filers only.",
@@ -1368,7 +1368,7 @@ def _form_13f():
     pct = dict(formatterFn="normalizedPercent")
     mn = dict(decimalPlaces=1, prefix="$", suffix=" mn", unit="USD mn")
     return [
-        _w("x_filer_13f", "Superinvestor positions (Form 13F)", "What a large manager held at the latest quarter end against the quarter before: new, added, "
+        _w("x_filer_13f", "13F Manager Holdings", "What a large manager held at the latest quarter end against the quarter before: new, added, "
            "trimmed and exited positions, with the change in shares and in weight. Read from the Form 13F reports on SEC EDGAR, amendments applied, share "
            "counts restated for stock splits. Reports arrive up to 45 days after the quarter end and show long U.S. positions only: no short sales, "
            "cash or foreign listings.",
@@ -1390,7 +1390,7 @@ def _form_13f():
                  _col("price", "Price", tip="Value / shares at the quarter end, USD: not the price paid.", decimalPlaces=2, prefix="$", unit="USD"),
                  _col("value_prev_mn", "Previous value", tip="Value a quarter earlier, USD millions.", hide=True, **mn),
                  _col("class", "Class", "text", "Class of the security as written.", hide=True), _col("cusip", "CUSIP", "text", hide=True)]),
-        _w("x_top_holders", "Largest holders and what they did (Form 13F)", "The managers that hold most of the stock at the latest quarter end, against the quarter before: who "
+        _w("x_top_holders", "Top Institutional Holders (13F)", "The managers that hold most of the stock at the latest quarter end, against the quarter before: who "
            "added, trimmed, came in or left. Click a manager to see its other holdings. Two managers can report the same shares, so do not add the rows up. Reports arrive up to 45 "
            "days after the quarter end. U.S. listings only.",
            "table", "/x/top_holders", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing."),
@@ -1407,14 +1407,14 @@ def _form_13f():
                  _col("value_usd", "Value", tip="Shares x the managers' median price at the quarter end, USD.", prefix="$", unit="USD"),
                  _col("shares_prev", "Quarter before", tip="Shares a quarter earlier, restated for splits.", formatterFn="int", unit="count", hide=True),
                  _col("cik", "CIK", "text", "The manager's number at the SEC.", hide=True)]),
-        _w("x_holder_moves", "Who bought and sold most (Form 13F)", "The eight largest increases and the eight largest decreases among the managers' reported shares over the latest quarter. "
+        _w("x_holder_moves", "Largest 13F Position Changes", "The eight largest increases and the eight largest decreases among the managers' reported shares over the latest quarter. "
            "Managers without a report on one side are left out: no purchase or sale is read from that. U.S. listings only.",
            "chart", "/x/holder_moves", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. listing.")], "Fundamentals", ["SEC EDGAR"], w=16, h=20, raw=True, refetch=3600000,
            cols=[_col("holder", "Manager", "text", pinned="left", **CLICK_MANAGER), _col("status", "Move", "text"),
                  _col("change", "Change", tip="Shares against the quarter before.", formatterFn="int", unit="count", renderFn="greenRed"),
                  _col("change_pct", "Change %", tip="Blank for a new or closed position.", renderFn="greenRed", decimalPlaces=1, **pct),
                  _col("shares", "Shares now", tip="At the quarter end.", formatterFn="int", unit="count"), _col("cik", "CIK", "text", hide=True)]),
-        _w("x_holders_13f", "Institutional holders by quarter (Form 13F)", "How many managers hold the stock and how many shares they report together, over "
+        _w("x_holders_13f", "Institutional Ownership History (13F)", "How many managers hold the stock and how many shares they report together, over "
            "the last eight quarter ends, with the shares under their call and put positions. Counted from the SEC's data sets of all Form 13F reports. "
            "Several managers can report the same shares, so the total can pass the float. The first view reads one large SEC file per quarter and can "
            "need a few refreshes to complete. U.S. listings only.",
@@ -1532,37 +1532,37 @@ def _sec_events():
                  _col("shares", "Shares", tip="Aggregate shares reported on the cover page.", formatterFn="int", unit="count"),
                  _col("event_date", "Event date", "dateString", "Date of the event that required the filing.", hide=True),
                  _col("note", "Note", "text", "Why a figure is blank, or who else reports the same shares."), link]),
-        _w("x_ownership", "Ownership at a glance", "Four answers in a line each: who owns the company, whether institutions add or leave, whether insiders buy or sell by their own choice, "
+        _w("x_ownership", "Ownership Summary", "Four answers in a line each: who owns the company, whether institutions add or leave, whether insiders buy or sell by their own choice, "
            "and whether a holder has filed a Schedule 13D, which allows it to seek influence. Each with its date; click one for the card behind it. Outside the U.S.: what Yahoo Finance "
            "and, for Canada, TMX publish.",
            "markdown", "/x/ownership", [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker.")], "Fundamentals", ["SEC EDGAR", "Yahoo Finance"], w=40, h=8, refetch=3600000),
-        _w("x_insider_people", "Insiders: who acted, and with how much (Forms 3, 4, 5)", "One row for each officer, director and large holder that bought or sold in the last twelve months, or that filed at all, latest trader first: "
+        _w("x_insider_people", "Insider Summary (Forms 3, 4, 5)", "One row for each officer, director and large holder that bought or sold in the last twelve months, or that filed at all, latest trader first: "
            "what they bought minus sold by their own choice, the sales under 10b5-1 plans apart, and how much of the holding that moved. Click a name for that person's transactions. "
            "U.S. SEC filers only.",
            "table", "/x/insider_people", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."),
                                          _p("show", "Show", "traded", "Those who bought or sold in twelve months, or everyone who filed.", options=[{"label": n, "value": k} for k, n in ins.PEOPLE.items()])],
            "Fundamentals", ["SEC EDGAR"], w=24, h=20, refetch=3600000, strip=[{"param": "show", "kind": "param"}],
            cols=[_col("insider", "Insider", "text", "Click for this person's transactions.", pinned="left", **CLICK_INSIDER),
-                 _col("net_3m", "Net, 3 months", tip="Bought minus sold in the market by choice, USD: no 10b5-1 plan, no tax sale, nothing bought from the company. Blank: none.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
-                 _col("net_12m", "Net, 12 months", tip="Bought minus sold by choice, USD: no 10b5-1 plan, no tax sale. Blank: none.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
-                 _col("planned_12m", "10b5-1 plans, 12 months", tip="Trades under a plan adopted months before, USD. Not in the net.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("net_3m", "Net 3M", tip="Bought minus sold in the market by choice, USD: no 10b5-1 plan, no tax sale, nothing bought from the company. Blank: none.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
+                 _col("net_12m", "Net 12M", tip="Bought minus sold by choice, USD: no 10b5-1 plan, no tax sale. Blank: none.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
+                 _col("planned_12m", "10b5-1 (12M)", tip="Trades under a plan adopted months before, USD. Not in the net.", formatterFn="int", prefix="$", unit="USD"),
                  _col("holding_chg", "Holding changed", tip="Shares bought minus sold in twelve months, planned ones too, against the holding without those trades.", renderFn="greenRed", decimalPlaces=1, **frac),
                  _col("last_date", "Last trade", "dateString", "Of the latest purchase or sale; without one, of the latest transaction or filing."),
-                 _col("last_kind", "What", "text", "Kind of that transaction.", renderFn="textClass", renderFnParams={"classes": KINDS}),
+                 _col("last_kind", "Action", "text", "Kind of that transaction.", renderFn="textClass", renderFnParams={"classes": KINDS}),
                  _col("last_price", "Price", tip="Average price of that transaction, USD.", decimalPlaces=2, prefix="$", unit="USD"),
                  _col("role", "Role", "text", "Officer title, Director or 10% owner, as filed."),
                  _col("held", "Shares held", tip="Every account on the latest filings (own name, trusts, funds, family), with the class that converts into the listed one; no options, units or unvested awards. The people of a fund can report the same shares.", formatterFn="int", unit="count"),
                  _col("held_direct", "Held directly", tip="Of which in the person's own name.", formatterFn="int", unit="count", hide=True),
                  _col("last_shares", "Shares traded", tip="In that transaction; minus = disposed of.", formatterFn="int", unit="count", hide=True),
                  _col("owner_url", "All companies", "text", "This person's insider filings at every company, on SEC EDGAR.", linkLabel="EDGAR"), _col("owner_cik", "CIK", "text", hide=True)]),
-        _w("x_insider_flow", "Insider buying and selling by month", "Purchases, sales by choice and sales under 10b5-1 plans, by month over twelve months, with the share price. Exercises, tax "
+        _w("x_insider_flow", "Monthly Insider Flow", "Purchases, sales by choice and sales under 10b5-1 plans, by month over twelve months, with the share price. Exercises, tax "
            "withholding, gifts and grants are left out. U.S. SEC filers only.",
            "chart", "/x/insider_flow", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer.")], "Fundamentals", ["SEC EDGAR"], w=16, h=20, raw=True, refetch=3600000,
-           cols=[_col("month", "Month", "text", pinned="left"), _col("net", "Net by choice", tip="Bought minus sold by choice, USD.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
-                 _col("bought", "Bought", tip="By choice, USD.", formatterFn="int", prefix="$", unit="USD"), _col("sold", "Sold by choice", tip="USD.", formatterFn="int", prefix="$", unit="USD"),
-                 _col("planned", "Sold under plans", tip="Under Rule 10b5-1 plans, USD.", formatterFn="int", prefix="$", unit="USD"),
-                 _col("planned_bought", "Bought under plans", tip="Under Rule 10b5-1 plans, USD.", formatterFn="int", prefix="$", unit="USD"),
-                 _col("from_company", "From the company", tip="Bought in a placement or an offering, USD.", formatterFn="int", prefix="$", unit="USD")]),
+           cols=[_col("month", "Month", "text", pinned="left"), _col("net", "Discretionary net", tip="Bought minus sold by choice, USD.", formatterFn="int", prefix="$", unit="USD", renderFn="greenRed"),
+                 _col("bought", "Bought", tip="By choice, USD.", formatterFn="int", prefix="$", unit="USD"), _col("sold", "Discretionary sales", tip="USD.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("planned", "10b5-1 sales", tip="Under Rule 10b5-1 plans, USD.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("planned_bought", "10b5-1 buys", tip="Under Rule 10b5-1 plans, USD.", formatterFn="int", prefix="$", unit="USD"),
+                 _col("from_company", "Issuer purchases", tip="Bought in a placement or an offering, USD.", formatterFn="int", prefix="$", unit="USD")]),
         _w("x_insider_trades", "Insider transactions (Forms 4, 5, 144)", "Every purchase and sale by officers, directors and large holders over twelve months, newest first: price, value and what part of the "
            "holding it was. By choice, under a 10b5-1 plan and routine ones (exercises, tax withholding, gifts, grants) are kept apart. Planned (Form 144): the notices of proposed sales, and whether a sale followed. U.S. SEC filers only.",
            "table", "/x/insider_trades",
@@ -1573,7 +1573,7 @@ def _sec_events():
            "Fundamentals", ["SEC EDGAR"], w=40, h=18, refetch=3600000, strip=[{"param": "show", "kind": "param"}],
            cols=[_col("trade_date", "Date", "dateString", "Day of the transaction.", pinned="left"),
                  _col("insider", "Insider", "text", "Click for this person's transactions only.", **CLICK_INSIDER), _col("role", "Role", "text", "Officer title, Director or 10% owner, as filed."),
-                 _col("kind", "What", "text", "By choice unless the row says otherwise.", renderFn="textClass", renderFnParams={"classes": KINDS}),
+                 _col("kind", "Action", "text", "By choice unless the row says otherwise.", renderFn="textClass", renderFnParams={"classes": KINDS}),
                  _col("followed", "Form 4", "text", "Whether that person reported selling those shares on Form 4, from the day before the notice to 90 days after. Part sold: how many. None yet: the notice is at most 10 days old. No Form 4 since: the person has filed none after the notice, for instance after leaving the company, and may have sold. Blank: the seller's name is of nobody who files Form 4 here, such as a trust or its trustee.",
                       renderFn="textClass", renderFnParams={"classes": {"None yet": "sec-13d", "No sale reported": "strong", "Sale reported": "imp-low", "No Form 4 since": "imp-low"}}),
                  _col("shares", "Shares", tip="Minus = disposed of. Restated for splits since.", formatterFn="int", unit="count", renderFn="greenRed"),
@@ -1638,12 +1638,12 @@ def _credit():
            "(NY Fed Primary Dealer Statistics, millions / 1,000). Below zero = net short.", "chart", "/x/dealer_securitized",
            [_p("group", "Products", "abs", "Which family of securitized products.", typ="tabs", options=dealers.GROUP_OPTIONS)],
            "Credit", ["NY Fed"], w=18, h=18, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "group", "kind": "param"}]),
-        _w("x_dealer_transactions", "Primary dealer trading in ABS and MBS", "What primary dealers bought and sold during each week ended Wednesday, USD bn: "
+        _w("x_dealer_transactions", "Primary Dealer ABS & MBS Volume", "What primary dealers bought and sold during each week ended Wednesday, USD bn: "
            "asset-backed securities and non-agency RMBS and CMBS, or agency pass-throughs with TBA cash trades, TBA dollar rolls and specified "
            "pools apart (NY Fed Primary Dealer Statistics, millions / 1,000). Volumes, not positions.", "chart", "/x/dealer_transactions",
            [_p("group", "Products", "credit", "Credit products, or agency TBAs and specified pools.", typ="tabs", options=cycle_flows.GROUP_OPTIONS)],
            "Credit", ["NY Fed"], w=40, h=16, raw=True, refetch=3600000, strip=[RANGE_STRIP, {"param": "group", "kind": "param"}]),
-        _w("x_credit_cycle", "Corporate credit cycle: GZ spread and excess bond premium", "Federal Reserve staff estimates since 1973, monthly, bp: the "
+        _w("x_credit_cycle", "GZ Credit Spread & Excess Bond Premium", "Federal Reserve staff estimates since 1973, monthly, bp: the "
            "Gilchrist-Zakrajšek spread of U.S. nonfinancial corporate bonds over matched Treasuries, and the excess bond premium, the part expected "
            "default does not explain (above zero = tight credit). Or the chance of a recession starting within 12 months that the premium implies. "
            "A different measure from the ICE BofA option-adjusted spreads.", "chart", "/x/credit_cycle",
@@ -1701,7 +1701,7 @@ def _credit():
                  _col("ndfi_domestic_bn", "Domestic", tip="NDFI loans of domestic offices only, USD bn.", hide=True, **usd_bn),
                  _col("basis", "Basis", "text", "Consolidated (all offices) or domestic: a bank without foreign offices files domestic figures only."),
                  _col("cert", "FDIC cert", "text", "FDIC certificate number.", hide=True), _col("date", "Quarter", "dateString", "Report date.", hide=True)]),
-        _w("x_bdc_soi", "BDC loan marks (SEC schedules of investments)", "Business development companies, the public window on private credit: "
+        _w("x_bdc_soi", "BDC Portfolio Marks (SEC)", "Business development companies, the public window on private credit: "
            "portfolio fair value against cost at the latest filed quarter, unrealized gain or loss, first-lien, junior and equity mix, ten "
            "largest holdings, mean loan spread and maturity. From SEC BDC data sets and reported XBRL totals; six weeks or more behind the "
            "quarter end. Mix columns are blank where a filer's schedule does not add up to its reported totals.",

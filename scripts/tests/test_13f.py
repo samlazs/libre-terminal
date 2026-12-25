@@ -387,7 +387,7 @@ def test_holders():
     check(list(m2["data"][0]["x"]) == [4.0, -12.0, -5.0], f"buyers descending, then sellers descending ({m2['data'][0]['x']})")
     check(list(m2["data"][0]["y"]) == ["UBS AM", "Arrowstreet Capital", "Susquehanna…"] and all(len(y) <= 25 for y in m2["data"][0]["y"]), f"concise clean y labels without mid-word clip ({m2['data'][0]['y']})")
     check(m2["layout"]["xaxis"]["title"]["text"] == "Share change (mn), Q2–Q3 2026", f"compact quarter x-axis title ({m2['layout']['xaxis']['title']})")
-    pale = next(t for t in was["data"] if "no report now" in t["name"])
+    pale = next(t for t in was["data"] if "non-reporting managers" in t["name"])
     check(was["notes"][0].startswith("The grey part of the latest bar is not a sale. Manager 6") and pale["y"][:-1] == [None] * (len(pale["y"]) - 1) and pale["y"][-1] > 0 and was["layout"]["barmode"] == "stack",
           f"the count by quarter shows them apart ({was['notes']})")
     d = H.sides("AAA")

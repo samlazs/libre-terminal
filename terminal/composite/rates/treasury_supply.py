@@ -212,7 +212,7 @@ def treasury_maturity_wall():
                "marker": {"color": C.PALETTE[i % len(C.PALETTE)]}, "hovertemplate": "$%{y:,.1f} bn<extra>" + cls + "</extra>"}
               for i, cls in enumerate(CLASSES.values())]
     lay = C._layout(True, barmode="stack", bargap=0.25)
-    lay["xaxis"].update(type="category", categoryorder="array", categoryarray=BUCKET_LABELS, title={"text": "time left to maturity", "font": {"size": 10}})
+    lay["xaxis"].update(type="category", categoryorder="array", categoryarray=BUCKET_LABELS, title={"text": "Time to maturity", "font": {"size": 10}})
     top = max(lad["bucket_totals_bn"])
     lay["yaxis"].update(tickprefix="$", ticksuffix=" bn", tickformat=",~f", range=[0, top * 1.25])     # headline above the tallest bar
     wac = "n/a" if lad["wac_pct"] is None else f"{lad['wac_pct']:.2f}%"
