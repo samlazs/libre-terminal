@@ -105,6 +105,14 @@ HHH26 = instance(2026, [(REV, [], yr(2026, 100, 90)), (REV, [(SEG, BR)], yr(2026
 UNIT = lambda m: ("us-gaap:BusinessUnitAxis", m)  # noqa: E731
 JJJ26 = instance(2026, [(REV, [], yr(2026, 100, 90)), (REV, [(SEG, NO), UNIT("aaa:A")], yr(2026, 45, 41)), (REV, [(SEG, SO), UNIT("aaa:A")], yr(2026, 22, 19)),
                         (REV, [(SEG, SH), UNIT("aaa:B")], yr(2026, 33, 30))])
+# LLL: single-segment filer whose regional breakdown is tagged on two axes (ProductOrServiceAxis + StatementGeographicalAxis, like NFLX)
+STREAM = (PROD, "aaa:StreamingMember")
+LLL25 = instance(2025, [(REV, [], yr(2025, 100, 80, 60)), (REV, [STREAM], yr(2025, 100, 80, 60)),
+                        (REV, [STREAM, (GEO, "aaa:UCANMember")], yr(2025, 48, 39, 29)),
+                        (REV, [STREAM, (GEO, "aaa:EMEAMember")], yr(2025, 29, 23, 17)),
+                        (REV, [STREAM, (GEO, "aaa:LATAMMember")], yr(2025, 12, 10, 8)),
+                        (REV, [STREAM, (GEO, "aaa:APACMember")], yr(2025, 11, 8, 6))],
+                 plain=[("us-gaap:NumberOfReportableSegments", 1)])
 
 
 def subs(*reports):
@@ -125,7 +133,7 @@ def note(payload):
 
 
 ROUTES = {
-    r"company_tickers\.json": {str(i): {"cik_str": i + 1, "ticker": t, "title": t} for i, t in enumerate(("AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH", "JJJ", "KKK"))},
+    r"company_tickers\.json": {str(i): {"cik_str": i + 1, "ticker": t, "title": t} for i, t in enumerate(("AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH", "JJJ", "KKK", "LLL"))},
     r"CIK0000000001\.json": subs(("0000000001-26-000001", "10-K", "2026-10-30", "aaa-20260926.htm"), ("0000000001-24-000001", "10-K", "2024-11-01", "aaa-20240928.htm")),
     r"CIK0000000002\.json": subs(("0000000002-26-000001", "10-K", "2026-10-30", "bbb-26.htm"), ("0000000002-24-000001", "10-K", "2024-11-01", "bbb-24.htm")),
     r"CIK0000000003\.json": subs(("0000000003-25-000001", "10-K", "2025-10-30", "ccc-25.htm")),
@@ -136,7 +144,8 @@ ROUTES = {
     r"CIK0000000008\.json": subs(("0000000008-26-000001", "10-K", "2026-10-30", "hhh-26.htm")),
     r"CIK0000000009\.json": subs(("0000000009-26-000001", "10-K", "2026-10-30", "jjj-26.htm")),
     r"CIK0000000010\.json": subs(("0000000010-26-000001", "8-K12B", "2026-11-02", "k.htm")),
-    r"ggg-26_htm\.xml": GGG26, r"ggg-24_htm\.xml": GGG24, r"hhh-26_htm\.xml": HHH26, r"jjj-26_htm\.xml": JJJ26,
+    r"CIK0000000011\.json": subs(("0000000011-26-000001", "10-K", "2026-01-23", "lll-25.htm")),
+    r"ggg-26_htm\.xml": GGG26, r"ggg-24_htm\.xml": GGG24, r"hhh-26_htm\.xml": HHH26, r"jjj-26_htm\.xml": JJJ26, r"lll-25_htm\.xml": LLL25,
     r"aaa-20260926_htm\.xml": note(AAA26), r"aaa-20240928_htm\.xml": note(AAA24), r"bbb-26_htm\.xml": BBB26, r"bbb-24_htm\.xml": BBB24,
     r"ccc-25_htm\.xml": CCC25, r"ddd-24_htm\.xml": DDD24, r"fff-24_htm\.xml": "http5xx",
     r"/1/000000000126000001/MetaLinks\.json": json.dumps(META),
@@ -339,6 +348,17 @@ def test_chart():
     fails("segment_chart", {"symbol": "AAA", "by": "product", "measure": "margin"}, "input", "by segment only")
     fails("segment_chart", {"symbol": "BBB", "measure": "profit"}, "not_covered", "no segment profit")
     fails("segment_chart", {"symbol": "AAA", "measure": "moon"}, "input", "Choose a measure")
+    # Two-axis regional split (NFLX pattern): segment says Available: Geography, geography returns all 4 regions
+    fails("segments", {"symbol": "LLL", "by": "segment"}, "not_covered", "reports one segment. Available: Geography")
+    geo = C.dispatch("segments", {"symbol": "LLL", "by": "geography"})
+    gt = table(geo)
+    check([gt[("revenue", n)]["FY2025"] for n in ("UCAN", "EMEA", "LATAM", "APAC", "Total revenue")] == [48, 29, 12, 11, 100],
+          "two-axis regional split (ProductOrServiceAxis + StatementGeographicalAxis) ties cleanly")
+    # Table columns in xwidgets run oldest-to-newest, matching segment_chart x-axis chronological order
+    import xwidgets
+    seg_w = next(w for w in xwidgets.widgets().values() if w["widgetId"] == "x_segments")
+    fy_cols = [c["field"] for c in seg_w["data"]["table"]["columnsDefs"] if c["field"].startswith("FY")]
+    check(fy_cols == sorted(fy_cols), f"x_segments table columns run oldest-to-newest like chart ({fy_cols})")
 
 
 if __name__ == "__main__":

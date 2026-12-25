@@ -447,9 +447,11 @@ MOVED_UIDS = {
         },
     },
     "1.9.2": {
-        # Company > Ownership & Insiders: four answers, holders beside their moves, insiders beside their trades by month, stakes over 5%, every insider
-        # trade with the notices of sales, management and pay; the sources' own tables in one library
+        # Company > Financials -> Segments (own first-screen tab) and Ownership & Insiders
         "d:eq-company": {
+            "financials-3": "segments-0",
+            "financials-4": "segments-1",
+            "financials-5": "financials-3",
             "ownership-insiders-0": None,
             "ownership-insiders-1": None,
             "ownership-insiders-2": None,

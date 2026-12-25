@@ -39,7 +39,7 @@ FORMS = ("10-K", "10-KT", "20-F", "40-F")
 VIEW_TTL = 6 * 3600
 FILE_TTL = 400 * 86400               # a filed report does not change
 MAX_BYTES = 120 * 1024 * 1024        # an unpacked file longer than this is not read (the largest banks file 15-40 MB)
-PARSER = 4                           # part of the cache name: raise it when read_report changes what it returns
+PARSER = 5                           # part of the cache name: raise it when read_report changes what it returns
 VARIANTS = 4
 NEAR = 0.03                          # breakdowns that miss the reported revenue by less than this are as good as each other
 SEARCH_MAX = 16                      # names a subset search takes (2^16 sums)
@@ -151,18 +151,28 @@ def _facts(xml):
         if v is None:
             continue
         axes = [a for a in dims if a in AXES]
-        if len(axes) > 1 or len(dims) > 3:
-            continue
-        axis, member = (AXES[axes[0]], dims[axes[0]]) if axes else (None, None)
-        if axis == "segment" and PARTS in dims:
-            axis, member = "part", f"{member}|{dims[PARTS]}"
-        rest = tuple(sorted(f"{a}={m}" for a, m in dims.items() if a not in AXES and (axis != "part" or a != PARTS)))
-        if axis is None and rest:
+        if len(axes) > 2 or len(dims) > 3:
             continue
         step = 1.0 if dec in (None, "INF") or not re.fullmatch(r"-?\d{1,2}", dec) else 10.0 ** max(0, -int(dec))
-        at = facts.setdefault(tag, {}).setdefault(unit[u], {}).setdefault(rest, {}).setdefault(axis, {}).setdefault(member, {})
-        if end not in at or step < at[end][0]:           # the same amount also stands rounded in the text
-            at[end] = (step, v)
+        if not axes:
+            if dims:
+                continue
+            entries = [(None, None, ())]
+        elif len(axes) == 1:
+            a0 = axes[0]
+            axis, member = AXES[a0], dims[a0]
+            if axis == "segment" and PARTS in dims:
+                axis, member = "part", f"{member}|{dims[PARTS]}"
+            rest = tuple(sorted(f"{a}={m}" for a, m in dims.items() if a != a0 and (axis != "part" or a != PARTS)))
+            entries = [(axis, member, rest)]
+        else:
+            # Two breakdown axes together (e.g. Netflix: ProductOrServiceAxis=StreamingMember + StatementGeographicalAxis=<Region>):
+            # keep each breakdown under its own axis with the other axis recorded in `rest` so it never mixes with undimensioned rows.
+            entries = [(AXES[a0], dims[a0], tuple(sorted(f"{a}={m}" for a, m in dims.items() if a != a0))) for a0 in axes]
+        for axis, member, rest in entries:
+            at = facts.setdefault(tag, {}).setdefault(unit[u], {}).setdefault(rest, {}).setdefault(axis, {}).setdefault(member, {})
+            if end not in at or step < at[end][0]:           # the same amount also stands rounded in the text
+                at[end] = (step, v)
     for by_ccy in facts.values():
         for rests in by_ccy.values():
             rests.update(_grouped(rests))

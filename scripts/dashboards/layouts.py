@@ -201,11 +201,13 @@ DASHBOARDS = [
             [W("x:financials", 40, 22, wid="x_financials", title="Income statement")],
             [W("x:financials", 40, 22, wid="x_financials_balance", title="Balance sheet")],
             [W("x:financials", 40, 22, wid="x_financials_cash", title="Cash flow statement")],
-            [X("segments", 22, 22, title="Segments: revenue, share, profit and margin (SEC)"), X("segment_chart", 18, 22)],      # the figures and their picture
             [X("fundamental_chart", 40, 22, title="Fundamental Chart")],
-        ], auto=["equity/fundamental/revenue_per_segment", "equity/fundamental/revenue_per_geography", "equity/fundamental/employee_count",
+        ], auto=["equity/fundamental/employee_count",
                  "equity/fundamental/historical_attributes", "equity/fundamental/latest_attributes", "equity/fundamental/search_attributes",
                  "equity/fundamental/esg_score"]),
+        T("Segments", rows=[
+            [X("segments", 22, 32, title="Segments: revenue, share, profit and margin (SEC)"), X("segment_chart", 18, 32)],      # the figures and their picture
+        ], auto=["equity/fundamental/revenue_per_segment", "equity/fundamental/revenue_per_geography"]),
         # every ratio over time first; then where the multiple sits in its own history beside the market cap; what drives the
         # returns and what the company does with its cash, five years each at full width; the sources' own tables in one library
         T("Growth & Ratios", rows=[

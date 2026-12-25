@@ -1346,9 +1346,9 @@ def _segments():
            "table", "/x/segments", [_p("symbol", "Symbol", "AAPL", "Ticker of a U.S. SEC filer."), by],
            "Financials", ["SEC EDGAR"], w=40, h=20, refetch=3600000, strip=strip,
            cols=[_col("segment", "Segment", "text", "The company's own name for it. \"As reported to FY2022\": known only from an older report, on another basis.", pinned="left"),
-                 # one column for each year a report can give; the page leaves out those without figures
+                 # one column for each year a report can give (oldest to newest, matching the chart beside it)
                  *(_col(f"FY{y}", f"FY{y}", tip="Fiscal year, as the company numbers it. Amounts in millions of the reporting currency.", unit="row")
-                   for y in range(year + 1, year - 8, -1)),
+                   for y in range(year - 7, year + 2)),
                  _col("yoy", "YoY", tip="Latest fiscal year against the one before; share and margin in percentage points.", renderFn="greenRed", unit="row"),
                  _col("measure", "Measure", "text", hide=True), _col("unit", "Unit", "text", hide=True)]),
         _w("x_segment_chart", "Segment history (SEC)", "The segments, places or products of the table above as bars by fiscal year: revenue, share of revenue, "
