@@ -4,7 +4,7 @@
 
 A free, open-source market research terminal with built-in AI chat, running locally on your computer and opening in your browser.
 
-**New in 1.9:** keyless earnings call transcripts, a fail-closed ratio grid by year and quarter, a dedicated `Company › Segments` tab, redesigned Ownership & Insiders, daily official government yields for 15 economies, theme and watchlist news, and plain-language U.S. Congress and Federal Spending pages. See the [release notes](https://github.com/samlazs/libre-terminal/releases/latest).
+**New in 1.9:** keyless earnings call transcripts, an SEC-verified ratio grid by year and quarter, a dedicated `Company › Segments` tab, redesigned Ownership & Insiders, daily official government yields for 15 economies, theme and watchlist news, and plain-language U.S. Congress and Federal Spending pages. See the [release notes](https://github.com/samlazs/libre-terminal/releases/latest).
 
 **28 dashboards (121 tabs, 827 widget placements)** cover stocks, options, government and corporate bonds, credit spreads, currencies, commodities, energy, shipping, macroeconomics, SEC filings, and news. Data comes from public and official sources — Federal Reserve, U.S. Treasury, ECB, BIS, IMF, OECD, SEC, FINRA, CFTC, EIA, FDIC, Yahoo Finance, Nasdaq, TMX, and Deribit — partly through the [OpenBB Platform](https://github.com/openbq-org/OpenBB). Most screens work right away without an account or API key.
 
