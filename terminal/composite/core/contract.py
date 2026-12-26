@@ -416,6 +416,11 @@ COLUMNS["crypto_perps"] = {
     "share_pct": ("pct", "of the coin's open interest on the venues that answered"),
 }
 _ONCHAIN = "in the row's unit (a multiple, USD mn, thousands of addresses, EH/s)"
+COLUMNS["usdc_reserves"] = {
+    "supply_apy": ("pct", "annual supply yield with compounding"),
+    "borrow_apr": ("pct", "variable annual borrow rate without compounding"),
+    "liquidity": ("count", "native USDC tokens available in the reserve"),
+}
 COLUMNS["onchain_metrics"] = {
     "latest": ("index", "the latest UTC day, " + _ONCHAIN), "avg_7d": ("index", "mean of the 7 days to it, " + _ONCHAIN),
     "avg_30d": ("index", "mean of the 30 days to it, " + _ONCHAIN), "avg_1y": ("index", "mean of the 365 days to it, " + _ONCHAIN),

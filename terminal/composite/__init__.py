@@ -378,6 +378,7 @@ LATE_VIEWS = {
     "vol_regime": ("vol_regime", "vol_regime"),
     "crypto_perps": ("crypto_perps", "crypto_perps"),
     "stablecoin_supply": ("crypto_onchain", "stablecoin_supply"), "onchain_metrics": ("crypto_onchain", "onchain_metrics"),
+    "usdc_reserves": ("usdc_reserves", "usdc_reserves"),
     "onchain_history": ("crypto_onchain", "onchain_history"),
     "ofr_fsi": ("composite.macro.ofr_fsi", "ofr_fsi"),
     "mct_inflation": ("composite.macro.mct", "mct_inflation"),
