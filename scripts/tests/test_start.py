@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import types
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -26,6 +27,7 @@ import composite  # noqa: E402
 import local_paths  # noqa: E402
 import server  # noqa: E402
 import start_state  # noqa: E402
+from composite.core import http as http_core  # noqa: E402
 from version import VERSION  # noqa: E402
 
 TMP = Path(tempfile.mkdtemp(prefix="ltstart-"))
@@ -118,6 +120,60 @@ old = time.time() - 1000
 os.utime(RUN / "v5.json", (old, old))
 with patch.object(server, "_port_open", lambda _p, timeout=0.15: False):
     check(ask("/api/services")[1]["v5"]["starting"] is False, "one that has not answered for that long is not starting any more")
+
+# ---------------------------------------------------------------- a card asked while the data service starts
+asked = []
+
+
+def nobody(req, timeout, context=None):
+    asked.append(req.full_url)
+    raise urllib.error.URLError(ConnectionRefusedError(10061, "refused"))
+
+
+def swallows(_name, _params):               # what the price views do: the refusal becomes words about Yahoo
+    try:
+        composite.api(composite.V5, "equity/price/historical", symbol="AAPL")
+    except composite.CompositeError:
+        pass
+    raise composite.CompositeError("Yahoo Finance returned no prices just now.")
+
+
+def card(pid=True, fn=None, transport=nobody):
+    http_core._refused.clear()
+    (RUN / "v5.json").unlink(missing_ok=True)
+    if pid:
+        (RUN / "v5.json").write_text("{}", encoding="utf-8")
+    with patch.object(composite, "_transport", transport), patch.object(http_core, "_RETRY_DELAYS", ()), \
+            patch.object(server.composite, "dispatch", fn) if fn else contextlib.nullcontext():
+        st, body = ask("/x/board?preset=fx")
+    (RUN / "v5.json").unlink(missing_ok=True)
+    return st, body["error"]
+
+
+STARTING = "The data service is starting; this card keeps loading in the background."
+for fn in (swallows, None):                 # None: the real view of the currencies card
+    st, err = card(fn=fn)
+    check(st == 504 and err["kind"] == "timeout" and err["message"] == STARTING, f"a card refused by a starting data service says so and is asked again by the page, whatever its view made of it ({st}, {err})")
+st, err = card(pid=False, fn=swallows)
+check(st == 502 and "Yahoo" in err["message"], "a data service nobody started is not called starting")
+
+
+def input_error(_name, _params):
+    raise composite.CompositeError("No symbols given.", kind="input")
+
+
+http_core._refused[composite.V5] = (time.monotonic() + 60, "x")
+check(card(fn=input_error)[1]["kind"] == "input", "a wrong parameter stays a wrong parameter")
+http_core._refused.clear()
+asked.clear()
+with patch.object(composite, "_transport", nobody), patch.object(http_core, "_RETRY_DELAYS", ()):
+    said = [raised(lambda: composite.api(composite.V5, "a")) for _ in range(20)]
+    check(len(asked) == 3 and said == ["CompositeError"] * 20, f"twenty requests to a closed port cost the three tries of one ({len(asked)})")
+    http_core._refused[composite.V5] = (time.monotonic() - http_core.REFUSED_FOR_S, "x")
+    raised(lambda: composite.api(composite.V5, "a"))
+    check(len(asked) == 6, "and it is asked again right after")
+http_core._refused.clear()
+
 srv.shutdown()
 
 # ---------------------------------------------------------------- the warm-up waits for the data service, and counts what failed as failed
@@ -182,7 +238,16 @@ free = socket.socket()
 free.bind(("127.0.0.1", 0))
 began = time.monotonic()
 check(launcher.probe("v5", free.getsockname()[1], connect=0.3) == "down" and time.monotonic() - began < 1.0, "a closed port is found closed in well under a second")
+number = free.getsockname()[1]
 free.close()
+began = time.monotonic()
+check(launcher.first_look("v5", number) == "down" and time.monotonic() - began < 0.1, "a port nobody has is known at once")
+for where in ("127.0.0.1", "0.0.0.0"):       # another program, on this address or on all of them
+    with socket.socket() as other:
+        other.bind((where, 0))
+        other.listen()
+        with patch.object(launcher, "probe", lambda *_a, **_k: "busy"):
+            check(launcher.first_look("v5", other.getsockname()[1]) == "busy", f"a port somebody listens on ({where}) is asked who it is")
 
 
 def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", **flags):
@@ -206,7 +271,7 @@ def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", **flags):
         f.unlink()
     out = io.StringIO()
     a = types.SimpleNamespace(**{"no_browser": False, "no_wait": False, "wait": False, "no_update": True, "with_v4": False, "skip_v4": False, "ui_port": 7950, "v5_port": 7951, "v4_port": 7952, **flags})
-    with contextlib.redirect_stdout(out), patch.object(launcher, "probe", probe), patch.object(launcher, "_detached", detached), \
+    with contextlib.redirect_stdout(out), patch.object(launcher, "probe", probe), patch.object(launcher, "first_look", probe), patch.object(launcher, "_detached", detached), \
             patch.object(launcher, "supervisor_alive", lambda s: s in begun and after.get(s) is not None and s not in running), patch.object(launcher, "apply_keys_if_changed", lambda running: None), \
             patch.object(launcher, "prune_local", lambda: None), patch.object(launcher.webbrowser, "open", lambda _u: events.append("browser")), \
             patch.object(launcher, "rebuild_dashboards", lambda *_a, **_k: events.append("build")), patch.object(launcher, "wait_for_warm", lambda *_a, **_k: events.append("warm")), \

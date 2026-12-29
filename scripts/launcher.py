@@ -260,6 +260,22 @@ def probe(name: str, port: int, connect: float = 2) -> str:
         return "busy"
 
 
+def first_look(name: str, port: int) -> str:
+    """probe() for the start, before anything of ours is launched: a port this process can take for itself has nobody on it, which
+    is known at once. Not for polling: the look could be holding the port when the service wants it."""
+    s = socket.socket()
+    try:
+        if WIN:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        s.bind(("", port))                 # all addresses: refused by a listener on any of them (never listened on)
+        return "down"
+    except OSError:
+        pass
+    finally:
+        s.close()
+    return probe(name, port, connect=0.3)
+
+
 # ------------------------------------------------------------------ install
 def run_step(cmd, what, hint=None, env=None, note=""):
     say(f"  {what}{note}...")
@@ -870,7 +886,7 @@ def _until_up(s: str, p: dict, deadline: float, poll: float = 2.0) -> bool:
     """Wait for a service: True once it answers, False past the deadline or when its supervisor is gone."""
     grace = time.time() + 15              # the supervisor needs a moment to write its pid file
     while True:
-        if probe(s, p[s], connect=min(2.0, max(0.3, poll))) == "up":
+        if probe(s, p[s], connect=min(2.0, max(0.1, poll))) == "up":
             return True
         if (RUN / f"{s}.stopped.json").exists() and not supervisor_alive(s):
             return False
@@ -906,7 +922,7 @@ def cmd_start(a):
         return rc_upd
     services, use_v4 = _start_services(a)
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-        found = dict(zip(services, ex.map(lambda s: probe(s, p[s], connect=0.3), services)))
+        found = dict(zip(services, ex.map(lambda s: first_look(s, p[s]), services)))
     apply_keys_if_changed(running=any(found[s] == "up" for s in services if s != "ui"))
     if len(set(p.values())) < 3:
         fail(f"Ports must differ: {p}")

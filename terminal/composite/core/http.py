@@ -208,6 +208,8 @@ _cool: dict = {}                    # cooldown key -> monotonic time the provide
 _down: dict = {}                    # provider -> (monotonic time it may be asked again, message)
 _sems: dict = {}                    # provider -> BoundedSemaphore
 _pace: dict = {}                    # provider -> monotonic time the next request may start
+_refused: dict = {}                 # local data service (C.V5, C.V4) -> (monotonic time it last refused a connection, message)
+REFUSED_FOR_S = 1.5                 # that long its other requests fail at once: Windows takes 2 s to say a local port is closed
 
 
 # Quota usage survives cache invalidation and manual refresh. Only the last day's cap can matter.
@@ -422,6 +424,13 @@ class _ShortConnect(urllib.request.HTTPSHandler):
         return self.do_open(self.connection, req, context=self.context)
 
 
+def v5_refused_since(began: float) -> bool:
+    """Has the data service refused a connection since `began` (monotonic)? A view may have turned that into words of its own."""
+    with _state_lock:
+        hit = _refused.get(C.V5)
+    return hit is not None and hit[0] >= began
+
+
 def _transport(req, timeout, context=None):
     """The single outbound seam: every request is opened here (through fetch).
     Offline tests inject faults by replacing composite._transport (scripts/tests/_fixtures.py)."""
@@ -485,10 +494,14 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
         deadline = min(deadline, view_end)
         outer = view_end if outer is None else min(outer, view_end)
 
+    base = (C.V5 if url.startswith(C.V5) else C.V4) if is_local else None
     now = time.monotonic()
     with _state_lock:
         until = _cool.get(ckey, 0.0)
         down = _down.get(pname)
+        refused = _refused.get(base) if base else None
+    if refused and now < refused[0] + REFUSED_FOR_S:
+        raise _fail(refused[1], kind="upstream")
     if now < until:                                       # cooling down after a 429: no network I/O at all
         left = until - now
         raise _fail(f"{label} is limiting requests; try again in ~{int(left) + 1} s.", kind="rate_limited", retry_after=left)
@@ -602,6 +615,9 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
             else:
                 msg = f"{who} is not reachable ({reason if parse == 'json' else e})."
             last = _fail(msg, kind=kind)
+            if base and isinstance(reason, ConnectionRefusedError):
+                with _state_lock:
+                    _refused[base] = (time.monotonic(), msg)
             if not cut_short:
                 outage_err = last
             if _NET in retry_on and attempt + 1 < attempts and time.monotonic() < deadline:
