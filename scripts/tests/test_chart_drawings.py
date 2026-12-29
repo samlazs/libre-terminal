@@ -358,4 +358,5 @@ final = json.loads(store.path.read_text(encoding="utf-8"))["symbols"]
 check(got["searchSwitch"] == ["", True, 0], f"Symbol Search to NVDA: MSFT's drawings leave the chart, unsaved over ({got['searchSwitch']})")
 check(got["nvda"] == [1, "hline", "text,vline"], f"NVDA's own line is saved under NVDA only ({got['nvda']})")
 check(sorted(final) == ["AAPL", "MSFT", "NVDA"] and final["AAPL"]["rev"] == 8, "the file holds AAPL, MSFT and NVDA only")
+print("CASE browser")
 done("test_chart_drawings")

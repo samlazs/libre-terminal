@@ -66,9 +66,10 @@ def uid_moves():
     return {"rev": out["layoutRev"], "dashboards": dash, "states": states}
 
 
+moves = uid_moves()
 SCRIPTS = {
     "/__capture.js": CAPTURE,
-    "/__checks.js": "window.__uidMoves = " + json.dumps(uid_moves()) + ";\ntry {\n" + CHECKS + "\n} catch (e) { window.__fcError = String(e && e.message || e); }\n",
+    "/__checks.js": "window.__uidMoves = " + json.dumps(moves) + ";\ntry {\n" + CHECKS + "\n} catch (e) { window.__fcError = String(e && e.message || e); }\n",
     "/__report.js": REPORT,
 }
 
@@ -116,6 +117,13 @@ mm = re.match(r"frontend checks: (\d+) passed", result)
 check(mm is not None, result)
 n = int(mm.group(1))
 check(n >= 230, f"all browser checks ran ({n})")
+print("CASE page")
+if moves and moves["states"]:
+    expected = "migration ran " + ",".join(s["rev"] for s in moves["states"])
+    check(notes and expected in notes.group(1).split(" | "), "all migration inputs executed")
+    print("CASE migration")
+else:
+    print("test_frontend: migration skipped (missing V5 catalog or migration payload)")
 wjs = (STATIC / "widgets.js").read_text(encoding="utf-8")
 check('caches.delete("obb-slow-v1")' in wjs and 'caches.open("obb-slow-v1")' not in wjs
       and "slowCacheGet" not in wjs and "slowCachePut" not in wjs,

@@ -94,6 +94,7 @@ else:
             out4 = bd.build()
         check(not any("moved" in d for d in out4["dashboards"]), "V5+V4 build: no 'moved' entries (the map is for the default build)")
         check(out4.get("layoutRev") == "", "V5+V4 build: no layoutRev, so the page never records a release it did not apply")
+        print("CASE legacy")
     cur = mv.layout_sigs(out["dashboards"])
     bad = mv.problems(BASE["dashboards"], cur, mv.MOVED_UIDS.get(BASE["rev"], {}))   # no key yet: nothing may have moved
     check(not bad, f"every card of the last release keeps its id or is in MOVED_UIDS[{BASE['rev']!r}] "
@@ -114,5 +115,6 @@ else:
                     ends[t], kept = u, kept + 1
         check(kept > 600 and not wrong, f"a state from before {first}: every saved pick ends on its own card ({kept} cards, {wrong[:6]})")
         check(not lost, f"a state from before {first}: a card still on its dashboard keeps its picks ({lost[:6]})")
+    print("CASE layout")
 
 done("test_uid_moves")
