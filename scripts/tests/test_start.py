@@ -8,6 +8,7 @@ import http.client
 import io
 import json
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -34,6 +35,27 @@ TMP = Path(tempfile.mkdtemp(prefix="ltstart-"))
 local_paths.ensure()
 RUN = local_paths.RUN_DIR
 check(str(RUN) == str(launcher.RUN), "one run folder")
+
+
+# Nothing here may listen on anything but this computer's own address: Windows would ask its user to let Python on the network.
+# Refused before the real listen() is reached.
+_bind, _listen = socket.socket.bind, socket.socket.listen
+opened = []                                 # every bind and listen of this suite, by name
+
+
+def local_only(self, *a):
+    if self.getsockname()[0] not in ("127.0.0.1", "::1"):
+        raise AssertionError(f"FAILED: listening on {self.getsockname()[0]}")
+    opened.append("listen")
+    return _listen(self, *a)
+
+
+def counted_bind(self, address):
+    opened.append("bind")
+    return _bind(self, address)
+
+
+socket.socket.listen, socket.socket.bind = local_only, counted_bind
 
 
 def one(name, app=None):
@@ -234,20 +256,17 @@ with all_of(warming(fail=("market_news",))), patch.object(W, "_v5_up", lambda: u
     W._reset_warm_state()
 
 # ---------------------------------------------------------------- the launcher: the page first
+try:
+    local_only(types.SimpleNamespace(getsockname=lambda: ("0.0.0.0", 1)))       # no real socket: it must never get that far
+    refused = False
+except AssertionError:
+    refused = True
+check(refused and socket.socket.listen is local_only, "this suite refuses to listen on all addresses")
 free = socket.socket()
 free.bind(("127.0.0.1", 0))
 began = time.monotonic()
 check(launcher.probe("v5", free.getsockname()[1], connect=0.3) == "down" and time.monotonic() - began < 1.0, "a closed port is found closed in well under a second")
-number = free.getsockname()[1]
 free.close()
-began = time.monotonic()
-check(launcher.first_look("v5", number) == "down" and time.monotonic() - began < 0.1, "a port nobody has is known at once")
-for where in ("127.0.0.1", "0.0.0.0"):       # another program, on this address or on all of them
-    with socket.socket() as other:
-        other.bind((where, 0))
-        other.listen()
-        with patch.object(launcher, "probe", lambda *_a, **_k: "busy"):
-            check(launcher.first_look("v5", other.getsockname()[1]) == "busy", f"a port somebody listens on ({where}) is asked who it is")
 
 
 def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", **flags):
@@ -271,7 +290,7 @@ def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", **flags):
         f.unlink()
     out = io.StringIO()
     a = types.SimpleNamespace(**{"no_browser": False, "no_wait": False, "wait": False, "no_update": True, "with_v4": False, "skip_v4": False, "ui_port": 7950, "v5_port": 7951, "v4_port": 7952, **flags})
-    with contextlib.redirect_stdout(out), patch.object(launcher, "probe", probe), patch.object(launcher, "first_look", probe), patch.object(launcher, "_detached", detached), \
+    with contextlib.redirect_stdout(out), patch.object(launcher, "probe", probe), patch.object(launcher, "_detached", detached), \
             patch.object(launcher, "supervisor_alive", lambda s: s in begun and after.get(s) is not None and s not in running), patch.object(launcher, "apply_keys_if_changed", lambda running: None), \
             patch.object(launcher, "prune_local", lambda: None), patch.object(launcher.webbrowser, "open", lambda _u: events.append("browser")), \
             patch.object(launcher, "rebuild_dashboards", lambda *_a, **_k: events.append("build")), patch.object(launcher, "wait_for_warm", lambda *_a, **_k: events.append("warm")), \
@@ -357,5 +376,13 @@ check(stop(f"{py} -c pass")[:2] == ([], False), "a PID used again by another pro
 (RUN / "keys-applied.json").write_text("{}", encoding="utf-8")
 stop(absolute, "all")
 check((RUN / "keys-applied.json").exists(), "stop removes its own pid files and nothing else")
+
+# the launcher finds out about ports by connecting only: it has no bind, listen or server of its own
+source = (ROOT / "scripts" / "launcher.py").read_text(encoding="utf-8")
+check(not re.search(r"\.bind\(|\.listen\(|create_server|HTTPServer|socketserver", source), "the launcher never takes a port or listens on one")
+before = list(opened)
+for s, port in (("ui", 7950), ("v5", 7951), ("v4", 7952)):
+    launcher.probe(s, port, connect=0.1)
+check(opened == before, "looking at its three ports binds and listens on nothing")
 
 done("test_start")

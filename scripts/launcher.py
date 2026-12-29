@@ -242,7 +242,8 @@ _ORIG_URLOPEN = urllib.request.urlopen
 # ------------------------------------------------------------------ probing
 def probe(name: str, port: int, connect: float = 2) -> str:
     """'up' (answers like this service), 'busy' (something else holds the port) or 'down'. connect: seconds to wait for a connection.
-    Windows takes two seconds to say that nobody listens on a port, and a few milliseconds to connect where somebody does."""
+    Windows takes two seconds to say that nobody listens on a port, and a few milliseconds to connect where somebody does.
+    Only ever connects: a port is never taken or listened on to find out, so no firewall has anything to ask the user."""
     try:
         with socket.create_connection((HOST, port), timeout=connect):
             pass
@@ -258,22 +259,6 @@ def probe(name: str, port: int, connect: float = 2) -> str:
         return "busy" if name == "ui" else "up"
     except Exception:  # noqa: BLE001  (port open but not answering HTTP yet: still starting, or another program)
         return "busy"
-
-
-def first_look(name: str, port: int) -> str:
-    """probe() for the start, before anything of ours is launched: a port this process can take for itself has nobody on it, which
-    is known at once. Not for polling: the look could be holding the port when the service wants it."""
-    s = socket.socket()
-    try:
-        if WIN:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        s.bind(("", port))                 # all addresses: refused by a listener on any of them (never listened on)
-        return "down"
-    except OSError:
-        pass
-    finally:
-        s.close()
-    return probe(name, port, connect=0.3)
 
 
 # ------------------------------------------------------------------ install
@@ -922,7 +907,7 @@ def cmd_start(a):
         return rc_upd
     services, use_v4 = _start_services(a)
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-        found = dict(zip(services, ex.map(lambda s: first_look(s, p[s]), services)))
+        found = dict(zip(services, ex.map(lambda s: probe(s, p[s], connect=0.1), services)))
     apply_keys_if_changed(running=any(found[s] == "up" for s in services if s != "ui"))
     if len(set(p.values())) < 3:
         fail(f"Ports must differ: {p}")
