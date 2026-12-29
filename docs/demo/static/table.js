@@ -951,7 +951,7 @@
         var ftip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
         td.title = ftip ? td.textContent + " — " + ftip : String(v);
         if (said) td.textContent = said;
-        if (def.word && !c.perRow && row[def.word.field] === def.word.is) td.textContent = def.word.text + " " + td.textContent;       // what this row's figure is, beside it at any width
+        if (def.word && !c.perRow && row[def.word.field] === def.word.is) td.insertBefore(el("span", { class: "cw" }, def.word.text + " "), td.firstChild);       // what this row's figure is, beside it (in a narrow card above it)
         if (ftip) cls += " has-tip";
         var rf = def.renderFn;
         if (rf === "greenRed" || (Array.isArray(rf) && rf.indexOf("greenRed") >= 0)) cls += flat ? "" : v > 0 ? " pos" : v < 0 ? " neg" : "";
@@ -1030,6 +1030,8 @@
       var why = !c.perRow && row._why && row._why[c.field], mark = !c.perRow && row._marks && row._marks[c.field];
       if (why) { td.title = why; cls += " why"; }
       if (mark) { td.title = td.title + " — " + mark; cls += " marked"; }
+      // a flipped record of figures: its few words stand in the same column edge as the figures
+      if (c.perRow && c.numHead && !/(^| )n( |$)/.test(cls) && td.textContent.length <= 40) cls += " n";
       td.className = cls;
       return td;
     }

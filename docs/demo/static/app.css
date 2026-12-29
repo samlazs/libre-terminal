@@ -204,6 +204,8 @@ body.grid-dragging iframe { pointer-events: none !important; }
 .tv th.pin { background: var(--surface-2); z-index: 3; }
 .tv .pin ~ .pin { left: var(--pin2, 0px); }
 .tv .pin ~ .pin ~ .pin { position: static; }
+.tv td .cw { color: var(--text-2); }
+.w.narrow .tv td .cw { display: block; font-size: 10px; line-height: 1.1; }
 .tv td.cut { position: relative; color: transparent !important; }
 .tv td.cut > * { visibility: hidden; }
 .tv td.cut::after { content: "‹"; position: absolute; right: 4px; color: var(--text-2); }

@@ -6229,6 +6229,9 @@ window.__fcPromise = (async function (T) {
         data: [["United States", "US", 4.125], ["A", "A", 3.875], ["B", "B", 5.375], ["C", "C", 5.125], ["Euro area", "XM", 2.75], ["D", "D", 2]].map(function (r) { return { country: r[0], code: r[1], rate: r[2] }; }) });
       words = all("tbody tr").map(function (r) { return r.cells[1].textContent; }).join();
       ok(words === "midpoint 4.125%,3.875%,5.375%,5.125%,2.75%,2.00%" && /United States,4\.125/.test(pol.toCSV()), "policy rates: three decimals where the figure has them, the Fed's says midpoint, a copy keeps the number (" + words + ")");
+      var small = T.el("div", { class: "w narrow xs", style: { width: "300px", height: "200px", position: "relative" } }); stage.appendChild(small); small.appendChild(pol.el);
+      var fedCell = pol.el.querySelector("tbody tr td:nth-child(2)");
+      ok(fedCell.scrollWidth <= fedCell.clientWidth && getComputedStyle(fedCell.querySelector(".cw")).display === "block" && fedCell.textContent === "midpoint 4.125%", "policy rates: in the narrowest card the word stands above the figure, and neither is cut");
       clear();
 
       // scrolled sideways, no figure loses its minus sign
