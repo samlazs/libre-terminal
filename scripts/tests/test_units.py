@@ -137,12 +137,43 @@ check(by_event["Fed Interest Rate Decision"]["convention"] == econcal.FED_UPPER 
       and "midpoint" in econcal.FED_UPPER, f"the Fed decision row says upper bound, and how policy_path differs ({by_event['Fed Interest Rate Decision'].get('convention')})")
 cal_cols = {c["field"]: c for c in xw["x_econ_calendar"]["data"]["table"]["columnsDefs"]}
 for f in ("actual", "consensus", "previous", "revised_from"):
-    check(cal_cols[f].get("word") == {"field": "convention", "is": econcal.FED_UPPER, "text": "upper bound"} and cal_cols[f].get("tipField") == "convention",
+    check(cal_cols[f].get("word") == [{"field": "convention", "is": econcal.FED_UPPER, "text": "upper bound"}, {"field": "convention", "is": econcal.ECB_MAIN, "text": "main refinancing"}] and cal_cols[f].get("tipField") == "convention",
           f"the calendar prints 'upper bound' beside the Fed's {f}, and the whole basis on hover ({cal_cols[f]})")
 check("policy_path" not in econcal.FED_UPPER, f"a basis shown to a reader names no view by its code ({econcal.FED_UPPER})")
 check(by_event["Fed Chair Powell Speaks"]["convention"] == "" and by_event["Initial Jobless Claims"]["convention"] == "",
       "other rows carry no convention")
 check(by_event["Fed Interest Rate Decision"]["consensus"] == "3.75%", "the consensus text itself is never changed")
+# The ECB has three key rates; the calendar lists the deposit and the marginal lending rate by name, at the same minute. The
+# decision lies between them, so it is the main refinancing rate: said only where the answer itself shows it.
+def decided(*rows, country="Euro Zone", ccy="EUR", **ask):
+    """The basis of each row of a day whose calendar lists (event, actual, previous[, time]) rows."""
+    listed = [dict(CAL[1], id=str(i), date=f"2026-12-17 {(r + ('08:15',))[3]}", country=country, currency=ccy, event=r[0], actual=r[1], previous=r[2], importance="High" if "Decision" in r[0] else "Low")
+              for i, r in enumerate(rows)]
+    try:
+        econcal.fetch_investing = lambda start, end: [dict(r) for r in listed]
+        fresh()
+        return {r["event"]: r["convention"] for r in econcal.calendar(day="2026-12-17", today=dt.date(2026, 12, 17), **ask)["results"]}
+    finally:
+        econcal.fetch_investing = saved_fetch
+MRO, LOW, HIGH = ("ECB Interest Rate Decision", "2.90%", "2.65%"), ("Deposit Facility Rate", "2.75%", "2.50%"), ("ECB Marginal Lending Facility", "3.15%", "2.90%")
+got = decided(MRO, LOW, HIGH)
+check(got == {MRO[0]: econcal.ECB_MAIN, LOW[0]: "", HIGH[0]: ""} and "main refinancing rate" in econcal.ECB_MAIN and "deposit facility rate" in econcal.ECB_MAIN, f"the ECB decision is named, the rates that name themselves are not ({got})")
+check(decided(MRO, LOW, HIGH, importance="high") == {MRO[0]: econcal.ECB_MAIN}, "also when a filter leaves only the decision on screen")
+check(decided((MRO[0], "", "2.65%"), (LOW[0], "", "2.50%"), (HIGH[0], "", "2.90%"))[MRO[0]] == econcal.ECB_MAIN, "before the decision the previous rates tell")
+for why, rows in (("alone", (MRO,)), ("without the lending rate", (MRO, LOW)), ("without the deposit rate", (MRO, HIGH)), ("equal to the deposit rate", ((MRO[0], "2.75%", "2.50%"), LOW, HIGH)),
+                  ("contradicted by the previous rates", ((MRO[0], "2.90%", "2.50%"), LOW, HIGH)), ("beside rates of another time", (MRO, LOW + ("09:00",), HIGH + ("09:00",))), ("without figures", ((MRO[0], "", ""), LOW, HIGH))):
+    check(decided(*rows)[MRO[0]] == "", f"an ECB decision {why} stays unnamed")
+check(decided(("Interest Rate Decision", "6.00%", "5.50%"), ("Reverse REPO Rate", "3.35%", "3.35%"), ("Cash Reserve Ratio", "3.00%", "3.00%"), country="India", ccy="INR")["Interest Rate Decision"] == ""
+      and decided(("BoE Interest Rate Decision", "4.00%", "4.00%"), country="United Kingdom", ccy="GBP")["BoE Interest Rate Decision"] == "", "a bank whose rate the source does not tell stays unnamed")
+# what explains a figure names columns of its own table, so an export can carry it
+for wid, w in xw.items():
+    defs = (w["data"].get("table") or {}).get("columnsDefs") or []
+    have = {c["field"] for c in defs}
+    named = {f for c in defs for f in [*c.get("explains", []), *([c["tipField"]] if c.get("tipField") else []), *(x["field"] for x in ([c["word"]] if isinstance(c.get("word"), dict) else c.get("word", [])))]}
+    check(named <= have, f"{wid}: explanations point at its own columns ({named - have})")
+explained = {w: {c["field"] for c in xw[w]["data"]["table"]["columnsDefs"] if c.get("explains")} for w in ("x_country_monitor", "x_consensus", "x_bond_lookup", "x_econ_calendar", "x_board")}
+check(explained == {"x_country_monitor": {"gdp_series", "hicp_series", "unemp_series", "unemp_vintage"}, "x_consensus": {"basis"}, "x_bond_lookup": {"risk_basis"}, "x_econ_calendar": {"time_note"}, "x_board": {"basis", "stale", "as_of", "note"}},
+      f"hidden columns that say what a figure is are marked ({explained})")
 check("upper bound" in K.column_unit("econ_calendar", "consensus")[1] and "midpoint" in K.column_unit("policy_path_table", "rate")[1]
       and "midpoint" in K.column_unit("policy_rates", "rate")[1] and "midpoint" in K.column_unit("country_monitor", "policy")[1],
       "registry: calendar consensus = upper bound; policy path = effective rate near the midpoint; BIS policy rate = midpoint")

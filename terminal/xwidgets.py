@@ -133,7 +133,7 @@ RET_TIP = ("Price returns exclude distributions. Total returns reinvest distribu
 
 
 def widgets():
-    fed = {"tipField": "convention", "word": {"field": "convention", "is": econcal.FED_UPPER, "text": "upper bound"}}      # a calendar figure whose row states its basis
+    fed = {"tipField": "convention", "word": [{"field": "convention", "is": k, "text": v} for k, v in econcal.WORDS.items()]}      # a calendar figure whose row states its basis
     board_cols = [
         _col("name", "Name", "text", "Click a name to load it in the charts on this dashboard.", pinned="left", **CLICK_SYMBOL),
         _col("quote", "Quote", "text", "Currencies: the market quote shown under Last (USD/JPY = yen per dollar). The changes and returns are those of the "
@@ -150,7 +150,7 @@ def widgets():
         _col("range52", "52W range", tip="Where the last price sits between the lowest (0) and highest (100) daily close of the last 52 weeks.", renderFn="range"),
         _col("symbol", "Ticker", "text", "Yahoo Finance symbol. Click to open it (a company opens in Company, anything else in the Markets chart).", **OPEN_SYMBOL),
         _col("stale", "Last trade", "text", "Shown when a row's last price is more than 4 days older than the rest of the board (halted, delisted or "
-             "market closed): its date. That row's 1D change is left blank.", hide=True, showIfAny=True),
+             "market closed): its date. That row's 1D change is left blank.", hide=True, explains=["price"], showIfAny=True),
         _col("pair_last", "Last", tip="Currencies board: the market quote and its pair (1.43 USD/CAD = 1.43 Canadian dollars per U.S. dollar).", hide=True),
         _col("pair_pct", "Quote 1D", tip="Currencies board: change of the quote as written under Last. USD/CAD up = the Canadian dollar fell. "
              "Not coloured, because up is not always good for the currency named.", formatterFn="normalizedPercent", signed=True, hide=True),
@@ -158,7 +158,7 @@ def widgets():
         dict(_pct("usd_pct", "vs USD 1D", "Currencies board: the named currency against the U.S. dollar since the previous 17:00 New York close "
                   "(+ = currency stronger). Empty for crosses and the dollar index."), hide=True),
         dict(_pct("usd_ytd", "vs USD YTD", "Currencies board: the named currency against the U.S. dollar this year (+ = currency stronger)."), hide=True),
-        _col("low52", "52W low (close)", hide=True), _col("high52", "52W high (close)", hide=True), _col("as_of", "As of", "dateString", hide=True), _col("note", "Note", "text", hide=True),
+        _col("low52", "52W low (close)", hide=True), _col("high52", "52W high (close)", hide=True), _col("as_of", "As of", "dateString", hide=True, explains=["price"]), _col("note", "Note", "text", hide=True, explains=["price"]),
     ]
     watch_cols = board_cols[:2] + [_col("currency", "Ccy", "text", "Trading currency (GBp = pence).")] + board_cols[2:]
     mult = dict(decimalPlaces=1, suffix="x")
@@ -308,7 +308,7 @@ def widgets():
                  _col("up_7d", "Up 7d", hide=True, decimalPlaces=0), _col("down_7d", "Down 7d", hide=True, decimalPlaces=0),
                  _col("rev_low", "Revenue low", hide=True, scale=1e9, scaleUnit="B", decimalPlaces=1),
                  _col("rev_high", "Revenue high", hide=True, scale=1e9, scaleUnit="B", decimalPlaces=1), _col("rev_n", "Revenue analysts", hide=True, decimalPlaces=0),
-                 _col("basis", "Basis", "text", "EPS accounting basis: GAAP or Non-GAAP (Yahoo, the same on every row), Zacks adj. (Nasdaq). Blank when there is no estimate.", hide=True),
+                 _col("basis", "Basis", "text", "EPS accounting basis: GAAP or Non-GAAP (Yahoo, the same on every row), Zacks adj. (Nasdaq). Blank when there is no estimate.", hide=True, explains=["eps", "eps_low", "eps_high"]),
                  _col("end_date", "Period end", "dateString", "Last day of the period, as Yahoo gives it.", hide=True),
                  _col("note", "Note", "text", "Short flags: no estimate on this basis, unreliable EPS trend (changes blank), thin coverage, the other source's figure "
                       "when the two differ by over 20%, a quarter one source skips.",
@@ -494,7 +494,7 @@ def widgets():
                  _col("coupon_type", "Coupon type", "text", "FINRA coupon type (Fixed Plain Vanilla, Floating ...); yield math for fixed rate only."),
                  _col("is_144a", "144A", "text", "Rule 144A private placement (institutional buyers only)."),
                  _col("call_date", "Next call", "text", "Next call date where FINRA states it.", hide=True),
-                 _col("risk_basis", "Risk basis", "text", "How the yield, duration and convexity are computed.", hide=True),
+                 _col("risk_basis", "Risk basis", "text", "How the yield, duration and convexity are computed.", hide=True, explains=["ytm", "mod_duration", "convexity", "dv01"]),
                  _col("isin", "ISIN", "text", "US ISIN derived from the CUSIP (check digit computed).", hide=True),
                  _col("moodys_date", "Moody's date", "text", "Date of the Moody's rating.", hide=True),
                  _col("sp_date", "S&P date", "text", "Date of the S&P rating.", hide=True)]),
@@ -570,7 +570,7 @@ def widgets():
                  _col("stories", "Stories", tip="Distinct press stories in the session. Blank: older than the feeds reach; click the day to search it.", formatterFn="int", unit="count"),
                  _col("headline", "First headline", "text", "The highest-ranked story of the session, or its filing."),
                  _col("close", "Close", tip="Closing price in the trading currency; the latest price during a session.", decimalPlaces=2, unit="row"),
-                 _col("since", "Prior close date", "text", "Previous closing date used for the Move % when the prior trading day was not the preceding weekday (e.g. a market holiday or missing daily bar).", hide=True, showIfAny=True),
+                 _col("since", "Prior close date", "text", "Previous closing date used for the Move % when the prior trading day was not the preceding weekday (e.g. a market holiday or missing daily bar).", hide=True, explains=["chg_pct"], showIfAny=True),
                  _col("day", "Day", "text", hide=True), _col("pick", "Pick", "text", hide=True)]),
         _w("x_bank_failures", "U.S. Bank Failures (FDIC)", "Failed FDIC-insured banks, newest first: assets and deposits at failure, the FDIC's estimated loss to "
            "the Deposit Insurance Fund, and who took the bank over.", "table", "/x/bank_failures", [], "Banking", ["FDIC"], w=20, h=16, refetch=3600000,
@@ -615,14 +615,14 @@ def widgets():
            "table", "/x/country_monitor", [], "Economy", ["Eurostat", "OECD", "IMF", "BIS", "NY Fed", "ECB"], w=40, h=16, refetch=3600000, dynamicSource=True,
            cols=[_col("country", "Country", "text", "Click a country to load it in the country widgets on this dashboard.", pinned="left", **CLICK_COUNTRY),
                  _pct("gdp_yoy", "GDP y/y", "Real GDP, change against the same quarter a year earlier: Eurostat for the euro area, its members listed, Sweden and Switzerland, else the OECD.", heat=False), _col("gdp_q", "Quarter", "text"),
-                 _col("gdp_series", "GDP series", "text", "The series the GDP figure comes from, and Eurostat's flag when it is provisional or estimated.", hide=True),
+                 _col("gdp_series", "GDP series", "text", "The series the GDP figure comes from, and Eurostat's flag when it is provisional or estimated.", hide=True, explains=["gdp_yoy"]),
                  _lvl("cpi_yoy", "CPI y/y", "National consumer price index, change over twelve months (IMF). The euro area has none: see HICP."), _col("cpi_m", "Month", "text"),
                  _lvl("hicp_yoy", "HICP y/y", "Harmonised index of consumer prices, change over twelve months (Eurostat): one definition across the EU, the ECB's measure. "
                       "Shown for the euro area, its members listed, Sweden and Switzerland; Eurostat has none for the others. It can differ from the national index by several tenths of a point."), _col("hicp_m", "HICP month", "text"),
-                 _col("hicp_series", "HICP series", "text", "The series the HICP figure comes from.", hide=True),
+                 _col("hicp_series", "HICP series", "text", "The series the HICP figure comes from.", hide=True, explains=["hicp_yoy"]),
                  _lvl("unemp", "Unemployment", "Unemployment rate, seasonally adjusted (Eurostat for its countries, else the OECD's harmonised rate). Empty where neither has a monthly series."), _col("unemp_m", "Month ", "text"),
-                 _col("unemp_series", "Unemp. series", "text", "The series the unemployment figure comes from (dataset, country, frequency, adjustment).", hide=True),
-                 _col("unemp_vintage", "Unemp. vintage", "text", "The release the unemployment figure is from: the day Eurostat updated the series, or the OECD's was retrieved.", hide=True),
+                 _col("unemp_series", "Unemp. series", "text", "The series the unemployment figure comes from (dataset, country, frequency, adjustment).", hide=True, explains=["unemp"]),
+                 _col("unemp_vintage", "Unemp. vintage", "text", "The release the unemployment figure is from: the day Eurostat updated the series, or the OECD's was retrieved.", hide=True, explains=["unemp"]),
                  _policy("policy", "Policy rate", "Central-bank policy rate: the Federal Reserve's from the New York Fed (midpoint of the target range), the ECB's deposit facility rate from the ECB, the others from BIS."), _col("policy_d", "Rate date", "text", "Date of the policy rate shown."),
                  _yld("m3", "3M", "3-month rate: bill yield from the daily curve, else the OECD's 3-month interbank rate."),
                  _yld("y10", "10Y", "10-year government bond yield."), _bp("slope", "10Y-3M", "10-year yield minus 3-month bill yield, in basis points. Only where both come from the daily government curve (a 10-year bond minus an interbank rate is not a curve slope)."),
@@ -659,8 +659,8 @@ def widgets():
                  _col("previous", "Previous", "text", "The previous period's value (after any revision).", **fed),
                  _col("revised_from", "Previous before revision", "text", "The previous period's value as first published, when it was since revised.", hide=True, **fed),
                  _col("vs_consensus", "Vs consensus", "text", "Better or worse than the consensus, as Investing.com rates it for the currency.", hide=True),
-                 _col("time_note", "Time note", "text", "All Day or Tentative when the source gives no release time.", hide=True),
-                 _col("convention", "Basis", "text", "What the figure is where its name does not say it (the upper bound of the Fed's target range).", hide=True)]),
+                 _col("time_note", "Time note", "text", "All Day or Tentative when the source gives no release time.", hide=True, explains=["date"]),
+                 _col("convention", "Basis", "text", "What the figure is where its name does not say it (the upper bound of the Fed's target range, the ECB's main refinancing rate).", hide=True)]),
         _w("x_earnings_calendar", "Earnings Calendar", "Company earnings reports, soonest first and the largest companies first each day "
            "(market caps compared within one currency, U.S. dollars first): "
            "EPS and revenue against the consensus (green: beat, red: miss, as Investing.com rates them), the surprise, reporting time and "
@@ -1221,7 +1221,7 @@ def _cot():
                     _col(f"{t.key}_pctl_3y", f"{s} 3Y Pctl", tip=f"{who}: share of the last 3 years' weekly net % OI readings at or below the latest (100 = most net long).", decimalPlaces=0, unit="score"),
                     _col(f"{t.key}_pctl_5y", f"{s} 5Y Pctl", tip=f"{who}: the same over 5 years. Blank when the contract is younger.", decimalPlaces=0, unit="score", hide=True)]
         return out + [_col("report_date", "Report Date", "date", "Date of the positions.", hide=True),
-                      _col("week_ago", "1W Base", "date", "Report the 1-week changes are measured from.", hide=True)]
+                      _col("week_ago", "1W Base", "date", "Report the 1-week changes are measured from.", hide=True, explains=[f"{t.key}_chg_1w" for t in ce.REPORTS[report].traders])]
 
     return [
         _w("x_tff_positions", "Financial Futures Positioning (CFTC TFF)", "Leveraged funds, asset managers and dealers in Treasury, "
@@ -1602,7 +1602,7 @@ def _sec_events():
                  _col("acquired_by", "Acquired by", "text", "How the shares were acquired, as stated in the notice."),
                  _col("pct_out", "% of shares", tip="Proposed shares / shares outstanding stated in the notice.", decimalPlaces=4, suffix="%", hide=True), _col("broker", "Broker", "text", hide=True), _col("form", "Form", "text", hide=True),
                  _col("filing_date", "Filed", "dateString", "Day the form was filed.", hide=True), _col("security", "Security", "text", hide=True),
-                 _col("note", "Footnote", "text", "First footnote of the transaction, shortened.", hide=True), _col("owner_cik", "CIK", "text", hide=True), link]),
+                 _col("note", "Footnote", "text", "First footnote of the transaction, shortened.", hide=True, explains=["price", "value_usd"]), _col("owner_cik", "CIK", "text", hide=True), link]),
         _w("x_form_144", "Proposed insider sales (Form 144)", "Notices of proposed sale by officers, directors, large holders and other affiliates over the last "
            "twelve months, newest first, from SEC EDGAR. A notice is filed when the sell order is placed or before: it is an intention, not a confirmed "
            "sale. A 10b5-1 plan date means the sale follows a trading plan adopted on that day. U.S. SEC filers only.",

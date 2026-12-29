@@ -271,7 +271,7 @@ COLUMNS: dict[str, dict[str, tuple[str, str | None]]] = {
         "consensus": ("text", "as the source prints it; for a Fed rate decision the upper bound of the target range "
                               "(policy_path shows the expected effective rate, near the range midpoint)"),
         "previous": ("text", "as the source prints it"), "revised_from": ("text", "as the source prints it"),
-        "convention": ("text", "the quote convention of a row whose consensus is not self-explanatory (Fed: upper bound)"),
+        "convention": ("text", "the quote convention of a row whose consensus is not self-explanatory (Fed: upper bound; ECB: main refinancing rate)"),
     },
     # structured credit (composite/credit/)
     "bank_ndfi_leaders": {

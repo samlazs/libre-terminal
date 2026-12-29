@@ -412,7 +412,7 @@
     }
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { ok(); return true; }, fallback);
-    } catch (e) { /* refused at once: the same way out */ }
+    } catch (e) { /* refused at once */ }      // lt-allow: a refusal is answered by the fallback on the next line, which opens the text to copy by hand
     return Promise.resolve(fallback());
   };
   /** A safe file name from a card title. */

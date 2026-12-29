@@ -6234,7 +6234,7 @@ window.__fcPromise = (async function (T) {
       var pol = T.table(stage, { curated: true, colDefs: [{ field: "country", headerName: "Bank", cellDataType: "text" }, RATE, { field: "code", hide: true }],
         data: [["United States", "US", 4.125], ["A", "A", 3.875], ["B", "B", 5.375], ["C", "C", 5.125], ["Euro area", "XM", 2.75], ["D", "D", 2]].map(function (r) { return { country: r[0], code: r[1], rate: r[2] }; }) });
       words = all("tbody tr").map(function (r) { return r.cells[1].textContent; }).join();
-      ok(words === "midpoint 4.125%,3.875%,5.375%,5.125%,2.75%,2.00%" && /United States,4\.125/.test(pol.toCSV()), "policy rates: three decimals where the figure has them, the Fed's says midpoint, a copy keeps the number (" + words + ")");
+      ok(words === "midpoint 4.125%,3.875%,5.375%,5.125%,2.75%,2.00%" && /^Bank,Policy rate \(%\),Policy rate basis\r\nUnited States,4\.125,midpoint\r\nA,3\.875,\r/.test(pol.toCSV()), "policy rates: three decimals where the figure has them, the Fed's says midpoint, a copy keeps the number (" + words + ")");
       var small = T.el("div", { class: "w narrow xs", style: { width: "300px", height: "200px", position: "relative" } }); stage.appendChild(small); small.appendChild(pol.el);
       var fedCell = pol.el.querySelector("tbody tr td:nth-child(2)");
       ok(fedCell.scrollWidth <= fedCell.clientWidth && getComputedStyle(fedCell.querySelector(".cw")).display === "block" && fedCell.textContent === "midpoint 4.125%", "policy rates: in the narrowest card the word stands above the figure, and neither is cut");
@@ -6267,7 +6267,7 @@ window.__fcPromise = (async function (T) {
 
       // the same for figures sent as text (the economic calendar prints each with its own unit), and the mark never hides what can be read
       var BASE = "Upper bound of the range", textCol = function (f) { return { field: f, headerName: f, cellDataType: "text", tipField: "convention", word: { field: "convention", is: BASE, text: "upper bound" } }; };
-      var card = function (w) { var c = T.el("div", { class: "w narrow", style: { width: w + "px", height: "300px", position: "relative", display: "flex", flexDirection: "column" } }); stage.appendChild(c); return c; };
+      var card = function (w) { var c = T.el("div", { class: "w narrow", style: { width: w + "px", height: "440px", flex: "none", position: "relative", display: "flex", flexDirection: "column" } }); stage.appendChild(c); return c; };
       var glyphs = function (td) { var l = Infinity, r = -Infinity, w = document.createTreeWalker(td, NodeFilter.SHOW_TEXT), t; while ((t = w.nextNode())) { var g = document.createRange(); g.selectNodeContents(t); [].forEach.call(g.getClientRects(), function (b) { if (b.width) { l = Math.min(l, b.left); r = Math.max(r, b.right); } }); } return { left: l, right: r }; };
       // over every scroll position: figures shown without their start, and cells hidden though all of their text can be read
       var sweep = function (tv, pick, to) {
@@ -6284,15 +6284,34 @@ window.__fcPromise = (async function (T) {
         }
         return out;
       };
-      var prints = ["-31.0", "-1.1%", "-0.40%", "\u22122.389B", "(5.2%)", "-$17.2B", "$-3.1", "+0.3%", "1,204K", "4.25%"];
-      var calCols = [{ field: "date", headerName: "Date", cellDataType: "text", pinned: "left" }, { field: "event", headerName: "Event", cellDataType: "text" }].concat(["actual", "consensus", "previous"].map(textCol));
-      var cal = T.table(card(300), { curated: true, colDefs: calCols, data: prints.map(function (p, k) { return { date: "2026-12-2" + k % 9, event: "10-Year Note, release number " + k, actual: p, consensus: p, previous: p, convention: k === 9 ? BASE : "" }; }) });
-      var got = sweep(cal, function (td) { return td.cellIndex > 1; }, cal.el.scrollWidth - cal.el.clientWidth);
+      var prints = ["-31.0", "-1.1%", "-0.40%", "\u22122.389B", "(5.2%)", "-$17.2B", "$-3.1", "+0.3%", "1,204K", "4.25%", "<0.1", "<-0.1", ">5.0%", "\u2265 2.5x"];
+      var calCols = [{ field: "date", headerName: "Date", cellDataType: "text", pinned: "left" }, { field: "event", headerName: "Event", cellDataType: "text" }].concat(["actual", "consensus", "previous"].map(textCol), { field: "tail", headerName: "A last column wide enough to scroll all the others away", cellDataType: "text" }, { field: "convention", headerName: "Basis", cellDataType: "text", hide: true });
+      var cal = T.table(card(300), { curated: true, colDefs: calCols, data: prints.map(function (p, k) { return { date: "2026-12-2" + k % 9, event: "10-Year Note, release number " + k, actual: p, consensus: p, previous: p, tail: "t", convention: k === 9 ? BASE : "" }; }) });
+      var got = sweep(cal, function (td) { return td.cellIndex > 1 && td.cellIndex < 5; }, cal.el.scrollWidth - cal.el.clientWidth);
       ok(got.lost === 0 && got.wrong === 0 && got.cut > 50, "table: a figure in a text column is whole or hidden whole at every scroll position (" + JSON.stringify(got) + ")");
+      // what counts as a figure: text that still reads as a number, another one, once its first characters are covered
+      var FIGS = ["-0.40%", "-31.0", "-2.389B", "(1.2)", "(5.2%)", "\u22125", "\u20135.1", "+0.3%", "-5", "$-3.1", "-$17.2B", "$1,234.5", "US$ 12", "USD -5.1", "1,204K", "51.9", "12.29", ".5", "0.25%", "3.5x", "25 bp", "-3 bps", "+1.5pp", "1.2bn", "3.4Bn", "5.2B USD",
+        "5%", "7", "12M", "-1M", "1.5M", "<0.1", "<-0.1", ">5.0%", "< 0.1", "<=0.5%", "\u22642", "\u22652.5", "~3.1%", "\u22483", "\u00b10.5", "2.5% (Q3)", "-0.4% y/y", "4.00\u20134.25%", "-1.2% to 3%", "4.00%-4.25%", "4.00-4.25"];
+      var WORDS = ["12.29.2026", "2026.12.29", "2026-12-29", "2026-12", "10-12", "12/29/2026", "Dec 29", "MAY 5", "Q4 2026", "2025\u20132026", "...", "\u2026", ".", "-", "\u2013", "<", "", "-2 days", "+1 day", "- 2 days late", "1M", "3M", "6M", "3m", "1Y", "10Y", "2s10s", "10-K", "8-K", "144A", "3M Company", "10-Year Note Auction",
+        "4:15 p.m.", "16:30", "192.168.1.1", "1.2.3", "N/A", "<none>", "> all", "-foo", "H.15", "5 of 7", "+1 416 555 0100"];
+      var badFig = FIGS.filter(function (t) { return !T.isFigure(t); }), badWord = WORDS.filter(function (t) { return T.isFigure(t); });
+      ok(!badFig.length, "table: read as figures (not: " + badFig.join(" | ") + ")"); ok(!badWord.length, "table: not read as figures (yet: " + badWord.join(" | ") + ")");
+      var other = T.table(card(300), { curated: true, colDefs: [{ field: "date", headerName: "Date", cellDataType: "text", pinned: "left" }].concat(["w1", "w2", "w3", "w4"].map(function (f) { return { field: f, headerName: f + " words", cellDataType: "text" }; })), data: WORDS.filter(Boolean).slice(0, 14).map(function (t) { return { date: "2026-12-21 10:00", w1: t, w2: t, w3: t, w4: t }; }) });
+      got = sweep(other, function () { return true; }, other.el.scrollWidth - other.el.clientWidth);
+      ok(other.el.scrollWidth > other.el.clientWidth + 40 && got.cut === 0, "table: dates, tenors and words are never hidden (" + JSON.stringify(got) + ")");
       got = sweep(cal, function (td) { return td.cellIndex === 1; }, 200);
       ok(got.cut === 0 && got.lost > 0, "table: words may pass under the pinned column, they are not hidden (" + JSON.stringify(got) + ")");
       move(cal, 0);
       var fed = all("tbody tr")[9].cells[2], plainRow = all("tbody tr")[8].cells[2];
+      // a file has no hover and no words beside a figure: what explains a figure goes with it, the figures stay raw
+      var lines = cal.toCSV().split("\r\n");
+      ok(/,Basis$/.test(lines[0]) && lines[10] === "2026-12-20,\"10-Year Note, release number 9\",4.25%,4.25%,4.25%,t," + BASE && /,-31\.0,t,$/.test(lines[1]), "copy: a hidden basis is written beside the raw figures (" + lines[0] + " | " + lines[10] + " | " + lines[1] + ")");
+      ok(cal.toCSV("\t").split("\r\n")[10].split("\t")[6] === BASE, "copy: the same in what is pasted into a sheet");
+      cal.setFilter("number 3"); ok(!/Basis/.test(cal.toCSV()), "copy: no basis column when no exported row has one"); cal.setFilter("");
+      cal.setColumns(["date", "event"]); ok(!/Basis/.test(cal.toCSV()), "copy: nor when the figures it explains are not shown"); cal.setColumns(["date", "actual", "convention"]); ok(cal.toCSV().split("\r\n")[0].match(/Basis/g).length === 1, "copy: a basis on screen is not written twice"); cal.setColumns(null);
+      var noted = T.table(document.createElement("div"), { curated: true, colDefs: [{ field: "n", headerName: "Name", cellDataType: "text" }, { field: "gdp", headerName: "GDP", cellDataType: "number" }, { field: "v", headerName: "V", cellDataType: "number" }, { field: "src", headerName: "Series", cellDataType: "text", hide: true, explains: ["gdp"] }, { field: "id", headerName: "ID", cellDataType: "text", hide: true }], data: [{ n: "A", gdp: 1, v: 2, src: "namq", id: "x1" }, { n: "B", gdp: 3, v: 4, src: "", id: "x2" }] });
+      ok(noted.toCSV() === "Name,GDP,V,Series\r\nA,1,2,namq\r\nB,3,4,", "copy: a column that says what it explains goes too, a hidden key does not (" + noted.toCSV() + ")");
+      noted.setTranspose(true); ok(/\r\nSeries,namq,?$/.test(noted.toCSV()) && !/x1/.test(noted.toCSV()), "copy: also from a flipped record (" + noted.toCSV() + ")");
       ok(fed.textContent === "upper bound 4.25%" && fed.querySelector(".cw") && /Upper bound of the range/.test(fed.title) && fed.classList.contains("has-tip") && plainRow.textContent === "1,204K" && !plainRow.classList.contains("has-tip"),
         "table: the basis of a figure stands beside it, in full on hover, and only on its own row (" + fed.textContent + " | " + fed.title + ")");
       clear();
@@ -6319,7 +6338,7 @@ window.__fcPromise = (async function (T) {
       ok(outRow && !clearPins.length, "table: the pinned name is opaque in every row, also of a peer left out (" + clearPins.join() + ")");
       ok(getComputedStyle(outRow.cells[0]).color !== getComputedStyle(inRow.cells[0]).color && /line-through/.test(getComputedStyle(outRow.cells[0]).textDecorationLine), "peers: a peer left out still looks left out");
       ["hl", "pinrow", "tot", "sub", "comp-excl", "comp-excl hl", "comp-excl tot", "node"].forEach(function (k) { inRow.className = k; ok(solid(inRow.cells[0]), "table: pinned cell opaque in a row marked " + k); });
-      [].slice.call(document.styleSheets).forEach(function (sh) { var rules = []; try { rules = [].slice.call(sh.cssRules); } catch (e) { /* another origin */ } rules.filter(function (r) { return /\.tv tr[^,]*:hover/.test(r.selectorText || "") && !/td\.heat/.test(r.selectorText); }).forEach(function (r) {
+      [].slice.call(document.styleSheets).forEach(function (sh) { var rules = []; try { rules = [].slice.call(sh.cssRules); } catch (e) { rules = []; } rules.filter(function (r) { return /\.tv tr[^,]*:hover/.test(r.selectorText || "") && !/td\.heat/.test(r.selectorText); }).forEach(function (r) {      // lt-allow: a stylesheet of another origin has no readable rules, so there is none to check
         inRow.className = ""; inRow.cells[0].style.cssText = r.style.cssText; ok(solid(inRow.cells[0]), "table: pinned cell opaque under the pointer (" + r.selectorText + ")"); inRow.cells[0].style.cssText = ""; }); });
       clear();
 

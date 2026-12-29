@@ -600,8 +600,15 @@
   /** The words of a coded value (terminal/columns.py LABELS), or "". */
   function labelOf(def, v) { return typeof v === "string" && def && def.labels && Object.prototype.hasOwnProperty.call(def.labels, v) ? def.labels[v] : ""; }
 
-  // a figure sent as text (the economic calendar's "-0.40%", "1,204K"): it starts with a sign, or is a number and its unit
-  var FIGURE = /^\(?\s?([A-Z]{0,3}[$€£¥])?\s?([-−–+]\s?([A-Z]{0,3}[$€£¥])?\s?[\d.]|[\d.][\d,.]*\s?(%|x|bps?|pts?|[KMBT]n?)?\)?(?=$|\s*\())/i;
+  // A figure sent as text (the economic calendar's "-0.40%", "1,204K", "<0.1"): the whole text is one number, or a range of two,
+  // with its comparison, sign, currency, unit and a note in brackets. A date, a tenor or a count of days is not one.
+  var FIGURE = (function () {
+    var ccy = "(?:[A-Z]{0,3}[$€£¥]|(?:USD|EUR|GBP|JPY|CAD|CHF|AUD)(?=[\\s\\d.+−-]))?", sign = "[-−–+±]?", per = "(?:\\s?(?:[ymq]\\/[ymq]|[YMQ]o[YMQ]|p\\.a\\.))?";
+    var one = "(?:<=|>=|[<>≤≥~≈])?\\s?\\(?" + sign + "\\s?" + ccy + "\\s?" + sign + "(?:\\d+(?:,\\d+)*(?:\\.\\d+)?|\\.\\d+)\\s?(?:%|‰|x|bps?|pp|pts?|[KMBTmbt]n?|k)?(?:\\s(?:USD|EUR|GBP|JPY|CAD|CHF|AUD))?" + per + "\\)?";
+    return new RegExp("^" + one + "(?:(?:\\s?(?:–|to)\\s?|-)" + one + ")?(?:\\s*\\([^)]*\\))?$");
+  })();
+  var NOT_FIGURE = /^\d[Mm]$|^\d{4}\s?–\s?\d{2,4}$|^\d+-\d+$/;      // a tenor (3M), a span of years, a month (2026-12) or a bare pair
+  T.isFigure = function (text) { text = String(text).trim(); return FIGURE.test(text) && !NOT_FIGURE.test(text); };
   /** Where the text of a cell starts on screen, by its characters: a line of its own (.cw) is as wide as the cell, its word is not. */
   function textLeft(td) {
     var left = Infinity, walk = document.createTreeWalker(td, NodeFilter.SHOW_TEXT), at = document.createRange(), t;
@@ -610,6 +617,29 @@
       [].forEach.call(at.getClientRects(), function (r) { if (r.width) left = Math.min(left, r.left); });
     }
     return left;
+  }
+
+  /** The words a row's figure needs beside it ("midpoint", "upper bound"), or "": def.word is {field, is, text}, or a list of them. */
+  function wordOf(def, row) {
+    var hit = def && def.word && [].concat(def.word).filter(function (w) { return row && row[w.field] === w.is; })[0];
+    return hit ? hit.text : "";
+  }
+  /**
+   * What a file must say about the figures in it, which on screen is a hover or a word beside them: the columns not shown that
+   * explain a shown one (its tipField, or their own explains: [fields]), and a column of the words where no column says it.
+   * Only what some exported row fills.
+   */
+  function explaining(all, shown, rows) {
+    var has = {}, on = {}, out = [];
+    shown.forEach(function (c) { on[c.field] = 1; if (c.def.tipField) has[c.def.tipField] = 1; });
+    all.forEach(function (c) {
+      if (on[c.field] || !(has[c.field] || (c.def.explains || []).some(function (f) { return on[f]; }))) return;
+      if (rows.some(function (r) { return r[c.field] != null && r[c.field] !== ""; })) out.push({ name: c.name, of: function (r) { return r[c.field]; } });
+    });
+    shown.forEach(function (c) {
+      if (c.def.word && !c.def.tipField && rows.some(function (r) { return wordOf(c.def, r); })) out.push({ name: c.name + " basis", of: function (r) { return wordOf(c.def, r); } });
+    });
+    return out;
   }
 
   T.table = function (host, opts) {
@@ -672,7 +702,7 @@
         var td = row && row.cells[at];
         if (!td || td.classList.contains("null") || !td.firstChild) return;
         var word = td.querySelector(".cw");
-        if (!td.classList.contains("n") && !FIGURE.test(td.textContent.slice(word ? word.textContent.length : 0))) return;
+        if (!td.classList.contains("n") && !T.isFigure(td.textContent.slice(word ? word.textContent.length : 0))) return;
         if (textLeft(td) < edge) cut.push(td);
       }
       for (; lo < rows.length && rows[lo].getBoundingClientRect().top <= box.bottom; lo++) look(rows[lo]);
@@ -1039,7 +1069,8 @@
         }
       }
       // what this row's figure is, beside it (in a narrow card above it): the midpoint or the upper bound of a target range
-      if (def.word && (c.perRow ? c.src : row)[def.word.field] === def.word.is) td.insertBefore(el("span", { class: "cw" }, def.word.text + " "), td.firstChild);
+      var beside = wordOf(def, c.perRow ? c.src : row);
+      if (beside) td.insertBefore(el("span", { class: "cw" }, beside + " "), td.firstChild);
       // why a cell has no figure, and what is to be known of one that has: said by the row itself, on hover
       var why = !c.perRow && row._why && row._why[c.field], mark = !c.perRow && row._marks && row._marks[c.field];
       if (why) { td.title = why; cls += " why"; }
@@ -1252,8 +1283,11 @@
         }
         // comps: which peers the summary rows were made of travels with the file, also the peers a filter keeps off it
         var pop = population(), isIn = function (r) { return peerRows.indexOf(r) < 0 ? "" : excl.indexOf(r) < 0 ? "yes" : "no"; };
-        var lines = [cols.map(function (c) { return q(c.perRow ? c.name : c.name + unitTag(c.name, units[c.field])); }).concat(pop ? ["In summary"] : []).join(sep)];
-        view.rows.forEach(function (r) { if (!r._section) lines.push(cols.map(function (c) { return q(val(r, c)); }).concat(pop ? [isIn(r)] : []).join(sep)); });
+        var flat = view.transposed, src = flat ? cols.filter(function (c) { return c.perRow; }).map(function (c) { return c.src; }) : view.rows.filter(function (r) { return !r._section; });
+        var more = explaining(baseCols, flat ? view.rows.map(function (r) { return r.__col; }) : cols, src), side = flat ? [] : more;
+        var lines = [cols.map(function (c) { return q(c.perRow ? c.name : c.name + unitTag(c.name, units[c.field])); }).concat(side.map(function (m) { return q(m.name); }), pop ? ["In summary"] : []).join(sep)];
+        view.rows.forEach(function (r) { if (!r._section) lines.push(cols.map(function (c) { return q(val(r, c)); }).concat(side.map(function (m) { return q(m.of(r)); }), pop ? [isIn(r)] : []).join(sep)); });
+        if (flat) more.forEach(function (m) { lines.push([q(m.name)].concat(src.map(function (r) { return q(m.of(r)); })).join(sep)); });
         if (pop) {
           var out = excl.map(peerName).join(" "), hid = pop.hidden.map(peerName).join(" ");
           lines.push("", q(pop.text + ". In the summary: " + (pop.used.map(peerName).join(" ") || "none") + (out ? ". Left out: " + out : "") + (hid ? ". Hidden by filter: " + hid : "")));

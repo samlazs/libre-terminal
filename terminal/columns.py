@@ -397,7 +397,7 @@ def stamp_x_units(widgets: dict) -> dict:
     for wid, w in widgets.items():
         cols = (((w or {}).get("data") or {}).get("table") or {}).get("columnsDefs") or []
         if wid in ("x_board", "x_watchlist") and not any(c.get("field") == "basis" for c in cols):
-            cols.insert(1, {"field": "basis", "headerName": "Basis", "cellDataType": "text", "hide": True, "showIfAny": True,
+            cols.insert(1, {"field": "basis", "headerName": "Basis", "cellDataType": "text", "hide": True, "showIfAny": True, "explains": ["w1", "m1", "m3", "ytd", "y1"],
                             "headerTooltip": "Gross TR includes reinvested dividends. Price excludes dividends."})
         for c in cols:
             if c.get("cellDataType") == "number" and "unit" not in c:
