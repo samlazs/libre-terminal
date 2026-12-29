@@ -2687,9 +2687,22 @@ window.__fcPromise = (async function (T) {
           if (hid.sort().join() !== Object.keys(want).sort().join()) bad.push(did + " hidden");
           if (Object.keys(want).some(function (t) { return titles[t] !== "title of " + want[t]; })) bad.push(did + " own titles");
         });
-        ok(total > 500 && moved > 20 && !bad.length && now.uidrev === real.rev,
+        ok(total > 500 && (from.unchanged ? moved === 0 : moved > 20) && !bad.length && now.uidrev === real.rev,
           "uid moves: every pick, hidden mark and own title of a state from " + from.rev + " is on the right card (" + total + " cards, " + moved + " moved or gone; " + bad.slice(0, 6).join(", ") + ")");
       });
+      var g = real.golden, desk = "d:eq-company";
+      ["state_1.8.2", "state_1.9.0"].forEach(function (name, index) {
+        T.S.state = JSON.parse(JSON.stringify(g[name]));
+        T.applyUidMoves({});
+        var st = T.S.state, uid = index ? "segments-0" : "price-peers-3";
+        ok(st.cardview[desk][uid].compact && st.colsel[desk][uid][0] === "Revenue" &&
+          st.srcsel[desk][uid] === "source" && st.private.wlsel[desk + ":" + uid] === "list-a" &&
+          st.dashboards[desk].overrides[uid.replace(/-\d+$/, "")].hidden[0] === uid &&
+          !T.applyUidMoves({}).applied.length, "golden picks follow the card exactly once " + name);
+      });
+      T.S.state = JSON.parse(JSON.stringify(g["state_2.0_ai_blocks"]));
+      T.applyUidMoves({});
+      ok(T.portableLayouts().dashboards["user:brief"].aiBlocks[0].text === "Synthetic brief", "golden captured brief survives");
       if (real.states.length) window.__fcNotes = (window.__fcNotes || []).concat(["migration ran " + real.states.map(function (s) { return s.rev; }).join(",")]);
     } finally { T.S.state = keepSt; T.S.generated = keepGen; T.S.layoutRev = keepRev; }
   })();

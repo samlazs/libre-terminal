@@ -1,0 +1,51 @@
+{
+  "v": 4,
+  "uidrev": "1.6.11",
+  "dashboards": {
+    "d:eq-company": {
+      "id": "d:eq-company",
+      "mode": "overrides",
+      "overrides": {
+        "price-peers": {
+          "hidden": [
+            "price-peers-2"
+          ]
+        }
+      }
+    }
+  },
+  "srcsel": {
+    "d:eq-company": {
+      "price-peers-2": "source"
+    }
+  },
+  "colsel": {
+    "d:eq-company": {
+      "price-peers-2": [
+        "Revenue"
+      ]
+    }
+  },
+  "cardview": {
+    "d:eq-company": {
+      "price-peers-2": {
+        "compact": true
+      }
+    }
+  },
+  "private": {
+    "v": 1,
+    "watchlists": [
+      {
+        "id": "list-a",
+        "name": "Alpha",
+        "symbols": [
+          "ONE"
+        ]
+      }
+    ],
+    "wlsel": {
+      "d:eq-company:price-peers-2": "list-a"
+    }
+  }
+}
