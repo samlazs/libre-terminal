@@ -251,7 +251,8 @@ check(redact.contains_secret(FILEVAL), "invalidate_key_cache(): re-read at once"
 code, _, obj = keys_api.handle_request("POST", "/api/keys", JSONH, HOST, json.dumps({"updates": {"FRED_API_KEY": ""}}).encode(),
                                        settings_path=SETTINGS, ai_dir=AI)
 check(code == 200 and "FRED_API_KEY=\n" in local_paths.KEYS_FILE.read_text(encoding="utf-8"), "default env file: removed")
-check(not redact.contains_secret(FILEVAL) and FILEVAL not in redact._known, "removal refreshes the key cache at once")
+check(redact.contains_secret(FILEVAL), "a removed key stays masked: it still works, and a running service still uses it")
+check(FILEVAL not in redact._known, "removal refreshes the key cache at once")
 
 # ---------------------------------------------------------------- AI key vault
 env_snapshot = ENV.read_bytes()
