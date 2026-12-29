@@ -278,7 +278,7 @@ def policy_rates(**_):
     us = next((r["rate"] for r in rows if r["code"] == "US"), None)
     if us is not None:
         for r in rows:                                    # carry against the dollar, the first thing an FX desk asks
-            r["vs_us"] = round((r["rate"] - us) * 100)
+            r["vs_us"] = round((r["rate"] - us) * 100, 1)      # a midpoint of 4.125 makes half basis points: -137.5, not -138
     rows.sort(key=lambda r: r["country"])
     return {"results": rows, "sources": C.policy_sources(meta, [r["code"] for r in rows])}
 

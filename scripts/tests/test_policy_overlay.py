@@ -91,7 +91,7 @@ check((us["rate"], us["as_of"], us["previous"], us["last_move"], us["last_move_b
 check(us["chg_1y"] == 50 and us["note"] == "midpoint of the 4.00\u20134.25% target range; effective rate 4.14%", f"Fed: 4.125 - 3.625 a year ago = 50 bp: {us}")
 check((ea["rate"], ea["as_of"], ea["last_move"], ea["chg_1y"]) == (2.5, "2026-12-21", "2026-09-16", 50), f"ECB: today's rate, not tomorrow's: {ea}")
 check(ea["note"] == "deposit facility rate; 2.75% from 2026-12-23", "ECB: the decided change is said, not applied")
-check((us["vs_us"], ea["vs_us"], gb["vs_us"]) == (0, -162, -12), "differentials against the new Fed rate: 2.5 - 4.125 and 4.0 - 4.125")
+check((us["vs_us"], ea["vs_us"], gb["vs_us"]) == (0, -162.5, -12.5), "differentials against the new Fed rate: 2.5 - 4.125 and 4.0 - 4.125, to the tenth of a basis point")
 check(gb["as_of"] == "2026-12-14" and "note" not in gb and names(out) == ["BIS", "NY Fed", "ECB"] and out["status"] == "ok", "the others stay with BIS")
 check(len(asked) == 2 and saved == ["ecb_dfr_daily", "fed_target_daily"], "one request to each, both kept on disk")
 check("startDate=2025-11-16&endDate=2026-12-21" in "".join(asked) and "D+B.U2.EUR.4F.KR.DFR.LEV?startPeriod=2025-11-16" in "".join(asked), "400 days asked for")
@@ -156,7 +156,7 @@ except C.CompositeError as e:
 copy = {"pts": [["2026-12-15", 2.5], ["2026-12-21", 2.5], ["2026-12-22", 2.5]], "changes": [["2026-09-16", 2.5], ["2026-12-23", 2.75]]}
 out, _, _ = ask("policy_rates", today=dt.date(2026, 12, 26), ecb_body=DOWN, disk=[("ecb_dfr_daily", 5, copy)])
 ea = next(r for r in out["results"] if r["code"] == "XM")
-check((ea["rate"], ea["as_of"], ea["last_move"], ea["vs_us"]) == (2.75, "2026-12-23", "2026-12-23", -138) and "showing the copy saved" in out["stale"], f"saved copy past a change: {ea}")
+check((ea["rate"], ea["as_of"], ea["last_move"], ea["vs_us"]) == (2.75, "2026-12-23", "2026-12-23", -137.5) and "showing the copy saved" in out["stale"], f"saved copy past a change: {ea}")
 out, _, _ = ask("policy_rates", ecb_body=DOWN, disk=[("ecb_dfr_daily", 19, {"pts": [["2026-12-02", 2.5]], "changes": []})])
 ea = next(r for r in out["results"] if r["code"] == "XM")
 check(ea["as_of"] == "2026-12-15" and not out.get("stale") and out["status"] == "fallback" and "ECB" not in names(out), f"old saved copy: BIS, said, not called stale: {out.get('notes')}")

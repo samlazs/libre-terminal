@@ -399,7 +399,7 @@ def widgets():
                  _bp("last_move_bp", "Last move", "Size of the most recent change, in basis points."),
                  _col("last_move", "Moved on", "text", "Day the most recent change took effect; a month (YYYY-MM) where only month-end values exist."),
                  _policy("previous", "Before", "Rate before the most recent change.", us=None), _bp("chg_1y", "1Y chg", "Change over twelve months, in basis points."),
-                 _bp("vs_us", "vs Fed", "Policy-rate differential against the U.S. Federal Reserve, in basis points (positive = higher than the Fed)."),
+                 _bp("vs_us", "vs Fed", "Policy-rate differential against the U.S. Federal Reserve, in basis points (positive = higher than the Fed).", tenths=True),
                  _col("as_of", "As of", "text", "Latest day of the rate: the last business day for the Federal Reserve, today for the ECB, about a week ago for the other banks (BIS), or the month of a month-end value."),
                  _col("note", "Note", "text", "What the Federal Reserve and ECB rates are, with an ECB change already decided and the day it takes effect. 'month-end value': the BIS daily series is not available for this central bank; a decision taken since is not shown."),
                  _col("code", "Code", "text", hide=True)]),
