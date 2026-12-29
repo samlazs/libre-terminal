@@ -313,6 +313,13 @@ window.__fcPromise = (async function (T) {
   ok(mp.units.join() === "%" && mp.series.every(function (s) { return s.yaxis === "y"; }) && mp.series[1].name === "Change %", "one axis for one unit; '%' already in the name");
   var mp2 = T.chartPlan(mt.cols, mt.baseRows, { x: "d", ys: ["ret", "px", "sp"], split: "", type: "line" });
   ok(mp2.units.join() === "%," && mp2.series.length === 2 && mp2.series[1].yaxis === "y2" && /Spread/.test(mp2.msg), "a second unit takes the right axis, a third is left out with a note");
+  ["overrides", "legacy"].forEach(function (mode) {
+    var old = { mode: mode, hiddenTabs: ["news-calendar", "old"], tabs: [] };
+    var template = { id: "d:markets", renamed: { "news-calendar": "overview", old: "new" },
+      tabs: ["overview", "new"].map(function (id) { return { id: id, items: [] }; }) };
+    var visible = T.mergeDashboard(template, old).tabs;
+    ok(visible.length === 1 && visible[0].id === "overview", "merge never hides target but rename follows source " + mode);
+  });
   var tplM = { id: "d:y", tabs: [{ id: "big", name: "Big", items: [{ uid: "big-0", widgetId: "w1", params: {}, x: 0, y: 0, w: 20, h: 4 }, { uid: "big-1", widgetId: "w2", params: {}, x: 0, y: 4, w: 20, h: 4 }] }], groups: [], renamed: { small: "big" } };
   var savedM = { id: "d:y", tabs: [{ id: "big", name: "Big", edited: true, items: [{ uid: "big-0", widgetId: "w1", params: {}, x: 0, y: 0, w: 20, h: 6 }] }], groups: [] };
   var dm = T.mergeDashboard(tplM, savedM);
@@ -1216,6 +1223,22 @@ window.__fcPromise = (async function (T) {
       { uid: "g1", x: 0, y: 10, w: 20, h: 4 },
       { uid: "g2", x: 35, y: 2, w: 20, h: 5 }
     ];
+    var canvas = document.createElement("div"), node = document.createElement("div"), grip = document.createElement("div");
+    var title = document.createElement("div"), changed = 0, rect = { x: 0, y: 0, w: 10, h: 12 };
+    canvas.style.width = "1600px"; document.body.appendChild(canvas);
+    node.append(title, grip);
+    var testGrid = T.grid(canvas, canvas, { onChange: function () { changed++; } });
+    testGrid.add(rect, node, title, grip); testGrid.layout(false);
+    function gesture(start, end) {
+      start.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 5, clientX: 10, clientY: 10 }));
+      document.dispatchEvent(new PointerEvent("pointermove", { pointerId: 5, clientX: 160, clientY: 110 }));
+      document.dispatchEvent(new PointerEvent(end, { pointerId: 5 }));
+    }
+    gesture(title, "pointercancel"); gesture(grip, "pointercancel");
+    ok(!changed && rect.x === 0 && rect.h === 12 && rect.w === 10, "cancel drag and resize without committing");
+    gesture(title, "pointerup"); gesture(grip, "pointerup");
+    ok(changed === 2 && rect.x > 0 && rect.h > 12, "release commits drag and resize once each");
+    testGrid.clear(); canvas.remove();
     T.grid.compact(gItems, gItems[1]);
     ok(gItems[1].y === 0 && gItems[0].y === 4 && gItems[2].x === 20 && gItems[2].y === 0, "grid.compact packs gaps, lets first win ties, clamps x to 40 cols");
 
@@ -4579,6 +4602,11 @@ window.__fcPromise = (async function (T) {
       T.sec.remember = function (s) { recent.push(s); };
       T.toast = function (s) { message = s; };
       T.saveState = function () { saves++; };
+      var priorPreview = snapshot();
+      T.previewInitial("?goto=NVDA%20FG");
+      ok(S.cur.id === company && S.cur.groups[0].value === "NVDA" && snapshot() === priorPreview &&
+        JSON.parse(T.serializeState()).groups[company].Symbol === "AAPL", "link preview is absent from later serialization and Recents");
+      S.cur = null;
       route("?goto=NVDA%20FG", company, "financials", fg, "NVDA");
       ok(S.state.groups[company].Report === null, "FG resets dependent groups when changing ticker");
       route("?goto=SAP.DE%20FG", company, "financials", fg, "SAP.DE");

@@ -445,6 +445,10 @@
     return m ? Number(m[1]) : -1;
   }
   /** Convert a legacy v2/v3 full-copy built-in dashboard into a v4 per-card override record without mutating `saved`. */
+  function mergedTab(tpl, id) {
+    return (tpl.mergedTabs || []).includes(id) ||
+      (tpl.id === "d:markets" && id === "news-calendar" && (tpl.renamed || {})[id] === "overview");
+  }
   function legacyToOverrides(tpl, saved, collectMeta) {
     if (!saved || !tpl) return null;
     if (saved.mode === "overrides") return saved;
@@ -586,6 +590,7 @@
     });
     var hiddenTabs = [], hiddenSeen = {};
     copy.hiddenTabs.forEach(function (id) {
+      if (mergedTab(tpl, id)) return;
       var target = tplMap[id] ? id : (renamed[id] || id);
       if (tplMap[target] && !overrides[target] && !hiddenSeen[target]) {
         hiddenSeen[target] = 1;
@@ -909,6 +914,7 @@
     });
     var hid = [], hSeen = {};
     (ov.hiddenTabs || []).forEach(function (id) {
+      if (mergedTab(tpl, id)) return;
       var t = renamed[id] || id;
       if (!hSeen[t]) { hSeen[t] = 1; hid.push(t); }
     });
@@ -920,6 +926,7 @@
   T.mergeDashboard = mergeDashboard;          // exposed for the offline checks in scripts/tests/
   /** Ticker / country choices are remembered per dashboard without turning it into a private copy. */
   function rememberGroup(g) {
+    if (S.previewing) return;
     if (!S.cur) return;
     S.state.groups = S.state.groups || {};
     (S.state.groups[S.cur.id] = S.state.groups[S.cur.id] || {})[g.name] = g.value;
@@ -937,6 +944,7 @@
    */
   var LAST_KEY = "terminal.last";
   function remember() {
+    if (S.previewing) return;
     var v = S.cur ? { id: S.cur.id, tab: S.tabId } : null;
     try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch (e) { /* private mode: keep it in memory */ }
     S.lastSeen = v;
@@ -1657,6 +1665,7 @@
     var d = findDashboard(id);
     if (!d) return false;
     if (!d.tabs.length) d.tabs.push({ id: "main", name: "Main", items: [] });
+    if (d.renamed && hasOwn(d.renamed, tabId)) tabId = d.renamed[tabId];
     var target = d.tabs.find(function (t) { return t.id === tabId; });
     if (returning && !target) return false;
     tabId = (target || d.tabs[0]).id;
@@ -3038,7 +3047,7 @@
     if (!sym) return;
     if (T.sec.yieldOf(sym)) return goTo(yieldEntry(sym));
     ref = ref || T.entities.resolve("symbol", sym, { name: name });
-    T.sec.remember(sym, name, type);
+    if (!S.previewing) T.sec.remember(sym, name, type);
     var kind = T.sec.kind(sym, type);
     var target = kind === "market" ? ["d:markets", "chart", "Symbol"] : type === "mutualfund" ? ["d:etfs", "mutual-funds", "Fund"]
       : kind === "fund" ? ["d:etfs", "etf-profile", "Symbol"] : ["d:eq-company", "overview", "Symbol"];
@@ -3158,6 +3167,13 @@
   function withAI(fn) {
     T.loadAI().then(fn, function () { T.toast("The Agent Workspace could not be loaded. Restart the terminal and try again."); });
   }
+  T.previewInitial = function (search) {
+    if (!new URLSearchParams(search).has("goto")) return T.openInitialView(search);
+    var original = S.state;
+    S.state = cloneVal(original); S.previewing = true;
+    try { T.openInitialView(search); }
+    finally { S.state = original; S.previewing = false; }
+  };
   T.openInitialView = function (search) {
     var entry = T.parseGotoSearch(search);
     if (entry && S.generated.some(function (d) { return d.id === entry.dash; })) goTo(entry);
@@ -3176,7 +3192,7 @@
         return;
       }
     }
-    if (e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember, e.yield && e.name);
+    if (!S.previewing && e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember, e.yield && e.name);
     if (e.yield) plainYield(e);
     if (e.jump) jumpTo(e.jump);
     else if (e.sec) return openSecurity(e.entity ? e.entity.id : e.sec.symbol, e.sec.type, e.sec.name, e.entity);
@@ -3715,7 +3731,7 @@
       ]);
     }
     S.booted = true;
-    safely(function () { paintSidebar(); T.openInitialView(window.location.search); pollWarmStatus(); });
+    safely(function () { paintSidebar(); T.previewInitial(window.location.search); pollWarmStatus(); });
   }
   T.bootReady = boot();
 })(window.T);
