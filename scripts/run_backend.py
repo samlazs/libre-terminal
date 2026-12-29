@@ -41,6 +41,7 @@ sys.path.append(str(ROOT / "terminal"))        # appended, so no module there ca
 import day_close  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
+import sec_pace  # noqa: E402
 from redact import redact  # noqa: E402
 
 LOGS = local_paths.LOGS_DIR
@@ -966,6 +967,19 @@ def install_rss_feed_errors(applied: list):
 
     nreg.list_providers = list_providers
     applied.append("RSS news feeds say why a feed failed; Benzinga and Brutalist News default to feeds that answer")
+
+
+def install_sec_pace(applied: list):
+    """The SEC allows 10 requests a second from one address in all. openbb_sec keeps this process under 9, beside the page server's own requests, and its
+    full-text searches and ZIP downloads are not counted at all. Every request to sec.gov takes a turn at this process's share
+    (terminal/sec_pace.py), in each HTTP library openbb uses, and openbb_sec's own limiter gets the same rate."""
+    rate = sec_pace.share("v4" if sys.argv[1:2] == ["v4"] else "v5")
+    own = os.environ.get("OPENBB_SEC_REQUESTS_PER_SECOND", "")
+    with contextlib.suppress(ValueError):                   # somebody who asked for less keeps it
+        rate = min(rate, float(own)) if float(own or 0) > 0 else rate
+    os.environ["OPENBB_SEC_REQUESTS_PER_SECOND"] = str(rate)
+    sec_pace.cover(sec_pace.Pace(lambda: rate), "requests", "aiohttp", "urllib", "httpx")
+    applied.append(f"SEC asked at most {rate:g} times a second")
 
 
 SEC_SUBMISSIONS_TTL = 15 * 60
@@ -7708,6 +7722,7 @@ PATCHES = [
     Patch("richmond_sheet_rename", "Richmond Fed survey renamed workbook sheet", install_richmond_sheet_rename, targets=_targets("openbb-federal-reserve")),
     Patch("rss_feed_errors", "RSS news feed errors and working default feeds", install_rss_feed_errors, targets=_targets("openbb-news")),
     Patch("yfinance_losers_fix", "Yahoo Finance top losers filter", install_yfinance_losers_fix, targets=_targets("openbb-yfinance")),
+    Patch("sec_pace", "SEC requests within this service's share of the limit", install_sec_pace, targets=_targets("openbb-sec", "aiohttp")),
     Patch("sec_filings_cache_ttl", "SEC company filings list cached 15 minutes", install_sec_filings_cache_ttl, targets=_targets("openbb-sec")),
     Patch("sec_quarters_fix", "SEC company facts quarters from year-to-date chains", install_sec_quarters_fix, targets=_targets("openbb-sec")),
     Patch("fx_session_closes", "Yahoo FX daily closes", install_fx_session_closes, targets=_targets("openbb-yfinance")),

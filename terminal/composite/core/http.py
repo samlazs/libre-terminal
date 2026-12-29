@@ -16,6 +16,7 @@ import urllib.request
 from collections import deque
 
 import composite as C
+import sec_pace
 
 from . import contract as _contract
 from .cache import REFRESH_SINCE
@@ -54,7 +55,8 @@ _READ_FAILURES = (http.client.IncompleteRead, http.client.BadStatusLine, http.cl
 
 # One outbound policy per provider. timeout: seconds per attempt (a tuple: per attempt); attempts: tries in all;
 # retry_on: HTTP statuses (and "net") worth another attempt; max_concurrency: requests in flight at once (None: no
-# cap); min_interval: seconds kept between one request's end and the next one's start; cooldown_on_429: seconds the
+# cap); min_interval: seconds kept between one request's end and the next one's start (not for the SEC's hosts, which all share the
+# pace of sec_pace.py); cooldown_on_429: seconds the
 # provider is not asked after a 429 without Retry-After (Retry-After wins, capped at COOLDOWN_CAP; 0: no cooldown);
 # down_for: seconds the provider is skipped after every attempt failed; ua: User-Agent.
 PROVIDERS = {
@@ -486,6 +488,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
     deadline = time.monotonic() + max(1.0, budget)
     outer = deadline if timeout else None                 # a limit set from outside (caller's timeout, view deadline)
     is_local = url.startswith((C.V5, C.V4))
+    to_sec = sec_pace.is_sec(url)
     label = C._which(url)
     ckey = _cool_key(url, pname)
     left = _contract.time_left()                          # a view's deadline (dispatch): never wait past it
@@ -545,7 +548,10 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
         try:
             if pname == "riksbank":
                 _reserve_riks_call()
-            if pol["min_interval"]:
+            if to_sec:                  # every policy, host and kind of file of the SEC takes its turn at one pace (sec_pace.py)
+                if not sec_pace.PAGE.wait(until=deadline):
+                    raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout")
+            elif pol["min_interval"]:
                 while True:             # re-check: a sleep may wake early (Windows), and min_interval must still hold
                     with _state_lock:
                         now = time.monotonic()
@@ -562,6 +568,8 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
                                 retry_after=left)
             try:
                 with (opener or C._transport)(req, this_timeout, ctx) as r:
+                    if to_sec and getattr(r, "url", None) not in (None, url):
+                        sec_pace.PAGE.also(1)                   # it was sent on to another address
                     if status is not None and getattr(r, "status", None) != status:
                         raise _fail(f"{label} answered HTTP {getattr(r, 'status', None)} where {status} was asked for.", kind="upstream")
                     if headers_out is not None and getattr(r, "headers", None) is not None and hasattr(r.headers, "items"):
@@ -573,7 +581,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
                             # A V5 fallback must not be saved as a fresh, complete dataset by an outer cache.
                             C.note_partial([f"fresh observations ({stale})"])
             finally:
-                if pol["min_interval"]:
+                if pol["min_interval"] and not to_sec:
                     with _state_lock:
                         _pace[pname] = time.monotonic() + pol["min_interval"]
         except CompositeError:
