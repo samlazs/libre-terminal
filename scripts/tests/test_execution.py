@@ -2,7 +2,12 @@
 import re
 
 from _common import ROOT, check, done
-from run_all import audit, strict_plan
+from pathlib import Path
+from unittest import mock
+
+import _catalogs
+from _common import make_tmp_dir
+from run_all import audit, strict_plan, select_tests
 
 proof = "test_demo: 12 checks passed\nCASE static\nCASE desktop\nCASE mobile\n"
 expected = ("static", "desktop", "mobile")
@@ -23,6 +28,19 @@ for platform in ("win32", "darwin", "linux"):
     check(not core.keys() & browser.keys(), "disjoint groups")
     check("test_legend_change" in browser and "test_uid_moves" in core, "legend and migration assigned")
     check(set(core) | set(browser) == set(strict_plan(platform, "all")), "complete assignment")
+
+    check(not select_tests([Path(k + ".py") for k in browser], fast=True), "fast omits every browser suite")
+    from run_all import minimums
+    floors = minimums(platform)
+    check(floors.keys() == core.keys() | browser.keys() and min(floors.values()) > 0, "one positive floor per suite")
+    for wording in ("skipping", "omitted", "not run", "bypassed"):
+        short = f"CASE browser\ntest_legend_change: {wording}\ntest_legend_change: 1 checks passed\n"
+        check(audit(("browser",), short, 0, minimum=floors["test_legend_change"]), "early exit below floor")
+cache = make_tmp_dir("v5-only-")
+(cache / "cache").mkdir()
+(cache / "cache/catalog-v5.json").write_text("{}", encoding="ascii")
+with mock.patch.object(_catalogs, "REAL_LOCAL", cache), mock.patch.dict(_catalogs.os.environ, LT_STRICT_CHILD=""):
+    check(_catalogs.catalog("v4").is_file() and _catalogs.catalog("v5").parent != cache / "cache", "paired public fallback")
 
 workflows = ROOT / ".github" / "workflows"
 ci = (workflows / "ci.yml").read_text(encoding="utf8")
