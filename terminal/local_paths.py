@@ -12,6 +12,7 @@ only, importable from any Python 3.9+.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -133,6 +134,11 @@ def ensure() -> Path:
     if moved:
         print(f"Moved personal data into {LOCAL}: {', '.join(moved)}", flush=True)
     return LOCAL
+
+
+def folder_id() -> str:
+    """Tells this program folder from another copy without naming it: a short hash of its path."""
+    return hashlib.sha256(os.path.normcase(str(PROJECT)).encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def saved_ports() -> dict:

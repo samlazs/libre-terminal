@@ -64,6 +64,7 @@ V4_PORT = os.environ.get("TERMINAL_V4_PORT") or "6901"
 CONFIG = {
     "product": PRODUCT_NAME,
     "version": VERSION,
+    "folder": local_paths.folder_id(),      # which copy of the program answers (a hash, never the path): terminal/mcp_outside.py
     "backends": [
         {"id": "v5", "name": "Main data service", "url": f"http://127.0.0.1:{V5_PORT}"},
         {"id": "v4", "name": "Legacy data service", "url": f"http://127.0.0.1:{V4_PORT}"},
