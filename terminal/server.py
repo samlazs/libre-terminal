@@ -203,7 +203,7 @@ def load_state():
                           "could replace it. The file is left untouched and nothing is saved until it is repaired or removed.")
 
 
-_dashboards = start_state.Dashboards(DASHBOARDS_FILE, VERSION, lambda text: log(text))
+_dashboards = start_state.Dashboards(DASHBOARDS_FILE, lambda: start_state.made_for(VERSION, v4_active(), start_state.keys_set()), local_paths.RUN_DIR, lambda text: log(text))
 
 
 RESTART_SETTLE_S = 10.0          # after a restart, failures remembered for a few seconds still read as "restarting"
@@ -324,7 +324,7 @@ def service_status() -> dict:
         else:
             out[name] = {"state": "not started"}
     out["restart"] = restart_snap
-    out["dashboards"] = start_state.dashboards_status(_dashboards, local_paths.RUN_DIR)
+    out["dashboards"] = start_state.dashboards_status(_dashboards)
     out["ui_threads"] = threading.active_count()
     out["x_slots"] = {"max": X_SLOTS, "free": getattr(_x_slots, "_value", None), "left": _x_watch.left()}
     return out
@@ -976,14 +976,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, xwidgets.widgets())
         if path == "/api/dashboards":
             try:
-                raw, etag = _dashboards.get()
+                raw, etag = _dashboards.get(for_page=True)
             except FileNotFoundError:
                 return self._json(503, {"detail": "The dashboards are not built yet (local/dashboards.json is missing). Start the terminal "
                                         "with Start.cmd (or start.sh), which builds them once the data backends answer.", "sections": [], "dashboards": []})
             except (OSError, ValueError):
                 return self._json(503, {"detail": "The built-in dashboards (local/dashboards.json) could not be read. Restart the terminal "
                                         "to rebuild them (Start.cmd or start.sh).", "sections": [], "dashboards": []})
-            return self._cached_json(raw, etag)
+            return self._cached_json(raw, etag, {"X-Dashboards": _dashboards.on_page})         # built, bundled or earlier: which set this is
         if path.startswith("/x/"):
             if not self._may_read():
                 return self._json(403, {"detail": "cross-origin request refused"})
@@ -1186,7 +1186,7 @@ class Handler(BaseHTTPRequestHandler):
             obj = json.loads(raw.decode("utf-8"), parse_constant=_reject_const)
         except (ValueError, RecursionError):
             return self._json(400, {"detail": "invalid state JSON"})
-        problem = validate_state(obj)
+        problem = validate_state(obj) or _dashboards.unsaved(STATE_FILE, obj)
         if problem:
             log("refused a malformed state save")
             return self._json(400, {"detail": f"Layout not saved: {problem}."})

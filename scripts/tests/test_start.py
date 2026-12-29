@@ -10,6 +10,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -57,10 +58,6 @@ def counted_bind(self, address):
 socket.socket.listen, socket.socket.bind = local_only, counted_bind
 
 
-def one(name, app=None):
-    return json.dumps({"dashboards": [{"id": name}], "sections": []} | ({"app": app} if app else {}))
-
-
 def raised(fn):
     try:
         fn()
@@ -69,41 +66,102 @@ def raised(fn):
     return None
 
 
-# ---------------------------------------------------------------- which dashboards the page gets
-seed, own = TMP / "seed.json.gz", TMP / "dashboards.json"
+# ---------------------------------------------------------------- which dashboards the page gets: only a set made for exactly what is here now counts
+seed, own, job = TMP / "seed.json.gz", TMP / "dashboards.json", TMP / "run" / "dashboards.json"
+job.parent.mkdir()
 said = []
+HERE = {"app": "2.0.0", "v4": False, "keys": [], "packages": "p1"}
+now = [HERE]
+
+
+def dash(name, made=None, rev="1.9.2"):
+    return json.dumps({"dashboards": [{"id": name}], "sections": [], "layoutRev": rev} | ({"app": made["app"], "madeFor": made} if made else {}))
+
+
+def got_set(for_page=False):
+    """(name, source, layoutRev the page gets) or the error."""
+    try:
+        out = json.loads(d.get(for_page)[0])
+    except (OSError, ValueError) as e:
+        return type(e).__name__, start_state.dashboards_status(d)["shown"], None
+    return out["dashboards"][0]["id"], start_state.dashboards_status(d)["shown"], out["layoutRev"]
+
+
 with patch.object(start_state, "SEED", seed):
-    d = start_state.Dashboards(own, "2.0.0", said.append)
-    name = lambda: json.loads(d.get()[0])["dashboards"][0]["id"]  # noqa: E731
-    check(raised(d.get) == "FileNotFoundError" and start_state.dashboards_status(d, TMP)["shown"] == "missing", "no copy at all: said as missing")
+    d = start_state.Dashboards(own, lambda: now[0], job.parent, said.append)
+    check(got_set() == ("FileNotFoundError", "missing", None) and not d.fits(), "no copy at all: said as missing")
     own.write_text("{broken", encoding="utf-8")
-    check(raised(d.get) == "Damaged" and len(said) == 1, "a damaged file and no bundled copy: said as damaged")
-    seed.write_bytes(gzip.compress(one("bundled", "2.0.0").encode()))
-    check(name() == "bundled" and d.source == "bundled", "a damaged file: the copy that came with the program")
+    check(got_set() == ("Damaged", "missing", None) and len(said) == 1, "a damaged file and no bundled copy: said as damaged")
+    seed.write_bytes(gzip.compress(dash("bundled", HERE).encode()))
+    check(got_set() == ("bundled", "bundled", "") and d.fits(), "a damaged file: the copy that came with the program, without a layoutRev")
     d.get()
     check(len(said) == 1, "the damage is logged once, not at every request")
     for text in ("", "[]", '{"sections": []}', '{"dashboards": 5}', "\x00\x00"):
         own.write_text(text, encoding="utf-8")
-        check(name() == "bundled", f"{text!r} is no set of dashboards")
+        check(got_set()[0] == "bundled", f"{text!r} is no set of dashboards")
     own.unlink()
-    check(name() == "bundled", "a first start: the bundled copy")
-    own.write_text(one("mine", "2.0.0"), encoding="utf-8")
+    check(got_set()[0] == "bundled", "a first start: the bundled copy")
+    own.write_text(dash("mine", HERE), encoding="utf-8")
     first = d.get()[1]
-    check(name() == "mine" and d.source == "built", "one built here by this version comes first")
-    own.write_text(one("mine again", "2.0.0"), encoding="utf-8")
-    check(name() == "mine again" and d.get()[1] != first, "a new build is served at once, under another ETag")
-    own.write_text(one("before the update", "1.9.0"), encoding="utf-8")
-    check(name() == "bundled", "after an update: the copy of this version, not that of the version before")
-    own.write_text(one("no version named"), encoding="utf-8")
-    check(name() == "bundled", "nor one that names no version")
-    seed.write_bytes(gzip.compress(one("bundled", "1.8.0").encode()))
-    check(name() == "no version named" and d.source == "earlier", "a bundled copy of another version does not replace it")
-    seed.write_bytes(b"not a gzip file")
-    check(name() == "no version named", "nor a damaged one")
-    seed.write_bytes(gzip.compress(one("bundled", "2.0.0").encode())[:-9])
-    check(name() == "no version named", "nor one cut short")
+    check(got_set() == ("mine", "built", "1.9.2"), "one built here for this comes first, and is the only one with its layoutRev")
+    own.write_text(dash("mine again", HERE), encoding="utf-8")
+    check(got_set()[0] == "mine again" and d.get()[1] != first, "a new build is served at once, under another ETag")
+    for what, made in (("the version before", HERE | {"app": "1.9.0"}), ("the legacy service", HERE | {"v4": True}), ("another key", HERE | {"keys": ["fred_api_key"]}), ("other packages", HERE | {"packages": "p0"}), ("a release that did not say", None)):
+        own.write_text(dash("other", made), encoding="utf-8")
+        seed.write_bytes(gzip.compress(dash("bundled", HERE).encode()))
+        check(got_set()[:2] == ("bundled", "bundled"), f"own set made for {what}: the copy that fits")
+        seed.write_bytes(gzip.compress(dash("bundled", HERE | {"app": "1.8.0"}).encode()))
+        check(got_set() == ("other", "earlier", "") and not d.fits(), f"and without one it is an earlier set, not one to move saved cards by ({what})")
+    own.unlink()
+    check(got_set() == ("FileNotFoundError", "missing", None), "a bundled copy of another version is never shown")
+    seed.write_bytes(gzip.compress(dash("bundled", HERE).encode()))
+    for what, made in (("the legacy service", HERE | {"v4": True}), ("a key", HERE | {"keys": ["fred_api_key"]}), ("other packages", HERE | {"packages": "p0"}), ("another version", HERE | {"app": "2.0.1"})):
+        now[0] = made
+        check(got_set()[:2] == ("FileNotFoundError", "missing"), f"nor is the one of this version where there is {what}")
+    now[0] = HERE | {"v4": True}
+    own.write_text(dash("mine", HERE | {"v4": True}, rev=""), encoding="utf-8")
+    check(got_set() == ("mine", "built", ""), "with the legacy service: its own set, which has no layoutRev")
+    own.write_text(dash("without", HERE), encoding="utf-8")
+    check(got_set() == ("without", "earlier", ""), "one without its cards is none of this setup")
+    job.write_text(json.dumps({"state": "ready"}), encoding="utf-8")
+    check(got_set() == ("without", "built", ""), "unless the build of this start made it so, because that service did not come up; still no layoutRev")
+    now[0] = HERE | {"app": "2.0.1"}
+    check(got_set()[1] == "earlier", "a finished build says nothing about a set of another version")
+    for bad in (b"not a gzip file", gzip.compress(dash("bundled", HERE).encode())[:-9]):
+        now[0] = HERE | {"packages": "p2"}
+        seed.write_bytes(bad)
+        check(got_set()[0] == "without", "a damaged or cut-off bundled copy is not used")
+    job.unlink()
+
+    # what may be saved meanwhile (the page itself is asked in test_saved_layout.py)
+    state = TMP / "state-now.json"
+    base = {"v": 4, "uidrev": "1.9.2", "cardview": {"d:m": {"a-1": {"flip": True}}}, "private": {"v": 1, "notes": {}}}
+    state.write_text(json.dumps(base), encoding="utf-8")
+    moved, notes, empty = base | {"cardview": {"d:m": {"a-2": {"flip": True}}}}, base | {"private": {"v": 1, "notes": {"AAPL": "x"}}}, base | {"dashboards": {}, "colsel": {"d:m": {}}}
+    for source, on, off in (("built", (moved, notes, base | {"uidrev": "2.0"}), ()), ("earlier", (notes, empty, base), (moved, base | {"uidrev": "2.0"}, base | {"private": {"v": 1, "wlsel": {"d:m": "a"}}})),
+                            ("bundled", (moved, notes, empty), (base | {"uidrev": "2.0"}, moved | {"v": 5})), ("missing", (notes,), (moved,))):
+        now[0] = HERE | ({"app": "1.0"} if source == "missing" else {})
+        own.unlink(missing_ok=True)
+        if source in ("built", "earlier"):
+            own.write_text(dash("x", HERE | ({"packages": "p9"} if source == "earlier" else {})), encoding="utf-8")
+        seed.write_bytes(b"" if source == "earlier" else gzip.compress(dash("bundled", HERE).encode()))
+        check(got_set(for_page=True)[1] == source, source)
+        check([bool(d.unsaved(state, s)) for s in (*on, *off)] == [False] * len(on) + [True] * len(off), f"{source} on screen: what is saved and what is refused ({[d.unsaved(state, s) for s in (*on, *off)]})")
+        state.write_text(json.dumps({k: v for k, v in base.items() if k != "uidrev"}), encoding="utf-8")
+        check(bool(d.unsaved(state, {k: v for k, v in moved.items() if k != "uidrev"})) == (source != "built"), f"{source}: a layout that was never stamped waits for the set built here")
+        state.write_text(json.dumps(base), encoding="utf-8")
+    own.write_text(dash("x", HERE | {"packages": "p9"}), encoding="utf-8")
+    seed.write_bytes(b"")
+    now[0] = HERE
+    d.get(for_page=True)
+    own.write_text(dash("x", HERE), encoding="utf-8")
+    check(start_state.dashboards_status(d)["shown"] == "built" and d.unsaved(state, moved), "the new set is there, but the page still shows the earlier one: not until it is loaded again")
+    d.get(for_page=True)
+    check(d.unsaved(state, moved) is None, "loaded again: saved")
+    check(len(max((d.unsaved(state, moved) or "" for d.on_page in ("earlier", "bundled", "missing")), key=len)) <= 100, "the page shows 120 characters of it")
 
 got = json.loads(gzip.decompress(start_state.SEED.read_bytes()))
+check(got["madeFor"] == start_state.made_for(VERSION, False, []), "the bundled dashboards are made for the packages installed here, no keys and no legacy service: a first start opens on them")
 check(got["app"] == VERSION, f"the bundled dashboards are those of version {VERSION} (they say {got['app']}): with the data service running, run python scripts/build_dashboards.py --seed")
 check(len(got["dashboards"]) > 20 and got["sections"] and got["layoutRev"] and got["cardReads"], "the bundled copy is a full set")
 check(not any(k["set"] for k in got["status"]["keys"]) and str(Path.home()).lower().replace("\\", "/") not in json.dumps(got).lower().replace("\\\\", "/"), "and says nothing about the computer it was built on")
@@ -124,6 +182,8 @@ def ask(path):
 
 
 server.log = lambda _m: None
+os.environ["TERMINAL_WITH_V4"] = "0"
+start_state.keys_set = lambda: set()            # whatever keys this computer has
 local_paths.DASHBOARDS_FILE.write_text('{"dashboards": [{"id": "x', encoding="utf-8")
 st, body = ask("/api/dashboards")
 check(st == 200 and body["app"] == VERSION, "a damaged dashboards.json: the page still gets a full set")
@@ -133,7 +193,7 @@ with patch.object(server, "_port_open", lambda _p, timeout=0.15: False):
     st, svc = ask("/api/services")
 check(svc["v5"] == {"state": "running", "reachable": False, "starting": True}, f"a data service that was just started is starting ({svc['v5']})")
 check(svc["dashboards"]["state"] == "waiting" and svc["dashboards"]["shown"] == "bundled" and svc["dashboards"]["rev"], f"which dashboards are shown and that new ones are on their way ({svc['dashboards']})")
-local_paths.DASHBOARDS_FILE.write_text(one("new", VERSION), encoding="utf-8")
+local_paths.DASHBOARDS_FILE.write_text(dash("new", start_state.made_for(VERSION, False, [])), encoding="utf-8")
 (RUN / "dashboards.json").write_text(json.dumps({"state": "ready"}), encoding="utf-8")
 now = ask("/api/services")[1]["dashboards"]
 check(now["state"] == "ready" and now["shown"] == "built" and now["rev"] != svc["dashboards"]["rev"], "another rev: there is a newer set to load")
@@ -155,7 +215,7 @@ def swallows(_name, _params):               # what the price views do: the refus
     try:
         composite.api(composite.V5, "equity/price/historical", symbol="AAPL")
     except composite.CompositeError:
-        pass
+        pass  # lt-allow: the view under test hides the refusal on purpose; the checks below read what the card then says
     raise composite.CompositeError("Yahoo Finance returned no prices just now.")
 
 
@@ -205,7 +265,7 @@ def both(_name, _params):                   # a view that uses the data service 
     try:
         composite.api(composite.V5, "equity/price/historical", symbol="AAPL")
     except composite.CompositeError:
-        pass
+        pass  # lt-allow: the view under test hides the refusal on purpose; the checks below read what the card then says
     composite.fetch("https://fred.stlouisfed.org/x", parse="json", timeout=5)
 
 
@@ -317,12 +377,17 @@ check(launcher.probe("v5", free.getsockname()[1], connect=0.3) == "down" and tim
 free.close()
 
 
-def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", **flags):
+P7 = {"ui": 7950, "v5": 7951, "v4": 7952}
+
+
+def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", fits=True, busy=(), **flags):
     """cmd_start with services that answer after so many seconds; (exit code, [what happened, in order], what was printed)."""
     events, begun = [], dict.fromkeys(running, time.monotonic())
     after = {"v5": v5_after, "ui": ui_after}
 
     def probe(s, _port, connect=2):
+        if s in busy:
+            return "busy"
         ready = s in begun and after[s] is not None and time.monotonic() - begun[s] >= (0 if s in running else after[s])
         if ready and f"{s} up" not in events:
             events.append(f"{s} up")
@@ -332,7 +397,9 @@ def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", **flags):
         what = args[1] if args[0] == "run" else args[0]
         events.append(f"start {what}")
         begun[what] = time.monotonic()
-        if what == "dashboards":
+        if what != "dashboards":
+            (RUN / f"{what}.json").write_text("{}", encoding="utf-8")
+        else:
             (RUN / "dashboards.json").write_text(json.dumps({"state": build, "why": "no answer", "lines": ["36 dashboards, 200 tabs"]}), encoding="utf-8")
     for f in RUN.glob("*.json"):
         f.unlink()
@@ -342,7 +409,7 @@ def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", **flags):
             patch.object(launcher, "supervisor_alive", lambda s: s in begun and after.get(s) is not None and s not in running), patch.object(launcher, "apply_keys_if_changed", lambda running: None), \
             patch.object(launcher, "prune_local", lambda: None), patch.object(launcher.webbrowser, "open", lambda _u: events.append("browser")), \
             patch.object(launcher, "rebuild_dashboards", lambda *_a, **_k: events.append("build")), patch.object(launcher, "wait_for_warm", lambda *_a, **_k: events.append("warm")), \
-            patch.object(launcher, "START_TIMEOUT", 3):
+            patch.object(launcher.start_state.Dashboards, "fits", lambda _d: fits), patch.object(launcher, "START_TIMEOUT", 3):
         if v5_after is None:
             real = launcher._until_up
             with patch.object(launcher, "_until_up", lambda s, p, deadline, poll=2.0: real(s, p, min(deadline, time.time() + (0.8 if s == "v5" else 9)), poll)):
@@ -362,6 +429,15 @@ rc, ev, out = start(build="failed")
 check(rc == 0 and "could not rebuild (no answer); using the previous set" in out, "a build that failed is said")
 rc, ev, out = start(running=("ui", "v5"))
 check(rc == 0 and ev.count("browser") == 1 and not {"start ui", "start v5"} & set(ev), "what runs already is not started twice")
+rc, ev, out = start(fits=False)
+check(rc == 0 and ev.index("v5 up") < ev.index("browser") == len(ev) - 1 and "dashboards are built for this version" in out, f"without a set for this version, its keys and services the page opens on the one just built, not on another ({ev})")
+rc, ev, out = start(fits=False, build="failed")
+check("browser" in ev and "could not rebuild" in out, "and if that fails it opens all the same")
+rc, ev, out = start(fits=False, v5_after=None)
+check(rc == 1 and "browser" in ev, "also when the data service does not start")
+for waits in (False, True):
+    rc, ev, out = start(busy=("ui",), wait=waits)
+    check(rc == 1 and ev == [] and "used by another program" in out, f"another program on the port of the page: said, and no data service is left running for a page that cannot open (--wait {waits}: {ev})")
 rc, ev, out = start(wait=True, v5_after=0.3)
 check(rc == 0 and [e for e in ev if e != "start dashboards"] == ["start v5", "v5 up", "start ui", "ui up", "build", "warm", "browser"] and "start dashboards" not in ev, f"--wait: one after the other, and the browser once the first data is there ({ev})")
 rc, ev, out = start(wait=True, no_wait=True, v5_after=0.3)
@@ -369,6 +445,67 @@ check("warm" not in ev and "build" in ev, "--wait --no-wait: without the first d
 rc, ev, out = start(no_browser=True)
 check("browser" not in ev and rc == 0, "--no-browser")
 check(launcher._forward_start_args(types.SimpleNamespace(wait=True, no_wait=True)) == ["--no-wait", "--wait"], "an update hands the options on")
+
+# ---------------------------------------------------------------- one start or stop at a time, one supervisor per service
+def child(code, *args):
+    """A Python process of this folder, up to its first line."""
+    p = subprocess.Popen([sys.executable, "-c", code, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=dict(os.environ, TERMINAL_LOCAL_DIR=str(local_paths.LOCAL), PYTHONPATH=os.pathsep.join([str(ROOT / "scripts"), str(ROOT / "terminal")])))
+    return p, p.stdout.readline().strip()
+
+
+def ended(p):
+    """Kill it with what it started: a virtual environment's python.exe is a starter of the real one."""
+    launcher.kill_tree(p.pid)
+    p.wait(10)
+
+
+HOLDS = "import launcher, sys, time; f = launcher.hold(sys.argv[1]); print(bool(f), flush=True); time.sleep(60)"
+other, first = child(HOLDS, "start")
+try:
+    check(first == "True" and launcher.hold("start") is None and launcher.hold("something else") is not None, "a lock of another process is seen, and it is that one only")
+    for running, want in ((("ui",), (0, ["ui up", "browser"])), ((), (1, []))):
+        began = time.monotonic()
+        with patch.object(launcher, "START_WAIT_S", 0.4):
+            rc, ev, out = start(running=running)
+        check((rc, ev) == want and time.monotonic() - began < 3 and "in another window" in out, f"a start while another holds the lock waits briefly, starts nothing, and opens the page if it is there ({rc}, {ev})")
+finally:
+    ended(other)
+lock = launcher.hold("start", wait=5)
+check(lock is not None, "the lock went with the process that held it, though it was killed")
+lock.close()
+
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    page_port = s.getsockname()[1]
+RUNS = [sys.executable, str(ROOT / "scripts" / "launcher.py"), "run", "ui", "--log", "--ui-port", str(page_port), "--v5-port", "7951", "--v4-port", "7952"]
+env = dict(os.environ, TERMINAL_LOCAL_DIR=str(local_paths.LOCAL))
+[f.unlink() for f in RUN.glob("*.json")]
+sups = [subprocess.Popen(RUNS, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env) for _ in range(2)]
+answers = lambda: launcher.probe("ui", page_port, connect=0.3) == "up"  # noqa: E731
+try:
+    end = time.monotonic() + 30
+    while time.monotonic() < end and not (answers() and any(p.poll() is not None for p in sups)):
+        time.sleep(0.2)
+    check(answers() and sorted(p.poll() is None for p in sups) == [False, True], "two supervisors of the page at once: one runs it, the other ends")
+    with contextlib.redirect_stdout(io.StringIO()):
+        launcher.cmd_stop(types.SimpleNamespace(service="ui", detach=False, delayed=False, ui_port=page_port, v5_port=7951, v4_port=7952))
+    end = time.monotonic() + 4                      # a supervisor nobody knows of starts its service again after two seconds
+    seen = [answers()]
+    while time.monotonic() < end and not seen[-1]:
+        time.sleep(0.4)
+        seen.append(answers())
+    check(not any(seen) and all(p.poll() is not None for p in sups), f"`stop` ends it for good ({seen})")
+finally:
+    [ended(p) for p in sups if p.poll() is None]
+
+began = time.monotonic()
+for wait, name in ((lambda: launcher._until_up("v5", P7, time.time() + 60, poll=0.1), "v5"), (lambda: launcher._report_dashboards(60), "dashboards")):
+    pid = RUN / f"{name}.json"
+    pid.write_text(json.dumps({"state": "waiting", "supervisor": 0}), encoding="utf-8")
+    threading.Timer(0.6, pid.unlink).start()
+    with patch.object(launcher, "probe", lambda *_a, **_k: "down"), contextlib.redirect_stdout(io.StringIO()):
+        check(not wait(), f"{name}: stopped meanwhile")
+check(time.monotonic() - began < 6, f"a start whose services are stopped meanwhile ends at once ({time.monotonic() - began:.1f} s)")
 
 # ---------------------------------------------------------------- the build in the background
 P = {"ui": 7950, "v5": 7951, "v4": 7952}

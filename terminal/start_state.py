@@ -1,10 +1,17 @@
 """What the terminal has to show before its data service has answered: the dashboards of the last start, or those that came
 with this version, and how far a start is.
 
-The page asks for the dashboards as soon as this server answers, and the data service needs up to a minute more. So the last
-good copy (local/dashboards.json) is served at once, while `launcher.py dashboards --when-ready` builds a new one. A first
-start has none, an update leaves one of the version before, and a file can be damaged: then the copy that came with
-this version is served (build_dashboards.py --seed makes it, without keys and without the legacy data service)."""
+The page asks for the dashboards as soon as this server answers, and the data service needs up to a minute more. So a set that
+is what this computer would build anyway is served at once, while `launcher.py dashboards --when-ready` builds a new one. Card
+ids are places in a set: they change with the version, with the legacy data service, with the packages of the data service and
+with the keys. made_for() names all four, every set carries it, and only a set made for exactly what is here now counts:
+  built     local/dashboards.json, of the last start
+  bundled   the copy that came with this version (build_dashboards.py --seed: no keys, no legacy data service)
+  earlier   local/dashboards.json made for something else. The launcher opens the page once the new one is there, so this is
+            seen only when it could not be built
+  missing   none of these (/api/services says so; the page gets an error)
+Only `built` may move the card ids of a saved layout or stamp its uidrev: the others are answered without a layoutRev, so the
+page leaves both alone, and what it would save with ids that mean other cards later is refused (unsaved)."""
 
 from __future__ import annotations
 
@@ -15,6 +22,37 @@ import threading
 from pathlib import Path
 
 SEED = Path(__file__).resolve().parent / "dashboards.seed.json.gz"
+V5_ENV = Path(__file__).resolve().parents[1] / ".venv-v5"
+SETTINGS = Path.home() / ".openbb_platform" / "user_settings.json"
+BY_ID = ("v", "uidrev", "dashboards", "cardview", "srcsel", "viewsel", "colsel", "libsel")          # what a saved state says about cards by their id
+
+
+def keys_set() -> set:
+    """The names of the API keys that are set (never their values)."""
+    try:
+        return {k for k, v in json.loads(SETTINGS.read_text(encoding="utf-8")).get("credentials", {}).items() if v}
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def packages() -> str:
+    """A short name for the exact versions of the data service installed here."""
+    found = {d.name.lower() for lib in ("Lib/site-packages", "lib/python*/site-packages") for d in V5_ENV.glob(f"{lib}/openbb*.dist-info")}
+    return hashlib.sha1("\n".join(sorted(found)).encode()).hexdigest()[:12]
+
+
+def made_for(version: str, v4: bool, keys) -> dict:
+    """What the cards of a set of dashboards and their ids depend on."""
+    return {"app": version, "v4": bool(v4), "keys": sorted(keys), "packages": packages()}
+
+
+def job_state(run_dir) -> tuple[str, str]:
+    """How far the build of this start is, and why it failed."""
+    try:
+        st = json.loads((Path(run_dir) / "dashboards.json").read_text(encoding="utf-8"))
+        return str(st.get("state") or "none"), str(st.get("why") or "")[:300]
+    except (OSError, ValueError, AttributeError):
+        return "none", ""
 
 
 class Damaged(ValueError):
@@ -22,15 +60,15 @@ class Damaged(ValueError):
 
 
 class Dashboards:
-    """The answer of /api/dashboards: bytes and ETag, read again only when a file changed. source: "built" (on this computer), "earlier" (by a version before
-    this one, and no copy of this version) or "bundled"."""
+    """The answer of /api/dashboards: bytes and ETag, read again only when a file changed. source: "built", "bundled" or "earlier" (above).
+    now: gives made_for() of this moment. run_dir: where the build of this start says how far it is."""
 
-    def __init__(self, path: Path, version: str, log=lambda _m: None):
-        self.path, self.version, self.log = Path(path), version, log
-        self.lock, self.held, self.source, self.rev = threading.Lock(), {}, None, None
+    def __init__(self, path: Path, now, run_dir: Path, log=lambda _m: None):
+        self.path, self.now, self.run_dir, self.log = Path(path), now, Path(run_dir), log
+        self.lock, self.held, self.source, self.rev, self.on_page = threading.Lock(), {}, None, None, None
 
     def _read(self, path, unpack=lambda raw: raw):
-        """(bytes, ETag, version it was built by, the reason it cannot be used) of a file; OSError without one."""
+        """(bytes, ETag, what it was made for, the reason it cannot be used, its layoutRev) of a file; OSError without one."""
         st = path.stat()
         key = (st.st_mtime_ns, st.st_size)
         if (self.held.get(path) or (None,))[0] != key:
@@ -39,10 +77,11 @@ class Dashboards:
                 got = json.loads(raw.decode("utf-8"))
                 if not isinstance(got, dict) or not isinstance(got.get("dashboards"), list):
                     raise ValueError("no dashboards in it")
-                new = (raw, '"' + hashlib.sha1(raw).hexdigest()[:20] + '"', got.get("app"), None)
+                made = got.get("madeFor")
+                new = (raw, _etag(raw), made if isinstance(made, dict) else {"app": got.get("app")}, None, got.get("layoutRev"))
             except (ValueError, EOFError, gzip.BadGzipFile) as e:         # UnicodeDecodeError and JSONDecodeError are ValueErrors
                 self.log(f"{path.name} unreadable: {type(e).__name__}: {e}")
-                new = (None, None, None, str(e))
+                new = (None, None, None, str(e), None)
             self.held[path] = (key, new)
         return self.held[path][1]
 
@@ -50,34 +89,83 @@ class Dashboards:
         try:
             return self._read(path, unpack)
         except OSError:
-            return None
+            return None  # lt-allow: no such file: get() answers with the next set, or says that there is none
 
-    def get(self):
-        """(bytes, ETag). Raises FileNotFoundError without any copy, Damaged when the only one cannot be read."""
+    def _still(self, got):
+        """The set without its layoutRev."""
+        if not got[4]:
+            return got[:2]
+        kept = self.held.get("still")
+        if not kept or kept[0] != got[1]:
+            raw = json.dumps({**json.loads(got[0]), "layoutRev": ""}).encode("utf-8")
+            kept = self.held["still"] = (got[1], raw, _etag(raw))
+        return kept[1:]
+
+    def get(self, for_page=False):
+        """(bytes, ETag). Raises FileNotFoundError without any copy, Damaged when the only one cannot be read. for_page: it is on screen from now on."""
         with self.lock:
-            own = self._try(self.path)
-            if not (own and own[0] and own[2] == self.version):
-                seed = self._try(SEED, gzip.decompress)
-                if seed and seed[0] and (not (own and own[0]) or seed[2] == self.version):
-                    self.source, self.rev = "bundled", seed[1]
-                    return seed[:2]
-            if own is None or own[0] is None:
+            if for_page:
+                self.on_page = "missing"                # unless one of these can be shown
+            now, own = self.now(), self._try(self.path)
+            usable = bool(own and own[0])
+            # what the build of this start wrote is what this computer builds, also where the legacy service did not come up for it
+            if usable and (own[2] == now or (own[2].get("app") == now["app"] and job_state(self.run_dir)[0] == "ready")):
+                self.source, out = "built", self._still(own) if now["v4"] else own[:2]
+            elif (seed := self._try(SEED, gzip.decompress)) and seed[0] and seed[2] == now:
+                self.source, out = "bundled", self._still(seed)
+            elif usable:
+                self.source, out = "earlier", self._still(own)
+            else:
                 self.source = self.rev = None
                 raise FileNotFoundError(self.path) if own is None else Damaged(own[3])
-            self.source, self.rev = "built" if own[2] == self.version else "earlier", own[1]
-            return own[:2]
+            self.rev = out[1]
+            if for_page:
+                self.on_page = self.source
+            return out
+
+    def fits(self) -> bool:
+        """Is there a set that is what this computer would build now?"""
+        try:
+            self.get()
+        except (OSError, ValueError):
+            return False
+        return self.source != "earlier"
+
+    def unsaved(self, state_file: Path, new: dict) -> str | None:
+        """Why this state is not saved, or None. While the page shows a set that is not `built`, changes to cards by their id are refused; lists, notes and the
+        rest are saved. On the bundled set they are saved too for a layout that is on its ids already."""
+        if self.on_page is None:
+            self.fits()                             # the page was opened before this server was started again
+        shown = self.on_page or self.source or "missing"
+        if shown == "built":
+            return None
+        try:
+            old = json.loads(Path(state_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            old = {}
+        same_ids = shown == "bundled" and old.get("v") == new.get("v") and old.get("uidrev") == new.get("uidrev") == self._try(SEED, gzip.decompress)[4]
+        if same_ids or _by_id({"v": new.get("v"), **old}) == _by_id(new):
+            return None
+        self.log(f"a changed layout was not saved: the dashboards on screen are not the ones built here ({shown})")
+        return ("these dashboards are from before an update or a new key. Restart the terminal, then change them" if shown == "earlier"
+                else "the dashboards are still being prepared. Reload the page in a minute, then change them")
 
 
-def dashboards_status(shown: Dashboards, run_dir: Path) -> dict:
+def _etag(raw: bytes) -> str:
+    return '"' + hashlib.sha1(raw).hexdigest()[:20] + '"'
+
+
+def _by_id(state: dict) -> str:
+    def bare(v):                                    # {} and no entry mean the same
+        return {k: b for k, x in v.items() if (b := bare(x)) not in ({}, [], None)} if isinstance(v, dict) else v
+    state = state if isinstance(state, dict) else {}
+    private = state.get("private") if isinstance(state.get("private"), dict) else {}
+    return json.dumps(bare({**{k: state.get(k) for k in BY_ID}, "wlsel": private.get("wlsel", state.get("wlsel"))}), sort_keys=True)
+
+
+def dashboards_status(shown: Dashboards) -> dict:
     """For /api/services: which copy the page gets now ("shown", "rev" is its ETag: another one, and there is a newer set to load), and what the build of this start
     does: "waiting" for the data service, "building", "ready", "failed" (with why) or "none"."""
-    try:
-        shown.get()
-    except (OSError, ValueError):
-        pass
-    try:
-        st = json.loads((Path(run_dir) / "dashboards.json").read_text(encoding="utf-8"))
-        state, why = str(st.get("state") or "none"), str(st.get("why") or "")[:300]
-    except (OSError, ValueError, AttributeError):
-        state, why = "none", ""
+    shown.fits()
+    state, why = job_state(shown.run_dir)
     return {"state": state, "why": why, "shown": shown.source or "missing", "rev": shown.rev}

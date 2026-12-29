@@ -5,7 +5,7 @@ A view holds one of the user places while its browser is there. When the browser
   running               its user place is free at once, and the view goes on without one. The first FINISH of these run to
                         their end, so the answer fills the cache and a card waiting for the same answer gets it. Any more
                         finish the fetch they are in, which others may be waiting for, and start no new one
-                        (contract.stopping); past LEFT_MAX of them a view keeps its user place until there is room.
+                        (contract.stopping); past LEFT_MAX of them a view keeps its user place meanwhile.
 One thread looks at the open connections while any view runs."""
 
 from __future__ import annotations
@@ -103,9 +103,10 @@ class Watch:
                         continue
                     p.left = True
                     free = [q for q in self.places if not q.held]
-                    if len(free) >= LEFT_MAX:
+                    if len(free) >= LEFT_MAX:       # it holds its place until there is room, but starts nothing new
+                        p.stop = True
                         continue
-                    p.full = sum(1 for q in free if q.full) < FINISH
+                    p.full = not p.stop and sum(1 for q in free if q.full) < FINISH
                     p.stop, p.held = not p.full, False
                     self.slots.release()
             time.sleep(LOOK_S)

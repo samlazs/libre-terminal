@@ -18,7 +18,7 @@ browser = find_browser()
 if not browser:
     print("test_request_body: skipped: Microsoft Edge / Chrome not found")
     print("test_request_body: 0 checks passed")
-    sys.exit(0)
+    sys.exit(0)  # lt-allow: no browser on this computer; run_all counts the 'skipped' line above as a skip
 
 import local_paths  # noqa: E402
 import server  # noqa: E402
@@ -137,7 +137,7 @@ class Handler(server.Handler):
                 if self.connection.recv(1) == b"":
                     break
             except TimeoutError:
-                continue
+                continue  # lt-allow: nothing came within 0.1 s, which is what a page that still waits looks like; the loop ends after 12 s
             except OSError:
                 break
         else:

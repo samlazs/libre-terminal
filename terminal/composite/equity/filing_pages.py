@@ -112,7 +112,7 @@ def _quiet(fn, args):
     try:
         fn(*args)
     except C.CompositeError:
-        pass
+        pass  # lt-allow: a page fetched ahead that fails is no failure yet: the reader asks for it again and says what is missing
 
 
 class Ahead:

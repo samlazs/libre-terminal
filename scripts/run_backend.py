@@ -5271,7 +5271,7 @@ def install_sec_statements_once(applied: list):
     try:
         from openbb_sec.utils import company_facts as cf
     except ImportError:
-        return
+        return  # lt-allow: the legacy OpenBB 4 has no openbb_sec 2; the patch registry reports a patch that was not applied
     if not all(hasattr(cf, n) for n in ("get_standardized_financials", "resolve_company_facts", "_STATEMENT_NAMES")):
         return                                        # older openbb_sec (legacy backend)
     orig, resolve = cf.get_standardized_financials, cf.resolve_company_facts
@@ -5307,11 +5307,20 @@ def install_sec_statements_once(applied: list):
     async def get_standardized_financials(symbol=None, cik=None, fiscal_years=None, period="both", use_cache=True, pit_mode=False,
                                           include_preliminary=False):
         args = (symbol, cik, fiscal_years, period, use_cache, pit_mode, include_preliminary)
-        if not use_cache or FORCE_REFRESH.get():
-            return await work(args)
         key = (asyncio.get_running_loop(), str(symbol).upper(), str(cik), str(fiscal_years), period, pit_mode, include_preliminary, SEC_TTM_GROWTH.get())
         now = time.monotonic()
-        for k in [k for k, (at, _) in kept.items() if now - at >= SEC_SETS_KEPT_S]:
+
+        def keep(got):                                    # what was asked for later is the newer one, whichever is ready first
+            if key not in kept or kept[key][2] <= now:
+                kept[key] = (time.monotonic(), got, now)
+                kept.move_to_end(key)
+                while len(kept) > SEC_SETS_MAX:
+                    kept.popitem(last=False)
+        if not use_cache or FORCE_REFRESH.get():
+            got = await work(args)
+            keep(got)                                     # those who ask next get this one, not the one from before the refresh
+            return own(got)
+        for k in [k for k, (at, *_) in kept.items() if now - at >= SEC_SETS_KEPT_S]:
             del kept[k]
         if key in kept:
             return own(kept[key][1])
@@ -5322,9 +5331,7 @@ def install_sec_statements_once(applied: list):
             def over(t):
                 running.pop(key, None)
                 if not t.cancelled() and t.exception() is None:
-                    kept[key] = (time.monotonic(), t.result())
-                    while len(kept) > SEC_SETS_MAX:
-                        kept.popitem(last=False)
+                    keep(t.result())
             task.add_done_callback(over)
         return own(await asyncio.shield(task))
 

@@ -123,6 +123,26 @@ async def forced():
 asyncio.run(forced())
 check(len(worked) == 3, f"Refresh and use_cache=False are worked out anew ({len(worked)})")
 
+# ---- and whoever asks after a Refresh gets what it brought, not the set from before it
+worked.clear()
+
+
+async def after_refresh():
+    old = await get()
+    for url in store:
+        store[url] = {**FACTS, "entityName": "Filed since"}
+    token = rb.FORCE_REFRESH.set(True)
+    try:
+        new = await get()
+    finally:
+        rb.FORCE_REFRESH.reset(token)
+    new.income_statement[0]["mark"] = "mine"
+    again = await get()
+    return old, again
+old, again = asyncio.run(after_refresh())
+check(len(worked) == 2 and "mark" not in again.income_statement[0], f"the refreshed set is kept, and each request has records of its own ({len(worked)})")
+check((old.entity_name, again.entity_name) == ("Test", "Filed since"), f"the next request gets the refreshed set ({again.entity_name})")
+
 # ---- a failure reaches everyone who asked and is not kept
 store.clear(), worked.clear()
 

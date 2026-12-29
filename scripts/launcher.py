@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import contextlib
+import io
 import json
 import os
 import re
@@ -58,6 +59,8 @@ sys.path.insert(0, str(ROOT / "terminal"))
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 import local_paths  # noqa: E402  (where keys, state, logs and caches live: local/)
+import start_state  # noqa: E402  (which dashboards the page can open on)
+from version import VERSION  # noqa: E402
 import updater  # noqa: E402
 
 THIS = Path(__file__).resolve()
@@ -76,6 +79,7 @@ ENVS = {"v5": ".venv-v5", "v4": ".venv-v4"}
 NAMES = {"v5": "Data service (OpenBB Platform 5)", "v4": "Legacy data service (OpenBB 4.7)", "ui": "Terminal page"}
 PROBE = {"v5": "/", "v4": "/", "ui": "/api/config"}
 START_TIMEOUT = 300                     # seconds; the very first start builds OpenBB's command index
+START_WAIT_S = 10.0                     # how long a start waits for another start or a stop of this folder
 WARM_WAIT_TIMEOUT = 90                  # seconds to wait for initial landing data and charts before opening the browser
 
 FREE_KEYS = [
@@ -341,6 +345,32 @@ def child_cmd(name: str, p: dict) -> list:
     return [str(venv_python("v5")), str(ROOT / "terminal" / "server.py"), "--host", HOST, "--port", str(p["ui"])]
 
 
+def hold(name: str, wait: float = 0.0):
+    """The lock `name` of this folder, or None when another process still has it after `wait` seconds. close() gives it back, and it goes
+    with the process that holds it however that ends, so nothing is ever locked by one that is gone."""
+    try:
+        RUN.mkdir(parents=True, exist_ok=True)
+        f = open(RUN / f"{name}.lock", "a+b")  # noqa: SIM115  (it is the lock: open for as long as it is held)
+    except OSError:
+        return io.BytesIO()                     # a folder that takes no file: nothing to agree on there
+    end = time.monotonic() + wait
+    while True:
+        try:
+            if WIN:
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:
+            if time.monotonic() >= end:
+                f.close()
+                return None
+        time.sleep(0.05)
+
+
 def pidfile(name: str) -> Path:
     return RUN / f"{name}.json"
 
@@ -460,7 +490,17 @@ def pump_output(stream, log: RotatingLog):
 def cmd_run(a):
     """Run one service in the foreground; restart it after any abnormal exit (capped, see restart_decision).
 
-    With --log (how `start` runs it in the background), output goes to local/logs/<service>.log with size rotation."""
+    With --log (how `start` runs it in the background), output goes to local/logs/<service>.log with size rotation.
+    One supervisor per service: the pid file names one, so `stop` could never end a second. The wait is for one just stopped."""
+    lock = hold(a.service, wait=3.0)
+    if lock is None:
+        say(f"{NAMES[a.service]} is already being run by another process of this folder.")
+        return 0
+    with contextlib.closing(lock):
+        return _supervise(a)
+
+
+def _supervise(a):
     name, p = a.service, resolve_ports(a)
     log = None
     if getattr(a, "log", False):
@@ -561,6 +601,14 @@ DASHBOARDS_JOB = "dashboards"            # local/run/dashboards.json: the backgr
 def dashboards_when_ready(p: dict, with_v4: bool) -> int:
     """Build the dashboards as soon as the data service answers: `start` runs this in the background, so that the page opens at once on the last good
     set. Says how it went in local/run/dashboards.json. Without the legacy service (down this time) the previous set stays, if there is one."""
+    lock = hold(DASHBOARDS_JOB)
+    if lock is None:
+        return 0                            # a build of this folder is under way already
+    with contextlib.closing(lock):
+        return _dashboards_when_ready(p, with_v4)
+
+
+def _dashboards_when_ready(p: dict, with_v4: bool) -> int:
     def tell(state, why="", lines=()):
         own = {"supervisor": os.getpid(), "root": str(ROOT)} if state in ("waiting", "building") else {}       # `stop` ends a build that still runs
         with contextlib.suppress(OSError):
@@ -796,6 +844,35 @@ def _stop_for_update(a) -> None:
         time.sleep(0.3)
 
 
+UPDATE_SEEN = "update-seen.json"         # local/run: the newer release that the check of an earlier start found
+
+
+def _update_seen(cur: str) -> dict | None:
+    """The newer release found behind an earlier start, forgotten once it is installed."""
+    f = RUN / UPDATE_SEEN
+    try:
+        got = json.loads(f.read_text(encoding="utf-8"))
+        if got["for"] == cur and got["release"]["version"] != cur:
+            return got["release"]
+    except FileNotFoundError:
+        return None  # lt-allow: no such note is the usual case, nothing was found yet
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        warn(f"The note of a newer version could not be read ({type(e).__name__}); looking again.")
+    with contextlib.suppress(OSError):
+        f.unlink()
+    return None
+
+
+def _look_for_update(cur: str) -> None:
+    """Ask GitHub while the terminal starts. A newer release is said now and offered before the next start: this one is not held back by a slow answer."""
+    rel = updater.check_for_update(root=ROOT, current=cur, quiet=True)
+    if rel is None:
+        return
+    with contextlib.suppress(OSError):
+        _write_atomic(RUN / UPDATE_SEEN, json.dumps({"for": cur, "release": rel}))
+    say(f"A newer version of Libre Terminal is available: {rel['version']} (you have {cur}). The next start offers it; to update now, run: launcher.py update")
+
+
 def _maybe_update_on_start(a) -> int | None:
     if not updater.is_git_checkout(ROOT):
         pending = updater.read_sync_pending(ROOT)
@@ -824,8 +901,9 @@ def _maybe_update_on_start(a) -> int | None:
         cur = updater.installed_version(ROOT)
     except updater.UpdateError:
         return None
-    rel = updater.check_for_update(root=ROOT, current=cur, quiet=True)
-    if rel is None:
+    rel = _update_seen(cur)
+    if rel is None:                     # nothing known: the page first, and the question to GitHub behind it
+        threading.Thread(target=_look_for_update, args=(cur,), daemon=True, name="update-check").start()
         return None
     choice = updater.prompt_user_update(rel, cur, say_fn=say)
     if choice == "no":
@@ -870,9 +948,13 @@ def _maybe_update_on_start(a) -> int | None:
 def _until_up(s: str, p: dict, deadline: float, poll: float = 2.0) -> bool:
     """Wait for a service: True once it answers, False past the deadline or when its supervisor is gone."""
     grace = time.time() + 15              # the supervisor needs a moment to write its pid file
+    named = False
     while True:
         if probe(s, p[s], connect=min(2.0, max(0.1, poll))) == "up":
             return True
+        named, was = pidfile(s).exists(), named
+        if was and not named and not supervisor_alive(s):
+            return False                  # `stop` took it away meanwhile
         if (RUN / f"{s}.stopped.json").exists() and not supervisor_alive(s):
             return False
         if time.time() > deadline or (time.time() > grace and not supervisor_alive(s) and probe(s, p[s]) == "down"):
@@ -882,12 +964,17 @@ def _until_up(s: str, p: dict, deadline: float, poll: float = 2.0) -> bool:
 
 def _report_dashboards(timeout: float = 120.0) -> None:
     """Say how the background build of the dashboards went."""
-    end = time.time() + timeout
+    end, seen = time.time() + timeout, False
+    grace = time.time() + 15
     while time.time() < end:
         try:
             st = json.loads(pidfile(DASHBOARDS_JOB).read_text(encoding="utf-8"))
+            seen = True
         except (OSError, ValueError):
             st = {}
+            if (seen or time.time() > grace) and not pidfile(DASHBOARDS_JOB).exists():
+                warn("dashboards: the build was stopped; the page keeps the previous set")
+                return
         if st.get("state") == "ready":
             ok(f"Dashboards ready ({str((st.get('lines') or ['']) [0]).split(',')[0]})")
             return
@@ -905,7 +992,32 @@ def cmd_start(a):
         fail("The terminal is not installed yet.", "Run Install.cmd (Windows, double-click) or sh install.sh (experimental on macOS/Linux) first.")
     if (rc_upd := _maybe_update_on_start(a)) is not None:
         return rc_upd
+    # one start or stop at a time, up to the moment the page answers: two at once would each start everything
+    lock = hold("start", wait=START_WAIT_S)
+    if lock is None:
+        say("The terminal is already being started or stopped in another window.")
+        url = f"http://{HOST}:{p['ui']}"
+        if probe("ui", p["ui"], connect=0.3) != "up":
+            say("Wait for that window to finish. If nothing happens there, close it and start again.")
+            return 1
+        say(f"Libre Terminal is open at {url}")
+        if not a.no_browser:
+            webbrowser.open(url)
+        return 0
+    try:
+        return _start(a, p, lock)
+    finally:
+        lock.close()
+
+
+def _start(a, p: dict, lock) -> int:
+    """cmd_start while it holds the lock; closes it once the page answers and everything started has its pid file."""
     services, use_v4 = _start_services(a)
+    if use_v4:
+        os.environ["TERMINAL_WITH_V4"] = "1"            # the page's server knows from its first answer on, before the service has a pid file
+    elif not supervisor_alive("v4"):
+        for f in (pidfile("v4"), RUN / "v4.stopped.json"):
+            f.unlink(missing_ok=True)                   # of a start with it that crashed: this one runs without
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
         found = dict(zip(services, ex.map(lambda s: probe(s, p[s], connect=0.1), services)))
     apply_keys_if_changed(running=any(found[s] == "up" for s in services if s != "ui"))
@@ -914,7 +1026,7 @@ def cmd_start(a):
     _write_atomic(PORTS_FILE, json.dumps(p))
     port_msg = "" if p == DEFAULT_PORTS else f" on ports UI {p['ui']}, V5 {p['v5']}" + (f", V4 {p['v4']}" if use_v4 else "")
     say(f"Starting the terminal{port_msg} ...")
-    blocked = []
+    blocked, begun = [], []
 
     def launch(s, state=None):
         state = state or probe(s, p[s])
@@ -927,6 +1039,13 @@ def cmd_start(a):
             say(f"     {'Start.cmd' if WIN else 'sh start.sh'} --{s}-port {p[s] + 100}")
         elif state == "down" and not supervisor_alive(s):
             spawn(s, p)
+            begun.append(s)
+
+    def let_go():
+        end = time.time() + 5
+        while time.time() < end and not all(pidfile(s).exists() for s in begun):
+            time.sleep(0.05)
+        lock.close()
 
     deadline = time.time() + START_TIMEOUT
     up = {}
@@ -946,23 +1065,36 @@ def cmd_start(a):
     backends = [s for s in services if s != "ui"]
     url = f"http://{HOST}:{p['ui']}"
     if not getattr(a, "wait", False):
-        # the page first: it opens on the dashboards of the last start (terminal/start_state.py) and fills as the data service comes up
-        for s in ["ui", *backends]:
-            launch(s, found[s])
-        if "v5" not in blocked and not supervisor_alive(DASHBOARDS_JOB):
-            pidfile(DASHBOARDS_JOB).unlink(missing_ok=True)
-            _detached(["dashboards", "--when-ready", *(["--with-v4"] if use_v4 else [])], p)
-        wait_for("ui", poll=0.1)
-        if up["ui"]:
+        def show():
             say(f"\nLibre Terminal is open at {url}")
             if not a.no_browser:
                 say("Your browser should open it now. If it does not, copy that address into your browser.")
                 webbrowser.open(url)
+
+        # the page first: it opens on the dashboards of the last start (terminal/start_state.py) and fills as the data service comes up
+        launch("ui", found["ui"])
+        if "ui" in blocked:
+            return 1                            # nothing else is started for a page that cannot open
+        for s in backends:
+            launch(s, found[s])
+        if "v5" not in blocked and not supervisor_alive(DASHBOARDS_JOB):
+            pidfile(DASHBOARDS_JOB).unlink(missing_ok=True)
+            _detached(["dashboards", "--when-ready", *(["--with-v4"] if use_v4 else [])], p)
+        # only on a set that is what this computer builds: another one would put saved changes on the wrong cards
+        ready = start_state.Dashboards(local_paths.DASHBOARDS_FILE, lambda: start_state.made_for(VERSION, use_v4, start_state.keys_set()), RUN).fits()
+        wait_for("ui", poll=0.1)
+        let_go()
+        if up["ui"] and ready:
+            show()
         say("The data service is starting: about a minute the first time, longer on a slow computer. Cards fill in by themselves when it answers.")
+        if up["ui"] and not ready:
+            say("The dashboards are built for this version, its keys and services first; the page opens then. This happens once after a change.")
         for s in backends:
             wait_for(s, poll=1.0)
-        if up.get("v5"):
+        if "v5" not in blocked and (up.get("v5") or not ready):
             _report_dashboards()
+        if up["ui"] and not ready:
+            show()
         if all(up.values()):
             say("\nEverything is running.")
         elif up["ui"]:
@@ -970,8 +1102,14 @@ def cmd_start(a):
         return 0 if all(up.values()) else 1
 
     # --wait: everything in turn, and the browser once the first data is loaded
+    if found["ui"] == "busy":
+        launch("ui", "busy")
+        if "ui" in blocked:
+            return 1
+    pidfile(DASHBOARDS_JOB).unlink(missing_ok=True)     # of an earlier start
     for s in backends:
         launch(s)
+    let_go()
     say("Starting the data service. The first start takes about a minute, longer on a slow computer.")
     for s in backends:
         wait_for(s)
@@ -1140,8 +1278,17 @@ def stop_detached(a) -> int:
 def cmd_stop(a):
     if getattr(a, "detach", False):
         return stop_detached(a)
-    if getattr(a, "delayed", False):
-        time.sleep(1.5)                 # the page's request has its answer and the detaching parent has exited
+    lock = hold("start", wait=5.0)      # a start under way has then named what it started; after that, `stop` goes on whatever the other does
+    try:
+        if getattr(a, "delayed", False):
+            time.sleep(1.5)             # the page's request has its answer and the detaching parent has exited
+        return _stop(a)
+    finally:
+        if lock:
+            lock.close()
+
+
+def _stop(a):
     p = resolve_ports(a)
     target = getattr(a, "service", "all") or "all"
     targets = resolve_service_targets(target)

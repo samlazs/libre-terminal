@@ -175,10 +175,7 @@ def needs_key(prov, ep):
     return KEYS.get(prov)
 
 def credentials():
-    try:
-        return {k for k, v in json.loads((Path.home() / ".openbb_platform" / "user_settings.json").read_text(encoding="utf-8")).get("credentials", {}).items() if v}
-    except (OSError, ValueError):
-        return set()
+    return start_state.keys_set()
 
 # ------------------------------------------------------------------ index
 CATALOG = local_paths.CACHE_DIR / "catalog-{}.json"     # last widgets.json of each backend: lets scripts/tests replay a build offline
@@ -737,7 +734,7 @@ def build(report=False, seed=False):
             titles[w] = TITLES[ep]
     stamp = composite.mtl_time(time.time())                 # shown on Data status: Montreal time like every card
     # no release key either with the legacy backend: the page must not record 1.3 as applied on ids the map does not describe
-    result = {"app": VERSION, "generated": stamp, "layoutRev": "" if defs.get("v4") else layout_rev(), "sections": [{"id": s, "name": n} for s, n in SECTIONS], "dashboards": out, "concepts": concepts, "columns": colspecs, "titles": titles,
+    result = {"app": VERSION, "madeFor": start_state.made_for(VERSION, bool(defs.get("v4")), have_keys), "generated": stamp, "layoutRev": "" if defs.get("v4") else layout_rev(), "sections": [{"id": s, "name": n} for s, n in SECTIONS], "dashboards": out, "concepts": concepts, "columns": colspecs, "titles": titles,
               "status": {"generated": stamp, "broken": broken_rows, "keys": keys}}
     result["cardReads"] = {k: v for k, v in getattr(load, "reads", {}).items() if ("v5", k) in wid_ep}
     if seed:                                                # the copy that comes with the program: the same bytes for the same dashboards

@@ -76,7 +76,7 @@ def data_service(port):
 if len(sys.argv) > 2:
     to_here()
     {"page": page_server, "v5": data_service}[sys.argv[1]](int(sys.argv[2]))
-    sys.exit(0)
+    sys.exit(0)  # lt-allow: this is one of the two processes the test starts; the checks run in the one that started it
 
 from _common import TMP_LOCAL, check, done  # noqa: E402
 
@@ -87,7 +87,7 @@ came = []
 
 class Sec(BaseHTTPRequestHandler):
     def log_message(self, *a):
-        pass
+        return None
 
     def do_GET(self):
         came.append((time.monotonic(), self.path[1:2]))

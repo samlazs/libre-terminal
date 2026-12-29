@@ -181,6 +181,9 @@ try:
     until(lambda: free() == 22)
     time.sleep(0.6)
     check(free() == 22 and server._x_watch.left() == 2, f"two over the cap keep their places ({free()})")
+    with server._x_watch.lock:
+        over = [p for p in server._x_watch.places if p.held]
+    check(len(over) == 2 and all(p.left and p.stop for p in over), "but start nothing new either")
     gate.set()
     check(until(lambda: free() == 24), "and give them back at their end")
     admission.LEFT_MAX = keep
