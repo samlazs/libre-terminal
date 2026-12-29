@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import socket
 import threading
 import time
 import urllib.parse
 
 import composite as C
+import local_paths
+
+WAITING = "the data service is starting"
+START_WINDOW_S, NOT_STARTED_S = 300.0, 15.0     # launcher.START_TIMEOUT; how long after this server the launcher may still start it
 
 _LANDING_STEPS = (
     ("overview_boards", "Market boards, watchlist & performance chart"),
@@ -36,7 +41,7 @@ def _initial_state() -> dict:
         {"id": sid, "label": label, "phase": "background", "state": "pending", "ms": 0}
         for sid, label in _BG_STEPS
     ]
-    return {"phase": "idle", "landing_ready": False, "started_at": None, "steps": steps}
+    return {"phase": "idle", "landing_ready": False, "started_at": None, "waiting": False, "steps": steps}
 
 
 _warm_state = _initial_state()
@@ -59,11 +64,12 @@ def warm_status() -> dict:
         phase = _warm_state["phase"]
         landing_ready = bool(_warm_state["landing_ready"])
         started_at = _warm_state["started_at"]
+        waiting = _warm_state["waiting"]
     landing = [s for s in steps if s["phase"] == "landing"]
     bg = [s for s in steps if s["phase"] == "background"]
-    done = sum(1 for s in landing if s["state"] in ("done", "failed"))
-    bg_done = sum(1 for s in bg if s["state"] in ("done", "failed"))
-    running = [s["label"] for s in steps if s["state"] == "running"]
+    done = sum(1 for s in landing if s["state"] == "done")          # what failed is loaded by its card when it is opened: not ready, and said so
+    bg_done = sum(1 for s in bg if s["state"] == "done")
+    running = [s["label"] for s in steps if s["state"] == "running"] or ([WAITING] if waiting else [])
     elapsed_s = round(max(0.0, time.time() - started_at), 1) if started_at is not None else 0.0
     return {
         "phase": phase,
@@ -72,6 +78,8 @@ def warm_status() -> dict:
         "total": len(landing),
         "bg_done": bg_done,
         "bg_total": len(bg),
+        "failed": sum(1 for s in steps if s["state"] == "failed"),
+        "waiting": waiting,
         "current": ", ".join(running),
         "steps": steps,
         "elapsed_s": elapsed_s,
@@ -173,8 +181,29 @@ def _warm_geo_energy() -> None:
             list(ex.map(lambda s: C._safe(C._eia_one, s), eia))
 
 
-def warm(force: bool = False):
-    """Pre-load landing views & charts in parallel, then secondary caches in the background."""
+def _v5_up() -> bool:
+    at = urllib.parse.urlsplit(C.V5)
+    try:
+        with socket.create_connection((at.hostname, at.port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def _wait_for_v5(gen: int) -> bool:
+    """Until the data service answers, which the launcher starts together with this server; False when it is not coming: its supervisor
+    never started or gave up, or START_WINDOW_S are over. Asked before it answers, every step would fail at once."""
+    run_dir, began = local_paths.RUN_DIR, time.monotonic()
+    while not _v5_up():
+        spent = time.monotonic() - began
+        if gen != _warm_gen or spent > START_WINDOW_S or (run_dir / "v5.stopped.json").exists() or (spent > NOT_STARTED_S and not (run_dir / "v5.json").exists()):
+            return False
+        time.sleep(0.25)
+    return True
+
+
+def warm(force: bool = False, when_up: bool = False):
+    """Pre-load landing views & charts in parallel, then secondary caches in the background. when_up: wait for the data service first."""
     global _warm_started, _warm_thread, _warm_gen, _warm_state
     with _warm_lock:
         if _warm_started and not force:
@@ -187,8 +216,15 @@ def warm(force: bool = False):
         _warm_state["phase"] = "landing"
         _warm_state["landing_ready"] = False
         _warm_state["started_at"] = time.time()
+        _warm_state["waiting"] = when_up
 
     def run():
+        if when_up:
+            _wait_for_v5(gen)
+            with _warm_lock:
+                if gen != _warm_gen:
+                    return
+                _warm_state["waiting"] = False
         landing_jobs = (
             ("overview_boards", _warm_overview_boards),
             ("tv_chart", lambda: _warm_tv_chart("^GSPC")),

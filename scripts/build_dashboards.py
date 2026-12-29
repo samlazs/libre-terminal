@@ -7,13 +7,15 @@ and tab (asset class / topic) instead of by data provider. A function offered
 by several providers is placed once, using the best provider that needs no key;
 the UI lets you switch source on the card.
 
-Usage (backends must be running):  python scripts/build_dashboards.py [--report]
+Usage (backends must be running):  python scripts/build_dashboards.py [--report | --seed]
+--seed writes terminal/dashboards.seed.json.gz instead, the copy a first start shows until its own is built (terminal/start_state.py): once per release.
 The output is generated on every start, so it lives with this computer's data in
 local/ (see terminal/local_paths.py), not in the project files.
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -29,7 +31,9 @@ sys.path.insert(0, str(ROOT / "terminal"))
 import columns  # noqa: E402
 import composite  # noqa: E402
 import local_paths  # noqa: E402
+import start_state  # noqa: E402
 import xwidgets  # noqa: E402
+from version import VERSION  # noqa: E402
 
 OUT = local_paths.DASHBOARDS_FILE
 # Data functions known to fail upstream right now ({endpoint: reason}); they are kept in Data Explorers > Data status.
@@ -184,9 +188,9 @@ class BackendUnavailable(OSError):
     """The data backend did not answer for its widget list: said in one plain line, never a traceback."""
 
 
-def load():
+def load(v5_only=False):
     defs = {"x": xwidgets.widgets()}
-    with_v4 = os.environ.get("TERMINAL_WITH_V4", "").strip().lower()
+    with_v4 = "0" if v5_only else os.environ.get("TERMINAL_WITH_V4", "").strip().lower()
     for bid, url in BACKENDS.items():
         if bid == "v4" and with_v4 in ("0", "false", "no"):
             defs[bid] = {}
@@ -300,10 +304,10 @@ def slug(s):
 LAST_REPORT = {}                                # coverage accounting of the last build (read by scripts/tests)
 
 
-def build(report=False):
-    defs = load()
+def build(report=False, seed=False):
+    defs = load(True) if seed else load()
     ix = Index(defs)
-    have_keys = credentials()
+    have_keys = set() if seed else credentials()
     try:
         broken = {k: v for k, v in json.loads(HEALTH.read_text(encoding="utf-8-sig")).items() if any((k, c) in ix.by_ep for c in (False, True))}
     except (OSError, ValueError):
@@ -733,9 +737,13 @@ def build(report=False):
             titles[w] = TITLES[ep]
     stamp = composite.mtl_time(time.time())                 # shown on Data status: Montreal time like every card
     # no release key either with the legacy backend: the page must not record 1.3 as applied on ids the map does not describe
-    result = {"generated": stamp, "layoutRev": "" if defs.get("v4") else layout_rev(), "sections": [{"id": s, "name": n} for s, n in SECTIONS], "dashboards": out, "concepts": concepts, "columns": colspecs, "titles": titles,
+    result = {"app": VERSION, "generated": stamp, "layoutRev": "" if defs.get("v4") else layout_rev(), "sections": [{"id": s, "name": n} for s, n in SECTIONS], "dashboards": out, "concepts": concepts, "columns": colspecs, "titles": titles,
               "status": {"generated": stamp, "broken": broken_rows, "keys": keys}}
     result["cardReads"] = {k: v for k, v in getattr(load, "reads", {}).items() if ("v5", k) in wid_ep}
+    if seed:                                                # the copy that comes with the program: the same bytes for the same dashboards
+        start_state.SEED.write_bytes(gzip.compress(json.dumps(result, separators=(",", ":")).encode("utf-8"), 9, mtime=0))
+        print(f"{start_state.SEED.name}: {len(out)} dashboards, {start_state.SEED.stat().st_size // 1024} KB")
+        return result
     local_paths.ensure()
     tmp = OUT.with_name(f"{OUT.name}.{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
@@ -767,7 +775,7 @@ def build(report=False):
 
 if __name__ == "__main__":
     try:
-        build(report="--report" in sys.argv)
+        build(report="--report" in sys.argv, seed="--seed" in sys.argv)
     except BackendUnavailable as e:
         print(e, file=sys.stderr)
         sys.exit(1)

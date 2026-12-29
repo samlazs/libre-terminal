@@ -38,6 +38,7 @@ from composite.core.cache import REFRESH_SINCE  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
 import admission  # noqa: E402
+import start_state  # noqa: E402
 import xwidgets  # noqa: E402
 from redact import redact  # noqa: E402
 from version import VERSION  # noqa: E402
@@ -201,25 +202,7 @@ def load_state():
                           "could replace it. The file is left untouched and nothing is saved until it is repaired or removed.")
 
 
-class FileCache:
-    """Bytes of a file the page asks for often (dashboards.json is ~1 MB), re-read only when it changes on disk."""
-
-    def __init__(self):
-        self.key = None
-        self.value = None
-        self.lock = threading.Lock()
-
-    def get(self, path: Path, build):
-        st = path.stat()                                    # OSError when missing: the caller answers
-        key = (st.st_mtime_ns, st.st_size)
-        with self.lock:
-            if self.key != key:
-                self.value = build(path.read_bytes())
-                self.key = key
-            return self.value
-
-
-_dash_cache = FileCache()
+_dashboards = start_state.Dashboards(DASHBOARDS_FILE, VERSION, lambda text: log(text))
 
 
 RESTART_SETTLE_S = 10.0          # after a restart, failures remembered for a few seconds still read as "restarting"
@@ -241,18 +224,14 @@ def v5_starting(err: str) -> bool:
     is written at every start) and its port does not answer yet. A card failing then says "starting" instead of the
     connection error. Cheap on purpose: one file stat and one local connect, only for a V5 error; a crash loop or a hung
     start shows its real cause once the window is over."""
-    if V5_LABEL not in err:
-        return False
+    return V5_LABEL in err and _started_lately("v5") and not _port_open(int(V5_PORT))
+
+
+def _started_lately(name: str) -> bool:
     try:
-        age = time.time() - (local_paths.RUN_DIR / "v5.json").stat().st_mtime
+        return time.time() - (local_paths.RUN_DIR / f"{name}.json").stat().st_mtime < V5_START_WINDOW_S
     except OSError:
         return False
-    return age < V5_START_WINDOW_S and not _port_open(int(V5_PORT))
-
-
-def _dash_build(raw: bytes):
-    json.loads(raw.decode("utf-8"))                         # refuse a damaged file instead of serving it
-    return raw, '"' + hashlib.sha1(raw).hexdigest()[:20] + '"'
 
 
 _restart_lock = threading.Lock()
@@ -334,7 +313,8 @@ def service_status() -> dict:
         stopped = local_paths.RUN_DIR / f"{name}.stopped.json"
         if (local_paths.RUN_DIR / f"{name}.json").exists():
             port = int(V5_PORT if name == "v5" else V4_PORT)
-            out[name] = {"state": "running", "reachable": _port_open(port)}
+            up = _port_open(port)
+            out[name] = {"state": "running", "reachable": up, "starting": not up and _started_lately(name)}
         elif stopped.exists():
             try:
                 out[name] = {"state": "stopped", "why": str(json.loads(stopped.read_text(encoding="utf-8")).get("why", ""))[:300]}
@@ -343,6 +323,7 @@ def service_status() -> dict:
         else:
             out[name] = {"state": "not started"}
     out["restart"] = restart_snap
+    out["dashboards"] = start_state.dashboards_status(_dashboards, local_paths.RUN_DIR)
     out["ui_threads"] = threading.active_count()
     out["x_slots"] = {"max": X_SLOTS, "free": getattr(_x_slots, "_value", None), "left": _x_watch.left()}
     return out
@@ -978,12 +959,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, xwidgets.widgets())
         if path == "/api/dashboards":
             try:
-                raw, etag = _dash_cache.get(DASHBOARDS_FILE, _dash_build)
+                raw, etag = _dashboards.get()
             except FileNotFoundError:
                 return self._json(503, {"detail": "The dashboards are not built yet (local/dashboards.json is missing). Start the terminal "
                                         "with Start.cmd (or start.sh), which builds them once the data backends answer.", "sections": [], "dashboards": []})
-            except (OSError, ValueError, UnicodeDecodeError) as e:
-                log(f"local/dashboards.json unreadable: {type(e).__name__}: {e}")
+            except (OSError, ValueError):
                 return self._json(503, {"detail": "The built-in dashboards (local/dashboards.json) could not be read. Restart the terminal "
                                         "to rebuild them (Start.cmd or start.sh).", "sections": [], "dashboards": []})
             return self._cached_json(raw, etag)
@@ -1275,7 +1255,7 @@ def main():
     print(f"  dashboards saved in {STATE_FILE}")
     if PLOTLY_JS is None:
         print("  WARNING: plotly.min.js not found; charts will not render", file=sys.stderr)
-    composite.warm()
+    composite.warm(when_up=True)
     _, prune_stop = start_prune_timer()
     try:
         httpd.serve_forever()

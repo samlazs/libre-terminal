@@ -36,6 +36,7 @@ Everything binds to 127.0.0.1 only. Everything written at run time goes to local
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -239,10 +240,11 @@ _ORIG_URLOPEN = urllib.request.urlopen
 
 
 # ------------------------------------------------------------------ probing
-def probe(name: str, port: int) -> str:
-    """'up' (answers like this service), 'busy' (something else holds the port) or 'down'."""
+def probe(name: str, port: int, connect: float = 2) -> str:
+    """'up' (answers like this service), 'busy' (something else holds the port) or 'down'. connect: seconds to wait for a connection.
+    Windows takes two seconds to say that nobody listens on a port, and a few milliseconds to connect where somebody does."""
     try:
-        with socket.create_connection((HOST, port), timeout=2):
+        with socket.create_connection((HOST, port), timeout=connect):
             pass
     except OSError:
         return "down"
@@ -525,19 +527,24 @@ def cmd_run(a):
     return code
 
 
-def rebuild_dashboards(p: dict, quiet=False, with_v4: bool | None = None) -> bool:
+def _build_dashboards(p: dict, with_v4: bool | None = None) -> tuple[list[str], str]:
+    """(what the build said, "") or ([], why it failed). A failed build leaves the previous set as it is."""
     # build_dashboards.py reads the backend ports from TERMINAL_V5_PORT / TERMINAL_V4_PORT (set by child_env)
     cmd = [str(venv_python("v5")), str(ROOT / "scripts" / "build_dashboards.py")]
     try:
         r = subprocess.run(cmd, cwd=ROOT, env=child_env(p, with_v4=with_v4), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
     except (OSError, subprocess.TimeoutExpired) as e:
-        warn(f"dashboards: could not rebuild ({e}); using the previous set")
-        return False
+        return [], str(e)
     if r.returncode != 0:
-        last = (r.stderr or r.stdout).strip().splitlines()[-1:] or ["unknown error"]
-        warn(f"dashboards: could not rebuild ({last[0][:200]}); using the previous set")
+        return [], ((r.stderr or r.stdout).strip().splitlines()[-1:] or ["unknown error"])[0][:200]
+    return r.stdout.strip().splitlines(), ""
+
+
+def rebuild_dashboards(p: dict, quiet=False, with_v4: bool | None = None) -> bool:
+    lines, why = _build_dashboards(p, with_v4)
+    if why:
+        warn(f"dashboards: could not rebuild ({why}); using the previous set")
         return False
-    lines = r.stdout.strip().splitlines()
     if quiet:      # start: one plain line; `launcher.py dashboards` prints the full coverage report
         if lines:
             ok(f"Dashboards ready ({lines[0].split(',')[0]})")
@@ -545,6 +552,31 @@ def rebuild_dashboards(p: dict, quiet=False, with_v4: bool | None = None) -> boo
     for line in lines:
         say(f"  dashboards: {line}")
     return True
+
+
+DASHBOARDS_JOB = "dashboards"            # local/run/dashboards.json: the background build and how far it is (terminal/start_state.py reads it)
+
+
+def dashboards_when_ready(p: dict, with_v4: bool) -> int:
+    """Build the dashboards as soon as the data service answers: `start` runs this in the background, so that the page opens at once on the last good
+    set. Says how it went in local/run/dashboards.json. Without the legacy service (down this time) the previous set stays, if there is one."""
+    def tell(state, why="", lines=()):
+        own = {"supervisor": os.getpid(), "root": str(ROOT)} if state in ("waiting", "building") else {}       # `stop` ends a build that still runs
+        with contextlib.suppress(OSError):
+            _write_atomic(pidfile(DASHBOARDS_JOB), json.dumps({**own, "state": state, "why": why, "lines": list(lines)[:1], "at": time.time()}))
+        return 0 if state == "ready" else 1
+
+    tell("waiting")
+    up, deadline = {}, time.time() + START_TIMEOUT
+    for s in ["v5", "v4"] if with_v4 else ["v5"]:
+        up[s] = _until_up(s, p, deadline, poll=0.5)
+    if not up["v5"]:
+        return tell("failed", "the data service did not start")
+    if with_v4 and not up["v4"] and local_paths.DASHBOARDS_FILE.exists():
+        return tell("failed", "the legacy data service did not start; the previous dashboards stay")
+    tell("building")
+    lines, why = _build_dashboards(p, with_v4=bool(up.get("v4")))
+    return tell("failed" if why else "ready", why, lines)
 
 
 # ------------------------------------------------------------------ start / stop / status
@@ -561,7 +593,11 @@ def resolve_service_targets(target: str = "all") -> list[str]:
 def spawn(name: str, p: dict):
     """Start `launcher.py run <name> --log` in the background, detached from this console. The supervisor writes
     local/logs/<name>.log itself (RotatingLog), so nothing else holds that file open."""
-    cmd = [str(venv_python("v5")), str(THIS), "run", name, "--log", "--ui-port", str(p["ui"]), "--v5-port", str(p["v5"]), "--v4-port", str(p["v4"])]
+    _detached(["run", name, "--log"], p)
+
+
+def _detached(args: list, p: dict):
+    cmd = [str(venv_python("v5")), str(THIS), *args, "--ui-port", str(p["ui"]), "--v5-port", str(p["v5"]), "--v4-port", str(p["v4"])]
     kw = dict(cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=child_env(p), close_fds=True)
     if WIN:
         flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
@@ -725,6 +761,8 @@ def _forward_start_args(a) -> list[str]:
         out.append("--no-browser")
     if getattr(a, "no_wait", False):
         out.append("--no-wait")
+    if getattr(a, "wait", False):
+        out.append("--wait")
     if getattr(a, "with_v4", False):
         out.append("--with-v4")
     if getattr(a, "skip_v4", False):
@@ -828,6 +866,37 @@ def _maybe_update_on_start(a) -> int | None:
     return subprocess.run(cmd, cwd=ROOT).returncode
 
 
+def _until_up(s: str, p: dict, deadline: float, poll: float = 2.0) -> bool:
+    """Wait for a service: True once it answers, False past the deadline or when its supervisor is gone."""
+    grace = time.time() + 15              # the supervisor needs a moment to write its pid file
+    while True:
+        if probe(s, p[s], connect=min(2.0, max(0.3, poll))) == "up":
+            return True
+        if (RUN / f"{s}.stopped.json").exists() and not supervisor_alive(s):
+            return False
+        if time.time() > deadline or (time.time() > grace and not supervisor_alive(s) and probe(s, p[s]) == "down"):
+            return False
+        time.sleep(poll)
+
+
+def _report_dashboards(timeout: float = 120.0) -> None:
+    """Say how the background build of the dashboards went."""
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            st = json.loads(pidfile(DASHBOARDS_JOB).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            st = {}
+        if st.get("state") == "ready":
+            ok(f"Dashboards ready ({str((st.get('lines') or ['']) [0]).split(',')[0]})")
+            return
+        if st.get("state") == "failed":
+            warn(f"dashboards: could not rebuild ({st.get('why')}); using the previous set")
+            return
+        time.sleep(0.5)
+    warn("dashboards: still being built; the page shows the previous set until then")
+
+
 def cmd_start(a):
     p = resolve_ports(a)
     prune_local()
@@ -836,7 +905,9 @@ def cmd_start(a):
     if (rc_upd := _maybe_update_on_start(a)) is not None:
         return rc_upd
     services, use_v4 = _start_services(a)
-    apply_keys_if_changed(running=any(probe(s, p[s]) == "up" for s in services if s != "ui"))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        found = dict(zip(services, ex.map(lambda s: probe(s, p[s], connect=0.3), services)))
+    apply_keys_if_changed(running=any(found[s] == "up" for s in services if s != "ui"))
     if len(set(p.values())) < 3:
         fail(f"Ports must differ: {p}")
     _write_atomic(PORTS_FILE, json.dumps(p))
@@ -844,8 +915,8 @@ def cmd_start(a):
     say(f"Starting the terminal{port_msg} ...")
     blocked = []
 
-    def launch(s):
-        state = probe(s, p[s])
+    def launch(s, state=None):
+        state = state or probe(s, p[s])
         if state == "up":
             say(f"  {NAMES[s]} already running on :{p[s]}")
         elif state == "busy" and not supervisor_alive(s):
@@ -859,19 +930,11 @@ def cmd_start(a):
     deadline = time.time() + START_TIMEOUT
     up = {}
 
-    def wait_for(s):
+    def wait_for(s, poll=2.0):
         if s in blocked:
             up[s] = False
             return
-        grace = time.time() + 15          # the supervisor needs a moment to write its pid file
-        while True:
-            if probe(s, p[s]) == "up":
-                up[s] = True
-                break
-            if time.time() > deadline or (time.time() > grace and not supervisor_alive(s) and probe(s, p[s]) == "down"):
-                up[s] = False
-                break
-            time.sleep(2)
+        up[s] = _until_up(s, p, deadline, poll)
         url = f"http://{HOST}:{p[s]}"
         if up[s]:
             ok(f"{NAMES[s]:<34} {url}")
@@ -880,6 +943,32 @@ def cmd_start(a):
             say("       " + tail(LOGS / f"{s}.log").replace("\n", "\n       "))
 
     backends = [s for s in services if s != "ui"]
+    url = f"http://{HOST}:{p['ui']}"
+    if not getattr(a, "wait", False):
+        # the page first: it opens on the dashboards of the last start (terminal/start_state.py) and fills as the data service comes up
+        for s in ["ui", *backends]:
+            launch(s, found[s])
+        if "v5" not in blocked and not supervisor_alive(DASHBOARDS_JOB):
+            pidfile(DASHBOARDS_JOB).unlink(missing_ok=True)
+            _detached(["dashboards", "--when-ready", *(["--with-v4"] if use_v4 else [])], p)
+        wait_for("ui", poll=0.1)
+        if up["ui"]:
+            say(f"\nLibre Terminal is open at {url}")
+            if not a.no_browser:
+                say("Your browser should open it now. If it does not, copy that address into your browser.")
+                webbrowser.open(url)
+        say("The data service is starting: about a minute the first time, longer on a slow computer. Cards fill in by themselves when it answers.")
+        for s in backends:
+            wait_for(s, poll=1.0)
+        if up.get("v5"):
+            _report_dashboards()
+        if all(up.values()):
+            say("\nEverything is running.")
+        elif up["ui"]:
+            say(f"\nThe page is open at {url}, but {' and '.join(NAMES[s] for s in backends if not up[s])} did not start: cards that need it stay empty.")
+        return 0 if all(up.values()) else 1
+
+    # --wait: everything in turn, and the browser once the first data is loaded
     for s in backends:
         launch(s)
     say("Starting the data service. The first start takes about a minute, longer on a slow computer.")
@@ -894,7 +983,6 @@ def cmd_start(a):
         rebuild_dashboards(p, quiet=True, with_v4=bool(up.get("v4")))
     if up.get("ui") and up.get("v5") and not getattr(a, "no_wait", False):
         wait_for_warm(p["ui"])
-    url = f"http://{HOST}:{p['ui']}"
     if up.get("ui"):
         say(f"\nLibre Terminal is running at {url}")
         if not a.no_browser:
@@ -990,6 +1078,22 @@ def ours(cmdline: str, root: Path = ROOT) -> bool:
     return any(s in norm for s in OUR_SCRIPTS) and str(root).replace("\\", "/").lower() in norm
 
 
+def supervises(file: Path, cmdline: str, root: Path = ROOT) -> bool:
+    """Is this command line the supervisor (or the dashboards build) that a pid file of this folder names? One started by hand with a relative path
+    (`python scripts/launcher.py run ui`) does not show the folder: then the pid file says which it is."""
+    if "launcher.py" not in cmdline:
+        return False                        # a PID used again by another program
+    if ours(cmdline, root):
+        return True
+    try:
+        said = str(json.loads(file.read_text(encoding="utf-8")).get("root") or "")
+    except (OSError, ValueError, AttributeError):
+        return False
+    words = cmdline.replace("\\", "/").replace('"', " ").split()
+    script = next((w for w in words if w.endswith("launcher.py")), "")
+    return bool(said) and os.path.normcase(said) == os.path.normcase(str(root)) and not os.path.isabs(script) and {"run", "dashboards"} & set(words) != set()
+
+
 def kill_tree(pid: int):
     if WIN:
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
@@ -1043,13 +1147,11 @@ def cmd_stop(a):
     stopped = 0
     # 1. supervisors this launcher started (checked against their command line, so a reused PID is never touched)
     if target == "all":
-        run_files = sorted(RUN.glob("*.json"), key=lambda f: (f.stem == "ui", f.name)) if RUN.exists() else []   # the page last
+        run_files = [f for f in map(pidfile, (DASHBOARDS_JOB, "v4", "v5", "ui")) if f.exists()]      # the page last; the other files there are no pid files
     else:
         run_files = [pidfile(t) for t in targets if pidfile(t).exists()]
     sups: list[tuple[Path, int]] = []
     for f in run_files:
-        if f == PORTS_FILE or f.name.endswith(".stopped.json"):
-            continue
         try:
             sup = int(json.loads(f.read_text(encoding="utf-8"))["supervisor"])
         except (OSError, ValueError, KeyError):
@@ -1061,10 +1163,13 @@ def cmd_stop(a):
     sup_cmds = command_lines([sup for _, sup in sups])
     for f, sup in sups:
         cmd = sup_cmds.get(sup, "")
-        if "launcher.py" in cmd and ours(cmd):
+        if supervises(f, cmd):
             kill_tree(sup)
             say(f"  stopped {NAMES.get(f.stem, f.stem)} (PID {sup})")
             stopped += 1
+        elif "launcher.py" in cmd:          # it would start its service again: say so, and leave the file that names it
+            warn(f"PID {sup} runs the {NAMES.get(f.stem, f.stem)} from another folder; not stopped.")
+            continue
         f.unlink(missing_ok=True)
     for t in targets:
         (RUN / f"{t}.stopped.json").unlink(missing_ok=True)
@@ -1248,6 +1353,8 @@ def cmd_health(a):
 
 
 def cmd_dashboards(a):
+    if getattr(a, "when_ready", False):
+        return dashboards_when_ready(resolve_ports(a), getattr(a, "with_v4", False))
     return 0 if rebuild_dashboards(resolve_ports(a)) else 1
 
 
@@ -1609,7 +1716,8 @@ def main():
     s.add_argument("--skip-v4", action="store_true", help="backward-compatible alias (V5-only is now the default)")
     s = sub.add_parser("start", parents=[ports], help="start everything that is not running (V5 + UI default; --with-v4 adds legacy V4)")
     s.add_argument("--no-browser", action="store_true")
-    s.add_argument("--no-wait", action="store_true", help="open the browser right away without waiting for initial data/chart warming")
+    s.add_argument("--wait", action="store_true", help="start one after the other and open the browser only once the first data is loaded")
+    s.add_argument("--no-wait", action="store_true", help="with --wait: do not wait for the first data (kept for scripts; the browser opens at once by default)")
     s.add_argument("--no-update", action="store_true", help="skip the startup GitHub release update check")
     s.add_argument("--with-v4", action="store_true", help="also start the optional legacy V4 backend")
     s.add_argument("--skip-v4", action="store_true", help="backward-compatible alias (V5-only is now the default)")
@@ -1624,6 +1732,7 @@ def main():
     s = sub.add_parser("restart", parents=[ports], help="restart all or selected service(s) (e.g. restart ui)")
     s.add_argument("service", nargs="?", default="all", choices=["all", "ui", "v5", "v4", "backends"])
     s.add_argument("--no-browser", action="store_true")
+    s.add_argument("--wait", action="store_true", help="as with start --wait (restart all)")
     s.add_argument("--no-wait", action="store_true", help="skip waiting for initial data/chart warming after restart")
     s.add_argument("--with-v4", action="store_true", help="also start/restart the optional legacy V4 backend")
     s.add_argument("--skip-v4", action="store_true", help="backward-compatible alias (V5-only is now the default)")
@@ -1653,7 +1762,9 @@ def main():
     s.add_argument("--out-dir", default=None, help="output directory for CSV & candidates JSON")
     s.add_argument("--cache-dir", default=None, help="cache directory for resume JSONL & history")
     s.add_argument("--date", dest="run_date", default=None, help="override YYYY-MM-DD run date")
-    sub.add_parser("dashboards", parents=[ports], help="rebuild local/dashboards.json")
+    s = sub.add_parser("dashboards", parents=[ports], help="rebuild local/dashboards.json")
+    s.add_argument("--when-ready", action="store_true", help=argparse.SUPPRESS)
+    s.add_argument("--with-v4", action="store_true", help=argparse.SUPPRESS)
     s = sub.add_parser("test", help="offline checks (no network needed)")
     s.add_argument("patterns", nargs="*", help="optional substring filters on test filenames")
     s.add_argument("--fast", action="store_true", help="skip headless browser checks (test_frontend, test_viewing)")

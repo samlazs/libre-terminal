@@ -189,6 +189,7 @@ for f in sd.glob("state*"):
     f.unlink()
 
 # dashboards: 503 with a reason when missing or damaged; ETag / 304; re-read only when the file changes
+_seed, server.start_state.SEED = server.start_state.SEED, sd / "no-bundled-copy.gz"       # without the copy that comes with the program (that one: test_start)
 st, _, body = full("GET", "/api/dashboards")
 check(st == 503 and "not built yet" in json.loads(body)["detail"], "missing dashboards.json: 503 with a reason")
 local_paths.DASHBOARDS_FILE.write_text("{broken", encoding="utf-8")
@@ -203,6 +204,7 @@ time.sleep(0.05)
 local_paths.DASHBOARDS_FILE.write_text(json.dumps({"sections": [], "dashboards": [{"id": "d:b"}]}), encoding="utf-8")
 st, _, body = full("GET", "/api/dashboards", {"If-None-Match": hs["ETag"]})
 check(st == 200 and json.loads(body)["dashboards"][0]["id"] == "d:b", "a rebuilt file is served at once")
+server.start_state.SEED = _seed
 
 # origin compared without case / spaces; CSP on the page; backend URLs on the page's own host name; services
 check(req("GET", "/x/macro_chart?preset=nope", {"Origin": f"HTTP://127.0.0.1:{port}"})[0] == 502, "origin compared case-insensitively")
