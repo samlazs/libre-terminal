@@ -22,11 +22,12 @@ from ..core.contract import kind_of, stopping, time_left
 KEEP_S = 300.0                      # a filing does not change; its pages are only kept for the views asked for together
 KEEP = 300                          # pages, read into rows (some 20 KB each)
 SILENT, SILENT_S, WAITED_S = 3, 20.0, 5.0
-WORKERS = 6                         # more than the pace needs at a usual 0.4 s a page, enough when the SEC takes three times as long
+DOUBT_S = 1.0                       # after a first page waited for in vain, how long the next is held back to see what becomes of those under way
+WORKERS = 4                         # as many as the policy for EDGAR lets run at a time (sec_events.PROVIDER)
 
-_guard = threading.Lock()
-_kept = C.LRUDict(KEEP)             # url -> [future, asked at (monotonic), the same in ns, cut short by its own view's budget?]
-_silent = [0.0, None, 0]            # until when no page is asked for, what the last timeout said, and how many came in a row
+_guard, _slots = threading.Lock(), threading.BoundedSemaphore(WORKERS)
+_kept = C.LRUDict(KEEP)             # url -> [future, asked at (monotonic), the same in ns, cut short by its own view's budget?, sent at]
+_silent = [0.0, None, 0, 0.0]       # until when no page is asked for, what the last timeout said, how many came in a row, when it was
 
 AHEAD = contextvars.ContextVar("filing_pages_ahead", default=None)      # the Ahead of the view running in this context
 
@@ -34,7 +35,7 @@ AHEAD = contextvars.ContextVar("filing_pages_ahead", default=None)      # the Ah
 def clear():
     with _guard:
         _kept.clear()
-        _silent[:] = [0.0, None, 0]
+        _silent[:] = [0.0, None, 0, 0.0]
 
 
 def once(url, fetch):
@@ -48,9 +49,7 @@ def once(url, fetch):
                 at = None
             mine = at is None
             if mine:
-                if time.monotonic() < _silent[0]:
-                    raise C.CompositeError(_silent[1], kind="timeout")
-                at = _kept[url] = [C.cf.Future(), time.monotonic(), time.monotonic_ns(), False]
+                at = _kept[url] = [C.cf.Future(), time.monotonic(), time.monotonic_ns(), False, time.monotonic()]
         if mine:
             break
         left = time_left()
@@ -62,15 +61,15 @@ def once(url, fetch):
             if not at[3]:
                 raise
     try:
-        got = fetch()
+        got = _ask(at, fetch)
     except BaseException as e:
         left = time_left()
         at[3] = stopping() or (left is not None and left <= 0.5) or not isinstance(e, C.CompositeError)
         with _guard:
             if _kept.get(url) is at:
                 _kept.pop(url)
-            if not at[3] and kind_of(e) == "timeout" and time.monotonic() - at[1] >= WAITED_S:
-                _silent[1:] = [str(e), _silent[2] + 1]
+            if not at[3] and kind_of(e) == "timeout" and time.monotonic() - at[4] >= WAITED_S:
+                _silent[1:] = [str(e), _silent[2] + 1, time.monotonic()]
                 if _silent[2] >= SILENT:
                     _silent[0], _silent[2] = time.monotonic() + SILENT_S, 0
         at[0].set_exception(e if isinstance(e, C.CompositeError) else C.CompositeError("SEC EDGAR page could not be read.", kind="upstream"))
@@ -79,6 +78,27 @@ def once(url, fetch):
         _silent[2] = 0
     at[0].set_result(got)
     return got
+
+
+def _ask(at, fetch):
+    """fetch() when a place is free, and not while the SEC is silent."""
+    left = time_left()
+    if not _slots.acquire(timeout=600 if left is None else max(0.0, left)):
+        raise C.CompositeError("SEC EDGAR did not answer in time (too many requests waiting).", kind="timeout")
+    try:
+        while True:
+            with _guard:
+                now = time.monotonic()
+                if now < _silent[0]:
+                    at[4] = now
+                    raise C.CompositeError(_silent[1], kind="timeout")
+                if not _silent[2] or now - _silent[3] >= DOUBT_S:
+                    at[4] = now
+                    break
+            time.sleep(0.05)
+        return fetch()
+    finally:
+        _slots.release()
 
 
 def _quiet(fn, args):
@@ -95,7 +115,26 @@ class Ahead:
     """The threads of one view that fetch what it will read later. close() drops what has not begun."""
 
     def __init__(self):
+        self.lock, self.shared = threading.Lock(), {}
         self.jobs, self.pages, self.closed = C.cf.ThreadPoolExecutor(max_workers=8), C.cf.ThreadPoolExecutor(max_workers=WORKERS), False
+
+    def once(self, key, fetch):
+        """fetch() once for this view, for what is too large to keep after it."""
+        with self.lock:
+            f, mine = self.shared.get(key), key not in self.shared
+            if mine:
+                f = self.shared[key] = C.cf.Future()
+        if mine:
+            try:
+                f.set_result(fetch())
+            except BaseException as e:
+                with self.lock:
+                    self.shared.pop(key, None)          # asked again by the next, as without this
+                f.set_exception(e)
+        try:
+            return f.result(timeout=time_left())
+        except C.cf.TimeoutError:
+            raise C.CompositeError("SEC EDGAR did not answer in time.", kind="timeout") from None
 
     def job(self, fn, *args):
         self._go(self.jobs, fn, args)
@@ -111,6 +150,6 @@ class Ahead:
             pass
 
     def close(self):
-        self.closed = True
+        self.closed, self.shared = True, {}
         for pool in (self.jobs, self.pages):
             pool.shutdown(wait=False, cancel_futures=True)

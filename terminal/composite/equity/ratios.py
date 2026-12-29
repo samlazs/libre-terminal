@@ -38,6 +38,7 @@ from . import earnings, filed_lines, filing_pages
 from . import financials as F
 from . import ratio_rules as rules
 from . import ratio_valuation, statement_fx
+from ..core import contract
 
 NM = "NM"
 WILD = 1000.0                       # percent: growth of a profit or a cash flow beyond it says that the year before was next to nothing
@@ -50,6 +51,7 @@ EPS_OFF = 0.10                      # reported EPS against net income / shares: 
 SHARE_STEP = math.log(1.35)         # most the share count may move in a period besides a split
 LONG_ONLY = "The balance sheets name no short-term debt: debt is the long-term debt they give."
 NO_LTM = "The last twelve months cannot be put together from the interim statements the source has."
+YAHOO_WAIT = 20.0                   # seconds for the splits, and for the second source of debt: each takes 1 to 3
 ESTIMATE_WAIT = 10.0                # seconds the grid waits for the consensus once its own figures are ready
 LINE = 0.02                         # two debt lines closer than this are one line given twice
 DEBT_TAGS = {"whole": "LongTermDebt", "later": "LongTermDebtNoncurrent", "due": "DebtCurrent", "leased": "LongTermDebtAndCapitalLeaseObligations"}        # the filing's own lines that settle the standard ones
@@ -802,10 +804,19 @@ def _by_day(sym, tag, what):
         return {} if C.kind_of(e) in ("not_covered", "input") else None
 
 
+def _within(seconds, fn, *args):
+    """fn(*args) with at most so many seconds for what it asks for: a source that does not answer holds the figures of the others no longer."""
+    token = contract.set_deadline(seconds + contract.DEADLINE_RESERVE_S)
+    try:
+        return fn(*args)
+    finally:
+        contract._DEADLINE.reset(token)
+
+
 def _splits(sym):
     import valuation                # imported late: valuation.py imports composite
     try:
-        return [(d, f) for d, f in valuation._splits(sym, 86400) if d <= C._today().isoformat()]
+        return [(d, f) for d, f in _within(YAHOO_WAIT, valuation._splits, sym, 86400) if d <= C._today().isoformat()]
     except C.CompositeError as e:
         C.partial_from(e, "Yahoo Finance stock splits")
         return None
@@ -854,7 +865,7 @@ def _cross_debt(sym, currency):
                     out.setdefault(end, [ex, all_d])
         return out
     try:
-        got = C.cached_disk(C.disk_name("ydebt1_", f"{sym}_{ccy}"), 12 * 3600, run)
+        got = _within(YAHOO_WAIT, C.cached_disk, C.disk_name("ydebt1_", f"{sym}_{ccy}"), 12 * 3600, run)
         return {k: (v[0], v[1]) for k, v in (got or {}).items()}
     except C.CompositeError:
         return {}
@@ -930,18 +941,19 @@ def _early(ahead, sym, source):
     import valuation                # imported late: valuation.py imports composite
 
     def filer():
-        prof = valuation._profile(sym)
-        if source == "yfinance" or C.non_us_listing(sym) or prof.get("country") != "United States":
-            return                  # a foreign company may turn out to have no statements at the SEC: nothing is asked there in vain
+        filed = filed_lines.load(sym)
+        if filed is None or not filed.domestic():
+            return                  # the statements of a foreign company come from Yahoo Finance: no pages are asked for in vain
+        filed.begin(ahead)
         ahead.job(valuation.sec_figures, sym, ("revenue", "net_income", "shares"))
-        borrows = "debt_equity" not in rules.RULES[rules.kind_of(prof.get("industry"))][0]
+        borrows = "debt_equity" not in rules.RULES[company_kind(sym)][0]
         if borrows:
             ahead.job(_cross_debt, sym, "USD")
-        if (filed := filed_lines.load(sym)) is not None:
-            filed.begin(ahead, borrows)
+        filed.begin(ahead, borrows)
     ahead.job(F.statement_set, sym, source)
     ahead.job(_splits, sym)
-    ahead.job(filer)
+    if source != "yfinance" and not C.non_us_listing(sym):
+        ahead.job(filer)
 
 
 RESTATED = "The filings state some of these periods again, as after a business is sold or spun off, and others not: this would mix the two."

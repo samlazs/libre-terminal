@@ -100,7 +100,7 @@ for i in range(6):
     raises(lambda i=i: P.once(f"q{i}", page("x", 0, err("HTTP 503", "upstream"))))
 check(P.once("q9", page("ok", 0)) == "ok", "quick failures do not stop the others")
 
-# ---------------------------------------------------------------- the statements of a company: 6 yearly and 10 quarterly filings
+# ---------------------------------------------------------------- the statements of a company: 6 yearly and 18 quarterly filings, of which the latest 10 and the last before each fiscal year end are read
 P.clear()
 filings, rows = {}, {"Assets": []}
 for y in range(2020, 2026):
@@ -165,7 +165,7 @@ def reading(with_ahead):
 with patch.object(L, "_paced", sec), patch.object(L, "sheet", sheet):
     plain, slow, once_plain, _ = reading(False)
     ahead, fast, once_ahead, together = reading(True)
-    check(len(plain) == 6 * 3 + 10 * 2 and all(plain.values()) and ahead == plain, "the same statements, page for page")
+    check(len(plain) == 6 * 3 + 11 * 2 and all(plain.values()) and ahead == plain, "the same statements, page for page")
     check(len(once_plain) == len(set(once_plain)) and len(once_ahead) == len(set(once_ahead)), f"no page is asked for twice ({len(once_plain)}, {len(once_ahead)})")
     check(together >= 3 and fast < slow / 2, f"pages overlap: {fast:.2f} s for {slow:.2f} s one after the other")
     check(set(once_ahead) - set(once_plain) <= {u for u in once_ahead if int(u.rsplit('/R', 1)[1][:-4]) <= 6}, "and only statements of the periods shown are fetched ahead")
@@ -209,6 +209,25 @@ while threading.active_count() > base and time.monotonic() < end:
     time.sleep(0.02)
 check(len(ran) < 30 and "late" not in ran and threading.active_count() <= base, f"closed: {len(ran)} of 60 ran, no thread is left")
 
+# the company facts, up to 8 MB, are asked for once in a view and not kept after it
+helper, asked_facts = P.Ahead(), []
+
+
+def facts(fail=None):
+    asked_facts.append(1)
+    time.sleep(0.05)
+    if fail:
+        raise fail
+    return {"facts": 1}
+
+
+got = side_by_side(*[lambda: helper.once("facts", facts)] * 3)
+check(got == [({"facts": 1}, None)] * 3 and len(asked_facts) == 1, "two readers of the company facts, one request")
+_, e = raises(lambda: helper.once("other", lambda: facts(err("HTTP 503", "upstream"))))
+check(str(e) == "HTTP 503" and helper.once("other", facts) == {"facts": 1}, "a failure is told and asked again")
+helper.close()
+check(helper.shared == {}, "nothing of it stays after the view")
+
 # ---------------------------------------------------------------- ratios: the sources are asked together, and each fails for itself
 import valuation  # noqa: E402
 
@@ -226,7 +245,20 @@ def source(name, fail=None, hold=False, value=None):
     return run
 
 
-def early(country, src="auto", sym="ABC"):
+class Filer:
+    """What load() gives; begun: with what begin() was called."""
+
+    def __init__(self, files_quarters):
+        self.quarters, self.begun = files_quarters, []
+
+    def domestic(self):
+        return self.quarters
+
+    def begin(self, _ahead, borrows=None):
+        self.begun.append(borrows)
+
+
+def early(filer, src="auto", sym="ABC"):
     began_.clear()
     held.clear()
     seen = {}
@@ -240,8 +272,8 @@ def early(country, src="auto", sym="ABC"):
         return {"notes": [], "rows": []}
     notes = []
     token = C._PARTIAL_NOTES.set(notes)
-    with patch.object(R, "_grid", grid), patch.object(R.F, "statement_set", source("statements", hold=True)), patch.object(R.filed_lines, "load", source("filings", hold=True)), \
-            patch.object(valuation, "_profile", source("profile", value={"country": country, "industry": "Software"})), patch.object(R, "_splits", source("splits", err("down", "upstream"))), \
+    with patch.object(R, "_grid", grid), patch.object(R.F, "statement_set", source("statements", hold=True)), patch.object(R.filed_lines, "load", source("filings", value=filer)), \
+            patch.object(valuation, "_profile", source("profile", value={"industry": "Software"})), patch.object(R, "_splits", source("splits", err("down", "upstream"))), \
             patch.object(valuation, "sec_figures", source("figures", err("down", "upstream"))), patch.object(R, "_cross_debt", source("cross", hold=True)), \
             patch.object(R.earnings, "estimates_raw", source("estimates")):
         R.ratios(sym, "annual", src)
@@ -251,9 +283,12 @@ def early(country, src="auto", sym="ABC"):
     return set(seen), notes
 
 
-got, notes = early("United States")
+us, abroad = Filer(True), Filer(False)
+got, notes = early(us)
+check(us.begun == [None, True], "the pages every grid reads begin before the profile says whether debt counts")
 check(got == {"statements", "splits", "profile", "filings", "figures", "cross"}, f"a U.S. company: all of them while the statements are still on their way ({got})")
 check(notes == [], "a source that fails before the grid asks for it is not reported by the one that fetched ahead")
-check(early("Taiwan")[0] == {"statements", "splits", "profile"} and early("United States", "yfinance")[0] == {"statements", "splits", "profile"}, "a foreign company, or Yahoo Finance chosen: nothing is asked at the SEC in vain")
+check(early(abroad)[0] == {"statements", "splits", "filings"} and abroad.begun == [], "a foreign company, whose statements come from Yahoo Finance: no pages of filings")
+check(early(us, "yfinance")[0] == early(us, sym="SAP.DE")[0] == {"statements", "splits"}, "Yahoo Finance chosen, or a listing abroad: nothing is asked at the SEC")
 
 done("test_filing_pages")
