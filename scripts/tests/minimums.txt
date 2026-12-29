@@ -32,7 +32,7 @@ test_cache_lint 13 13 13
 test_capital_alloc 39 39 39
 test_cboe_fallback 102 102 102
 test_cds 49 49 49
-test_changed_lines 16 16 16
+test_changed_lines 31 16 16
 test_chart_drawings 59 59 59
 test_chat_blocklist 194 194 194
 test_chat_cards 73 73 73
