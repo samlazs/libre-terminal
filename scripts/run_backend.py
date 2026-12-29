@@ -5242,6 +5242,83 @@ def install_sec_growth_fix(applied: list):
     applied.append("SEC growth: q/q as a fraction like y/y, adjacent quarters only, TTM growth for period=ttm")
 
 
+SEC_SETS_KEPT_S, SEC_SETS_MAX = 60.0, 6          # how long, and how many, finished statement sets are shared
+
+
+def install_sec_statements_once(applied: list):
+    """openbb_sec works all three statements out of a company's facts for every request and gives one of them: the six
+    requests of Growth & Ratios (three statements, by year and by quarter) did the same work three times over, 10 s and
+    more of computing on the event loop, during which no other request was answered. The set of one company, period and
+    options is now worked out once, in a worker thread, and shared by the requests that ask for it within SEC_SETS_KEPT_S
+    (the filing data under it are kept for six hours by the provider). Each request gets records of its own."""
+    import asyncio
+    import dataclasses
+
+    try:
+        from openbb_sec.utils import company_facts as cf
+    except ImportError:
+        return
+    if not all(hasattr(cf, n) for n in ("get_standardized_financials", "resolve_company_facts", "_STATEMENT_NAMES")):
+        return                                        # older openbb_sec (legacy backend)
+    orig, resolve = cf.get_standardized_financials, cf.resolve_company_facts
+    if getattr(orig, "_lt_once", False):
+        return
+    later = _contextvars.ContextVar("sec_resolve_later", default=False)
+    kept, running, one = collections.OrderedDict(), {}, threading.Lock()
+    asking = weakref.WeakValueDictionary()            # (event loop, company) -> lock: its facts are downloaded once
+
+    def resolve_company_facts(*a, **k):
+        return (a, k) if later.get() else resolve(*a, **k)        # get_standardized_financials returns it as it is
+
+    async def work(a):
+        who = (asyncio.get_running_loop(), str(a[0]).upper(), str(a[1]))
+        lock = asking.get(who)
+        if lock is None:
+            lock = asking[who] = asyncio.Lock()
+        token = later.set(True)
+        try:
+            async with lock:
+                job = await orig(*a)
+        finally:
+            later.reset(token)
+
+        def run():
+            with one:                                 # computing only: two at once would each take twice as long
+                return resolve(*job[0], **job[1])
+        return await asyncio.to_thread(run)
+
+    def own(got):
+        return dataclasses.replace(got, diagnostics=list(got.diagnostics), **{n: [dict(r) for r in getattr(got, n)] for n in cf._STATEMENT_NAMES})
+
+    async def get_standardized_financials(symbol=None, cik=None, fiscal_years=None, period="both", use_cache=True, pit_mode=False,
+                                          include_preliminary=False):
+        args = (symbol, cik, fiscal_years, period, use_cache, pit_mode, include_preliminary)
+        if not use_cache or FORCE_REFRESH.get():
+            return await work(args)
+        key = (asyncio.get_running_loop(), str(symbol).upper(), str(cik), str(fiscal_years), period, pit_mode, include_preliminary, SEC_TTM_GROWTH.get())
+        now = time.monotonic()
+        for k in [k for k, (at, _) in kept.items() if now - at >= SEC_SETS_KEPT_S]:
+            del kept[k]
+        if key in kept:
+            return own(kept[key][1])
+        task = running.get(key)
+        if task is None:
+            task = running[key] = asyncio.ensure_future(work(args))         # goes on when the first who asked has gone
+
+            def over(t):
+                running.pop(key, None)
+                if not t.cancelled() and t.exception() is None:
+                    kept[key] = (time.monotonic(), t.result())
+                    while len(kept) > SEC_SETS_MAX:
+                        kept.popitem(last=False)
+            task.add_done_callback(over)
+        return own(await asyncio.shield(task))
+
+    get_standardized_financials._lt_once = True
+    cf.resolve_company_facts, cf.get_standardized_financials = resolve_company_facts, get_standardized_financials
+    applied.append("SEC statements of one company worked out once for the requests that share them, off the event loop")
+
+
 def fred_keyless_answer(path: str, query: dict, fetch_obs, fetch_meta):
     """The JSON the FRED API would give for `path`/`query`, built from FRED's public download (no key).
     Only series observations and series metadata can be served; anything else raises the missing-key message.
@@ -7638,6 +7715,7 @@ PATCHES = [
     Patch("nasdaq_etf_fallback", "Nasdaq ETF fallback for quotes, profiles, history and short interest", install_nasdaq_etf_fallback, targets=_targets("openbb-nasdaq")),
     Patch("nasdaq_calendar_date_fix", "Nasdaq economic calendar dates (it lists releases a day late)", install_nasdaq_calendar_date_fix, targets=_targets("openbb-nasdaq")),
     Patch("sec_growth_fix", "SEC growth units, adjacent quarters and TTM growth", install_sec_growth_fix, targets=_targets("openbb-sec")),
+    Patch("sec_statements_once", "SEC statements of one company worked out once for its cards", install_sec_statements_once, targets=_targets("openbb-sec")),
     Patch("yfinance_price_target_fix", "Yahoo analyst actions order and empty price targets", install_yfinance_price_target_fix, targets=_targets("openbb-yfinance")),
     Patch("yfinance_quote_regular_market", "Yahoo quote last price for funds and day change", install_yfinance_quote_regular_market, targets=_targets("openbb-yfinance")),
     Patch("yfinance_historical_end_date", "Yahoo historical default end date across time zones", install_yfinance_historical_end_date, targets=_targets("openbb-yfinance")),
