@@ -133,6 +133,8 @@ with patch.object(start_state, "SEED", seed):
         check(got_set()[0] == "without", "a damaged or cut-off bundled copy is not used")
     job.unlink()
 
+    check(d.on_page is None and d.unsaved(TMP / "none.json", {"v": 4, "uidrev": "1.8"}) is None, "no page has asked this server for dashboards: one from before its start saves its own ids and uidrev together")
+
     # what may be saved meanwhile (the page itself is asked in test_saved_layout.py)
     state = TMP / "state-now.json"
     base = {"v": 4, "uidrev": "1.9.2", "cardview": {"d:m": {"a-1": {"flip": True}}}, "private": {"v": 1, "notes": {}}}

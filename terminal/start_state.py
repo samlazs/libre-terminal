@@ -133,11 +133,10 @@ class Dashboards:
 
     def unsaved(self, state_file: Path, new: dict) -> str | None:
         """Why this state is not saved, or None. While the page shows a set that is not `built`, changes to cards by their id are refused; lists, notes and the
-        rest are saved. On the bundled set they are saved too for a layout that is on its ids already."""
-        if self.on_page is None:
-            self.fits()                             # the page was opened before this server was started again
-        shown = self.on_page or self.source or "missing"
-        if shown == "built":
+        rest are saved. On the bundled set they are saved too for a layout that is on its ids already. A page opened before this server was started has the
+        ids and the uidrev of its own set and saves both together: they are moved at its next load like any older layout."""
+        shown = self.on_page
+        if shown in (None, "built"):
             return None
         try:
             old = json.loads(Path(state_file).read_text(encoding="utf-8"))

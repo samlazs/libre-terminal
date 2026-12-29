@@ -317,7 +317,8 @@ settings.write_text('{"credentials": {"fred_api_key": "abc"', encoding="utf-8")
 check(apply_keys.apply(env, settings, quiet=True) == 2 and settings.read_text(encoding="utf-8") == '{"credentials": {"fred_api_key": "abc"', "damaged user_settings.json is never overwritten")
 check(not list(settings.parent.glob("*.tmp")), "no temporary file left")
 lsrc = (ROOT / "scripts" / "launcher.py").read_text(encoding="utf-8")
-check("apply_keys_if_changed(" in lsrc.split("def cmd_start")[1][:600], "start applies changed keys before the backends start")
+start_src = lsrc.split("def _start(")[1].split("\ndef ")[0]
+check(0 < start_src.index("apply_keys_if_changed(") < start_src.index("def launch(") < start_src.index("launch(\"ui\""), "start applies changed keys before anything is started")
 check("return 0\n    py = venv_python" not in lsrc, "keys without an editor still applies the file")
 check('stopped_file.write_text' in lsrc, "a supervisor that gives up leaves a note for the page")
 
