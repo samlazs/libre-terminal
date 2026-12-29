@@ -99,7 +99,9 @@ def partial_text(missing):
 def _collect(fn):
     """Run fn and return its answer as a Partial when fn, or any cache it used, reported a missing part, a substitution
     or a stale copy: what an answer is built from travels with it into every cache that holds it."""
+    from .contract import FETCHING
     inner, subs, ages, blanks = [], [], [], []
+    fetching = FETCHING.set(True)
     tokens = (C._PARTIAL_NOTES.set(inner), C._FALLBACK_NOTES.set(subs), C._STALE_NOTES.set(ages), _BLANK_NOTES.set(blanks))
     try:
         val = fn()
@@ -108,6 +110,7 @@ def _collect(fn):
         C._STALE_NOTES.reset(tokens[2])
         C._FALLBACK_NOTES.reset(tokens[1])
         C._PARTIAL_NOTES.reset(tokens[0])
+        FETCHING.reset(fetching)
     if isinstance(val, Partial):
         val.missing = list(dict.fromkeys(val.missing + inner))
         val.fallbacks = list(dict.fromkeys(val.fallbacks + subs))
@@ -217,6 +220,13 @@ def _store(key, stamp, val):
         _refreshed.pop(key, None)
 
 
+def _wanted():
+    """Raise where a view that nobody waits for any more would start another fetch (contract.stopping)."""
+    from .contract import stopping
+    if stopping():
+        raise C.CompositeError("Stopped: the page that asked has gone.", kind="timeout")
+
+
 def _neg_check(key):
     """Raise the remembered failure of `key` while it is fresh (no upstream call)."""
     with C._guard:
@@ -264,6 +274,7 @@ def cached(key, ttl, fn, partial_ttl=None):
         if fresh(hit):
             return _serve(hit[1])
         lock = C._locks.setdefault(key, threading.Lock())
+    _wanted()
     _neg_check(key)
     with lock:                                   # one fetch per key at a time
         with C._guard:
@@ -458,6 +469,7 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
         C._note_stale(name)
         return _serve(val)
 
+    _wanted()
     with lock:
         now = time.monotonic()
         with C._guard:

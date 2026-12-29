@@ -37,6 +37,7 @@ from composite.core import contract  # noqa: E402
 from composite.core.cache import REFRESH_SINCE  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
+import admission  # noqa: E402
 import xwidgets  # noqa: E402
 from redact import redact  # noqa: E402
 from version import VERSION  # noqa: E402
@@ -53,6 +54,7 @@ X_SLOTS = int(os.environ.get("TERMINAL_X_SLOTS", "24") or 24)
 X_WAIT = 5.0
 X_RETRY_AFTER = 5
 _x_slots = threading.BoundedSemaphore(X_SLOTS)
+_x_watch = admission.Watch(_x_slots)     # gives the place of a view back when its browser leaves
 _nonfinite_logged: set = set()      # views whose answer had a NaN/Inf scrubbed at serialization (logged once each)
 
 # The product name shown in the browser title and the sidebar. Renaming the product is this one line
@@ -342,7 +344,7 @@ def service_status() -> dict:
             out[name] = {"state": "not started"}
     out["restart"] = restart_snap
     out["ui_threads"] = threading.active_count()
-    out["x_slots"] = {"max": X_SLOTS, "free": getattr(_x_slots, "_value", None)}
+    out["x_slots"] = {"max": X_SLOTS, "free": getattr(_x_slots, "_value", None), "left": _x_watch.left()}
     return out
 
 
@@ -709,14 +711,32 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, ctype, cache, h)
 
     def _admit_view(self, name, params, *, private=False):
-        if not _x_slots.acquire(timeout=X_WAIT):
+        """Run a view in a user place. The wait for one is part of the view's time budget (contract.set_deadline keeps the
+        earlier deadline), and a browser that leaves gives the place back (admission.py)."""
+        own_time = private and name in ("filings", "exhibit")          # these bound their own calls and have no budget
+        budget = None if own_time else contract.set_deadline(contract.budget_for(name))
+        try:
+            return self._run_admitted(name, params, private)
+        finally:
+            if budget is not None:
+                contract._DEADLINE.reset(budget)
+
+    def _run_admitted(self, name, params, private):
+        got = _x_watch.wait(self.connection, X_WAIT)
+        if got is None:                                                 # nobody is there to read an answer
+            self.close_connection = True
+            return None
+        if not got:
             return self._json(503, contract.error_body(
                 "unavailable", "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,
                 sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
+        place = _x_watch.enter(self.connection)
+        token = contract.PLACE.set(place)
         try:
             return self._run_view(name, params, private=private)
         finally:
-            _x_slots.release()
+            contract.PLACE.reset(token)
+            _x_watch.leave(place)
 
     def _list_view(self, name):
         """Only the symbols needed for quotes or comparisons, never list metadata or saved state."""
