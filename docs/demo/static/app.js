@@ -1751,7 +1751,7 @@
   function addTab() {
     ask("New tab name", "New tab", "Add").then(function (v) {
       if (!v || !S.cur) return;
-      var id = "u-" + Date.now().toString(36);
+      var id = "u-" + T.newStateId();
       S.cur.tabs.push({ id: id, name: v, items: [], edited: true });
       touch();
       openTab(id);
@@ -2488,13 +2488,46 @@
   async function newDashboard() {
     var name = await ask("New dashboard name", "My dashboard", "Create");
     if (!name) return;
-    var d = { id: "user:" + Date.now().toString(36), name: name, description: "", source: "user", groups: [{ name: "Symbol", paramName: "symbol", value: "AAPL" }], tabs: [{ id: "main", name: "Main", items: [] }] };
+    var d = { id: "user:" + T.newStateId(), name: name, description: "", source: "user", groups: [{ name: "Symbol", paramName: "symbol", value: "AAPL" }], tabs: [{ id: "main", name: "Main", items: [] }] };
     S.state.dashboards[d.id] = d;
     T.saveState();
     openDashboard(d.id);
   }
+  var undo;
+  T.pruneDesk = function (doc, id) {
+    ["dashboards", "groups"].concat(UID_PREFS).forEach(function (k) { if (doc[k]) delete doc[k][id]; });
+    if (doc.order) doc.order = doc.order.filter(function (v) { return v !== id; });
+    if (doc.last && doc.last.id === id) doc.last = null;
+    var pins = doc.private.wlsel || {};
+    Object.keys(pins).forEach(function (k) {
+      if (k.startsWith(id + ":") && !k.slice(id.length + 1).includes(":")) delete pins[k];
+    });
+  };
+  T.deleteOwned = async function (id, list) {
+    if (writer.pending() || S.stateBroken) return T.toast(T.stateWords.finish);
+    var old = writer.accepted(), doc = cloneVal(old), p = doc.private;
+    if (list) {
+      if (!p.watchlists || p.watchlists.length < 2 || !p.watchlists.some(function (l) { return l.id === id; })) return;
+      p.watchlists = p.watchlists.filter(function (l) { return l.id !== id; });
+      if (p.checkpoints) delete p.checkpoints[id];
+      if (p.watchlist === id) p.watchlist = p.watchlists[0].id;
+      Object.keys(p.wlsel || {}).forEach(function (k) { if (p.wlsel[k] === id) delete p.wlsel[k]; });
+    } else T.pruneDesk(doc, id);
+    if (!await writer.commit(doc, writer.version(), "delete")) {
+      T.toast(T.stateWords.stale); return false;
+    }
+    if (!list) { returns = returns.filter(function (x) { return x.dash !== id; }); paintBack(); }
+    undo = { old: old, version: writer.version() };
+    return true;
+  };
+  async function undoOwned() {
+    undo.old._rev = S.state._rev;
+    if (await writer.commit(undo.old, undo.version, "undo")) undo = null;
+    else T.toast(T.stateWords.stale);
+  }
   function moreMenu() {
     var d = S.cur, items = [{ label: "New dashboard…", onClick: newDashboard }];
+    if (undo && undo.version === writer.version()) items.push({ label: T.stateWords.undo, onClick: undoOwned });
     var destination = T.research.active().id;
     var company = d && d.id === "d:eq-company" && d.groups.find(function (g) { return g.paramName === "symbol"; });
     if (company && company.value) items.push({ label: "★ Watchlist · " + company.value, onClick: function () {
@@ -2512,9 +2545,13 @@
         ask("Name for the copy", d.name + " (mine)", "Duplicate").then(function (v) {
           if (!v) return;
           var c = JSON.parse(JSON.stringify(d));
-          c.id = "user:" + Date.now().toString(36); c.name = v; c.source = "user"; delete c.section; delete c.rev;
+          c.id = "user:" + T.newStateId(); c.name = v; c.source = "user"; delete c.section; delete c.rev;
           delete c.mode; delete c.overrides; delete c.edited; delete c.hiddenTabs; delete c.renamed;
-          S.state.dashboards[c.id] = c; T.saveState(); openDashboard(c.id);
+          S.state.dashboards[c.id] = c;
+          ["groups"].concat(UID_PREFS).forEach(function (k) {
+            var bag = S.state[k]; if (bag && bag[d.id]) bag[c.id] = cloneVal(bag[d.id]);
+          });
+          T.saveState(); openDashboard(c.id, S.tabId);
         });
       } });
       items.push({ label: "Add tab…", onClick: addTab });
@@ -2523,9 +2560,9 @@
         items.push({ label: "Rename dashboard…", onClick: renameDashboard });
         items.push("sep");
         items.push({ label: "Delete dashboard", danger: true, onClick: function () {
-          confirmBox('Delete dashboard "' + d.name + '"? This cannot be undone.').then(function (ok) {
+          confirmBox('Delete dashboard "' + d.name + '"? Its cards, saved selections and pins will be removed.').then(function (ok) {
             if (!ok) return;
-            delete S.state.dashboards[d.id]; S.cur = null; S.state.last = null; T.saveState(); openDefault();
+            if (S.cur === d) T.deleteOwned(d.id);
           });
         } });
       } else if (S.state.dashboards[d.id]) {
@@ -2533,7 +2570,7 @@
         items.push({ label: "Reset to default layout", danger: true, onClick: function () {
           confirmBox('Discard your changes to "' + d.name + '" and restore the default layout?', "Reset").then(function (ok) {
             if (!ok) return;
-            delete S.state.dashboards[d.id]; if (S.state.groups) delete S.state.groups[d.id]; T.saveState(); openDashboard(d.id);
+            if (S.cur === d) T.deleteOwned(d.id);
           });
         } });
       }
@@ -2913,7 +2950,7 @@
   function addWidget(entry) {
     if (!S.cur) return;
     var tab = curTab(), d = entry.d;
-    var item = { uid: "w" + Date.now().toString(36) + Math.floor(Math.random() * 1e4), widgetId: d.widgetId, backend: entry.b.id, x: 0, y: S.grid.bottom(), w: Math.min(40, (d.gridData && d.gridData.w) || 20), h: Math.min(30, (d.gridData && d.gridData.h) || 14), params: {}, groups: [] };
+    var item = { uid: "w" + T.newStateId(), widgetId: d.widgetId, backend: entry.b.id, x: 0, y: S.grid.bottom(), w: Math.min(40, (d.gridData && d.gridData.w) || 20), h: Math.min(30, (d.gridData && d.gridData.h) || 14), params: {}, groups: [] };
     S.cur.groups.forEach(function (g) {
       if (item.groups.some(function (n) { return S.cur.groups.some(function (o) { return o.name === n && o.paramName === g.paramName; }); })) return;
       if (d.params.some(function (p) { return p.paramName === g.paramName && p.show !== false; })) item.groups.push(g.name);

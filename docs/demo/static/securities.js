@@ -412,12 +412,9 @@
       } }, "Rename"));
       if (T.lists.all().length > 1) pickBox.appendChild(el("button", { class: "btn danger", type: "button", onclick: function () {
         confirmBox('Delete the watchlist "' + list().name + '" and its ' + list().symbols.length + " symbols?").then(function (ok) {
-          if (!ok) return;
-          own(); st().watchlists = own().filter(function (x) { return x.id !== cur; });
-          if (st().checkpoints) delete st().checkpoints[cur];
-          if (st().watchlist === cur) st().watchlist = st().watchlists[0].id;
-          Object.keys(st().wlsel || {}).forEach(function (k) { if (st().wlsel[k] === cur) st().wlsel[k] = ""; });
-          cur = T.research.active().id; commit(); paintBar(); ed.paint();
+          if (ok && valid()) T.deleteOwned(cur, true).then(function (done) {
+            if (done) { dirty = true; m.close(); }
+          });
         });
       } }, "Delete"));
     }
@@ -426,7 +423,7 @@
       [el("span", { class: "muted small" }, "Click a name to chart it, a ticker to open it."), el("button", { class: "btn primary", type: "button", onclick: async function () {
         if (!ed.input.disabled && await T.writer.flush() && !T.writer.pending()) m.close();
       } }, "Done")],
-      function () { ed.pause(true); if (dirty) T.lists.changed(); if (onDone && valid()) onDone(cur); });
+      function () { ed.pause(true); if (dirty) T.lists.changed(); if (onDone && owner === st() && valid()) onDone(cur); });
     ed.input.focus();
   };
 

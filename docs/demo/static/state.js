@@ -2,6 +2,7 @@
 (function (T) {
   "use strict";
   var words = T.stateWords = {
+    undo: "Undo last deletion",
     recover: "Restore the latest good copy", fresh: "Start fresh", kept: "Existing copies will be kept.",
     snapshots: "Restore a saved layout", none: "No saved copies yet.", preview: "Preview", remove: "Remove ",
     restore: "Replace this layout? Lists, reviews and privacy settings stay here. Some pins may lose their cards.",

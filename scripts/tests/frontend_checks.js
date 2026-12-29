@@ -4894,6 +4894,15 @@ window.__fcPromise = (async function (T) {
       S.state = saved;
     }
   })();
+  (function () {
+    var doc = { dashboards: { "user:a": {}, "user:b": {} }, groups: { "user:a": { Symbol: "ME" }, "user:b": {} },
+      order: ["user:a", "user:b"], private: { wlsel: { "user:a:u": "z", "user:b:u": "z" } },
+      cardview: { "user:a": { u: {} }, "d:x": {} }, last: { id: "user:a" } };
+    T.pruneDesk(doc, "user:a");
+    ok(!JSON.stringify(doc).includes("user:a") && doc.groups["user:b"] && doc.cardview["d:x"] &&
+      doc.private.wlsel["user:b:u"] === "z", "delete only exact desk associations");
+  })();
+
   // ---- layout import: validated before it touches the saved state
   (function () {
     var good = { _rev: 7, v: 4, last: "d:x", dashboards: { "user:a": { id: "user:a", source: "user", name: "Mine", tabs: [] }, "d:markets": { id: "d:markets", mode: "overrides", tabs: [] } },

@@ -130,6 +130,18 @@ check(request(proposal, latest[2], "again", "layout")[0] == 409, "stale restore 
 (prior / "state/chart-drawings.json").write_bytes(b"damaged")
 check(request(path="/api/state/snapshots/" + key)[0] == 404, "corrupt snapshot cannot be used")
 
+# Only known direct children are ours. Nested and similarly named files are user data.
+foreign = [file.parent / "notes.tmp.keep", file.parent / "state.202612311.bak.json",
+           file.parent / "state.20260230.bak.json", file.parent / "folder/state.json.20.30.tmp"]
+owned = file.parent / "state.json.20.30.tmp"
+for p in foreign + [owned]:
+    p.parent.mkdir(exist_ok=True)
+    p.write_bytes(b"abc")
+    os.utime(p, (1, 1))
+server.local_paths.prune_local()
+server.prune_backups(keep=0)
+check(not owned.exists() and all(p.exists() for p in foreign), "pruning requires a recognized owned file")
+
 srv.shutdown()
 srv.server_close()
 done("test_state_store")
