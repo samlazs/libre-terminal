@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import http.client
 import json
 import os
@@ -19,7 +20,7 @@ import composite as C
 import sec_pace
 
 from . import contract as _contract
-from .cache import REFRESH_SINCE
+from .cache import REFRESH_SINCE, pressed_since, stamp
 
 # Backend ports: the launcher passes TERMINAL_V5_PORT / TERMINAL_V4_PORT when other ports are chosen.
 V5 = f"http://127.0.0.1:{os.environ.get('TERMINAL_V5_PORT') or 6900}/api/v1"
@@ -207,10 +208,10 @@ PROVIDERS = {
 
 _state_lock = threading.Lock()
 _cool: dict = {}                    # cooldown key -> monotonic time the provider may be asked again
-_down: dict = {}                    # provider -> (monotonic time it may be asked again, message)
+_down: dict = {}                    # provider -> (monotonic time it may be asked again, message, when that was noted in ns)
 _sems: dict = {}                    # provider -> BoundedSemaphore
 _pace: dict = {}                    # provider -> monotonic time the next request may start
-_refused: dict = {}                 # local data service (C.V5, C.V4) -> (monotonic time it last refused a connection, message)
+_refused: dict = {}                 # local data service (C.V5, C.V4) -> (monotonic time it last refused a connection, message, the same time in ns)
 REFUSED_FOR_S = 1.5                 # that long its other requests fail at once: Windows takes 2 s to say a local port is closed
 
 
@@ -428,11 +429,36 @@ class _ShortConnect(urllib.request.HTTPSHandler):
         return self.do_open(self.connection, req, context=self.context)
 
 
-def v5_refused_since(began: float) -> bool:
-    """Has the data service refused a connection since `began` (monotonic)? A view may have turned that into words of its own."""
-    with _state_lock:
-        hit = _refused.get(C.V5)
-    return hit is not None and hit[0] >= began
+# What failed while the view of this context ran, as a set of: "refused" (the data service took no connection), "local" (it, or the
+# optional V4, broke off or said nothing), "other" (any source that was reached or asked on its own, also through the data service).
+FAILURES = contextvars.ContextVar("view_failures", default=None)
+
+
+def note_failure(e, what):
+    """Say on the error itself, and to the running view, what failed."""
+    e.failed = what
+    seen = FAILURES.get()
+    if seen is not None and what:
+        seen.add(what)
+    return e
+
+
+def failed_in(e):
+    """"refused", "local", "other" or None: what the error itself says, then the one it was made from. Views put failures into
+    words of their own ("Yahoo returned no prices")."""
+    for _ in range(20):
+        if e is None:
+            return None
+        if getattr(e, "failed", None):
+            return e.failed
+        e = e.__cause__ or e.__context__
+    return None
+
+
+def cause_of(e):
+    """failed_in(e), or for an error made later and apart, what failed in this view when that was the data service alone."""
+    seen = FAILURES.get() or set()
+    return failed_in(e) or (None if "other" in seen else "refused" if "refused" in seen else "local" if seen else None)
 
 
 def _transport(req, timeout, context=None):
@@ -466,8 +492,18 @@ def _read_capped(r, max_bytes, label):
     return body
 
 
-def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None, headers=None, headers_out=None,
-          max_bytes=None, status=None, opener=None):
+def fetch(url, **how):
+    """_fetch, with the failure noted for the view that asked (failed_in, cause_of)."""
+    try:
+        return _fetch(url, **how)
+    except CompositeError as e:
+        if not getattr(e, "failed", None):
+            note_failure(e, "local" if url.startswith((C.V5, C.V4)) and not getattr(e, "http_status", None) and e.kind in ("upstream", "timeout") else "other")
+        raise
+
+
+def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None, headers=None, headers_out=None,
+           max_bytes=None, status=None, opener=None):
     """GET (or POST `data`) one URL under its provider's policy; the one place the terminal opens a connection.
 
     parse: "json" (NaN -> None; empty body -> {"results": []}; non-JSON -> upstream error), "text" (UTF-8) or "bytes".
@@ -505,12 +541,12 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
         until = _cool.get(ckey, 0.0)
         down = _down.get(pname)
         refused = _refused.get(base) if base else None
-    if refused and now < refused[0] + REFUSED_FOR_S:
-        raise _fail(refused[1], kind="upstream")
+    if refused and now < refused[0] + REFUSED_FOR_S and not pressed_since(refused[2]):
+        raise note_failure(_fail(refused[1], kind="upstream"), "refused" if base == C.V5 else "local")
     if now < until:                                       # cooling down after a 429: no network I/O at all
         left = until - now
         raise _fail(f"{label} is limiting requests; try again in ~{int(left) + 1} s.", kind="rate_limited", retry_after=left)
-    if down and now < down[0]:
+    if down and now < down[0] and not pressed_since(down[2]):
         raise _fail(down[1], kind="upstream")
 
     h = {"User-Agent": ua or pol["ua"], "Accept": "application/json" if parse == "json" else "*/*"}
@@ -627,7 +663,8 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
             last = _fail(msg, kind=kind)
             if base and isinstance(reason, ConnectionRefusedError):
                 with _state_lock:
-                    _refused[base] = (time.monotonic(), msg)
+                    _refused[base] = (time.monotonic(), msg, stamp())
+                note_failure(last, "refused" if base == C.V5 else "local")
             if not cut_short:
                 outage_err = last
             if _NET in retry_on and attempt + 1 < attempts and time.monotonic() < deadline:
@@ -648,7 +685,7 @@ def fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=None
     o = outage_err      # its own text is what other views see for down_for seconds, never this view's budget message
     if pol["down_for"] and o is not None and o.kind in ("upstream", "timeout") and getattr(o, "http_status", None) not in (400, 404, 429):
         with _state_lock:
-            _down[pname] = (time.monotonic() + pol["down_for"], str(o))
+            _down[pname] = (time.monotonic() + pol["down_for"], str(o), stamp())
     raise last
 
 

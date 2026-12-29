@@ -179,18 +179,67 @@ st, err = card(pid=False, fn=swallows)
 check(st == 502 and err["kind"] == "upstream" and err["message"] == "The data service is not running, and this card needs it.", f"one that is not running is named, not Yahoo and not a start ({st}, {err})")
 
 
+# a source that does not go through the data service keeps its own error, whoever else was refused a moment ago
+def direct(url, code):
+    def fn(_name, _params):
+        composite.fetch(url, parse="json", timeout=5)
+
+    def answers(req, timeout, context=None):
+        raise urllib.error.HTTPError(req.full_url, code, "no", {}, io.BytesIO(b""))
+    return fn, answers
+
+
+def also_refused(fn):
+    """fn while the data service refuses another card."""
+    def run(name, params):
+        http_core._refused[composite.V5] = (time.monotonic(), "OpenBB V5 backend is not reachable.", time.monotonic_ns())
+        return fn(name, params)
+    return run
+
+
+def sec_unknown(_name, _params):
+    raise composite.CompositeError("The SEC knows no company ZZZZ.", kind="not_covered")
+
+
+def both(_name, _params):                   # a view that uses the data service for one part and FRED for the other
+    try:
+        composite.api(composite.V5, "equity/price/historical", symbol="AAPL")
+    except composite.CompositeError:
+        pass
+    composite.fetch("https://fred.stlouisfed.org/x", parse="json", timeout=5)
+
+
+def half(req, timeout, context=None):
+    if req.full_url.startswith(composite.V5):
+        return nobody(req, timeout)
+    raise urllib.error.HTTPError(req.full_url, 503, "no", {}, io.BytesIO(b""))
+
+
+for pid in (True, False):
+    fred, down = direct("https://fred.stlouisfed.org/x", 503)
+    for name, fn, transport, want in (("FRED", also_refused(fred), down, "HTTP 503 from https://fred.stlouisfed.org/x"), ("the SEC", also_refused(sec_unknown), down, "The SEC knows no company ZZZZ."),
+                                      ("FRED beside a refused part", both, half, "HTTP 503 from https://fred.stlouisfed.org/x")):
+        st, err = card(pid=pid, fn=fn, transport=transport)
+        check(err["message"] == want, f"{name} keeps its own error ({'starting' if pid else 'not running'}: {st}, {err['message']})")
+        with patch.object(server, "backends_restarting", lambda: True):
+            st, err = card(pid=pid, fn=fn, transport=transport)
+        check(err["message"] == want, f"{name} keeps it during a restart too ({st}, {err['message']})")
+with patch.object(server, "backends_restarting", lambda: True):
+    check(card(fn=swallows)[1]["message"] == "The data service is restarting; this card retries shortly.", "a card that was refused by it says it is restarting")
+
+
 def input_error(_name, _params):
     raise composite.CompositeError("No symbols given.", kind="input")
 
 
-http_core._refused[composite.V5] = (time.monotonic() + 60, "x")
+http_core._refused[composite.V5] = (time.monotonic() + 60, "x", time.monotonic_ns())
 check(card(fn=input_error)[1]["kind"] == "input", "a wrong parameter stays a wrong parameter")
 composite.reset_outbound()
 asked.clear()
 with patch.object(composite, "_transport", nobody), patch.object(http_core, "_RETRY_DELAYS", ()):
     said = [raised(lambda: composite.api(composite.V5, "a")) for _ in range(20)]
     check(len(asked) == 3 and said == ["CompositeError"] * 20, f"twenty requests to a closed port cost the three tries of one ({len(asked)})")
-    http_core._refused[composite.V5] = (time.monotonic() - http_core.REFUSED_FOR_S, "x")
+    http_core._refused[composite.V5] = (time.monotonic() - http_core.REFUSED_FOR_S, "x", 0)
     raised(lambda: composite.api(composite.V5, "a"))
     check(len(asked) == 6, "and it is asked again right after")
 composite.reset_outbound()

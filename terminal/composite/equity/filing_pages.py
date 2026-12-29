@@ -16,7 +16,7 @@ import time
 
 import composite as C
 
-from ..core.cache import REFRESH_SINCE
+from ..core.cache import ON_RESET, REFRESH_SINCE, pressed_since
 from ..core.contract import kind_of, stopping, time_left
 
 KEEP_S = 300.0                      # a filing does not change; its pages are only kept for the views asked for together
@@ -27,7 +27,7 @@ WORKERS = 4                         # as many as the policy for EDGAR lets run a
 
 _guard, _slots = threading.Lock(), threading.BoundedSemaphore(WORKERS)
 _kept = C.LRUDict(KEEP)             # url -> [future, asked at (monotonic), the same in ns, cut short by its own view's budget?, sent at]
-_silent = [0.0, None, 0, 0.0]       # until when no page is asked for, what the last timeout said, how many came in a row, when it was
+_silent = [0.0, None, 0, 0.0, 0]    # until when no page is asked for, what the last timeout said, how many came in a row, when it was, the same in ns
 
 AHEAD = contextvars.ContextVar("filing_pages_ahead", default=None)      # the Ahead of the view running in this context
 
@@ -35,12 +35,16 @@ AHEAD = contextvars.ContextVar("filing_pages_ahead", default=None)      # the Ah
 def clear():
     with _guard:
         _kept.clear()
-        _silent[:] = [0.0, None, 0, 0.0]
+        _silent[:] = [0.0, None, 0, 0.0, 0]
+
+
+ON_RESET.append(clear)
 
 
 def once(url, fetch):
     """fetch() of this page, once for everyone who asks within KEEP_S; None is an answer too (no such page). A failure is not kept,
-    and those who waited for it share it, unless only the budget of the view that asked had run out: then they ask themselves."""
+    and those who waited for it share it, unless only the budget of the view that asked had run out, or a person pressed refresh
+    after it was asked for: then they ask themselves."""
     while True:
         since = REFRESH_SINCE.get()
         with _guard:
@@ -58,7 +62,7 @@ def once(url, fetch):
         except C.cf.TimeoutError:
             raise C.CompositeError("SEC EDGAR did not answer in time.", kind="timeout") from None
         except C.CompositeError:
-            if not at[3]:
+            if not at[3] and not pressed_since(at[2]):
                 raise
     try:
         got = _ask(at, fetch)
@@ -69,7 +73,7 @@ def once(url, fetch):
             if _kept.get(url) is at:
                 _kept.pop(url)
             if not at[3] and kind_of(e) == "timeout" and time.monotonic() - at[4] >= WAITED_S:
-                _silent[1:] = [str(e), _silent[2] + 1, time.monotonic()]
+                _silent[1:] = [str(e), _silent[2] + 1, time.monotonic(), time.monotonic_ns()]
                 if _silent[2] >= SILENT:
                     _silent[0], _silent[2] = time.monotonic() + SILENT_S, 0
         at[0].set_exception(e if isinstance(e, C.CompositeError) else C.CompositeError("SEC EDGAR page could not be read.", kind="upstream"))
@@ -81,18 +85,18 @@ def once(url, fetch):
 
 
 def _ask(at, fetch):
-    """fetch() when a place is free, and not while the SEC is silent."""
+    """fetch() when a place is free, and not while the SEC is silent, unless a person has pressed refresh since it went silent."""
     left = time_left()
     if not _slots.acquire(timeout=600 if left is None else max(0.0, left)):
         raise C.CompositeError("SEC EDGAR did not answer in time (too many requests waiting).", kind="timeout")
     try:
         while True:
             with _guard:
-                now = time.monotonic()
-                if now < _silent[0]:
+                now, pressed = time.monotonic(), pressed_since(_silent[4])
+                if now < _silent[0] and not pressed:
                     at[4] = now
                     raise C.CompositeError(_silent[1], kind="timeout")
-                if not _silent[2] or now - _silent[3] >= DOUBT_S:
+                if pressed or not _silent[2] or now - _silent[3] >= DOUBT_S:
                     at[4] = now
                     break
             time.sleep(0.05)

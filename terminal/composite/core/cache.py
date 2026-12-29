@@ -194,7 +194,7 @@ def _mono(wall_t):
 
 
 _cache: dict = {}
-_neg = LRUDict()                       # key -> (monotonic time until which the failure is repeated, kind, message, retry_after)
+_neg = LRUDict()                       # key -> (monotonic time until which the failure is repeated, kind, message, retry_after, noted at in ns or None: holds for everyone, http.failed_in)
 
 _locks: dict = {}
 
@@ -204,6 +204,16 @@ _guard = threading.Lock()
 # separate stamp lets concurrent clicks share work even for backdated disk TTLs.
 REFRESH_SINCE = contextvars.ContextVar("refresh_since", default=None)
 _refreshed = LRUDict()
+
+
+stamp = time.monotonic_ns               # when a failure was noted, for pressed_since
+
+
+def pressed_since(at_ns):
+    """Did a person press refresh after this moment? A failure remembered from before does not answer them: the source is asked again.
+    What has failed since does, so one press costs one wait. Only a pause that a source asked for itself (a rate limit) holds for both."""
+    since = REFRESH_SINCE.get()
+    return since is not None and at_ns < since
 
 
 def _bypass(key):
@@ -231,19 +241,23 @@ def _neg_check(key):
     """Raise the remembered failure of `key` while it is fresh (no upstream call)."""
     with C._guard:
         neg = C._neg.get(key)
-    if neg and time.monotonic() < neg[0]:
+    if neg and time.monotonic() < neg[0] and (neg[4] is None or not pressed_since(neg[4])):
+        from .http import note_failure
         left = neg[0] - time.monotonic()
-        raise C.CompositeError(neg[2], kind=neg[1], retry_after=neg[3] if neg[3] is not None else left)
+        raise note_failure(C.CompositeError(neg[2], kind=neg[1], retry_after=neg[3] if neg[3] is not None else left), neg[5])
 
 
-def _neg_store(key, e):
-    """Remember a failed fetch for NEG_TTL seconds (a rate limit: for as long as the source asked)."""
+def _neg_store(key, e, for_all=False):
+    """Remember a failed fetch for NEG_TTL seconds (a rate limit: for as long as the source asked; a data service that took no
+    connection: only as long as that alone holds requests back, it may be up a moment later). for_all: a person's refresh waits for it too,
+    as for a rate limit."""
     from .contract import kind_of
+    from .http import REFUSED_FOR_S, cause_of, failed_in
     kind = kind_of(e)
     ra = getattr(e, "retry_after", None)
-    hold = float(ra) if kind == "rate_limited" and ra else C.NEG_TTL
+    hold = float(ra) if kind == "rate_limited" and ra else REFUSED_FOR_S if cause_of(e) == "refused" else C.NEG_TTL
     with C._guard:
-        C._neg[key] = (time.monotonic() + max(0.0, min(hold, 600.0)), kind, str(e), ra)
+        C._neg[key] = (time.monotonic() + max(0.0, min(hold, 600.0)), kind, str(e), ra, None if for_all or kind == "rate_limited" else stamp(), failed_in(e))
 
 
 def cache(key, ttl, fn, *, disk=False, partial_ttl=None):
@@ -300,7 +314,7 @@ def cached(key, ttl, fn, partial_ttl=None):
         return _serve(val)
 
 
-_backoff = LRUDict()                   # dataset name -> (monotonic time the fetch may run again, message[, error kind])
+_backoff = LRUDict()                   # dataset name -> (monotonic time the fetch may run again, message, error kind, noted at in ns or None: holds for everyone, http.failed_in)
 
 
 def disk_name(prefix, ident, suffix=""):
@@ -389,6 +403,7 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
     (value -> seconds) when how long an answer stays good depends on the answer (an empty day vs. a full one). A Partial
     answer is not written to disk and is held in memory partial_ttl seconds (PARTIAL_HOLD by default).
     """
+    from .http import REFUSED_FOR_S, cause_of, failed_in, note_failure
     ttl_of = ttl if callable(ttl) else (lambda _v: ttl)
     mem_ttl = 1800.0 if callable(ttl) else min(ttl, 1800)
     key = ("disk", name)
@@ -410,18 +425,19 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
         with C._guard:
             blocked = C._backoff.get(name)
         mnow = time.monotonic()
-        if blocked and mnow < blocked[0]:
+        if blocked and mnow < blocked[0] and (blocked[3] is None or not pressed_since(blocked[3])):
             if saved is not None:
                 with C._guard:
                     C._STALE_SINCE[name] = saved["t"]
                 return _from_saved(saved), min(mem_ttl, max(0.0, blocked[0] - mnow))
-            raise C.CompositeError(blocked[1], kind=blocked[2] if len(blocked) > 2 else None)
+            raise note_failure(C.CompositeError(blocked[1], kind=blocked[2]), blocked[4])
         try:
             val = _collect(fn)
         except C.CompositeError as e:
             from .contract import kind_of
             msg = str(e)
             low = msg.lower()
+            asked_to_wait = False
             if (
                 kind_of(e) == "rate_limited"
                 or "429" in msg
@@ -431,14 +447,16 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
                 or "oecd" in name.lower()
                 or "oecd" in low
             ):
-                wait = 600
+                wait, asked_to_wait = 600, True
+            elif cause_of(e) == "refused":        # it may be up a moment later
+                wait = REFUSED_FOR_S
             elif getattr(e, "transient", False):
                 wait = 30 if saved is not None else 10
             else:
                 wait = 120 if saved is not None else 30
             until = time.monotonic() + wait
             with C._guard:
-                C._backoff[name] = (until, msg, kind_of(e))
+                C._backoff[name] = (until, msg, kind_of(e), None if asked_to_wait else stamp(), failed_in(e))
                 if saved is not None:
                     C._STALE_SINCE[name] = saved["t"]
             if saved is not None:
@@ -497,6 +515,9 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
         return _serve(val)
 
 
+ON_RESET: list = []                     # what else to call then: modules that keep answers or pauses of their own
+
+
 def reset_runtime_caches() -> dict:
     """Clear in-memory caches, backoff timers, and stale markers; return cleared counts."""
     with C._guard:
@@ -512,6 +533,8 @@ def reset_runtime_caches() -> dict:
         C._STALE_SINCE.clear()
         C._neg.clear()
     C.reset_outbound()                            # 429 cooldowns and outage gates start over too
+    for forget in ON_RESET:
+        forget()
     return counts
 
 

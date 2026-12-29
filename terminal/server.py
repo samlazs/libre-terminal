@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import composite  # noqa: E402
 from composite.core import contract  # noqa: E402
 from composite.core.cache import REFRESH_SINCE  # noqa: E402
-from composite.core.http import REFUSED_FOR_S, v5_refused_since  # noqa: E402
+from composite.core.http import FAILURES, cause_of  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
 import admission  # noqa: E402
@@ -754,7 +754,7 @@ class Handler(BaseHTTPRequestHandler):
         review = private and name == "filings"
         forced = review or self.headers.get("X-Terminal-Refresh", "").strip() == "1"
         token = REFRESH_SINCE.set(time.monotonic_ns() if forced else None)
-        began = time.monotonic()
+        failures = FAILURES.set(set())
         try:
             if private and name == "exhibit":
                 from keydev import exhibit
@@ -774,14 +774,16 @@ class Handler(BaseHTTPRequestHandler):
             # written for the user (or carrying a source's own error). Classified once here (contract.kind_of); the
             # status follows the kind (400 input, 404 not covered, 429, 502 upstream, 504 timeout). The page renders by kind.
             kind = contract.kind_of(e)
-            restarting = kind in ("upstream", "timeout") and backends_restarting()
-            refused = not restarting and kind in ("upstream", "timeout", "not_covered") and v5_refused_since(began - REFUSED_FOR_S)
-            if refused and kind == "upstream" and not _started_lately("v5"):
+            # a source of its own (FRED, the SEC) keeps its error, whatever the data service does meanwhile
+            cause = cause_of(e) or ("local" if re.search(r"OpenBB V\d backend", str(e)) else None)
+            restarting = kind in ("upstream", "timeout") and cause in ("refused", "local") and backends_restarting()
+            refused = not restarting and kind in ("upstream", "timeout", "not_covered") and cause == "refused"
+            if refused and not _started_lately("v5"):
                 return self._json(502, contract.error_body("upstream", "The data service is not running, and this card needs it.",
                                                            sources=_safe_sources(name, params), user_message=True))
             if refused and _started_lately("v5"):
                 # the data service was not there yet, whatever the view made of it ("Yahoo returned no prices"). The page asks
-                # again by itself for this kind and wording only (widgets.js T.classifyKind "slow")
+                # again by itself for this kind and wording only, and shows these words (widgets.js T.classifyKind "slow")
                 return self._json(504, contract.error_body(
                     "timeout", "The data service is starting; this card keeps loading in the background.", retry_after=X_RETRY_AFTER,
                     sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
@@ -805,6 +807,7 @@ class Handler(BaseHTTPRequestHandler):
                                                        sources=_safe_sources(name, params), ref=ref))
         finally:
             REFRESH_SINCE.reset(token)
+            FAILURES.reset(failures)
         if isinstance(result, dict) and ("_frame" in result or "_message" in result):
             return self._frame_answer(result)
         return self._json(200, result, view=None if private else name)

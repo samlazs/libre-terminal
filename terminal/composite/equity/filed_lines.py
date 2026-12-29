@@ -97,6 +97,9 @@ COVER = 100                             # days after the period that the share c
 _pace, _last = threading.Lock(), [0.0]
 
 
+CUT = "SEC EDGAR sent only part of a page."
+
+
 def _paced(url):
     """One page of a filing; the SEC asks for fewer than ten requests a second. Each caller takes the next place in line, 0.13 s after the one before, and waits for it outside the
     lock: a sleep that lasts longer than asked, as on Windows, then delays one page and not all that follow."""
@@ -104,7 +107,10 @@ def _paced(url):
         at = _last[0] = max(time.monotonic(), _last[0] + 0.13)
     while (wait := at - time.monotonic()) > 0:
         time.sleep(wait)
-    return sec_events._get(url, timeout=PAGE_WAIT)
+    page = sec_events._get(url, timeout=PAGE_WAIT)
+    if not re.search(r"</html>\s*(?:</text>\s*</document>\s*)?$", page[-400:], re.I):       # answered with 200, but not to its end: the lines below the cut would be missing in silence
+        raise C.CompositeError(CUT, kind="upstream")
+    return page
 
 
 def _d(s):
@@ -846,7 +852,7 @@ class Filed:
         try:
             got = C.cached_disk(self._name(r, kind), lambda got: 400 * 86400 if got else 7 * 86400, lambda: self._find(r, kind, self.at.get((kind, r.yearly))))
         except C.CompositeError as e:
-            C.partial_from(e, "a statement of a filing as filed (SEC EDGAR)")
+            C.partial_from(e, "a statement of a filing as filed (SEC EDGAR" + (" sent only part of it)" if str(e) == CUT else ")"))
             return {}
         if not got:
             return {}
@@ -855,7 +861,8 @@ class Filed:
 
     @staticmethod
     def _name(r, kind):
-        return C.disk_name("sec_sheet7_", f"{r.accn}_{kind}")
+        """8: up to 7 (release 1.9 too) a page that came without its end was saved like a whole one, and the saved lines do not show it. Those copies are left unread."""
+        return C.disk_name("sec_sheet8_", f"{r.accn}_{kind}")
 
     def _leaf(self, r, n):
         """Page n of a filing, None when it has none."""

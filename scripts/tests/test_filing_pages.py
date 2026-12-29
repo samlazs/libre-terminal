@@ -10,6 +10,7 @@ from _common import check, done, make_tmp_dir
 
 import composite as C
 from composite.core import contract
+from composite.core.cache import REFRESH_SINCE
 from composite.equity import filed_lines as L
 from composite.equity import filing_pages as P
 from composite.equity import ratios as R
@@ -93,6 +94,56 @@ with patch.object(P, "WAITED_S", 0.02):
     check(P.once("fine", page("y", 0)) == "fine", "a page already here still serves")
     P._silent[0] = time.monotonic() - 1
     check(P.once("s9", page("back", 0)) == "back", "asked again after the pause")
+
+# a person who presses refresh is always answered by the SEC itself, and a reset ends the pause
+P.clear()
+asked.clear()
+
+
+def pressed(fn):
+    """fn() of someone who presses refresh now."""
+    time.sleep(0.03)                                # past the last tick of the clock
+    token = REFRESH_SINCE.set(time.monotonic_ns())
+    time.sleep(0.03)
+    try:
+        return fn()
+    finally:
+        REFRESH_SINCE.reset(token)
+
+
+def silent(n):
+    for i in range(3):
+        raises(lambda i=i: P.once(f"{n}{i}", page("x", 0.08, err("no answer", "timeout"))))
+
+
+with patch.object(P, "WAITED_S", 0.02):
+    silent("t")
+    check(raises(lambda: P.once("auto", page("x", 0)))[1] is not None, "a page that loads by itself waits out the pause")
+    check(pressed(lambda: raises(lambda: P.once("other", page("really asked", 0))))[0] == "really asked", "a refresh asks the SEC although it was silent a moment ago")
+    n = len(asked)
+
+    def stalled():
+        silent("u")
+        return len(asked), raises(lambda: P.once("u9", page("x", 0)))[1]
+    P.clear()
+    silent("t")
+    n, e = pressed(stalled)
+    check(e is not None and len(asked) == n, "silent again after the click: that click does not wait fifty times")
+    held = threading.Event()
+
+    def slow_fail():
+        held.set()
+        time.sleep(0.2)
+        raise err("no answer", "timeout")
+    P.clear()
+    t = threading.Thread(target=raises, args=(lambda: P.once("shared", slow_fail),))
+    t.start()
+    held.wait(5)
+    check(pressed(lambda: raises(lambda: P.once("shared", page("asked", 0))))[0] == "asked", "nor is it answered by a failure asked for before it")
+    t.join(5)
+    silent("v")
+    C.reset_runtime_caches()
+    check(raises(lambda: P.once("after", page("back", 0)))[0] == "back", "a reset of the caches ends the pause")
 P.clear()
 for i in range(6):
     raises(lambda i=i: P.once(f"q{i}", page("x", 0, err("HTTP 503", "upstream"))))
@@ -193,6 +244,39 @@ with patch.object(L, "_paced", broken):
     check(filed.page(filed.own["2025-12-31"], "balance") == {} and notes == ["a statement of a filing as filed (SEC EDGAR)"], f"the reader says it ({notes})")
     help_.close()
     C._PARTIAL_NOTES.reset(token)
+
+# ---------------------------------------------------------------- a page that comes with 200 but without its end
+WHOLE = """<html><body><table class="report"><tr><th class="tl" colspan="1" rowspan="2"><strong>Consolidated Balance Sheets - USD ($)<br> $ in Millions</strong></th><th class="th">Dec. 31, 2025</th></tr>
+<tr class="re"><td class="pl"><a onclick="Show.showAR( this, 'defref_us-gaap_Assets', window );">Total assets</a></td><td class="nump">$ 1,000</td></tr>
+<tr class="re"><td class="pl"><a onclick="Show.showAR( this, 'defref_us-gaap_LongTermDebt', window );">Long-term debt</a></td><td class="nump">$ 400</td></tr>
+</table></body>
+</html>
+</TEXT>
+</DOCUMENT>
+"""
+sent = [WHOLE[:WHOLE.index("Long-term debt") - 80]]
+P.clear()
+C.reset_runtime_caches()
+C.CACHE_DIR = make_tmp_dir("pages-")
+old = L.Filed(GOT)
+latest = old.own["2025-12-31"]
+C._write_json(C.CACHE_DIR / f"{C.disk_name('sec_sheet7_', latest.accn + '_balance')}.json", {"t": time.time(), "v": dict(L.sheet(sent[0]), n=2)})      # what release 1.9 made of the same cut
+for name, text in (("half a page", sent[0]), ("nothing at all", ""), ("only the last tag is missing", WHOLE[:WHOLE.index("</html>")])):
+    sent[0] = text
+    P.clear()
+    C.reset_runtime_caches()
+    with patch.object(L.sec_events, "_get", lambda *_a, **_k: sent[0]):
+        notes = []
+        token = C._PARTIAL_NOTES.set(notes)
+        got = L.Filed(GOT).page(latest, "balance")
+        C._PARTIAL_NOTES.reset(token)
+        check(got == {} and notes == ["a statement of a filing as filed (SEC EDGAR sent only part of it)"], f"{name}: a failure with its reason ({got}, {notes})")
+        check(not P._kept and not list(C.CACHE_DIR.glob("sec_sheet8_*")), f"{name}: kept neither in memory nor on disk")
+        sent[0] = WHOLE
+        C._backoff.clear()
+        got = L.Filed(GOT).page(latest, "balance")
+        check([r[1] for r in got.get("rows", ())] == ["us-gaap_Assets", "us-gaap_LongTermDebt"], f"{name}: asked again, the whole page is read, and an older copy without its end is not ({got})")
+    [f.unlink() for f in C.CACHE_DIR.glob("sec_sheet8_*")]
 
 # ---------------------------------------------------------------- close(): what has not begun is dropped, no thread stays
 base = threading.active_count()

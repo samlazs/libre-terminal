@@ -219,6 +219,7 @@
     if (kind === "demo_unavailable") return { cls: "demo", kind: "info", text: clean || "Not included in this frozen preview.", hint: "Download Libre Terminal locally for live data across all 28 dashboards and any global ticker." };
     if (kind === "rate_limited") return { cls: "ratelimit", kind: "info", text: src + " is limiting how often it can be asked right now.", hint: "Try again in about " + waitText(info.retryAfter, /OECD/i.test(String(msg) + src) ? 10 : 2) + " (press ↻)." };
     if (kind === "timeout") {
+      if (/^The data service is starting/.test(clean)) return { cls: "slow", kind: "info", text: "The data service is starting.", hint: "This card loads by itself as soon as it is ready." };
       if (/keeps loading in the background/i.test(String(msg))) return { cls: "slow", kind: "info", text: src + " is slow to answer the first request for this dataset.", hint: "It keeps loading in the background; press ↻ in a minute." };
       return { cls: "upstream", kind: "info", text: src + " did not answer in time.", hint: atSource };
     }
