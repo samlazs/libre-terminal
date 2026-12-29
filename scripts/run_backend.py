@@ -5500,6 +5500,37 @@ PATCH_RESULTS: list = []
 _GUARD_PORT = ["6900"]
 
 
+def _scope_screener(html):
+    """Give embedded Yahoo builders an opaque per-card slot before their first request."""
+    anchor = 'sessionStorage.getItem("ob_screener_iid_"'
+    if anchor not in html:
+        return html
+    pos = html.index(anchor)
+    start = html.rindex("(function () {", 0, pos)
+    before = html.rindex("var INSTANCE_ID;", start, pos)
+    end = html.index("var CONFIG_WID =", pos)
+    # Only public random identities cross the frame boundary. A standalone builder
+    # can still load its legacy configuration. Never assign that slot to two cards.
+    init = """var embedded = window.parent !== window;
+  var INSTANCE_ID;
+  if (embedded) {
+    INSTANCE_ID = await new Promise(function (resolve) {
+      var link = new MessageChannel();
+      var timer = setTimeout(function () { link.port1.close(); resolve(crypto.randomUUID()); }, 2000);
+      link.port1.onmessage = function (e) {
+        if (!/^[a-f0-9]{32}$/.test(e.data)) return;
+        clearTimeout(timer); link.port1.close(); resolve(e.data);
+      };
+      parent.postMessage({ type: "terminal:screen" }, "*", [link.port2]);
+    });
+  } else {
+    """
+    body = html[before + len("var INSTANCE_ID;"):end]
+    tail = html[end:].replace("localStorage.setItem(_STATE_KEY", "(embedded ? sessionStorage : localStorage).setItem(_STATE_KEY")
+    tail = tail.replace("localStorage.getItem(_STATE_KEY", "(embedded ? sessionStorage : localStorage).getItem(_STATE_KEY")
+    return html[:start] + "(async " + html[start + 1:before] + init + body + "}\n  " + tail
+
+
 def install_selection_bridge(applied):
     """Add row/point selection only to the three local discovery frames."""
     from openbb_tmx.utils import screener_iframe as tmx
@@ -5511,7 +5542,7 @@ def install_selection_bridge(applied):
         return html + "<script>" + script + "</script>"
 
     def wrap(build):
-        return lambda *a, **kw: inject(build(*a, **kw))
+        return lambda *a, **kw: inject(_scope_screener(build(*a, **kw)))
 
     original = rotation.rrg_widget_html
 

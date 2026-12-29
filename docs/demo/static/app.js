@@ -2364,6 +2364,12 @@
     aliasCache[key] = found;
     return found ? defs[found] : null;
   }
+  var screens = new Map();
+  T.screenId = function (desk, card) {
+    var key = JSON.stringify([desk, card]);
+    if (!screens.has(key)) screens.set(key, T.newStateId());
+    return screens.get(key);
+  };
   function makeCard(item, initialLive, initialPlace) {
     var b = S.byId[item.backend], def = resolveDef(item.backend, item.widgetId);
     function remove() {
@@ -3671,14 +3677,20 @@
       S.backends.forEach(function (b) { S.byId[b.id] = b; });
       window.addEventListener("message", function (event) {
         var d = event && event.data;
-        if (!d || d.type !== "openbb:widget-params:update" || !d.params || !d.params.symbol) return;
+        if (!d || (d.type !== "terminal:screen" && d.type !== "openbb:widget-params:update")) return;
         var okOrigin = event.origin === window.location.origin || S.backends.some(function (b) {
           if (!b.url) return false;
           try { return new URL(b.url).origin === event.origin; } catch (e) { return false; }
         });
         if (!okOrigin || !S.cur || !Array.isArray(S.cur.groups)) return;
         var owner = S.cards.find(function (c) { return c.ownsFrame && c.ownsFrame(event.source, event.origin); });
-        if (!owner || typeof d.params.symbol !== "string") return;
+        if (!owner) return;
+        if (d.type === "terminal:screen") {
+          if (owner.item.widgetId === "yfinance_screener_builder_obb" && event.ports[0])
+            event.ports[0].postMessage(T.screenId(S.cur.id, owner.item.uid));
+          return;
+        }
+        if (!d.params || typeof d.params.symbol !== "string") return;
         var sym = d.params.symbol.trim().toUpperCase();
         if (!/^[A-Z0-9^][A-Z0-9.=^-]{0,30}(:US)?$/.test(sym)) return;
         if (T.discoveryFrame(owner.item.widgetId)) {

@@ -83,6 +83,9 @@ window.__fcPromise = (async function (T) {
     }
   })();
 
+  var slot = T.screenId("desk-a", "screen-a");
+  ok(slot === T.screenId("desk-a", "screen-a") && slot !== T.screenId("desk-b", "screen-a") &&
+    slot !== T.screenId("desk-a", "screen-b"), "screen slots are independent across desks and stable per card");
   ok(T.discoveryFrame("yfinance_rrg_obb") && T.discoveryFrame("tmx_equity_screener_builder_obb") &&
     !T.discoveryFrame("unknown_obb"), "only discovery frames offer shortlist actions");
   ok(T.payoffExpiry("2027-01-15") && !T.payoffExpiry("2027-02-29") && !T.payoffExpiry("monthly"), "payoff uses real expiry dates");
