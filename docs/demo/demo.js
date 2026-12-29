@@ -251,6 +251,7 @@
     if (path === "/" && isV5) return Promise.resolve(jsonResp({ ok: true }, 200));
     if (path === "/api/services") {
       return Promise.resolve(jsonResp({
+        dashboards: { shown: "built" },
         v5: { state: "running", reachable: true },
         v4: { state: "not started" },
         restart: { restarting: false, seq: 0 }

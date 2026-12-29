@@ -20,7 +20,7 @@ window.__fcPromise = (async function (T) {
     function tag() { return scope + "." + disk._rev; }
     function response(code, body) { return new Response(JSON.stringify(body), { status: code, headers: { "X-State-Base": tag() } }); }
     function client() {
-      var S = { state: clone(disk) }, status = document.createElement("div");
+      var S = { state: clone(disk), dashboardsShown: "built" }, status = document.createElement("div");
       var q = T.stateWriter({ S: S, status: status, serialize: function () {
         if (S.fail) throw Error("serialization");
         return JSON.stringify(S.state);
@@ -40,6 +40,12 @@ window.__fcPromise = (async function (T) {
         if (lose) { lose = false; throw Error("lost response"); }
         return response(200, { ok: true, rev: disk._rev, op: obj._op });
       };
+      for (var phase of ["missing", "bundled", "earlier"]) {
+        var preview = client(); preview.S.dashboardsShown = phase; preview.q.mark();
+        ok(!await preview.q.flush() && !await preview.q.commit(clone(disk), tag(), "import") && !writes,
+          "provisional dashboards refuse saves and imports: " + phase);
+        preview.q.close();
+      }
       var a = client(), b = client();
       a.S.state.ui.addr = false; b.S.state.ui.density = "compact";
       a.S.state.private.watchlists[0].symbols.push("ONE"); b.S.state.private.watchlists[1].symbols.push("TWO");

@@ -88,6 +88,10 @@ class Handler(server.Handler):
             return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
         if path in SCRIPTS:
             return self._send(200, SCRIPTS[path].encode("utf-8"), "application/javascript; charset=utf-8")
+        if path == "/api/services":
+            return self._json(200, {"dashboards": {"shown": "built"}})
+        if path == "/api/dashboards":
+            return self._json(200, {"dashboards": []})
         if path == "/api/config":            # no data backends in this test: only the terminal's own views
             return self._json(200, {"product": "Test", "backends": [{"id": "x", "name": "Terminal views", "url": ""}],
                                     "budgets": server.contract.client_budgets()})       # the route timeouts, as the real server serves them

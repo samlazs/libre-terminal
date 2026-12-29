@@ -1018,7 +1018,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/config":
             return self._json(200, config_for(self.headers.get("Host", "")))
         if path == "/api/services":
-            return self._json(200, service_status())
+            info = service_status()
+            info.setdefault("dashboards", {"shown": "built" if DASHBOARDS_FILE.is_file() else "missing"})
+            return self._json(200, info)
         if path == "/api/warm":
             return self._json(200, composite.warm_status())
         if path == "/widgets.json":

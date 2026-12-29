@@ -2,6 +2,7 @@
 (function (T) {
   "use strict";
   var words = T.stateWords = {
+    waiting: "Not saved. Reopen when dashboards are ready.",
     saving: "Saving", saved: "Saved", retry: "Not saved, retrying", failed: "Not saved", again: "Retry",
     changed: "Changed in another window: ", review: ". Use your edits here? Cancel keeps the saved version.",
     root: "The saved workspace changed. Download your draft, then reopen.",
@@ -80,9 +81,16 @@
       if (channel) channel.postMessage(st._rev);
     }
     function schedule(ms) { stopTimer(); timer = setTimeout(flush, ms); }
+    function provisional() {
+      if (S.dashboardsShown === "built") return false;
+      status("waiting");
+      return true;
+    }
     function mark() {
       if (S.stateBroken || !base || owner !== S.state) return;
-      serial++; dirty = true; status("saving");
+      serial++; dirty = true;
+      if (provisional()) return;
+      status("saving");
       if (!active && !paused) schedule(60);
     }
     function retry() {
@@ -172,6 +180,7 @@
     function flush(exit) {
       if (active) return active;
       if (paused || S.stateBroken || (!dirty && !special)) return Promise.resolve(!dirty && !special);
+      if (provisional()) return Promise.resolve(false);
       stopTimer();
       active = Promise.resolve().then(function () { return run(exit === true); });
       return active;
@@ -215,7 +224,7 @@
     return { close: close, start: start, mark: mark, flush: flush, refresh: refresh, pending: function () { return !!(dirty || special); },
       version: function () { return token; }, accepted: function () { return copy(base); },
       commit: function (candidate, expected, kind) {
-        if (active || dirty || special || S.stateBroken || token !== expected) return Promise.resolve(false);
+        if (provisional() || active || dirty || special || S.stateBroken || token !== expected) return Promise.resolve(false);
         special = { id: T.newStateId(), body: JSON.stringify(candidate), seq: serial, kind: kind };
         status("saving"); return flush();
       } };

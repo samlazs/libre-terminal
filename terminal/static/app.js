@@ -3558,7 +3558,8 @@
     fitSidebar();
     window.addEventListener("resize", T.debounce(fitSidebar, 150));
     try {
-      var resps = await Promise.all([T.request("/api/config"), T.request("/api/state"), T.request("/api/dashboards", { timeout: 60000 })]);
+      var resps = await Promise.all([T.request("/api/config"), T.request("/api/state"), T.request("/api/dashboards", { timeout: 60000 }),
+        T.request("/api/services", { timeout: 4000 }).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; })]);
       var cfgr = resps[0], sr = resps[1], gr = resps[2];
       var parsed = await Promise.all([
         cfgr.json(),
@@ -3614,14 +3615,15 @@
       S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
       if (!gr.ok) notice((gen && gen.detail) || "The built-in dashboards could not be loaded.");
       S.generated = gen.dashboards || [];
-      S.layoutRev = gen.layoutRev || "";            // the release whose card ids these dashboards use (see applyUidMoves)
+      S.dashboardsShown = gr.ok && resps[3].dashboards && resps[3].dashboards.shown || "missing";
+      S.layoutRev = S.dashboardsShown === "built" ? gen.layoutRev || "" : "";            // the release whose card ids these dashboards use (see applyUidMoves)
       S.concepts = gen.concepts || {};
       S.columns = gen.columns || {};
       T.colSpec = function (wid) { return S.columns[wid] || null; };
       S.titles = gen.titles || {};
       T.titleOf = function (wid) { return S.titles[wid] || null; };     // plain-language card names (build_dashboards TITLES)
       S.sections = (gen.sections || []).concat([{ id: "sources", name: "By data source" }]);
-      migrate();
+      if (S.dashboardsShown === "built") migrate();
     } catch (e) {
       $("banner").classList.remove("hidden");
       $("banner").textContent = "The terminal UI server is not reachable. Restart it with Start.cmd (or start.sh).";
@@ -3640,6 +3642,7 @@
       }
     }
     safely(function () {
+      if (S.dashboardsShown !== "built" || S.stateBroken) return;
       var v0 = S.state.v || 0, converted = {};
       if (v0 < 4) Object.keys(S.state.dashboards || {}).forEach(function (id) {
         var d = S.state.dashboards[id];
