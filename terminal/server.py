@@ -37,6 +37,7 @@ from composite.core import contract  # noqa: E402
 from composite.core.cache import REFRESH_SINCE  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
+import state_store  # noqa: E402
 import xwidgets  # noqa: E402
 from redact import redact  # noqa: E402
 from version import VERSION  # noqa: E402
@@ -113,7 +114,7 @@ class StateUnreadable(Exception):
     """state.json exists but cannot be used, and no daily backup could replace it (the file is left untouched)."""
 
 
-def atomic_write(path: Path, text: str):
+def atomic_write(path: Path, text: str, *, durable=False):
     """Write through a temporary file and replace: a crash or a full disk never leaves half a file behind."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
@@ -123,7 +124,7 @@ def atomic_write(path: Path, text: str):
             os.fsync(f.fileno())
         for attempt in range(5):
             try:
-                os.replace(tmp, path)
+                state_store.replace(tmp, path, durable)
                 return
             except PermissionError:             # Windows: a virus scanner or indexer holding the old file for a moment
                 if attempt == 4:
@@ -157,7 +158,13 @@ def _parse_state(path: Path):
 
 def _backups() -> list:
     """Daily copies, newest first (state.YYYYMMDD.bak.json)."""
-    return sorted(STATE_DIR.glob("state.[0-9]*.bak.json"), key=lambda p: p.name, reverse=True)
+    def dated(p):
+        try:
+            dt.datetime.strptime(p.name, "state.%Y%m%d.bak.json")
+            return not p.is_symlink() and p.is_file()
+        except ValueError:
+            return False
+    return sorted((p for p in STATE_DIR.glob("state.????????.bak.json") if dated(p)), reverse=True)
 
 
 KEEP_BACKUPS = 30
@@ -180,6 +187,8 @@ def load_state():
     """(state, notice). Called with _state_lock held. A state.json that cannot be used is moved aside as
     state.corrupt-<time>.json and the newest valid daily copy takes its place (notice says so); with no valid copy,
     StateUnreadable is raised and nothing on disk changes, so a save can never overwrite the damaged file."""
+    if state_store.missing(STATE_FILE):
+        raise StateUnreadable("Your saved file is missing. Choose a recovery option.")
     if not STATE_FILE.exists():
         return {}, None
     obj, problem = _parse_state(STATE_FILE)
@@ -189,9 +198,12 @@ def load_state():
         good, _ = _parse_state(bak)
         if good is None:
             continue
-        aside = STATE_DIR / f"state.corrupt-{time.strftime('%Y%m%d-%H%M%S')}.json"
-        os.replace(STATE_FILE, aside)
-        atomic_write(STATE_FILE, json.dumps(good))
+        aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
+        damaged = STATE_FILE.read_bytes()
+        state_store.preserve(aside, damaged)
+        if aside.read_bytes() != damaged:
+            raise OSError("damaged copy mismatch")
+        atomic_write(STATE_FILE, json.dumps(good), durable=True)
         log(f"invalid state.json kept aside as {aside.name}, restored from {bak.name}")
         return good, (f"Your saved layout file {problem}. It was kept as local/state/{aside.name} and the copy from "
                       f"{bak.name[6:14]} (local/state/{bak.name}) was restored; changes made after that copy are not in it.")
@@ -361,6 +373,45 @@ PLOTLY_JS = _plotly_js()
 ABORTS = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)
 
 # Keep in step with the page's layout / private projections. Layout versions and UID
+def _save_state(obj, headers):
+    with state_store.locked(STATE_DIR, _state_lock) as scope:
+        old = {}
+        if state_store.missing(STATE_FILE):
+            raise StateUnreadable("Your saved file is missing. Choose a recovery option.")
+        if STATE_FILE.exists():
+            old, problem = _parse_state(STATE_FILE)
+            if old is None:
+                raise StateUnreadable("The saved file is unreadable. Reload to recover it.")
+        rev = old.get("_rev", 0)
+        base = state_store.token(scope, STATE_FILE)
+        expected = headers.get("X-State-Base")
+        op = headers.get("X-State-Op", "")
+        if (obj.get("_rev", 0) != rev or (expected and expected != base)
+                or (not expected and ("_op" in old or headers.get("Origin")))):
+            return 409, {"detail": "The saved layout changed in another window.", "state": old}, base
+        if expected and not re.fullmatch("[a-zA-Z0-9-]{1,64}", op):
+            return 400, {"detail": "Invalid save identifier."}, base
+        previous, incoming = migrate_state(old), migrate_state(obj)
+        result = {**previous, **incoming, "private": {**previous["private"], **incoming["private"]}, "_rev": rev + 1}
+        if expected:
+            result["_op"] = op
+        if validate_state(result, stored=True):
+            return 400, {"detail": "Invalid combined state."}, base
+        text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        if len(text.encode()) > MAX_STATE_BYTES:
+            return 413, {"detail": "Combined saved work exceeds 5 MB."}, base
+        if STATE_FILE.exists():
+            bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
+            if not bak.exists():
+                atomic_write(bak, STATE_FILE.read_text(encoding="utf-8"), durable=bool(expected))
+        state_store.remember(STATE_FILE, atomic_write)
+        atomic_write(STATE_FILE, text, durable=bool(expected))
+        if STATE_FILE.read_bytes() != text.encode():
+            raise OSError("saved work could not be verified")
+        prune_backups()
+        return 200, {"ok": True, "rev": rev + 1, "op": op}, state_store.token(scope, STATE_FILE)
+
+
 # revisions describe dashboard edits only. Private data evolves independently.
 LAYOUT_SHAPE = {"dashboards": dict, "ui": dict, "groups": dict, "libsel": dict, "srcsel": dict,
                 "viewsel": dict, "colsel": dict, "cardview": dict, "collapsed": dict, "order": list}
@@ -977,19 +1028,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             if not self._same_origin():
                 return self._json(403, {"detail": "cross-origin request refused"})
-            with _state_lock:
-                try:
+            try:
+                with state_store.locked(STATE_DIR, _state_lock) as scope:
                     obj, notice = load_state()
-                except StateUnreadable as e:
-                    return self._json(503, {"detail": str(e), "state_unreadable": True})
-                except OSError as e:
-                    log(f"state.json could not be restored: {e}")
-                    return self._json(503, {"detail": f"Your saved layout could not be read or restored ({e.strerror or e}). Nothing is saved "
-                                            "until this is fixed.", "state_unreadable": True})
+                    if STATE_FILE.exists():
+                        state_store.remember(STATE_FILE, atomic_write)
+                    base = state_store.token(scope, STATE_FILE)
+            except StateUnreadable as e:
+                return self._json(503, {"detail": str(e), "state_unreadable": True,
+                                        "missing": state_store.missing(STATE_FILE)})
+            except OSError:
+                return self._json(503, {"detail": "Saved work is busy or unavailable.", "state_unreadable": True})
             raw = self._dumps_strict(obj)
-            if notice:                                      # said once, with the restored copy
-                return self._send(200, raw, "application/json; charset=utf-8", headers={"X-State-Notice": urllib.parse.quote(notice)})
-            return self._cached_json(raw, '"' + hashlib.sha1(raw).hexdigest()[:20] + '"')
+            headers = {"X-State-Base": base}
+            if notice:
+                headers["X-State-Notice"] = urllib.parse.quote(notice)
+                return self._send(200, raw, "application/json; charset=utf-8", headers=headers)
+            return self._cached_json(raw, '"' + base + '"', headers=headers)
         if path == "/vendor/plotly.min.js":
             if PLOTLY_JS is None:
                 return self._json(404, {"detail": "plotly not installed in this environment"})
@@ -1173,38 +1228,15 @@ class Handler(BaseHTTPRequestHandler):
         if problem:
             log("refused a malformed state save")
             return self._json(400, {"detail": f"Layout not saved: {problem}."})
-        with _state_lock:
-            try:
-                STATE_DIR.mkdir(parents=True, exist_ok=True)
-                old = {}
-                if STATE_FILE.exists():
-                    old, problem = _parse_state(STATE_FILE)
-                    if old is None:
-                        # never overwrite a file we cannot read: the page that sent this was built without it
-                        log("refused a state save: unreadable state.json")
-                        return self._json(503, {"detail": f"Not saved: the saved layout file {problem}. Reload the page.", "state_unreadable": True})
-                    # keep one rolling backup per day (only of a file that is valid, so a backup can always restore)
-                    bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
-                    if not bak.exists():
-                        atomic_write(bak, STATE_FILE.read_text(encoding="utf-8"))
-                        prune_backups()
-                # Two open pages (two browser tabs, or a tab left open since yesterday) must not overwrite each other:
-                # each save carries the revision it was based on, and a stale one gets the current state back instead.
-                rev = old.get("_rev", 0) if isinstance(old.get("_rev"), int) else 0
-                if old and obj.get("_rev", 0) != rev:
-                    return self._json(409, {"detail": "The saved layout changed in another window.", "state": old})
-                # Merge only after the revision check. Normalize both sides so an older
-                # page can edit a list without deleting a newer checkpoint or restoring stale aliases.
-                previous, incoming = migrate_state(old), migrate_state(obj)
-                obj = {**previous, **incoming, "private": {**previous["private"], **incoming["private"]}}
-                obj["_rev"] = rev + 1
-                atomic_write(STATE_FILE, json.dumps(self._clean_json(obj), allow_nan=False))
-            except StateUnreadable as e:
-                return self._json(503, {"detail": str(e), "state_unreadable": True})
-            except OSError as e:
-                log(f"state.json write failed: {e}")
-                return self._json(503, {"detail": f"Not saved: could not write layout file ({e.strerror or e})."})
-        return self._json(200, {"ok": True, "rev": obj["_rev"]})
+        try:
+            code, answer, base = _save_state(obj, self.headers)
+        except StateUnreadable as e:
+            return self._json(503, {"detail": str(e), "state_unreadable": True})
+        except (UnicodeError, ValueError):
+            return self._json(400, {"detail": "Invalid saved data."})
+        except OSError as e:
+            return self._json(503, {"detail": f"Not saved: {e.strerror or e}."})
+        return self._json(code, answer, headers={"X-State-Base": base})
 
 
 PRUNE_INTERVAL_S = 24 * 3600

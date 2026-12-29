@@ -50,9 +50,8 @@
   T.ask = ask; T.confirm = confirmBox;
 
   // ---------- persistence ----------
-  // One save at a time, each based on the revision last read from the server. If another window saved in between,
-  // the server refuses (409) and sends its copy: this window adopts it rather than overwriting the other one's work.
-  var saving = false, saveAgain = false;
+  // state.js owns the acknowledged revision and reconciles independent edits.
+
   /**
    * What is written to disk. Built-in dashboards keep their ticker / country choices only in state.groups (one source
    * of truth), so the group values inside a saved copy of a built-in dashboard are left out.
@@ -159,38 +158,22 @@
     notice((detail || "Your saved layout could not be read.") + " The default layout is shown and nothing is saved in this window.");
     $("save-status").textContent = "Not saved (saved layout unreadable)";
   }
-  function putState() {
-    if (S.stateBroken) { $("save-status").textContent = "Not saved (saved layout unreadable)"; return; }
-    if (saving) { saveAgain = true; return; }
-    saving = true;
-    $("save-status").textContent = "Saving…";
-    T.request("/api/state", { method: "PUT", headers: { "Content-Type": "application/json" }, body: serializeState() })
-      .then(function (r) {
-        return r.json().catch(function () { return {}; }).then(function (j) {
-          if (r.ok) { S.state._rev = j.rev; $("save-status").textContent = "All changes saved"; return; }
-          if (r.status === 409 && j.state) { adoptState(j.state); return; }
-          if (r.status === 503 && j.state_unreadable) { stateUnusable(j.detail); return; }
-          $("save-status").textContent = r.status === 400 && j.detail ? String(j.detail).slice(0, 120) : "Save failed (" + r.status + ")";
-        });
-      })
-      .catch(function () { $("save-status").textContent = "Save failed: UI server not reachable"; })
-      .then(function () { saving = false; if (saveAgain) { saveAgain = false; putState(); } });
-  }
-  var saveNow = T.debounce(putState, 700);
   function adoptState(st) {
     S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
     T.migratePrivateState(S.state);
     S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
     sanitizeChartPrefs(S.state);
-    saveAgain = false;
-    $("save-status").textContent = "Layout updated from another window";
-    T.toast("Your layout was changed in another window; showing the latest saved version.");
+    S.editEpoch = (S.editEpoch || 0) + 1;
     var at = S.cur ? [S.cur.id, S.tabId] : null;
     S.cur = null;
     if (at && openDashboard(at[0], at[1])) return;
     openDefault();
   }
-  T.saveState = saveNow;
+  var writer = T.writer = T.stateWriter({
+    S: S, status: $("save-status"), serialize: function () { return T.serializeState(); }, adopt: adoptState,
+    notice: notice, download: function (doc) { T.download("private-draft.json", JSON.stringify(doc), "application/json"); }
+  });
+  T.saveState = writer.mark;
   /** Chart PNG exports carry a small "Libre Terminal" footer unless turned off: a look preference (state.ui), never a layout edit. */
   T.pngAttribution = function () { return !(S.state.ui && S.state.ui.pngAttribution === false); };
   T.setPngAttribution = function (on) { S.state.ui = S.state.ui || {}; S.state.ui.pngAttribution = !!on; if (T.saveState) T.saveState(); };
@@ -218,7 +201,7 @@
         if (S.cur.edited) S.state.dashboards[S.cur.id] = S.cur;
       }
     }
-    saveNow();
+    T.saveState();
     paintSidebar();
   }
   T.touch = touch;
@@ -301,7 +284,7 @@
     if (Object.keys(p).length) d[item.uid] = p; else delete d[item.uid];
     if (Object.keys(d).length) views[S.cur.id] = d; else delete views[S.cur.id];
     S.state.cardview = views;
-    saveNow();
+    T.saveState();
   }
   /**
    * One-time move (2026-11-16): flips, chart/table switches and "Hide settings" used to mark a built-in tab as edited, so
@@ -1418,7 +1401,7 @@
     if (pm && (covers(pm) || (!onGroupChange && pickStands)) && resolveDef(pm.b, pm.w)) { applySource(item, pm.b + ":" + pm.w); return true; }
     if (onGroupChange && pick && S.cur && S.state.srcsel && S.state.srcsel[S.cur.id]) {
       delete S.state.srcsel[S.cur.id][item.uid];
-      saveNow();
+      T.saveState();
     }
     if (target) { applySource(item, target.b + ":" + target.w); return true; }
     item._nocover = { text: (c.none || "No source on this card covers {sym}.").replace("{sym}", String(sym).toUpperCase()),
@@ -1429,7 +1412,7 @@
   function pickSource(item, a) {
     S.state.srcsel = S.state.srcsel || {};
     (S.state.srcsel[S.cur.id] = S.state.srcsel[S.cur.id] || {})[item.uid] = a.value;
-    saveNow();
+    T.saveState();
     if (a.value.indexOf("param:") === 0) {
       S.cards.forEach(function (c) { if (c.item === item) { c.redrawParams(); c.refresh(false); } });
     } else {
@@ -1452,7 +1435,7 @@
     // other view choices changed in the same pick ({day: null} when a Days chip replaces a picked day): one refresh
     Object.keys(also || {}).forEach(function (k) { if (also[k] == null) delete v[k]; else v[k] = also[k]; });
     if (!Object.keys(v).length) delete d[item.uid];
-    saveNow();
+    T.saveState();
     S.cards.forEach(function (c) {
       if (c.item !== item) return;
       if (param.charAt(0) === "_" && param !== "_yield" && c.rerender) c.rerender();
@@ -1471,7 +1454,7 @@
     if (fields && fields.length) d[item.uid] = fields; else delete d[item.uid];
     if (!Object.keys(d).length) delete S.state.colsel[S.cur.id];
     if (!Object.keys(S.state.colsel).length) delete S.state.colsel;
-    saveNow();
+    T.saveState();
   }
   /** Which dashboard groups (ticker, country...) a widget should follow. */
   function assignGroups(item, def, groups) {
@@ -1508,7 +1491,7 @@
       S.state.libsel = S.state.libsel || {};
       (S.state.libsel[S.cur.id] = S.state.libsel[S.cur.id] || {})[item.uid] = c.w;
       if (S.state.srcsel && S.state.srcsel[S.cur.id]) delete S.state.srcsel[S.cur.id][item.uid];      // a new dataset starts on its own source
-      saveNow();
+      T.saveState();
     }
     var card = replaceCard(item);
     paintGroups();
@@ -1563,7 +1546,7 @@
       if (!list.length) return;
       var open = q ? true : !collapsed(sec.id) || (S.cur && S.cur.section === sec.id && S.state.ui.collapsed[sec.id] == null && sec.id !== "sources");
       var head = el("div", { class: "dash-sec click", title: open ? "Collapse" : "Expand" }, [el("i", { class: "caret" }, open ? "▾" : "▸"), el("span", null, sec.name), el("em", null, String(list.length))]);
-      head.addEventListener("click", function () { S.state.ui.collapsed[sec.id] = open; saveNow(); paintSidebar(); });
+      head.addEventListener("click", function () { S.state.ui.collapsed[sec.id] = open; T.saveState(); paintSidebar(); });
       box.appendChild(head);
       if (open) list.forEach(row);
     });
@@ -2499,7 +2482,7 @@
     if (!name) return;
     var d = { id: "user:" + Date.now().toString(36), name: name, description: "", source: "user", groups: [{ name: "Symbol", paramName: "symbol", value: "AAPL" }], tabs: [{ id: "main", name: "Main", items: [] }] };
     S.state.dashboards[d.id] = d;
-    saveNow();
+    T.saveState();
     openDashboard(d.id);
   }
   function moreMenu() {
@@ -2522,7 +2505,7 @@
           var c = JSON.parse(JSON.stringify(d));
           c.id = "user:" + Date.now().toString(36); c.name = v; c.source = "user"; delete c.section; delete c.rev;
           delete c.mode; delete c.overrides; delete c.edited; delete c.hiddenTabs; delete c.renamed;
-          S.state.dashboards[c.id] = c; saveNow(); openDashboard(c.id);
+          S.state.dashboards[c.id] = c; T.saveState(); openDashboard(c.id);
         });
       } });
       items.push({ label: "Add tab…", onClick: addTab });
@@ -2533,7 +2516,7 @@
         items.push({ label: "Delete dashboard", danger: true, onClick: function () {
           confirmBox('Delete dashboard "' + d.name + '"? This cannot be undone.').then(function (ok) {
             if (!ok) return;
-            delete S.state.dashboards[d.id]; S.cur = null; S.state.last = null; saveNow(); openDefault();
+            delete S.state.dashboards[d.id]; S.cur = null; S.state.last = null; T.saveState(); openDefault();
           });
         } });
       } else if (S.state.dashboards[d.id]) {
@@ -2541,7 +2524,7 @@
         items.push({ label: "Reset to default layout", danger: true, onClick: function () {
           confirmBox('Discard your changes to "' + d.name + '" and restore the default layout?', "Reset").then(function (ok) {
             if (!ok) return;
-            delete S.state.dashboards[d.id]; if (S.state.groups) delete S.state.groups[d.id]; saveNow(); openDashboard(d.id);
+            delete S.state.dashboards[d.id]; if (S.state.groups) delete S.state.groups[d.id]; T.saveState(); openDashboard(d.id);
           });
         } });
       }
@@ -2749,7 +2732,7 @@
           var at = S.cur ? [S.cur.id, S.tabId] : null;
           S.cur = null;
           if (!(at && openDashboard(at[0], at[1]))) openDefault();
-          saveNow();
+          T.saveState();
           T.toast("Imported " + n.customDashboards + " custom dashboard" + (n.customDashboards === 1 ? "" : "s") + ", " + n.overrides + " edited built-in and "
             + n.watchlists + " watchlist" + (n.watchlists === 1 ? "" : "s"));
         });
@@ -2938,10 +2921,11 @@
   /** A dashboard exported from a workspace: saved only when the user clicks "Save as Dashboard", then opened. */
   T.saveExportedDashboard = function (id, dash) {
     if (!dash || String(id).indexOf("user:") !== 0) return false;
+    if (S.state.dashboards[id]) id = "user:" + T.newStateId();
     dash = Object.assign({}, dash, { id: id, source: "user" });
     S.state.dashboards[id] = dash;
     paintSidebar();
-    saveNow();
+    T.saveState();
     return openDashboard(id);
   };
   /** Live cards on the active tab for card-level AI chat tagging. No keys, no writes. */
@@ -3372,9 +3356,11 @@
     var btn = $("btn-stop");
     if (btn) { btn.disabled = true; btn.textContent = "Stopping…"; }
     T.toast("Stopping Libre Terminal…");                     // the button is in the ... menu on a narrow bar
-    putState();
-    var until = Date.now() + 5000;
-    while (saving && Date.now() < until) await new Promise(function (r) { setTimeout(r, 100); });
+    if (!await writer.flush() || writer.pending()) {
+      S.stopping = false;
+      if (btn) { btn.disabled = false; btn.textContent = "Stop"; }
+      return;
+    }
     try {
       var res = await T.request("/api/services/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       if (!res.ok) throw T.httpError(res.status, await res.text().catch(function () { return ""; }));
@@ -3481,7 +3467,7 @@
       var cfgr = resps[0], sr = resps[1], gr = resps[2];
       var parsed = await Promise.all([
         cfgr.json(),
-        sr.json().catch(function () { return {}; }),
+        sr.json(),
         gr.json().catch(function () { return {}; })
       ]);
       var cfg = parsed[0], st = parsed[1], gen = parsed[2];
@@ -3523,6 +3509,11 @@
       if (!sr.ok) stateUnusable(st && st.detail);                                  // 503: unreadable, nothing restored
       else if (plainObj(st)) S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
       T.migratePrivateState(S.state);
+      if (sr.ok && plainObj(st)) {
+        var baseToken = sr.headers.get("X-State-Base");
+        if (baseToken) LAST_KEY += "." + baseToken.split(".")[0];
+        writer.start(S.state, baseToken);
+      }
       var restored = sr.headers.get("X-State-Notice");
       if (restored) { try { notice(decodeURIComponent(restored)); } catch (e) { /* malformed header */ } }
       S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
@@ -3564,7 +3555,7 @@
       var m3 = applyUidMoves(converted);
       sanitizeChartPrefs(S.state);
       T.lastMigration = { viewPrefs: m, overrides: m2, uids: m3 };
-      if (m.released.length || m2.migrated.length || m2.released.length || m3.save) saveNow();
+      if (m.released.length || m2.migrated.length || m2.released.length || m3.save) T.saveState();
     });
     // The page is drawn at once from the dashboards; the terminal's own views (this server) come first, and each data
     // backend fills its cards as soon as it answers (status per backend in the sidebar). Remote backends start loading
@@ -3583,5 +3574,5 @@
     S.booted = true;
     safely(function () { paintSidebar(); T.openInitialView(window.location.search); pollWarmStatus(); });
   }
-  boot();
+  T.bootReady = boot();
 })(window.T);

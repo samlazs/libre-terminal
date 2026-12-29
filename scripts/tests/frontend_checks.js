@@ -6,8 +6,77 @@
  */
 window.__fcPromise = (async function (T) {
   "use strict";
+  await T.bootReady;
   var n = 0;
   function ok(cond, what) { if (!cond) throw new Error("FAILED: " + what); n++; }
+  // A real queue against a deterministic server. Each client owns a different live document.
+  await (async function () {
+    var oldReq = T.request, confirm = T.confirm, prompts = [], clients = [], writes = 0, lose = false, reject = false;
+    var clone = function (v) { return JSON.parse(JSON.stringify(v)); };
+    var disk = { v: 4, _rev: 1, ui: { addr: true }, groups: { D: { Symbol: "A" } },
+      dashboards: { D: { id: "D", tabs: [{ id: "a", name: "One" }, { id: "b", name: "Two" }] } },
+      private: { v: 1, watchlists: [{ id: "a", name: "Alpha", symbols: [] }, { id: "b", name: "Beta", symbols: [] }] } };
+    var scope = T.newStateId();
+    function tag() { return scope + "." + disk._rev; }
+    function response(code, body) { return new Response(JSON.stringify(body), { status: code, headers: { "X-State-Base": tag() } }); }
+    function client() {
+      var S = { state: clone(disk) }, status = document.createElement("div");
+      var q = T.stateWriter({ S: S, status: status, serialize: function () {
+        if (S.fail) throw Error("serialization");
+        return JSON.stringify(S.state);
+      }, adopt: function (st) { S.state = st; }, notice: function () {} });
+      q.start(S.state, tag()); clients.push(q);
+      return { S: S, q: q, status: status };
+    }
+    try {
+      T.confirm = async function (msg) { prompts.push(msg); return true; };
+      T.request = async function (url, options) {
+        if (url !== "/api/state") return oldReq(url, options);
+        if (options.method !== "PUT") return response(200, disk);
+        if (reject) return response(500, {});
+        var obj = JSON.parse(options.body);
+        if (options.headers["X-State-Base"] !== tag()) return response(409, { state: disk });
+        obj._op = options.headers["X-State-Op"]; obj._rev++; disk = obj; writes++;
+        if (lose) { lose = false; throw Error("lost response"); }
+        return response(200, { ok: true, rev: disk._rev, op: obj._op });
+      };
+      var a = client(), b = client();
+      a.S.state.ui.addr = false; b.S.state.ui.density = "compact";
+      a.S.state.private.watchlists[0].symbols.push("ONE"); b.S.state.private.watchlists[1].symbols.push("TWO");
+      a.S.state.dashboards.D.tabs[0].name = "First"; b.S.state.dashboards.D.tabs[1].name = "Second";
+      a.S.state.groups.D.Symbol = "B"; b.S.state.groups.D.Country = "CA";
+      a.S.state.dashboards.A = { id: "A" }; b.S.state.dashboards.B = { id: "B" };
+      a.q.mark(); b.q.mark(); await a.q.flush(); await b.q.flush(); await b.q.flush();
+      ok(!prompts.length && writes === 2 && !disk.ui.addr && disk.ui.density === "compact" &&
+        disk.private.watchlists.map(function (l) { return l.symbols[0]; }).join() === "ONE,TWO" &&
+        disk.dashboards.D.tabs.map(function (t) { return t.name; }).join() === "First,Second" &&
+        disk.dashboards.A && disk.dashboards.B && disk.groups.D.Symbol === "B" && disk.groups.D.Country === "CA",
+        "two stale windows retain independent settings, groups, tabs, lists and dashboards");
+      a = client(); b = client();
+      a.S.state.private.watchlists[1].symbols.push("A"); b.S.state.private.watchlists[1].symbols.push("B");
+      a.q.mark(); b.q.mark(); await a.q.flush(); await b.q.flush(); await b.q.flush();
+      ok(prompts.length === 1 && prompts[0].includes("Beta") && writes === 4, "same list asks once by name");
+      b.S.fail = true; b.q.mark(); await b.q.flush();
+      ok(b.q.pending() && writes === 4 && /retrying/.test(b.status.textContent), "throw cannot latch saving");
+      b.S.fail = false; lose = true; await b.q.flush(); await b.q.flush();
+      ok(!b.q.pending() && writes === 5, "lost receipt does not apply twice");
+      var change = clone(disk); change.ui.badImport = true;
+      reject = true;
+      ok(!await b.q.commit(change, tag(), "import"), "failed import never acknowledged");
+      reject = false; b.S.state.ui.preference = true; b.q.mark(); await b.q.flush();
+      ok(!disk.ui.badImport && disk.ui.preference && !client().S.state.ui.badImport && !client().S.state.ui.badImport,
+        "preference and two reopens exclude rejected import");
+      b.q.mark(); var early = b.q.flush(); await Promise.resolve();
+      b.S.state.ui.more = true; b.q.mark(); await early;
+      ok(b.q.pending() && b.status.textContent === "Saving", "old acknowledgement cannot claim latest edit");
+      await b.q.flush();
+      ok(disk.ui.more && b.status.textContent === "Saved", "latest receipt releases pending state");
+    } finally {
+      clients.forEach(function (q) { q.close(); });
+      T.request = oldReq; T.confirm = confirm;
+    }
+  })();
+
   ok(T.discoveryFrame("yfinance_rrg_obb") && T.discoveryFrame("tmx_equity_screener_builder_obb") &&
     !T.discoveryFrame("unknown_obb"), "only discovery frames offer shortlist actions");
   ok(T.payoffExpiry("2027-01-15") && !T.payoffExpiry("2027-02-29") && !T.payoffExpiry("monthly"), "payoff uses real expiry dates");
@@ -2928,6 +2997,8 @@ window.__fcPromise = (async function (T) {
     }
   })();
 
+  await T.writer.flush();
+  ok(!T.writer.pending(), "earlier layout edits settled before chat opens");
   // ---- Libre Chat drawer: off until enabled, lands on the chat list, open/closed chats, rooms and invite codes, never
   // edits the layout, renders untrusted text inertly, failure states read clean.
   // T.request is stubbed for the whole block (no relay or chat call leaves the page) and restored in finally.
@@ -4448,6 +4519,7 @@ window.__fcPromise = (async function (T) {
       if (jump) T.jumpTo = jump;
       T.closePop(); if (JSON.parse(picks)) T.S.state.private.wlsel = JSON.parse(picks); else delete T.S.state.private.wlsel;
       stage.remove(); T.S.cards = saved.cards; T.lists.all = saved.all; window.fetch = saved.fetch;
+      await T.writer.flush();
       T.menu = saved.menu; T.copyText = saved.copy; T.download = saved.download;
     }
   })();

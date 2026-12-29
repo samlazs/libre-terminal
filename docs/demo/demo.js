@@ -143,11 +143,12 @@
     try {
       var obj = JSON.parse(bodyTxt);
       if (obj && typeof obj === "object") {
-        obj._rev = ++stateRev;
+        obj._rev = (obj._rev || 0) + 1;
+        window.sessionStorage.setItem("lt_demo_state_v1", JSON.stringify(obj));
+        stateRev = obj._rev;
         memState = obj;
-        if (window.sessionStorage) window.sessionStorage.setItem("lt_demo_state_v1", JSON.stringify(obj));
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) { return jsonResp({ ok: false }, 503); }
     return jsonResp({ ok: true, rev: stateRev }, 200);
   }
 
