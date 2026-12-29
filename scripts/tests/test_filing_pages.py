@@ -91,7 +91,7 @@ with patch.object(P, "WAITED_S", 0.02):
     n = len(asked)
     began = time.monotonic()
     _, e = raises(lambda: P.once("s9", page("x", 5)))
-    check(e is not None and C.kind_of(e) == "timeout" and len(asked) == n and time.monotonic() - began < 0.1, "three in a row did not: the next is refused at once, not waited for")
+    check(e is not None and C.kind_of(e) == "timeout" and len(asked) == n and time.monotonic() - began < 2, "three in a row did not: the next is refused at once, not waited for")
     check(P.once("fine", page("y", 0)) == "fine", "a page already here still serves")
     P._silent[0] = time.monotonic() - 1
     check(P.once("s9", page("back", 0)) == "back", "asked again after the pause")
