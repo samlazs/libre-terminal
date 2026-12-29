@@ -133,6 +133,7 @@ RET_TIP = ("Price returns exclude distributions. Total returns reinvest distribu
 
 
 def widgets():
+    fed = {"tipField": "convention", "word": {"field": "convention", "is": econcal.FED_UPPER, "text": "upper bound"}}      # a calendar figure whose row states its basis
     board_cols = [
         _col("name", "Name", "text", "Click a name to load it in the charts on this dashboard.", pinned="left", **CLICK_SYMBOL),
         _col("quote", "Quote", "text", "Currencies: the market quote shown under Last (USD/JPY = yen per dollar). The changes and returns are those of the "
@@ -653,10 +654,10 @@ def widgets():
                  _col("importance", "Importance", "text", "Investing.com's expected market impact (Low, Medium, High); Holiday = markets closed.",
                       renderFn="textClass", renderFnParams={"classes": IMPORTANCE_CLASSES}),
                  _col("actual", "Actual", "text", "As published, with its own unit. Green: better than the consensus for the currency; red: worse (Investing.com's rating).",
-                      renderFn="textClass", renderFnParams={"field": "vs_consensus", "classes": {"Better": "pos", "Worse": "neg"}}),
-                 _col("consensus", "Consensus", "text", "Investing.com's consensus forecast, with its own unit."),
-                 _col("previous", "Previous", "text", "The previous period's value (after any revision)."),
-                 _col("revised_from", "Previous before revision", "text", "The previous period's value as first published, when it was since revised.", hide=True),
+                      renderFn="textClass", renderFnParams={"field": "vs_consensus", "classes": {"Better": "pos", "Worse": "neg"}}, **fed),
+                 _col("consensus", "Consensus", "text", "Investing.com's consensus forecast, with its own unit.", **fed),
+                 _col("previous", "Previous", "text", "The previous period's value (after any revision).", **fed),
+                 _col("revised_from", "Previous before revision", "text", "The previous period's value as first published, when it was since revised.", hide=True, **fed),
                  _col("vs_consensus", "Vs consensus", "text", "Better or worse than the consensus, as Investing.com rates it for the currency.", hide=True),
                  _col("time_note", "Time note", "text", "All Day or Tentative when the source gives no release time.", hide=True),
                  _col("convention", "Basis", "text", "What the figure is where its name does not say it (the upper bound of the Fed's target range).", hide=True)]),

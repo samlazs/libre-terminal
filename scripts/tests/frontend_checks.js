@@ -6189,6 +6189,9 @@ window.__fcPromise = (async function (T) {
       ok(w1.layout.annotations.length === 1 && w1.layout.annotations[0].text.split("<br>").length > 3 && w1.layout.annotations[0].text.replace(/<br>/g, " ") === many.trim() && w1.height >= 436 + 4 * 15, "PNG: a long caption is broken into lines, no word lost");
       T.plotFigure(plot, { data: fig.data, layout: {} });
       ok(!all(".plot-cap").length, "chart: no caption, no line");
+      T.plotFigure(plot, fig); T.plotFigure(plot, { data: [] });
+      ok(!all(".plot-cap").length && /No chart data/.test(plot.textContent), "chart: an answer without a chart takes the old caption away");
+      ok(T.figureCaption({ annotations: [{ name: "caption", xref: "paper", yref: "paper", text: "the Fed&#39;s range &mdash; 5 &lt; 6" }] })[0] === "the Fed's range \u2014 5 < 6", "chart: a caption reads its characters, not their codes");
       clear();
 
       // the 2-year yield starts after 3,600 empty rows
@@ -6202,6 +6205,9 @@ window.__fcPromise = (async function (T) {
       var t0 = performance.now(); T.table(stage, { data: big }); var took = performance.now() - t0;
       ok(took < 1500, "table: 60,000 rows with twelve empty columns open quickly (" + Math.round(took) + " ms)");
       clear();
+      var mid = []; for (i = 0; i < 6000; i++) mid.push(i > 2900 && i < 3100 ? { date: "2026-01-02", n: i, halted: -1.5 } : { date: "2026-01-02", n: i });
+      ok(T.table(stage, { data: mid }).cols.some(function (c) { return c.field === "halted" && c.type === "number"; }), "table: a field only the middle rows have is a column too");
+      clear();
 
       // trades of one minute at one price
       var deal = function (v, s) { return { date: "2026-12-29T16:00:00-05:00", symbol: "RY", price: 264.31, volume: v, exchange: "TSX", seller_name: s }; };
@@ -6211,7 +6217,7 @@ window.__fcPromise = (async function (T) {
 
       // "latest" is a day of the figures
       var said = function (row, more) { var m = null, d = document.createElement("div"); T.table(d, Object.assign({ data: [Object.assign({ name: "A", v: 1 }, row), Object.assign({ name: "B", v: 2 }, row)], onCount: function (_, x) { m = x; } }, more)); return m.latest; };
-      ["end_date", "period_end", "start_date", "inception_date", "launch_date", "listing_date", "issue_date", "ipo_date"].forEach(function (f) { var r = {}; r[f] = "2019-05-01"; ok(said(r) === "", "table: " + f + " is not the day of the figures"); });
+      ["end_date", "period_end", "start_date", "inception_date", "launch_date", "listing_date", "issue_date", "ipo_date", "expiry_date", "period_beginning", "established_date", "first_stock_price_date", "first_fundamental_date"].forEach(function (f) { var r = {}; r[f] = "2019-05-01"; ok(said(r) === "", "table: " + f + " is not the day of the figures"); });
       ok(said({ launch_date: "2019-05-01", date: "2026-01-05" }) === "2026-01-05" && said({ period_ending: "2025-12-31" }) === "2025-12-31", "table: the data's own day is still named");
 
       // a code in words, for the eye only
@@ -6257,7 +6263,65 @@ window.__fcPromise = (async function (T) {
       for (x = 0; x <= 500; x += 9) { move(two, x); left += half(two, 2); var p = all("tbody tr:first-child td.pin").map(function (t) { return t.getBoundingClientRect(); }); if (p[1].left < p[0].right - 0.5) over++; }
       ok(left === 0 && over === 0, "table: Date and Symbol pinned side by side, no overlap and no lost sign (" + left + ", " + over + ")");
       ok(all("tbody td.pin").every(function (t) { return !/rgba\(.*, 0(\.\d+)?\)|transparent/.test(getComputedStyle(t).backgroundColor); }), "table: pinned cells are opaque");
+      clear();
+
+      // the same for figures sent as text (the economic calendar prints each with its own unit), and the mark never hides what can be read
+      var BASE = "Upper bound of the range", textCol = function (f) { return { field: f, headerName: f, cellDataType: "text", tipField: "convention", word: { field: "convention", is: BASE, text: "upper bound" } }; };
+      var card = function (w) { var c = T.el("div", { class: "w narrow", style: { width: w + "px", height: "300px", position: "relative", display: "flex", flexDirection: "column" } }); stage.appendChild(c); return c; };
+      var glyphs = function (td) { var l = Infinity, r = -Infinity, w = document.createTreeWalker(td, NodeFilter.SHOW_TEXT), t; while ((t = w.nextNode())) { var g = document.createRange(); g.selectNodeContents(t); [].forEach.call(g.getClientRects(), function (b) { if (b.width) { l = Math.min(l, b.left); r = Math.max(r, b.right); } }); } return { left: l, right: r }; };
+      // over every scroll position: figures shown without their start, and cells hidden though all of their text can be read
+      var sweep = function (tv, pick, to) {
+        var out = { lost: 0, wrong: 0, cut: 0 };
+        for (var s = 0; s <= to; s++) {
+          move(tv, s);
+          var edge = Math.max.apply(null, all("thead th.pin", tv.el).map(function (t) { return t.getBoundingClientRect().right; }));
+          all("tbody td:not(.pin)", tv.el).filter(pick).forEach(function (td) {
+            var g = glyphs(td), hid = td.classList.contains("cut");
+            if (hid) out.cut++;
+            if (!hid && g.left < edge - 0.5 && g.right > edge + 0.5) out.lost++;
+            if (hid && g.left >= edge) out.wrong++;
+          });
+        }
+        return out;
+      };
+      var prints = ["-31.0", "-1.1%", "-0.40%", "\u22122.389B", "(5.2%)", "-$17.2B", "$-3.1", "+0.3%", "1,204K", "4.25%"];
+      var calCols = [{ field: "date", headerName: "Date", cellDataType: "text", pinned: "left" }, { field: "event", headerName: "Event", cellDataType: "text" }].concat(["actual", "consensus", "previous"].map(textCol));
+      var cal = T.table(card(300), { curated: true, colDefs: calCols, data: prints.map(function (p, k) { return { date: "2026-12-2" + k % 9, event: "10-Year Note, release number " + k, actual: p, consensus: p, previous: p, convention: k === 9 ? BASE : "" }; }) });
+      var got = sweep(cal, function (td) { return td.cellIndex > 1; }, cal.el.scrollWidth - cal.el.clientWidth);
+      ok(got.lost === 0 && got.wrong === 0 && got.cut > 50, "table: a figure in a text column is whole or hidden whole at every scroll position (" + JSON.stringify(got) + ")");
+      got = sweep(cal, function (td) { return td.cellIndex === 1; }, 200);
+      ok(got.cut === 0 && got.lost > 0, "table: words may pass under the pinned column, they are not hidden (" + JSON.stringify(got) + ")");
+      move(cal, 0);
+      var fed = all("tbody tr")[9].cells[2], plainRow = all("tbody tr")[8].cells[2];
+      ok(fed.textContent === "upper bound 4.25%" && fed.querySelector(".cw") && /Upper bound of the range/.test(fed.title) && fed.classList.contains("has-tip") && plainRow.textContent === "1,204K" && !plainRow.classList.contains("has-tip"),
+        "table: the basis of a figure stands beside it, in full on hover, and only on its own row (" + fed.textContent + " | " + fed.title + ")");
+      clear();
+      // the policy rate of a narrow card: its word stands above the figure, which is right-aligned
+      var bank = T.table(card(340), { curated: true, colDefs: [{ field: "country", headerName: "Central bank", cellDataType: "text", pinned: "left" }, Object.assign({}, RATE, { headerName: "Policy rate, percent a year" })].concat(
+        [1, 2, 3, 4, 5].map(function (k) { return { field: "x" + k, headerName: "Moved on " + k, cellDataType: "text" }; })), data: [["United States", "US", 4.125], ["Euro area", "XM", 2.75]].map(function (r) { return { country: r[0], code: r[1], rate: r[2], x1: "2026-12-10", x2: "2026-12-10", x3: "a", x4: "b", x5: "c" }; }) });
+      got = sweep(bank, function (td) { return td.cellIndex === 1; }, bank.el.scrollWidth - bank.el.clientWidth);
+      ok(got.lost === 0 && got.wrong === 0 && got.cut > 0, "policy rates: a narrow card hides the figure only while part of its text is covered (" + JSON.stringify(got) + ")");
+      bank.setTranspose(true); ok(/midpoint 4\.125%/.test(stage.textContent) && !/midpoint 2\.75%/.test(stage.textContent), "policy rates: the flipped record says midpoint too");
+      clear();
+      // a third pinned column scrolls with the rest, and is held to the same rule
+      var three = T.table(stage, { curated: true, colDefs: ["a", "b", "c"].map(function (f) { return { field: f, headerName: f, cellDataType: f === "c" ? "number" : "text", pinned: "left" }; }).concat([1, 2, 3, 4, 5, 6, 7, 8].map(function (k) { return { field: "d" + k, headerName: "Change " + k, cellDataType: "number" }; })),
+        data: [1, 2].map(function () { var r = { a: "Name", b: "SYM", c: -1234.56 }; for (var k = 1; k < 9; k++) r["d" + k] = -88.88; return r; }) });
+      var third = 0; for (x = 0; x <= 80; x++) { move(three, x); third += all("tbody td.cut").filter(function (t) { return t.cellIndex === 2; }).length; }
+      ok(third > 0, "table: the third pinned column loses no sign either (" + third + ")");
       clear(); stage.style.width = "700px";
+
+      // pinned cells hide what passes behind them, whatever the state of the row
+      var states = T.table(stage, { curated: true, colDefs: [{ field: "name", headerName: "Name", cellDataType: "text", pinned: "left" }, { field: "pe", headerName: "P/E", cellDataType: "number" }], data: [{ name: "Subject", pe: 5, _hl: true }, { name: "One", symbol: "ZZ01", pe: 10 }, { name: "Two", symbol: "ZZ02", pe: 20 }, { name: "Peer median", pe: 15, _pin: true, _stat: "median" }] });
+      all(".comp-excl-btn")[0].click();
+      var solid = function (td) { var s = getComputedStyle(td); return s.opacity === "1" && !/^rgba\(|transparent|\/ /.test(s.backgroundColor); };
+      var clearPins = all("tbody td.pin").filter(function (t) { return !solid(t); }).map(function (t) { return t.parentNode.className; });
+      var outRow = all("tr.comp-excl")[0], inRow = all("tbody tr").filter(function (r) { return r.cells[0].textContent.indexOf("Two") >= 0; })[0];
+      ok(outRow && !clearPins.length, "table: the pinned name is opaque in every row, also of a peer left out (" + clearPins.join() + ")");
+      ok(getComputedStyle(outRow.cells[0]).color !== getComputedStyle(inRow.cells[0]).color && /line-through/.test(getComputedStyle(outRow.cells[0]).textDecorationLine), "peers: a peer left out still looks left out");
+      ["hl", "pinrow", "tot", "sub", "comp-excl", "comp-excl hl", "comp-excl tot", "node"].forEach(function (k) { inRow.className = k; ok(solid(inRow.cells[0]), "table: pinned cell opaque in a row marked " + k); });
+      [].slice.call(document.styleSheets).forEach(function (sh) { var rules = []; try { rules = [].slice.call(sh.cssRules); } catch (e) { /* another origin */ } rules.filter(function (r) { return /\.tv tr[^,]*:hover/.test(r.selectorText || "") && !/td\.heat/.test(r.selectorText); }).forEach(function (r) {
+        inRow.className = ""; inRow.cells[0].style.cssText = r.style.cssText; ok(solid(inRow.cells[0]), "table: pinned cell opaque under the pointer (" + r.selectorText + ")"); inRow.cells[0].style.cssText = ""; }); });
+      clear();
 
       // who the peer summary is made of
       var comps = T.table(stage, { curated: true, data: [{ name: "Subject", symbol: "SUBJ", pe: 50, _hl: true }, { name: "One", symbol: "ZZ01", pe: 10 }, { name: "Two", symbol: "ZZ02", pe: 20 }, { name: "Three", symbol: "ZZ03", pe: 60 },
@@ -6303,7 +6367,9 @@ window.__fcPromise = (async function (T) {
         ok(res === false && field.tagName === "TEXTAREA" && field.readOnly && field.value === "a\tb\n<1> & 2" && field.getAttribute("aria-label") === "Report to copy" && field.closest("[role=dialog]") && field.selectionStart === 0 && field.selectionEnd === field.value.length,
           "copy refused: the exact text, selected, in a labelled read-only field of a dialog");
         ok(m.el.inert && stage.inert && !document.querySelector(".copy-ta"), "copy refused: nothing behind can be selected");
-        key("Escape"); ok(m.el.isConnected && document.activeElement.textContent === "Copy", "copy refused: Escape goes back to the button"); m.close();
+        key("Escape"); ok(m.el.isConnected && document.activeElement.textContent === "Copy", "copy refused: Escape goes back to the button");
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: function () { throw new Error("no"); } } });
+        try { res = await T.copyText("again", "Report"); } catch (e) { res = "threw"; } ok(res === false && document.activeElement.value === "again", "copy refused at once: the same field"); key("Escape"); m.close();
       } finally { delete navigator.clipboard; if (clipWas) Object.defineProperty(navigator, "clipboard", clipWas); delete document.execCommand; if (document.execCommand !== execWas) document.execCommand = execWas; }
 
       // the list editor keeps the place

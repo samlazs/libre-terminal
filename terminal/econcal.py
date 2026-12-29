@@ -247,8 +247,8 @@ def _nasdaq(start: dt.date, end: dt.date) -> list[dict]:
 # The Fed sets a target range: a "Fed Interest Rate Decision" row quotes its upper bound (actual, consensus, previous), while
 # /x/policy_path prices the expected effective rate (EFFR, near the range midpoint) and the BIS policy rate is the midpoint.
 FED_DECISION = re.compile(r"\bFed(?:eral Reserve)?\b.*\b(?:Interest Rate Decision|Funds (?:Target )?Rate)\b", re.I)
-FED_UPPER = ("Upper bound of the Fed's target range (policy_path shows the expected effective rate, near the range midpoint; "
-             "the BIS policy rate is the midpoint)")
+FED_UPPER = ("Upper bound of the Fed's target range. The policy rate elsewhere in the Terminal is the midpoint of that range; "
+             "the policy path shows the expected effective rate, near the midpoint.")
 
 
 def convention(r: dict) -> str:

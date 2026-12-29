@@ -135,6 +135,11 @@ finally:
 by_event = {r["event"]: r for r in cal["results"]}
 check(by_event["Fed Interest Rate Decision"]["convention"] == econcal.FED_UPPER and "upper bound" in econcal.FED_UPPER.lower()
       and "midpoint" in econcal.FED_UPPER, f"the Fed decision row says upper bound, and how policy_path differs ({by_event['Fed Interest Rate Decision'].get('convention')})")
+cal_cols = {c["field"]: c for c in xw["x_econ_calendar"]["data"]["table"]["columnsDefs"]}
+for f in ("actual", "consensus", "previous", "revised_from"):
+    check(cal_cols[f].get("word") == {"field": "convention", "is": econcal.FED_UPPER, "text": "upper bound"} and cal_cols[f].get("tipField") == "convention",
+          f"the calendar prints 'upper bound' beside the Fed's {f}, and the whole basis on hover ({cal_cols[f]})")
+check("policy_path" not in econcal.FED_UPPER, f"a basis shown to a reader names no view by its code ({econcal.FED_UPPER})")
 check(by_event["Fed Chair Powell Speaks"]["convention"] == "" and by_event["Initial Jobless Claims"]["convention"] == "",
       "other rows carry no convention")
 check(by_event["Fed Interest Rate Decision"]["consensus"] == "3.75%", "the consensus text itself is never changed")

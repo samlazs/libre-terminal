@@ -193,8 +193,7 @@
         pin: d.pinned === "left", sort: d.sort || null, fromDef: true
       });
     });
-    var sample = rows.length > 800 ? rows.slice(0, 400).concat(rows.slice(-400)) : rows;
-    sample.forEach(function (r) {
+    rows.forEach(function (r) {
       for (var k in r) if (!seen[k] && k.charAt(0) !== "_") { seen[k] = 1; cols.push({ field: k, name: H[k] || pretty(k), tip: "", def: Object.assign({ field: k }, F[k]), type: null, hide: false, pin: false }); }
     });
     // infer types + drop all-empty columns
@@ -229,9 +228,9 @@
 
   // ids, links and keys say nothing in a list view; they stay available under "Columns" (and in the flipped record view)
   var ID_HIDE = /(^|_)(id|cik|cusip|isin|figi|lei|uuid|guid|key|url|link|hash|timezone|orderbook_id|sequence_number|mic_code|upi_fisn|unique_product_identifier)$/i;
-  var EXPIRY = /(^|_)(expiration|expiry|expiration_date|maturity|maturity_date|delivery|settlement_date|contract_month)$/i;
+  var EXPIRY = /(^|_)(expiration|expiry|expiry_date|expiration_date|maturity|maturity_date|delivery|settlement_date|contract_month)$/i;
   // the day something starts, ends or was launched, listed or issued: never the day of the figures ("latest")
-  var NOT_ASOF = /(^|_)(start|end|begin|from|to|inception|launch|listing|listed|issue|issued|issuance|ipo|first_trade|founded|period_end)(_?date)?$/i;
+  var NOT_ASOF = /(^|_)(start|end|begin|beginning|from|to|inception|launch|listing|listed|issue|issued|issuance|ipo|first_trade|first_stock_price|first_fundamental|founded|established|period_end)(_?date)?$/i;
   // what a list of trades is about: it stays even when a quiet minute gives every row the same price or time
   var TRADED = /(^|_)(price|last|close)$|(^|_)(time|timestamp|datetime)$/i;
   var DATEISH = /(date|timestamp)$|(^|_)(period|period_ending|time|month|quarter)$/i;
@@ -601,6 +600,18 @@
   /** The words of a coded value (terminal/columns.py LABELS), or "". */
   function labelOf(def, v) { return typeof v === "string" && def && def.labels && Object.prototype.hasOwnProperty.call(def.labels, v) ? def.labels[v] : ""; }
 
+  // a figure sent as text (the economic calendar's "-0.40%", "1,204K"): it starts with a sign, or is a number and its unit
+  var FIGURE = /^\(?\s?([A-Z]{0,3}[$€£¥])?\s?([-−–+]\s?([A-Z]{0,3}[$€£¥])?\s?[\d.]|[\d.][\d,.]*\s?(%|x|bps?|pts?|[KMBT]n?)?\)?(?=$|\s*\())/i;
+  /** Where the text of a cell starts on screen, by its characters: a line of its own (.cw) is as wide as the cell, its word is not. */
+  function textLeft(td) {
+    var left = Infinity, walk = document.createTreeWalker(td, NodeFilter.SHOW_TEXT), at = document.createRange(), t;
+    while ((t = walk.nextNode())) {
+      at.selectNodeContents(t);
+      [].forEach.call(at.getClientRects(), function (r) { if (r.width) left = Math.min(left, r.left); });
+    }
+    return left;
+  }
+
   T.table = function (host, opts) {
     var baseRows = T.normalizeRows(opts.data).map(T.rowUnits);
     // comps: summary rows are recomputed when the owner leaves a peer out, so the table keeps its own copies
@@ -652,16 +663,17 @@
       if (!wrap.scrollLeft) return;
       var edge = box.left + wrap.clientLeft;
       [].slice.call(pins, 0, 2).forEach(function (th) { edge = Math.max(edge, th.getBoundingClientRect().right); });
-      var under = [].filter.call(thead.querySelectorAll("th:not(.pin)"), function (th) { var r = th.getBoundingClientRect(); return r.left < edge && r.right > edge; })[0];
+      var under = [].filter.call(thead.querySelectorAll("th"), function (th) { if (th === pins[0] || th === pins[1]) return false; var r = th.getBoundingClientRect(); return r.left < edge && r.right > edge; })[0];
       if (!under) return;
-      var at = under.cellIndex, rows = tbody.rows, lo = 0, hi = rows.length, text = document.createRange();
+      var at = under.cellIndex, rows = tbody.rows, lo = 0, hi = rows.length;
       while (lo < hi) { var mid = (lo + hi) >> 1; if (rows[mid].getBoundingClientRect().bottom < box.top) lo = mid + 1; else hi = mid; }
       var cut = [];
       function look(row) {
         var td = row && row.cells[at];
-        if (!td || !td.classList.contains("n") || td.classList.contains("null") || !td.firstChild) return;
-        text.selectNodeContents(td);
-        if (text.getBoundingClientRect().left < edge) cut.push(td);
+        if (!td || td.classList.contains("null") || !td.firstChild) return;
+        var word = td.querySelector(".cw");
+        if (!td.classList.contains("n") && !FIGURE.test(td.textContent.slice(word ? word.textContent.length : 0))) return;
+        if (textLeft(td) < edge) cut.push(td);
       }
       for (; lo < rows.length && rows[lo].getBoundingClientRect().top <= box.bottom; lo++) look(rows[lo]);
       if (pinCount === 1) look(rows[rows.length - 1]);              // a single summary row stays at the bottom of the card
@@ -808,7 +820,7 @@
         if (hk && src.length && DATE_RE.test(String(src[0][hk]))) src.sort(function (a, b) { return cmp(a[hk], b[hk]); });
         var cols = [{ field: "__f", name: hk ? pretty(hk) : "Field", type: "text", pin: true, def: {} }];
         src.forEach(function (r, j) {
-          cols.push({ field: "c" + j, name: hk ? T.fmtDate(r[hk], hClock) : (src.length > 1 ? "#" + (j + 1) : "Value"), type: "mixed", def: {}, perRow: true });
+          cols.push({ field: "c" + j, name: hk ? T.fmtDate(r[hk], hClock) : (src.length > 1 ? "#" + (j + 1) : "Value"), type: "mixed", def: {}, perRow: true, src: r });
         });
         var out = [], numRows = 0, txtRows = 0;
         visCols.forEach(function (c) {
@@ -951,7 +963,6 @@
         var ftip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
         td.title = ftip ? td.textContent + " — " + ftip : String(v);
         if (said) td.textContent = said;
-        if (def.word && !c.perRow && row[def.word.field] === def.word.is) td.insertBefore(el("span", { class: "cw" }, def.word.text + " "), td.firstChild);       // what this row's figure is, beside it (in a narrow card above it)
         if (ftip) cls += " has-tip";
         var rf = def.renderFn;
         if (rf === "greenRed" || (Array.isArray(rf) && rf.indexOf("greenRed") >= 0)) cls += flat ? "" : v > 0 ? " pos" : v < 0 ? " neg" : "";
@@ -1012,6 +1023,7 @@
           if (s.length > 160) { td.title = s.slice(0, 3000); s = s.slice(0, 160) + "…"; }
           td.textContent = said || coded || s;
           if (said) td.title = "Filed as " + s;
+          if (!c.perRow && def.tipField && row[def.tipField]) { td.title = td.textContent + " — " + row[def.tipField]; cls += " has-tip"; }
           if (def.nm && s === "NM") { cls += " n nm"; td.title = def.nm; }             // not meaningful: in line with the figures, said on hover
           // a text cell coloured by its value, or by another field of its row ({field, classes: {value: class}}): the
           // economic calendar's importance, and its actual green / red as the source rates it against the consensus
@@ -1026,6 +1038,8 @@
           }
         }
       }
+      // what this row's figure is, beside it (in a narrow card above it): the midpoint or the upper bound of a target range
+      if (def.word && (c.perRow ? c.src : row)[def.word.field] === def.word.is) td.insertBefore(el("span", { class: "cw" }, def.word.text + " "), td.firstChild);
       // why a cell has no figure, and what is to be known of one that has: said by the row itself, on hover
       var why = !c.perRow && row._why && row._why[c.field], mark = !c.perRow && row._marks && row._marks[c.field];
       if (why) { td.title = why; cls += " why"; }
@@ -1306,10 +1320,11 @@
 
   /** The lines of a figure's captions (annotations a view names "caption", placed on the plot and not on a date) as plain text. */
   T.figureCaption = function (layout) {
-    var out = [];
+    var out = [], chars = document.createElement("textarea");        // reads &#39; and the like as characters, never as markup
     ((layout && layout.annotations) || []).filter(isCaption).forEach(function (a) {
       String(a.text || "").split(/<br\s*\/?>/i).forEach(function (l) {
-        l = l.replace(/<\/?[a-z][^>]*>/gi, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").trim();
+        chars.innerHTML = l.replace(/<\/?[a-z][^>]*>/gi, "");
+        l = chars.value.replace(/\u00a0/g, " ").trim();
         if (l) out.push(l);
       });
     });
@@ -1338,6 +1353,7 @@
 
   /** Render a Plotly figure produced by the backend, re-skinned for this surface. */
   T.plotFigure = function (node, fig) {
+    printCaption(node, []);
     if (typeof fig === "string") { try { fig = JSON.parse(fig); } catch (e) { node.textContent = "Invalid chart payload."; return; } }
     if (!fig || !Array.isArray(fig.data) || !fig.data.length) { node.textContent = "No chart data returned for these settings."; return; }
     var layout = Object.assign({}, fig.layout || {});

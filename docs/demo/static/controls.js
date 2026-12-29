@@ -410,7 +410,9 @@
       if (done) ok(); else T.manualCopy(text, what);
       return done;
     }
-    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { ok(); return true; }, fallback);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { ok(); return true; }, fallback);
+    } catch (e) { /* refused at once: the same way out */ }
     return Promise.resolve(fallback());
   };
   /** A safe file name from a card title. */

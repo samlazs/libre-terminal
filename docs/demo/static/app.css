@@ -208,7 +208,7 @@ body.grid-dragging iframe { pointer-events: none !important; }
 .w.narrow .tv td .cw { display: block; font-size: 10px; line-height: 1.1; }
 .tv td.cut { position: relative; color: transparent !important; }
 .tv td.cut > * { visibility: hidden; }
-.tv td.cut::after { content: "‹"; position: absolute; right: 4px; color: var(--text-2); }
+.tv tr td.cut::after { content: "‹"; position: absolute; right: 4px; color: var(--text-2); }
 .comp-pop { flex: none; padding: 3px 10px; border-top: 1px solid var(--hair); color: var(--text-2); font-size: 12px; line-height: 1.4; }
 .comp-pop:empty { display: none; }
 .tv tr:hover td { background: var(--surface-2); }
@@ -438,7 +438,9 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .tv tr.pinrow.pin-one td.pin { z-index: 2; }
 .tv .comp-excl-btn { background: none; border: none; padding: 0 5px 0 0; margin: 0; cursor: pointer; color: var(--accent); font-size: 10px; line-height: 1; vertical-align: 1px; }
 .tv .comp-excl-btn:hover, .tv .comp-excl-btn:focus-visible { color: var(--text); }
-.tv tr.comp-excl td { opacity: 0.45; text-decoration: line-through; text-decoration-color: var(--muted); }
+.tv tr.comp-excl td { text-decoration: line-through; text-decoration-color: var(--muted); }
+.tv tr.comp-excl td:not(.pin) { opacity: 0.45; }
+.tv tr.comp-excl td.pin { color: color-mix(in srgb, var(--text) 45%, var(--surface-1)); }      /* dimmed by its ink: a see-through pin shows the figures behind it */
 .tv tr.comp-excl .comp-excl-btn { color: var(--muted); text-decoration: none; }
 .tv tr.wl-empty td { color: var(--muted); font-style: italic; text-align: center; padding: 10px 6px; }
 .md.snap { padding-top: 4px; }
