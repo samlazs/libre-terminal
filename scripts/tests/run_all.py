@@ -41,7 +41,7 @@ generator gilts harness health health_sources heatmap http imf_fiscal insiders i
 keydev keys_api launcher_server links logs low manual_refresh market_scatter mcp_cli mct medium multpl names
 nasdaq_etf news news_companies news_days news_entities news_lists news_rank news_story news_topics
 nordic_swiss num numbers offerings ofr_fsi optionsx p4 patch_registry peer_ratios peer_selection plumbing
-policy_overlay policy_path policy_path_calendar rates ratio_valuation ratios rba_norges redact returns
+policy_overlay policy_path policy_path_calendar rates ratio_valuation ratios rba_norges redact release_assets returns
 revisions risk sec_events sec_growth sec_quarters segments shipping short_volume shorts snapshot sources
 spending_views state statement_filings statement_fx structured_credit tec_bde timezone tips_ops
 transcript_sources transcripts treasury treasury_supply trust uid_moves units updater usda_ers valuation

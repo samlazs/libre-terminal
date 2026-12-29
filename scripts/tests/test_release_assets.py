@@ -1,0 +1,91 @@
+"""One canonical checksum file for four distinct release downloads."""
+import shutil
+import zipfile
+import io
+from unittest import mock
+
+from _common import ROOT, check, done, make_tmp_dir
+from installer import release_assets as assets
+
+tmp = make_tmp_dir("release-")
+parts = tmp / "parts"
+bundle = tmp / "bundle"
+
+
+def rejected(call, why, message=""):
+    try:
+        call()
+    except ValueError as exc:
+        check(message in str(exc), f"{why}: {exc}")
+    else:
+        raise AssertionError(f"accepted {why}")
+
+
+def make_parts():
+    for platform, names in assets.GROUPS.items():
+        folder = parts / platform
+        folder.mkdir(parents=True)
+        for name in names:
+            if name.endswith(".zip"):
+                with zipfile.ZipFile(folder / name, "w") as archive:
+                    for member in assets.PORTABLE_FILES:
+                        archive.writestr("Libre-Terminal/" + member, member)
+            else:
+                (folder / name).write_bytes(name.encode("ascii"))
+        assets.partial(platform, folder)
+
+
+make_parts()
+assets.merge(parts, bundle)
+sums = bundle / "SHA256SUMS.txt"
+expected = {"Libre-Terminal-Setup.exe", "Libre-Terminal-Windows.zip", "Libre-Terminal-macOS.dmg", "Libre-Terminal-Unix.tar.gz"}
+check({p.name for p in bundle.iterdir()} == expected | {sums.name}, "exact final bundle")
+raw = sums.read_bytes()
+check(b"\r" not in raw and raw.endswith(b"\n") and len(raw.splitlines()) == 4, "four LF lines")
+for asset in expected:
+    assets.verify(bundle / asset, sums)
+
+win = parts / "windows"
+listing = win / "SHA256SUMS-windows.txt"
+before = listing.read_bytes()
+a, b = before.splitlines(keepends=True)
+for label, wrong in [
+    ("omission", a), ("duplicate", a + b + a), ("wrong case", before.replace(b"Setup", b"setup")),
+    ("swapped digests", b[:64] + a[64:] + a[:64] + b[64:]), ("wrong hash", b"0" * 64 + before[64:]),
+    ("CRLF", before.replace(b"\n", b"\r\n")), ("unexpected", a + b + a.replace(b"Setup", b"Bonus")),
+]:
+    listing.write_bytes(wrong)
+    rejected(lambda: assets.merge(parts, tmp / "bad"), label)
+listing.write_bytes(before)
+extra = parts / "installer-unsigned"
+extra.mkdir()
+shutil.copy(win / "Libre-Terminal-Setup.exe", extra)
+rejected(lambda: assets.merge(parts, tmp / "bad"), "unsigned duplicate")
+exe = win / "Libre-Terminal-Setup.exe"
+(extra / exe.name).unlink()
+extra.rmdir()
+exe.write_bytes(b"wrong bytes")
+rejected(lambda: assets.merge(parts, tmp / "bad"), "changed asset")
+exe.unlink()
+rejected(lambda: assets.merge(parts, tmp / "bad"), "missing asset")
+portable = bundle / "Libre-Terminal-Windows.zip"
+with zipfile.ZipFile(portable, "w") as archive:
+    archive.writestr("libre-terminal-main/README.md", "source")
+rejected(lambda: assets.verify(portable, sums), "renamed source", "Source code")
+rejected(lambda: assets.verify(tmp / "main.zip", sums), "source", "Libre-Terminal-Windows.zip")
+sums.write_bytes(raw + raw.splitlines(keepends=True)[0])
+rejected(lambda: assets.verify(bundle / "Libre-Terminal-Setup.exe", sums), "duplicate final line")
+
+with mock.patch.object(assets.urllib.request, "urlopen", side_effect=[
+    io.BytesIO(b'{"tag_name":"v2.0.0"}'), io.BytesIO(raw)
+]) as fetch:
+    check(assets.release_sums("latest") == raw and fetch.call_count == 2, "one tag resolution and one checksum request")
+    check(fetch.call_args.args[0].endswith("/download/v2.0.0/SHA256SUMS.txt"), "checksum pinned to resolved tag")
+
+workflow = (ROOT / ".github/workflows/installer.yml").read_text(encoding="utf8")
+check("merge-multiple" not in workflow and workflow.count("actions/download-artifact@v4") == 3,
+      "only three named final artifacts are downloaded separately")
+check("needs: [windows, macos, unix]" in workflow and "sha256sum -c SHA256SUMS.txt" in workflow, "joined and independently verified")
+check("installer-unsigned" not in workflow.split("  merge-checksums:")[-1], "never collect the signing input")
+check("push:" in workflow and "branches:" not in workflow, "only tags trigger artifact builds on push")
+done("test_release_assets")

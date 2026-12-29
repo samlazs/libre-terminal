@@ -152,6 +152,5 @@ hdiutil create \
   -format UDZO \
   "$OUT_DIR/$DMG_NAME"
 
-# Write SHA256SUMS.txt
-(cd "$OUT_DIR" && shasum -a 256 "$DMG_NAME" > SHA256SUMS.txt)
-cat "$OUT_DIR/SHA256SUMS.txt"
+# The release bundle verifies this partial against the final DMG bytes.
+python3 "$ROOT/scripts/installer/release_assets.py" partial macos "$OUT_DIR"
