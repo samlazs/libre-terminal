@@ -69,6 +69,23 @@ rejected(lambda: assets.merge(parts, tmp / "bad"), "changed asset")
 exe.unlink()
 rejected(lambda: assets.merge(parts, tmp / "bad"), "missing asset")
 portable = bundle / "Libre-Terminal-Windows.zip"
+renamed = tmp / "Libre-Terminal-Windows (1).zip"
+shutil.copyfile(portable, renamed)
+assets.verify(renamed, before)
+assets.verify(bundle / "Libre-Terminal-Setup.exe", before)
+mac = (parts / "macos/SHA256SUMS-macos.txt").read_bytes()
+assets.verify(bundle / "Libre-Terminal-macOS.dmg", mac)
+rejected(lambda: assets.verify(renamed, mac), "missing own entry", "Windows.zip")
+rejected(lambda: assets.verify(renamed, before, complete=True), "incomplete combined manifest")
+rejected(lambda: assets.verify(renamed, a + a), "duplicate historical entry")
+rejected(lambda: assets.verify(renamed, b + a), "swapped historical lines")
+rejected(lambda: assets.verify(renamed, before.replace(b"\n", b"\r\n")), "historical CRLF")
+rejected(lambda: assets.verify(renamed, before[:-1]), "missing newline")
+rejected(lambda: assets.verify(renamed, before.upper()), "wrong case")
+rejected(lambda: assets.verify(renamed, before.replace(b"  ", b" ")), "wrong separator")
+rejected(lambda: assets.verify(renamed, raw.replace(b"Setup", b"setup")), "wrong asset name")
+rejected(lambda: assets.verify(renamed, b"".join(raw.splitlines(keepends=True)[1:])), "broken combined file")
+
 with zipfile.ZipFile(portable, "w") as archive:
     archive.writestr("libre-terminal-main/README.md", "source")
 rejected(lambda: assets.verify(portable, sums), "renamed source", "Source code")
@@ -76,12 +93,21 @@ rejected(lambda: assets.verify(tmp / "main.zip", sums), "source", "Libre-Termina
 sums.write_bytes(raw + raw.splitlines(keepends=True)[0])
 rejected(lambda: assets.verify(bundle / "Libre-Terminal-Setup.exe", sums), "duplicate final line")
 
-with mock.patch.object(assets.urllib.request, "urlopen", side_effect=[
+with mock.patch.object(assets.HTTPS, "open", side_effect=[
     io.BytesIO(b'{"tag_name":"v2.0.0"}'), io.BytesIO(raw)
 ]) as fetch:
     check(assets.release_sums("latest") == raw and fetch.call_count == 2, "one tag resolution and one checksum request")
     check(fetch.call_args.args[0].endswith("/download/v2.0.0/SHA256SUMS.txt"), "checksum pinned to resolved tag")
 
+with mock.patch.object(assets.HTTPS, "open", side_effect=[io.BytesIO(mac), io.BytesIO(before),
+                                                              io.BytesIO(b"x" * 4097), io.BytesIO(b"x" * 262145)]) as fetch:
+    check(assets.release_sums("v1.6.9-macos.1") == mac, "historical prerelease")
+    check(assets.release_sums("v1.9.0") == before, "historical two-line manifest")
+    rejected(lambda: assets.release_sums("v1.9.0"), "oversized checksum response", "too large")
+    rejected(lambda: assets.release_sums("latest"), "oversized metadata", "too large")
+    rejected(lambda: assets.release_sums("v\u0662.0.0"), "non-ASCII tag")
+    check(fetch.call_count == 4, "invalid tag rejected before network access")
+rejected(lambda: assets.HTTPSOnly().redirect_request(None, None, 302, "", {}, "http://example.invalid/"), "downgrade")
 workflow = (ROOT / ".github/workflows/installer.yml").read_text(encoding="utf8")
 check("merge-multiple" not in workflow and workflow.count("actions/download-artifact@v4") == 3,
       "only three named final artifacts are downloaded separately")

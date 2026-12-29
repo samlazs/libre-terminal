@@ -49,29 +49,44 @@ def require_entries(folder, expected, directories=False):
 
 
 def check_download(path):
-    if path.name not in NAMES:
+    name = re.sub(r" \([0-9]+\)(?=\.zip$)", "", path.name)
+    if name not in NAMES:
         if path.suffix.lower() == ".zip":
             raise ValueError(f"Choose {PORTABLE} from release assets. GitHub Source code (zip) is not the portable app.")
         raise ValueError(f"Unknown release asset: {path.name}")
     if not path.is_file() or path.stat().st_size == 0:
         raise ValueError(f"Missing or empty {path.name}")
-    if path.name == PORTABLE:
+    if name == PORTABLE:
         with zipfile.ZipFile(path) as archive:
             if not all("Libre-Terminal/" + name in archive.namelist() for name in PORTABLE_FILES):
                 raise ValueError(f"Missing portable files. Download {PORTABLE}, not GitHub Source code (zip).")
 
+    return name
 
-def verify(path, sums):
-    check_download(path)
-    data = sums.read_bytes() if isinstance(sums, Path) else sums
-    lines = data.splitlines(keepends=True)
-    if len(lines) != len(NAMES):
-        raise ValueError("Expected exactly four SHA256SUMS.txt lines")
-    for line, name in zip(lines, NAMES):
-        if not re.fullmatch(rb"[0-9a-f]{64}  " + re.escape(name.encode("ascii")) + rb"\n", line):
-            raise ValueError(f"Malformed or misplaced checksum for {name}")
-        if name == path.name and digest(path).encode("ascii") != line[:64]:
-            raise ValueError(f"SHA-256 mismatch for {name}")
+
+def entries(data, complete=False):
+    result = {}
+    for line in data.splitlines(keepends=True):
+        match = re.fullmatch(rb"([0-9a-f]{64})  ([\w.-]+)\n", line)
+        if not match:
+            raise ValueError("Malformed SHA256SUMS.txt line")
+        checksum, name = (v.decode("ascii") for v in match.groups())
+        if name not in NAMES or name in result:
+            raise ValueError(f"Duplicate or unknown checksum: {name}")
+        result[name] = checksum
+    # 1.x shipped Windows and Mac separately. Never accept a truncated new bundle.
+    if list(result) != NAMES and (complete or tuple(result) not in (GROUPS["windows"], GROUPS["macos"])):
+        raise ValueError("Incomplete or out-of-order SHA256SUMS.txt")
+    return result
+
+
+def verify(path, sums, *, complete=False):
+    name = check_download(path)
+    checksums = entries(sums.read_bytes() if isinstance(sums, Path) else sums, complete)
+    if name not in checksums:
+        raise ValueError(f"No checksum for {name} in this release")
+    if digest(path) != checksums[name]:
+        raise ValueError(f"SHA-256 mismatch for {name}")
 
 
 def partial(platform, folder):
@@ -103,7 +118,7 @@ def merge(parts, bundle):
     sums.write_bytes(manifest(files))
     require_entries(bundle, [*NAMES, SUMS])
     for name in NAMES:
-        verify(bundle / name, sums)
+        verify(bundle / name, sums, complete=True)
 
 
 def build_unix(folder):
@@ -135,16 +150,35 @@ def build_unix(folder):
     partial("unix", folder)
 
 
+class HTTPSOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://"):
+            raise ValueError("Release lookup refused a non-HTTPS redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+HTTPS = urllib.request.build_opener(HTTPSOnly())
+
+
+def fetch(url, limit):
+    with HTTPS.open(url, timeout=20) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Release response too large")
+    return data
+
+
 def release_sums(tag):
     if tag == "latest":
-        with urllib.request.urlopen(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=20) as response:
-            tag = json.load(response)["tag_name"]
-    if not re.fullmatch(r"v\d+(?:\.\d+){1,3}", tag):
+        data = fetch(f"https://api.github.com/repos/{REPO}/releases/latest", 256 * 1024)
+        tag = json.loads(data)["tag_name"]
+    if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+(?:\.[0-9]+){1,3}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]*)?", tag):
         raise ValueError("Expected an exact release tag like v2.0.0")
     url = f"https://github.com/{REPO}/releases/download/{tag}/{SUMS}"
     print(f"Checking against {url}")
-    with urllib.request.urlopen(url, timeout=20) as response:
-        return response.read(4096)
+    data = fetch(url, 4096)
+    entries(data, complete=not tag.startswith("v1."))
+    return data
 
 
 def main():
