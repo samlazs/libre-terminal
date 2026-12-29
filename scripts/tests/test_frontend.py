@@ -15,7 +15,8 @@ import tempfile
 import threading
 
 from _browser import CAPTURE, REPORT, find_browser
-from _common import REAL_LOCAL, ROOT, browser_server, check, done
+from _catalogs import catalog
+from _common import ROOT, browser_server, check, done
 
 
 browser = find_browser()
@@ -34,10 +35,14 @@ page = (STATIC / "index.html").read_text(encoding="utf-8").replace(
     "</body>", '<script src="/__capture.js"></script><script src="/__checks.js"></script><script src="/__report.js"></script>\n</body>')
 
 
+base = json.loads((ROOT / "scripts" / "dashboards" / "uid_baseline.json").read_text(encoding="utf-8"))
+layouts = {**base.get("earlier", {}), base["rev"]: base["dashboards"]}
+
+
 def uid_moves():
     """The built-in layouts of today and of every state still in use, for the real run of the page's card moves (null before the first start).
     A card's place today is looked up by what it shows, not by the table of moves."""
-    cat = REAL_LOCAL / "cache" / "catalog-v5.json"
+    cat = catalog("v5")
     if not cat.exists():
         return None
     import build_dashboards as bd
@@ -49,9 +54,8 @@ def uid_moves():
         out = bd.build()
     local_paths.DASHBOARDS_FILE.unlink(missing_ok=True)       # the page of this test starts without built dashboards
     now = mv.layout_sigs(out["dashboards"])
-    base = json.loads((ROOT / "scripts" / "dashboards" / "uid_baseline.json").read_text(encoding="utf-8"))
     revs, states = list(mv.MOVED_UIDS), []
-    for first, layout in {**base.get("earlier", {}), base["rev"]: base["dashboards"]}.items():
+    for first, layout in layouts.items():
         cards = {}
         for did, old in layout.items():
             for u, s in old.items():
@@ -119,7 +123,9 @@ n = int(mm.group(1))
 check(n >= 230, f"all browser checks ran ({n})")
 print("CASE page")
 if moves and moves["states"]:
-    expected = "migration ran " + ",".join(s["rev"] for s in moves["states"])
+    from dashboards import moved as mv
+    revs = list(mv.MOVED_UIDS)
+    expected = "migration ran " + ",".join(revs[revs.index(first) - 1] for first in layouts)
     check(notes and expected in notes.group(1).split(" | "), "all migration inputs executed")
     print("CASE migration")
 else:

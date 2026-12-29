@@ -1,6 +1,6 @@
 """P3-06: viewing never changes the saved layout, across every tab of every built-in dashboard, in headless Edge.
 
-Each build starts with a disposable local folder and a fresh browser profile. Data requests
+The builds use disposable local storage and a fresh browser profile. Data requests
 answer 503 immediately, so the check exercises layout and preferences offline.
 """
 
@@ -12,12 +12,13 @@ import sys
 import tempfile
 import threading
 
-from _common import REAL_LOCAL, ROOT, browser_server, check, done
+from _catalogs import catalog
+from _common import ROOT, browser_server, check, done
 from _browser import CAPTURE, REPORT, find_browser
 
-cat = {b: REAL_LOCAL / "cache" / f"catalog-{b}.json" for b in ("v5", "v4")}
+
 browser = find_browser()
-if not browser or not cat["v5"].exists():
+if not browser or not catalog("v5").exists():
     print("test_viewing: skipped: " + ("no Chromium browser" if not browser else "missing V5 catalog"))
     print("test_viewing: 0 checks passed")
     sys.exit(0)
@@ -50,7 +51,7 @@ NO_DATA = {"error": {"kind": "unavailable", "message": "No data in this check.",
 class Handler(server.Handler):
     def _list_view(self, name):
         self._body(65536)
-        return self._json(503, NO_DATA)  # list cards also stay offline when viewing a copy of local state
+        return self._json(503, NO_DATA)  # list cards also stay offline when exercising preferences
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -102,10 +103,11 @@ def view(case):
 
 
 for backend, case in (("v5", "first-launch"), ("v4", "legacy")):
-    if not cat[backend].exists():
+    path = catalog(backend)
+    if not path.exists():
         print(f"test_viewing: {case} skipped (missing {backend.upper()} catalog)")
         continue
-    defs[backend] = json.loads(cat[backend].read_text(encoding="utf-8"))
+    defs[backend] = json.loads(path.read_text(encoding="utf-8"))
     check(defs[backend], f"{case}: nonempty {backend} catalog")
     backends.append({"id": backend, "name": backend.upper(), "url": "/__" + backend})
     bd.load = lambda: dict(defs, v4=defs.get("v4", {}))

@@ -2,15 +2,16 @@
 
 Saved per-card preferences are keyed by card id ("{tab}-{n}"); a release that moves or drops a card without saying so
 would hand them to whatever card now has that id. The current layout is replayed offline from the recorded V5 catalog
-(local/cache/catalog-v5.json, every key treated as set) and compared to scripts/dashboards/uid_baseline.json; before the
-first start there is no catalog and that part is skipped. The proposal logic is checked on hand-made layouts.
+(local/cache/catalog-v5.json, every key treated as set) and compared to scripts/dashboards/uid_baseline.json; on a clean
+checkout and in strict runs use the public layout fixture. The proposal logic is checked on hand-made layouts.
 """
 
 import contextlib
 import io
 import json
 
-from _common import REAL_LOCAL, ROOT, check, done
+from _catalogs import catalog
+from _common import ROOT, check, done
 
 import build_dashboards as bd
 import xwidgets
@@ -73,9 +74,9 @@ check(mv.problems({"d:a": lay(t1=["A"])}, {"d:a": lay(t1=["A"])}, {"d:z": {"t1-0
 check(not mv.problems({"d:a": lay(t1=["A", "B"])}, {"d:a": lay(t1=["B", "A"])}, {"d:a": {"t1-0": "t1-1", "t1-1": "t1-0"}}), "problems: a swap is fine")
 
 # ---- the real layout against the last release
-cat = REAL_LOCAL / "cache" / "catalog-v5.json"
+cat = catalog("v5")
 if not cat.exists():
-    print("test_uid_moves: layout replay skipped (no recorded V5 catalog yet: start the terminal once)")
+    print("test_uid_moves: layout replay skipped (missing V5 layout fixture)")
 else:
     defs = {"x": xwidgets.widgets(), "v5": json.loads(cat.read_text(encoding="utf-8")), "v4": {}}
     bd.load = lambda: defs
@@ -86,7 +87,7 @@ else:
     for d in out["dashboards"]:
         check(d.get("moved", []) == mv.moved_for(d["id"]), f"{d['id']}: moved entries as in MOVED_UIDS")
         check("moved" not in d or d["id"].startswith("d:"), f"{d['id']}: moved only on built-in dashboards")
-    cat4 = REAL_LOCAL / "cache" / "catalog-v4.json"
+    cat4 = catalog("v4")
     if cat4.exists():                                   # with the legacy backend, ids differ from the map: nothing is remapped
         defs4 = dict(defs, v4=json.loads(cat4.read_text(encoding="utf-8")))
         bd.load = lambda: defs4
