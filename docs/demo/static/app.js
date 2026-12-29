@@ -2540,6 +2540,7 @@
         .then(function (ok) { if (ok) download("-private.json", T.privateBackup()); });
     } });
     items.push({ label: "Restore private backup (JSON)…", onClick: function () { importLayouts(true); } });
+    if (writer.version()) items.push({ label: T.stateWords.snapshots, onClick: restoreLayout });
     // a narrow bar leaves out Restart and Stop: they are here then (the demo page has neither)
     if ($("btn-stop") && !$("btn-stop").offsetParent) {
       items.push("sep");
@@ -2789,6 +2790,37 @@
     return { state: st, lines: lines, clashes: clashes };
   }
   T.importPlan = importPlan;
+  function recoverMissing(tag) {
+    var w = T.stateWords;
+    ["recover", "fresh"].forEach(function (kind) {
+      $("save-status").appendChild(el("button", { class: "btn", type: "button", onclick: async function () {
+        if (!await confirmBox(w[kind] + "? " + w.kept, w[kind])) return;
+        var op = T.newStateId();
+        try {
+          var r = await T.request("/api/state", { method: "PUT", body: "{}", headers: {
+            "Content-Type": "application/json", "X-State-Action": kind, "X-State-Op": op, "X-State-Base": tag } });
+          var answer = await r.json();
+          if (r.ok && answer.ok && answer.op === op) { window.location.reload(); return; }
+          T.toast(answer.detail || w.failed, true);
+        } catch (e) { T.toast(w.failed, true); }
+      } }, w[kind]));
+    });
+  }
+  async function restoreLayout() {
+    var w = T.stateWords, url = "/api/state/snapshots";
+    try {
+      var docs = await T.requestJSON(url);
+      if (!docs.length) { T.toast(w.none); return; }
+      var list = el("select", { class: "btn" }, docs.map(function (d) {
+        return el("option", { value: d.id }, d.created + " ? " + d.kind + " ? " + d.rev);
+      }));
+      var id = await dialog(w.snapshots, list, w.preview, false, function () { return list.value; });
+      if (!id) return;
+      var data = T.validateLayoutImport(JSON.stringify(await T.requestJSON(url + "/" + id)));
+      if (!data.ok) throw Error();
+      await commitImport(data.data, "layout");
+    } catch (e) { T.toast(w.unmatched, true); }
+  }
   async function commitImport(data, kind) {
     var w = T.stateWords;
     if (!await writer.flush() || writer.pending()) { T.toast(w.finish, true); return; }
@@ -2796,13 +2828,23 @@
     var tag = writer.version(), st = writer.accepted(), plan, incoming;
     try {
       incoming = kind === "private" ? data : migrateCandidate(data);
+      if (kind === "layout") {
+        var original = st;
+        st = cloneVal(st);
+        LAYOUT_KEYS.forEach(function (k) { if (k !== "ui") delete st[k]; });
+        st.dashboards = {};
+        delete st.ui.collapsed; delete st.ui.pngAttribution;
+      }
       plan = importPlan(st, incoming, false);
+      if (original) Object.keys(original.dashboards).forEach(function (k) {
+        if (!incoming.dashboards[k]) plan.lines.push(T.stateWords.remove + (original.dashboards[k].name || k));
+      });
     } catch (e) { T.toast(w.unmatched, true); return; }
     var box = el("div", { style: { maxHeight: "50vh", overflow: "auto", overflowWrap: "anywhere" } });
     plan.lines.forEach(function (s) { box.appendChild(el("div", null, s)); });
     var both = el("input", { type: "checkbox", checked: true });
     if (plan.clashes) box.appendChild(el("label", null, [both, w.both]));
-    var action = kind === "private" ? w.private : w.layout;
+    var action = kind === "layout" ? w.restore : kind === "private" ? w.private : w.layout;
     if (!await dialog(action, box, w.apply, true, function () { return true; })) return;
     if (plan.clashes && both.checked) plan = importPlan(st, incoming, true);
     var block = T.modal(el("div", { class: "modal" }, w.saving), function () {});
@@ -3602,13 +3644,12 @@
           || S.cur.groups.filter(function (x) { return x.paramName === "symbol"; })[0];
         if (sym && g && g.value !== sym) setGroup(g, sym, event.source);
       });
-      if (!sr.ok) stateUnusable(st && st.detail);                                  // 503: unreadable, nothing restored
+      if (!sr.ok) { stateUnusable(st && st.detail); if (st.missing) recoverMissing(sr.headers.get("X-State-Base")); }                                  // 503: unreadable, nothing restored
       else if (plainObj(st)) S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
       T.migratePrivateState(S.state);
       if (sr.ok && plainObj(st)) {
         var baseToken = sr.headers.get("X-State-Base");
         if (baseToken) LAST_KEY += "." + baseToken.split(".")[0];
-        writer.start(S.state, baseToken);
       }
       var restored = sr.headers.get("X-State-Notice");
       if (restored) { try { notice(decodeURIComponent(restored)); } catch (e) { /* malformed header */ } }
@@ -3623,7 +3664,11 @@
       S.titles = gen.titles || {};
       T.titleOf = function (wid) { return S.titles[wid] || null; };     // plain-language card names (build_dashboards TITLES)
       S.sections = (gen.sections || []).concat([{ id: "sources", name: "By data source" }]);
-      if (S.dashboardsShown === "built") migrate();
+      if (!S.stateBroken) {
+        S.state = cloneVal(S.state);
+        writer.start(S.state, baseToken);
+        if (S.dashboardsShown === "built") migrate();
+      }
     } catch (e) {
       $("banner").classList.remove("hidden");
       $("banner").textContent = "The terminal UI server is not reachable. Restart it with Start.cmd (or start.sh).";

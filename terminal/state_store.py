@@ -48,7 +48,13 @@ def locked(directory, mutex):
 
 
 def token(scope, path):
-    return scope + "." + (hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else "empty")
+    if not path.exists():
+        return scope + ".empty"
+    raw = path.read_bytes()
+    epoch = json.loads(raw).get("_generation")
+    if epoch:
+        scope += "-" + hashlib.sha256(str(epoch).encode()).hexdigest()[:16]
+    return scope + "." + hashlib.sha256(raw).hexdigest()
 
 
 def replace(tmp, path, durable):
@@ -84,6 +90,7 @@ def remember(path, write):
 def missing(path):
     return not path.exists() and ((path.parent.parent / ".state-initialized").exists()
                                   or any(path.parent.glob("state.????????.bak.json")))
+
 
 # Recovery never copies credentials, unrecognized files, or application caches.
 LIVE_FILES = ("state.json", "chart-drawings.json", "update-prefs.json")

@@ -2,6 +2,9 @@
 (function (T) {
   "use strict";
   var words = T.stateWords = {
+    recover: "Restore the latest good copy", fresh: "Start fresh", kept: "Existing copies will be kept.",
+    snapshots: "Restore a saved layout", none: "No saved copies yet.", preview: "Preview", remove: "Remove ",
+    restore: "Replace this layout? Lists, reviews and privacy settings stay here. Some pins may lose their cards.",
     waiting: "Not saved. Reopen when dashboards are ready.",
     saving: "Saving", saved: "Saved", retry: "Not saved, retrying", failed: "Not saved", again: "Retry",
     changed: "Changed in another window: ", review: ". Use your edits here? Cancel keeps the saved version.",
@@ -100,7 +103,7 @@
     function scope(tag) { return (tag || "").split(".")[0]; }
     function unpack(st) {
       var x = Object.assign({ v: 4, dashboards: {}, last: null }, st);
-      delete x._op;
+      Object.keys(x).forEach(function (k) { if (k[0] === "_" && k !== "_rev") delete x[k]; });
       T.migratePrivateState(x);
       x.ui = x.ui || {}; x.ui.collapsed = x.ui.collapsed || {};
       return x;
@@ -186,7 +189,7 @@
       return active;
     }
     async function refresh() {
-      if (!base || !token || S.stateBroken || paused || special || active) return;
+      if (S.dashboardsShown !== "built" || !base || !token || S.stateBroken || paused || special || active) return;
       if (dirty) { flush(); return; }
       var expected = token;
       try {

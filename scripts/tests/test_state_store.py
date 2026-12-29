@@ -1,6 +1,8 @@
 """Real HTTP, only an isolated root. Keep tagged compatibility and fault checks here."""
 import http.client
 import json
+import os
+import sys
 import threading
 from unittest.mock import patch
 
@@ -51,6 +53,82 @@ with patch.object(server, "atomic_write", side_effect=OSError(28, "full")):
 check(request()[1]["groups"] == draft["groups"], "repair remains possible")
 file.unlink()
 check(request()[0] == 503 and request(second, token)[0] == 503 and not file.exists(), "missing state blocks defaults")
+
+missing = request()
+check(missing[1]["missing"] and missing[2], "missing file offers a scoped recovery")
+code, reply, restored = request({}, missing[2], "restore", "recover")
+check(code == 200 and request()[1]["groups"] == draft["groups"], "latest good copy recovered")
+check(request({}, missing[2], "erase", "fresh")[0] == 409, "stale fresh start cannot clear recovered work")
+file.unlink()
+daily = list(server._backups())
+check(request({}, request()[2], "new", "fresh")[0] == 200 and not request()[1].get("groups")
+      and daily == server._backups(), "fresh start keeps recovery sources")
+
+for name in ("chart-drawings.json", "update-prefs.json", "api_keys.env"):
+    (file.parent / name).write_text("{}", encoding="utf-8")
+old = {**draft, "_rev": 11, "private": {"v": 1, "notes": {"ONE": "prior"}}}
+file.write_text(json.dumps(old), encoding="utf-8")
+key = server.snapshot_before_update()
+old_bytes = file.read_bytes()
+new = {**old, "groups": {"two": {"Symbol": "B"}}, "private": {"v": 1, "notes": {"ONE": "newer"}}}
+check(request(new, request()[2], "next")[0] == 200, "first bound save of old state")
+latest = request()
+prior, newer = server.rollback_19(key, latest[2])
+check((prior / "state/state.json").read_bytes() == old_bytes
+      and (newer / "state/state.json").read_bytes() == file.read_bytes()
+      and all((folder / "state" / name).exists() for folder in (prior, newer)
+              for name in ("chart-drawings.json", "update-prefs.json"))
+      and not (prior / "state/api_keys.env").exists(), "rollback keeps matching data and newer work apart, excludes keys")
+if "--tagged" in sys.argv:
+    # CI can be shallow. Run this additional rehearsal in a checkout with release tags.
+    import subprocess
+    import zipfile
+
+    tag = file.parent.parent / "tag"
+    archive = tag.with_suffix(".zip")
+    subprocess.run(["git", "archive", "-o", str(archive), "v1.9.0", "terminal", "scripts"], check=True)
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(tag)
+    reader = """import sys,json,os
+sys.path[:0] = ["terminal", "scripts"]
+import server
+obj, notice = server.load_state()
+assert obj == json.loads(sys.stdin.read()) and not notice
+assert server.validate_state(obj, stored=True) is None
+assert server.STATE_FILE.parent.parent.resolve() == server.Path(os.environ["TERMINAL_LOCAL_DIR"]).resolve()
+"""
+    for root in (prior, newer, file.parent.parent):
+        raw = (root / "state/state.json").read_bytes()
+        subprocess.run([sys.executable, "-B", "-c", reader], cwd=tag, input=raw, check=True,
+                       env=dict(os.environ, TERMINAL_LOCAL_DIR=str(root.resolve())))
+        check(raw == (root / "state/state.json").read_bytes(), "tagged reader retains every field")
+    print("Tagged 1.9 opened live, rollback and newer trees")
+listing = request(path="/api/state/snapshots")[1]
+check(any(item["id"] == key for item in listing), "snapshot is listed")
+layout = request(path="/api/state/snapshots/" + key)[1]
+check("private" not in layout and layout["groups"] == old["groups"], "preview is layout only")
+proposal = {**layout, "private": new["private"], "_rev": latest[1]["_rev"]}
+before = file.read_bytes()
+real = server.atomic_write
+
+
+def interrupt(path, *args, **kw):
+    if path == file:
+        raise OSError(28, "full")
+    real(path, *args, **kw)
+
+
+with patch.object(server, "atomic_write", interrupt):
+    check(request(proposal, latest[2], "apply", "layout")[0] == 503 and file.read_bytes() == before,
+          "interrupted restore retains old live bytes")
+check(request(proposal, latest[2], "apply", "layout")[0] == 200, "layout restore")
+for _ in range(2):
+    reopened = request()[1]
+    check(reopened["_rev"] == 13 and reopened["private"] == new["private"] and reopened["groups"] == old["groups"],
+          "reopen only sees restored layout with latest private work")
+check(request(proposal, latest[2], "again", "layout")[0] == 409, "stale restore cannot replay")
+(prior / "state/chart-drawings.json").write_bytes(b"damaged")
+check(request(path="/api/state/snapshots/" + key)[0] == 404, "corrupt snapshot cannot be used")
 
 srv.shutdown()
 srv.server_close()

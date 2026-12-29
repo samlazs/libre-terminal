@@ -203,6 +203,8 @@ def load_state():
         state_store.preserve(aside, damaged)
         if aside.read_bytes() != damaged:
             raise OSError("damaged copy mismatch")
+        if "_op" in good:
+            good.update(_generation=str(time.time_ns()), _rev=max(good["_rev"] + 1, time.time_ns() // 1_000_000))
         atomic_write(STATE_FILE, json.dumps(good), durable=True)
         log(f"invalid state.json kept aside as {aside.name}, restored from {bak.name}")
         return good, (f"Your saved layout file {problem}. It was kept as local/state/{aside.name} and the copy from "
@@ -372,8 +374,91 @@ PLOTLY_JS = _plotly_js()
 
 ABORTS = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)
 
+def snapshot_before_update():
+    """S13 calls with all writers stopped, before replacing any program files."""
+    with state_store.locked(STATE_DIR, _state_lock) as scope:
+        obj = _read_current()
+        return state_store.snapshot_before_update(STATE_DIR, scope, obj, atomic_write)
+
+
+def _read_current():
+    if state_store.missing(STATE_FILE):
+        raise StateUnreadable("Saved work is missing.")
+    if not STATE_FILE.exists():
+        return {}
+    old, problem = _parse_state(STATE_FILE)
+    if old is None:
+        raise StateUnreadable("Saved work could not be verified.")
+    return old
+
+
+def rollback_19(key, expected):
+    """Verify both data trees. S13 copies the first into a separate stopped root."""
+    with state_store.locked(STATE_DIR, _state_lock) as scope:
+        doc = state_store.verified(STATE_DIR, scope, key)
+        if doc["kind"] != "update" or expected != state_store.token(scope, STATE_FILE):
+            raise ValueError("Wrong update or saved revision")
+        old_root = state_store.recovery(STATE_DIR) / key
+        if "state.json" in doc["files"]:
+            prior, problem = _parse_state(old_root / "state" / "state.json")
+            if problem or tuple(map(int, prior.get("uidrev", "0").split("."))) > (1, 9, 2):
+                raise ValueError("Incompatible saved version")
+        current = state_store.snapshot_before_update(STATE_DIR, scope, _read_current(), atomic_write, kind="newer")
+        state_store.verified(STATE_DIR, scope, key)
+        return old_root, state_store.recovery(STATE_DIR) / current
+
+
+def _good_copies(scope):
+    for doc in state_store.snapshots(STATE_DIR, scope):
+        if "state.json" in doc["files"]:
+            yield state_store.recovery(STATE_DIR) / doc["id"] / "state" / "state.json"
+    yield from _backups()
+
+
+def repair_state(scope, action, expected, op):
+    if not state_store.missing(STATE_FILE) or expected != state_store.token(scope, STATE_FILE):
+        return 409, {"detail": "Reload before recovery."}, None
+    candidates = (_parse_state(path)[0] for path in _good_copies(scope))
+    best = max((obj for obj in candidates if obj is not None), key=lambda obj: obj.get("_rev", 0), default=None)
+    if action == "recover" and best is None:
+        return 404, {"detail": "No readable copy was found."}, None
+    restored = dict(best) if action == "recover" else {"v": 4, "dashboards": {}}
+    restored.update(_rev=max(time.time_ns() // 1_000_000, (best or {}).get("_rev", 0) + 1), _op=op, _generation=op)
+    raw = json.dumps(restored, ensure_ascii=False, allow_nan=False)
+    state_store.remember(STATE_FILE, atomic_write)
+    atomic_write(STATE_FILE, raw, durable=True)
+    if STATE_FILE.read_bytes() != raw.encode():
+        raise OSError("Recovery could not be verified")
+    return 200, {"ok": True, "op": op, "rev": restored["_rev"]}, state_store.token(scope, STATE_FILE)
+
+
+def _snapshot_list(key):
+    with state_store.locked(STATE_DIR, _state_lock) as scope:
+        if not key:
+            return [{"id": doc["id"], "created": doc["created"], "rev": doc["rev"], "kind": doc["kind"]}
+                    for doc in state_store.snapshots(STATE_DIR, scope) if "state.json" in doc["files"]]
+        doc = state_store.verified(STATE_DIR, scope, key)
+        path = state_store.recovery(STATE_DIR) / key / "state" / "state.json"
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != doc["files"]["state.json"]:
+            raise ValueError("Snapshot changed")
+        obj = json.loads(raw)
+        if validate_state(obj, stored=True):
+            raise ValueError("Invalid layout")
+        layout = {k: obj[k] for k in (*LAYOUT_SHAPE, "uidrev") if k in obj}
+        if "ui" in layout:
+            layout["ui"] = {k: v for k, v in layout["ui"].items() if k in ("collapsed", "pngAttribution")}
+        return layout
+
+
 def _save_state(obj, headers):
     with state_store.locked(STATE_DIR, _state_lock) as scope:
+        action = headers.get("X-State-Action", "save")
+        if action in ("recover", "fresh"):
+            op = headers.get("X-State-Op", "")
+            if not re.fullmatch("[a-zA-Z0-9-]{1,64}", op):
+                raise ValueError("Invalid recovery operation")
+            return repair_state(scope, action, headers.get("X-State-Base"), op)
         old = {}
         if state_store.missing(STATE_FILE):
             raise StateUnreadable("Your saved file is missing. Choose a recovery option.")
@@ -392,7 +477,6 @@ def _save_state(obj, headers):
             return 400, {"detail": "Invalid save identifier."}, base
         previous, incoming = migrate_state(old), migrate_state(obj)
         result = {**previous, **incoming, "private": {**previous["private"], **incoming["private"]}, "_rev": rev + 1}
-        action = headers.get("X-State-Action", "save")
         if action not in ("save", "import", "private", "layout", "delete", "undo"):
             return 400, {"detail": "Unknown save action."}, base
         if action in ("import", "layout"):
@@ -401,6 +485,8 @@ def _save_state(obj, headers):
                     any(incoming.get("ui", {}).get(k) != prior_ui.get(k) for k in ("addr", "history"))):
                 return 400, {"detail": "Layout contains private changes."}, base
             result["private"] = previous["private"]
+            result["ui"] = {**prior_ui, **{k: v for k, v in incoming.get("ui", {}).items()
+                                          if k in ("collapsed", "pngAttribution")}}
             result["last"] = old.get("last")
             if action == "layout":
                 for key in LAYOUT_SHAPE:
@@ -410,11 +496,14 @@ def _save_state(obj, headers):
             result = {**previous, "private": incoming["private"], "_rev": rev + 1}
         if expected:
             result["_op"] = op
+            result["_savedRev"] = rev + 1
         if validate_state(result, stored=True):
             return 400, {"detail": "Invalid combined state."}, base
         text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         if len(text.encode()) > MAX_STATE_BYTES:
             return 413, {"detail": "Combined saved work exceeds 5 MB."}, base
+        if expected and old and (old.get("_savedRev") != rev or old.get("uidrev") != result.get("uidrev")):
+            state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write)
         if action != "save":
             state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, kind=action)
         if STATE_FILE.exists():
@@ -1044,6 +1133,13 @@ class Handler(BaseHTTPRequestHandler):
             params = {k: v[-1] for k, v in query.items()}
             name = path[3:].strip("/")
             return self._admit_view(name, params)
+        if path == "/api/state/snapshots" or path.startswith("/api/state/snapshots/"):
+            if not self._same_origin():
+                return self._json(403, {"detail": "cross-origin request refused"})
+            try:
+                return self._json(200, _snapshot_list(path.partition("/snapshots/")[2]))
+            except (OSError, ValueError, KeyError, TypeError):
+                return self._json(404, {"detail": "Snapshot unavailable."})
         if path == "/api/state":
             if not self._same_origin():
                 return self._json(403, {"detail": "cross-origin request refused"})
@@ -1055,7 +1151,8 @@ class Handler(BaseHTTPRequestHandler):
                     base = state_store.token(scope, STATE_FILE)
             except StateUnreadable as e:
                 return self._json(503, {"detail": str(e), "state_unreadable": True,
-                                        "missing": state_store.missing(STATE_FILE)})
+                                        "missing": state_store.missing(STATE_FILE)},
+                                  headers={"X-State-Base": scope + ".empty"})
             except OSError:
                 return self._json(503, {"detail": "Saved work is busy or unavailable.", "state_unreadable": True})
             raw = self._dumps_strict(obj)
@@ -1255,7 +1352,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"detail": "Invalid saved data."})
         except OSError as e:
             return self._json(503, {"detail": f"Not saved: {e.strerror or e}."})
-        return self._json(code, answer, headers={"X-State-Base": base})
+        return self._json(code, answer, headers={"X-State-Base": base} if base else None)
 
 
 PRUNE_INTERVAL_S = 24 * 3600
