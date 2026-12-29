@@ -1,5 +1,7 @@
 """Regression tests for strict proof of execution."""
-from _common import check, done
+import re
+
+from _common import ROOT, check, done
 from run_all import audit, strict_plan
 
 proof = "test_demo: 12 checks passed\nCASE static\nCASE desktop\nCASE mobile\n"
@@ -21,4 +23,23 @@ for platform in ("win32", "darwin", "linux"):
     check(not core.keys() & browser.keys(), "disjoint groups")
     check("test_legend_change" in browser and "test_uid_moves" in core, "legend and migration assigned")
     check(set(core) | set(browser) == set(strict_plan(platform, "all")), "complete assignment")
+
+workflows = ROOT / ".github" / "workflows"
+ci = (workflows / "ci.yml").read_text(encoding="utf8")
+check("contents: read" in ci and "secrets." not in ci and ": write" not in ci, "CI requires no secrets or write permissions")
+check(all("--strict " + group in ci for group in ("core", "browser")), "both strict groups run in CI")
+triage = (workflows / "triage.yml").read_text(encoding="utf8")
+check(re.findall(r"uses: (.+)", triage) == ["actions/github-script@v7"] * 2 and "run:" not in triage,
+      "triage runs only github-script")
+check(triage.count("types: [opened]") == 2 and "push:" not in triage, "triage only on newly opened items")
+check("permissions: {}" in triage and "contents:" not in triage and triage.count(": write") == 2,
+      "each event gets one write permission")
+for event in ("issue", "pull_request"):
+    check(all(f"github.event.{event}.number != {n}" in triage for n in (20, 22)), "excluded issues and pull requests")
+for script in triage.split("script: |")[1:]:
+    script = script.split("\n  pull-request:")[0]
+    check("$" + "{{" not in script and "require(" not in script and "eval(" not in script, "no execution of input")
+    check(script.index('const THANK_YOU = "";') < script.index("if (!THANK_YOU) return;") < script.index("issues.createComment"),
+          "unapproved thank-you is disabled")
+    check("<!-- lt-welcome-v1 -->" in script and "issues.listComments" in script, "welcome marker checked")
 done("test_execution")

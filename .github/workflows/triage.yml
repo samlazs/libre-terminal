@@ -1,0 +1,86 @@
+name: Triage new contributions
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+
+permissions: {}
+
+concurrency:
+  group: triage-${{ github.event.issue.number || github.event.pull_request.number }}
+
+jobs:
+  issue:
+    if: github.event_name == 'issues' && github.event.issue.number != 20 && github.event.issue.number != 22
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const item = { ...context.repo, issue_number: issue.number };
+            // Accept exact single-choice form answers only. Never echo the report.
+            const fields = new Map([
+              ["Operating system", new Map([["Windows", "windows"], ["Windows 10", "windows"], ["Windows 11", "windows"],
+                ["macOS", "macos"], ["Linux", "linux"]])],
+              ["Report type", new Map([["Bug", "bug"], ["Wrong number", "bug"], ["Feature request", "enhancement"]])],
+              ["Which step", new Map([["Install", "installer"], ["Update", "installer"]])]
+            ]);
+            const labels = new Set();
+            const sections = (issue.body || "").replace(/\r\n/g, "\n").split(/^### /m).slice(1);
+            for (const section of sections) {
+              const [heading, ...lines] = section.split("\n");
+              const label = fields.get(heading.trim())?.get(lines.join("\n").trim());
+              if (label) labels.add(label);
+            }
+            const { issues } = github.rest;
+            const known = await github.paginate(issues.listLabelsForRepo, { ...context.repo, per_page: 100 });
+            const existing = known.filter(l => labels.has(l.name.toLowerCase())).map(l => l.name);
+            if (existing.length) await issues.addLabels({ ...item, labels: existing });
+
+            const THANK_YOU = "";
+            if (!THANK_YOU) return;
+            const marker = "<!-- lt-welcome-v1 -->";
+            const replies = await github.paginate(issues.listComments, { ...item, per_page: 100 });
+            if (!replies.some(r => r.user?.login === "github-actions[bot]" && r.body?.includes(marker))) {
+              await issues.createComment({ ...item, body: marker + "\n" + THANK_YOU });
+            }
+
+  pull-request:
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.number != 20 && github.event.pull_request.number != 22
+    runs-on: ubuntu-24.04
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const number = context.payload.pull_request.number;
+            const item = { ...context.repo, issue_number: number };
+            const { issues, pulls } = github.rest;
+            const files = await github.paginate(pulls.listFiles, { ...context.repo, pull_number: number, per_page: 100 });
+            const rules = [
+              [/^(?:docs\/|README\.md$|CONTRIBUTING\.md$|SECURITY\.md$)/, "documentation"],
+              [/^(?:scripts\/install|(?:Install|Start|Stop)\.cmd$|(?:install|start|stop)\.sh$)/, "installer"],
+              [/^scripts\/tests\//, "tests"],
+              [/^terminal\/static\//, "frontend"],
+              [/^\.github\/workflows\//, "ci"]
+            ];
+            const labels = new Set();
+            for (const { filename } of files) {
+              for (const [path, label] of rules) if (path.test(filename)) labels.add(label);
+            }
+            const known = await github.paginate(issues.listLabelsForRepo, { ...context.repo, per_page: 100 });
+            const existing = known.filter(l => labels.has(l.name.toLowerCase())).map(l => l.name);
+            if (existing.length) await issues.addLabels({ ...item, labels: existing });
+
+            const THANK_YOU = "";
+            if (!THANK_YOU) return;
+            const marker = "<!-- lt-welcome-v1 -->";
+            const replies = await github.paginate(issues.listComments, { ...item, per_page: 100 });
+            if (!replies.some(r => r.user?.login === "github-actions[bot]" && r.body?.includes(marker))) {
+              await issues.createComment({ ...item, body: marker + "\n" + THANK_YOU });
+            }
