@@ -17,6 +17,7 @@ for fault, output in [
 check(audit(expected, proof, 1), "an unsuccessful child fails even with complete output")
 for platform in ("win32", "darwin", "linux"):
     core, browser = (strict_plan(platform, group) for group in ("core", "browser"))
+    check(("test_installer" in core) == (platform == "win32"), "Windows installer assignment")
     check(not core.keys() & browser.keys(), "disjoint groups")
     check("test_legend_change" in browser and "test_uid_moves" in core, "legend and migration assigned")
     check(set(core) | set(browser) == set(strict_plan(platform, "all")), "complete assignment")

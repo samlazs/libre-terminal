@@ -69,6 +69,8 @@ def strict_plan(platform, group):
     core["test_uid_moves"] = ("layout", "legacy")
     if len(core) != len(CORE) or core.keys() & BROWSER.keys():
         raise ValueError("duplicate or missing suite assignment")
+    if platform != "win32":
+        del core["test_installer"]  # native Windows registry and path semantics
     return {"core": core, "browser": BROWSER, "all": core | BROWSER}[group]
 
 
@@ -141,7 +143,7 @@ def main(argv=None):
             ap.error("strict groups require assertions and cannot be filtered, live or fail-fast")
         plan = strict_plan(sys.platform, a.strict)
         inventory = {p.stem for p in all_tests} - {"test_lifecycle"}
-        declared = strict_plan(sys.platform, "all")
+        declared = strict_plan("win32", "all")  # superset of all platforms
         if inventory != declared.keys():
             print("FAILED missing suites", sorted(declared.keys() - inventory), "unknown suites", sorted(inventory - declared.keys()))
             return 1
