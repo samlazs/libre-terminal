@@ -2,13 +2,11 @@
 statements in the same order, no page is asked for twice, a source that fails or goes silent costs one wait and never blanks another. Offline, synthetic filings."""
 
 import contextvars
-import tempfile
 import threading
 import time
-from pathlib import Path
 from unittest.mock import patch
 
-from _common import check, done
+from _common import check, done, make_tmp_dir
 
 import composite as C
 from composite.core import contract
@@ -16,7 +14,7 @@ from composite.equity import filed_lines as L
 from composite.equity import filing_pages as P
 from composite.equity import ratios as R
 
-C.CACHE_DIR = Path(tempfile.mkdtemp(prefix="ltpages-"))
+C.CACHE_DIR = make_tmp_dir("pages-")
 
 
 def err(text, kind, **kw):
@@ -149,7 +147,7 @@ def reading(with_ahead):
     C.reset_runtime_caches()
     served.clear()
     most[0] = 0
-    C.CACHE_DIR = Path(tempfile.mkdtemp(prefix="ltpages-"))
+    C.CACHE_DIR = make_tmp_dir("pages-")
     filed, ahead = L.Filed(GOT), P.Ahead()
     token = P.AHEAD.set(ahead if with_ahead else None)
     began = time.monotonic()
@@ -185,7 +183,7 @@ def broken(url):
 
 P.clear()
 C.reset_runtime_caches()
-C.CACHE_DIR = Path(tempfile.mkdtemp(prefix="ltpages-"))
+C.CACHE_DIR = make_tmp_dir("pages-")
 with patch.object(L, "_paced", broken):
     notes, filed, help_ = [], L.Filed(GOT), P.Ahead()
     token = C._PARTIAL_NOTES.set(notes)

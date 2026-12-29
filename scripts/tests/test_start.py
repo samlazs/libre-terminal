@@ -11,7 +11,6 @@ import os
 import re
 import socket
 import sys
-import tempfile
 import threading
 import time
 import types
@@ -19,7 +18,7 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-from _common import ROOT, check, done
+from _common import ROOT, check, done, make_tmp_dir
 
 sys.path[:0] = [str(ROOT / "scripts")]
 import launcher  # noqa: E402
@@ -31,7 +30,7 @@ import start_state  # noqa: E402
 from composite.core import http as http_core  # noqa: E402
 from version import VERSION  # noqa: E402
 
-TMP = Path(tempfile.mkdtemp(prefix="ltstart-"))
+TMP = make_tmp_dir("start-")
 local_paths.ensure()
 RUN = local_paths.RUN_DIR
 check(str(RUN) == str(launcher.RUN), "one run folder")
