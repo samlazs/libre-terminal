@@ -145,6 +145,7 @@ try:
     c._recessions = lambda: (_ for _ in ()).throw(c.CompositeError("FRED down"))
     lay = {}
     check(c.add_recession_shading(lay, "2020-01-01", "2026-01-01") == [] and "unavailable" in lay["annotations"][0]["text"], "no recession data: said on the chart")
+    check(lay["annotations"][0]["name"] == "caption", "and as a caption: the page prints it under the plot")
 finally:
     c._recessions = saved
 saved = c._ohlc

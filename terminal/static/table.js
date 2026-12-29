@@ -1326,7 +1326,7 @@
     var cx = document.createElement("canvas").getContext("2d");
     if (cx) cx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
     var wide = function (s) { return cx ? cx.measureText(s).width : s.length * 6; }, out = [], line = "";
-    String(text).split(/\s+/).forEach(function (word) {
+    String(text).trim().split(/\s+/).forEach(function (word) {
       var next = line ? line + " " + word : word;
       if (line && wide(next) > w) { out.push(line); line = word; } else line = next;
     });

@@ -6155,6 +6155,185 @@ window.__fcPromise = (async function (T) {
     }
   })();
 
+  // ---- what is shown is readable and true: captions, late columns, trades, "latest", codes in words, policy rates, cut figures, dialogs
+  await (async function () {
+    var stage = document.createElement("div"), tick = function (ms) { return new Promise(function (r) { setTimeout(r, ms || 30); }); };
+    stage.style.cssText = "position:fixed;left:0;top:0;width:700px;height:420px;display:flex;flex-direction:column;background:#1a1a19;z-index:1";
+    document.body.appendChild(stage);
+    var all = function (sel, host) { return [].slice.call((host || stage).querySelectorAll(sel)); };
+    var clear = function () { stage.textContent = ""; };
+    var key = function (k, o) { var e = new KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true, cancelable: true }, o)); (document.activeElement || document.body).dispatchEvent(e); return e; };
+    try {
+      // a caption leaves the plot; a note tied to a date, a panel or a band of its own stays
+      var long = "10Y Treasury par yield, constant maturity, percent · to 2026-12-28 &amp; before<br>Second <b>line</b> of the caption", plot = document.createElement("div");
+      plot.className = "plot"; stage.appendChild(plot);
+      var fig = { data: [{ type: "scatter", x: ["2026-01-02", "2026-01-05"], y: [4.1, 4.2] }], layout: { annotations: [
+        { name: "caption", text: long, xref: "paper", yref: "paper", x: 1, y: 0, showarrow: false },
+        { name: "date", text: "4:1 split", xref: "x", yref: "paper", x: "2026-01-02", y: 1, showarrow: false }, { name: "panel", text: "Z", xref: "paper", yref: "paper", x: 1, y: 0.34, showarrow: false }] } };
+      T.plotFigure(plot, fig);
+      var cap = plot.nextElementSibling;
+      ok(cap && cap.className === "plot-cap" && cap.children.length === 2 && cap.children[0].textContent === "10Y Treasury par yield, constant maturity, percent · to 2026-12-28 & before" && cap.children[1].textContent === "Second line of the caption",
+        "chart: the caption is printed in lines under the plot, as plain text");
+      ok(plot.layout.annotations.map(function (a) { return a.name; }).join() === "date,panel" && fig.layout.annotations.length === 3, "chart: only the caption leaves the plot, and the answer itself is not changed");
+      ok(getComputedStyle(cap).whiteSpace === "normal" && cap.getBoundingClientRect().top >= plot.getBoundingClientRect().bottom - 1, "chart: the caption wraps, below the plot");
+      ok(T.chartFooterInfo({ convention: "Said", layout: fig.layout }).conv === "" && T.chartFooterInfo({ convention: "Said", layout: {} }).conv === "Said", "chart: a caption still counts for the footer");
+      stage.style.width = "320px"; await tick(80);
+      ok(cap.scrollWidth <= cap.clientWidth, "chart: a long caption is never cut in a narrow card");
+      stage.style.width = "700px";
+      T.plotFigure(plot, fig);
+      ok(all(".plot-cap").length === 1, "chart: drawn again, one caption");
+      var png = T.pngExportLayout(plot, "Title", "Source: FRED", { attribution: true }), foot = png.layout.annotations.filter(function (a) { return a.yanchor === "top" && a.y === 0; });
+      ok(foot.length === 3 && /constant maturity/.test(foot[0].text) && /&amp; before/.test(foot[0].text) && /FRED/.test(foot[1].text) && foot[1].yshift < foot[0].yshift - 25 && png.layout.margin.b >= -foot[1].yshift + 14,
+        "PNG: the caption under the chart, the source below it, room for both");
+      var many = Array(60).join("caption words "), wide = { data: [], layout: {}, _caption: [many], offsetWidth: 900, offsetHeight: 400 }, w1 = T.pngExportLayout(wide, "T", "", { attribution: false });
+      ok(w1.layout.annotations.length === 1 && w1.layout.annotations[0].text.split("<br>").length > 3 && w1.layout.annotations[0].text.replace(/<br>/g, " ") === many.trim() && w1.height >= 436 + 4 * 15, "PNG: a long caption is broken into lines, no word lost");
+      T.plotFigure(plot, { data: fig.data, layout: {} });
+      ok(!all(".plot-cap").length, "chart: no caption, no line");
+      clear();
+
+      // the 2-year yield starts after 3,600 empty rows
+      var hist = [];
+      for (var i = 0; i < 5000; i++) hist.push({ date: new Date(Date.UTC(1962, 0, 2 + i)).toISOString().slice(0, 10), DGS10: 4 + (i % 9) / 100, DGS2: i < 3600 ? null : 3.5 + (i % 7) / 100, GONE: null });
+      var late = T.table(stage, { data: hist });
+      ok(late.shownFields().join() === "date,DGS10,DGS2" && !late.cols.some(function (c) { return c.field === "GONE"; }) && /\d\.\d\d/.test(all("tbody tr:first-child td")[2].textContent),
+        "table: a column that starts late is shown and typed as numbers; one with no figure at all is not (" + late.shownFields().join() + ")");
+      clear();
+      var big = []; for (i = 0; i < 60000; i++) { var br = { date: "2026-01-02", n: i }; for (var j = 0; j < 12; j++) br["e" + j] = null; big.push(br); }
+      var t0 = performance.now(); T.table(stage, { data: big }); var took = performance.now() - t0;
+      ok(took < 1500, "table: 60,000 rows with twelve empty columns open quickly (" + Math.round(took) + " ms)");
+      clear();
+
+      // trades of one minute at one price
+      var deal = function (v, s) { return { date: "2026-12-29T16:00:00-05:00", symbol: "RY", price: 264.31, volume: v, exchange: "TSX", seller_name: s }; };
+      var trades = T.table(stage, { data: [deal(1, "A"), deal(2, "B"), deal(3, "C"), deal(4, "D")] }).shownFields();
+      ok(trades.join() === "date,price,volume,seller_name", "table: a price and a time that are the same on every row stay; symbol and exchange still go (" + trades.join() + ")");
+      clear();
+
+      // "latest" is a day of the figures
+      var said = function (row, more) { var m = null, d = document.createElement("div"); T.table(d, Object.assign({ data: [Object.assign({ name: "A", v: 1 }, row), Object.assign({ name: "B", v: 2 }, row)], onCount: function (_, x) { m = x; } }, more)); return m.latest; };
+      ["end_date", "period_end", "start_date", "inception_date", "launch_date", "listing_date", "issue_date", "ipo_date"].forEach(function (f) { var r = {}; r[f] = "2019-05-01"; ok(said(r) === "", "table: " + f + " is not the day of the figures"); });
+      ok(said({ launch_date: "2019-05-01", date: "2026-01-05" }) === "2026-01-05" && said({ period_ending: "2025-12-31" }) === "2025-12-31", "table: the data's own day is still named");
+
+      // a code in words, for the eye only
+      var LAB = { f: { recommendation: { labels: { strong_buy: "Strong buy", underperform: "Underperform" } } } };
+      var rec = T.table(stage, { spec: LAB, data: [{ symbol: "A", recommendation: "strong_buy", n: 3 }, { symbol: "B", recommendation: "underperform", n: 4 }, { symbol: "C", recommendation: "odd_code", n: 4 }] });
+      var words = all("tbody tr").map(function (r) { return r.cells[1].textContent; }).join();
+      ok(words === "Strong buy,Underperform,odd_code" && /A,strong_buy,3/.test(rec.toCSV()), "table: strong_buy reads Strong buy, a file keeps the code (" + words + ")");
+      rec.setFilter("strong buy"); ok(all("tbody tr").length === 1, "table: the filter finds the words");
+      rec.setFilter(""); rec.setTranspose(true); ok(/Strong buy/.test(stage.textContent), "table: the words also in a flipped record");
+      clear();
+
+      // policy rates: one rule, 4.125 never 4.13
+      var RATE = { field: "rate", headerName: "Policy rate", cellDataType: "number", decimalPlaces: 2, maxDecimals: 3, suffix: "%", word: { field: "code", is: "US", text: "midpoint" } };
+      var pol = T.table(stage, { curated: true, colDefs: [{ field: "country", headerName: "Bank", cellDataType: "text" }, RATE, { field: "code", hide: true }],
+        data: [["United States", "US", 4.125], ["A", "A", 3.875], ["B", "B", 5.375], ["C", "C", 5.125], ["Euro area", "XM", 2.75], ["D", "D", 2]].map(function (r) { return { country: r[0], code: r[1], rate: r[2] }; }) });
+      words = all("tbody tr").map(function (r) { return r.cells[1].textContent; }).join();
+      ok(words === "midpoint 4.125%,3.875%,5.375%,5.125%,2.75%,2.00%" && /United States,4\.125/.test(pol.toCSV()), "policy rates: three decimals where the figure has them, the Fed's says midpoint, a copy keeps the number (" + words + ")");
+      clear();
+
+      // scrolled sideways, no figure loses its minus sign
+      var cut = function () { return all("td.cut").map(function (c) { return c.textContent; }).join(); };
+      var move = function (tv, x) { tv.el.scrollLeft = x; tv.el.dispatchEvent(new Event("scroll")); };
+      var half = function (tv, pins) {                       // every figure on screen is whole, or hidden whole
+        var edge = Math.max.apply(null, all("thead th.pin", tv.el).slice(0, pins).map(function (t) { return t.getBoundingClientRect().right; }));
+        return all("tbody td.n:not(.pin):not(.cut)", tv.el).filter(function (td) { var r = document.createRange(); r.selectNodeContents(td); var b = r.getBoundingClientRect(); return b.left < edge - 0.5 && b.right > edge + 0.5; }).length;
+      };
+      var wideRow = function (n) { var r = { name: "Company number " + n, symbol: "SYM" + n }; for (var k = 0; k < 14; k++) r["chg_" + k] = k % 2 ? 1234.5 : -88.88; return r; };
+      stage.style.width = "420px";
+      var one = T.table(stage, { data: [1, 2, 3].map(wideRow) }), seenCut = 0, left = 0;
+      for (var x = 0; x <= 600; x += 7) { move(one, x); left += half(one, 1); if (cut()) seenCut++; }
+      ok(all("th.pin").length === 1 && left === 0 && seenCut > 10, "table: one pinned column, at no scroll position is part of a figure left without its sign (" + left + " of 86 positions; hidden whole at " + seenCut + ")");
+      var hid = all("td.cut")[0] || (move(one, 40), all("td.cut")[0]);
+      for (x = 1; !hid && x < 200; x += 5) { move(one, x); hid = all("td.cut")[0]; }
+      ok(hid && getComputedStyle(hid).color === "rgba(0, 0, 0, 0)" && getComputedStyle(hid, "::after").content.indexOf("‹") >= 0 && hid.title, "table: a hidden figure leaves a mark and its hover text");
+      move(one, 0); ok(!all("td.cut").length, "table: scrolled back, every figure is there");
+      clear();
+      var two = T.table(stage, { curated: true, colDefs: [{ field: "date", headerName: "Date", cellDataType: "text", pinned: "left" }, { field: "symbol", headerName: "Symbol", cellDataType: "text", pinned: "left" }].concat(
+        Array.apply(null, Array(12)).map(function (_, k) { return { field: "chg_" + k, headerName: "Chg " + k, cellDataType: "number", decimalPlaces: 2 }; })), data: [1, 2, 3].map(function (n) { return Object.assign(wideRow(n), { date: "2026-12-29" }); }) });
+      left = 0; var over = 0;
+      for (x = 0; x <= 500; x += 9) { move(two, x); left += half(two, 2); var p = all("tbody tr:first-child td.pin").map(function (t) { return t.getBoundingClientRect(); }); if (p[1].left < p[0].right - 0.5) over++; }
+      ok(left === 0 && over === 0, "table: Date and Symbol pinned side by side, no overlap and no lost sign (" + left + ", " + over + ")");
+      ok(all("tbody td.pin").every(function (t) { return !/rgba\(.*, 0(\.\d+)?\)|transparent/.test(getComputedStyle(t).backgroundColor); }), "table: pinned cells are opaque");
+      clear(); stage.style.width = "700px";
+
+      // who the peer summary is made of
+      var comps = T.table(stage, { curated: true, data: [{ name: "Subject", symbol: "SUBJ", pe: 50, _hl: true }, { name: "One", symbol: "ZZ01", pe: 10 }, { name: "Two", symbol: "ZZ02", pe: 20 }, { name: "Three", symbol: "ZZ03", pe: 60 },
+        { name: "Peer median", symbol: "", pe: 20, _pin: true, _stat: "median" }] });
+      var note = function () { return (all(".comp-pop")[0] || { textContent: "" }).textContent; }, btn = function (s) { return all(".comp-excl-btn").filter(function (b) { return b.getAttribute("aria-label").indexOf(s) >= 0; })[0]; };
+      ok(btn("ZZ01").getAttribute("aria-label") === "Exclude ZZ01 from summaries" && note() === "" && !/In summary/.test(comps.toCSV()), "peers: each toggle names its peer; with all in, nothing to say");
+      btn("ZZ01").focus(); btn("ZZ01").click();
+      ok(document.activeElement === btn("ZZ01") && btn("ZZ01").getAttribute("aria-label") === "Include ZZ01 in summaries" && note() === "Summary uses 2 of 3 peers", "peers: the toggle keeps the focus, the line counts who is in (" + note() + ")");
+      comps.setFilter("Three");
+      var csv = comps.toCSV().split("\r\n");
+      ok(note() === "Summary uses 2 of 3 peers · 2 hidden by filter" && csv[0] === "Name,Symbol,Pe,In summary".replace("Pe", comps.cols[2].name) && /^Three,ZZ03,60,yes$/.test(csv[1]) && /In the summary: ZZ02 ZZ03\. Left out: ZZ01\. Hidden by filter: ZZ01 ZZ02/.test(csv[csv.length - 1]),
+        "peers: a filter changes no summary, and a filtered copy names every peer (" + note() + " | " + csv.join(" / ") + ")");
+      comps.setFilter(""); ok(/One,ZZ01,10,no/.test(comps.toCSV()), "peers: a copy marks who is left out");
+      btn("ZZ01").click(); ok(note() === "", "peers: all in again");
+      clear();
+
+      // dialogs from the keyboard
+      var opener = document.createElement("button"), behind = document.createElement("textarea"), closed = 0;
+      opener.textContent = "Open"; behind.value = "private list"; stage.appendChild(opener); stage.appendChild(behind); opener.focus();
+      var a = T.el("button", {}, "First"), b = T.el("button", {}, "Last"), box = T.el("div", { class: "modal" }, [T.el("b", null, "My dialog"), a, T.el("button", { disabled: true }, "Off"), b]);
+      var m = T.modal(box, function () { closed++; });
+      ok(box.getAttribute("role") === "dialog" && box.getAttribute("aria-modal") === "true" && document.getElementById(box.getAttribute("aria-labelledby")).textContent === "My dialog" && document.activeElement === a, "dialog: role, modal, name, and the focus moves in");
+      ok(stage.inert && document.getElementById("app").inert && !document.getElementById("pop-root").inert, "dialog: everything behind is inert, its popovers are not");
+      behind.focus(); ok(box.contains(document.activeElement), "dialog: the page behind cannot take the focus");
+      b.focus(); var fwd = key("Tab"); ok(fwd.defaultPrevented && document.activeElement === a, "dialog: Tab from the last button goes to the first");
+      var bk = key("Tab", { shiftKey: true }); ok(bk.defaultPrevented && document.activeElement === b, "dialog: Shift+Tab from the first goes to the last");
+      ok(!key("Tab", { shiftKey: true }).defaultPrevented, "dialog: in between, the browser's own order");
+      var own = T.el("input", { "data-own-esc": "1" }), m2 = T.modal(T.el("div", { class: "modal" }, [T.el("b", null, "Second"), own]), null, "Named");
+      ok(m2.el.firstChild.getAttribute("aria-label") === "Named" && m.el.inert && document.activeElement === own, "dialog: one over another, the lower one is inert");
+      key("Escape"); ok(m2.el.isConnected && m.el.isConnected, "dialog: a field that cancels itself keeps Escape");
+      own.removeAttribute("data-own-esc"); key("Escape");
+      ok(!m2.el.isConnected && m.el.isConnected && !m.el.inert && stage.inert && document.activeElement === b && closed === 0, "dialog: Escape closes the top one only, and gives back the focus");
+      key("Escape");
+      ok(closed === 1 && !stage.inert && !document.getElementById("app").inert && document.activeElement === opener, "dialog: closed, the page is live again and its opener has the focus");
+
+      // the clipboard refused: the text alone in a field
+      var clipWas = Object.getOwnPropertyDescriptor(navigator, "clipboard"), execWas = document.execCommand;
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: function () { return Promise.reject(new Error("no")); } } });
+      document.execCommand = function () { return false; };
+      try {
+        opener.focus(); m = T.modal(T.el("div", { class: "modal" }, [T.el("b", null, "Report"), T.el("button", {}, "Copy")]));
+        var res = await T.copyText("a\tb\n<1> & 2", "Report"), field = document.activeElement;
+        ok(res === false && field.tagName === "TEXTAREA" && field.readOnly && field.value === "a\tb\n<1> & 2" && field.getAttribute("aria-label") === "Report to copy" && field.closest("[role=dialog]") && field.selectionStart === 0 && field.selectionEnd === field.value.length,
+          "copy refused: the exact text, selected, in a labelled read-only field of a dialog");
+        ok(m.el.inert && stage.inert && !document.querySelector(".copy-ta"), "copy refused: nothing behind can be selected");
+        key("Escape"); ok(m.el.isConnected && document.activeElement.textContent === "Copy", "copy refused: Escape goes back to the button"); m.close();
+      } finally { delete navigator.clipboard; if (clipWas) Object.defineProperty(navigator, "clipboard", clipWas); delete document.execCommand; if (document.execCommand !== execWas) document.execCommand = execWas; }
+
+      // the list editor keeps the place
+      var keepAll = T.lists.all, PS = T.privateState(), keepLists = PS.watchlists, keepActive = PS.watchlist, saveFn = T.saveState, changed = T.lists.changed, saveWas = JSON.stringify(PS);
+      T.lists.changed = T.saveState = function () {};
+      PS.watchlists = [{ id: "main", name: "Mine", symbols: ["AAPL", "RY.TO", "MSFT"].concat(Array.apply(null, Array(40)).map(function (_, k) { return "S" + k; })) }]; PS.watchlist = "main";
+      try {
+        T.lists.editWatchlist("main");
+        var dlg = document.querySelector(".modal.le"), act = function (n) { var hit = all("button", dlg).filter(function (x) { return x.getAttribute("aria-label") === n; })[0]; ok(hit, "list: a button named " + n + " among " + all("button", dlg).slice(0, 12).map(function (x) { return x.getAttribute("aria-label"); }).join()); return hit; }, now = function () { return document.activeElement.getAttribute("aria-label"); };
+        act("Move RY.TO down").focus(); document.activeElement.click();
+        ok(now() === "Move RY.TO down" && PS.watchlists[0].symbols.slice(0, 3).join() === "AAPL,MSFT,RY.TO", "list: a moved symbol keeps the focus on the same button");
+        act("Remove RY.TO").focus(); document.activeElement.click(); ok(now() === "Remove S0", "list: after a removal the next symbol has the focus (" + now() + ")");
+        act("Remove S39").focus(); var rowsBox = dlg.querySelector(".le-rows"); rowsBox.scrollTop = 500; var at = rowsBox.scrollTop; document.activeElement.click();
+        ok(now() === "Remove S38" && (at === 0 || rowsBox.scrollTop > 0), "list: the last one removed, the one before; the list stays where it was");
+        PS.watchlists[0].symbols = ["AAPL"]; act("Remove S38").click(); act("Remove AAPL") && (act("Remove AAPL").focus(), document.activeElement.click());
+        ok(document.activeElement.classList.contains("le-add"), "list: empty, the add box has the focus");
+        key("Escape");
+      } finally { PS.watchlists = keepLists; PS.watchlist = keepActive; if (keepLists === undefined) delete PS.watchlists; if (keepActive === undefined) delete PS.watchlist; T.lists.changed = changed; T.saveState = saveFn; T.lists.all = keepAll; }
+      ok(JSON.stringify(PS) === saveWas, "list: the check leaves the saved state as it was");
+
+      // a list opened low on a short page goes above its box, never over it
+      var low = T.el("input", { style: { position: "fixed", left: "20px", top: (window.innerHeight - 150) + "px", height: "24px" } });
+      stage.appendChild(low);
+      T.popover(low, T.el("div", null, T.el("div", { class: "pop-list" }, Array.apply(null, Array(60)).map(function (_, k) { return T.el("div", { class: "opt" }, "Row " + k); }))), { width: 300 });
+      var pr = document.querySelector("#pop-root .pop").getBoundingClientRect(), ir = low.getBoundingClientRect();
+      ok((pr.bottom <= ir.top || pr.top >= ir.bottom) && pr.top >= 8 && pr.bottom <= window.innerHeight - 7, "popover: beside its box and inside the window (" + [pr.top, pr.bottom, ir.top].map(Math.round).join() + ")");
+      T.closePop();
+    } finally {
+      T.closePop(); stage.remove();
+      all(".modal-bg", document).forEach(function (x) { x.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    }
+  })();
+
   console.log("frontend checks: " + n + " passed");
   return n;
 })(window.T);

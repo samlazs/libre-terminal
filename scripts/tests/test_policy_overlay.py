@@ -101,6 +101,24 @@ ea = next(r for r in out["results"] if r["code"] == "XM")
 check_as_of("policy_rates", out, "2026-12-23", "the day the ECB change takes effect")
 check((ea["rate"], ea["last_move"], ea["last_move_bp"], ea["note"]) == (2.75, "2026-12-23", 25, "deposit facility rate"), f"the change applies on its day: {ea}")
 
+# ---- one way to write a policy rate, in the table, the legend and the hover: 4.125, never 4.12 here and 4.13 there
+from composite.rates import policy as PR  # noqa: E402
+
+check([PR.rate_text((lo + hi) / 2) for lo, hi in ((4.0, 4.25), (3.75, 4.0), (5.25, 5.5), (5.0, 5.25))] == ["4.125", "3.875", "5.375", "5.125"], "midpoints of the ranges: three decimals")
+check([PR.rate_text(v) for v in (2.75, 2, 0.5, -0.1, 14.75, 0)] == ["2.75", "2.00", "0.50", "-0.10", "14.75", "0.00"], "two decimals where that is the figure")
+hist, _, _ = ask("policy_rate_history", {"central_bank": "US,XM", "start": "2025"})
+fed_line, ecb_line = hist["data"]
+check(fed_line["name"] == "United States  4.125% midpoint" and ecb_line["name"].endswith("  2.50%"), f"the legend: {fed_line['name']} | {ecb_line['name']}")
+check(fed_line["text"][-1] == "4.125" and fed_line["y"][-1] == 4.125 and fed_line["hovertemplate"].startswith("%{text}%") and len(fed_line["text"]) == len(fed_line["y"]), "the hover: the same figure as the legend")
+import xwidgets  # noqa: E402
+
+defs = {w: {c["field"]: c for c in d["data"]["table"].get("columnsDefs") or []} for w, d in xwidgets.widgets().items()}
+for wid, field, who in (("x_policy_rates", "rate", ("code", "US")), ("x_policy_rates", "previous", None), ("x_global_yields", "policy", ("key", "united_states")), ("x_country_monitor", "policy", ("key", "united_states"))):
+    c = defs[wid][field]
+    check((c["decimalPlaces"], c["maxDecimals"], c["suffix"]) == (2, 3, "%"), f"{wid}.{field}: two decimals, three where needed")
+    check((c.get("word") or {}).get("text") == ("midpoint" if who else None) and (not who or (c["word"]["field"], c["word"]["is"]) == who and who[0] in defs[wid]), f"{wid}.{field}: the Fed's figure says midpoint")
+check("maxDecimals" not in defs["x_global_yields"]["y10"], "market yields keep their own decimals")
+
 # ---- an official series that does not answer, or answers nonsense: BIS under its own date, said
 out, _, saved = ask("policy_rates", ecb_body=DOWN)
 ea = next(r for r in out["results"] if r["code"] == "XM")

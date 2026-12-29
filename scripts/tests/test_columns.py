@@ -335,4 +335,11 @@ if all(p.exists() for p in cat.values()):
     n_inf = sum(len(C.inferred(w)) for p in cat.values() for w in json.loads(p.read_text(encoding="utf-8")).values() if isinstance(w, dict))
     check(n_inf <= INFERRED_MAX, f"tooltip unit inference on backend cards is frozen: {n_inf} <= {INFERRED_MAX}")
 
+# a source's code in words, for the table only; a list of trades opens on what a trade is
+rec = C.spec({"widgetId": "w", "data": {"table": {"columnsDefs": [{"field": "recommendation", "cellDataType": "text"}, {"field": "name", "cellDataType": "text"}]}}}, "equity/estimates/consensus")
+check(rec["f"]["recommendation"]["labels"] == {"strong_buy": "Strong buy", "buy": "Buy", "hold": "Hold", "underperform": "Underperform", "sell": "Sell", "none": "No rating"}
+      and "labels" not in rec["f"].get("name", {}), "recommendation codes read as words")
+trades = C.spec({"widgetId": "w", "data": {"table": {"columnsDefs": []}}}, "tmx/markets/trades")
+check(trades["show"] == ["date", "price", "volume", "buyer_name", "seller_name"] and trades["h"]["buyer_name"] == "Buyer", "TMX trades: time, price, volume, buyer, seller")
+
 done("test_columns")
