@@ -161,7 +161,7 @@ def swallows(_name, _params):               # what the price views do: the refus
 
 
 def card(pid=True, fn=None, transport=nobody):
-    http_core._refused.clear()
+    composite.reset_outbound()
     (RUN / "v5.json").unlink(missing_ok=True)
     if pid:
         (RUN / "v5.json").write_text("{}", encoding="utf-8")
@@ -177,7 +177,7 @@ for fn in (swallows, None):                 # None: the real view of the currenc
     st, err = card(fn=fn)
     check(st == 504 and err["kind"] == "timeout" and err["message"] == STARTING, f"a card refused by a starting data service says so and is asked again by the page, whatever its view made of it ({st}, {err})")
 st, err = card(pid=False, fn=swallows)
-check(st == 503 and err["message"] == "The data service is not running, and this card needs it.", f"one that is not running is named, not Yahoo and not a start ({st}, {err})")
+check(st == 502 and err["kind"] == "upstream" and err["message"] == "The data service is not running, and this card needs it.", f"one that is not running is named, not Yahoo and not a start ({st}, {err})")
 
 
 def input_error(_name, _params):
@@ -186,7 +186,7 @@ def input_error(_name, _params):
 
 http_core._refused[composite.V5] = (time.monotonic() + 60, "x")
 check(card(fn=input_error)[1]["kind"] == "input", "a wrong parameter stays a wrong parameter")
-http_core._refused.clear()
+composite.reset_outbound()
 asked.clear()
 with patch.object(composite, "_transport", nobody), patch.object(http_core, "_RETRY_DELAYS", ()):
     said = [raised(lambda: composite.api(composite.V5, "a")) for _ in range(20)]
@@ -194,7 +194,7 @@ with patch.object(composite, "_transport", nobody), patch.object(http_core, "_RE
     http_core._refused[composite.V5] = (time.monotonic() - http_core.REFUSED_FOR_S, "x")
     raised(lambda: composite.api(composite.V5, "a"))
     check(len(asked) == 6, "and it is asked again right after")
-http_core._refused.clear()
+composite.reset_outbound()
 
 srv.shutdown()
 

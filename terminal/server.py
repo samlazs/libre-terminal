@@ -775,7 +775,7 @@ class Handler(BaseHTTPRequestHandler):
             restarting = kind in ("upstream", "timeout") and backends_restarting()
             refused = not restarting and kind in ("upstream", "timeout", "not_covered") and v5_refused_since(began - REFUSED_FOR_S)
             if refused and kind == "upstream" and not _started_lately("v5"):
-                return self._json(503, contract.error_body("unavailable", "The data service is not running, and this card needs it.",
+                return self._json(502, contract.error_body("upstream", "The data service is not running, and this card needs it.",
                                                            sources=_safe_sources(name, params), user_message=True))
             if refused and _started_lately("v5"):
                 # the data service was not there yet, whatever the view made of it ("Yahoo returned no prices"). The page asks

@@ -338,6 +338,8 @@ def _cool_key(url: str, provider: str) -> str:
 def reset_outbound(provider: str | None = None) -> None:
     """Forget cooldowns, outages and pacing (all, or one provider's): after a restart, and between tests."""
     with _state_lock:
+        if provider in (None, "backend"):
+            _refused.clear()
         for d in (_cool, _down, _pace):
             for k in [k for k in d if provider is None or k == provider or str(k).startswith(provider + ":")]:
                 d.pop(k, None)

@@ -5,32 +5,58 @@ window.T = window.T || {};
   "use strict";
   var DEFAULT_TIMEOUT = 30000;
 
+  var READS = ["text", "json", "blob", "arrayBuffer", "formData", "bytes"];
+
   /**
    * fetch() with a bounded wait. opts: {method, body, headers, timeout (ms; 0 = the caller bounds it), signal, mode,
    * cache, credentials}. Resolves to the Response; a timeout rejects with name "TimeoutError" (e.timedOut = true),
-   * an abort from opts.signal with name "AbortError".
+   * an abort from opts.signal with name "AbortError". Both hold until the body has been read (text(), json(), ... or a
+   * reader of r.body), not only until the headers: a source that stalls halfway ends in the same two errors, and the
+   * connection is closed. A body nobody reads is closed at the timeout.
    */
   T.request = function (url, opts) {
     opts = opts || {};
     var ms = opts.timeout == null ? DEFAULT_TIMEOUT : +opts.timeout;
     var ctl = new AbortController(), timedOut = false, timer = null, outer = opts.signal;
     function relay() { ctl.abort(); }
+    function done() {
+      if (timer) clearTimeout(timer);
+      if (outer) outer.removeEventListener("abort", relay);
+    }
+    function fail(e) {
+      done();
+      if (!timedOut) throw e;
+      var t = new Error("No answer after " + Math.round(ms / 1000) + " seconds. The source is slow or not responding.");
+      t.name = "TimeoutError"; t.timedOut = true; t.errorKind = "timeout";
+      throw t;
+    }
     if (outer) { if (outer.aborted) ctl.abort(); else outer.addEventListener("abort", relay); }
     if (ms > 0) timer = setTimeout(function () { timedOut = true; ctl.abort(); }, ms);
     var init = { method: opts.method || "GET", signal: ctl.signal };
     ["body", "headers", "mode", "cache", "credentials"].forEach(function (k) { if (opts[k] != null) init[k] = opts[k]; });
-    return fetch(url, init).catch(function (e) {
-      if (timedOut) {
-        var t = new Error("No answer after " + Math.round(ms / 1000) + " seconds. The source is slow or not responding.");
-        t.name = "TimeoutError"; t.timedOut = true; t.errorKind = "timeout";
-        throw t;
-      }
-      throw e;
-    }).finally(function () {
-      if (timer) clearTimeout(timer);
-      if (outer) outer.removeEventListener("abort", relay);
-    });
+    return fetch(url, init).then(function (r) {
+      if (!r || r.body === null) { done(); return r; }           // 204, 304, HEAD, no-cors: there is no body to wait for
+      READS.forEach(function (m) {
+        if (typeof r[m] !== "function") return;
+        var read = r[m];
+        r[m] = function () { return Promise.resolve(read.call(r)).then(function (v) { done(); return v; }, fail); };
+      });
+      if (r.body && typeof r.body.getReader === "function") watchReader(r.body, done, fail);
+      return r;
+    }, fail);
   };
+  /** A reader of the body ends the wait when the stream does: at its end, on an error, or when the caller cancels it. */
+  function watchReader(body, done, fail) {
+    var get = body.getReader;
+    body.getReader = function () {
+      var reader = get.apply(body, arguments), read = reader.read, cancel = reader.cancel;
+      reader.read = function () {
+        return read.apply(reader, arguments).then(function (x) { if (x.done) done(); return x; }, fail);
+      };
+      reader.cancel = function () { done(); return cancel.apply(reader, arguments); };
+      return reader;
+    };
+  }
 
   /** The raw text of an error for logs and bug reports only (never shown as is). */
   T.errDetail = function (e) { return String(e && e.message != null ? e.message : e); };
