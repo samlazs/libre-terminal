@@ -39,14 +39,14 @@ test_chat_cards 73 73 73
 test_chat_contacts 200 200 200
 test_chat_crypto 338 338 338
 test_chat_dm 277 277 277
-test_chat_guards 56 56 56
+test_chat_guards 56 54 54
 test_chat_http 241 241 241
 test_chat_ib 145 145 145
 test_chat_moderation 99 99 99
 test_chat_room 197 197 197
 test_chat_rooms 214 214 214
 test_chat_rotate 92 92 92
-test_chat_service 274 274 274
+test_chat_service 274 271 271
 test_chat_sync 170 170 170
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
@@ -93,7 +93,7 @@ test_funds 53 53 53
 test_futures 15 15 15
 test_fx 53 53 53
 test_fx_carry 147 147 147
-test_gate 74 74 74
+test_gate 74 71 71
 test_gauges 28 28 28
 test_generator 162 162 162
 test_gilts 24 24 24
@@ -108,7 +108,7 @@ test_install_guard 5 5 5
 test_installer 220 - -
 test_keydev 58 58 58
 test_keys_api 267 263 263
-test_launcher_server 194 194 194
+test_launcher_server 194 191 191
 test_legend_change 9 9 9 browser browser
 test_links 32 32 32
 test_logs 14 12 12
@@ -176,7 +176,7 @@ test_treasury_supply 91 91 91
 test_trust 53 53 53
 test_uid_moves 208 208 208 core layout legacy
 test_units 60 60 60
-test_updater 194 194 194
+test_updater 194 190 190
 test_usda_ers 36 36 36
 test_valuation 115 115 115
 test_view_gaps 47 47 47

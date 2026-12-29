@@ -46,6 +46,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0  # test_updater replays shipped releases from history
       - uses: ./.github/actions/prepare
       - name: Check the project, offline sources and demo size
         run: python scripts/tests/ci_core.py
