@@ -2495,9 +2495,10 @@
   }
   function moreMenu() {
     var d = S.cur, items = [{ label: "New dashboard…", onClick: newDashboard }];
+    var destination = T.research.active().id;
     var company = d && d.id === "d:eq-company" && d.groups.find(function (g) { return g.paramName === "symbol"; });
     if (company && company.value) items.push({ label: "★ Watchlist · " + company.value, onClick: function () {
-      T.research.shortlist(company.value);
+      T.research.shortlist(company.value, destination);
     } });
     items.push({ label: "Active list · " + T.research.active().name, onClick: function () {
       T.menu($("btn-more"), T.lists.all().map(function (list) {
@@ -3649,9 +3650,10 @@
           if (/^tmx_/.test(owner.item.widgetId) && !ref.venue && !/:US$/.test(sym)) {
             T.toast("No verified TMX venue. Select the listing in search."); return;
           }
+          var destination = T.research.active().id;
           T.menu(owner.node.querySelector(".w-tools") || owner.node, [
             { label: "Open " + ref.id + " · " + T.sec.where(ref.id), onClick: function () { T.openSecurity(ref.id, null, null, ref); } },
-            { label: "★ Watchlist · " + ref.id, onClick: function () { T.research.shortlist(ref.id); } }
+            { label: "★ Watchlist · " + ref.id, onClick: function () { T.research.shortlist(ref.id, destination); } }
           ]);
           return;
         }

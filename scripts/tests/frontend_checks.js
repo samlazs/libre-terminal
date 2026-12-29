@@ -4862,6 +4862,38 @@ window.__fcPromise = (async function (T) {
     ok(T.calendarToICS([{ symbol: "A", value: 1 }]) === "", "ics: nothing to export gives empty text");
   })();
 
+  await (async function () {
+    var S = T.S, saved = S.state, save = T.saveState, liveWriter = T.writer, allow;
+    var first = { id: "a", name: "Twin", symbols: ["A", "B"] };
+    var p = { v: 1, watchlists: [first, { id: "b", name: "Twin", symbols: ["B"] }] };
+    function button(text) { return Array.from(document.querySelectorAll(".le button")).find(function (b) { return b.textContent === text; }); }
+    function enter(input) { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }
+    try {
+      S.state = { private: p }; T.saveState = function () {};
+      T.writer = { pending: function () { return false; }, flush: function () { return new Promise(function (r) { allow = r; }); } };
+      T.lists.editWatchlist("b");
+      var add = document.querySelector(".le-add");
+      add.value = "X,Y"; button("New list").click(); enter(add);
+      ok(add.disabled && p.watchlists[1].symbols.join() === "B", "naming blocks previous list membership changes");
+      button("Cancel").click();
+      ok(add.value === "X,Y" && !add.disabled, "cancel keeps earlier draft on original ID");
+      button("New list").click();
+      var name = document.querySelector(".le-new"); name.value = "Pending"; enter(name); enter(add);
+      ok(add.disabled && !p.watchlists[2].symbols.length, "create waits for matching receipt");
+      allow(true); await Promise.resolve();
+      ok(!add.disabled && !add.value && document.activeElement === add, "fresh membership input after create");
+      add.value = "Z,Y"; enter(add);
+      ok(p.watchlists[2].symbols.join() === "Z,Y" && first.symbols.join() === "A,B", "new symbols go only to the new list");
+      var remove = document.querySelector('.le button[title="Remove Y"]');
+      S.state = { private: { v: 1, watchlists: [first] } };
+      remove.click();
+      ok(first.symbols.join() === "A,B", "old editor cannot mutate a fallback list");
+    } finally {
+      T.writer = liveWriter; T.saveState = save;
+      var bg = document.querySelector(".modal-bg"); if (bg) bg.dispatchEvent(new MouseEvent("mousedown"));
+      S.state = saved;
+    }
+  })();
   // ---- layout import: validated before it touches the saved state
   (function () {
     var good = { _rev: 7, v: 4, last: "d:x", dashboards: { "user:a": { id: "user:a", source: "user", name: "Mine", tabs: [] }, "d:markets": { id: "d:markets", mode: "overrides", tabs: [] } },
