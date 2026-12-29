@@ -2769,6 +2769,20 @@ window.__fcPromise = (async function (T) {
           st.dashboards[desk].overrides[uid.replace(/-\d+$/, "")].hidden[0] === uid &&
           !T.applyUidMoves({}).applied.length, "golden picks follow the card exactly once " + name);
       });
+      var unversioned = T.validateLayoutImport(JSON.stringify(g["export_1.9.0_no_uidrev"]));
+      var previous = T.S.state, prepared = T.migrateCandidate(unversioned.data);
+      ok(prepared.uidrev === real.rev && prepared.cardview[desk]["segments-0"].compact && previous === T.S.state &&
+        !unversioned.data.uidrev, "segments exports migrate independently from the shipped 1.9.2 generation");
+      var unknown = { dashboards: { "d:test": { id: "d:test", mode: "overrides", overrides: {
+        old: { cards: { "old-0": { sig: "exact|", title: "Kept" } } } } } }, srcsel: { "d:test": { "old-0": "old" } } };
+      var targets = [{ uid: "next-1", widgetId: "exact" }];
+      T.S.generated = [{ id: "d:test", tabs: [{ id: "next", items: targets }] }];
+      ok(T.migrateCandidate(unknown).srcsel["d:test"]["next-1"] === "old", "unversioned exact unique signature");
+      targets.push({ uid: "next-2", widgetId: "exact" });
+      var rejected = false;
+      try { T.migrateCandidate(unknown); } catch (_) { rejected = true; }
+      ok(rejected && T.S.state === previous, "ambiguous unversioned pick cannot attach to a different card");
+      T.S.generated = real.dashboards;
       T.S.state = JSON.parse(JSON.stringify(g["state_2.0_ai_blocks"]));
       T.applyUidMoves({});
       ok(T.portableLayouts().dashboards["user:brief"].aiBlocks[0].text === "Synthetic brief", "golden captured brief survives");
@@ -4832,6 +4846,13 @@ window.__fcPromise = (async function (T) {
     ok(!T.validateLayoutImport('{"watchlists":[{"id":"w","name":"W","symbols":[1]}]}').ok, "import: watchlist symbols must be text");
     ok(!T.validateLayoutImport("{" + new Array(5 * 1024 * 1024).join(" ") + "}").ok, "import: more than 5 MB is refused");
     var st = { _rev: 42, dashboards: { "user:z": { id: "user:z" } }, watchlists: [{ id: "w1", name: "Old", symbols: [] }, { id: "w2", name: "Keep", symbols: [] }], ui: { collapsed: {} } };
+    var imported = { private: { v: 1, watchlist: "w1", watchlists: r.data.private.watchlists, wlsel: { card: "w1" } } };
+    var both = T.importPlan(st, imported, true).state.private;
+    ok(both.watchlists.length === 3 && both.watchlist !== "w1" && both.watchlist === both.wlsel.card &&
+      both.watchlists[0].name === "Old" && st.watchlists.length === 2, "keep both remaps only incoming list references");
+    ok(!T.validateLayoutImport('{"groups":{"a":{"holdings":[1]}}}').ok &&
+      !T.validateLayoutImport('{"groups":{"a":{"apiKey":"SECRET"}}}').ok &&
+      !("addr" in T.validateLayoutImport('{"ui":{"addr":true}}').data.ui), "import cannot change history or carry holdings or keys");
     T.mergeLayoutImport(st, r.data);
     ok(st._rev === 42 && st.dashboards["user:z"] && st.dashboards["user:a"] && !st.watchlists && st.private.watchlists.length === 2 && st.private.watchlists[0].name === "Tech" && st.ui.collapsed.a === true,
       "import: merge keeps _rev and other entries, replaces same-id watchlists");

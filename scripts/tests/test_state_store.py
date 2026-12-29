@@ -39,6 +39,12 @@ with patch.object(state_store, "WAIT", 0.05), server._state_lock:
     check(request(second, first, "b")[0] == 503, "busy writer times out")
 code, receipt, token = request(second, first, "b")
 check(code == 200 and receipt["rev"] == 2 and token != first, "lock released")
+candidate = {**draft, "_rev": 2, "ui": {"addr": True}, "private": {"v": 1, "notes": {"bad": "no"}}}
+check(request(candidate, token, "x", "import")[0] == 400, "layout import cannot smuggle private fields or consent")
+candidate.pop("private")
+candidate["ui"]["addr"] = False
+with patch.object(state_store, "preserve", side_effect=OSError(28, "full")):
+    check(request(candidate, token, "x", "import")[0] == 503 and request()[2] == token, "missing preimage aborts import")
 file.write_bytes(b"{")
 with patch.object(server, "atomic_write", side_effect=OSError(28, "full")):
     check(request()[0] == 503 and file.read_bytes() == b"{", "repair failure keeps damaged file in place")

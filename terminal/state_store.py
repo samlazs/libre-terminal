@@ -1,5 +1,7 @@
 """Coordination for the local saved work file. Callers hold this lock through readback."""
 import hashlib
+import json
+import re
 import os
 import secrets
 import time
@@ -82,3 +84,65 @@ def remember(path, write):
 def missing(path):
     return not path.exists() and ((path.parent.parent / ".state-initialized").exists()
                                   or any(path.parent.glob("state.????????.bak.json")))
+
+# Recovery never copies credentials, unrecognized files, or application caches.
+LIVE_FILES = ("state.json", "chart-drawings.json", "update-prefs.json")
+
+
+def _owned(name):
+    return name in LIVE_FILES or re.fullmatch(
+        r"state\.\d{8}\.bak\.json|state\.corrupt-[\d-]+\.json|chart-drawings\.corrupt-[\d-]+\.json", name)
+
+
+def _inventory(directory, complete):
+    files = {}
+    for path in directory.iterdir():
+        if path.name in LIVE_FILES or (complete and _owned(path.name)):
+            if path.is_symlink() or not path.is_file():
+                raise OSError("unexpected saved work file")
+            files[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return files
+
+
+def recovery(directory):
+    return directory.parent / "recovery" / "saved-work"
+
+
+def verified(directory, scope, key):
+    if not re.fullmatch(r"\d+-[0-9a-f]{16}", key):
+        raise ValueError("invalid snapshot")
+    folder = recovery(directory) / key
+    data = json.loads((folder / "manifest.json").read_bytes())
+    if (data["scope"] != scope or data["id"] != key or folder.is_symlink()
+            or _inventory(folder / "state", True) != data["files"]):
+        raise ValueError("snapshot mismatch")
+    return data
+
+
+def snapshots(directory, scope):
+    for folder in sorted(recovery(directory).glob("*-*"), reverse=True):
+        try:
+            yield verified(directory, scope, folder.name)
+        except (OSError, KeyError, TypeError, ValueError):
+            continue  # interrupted or damaged, kept for manual recovery
+
+
+def snapshot_before_update(directory, scope, old, write, *, kind="update"):
+    """One new directory per operation. Only a verified manifest makes it selectable."""
+    key = f"{time.time_ns()}-{secrets.token_hex(8)}"
+    folder = recovery(directory) / key
+    target = folder / "state"
+    folder.mkdir(mode=0o700, parents=True)
+    target.mkdir(mode=0o700)
+    complete = kind in ("update", "newer")
+    files = _inventory(directory, complete)
+    for name in files:
+        preserve(target / name, (directory / name).read_bytes())
+    if files != _inventory(directory, complete) or files != _inventory(target, True):
+        raise OSError("saved work changed during snapshot")
+    data = {"id": key, "scope": scope, "kind": kind, "files": files, "rev": old.get("_rev", 0),
+            "uidrev": old.get("uidrev"), "created": time.strftime("%Y-%m-%d %H:%M:%S")}
+    write(folder / "manifest.json", json.dumps(data), durable=True)
+    if verified(directory, scope, key) != data:
+        raise OSError("snapshot verification failed")
+    return key

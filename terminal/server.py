@@ -372,7 +372,6 @@ PLOTLY_JS = _plotly_js()
 
 ABORTS = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)
 
-# Keep in step with the page's layout / private projections. Layout versions and UID
 def _save_state(obj, headers):
     with state_store.locked(STATE_DIR, _state_lock) as scope:
         old = {}
@@ -393,6 +392,22 @@ def _save_state(obj, headers):
             return 400, {"detail": "Invalid save identifier."}, base
         previous, incoming = migrate_state(old), migrate_state(obj)
         result = {**previous, **incoming, "private": {**previous["private"], **incoming["private"]}, "_rev": rev + 1}
+        action = headers.get("X-State-Action", "save")
+        if action not in ("save", "import", "private", "layout", "delete", "undo"):
+            return 400, {"detail": "Unknown save action."}, base
+        if action in ("import", "layout"):
+            prior_ui = old.get("ui", {})
+            if (incoming["private"] != previous["private"] or
+                    any(incoming.get("ui", {}).get(k) != prior_ui.get(k) for k in ("addr", "history"))):
+                return 400, {"detail": "Layout contains private changes."}, base
+            result["private"] = previous["private"]
+            result["last"] = old.get("last")
+            if action == "layout":
+                for key in LAYOUT_SHAPE:
+                    if key not in incoming:
+                        result.pop(key, None)
+        elif action == "private":
+            result = {**previous, "private": incoming["private"], "_rev": rev + 1}
         if expected:
             result["_op"] = op
         if validate_state(result, stored=True):
@@ -400,6 +415,8 @@ def _save_state(obj, headers):
         text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         if len(text.encode()) > MAX_STATE_BYTES:
             return 413, {"detail": "Combined saved work exceeds 5 MB."}, base
+        if action != "save":
+            state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, kind=action)
         if STATE_FILE.exists():
             bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
             if not bak.exists():
@@ -412,7 +429,7 @@ def _save_state(obj, headers):
         return 200, {"ok": True, "rev": rev + 1, "op": op}, state_store.token(scope, STATE_FILE)
 
 
-# revisions describe dashboard edits only. Private data evolves independently.
+# Layout versions describe dashboard edits only. Private data evolves independently.
 LAYOUT_SHAPE = {"dashboards": dict, "ui": dict, "groups": dict, "libsel": dict, "srcsel": dict,
                 "viewsel": dict, "colsel": dict, "cardview": dict, "collapsed": dict, "order": list}
 PRIVATE_SHAPE = {"watchlists": list, "watchlist": str, "wlsel": dict, "recent": list, "peers": dict,

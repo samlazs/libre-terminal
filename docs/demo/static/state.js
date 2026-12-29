@@ -6,7 +6,11 @@
     changed: "Changed in another window: ", review: ". Use your edits here? Cancel keeps the saved version.",
     root: "The saved workspace changed. Download your draft, then reopen.",
     draft: "Download draft", unreadable: "Saved work is unavailable. Reopen to recover it.",
-    stale: "Saved work changed. Review again.", finish: "Finish saving first.", cancel: "Cancel"
+    stale: "Saved work changed. Review again.", finish: "Finish saving first.", cancel: "Cancel",
+    unmatched: "The layout version, card or list could not be matched safely. Keep the original file.",
+    both: " Keep both copies of matching lists and personal dashboards. Clear to replace.",
+    private: "Restore private data? Matching entries, pins and reviews will change.", layout: "Import these layout changes?",
+    apply: "Apply", reviewAgain: "Import not confirmed. Review and try again?"
   };
   var copy = function (x) { return JSON.parse(JSON.stringify(x)); };
   var record = function (x) { return x && typeof x === "object" && !Array.isArray(x); };
