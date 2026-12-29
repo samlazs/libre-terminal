@@ -69,7 +69,7 @@ jobs:
               [/^(?:scripts\/install|(?:Install|Start|Stop)\.cmd$|(?:install|start|stop)\.sh$)/, "installer"],
               [/^scripts\/tests\//, "tests"],
               [/^terminal\/static\//, "frontend"],
-              [/^(?:\.github\/(?:actions|workflows)\/|scripts\/(?:check_changed_lines\.py|tests\/(?:run_all|ci_core|refresh_minimums|test_execution|test_changed_lines|_browser|_catalogs)\.py|tests\/minimums\.txt)$)/, "ci"]
+              [/^(?:\.github\/(?:actions|workflows)\/|scripts\/(?:tests\/|(?:check_changed_lines|project_check|check_sources)\.py$))/, "ci"]
             ];
             const labels = new Set();
             for (const { filename } of files) {

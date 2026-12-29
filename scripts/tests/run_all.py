@@ -2,6 +2,16 @@
 
   .venv-v5\\Scripts\\python.exe scripts\\tests\\run_all.py [--fast] [-j N] [pattern ...]
 
+Register a suite in one step: add a line to scripts/tests/minimums.txt.
+Use the filename stem and Windows, macOS and Linux check counts. Append
+"browser" for a browser suite. To require CASE output, append the group
+(core or browser) and each case name printed by the test. Examples:
+  test_plain 12 12 12
+  test_request_body 7 7 7 browser
+  test_editor 8 8 8 browser save restore
+Use actual observed minima. A dash excludes an OS. Run refresh_minimums.py
+with the suite name to refresh an existing row for the current OS.
+
 Each test_*.py runs in its own isolated Python process with a temporary local/ folder; none needs the network or
 the running backends. test_generator.py replays the last dashboard build from the backend catalogs recorded in
 local/cache/ (skipped before the first start). test_frontend.py runs frontend_checks.js in headless Edge/Chrome.
@@ -26,33 +36,34 @@ MINIMUMS = HERE / "minimums.txt"
 PLATFORMS = ("win32", "darwin", "linux")
 
 
-def minimums(platform):
-    """The recorded floors also define the inventory. A dash means not assigned on that OS."""
+def _inventory(platform):
     column = PLATFORMS.index(platform)
-    result = {}
     seen = set()
     for line in MINIMUMS.read_text(encoding="ascii").splitlines():
-        if line.startswith("#"):
+        if not line.strip() or line.startswith("#"):
             continue
-        name, *counts = line.split()
-        if name in seen or len(counts) != len(PLATFORMS) or not name.startswith("test_"):
+        name, win, mac, linux, *options = line.split()
+        group, *cases = options or ["core"]
+        counts = (win, mac, linux)
+        if (name in seen or not name.startswith("test_") or group not in {"core", "browser"}
+                or len(set(cases)) != len(cases) or all(n == "-" for n in counts)
+                or any(n != "-" and int(n) < 1 for n in counts)):
             raise ValueError(f"duplicate or invalid suite row: {line}")
         seen.add(name)
-        count = counts[column]
-        if count != "-":
-            result[name] = int(count)
-            if result[name] < 1:
-                raise ValueError(f"missing check minimum: {line}")
-    return result
+        if counts[column] != "-":
+            yield name, int(counts[column]), group, tuple(cases)
 
 
-BROWSER = {
-    "test_frontend": ("page", "migration"),
-    "test_viewing": ("first-launch", "legacy"),
-    "test_demo": ("static", "desktop", "mobile"),
-    "test_chart_drawings": ("browser",),
-    "test_legend_change": ("browser",),
-}
+def minimums(platform):
+    return {name: count for name, count, _, _ in _inventory(platform)}
+
+
+def strict_plan(platform, group):
+    return {name: cases for name, _, assigned, cases in _inventory(platform)
+            if group in ("all", assigned)}
+
+
+BROWSER = strict_plan(sys.platform, "browser")
 BROWSER_TESTS = {name + ".py" for name in BROWSER}
 # Optional replays need complete locally recorded metadata, beyond the minimal public layouts.
 OPTIONAL = {
@@ -60,14 +71,6 @@ OPTIONAL = {
     "test_generator": "test_generator: build replay skipped (no recorded catalogs yet: start the terminal once)",
     "test_install_guard": "long paths are enabled on this machine: the refusal run is skipped (the guard lets the install go on)",
 }
-
-
-def strict_plan(platform, group):
-    core = {name: () for name in minimums(platform) if name not in BROWSER}
-    core["test_uid_moves"] = ("layout", "legacy")
-    if set(core) | BROWSER.keys() != minimums(platform).keys():
-        raise ValueError(f"missing required suite minimum on {platform}")
-    return {"core": core, "browser": BROWSER, "all": core | BROWSER}[group]
 
 
 def audit(expected, out, rc, optional=None, *, minimum=1):
@@ -143,9 +146,9 @@ def main(argv=None):
         plan = strict_plan(sys.platform, a.strict)
         floors = minimums(sys.platform)
         inventory = {p.stem for p in all_tests} - {"test_lifecycle"}
-        declared = strict_plan("win32", "all")  # superset of all platforms
-        if inventory != declared.keys():
-            print("FAILED missing suites", sorted(declared.keys() - inventory), "unknown suites", sorted(inventory - declared.keys()))
+        declared = {name for platform in PLATFORMS for name in minimums(platform)}
+        if inventory != declared:
+            print("FAILED missing suites", sorted(declared - inventory), "unknown suites", sorted(inventory - declared))
             return 1
         all_tests = [p for p in all_tests if p.stem in plan]
         print(f"Strict {a.strict} on {sys.platform}: {len(plan)} required suites")

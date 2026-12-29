@@ -1,4 +1,4 @@
-# suite win32 darwin linux
+# suite win32 darwin linux [core|browser [case ...]]   (default core, see run_all.py)
 # Offline clean-checkout minima. Windows install_guard excludes conditional long-path refusal.
 # test_backend_wrapper excludes the private render helper. See refresh_minimums.py.
 test_13f 122 122 122
@@ -32,8 +32,8 @@ test_cache_lint 13 13 13
 test_capital_alloc 39 39 39
 test_cboe_fallback 102 102 102
 test_cds 49 49 49
-test_changed_lines 31 16 16
-test_chart_drawings 59 59 59
+test_changed_lines 31 31 31
+test_chart_drawings 59 59 59 browser browser
 test_chat_blocklist 194 194 194
 test_chat_cards 73 73 73
 test_chat_contacts 200 200 200
@@ -72,7 +72,7 @@ test_day_change 58 58 58
 test_day_close 93 93 93
 test_deals_activism 29 29 29
 test_degraded 31 31 31
-test_demo 129 129 129
+test_demo 129 129 129 browser static desktop mobile
 test_earnings 183 183 183
 test_earnings_calendar 91 91 91
 test_ecb_series 24 24 24
@@ -82,12 +82,12 @@ test_errors 95 95 95
 test_etf_options 34 34 34
 test_etfs 25 25 25
 test_ev 33 33 33
-test_execution 57 57 57
+test_execution 61 61 61
 test_expr 107 107 107
 test_filed_lines 149 149 149
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1634 1634 1634
+test_frontend 1634 1634 1634 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15
@@ -109,7 +109,7 @@ test_installer 220 - -
 test_keydev 58 58 58
 test_keys_api 267 263 263
 test_launcher_server 194 194 194
-test_legend_change 9 9 9
+test_legend_change 9 9 9 browser browser
 test_links 32 32 32
 test_logs 14 12 12
 test_low 38 38 38
@@ -174,13 +174,13 @@ test_transcripts 195 195 195
 test_treasury 31 31 31
 test_treasury_supply 91 91 91
 test_trust 53 53 53
-test_uid_moves 208 208 208
+test_uid_moves 208 208 208 core layout legacy
 test_units 60 60 60
 test_updater 194 194 194
 test_usda_ers 36 36 36
 test_valuation 115 115 115
 test_view_gaps 47 47 47
-test_viewing 24 24 24
+test_viewing 24 24 24 browser first-launch legacy
 test_vol_regime 111 111 111
 test_workflow 44 44 44
 test_yield_chart 81 81 81
