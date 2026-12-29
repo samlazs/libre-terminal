@@ -31,7 +31,7 @@ CORE = """
 13f admission agri_desk ai_cards ai_datasets ai_engine ai_eval ai_security ai_tools ai_workspaces_data asof
 asof_equity asof_markets asof_other asof_rates backend_wrapper banks bdc_soi bis_macro boards boc_mof
 bond_math bonds budget bundesbank cache cache_complete cache_lint capital_alloc cboe_fallback cds
-chat_blocklist chat_cards chat_contacts chat_crypto chat_dm chat_guards chat_http chat_ib chat_moderation
+changed_lines chat_blocklist chat_cards chat_contacts chat_crypto chat_dm chat_guards chat_http chat_ib chat_moderation
 chat_room chat_rooms chat_rotate chat_service chat_sync chinabond_mas cnbc columns comparison comps_stats
 congress_store congress_views contract cot_engine cot_semiweekly country_monitor coverage credit_cycle
 crypto_onchain crypto_perps cryptovol curve_analytics curves curves_comm customs day_change day_close

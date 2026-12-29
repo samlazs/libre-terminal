@@ -32,7 +32,8 @@ def browser_version(browser):
            if sys.platform == "win32" else [browser, "--version"])
     try:
         r = subprocess.run(cmd, env=dict(os.environ, LT_BROWSER_PATH=browser), capture_output=True, text=True, timeout=15)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"Browser version unavailable: {exc}")
         return None
     if not r.returncode and re.search(r"\d+\.\d+\.\d+", r.stdout):
         return Path(browser).name + " " + r.stdout.strip()
