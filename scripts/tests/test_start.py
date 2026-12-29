@@ -177,7 +177,7 @@ for fn in (swallows, None):                 # None: the real view of the currenc
     st, err = card(fn=fn)
     check(st == 504 and err["kind"] == "timeout" and err["message"] == STARTING, f"a card refused by a starting data service says so and is asked again by the page, whatever its view made of it ({st}, {err})")
 st, err = card(pid=False, fn=swallows)
-check(st == 502 and "Yahoo" in err["message"], "a data service nobody started is not called starting")
+check(st == 503 and err["message"] == "The data service is not running, and this card needs it.", f"one that is not running is named, not Yahoo and not a start ({st}, {err})")
 
 
 def input_error(_name, _params):
