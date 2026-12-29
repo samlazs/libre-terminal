@@ -450,7 +450,13 @@ _AUCTIONS = ["auction_date", "security_term", "security_type", "cusip", "high_yi
              "bid_to_cover_ratio", "offering_amount", "total_accepted", "indirect_bidder_accepted", "direct_bidder_accepted",
              "primary_dealer_accepted", "issue_date", "maturity_date"]
 
+# a source's codes in words: on screen only (a file, a copy and the assistant keep the code)
+LABELS = {
+    "recommendation": {"strong_buy": "Strong buy", "buy": "Buy", "hold": "Hold", "underperform": "Underperform", "sell": "Sell", "none": "No rating"},
+}
+
 PRESETS: dict[str, list[str]] = {
+    "tmx/markets/trades": ["date", "price", "volume", "buyer_name", "seller_name"],
     "equity/discovery/*": _MOVERS, "nasdaq/markets/movers": _MOVERS, "etf/discovery/*": _MOVERS, "tmx/markets/movers": _MOVERS,
     "cftc/cot": _COT,
     "jodi/oil/production": _JODI, "jodi/oil/exports": _JODI, "jodi/oil/*": _JODI, "jodi/gas/*": _JODI,
@@ -600,6 +606,7 @@ _DTS_HEADERS = {
 UNIT_HEADERS = {
     "equity/ownership/institutional": {"market_value": "Market value ($ thous.)"},
     "cftc/cds_index_trades": {"spread_bp": "Spread (bp)", "spread": "Spread (as reported)"},
+    "tmx/markets/trades": {"date": "Time", "buyer_name": "Buyer", "seller_name": "Seller"},
     "cftc/ois_policy_path": {"num_trades": "Trades (14d)"},
     # EconDB (UN Comtrade) sends "Value million USD"; its fetcher puts "Millions of USD" in a units column (review A6;
     # live 2026-11-18: United States -> Mexico 33,656)
@@ -660,6 +667,8 @@ def spec(widget: dict, endpoint: str | None = None) -> dict | None:
         if name != (c.get("headerName") or ""):
             h[field] = name
         o = classify(c)
+        if field in LABELS:
+            o["labels"] = LABELS[field]
         o.update(unit_format(wid, c))               # declared unit (percent / fraction / number), never guessed from values
         if o:
             f[field] = o

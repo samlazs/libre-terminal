@@ -243,6 +243,5 @@ def compare(group="hyperscalers", symbols=None, fact="capex", period="quarter", 
         (["Missing quarters in the SEC data (line not drawn across them): " + ", ".join(holes)] if holes else []) + \
         (["Blank where the denominator is missing or not above zero"] if pct else [])
     if notes:
-        lay["annotations"] = [{"text": t, "xref": "paper", "yref": "paper", "x": 1, "y": 0.06 * i, "showarrow": False, "font": {"color": C.INK["muted"], "size": 10}}
-                              for i, t in enumerate(notes)]
+        lay["annotations"] = [C._note("<br>".join(notes))]
     return {"data": traces, "layout": lay, "results": [table[e] for e in sorted(table, reverse=True)]}

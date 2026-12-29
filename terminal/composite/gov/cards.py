@@ -66,7 +66,7 @@ def congress(_w, _p, _col):
                  hidden("committee", "Committee ID")]),
         _w("x_congress_bill_votes", "Bill Roll-Call Votes", "Roll calls on the bill, its amendments and the motions about it. A click shows how each member voted. Many bills pass without a roll call.",
            "table", "/x/congress_bill_votes", [bill_param], sub, ["Voteview", "GovInfo"], w=16, h=16, refetch=3600000,
-           cols=[c for c in vote_cols if c["field"] not in ("bill", "bill_id", "about")]),
+           cols=[dict(c, hide=True) if c["field"] == "about" else c for c in vote_cols if c["field"] not in ("bill", "bill_id")]),
         _w("x_congress_bill_texts", "Published Texts", "Each text of the bill the Government Publishing Office printed, newest first.",
            "table", "/x/congress_bill_texts", [bill_param], sub, ["GovInfo"], w=12, h=12, refetch=3600000,
            cols=[_col("what", "Text", "text", pinned="left"), _col("date", "Date", "dateString"), pdf, _col("version", "Official name", "text", hide=True)]),

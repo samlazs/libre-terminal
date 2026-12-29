@@ -1516,7 +1516,25 @@
       var l = T.lists && T.lists.current ? T.lists.current(item) : null;
       return l && Array.isArray(l.symbols) ? l.symbols : [];
     }
+    /** The buttons of the header, drawn again without taking the focus from the one in use. */
     function drawTools() {
+      var f = tools.querySelector(".w-filter"), typing = f && document.activeElement === f, at = typing ? f.selectionStart : 0;
+      T.keepFocus(tools, paintTools, typing ? function () { var n = tools.querySelector(".w-filter"); if (n) { n.focus({ preventScroll: true }); n.setSelectionRange(at, at); } return null; } : null);
+    }
+    var moreItems = [], headButtons = [];
+    /** A narrow header keeps Reload and "⋯" in view: what does not fit beside the title goes into the "⋯" menu. */
+    function fitTools() {
+      moreItems = [];
+      headButtons.forEach(function (b) { b.classList.remove("hidden"); });
+      var head = tools.parentNode;
+      if (!narrowNow || !head) return;
+      headButtons.forEach(function (b) {
+        if (head.scrollWidth <= head.clientWidth) return;
+        b.classList.add("hidden");
+        if (!b.classList.contains("w-ai-tag")) moreItems.push({ label: b.textContent.length > 2 ? b.textContent : b.title, onClick: function () { b.click(); } });
+      });
+    }
+    function paintTools() {
       tools.textContent = "";
       var isTable = def.type === "table" || (def.type === "chart" && item.view === "table");
       if (tv && isTable && item.view !== "chart" && !item.compact) {
@@ -1636,9 +1654,11 @@
         var field = pdef("cusip") && cur("cusip") ? "cusip" : "symbol";
         var group = ctx.groupOf(item, field);
         var entity = group && ctx.groupRef ? ctx.groupRef(group) : T.entities.resolve(field, cur(field), null, item);
-        T.menu(moreBtn, T.entities.actions(entity).concat(more));
+        T.menu(moreBtn, T.entities.actions(entity).concat(moreItems, more));
       });
       tools.appendChild(moreBtn);
+      headButtons = [].filter.call(tools.querySelectorAll("button"), function (b) { return b !== moreBtn && b.textContent !== "↻"; });
+      fitTools();
     }
     /** Pick the columns of a list; the choice is remembered for this card (not a layout edit). */
     function columnPicker(anchor) {
@@ -2285,7 +2305,7 @@
         node.classList.toggle("slim", st >= 1);
         if (tv && tv.setNarrow) tv.setNarrow(st);
       }
-      if (n === narrowNow) return;
+      if (n === narrowNow) { if (n) fitTools(); return; }
       narrowNow = n;
       node.classList.toggle("narrow", n);
       drawTools();

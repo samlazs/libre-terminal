@@ -86,8 +86,13 @@
     var r = anchor.getBoundingClientRect();
     var w = node.offsetWidth, h = node.offsetHeight;
     var left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
-    var top = r.bottom + 4;
-    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 4);
+    // under its anchor, or above it where there is more room; never over it: on a short screen the list scrolls instead
+    var top = r.bottom + 4, below = window.innerHeight - 8 - top, above = r.top - 4 - 8;
+    if (h > below) {
+      var room = Math.max(below, above);
+      if (h > room && room >= 60) { node.style.maxHeight = room + "px"; node.style.overflowY = "auto"; h = room; }
+      if (above > below || h > below) top = Math.max(8, r.top - h - 4);
+    }
     node.style.left = left + "px"; node.style.top = top + "px";
     popStack.push({ node: node, anchor: anchor, onClose: opts.onClose, onEscape: opts.onEscape });
     watchAnchor();
@@ -225,9 +230,9 @@
       var row = el("div", { class: "opt", role: "menuitem", tabindex: "0" }, it.label);
       if (it.danger) row.style.color = "var(--down)";
       row.addEventListener("click", function () {
-        var keys = document.activeElement === row && row.matches(":focus-visible");
+        var here = box.contains(document.activeElement);
         T.closePop();
-        if (keys && anchor && anchor.isConnected) anchor.focus();               // a menu it opens in turn goes on from the keyboard
+        if (here && anchor && anchor.isConnected) anchor.focus({ preventScroll: true });      // what it opens goes on from here, and comes back here
         it.onClick();
       });
       list.appendChild(row);
@@ -245,14 +250,105 @@
     if (keyed && list.querySelector(".opt")) list.querySelector(".opt").focus();
   };
 
+  // ---------- the keyboard inside a dialog ----------
+  // Open dialogs, newest last. Only the newest answers: what lies behind it is inert, Tab goes round inside it, and
+  // closing it gives the focus back to what opened it.
+  var layers = [], dialogId = 0;
+  var FOCUSABLE = 'a[href], button, input, select, textarea, summary, iframe, [contenteditable="true"], [tabindex]';
+  function focusables(node) {
+    return [].filter.call(node.querySelectorAll(FOCUSABLE), function (x) {
+      return !x.disabled && x.tabIndex >= 0 && x.type !== "hidden" && x.getClientRects().length > 0 && !x.closest("[inert]");
+    });
+  }
+  function topLayer() { return layers[layers.length - 1]; }
+  /** Everything but the newest dialog and the popovers it opens is out of reach; an element made inert by others is left as it is. */
+  function setInert() {
+    layers.forEach(function (l) { l.off.forEach(function (x) { x.inert = false; }); l.off = []; });
+    var top = topLayer();
+    if (!top) return;
+    var root = document.getElementById("modal-root"), behind = [].slice.call(document.body.children);
+    if (root && root.contains(top.node)) behind = behind.concat([].slice.call(root.children));
+    behind.forEach(function (x) {
+      if (x.inert || x.id === "pop-root" || x.contains(top.node) || /^(SCRIPT|STYLE)$/.test(x.tagName) || x.classList.contains("toast")) return;
+      x.inert = true; top.off.push(x);
+    });
+  }
+  /** What to give the focus back to: the element itself, else the one that replaced it (a card draws its buttons again). */
+  function remember(node) {
+    if (!node || node === document.body) return function () { return null; };
+    var card = node.closest(".w"), uid = card && card.dataset.uid, id = node.id, label = node.textContent;
+    return function () {
+      if (node.isConnected && !node.closest("[inert]") && node.getClientRects().length) return node;
+      if (id) return document.getElementById(id);
+      var now = uid && [].filter.call(document.querySelectorAll(".w"), function (w) { return w.dataset.uid === uid; })[0];
+      return now ? [].filter.call(now.querySelectorAll("button"), function (b) { return b.textContent === label && b.getClientRects().length; })[0] : null;
+    };
+  }
+  /**
+   * Make a node a modal dialog for the keyboard and for assistive technology. name: what it is called (default: its first
+   * heading). Returns the function that ends it.
+   */
+  T.trapFocus = function (node, name) {
+    var layer = { node: node, off: [], back: remember(document.activeElement) };
+    node.setAttribute("role", "dialog");
+    node.setAttribute("aria-modal", "true");
+    var head = node.querySelector("h1, h2, h3, b");
+    if (name) node.setAttribute("aria-label", name);
+    else if (!node.hasAttribute("aria-label") && !node.hasAttribute("aria-labelledby")) {
+      if (head) { if (!head.id) head.id = "dialog-name-" + (++dialogId); node.setAttribute("aria-labelledby", head.id); }
+      else node.setAttribute("aria-label", (node.textContent || "").trim().slice(0, 120) || "Dialog");
+    }
+    if (!node.hasAttribute("tabindex")) node.tabIndex = -1;
+    layers.push(layer);
+    setInert();
+    if (!node.contains(document.activeElement)) (focusables(node)[0] || node).focus({ preventScroll: true });
+    return function () {
+      var i = layers.indexOf(layer), was = i === layers.length - 1;
+      if (i < 0) return;
+      layer.off.forEach(function (x) { x.inert = false; }); layer.off = [];
+      layers.splice(i, 1);
+      setInert();
+      if (!was) return;
+      var to = layer.back(), top = topLayer();
+      if (top && !(to && top.node.contains(to))) to = focusables(top.node)[0] || top.node;
+      if (to) to.focus({ preventScroll: true });
+    };
+  };
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey || !layers.length) return;
+    var at = document.activeElement, pop = topPop(), box = pop && pop.node.contains(at) ? pop.node : topLayer().node;
+    var list = focusables(box), i = list.indexOf(at);
+    if (!list.length) { e.preventDefault(); box.focus(); return; }
+    if (i > 0 && i < list.length - 1 || i === 0 && !e.shiftKey && list.length > 1 || i > 0 && e.shiftKey) return;      // the browser's own next step
+    if (i < 0 && box.contains(at) && at !== box) return;
+    e.preventDefault();
+    list[e.shiftKey ? list.length - 1 : 0].focus();
+  }, true);
+  // a card behind that finishes loading and takes the focus gives it back
+  document.addEventListener("focusin", function (e) {
+    var top = topLayer();
+    if (!top || top.node.contains(e.target) || (e.target.closest && e.target.closest("#pop-root, .toast, .copy-ta"))) return;
+    (focusables(top.node)[0] || top.node).focus({ preventScroll: true });
+  });
+  /** Redraw part of a page and put the focus back on the button of the same name (or the one given by find). */
+  T.keepFocus = function (host, draw, find) {
+    var at = document.activeElement, had = at && at !== host && host.contains(at), name = had && (at.getAttribute("aria-label") || at.textContent);
+    draw();
+    if (!had || host.contains(document.activeElement)) return;
+    var to = find ? find() : [].filter.call(host.querySelectorAll("button"), function (b) { return (b.getAttribute("aria-label") || b.textContent) === name; })[0];
+    if (to) to.focus({ preventScroll: true });
+  };
+
   // open modals, newest last: Escape closes only the one on top (a dialog over the watchlist editor used to close both)
   var modals = [];
-  T.modal = function (node, onClose) {
-    var bg = el("div", { class: "modal-bg" }, node);
+  T.modal = function (node, onClose, name) {
+    var bg = el("div", { class: "modal-bg" }, node), release;
     modals.push(bg);
     function close() {
+      var open = bg.isConnected;
       bg.remove(); document.removeEventListener("keydown", key, true);
       var i = modals.indexOf(bg); if (i >= 0) modals.splice(i, 1);
+      if (open) release();
       if (onClose) onClose();
     }
     function key(e) {
@@ -263,6 +359,7 @@
     bg.addEventListener("mousedown", function (e) { if (e.target === bg) close(); });
     document.addEventListener("keydown", key, true);
     document.getElementById("modal-root").appendChild(bg);
+    release = T.trapFocus(node, name);
     return { close: close, el: bg };
   };
 
@@ -287,19 +384,34 @@
     document.body.appendChild(a); a.click();
     setTimeout(function () { a.remove(); }, 500);
   };
-  /** Copy text to the clipboard; tab-separated text pastes into Excel or Sheets as cells. */
+  /** The browser refused the clipboard: the text itself, alone in a field, for Ctrl+A and Ctrl+C. */
+  T.manualCopy = function (text, what) {
+    var ta = el("textarea", { class: "copy-text", readonly: "", rows: "10", spellcheck: "false", "aria-label": (what || "Text") + " to copy" }), m;
+    ta.value = text;
+    m = T.modal(el("div", { class: "modal copy-box" }, [
+      el("div", { class: "modal-head" }, [el("b", null, "Copy " + (what || "text").toLowerCase()), el("div", { class: "muted small" }, "The browser refused clipboard access. Press Ctrl+C to copy the selected text.")]),
+      ta,
+      el("div", { class: "le-foot" }, [el("span"), el("button", { class: "btn primary", type: "button", onclick: function () { m.close(); } }, "Close")])
+    ]));
+    ta.focus(); ta.select();
+    return m;
+  };
+  /** Copy text to the clipboard; tab-separated text pastes into Excel or Sheets as cells. Answers whether it was copied. */
   T.copyText = function (text, what) {
     function ok() { T.toast((what || "Text") + " copied to the clipboard"); }
     function fallback() {
-      var ta = el("textarea", { style: { position: "fixed", left: "-9999px", top: "0" } });
-      ta.value = text; document.body.appendChild(ta); ta.select();
+      var at = document.activeElement, top = topLayer();
+      var ta = el("textarea", { class: "copy-ta", "aria-hidden": "true", tabindex: "-1", style: { position: "fixed", left: "-9999px", top: "0" } });
+      ta.value = text; (top ? top.node : document.body).appendChild(ta); ta.select();
       var done = false;
       try { done = document.execCommand("copy"); } catch (e) { /* ignore */ }
       ta.remove();
-      if (done) ok(); else T.toast("Copy failed: the browser refused clipboard access");
+      if (at && at.isConnected) at.focus({ preventScroll: true });
+      if (done) ok(); else T.manualCopy(text, what);
+      return done;
     }
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback);
-    else fallback();
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { ok(); return true; }, fallback);
+    return Promise.resolve(fallback());
   };
   /** A safe file name from a card title. */
   T.fileName = function (title, ext) {

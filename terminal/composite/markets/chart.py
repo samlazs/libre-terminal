@@ -417,6 +417,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
     if text:
         lay["annotations"] = [dict(C._note("<br>".join(text)), y=1, yanchor="top", align="right")]
         if yields:                               # several lines of text: a band of their own above the lines, never over them
+            lay["annotations"][0]["name"] = "band"
             for axis in [v for k, v in lay.items() if k.startswith("yaxis") and v.get("domain", [0, 1])[1] == 1]:
                 axis["domain"] = [axis.get("domain", [0, 1])[0], 1 - NOTE_LINE * len(text)]
     yahoo = [s for s in all_syms if not s.startswith("FRED:") and s not in lines]

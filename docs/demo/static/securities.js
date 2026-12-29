@@ -188,7 +188,7 @@
 
   /** Shared editor body: an add box with name search, and the list with remove / move buttons. */
   function listEditor(get, set, hint) {
-    var input = el("input", { type: "text", placeholder: "Add: type a ticker or a company name, Enter (several: AAPL, MSFT, 7203.T)", spellcheck: "false", autocomplete: "off", class: "le-add" });
+    var input = el("input", { type: "text", placeholder: "Add: type a ticker or a company name, Enter (several: AAPL, MSFT, 7203.T)", spellcheck: "false", autocomplete: "off", class: "le-add", "aria-label": "Add symbols" });
     var rows = el("div", { class: "le-rows" });
     function add(list) {
       var cur = get().slice(), n = 0;
@@ -208,16 +208,29 @@
       if (e.key === "Enter" && (/[,;]/.test(v) || (/\s/.test(v) && v === v.toUpperCase()))) { e.preventDefault(); e.stopImmediatePropagation(); T.closePop(); add(parseSymbols(v)); }
     }, true);
     function move(i, d) { var cur = get().slice(), j = i + d; if (j < 0 || j >= cur.length) return; var t = cur[i]; cur[i] = cur[j]; cur[j] = t; set(cur); paint(); }
+    // moving or removing keeps the place: the same button of the same symbol, else its nearest neighbour, else the add box
+    var acts = ["up", "down", "remove"];
     function paint() {
+      var at = document.activeElement, row = at && rows.contains(at) && at.closest(".le-row"), top = rows.scrollTop;
+      var was = row && { sym: row.dataset.symbol, i: [].indexOf.call(rows.children, row), act: at.dataset.act };
+      drawRows();
+      rows.scrollTop = top;
+      if (!was) return;
+      var left = rows.querySelectorAll(".le-row"), same = [].filter.call(left, function (r) { return r.dataset.symbol === was.sym; })[0] || left[Math.min(was.i, left.length - 1)];
+      var to = same && same.querySelector('[data-act="' + was.act + '"]');
+      if (to) { to.focus({ preventScroll: true }); same.scrollIntoView({ block: "nearest" }); } else input.focus();
+    }
+    function drawRows() {
       rows.textContent = "";
       var cur = get();
       if (!cur.length) rows.appendChild(el("div", { class: "muted", style: { padding: "14px 4px" } }, hint || "Empty. Add symbols above."));
       cur.forEach(function (s, i) {
-        rows.appendChild(el("div", { class: "le-row" }, [
+        var act = function (n, says, glyph, fn) { return el("button", { class: "icon-btn", type: "button", "data-act": acts[n], title: says, "aria-label": says, onclick: fn }, glyph); };
+        rows.appendChild(el("div", { class: "le-row", "data-symbol": s }, [
           el("span", { class: "mono le-sym" }, s), el("span", { class: "le-nm" }, T.sec.nameOf(s)),
-          el("button", { class: "icon-btn", type: "button", title: "Move up", onclick: function () { move(i, -1); } }, "↑"),
-          el("button", { class: "icon-btn", type: "button", title: "Move down", onclick: function () { move(i, 1); } }, "↓"),
-          el("button", { class: "icon-btn", type: "button", title: "Remove " + s, onclick: function () { set(get().filter(function (x) { return x !== s; })); paint(); } }, "✕")
+          act(0, "Move " + s + " up", "↑", function () { move(i, -1); }),
+          act(1, "Move " + s + " down", "↓", function () { move(i, 1); }),
+          act(2, "Remove " + s, "✕", function () { set(get().filter(function (x) { return x !== s; })); paint(); })
         ]));
       });
     }
@@ -348,7 +361,8 @@
     function list() { return T.lists.get(cur); }
     function commit() { save(); dirty = true; }
     var ed = listEditor(function () { return list().symbols; }, function (syms) { own(); var l = own().filter(function (x) { return x.id === cur; })[0] || own()[0]; l.symbols = syms; commit(); paintBar(); });
-    function paintBar() {
+    function paintBar() { T.keepFocus(pickBox, drawBar); }
+    function drawBar() {
       pickBox.textContent = "";
       var dd = T.dropdown({ value: cur, options: T.lists.options(), width: 300, onChange: function (v) { if (v) { cur = v; paintBar(); ed.paint(); } } });
       dd.classList.add("le-dd");

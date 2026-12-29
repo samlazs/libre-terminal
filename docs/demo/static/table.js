@@ -28,7 +28,7 @@
     else if (def.scale) out = nf(dp == null ? 2 : dp, dp == null ? 2 : dp, true).format(v / def.scale) + def.scaleUnit;   // one unit per column
     else {
       var a = Math.abs(v);
-      if (dp != null) out = nf(dp, dp, true).format(v);
+      if (dp != null) out = nf(dp, def.maxDecimals || dp, true).format(v);       // maxDecimals: more where the figure has them (a policy rate of 4.125%)
       else if (abbrevMin && a >= abbrevMin) {
         if (a >= 1e12) out = nf(2, 2, true).format(v / 1e12) + "T";
         else if (a >= 1e9) out = nf(2, 2, true).format(v / 1e9) + "B";
@@ -193,13 +193,22 @@
         pin: d.pinned === "left", sort: d.sort || null, fromDef: true
       });
     });
-    var sample = rows.slice(0, 400);
+    var sample = rows.length > 800 ? rows.slice(0, 400).concat(rows.slice(-400)) : rows;
     sample.forEach(function (r) {
       for (var k in r) if (!seen[k] && k.charAt(0) !== "_") { seen[k] = 1; cols.push({ field: k, name: H[k] || pretty(k), tip: "", def: Object.assign({ field: k }, F[k]), type: null, hide: false, pin: false }); }
     });
     // infer types + drop all-empty columns
     var scan = rows.length > 3000 ? rows.slice(0, 3000) : rows;
+    // a column empty in the first 3,000 rows may start later (the 2-year yield beside a 10-year one that is 14 years older):
+    // look on to its first figure, and judge it by the rows from there
+    function scanFor(c) {
+      var has = function (r) { var v = r && r[c.field]; return v != null && v !== ""; };
+      if (scan === rows || scan.some(has)) return scan;
+      for (var i = scan.length; i < rows.length; i++) if (has(rows[i])) return rows.slice(i, i + 3000);
+      return scan;
+    }
     cols = cols.filter(function (c) {
+      var scan = c.scan = scanFor(c);
       // the type most cells have: a statement whose first row is "Reported Currency: CAD" is still a column of amounts,
       // so it gets one scale (review A3: TMX showed 320,000,000 beside 1.57B in one row)
       var has = false, t = null, other = null, nums = 0, others = 0;
@@ -212,8 +221,8 @@
       else if (has && c.type === "number" && t && t !== "number") c.type = t;
       return has;
     });
-    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, scan); });   // mixed: each row has its own unit
-    cols.forEach(function (c) { if (c.type === "date") c.clock = T.hasClock(scan, c.field); });
+    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, c.scan); });   // mixed: each row has its own unit
+    cols.forEach(function (c) { if (c.type === "date") c.clock = T.hasClock(c.scan, c.field); delete c.scan; });
     cols.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0); });
     return cols;
   }
@@ -221,6 +230,10 @@
   // ids, links and keys say nothing in a list view; they stay available under "Columns" (and in the flipped record view)
   var ID_HIDE = /(^|_)(id|cik|cusip|isin|figi|lei|uuid|guid|key|url|link|hash|timezone|orderbook_id|sequence_number|mic_code|upi_fisn|unique_product_identifier)$/i;
   var EXPIRY = /(^|_)(expiration|expiry|expiration_date|maturity|maturity_date|delivery|settlement_date|contract_month)$/i;
+  // the day something starts, ends or was launched, listed or issued: never the day of the figures ("latest")
+  var NOT_ASOF = /(^|_)(start|end|begin|from|to|inception|launch|listing|listed|issue|issued|issuance|ipo|first_trade|founded|period_end)(_?date)?$/i;
+  // what a list of trades is about: it stays even when a quiet minute gives every row the same price or time
+  var TRADED = /(^|_)(price|last|close)$|(^|_)(time|timestamp|datetime)$/i;
   var DATEISH = /(date|timestamp)$|(^|_)(period|period_ending|time|month|quarter)$/i;
   /** The columns a list shows by default. The ticker the card is about (opts.subject, in its title) is not repeated on every row. */
   function defaultColumns(baseCols, rows, opts, spec) {
@@ -266,7 +279,7 @@
         if (first === null) first = s; else if (s !== first) same = false;
       }
       // the same value on every row (symbol, currency, provider); a unit or survey year stays: it is what the numbers are
-      if (!isClick && n >= 4 && same && n === scan.length && !/^(units?|survey year)$/i.test(c.field)) return false;
+      if (!isClick && n >= 4 && same && n === scan.length && !/^(units?|survey year)$/i.test(c.field) && !c.clock && !TRADED.test(c.field)) return false;
       if (!isClick && n && len / n > 120 && i > 1) return false;                // long text reads better in the flipped record view
       return true;
     });
@@ -585,6 +598,9 @@
     return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
   }
 
+  /** The words of a coded value (terminal/columns.py LABELS), or "". */
+  function labelOf(def, v) { return typeof v === "string" && def && def.labels && Object.prototype.hasOwnProperty.call(def.labels, v) ? def.labels[v] : ""; }
+
   T.table = function (host, opts) {
     var baseRows = T.normalizeRows(opts.data).map(T.rowUnits);
     // comps: summary rows are recomputed when the owner leaves a peer out, so the table keeps its own copies
@@ -622,7 +638,35 @@
     var table = el("table"), thead = el("thead"), tbody = el("tbody");
     table.appendChild(thead); table.appendChild(tbody); wrap.appendChild(table);
     host.appendChild(wrap);
+    var popLine = null;                         // comps: who the summary rows are made of, when it is not every peer shown
     var rendered = 0, CHUNK = 120;
+    /**
+     * Scrolled sideways, a figure half under the pinned columns would lose its minus sign (-88.88% read 88.88%): it is
+     * hidden whole, with a mark, until it fits. The second pinned column stands beside the first, not on it.
+     */
+    function guardCut() {
+      var pins = thead.querySelectorAll("th.pin"), box = wrap.getBoundingClientRect();
+      if (!box.width) return;
+      if (pins.length > 1) wrap.style.setProperty("--pin2", pins[0].getBoundingClientRect().width + "px");
+      [].forEach.call(tbody.querySelectorAll("td.cut"), function (td) { td.classList.remove("cut"); });
+      if (!wrap.scrollLeft) return;
+      var edge = box.left + wrap.clientLeft;
+      [].slice.call(pins, 0, 2).forEach(function (th) { edge = Math.max(edge, th.getBoundingClientRect().right); });
+      var under = [].filter.call(thead.querySelectorAll("th:not(.pin)"), function (th) { var r = th.getBoundingClientRect(); return r.left < edge && r.right > edge; })[0];
+      if (!under) return;
+      var at = under.cellIndex, rows = tbody.rows, lo = 0, hi = rows.length, text = document.createRange();
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (rows[mid].getBoundingClientRect().bottom < box.top) lo = mid + 1; else hi = mid; }
+      var cut = [];
+      function look(row) {
+        var td = row && row.cells[at];
+        if (!td || !td.classList.contains("n") || td.classList.contains("null") || !td.firstChild) return;
+        text.selectNodeContents(td);
+        if (text.getBoundingClientRect().left < edge) cut.push(td);
+      }
+      for (; lo < rows.length && rows[lo].getBoundingClientRect().top <= box.bottom; lo++) look(rows[lo]);
+      if (pinCount === 1) look(rows[rows.length - 1]);              // a single summary row stays at the bottom of the card
+      cut.forEach(function (td) { td.classList.add("cut"); });
+    }
 
     var hasSections = baseRows.some(function (r) { return r && r._section; });
     var defaultVis = defaultColumns(baseCols, baseRows, Object.assign({}, opts, { cols: null }), opts.spec);
@@ -742,6 +786,7 @@
           var v = r[visCols[i].field];
           if (v != null) hay += " " + (typeof v === "object" ? JSON.stringify(v) : v);
           if (r._text && r._text[visCols[i].field]) hay += " " + r._text[visCols[i].field];
+          hay += " " + labelOf(visCols[i].def, v);
         }
         hay = hay.toLowerCase();
         return (above = terms.every(function (t) { return hay.indexOf(t) >= 0; }));
@@ -835,6 +880,8 @@
       }
       // a readable form of what the source wrote (a filed name, a stake that is gone), for the eye only: sorting, links and exports use the row's value
       var said = !c.perRow && row._text && row._text[c.field];
+      // a code in words (strong_buy: Strong buy), in the same way
+      var coded = labelOf(def, v);
       var wid = opts.sourceCard && opts.sourceCard.widgetId || "";
       if (wid === "imf_portwatch_disruption_events_imf_obb" && /^(eventid|eventname)$/.test(c.field)) {
         def = { renderFn: "cellOnClick", renderFnParams: { groupBy: { paramName: "event_id", valueField: "eventid" } } };
@@ -904,6 +951,7 @@
         var ftip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
         td.title = ftip ? td.textContent + " — " + ftip : String(v);
         if (said) td.textContent = said;
+        if (def.word && !c.perRow && row[def.word.field] === def.word.is) td.textContent = def.word.text + " " + td.textContent;       // what this row's figure is, beside it at any width
         if (ftip) cls += " has-tip";
         var rf = def.renderFn;
         if (rf === "greenRed" || (Array.isArray(rf) && rf.indexOf("greenRed") >= 0)) cls += flat ? "" : v > 0 ? " pos" : v < 0 ? " neg" : "";
@@ -962,7 +1010,7 @@
           var isDate = type === "date" || DATE_RE.test(s);
           s = isDate ? T.fmtDate(s, c.clock) : s;
           if (s.length > 160) { td.title = s.slice(0, 3000); s = s.slice(0, 160) + "…"; }
-          td.textContent = said || s;
+          td.textContent = said || coded || s;
           if (said) td.title = "Filed as " + s;
           if (def.nm && s === "NM") { cls += " n nm"; td.title = def.nm; }             // not meaningful: in line with the figures, said on hover
           // a text cell coloured by its value, or by another field of its row ({field, classes: {value: class}}): the
@@ -986,21 +1034,43 @@
       return td;
     }
 
+    function peerName(r) { return String(r.symbol || r.name || "peer"); }
+    /** Who the summary rows are made of: null when it is every peer and all of them are on screen. */
+    function population() {
+      if (!hasStats || view.transposed) return null;
+      var hid = peerRows.filter(function (r) { return view.rows.indexOf(r) < 0; });
+      if (!excl.length && !hid.length) return null;
+      var used = peerRows.filter(function (r) { return excl.indexOf(r) < 0; });
+      return { used: used, hidden: hid, text: "Summary uses " + used.length + " of " + peerRows.length + " peers" + (hid.length ? " · " + hid.length + " hidden by filter" : "") };
+    }
+    function sayPopulation() {
+      var p = population();
+      if (!p) { if (popLine) popLine.textContent = ""; return; }
+      if (!popLine) { popLine = el("div", { class: "comp-pop", role: "status" }); wrap.parentNode.insertBefore(popLine, wrap.nextSibling); }
+      popLine.textContent = p.text;
+      popLine.title = "In the summary: " + (p.used.map(peerName).join(", ") || "none") + (p.hidden.length ? "\nHidden by filter: " + p.hidden.map(peerName).join(", ") : "");
+    }
+
     /** Comps: a peer can be left out of the summary rows (median, trimmed mean, mean, high, low); a view choice, never a layout edit. */
     function addExclude(tr, row) {
       var out = excl.indexOf(row) >= 0;
       if (out) tr.classList.add("comp-excl");
       var b = el("button", { type: "button", class: "comp-excl-btn", "aria-pressed": out ? "true" : "false",
         title: out ? "Include this peer in the summary rows" : "Leave this peer out of the summary rows",
-        "aria-label": out ? "Include peer" : "Exclude peer" }, out ? "○" : "●");
+        "aria-label": (out ? "Include " + peerName(row) + " in" : "Exclude " + peerName(row) + " from") + " summaries" }, out ? "○" : "●");
+      b._peer = row;
       b.addEventListener("click", function (e) {
         e.stopPropagation(); e.preventDefault();
         var k = excl.indexOf(row);
         if (k >= 0) excl.splice(k, 1); else excl.push(row);
         recomputeStats();
         var top = wrap.scrollTop, left = wrap.scrollLeft;
+        var shownRows = rendered;
         render();
+        while (rendered < shownRows && rendered < view.rows.length) appendChunk();
         wrap.scrollTop = top; wrap.scrollLeft = left;
+        var again = [].filter.call(tbody.querySelectorAll(".comp-excl-btn"), function (x) { return x._peer === row; })[0];
+        if (again) again.focus({ preventScroll: true });
       });
       tr.firstChild.insertBefore(b, tr.firstChild.firstChild);
     }
@@ -1067,13 +1137,15 @@
         tbody.insertBefore(el("tr", { class: "wl-empty" }, el("td", { colspan: Math.max(1, view.cols.length) }, "No rows match your active watchlist")), tbody.firstChild);
       }
       wrap.scrollTop = 0;
+      guardCut();
+      sayPopulation();
       if (opts.onCount) {
         var isData = function (r) { return !r._section && !r._pin && !r._node; };
         var total = dataCount, shown = view.transposed ? (state.wl && !state.filter.trim() ? wlRows(baseRows).filter(isData).length : view.rows.length) : view.rows.filter(isData).length;
         var nAll = baseCols.length, asOf = "";
         // as-of: the latest date in the list's date column (never a future expiry or forecast period end; "updated" is only the fetch time)
         var today = T.marketDate ? T.marketDate() : new Date().toISOString().slice(0, 10);
-        var dcol = visCols.filter(function (c) { return c.type === "date" && !EXPIRY.test(c.field) && !/(^|_)(end_date|period_end)$/i.test(c.field) && !opts.calendar; })[0];
+        var dcol = visCols.filter(function (c) { return c.type === "date" && !EXPIRY.test(c.field) && !NOT_ASOF.test(c.field) && !opts.calendar; })[0];
         if (dcol && total >= 1) baseRows.forEach(function (r) { var v = String(r[dcol.field] || "").slice(0, 10); if (DATE_RE.test(v) && v <= today && v > asOf) asOf = v; });
         var countText = view.transposed && state.filter.trim()
           ? nf(0, 0, true).format(shown) + " of " + nf(0, 0, true).format(view.totalFields) + " fields"
@@ -1088,9 +1160,11 @@
 
     wrap.addEventListener("scroll", function () {
       if (rendered < view.rows.length && wrap.scrollTop + wrap.clientHeight > wrap.scrollHeight - 400) appendChunk();
+      guardCut();
     });
 
     render();
+    if (window.ResizeObserver) { var sized = new ResizeObserver(function () { guardCut(); }); sized.observe(wrap); sized.observe(table); }
 
     return {
       el: wrap,
@@ -1160,8 +1234,14 @@
           }
           return Array.isArray(v) ? v.join(" ") : v;
         }
-        var lines = [cols.map(function (c) { return q(c.perRow ? c.name : c.name + unitTag(c.name, units[c.field])); }).join(sep)];
-        view.rows.forEach(function (r) { if (!r._section) lines.push(cols.map(function (c) { return q(val(r, c)); }).join(sep)); });
+        // comps: which peers the summary rows were made of travels with the file, also the peers a filter keeps off it
+        var pop = population(), isIn = function (r) { return peerRows.indexOf(r) < 0 ? "" : excl.indexOf(r) < 0 ? "yes" : "no"; };
+        var lines = [cols.map(function (c) { return q(c.perRow ? c.name : c.name + unitTag(c.name, units[c.field])); }).concat(pop ? ["In summary"] : []).join(sep)];
+        view.rows.forEach(function (r) { if (!r._section) lines.push(cols.map(function (c) { return q(val(r, c)); }).concat(pop ? [isIn(r)] : []).join(sep)); });
+        if (pop) {
+          var out = excl.map(peerName).join(" "), hid = pop.hidden.map(peerName).join(" ");
+          lines.push("", q(pop.text + ". In the summary: " + (pop.used.map(peerName).join(" ") || "none") + (out ? ". Left out: " + out : "") + (hid ? ". Hidden by filter: " + hid : "")));
+        }
         return lines.join("\r\n");
       }
     };
@@ -1222,11 +1302,45 @@
     });
   }
 
+  /** The lines of a figure's captions (annotations a view names "caption", placed on the plot and not on a date) as plain text. */
+  T.figureCaption = function (layout) {
+    var out = [];
+    ((layout && layout.annotations) || []).filter(isCaption).forEach(function (a) {
+      String(a.text || "").split(/<br\s*\/?>/i).forEach(function (l) {
+        l = l.replace(/<\/?[a-z][^>]*>/gi, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").trim();
+        if (l) out.push(l);
+      });
+    });
+    return out;
+  };
+  function isCaption(a) { return !!a && a.name === "caption" && a.xref === "paper" && a.yref === "paper"; }
+  /** Print the caption as wrapping lines under the plot, where it can never cover the latest point. */
+  function printCaption(node, lines) {
+    node._caption = lines;
+    var old = node.nextElementSibling;
+    if (old && old.classList.contains("plot-cap")) old.remove();
+    if (lines.length && node.parentNode) node.parentNode.insertBefore(el("div", { class: "plot-cap" }, lines.map(function (l) { return el("div", {}, l); })), node.nextSibling);
+  }
+  /** Text broken into lines that fit w pixels in the export's caption type. */
+  function wrapText(text, w) {
+    var cx = document.createElement("canvas").getContext("2d");
+    if (cx) cx.font = '11px system-ui, -apple-system, "Segoe UI", sans-serif';
+    var wide = function (s) { return cx ? cx.measureText(s).width : s.length * 6; }, out = [], line = "";
+    String(text).split(/\s+/).forEach(function (word) {
+      var next = line ? line + " " + word : word;
+      if (line && wide(next) > w) { out.push(line); line = word; } else line = next;
+    });
+    if (line) out.push(line);
+    return out;
+  }
+
   /** Render a Plotly figure produced by the backend, re-skinned for this surface. */
   T.plotFigure = function (node, fig) {
     if (typeof fig === "string") { try { fig = JSON.parse(fig); } catch (e) { node.textContent = "Invalid chart payload."; return; } }
     if (!fig || !Array.isArray(fig.data) || !fig.data.length) { node.textContent = "No chart data returned for these settings."; return; }
     var layout = Object.assign({}, fig.layout || {});
+    printCaption(node, T.figureCaption(layout));
+    if (node._caption.length) layout.annotations = layout.annotations.filter(function (a) { return !isCaption(a); });
     layout.paper_bgcolor = "rgba(0,0,0,0)";
     layout.plot_bgcolor = "rgba(0,0,0,0)";
     layout.font = Object.assign({}, layout.font, { color: INK.text2 });
@@ -1281,8 +1395,8 @@
     return lines.join("\r\n");
   };
   /**
-   * The layout and size of a chart PNG: the card title on top; under the chart the source (left) and, unless
-   * opts.attribution is false, a small product footer (right).
+   * The layout and size of a chart PNG: the card title on top; under the chart its caption, then the source (left) and,
+   * unless opts.attribution is false, a small product footer (right).
    */
   T.pngExportLayout = function (gd, title, sourceLine, opts) {
     var showAttr = !(opts && opts.attribution === false);
@@ -1292,20 +1406,24 @@
     lay.margin = Object.assign({ l: 52, r: 16, b: 34, t: 10 }, lay.margin);
     lay.margin.t = (lay.margin.t || 10) + 36;
     lay.title = { text: T.esc(title || ""), x: 0.01, xanchor: "left", y: 0.985, yanchor: "top", font: { color: INK.text, size: 15 } };
-    var foot = !!sourceLine || showAttr;
-    if (foot) {
+    var foot = !!sourceLine || showAttr, w = Math.max(gd.offsetWidth || 0, 900), cap = [];
+    (gd._caption || []).forEach(function (l) { cap = cap.concat(wrapText(l, w - (lay.margin.l || 0) - (lay.margin.r || 0) - 8)); });
+    var capH = cap.length ? cap.length * 15 + 4 : 0, footH = foot ? 26 : 0;
+    if (foot || cap.length) {
       // the footer goes under the chart, below whatever the tick labels took (the drawn bottom margin), so it is never cut off
       var drawnB = (gd._fullLayout && gd._fullLayout._size && gd._fullLayout._size.b) || lay.margin.b || 34;
-      lay.margin.b = drawnB + 26;
+      lay.margin.b = drawnB + capH + footH;
       lay.xaxis = Object.assign({}, lay.xaxis, { automargin: false });
       var notes = [];
-      if (sourceLine) notes.push({ text: T.esc(sourceLine), xref: "paper", yref: "paper", x: 0, y: 0, xanchor: "left", yanchor: "top", yshift: -(drawnB + 4),
+      if (cap.length) notes.push({ text: cap.map(T.esc).join("<br>"), xref: "paper", yref: "paper", x: 0, y: 0, xanchor: "left", yanchor: "top", yshift: -(drawnB + 4),
+        showarrow: false, align: "left", font: { color: INK.text2, size: 11 } });
+      if (sourceLine) notes.push({ text: T.esc(sourceLine), xref: "paper", yref: "paper", x: 0, y: 0, xanchor: "left", yanchor: "top", yshift: -(drawnB + capH + 4),
         showarrow: false, align: "left", font: { color: INK.muted, size: 11 } });
-      if (showAttr) notes.push({ text: T.esc(brand), xref: "paper", yref: "paper", x: 1, y: 0, xanchor: "right", yanchor: "top", yshift: -(drawnB + 4),
+      if (showAttr) notes.push({ text: T.esc(brand), xref: "paper", yref: "paper", x: 1, y: 0, xanchor: "right", yanchor: "top", yshift: -(drawnB + capH + 4),
         showarrow: false, align: "right", font: { color: "#6f6d68", size: 10 } });
       lay.annotations = (lay.annotations || []).concat(notes);
     }
-    var w = Math.max(gd.offsetWidth || 0, 900), h = Math.max((gd.offsetHeight || 0) + 36 + (foot ? 26 : 0), 480);
+    var h = Math.max((gd.offsetHeight || 0) + 36 + footH + capH, 480);
     lay.width = w; lay.height = h;
     return { layout: lay, width: w, height: h };
   };

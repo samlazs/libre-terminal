@@ -146,7 +146,7 @@ def _policy_feeds(codes=None, *, official_first=False):
                 got = C._serve(got)
                 daily[iso], meta["src"][iso] = pts, source
                 ahead = next(((d, v) for d, v in got.get("changes") or [] if d > today and v != pts[-1][1]), None)
-                meta["note"][iso] = got.get("note") or "deposit facility rate" + (f"; {ahead[1]:.2f}% from {ahead[0]}" if ahead else "")
+                meta["note"][iso] = got.get("note") or "deposit facility rate" + (f"; {rate_text(ahead[1])}% from {ahead[0]}" if ahead else "")
             return {}, daily, meta
 
     with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
@@ -184,7 +184,7 @@ def _policy_feeds(codes=None, *, official_first=False):
         got = C._serve(got)                               # its "saved copy" notice only where the copy is used
         daily[iso], meta["src"][iso] = pts, source
         ahead = next(((d, v) for d, v in got.get("changes") or [] if d > today and v != pts[-1][1]), None)
-        meta["note"][iso] = got.get("note") or "deposit facility rate" + (f"; {ahead[1]:.2f}% from {ahead[0]}" if ahead else "")
+        meta["note"][iso] = got.get("note") or "deposit facility rate" + (f"; {rate_text(ahead[1])}% from {ahead[0]}" if ahead else "")
     month_got, month_err = None, None
     try:
         month_got = month.result()
@@ -222,6 +222,12 @@ def policy_sources(meta, codes):
 
 
 DAILY_POLICY_MAX_AGE = 120          # days: an older daily series is not used (the monthly one then speaks, labelled)
+
+
+def rate_text(v):
+    """A policy rate as every view writes it: two decimals, three where it has them (4.125, never 4.12 in one place and 4.13 in another)."""
+    s = f"{v:.3f}"
+    return s[:-1] if s.endswith("0") else s
 
 
 def _policy_series(codes=None):
@@ -302,8 +308,8 @@ def policy_rate_history(central_bank="US,XM,GB,JP", start="2015", country=None, 
             continue
         shown.append(iso)
         name = ISO_NAMES.get(iso, iso)
-        traces.append({"type": "scatter", "mode": "lines", "name": f"{name}  {ser[-1][1]:.2f}%", "x": [p for p, _ in ser], "y": [v for _, v in ser],
-                       "line": {"width": 2, "shape": "hv", "color": C.PALETTE[i % len(C.PALETTE)]}, "hovertemplate": "%{y:.2f}%<extra>" + name + "</extra>"})
+        traces.append({"type": "scatter", "mode": "lines", "name": f"{name}  {rate_text(ser[-1][1])}%" + (" midpoint" if iso == "US" else ""), "x": [p for p, _ in ser], "y": [v for _, v in ser],
+                       "line": {"width": 2, "shape": "hv", "color": C.PALETTE[i % len(C.PALETTE)]}, "text": [rate_text(v) for _, v in ser], "hovertemplate": "%{text}%<extra>" + name + "</extra>"})
     if not traces:
         raise C.CompositeError("No policy-rate history for: " + ", ".join(codes))
     lay = C._layout(len(traces) > 1)

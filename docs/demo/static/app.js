@@ -33,8 +33,9 @@
           el("button", { class: "btn " + (danger ? "danger" : "primary"), type: "button", onclick: function () { finish(getValue()); } }, okLabel)
         ])
       ]);
-      m = T.modal(box, function () { if (!done) { done = true; resolve(null); } });
+      m = T.modal(box, function () { if (!done) { done = true; resolve(null); } }, typeof title === "string" ? title : "");
       if (body && body.tagName === "INPUT") {
+        if (typeof title === "string" && !body.hasAttribute("aria-label")) body.setAttribute("aria-label", title);
         body.addEventListener("keydown", function (e) { if (e.key === "Enter") finish(getValue()); });
         body.focus(); body.select();
       }
@@ -2805,7 +2806,7 @@
     var input = el("input", { type: "search", placeholder: "Search " + S.lib.length.toLocaleString() + " widgets: income statement, yield curve, CDS, CPI, options…", autocomplete: "off" });
     var chips = el("div", { class: "chips" }), chips2 = el("div", { class: "chips" }), list = el("div", { class: "lib-list" }), foot = el("div", { class: "modal-foot" });
     var box = el("div", { class: "modal" }, [el("div", { class: "modal-head" }, [input, chips2, chips]), list, foot]);
-    var m = T.modal(box);
+    var m = T.modal(box, null, "Add a widget");
     function chip(label, on, fn) { return el("button", { class: "chip" + (on ? " on" : ""), type: "button", onclick: fn }, label); }
     function drawChips() {
       chips2.textContent = "";

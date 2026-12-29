@@ -606,6 +606,27 @@ def violations(out, name: str | None = None) -> list[str]:
     return v
 
 
+_declared: dict = {}
+
+
+def undeclared(out, name: str) -> list[str]:
+    """The row fields of a view's table that its card does not declare (xwidgets.py): the page would show them under a name
+    made from the field ("Key"). A field for the terminal's own use is declared with hide=True, or starts with "_"."""
+    if not isinstance(out, dict) or not isinstance(out.get("results"), list):
+        return []
+    if not _declared:
+        import xwidgets                             # terminal/xwidgets.py (imported late: it is not part of composite)
+        for w in xwidgets.widgets().values():
+            cols = w["data"]["table"].get("columnsDefs")
+            if w["type"] == "table" and cols and w["endpoint"].startswith("/x/"):
+                view = w["endpoint"][3:].split("?")[0]
+                _declared[view] = _declared.get(view, frozenset()) | {c["field"] for c in cols}
+    known = _declared.get(name)
+    if known is None:
+        return []
+    return sorted({k for r in out["results"] if isinstance(r, dict) for k in r if not str(k).startswith("_")} - known)
+
+
 def enforce(name: str, out) -> None:
     """Raise (strict mode) or log once per view when an answer is outside the envelope."""
     v = violations(out, name)
@@ -616,6 +637,14 @@ def enforce(name: str, out) -> None:
     if name not in _logged:
         _logged.add(name)
         _log.warning("view %s answered outside the envelope: %s", name, "; ".join(v))
+
+
+def enforce_declared(name: str, fn, out) -> None:
+    """Strict mode: a table of ours that returns a field its card does not declare raises. A stand-in view written inside a
+    test (fn of the script itself) is not one of ours."""
+    extra = undeclared(out, name) if strict() and getattr(fn, "__module__", "") != "__main__" else []
+    if extra:
+        raise ContractViolation(f"view {name}: row fields {', '.join(extra)} are not declared in xwidgets.py")
 
 
 def enforce_finite(name: str, out) -> None:

@@ -67,7 +67,7 @@ from .rates.curves import (  # noqa: F401
 from .rates.policy import (  # noqa: F401
     ISO_NAMES, POLICY_OPTIONS, EURO_MEMBERS, BIS_SOURCE, _bis_rates, _bis_policy, _bis_policy_daily,
     DAILY_POLICY_MAX_AGE, _policy_series, _policy_row, policy_rates, _policy_history_points,
-    policy_rate_history, FED_SOURCE, ECB_SOURCE, _fed_target, _ecb_dfr, _policy_feeds, policy_sources,
+    policy_rate_history, FED_SOURCE, ECB_SOURCE, _fed_target, _ecb_dfr, _policy_feeds, policy_sources, rate_text,
 )
 from .rates.oecd import (  # noqa: F401
     _oecd_series, _oecd_latest, OECD_ALIAS, DURATIONS, _oecd_key, FRED_MEI, FRED_MEI_PREFIX, oecd_source,
@@ -164,6 +164,7 @@ def dispatch(name, params, fn=None):
         return out if out.get("as_of") or out.get("as_of_na") else dict(out, as_of_na=_contract.UNDATED.get(name, _contract.NO_DATE))
     out = _contract.finish(out, name)
     _contract.enforce(name, out)
+    _contract.enforce_declared(name, fn, out)
     return out
 
 DELAYED_VIEWS = {"board", "futures_term_structure", "watchlist", "fx_matrix", "fx_moves", "fx_trend", "chart", "snapshot", "perf_bars", "performance", "comps", "market_scatter"}

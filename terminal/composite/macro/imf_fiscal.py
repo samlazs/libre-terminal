@@ -238,7 +238,7 @@ def imf_fiscal(country=DEFAULT, view="debt", range="10Y", **_):
     if len(flat) < len(shown):
         layout["shapes"] = [{"type": "line", "xref": "x", "yref": "paper", "x0": newest, "x1": newest, "y0": 0, "y1": 1, "layer": "below",
                              "line": {"color": C.INK["text2"], "width": 1, "dash": "dot"}}]
-        layout["annotations"] = [dict(C._note("IMF projections"), xref="x", x=newest, y=1, xanchor="left", yanchor="top")]
+        layout["annotations"] = [dict(C._note("IMF projections"), name="date", xref="x", x=newest, y=1, xanchor="left", yanchor="top")]
     meaning = ("Gross debt of general government, percent of GDP. It is not net of the government's financial assets." if view == "debt" else
                "Net lending (+) or borrowing (-) of general government: revenue minus total spending, percent of GDP; below zero is a deficit.")
     return {"data": traces, "layout": layout, "summary": summary, "units": {"level": "pct", "projection": "pct"}, "notes": notes,

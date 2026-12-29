@@ -86,6 +86,12 @@ def _yld(field, name, tip):
     return _col(field, name, tip=tip, decimalPlaces=2, suffix="%")
 
 
+def _policy(field, name, tip, us=("key", "united_states")):
+    """A central bank's rate: the middle of a 25 bp target range has three decimals (4.125%), as policy.rate_text writes it.
+    The Federal Reserve sets a range, so the figure of the row where us[0] is us[1] says that it is the midpoint."""
+    return _col(field, name, tip=tip, decimalPlaces=2, maxDecimals=3, suffix="%", **({"word": {"field": us[0], "is": us[1], "text": "midpoint"}} if us else {}))
+
+
 CLICK_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "symbol", "valueField": "symbol"}}}
 CLICK_TICKER = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "symbol", "valueField": "ticker"}}}
 OPEN_SYMBOL = {"renderFn": "cellOnClick", "renderFnParams": {"actionType": "groupBy", "groupBy": {"paramName": "__open", "valueField": "symbol"}}}
@@ -237,6 +243,7 @@ def widgets():
                  _col("primary_url", "Primary document", "text", hide=True),
                  _col("document_url", "Filing", "text", "The filing on SEC EDGAR."),
                  _col("form", "Form", "text", "8-K, or 8-K/A for an amendment.", hide=True),
+                 _col("accepted_date", "Accepted", "text", "When SEC EDGAR accepted the filing.", hide=True),
                  _col("description", "Description", "text", "The primary document's description as filed.", hide=True, showIfAny=True)]),
         _w("x_snapshot", "Company Snapshot", "The company on one screen: what it does, price and valuation, profitability and growth, analyst consensus and target, next earnings.",
            "markdown", "/x/snapshot", [_p("symbol", "Symbol", "AAPL", "Yahoo Finance ticker.")], "Fundamentals", YAHOO, w=24, h=24, refetch=900000),
@@ -360,7 +367,7 @@ def widgets():
                  _bp("y10_chg_1y", "10Y 1Y chg", "Change in the 10-year yield over one year, in basis points.", tenths=True),
                  _yld("market10", "10Y mkt", "CNBC's latest 10-year market yield. Its convention differs from the official 10Y, so the gap between them is not a move."),
                  _bp("market10_chg", "Mkt chg", "Change of the market yield since CNBC's last completed close (date in 'Mkt vs'), in basis points.", tenths=True),
-                 _yld("policy", "Policy rate", "Central-bank policy rate: the Federal Reserve's from the New York Fed (midpoint of the target range), the ECB's deposit facility rate from the ECB, the others from BIS."),
+                 _policy("policy", "Policy rate", "Central-bank policy rate: the Federal Reserve's from the New York Fed (midpoint of the target range), the ECB's deposit facility rate from the ECB, the others from BIS."),
                  _col("as_of", "As of", "text", "Session of the official yields."), _col("market10_at", "Mkt quoted", "text", "Time of the market yield, Eastern time (ET)."),
                  _col("market10_vs", "Mkt vs", "text", "Session of the close the market change is measured from."),
                  _col("policy_as_of", "Policy date", "text", "Date of the policy rate."),
@@ -378,7 +385,8 @@ def widgets():
            [_p("country", "Country", "united_states", "Country.", options=COUNTRY_OPTIONS),
             _p("compare", "Compare with", "1M,1Y", "Earlier dates to compare against.", options=COMPARE, multiSelect=True), SRC_PARAM],
            "Rates", CURVE_SOURCE_NAMES, w=16, h=18, refetch=900000, dynamicSource=True, sourceParam=US_CURVE_SOURCES,
-           cols=[_col("maturity", "Maturity", "text", pinned="left"), _col("yield", "Yield", decimalPlaces=3, suffix="%"),
+           cols=[_col("maturity", "Maturity", "text", pinned="left"),
+                 _col("country", "Country", "text", "Issuer, when more than one curve is listed.", hide=True, showIfAny=True), _col("yield", "Yield", decimalPlaces=3, suffix="%"),
                  _col("market", "Market", decimalPlaces=3, suffix="%", tip="CNBC's latest market yield for this tenor. Its convention differs from the official yield, so the gap between them is not a move."),
                  _col("market_at", "Quoted", "text", "Time of the market yield, Eastern time (ET)."),
                  *[c for h in ("1m", "3m", "6m", "1y", "2y", "5y") for c in (_col(f"y_{h}", f"{h.upper()} ago", decimalPlaces=3, suffix="%", headerTooltip=f"Yield on the curve closest to {h.upper()} ago (date in the next column but one); left out when no curve lies within 20 days (45 for monthly data)."),
@@ -387,10 +395,10 @@ def widgets():
                  _col("as_of", "As of", "text"), _col("source", "Source", "text"), _col("maturity_years", "Years", hide=True)]),
         _w("x_policy_rates", "Central Bank Policy Rates", "Policy rate of about 40 central banks with the size and date of the latest move and the change over one year.", "table", "/x/policy_rates",
            [], "Rates", ["BIS", "NY Fed", "ECB"], w=20, h=18, refetch=3600000,
-           cols=[_col("country", "Central bank", "text", pinned="left"), _col("rate", "Policy rate", decimalPlaces=2, suffix="%"),
+           cols=[_col("country", "Central bank", "text", pinned="left"), _policy("rate", "Policy rate", "Policy rate. United States: midpoint of the target range.", us=("code", "US")),
                  _bp("last_move_bp", "Last move", "Size of the most recent change, in basis points."),
                  _col("last_move", "Moved on", "text", "Day the most recent change took effect; a month (YYYY-MM) where only month-end values exist."),
-                 _col("previous", "Before", decimalPlaces=2, suffix="%"), _bp("chg_1y", "1Y chg", "Change over twelve months, in basis points."),
+                 _policy("previous", "Before", "Rate before the most recent change.", us=None), _bp("chg_1y", "1Y chg", "Change over twelve months, in basis points."),
                  _bp("vs_us", "vs Fed", "Policy-rate differential against the U.S. Federal Reserve, in basis points (positive = higher than the Fed)."),
                  _col("as_of", "As of", "text", "Latest day of the rate: the last business day for the Federal Reserve, today for the ECB, about a week ago for the other banks (BIS), or the month of a month-end value."),
                  _col("note", "Note", "text", "What the Federal Reserve and ECB rates are, with an ECB change already decided and the day it takes effect. 'month-end value': the BIS daily series is not available for this central bank; a decision taken since is not shown."),
@@ -484,6 +492,7 @@ def widgets():
                  _col("price_chg", "Price chg", tip="Change in the last-sale price against the previous sale (FINRA), points per 100 par.", decimalPlaces=3),
                  _col("coupon_type", "Coupon type", "text", "FINRA coupon type (Fixed Plain Vanilla, Floating ...); yield math for fixed rate only."),
                  _col("is_144a", "144A", "text", "Rule 144A private placement (institutional buyers only)."),
+                 _col("call_date", "Next call", "text", "Next call date where FINRA states it.", hide=True),
                  _col("risk_basis", "Risk basis", "text", "How the yield, duration and convexity are computed.", hide=True),
                  _col("isin", "ISIN", "text", "US ISIN derived from the CUSIP (check digit computed).", hide=True),
                  _col("moodys_date", "Moody's date", "text", "Date of the Moody's rating.", hide=True),
@@ -613,7 +622,7 @@ def widgets():
                  _lvl("unemp", "Unemployment", "Unemployment rate, seasonally adjusted (Eurostat for its countries, else the OECD's harmonised rate). Empty where neither has a monthly series."), _col("unemp_m", "Month ", "text"),
                  _col("unemp_series", "Unemp. series", "text", "The series the unemployment figure comes from (dataset, country, frequency, adjustment).", hide=True),
                  _col("unemp_vintage", "Unemp. vintage", "text", "The release the unemployment figure is from: the day Eurostat updated the series, or the OECD's was retrieved.", hide=True),
-                 _yld("policy", "Policy rate", "Central-bank policy rate: the Federal Reserve's from the New York Fed (midpoint of the target range), the ECB's deposit facility rate from the ECB, the others from BIS."), _col("policy_d", "Rate date", "text", "Date of the policy rate shown."),
+                 _policy("policy", "Policy rate", "Central-bank policy rate: the Federal Reserve's from the New York Fed (midpoint of the target range), the ECB's deposit facility rate from the ECB, the others from BIS."), _col("policy_d", "Rate date", "text", "Date of the policy rate shown."),
                  _yld("m3", "3M", "3-month rate: bill yield from the daily curve, else the OECD's 3-month interbank rate."),
                  _yld("y10", "10Y", "10-year government bond yield."), _bp("slope", "10Y-3M", "10-year yield minus 3-month bill yield, in basis points. Only where both come from the daily government curve (a 10-year bond minus an interbank rate is not a curve slope)."),
                  _col("rates_as_of", "Rates as of", "text"), _col("rates_src", "Rates data", "text", "daily = official daily yields; monthly = OECD averages. In brackets: older data, or a 3M that is the OECD's monthly interbank rate."),
@@ -649,7 +658,8 @@ def widgets():
                  _col("previous", "Previous", "text", "The previous period's value (after any revision)."),
                  _col("revised_from", "Previous before revision", "text", "The previous period's value as first published, when it was since revised.", hide=True),
                  _col("vs_consensus", "Vs consensus", "text", "Better or worse than the consensus, as Investing.com rates it for the currency.", hide=True),
-                 _col("time_note", "Time note", "text", "All Day or Tentative when the source gives no release time.", hide=True)]),
+                 _col("time_note", "Time note", "text", "All Day or Tentative when the source gives no release time.", hide=True),
+                 _col("convention", "Basis", "text", "What the figure is where its name does not say it (the upper bound of the Fed's target range).", hide=True)]),
         _w("x_earnings_calendar", "Earnings Calendar", "Company earnings reports, soonest first and the largest companies first each day "
            "(market caps compared within one currency, U.S. dollars first): "
            "EPS and revenue against the consensus (green: beat, red: miss, as Investing.com rates them), the surprise, reporting time and "
@@ -900,6 +910,8 @@ def _stage3():
            cols=[_col("period", "Period", "text", tip="LTM: the last twelve months. FY: a fiscal year. Q: a quarter.", pinned="left"), _col("period_ending", "Period end", "text")] +
                 [_col(k, m[1], tip=f"{m[1]} = {m[3]}.", **{"pct": {"decimalPlaces": 1, "suffix": "%"}, "x": {"decimalPlaces": 2, "suffix": "x"}, "ccy": {"decimalPlaces": 2}}[m[2]])
                  for k, m in ratios.METRICS.items()] +
+                [_col(k, n, "text", t, hide=True) for k, n, t in (("nm", "NM", "Ratios with no meaning in this period."), ("why", "Why blank", "Why a ratio has no figure."),
+                                                                  ("marks", "Marks", "What is to be known of a figure."))] +
                 [_col("close", "Close", tip="The price the multiples use, in the currency of the quote.", decimalPlaces=2), _col("price_currency", "Quoted in", "text"),
                  _col("price_date", "Price date", "text"), _col("figures_to", "Multiples over figures to", "text", tip="The end of the twelve months the multiples of this row are over: the latest public on the price date.")]),
         _w("x_roic_dupont", "ROE (DuPont) and ROIC", "Per fiscal year: ROE DuPont decomposition (net margin x asset turnover x equity multiplier) and return on invested "
@@ -1049,6 +1061,7 @@ def _curve_rv():
     who = [_col("country", "Country", "text", "Issuer of the bonds.", pinned="left")]
     basis = _col("basis", "Basis", "text", "The kind of yield the publisher gives. Every figure of a row stays inside that one curve.")
     day = _col("date", "Session", "date", "Session of the yields used.")
+    key = _col("key", "Key", "text", "The terminal's own name of the row.", hide=True)
     return [
         _w("x_curve_butterflies", "Yield curve butterflies and z-scores", "2s5s10s and 2s10s30s of the U.S., German, UK, Canadian and Japanese government curves: twice the middle "
            "yield minus the two wings, basis points, with the change over a week and a month and z-scores against one and three years of daily figures. "
@@ -1061,7 +1074,7 @@ def _curve_rv():
                _col("chg_1w_bp", "1W (bp)", tip="Change over a calendar week.", **bp),
                _col("chg_1m_bp", "1M (bp)", tip="Change over a calendar month.", **bp),
                _col("short_pct", "Short", tip="Yield of the first maturity.", hide=True, **pct), _col("belly_pct", "Middle", tip="Yield of the middle maturity.", hide=True, **pct),
-               _col("long_pct", "Long", tip="Yield of the last maturity.", hide=True, **pct), basis, day]),
+               _col("long_pct", "Long", tip="Yield of the last maturity.", hide=True, **pct), basis, day, key]),
         _w("x_curve_carry", "Curve carry and roll-down", "What a bond held for 3 or 12 months earns if the curve does not move, at 2, 5, 10 and 30 years, as basis points of yield: "
            "roll-down along its own curve, and carry over the curve's 1-year yield. Their sum is about how far the whole curve may move up before the position loses. "
            "Estimates from official curves; funding at a repo rate would differ.",
@@ -1074,7 +1087,7 @@ def _curve_rv():
                _col("roll_z_3y", "Roll Z 3Y", tip="12-month roll-down, standard deviations from its average of three years.", **z),
                _col("roll_3m_bp", "Roll 3M (bp)", tip="The same over 3 months, a straight line between published maturities.", **bp),
                _col("carry_3m_bp", "Carry 3M (bp)", tip="The same over 3 months, funded at the 1-year yield.", **bp),
-               _col("total_3m_bp", "Total 3M (bp)", tip="Roll-down plus carry over 3 months.", **bp), basis, day]),
+               _col("total_3m_bp", "Total 3M (bp)", tip="Roll-down plus carry over 3 months.", **bp), basis, day, key]),
         _w("x_curve_rv_history", "Butterfly and roll-down history", "One butterfly, or the 12-month roll-down at one maturity, day by day in basis points, with its rolling one-year average, "
            "a band of two standard deviations and, below, the z-score. All inside one official curve.",
            "chart", "/x/curve_rv_history", [_p("country", "Country", "united_states", "Government curve.", options=ca.COUNTRY_OPTIONS),
@@ -1467,6 +1480,7 @@ def _offerings():
                  _col("status", "Status", "text", "Whether a report for that period is in EDGAR's index."),
                  _col("days", "Days", tip="Calendar days from the notice to the report, or to today while none is found.", formatterFn="int", unit="count"),
                  _col("report_date", "Report filed", "dateString", "Day the report was filed."),
+                 _col("report_form", "Report form", "text", "Form of the report found.", hide=True),
                  _col("report_url", "Report", "text", "The report on SEC EDGAR.", linkLabel="Report"),
                  dict(link, headerName="Notice"), _col("note", "Note", "text")]),
         _w("x_deals_activism", "Deal and activist filings", "Tender offers, merger proxies, target responses and proxy material filed by someone other than the company, "
