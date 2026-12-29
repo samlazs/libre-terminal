@@ -2,6 +2,16 @@
 
   .venv-v5\\Scripts\\python.exe scripts\\tests\\run_all.py [--fast] [-j N] [pattern ...]
 
+Register a suite in one step: add a line to scripts/tests/minimums.txt.
+Use the filename stem and Windows, macOS and Linux check counts. Append
+"browser" for a browser suite. To require CASE output, append the group
+(core or browser) and each case name printed by the test. Examples:
+  test_plain 12 12 12
+  test_request_body 7 7 7 browser
+  test_editor 8 8 8 browser save restore
+Use actual observed minima. A dash excludes an OS. Run refresh_minimums.py
+with the suite name to refresh an existing row for the current OS.
+
 Each test_*.py runs in its own isolated Python process with a temporary local/ folder; none needs the network or
 the running backends. test_generator.py replays the last dashboard build from the backend catalogs recorded in
 local/cache/ (skipped before the first start). test_frontend.py runs frontend_checks.js in headless Edge/Chrome.
@@ -22,38 +32,39 @@ from pathlib import Path
 from _browser import browser_version, find_browser
 
 HERE = Path(__file__).resolve().parent
-BROWSER_TESTS = {"test_frontend.py", "test_viewing.py", "test_legend_change.py"}          # headless Edge/Chrome: skipped by --fast
+MINIMUMS = HERE / "minimums.txt"
+PLATFORMS = ("win32", "darwin", "linux")
 
 
-# Explicit inventory: deleting a suite must not shrink the proof required of a clean checkout.
-# The Windows-only live lifecycle suite is separate from offline verification.
-CORE = """
-13f admission agri_desk ai_cards ai_datasets ai_engine ai_eval ai_security ai_tools ai_workspaces_data asof
-asof_equity asof_markets asof_other asof_rates backend_wrapper banks bdc_soi bis_macro boards boc_mof
-bond_math bonds budget bundesbank cache cache_complete cache_lint capital_alloc cboe_fallback cds
-changed_lines chat_blocklist chat_cards chat_contacts chat_crypto chat_dm chat_guards chat_http chat_ib chat_moderation
-chat_room chat_rooms chat_rotate chat_service chat_sync chinabond_mas cnbc columns comparison comps_stats
-congress_store congress_views contract cot_engine cot_semiweekly country_monitor coverage credit_cycle
-crypto_onchain crypto_perps cryptovol curve_analytics curves curves_comm customs day_change day_close
-deals_activism degraded earnings earnings_calendar ecb_series econcal energy_desk errors etf_options etfs ev
-execution expr filed_lines financials_ltm fred fundamental_chart funds futures fx fx_carry gate gauges
-generator gilts harness health health_sources heatmap http imf_fiscal insiders install_guard installer
-keydev keys_api launcher_server links logs low manual_refresh market_scatter mcp_cli mct medium multpl names
-nasdaq_etf news news_companies news_days news_entities news_lists news_rank news_story news_topics
-nordic_swiss num numbers offerings ofr_fsi optionsx p4 patch_registry peer_ratios peer_selection plumbing
-policy_overlay policy_path policy_path_calendar rates ratio_valuation ratios rba_norges redact release_assets returns
-revisions risk sec_events sec_growth sec_quarters segments shipping short_volume shorts snapshot sources
-spending_views state state_store statement_filings statement_fx structured_credit tec_bde timezone tips_ops
-transcript_sources transcripts treasury treasury_supply trust uid_moves units updater usda_ers valuation
-view_gaps vol_regime workflow yield_chart yield_store
-""".split()
-BROWSER = {
-    "test_frontend": ("page", "migration"),
-    "test_viewing": ("first-launch", "legacy"),
-    "test_demo": ("static", "desktop", "mobile"),
-    "test_chart_drawings": ("browser",),
-    "test_legend_change": ("browser",),
-}
+def _inventory(platform):
+    column = PLATFORMS.index(platform)
+    seen = set()
+    for line in MINIMUMS.read_text(encoding="ascii").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, win, mac, linux, *options = line.split()
+        group, *cases = options or ["core"]
+        counts = (win, mac, linux)
+        if (name in seen or not name.startswith("test_") or group not in {"core", "browser"}
+                or len(set(cases)) != len(cases) or all(n == "-" for n in counts)
+                or any(n != "-" and int(n) < 1 for n in counts)):
+            raise ValueError(f"duplicate or invalid suite row: {line}")
+        seen.add(name)
+        if counts[column] != "-":
+            yield name, int(counts[column]), group, tuple(cases)
+
+
+def minimums(platform):
+    return {name: count for name, count, _, _ in _inventory(platform)}
+
+
+def strict_plan(platform, group):
+    return {name: cases for name, _, assigned, cases in _inventory(platform)
+            if group in ("all", assigned)}
+
+
+BROWSER = strict_plan(sys.platform, "browser")
+BROWSER_TESTS = {name + ".py" for name in BROWSER}
 # Optional replays need complete locally recorded metadata, beyond the minimal public layouts.
 OPTIONAL = {
     "test_columns": "test_columns: catalog unit replay skipped (no recorded catalogs yet: start the terminal once)",
@@ -62,19 +73,7 @@ OPTIONAL = {
 }
 
 
-def strict_plan(platform, group):
-    if platform not in ("win32", "darwin", "linux"):
-        raise ValueError(f"unknown strict platform {platform}")
-    core = {"test_" + name: () for name in CORE}
-    core["test_uid_moves"] = ("layout", "legacy")
-    if len(core) != len(CORE) or core.keys() & BROWSER.keys():
-        raise ValueError("duplicate or missing suite assignment")
-    if platform != "win32":
-        del core["test_installer"]  # native Windows registry and path semantics
-    return {"core": core, "browser": BROWSER, "all": core | BROWSER}[group]
-
-
-def audit(expected, out, rc, optional=None):
+def audit(expected, out, rc, optional=None, *, minimum=1):
     """Exactly one successful suite summary and one completion per required subcase."""
     errors = []
     if rc or out == "TIMEOUT":
@@ -82,6 +81,8 @@ def audit(expected, out, rc, optional=None):
     counts = re.findall(r"^.+: (\d+) checks passed$", out, re.M)
     if len(counts) != 1 or not int(counts[0]):
         errors.append("missing, duplicate or zero suite result")
+    elif int(counts[0]) < minimum:
+        errors.append(f"only {counts[0]} checks, minimum {minimum}")
     cases = Counter(re.findall(r"^CASE (.*)$", out, re.M))
     for case in sorted(set(expected) | cases.keys()):
         if case not in expected:
@@ -122,7 +123,7 @@ def _run_one(test: Path, live: bool = False, strict=False) -> tuple[Path, int, i
     out = (r.stdout or "") + (r.stderr or "")
     m = re.search(r": (\d+) checks passed", out)
     n = int(m.group(1)) if m else 0
-    skipped = [ln for ln in out.splitlines() if "skipped" in ln]
+    skipped = [ln for ln in out.splitlines() if "skipped" in ln.lower()]
     return test, r.returncode, n, out, skipped, time.time() - t
 
 
@@ -131,21 +132,23 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Run offline checks in isolated subprocesses.")
     ap.add_argument("patterns", nargs="*", help="optional substring filters on test filenames (e.g. numbers sources)")
     ap.add_argument("-j", "--jobs", type=int, default=min(6, os.cpu_count() or 4), help="parallel worker processes")
-    ap.add_argument("--fast", action="store_true", help="skip headless browser checks (test_frontend.py, test_viewing.py, test_legend_change.py)")
+    ap.add_argument("--fast", action="store_true", help="skip all headless browser suites")
     ap.add_argument("--fail-fast", action="store_true", help="stop queuing new tests after the first failure")
     ap.add_argument("--live", action="store_true", help="also run the live suites (isolated instance on spare ports; minutes)")
     ap.add_argument("--strict", choices=("core", "browser", "all"), default=os.getenv("LT_STRICT_TESTS"),
                     help="require the full named group (set LT_STRICT_TESTS=all for the final gate)")
     a = ap.parse_args(argv)
     plan = {}
+    floors = {}
     if a.strict:
         if a.patterns or a.fast or a.live or a.fail_fast or not __debug__:
             ap.error("strict groups require assertions and cannot be filtered, live or fail-fast")
         plan = strict_plan(sys.platform, a.strict)
+        floors = minimums(sys.platform)
         inventory = {p.stem for p in all_tests} - {"test_lifecycle"}
-        declared = strict_plan("win32", "all")  # superset of all platforms
-        if inventory != declared.keys():
-            print("FAILED missing suites", sorted(declared.keys() - inventory), "unknown suites", sorted(inventory - declared.keys()))
+        declared = {name for platform in PLATFORMS for name in minimums(platform)}
+        if inventory != declared:
+            print("FAILED missing suites", sorted(declared - inventory), "unknown suites", sorted(inventory - declared))
             return 1
         all_tests = [p for p in all_tests if p.stem in plan]
         print(f"Strict {a.strict} on {sys.platform}: {len(plan)} required suites")
@@ -195,7 +198,7 @@ def main(argv=None):
         _, rc, n, out, skipped, dt_s = results[test]
         total += n
         if plan:
-            problems = audit(plan[test.stem], out, rc, OPTIONAL.get(test.stem))
+            problems = audit(plan[test.stem], out, rc, OPTIONAL.get(test.stem), minimum=floors[test.stem])
             skips += len(skipped)
             for line in skipped:
                 print("  skipped:", line.strip())

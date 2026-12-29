@@ -140,7 +140,7 @@ Libre Terminal ${VERSION} (macOS Pre-release)
    into ~/Library/Application Support/Libre Terminal/app (2 to 5 minutes,
    ~1 GB free space). Then your browser opens http://127.0.0.1:6950.
 4. To stop the background server later, run:
-   sh "$HOME/Library/Application Support/Libre Terminal/app/stop.sh"
+   sh "\$HOME/Library/Application Support/Libre Terminal/app/stop.sh"
 EOF
 
 # Build compressed DMG

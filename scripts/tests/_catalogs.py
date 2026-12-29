@@ -15,7 +15,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "layout-v1"
 
 def catalog(backend):
     recorded = REAL_LOCAL / "cache" / f"catalog-{backend}.json"
-    if not os.environ.get("LT_STRICT_CHILD") and (REAL_LOCAL / "cache" / "catalog-v5.json").is_file():
+    if not os.environ.get("LT_STRICT_CHILD") and all((REAL_LOCAL / "cache" / f"catalog-{b}.json").is_file() for b in ("v4", "v5")):
         return recorded
     path = TMP_LOCAL / f"catalog-{backend}.json"
     source = FIXTURES / f"{backend}.txt"

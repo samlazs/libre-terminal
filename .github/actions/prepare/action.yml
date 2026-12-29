@@ -6,12 +6,9 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
-    - uses: actions/cache@v4
-      with:
-        path: .venv-v5
-        key: v5-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('config/requirements-v5.lock.txt') }}
     - shell: bash
       run: |
+        test ! -e .venv-v5
         python -m pip install uv==0.12.22
         python scripts/launcher.py install
         if [[ "$RUNNER_OS" == Windows ]]; then

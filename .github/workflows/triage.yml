@@ -14,6 +14,7 @@ jobs:
   issue:
     if: github.event_name == 'issues' && github.event.issue.number != 20 && github.event.issue.number != 22
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       issues: write
     steps:
@@ -52,6 +53,7 @@ jobs:
   pull-request:
     if: github.event_name == 'pull_request_target' && github.event.pull_request.number != 20 && github.event.pull_request.number != 22
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       pull-requests: write
     steps:
@@ -67,7 +69,7 @@ jobs:
               [/^(?:scripts\/install|(?:Install|Start|Stop)\.cmd$|(?:install|start|stop)\.sh$)/, "installer"],
               [/^scripts\/tests\//, "tests"],
               [/^terminal\/static\//, "frontend"],
-              [/^\.github\/workflows\//, "ci"]
+              [/^(?:\.github\/(?:actions|workflows)\/|scripts\/(?:tests\/|(?:check_changed_lines|project_check|check_sources)\.py$))/, "ci"]
             ];
             const labels = new Set();
             for (const { filename } of files) {
