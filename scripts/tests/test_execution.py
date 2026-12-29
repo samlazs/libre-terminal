@@ -42,4 +42,10 @@ for script in triage.split("script: |")[1:]:
     check(script.index('const THANK_YOU = "";') < script.index("if (!THANK_YOU) return;") < script.index("issues.createComment"),
           "unapproved thank-you is disabled")
     check("<!-- lt-welcome-v1 -->" in script and "issues.listComments" in script, "welcome marker checked")
+prepare = (ROOT / ".github/actions/prepare/action.yml").read_text(encoding="utf8")
+check("actions/cache" not in prepare and "launcher.py install" in prepare, "fresh interpreter environment")
+check("merge-base --is-ancestor" in ci and "cat-file -e" in ci and "core.quotePath=false" in ci, "robust push base and paths")
+for workflow in (ci, triage):
+    check(workflow.count("timeout-minutes:") == workflow.count("runs-on:"), "every job is bounded")
+check("check_changed_lines" in triage and "actions" in triage and "run_all" in triage, "CI changes get the ci label")
 done("test_execution")

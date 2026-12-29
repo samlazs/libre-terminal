@@ -1,4 +1,5 @@
 """One canonical checksum file for four distinct release downloads."""
+import re
 import shutil
 import zipfile
 import io
@@ -109,9 +110,22 @@ with mock.patch.object(assets.HTTPS, "open", side_effect=[io.BytesIO(mac), io.By
     check(fetch.call_count == 4, "invalid tag rejected before network access")
 rejected(lambda: assets.HTTPSOnly().redirect_request(None, None, 302, "", {}, "http://example.invalid/"), "downgrade")
 workflow = (ROOT / ".github/workflows/installer.yml").read_text(encoding="utf8")
-check("merge-multiple" not in workflow and workflow.count("actions/download-artifact@v4") == 3,
+mac_build, _, smoke = workflow.partition("  macos-smoke:")
+check(smoke and "sh install.sh" not in mac_build and "sh install.sh" in smoke and "needs: macos" in smoke,
+      "only install from the already uploaded Mac artifact")
+check("Contents/Resources/app" in smoke and "hdiutil attach" in smoke and "actions/checkout" not in smoke.split("  unix:")[0],
+      "smoke tests exercise the mounted app payload")
+check(re.search(r"signpath/github-action-submit-signing-request@[0-9a-f]{40}\b", workflow), "immutable signing action")
+check(workflow.count("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')") == 3,
+      "signing steps are release-tag pushes only")
+check(workflow.index("Get-AuthenticodeSignature") < workflow.index("partial windows") and "Status -ne 'Valid'" in workflow,
+      "verify before hashing")
+check("innosetup-6.5.4.exe" in workflow and "Get-FileHash" in workflow, "pinned compiler and digest")
+check(r'\$HOME/Library' in (ROOT / "scripts/installer/build_macos_dmg.sh").read_text(encoding="utf8"), "literal runtime home")
+merge_job = workflow.split("  merge-checksums:")[-1]
+check("merge-multiple" not in workflow and merge_job.count("actions/download-artifact@v4") == 3,
       "only three named final artifacts are downloaded separately")
-check("needs: [windows, macos, unix]" in workflow and "sha256sum -c SHA256SUMS.txt" in workflow, "joined and independently verified")
+check("needs: [windows, macos, macos-smoke, unix]" in workflow and "sha256sum -c SHA256SUMS.txt" in workflow, "joined and independently verified")
 check("installer-unsigned" not in workflow.split("  merge-checksums:")[-1], "never collect the signing input")
 check("push:" in workflow and "branches:" not in workflow, "only tags trigger artifact builds on push")
 done("test_release_assets")
