@@ -464,6 +464,7 @@ def _stub_filed(debt_map):
         own = {e: type("R", (), {"filed": "2026-11-03", "yearly": True, "stock": lambda *a: None})() for e in debt_map}
         def basis(self): return "operating_income"
         def _ahead(self, *_a): pass
+        def begin(self, *_a): pass
         def debt(self, end): return debt_map.get(end, (None, False, "the balance sheet of the filing could not be read"))
         def leases(self, end): return None
         def cash(self, end): return None

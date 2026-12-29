@@ -34,7 +34,7 @@ import math
 
 import composite as C
 
-from . import earnings, filed_lines
+from . import earnings, filed_lines, filing_pages
 from . import financials as F
 from . import ratio_rules as rules
 from . import ratio_valuation, statement_fx
@@ -870,6 +870,8 @@ def engine(sym, period="annual", source="auto", kind="general", per_share=True):
     filed, listed = _filings(sym, st), _splits(sym) if per_share else None
     splits = share_splits(listed, st.counts(filed, listed)) if per_share else None
     borrows = "debt_equity" not in rules.RULES[kind][0]
+    if filed is not None and filed.cik and (ahead := filing_pages.AHEAD.get()):
+        filed.begin(ahead, borrows)
     cross = _cross_debt(sym, got.get("currency")) if borrows and filed is not None and filed.cik else {}
     st.use_filings(filed, splits, borrows, kind=kind, cross_debt=cross)
     st.debt_tags = _debt_tags(sym, st) if borrows and st.filed is None and not st.unread else {}
@@ -910,12 +912,36 @@ def ratios(symbol="AAPL", period="annual", source="auto", **_):
         raise C.CompositeError(f"Choose a source: {', '.join(F.SOURCES)}.", kind="input", status=400)
     if source == "sec":
         C.us_only(sym, "SEC EDGAR")
-    ex = C.cf.ThreadPoolExecutor(max_workers=1)
+    ex, ahead = C.cf.ThreadPoolExecutor(max_workers=1), filing_pages.Ahead()
+    token = filing_pages.AHEAD.set(ahead)
     try:
         ask = ex.submit(F._attempt, earnings.estimates_raw, sym)
+        _early(ahead, sym, source)
         return _grid(sym, period, source, ask)
     finally:
+        filing_pages.AHEAD.reset(token)
+        ahead.close()
         ex.shutdown(wait=False)
+
+
+def _early(ahead, sym, source):
+    """Ask side by side for what the grid reads one after the other: each answer is kept by its own cache, where the grid finds it. A source that fails or is slow
+    holds back only itself: the grid asks again in its turn and says what is missing, as it would without this."""
+    import valuation                # imported late: valuation.py imports composite
+
+    def filer():
+        prof = valuation._profile(sym)
+        if source == "yfinance" or C.non_us_listing(sym) or prof.get("country") != "United States":
+            return                  # a foreign company may turn out to have no statements at the SEC: nothing is asked there in vain
+        ahead.job(valuation.sec_figures, sym, ("revenue", "net_income", "shares"))
+        borrows = "debt_equity" not in rules.RULES[rules.kind_of(prof.get("industry"))][0]
+        if borrows:
+            ahead.job(_cross_debt, sym, "USD")
+        if (filed := filed_lines.load(sym)) is not None:
+            filed.begin(ahead, borrows)
+    ahead.job(F.statement_set, sym, source)
+    ahead.job(_splits, sym)
+    ahead.job(filer)
 
 
 RESTATED = "The filings state some of these periods again, as after a business is sold or spun off, and others not: this would mix the two."

@@ -28,12 +28,13 @@ import time
 
 import composite as C
 
-from . import sec_events
+from . import filing_pages, sec_events
 from .segments import PREDECESSOR
 
 FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
 TTL = 12 * 3600
 YEARS_BACK = 13                         # the ten years of valuation bands, the fiscal year that the first twelve months start from, and the one before it
+PAGE_WAIT, FACTS_WAIT = 15.0, 30.0      # seconds, all attempts together: a page of a filing takes 0.4 s, the company facts are up to 8 MB
 FORMS = ("10-K", "10-KT", "10-Q", "10-QT", "20-F", "40-F")
 SAME = 0.01                             # two figures of one line in two filings that differ by less are one figure
 SOLD = 0.005                            # net income of a business sold that is less of revenue than this is let pass
@@ -103,7 +104,7 @@ def _paced(url):
         if wait > 0:
             time.sleep(wait)
         _last[0] = time.monotonic()
-    return sec_events._get(url)
+    return sec_events._get(url, timeout=PAGE_WAIT)
 
 
 def _d(s):
@@ -148,6 +149,11 @@ def trim(facts, since):
     return {"filings": filings, "rows": rows, "stock": stock}
 
 
+def _facts(cik):
+    """The SEC's company facts of one registrant."""
+    return sec_events._get(FACTS.format(cik=cik), parse="json", timeout=FACTS_WAIT)
+
+
 def load(sym):
     """Filed of this company, or None when the SEC knows no such company. Raises when it did not answer."""
     cik = sec_events.cik_for(sym)
@@ -161,7 +167,7 @@ def load(sym):
             if not c:
                 continue
             try:
-                part = trim(sec_events._get(FACTS.format(cik=c), parse="json") or {}, since)
+                part = trim(_facts(c) or {}, since)
             except C.CompositeError as e:
                 if getattr(e, "http_status", None) == 404 or C.kind_of(e) == "not_covered":
                     continue
@@ -186,7 +192,7 @@ def per_share_abroad(sym, currency):
 
     def run():
         try:
-            facts = (sec_events._get(FACTS.format(cik=cik), parse="json") or {}).get("facts") or {}
+            facts = (_facts(cik) or {}).get("facts") or {}
         except C.CompositeError as e:
             if getattr(e, "http_status", None) == 404 or C.kind_of(e) == "not_covered":
                 return []
@@ -663,6 +669,7 @@ class Filed:
         self.at, self._named, self._worn, self._earned, self._debt = {}, {}, {}, {}, {}         # the page of a statement in the last filing; own_name() and named(); worn(); earned(); debt()
         self._basis = self._top = self._interest = self._part = None
         self._made = {}                 # versions() worked out already
+        self._read = {}                 # {(statement, yearly?): the filings whose page was asked for}
         self.own = {}                   # {period end: the first filing for the period that ends on it}
         for r in sorted(self.reports.values(), key=lambda r: (r.filed, r.accn)):
             r.book = self
@@ -831,20 +838,9 @@ class Filed:
     def page(self, r, kind):
         """The balance sheet or cash flow statement of a filing as the SEC shows it, {} without one: for a line under a name of the company's own, which has no
         place in the company facts. A filing does not change, so it is asked for once."""
-        def run():
-            first = self.at.get((kind, r.yearly))
-            for n in [1] if kind == "cover" else sorted(range(2, 13), key=lambda n: (first is not None and n != first, abs(n - (first or 2)), n)):
-                try:
-                    got = sheet(_paced(f"{sec_events.ARCHIVES}/data/{int(self.of.get(r.accn) or self.cik)}/{r.accn.replace('-', '')}/R{n}.htm"))
-                except C.CompositeError as e:
-                    if getattr(e, "http_status", None) == 404:
-                        continue
-                    raise
-                if got and PAGES[kind].search(got["title"]) and not re.search(r"parenthetical", got["title"], re.I):
-                    return got | {"n": n}
-            return {}
+        self._more(r, kind)
         try:
-            got = C.cached_disk(C.disk_name("sec_sheet7_", f"{r.accn}_{kind}"), lambda got: 400 * 86400 if got else 7 * 86400, run)
+            got = C.cached_disk(self._name(r, kind), lambda got: 400 * 86400 if got else 7 * 86400, lambda: self._find(r, kind, self.at.get((kind, r.yearly))))
         except C.CompositeError as e:
             C.partial_from(e, "a statement of a filing as filed (SEC EDGAR)")
             return {}
@@ -852,6 +848,65 @@ class Filed:
             return {}
         self.at[(kind, r.yearly)] = got["n"]
         return got | {"columns": [c and tuple(c) for c in got["columns"]]}      # keys further on: the saved copy has lists
+
+    @staticmethod
+    def _name(r, kind):
+        return C.disk_name("sec_sheet7_", f"{r.accn}_{kind}")
+
+    def _leaf(self, r, n):
+        """Page n of a filing, None when it has none."""
+        url = f"{sec_events.ARCHIVES}/data/{int(self.of.get(r.accn) or self.cik)}/{r.accn.replace('-', '')}/R{n}.htm"
+
+        def fetch():
+            try:
+                return sheet(_paced(url))
+            except C.CompositeError as e:
+                if getattr(e, "http_status", None) == 404:
+                    return None
+                raise
+        return filing_pages.once(url, fetch)
+
+    def _find(self, r, kind, first):
+        """The page of a statement in a filing, looked for around the place it has in another (first)."""
+        for n in [1] if kind == "cover" else sorted(range(2, 13), key=lambda n: (first is not None and n != first, abs(n - (first or 2)), n)):
+            got = self._leaf(r, n)
+            if got and PAGES[kind].search(got["title"]) and not re.search(r"parenthetical", got["title"], re.I):
+                return got | {"n": n}
+        return {}
+
+    def _more(self, r, kind):
+        """Where one filing after the other is read for a statement, the rest of the periods shown will be too: their pages are fetched meanwhile, for a view that has the
+        threads for it (filing_pages.AHEAD)."""
+        ahead, read = filing_pages.AHEAD.get(), self._read.setdefault((kind, r.yearly), set())
+        read.add(r.accn)
+        if ahead and kind != "cover" and len(read) == (4 if kind == "cash" else 2):
+            ahead.job(self.wave, ahead, kind, [x for x in self._latest(r.yearly) if x.accn not in read])
+
+    def _latest(self, yearly):
+        """The latest filings that a grid of five years or eight quarters reads."""
+        return [x for _, x in sorted(self.own.items(), reverse=True) if x.yearly == yearly][:6 if yearly else 10]
+
+    def wave(self, ahead, kind, filings):
+        """Fetch the page of a statement of these filings side by side, for page() to find. Changes nothing here: page() looks for them in its own order."""
+        filings = [r for r in filings if not (C.CACHE_DIR / f"{self._name(r, kind)}.json").exists()]
+        if not filings:
+            return
+        first = self.at.get((kind, filings[0].yearly))
+        if first is None:
+            first, filings = self._find(filings[0], kind, None).get("n"), filings[1:]
+        for r in filings:
+            ahead.page(self._find, r, kind, first)
+
+    def begin(self, ahead, borrows):
+        """Fetch what every grid reads: the statements of the latest fiscal year and quarter, and the balance sheet of every period where debt counts."""
+        latest = {yearly: self._latest(yearly) for yearly in (True, False)}
+        for rs in latest.values():
+            if rs and not (C.CACHE_DIR / f"{self._name(rs[0], 'income')}.json").exists():
+                for n in range(2, 7):
+                    ahead.page(self._leaf, rs[0], n)
+        if borrows:
+            for rs in latest.values():
+                ahead.job(self.wave, ahead, "balance", rs)
 
     def _spanned(self, r, months, day):
         return next((s for s in r.spans(day) if s[0] and abs((_gap(day, s[0]) + 1) / 30.44 - months) < 0.75), None)
@@ -878,9 +933,10 @@ class Filed:
         return next((x for x in sorted(self.own.values(), key=lambda x: x.end, reverse=True) if x.yearly == yearly), None)
 
     def _ahead(self, kind, filings):
-        """Ask for the statement of the filings of the years shown side by side, as each is a page of its own."""
+        """Ask for the statement of the filings of the years shown side by side, as each is a page of its own: first of the latest, which shows where it stands in the others."""
+        self.page(filings[0], kind)
         with C.cf.ThreadPoolExecutor(max_workers=4) as ex:
-            list(ex.map(lambda r: self.page(r, kind), filings[:7 if filings[0].yearly else 12]))
+            list(ex.map(lambda r: self.page(r, kind), filings[1:7 if filings[0].yearly else 12]))
 
     def _lines(self, r):
         """Which lines of depreciation a filing names: those that name the same are of one kind."""
