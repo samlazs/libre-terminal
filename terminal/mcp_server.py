@@ -1710,8 +1710,8 @@ def _reader_gone(fd: int) -> bool:
             return not k.WriteFile(handle, b"", 0, ctypes.byref(n), None) and ctypes.get_last_error() in (109, 232)
         import select  # noqa: PLC0415
         poll = select.poll()
-        poll.register(fd, 0)
-        return any(ev & (select.POLLERR | select.POLLNVAL) for _fd, ev in poll.poll(0))
+        poll.register(fd, select.POLLOUT)                     # a Mac reports nothing when nothing is asked for
+        return any(ev & (select.POLLERR | select.POLLHUP | select.POLLNVAL) for _fd, ev in poll.poll(0))
     except (OSError, ValueError, AttributeError):
         return False
 

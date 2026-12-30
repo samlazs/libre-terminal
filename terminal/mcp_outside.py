@@ -132,6 +132,8 @@ def _ask_config(port: int) -> dict:
 def _alive(pid) -> bool:
     try:
         pid = int(pid)
+        if pid <= 0:                                            # to kill() that is this whole process group
+            return False
         if os.name != "nt":
             os.kill(pid, 0)
             return True

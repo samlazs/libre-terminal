@@ -12,6 +12,8 @@ Standard library only (plus the terminal's own modules).
 from __future__ import annotations
 
 import contextvars
+import functools
+import os
 import re
 from pathlib import Path
 
@@ -78,9 +80,16 @@ _folders: tuple = ((), None)
 _shorts: tuple = ((), None)
 
 
+@functools.lru_cache(maxsize=16)
+def _names(folder: Path) -> tuple:
+    """A folder as it is configured and as the system names it: on a Mac /var is a link to /private/var, and errors use either."""
+    real = os.path.realpath(folder)
+    return str(folder), real, real.removeprefix("/private")
+
+
 def _folder_rx():
     global _folders
-    paths = tuple(sorted({p for p in (str(local_paths.PROJECT), str(local_paths.LOCAL), str(Path.home())) if len(p) > 5}, key=len, reverse=True))
+    paths = tuple(sorted({p for f in (local_paths.PROJECT, local_paths.LOCAL, Path.home()) for p in _names(f) if len(p) > 5}, key=len, reverse=True))
     if _folders[0] != paths:
         _folders = (paths, re.compile("|".join(r"[\\/]+".join(re.escape(x) for x in re.split(r"[\\/]+", p)) for p in paths), re.I) if paths else None)
     return _folders[1]

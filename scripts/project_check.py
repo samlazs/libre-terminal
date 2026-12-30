@@ -596,7 +596,7 @@ def check_owner_state() -> tuple[str, list[str]]:
         obj = json.loads(local_paths.STATE_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         return "fail", [f"local/state/state.json unreadable: {e}"]
-    err = server.validate_state(obj)
+    err = server.validate_state(obj, stored=True)                    # as the server reads it: the bookkeeping it adds itself is no fault
     return ("fail", [f"local/state/state.json invalid: {err}"]) if err else ("ok", [])
 
 
