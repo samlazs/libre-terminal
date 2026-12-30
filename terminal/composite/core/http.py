@@ -24,6 +24,7 @@ import composite as C
 import local_paths
 import sec_pace
 import start_state
+from version import VERSION
 
 from . import contract as _contract
 from .cache import REFRESH_SINCE, pressed_since, stamp
@@ -155,6 +156,7 @@ _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _RETRY_DELAYS = (0.4, 1.0)          # sleep before the 2nd, 3rd attempt (tests set zeros; the last value repeats)
 _NO_RETRY_RE = re.compile(r"(?:[?&]provider=(?:oecd|nasdaq)(?:&|$)|/(?:oecd|nasdaq)/|sdmx\.oecd\.org|stats\.oecd\.org|api\.nasdaq\.com)", re.I)
 DEFAULT_UA = "Mozilla/5.0 (compatible; terminal-ui)"
+PYTHON_UA = f"Python-urllib/{sys.version_info[0]}.{sys.version_info[1]} LibreTerminal/{VERSION}"
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 COOLDOWN_CAP = 600.0                # seconds: a Retry-After longer than this is not believed
 COOLDOWN_MIN = {"google_news": 600.0}       # nor a shorter one, from a provider that refuses again at once
@@ -196,6 +198,9 @@ PROVIDERS = {
     # 429 no card asks it anything for 10 minutes
     "google_news": dict(timeout=15, attempts=1, retry_on=(), max_concurrency=1, min_interval=2.5, cooldown_on_429=600,
                         down_for=0, ua="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"),
+    # www.eia.gov lets the plain Python agent in, as FRED does, and answers 403 to a browser's or an unknown program's name (30 Dec 2026)
+    "eia":         dict(timeout=60, attempts=2, retry_on=(408, 502, 503, 504, _NET), max_concurrency=4, min_interval=0.0,
+                        cooldown_on_429=60, down_for=0, ua=PYTHON_UA),
     # Yahoo v8 single-day chart metadata (active futures settlement base): bounded concurrency, no retries
     "yahoo_chart": dict(timeout=8, attempts=1, retry_on=(), max_concurrency=6, min_interval=0.0,
                         cooldown_on_429=60, down_for=0, ua=BROWSER_UA),
@@ -361,6 +366,8 @@ def provider_of(url: str) -> str:
         return "riksbank"
     if host.endswith("stlouisfed.org"):
         return "fred"
+    if host == "www.eia.gov":
+        return "eia"
     if host.endswith("multpl.com"):
         return "multpl"
     if host == "news.google.com":

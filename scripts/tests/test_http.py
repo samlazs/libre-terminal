@@ -41,13 +41,16 @@ for url, want in ((C.V5 + "/equity/price/quote?symbol=AAPL&provider=yfinance", "
                   ("https://search.cnbc.com/rs/search/combinedcms/view.xml?id=1", "default"),
                   ("https://quote.cnbc.com/news", "default"), ("https://ts-api.cnbc.com/other", "default"),
                   ("https://quote.cnbc.com.evil.example/quote-html-webservice/x", "default"),
-                  ("https://news.google.com/rss/search?q=x", "google_news"), ("https://www.ecb.europa.eu/rss/press.html", "default"),
+                  ("https://news.google.com/rss/search?q=x", "google_news"), ("https://www.eia.gov/dnav/pet/hist_xls/WCESTUS1w.xls", "eia"), ("https://www.ecb.europa.eu/rss/press.html", "default"),
                   ("https://apps.fas.usda.gov/psdonline/downloads/psd_grains_pulses_csv.zip", "usda_fas")):
     check(H.provider_of(url) == want, f"provider_of {url[:60]} -> {want}")
 FIELDS = {"timeout", "attempts", "retry_on", "max_concurrency", "min_interval", "cooldown_on_429", "down_for", "ua"}
 check(all(set(p) - {"backend_gate", "connect"} == FIELDS for p in H.PROVIDERS.values()), "every policy states every field")
 check({k: p["connect"] for k, p in H.PROVIDERS.items() if "connect" in p} == {"multpl": 3, "usda_fas": 5},
       "only multpl.com and apps.fas.usda.gov set a short connect timeout")
+import news  # noqa: E402
+check(H.PROVIDERS["eia"]["ua"].startswith("Python-urllib/") and "LibreTerminal/" in H.PROVIDERS["eia"]["ua"] and news.HOST_UA["www.eia.gov"] == H.PROVIDERS["eia"]["ua"],
+      "www.eia.gov is asked under the name it lets in, by cards and news alike")
 check(H.PROVIDERS["usda_fas"] == dict(timeout=35, connect=5, attempts=1, retry_on=(), max_concurrency=2, min_interval=0.0,
                                       cooldown_on_429=300, down_for=120, ua=H.DEFAULT_UA),
       "usda_fas policy: bounded single try with 5s connect timeout and 2 min outage gate")
