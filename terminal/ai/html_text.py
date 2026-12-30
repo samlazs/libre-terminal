@@ -48,7 +48,7 @@ _ALONE = frozenset("hidden nowrap noshade compact checked disabled selected open
 _BARE_TAG, _END_TAG = re.compile(r"[A-Za-z][\w:-]*\s*/?>"), re.compile(r"[A-Za-z][\w:-]*\s*>")
 _TELLS = re.compile(r"\s(?:style|class|id|hidden)\s*(?:[=/>]|\Z)")
 _TODAY = re.compile(r"doctype\s+html\s*(?:\Z|system|public\s*(?:\"-//w3c//dtd (?:xhtml 1|html 4\.01?//)|[^>]*html 4\.01 (?:trans|frame)[^>]*http))", re.I)
-_AGAIN_MAX, _WORK_MAX = 30, 3_000_000
+_AGAIN_MAX, _WORK_MAX = 30, 1_000_000
 # More than this share of a document's characters taken out by its styles, and at least so many, means that the styles were misread or that the page
 # is a picture with its text behind it. Measured on 22 annual, quarterly and current reports: the styles hide 0.01% of them at most, a report that was
 # misread (white text on a picture that lies under it) lost 4.7%, and a page that is a picture nearly all. A page with no other words needs fewer.
