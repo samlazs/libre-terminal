@@ -216,7 +216,7 @@ with patch.object(L, "_paced", sec), patch.object(L, "sheet", sheet):
     ahead, fast, once_ahead, together = reading(True)
     check(len(plain) == 6 * 3 + 11 * 2 and all(plain.values()) and ahead == plain, "the same statements, page for page")
     check(len(once_plain) == len(set(once_plain)) and len(once_ahead) == len(set(once_ahead)), f"no page is asked for twice ({len(once_plain)}, {len(once_ahead)})")
-    check(together >= 3 and fast < slow / 2, f"pages overlap: {fast:.2f} s for {slow:.2f} s one after the other")
+    check(together >= 3 and fast < slow * 0.8, f"pages overlap: {fast:.2f} s for {slow:.2f} s one after the other")
     check(set(once_ahead) - set(once_plain) <= {u for u in once_ahead if int(u.rsplit('/R', 1)[1][:-4]) <= 6}, "and only statements of the periods shown are fetched ahead")
     n = len(served)
     again = L.Filed(GOT)

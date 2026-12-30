@@ -189,6 +189,8 @@ ok_error(status, body, "input", "foreign Host")
 status, body = req("GET", "/api/dashboards")
 if status != 200:
     ok_error(status, body, "unavailable", "dashboards not built")
+else:
+    check(b'"dashboards"' in body if isinstance(body, bytes) else "dashboards" in body, "the dashboards that came with the program")
 srv.shutdown()
 
 # ---- P3-02: every number column of every /x/* table declares its unit (columns.X_UNITS or its own format)

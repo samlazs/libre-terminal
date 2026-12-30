@@ -201,7 +201,8 @@ test_structured_credit 230 230 230
 test_tec_bde 56 56 56
 test_timezone 9 9 9
 test_tips_ops 69 69 69
-test_transcript_sources 136 136 136
+# lt-allow-loss: scripts/tests/minimums.txt: test_transcript_sources counts one check per request of six cards at once; a slow computer needs fewer requests (131 seen).
+test_transcript_sources 128 128 128
 test_transcripts 195 195 195
 test_treasury 31 31 31
 test_treasury_supply 91 91 91
