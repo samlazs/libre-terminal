@@ -2,7 +2,8 @@
 
 Supports REQ / CLOSE / EVENT / OK / EOSE / CLOSED / NOTICE, NIP-42 challenges with optional `auth-required:`
 enforcement ("read", "write", "both", or "always-write" = refuse writes even after AUTH; or `auth_read_kinds`, a
-set of kinds whose REQ needs AUTH while other kinds are served openly, like relay.nostr.com), scripted OK answers
+set of kinds whose REQ needs AUTH while other kinds are served openly, like relay.nostr.com), at most `max_limit` stored
+events per REQ (the newest ones, as real relays answer; None: all of them, whatever the filter's limit), scripted OK answers
 (`ok_policy(event) -> (ok, message)`, or None for no answer), `send_eose=False` (never ends a backfill), injection of arbitrary events or raw frames, and
 forced client disconnects (`drop_clients()`).
 
@@ -64,7 +65,7 @@ class _Client:
 class FakeRelay:
     def __init__(self, *, auth_required: str | None = None, send_challenge: bool = True, ok_policy=None,
                  verify: bool = True, auth_msg: str = AUTH_MSG, auth_read_kinds: set[int] | None = None,
-                 send_eose: bool = True):
+                 send_eose: bool = True, max_limit: int | None = None):
         if auth_required not in (None, "read", "write", "both", "always-write"):
             raise ValueError("auth_required: None, read, write, both or always-write")
         self.auth_required = auth_required
@@ -72,6 +73,7 @@ class FakeRelay:
         self.ok_policy = ok_policy
         self.verify = verify
         self.send_eose = send_eose
+        self.max_limit = max_limit
         self.auth_msg = auth_msg
         self.auth_read_kinds = set(auth_read_kinds or ())
         self.lock = threading.Lock()
@@ -234,6 +236,8 @@ class FakeRelay:
                 self.reqs.append((sub_id, filters))
                 stored = sorted((e for e in self.events if any(matches(f, e) for f in filters)),
                                 key=lambda e: e.get("created_at", 0), reverse=True)
+            if self.max_limit is not None:
+                stored = stored[:min([self.max_limit] + [f["limit"] for f in filters if "limit" in f])]
             for ev in stored:
                 self._send(client, ["EVENT", sub_id, ev])
             if self.send_eose:

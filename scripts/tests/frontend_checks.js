@@ -3096,6 +3096,7 @@ window.__fcPromise = (async function (T) {
     function lastPost(url) { var p = posts.filter(function (x) { return x.url === url; }); return p.length ? p[p.length - 1].body : null; }
     function submit(form) { form.dispatchEvent(new Event("submit", { cancelable: true })); }
     function ev(id, content, extra) { return Object.assign({ seq: 0, id: id, kind: 42, pubkey: BOB, created_at: 1764000000, scope: "room", peer: GID, reply_to: null, content: content, tags: [], deleted: false }, extra || {}); }
+    var keyRace = null;
     function roomsPost(b) {
       var rs = (statusNow.rooms || []).slice(), a = b.action, hit = rs.filter(function (r) { return r.id === b.room_id; })[0], out = null;
       if (a === "invite_code") return inviteHold ? inviteHold.then(function () { return resp(200, { code: INVITE }); }) : resp(200, { code: INVITE });
@@ -3136,6 +3137,10 @@ window.__fcPromise = (async function (T) {
       if (url === "/api/chat/read") return resp(200, { ok: true, unread: { room: 0, dm: 0 }, unread_mentions: 0, rooms: statusNow.rooms || [] });
       if (url === "/api/chat/rooms") return roomsPost(body);
       if (url === "/api/chat/identity") {
+        if (body && body.action === "generate" && keyRace) {        // another window made a key meanwhile
+          statusNow = Object.assign({}, statusNow, { identity: keyRace.identity });
+          return resp(409, { detail: keyRace.detail, code: keyRace.code });
+        }
         if (body && body.action === "profile") statusNow = Object.assign({}, statusNow, { identity: Object.assign({}, statusNow.identity, { name: body.name }) });
         return resp(200, { ok: true });
       }
@@ -3439,6 +3444,25 @@ window.__fcPromise = (async function (T) {
       apply(st({ identity: null }));
       ok(q(".chat-generate") && q(".chat-import") && shown(q(".chat-notice-block")) && composeOff(), "chat: no identity shows Generate / Import with the notice and compose disabled");
       ok(qa(".chat-onboard-name").length === 2 && qa(".chat-onboard-name").every(function (i) { return i.type === "text" && i.maxLength === 64; }), "chat: Generate and Import each take an optional name");
+      ok(!q(".chat-foreign"), "chat: no word of another system without its key file");
+      statusNow = st({ identity: null }); apply(statusNow);
+      keyRace = { identity: null, detail: "Another Libre Terminal window is changing the identity.", code: "busy" };
+      q(".chat-onboard-name").value = "Typed";
+      q(".chat-generate").click();
+      await tick(20);
+      ok(q(".chat-generate") && q(".chat-onboard-name").value === "Typed" && /Another Libre Terminal window/.test(q(".chat-note").textContent),
+        "chat: a refused key says why and keeps the form while there is still no key");
+      keyRace = { identity: { pubkey: ME, npub: "npub1test", name: "", locked: false, exists: true }, detail: "An identity already exists; replace it explicitly.", code: "identity_exists" };
+      q(".chat-generate").click();
+      await tick(20);
+      ok(!q(".chat-generate") && q(".chat-me") && shown(q(".chat-note")) && /already saved/.test(q(".chat-note").textContent) && !q(".chat-note").classList.contains("bad"),
+        "chat: a key made in another window ends the onboarding and is shown, with the reason");
+      keyRace = null;
+      posts = posts.filter(function (p) { return p.url !== "/api/chat/identity"; });
+      apply(st({ identity: null, foreign_identity: "windows" }));
+      ok(q(".chat-generate") && /made on Windows/.test(q(".chat-foreign").textContent) && /identity\.dpapi/.test(q(".chat-foreign").textContent), "chat: a folder with a Windows key says so and what to do");
+      apply(st({ foreign_identity: "mac_linux", identity: { pubkey: ME, npub: "npub1test", name: "", locked: true, exists: true } }));
+      ok(q(".chat-unlock-btn") && /Mac or Linux/.test(q(".chat-foreign").textContent), "chat: a key made on a Mac or Linux computer says its passphrase opens it here");
       apply(st({ identity: { pubkey: ME, npub: "npub1test", name: "", locked: true, exists: true } }));
       ok(q(".chat-unlock-btn") && q('.chat-unlock input[type="password"]') && composeOff(), "chat: a locked identity shows the unlock form with compose disabled");
       ok(T.chat.peerHex("npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6") === "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d"

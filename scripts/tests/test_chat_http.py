@@ -88,7 +88,7 @@ def wait_until(fn, timeout=8.0, step=0.05):
 
 DISABLED = {"enabled": False, "identity": None, "rooms": [], "dms_open": False, "dms_notify_closed": "none", "relays": [], "relay_urls": [],
             "unread": {"room": 0, "dm": 0}, "unread_mentions": 0, "cursor": 0, "pow_min": 0, "dm_relays": [],
-            "dm_decrypt_failed": 0, "dm_strangers": "requests", "requests": 0}
+            "dm_decrypt_failed": 0, "dm_strangers": "requests", "requests": 0, "foreign_identity": ""}
 OTHER_ROUTES = [("GET", "/api/chat/feed?cursor=0&wait=0", None), ("GET", "/api/chat/dms", None),
                 ("POST", "/api/chat/send", {"scope": "room", "content": "hi"}),
                 ("POST", "/api/chat/identity", {"action": "generate"}), ("POST", "/api/chat/delete", {"id": "0" * 64}),

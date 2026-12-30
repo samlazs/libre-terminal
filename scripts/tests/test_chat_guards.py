@@ -255,7 +255,7 @@ def test_locked_wrap_not_remembered():
         r.push_raw(frame(DM_SUB, to_a))
         check(wait_until(lambda: svc.dropped > d0), "a wrap that cannot be opened yet is dropped")
         svc.import_identity(SK_A.hex(), PASS)
-        check(eose(svc, r.url), "unlocked")
+        check(wait_until(lambda: svc._sub_state.get((r.url, DM_SUB), {}).get("eose")) and eose(svc, r.url), "unlocked, and private messages asked for")
         r.push_raw(frame(DM_SUB, to_a))
         check(wait_until(lambda: by_text(svc, "sent while locked", "dm")), "the same wrap delivered again is stored")
     finally:
@@ -270,8 +270,8 @@ def test_missing_eose():
     total = 700
     now = int(time.time())
     for i in range(total):              # well-formed but unsigned: they reach the pre-decrypt cap, then fail
-        r.add_event({"id": hashlib.sha256(f"junk {i}".encode()).hexdigest(), "pubkey": PK_B, "created_at": now - 5,
-                     "kind": 42, "tags": [["e", CH, "", "root"]], "content": "x" * 40, "sig": "00" * 64})
+        ev = {"pubkey": PK_B, "created_at": now - 5, "kind": 42, "tags": [["e", CH, "", "root"]], "content": f"junk {i:036}", "sig": "00" * 64}
+        r.add_event({"id": crypto.compute_event_id(*(ev[k] for k in ("pubkey", "created_at", "kind", "tags", "content"))), **ev})
     svc, _ = make_service(r, SK_A, dms_open=False)
     # the same live cap on a frozen clock: its window never rolls over mid-run, however slowly the 700 arrive
     svc._room_pre_decrypt = moderation.IncomingFloodLimiter(K.ROOM_PRE_DECRYPT_MAX, K.ROOM_PRE_DECRYPT_WINDOW_SEC, clock=lambda: 0.0)

@@ -188,6 +188,18 @@ def validate_event(ev, *, now: int | None = None, verify_sig: bool = True, raw_b
         return False, "malformed event"
 
 
+def is_genuine(ev, *, verify_sig: bool = True) -> bool:
+    """A complete event whose id is that of its contents and whose signature is that of its author (verify_sig=False: only
+    the id). Its size, tags and time are not judged: see validate_event. Never raises."""
+    try:
+        return (isinstance(ev, dict) and all(k in ev for k in _FIELDS) and is_hex64(ev["id"]) and isinstance(ev["sig"], str)
+                and _HEX128.fullmatch(ev["sig"]) is not None
+                and crypto.compute_event_id(ev["pubkey"], ev["created_at"], ev["kind"], ev["tags"], ev["content"]) == ev["id"]
+                and (not verify_sig or crypto.schnorr_verify(*(bytes.fromhex(ev[k]) for k in ("id", "pubkey", "sig")))))
+    except (TypeError, ValueError, RecursionError):
+        return False  # lt-allow: untrusted input: not an event
+
+
 def extract_channel_refs(ev) -> tuple[str | None, str | None]:
     """(root_id, reply_to_id) of a kind-42 message: NIP-10 marked e tags, else the deprecated positional form
     (first e = root, last e = reply)."""

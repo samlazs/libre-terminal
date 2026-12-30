@@ -20,6 +20,7 @@ import json
 import os
 import re
 import struct
+import threading
 import unicodedata
 
 from cryptography.exceptions import InvalidTag
@@ -633,6 +634,19 @@ def _xchacha_aead(key: bytes, nonce24: bytes) -> tuple[ChaCha20Poly1305, bytes]:
 
 
 _NIP49_MIN_LOG_N, _NIP49_MAX_LOG_N = 1, 20   # 2^20 rounds already need 1 GiB
+NIP49_ASK_LOG_N = 18                         # above it (256 MiB) a password is only checked when that was allowed
+_ONE_CHECK = threading.Lock()                # one password check at a time in this program
+
+
+class NeedsMemory(ValueError):
+    """An ncryptsec whose password check takes more memory than is used unasked; nothing was tried."""
+
+    code = "needs_memory"
+
+    def __init__(self, log_n: int):
+        self.megabytes = 1 << (log_n - 10)
+        size = f"{self.megabytes // 1024} GB" if self.megabytes >= 1024 else f"{self.megabytes} MB"
+        super().__init__(f"This backup needs about {size} of memory to check its password.")
 
 
 def _nip49_key(password: str, salt: bytes, log_n: int) -> bytes:
@@ -642,7 +656,8 @@ def _nip49_key(password: str, salt: bytes, log_n: int) -> bytes:
         raise ValueError(f"log_n must be within {_NIP49_MIN_LOG_N}..{_NIP49_MAX_LOG_N}")
     n = 1 << log_n
     pw = unicodedata.normalize("NFKC", password).encode("utf-8")
-    return hashlib.scrypt(pw, salt=salt, n=n, r=8, p=1, maxmem=1024 * (n + 64), dklen=32)
+    with _ONE_CHECK:
+        return hashlib.scrypt(pw, salt=salt, n=n, r=8, p=1, maxmem=1024 * (n + 64), dklen=32)
 
 
 def nip49_encrypt(sk: bytes, password: str, log_n: int = 16, key_security: int = 0x01,
@@ -665,8 +680,9 @@ def nip49_encrypt(sk: bytes, password: str, log_n: int = 16, key_security: int =
     return _bech32_encode("ncryptsec", bytes([0x02, log_n]) + bytes(salt) + bytes(nonce) + ad + ct)
 
 
-def nip49_decrypt(ncryptsec: str, password: str) -> tuple[bytes, int]:
-    """-> (32-byte secret key, key-security byte). ValueError on a wrong password or malformed input."""
+def nip49_decrypt(ncryptsec: str, password: str, *, much_memory: bool = False) -> tuple[bytes, int]:
+    """-> (32-byte secret key, key-security byte). ValueError on a wrong password or malformed input; NeedsMemory above
+    NIP49_ASK_LOG_N without much_memory. Everything the text says is looked at before memory is taken."""
     hrp, data = _bech32_decode_bytes(ncryptsec)
     if hrp != "ncryptsec" or len(data) != 91:
         raise ValueError("not an ncryptsec string")
@@ -675,6 +691,8 @@ def nip49_decrypt(ncryptsec: str, password: str) -> tuple[bytes, int]:
     log_n, salt, nonce, ad, ct = data[1], data[2:18], data[18:42], data[42:43], data[43:]
     if ad[0] not in (0, 1, 2):
         raise ValueError("unknown key-security byte")
+    if NIP49_ASK_LOG_N < log_n <= _NIP49_MAX_LOG_N and not much_memory:
+        raise NeedsMemory(log_n)
     key = _nip49_key(password, salt, log_n)
     aead, n12 = _xchacha_aead(key, nonce)
     try:
