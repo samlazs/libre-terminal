@@ -140,7 +140,7 @@ Libre Terminal ${VERSION} (macOS Pre-release)
    into ~/Library/Application Support/Libre Terminal/app (2 to 5 minutes,
    ~1 GB free space). Then your browser opens http://127.0.0.1:6950.
 4. To stop the background server later, run:
-   sh "$HOME/Library/Application Support/Libre Terminal/app/stop.sh"
+   sh "\$HOME/Library/Application Support/Libre Terminal/app/stop.sh"
 EOF
 
 # Build compressed DMG
@@ -152,6 +152,5 @@ hdiutil create \
   -format UDZO \
   "$OUT_DIR/$DMG_NAME"
 
-# Write SHA256SUMS.txt
-(cd "$OUT_DIR" && shasum -a 256 "$DMG_NAME" > SHA256SUMS.txt)
-cat "$OUT_DIR/SHA256SUMS.txt"
+# The release bundle verifies this partial against the final DMG bytes.
+python3 "$ROOT/scripts/installer/release_assets.py" partial macos "$OUT_DIR"

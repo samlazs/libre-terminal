@@ -27,6 +27,23 @@
     }
     return found[k];
   };
+  /** FRED series matching an ID or words, for a box that takes a series ID. Rows are shaped as T.sec.search gives them. */
+  T.sec.searchSeries = function (q) {
+    var k = "series:" + String(q || "").trim().toLowerCase();
+    if (!found[k]) {
+      found[k] = T.requestJSON("/x/series_search?query=" + encodeURIComponent(k.slice(7)), { timeout: 20000 })
+        .then(function (j) { return (j && j.results) || []; }).catch(function () { delete found[k]; return []; });
+    }
+    return found[k];
+  };
+  // Cards whose "symbol" is not a security: a statistical series, or a code only that exchange knows. A company search on
+  // such a box offered DGS2B.NX for the two-year yield, and Enter took it.
+  var SERIES = /^(economy_|fred_|ecb_|imf_|oecd_|bls_|eia_|commodity_short_term_)/, CODES = /_deribit_obb$|^(deribit_|tmx_derivatives_futures_|tmx_fixedincome_|tmx_index_|cboe_index_|index_)/;
+  /** What a dashboard's symbol box takes, from the cards it drives: "fred", "code" (typed as is) or "" (a security). */
+  T.sec.boxKind = function (widgetIds) {
+    if (!widgetIds.length || !widgetIds.every(function (w) { return SERIES.test(w) || CODES.test(w); })) return "";
+    return widgetIds.some(function (w) { return /^(economy_)?fred_/.test(w); }) ? "fred" : "code";
+  };
   T.sec.nameOf = function (sym) { return names[sym] || ""; };
   T.sec.learn = function (sym, name) { if (sym && name && name !== sym) names[sym] = name; };
   // Government yields the Compare chart can draw (the years of TENORS in terminal/composite/rates/sovereign.py).
@@ -65,11 +82,20 @@
    * Search-as-you-type on a text input. opts: { onPick(row), onRaw(text) (Enter with nothing found), recents: bool, width,
    * yields: bool (DE10Y is a government yield: offered at once, without a company search) }.
    * Enter picks the highlighted match; if the search has not answered yet it waits for it.
+   * ids: true (a box of IDs, not of securities): `search` finds the rows, and an ID typed in full is taken as typed: it
+   * stands first in the list and Enter never swaps it for a suggestion. Words ("2-year treasury") still take a match.
    */
   T.sec.suggest = function (input, opts) {
     var shown = [], shownFor = null, hl = 0, seq = 0, open = false, wantPick = false, popBox = null;
     function close() { if (open) { T.closePop(); open = false; popBox = null; } }
+    function typedId(q) { return !!opts.ids && !!q && (!opts.search || !/[^\s,]\s+[^\s,]/.test(q)); }
+    function withTyped(q, rows) {
+      if (!typedId(q)) return rows;
+      var id = q.toUpperCase().replace(/\s+/g, ""), known = rows.filter(function (r) { return r.symbol === id; })[0];
+      return [known || { symbol: id, name: "as typed", type_label: "ID", exchange: "" }].concat(rows.filter(function (r) { return r !== known; }));
+    }
     function rowsFor(q) {
+      if (opts.ids && (!q || !opts.search || q.indexOf(",") >= 0)) return q ? withTyped(q, []) : [];
       var y = q && opts.yields && T.sec.yieldOf(q);
       if (y) return [{ symbol: y.symbol, name: y.name, type_label: "Yield", exchange: "" }];
       if (q) return null;
@@ -95,9 +121,11 @@
         row.addEventListener("mousedown", function (e) { e.preventDefault(); pick(r); });
         list.appendChild(row);
       });
-      popBox = el("div", null, [list, el("div", { class: "pop-foot" }, "↑↓ move · Enter picks · type a ticker or a company name (toyota, rheinmetall, shell)")]);
-      T.popover(input, popBox, { width: opts.width || 560, onClose: function () { open = false; popBox = null; }, onEscape: opts.onCancel });
-      open = true;
+      var box = el("div", null, [list, el("div", { class: "pop-foot" }, 
+        !opts.ids ? "↑↓ move · Enter picks · type a ticker or a company name (toyota, rheinmetall, shell)" : !opts.search ? "Enter takes it as typed" :
+          "↑↓ move · Enter picks · type a series ID (DGS2) or words (2-year treasury)")]);
+      T.popover(input, box, { width: opts.width || 560, onClose: function () { if (popBox === box) { open = false; popBox = null; } }, onEscape: opts.onCancel });
+      popBox = box; open = true;                 // after the popover: opening it closes the list drawn before
     }
     function pick(r) { close(); wantPick = false; opts.onPick(r); }
     function run() {
@@ -108,8 +136,10 @@
         if (wantPick) { wantPick = false; if (direct[0]) return pick(direct[0]); }
         return draw(direct);
       }
-      T.sec.search(q).then(function (rows) {
+      if (typedId(q) && document.activeElement === input) { shownFor = q; hl = 0; draw(withTyped(q, [])); }
+      (opts.search || T.sec.search)(q).then(function (rows) {
         if (my !== seq) return;
+        rows = withTyped(q, rows);
         shownFor = q; hl = 0;
         if (wantPick) { wantPick = false; if (rows[0]) pick(rows[0]); else { close(); if (opts.onRaw) opts.onRaw(q); } return; }
         if (document.activeElement === input) draw(rows);
@@ -128,6 +158,7 @@
         if (!q) return;
         e.preventDefault(); e.stopImmediatePropagation();
         if (open && shownFor === q && shown[hl]) pick(shown[hl]);
+        else if (typedId(q)) { ++seq; pick(withTyped(q, [])[0]); }
         else { wantPick = true; run(); }
       }
     });
@@ -188,7 +219,7 @@
 
   /** Shared editor body: an add box with name search, and the list with remove / move buttons. */
   function listEditor(get, set, hint) {
-    var input = el("input", { type: "text", placeholder: "Add: type a ticker or a company name, Enter (several: AAPL, MSFT, 7203.T)", spellcheck: "false", autocomplete: "off", class: "le-add" });
+    var input = el("input", { type: "text", placeholder: "Add: type a ticker or a company name, Enter (several: AAPL, MSFT, 7203.T)", spellcheck: "false", autocomplete: "off", class: "le-add", "aria-label": "Add symbols" });
     var rows = el("div", { class: "le-rows" });
     function add(list) {
       var cur = get().slice(), n = 0;
@@ -208,16 +239,29 @@
       if (e.key === "Enter" && (/[,;]/.test(v) || (/\s/.test(v) && v === v.toUpperCase()))) { e.preventDefault(); e.stopImmediatePropagation(); T.closePop(); add(parseSymbols(v)); }
     }, true);
     function move(i, d) { var cur = get().slice(), j = i + d; if (j < 0 || j >= cur.length) return; var t = cur[i]; cur[i] = cur[j]; cur[j] = t; set(cur); paint(); }
+    // moving or removing keeps the place: the same button of the same symbol, else its nearest neighbour, else the add box
+    var acts = ["up", "down", "remove"];
     function paint() {
+      var at = document.activeElement, row = at && rows.contains(at) && at.closest(".le-row"), top = rows.scrollTop;
+      var was = row && { sym: row.dataset.symbol, i: [].indexOf.call(rows.children, row), act: at.dataset.act };
+      drawRows();
+      rows.scrollTop = top;
+      if (!was) return;
+      var left = rows.querySelectorAll(".le-row"), same = [].filter.call(left, function (r) { return r.dataset.symbol === was.sym; })[0] || left[Math.min(was.i, left.length - 1)];
+      var to = same && same.querySelector('[data-act="' + was.act + '"]');
+      if (to) { to.focus({ preventScroll: true }); same.scrollIntoView({ block: "nearest" }); } else input.focus();
+    }
+    function drawRows() {
       rows.textContent = "";
       var cur = get();
       if (!cur.length) rows.appendChild(el("div", { class: "muted", style: { padding: "14px 4px" } }, hint || "Empty. Add symbols above."));
       cur.forEach(function (s, i) {
-        rows.appendChild(el("div", { class: "le-row" }, [
+        var act = function (n, says, glyph, fn) { return el("button", { class: "icon-btn", type: "button", "data-act": acts[n], title: says, "aria-label": says, onclick: fn }, glyph); };
+        rows.appendChild(el("div", { class: "le-row", "data-symbol": s }, [
           el("span", { class: "mono le-sym" }, s), el("span", { class: "le-nm" }, T.sec.nameOf(s)),
-          el("button", { class: "icon-btn", type: "button", title: "Move up", onclick: function () { move(i, -1); } }, "↑"),
-          el("button", { class: "icon-btn", type: "button", title: "Move down", onclick: function () { move(i, 1); } }, "↓"),
-          el("button", { class: "icon-btn", type: "button", title: "Remove " + s, onclick: function () { set(get().filter(function (x) { return x !== s; })); paint(); } }, "✕")
+          act(0, "Move " + s + " up", "↑", function () { move(i, -1); }),
+          act(1, "Move " + s + " down", "↓", function () { move(i, 1); }),
+          act(2, "Remove " + s, "✕", function () { set(get().filter(function (x) { return x !== s; })); paint(); })
         ]));
       });
     }
@@ -348,7 +392,8 @@
     function list() { return T.lists.get(cur); }
     function commit() { save(); dirty = true; }
     var ed = listEditor(function () { return list().symbols; }, function (syms) { own(); var l = own().filter(function (x) { return x.id === cur; })[0] || own()[0]; l.symbols = syms; commit(); paintBar(); });
-    function paintBar() {
+    function paintBar() { T.keepFocus(pickBox, drawBar); }
+    function drawBar() {
       pickBox.textContent = "";
       var dd = T.dropdown({ value: cur, options: T.lists.options(), width: 300, onChange: function (v) { if (v) { cur = v; paintBar(); ed.paint(); } } });
       dd.classList.add("le-dd");

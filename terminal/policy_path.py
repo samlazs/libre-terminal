@@ -495,9 +495,9 @@ def chart(currency="USD", today=None, **_):
         if pr is not None and x_all:
             rng = fed_range() if ccy == "USD" else None
             include_fed_range = bool(rng)
-            traces.append({"type": "scatter", "mode": "lines", "name": f"Policy rate {pr:.3f}%" + (f" (target {rng})" if rng else "") + f" ({pol_src[0]['name']}, {pr_asof})",
+            traces.append({"type": "scatter", "mode": "lines", "name": f"Policy rate {C.rate_text(pr)}%" + (f" (target {rng})" if rng else "") + f" ({pol_src[0]['name']}, {pr_asof})",
                            "x": [min(x_all), max(x_all)], "y": [pr, pr], "line": {"color": C.INK["muted"], "dash": "dash", "width": 1},
-                           "hovertemplate": "%{y:.3f}%<extra>policy rate</extra>"})
+                           "hovertemplate": f"{C.rate_text(pr)}%<extra>policy rate</extra>"})
         fix_note = f" (baseline: {_baseline_label(fx)} of {fx[1]})" if fx else ""
         what = f"{BANKS[ccy][1]}: implied {BANKS[ccy][2]} per meeting period, %{fix_note}"
     else:
@@ -525,7 +525,7 @@ def chart(currency="USD", today=None, **_):
             meeting_day = bool(fx and nodes[0]["start"] == today.isoformat() and fx[1] < today.isoformat())
             color = C.PALETTE[i % len(C.PALETTE)]
             xs, ys, sizes, cd = steps_meta(_with_current(nodes, fx, today), base_rate=fx[0] if meeting_day else None)
-            traces.append({"type": "scatter", "mode": "lines+markers", "name": f"{ccy}" + (f" (policy {pr:.3f}%)" if pr is not None else ""), "x": xs, "y": ys,
+            traces.append({"type": "scatter", "mode": "lines+markers", "name": f"{ccy}" + (f" (policy {C.rate_text(pr)}%)" if pr is not None else ""), "x": xs, "y": ys,
                            "line": {"shape": "hv", "color": color, "width": 2},
                            "marker": {"size": sizes, "color": color}, "customdata": cd,
                            "hovertemplate": "%{y:.3f}%<br>%{customdata[0]}%{customdata[1]}<extra>" + ccy + "</extra>"})

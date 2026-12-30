@@ -136,7 +136,7 @@ check(code == 405, "no preflight for /api/keys")
 # ---- body caps, and never a view slot
 code, _, _ = full("POST", "/api/ai/workspaces", b"{" + b" " * (64 * 1024 + 10) + b"}", {"Content-Type": "application/json"})
 check(code == 413, "/api/ai/* body over 64 KiB: 413")
-code, _, _ = full("POST", "/api/keys", b"{" + b" " * (16 * 1024 + 10) + b"}", {"Content-Type": "application/json"})
+code, _, _ = full("POST", "/api/keys", b"{" + b" " * (16 * 1024 + 10) + b"}", {"Content-Type": "application/json", "Origin": ORIGIN})
 check(code == 413, "/api/keys body over 16 KiB: 413")
 held = 0
 while server._x_slots.acquire(blocking=False):
@@ -151,7 +151,8 @@ finally:
 
 # ---- keys: saved and used, never answered or logged
 KEY = "sk-or-v1-SECURITY-" + "s" * 30
-code, hs, j = full("POST", "/api/keys", {"ai_updates": {"openrouter": KEY}})
+check(full("POST", "/api/keys", {"ai_updates": {"openrouter": KEY}})[0] == 403, "a save that does not name its page is refused")
+code, hs, j = full("POST", "/api/keys", {"ai_updates": {"openrouter": KEY}}, {"Origin": ORIGIN})
 check(code == 200 and hs.get("cache-control") == "no-store" and "openrouter" in j["ai_changed"], "AI key saved through /api/keys")
 code, _, j = full("GET", "/api/keys")
 row = next(r for r in j["ai_keys"] if r.get("provider", r.get("id")) == "openrouter")

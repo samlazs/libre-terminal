@@ -172,7 +172,7 @@ def customs_duties(view="monthly", range="5Y", **_):
     change = "" if yoy is None else f" ({yoy:+.1f}%)".replace("-", "−")
     head = C._note(f"{dt.date.fromisoformat(last['date']):%b %Y}: net {_usd(last['month'][2])} = gross {_usd(last['month'][0])} − refunds {_usd(last['month'][1])}<br>"
                    f"FY{year} YTD ({n}M): net {_usd(last['fytd'][2])} vs. {_usd(last['prior'][2])} prior year{change}")
-    head.update(x=0, xanchor="left", y=1, yanchor="top", align="left", font={"color": C.INK["text2"], "size": 11})
+    head.update(name="band", x=0, xanchor="left", y=1, yanchor="top", align="left", font={"color": C.INK["text2"], "size": 11})
     layout["annotations"] = [head]
     return {"data": traces, "layout": layout, "summary": summary, "results": [_table_row(r) for r in reversed(rows) if r["date"][:7] >= first],
             "notes": notes, "sources": [SOURCE], "as_of": last["date"], "convention": CONVENTION,
