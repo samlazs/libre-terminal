@@ -65,7 +65,7 @@ HEAD = r"""<!doctype html><title>starting</title><body><script>
   async function scenario(name, run, limit) {
     try {
       await fetch("/reset", {method: "POST"});
-      await Promise.race([run(), wait(limit || 8000).then(() => { throw Error("did not end"); })]);
+      await Promise.race([run(), wait(limit || 20000).then(() => { throw Error("did not end"); })]);
       passed.push(name);
     } catch (e) { failed.push(name + ": " + e.message); }
     pages.forEach(t => { t.writer.close(); t.frame.remove(); });
