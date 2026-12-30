@@ -64,7 +64,7 @@ def strict_plan(platform, group):
 
 
 BROWSER = strict_plan(sys.platform, "browser")
-BROWSER_TESTS = {name + ".py" for name in BROWSER}
+BROWSER_TESTS = {name + ".py" for platform in PLATFORMS for name in strict_plan(platform, "browser")}
 # Optional replays need complete locally recorded metadata, beyond the minimal public layouts.
 OPTIONAL = {
     "test_columns": "test_columns: catalog unit replay skipped (no recorded catalogs yet: start the terminal once)",
