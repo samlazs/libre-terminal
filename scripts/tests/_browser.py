@@ -40,6 +40,13 @@ def browser_version(browser):
     return None
 
 
+def browser_error(stderr):
+    """Why the browser gave no page: the line that ended it, not the crash handler's lines after it."""
+    lines = (stderr or "").strip().splitlines()
+    fatal = [line for line in lines if ":FATAL:" in line]
+    return (fatal or lines[-1:] or ["no message"])[0][:400]
+
+
 CAPTURE = """
 (function () {
   window.addEventListener("error", function (e) { window.__fcError = window.__fcError || ("uncaught " + e.message + " (" + String(e.filename || "").split("/").pop() + ":" + e.lineno + ")"); });

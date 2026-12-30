@@ -704,7 +704,7 @@ def factor_history(symbol="QQQ", window="36M", region="auto", range="10Y", **_):
     lay["yaxis3"] = dict(base, domain=[0, 0.14], title=title("R²"), range=[0, 1.02], nticks=3)
     lay["xaxis"].update(anchor="y3")
     note = f"{sym} · {REGIONS[reg]} factors · {n}M rolling · through {day:%b %Y}"
-    lay["annotations"] = [dict(C._note(note), y=0.415, yanchor="top")]
+    lay["annotations"] = [dict(C._note(note), name="panel", y=0.415, yanchor="top")]
     notes = [_lag_note(end)]
     if currency[sym] != "USD":
         notes.append(f"Returns in {currency[sym]} are converted to U.S. dollars at each month's last rate, because every factor file is in dollars.")

@@ -9,6 +9,7 @@ import threading
 import time
 from collections import OrderedDict
 
+import columns
 import composite as C
 
 # Everything here works without an API key (Yahoo Finance through the V5 backend, Yahoo's public peer list,
@@ -294,7 +295,8 @@ def snapshot(symbol="AAPL", **_):
         ok_cur = cur_n is not None and cur_n != 0
         upside = (f" ({(tgt_n / cur_n - 1) * 100:+.0f}%)" if ok_tgt and ok_cur else "") if same else \
             "" if tgt is None else f" (target in {t_ccy}, price in {ccy}: no upside computed)" if t_ccy else " (target currency not stated: no upside computed)"
-        rec = str(st.get("recommendation") or "").replace("_", " ")
+        rec = str(st.get("recommendation") or "")
+        rec = columns.LABELS["recommendation"].get(rec, rec.replace("_", " "))
         rows = [
             ("Last", f"{C._num(last)} {ccy}{chg}", "Gross margin", C._pc(m.get("gross_margin"))),
             ("52-week range (intraday low – high)", f"{C._num(lo)} – {C._num(hi)}", "Operating margin", C._pc(m.get("operating_margin"))),   # audit C9: Yahoo quote extremes are intraday (AAPL 360.83 high vs 356.27 best close); boards use closes

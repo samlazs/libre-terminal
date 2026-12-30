@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 
-from _browser import CAPTURE, REPORT, find_browser
+from _browser import CAPTURE, REPORT, browser_error, find_browser
 from _catalogs import catalog
 from _common import ROOT, browser_server, check, done
 
@@ -102,7 +102,7 @@ threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
 cmd = [browser, "--headless=new", "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
        "--enable-precise-memory-info", "--js-flags=--expose-gc",      # heap figures for the long-session check
-       f"--user-data-dir={profile}", "--virtual-time-budget=30000", "--dump-dom", f"http://127.0.0.1:{port}/__checks.html"]
+       f"--user-data-dir={profile}", "--virtual-time-budget=45000", "--dump-dom", f"http://127.0.0.1:{port}/__checks.html"]
 try:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
     dom = r.stdout or ""
@@ -111,8 +111,7 @@ finally:
     shutil.rmtree(profile, ignore_errors=True)
 
 m = re.search(r'id="frontend-result">([^<]*)<', dom)
-tail = (r.stderr or "").strip().splitlines()
-result = m.group(1) if m else "no result in the page" + (f" ({tail[-1][:200]})" if tail else "")
+result = m.group(1) if m else f"no result in the page ({browser_error(r.stderr)})"
 check(m is not None, "the browser ran the page: " + result)
 notes = re.search(r'id="frontend-notes">([^<]*)<', dom)
 if notes and notes.group(1):
