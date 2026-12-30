@@ -829,7 +829,7 @@ CCK	Crown Holdings, Inc.	q51t	q
 ELAN	Elanco Animal Health Inc	119wg	q
 TRMB	Trimble Inc.	ij8t	q
 CX	Cemex SAB de CV	n2je	q
-PHYS	Sprott Physical Gold Trust	vnp5	q
+PHYS	Sprott Physical Gold Trust	vnp5	e
 CG	Carlyle Group Inc.	wqda	q
 W	Wayfair Inc.	yngj	q
 RPM	RPM International Inc	2dct	q
@@ -1079,7 +1079,7 @@ BPOP	Popular, Inc.	gdfh	q
 VSAT	Viasat Inc	h3ix	q
 KNSA	Kiniksa Pharmaceuticals International, plc	1137i	q
 ZION	Zions Bancorporation, National Association	2cec	q
-PSLV	Sprott Physical Silver Trust	w1c8	q
+PSLV	Sprott Physical Silver Trust	w1c8	e
 TWST	Twist Bioscience Corp	xw4g	q
 PACS	PACS Group, Inc.	16w4g	q
 NCLH	Norwegian Cruise Line Holdings Ltd.	wg0x	q
@@ -1324,7 +1324,7 @@ VIST	Vista Energy, S.A.B. de C.V.	11ryi	q
 PECO	Phillips Edison & Company, Inc.	vn1o	q
 ACT	Enact Holdings, Inc.	1331l	q
 WPP	WPP plc	hans	q
-CEF	Sprott Physical Gold & Silver Trust	10zvu	q
+CEF	Sprott Physical Gold & Silver Trust	10zvu	e
 RYN	Rayonier Inc	14rf	q
 RLI	RLI Corp	1t06	q
 FCN	FTI Consulting, Inc	j14w	q
@@ -3405,7 +3405,7 @@ JKS	Jinko Holdings Ltd	vr55	q
 SRTA	Strata Critical Medical, Inc.	124s8	q
 FNKO	Funko, Inc.	10jd3	q
 BWAY	Brainsway Ltd.	w9bd	q
-SPPP	Sprott Physical Platinum & Palladium Trust	wzna	q
+SPPP	Sprott Physical Platinum & Palladium Trust	wzna	e
 TACO	Berto Acquisition Corp.	17krm	q
 JRI	Nuveen Real Asset Income & Growth Fund	wzrd	q
 CCCC	C4 Therapeutics, Inc.	zmur	q
@@ -7034,7 +7034,7 @@ WXILY	Wuxi Lead Intelligent Equipment Co., Ltd.	19iek	q
 LDP	Cohen & Steers Ltd Duration Preferred & Income Fund, Inc.	x6zx	q
 PRBRY	Premium Brands Holdings Corp	w8ck	q
 BHTGY	Beijing Haizhi Technology Group Co., Ltd.	19ke7	q
-SCOP	Sprott Physical Copper Trust	196u7	q
+SCOP	Sprott Physical Copper Trust	196u7	e
 GJT	STRATS(SM) Trust for Allstate Corp Securities, Series 2006-3	t3ks	q
 PTMSY	PT MDS Retailing Tbk	xrjw	q
 EYUBY	Electricity Generating Public Co Limited	xhh2	q
@@ -7077,7 +7077,7 @@ CXIV	Churchill Capital Corp XIV	19mqg	q
 OSAC	Orange Street Acquisition Corp	1a78k	q
 XRP	Bitwise XRP ETF	17pph	e
 BAVA	Bitwise Avalanche ETF	18pkx	e
-MSSE	Morgan Stanley Ethereum Trust	193fs	q
+MSSE	Morgan Stanley Ethereum Trust	193fs	e
 NCIQ	Hashdex Nasdaq CME Crypto Index ETF	17j6l	e
 KOF	Coca Cola Femsa SAB de CV	jinb	q
 SEQC	SeeQC, Inc.	125ft	q
@@ -7117,7 +7117,7 @@ SWA	Simwon America Corp.	10ekq	q
 DSS	DSS, Inc.	gjof	q
 VBNB	VanEck BNB ETF	18ars	e
 DPU	Nexpu Ltd.	15k1d	q
-XRPZ	Franklin XRP Trust	1852m	q
+XRPZ	Franklin XRP Trust	1852m	e
 ETHB	iShares Staked Ethereum Trust ETF	18zof	e
 MXRX	MED-X, Inc.	yqjk	q
 LENDX	Stone Ridge Trust V	zjth	q
@@ -7132,12 +7132,12 @@ SPC	SpaceCorp	1aae5	q
 BTCO	Invesco Galaxy Bitcoin ETF	13rxh	e
 UNIC	Unlimited Unicorn Opportunities Fund I	1a6ze	q
 TOXR	21Shares XRP ETF	17hgj	e
-IAUM	iShares Gold Trust Micro	11pck	q
+IAUM	iShares Gold Trust Micro	11pck	e
 UCSB	UCSB Acquisition Corp.	1a19z	q
 EUEV	EUROEV Holdings Ltd	17wtg	q
-BDRY	Amplify Commodity Trust	yj0c	q
+BDRY	Amplify Commodity Trust	yj0c	e
 BRBM	BirchBioMed Inc.	zt5n	q
-LTCN	Grayscale Litecoin Trust (LTC)	114qe	q
+LTCN	Grayscale Litecoin Trust (LTC)	114qe	e
 ETH	Grayscale Ethereum Staking Mini ETF	17azr	e
 HZEN	Grayscale Horizen Trust (ZEN)	11hht	q
 GOTV	FullPAC, Inc.	18hys	q
@@ -7169,7 +7169,7 @@ FILG	Grayscale Filecoin Trust (FIL)	13p1j	q
 BXRLY	Boxer Retail Limited	182rm	q
 GLIV	Grayscale Livepeer Trust (LPT)	13p14	q
 STCK	Grayscale Stacks Trust (STX)	17ehw	q
-MSBT	Morgan Stanley Bitcoin Trust	1935o	q
+MSBT	Morgan Stanley Bitcoin Trust	1935o	e
 SXTEY	Shenzhen Xunce Technology Co., Ltd.	19mfp	q
 NHKSY	NHK Spring Co. Ltd	18qq4	q
 ODKUY	Odakyu Electric Railway Co., Ltd.	196n0	q
@@ -7293,7 +7293,7 @@ TX	Ternium S.A.	ss62	q
 MGSD	Maitong Sunshine Cultural Development Co., Ltd	16y3q	q
 GLEI	Galaxy Enterprises Inc.	144cy	q
 APLR	Amplara Corp	18v1k	q
-FSOL	Fidelity Solana Fund	18844	q
+FSOL	Fidelity Solana Fund	18844	e
 HFE	Hao Feng Group Ltd.	19fyk	q
 LLPS	Limitless Projects Inc.	13hfb	q
 RGNA	Regenlab USA Inc.	18o1r	q
@@ -7341,7 +7341,7 @@ BAGZ	Cryptex Digital Market Cap ETF	19byr	e
 NWCYY	North West Co Inc.	18g8p	q
 CDTHY	Conduit Holdings Ltd	18txr	q
 BRRR	CoinShares Bitcoin ETF	13gnr	e
-SOEZ	Franklin Solana Trust	183ho	q
+SOEZ	Franklin Solana Trust	183ho	e
 OP	OpenPayd Global Holdings Ltd	19fco	q
 PALX	Palomino Laboratories Inc.	15jt5	q
 BRVUY	Bravura Solutions Ltd	v4r0	q
@@ -7387,10 +7387,10 @@ ASTI	Ascent Solar Technologies, Inc.	sxqu	q
 UUP	Invesco DB US Dollar Index Bullish Fund	tn8v	e	dollar etf
 MADL	Man AHL Diversified I LP	mk02	q
 DBO	Invesco DB Oil Fund	tn6a	q
-DBB	Invesco DB Base Metals Fund	tn70	q
+DBB	Invesco DB Base Metals Fund	tn70	e
 DBA	Invesco DB Agriculture Fund	tn6y	e	agriculture etf
 PALL	abrdn Palladium ETF Trust	vafq	e
-BTCW	WisdomTree Bitcoin Fund	13nrr	q
+BTCW	WisdomTree Bitcoin Fund	13nrr	e
 HHGSY	Hua Hong Semiconductor Limited	10g8m	q
 UAN	CVR Partners, LP	ujrg	q
 PHI	PLDT Inc.	1oau	q
@@ -7407,8 +7407,8 @@ DBC	Invesco DB Commodity Index Tracking Fund	sgvh	e	commodity etf
 TSM	Taiwan Semiconductor Manufacturing Co	mf8j	q	tsmc
 SJT	San Juan Basin Royalty Trust	6unb	q
 TBIT	21Shares Bitcoin ETF	142o3	e
-GSG	iShares S&P GSCI Commodity-Indexed Trust	sjwu	q
-BNO	United States Brent Oil Fund, LP	vk6m	q
+GSG	iShares S&P GSCI Commodity-Indexed Trust	sjwu	e
+BNO	United States Brent Oil Fund, LP	vk6m	e
 UTF	Cohen & Steers Infrastructure Fund Inc	rc9t	q
 BHV	BlackRock Virginia Municipal Bond Trust	p216	q
 SGOL	abrdn Gold ETF Trust	v3jf	e
@@ -7417,8 +7417,8 @@ MUJ	BlackRock Muniholdings New Jersey Quality Fund, Inc.	ml9g	q
 YGSHY	Yangzijiang Shipbuilding Holdings Ltd	180r7	q
 BSOL	Bitwise Solana Staking ETF	17uls	e
 IBIT	iShares Bitcoin Trust ETF	16gjm	e	bitcoin etf
-OBTC	Osprey Bitcoin Trust	11vgx	q
-UVIX	VS Trust	12fvd	q
+OBTC	Osprey Bitcoin Trust	11vgx	e
+UVIX	VS Trust	12fvd	e
 CET	Central Securities Corp	egs	q
 EMD	Western Asset Emerging Markets Debt Fund Inc.	qbfa	q
 BITB	Bitwise Bitcoin ETF	11snr	e
@@ -7426,7 +7426,7 @@ GLD	SPDR Gold Shares	q75p	e	gold etf,gold shares
 USO	United States Oil Fund	sfz0	e	oil etf
 NL	NLI Holdings, Inc.	1joi	q
 VSOL	VanEck Solana ETF	17h8d	e
-GLDM	World Gold Trust	yolh	q
+GLDM	World Gold Trust	yolh	e
 JRS	Nuveen Real Estate Income Fund	otqp	q
 GJH	Strats SM Trust for U S Cell Corp SEC Series 2004 6	rklh	q
 AZTGY	Aztech Global Ltd.	156ic	q
@@ -7436,7 +7436,7 @@ AEIB	AEI CapForce II Investment Corp	1479j	q
 NXNT	Nexscient, Inc.	16d7b	q
 MW	Tailored Brands, Inc.	17u1r	q
 RCG	RENN Fund, Inc.	jpjj	q
-MSOL	Morgan Stanley Solana Trust	1933v	q
+MSOL	Morgan Stanley Solana Trust	1933v	e
 XRPC	Canary XRP ETF	17pox	e
 BITW	Bitwise 10 Crypto Index ETF	10y30	e
 FGDL	Franklin Templeton Holdings Trust	13tua	q
@@ -7486,16 +7486,16 @@ KOEI	Koei Group Co., Ltd.	18daf	q
 MMTZF	MindMaze Therapeutics Holding SA	13qm6	q
 KHXS	Kalohexis, Inc.	19rho	q
 UNG	United States Natural Gas Fund	thwj	e	natural gas etf
-BAR	GraniteShares Gold Trust	108cl	q
+BAR	GraniteShares Gold Trust	108cl	e
 DSRNY	DiaSorin SpA	x3fc	q
 SRRIX	Stone Ridge Trust II	xvwt	q
-USCI	United States Commodity Index Funds Trust	vpe7	q
+USCI	United States Commodity Index Funds Trust	vpe7	e
 INVVQ	Innventure, Inc.	16wet	q
 IGA	Voya Global Advantage & Premium Opportunity Fund	ski7	q
 HNAMY	Hana Microelectronics Public Co Ltd	joua	q
 JBK	Lehman ABS Corp Goldman Sachs CAP 1 SEC Backed SER 2004-6	riun	q
 EZPZ	Franklin Crypto Trust	17lan	q
-DBP	Invesco DB Precious Metals Fund	tn69	q
+DBP	Invesco DB Precious Metals Fund	tn69	e
 NRP	Natural Resource Partners LP	p3xa	q
 BLX	Bladex, Inc.	j359	q
 WDS	Woodside Energy Group Ltd	i3nr	q
@@ -7510,20 +7510,20 @@ PFO	Flaherty & Crumrine Preferred & Income Opportunity Fund Inc	iwlz	q
 BME	BlackRock Health Sciences Trust	s6mu	q
 ARL	American Realty Investors Inc	nmhq	q
 PMT	PennyMac Mortgage Investment Trust	vdyf	q
-UNL	United States 12 Month Natural Gas Fund, LP	u4i1	q
+UNL	United States 12 Month Natural Gas Fund, LP	u4i1	e
 DSFT	DeltaSoft Corp	17bcn	q
 RZRA	Rezera Inc.	19wgf	q
 BPAI	Brookmont Pre-IPO AI Interval Fund	1a7s3	q
 NHLTY	Nightingale Health Plc	18667	q
 PHNL	Pilothouse Real Estate Trust	xeko	q
 SRAV	Source Agriventures Inc.	16zv0	q
-FETH	Fidelity Ethereum Fund	16v8u	q
+FETH	Fidelity Ethereum Fund	16v8u	e
 INJC	Canary Staked INJ ETF	18g0g	e
 XSIAX	Voya Credit Income Fund	o40v	q
 MMD	NYLIM MacKay DefinedTerm Muni Opportunities Fund	wjq5	q
 AFB	AllianceBernstein National Municipal Income Fund	owmj	q
 NBH	Neuberger Municipal Fund Inc.	p9lj	q
-USL	United States 12 Month Oil Fund, LP	u4ig	q
+USL	United States 12 Month Oil Fund, LP	u4ig	e
 GGN	GAMCO Global Gold, Natural Resources & Income Trust	s5ie	q
 SIVR	abrdn Silver ETF Trust	v3je	e
 CCU	United Breweries Co Inc	j1re	q
@@ -7533,7 +7533,7 @@ NEPRY	NEPI Rockcastle plc	11gfm	q
 GMNHY	Guming Holdings Ltd	1a64m	q
 PPLT	abrdn Platinum ETF Trust	vaq3	e
 TETH	21Shares Ethereum Staking ETF	16pfg	e
-UGA	United States Gasoline Fund, LP	txu6	q
+UGA	United States Gasoline Fund, LP	txu6	e
 SVA	Sinovac Biotech Ltd	n8kp	q
 TEO	Telecom Argentina SA	jzhy	q
 BIAI	Bitari Inc	18ty8	q
@@ -7593,7 +7593,7 @@ MGMYY	Magna Mining Inc.	164of	q
 TKNZ	T. Rowe Price Active Crypto ETF	18sjj	e
 KPGH	Kelly Partners Group Holdings Ltd	1a6fw	q
 NMI	Nuveen Municipal Income Fund Inc	hsn3	q
-EZET	Franklin Ethereum Trust	1743z	q
+EZET	Franklin Ethereum Trust	1743z	e
 SSRLY	Sienna Senior Living Inc.	18gac	q
 KYTFY	Kyoto Financial Group Inc	17rrf	q
 ONWRY	Onward Medical N.V.	185hu	q
@@ -7897,7 +7897,7 @@ FRQN	Frequency Holdings, Inc	ythh	q
 BHATF	Blue Hat Interactive Entertainment Technology	11pcw	q
 CMBMF	Cambium Networks Corp	1196p	q
 CREG	Smart Powerr Corp.	fgv1	q
-OILY	VS Trust	12fvd	q
+OILY	VS Trust	12fvd	e
 CICC	CION Investment Corp	wvu6	q
 CICB	CION Investment Corp	wvu6	q
 UZD	Array Digital Infrastructure, Inc.	hll6	q
@@ -7931,12 +7931,12 @@ RWDMU	Redwood Mortgage Investors IX	v1ba	q
 FNFPA	First Niles Financial Inc	mue7	q
 BCKIF	Babcock International Group PLC	wi03	q
 VALWF	Valaris Ltd	6qwo	q
-CANE	Teucrium Commodity Trust	vjo0	q
+CANE	Teucrium Commodity Trust	vjo0	e
 CORN	Teucrium Corn Fund	vjo0	e	corn etf
-WEAT	Teucrium Commodity Trust	vjo0	q
-BTCK	Teucrium Commodity Trust	vjo0	q
-SOYB	Teucrium Commodity Trust	vjo0	q
-TAGS	Teucrium Commodity Trust	vjo0	q
+WEAT	Teucrium Commodity Trust	vjo0	e
+BTCK	Teucrium Commodity Trust	vjo0	e
+SOYB	Teucrium Commodity Trust	vjo0	e
+TAGS	Teucrium Commodity Trust	vjo0	e
 HCTPF	Hutchison Port Holdings Trust	xvb6	q
 NASC	Can B Corp	wd39	q
 AQNB	Algonquin Power & Utilities Corp.	p5zt	q
@@ -7978,12 +7978,12 @@ CIMN	Chimera Investment Corp	u7kl	q
 CIMO	Chimera Investment Corp	u7kl	q
 SREA	Sempra	m4gg	q
 CWLXF	C21 Investments Inc.	hto9	q
-NATX	VS Trust	12fvd	q
-SLVK	VS Trust	12fvd	q
-BITH	VS Trust	12fvd	q
-GLDU	VS Trust	12fvd	q
-ETHK	VS Trust	12fvd	q
-SVIX	VS Trust	12fvd	q
+NATX	VS Trust	12fvd	e
+SLVK	VS Trust	12fvd	e
+BITH	VS Trust	12fvd	e
+GLDU	VS Trust	12fvd	e
+ETHK	VS Trust	12fvd	e
+SVIX	VS Trust	12fvd	e
 PPLC	PPL Corp	jrlc	q
 IHICF	IHI Corporation	xlie	q
 ASCIX	Angel Oak Strategic Credit Fund	10sr9	q
@@ -8025,7 +8025,7 @@ RWTQ	Redwood Trust Inc	jxrw	q
 KYOAY	Kyocera Corp	181n	q
 PFLA	PennantPark Floating Rate Capital Ltd.	w8yz	q
 GBCMY	Global Bio-chem Technology Group Co. Ltd	v6a3	q
-CPER	United States Commodity Index Funds Trust	vpe7	q
+CPER	United States Commodity Index Funds Trust	vpe7	e
 VTTGF	VAT Group AG	112i2	q
 ANG-PD	American National Group Inc.	mac4	q
 PNMXO	Public Service Co of New Mexico	1qin	q
@@ -8100,22 +8100,22 @@ BIPH	Brookfield Infrastructure Partners L.P.	u522	q
 BIPJ	Brookfield Infrastructure Partners L.P.	u522	q
 BIPI	Brookfield Infrastructure Partners L.P.	u522	q
 MEIUF	Meitu Inc.	10fpb	q
-AGQ	ProShares Trust II	uc27	q
-BOIL	ProShares Trust II	uc27	q
-EUO	ProShares Trust II	uc27	q
-GLL	ProShares Trust II	uc27	q
-YCL	ProShares Trust II	uc27	q
-YCS	ProShares Trust II	uc27	q
-ZSL	ProShares Trust II	uc27	q
-UGL	ProShares Trust II	uc27	q
-ULE	ProShares Trust II	uc27	q
-UVXY	ProShares Trust II	uc27	q
-VIXM	ProShares Trust II	uc27	q
-VIXY	ProShares Trust II	uc27	q
-SCO	ProShares Trust II	uc27	q
-SVXY	ProShares Trust II	uc27	q
-UCO	ProShares Trust II	uc27	q
-KOLD	ProShares Trust II	uc27	q
+AGQ	ProShares Trust II	uc27	e
+BOIL	ProShares Trust II	uc27	e
+EUO	ProShares Trust II	uc27	e
+GLL	ProShares Trust II	uc27	e
+YCL	ProShares Trust II	uc27	e
+YCS	ProShares Trust II	uc27	e
+ZSL	ProShares Trust II	uc27	e
+UGL	ProShares Trust II	uc27	e
+ULE	ProShares Trust II	uc27	e
+UVXY	ProShares Trust II	uc27	e
+VIXM	ProShares Trust II	uc27	e
+VIXY	ProShares Trust II	uc27	e
+SCO	ProShares Trust II	uc27	e
+SVXY	ProShares Trust II	uc27	e
+UCO	ProShares Trust II	uc27	e
+KOLD	ProShares Trust II	uc27	e
 CRBD	Corebridge Financial, Inc.	14hz7	q
 LLYVB	Liberty Live Holdings, Inc.	18jps	q
 LLYVK	Liberty Live Holdings, Inc.	18jps	q
@@ -8182,7 +8182,7 @@ EMP	Entergy Mississippi, LLC	1fmd	q
 ZCSH	Zcash ETF	10vd5	e
 ENJ	Entergy New Orleans, LLC	1j6c	q
 CDR-PB	Cedar Realty Trust, Inc.	gbow	q
-BWET	Amplify Commodity Trust	yj0c	q
+BWET	Amplify Commodity Trust	yj0c	e
 HEMNF	Hemnet Group AB	1527k	q
 ECCC	Eagle Point Credit Co	ydse	q
 ECCU	Eagle Point Credit Co	ydse	q
@@ -8256,8 +8256,8 @@ CYTOD	Altamira Therapeutics Ltd.	yc28	q
 SATLF	Start Today Co., Ltd.	1008g	q
 GFSAY	Gafisa S.A.	trx3	q
 AXICY	AXIA Energia S.A.	uufo	q
-YSAG	Texas Precious Metals Trust	18r3p	q
-YSAU	Texas Precious Metals Trust	18r3p	q
+YSAG	Texas Precious Metals Trust	18r3p	e
+YSAU	Texas Precious Metals Trust	18r3p	e
 CPPTL	Copper Property CTL Pass Through Trust	13dyf	q
 AMBX	Werewolf Therapeutics, Inc.	129q2	q
 MIBE	Miami Breeze CAR Care Inc	144hu	q
@@ -8402,7 +8402,7 @@ FTSEMIB.MI	FTSE MIB (Italy)		i	mib
 ^AXJO	S&P/ASX 200 (Australia)		i	asx,asx 200
 ^STI	Straits Times Index (Singapore)		i
 DX-Y.NYB	U.S. Dollar Index (DXY)		i	dxy
-EURUSD=X	Euro / U.S. dollar		x	eurusd,eur usd,eur
+EURUSD=X	Euro / U.S. dollar		x	eurusd,eur usd,eur,euro dollar,euro usd
 GBPUSD=X	British pound / U.S. dollar		x	gbpusd,gbp usd,sterling,cable
 JPY=X	U.S. dollar / Japanese yen		x	usdjpy,usd jpy,yen
 CHF=X	U.S. dollar / Swiss franc		x	usdchf,usd chf,swiss franc

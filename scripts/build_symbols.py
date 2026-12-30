@@ -28,6 +28,11 @@ MUST = ("V MA C T F BA GE DE MU SO MO HD GM PG KO ON IT CAT COP COST DIS LOW ALL
         "JPM RY.TO SAP.DE VOLV-B.ST 7203.T RELIANCE.NS PETR4.SA PBR BBCA.JK SHEL.L ASML 005930.KS QQQ BND TLT ^GSPC CL=F GC=F EURUSD=X BTC-USD").split()
 
 
+# Commodity, currency and crypto pools the SEC lists among companies: they open on the ETF page, not on Company
+TRADED_FUND = re.compile(r"\bET[FN]\b|\biShares\b|\bProShares\b|\bSPDR\b|^VS Trust$|^Teucrium|Commodity (Index Funds )?Trust$|^United States .*(Oil|Gas|Gasoline) Fund, LP$|^Sprott Physical "
+                         r"|\b(Gold|Silver|Metals|Bitcoin|Ethereum|Solana|XRP|Litecoin) (Trust|Fund)\b")
+
+
 def b36(n: int) -> str:
     out = ""
     while n:
@@ -64,7 +69,7 @@ def merge(sec: list[dict], extra: list[tuple[str, str, str, str]], firm) -> list
         if cik in companies and sym not in more and not second_line(sym):
             continue
         name = re.sub(r"\s+", " ", re.sub(r"\s*[/\\][A-Z]*\s*$", "", firm(str(v.get("title") or "")))).strip()
-        kind, own, aka = more[sym][1:] if sym in more else ("e" if re.search(r"\bETF\b", name) else "q", "", "")
+        kind, own, aka = more[sym][1:] if sym in more else ("e" if TRADED_FUND.search(name) else "q", "", "")
         if not (own or name):
             continue
         seen.add(sym)

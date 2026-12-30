@@ -16,7 +16,7 @@
   "use strict";
   var W = T.searchWords, S = T.search = {};
   var KIND = { q: ["Company", "equity"], e: ["ETF", "etf"], m: ["Fund", "mutualfund"], i: ["Index", "index"], x: ["Currency", "currency"], f: ["Future", "future"], c: ["Crypto", "cryptocurrency"] };
-  var MAX_ROWS = 12, MAX_KIND = 5, MAX_LIST = 80;
+  var MAX_ROWS = 12, MAX_KIND = 5, MAX_LIST = 80, BIG = 1500;           // BIG: a company among the largest, one that a first word may stand for
 
   // ---------- words ----------
   var ODD = { "ø": "o", "œ": "oe", "æ": "ae", "ß": "ss", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ı": "i" };
@@ -37,7 +37,7 @@
   function words(s) { s = plain(s); return s ? s.split(" ").map(stem) : []; }
   function norm(s) { return " " + words(s).join(" ") + " "; }
   function set(list) { var o = new Set(); list.forEach(function (x) { o.add(x); }); return o; }
-  var PLAIN = set(W.plain.map(stem)), FILLER = set(W.filler.map(stem)), WORD_CODES = set(W.wordCodes);
+  var PLAIN = set(W.plain.map(stem)), FILLER = set(W.filler.map(stem)), WORD_CODES = set(W.wordCodes), MARKET_WORDS = set(W.market);
 
   // ---------- companies ----------
   var loading = null;
@@ -142,18 +142,23 @@
       delete d.text;
     }
     (src.dashboards || []).forEach(function (d) {
-      var own = d.source === "user", home = own ? "My dashboards" : sections[d.section] || "";
+      var own = d.source === "user", home = own ? "My dashboards" : sections[d.section] || "", countries = null;
+      (d.groups || []).forEach(function (g) { if (g.paramName === "country" && g.options) countries = new Set(g.options.map(function (o) { return o.value; })); });
       if (d.section === "sources") return;
       add({ key: "dash:" + d.id, kind: "Dashboard", type: 2, label: d.name, where: home, path: home, text: d.description, own: own, dash: d.id });
       (d.tabs || []).forEach(function (t) {
         var route = d.name + " › " + t.name, used = {};
-        add({ key: "tab:" + d.id + "/" + t.id, kind: "Page", type: 1, label: t.name, show: route, where: home, path: d.name + " " + home, text: "", own: own, dash: d.id, tab: t.id });
+        add({ key: "tab:" + d.id + "/" + t.id, kind: "Page", type: 1, label: t.name, show: route, where: home, path: d.name + " " + home, text: "", own: own, dash: d.id, tab: t.id, countries: countries });
         (t.items || []).forEach(function (it) {
           var def = src.def ? src.def(it.backend, it.widgetId) : null, base = d.id + "/" + t.id + "#";
           var link = null;
           (it.groups || []).some(function (g) {
             var grp = (d.groups || []).filter(function (x) { return x.name === g; })[0];
             if (grp && /^(symbol|company|country)$/.test(grp.paramName)) link = { group: g, param: grp.paramName, value: grp.value };
+            if (link && link.param === "country") {
+              var p = def && (def.params || []).filter(function (x) { return x.paramName === "country"; })[0];
+              if (p && p.options && p.options.length) link.takes = new Set(p.options.map(function (o) { return String(o.value); }));
+            }
             return !!link;
           });
           function put(wid, sig, label, text, extra) {
@@ -161,7 +166,7 @@
             var n = used[sig] = (used[sig] || 0) + 1;
             var sameEverywhere = W.means[sig] || W.means[wid];
             add(Object.assign({ key: "card:" + base + (own ? it.uid : sig) + (n > 1 ? "~" + n : ""), kind: "Card", type: 0, label: label, where: route, path: route + " " + home, text: text, own: own,
-              dash: d.id, tab: t.id, uid: it.uid, link: link, means: sameEverywhere ? sameEverywhere.split("|") : [], low: t.id === "data-status" && !own }, extra));
+              dash: d.id, tab: t.id, uid: it.uid, link: link, countries: countries, means: sameEverywhere ? sameEverywhere.split("|") : [], low: t.id === "data-status" && !own, far: !own && (sig.indexOf("lib|") === 0 || /^d:(eq-nordic|eq-canada|explorers)$/.test(d.id)) }, extra));
           }
           function about(x, more) { return [x && x.subCategory, x && (Array.isArray(x.source) ? x.source.join(" ") : x.source), (it.src || []).join(" "), more, x && x.description].filter(Boolean).join(" "); }
           if (it.choices && it.choices.length) {
@@ -174,7 +179,7 @@
       });
     });
     P.topics = W.topics.map(function (t) {
-      return { title: t[0], words: t[1].split("|").map(function (w) { return words(w).join(" "); }), to: t[2].map(function (x) { return P.at.get(x); }).filter(Boolean), first: t[3] === "first" };
+      return { title: t[0], words: t[1].split("|").map(function (w) { return words(w).join(" "); }), to: t[2].map(function (x) { return P.at.get(x); }).filter(Boolean) };
     }).filter(function (t) { return t.to.length; });
     return P;
   };
@@ -241,7 +246,7 @@
     if (d.link && d.link.param === "country") who = COUNTRIES.filter(function (c) { return c.key === value; }).map(function (c) { return c.name; })[0] || value;
     var open = { dash: d.dash, tab: d.tab, uid: d.uid, choice: d.choice };
     if (value) open.pick = [d.link.group, value];
-    return Object.assign({ key: d.key, score: score, kind: d.kind, label: d.show || d.label, name: "", where: d.where, about: value ? who : "", order: d.i + (d.low ? 1e5 : 0), open: open }, extra);
+    return Object.assign({ key: d.key, score: score, kind: d.kind, label: d.show || d.label, name: "", where: d.where, about: value ? who : "", order: d.i + (d.low ? 1e5 : d.far ? 1e4 : 0), open: open }, extra);
   }
   /** One row for a company or a country together with a card: what is shown is what opens. */
   function joined(ix, d, who, score, ctx, extra) {
@@ -323,9 +328,9 @@
       if (part.join("").length > 2 && !FILLER.has(part[0])) {
         var hits = byName(ix, part, 6).filter(function (h) { return h[1] >= 500 && h[1] !== 560 ? / $/.test(ix.companies.text[h[0]].slice(0, part.join(" ").length + 2)) : h[1] === 560; });
         if (hits.length && !known) {
-          var C = ix.companies, top = hits[0][0], twin = hits.filter(function (h) { return h[0] !== top && bare(C, h[0]) === bare(C, top) && (!C.cik[top] || C.cik[h[0]] !== C.cik[top]); });
+          var C = ix.companies, top = hits[0][0], twin = hits.filter(function (h) { return h[0] !== top && bare(C, h[0]) === bare(C, top) && (!C.cik[top] || C.cik[h[0]] !== C.cik[top]) && rank(C, h[0]) < BIG; });
           if (!twin.length) twin = twins(ix, top);
-          out.push({ sym: C.sym[top], i: top, rest: rest, rawRest: raw.slice(restFrom, restTo), used: part, named: true, sure: !part.every(function (t) { return PLAIN.has(t) || ix.places.words.get(t) > 0; }), twins: twin.map(function (h) { return h[0]; }) });
+          out.push({ sym: C.sym[top], i: top, rest: rest, rawRest: raw.slice(restFrom, restTo), used: part, named: true, sure: (hits[0][1] >= 555 || rank(C, top) < BIG) && !part.every(function (t) { return PLAIN.has(t) || ix.places.words.get(t) > 0; }), twins: twin.map(function (h) { return h[0]; }) });
         }
       }
     }
@@ -351,11 +356,12 @@
     }
     var hit = look(phrase);
     if (hit) return hit;
+    if (toks.every(function (t) { return t.length < 2; })) return null;
     var left = toks.filter(function (t) { return !FILLER.has(t); });
     if (left.length && left.length < toks.length && (hit = look(left.join(" ")))) return hit;
     if (!left.length || phrase.length < 3 || kind === "market") return null;
     var best = null, score = 403;
-    scan(ix, left, true, function (d, s) { if (s > score) { best = d; score = s; } }, ix.places.docs.filter(linked));
+    scan(ix, left, left[left.length - 1].length > 2, function (d, s) { if (s > score) { best = d; score = s; } }, ix.places.docs.filter(linked));
     return best;
   }
   function companyCard(d) { return d.link && d.link.param !== "country" && !/^d:(eq-canada|eq-nordic|etfs|banking|markets)$/.test(d.dash) && !d.own; }
@@ -457,7 +463,7 @@
 
     // topics, dashboards, tabs, cards
     ix.places.topics.forEach(function (t) {
-      var s = t.words.indexOf(phrase) >= 0 ? (t.first ? 850 : 609) : 0;
+      var s = t.words.indexOf(phrase) >= 0 ? (MARKET_WORDS.has(phrase) ? 850 : 609) : 0;
       if (!s && phrase.length > 2) t.words.some(function (w) { return w.indexOf(phrase) === 0 && open && (s = 425); });
       if (!s && toks.length > 1) t.words.some(function (w) { w = " " + w + " "; return toks.every(function (x) { return w.indexOf(" " + x + " ") >= 0; }) && (s = 412); });
       if (s) t.to.forEach(function (d, n) { out(placeRow(ix, d, n ? Math.min(s, 609) - n : s, ctx, { name: t.title })); });
@@ -467,6 +473,12 @@
     // a country
     var c = COUNTRY.get(phrase);
     if (c) countryRows(ix, c, known ? 850 : 700, ctx, out);
+    var unseen = c && !["d:macro-country/snapshot", "d:rates/by-country"].some(function (p) { var d = ix.places.at.get(p); return d && covers(d, c); });
+    if (unseen) {                                                  // Taiwan: no page can be set to it, and a company that carries its name is not what was asked
+      var say = out, why = "No page here can be set to " + c.name + ".";
+      ctx.none = why;
+      out = function (r) { say(r.open.symbol && r.score < 700 ? Object.assign(r, { score: Math.min(r.score, 392), choose: why + " These mention it." }) : r); };
+    }
     else if (phrase.length > 2 && open) COUNTRY.forEach(function (x, n) { if (n.indexOf(phrase) === 0) countryRows(ix, x, 420, ctx, out, true); });
 
     // what a company page shows, asked without a company: the card opens for the company the page is on
@@ -476,10 +488,11 @@
     if (cmd) out(Object.assign(cmd, { score: WORD_CODES.has(up2) ? 340 : known ? 790 : 690, about: C.at.has(now) ? C.name[C.at.get(now)] : "", order: 0 }));
 
     // a company by name
-    byName(ix, toks).forEach(function (h) { out(companyRow(ix, h[0], h[1])); });
+    var hits = byName(ix, toks);
+    hits.forEach(function (h) { out(companyRow(ix, h[0], h[1])); });
 
-    // something about a company or a country
-    if (toks.length > 1) together(ix, q, raw, toks, ctx, out);
+    // something about a company or a country, unless the words are a company's whole name ("bank of america")
+    if (toks.length > 1 && !hits.some(function (h) { return h[1] >= 555; })) together(ix, q, raw, toks, ctx, out);
 
     // an action, in plain words
     ACTIONS.forEach(function (a) {
@@ -493,14 +506,17 @@
   function countryRows(ix, c, score, ctx, out, brief) {
     [["d:macro-country/snapshot", ""], ["d:rates/by-country", "/rates"]].slice(0, brief ? 1 : 2).forEach(function (x, n) {
       var d = ix.places.at.get(x[0]);
-      if (!d || (n && !S.covers(ix, c))) return;
+      if (!d || !covers(d, c)) return;
       out({ key: "cty:" + c.key + x[1], score: score - n * 5, kind: "Country", label: c.name, name: "", where: "→ " + d.show, order: COUNTRIES.indexOf(c), open: { dash: d.dash, tab: d.tab, pick: ["Country", c.key] } });
     });
     var y = !brief && c.code && T.sec.yieldOf(c.code + "10Y");
     if (y) out(yieldRow(y, score - 10));
   }
-  /** Countries with yield curves: those the page's own yields know, and the ones the rates pages offer. */
-  S.covers = function (ix, c) { return COUNTRIES.indexOf(c) < 35; };
+  /** Whether a page can be set to a country, and its card has figures for it. */
+  function covers(d, c) {
+    var takes = d.link && d.link.takes;
+    return (!d.countries || d.countries.has(c.key)) && (!takes || [c.key].concat(W.countryNames[c.key] || []).some(function (k) { return takes.has(k); }));
+  }
   function yieldRow(y, score) {
     return { key: "yld:" + y.label, score: score, kind: "Yield", label: y.label, name: y.name, where: "→ Markets Summary › Chart", order: 0, open: { yield: y.label } };
   }
@@ -515,6 +531,10 @@
         if (us) {
           var p = ask.join(" ");                              // "us inflation" is the U.S. page on it, "us" only says which country
           ix.places.topics.forEach(function (t) { if (t.words.indexOf(p) >= 0) out(placeRow(ix, t.to[0], 866, ctx, { name: t.title })); });
+        }
+        if (d && !covers(d, e.country)) {                    // no figures there: keep the country, never show another one's
+          countryRows(ix, e.country, 345, ctx, function (r) { out(Object.assign(r, { choose: "“" + e.rawRest.join(" ") + "” is not available here for " + e.country.name + "." })); });
+          return;
         }
         if (d) out(joined(ix, d, { kind: "Country", value: e.country.key, shown: e.country.name, name: "", group: "Country" }, us ? 408 : 865, ctx));
         return;
@@ -531,10 +551,11 @@
       if (!card) { if (e.sure && (!noted || e.used.length > noted.used.length)) noted = e; return; }
       found = true;
       var list = [e.i].concat(e.twins || []), many = list.length > 1;
+      if (e.sure && !many && e.i >= 0) out(companyRow(ix, e.i, 860));
       list.forEach(function (i, n) {
         var sym = i < 0 ? e.sym : C.sym[i];
         out(joined(ix, card, { kind: i < 0 ? "Ticker" : KIND[C.kind[i]][0], value: sym, shown: sym, name: i < 0 ? "" : C.name[i], group: "Symbol" }, (e.sure ? e.exact ? 872 : 870 : 398) - n, ctx,
-          { choose: many ? "Which listing? Pick one." : "", used: e.used, order: n }));
+          { choose: many ? "Which listing? Pick one." : e.sure ? "" : "Is this the company you mean?", used: e.used, order: n }));
       });
     });
     // a company that is certain and a request nothing answers: keep the company, say what was not found
@@ -707,7 +728,7 @@
           if (old.has(r.key) || r.score < 400 || r.guess) return;
           // a company is only taken for another when the slip is in a longer word, the company is a large one and nothing else is asked
           var company = !!r.open.symbol || (r.used && r.used.indexOf(w[0]) >= 0);
-          var safe = !company || (r.open.symbol && toks.length === 1 && w[0].length > 4 && r.order < 1500);
+          var safe = !company || (r.open.symbol && toks.length === 1 && w[0].length > 4 && r.order < BIG);
           out(Object.assign(r, { score: 200 + r.score / 8 - n * 10, fixed: w[0], choose: safe ? r.choose || "" : "Did you mean this? Nothing was found for “" + q + "”.", note: "Nothing for “" + q + "”. Showing “" + toks2.join(" ") + "”." }));
         });
       });
@@ -735,7 +756,7 @@
     var res = end();
     if (wide) { res.rows.forEach(function (r) { r.choose = r.choose || "Read as “" + q + "”. Pick a row to confirm."; }); res.first = null; res.hint = res.rows.length ? "Read as “" + q + "”. Pick a row to confirm." : ""; }
     if (note) res.hint = note;
-    if (!res.rows.length && !res.hint) res.hint = "Nothing here matches.";
+    if (!res.rows.length && !res.hint) res.hint = ctx.none || "Nothing here matches.";
     if (q.length > 1 && q.length <= 60 && !/[<>{}]/.test(q) && !note) res.ask = { key: "ask:wide", kind: "Worldwide", label: "Search worldwide for “" + q + "”", name: "", where: "sends these words to Yahoo Finance", open: { wide: q } };
     return res;
   };

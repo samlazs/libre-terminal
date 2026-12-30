@@ -7,24 +7,27 @@
   "use strict";
   var W = T.searchWords = {};
 
-  /* Topics: [title, words, places in order, "first" when the word is also a ticker but usually means the topic]. */
+  /* Words that are also tickers but nearly always mean the topic: these alone come before the ticker ($GOLD is the stock). */
+  W.market = "gold corn cash move job oil".split(" ");
+
+  /* Topics: [title, words, places in order]. */
   W.topics = [
-    ["Crude oil", "oil|crude|crude oil|petroleum|oil price|oil prices|crude oil price|crude prices|price of oil", ["d:energy/oil", "d:commodities/prices-curves"], "first"],
-    ["Gold and precious metals", "gold|gold price|gold prices|precious metals|price of gold", ["d:commodities/prices-curves", "d:commodities/positioning"], "first"],
-    ["Silver, copper and other metals", "silver|copper|metals|silver price|copper price|industrial metals", ["d:commodities/prices-curves", "d:commodities/board"], "first"],
-    ["Corn and grains", "corn|wheat|soybean|grain|corn price|wheat price|soybean price|crop prices", ["d:agri/markets", "d:agri/supply-demand"], "first"],
-    ["Coffee, cocoa, sugar and livestock", "coffee|cocoa|sugar|cotton|cattle|hog|softs|livestock", ["d:agri/markets", "d:commodities/board"], "first"],
-    ["Money markets and cash rates", "cash|money market|money market rates|cash rates|overnight rates|repo|repo rates|t bill rates", ["d:rates/money-markets", "d:rates/policy-expectations"], "first"],
-    ["Market risk monitor", "move|risk monitor|market risk|risk off", ["d:markets/risk-geopolitics", "d:indices/volatility"], "first"],
-    ["Jobs and unemployment", "job|jobs|employment|payroll|nfp|nonfarm payrolls|labor market|labour market|jobs report", ["d:macro-us/jobs", "d:macro-country/snapshot"], "first"],
+    ["Crude oil", "oil|crude|crude oil|petroleum|oil price|oil prices|crude oil price|crude prices|price of oil", ["d:energy/oil", "d:commodities/prices-curves"]],
+    ["Gold and precious metals", "gold|gold price|gold prices|precious metals|price of gold", ["d:commodities/prices-curves", "d:commodities/positioning"]],
+    ["Silver, copper and other metals", "silver|copper|metals|silver price|copper price|industrial metals", ["d:commodities/prices-curves", "d:commodities/board"]],
+    ["Corn and grains", "corn|wheat|soybean|grain|corn price|wheat price|soybean price|crop prices", ["d:agri/markets", "d:agri/supply-demand"]],
+    ["Coffee, cocoa, sugar and livestock", "coffee|cocoa|sugar|cotton|cattle|hog|softs|livestock", ["d:agri/markets", "d:commodities/board"]],
+    ["Money markets and cash rates", "cash|money market|money market rates|cash rates|overnight rates|repo|repo rates|t bill rates", ["d:rates/money-markets", "d:rates/policy-expectations"]],
+    ["Market risk monitor", "move|risk monitor|market risk|risk off", ["d:markets/risk-geopolitics", "d:indices/volatility"]],
+    ["Jobs and unemployment", "job|jobs|employment|payroll|nfp|nonfarm payrolls|labor market|labour market|jobs report", ["d:macro-us/jobs", "d:macro-country/snapshot"]],
     ["Unemployment rate", "unemployment|unemployment rate|jobless rate|us unemployment", ["d:macro-us/jobs", "d:macro-country/snapshot"]],
     ["Inflation", "inflation|cpi|consumer prices|core cpi|pce|core inflation|cost of living|price inflation", ["d:macro-us/inflation", "d:macro-country/snapshot"]],
     ["Economic growth", "gdp|economic growth|economy|gdp growth|recession|recession risk", ["d:macro-us/overview", "d:macro-us/growth-activity", "d:macro-country/snapshot"]],
     ["Yield curves", "yield curve|global yields|government bond yields|sovereign yields|bond yields|world yields", ["d:rates/global", "d:rates/united-states", "d:rates/by-country"]],
     ["U.S. Treasuries", "treasury|us treasury|treasury yields|us yields|treasury curve|treasury bonds|us rates|us bonds", ["d:rates/united-states", "d:rates/global"]],
     ["Fed policy path", "fed|fed cuts|fed hikes|rate cuts|rate hikes|fed rate cuts|rate expectations|fed expectations|fed path|next fed meeting|fed meeting|fomc|fed funds futures|policy expectations|dot plot|when will the fed cut", ["d:rates/policy-expectations", "d:rates/money-markets"]],
-    ["Central banks", "central bank|central bank rates|policy rates|interest rates|key rates", ["d:rates/global#x_policy_rates", "d:rates/global"]],
-    ["Euro-area rates", "ecb|euro area rates|euro rates|eurozone rates", ["d:rates/euro-area", "d:explorers/ecb"]],
+    ["Central banks", "central bank|central bank rates|policy rates|interest rates|key rates|boj|bank of japan|boe|bank of england|snb|pboc|riksbank", ["d:rates/global#x_policy_rates", "d:rates/global"]],
+    ["Euro-area rates", "ecb|euro area rates|euro rates|eurozone rates|ecb rate|ecb policy rate|euribor", ["d:rates/euro-area", "d:explorers/ecb"]],
     ["Swaps", "swap|swap rates|ois|interest rate swaps", ["d:rates/swaps-ois"]],
     ["TIPS and real yields", "tips|tips yields|inflation linked bonds", ["d:rates/united-states#x_tips_curve", "d:macro-us/inflation#x_macro|breakevens"]],
     ["Credit spreads", "credit spread|spreads|oas|corporate spreads|bond spreads|credit risk", ["d:credit/spreads"]],
@@ -40,11 +43,13 @@
     ["Futures positioning (COT)", "positioning|commitment of traders|commitments of traders|cot report|futures positioning|speculative positioning|hedge fund positioning", ["d:futures/positioning-cot"]],
     ["Currencies", "currency|fx|forex|exchange rate|foreign exchange|dollar|us dollar", ["d:fx/board", "d:fx/history-reference"]],
     ["Crypto", "crypto|cryptocurrency|coins|crypto prices|digital assets", ["d:crypto/board"]],
-    ["Natural gas", "natural gas|gas|lng|natgas|gas prices europe|natural gas price", ["d:energy/natural-gas-lng"], "first"],
-    ["Power and uranium", "power|electricity|uranium|nuclear|power grid", ["d:energy/power-uranium"]],
+    ["Natural gas", "natural gas|gas|lng|natgas|gas prices europe|natural gas price", ["d:energy/natural-gas-lng"]],
+    ["Power and uranium", "power|electricity|uranium|nuclear|power grid|uranium stocks|nuclear stocks|power demand", ["d:energy/power-uranium"]],
     ["Oil inventories", "oil inventories|crude inventories|oil stocks|crude stocks|oil storage|eia inventories|petroleum status|weekly oil data", ["d:energy/oil#x_macro|crude_stocks", "d:energy/oil"]],
     ["Oil supply", "opec|oil supply|oil production|global oil supply|world oil supply", ["d:energy/global-supply-flows"]],
     ["Shipping chokepoints", "hormuz|strait of hormuz|red sea|suez|suez canal|panama canal|bab el mandeb|taiwan strait|chokepoint|shipping lanes|shipping", ["d:trade/chokepoints#x_chokepoints", "d:trade/chokepoints"]],
+    ["Freight and shipping", "freight|freight rates|shipping rates|baltic dry|baltic dry index|shipping stocks|shipping costs|container rates", ["d:trade/chokepoints"]],
+    ["Index members", "index members|constituents|index constituents|index weights", ["d:indices/history-constituents"]],
     ["Tariffs and trade", "tariff|trade war|customs|duties|imports|exports|trade", ["d:trade/trade-flows-tariffs"]],
     ["Ports", "port|ports|port traffic|container ports", ["d:trade/ports-trade-volumes"]],
     ["Housing and consumers", "housing|housing market|consumer|consumers|real estate market", ["d:macro-us/consumers-housing"]],
@@ -54,9 +59,9 @@
     ["Federal contracts", "federal contracts|government contracts|federal spending|government spending|defense contracts|pentagon contracts", ["d:spending/awards-agencies#x_spending_new", "d:spending/awards-agencies"]],
     ["Market news", "news|market news|headlines|top news|breaking news|latest news|financial news", ["d:news/markets", "d:news/company"]],
     ["World stock markets", "stock market|stock markets|world markets|global markets|global stocks|world indices|equities|stocks|indices", ["d:indices/world-indices", "d:markets/equities"]],
-    ["U.S. sectors", "sector|sectors|sector performance|industries", ["d:eq-screen/sectors-industries"]],
+    ["U.S. sectors", "sector|sectors|sector performance|industries|tech stocks|technology stocks|energy stocks|health care stocks|utility stocks|consumer stocks", ["d:eq-screen/sectors-industries"]],
     ["Movers and screener", "movers|gainers|losers|top gainers|top losers|biggest movers|market movers|most active|screener|stock screener|find stocks|screen stocks", ["d:eq-screen/screener-movers"]],
-    ["Themes", "themes|ai stocks|artificial intelligence|artificial intelligence stocks|thematic|investment themes", ["d:eq-screen/themes"]],
+    ["Themes", "themes|ai stocks|artificial intelligence|artificial intelligence stocks|thematic|investment themes|semiconductor|semiconductor stocks|chip stocks|chips|bank stocks|defense stocks|data center stocks|hyperscaler", ["d:eq-screen/themes"]],
     ["Economic calendar", "calendar|economic calendar|data releases|macro calendar|economic releases|release calendar", ["d:eq-calendar/economic"]],
     ["Earnings calendar", "earnings calendar|earnings this week|who reports this week|upcoming earnings|earnings dates|reporting this week", ["d:eq-calendar/corporate#x_earnings_calendar", "d:eq-calendar/corporate"]],
     ["ETFs", "etf|etfs|funds|exchange traded funds", ["d:etfs/etf-profile", "d:etfs/etf-search-movers"]],
@@ -150,7 +155,7 @@
     "x_debt_maturity_wall": "maturity wall|debt coming due|refinancing wall|when does the debt mature",
     "x_treasury_maturity_wall": "treasury maturity wall|treasury debt coming due|when us debt matures",
     "x_auction_stress": "weak auctions|auction tails|auction demand|bid to cover",
-    "x_tic_foreign_holders": "who owns treasuries|china treasury holdings|foreign holders|japan treasury holdings|foreign buying of treasuries",
+    "x_tic_foreign_holders": "who owns treasuries|who holds us debt|who owns us debt|china treasury holdings|foreign holders|japan treasury holdings|foreign buying of treasuries",
     "x_ust_leveraged_funds": "basis trade|treasury basis trade|hedge funds short treasuries",
     "x_gex_strike": "gamma|gex|gamma exposure|dealer gamma|options gamma exposure",
     "x_vol_cone": "volatility cone|realized volatility|historical volatility",
@@ -278,6 +283,9 @@
     "croatia||Croatia|croatian", "iceland||Iceland|icelandic", "luxembourg||Luxembourg", "estonia||Estonia|estonian", "latvia||Latvia|latvian", "lithuania||Lithuania|lithuanian", "slovenia||Slovenia|slovenian",
     "slovakia||Slovakia|slovak", "united_arab_emirates||United Arab Emirates|uae|emirates"
   ];
+
+  /* The same country under the names the sources use (the page's cards translate them the same way). */
+  W.countryNames = { south_korea: ["korea"], turkey: ["turkiye"], czech_republic: ["czechia"], slovakia: ["slovak_republic"], euro_area: ["euro_area_20_countries", "euro_area_19_countries", "euro_area20", "ea20"], united_states: ["united_states_of_america"] };
 
   /* Actions: [id, title, where it lives in the page, words, needs a second Enter]. */
   W.actions = [

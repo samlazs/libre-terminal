@@ -218,7 +218,7 @@ FTSEMIB.MI|i|FTSE MIB (Italy)|mib
 ^AXJO|i|S&P/ASX 200 (Australia)|asx,asx 200
 ^STI|i|Straits Times Index (Singapore)|
 DX-Y.NYB|i|U.S. Dollar Index (DXY)|dxy
-EURUSD=X|x|Euro / U.S. dollar|eurusd,eur usd,eur
+EURUSD=X|x|Euro / U.S. dollar|eurusd,eur usd,eur,euro dollar,euro usd
 GBPUSD=X|x|British pound / U.S. dollar|gbpusd,gbp usd,sterling,cable
 JPY=X|x|U.S. dollar / Japanese yen|usdjpy,usd jpy,yen
 CHF=X|x|U.S. dollar / Swiss franc|usdchf,usd chf,swiss franc

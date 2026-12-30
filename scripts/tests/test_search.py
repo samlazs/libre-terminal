@@ -41,7 +41,7 @@ QUERIES = json.loads((HERE / "fixtures" / "search" / "queries.json").read_text(e
 def cards():
     """The V5 widget list, as far as search and the layout build read it."""
     raw = json.loads((HERE / "fixtures" / "search" / "cards.json").read_text(encoding="utf-8"))
-    return {wid: {**d, "widgetId": wid, "params": [{"paramName": p[0], "value": p[1] if len(p) > 1 else None} for p in d["params"]]} for wid, d in raw.items()}
+    return {wid: {**d, "widgetId": wid, "params": [{"paramName": p[0], "value": p[1] if len(p) > 1 else None, **({"options": [{"label": o, "value": o} for o in p[2]]} if len(p) > 2 else {})} for p in d["params"]]} for wid, d in raw.items()}
 
 
 def layouts():
@@ -54,7 +54,7 @@ def layouts():
     keep = ("name", "description", "source", "category", "subCategory", "titleParam", "titlePrefix", "titleParam2")
 
     def small(d):
-        titled = {d.get("titleParam"), d.get("titleParam2")} - {None}
+        titled = {d.get("titleParam"), d.get("titleParam2"), "country"} - {None}
         return {**{k: d[k] for k in keep if d.get(k)}, "params": [{"paramName": p["paramName"], "options": p.get("options")} for p in d.get("params", []) if p["paramName"] in titled]}
     return {"dashboards": out["dashboards"], "sections": out["sections"], "defs": {"x": {k: small(d) for k, d in own.items()}, "v5": {k: small(d) for k, d in v5.items()}}}
 
