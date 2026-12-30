@@ -53,17 +53,25 @@ off):
                             "different" | "new" (nothing here to compare with) | "wrong_password" | "damaged" |
                             "not_a_backup", ...}; identity: backup {pubkey, npub}, current (the same or null), here: "open" |
                             "none" | "damaged" | "foreign"; rooms: [{id, kind, name, here}].
+                            For an identity also replace: what a restore must send back to replace what is here ("" when
+                            there is nothing). text: at most 7168 characters (a full list of rooms has about 5,300).
                             {action: restore, text, password, replace?, passphrase?, set_aside?} -> the same + restored
-                            (and skipped: names, when the list of rooms is full). An identity that differs is taken only
-                            with replace = current.pubkey ("damaged" or "foreign" when here says so): a second request.
-                            Restored rooms are closed. set_aside: true first renames a room file that does not open.
+                            (and skipped: names, when the list of rooms is full). An identity that is here is replaced only
+                            by a second request with the replace of the check; 409 identity_changed when that is not here any
+                            more (check again). Restored rooms are closed. set_aside: true first renames a room file that does
+                            not open.
+                            check and restore: 409 needs_memory {megabytes} when the password check of this file takes more
+                            than 256 MB; nothing was tried. The same request with allow_memory: true does it.
                             {action: export_rooms, password} -> {filename, text, rooms, left_out}
-                            {action: set_aside_rooms} -> {ok, rooms}: that rename alone (*.kept, never deleted).
+                            {action: set_aside_rooms} -> {ok, rooms}: that rename alone (*.kept, never deleted); 409
+                            room_file_opens while it opens.
                             409 identity_locked | no_rooms | room_secrets_unreadable. All of it works while the chat is off
                             and connects to nothing.
   POST /api/chat/identity  {action: generate|import|unlock|export|profile, ...}; profile {name} -> {pubkey, npub, name}
                             (the name is local and rides inside each message; nothing is published). generate / import
-                            {replace: true} replaces the saved identity. Refusals that change nothing: 409
+                            {replace: true, current?} replaces the saved identity; current: the public key that is replaced (or
+                            the replace of a backup check), another one here -> 409 identity_changed. import of an
+                            ncryptsec: allow_memory and needs_memory as under backup. Refusals that change nothing: 409
                             identity_exists | identity_foreign (made on Windows) | identity_changed (by another
                             program since this one opened it) | busy (another program is changing it, or uses the room
                             file) | identity_locked; 500 save_failed (disk full or file in use)
@@ -136,7 +144,7 @@ from pathlib import Path
 from redact import redact, register_secret
 
 from . import cards, constants, crypto
-from .backup import MAX_FILE_CHARS, MIN_PASSWORD, BackupRefused
+from .backup import MAX_FILE_CHARS, MIN_PASSWORD, BackupRefused, IdentityMoved
 from .events import is_hex64
 from .folder_lock import FolderBusy
 from .join import JoinRefused, preflight
@@ -543,6 +551,13 @@ def _join(body: dict) -> tuple:
     return 200, {**status(), "join": res}, dict(NO_STORE)
 
 
+def _flag(body: dict, key: str) -> bool:
+    value = body.get(key, False)
+    if not isinstance(value, bool):
+        _err(400, "bad_request", f"{key} must be true or false.")
+    return value
+
+
 def _backup(body: dict) -> tuple:
     action, password = body.get("action"), body.get("password")
     if action not in ("check", "restore", "export_rooms", "set_aside_rooms"):
@@ -553,7 +568,8 @@ def _backup(body: dict) -> tuple:
     try:
         if action == "set_aside_rooms":
             return 200, {**svc.set_rooms_aside(), "rooms": _rooms(svc)}, dict(NO_STORE)
-        _open_unasked(svc)
+        if action != "check":                   # a check leaves everything as it is
+            _open_unasked(svc)
         if action == "export_rooms":
             if len(password) < MIN_PASSWORD:
                 _err(400, "weak_passphrase", f"Choose a password of at least {MIN_PASSWORD} characters to protect the file.")
@@ -561,14 +577,15 @@ def _backup(body: dict) -> tuple:
         text = _str(body, "text", required=True)
         if len(text) > MAX_FILE_CHARS:
             _err(400, "bad_request", "This file is too long for a backup.")
+        much = _flag(body, "allow_memory")
         if action == "check":
-            return 200, svc.check_backup(text, password), dict(NO_STORE)
-        replace, aside = _str(body, "replace") or "", body.get("set_aside", False)
-        if not isinstance(aside, bool):
-            _err(400, "bad_request", "set_aside must be true or false.")
-        res = svc.restore_backup(text, password, replace=replace, passphrase=_str(body, "passphrase") or None, set_aside=aside)
+            return 200, svc.check_backup(text, password, much_memory=much), dict(NO_STORE)
+        res = svc.restore_backup(text, password, replace=_str(body, "replace") or "", passphrase=_str(body, "passphrase") or None,
+                                 set_aside=_flag(body, "set_aside"), much_memory=much)
         return 200, res, dict(NO_STORE)
-    except (*_REFUSED, BackupRefused) as e:
+    except crypto.NeedsMemory as e:
+        _err(409, e.code, str(e), extra={"megabytes": e.megabytes})
+    except (*_REFUSED, BackupRefused, IdentityMoved) as e:
         _err(409, e.code, str(e))
     except OSError:
         _err(500, "save_failed", "The files could not be read or saved (disk full, or a file is in use). Try again.")
@@ -598,22 +615,21 @@ def _identity_route(body: dict) -> tuple:
     action = body.get("action")
     svc = service()
     passphrase = _str(body, "passphrase")
-    replace = body.get("replace", False)
-    if not isinstance(replace, bool):
-        _err(400, "bad_request", "replace must be true or false.")
+    replace, current = _flag(body, "replace"), _str(body, "current") or None
     if action in ("generate", "import"):
         if not replace and svc.store.identity_format() is not None:
             _open_unasked(svc)
             _err(409, "identity_exists", _exists_text(svc))
         try:
             if action == "generate":
-                info = svc.generate_identity(passphrase or None, replace=replace)
+                info = svc.generate_identity(passphrase or None, replace=replace, expect=current)
             else:
                 secret = _str(body, "secret", required=True, code="invalid_secret")
                 encrypted = secret.strip().lower().startswith("ncryptsec1")
                 try:
-                    info = svc.import_identity(secret, passphrase or None, replace=replace)
-                except (*_REFUSED, RoomSecretsUnreadable):
+                    info = svc.import_identity(secret, passphrase or None, replace=replace, expect=current,
+                                               much_memory=_flag(body, "allow_memory"))
+                except (*_REFUSED, RoomSecretsUnreadable, crypto.NeedsMemory):
                     raise
                 except ValueError as e:
                     if str(e).startswith("unlock the identity"):
@@ -621,6 +637,8 @@ def _identity_route(body: dict) -> tuple:
                     if encrypted and passphrase:
                         _err(401, "bad_passphrase", "Wrong passphrase for this encrypted key.")
                     _err(400, "invalid_secret", "Not a valid secret key (nsec, 64 hex characters or ncryptsec).")
+        except crypto.NeedsMemory as e:
+            _err(409, e.code, str(e), extra={"megabytes": e.megabytes})
         except _REFUSED as e:                   # identity_exists here: another window created one meanwhile
             _open_unasked(svc)
             _err(409, e.code, _exists_text(svc) if e.code == "identity_exists" else str(e))

@@ -272,7 +272,7 @@ def post(path, body):
     try:
         return http_api._POST[path](body)
     except http_api.ApiError as e:
-        return e.status, {"detail": e.detail, "code": e.code}, {}
+        return e.status, {"detail": e.detail, "code": e.code, **(e.extra or {})}, {}
 
 
 def refusal(fn):

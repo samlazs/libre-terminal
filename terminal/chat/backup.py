@@ -4,20 +4,25 @@ Two kinds. The identity: the ncryptsec text (NIP-49) that "export" gives. The ro
 the secrets of the private ones, is encrypted (NIP-44) under a random key, and that key with the password (NIP-49). The
 password never leaves this computer and is not saved.
 
-A check changes nothing. Taking in another identity needs a second request that names the present one (its public key, or
-"damaged" / "foreign" for a file that does not open here), so a stale page cannot replace a newer identity. Restored rooms
-come back closed: nothing connects because of them. Files that do not open are set aside as *.kept, never deleted.
+A check changes nothing. Taking in another identity needs a second request that names what is replaced, as the check gave it
+(`replace`: the present public key, or a fingerprint of the file for one that does not open here), so neither a stale page nor
+a second request at the same moment replaces a newer identity. The comparison and the change happen under one lock. Restored
+rooms come back closed: nothing connects because of them. Files that do not open are set aside as *.kept, never deleted, and
+only once the new identity is saved.
+
+The password check of a file made elsewhere may ask for much memory: above crypto.NIP49_ASK_LOG_N it runs only when the
+request allows it (crypto.NeedsMemory).
 """
 
 import json
 
 from . import constants, crypto, room
 from .events import is_hex64
-from .store import key_text_state
+from .store import CLOSED_FILE, key_text_state
 
 ROOMS_FORMAT = "libre-terminal-rooms-backup"
 MIN_PASSWORD = 8
-MAX_FILE_CHARS = 64 * 1024
+MAX_FILE_CHARS = 7 * 1024               # a full list of rooms is about 5,300; twice this (\" in JSON) fits a request (server.CHAT_MAX_BODY)
 _SALT = b"libre-terminal-rooms-backup-v1"
 
 
@@ -57,9 +62,18 @@ def _clean_room(r) -> dict | None:
     return out
 
 
-def read_backup(text, password: str) -> dict:
+class IdentityMoved(ValueError):
+    """What a restore was to replace is not there any more; nothing was changed."""
+
+    code = "identity_changed"
+
+    def __init__(self):
+        super().__init__("The identity on this computer changed in the meantime. Nothing was changed here; check the backup again.")
+
+
+def read_backup(text, password: str, *, much_memory: bool = False) -> dict:
     """{kind: "identity" | "rooms" | "", result: "opened" | "wrong_password" | "damaged" | "not_a_backup", sk?,
-    security?, rooms?}. The checksum of an ncryptsec tells a damaged text from a wrong password."""
+    security?, rooms?}. The checksum of an ncryptsec tells a damaged text from a wrong password. crypto.NeedsMemory: see there."""
     text = text if isinstance(text, str) and len(text) <= MAX_FILE_CHARS else ""
     plain = "".join(text.split())                       # a copied key may be wrapped over several lines
     state = key_text_state(plain)
@@ -67,7 +81,9 @@ def read_backup(text, password: str) -> dict:
         if state == "damaged":
             return {"kind": "identity", "result": "damaged"}
         try:
-            sk, security = crypto.nip49_decrypt(plain, password)
+            sk, security = crypto.nip49_decrypt(plain, password, much_memory=much_memory)
+        except crypto.NeedsMemory:
+            raise
         except ValueError:
             return {"kind": "identity", "result": "wrong_password"}  # lt-allow: a documented answer
         return {"kind": "identity", "result": "opened", "sk": sk, "security": security}
@@ -82,7 +98,9 @@ def read_backup(text, password: str) -> dict:
     if raw.get("version") != 1 or key_text_state(raw.get("key")) != "ok" or not isinstance(raw.get("rooms"), str):
         return bad
     try:
-        key, _ = crypto.nip49_decrypt(raw["key"], password)
+        key, _ = crypto.nip49_decrypt(raw["key"], password, much_memory=much_memory)
+    except crypto.NeedsMemory:
+        raise
     except ValueError:
         return {"kind": "rooms", "result": "wrong_password"}
     try:
@@ -105,9 +123,9 @@ class BackupMixin:
             if self._sk is not None:
                 return self._pubkey
         state = self.store.identity_state()
-        if state == "ready":                    # Windows opens it for this account: no passphrase, no connection
-            self.unlock_identity(None)
-            return self._pubkey
+        sk = self.store.peek_identity() if state == "ready" else None
+        if sk is not None:                      # Windows opens it for this account; it is only looked at
+            return crypto.get_public_key(sk).hex()
         return "locked" if state == "passphrase" else state
 
     def _compare_identity(self, sk: bytes) -> dict:
@@ -118,7 +136,17 @@ class BackupMixin:
             raise OSError("the identity file is in use")
         result = "match" if here == pub else "different" if is_hex64(here) else "new"
         return {"result": result, "backup": _names(pub), "here": here if not is_hex64(here) else "open",
-                "current": _names(here) if is_hex64(here) else None}
+                "current": _names(here) if is_hex64(here) else None,
+                "replace": here if is_hex64(here) else "" if here == "none" else self.store.closed_file_name()}
+
+    def _compare_named(self, sk: bytes, replace: str) -> dict:
+        """For a request that saw a file that does not open: one that would open by now is another one."""
+        try:
+            return self._compare_identity(sk)
+        except BackupRefused:
+            if replace.startswith(CLOSED_FILE):
+                raise IdentityMoved() from None
+            raise
 
     def _compare_rooms(self, rooms: list[dict]) -> dict:
         with self._state_lock:
@@ -126,39 +154,42 @@ class BackupMixin:
         rows = [{"id": r["id"], "kind": r["kind"], "name": r["name"], "here": r["id"] in here} for r in rooms]
         return {"result": "match" if all(r["here"] for r in rows) else "different", "rooms": rows}
 
-    def check_backup(self, text, password: str) -> dict:
+    def check_backup(self, text, password: str, *, much_memory: bool = False) -> dict:
         """{kind, result: match | different | new (nothing here to compare with) | wrong_password | damaged | not_a_backup}; for
-        an identity also backup and current ({pubkey, npub}) and here ("open" | "none" | "damaged" | "foreign"); for
-        rooms their names and which are here. Changes nothing."""
+        an identity also backup and current ({pubkey, npub}), here ("open" | "none" | "damaged" | "foreign") and replace (what
+        restore_backup must be given to replace what is here, "" when there is nothing); for rooms their names and which are here. Changes nothing."""
         self._check_open()
-        got = read_backup(text, password)
+        got = read_backup(text, password, much_memory=much_memory)
         if got["result"] != "opened":
             return {"kind": got["kind"], "result": got["result"]}
         more = self._compare_identity(got["sk"]) if got["kind"] == "identity" else self._compare_rooms(got["rooms"])
         return {"kind": got["kind"], **more}
 
     def restore_backup(self, text, password: str, *, replace: str = "", passphrase: str | None = None,
-                       set_aside: bool = False) -> dict:
+                       set_aside: bool = False, much_memory: bool = False) -> dict:
         """check_backup's answer and restored: true when something was taken in. replace: what is replaced, as the check
-        named it (current.pubkey, "damaged" or "foreign"); without the right one an existing identity stays. passphrase:
+        named it; without the right one an existing identity stays (IdentityMoved when a named file is gone). passphrase:
         protects the identity on this computer (default: the password). set_aside: rooms only, see set_rooms_aside."""
         self._check_open()
-        got = read_backup(text, password)
+        got = read_backup(text, password, much_memory=much_memory)
         if got["result"] != "opened":
             return {"kind": got["kind"], "result": got["result"], "restored": False}
         if got["kind"] == "rooms":
             return {"kind": "rooms", **self._restore_rooms(got["rooms"], set_aside)}
-        cmp = self._compare_identity(got["sk"])
-        current = cmp["current"]["pubkey"] if cmp["current"] else "" if cmp["here"] == "none" else cmp["here"]
-        if cmp["result"] == "match" or (current and replace != current):
+        cmp = self._compare_named(got["sk"], replace)
+        if cmp["result"] == "match":
             return {"kind": "identity", **cmp, "restored": False}
-        if current == "damaged":
-            with self._write_lock, self.store.lock():
-                self.store.set_identity_aside()
-                if self.store.room_secrets_sealed_by_identity() and not self._rooms_open_with(got["sk"]):
-                    self.store.set_rooms_aside()        # sealed under the key that is gone
-        self._store_new_identity(got["sk"], passphrase or password, replace=current not in ("", "damaged"),
-                                 key_security=got["security"], expect=current if is_hex64(current) else None)
+        if cmp["replace"] != replace and (cmp["replace"] or replace.startswith(CLOSED_FILE)):
+            if replace.startswith(CLOSED_FILE):
+                raise IdentityMoved()
+            return {"kind": "identity", **cmp, "restored": False}
+        with self._write_lock, self.store.lock():
+            if self._compare_named(got["sk"], CLOSED_FILE) != cmp:
+                raise IdentityMoved()
+            if cmp["current"] and self._unlocked_sk() is None:
+                self.unlock_identity(None)              # its rooms go over to the new identity
+            self._store_new_identity(got["sk"], passphrase or password, replace=bool(cmp["replace"]), key_security=got["security"],
+                                     expect=cmp["replace"], rooms_lost=cmp["here"] in ("damaged", "foreign"))
         return {"kind": "identity", **cmp, "restored": True}
 
     def _rooms_open_with(self, sk: bytes) -> bool:
@@ -200,6 +231,7 @@ class BackupMixin:
         rooms work again. Refused while it opens, or could with the passphrase."""
         self._check_open()
         self._load_room_secrets()               # it may only have been in use
+        done = False
         with self._write_lock, self.store.lock():
             for _ in range(3):                  # an older file may show up behind the first
                 with self._state_lock:
@@ -207,11 +239,14 @@ class BackupMixin:
                 if state != "unreadable":
                     break
                 self.store.set_rooms_aside()
+                done = True
                 self._load_room_secrets()
             else:
                 raise OSError("the room file does not go aside")
             if state == "locked":
                 raise BackupRefused("identity_locked", "Unlock the identity first: it may open the file of your private rooms.")
+            if not done:
+                raise BackupRefused("room_file_opens", "The file of your private rooms opens; it stays where it is.")
         self._notify()
         return {"ok": True}
 

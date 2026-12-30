@@ -2,14 +2,19 @@
 
 Covers: what a check says about a file (match, different, new, wrong password, damaged, not a backup) for the identity and for the
 rooms, on both systems; a check changes nothing; another identity is replaced only by a request that names the present
-one, a stale name replaces nothing; a damaged key file and an unreadable room file are set aside as *.kept, byte for byte,
+one, a stale name replaces nothing; a key file that does not open here is named by its fingerprint, of two requests at once one
+wins, and a full disk changes nothing; a password check that takes much memory needs a second request, and only one runs at a
+time; the size limits of the page and the server agree; a damaged key file and an unreadable room file are set aside as *.kept, byte for byte,
 and the chat goes on; restored rooms are closed, complete and usable after a restart; a full room list; nothing connects; no secret
 in any answer but the encrypted file.
 """
 
 import json
 import os
+import re
+import threading
 import time
+from pathlib import Path
 
 import test_chat_keys as base
 from _common import check, done, make_tmp_dir
@@ -27,10 +32,11 @@ ANSWERS: list = []
 def api(svc, body, path="/api/chat/backup"):
     keep, http_api._svc = http_api._svc, svc
     try:
+        if path != "/api/chat/backup":          # the route itself: the chat is off here
+            return base.post(path, body)[:2]
         st, j, hs = http_api.handle("POST", path, "", json.dumps(body).encode())
-        if path == "/api/chat/backup":
-            ANSWERS.append(json.dumps(j))
-            check(st != 200 or hs.get("Cache-Control") == "no-store", "never cached")
+        ANSWERS.append(json.dumps(j))
+        check(st != 200 or hs.get("Cache-Control") == "no-store", "never cached")
         return st, j
     finally:
         http_api._svc = keep
@@ -97,7 +103,7 @@ def test_check_identity():
     svc = service("win32", SK_A)
     svc.shutdown()
     svc = service("win32", path=svc.store.dir)
-    check(ask(svc, "check", KEY_A)[1]["result"] == "match", "on Windows it is opened for the comparison")
+    check(ask(svc, "check", KEY_A)[1]["result"] == "match" and svc._unlocked_sk() is None, "on Windows it is compared without a question, and stays as it was")
     svc.shutdown()
 
 
@@ -156,7 +162,11 @@ def test_damaged_identity():
             check(st == 200 and j["result"] == "new" and j["here"] == "damaged", f"{platform}: the check says that the key here is damaged (got {j})")
             st, j = ask(svc, "restore", text)
             check(j["restored"] is False and files(svc) == before, f"{platform}: not replaced without asking")
+            named = j.get("replace", j["here"])
+            check(re.fullmatch("file:[0-9a-f]{64}", named) and bad.hex() not in named, f"{platform}: the file is named by a fingerprint (got {named})")
             st, j = ask(svc, "restore", text, replace="damaged")
+            check(j["restored"] is False and files(svc) == before, f"{platform}: the word damaged names nothing")
+            st, j = ask(svc, "restore", text, replace=named)
             check(st == 200 and j["restored"] is True and kept(svc)[f"{name}.kept"] == bad, f"{platform}: restored; the damaged file is set aside (got {st} {j})")
             rooms = [r["name"] for r in svc.list_rooms() if not r["locked"]][1:]
             if same or platform == "win32":
@@ -169,6 +179,165 @@ def test_damaged_identity():
             svc.unlock_identity(FILEPASS)
             check("Next" in [r["name"] for r in svc.list_rooms() if not r["locked"]], f"{platform}: the chat goes on after a restart")
             svc.shutdown()
+
+
+def closed_file(kind):
+    """A folder with an identity file that does not open here. -> (path, file name, its bytes)"""
+    svc = service("win32" if kind == "foreign" else "linux", SK_A)
+    svc.shutdown()
+    name = ST.IDENTITY_DPAPI if kind == "foreign" else ST.IDENTITY_NIP49
+    path = svc.store.dir / name
+    if kind == "damaged":
+        path.write_bytes(b"XX" + path.read_bytes()[2:40])
+    return svc.store.dir, name, path.read_bytes()
+
+
+def test_closed_file_is_named():
+    for kind in ("foreign", "damaged"):
+        folder, name, old = closed_file(kind)
+        svc, other = service("linux", path=folder), service("linux", path=folder)
+        names = {p.name for p in folder.iterdir()}
+        st, j = ask(svc, "check", KEY_B)
+        named = j.get("replace", j["here"])
+        check(st == 200 and j["here"] == kind and named.startswith("file:") and {p.name for p in folder.iterdir()} == names, f"{kind}: a check names the file and leaves the folder alone (got {j})")
+        for word in (kind, "", "yes"):
+            st, j = ask(svc, "restore", KEY_B, replace=word)
+            check(j["restored"] is False and files(svc) == {name: old} | {k: v for k, v in files(svc).items() if k != name}, f"{kind}: {word!r} replaces nothing")
+        before = files(svc)
+        st, j = ask(svc, "restore", KEY_B, replace="file:" + "0" * 64)
+        check(st == 409 and j["code"] == "identity_changed" and files(svc) == before, f"{kind}: another file than the one that was seen (got {st} {j})")
+        # both pages saw the same file; both are past the password when the first saves
+        real, meet = ChatService._compare_identity, threading.Barrier(2)
+        local = threading.local()
+
+        def together(self, sk, real=real, meet=meet, local=local):
+            out = real(self, sk)
+            if not getattr(local, "met", False):
+                local.met = True
+                meet.wait(20)
+            return out
+        got = {}
+        ChatService._compare_identity = together
+        try:
+            def go(s, sk, label, named=named, got=got):
+                try:
+                    got[label] = s.restore_backup(crypto.nip49_encrypt(sk, FILEPASS), FILEPASS, replace=named)["restored"]
+                except ValueError as e:
+                    got[label] = e.code
+            runs = [threading.Thread(target=go, args=a) for a in ((svc, SK_B, "one"), (other, base.SK_C, "two"))]
+            for t in runs:
+                t.start()
+            for t in runs:
+                t.join(60)
+        finally:
+            ChatService._compare_identity = real
+        check(sorted(map(str, got.values())) == ["True", "identity_changed"], f"{kind}: one wins, the other is told (got {got})")
+        winner = SK_B if got["one"] is True else base.SK_C
+        check(svc.store.load_identity(FILEPASS) == winner, f"{kind}: the first one that was saved stays")
+        check(kept(svc) == {f"{name}.kept": old}, f"{kind}: the old file is kept, byte for byte (got {list(kept(svc))})")
+        svc.shutdown()
+        other.shutdown()
+
+
+def test_full_disk():
+    folder, name, old = closed_file("damaged")
+    svc = service("linux", path=folder)
+    named = ask(svc, "check", KEY_B)[1].get("replace", "damaged")
+    (folder / ST.ROOMS_SEALED).write_bytes(b"sealed under the lost key")
+    before = files(svc)
+    for step in ("write", "swap"):
+        real = ST.local_paths.replace_file, ST.os.fsync
+
+        def full(*_a):
+            raise OSError(28, "no space left on device")
+        if step == "write":
+            ST.os.fsync = full
+        else:
+            ST.local_paths.replace_file = full
+        try:
+            st, j = ask(svc, "restore", KEY_B, replace=named)
+        finally:
+            ST.local_paths.replace_file, ST.os.fsync = real
+        check(st == 500 and j["code"] == "save_failed" and files(svc) == before, f"{step}: a full disk changes nothing (got {st} {j} {sorted(files(svc))})")
+    st, j = ask(svc, "restore", KEY_B, replace=named)
+    check(st == 200 and j["restored"] and set(kept(svc)) == {f"{name}.kept", f"{ST.ROOMS_SEALED}.kept"}, f"and later it works, both old files kept (got {st} {j} {sorted(files(svc))})")
+    svc.shutdown()
+
+
+def test_route_names_it():
+    svc = service("linux", SK_A)
+    route = "/api/chat/identity"
+    st, j = api(svc, {"action": "generate", "passphrase": PASS, "replace": True, "current": PK_B}, route)
+    check(st == 409 and j["code"] == "identity_changed" and svc._pubkey == PK_A, f"a new key for an identity that is not here: refused (got {st} {j})")
+    st, j = api(svc, {"action": "import", "secret": SK_B.hex(), "passphrase": PASS, "replace": True, "current": PK_A}, route)
+    check(st == 200 and svc._pubkey == PK_B, f"the right name replaces it (got {st} {j})")
+    svc.shutdown()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# the password check
+# ---------------------------------------------------------------------------------------------------------------
+def with_log_n(text, log_n):
+    """The same encrypted key, saying that its password check takes 2^log_n rounds."""
+    _, data = crypto._bech32_decode_bytes(text)
+    return crypto._bech32_encode("ncryptsec", data[:1] + bytes([log_n]) + data[2:])
+
+
+class CountScrypt:
+    """Every password check: its rounds, and how many ran at once. Quick ones, whatever they ask for."""
+
+    def __enter__(self):
+        self.real, self.asked, self.now, self.most, lock = crypto.hashlib, [], 0, 0, threading.Lock()
+
+        def scrypt(pw, *, n, **kw):
+            with lock:
+                self.asked.append(n)
+                self.now += 1
+                self.most = max(self.most, self.now)
+            time.sleep(0.03)
+            with lock:
+                self.now -= 1
+            return self.real.scrypt(pw, n=2, **kw)
+        crypto.hashlib = type("H", (), {"scrypt": staticmethod(scrypt), "sha256": self.real.sha256, "sha512": self.real.sha512})
+        return self
+
+    def __exit__(self, *_a):
+        crypto.hashlib = self.real
+
+
+def test_memory():
+    svc, empty = service("linux", SK_A), service("linux")
+    rooms = json.loads(backup.pack_rooms([{"kind": "named", "name": "x"}], FILEPASS))
+    for log_n, size, megabytes in ((20, "1 GB", 1024), (19, "512 MB", 512)):
+        heavy = with_log_n(KEY_B, log_n)
+        list_of_rooms = json.dumps({**rooms, "key": with_log_n(rooms["key"], log_n)})
+        calls = (("check", svc, {"action": "check", "text": heavy, "password": FILEPASS}, "/api/chat/backup"),
+                 ("restore", empty, {"action": "restore", "text": heavy, "password": FILEPASS}, "/api/chat/backup"),
+                 ("rooms", svc, {"action": "check", "text": list_of_rooms, "password": FILEPASS}, "/api/chat/backup"),
+                 ("import", empty, {"action": "import", "secret": heavy, "passphrase": FILEPASS}, "/api/chat/identity"))
+        for what, s, body, route in calls:
+            with CountScrypt() as c:
+                st, j = api(s, body, route)
+                check(st == 409 and j["code"] == "needs_memory" and size in j["detail"] and j["megabytes"] == megabytes and c.asked == [],
+                      f"{what}: log_n {log_n} is not tried unasked (got {st} {j} {c.asked})")
+                st, j = api(s, {**body, "allow_memory": 1}, route)
+                check(st == 400 and c.asked == [], f"{what}: only true allows it (got {st} {j})")
+                st, j = api(s, {**body, "allow_memory": True}, route)
+                check(c.asked == [1 << log_n] and (st == 401 or j.get("result") == "wrong_password"), f"{what}: allowed, it is tried (got {st} {j} {c.asked})")
+    for log_n in (0, 21, 40, 255):
+        with CountScrypt() as c:
+            st, j = api(svc, {"action": "check", "text": with_log_n(KEY_B, log_n), "password": FILEPASS, "allow_memory": True})
+            check(c.asked == [] and st == 200 and j["result"] in ("damaged", "wrong_password"), f"log_n {log_n}: beyond the limits it is never tried (got {st} {j} {c.asked})")
+    with CountScrypt() as c:
+        check(api(svc, {"action": "check", "text": with_log_n(KEY_B, 18), "password": FILEPASS})[0] == 200 and c.asked == [1 << 18], "log_n 18 needs no question")
+        runs = [threading.Thread(target=svc.check_backup, args=(KEY_B, "no")) for _ in range(5)]
+        for t in runs:
+            t.start()
+        for t in runs:
+            t.join(30)
+        check(len(c.asked) == 6 and c.most == 1, f"one password check at a time (got {c.most} of {len(c.asked)})")
+    svc.shutdown()
+    empty.shutdown()
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -259,7 +428,8 @@ def test_unreadable_room_file():
         svc = service(platform, SK_A)
         desk = svc.create_private_room("Trading")["id"]
         st, j = api(svc, {"action": "set_aside_rooms"})
-        check(st == 200 and kept(svc) == {} and not svc._public_room(desk)["locked"], f"{platform}: a file that opens is not touched")
+        check(st == 409 and j["code"] == "room_file_opens" and kept(svc) == {} and not svc._public_room(desk)["locked"],
+              f"{platform}: a file that opens is not touched, and the answer says so (got {st} {j})")
         svc.shutdown()
         path = svc.store.dir
         (path / name).write_bytes(b"not what was saved")
@@ -282,6 +452,21 @@ def test_unreadable_room_file():
         check(st == 200 and len(kept(svc)) == 2 and set(kept(svc).values()) == {b"not what was saved", b"broken again"}, f"{platform}: a second one takes the next name")
         svc.create_private_room("Goes on")
         svc.shutdown()
+
+
+def test_sizes():
+    """The largest file the program makes fits in one request, and whatever the text limit lets through does too."""
+    src = (Path(ST.__file__).parent.parent / "server.py").read_text(encoding="utf-8")
+    a, b = re.search(r"^CHAT_MAX_BODY = (\d+) \* (\d+)$", src, re.M).groups()
+    limit = int(a) * int(b)
+    rows = [{"kind": "private", "secret": f"{n:02x}" * 32, "name": "\u4e2d" * (K.MAX_ROOM_NAME_BYTES // 3), "owner": f"{n:02x}" * 32, "moved_to": "ab" * 32}
+            for n in range(1, K.MAX_ROOMS + 1)]
+    text = backup.pack_rooms(rows, FILEPASS)
+    check(len(text) <= backup.MAX_FILE_CHARS, f"a full list of rooms is within the limit ({len(text)} of {backup.MAX_FILE_CHARS})")
+    body = {"action": "restore", "password": "p" * 200, "passphrase": "p" * 200, "replace": "file:" + "0" * 64, "set_aside": True, "allow_memory": True}
+    for what, t in (("the largest file", text), ("any text of that length", '"' * backup.MAX_FILE_CHARS)):
+        size = len(json.dumps({**body, "text": t}).encode())
+        check(size <= limit, f"{what} fits in one request ({size} of {limit})")
 
 
 def test_bad_requests():

@@ -78,6 +78,7 @@ DEFAULT_SETTINGS = {
 MAX_POW = 32
 MAX_NICKNAME = 64
 MAX_NOTE = 256
+CLOSED_FILE = "file:"                  # closed_file_name()
 _GAP = "history_gap:"                   # meta: history_gap:<subscription>:<relay> (add_gap)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -405,10 +406,37 @@ class ChatStore:
             return
         os.unlink(tmp)
 
+    def _free_kept(self, name: str, take) -> str:
+        """take(path) for the first free <name>.kept, .kept-2, ... that it can make (FileExistsError: the next one). -> its name"""
+        for n in range(1, 100):
+            kept = f"{name}.kept" + (f"-{n}" if n > 1 else "")
+            try:
+                take(self.dir / kept)
+                return kept
+            except FileExistsError:
+                continue  # lt-allow: the name is taken: the next one is tried
+        raise OSError(f"{name}: there are too many kept files")
+
+    def _keep(self, name: str) -> str:
+        """A second name for the file as it is now, so that it stays when another one takes its place."""
+        path = self.dir / name
+
+        def take(kept: Path) -> None:
+            try:
+                os.link(path, kept)             # needs no room on the disk, and keeps the rights of the file
+            except FileExistsError:
+                raise
+            except OSError:                     # a disk without hard links
+                with open(os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
+                    f.write(self._read(name))
+                    f.flush()
+                    os.fsync(f.fileno())
+        return self._free_kept(name, take)
+
     def _atomic_write(self, name: str, data: bytes, private: bool = False, *, create_only: bool = False,
-                      proof=None) -> None:
+                      proof=None, keep: bool = False) -> None:
         """proof(bytes read back from disk) must be true before the new file takes the old one's place; OSError
-        otherwise. Nothing fails once it has."""
+        otherwise. Nothing fails once it has. keep: the old one stays as *.kept."""
         self._ensure_dir()
         self._sweep_tmp(name)
         path = self.dir / name
@@ -433,7 +461,13 @@ class ChatStore:
             if create_only:
                 self._create_only(tmp, path)
             else:
-                local_paths.replace_file(tmp, path)
+                kept = self._keep(name) if keep and path.exists() else ""
+                try:
+                    local_paths.replace_file(tmp, path)
+                except OSError:
+                    if kept:
+                        self._drop_leftover(kept)       # the old file is still in its place
+                    raise
             if private:
                 self._sync_dir()
         except BaseException:
@@ -464,14 +498,23 @@ class ChatStore:
         return fmt + ":" + hashlib.sha256(data).hexdigest()
 
     def identity_mark(self) -> str | None:
-        """What identifies the identity file on disk now; None without one."""
+        """What identifies the identity file on disk now, also one that only a Windows account opens; None without one."""
         fmt = self.identity_format()
-        if fmt is None:
+        if fmt is None and not self.foreign_identity():
             return None
         try:
-            return self._mark(fmt, self._read(IDENTITY_DPAPI if fmt == "dpapi" else IDENTITY_NIP49))
+            return self._mark(fmt or "foreign", self._read(IDENTITY_NIP49 if fmt == "ncryptsec" else IDENTITY_DPAPI))
         except FileNotFoundError:
             return None  # lt-allow: no file means no identity, a documented answer
+
+    def closed_file_name(self) -> str:
+        """How a request names an identity file that does not open here: a fingerprint of its content ("" without a file)."""
+        mark = self.identity_mark()
+        return CLOSED_FILE + mark.rpartition(":")[2] if mark else ""
+
+    def peek_identity(self) -> bytes | None:
+        """The key of an identity that opens without a passphrase, just to look at: nothing is unlocked or written."""
+        return self._dpapi_key(self._read(IDENTITY_DPAPI)) if self.identity_format() == "dpapi" else None
 
     def identity_state(self) -> str:
         """Read only: "none" | "ready" (opens without a passphrase) | "passphrase" | "damaged" | "foreign" (only a
@@ -506,17 +549,6 @@ class ChatStore:
             raise IdentityDamaged() from None
         return sk
 
-    def set_identity_aside(self) -> None:
-        """A damaged identity file becomes *.kept. Nothing happens to one that may still open; OSError when in use."""
-        with self.lock():
-            if self.identity_state() != "damaged":
-                raise OSError("the identity changed meanwhile")
-            name = IDENTITY_DPAPI if self.identity_format() == "dpapi" else IDENTITY_NIP49
-            self._set_aside(name)
-            if (self.dir / name).exists():
-                raise OSError(f"{name} is in use")
-            self._identity_mark = None
-
     def set_rooms_aside(self) -> None:
         """The private room file (with every copy waiting beside it) becomes *.kept; OSError when in use."""
         with self.lock():
@@ -531,14 +563,14 @@ class ChatStore:
         now = self.identity_mark()
         return self._identity_mark is not None and now is not None and now != self._identity_mark
 
-    def save_identity_dpapi(self, sk: bytes, *, create_only: bool = False) -> None:
+    def save_identity_dpapi(self, sk: bytes, *, create_only: bool = False, keep: bool = False) -> None:
         crypto.get_public_key(sk)  # validates the key
         self._save_identity_file("dpapi", IDENTITY_DPAPI, _dpapi(bytes(sk), True), create_only,
-                                 lambda back: _dpapi(back, False) == bytes(sk))
+                                 lambda back: _dpapi(back, False) == bytes(sk), keep)
 
-    def _save_identity_file(self, fmt: str, name: str, data: bytes, create_only: bool, proof) -> None:
+    def _save_identity_file(self, fmt: str, name: str, data: bytes, create_only: bool, proof, keep: bool = False) -> None:
         try:
-            self._atomic_write(name, data, private=True, create_only=create_only, proof=proof)
+            self._atomic_write(name, data, private=True, create_only=create_only, proof=proof, keep=keep)
         except Exception:
             if self.identity_mark() == self._mark(fmt, data):      # in place before the error
                 self._identity_mark = self._mark(fmt, data)
@@ -554,11 +586,11 @@ class ChatStore:
         return sk
 
     def save_identity_nip49(self, sk: bytes, passphrase: str, *, log_n: int = 16,
-                            create_only: bool = False) -> None:
+                            create_only: bool = False, keep: bool = False) -> None:
         self.check_passphrase(passphrase, always=True)
         data = crypto.nip49_encrypt(bytes(sk), passphrase, log_n=log_n).encode("ascii")
         self._save_identity_file("ncryptsec", IDENTITY_NIP49, data, create_only,
-                                 lambda back: crypto.nip49_decrypt(back.decode("ascii"), passphrase)[0] == bytes(sk))
+                                 lambda back: crypto.nip49_decrypt(back.decode("ascii"), passphrase)[0] == bytes(sk), keep)
 
     @staticmethod
     def check_passphrase(passphrase, *, always: bool = False) -> None:
@@ -575,7 +607,7 @@ class ChatStore:
         if key_text_state(text) != "ok":
             raise IdentityDamaged()
         try:
-            sk, _ = crypto.nip49_decrypt(text, passphrase)
+            sk, _ = crypto.nip49_decrypt(text, passphrase, much_memory=True)    # the user's own file, not one handed to them
         except ValueError:
             raise ValueError("wrong passphrase") from None
         self._identity_mark = self._mark("ncryptsec", data)
@@ -583,15 +615,16 @@ class ChatStore:
 
     def save_identity(self, sk: bytes, passphrase: str | None = None, *, create_only: bool = False) -> str:
         """DPAPI on Windows, NIP-49 (passphrase required) elsewhere. create_only: FileExistsError when an identity of
-        either format is saved here. A file of the other format is set aside, never deleted. -> format."""
+        either format is saved here. A damaged file and one of the other format are set aside, never deleted. -> format."""
         with self.lock():
             if create_only and any((self.dir / n).exists() for n in (IDENTITY_DPAPI, IDENTITY_NIP49)):
                 raise FileExistsError("an identity is saved here")
+            keep = self.identity_state() == "damaged"
             if sys.platform == "win32":
-                self.save_identity_dpapi(sk, create_only=create_only)
+                self.save_identity_dpapi(sk, create_only=create_only, keep=keep)
                 fmt, other = "dpapi", IDENTITY_NIP49
             else:
-                self.save_identity_nip49(sk, passphrase or "", create_only=create_only)
+                self.save_identity_nip49(sk, passphrase or "", create_only=create_only, keep=keep)
                 fmt, other = "ncryptsec", IDENTITY_DPAPI
             self._set_aside(other)
         return fmt
@@ -600,14 +633,10 @@ class ChatStore:
         """Rename a file to the first free <name>.kept, .kept-2, ... One that is in use now stays where it is."""
         if not (self.dir / name).exists():
             return
-        for n in range(1, 100):
-            try:
-                self._create_only(self.dir / name, self.dir / (f"{name}.kept" + (f"-{n}" if n > 1 else "")))
-                return
-            except FileExistsError:
-                continue  # lt-allow: the name is taken: the next one is tried
-            except OSError:
-                return  # lt-allow: in use: the file stays where it is, never lost
+        try:
+            self._free_kept(name, lambda kept: self._create_only(self.dir / name, kept))
+        except OSError:
+            pass  # lt-allow: in use: the file stays where it is, never lost
 
     def load_identity(self, passphrase: str | None = None) -> bytes | None:
         """The stored secret key, None when there is none; ValueError when locked or the passphrase is wrong."""

@@ -35,7 +35,7 @@ test_cboe_fallback 102 102 102
 test_cds 49 49 49
 test_changed_lines 31 31 31
 test_chart_drawings 59 59 59 browser browser
-test_chat_backup 256 256 256
+test_chat_backup 359 359 359
 test_chat_blocklist 194 194 194
 test_chat_cards 73 73 73
 test_chat_contacts 200 200 200

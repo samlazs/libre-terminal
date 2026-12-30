@@ -73,7 +73,7 @@ from .join import JoinMixin
 from .outbox import NotTakenBack, SendMixin, digest, fresh
 from .people import PeopleMixin
 from .relay import RelayPool, is_auth_required
-from .store import PRIVATE_ROOM_DEFAULT_NAME, ChatStore
+from .store import CLOSED_FILE, PRIVATE_ROOM_DEFAULT_NAME, ChatStore
 from .unread import UnreadMixin, read_key
 
 ROOM_SUB = "room"                      # the global room's subscription (and cursor) id
@@ -1130,7 +1130,7 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
         return {"events": rows, "cursor": max(cursor, rows[-1]["seq"]) if rows else cursor, "profiles": profiles}
 
     # ------------------------------------------------------------------ identity
-    def _parse_secret(self, secret, passphrase) -> tuple[bytes, int]:
+    def _parse_secret(self, secret, passphrase, much_memory: bool = False) -> tuple[bytes, int]:
         if not isinstance(secret, str):
             raise ValueError("invalid secret key")
         s = secret.strip()
@@ -1144,22 +1144,25 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
             elif low.startswith("ncryptsec1"):
                 if not passphrase:
                     raise ValueError
-                sk, sec = crypto.nip49_decrypt(s, passphrase)
+                sk, sec = crypto.nip49_decrypt(s, passphrase, much_memory=much_memory)
             elif _HEX64_ANYCASE.fullmatch(s):
                 sk = bytes.fromhex(s)
                 sec = 0
             else:
                 raise ValueError
             crypto.get_public_key(sk)
+        except crypto.NeedsMemory:
+            raise
         except (ValueError, TypeError):
             raise ValueError("invalid secret key or passphrase") from None
         return sk, sec
 
     def _store_new_identity(self, sk: bytes, passphrase, replace: bool, *, key_security: int = 1,
-                            expect: str | None = None) -> dict:
+                            expect: str | None = None, rooms_lost: bool = False) -> dict:
         """Save a new or imported identity. The order keeps one rule: until the new identity is saved, everything of the
         present one stays; the file of its rooms goes only once the new identity and its own room file were read back
-        from disk. A refusal (ValueError, OSError) means nothing was changed. expect: the public key being replaced."""
+        from disk. A refusal (ValueError, OSError) means nothing was changed. What is replaced is what was here when this began;
+        expect: its public key, or its closed_file_name(). rooms_lost: a room file that the lost key sealed is set aside."""
         self._check_open()
         store = self.store
         crypto.get_public_key(sk)               # validates the key
@@ -1173,9 +1176,11 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
             store.check_passphrase(passphrase)
             with self._state_lock:
                 old, before = self._sk, self._pubkey
-            if store.identity_changed() or (old is None and store.identity_mark() != seen) or expect not in (None, before):
+            if (store.identity_changed() or store.identity_mark() != seen
+                    or (expect and expect != (store.closed_file_name() if expect.startswith(CLOSED_FILE) else before))):
                 raise IdentityChanged()
-            kept = self._rooms_to_carry(old, sk)
+            lost = rooms_lost and old is None and store.room_secrets_sealed_by_identity() and not self._rooms_open_with(sk)
+            kept = None if lost else self._rooms_to_carry(old, sk)
             self._emit_secret(sk)
             present = store.identity_mark()
             try:
@@ -1198,6 +1203,8 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
                 if kept is not None:
                     store.promote_room_secrets(sk)
                     store.drop_replaced_rooms()
+                if lost:
+                    store.set_rooms_aside()
             except Exception:  # noqa: BLE001
                 self.errors += 1                # the waiting file is read, and moved, the next time (_tidy_identity)
             try:
@@ -1229,13 +1236,15 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
             return None
         return kept
 
-    def generate_identity(self, passphrase: str | None = None, *, replace: bool = False) -> dict:
-        return self._store_new_identity(crypto.generate_secret_key(), passphrase, replace, key_security=1)
+    def generate_identity(self, passphrase: str | None = None, *, replace: bool = False, expect: str | None = None) -> dict:
+        return self._store_new_identity(crypto.generate_secret_key(), passphrase, replace, key_security=1, expect=expect)
 
-    def import_identity(self, secret: str, passphrase: str | None = None, *, replace: bool = False) -> dict:
-        """nsec, 64 hex characters, or ncryptsec (decrypted with passphrase). Stored like a generated key."""
-        sk, sec = self._parse_secret(secret, passphrase)
-        return self._store_new_identity(sk, passphrase, replace, key_security=sec)
+    def import_identity(self, secret: str, passphrase: str | None = None, *, replace: bool = False, expect: str | None = None,
+                        much_memory: bool = False) -> dict:
+        """nsec, 64 hex characters, or ncryptsec (decrypted with passphrase; much_memory: crypto.nip49_decrypt). Stored like a
+        generated key. expect: see _store_new_identity."""
+        sk, sec = self._parse_secret(secret, passphrase, much_memory)
+        return self._store_new_identity(sk, passphrase, replace, key_security=sec, expect=expect)
 
     def unlock_identity(self, passphrase: str | None) -> dict:
         self._check_open()
