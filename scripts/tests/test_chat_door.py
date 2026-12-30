@@ -52,10 +52,13 @@ class Script(Relay):
         return sorted((e for e in self.events if base.matches(f, e)), key=lambda e: (-e["created_at"], e["id"]))[:n]
 
 
-def scripted(script, times, cap=500):
-    """A visitor who missed messages at these times (after the start) and comes back to a relay that follows the script."""
+def scripted(script, times, cap=500, before=None):
+    """A visitor who missed messages at these times (after the start) and comes back to a relay that follows the script. before:
+    what the relay still has from earlier, in place of the first message."""
     relay = Script(script, cap=cap).start()
     path = been_there(relay, START)
+    if before is not None:
+        relay.events[:] = before
     relay.events += [message(f"missed {i}", START + 700 + at) for i, at in enumerate(times)]
     relay.on = True
     return relay, visitor(relay, path)
@@ -216,33 +219,25 @@ def test_single_message_left_behind():
 def test_whole_seconds_of_an_ordinary_relay():
     """Several messages in the oldest second, with and without anything older on the relay: complete, now and after a reconnect."""
     for what, times, cap in (("two and a newer one", [5000, 5000, 5100], 500), ("only two", [5000] * 2, 500), ("only one", [5000], 500),
-                             ("5 of 30, 20 per answer", [*[5000] * 5, *range(5100, 5125)], 20), ("one second above its page", [*[5000] * 25, 5100], None)):
+                             ("5 of 30, 20 per answer", [*[5000] * 5, *range(5100, 5125)], 20), ("more in it than are asked for at first", [*[5000] * 25, 5100], None)):
         for older in (True, False):
-            script = None if cap else lambda r, f: r.newest(f, 10 if f["limit"] == K.REQ_LIMIT else min(f["limit"], 1000))
-            relay, svc = scripted(lambda r, n, f, script=script: script(r, f) if script else None, times, cap or 500)
-            if not older:                               # it keeps nothing from before
-                end(relay, svc)
-                relay = Script(relay.script, cap=cap or 500).start()
-                path = been_there(relay, START)
-                relay.events[:] = [message(f"missed {i}", START + 700 + at) for i, at in enumerate(times)]
-                relay.on, svc = True, visitor(relay, path)
+            keep, K.REQ_LIMIT = K.REQ_LIMIT, K.REQ_LIMIT if cap else 10
+            relay, svc = scripted(lambda r, n, f: None, times, cap or 500, None if older else [])
             try:
                 check(wait_until(lambda: history(svc) == "complete"), f"{what}, {'older ones too' if older else 'nothing else'}: complete (got {history(svc)})")
                 check(texts(svc) == everything(len(times)), f"{what}: all are here (got {len(texts(svc))})")
                 relay.drop_clients()
                 check(wait_until(lambda: relay.connection_count() == 3 and history(svc) == "complete"), f"{what}: and after a reconnect")
             finally:
+                K.REQ_LIMIT = keep
                 end(relay, svc)
 
 
 def test_one_message_per_answer():
     """Two in one second from a relay that gives one per answer; what proves the cut lies before the start and is not taken in."""
-    relay, svc = scripted(lambda r, n, f: None, [5000, 5000], 1)
+    relay, svc = scripted(lambda r, n, f: None, [5000, 5000], 1, [message("before the start", START - 5000)])
     try:
-        long_ago = message("before the start", START - 5000)
-        relay.events[:] = [e for e in relay.events if e["created_at"] != START] + [long_ago]
-        relay.drop_clients()
-        check(wait_until(lambda: relay.connection_count() == 3 and base.ended(svc, relay) and history(svc) == "partial"), f"never complete (got {history(svc)})")
+        check(wait_until(lambda: history(svc) == "partial"), f"never complete (got {history(svc)})")
         check("before the start" not in texts(svc), "what only serves as a proof is not taken in")
     finally:
         end(relay, svc)
@@ -279,8 +274,8 @@ def test_login_starts_the_answer_anew():
                 relay.events += [message(f"missed {i}", START + 700 + i) for i in range(80)]
                 svc.enable(base.PASS)
                 if takes:
+                    check(wait_until(lambda: len(texts(svc)) == 80), f"{what} before the login: none of 80 is lost (got {len(texts(svc))})")
                     check(wait_until(lambda: history(svc) == "complete"), f"{what} before the login: complete after it (got {history(svc)})")
-                    check(len(texts(svc)) == 80, f"{what} before the login: none of 80 is lost (got {len(texts(svc))})")
                 else:
                     check(wait_until(lambda: relay.auth_events or svc.relay_health()[0]["auth"] == "failed"), "the login is refused")
                     check(wait_until(lambda: history(svc) == "partial"), f"{what}, then no login: never complete (got {history(svc)})")

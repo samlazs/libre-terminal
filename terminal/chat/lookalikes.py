@@ -59,7 +59,7 @@ def _reading(name: str) -> str:
 
 def _without_signs(name: str) -> str:
     """name without the signs that would be read as letters."""
-    return "".join(ch for ch in name if ch.isascii() or ch not in _tables()[1] or unicodedata.category(ch)[0] not in "SP")
+    return "".join(ch for ch in name if ch.isascii() or ord(ch) not in _tables()[1] or unicodedata.category(ch)[0] not in "SP")
 
 
 @functools.lru_cache(maxsize=8192)

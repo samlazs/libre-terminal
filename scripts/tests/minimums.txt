@@ -42,7 +42,7 @@ test_chat_cards 73 73 73
 test_chat_contacts 200 200 200
 test_chat_crypto 338 338 338
 test_chat_dm 281 277 277
-test_chat_door 122 122 122
+test_chat_door 188 188 188
 test_chat_guards 56 54 54
 test_chat_http 241 241 241
 test_chat_ib 145 145 145
@@ -53,7 +53,7 @@ test_chat_missed 98 98 98
 test_chat_moderation 99 99 99
 test_chat_outbox 92 92 92
 test_chat_outbox_kill 127 127 127
-test_chat_people 374 374 374
+test_chat_people 393 393 393
 test_chat_room 197 197 197
 test_chat_rooms 214 214 214
 test_chat_rotate 92 92 92

@@ -18,8 +18,8 @@ the second it was asked up to may have been cut inside it, so more is asked for 
 
   proof    that second and one message more, however old. One older message: the second is whole. A new one of the same
            second: it was cut.
-  again    that second with a higher limit, as long as this brings anything new; then the proof is asked for again.
-  behind   no proof came: is there anything at all before this second? If so, the page was cut: the pages go on with the second
+  again    that second with a higher limit, at least once and as long as this brings anything new; then the proof again.
+  behind   neither brought anything: is there anything at all before this second? If so, the page was cut: the pages go on with the second
            before, and history_state() says "partial". If not, the relay has nothing else of this chat that could prove
            anything, and _looks_whole() decides.
 
@@ -48,7 +48,8 @@ class BackfillMixin:
     saw in it (oldest, at_oldest: the ids of that second, forged, cut, newer, older), fetched, paging (older pages are due),
     stalled (a page got no answer: nothing more until the next connection), partial (something was given up, now or earlier),
     lost (now), hold (a message could not be stored), second (ids known of the second being asked for), most (messages in the
-    longest answer so far), one_second (the first answer held nothing but one second). A page has parent (the subscription it
+    longest answer so far), one_second (the first answer held nothing but one second), asked_again (the last second asked for
+    with the higher limit), unproven (how many messages were known when its proof failed). A page has parent (the subscription it
     belongs to), until and step (see above; "" for an ordinary page)."""
 
     def _init_backfill(self) -> None:
@@ -62,7 +63,8 @@ class BackfillMixin:
         filt = filt or {}
         return {"eose": False, "closed": "", "max_seen": 0, "since": filt.get("since"), "filter": filt, "frames": 0, "oldest": None,
                 "at_oldest": set(), "forged": False, "cut": False, "newer": False, "older": False, "fetched": 0, "paging": False,
-                "stalled": False, "partial": False, "lost": False, "hold": False, "second": set(), "most": 0, "one_second": False, **more}
+                "stalled": False, "partial": False, "lost": False, "hold": False, "second": set(), "most": 0, "one_second": False, "asked_again": None,
+                "unproven": 0, **more}
 
     def _reset_subs(self, relay_url: str, sub_ids: list, filters: dict, gaps: set) -> None:
         """A relay (re)starts these subscriptions; gaps: those with something given up earlier. Caller holds _sub_lock."""
@@ -205,9 +207,13 @@ class BackfillMixin:
         new, main["second"] = ids - main["second"], main["second"] | ids
         if step == "proof" and st["older"]:
             return None                                     # whole, and the one before it lies before the start
-        if step and new:
+        n = len(main["second"])
+        if step == "proof":
+            main["unproven"] = n
+        if step and (new or main["asked_again"] != until):
+            main["asked_again"] = until
             return until, "again"
-        return (until - 1, "behind") if step == "proof" else (until, "proof")
+        return (until, "proof") if main["unproven"] != n or not step else (until - 1, "behind")
 
     @staticmethod
     def _looks_whole(main: dict) -> bool:
