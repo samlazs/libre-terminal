@@ -131,7 +131,7 @@ def snapshots(directory, scope):
         try:
             yield verified(directory, scope, folder.name)
         except (OSError, KeyError, TypeError, ValueError):
-            continue  # interrupted or damaged, kept for manual recovery
+            continue  # lt-allow: keep damaged copies on disk and try the next verified recovery source
 
 
 def snapshot_before_update(directory, scope, old, write, *, kind="update"):

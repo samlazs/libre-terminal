@@ -385,7 +385,7 @@
           if (nameIn.disabled || !valid()) return;
           var n = nameIn.value.trim();
           if (!n) return nameIn.focus();
-          nameIn.disabled = true;
+          nameIn.disabled = true; // lt-allow: prevent duplicate Enter until the save receipt replaces or closes this form
           var id = "l" + T.newStateId();
           own().push({ id: id, name: n, symbols: [] });
           commit();

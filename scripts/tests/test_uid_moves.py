@@ -32,9 +32,10 @@ history = require_history(BASE)
 for missing in history:
     try:
         require_history({"earlier": {k: v for k, v in history.items() if k != missing}, "rev": "test", "dashboards": {}})
-    except AssertionError:
-        continue
-    raise AssertionError(f"replay accepted missing {missing}")
+    except AssertionError as exc:
+        check(str(exc) == f"missing or incomplete UID generation {missing}", f"replay identifies missing {missing}")
+    else:
+        raise AssertionError(f"replay accepted missing {missing}")
 
 # ---- the table itself
 revs = list(mv.MOVED_UIDS)

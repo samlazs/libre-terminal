@@ -2897,7 +2897,7 @@
   async function commitImport(data, kind) {
     var w = T.stateWords;
     if (!await writer.flush() || writer.pending()) { T.toast(w.finish, true); return; }
-    await writer.refresh();
+    if (await writer.refresh() === false) { T.toast(w.stale, true); return; }
     var tag = writer.version(), st = writer.accepted(), plan, incoming;
     try {
       incoming = kind === "private" ? data : migrateCandidate(data);

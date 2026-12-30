@@ -175,7 +175,7 @@
               accepted(unpack(latest), check.headers.get("X-State-Base"));
               special = null; adopt(copy(base)); status("saved"); return true;
             }
-          } catch (e) { /* uncertain, never claim success */ }
+          } catch (e) { api.notice(words.unreadable); }
           special = null; status("failed");
         } else retry();
         return false;
@@ -198,11 +198,13 @@
       try {
         var r = await T.request("/api/state", { cache: "no-store" });
         var tag = r.headers.get("X-State-Base");
-        if (!r.ok || expected === tag || scope(expected) !== scope(tag)) return;
+        if (!r.ok || scope(expected) !== scope(tag)) return false;
+        if (expected === tag) return true;
         var st = unpack(await r.json());
         if (dirty || active || token !== expected || document.querySelector(".modal")) return;
         token = tag; base = copy(st); adopt(st, true);
-      } catch (e) { /* writes still require the original token */ }
+        return true;
+      } catch (e) { return false; }
     }
     function start(st, tag) {
       owner = S.state; token = tag; base = copy(unpack(st));
@@ -212,7 +214,7 @@
         try {
           channel = new BroadcastChannel("terminal.state." + scope(tag));
           channel.onmessage = refresh;
-        } catch (e) { /* focus and the next save still reconcile */ }
+        } catch (e) { channel = null; } // Focus and the next save still reconcile.
       }
       window.addEventListener("focus", refresh);
       window.addEventListener("beforeunload", unload);
