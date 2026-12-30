@@ -854,8 +854,9 @@
     // Where the data comes from: the answer's own "sources" (terminal views), else the widget definition. Before the first
     // answer a terminal view shows the hint the dashboard stored for it (item.src), never a list of every possible source.
     var answerSources = null;
-    function sources() {
-      if (answerSources && answerSources.length) return answerSources;
+    function sources() { return answerSources && answerSources.length ? answerSources : expectedSources(); }
+    /** The sources of this card before it has an answer. */
+    function expectedSources() {
       if (ctx.backend.id !== "x") return T.defSources(def, ctx.backend);
       if (item.src && item.src.length) return item.src.map(function (n) { return { name: n, detail: "", url: "" }; });
       return def.dynamicSource ? [] : (Array.isArray(def.source) ? def.source : [def.source]).filter(Boolean).map(function (n) { return { name: n, detail: "", url: "" }; });
@@ -2125,12 +2126,13 @@
           message("load", "Loading…");
           loadTimer = setTimeout(function () {
             if (!alive || my !== seq) return;
-            var sp = body.querySelector(".msg span");
-            if (sp) sp.textContent = "Still loading — first build fetches from upstream…";
+            // Which of several sources is the slow one is not known here, so all that the card reads are named.
+            var sp = body.querySelector(".msg span"), from = T.sourceLabel(expectedSources()) || "the source";
+            if (sp) sp.textContent = "Waiting for " + from + "…";
             loadTimer = setTimeout(function () {
               if (!alive || my !== seq) return;
               var sp2 = body.querySelector(".msg span");
-              if (sp2) sp2.textContent = "Building in the background — slow datasets take a bit longer on first launch.";
+              if (sp2) sp2.textContent = "Still waiting for " + from + ". The card fills by itself when the answer is there.";
             }, 10000);
           }, 5000);
         }
