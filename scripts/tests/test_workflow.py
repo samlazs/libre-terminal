@@ -181,6 +181,21 @@ with _zf.ZipFile(rel_zip_dst, "r") as zf:
 check(build_rec["version"] == pc.VERSION and (len(build_rec["commit"]) == 40 or build_rec["commit"] == "unknown")
       and (build_rec["uncommitted_files"] is None or isinstance(build_rec["uncommitted_files"], list)) and build_rec == rel_res["build"],
       "the release zip records the version and commit it was built from, and any packed file that differs from the commit")
+# Both Windows packagers must reject a secret or a link before writing any payload.
+from unittest import mock  # noqa: E402
+
+
+def refused_release(root, reason):
+    for build in (pc.create_release_zip, pc.stage_windows_release):
+        dest = make_tmp_dir("refused-") / "output"
+        try:
+            build(root, dest)
+        except ValueError as error:
+            check(reason in str(error) and not dest.exists(), f"{build.__name__}: {error}")
+        else:
+            raise AssertionError(f"{build.__name__} accepted {reason}")
+
+
 # review R4: every packed file that is not the commit's is named. In a scratch repo: a.py and é.py committed, then é.py edited;
 # b.env ignored by .gitignore (but packed: publishable_files walks the folder); d.py new. Expected dirty: b.env, d.py, é.py.
 _repo = make_tmp_dir("bi-git-")
@@ -193,6 +208,11 @@ for _n in ("a.py", "é.py"):
 subprocess.run(_git + ["add", "-A"], cwd=_repo, check=True)
 subprocess.run(_git + ["commit", "-q", "-m", "base"], cwd=_repo, check=True)
 (_repo / "terminal" / "é.py").write_text("x = 2\n", encoding="utf-8")
+with mock.patch.object(Path, "is_symlink", lambda p: p.name == "a.py"):
+    refused_release(_repo, "link")
+(_repo / "config").mkdir()
+(_repo / "config/.env").write_text("TEST=fixture", encoding="utf8")
+refused_release(_repo, "untracked")
 (_repo / "terminal" / "b.env").write_text("K=1\n", encoding="utf-8")
 (_repo / "terminal" / "d.py").write_text("y = 1\n", encoding="utf-8")
 _rels = [Path("terminal") / n for n in ("a.py", "b.env", "d.py", "é.py")]

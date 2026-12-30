@@ -103,4 +103,5 @@ check(same("night", -1.5, -1.48515, "down") and same("night_hover", 1.0, 1.0, "u
 check(same("days", 1.0, 2.0, "up") and same("objs", 1.0, 2.0, "up"), f"business-day strings and objects ({got['days']}, {got['objs']})")
 check(same("first", 122.24 - 124.525, (122.24 / 124.525 - 1) * 100, "down"), "the first bar: from its open, as before")
 check(same("heikin", 122.9 - 123.5, (122.9 / 123.5 - 1) * 100, "down"), "a point that is not a raw bar keeps its open")
+print("CASE browser")
 done("test_legend_change")

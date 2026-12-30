@@ -2690,6 +2690,7 @@ window.__fcPromise = (async function (T) {
         ok(total > 500 && moved > 20 && !bad.length && now.uidrev === real.rev,
           "uid moves: every pick, hidden mark and own title of a state from " + from.rev + " is on the right card (" + total + " cards, " + moved + " moved or gone; " + bad.slice(0, 6).join(", ") + ")");
       });
+      if (real.states.length) window.__fcNotes = (window.__fcNotes || []).concat(["migration ran " + real.states.map(function (s) { return s.rev; }).join(",")]);
     } finally { T.S.state = keepSt; T.S.generated = keepGen; T.S.layoutRev = keepRev; }
   })();
 
