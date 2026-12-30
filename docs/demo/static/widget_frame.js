@@ -125,8 +125,8 @@
     var items = [];
     function str(x) { return typeof x === "string" && x ? x : ""; }
     if (str(lj.stale)) items.push({ mark: "⚠", text: lj.stale, warn: true });
-    if (str(lj.fallback)) items.push({ mark: "↻", text: lj.fallback, warn: true });
-    if (str(lj.truncated)) items.push({ mark: "✂", text: lj.truncated, warn: true });
+    if (str(lj.fallback)) items.push({ mark: "⚠", text: lj.fallback, warn: true });
+    if (str(lj.truncated)) items.push({ mark: "⚠", text: lj.truncated, warn: true });
     // the envelope's notes and status (core/contract.py), drawn generically: a view that adds a note needs no change here
     var said = [lj.stale, lj.cached, lj.fallback, lj.truncated, lj.delayed].filter(str);
     var extra = (Array.isArray(lj.notes) ? lj.notes : []).filter(function (n) { return str(n) && said.indexOf(n) < 0; });
@@ -134,7 +134,7 @@
     var degraded = lj.status === "partial" || lj.status === "fallback";
     extra.forEach(function (n) { items.push({ mark: degraded ? "⚠" : "ⓘ", text: n, warn: degraded }); });
     if ((lj.status === "partial" || lj.status === "fallback") && !extra.length && !str(lj.fallback))
-      items.push({ mark: lj.status === "partial" ? "⚠" : "↻", text: lj.status === "partial" ? "partial answer" : "substitute source", warn: true,
+      items.push({ mark: "⚠", text: lj.status === "partial" ? "partial answer" : "substitute source", warn: true,
                    tip: "Part of this answer is missing or came from a substitute source." });
     return items;
   };
@@ -161,13 +161,13 @@
     var conv = str0(info.conv), text = str0(info.text);
     var tipAll = items.map(function (i) { return i.mark + " " + i.text; }).join("\n");
     if (items.length === 1) {
-      foot.appendChild(el("span", { class: (warns.length ? "stale-note foot-warn" : "info-note foot-grow"), title: items[0].tip || items[0].text }, items[0].mark + " " + items[0].text));
+      foot.appendChild(el("span", { class: (warns.length ? "stale-note foot-warn" : "info-note foot-grow"), title: items[0].tip || items[0].text }, T.signs(items[0].mark + " " + items[0].text)));
     } else if (warns.length) {
       // a warning stays readable (stale, partial, capped): the first one in words, the rest counted
-      foot.appendChild(el("span", { class: "stale-note foot-warn", title: tipAll }, "⚠ " + warns[0].text));
+      foot.appendChild(el("span", { class: "stale-note foot-warn", title: tipAll }, T.signs("⚠ " + warns[0].text)));
       foot.appendChild(el("button", { type: "button", tabindex: "-1", class: "notes-chip warn", title: tipAll }, "+" + (items.length - 1)));
     } else if (items.length) {
-      foot.appendChild(el("button", { type: "button", tabindex: "-1", class: "notes-chip", title: tipAll }, "ⓘ " + items.length + " notes"));
+      foot.appendChild(el("button", { type: "button", tabindex: "-1", class: "notes-chip", title: tipAll }, T.signs("ⓘ " + items.length + " notes")));
     }
     if (text) foot.appendChild(el("span", { class: "foot-note foot-grow", title: text }, text));
     if (conv) foot.appendChild(el("span", { class: "conv-note foot-grow", title: conv }, conv));
@@ -207,7 +207,7 @@
       box.appendChild(el("div", { class: "notes-head" }, name));
       kids.forEach(function (k) { box.appendChild(k); });
     }
-    function line(mark, text, cls) { return el("div", { class: "notes-item" + (cls ? " " + cls : "") }, [el("span", { class: "notes-mark" }, mark), el("span", null, text)]); }
+    function line(mark, text, cls) { return el("div", { class: "notes-item" + (cls ? " " + cls : "") }, [el("span", { class: "notes-mark" }, T.signs(mark)), el("span", null, T.signs(text))]); }
     section("Notes", items.map(function (i) { return line(i.mark, i.tip ? i.text + " (" + i.tip + ")" : i.text, i.warn ? "warn" : ""); }));
     section("Units and conventions", str0(info.conv) ? [line("·", info.conv)] : []);
     var data = (info.details || []).filter(str0).map(function (d) { return line("·", d); });
@@ -406,7 +406,7 @@
       if (kind === "load") m.appendChild(el("div", { class: "spin" }));
       if (kind === "err") m.appendChild(el("b", null, "Could not load"));
       m.appendChild(el("span", null, T.redact(text)));
-      if (hint) m.appendChild(el("div", { class: "hint" }, hint));
+      if (hint) m.appendChild(el("div", { class: "hint" }, typeof hint === "string" ? T.signs(hint) : hint));
       body.appendChild(m);
     }
     function srcName() {

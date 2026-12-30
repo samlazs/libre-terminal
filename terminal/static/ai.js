@@ -417,6 +417,7 @@
     turns: {},                 // desk key -> {id, ctl, key, wsId, msg, body, started, done}
     queue: [],                 // desk keys waiting for a free turn slot
     unread: {},                // workspace id -> true when a turn finished while another desk was in view
+    unsent: {},                // desk key -> what is typed and not sent: closing the drawer or another desk does not lose it
     drafts: {},                // draft key -> true: desks with no server workspace yet
     _draftKey: null,           // the draft in view, when no workspace is
     ctxMode: "none",           // "none" | "screen" | "cards"
@@ -495,7 +496,7 @@
     var hit = A.list.filter(function (w) { return w.id === key; })[0];
     return String((ws && ws.title) || (hit && hit.title) || "Untitled desk");
   }
-  function draftHasContent(k) { return !!(A.chats[k] && A.chats[k].length) || !!A.turns[k]; }
+  function draftHasContent(k) { return !!(A.chats[k] && A.chats[k].length) || !!A.turns[k] || !!A.unsent[k]; }
   /** Desks for the Open section: drafts in view or with content first, then non-settled workspaces by last update. */
   function openDesks() {
     var cur = activeKey();
@@ -645,7 +646,7 @@
   function deleteDesk(key) {
     if (!key || isBusy(key)) return Promise.resolve(false);
     function drop() {
-      delete A.chats[key]; delete A.wsCache[key]; delete A.unread[key]; delete A.drafts[key];
+      delete A.chats[key]; delete A.wsCache[key]; delete A.unread[key]; delete A.drafts[key]; delete A.unsent[key];
       A.list = A.list.filter(function (w) { return w.id !== key; });
       var si = A.settled.indexOf(key);
       if (si >= 0) { A.settled.splice(si, 1); saveSettled(); }
@@ -929,6 +930,7 @@
     A.turns[wsId] = entry;
     entry.key = wsId; entry.wsId = wsId;
     delete A.drafts[old];
+    if (A.unsent[old]) { A.unsent[wsId] = A.unsent[old]; delete A.unsent[old]; }
     var qi = A.queue.indexOf(old);
     if (qi >= 0) A.queue[qi] = wsId;
     if (!A.list.some(function (w) { return w.id === wsId; })) A.list.unshift({ id: wsId, title: "", updated: new Date().toISOString(), items: 0 });
@@ -1196,7 +1198,8 @@
       input.style.height = "auto";
       input.style.height = Math.max(56, Math.min(180, input.scrollHeight + 2)) + "px";
     }
-    function doSend() { if (send(input.value, withCtx)) { input.value = ""; input.style.height = ""; } }
+    function keep() { var k = activeKey(); if (k && input.value) A.unsent[k] = input.value; else if (k) delete A.unsent[k]; }
+    function doSend() { if (send(input.value, withCtx)) { input.value = ""; input.style.height = ""; keep(); } }
     var hooks = {
       onRetry: function (m) {
         var msgs = msgsFor(activeKey()), i = msgs.indexOf(m);
@@ -1205,7 +1208,7 @@
     };
     sendBtn.addEventListener("click", doSend);
     cancelBtn.addEventListener("click", function () { cancelTurn(); });
-    input.addEventListener("input", grow);
+    input.addEventListener("input", function () { grow(); keep(); });
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); }
     });
@@ -1235,6 +1238,10 @@
         paintConn();
         var key = activeKey(), stick = key !== paintedKey || seenSeq !== stickSeq || nearBottom(), keepTop = log.scrollTop;
         log.textContent = "";
+        if (key && key !== paintedKey) {                  // another desk, or a drawer opened again: what was typed there
+          if (!paintedKey && input.value) keep();         // typed before there was a desk
+          if (input.value !== (A.unsent[key] || "")) { input.value = A.unsent[key] || ""; grow(); }
+        }
         var msgs = msgsFor(key);
         if (!msgs.length) log.appendChild(el("div", { class: "ai-empty" }, starterPanel(opts && opts.landing
           ? "Each desk is its own research thread: briefs, charts, tables and live terminal cards land on its canvas. Answers cite the terminal's own data; untraced figures are flagged."
@@ -2519,7 +2526,7 @@
         cancelAll(); closeWorkspace(); closeDrawer();
         A.ws = null; A.wsId = null; A._draftKey = null; A.list = []; A.wsCache = {};
         Object.keys(lastTimers).forEach(dropLast);
-        A.chats = {}; A.turns = {}; A.queue = []; A.unread = {}; A.drafts = {};
+        A.chats = {}; A.turns = {}; A.queue = []; A.unread = {}; A.drafts = {}; A.unsent = {};
         A.settled = []; saveSettled(); A.status = null;
         A.ctxMode = "none"; A.ctxCards = []; A.ctxDash = null; A.ctxTab = null;
         setPicking(false); clearCardClasses(); paintLiveDot();

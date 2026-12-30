@@ -18,7 +18,6 @@
 [data-style] #topbar, [data-style] .ai-ws-bar { min-height: var(--bar-h); padding-block: 6px; background: var(--rail); }
 [data-style] .dash-title { font-size: var(--t-page); letter-spacing: -.3px; }
 .style-switch { display: flex; gap: 2px; }
-:root:not([data-style]) .style-switch { display: none; }
 [data-style] .crumb { color: var(--text-2); }
 [data-style] input::placeholder, [data-style] textarea::placeholder { color: var(--muted); opacity: 1; }
 [data-style] .banner { background: var(--note-warn); color: var(--note-warn-ink); border-color: var(--divider); }
@@ -62,8 +61,6 @@
 [data-style] .tv polyline[stroke="#0ca30c"] { stroke: var(--up); }
 [data-style] .tv polyline[stroke="#e66767"] { stroke: var(--down); }
 [data-style] .tv polyline[stroke="#c3c2b7"] { stroke: var(--text-2); }
-/* Plotly backs the pointer's hairlines with a 3 px white line when the ground is clear: only the dotted line stays */
-[data-style] .js-plotly-plot .spikeline[stroke-width="3"] { stroke: transparent; }
 [data-style] :is(.src-pop .opt.dim, .news-co.none, .chat-compose.off, .tv tr.comp-excl td) { opacity: 1; color: var(--empty); }
 [data-style] .tag { background: var(--surface-3); color: var(--text-2); }
 [data-style] .modal { border-radius: var(--r-sheet); box-shadow: var(--sheet); background: var(--surface-1); }

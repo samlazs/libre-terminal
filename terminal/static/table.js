@@ -964,14 +964,14 @@
           c.field === "amendment_id" ? ["amendment_id", v] : c.field === "title" && row.package_id ? ["package_id", row.package_id] : null;
         if (opens) {
           var words = c.field === "title" || c.field === "name" ? String(v) : T.idLabel(opens[0], opens[1]);
-          td.className = cls + " click"; td.textContent = words.length > 160 ? words.slice(0, 160) + "…" : words; td.title = words;
+          td.className = cls + " click"; td.tabIndex = -1; td.textContent = words.length > 160 ? words.slice(0, 160) + "…" : words; td.title = words;
           td.addEventListener("click", function () { if (opts.onAction) opts.onAction(opens[0], opens[1], row); });
           return td;
         }
       }
       if ((wid === "economy_fred_search_fred_obb" && c.field === "series_id") ||
           (wid === "economy_survey_bls_search_bls_obb" && c.field === "symbol")) {
-        td.className = cls + " click"; td.textContent = v + " · Chart ↗";
+        td.className = cls + " click"; td.tabIndex = -1; td.textContent = v + " · Chart";
         td.addEventListener("click", function () { opts.onAction("chart_series", v, row); });
         return td;
       }
@@ -1040,8 +1040,8 @@
         var act = def.renderFn === "cellOnClick" && def.renderFnParams;
         if (act && act.groupBy && act.groupBy.valueField && !c.perRow && (row[act.groupBy.valueField] == null || row[act.groupBy.valueField] === "")) act = null;      // nothing to open: plain text
         if (act) {
-          cls += " click";
-          td.textContent = url ? "Open ↗" : said || s;
+          cls += " click"; td.tabIndex = -1;
+          td.textContent = url ? (opts.opensHere && opts.opensHere(act.groupByParamName || (act.groupBy && act.groupBy.paramName)) ? "Open" : "Open ↗") : said || s;      // the arrow only where the terminal is left
           td.title = said ? "Filed as " + s : s;
           var p = act.groupByParamName || (act.groupBy && act.groupBy.paramName);
           var vf = act.groupBy && act.groupBy.valueField;
@@ -1166,7 +1166,27 @@
       }
       tbody.appendChild(frag);
       rendered = end;
+      if (!tbody.querySelector('td.click[tabindex="0"]')) enter(tbody.querySelector("td.click"));
     }
+    /** Names that open something, by keyboard: Tab comes to one of them, the arrows go to the others, Enter opens. One stop a table, so a
+     *  list of 500 names does not stand between two cards. */
+    function enter(td) {
+      if (!td) return;
+      tbody.querySelectorAll('td.click[tabindex="0"]').forEach(function (x) { x.tabIndex = -1; });
+      td.tabIndex = 0;
+    }
+    tbody.addEventListener("focusin", function (e) { if (e.target.matches("td.click")) enter(e.target); });
+    tbody.addEventListener("keydown", function (e) {
+      var td = e.target;
+      if (!td.matches("td.click") || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); td.click(); return; }
+      var to = null, tr = td.parentNode, step = { ArrowDown: "nextElementSibling", ArrowUp: "previousElementSibling" }[e.key], side = { ArrowRight: "nextElementSibling", ArrowLeft: "previousElementSibling" }[e.key];
+      if (side) for (to = td[side]; to && !to.matches("td.click");) to = to[side];
+      else if (step) for (tr = tr[step]; tr && !to; tr = tr[step]) to = tr.cells[td.cellIndex] && tr.cells[td.cellIndex].matches("td.click") ? tr.cells[td.cellIndex] : tr.querySelector("td.click");
+      else return;
+      e.preventDefault();
+      if (to) to.focus();                                    // the browser brings it into view, and the next rows come with the scroll
+    });
 
     function render() {
       compute();
@@ -1362,15 +1382,30 @@
       if (!node.data || !node.clientWidth || !node.clientHeight || drawnAt.get(node) === sizeOf(node)) return;
       n++;
       drawnAt.set(node, sizeOf(node));
+      spareTicks(node.layout, node);
       Promise.resolve().then(function () { return window.Plotly.Plots.resize(node); }).catch(function () { drawnAt.delete(node); });      // hidden or gone in between
     });
     if (late.size) requestAnimationFrame(fitCharts);
+  }
+  /** Named ticks (3M, 2Y, 10Y) that would run into each other: the ones that matter less give way. layout.meta.ticks: {vals, text, first: names by weight}. */
+  function spareTicks(layout, node) {
+    var all = layout && layout.meta && layout.meta.ticks, ax = layout && layout.xaxis, m = (layout && layout.margin) || {};
+    if (!all || !ax || !ax.range) return;
+    var room = node.clientWidth - (m.l == null ? 80 : m.l) - (m.r == null ? 80 : m.r), taken = [];
+    if (room <= 0) return;
+    all.first.forEach(function (name) {
+      var at = (Math.log10(all.vals[all.text.indexOf(name)]) - ax.range[0]) / (ax.range[1] - ax.range[0]) * room;
+      if (taken.every(function (t) { return Math.abs(t.at - at) >= 30; })) taken.push({ at: at, name: name });
+    });
+    ax.ticktext = all.text.filter(function (name) { return taken.some(function (t) { return t.name === name; }); });
+    ax.tickvals = ax.ticktext.map(function (name) { return all.vals[all.text.indexOf(name)]; });
   }
   T.followBox = function (node) { drawnAt.set(node, sizeOf(node)); boxes.observe(node); };
 
   T.plot = function (node, data, layout) {
     if (!window.Plotly) { node.textContent = "Chart library failed to load."; return; }
     T.followBox(node);
+    spareTicks(layout, node);
     return window.Plotly.react(node, data, layout, { displaylogo: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] });
   };
 

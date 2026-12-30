@@ -44,6 +44,8 @@ window.T = window.T || {};
     open: "M7 3.5H4.5A1.25 1.25 0 0 0 3.25 4.75v6.75a1.25 1.25 0 0 0 1.25 1.25h6.75a1.25 1.25 0 0 0 1.25-1.25V9M9.75 3H13v3.25M12.9 3.1L7.75 8.25",
     undo: "M6 3.25l-3 3 3 3M3.25 6.25H9.5a3.25 3.25 0 0 1 0 6.5h-3",
     redo: "M10 3.25l3 3-3 3M12.75 6.25H6.5a3.25 3.25 0 0 0 0 6.5h3",
+    warn: "M8 2.9L13.6 12.6H2.4zM8 6.5v3M8 11v.02",
+    info: "M13.5 8a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0zM8 7.4v3.4M8 5.2v.02",
     trash: "M3 4.5h10M6.25 4.5V3h3.5v1.5M4.3 4.5l.55 8.5h6.3l.55-8.5M6.9 7v3.5M9.1 7v3.5"
   };
   /** An icon by name. It says nothing by itself: the button around it carries the name. */
@@ -55,6 +57,18 @@ window.T = window.T || {};
     return s;
   };
   T.icon.names = Object.keys(ICONS);
+  var SIGNS = { "⚠": ["warn", "Warning"], "ⓘ": ["info", "Note"], "↻": ["reload", "Reload"] };
+  /** A text for the page with its signs (a warning, a note, the reload button it speaks of) drawn like every other icon. Copied, it is the same text. */
+  T.signs = function (text) {
+    return String(text).split(/([⚠ⓘ↻])/).filter(Boolean).map(function (part) {
+      var s = SIGNS[part], node;
+      if (!s) return document.createTextNode(part);
+      node = document.createElement("span");
+      node.className = "sign"; node.setAttribute("role", "img"); node.setAttribute("aria-label", s[1]);
+      node.append(T.icon(s[0]), Object.assign(document.createElement("span"), { textContent: part }));
+      return node;
+    });
+  };
   /** Put an icon in front of a control's words, or change the one it has. Without words the control is square and its title is its name. */
   T.setIcon = function (node, name) {
     var old = node.querySelector(":scope > .ic");

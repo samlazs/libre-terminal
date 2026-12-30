@@ -979,7 +979,7 @@
         nav.scrollLeft += e.deltaY; e.preventDefault();
       }, { passive: false });
       nav.addEventListener("scroll", function () { tabArrows(nav); });
-      window.addEventListener("resize", function () { tabArrows(nav); });
+      new ResizeObserver(function () { tabArrows(nav); }).observe(nav);       // the window, the sidebar or a drawer: whatever changes its room
     }
     var active = nav.querySelector(".tab.active");
     if (active && active.scrollIntoView) active.scrollIntoView({ block: "nearest", inline: "nearest" });

@@ -145,8 +145,40 @@ CASES = r"""
     t.lists.editWatchlist("alpha"); await wait(20); sweep(t, "Watchlists"); t.press("Close", t.dialog());
     t.$("#tabs .tab.active").dispatchEvent(new t.frame.contentWindow.MouseEvent("dblclick", {bubbles: true})); await wait(20); sweep(t, "Rename");
   });
+  const key = (t, node, name, more) => node.dispatchEvent(new t.frame.contentWindow.KeyboardEvent("keydown", {key: name, bubbles: true, cancelable: true, ...more}));
+  await scenario("names in a table by keyboard", async () => {
+    const t = await page(); pages.push(t); const host = t.doc.createElement("div"), opened = [];
+    t.doc.body.append(host);
+    const click = {renderFn: "cellOnClick", renderFnParams: {groupBy: {paramName: "symbol", valueField: "s"}}}, web = {renderFn: "cellOnClick", renderFnParams: {groupBy: {paramName: "url", valueField: "u"}}};
+    t.table(host, {data: [1, 2, 3].map(n => ({s: "S" + n, name: "Name " + n, u: "https://example.com/" + n, last: n})), colDefs: [{field: "s", ...click}, {field: "name"}, {field: "u", ...web}, {field: "last", cellDataType: "number"}],
+      onAction: (p, v) => { opened.push(v); return true; }, opensHere: p => p === "url"});
+    const stops = () => t.all('td[tabindex="0"]', host).map(x => x.textContent).join(), at = () => t.doc.activeElement.textContent;
+    assert(stops() === "S1" && t.all("td.click", host).length === 6, "one stop a table: " + stops());
+    t.$('td[tabindex="0"]', host).focus(); key(t, t.doc.activeElement, "ArrowDown"); assert(at() === "S2" && stops() === "S2", "down: " + at() + " " + stops());
+    key(t, t.doc.activeElement, "Enter"); assert(opened.join() === "S2", "Enter opens: " + opened);
+    key(t, t.doc.activeElement, "ArrowRight"); assert(at() === "Open", "right, and no arrow on what opens here: " + at());
+    key(t, t.doc.activeElement, " "); assert(opened[1] === "https://example.com/2", "so does the space bar: " + opened); host.remove();
+  });
+  await scenario("the dialog keeps the focus, going back too", async () => {
+    const t = await page(); pages.push(t); t.$("#btn-add").click(); await wait(20);
+    const box = t.dialog(), first = t.all("button, input", box)[0];
+    assert(box.contains(t.doc.activeElement), "starts inside"); first.focus(); key(t, first, "Tab", {shiftKey: true});
+    assert(box.contains(t.doc.activeElement) && t.doc.activeElement !== first, "back from the first goes to the last"); key(t, t.doc.activeElement, "Tab");
+    assert(t.doc.activeElement === first, "and on to the first again");
+  });
+  await scenario("what is typed to the AI stays with its desk", async () => {
+    const t = await page(); pages.push(t); const field = () => t.$("#ai-drawer .ai-input");
+    t.$("#btn-ai").click(); await until(() => field() && field().offsetHeight, "the drawer"); await wait(200);
+    field().value = "half a question"; field().dispatchEvent(new t.frame.contentWindow.Event("input", {bubbles: true}));
+    t.$("#btn-ai").click(); await wait(50); t.$("#btn-ai").click(); await wait(250);
+    assert(field().value === "half a question", "still there after closing: " + field().value);
+  });
+  await scenario("a sign in a sentence is drawn, and copied as it was", async () => {
+    const t = await page(); pages.push(t); const p = t.doc.createElement("p"); p.append(...t.signs("⚠ Refresh failed, or press ↻.")); t.doc.body.append(p);
+    assert(p.textContent === "⚠ Refresh failed, or press ↻." && t.all("svg", p).length === 2 && t.all('[role="img"]', p).map(x => x.getAttribute("aria-label")).join() === "Warning,Reload", p.innerHTML); p.remove();
+  });
 """
 report = run(CASES)
-check(report == "passed 2", "the running page in both looks: " + report[:900])
+check(report == "passed 6", "the running page in both looks: " + report[:900])
 print("CASE browser")
 done("test_controls")

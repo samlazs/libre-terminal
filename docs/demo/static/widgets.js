@@ -1157,6 +1157,7 @@
         spec: T.colSpec ? T.colSpec(def.widgetId) : null, itemCols: item.cols, cols: ctx.colsel ? ctx.colsel(item) : null,
         curated: ctx.backend.id === "x", calendar: /calendar|upcoming/i.test(def.widgetId || ""),
         sourceCard: item, onAction: function (param, value, row) { return ctx.broadcast(item, param, value, row); },
+        opensHere: function (param) { return !!(T.S.cur && (T.S.cur.groups || []).some(function (g) { return g.paramName === param; })); },
         onCount: function (t, m) {
           var conv = balanceNote || (lastJson && typeof lastJson.convention === "string" ? lastJson.convention : "");
           // a board that came back mostly empty says so (review C4), rather than a table of dashes

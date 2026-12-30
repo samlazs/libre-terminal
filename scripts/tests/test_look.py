@@ -121,7 +121,7 @@ check(base.startswith(":root {") and all(re.fullmatch(r"(?:--[\w-]+: [^;{}]+|col
 check(":root {" not in (STATIC / "app.css").read_text(encoding="utf-8"), "one source of standard tokens")
 
 # ---- no look on = no overrides
-FREE = ("#command-stack", ".style-switch", ":root:not([data-style]) .style-switch")
+FREE = ("#command-stack", ".style-switch")
 rules = re.sub(r"/\*.*?\*/", "", overrides + sheet, flags=re.S)
 rules = re.sub(r"@media[^{]+\{", "", rules)
 for selectors in re.findall(r"([^{}]+)\{[^{}]*\}", rules):

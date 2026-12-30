@@ -249,7 +249,10 @@ def yield_curves(country="united_states,euro_area,united_kingdom,japan", compare
                      "customdata": [C.quote_time(q) for q in by_tenor.values()], "marker": {"size": 11, "color": colors[c], "symbol": "diamond-open"},
                      "hovertemplate": "%{x}y: %{y:.3f}%, %{customdata}<extra>" + name + "</extra>"})
     lay = C._layout(True, hovermode="closest")
-    lay["xaxis"].update({"type": "log", "tickvals": [1 / 12, 0.25, 0.5, 1, 2, 3, 5, 7, 10, 20, 30, 40], "ticktext": ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y", "40Y"],
+    ticks = {"1M": 1 / 12, "3M": 0.25, "6M": 0.5, "1Y": 1, "2Y": 2, "3Y": 3, "5Y": 5, "7Y": 7, "10Y": 10, "20Y": 20, "30Y": 30, "40Y": 40}
+    # on a narrow card the page leaves out names that would run together, the last of this list first
+    lay["meta"] = {"ticks": {"vals": list(ticks.values()), "text": list(ticks), "first": ["10Y", "2Y", "30Y", "5Y", "3M", "1Y", "1M", "20Y", "3Y", "6M", "7Y", "40Y"]}}
+    lay["xaxis"].update({"type": "log", "tickvals": list(ticks.values()), "ticktext": list(ticks),
                          "title": {"text": "Maturity", "font": {"size": 10}}})
     xs = [x for t in data for x in t["x"] if x and x > 0]
     if xs:     # a little room at both ends: autorange ended on 30 and the 30Y label was dropped at the edge (review F3)

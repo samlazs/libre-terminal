@@ -48,7 +48,7 @@
     > button:disabled { color: var(--empty); border-color: transparent; }
   }
   .ptabs { flex-wrap: wrap; }
-  .style-switch { display: flex; width: auto; > button { flex: 1; } }
+  .style-switch { display: flex; width: auto; > button { flex: 1 1 auto; padding: 0 6px; } }
 
   /* ----- fields ----- */
   :where(input:not([type=checkbox], [type=radio], [type=range], [type=file]), select, textarea, .dd-btn) {
