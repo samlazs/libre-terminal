@@ -351,10 +351,15 @@ with patch.object(C, "_ohlc", side_effect=chart_rows), patch.object(C, "_today",
     check(comparison["bounds"]["OLD"]["count"] == 0 and comparison["data"][-1]["mode"] == "markers", "no stale fallback")
 
 
-# Same fiscal quarter under two tags, only the second covers the full year (GOOGL FY19).
-with patch.object(C, "api", side_effect=[[fiscal[1]], fiscal[:3] + [dict(fiscal[3], value=57.006e9)]]):
+# Both tags report the year, only the second covers all three quarters.
+complete = fiscal[:3] + [dict(fiscal[3], value=57.006e9)]
+with patch.object(C, "api", side_effect=[fiscal[:2], complete]):
     q = filings._fetch_sec_fact_series(["NVDA"], ["A", "B"], False)["NVDA"]["quarter"]
     check(q[-1] == ["2026-01-25", 68.127e9], "use a complete tag even when an earlier tag also covers Q1")
+for mismatch in (dict(value=216e9), dict(basis="other"), dict(period_beginning="2025-01-26")):
+    with patch.object(C, "api", side_effect=[[dict(fiscal[0], **mismatch), fiscal[1]], complete]):
+        q = filings._fetch_sec_fact_series(["NVDA"], ["A", "B"], False)["NVDA"]["quarter"]
+        check(len(q) == 3, f"no Q4 from a conflicting annual fact: {mismatch}")
 
 dual = dict(raw, rev=[dict(period="0q", currency="GBP", mean=8847e6)],
             inc=[dict(period_ending="2024-07-28", currency="GBP", total_revenue=8900e6)])
