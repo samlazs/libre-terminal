@@ -932,10 +932,16 @@ try:
         launcher.updater.sync_dependencies = lambda *_a, **_kw: 1
         check(launcher._maybe_update_on_start(types.SimpleNamespace(no_update=True)) == 1,
               "pending sync returns 1 when sync retry fails")
-        launcher.updater.sync_dependencies = lambda *_a, **_kw: 0
+        synced = [0]
+        launcher.updater.sync_dependencies = lambda *_a, **_kw: synced.__setitem__(0, synced[0] + 1) or 0
         launcher.updater.clear_sync_pending = lambda *_a: cleared.__setitem__(0, cleared[0] + 1)
-        check(launcher._maybe_update_on_start(types.SimpleNamespace(no_update=True)) is None and cleared[0] == 1,
-              "pending sync clears marker when interactive sync retry succeeds")
+        started = launcher._maybe_update_on_start(types.SimpleNamespace(no_update=True))
+        if launcher.WIN:
+            check(started is None and synced[0] == 1 and cleared[0] == 1,
+                  "pending sync clears marker when interactive sync retry succeeds")
+        else:                                          # the retry at startup is for Windows: elsewhere the start names install.sh
+            check(started == 1 and synced[0] == 0 and cleared[0] == 0,
+                  "off Windows a pending sync is left to install.sh: nothing synced, marker kept")
     finally:
         launcher.updater.read_sync_pending = orig_read_sp
         launcher.updater.sync_dependencies = orig_sync_dep

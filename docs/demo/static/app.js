@@ -33,8 +33,9 @@
           el("button", { class: "btn " + (danger ? "danger" : "primary"), type: "button", onclick: function () { finish(getValue()); } }, okLabel)
         ])
       ]);
-      m = T.modal(box, function () { if (!done) { done = true; resolve(null); } });
+      m = T.modal(box, function () { if (!done) { done = true; resolve(null); } }, typeof title === "string" ? title : "");
       if (body && body.tagName === "INPUT") {
+        if (typeof title === "string" && !body.hasAttribute("aria-label")) body.setAttribute("aria-label", title);
         body.addEventListener("keydown", function (e) { if (e.key === "Enter") finish(getValue()); });
         body.focus(); body.select();
       }
@@ -1776,6 +1777,12 @@
   function groupsOf(item) {
     return S.cur ? S.cur.groups.filter(function (g) { return (item.groups || []).indexOf(g.name) >= 0; }) : [];
   }
+  /** The widget IDs of the cards a group drives, on every tab of the dashboard. */
+  function drivenBy(g) {
+    var out = [];
+    ((S.cur && S.cur.tabs) || []).forEach(function (t) { (t.items || []).forEach(function (it) { if ((it.groups || []).indexOf(g.name) >= 0) out.push(it.widgetId); }); });
+    return out;
+  }
   function syncDependentGroups(g, skip) {
     if (!S.cur || g.value == null || g.value === "") return;
     S.cur.groups.forEach(function (o) {
@@ -1913,10 +1920,12 @@
         control = T.dropdown({ value: g.value, options: g.options, multi: !!g.multi, allowFree: true, width: 280, placeholder: "choose…", onChange: function (v) { setGroup(g, v); } });
         control.classList.add("group-dd");
       } else {
-        var isSym = g.paramName === "symbol";
+        // a box on "symbol" may take a series ID (FRED) or an exchange's own code: no company search there
+        var kind = g.paramName === "symbol" ? T.sec.boxKind(drivenBy(g)) : "", isSym = g.paramName === "symbol", ids = !!kind;
         var written = function () { return g.value == null ? "" : Array.isArray(g.value) ? g.value.join(",") : g.startUrl ? T.idLabel(g.paramName, g.value) || g.value : g.value; };
         control = el("input", { type: "text", "data-group-param": g.paramName, value: written(), spellcheck: "false", autocomplete: "off",
-          placeholder: isSym ? "ticker or name" : "", title: isSym ? "Type a ticker or a company name (toyota, 7203.T, SHEL.L) and pick a match. Press s from anywhere to focus. Every linked widget on this dashboard follows." : "Type a value and press Enter. Every linked widget on this dashboard follows." });
+          placeholder: kind === "fred" ? "series ID or words" : ids ? "ID or code" : isSym ? "ticker or name" : "",
+          title: ids ? (kind === "fred" ? "Type a FRED series ID (DGS2), several with commas, or words (2-year treasury) and pick a match." : "Type the ID or code these cards use and press Enter.") + " Every linked widget on this dashboard follows." : isSym ? "Type a ticker or a company name (toyota, 7203.T, SHEL.L) and pick a match. Press s from anywhere to focus. Every linked widget on this dashboard follows." : "Type a value and press Enter. Every linked widget on this dashboard follows." });
         if (g.startUrl) control.style.width = Math.max(14, String(written()).length + 4) + "ch";       // a name, longer than a code
         function cancelGroupInput() {
           control.value = written();
@@ -1925,12 +1934,25 @@
         }
         // a government yield is drawn by the Compare chart only, whichever dashboard asked for it
         function takeYield(v) {
-          if (!T.sec.yieldOf(v)) return false;
+          if (ids || !T.sec.yieldOf(v)) return false;
           cancelGroupInput();
           if (T.sec.yieldOf(v).symbol !== g.value) openSecurity(v);
           return true;
         }
-        if (isSym) {
+        // words left in a series box are no series ID: say so and keep the last one
+        function notAnId(v) {
+          if (kind !== "fred" || !/[^\s,]\s+[^\s,]/.test(v)) return false;
+          cancelGroupInput();
+          T.toast('No series ID in "' + v + '". Pick one from the list, or type an ID such as DGS2.');
+          return true;
+        }
+        if (ids) {
+          T.sec.suggest(control, {
+            ids: true, search: kind === "fred" ? T.sec.searchSeries : null,
+            onPick: function (r) { control.value = r.symbol; setGroup(g, r.symbol); control.blur(); },
+            onRaw: notAnId, onCancel: cancelGroupInput
+          });
+        } else if (isSym) {
           // names are looked up as you type; Enter takes the best match
           T.sec.suggest(control, {
             yields: true,
@@ -1952,7 +1974,8 @@
           if (e.key === "Enter") control.blur();
           else if (e.key === "Escape") { cancelGroupInput(); e.stopPropagation(); }
         });
-        control.addEventListener("change", function () { var v = control.value.trim(); if (isSym && takeYield(v)) return;
+        control.addEventListener("change", function () { var v = control.value.trim(); if (isSym && takeYield(v) || notAnId(v)) return;
+          if (ids) v = v.replace(/\s*,\s*/g, ",");
           if (g.startUrl && v === String(written())) return;
           if (g.startUrl && v) { v = T.paperId(g.paramName, v); if (!v) { cancelGroupInput(); return T.toast("Not found. Write it like " + (g.paramName === "law_id" ? "119-21." : "S.Amdt. 12.")); } }
           if ((isSym ? v.toUpperCase() : v) !== (g.value || "")) setGroup(g, v); });
@@ -2807,7 +2830,7 @@
     var input = el("input", { type: "search", placeholder: "Search " + S.lib.length.toLocaleString() + " widgets: income statement, yield curve, CDS, CPI, options…", autocomplete: "off" });
     var chips = el("div", { class: "chips" }), chips2 = el("div", { class: "chips" }), list = el("div", { class: "lib-list" }), foot = el("div", { class: "modal-foot" });
     var box = el("div", { class: "modal" }, [el("div", { class: "modal-head" }, [input, chips2, chips]), list, foot]);
-    var m = T.modal(box);
+    var m = T.modal(box, null, "Add a widget");
     function chip(label, on, fn) { return el("button", { class: "chip" + (on ? " on" : ""), type: "button", onclick: fn }, label); }
     function drawChips() {
       chips2.textContent = "";
@@ -2851,7 +2874,7 @@
         row.addEventListener("click", function () { m.close(); addWidget(e); });
         list.appendChild(row);
       });
-      foot.textContent = total.toLocaleString() + " matching widgets" + (total > shown.length ? " (showing first " + shown.length + ", type to narrow)" : "") + " · Enter adds the highlighted one · Esc closes";
+      foot.textContent = total.toLocaleString() + " matching widgets" + (total > shown.length ? " (showing first " + shown.length + ", type to narrow)" : "") + (total ? " · Enter adds the highlighted one" : ": try fewer words or another source") + " · Esc closes";
     }
     function moveHl(next) {
       if (list.children[hl]) list.children[hl].classList.remove("hl");
@@ -2934,6 +2957,7 @@
   }
   T.openSecurity = openSecurity;
   T.openDashboard = openDashboard;
+  T.openLibrary = openLibrary;
   // read-only helpers for the Analyst Workspace (ai.js), which never reaches into this file's closures
   T.resolveDef = resolveDef;
   T.backendDown = backendDown;

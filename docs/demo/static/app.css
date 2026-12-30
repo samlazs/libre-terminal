@@ -138,7 +138,7 @@ button:focus-visible, .icon-btn:focus-visible, .dd-btn:focus-visible, .chip:focu
 input[type=date] { color-scheme: dark; }
 
 /* ---------- widget card ---------- */
-.w { position: absolute; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden; }
+.w { position: absolute; background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden; overflow: clip; }      /* clip: tabbing to a button never slides the card */
 .w.dragging { opacity: .85; z-index: 50; box-shadow: 0 8px 30px rgba(0,0,0,.6); transition: none; }
 .w.max { position: fixed !important; inset: 8px !important; width: auto !important; height: auto !important; z-index: 200; box-shadow: 0 0 0 100vmax rgba(0,0,0,.7); }
 .w.max .w-resize { display: none; }
@@ -184,6 +184,8 @@ body.grid-dragging iframe { pointer-events: none !important; }
 .spin { width: 18px; height: 18px; border: 2px solid var(--surface-3); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .plot { flex: 1; min-height: 0; width: 100%; }
+/* the chart's caption: under the plot, never over its latest point */
+.plot-cap { flex: none; padding: 2px 10px 6px; color: var(--text-2); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .w-body iframe { flex: 1; width: 100%; border: 0; background: var(--surface-1); }
 .w-body .frame-wait { position: absolute; inset: 0; z-index: 2; background: var(--surface-1); }
 
@@ -200,6 +202,15 @@ body.grid-dragging iframe { pointer-events: none !important; }
 .tv td.n, .tv th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .tv td.pin, .tv th.pin { position: sticky; left: 0; background: var(--surface-1); z-index: 1; box-shadow: 1px 0 0 var(--hair); }
 .tv th.pin { background: var(--surface-2); z-index: 3; }
+.tv .pin ~ .pin { left: var(--pin2, 0px); }
+.tv .pin ~ .pin ~ .pin { position: static; }
+.tv td .cw { color: var(--text-2); }
+.w.narrow .tv td .cw { display: block; font-size: 10px; line-height: 1.1; }
+.tv td.cut { position: relative; color: transparent !important; }
+.tv td.cut > * { visibility: hidden; }
+.tv tr td.cut::after { content: "‹"; position: absolute; right: 4px; color: var(--text-2); }
+.comp-pop { flex: none; padding: 3px 10px; border-top: 1px solid var(--hair); color: var(--text-2); font-size: 12px; line-height: 1.4; }
+.comp-pop:empty { display: none; }
 .tv tr:hover td { background: var(--surface-2); }
 .tv td.pos { color: var(--up); }
 .tv td.neg { color: var(--down); }
@@ -358,6 +369,20 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .menu .sep { border-top: 1px solid var(--hair); margin: 4px 0; }
 .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.65); z-index: 500; display: flex; align-items: flex-start; justify-content: center; padding-top: 7vh; }
 .modal { background: var(--surface-1); border: 1px solid var(--axis); border-radius: 8px; width: min(980px, 94vw); max-height: 82vh; display: flex; flex-direction: column; box-shadow: 0 20px 80px rgba(0,0,0,.7); }
+/* a short window (or 200% zoom): the whole dialog scrolls, so its last button can be reached */
+.modal { overflow-y: auto; }
+.modal:focus, .ai-ws:focus { outline: none; }
+.modal > * { flex-shrink: 0; }
+.modal > .lib-list, .modal > .le-rows, .modal > .help-body, .modal > .ai-settings-body { flex: 1 1 auto; min-height: 120px; }
+@media (max-height: 520px) {
+  .modal-bg { padding-top: 8px; }
+  .modal { max-height: calc(100vh - 16px); }
+  .modal > .le-rows, .modal > .help-body, .modal > .ai-settings-body { flex: none; overflow: visible; }
+}
+.ctx-box { width: min(620px, 94vw); padding: 4px 14px 14px; box-sizing: border-box; }
+.ctx-box .btn { align-self: flex-end; }
+.copy-box { width: min(620px, 94vw); }
+.copy-text { margin: 10px 14px; min-height: 90px; font: 12px/1.45 var(--mono); color: var(--text); background: var(--page); border: 1px solid var(--border); border-radius: 4px; padding: 8px; resize: vertical; white-space: pre; }
 .modal-head { padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--hair); }
 .modal-head input[type=search] { font-size: 15px; padding: 8px 10px; width: 100%; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -413,7 +438,9 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .tv tr.pinrow.pin-one td.pin { z-index: 2; }
 .tv .comp-excl-btn { background: none; border: none; padding: 0 5px 0 0; margin: 0; cursor: pointer; color: var(--accent); font-size: 10px; line-height: 1; vertical-align: 1px; }
 .tv .comp-excl-btn:hover, .tv .comp-excl-btn:focus-visible { color: var(--text); }
-.tv tr.comp-excl td { opacity: 0.45; text-decoration: line-through; text-decoration-color: var(--muted); }
+.tv tr.comp-excl td { text-decoration: line-through; text-decoration-color: var(--muted); }
+.tv tr.comp-excl td:not(.pin) { opacity: 0.45; }
+.tv tr.comp-excl td.pin { color: color-mix(in srgb, var(--text) 45%, var(--surface-1)); }      /* dimmed by its ink: a see-through pin shows the figures behind it */
 .tv tr.comp-excl .comp-excl-btn { color: var(--muted); text-decoration: none; }
 .tv tr.wl-empty td { color: var(--muted); font-style: italic; text-align: center; padding: 10px 6px; }
 .md.snap { padding-top: 4px; }
@@ -444,7 +471,7 @@ button.own-t { cursor: pointer; } button.own-t:hover, button.own-t:focus-visible
 .le-bar .dd-btn.le-dd { max-width: 260px; font-weight: 600; color: var(--text); padding-top: 4px; padding-bottom: 4px; }
 .le-bar .le-new { width: 220px; font-size: 13px; padding: 4px 7px; }
 .le-add { width: 100%; font-size: 14px; padding: 7px 9px !important; }
-.le-rows { overflow-y: auto; flex: 1; min-height: 120px; padding: 4px 8px; }
+.le-rows { overflow-y: auto; padding: 4px 8px; }
 .le-row { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-bottom: 1px solid var(--hair); }
 .le-row:hover { background: var(--surface-2); }
 .le-sym { font-weight: 600; min-width: 90px; color: var(--text); }
@@ -566,7 +593,8 @@ button.own-t { cursor: pointer; } button.own-t:hover, button.own-t:focus-visible
 /* narrow / slim boards: compact padding and thinner sparklines so 1440 px grids fit without sideways scroll */
 .w.slim .tv th, .w.slim .tv td { padding-left: 7px; padding-right: 7px; }
 .w.slim .tv td.spark svg { width: 64px; }
-.w.narrow .w-title { flex-shrink: 0; max-width: 72%; }
+.w.narrow .w-title { flex-shrink: 1; min-width: 56px; max-width: 72%; }      /* the title gives way; Reload and "⋯" never do (fitTools) */
+.w.narrow .w-head { overflow: hidden; overflow: clip; }
 .w.narrow .tv td.pin, .w.narrow .tv th.pin { max-width: 120px; }
 .w.narrow .w-src .k { display: none; }
 .w.narrow .tv td.spark svg { width: 56px; }

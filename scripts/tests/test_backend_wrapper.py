@@ -1937,12 +1937,14 @@ if _oa is not None:
         _oa.process_parameter = _saved_pp
 
 # ---- Windows ProactorEventLoop transient AcceptEx error (WinError 64): never close listening socket
-win64 = OSError(22, "The specified network name is no longer available", None, 64)
-win10057 = OSError(22, "Socket is not connected", None, 10057)
-win_other = OSError(22, "Other", None, 10038)
-check(rb._transient_accept_error(win64) and rb._transient_accept_error(win10057) and rb._transient_accept_error(ConnectionResetError()) and not rb._transient_accept_error(win_other),
-      "transient AcceptEx errors classified cleanly")
-if sys.platform == "win32":
+if sys.platform != "win32":                       # no AcceptEx and no OSError.winerror there: the guard has nothing to do
+    check(rb.guard_proactor_accept() is False, "the accept guard leaves other systems' event loops alone")
+else:
+    win64 = OSError(22, "The specified network name is no longer available", None, 64)
+    win10057 = OSError(22, "Socket is not connected", None, 10057)
+    win_other = OSError(22, "Other", None, 10038)
+    check(rb._transient_accept_error(win64) and rb._transient_accept_error(win10057) and rb._transient_accept_error(ConnectionResetError()) and not rb._transient_accept_error(win_other),
+          "transient AcceptEx errors classified cleanly")
     import asyncio.proactor_events as _pe
     check(rb.guard_proactor_accept() is True and getattr(_pe.BaseProactorEventLoop._start_serving, "_lt_proactor_guarded", False),
           "proactor accept guard installed on Windows")

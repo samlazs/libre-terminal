@@ -293,6 +293,24 @@ def windows_release_files(root: Path = ROOT) -> list[Path]:
     ]
 
 
+def _checked_windows_inputs(root):
+    """Only regular files from this commit. Keep edits visible in BUILD-INFO for local builds."""
+    rels = windows_release_files(root)
+    tree = subprocess.run(["git", "ls-tree", "-rz", "HEAD"], cwd=root, capture_output=True, timeout=60)
+    if tree.returncode:
+        raise ValueError("Build the Windows release from a Git checkout with a commit.")
+    tracked = {entry.split(b"\t", 1)[1].decode("utf-8", "surrogateescape") for entry in tree.stdout.split(b"\0")
+               if entry.startswith(b"100")}
+    for rel in rels:
+        for part in (rel, *rel.parents):
+            path = root / part
+            if path.is_symlink() or path.is_junction():
+                raise ValueError(f"Refusing release link: {part}")
+        if rel.as_posix() not in tracked:
+            raise ValueError(f"Refusing untracked or non-regular release input: {rel}")
+    return rels
+
+
 def _windows_readme_bytes() -> bytes:
     return WINDOWS_README_TEXT.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
 
@@ -301,7 +319,7 @@ def create_release_zip(root: Path = ROOT, dst: Path | None = None) -> dict:
     """Package a clean, Windows-focused distribution zip wrapped in Libre-Terminal/."""
     dst = dst or (local_paths.LOCAL / "releases" / RELEASE_ZIP_NAME)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    rels = windows_release_files(root)
+    rels = _checked_windows_inputs(root)
     tmp = dst.with_name(f"{dst.name}.{os.getpid()}.tmp")
     readme_bytes = _windows_readme_bytes()
     info = build_info(root, rels)
@@ -327,7 +345,7 @@ def stage_windows_release(root: Path, dest: Path) -> dict:
     BUILD-INFO.json into dest, which must not exist yet: scripts/installer/build_installer.ps1 packs that folder."""
     if dest.exists():
         raise FileExistsError(f"{dest} already exists")
-    rels = windows_release_files(root)
+    rels = _checked_windows_inputs(root)
     info = build_info(root, rels)
     dest.mkdir(parents=True)
     (dest / "READ-ME-FIRST.txt").write_bytes(_windows_readme_bytes())
@@ -674,13 +692,17 @@ def main(argv=None) -> int:
     if a.cmd == "stage-windows":
         try:
             res = stage_windows_release(ROOT, Path(a.dest))
-        except FileExistsError as e:
+        except (FileExistsError, ValueError) as e:
             print(f"Cannot stage: {e}")
             return 1
         print(f"Staged {res['files']} files in {res['path']}")
         return 0
     if a.cmd == "release-zip":
-        res = create_release_zip(ROOT, Path(a.output) if a.output else None)
+        try:
+            res = create_release_zip(ROOT, Path(a.output) if a.output else None)
+        except ValueError as e:
+            print(f"Cannot package: {e}")
+            return 1
         print(f"Release zip created: {res['path']} ({res['files']} files, {res['bytes']:,} bytes, sha256={res['sha256']})")
         b = res["build"]
         print(f"  built from version {b['version']}, commit {b['commit'][:12]}"
