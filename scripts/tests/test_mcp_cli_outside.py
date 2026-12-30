@@ -373,10 +373,12 @@ httpd.shutdown()
 
 # The views themselves cannot read the saved state: nothing they are made of names those files.
 personal = re.compile(r"\b(STATE_FILE|STATE_DIR|KEYS_FILE|AI_DIR|CHAT_DIR)\b|state\.json|/api/state")
-allowed = {"server.py", "keys_api.py", "local_paths.py", "redact.py", "chart_drawings.py"}
+allowed = {"server.py", "keys_api.py", "local_paths.py", "redact.py", "chart_drawings.py", "state_store.py"}       # state_store: the page server's own
 readers = [p.relative_to(ROOT / "terminal").as_posix() for p in (ROOT / "terminal").rglob("*.py")
            if personal.search(p.read_text(encoding="utf-8")) and p.name not in allowed and p.relative_to(ROOT / "terminal").parts[0] not in ("ai", "chat")]
 check(not readers, f"no view reads personal files ({readers})")
+users = [p.name for p in (ROOT / "terminal").rglob("*.py") if re.search(r"(?m)^\s*(?:import|from) state_store\b", p.read_text(encoding="utf-8"))]
+check(users == ["server.py"], f"and only the page server uses the module that keeps the saved work ({users})")
 check(local_paths.LOCAL == TMP_LOCAL.resolve(), "all of it in a temporary local folder")
 os.environ.pop("TERMINAL_UI_PORT", None)
 ui.close(), co.close()

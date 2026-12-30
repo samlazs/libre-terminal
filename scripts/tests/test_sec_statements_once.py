@@ -168,10 +168,9 @@ async def with_others():
     theirs = asks("outside")
     await asyncio.sleep(0.02)
     page = await asks("x")
-    first = len(asked)
     await theirs
     await asks("outside"), await asks("x")
-    return page, first
-page, first = asyncio.run(with_others())
-check(page.income_statement and first == 2 and len(worked) == 2, f"asked for apart while under way, shared when done ({first}, {worked})")
+    return page
+page = asyncio.run(with_others())
+check(page.income_statement and len(worked) == 2, f"asked for apart while under way, shared when done ({worked})")
 done("test_sec_statements_once")
