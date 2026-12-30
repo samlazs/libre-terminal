@@ -61,7 +61,7 @@ def who_answers(name: str, port: int, timeout: float = 1.0) -> bool | None:
         r = c.getresponse()
         return r.status == 200 and json.loads(r.read(500)).get("service") == name
     except OSError:
-        return None
+        return None  # lt-allow: nobody there, or one that is too busy to say: the caller is told exactly that
     except (http.client.HTTPException, ValueError, AttributeError):
         return False
     finally:
