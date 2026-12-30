@@ -81,6 +81,7 @@ if __name__ == "__main__":
 
 import local_paths
 import public_data
+import sec_pace
 from composite.core import contract
 from redact import redact, redact_obj
 from version import VERSION
@@ -1776,6 +1777,7 @@ def serve_stdio(port: int | None = None, *, stdin=None, stdout=None) -> int:
     srv = _Server(Session(int(port) if port else None), write, running=1 if turn_token() else MAX_RUNNING)
     _log(f"serving over stdio for the UI on http://127.0.0.1:{int(port or default_ui_port())}")
     socket.create_connection = _tracked_connect           # urllib and httpx both open their connections with it
+    own, sec_pace.OURS = sec_pace.OURS, sec_pace.Borrowed(lambda: int(port or default_ui_port()), stop_if_cancelled)
     try:
         for line in _lines(stdin):
             if line is None:
@@ -1788,7 +1790,7 @@ def serve_stdio(port: int | None = None, *, stdin=None, stdout=None) -> int:
         srv.gone = True
     finally:
         srv.finish(peer_gone)
-        socket.create_connection = _connect
+        socket.create_connection, sec_pace.OURS = _connect, own
         if isinstance(sys.stderr, _CleanLog):
             sys.stderr = sys.stderr.under
     return 0

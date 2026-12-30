@@ -45,7 +45,7 @@ def up(url):
 # ================================================================ 1. real processes: page server, data service, three apps
 ui, v5 = free_ports(2)
 ENV = {**__import__("os").environ, "TERMINAL_V5_PORT": str(v5), "TERMINAL_LOCAL_DIR": str(TMP_LOCAL)}
-PAGE = ("import sys; sys.path.insert(0, 'terminal'); import composite; composite.warm = lambda *a: None; import server; "
+PAGE = ("import sys; sys.path.insert(0, 'terminal'); import composite; composite.warm = lambda *a, **k: None; import server; "
         f"sys.argv = ['server.py', '--port', '{ui}']; server.main()")
 quiet = dict(cwd=ROOT, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 service = subprocess.Popen([sys.executable, str(ROOT / "scripts/tests/_slow_service.py"), str(v5), str(SLOW_S)], **quiet)

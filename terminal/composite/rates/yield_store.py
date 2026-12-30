@@ -146,7 +146,7 @@ class YieldStore:
                     self._memory[path] = entry
             return entry.serve()
 
-        # Share the core negative cache, including Retry-After, across manual clicks.
+        # Share the core negative cache: a rate limit and a disk that takes nothing hold for manual clicks too.
         failure_key = ("yield", path)
         try:
             _neg_check(failure_key)
@@ -191,7 +191,7 @@ class YieldStore:
         series = YieldSeries(key, tuple(merged.values()), time.time())
         entry = _Partition(series, time.monotonic(), time.monotonic_ns() if since is not None else -1, hi, fb, bn)
         if not _write(path, entry):
-            _neg_store(failure_key, C.CompositeError("Could not save yield history."))
+            _neg_store(failure_key, C.CompositeError("Could not save yield history."), for_all=True)
             if saved:
                 return stale()
             # A first fetch still has useful data even without a writable cache.

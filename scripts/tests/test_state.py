@@ -33,7 +33,7 @@ def request(method, path, obj=None, **headers):
 
 
 def put(obj):
-    return request("PUT", "/api/state", obj)
+    return request("PUT", "/api/state", obj, **{"X-Dashboards": "built"})
 
 
 def temps():

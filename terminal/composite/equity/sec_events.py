@@ -92,8 +92,8 @@ def _bad(msg):
     return C.CompositeError(msg, kind="input", status=400)
 
 
-def _get(url, parse="text"):
-    return C.fetch(url, provider=PROVIDER, parse=parse, ua=SEC_UA)
+def _get(url, parse="text", timeout=None):
+    return C.fetch(url, provider=PROVIDER, parse=parse, ua=SEC_UA, timeout=timeout)
 
 
 def _iso(v):

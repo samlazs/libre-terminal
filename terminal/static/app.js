@@ -36,7 +36,7 @@
       m = T.modal(box, function () { if (!done) { done = true; resolve(null); } }, typeof title === "string" ? title : "");
       if (body && body.tagName === "INPUT") {
         if (typeof title === "string" && !body.hasAttribute("aria-label")) body.setAttribute("aria-label", title);
-        body.addEventListener("keydown", function (e) { if (e.key === "Enter") finish(getValue()); });
+        body.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); finish(getValue()); } });
         body.focus(); body.select();
       }
     });
@@ -51,9 +51,8 @@
   T.ask = ask; T.confirm = confirmBox;
 
   // ---------- persistence ----------
-  // One save at a time, each based on the revision last read from the server. If another window saved in between,
-  // the server refuses (409) and sends its copy: this window adopts it rather than overwriting the other one's work.
-  var saving = false, saveAgain = false;
+  // state.js owns the acknowledged revision and reconciles independent edits.
+
   /**
    * What is written to disk. Built-in dashboards keep their ticker / country choices only in state.groups (one source
    * of truth), so the group values inside a saved copy of a built-in dashboard are left out.
@@ -110,8 +109,12 @@
       if (d.hiddenTabs && d.hiddenTabs.length) out.hiddenTabs = d.hiddenTabs;
       return out;
     }
-    if (id.indexOf("d:") === 0 && Array.isArray(d.groups)) {
-      d = Object.assign({}, d, { groups: d.groups.map(function (g) { var c = Object.assign({}, g); delete c.value; return c; }) });
+    if (Array.isArray(d.groups)) {
+      d = Object.assign({}, d, { groups: d.groups.map(function (g) {
+        var c = Object.assign({}, g);
+        if (id.indexOf("d:") === 0) delete c.value; else if ("value" in g) c.value = desk.groupValue(id, g);
+        return c;
+      }) });
     }
     // a card's source (routed by ticker or picked on the card) lives in state.srcsel, not in the saved layout:
     // write each card as the layout had it, without the page's own working fields
@@ -154,45 +157,65 @@
   }
   T.savedItem = savedItem;                     // exposed for the offline checks
   /** The saved layout cannot be used: show the defaults, say why, and never save over the file in this window. */
-  function stateUnusable(detail) {
+  function stateUnusable(detail, choice) {
     if (S.stateBroken) return;
     S.stateBroken = true;
+    S.recovery = choice;
+    if (choice) paintStatus(); else
     notice((detail || "Your saved layout could not be read.") + " The default layout is shown and nothing is saved in this window.");
-    $("save-status").textContent = "Not saved (saved layout unreadable)";
+    $("save-status").className = "unsaved"; $("save-status").textContent = T.stateWords.failed;
   }
-  function putState() {
-    if (S.stateBroken) { $("save-status").textContent = "Not saved (saved layout unreadable)"; return; }
-    if (saving) { saveAgain = true; return; }
-    saving = true;
-    $("save-status").textContent = "Saving…";
-    T.request("/api/state", { method: "PUT", headers: { "Content-Type": "application/json" }, body: serializeState() })
-      .then(function (r) {
-        return r.json().catch(function () { return {}; }).then(function (j) {
-          if (r.ok) { S.state._rev = j.rev; $("save-status").textContent = "All changes saved"; return; }
-          if (r.status === 409 && j.state) { adoptState(j.state); return; }
-          if (r.status === 503 && j.state_unreadable) { stateUnusable(j.detail); return; }
-          $("save-status").textContent = r.status === 400 && j.detail ? String(j.detail).slice(0, 120) : "Save failed (" + r.status + ")";
-        });
-      })
-      .catch(function () { $("save-status").textContent = "Save failed: UI server not reachable"; })
-      .then(function () { saving = false; if (saveAgain) { saveAgain = false; putState(); } });
+  /** At start, while another program holds the saved work: say so and wait. The page is not drawn without it. */
+  function heldAtStart(detail, blocked) {
+    if (S.recovery && S.recovery.textContent.indexOf(detail) === 0) return;
+    S.recovery = el("div", null, [detail, " ", blocked ? el("button", { class: "btn", type: "button", onclick: T.askNow }, T.stateWords.again) : null]);
+    paintStatus();
   }
-  var saveNow = T.debounce(putState, 700);
-  function adoptState(st) {
+  var desk = T.workspace({
+    S: S, keys: function () { return LAYOUT_KEYS; }, serialize: function () { return T.serializeState(); }, find: findDashboard, tab: curTab, clean: sanitizeChartPrefs,
+    open: openDashboard, openTab: openTab, openDefault: openDefault, paintTitle: paintTitle, paintTabs: paintTabs, paintGroups: paintGroups,
+    paintSidebar: paintSidebar, paintCards: function () { paintFold(); paintEmpty(); checkAll(); },
+    show: function (item) { showItem(item); }, redraw: function (item) {
+      var old = S.cards.find(function (c) { return c.item === item; }), live = old && old.liveParams && old.liveParams(), place = old && old.place && old.place();
+      routeItem(item); applyPrefs(item);
+      replaceCard(item, old && old.def && old.def.widgetId === item.widgetId ? live : null, place);
+    }
+  });
+  var sets = T.dashboardSet({
+    S: S, writer: function () { return writer; }, serialize: function () { return T.serializeState(); }, notice: notice, paint: function () { paintStatus(); paintSidebar(); },
+    migrate: migrateSaved, cardPrefs: function (st) { return hasUidPrefs(st); }, takeIn: function (st) { desk.takeIn(st, true); },
+    reopen: function () { var f = S.cur && currentFrame(); if (!f || !openDashboard(f.dash, f.tab, true, f.groups, f, f.refs)) openDefault(); }
+  });
+  function adoptState(st, how) {
+    sets.prepare(st);
+    if (how) return desk.takeIn(st, how === "own");
     S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
     T.migratePrivateState(S.state);
     S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
     if (T.appearance) T.appearance.restore();
     sanitizeChartPrefs(S.state);
-    saveAgain = false;
-    $("save-status").textContent = "Layout updated from another window";
-    T.toast("Your layout was changed in another window; showing the latest saved version.");
+    S.editEpoch = (S.editEpoch || 0) + 1;
     var at = S.cur ? [S.cur.id, S.tabId] : null;
     S.cur = null;
     if (at && openDashboard(at[0], at[1])) return;
     openDefault();
   }
-  T.saveState = saveNow;
+  var writer = T.writer = T.stateWriter({
+    S: S, status: $("save-status"), serialize: function () { return T.serializeState(); }, adopt: adoptState,
+    project: function (doc) { return pickSections(doc, LAYOUT_KEYS.concat(["v", "_rev", "last", "private"])); },
+    waits: sets.waits, why: sets.why, look: sets.look, store: sets.store, notNow: function (text) { T.toast(text, true, 6000); },
+    problem: function (detail) {
+      if (S.saveProblem !== detail) { S.saveProblem = detail; paintStatus(); }
+    },
+    notice: notice, saved: function (doc) { T.noteSave(S.stateScope, doc); }, download: function (doc) { T.download("private-draft.json", JSON.stringify(doc), "application/json"); }
+  });
+  T.saveState = writer.mark;
+  T.addressHistory = function () { return !S.stateBroken && S.state.ui.addr === true; };
+  T.setAddressHistory = function (on) {
+    if (typeof on !== "boolean" || S.stateBroken || S.state.ui.addr === on) return;
+    S.state.ui.addr = on;
+    T.saveState();
+  };
   /** Chart PNG exports carry a small "Libre Terminal" footer unless turned off: a look preference (state.ui), never a layout edit. */
   T.pngAttribution = function () { return !(S.state.ui && S.state.ui.pngAttribution === false); };
   T.setPngAttribution = function (on) { S.state.ui = S.state.ui || {}; S.state.ui.pngAttribution = !!on; if (T.saveState) T.saveState(); };
@@ -220,7 +243,7 @@
         if (S.cur.edited) S.state.dashboards[S.cur.id] = S.cur;
       }
     }
-    saveNow();
+    T.saveState();
     paintSidebar();
   }
   T.touch = touch;
@@ -303,7 +326,7 @@
     if (Object.keys(p).length) d[item.uid] = p; else delete d[item.uid];
     if (Object.keys(d).length) views[S.cur.id] = d; else delete views[S.cur.id];
     S.state.cardview = views;
-    saveNow();
+    T.saveState();
   }
   /**
    * One-time move (2026-11-16): flips, chart/table switches and "Hide settings" used to mark a built-in tab as edited, so
@@ -464,6 +487,10 @@
     return m ? Number(m[1]) : -1;
   }
   /** Convert a legacy v2/v3 full-copy built-in dashboard into a v4 per-card override record without mutating `saved`. */
+  function mergedTab(tpl, id) {
+    return (tpl.mergedTabs || []).includes(id) ||
+      (tpl.id === "d:markets" && id === "news-calendar" && (tpl.renamed || {})[id] === "overview");
+  }
   function legacyToOverrides(tpl, saved, collectMeta) {
     if (!saved || !tpl) return null;
     if (saved.mode === "overrides") return saved;
@@ -605,6 +632,7 @@
     });
     var hiddenTabs = [], hiddenSeen = {};
     copy.hiddenTabs.forEach(function (id) {
+      if (mergedTab(tpl, id)) return;
       var target = tplMap[id] ? id : (renamed[id] || id);
       if (tplMap[target] && !overrides[target] && !hiddenSeen[target]) {
         hiddenSeen[target] = 1;
@@ -699,8 +727,7 @@
     return 0;
   }
   /** Saved per-card preferences or card overrides on any built-in dashboard (keyed by card id). */
-  function hasUidPrefs() {
-    var st = S.state;
+  function hasUidPrefs(st) {
     if (UID_PREFS.some(function (pk) {
       return st[pk] && Object.keys(st[pk]).some(function (id) { return id.indexOf("d:") === 0 && st[pk][id] && Object.keys(st[pk][id]).length; });
     })) return true;
@@ -712,8 +739,8 @@
   }
   /** One release's moves on one built-in dashboard, all at once: a card's preferences follow it (never onto a card id
    *  that already holds some) or are dropped with it. Ids of cards the user added are never touched. */
-  function remapDashUids(id, tpl, map, out) {
-    var st = S.state, d = st.dashboards && st.dashboards[id], ovs = d && d.mode === "overrides" ? d.overrides || {} : null;
+  function remapDashUids(id, tpl, map, out, st) {
+    var d = st.dashboards && st.dashboards[id], ovs = d && d.mode === "overrides" ? d.overrides || {} : null;
     var added = {}, tabOf = {}, m = {};
     Object.keys(ovs || {}).forEach(function (tid) { ((ovs[tid] && ovs[tid].added) || []).forEach(function (it) { if (it && it.uid) added[it.uid] = 1; }); });
     (tpl.tabs || []).forEach(function (t) { (t.items || []).forEach(function (it) { tabOf[it.uid] = t.id; }); });
@@ -799,11 +826,11 @@
    * applied; a new state starts at the current one. `converted` = built-in dashboards whose old full copy the v3->v4 move
    * just rebuilt on today's ids (skipped: their picks already sit on current ids). Changes no layout, never marks a tab edited.
    */
-  function applyUidMoves(converted) {
+  function applyUidMoves(converted, candidate) {
     var out = { applied: [], moved: 0, dropped: 0, changed: false, save: false };
-    var rev = S.layoutRev, st = S.state, from = st.uidrev;
+    var rev = S.layoutRev, st = candidate || S.state, from = st.uidrev;
     if (!rev || (from != null && cmpRev(from, rev) >= 0)) return out;
-    var has = hasUidPrefs();
+    var has = hasUidPrefs(st);
     if (from == null && !has) { st.uidrev = rev; return out; }
     converted = converted || {};
     var revs = [];
@@ -816,7 +843,7 @@
     revs.forEach(function (r) {
       S.generated.forEach(function (tpl) {
         if (String(tpl.id).indexOf("d:") !== 0 || converted[tpl.id]) return;
-        (tpl.moved || []).forEach(function (e) { if (Array.isArray(e) && e[0] === r && e[1]) remapDashUids(tpl.id, tpl, e[1], out); });
+        (tpl.moved || []).forEach(function (e) { if (Array.isArray(e) && e[0] === r && e[1]) remapDashUids(tpl.id, tpl, e[1], out, st); });
       });
       out.applied.push(r);
     });
@@ -929,6 +956,7 @@
     });
     var hid = [], hSeen = {};
     (ov.hiddenTabs || []).forEach(function (id) {
+      if (mergedTab(tpl, id)) return;
       var t = renamed[id] || id;
       if (!hSeen[t]) { hSeen[t] = 1; hid.push(t); }
     });
@@ -940,6 +968,7 @@
   T.mergeDashboard = mergeDashboard;          // exposed for the offline checks in scripts/tests/
   /** Ticker / country choices are remembered per dashboard without turning it into a private copy. */
   function rememberGroup(g) {
+    if (S.previewing) return;
     if (!S.cur) return;
     S.state.groups = S.state.groups || {};
     (S.state.groups[S.cur.id] = S.state.groups[S.cur.id] || {})[g.name] = g.value;
@@ -957,6 +986,7 @@
    */
   var LAST_KEY = "terminal.last";
   function remember() {
+    if (S.previewing) return;
     var v = S.cur ? { id: S.cur.id, tab: S.tabId } : null;
     try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch (e) { /* private mode: keep it in memory */ }
     S.lastSeen = v;
@@ -1030,6 +1060,7 @@
   T.fixDefs = fixDefs;
   async function loadBackend(b) {
     try {
+      if (b.service === "blocked") throw new Error(b.serviceWhy);        // another program answers there
       var r = await fetchT(b.url + "/widgets.json", 60000);
       if (!r.ok) throw new Error("HTTP " + r.status);
       S.widgets[b.id] = fixDefs(await r.json());
@@ -1101,18 +1132,24 @@
    * A backend stopped answering (crash, restart, not started yet): say so once in the banner, poll it, and when it
    * answers again reload what it serves (cards that failed retry; cards it never described are rebuilt).
    */
+  function takeService(b, s) {
+    b.service = s ? s.state : "running"; b.serviceWhy = s && s.why || "";
+    b.blocked = b.service === "blocked" ? s : null;
+    if (s && s.port && b.url && String(s.port) !== String(new URL(b.url).port)) b.service = "moved";
+  }
   function watchBackend(b) {
     if (!b || b.watching || S.restarting) return;
     b.watching = true;
     var gen = (b._watchGen = (b._watchGen || 0) + 1);
     var tries = 0;
+    /** Its port belongs to another program, or it was started on a port this page does not know: only a new start changes that. */
+    function apart() { return b.service === "blocked" || b.service === "moved"; }
     /** Is the launcher still restarting this backend? "stopped" = its supervisor gave up: stop polling and say so. */
     function supervised() {
-      if (tries % 4 !== 1) return Promise.resolve(b.service || "running");
+      if (tries % 4 !== 1 && !apart()) return Promise.resolve(b.service || "running");
       return fetchT("/api/services", 4000).then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) {
         if (!b.watching || b._watchGen !== gen || S.restarting) return b.service || "running";
-        var s = j && j[b.id];
-        b.service = s ? s.state : "running"; b.serviceWhy = s && s.why || "";
+        takeService(b, j && j[b.id]);
         return b.service;
       }, function () { return b.service || "running"; });
     }
@@ -1121,13 +1158,13 @@
         b._watchTimer = null;
         if (!b.watching || b._watchGen !== gen || S.restarting) return;
         tries++;
-        fetchT(b.url + "/", 4000).then(function (r) { return r.ok || r.status < 500; }, function () { return false; }).then(function (ok) {
+        (apart() ? Promise.resolve(false) : fetchT(b.url + "/", 4000).then(function (r) { return r.ok || r.status < 500; }, function () { return false; })).then(function (ok) {
           if (!b.watching || b._watchGen !== gen || S.restarting) return;
           if (!ok) {
             var before = b.service;
             return supervised().then(function (state) {
               if (!b.watching || b._watchGen !== gen || S.restarting) return;
-              if (state === "not started" && before !== state && S.cur && S.cards.some(function (c) { return c.missing && c.backend === b.id; })) openTab(S.tabId);
+              if (before !== state && (state === "not started" || state === "moved" || state === "blocked" || before === "blocked") && S.cur && S.cards.some(function (c) { return c.missing && c.backend === b.id; })) openTab(S.tabId);
               if (state === "stopped") {                              // the launcher gave up: no more polling
                 b.watching = false; paintStatus();
                 if (S.cur && S.cards.some(function (c) { return c.missing && c.backend === b.id; })) openTab(S.tabId);
@@ -1159,15 +1196,22 @@
     var box = $("backend-status"); box.textContent = "";
     box.className = "be-wrap"; box.title = "Data status: sources that are down upstream and API keys that are not set";
     box.onclick = function () { openDashboard(STATUS[0], STATUS[1]); };
-    var down = [], stopped = [], absent = [], restarting = [];
+    var down = [], stopped = [], absent = [], restarting = [], blocked = [], moved = [];
     S.backends.forEach(function (b) {
-      var st = b.up ? b.count + " widgets" : b.up === false ? (b.service === "restarting" ? "restarting…" : b.service === "stopped" ? "stopped" : b.service === "not started" ? "not started" : "offline") : "connecting…";
+      var st = b.up ? b.count + " widgets" : b.up === false ? (b.service === "restarting" ? "restarting…" : b.service === "stopped" ? "stopped" : b.service === "not started" ? "not started" : b.service === "blocked" ? "port in use" : b.service === "moved" ? "reload the page" : "offline") : "connecting…";
       box.appendChild(el("div", { class: "be " + (b.up ? "up" : b.up === false ? "down" : ""), title: (b.url || "this server") + (b.serviceWhy ? " · " + b.serviceWhy : "") }, [el("i"), b.name, el("span", { class: "n" }, st)]));
-      if (b.up === false) (b.service === "restarting" ? restarting : b.service === "stopped" ? stopped : b.service === "not started" ? absent : down).push(b.name);
+      if (b.up === false) (b.service === "restarting" ? restarting : b.service === "stopped" ? stopped : b.service === "not started" ? absent : b.service === "blocked" ? blocked : b.service === "moved" ? moved : down).push(b.service === "blocked" ? b : b.name);
     });
     var ban = $("banner"), parts = (S.notices || []).map(function (t) { return el("div", null, t); });
+    if (S.recovery) parts.unshift(S.recovery);
+    if (S.saveProblem) parts.push(el("div", null, S.saveProblem));
     function are(list) { return list.join(" and ") + (list.length > 1 ? " are" : " is"); }
     if (restarting.length) parts.push(el("div", null, "Restarting data services… Cards reload automatically when ready."));
+    blocked.forEach(function (b) {
+      parts.push(el("div", null, [b.name + " cannot start: " + b.serviceWhy + ". Close that program and start the terminal again, or use another port: open a command prompt in the terminal's folder and run ",
+        el("code", null, b.blocked && b.blocked.command || "Start.cmd"), ". Until then the cards that need it stay empty."]));
+    });
+    if (moved.length) parts.push(el("div", null, are(moved) + " on another port since this page was opened. Reload the page to use it."));
     if (down.length) parts.push(el("div", null, [are(down) + " not answering (starting or restarting). Its cards load by themselves when it is back; if it stays down for minutes, double-click ", el("code", null, "Start.cmd"), " (or start.sh). Logs: local/logs."]));
     if (stopped.length) parts.push(el("div", null, [are(stopped) + " stopped: it crashed repeatedly and the launcher no longer restarts it, so this page has stopped waiting for it. Look at local/logs, then start the terminal again with ", el("code", null, "Start.cmd"), " (or start.sh) and reload this page."]));
     if (absent.length) parts.push(el("div", null, [are(absent) + " not running (not started by the launcher). Its cards stay empty; start the terminal with ", el("code", null, "Start.cmd"), " (or start.sh)."]));
@@ -1184,7 +1228,8 @@
     S.warm = w || null;
     var ban = $("warm-banner"), st = $("warm-status");
     if (!ban || !st) return;
-    if (!w || w.phase === "idle" || w.phase === "ready") {
+    var waits = S.backends.some(function (b) { return b.up === false && b.service === "blocked"; });      // what is still missing does not come by itself
+    if (!w || w.phase === "idle" || w.phase === "ready" || waits) {
       ban.classList.add("hidden"); ban.textContent = "";
       st.classList.add("hidden"); st.textContent = "";
       return;
@@ -1420,7 +1465,7 @@
     if (pm && (covers(pm) || (!onGroupChange && pickStands)) && resolveDef(pm.b, pm.w)) { applySource(item, pm.b + ":" + pm.w); return true; }
     if (onGroupChange && pick && S.cur && S.state.srcsel && S.state.srcsel[S.cur.id]) {
       delete S.state.srcsel[S.cur.id][item.uid];
-      saveNow();
+      T.saveState();
     }
     if (target) { applySource(item, target.b + ":" + target.w); return true; }
     item._nocover = { text: (c.none || "No source on this card covers {sym}.").replace("{sym}", String(sym).toUpperCase()),
@@ -1431,7 +1476,7 @@
   function pickSource(item, a) {
     S.state.srcsel = S.state.srcsel || {};
     (S.state.srcsel[S.cur.id] = S.state.srcsel[S.cur.id] || {})[item.uid] = a.value;
-    saveNow();
+    T.saveState();
     if (a.value.indexOf("param:") === 0) {
       S.cards.forEach(function (c) { if (c.item === item) { c.redrawParams(); c.refresh(false); } });
     } else {
@@ -1454,7 +1499,7 @@
     // other view choices changed in the same pick ({day: null} when a Days chip replaces a picked day): one refresh
     Object.keys(also || {}).forEach(function (k) { if (also[k] == null) delete v[k]; else v[k] = also[k]; });
     if (!Object.keys(v).length) delete d[item.uid];
-    saveNow();
+    T.saveState();
     S.cards.forEach(function (c) {
       if (c.item !== item) return;
       if (param.charAt(0) === "_" && param !== "_yield" && c.rerender) c.rerender();
@@ -1473,7 +1518,7 @@
     if (fields && fields.length) d[item.uid] = fields; else delete d[item.uid];
     if (!Object.keys(d).length) delete S.state.colsel[S.cur.id];
     if (!Object.keys(S.state.colsel).length) delete S.state.colsel;
-    saveNow();
+    T.saveState();
   }
   /** Which dashboard groups (ticker, country...) a widget should follow. */
   function assignGroups(item, def, groups) {
@@ -1489,11 +1534,11 @@
     });
   }
   T.assignGroups = assignGroups;
-  function replaceCard(item) {
+  function replaceCard(item, live, place) {
     for (var i = 0; i < S.cards.length; i++) {
       if (S.cards[i].item !== item) continue;
       S.cards[i].destroy();
-      var card = makeCard(item);
+      var card = makeCard(item, live, place);
       S.cards[i] = card;
       S.grid.replace(item, card.node, card.head, card.resize);
       card.check();
@@ -1510,7 +1555,7 @@
       S.state.libsel = S.state.libsel || {};
       (S.state.libsel[S.cur.id] = S.state.libsel[S.cur.id] || {})[item.uid] = c.w;
       if (S.state.srcsel && S.state.srcsel[S.cur.id]) delete S.state.srcsel[S.cur.id][item.uid];      // a new dataset starts on its own source
-      saveNow();
+      T.saveState();
     }
     var card = replaceCard(item);
     paintGroups();
@@ -1565,7 +1610,7 @@
       if (!list.length) return;
       var open = q ? true : !collapsed(sec.id) || (S.cur && S.cur.section === sec.id && S.state.ui.collapsed[sec.id] == null && sec.id !== "sources");
       var head = el("div", { class: "dash-sec click", title: open ? "Collapse" : "Expand" }, [el("i", { class: "caret" }, open ? "▾" : "▸"), el("span", null, sec.name), el("em", null, String(list.length))]);
-      head.addEventListener("click", function () { S.state.ui.collapsed[sec.id] = open; saveNow(); paintSidebar(); });
+      head.addEventListener("click", function () { S.state.ui.collapsed[sec.id] = open; T.saveState(); paintSidebar(); });
       box.appendChild(head);
       if (open) list.forEach(row);
     });
@@ -1640,7 +1685,7 @@
   function groupRef(g) {
     return groupRefs.get(g) || T.entities.resolve(g.paramName, g.value);
   }
-  function pushOrigin() {
+  function currentFrame() {
     var tab = curTab();
     if (!tab) return;
     var groups = Object.create(null), refs = Object.create(null), starts = [], live = new Map(), label = S.cur.name + " › " + tab.name;
@@ -1654,7 +1699,12 @@
     S.cards.forEach(function (c) {
       if (c.liveParams) live.set(c.item.uid, { widgetId: c.item.widgetId, params: c.liveParams(), place: c.place && c.place() });
     });
-    returns.push({ dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, starts: starts, scroll: $("canvas-wrap").scrollTop });
+    return { dash: S.cur.id, tab: tab.id, label: label, groups: groups, live: live, refs: refs, starts: starts, scroll: $("canvas-wrap").scrollTop };
+  }
+  function pushOrigin() {
+    var frame = currentFrame();
+    if (!frame) return;
+    returns.push(frame);
     if (returns.length > 32) returns.shift();
     paintBack();
   }
@@ -1677,6 +1727,7 @@
     var d = findDashboard(id);
     if (!d) return false;
     if (!d.tabs.length) d.tabs.push({ id: "main", name: "Main", items: [] });
+    if (d.renamed && hasOwn(d.renamed, tabId)) tabId = d.renamed[tabId];
     var target = d.tabs.find(function (t) { return t.id === tabId; });
     if (returning && !target) return false;
     tabId = (target || d.tabs[0]).id;
@@ -1692,12 +1743,7 @@
       if (refs && Object.prototype.hasOwnProperty.call(refs, g.name)) groupRefs.set(g, refs[g.name]);
       else if (changes.has(g)) groupRefs.delete(g);
     });
-    var sec = S.sections.filter(function (s) { return s.id === d.section; })[0];
-    var title = $("dash-title");
-    title.textContent = "";
-    if (sec && d.source !== "user") title.appendChild(el("span", { class: "crumb" }, sec.name + " › "));
-    title.appendChild(document.createTextNode(d.name));
-    title.title = d.description || d.name;
+    paintTitle();
     paintSidebar();
     openTab(tabId, preserveLast, true, returning && returning.live, returning && returning.scroll);
     d.groups.forEach(function (g) {
@@ -1705,6 +1751,13 @@
     });
     startGroups();
     return true;
+  }
+  function paintTitle() {
+    var d = S.cur, sec = S.sections.filter(function (s) { return s.id === d.section; })[0], title = $("dash-title");
+    title.textContent = "";
+    if (sec && d.source !== "user") title.appendChild(el("span", { class: "crumb" }, sec.name + " › "));
+    title.appendChild(document.createTextNode(d.name));
+    title.title = d.description || d.name;
   }
   function openDefault(preserveLast) {
     var last = lastSeen();
@@ -1722,20 +1775,28 @@
       var x = el("span", { class: "x", title: "Delete tab" }, "✕");
       var tab = el("div", { class: "tab" + (t.id === S.tabId ? " active" : ""), title: "Double-click to rename" }, [t.name, S.cur.tabs.length > 1 ? x : null]);
       tab.addEventListener("click", function (e) { if (e.target !== x) openTab(t.id); });
-      tab.addEventListener("dblclick", function () { ask("Rename tab", t.name, "Rename").then(function (v) { if (v) { t.name = v; touch(); paintTabs(); } }); });
+      tab.addEventListener("dblclick", function () { ask("Rename tab", t.name, "Rename").then(function (v) {
+        if (!v) return;
+        if (!S.cur || S.cur.tabs.indexOf(t) < 0) return T.toast(T.stateWords.away);
+        t.name = v; touch(); paintTabs();
+      }); });
       x.addEventListener("click", function () {
         (t.items.length ? confirmBox('Delete tab "' + t.name + '" and its ' + t.items.length + " widgets?") : Promise.resolve(true)).then(function (ok) {
           if (!ok) return;
+          if (!S.cur || S.cur.tabs.indexOf(t) < 0) return T.toast(T.stateWords.away);
+          desk.remove("the tab " + T.quote(t.name), null, function () { removeTab(t); });
+        });
+      });
+      nav.appendChild(tab);
+    });
+    function removeTab(t) {
           S.cur.tabs = S.cur.tabs.filter(function (o) { return o !== t; });
           var tpl = S.cur.id.indexOf("d:") === 0 && S.generated.filter(function (g) { return g.id === S.cur.id; })[0];
           var builtIn = tpl ? (tpl.tabs || []).some(function (bt) { return bt.id === t.id; }) : !userTab(t, null);
           if (builtIn) (S.cur.hiddenTabs = S.cur.hiddenTabs || []).push(t.id);      // a removed built-in tab stays removed
           touch();
-          openTab(S.cur.tabs[0].id);
-        });
-      });
-      nav.appendChild(tab);
-    });
+          openTab(S.cur.tabs.some(function (o) { return o.id === S.tabId; }) ? S.tabId : S.cur.tabs[0].id);
+    }
     nav.appendChild(el("div", { class: "tab add", title: "Add tab", onclick: addTab }, "+"));
     // tabs wider than the window (Company at 1440 px clipped "Sho…"; review G2): arrows at both ends, the wheel scrolls
     // sideways; the arrows show only while there is more to see on their side
@@ -1760,9 +1821,11 @@
     nav.classList.toggle("more-r", nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 2);
   }
   function addTab() {
+    var d = S.cur;
     ask("New tab name", "New tab", "Add").then(function (v) {
-      if (!v || !S.cur) return;
-      var id = "u-" + Date.now().toString(36);
+      if (!v) return;
+      if (!S.cur || S.cur !== d) return T.toast(T.stateWords.away);
+      var id = "u-" + T.newStateId();
       S.cur.tabs.push({ id: id, name: v, items: [], edited: true });
       touch();
       openTab(id);
@@ -2397,14 +2460,23 @@
     aliasCache[key] = found;
     return found ? defs[found] : null;
   }
+  var screens = new Map();
+  T.screenId = function (desk, card) {
+    var key = JSON.stringify([desk, card]);
+    if (!screens.has(key)) screens.set(key, T.newStateId());
+    return screens.get(key);
+  };
   function makeCard(item, initialLive, initialPlace) {
     var b = S.byId[item.backend], def = resolveDef(item.backend, item.widgetId);
     function remove() {
-      var tab = curTab();
-      tab.items = tab.items.filter(function (x) { return x !== item; });
-      S.cards = S.cards.filter(function (c) { if (c.item === item) { c.destroy(); return false; } return true; });
-      S.grid.remove(item);
-      touch(); paintGroups(); paintEmpty();
+      var card = S.cards.find(function (c) { return c.item === item; }), head = card && card.node && card.node.querySelector(".w-title");
+      desk.remove("the card " + T.quote(head && head.textContent.trim() || T.names.item(item)), item, function () {
+        var tab = curTab();
+        tab.items = tab.items.filter(function (x) { return x !== item; });
+        S.cards = S.cards.filter(function (c) { if (c.item === item) { c.destroy(); return false; } return true; });
+        S.grid.remove(item);
+        touch(); paintGroups(); paintEmpty();
+      });
     }
     if (!def || !b) return T.missingWidget(item, remove, b);
     return T.widget({
@@ -2417,6 +2489,15 @@
       relayout: function () { S.grid.layout(false); }
     });
   }
+  function showItem(item, saved) {
+    routeItem(item);
+    applyPrefs(item);
+    if (saved && saved.widgetId !== item.widgetId) saved = null;
+    var card = makeCard(item, saved && saved.params, saved && saved.place);
+    S.cards.push(card);
+    S.grid.add(item, card.node, card.head, card.resize);
+    return card;
+  }
   function openTab(tabId, preserveLast, viaDashboard, live, scroll) {
     if (!viaDashboard && tabId !== S.tabId) pushOrigin();
     S.tabId = tabId;
@@ -2427,15 +2508,7 @@
     var tab = curTab();
     paintTabs(); paintGroups();
     if (!tab) { paintAIBlocks(); paintEmpty(); if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange(); return; }
-    tab.items.forEach(function (item) {
-      routeItem(item);
-      applyPrefs(item);
-      var saved = live && live.get(item.uid);
-      if (saved && saved.widgetId !== item.widgetId) saved = null;
-      var card = makeCard(item, saved && saved.params, saved && saved.place);
-      S.cards.push(card);
-      S.grid.add(item, card.node, card.head, card.resize);
-    });
+    tab.items.forEach(function (item) { showItem(item, live && live.get(item.uid)); });
     S.grid.layout(true);
     paintFold();
     if (scroll) $("canvas-wrap").scrollTop = scroll;           // back where the reader left the page, below the line about folded cards
@@ -2521,16 +2594,63 @@
   async function newDashboard() {
     var name = await ask("New dashboard name", "My dashboard", "Create");
     if (!name) return;
-    var d = { id: "user:" + Date.now().toString(36), name: name, description: "", source: "user", groups: [{ name: "Symbol", paramName: "symbol", value: "AAPL" }], tabs: [{ id: "main", name: "Main", items: [] }] };
+    var d = { id: "user:" + T.newStateId(), name: name, description: "", source: "user", groups: [{ name: "Symbol", paramName: "symbol", value: "AAPL" }], tabs: [{ id: "main", name: "Main", items: [] }] };
     S.state.dashboards[d.id] = d;
-    saveNow();
+    T.saveState();
     openDashboard(d.id);
   }
+  T.pruneDesk = function (doc, id) {
+    ["dashboards", "groups"].concat(UID_PREFS).forEach(function (k) { if (doc[k]) delete doc[k][id]; });
+    if (doc.order) doc.order = doc.order.filter(function (v) { return v !== id; });
+    if (doc.last && doc.last.id === id) doc.last = null;
+    var pins = doc.private.wlsel || {};
+    Object.keys(pins).forEach(function (k) {
+      if (k.startsWith(id + ":") && !k.slice(id.length + 1).includes(":")) delete pins[k];
+    });
+  };
+  function changedSince(tag) { return tag === writer.version() ? "" : T.stateWords.stale + " "; }
+  T.deleteOwned = async function (id, list) {
+    if (S.stateBroken || !await writer.settled()) return T.toast(writer.refusal(), true, 6000);
+    var old = writer.accepted(), doc = cloneVal(old), p = doc.private;
+    if (list) {
+      if (!p.watchlists || !p.watchlists.some(function (l) { return l.id === id; })) return;
+      if (p.watchlists.length < 2) return T.toast(T.stateWords.last);
+      p.watchlists = p.watchlists.filter(function (l) { return l.id !== id; });
+      if (p.checkpoints) delete p.checkpoints[id];
+      if (p.watchlist === id) p.watchlist = p.watchlists[0].id;
+      Object.keys(p.wlsel || {}).forEach(function (k) { if (p.wlsel[k] === id) delete p.wlsel[k]; });
+    } else if (id.startsWith("user:")) T.pruneDesk(doc, id);
+    else delete doc.dashboards[id];
+    var tag = writer.version(), reset = !list && !id.startsWith("user:"), before = T.serializeState();
+    var called = T.quote(list ? old.private.watchlists.find(function (l) { return l.id === id; }).name : T.names.desk(id, [old]));
+    var what = reset ? "your changes to " + called : (list ? "the list " : "the dashboard ") + called;
+    async function review() {
+      var why = await writer.current();
+      if (why) { T.toast(why, true); return false; }
+      var fresh = writer.accepted(), lists = fresh.private.watchlists || [];
+      var target = list ? lists.find(function (l) { return l.id === id; }) : fresh.dashboards[id];
+      if (!target || (list && lists.length < 2)) {
+        writer.settle(); T.toast(target ? T.stateWords.last : T.stateWords.removed);
+        return !target;
+      }
+      var name = list ? T.quote(target.name) + " and its " + target.symbols.length + " symbols" : T.quote(T.names.desk(id, [fresh]));
+      if (!await T.confirm(changedSince(tag) + (reset ? T.stateWords.discard : T.stateWords.remove) + name + "?", reset ? T.stateWords.reset : T.stateWords.del)) { writer.settle(); return false; }
+      return T.deleteOwned(id, list);
+    }
+    if (!await writer.commit(doc, tag, "delete", review, what)) {
+      return tag !== writer.version() ? review() : false;
+    }
+    if (!list) { returns = returns.filter(function (x) { return x.dash !== id; }); paintBack(); }
+    desk.offer(what, before, JSON.stringify(doc), list ? null : [id]);
+    return true;
+  };
   function moreMenu() {
     var d = S.cur, items = [{ label: "New dashboard…", onClick: newDashboard }];
+    if (desk.last()) items.push({ label: T.stateWords.undo + desk.last(), onClick: desk.undo });
+    var destination = T.research.active().id;
     var company = d && d.id === "d:eq-company" && d.groups.find(function (g) { return g.paramName === "symbol"; });
     if (company && company.value) items.push({ label: "★ Watchlist · " + company.value, onClick: function () {
-      T.research.shortlist(company.value);
+      T.research.shortlist(company.value, destination);
     } });
     items.push({ label: "Active list · " + T.research.active().name, onClick: function () {
       T.menu($("btn-more"), T.lists.all().map(function (list) {
@@ -2544,9 +2664,13 @@
         ask("Name for the copy", d.name + " (mine)", "Duplicate").then(function (v) {
           if (!v) return;
           var c = JSON.parse(JSON.stringify(d));
-          c.id = "user:" + Date.now().toString(36); c.name = v; c.source = "user"; delete c.section; delete c.rev;
+          c.id = "user:" + T.newStateId(); c.name = v; c.source = "user"; delete c.section; delete c.rev;
           delete c.mode; delete c.overrides; delete c.edited; delete c.hiddenTabs; delete c.renamed;
-          S.state.dashboards[c.id] = c; saveNow(); openDashboard(c.id);
+          S.state.dashboards[c.id] = c;
+          ["groups"].concat(UID_PREFS).forEach(function (k) {
+            var bag = S.state[k]; if (bag && bag[d.id]) bag[c.id] = cloneVal(bag[d.id]);
+          });
+          T.saveState(); openDashboard(c.id, S.tabId);
         });
       } });
       items.push({ label: "Add tab…", onClick: addTab });
@@ -2555,9 +2679,9 @@
         items.push({ label: "Rename dashboard…", onClick: renameDashboard });
         items.push("sep");
         items.push({ label: "Delete dashboard", danger: true, onClick: function () {
-          confirmBox('Delete dashboard "' + d.name + '"? This cannot be undone.').then(function (ok) {
+          confirmBox('Delete dashboard "' + d.name + '"? Its cards, saved selections and pins will be removed.').then(function (ok) {
             if (!ok) return;
-            delete S.state.dashboards[d.id]; S.cur = null; S.state.last = null; saveNow(); openDefault();
+            if (S.cur === d) T.deleteOwned(d.id);
           });
         } });
       } else if (S.state.dashboards[d.id]) {
@@ -2565,13 +2689,14 @@
         items.push({ label: "Reset to default layout", danger: true, onClick: function () {
           confirmBox('Discard your changes to "' + d.name + '" and restore the default layout?', "Reset").then(function (ok) {
             if (!ok) return;
-            delete S.state.dashboards[d.id]; if (S.state.groups) delete S.state.groups[d.id]; saveNow(); openDashboard(d.id);
+            if (S.cur === d) T.deleteOwned(d.id);
           });
         } });
       }
     }
     items.push("sep");
     function download(suffix, data) {
+      if (writer.pending() || S.stateBroken) { T.toast(T.stateWords.finish, true); return; }
       T.download(T.product.toLowerCase().replace(/[^a-z0-9]+/g, "-") + suffix, JSON.stringify(data), "application/json");
     }
     items.push({ label: "Export all my layouts (JSON)", onClick: function () { download("-layouts.json", T.portableLayouts()); } });
@@ -2581,6 +2706,7 @@
         .then(function (ok) { if (ok) download("-private.json", T.privateBackup()); });
     } });
     items.push({ label: "Restore private backup (JSON)…", onClick: function () { importLayouts(true); } });
+    if (writer.version()) items.push({ label: T.stateWords.snapshots, onClick: restore.choose });
     // a narrow bar leaves out Restart and Stop: they are here then (the demo page has neither)
     if ($("btn-stop") && !$("btn-stop").offsetParent) {
       items.push("sep");
@@ -2592,7 +2718,7 @@
   }
   // ---------- layout import ----------
   var IMPORT_MAX = 5 * 1024 * 1024;
-  var LAYOUT_KEYS = ["dashboards", "ui", "cardview", "srcsel", "viewsel", "colsel", "libsel", "groups", "collapsed", "order"];
+  var LAYOUT_KEYS = ["uidrev", "dashboards", "ui", "cardview", "srcsel", "viewsel", "colsel", "libsel", "groups", "collapsed", "order"];
   var PRIVATE_KEYS = ["watchlists", "watchlist", "wlsel", "recent", "peers", "notes", "checkpoint", "checkpoints"];
   var RESERVED = PRIVATE_KEYS.concat(["private", "reviewed_at_utc", "reviewed_symbols", "research", "activeListId"]);
   var LAYOUT_FORMAT = "libre-terminal-layouts-v1", BACKUP_FORMAT = "libre-terminal-private-v1";
@@ -2600,7 +2726,7 @@
   function plainObj(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
   function privateField(key, value) {
     // "research" also identifies a collapsible sidebar section.
-    return RESERVED.indexOf(key) >= 0 && !(key === "research" && typeof value === "boolean");
+    return /^(?:holdings|portfolio|positions|api[_-]?keys?|keys|secrets?|password|credentials?|reviewed|filingReviews|screens|access_token)$/i.test(key) || RESERVED.indexOf(key) >= 0 && !(key === "research" && typeof value === "boolean");
   }
   function pickSections(st, keys) {
     var out = {};
@@ -2683,9 +2809,21 @@
       }
     })(parsed, 0);
     if (bad) return { ok: false, error: bad };
+    var draft = !hasOwn(parsed, "format") && parsed.v === 4 && plainObj(parsed.dashboards) && hasOwn(parsed, "private");
+    if (draft) {
+      if (!validPrivate(parsed.private) || Object.keys(parsed).some(function (k) {
+        return !LAYOUT_KEYS.concat(["v", "_rev", "last", "private"]).includes(k);
+      })) return { ok: false, error: "Invalid draft." };
+      var parts = pickSections(parsed, LAYOUT_KEYS);
+      if (parts.ui) parts.ui = pickSections(parts.ui, ["collapsed", "pngAttribution"]);
+      var checked = T.validateLayoutImport(JSON.stringify(parts));
+      if (checked.ok) { checked.data.private = parsed.private; checked.draft = true; }
+      return checked;
+    }
     var backup = parsed.format === BACKUP_FORMAT, portable = parsed.format === LAYOUT_FORMAT;
     if (backup !== !!restorePrivate || (!backup && !portable && hasOwn(parsed, "format"))) {
-      return { ok: false, error: "Choose a matching layout or private backup file." };
+      return { ok: false, error: backup ? "This is a private backup. Open it with “Restore private backup (JSON)…” in the ⋯ menu."
+        : restorePrivate ? "This file holds layouts, not a private backup. Open it with “Import layouts (JSON)…” in the ⋯ menu." : "This file was not made by Libre Terminal, or by a newer version." };
     }
     var data = pickSections(parsed, LAYOUT_KEYS), legacy = pickSections(parsed, PRIVATE_KEYS);
     if (backup && (!validPrivate(parsed.private) || Object.keys(parsed).some(function (k) { return k !== "format" && k !== "private"; }))) {
@@ -2700,30 +2838,32 @@
       if (!validPrivate(data.private)) return { ok: false, error: "Invalid legacy private data." };
     }
     if (!Object.keys(data).length) return { ok: false, error: "No layout data found in the file." };
+    try { sanitizeChartPrefs(data); } catch (e) { return { ok: false, error: T.stateWords.unmatched }; }
     function misplaced(v) {
       return v && typeof v === "object" && Object.keys(v).some(function (key) {
-        return privateField(key, v[key]) || misplaced(v[key]);
+        return key === "list" || privateField(key, v[key]) || misplaced(v[key]);
       });
     }
     for (var i = 0; i < LAYOUT_KEYS.length; i++) {
       var k = LAYOUT_KEYS[i];
       if (!hasOwn(data, k)) continue;
+      if (k === "uidrev" && typeof data[k] === "string" && /^\d+(?:\.\d+)*$/.test(data[k])) continue;
       if ((k === "order" ? !Array.isArray(data[k]) : !plainObj(data[k])) || misplaced(data[k])) {
         return { ok: false, error: "Invalid layout section (" + k + ")." };
       }
     }
+    if (data.ui) data.ui = pickSections(data.ui, ["collapsed", "pngAttribution"]);
     var summary = { customDashboards: 0, overrides: 0, watchlists: 0 };
     var dk = data.dashboards ? Object.keys(data.dashboards) : [];
     for (var j = 0; j < dk.length; j++) {
       var d = data.dashboards[dk[j]];
-      if (!plainObj(d) || typeof d.id !== "string" || !d.id) return { ok: false, error: "A dashboard in the file has no id." };
+      if (!plainObj(d) || d.id !== dk[j] || !d.id || (d.source === "user" && !d.id.startsWith("user:"))) return { ok: false, error: "A dashboard in the file has no id." };
       if (d.source === "user") {
         if (typeof d.name !== "string" || !Array.isArray(d.tabs)) return { ok: false, error: "Custom dashboard \"" + d.id + "\" has no name or tabs." };
         summary.customDashboards++;
       } else summary.overrides++;
     }
     var wl = (data.private && data.private.watchlists) || [];
-    sanitizeChartPrefs(data);
     summary.watchlists = wl.length;
     return { ok: true, data: data, summary: summary };
   };
@@ -2749,6 +2889,165 @@
     st.ui = plainObj(st.ui) ? st.ui : {}; st.ui.collapsed = plainObj(st.ui.collapsed) ? st.ui.collapsed : {};
     return st;
   };
+  // Old portable exports carried no generation. A positional UID alone is never evidence.
+  function migrateCandidate(data) {
+    var st = cloneVal(data), company = "d:eq-company";
+    st.dashboards = st.dashboards || {};
+    function uids(id) {
+      var all = new Set(), d = st.dashboards[id] || {};
+      UID_PREFS.forEach(function (p) { Object.keys((st[p] || {})[id] || {}).forEach(function (u) { all.add(u); }); });
+      Object.values(d.overrides || {}).forEach(function (t) {
+        Object.keys(t.cards || {}).concat(t.hidden || []).forEach(function (u) { all.add(u); });
+        (t.added || []).forEach(function (it) { all.delete(it.uid); });
+      });
+      return Array.from(all);
+    }
+    if (!st.uidrev && uids(company).some(function (u) { return /^segments-\d+$/.test(u); })) st.uidrev = "1.9.2";
+    if (!st.uidrev) {
+      var ids = new Set(Object.keys(st.dashboards));
+      UID_PREFS.forEach(function (p) { Object.keys(st[p] || {}).forEach(function (id) { ids.add(id); }); });
+      ids.forEach(function (id) {
+        if (!id.startsWith("d:")) return;
+        var d = st.dashboards[id] || {}, lookup = {}, map = {}, used = new Set();
+        var tpl = S.generated.find(function (x) { return x.id === id; });
+        Object.values(d.overrides || {}).forEach(function (t) { Object.assign(lookup, t.cards); });
+        uids(id).forEach(function (u) {
+          var sig = (lookup[u] || {}).sig;
+          var hits = tpl && sig && tpl.tabs.flatMap(function (t) { return t.items; }).filter(function (it) { return cardSig(it) === sig; });
+          if (!hits || hits.length !== 1 || used.has(hits[0].uid)) throw Error("unmatched");
+          used.add(hits[0].uid); map[u] = hits[0].uid;
+        });
+        if (tpl) remapDashUids(id, tpl, map, { moved: 0, dropped: 0 }, st);
+      });
+      st.uidrev = S.layoutRev || undefined;
+    } else if (!S.layoutRev || cmpRev(st.uidrev, S.layoutRev) > 0) throw Error("version");
+    else applyUidMoves({}, st);
+    sanitizeChartPrefs(st);
+    return st;
+  }
+  T.migrateCandidate = migrateCandidate;
+
+  /** A row without its id and without the suffix that a restore adds. */
+  function bare(row) {
+    var suffix = T.stateWords.copy, x = cloneVal(row);
+    delete x.id;
+    while (String(x.name || "").endsWith(suffix)) x.name = x.name.slice(0, -suffix.length);
+    return normJson(x);
+  }
+  /** Short name of a text. Callers compare the content too, so two texts that share a name do no harm. */
+  function digest(text) {
+    var a = 0xdeadbeef, b = 0x41c6ce57;
+    for (var i = 0; i < text.length; i++) {
+      a = Math.imul(a ^ text.charCodeAt(i), 2654435761); b = Math.imul(b ^ text.charCodeAt(i), 1597334677);
+    }
+    return [a ^ (b >>> 15), b ^ (a >>> 13)].map(function (n) { return (n >>> 0).toString(16).padStart(8, "0"); }).join("");
+  }
+  /** Where a clashing row belongs: the row that already holds this content, else a free id derived from it. */
+  function spotFor(rows, known, incoming, prefix, from, text) {
+    for (var n = 0; ; n++) {
+      var id = prefix + digest([from, n, text].join("\n"));
+      if (!rows[id] && incoming[id]) continue;
+      if (!rows[id]) return known[text] ? { id: known[text], there: true } : { id: id };
+      if (bare(rows[id]) === text) return { id: id, there: true };
+    }
+  }
+  function importPlan(target, incoming, both, adding) {
+    var st = cloneVal(target), data = cloneVal(incoming), p = data.private, clashes = 0;
+    var current = T.migratePrivateState(st), w = T.stateWords;
+    // All ids move in one step: a new id may be an old id of another row. An entry that stays wins.
+    var deskTo = Object.create(null), listTo = Object.create(null);
+    function rekey(obj, to) {
+      var out = {};
+      [true, false].forEach(function (moved) {
+        Object.keys(obj).forEach(function (k) { if ((to(k) !== k) === moved) out[to(k)] = obj[k]; });
+      });
+      return out;
+    }
+    function byId(rows) {
+      var out = Object.create(null);
+      (rows || []).forEach(function (l) { out[l.id] = l; });
+      return out;
+    }
+    function contents(rows) {
+      var out = Object.create(null);
+      Object.keys(rows).forEach(function (id) { var text = bare(rows[id]); out[text] = out[text] || id; });
+      return out;
+    }
+    var lists = byId(current.watchlists), newLists = byId(p && p.watchlists), newDesks = Object.assign({}, data.dashboards);
+    var knownLists = contents(lists), knownDesks = contents(st.dashboards);
+    if (p && p.watchlists) p.watchlists = p.watchlists.filter(function (l) {
+      var old = lists[l.id], from = l.id, text = bare(l), spot;
+      if (old && normJson(old) === normJson(l)) return false;
+      if (old) clashes++;
+      if (old && both) spot = spotFor(lists, knownLists, newLists, "l", from, text);
+      else if (!old && knownLists[text]) spot = { id: knownLists[text], there: true };
+      if (spot) {
+        listTo[from] = spot.id;
+        if (spot.there) return false;
+        l.id = spot.id;
+        if (!l.name.endsWith(w.copy)) l.name += w.copy;
+      }
+      return true;
+    });
+    Object.keys(data.dashboards || {}).forEach(function (id) {
+      var d = data.dashboards[id], prior = st.dashboards[id], own = d.source === "user", spot;
+      var tpl = own ? null : S.generated.find(function (x) { return x.id === id; });
+      var name = d.name || (tpl && tpl.name) || id;
+      if (prior && normJson(prior) === normJson(d)) return;
+      if (prior && own && !adding) clashes++;
+      if (prior && (adding || (own && both))) {
+        if (!own) {
+          if (!tpl) throw Error("missing template");
+          d = data.dashboards[id] = cloneVal(mergeDashboard(tpl, d));
+          d.source = "user"; d.name = d.name || name;
+        }
+        spot = spotFor(st.dashboards, knownDesks, newDesks, "user:", id, bare(d));
+      } else if (!prior && own && knownDesks[bare(d)]) spot = { id: knownDesks[bare(d)], there: true };
+      if (!spot) return;
+      deskTo[id] = spot.id;
+      delete data.dashboards[id];
+      if (spot.there) return;
+      d.id = spot.id;
+      d.name = name.endsWith(w.copy) ? name : name + w.copy;
+      data.dashboards[d.id] = d;
+    });
+    function desk(id) { return deskTo[id] || id; }
+    function listOf(id) { return listTo[id] || id; }
+    ["groups"].concat(UID_PREFS).forEach(function (k) { if (data[k]) data[k] = rekey(data[k], desk); });
+    if (data.order) data.order = Array.from(new Set(data.order.map(desk)));
+    if (p) {
+      if (p.watchlist) p.watchlist = listOf(p.watchlist);
+      if (p.checkpoints) p.checkpoints = rekey(p.checkpoints, listOf);
+      if (p.wlsel) p.wlsel = rekey(p.wlsel, function (k) {
+        var at = k.lastIndexOf(":");
+        return at < 0 ? k : desk(k.slice(0, at)) + k.slice(at);
+      });
+      Object.keys(p.wlsel || {}).forEach(function (k) { p.wlsel[k] = listOf(p.wlsel[k]); });
+    }
+    if (adding) {
+      function fill(target, source) {
+        Object.keys(source).forEach(function (k) {
+          if (!hasOwn(target, k)) target[k] = source[k];
+          else if (plainObj(target[k]) && plainObj(source[k])) fill(target[k], source[k]);
+        });
+      }
+      if (data.order) st.order = Array.from(new Set((st.order || []).concat(data.order)));
+      fill(st, pickSections(data, LAYOUT_KEYS));
+      data = p ? { private: p } : {};
+    }
+    if (p) {
+      var ids = new Set((current.watchlists || []).concat(p.watchlists || []).map(function (l) { return l.id; }));
+      if ([p.watchlist].concat(Object.values(p.wlsel || {}), Object.keys(p.checkpoints || {})).some(function (id) {
+        return id && !ids.has(id);
+      })) throw Error("missing list");
+    }
+    T.mergeLayoutImport(st, data);
+    return { state: st, clashes: clashes };
+  }
+  T.importPlan = importPlan;
+  var restore = T.restoreWork({ S: S, writer: writer, dialog: dialog, keys: LAYOUT_KEYS, serialize: function () { return T.serializeState(); },
+    pick: function (doc) { return pickSections(doc, LAYOUT_KEYS); }, migrate: migrateCandidate });
+  T.previewWork = function (data) { return restore.preview(data, "restore"); };
   function importLayouts(restorePrivate) {
     if (S.stateBroken) { T.toast("Your saved layout could not be read: nothing can be imported in this window.", true); return; }
     var inp = el("input", { type: "file", accept: ".json,application/json", style: { display: "none" } });
@@ -2762,22 +3061,14 @@
       rd.onload = function () {
         var res = T.validateLayoutImport(String(rd.result || ""), restorePrivate);
         if (!res.ok) { T.toast("Import failed: " + res.error, true); return; }
-        var n = res.summary;
-        confirmBox("Import " + f.name + "? It holds " + n.customDashboards + " custom dashboard" + (n.customDashboards === 1 ? "" : "s") + ", "
-          + n.overrides + " edited built-in dashboard" + (n.overrides === 1 ? "" : "s") + " and " + n.watchlists + " watchlist" + (n.watchlists === 1 ? "" : "s")
-          + (res.data.private ? ". This file includes private data. Matching lists, peer selections, notes, recent searches and review checkpoints in the file will replace yours."
-            : ". Matching layout entries will replace yours. Your private data will stay unchanged."), "Import").then(function (ok) {
-          if (!ok) return;
-          var rev = S.state._rev;
-          T.mergeLayoutImport(S.state, res.data);
-          if (rev !== undefined) S.state._rev = rev;
-          var at = S.cur ? [S.cur.id, S.tabId] : null;
-          S.cur = null;
-          if (!(at && openDashboard(at[0], at[1]))) openDefault();
-          saveNow();
-          T.toast("Imported " + n.customDashboards + " custom dashboard" + (n.customDashboards === 1 ? "" : "s") + ", " + n.overrides + " edited built-in and "
-            + n.watchlists + " watchlist" + (n.watchlists === 1 ? "" : "s"));
-        });
+        var data = res.data;
+        if (res.draft) { T.previewWork(data); return; }
+        if (!restorePrivate && data.private) {
+          var personal = data.private;
+          delete data.private;
+          if (Object.keys(data).length) restore.preview(data, "import").then(function (ok) { if (ok) return restore.preview({ private: personal }, "private"); });
+          else restore.preview({ private: personal }, "private");
+        } else restore.preview(data, restorePrivate ? "private" : "import");
       };
       rd.readAsText(f);
     });
@@ -2785,8 +3076,9 @@
     inp.click();
   }
   function renameDashboard() {
-    if (!S.cur || S.cur.source !== "user") return;
-    ask("Rename dashboard", S.cur.name, "Rename").then(function (v) { if (v) { S.cur.name = v; $("dash-title").textContent = v; touch(); } });
+    var d = S.cur;
+    if (!d || d.source !== "user") return;
+    ask("Rename dashboard", d.name, "Rename").then(function (v) { if (v && S.cur !== d) return T.toast(T.stateWords.away); if (v) { S.cur.name = v; $("dash-title").textContent = v; touch(); } });
   }
 
   // ---------- widget library ----------
@@ -2808,7 +3100,7 @@
   function addWidget(entry) {
     if (!S.cur) return;
     var tab = curTab(), d = entry.d;
-    var item = { uid: "w" + Date.now().toString(36) + Math.floor(Math.random() * 1e4), widgetId: d.widgetId, backend: entry.b.id, x: 0, y: S.grid.bottom(), w: Math.min(40, (d.gridData && d.gridData.w) || 20), h: Math.min(30, (d.gridData && d.gridData.h) || 14), params: {}, groups: [] };
+    var item = { uid: "w" + T.newStateId(), widgetId: d.widgetId, backend: entry.b.id, x: 0, y: S.grid.bottom(), w: Math.min(40, (d.gridData && d.gridData.w) || 20), h: Math.min(30, (d.gridData && d.gridData.h) || 14), params: {}, groups: [] };
     S.cur.groups.forEach(function (g) {
       if (item.groups.some(function (n) { return S.cur.groups.some(function (o) { return o.name === n && o.paramName === g.paramName; }); })) return;
       if (d.params.some(function (p) { return p.paramName === g.paramName && p.show !== false; })) item.groups.push(g.name);
@@ -2821,7 +3113,7 @@
     touch(); paintGroups(); paintEmpty();
     card.node.scrollIntoView({ block: "center" });
     checkAll();
-    T.toast("Added “" + d.name + "”");
+    T.whenSaved("Added “" + d.name + "”");
   }
   function openLibrary(sectionId) {
     if (!S.cur) return;
@@ -2943,7 +3235,7 @@
     if (!sym) return;
     if (T.sec.yieldOf(sym)) return goTo(yieldEntry(sym));
     ref = ref || T.entities.resolve("symbol", sym, { name: name });
-    T.sec.remember(sym, name, type);
+    if (!S.previewing) T.sec.remember(sym, name, type);
     var kind = T.sec.kind(sym, type);
     var target = kind === "market" ? ["d:markets", "chart", "Symbol"] : type === "mutualfund" ? ["d:etfs", "mutual-funds", "Fund"]
       : kind === "fund" ? ["d:etfs", "etf-profile", "Symbol"] : ["d:eq-company", "overview", "Symbol"];
@@ -2964,10 +3256,11 @@
   /** A dashboard exported from a workspace: saved only when the user clicks "Save as Dashboard", then opened. */
   T.saveExportedDashboard = function (id, dash) {
     if (!dash || String(id).indexOf("user:") !== 0) return false;
+    if (S.state.dashboards[id]) id = "user:" + T.newStateId();
     dash = Object.assign({}, dash, { id: id, source: "user" });
     S.state.dashboards[id] = dash;
     paintSidebar();
-    saveNow();
+    T.saveState();
     return openDashboard(id);
   };
   /** Live cards on the active tab for card-level AI chat tagging. No keys, no writes. */
@@ -3063,6 +3356,13 @@
   function withAI(fn) {
     T.loadAI().then(fn, function () { T.toast("The Agent Workspace could not be loaded. Restart the terminal and try again."); });
   }
+  T.previewInitial = function (search) {
+    if (!new URLSearchParams(search).has("goto")) return T.openInitialView(search);
+    var original = S.state;
+    S.state = cloneVal(original); S.previewing = true;
+    try { T.openInitialView(search); }
+    finally { S.state = original; S.previewing = false; }
+  };
   T.openInitialView = function (search) {
     var entry = T.parseGotoSearch(search);
     if (entry && S.generated.some(function (d) { return d.id === entry.dash; })) goTo(entry);
@@ -3081,7 +3381,7 @@
         return;
       }
     }
-    if (e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember, e.yield && e.name);
+    if (!S.previewing && e.remember && T.sec && T.sec.remember) T.sec.remember(e.remember, e.yield && e.name);
     if (e.yield) plainYield(e);
     if (e.jump) jumpTo(e.jump);
     else if (e.sec) return openSecurity(e.entity ? e.entity.id : e.sec.symbol, e.sec.type, e.sec.name, e.entity);
@@ -3251,6 +3551,25 @@
       if (S.state.last && S.state.last.id === k) S.state.last = null;
     });
   }
+  /** Bring saved work to today's form, against the dashboards of this page. True when that is to be saved. */
+  function migrateSaved(st) {
+    var live = S.state;
+    S.state = st;
+    try {
+      migrate();
+      var converted = {};
+      if ((st.v || 0) < 4) Object.keys(st.dashboards || {}).forEach(function (id) {
+        var d = st.dashboards[id];
+        if (id.indexOf("d:") === 0 && d && d.mode !== "overrides") converted[id] = 1;   // full copies migrateOverrides rebuilds
+      });
+      var m = migrateViewPrefs();
+      var m2 = migrateOverrides();
+      var m3 = applyUidMoves(converted);
+      sanitizeChartPrefs(st);
+      T.lastMigration = { viewPrefs: m, overrides: m2, uids: m3 };
+      return !!(m.released.length || m2.migrated.length || m2.released.length || m3.save);
+    } finally { S.state = live; }
+  }
   /** Short in-app guide (top bar "?", or the ? key). */
   function openHelp() {
     var el = T.el;
@@ -3333,7 +3652,11 @@
       if (lastInfo && lastInfo.restart && lastInfo.restart.last_ok === false) {
         restoreBtn();
         T.toast("Restart failed: " + (lastInfo.restart.error || "check local/logs"), true);
-        active.forEach(function (b) { b.service = "stopped"; watchBackend(b); });
+        active.forEach(function (b) {
+          takeService(b, lastInfo[b.id]);
+          if (b.service === "running" || b.service === "restarting") b.service = "stopped";
+          watchBackend(b);
+        });
         paintStatus();
         return;
       }
@@ -3398,9 +3721,11 @@
     var btn = $("btn-stop");
     if (btn) { btn.disabled = true; btn.textContent = "Stopping…"; }
     T.toast("Stopping Libre Terminal…");                     // the button is in the ... menu on a narrow bar
-    putState();
-    var until = Date.now() + 5000;
-    while (saving && Date.now() < until) await new Promise(function (r) { setTimeout(r, 100); });
+    if ((!await writer.flush() || writer.pending()) && !await T.confirm("Your last changes are not saved yet. The bar at the top says why. Stop anyway?", "Stop anyway")) {
+      S.stopping = false;
+      if (btn) { btn.disabled = false; btn.textContent = "Stop"; }
+      return;
+    }
     try {
       var res = await T.request("/api/services/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       if (!res.ok) throw T.httpError(res.status, await res.text().catch(function () { return ""; }));
@@ -3503,11 +3828,12 @@
     fitSidebar();
     window.addEventListener("resize", T.debounce(fitSidebar, 150));
     try {
-      var resps = await Promise.all([T.request("/api/config"), T.request("/api/state"), T.request("/api/dashboards", { timeout: 60000 })]);
-      var cfgr = resps[0], sr = resps[1], gr = resps[2];
+      var resps = await Promise.all([T.request("/api/config"), T.patient("/api/state", {}, heldAtStart, Infinity), T.request("/api/dashboards", { timeout: 60000 })]);
+      S.recovery = null;
+      var cfgr = resps[0], sr = resps[1].response, gr = resps[2];
       var parsed = await Promise.all([
         cfgr.json(),
-        sr.json().catch(function () { return {}; }),
+        resps[1].answer,
         gr.json().catch(function () { return {}; })
       ]);
       var cfg = parsed[0], st = parsed[1], gen = parsed[2];
@@ -3519,14 +3845,20 @@
       S.backends.forEach(function (b) { S.byId[b.id] = b; });
       window.addEventListener("message", function (event) {
         var d = event && event.data;
-        if (!d || d.type !== "openbb:widget-params:update" || !d.params || !d.params.symbol) return;
+        if (!d || (d.type !== "terminal:screen" && d.type !== "openbb:widget-params:update")) return;
         var okOrigin = event.origin === window.location.origin || S.backends.some(function (b) {
           if (!b.url) return false;
           try { return new URL(b.url).origin === event.origin; } catch (e) { return false; }
         });
         if (!okOrigin || !S.cur || !Array.isArray(S.cur.groups)) return;
         var owner = S.cards.find(function (c) { return c.ownsFrame && c.ownsFrame(event.source, event.origin); });
-        if (!owner || typeof d.params.symbol !== "string") return;
+        if (!owner) return;
+        if (d.type === "terminal:screen") {
+          if (owner.item.widgetId === "yfinance_screener_builder_obb" && event.ports[0])
+            event.ports[0].postMessage(T.screenId(S.cur.id, owner.item.uid));
+          return;
+        }
+        if (!d.params || typeof d.params.symbol !== "string") return;
         var sym = d.params.symbol.trim().toUpperCase();
         if (!/^[A-Z0-9^][A-Z0-9.=^-]{0,30}(:US)?$/.test(sym)) return;
         if (T.discoveryFrame(owner.item.widgetId)) {
@@ -3535,9 +3867,10 @@
           if (/^tmx_/.test(owner.item.widgetId) && !ref.venue && !/:US$/.test(sym)) {
             T.toast("No verified TMX venue. Select the listing in search."); return;
           }
+          var destination = T.research.active().id;
           T.menu(owner.node.querySelector(".w-tools") || owner.node, [
             { label: "Open " + ref.id + " · " + T.sec.where(ref.id), onClick: function () { T.openSecurity(ref.id, null, null, ref); } },
-            { label: "★ Watchlist · " + ref.id, onClick: function () { T.research.shortlist(ref.id); } }
+            { label: "★ Watchlist · " + ref.id, onClick: function () { T.research.shortlist(ref.id, destination); } }
           ]);
           return;
         }
@@ -3546,23 +3879,28 @@
           || S.cur.groups.filter(function (x) { return x.paramName === "symbol"; })[0];
         if (sym && g && g.value !== sym) setGroup(g, sym, event.source);
       });
-      if (!sr.ok) stateUnusable(st && st.detail);                                  // 503: unreadable, nothing restored
+      var baseToken = null, draft = null;
+      if (!sr.ok) { stateUnusable(st && st.detail, st && st.repair && restore.lost(st, sr.headers.get("X-State-Base"))); }                                  // 503: unreadable, nothing restored
       else if (plainObj(st)) S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
+      if (sr.ok && plainObj(st)) {
+        baseToken = sr.headers.get("X-State-Base");
+        draft = sets.kept(baseToken, gen, gr.headers.get("X-Dashboards"));                              // changes from before a reload that are not saved yet
+        if (draft) S.state = draft.doc;
+        if (baseToken) LAST_KEY += "." + baseToken.split(".")[0];
+      }
       T.migratePrivateState(S.state);
       var restored = sr.headers.get("X-State-Notice");
       if (restored) { try { notice(decodeURIComponent(restored)); } catch (e) { /* malformed header */ } }
       S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
       if (T.appearance) T.appearance.restore();
-      if (!gr.ok) notice((gen && gen.detail) || "The built-in dashboards could not be loaded.");
-      S.generated = gen.dashboards || [];
-      S.layoutRev = gen.layoutRev || "";            // the release whose card ids these dashboards use (see applyUidMoves)
-      S.concepts = gen.concepts || {};
-      S.columns = gen.columns || {};
+      if (!gr.ok) notice(S.noSet = (gen && gen.detail) || "The built-in dashboards could not be loaded.");
+      sets.show(gen, gr.ok && gr.headers.get("X-Dashboards") || "missing");
       T.colSpec = function (wid) { return S.columns[wid] || null; };
-      S.titles = gen.titles || {};
       T.titleOf = function (wid) { return S.titles[wid] || null; };     // plain-language card names (build_dashboards TITLES)
-      S.sections = (gen.sections || []).concat([{ id: "sources", name: "By data source" }]);
-      migrate();
+      if (!S.stateBroken) {
+        S.state = cloneVal(S.state);
+        writer.start(draft ? draft.base : S.state, draft ? draft.token : baseToken);
+      }
     } catch (e) {
       $("banner").classList.remove("hidden");
       $("banner").textContent = "The terminal UI server is not reachable. Restart it with Start.cmd (or start.sh).";
@@ -3581,17 +3919,9 @@
       }
     }
     safely(function () {
-      var v0 = S.state.v || 0, converted = {};
-      if (v0 < 4) Object.keys(S.state.dashboards || {}).forEach(function (id) {
-        var d = S.state.dashboards[id];
-        if (id.indexOf("d:") === 0 && d && d.mode !== "overrides") converted[id] = 1;   // full copies migrateOverrides rebuilds
-      });
-      var m = migrateViewPrefs();
-      var m2 = migrateOverrides();
-      var m3 = applyUidMoves(converted);
-      sanitizeChartPrefs(S.state);
-      T.lastMigration = { viewPrefs: m, overrides: m2, uids: m3 };
-      if (m.released.length || m2.migrated.length || m2.released.length || m3.save) saveNow();
+      if (S.stateBroken) return;
+      if (S.dashboardsShown === "built") { if (migrateSaved(S.state)) T.saveState(); } else sets.prepare(S.state);
+      if (draft) T.saveState();
     });
     // The page is drawn at once from the dashboards; the terminal's own views (this server) come first, and each data
     // backend fills its cards as soon as it answers (status per backend in the sidebar). Remote backends start loading
@@ -3608,7 +3938,8 @@
       ]);
     }
     S.booted = true;
-    safely(function () { paintSidebar(); T.openInitialView(window.location.search); pollWarmStatus(); });
+    safely(function () { paintSidebar(); T.previewInitial(window.location.search); pollWarmStatus(); });
+    sets.look();
   }
-  boot();
+  T.bootReady = boot();
 })(window.T);

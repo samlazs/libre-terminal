@@ -13,9 +13,16 @@ spec = importlib.util.spec_from_file_location("run_backend_reg", ROOT / "scripts
 rb = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rb)
 
+sample = '(function () {var INSTANCE_ID; INSTANCE_ID=sessionStorage.getItem("ob_screener_iid_"+key);var CONFIG_WID = 1;localStorage.getItem(_STATE_KEY);})();'
+scoped = rb._scope_screener(sample)
+check(scoped.startswith("(async function") and "terminal:screen" in scoped and "embedded ? sessionStorage" in scoped
+      and sample[sample.index("INSTANCE_ID="):sample.index("var CONFIG_WID")] in scoped,
+      "sibling screeners use independent slots, standalone still reads legacy state")
+check(rb._scope_screener("<html></html>") == "<html></html>", "unrelated discovery frames unchanged")
+
 # ---- registry shape
 ids = [p.id for p in rb.PATCHES]
-check(len(ids) == len(set(ids)) == 78, f"78 patches with unique ids ({len(ids)})")
+check(len(ids) == len(set(ids)) == 80, f"80 patches with unique ids ({len(ids)})")
 titles = [p.title for p in rb.PATCHES]
 check(len(titles) == len(set(titles)) and all(t.strip() for t in titles), "titles are unique and non-empty")
 tree = ast.parse((ROOT / "scripts" / "run_backend.py").read_text(encoding="utf-8"))
@@ -99,8 +106,8 @@ code = ("import importlib.util,json,sys\n"
 r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300, cwd=ROOT)
 line = next((ln for ln in reversed((r.stdout or "").splitlines()) if ln.startswith("{")), None)
 res = json.loads(line) if line else {}
-check(res.get("n") == 78 and res.get("failed") == [], f"all 78 patches apply on .venv-v5 ({res}; {(r.stderr or '')[-300:]})")
-check(res.get("applied") == 81, f"81 applied lines ({res.get('applied')})")
+check(res.get("n") == 80 and res.get("failed") == [], f"all 80 patches apply on .venv-v5 ({res}; {(r.stderr or '')[-300:]})")
+check(res.get("applied") == 83, f"83 applied lines ({res.get('applied')})")
 check(res.get("unverified") == [], f"no patch is unverified on .venv-v5 ({res.get('unverified')})")
 
 done("test_patch_registry")

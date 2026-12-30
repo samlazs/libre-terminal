@@ -631,6 +631,8 @@ def sec_fetch(url: str) -> str:
                 raise M.QueryError(429, "rate_limited", "SEC EDGAR is rate limiting; try again in a few minutes.") from None
             if status:
                 raise M.QueryError(502, "upstream", f"SEC EDGAR answered HTTP {status}.") from None
+            if e.kind == "unavailable":
+                raise M.QueryError(503, e.kind, str(e)) from None
             late = e.kind == "timeout"
             raise M.QueryError(504 if late else 502, "timeout" if late else "upstream",
                                "SEC EDGAR did not answer in time." if late else "SEC EDGAR could not be reached.") from None

@@ -1,0 +1,27 @@
+{
+  "v": 4,
+  "uidrev": "1.9.2",
+  "dashboards": {
+    "user:brief": {
+      "id": "user:brief",
+      "source": "user",
+      "name": "Brief",
+      "aiWorkspace": "source-A",
+      "tabs": [
+        {
+          "id": "main",
+          "name": "Desk",
+          "items": []
+        }
+      ],
+      "groups": [],
+      "aiBlocks": [
+        {
+          "id": "block-A",
+          "kind": "brief",
+          "text": "Synthetic brief"
+        }
+      ]
+    }
+  }
+}

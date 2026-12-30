@@ -264,6 +264,7 @@ DESKTOP_CHECKS = r"""
 window.__fcPromise = (async function (T) {
 __HELPERS__
   await waitBoot();
+  ok(T.writer && T.stateWriter && T.S.dashboardsShown === "built", "static demo loads the saved work writer");
   var bar = document.getElementById("demo-bar");
   ok(bar && bar.getBoundingClientRect().height >= 28, "demo bar visible");
   ok((document.getElementById("demo-date") || {}).textContent === "__SNAP_DATE__", "demo bar displays snapshot date");
