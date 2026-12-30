@@ -1930,7 +1930,7 @@
     if (S.restarting) return;
     S.restarting = true;
     var btn = $("btn-restart");
-    if (btn) { btn.classList.add("busy"); btn.disabled = true; btn.querySelector(".lbl").textContent = "Restarting…"; }
+    if (btn) { btn.classList.add("busy"); btn.disabled = true; btn.querySelector(".lbl").textContent = "Restarting…"; }      // lt-allow: as before, only while the service is asked; it comes back when that fails
     function restoreBtn() {
       S.restarting = false;
       if (btn) { btn.classList.remove("busy"); btn.disabled = false; btn.querySelector(".lbl").textContent = "Restart"; }
@@ -2033,7 +2033,7 @@
     if (!go) return;
     S.stopping = true;
     var btn = $("btn-stop");
-    if (btn) { btn.disabled = true; btn.querySelector(".lbl").textContent = "Stopping…"; }
+    if (btn) { btn.disabled = true; btn.querySelector(".lbl").textContent = "Stopping…"; }      // lt-allow: as before, only while the service is asked; it comes back when that fails
     T.toast("Stopping Libre Terminal…");                     // the button is in the ... menu on a narrow bar
     if ((!await writer.flush() || writer.pending()) && !await T.confirm("Your last changes are not saved yet. The bar at the top says why. Stop anyway?", "Stop anyway")) {
       S.stopping = false;

@@ -62,8 +62,8 @@ PLACES = {"card head": '<div class="w"><div class="w-head"><div class="w-tools">
 FIELDS = '<input type="text" value="Word"><input type="search" value="Word"><input type="number" value="1"><input type="date"><select><option>Word</option></select>'
 STATES = {"pointer": " hov", "pressed": " act", "on": " on", "greyed": ""}
 REACT = ("btn", "btn sq", "btn danger", "btn primary", "icon-btn", "icon-btn sq", "chip", "")
-react = "".join(f'<button class="{kind}" data-react="{kind}|rest">Word</button>' + "".join(f'<button class="{kind}{cls}" data-react="{kind}|{state}"{" disabled" if state == "greyed" else ""}>Word</button>' for state, cls in STATES.items()) for kind in REACT)
-buttons = "".join(f'<button class="{kind}" data-kind="{kind}">Word</button><button class="{kind}" data-kind="{kind}" disabled>Word</button>' for kind in sorted(kinds))
+react = "".join(f'<button class="{kind}" data-react="{kind}|rest">Word</button>' + "".join(f'<button class="{kind}{cls}" data-react="{kind}|{state}"{" disabled" if state == "greyed" else ""}>Word</button>' for state, cls in STATES.items()) for kind in REACT)      # lt-allow: the greyed state is what is measured here
+buttons = "".join(f'<button class="{kind}" data-kind="{kind}">Word</button><button class="{kind}" data-kind="{kind}" disabled>Word</button>' for kind in sorted(kinds))      # lt-allow: the greyed state is what is measured here
 page = "".join(f'<section data-place="{name}">{place % (buttons + react + FIELDS)}</section>' for name, place in PLACES.items())
 script = """
 var out = [], states = [];
