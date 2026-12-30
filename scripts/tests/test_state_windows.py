@@ -455,7 +455,7 @@ def faulted_save(obj, headers):
 
 server._save_state = faulted_save
 server.log = lambda *_: None
-assert server.STATE_FILE.is_relative_to(TMP_LOCAL)
+assert server.STATE_FILE.resolve().is_relative_to(TMP_LOCAL.resolve())
 server.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
 server.STATE_FILE.write_text(json.dumps({
     "v": 4, "uidrev": "1.9.2", "_rev": 2,
