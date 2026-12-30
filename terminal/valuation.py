@@ -568,7 +568,8 @@ def _yahoo_pack(sym, px_ccy, prof=None, last_px=None):
     fin_ccy = named.get("")
     if not fin_ccy:
         raise C.CompositeError(f"Yahoo Finance does not name the currency of the statements of {sym}, so no multiple is computed.", kind="not_covered")
-    if not px_ccy or not (prof or {}).get("market_cap") or not last_px:
+    home = C.non_us_listing(sym) and C.MINOR_UNITS.get(px_ccy, (px_ccy,))[0] == fin_ccy
+    if not px_ccy or not last_px or (not home and not (prof or {}).get("market_cap")):
         raise C.CompositeError("ADR share ratio could not be verified", kind="not_covered")
     conv = ""
     yfigs = yahoo_figures(sym, 1.0, {d for d, c in named.items() if c != fin_ccy})

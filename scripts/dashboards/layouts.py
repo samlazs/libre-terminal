@@ -337,7 +337,7 @@ DASHBOARDS = [
           auto=["etf/price_performance"]),
         T("ETF Search & Movers", rows=[[X("board", 24, 18, preset="major_etfs", title="Major ETFs (USD)"), X("perf_bars", 16, 18, preset="us_sectors", period="1D", title="Sector ETFs: 1D ranking")],
                                        [X("etf_search", 22, 16, title="Global ETF search"), W("etf/equity_exposure", 18, 16, params={"symbol": "AAPL"}, groups=[], title="ETF exposure by stock")]],
-          auto=[W("etf/discovery/gainers", title="ETF movers (gainers, losers, most active)"), "etf/discovery/*"], groups=[]),
+          auto=[W("etf/discovery/gainers", title="ETF movers (gainers, losers, most active)"), "etf/discovery/*", W("etf/search", provider="tmx", title="Canadian ETF search (TMX)")], groups=[]),
         T("Mutual Funds", rows=[[W("yfinance/funds/historical", 22, 18, title="Fund price chart", plot={"x": "date", "ys": ["close"], "split": "", "type": "line"}, view="chart"),
                                  W("yfinance/funds/info", 18, 18, title="Fund profile")],
                                 [W("yfinance/funds/performance", 20, 14, title="Fund performance"), W("yfinance/funds/holdings", 20, 14, title="Top holdings")],
