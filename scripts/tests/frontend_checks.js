@@ -6669,6 +6669,9 @@ window.__fcPromise = (async function (T) {
       var answer = { ok: true, status: 200, json: function () { return Promise.resolve({ results: rows }); }, text: function () { return Promise.resolve(JSON.stringify({ results: rows })); } };
       return hold ? hold.then(function () { return answer; }) : Promise.resolve(answer);
     };
+    // This dashboard exists only here. A save would rightly drop what refers to it and draw the page again.
+    var keepSave = T.saveState;
+    await T.writer.flush(); T.saveState = function () {};
     var open = function (g, ids) { T.S.cur = { id: "user:box", name: "Box", source: "user", groups: [g], tabs: [{ id: "t", name: "T", items: ids.map(function (w, i) { return { uid: "b" + i, widgetId: w, backend: "v5", params: {}, groups: [g.name] }; }) }] }; T.S.tabId = "t"; T.paintGroups(); };
     var box = function () { return document.querySelector('#groups input[data-group-param="symbol"]'); };
     var type = async function (v, ms) { box().focus(); box().value = v; box().dispatchEvent(new Event("input", { bubbles: true })); await tick(ms || 180); };
@@ -6710,7 +6713,7 @@ window.__fcPromise = (async function (T) {
         b.focus(); b.value = x[2]; b.dispatchEvent(new Event("input", { bubbles: true })); b.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); b.dispatchEvent(new Event("change"));
         ok(x[0].value === x[2] && !asked.length, x[0].name + " box: keeps what was typed, nothing searched (" + x[0].value + ")");
       });
-    } finally { T.closePop(); T.request = keepReq; T.S.cur = keepCur; T.S.tabId = keepTab; T.paintGroups(); delete (T.S.state.groups || {})["user:box"]; }
+    } finally { T.closePop(); T.request = keepReq; T.S.cur = keepCur; T.S.tabId = keepTab; T.paintGroups(); delete (T.S.state.groups || {})["user:box"]; T.saveState = keepSave; }
 
     // trades: the currency from the listing, time and price in view
     var trade = function (s, x) { return { date: "2026-12-29T16:00:00-05:00", symbol: s, price: 264.31, volume: 46, exchange: x || "TSX", buyer_name: "Citadel Securities Canada ULC", seller_name: "Morgan Stanley Canada Limited" }; };
