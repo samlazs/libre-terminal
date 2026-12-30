@@ -33,7 +33,7 @@ window.T = window.T || {};
     if (outer) { if (outer.aborted) ctl.abort(); else outer.addEventListener("abort", relay); }
     if (ms > 0) timer = setTimeout(function () { timedOut = true; ctl.abort(); }, ms);
     var init = { method: opts.method || "GET", signal: ctl.signal };
-    ["body", "headers", "mode", "cache", "credentials"].forEach(function (k) { if (opts[k] != null) init[k] = opts[k]; });
+    ["body", "headers", "mode", "cache", "credentials", "keepalive"].forEach(function (k) { if (opts[k] != null) init[k] = opts[k]; });
     return fetch(url, init).then(function (r) {
       if (!r || r.body === null) { done(); return r; }           // 204, 304, HEAD, no-cors: there is no body to wait for
       READS.forEach(function (m) {

@@ -79,10 +79,10 @@ def dash(name, made=None, rev="1.9.2"):
     return json.dumps({"dashboards": [{"id": name}], "sections": [], "layoutRev": rev} | ({"app": made["app"], "madeFor": made} if made else {}))
 
 
-def got_set(for_page=False):
+def got_set():
     """(name, source, layoutRev the page gets) or the error."""
     try:
-        out = json.loads(d.get(for_page)[0])
+        out = json.loads(d.get()[0])
     except (OSError, ValueError) as e:
         return type(e).__name__, start_state.dashboards_status(d)["shown"], None
     return out["dashboards"][0]["id"], start_state.dashboards_status(d)["shown"], out["layoutRev"]
@@ -141,34 +141,21 @@ with patch.object(start_state, "SEED", seed):
         check(got_set()[0] == "without", "a damaged or cut-off bundled copy is not used")
     job.unlink()
 
-    check(d.on_page is None and d.unsaved(TMP / "none.json", {"v": 4, "uidrev": "1.8"}) is None, "no page has asked this server for dashboards: one from before its start saves its own ids and uidrev together")
-
-    # what may be saved meanwhile (the page itself is asked in test_saved_layout.py)
-    state = TMP / "state-now.json"
-    base = {"v": 4, "uidrev": "1.9.2", "cardview": {"d:m": {"a-1": {"flip": True}}}, "private": {"v": 1, "notes": {}}}
-    state.write_text(json.dumps(base), encoding="utf-8")
-    moved, notes, empty = base | {"cardview": {"d:m": {"a-2": {"flip": True}}}}, base | {"private": {"v": 1, "notes": {"AAPL": "x"}}}, base | {"dashboards": {}, "colsel": {"d:m": {}}}
-    for source, on, off in (("built", (moved, notes, base | {"uidrev": "2.0"}), ()), ("earlier", (notes, empty, base), (moved, base | {"uidrev": "2.0"}, base | {"private": {"v": 1, "wlsel": {"d:m": "a"}}})),
-                            ("bundled", (moved, notes, empty), (base | {"uidrev": "2.0"}, moved | {"v": 5})), ("missing", (notes,), (moved,))):
-        now[0] = HERE | ({"app": "1.0"} if source == "missing" else {})
-        own.unlink(missing_ok=True)
-        if source in ("built", "earlier"):
-            own.write_text(dash("x", HERE | ({"packages": "p9"} if source == "earlier" else {})), encoding="utf-8")
-        seed.write_bytes(b"" if source == "earlier" else gzip.compress(dash("bundled", HERE).encode()))
-        check(got_set(for_page=True)[1] == source, source)
-        check([bool(d.unsaved(state, s)) for s in (*on, *off)] == [False] * len(on) + [True] * len(off), f"{source} on screen: what is saved and what is refused ({[d.unsaved(state, s) for s in (*on, *off)]})")
-        state.write_text(json.dumps({k: v for k, v in base.items() if k != "uidrev"}), encoding="utf-8")
-        check(bool(d.unsaved(state, {k: v for k, v in moved.items() if k != "uidrev"})) == (source != "built"), f"{source}: a layout that was never stamped waits for the set built here")
-        state.write_text(json.dumps(base), encoding="utf-8")
-    own.write_text(dash("x", HERE | {"packages": "p9"}), encoding="utf-8")
-    seed.write_bytes(b"")
+    # which set it is comes with the bytes, not from a memory that every open page shares
+    seed.write_bytes(gzip.compress(dash("bundled", HERE).encode()))
     now[0] = HERE
-    d.get(for_page=True)
-    own.write_text(dash("another", HERE), encoding="utf-8")
-    check(start_state.dashboards_status(d)["shown"] == "built" and d.unsaved(state, moved), "the new set is there, but the page still shows the earlier one: not until it is loaded again")
-    d.get(for_page=True)
-    check(d.unsaved(state, moved) is None, "loaded again: saved")
-    check(len(max((d.unsaved(state, moved) or "" for d.on_page in ("earlier", "bundled", "missing")), key=len)) <= 100, "the page shows 120 characters of it")
+    for text, says in ((dash("mine", HERE), ("built", "1.9.2", None)), (dash("mine", HERE | {"packages": "p9"}), ("bundled", "", "1.9.2"))):
+        own.write_text(text, encoding="utf-8")
+        raw, etag, source = d.get()
+        out = json.loads(raw)
+        check((source, out["layoutRev"], out.get("cardRev")) == says and start_state.dashboards_status(d)["rev"] == etag, f"{says[0]}: said with the set, and an earlier or bundled one says which card ids it has only as cardRev")
+
+    base = {"v": 4, "uidrev": "1.9.2", "cardview": {"d:m": {"a-1": {"flip": True}}}, "private": {"v": 1, "notes": {}}}
+    for what, change, cards in (("nothing", {}, False), ("a note", {"private": {"v": 1, "notes": {"AAPL": "x"}}}, False), ("an empty entry", {"dashboards": {}, "colsel": {"d:m": {}}}, False),
+                                ("a card", {"cardview": {"d:m": {"a-2": {"flip": True}}}}, True), ("the stamp", {"uidrev": "2.0"}, True), ("the version", {"v": 5}, True),
+                                ("a pinned list", {"private": {"v": 1, "wlsel": {"d:m:a-1": "a"}}}, True), ("a new dashboard", {"dashboards": {"user:1": {"id": "user:1"}}}, True)):
+        check(start_state.cards_changed(base, base | change) is cards, f"{what} changed: {'waits for the dashboards built here' if cards else 'is saved on any set'}")
+    check(not start_state.cards_changed({}, {"v": 4, "dashboards": {}}), "a first save of a new user says nothing about cards")
 
 got = json.loads(gzip.decompress(start_state.SEED.read_bytes()))
 check(got["madeFor"] == start_state.made_for(VERSION, False, []), "the bundled dashboards are made for the packages installed here, no keys and no legacy service: a first start opens on them")

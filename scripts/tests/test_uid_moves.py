@@ -19,6 +19,24 @@ from dashboards import moved as mv
 
 BASE = json.loads((ROOT / "scripts" / "dashboards" / "uid_baseline.json").read_text(encoding="utf-8"))
 
+def require_history(doc):
+    generations = {**doc.get("earlier", {}), doc["rev"]: doc["dashboards"]}
+    expected = {"1.7.1": 748, "1.9.2": 803, "2.0": 827}
+    for key, count in expected.items():
+        if sum(map(len, generations.get(key, {}).values())) != count:
+            raise AssertionError(f"missing or incomplete UID generation {key}")
+    return generations
+
+
+history = require_history(BASE)
+for missing in history:
+    try:
+        require_history({"earlier": {k: v for k, v in history.items() if k != missing}, "rev": "test", "dashboards": {}})
+    except AssertionError as exc:
+        check(str(exc) == f"missing or incomplete UID generation {missing}", f"replay identifies missing {missing}")
+    else:
+        raise AssertionError(f"replay accepted missing {missing}")
+
 # ---- the table itself
 revs = list(mv.MOVED_UIDS)
 check(revs and mv.layout_rev() == revs[-1], "layoutRev is the last release key")
@@ -76,7 +94,7 @@ check(not mv.problems({"d:a": lay(t1=["A", "B"])}, {"d:a": lay(t1=["B", "A"])}, 
 # ---- the real layout against the last release
 cat = catalog("v5")
 if not cat.exists():
-    print("test_uid_moves: layout replay skipped (missing V5 layout fixture)")
+    raise AssertionError("missing V5 layout fixture")
 else:
     defs = {"x": xwidgets.widgets(), "v5": json.loads(cat.read_text(encoding="utf-8")), "v4": {}}
     bd.load = lambda: defs
@@ -101,7 +119,7 @@ else:
     check(not bad, f"every card of the last release keeps its id or is in MOVED_UIDS[{BASE['rev']!r}] "
                    f"(run local/tools/derive_uid_moves.py): {bad[:6]}")
     # a state saved on any layout still in use (the last release, and one that ran between two releases) ends on the same cards
-    for first, layout in {**BASE.get("earlier", {}), BASE["rev"]: BASE["dashboards"]}.items():
+    for first, layout in history.items():
         wrong, lost, kept = [], [], 0
         for did, old in layout.items():
             new, ends = cur.get(did, {}), {}

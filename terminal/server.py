@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import errno
 import gzip
 import hashlib
 import importlib.util
@@ -40,6 +41,7 @@ import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
 import admission  # noqa: E402
 import start_state  # noqa: E402
+import state_store  # noqa: E402
 import xwidgets  # noqa: E402
 from redact import redact  # noqa: E402
 from version import VERSION  # noqa: E402
@@ -119,7 +121,25 @@ class StateUnreadable(Exception):
     """state.json exists but cannot be used, and no daily backup could replace it (the file is left untouched)."""
 
 
-def atomic_write(path: Path, text: str):
+def _storage_error(exc):
+    """What to tell the page. Busy is temporary and the page asks again by itself; read-only only when that is shown."""
+    path = Path(getattr(exc, "filename2", None) or exc.filename or STATE_FILE)
+    held = state_store.refused(exc)
+    if isinstance(exc, TimeoutError) or (held and not state_store.read_only(path)):
+        home = STATE_DIR.parent
+        window = isinstance(exc, TimeoutError) and exc.errno != errno.EBUSY
+        return {"detail": "Another window is saving. Wait a moment and try again." if window else
+                "Another program is using your saved work. Trying again.", "busy": True,
+                "file": "local/" + path.relative_to(home).as_posix() if path.is_relative_to(home) else path.name}
+    if held or exc.errno == errno.EROFS:
+        return {"detail": "Saved work is read-only. Allow writing to the local folder and try again."}
+    if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in (39, 112):
+        return {"detail": "No space left on disk. Free some space and try again."}
+    reason = str(exc.strerror or exc).rstrip(". ")
+    return {"detail": f"Not saved. {reason}. Check the local folder and try again.", "temporary": True}
+
+
+def atomic_write(path: Path, text: str, *, durable=False):
     """Write through a temporary file and replace: a crash or a full disk never leaves half a file behind."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
@@ -129,10 +149,10 @@ def atomic_write(path: Path, text: str):
             os.fsync(f.fileno())
         for attempt in range(5):
             try:
-                os.replace(tmp, path)
+                state_store.replace(tmp, path, durable)
                 return
-            except PermissionError:             # Windows: a virus scanner or indexer holding the old file for a moment
-                if attempt == 4:
+            except OSError as e:  # Windows scanners may hold a mapping as well as an open handle.
+                if attempt == 4 or not state_store.refused(e) or (not attempt and state_store.read_only(path)):
                     raise
                 time.sleep(0.1 * (attempt + 1))
     except BaseException:
@@ -145,11 +165,19 @@ def atomic_write(path: Path, text: str):
         raise
 
 
-def _parse_state(path: Path):
+def _state_json(raw):
+    return json.loads(raw, parse_constant=lambda _: None, parse_float=lambda v: composite.finite(float(v)))
+
+
+def _parse_state(path: Path, raw=None):
     """(state, None) or (None, reason)."""
     try:
-        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj = _state_json(state_store.read(path) if raw is None else raw)
     except OSError as e:
+        if path == STATE_FILE and not isinstance(e, FileNotFoundError):
+            raise state_store.in_use(path) from None  # a cloud folder has errors of its own for a file it holds
+        if isinstance(e, TimeoutError):
+            raise  # the newest copy is in use: never settle for an older one
         return None, f"cannot be read ({e.strerror or e})"
     except (ValueError, RecursionError):
         return None, "is not valid JSON"
@@ -163,7 +191,13 @@ def _parse_state(path: Path):
 
 def _backups() -> list:
     """Daily copies, newest first (state.YYYYMMDD.bak.json)."""
-    return sorted(STATE_DIR.glob("state.[0-9]*.bak.json"), key=lambda p: p.name, reverse=True)
+    def dated(p):
+        try:
+            dt.datetime.strptime(p.name, "state.%Y%m%d.bak.json")
+            return not p.is_symlink() and p.is_file()
+        except ValueError:
+            return False
+    return sorted((p for p in STATE_DIR.glob("state.????????.bak.json") if dated(p)), reverse=True)
 
 
 KEEP_BACKUPS = 30
@@ -182,10 +216,20 @@ def prune_backups(keep: int = KEEP_BACKUPS) -> list:
     return gone
 
 
+def _carry(doc, rev):
+    """A new revision for work that is only put back. The stamp of the version that saved it moves along when it was
+    valid; work of an older program stays without one, so that its copy is recognised (state_store.prune)."""
+    if doc.get("_savedRev") == doc.get("_rev", 0):
+        doc["_savedRev"] = rev
+    doc["_rev"] = rev
+
+
 def load_state():
     """(state, notice). Called with _state_lock held. A state.json that cannot be used is moved aside as
     state.corrupt-<time>.json and the newest valid daily copy takes its place (notice says so); with no valid copy,
     StateUnreadable is raised and nothing on disk changes, so a save can never overwrite the damaged file."""
+    if state_store.missing(STATE_FILE):
+        raise StateUnreadable("Your saved file is missing. Choose a recovery option.")
     if not STATE_FILE.exists():
         return {}, None
     obj, problem = _parse_state(STATE_FILE)
@@ -195,9 +239,17 @@ def load_state():
         good, _ = _parse_state(bak)
         if good is None:
             continue
-        aside = STATE_DIR / f"state.corrupt-{time.strftime('%Y%m%d-%H%M%S')}.json"
-        os.replace(STATE_FILE, aside)
-        atomic_write(STATE_FILE, json.dumps(good))
+        if any(doc.get("rev", -1) > good.get("_rev", 0) for doc in state_store.snapshots(STATE_DIR, "")):
+            raise StateUnreadable(f"Your saved layout {problem}. A newer copy than the daily one exists. Choose a recovery option.")
+        aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
+        damaged = state_store.read(STATE_FILE)
+        state_store.preserve(aside, damaged)
+        if aside.read_bytes() != damaged:
+            raise OSError("damaged copy mismatch")
+        good["_generation"] = str(time.time_ns())
+        if "_op" in good:
+            _carry(good, max(good.get("_rev", 0) + 1, time.time_ns() // 1_000_000))
+        atomic_write(STATE_FILE, json.dumps(good, allow_nan=False), durable=True)
         log(f"invalid state.json kept aside as {aside.name}, restored from {bak.name}")
         return good, (f"Your saved layout file {problem}. It was kept as local/state/{aside.name} and the copy from "
                       f"{bak.name[6:14]} (local/state/{bak.name}) was restored; changes made after that copy are not in it.")
@@ -365,8 +417,343 @@ PLOTLY_JS = _plotly_js()
 
 ABORTS = (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)
 
-# Keep in step with the page's layout / private projections. Layout versions and UID
-# revisions describe dashboard edits only. Private data evolves independently.
+def snapshot_before_update():
+    """S13 calls with all writers stopped, before replacing any program files."""
+    with state_store.locked(STATE_DIR, _state_lock) as scope:
+        obj = _read_current()
+        key = state_store.snapshot_before_update(STATE_DIR, scope, obj, atomic_write)
+        state_store.prune(STATE_DIR, {key})
+        return key
+
+
+def _read_current():
+    if state_store.missing(STATE_FILE):
+        raise StateUnreadable("Saved work is missing.")
+    if not STATE_FILE.exists():
+        return {}
+    old, problem = _parse_state(STATE_FILE)
+    if old is None:
+        raise StateUnreadable("Saved work could not be verified.")
+    return old
+
+
+def rollback_19(key, expected):
+    """Verify both data trees. S13 copies the first into a separate stopped root."""
+    with state_store.locked(STATE_DIR, _state_lock) as scope:
+        doc = state_store.verified(STATE_DIR, scope, key)
+        if doc["kind"] != "update" or expected != state_store.token(scope, STATE_FILE):
+            raise ValueError("Wrong update or saved revision")
+        old_root = state_store.recovery(STATE_DIR) / key
+        if "state.json" in doc["files"]:
+            prior, problem = _parse_state(old_root / "state" / "state.json")
+            if problem or tuple(map(int, prior.get("uidrev", "0").split("."))) > (1, 9, 2):
+                raise ValueError("Incompatible saved version")
+        current = state_store.snapshot_before_update(STATE_DIR, scope, _read_current(), atomic_write, kind="newer")
+        state_store.verified(STATE_DIR, scope, key)
+        state_store.prune(STATE_DIR, {key, current})
+        return old_root, state_store.recovery(STATE_DIR) / current
+
+
+def _best_copy(scope):
+    """(work, when it was copied) of the newest readable copy, or (None, None)."""
+    candidates = ((_parse_state(path)[0], path) for path in _backups())
+    best, path = max((row for row in candidates if row[0] is not None), key=lambda row: row[0].get("_rev", 0), default=(None, None))
+    created = path and time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(path.stat().st_mtime))
+    for doc in sorted(state_store.snapshots(STATE_DIR, scope), key=lambda d: d.get("rev", -1), reverse=True):
+        if doc.get("damaged") or (best and doc["rev"] < best.get("_rev", 0)):
+            continue
+        try:
+            obj = _open_copy(scope, doc["id"])
+            if obj.get("_rev", 0) == doc["rev"]:
+                return obj, doc["created"]
+        except TimeoutError:
+            raise  # a newer copy is in use: never settle for an older one
+        except state_store.BAD_COPY:
+            continue  # lt-allow: damaged copies remain listed, try the next candidate
+    return best, created
+
+
+def _repairable():
+    """The file is gone or holds no usable work. A file of a newer version is neither (StateUnreadable)."""
+    return state_store.missing(STATE_FILE) or (STATE_FILE.exists() and _parse_state(STATE_FILE)[0] is None)
+
+
+def _offer_copy():
+    """What the page needs to let a person choose: is there a choice, and which copy would be used."""
+    try:
+        if not _repairable():
+            return {}
+        best, created = _best_copy(state_store.identity(STATE_DIR))
+    except TimeoutError:
+        raise  # a copy is in use. The choice comes when it can be read.
+    except (StateUnreadable, OSError):
+        return {}  # lt-allow: unsupported, the answer already says so and offers no choice
+    copy = best and {"created": created, "rev": best.get("_rev", 0), "holds": state_store.holds(best)}
+    return {"repair": True, "copy": copy}
+
+
+def repair_state(scope, action, expected, op, best):
+    if not _repairable() or expected != state_store.empty(scope, STATE_FILE):
+        now = _parse_state(STATE_FILE)[0] if STATE_FILE.exists() else None
+        if now and now.get("_op") == op:  # done before, only the answer was held up
+            return 200, {"ok": True, "op": op, "rev": now["_rev"]}, state_store.token(scope, STATE_FILE)
+        return 409, {"detail": "Reload before recovery."}, None
+    if action == "recover" and best is None:
+        return 404, {"detail": "No readable copy was found."}, None
+    restored = dict(best) if action == "recover" else {"v": 4, "dashboards": {}, "_rev": 0, "_savedRev": 0, "_app": VERSION}
+    _carry(restored, max(time.time_ns() // 1_000_000, (best or {}).get("_rev", 0) + 1))
+    restored.update(_op=op, _generation=op)
+    raw = json.dumps(restored, ensure_ascii=False, allow_nan=False)
+    if STATE_FILE.exists():
+        aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
+        state_store.preserve(aside, damaged := state_store.read(STATE_FILE))
+        if aside.read_bytes() != damaged:
+            raise OSError("damaged copy mismatch")
+    atomic_write(STATE_FILE, raw, durable=True)
+    if state_store.read(STATE_FILE, state_store.WAIT) != raw.encode():
+        raise OSError("Recovery could not be verified")
+    state_store.remember(STATE_FILE, atomic_write)
+    return 200, {"ok": True, "op": op, "rev": restored["_rev"]}, state_store.token(scope, STATE_FILE)
+
+
+def _open_copy(scope, key):
+    doc = state_store.verified(STATE_DIR, scope, key)
+    path = state_store.recovery(STATE_DIR) / key / "state" / "state.json"
+    raw = state_store.read(path)
+    if hashlib.sha256(raw).hexdigest() != doc["files"]["state.json"]:
+        raise ValueError("Snapshot changed")
+    obj = _state_json(raw)
+    if validate_state(obj, stored=True):
+        raise ValueError("Invalid layout")
+    return obj
+
+
+def _snapshot_list(key):
+    # Manifests are published last and immutable. Listing must also work on read-only media.
+    identity = state_store.identity(STATE_DIR)
+    if not key:
+        return [{k: doc[k] for k in ("id", "created", "rev", "kind", "earlier", "damaged", "what", "session", "holds", "app") if k in doc}
+                for doc in state_store.snapshots(STATE_DIR, identity)]
+    combined = key.endswith("/work")
+    obj = _open_copy(identity, key.removesuffix("/work"))
+    layout = {k: obj[k] for k in (*LAYOUT_SHAPE, "uidrev") if k in obj}
+    if combined:
+        layout.update(v=4, private=migrate_state(obj)["private"])
+        layout.setdefault("dashboards", {})
+    if "ui" in layout:
+        layout["ui"] = {k: v for k, v in layout["ui"].items() if k in ("collapsed", "pngAttribution")}
+    return layout
+
+
+def _drop_deleted_refs(doc):
+    """Personal dashboards and lists have complete local inventories. Built-ins do not."""
+    dashboards, private = doc.get("dashboards", {}), doc["private"]
+    lists = {w["id"] for w in private.get("watchlists", [])} or {"main"}
+    changed = False
+
+    def gone(key):
+        return isinstance(key, str) and key.startswith("user:") and key not in dashboards
+
+    for name in ("groups", "srcsel", "viewsel", "colsel", "cardview", "libsel"):
+        for key in list(doc.get(name, {})):
+            if gone(key):
+                del doc[name][key]
+                changed = True
+    if any(map(gone, doc.get("order", []))):
+        doc["order"] = [k for k in doc["order"] if not gone(k)]
+        changed = True
+    if gone((doc.get("last") or {}).get("id")):
+        doc["last"] = None
+        changed = True
+    if private.get("watchlist") and private["watchlist"] not in lists:
+        del private["watchlist"]
+        changed = True
+    for name in ("wlsel", "checkpoints"):
+        kept = {}
+        for key, value in private.get(name, {}).items():
+            if name == "checkpoints":
+                valid = key in lists
+            else:
+                valid = not gone(key.rpartition(":")[0]) and (not value or value in lists)
+            if valid:
+                kept[key] = value
+        if len(kept) != len(private.get(name, {})):
+            private[name] = kept
+            changed = True
+    return changed
+
+
+def _changed_paths(a, b, path=""):
+    """Use the same conflict units as mergeEdits, even when a restore returns to an older value."""
+    if a == b or path in ("last", "private.recent", "ui.history"):
+        return
+    if path == "private.watchlists" or re.fullmatch(r"dashboards\.[^.]+\.tabs", path):
+        left, right = ({row.get("id"): row for row in rows or []} for rows in (a, b))
+        if list(left) != list(right):
+            yield path + ".order"
+        for key in left.keys() | right.keys():
+            if left.get(key) != right.get(key):
+                yield f"{path}.{key}"
+    elif ((isinstance(a, dict) and isinstance(b, dict) or
+           (a is None or b is None) and path in ("groups", "ui", "private.notes", "private.wlsel",
+                                                 "srcsel", "viewsel", "colsel", "cardview", "libsel")) and
+          not re.fullmatch(r"private\.(checkpoints|peers)\.[^.]+|dashboards\.[^.]+\.overrides\.[^.]+", path)):
+        a, b = a or {}, b or {}
+        for k in a.keys() | b.keys():
+            if path or (k in STATE_SHAPE and not k.startswith("_")):
+                yield from _changed_paths(a.get(k), b.get(k), f"{path}.{k}" if path else k)
+    else:
+        yield path
+
+
+def _apply_changes(previous, changes):
+    """Expand a close-time delta only after matching both revision and base token."""
+    doc = {k: v for k, v in previous.items() if k in STATE_SHAPE}
+    if not isinstance(changes, list):
+        raise ValueError("invalid changes")
+    for item in changes:
+        if not isinstance(item, list) or len(item) not in (1, 2):
+            raise ValueError("invalid edit")
+        keys = item[0]
+        if (not isinstance(keys, list) or not 1 <= len(keys) <= 64 or
+                not all(isinstance(k, str) and k not in FORBIDDEN_KEYS for k in keys) or
+                keys[0] not in STATE_SHAPE or keys[0] == "_rev"):
+            raise ValueError("invalid path")
+        target = doc
+        for k in keys[:-1]:
+            child = target.setdefault(k, {})
+            if not isinstance(child, dict):
+                raise ValueError("invalid target")
+            target[k] = dict(child)
+            target = target[k]
+        if len(item) == 1:
+            target.pop(keys[-1], None)
+        else:
+            target[keys[-1]] = item[1]
+    if validate_state(doc):
+        raise ValueError("invalid changes")
+    return doc
+
+
+def _heading(headers):
+    """What the person did, in the page's words, for the name of the recovery copy."""
+    return " ".join(urllib.parse.unquote(headers.get("X-State-What", ""))[:200].split())
+
+
+def _session(headers):
+    value = headers.get("X-State-Session", "")
+    return value if re.fullmatch("[0-9a-f]{32}", value) else ""
+
+
+def _save_state(obj, headers):
+    action = headers.get("X-State-Action", "save")
+    if action in ("recover", "fresh"):
+        op = headers.get("X-State-Op", "")
+        expected = headers.get("X-State-Base")
+        if not re.fullmatch("[a-zA-Z0-9-]{1,64}", op):
+            raise ValueError("Invalid recovery operation")
+        best = _best_copy(expected.split(".")[0])[0] if action == "recover" and expected else None
+        with state_store.locked(STATE_DIR, _state_lock) as scope:
+            return repair_state(scope, action, expected, op, best)
+    with state_store.locked(STATE_DIR, _state_lock) as scope:
+        old = {}
+        if state_store.missing(STATE_FILE):
+            raise StateUnreadable("Your saved file is missing. Choose a recovery option.")
+        base = state_store.empty(scope, STATE_FILE)
+        if STATE_FILE.exists():
+            raw = state_store.read(STATE_FILE)
+            old, problem = _parse_state(STATE_FILE, raw)
+            if old is None:
+                raise StateUnreadable("The saved file is unreadable. Reload to recover it.")
+            base = state_store.revision(scope, STATE_FILE, raw, old)
+        rev = old.get("_rev", 0)
+        expected = headers.get("X-State-Base")
+        op = headers.get("X-State-Op", "")
+        if (obj.get("_rev", 0) != rev or (expected and expected != base)
+                or (not expected and ("_op" in old or headers.get("Origin")))):
+            return 409, {"detail": "The saved layout changed in another window.", "state": old}, base
+        if expected and not re.fullmatch("[a-zA-Z0-9-]{1,64}", op):
+            return 400, {"detail": "Invalid save identifier."}, base
+        previous = migrate_state(old)
+        if headers.get("X-State-Delta"):
+            if not expected or action != "save" or set(obj) - {"_rev", "changes"}:
+                raise ValueError("invalid delta")
+            obj = _apply_changes(previous, obj.get("changes"))
+        incoming = migrate_state(obj)
+        # Bound pages send a complete document. Legacy unbound clients sent partial updates.
+        if expected:
+            result = {k: v for k, v in previous.items() if k not in STATE_SHAPE}
+            result.update(incoming)
+        else:
+            result = {**previous, **incoming, "private": {**previous["private"], **incoming["private"]}}
+        result["_rev"] = rev + 1
+        if action not in ("save", "import", "private", "layout", "delete", "undo", "restore"):
+            return 400, {"detail": "Unknown save action."}, base
+        if action in ("import", "layout", "restore"):
+            prior_ui = old.get("ui", {})
+            supplied = incoming.get("ui", {})
+            if ((action != "restore" and incoming["private"] != previous["private"]) or
+                    any(k in supplied and supplied[k] != prior_ui.get(k, default)
+                        for k, default in (("addr", True), ("history", None)))):
+                return 400, {"detail": "Layout contains private changes."}, base
+            if action != "restore":
+                result["private"] = dict(previous["private"])
+            portable = ("collapsed", "pngAttribution")
+            result["ui"] = {**{k: v for k, v in prior_ui.items() if k not in portable or action == "import"},
+                            **{k: v for k, v in supplied.items() if k in portable}}
+            result["last"] = old.get("last")
+        elif action == "private":
+            result = {**previous, "private": incoming["private"], "_rev": rev + 1}
+        if "addr" in old.get("ui", {}) and "addr" not in result.get("ui", {}):
+            result.setdefault("ui", {})["addr"] = old["ui"]["addr"]
+        if expected:
+            result["_op"] = op
+            result["_savedRev"], result["_app"] = rev + 1, VERSION  # an older program keeps both and only moves _rev
+            history = old.get("_ops")
+            result["_ops"] = (history[-63:] if isinstance(history, list) else []) + [[op, rev + 1]]
+        cleaned = bool(expected) and _drop_deleted_refs(result)
+        if expected and action != "save":
+            touched = old.get("_touched")
+            touched = dict(touched) if isinstance(touched, dict) else {}
+            touched.update(dict.fromkeys(_changed_paths(previous, result), rev + 1))
+            result["_touched"] = touched
+        if validate_state(result, stored=True):
+            return 400, {"detail": "Invalid combined state."}, base
+        if headers.get("X-Dashboards", "built") != "built" and start_state.cards_changed(previous, result):
+            return 400, {"detail": "Changes to cards wait until the dashboards of this version are ready."}, base
+        text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        encoded = text.encode()
+        if len(encoded) > MAX_STATE_BYTES:
+            return 413, {"detail": "Combined saved work exceeds 5 MB."}, base
+        created = set()
+        if expected and old and (old.get("_savedRev") != rev or old.get("uidrev") != result.get("uidrev")):
+            created.add(state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, session=_session(headers)))
+        kept = action if action != "save" else "delete" if headers.get("X-State-Keep") else None  # a tab or a card
+        if kept:
+            created.add(state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, kind=kept,
+                                                           what=_heading(headers), session=_session(headers)))
+        try:
+            if STATE_FILE.exists():
+                bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
+                if not bak.exists():
+                    atomic_write(bak, json.dumps(_state_json(raw), ensure_ascii=False, allow_nan=False), durable=bool(expected))
+            atomic_write(STATE_FILE, text, durable=bool(expected))
+        except BaseException:
+            state_store.drop(STATE_DIR, created)
+            raise
+        if state_store.read(STATE_FILE, state_store.WAIT) != encoded:
+            raise OSError("saved work could not be verified")
+        state_store.remember(STATE_FILE, atomic_write)
+        prune_backups()
+        if created:
+            state_store.prune(STATE_DIR, created)
+        receipt = {"ok": True, "rev": rev + 1, "op": op}
+        if cleaned:
+            receipt["state"] = result
+        return 200, receipt, state_store.revision(scope, STATE_FILE, encoded, result)
+
+
+# Layout versions describe dashboard edits only. Private data evolves independently.
 LAYOUT_SHAPE = {"dashboards": dict, "ui": dict, "groups": dict, "libsel": dict, "srcsel": dict,
                 "viewsel": dict, "colsel": dict, "cardview": dict, "collapsed": dict, "order": list}
 PRIVATE_SHAPE = {"watchlists": list, "watchlist": str, "wlsel": dict, "recent": list, "peers": dict,
@@ -375,7 +762,8 @@ STATE_SHAPE = {**LAYOUT_SHAPE, **PRIVATE_SHAPE, "private": dict, "v": int, "uidr
                "_rev": int, "last": (dict, type(None))}
 REVIEW_KEYS = {"reviewed_at_utc", "reviewed_symbols"}
 LOCAL_KEYS = set(PRIVATE_SHAPE) | REVIEW_KEYS | {"private", "checkpoints", "research", "activeListId"}
-UNSUPPORTED_STATE = {"forbidden or misplaced state field", "invalid legacy state", "invalid private state", "'private' has the wrong type"}
+UNSUPPORTED_STATE = {"forbidden or misplaced state field", "invalid legacy state", "invalid private state",
+                     "'private' has the wrong type", "invalid address history setting"}
 FORBIDDEN_KEYS = {"__proto__", "constructor", "prototype"}
 
 
@@ -463,6 +851,8 @@ def validate_state(obj, *, stored=False) -> str | None:
             return f"'{k}' has the wrong type"
         if not _safe_tree(v, k in LAYOUT_SHAPE):
             return "forbidden or misplaced state field"
+    if not isinstance(obj.get("ui", {}).get("addr", True), bool):
+        return "invalid address history setting"
     if "private" in obj and not _valid_private(obj["private"]):
         return "invalid private state"
     if any(k in obj for k in PRIVATE_SHAPE):
@@ -997,14 +1387,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, xwidgets.widgets())
         if path == "/api/dashboards":
             try:
-                raw, etag = _dashboards.get(for_page=True)
+                raw, etag, source = _dashboards.get()
             except FileNotFoundError:
                 return self._json(503, {"detail": "The dashboards are not built yet (local/dashboards.json is missing). Start the terminal "
                                         "with Start.cmd (or start.sh), which builds them once the data backends answer.", "sections": [], "dashboards": []})
             except (OSError, ValueError):
                 return self._json(503, {"detail": "The built-in dashboards (local/dashboards.json) could not be read. Restart the terminal "
                                         "to rebuild them (Start.cmd or start.sh).", "sections": [], "dashboards": []})
-            return self._cached_json(raw, etag, {"X-Dashboards": _dashboards.on_page})         # built, bundled or earlier: which set this is
+            return self._cached_json(raw, etag, {"X-Dashboards": source})         # built, bundled or earlier: which set this is
         if path.startswith("/x/"):
             if not self._may_read():
                 return self._json(403, {"detail": "cross-origin request refused"})
@@ -1012,22 +1402,58 @@ class Handler(BaseHTTPRequestHandler):
             params = {k: v[-1] for k, v in query.items()}
             name = path[3:].strip("/")
             return self._admit_view(name, params)
+        if path == "/api/state/snapshots" or path.startswith("/api/state/snapshots/"):
+            if not self._same_origin():
+                return self._json(403, {"detail": "cross-origin request refused"})
+            key = path.partition("/snapshots/")[2]
+            try:
+                return self._json(200, _snapshot_list(key))
+            except (PermissionError, TimeoutError) as e:
+                return self._json(503, {**_storage_error(e), "detail": "Saved copies are in use. Wait a moment and try again.", "busy": True})
+            except state_store.BAD_COPY:
+                gone = not state_store.present(STATE_DIR, key.removesuffix("/work"))
+                return self._json(404, {"detail": "This copy is no longer kept." if gone else "This copy is damaged.",
+                                        "gone": gone})
         if path == "/api/state":
             if not self._same_origin():
                 return self._json(403, {"detail": "cross-origin request refused"})
-            with _state_lock:
-                try:
+            try:
+                with state_store.locked(STATE_DIR, _state_lock) as scope:
                     obj, notice = load_state()
-                except StateUnreadable as e:
-                    return self._json(503, {"detail": str(e), "state_unreadable": True})
-                except OSError as e:
-                    log(f"state.json could not be restored: {e}")
-                    return self._json(503, {"detail": f"Your saved layout could not be read or restored ({e.strerror or e}). Nothing is saved "
-                                            "until this is fixed.", "state_unreadable": True})
+                    if STATE_FILE.exists():
+                        state_store.remember(STATE_FILE, atomic_write)
+                    base = state_store.token(scope, STATE_FILE)
+            except StateUnreadable as e:
+                try:
+                    offer = _offer_copy()
+                except TimeoutError as wait:
+                    return self._json(503, _storage_error(wait))
+                return self._json(503, {"detail": str(e), "state_unreadable": True,
+                                        "missing": state_store.missing(STATE_FILE), **offer},
+                                  headers={"X-State-Base": state_store.empty(scope, STATE_FILE)})
+            except OSError as e:
+                problem = _storage_error(e)
+                # Read a single atomic image without attempting a repair when the lock is held or read-only.
+                if isinstance(e, (PermissionError, TimeoutError)):
+                    try:
+                        scope = state_store.identity(STATE_DIR)
+                        data = state_store.read(STATE_FILE)
+                        obj, _ = _parse_state(STATE_FILE, data)
+                        if obj is not None and scope:
+                            told = {} if problem.get("busy") else {"X-State-Notice": urllib.parse.quote(problem["detail"])}
+                            return self._json(200, obj, headers={
+                                "X-State-Base": state_store.revision(scope, STATE_FILE, data, obj), **told})
+                    except (OSError, StateUnreadable) as unread:
+                        log(f"saved work not readable without the lock: {type(unread).__name__}")
+                        if isinstance(unread, TimeoutError):
+                            problem = _storage_error(unread)
+                return self._json(503, problem if problem.get("busy") else {**problem, "state_unreadable": True})
             raw = self._dumps_strict(obj)
-            if notice:                                      # said once, with the restored copy
-                return self._send(200, raw, "application/json; charset=utf-8", headers={"X-State-Notice": urllib.parse.quote(notice)})
-            return self._cached_json(raw, '"' + hashlib.sha1(raw).hexdigest()[:20] + '"')
+            headers = {"X-State-Base": base}
+            if notice:
+                headers["X-State-Notice"] = urllib.parse.quote(notice)
+                return self._send(200, raw, "application/json; charset=utf-8", headers=headers)
+            return self._cached_json(raw, '"' + base + '"', headers=headers)
         if path == "/vendor/plotly.min.js":
             if PLOTLY_JS is None:
                 return self._json(404, {"detail": "plotly not installed in this environment"})
@@ -1204,45 +1630,26 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError(f"Non-standard JSON constant {c!r}")
 
         try:
-            obj = json.loads(raw.decode("utf-8"), parse_constant=_reject_const)
+            obj = json.loads(raw.decode("utf-8"), parse_constant=_reject_const,
+                             parse_float=lambda v: composite.finite(float(v)))
         except (ValueError, RecursionError):
             return self._json(400, {"detail": "invalid state JSON"})
-        problem = validate_state(obj) or _dashboards.unsaved(STATE_FILE, obj)
+        if self.headers.get("X-State-Delta") and isinstance(obj, dict):
+            problem = validate_state({"_rev": obj.get("_rev", 0)})
+        else:
+            problem = validate_state(obj)
         if problem:
             log("refused a malformed state save")
             return self._json(400, {"detail": f"Layout not saved: {problem}."})
-        with _state_lock:
-            try:
-                STATE_DIR.mkdir(parents=True, exist_ok=True)
-                old = {}
-                if STATE_FILE.exists():
-                    old, problem = _parse_state(STATE_FILE)
-                    if old is None:
-                        # never overwrite a file we cannot read: the page that sent this was built without it
-                        log("refused a state save: unreadable state.json")
-                        return self._json(503, {"detail": f"Not saved: the saved layout file {problem}. Reload the page.", "state_unreadable": True})
-                    # keep one rolling backup per day (only of a file that is valid, so a backup can always restore)
-                    bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
-                    if not bak.exists():
-                        atomic_write(bak, STATE_FILE.read_text(encoding="utf-8"))
-                        prune_backups()
-                # Two open pages (two browser tabs, or a tab left open since yesterday) must not overwrite each other:
-                # each save carries the revision it was based on, and a stale one gets the current state back instead.
-                rev = old.get("_rev", 0) if isinstance(old.get("_rev"), int) else 0
-                if old and obj.get("_rev", 0) != rev:
-                    return self._json(409, {"detail": "The saved layout changed in another window.", "state": old})
-                # Merge only after the revision check. Normalize both sides so an older
-                # page can edit a list without deleting a newer checkpoint or restoring stale aliases.
-                previous, incoming = migrate_state(old), migrate_state(obj)
-                obj = {**previous, **incoming, "private": {**previous["private"], **incoming["private"]}}
-                obj["_rev"] = rev + 1
-                atomic_write(STATE_FILE, json.dumps(self._clean_json(obj), allow_nan=False))
-            except StateUnreadable as e:
-                return self._json(503, {"detail": str(e), "state_unreadable": True})
-            except OSError as e:
-                log(f"state.json write failed: {e}")
-                return self._json(503, {"detail": f"Not saved: could not write layout file ({e.strerror or e})."})
-        return self._json(200, {"ok": True, "rev": obj["_rev"]})
+        try:
+            code, answer, base = _save_state(obj, self.headers)
+        except StateUnreadable as e:
+            return self._json(503, {"detail": str(e), "state_unreadable": True})
+        except (UnicodeError, ValueError):
+            return self._json(400, {"detail": "Invalid saved data."})
+        except OSError as e:
+            return self._json(503, _storage_error(e))
+        return self._json(code, answer, headers={"X-State-Base": base} if base else None)
 
 
 PRUNE_INTERVAL_S = 24 * 3600

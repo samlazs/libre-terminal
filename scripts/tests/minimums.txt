@@ -74,7 +74,7 @@ test_day_change 58 58 58
 test_day_close 93 93 93
 test_deals_activism 29 29 29
 test_degraded 31 31 31
-test_demo 129 129 129 browser static desktop mobile
+test_demo 132 132 132 browser static desktop mobile
 test_earnings 183 183 183
 test_earnings_calendar 93 93 93
 test_ecb_series 24 24 24
@@ -90,7 +90,7 @@ test_filed_lines 149 149 149
 test_filing_pages 42 42 42
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1763 1763 1763 browser page migration
+test_frontend 1764 1764 1764 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15
@@ -179,6 +179,12 @@ test_spending_views 115 115 115
 test_start 139 139 139
 test_start_stop 52 52 52
 test_state 45 45 45
+test_state_holds 34 - - browser holds
+test_state_installs 4 4 4 browser installs
+test_state_restore 1 1 1 browser restore
+test_state_share 2 2 2 browser share
+test_state_store 98 98 98
+test_state_windows 2 2 2 browser windows
 test_statement_filings 26 26 26
 test_statement_fx 39 39 39
 test_structured_credit 230 230 230

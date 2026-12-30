@@ -11,8 +11,9 @@ build (a set built without the legacy service, because that did not come up, is 
   earlier   local/dashboards.json made for something else. The launcher opens the page once the new one is there, so this is
             seen only when it could not be built
   missing   none of these (/api/services says so; the page gets an error)
-Only `built` may move the card ids of a saved layout or stamp its uidrev: the others are answered without a layoutRev, so the
-page leaves both alone, and what it would save with ids that mean other cards later is refused (unsaved)."""
+Only `built` may move the card ids of a saved layout or stamp its uidrev: the others are answered without a layoutRev (their own is
+in cardRev). A page keeps the name of the set it got and sends it with each save. What it changes on cards while that is not
+`built` stays on the page until the built set is there (static/dashboards.js); the server refuses it before (cards_changed)."""
 
 from __future__ import annotations
 
@@ -92,12 +93,12 @@ class Damaged(ValueError):
 
 
 class Dashboards:
-    """The answer of /api/dashboards: bytes and ETag, read again only when a file changed. source: "built", "bundled" or "earlier" (above).
+    """The answer of /api/dashboards: bytes, ETag and which set it is, read again only when a file changed.
     now: gives made_for() of this moment. run_dir: where the build of this start says how far it is."""
 
     def __init__(self, path: Path, now, run_dir: Path, log=lambda _m: None):
         self.path, self.now, self.run_dir, self.log = Path(path), now, Path(run_dir), log
-        self.lock, self.held, self.source, self.rev, self.on_page = threading.Lock(), {}, None, None, None
+        self.lock, self.held = threading.Lock(), {}
 
     def _read(self, path, unpack=lambda raw: raw):
         """(bytes, ETag, what it was made for, the reason it cannot be used, its layoutRev) of a file; OSError without one."""
@@ -124,65 +125,48 @@ class Dashboards:
             return None  # lt-allow: no such file: get() answers with the next set, or says that there is none
 
     def _still(self, got):
-        """The set without its layoutRev."""
+        """The set without its layoutRev, which it says as cardRev instead."""
         if not got[4]:
             return got[:2]
         kept = self.held.get("still")
         if not kept or kept[0] != got[1]:
-            raw = json.dumps({**json.loads(got[0]), "layoutRev": ""}).encode("utf-8")
+            raw = json.dumps({**json.loads(got[0]), "layoutRev": "", "cardRev": got[4]}).encode("utf-8")
             kept = self.held["still"] = (got[1], raw, _etag(raw))
         return kept[1:]
 
-    def get(self, for_page=False):
-        """(bytes, ETag). Raises FileNotFoundError without any copy, Damaged when the only one cannot be read. for_page: it is on screen from now on."""
+    def get(self) -> tuple[bytes, str, str]:
+        """(bytes, ETag, "built", "bundled" or "earlier"). Raises FileNotFoundError without any copy, Damaged when the only one cannot be read."""
         with self.lock:
-            if for_page:
-                self.on_page = "missing"                # unless one of these can be shown
             now, own = self.now(), self._try(self.path)
             usable = bool(own and own[0])
             if usable and own[2] == now:
-                self.source, out = "built", self._still(own) if now["v4"] else own[:2]
-            elif (seed := self._try(SEED, gzip.decompress)) and seed[0] and seed[2] == now:
-                self.source, out = "bundled", self._still(seed)
-            elif usable:
-                self.source, out = "earlier", self._still(own)
-            else:
-                self.source = self.rev = None
-                raise FileNotFoundError(self.path) if own is None else Damaged(own[3])
-            self.rev = out[1]
-            if for_page:
-                self.on_page = self.source
-            return out
+                return *(self._still(own) if now["v4"] else own[:2]), "built"
+            if (seed := self._try(SEED, gzip.decompress)) and seed[0] and seed[2] == now:
+                return *self._still(seed), "bundled"
+            if usable:
+                return *self._still(own), "earlier"
+            raise FileNotFoundError(self.path) if own is None else Damaged(own[3])
+
+    def shown(self) -> tuple[str, str | None]:
+        """What a page would get now, and its ETag."""
+        try:
+            _raw, etag, source = self.get()
+            return source, etag
+        except (OSError, ValueError):
+            return "missing", None
 
     def fits(self) -> bool:
         """Is there a set that is what this computer would build now?"""
-        try:
-            self.get()
-        except (OSError, ValueError):
-            return False
-        return self.source != "earlier"
-
-    def unsaved(self, state_file: Path, new: dict) -> str | None:
-        """Why this state is not saved, or None. While the page shows a set that is not `built`, changes to cards by their id are refused; lists, notes and the
-        rest are saved. On the bundled set they are saved too for a layout that is on its ids already. A page opened before this server was started has the
-        ids and the uidrev of its own set and saves both together: they are moved at its next load like any older layout."""
-        shown = self.on_page
-        if shown in (None, "built"):
-            return None
-        try:
-            old = json.loads(Path(state_file).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            old = {}
-        same_ids = shown == "bundled" and old.get("v") == new.get("v") and old.get("uidrev") == new.get("uidrev") == self._try(SEED, gzip.decompress)[4]
-        if same_ids or _by_id({"v": new.get("v"), **old}) == _by_id(new):
-            return None
-        self.log(f"a changed layout was not saved: the dashboards on screen are not the ones built here ({shown})")
-        return ("these dashboards are from before an update or a new key. Restart the terminal, then change them" if shown == "earlier"
-                else "the dashboards are still being prepared. Reload the page in a minute, then change them")
+        return self.shown()[0] in ("built", "bundled")
 
 
 def _etag(raw: bytes) -> str:
     return '"' + hashlib.sha1(raw).hexdigest()[:20] + '"'
+
+
+def cards_changed(old: dict, new: dict) -> bool:
+    """Do these two saved states differ in what they say about cards by their id?"""
+    return _by_id({"v": new.get("v"), **old}) != _by_id(new)
 
 
 def _by_id(state: dict) -> str:
@@ -196,6 +180,6 @@ def _by_id(state: dict) -> str:
 def dashboards_status(shown: Dashboards) -> dict:
     """For /api/services: which copy the page gets now ("shown", "rev" is its ETag: another one, and there is a newer set to load), and what the build of this start
     does: "waiting" for the data service, "building", "ready", "failed" (with why) or "none"."""
-    shown.fits()
     state, why = job_state(shown.run_dir)
-    return {"state": state, "why": why, "shown": shown.source or "missing", "rev": shown.rev}
+    source, rev = shown.shown()
+    return {"state": state, "why": why, "shown": source, "rev": rev}

@@ -1893,7 +1893,7 @@
         if (!res || !res.id || !res.dashboard || String(res.id).indexOf("user:") !== 0) throw new Error("The workspace could not be exported.");
         closeWorkspace();
         if (T.saveExportedDashboard) T.saveExportedDashboard(res.id, res.dashboard);
-        T.toast("Saved as the dashboard “" + (res.dashboard.name || res.id) + "”");
+        if (T.writer) T.writer.flush();
       }).catch(function (e) { save.disabled = false; T.toast("Save failed: " + errText(e)); });
     } }, "Save as Dashboard");
     var railBtn = el("button", { class: "btn ai-rail-btn", type: "button", title: "Show or hide the chat" }, "Chat");
