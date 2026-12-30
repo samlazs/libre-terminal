@@ -336,4 +336,18 @@ check(round(series.year_price_return(one_year, date(2026, 12, 30)) * 100, 2) == 
       "one-year price return from first close inside the requested year")
 check(series.year_price_return(one_year[2:], date(2026, 12, 30)) is None, "no year from one price")
 
+
+def chart_rows(s, *_):
+    values = {"ALFA": [("2025-12-20", 95), ("2026-01-05", 100), ("2026-07-01", 150), ("2026-12-16", 135)],
+              "BRAV": [("2026-07-01", 100), ("2026-12-16", 110), ("2027-01-03", 200)],
+              "OLD": [("2025-12-20", 100), ("2025-12-24", 120)], "DOT": [("2026-12-01", 100.34)]}
+    return [[d, v, v, v, v, 1] for d, v in values[s]]
+
+
+with patch.object(C, "_ohlc", side_effect=chart_rows), patch.object(C, "_today", return_value=date(2026, 12, 30)):
+    comparison = C.chart(symbol="ALFA", compare="BRAV,OLD,DOT", view="pct")
+    check([t["y"][-1] for t in comparison["data"][:2]] == [-10, 10], "same start and end for both")
+    check("outside range" in str(comparison["layout"]) and "Need two prices" in str(comparison["layout"]), "sparse reasons")
+    check(comparison["bounds"]["OLD"]["count"] == 0 and comparison["data"][-1]["mode"] == "markers", "no stale fallback")
+
 done("number_rules")
