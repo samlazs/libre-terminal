@@ -365,8 +365,13 @@ import json, os, sys, time
 cli, mode, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 def w(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
 def die(text, code): sys.stderr.write(text + "\n"); sys.exit(code)
+gate = os.environ["FAKE_LOG"] + ".lock"                 # two of these start at once, and Windows can mix their lines
+for _ in range(500):
+    try: os.mkdir(gate); break
+    except OSError: time.sleep(0.01)
 with open(os.environ["FAKE_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"cli": cli, "args": args, "cwd": os.getcwd(), "files": os.listdir("."), "token": os.environ.get("LT_TURN_TOKEN")}) + "\n")
+os.rmdir(gate)
 if mode == "hang": time.sleep(60)
 if mode == "helper":
     import subprocess

@@ -38,8 +38,9 @@ def series_search(query="", **_):
     notes = []
     try:
         rows = list(_fred(words))
-    except C.CompositeError:
+    except C.CompositeError as e:
         rows = []
+        C.partial_from(e, "FRED's own search")
         notes.append("FRED's own search did not answer (it needs a FRED key): only the series this terminal charts are listed.")
     have = {r["symbol"] for r in rows}
     rows += [{"symbol": s, "name": n, "type_label": "Series", "exchange": ""} for s, n in _known().items()
