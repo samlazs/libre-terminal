@@ -159,7 +159,7 @@
   .modal-head > input[type=search] { --c-h: 34px; padding-left: 32px; background-position: 9px center; background-image: var(--i-mag); background-size: 16px; background-repeat: no-repeat; }
   .le-row { padding-inline: 8px; } .le-foot { padding: 12px 16px; }
   .modal-acts { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 16px; .btn { min-width: 72px; } }
-  .lib { width: min(1080px, 94vw); height: 82vh; .modal-head > :is(.chips) { gap: 10px; } .lib-body { flex: 1 1 auto; min-height: 120px; } }
+  .modal.lib { width: min(1080px, 94vw); height: 82vh; .modal-head > :is(.chips) { gap: 10px; } .lib-body { flex: 1 1 auto; min-height: 120px; } }
   .lib-area { display: flex; align-items: center; width: 100%; height: 28px; padding: 0 10px; border: 0; border-radius: var(--c-r); background: none; color: var(--text-2); font: 400 var(--t-body)/1 var(--font); text-align: left; cursor: pointer; &:hover { background: var(--c-press); color: var(--text); } &.on { background: var(--c-seg); color: var(--text); font-weight: 600; } }
   .lib-item { padding-inline: 10px; border-radius: var(--c-r); .ds .area { color: var(--text-2); font-weight: 400; } &.hl { background: var(--c-hover); } }
   .key-badge { padding: 0; border: 0; color: var(--muted); font: 400 var(--t-sm)/18px var(--font); &::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: var(--r-full); background: var(--c-line); vertical-align: 1px; } &.on { color: var(--text-2); &::before { background: var(--up); } } &.warn { color: var(--warn); &::before { background: var(--warn); } } }

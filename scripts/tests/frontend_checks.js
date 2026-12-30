@@ -263,6 +263,9 @@ window.__fcPromise = (async function (T) {
   var score = { field: "large_specs_score", type: "number", def: { field: "large_specs_score", formatterFn: "none", decimalPlaces: 1 } };
   T.settleColumn(score, [{ large_specs_score: 34.8 }, { large_specs_score: 100 }]);
   ok(T.fmtNum(100, score.def) === "100.0" && T.fmtNum(34.8, score.def) === "34.8", "a score of 100 beside 34.8 reads 100.0");
+  var moves = T.buildColumns([{ price: 340.24, change: 0.2592, funding_to_date: 189069705216, fund: "N/A" }, { price: 0.0389, change: 0.0058, funding_to_date: 25551167488, fund: "N/A" }], null);
+  var by = {}; moves.forEach(function (c) { by[c.field] = c.def; });
+  ok(by.change.decimalPlaces === 2 && by.change.byPrice === "price" && by.funding_to_date.scaleUnit === "B" && !by.fund, "a change is written like its price, funding to date is an amount, a column of N/A is left out");
   ok(periods.length === 2 && periods.every(function (c) { return c.def.scaleUnit === "B"; }), "the periods of one statement share one unit");
   ok(T.prettyField("percent_change") === "Change %" && T.prettyField("ma_200") === "200-day MA" && T.prettyField("year_10") === "10Y", "readable headers");
   var rows = []; for (var i = 0; i < 12; i++) rows.push({ date: "2026-01-" + (10 + i), symbol: "X", a: i, b: i * 2, c: i, d: i, e: i, f: i, g: i, h: i, k: i, l: i, url: "https://x.com/" + i });

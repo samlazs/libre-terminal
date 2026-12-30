@@ -29,7 +29,8 @@
     else {
       var a = Math.abs(v);
       // a price under 1 that two decimals would round away (a penny stock at 0.0134) keeps the digits it trades in
-      if (def.finer && a < 1 && a > 0 && Math.abs(a * 100 - Math.round(a * 100)) > 1e-6) { var fine = a >= 0.01 || Math.abs(a * 1e4 - Math.round(a * 1e4)) < 1e-6 ? 4 : 6; out = nf(fine, fine, true).format(v); }
+      if (def.coarse && a >= 100) out = nf(2, 2, true).format(v);                // 49,672.29 in a column that is mostly prices like 0.0319
+      else if (def.finer && a < 1 && a > 0 && Math.abs(a * 100 - Math.round(a * 100)) > 1e-6) { var fine = a >= 0.01 || Math.abs(a * 1e4 - Math.round(a * 1e4)) < 1e-6 ? 4 : 6; out = nf(fine, fine, true).format(v); }
       else if (dp != null) out = nf(dp, def.maxDecimals || dp, true).format(v);       // maxDecimals: more where the figure has them (a policy rate of 4.125%)
       else if (abbrevMin && a >= abbrevMin) {
         if (a >= 1e12) out = nf(2, 2, true).format(v / 1e12) + "T";
@@ -97,7 +98,7 @@
   var WORDS = { pe: "P/E", eps: "EPS", ytd: "YTD", mtd: "MTD", qtd: "QTD", usd: "USD", id: "ID", cik: "CIK", cusip: "CUSIP", isin: "ISIN", lei: "LEI", figi: "FIGI",
     sic: "SIC", etf: "ETF", nav: "NAV", aum: "AUM", ebitda: "EBITDA", ebit: "EBIT", roe: "ROE", roa: "ROA", roic: "ROIC", gdp: "GDP", cpi: "CPI", pce: "PCE",
     iv: "IV", oi: "OI", fx: "FX", ttm: "TTM", yoy: "y/y", qoq: "q/q", url: "URL", sec: "SEC", otc: "OTC", pct: "%", percent: "%", num: "No.", avg: "Avg",
-    fcf: "FCF", sga: "SG&A", rd: "R&D", ceo: "CEO", ois: "OIS", us: "US", uk: "UK", aaa: "AAA", aa: "AA", bbb: "BBB", bb: "BB", ccc: "CCC", ma: "MA", nsa: "NSA", sa: "SA", tips: "TIPS" };
+    fcf: "FCF", sga: "SG&A", rd: "R&D", ceo: "CEO", ois: "OIS", us: "US", uk: "UK", aaa: "AAA", aa: "AA", bbb: "BBB", bb: "BB", ccc: "CCC", ma: "MA", nsa: "NSA", sa: "SA", rfq: "RFQ", tips: "TIPS" };
   function pretty(field) {
     var f = String(field), m;
     if ((m = /^sven(y|py|f)(\d\d)$/i.exec(f))) return +m[2] + "Y " + { y: "zero-coupon", py: "par", f: "inst. forward" }[m[1].toLowerCase()];
@@ -121,7 +122,7 @@
    * A choice or a cell written as a code word, as a reader says it: soft_commodities -> Soft Commodities, new_york -> New York.
    * "" where it is no such word: capitals, figures, a sentence, and the plain codes of the parameters in CODES.
    */
-  var CODES = /(^|_)(symbol|symbols|ticker|currency|coin|asset|exchange|series|taxonomy|breakpoint_type|prime_mover|interval|span|form_type|fact|id|code|key|slug|url|cusip|isin)$/i;
+  var CODES = /(^|_)(symbol|symbols|ticker|currency|pair|instrument|combo|coin|asset|exchange|series|taxonomy|breakpoint_type|prime_mover|interval|span|form_type|fact|id|code|key|slug|url|cusip|isin)$/i;
   var SMALL = { of: 1, and: 1, to: 1, the: 1, by: 1, or: 1, as: 1, at: 1, but: 1, not: 1, "for": 1, "in": 1, on: 1 };
   // short forms in capitals beside those of WORDS; a short word without a vowel (ltv, hgl, a state's tx) is one too
   var CAPS = {}, PLACE = { el: 1, la: 1, st: 1, no: 1, up: 1, re: 1 };
@@ -162,16 +163,17 @@
    * A unit (percent, fraction, %) is never decided here: it comes from the source or from terminal/columns.py UNITS.
    * An undeclared column shows the number as delivered, so it cannot change unit with the day's data.
    */
-  var PRICE = /(^|_)(price|open|high|low|close|bid|ask)$|^target_(low|high|mean|median|consensus)$/i;
+  var PRICE = /(^|_)(price|open|high|low|close|bid|ask|mid)$|^target_(low|high|mean|median|consensus)$/i;
   var PERIOD = /^(\d{4}([-_ ]?(\d\d(-\d\d)?|Q[1-4]|FY))?|(FY|Q[1-4])[-_ ]?\d{4})$/i;
-  function settle(c, scan) {
+  /** priced: the field with the price of the row, where the table has one: a change is written like the price it belongs to. */
+  function settle(c, scan, priced) {
     var d = c.def;
     if (c.type !== "number" || d.renderFn === "sparkline" || d.renderFn === "range" || d.renderFn === "heat") return;
     // a score of 100 beside one of 34.8 reads 100.0, where the source says how many decimals its column has
     if (d.formatterFn === "none" && d.decimalPlaces > 0 && !NO_GROUP.test(c.field) && scan.some(function (r) { return typeof r[c.field] === "number" && !Number.isInteger(r[c.field]); })) { c.def = Object.assign({}, d, { even: true }); return; }
     if (d.formatterFn || d.decimalPlaces != null || d.kind === "id" || NO_GROUP.test(c.field)) return;
     if (/id$/i.test(c.field) && !/(bid|mid|paid|valid|liquid|grid)$/i.test(c.field)) { c.def = Object.assign({}, d, { kind: "id" }); return; }   // eventid, portid
-    if (/(^|_)(date|period|time|timestamp)$/i.test(c.field)) { c.def = Object.assign({}, d, { formatterFn: "none" }); return; }
+    if (/(^|_)(date|period|time|timestamp)$/i.test(c.field) && !/_to_date$/i.test(c.field)) { c.def = Object.assign({}, d, { formatterFn: "none" }); return; }
     var vals = [], allInt = true;
     for (var i = 0; i < scan.length; i++) {
       var v = scan[i][c.field];
@@ -188,7 +190,8 @@
     }
     if (allInt && PRICE.test(c.field)) allInt = false;           // a price target of 360 beside a price of 339.98 is 360.00
     c.def = Object.assign({}, d, { decimalPlaces: allInt ? 0 : p90 >= 1 || p90 === 0 ? 2 : p90 >= 0.01 ? 4 : 6 });
-    if (c.def.decimalPlaces === 2 && (PRICE.test(c.field) || /^(change|chg|net_change)$/i.test(c.field))) c.def.finer = true;
+    if (/^(change|chg|net_change)$/i.test(c.field) && !allInt && priced) { c.def.decimalPlaces = 2; c.def.finer = true; c.def.byPrice = priced; }
+    else if (PRICE.test(c.field)) c.def[c.def.decimalPlaces === 2 ? "finer" : "coarse"] = true;
   }
   T.settleColumn = settle; T.buildColumns = buildColumns;
 
@@ -266,7 +269,7 @@
       var has = false, t = null, other = null, nums = 0, others = 0;
       for (var i = 0; i < scan.length; i++) {
         var v = scan[i][c.field];
-        if (v != null && v !== "") { has = true; var tv = typeOf(v); if (tv === "number") nums++; else { others++; if (!other) other = tv; } }
+        if (v != null && v !== "" && v !== "N/A") { has = true; var tv = typeOf(v); if (tv === "number") nums++; else { others++; if (!other) other = tv; } }
       }
       if (has) t = nums > others ? "number" : other;
       if (!c.type) c.type = t || "text";
@@ -274,7 +277,8 @@
       return has;
     });
     cols.forEach(function (c) { var ccy = c.def && c.def.ccyOf === "tmx" && tmxCurrency(rows); if (ccy) c.name += " (" + ccy + ")"; });
-    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, c.scan); });   // mixed: each row has its own unit
+    var priced = (cols.filter(function (c) { return c.type === "number" && /^(price|last|last_price|close|last_sale_price)$/i.test(c.field); })[0] || {}).field;
+    cols.forEach(function (c) { c.def = Object.assign({ field: c.field }, c.def); if (!(spec && spec.mixed && !c.fromDef)) settle(c, c.scan, priced); });   // mixed: each row has its own unit
     // the periods of a statement are one table: 0.07T in one year beside 113.85B in the next cannot be compared, so the smaller unit counts for all
     var units = cols.filter(function (c) { return PERIOD.test(c.field) && c.def.scale; });
     if (units.length > 1) {
@@ -675,7 +679,7 @@
   /** The words of a coded value (terminal/columns.py LABELS), or "". */
   function labelOf(def, v) { return typeof v === "string" && def && def.labels && Object.prototype.hasOwnProperty.call(def.labels, v) ? def.labels[v] : ""; }
 
-  function codedAs(c, def, v) { return labelOf(def, v) || (typeof v === "string" && !(def && def.labels) && v.indexOf("_") > 0 && !CODES.test(c.field) && T.sayWord(v, c.field)) || ""; }
+  function codedAs(c, def, v) { return labelOf(def, v) || (/(^|_)pair$/.test(c.field) && /^[a-z0-9]+_[a-z0-9]+$/.test(v) ? v.toUpperCase().replace("_", "/") : "") || (typeof v === "string" && !(def && def.labels) && v.indexOf("_") > 0 && !CODES.test(c.field) && T.sayWord(v, c.field)) || ""; }
 
   // A figure sent as text (the economic calendar's "-0.40%", "1,204K", "<0.1"): the whole text is one number, or a range of two,
   // with its comparison, sign, currency, unit and a note in brackets. A date, a tenor or a count of days is not one.
@@ -988,7 +992,7 @@
       var type = c.perRow ? (colMeta.type === "number" || typeof v === "number" ? "number" : colMeta.type) : c.type;
       var td = document.createElement("td");
       var cls = c.pin ? "pin" : "";
-      if (v == null || v === "") {
+      if (v == null || v === "" || v === "N/A") {
         var ntip = !c.perRow && def.tipField && row[def.tipField] ? String(row[def.tipField]) : "";
         td.className = cls + (type === "number" ? " n" : "") + " null" + (ntip ? " has-tip" : "");
         var nwhy = !c.perRow && row._why && row._why[c.field];
@@ -1064,6 +1068,7 @@
       if (typeof v === "number" && def.renderFn === "cellOnClick") v = String(v);
       if (typeof v === "number") {
         cls += " n";
+        if (def.byPrice && Math.abs(row[def.byPrice]) >= 1 && Math.abs(v) >= 0.005) def = Object.assign({}, def, { finer: false });
         var num = T.fmtNum(v, def, view.transposed ? 1e6 : 1e9), flat = !/[1-9]/.test(num);     // shown as zero: neither up nor down
         td.textContent = (def.signed && v > 0 && !flat ? "+" : "") + num;
         if (def.paren && v < 0 && !flat) cls += " neg";         // statements: (1,234) in red
