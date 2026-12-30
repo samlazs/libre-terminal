@@ -447,6 +447,8 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     """_ev_figures with every multiple through the one rule (multiple()): a figure Yahoo sent as zero, negative,
     non-finite or outside its band is blank with a note naming `what` (the symbol)."""
     out = C._ev_figures(m, ccy, fx)
+    if out["note"]:
+        C.note_blank(f"{what}: {out['note']}" if what else out["note"])
     ev = C.num(m.get("enterprise_value"))
     checks = (("pb", "price_to_book"),) if bank else (("ev_ebitda", "enterprise_to_ebitda"), ("ev_sales", "enterprise_to_revenue"), ("pb", "price_to_book"))
     for f, key in checks:
@@ -488,11 +490,21 @@ def _ev_figures(m, ccy, fx):
     if mc and ev is not None and eve:                 # EBITDA = ev / eve, kept only when positive (the one multiple rule)
         nd = (ev - mc) / (ev / eve) if ev and ev / eve > 0 else None   # both in the reporting currency: ratio right as is
         out["nd_ebitda"] = nd
-    if not f or f == q:                              # one currency (or unknown): Yahoo's figures stand, with the old sanity guard
+    if not f or not q:
+        out.update(nd_ebitda=None, note="EV and P/B left out: missing trading or reporting currency")
+        return out
+    if f == q:                              # one currency (or unknown): Yahoo's figures stand, with the old sanity guard
         if mc and ev and not 0.2 < ev / mc < 5:
             out["nd_ebitda"] = None
             out["note"] = "EV and P/B left out: Yahoo reports them in the home currency"
             return out
+        if ccy in C.MINOR_UNITS:
+            # bookValue is per ordinary share in major units. Never scale a vendor ratio:
+            # it may already have been corrected. Require a price from this same observation.
+            price, book = pos(m.get("current_price")), pos(m.get("book_value"))
+            pb = price * C.MINOR_UNITS[ccy][1] / book if price and book else None
+            if pb is None:
+                out["note"] = f"P/B left blank: minor-unit quote ({ccy}) could not be verified against major-unit book equity"
         out.update(ev_usd=ev * rq / 1e9 if ev and rq else None, ev_ebitda=eve, ev_sales=evs, pb=pb, ev_q=ev)
         return out
     rf = fx.get(f)

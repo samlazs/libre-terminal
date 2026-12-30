@@ -16,7 +16,8 @@ import composite as C
 # FRED's public CSV when no FRED key is set).
 TYPE_NAMES = {"equity": "Equity", "etf": "ETF", "mutualfund": "Fund", "index": "Index", "currency": "FX", "cryptocurrency": "Crypto", "future": "Future"}
 
-MINOR_UNITS = {"GBp": ("GBP", 0.01), "GBX": ("GBP", 0.01), "ILA": ("ILS", 0.01), "ZAc": ("ZAR", 0.01)}
+MINOR_UNITS = {"GBp": ("GBP", 0.01), "GBX": ("GBP", 0.01), "ILA": ("ILS", 0.01), "ZAc": ("ZAR", 0.01),
+               "GBx": ("GBP", 0.01), "ZAC": ("ZAR", 0.01), "ILX": ("ILS", 0.01)}
 
 
 def _syms(value, cap=40):
@@ -327,6 +328,8 @@ def snapshot(symbol="AAPL", **_):
                f"| Analysts | {st.get('number_of_analysts') or '–'} · consensus **{rec or '–'}** ({C._num(st.get('recommendation_mean'), '{:.1f}')} on 1 = strong buy … 5 = sell) |",
                f"| Price target (mean, low – high) | {C._num(tgt)}{(' ' + t_ccy) if t_ccy and tgt is not None else ''}{upside} ({C._num(st.get('target_low'))} – {C._num(st.get('target_high'))}) |",
                f"| Ex-dividend date | {str(cal.get('ex_dividend_date') or '–')[:10]} |"]
+        if e_["note"]:
+            md.extend(["", e_["note"]])
         out = {"content": "\n".join(md)}
         out.update(snapshot_row(sym, p, m, q, st, ccy, bank))
         stamp = C.newest_date([q.get("last_timestamp"), q.get("timestamp"), q.get("date")])          # a quote's own time, when the feed sends one
