@@ -16,7 +16,8 @@ over their hidden messages, and they stay read after the mute ends.
 
 What was handed out: wait_for_events() notes which arrival numbers it gave to a page (in memory, for this run of the
 program). A read without a number covers only the messages from the mark on that were handed out without a gap, so a
-message nobody was given stays unread. A page that says what it shows (seq, and from: the oldest number it shows)
+message nobody was given stays unread. What a mute held back was not handed out: once the mute ends, such a read stops before
+the first of these messages, until the page gets it. A page that says what it shows (seq, and from: the oldest number it shows)
 is refused while an older unread message is missing on it (OlderUnread).
 """
 
@@ -35,6 +36,7 @@ _OWN_AUTHORS = """
         OR (outer_id != '' AND outer_id IN (SELECT event_id FROM relay_acks)) OR id IN (SELECT event_id FROM outbox))"""
 
 HANDED_MAX = 64                         # ranges kept per chat, and chats with ranges (times 8)
+UNSHOWN_MAX = 5000                      # numbers held back per chat; past it every later one counts as held back
 READ_WAIT_SEC = 1.5                     # a read waits this long for the history the page has just asked for
 
 
@@ -54,6 +56,7 @@ class UnreadMixin:
     def _init_unread(self) -> None:
         self._handed: dict = {}                 # (scope, peer) -> [[after, up to], ...], ascending, never touching
         self._handed_cond = threading.Condition()
+        self._unshown: dict = {}                # (scope, peer) -> [numbers held back while muted, the number from which none was noted]
 
     # ------------------------------------------------------------------ the owner's own keys
     def _own_keys(self) -> list[str]:
@@ -181,6 +184,25 @@ class UnreadMixin:
                 del self._handed[old]
             self._handed_cond.notify_all()
 
+    def _note_shown(self, rows: list[dict], visible: list[dict]) -> None:
+        """Of rows, only visible went to the page: the unread others do not count as handed out once their mute ends."""
+        seen = {r["seq"] for r in visible}
+        for key in {(("room" if r["scope"] == "room" else "dm"), r["peer"] or "") for r in rows}:
+            mine = [r["seq"] for r in rows if (r["peer"] or "") == key[1] and (r["scope"] == "room") == (key[0] == "room")]
+            back = [s for s in mine if s not in seen]
+            if not back and key not in self._unshown:
+                continue
+            mark = int(self.store.get_meta(read_key(*key)) or 0)
+            with self._handed_cond:
+                held, full = self._unshown.pop(key, None) or [set(), 0]
+                full = full if full > mark else 0
+                held = {s for s in held | set(back) if s > mark} - seen
+                if len(held) > UNSHOWN_MAX:
+                    held = set(sorted(held)[:UNSHOWN_MAX])
+                    full = min(full or max(held) + 1, max(held) + 1)
+                if held or full:
+                    self._unshown[key] = [held, full]
+
     def _handed_from(self, scope: str, peer: str, seq: int) -> int:
         """The number up to which everything after seq was handed out without a gap; caller holds _handed_cond."""
         spans = _merged([s for key in (("all", ""), (scope, ""), (scope, peer)) for s in self._handed.get(key, [])])
@@ -190,11 +212,15 @@ class UnreadMixin:
         """How far one chat may be marked read without naming a message. While unread messages lie beyond, wait for the
         history the page may have asked for a moment ago."""
         mark = int(self.store.get_meta(read_key(scope, peer)) or 0)
-        newest = max((r["seq"] for r in self._unread_rows(scope, peer)), default=0)
+        unread = [r["seq"] for r in self._unread_rows(scope, peer)]
+        newest = max(unread, default=0)
         deadline = time.monotonic() + wait
         with self._handed_cond:
             while True:
+                held, full = self._unshown.get((scope, peer)) or [(), 0]
+                missed = min((s for s in unread if s in held or 0 < full <= s), default=0)
                 upto = self._handed_from(scope, peer, mark)
+                upto = min(upto, missed - 1) if missed else upto
                 left = deadline - time.monotonic()
                 if upto >= newest or left <= 0 or self._stop.is_set():
                     return upto

@@ -85,7 +85,9 @@ off):
                             was written under; another one now -> 409 other_identity. Also 409 too_old | message_gone.
                             409 confirm_person {person, look_alikes: [{pubkey, npub, name, contact, me}]}: the name of the
                             recipient reads like someone else's; nothing was sent. Again with confirm_person: true it goes,
-                            and this person is not asked about again under that name.
+                            and this person is not asked about again while they show that name. The answer counts for the
+                            name in the last question (or for confirm_name: person.name as the page showed it); when the
+                            person shows another look-alike name by then, the 409 comes again.
   GET  /api/chat/outbox    ?client_id | ?id -> {messages: [{client_id, id, seq, scope, peer (room id for a room),
                             created_at, control (an edit or unsend), state: "waiting" (no relay was asked) | "unknown"
                             (asked, no answer) | "refused" (all said no) | "accepted", can_retry, too_old,
@@ -725,6 +727,7 @@ def _send(body: dict) -> tuple:
     names, sure = {"client_id": client_id, "identity": identity}, body.get("confirm_person", False)
     if not isinstance(sure, bool):
         _err(400, "invalid_message", "confirm_person must be true or false.")
+    about = _str(body, "confirm_name", code="invalid_message")
     if not _unlocked(svc):
         _err(503, "no_identity", "Create or unlock an identity to send messages.")
     bucket = _dm_bucket if scope == "dm" else _room_bucket
@@ -743,7 +746,8 @@ def _send(body: dict) -> tuple:
                     _err(400, "invalid_message", "Only your own messages in this thread can be edited.")
                 res = svc.edit_dm(edit, content)
             else:
-                res = svc.send_dm(peer, content, reply_to=reply_to, extra_tags=tags or None, mentions=mentions, confirmed=sure, **names)
+                res = svc.send_dm(peer, content, reply_to=reply_to, extra_tags=tags or None, mentions=mentions, confirmed=sure,
+                                  confirm_name=about, **names)
         else:
             res = svc.send_room_message(content, reply_to=reply_to, extra_tags=tags or None, mentions=mentions,
                                         room_id=room_id, **names)

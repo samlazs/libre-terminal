@@ -15,7 +15,7 @@ import threading
 from _common import check, done, make_tmp_dir
 
 from chat import constants as K  # noqa: E402
-from chat import crypto, http_api, relay  # noqa: E402
+from chat import crypto, http_api, relay, unread  # noqa: E402
 from chat.service import ChatService  # noqa: E402
 
 PASS = "test passphrase"
@@ -148,6 +148,41 @@ def test_muted_leaves_nothing():
     svc.shutdown()
 
 
+def test_held_back_is_not_handed_out():
+    """A page polls while someone is muted; nothing it was not given is read by it after the mute."""
+    for scope, peer, body in (("room", GLOBAL, {"scope": "room", "room_id": GLOBAL}), ("dm", PK_P, {"scope": "dm", "peer": PK_P})):
+        svc = service()
+        old = unread.READ_WAIT_SEC, unread.UNSHOWN_MAX
+        first = add(svc, scope, peer, PK_P if scope == "dm" else PK_Q, "shown")
+        check(len(svc.wait_for_events(0, scope=scope, peer=peer)["events"]) == 1, f"{scope}: given to the page")
+        svc.add_mute("pubkey", PK_P)
+        held = add(svc, scope, peer, PK_P, "held back")
+        later = add(svc, scope, peer, PK_P if scope == "dm" else PK_Q, "a later one")
+        got = svc.wait_for_events(first, scope=scope, peer=peer)["events"]
+        check([e["seq"] for e in got] == ([later] if scope == "room" else []), f"{scope}: the muted message is not given out")
+        if scope == "room":
+            check(svc.handed_out(scope, peer, 0) == later, "while the mute lasts, a room is read past it")
+        svc.remove_mute("pubkey", PK_P)
+        check(svc.handed_out(scope, peer, 0) == held - 1, f"{scope}: after the mute the read stops before it (got {svc.handed_out(scope, peer, 0)}, held {held})")
+        read(svc, body)
+        check(svc.unread_state(scope, peer)["from_seq"] == held, f"{scope}: it is still unread")
+        svc.wait_for_events(first, scope=scope, peer=peer)
+        check(svc.handed_out(scope, peer, 0) == later and read(svc, body)["unread"][scope] == 0, f"{scope}: given out now, it can be read")
+        # more than are noted one by one
+        unread.UNSHOWN_MAX = 3
+        svc.add_mute("pubkey", PK_P)
+        many = [add(svc, scope, peer, PK_P, f"flood {n}") for n in range(6)]
+        for at in (later, many[2]):
+            svc.wait_for_events(at, scope=scope, peer=peer)
+        check(all(len(h) <= 3 for h, _ in svc._unshown.values()), "a bounded note")
+        svc.remove_mute("pubkey", PK_P)
+        check(svc.handed_out(scope, peer, 0) == many[0] - 1, f"{scope}: none of a flood counts as handed out")
+        svc.mark_read(scope, peer, many[4])
+        check(svc.handed_out(scope, peer, 0) == many[4], f"{scope}: also the last one, past the limit")
+        unread.READ_WAIT_SEC, unread.UNSHOWN_MAX = old
+        svc.shutdown()
+
+
 def test_new_identity_unread():
     svc = service()
     d = svc.store.dir
@@ -278,6 +313,7 @@ def test_unasked_answers():
 
 
 if __name__ == "__main__":
+    test_held_back_is_not_handed_out()
     test_muted_thread_stays_unread()
     test_deleted_count_for_nothing()
     test_no_list_of_identities()

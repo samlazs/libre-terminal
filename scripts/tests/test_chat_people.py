@@ -1,6 +1,7 @@
 """Libre Chat names that read the same, drafts, hidden private messages and the log, against the fake relay (made-up keys).
 
-Covers: which names read the same; the first private message to a look-alike is asked about, once per person and name, and nothing
+Covers: which names read the same, by Unicode's own data, and that real names of many alphabets do not; an answer counts for the name
+that was asked about; the first private message to a look-alike is asked about, once per person and name, and nothing
 leaves before the answer; a stranger who copies a contact's name gets in nobody's way; a saved nickname never reads like
 another one; drafts per identity and chat, in memory only, gone once sent; one private message hidden everywhere (feed,
 thread list, requests, count, search), with its edits, and shown again; an internal error logs its type and place, never a text.
@@ -19,8 +20,8 @@ os.environ["TERMINAL_CHAT_ALLOW_LOCAL_WS"] = "1"   # the fake relay listens on w
 from nostr_fake_relay import FakeRelay  # noqa: E402
 
 from chat import constants as K  # noqa: E402
-from chat import crypto, dm, drafts, http_api, people  # noqa: E402
-from chat.service import ChatService  # noqa: E402
+from chat import crypto, dm, drafts, http_api, lookalikes, people  # noqa: E402
+from chat.service import ChatService, clean_profile_name  # noqa: E402
 
 K.GLOBAL_POW_BITS = 0                                  # the proof of work is not what is tested here
 K.PUBLISH_WAIT_SEC = 1.0
@@ -80,6 +81,106 @@ def test_name_key():
     for a, b in (("Alice", "Alicia"), ("Bob", "Rob"), ("Trader 7", "Trader 8"), ("Анна", "Ольга"), ("田中", "山田"), ("🚀", "🌙"), ("", "Alice")):
         check(people.name_key(a) != people.name_key(b), f"{a!r} does not read like {b!r}")
     check(people.name_key("") == people.name_key("  ") == "", "no name reads like nothing")
+
+
+INVISIBLE = ("\u115f\u1160\u3164\uffa0\u00ad\u2060\u061c\u034f\u2800\u180e\u200b\u200c\u200d\u200e\u202e\u2061\u2066\u206f\ufeff\ufe00\ufe0e\ufe0f"
+             "\u17b4\u180b\U000e0001\U000e0041\U000e0100\U0001d159\U0001d173\U00013441")
+# what is seen -> letters of other alphabets that draw it
+TWINS = {"l": "\u04cf\u0406\u0399\u05d5\u0627\u13de\u01c0", "G": "\u050c\u13c0", "V": "\u0474\u13d9", "C": "\u03f9\u0421\u13df", "j": "\u03f3\u0458\u0237", "o": "\u0585\u03bf\u043e\u1d0f",
+         "h": "\u0570\u04bb", "S": "\u054f\u0405\u13da", "A": "\u13aa\u0391\u0410", "B": "\u13f4\u0392\u0412", "H": "\u13bb\u041d", "P": "\u13e2\u03a1\u0420", "T": "\u13a2\u03a4",
+         "a": "\u0251\u0430\u1d00", "E": "\u13ac\u0395", "n": "\u0578\u057c", "u": "\u057d\u03c5", "M": "\u13b7\u039c", "K": "\u13e6\u212a", "d": "\u0501\u13e7", "w": "\u0561\u051d"}
+REAL = """Анна Мария Иван Дмитрий Ольга Сергей Наталья Юлия Пётр Михаил Елена Андрей Екатерина Алексей Татьяна Олександр Тарас Оксана Богдан Ніна
+Γιώργος Μαρία Ελένη Νίκος Κώστας Αννα Δημήτρης Σοφία Παναγιώτης Χρήστος Βασίλης Ιωάννα
+Արամ Անի Հայկ Տիգրան Նարե Սոնա Դավիթ Մարիամ Գոռ Օհան
+김민준 이서연 박지훈 최수빈 정하은 강도윤 조은우 윤서준 장지우 임하준 한지민 오세훈
+محمد أحمد فاطمة علي حسين خديجة يوسف مريم عمر زينب سارة خالد ليلى هدى
+राम रीमा राजू रोमा सीता सुनीता 田中 山田 鈴木 小林 王伟 李娜 สมชาย สมหญิง דוד משה שרה""".split()
+LATIN = "Alice Bob Carol Dave Emma Oliver Samuel Peter Maria Anna Ivan Tom Kate Chris Nina Alex Sam Max Leo Eva Ian Lea Hugo Igor Olga Sofia Nikos Aram Ani Lena".split()
+
+
+def test_unicode_twins():
+    for ch in INVISIBLE:
+        for shape in (f"Alice{ch}", f"{ch}Alice", f"Al{ch}ice"):
+            check(clean_profile_name(shape) == "Alice", f"U+{ord(ch):04X} shows nothing and goes from a name (got {clean_profile_name(shape)!r})")
+            check(people.name_key(shape) == people.name_key("Alice"), f"U+{ord(ch):04X}: a saved name with it still reads the same")
+        check(clean_profile_name(ch * 3) == "" and people.name_key("***" + ch) == people.name_key("***"), f"U+{ord(ch):04X}: nothing stays nothing, signs too")
+    for plain, twins in TWINS.items():
+        for ch in twins:
+            check(people.alike(f"Xa{ch}er", f"Xa{plain}er"), f"U+{ord(ch):04X} reads like {plain}")
+    for a, b in (("Bob", "B\u0585b"), ("Paypal", "\u0420\u0430ypa\u04cf"), ("ΑΝΝΑ", "αννα"), ("Anna", "ΑΝΝΑ"), ("\u2764\ufe0f", "\u2764")):
+        check(people.alike(a, b) and people.alike(b, a), f"{a!r} reads like {b!r}")
+
+
+def test_real_names():
+    names = REAL + LATIN
+    allowed = {frozenset(p) for p in (("Анна", "Anna"), ("Αννα", "Anna"), ("Анна", "Αννα"))}         # these do look the same
+    pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1:] if people.alike(a, b) and frozenset((a, b)) not in allowed]
+    check(pairs == [], f"different names stay different (got {pairs})")
+    check(all(clean_profile_name(n) == n for n in names), "and are shown as they were written")
+
+
+def test_data_file():
+    text = lookalikes.DATA.read_text(encoding="ascii")
+    check(len(text) < 60_000 and "UNICODE LICENSE V3" in text and "Copyright (c) 1991" in text, "a small file with its licence")
+
+
+def test_twins_are_asked_about():
+    """What a stranger may do with such a name: neither get the first message unasked nor a nickname that reads the same."""
+    svc = service()
+    svc.set_contact(PK_A, "Alice")
+    svc.set_contact(PK_B, "Bob")
+    for i, name in enumerate(("Alice\u3164", "Alice\u2060", "B\u0585b", "\u13aalice", "A\u04cf\u0456ce", "\u13f4ob"), 1):
+        svc._learn_name(PK_X, [["name", name]], i)
+        shown = svc.store.get_profiles([PK_X])[PK_X]["name"]
+        try:
+            svc.confirm_person(PK_X, False)
+            asked = []
+        except people.ConfirmPerson as e:
+            asked = [x["pubkey"] for x in e.look_alikes]
+        check(asked == [PK_B if "b" in name else PK_A], f"{ascii(name)}: asked about (got {len(asked)})")
+        check(svc._free_nickname(PK_X, name).endswith(f"\u00b7 {PK_X[:4]}"), f"{ascii(shown)}: marked as a nickname")
+    svc.shutdown()
+
+
+def test_answer_belongs_to_a_name():
+    """The name changes between the question and the answer, or goes away and comes back."""
+    relay = FakeRelay().start()
+    svc = service(relay)
+    n = [0]
+
+    def send(**more):
+        n[0] += 1
+        return api(svc, "POST", "/api/chat/send", {"scope": "dm", "peer": PK_X, "content": "the plan", "client_id": f"people-name-{n[0]}", **more})
+
+    def name(text, at):
+        svc._learn_name(PK_X, [["name", text]], at)
+    try:
+        svc.set_contact(PK_A, "Alice")
+        svc.set_contact(PK_B, "Bob")
+        name("Alice", 1)
+        check(send()[0] == 409, "asked about Alice")
+        name("Bob", 2)
+        st, j = send(confirm_person=True)
+        check(st == 409 and j["person"]["name"] == "Bob" and [e["pubkey"] for e in j["look_alikes"]] == [PK_B], f"yes to Alice is no yes to Bob (got {st} {j})")
+        check(send(confirm_person=True, confirm_name="Alice")[0] == 409, "nor when the page says which name it showed")
+        check(send(confirm_person=True, confirm_name="Bob")[0] == 200 and send()[0] == 200, "the right name: sent, and not asked again")
+        name("Zelda", 3)
+        check(send()[0] == 200, "a name of its own: nothing to ask")
+        name("Bob", 4)
+        check(send()[0] == 409, "the borrowed name again: asked again")
+        check(send(confirm_person=True)[0] == 200, "answered")
+        name("Bob", 5)
+        check(send()[0] == 200, "the same name in a newer message changes nothing")
+        svc.set_contact(PK_X, "alice")
+        check(send()[0] == 409 and send(confirm_person=True)[0] == 200, "a nickname that reads like another contact's")
+        name("Robert", 6)
+        check(send()[0] == 200, "with a nickname the name they give themselves does not matter")
+        svc.set_contact(PK_X, "Bob")
+        check(send(content="an edit", edit=api(svc, "GET", "/api/chat/feed", query=f"scope=dm&peer={PK_X}")[1]["events"][0]["id"], client_id=None)[0] == 200
+              and send()[0] == 409, "an edit neither asks nor answers")
+    finally:
+        svc.shutdown()
+        relay.stop()
 
 
 def who(svc, peer):

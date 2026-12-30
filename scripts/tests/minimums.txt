@@ -52,13 +52,13 @@ test_chat_missed 98 98 98
 test_chat_moderation 99 99 99
 test_chat_outbox 92 92 92
 test_chat_outbox_kill 127 127 127
-test_chat_people 76 76 76
+test_chat_people 374 374 374
 test_chat_room 197 197 197
 test_chat_rooms 214 214 214
 test_chat_rotate 92 92 92
 test_chat_service 274 271 271
 test_chat_sync 170 170 170
-test_chat_unread 47 47 47
+test_chat_unread 64 64 64
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
 test_columns 1014 1014 1014

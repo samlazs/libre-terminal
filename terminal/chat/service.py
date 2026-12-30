@@ -63,7 +63,7 @@ from urllib.parse import urlsplit
 
 from websockets.sync.client import connect
 
-from . import blocklist, card, cards, constants, crypto, dm, events, moderation, qr, room, sync
+from . import blocklist, card, cards, constants, crypto, dm, events, lookalikes, moderation, qr, room, sync
 from .backfill import BackfillMixin
 from .backup import BackupMixin
 from .door import Admitted, DoorMixin
@@ -88,7 +88,7 @@ EXTERNAL_MAX_FRAME = 65536
 MAX_NAME_CHARS = constants.MAX_PROFILE_NAME_CHARS
 MAX_WAIT_SEC = 60.0
 _HEX64_ANYCASE = re.compile(r"[0-9a-fA-F]{64}")
-_NAME_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩﻿]")
+_NAME_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\ufff9-\ufffb]")
 MAX_MENTIONS = 16
 MAX_QUERY_CHARS = 200
 _SETTING_KEYS = ("relays", "dm_relays", "pow_min", "dms_open", "dms_notify_closed", "dm_strangers", "sync_devices")
@@ -112,11 +112,11 @@ def room_read_key(room_id: str) -> str:
 
 
 def clean_profile_name(value) -> str:
-    """A display name from a ["name", ...] tag or the owner: control and direction characters removed, trimmed,
+    """A display name from a ["name", ...] tag or the owner: control characters and those that show nothing removed, trimmed,
     at most MAX_NAME_CHARS characters ("" for anything else)."""
     if not isinstance(value, str):
         return ""
-    return re.sub(r"\s+", " ", _NAME_CONTROL.sub("", value)).strip()[:MAX_NAME_CHARS].strip()
+    return re.sub(r"\s+", " ", _NAME_CONTROL.sub("", lookalikes.shown(value))).strip()[:MAX_NAME_CHARS].strip()
 
 
 class RoomSecretsUnreadable(ValueError):
@@ -196,6 +196,7 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
         self._dedupe_lock = threading.Lock()
         self._init_backfill()
         self._init_unread()
+        self._init_people()
         self._init_join()
         self._init_drafts()
         self._discovery: dict = {}           # ad hoc kind-10050 lookups: sub_id -> relay urls still answering
@@ -880,6 +881,7 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
             if pubkey == self._pubkey:
                 return
         if self.store.upsert_profile(pubkey, name, "", created_at):
+            self._shows_name(pubkey, name)
             self._notify()
 
     def _on_gift_wrap(self, ev: dict, live: bool = True, adm: Admitted | None = None) -> bool | None:
@@ -1106,10 +1108,11 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
             except RuntimeError:            # store closed by shutdown
                 return self._poll_result([], cursor)
             last = rows[-1]["seq"] if rows else 0
+            visible = self._visible(rows)
+            self._note_shown(rows, visible)
             self._note_handed(scope, peer, cursor, last if len(rows) >= limit else max(top, last))
             if rows:
                 cursor = last                # past hidden rows too, so a poller never spins on a muted row
-                visible = self._visible(rows)
                 if visible:
                     return self._poll_result(visible, cursor)
                 continue
@@ -1666,11 +1669,12 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
 
     def send_dm(self, peer_pubkey: str, content: str, *, reply_to: str | None = None, extra_tags=None,
                 mentions=None, client_id: str | None = None, identity: str | None = None,
-                confirmed: bool = True) -> dict:
+                confirmed: bool | None = None, confirm_name: str | None = None) -> dict:
         """A private message (dm.py): the recipient's copy to their inbox relays, a self-copy to the owner's. The rumor
         carries the owner's name. Writing to someone moves their message request into the inbox. An edit or unsend
         (extra tag ["lt-edit" | "lt-unsend", id]) must name one of the owner's messages in this thread. client_id,
-        identity: see outbox.py. confirmed: False asks about a name that reads like another's (people.py)."""
+        identity: see outbox.py. confirmed: False asks about a name that reads like another's, True answers
+        (for confirm_name, or the last question; people.py); None neither asks nor answers."""
         self._check_open()
         if not is_hex64(peer_pubkey):
             raise ValueError("invalid peer pubkey")
@@ -1689,7 +1693,8 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
             raise ValueError("invalid reply id")
         extra = [t for t in dm._clean_tags(extra_tags) if t[0] != "name"]
         content_digest = digest(content, reply_to, extra, mentions)
-        self.confirm_person(peer_pubkey, confirmed)
+        if confirmed is not None:
+            self.confirm_person(peer_pubkey, confirmed, confirm_name)
         if mentions is not None:
             tagged = [peer_pubkey] + [t[1] for t in extra if len(t) >= 2 and t[0] == "p"]
             extra = extra + self._mention_tags(mentions, tagged)
