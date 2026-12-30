@@ -35,9 +35,15 @@ CASES = r"""
     const cards = ["s1", "s2", "s3", "s4"].map(u => t.card(u).body() + t.card(u).foot()).join(" ");
     assert(!/Test source/.test(cards.replace(/Person \d+/g, "")), "and not again on each card: " + cards.slice(0, 900));
     assert(/Auto-refresh failed. Next try \d\d:\d\d/.test(t.card("s1").foot()) && /line above the cards says why/.test(t.card("s2").body()), "what happens next is on the card: " + t.card("s1").foot() + t.card("s2").body());
+    assert(!t.all(".msg .hint").some(h => !h.textContent && h.offsetHeight), "no empty box under the words");
     assert(t.doc.activeElement === t.card("s1").q(".w-filter"), "the cursor stays where it is");
+    let answer = []; ["one", "two", "three"].forEach(x => { t.answer["/x/" + x] = () => new Promise(r => answer.push(r)); });
+    again(t); await until(() => answer.length, "asked again");
+    assert(/Trying again…/.test(banner(t)) && t.card("s1").node.classList.contains("asking") && t.card("s1").rows().length > 5, "a press is seen, with the old answer on screen: " + banner(t));
+    answer.splice(0).forEach(r => r(down())); await until(() => { answer.splice(0).forEach(r => r(down())); return /4 cards wait for it.* Try again$/.test(banner(t)) && !t.card("s1").node.classList.contains("asking"); }, "still down: it can be pressed again: " + banner(t));
     usual(t); again(t);
     await until(() => !/Test source/.test(banner(t)), "the line goes: " + banner(t));
+    assert(!t.doc.querySelector(".w.asking"), "and nothing is being asked any more");
     assert(["s1", "s2", "s4"].every(u => t.card(u).rows().length > 5) && !/failed/i.test(t.card("s1").foot()), "all answered");
     assert(/using your saved work/.test(banner(t)), "the message about saving is still there: " + banner(t));
     delete t.answer["/api/state"]; await save(t);

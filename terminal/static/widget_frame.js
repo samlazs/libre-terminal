@@ -590,7 +590,7 @@
         });
         tools.appendChild(aiTag);
       }
-      tools.appendChild(tool("↻", "Reload", function () { refresh(true); }));
+      tools.appendChild(tool("↻", "Reload", function () { refresh(true); })).classList.add("w-reload");       // turns while it is asked (.asking)
       if (card.narrowNow) more.push({ label: "Maximize (Esc to restore)", onClick: toggleMax });
       else tools.appendChild(tool("⤢", "Maximize / restore (double-click header, Esc)", toggleMax));
       more.push("sep", { label: "Remove from dashboard", danger: true, onClick: function () { ctx.onRemove(); } });

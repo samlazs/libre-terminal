@@ -82,15 +82,20 @@ CASES = r"""
     await set({v5: "starting"});
     const t = await scripted(); usual(t);
     const starting = {status: 504, json: {error: {kind: "timeout", message: "The data service is starting; this card keeps loading in the background.", retryable: true, retry_after: 20}, detail: "", sources: [{name: "Yahoo Finance"}], user_message: true, waits_for: "v5"}};
-    t.answer["/x/one"] = t.answer["/x/two"] = () => starting; t.go();
+    t.answer["/x/one"] = t.answer["/x/two"] = () => starting; let answer; t.answer["/x/three"] = () => new Promise(r => { answer = r; }); t.go();
     await until(() => /data service is starting/.test(shown(t, "warm-banner")), "the line: " + shown(t, "warm-banner") + "/" + shown(t, "banner"));
     await until(() => /data service is starting/.test(t.card("s1").body()), "the card: " + t.card("s1").body());
     assert(!shown(t, "banner") && !shown(t, "warm-status"), "one message, not " + [shown(t, "banner"), shown(t, "warm-status")]);
     assert(/starting/.test(t.$("#backend-status").textContent) && !/offline/.test(t.$("#backend-status").textContent), "the sidebar: " + t.$("#backend-status").textContent);
     assert(!/Yahoo|throttl|not answering/i.test(t.card("s1").body() + t.card("s2").body()), "no source is blamed: " + t.card("s1").body());
+    await wait(5200); const words = "The data service is starting. This card fills by itself as soon as it is ready.";
+    assert(["s1", "s2", "s3"].every(id => t.card(id).body().replace(/\.(?=\S)/, ". ").includes(words)), "failed or without an answer yet, each says the same: " + ["s1", "s2", "s3"].map(id => t.card(id).body()).join(" / "));
+    assert(t.$("#backend-status .be.wait") && !t.$("#backend-status .be.down"), "no red mark for a start");
     usual(t); await set({v5: "up"});
     await until(async () => { await wait(20); return t.card("s1").rows().length > 5 && t.card("s2").rows().length > 5; }, "both load as soon as it is there: " + t.card("s1").body());
-    assert(!t.asked.some((a, i) => i > 3 && a.path === "/x/three"), "a card that had its answer is not asked again");
+    await wait(5200); assert(/^Still waiting for|^Waiting for/.test(t.card("s3").body()), "one that waits longer names its source again: " + t.card("s3").body());
+    answer(figure(300)); await until(() => t.card("s3").node.querySelector(".js-plotly-plot"), "and is drawn");
+    assert(count(t, "/x/three") === 1, "a card whose answer is on its way is not asked again");
     assert(!shown(t, "warm-banner") && !shown(t, "banner"), "and the line is gone: " + shown(t, "warm-banner") + shown(t, "banner"));
   }, 25000);
   await scenario("an answer of the terminal says that the data service went away: the page looks, and goes on when it is back", async () => {

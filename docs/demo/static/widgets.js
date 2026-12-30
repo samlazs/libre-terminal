@@ -1015,6 +1015,11 @@
     var news = newsBar ? T.newsCard({ item: item, def: def, bar: newsBar, eff: eff, pref: pref, place: ctx.initialPlace, reload: function () { invalidate(); paintTitle(); refresh(false); } }) : null;
     function newsListOn() { return !!news && news.asksList(); }
     if (newsListOn()) paintTitle();
+    /** The data service starts or restarts (why: the terminal's own words for it): the same words in every card that waits for it. */
+    function waitForStart(why) {
+      message("load", "The data service is " + (T.starting() || (/restarting/.test(why) ? "restarting" : "starting")) + ".", "This card fills by itself as soon as it is ready.");
+      body.querySelector(".msg").classList.add("wait");
+    }
     function clearBody() {
       if (news) news.clear();
       if (frameTimer) { clearTimeout(frameTimer); frameTimer = null; }
@@ -1504,11 +1509,11 @@
     async function load(force, silent) {
       if (silent && loading) return;
       var mine = inFlight = { force: !!force, silent: !!silent };
-      if (!silent) loading++;
+      if (!silent) { loading++; node.classList.toggle("asking", shown !== null); }      // the answer on screen stays, so ↻ says that it is asked again
       askedAt = Date.now();
       try { return await fetchNow(force, !!silent); }
       finally {
-        if (!silent) loading--;
+        if (!silent && !--loading) node.classList.remove("asking");
         if (inFlight === mine) { inFlight = null; if (!failed) clearFault(); }
       }
     }
@@ -1712,17 +1717,21 @@
         /** Say that it loads, unless an answer to the same question is on screen: that one stays until the next is there. */
         function begin() {
           if (keep || silent) return;
-          message("load", "Loading…");
-          loadTimer = setTimeout(function () {
+          if (!(T.starting() && body.querySelector(".msg.wait"))) message("load", "Loading…");       // else its words stay as they are
+          var steps = 0;
+          loadTimer = setTimeout(function tell() {
             if (!alive || my !== seq) return;
+            steps++;
             // Which of several sources is the slow one is not known here, so all that the card reads are named.
-            var sp = body.querySelector(".msg span"), from = T.sourceLabel(expectedSources()) || "the source";
-            if (sp) sp.textContent = def.waits ? def.waits + "…" : "Waiting for " + from + "…";
-            loadTimer = setTimeout(function () {
-              if (!alive || my !== seq) return;
-              var sp2 = body.querySelector(".msg span");
-              if (sp2) sp2.textContent = (def.waits || "Still waiting for " + from) + ". The card fills by itself when the answer is there.";
-            }, 10000);
+            // While the data service starts, none of them is: the card waits for the service, or cannot know.
+            var from = T.sourceLabel(expectedSources()) || "the source", one = body.querySelector(".msg");
+            if (T.starting()) { if (!one || !one.classList.contains("wait")) waitForStart(); }
+            else {
+              var words = steps < 3 ? (def.waits || "Waiting for " + from) + "…" : (def.waits || "Still waiting for " + from) + ". The card fills by itself when the answer is there.";
+              if (one && one.classList.contains("wait")) message("load", words);
+              else if (one && one.querySelector("span")) one.querySelector("span").textContent = words;
+            }
+            loadTimer = setTimeout(tell, 5000);
           }, 5000);
         }
         if (isFiles) {
@@ -1867,7 +1876,8 @@
         failed = true;
         var delayS = nextTry(e, c);
         if (delayS) {
-          if (c.cls === "slow") message("load", c.text || "This dataset is still building in the background.", T.slowRetryMessage(delayS));
+          if (e.waitsFor || T.starting() && c.cls === "slow") waitForStart(msg);
+          else if (c.cls === "slow") message("load", c.text || "This dataset is still building in the background.", T.slowRetryMessage(delayS));
           else message("info", c.text, "This card asks again by itself in " + delayS + " s (or press ↻ now).", c.cls);
           askAgain(delayS, my, false);
           tellFault(e, c, my, function (said) { reword(said ? "No answer yet." : c.text); });

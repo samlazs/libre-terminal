@@ -306,7 +306,7 @@
       var kept = list.some(function (f) { return f.kept; }), limited = list.some(function (f) { return f.limited; });
       lines.push(el("div", null, [source + (limited ? " is limiting requests" : " is not answering") + ": " + list.length + " cards wait for it." +
         (kept ? " Answers already on screen stay, with their own time. " : " "),
-        limited ? null : el("button", { class: "btn", type: "button", onclick: function () { list.forEach(function (f) { f.retry(); }); } }, "Try again")]));
+        limited ? null : el("button", { class: "btn", type: "button", onclick: function (e) { e.target.disabled = true; e.target.textContent = "Trying again…"; list.forEach(function (f) { f.retry(); }); } }, "Try again")]));
     });
     faults.forEach(function (f) { var on = hasOwn(faultsSaid, f.source); if (on !== hasOwn(was, f.source)) f.say(on); });
     return lines;
@@ -318,7 +318,7 @@
     var down = [], stopped = [], absent = [], blocked = [], moved = [], away = false;
     S.backends.forEach(function (b) {
       var st = b.up ? b.count + " widgets" : b.up === false ? (b.service === "restarting" ? "restarting…" : b.service === "stopped" ? "stopped" : b.service === "not started" ? "not started" : b.service === "blocked" ? "port in use" : b.service === "moved" ? "reload the page" : b.starting ? "starting…" : b.asking ? "connecting…" : "offline") : "connecting…";
-      box.appendChild(el("div", { class: "be " + (b.up ? "up" : b.up === false ? "down" : ""), title: (b.url || "this server") + (b.serviceWhy ? " · " + b.serviceWhy : "") }, [el("i"), b.name, el("span", { class: "n" }, st)]));
+      box.appendChild(el("div", { class: "be " + (b.up ? "up" : startsNow(b) ? "wait" : b.up === false && !b.asking ? "down" : ""), title: (b.url || "this server") + (b.serviceWhy ? " · " + b.serviceWhy : "") }, [el("i"), b.name, el("span", { class: "n" }, st)]));
       if (b.up !== false || b.asking || startsNow(b)) return;             // a start is no warning: paintWarm says it
       if (!b.url) { away = true; return; }
       (b.service === "stopped" ? stopped : b.service === "not started" ? absent : b.service === "blocked" ? blocked : b.service === "moved" ? moved : down).push(b.service === "blocked" ? b : b.name);
@@ -347,6 +347,11 @@
     });
   }
   function startsNow(b) { return b.up === false && (b.starting || b.service === "restarting"); }
+  /** "starting" or "restarting" while the data service does, for the cards that wait meanwhile; else "". */
+  T.starting = function () {
+    var b = (S.backends || []).filter(startsNow)[0];
+    return !b ? "" : b.service === "restarting" ? "restarting" : "starting";
+  };
   /** A message that stays in the banner for this page (unreadable layout file, restored copy, dashboards missing). */
   function notice(text) {
     S.notices = (S.notices || []).concat([text]);

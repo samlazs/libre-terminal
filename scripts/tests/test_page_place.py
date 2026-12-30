@@ -58,6 +58,12 @@ CASES = r"""
       assert(card.rows().length === now, name + ": then shows it: " + card.rows().length);
     }
   });
+  await scenario("a chart with a colour bar is drawn, whatever its lines are called, and again for newer figures", async () => {
+    const t = await scripted(), map = n => ({json: {figure: {data: ["heatmap", "contour"].map(type => ({type, name: "Puts/Calls (5 d) | ^GSPC é #1.", x: [1, 2, 3], y: [1, 2], z: [[1, 2, n], [3, 4, 5]], showscale: true})), layout: {}}}});
+    usual(t); t.answer["/x/three"] = () => map(3); t.go(); await until(() => t.card("s3").q(".plot .cbaxis, .plot [class*=cb]"), "the colour bar: " + t.card("s3").body());
+    t.answer["/x/three"] = () => map(9); await tick(t, 1); await until(() => t.card("s3").q(".plot").data[0].z[0][2] === 9, "newer figures: " + t.card("s3").body());
+    assert(!/failed/.test(t.card("s3").body() + t.card("s3").foot()), "no failure: " + t.card("s3").body() + t.card("s3").foot());
+  });
   await scenario("a chart keeps its zoom and its hidden line", async () => {
     const t = await scripted(); usual(t); t.go(); await until(() => t.card("s3").q(".plot") && t.card("s3").q(".plot").data, "the chart");
     const card = t.card("s3"), gd = card.q(".plot"), P = t.win.Plotly;

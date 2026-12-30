@@ -1474,7 +1474,8 @@
       fig.data.forEach(function (t) {              // a line is known by its name, so one more line does not hide another
         var id = [t.type, t.name].join("|");
         named[id] = (named[id] || 0) + 1;
-        if (!t.uid) t.uid = id + "|" + named[id];
+        // letters and digits only: Plotly puts it in CSS selectors (a colour bar), where any other character breaks the chart
+        if (!t.uid) t.uid = (id + "|" + named[id]).replace(/[^A-Za-z0-9]/g, function (c) { return "_" + c.charCodeAt(0).toString(36); });
       });
     }
     return T.plot(node, fig.data, layout);
