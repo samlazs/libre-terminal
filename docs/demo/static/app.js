@@ -3177,7 +3177,7 @@
         var dataFirst = hits.some(function (e) { var i = at(e); return i === 0 || (i > 0 && /\s/.test(nq)); })
           || (fallbackOnly && hits.length > 0);
         var local = hits.slice(0, secs.length ? 9 : 14);
-        // an equity CUSIP (037833100) is found by the security search too: the listing first, the bond lookup after it
+        // an equity CUSIP is found by the security search too: the listing first, the bond lookup after it
         var equityCusip = direct.length && direct[0].kind === "CUSIP" && secs.length && !fallbackOnly;
         var dataMatchesPhrase = mn && mn.jump && hits.some(function (e) { return at(e) >= 0; });
         shown = equityCusip ? secs.concat(direct, local) : dataMatchesPhrase ? local.concat(direct, secs)
@@ -3265,7 +3265,7 @@
           ["s", "Change the Symbol on the current page without jumping to another dashboard"],
           ["Ctrl+K", "Add a widget from the library"],
           ["[  ]", "Previous / next tab"], ["Esc", "Close a maximized card, menu or dialog"], ["?", "This guide"]]),
-    sec("Find things", [["Search", "Try a ticker (AAPL, 7203.T, SHEL.L), a venue and ticker (TSX:RY, XSTO:VOLV B), a company name, an SEC CIK or an equity CUSIP. Search topics like cpi or options to find a card. CUSIP:037833CJ7 or a US or Canadian ISIN prefixed with ISIN: opens TRACE lookup. FRED:DGS10 opens the Compare chart, and so does a government yield by country and maturity (US10Y, DE2Y, YIELD:JP10Y)."],
+    sec("Find things", [["Search", "Try a ticker (AAPL, 7203.T, SHEL.L), a venue and ticker (TSX:RY, XSTO:VOLV B), a company name, an SEC CIK or an equity CUSIP. Search topics like cpi or options to find a card. Prefix a CUSIP with CUSIP: or a US or Canadian ISIN with ISIN: to open TRACE lookup. FRED:DGS10 opens the Compare chart, and so does a government yield by country and maturity (US10Y, DE2Y, YIELD:JP10Y)."],
           ["Mnemonics", "Type <TICKER> <CODE> (NVDA FA, AAPL ERN, MSFT OMON, JPM BND, SAP.DE RV, SPY GP) or standalone codes (WEI, WIRP, YCRV, ECO, MOST, EQS, TRACE, CDS, COT, RRG) to jump straight there."],
           ["Pickers", "Symbol, Country and Bank boxes at the top drive linked cards. Clicking a ticker, country, CUSIP, CRD, RSSD or bill id in a table fills them too."]]),
         sec("Work with cards", [["Source: X ▾", "Click the header source to switch providers for the same data or open the source's page."],

@@ -100,8 +100,52 @@ SHOWCASE_TABS = {(dash_id, tab_id) for _, dash_id, tab_id, _ in SHOWCASE_SPECS}
 MAX_TABLE_ROWS = 260
 SEARCH_SEEDS = ["AAPL", "JPM", "SPY", "MSFT", "NVDA", "QQQ", "ASML", "7203.T", "SHEL.L", "RHM.DE", "GLD", "BTC-USD"]
 
+# FRED is a distributor. Check the underlying index and series as well as the provider.
+REFUSED_ROUTES = {
+    "/api/v1/fixedincome/bond_indices", "/api/v1/fixedincome/mortgage_indices",
+    "/api/v1/fixedincome/corporate/bond_prices", "/api/v1/yfinance/tv_widget/view",
+    "/x/bond_lookup", "/x/bond_curve", "/x/bond_pricer",
+}
+ICE_PRESETS = {"credit_spreads", "credit_regions", "hy_by_rating", "ig_by_rating",
+               "corporate_yields", "distressed_spreads"}
+RESTRICTED_SERIES = re.compile(r"\b(?:BAML|OBMMI)[A-Z0-9]+|ICE BofA|Optimal Blue", re.I)
+RESTRICTED_CONTENT = {
+    "restricted series": RESTRICTED_SERIES,
+    "TradingView embed": re.compile(r"yfinance_tv_widget_obb"),
+    # Match identifiers, not arbitrary nine-digit amounts or the grid's CUSIP column metadata.
+    "CUSIP/ISIN": re.compile(r'\b(?:US|CA)[A-Z0-9]{8}\d{2}\b|\b\d{6}(?:[A-Z][A-Z0-9]|\d[A-Z])\d\b'
+                             r'|\b037833\d{3}\b|"\d{9}"|[{,]\s*"cusip"\s*:\s*"', re.I),
+    "FINRA data": re.compile(r'"(?:provider|X-Terminal-Source|X-Terminal-Fallback)"\s*:\s*"finra\b', re.I),
+    "credit rating": re.compile(r'"(?:rating|(?:sp|moodys)_rating(?:_date)?)"\s*:', re.I),
+    "publisher content": re.compile(r'"(?:excerpt|headline)"\s*:|"(?:source|feed)"\s*:\s*"(?:Bloomberg|Reuters|'
+                                    r'CNBC|WSJ|Wall Street Journal|Financial Times|NYT|FT_|gnews)', re.I),
+}
+
+
+def _refused_route(url: str) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    path = parts.path.lower().rstrip("/")
+    query = urllib.parse.unquote_plus(parts.query).lower()
+    params = urllib.parse.parse_qs(parts.query.lower(), keep_blank_values=True)
+    return (path in REFUSED_ROUTES or path.startswith("/api/v1/finra/")
+            or "finra" in params.get("provider", []) or "cusip" in params
+            or RESTRICTED_SERIES.search(query) is not None
+            or (path == "/x/macro_chart" and bool(ICE_PRESETS.intersection(params.get("preset", []))))
+            or (path == "/x/news" and params.get("feeds") != ["official"]))
+
+
+def _redistribution_issues(text: str) -> list[str]:
+    issues = [name for name, pattern in RESTRICTED_CONTENT.items() if pattern.search(text)]
+    # Scan both copies of each key (manifest and pack), including orphaned entries.
+    for url in re.findall(r'"(?:GET|POST) (/[^"]*)"\s*:', text):
+        if _refused_route(url):
+            issues.append("refused route " + url.split("?")[0])
+    return issues
+
 
 def _http_json(url: str, origin: str, method: str = "GET", payload: dict | None = None, timeout: int = 75):
+    if _refused_route(url):
+        raise ValueError("Source not available for public recording: " + urllib.parse.urlsplit(url).path)
     headers = {"Origin": origin, "Accept": "application/json"}
     data = None
     if payload is not None:
@@ -374,17 +418,62 @@ def _slim_widgets_v5(v5_widgets: dict, dashboards: dict) -> dict:
     return slim
 
 
+def _credit_showcase(dash: dict) -> None:
+    """Keep the old deep link, but pair SEC maturities with Treasury curves instead of TRACE."""
+    tabs = {t["id"]: t for t in dash["tabs"]}
+    spreads = tabs["spreads"]
+    debt = tabs["bond-lookup-trace"]
+    dash["groups"] = [g for g in dash["groups"] if g["name"] != "Bond"]
+    debt["name"] = "Debt & Yields"
+    debt["groups"] = ["Issuer"]
+    # HQM and spot rates moved from Spreads to Corporate Debt in the desktop layout.
+    cards = {it["widgetId"]: it for tab in (tabs["corporate-debt"], spreads, debt) for it in tab["items"]}
+
+    def card(wid, x, y, w, h):
+        return dict(cards[wid], x=x, y=y, w=w, h=h)
+
+    debt["items"] = [
+        card("x_debt_maturity_wall", 0, 0, 22, 21),
+        card("fixedincome_corporate_hqm_fred_obb", 22, 0, 18, 21),
+        card("fixedincome_corporate_spot_rates_fred_obb", 0, 21, 40, 16),
+    ]
+    # A JS numeric default would request "10", missing the recorded "10.0" route.
+    debt["items"][2]["params"] = {"maturity": "10.0"}
+    for i, item in enumerate(debt["items"][1:], 1):
+        item["uid"] = f"debt-yields-{i}"
+    spreads["items"] = [
+        card("x_cds_indices", 0, 0, 20, 17),
+        card("x_cds_history", 20, 0, 20, 17),
+        card("x_board", 0, 17, 14, 18),
+        card("x_performance", 14, 17, 26, 18),
+        card("cftc_cds_index_trades_cftc_obb", 0, 35, 40, 15),
+    ]
+
+
 def _demo_dashboards(raw_dashboards: dict) -> dict:
     d_out = copy.deepcopy(raw_dashboards)
     for d in d_out.get("dashboards") or []:
         did = d.get("id")
+        if did == "d:credit":
+            _credit_showcase(d)
         for t in d.get("tabs") or []:
             tid = t.get("id")
             in_showcase = (did, tid) in SHOWCASE_TABS
+            if in_showcase:
+                # Fill the news slot with its neighbour, preserving the rest of the grid.
+                for news in [it for it in t["items"] if it["widgetId"] == "x_news"]:
+                    t["items"].remove(news)
+                    if did == "d:eq-company":
+                        chart = next(it for it in t["items"] if it["x"] == 0 and it["y"] == news["y"])
+                        chart["w"] = 40
+                    else:
+                        below = next(it for it in t["items"] if it["x"] == news["x"] and it["y"] == news["y"] + news["h"])
+                        below.update(y=news["y"], h=below["h"] + news["h"])
             for it in t.get("items") or []:
-                if in_showcase and it.get("widgetId") == "yfinance_tv_widget_obb":
+                if it.get("widgetId") == "yfinance_tv_widget_obb":
                     it["widgetId"] = "x_chart"
                     it["backend"] = "x"
+                    it["name"] = "Price chart"
                     it["title"] = "Price chart (Yahoo Finance)"
                     it["src"] = ["Yahoo Finance"]
                     it["params"] = {"period": "1Y", "view": "price", "studies": "ma50,ma200"}
@@ -423,10 +512,7 @@ def _check_privacy_and_hygiene() -> None:
     secrets = redact._key_values()
     bad: list[str] = []
 
-    targets = [DOCS_DIR / "index.html", DEMO_DIR / "demo.js", DEMO_DIR / "demo.css"]
-    for folder in (STATIC_DST, DATA_DST, FRAMES_DST):
-        if folder.is_dir():
-            targets.extend(sorted(p for p in folder.rglob("*") if p.is_file()))
+    targets = [DOCS_DIR / "index.html"] + sorted(p for p in DEMO_DIR.rglob("*") if p.is_file())
 
     for p in targets:
         rel = p.relative_to(ROOT).as_posix()
@@ -436,6 +522,7 @@ def _check_privacy_and_hygiene() -> None:
         if b"\r\n" in raw:
             bad.append(f"{rel}: contains CRLF")
         txt = raw.decode("utf-8", errors="strict")
+        bad.extend(f"{rel}: {issue}" for issue in _redistribution_issues(txt))
         if p.suffix == ".json":
             json.loads(txt)
         if pc._PATH_RX.search(txt) or (user_rx and user_rx.search(txt)):
@@ -460,6 +547,7 @@ def main(argv=None) -> int:
 
     if args.static_only:
         _copy_static()
+        _check_privacy_and_hygiene()
         print(f"Copied {len(STATIC_FILES)} static files to {STATIC_DST.relative_to(ROOT).as_posix()}")
         return 0
 
@@ -498,7 +586,7 @@ def main(argv=None) -> int:
     fallback_map: dict[str, str] = {}
     frames_map: dict[str, str] = {}
     search_items: dict[str, dict] = {}
-    default_groups: dict[str, dict] = {}
+    default_groups = {"d:credit": {"Issuer": "AAPL"}}
     failed: list[str] = []
 
     def record_search_rows(rows, featured: bool = False):
@@ -634,7 +722,7 @@ def main(argv=None) -> int:
                         failed.append(f"{pack_name} FOMC: {e}")
                     continue
 
-                # Wait for required group inputs (e.g. Bond CUSIP on Bond Lookup) handled below
+                # Wait for required group inputs
                 if any(g.get("prompt") and g.get("paramName") not in params for g in dash.get("groups", []) if g["name"] in (it.get("groups") or [])):
                     continue
 
@@ -652,32 +740,7 @@ def main(argv=None) -> int:
             except Exception as e:  # noqa: BLE001
                 failed.append(f"{pack_name} {ep} {sym}: {e}")
 
-    # 2b. Bond Lookup: capture pricer & TRACE history for top 3 active AAPL CUSIPs
-    bond_entry = next(
-        (v for k, v in (packs.get("credit", {}).get("entries") or {}).items() if k.startswith("GET /x/bond_lookup?")),
-        None,
-    )
-    bond_rows = ((bond_entry or {}).get("body") or {}).get("results") or []
-    top_cusips = [r["cusip"] for r in bond_rows if isinstance(r, dict) and r.get("cusip")][:3]
-    if top_cusips:
-        default_groups["d:credit"] = {"Issuer": "AAPL", "Bond": top_cusips[0]}
-        credit_dash = dash_map["d:credit"]
-        trace_tab = next(t for t in credit_dash["tabs"] if t["id"] == "bond-lookup-trace")
-        for cusip in top_cusips:
-            for it in trace_tab.get("items") or []:
-                bid, wid = it["backend"], it["widgetId"]
-                if wid not in ("x_bond_pricer", "finra_fixedincome_bond_historical_finra_obb"):
-                    continue
-                wdef = (wx if bid == "x" else slim_v5).get(wid)
-                if not wdef or not wdef.get("endpoint"):
-                    continue
-                p = _effective_params(it, wdef, credit_dash, {"company": "AAPL", "cusip": cusip})
-                try:
-                    fetch_and_store("credit", bid, wdef["endpoint"], p)
-                except Exception as e:  # noqa: BLE001
-                    failed.append(f"credit {wdef['endpoint']} {cusip}: {e}")
-
-    # 2c. Options Volatility: capture 60d GEX + smile expiry choices & 3 monthly smiles
+    # 2b. Options Volatility: capture 60d GEX + smile expiry choices & 3 monthly smiles
     for sym in ("AAPL", "SPY"):
         try:
             fetch_and_store("options", "x", "/x/gex_strike", {"symbol": sym, "expiry": "60d"})
@@ -700,7 +763,7 @@ def main(argv=None) -> int:
         except Exception as e:  # noqa: BLE001
             failed.append(f"options smile extras {sym}: {e}")
 
-    # 2d. Search index seeds for Go-To & symbol picker
+    # 2c. Search index seeds for Go-To & symbol picker
     for q in SEARCH_SEEDS:
         try:
             _, sr, _ = _http_json(f"{ui_url}/x/search?query={urllib.parse.quote(q)}", ui_url)
