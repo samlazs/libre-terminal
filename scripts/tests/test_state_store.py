@@ -50,20 +50,15 @@ with patch.object(server, "atomic_write", interrupt):
     check(request(draft, base)[0] == 503 and request() == (200, {}, base), "failed first save stays fresh")
 code, receipt, first = request(draft, base)
 check(code == 200 and receipt["rev"] == 1 and first != base, "bound save returns next token")
-path_open = server.Path.open
-
-
-def read_only(path, mode="r", *args, **kwargs):
-    if path.name == ".state-lock" and mode == "a+b":
-        raise PermissionError(13, "Access is denied.")
-    return path_open(path, mode, *args, **kwargs)
-
-
-with patch.object(server.Path, "open", read_only):
+lock = file.parent.parent / ".state-lock"
+lock.chmod(0o444)  # really read-only: a refusal that shows no such mark is a busy file, see test_state_holds
+try:
     check(request()[2] == first and request()[1]["groups"] == draft["groups"], "read-only lock still allows viewing")
     denied = request({**draft, "_rev": 1}, first)
     check(denied[0] == 503 and "read-only" in denied[1]["detail"] and ".." not in denied[1]["detail"],
           "read-only writes explain how to retry")
+finally:
+    lock.chmod(0o666)
 for path in (["_generation"], ["private", "__proto__"], ["dashboards", "bad"]):
     patch_doc = {"_rev": 1, "changes": [[path, "bad"]]}
     check(request(patch_doc, first, delta=True)[0] == 400 and request()[2] == first, "delta validates paths and shape")

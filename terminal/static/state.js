@@ -13,7 +13,8 @@
     damagedFile: "Your saved work file is damaged.", missingFile: "Your saved work file is missing.",
     reopen: " Download your draft, then reopen to recover your work.",
     large: "Saved work exceeds 5 MB. Download your draft, reduce its size and try again.",
-    busy: "Another window is saving. Waiting to try again.",
+    busy: "Another program is using your saved work. Trying again.",
+    blocked: " cannot be used: another program or its rights block it. Close that program or allow writing to the file.",
     unreachable: "The app is not answering. Try again.",
     removed: "Already removed.", last: "This is your only list, so it stays.",
     stale: "Saved work changed. Review again.", finish: "Finish saving first.",
@@ -39,16 +40,36 @@
     walk(base, current, []);
     return JSON.stringify({ _rev: current._rev, changes: edits });
   }
-  // A busy file is never damaged or changed. Say so, wait and ask again.
-  T.patient = async function (url, options, waiting) {
+  var BLOCKED = 30000, held = Object.create(null), wake = function () {};
+  /** How long the service has answered "busy" to this request without a break. A minute without asking starts anew. */
+  function busyFor(key, busy) {
+    var now = Date.now(), h = held[key];
+    if (!busy) { delete held[key]; return 0; }
+    if (!h || now - h.last > 60000) h = held[key] = { since: now };
+    h.last = now;
+    return now - h.since;
+  }
+  /**
+   * A busy file is never damaged or changed. Say so, wait and ask again: four times, or for `keepOn` milliseconds.
+   * After half a minute the reason names the file, since rights can look the same as a program that holds it.
+   */
+  T.patient = async function (url, options, waiting, keepOn) {
+    var key = (options && options.method || "GET") + url, start = Date.now();
     for (var i = 0; ; i++) {
-      var r = await T.request(url, options), answer = await r.json();
-      if (!answer.busy || i === 3) return { response: r, answer: answer };
-      waiting(words.busy);
-      await new Promise(function (resolve) { setTimeout(resolve, 250 * (i + 1)); });
+      var r = await T.request(url, options), answer = await r.json(), blocked = busyFor(key, answer.busy) >= BLOCKED;
+      if (!answer.busy) return { response: r, answer: answer };
+      if (blocked) answer.detail = "The file " + (answer.file || "local/state/state.json") + words.blocked;
+      if (keepOn ? Date.now() - start >= keepOn : i >= 3) return { response: r, answer: answer };
+      waiting(answer.detail || words.busy, blocked);
+      await new Promise(function (resolve) {
+        var timer = setTimeout(resolve, Math.min(250 * (i + 1), 2000));
+        wake = function () { clearTimeout(timer); resolve(); };
+      });
     }
   };
-  T.putState = function (options, waiting) { return T.patient("/api/state", options, waiting); };
+  /** Ask again now instead of after the pause. */
+  T.askNow = function () { wake(); };
+  T.putState = function (options, waiting, keepOn) { return T.patient("/api/state", options, waiting, keepOn); };
   T.stateWriter = function (api) {
     var base, token, timer, active, keeping = null, dirty = false, attempt = 0, serial = 0, special, uncertain, paused, channel, why = "";
     var S = api.S, signal = api.status, owner;
@@ -64,7 +85,7 @@
       signal.setAttribute("role", "status");
       if (key === "retry" || key === "failed") {
         var button = document.createElement("button");
-        button.className = "btn"; button.textContent = words.again; button.onclick = retryAction || flush;
+        button.className = "btn"; button.textContent = words.again; button.onclick = retryAction || function () { T.askNow(); flush(); };
         if (!paused && !S.stateBroken) signal.append(" ", button);
         var download = button.cloneNode();
         download.textContent = words.draft;
@@ -97,9 +118,9 @@
       if (active || paused) return;
       if (atOnce()) flush(); else schedule(60);
     }
-    function retry(detail) {
+    function retry(detail, busy) {
       status("retry", detail);
-      schedule([2000, 5000, 15000, 60000][Math.min(attempt++, 3)]);
+      schedule([2000, 5000, 15000, 60000][Math.min(attempt++, busy ? 1 : 3)]);
     }
     function scope(tag) { return (tag || "").split(".")[0]; }
     /** The folder or its history is not the one this window opened: write nothing, adopt nothing. */
@@ -155,7 +176,8 @@
         if (delta.length < body.length) { body = delta; headers["X-State-Delta"] = "1"; }
       }
       var sent = await T.putState({ method: "PUT", headers: headers, body: body,
-        keepalive: (exit || large) && new Blob([body]).size < 60000 }, function (detail) { status("retry", detail); });
+        keepalive: (exit || large) && new Blob([body]).size < 60000 }, function (detail) { status("retry", detail); },
+        job.kind === "save" ? 0 : BLOCKED);          // an edit is sent again later by itself, a reviewed action is not
       var r = sent.response, answer = sent.answer, next = r.headers.get("X-State-Base");
       if (r.status === 409 && answer.state) {
         if (received(answer.state, job, next)) return { token: next, rev: answer.state._rev, state: answer.state };
@@ -163,7 +185,7 @@
       }
       if (r.ok && answer.ok === true && answer.rev === (base._rev || 0) + 1 &&
           (!token || (answer.op === job.id && next && scope(next) === scope(token)))) return { token: next, rev: answer.rev, state: answer.state };
-      return { failed: true, retry: answer.busy || answer.temporary, broken: answer.state_unreadable,
+      return { failed: true, busy: answer.busy, retry: answer.busy || answer.temporary, broken: answer.state_unreadable,
         detail: r.status === 413 ? words.large : answer.detail };
     }
     /** One attempt. Undefined: the work was merged with what another window saved, so send it again. */
@@ -189,7 +211,7 @@
         if (result.failed) {
           if (result.broken) { special = null; broken(result); }
           else if (special) { special = null; retryAction = job.review; status("failed", result.detail); }
-          else if (result.retry) retry(result.detail); else status("failed", result.detail);
+          else if (result.retry) retry(result.detail, result.busy); else status("failed", result.detail);
           return false;
         }
         if (job.keep && job.what === keeping) keeping = null;
@@ -248,6 +270,7 @@
       active = Promise.resolve().then(function () { return run(exit === true); });
       return active;
     }
+    var later, told = false;
     async function refresh() {
       if (S.dashboardsShown !== "built" || !base || !token || S.stateBroken || paused || special || active) return;
       if (dirty) { flush(); return; }
@@ -260,9 +283,12 @@
           var error = got.answer;
           why = error.detail || words.unreachable;
           if (error.state_unreadable && error.missing !== undefined) broken(error);
-          else if (api.problem) api.problem(why);
+          else if (api.problem) { api.problem(why); told = true; }
+          if (error.busy) { clearTimeout(later); later = setTimeout(refresh, 2000); }
           return false;
         }
+        if (told && api.problem) api.problem();
+        told = false;
         if (token !== expected) return;
         if (apart(tag)) return false;
         if (expected === tag) return true;
@@ -306,7 +332,7 @@
     function hide() { if (dirty) flush(true); }
     function hidden() { if (document.hidden) hide(); }
     function close() {
-      stopTimer();
+      stopTimer(); clearTimeout(later);
       window.removeEventListener("focus", refresh);
       window.removeEventListener("pagehide", hide);
       document.removeEventListener("visibilitychange", hidden);

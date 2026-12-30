@@ -116,9 +116,16 @@ class StateUnreadable(Exception):
 
 
 def _storage_error(exc):
-    if isinstance(exc, TimeoutError) or getattr(exc, "winerror", None) in (32, 33):
-        return {"detail": "Another window is saving. Wait a moment and try again.", "busy": True}
-    if isinstance(exc, PermissionError) or exc.errno == errno.EROFS:
+    """What to tell the page. Busy is temporary and the page asks again by itself; read-only only when that is shown."""
+    path = Path(getattr(exc, "filename2", None) or exc.filename or STATE_FILE)
+    held = state_store.refused(exc)
+    if isinstance(exc, TimeoutError) or (held and not state_store.read_only(path)):
+        home = STATE_DIR.parent
+        window = isinstance(exc, TimeoutError) and exc.errno != errno.EBUSY
+        return {"detail": "Another window is saving. Wait a moment and try again." if window else
+                "Another program is using your saved work. Trying again.", "busy": True,
+                "file": "local/" + path.relative_to(home).as_posix() if path.is_relative_to(home) else path.name}
+    if held or exc.errno == errno.EROFS:
         return {"detail": "Saved work is read-only. Allow writing to the local folder and try again."}
     if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in (39, 112):
         return {"detail": "No space left on disk. Free some space and try again."}
@@ -139,7 +146,7 @@ def atomic_write(path: Path, text: str, *, durable=False):
                 state_store.replace(tmp, path, durable)
                 return
             except OSError as e:  # Windows scanners may hold a mapping as well as an open handle.
-                if attempt == 4 or not (isinstance(e, PermissionError) or getattr(e, "winerror", None) == 1224):
+                if attempt == 4 or not state_store.refused(e) or (not attempt and state_store.read_only(path)):
                     raise
                 time.sleep(0.1 * (attempt + 1))
     except BaseException:
@@ -159,10 +166,12 @@ def _state_json(raw):
 def _parse_state(path: Path, raw=None):
     """(state, None) or (None, reason)."""
     try:
-        obj = _state_json(path.read_bytes() if raw is None else raw)
+        obj = _state_json(state_store.read(path) if raw is None else raw)
     except OSError as e:
-        if path == STATE_FILE and isinstance(e, PermissionError):
-            raise TimeoutError("the saved file is in use") from None  # never replace it with an older copy
+        if path == STATE_FILE and not isinstance(e, FileNotFoundError):
+            raise state_store.in_use(path) from None  # a cloud folder has errors of its own for a file it holds
+        if isinstance(e, TimeoutError):
+            raise  # the newest copy is in use: never settle for an older one
         return None, f"cannot be read ({e.strerror or e})"
     except (ValueError, RecursionError):
         return None, "is not valid JSON"
@@ -219,7 +228,7 @@ def load_state():
         if any(doc.get("rev", -1) > good.get("_rev", 0) for doc in state_store.snapshots(STATE_DIR, "")):
             raise StateUnreadable(f"Your saved layout {problem}. A newer copy than the daily one exists. Choose a recovery option.")
         aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
-        damaged = STATE_FILE.read_bytes()
+        damaged = state_store.read(STATE_FILE)
         state_store.preserve(aside, damaged)
         if aside.read_bytes() != damaged:
             raise OSError("damaged copy mismatch")
@@ -444,8 +453,8 @@ def _best_copy(scope):
             obj = _open_copy(scope, doc["id"])
             if obj.get("_rev", 0) == doc["rev"]:
                 return obj, doc["created"]
-        except PermissionError:
-            raise TimeoutError("a newer copy is in use") from None  # never settle for an older one
+        except TimeoutError:
+            raise  # a newer copy is in use: never settle for an older one
         except state_store.BAD_COPY:
             continue  # lt-allow: damaged copies remain listed, try the next candidate
     return best, created
@@ -462,14 +471,19 @@ def _offer_copy():
         if not _repairable():
             return {}
         best, created = _best_copy(state_store.identity(STATE_DIR))
+    except TimeoutError:
+        raise  # a copy is in use. The choice comes when it can be read.
     except (StateUnreadable, OSError):
-        return {}  # lt-allow: busy or unsupported, the answer already says so and offers no choice
+        return {}  # lt-allow: unsupported, the answer already says so and offers no choice
     copy = best and {"created": created, "rev": best.get("_rev", 0), "holds": state_store.holds(best)}
     return {"repair": True, "copy": copy}
 
 
 def repair_state(scope, action, expected, op, best):
     if not _repairable() or expected != state_store.empty(scope, STATE_FILE):
+        now = _parse_state(STATE_FILE)[0] if STATE_FILE.exists() else None
+        if now and now.get("_op") == op:  # done before, only the answer was held up
+            return 200, {"ok": True, "op": op, "rev": now["_rev"]}, state_store.token(scope, STATE_FILE)
         return 409, {"detail": "Reload before recovery."}, None
     if action == "recover" and best is None:
         return 404, {"detail": "No readable copy was found."}, None
@@ -478,11 +492,11 @@ def repair_state(scope, action, expected, op, best):
     raw = json.dumps(restored, ensure_ascii=False, allow_nan=False)
     if STATE_FILE.exists():
         aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
-        state_store.preserve(aside, damaged := STATE_FILE.read_bytes())
+        state_store.preserve(aside, damaged := state_store.read(STATE_FILE))
         if aside.read_bytes() != damaged:
             raise OSError("damaged copy mismatch")
     atomic_write(STATE_FILE, raw, durable=True)
-    if STATE_FILE.read_bytes() != raw.encode():
+    if state_store.read(STATE_FILE, state_store.WAIT) != raw.encode():
         raise OSError("Recovery could not be verified")
     state_store.remember(STATE_FILE, atomic_write)
     return 200, {"ok": True, "op": op, "rev": restored["_rev"]}, state_store.token(scope, STATE_FILE)
@@ -491,7 +505,7 @@ def repair_state(scope, action, expected, op, best):
 def _open_copy(scope, key):
     doc = state_store.verified(STATE_DIR, scope, key)
     path = state_store.recovery(STATE_DIR) / key / "state" / "state.json"
-    raw = path.read_bytes()
+    raw = state_store.read(path)
     if hashlib.sha256(raw).hexdigest() != doc["files"]["state.json"]:
         raise ValueError("Snapshot changed")
     obj = _state_json(raw)
@@ -633,7 +647,7 @@ def _save_state(obj, headers):
             raise StateUnreadable("Your saved file is missing. Choose a recovery option.")
         base = state_store.empty(scope, STATE_FILE)
         if STATE_FILE.exists():
-            raw = STATE_FILE.read_bytes()
+            raw = state_store.read(STATE_FILE)
             old, problem = _parse_state(STATE_FILE, raw)
             if old is None:
                 raise StateUnreadable("The saved file is unreadable. Reload to recover it.")
@@ -702,12 +716,16 @@ def _save_state(obj, headers):
         if kept:
             created.add(state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, kind=kept,
                                                            what=_heading(headers), session=_session(headers)))
-        if STATE_FILE.exists():
-            bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
-            if not bak.exists():
-                atomic_write(bak, json.dumps(_state_json(raw), ensure_ascii=False, allow_nan=False), durable=bool(expected))
-        atomic_write(STATE_FILE, text, durable=bool(expected))
-        if STATE_FILE.read_bytes() != encoded:
+        try:
+            if STATE_FILE.exists():
+                bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
+                if not bak.exists():
+                    atomic_write(bak, json.dumps(_state_json(raw), ensure_ascii=False, allow_nan=False), durable=bool(expected))
+            atomic_write(STATE_FILE, text, durable=bool(expected))
+        except BaseException:
+            state_store.drop(STATE_DIR, created)
+            raise
+        if state_store.read(STATE_FILE, state_store.WAIT) != encoded:
             raise OSError("saved work could not be verified")
         state_store.remember(STATE_FILE, atomic_write)
         prune_backups()
@@ -1343,8 +1361,8 @@ class Handler(BaseHTTPRequestHandler):
             key = path.partition("/snapshots/")[2]
             try:
                 return self._json(200, _snapshot_list(key))
-            except (PermissionError, TimeoutError):
-                return self._json(503, {"detail": "Saved copies are in use. Wait a moment and try again.", "busy": True})
+            except (PermissionError, TimeoutError) as e:
+                return self._json(503, {**_storage_error(e), "detail": "Saved copies are in use. Wait a moment and try again.", "busy": True})
             except state_store.BAD_COPY:
                 gone = not state_store.present(STATE_DIR, key.removesuffix("/work"))
                 return self._json(404, {"detail": "This copy is no longer kept." if gone else "This copy is damaged.",
@@ -1359,8 +1377,12 @@ class Handler(BaseHTTPRequestHandler):
                         state_store.remember(STATE_FILE, atomic_write)
                     base = state_store.token(scope, STATE_FILE)
             except StateUnreadable as e:
+                try:
+                    offer = _offer_copy()
+                except TimeoutError as wait:
+                    return self._json(503, _storage_error(wait))
                 return self._json(503, {"detail": str(e), "state_unreadable": True,
-                                        "missing": state_store.missing(STATE_FILE), **_offer_copy()},
+                                        "missing": state_store.missing(STATE_FILE), **offer},
                                   headers={"X-State-Base": state_store.empty(scope, STATE_FILE)})
             except OSError as e:
                 problem = _storage_error(e)
@@ -1368,7 +1390,7 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(e, (PermissionError, TimeoutError)):
                     try:
                         scope = state_store.identity(STATE_DIR)
-                        data = STATE_FILE.read_bytes()
+                        data = state_store.read(STATE_FILE)
                         obj, _ = _parse_state(STATE_FILE, data)
                         if obj is not None and scope:
                             told = {} if problem.get("busy") else {"X-State-Notice": urllib.parse.quote(problem["detail"])}
@@ -1376,6 +1398,8 @@ class Handler(BaseHTTPRequestHandler):
                                 "X-State-Base": state_store.revision(scope, STATE_FILE, data, obj), **told})
                     except (OSError, StateUnreadable) as unread:
                         log(f"saved work not readable without the lock: {type(unread).__name__}")
+                        if isinstance(unread, TimeoutError):
+                            problem = _storage_error(unread)
                 return self._json(503, problem if problem.get("busy") else {**problem, "state_unreadable": True})
             raw = self._dumps_strict(obj)
             headers = {"X-State-Base": base}

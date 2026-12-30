@@ -1,15 +1,57 @@
 """Coordination for the local saved work file. Callers hold this lock through readback."""
+import errno
 import hashlib
 import json
 import re
 import os
 import secrets
 import stat
+import threading
 import time
 from contextlib import contextmanager, suppress
 
 WAIT = 1.5
+RETRY = 0.025
+REFUSED = (5, 32, 33, 1224)  # Windows: denied, shared, locked, mapped. Python drops the number when open() is refused.
 LOCK_AT = 1 << 20  # Windows locks are mandatory. Lock past the identity so that it always stays readable.
+
+
+def refused(exc):
+    return isinstance(exc, PermissionError) or getattr(exc, "winerror", None) in REFUSED
+
+
+def in_use(path, window=False):
+    """Temporary by definition: ask again. `window`: one of our own windows is saving, else some other program."""
+    return TimeoutError(errno.EAGAIN if window else errno.EBUSY, "in use", str(path))
+
+
+def read_only(path):
+    """The one test that tells a refused file from a busy one. Shown, never guessed: the file carries a read-only mark,
+    or its folder takes no new file. A program that holds the file, such as a virus scanner, causes neither."""
+    if path.exists() and not os.access(path, os.W_OK):
+        return True
+    probe = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        os.close(os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_TEMPORARY", 0)))
+    except OSError as exc:
+        return exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
+    with suppress(FileNotFoundError):  # Windows has removed it on closing
+        probe.unlink()
+    return False
+
+
+def read(path, wait=0.0):
+    """The bytes of a saved file. One that is there and cannot be opened is in use, not damaged and not gone."""
+    end = time.monotonic() + wait
+    while True:
+        try:
+            return path.read_bytes()
+        except OSError as exc:
+            if not refused(exc):
+                raise
+            if time.monotonic() >= end:
+                raise in_use(path) from None
+            time.sleep(RETRY)
 
 
 def profile(identity):
@@ -22,7 +64,7 @@ def profile(identity):
 def identity(directory):
     """The copies' owner, read without the lock. None on a fresh or not yet identified root."""
     with suppress(FileNotFoundError):
-        return profile(raw) if (raw := (directory.parent / ".state-lock").read_bytes()) else None
+        return profile(raw) if (raw := read(directory.parent / ".state-lock")) else None
 
 
 def live(scope, path):
@@ -31,15 +73,30 @@ def live(scope, path):
     return hashlib.sha256(f"{scope}/{place}".encode("utf-8", "surrogatepass")).hexdigest()[:24]
 
 
+def _open_lock(path, end):
+    checked = False
+    while True:
+        try:
+            return path.open("a+b", buffering=0)
+        except OSError as exc:
+            if not refused(exc) or (not checked and read_only(path)):
+                raise
+            checked = True
+            if time.monotonic() >= end:
+                raise in_use(path) from None
+            time.sleep(RETRY)
+
+
 @contextmanager
 def locked(directory, mutex):
     # The lock survives replacement of state.json and is shared by different UI ports.
     end = time.monotonic() + WAIT
+    path = directory.parent / ".state-lock"
     if not mutex.acquire(timeout=WAIT):
-        raise TimeoutError("another window is saving")
+        raise in_use(path, window=True)
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        with (directory.parent / ".state-lock").open("a+b", buffering=0) as handle:
+        with _open_lock(path, end) as handle:
             while True:
                 try:
                     handle.seek(LOCK_AT)
@@ -52,8 +109,8 @@ def locked(directory, mutex):
                     break
                 except OSError:
                     if time.monotonic() >= end:
-                        raise TimeoutError("another window is saving") from None
-                    time.sleep(0.025)
+                        raise in_use(path, window=True) from None
+                    time.sleep(RETRY)
             handle.seek(0)
             if not handle.read(1):
                 handle.write(secrets.token_bytes(16))
@@ -67,7 +124,7 @@ def locked(directory, mutex):
 def token(scope, path):
     if not path.exists():
         return empty(scope, path)
-    raw = path.read_bytes()
+    raw = read(path)
     return revision(scope, path, raw, json.loads(raw))
 
 
@@ -89,7 +146,8 @@ def replace(tmp, path, durable):
         move = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
         move.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
         if not move(str(tmp), str(path), 0x1 | 0x8):  # replace existing, write through
-            raise ctypes.WinError(ctypes.get_last_error())
+            code = ctypes.get_last_error()
+            raise OSError(None, ctypes.FormatError(code).strip(), str(path), code)
     else:
         os.replace(tmp, path)
         if os.name != "nt":
@@ -147,7 +205,7 @@ def _inventory(directory, complete):
         if path.name in LIVE_FILES or (complete and _owned(path.name)):
             if not _direct(path).is_file():
                 raise OSError("unexpected saved work file")
-            files[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            files[path.name] = hashlib.sha256(read(path)).hexdigest()
     return files
 
 
@@ -167,7 +225,7 @@ def _manifest(folder):
     key = folder.name
     if not KEY.fullmatch(key):
         raise ValueError("invalid snapshot")
-    data = json.loads(_direct(_direct(folder) / "manifest.json").read_bytes())
+    data = json.loads(read(_direct(_direct(folder) / "manifest.json")))
     if (data["id"] != key or data["kind"] not in KINDS or type(data["rev"]) is not int
             or not re.fullmatch("[0-9a-f]{24}", data["scope"])
             or type(data.get("seq", 0)) is not int
@@ -201,7 +259,7 @@ def _manifests(directory, wait=False):
             except FileNotFoundError:
                 continue  # lt-allow: being written or just removed, never a finished copy
             except BAD_COPY as exc:
-                if wait and isinstance(exc, PermissionError):
+                if wait and isinstance(exc, TimeoutError):
                     raise
                 rows.append((folder, None))
     return sorted(rows, key=lambda row: ((row[1] or {}).get("seq", 0), row[0].name), reverse=True)
@@ -236,6 +294,13 @@ def _discard(folder, names=None):
     if state.exists():
         state.rmdir()
     folder.rmdir()
+
+
+def drop(directory, keys):
+    """Take back copies made for a save that did not happen. A save that is tried again makes its own."""
+    for key in keys:
+        with suppress(*BAD_COPY):
+            _discard(recovery(directory) / key)
 
 
 def prune(directory, protect):
@@ -312,7 +377,7 @@ def _copy(directory, scope, old, write, kind, folder, what, session):
     complete = kind in FULL
     files = _inventory(directory, complete)
     for name in files:
-        preserve(target / name, (directory / name).read_bytes())
+        preserve(target / name, read(directory / name))
     if files != _inventory(directory, complete) or files != _inventory(target, True):
         raise OSError("saved work changed during snapshot")
     data = {"id": key, "scope": scope, "kind": kind, "files": files, "rev": old.get("_rev", 0),

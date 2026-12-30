@@ -437,7 +437,7 @@ def faulted_save(obj, headers):
     if fault == "busy":
         raise TimeoutError("another window is saving")
     if fault == "denied":
-        raise PermissionError(13, "Access is denied.")
+        raise OSError(30, "Read-only file system")
     if fault == "full":
         raise OSError(28, "full")
     if fault == "large":
