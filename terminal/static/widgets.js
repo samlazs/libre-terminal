@@ -569,6 +569,7 @@
       rz } = cardFrame;
 
     var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, gridMemo = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
+    var shown = null;                // the choice whose answer is on screen, else null: only that answer outlives a refresh that fails
     var fileParam = def.params.filter(function (p) { return (p.roles || []).indexOf("fileSelector") >= 0; })[0] || null;
     var lastFileSig = null;          // the other parameters the current document pick was made for
     var isFrame = def.type === "iframe" || def.type === "html";
@@ -638,12 +639,12 @@
       if (depth > 4) return false;
       return anchors(name).some(function (a) { return moved(a, depth); });
     }
-    function eff() {
-      var out = {};
-      def.params.forEach(function (p) { out[p.paramName] = T.resolveParam(cur(p.paramName)); });
+    function eff(asPicked) {                       // asPicked: "30 days ago" as it was chosen, not as the date it stands for today
+      var out = {}, value = asPicked === true ? function (v) { return v; } : T.resolveParam;
+      def.params.forEach(function (p) { out[p.paramName] = value(cur(p.paramName)); });
       // Some widget definitions omit a parameter the endpoint still needs (e.g. the ticker):
       // pass through values the dashboard pinned on the item, and the values of groups it follows.
-      Object.keys(item.params).forEach(function (k) { if (!(k in out) && !empty(item.params[k]) && !masked(k)) out[k] = T.resolveParam(item.params[k]); });
+      Object.keys(item.params).forEach(function (k) { if (!(k in out) && !empty(item.params[k]) && !masked(k)) out[k] = value(item.params[k]); });
       Object.keys(live).forEach(function (k) { if (!(k in out) && !empty(live[k])) out[k] = live[k]; });
       (ctx.groupsOf ? ctx.groupsOf(item) : []).forEach(function (g) { if (!(g.paramName in out) && !empty(g.value)) out[g.paramName] = g.value; });
       var ov = ctx.overrides ? ctx.overrides(item) : {};                 // chart strip and source picks (remembered per card)
@@ -1028,7 +1029,7 @@
       if (loadTimer) { clearTimeout(loadTimer); loadTimer = null; }
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
       if (plotNode && window.Plotly) { try { window.Plotly.purge(plotNode); } catch (e) { /* ignore */ } }
-      plotNode = null; tv = null; reader = null;
+      plotNode = null; tv = null; reader = null; shown = null;
       Array.prototype.forEach.call(body.querySelectorAll("iframe"), function (f) { try { f.src = "about:blank"; } catch (e) { /* ignore */ } });
       blobUrls.forEach(function (u) { URL.revokeObjectURL(u); }); blobUrls = [];
       body.textContent = "";
@@ -1329,7 +1330,10 @@
       stamp({ details: [list.length + (list.length === 1 ? " document" : " documents")] });
     }
 
+    var drawFailed = false;
     function renderData() {
+      var was = shown;
+      drawFailed = false;
       clearBody();
       var d = lastJson;
       try {
@@ -1367,7 +1371,9 @@
         var rc = T.classifyError("render: " + T.errDetail(e), 0, {});
         reportBug(rc);
         message("err", rc.text, rc.hint);
+        drawFailed = true;
       }
+      shown = drawFailed ? null : was;
       drawTools();
     }
 
@@ -1378,6 +1384,67 @@
     }
 
     // ---------- loading ----------
+    /** An answer without a single figure and without a word on why: a source that is throttling says it like this. */
+    function cameEmpty(json) {
+      if (json == null) return true;
+      var rows = Array.isArray(json) ? json : json.results;
+      if (!Array.isArray(rows) || rows.length || json.empty || /^No /.test(json.as_of_na || "")) return false;
+      return !(Array.isArray(json.notes) && json.notes.length);
+    }
+    function nothingCame() { var e = new Error("no data"); e.cameEmpty = true; return e; }
+    function classified(e, msg) {
+      var cctx = {
+        userMessage: !!(e && e.userMessage), source: srcName(), provider: provName(),
+        hasFreeOnTab: ctx.hasFreeOnTab ? ctx.hasFreeOnTab(item) : false,
+        symbol: def.params.some(function (p) { return p.paramName === "symbol"; }) ? String(eff().symbol || "").toUpperCase().split(",")[0] : null,
+        param: function (n) { var np = def.params.filter(function (x) { return x.paramName === n; })[0]; return np ? (np.label || pretty(n)) : pretty(n); }
+      };
+      // the terminal's own views name the kind; only raw backend answers are still read by T.classifyError
+      return e && e.errorKind ? T.classifyKind(e.errorKind, msg, cctx, e) : T.classifyError(msg, e && e.status, cctx);
+    }
+    /** Seconds until the card asks again by itself, 0 when it waits for the next refresh or for the user. A few times only. */
+    function nextTry(e, c) {
+      if (slowRetries >= T.SLOW_RETRY_DELAYS.length) return 0;
+      if (c.cls === "slow") return T.SLOW_RETRY_DELAYS[slowRetries++];
+      if (!e || !(e.retryAfter > 0) || e.retryAfter > 600 || !/^(unavailable|rate_limited|timeout)$/.test(e.errorKind || "")) return 0;
+      slowRetries++;
+      return Math.max(2, Math.ceil(e.retryAfter));
+    }
+    function askAgain(seconds, my, quietly) {
+      retryAt = Date.now() + seconds * 1000;
+      slowTimer = setTimeout(function () {
+        slowTimer = null;
+        if (!alive || my !== seq) return;
+        repeating = quietly;
+        load(quietly, quietly);
+      }, seconds * 1000);
+    }
+    function clockTime(at) { return T.mtlParts(new Date(at)).slice(11, 16); }
+    /** The answer on screen matches the choice and stays, with its own time; the footer says what failed and what happens next. */
+    async function keepAnswer(e, msg, silent, my) {
+      var why, next, down = !!(e && e.backendDown);
+      if (!down && /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+        down = !await T.request(base + "/", { mode: "no-cors", timeout: 5000 }).then(function () { return true; }, function () { return false; });
+        if (my !== seq || !alive) return;
+        if (!down) msg = "upstream failed: the source did not answer (Bad Gateway)";
+      }
+      if (down) {
+        failed = true;                                        // asked again as soon as it is back
+        if (ctx.backendDown) ctx.backendDown(ctx.backend.id);
+        why = base ? "the data service is not answering" : "the terminal is not answering"; next = "Asked again when it is back.";
+      } else if (e && e.cameEmpty) why = srcName() + " returned nothing";
+      else if (msg === "TOO_LARGE") why = "the new answer is very large (" + Math.round(e.size / 1e6) + " MB)";
+      else {
+        var c = classified(e, msg), delay = nextTry(e, c);
+        if (c.cls === "bug") reportBug(c);
+        why = String(c.text || "no answer").replace(/\.$/, "");
+        if (delay) { askAgain(delay, my, true); next = "Next try " + clockTime(retryAt) + "."; }
+      }
+      if (!next) next = every ? "Next try " + clockTime(nextTick()) + ", or press ↻." : "Press ↻ to try again.";
+      cardFrame.hourly = (silent ? "Auto-refresh failed: " : "Refresh failed: ") + why + ". " + next;
+      stamp(cardFrame.stampInfo);
+    }
+    var repeating = false, retryAt = 0; // the card asks again by itself: that does not start its count over; when it will
     var loading = 0;                    // loads the user is waiting for: the hourly refresh does not cut into one
     async function load(force, silent) {
       if (silent) return loading ? undefined : fetchNow(force, true);
@@ -1386,10 +1453,18 @@
     }
     async function fetchNow(force, silent) {
       pending = false;
-      if (force) slowRetries = 0;
+      if (force && !repeating) slowRetries = 0;
+      repeating = false;
+      retryAt = 0;
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
-      var quiet = !!(silent && lastJson !== null && !isFrame);
-      var my = ++seq;
+      var my = ++seq, choice = null, keep = false, quiet = false;
+      /** What this request is for. The answer on screen stays while it is asked again for the same choice (keep). */
+      function chosen(more) {
+        choice = JSON.stringify([def.endpoint, eff(true), more || null]);
+        keep = shown !== null && shown === choice;
+        quiet = !!(silent && keep && lastJson !== null && !isFrame);
+        if (!keep && !isFrame) lastJson = lastEnvelope = null;                  // nothing draws it, exports it or keeps it under another choice
+      }
       if (abort) abort.abort();
       abort = new AbortController();
       var p = eff();
@@ -1428,13 +1503,14 @@
       var endpoint = (/^https?:/.test(def.endpoint) ? "" : base) + def.endpoint;
       try {
         if (isFrame) {
+          chosen();
           var unsup = T.frameUnsupported(def, p);
           if (unsup) { clearBody(); drawTools(); clearFoot(); return message("info", unsup.text, unsup.hint); }
           var frameSrc = endpoint + qs(p);
           // Cross-origin frame load events do not expose HTTP errors. Read the
           // award summary once and isolate its formatting script in an opaque origin.
           if (!T.DEMO && def.widgetId === "ustreasury_award_info_us_treasury_obb") {
-            message("load", "Loading award summary…");
+            if (!keep) message("load", "Loading award summary…");
             var summary = await T.request(frameSrc, Object.assign(fetchOptions(force, abort.signal, silent),
               { timeout: T.requestTimeout(frameSrc, false) }));
             var html = await summary.text();
@@ -1444,13 +1520,14 @@
             var frame = el("iframe", { title: def.name, sandbox: "allow-scripts allow-popups", referrerpolicy: "no-referrer" });
             frame.srcdoc = html;
             body.appendChild(frame);
-            drawTools(); stamp();
+            cardFrame.hourly = ""; drawTools(); stamp();
+            shown = choice;
             return;
           }
           if (ctx.backend.id === "x") {
             // a terminal view picks the document ({frame} or {message}); the frame then loads the backend's viewer directly,
             // since Firefox calls a redirected frame load cross-site and the backend's request guard refuses it
-            message("load", "Loading…");
+            if (!keep) message("load", "Loading…");
             var frameHeaders = Object.assign({ Accept: "application/json" }, fetchOptions(force, abort.signal, silent).headers);
             var fr = await T.request(frameSrc, { headers: frameHeaders, signal: abort.signal, timeout: T.requestTimeout(frameSrc, false) });
             var ftxt = await fr.text().catch(function () { return ""; }), fj = null;
@@ -1460,6 +1537,7 @@
             lastEnvelope = fj;
             if (Array.isArray(fj.sources)) cardFrame.answerSources = fj.sources;
             var demoFrameOk = T.DEMO && /^\.\/demo\/frames\/[A-Za-z0-9._-]+\.html$/.test(fj.frame || "");
+            cardFrame.hourly = "";
             if (!demoFrameOk && !/^http:\/\/(127\.0\.0\.1|localhost):\d+\/api\/v1\/sec\/filing_viewer_app\?/.test(fj.frame || "")) {
               clearBody(); drawTools(); stamp();
               return message("info", fj.message || "Nothing to show for this choice.");
@@ -1474,7 +1552,14 @@
             }
             frameSrc = demoFrame;
           }
+          // a page of the data service that is gone would replace a good view with the browser's own error page
+          if (keep && base && /^http:/.test(frameSrc)) {
+            var there = await T.request(base + "/", { mode: "no-cors", timeout: 5000, signal: abort.signal }).then(function () { return true; }, function () { return false; });
+            if (my !== seq || !alive) return;
+            if (!there) { var gone = new Error("BACKEND_DOWN"); gone.backendDown = true; throw gone; }
+          }
           clearBody();
+          cardFrame.hourly = "";
           // sandboxed: the embedded page (a backend tool or a provider widget) cannot navigate the terminal itself
           // a frame shows nothing until its page has loaded (the rotation graph stayed black for 30 s+, review C4): say so
           var waitMsg = el("span", null, "Loading…");
@@ -1542,16 +1627,19 @@
           body.appendChild(waitBox);
           body.appendChild(fr2);
           drawTools(); stamp();                         // frames too: sources and as-of in the footer
+          shown = choice;
           return;
         }
-        if (item.manual && !force) {
+        if (item.manual && !force && shown === null) {
           // the dashboard marked this dataset as too heavy to fetch automatically
           clearBody(); clearFoot(); drawTools();
           var ask = el("div", { class: "msg center" }, [el("span", null, item.manual), el("button", { class: "btn", type: "button", onclick: function () { load(true); } }, "Load it")]);
           body.appendChild(ask);
           return;
         }
-        if (!quiet) {
+        /** Say that it loads, unless an answer to the same question is on screen: that one stays until the next is there. */
+        function begin() {
+          if (keep || silent) return;
           message("load", "Loading…");
           loadTimer = setTimeout(function () {
             if (!alive || my !== seq) return;
@@ -1566,6 +1654,7 @@
           }, 5000);
         }
         if (isFiles) {
+          chosen(); begin();
           var files;
           if (fileParam) {
             var sel = p[fileParam.paramName];
@@ -1584,6 +1673,7 @@
               sel = [real[0].value];
               live[fileParam.paramName] = sel;
               drawParams();
+              chosen();
             }
             var selList = (Array.isArray(sel) ? sel : [sel]).filter(function (v) { return v != null && v !== ""; });
             if (!selList.length) return message("info", "No documents available for these settings.");
@@ -1598,8 +1688,10 @@
             files = await getJSON(endpoint + qs(p), force, abort.signal, silent);
           }
           if (my !== seq) return;
+          if (keep && ![].concat(files || []).some(function (f) { return f && f.content != null; })) throw nothingCame();
           slowRetries = 0; cardFrame.hourly = "";
           clearBody(); renderFiles(files); drawTools();
+          shown = choice;
           return;
         }
         var list = def.symbolList && T.lists && T.lists.request(def, item, p);
@@ -1614,9 +1706,11 @@
           list = news.request(p);
           if (!list) { drawTools(); clearFoot(); return message("info", "This watchlist has no symbols yet.", "Add some in the watchlist editor, or choose another list above."); }
         } else if (news) p = news.params(p);
+        chosen([list || null, news ? p : null]); begin();
         var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
+        if (keep && !body.querySelector(":scope > .msg") && cameEmpty(json)) throw nothingCame();
         cardFrame.hourly = "";
         // The hourly refresh never touches a page with words on it: the list of calls, the notes and the footer say what is new.
         // A page without words has none to lose, and is drawn again when there is something else to show.
@@ -1647,20 +1741,18 @@
         failed = false;
         slowRetries = 0;
         if (ctx.backend.id === "x" && json && Array.isArray(json.results)) json.results.forEach(function (r) { if (r && r.symbol && r.name) T.sec.learn(r.symbol, r.name); });   // names for recent tickers
-        if (json == null) { drawTools(); clearFoot(); return message("info", noData(), sibsHint()); }
+        if (json == null) { drawTools(); clearFoot(); message("info", noData(), sibsHint()); shown = choice; return; }
         if (unchanged) { reader.setNotes(json); return stamp(cardFrame.stampInfo); }
         if (def.reader === "transcript" && !quiet) known = json.quarters || [];
         if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(force);
         renderData();
+        shown = drawFailed ? null : choice;
       } catch (e) {
         if (e && e.name === "AbortError") return;
         if (my !== seq || !alive) return;
-        if (!quiet && e && Array.isArray(e.sources) && e.sources.length) { cardFrame.answerSources = e.sources; paintSource(); }
+        if (!keep && e && Array.isArray(e.sources) && e.sources.length) { cardFrame.answerSources = e.sources; paintSource(); }
         var msg = e && e.message || String(e);
-        if (quiet) {
-          cardFrame.hourly = STALE;
-          return stamp(cardFrame.stampInfo);
-        }
+        if (keep) return keepAnswer(e, msg, silent, my);
         if (def.widgetId === "ustreasury_award_info_us_treasury_obb" && e.status === 400) {
           clearFoot(); return message("info", "USAspending rejected this award summary (400).", "Use Award detail for the same ID or pick another award.");
         }
@@ -1684,22 +1776,13 @@
           if (ctx.backendDown) ctx.backendDown(ctx.backend.id);
           return message("info", "The data backend is restarting.", "This card reloads by itself as soon as it is back (usually within a minute).");
         }
-        var cctx = {
-          userMessage: !!(e && e.userMessage), source: srcName(), provider: provName(),
-          hasFreeOnTab: ctx.hasFreeOnTab ? ctx.hasFreeOnTab(item) : false,
-          symbol: def.params.some(function (p) { return p.paramName === "symbol"; }) ? String(eff().symbol || "").toUpperCase().split(",")[0] : null,
-          param: function (n) { var np = def.params.filter(function (x) { return x.paramName === n; })[0]; return np ? (np.label || pretty(n)) : pretty(n); }
-        };
-        // the terminal's own views name the kind; only raw backend answers are still read by T.classifyError
-        var c = e && e.errorKind ? T.classifyKind(e.errorKind, msg, cctx, e) : T.classifyError(msg, e && e.status, cctx);
+        var c = classified(e, msg);
         failed = true;
-        if (c.cls === "slow" && slowRetries < T.SLOW_RETRY_DELAYS.length) {
-          var delayS = T.SLOW_RETRY_DELAYS[slowRetries++];
-          message("load", c.text || "This dataset is still building in the background.", T.slowRetryMessage(delayS));
-          slowTimer = setTimeout(function () {
-            slowTimer = null;
-            if (alive && my === seq) load(false);
-          }, delayS * 1000);
+        var delayS = nextTry(e, c);
+        if (delayS) {
+          if (c.cls === "slow") message("load", c.text || "This dataset is still building in the background.", T.slowRetryMessage(delayS));
+          else message("info", c.text, "This card asks again by itself in " + delayS + " s (or press ↻ now).", c.cls);
+          askAgain(delayS, my, false);
           return;
         }
         if (c.cls === "key" || c.cls === "paid") item._keyBlocked = true;
@@ -1776,7 +1859,9 @@
       }
     }, 120));
     ro.observe(body);
-    if (typeof def.refetchInterval === "number" && def.refetchInterval >= 30000) timer = setInterval(function () { if (visible && !document.hidden) load(true, true); }, def.refetchInterval);
+    var every = typeof def.refetchInterval === "number" && def.refetchInterval >= 30000 ? def.refetchInterval : 0, started = Date.now();
+    function nextTick() { return started + Math.ceil((Date.now() + 1000 - started) / every) * every; }
+    if (every) timer = setInterval(function () { if (visible && !document.hidden) load(true, true); }, def.refetchInterval);
 
     // A hidden card may defer load() indefinitely. Retire the old request and
     // response immediately so a late completion cannot repaint the new entity.
