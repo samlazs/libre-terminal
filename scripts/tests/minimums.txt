@@ -1,6 +1,7 @@
 # suite win32 darwin linux [core|browser [case ...]]   (default core, see run_all.py)
 # Offline clean-checkout minima. Windows install_guard excludes conditional long-path refusal.
 # test_backend_wrapper excludes the private render helper. See refresh_minimums.py.
+# lt-allow-loss: scripts/tests/minimums.txt: off Windows test_ai_tools leaves out two drive-letter wrapper checks and test_install_guard two MAX_PATH depth checks; the old numbers were read from the source, these were counted on Ubuntu 24.04.
 test_13f 122 122 122
 test_admission 16 16 16
 test_agri_desk 49 49 49
@@ -9,7 +10,7 @@ test_ai_datasets 173 173 173
 test_ai_engine 354 354 354
 test_ai_eval 171 171 171
 test_ai_security 248 248 248
-test_ai_tools 224 200 200
+test_ai_tools 224 198 198
 test_ai_workspaces_data 43 43 43
 test_asof 30 30 30
 test_asof_equity 57 57 57
@@ -87,13 +88,13 @@ test_expr 107 107 107
 test_filed_lines 149 149 149
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1634 1634 1634 browser page migration
+test_frontend 1635 1635 1635 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15
 test_fx 53 53 53
 test_fx_carry 147 147 147
-test_gate 74 71 71
+test_gate 75 73 73
 test_gauges 28 28 28
 test_generator 162 162 162
 test_gilts 24 24 24
@@ -104,7 +105,7 @@ test_heatmap 32 32 32
 test_http 71 71 71
 test_imf_fiscal 65 65 65
 test_insiders 137 137 137
-test_install_guard 5 5 5
+test_install_guard 5 3 3
 test_installer 220 - -
 test_keydev 58 58 58
 test_keys_api 267 263 263
