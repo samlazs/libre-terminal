@@ -306,7 +306,7 @@
       var kept = list.some(function (f) { return f.kept; }), limited = list.some(function (f) { return f.limited; });
       lines.push(el("div", null, [source + (limited ? " is limiting requests" : " is not answering") + ": " + list.length + " cards wait for it." +
         (kept ? " Answers already on screen stay, with their own time. " : " "),
-        limited ? null : el("button", { class: "btn", type: "button", onclick: function (e) { e.target.disabled = true; e.target.textContent = "Trying again…"; list.forEach(function (f) { f.retry(); }); } }, "Try again")]));
+        limited ? null : el("button", { class: "btn", type: "button", onclick: function (e) { e.target.disabled = true; e.target.textContent = "Trying again…"; list.forEach(function (f) { f.retry(); }); } }, "Try again")]));      // lt-allow: pressed once; the next answer draws or removes this line
     });
     faults.forEach(function (f) { var on = hasOwn(faultsSaid, f.source); if (on !== hasOwn(was, f.source)) f.say(on); });
     return lines;

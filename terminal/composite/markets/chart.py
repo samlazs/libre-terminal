@@ -171,7 +171,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         return 5 <= med <= 10 if weekly else med <= 3
 
     def window(rows):
-        return [r for r in rows if r[0] >= iso] or rows[-2:]
+        return [r for r in rows if iso <= r[0] <= today.isoformat()]
 
     def add_mas(dates_all, vals_all, label):
         if not {"ma50", "ma200"} & st:
@@ -184,7 +184,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             if key not in st:
                 continue
             ma = C._sma(vals_all, n)
-            pts = [(d, m) for d, m in zip(dates_all, ma) if d >= iso and m is not None]
+            pts = [(d, m) for d, m in zip(dates_all, ma) if iso <= d <= today.isoformat() and m is not None]
             if not pts:
                 continue
             name = f"{n}-{unit[:-1]} avg"
@@ -206,6 +206,21 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         notes.append("Total return (distributions reinvested)" + (f"; price only (no distributions): {', '.join(price_only)}" if price_only else ""))
     elif asked == "total":
         notes.append("Prices: total return applies to the % change and drawdown views")
+    bounds = {}
+    for s, bars in series.items():
+        pts = window(bars)
+        bounds[s] = {"requested_start": iso, "requested_end": today.isoformat(), "count": len(pts),
+                     "base": pts[0][0] if pts else None, "end": pts[-1][0] if pts else None}
+        if not pts and bars:
+            msg = f"{s}: Last seen {bars[-1][0]} · outside range"
+            if s == main:
+                raise C.CompositeError(msg, kind="not_covered")
+            notes.append(msg)
+        elif len(pts) == 1:
+            notes.append(f"{s} {pts[0][0]}: Need two prices")
+    if view in ("ratio", "spread") and not bounds[others[0]]["count"]:
+        raise C.CompositeError("No common prices in this range.", kind="not_covered")
+    others = [s for s in others if bounds[s]["count"]]
     main_rows = series[main]
 
     def shown(s):
@@ -222,7 +237,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         whole = [r for r in rows if r[1] is not None and r[2] is not None and r[3] is not None]
         # a few market sessions keep only their close (rates/cnbc.py): drawn as points between the candles, never as flat candles
         has_ohlc = len(whole) == len(rows) or main in lines and len(whole) > len(rows) / 2
-        if "candles" in st and has_ohlc:
+        if "candles" in st and has_ohlc and len(rows) > 1:
             traces.append({"type": "candlestick", "name": shown(main), "x": [r[0] for r in whole], "open": [r[1] for r in whole], "high": [r[2] for r in whole],
                            "low": [r[3] for r in whole], "close": [r[4] for r in whole],
                            "increasing": {"line": {"color": C.UP, "width": 1}, "fillcolor": C.UP}, "decreasing": {"line": {"color": C.DOWN, "width": 1}, "fillcolor": C.DOWN}})
@@ -258,11 +273,25 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             yref["y2"] = True
     elif view == "pct":
         all_y = all(C.is_yield(s) for s in [main] + others)
-        for i, s in enumerate([main] + others):
-            pts = window(series[s])
-            before = [r for r in series[s] if r[0] < iso]
-            if before and pts[0][0] > iso:
-                pts = before[-1:] + pts             # base = last close before a non-trading start (as the boards), so the line starts at 0
+        windows = {s: window(series[s]) for s in [main] + others}
+        comparable = [{r[0] for r in pts} for pts in windows.values() if len(pts) > 1]
+        common = sorted(set.intersection(*comparable)) if len(comparable) > 1 else []
+        if len(comparable) > 1 and len(common) < 2:
+            raise C.CompositeError("Need two prices on common dates inside the range.", kind="not_covered")
+        for i, (s, pts) in enumerate(windows.items()):
+            if len(pts) == 1:
+                d, value = pts[0][0], pts[0][4]
+                traces.append({"type": "scatter", "mode": "markers", "name": s, "x": [d], "y": [100 if log else 0],
+                               "hovertemplate": f"{value:,.4f} · Need two prices<extra>{s}</extra>"})
+                table.setdefault(d, {"date": d})[col(s, "close")] = value
+                continue
+            if common:
+                pts = [r for r in pts if common[0] <= r[0] <= common[-1]]
+            elif pts[0][0] > iso and (C.is_yield(s) or (not others and period != "1Y")):
+                # Keep the prior close for a non-trading start. One-year price
+                # returns use the first close inside the year across Company.
+                pts = [r for r in series[s] if r[0] < iso][-1:] + pts
+            bounds[s].update(base=pts[0][0], end=pts[-1][0])
             base = pts[0][4]
             if not base and not C.is_yield(s):
                 continue
@@ -351,10 +380,13 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
                 notes.append(f"Indicative {latest['value']:+.4g} {latest['unit']} · {a} {first} · {b} {second}")
             elif latest["status"] == "unavailable":
                 notes.append("Indicative unavailable (more than one missed weekday or 72 hours)")
-        pts = [(d, v) for d, v in zip(dates_all, vals_all) if d >= iso]
+        pts = [(d, v) for d, v in zip(dates_all, vals_all) if iso <= d <= today.isoformat()]
         if not pts and delivery:
             raise C.CompositeError("No common delivery contract prices in this range.", kind="not_covered")
-        pts = pts or list(zip(dates_all, vals_all))[-2:]
+        if not pts:
+            raise C.CompositeError("No common prices in this range.", kind="not_covered")
+        if len(pts) == 1:
+            notes.append("Need two prices for a change")
         precision = 4 if delivery else 6   # NYMEX energy quotes use at most four decimal places
         traces.append({"type": "scatter", "mode": "lines", "name": name, "x": [p[0] for p in pts], "y": [round(p[1], precision) for p in pts],
                        "line": {"width": 2, "color": C.PALETTE[0]}, "hovertemplate": "%{y:,.4~f}<extra>" + name + "</extra>"})
@@ -369,6 +401,9 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             log = False
             notes.append("Log scale is off for a spread.")
 
+    for trace in traces:
+        if trace.get("mode") == "lines" and len(trace.get("x", [])) == 1:
+            trace["mode"] = "markers"
     # the legend names a yield's source and convention, also when it is alone
     lay = C._layout(bool(yields) or len([t for t in traces if t.get("showlegend") is not False]) > 1)
     lay["xaxis"]["rangeslider"] = {"visible": False}
@@ -429,7 +464,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         xs = [x for t in traces for x in (t.get("x") or [])]
         if xs:
             used += C.add_recession_shading(lay, min(xs), max(xs))
-    out = {"data": traces, "layout": lay, "results": [table[d] for d in sorted(table, reverse=True)], "sources": C.uniq_sources(used), "basis": basis}
+    out = {"data": traces, "layout": lay, "bounds": bounds, "results": [table[d] for d in sorted(table, reverse=True)], "sources": C.uniq_sources(used), "basis": basis}
     if yields:
         out["notes"] = list(dict.fromkeys(yield_notes))
     if quotes:

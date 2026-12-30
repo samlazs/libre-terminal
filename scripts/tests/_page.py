@@ -1,5 +1,6 @@
 """Pages whose card answers are scripted in the page itself (headers held, 503, 429, empty, late), on the boards of _windows.py. Used by test_page_*."""
 import json
+import re
 import sys
 
 from _browser import find_browser
@@ -70,6 +71,7 @@ def run(name, cases, handler=Handler):
     _windows.Handler = handler
     result = _windows.run(SCRIPTED + cases)
     check(result.startswith("passed "), "every scenario in the browser: " + result[:3000])
-    for _ in range(int(result.split()[1])):
-        check(True, "scenario")
+    ran = int(result.split()[1])
+    for at, scenario in enumerate(re.findall(r'await scenario\("([^"]+)"', cases)):
+        check(at < ran, f"ran in the browser: {scenario} ({ran} did)")
     done(name)

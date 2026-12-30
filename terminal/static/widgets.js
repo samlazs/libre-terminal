@@ -263,7 +263,7 @@
       if (!r.ok) {
         var etxt = await r.text();
         var isUserMsg = false;                   // its own words, or it says when to come back: the card does
-        try { var said = JSON.parse(etxt); isUserMsg = said.user_message === true || !!(said.error && said.error.retry_after > 0); } catch (e0) { /* not JSON */ }
+        try { var said = JSON.parse(etxt); isUserMsg = said.user_message === true || !!(said.error && said.error.retry_after > 0); } catch (e0) { isUserMsg = false; }
         // Yahoo's client library trips over itself when two requests land at once, or a transient gateway/upstream error occurred: one retry clears it.
         // Rate limits, OECD URLs, and explicit user messages are not retried (that only prolongs them).
         var shouldRetry = !slow && (/database is locked|RemoteDisconnected|Invalid Crumb|ConnectionReset|TimeoutError/i.test(etxt)

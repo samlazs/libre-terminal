@@ -92,6 +92,14 @@ def _cross(a, b):
 
 def rates(frm, to, start):
     """The daily rates that turn `frm` into `to`, back to `start`."""
+    a, x = C.MINOR_UNITS.get(frm, (frm, 1))
+    b, y = C.MINOR_UNITS.get(to, (to, 1))
+    if a != frm or b != to:
+        if a == b:
+            return Rates([((start + dt.timedelta(days=i)).isoformat(), x/y)
+                          for i in range((C._today() - start).days + 1)], ECB_SRC, "currency subunits")
+        fx = rates(a, b, start)
+        return Rates(list(zip(fx.days, [v*x/y for v in fx.values])), fx.source, fx.name)
     ecb = None
     try:
         ecb = _ecb()

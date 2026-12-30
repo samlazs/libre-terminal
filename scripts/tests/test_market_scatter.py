@@ -1,5 +1,6 @@
 """Dated Market Scatter through dispatch, with local closes and Yahoo key statistics supplied offline."""
 
+from datetime import date
 from unittest.mock import patch
 
 from _common import check, check_as_of, covered, done, refused
@@ -63,7 +64,8 @@ with patch.multiple(C, api=metrics, history=history, _profiles=profiles, _meta=m
     check(len({t["marker"]["color"] for t in us["data"]}) == 2 and
           len({t["marker"]["sizeref"] for t in us["data"]}) == 1, "different sectors share a cap scale")
 
-    uk = C.dispatch("market_scatter", {"symbols": "SHEL.L,BP.L,BANK.L,OLD.L,NONE.L", "x": "y1", "y": "ev_ebitda"})
+    with patch.object(C, "_today", return_value=date(2026, 7, 10)):
+        uk = C.dispatch("market_scatter", {"symbols": "SHEL.L,BP.L,BANK.L,OLD.L,NONE.L", "x": "y1", "y": "ev_ebitda"})
     covered("market_scatter", "gbp", uk)
     check_as_of("market_scatter", uk, "2026-07-10")
     shell, bp, bank, old, missing = uk["results"]

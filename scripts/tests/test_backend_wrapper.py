@@ -951,6 +951,17 @@ with tempfile.TemporaryDirectory() as td_w8:
               "W8: failed forced refresh serves saved copy with stale note")
         check(r5 == [] and r6 == [] and oecd_calls[0] == 5, "W8: OECD attempts=1 (no retry on failure) and empty answers are never cached")
 
+        _FakeOecdFetcher._terminal_cache_rev = "new_units"
+        oecd_mode[0] = "fail"
+        try:
+            asyncio.run(_FakeOecdFetcher.fetch_data({"country": "DEU"}))
+        except Exception as exc:
+            check("429" in str(exc), "revision change does not fall back to the old units on failure")
+        else:
+            check(False, "neither a fresh nor a stale hit may cross a cache revision")
+        oecd_mode[0] = "ok"
+        check(asyncio.run(_FakeOecdFetcher.fetch_data({"country": "DEU"}))[0]["call"] == 7, "refetched after revision")
+
         # OECD answers 200 with part of a series now and then: such a copy is asked again after an hour, a full one is not
         def _calls_for_two_hour_old_copy(module, first_date, start="2010-01-01"):
             calls = [0]

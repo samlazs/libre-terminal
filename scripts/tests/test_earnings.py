@@ -17,8 +17,8 @@ D = "2026-11-17"
 HIST = [{"date": "2026-08-26", "eps_actual": 2.22, "eps_estimated": 2.09}, {"date": "2026-05-20", "eps_actual": 1.87, "eps_estimated": 1.77},
         {"date": "2026-02-25", "eps_actual": 1.62, "eps_estimated": 1.54}, {"date": "2025-11-19", "eps_actual": 1.30, "eps_estimated": 1.26},
         {"date": "2013-05-09", "eps_actual": None, "eps_estimated": None}]
-EPS = [{"period": "0q", "mean": 2.47313, "low": 2.25754, "high": 2.7, "number_of_analysts": 41, "year_ago_eps": 1.3, "growth": 0.9024, "currency": "USD"},
-       {"period": "+1q", "mean": 2.7613, "low": 2.44049, "high": 3.117, "number_of_analysts": 43, "year_ago_eps": 1.62, "growth": 0.7045, "currency": "USD"},
+EPS = [{"period": "0q", "methodology": "nongaap", "end_date": "2026-10-25", "mean": 2.47313, "low": 2.25754, "high": 2.7, "number_of_analysts": 41, "year_ago_eps": 1.3, "growth": 0.9024, "currency": "USD"},
+       {"period": "+1q", "methodology": "nongaap", "mean": 2.7613, "low": 2.44049, "high": 3.117, "number_of_analysts": 43, "year_ago_eps": 1.62, "growth": 0.7045, "currency": "USD"},
        {"period": "0y", "mean": 9.33622, "low": 8.78387, "high": 10.1, "number_of_analysts": 52, "year_ago_eps": 4.77, "growth": 0.9573, "currency": "USD"},
        {"period": "+1y", "mean": 15.86485, "low": 11.85, "high": 18.746, "number_of_analysts": 53, "year_ago_eps": 9.33622, "growth": 0.6993, "currency": "USD"}]
 REV = [{"period": "0q", "mean": 108.71e9, "low": 100.481e9, "high": 116.251e9, "number_of_analysts": 42, "growth": 0.907, "currency": "USD"},
@@ -110,7 +110,7 @@ try:
     eps2 = [dict(EPS[1], period="0q"), dict(EPS[1], period="+1q", mean=3.0)] + EPS[2:]
     rev2 = [dict(REV[1], period="0q"), dict(REV[1], period="+1q", mean=140e9)] + REV[2:]
     cal2 = dict(CAL, earnings_average=2.7613, revenue_average=124.887e9)
-    inc2 = [{"period_ending": "2026-10-25", "total_revenue": 110.0e9}] + INC
+    inc2 = [{"period_ending": "2026-10-25", "currency": "USD", "total_revenue": 110.0e9}] + INC
     closes2 = CLOSES + [("2026-11-18", 160.0)]
     install({"hist": hist2, "cal": cal2, "eps": eps2, "rev": rev2, "trend": TREND, "revs": REVS, "inc": inc2}, closes2, ("2026-11-18T16:00:00", 160.0))
     c._cache.clear()
@@ -197,6 +197,9 @@ try:
     check(abs(r0["move_2d"] - (160 / 156.14 - 1)) < 1e-12, "latest: 2-day move from the close before the report day (156.14) to the day after (160.00)")
 
     # ---- consensus and revisions: one row per period, revisions as % changes of the consensus
+    # Legacy revision feed without a methodology flag, separate from the dated cache fixtures above.
+    plain = [{k: v for k, v in row.items() if k != "methodology"} for row in eps2]
+    install({"hist": hist2, "cal": cal3, "eps": plain, "rev": rev2, "trend": TREND, "revs": REVS, "inc": inc2}, closes2, None)
     rows = {r["period"]: r for r in c.consensus(symbol="NVDA")["results"]}
     q = rows["Current quarter"]
     check(set(rows) == {"Current quarter", "Next quarter", "Current fiscal year", "Next fiscal year"}, "four periods, in words")
@@ -243,7 +246,7 @@ try:
     m = c._earn_model("NVDA", today=dt.date(2026, 11, 20))
     check(m["latest"]["rev"]["actual"] == 110.0e9 and m["latest"]["rev_from"] == "statement", "statement has the quarter: its 110.0B, summary not asked")
     # Aptiv (APTV) pattern: Yahoo quarterly income puts revenue under operating_revenue when total_revenue is absent
-    inc_op = [{"period_ending": "2026-10-31", "total_revenue": None, "operating_revenue": 3.199e9}]
+    inc_op = [{"period_ending": "2026-10-31", "currency": "USD", "total_revenue": None, "operating_revenue": 3.199e9}]
     install(dict(lag, inc=inc_op), closes2, None, chart=boom)
     c._cache.clear()
     m = c._earn_model("NVDA", today=dt.date(2026, 11, 20))

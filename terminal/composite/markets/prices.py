@@ -12,6 +12,7 @@ import urllib.parse
 import composite as C
 import day_close
 from ..core.cache import REFRESH_SINCE
+from ..core.series import UnitCloses, daily_move, unit_factor, verified_unit
 
 # ---------------------------------------------------------------- price history
 class PriceHistory(dict):
@@ -32,7 +33,7 @@ class PriceHistory(dict):
         self.prev_close.update(getattr(part, "prev_close", {}))
 
 
-def futures_prev_from_chart(payload):
+def futures_prev_from_chart(payload, last_close=None, last_date=None):
     """(bar_date_iso, prev_close) from Yahoo's single-day v8 chart payload when the live bar matches regularMarketTime.
 
     On a continuous =F contract roll day, daily history pairs today's rolled contract with yesterday's expiring one.
@@ -53,6 +54,12 @@ def futures_prev_from_chart(payload):
         return None
     tzoff = int(C.num(meta.get("gmtoffset")) or 0)
     bar_date = dt.datetime.fromtimestamp(int(bt) + tzoff, dt.timezone.utc).strftime("%Y-%m-%d")
+    if last_close is not None and not day_close.same(px, last_close):
+        return None
+    if last_date is not None and last_date != bar_date:
+        return None
+    if dt.datetime.fromtimestamp(int(mkt_t) + tzoff, dt.timezone.utc).date().isoformat() != bar_date:
+        return None
     return (bar_date, float(pc))
 
 
@@ -69,7 +76,8 @@ def _fetch_futures_prev(symbols):
         except C.CompositeError as e:
             C.partial_from(e, f"Yahoo Finance futures settlement ({sym})")
             return sym, None
-        return sym, C.futures_prev_from_chart(payload)
+        day, last = symbols[sym]
+        return sym, C.futures_prev_from_chart(payload, last, day)
 
     with C.cf.ThreadPoolExecutor(max_workers=min(6, len(futs))) as ex:
         return {sym: val for sym, val in ex.map(one, futs) if val is not None}
@@ -124,7 +132,7 @@ def day_base(ser, prev_close=None):
 def day_return(ser, prev_close=None):
     """The last bar's one-day price change as a fraction, or None (day_base)."""
     base, last = day_base(ser, prev_close), C.num(ser[-1][1]) if ser else None
-    return C.banded("daily_return", last / base - 1) if base and last is not None else None
+    return daily_move(ser, last, base) if base and last is not None else None
 
 
 def _gaps_named(out, interval):
@@ -145,6 +153,24 @@ def no_day_change(hist, syms):
     return "; ".join(text) or None
 
 
+def _cash_scale(sym, bars):
+    """Check Yahoo's unlabelled cash against its quoted annual yield. A forward
+    yield can differ from trailing payments, but not by a factor of 100."""
+    end, price, unit, _ = bars[-1]
+    if not price or price < 0:
+        return None
+    start = (dt.date.fromisoformat(end) - dt.timedelta(days=365)).isoformat()
+    cash = sum(C.num(r.get("dividend")) or 0 for d, _, u, r in bars if d > start and u == unit)
+    if cash <= 0:
+        return None
+    metrics = C._first("equity/fundamental/metrics", sym, provider="yfinance")
+    yld = C.num(metrics.get("dividend_yield"))
+    if not yld or yld <= 0:
+        return None
+    # One quarterly payment may be all the requested history contains.
+    return verified_unit(None, [k for k in (.01, 1, 100) if .15 <= cash * k / price * 100 / yld <= 3])
+
+
 def _fetch_history(symbols, start, interval, _retry=True):
     try:
         rows = C.api(C.V5, "equity/price/historical", _timeout=25, symbol=",".join(symbols), provider="yfinance", start_date=start, interval=interval)
@@ -162,17 +188,50 @@ def _fetch_history(symbols, start, interval, _retry=True):
         return _gaps_named(out, interval)
     out = C.PriceHistory({s: [] for s in symbols})
     single = symbols[0] if len(symbols) == 1 else None
+    grouped = {s: [] for s in symbols}
     for r in rows or []:
         sym = r.get("symbol") or single
         c = C.num(r.get("close"))
         d = str(r.get("date") or "")[:10]
-        if sym in out and c is not None and len(d) == 10:
-            out[sym].append((d, c))
+        if sym in grouped and c is not None and len(d) == 10:
+            grouped[sym].append((d, c, r.get("quote_ccy") or r.get("currency"), r))
+    for sym, bars in grouped.items():
+        if not bars:
+            continue
+        bars.sort(key=lambda b: b[0])
+        target = bars[-1][2]
+        if target:
+            out[sym] = UnitCloses()
+        risky = target in C.MINOR_UNITS or sym.endswith((".L", ".JO", ".TA"))
+        infer = risky and any(r.get("dividend") and not (r.get("div_ccy") or r.get("dividend_currency"))
+                              for _, _, _, r in bars)
+        implied = _cash_scale(sym, bars) if infer else None
+        for d, c, unit, r in bars:
+            scale = unit_factor(unit, target) if unit or target else 1
+            if scale is None:
+                C.note_blank(f"{sym}: unit unknown, price change cannot be computed")
+                out[sym] = []
+                out.divs.pop(sym, None)
+                break
+            out[sym].append((d, c * scale))
             div = C.num(r.get("dividend"))
-            if div is not None and div > 0:
-                out.divs.setdefault(sym, {})[d] = div
-    for s in out:
-        out[s].sort()
+            if div and div > 0:
+                cash = r.get("div_ccy") or r.get("dividend_currency")
+                factor = unit_factor(cash, target) if cash else implied if risky else scale
+                if factor is None or (not cash and div * factor > c * scale * .25):
+                    C.note_blank(f"{sym} {d}: total return unavailable, cash distribution unit unknown or mismatched")
+                    out.divs.setdefault(sym, {})[d] = None
+                else:
+                    out.divs.setdefault(sym, {})[d] = div * factor
+        prices = out[sym]
+        # A single crash is not evidence of a unit change. Two reciprocal jumps
+        # around the same close invalidate the unlabelled series, never rescale it.
+        if not target and any(a > 0 and b > 0 and .8 < c/a < 1.2 and
+                              (.008 < b/a < .012 or 80 < b/a < 120)
+                              for (_, a), (_, b), (_, c) in zip(prices, prices[1:], prices[2:])):
+            C.note_blank(f"{sym}: alternating 100-fold price jumps, unit unknown")
+            out[sym] = []
+            out.divs.pop(sym, None)
     missing = [s for s, v in out.items() if not v]
     if _retry and len(symbols) > 1 and missing and len(missing) < len(symbols):
         # a multi-symbol answer without some symbols: ask for those alone (otherwise they show "no data" for 5 minutes)
@@ -184,10 +243,11 @@ def _fetch_history(symbols, start, interval, _retry=True):
     if interval == "1d":
         need_pc = [s for s in out if out[s] and s.upper().endswith("=F") and s not in out.prev_close]
         if need_pc:
-            out.prev_close.update(C._fetch_futures_prev(need_pc))
+            out.prev_close.update(C._fetch_futures_prev({s: out[s][-1] for s in need_pc}))
     return _gaps_named(out, interval) if _retry else out
 
 
+HIST_CACHE_VERSION = 4
 HIST_TTL = 300
 
 HIST_STALE_TTL = 24 * 3600
@@ -206,14 +266,12 @@ def _sym_hist_load(sym, interval):
     with C._guard:
         hit = C._cache.get(("hsym", sym, interval))
     if hit is not None:
-        return hit[1]
+        return hit[1] if hit[1].get("v") == HIST_CACHE_VERSION else None
     if interval != "1d":
         return None
     try:
         saved = json.loads(C._sym_hist_path(sym).read_text(encoding="utf-8"))
-        if isinstance(saved, dict) and saved.get("rows") and saved.get("start") and saved.get("t"):
-            if not saved.get("v") and not saved.get("pc") and missing_before_last(sym, saved["rows"]):
-                saved["pc"] = [saved["rows"][-1][0], None]          # saved before gaps were checked
+        if isinstance(saved, dict) and saved.get("v") == HIST_CACHE_VERSION and saved.get("rows") and saved.get("start") and saved.get("t"):
             with C._guard:
                 C._cache[("hsym", sym, interval)] = (C._mono(saved["t"]), saved)
             return saved
@@ -242,13 +300,18 @@ def _hist_lock(sym):
 
 
 def _sym_hist_save(sym, interval, start_iso, rows, divs, now=None, prev_close=None):
-    """Persist one symbol's history only when non-empty (W4 complete-answer rule); never shrink an earlier start."""
-    if not rows:
+    """Only stitch a prefix when the overlap confirms the same split and price basis."""
+    if not rows or None in (divs or {}).values():
         return
     ts = time.time() if now is None else float(now)
     with C._hist_lock(sym):
         old = C._sym_hist_load(sym, interval)
         if old and old.get("rows") and old.get("start") and old["start"] < start_iso:
+            prior = dict(old["rows"])
+            overlap = [(v, prior[d]) for d, v in rows if d in prior][:5]
+            if not overlap or any(not prev or abs(v / prev - 1) > .0100000001 for v, prev in overlap):
+                old = None
+        if old and old["start"] < start_iso:
             merged_rows = [[p[0], float(p[1])] for p in old["rows"] if p[0] < start_iso] + [[d, float(v)] for d, v in rows]
             merged_divs = {d: float(v) for d, v in (old.get("divs") or {}).items() if d < start_iso}
             merged_divs.update({d: float(v) for d, v in (divs or {}).items()})
@@ -258,13 +321,9 @@ def _sym_hist_save(sym, interval, start_iso, rows, divs, now=None, prev_close=No
             merged_divs = {d: float(v) for d, v in (divs or {}).items()}
             merged_start = start_iso
         pc_entry = None
-        had = old.get("pc") if isinstance(old, dict) else None
-        had = had if isinstance(had, list) and len(had) == 2 and C.num(had[1]) is not None and merged_rows and had[0] == merged_rows[-1][0] else None
-        if had and not (isinstance(prev_close, (list, tuple)) and len(prev_close) == 2 and C.num(prev_close[1]) is not None):
-            pc_entry = had                      # a future's settlement read during the session outlives it
-        elif isinstance(prev_close, (list, tuple)) and len(prev_close) == 2:
+        if isinstance(prev_close, (list, tuple)) and len(prev_close) == 2 and prev_close[0] == merged_rows[-1][0]:
             pc_entry = [str(prev_close[0])[:10], C.num(prev_close[1])]
-        entry = {"v": 2, "t": ts, "start": merged_start, "rows": merged_rows, "divs": merged_divs}
+        entry = {"v": HIST_CACHE_VERSION, "units_checked": isinstance(rows, UnitCloses), "t": ts, "start": merged_start, "rows": merged_rows, "divs": merged_divs}
         if pc_entry is not None:
             entry["pc"] = pc_entry
         with C._guard:
@@ -281,6 +340,8 @@ def _sym_hist_get(sym, start_iso, interval, now=None):
     rows = [(p[0], float(p[1])) for p in entry["rows"] if p[0] >= start_iso]
     if not rows:
         return "miss", None, None, None, None
+    if entry.get("units_checked"):
+        rows = UnitCloses(rows)
     divs = {d: float(v) for d, v in (entry.get("divs") or {}).items() if d >= start_iso}
     ts = float(entry["t"])
     age = (time.time() if now is None else float(now)) - ts
@@ -398,7 +459,7 @@ def history(symbols, start: dt.date, interval="1d"):
         # stale-while-revalidate or >50% empty: re-check bundle after PARTIAL_TTL (30 s) so background refresh lands.
         # Only the throttled case is reported (missing names the symbols); the SWR one already says "refreshing".
         thin = sum(1 for s in symbols if out.get(s)) * 2 < len(symbols)
-        out.partial = bool(stale_syms) or thin
+        out.partial = bool(stale_syms) or thin or any(None in ds.values() for ds in out.divs.values())
         out.missing = [f"Yahoo Finance prices for {s}" for s in symbols if not out.get(s)] if thin else []
         return out
 
@@ -507,12 +568,19 @@ def _usd_rates(currencies):
         else:
             need[c] = (major, mult)
     if need:
-        pairs = sorted({m + "USD=X" for m, _ in need.values()})
-        hist = C._safe(C.history, pairs, dt.date.today() - dt.timedelta(days=14), missing="FX rates (Yahoo Finance)") or {}
+        from risk import QUOTED_IN_USD
+        pairs = {m: m + ("USD=X" if m in QUOTED_IN_USD else "=X") for m, _ in need.values()}
+        today = C._today()
+        start = today - dt.timedelta(days=14)
+        hist = C._safe(C.history, sorted(pairs.values()), start, missing="FX rates (Yahoo Finance)") or {}
         for c, (major, mult) in need.items():
-            ser = hist.get(major + "USD=X") or []
-            if ser:
-                out[c] = ser[-1][1] * mult
+            valid = [(d, v) for d, raw in hist.get(pairs[major]) or []
+                     if start.isoformat() <= d <= today.isoformat() and (v := C.num(raw)) and v > 0]
+            if valid:
+                quote = max(valid)[1]
+                out[c] = mult * (quote if major in QUOTED_IN_USD else 1 / quote)
+            else:
+                C.note_blank(f"No exchange rate for {c} in the last 14 days")
     return out
 
 

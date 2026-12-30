@@ -34,6 +34,7 @@ NO_DATE = "This answer has no dated data points (links, a directory or a prompt)
 UNDATED = {
     "data_status": "A status report on the data sources, not market data.",
     "company_links": "Links to the company's own pages, not dated data.",
+    "etf_search": "ETF directory listings have no observation date.",
     "search": "Search results (symbols and names), not dated data.",
     "series_search": "Search results (series IDs and names), not dated data.",
     "bank_rssd": "A directory lookup (bank identifiers), not dated data.",

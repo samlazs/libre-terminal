@@ -20,8 +20,8 @@ check(rb.fund_multiples({"price_to_earnings": 21.4})["price_to_earnings"] == 21.
 check(rb.fund_multiples({"price_to_earnings": -0.01, "price_to_book": 0})["price_to_earnings"] is None
       and rb.fund_multiples({"price_to_book": 0})["price_to_book"] is None, "negative or zero earnings yield: blank, not a negative multiple")
 check(rb.fund_multiples({"price_to_earnings": None})["price_to_earnings"] is None
-      and rb.fund_multiples({"price_to_earnings": float("nan")})["price_to_earnings"] != rb.fund_multiples({"price_to_earnings": float("nan")})["price_to_earnings"],
-      "missing values pass through")
+      and rb.fund_multiples({"price_to_earnings": float("nan")})["price_to_earnings"] is None,
+      "missing and nonfinite values are blank")
 
 # TMX XIU holdings recorded 2026-11-18: TD 1,609,180,279 / 9,246,037 = 174.04 (TD.TO CAD 174.21) but stamped USD
 xiu = [{"symbol": "RY", "market_value": 2213096360.0, "currency": "CAD"}, {"symbol": "TD", "market_value": 1609180279.0, "currency": "USD"}]

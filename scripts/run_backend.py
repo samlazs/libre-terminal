@@ -577,6 +577,25 @@ def _short_oecd_answer(prov: str, params, value, saved=None) -> bool:
     return since is not None and (first - since).days > 366
 
 
+def cache_revisions():
+    """Version fetcher payloads by the code of their provider patches, including helper patches.
+    View-only installers cannot affect what the fetcher saves. Explicit class revisions still apply.
+    """
+    import hashlib
+    import inspect
+
+    views = {"imf_map_coordinates", "imf_table_scale_label", "usaspending_format", "oecd_dataflow_list"}
+    hashes = {}
+    for patch in PATCHES:
+        for dist in patch.targets:
+            package = dist.replace("-", "_")
+            if package not in CACHE_POLICY or patch.id in views:
+                continue
+            digest = hashes.setdefault(package, hashlib.sha256())
+            digest.update(inspect.getsource(patch.install).encode())
+    return {k: h.hexdigest()[:16] for k, h in hashes.items()}
+
+
 def install_fetch_cache(applied: list):
     import asyncio
     import gzip
@@ -588,6 +607,7 @@ def install_fetch_cache(applied: list):
     from openbb_core.provider.abstract.fetcher import Fetcher
 
     orig = Fetcher.fetch_data.__func__
+    revisions = cache_revisions()
     inflight: dict = {}
     waiting: dict = {}          # a fetch -> how many requests wait for it
     retry_at: dict = {}         # OECD only (hourly quota): query -> when it may be asked again after a failed or partial answer
@@ -628,7 +648,8 @@ def install_fetch_cache(applied: list):
         except Exception:  # noqa: BLE001
             return await orig(cls, params, credentials, **kwargs)
         # a runtime patch that changes what a fetcher returns sets _terminal_cache_rev, so answers saved before it are not served
-        rev = getattr(cls, "_terminal_cache_rev", "")
+        revision = revisions.get(cls.__module__.split(".")[0])
+        rev = ":".join(filter(None, (revision, getattr(cls, "_terminal_cache_rev", ""))))
         key = hashlib.sha1(f"{cls.__module__}.{cls.__qualname__}{'@' + rev if rev else ''}|{ident}".encode()).hexdigest()[:24]
         p = path_for(key, prov)
         shared = (key, caller_lane())
@@ -960,6 +981,27 @@ def _richmond_sheet_alias(wanted: str, names: list) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+def ffiec_dollars(rows):
+    """Executive Summary monetary cells have already been multiplied by 1,000 by the provider."""
+    def clean(text):
+        text = re.sub(r"\$\s*\(000\)", "$", text, flags=re.I)
+        return re.sub(r"\bin thousands(?: of dollars)?\b", "in dollars", text, flags=re.I)
+
+    return [dict(row, **{k: clean(row[k]) for k in ("label", "narrative") if isinstance(row.get(k), str)}) for row in rows]
+
+
+def install_ffiec_dollars(applied):
+    from openbb_federal_reserve.models.executive_summary import FederalReserveExecutiveSummaryFetcher as F
+    orig = F.transform_data
+
+    def transform_data(query, data, **kwargs):
+        return orig(query, ffiec_dollars(data), **kwargs)
+
+    F.transform_data = staticmethod(transform_data)
+    F._terminal_cache_rev = "ffiec_whole_dollars_1"
+    applied.append("FFIEC Executive Summary monetary headings in whole dollars")
+
+
 def install_richmond_sheet_rename(applied: list):
     """Every Richmond Fed survey card reads its workbook sheet by exact name (richmond_surveys.parse_survey_records).
     The Richmond Fed renamed the service-sector sheet "Non-Mfg Historical Series" to "Non-Mfg Series" (seen 2026-12-10),
@@ -993,6 +1035,10 @@ def install_richmond_sheet_rename(applied: list):
 
     parse_survey_records._lt_sheet_alias = True
     rs.parse_survey_records = parse_survey_records
+    provider = getattr(sys.modules["openbb_federal_reserve"], "federal_reserve_provider", None)
+    for f in provider.fetcher_dict.values() if provider else ():
+        if "Richmond" in f.__name__:
+            f._terminal_cache_rev = "richmond_sheet_1"
     applied.append("Richmond Fed surveys read a renamed workbook sheet")
 
 
@@ -1207,14 +1253,18 @@ FUND_MULTIPLES = ("price_to_earnings", "price_to_book", "price_to_sales", "price
 def fund_multiples(row: dict) -> dict:
     """Yahoo's fund holdings statistics carry the portfolio "Price/Earnings", "Price/Book", "Price/Sales" and
     "Price/Cashflow" as yields (earnings / price): VFIAX 0.0426, 0.1959, 0.2818, 0.0611 (2026-11-18), i.e. P/E 23.5,
-    P/B 5.1, P/S 3.5, P/CF 16.4 for the S&P 500, the figures Yahoo's own fund page shows. A yield above 0 and below 1
-    becomes the multiple 1/x; a value of 1 or more is already a multiple and is kept; zero or negative (no earnings)
-    has no meaningful multiple and is blanked (review A2)."""
+    P/B 5.1, P/S 3.5, P/CF 16.4. P/E determines the convention for the entire row."""
+    def positive(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
+
     out = dict(row)
+    pe = row.get("price_to_earnings")
     for k in FUND_MULTIPLES:
-        v = out.get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
-            out[k] = None if v <= 0 else (round(1 / v, 2) if v < 1 else v)
+        if k in row:
+            v = row[k]
+            out[k] = (round(1 / v, 2) if pe < 1 else v) if positive(pe) and positive(v) else None
+    if not positive(pe) and any(positive(row.get(k)) for k in FUND_MULTIPLES):
+        out["valuation_note"] = "Fund multiples unavailable: no positive P/E to identify the units."
     return out
 
 
@@ -3550,6 +3600,34 @@ def install_sec_fact_failures(applied: list):
     applied.append("SEC company facts: a failed request is an error, not a tag without data")
 
 
+def sec_search_answer(body):
+    """Only a completed EDGAR response can establish that a query has no matches."""
+    if not isinstance(body, dict) or body.get("error") or body.get("timed_out"):
+        return False
+    hits = body.get("hits")
+    return isinstance(hits, dict) and isinstance(hits.get("hits"), list)
+
+
+def install_sec_search_failures(applied: list):
+    """Validate the response before the provider turns a malformed page into an empty list."""
+    import functools
+
+    from openbb_core.app.model.abstract.error import OpenBBError
+    from openbb_core.provider.utils import helpers
+
+    request = helpers.amake_request
+
+    @functools.wraps(request)
+    async def checked(url, *args, **kwargs):
+        body = await request(url, *args, **kwargs)
+        if str(url).startswith("https://efts.sec.gov/LATEST/search-index?") and not sec_search_answer(body):
+            raise OpenBBError("SEC full-text search did not answer correctly. Try again later.")
+        return body
+
+    helpers.amake_request = checked
+    applied.append("SEC full-text search: distinguish service failures from no matches")
+
+
 def funding_apr(funding_8h, interval_hours=8):
     """OpenBB converts Deribit's funding fractions to percent before this step."""
     from composite.core.comparison import funding_apr as annualize
@@ -5566,6 +5644,7 @@ def install_fred_keyless(applied: list):
 
     rl._fetch = _fetch
     for f in fred_provider.fetcher_dict.values():
+        f._terminal_cache_rev = "fred_public_1"
         f.require_credentials = False               # the key is checked per request above instead
     applied.append("FRED series without a key (public download)")
 
@@ -7627,6 +7706,11 @@ def install_imf_arcgis_fix(applied: list):
         except Exception as e:
             raise OpenBBError(f"Error fetching ports data: {e} -> {e.args}") from e
 
+    provider = getattr(sys.modules["openbb_imf"], "imf_provider", None)
+    for f in provider.fetcher_dict.values() if provider else ():
+        if f.__module__.rsplit(".", 1)[-1] in {"port_volume", "country_activity", "container_metrics", "monthly_trade",
+                                              "disruption_events", "disruption_sankey", "maritime_chokepoint_volume"}:
+            f._terminal_cache_rev = "portwatch_complete_1"
     pwh.get_daily_chokepoint_data = get_daily_chokepoint_data
     pwh.get_daily_port_activity_data = get_daily_port_activity_data
     pwh.list_ports = list_ports
@@ -7946,6 +8030,7 @@ PATCHES = [
     Patch("imf_map_coordinates", "IMF disruption map coordinates", install_imf_map_coordinates, targets=_targets("openbb-imf")),
     Patch("imf_arcgis_fix", "IMF PortWatch ArcGIS error checks", install_imf_arcgis_fix, targets=_targets("openbb-imf")),
     Patch("tmx_filings_fix", "TMX SEDAR+ filings missing description coercion", install_tmx_filings_fix, targets=_targets("openbb-tmx")),
+    Patch("ffiec_dollars", "FFIEC whole-dollar headings", install_ffiec_dollars, targets=_targets("openbb-federal-reserve")),
     Patch("richmond_sheet_rename", "Richmond Fed survey renamed workbook sheet", install_richmond_sheet_rename, targets=_targets("openbb-federal-reserve")),
     Patch("rss_feed_errors", "RSS news feed errors and working default feeds", install_rss_feed_errors, targets=_targets("openbb-news")),
     Patch("yfinance_losers_fix", "Yahoo Finance top losers filter", install_yfinance_losers_fix, targets=_targets("openbb-yfinance")),
@@ -7988,6 +8073,7 @@ PATCHES = [
     Patch("cot_search_aliases", "COT search aliases", install_cot_search_aliases, targets=_targets("openbb-cftc")),
     Patch("sec_fact_any_tag", "SEC company facts tags", install_sec_fact_any_tag, targets=_targets("openbb-sec")),
     Patch("sec_pit_facts", "SEC company facts point-in-time filing versions", install_sec_pit_facts, targets=_targets("openbb-sec")),
+    Patch("sec_search_failures", "SEC full-text search response validation", install_sec_search_failures, targets=_targets("openbb-sec")),
     Patch("sec_fact_failures", "SEC company facts failures told from missing tags", install_sec_fact_failures, targets=_targets("openbb-sec")),
     Patch("deribit_funding_apr", "Deribit funding APR", install_deribit_funding_apr, targets=_targets("openbb-deribit")),
     Patch("deribit_book_ladder", "Deribit order book ladder", install_deribit_book_ladder, targets=_targets("openbb-deribit")),
