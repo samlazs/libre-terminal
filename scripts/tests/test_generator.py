@@ -101,6 +101,16 @@ else:
     defs = {"x": xwidgets.widgets()}
     for b, p in cat.items():
         defs[b] = json.loads(p.read_text(encoding="utf-8"))
+    # Three cards form two columns. The right pair shares the height of the left one.
+    positions = [(0, 0), (20, 0), (20, 10)]
+    cards = [bd.W("x:board", 20, h, at=at) for h, at in zip((20, 10, 10), positions)]
+    tabs = bd.DASHBOARDS[0]["tabs"]
+    tabs.append(bd.T("Explicit positions", rows=[cards]))
+    try:
+        placed = next(t for t in replay(defs)["dashboards"][0]["tabs"] if t["name"] == "Explicit positions")
+        check([(i["x"], i["y"]) for i in placed["items"]] == positions, "explicit row coordinates survive placement")
+    finally:
+        tabs.pop()
     out = replay(defs)
     rep = dict(bd.LAST_REPORT)
     check(rep["functions"] > 900, f"catalog lists the expected number of functions ({rep['functions']})")

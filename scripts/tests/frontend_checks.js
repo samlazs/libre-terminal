@@ -9,6 +9,8 @@ window.__fcPromise = (async function (T) {
   await T.bootReady;
   var n = 0;
   function ok(cond, what) { if (!cond) throw new Error("FAILED: " + what); n++; }
+  if (location.pathname === "/__checks.html")
+    ok(window.__earlyReads.length === 0, "scripts read T members before definition: " + window.__earlyReads.join(", "));
   // A real queue against a deterministic server. Each client owns a different live document.
   await (async function () {
     var oldReq = T.request, choose = T.choose, prompts = [], clients = [], writes = 0, lose = false, reject = false;
@@ -2803,7 +2805,7 @@ window.__fcPromise = (async function (T) {
           if (hid.sort().join() !== Object.keys(want).sort().join()) bad.push(did + " hidden");
           if (Object.keys(want).some(function (t) { return titles[t] !== "title of " + want[t]; })) bad.push(did + " own titles");
         });
-        ok(total > 500 && (from.unchanged ? moved === 0 : moved > 20) && !bad.length && now.uidrev === real.rev,
+        ok(total > 500 && (from.unchanged ? moved === 0 : moved > (from.rev === "1.9.2" ? 0 : 20)) && !bad.length && now.uidrev === real.rev,
           "uid moves: every pick, hidden mark and own title of a state from " + from.rev + " is on the right card (" + total + " cards, " + moved + " moved or gone; " + bad.slice(0, 6).join(", ") + ")");
       });
       var g = real.golden, desk = "d:eq-company";

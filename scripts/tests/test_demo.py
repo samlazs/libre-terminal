@@ -80,6 +80,18 @@ check(
 )
 check('DEMO_BASE = "./demo/data/"' in demo_js_txt, "demo.js uses relative ./demo/data/ base")
 
+# Classic scripts execute in document order. The frozen demo omits live-only features.
+page = (STATIC_SRC / "index.html").read_text(encoding="utf-8")
+assets = re.findall(r'"/static/([\w.-]+\.(?:css|js))"', page)
+demo = re.findall(r'"\./demo/static/([\w.-]+\.(?:css|js))"', index_txt)
+live_only = {"glass.js", "glass.css", "search_words.js", "search.js", "chat.js"}
+check([n for n in assets if n not in live_only] == demo == list(bd.STATIC_FILES), "shared assets in the same load order")
+check(demo.index("widget_frame.js") + 1 == demo.index("widgets.js"), "frame loads before card content")
+check(demo[demo.index("merge.js"):] == ["merge.js", "workspace.js", "dashboards.js", "restore.js", "state.js", "goto.js", "app.js"],
+      "saved work and navigation are ready when the page boots")
+packed = set(pc.windows_release_files())
+check(all(Path("terminal/static") / n in packed for n in assets), "installer includes every page asset")
+
 for name in bd.STATIC_FILES:
     src_p = STATIC_SRC / name
     dst_p = STATIC_DST / name

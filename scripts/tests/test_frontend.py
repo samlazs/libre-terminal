@@ -34,6 +34,7 @@ local_paths.ensure()
 STATIC = ROOT / "terminal" / "static"
 CHECKS = (ROOT / "scripts" / "tests" / "frontend_checks.js").read_text(encoding="utf-8")
 page = (STATIC / "index.html").read_text(encoding="utf-8").replace(
+    "<head>", '<head><script src="/__order.js"></script>').replace(
     "</body>", '<script src="/__capture.js"></script><script src="/__checks.js"></script><script src="/__report.js"></script>\n</body>')
 
 
@@ -77,6 +78,18 @@ moves = uid_moves()
 moves["golden"] = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in (ROOT / "scripts/tests/fixtures").glob("*.json")
                    if p.stem.startswith(("state_", "export_"))}
 SCRIPTS = {
+    # Only synchronous reads during script evaluation constrain the order of the page scripts.
+    "/__order.js": """
+        window.__earlyReads = [];
+        window.T = new Proxy({}, {
+          get(target, name) {
+            const script = document.currentScript;
+            if (script && script.src.includes("/static/") && !(name in target))
+              window.__earlyReads.push(script.src.split("/").pop() + " reads T." + String(name));
+            return target[name];
+          }
+        });
+    """,
     "/__capture.js": CAPTURE,
     "/__checks.js": "window.__uidMoves = " + json.dumps(moves) + ";\ntry {\n" + CHECKS + "\n} catch (e) { window.__fcError = String(e && e.message || e); }\n",
     "/__report.js": REPORT,

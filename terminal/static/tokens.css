@@ -1,5 +1,28 @@
+:root {
+  color-scheme: dark;
+  --page: #0d0d0d;
+  --surface-1: #1a1a19;
+  --surface-2: #222220;
+  --surface-3: #2c2c2a;
+  --hair: #2c2c2a;
+  --axis: #383835;
+  --border: rgba(255, 255, 255, 0.10);
+  --text: #f0efec;
+  --text-2: #c3c2b7;
+  --muted: #898781;
+  --accent: #3987e5;
+  --accent-ink: #ffffff;
+  --up: #0ca30c;
+  --down: #e66767;
+  --warn: #fab219;
+  --crit: #d03b3b;
+  --radius: 6px;
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
 /* Named values of the two looks: Pro (Spaced) and Glass Desk. Loaded after app.css.
-   Nothing here applies until <html> carries data-style="pro" or "glass" (glass.js). */
+   Look overrides apply when <html> carries data-style="pro" or "glass" (glass.js). */
 #command-stack { display: contents; }
 :root[data-style] {
   /* chart colours, the same in both looks and in every PNG; glass.js reads them from here */
