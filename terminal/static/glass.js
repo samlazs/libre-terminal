@@ -39,7 +39,8 @@ window.T = window.T || {};
     if (!r || !to[r]) return v;
     var a = /^rgba\(.*, *([\d.]+)\)$/.exec(v);            // a see-through fill keeps its own strength
     if (a && !+a[1]) return v;
-    return a && r !== "hair" && key(to[r]) ? "rgba(" + key(to[r]) + "," + a[1] + ")" : to[r];
+    var see = a && (r === "plot-ground" ? Math.max(0.92, a[1]) : a[1]);      // the box behind a note hides the lines under it
+    return a && r !== "hair" && key(to[r]) ? "rgba(" + key(to[r]) + "," + see + ")" : to[r];
   }
   /** Walk a figure: `leaf(path, value)` for each colour that changes. Lists of colours count as one value. */
   function walk(node, to, path, leaf) {
@@ -57,6 +58,12 @@ window.T = window.T || {};
       } else if (v && typeof v === "object" && !ArrayBuffer.isView(v)) walk(v, to, p, leaf);
     });
   }
+  /** The layout, and a readable hover box where the figure names none (Plotly would write dark grey on the line's colour). */
+  function walkLayout(lay, to, leaf) {
+    walk(lay, to, "", leaf);
+    if (!lay || (lay.hoverlabel && lay.hoverlabel.bgcolor)) return;
+    leaf("hoverlabel.bgcolor", to["plot-hover"], null); leaf("hoverlabel.bordercolor", to.axis, null); leaf("hoverlabel.font.color", to.text, null);
+  }
   function put(obj, path, value) {                        // along the path only: the rows of data are shared, not copied
     var keys = path.replace(/\[(\d+)\]/g, ".$1").split("."), o = obj;
     keys.forEach(function (k, i) {
@@ -64,7 +71,12 @@ window.T = window.T || {};
       else o = o[k] = Array.isArray(o[k]) ? o[k].slice() : Object.assign({}, o[k]);
     });
   }
-  function dyed(node, to, was) { var out = Object.assign({}, node); walk(node || {}, to, "", function (p, v, v0) { put(out, p, v); if (was) was[p] = v0; }); return out; }
+  function dyed(node, to, was, lay) {
+    var out = Object.assign({}, node);
+    (lay ? walkLayout : walk)(node || {}, to, lay ? leaf : "", leaf);
+    function leaf(p, v, v0) { put(out, p, v); if (was) was[p] = v0; }
+    return out;
+  }
   /** Recolour the charts on screen by single values, so zoom, camera, hidden series and picks stay. */
   function repaint() {
     var to = ink(now());
@@ -72,7 +84,7 @@ window.T = window.T || {};
       if (!gd.data || !gd.layout) return null;
       var lay = {}, tr = {}, n = gd.data.length, was = plain.get(gd), fresh = was ? null : { lay: {}, tr: [] };
       function one(i, p, v) { (tr[p] = tr[p] || new Array(n))[i] = v; }
-      walk(gd.layout, to, "", function (p, v, v0) { lay[p] = v; if (fresh) fresh.lay[p] = v0; });
+      (now() ? walkLayout : function (l, t, leaf) { walk(l, t, "", leaf); })(gd.layout, to, function (p, v, v0) { lay[p] = v; if (fresh) fresh.lay[p] = v0; });
       gd.data.forEach(function (t, i) { var f = {}; walk(t, to, "", function (p, v, v0) { one(i, p, v); f[p] = v0; }); if (fresh) fresh.tr[i] = f; });
       if (now()) { if (fresh) plain.set(gd, fresh); }
       else if (was) {
@@ -93,7 +105,7 @@ window.T = window.T || {};
         if (!now() || !Array.isArray(data)) { plain.delete(gd); return draw.apply(P, arguments); }
         var to = ink(now()), was = { lay: {}, tr: data.map(function () { return {}; }) };
         if (gd && gd.nodeType) plain.set(gd, was);
-        return draw.call(P, gd, data.map(function (t, i) { return dyed(t, to, was.tr[i]); }), dyed(layout, to, was.lay), config);
+        return draw.call(P, gd, data.map(function (t, i) { return dyed(t, to, was.tr[i]); }), dyed(layout, to, was.lay, true), config);
       };
     });
     var image = P.toImage;                                // a saved picture is the same from both looks: Pro ink on its card ground

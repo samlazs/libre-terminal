@@ -73,6 +73,24 @@
 [data-style] .tv td.ind { color: var(--text-2); }
 [data-style] .tv tr:is(.hl, .tot) td, [data-style] .tv tr:is(.hl, .tot) td.pin { background: var(--selected); }
 [data-style] .tv tr.sec td, [data-style] .tv tr.sec:hover td { background: var(--stick-head); color: var(--text-2); font-weight: 600; }
+/* figures in the even-width face, so digits line up down a column; small cards keep the narrower one */
+[data-style] .w:not(.xs, .narrow) .tv tr:not(:has(svg, img, button, input)) td { vertical-align: baseline; }
+[data-style] .w:not(.xs, .narrow) .tv td.n { font-family: var(--mono); font-size: 12.5px; }
+[data-style] .tv td:is(.pos, .neg):not(.heat) { font-weight: 600; }
+[data-style] .tv tr.sub td { border-top: 1px solid var(--border); }
+[data-style] .tv tr.rg-sec td { background: var(--stick-head); font-weight: 600; }
+/* an empty row filter folds to a magnifier; it opens on focus and stays open while it filters */
+[data-style] .w-tools input.w-filter:placeholder-shown:not(:focus) { width: 24px; cursor: pointer; border-color: transparent; color: transparent;
+  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%23d8d8d8' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m16 16 5 5'/%3E%3C/svg%3E") center no-repeat; }
+[data-style] .w-tools input.w-filter:not(:focus)::placeholder { color: transparent; }
+[data-style] .w-tools input.w-filter:hover { border-color: var(--border-ctl) !important; }
+/* company snapshot: the key figures as one block */
+[data-style] .md.snap h3 { margin: 10px 0 6px; font-size: 14px; letter-spacing: -.1px; }
+[data-style] .md.snap table:first-of-type { background: var(--head); }
+[data-style] .md.snap td:nth-child(odd) { color: var(--muted); }
+[data-style] .md.snap td:nth-child(even) { font-weight: 600; }
+[data-style] .w:not(.narrow) .md.snap table:first-of-type td:nth-child(even) { font-family: var(--mono); }
+[data-style] :is(.btn, .icon-btn, .chip):active:not(:disabled) { filter: brightness(.88); }
 /* the row under the pointer: a raised ground needs the lighter red, and an edge that is not colour alone */
 [data-style] .tv tr:hover td.pin { background: var(--hover-solid, var(--surface-2)); box-shadow: inset 2px 0 var(--accent), 1px 0 var(--hair); }
 [data-style] .tv tr:is(:hover, .hl, .tot, .pinrow) td:is(.neg, .imp-high) { color: var(--down-hi); }
@@ -106,6 +124,9 @@
 [data-style] .ai-starter.landing::before { content: ""; width: 44px; height: 44px; background: linear-gradient(135deg, var(--text), var(--accent) 65%, var(--axis));
   clip-path: polygon(50% 0, 62% 36%, 100% 50%, 62% 63%, 50% 100%, 37% 63%, 0 50%, 37% 36%); }
 [data-style] .ai-starter.landing .ai-starter-title { font-size: 25px; letter-spacing: -.6px; }
+[data-style] .ai-kpi-tile { background: linear-gradient(150deg, var(--head), transparent); gap: 3px; padding-inline: 14px; }
+[data-style] .ai-kpi-value { font-size: 21px; letter-spacing: -.5px; }
+[data-style] .ai-kpi-delta { border-radius: 5px; }
 [data-style] .ai-conn-banner { background: var(--note-warn); color: #ffe6bd; border-color: var(--divider); }
 [data-style] .ai-input { padding: 10px 12px; border-radius: var(--radius); background: var(--field); border-color: var(--border-ctl); }
 
@@ -168,7 +189,7 @@
 [data-style=glass] .tv:not(.sx) :is(td, tr:hover td).pin { background: none; }
 [data-style=glass] .tv.sx { --hover-solid: #2b363f; }
 [data-style=glass] .tv:not(.sx) tr:hover td, [data-style=glass] .tv.sx tr:hover td:not(.pin) { background: var(--tint-2); }
-[data-style=glass] .tv:not(.sx) tr:is(.sec, .sec:hover) td { background: var(--tint-1); }
+[data-style=glass] .tv:not(.sx) tr:is(.sec, .sec:hover, .rg-sec) td { background: var(--tint-1); }
 [data-style=glass] .tv:not(.sx) tr:is(.hl, .tot) td { background: var(--tint-on); }
 [data-style=glass] .tv.sx tr:is(.hl, .tot) td.pin { background: #34414b; }
 [data-style=glass] .tv tr.pinrow.pin-one td { background: var(--stick-head); }
