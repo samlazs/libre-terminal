@@ -43,14 +43,15 @@ test_chat_dm 277 277 277
 test_chat_guards 56 54 54
 test_chat_http 241 241 241
 test_chat_ib 145 145 145
-test_chat_keys 43 43 43
+test_chat_identity_faults 37 37 37
+test_chat_keys 97 97 97
 test_chat_moderation 99 99 99
 test_chat_room 197 197 197
 test_chat_rooms 214 214 214
 test_chat_rotate 92 92 92
 test_chat_service 274 271 271
 test_chat_sync 170 170 170
-test_chat_unread 30 30 30
+test_chat_unread 46 46 46
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
 test_columns 1014 1014 1014
@@ -90,7 +91,7 @@ test_expr 107 107 107
 test_filed_lines 149 149 149
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1763 1763 1763 browser page migration
+test_frontend 1768 1768 1768 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15

@@ -581,6 +581,7 @@ window.T = window.T || {};
     v.appendChild(el("h3", "", "Your chat key"));
     v.appendChild(el("p", "muted", "Posting needs a Nostr key. It stays on this computer; a passphrase encrypts it at rest (NIP-49)."));
     standing(v);
+    if (C.status && C.status.foreign_identity === "windows") v.appendChild(el("p", "chat-foreign", FOREIGN_WINDOWS));
     var g = el("div", "chat-form");
     g.appendChild(el("div", "chat-label", "Generate a new key"));
     var gn = stopKeys(input("text", "Your name, as others will see it (optional)", "chat-onboard-name"));
@@ -592,7 +593,7 @@ window.T = window.T || {};
       if (!okName(gn.value)) return;
       api("POST", "/api/chat/identity", { action: "generate", passphrase: gp.value || null })
         .then(function () { gp.value = ""; say(""); return nameAfterKey(gn.value); })
-        .catch(function (err) { say(errText(err, "Could not create a key."), true); });
+        .catch(function (err) { gp.value = ""; return keyRefused(err, "Could not create a key."); });
     }));
     v.appendChild(g);
     var im = el("div", "chat-form");
@@ -609,12 +610,25 @@ window.T = window.T || {};
       if (!okName(iname.value)) return;
       api("POST", "/api/chat/identity", { action: "import", secret: s, passphrase: ip.value || null })
         .then(function () { sec.value = ""; ip.value = ""; say(""); return nameAfterKey(iname.value); })
-        .catch(function (err) { say(errText(err, "Could not import this key."), true); });
+        .catch(function (err) { return keyRefused(err, "Could not import this key."); });
     }));
     v.appendChild(im);
     noteLine(v);
     b.appendChild(v);
     composeBox(b);
+  }
+
+  var FOREIGN_WINDOWS = "This folder holds a key made on Windows. It opens only there and is kept unchanged. To use it here: on that Windows computer choose Export ncryptsec in the chat settings, move identity.dpapi out of local/chat on this computer, then import the exported key.";
+
+  /** A key was not created or imported. When another window made one meanwhile, leave this form and show that key. */
+  function keyRefused(err, fallback) {
+    say(errText(err, fallback), true);
+    if (!err || err.status !== 409) return null;
+    return api("GET", "/api/chat/status").then(function (st) {
+      if (!st || !st.identity) return;
+      applyState(st);
+      say("A key was already saved on this computer, so no new one was made. This is the saved key.");
+    }).catch(function () { return null; /* the message above stays */ });
   }
 
   function okName(v) {
@@ -635,6 +649,7 @@ window.T = window.T || {};
     var v = el("div", "chat-view chat-unlock");
     v.appendChild(el("h3", "", "Unlock your key"));
     v.appendChild(el("p", "muted", "Your chat key is encrypted. Enter its passphrase to read direct messages and post."));
+    if (C.status && C.status.foreign_identity === "mac_linux") v.appendChild(el("p", "chat-foreign", "This key was made on a Mac or Linux computer. Its passphrase opens it here too."));
     var f = el("form", "chat-form");
     var pp = input("password", "Passphrase");
     f.appendChild(pp);
