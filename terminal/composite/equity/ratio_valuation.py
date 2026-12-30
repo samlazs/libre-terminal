@@ -434,6 +434,9 @@ def _shares(sym, st, splits, prof, price_ccy, last):
         raise C.CompositeError(f"{F.LABELS[st.provider]} gives no share count for {sym}", kind="not_covered")
     if st.provider != "sec" and not (prof or {}).get("market_cap"):
         raise C.CompositeError(f"Yahoo Finance names no market value of {sym} just now, so whether its share count is that of the share quoted cannot be checked", kind="not_covered")
+    if st.provider == "sec" and any(str(r.get("form", "")).startswith(("20-F", "40-F")) for r in rows):
+        adjusted, scale = valuation.quoted_shares(got, prof, price_ccy, last)
+        return adjusted["shares"], rows, filed, sources, scale
     scale = valuation._adr_scale({"shares": sorted(pts)}, prof, price_ccy, last)
     if scale != 1.0:
         if st.provider == "sec":

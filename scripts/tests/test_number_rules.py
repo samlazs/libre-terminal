@@ -1,8 +1,11 @@
 
 """Recorded inputs for the financial calculation rules. No provider calls."""
+from datetime import date
 from unittest.mock import patch
 from _common import check, done
 import composite as C
+import valuation as V
+from composite.equity import statement_fx
 
 
 # Lloyds FY25 20-F and Dec 17 RNS. HSBC FY25 20-F and Dec 29 buyback.
@@ -51,5 +54,37 @@ with patch.object(C, "api", return_value=facts), patch.object(C, "cached_disk", 
     check([q["y"] for q in chart["data"]] == [[88.268], [130.497, 215.938]], "USD only before tag preference")
     check(all(u in str(chart["layout"]) for u in ("JPY", "DKK")), "foreign units disclosed")
     check("facts8_" not in disk.call_args.args[0], "do not serve old SEC units")
+
+
+
+# HSBC/BP 20-F, 6-K and NYSE ADS ratios.
+day = date(2026, 12, 29)
+for symbol, n, price, ratio in [("HSBC", 17547e6, 78.11961698, 5), ("BP", 15706393602, 35, 6),
+                                ("PBR", 10e9, 11, 2), ("PAIR", 150, 15, 1.5), ("PAIR2", 100, 15, 2/3)]:
+    profile = dict(currency="USD", market_cap=price*n/ratio)
+    sample = {"shares": [("2025-12-31", n, date(2026, 2, 26))],
+              "net_income": [("2025-12-31", 21102e6, date(2026, 2, 26))], "_annual": {"shares": [{"form": "20-F"}]}}
+    with patch.object(V, "sec_figures", return_value=sample), patch.object(V, "_sec_needs_fallback", return_value=False):
+        val = V._by_lines(symbol, profile, "pe", 3, day, day, [(day.isoformat(), price)])["rows"][0][1]
+        check(abs(val - n/ratio*price/21102e6) < 1e-9, f"{symbol} share basis in fallback")
+with patch.object(V, "sec_figures", return_value={}) as sec, patch.object(V, "_yahoo_pack", return_value=({}, "", [])):
+    for sym in ["BRK.B", "BF.B", "RY.TO"]:
+        V._figures(sym, "USD")
+    check([a.args[0] for a in sec.call_args_list] == ["BRK.B", "BF.B"], "SEC dotted share classes")
+with patch.object(V, "_sec_rows", side_effect=lambda s, tags, *a, **kw: [{"end": "2025-03-31", "value": 13.25e9}]
+                  if tags == V.TAGS["shares"] else []), patch.object(V, "_splits", return_value=[]):
+    try:
+        V.sec_figures("TM", ["revenue", "shares"])
+        check(False, "never return shares alone")
+    except C.CompositeError:
+        pass
+with patch.object(statement_fx, "_ecb", return_value={"USD": [("2026-12-29", 1.0662)], "GBP": [("2026-12-29", .83415)]}):
+    check(abs(statement_fx.rates("GBp", "USD", day).on(day)-.012782) < .000001, "penny FX")
+
+
+with patch.object(V, "_figures", return_value=(dict(sample, _currency="EUR"), "Yahoo", [], False)), \
+     patch.object(statement_fx, "rates", return_value=statement_fx.Rates([("2026-12-28", .8), ("2026-12-29", 1)], {}, "fixture")):
+    daily = V._by_lines("EU", {"currency": "USD"}, "pe", 3, day, day, [("2026-12-28", 10), ("2026-12-29", 10)])
+    check(abs(daily["rows"][0][1] / daily["rows"][1][1] - .8) < 1e-8, "daily FX rather than today's rate")
 
 done("number_rules")

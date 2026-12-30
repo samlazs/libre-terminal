@@ -265,7 +265,7 @@ def _parse_sec_tag_rows(rows, instant, point_in_time):
         span = "instant" if instant else r.get("span")
         if not instant and span == "annual" and base_form and base_form not in ANNUAL_FORMS:
             continue
-        if r.get("value") is None or not r.get("period_ending") or span not in ("quarter", "annual", "instant") or str(r.get("unit") or "USD") not in ("USD", "shares"):
+        if r.get("value") is None or not r.get("period_ending") or span not in ("quarter", "annual", "instant") or r.get("unit") not in ("USD", "shares"):
             continue
         key = (span, str(r["period_ending"])[:10])
         filed = str(r.get("reported_date") or "")[:10]
@@ -296,7 +296,8 @@ def _sec_rows(sym, tags, instant=False, cache_key=None, point_in_time=False, str
                     raise
                 err = e
                 continue
-            tag_rows = _parse_sec_tag_rows(rows, instant, point_in_time)
+            unit = "shares" if tags in (TAGS["shares"], INSTANT_SHARES_TAGS) else "USD"
+            tag_rows = _parse_sec_tag_rows([r for r in rows or [] if r.get("unit") == unit], instant, point_in_time)
             if single_tag:
                 if tag_rows:
                     by_tag.append(tag_rows)
@@ -339,7 +340,7 @@ def _sec_rows(sym, tags, instant=False, cache_key=None, point_in_time=False, str
         flat += [r for r in filed_lines.older(sym, tags) if (r["span"] == "instant") == bool(instant) and (r["span"], r["end"]) not in have]
         return sorted(flat, key=lambda r: (r["end"], r["span"], r["filed"]))
     from composite.equity import filed_lines            # imported late: composite imports this module
-    prefix = "secval10_pit_" if point_in_time else "secval7_"
+    prefix = "secval11_pit_" if point_in_time else "secval8_"
     return C.cached_disk(C.disk_name(prefix, sym + "_" + (cache_key or tags[0])), 12 * 3600, run)
 
 
@@ -444,6 +445,8 @@ def sec_figures(sym, items=None):
                 out["net_income"] = pl_ttm
                 got["net_income"] = pl_rows
                 out["_pl"] = True
+    if not any(v for k, v in out.items() if not k.startswith("_")):
+        raise C.CompositeError(f"SEC has no usable USD financial lines for {sym}.", kind="not_covered")
     if "shares" in got:
         from composite.equity import filed_lines        # imported late: composite imports this module
         got["shares"] = filed_lines.whole_counts(sym, got["shares"])
@@ -538,7 +541,21 @@ def _adr_scale(yfigs, prof, px_ccy, last_px):
     if px_major <= 0:
         return 1.0
     ratio = (mc / px_major) / sh[-1][1]
-    return ratio if (ratio <= 0.55 or ratio >= 1.8) else 1.0
+    return ratio if ratio < .8 or ratio > 1.2 else 1.0
+
+
+def quoted_shares(figs, prof, ccy, last):
+    """Scale once, where both the latest comparable close and the filing forms are known."""
+    foreign = any(str(r.get("form", "")).startswith(("20-F", "40-F"))
+                  for rows in figs.get("_annual", {}).values() for r in rows)
+    if foreign and not (ccy and last and (C.num((prof or {}).get("market_cap")) or 0) > 0 and figs.get("shares")):
+        raise C.CompositeError("ADR share ratio could not be verified", kind="not_covered")
+    if not foreign and not figs.get("shares"):
+        return figs, 1
+    scale = _adr_scale(figs, prof, ccy, last)
+    if scale != 1:
+        figs = dict(figs, shares=[(e, n * scale, a) for e, n, a in figs["shares"]])
+    return figs, scale
 
 
 def _yahoo_pack(sym, px_ccy, prof=None, last_px=None):
@@ -547,14 +564,11 @@ def _yahoo_pack(sym, px_ccy, prof=None, last_px=None):
     fin_ccy = named.get("")
     if not fin_ccy:
         raise C.CompositeError(f"Yahoo Finance does not name the currency of the statements of {sym}, so no multiple is computed.", kind="not_covered")
-    rate, conv = 1.0, ""
-    if fin_ccy and px_ccy and fin_ccy != px_ccy:
-        r = C._usd_rates({fin_ccy, px_ccy})
-        if not r.get(fin_ccy) or not r.get(px_ccy):
-            raise C.CompositeError(f"{sym} reports in {fin_ccy} and trades in {px_ccy}; no exchange rate answered, so no multiple is computed.")
-        rate = r[fin_ccy] / r[px_ccy]
-        conv = f"; {fin_ccy} figures converted to {px_ccy} at today's rate"
-    yfigs = yahoo_figures(sym, rate, {d for d, c in named.items() if c != fin_ccy})
+    if not px_ccy or not (prof or {}).get("market_cap") or not last_px:
+        raise C.CompositeError("ADR share ratio could not be verified", kind="not_covered")
+    conv = ""
+    yfigs = yahoo_figures(sym, 1.0, {d for d, c in named.items() if c != fin_ccy})
+    yfigs["_currency"] = fin_ccy
     scale = _adr_scale(yfigs, prof, px_ccy, last_px)
     if scale != 1.0:
         yfigs["shares"] = [(e, v * scale, a) for e, v, a in yfigs["shares"]]
@@ -573,14 +587,17 @@ def _sec_failed(e):
 
 def _figures(sym, px_ccy, prof=None, items=None, last_px=None):
     """(figures, basis text, sources, is_sec): SEC for U.S. filers, else Yahoo (converted to trading currency and share class)."""
-    if "." not in sym and not sym.startswith("^"):
+    if not C.non_us_listing(sym) and not sym.startswith("^"):
         try:
             figs = sec_figures(sym, items=items)
-            return figs, "SEC filings (point-in-time by filing date)", [SEC_SRC, YAHOO_SRC], True
         except SplitsUnavailable:
             raise                                     # blank with the note, never a silent switch of basis
         except C.CompositeError as e:
             _sec_failed(e)                            # a switch of basis is said (status fallback), never silent
+        else:
+            figs, scale = quoted_shares(figs, prof, px_ccy, last_px)
+            basis = "SEC filings (point-in-time by filing date)" + ("; ADR/share-class adjusted" if scale != 1 else "")
+            return figs, basis, [SEC_SRC, YAHOO_SRC], True
     yfigs, basis, sources = _yahoo_pack(sym, px_ccy, prof=prof, last_px=last_px)
     return yfigs, basis, sources, False
 
@@ -700,7 +717,23 @@ def _by_lines(sym, prof, measure, yrs, today, start, closes):
         raise C.CompositeError(f"{MEASURES[measure]} for {sym}: no {', '.join(m.replace('_', ' ') for m in missing)} figures in {basis.split(' (')[0]}.")
     as_of_map = {k: AsOf(figs[k]) for k in need}
     sh_as_of = AsOf(figs["shares"])
+    from composite.equity import statement_fx
+    quoted = prof.get("currency")
+    major, unit = C.MINOR_UNITS.get(quoted, (quoted, 1))
+    currency = figs.get("_currency") or ("USD" if from_sec else major)
+    if not major:
+        raise C.CompositeError("No trading currency for the closing prices.")
+    if major != currency:
+        fx = statement_fx.rates(major, currency, start)
+        sources = [*sources, fx.source]
+        basis += f"; closes converted from {major} to {currency} at each day's rate"
+        closes = [(d, px * (fx.on(_d(d)) or 0) * unit) for d, px in closes]
+    elif unit != 1:
+        closes = [(d, px * unit) for d, px in closes]
     raw_series = multiples(closes, sh_as_of, as_of_map, measure)
+    missing_fx = {d for d, px in closes if not px}
+    if missing_fx:
+        C.note_blank("No matching daily exchange rate for some closing prices")
     def _has_inputs(day):
         d = _d(day)
         if any((p := s.at(d)) and p[1] is None for s in as_of_map.values()):        # a filing that leaves the line open
@@ -715,7 +748,7 @@ def _by_lines(sym, prof, measure, yrs, today, start, closes):
         return bool(as_of_map[key].at(d))
 
     tail = (" · no debt in filings (taken as 0)" if no_debt else "") + (" · net income incl. noncontrolling interests (ProfitLoss)" if figs.get("_pl") else "")
-    return {"rows": [(d, NM if v is None and _has_inputs(d) else v) for d, v in raw_series], "basis": basis, "sources": sources, "tail": tail,
+    return {"rows": [(d, NM if v is None and d not in missing_fx and _has_inputs(d) else v) for d, v in raw_series], "basis": basis, "sources": sources, "tail": tail,
             "warn": lambda cur_day, last_d, raw: _nm_warning(measure, cur_day, last_d, as_of_map, sh_as_of, raw)}
 
 
