@@ -21,6 +21,7 @@ import json
 import mimetypes
 import os
 import re
+import selectors
 import socket
 import subprocess
 import sys
@@ -58,6 +59,7 @@ _x_slots = threading.BoundedSemaphore(X_SLOTS)
 OUTSIDE_SLOTS = 4
 OUTSIDE_WAIT = 20.0
 _outside_slots = threading.BoundedSemaphore(OUTSIDE_SLOTS)
+WATCH_EVERY = 0.25                  # seconds between two looks at the connection of another AI app: a client that has gone ends its question
 _nonfinite_logged: set = set()      # views whose answer had a NaN/Inf scrubbed at serialization (logged once each)
 
 # The product name shown in the browser title and the sidebar. Renaming the product is this one line
@@ -717,8 +719,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def _admit_view(self, name, params, *, private=False):
         outside = self.headers.get("X-LT-Caller", "").strip().lower() == "outside"
+        caller = composite.OutsideCaller() if outside else None
         slots, wait = (_outside_slots, OUTSIDE_WAIT) if outside else (_x_slots, X_WAIT)
-        if not slots.acquire(timeout=wait):
+        ended = threading.Event()
+        if outside:
+            threading.Thread(target=self._watch, args=(caller, ended), daemon=True, name="outside-watch").start()
+        token = composite.OUTSIDE.set(caller)
+        try:
+            return self._run_in_place(name, params, slots, wait, outside, private)
+        except composite.CallerGone:                    # nobody is left to answer
+            self.close_connection = True
+        finally:
+            composite.OUTSIDE.reset(token)
+            ended.set()
+
+    def _watch(self, caller, ended):
+        """Beside a question of another AI app: end it as soon as the app has hung up."""
+        try:
+            with selectors.DefaultSelector() as sel:
+                sel.register(self.connection, selectors.EVENT_READ)
+                while not ended.is_set():
+                    if sel.select(WATCH_EVERY):
+                        if not self.connection.recv(1, socket.MSG_PEEK):
+                            break
+                        ended.wait(WATCH_EVERY)         # it sent more: still there
+        except (OSError, ValueError):                   # closed
+            pass
+        if not ended.is_set():
+            caller.hang_up()
+
+    def _run_in_place(self, name, params, slots, wait, outside, private):
+        if not composite.take(slots, wait):
             return self._json(503, contract.error_body(
                 "unavailable", "The terminal is busy with other questions from AI apps. Ask again shortly." if outside
                 else "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,

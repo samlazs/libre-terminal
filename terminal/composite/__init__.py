@@ -15,14 +15,14 @@ import time as time
 from .core.http import (  # noqa: F401
     V5, V4, CompositeError, http_json, _which, api_full, api, src, uniq_sources, YAHOO_URL, yahoo_source,
     _SSL, _ssl_context, BROWSER_UA, _download, _RETRY_DELAYS, _transport,
-    PROVIDERS, provider_of, fetch, reset_outbound,
+    PROVIDERS, provider_of, fetch, reset_outbound, OUTSIDE, OutsideCaller, CallerGone, lane, take, outside_lane, background,
 )
 from .core.cache import (  # noqa: F401
     CACHE_DIR, _cache, _locks, _guard, cached, _backoff, disk_name, _STALE_SINCE, _STALE_NOTES, _SWR_NOTES, _CtxPool,
     _CfShim, cf, _note_stale, _note_stale_ts, _note_swr_ts, _age_text, stale_text, cached_text, mtl_time, cached_disk,
     _write_json, cached_complete, _curve_store, reset_runtime_caches, LRUDict, LRUSet, STATE_CAP, NEG_TTL, _neg, _mono,
     cache, Partial, PARTIAL_HOLD, _PARTIAL_NOTES, note_partial, partial_from, partial_text, _collect, _serve,
-    _FALLBACK_NOTES, note_fallback,
+    _FALLBACK_NOTES, note_fallback, SharedPool,
 )
 from .core.num import (  # noqa: F401
     num, finite, banded, in_band, band_note, note_blank, nonfinite_path, BANDS, Band, PLACEHOLDERS, _BLANK_NOTES,

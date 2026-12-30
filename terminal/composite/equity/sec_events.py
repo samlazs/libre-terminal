@@ -74,6 +74,7 @@ _file_locks: dict[str, threading.Lock] = {}
 
 
 def _file_lock(key: str) -> threading.Lock:
+    key = C.lane(key)
     with _lock:
         lk = _file_locks.get(key)
         if lk is None:
@@ -308,6 +309,7 @@ def _read_day(d, budget):
         if dirty or read:
             st["t"] = st.get("t") or time.time()
             with _lock:
+                done.update({k: v for k, v in _day_state(d)["v"].items() if k not in done})     # read meanwhile for another AI app
                 C._write_json(_day_path(d), st)
         unread = sum(1 for f in st["filings"] if f[0] not in done)
         return len(st["filings"]), done, unread, read

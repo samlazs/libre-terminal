@@ -17,7 +17,6 @@ Views: mode "top" (ranked; Markets Summary, subject cards) and "monitor" (newest
 """
 
 import concurrent.futures as _cf
-import contextvars
 import datetime as dt
 import email.utils
 import functools
@@ -150,9 +149,9 @@ _FEED_FAIL = C.LRUDict()           # url -> monotonic time a feed that failed ma
 _FEED_ERR = C.LRUDict()            # url -> last error text
 _FEED_INFLIGHT = {}                # url -> Event: the request other cards wait for instead of asking again
 _lock = threading.Lock()
-_pool = _cf.ThreadPoolExecutor(max_workers=12, thread_name_prefix="news")
+_pool = C.SharedPool(max_workers=12, thread_name_prefix="news", outside=4)
 # Isolate the optional blocking client so a stalled request cannot consume the feed pool.
-_yahoo_pool = _cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="ticker-news")
+_yahoo_pool = C.SharedPool(max_workers=3, thread_name_prefix="ticker-news")
 _YAHOO_TIMEOUT = 3.0
 _FEED_TIMEOUT = 15
 
@@ -259,7 +258,7 @@ def _degraded(url, hit):
 
 def _submit(fn, *args):
     """_pool.submit carrying the request's context (its notes and deadline) into the worker."""
-    return _pool.submit(contextvars.copy_context().run, fn, *args)
+    return _pool.submit(fn, *args)
 
 
 def fetch(url, ttl=300, gnews=False):
@@ -272,11 +271,11 @@ def fetch(url, ttl=300, gnews=False):
             hit = _FEED_CACHE.get(url)
             if hit and now - hit[0] < ttl:
                 return hit[1]
-            if now < _FEED_FAIL.get(url, 0.0):
+            if now < max(_FEED_FAIL.get(k, 0.0) for k in (url, C.lane(url))):
                 return _degraded(url, hit)
-            running = _FEED_INFLIGHT.get(url)
+            running = _FEED_INFLIGHT.get(C.lane(url))
             if running is None:
-                mine = _FEED_INFLIGHT[url] = threading.Event()
+                mine = _FEED_INFLIGHT[C.lane(url)] = threading.Event()
                 break
         if not running.wait(max(0.0, deadline - now)):
             return _degraded(url, hit)
@@ -284,7 +283,7 @@ def fetch(url, ttl=300, gnews=False):
         return _refresh(url, hit, gnews)
     finally:
         with _lock:
-            _FEED_INFLIGHT.pop(url, None)
+            _FEED_INFLIGHT.pop(C.lane(url), None)
         mine.set()
 
 
@@ -301,12 +300,13 @@ def _refresh(url, hit, gnews):
         hurried = kind == "timeout" and left is not None and left < _FEED_TIMEOUT
         with _lock:
             if not hurried and not (google and kind == "rate_limited"):
-                _FEED_FAIL[url] = time.monotonic() + (60 if google and kind == "timeout" else 600)
+                _FEED_FAIL[C.lane(url)] = time.monotonic() + (60 if google and kind == "timeout" else 600)
             _FEED_ERR[url] = str(e)[:200]
         return _degraded(url, hit)
     with _lock:
         _FEED_CACHE[url] = (time.monotonic(), items)
         _FEED_FAIL.pop(url, None)
+        _FEED_FAIL.pop(C.lane(url), None)
         _FEED_ERR.pop(url, None)
         if len(_FEED_CACHE) > 300:
             for k in sorted(_FEED_CACHE, key=lambda k: _FEED_CACHE[k][0])[:60]:
