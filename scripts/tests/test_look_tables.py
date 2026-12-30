@@ -33,7 +33,8 @@ var out = [];
     var side = /sx/.test(tv.className);
     tv.querySelectorAll(side ? "th.pin, td.pin, tr.sec td, tr.pin-one td" : /sy/.test(tv.className) ? "th, tr.pin-one td" : "tr.pin-one td").forEach(function (cell) {
       var c = getComputedStyle(cell).backgroundColor, m = /^rgba\\(.*, *([\\d.]+)\\)$/.exec(c) || /\\/ *([\\d.]+)\\)$/.exec(c);
-      out.push([look, tv.dataset.state, cell.tagName, cell.parentElement.className, m ? +m[1] : 1]);
+      var solid = Math.min(m ? +m[1] : 1, +getComputedStyle(cell).opacity, +getComputedStyle(cell.parentElement).opacity);
+      out.push([look, tv.dataset.state, cell.tagName, cell.parentElement.className, solid]);
     });
   });
 });
