@@ -216,7 +216,7 @@ try:
 finally:
     C.history, optionsx._chain = saved_hist, saved_chain
 
-# ---- the browser draws the notes and the status for every card type (one footer renderer, widgets.js T.renderTrust)
-src = (Path(contract.__file__).resolve().parents[2] / "static" / "widgets.js").read_text(encoding="utf-8")
+# ---- the browser draws the notes and the status for every card type (one footer renderer, widget_frame.js T.renderTrust)
+src = (Path(contract.__file__).resolve().parents[2] / "static" / "widget_frame.js").read_text(encoding="utf-8")
 check('lj.status === "partial" || lj.status === "fallback"' in src and "Array.isArray(lj.notes)" in src, "renderTrust draws notes and partial/fallback status")
 done("test_degraded")

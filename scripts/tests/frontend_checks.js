@@ -9,6 +9,8 @@ window.__fcPromise = (async function (T) {
   await T.bootReady;
   var n = 0;
   function ok(cond, what) { if (!cond) throw new Error("FAILED: " + what); n++; }
+  if (location.pathname === "/__checks.html")
+    ok(window.__earlyReads.length === 0, "scripts read T members before definition: " + window.__earlyReads.join(", "));
   // A real queue against a deterministic server. Each client owns a different live document.
   await (async function () {
     var oldReq = T.request, choose = T.choose, prompts = [], clients = [], writes = 0, lose = false, reject = false;

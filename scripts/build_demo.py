@@ -36,6 +36,7 @@ FRAMES_DST = DEMO_DIR / "frames"
 VIRTUAL_V5 = "https://demo.libre-terminal.local"
 STATIC_FILES = (
     "app.css",
+    "tokens.css",
     "request.js",
     "selection.js",
     "entities.js",
@@ -47,12 +48,14 @@ STATIC_FILES = (
     "securities.js",
     "grid.js",
     "news.js",
+    "widget_frame.js",
     "widgets.js",
     "merge.js",
     "workspace.js",
     "dashboards.js",
     "restore.js",
     "state.js",
+    "goto.js",
     "app.js",
 )
 

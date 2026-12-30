@@ -124,6 +124,6 @@ CASES = r"""
     assert(a.validateLayoutImport(backup, false).error.includes("“Restore private backup (JSON)…”") && a.validateLayoutImport(layouts, true).error.includes("“Import layouts (JSON)…”"), "names the menu line");
   });
 """
-check(run(CASES) == "passed 6", "going back to saved work")
+check((got := run(CASES)) == "passed 6", f"going back to saved work (got {got})")
 print("CASE restore")
 done("test_state_restore")

@@ -573,11 +573,15 @@ def build(report=False, seed=False):
                     continue
                 x, row_h = 0, 0
                 for spec, it in group:
-                    if x + it["w"] > 40:
-                        x, y, row_h = 0, y + row_h, 0
-                    it.update({"x": x, "y": y, "_ep": spec["ep"]})
-                    x += it["w"]
-                    row_h = max(row_h, it["h"])
+                    if "at" in spec:
+                        left, top = spec["at"]
+                    else:
+                        if x + it["w"] > 40:
+                            x, y, row_h = 0, y + row_h, 0
+                        left, top = x, y
+                    it.update({"x": left, "y": top, "_ep": spec["ep"]})
+                    x = left + it["w"]
+                    row_h = max(row_h, top + it["h"] - y)
                     items.append(it)
                 y += row_h
             # keep tabs readable: split very long ones

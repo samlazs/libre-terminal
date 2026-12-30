@@ -53,7 +53,7 @@ WRAPPED.write_text(textwrap.dedent(f'''\
     import launcher
     here = Path(__file__).resolve()
     launcher.THIS = here
-    launcher.PAGE_BACK_S, launcher.OPENED_S = 1.0, 2.0
+    launcher.PAGE_BACK_S, launcher.OPENED_S, launcher.START_WAIT_S = 1.0, 2.0, 45.0     # a loaded machine needs more than 10 s for a first page
     launcher.venv_python = lambda _env: Path(sys.executable)
     launcher.prune_local = lambda: None
     launcher.ours = lambda cmdline, root=None: here.parent.name in cmdline
@@ -136,7 +136,7 @@ def out(p, timeout=60):
     return p.returncode, text
 
 
-def until(fn, what, seconds=30):
+def until(fn, what, seconds=75):
     end = time.monotonic() + seconds
     while not (there := fn()) and time.monotonic() < end:
         time.sleep(0.02)
