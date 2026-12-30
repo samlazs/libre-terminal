@@ -6,7 +6,7 @@ from _common import check, done
 import composite as C
 import valuation as V
 import run_backend as backend
-from composite.equity import statement_fx
+from composite.equity import ownership, statement_fx
 
 
 # Lloyds FY25 20-F and Dec 17 RNS. HSBC FY25 20-F and Dec 29 buyback.
@@ -123,5 +123,19 @@ check(list(fund(.1, 1.25, 1.43, .2).values()) == [10, .8, .7, 5], "deep value yi
 check(list(fund(24.7, 5.3, .8, None).values()) == [24.7, 5.3, .8, None], "Vanguard in multiples")
 check(list(fund(1/24.7, 1/5.3, 0, float("inf")).values()) == [24.7, 5.3, None, None], "Vanguard yields")
 check(fund(None, .8, .5, .2)["price_to_book"] is None, "no P/E, no inference")
+
+
+
+# NI 55-104 code 10 corresponds to TMX id 1. NVDA Form 4 gift must not count.
+for code in [1, 10]:
+    trades = [dict(transaction_date="2026-12-23", owner_name=who, transaction_type_code=k,
+                   securities_transacted=qty, market_value=value, price=50, currency="CAD")
+              for who, k, qty, value in [("A", code, 1000, 50000), ("B", code, -2000, 100000),
+                                         ("G", "G", -35000, 0), ("C", 11, 10, 10000), ("D", 51, 100, 90000)]]
+    with patch.object(C, "_today", return_value=day), patch.object(C, "api", return_value=trades):
+        for mv in (100000, -100000, None, 0):
+            trades[1]["market_value"] = mv
+            tile = ownership._canada("BNS.TO")[0]
+            check(tile["tone"] == "down" and "-C$50 k (1 buyer, 1 seller)" in tile["lines"][0], "signed CAD sales")
 
 done("number_rules")
