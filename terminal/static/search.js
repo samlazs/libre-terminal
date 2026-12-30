@@ -871,23 +871,46 @@
    * arrive late cannot change it; it exists only while its row is on show and the text is the text it was found for.
    *
    *   type(text)                      each input event        compose(true) / compose(false, text)   an input method starts / commits
-   *   move(1 | -1), point(key)        arrows, a real pointer move
+   *   move(1 | -1), point(key)        arrows, a real pointer move        leave()   the pointer left the list
+   *   press(key), tap(key) -> row or null    pointerdown and click. A row that moved under the finger a moment ago is marked, not opened
    *   enter(event) -> row or null     null: nothing to open. A row marked `sure` is returned at the second Enter; until then `asking` is its key
-   *   ask() -> token, answer(token, rows | null)              a worldwide lookup the reader started, and its reply
-   *   refresh()                       same text, newer index  replace(rows)   a filter changed what is on show
-   *   hide()                          the list lost its place on screen: nothing can be opened until show()
+   *   ask() -> token, answer(token, rows | null)              a worldwide lookup the reader started, and its one reply
+   *   refresh()                       same text, newer index: the rows down to the chosen one and the one under the pointer stay where they are
+   *   replace(rows)                   a filter changed what is on show
+   *   hide()                          the list lost its place on screen: nothing can be opened until show(), which gives back the row chosen by hand
    *   clear()                         Escape, blur, a pick
    */
   S.choice = function (opts) {
     var M = { text: "", rows: [], key: null, hint: "", open: false, composing: false, asking: null, wide: null, more: [] }, turn = 0;
+    var clock = opts.clock || function () { return Date.now(); }, mine = false, under = null, away = null, moved = new Map(), SETTLE = 350;
     function changed() { if (opts.change) opts.change(M); }
     function all() { return M.rows.concat(M.more); }
-    function has(key) { return key != null && all().some(function (r) { return r.key === key; }); }
-    function fill(keep) {
-      var res = opts.find(M.text), key = M.key;
-      M.rows = res.rows.concat(res.ask ? [res.ask] : []);
-      M.hint = res.hint; M.open = true; M.asking = null;
-      M.key = keep ? (has(key) ? key : null) : res.first;
+    function at(key) { return key == null ? -1 : all().findIndex(function (r) { return r.key === key; }); }
+    function has(key) { return at(key) >= 0; }
+    /** Puts new rows on show and remembers which of them changed place, and when. */
+    function put(rows, more) {
+      var was = all().map(function (r) { return r.key; }), t = clock();
+      M.rows = rows; if (more) M.more = more;
+      var now = new Map();
+      if (was.length) all().forEach(function (r, i) { if (was[i] !== r.key) now.set(r.key, t); else if (moved.has(r.key)) now.set(r.key, moved.get(r.key)); });
+      moved = now;
+    }
+    function fill(late) {
+      var res = opts.find(M.text), rows = res.rows.concat(res.ask ? [res.ask] : []);
+      var fixed = late ? Math.max(mine ? at(M.key) : -1, at(under)) : -1;
+      if (fixed >= 0) {
+        var fresh = new Map(), kept = all().slice(0, fixed + 1), keys;
+        rows.forEach(function (r) { fresh.set(r.key, r); });
+        kept = kept.map(function (r) { return fresh.get(r.key) || r; }); keys = kept.map(function (r) { return r.key; });
+        rows = kept.concat(rows.filter(function (r) { return keys.indexOf(r.key) < 0; }));
+      }
+      put(rows, late ? M.more.filter(function (r) { return !rows.some(function (x) { return x.key === r.key; }); }) : null);
+      M.open = true;
+      if (!late || !(M.wide && M.wide.state !== "asking")) M.hint = res.hint;
+      if (!late) { mine = false; under = null; moved.clear(); }
+      if (!mine) M.key = !late || M.key == null ? res.first : has(M.key) ? M.key : null;        // chosen by the text: kept, or found now that the list is there
+      else if (!has(M.key)) { M.key = null; mine = false; }
+      if (M.asking !== M.key) M.asking = null;
     }
     function drop() { M.wide = null; M.more = []; turn++; }
     M.all = all;
@@ -895,56 +918,82 @@
       text = String(text == null ? "" : text);
       if (M.composing) { M.text = text; M.key = null; M.asking = null; return changed(); }
       if (M.open && text === M.text) return;                       // the same text again (a refocus, a stray event) changes nothing
-      M.text = text; drop(); fill(false); changed();
+      M.text = text; away = null; drop(); fill(false); changed();
     };
     M.compose = function (on, text) {
       M.composing = !!on;
-      drop();
+      drop(); away = null;
       if (on) { M.key = null; M.asking = null; return changed(); }
       M.text = String(text == null ? M.text : text); fill(false); changed();
     };
     M.move = function (by) {
       if (!M.open || M.composing) return;
-      var list = all(), i = list.findIndex(function (r) { return r.key === M.key; });
+      var list = all(), i = at(M.key);
       if (!list.length) return;
       M.key = list[i < 0 ? (by > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, i + by))].key;
-      M.asking = null; changed();
+      mine = true; M.asking = null; changed();
     };
-    M.point = function (key) { if (M.open && !M.composing && key !== M.key && has(key)) { M.key = key; M.asking = null; changed(); } };
+    M.point = function (key) {
+      if (!M.open || M.composing || !has(key)) return;
+      under = key; mine = true;
+      if (key !== M.key) { M.key = key; M.asking = null; changed(); }
+    };
+    M.press = function (key) { if (M.open && !M.composing && has(key)) under = key; };
+    M.leave = function () { under = null; };
+    M.tap = function (key, e) {
+      if (!M.open || M.composing || !has(key)) return null;
+      var slid = clock() - (moved.has(key) ? moved.get(key) : -Infinity) < SETTLE;
+      moved.delete(key);
+      M.point(key);
+      return slid ? null : M.enter(e);
+    };
     M.enter = function (e) {
       if (M.composing || (e && (e.isComposing || e.keyCode === 229)) || !M.open) return null;
-      var row = all().filter(function (r) { return r.key === M.key; })[0];
-      if (!row || row.idle) return null;
+      var row = all()[at(M.key)];
+      if (!row) { if (M.text.trim() && all().length && !(e && e.repeat) && !M.hint) { M.hint = "No row is chosen: pick one with the arrow keys."; changed(); } return null; }
+      if (row.idle) return null;
       if (row.sure && M.asking !== row.key) { if (!(e && e.repeat)) { M.asking = row.key; changed(); } return null; }
       if (e && e.repeat) return null;
-      if (row.open && row.open.wide) return row;                    // the list stays: its answer goes under it
+      if (row.open && row.open.wide) return M.wide && M.wide.state !== "failed" ? null : row;      // the list stays: its answer goes under it, and one search is enough
       M.clear();
       return row;
     };
     M.ask = function () {
       var q = M.text.replace(/\s+/g, " ").trim();
-      if (!M.open || M.composing || !q) return null;
+      if (!M.open || M.composing || !q || (M.wide && M.wide.state === "asking")) return null;
       M.wide = { q: q, turn: ++turn, state: "asking" }; M.more = []; changed();
       return { q: q, turn: turn };
     };
     M.answer = function (token, rows) {
-      if (!token || !M.wide || token.turn !== turn || !M.open || M.composing) return false;
+      if (!token || !M.wide || M.wide.state !== "asking" || token.turn !== turn || !M.open || M.composing) return false;
       M.wide.state = rows ? "done" : "failed";
       M.hint = rows ? (rows.length ? "" : "Nothing found worldwide either.") : "Worldwide search is not available right now. The matches above still work.";
-      var n = 0;
+      var more = [];
       (rows || []).forEach(function (r) {
-        var old = M.rows.filter(function (x) { return x.key === r.key; })[0];
-        if (old) { if (old.guess && r.name) { old.name = r.name; old.kind = r.kind; old.open = r.open; old.where = r.where; old.guess = false; } }      // same row, same place, now with its name
-        else if (n++ < 7) M.more.push(r);
+        var i = M.rows.findIndex(function (x) { return x.key === r.key; }), old = M.rows[i];
+        if (old) { if (old.guess && r.name) M.rows[i] = Object.assign({}, old, { name: r.name, kind: r.kind, open: r.open, where: r.where, guess: false }); }      // same row, same place, now with its name
+        else if (more.length < 7 && !more.some(function (x) { return x.key === r.key; })) more.push(r);
       });
+      M.more = more;
       changed();
       return true;
     };
     M.refresh = function () { if (M.open && !M.composing) { fill(true); changed(); } };
-    M.replace = function (rows) { M.rows = rows; M.open = true; if (!has(M.key)) M.key = null; M.asking = null; changed(); };
-    M.hide = function () { M.open = false; M.key = null; M.asking = null; drop(); changed(); };
-    M.show = function () { if (!M.composing) { drop(); fill(false); changed(); } };
-    M.clear = function () { M.text = ""; M.rows = []; M.key = null; M.hint = ""; M.open = false; M.asking = null; drop(); changed(); };
+    M.replace = function (rows) { put(rows); M.open = true; if (!has(M.key)) { M.key = null; mine = false; } M.asking = null; changed(); };
+    M.hide = function () {
+      if (!M.open) return;
+      if (M.wide && M.wide.state === "asking") drop();
+      away = { key: mine ? M.key : null };
+      M.open = false; M.key = null; M.asking = null; under = null; changed();
+    };
+    M.show = function () {
+      if (M.composing || !away) return;
+      var key = away.key, more = M.more, wide = M.wide;
+      away = null; fill(false); M.more = more; M.wide = wide;
+      if (key != null) { M.key = has(key) ? key : null; mine = has(key); }
+      changed();
+    };
+    M.clear = function () { M.text = ""; M.rows = []; M.key = null; M.hint = ""; M.open = false; M.asking = null; mine = false; under = away = null; moved.clear(); drop(); changed(); };
     return M;
   };
 
