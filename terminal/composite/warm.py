@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
-import socket
 import threading
 import time
 import urllib.parse
 
 import composite as C
 import local_paths
+import start_state
 
 WAITING = "the data service is starting"
 START_WINDOW_S, NOT_STARTED_S = 300.0, 15.0     # launcher.START_TIMEOUT; how long after this server the launcher may still start it
@@ -182,12 +182,7 @@ def _warm_geo_energy() -> None:
 
 
 def _v5_up() -> bool:
-    at = urllib.parse.urlsplit(C.V5)
-    try:
-        with socket.create_connection((at.hostname, at.port), timeout=0.3):
-            return True
-    except OSError:
-        return False
+    return start_state.who_answers("v5", urllib.parse.urlsplit(C.V5).port) is True
 
 
 def _wait_for_v5(gen: int) -> bool:

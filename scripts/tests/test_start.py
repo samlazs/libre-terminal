@@ -5,6 +5,7 @@ a relative path. Offline: fake services, no browser, a scratch local/ folder."""
 import contextlib
 import gzip
 import http.client
+import http.server
 import io
 import json
 import os
@@ -123,10 +124,17 @@ with patch.object(start_state, "SEED", seed):
     check(got_set() == ("mine", "built", ""), "with the legacy service: its own set, which has no layoutRev")
     own.write_text(dash("without", HERE), encoding="utf-8")
     check(got_set() == ("without", "earlier", ""), "one without its cards is none of this setup")
+    # a finished build relaxes nothing: it says how the last build went, not what this file was made for
     job.write_text(json.dumps({"state": "ready"}), encoding="utf-8")
-    check(got_set() == ("without", "built", ""), "unless the build of this start made it so, because that service did not come up; still no layoutRev")
-    now[0] = HERE | {"app": "2.0.1"}
-    check(got_set()[1] == "earlier", "a finished build says nothing about a set of another version")
+    check(got_set() == ("without", "earlier", ""), "also when the build of this start made it so, because that service did not come up")
+    now[0] = HERE
+    for what, made in (("another version", HERE | {"app": "1.9.9"}), ("the legacy service", HERE | {"v4": True}), ("other keys", HERE | {"keys": ["fmp_api_key", "polygon_api_key"]}),
+                       ("other packages", HERE | {"packages": "deadbeef1234"}), ("nothing it says", None)):
+        text = json.loads(dash("foreign", made)) | {"app": HERE["app"]}
+        own.write_text(json.dumps(text), encoding="utf-8")
+        seed.write_bytes(gzip.compress(dash("bundled", HERE | {"app": "1.8.0"}).encode()))
+        check(got_set() == ("foreign", "earlier", "") and not d.fits(), f"a set made for {what}, though a finished build is noted: an earlier one, without its layoutRev")
+    own.write_text(dash("without", HERE), encoding="utf-8")
     for bad in (b"not a gzip file", gzip.compress(dash("bundled", HERE).encode())[:-9]):
         now[0] = HERE | {"packages": "p2"}
         seed.write_bytes(bad)
@@ -156,7 +164,7 @@ with patch.object(start_state, "SEED", seed):
     seed.write_bytes(b"")
     now[0] = HERE
     d.get(for_page=True)
-    own.write_text(dash("x", HERE), encoding="utf-8")
+    own.write_text(dash("another", HERE), encoding="utf-8")
     check(start_state.dashboards_status(d)["shown"] == "built" and d.unsaved(state, moved), "the new set is there, but the page still shows the earlier one: not until it is loaded again")
     d.get(for_page=True)
     check(d.unsaved(state, moved) is None, "loaded again: saved")
@@ -199,6 +207,8 @@ local_paths.DASHBOARDS_FILE.write_text(dash("new", start_state.made_for(VERSION,
 (RUN / "dashboards.json").write_text(json.dumps({"state": "ready"}), encoding="utf-8")
 now = ask("/api/services")[1]["dashboards"]
 check(now["state"] == "ready" and now["shown"] == "built" and now["rev"] != svc["dashboards"]["rev"], "another rev: there is a newer set to load")
+with patch.object(server, "_port_open", lambda _p, timeout=0.15: False), patch.object(server.time, "time", lambda real=time.time: real() + 3600):
+    check(ask("/api/services")[1]["v5"]["starting"] is True, "nor does it stop starting because the clock of the computer was set forward")
 old = time.time() - 1000
 os.utime(RUN / "v5.json", (old, old))
 with patch.object(server, "_port_open", lambda _p, timeout=0.15: False):
@@ -379,6 +389,54 @@ check(launcher.probe("v5", free.getsockname()[1], connect=0.3) == "down" and tim
 free.close()
 
 
+# "the data service is up" is its own answer (scripts/run_backend.py install_guard; test_backend_wrapper asks the real one), not that of whatever has the port
+class Other(http.server.BaseHTTPRequestHandler):
+    says = (404, b"{}")
+
+    def log_message(self, *a):
+        return None
+
+    def do_GET(self):
+        self.send_response(self.says[0])
+        self.send_header("Content-Length", str(len(self.says[1])))
+        self.end_headers()
+        self.wfile.write(self.says[1])
+
+
+other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other)
+other.daemon_threads = True
+threading.Thread(target=other.serve_forever, daemon=True).start()
+port = other.server_address[1]
+(RUN / "v5.json").write_text("{}", encoding="utf-8")
+with patch.object(server, "V5_PORT", port), patch.object(composite, "V5", f"http://127.0.0.1:{port}/api/v1"):
+    for says, there in (((404, b"{}"), False), ((200, b"<html>hello</html>"), False), ((200, b"[]"), False), ((200, b'{"service": "v4"}'), False), ((200, b'{"service": "v5"}'), True)):
+        Other.says = says
+        seen = launcher.probe("v5", port), sys.modules["composite.warm"]._v5_up(), server.service_status()["v5"]["reachable"]
+        check(seen == ("up" if there else "busy", there, there), f"a program that answers {says}: {'the data service' if there else 'not the data service'} ({seen})")
+other.shutdown()
+other.server_close()
+
+# the waiting loops of the launcher go by a clock that nobody sets: an hour's jump ends none of them, forward or back
+steps = [0]
+
+
+def jumping():
+    steps[0] += 1
+    return 1e9 + (steps[0] % 2) * 3600
+
+
+with patch.object(launcher.time, "time", jumping):
+    after = time.monotonic() + 0.6
+    with patch.object(launcher, "probe", lambda *_a, **_k: "up" if time.monotonic() > after else "down"), patch.object(launcher, "supervisor_alive", lambda _s: True):
+        check(launcher._until_up("v5", {"v5": 1}, launcher.time.monotonic() + 20, poll=0.1), "a service that comes up is waited for")
+    (RUN / "dashboards.json").write_text(json.dumps({"state": "building"}), encoding="utf-8")
+    threading.Timer(0.6, lambda: launcher._write_atomic(RUN / "dashboards.json", json.dumps({"state": "ready", "lines": ["36 dashboards"]}))).start()
+    with contextlib.redirect_stdout(io.StringIO()) as heard:
+        launcher._report_dashboards(20)
+    check("Dashboards ready (36 dashboards)" in heard.getvalue(), f"and so is the build ({heard.getvalue().strip()})")
+loops = [n for n, line in enumerate((ROOT / "scripts" / "launcher.py").read_text(encoding="utf-8").splitlines(), 1) if "time.time()" in line and '"at": time.time()' not in line]
+check(not loops, f"no other loop of the launcher waits by the clock of the computer (lines {loops})")
+
 P7 = {"ui": 7950, "v5": 7951, "v4": 7952}
 
 
@@ -414,7 +472,7 @@ def start(v5_after=1.2, ui_after=0.2, running=(), build="ready", fits=True, busy
             patch.object(launcher.start_state.Dashboards, "fits", lambda _d: fits), patch.object(launcher, "START_TIMEOUT", 3):
         if v5_after is None:
             real = launcher._until_up
-            with patch.object(launcher, "_until_up", lambda s, p, deadline, poll=2.0: real(s, p, min(deadline, time.time() + (0.8 if s == "v5" else 9)), poll)):
+            with patch.object(launcher, "_until_up", lambda s, p, deadline, poll=2.0: real(s, p, min(deadline, time.monotonic() + (0.8 if s == "v5" else 9)), poll)):
                 rc = launcher.cmd_start(a)
         else:
             rc = launcher.cmd_start(a)
@@ -501,7 +559,7 @@ finally:
     [ended(p) for p in sups if p.poll() is None]
 
 began = time.monotonic()
-for wait, name in ((lambda: launcher._until_up("v5", P7, time.time() + 60, poll=0.1), "v5"), (lambda: launcher._report_dashboards(60), "dashboards")):
+for wait, name in ((lambda: launcher._until_up("v5", P7, time.monotonic() + 60, poll=0.1), "v5"), (lambda: launcher._report_dashboards(60), "dashboards")):
     pid = RUN / f"{name}.json"
     pid.write_text(json.dumps({"state": "waiting", "supervisor": 0}), encoding="utf-8")
     threading.Timer(0.6, pid.unlink).start()

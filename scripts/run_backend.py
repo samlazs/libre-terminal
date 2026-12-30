@@ -42,6 +42,7 @@ import day_close  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
 import sec_pace  # noqa: E402
+import start_state  # noqa: E402
 from redact import redact  # noqa: E402
 
 LOGS = local_paths.LOGS_DIR
@@ -5624,7 +5625,7 @@ def install_selection_bridge(applied):
 
 
 def _install_guard_patch(applied: list):
-    install_guard(_GUARD_PORT[0])
+    install_guard(_GUARD_PORT[0], "v4" if sys.argv[1:2] == ["v4"] else "v5")
 
 
 _install_guard_patch._wraps = "install_guard"
@@ -7525,14 +7526,15 @@ def sanitize_error_body(text: str) -> str:
     return out
 
 
-def install_guard(port: str):
+def install_guard(port: str, name: str = "v5"):
     """Wrap the ASGI app uvicorn loads:
       * only Host 127.0.0.1 / localhost (this port) is answered (blocks DNS rebinding);
       * a request carrying an Origin other than the terminal UI or this backend itself is refused (other web pages
         can neither read data nor spend keyed quotas), and CORS answers name that origin instead of "*";
       * origins the owner lists in TERMINAL_EXTRA_ORIGINS (a desktop client such as a Tauri app) are let in the same
         way, whatever Sec-Fetch-Site says; empty by default (terminal/extra_origins.py);
-      * error bodies are passed through redact(), so no key reaches the browser.
+      * error bodies are passed through redact(), so no key reaches the browser;
+      * start_state.WHO says which data service this is: any other program on this port answers something else.
     """
     import uvicorn.config as uc
 
@@ -7569,6 +7571,10 @@ def install_guard(port: str):
                 return await send({"type": "http.response.body", "body": body})
             if scope["type"] == "websocket":
                 return await self.app(scope, receive, send)
+            if scope.get("path") == start_state.WHO:
+                body = json.dumps({"service": name}).encode()
+                await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+                return await send({"type": "http.response.body", "body": body})
             if scope.get("path") == "/_terminal/chart_drawings":
                 return await serve_chart_drawings(scope, receive, send, origin, headers.get("content-type", ""))
             if scope.get("path") == "/_terminal/warm_chart":

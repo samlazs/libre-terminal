@@ -4,7 +4,8 @@ with this version, and how far a start is.
 The page asks for the dashboards as soon as this server answers, and the data service needs up to a minute more. So a set that
 is what this computer would build anyway is served at once, while `launcher.py dashboards --when-ready` builds a new one. Card
 ids are places in a set: they change with the version, with the legacy data service, with the packages of the data service and
-with the keys. made_for() names all four, every set carries it, and only a set made for exactly what is here now counts:
+with the keys. made_for() names all four, every set carries it, and only a set made for exactly what is here now counts, also right after a
+build (a set built without the legacy service, because that did not come up, is an earlier one):
   built     local/dashboards.json, of the last start
   bundled   the copy that came with this version (build_dashboards.py --seed: no keys, no legacy data service)
   earlier   local/dashboards.json made for something else. The launcher opens the page once the new one is there, so this is
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import http.client
 import json
 import threading
 from pathlib import Path
@@ -46,6 +48,24 @@ def packages() -> str:
 def made_for(version: str, v4: bool, keys) -> dict:
     """What the cards of a set of dashboards and their ids depend on."""
     return {"app": version, "v4": bool(v4), "keys": sorted(keys), "packages": packages()}
+
+
+WHO = "/_terminal/service"            # answered by scripts/run_backend.py itself, whatever OpenBB has at that moment
+
+
+def who_answers(name: str, port: int, timeout: float = 1.0) -> bool | None:
+    """Is it the data service `name` ("v5" or "v4") that answers on this port? False: another program does. None: nobody, or not in time."""
+    c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout)
+    try:
+        c.request("GET", WHO)
+        r = c.getresponse()
+        return r.status == 200 and json.loads(r.read(500)).get("service") == name
+    except OSError:
+        return None
+    except (http.client.HTTPException, ValueError, AttributeError):
+        return False
+    finally:
+        c.close()
 
 
 def job_state(run_dir) -> tuple[str, str]:
@@ -110,8 +130,7 @@ class Dashboards:
                 self.on_page = "missing"                # unless one of these can be shown
             now, own = self.now(), self._try(self.path)
             usable = bool(own and own[0])
-            # what the build of this start wrote is what this computer builds, also where the legacy service did not come up for it
-            if usable and (own[2] == now or (own[2].get("app") == now["app"] and job_state(self.run_dir)[0] == "ready")):
+            if usable and own[2] == now:
                 self.source, out = "built", self._still(own) if now["v4"] else own[:2]
             elif (seed := self._try(SEED, gzip.decompress)) and seed[0] and seed[2] == now:
                 self.source, out = "bundled", self._still(seed)

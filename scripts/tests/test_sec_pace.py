@@ -7,6 +7,7 @@ another address once, then twice."""
 import asyncio
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import socket
@@ -16,6 +17,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve()
 ROOT = HERE.parents[2]
@@ -228,4 +230,40 @@ time.sleep(0.8)
 going[0] = False
 [t.join(10) for t in ts]
 check(len(served) - before >= 3 and not any(t.is_alive() for t in ts) and not p.queue, "the others go on after it, and nobody is left behind in the queue")
+
+# the same through the page server's own way out, where a policy also lets only four requests run at a time
+import composite as C  # noqa: E402
+
+
+class Page(io.BytesIO):
+    headers, status, url = {}, 200, None
+
+
+def answer(_req, _timeout, _context=None):
+    time.sleep(0.05)
+    return Page(b"{}")
+
+
+going, late = [True], []
+
+
+def warming():
+    while going[0]:
+        C.fetch("https://www.sec.gov/Archives/x", provider="sec_edgar")
+
+
+with patch.object(C, "_transport", answer), patch.object(C, "_ssl_context", lambda: None):
+    ts = [threading.Thread(target=warming, daemon=True) for _ in range(16)]
+    [t.start() for t in ts]
+    time.sleep(0.8)
+    for _ in range(3):
+        began = time.monotonic()
+        try:
+            C.fetch("https://www.sec.gov/Archives/clicked", provider="sec_edgar", timeout=2)
+        except C.CompositeError as e:
+            late.append(str(e))
+        late.append(time.monotonic() - began)
+    going[0] = False
+    [t.join(15) for t in ts]
+check(all(isinstance(x, float) and x < 1.0 for x in late), f"a card with 2 s left gets its page while 16 pages are fetched in the background ({late})")
 done("test_sec_pace")

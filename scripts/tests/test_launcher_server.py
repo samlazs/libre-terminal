@@ -969,9 +969,10 @@ def _no_status():
     raise AssertionError("service_status is not asked for a failing card")
 
 
-saved_disp, saved_svc, saved_po = server.composite.dispatch, server.service_status, server._port_open
+saved_disp, saved_svc, saved_po, saved_who = server.composite.dispatch, server.service_status, server._port_open, server.start_state.who_answers
 try:
     server.service_status = _no_status
+    server.start_state.who_answers = lambda *_a, **_k: True      # whatever runs on that port of this computer is not asked
     server.composite.dispatch = _refused
     with server._restart_lock:
         server._restart_state.update({"restarting": False, "finished_at": 0.0})
@@ -1011,7 +1012,7 @@ finally:
     with server._restart_lock:
         server._restart_state.update({"restarting": False, "finished_at": 0.0})
     pid5.unlink(missing_ok=True)
-    server.composite.dispatch, server.service_status, server._port_open = saved_disp, saved_svc, saved_po
+    server.composite.dispatch, server.service_status, server._port_open, server.start_state.who_answers = saved_disp, saved_svc, saved_po, saved_who
 
 httpd.shutdown()
 

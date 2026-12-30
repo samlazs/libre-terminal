@@ -102,7 +102,7 @@ for name, own in (("no dashboards built here yet", None), ("those of the version
     check(same and not saves, f"legacy service, {name}: opening the page saves nothing ({shown}; {saves}; {after.get('uidrev')}, {after.get('cardview')})")
     check(shown == ("missing" if own is None else "earlier"), f"legacy service, {name}: said as {shown}, never the bundled set")
 before, after, same, saves, shown, _ = opened(V4_STATE, own=SEED, job="ready", v4=True)
-check(shown == "built" and same and not saves, f"legacy service that did not come up: the set built without it is what there is, and the ids stay as they are ({shown}, {saves})")
+check(shown == "earlier" and same and not saves, f"legacy service that did not come up: the set built without it is none of this setup, though its build ended, and the ids stay as they are ({shown}, {saves})")
 
 # ---- an edited layout without the legacy service: a hidden and a moved card, on the ids of the release before
 EDITED = {"v": 4, "_rev": 9, "uidrev": "1.8", "last": None, "private": {"v": 1, "watchlists": [{"id": "a", "name": "A", "symbols": ["AAPL"]}]},
@@ -112,6 +112,10 @@ for name, how, says in (("the bundled set", {}, "bundled"), ("a set of the versi
                         ("a set built before a key was added", {"own": SEED, "keys": ["fred_api_key"]}, "earlier")):
     before, after, same, saves, shown, _ = opened(EDITED, **how)
     check(shown == says and same and not saves, f"edited layout, {name}: opening the page saves nothing ({shown}; {saves}; {after.get('uidrev')})")
+foreign = {**SEED, "madeFor": {**SEED["madeFor"], "keys": ["fmp_api_key", "polygon_api_key"], "packages": "deadbeef1234"}}
+for name, own in (("other keys and packages", foreign), ("no note of what it was made for", {k: v for k, v in SEED.items() if k != "madeFor"})):
+    before, after, same, saves, shown, _ = opened(EDITED, own=own, job="ready", keys=["fred_api_key"])
+    check(shown == "earlier" and same and not saves, f"edited layout, a set with {name} and a finished build: nothing is moved or saved ({shown}; {saves}; {after.get('uidrev')})")
 HIDE = "T.S.state.cardview['d:markets']['overview-1'] = { flip: true }; T.saveState();"
 before, after, same, saves, shown, dom = opened(EDITED, own=earlier, keys=["fred_api_key"], do=HIDE)
 check(same and saves and all(c == 400 for c, _ in saves) and "before an update or a new key" in dom, f"a card changed there: not saved, and the page says why ({saves})")

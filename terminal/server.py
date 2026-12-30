@@ -225,14 +225,29 @@ def v5_starting(err: str) -> bool:
     is written at every start) and its port does not answer yet. A card failing then says "starting" instead of the
     connection error. Cheap on purpose: one file stat and one local connect, only for a V5 error; a crash loop or a hung
     start shows its real cause once the window is over."""
-    return V5_LABEL in err and _started_lately("v5") and not _port_open(int(V5_PORT))
+    return V5_LABEL in err and _started_lately("v5") and not _service_there("v5")
+
+
+def _service_there(name: str) -> bool:
+    """Does the port of this data service answer, and not for another program? One that is only busy is there."""
+    port = int(V5_PORT if name == "v5" else V4_PORT)
+    return _port_open(port) and start_state.who_answers(name, port, timeout=0.5) is not False
+
+
+_starts: dict = {}               # name -> (the time of its pid file, how old that was when first seen here, when that was)
 
 
 def _started_lately(name: str) -> bool:
+    """Its supervisor (re)started it less than V5_START_WINDOW_S ago. The clock of the computer is asked once for each start, so one that is set
+    meanwhile (after sleep, by the network) ends no start early."""
     try:
-        return time.time() - (local_paths.RUN_DIR / f"{name}.json").stat().st_mtime < V5_START_WINDOW_S
+        at = (local_paths.RUN_DIR / f"{name}.json").stat().st_mtime
     except OSError:
         return False
+    now, seen = time.monotonic(), _starts.get(name)
+    if seen is None or seen[0] != at:
+        seen = _starts[name] = (at, max(0.0, time.time() - at), now)
+    return seen[1] + now - seen[2] < V5_START_WINDOW_S
 
 
 _restart_lock = threading.Lock()
@@ -313,8 +328,7 @@ def service_status() -> dict:
             continue
         stopped = local_paths.RUN_DIR / f"{name}.stopped.json"
         if (local_paths.RUN_DIR / f"{name}.json").exists():
-            port = int(V5_PORT if name == "v5" else V4_PORT)
-            up = _port_open(port)
+            up = _service_there(name)
             out[name] = {"state": "running", "reachable": up, "starting": not up and _started_lately(name)}
         elif stopped.exists():
             try:

@@ -77,7 +77,7 @@ DEFAULT_PORTS = {"v5": 6900, "v4": 6901, "ui": 6950}
 ENV_PORT = {"v5": "TERMINAL_V5_PORT", "v4": "TERMINAL_V4_PORT", "ui": "TERMINAL_UI_PORT"}
 ENVS = {"v5": ".venv-v5", "v4": ".venv-v4"}
 NAMES = {"v5": "Data service (OpenBB Platform 5)", "v4": "Legacy data service (OpenBB 4.7)", "ui": "Terminal page"}
-PROBE = {"v5": "/", "v4": "/", "ui": "/api/config"}
+PAGE_PROBE = "/api/config"
 START_TIMEOUT = 300                     # seconds; the very first start builds OpenBB's command index
 START_WAIT_S = 10.0                     # how long a start waits for another start or a stop of this folder
 WARM_WAIT_TIMEOUT = 90                  # seconds to wait for initial landing data and charts before opening the browser
@@ -245,7 +245,7 @@ _ORIG_URLOPEN = urllib.request.urlopen
 
 # ------------------------------------------------------------------ probing
 def probe(name: str, port: int, connect: float = 2) -> str:
-    """'up' (answers like this service), 'busy' (something else holds the port) or 'down'. connect: seconds to wait for a connection.
+    """'up' (says that it is this service), 'busy' (something else holds the port) or 'down'. connect: seconds to wait for a connection.
     Windows takes two seconds to say that nobody listens on a port, and a few milliseconds to connect where somebody does.
     Only ever connects: a port is never taken or listened on to find out, so no firewall has anything to ask the user."""
     try:
@@ -253,14 +253,11 @@ def probe(name: str, port: int, connect: float = 2) -> str:
             pass
     except OSError:
         return "down"
+    if name != "ui":
+        return "up" if start_state.who_answers(name, port, timeout=5) else "busy"
     try:
-        with _LOCAL_OPENER.open(f"http://{HOST}:{port}{PROBE[name]}", timeout=5) as r:
-            body = r.read(4096)
-        if name == "ui":
-            return "up" if b"backends" in body else "busy"
-        return "up"
-    except urllib.error.HTTPError:
-        return "busy" if name == "ui" else "up"
+        with _LOCAL_OPENER.open(f"http://{HOST}:{port}{PAGE_PROBE}", timeout=5) as r:
+            return "up" if b"backends" in r.read(4096) else "busy"
     except Exception:  # noqa: BLE001  (port open but not answering HTTP yet: still starting, or another program)
         return "busy"
 
@@ -544,7 +541,7 @@ def _supervise(a):
                 pump.join(5)            # the child's last lines land before the supervisor's own
         if code > 2 ** 31:
             code -= 2 ** 32                 # Windows reports a killed process as 4294967295: show it as -1
-        again, delay, why = restart_decision(code, crashes, time.time())
+        again, delay, why = restart_decision(code, crashes, time.monotonic())
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         if not again:
             if code:
@@ -617,7 +614,7 @@ def _dashboards_when_ready(p: dict, with_v4: bool) -> int:
         return 0 if state == "ready" else 1
 
     tell("waiting")
-    up, deadline = {}, time.time() + START_TIMEOUT
+    up, deadline = {}, time.monotonic() + START_TIMEOUT
     for s in ["v5", "v4"] if with_v4 else ["v5"]:
         up[s] = _until_up(s, p, deadline, poll=0.5)
     if not up["v5"]:
@@ -735,7 +732,7 @@ def apply_keys_if_changed(running: bool) -> None:
 def wait_for_warm(port: int, timeout: float = WARM_WAIT_TIMEOUT, poll: float = 1.0) -> dict | None:
     """Wait for phase-1 landing caches & charts before opening the browser, printing live progress."""
     url = f"http://{HOST}:{port}/api/warm"
-    started = time.time()
+    started = time.monotonic()
     deadline = started + timeout
     announced = False
     reported: set[str] = set()
@@ -772,21 +769,21 @@ def wait_for_warm(port: int, timeout: float = WARM_WAIT_TIMEOUT, poll: float = 1
             if data.get("landing_ready"):
                 if announced:
                     _report_steps(data)
-                    elapsed = data.get("elapsed_s") if data.get("elapsed_s") is not None else (time.time() - started)
+                    elapsed = data.get("elapsed_s") if data.get("elapsed_s") is not None else (time.monotonic() - started)
                     ok(f"First data loaded ({elapsed:.0f} s); the rest keeps loading in the background.")
                 return data
             if not announced:
                 say("Loading the first market data and charts (up to 90 seconds; faster on later starts)...")
                 announced = True
-                last_tick = time.time()
+                last_tick = time.monotonic()
             if _report_steps(data):
-                last_tick = time.time()
-            elif time.time() - last_tick >= 12:
+                last_tick = time.monotonic()
+            elif time.monotonic() - last_tick >= 12:
                 cur = data.get("current") or "building caches"
-                elapsed = data.get("elapsed_s") if data.get("elapsed_s") is not None else (time.time() - started)
+                elapsed = data.get("elapsed_s") if data.get("elapsed_s") is not None else (time.monotonic() - started)
                 say(f"  ... still loading: {cur} ({elapsed:.0f} s)")
-                last_tick = time.time()
-        if time.time() >= deadline:
+                last_tick = time.monotonic()
+        if time.monotonic() >= deadline:
             if announced or last_data is not None:
                 warn(f"Still loading after {int(timeout)} s; opening the terminal now. Cards finish loading on their own.")
             return last_data
@@ -833,8 +830,8 @@ def _stop_for_update(a) -> None:
     )
     cmd_stop(stop_args)
     p = resolve_ports(a)
-    deadline = time.time() + 10.0
-    while time.time() < deadline:
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
         sups = any(supervisor_alive(s) for s in ("ui", "v5", "v4"))
         listeners = listening_pids_map([p[s] for s in ("ui", "v5", "v4")])
         all_lpids = sorted({pid for pids in listeners.values() for pid in pids})
@@ -948,7 +945,7 @@ def _maybe_update_on_start(a) -> int | None:
 
 def _until_up(s: str, p: dict, deadline: float, poll: float = 2.0) -> bool:
     """Wait for a service: True once it answers, False past the deadline or when its supervisor is gone."""
-    grace = time.time() + 15              # the supervisor needs a moment to write its pid file
+    grace = time.monotonic() + 15              # the supervisor needs a moment to write its pid file
     named = False
     while True:
         if probe(s, p[s], connect=min(2.0, max(0.1, poll))) == "up":
@@ -958,22 +955,22 @@ def _until_up(s: str, p: dict, deadline: float, poll: float = 2.0) -> bool:
             return False                  # `stop` took it away meanwhile
         if (RUN / f"{s}.stopped.json").exists() and not supervisor_alive(s):
             return False
-        if time.time() > deadline or (time.time() > grace and not supervisor_alive(s) and probe(s, p[s]) == "down"):
+        if time.monotonic() > deadline or (time.monotonic() > grace and not supervisor_alive(s) and probe(s, p[s]) == "down"):
             return False
         time.sleep(poll)
 
 
 def _report_dashboards(timeout: float = 120.0) -> None:
     """Say how the background build of the dashboards went."""
-    end, seen = time.time() + timeout, False
-    grace = time.time() + 15
-    while time.time() < end:
+    end, seen = time.monotonic() + timeout, False
+    grace = time.monotonic() + 15
+    while time.monotonic() < end:
         try:
             st = json.loads(pidfile(DASHBOARDS_JOB).read_text(encoding="utf-8"))
             seen = True
         except (OSError, ValueError):
             st = {}
-            if (seen or time.time() > grace) and not pidfile(DASHBOARDS_JOB).exists():
+            if (seen or time.monotonic() > grace) and not pidfile(DASHBOARDS_JOB).exists():
                 warn("dashboards: the build was stopped; the page keeps the previous set")
                 return
         if st.get("state") == "ready":
@@ -1043,12 +1040,12 @@ def _start(a, p: dict, lock) -> int:
             begun.append(s)
 
     def let_go():
-        end = time.time() + 5
-        while time.time() < end and not all(pidfile(s).exists() for s in begun):
+        end = time.monotonic() + 5
+        while time.monotonic() < end and not all(pidfile(s).exists() for s in begun):
             time.sleep(0.05)
         lock.close()
 
-    deadline = time.time() + START_TIMEOUT
+    deadline = time.monotonic() + START_TIMEOUT
     up = {}
 
     def wait_for(s, poll=2.0):
@@ -1342,13 +1339,13 @@ def _stop(a):
 
 
 def _wait_for_service(s: str, p: dict, deadline: float, poll: float = 2.0) -> bool:
-    grace = time.time() + 15
+    grace = time.monotonic() + 15
     ready = False
     while True:
         if probe(s, p[s]) == "up":
             ready = True
             break
-        if time.time() > deadline or (time.time() > grace and not supervisor_alive(s) and probe(s, p[s]) == "down"):
+        if time.monotonic() > deadline or (time.monotonic() > grace and not supervisor_alive(s) and probe(s, p[s]) == "down"):
             break
         time.sleep(poll)
     url = f"http://{HOST}:{p[s]}"
@@ -1385,8 +1382,8 @@ def cmd_restart(a):
     if len(set(p.values())) < 3:
         fail(f"Ports must differ: {p}")
     cmd_stop(argparse.Namespace(service=target, ui_port=a.ui_port, v5_port=a.v5_port, v4_port=a.v4_port))
-    wait_deadline = time.time() + 10.0
-    while time.time() < wait_deadline:
+    wait_deadline = time.monotonic() + 10.0
+    while time.monotonic() < wait_deadline:
         all_clear = True
         for s in targets:
             st = probe(s, p[s])
@@ -1418,7 +1415,7 @@ def cmd_restart(a):
             spawn(s, p)
     timeout = 30 if targets == ["ui"] else START_TIMEOUT
     poll = 0.5 if targets == ["ui"] else 2.0
-    deadline = time.time() + timeout
+    deadline = time.monotonic() + timeout
     for s in targets:
         if s not in up:
             up[s] = _wait_for_service(s, p, deadline, poll=poll)
