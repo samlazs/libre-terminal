@@ -36,7 +36,7 @@
       m = T.modal(box, function () { if (!done) { done = true; resolve(null); } }, typeof title === "string" ? title : "");
       if (body && body.tagName === "INPUT") {
         if (typeof title === "string" && !body.hasAttribute("aria-label")) body.setAttribute("aria-label", title);
-        body.addEventListener("keydown", function (e) { if (e.key === "Enter") finish(getValue()); });
+        body.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); finish(getValue()); } });
         body.focus(); body.select();
       }
     });
@@ -2442,7 +2442,8 @@
   function makeCard(item, initialLive, initialPlace) {
     var b = S.byId[item.backend], def = resolveDef(item.backend, item.widgetId);
     function remove() {
-      desk.remove("the card " + T.quote(T.names.item(item)), item, function () {
+      var card = S.cards.find(function (c) { return c.item === item; }), head = card && card.node && card.node.querySelector(".w-title");
+      desk.remove("the card " + T.quote(head && head.textContent.trim() || T.names.item(item)), item, function () {
         var tab = curTab();
         tab.items = tab.items.filter(function (x) { return x !== item; });
         S.cards = S.cards.filter(function (c) { if (c.item === item) { c.destroy(); return false; } return true; });

@@ -152,6 +152,7 @@ CASES = r"""
     await wait(50);
     assert(a.all(".modal").length === 1 && a.$(".le-dd").textContent.includes("Beta"), "the window stays, on the next list");
     assert(/Deleted the list “Alpha”/.test(a.$(".toast.offer").textContent), "offer");
+    assert(!a.said.some(m => /another window/.test(m)) && !/another window/.test(a.doc.body.textContent), "blames another window: " + a.said);
     b.S.state.private.notes = {ONE: "kept"}; b.saveState(); await save(b);
     a.press("Undo", a.$(".toast.offer")); await save(a);
     let now = await read();
@@ -170,12 +171,20 @@ CASES = r"""
     a.S.cards.forEach(c => { c.item.params.period = "quarter"; }); a.touch(); await save(a);
     const full = JSON.stringify((await read()).dashboards["user:fresh"]), had = (await copies()).length;
     await until(() => a.all(".w table").length === 7, "cards loaded");
-    for (const uid of a.uids()) { a.cardMenu(uid)("Remove from dashboard"); await save(a); }
+    for (const uid of a.uids()) {
+      const card = a.S.cards.find(c => c.item.uid === uid), title = card.node.querySelector(".w-title");
+      if (uid === "w1") title.textContent = "Name on the page";
+      const named = title.textContent;
+      a.cardMenu(uid)("Remove from dashboard"); await save(a);
+      assert(a.$(".toast.offer").textContent.includes("Deleted the card “" + named + "”"), "named as on the page: " + a.$(".toast.offer").textContent);
+    }
     const made = await copies();
     assert((await cardsIn()).length === 0 && made.length === had + 1, "copies made: " + (made.length - had));
     const work = await (await fetch("/api/state/snapshots/" + made[0].id + "/work")).json();
     assert(JSON.stringify(work.dashboards["user:fresh"]) === full, "the state before the first of them");
-    for (let i = 0; i < 7; i++) a.press("Undo", a.$(".toast.offer"));
+    a.press("Undo", a.$(".toast.offer"));
+    assert(/^Brought back the card “.+”\. Before that you deleted the card “/.test(a.$(".toast.offer").textContent), "says which one Undo brings back next: " + a.$(".toast.offer").textContent);
+    for (let i = 0; i < 6; i++) a.press("Undo", a.$(".toast.offer"));
     await save(a);
     assert((await cardsIn()).length === 7, "all back, one by one");
   });

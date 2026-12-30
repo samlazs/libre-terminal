@@ -457,18 +457,20 @@
       } }, "Rename"));
       if (T.lists.all().length > 1) pickBox.appendChild(el("button", { class: "btn danger", type: "button", onclick: function () {
         confirmBox('Delete the watchlist "' + list().name + '" and its ' + list().symbols.length + " symbols?").then(function (ok) {
-          if (ok && valid()) T.deleteOwned(cur, true).then(function (done) {
+          if (ok && valid()) { going = cur; T.deleteOwned(cur, true).then(function (done) {
+            going = null;
             if (!done) return;
             dirty = true;
             if (m.el.isConnected) { cur = T.research.active().id; ed.pause(false); ed.input.value = drafts.get(cur) || ""; paintBar(); ed.paint(); }
-          });
+          }); }
         });
       } }, "Delete"));
     }
+    var going = null;                                        // the list being deleted in this window
     /** Another window renamed, added or deleted a list. A name being typed for a new list stays as it is. */
     function again() {
       if (T.lists.all().some(function (l) { return l.id === cur; })) { if (!ed.input.disabled) paintBar(); return; }
-      T.toast(T.stateWords.away);
+      if (going !== cur) T.toast(T.stateWords.away);                       // not for the list deleted right here
       cur = T.research.active().id; if (!ed.input.disabled) { paintBar(); ed.paint(); }
     }
     document.addEventListener("saved-work", again);

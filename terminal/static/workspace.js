@@ -184,7 +184,7 @@
       var last = done[done.length - 1];
       if (!last) { if (lead) T.toast(lead); return; }
       var byKey = document.activeElement === document.body && T.byKeyboard;
-      bar = T.offer((lead ? lead + " · " : "") + "Deleted " + last.what, "Undo", undo, byKey);
+      bar = T.offer((lead ? lead + ". Before that you deleted " : "Deleted ") + last.what, "Undo", undo, byKey);
     }
     /** what: the words for it. before, after: the whole work on both sides of the deletion. at: where to look again. */
     function offer(what, before, after, at) {

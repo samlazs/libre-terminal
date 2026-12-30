@@ -364,6 +364,7 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .opt.sel { color: var(--text); font-weight: 600; }
 .opt .ck { width: 12px; flex: none; color: var(--accent); }
 .pop-foot { padding: 4px 10px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--hair); flex: none; display: flex; gap: 8px; align-items: center; }
+.menu.pop { max-height: min(680px, calc(100vh - 16px)); }     /* the whole menu shows where the screen has room for it */
 .menu .opt { padding: 6px 12px; }
 .menu .opt:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; background: var(--surface-3); }
 .menu .sep { border-top: 1px solid var(--hair); margin: 4px 0; }

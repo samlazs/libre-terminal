@@ -28,7 +28,12 @@
     },
     item: function (it) {
       var def = it && T.resolveDef && T.resolveDef(it.backend, it.widgetId);
-      return it && it.title || (def && (T.titleOf && T.titleOf(def.widgetId) || def.name)) || "a card";
+      if (it && it.title) return it.title;
+      if (!def) return "a card";
+      var by = def.titleParam && (def.params || []).find(function (p) { return p.paramName === def.titleParam; });
+      var set = by && (it.params && it.params[def.titleParam] || by.value), pick = by && (by.options || []).find(function (o) { return String(o.value) === String(set); });
+      if (pick && pick.label) return (def.titlePrefix || "") + pick.label.replace(/^[^·]+ · /, "");     // as on the card: "Currencies", not "Market Board"
+      return T.titleOf && T.titleOf(def.widgetId) || def.name || "a card";
     },
     /** The card row itself, from a saved copy, a tab of ours or the shipped dashboard. */
     card: function (id, uid, docs) {
