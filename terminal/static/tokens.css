@@ -14,7 +14,7 @@
   /* space and frame */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
   --sb-w: clamp(226px, 10vw, 248px); --sb: var(--sb-w); --bar-h: 46px;
-  --edge: 9px 0 9px -7px #000c;     /* more columns lie under the pinned one */
+  --edge: 1px 0 #00000059, 3px 0 #0003, 6px 0 #00000024, 10px 0 #0000001a;     /* more columns lie under the pinned one */
   --accent-ink: #061427; --warn: #ffca76; --crit: #ff6b6b; --up: #3ecf8e;
 }
 :root[data-style="pro"] {

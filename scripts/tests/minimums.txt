@@ -115,6 +115,8 @@ test_launcher_server 194 191 191
 test_legend_change 9 9 9 browser browser
 test_links 32 32 32
 test_logs 14 12 12
+test_look 366 366 366
+test_look_tables 25 25 25 browser browser
 test_low 39 39 39
 test_manual_refresh 21 21 21
 test_market_scatter 50 50 50

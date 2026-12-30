@@ -38,6 +38,9 @@ for look in ("pro", "glass"):
             got = contrast(ink[text], ink[ground])
             check(got >= 4.5, f"{look}: --{text} on --{ground} reads at 4.5 or better ({got:.2f})")
     check(contrast(ink["accent-ink"], ink["accent"]) >= 4.5, f"{look}: ink on the accent colour")
+    apart = contrast(ink["link"], ink["text"])
+    check(apart >= 1.9, f"{look}: a name that opens something is told from plain text without hovering ({apart:.2f})")
+    check(min(contrast(ink["link"], ink[g]) for g in ("page", "surface-1", "stick", "stick-head")) >= 4.5, f"{look}: that name reads at 4.5 or better")
     for ground in ("plot-ground", "head"):
         low = min(contrast(both[f"chart-{i}"], ink[ground]) for i in range(1, 9))
         check(low >= 3, f"{look}: chart colours against --{ground} at 3 or better ({low:.2f})")
@@ -59,10 +62,12 @@ def oklab(colour: str, matrix) -> tuple:
         (0.2104542553, 0.7936177850, -0.0040720468), (1.9779984951, -2.4285922050, 0.4505937099), (0.0259040371, 0.7827717662, -0.8086757660)))
 
 
+# most charts draw five lines or fewer: those stand further apart, and for full sight no two may look like shades of one colour
 for name, matrix in VISION.items():
     seen = [oklab(both[f"chart-{i}"], matrix) for i in range(1, 9)]
-    low = min(100 * sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 for a, b in itertools.combinations(seen, 2))
-    check(low >= 10, f"chart colours stay apart, {name}: nearest pair {low:.1f}")
+    for lines, need in ((5, 20 if name == "full" else 14), (8, 15 if name == "full" else 10)):
+        low = min(100 * sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 for a, b in itertools.combinations(seen[:lines], 2))
+        check(low >= need, f"first {lines} chart colours stay apart, {name}: nearest pair {low:.1f}, needed {need}")
 
 # ---- every colour of the Python charts has a role in glass.js, or it would keep today's colour in a new look
 figures = ast.parse((ROOT / "terminal" / "composite" / "core" / "figures.py").read_text(encoding="utf-8"))
