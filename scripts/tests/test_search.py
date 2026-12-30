@@ -26,7 +26,7 @@ browser = find_browser()
 if not browser:
     print("test_search: skipped: Microsoft Edge / Chrome not found (set TERMINAL_TEST_BROWSER to a Chromium browser to run the browser checks)")
     print("test_search: 0 checks passed")
-    sys.exit(0)
+    sys.exit(0)     # lt-allow: as in every browser suite, only outside strict runs; --strict fails when the browser is missing
 
 import build_dashboards as bd  # noqa: E402
 import build_symbols  # noqa: E402
@@ -125,7 +125,7 @@ if tries is not None:
         print(f"\n{r['q']!r}" + ("" if r["first"] else "   (nothing preselected)") + (f"   [{r['hint']}]" if r["hint"] else ""))
         for row in r["rows"]:
             print("   " + ("> " if row["key"] == r["first"] else "  ") + f"{row['score']:<6.4g} {row['key']}  |  {row['text']}")
-    sys.exit(0)
+    sys.exit(0)     # lt-allow: the --try mode only prints answers for a person; no run of the suites uses it
 if "--table" in sys.argv:
     for r in answer["table"]:
         print(f"{r['id']} {'ok ' if r['ok'] else 'NO '} {r['q'][:32]!r:<34} {r['key'] or '(nothing)':<52} {r['text']}" + ("" if r["ok"] else f"\n        expected {r['want']}   {r['bad']}"))
