@@ -41,7 +41,7 @@ def _bis_rates(flow, start):
     try:
         text = C._download(url, 60).decode("utf-8", "replace")      # certifi-verified, like every other download here
     except C.CompositeError:
-        raise C.CompositeError("The BIS policy-rate service is not reachable right now.") from None
+        raise C.CompositeError("The BIS policy-rate service is not reachable right now.", kind="upstream") from None
     out = {}
     for row in csv.DictReader(io.StringIO(text)):
         v = C.num(row.get("OBS_VALUE"))
@@ -49,6 +49,8 @@ def _bis_rates(flow, start):
         if v is None or not area or not per:
             continue
         out.setdefault(area, []).append((per, v))
+    if not out:
+        raise C.CompositeError("BIS returned no readable policy-rate series. Try again later.", kind="upstream")
     for k in out:
         out[k].sort()
     return out
@@ -56,13 +58,13 @@ def _bis_rates(flow, start):
 
 def _bis_policy():
     """{iso2: [(YYYY-MM, rate), ...]} monthly central-bank policy rates since 2000 (BIS, keyless): month-end values."""
-    return C.cached_disk("bis_policy", 6 * 3600, lambda: C._bis_rates("M", "2000-01"))
+    return C.cached_disk("bis_policy_v2", 6 * 3600, lambda: C._bis_rates("M", "2000-01"))
 
 
 def _bis_policy_daily():
     """{iso2: [(YYYY-MM-DD, rate), ...]} daily policy rates over the last 400 days (BIS daily flow, 38 central banks,
     about a week behind): a decision taken this month shows here before the monthly flow has the month."""
-    return C.cached_disk("bis_policy_daily", 6 * 3600, lambda: C._bis_rates("D", (dt.date.today() - dt.timedelta(days=DAILY_WINDOW)).isoformat()))
+    return C.cached_disk("bis_policy_daily_v2", 6 * 3600, lambda: C._bis_rates("D", (dt.date.today() - dt.timedelta(days=DAILY_WINDOW)).isoformat()))
 
 
 def _fed_target():
@@ -206,6 +208,9 @@ def _policy_feeds(codes=None, *, official_first=False):
             C.partial_from(month_err, "BIS monthly policy rates")
         elif month_got is not None:
             C._serve(month_got)
+    for label, used, err, got in (("daily", uses_bis_day, day_err, day_got), ("monthly", uses_bis_month, month_err, month_got)):
+        if used and (err or isinstance(got, C.Partial)):
+            meta.setdefault("bis_missing", []).append(label)
     return monthly, daily, meta
 
 
@@ -310,10 +315,16 @@ def policy_rate_history(central_bank="US,XM,GB,JP", start="2015", country=None, 
         name = ISO_NAMES.get(iso, iso)
         traces.append({"type": "scatter", "mode": "lines", "name": f"{name}  {rate_text(ser[-1][1])}%" + (" midpoint" if iso == "US" else ""), "x": [p for p, _ in ser], "y": [v for _, v in ser],
                        "line": {"width": 2, "shape": "hv", "color": C.PALETTE[i % len(C.PALETTE)]}, "text": [rate_text(v) for _, v in ser], "hovertemplate": "%{text}%<extra>" + name + "</extra>"})
+    unavailable = ", ".join(meta.get("bis_missing", []))
     if not traces:
+        if unavailable:
+            raise C.CompositeError(f"BIS {unavailable} policy rates did not answer for {', '.join(codes)}.", kind="upstream")
         raise C.CompositeError("No policy-rate history for: " + ", ".join(codes))
     lay = C._layout(len(traces) > 1)
     lay["yaxis"]["ticksuffix"] = "%"
     # BIS changes instrument with the ECB's framework: 4.25 (refinancing rate) to 3.50 (deposit rate) was a 25 bp cut
     notes = {"notes": ["Euro area: main refinancing rate before 2024-09-18, deposit facility rate since."]} if "XM" in shown and start <= "2024-09" else {}
+    if unavailable:
+        dates = ", ".join(f"{iso} {t['x'][-1] if daily.get(iso) else t['x'][-1][:7]}" for iso, t in zip(shown, traces))
+        notes.setdefault("notes", []).append(f"BIS {unavailable} policy rates did not answer. Last observations: {dates}.")
     return {"data": traces, "layout": lay, **notes, "sources": C.uniq_sources([BIS_SOURCE] + C.policy_sources(meta, shown)), "controls": {"freq": "monthly", "ranges": C.MONTHLY_RANGES, "range": kw.get("range")}}

@@ -312,4 +312,16 @@ ma = C._ev_parts(dict(currency="USD", book_value=7.56, return_on_equity=2.314), 
 check(ma["roe"] == 2.314 and "buybacks" in ma["note"], "small positive equity still earns a return")
 check(C._syms("BRK.B,BF.B,BRK-B,SAP.DE") == ["BRK-B", "BF-B", "SAP.DE"], "one listing per US class")
 
+
+with patch.object(C, "_download", return_value=b"<html>maintenance</html>"):
+    try:
+        C._bis_rates("M", "2026-01")
+        check(False, "invalid BIS response must be an upstream failure")
+    except C.CompositeError as exc:
+        check(C.kind_of(exc) == "upstream" and "BIS" in str(exc), "BIS unavailable, not no observations")
+with patch.object(C, "_bis_policy", return_value={"GB": [("2026-09", 4)]}), \
+        patch.object(C, "_bis_policy_daily", side_effect=C.CompositeError("BIS daily down", kind="upstream")):
+    view = C.policy_rate_history(central_bank="GB")
+    check("BIS" in str(view.get("notes")) and "2026-09" in str(view["notes"]), "saved month, no new rate date")
+
 done("number_rules")
