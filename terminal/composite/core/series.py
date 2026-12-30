@@ -54,6 +54,14 @@ class UnitCloses(list):
     """Closes reconciled to one explicitly reported quote unit."""
 
 
+def verified_unit(declared, evidence):
+    """An explicit source unit takes precedence. Infer an omitted unit only from consistent evidence."""
+    if declared:
+        return declared
+    units = {u for u in evidence if u}
+    return units.pop() if len(units) == 1 else None
+
+
 def unit_factor(source, target):
     a, x = C.MINOR_UNITS.get(source, (source, 1))
     b, y = C.MINOR_UNITS.get(target, (target, 1))

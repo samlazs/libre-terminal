@@ -667,6 +667,19 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
     end, r_act = next(((p, v) for p, v in quarters if v is not None and (p[:7] == info["period"] if info.get("period") else lo <= p <= d)), (None, None))
     if end:
         actual_ccy = next((r.get("currency") for r in raw["inc"] if str(r.get("period_ending"))[:10] == end), None)
+        if not actual_ccy and ccy:
+            from .financials import yahoo_currencies
+            from ..core.series import verified_unit
+            # OpenBB drops currencyCode. Match the same dated Yahoo statement,
+            # never the ticker's trading currency or an undated latest currency.
+            try:
+                actual_ccy = verified_unit(None, [yahoo_currencies(sym).get(end)])
+            except C.CompositeError:
+                pass
+            if not actual_ccy:
+                chart = C._yahoo_quarter_chart(sym) or {}
+                actual_ccy = verified_unit(None, [chart.get("currency") for _, v, _ in chart.get("quarters", [])
+                                                  if v is not None and v == r_act])
         if store.get(d) and store[d]["end_date"] != end:
             C.note_blank("Revenue surprise left blank: estimate and statement fiscal quarters differ")
             r_c = C._cons(None)

@@ -237,4 +237,24 @@ for package in ("openbb_imf", "openbb_fred", "openbb_federal_reserve"):
     check(backend.cache_revisions()[package], "a new cache namespace for " + package)
 check(backend.cache_revisions() == backend.cache_revisions(), "stable fetch revisions")
 
+
+# AAPL's quarterly income route omits currency. The dated Yahoo series names it.
+from composite.equity import filings, financials as F
+with patch.object(C, "_est_raw", return_value=dict(raw, inc=[dict(period_ending="2024-07-28", operating_revenue=114477e6)])), \
+        patch.object(C, "_report_info", return_value={"period": "2024-07"}), \
+        patch.object(C, "_earnings_release", return_value=None), patch.object(C, "history", return_value={}), \
+        patch.object(F, "yahoo_currencies", return_value={"2024-07-28": "USD"}):
+    check(_earn_model("AAPL", today=day, need_implied=False)["latest"]["rev"]["actual"] == 114477e6, "dated statement currency")
+
+# NVDA's first three quarters were repeated in the following year's filings.
+fiscal = [dict(symbol="NVDA", unit="USD", period_beginning=a, period_ending=b, value=v*1e9,
+               span=span, reported_date=filed) for a, b, v, span, filed in [
+    ("2025-01-27", "2026-01-25", 215.938, "annual", "2026-02-25"),
+    ("2025-01-27", "2025-04-27", 44.062, "quarter", "2026-05-20"),
+    ("2025-04-28", "2025-07-27", 46.743, "quarter", "2026-08-26"),
+    ("2025-07-28", "2025-10-26", 57.007, "quarter", "2026-12-09")]]
+with patch.object(C, "api", return_value=fiscal + [dict(fiscal[-1], value=57.006e9, reported_date="2025-11-19")]):
+    check(filings._fetch_sec_fact_series(["NVDA"], ["Revenues"], False)["NVDA"]["quarter"][-1] ==
+          ["2026-01-25", 68.127e9], "comparatives still cover Q1-Q3")
+
 done("number_rules")
