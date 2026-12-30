@@ -387,7 +387,7 @@ X_UNITS = {
 
 # A number an /x/* answer carries and no table column shows, where the unit list of composite.core.contract is too coarse to name it.
 OFF_TABLE_UNITS = {"mbs_pricer": {"price": "per100"}, "snapshot": {k: "in target_currency" for k in ("target_mean", "target_low", "target_high")},
-                   "valuation_bands": {"multiple": "x", "close": "row"}}
+                   "valuation_bands": {"multiple": "x", "close": "ccy"}}
 _SCALES = {"bn": "billions", "mn": "millions", "k": "thousands"}
 
 
