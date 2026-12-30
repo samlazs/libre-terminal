@@ -1433,7 +1433,7 @@
     function nothingCame() { var e = new Error("no data"); e.cameEmpty = true; return e; }
     function classified(e, msg) {
       var cctx = {
-        userMessage: !!(e && e.userMessage), source: srcName(), provider: provName(),
+        userMessage: !!(e && e.userMessage), source: T.sourceLabel(asked(e)) || srcName(), provider: provName(),
         hasFreeOnTab: ctx.hasFreeOnTab ? ctx.hasFreeOnTab(item) : false,
         symbol: def.params.some(function (p) { return p.paramName === "symbol"; }) ? String(eff().symbol || "").toUpperCase().split(",")[0] : null,
         param: function (n) { var np = def.params.filter(function (x) { return x.paramName === n; })[0]; return np ? (np.label || pretty(n)) : pretty(n); }
@@ -1462,9 +1462,16 @@
     function clockTime(at) { return T.mtlParts(new Date(at)).slice(11, 16); }
     // ---------- a source that is down, said once for all its cards (sourceFault in app.js) ----------
     /** The one source that did not answer, "" when it was something else or cannot be told. */
+    /** Whom a failed request asked: the source its own words begin with, else those named for it. Not the sources of the answer on screen:
+     * that one can come from a substitute. */
+    function asked(e) {
+      var who = /^(.{2,40}?) (?:did not answer|answered with|is not answering|refused|is limiting)/.exec(String(e && e.message || "")), known = ((T.S || {}).widgets || {}).x || {};
+      if (who && Object.keys(known).some(function (k) { return [].concat(known[k].source || []).indexOf(who[1]) >= 0; })) return [{ name: who[1] }];
+      return e && Array.isArray(e.sources) && e.sources.length ? e.sources : cardFrame.sources();
+    }
     function faultSource(e, c) {
       if (!/^(upstream|ratelimit|message)$/.test(c.cls) || e && (e.errorKind === "unavailable" || e.waitsFor)) return "";
-      var names = Array.from(new Set(cardFrame.sources().map(function (s) { return s.name; }))).filter(Boolean), msg = String(e && e.message || "");
+      var names = Array.from(new Set(asked(e).map(function (s) { return s.name; }))).filter(Boolean), msg = String(e && e.message || "");
       if (names.length > 1) names = names.filter(function (n) { return msg.indexOf(n) >= 0; });
       return names.length === 1 ? names[0] : "";
     }
@@ -1880,7 +1887,7 @@
           else if (c.cls === "slow") message("load", c.text || "This dataset is still building in the background.", T.slowRetryMessage(delayS));
           else message("info", c.text, "This card asks again by itself in " + delayS + " s (or press ↻ now).", c.cls);
           askAgain(delayS, my, false);
-          tellFault(e, c, my, function (said) { reword(said ? "No answer yet." : c.text); });
+          tellFault(e, c, my, function (said) { reword(said ? "The line above the cards says why." : c.text); });
           return;
         }
         if (c.cls === "key" || c.cls === "paid") item._keyBlocked = true;
@@ -1888,7 +1895,7 @@
         if (c.cls === "bug") reportBug(c);
         var sh = (c.cls === "covered" || c.cls === "upstream" || c.cls === "paid" || c.cls === "key") ? sibsHint(c.cls === "paid" || c.cls === "key") : null;
         message(c.kind, c.text, sh ? (c.hint || "") + " " + sh : c.hint, c.cls);
-        tellFault(e, c, my, function (said) { reword(said ? "No answer yet. The line above the cards says why." : c.text, said ? sh || "" : sh ? (c.hint || "") + " " + sh : c.hint); });
+        tellFault(e, c, my, function (said) { reword(said ? "The line above the cards says why." : c.text, said ? sh || "" : sh ? (c.hint || "") + " " + sh : c.hint); });
         if (def.reader === "transcript") {
           body.firstChild.appendChild(T.transcriptLinks(eff().symbol));
           // the picker went with the answer: a remembered pick that cannot be read must not hold the card

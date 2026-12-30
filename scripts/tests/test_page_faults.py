@@ -48,6 +48,16 @@ CASES = r"""
     assert(/using your saved work/.test(banner(t)), "the message about saving is still there: " + banner(t));
     delete t.answer["/api/state"]; await save(t);
   });
+  await scenario("the source that did not answer is named, not the substitute whose figures are on screen", async () => {
+    const t = await scripted(); usual(t); t.answer["/x/one"] = () => people(20, {sources: [{name: "Substitute"}]}); t.go(); await drawn(t, "s1"); await drawn(t, "s2");
+    t.answer["/x/one"] = down; t.ticks[0](); await until(() => /failed/.test(t.card("s1").foot()), "the refresh failed");
+    assert(/Test source/.test(t.card("s1").foot()) && !/Substitute is/.test(t.card("s1").foot()), "alone, on the card: " + t.card("s1").foot());
+    t.answer["/x/two"] = () => refusal(502, "upstream", "Test answered with HTTP 500"); t.card("s2").reload();      // another source that this card needs too
+    await until(() => /failed/.test(t.card("s2").foot()), "the second failed");
+    assert(/Test is not/.test(t.card("s2").foot()) && !/Test source/.test(t.card("s2").foot()) && !banner(t), "two sources, no line above: " + t.card("s2").foot() + banner(t));
+    t.answer["/x/two"] = down; t.card("s2").reload(); await until(() => /Test source is not answering: 2 cards/.test(banner(t)), "one source, one line: " + banner(t));
+    assert(!/Upstream|instrument/i.test(t.doc.body.textContent), "in plain words");
+  });
   await scenario("one card that fails says it itself", async () => {
     const t = await scripted(); usual(t); t.answer["/x/one"] = down; t.go(); await until(() => /Test source is not answering/.test(t.card("s1").body()), "on the card: " + t.card("s1").body());
     await wait(700); assert(!banner(t), "and nowhere else: " + banner(t));

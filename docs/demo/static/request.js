@@ -186,7 +186,7 @@ window.T = window.T || {};
 
   // A successful empty result has no known cause. Only label classified failures.
   T.emptyReason = function (box, reason) {
-    var state = { key: "Missing optional API key", upstream: "Upstream failure", covered: "Out-of-coverage instrument" }[reason];
+    var state = { key: "API key missing", upstream: "No answer right now", covered: "Not covered" }[reason];
     if (!state) return;
     box.dataset.empty = reason;
     var heading = document.createElement("b");

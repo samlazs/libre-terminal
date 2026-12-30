@@ -163,7 +163,7 @@ test_offerings 87 87 87
 test_ofr_fsi 57 57 57
 test_optionsx 48 48 48
 test_p4 23 23 23
-test_page_faults 7 7 7 browser
+test_page_faults 8 8 8 browser
 test_page_place 7 7 7 browser
 test_page_return 8 8 8 browser
 test_page_stays 5 5 5 browser
