@@ -292,6 +292,7 @@ class _RelayConn(threading.Thread):
         for kind, key, original in pending:
             if kind == "REQ":
                 if ok and key in self.subs:
+                    self.pool._deliver(self, ["_ASKED_AGAIN", key], 0)      # what was said before the login counts no more
                     self._send(ws, ["REQ", key, *self.subs[key]])
                 else:
                     self.pool._deliver(self, ["CLOSED", key, original], 0)

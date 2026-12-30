@@ -644,6 +644,11 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
                 if epoch is not None and epoch != self._epoch:
                     return
                 self._reset_subs(relay_url, sub_ids, msg[2] if len(msg) > 2 and isinstance(msg[2], dict) else {}, gaps)
+        elif typ == "_ASKED_AGAIN":
+            gaps = self.store.gaps(relay_url, [msg[1]])
+            with self._sub_lock:
+                if epoch is None or epoch == self._epoch:
+                    self._restart_sub(relay_url, msg[1], gaps)
         elif typ == "EVENT":
             if len(msg) >= 3 and isinstance(msg[1], str):
                 self._ingest(relay_url, msg[1], msg[2], size)
@@ -1386,7 +1391,7 @@ class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, B
                     got = self._other_was_first(*what)
                     if got is not None:
                         return got
-            self._remember(ev["id"], ev["created_at"])
+            self._remember(ev["id"], None)          # only the outer one is sent, so only that moves a relay's place
             self._remember(outer["id"], outer["created_at"], outer["sig"])
             self._notify()
             acks = self._hand_out("room", rk.room_id, [outer]) if online else {}

@@ -1,5 +1,5 @@
-"""Writes terminal/chat/confusables.txt from Unicode's own data: letters and digits that look like others, and characters
-that show nothing. Libre Chat uses it to notice that two names read the same (terminal/chat/people.py).
+"""Writes terminal/chat/confusables.txt from Unicode's own data: letters, digits and signs that look like letters or digits, letters
+that look like a sign, and characters that show nothing. Libre Chat uses it to notice that two names read the same (terminal/chat/people.py).
 
   python scripts/build_confusables.py             fetches the files of VERSION from unicode.org
   python scripts/build_confusables.py FOLDER      reads confusables.txt, DerivedCoreProperties.txt and license.txt there
@@ -25,6 +25,7 @@ MAX_BYTES = 60_000
 BLANKS = (0x2800, 0x13441, 0x13442, 0x1D159)        # drawn as an empty space, but not among the default ignorables
 _PLAIN = re.compile(r"LATIN (?:SMALL LETTER|CAPITAL LETTER|LETTER SMALL CAPITAL)(?: DOTLESS| SCRIPT)? ([A-Z])(?: WITH .+)?")
 _ALPHA = {"ɑ": "a", "ʟ": "l"}
+_SIGNS = {"\u2758": "l", "\u25cb": "o"}               # the light bar and the white circle: not in Unicode's list as letters
 
 
 def load(folder: str | None) -> dict[str, str]:
@@ -73,11 +74,16 @@ def looks(data: str) -> dict[str, list[int]]:
         if " " not in source:
             proto[chr(int(source, 16))] = "".join(chr(int(c, 16)) for c in target.split())
     out = defaultdict(list)
-    letters = set(proto) | {chr(c) for c in range(0x80, 0x3000) if _PLAIN.fullmatch(unicodedata.name(chr(c), ""))}
+    letters = set(proto) | set(_SIGNS) | {chr(c) for c in range(0x80, 0x3000) if _PLAIN.fullmatch(unicodedata.name(chr(c), ""))}
     for ch in sorted(letters):
-        if ch.isascii() or unicodedata.category(ch)[0] not in "LN":
+        if ch.isascii() or unicodedata.category(ch)[0] not in "LNSP":
             continue
-        to = "".join(c for c in plain(ch, proto) if c.isalnum())
+        drawn = _SIGNS.get(ch) or plain(ch, proto)
+        to = "".join(c for c in drawn if c.isalnum())
+        if unicodedata.category(ch)[0] in "SP":         # a sign counts only where it draws a plain letter or digit
+            to = drawn if to == drawn and to.isascii() else ""
+        elif not to and drawn.isascii():                # a letter that draws a sign, like the apostrophe U+02BC
+            to = drawn
         if to and to != ch and (bare(ch) == ch or plain(bare(ch), proto) != to):    # else NFKD gets there by itself
             out[to].append(ord(ch))
     return out
@@ -105,11 +111,12 @@ def ranges(points) -> str:
 def main() -> int:
     data = load(sys.argv[1] if len(sys.argv) > 1 else None)
     head = [f"Cut from Unicode {VERSION} (confusables.txt of UTS #39, DerivedCoreProperties.txt) by scripts/build_confusables.py: changed,",
-            "letters and digits only. Each line: what it looks like, then the characters (hexadecimal, ranges); \"-\": shows nothing.", "",
+            "what draws a letter or digit, and letters that draw a sign. Each line: what it looks like, then the characters (hexadecimal, ranges);",
+            "\"-\": shows nothing.", "",
             *data["license.txt"].replace("\u00a9", "(c)").replace("\u00ae", "(R)").strip().splitlines()]
     lines = [("# " + h).rstrip() for h in head] + ["- " + ranges(nothing_shown(data["DerivedCoreProperties.txt"]))]
     for to, points in sorted(looks(data["confusables.txt"]).items()):
-        lines.append((to if to.isascii() else "+".join(f"{ord(c):X}" for c in to).join("<>")) + " " + ranges(points))
+        lines.append((to if to.isascii() and to.isalnum() else "+".join(f"{ord(c):X}" for c in to).join("<>")) + " " + ranges(points))
     text = "\n".join(lines) + "\n"
     if not text.isascii() or len(text) > MAX_BYTES:
         print(f"not written: {len(text)} bytes, ASCII {text.isascii()}")

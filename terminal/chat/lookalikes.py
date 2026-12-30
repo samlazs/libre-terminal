@@ -1,10 +1,12 @@
 """What a name looks like, by Unicode's own data (confusables.txt, written by scripts/build_confusables.py).
 
-A name is read twice, once with its capitals as they are drawn and once in small letters, because a letter may look like one
-thing as a capital and like another as a small one (Greek capital NU is an N, the small one a v). Two names read the same when one of
-the two readings is the same (alike). A reading undoes: characters that show nothing, compatibility forms, accents, other
-alphabets, spaces, signs, and the usual swaps (1, l, I; 0, O; 5, S; rn, m; vv, w). Letters without a double elsewhere stay
-what they are, vowel signs included, so different names of one alphabet stay different.
+A name is read in three ways: with each letter as it is drawn, all in small letters, and with its capitals as they are drawn and
+the rest as small letters are read, because a letter may look like one thing as a capital and like another as a small one (Greek
+capital NU is an N, the small one a v), and the old long s looks like an f and is an s. Each is done twice: a sign that draws a
+letter (the multiplication sign, an x) is that letter, or only a sign. Two names read the same when one of these readings is the
+same (alike). A reading undoes: characters that show nothing, compatibility forms, accents, other alphabets, spaces, signs, and
+the usual swaps (1, l, I; 0, O; 5, S; rn, m; vv, w). Letters without a double elsewhere stay what they are, vowel signs
+included, so different names of one alphabet stay different.
 """
 
 import functools
@@ -55,11 +57,19 @@ def _reading(name: str) -> str:
     return key.replace("rn", "m").replace("vv", "w") or "".join(text.split())       # signs only: compared as they are
 
 
+def _without_signs(name: str) -> str:
+    """name without the signs that would be read as letters."""
+    return "".join(ch for ch in name if ch.isascii() or ch not in _tables()[1] or unicodedata.category(ch)[0] not in "SP")
+
+
 @functools.lru_cache(maxsize=8192)
-def readings(name: str) -> tuple[str, str]:
-    """(as drawn, in small letters); two empty texts for no name."""
-    return _reading(name), _reading(name.casefold())
+def readings(name: str) -> tuple[str, ...]:
+    """(as drawn, in small letters, capitals as drawn and the rest in small letters), then the same without signs that draw
+    letters; empty texts for no name."""
+    ways = (name, name.casefold(), "".join(ch if ch.isupper() else ch.casefold() for ch in name))
+    return tuple(_reading(w) for w in ways) + tuple(_reading(_without_signs(w)) for w in ways)
 
 
 def alike(a: str, b: str) -> bool:
-    return any(x == y != "" for x, y in zip(readings(a), readings(b), strict=True))
+    one, two = readings(a), readings(b)
+    return any(({one[i], one[i + 3]} & {two[i], two[i + 3]}) - {""} for i in range(3))

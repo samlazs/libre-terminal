@@ -107,6 +107,11 @@ def test_unicode_twins():
     for plain, twins in TWINS.items():
         for ch in twins:
             check(people.alike(f"Xa{ch}er", f"Xa{plain}er"), f"U+{ord(ch):04X} reads like {plain}")
+    for a, b in (("Alice", "A\u2223ice"), ("Alice", "A\u2758ice"), ("Max", "Ma\u00d7"), ("Eve", "E\u2228e"), ("Umar", "\u222amar"), ("Oslo", "\u25cbslo"),
+                 ("O'Brien", "O\u02bcBrien"), ("O'Brien", "O\u02b9Brien"), ("Nosa", "\u039do\u017fa"), ("Anna", "Anna \u25cb"), ("Anna", "\u00d7 Anna \u00d7")):
+        check(people.alike(a, b) and people.alike(b, a), f"{a!r} reads like {b!r}: signs that draw letters, and signs beside a name")
+    for a, b in (("Alice", "Bob \u00d7"), ("\u00d7", "\u25cb"), ("\u30b5\u30fc", "\u30b5"), ("\u4f50\u3005\u6728", "\u4f50\u6728")):
+        check(not people.alike(a, b), f"{a!r} does not read like {b!r}")
     for a, b in (("Bob", "B\u0585b"), ("Paypal", "\u0420\u0430ypa\u04cf"), ("ΑΝΝΑ", "αννα"), ("Anna", "ΑΝΝΑ"), ("\u2764\ufe0f", "\u2764")):
         check(people.alike(a, b) and people.alike(b, a), f"{a!r} reads like {b!r}")
 
@@ -129,7 +134,7 @@ def test_twins_are_asked_about():
     svc = service()
     svc.set_contact(PK_A, "Alice")
     svc.set_contact(PK_B, "Bob")
-    for i, name in enumerate(("Alice\u3164", "Alice\u2060", "B\u0585b", "\u13aalice", "A\u04cf\u0456ce", "\u13f4ob"), 1):
+    for i, name in enumerate(("Alice\u3164", "Alice\u2060", "B\u0585b", "\u13aalice", "A\u04cf\u0456ce", "\u13f4ob", "A\u2223ice", "Al\u2758ce"), 1):
         svc._learn_name(PK_X, [["name", name]], i)
         shown = svc.store.get_profiles([PK_X])[PK_X]["name"]
         try:

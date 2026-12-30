@@ -76,7 +76,7 @@ class DoorMixin:
         if at > min(asked.get("until", at), int(time.time()) + constants.MAX_FUTURE_SKEW_SEC):
             return self._not_admitted(st, "newer")
         if at < asked.get("since", at):
-            return self._not_admitted(st, "older")
+            return self._not_admitted(st, "older", dropped=not (st and st.get("step")))     # some pages ask for one, as a proof
         if st is not None:
             with self._sub_lock:
                 if not st["eose"] and not st["cut"]:
