@@ -239,7 +239,7 @@ check(M._own_server_check(ui.port)["ok"], "the check itself: a real server is st
 
 class Busy(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
-        pass
+        pass  # lt-allow: a quiet test server
 
     def do_GET(self):
         self.send_response(503)

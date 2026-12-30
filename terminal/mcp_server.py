@@ -65,7 +65,7 @@ def claim_stdio() -> tuple:
         try:
             sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
         except (AttributeError, ValueError, OSError):
-            pass
+            pass  # lt-allow: a stderr that cannot change its encoding is used as it is
         sys.stdout = sys.stderr
         _WIRE = (os.fdopen(fd_in, "rb"), os.fdopen(fd_out, "wb"))
     return _WIRE
@@ -1298,7 +1298,7 @@ class Call:
         try:
             entry = (sock.fileno(), sock.family, sock.getsockname(), sock.getpeername())
         except OSError:
-            return
+            return  # lt-allow: closed already: nothing left to cancel
         with self._lock:
             self._socks.append(entry)
             late = self._stop.is_set()
@@ -1319,12 +1319,12 @@ class Call:
             try:
                 s = socket.socket(family, socket.SOCK_STREAM, 0, fileno=fd)
             except OSError:
-                continue
+                continue  # lt-allow: closed already: nothing left to cancel
             try:
                 if s.getsockname() == here and s.getpeername() == there:
                     s.shutdown(socket.SHUT_RDWR)
             except OSError:
-                pass
+                pass  # lt-allow: closed already: nothing left to cancel
             finally:
                 s.detach()                      # the descriptor stays with its owner
 
@@ -1654,7 +1654,7 @@ class _Server:
                 try:
                     ans = handle_request(m, session=self.session)
                 except Cancelled:
-                    continue
+                    continue  # lt-allow: the protocol wants no answer to a cancelled call
                 finally:
                     _CALL.reset(token)
                     mcp_filter.ROOM.reset(room)

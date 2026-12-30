@@ -117,7 +117,7 @@ headers = []
 
 class V5(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
-        pass
+        pass  # lt-allow: a quiet test server
 
     def do_GET(self):
         headers.append(dict(self.headers.items()))

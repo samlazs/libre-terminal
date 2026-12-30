@@ -290,7 +290,96 @@ conn.close(), listener.close()
 [p.shutdown(wait=False) for p in (ex, many)]
 del H.PROVIDERS["one_at_a_time"], H.PROVIDERS["eight"]
 
-# ================================================================ 5. limits that all callers share in the data service
+# ================================================================ 5. the same watch as the page's places, over real sockets
+import server  # noqa: E402
+
+server.log = lambda _msg: None
+httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+httpd.daemon_threads = True
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+here, go, ran, over = f"127.0.0.1:{httpd.server_address[1]}", threading.Event(), [], []
+
+
+def working(symbols="", **_):
+    """Busy with something no hang-up can break off, then with the next fetch."""
+    ran.append(symbols)
+    go.wait(20)
+    try:
+        return {"results": C.cached(("next", symbols), 600, lambda: [{"date": "2026-01-02", "v": 1}])}
+    except BaseException as e:
+        over.append((symbols, type(e)))
+        raise
+
+
+def question(symbol):
+    s = socket.create_connection(("127.0.0.1", httpd.server_address[1]))
+    s.sendall(f"GET /x/board?symbols={symbol} HTTP/1.1\r\nHost: {here}\r\nX-LT-Caller: outside\r\n\r\n".encode())
+    return s
+
+
+def outside_places():
+    return server.service_status()["outside_slots"]
+
+
+kept, C.ROUTES["board"] = C.ROUTES["board"], working
+try:
+    first = [question(f"A{i}") for i in range(4)]
+    check(until(lambda: len(ran) == 4, 5), "four questions at work")
+    waiting = question("NEVER")
+    time.sleep(0.3)
+    waiting.close()
+    [s.close() for s in first]
+    t = time.monotonic()
+    check(until(lambda: outside_places() == {"max": 4, "free": 4, "left": 4}, 3) and time.monotonic() - t < 1.5, f"their apps leave: the places are free at once, before the work is over ({outside_places()})")
+    check("NEVER" not in ran, "a question left while it waited for a place never starts")
+    second = [question(f"B{i}") for i in range(4)]
+    check(until(lambda: len(ran) == 8, 5), "the next four have them")
+    [s.close() for s in second]
+    time.sleep(0.8)
+    check(outside_places() == {"max": 4, "free": 0, "left": 4}, f"more than four do not pile up: the others keep their places until there is room ({outside_places()})")
+    check(server.service_status()["x_slots"] == {"max": 24, "free": 24, "left": 0}, "none of it touches the page's places")
+    go.set()
+    check(until(lambda: outside_places() == {"max": 4, "free": 4, "left": 0}, 5), "at the end everything is given back")
+    check(len(over) == 8 and {e for _, e in over} == {C.CallerGone}, f"and none of them starts another fetch ({over})")
+    with outside():
+        check(not [s for s in ran if ("next", s) in C._neg or C.lane(("next", s)) in C._neg], "nor is that remembered as a failure")
+finally:
+    go.set()
+    C.ROUTES["board"] = kept
+    httpd.shutdown()
+
+# ---- pages of filings (composite/equity/filing_pages.py): the page server keeps them for everybody
+from composite.equity import filing_pages as P  # noqa: E402
+
+gate.clear(), inside.clear()
+ex = concurrent.futures.ThreadPoolExecutor(8)
+theirs = ex.submit(as_outside(lambda: P.once("page", held_up)))
+inside.wait(5)
+more = [ex.submit(as_outside(lambda i=i: P.once(f"other{i}", held_up))) for i in range(4)]
+time.sleep(0.2)
+t = time.monotonic()
+check(P.once("page", lambda: "mine") == "mine" and time.monotonic() - t < 0.5 and P._slots._value == 3, f"a card waits for no page of theirs, and they take one place ({P._slots._value})")
+gate.set()
+check(theirs.result(5) == "theirs" and [m.result(5) for m in more] == ["theirs"] * 4, "they get theirs")
+check(P.once("other0", lambda: "again") == "theirs", "and a whole page serves everyone")
+with outside():
+    check(P.once("page", lambda: "again") == "mine", "both ways")
+
+
+def in_vain():
+    time.sleep(0.03)
+    raise C.CompositeError("no turn", kind="timeout")
+
+
+P.WAITED_S, waited = 0.02, P.WAITED_S
+for i in range(4):
+    with outside(), contextlib.suppress(C.CompositeError):
+        P.once(f"vain{i}", in_vain)
+P.WAITED_S = waited
+check(P.once("vain0", lambda: "here") == "here", "what they waited for in vain does not make the SEC silent for the page")
+ex.shutdown(wait=False)
+
+# ================================================================ 6. limits that all callers share in the data service
 import asyncio  # noqa: E402
 
 import run_backend as rb  # noqa: E402

@@ -58,14 +58,14 @@ class Client:
                         self.got.append({"not_json": line})
                     self._cv.notify_all()
         except (OSError, ValueError):
-            pass
+            pass  # lt-allow: the app was closed: there is nothing more to read
 
     def _read_err(self):
         try:
             for line in self.p.stderr:
                 self.err.append(line)
         except (OSError, ValueError):
-            pass
+            pass  # lt-allow: the app was closed: there is nothing more to read
 
     def write(self, data: bytes):
         self.p.stdin.write(data)
@@ -113,7 +113,7 @@ class Client:
         try:
             self.p.stdin.close()
         except OSError:
-            pass
+            pass  # lt-allow: the server ended first, and its exit code is what counts
         try:
             code = self.p.wait(timeout)
         except subprocess.TimeoutExpired:
@@ -139,7 +139,7 @@ class Terminal:
 
         class H(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
-                pass
+                pass  # lt-allow: a quiet test server
 
             def do_GET(self):
                 u = urllib.parse.urlsplit(self.path)

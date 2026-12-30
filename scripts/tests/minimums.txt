@@ -126,9 +126,10 @@ test_market_scatter 50 50 50
 test_mcp_cli 148 148 148
 test_mcp_cli_life 33 33 33
 test_mcp_cli_outside 305 305 305
-test_mcp_cli_places 62 62 62
+test_mcp_cli_places 76 76 76
 test_mcp_cli_protocol 66 66 66
 test_mcp_cli_safe 164 164 164
+test_mcp_cli_sec 22 22 22
 test_mcp_cli_truth 72 72 72
 test_mcp_cli_units 290 290 290
 test_mct 82 82 82
@@ -176,7 +177,7 @@ test_sec_events 137 137 137
 test_sec_growth 16 16 16
 test_sec_pace 23 23 23
 test_sec_quarters 20 20 20
-test_sec_statements_once 14 14 14
+test_sec_statements_once 15 15 15
 test_segments 87 87 87
 test_series_search 5 5 5
 test_shipping 25 25 25
