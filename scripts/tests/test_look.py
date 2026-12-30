@@ -1,0 +1,99 @@
+"""The two looks (tokens.css, glass.css, glass.js): readable ink on every surface, chart colours that stay apart for
+colour-blind readers, every Python chart colour known to the page, and no rule that acts while no look is on."""
+
+import ast
+import itertools
+import re
+
+from _common import ROOT, check, done
+
+STATIC = ROOT / "terminal" / "static"
+tokens = (STATIC / "tokens.css").read_text(encoding="utf-8")
+sheet = (STATIC / "glass.css").read_text(encoding="utf-8")
+script = (STATIC / "glass.js").read_text(encoding="utf-8")
+
+
+def named(selector: str) -> dict:
+    body = tokens.split(selector + " {", 1)[1].split("\n}", 1)[0]
+    return dict(re.findall(r"--([\w-]+):\s*([^;]+);", body))
+
+
+def linear(colour: str) -> list:
+    channels = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+
+
+def contrast(a: str, b: str) -> float:
+    light, dark = sorted((sum(c * k for c, k in zip(linear(x), (0.2126, 0.7152, 0.0722))) for x in (a, b)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+check(abs(contrast("#ffffff", "#000000") - 21) < 1e-9 and abs(contrast("#777777", "#ffffff") - 4.478) < 1e-3, "contrast formula: two published values")
+
+both = named(":root[data-style]")
+for look in ("pro", "glass"):
+    ink = {**both, **named(f':root[data-style="{look}"]')}
+    for ground in ("page", "surface-1", "head", "surface-2", "stick", "stick-head"):
+        for text in ("text", "text-2", "muted", "empty", "accent", "up", "down", "down-hi", "warn"):
+            got = contrast(ink[text], ink[ground])
+            check(got >= 4.5, f"{look}: --{text} on --{ground} reads at 4.5 or better ({got:.2f})")
+    check(contrast(ink["accent-ink"], ink["accent"]) >= 4.5, f"{look}: ink on the accent colour")
+    apart = contrast(ink["link"], ink["text"])
+    check(apart >= 1.9, f"{look}: a name that opens something is told from plain text without hovering ({apart:.2f})")
+    check(min(contrast(ink["link"], ink[g]) for g in ("page", "surface-1", "stick", "stick-head")) >= 4.5, f"{look}: that name reads at 4.5 or better")
+    for ground in ("plot-ground", "head"):
+        low = min(contrast(both[f"chart-{i}"], ink[ground]) for i in range(1, 9))
+        check(low >= 3, f"{look}: chart colours against --{ground} at 3 or better ({low:.2f})")
+
+# ---- colour-blind distance: Machado et al. 2009 at full strength, then distance in OKLab x 100
+VISION = {
+    "full": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    "no red": ((0.152286, 1.052583, -0.204868), (0.114503, 0.786281, 0.099216), (-0.003882, -0.048116, 1.051998)),
+    "no green": ((0.367322, 0.860646, -0.227968), (0.280085, 0.672501, 0.047413), (-0.011820, 0.042940, 0.968881)),
+    "no blue": ((1.255528, -0.076749, -0.178779), (-0.078411, 0.930809, 0.147602), (0.004733, 0.691367, 0.303900)),
+}
+
+
+def oklab(colour: str, matrix) -> tuple:
+    seen = [min(1, max(0, sum(k * c for k, c in zip(row, linear(colour))))) for row in matrix]
+    cone = [sum(k * c for k, c in zip(row, seen)) ** (1 / 3) for row in (
+        (0.4122214708, 0.5363325363, 0.0514459929), (0.2119034982, 0.6806995451, 0.1073969566), (0.0883024619, 0.2817188376, 0.6299787005))]
+    return tuple(sum(k * c for k, c in zip(row, cone)) for row in (
+        (0.2104542553, 0.7936177850, -0.0040720468), (1.9779984951, -2.4285922050, 0.4505937099), (0.0259040371, 0.7827717662, -0.8086757660)))
+
+
+# most charts draw five lines or fewer: those stand further apart, and for full sight no two may look like shades of one colour
+for name, matrix in VISION.items():
+    seen = [oklab(both[f"chart-{i}"], matrix) for i in range(1, 9)]
+    for lines, need in ((5, 20 if name == "full" else 14), (8, 15 if name == "full" else 10)):
+        low = min(100 * sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 for a, b in itertools.combinations(seen[:lines], 2))
+        check(low >= need, f"first {lines} chart colours stay apart, {name}: nearest pair {low:.1f}, needed {need}")
+
+# ---- every colour of the Python charts has a role in glass.js, or it would keep today's colour in a new look
+figures = ast.parse((ROOT / "terminal" / "composite" / "core" / "figures.py").read_text(encoding="utf-8"))
+known = script.lower()
+found = []
+for node in figures.body:
+    if isinstance(node, ast.Assign) and (isinstance(node.targets[0], ast.Tuple) or getattr(node.targets[0], "id", "") in ("PALETTE", "INK")):
+        found += [c.value for c in ast.walk(node.value) if isinstance(c, ast.Constant) and str(c.value).startswith("#")]
+check(len(found) == 16, f"figures.py: 8 series, 6 ink and 2 direction colours read ({len(found)})")
+for colour in found:
+    check(f'"{colour}"' in known, f"glass.js knows {colour}")
+
+# ---- no look on = nothing applies
+FREE = ("#command-stack", ".style-switch", ":root:not([data-style]) .style-switch")
+rules = re.sub(r"/\*.*?\*/", "", tokens + sheet, flags=re.S)
+rules = re.sub(r"@media[^{]+\{", "", rules)
+for selectors in re.findall(r"([^{}]+)\{[^{}]*\}", rules):
+    depth, part, parts = 0, "", []
+    for ch in selectors.strip():
+        depth += (ch in "([") - (ch in ")]")
+        if ch == "," and not depth:
+            parts.append(part)
+            part = ""
+        else:
+            part += ch
+    for one in (p.strip() for p in parts + [part]):
+        check("[data-style" in one or one.startswith(FREE[:2]), f"only acts while a look is on: {one[:80]}")
+
+done("test_look")

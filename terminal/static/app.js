@@ -180,6 +180,7 @@
     S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
     T.migratePrivateState(S.state);
     S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
+    if (T.appearance) T.appearance.restore();
     sanitizeChartPrefs(S.state);
     S.editEpoch = (S.editEpoch || 0) + 1;
     var at = S.cur ? [S.cur.id, S.tabId] : null;
@@ -2686,6 +2687,7 @@
       items.push({ label: "Restart the data services", onClick: restartServices });
       items.push({ label: "Stop Libre Terminal…", onClick: stopTerminal });
     }
+    if (T.appearance) items = items.concat(T.appearance.menu());          // the look (glass.js)
     T.menu($("btn-more"), items);
   }
   // ---------- layout import ----------
@@ -2727,7 +2729,7 @@
   };
   T.portableLayouts = function () {
     var out = pickSections(S.state, LAYOUT_KEYS);
-    if (out.ui) out.ui = pickSections(out.ui, ["collapsed", "pngAttribution"]);
+    if (out.ui) out.ui = pickSections(out.ui, ["collapsed", "pngAttribution", "style"]);
     out.format = LAYOUT_FORMAT;
     out.dashboards = savedDashboards();
     // Do not carry runtime fields, legacy list pins, or private subtrees smuggled into preferences.
@@ -3837,6 +3839,7 @@
       var restored = sr.headers.get("X-State-Notice");
       if (restored) { try { notice(decodeURIComponent(restored)); } catch (e) { /* malformed header */ } }
       S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
+      if (T.appearance) T.appearance.restore();
       if (!gr.ok) notice((gen && gen.detail) || "The built-in dashboards could not be loaded.");
       S.generated = gen.dashboards || [];
       S.dashboardsShown = gr.ok && gr.headers.get("X-Dashboards") || "missing";
