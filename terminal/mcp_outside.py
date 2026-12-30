@@ -44,7 +44,7 @@ _PRIVATE_WORDS = frozenset({"watchlist", "watchlists", "holding", "holdings", "p
                             "note", "notes", "state", "layout", "layouts", "workspace", "workspaces", "key", "keys", "credential",
                             "credentials", "chat", "personal", "private", "account", "accounts", "journal"})
 # Views whose name has one of those words and whose data is public.
-PUBLIC_VIEWS = frozenset({"key_developments"})
+PUBLIC_VIEWS = frozenset({"key_developments", "tff_positions", "disagg_positions"})       # SEC 8-Ks; CFTC positioning
 _PRIVATE_PATH = re.compile(r"/(?:user|account|system|settings|credentials)s?(?:/|\Z)")
 
 
@@ -466,7 +466,7 @@ def _search_terms(query: str) -> list:
             if words:
                 out.append(re.compile(r"\b" + r"\W+".join(map(re.escape, words)) + r"\b", re.I))
         elif word not in ("OR", "AND", "NOT") and not word.startswith("-"):
-            stem = re.sub(r"(?<=\w{3})(?:ies|es|s|y)\Z", "", word.strip("*.,;:()"), flags=re.I)
+            stem = re.sub(r"(?<=\w{3})(?:ies|es|s|y)\Z", "", re.sub(r"\A\W+|\W+\Z", "", word), flags=re.I)
             if stem:
                 out.append(re.compile(r"\b" + re.escape(stem) + r"\w*", re.I))
     return out

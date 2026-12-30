@@ -1463,7 +1463,8 @@ def _finite(o):
 
 
 def _dump(obj) -> str:
-    """One line of strict JSON: NaN and infinities become null, a lone surrogate is escaped."""
+    """One line of strict JSON: NaN and infinities become null; a lone surrogate and the line separators beyond ASCII, which
+    some clients split lines at, are escaped."""
     kw = {"separators": (",", ":"), "default": str, "allow_nan": False}
     try:
         text = json.dumps(obj, ensure_ascii=False, **kw)
@@ -1474,7 +1475,7 @@ def _dump(obj) -> str:
         text.encode("utf-8")
     except UnicodeEncodeError:
         text = json.dumps(obj, ensure_ascii=True, **kw)
-    return text
+    return text.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029").replace("\x85", "\\u0085")
 
 
 # ------------------------------------------------------------------ stdio
