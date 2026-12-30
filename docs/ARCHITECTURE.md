@@ -36,6 +36,7 @@ scripts/probe.py             Stdlib live probe: status counts, p50/p95 latency, 
 scripts/tests/               Parallel offline test suite (run_all.py), headless browser suites, _fixtures.py fault seam, fake Nostr relay
 terminal/server.py           UI server, admission control, Host/Origin/CSP security, state persistence, lazy API mounts
 terminal/mcp_server.py       Local MCP stdio server and CLI query runner over audited /x/* views (+ turn-scoped workspace_* tools)
+terminal/mcp_outside.py      What other AI apps get over MCP: read-only tools, plain descriptions, private data refused
 terminal/version.py          Single VERSION constant shared by server, /api/config, project_check, updater
 terminal/expr.py             Safe AST arithmetic & financial formula evaluator
 terminal/dpapi.py            Windows DPAPI sealing (0600 fallback elsewhere)
@@ -133,4 +134,4 @@ python scripts/build_demo.py --static-only             # sync docs/demo/static a
 - **Dependencies:** `server.py`, `launcher.py`, `health_check.py`, `project_check.py`, `gate.py`, `probe.py`, and `mcp_server.py` stay stdlib-only. Overall, no dependencies beyond `.venv-v5` (`config/requirements-*.lock.txt` stay pinned; OpenBB is treated as a frozen catalogue) and no front-end build step.
 - **Composite imports:** `terminal/composite/` submodules import `composite as C` and look up cross-module helpers via `C.<name>` at runtime so offline tests can monkey-patch cleanly.
 - **Encoding & isolation:** UTF-8 without BOM; LF on `.py/.js/.css/.html/.json/.md/.sh/.toml/.in/.env/.txt/.yaml/.yml/.csv`, CRLF on `.cmd/.bat/.ps1` (`.gitattributes` + `launcher.py check`). Never write outside `local/` at runtime or commit `local/`.
-- **MCP & CLI:** `config/mcp.example.json` configures `libre-terminal` (`launcher.py mcp`, audited `/x/*` tools) and raw `openbb-mcp`; copy to `.mcp.json` (git-ignored). Direct Python uses `.venv-v5`'s `from openbb import obb`, or shell queries via `launcher.py query`.
+- **MCP & CLI:** `config/mcp.example.json` configures `libre-terminal` (`launcher.py mcp`, audited `/x/*` tools) and raw `openbb-mcp`; copy to `.mcp.json` (git-ignored). Direct Python uses `.venv-v5`'s `from openbb import obb`, or shell queries via `launcher.py query`. `launcher.py mcp --self-test` says whether the MCP server is installed and answers on this computer; it asks no data provider and cannot see whether another app is connected.

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import threading
+import urllib.parse
 from pathlib import Path
 
 from _common import ROOT, TMP_LOCAL, check, done
@@ -29,7 +30,7 @@ import local_paths  # noqa: E402
 import mcp_outside as O  # noqa: E402
 import mcp_server as M  # noqa: E402
 import server  # noqa: E402
-from ai import cards, workspaces  # noqa: E402
+from composite.equity import sec_events  # noqa: E402
 from ai import tools as ai_tools  # noqa: E402
 
 SRC = [{"name": "Fixture", "detail": "test", "url": "https://example.org/"}]
@@ -168,15 +169,29 @@ check(br["size"]["enterprise_value"] is None and why["size.enterprise_value"], "
 check(br["financials"]["currency"] == "EUR" and y0["revenue"] == 40.0e9 and y0["free_cash_flow"] == 7.0e9 and y0["filing_url"]
       and any("computed" in n for n in br["notes"]), "free cash flow of the same year, said to be computed")
 check(y1["period_end"] == "2025-03-31" and y1["operating_cash_flow"] is None and y1["free_cash_flow"] is None
-      and "financials.2025-03-31.free_cash_flow" in why, "a year without cash flow data stays blank, never another year's")
-check(br["estimates"]["rows"][0]["revenue"] is None and "estimates.Current quarter.revenue" in why and br["estimates"]["rows"][1]["eps"] == 0.06,
+      and any(k.startswith("financials.2025-03-31: ") and "free_cash_flow" in k for k in why), "a year without cash flow data stays blank, never another year's")
+check(br["estimates"]["rows"][0]["revenue"] is None and any(k.startswith("estimates.Current quarter: ") and "revenue" in k for k in why) and br["estimates"]["rows"][1]["eps"] == 0.06,
       "a 0 with no analyst behind it is not an estimate of zero")
 check(br["multiples"]["company"]["pe"] is None and br["multiples"]["peer_median"]["pe"] == 9.0
       and any(k.startswith("multiples.company: pe") for k in why), "the median is the median row; a missing multiple has a reason")
-nulls = [k for k in ("price", "change_1d") if br["quote"][k] is None] + [k for r in br["financials"]["rows"] for k in r if r[k] is None]
-check(len([k for k in why if k.startswith("financials.")]) == len(nulls) - sum(k == "fiscal_year" for k in nulls), f"every blank line has its reason ({why})")
+nulls = {(y["period_end"], k) for y in br["financials"]["rows"] for k in y if y[k] is None}
+told = {(k[11:21], x) for k in why if k.startswith("financials.") for x in k[23:].split(", ")}
+check(nulls and told == nulls, f"every blank line has its reason ({why})")
 check({x for s in br["sources"] for x in s["for"]} == {"quote", "size", "income", "cash", "estimates", "multiples"}, "sources name their blocks")
 check(br["units"] and len(json.dumps(br)) < 6000, f"units, and small enough ({len(json.dumps(br))})")
+
+
+def ltm(p):
+    line = "net_cash_from_operating_activities" if p["statement"] == "cash" else "total_revenue"
+    ends = [("2026-06-30", "LTM", 9.0e9), ("2026-06-30", "FY", 5.0e9), ("2025-06-30", "FY", 4.0e9), ("2024-06-30", "FY", 3.0e9), ("2023-06-30", "FY", 2.0e9)]
+    return {"results": [{"period_ending": e, "fiscal_period": f, line: v} for e, f, v in ends], "as_of": "2026-06-30", "currency": "USD", "sources": SRC}
+
+
+co.views["financials"] = ltm
+rows = rpc(co.port, "company_brief", {"symbol": "VOD.L"})[1]["financials"]["rows"]
+check([(y["period"], y["period_end"][:4], y["revenue"], y["operating_cash_flow"]) for y in rows]
+      == [("last twelve months", "2026", 9.0e9, 9.0e9), ("fiscal year", "2026", 5.0e9, 5.0e9), ("fiscal year", "2025", 4.0e9, 4.0e9),
+          ("fiscal year", "2024", 3.0e9, 3.0e9)], f"twelve months are never taken for a fiscal year ({rows})")
 
 
 def broken(p):
@@ -196,20 +211,35 @@ err, br = rpc(co.port, "company_brief", {"symbol": "VOD.L"})
 check(br["financials"]["rows"][0]["operating_cash_flow"] is None and any(b["item"] == "cash" for b in br["blank"]), "two currencies are never mixed in a row")
 
 # ---- sec_search
-U = "https://www.sec.gov/Archives/edgar/data/0000320193/{}/{}"
-HITS = [{"filing_date": "2025-10-31", "form": "10-K", "symbol": "AAPL", "description": "10-K", "url": U.format("000032019325000079", "a.htm")},
-        {"filing_date": "2026-11-03", "form": "10-K", "symbol": "AAPL", "description": "10-K", "url": U.format("000032019326000026", "b.htm")},
-        {"filing_date": "2026-11-04", "form": "10-K", "symbol": "ZZZ", "description": "10-K", "url": U.format("000032019326000099", "z.htm")},
-        {"filing_date": "2026-07-31", "form": "10-Q/A", "symbol": "AAPL", "description": "10-Q", "url": U.format("000032019326000020", "c.htm")},
-        {"filing_date": "2026-07-30", "form": "10-Q", "symbol": "AAPL", "description": "pdf", "url": U.format("000032019326000019", "c.pdf")},
-        {"filing_date": "2026-07-29", "form": "10-Q", "symbol": "AAPL", "description": "10-Q", "url": "https://evil.example/000032019326000018/c.htm"}]
+CIK = "0000320193"
+
+
+def hit(acc, form, filed, name, cik=CIK):
+    return {"_id": f"{acc}:{name}", "_source": {"adsh": acc, "form": form, "file_date": filed, "file_type": form, "ciks": [cik]}}
+
+
+HITS = [hit("0000320193-25-000079", "10-K", "2025-10-31", "a.htm"), hit("0000320193-26-000026", "10-K", "2026-11-03", "b.htm"),
+        hit("0000320193-26-000099", "10-K", "2026-11-04", "z.htm", "0000000009"), hit("0000320193-26-000020", "10-Q/A", "2026-07-31", "c.htm"),
+        hit("0000320193-26-000019", "10-Q", "2026-07-30", "c.pdf"), hit("0000320193-26-000018", "10-Q", "2026-07-29", "../../evil/c.htm")]
 DOC = "<html><p>" + "Filler text here. " * 200 + "</p><p>New tariffs on imports raised costs by $1.1 billion.</p><p>" + "More filler. " * 200 + "</p></html>"
 asked, fetched = [], []
 
 
-def fake_read(wid, params, v5_port=None, ui_port=None):
-    asked.append((wid, params))
-    return {"results": HITS if params["query"] != "nothing" else []}
+index = []                                                     # what EDGAR's index answers next; then HITS
+
+
+def fake_index(url, **kw):
+    asked.append(dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)))
+    got = index.pop(0) if index else {"hits": {"total": {"value": 140}, "hits": HITS}}
+    if isinstance(got, Exception):
+        raise got
+    return got
+
+
+def http_500():
+    e = composite.CompositeError("SEC EDGAR answered HTTP 500", kind="upstream")
+    e.http_status = 500
+    return e
 
 
 def fake_fetch(url):
@@ -219,8 +249,8 @@ def fake_fetch(url):
     return DOC if url.endswith("b.htm") else "<p>Nothing of the kind.</p>"
 
 
-real = cards.read, ai_tools.sec_fetch, workspaces.widget_catalog
-cards.read, ai_tools.sec_fetch, workspaces.widget_catalog = fake_read, fake_fetch, lambda *a: {("v5", O._FTS_CARD): {}}
+real = composite.fetch, ai_tools.sec_fetch, sec_events.cik_for
+composite.fetch, ai_tools.sec_fetch, sec_events.cik_for = fake_index, fake_fetch, lambda s: CIK if s == "AAPL" else None
 try:
     err, s = rpc(ui.port, "sec_search", {"symbol": "AAPL", "query": "tariff", "limit": 5})
     check(not err and [r["filing_date"] for r in s["results"]] == ["2026-11-03", "2026-07-31", "2025-10-31"] and s["as_of"] == "2026-11-03",
@@ -233,14 +263,26 @@ try:
     check(s["results"][1]["snippets"] == [] and s["results"][1]["reason"], "no passage: said so, nothing made up")
     check("rate limiting" in s["results"][2]["reason"], "a document that cannot be read: the reason")
     check(not any("evil" in u or u.endswith(".pdf") or "000099" in u for u in fetched), "only this company's SEC pages are read")
-    check(asked[-1][1]["entity"] == "AAPL" and asked[-1][1]["form_type"] == "10-K,10-Q", "asks for the forms")
+    q = asked[-1]
+    check((q["ciks"], q["forms"], q["q"], q["dateRange"]) == (CIK, "10-K,10-Q", "tariff", "custom") and q["startdt"] == s["since"] and q["enddt"] >= q["startdt"],
+          f"asks for this company, the forms and both dates ({q})")
+    check("140" in s["notes"][-1] and "can be missing" in s["notes"][-1], "more matches than listed: said so")
+    index[:] = [{"hits": {"total": {"value": 0}, "hits": []}}]
     err, s = rpc(ui.port, "sec_search", {"symbol": "AAPL", "query": "nothing"})
-    check(not err and s["results"] == [] and "mentions 'nothing'" in s["notes"][0] and s["as_of_na"], "no hit: an empty answer that says what was searched")
+    check(not err and s["results"] == [] and "lists no 10-K / 10-Q of AAPL" in s["notes"][0] and s["as_of_na"], "no hit: an empty answer that says what was searched")
+    index[:] = [http_500()]
+    check(not rpc(ui.port, "sec_search", {"symbol": "AAPL", "query": "tariff"})[0], "the index failed once: asked again")
+    for bad in ([http_500(), http_500()], [{"message": "Internal server error"}], [[]]):
+        index[:] = bad
+        err, s = rpc(ui.port, "sec_search", {"symbol": "AAPL", "query": "tariff"})
+        check(err and "nothing is known about matches" in s["error"]["message"], f"a failed search is an error, never 'no filing' ({s})")
+    index.clear()
+    check(rpc(ui.port, "sec_search", {"symbol": "ZZZQ", "query": "x"})[1]["error"]["kind"] == "not_covered", "an unknown ticker: said so")
     check(rpc(ui.port, "sec_search", {"symbol": "SAP.DE", "query": "x"})[1]["error"]["kind"] == "not_covered", "U.S. filers only")
     for bad in ({"query": '""'}, {"query": "x", "forms": ["13F"]}, {"query": "x", "since": "soon"}):
         check(rpc(ui.port, "sec_search", dict(bad, symbol="AAPL"))[0], f"refused: {bad}")
 finally:
-    cards.read, ai_tools.sec_fetch, workspaces.widget_catalog = real
+    composite.fetch, ai_tools.sec_fetch, sec_events.cik_for = real
 tx = "alpha beta. " + "x " * 400 + "Supply chain risk in China. " + "y " * 400 + "china only."
 check("Supply chain risk" in O._snippets(tx, O._search_terms('"supply chain" china'), 200, 1)[0]["text"], "the passage with most of the words comes first")
 
