@@ -15,7 +15,7 @@ browser = find_browser()
 if not browser:
     print("test_look_tables: skipped: Microsoft Edge / Chrome not found (set TERMINAL_TEST_BROWSER to run it)")
     print("test_look_tables: 0 checks passed")
-    sys.exit(0)
+    sys.exit(0)     # lt-allow: as in every browser suite, only outside strict runs; --strict fails when the browser is missing
 
 ROWS = ("", "", "hl", "tot", "sub", "comp-excl", "pinrow pin-first", "pinrow pin-sub", "pinrow pin-one")
 STATES = ("", "sx", "sy", "sx sy")     # not scrolled: only a single summary row has other rows under it

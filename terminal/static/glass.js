@@ -191,7 +191,7 @@ window.T = window.T || {};
     look = valid(look);
     var changed = look !== now();
     if (changed) set(look);
-    try { if (look) localStorage.setItem(KEY, look); else localStorage.removeItem(KEY); } catch (e) { /* the saved state still has it */ }
+    try { if (look) localStorage.setItem(KEY, look); else localStorage.removeItem(KEY); } catch (e) { /* the saved state still has it */ }   // lt-allow: this copy only avoids a flash at start; the choice itself is kept in the saved state below
     if (changed) {
       paint(); measure();
       if (T.S && T.S.grid) T.S.grid.layout(false);          // places the cards again; positions are not touched
