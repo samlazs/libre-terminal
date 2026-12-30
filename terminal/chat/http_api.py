@@ -73,7 +73,7 @@ from redact import redact, register_secret
 
 from . import cards, constants, crypto
 from .events import is_hex64
-from .service import ChatService
+from .service import ChatService, IdentityExists
 
 MAX_POLLERS = 4
 MAX_WAIT_SEC = 25.0
@@ -449,12 +449,16 @@ def _identity_route(body: dict) -> tuple:
                 encrypted = secret.strip().lower().startswith("ncryptsec1")
                 try:
                     info = svc.import_identity(secret, passphrase or None, replace=replace)
+                except IdentityExists:
+                    raise
                 except ValueError as e:
                     if str(e).startswith("unlock the identity"):
                         raise
                     if encrypted and passphrase:
                         _err(401, "bad_passphrase", "Wrong passphrase for this encrypted key.")
                     _err(400, "invalid_secret", "Not a valid secret key (nsec, 64 hex characters or ncryptsec).")
+        except IdentityExists:                  # another window created one meanwhile
+            _err(409, "identity_exists", "An identity already exists; replace it explicitly.")
         except ValueError as e:
             if str(e).startswith("unlock the identity"):
                 _err(409, "identity_locked", "Unlock the current identity first: private room secrets are sealed under it.")

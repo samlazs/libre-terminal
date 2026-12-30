@@ -115,6 +115,13 @@ class RoomSecretsUnreadable(ValueError):
         super().__init__("room secrets unreadable")
 
 
+class IdentityExists(ValueError):
+    """An identity is saved here already; nothing was changed."""
+
+    def __init__(self):
+        super().__init__("an identity already exists")
+
+
 class ChatService:
     def __init__(self, chat_dir: Path | None = None, *, backoff_base: float = 2.0, backoff_max: float = 60.0,
                  on_secret=None):
@@ -1104,19 +1111,27 @@ class ChatService:
 
     def _store_new_identity(self, sk: bytes, passphrase, replace: bool, *, key_security: int = 1) -> dict:
         self._check_open()
-        if not replace and self.store.identity_format() is not None:
-            raise ValueError("an identity already exists")
-        with self._write_lock:
+        with self._write_lock:                  # one identity change at a time: two windows never both create one
+            if not replace and self.store.identity_format() is not None:
+                raise IdentityExists()
             with self._state_lock:
                 state, kept = self._secrets_state, dict(self._room_secrets)
             reseal = self.store.room_secrets_sealed_by_identity() and state != "unreadable"
             if reseal and state == "locked":
                 raise ValueError("unlock the identity first: private room secrets are sealed under it")
             self._emit_secret(sk)
-            self.store.save_identity(sk, passphrase)
+            if reseal:                          # sealed under the old key: readable under the new one before it is saved
+                self.store.stage_room_secrets(kept, sk)
+            try:
+                self.store.save_identity(sk, passphrase, create_only=not replace)
+            except FileExistsError:
+                raise IdentityExists() from None
+            if reseal:
+                try:
+                    self.store.promote_room_secrets()
+                except OSError:
+                    pass                        # the waiting file is read, and moved, the next time they are loaded
             self.store.set_meta("key_security", str(key_security))
-            if reseal:                          # sealed under the old key: seal them again under the new one
-                self.store.save_room_secrets(kept, sk)
             self._set_identity(sk)
         return self._identity_info()
 

@@ -42,6 +42,7 @@ test_chat_dm 277 277 277
 test_chat_guards 56 54 54
 test_chat_http 241 241 241
 test_chat_ib 145 145 145
+test_chat_keys 43 43 43
 test_chat_moderation 99 99 99
 test_chat_room 197 197 197
 test_chat_rooms 214 214 214
