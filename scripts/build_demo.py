@@ -393,17 +393,17 @@ def _demo_dashboards(raw_dashboards: dict) -> dict:
     return d_out
 
 
-def _round12(x):
-    """Floats at 12 significant digits: more than any card shows, and tens of kilobytes less to download."""
+def _round10(x):
+    """Fractions at 10 significant digits (whole amounts as they are): more than any card shows, and tens of kilobytes less to download."""
     if isinstance(x, float):
-        return float(f"{x:.12g}")
+        return x if x.is_integer() else float(f"{x:.10g}")
     if isinstance(x, dict):
-        return {k: _round12(v) for k, v in x.items()}
-    return [_round12(v) for v in x] if isinstance(x, list) else x
+        return {k: _round10(v) for k, v in x.items()}
+    return [_round10(v) for v in x] if isinstance(x, list) else x
 
 
 def _write_lf_json(path: Path, obj) -> int:
-    text = json.dumps(_round12(obj), allow_nan=False, separators=(",", ":"), ensure_ascii=False)
+    text = json.dumps(_round10(obj), allow_nan=False, separators=(",", ":"), ensure_ascii=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes((text + "\n").encode("utf-8"))
     return path.stat().st_size

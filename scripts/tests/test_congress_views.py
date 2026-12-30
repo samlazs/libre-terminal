@@ -19,6 +19,7 @@ import datetime as dt
 from _common import check, check_as_of, done, refused
 
 import composite as C
+import xwidgets
 from _fixtures import no_retry_delays, serve
 from composite.gov import calendar as K, congress as B, votes as V
 
@@ -268,6 +269,11 @@ check((who[0]["name"], who[0]["against_party"]) == ("Calvin Cedar", "Yes") and s
 check(len(run("congress_vote_members", vote_id="119-h-2-12", show="against")["results"]) == 1, "only those against their party")
 check("Vice President's vote decided it" in run("congress_vote", vote_id="119-s-2-42")["content"] and "Vice President" not in one, "a tied Senate vote that carried was decided by the Vice President; a tie in the House was not")
 check([r["vote"] for r in run("congress_bill_votes", bill_id="H.R. 9")["results"]] == ["Senate vote 44", "House vote 12"], "votes on one bill")
+# a vote that only the bill's own file has so far: no question, no result, so the words of the step are all there is
+late = run("congress_bill_votes", bill_id="H.R. 97", routes={r"BILLSTATUS-119hr97\.xml": bill_file("To test", [action("2026-12-18", "On motion that the House agree to the Senate amendment Agreed to by the Yeas and Nays: 220 - 200 (Roll no. 77).", "H41610", roll=77)]), **ROUTES})["results"]
+cols = {c["field"]: c for c in xwidgets.widgets()["x_congress_bill_votes"]["data"]["table"]["columnsDefs"]}
+check(late[0]["vote"] == "House vote 77" and late[0]["question"] is None and late[0]["result"] is None and "agree to the Senate amendment" in late[0]["about"] and "about" in cols and not cols["about"].get("hide"),
+      f"a roll call always says what was voted on ({late}, {cols.get('about')})")
 check("No roll call on H.R. 20" in run("congress_bill_votes", bill_id="H.R. 20")["empty"], "a bill without a vote says so")
 refused("congress_vote", {"vote_id": "12"}, "input")
 
