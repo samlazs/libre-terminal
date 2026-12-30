@@ -17,7 +17,7 @@
     unreachable: "The app is not answering. Try again.",
     removed: "Already removed.", last: "This is your only list, so it stays.",
     early: "The dashboards are still being prepared. Nothing was changed. Try again in a minute.",
-    unready: "The dashboards could not be prepared, so this is not possible now. Nothing was changed. Press Restart, at the top or in the ⋯ menu, then try again.",
+    unready: "The dashboards could not be prepared, so this is not possible now. Nothing was changed. Press Restart, at the foot of the sidebar or in the menu of the top bar, then try again.",
     stale: "Saved work changed. Review again.", finish: "Finish saving first.",
     unmatched: "The layout version, card or list could not be matched safely. Keep the original file."
   };

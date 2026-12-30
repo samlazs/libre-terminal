@@ -495,7 +495,7 @@
 
   T.SLOW_RETRY_DELAYS = [15, 20, 25, 30];
   T.slowRetryMessage = function (delayS) {
-    return "Building in the background — checking again automatically in " + delayS + " s (or press ↻ now).";
+    return "Building in the background — checking again automatically in " + delayS + " s (or press Reload now).";
   };
 
   // A chart template describes the analysis only. Never copy request parameters or a response into it.
@@ -1011,7 +1011,7 @@
         pbar.appendChild(c);
       });
       if (vis.length > MAX_INLINE_PARAMS) {
-        pbar.appendChild(el("span", { class: "w-more", onclick: function () { showAllParams = !showAllParams; drawParams(); } }, showAllParams ? "fewer" : "+" + (vis.length - MAX_INLINE_PARAMS) + " more"));
+        pbar.appendChild(el("button", { class: "w-more", type: "button", "aria-expanded": String(showAllParams), onclick: function () { showAllParams = !showAllParams; drawParams(); } }, showAllParams ? "Fewer" : (vis.length - MAX_INLINE_PARAMS) + " more"));
       }
     }
 
@@ -1667,7 +1667,7 @@
         if (msg === "TOO_LARGE") {
           clearFoot(); drawTools();
           if (item.compact) { item.compact = false; drawParams(); }
-          return message("info", "This result is very large (" + Math.round(e.size / 1e6) + " MB).", "Narrow it with the filters above, or press ↻ to load all of it anyway.");
+          return message("info", "This result is very large (" + Math.round(e.size / 1e6) + " MB).", "Narrow it with the filters above, or press Reload to load all of it anyway.");
         }
         lastJson = null; lastEnvelope = null;
         if (def.strip) drawStrip();

@@ -31,11 +31,11 @@ window.T.gotoCommands = function (page) {
   };
   function paintJumps(box) {
     // links in a row where the bar has room, one "Open in" menu where it does not (.tb-l)
-    var holder = el("div", { class: "jumps" }), menu = el("button", { class: "btn jump jump-menu", type: "button", "aria-haspopup": "menu" }, "Open in ▾"), items = [];
+    var holder = el("div", { class: "jumps" }), menu = el("button", { class: "btn jump jump-menu", type: "button", "aria-haspopup": "menu", icon: "go" }, "Open in"), items = [];
     menu.addEventListener("click", function () { T.menu(menu, items); });
     function addJump(label, fn, title) {
       items.push({ label: label, onClick: fn });
-      holder.insertBefore(el("button", { class: "btn jump", type: "button", title: title || "Open " + label, onclick: fn }, label + " ↗"), menu);
+      holder.insertBefore(el("button", { class: "btn jump", type: "button", title: title || "Open " + label, onclick: fn }, label), menu);
     }
     if (S.cur && /^(d:macro-country|d:rates)$/.test(S.cur.id)) {
       var group = S.cur.groups.find(function (g) { return g.name === "Country"; });
@@ -458,21 +458,21 @@ window.T.gotoCommands = function (page) {
     }
     function link(href, text) { return el("a", { class: "help-link", href: href, target: "_blank", rel: "noopener" }, text); }
     var box = el("div", { class: "modal help-box" }, [
-      el("div", { class: "help-head" }, [el("b", null, (T.product || "Libre Terminal") + (T.version ? " v" + T.version : "") + ": quick guide"), el("button", { class: "icon-btn", type: "button", title: "Close (Esc)", onclick: function () { m.close(); } }, "✕")]),
+      T.modalTitle((T.product || "Libre Terminal") + (T.version ? " v" + T.version : "") + ": quick guide", function () { m.close(); }),
       el("div", { class: "help-body" }, [
         sec("Keyboard", [["/ or Ctrl+G", "Go to a ticker, company name, dashboard, tab or dataset"],
           ["s", "Change the Symbol on the current page without jumping to another dashboard"],
           ["Ctrl+K", "Add a widget from the library"],
-          ["[  ]", "Previous / next tab"], ["Esc", "Close a maximized card, menu or dialog"], ["?", "This guide"]]),
+          ["[  ]", "Previous / next tab. Double-click a tab to rename it, right-click it for more"], ["Esc", "Close a maximized card, menu or dialog"], ["?", "This guide"]]),
     sec("Find things", [["Search", "Try a ticker (AAPL, 7203.T, SHEL.L), a venue and ticker (TSX:RY, XSTO:VOLV B), a company name, an SEC CIK or an equity CUSIP. Search topics like cpi or options to find a card. Prefix a CUSIP with CUSIP: or a US or Canadian ISIN with ISIN: to open TRACE lookup. FRED:DGS10 opens the Compare chart, and so does a government yield by country and maturity (US10Y, DE2Y, YIELD:JP10Y)."],
           ["Mnemonics", "Type <TICKER> <CODE> (NVDA FA, AAPL ERN, MSFT OMON, JPM BND, SAP.DE RV, SPY GP) or standalone codes (WEI, WIRP, YCRV, ECO, MOST, EQS, TRACE, CDS, COT, RRG) to jump straight there."],
           ["Pickers", "Symbol, Country and Bank boxes at the top drive linked cards. Clicking a ticker, country, CUSIP, CRD, RSSD or bill id in a table fills them too."]]),
-        sec("Work with cards", [["Source: X ▾", "Click the header source to switch providers for the same data or open the source's page."],
-          ["↻ Refresh", "Card ↻ bypasses server and browser cache for that card; top-bar ↻ reloads all cards on the current tab; Restart (next to Refresh) restarts the data services if charts or data stop responding."],
+        sec("Work with cards", [["Source", "Click the source in a card's head to switch providers for the same data or open the source's page."],
+          [["Reload", T.icon("reload")], "The one on a card asks its source again, past every saved copy; the one in the top bar does it for all cards on the tab. Restart (foot of the sidebar) restarts the data services if charts or data stop responding."],
           ["Dataset", "Library cards (EIA, BLS, USDA, regional Feds, FFIEC) hold a family of datasets and remember your pick."],
-          ["Columns", "Lists open with key columns. ⋯ › Columns shows or hides the rest; Default columns resets."],
-          ["⤓ Export", "Copy a table for Excel, download CSV, or save a chart as PNG (exports include source and date; chart PNGs carry a small Libre Terminal footer you can turn off in the same menu)."],
-          ["⋯ menu", "Plot a table, flip rows and columns (compact tables up to 60 rows), show settings, or remove the card. Drag header to move, double-click header (or ⤢) to maximize, drag corner to resize."]]),
+          ["Columns", "Lists open with key columns. More › Columns shows or hides the rest; Default columns resets."],
+          [["Export", T.icon("download")], "Copy a table for Excel, download CSV, or save a chart as PNG (exports include source and date; chart PNGs carry a small Libre Terminal footer you can turn off in the same menu)."],
+          [["More", T.icon("more")], "Plot a table, flip rows and columns (compact tables up to 60 rows), show settings, or remove the card. Drag header to move, double-click header to maximize, drag corner to resize."]]),
         sec("Desks & comparisons", [["Watchlist & Comps", "Markets Summary › Overview watchlists (click a name to chart); Company › Overview peer comps with peer median."],
           ["Valuation & Risk", "Company › Growth & Ratios (Valuation bands over 3/5/10Y across P/E, EV/EBITDA, EV/Sales, P/S, P/B, plus DuPont ROE & ROIC) and Company › Price & Peers (risk vs peers)."],
           ["Compare chart", "Markets Summary › Chart and Company › Price & Peers: overlay tickers, FRED: series or YIELD: government yields as % change, ratio or spread, with moving averages."],

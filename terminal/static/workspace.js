@@ -481,8 +481,8 @@ window.T.layoutWorkspace = function (page, layouts) {
     }
     var backup = parsed.format === BACKUP_FORMAT, portable = parsed.format === LAYOUT_FORMAT;
     if (backup !== !!restorePrivate || (!backup && !portable && hasOwn(parsed, "format"))) {
-      return { ok: false, error: backup ? "This is a private backup. Open it with “Restore private backup (JSON)…” in the ⋯ menu."
-        : restorePrivate ? "This file holds layouts, not a private backup. Open it with “Import layouts (JSON)…” in the ⋯ menu." : "This file was not made by Libre Terminal, or by a newer version." };
+      return { ok: false, error: backup ? "This is a private backup. Open it with “Restore private backup (JSON)…” in the menu of the top bar."
+        : restorePrivate ? "This file holds layouts, not a private backup. Open it with “Import layouts (JSON)…” in the menu of the top bar." : "This file was not made by Libre Terminal, or by a newer version." };
     }
     var data = pickSections(parsed, LAYOUT_KEYS), legacy = pickSections(parsed, PRIVATE_KEYS);
     if (backup && (!validPrivate(parsed.private) || Object.keys(parsed).some(function (k) { return k !== "format" && k !== "private"; }))) {

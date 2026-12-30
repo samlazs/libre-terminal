@@ -131,7 +131,7 @@
     var toggle = el("button", { class: "icon-btn wl-filter-btn", type: "button", onclick: function () { company = ""; set("list", !listOn()); changed(true); } }, "My list");
     var chooser = el("select", { class: "news-wl-select", "aria-label": "News watchlist", onchange: function () { company = ""; T.lists.select(item, chooser.value); changed(false); } });
     var chips = el("span", { class: "news-themes", role: "group", "aria-label": "Themes" });
-    var filter = el("button", { class: "icon-btn wl-filter-btn news-filter", type: "button", "aria-haspopup": "dialog", onclick: function () { openFilter(); } }, "Filter");
+    var filter = el("button", { class: "icon-btn wl-filter-btn news-filter", type: "button", "aria-haspopup": "dialog", icon: "filter", onclick: function () { openFilter(); } }, "Filter");
     var newer = el("button", { class: "icon-btn wl-filter-btn news-new hidden", type: "button", onclick: function () { fresh = !fresh; drawn = PAGE; paint(); } });
     var count = el("span", { class: "news-wl-count", "aria-live": "polite" });
     [toggle, chooser, filter, chips, newer, count].forEach(function (n) { bar.appendChild(n); });
@@ -327,7 +327,7 @@
       if (all.length > 4) pills.appendChild(el("span", { class: "news-more", title: all.slice(4).map(function (c) { return c.symbol; }).join(", ") }, "+" + (all.length - 4)));
       [t, m, pills].forEach(function (x) { flow.appendChild(x); });
       if (!own && r.excerpt || !own && r.summary) flow.appendChild(el("div", { class: "e" }, T.plain(r.excerpt || r.summary)));
-      var more = el("button", { class: "news-open", type: "button", "aria-expanded": "false", "aria-label": "More about this story", title: "Summary, sources and where it leads", onclick: function () { toggleOpen(rowNode, r, key); } }, "\u25be");
+      var more = el("button", { class: "news-open", type: "button", "aria-expanded": "false", "aria-label": "More about this story", title: "Summary, sources and where it leads", onclick: function () { toggleOpen(rowNode, r, key); }, icon: "down" });
       [stampNode(r), flow, more].forEach(function (x) { rowNode.appendChild(x); });
       if (open.has(key)) { rowNode.appendChild(detail(r)); more.setAttribute("aria-expanded", "true"); }
       return rowNode;

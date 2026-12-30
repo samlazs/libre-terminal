@@ -7,7 +7,7 @@
   var DRAFT = "terminal.unsaved";
   var words = T.dashboardWords = {
     preparing: "The dashboards are still being prepared, which takes about a minute. Your changes are kept on this page and saved as soon as that is done.",
-    failed: ["The dashboards could not be prepared", ". Your changes are kept on this page, but not saved. Press Restart, at the top or in the ⋯ menu, to try again."],
+    failed: ["The dashboards could not be prepared", ". Your changes are kept on this page, but not saved. Press Restart, at the foot of the sidebar or in the menu of the top bar, to try again."],
     changed: ["The dashboards turned out different from the ones on this page, so your changes to ", " cannot be saved. Download your draft, then reload the page."],
     lost: "Changes made before the page was reloaded could not be kept: ", cards: "the dashboards are different now.", work: "the saved work is another one now."
   };

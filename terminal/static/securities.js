@@ -258,12 +258,12 @@
       var cur = get();
       if (!cur.length) rows.appendChild(el("div", { class: "muted", style: { padding: "14px 4px" } }, hint || "Empty. Add symbols above."));
       cur.forEach(function (s, i) {
-        var act = function (n, says, glyph, fn) { return el("button", { class: "icon-btn", type: "button", "data-act": acts[n], title: says, "aria-label": says, onclick: fn }, glyph); };
+        var act = function (n, says, glyph, fn) { return el("button", { class: "icon-btn", type: "button", "data-act": acts[n], title: says, "aria-label": says, icon: glyph, onclick: fn }); };
         rows.appendChild(el("div", { class: "le-row", "data-symbol": s }, [
           el("span", { class: "mono le-sym" }, s), el("span", { class: "le-nm" }, T.sec.nameOf(s)),
-          act(0, "Move " + s + " up", "↑", function () { move(i, -1); }),
-          act(1, "Move " + s + " down", "↓", function () { move(i, 1); }),
-          act(2, "Remove " + s, "✕", function () { set(get().filter(function (x) { return x !== s; })); paint(); })
+          act(0, "Move " + s + " up", "arrow-up", function () { move(i, -1); }),
+          act(1, "Move " + s + " down", "arrow-down", function () { move(i, 1); }),
+          act(2, "Remove " + s, "close", function () { set(get().filter(function (x) { return x !== s; })); paint(); })
         ]));
       });
     }

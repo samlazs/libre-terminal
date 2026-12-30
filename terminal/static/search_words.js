@@ -289,21 +289,21 @@
 
   /* Actions: [id, title, where it lives in the page, words, needs a second Enter]. */
   W.actions = [
-    ["restart", "Restart data services", "Top bar › Restart", "restart|restart services|restart data|reload services|fix charts not loading", true],
-    ["stop", "Stop Libre Terminal", "Top bar › Stop", "stop|quit|exit|close terminal|shut down|shutdown", true],
-    ["new-dashboard", "Create a new dashboard", "Sidebar › My dashboards › +", "new dashboard|create dashboard|add dashboard|new desk|my own dashboard"],
-    ["add-widget", "Add a widget to this tab", "Top bar › + Widget", "add widget|add card|widget library|new card|add a chart"],
+    ["restart", "Restart data services", "Sidebar › Restart", "restart|restart services|restart data|reload services|fix charts not loading", true],
+    ["stop", "Stop Libre Terminal", "Sidebar › Stop", "stop|quit|exit|close terminal|shut down|shutdown", true],
+    ["new-dashboard", "Create a new dashboard", "Sidebar › My dashboards", "new dashboard|create dashboard|add dashboard|new desk|my own dashboard"],
+    ["add-widget", "Add a widget to this tab", "Top bar › Add widget", "add widget|add card|widget library|new card|add a chart"],
     ["refresh", "Refresh this tab", "Top bar › Refresh", "refresh|reload|refresh tab|update data"],
-    ["export", "Export layouts to a file", "Top bar › ⋯", "export|export layout|export layouts|save layout|backup|back up"],
-    ["import", "Import layouts from a file", "Top bar › ⋯", "import|import layout|import layouts|restore layout|load layout"],
-    ["keys", "Settings: API keys (EIA, BLS, FRED, Congress.gov)", "Top bar › Keys", "add key|api key|api keys|keys|add keys|settings|preferences|setup keys|key settings"],
-    ["key-eia", "Add a free EIA key", "Top bar › Keys", "eia key|add eia key|energy key"],
-    ["key-bls", "Add a free BLS key", "Top bar › Keys", "bls key|add bls key"],
-    ["key-fred", "Add a free FRED key", "Top bar › Keys", "fred key|add fred key"],
-    ["ai-settings", "Settings: AI connection", "Top bar › Keys › AI", "ai settings|ai connection|connect ai|ai provider|ai key"],
+    ["export", "Export layouts to a file", "Top bar › More", "export|export layout|export layouts|save layout|backup|back up"],
+    ["import", "Import layouts from a file", "Top bar › More", "import|import layout|import layouts|restore layout|load layout"],
+    ["keys", "Settings: API keys (EIA, BLS, FRED, Congress.gov)", "Top bar › Settings", "add key|api key|api keys|keys|add keys|settings|preferences|setup keys|key settings"],
+    ["key-eia", "Add a free EIA key", "Top bar › Settings", "eia key|add eia key|energy key"],
+    ["key-bls", "Add a free BLS key", "Top bar › Settings", "bls key|add bls key"],
+    ["key-fred", "Add a free FRED key", "Top bar › Settings", "fred key|add fred key"],
+    ["ai-settings", "Settings: AI connection", "Top bar › Settings › AI", "ai settings|ai connection|connect ai|ai provider|ai key"],
     ["ai-chat", "Open AI Chat", "Top bar › AI Chat", "ai chat|ask ai|open ai chat"],
     ["chat", "Open Libre Chat", "Top bar › Chat", "libre chat|community|community chat|chat room"],
-    ["help", "Quick guide and shortcuts", "Top bar › ?", "help|guide|quick guide|shortcuts|keyboard shortcuts|how to"]
+    ["help", "Quick guide and shortcuts", "Top bar › Quick guide", "help|guide|quick guide|shortcuts|keyboard shortcuts|how to"]
   ];
 
   /* Ordinary words that are also tickers, or that begin many company names: with another word after them the phrase is meant. */

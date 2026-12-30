@@ -631,7 +631,7 @@ window.__fcPromise = (async function (T) {
       });
     });
     ok(seen === KINDS.length * MSGS.length * 2, "fault matrix covered (" + seen + ")");
-    ok(T.classifyKind("rate_limited", "Too many requests", { source: "Nasdaq" }, { retryAfter: 30 }).hint === "Try again in about 30 seconds (press ↻).", "Retry-After 30 s reaches the hint");
+    ok(T.classifyKind("rate_limited", "Too many requests", { source: "Nasdaq" }, { retryAfter: 30 }).hint === "Try again in about 30 seconds (press Reload).", "Retry-After 30 s reaches the hint");
     ok(/about 3 minutes/.test(T.classifyKind("rate_limited", "x", { source: "Nasdaq" }, { retryAfter: 150 }).hint), "Retry-After 150 s -> about 3 minutes");
     ok(/about 10 minutes/.test(T.classifyKind("rate_limited", "OECD limit", { source: "OECD" }, {}).hint), "no Retry-After from OECD -> 10 minutes");
     var ic = T.classifyKind("internal", MSGS[8], {}, {});
@@ -1633,7 +1633,7 @@ window.__fcPromise = (async function (T) {
       var helpText = (document.querySelector(".help-box") || {}).textContent || "";
       ok(/CUSIP/.test(helpText) && /FRED:/.test(helpText) && /Bond Lookup/.test(helpText) && /CDS/.test(helpText)
         && /Policy/.test(helpText) && /situation room/.test(helpText) && /Money & Banking/.test(helpText)
-        && /S&P 500/.test(helpText) && /↻ Refresh/.test(helpText) && /V5/.test(helpText) && /60 rows/.test(helpText),
+        && /S&P 500/.test(helpText) && /Reload/.test(helpText) && /V5/.test(helpText) && /60 rows/.test(helpText),
         "? Help modal documents Search/CUSIP/FRED:, Bond Lookup, CDS, Policy, situation room, Money & Banking, S&P 500, V5, Refresh, and Flip limit");
       var closeHelp = document.querySelector(".help-box .icon-btn");
       if (closeHelp) closeHelp.click();
@@ -2327,7 +2327,7 @@ window.__fcPromise = (async function (T) {
       T.S.backends = keepBackends; T.S.byId = keepByIdS; T.S.widgets = keepWidgetsS; T.S.cards = keepCardsS;
       T.S.cur = keepCurS; T.S.tabId = keepTabS; T.S.state = keepStateS; T.S.grid = keepGridS;
       T.S.restarting = keepRestarting; T.S.booted = keepBooted; T.toast = keepToast;
-      if (btnRst) { btnRst.classList.remove("busy"); btnRst.disabled = false; btnRst.textContent = "Restart"; }
+      if (btnRst) { btnRst.classList.remove("busy"); btnRst.disabled = false; btnRst.querySelector(".lbl").textContent = "Restart"; }
       if (canvasEl2) { canvasEl2.textContent = ""; keepCanvas2.forEach(function (n) { canvasEl2.appendChild(n); }); }
     }
   } finally {
@@ -3164,7 +3164,7 @@ window.__fcPromise = (async function (T) {
       chatBtn.click();
       await tick(20);
       ok(T.chat.isOpen() && drawer() && drawer().classList.contains("open"), "chat: #btn-chat opens #chat-drawer");
-      ok(chatBtn.getAttribute("aria-expanded") === "true" && chatBtn.querySelector("svg.chat-ico") && chatBtn.querySelector(".chat-btn-label").textContent === "Chat"
+      ok(chatBtn.getAttribute("aria-expanded") === "true" && chatBtn.querySelector("svg[data-icon=chat]") && chatBtn.querySelector(".chat-btn-label").textContent === "Chat"
         && document.getElementById("chat-live").classList.contains("hidden") && /off/.test(chatBtn.title), "chat: the Chat button has an icon, says expanded when open, and shows no live dot while chat is off");
       // b. disabled view: explanation, standing notice and one Enable button, no feed polling
       ok(qa(".chat-enable").length === 1 && shown(q(".chat-notice-block")) && /public and permanent/.test(q(".chat-notice-block").textContent)
@@ -5135,7 +5135,7 @@ window.__fcPromise = (async function (T) {
     ok(line.querySelectorAll("polyline").length === 2 && line.getAttribute("data-tone") === "flat" && /^FY2024: 30x → LTM: 38x · no figure: FY2025 \(NM\)$/.test(line.querySelector("title").textContent), "a gap is no line, a multiple has no better side: " + line.querySelector("title").textContent);
     ok(T.historyLine([1.9, 1.3, 0.7], { better: "down" }).getAttribute("data-tone") === "good" && T.historyLine([0.7, 1.9], { better: "down" }).getAttribute("data-tone") === "bad" && T.historyLine([24, 28], { better: "up" }).getAttribute("data-tone") === "good"
       && T.historyLine([5, 5], { better: "up" }).getAttribute("data-tone") === "flat" && !T.historyLine([null, 5], {}).querySelector("polyline"), "less debt is better, more margin is better; one figure is no trend");
-    ok(g.host.querySelectorAll("tr.rg-row")[2].querySelector("svg").getAttribute("data-tone") === "good" && pe.querySelector("svg").getAttribute("data-tone") === "flat" && g.host.querySelectorAll("tr.rg-row")[1].querySelector("svg") === null, "in the grid too; a ratio without figures has no trend");
+    ok(g.host.querySelectorAll("tr.rg-row")[2].querySelector("svg:not(.ic)").getAttribute("data-tone") === "good" && pe.querySelector("svg:not(.ic)").getAttribute("data-tone") === "flat" && g.host.querySelectorAll("tr.rg-row")[1].querySelector("svg:not(.ic)") === null, "in the grid too; a ratio without figures has no trend");
     // forward multiples: a table of their own in the Valuation group
     var fw = g.host.querySelector(".rg-fwd");
     ok(fw && [].map.call(fw.querySelectorAll("th"), function (t) { return t.textContent; }).join() === "At the latest price,FY+1E (Sep 2027),FY+2E (Sep 2028),Analysts,Basis"
@@ -5250,7 +5250,7 @@ window.__fcPromise = (async function (T) {
       ok(host.querySelectorAll("mark").length === 3 && count.textContent === "1 of 3" && host.querySelector("mark.on").textContent === "margin", "matches in any case, the first one current (" + count.textContent + ")");
       press(true);
       ok(count.textContent === "3 of 3" && host.querySelector("mark.on").textContent === "MARGIN", "Shift+Enter goes back, around the end");
-      click("›");
+      host.querySelector('button[title^="Next match"]').click();
       ok(count.textContent === "1 of 3" && host.querySelectorAll("mark.on").length === 1, "and the button forward");
       find.value = "it's a  second"; press();
       ok(host.querySelectorAll("mark").length === 1, "straight or curly quotes, any spacing");
@@ -5433,7 +5433,7 @@ window.__fcPromise = (async function (T) {
       async function settle() { await new Promise(function (r) { setTimeout(r, 550); }); }                 // a list whose button is gone closes within 400 ms
       it.call = { symbol: "TST", report: "", call: "2026Q4 2026-11-02", newest: "2026Q2 2026-04-30" };
       answer = none; T.clearAllCaches(); card.refresh(true); await until(wordless);
-      ok(!Array.prototype.some.call(card.node.querySelectorAll(".w-tools button"), function (b) { return b.textContent === "⤓"; }), "nothing to export without words");
+      ok(!Array.prototype.some.call(card.node.querySelectorAll(".w-tools button"), function (b) { return b.getAttribute("aria-label") === "Export"; }), "nothing to export without words");
       card.node.querySelector(".tr-bar .dd-btn").click(); await hour(); await settle();
       ok(opened() === 2, "an hourly refresh leaves the list open on a call without words"); T.closePop();
       answer = Object.assign({}, yahoo, { quarters: [post, "2026Q4 2026-11-02", "2026Q2 2026-04-30"] }); await hour();
@@ -6318,7 +6318,7 @@ window.__fcPromise = (async function (T) {
 
   // the top bar fits its own width with every control reachable (2560, 1920, 1440 and 1024 px windows beside the sidebar)
   (function () {
-    var bar = document.getElementById("topbar"), back = document.getElementById("session-back"), stop = document.getElementById("btn-stop");
+    var bar = document.getElementById("topbar"), back = document.getElementById("session-back"), stop = document.getElementById("btn-stop"), side = document.getElementById("sidebar"), keepSide = side.className;
     var keepCur = T.S.cur, keepTab = T.S.tabId, keepStyle = bar.getAttribute("style"), keepBack = back.className, keepText = back.textContent;
     T.S.state.dashboards["user:bar"] = { id: "user:bar", name: "Economy by Country and Region", description: "", source: "user", groups: [], tabs: [{ id: "main", name: "Main", items: [] }] };
     try {
@@ -6355,16 +6355,20 @@ window.__fcPromise = (async function (T) {
       groups.innerHTML = '<div class="group"><label>Symbol</label><input type="text" value="AAPL"></div><div class="jumps">' +
         ["Options", "Filings", "Bonds", "News"].map(function (l) { return '<button class="btn jump">' + l + " ↗</button>"; }).join("") + '<button class="btn jump jump-menu">Open in ▾</button></div>';
       back.className = "btn"; back.innerHTML = '←<span class="tb-lbl"> Back to</span> Economy by Country › Country Monitor';
-      [[2312, "", true], [1672, "tb-l", true], [1192, "tb-l tb-m", false], [776, "tb-l tb-m tb-s", false]].forEach(function (c) {
+      [[2312, ""], [1672, "tb-l"], [1192, "tb-l tb-m"], [776, "tb-l tb-m tb-s"]].forEach(function (c) {
         bar.style.cssText = "width:" + c[0] + "px;flex:none;box-sizing:border-box";
         T.fitTopbar();
         links = groups.querySelectorAll(".btn.jump");
         ok(bar.className === c[1] && !cut().length && title.offsetWidth >= 100, "top bar fits " + c[0] + " px with its title (" + [bar.className, bar.scrollWidth, title.offsetWidth, cut()] + ")");
-        ok(!!links[0].offsetParent === !c[1] && !!links[4].offsetParent === !!c[1] && !!stop.offsetParent === c[2], "top bar at " + c[0] + " px: links or their menu, Stop on the bar or in the menu");
-        document.getElementById("btn-more").click();
-        var menu = document.getElementById("pop-root").textContent;
-        ok(/Stop Libre Terminal/.test(menu) === !c[2] && /Restart the data services/.test(menu) === !c[2], "the ... menu has Restart and Stop only when the bar leaves them out");
-        T.closePop();
+        ok(!!links[0].offsetParent === !c[1] && !!links[4].offsetParent === !!c[1], "top bar at " + c[0] + " px: links or their menu");
+        [false, true].forEach(function (closed) {
+          side.classList.toggle("collapsed", closed);
+          document.getElementById("btn-more").click();
+          var menu = document.getElementById("pop-root").textContent;
+          ok(!!stop.offsetParent === !closed && /Stop Libre Terminal/.test(menu) === closed && /Restart the data services/.test(menu) === closed,
+            "Restart and Stop stand in the sidebar, and in the menu of the bar while it is closed (" + c[0] + " px, " + closed + ")");
+          T.closePop();
+        });
       });
       // a second group with a long name (Company > Estimates with a report picked) takes the next step instead of pushing buttons out
       groups.insertAdjacentHTML("afterbegin", '<div class="group"><label>Report</label><button class="dd-btn group-dd">2026-11-02 after the close, quarter ended Sep 2026</button><span>Nasdaq · USD</span></div>');
@@ -6374,6 +6378,7 @@ window.__fcPromise = (async function (T) {
       });
     } finally {
       if (keepStyle == null) bar.removeAttribute("style"); else bar.setAttribute("style", keepStyle);
+      side.className = keepSide;
       T.fitTopbar();
       if (keepCur) T.openDashboard(keepCur.id, keepTab, true);
       delete T.S.state.dashboards["user:bar"];
@@ -6666,7 +6671,7 @@ window.__fcPromise = (async function (T) {
         backend: { id: "x", url: "http://127.0.0.1:6950" }, scroller: stage, groupOf: function () { return null; }, groupsOf: function () { return []; }, overrides: function () { return {}; }, setView: function () {}, setGroup: function () {},
         broadcast: function () { return false; }, siblings: function () { return []; }, alternatives: function () { return []; }, hasFreeOnTab: function () { return false; }, onChange: function () {}, onRemove: function () {}, relayout: function () {} });
       stage.appendChild(card.node);
-      var said = function () { var b = card.node.querySelector(".chart-cfg-fold"); return b ? b.textContent.replace(/^\S+ /, "") : ""; };
+      var said = function () { var b = card.node.querySelector(".chart-cfg-fold"); return b ? b.textContent : ""; };
       var lines = function () { var p = card.node.querySelector(".plot"); return ((p && p.data) || []).map(function (t) { return t.name + ":" + t.y.filter(function (v) { return v != null; }).length; }).join(); };
       var show = async function (ids) { card.setParamValue("symbol", ids); await tick(60); return said() + " | " + lines(); };
       card.refresh(true); await tick(60);

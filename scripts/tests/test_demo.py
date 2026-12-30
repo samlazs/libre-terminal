@@ -84,7 +84,7 @@ check('DEMO_BASE = "./demo/data/"' in demo_js_txt, "demo.js uses relative ./demo
 page = (STATIC_SRC / "index.html").read_text(encoding="utf-8")
 assets = re.findall(r'"/static/([\w.-]+\.(?:css|js))"', page)
 demo = re.findall(r'"\./demo/static/([\w.-]+\.(?:css|js))"', index_txt)
-live_only = {"glass.js", "glass.css", "search_words.js", "search.js", "chat.js"}
+live_only = {"glass.js", "glass.css", "kit.css", "search_words.js", "search.js", "chat.js"}
 check([n for n in assets if n not in live_only] == demo == list(bd.STATIC_FILES), "shared assets in the same load order")
 check(demo.index("widget_frame.js") + 1 == demo.index("widgets.js"), "frame loads before card content")
 check(demo[demo.index("merge.js"):] == ["merge.js", "workspace.js", "dashboards.js", "restore.js", "state.js", "goto.js", "app.js"],

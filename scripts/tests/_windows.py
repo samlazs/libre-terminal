@@ -32,7 +32,7 @@ HEAD = r"""<!doctype html><title>starting</title><body><script>
     const toast = t.toast;
     t.toast = (m, x) => { t.said.push(m); return toast(m, x); };
     t.press = (label, at) => {
-      const b = t.all("button, .opt, .menu-item, .item", at).find(x => x.textContent.trim() === label || x.textContent.trim().startsWith(label));
+      const b = t.all("button, .opt, .menu-item, .item", at).find(x => [x.textContent.trim(), x.getAttribute("aria-label") || ""].some(w => w.startsWith(label)));
       assert(b, "button " + label + " in " + (at || doc.body).textContent.slice(-300));
       b.click();
     };
@@ -41,7 +41,7 @@ HEAD = r"""<!doctype html><title>starting</title><body><script>
       const item = items.find(x => x.label && x.label.startsWith(label)); assert(item, "menu " + label); return item.onClick(); };
     t.cardMenu = uid => {
       const menu = t.menu; let items; t.menu = (a, x) => { items = x; };
-      t.all("button", t.$('.w[data-uid="' + uid + '"]')).find(b => b.textContent === "⋯").click(); t.menu = menu;
+      t.all("button", t.$('.w[data-uid="' + uid + '"]')).find(b => b.getAttribute("aria-label") === "More").click(); t.menu = menu;
       return label => items.find(x => x.label === label).onClick();
     };
     t.uids = () => t.all(".w").map(w => w.dataset.uid);

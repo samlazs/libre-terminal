@@ -33,7 +33,7 @@ CASES = r"""
     b.research.shortlist("TSLA", "alpha"); await save(b);
     await until(() => a.$('.le-row[data-symbol="TSLA"]'), "TSLA listed");
     b.S.state.private.watchlists.push({id: "gamma", name: "Gamma", symbols: []}); b.saveState(); await save(b);
-    a.press("✕", a.$('.le-row[data-symbol="ONE"]')); await save(a);
+    a.press("Remove ONE", a.$('.le-row[data-symbol="ONE"]')); await save(a);
     const lists = (await read()).private.watchlists;
     assert(lists.length === 3 && lists.find(l => l.id === "alpha").symbols.join() === "TSLA", "lists " + JSON.stringify(lists));
   });
@@ -151,7 +151,8 @@ CASES = r"""
     assert((await read()).dashboards["d:semis"], "saved");
     a.press("Undo", a.$(".toast.offer")); await save(a);
     assert(!(await read()).dashboards["d:semis"] && a.uids().includes("s1"), "as shipped again " + JSON.stringify((await read()).dashboards["d:semis"]));
-    a.all("#tabs .tab .x")[1].click();
+    a.all("#tabs .tab")[1].click(); await wait(50);
+    a.$("#tabs .tab.active .x").click();
     a.press("Delete", await until(() => a.dialog(), "asks")); await wait(50); await save(a);
     a.press("Undo", a.$(".toast.offer")); await save(a);
     assert(!(await read()).dashboards["d:semis"] && a.S.cur.tabs.map(t => t.id).join() === "main,other", "tab back");

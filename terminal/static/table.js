@@ -1610,7 +1610,7 @@
     function fold() {
       var said = cfg.ys.map(named).join(", ") + (cfg.x ? " by " + named(cfg.x) : "") + (cfg.split ? ", split by " + named(cfg.split) : "");
       return el("button", { type: "button", class: "chart-cfg-fold", "aria-expanded": String(open), title: "Choose the columns, the split and the type of the chart",
-        onclick: function () { open = !open; build(); draw(); bar.firstChild.focus(); } }, (open ? "▾ " : "▸ ") + (open ? "Chart" : said));
+        onclick: function () { open = !open; build(); draw(); bar.firstChild.focus(); }, icon: open ? "down" : "right" }, open ? "Chart" : said);
     }
     function build() {
       bar.textContent = "";

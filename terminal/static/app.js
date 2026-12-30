@@ -28,7 +28,7 @@
       function finish(v) { if (done) return; done = true; m.close(); resolve(v); }
       var box = el("div", { class: "modal", style: { width: "min(420px, 92vw)" } }, [
         el("div", { class: "modal-head" }, [typeof title === "string" ? el("b", null, title) : title, body]),
-        el("div", { style: { display: "flex", gap: "8px", justifyContent: "flex-end", padding: "10px 14px" } }, [
+        el("div", { class: "modal-acts" }, [
           el("button", { class: "btn", type: "button", onclick: function () { finish(null); } }, "Cancel"),
           el("button", { class: "btn " + (danger ? "danger" : "primary"), type: "button", onclick: function () { finish(getValue()); } }, okLabel)
         ])
@@ -42,7 +42,7 @@
     });
   }
   function ask(title, value, okLabel) {
-    var input = el("input", { type: "text", value: value || "", style: { width: "100%", fontSize: "14px", padding: "7px 9px" } });
+    var input = el("input", { type: "text", value: value || "", class: "ask" });
     return dialog(title, input, okLabel || "OK", false, function () { return input.value.trim() || null; });
   }
   function confirmBox(text, okLabel) {
@@ -672,13 +672,14 @@
     box.textContent = "";
     function row(dash) {
       var modified = dash.source === "app" && S.state.dashboards[dash.id];
-      box.appendChild(el("div", { class: "dash-item" + (S.cur && S.cur.id === dash.id ? " active" : ""), title: dash.description || dash.name, onclick: function () { openDashboard(dash.id); } },
+      var here = !!S.cur && S.cur.id === dash.id;
+      box.appendChild(el("button", { class: "dash-item" + (here ? " active" : ""), type: "button", "aria-current": here ? "page" : null, title: dash.description || dash.name, onclick: function () { openDashboard(dash.id); } },
         [el("span", { class: "nm" }, dash.name), modified ? el("span", { class: "dot", title: "You customised this dashboard" }) : null]));
     }
     function match(d) { return !q || d.name.toLowerCase().indexOf(q) >= 0 || (d.description || "").toLowerCase().indexOf(q) >= 0; }
 
     var mine = userDashboards().filter(match);
-    box.appendChild(el("div", { class: "dash-sec" }, [el("span", null, "My dashboards"), el("button", { class: "icon-btn", type: "button", title: "New dashboard", onclick: newDashboard }, "+")]));
+    box.appendChild(el("div", { class: "dash-sec" }, [el("span", null, "My dashboards"), el("button", { class: "icon-btn", type: "button", icon: "plus", title: "New dashboard", onclick: newDashboard })]));
     mine.forEach(row);
     if (!mine.length && !q) box.appendChild(el("div", { class: "muted small", style: { padding: "2px 8px 6px" } }, "None yet. Press + to build one."));
 
@@ -687,8 +688,10 @@
       if (sec.id === "sources") list.sort(function (a, b) { return a.name.localeCompare(b.name); });
       if (!list.length) return;
       var open = q ? true : !collapsed(sec.id) || (S.cur && S.cur.section === sec.id && S.state.ui.collapsed[sec.id] == null && sec.id !== "sources");
-      var head = el("div", { class: "dash-sec click", title: open ? "Collapse" : "Expand" }, [el("i", { class: "caret" }, open ? "▾" : "▸"), el("span", null, sec.name), el("em", null, String(list.length))]);
-      head.addEventListener("click", function () { S.state.ui.collapsed[sec.id] = open; T.saveState(); paintSidebar(); });
+      var head = el("button", { class: "dash-sec click", type: "button", icon: open ? "down" : "right", "aria-expanded": String(open), "data-sec": sec.id }, [el("span", null, sec.name), open ? null : el("em", null, String(list.length))]);
+      head.addEventListener("click", function () { S.state.ui.collapsed[sec.id] = open; T.saveState(); paintSidebar();
+        var now = box.querySelector('[data-sec="' + sec.id + '"]'); if (now) now.focus({ preventScroll: true });      // drawn again: the keyboard goes on from here
+      });
       box.appendChild(head);
       if (open) list.forEach(row);
     });
@@ -790,8 +793,8 @@
     var b = $("session-back"), last = returns[returns.length - 1];
     b.classList.toggle("hidden", !last);
     b.textContent = "";
-    b.title = last ? "← Back to " + last.label : "";
-    if (last) b.append("←", el("span", { class: "tb-lbl" }, " Back to"), " " + last.label);
+    b.title = last ? "Back to " + last.label : "";
+    if (last) { b.append(el("span", { class: "tb-lbl" }, "Back to "), el("span", { class: "nm" }, last.label)); T.setIcon(b, "back"); }
     if (T.fitTopbar) T.fitTopbar();
     b.onclick = function () {
       var frame;
@@ -846,41 +849,52 @@
   }
   function curTab() { return S.cur ? S.cur.tabs.filter(function (t) { return t.id === S.tabId; })[0] : null; }
 
+  function renameTab(t) {
+    ask("Rename tab", t.name, "Rename").then(function (v) {
+      if (!v) return;
+      if (!S.cur || S.cur.tabs.indexOf(t) < 0) return T.toast(T.stateWords.away);
+      t.name = v; touch(); paintTabs();
+    });
+  }
+  function deleteTab(t) {
+    (t.items.length ? confirmBox('Delete tab "' + t.name + '" and its ' + t.items.length + " widgets?") : Promise.resolve(true)).then(function (ok) {
+      if (!ok) return;
+      if (!S.cur || S.cur.tabs.indexOf(t) < 0) return T.toast(T.stateWords.away);
+      desk.remove("the tab " + T.quote(t.name), null, function () { removeTab(t); });
+    });
+  }
+  function removeTab(t) {
+    S.cur.tabs = S.cur.tabs.filter(function (o) { return o !== t; });
+    var tpl = S.cur.id.indexOf("d:") === 0 && S.generated.filter(function (g) { return g.id === S.cur.id; })[0];
+    var builtIn = tpl ? (tpl.tabs || []).some(function (bt) { return bt.id === t.id; }) : !userTab(t, null);
+    if (builtIn) (S.cur.hiddenTabs = S.cur.hiddenTabs || []).push(t.id);      // a removed built-in tab stays removed
+    touch();
+    openTab(S.cur.tabs.some(function (o) { return o.id === S.tabId; }) ? S.tabId : S.cur.tabs[0].id);
+  }
+  /** What can be done with one tab: its right-click menu, and part of the dashboard menu for the open one. */
+  function tabItems(t) {
+    return [{ label: "Rename tab…", onClick: function () { renameTab(t); } }]
+      .concat(S.cur.tabs.length > 1 ? [{ label: "Delete tab…", danger: true, onClick: function () { deleteTab(t); } }] : []);
+  }
   function paintTabs() {
     var nav = $("tabs"); nav.textContent = "";
     if (!S.cur) return;
     S.cur.tabs.forEach(function (t) {
-      var x = el("span", { class: "x", title: "Delete tab" }, "✕");
-      var tab = el("div", { class: "tab" + (t.id === S.tabId ? " active" : ""), title: "Double-click to rename" }, [t.name, S.cur.tabs.length > 1 ? x : null]);
-      tab.addEventListener("click", function (e) { if (e.target !== x) openTab(t.id); });
-      tab.addEventListener("dblclick", function () { ask("Rename tab", t.name, "Rename").then(function (v) {
-        if (!v) return;
-        if (!S.cur || S.cur.tabs.indexOf(t) < 0) return T.toast(T.stateWords.away);
-        t.name = v; touch(); paintTabs();
-      }); });
-      x.addEventListener("click", function () {
-        (t.items.length ? confirmBox('Delete tab "' + t.name + '" and its ' + t.items.length + " widgets?") : Promise.resolve(true)).then(function (ok) {
-          if (!ok) return;
-          if (!S.cur || S.cur.tabs.indexOf(t) < 0) return T.toast(T.stateWords.away);
-          desk.remove("the tab " + T.quote(t.name), null, function () { removeTab(t); });
-        });
-      });
+      var here = t.id === S.tabId, tab = el("div", { class: "tab" + (here ? " active" : ""), title: "Double-click to rename, right-click for more" },
+        el("button", { class: "tab-go", type: "button", "aria-current": here ? "page" : null }, t.name));
+      // only the open tab has the cross: it keeps its own place there, and no tab is lost by a slip of the hand on the way
+      if (here && S.cur.tabs.length > 1) tab.appendChild(el("button", { class: "icon-btn x", type: "button", icon: "close", title: "Delete tab", "aria-label": "Delete tab " + t.name, onclick: function () { deleteTab(t); } }));
+      tab.addEventListener("click", function (e) { if (!e.target.closest(".x")) openTab(t.id); });
+      tab.addEventListener("dblclick", function (e) { if (!e.target.closest(".x")) renameTab(t); });
+      tab.addEventListener("contextmenu", function (e) { e.preventDefault(); T.menu(tab, tabItems(t)); });
       nav.appendChild(tab);
     });
-    function removeTab(t) {
-          S.cur.tabs = S.cur.tabs.filter(function (o) { return o !== t; });
-          var tpl = S.cur.id.indexOf("d:") === 0 && S.generated.filter(function (g) { return g.id === S.cur.id; })[0];
-          var builtIn = tpl ? (tpl.tabs || []).some(function (bt) { return bt.id === t.id; }) : !userTab(t, null);
-          if (builtIn) (S.cur.hiddenTabs = S.cur.hiddenTabs || []).push(t.id);      // a removed built-in tab stays removed
-          touch();
-          openTab(S.cur.tabs.some(function (o) { return o.id === S.tabId; }) ? S.tabId : S.cur.tabs[0].id);
-    }
-    nav.appendChild(el("div", { class: "tab add", title: "Add tab", onclick: addTab }, "+"));
+    nav.appendChild(el("button", { class: "icon-btn tab-add", type: "button", icon: "plus", title: "Add tab", onclick: addTab }));
     // tabs wider than the window (Company at 1440 px clipped "Sho…"; review G2): arrows at both ends, the wheel scrolls
     // sideways; the arrows show only while there is more to see on their side
     var step = function (d) { nav.scrollLeft += d * Math.max(120, nav.clientWidth * 0.6); tabArrows(nav); };
-    nav.insertBefore(el("div", { class: "tab-arrow l", title: "Earlier tabs", onclick: function () { step(-1); } }, "‹"), nav.firstChild);
-    nav.appendChild(el("div", { class: "tab-arrow r", title: "More tabs", onclick: function () { step(1); } }, "›"));
+    nav.insertBefore(el("button", { class: "tab-arrow l", type: "button", icon: "left", title: "Earlier tabs", onclick: function () { step(-1); } }), nav.firstChild);
+    nav.appendChild(el("button", { class: "tab-arrow r", type: "button", icon: "right", title: "More tabs", onclick: function () { step(1); } }));
     if (!nav._scrollWired) {
       nav._scrollWired = true;
       nav.addEventListener("wheel", function (e) {
@@ -1451,7 +1465,7 @@
     } else {
       e.appendChild(el("h2", null, "This tab is empty"));
       e.appendChild(el("div", null, "Add any of the " + S.backends.reduce(function (n, b) { return n + (b.count || 0); }, 0).toLocaleString() + " data widgets."));
-      e.appendChild(el("button", { class: "btn primary", type: "button", onclick: function () { openLibrary(); } }, "+ Widget"));
+      e.appendChild(el("button", { class: "btn primary", type: "button", icon: "plus", onclick: function () { openLibrary(); } }, "Add widget"));
     }
   }
 
@@ -1513,12 +1527,12 @@
     if (desk.last()) items.push({ label: T.stateWords.undo + desk.last(), onClick: desk.undo });
     var destination = T.research.active().id;
     var company = d && d.id === "d:eq-company" && d.groups.find(function (g) { return g.paramName === "symbol"; });
-    if (company && company.value) items.push({ label: "★ Watchlist · " + company.value, onClick: function () {
+    if (company && company.value) items.push({ label: "Add " + company.value + " to the list", onClick: function () {
       T.research.shortlist(company.value, destination);
     } });
     items.push({ label: "Active list · " + T.research.active().name, onClick: function () {
       T.menu($("btn-more"), T.lists.all().map(function (list) {
-        return { label: (T.research.active().id === list.id ? "✓ " : "") + list.name,
+        return { label: list.name, on: T.research.active().id === list.id,
           onClick: function () { T.research.activate(list.id); } };
       }).concat(["sep", { label: "Manage lists…", onClick: function () { T.lists.editWatchlist(T.research.active().id); } }]));
     } });
@@ -1537,7 +1551,10 @@
           T.saveState(); openDashboard(c.id, S.tabId);
         });
       } });
-      items.push({ label: "Add tab…", onClick: addTab });
+      var open = curTab();
+      items.push("sep", { label: "Add tab…", onClick: addTab });
+      if (open) items = items.concat(tabItems(open));
+      items.push("sep");
       items.push({ label: "Browse all data in this area…", onClick: function () { openLibrary(d.section); } });
       if (d.source === "user") {
         items.push({ label: "Rename dashboard…", onClick: renameDashboard });
@@ -1625,20 +1642,27 @@
     if (!S.lib) S.lib = buildLib();
     var be = "", type = "", area = typeof sectionId === "string" && sectionId !== "sources" ? sectionId : "", hl = 0, shown = [];
     var input = el("input", { type: "search", placeholder: "Search " + S.lib.length.toLocaleString() + " widgets: income statement, yield curve, CDS, CPI, options…", autocomplete: "off" });
-    var chips = el("div", { class: "chips" }), chips2 = el("div", { class: "chips" }), list = el("div", { class: "lib-list" }), foot = el("div", { class: "modal-foot" });
-    var box = el("div", { class: "modal" }, [el("div", { class: "modal-head" }, [input, chips2, chips]), list, foot]);
+    var chips = el("div", { class: "chips" }), areas = el("div", { class: "lib-areas", role: "group", "aria-label": "Area" }), list = el("div", { class: "lib-list" }), foot = el("div", { class: "modal-foot" });
+    var box = el("div", { class: "modal lib" }, [T.modalTitle("Add widget", function () { m.close(); }), el("div", { class: "modal-head" }, [input, chips]), el("div", { class: "lib-body" }, [areas, list]), foot]);
     var m = T.modal(box, null, "Add a widget");
-    function chip(label, on, fn) { return el("button", { class: "chip" + (on ? " on" : ""), type: "button", onclick: fn }, label); }
+    /** One choice out of a few: the button pressed is drawn again, so the keyboard goes on from it. */
+    function pick(label, cls, on, fn) {
+      return el("button", { class: cls + (on ? " on" : ""), type: "button", "aria-pressed": String(on), onclick: fn }, label);
+    }
+    function seg(name, options, cur, fn) {
+      return el("div", { class: "seg", role: "group", "aria-label": name }, options.map(function (o) { return pick(o[1], "", o[0] === cur, function () { fn(o[0]); draw(); }); }));
+    }
     function drawChips() {
-      chips2.textContent = "";
-      chips2.appendChild(chip("All areas", !area, function () { area = ""; draw(); }));
-      S.sections.forEach(function (s) { if (s.id !== "sources") chips2.appendChild(chip(s.name, area === s.id, function () { area = s.id; draw(); })); });
-      chips.textContent = "";
-      chips.appendChild(chip("All sources", !be, function () { be = ""; draw(); }));
-      S.backends.forEach(function (b) { if (b.up) chips.appendChild(chip(b.name, be === b.id, function () { be = b.id; draw(); })); });
-      chips.appendChild(el("span", { style: { width: "10px" } }));
-      [["", "Any type"], ["table", "Tables"], ["chart", "Charts"], ["newsfeed", "News"], ["markdown", "Text"], ["multi_file_viewer", "Documents"], ["iframe", "Interactive"]].forEach(function (t) {
-        chips.appendChild(chip(t[1], type === t[0], function () { type = t[0]; draw(); }));
+      T.keepFocus(areas, function () {
+        areas.textContent = "";
+        [{ id: "", name: "All areas" }].concat(S.sections.filter(function (s) { return s.id !== "sources"; })).forEach(function (s) {
+          areas.appendChild(pick(s.name, "lib-area", area === s.id, function () { area = s.id; draw(); list.scrollTop = 0; }));
+        });
+      });
+      T.keepFocus(chips, function () {
+        chips.textContent = "";
+        chips.appendChild(seg("Type", [["", "Any type"], ["table", "Tables"], ["chart", "Charts"], ["newsfeed", "News"], ["markdown", "Text"], ["multi_file_viewer", "Documents"], ["iframe", "Interactive"]], type, function (v) { type = v; }));
+        chips.appendChild(seg("Source", [["", "All sources"]].concat(S.backends.filter(function (b) { return b.up; }).map(function (b) { return [b.id, b.name]; })), be, function (v) { be = v; }));
       });
     }
     function draw() {
@@ -1665,7 +1689,7 @@
       shown.forEach(function (e, i) {
         var row = el("div", { class: "lib-item" + (i === hl ? " hl" : "") }, [
           el("span", { class: "nm" }, e.d.name),
-          el("span", { class: "tg" }, [el("span", { class: "tag" }, e.d.type === "multi_file_viewer" ? "docs" : e.d.type), e.src ? el("span", { class: "tag" }, e.src) : null, el("span", { class: "tag be-" + e.b.id }, e.b.id === "x" ? "terminal" : e.b.id === "v4" ? "legacy" : "main")]),
+          el("span", { class: "tg" }, [el("span", { class: "tag" }, e.d.type === "multi_file_viewer" ? "docs" : e.d.type), e.src ? el("span", { class: "tag" }, e.src) : null, e.b.id === "v4" ? el("span", { class: "tag be-v4" }, "legacy") : null]),
           el("span", { class: "ds" }, [e.area ? el("b", { class: "area" }, e.area.text) : null, (e.area ? " · " : "") + (e.d.description || [e.d.category, e.d.subCategory].filter(Boolean).join(" › "))])
         ]);
         row.addEventListener("click", function () { m.close(); addWidget(e); });
@@ -1828,10 +1852,10 @@
     if (S.restarting) return;
     S.restarting = true;
     var btn = $("btn-restart");
-    if (btn) { btn.classList.add("busy"); btn.disabled = true; btn.textContent = "Restarting…"; }
+    if (btn) { btn.classList.add("busy"); btn.disabled = true; btn.querySelector(".lbl").textContent = "Restarting…"; }
     function restoreBtn() {
       S.restarting = false;
-      if (btn) { btn.classList.remove("busy"); btn.disabled = false; btn.textContent = "Restart"; }
+      if (btn) { btn.classList.remove("busy"); btn.disabled = false; btn.querySelector(".lbl").textContent = "Restart"; }
     }
     if (T.clearAllCaches) T.clearAllCaches();
     T.toast("Restarting data services…");
@@ -1931,11 +1955,11 @@
     if (!go) return;
     S.stopping = true;
     var btn = $("btn-stop");
-    if (btn) { btn.disabled = true; btn.textContent = "Stopping…"; }
+    if (btn) { btn.disabled = true; btn.querySelector(".lbl").textContent = "Stopping…"; }
     T.toast("Stopping Libre Terminal…");                     // the button is in the ... menu on a narrow bar
     if ((!await writer.flush() || writer.pending()) && !await T.confirm("Your last changes are not saved yet. The bar at the top says why. Stop anyway?", "Stop anyway")) {
       S.stopping = false;
-      if (btn) { btn.disabled = false; btn.textContent = "Stop"; }
+      if (btn) { btn.disabled = false; btn.querySelector(".lbl").textContent = "Stop"; }
       return;
     }
     try {
@@ -1943,7 +1967,7 @@
       if (!res.ok) throw T.httpError(res.status, await res.text().catch(function () { return ""; }));
     } catch (e) {
       S.stopping = false;
-      if (btn) { btn.disabled = false; btn.textContent = "Stop"; }
+      if (btn) { btn.disabled = false; btn.querySelector(".lbl").textContent = "Stop"; }
       T.toast("Stop failed: " + T.userText(e, { source: "The terminal" }) + " Use Stop Libre Terminal in the Start menu (or Stop.cmd).", true);
       return;
     }

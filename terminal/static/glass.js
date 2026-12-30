@@ -226,7 +226,7 @@ window.T = window.T || {};
     /** Rows for the dashboard menu (app.js moreMenu). */
     menu: function () {
       return ["sep"].concat([["", "standard"], ["pro", "Pro"], ["glass", "Glass Desk"]].map(function (d) {
-        return { label: (now() === d[0] ? "✓ " : "") + "Look: " + d[1], onClick: function () { choose(d[0], true); } };
+        return { label: "Look: " + d[1], on: now() === d[0], onClick: function () { choose(d[0], true); } };
       }));
     },
     /** The saved choice, once the state is read. A choice made before that wins. */

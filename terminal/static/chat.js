@@ -350,7 +350,7 @@ window.T = window.T || {};
     head.appendChild(rel);
     refs.modeBtn = btn("", "icon-btn chat-mode", function () { setMode(L.mode === "float" ? "dock" : "float"); });
     head.appendChild(refs.modeBtn);
-    head.appendChild(btn("×", "icon-btn chat-close", close, "Close (Esc)"));
+    head.appendChild(T.setIcon(btn("", "icon-btn chat-close", close, "Close (Esc)"), "close"));
     root.appendChild(head);
     refs.me = el("div", "chat-me hidden");
     root.appendChild(refs.me);
@@ -687,7 +687,7 @@ window.T = window.T || {};
     if (C.tab === "dms" && !C.peer) return renderThreads(b);
     if (C.tab === "dms") {
       var bar = el("div", "chat-thread-bar");
-      bar.appendChild(btn("‹ " + (C.reqView ? "Requests" : "Chats"), "icon-btn chat-back", C.reqView ? openRequests : showList, C.reqView ? "Back to the message requests" : "Back to the chat list"));
+      bar.appendChild(T.setIcon(btn(C.reqView ? "Requests" : "Chats", "icon-btn chat-back", C.reqView ? openRequests : showList, C.reqView ? "Back to the message requests" : "Back to the chat list"), "back"));
       authorNodes(bar, C.peer, nameOf(C.peer), "chat-thread-name");
       if (verified(C.peer)) bar.appendChild(verifiedMark(C.peer));
       var peer = C.peer;
@@ -1194,7 +1194,7 @@ window.T = window.T || {};
   function roomBar(b) {
     var r = viewRoom();
     var bar = el("div", "chat-thread-bar chat-room-bar");
-    bar.appendChild(btn("‹ Chats", "icon-btn chat-back", showList, "Back to the chat list"));
+    bar.appendChild(T.setIcon(btn("Chats", "icon-btn chat-back", showList, "Back to the chat list"), "back"));
     var nm = el("span", "chat-thread-name chat-room-name", roomLabel(r));
     bar.appendChild(nm);
     if (r.locked) bar.appendChild(lockMark());
@@ -1213,7 +1213,7 @@ window.T = window.T || {};
     if (r.read_only) {
       var ro = el("div", "chat-readonly-banner");
       ro.appendChild(el("span", "", "This room is read-only — members moved to a new room."));
-      if (roomOf(r.moved_to)) ro.appendChild(btn("Open new room →", "btn chat-moved-inline", function () { enterRoom(r.moved_to, true); }, "Switch to the new room"));
+      if (roomOf(r.moved_to)) ro.appendChild(btn("Open new room", "btn chat-moved-inline", function () { enterRoom(r.moved_to, true); }, "Switch to the new room"));
       b.appendChild(ro);
     }
     refs.invite = el("div", "chat-invite-slot chat-invite-room");
@@ -1221,7 +1221,7 @@ window.T = window.T || {};
   }
   function dmsBar(v) {
     var bar = el("div", "chat-thread-bar chat-dms-bar");
-    bar.appendChild(btn("‹ Chats", "icon-btn chat-back", showList, "Back to the chat list"));
+    bar.appendChild(T.setIcon(btn("Chats", "icon-btn chat-back", showList, "Back to the chat list"), "back"));
     bar.appendChild(el("span", "chat-thread-name", "Direct messages"));
     var acts = el("span", "chat-room-acts");
     acts.appendChild(btn("Close", "chat-act chat-room-close", function () { setDmsOpen(false); }, "Close direct messages: stop receiving them"));
@@ -1266,7 +1266,7 @@ window.T = window.T || {};
     });
     refs.mentionMenu = menu;
     row.appendChild(ta);
-    var cb = btn("+ Card", "btn chat-card-add", function () { startPick(); }, "Attach a card of the open dashboard tab");
+    var cb = T.setIcon(btn("Card", "btn chat-card-add", function () { startPick(); }, "Attach a card of the open dashboard tab"), "plus");
     row.appendChild(cb);
     var sb = btn("Send", "btn primary chat-send", function () { send(); });
     row.appendChild(sb);
@@ -1819,7 +1819,7 @@ window.T = window.T || {};
   // ---------------------------------------------------------------- message requests (no badge, no notification)
   function renderRequests(b) {
     var bar = el("div", "chat-thread-bar chat-requests-bar");
-    bar.appendChild(btn("‹ Chats", "icon-btn chat-back", showList, "Back to the chat list"));
+    bar.appendChild(T.setIcon(btn("Chats", "icon-btn chat-back", showList, "Back to the chat list"), "back"));
     bar.appendChild(el("span", "chat-thread-name", "Message requests"));
     b.appendChild(bar);
     var v = el("div", "chat-view chat-requests");
@@ -2456,7 +2456,7 @@ window.T = window.T || {};
       s.width = vw < SMALL_W ? "" : clamp(L.dockW, MIN_W, Math.max(MIN_W, vw * 0.7)) + "px";
     }
     if (refs.modeBtn) {
-      refs.modeBtn.textContent = f ? "\u21E5" : "\u29C9";
+      T.setIcon(refs.modeBtn, f ? "dock" : "popout");
       refs.modeBtn.title = f ? "Dock on the right (double-click the title bar)" : "Pop out into a window you can move and resize (double-click the title bar)";
       refs.modeBtn.setAttribute("aria-label", f ? "Dock the chat on the right" : "Pop out the chat");
     }

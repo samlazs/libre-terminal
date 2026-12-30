@@ -39,7 +39,7 @@
       var secs = /~(\d+)\s*s\b/.exec(m), wait;
       if (secs) { secs = +secs[1]; wait = secs < 90 ? secs + " seconds" : Math.ceil(secs / 60) + " minutes"; }
       else wait = (/OECD/i.test(m + src) ? 10 : 2) + " minutes";
-      return { cls: "ratelimit", kind: "info", text: src + " is limiting how often it can be asked right now.", hint: "Try again in about " + wait + " (press ↻)." };
+      return { cls: "ratelimit", kind: "info", text: src + " is limiting how often it can be asked right now.", hint: "Try again in about " + wait + " (press Reload)." };
     }
     if (/\b40[13]\b|Unauthorized|Forbidden|Invalid API key|invalid credentials|Access denied/i.test(m))
       return { cls: "denied", kind: "info", text: src + " refused the request (access denied).", hint: ctx.provider && KEY_NAMES[ctx.provider] ? "Check the " + KEY_NAMES[ctx.provider] + " API key in local/api_keys.env (Setup-Keys.cmd), then restart." : "The source blocks this kind of request at the moment. Try again later." };
@@ -48,14 +48,14 @@
     if (/Invalid URL\..*HTM or HTML/i.test(m))
       return { cls: "input", kind: "info", text: "Open HTML only reads .htm/.html filings.", hint: "This filing is XML or another format — view it in Filing Viewer or pick a .htm document in Filing Headers.", param: "url" };
     if (/\b[45]\d\d (Client|Server) Error|HTTP Error [45]\d\d|status code [45]\d\d/i.test(m) && !/\b40[13]\b|Unauthorized|Forbidden/i.test(m))
-      return { cls: "upstream", kind: "info", text: src + " is not answering properly right now (its server returned an error).", hint: "The problem is at the source, not in your settings. Try again later (press ↻)." };
+      return { cls: "upstream", kind: "info", text: src + " is not answering properly right now (its server returned an error).", hint: "The problem is at the source, not in your settings. Try again later (press Reload)." };
     var need = /^(\w+): Field required/.exec(m) || /validation errors? for \w+\s+(\w+)\s+Field required/.exec(m) || /"loc":\s*\[[^\]]*"(\w+)"\][^}]*"type":\s*"missing"/.exec(m);
     if (need || /^Please (enter|select|provide)|^Provide |is required\.?$|must be provided|^Set \w/i.test(m)) {
       var label = need ? ((ctx.param && ctx.param(need[1])) || String(need[1]).replace(/_/g, " ")) : null;
       return { cls: "input", kind: "info", text: label ? "Enter " + label + " to load this card." : m.replace(/\s*\(.*$/, "").slice(0, 160), hint: null, param: need ? need[1] : null };
     }
     if (/slow to answer the first request|keeps loading in the background/i.test(m))
-      return { cls: "slow", kind: "info", text: src + " is slow to answer the first request for this dataset.", hint: "It keeps loading in the background; press ↻ in a minute." };
+      return { cls: "slow", kind: "info", text: src + " is slow to answer the first request for this dataset.", hint: "It keeps loading in the background; press Reload in a minute." };
     if (/No (options|data|results) (found|returned|available)|Could not find CIK|CIK not found|No .* found for|covers U\.S\.|is not (supported|covered)|Symbol .* was not found|no price history/i.test(m) && !/route|Not Found$/i.test(m))
       return { cls: "covered", kind: "info", text: "Not covered" + (ctx.symbol ? " for " + ctx.symbol : "") + " by " + src + ".", hint: "Try another symbol." };
     // The Yahoo substitute refuses to combine a newer after-hours spot with regular-session options.
@@ -68,11 +68,11 @@
     var noQuote = /Yahoo Finance (has no bid\/ask quotes|returned no option prices recent enough)[^"]*/.exec(m);
     if (noQuote) return { cls: "message", kind: "info", text: noQuote[0], hint: null };
     if (/failed after \d+ attempts|request failed|timed? ?out|Timeout|No answer after \d+ seconds|incomplete response|not answering|not responding|not reachable|did not answer|Connection (aborted|reset|refused)|ConnectionReset|RemoteDisconnected|Server disconnected|\b(502|503|504)\b|Bad Gateway|Service Unavailable|Internal Server Error|HTTPError|HTTP Error \d|Client Error|Error fetching data|Expecting value|framing layer|curl:|SSL|certificate|returned no|returned nothing|could not be read|moved the source|Worksheet named|no item named|not reachable/i.test(m))
-      return { cls: "upstream", kind: "info", text: src + " is not answering properly right now.", hint: "The problem is at the source, not in your settings. Try again later (press ↻)." };
+      return { cls: "upstream", kind: "info", text: src + " is not answering properly right now.", hint: "The problem is at the source, not in your settings. Try again later (press Reload)." };
     if (ctx.userMessage)            // the terminal's own views explain themselves; only URLs are taken out
       return { cls: "message", kind: "info", text: m.replace(/\s*\(?https?:\/\/[^\s)]+\)?/g, "").slice(0, 300), hint: null };
     var ref = T.errorRef(m);
-    return { cls: "bug", kind: "err", text: "This card failed inside the terminal (ref " + ref + ").", hint: "Press ↻ to retry. The details are written to local/logs/ui.log under that reference.", ref: ref, detail: m };
+    return { cls: "bug", kind: "err", text: "This card failed inside the terminal (ref " + ref + ").", hint: "Press Reload to retry. The details are written to local/logs/ui.log under that reference.", ref: ref, detail: m };
   };
 
   /**
@@ -94,26 +94,26 @@
   }
   T.classifyKind = function (kind, msg, ctx, info) {
     ctx = ctx || {}; info = info || {};
-    var src = ctx.source || "The source", clean = T.cleanMessage(msg), atSource = "The problem is at the source, not in your settings. Try again later (press ↻).";
+    var src = ctx.source || "The source", clean = T.cleanMessage(msg), atSource = "The problem is at the source, not in your settings. Try again later (press Reload).";
     if (kind === "input") return { cls: "input", kind: "info", text: clean || "Choose the missing setting to load this card.", hint: null, param: null };
     if (kind === "not_covered") return { cls: "covered", kind: "info", text: clean || ("Not covered" + (ctx.symbol ? " for " + ctx.symbol : "") + " by " + src + "."), hint: "Try another symbol." };
     if (kind === "demo_unavailable") return { cls: "demo", kind: "info", text: clean || "Not included in this frozen preview.", hint: "Download Libre Terminal locally for live data across all 28 dashboards and any global ticker." };
-    if (kind === "rate_limited") return { cls: "ratelimit", kind: "info", text: src + " is limiting how often it can be asked right now.", hint: "Try again in about " + waitText(info.retryAfter, /OECD/i.test(String(msg) + src) ? 10 : 2) + " (press ↻)." };
+    if (kind === "rate_limited") return { cls: "ratelimit", kind: "info", text: src + " is limiting how often it can be asked right now.", hint: "Try again in about " + waitText(info.retryAfter, /OECD/i.test(String(msg) + src) ? 10 : 2) + " (press Reload)." };
     if (kind === "timeout") {
       if (/^The data service is starting/.test(clean)) return { cls: "slow", kind: "info", text: "The data service is starting.", hint: "This card loads by itself as soon as it is ready." };
-      if (/keeps loading in the background/i.test(String(msg))) return { cls: "slow", kind: "info", text: src + " is slow to answer the first request for this dataset.", hint: "It keeps loading in the background; press ↻ in a minute." };
+      if (/keeps loading in the background/i.test(String(msg))) return { cls: "slow", kind: "info", text: src + " is slow to answer the first request for this dataset.", hint: "It keeps loading in the background; press Reload in a minute." };
       return { cls: "upstream", kind: "info", text: src + " did not answer in time.", hint: atSource };
     }
     if (kind === "unavailable") {   // the server's own words (data services starting or restarting) when it marks them for the user
       var said = info && info.userMessage === true && clean;
-      return { cls: "upstream", kind: "info", text: said || "The terminal is busy or restarting.", hint: said ? null : "Press ↻ in a moment." };
+      return { cls: "upstream", kind: "info", text: said || "The terminal is busy or restarting.", hint: said ? null : "Press Reload in a moment." };
     }
     if (kind === "upstream") {
       var own = ctx.userMessage && clean && !/not reachable|did not answer|answered with|^HTTP \d{3}\b|not answering/i.test(clean);
       return { cls: own ? "message" : "upstream", kind: "info", text: own ? clean : src + " is not answering properly right now.", hint: own ? null : atSource };
     }
     var ref = (/\(ref (\w+)/.exec(String(msg)) || [])[1] || T.errorRef(msg);
-    return { cls: "bug", kind: "err", text: "This card failed inside the terminal (ref " + ref + ").", hint: "Press ↻ to retry. The details are written to local/logs/ui.log under that reference.", ref: ref, detail: String(msg) };
+    return { cls: "bug", kind: "err", text: "This card failed inside the terminal (ref " + ref + ").", hint: "Press Reload to retry. The details are written to local/logs/ui.log under that reference.", ref: ref, detail: String(msg) };
   };
 
   /** Footer trust signals: warning styling for failed-fetch fallbacks (`stale`, `fallback`, `truncated`), calm muted styling for background SWR (`cached`). */
@@ -332,7 +332,7 @@
       sub.textContent = "";
       sub.appendChild(el("span", { class: "k" }, "Source: "));
       sub.appendChild(document.createTextNode((card.narrowNow ? T.shortSource(lab) : lab) || "…"));
-      if (alts.length > 1) sub.appendChild(el("span", { class: "dd" }, " ▾"));
+      if (alts.length > 1) sub.appendChild(el("span", { class: "dd" }, T.icon("down")));
       sub.classList.toggle("has-alt", alts.length > 1);
       sub.title = alts.length > 1 ? "Data source: " + (lab || "loading") + ". Click to switch source (" + alts.length + " available) or see the series used." : "Data source: " + (lab || "loading") + ". Click for details and links.";
     }
@@ -342,7 +342,7 @@
       if (alts.length > 1) {
         box.appendChild(el("div", { class: "src-h" }, "Source for this card"));
         alts.forEach(function (a) {
-          var row = el("div", { class: "opt" + (a.current ? " sel" : "") + (a.dim ? " dim" : ""), title: a.note || a.label }, [el("span", { class: "ck" }, a.current ? "✓" : ""), el("span", { class: "nm" }, a.label), a.note ? el("span", { class: "nt" }, a.note) : null]);
+          var row = el("div", { class: "opt" + (a.current ? " sel" : "") + (a.dim ? " dim" : ""), title: a.note || a.label }, [el("span", { class: "ck" }, a.current ? T.icon("check") : null), el("span", { class: "nm" }, a.label), a.note ? el("span", { class: "nt" }, a.note) : null]);
           row.addEventListener("mousedown", function (e) {
             e.preventDefault(); T.closePop();
             if (a.current) return;
@@ -364,7 +364,7 @@
     sub.addEventListener("click", function (e) { e.stopPropagation(); openSources(); });
     var tools = el("div", { class: "w-tools" });
     var head = el("div", { class: "w-head" }, [title, sub, tools]);
-    function toggleMax() { node.classList.toggle("max"); ctx.relayout(); }
+    function toggleMax() { node.classList.toggle("max"); drawTools(); ctx.relayout(); }
     head.addEventListener("dblclick", function (e) {
       if (e.target && e.target.closest && e.target.closest("button,input,select,a,.dd,.w-sub")) return;
       toggleMax();
@@ -452,7 +452,10 @@
     }
 
     // ---------- tools ----------
-    function tool(text, tip, fn, on) { return el("button", { class: "icon-btn" + (on ? " on" : ""), type: "button", title: tip, onclick: fn }, text); }
+    /** name: its words, or with an icon alone its name for a screen reader. */
+    function tool(name, tip, fn, on, icon, words) {
+      return el("button", { class: "icon-btn" + (on ? " on" : ""), type: "button", icon: icon, title: tip, "aria-label": icon && !words ? name : null, onclick: fn }, icon && !words ? null : name);
+    }
     /** Flip, chart/table and the settings bar: a view preference of this card (state.cardview), not a layout edit. */
     function pref(k, v) { if (ctx.setPref) ctx.setPref(item, k, v); else { item[k] = v; ctx.onChange(); } }
     function watchlistSymbols() {
@@ -474,14 +477,14 @@
       headButtons.forEach(function (b) {
         if (head.scrollWidth <= head.clientWidth) return;
         b.classList.add("hidden");
-        if (!b.classList.contains("w-ai-tag")) moreItems.push({ label: b.textContent.length > 2 ? b.textContent : b.title, onClick: function () { b.click(); } });
+        if (!b.classList.contains("w-ai-tag")) moreItems.push({ label: b.textContent || b.getAttribute("aria-label"), onClick: function () { b.click(); } });
       });
     }
     function paintTools() {
       tools.textContent = "";
       var isTable = def.type === "table" || (def.type === "chart" && item.view === "table");
       if (card.tv && isTable && item.view !== "chart" && !item.compact) {
-        var f = el("input", { type: "search", class: "w-filter", placeholder: "filter…", value: card.filterVal, oninput: T.debounce(function () { card.filterVal = f.value; card.tv.setFilter(card.filterVal); }, 180) });
+        var f = el("input", { type: "search", class: "w-filter", placeholder: "Filter rows…", "aria-label": "Filter rows", title: "Filter rows", value: card.filterVal, oninput: T.debounce(function () { card.filterVal = f.value; card.tv.setFilter(card.filterVal); }, 180) });
         tools.appendChild(f);
         // "My list": rows of the active watchlist only (a view choice, never a layout edit)
         if (card.tv.hasSymbolCol && card.tv.hasSymbolCol() && !def.symbolList && def.widgetId !== SCATTER) {
@@ -500,12 +503,12 @@
         tools.appendChild(tool("Edit", "Create watchlists, add or remove symbols", function () {
           (card.lastJson && card.lastJson.results || []).forEach(function (r) { T.sec.learn(r.symbol, r.name); });
           T.lists.editWatchlist(T.lists.current(item).id, function (id) { if (id && id !== T.lists.current(item).id) pickList(id); else { paintTitle(); drawParams(); } });
-        }));
+        }, false, "edit", true));
       } else if (def.symbolList === "peers") {
         tools.appendChild(tool("Peers", "Change the peer group of this company", function () {
           (card.lastJson && card.lastJson.results || []).forEach(function (r) { T.sec.learn(r.symbol, r.name); });
           T.lists.editPeers(eff().symbol, card.lastJson && card.lastJson.auto ? card.lastJson.peers : null);
-        }));
+        }, false, "edit", true));
       }
       // the header keeps the title readable: export, reload and maximize stay visible, the rest sits in the "⋯" menu
       var more = [];
@@ -539,9 +542,9 @@
       if (!def.symbolList && (def.widgetId === SCATTER || def.type === "newsfeed" || (card.tv && card.tv.hasSymbolCol()))) {
         more.push({ label: "Pin research list…", onClick: function () {
           var pin = T.lists.pin(item);
-          T.menu(moreBtn, [{ label: (pin ? "" : "✓ ") + "Follow active list", onClick: function () { pickList(""); } }].concat(
+          T.menu(moreBtn, [{ label: "Follow active list", on: !pin, onClick: function () { pickList(""); } }].concat(
             T.lists.all().map(function (l) {
-              return { label: (pin && pin.id === l.id ? "✓ " : "") + l.name, onClick: function () { pickList(l.id); } };
+              return { label: l.name, on: !!pin && pin.id === l.id, onClick: function () { pickList(l.id); } };
             })));
         } });
       }
@@ -554,24 +557,24 @@
         if (/^economy_(fred_series_fred|survey_bls_series_bls)_obb$/.test(def.widgetId)) {
           tools.appendChild(tool(item.view === "chart" ? "Table" : "Chart", "Switch series view", function () {
             pref("view", item.view === "chart" ? "table" : "chart"); renderData();
-          }));
+          }, false, item.view === "chart" ? "table" : "chart"));
         }
-        more.push({ label: (item.view === "chart" ? "✓ " : "") + "Plot this table", onClick: function () { pref("view", item.view === "chart" ? "table" : "chart"); renderData(); } });
-        if (card.tv.canTranspose && item.view !== "chart") more.push({ label: (card.tv.isTransposed() ? "✓ " : "") + "Flip rows and columns", onClick: function () { pref("flip", !card.tv.isTransposed()); card.tv.setTranspose(item.flip); drawTools(); } });
+        more.push({ label: "Plot this table", on: item.view === "chart", onClick: function () { pref("view", item.view === "chart" ? "table" : "chart"); renderData(); } });
+        if (card.tv.canTranspose && item.view !== "chart") more.push({ label: "Flip rows and columns", on: !!card.tv.isTransposed(), onClick: function () { pref("flip", !card.tv.isTransposed()); card.tv.setTranspose(item.flip); drawTools(); } });
       }
       // a flipped table lists its columns as rows: the picker still chooses which of them are shown
       if (card.tv && isTable && item.view !== "chart" && !card.tv.statement && card.tv.cols.length > 3) {
         more.push({ label: "Columns… (" + card.tv.shownFields().length + " of " + card.tv.cols.length + ")", onClick: function () { columnPicker(moreBtn); } });
       }
       if (def.type === "chart" && card.lastJson && card.lastJson.results) {
-        tools.appendChild(tool(item.view === "table" ? "Chart" : "Table", "Switch between chart and data", function () { pref("view", item.view === "table" ? "chart" : "table"); renderData(); }));
+        tools.appendChild(tool(item.view === "table" ? "Chart" : "Table", "Switch between chart and data", function () { pref("view", item.view === "table" ? "chart" : "table"); renderData(); }, false, item.view === "table" ? "chart" : "table"));
       }
       paintSource();
       var ex = exportItems();
       // a narrow card keeps its title readable: export and maximize move into the "⋯" menu
       if (ex.length && card.narrowNow) more.unshift({ label: "Export…", onClick: function () { setTimeout(function () { T.menu(moreBtn, exportItems()); }, 0); } });
       else if (ex.length) {
-        var exBtn = tool("⤓", "Export: copy the table, download CSV or the chart as PNG", function () { T.menu(exBtn, exportItems()); });
+        var exBtn = tool("Export", "Export: copy the table, download CSV or the chart as PNG", function () { T.menu(exBtn, exportItems()); }, false, "download");
         tools.appendChild(exBtn);
       }
       if (def.params.some(function (p) { return p.show !== false && p.paramName && !ctx.groupOf(item, p.paramName) && stripParams().indexOf(p.paramName) < 0; })) {
@@ -581,7 +584,8 @@
         var tagOn = !!(T.ai && T.ai.isCardTagged && T.ai.isCardTagged(item.uid));
         var aiTag = el("button", { class: "icon-btn w-ai-tag" + (tagOn ? " on" : ""), type: "button",
           title: tagOn ? "Remove card from AI chat context" : "Add card to AI chat context",
-          "aria-pressed": tagOn ? "true" : "false" }, "✦");
+          "aria-label": "AI chat context", icon: "spark",
+          "aria-pressed": tagOn ? "true" : "false" });
         aiTag.addEventListener("mousedown", function (e) { e.stopPropagation(); });
         aiTag.addEventListener("click", function (e) {
           e.stopPropagation();
@@ -589,18 +593,20 @@
         });
         tools.appendChild(aiTag);
       }
-      tools.appendChild(tool("↻", "Reload", function () { refresh(true); }));
-      if (card.narrowNow) more.push({ label: "Maximize (Esc to restore)", onClick: toggleMax });
-      else tools.appendChild(tool("⤢", "Maximize / restore (double-click header, Esc)", toggleMax));
+      var reloadBtn = tool("Reload", "Reload", function () { refresh(true); }, false, "reload");
+      tools.appendChild(reloadBtn);
+      var big = node.classList.contains("max");
+      if (card.narrowNow) more.push({ label: big ? "Restore" : "Maximize (Esc to restore)", onClick: toggleMax });
+      else tools.appendChild(tool(big ? "Restore" : "Maximize", big ? "Restore (double-click header, Esc)" : "Maximize (double-click header)", toggleMax, false, big ? "restore" : "expand"));
       more.push("sep", { label: "Remove from dashboard", danger: true, onClick: function () { ctx.onRemove(); } });
-      var moreBtn = tool("⋯", "More: columns, flip, plot, settings, remove", function () {
+      var moreBtn = tool("More", "More: columns, flip, plot, settings, remove", function () {
         var field = pdef("cusip") && cur("cusip") ? "cusip" : "symbol";
         var group = ctx.groupOf(item, field);
         var entity = group && ctx.groupRef ? ctx.groupRef(group) : T.entities.resolve(field, cur(field), null, item);
         T.menu(moreBtn, T.entities.actions(entity).concat(moreItems, more));
-      });
+      }, false, "more");
       tools.appendChild(moreBtn);
-      headButtons = [].filter.call(tools.querySelectorAll("button"), function (b) { return b !== moreBtn && b.textContent !== "↻"; });
+      headButtons = [].filter.call(tools.querySelectorAll("button"), function (b) { return b !== moreBtn && b !== reloadBtn; });
       fitTools();
     }
 
@@ -629,11 +635,11 @@
     if (item.uid) node.dataset.uid = String(item.uid);
     var apart = down && (backend.service === "blocked" || backend.service === "moved");         // the banner says what to do
     var head = el("div", { class: "w-head" }, [el("span", { class: "w-title", title: name }, name), el("span", { class: "w-sub" }, down && !apart ? "waiting for the data backend" : ""),
-      el("div", { class: "w-tools" }, el("button", { class: "icon-btn", type: "button", title: "Remove from dashboard", onclick: onRemove }, "✕"))]);
+      el("div", { class: "w-tools" }, el("button", { class: "icon-btn", type: "button", icon: "close", title: "Remove from dashboard", onclick: onRemove }))]);
     node.appendChild(head);
     var stopped = down && (backend.service === "stopped" || backend.service === "not started");
     var msg = (!backend && item.backend === "v4")
-      ? el("div", { class: "msg center" }, [el("span", null, "This card uses the optional legacy V4 backend."), el("div", { class: "hint" }, "Start with Start.cmd --with-v4 (after Install.cmd --with-v4), or remove the card with ✕.")])
+      ? el("div", { class: "msg center" }, [el("span", null, "This card uses the optional legacy V4 backend."), el("div", { class: "hint" }, "Start with Start.cmd --with-v4 (after Install.cmd --with-v4), or remove this card.")])
       : apart
       ? el("div", { class: "msg center" }, [el("span", null, backend.service === "moved" ? backend.name + " is on another port now." : backend.name + " cannot start: " + backend.serviceWhy + "."),
         el("div", { class: "hint" }, backend.service === "moved" ? "Reload this page to use it." : "The message at the top of the page says what to do.")])
@@ -641,7 +647,7 @@
       ? el("div", { class: "msg center" }, [el("span", null, backend.name + (backend.service === "stopped" ? " has stopped (it crashed repeatedly)." : " is not running.")), el("div", { class: "hint" }, "Start the terminal again with Start.cmd (or start.sh), then reload this page.")])
       : down
       ? el("div", { class: "msg center" }, [el("div", { class: "spin" }), el("span", null, "The data backend is starting or restarting."), el("div", { class: "hint" }, "This card loads by itself as soon as it is back (usually within a minute).")])
-      : el("div", { class: "msg center" }, [el("span", null, "This data function is not offered by the running backends any more."), el("div", { class: "hint" }, "Remove the card with ✕, or reset the tab from the ⋯ menu.")]);
+      : el("div", { class: "msg center" }, [el("span", null, "This data function is not offered by the running backends any more."), el("div", { class: "hint" }, "Remove this card, or reset the dashboard in its menu (top bar › Dashboard actions).")]);
     node.appendChild(el("div", { class: "w-body" }, msg));
     var rz = el("div", { class: "w-resize" }); node.appendChild(rz);
     return { node: node, head: head, resize: rz, item: item, def: null, missing: true, isFrame: false, backend: item.backend, refresh: function () {}, check: function () {}, retryIfFailed: function () {},

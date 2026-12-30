@@ -101,8 +101,8 @@
         e.preventDefault();
         if (keep.q !== find.value) { keep.q = find.value; draw(); step(1); } else step(e.shiftKey ? -1 : 1);
       } });
-    var prev = el("button", { type: "button", class: "icon-btn", title: "Previous match (Shift+Enter)", onclick: function () { step(-1); } }, "‹");
-    var next = el("button", { type: "button", class: "icon-btn", title: "Next match (Enter)", onclick: function () { step(1); } }, "›");
+    var prev = el("button", { type: "button", class: "icon-btn", title: "Previous match (Shift+Enter)", icon: "up", onclick: function () { step(-1); } });
+    var next = el("button", { type: "button", class: "icon-btn", title: "Next match (Enter)", icon: "down", onclick: function () { step(1); } });
     if (rows.length) bar.appendChild(el("div", { class: "tr-search" }, [find, prev, next, count]));
 
     bar.appendChild(el("span", { class: "tr-end" }, [

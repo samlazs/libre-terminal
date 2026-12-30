@@ -166,7 +166,7 @@
         if (hl >= shown.length) hl = 0;
         shown.forEach(function (o, i) {
           var on = cur.indexOf(String(o.value)) >= 0;
-          var row = el("div", { class: "opt" + (on ? " sel" : "") + (i === hl ? " hl" : ""), title: o.extra || o.label }, [cfg.multi ? el("span", { class: "ck" }, on ? "✓" : "") : null, o.label]);
+          var row = el("div", { class: "opt" + (on ? " sel" : "") + (i === hl ? " hl" : ""), title: o.extra || o.label }, [cfg.multi ? el("span", { class: "ck" }, on ? T.icon("check") : null) : null, o.label]);
           row.addEventListener("mousedown", function (e) { e.preventDefault(); pick(o); });
           list.appendChild(row);
         });
@@ -220,14 +220,16 @@
     return btn;
   };
 
-  /** items: [{label, onClick, danger} | "sep"] */
+  /** items: [{label, onClick, danger, on} | "sep"]. on: true or false for a choice; the menu then keeps a column for the mark. */
   T.menu = function (anchor, items) {
     var box = el("div", { class: "menu" });
     var list = el("div", { class: "pop-list", style: { padding: "4px" } });
+    var marks = items.some(function (it) { return it && it.on != null; });
     items.forEach(function (it) {
       if (!it) return;
-      if (it === "sep") { list.appendChild(el("div", { class: "sep" })); return; }
-      var row = el("div", { class: "opt", role: "menuitem", tabindex: "0" }, it.label);
+      if (it === "sep") { if (list.lastChild && !list.lastChild.classList.contains("sep")) list.appendChild(el("div", { class: "sep" })); return; }
+      var row = el("div", { class: "opt", role: it.on == null ? "menuitem" : "menuitemcheckbox", "aria-checked": it.on == null ? null : String(!!it.on), tabindex: "0" },
+        [marks ? el("span", { class: "ck" }, it.on ? T.icon("check") : null) : null, it.label]);
       if (it.danger) row.style.color = "var(--down)";
       row.addEventListener("click", function () {
         var here = box.contains(document.activeElement);
@@ -273,15 +275,16 @@
       x.inert = true; top.off.push(x);
     });
   }
+  function nameOf(b) { return b.getAttribute("aria-label") || b.textContent; }
   /** What to give the focus back to: the element itself, else the one that replaced it (a card draws its buttons again). */
   function remember(node) {
     if (!node || node === document.body) return function () { return null; };
-    var card = node.closest(".w"), uid = card && card.dataset.uid, id = node.id, label = node.textContent;
+    var card = node.closest(".w"), uid = card && card.dataset.uid, id = node.id, label = nameOf(node);
     return function () {
       if (node.isConnected && !node.closest("[inert]") && node.getClientRects().length) return node;
       if (id) return document.getElementById(id);
       var now = uid && [].filter.call(document.querySelectorAll(".w"), function (w) { return w.dataset.uid === uid; })[0];
-      return now ? [].filter.call(now.querySelectorAll("button"), function (b) { return b.textContent === label && b.getClientRects().length; })[0] : null;
+      return now ? [].filter.call(now.querySelectorAll("button"), function (b) { return nameOf(b) === label && b.getClientRects().length; })[0] : null;
     };
   }
   /**
@@ -332,11 +335,17 @@
   });
   /** Redraw part of a page and put the focus back on the button of the same name (or the one given by find). */
   T.keepFocus = function (host, draw, find) {
-    var at = document.activeElement, had = at && at !== host && host.contains(at), name = had && (at.getAttribute("aria-label") || at.textContent);
+    var at = document.activeElement, had = at && at !== host && host.contains(at), name = had && nameOf(at);
     draw();
     if (!had || host.contains(document.activeElement)) return;
-    var to = find ? find() : [].filter.call(host.querySelectorAll("button"), function (b) { return (b.getAttribute("aria-label") || b.textContent) === name; })[0];
+    var to = find ? find() : [].filter.call(host.querySelectorAll("button"), function (b) { return nameOf(b) === name; })[0];
     if (to) to.focus({ preventScroll: true });
+  };
+
+  /** The head of a dialog: its name and the way out, in the same place in every dialog. more: what stands between the two. */
+  T.modalTitle = function (name, close, more) {
+    return el("div", { class: "modal-title" }, [el("b", null, name)].concat(more || [],
+      el("button", { class: "icon-btn modal-x", type: "button", icon: "close", title: "Close (Esc)", "aria-label": "Close", onclick: close })));
   };
 
   // open modals, newest last: Escape closes only the one on top (a dialog over the watchlist editor used to close both)

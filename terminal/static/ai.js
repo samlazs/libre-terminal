@@ -1112,14 +1112,13 @@
       if (t.status === "error" && t.message) row.appendChild(el("div", { class: "ai-trace-err" }, t.message));
       body.appendChild(row);
     });
-    var caret = el("span", { class: "ai-trace-caret" }, m._traceOpen ? "▴" : "▾");
+    var caret = el("span", { class: "ai-trace-caret" }, T.icon("down"));
     var btn = el("button", { class: "ai-trace-toggle", type: "button", title: "Show the tool calls behind this answer", "aria-expanded": m._traceOpen ? "true" : "false" },
       [el("span", { class: "ai-trace-sum" }, label), caret]);
     btn.addEventListener("click", function () {
       m._traceOpen = !m._traceOpen;
       body.classList.toggle("hidden", !m._traceOpen);
       btn.setAttribute("aria-expanded", m._traceOpen ? "true" : "false");
-      caret.textContent = m._traceOpen ? "▴" : "▾";
     });
     return el("div", { class: "ai-trace" + (errs ? " has-err" : "") }, [btn, body]);
   }
@@ -1183,7 +1182,7 @@
   /** The transcript and the prompt box. Registered in A.panels while mounted. */
   function chatPanel(opts) {
     var log = el("div", { class: "ai-log", "aria-live": "polite" });
-    var jump = el("button", { class: "ai-jump hidden", type: "button", title: "Scroll to the latest message" }, "↓ Latest");
+    var jump = el("button", { class: "ai-jump hidden", type: "button", title: "Scroll to the latest message", icon: "arrow-down" }, "Latest");
     var input = el("textarea", { class: "ai-input", rows: "3", placeholder: "Ask about a company, a market or the data on screen…  (Enter to send, Shift+Enter for a new line)" });
     var sendBtn = el("button", { class: "btn primary", type: "button" }, "Send");
     var cancelBtn = el("button", { class: "btn", type: "button" }, "Cancel");
@@ -1301,7 +1300,7 @@
       var cards = info && Array.isArray(info.cards) ? info.cards : [];
       pop.appendChild(el("div", { class: "ai-ctx-pop-head" }, [
         el("span", null, "Tag cards for context"),
-        el("button", { class: "icon-btn", type: "button", title: "Close", onclick: closePop }, "✕")
+        el("button", { class: "icon-btn", type: "button", icon: "close", title: "Close", onclick: closePop })
       ]));
       var quick = el("div", { class: "ai-ctx-quick" }, [
         el("button", { class: "btn" + (A.ctxMode === "screen" ? " on" : ""), type: "button", onclick: function () { A.ctxMode = "screen"; A.ctxCards = []; setPicking(false); syncCardClasses(); paint(); closePop(); } }, "Full screen"),
@@ -1337,7 +1336,7 @@
         title: A.picking ? "Stop picking cards (Esc)" : "Click cards on screen to tag them for AI context" }, A.picking ? "Done picking" : "Pick cards");
       pickBtn.addEventListener("click", function () { setPicking(!A.picking); });
       chips.appendChild(pickBtn);
-      var cardsBtn = el("button", { class: "btn ai-ctx-btn", type: "button", title: "Choose live cards on this tab for context" }, "+ Cards");
+      var cardsBtn = el("button", { class: "btn ai-ctx-btn", type: "button", icon: "plus", title: "Choose live cards on this tab for context" }, "Cards");
       cardsBtn.addEventListener("click", function () { popOpen = !popOpen; pop.classList.toggle("hidden", !popOpen); if (popOpen) paintPop(); });
       chips.appendChild(cardsBtn);
       var fsBtn = el("button", { class: "ai-ctx-pill" + (A.ctxMode === "screen" ? " on" : ""), type: "button", title: "Include the active screen (dashboard, tab, selections and cards)" }, "Full screen");
@@ -1354,7 +1353,7 @@
         A.ctxCards.forEach(function (uid) {
           var c = byUid[uid];
           var lbl = c ? (c.title || c.widgetId) : uid;
-          var rm = el("button", { class: "ai-ctx-x", type: "button", title: "Remove card from context", onclick: function () { toggleCardContext(uid); if (popOpen) paintPop(); } }, "×");
+          var rm = el("button", { class: "ai-ctx-x", type: "button", title: "Remove card from context", onclick: function () { toggleCardContext(uid); if (popOpen) paintPop(); }, icon: "close" });
           chips.appendChild(el("span", { class: "ai-ctx-pill on", title: lbl }, [el("span", { class: "ai-ctx-lbl" }, lbl), rm]));
         });
       } else if (A.ctxMode === "none" && !A.picking) {
@@ -1405,16 +1404,16 @@
       var ws = A.ws, n = ws ? (ws.items || []).length : 0;
       preview.appendChild(connPill);
       preview.appendChild(el("span", { class: "ai-preview-count" }, ws ? n + " item" + (n === 1 ? "" : "s") + " · " + cardsOf(ws) + " / " + limits().cards + " live cards" : "New desk"));
-      preview.appendChild(el("button", { class: "btn jump", type: "button", title: "Open this desk in the full Agent Workspace", onclick: function () { openWorkspace(A.wsId); } }, "Agent Workspace ›"));
+      preview.appendChild(el("button", { class: "btn jump", type: "button", title: "Open this desk in the full Agent Workspace", icon: "expand", onclick: function () { openWorkspace(A.wsId); } }, "Agent Workspace"));
     }
     var grip = el("div", { class: "ai-grip-dock", title: "Drag to resize" });
     var node = el("aside", { id: "ai-drawer", class: "ai-drawer", role: "complementary", "aria-label": "AI Chat" }, [
       grip,
       el("div", { class: "ai-head" }, [
         el("span", { class: "ai-title" }, "AI Chat"), sel.node,
-        el("button", { class: "icon-btn", type: "button", title: "New desk", onclick: function () { newDesk(); } }, "+"),
-        el("button", { class: "icon-btn", type: "button", title: "Settings: API keys & AI connection", onclick: function () { openSettings("ai"); } }, "⚙"),
-        el("button", { class: "icon-btn ai-close", type: "button", title: "Close", onclick: closeDrawer }, "✕")
+        el("button", { class: "icon-btn", type: "button", icon: "plus", title: "New desk", onclick: function () { newDesk(); } }),
+        el("button", { class: "icon-btn", type: "button", title: "Settings: API keys & AI connection", icon: "settings", onclick: function () { openSettings("ai"); } }),
+        el("button", { class: "icon-btn ai-close", type: "button", icon: "close", title: "Close", onclick: closeDrawer })
       ]),
       preview, panel.node
     ]);
@@ -1553,7 +1552,7 @@
   }
   function blockHead(label, it, extra, onRemove) {
     return el("div", { class: "ai-block-head" }, [el("span", { class: "ai-block-title", title: label }, label)].concat(extra || [])
-      .concat([el("span", { class: "spacer" }), onRemove ? el("button", { class: "icon-btn", type: "button", title: "Remove from the workspace", onclick: function () { onRemove(it); } }, "✕") : null]));
+      .concat([el("span", { class: "spacer" }), onRemove ? el("button", { class: "icon-btn", type: "button", icon: "close", title: "Remove from the workspace", onclick: function () { onRemove(it); } }) : null]));
   }
   function renderBrief(it, onRemove) {
     var node = el("div", { class: "ai-block ai-brief" });
@@ -1857,14 +1856,14 @@
     var sidebar = el("aside", { class: "ai-sb", "aria-label": "Research desks" }, [
       el("div", { class: "ai-sb-head" }, [
         el("span", { class: "ai-sb-title" }, "Desks"), el("span", { class: "spacer" }),
-        el("button", { class: "btn ai-sb-new", type: "button", title: "New desk (Ctrl+Alt+N)", onclick: function () { newDesk(); closeOverlay(); } }, "+ New")
+        el("button", { class: "btn ai-sb-new", type: "button", title: "New desk (Ctrl+Alt+N)", icon: "plus", onclick: function () { newDesk(); closeOverlay(); } }, "New")
       ]),
       sbList,
       el("div", { class: "ai-sb-foot" }, [sbConn, el("span", { class: "spacer" }),
-        el("button", { class: "icon-btn", type: "button", title: "Settings: API keys & AI connection", onclick: function () { openSettings("ai"); } }, "⚙")])
+        el("button", { class: "icon-btn", type: "button", title: "Settings: API keys & AI connection", icon: "settings", onclick: function () { openSettings("ai"); } })])
     ]);
     var scrim = el("div", { class: "ai-sb-scrim", onclick: function () { setSidebar(false); } });
-    var sbToggle = el("button", { class: "icon-btn ai-sb-toggle", type: "button", onclick: function () { setSidebar(!sbOpen, true); } });
+    var sbToggle = el("button", { class: "icon-btn ai-sb-toggle", type: "button", icon: "panel", onclick: function () { setSidebar(!sbOpen, true); } });
 
     // top bar: one row, never wraps
     var title = el("input", { class: "ai-ws-title", type: "text", maxlength: "120", placeholder: "New desk", spellcheck: "false", "aria-label": "Desk title", "data-own-esc": "" });
@@ -1879,8 +1878,8 @@
       else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); title.value = A.wsId ? deskTitle(A.wsId) : ""; title.blur(); }
     });
     var count = el("span", { class: "ai-count" });
-    var undo = el("button", { class: "btn", type: "button", title: "Undo the last workspace change", onclick: function () { wsAction("undo"); } }, "Undo");
-    var redo = el("button", { class: "btn", type: "button", title: "Redo", onclick: function () { wsAction("redo"); } }, "Redo");
+    var undo = el("button", { class: "btn", type: "button", icon: "undo", "aria-label": "Undo", title: "Undo the last workspace change", onclick: function () { wsAction("undo"); } });
+    var redo = el("button", { class: "btn", type: "button", icon: "redo", title: "Redo", onclick: function () { wsAction("redo"); } });
     var settle = el("button", { class: "btn ai-settle-btn", type: "button", onclick: function () {
       var id = A.wsId;
       if (id) setSettled(id, !isSettled(id));
@@ -1896,7 +1895,7 @@
         if (T.writer) T.writer.flush();
       }).catch(function (e) { save.disabled = false; T.toast("Save failed: " + errText(e)); });
     } }, "Save as Dashboard");
-    var railBtn = el("button", { class: "btn ai-rail-btn", type: "button", title: "Show or hide the chat" }, "Chat");
+    var railBtn = el("button", { class: "btn ai-rail-btn", type: "button", icon: "dock", title: "Show or hide the chat" }, "Chat");
 
     // main pane: canvas + chat; empty landing, chat-only reading column or split canvas
     var grid = el("div", { class: "ai-grid" });
@@ -1920,8 +1919,8 @@
       sbOpen = !!on;
       node.classList.toggle("sb-closed", !sbOpen);
       node.classList.toggle("sb-overlay", sbOpen && isNarrow());
-      sbToggle.textContent = sbOpen ? "«" : "»";
       sbToggle.title = sbOpen ? "Hide desks" : "Show desks";
+      sbToggle.setAttribute("aria-label", sbToggle.title);
       sbToggle.setAttribute("aria-expanded", sbOpen ? "true" : "false");
       if (persist && !isNarrow()) lsSet(SIDEBAR_KEY, sbOpen ? "1" : "0");
     }
@@ -1939,12 +1938,12 @@
       var acts = el("span", { class: "ai-desk-acts" });
       if (!draft) {
         acts.appendChild(settledSec
-          ? el("button", { class: "ai-desk-act", type: "button", title: "Reopen", "aria-label": "Reopen " + t, onclick: function (e) { e.stopPropagation(); setSettled(key, false); } }, "↩")
+          ? el("button", { class: "ai-desk-act", type: "button", title: "Reopen", "aria-label": "Reopen " + t, icon: "undo", onclick: function (e) { e.stopPropagation(); setSettled(key, false); } })
           : el("button", { class: "ai-desk-act", type: "button", title: busy ? "Settle (wait for the turn to finish)" : "Settle", "aria-label": "Settle " + t, disabled: busy,
-            onclick: function (e) { e.stopPropagation(); setSettled(key, true); } }, "✓"));
+            icon: "check", onclick: function (e) { e.stopPropagation(); setSettled(key, true); } }));
       }
       acts.appendChild(el("button", { class: "ai-desk-act danger", type: "button", title: busy ? "Delete (wait for the turn to finish)" : "Delete", "aria-label": "Delete " + t, disabled: busy,
-        onclick: function (e) { e.stopPropagation(); deleteDesk(key); } }, "✕"));
+        icon: "trash", onclick: function (e) { e.stopPropagation(); deleteDesk(key); } }));
       var row = el("div", { class: "ai-desk " + st + (key === activeKey() ? " on" : ""), role: "button", tabindex: "0", title: t, "data-key": key }, [
         el("i", { class: "ai-desk-dot", title: st === "running" ? "Running" : st === "queued" ? "Queued" : st === "unread" ? "Finished in the background" : "Idle" }),
         el("span", { class: "ai-desk-body" }, [el("span", { class: "ai-desk-title" }, t), el("span", { class: "ai-desk-meta" }, meta.join(" · "))]),
@@ -1960,13 +1959,13 @@
       sbList.textContent = "";
       var open = openDesks(), settled = settledDesks();
       var openSec = el("div", { class: "ai-sb-sec open" }, el("div", { class: "ai-sb-sec-head" }, [el("span", null, "Open"), el("span", { class: "ai-sb-n" }, String(open.length))]));
-      if (!open.length) openSec.appendChild(el("div", { class: "ai-sb-none muted small" }, "No open desks. Start one with + New."));
+      if (!open.length) openSec.appendChild(el("div", { class: "ai-sb-none muted small" }, "No open desks. Start one with New."));
       open.forEach(function (k) { openSec.appendChild(deskRow(k, false)); });
       sbList.appendChild(openSec);
       if (settled.length) {
-        var head = el("button", { class: "ai-sb-sec-head toggle", type: "button", "aria-expanded": settledOpen ? "true" : "false", onclick: function () {
+        var head = el("button", { class: "ai-sb-sec-head toggle", type: "button", "aria-expanded": settledOpen ? "true" : "false", icon: settledOpen ? "down" : "right", onclick: function () {
           settledOpen = !settledOpen; lsSet(SETTLED_OPEN_KEY, settledOpen ? "1" : "0"); paintDesks();
-        } }, [el("span", null, (settledOpen ? "▾ " : "▸ ") + "Settled (" + settled.length + ")")]);
+        } }, [el("span", null, "Settled"), el("span", { class: "ai-sb-n" }, String(settled.length))]);
         var sec = el("div", { class: "ai-sb-sec settled" }, head);
         if (settledOpen) settled.forEach(function (k) { sec.appendChild(deskRow(k, true)); });
         sbList.appendChild(sec);
@@ -2142,7 +2141,7 @@
       });
       note.appendChild(document.createTextNode("Keys are stored on this computer only. Values are never shown again after saving; the badge shows the last four characters."));
       host.appendChild(note);
-      if (goAI) host.appendChild(el("button", { class: "btn jump", type: "button", onclick: goAI }, "AI connection settings ›"));
+      if (goAI) host.appendChild(el("button", { class: "btn jump", type: "button", onclick: goAI }, "AI connection settings"));
     }
     function load() {
       getJSON("/api/keys").then(render, function (e) { host.textContent = ""; host.appendChild(el("div", { class: "ai-error" }, "Keys could not be read: " + errText(e))); });
@@ -2492,8 +2491,7 @@
     tabs.ai = el("button", { class: "ai-tab", type: "button", role: "tab", onclick: function () { show("ai"); } }, "AI Connection");
     var m;
     var box = el("div", { class: "modal ai-settings" }, [
-      el("div", { class: "ai-settings-head" }, [el("b", null, "Settings"), el("div", { class: "ai-tabs", role: "tablist" }, [tabs.keys, tabs.ai]), el("span", { class: "spacer" }),
-        el("button", { class: "icon-btn", type: "button", title: "Close (Esc)", onclick: function () { m.close(); } }, "✕")]),
+      T.modalTitle("Settings", function () { m.close(); }, [el("div", { class: "ai-tabs", role: "tablist" }, [tabs.keys, tabs.ai]), el("span", { class: "spacer" })]),
       body
     ]);
     m = T.modal(box, function () { if (settingsOpen === m) settingsOpen = null; }, "Settings");
