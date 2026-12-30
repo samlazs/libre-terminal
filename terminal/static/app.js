@@ -2534,11 +2534,13 @@
       if (k.startsWith(id + ":") && !k.slice(id.length + 1).includes(":")) delete pins[k];
     });
   };
+  function changedSince(tag) { return tag === writer.version() ? "" : T.stateWords.stale + " "; }
   T.deleteOwned = async function (id, list) {
     if (writer.pending() || S.stateBroken) return T.toast(T.stateWords.finish);
     var old = writer.accepted(), doc = cloneVal(old), p = doc.private;
     if (list) {
-      if (!p.watchlists || p.watchlists.length < 2 || !p.watchlists.some(function (l) { return l.id === id; })) return;
+      if (!p.watchlists || !p.watchlists.some(function (l) { return l.id === id; })) return;
+      if (p.watchlists.length < 2) return T.toast(T.stateWords.last);
       p.watchlists = p.watchlists.filter(function (l) { return l.id !== id; });
       if (p.checkpoints) delete p.checkpoints[id];
       if (p.watchlist === id) p.watchlist = p.watchlists[0].id;
@@ -2547,11 +2549,16 @@
     else delete doc.dashboards[id];
     var tag = writer.version();
     async function review() {
-      var fresh = writer.accepted();
-      var target = list ? (fresh.private.watchlists || []).find(function (l) { return l.id === id; }) : fresh.dashboards[id];
-      if (!target) { T.toast(T.stateWords.stale); return false; }
+      var why = await writer.current();
+      if (why) { T.toast(why, true); return false; }
+      var fresh = writer.accepted(), lists = fresh.private.watchlists || [];
+      var target = list ? lists.find(function (l) { return l.id === id; }) : fresh.dashboards[id];
+      if (!target || (list && lists.length < 2)) {
+        writer.settle(); T.toast(target ? T.stateWords.last : T.stateWords.removed);
+        return !target;
+      }
       var name = (target.name || id) + (list ? " · " + target.symbols.length : "");
-      if (!await T.confirm(T.stateWords.stale + " " + T.stateWords.remove + name + "?", T.stateWords.again)) return false;
+      if (!await T.confirm(changedSince(tag) + T.stateWords.remove + name + "?", T.stateWords.again)) { writer.settle(); return false; }
       return T.deleteOwned(id, list);
     }
     if (!await writer.commit(doc, tag, "delete", review)) {
@@ -2566,7 +2573,10 @@
     var tag = writer.version(), current = writer.accepted(), plan = T.mergeEdits(undo.after, undo.old, current);
     plan.state._rev = current._rev;
     async function review() {
-      if (await T.confirm(T.stateWords.stale + " " + T.stateWords.undo + " (" + undo.id + ")?", T.stateWords.again)) return undoOwned();
+      var why = await writer.current();
+      if (why) { T.toast(why, true); return; }
+      if (await T.confirm(changedSince(tag) + T.stateWords.undo + " (" + undo.id + ")?", T.stateWords.again)) return undoOwned();
+      writer.settle();
     }
     if (await writer.commit(plan.state, tag, "undo", review)) undo = null;
     else if (tag !== writer.version()) return review();
@@ -2852,48 +2862,108 @@
   }
   T.migrateCandidate = migrateCandidate;
 
+  /** A row without its id and without the suffix that a restore adds. */
+  function bare(row) {
+    var suffix = T.stateWords.copy, x = cloneVal(row);
+    delete x.id;
+    while (String(x.name || "").endsWith(suffix)) x.name = x.name.slice(0, -suffix.length);
+    return normJson(x);
+  }
+  /** Short name of a text. Callers compare the content too, so two texts that share a name do no harm. */
+  function digest(text) {
+    var a = 0xdeadbeef, b = 0x41c6ce57;
+    for (var i = 0; i < text.length; i++) {
+      a = Math.imul(a ^ text.charCodeAt(i), 2654435761); b = Math.imul(b ^ text.charCodeAt(i), 1597334677);
+    }
+    return [a ^ (b >>> 15), b ^ (a >>> 13)].map(function (n) { return (n >>> 0).toString(16).padStart(8, "0"); }).join("");
+  }
+  /** Where a clashing row belongs: the row that already holds this content, else a free id derived from it. */
+  function spotFor(rows, known, incoming, prefix, from, text) {
+    for (var n = 0; ; n++) {
+      var id = prefix + digest([from, n, text].join("\n"));
+      if (!rows[id] && incoming[id]) continue;
+      if (!rows[id]) return known[text] ? { id: known[text], there: true } : { id: id };
+      if (bare(rows[id]) === text) return { id: id, there: true };
+    }
+  }
   function importPlan(target, incoming, both, adding) {
     var st = cloneVal(target), data = cloneVal(incoming), p = data.private, lines = [], clashes = 0;
-    var current = T.migratePrivateState(st);
-    function move(obj, key, to) {
-      if (obj && hasOwn(obj, key)) { obj[to] = obj[key]; delete obj[key]; }
+    var current = T.migratePrivateState(st), w = T.stateWords;
+    // All ids move in one step: a new id may be an old id of another row. An entry that stays wins.
+    var deskTo = Object.create(null), listTo = Object.create(null);
+    function rekey(obj, to) {
+      var out = {};
+      [true, false].forEach(function (moved) {
+        Object.keys(obj).forEach(function (k) { if ((to(k) !== k) === moved) out[to(k)] = obj[k]; });
+      });
+      return out;
     }
-    (p && p.watchlists || []).forEach(function (l) {
-      var old = (current.watchlists || []).find(function (x) { return x.id === l.id; });
-      if (!old) { lines.push(l.name + " · " + l.symbols.length); return; }
-      if (normJson(old) === normJson(l)) return;
-      clashes++;
+    function byId(rows) {
+      var out = Object.create(null);
+      (rows || []).forEach(function (l) { out[l.id] = l; });
+      return out;
+    }
+    function contents(rows) {
+      var out = Object.create(null);
+      Object.keys(rows).forEach(function (id) { var text = bare(rows[id]); out[text] = out[text] || id; });
+      return out;
+    }
+    var lists = byId(current.watchlists), newLists = byId(p && p.watchlists), newDesks = Object.assign({}, data.dashboards);
+    var knownLists = contents(lists), knownDesks = contents(st.dashboards);
+    if (p && p.watchlists) p.watchlists = p.watchlists.filter(function (l) {
+      var old = lists[l.id], from = l.id, text = bare(l), spot;
+      if (old && normJson(old) === normJson(l)) { lines.push(w.present + l.name); return false; }
+      if (old) clashes++;
+      if (old && both) spot = spotFor(lists, knownLists, newLists, "l", from, text);
+      else if (!old && knownLists[text]) spot = { id: knownLists[text], there: true };
+      if (spot) {
+        listTo[from] = spot.id;
+        if (spot.there) { lines.push(w.present + lists[spot.id].name); return false; }
+        l.id = spot.id;
+        if (!l.name.endsWith(w.copy)) l.name += w.copy;
+      }
+      if (!old) { lines.push(l.name + " · " + l.symbols.length); return true; }
       var add = l.symbols.filter(function (s) { return !old.symbols.includes(s); });
       var remove = old.symbols.filter(function (s) { return !l.symbols.includes(s); });
       lines.push(old.name + " → " + l.name + " · +" + add.length + " " + add.join(", ") + " · −" + remove.length + " " + remove.join(", "));
-      if (!both) return;
-      var from = l.id; l.id = "l" + T.newStateId();
-      if (p.watchlist === from) p.watchlist = l.id;
-      move(p.checkpoints, from, l.id);
-      Object.keys(p.wlsel || {}).forEach(function (k) { if (p.wlsel[k] === from) p.wlsel[k] = l.id; });
+      return true;
     });
     Object.keys(data.dashboards || {}).forEach(function (id) {
-      var d = data.dashboards[id], prior = st.dashboards[id];
-      if (adding && prior && normJson(prior) === normJson(d)) return;
-      lines.push((prior && !adding ? T.stateWords.replace : T.stateWords.add) + (d.name || id));
-      if (!prior || (!adding && d.source !== "user")) return;
-      if (!adding) clashes++;
-      if (!both && !adding) return;
-      if (d.source !== "user") {
-        var tpl = S.generated.find(function (x) { return x.id === id; });
-        if (!tpl) throw Error("missing template");
-        d = data.dashboards[id] = mergeDashboard(tpl, d);
-        d.source = "user";
-      }
-      d.name = (d.name || id) + T.stateWords.copy;
-      lines[lines.length - 1] = T.stateWords.add + d.name;
-      d.id = "user:" + T.newStateId();
-      ["dashboards", "groups"].concat(UID_PREFS).forEach(function (k) { move(data[k], id, d.id); });
-      if (data.order) data.order = data.order.map(function (x) { return x === id ? d.id : x; });
-      Object.keys(p && p.wlsel || {}).forEach(function (k) {
-        if (k.startsWith(id + ":")) move(p.wlsel, k, d.id + k.slice(id.length));
-      });
+      var d = data.dashboards[id], prior = st.dashboards[id], own = d.source === "user", spot;
+      var tpl = own ? null : S.generated.find(function (x) { return x.id === id; });
+      var name = d.name || (tpl && tpl.name) || id;
+      if (prior && normJson(prior) === normJson(d)) { lines.push(w.present + name); return; }
+      if (prior && own && !adding) clashes++;
+      if (prior && (adding || (own && both))) {
+        if (!own) {
+          if (!tpl) throw Error("missing template");
+          d = data.dashboards[id] = cloneVal(mergeDashboard(tpl, d));
+          d.source = "user"; d.name = d.name || name;
+        }
+        spot = spotFor(st.dashboards, knownDesks, newDesks, "user:", id, bare(d));
+      } else if (!prior && own && knownDesks[bare(d)]) spot = { id: knownDesks[bare(d)], there: true };
+      if (!spot) { lines.push((prior ? w.replace : w.add) + name); return; }
+      deskTo[id] = spot.id;
+      delete data.dashboards[id];
+      if (spot.there) { lines.push(w.present + (st.dashboards[spot.id].name || name)); return; }
+      d.id = spot.id;
+      d.name = name.endsWith(w.copy) ? name : name + w.copy;
+      data.dashboards[d.id] = d;
+      lines.push(w.add + d.name);
     });
+    function desk(id) { return deskTo[id] || id; }
+    function listOf(id) { return listTo[id] || id; }
+    ["groups"].concat(UID_PREFS).forEach(function (k) { if (data[k]) data[k] = rekey(data[k], desk); });
+    if (data.order) data.order = Array.from(new Set(data.order.map(desk)));
+    if (p) {
+      if (p.watchlist) p.watchlist = listOf(p.watchlist);
+      if (p.checkpoints) p.checkpoints = rekey(p.checkpoints, listOf);
+      if (p.wlsel) p.wlsel = rekey(p.wlsel, function (k) {
+        var at = k.lastIndexOf(":");
+        return at < 0 ? k : desk(k.slice(0, at)) + k.slice(at);
+      });
+      Object.keys(p.wlsel || {}).forEach(function (k) { p.wlsel[k] = listOf(p.wlsel[k]); });
+    }
     if (adding) {
       function fill(target, source) {
         Object.keys(source).forEach(function (k) {
@@ -2938,8 +3008,11 @@
   }
   async function restoreLayout() {
     var w = T.stateWords, url = "/api/state/snapshots", docs;
-    try { docs = await T.requestJSON(url); }
-    catch (e) { T.toast(w.unavailable, true); return; }
+    try {
+      var listed = await T.patient(url, {}, T.toast);
+      docs = listed.answer;
+      if (!listed.response.ok) { T.toast(docs.busy ? docs.detail : w.unavailable, true); return; }
+    } catch (e) { T.toast(w.unavailable, true); return; }
     if (!docs.length) { T.toast(w.none); return; }
     var damaged = docs.filter(function (d) { return d.damaged; }).map(function (d) { return d.id; });
     var list = el("select", { class: "btn" }, docs.filter(function (d) { return !d.damaged; }).map(function (d) {
@@ -2950,16 +3023,21 @@
     var id = await dialog(w.snapshots, box, w.preview, false, function () { return list.value; });
     if (!id) return;
     try {
-      var data = T.validateLayoutImport(JSON.stringify(await T.requestJSON(url + "/" + id + "/work")));
+      var opened = await T.patient(url + "/" + id + "/work", {}, T.toast);
+      if (!opened.response.ok) {
+        T.toast(opened.answer.gone ? w.gone : opened.answer.busy ? opened.answer.detail : w.damaged + " (1) " + id, true);
+        return opened.answer.gone ? restoreLayout() : undefined;
+      }
+      var data = T.validateLayoutImport(JSON.stringify(opened.answer));
       if (!data.ok) { T.toast(w.unmatched, true); return; }
-      await T.previewWork(data.data);
-    } catch (e) { T.toast(w.damaged + " (1) " + id, true); }
+    } catch (e) { T.toast(w.unreachable, true); return; }
+    await T.previewWork(data.data);
   }
   T.previewWork = function (data) { return commitImport(data, "restore"); };
   async function commitImport(data, kind) {
     var w = T.stateWords;
-    if (!await writer.flush() || writer.pending()) { T.toast(w.finish, true); return; }
-    if (await writer.refresh(true) === false) { T.toast(w.stale, true); return; }
+    var why = await writer.current();
+    if (why) { T.toast(why, true); return; }
     var tag = writer.version(), original = writer.accepted(), plan, action = kind, mixed = kind === "restore";
     var box = el("div", { style: { maxHeight: "50vh", overflow: "auto", overflowWrap: "anywhere" } });
     var layouts = el("input", { type: "checkbox", checked: true }), personal = el("input", { type: "checkbox" });
@@ -3003,7 +3081,8 @@
     mode.onchange = layouts.onchange = personal.onchange = both.onchange = show;
     show();
     var title = mixed ? w.choose : kind === "private" ? w.private : w.layout;
-    if (!await dialog(title, box, w.apply, true, function () { return !!plan; })) return;
+    if (!await dialog(title, box, w.apply, true, function () { return !!plan; })) { writer.settle(); return; }
+    if (normJson(plan.state) === normJson(original)) { writer.settle(); T.toast(w.nothing); return true; }
     var block = T.modal(el("div", { class: "modal" }, w.saving), function () {});
     var ok;
     function review() { return commitImport(data, kind); }
@@ -3766,11 +3845,11 @@
     fitSidebar();
     window.addEventListener("resize", T.debounce(fitSidebar, 150));
     try {
-      var resps = await Promise.all([T.request("/api/config"), T.request("/api/state"), T.request("/api/dashboards", { timeout: 60000 })]);
-      var cfgr = resps[0], sr = resps[1], gr = resps[2];
+      var resps = await Promise.all([T.request("/api/config"), T.patient("/api/state", {}, T.toast), T.request("/api/dashboards", { timeout: 60000 })]);
+      var cfgr = resps[0], sr = resps[1].response, gr = resps[2];
       var parsed = await Promise.all([
         cfgr.json(),
-        sr.json(),
+        resps[1].answer,
         gr.json().catch(function () { return {}; })
       ]);
       var cfg = parsed[0], st = parsed[1], gen = parsed[2];

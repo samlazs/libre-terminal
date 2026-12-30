@@ -1,6 +1,7 @@
 """Two independent page contexts share a real state service and disposable storage."""
 import json
 import re
+import shutil
 import subprocess
 import threading
 
@@ -233,6 +234,134 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
       /Retry/.test(status.textContent) && !status.textContent.includes(".."), "reason and retry " + cause);
     await save(t);
   }
+  // Restoring the same copy again changes nothing, in either mode, also after a reload.
+  const list = (id, name, ...symbols) => ({id, name, symbols});
+  const own = (id, name, tab) => ({id, source:"user", name, groups:[], tabs:[{id:"t", name:tab, items:[]}]});
+  t.S.state.dashboards["user:d1"] = own("user:d1", "My Desk", "now");
+  t.S.state.dashboards["d:markets"] = {id:"d:markets", mode:"overrides", overrides:{overview:{name:"Now"}}};
+  t.S.state.private.watchlists.push(list("w1", "Core List", "AAPL"));
+  t.S.state.groups["user:d1"] = {Symbol:"NOW"};
+  t.saveState(); await save(t);
+  const snap = {uidrev:"1.9.2", groups:{"user:d1":{Symbol:"OLD"}}, order:["d:markets", "user:d1"],
+    dashboards:{"user:d1":own("user:d1", "My Desk", "then"),
+      "d:markets":{id:"d:markets", mode:"overrides", overrides:{overview:{name:"Then"}}}},
+    private:{v:1, watchlist:"w1", watchlists:[list("w1", "Core List", "MSFT"), list("w9", "Other", "IBM")],
+      wlsel:{"user:d1:c1":"w1", "d:markets:c2":"w9"}, notes:{AAPL:"then"}}};
+  const copies = async () => (await fetch("/api/state/snapshots")).text();
+  for (const replace of [false, true]) {
+    await preview(snap, true, true, replace);
+    const once = await read(), kept = await copies(), text = JSON.stringify(once);
+    const lists = once.private.watchlists.filter(l => l.name.startsWith("Core List"));
+    assert(lists.length === 2 && lists[1].name === "Core List (restored copy)" && lists[1].symbols[0] === "MSFT", "both lists named");
+    const desks = Object.values(once.dashboards).filter(d => (d.name || "").startsWith("My Desk"));
+    assert(desks.length === (replace ? 1 : 2), "both desks kept once");
+    const desk = replace ? "user:d1" : desks.find(d => d.id !== "user:d1").id;
+    assert(once.private.wlsel[desk + ":c1"] === lists[1].id && once.groups[desk].Symbol === "OLD" &&
+      (replace || once.groups["user:d1"].Symbol === "NOW"), "choices follow the copy");
+    await preview(snap, true, true, replace);
+    await preview(structuredClone(snap), true, true, replace);
+    assert(JSON.stringify(await read()) === text && await copies() === kept, "restoring again changes nothing " + replace);
+  }
+  const again = t.importPlan(t.writer.accepted(), {private:structuredClone(snap.private)}, true);
+  assert(again.lines.filter(x => x.startsWith("Already there: ")).length === 2, "says what is already there");
+  t.S.state.dashboards["user:d1"].tabs[0].name = "now";
+  t.saveState(); await save(t);
+  const mine = () => Object.values(t.S.state.dashboards).filter(d => (d.name || "").startsWith("My Desk"));
+  await preview(snap, true, true);
+  assert(mine().length === 2, "a new clash is kept");
+  mine().find(d => d.id !== "user:d1").tabs[0].name = "edited copy"; t.saveState(); await save(t);
+  await preview(snap, true, true);
+  assert(mine().length === 3, "an edited copy stays and the original comes back");
+  const grown = JSON.stringify(await read());
+  await preview(snap, true, true);
+  assert(JSON.stringify(await read()) === grown, "an edited copy does not multiply either");
+  // Refused actions: the shown reason, the fresh preview and the status row.
+  const plain = {"Content-Type":"application/json"};
+  async function other(change, op) {   // another window saves
+    const r = await fetch("/api/state"), doc = await r.json();
+    for (const k of Object.keys(doc)) if (k.startsWith("_") && k !== "_rev") delete doc[k];
+    change(doc);
+    const w = await fetch("/api/state", {method:"PUT", body:JSON.stringify(doc),
+      headers:{...plain, "X-State-Op":op, "X-State-Base":r.headers.get("X-State-Base")}});
+    assert(w.ok, "other window " + op);
+  }
+  const said = [], asked = [];
+  let agree = false;
+  t.toast = m => said.push(m);
+  t.confirm = async m => { asked.push(m); return agree; };
+  await other(d => { d.private.watchlists.find(l => l.id === "w9").name = "Other 2"; }, "rename");
+  assert(!await t.deleteOwned("w9", true) && asked.length === 1 && asked[0].includes("Other 2") && /changed/.test(asked[0]),
+    "refusal shows the fresh row");
+  assert(status.textContent === "Saved", "cancel clears the status: " + status.textContent);
+  const button = () => status.querySelector("button");
+  async function click() { const n = asked.length; button().click(); for (let i = 0; i < 500 && asked.length === n; i++) await new Promise(r => setTimeout(r, 5)); }
+  fault = "denied";
+  assert(!await t.deleteOwned("w9", true) && button(), "read-only refusal offers Retry");
+  await click();
+  assert(!/changed/.test(asked.at(-1)) && asked.at(-1).includes("Other 2"), "nothing changed, so it does not say so: " + asked.at(-1));
+  fault = "denied";
+  await t.deleteOwned("w9", true);
+  await other(d => { d.private.watchlists.find(l => l.id === "w9").name = "Other 3"; }, "rename3");
+  agree = true;
+  let before = asked.length;
+  await click();
+  for (let i = 0; i < 500 && (await read()).private.watchlists.some(l => l.id === "w9"); i++) await new Promise(r => setTimeout(r, 5));
+  assert(asked.length === before + 1 && asked.at(-1).includes("Other 3") &&
+    !(await read()).private.watchlists.some(l => l.id === "w9"), "Retry looks first, then asks once: " + asked.slice(before));
+  const kept = structuredClone(t.writer.accepted().private.watchlists);
+  await other(d => { d.private.watchlists = d.private.watchlists.slice(0, 1); }, "single");
+  before = asked.length;
+  assert(!await t.deleteOwned(kept[0].id, true) && asked.length === before && said.at(-1).includes("only list") &&
+    status.textContent === "Saved" && (await read()).private.watchlists.length === 1, "the last list is not offered for removal");
+  const online = t.request;
+  t.request = async url => url.startsWith("/api/state") ?
+    new Response('{"detail":"Another window is saving. Wait a moment and try again.","busy":true}', {status:503}) : online(url);
+  said.length = 0;
+  await t.previewWork(snap);
+  assert(said.length && said.every(m => /saving/.test(m) && !/changed/.test(m)), "busy never says changed: " + said);
+  t.request = online;
+  // A copy leaves while the list of copies is open.
+  let entry;
+  const menu = t.menu;
+  t.menu = (anchor, items) => { entry = items.find(x => x.label === t.stateWords.snapshots); };
+  frame.contentDocument.getElementById("btn-more").click();
+  t.menu = menu;
+  const opening = entry.onClick(), modalBox = async () => {
+    for (let i = 0; i < 500 && !frame.contentDocument.querySelector(".modal select"); i++) await new Promise(r => setTimeout(r, 5));
+    return frame.contentDocument.querySelector(".modal");
+  };
+  const picker = await modalBox(), leaving = picker.querySelector("select").value;
+  await fetch("/drop", {method:"POST", body:leaving});
+  said.length = 0;
+  picker.querySelector(".primary").click();
+  for (let i = 0; i < 500 && !said.length; i++) await new Promise(r => setTimeout(r, 5));
+  assert(/cleaned away/.test(said[0]) && !/amaged/.test(said[0]), "names a copy that has left: " + said);
+  const reopened = await modalBox();
+  assert(!Array.from(reopened.querySelectorAll("option")).some(o => o.value === leaving), "offers the copies that are left");
+  Array.from(reopened.querySelectorAll("button")).find(b => b.textContent === "Cancel").click();
+  await opening;
+  // The answer to a deletion is lost, then more saves than the history holds.
+  t.S.state.private.watchlists.push(list("w5", "Fifth"));
+  t.saveState(); await save(t);
+  t.request = async (url, opts) => {
+    const r = await online(url, opts);
+    if (opts && opts.headers && opts.headers["X-State-Action"] === "delete" && r.ok) {
+      t.request = online;
+      for (let i = 0; i < 65; i++) await other(d => { d.private.notes.count = String(i); }, "count" + i);
+      throw Error("lost answer");
+    }
+    return r;
+  };
+  before = asked.length;
+  await t.deleteOwned("w5", true);
+  assert(t.S.state.private.notes.count === "64" && !t.S.state.private.watchlists.some(l => l.id === "w5") &&
+    asked.length === before && status.textContent === "Saved" && !t.writer.pending(), "an old lost answer reloads by itself");
+  // One large edit leaves in the same turn, without waiting for more edits.
+  puts = 0;
+  t.S.state.private.notes.big = "x".repeat(200000); t.saveState();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert(puts === 1, "a large edit is sent at once");
+  await save(t);
   t.S.state.private.notes.big = "x".repeat(90000); t.saveState(); await save(t);
   t.S.state.private.notes.small = "last edit"; t.saveState();
   frame.contentWindow.dispatchEvent(new Event("pagehide"));
@@ -277,6 +406,13 @@ class Handler(server.Handler):
             self.server.phase = "built"
             return self._json(200, {"dashboards": [desk], "layoutRev": "1.9.2"}, {"X-Dashboards": phase})
         return super().do_GET()
+
+    def do_POST(self):
+        if self.path == "/drop":
+            name = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            shutil.rmtree(server.state_store.recovery(server.STATE_DIR) / name)
+            return self._json(200, {})
+        return super().do_POST()
 
     def do_PUT(self):
         if self.headers.get("X-State-Action") == "import":

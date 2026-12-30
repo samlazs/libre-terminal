@@ -13,12 +13,17 @@
     waiting: "Not saved. Reopen when dashboards are ready.",
     saving: "Saving", saved: "Saved", retry: "Not saved, retrying", failed: "Not saved", again: "Retry",
     changed: "Changed in another window: ", review: ". Use your edits here? Cancel keeps the saved version.",
+    other: "This is another copy of the app. Reload.",
     root: "The saved workspace changed. Download your draft, then reopen.",
     draft: "Download draft", unreadable: "Saved work is unavailable. Reopen to recover it.",
     damagedFile: "The saved file is damaged or unreadable.", missingFile: "The saved file is missing.",
     reopen: " Download your draft, then reopen to recover your work.",
     large: "Saved work exceeds 5 MB. Download your draft, reduce its size and try again.",
     busy: "Another window is saving. Waiting to try again.",
+    unreachable: "The app is not answering. Try again.",
+    gone: "This copy was cleaned away to make room for newer ones. Choose another.",
+    removed: "Already removed.", last: "This is your only list, so it stays.",
+    present: "Already there: ", nothing: "Everything is already there. Nothing was changed.",
     stale: "Saved work changed. Review again.", finish: "Finish saving first.", cancel: "Cancel",
     unmatched: "The layout version, card or list could not be matched safely. Keep the original file.",
     both: " Keep both copies of matching lists and personal dashboards. Clear to replace.",
@@ -98,21 +103,24 @@
     walk(base, current, []);
     return JSON.stringify({ _rev: current._rev, changes: edits });
   }
-  T.putState = async function (options, waiting) {
+  // A busy file is never damaged or changed. Say so, wait and ask again.
+  T.patient = async function (url, options, waiting) {
     for (var i = 0; ; i++) {
-      var r = await T.request("/api/state", options), answer = await r.json();
+      var r = await T.request(url, options), answer = await r.json();
       if (!answer.busy || i === 3) return { response: r, answer: answer };
       waiting(words.busy);
       await new Promise(function (resolve) { setTimeout(resolve, 250 * (i + 1)); });
     }
   };
+  T.putState = function (options, waiting) { return T.patient("/api/state", options, waiting); };
   T.stateWriter = function (api) {
-    var base, token, timer, active, dirty = false, attempt = 0, serial = 0, special, uncertain, paused, channel;
+    var base, token, timer, active, dirty = false, attempt = 0, serial = 0, special, uncertain, paused, channel, why = "";
     var S = api.S, signal = api.status, owner;
     function adopt(st, sync) { api.adopt(st, sync); owner = S.state; }
     function stopTimer() { clearTimeout(timer); timer = null; }
     var retryAction;
     function status(key, detail) {
+      why = detail || "";
       signal.textContent = words[key];
       if (api.problem) api.problem(detail);
       signal.setAttribute("role", "status");
@@ -137,18 +145,31 @@
       status("waiting");
       return true;
     }
+    // A closing page delivers at most 64 KB, so a document that may exceed it never waits for more edits.
+    var large = false, LARGE = 50000;
+    function atOnce() {
+      try { return large || new Blob([api.serialize()]).size >= LARGE; } catch (e) { return false; } // The save reports it.
+    }
     function mark() {
       if (S.stateBroken || !base || owner !== S.state) return;
       serial++; dirty = true; retryAction = null;
       if (provisional()) return;
-      status("saving");
-      if (!active && !paused) schedule(large ? 0 : 60);
+      status(paused ? "failed" : "saving");
+      if (active || paused) return;
+      if (atOnce()) flush(); else schedule(60);
     }
     function retry(detail) {
       status("retry", detail);
       schedule([2000, 5000, 15000, 60000][Math.min(attempt++, 3)]);
     }
     function scope(tag) { return (tag || "").split(".")[0]; }
+    /** The folder or its history is not the one this window opened: write nothing, adopt nothing. */
+    function apart(tag) {
+      if (scope(token) === scope(tag)) return false;
+      paused = scope(token).split("-")[0] === scope(tag).split("-")[0] ? words.root : words.other;
+      stopTimer(); status("failed"); api.notice(paused);
+      return true;
+    }
     function unpack(st) {
       var x = Object.assign({ v: 4, dashboards: {}, last: null }, st);
       Object.keys(x).forEach(function (k) { if (k[0] === "_" && k !== "_rev") delete x[k]; });
@@ -159,9 +180,7 @@
       return x;
     }
     async function reconcile(st, tag) {
-      if (scope(token) !== scope(tag)) {
-        paused = true; status("failed"); api.notice(words.root); return;
-      }
+      if (apart(tag)) return;
       var other = unpack(st), current = JSON.parse(api.serialize());
       var result = T.mergeEdits(base, current, other, false, st._touched);
       if (result.conflicts.length) {
@@ -185,14 +204,13 @@
       var detail = answer.missing || /missing/i.test(answer.detail) ? words.missingFile : words.damagedFile;
       status("failed"); api.notice(detail + words.reopen);
     }
-    var large = false;
     async function send(job, exit, documentSent) {
       var headers = { "Content-Type": "application/json", "X-State-Op": job.id, "X-State-Action": job.kind };
       if (token) headers["X-State-Base"] = token;
       var body = job.body;
       var bytes = new Blob([body]).size;
       if (bytes > 5 * 1024 * 1024) return { failed: true, detail: words.large };
-      large = bytes >= 60000;
+      large = bytes >= LARGE;
       if (large && token && job.kind === "save") {
         var delta = changesSince(base, documentSent);
         if (delta.length < body.length) { body = delta; headers["X-State-Delta"] = "1"; }
@@ -220,7 +238,7 @@
         if (result.changed) {
           if (special) {
             special = null;
-            if (scope(token) !== scope(result.token)) { paused = true; api.notice(words.root); status("failed"); return false; }
+            if (apart(result.token)) return false;
             if (dirty) { await reconcile(result.changed, result.token); return false; }
             token = result.token; base = copy(unpack(result.changed)); adopt(copy(base), true);
             retryAction = job.review;
@@ -252,15 +270,16 @@
       } catch (err) {
         if (special) {
           try {
-            var check = await T.request("/api/state", { cache: "no-store" }), latest = await check.json();
-            if (check.ok && received(latest, job, check.headers.get("X-State-Base"))) {
-              if (dirty) {
-                special = null;
-                await reconcile(latest, check.headers.get("X-State-Base"));
-                return true;
-              }
-              accepted(unpack(latest), check.headers.get("X-State-Base"));
-              special = null; adopt(copy(base)); status("saved"); return true;
+            var check = await T.patient("/api/state", { cache: "no-store" }, function () {});
+            var latest = check.answer, now = check.response.headers.get("X-State-Base");
+            if (check.response.ok && apart(now)) { special = null; return false; }
+            var landed = check.response.ok && received(latest, job, now);
+            // The history may no longer hold the operation. Showing what is saved now settles it either way.
+            if (landed || (check.response.ok && now !== token)) {
+              special = null;
+              if (dirty) await reconcile(latest, now);
+              else { accepted(unpack(latest), now); adopt(copy(base)); status("saved"); }
+              return landed;
             }
           } catch (e) { api.notice(words.unreadable); }
           special = null; retryAction = job.review; status("failed");
@@ -282,22 +301,38 @@
       if (S.dashboardsShown !== "built" || !base || !token || S.stateBroken || paused || special || active) return;
       if (dirty) { flush(); return; }
       var expected = token;
+      why = "";
       try {
-        var r = await T.request("/api/state", { cache: "no-store" });
-        var tag = r.headers.get("X-State-Base");
-        if (!r.ok) {
-          var error = await r.json();
+        var got = await T.patient("/api/state", { cache: "no-store" }, function () {});
+        var tag = got.response.headers.get("X-State-Base");
+        if (!got.response.ok) {
+          var error = got.answer;
+          why = error.detail || words.unreachable;
           if (error.state_unreadable && error.missing !== undefined) broken(error);
-          else if (api.problem) api.problem(error.detail);
+          else if (api.problem) api.problem(why);
           return false;
         }
-        if (scope(expected) !== scope(tag)) { api.notice(words.root); return false; }
+        if (token !== expected) return;
+        if (apart(tag)) return false;
         if (expected === tag) return true;
-        var st = unpack(await r.json());
+        var st = unpack(got.answer);
         if (dirty || active || token !== expected || (force !== true && document.querySelector(".modal"))) return;
         token = tag; base = copy(st); adopt(st, true);
         return true;
-      } catch (e) { return false; }
+      } catch (e) { why = words.unreachable; return false; }
+    }
+    /** Bring this window up to date. Resolves to "" or to the sentence that says why it is not. */
+    async function current() {
+      if (active) await active;
+      if (dirty) await flush();
+      if (paused || S.stateBroken) return paused || words.unreadable;
+      if (dirty || active || provisional()) return why || words.finish;
+      return !token || await refresh(true) === true ? "" : paused || why || words.finish;
+    }
+    /** A refused action was cancelled or is moot, and nothing is waiting to be saved. */
+    function settle() {
+      if (dirty || special || active || paused || S.stateBroken) return;
+      retryAction = null; status("saved");
     }
     function start(st, tag) {
       owner = S.state; token = tag; base = copy(unpack(st));
@@ -327,7 +362,7 @@
       window.removeEventListener("beforeunload", unload);
       if (channel) channel.close();
     }
-    return { close: close, start: start, mark: mark, flush: flush, refresh: refresh, pending: function () { return !!(dirty || special); },
+    return { close: close, start: start, current: current, settle: settle, mark: mark, flush: flush, refresh: refresh, pending: function () { return !!(dirty || special); },
       version: function () { return token; }, accepted: function () { return copy(base); },
       commit: function (candidate, expected, kind, review) {
         if (provisional() || active || dirty || special || S.stateBroken || token !== expected) return Promise.resolve(false);
