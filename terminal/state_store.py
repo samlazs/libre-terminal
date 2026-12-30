@@ -275,7 +275,7 @@ def prune(directory, protect):
                         _discard(folder, doc["files"])
 
 
-def _holds(doc):
+def holds(doc):
     """What is inside, for the list of copies: dashboards with their tabs, and lists. Cards count by the start of their id."""
     def tabs(board):
         extra = [{"id": key, "items": tab.get("added")} for key, tab in (board.get("overrides") or {}).items()
@@ -317,7 +317,7 @@ def _copy(directory, scope, old, write, kind, folder, what, session):
         raise OSError("saved work changed during snapshot")
     data = {"id": key, "scope": scope, "kind": kind, "files": files, "rev": old.get("_rev", 0),
             "uidrev": old.get("uidrev"), "app": old.get("_app") if old.get("_savedRev") == old.get("_rev", 0) else None,
-            "what": what, "session": session, "holds": _holds(old),
+            "what": what, "session": session, "holds": holds(old),
             "seq": seq, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
     write(folder / "manifest.json", json.dumps(data), durable=True)
     if verified(directory, scope, key) != data:

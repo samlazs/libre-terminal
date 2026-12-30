@@ -157,11 +157,13 @@
   }
   T.savedItem = savedItem;                     // exposed for the offline checks
   /** The saved layout cannot be used: show the defaults, say why, and never save over the file in this window. */
-  function stateUnusable(detail) {
+  function stateUnusable(detail, choice) {
     if (S.stateBroken) return;
     S.stateBroken = true;
+    S.recovery = choice;
+    if (choice) paintStatus(); else
     notice((detail || "Your saved layout could not be read.") + " The default layout is shown and nothing is saved in this window.");
-    $("save-status").textContent = "Not saved (saved layout unreadable)";
+    $("save-status").className = "unsaved"; $("save-status").textContent = T.stateWords.failed;
   }
   var desk = T.workspace({
     S: S, keys: function () { return LAYOUT_KEYS; }, serialize: function () { return T.serializeState(); }, find: findDashboard, tab: curTab, clean: sanitizeChartPrefs,
@@ -191,7 +193,7 @@
     problem: function (detail) {
       if (S.saveProblem !== detail) { S.saveProblem = detail; paintStatus(); }
     },
-    notice: notice, download: function (doc) { T.download("private-draft.json", JSON.stringify(doc), "application/json"); }
+    notice: notice, saved: function (doc) { T.noteSave(S.stateScope, doc); }, download: function (doc) { T.download("private-draft.json", JSON.stringify(doc), "application/json"); }
   });
   T.saveState = writer.mark;
   T.addressHistory = function () { return !S.stateBroken && S.state.ui.addr === true; };
@@ -1180,6 +1182,7 @@
       if (b.up === false) (b.service === "restarting" ? restarting : b.service === "stopped" ? stopped : b.service === "not started" ? absent : down).push(b.name);
     });
     var ban = $("banner"), parts = (S.notices || []).map(function (t) { return el("div", null, t); });
+    if (S.recovery) parts.unshift(S.recovery);
     if (S.saveProblem) parts.push(el("div", null, S.saveProblem));
     function are(list) { return list.join(" and ") + (list.length > 1 ? " are" : " is"); }
     if (restarting.length) parts.push(el("div", null, "Restarting data services… Cards reload automatically when ready."));
@@ -2675,7 +2678,7 @@
         .then(function (ok) { if (ok) download("-private.json", T.privateBackup()); });
     } });
     items.push({ label: "Restore private backup (JSON)…", onClick: function () { importLayouts(true); } });
-    if (writer.version()) items.push({ label: T.stateWords.snapshots, onClick: restoreLayout });
+    if (writer.version()) items.push({ label: T.stateWords.snapshots, onClick: restore.choose });
     // a narrow bar leaves out Restart and Stop: they are here then (the demo page has neither)
     if ($("btn-stop") && !$("btn-stop").offsetParent) {
       items.push("sep");
@@ -2790,7 +2793,8 @@
     }
     var backup = parsed.format === BACKUP_FORMAT, portable = parsed.format === LAYOUT_FORMAT;
     if (backup !== !!restorePrivate || (!backup && !portable && hasOwn(parsed, "format"))) {
-      return { ok: false, error: "Choose a matching layout or private backup file." };
+      return { ok: false, error: backup ? "This is a private backup. Open it with “Restore private backup (JSON)…” in the ⋯ menu."
+        : restorePrivate ? "This file holds layouts, not a private backup. Open it with “Import layouts (JSON)…” in the ⋯ menu." : "This file was not made by Libre Terminal, or by a newer version." };
     }
     var data = pickSections(parsed, LAYOUT_KEYS), legacy = pickSections(parsed, PRIVATE_KEYS);
     if (backup && (!validPrivate(parsed.private) || Object.keys(parsed).some(function (k) { return k !== "format" && k !== "private"; }))) {
@@ -2919,7 +2923,7 @@
     }
   }
   function importPlan(target, incoming, both, adding) {
-    var st = cloneVal(target), data = cloneVal(incoming), p = data.private, lines = [], clashes = 0;
+    var st = cloneVal(target), data = cloneVal(incoming), p = data.private, clashes = 0;
     var current = T.migratePrivateState(st), w = T.stateWords;
     // All ids move in one step: a new id may be an old id of another row. An entry that stays wins.
     var deskTo = Object.create(null), listTo = Object.create(null);
@@ -2944,27 +2948,23 @@
     var knownLists = contents(lists), knownDesks = contents(st.dashboards);
     if (p && p.watchlists) p.watchlists = p.watchlists.filter(function (l) {
       var old = lists[l.id], from = l.id, text = bare(l), spot;
-      if (old && normJson(old) === normJson(l)) { lines.push(w.present + l.name); return false; }
+      if (old && normJson(old) === normJson(l)) return false;
       if (old) clashes++;
       if (old && both) spot = spotFor(lists, knownLists, newLists, "l", from, text);
       else if (!old && knownLists[text]) spot = { id: knownLists[text], there: true };
       if (spot) {
         listTo[from] = spot.id;
-        if (spot.there) { lines.push(w.present + lists[spot.id].name); return false; }
+        if (spot.there) return false;
         l.id = spot.id;
         if (!l.name.endsWith(w.copy)) l.name += w.copy;
       }
-      if (!old) { lines.push(l.name + " · " + l.symbols.length); return true; }
-      var add = l.symbols.filter(function (s) { return !old.symbols.includes(s); });
-      var remove = old.symbols.filter(function (s) { return !l.symbols.includes(s); });
-      lines.push(old.name + " → " + l.name + " · +" + add.length + " " + add.join(", ") + " · −" + remove.length + " " + remove.join(", "));
       return true;
     });
     Object.keys(data.dashboards || {}).forEach(function (id) {
       var d = data.dashboards[id], prior = st.dashboards[id], own = d.source === "user", spot;
       var tpl = own ? null : S.generated.find(function (x) { return x.id === id; });
       var name = d.name || (tpl && tpl.name) || id;
-      if (prior && normJson(prior) === normJson(d)) { lines.push(w.present + name); return; }
+      if (prior && normJson(prior) === normJson(d)) return;
       if (prior && own && !adding) clashes++;
       if (prior && (adding || (own && both))) {
         if (!own) {
@@ -2974,14 +2974,13 @@
         }
         spot = spotFor(st.dashboards, knownDesks, newDesks, "user:", id, bare(d));
       } else if (!prior && own && knownDesks[bare(d)]) spot = { id: knownDesks[bare(d)], there: true };
-      if (!spot) { lines.push((prior ? w.replace : w.add) + name); return; }
+      if (!spot) return;
       deskTo[id] = spot.id;
       delete data.dashboards[id];
-      if (spot.there) { lines.push(w.present + (st.dashboards[spot.id].name || name)); return; }
+      if (spot.there) return;
       d.id = spot.id;
       d.name = name.endsWith(w.copy) ? name : name + w.copy;
       data.dashboards[d.id] = d;
-      lines.push(w.add + d.name);
     });
     function desk(id) { return deskTo[id] || id; }
     function listOf(id) { return listTo[id] || id; }
@@ -3012,116 +3011,14 @@
       if ([p.watchlist].concat(Object.values(p.wlsel || {}), Object.keys(p.checkpoints || {})).some(function (id) {
         return id && !ids.has(id);
       })) throw Error("missing list");
-      lines.push(Object.keys(p).filter(function (k) { return k !== "v" && k !== "watchlists"; }).map(function (k) {
-        return k === "notes" ? k + " (" + Object.keys(p[k]).join(", ") + ")" : k;
-      }).join(", "));
-    } else {
-      lines.push(Object.keys(data).filter(function (k) { return k !== "dashboards" && k !== "uidrev"; }).join(", "));
     }
     T.mergeLayoutImport(st, data);
-    return { state: st, lines: lines, clashes: clashes };
+    return { state: st, clashes: clashes };
   }
   T.importPlan = importPlan;
-  function recoverMissing(tag) {
-    var w = T.stateWords;
-    ["recover", "fresh"].forEach(function (kind) {
-      $("save-status").appendChild(el("button", { class: "btn", type: "button", onclick: async function () {
-        if (!await confirmBox(w[kind] + "? " + w.kept, w[kind])) return;
-        var op = T.newStateId();
-        try {
-          var sent = await T.putState({ method: "PUT", body: "{}", headers: {
-            "Content-Type": "application/json", "X-State-Action": kind, "X-State-Op": op, "X-State-Base": tag } }, T.toast);
-          var answer = sent.answer;
-          if (sent.response.ok && answer.ok && answer.op === op) { window.location.reload(); return; }
-          T.toast(answer.detail || w.failed, true);
-        } catch (e) { T.toast(w.failed, true); }
-      } }, w[kind]));
-    });
-  }
-  async function restoreLayout() {
-    var w = T.stateWords, url = "/api/state/snapshots", docs;
-    try {
-      var listed = await T.patient(url, {}, T.toast);
-      docs = listed.answer;
-      if (!listed.response.ok) { T.toast(docs.busy ? docs.detail : w.unavailable, true); return; }
-    } catch (e) { T.toast(w.unavailable, true); return; }
-    if (!docs.length) { T.toast(w.none); return; }
-    var damaged = docs.filter(function (d) { return d.damaged; }).map(function (d) { return d.id; });
-    var list = el("select", { class: "btn" }, docs.filter(function (d) { return !d.damaged; }).map(function (d) {
-      return el("option", { value: d.id }, d.created + " · " + d.kind + " · " + d.rev + (d.earlier ? " · " + w.earlier : ""));
-    }));
-    var box = el("div", null, [list]);
-    if (damaged.length) box.appendChild(el("div", null, w.damaged + " (" + damaged.length + ") " + damaged.join(", ")));
-    var id = await dialog(w.snapshots, box, w.preview, false, function () { return list.value; });
-    if (!id) return;
-    try {
-      var opened = await T.patient(url + "/" + id + "/work", {}, T.toast);
-      if (!opened.response.ok) {
-        T.toast(opened.answer.gone ? w.gone : opened.answer.busy ? opened.answer.detail : w.damaged + " (1) " + id, true);
-        return opened.answer.gone ? restoreLayout() : undefined;
-      }
-      var data = T.validateLayoutImport(JSON.stringify(opened.answer));
-      if (!data.ok) { T.toast(w.unmatched, true); return; }
-    } catch (e) { T.toast(w.unreachable, true); return; }
-    await T.previewWork(data.data);
-  }
-  T.previewWork = function (data) { return commitImport(data, "restore"); };
-  async function commitImport(data, kind) {
-    var w = T.stateWords;
-    var why = await writer.current();
-    if (why) { T.toast(why, true); return; }
-    var tag = writer.version(), original = writer.accepted(), plan, action = kind, mixed = kind === "restore";
-    var box = el("div", { style: { maxHeight: "50vh", overflow: "auto", overflowWrap: "anywhere" } });
-    var layouts = el("input", { type: "checkbox", checked: true }), personal = el("input", { type: "checkbox" });
-    var mode = el("select", { class: "btn" }, [el("option", { value: "add" }, w.missing), el("option", { value: "replace" }, w.replaceAll)]);
-    if (mixed) {
-      box.appendChild(el("label", null, [layouts, w.layouts]));
-      box.appendChild(el("div", null, [mode]));
-      box.appendChild(el("label", null, [personal, w.personal]));
-    }
-    var both = el("input", { type: "checkbox", checked: true }), keep = el("label", null, [both, w.both]);
-    var details = el("div");
-    box.appendChild(details); box.appendChild(keep);
-    function build() {
-      var st = cloneVal(original), incoming = data;
-      if (mixed) {
-        if (!layouts.checked && !personal.checked) throw Error("empty selection");
-        action = !layouts.checked ? "private" : !personal.checked ? "layout" : "restore";
-        incoming = layouts.checked ? pickSections(data, LAYOUT_KEYS) : {};
-        if (personal.checked) incoming.private = data.private;
-      }
-      if (action !== "private") incoming = migrateCandidate(incoming);
-      var replacing = mixed && layouts.checked && mode.value === "replace";
-      if (replacing) {
-        LAYOUT_KEYS.forEach(function (k) { if (k !== "ui") delete st[k]; });
-        st.dashboards = {};
-        delete st.ui.collapsed; delete st.ui.pngAttribution;
-      }
-      plan = importPlan(st, incoming, both.checked, mixed && layouts.checked && !replacing);
-      if (replacing) plan.lines.unshift(w.replaceHint);
-      if (replacing) Object.keys(original.dashboards).forEach(function (k) {
-        if (!incoming.dashboards[k]) plan.lines.push(T.stateWords.remove + (original.dashboards[k].name || k));
-      });
-    }
-    function show() {
-      mode.disabled = !layouts.checked;
-      details.textContent = ""; keep.hidden = true;
-      try { build(); } catch (e) { plan = null; details.textContent = w.unmatched; return; }
-      plan.lines.forEach(function (s) { details.appendChild(el("div", null, s)); });
-      keep.hidden = !plan.clashes;
-    }
-    mode.onchange = layouts.onchange = personal.onchange = both.onchange = show;
-    show();
-    var title = mixed ? w.choose : kind === "private" ? w.private : w.layout;
-    if (!await dialog(title, box, w.apply, true, function () { return !!plan; })) { writer.settle(); return; }
-    if (normJson(plan.state) === normJson(original)) { writer.settle(); T.toast(w.nothing); return true; }
-    var block = T.modal(el("div", { class: "modal" }, w.saving), function () {});
-    var ok;
-    function review() { return commitImport(data, kind); }
-    try { ok = await writer.commit(plan.state, tag, action, review); } finally { block.close(); }
-    if (ok) return true;
-    if (tag !== writer.version()) return review();
-  }
+  var restore = T.restoreWork({ S: S, writer: writer, dialog: dialog, keys: LAYOUT_KEYS, serialize: function () { return T.serializeState(); },
+    pick: function (doc) { return pickSections(doc, LAYOUT_KEYS); }, migrate: migrateCandidate });
+  T.previewWork = function (data) { return restore.preview(data, "restore"); };
   function importLayouts(restorePrivate) {
     if (S.stateBroken) { T.toast("Your saved layout could not be read: nothing can be imported in this window.", true); return; }
     var inp = el("input", { type: "file", accept: ".json,application/json", style: { display: "none" } });
@@ -3140,9 +3037,9 @@
         if (!restorePrivate && data.private) {
           var personal = data.private;
           delete data.private;
-          if (Object.keys(data).length) commitImport(data, "import").then(function (ok) { if (ok) return commitImport({ private: personal }, "private"); });
-          else commitImport({ private: personal }, "private");
-        } else commitImport(data, restorePrivate ? "private" : "import");
+          if (Object.keys(data).length) restore.preview(data, "import").then(function (ok) { if (ok) return restore.preview({ private: personal }, "private"); });
+          else restore.preview({ private: personal }, "private");
+        } else restore.preview(data, restorePrivate ? "private" : "import");
       };
       rd.readAsText(f);
     });
@@ -3929,7 +3826,7 @@
           || S.cur.groups.filter(function (x) { return x.paramName === "symbol"; })[0];
         if (sym && g && g.value !== sym) setGroup(g, sym, event.source);
       });
-      if (!sr.ok) { stateUnusable(st && st.detail); if (st.missing) recoverMissing(sr.headers.get("X-State-Base")); }                                  // 503: unreadable, nothing restored
+      if (!sr.ok) { stateUnusable(st && st.detail, st && st.repair && restore.lost(st, sr.headers.get("X-State-Base"))); }                                  // 503: unreadable, nothing restored
       else if (plainObj(st)) S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
       T.migratePrivateState(S.state);
       if (sr.ok && plainObj(st)) {

@@ -216,6 +216,8 @@ def load_state():
         good, _ = _parse_state(bak)
         if good is None:
             continue
+        if any(doc.get("rev", -1) > good.get("_rev", 0) for doc in state_store.snapshots(STATE_DIR, "")):
+            raise StateUnreadable(f"Your saved layout {problem}. A newer copy than the daily one exists. Choose a recovery option.")
         aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
         damaged = STATE_FILE.read_bytes()
         state_store.preserve(aside, damaged)
@@ -431,30 +433,54 @@ def rollback_19(key, expected):
 
 
 def _best_copy(scope):
-    candidates = (_parse_state(path)[0] for path in _backups())
-    best = max((obj for obj in candidates if obj is not None), key=lambda obj: obj.get("_rev", 0), default=None)
+    """(work, when it was copied) of the newest readable copy, or (None, None)."""
+    candidates = ((_parse_state(path)[0], path) for path in _backups())
+    best, path = max((row for row in candidates if row[0] is not None), key=lambda row: row[0].get("_rev", 0), default=(None, None))
+    created = path and time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(path.stat().st_mtime))
     for doc in sorted(state_store.snapshots(STATE_DIR, scope), key=lambda d: d.get("rev", -1), reverse=True):
         if doc.get("damaged") or (best and doc["rev"] < best.get("_rev", 0)):
             continue
         try:
             obj = _open_copy(scope, doc["id"])
             if obj.get("_rev", 0) == doc["rev"]:
-                return obj
+                return obj, doc["created"]
         except PermissionError:
             raise TimeoutError("a newer copy is in use") from None  # never settle for an older one
         except state_store.BAD_COPY:
             continue  # lt-allow: damaged copies remain listed, try the next candidate
-    return best
+    return best, created
+
+
+def _repairable():
+    """The file is gone or holds no usable work. A file of a newer version is neither (StateUnreadable)."""
+    return state_store.missing(STATE_FILE) or (STATE_FILE.exists() and _parse_state(STATE_FILE)[0] is None)
+
+
+def _offer_copy():
+    """What the page needs to let a person choose: is there a choice, and which copy would be used."""
+    try:
+        if not _repairable():
+            return {}
+        best, created = _best_copy(state_store.identity(STATE_DIR))
+    except (StateUnreadable, OSError):
+        return {}  # lt-allow: busy or unsupported, the answer already says so and offers no choice
+    copy = best and {"created": created, "rev": best.get("_rev", 0), "holds": state_store.holds(best)}
+    return {"repair": True, "copy": copy}
 
 
 def repair_state(scope, action, expected, op, best):
-    if not state_store.missing(STATE_FILE) or expected != state_store.token(scope, STATE_FILE):
+    if not _repairable() or expected != state_store.empty(scope, STATE_FILE):
         return 409, {"detail": "Reload before recovery."}, None
     if action == "recover" and best is None:
         return 404, {"detail": "No readable copy was found."}, None
     restored = dict(best) if action == "recover" else {"v": 4, "dashboards": {}}
     restored.update(_rev=max(time.time_ns() // 1_000_000, (best or {}).get("_rev", 0) + 1), _op=op, _generation=op)
     raw = json.dumps(restored, ensure_ascii=False, allow_nan=False)
+    if STATE_FILE.exists():
+        aside = STATE_DIR / f"state.corrupt-{time.time_ns()}.json"
+        state_store.preserve(aside, damaged := STATE_FILE.read_bytes())
+        if aside.read_bytes() != damaged:
+            raise OSError("damaged copy mismatch")
     atomic_write(STATE_FILE, raw, durable=True)
     if STATE_FILE.read_bytes() != raw.encode():
         raise OSError("Recovery could not be verified")
@@ -598,7 +624,7 @@ def _save_state(obj, headers):
         expected = headers.get("X-State-Base")
         if not re.fullmatch("[a-zA-Z0-9-]{1,64}", op):
             raise ValueError("Invalid recovery operation")
-        best = _best_copy(expected.split(".")[0]) if action == "recover" and expected else None
+        best = _best_copy(expected.split(".")[0])[0] if action == "recover" and expected else None
         with state_store.locked(STATE_DIR, _state_lock) as scope:
             return repair_state(scope, action, expected, op, best)
     with state_store.locked(STATE_DIR, _state_lock) as scope:
@@ -1334,7 +1360,7 @@ class Handler(BaseHTTPRequestHandler):
                     base = state_store.token(scope, STATE_FILE)
             except StateUnreadable as e:
                 return self._json(503, {"detail": str(e), "state_unreadable": True,
-                                        "missing": state_store.missing(STATE_FILE)},
+                                        "missing": state_store.missing(STATE_FILE), **_offer_copy()},
                                   headers={"X-State-Base": state_store.empty(scope, STATE_FILE)})
             except OSError as e:
                 problem = _storage_error(e)

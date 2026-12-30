@@ -364,12 +364,12 @@
   };
 
   var toastT;
-  T.toast = function (msg) {
+  T.toast = function (msg, bad, ms) {
     var old = document.querySelector(".toast:not(.offer)"); if (old) old.remove();
     var t = el("div", { class: "toast" }, msg);
     document.body.appendChild(t);
     clearTimeout(toastT);
-    toastT = setTimeout(function () { t.remove(); }, 2600);
+    toastT = setTimeout(function () { t.remove(); }, ms || 2600);
   };
 
   /** A message with one action, for 10 seconds, longer while the pointer or the focus is on it. It stays through other

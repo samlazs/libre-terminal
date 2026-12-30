@@ -3,32 +3,21 @@
   "use strict";
   var words = T.stateWords = {
     undo: "Undo: deleted ", away: "This was deleted in another window meanwhile.", discard: "Discard your changes to ", reset: "Reset", del: "Delete",
-    replace: "Replace ", add: "Add ",
-    recover: "Restore the latest good copy", fresh: "Start fresh", kept: "Existing copies will be kept.",
-    snapshots: "Restore saved work", none: "No saved copies yet.", preview: "Preview", remove: "Delete ",
-    unavailable: "Could not list saved copies. Check the folder and try again.",
-    earlier: "from an earlier folder", damaged: "Damaged copies", copy: " (restored copy)",
-    layouts: " Layouts", personal: " Notes, lists, pins and reviews", missing: "Add what is missing",
-    choose: "Choose what to restore", replaceAll: "Replace", replaceHint: "Current layout changes will be replaced.",
+    remove: "Delete ", snapshots: "Restore saved work…", copy: " (restored copy)",
     waiting: "Not saved. Reopen when dashboards are ready.",
     saving: "Saving", saved: "Saved", retry: "Not saved, retrying", failed: "Not saved", again: "Retry",
     undecided: "Both windows changed the same thing. Your edit is still here: choose which one to keep.",
     other: "This is another copy of the app. Reload.",
     root: "The saved workspace changed. Download your draft, then reopen.",
     draft: "Download draft", unreadable: "Saved work is unavailable. Reopen to recover it.",
-    damagedFile: "The saved file is damaged or unreadable.", missingFile: "The saved file is missing.",
+    damagedFile: "Your saved work file is damaged.", missingFile: "Your saved work file is missing.",
     reopen: " Download your draft, then reopen to recover your work.",
     large: "Saved work exceeds 5 MB. Download your draft, reduce its size and try again.",
     busy: "Another window is saving. Waiting to try again.",
     unreachable: "The app is not answering. Try again.",
-    gone: "This copy was cleaned away to make room for newer ones. Choose another.",
     removed: "Already removed.", last: "This is your only list, so it stays.",
-    present: "Already there: ", nothing: "Everything is already there. Nothing was changed.",
-    stale: "Saved work changed. Review again.", finish: "Finish saving first.", cancel: "Cancel",
-    unmatched: "The layout version, card or list could not be matched safely. Keep the original file.",
-    both: " Keep both copies of matching lists and personal dashboards. Clear to replace.",
-    private: "Restore private data? Matching entries, pins and reviews will change.", layout: "Import these layout changes?",
-    apply: "Apply"
+    stale: "Saved work changed. Review again.", finish: "Finish saving first.",
+    unmatched: "The layout version, card or list could not be matched safely. Keep the original file."
   };
   var copy = function (x) { return JSON.parse(JSON.stringify(x)); };
   var record = function (x) { return x && typeof x === "object" && !Array.isArray(x); };
@@ -70,6 +59,7 @@
     function status(key, detail) {
       why = detail || "";
       signal.textContent = words[key];
+      signal.className = /^(waiting|retry|failed)$/.test(key) ? "unsaved" : "muted small";
       if (api.problem) api.problem(detail);
       signal.setAttribute("role", "status");
       if (key === "retry" || key === "failed") {
@@ -86,6 +76,7 @@
       base = copy(st); token = tag; attempt = 0;
       S.state._rev = st._rev;
       if (channel) channel.postMessage(st._rev);
+      if (api.saved) api.saved(st);
     }
     function schedule(ms) { stopTimer(); timer = setTimeout(flush, ms); }
     function provisional() {

@@ -196,6 +196,13 @@ check(request({**draft, "_rev": 5, "private": {"v": 1}}, request()[2])[0] == 200
 bak = file.parent / "state.20990101.bak.json"
 bak.write_bytes(b'{"_rev":9,"dashboards":{},"x":Infinity,"y":-Infinity}')
 file.write_bytes(b"{")
+offer = request()
+check(offer[0] == 503 and offer[1]["repair"] and not offer[1]["missing"] and offer[1]["copy"]["rev"] > 9
+      and offer[1]["copy"]["holds"]["dashboards"] and file.read_bytes() == b"{", "a copy newer than the daily one is offered, never skipped")
+check(request({}, offer[2], "damaged", "recover")[0] == 200 and request()[1]["_op"] == "damaged"
+      and any(p.read_bytes() == b"{" for p in file.parent.glob("state.corrupt-*.json")), "a damaged file is kept aside when a copy replaces it")
+bak.write_bytes(b'{"_rev":99999999999998,"dashboards":{},"x":Infinity,"y":-Infinity}')
+file.write_bytes(b"{")
 check(request()[1].get("_generation") and b"Infinity" not in file.read_bytes(), "old daily repair changes generation")
 file.unlink()
 bak.write_bytes(b'{"_rev":99999999999999,"dashboards":{},"x":NaN}')

@@ -269,7 +269,8 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
     assert(JSON.stringify(await read()) === text && await copies() === kept, "restoring again changes nothing " + replace);
   }
   const again = t.importPlan(t.writer.accepted(), {private:structuredClone(snap.private)}, true);
-  assert(again.lines.filter(x => x.startsWith("Already there: ")).length === 2, "says what is already there");
+  assert(t.changesOf(t.writer.accepted(), again.state).stays.filter(x => /^List .(Core List|Other)/.test(x)).length === 3 &&
+    !t.changesOf(t.writer.accepted(), again.state).added.length, "says what is already there");
   t.S.state.dashboards["user:d1"].tabs[0].name = "now";
   t.saveState(); await save(t);
   const mine = () => Object.values(t.S.state.dashboards).filter(d => (d.name || "").startsWith("My Desk"));
@@ -333,17 +334,17 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   frame.contentDocument.getElementById("btn-more").click();
   t.menu = menu;
   const opening = entry.onClick(), modalBox = async () => {
-    for (let i = 0; i < 500 && !frame.contentDocument.querySelector(".modal select"); i++) await new Promise(r => setTimeout(r, 5));
+    for (let i = 0; i < 500 && !frame.contentDocument.querySelector(".modal input[type=radio]"); i++) await new Promise(r => setTimeout(r, 5));
     return frame.contentDocument.querySelector(".modal");
   };
-  const picker = await modalBox(), leaving = picker.querySelector("select").value;
+  const picker = await modalBox(), leaving = picker.querySelector("input[type=radio]:checked").value;
   await fetch("/drop", {method:"POST", body:leaving});
   said.length = 0;
   picker.querySelector(".primary").click();
   for (let i = 0; i < 500 && !said.length; i++) await new Promise(r => setTimeout(r, 5));
   assert(/cleaned away/.test(said[0]) && !/amaged/.test(said[0]), "names a copy that has left: " + said);
   const reopened = await modalBox();
-  assert(!Array.from(reopened.querySelectorAll("option")).some(o => o.value === leaving), "offers the copies that are left");
+  assert(!Array.from(reopened.querySelectorAll("input[type=radio]")).some(o => o.value === leaving), "offers the copies that are left");
   Array.from(reopened.querySelectorAll("button")).find(b => b.textContent === "Cancel").click();
   await opening;
   // The answer to a deletion is lost, then more saves than the history holds.
