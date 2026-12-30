@@ -6464,7 +6464,7 @@ window.__fcPromise = (async function (T) {
 
     // the box of a dashboard whose cards take FRED IDs
     ok(T.sec.boxKind(["economy_fred_search_fred_obb", "economy_fred_series_fred_obb", "fred_economy_release_table_custom_obb"]) === "fred" && T.sec.boxKind(["economy_survey_bls_series_bls_obb"]) === "code" && T.sec.boxKind(["ecb_indicators_ecb_obb"]) === "code"
-      && T.sec.boxKind(["deribit_market_ticker_deribit_obb"]) === "code" && T.sec.boxKind(["x_chart", "economy_fred_series_fred_obb"]) === "" && T.sec.boxKind(["ffiec_ubpr_federal_reserve_obb"]) === "" && T.sec.boxKind([]) === "",
+      && T.sec.boxKind(["deribit_market_ticker_deribit_obb", "derivatives_options_chains_deribit_obb", "derivatives_futures_info_deribit_obb"]) === "code" && T.sec.boxKind(["x_chart", "economy_fred_series_fred_obb"]) === "" && T.sec.boxKind(["ffiec_ubpr_federal_reserve_obb"]) === "" && T.sec.boxKind([]) === "",
       "box: series and exchange codes take IDs; a box that also drives a security card, a bank's ticker or nothing takes securities");
     var keepCur = T.S.cur, keepTab = T.S.tabId, asked = [], hold = null, group = { name: "Series", paramName: "symbol", value: "RSAFS" };
     T.request = function (url) {

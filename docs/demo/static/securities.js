@@ -38,7 +38,7 @@
   };
   // Cards whose "symbol" is not a security: a statistical series, or a code only that exchange knows. A company search on
   // such a box offered DGS2B.NX for the two-year yield, and Enter took it.
-  var SERIES = /^(economy_|fred_|ecb_|imf_|oecd_|bls_|eia_|commodity_short_term_)/, CODES = /^(deribit_|tmx_derivatives_futures_|tmx_fixedincome_|tmx_index_|cboe_index_|index_)/;
+  var SERIES = /^(economy_|fred_|ecb_|imf_|oecd_|bls_|eia_|commodity_short_term_)/, CODES = /_deribit_obb$|^(deribit_|tmx_derivatives_futures_|tmx_fixedincome_|tmx_index_|cboe_index_|index_)/;
   /** What a dashboard's symbol box takes, from the cards it drives: "fred", "code" (typed as is) or "" (a security). */
   T.sec.boxKind = function (widgetIds) {
     if (!widgetIds.length || !widgetIds.every(function (w) { return SERIES.test(w) || CODES.test(w); })) return "";
