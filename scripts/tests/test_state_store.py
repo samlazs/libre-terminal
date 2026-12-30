@@ -9,6 +9,7 @@ from unittest.mock import DEFAULT
 from unittest.mock import patch
 
 from _common import TMP_LOCAL, check, done
+import project_check
 import server
 import state_store
 
@@ -436,6 +437,12 @@ with installed("held"):
     (state_store.recovery(server.STATE_DIR) / held / "state/state.json").write_bytes(b"{")
     broken = request(path=f"/api/state/snapshots/{held}/work")
     check(broken[0] == 404 and not broken[1]["gone"], "a damaged copy is still named damaged")
+
+# ---- the project check takes what this program writes: its own marks beside the sections are no fault
+file.write_text(json.dumps({"v": 4, "dashboards": {}, "_rev": 1, "_savedRev": 1, "_app": "2.0.0"}), encoding="utf-8")
+check(project_check.check_owner_state() == ("ok", []), "a state file with the program's own marks is in order")
+file.write_text(json.dumps({"v": "4"}), encoding="utf-8")
+check(project_check.check_owner_state()[0] == "fail", "a damaged one is not")
 
 srv.shutdown()
 srv.server_close()

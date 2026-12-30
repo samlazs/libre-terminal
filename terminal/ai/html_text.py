@@ -1,8 +1,8 @@
 """The text a reader of an HTML page sees: tags gone, and what the page hides gone with everything inside it.
 
 A filing or a press release is text from outside, and is marked as data wherever it goes. Words it hides from people (display:none, white
-on white, the machine-readable part of an inline XBRL filing, a comment) are taken out as well. The page is read by Python's own HTML
-parser and its elements are followed as a browser follows them; page_style.py says what their styles do. Real text comes first: in doubt
+on white, the machine-readable part of an inline XBRL filing, a comment) are taken out as well. html_walk.py splits the page into
+tags and text and its elements are followed here as a browser follows them; page_style.py says what their styles do. Real text comes first: in doubt
 it stays, and when the styles would take out a good part of a document (KEEP_SHARE) nothing they hide is taken out. What was left out is
 counted, and what was kept or not read is said.
 
@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from html.parser import HTMLParser
 from typing import NamedTuple
 
+from .html_walk import Walker
 from .page_style import BLACK, LINK, UNKNOWN, Look, Sheet, State, legacy_colour, marks_of
 
 _VOID = frozenset("area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr".split())
@@ -278,67 +278,46 @@ class _Tree:
         return True
 
 
-class _Parser(HTMLParser):
-    CDATA_CONTENT_ELEMENTS = _RAW
-    RCDATA_CONTENT_ELEMENTS = ("textarea", "title")
-
-    def updatepos(self, i, j):              # called after every piece of the page; nobody asks for line numbers
-        return j
-
-    def parse_comment(self, i, report=True):
-        if self.rawdata.startswith((">", "->"), i + 4):         # <!--> is a whole comment
-            self.handle_comment("")
-            return self.rawdata.index(">", i) + 1
-        return super().parse_comment(i, report)
-
-    def read(self, page: str) -> None:
-        self.feed(page)
-        self.parsed = len(page) - len(self.rawdata)
-        self.close()
-
-
-class _Styles(_Parser):
+class _Styles(Walker):
     """The rules of the page's <style> elements, wherever they stand (not in a comment, a script or a template)."""
 
     def __init__(self):
         super().__init__()
         self.sheet, self.media, self.quiet = Sheet(), None, 0
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag, attrs, closed):
         self.quiet += tag == "template"
         if tag == "style":
             a = dict(reversed(attrs))
             media = (a.get("media") or "all").strip().lower()
             self.media = None if self.quiet or (a.get("type") or "text/css").strip().lower() != "text/css" or media in ("print", "speech") else media
 
-    handle_startendtag = handle_starttag
-
     def handle_endtag(self, tag):
         self.quiet = max(0, self.quiet - (tag == "template"))
 
     def handle_data(self, data):
-        if self.cdata_elem == "style" and self.media:
+        if self.inside == "style" and self.media:
             self.sheet.add(data, sure=self.media in ("all", "screen"))
 
 
-class _Reader(_Parser):
+class _Reader(Walker):
     def __init__(self, sheet: Sheet, markdown: bool):
         super().__init__()
         self.sheet, self.markdown, self.pieces = sheet, markdown, []
-        self.cuts, self.cutting, self.parsed, self.tag_at = [], None, 0, 0         # (from, to, by its styles?) of the hidden words in the source
+        self.cuts: list = []                                # (from, to, by its styles?) of the hidden words in the source
         self.styled, self.seen, self.taken = 0, 0, []       # characters that the styles hide and that are seen; (place in pieces, words) of the first
         self.runs, self.run = [0, 0], (False, False)        # hidden parts: all, and those that no style is needed for; are we in one?
         self.tree, self.body, self.link, self.words_until, self.spent = _Tree(), BLACK, LINK, 0, 0
 
     # ---- text that only holds some tags: a "<" that starts none ("below <NAV") is text there
     def _is_tag(self, i: int) -> bool:
-        s = self.rawdata
+        s = self.page
         if _BARE_TAG.match(s, i + 1):
             return True
         if i < self.words_until:                        # inside a "tag" that was none: nothing in it had a value
             return False
-        end = self.check_for_whole_start_tag(i)
-        stop = end if end > 0 else len(s)
+        parts = self.tag_parts(i + 1)
+        stop = parts[3] if parts else len(s)
         inside, self.spent = s[i + 1:stop].lower(), self.spent + stop - i
         words = inside.rstrip("/>").split()
         if "=" not in inside and _ALONE.isdisjoint(words):
@@ -348,29 +327,19 @@ class _Reader(_Parser):
         return name in _NAMES or name.startswith("ix:") or self.spent > 20 * len(s) or bool(_TELLS.search(inside))
 
     def _as_text(self, i: int) -> int:
-        self.handle_data("<")
-        return i + 1
+        return self._text(i, i + 1, "<")
 
-    def parse_starttag(self, i):
-        self.tag_at = i
-        return super().parse_starttag(i) if not self.markdown or self._is_tag(i) else self._as_text(i)
+    def start_tag(self, i):
+        return super().start_tag(i) if not self.markdown or self._is_tag(i) else self._as_text(i)
 
-    def parse_endtag(self, i):
-        if self.markdown and not self.cdata_elem and not _END_TAG.match(self.rawdata, i + 2):
-            return self._as_text(i)
-        return super().parse_endtag(i)
+    def end_tag(self, i):
+        return super().end_tag(i) if not self.markdown or self.inside or _END_TAG.match(self.page, i + 2) else self._as_text(i)
 
-    def parse_html_declaration(self, i):
-        return self._as_text(i) if self.markdown else super().parse_html_declaration(i)
+    def declaration(self, i):
+        return self._as_text(i) if self.markdown else super().declaration(i)
 
-    def parse_pi(self, i):
-        return self._as_text(i) if self.markdown else super().parse_pi(i)
-
-    def updatepos(self, i, j):
-        if self.cutting is not None:                    # handle_data was just given the text from i to j
-            self.cuts.append((self.parsed + i, self.parsed + j, self.cutting))
-            self.cutting = None
-        return j
+    def instruction(self, i):
+        return self._as_text(i) if self.markdown else super().instruction(i)
 
     # ---- the page
     def handle_decl(self, decl):
@@ -378,7 +347,7 @@ class _Reader(_Parser):
             self.tree.old = not _TODAY.match(decl)
 
     def handle_data(self, data):
-        if self.cdata_elem in _SILENT or not data:
+        if self.inside in _SILENT or not data:
             return
         state = self.tree.text()
         if state.readable:
@@ -386,7 +355,7 @@ class _Reader(_Parser):
             if words := data.strip(_BLANK):
                 self.run, self.seen = (False, False), self.seen + len(words)
         elif words := data.strip(_BLANK):
-            self.cutting = not state.never
+            self.cuts.append((self.at, self.to, not state.never))
             self._hidden(state.never)
             if not state.never:
                 self.styled += len(words)
@@ -443,11 +412,10 @@ class _Reader(_Parser):
         does, unsure = self.sheet.looks("img", attrs, self._own("img", attrs), self._marks_around(), state.scope)
         self.tree.layers = self.tree.layers or state.placed or does.placed
         if words.strip() and not all(state.inside(x).in_place and not x.small for x in (does, *unsure)):
-            start = self.parsed + self.tag_at
-            self.cuts.append((start, start + len(self.get_starttag_text() or ""), not state.never))
+            self.cuts.append((self.at, self.to, not state.never))
             self._hidden(state.never)
 
-    def handle_starttag(self, tag, attrs, closed=False):
+    def handle_starttag(self, tag, attrs, closed):      # <div/> is a <div> for a browser
         if tag == "image":
             tag = "img"
         at = len(self.pieces)
@@ -466,11 +434,6 @@ class _Reader(_Parser):
         elif tag == "img":
             self._picture(a)
         self.pieces[at] = self._between(tag, inside and self.tree.stack[-1].flows)
-
-    def handle_startendtag(self, tag, attrs):           # <div/> is a <div> for a browser
-        self.handle_starttag(tag, attrs, closed=True)
-        if tag in self.CDATA_CONTENT_ELEMENTS or tag in self.RCDATA_CONTENT_ELEMENTS:
-            self.set_cdata_mode(tag)
 
     def handle_endtag(self, tag):
         at = self.tree.last(tag)
