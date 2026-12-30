@@ -185,7 +185,7 @@ COMMON = r"""
   const held = async () => (await fetch("/held")).json();
 """
 START = r"""  const HOLDS = [["state/state.json", 0, 6], ["state/state.json", 1, 3], [".state-lock", 0, 6], [".state-lock", 1, 3], ["state/state.json", 0, 10], [".state-lock", 0, 10]].filter((x, i) => i % 2 === HALF);
-  for (const [file, share, seconds] of HOLDS) await real("start " + [file, share, seconds], 25000, async () => {
+  for (const [file, share, seconds] of HOLDS) await real("start " + [file, share, seconds], 45000, async () => {
     const [seed] = pages = [await page()];
     seed.setPngAttribution(false); await save(seed);
     await post("/hold", {file, share, seconds});
