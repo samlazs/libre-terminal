@@ -23,13 +23,15 @@ import mimetypes
 import os
 import re
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
 import time
 import traceback
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer as _ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1676,6 +1678,13 @@ def start_prune_timer(
     t = threading.Thread(target=_loop, daemon=True, name="local-cache-prune")
     t.start()
     return t, stop
+
+
+class ThreadingHTTPServer(_ThreadingHTTPServer):
+    def server_bind(self):
+        """Without the name lookup of the standard server: nobody reads that name, and on a Mac it can take half a minute."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def main():

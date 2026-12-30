@@ -219,7 +219,7 @@ SAVE = r"""  for (const [file, share, seconds] of [["state/state.json", 1, 3], [
     assert((await copies()).length === had, "no copies of the tries");
   });
 """
-REST = r"""  await real("a deletion waits for the file too", 25000, async () => {
+REST = r"""  await real("a deletion waits for the file too", 45000, async () => {
     const [a] = pages = [await page()];
     a.setPngAttribution(false); await save(a);
     await post("/hold", {file: "state/state.json", share: 1, seconds: 10});

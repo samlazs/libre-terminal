@@ -73,6 +73,7 @@ job.parent.mkdir()
 said = []
 HERE = {"app": "2.0.0", "v4": False, "keys": [], "packages": "p1"}
 now = [HERE]
+tick, texts = [time.time_ns()], {}
 
 
 def dash(name, made=None, rev="1.9.2"):
@@ -81,6 +82,11 @@ def dash(name, made=None, rev="1.9.2"):
 
 def got_set():
     """(name, source, layoutRev the page gets) or the error."""
+    for f in (own, seed):                                # two writes of one length within one tick of the clock look like one file
+        if f.exists() and texts.get(f) != f.read_bytes():
+            texts[f] = f.read_bytes()
+            tick[0] += 1_000_000_000
+            os.utime(f, ns=(tick[0], tick[0]))
     try:
         out = json.loads(d.get()[0])
     except (OSError, ValueError) as e:
