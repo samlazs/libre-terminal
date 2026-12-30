@@ -148,7 +148,7 @@
   T.noteSave = function (scope, doc) {
     if (!scope) return;
     try { localStorage.setItem(KNOWN + scope, JSON.stringify({ rev: doc._rev, at: Date.now(), holds: holdsOf(doc) })); }
-    catch (e) { /* a full or closed browser store: the message then says that nothing newer is known */ }
+    catch (e) { } // lt-allow: a full or closed browser store, the message then says that nothing newer is known
   };
 
   T.restoreWork = function (app) {
