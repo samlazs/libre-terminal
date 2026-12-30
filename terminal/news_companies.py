@@ -191,7 +191,7 @@ def warm():
         if (_LOADED[0] and now - _LOADED[0] < 86400) or (_LOADED[1] and now - _LOADED[1] < 600):
             return
         _LOADED[1] = now
-    threading.Thread(target=load, name="news-companies", daemon=True).start()
+    C.background(load, name="news-companies")
 
 
 def load():

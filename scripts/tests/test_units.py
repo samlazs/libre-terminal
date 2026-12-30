@@ -36,7 +36,7 @@ check(num_cols >= 195 and len(seen_views) >= 21, f"the lint saw the /x/* number 
 
 # ---- the registry agrees with what each table's format already says (a fraction is never declared percent, or back)
 FORMAT_UNIT = {"fraction": "fraction", "percent": "pct", "bp": "bp", "x": "x"}
-X_KIND_UNIT = {"tonnes/day": "tonnes_per_day", "USD bn": "usd_bn", "USD mn": "usd", "count": "count", "ccy": "ccy", "ccy mn": "ccy", "index": "index", "per100": "usd"}
+X_KIND_UNIT = {"tonnes/day": "tonnes_per_day", "USD bn": "usd_bn", "USD mn": "usd", "count": "count", "shares mn": "count", "days": "days", "ccy": "ccy", "ccy mn": "ccy", "index": "index", "per100": "usd"}
 clash = []
 for wid, w in xw.items():
     view = str(w.get("endpoint") or "").split("/x/")[-1]

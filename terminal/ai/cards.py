@@ -87,8 +87,9 @@ def _get(endpoint, params, v5_port=None, ui_port=None):
         base = tools.v5_base(ui_port)
     url = f"{base}{endpoint}?" + urllib.parse.urlencode(params)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    req = urllib.request.Request(url, headers=M.caller_headers("X-Terminal-Pool"))
     try:
-        with opener.open(url, timeout=45) as r:
+        with M.place(), opener.open(req, timeout=45) as r:
             if getattr(r, "status", 200) == 204:
                 return {"results": []}
             raw = r.read(_MAX + 1)

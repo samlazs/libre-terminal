@@ -123,8 +123,8 @@ def match(parent_name, parent_id=None):
 
 
 # ---------------------------------------------------------------- many recipients at once
-_pool = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-listed")
-_quick = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-listed-known")       # owners already on disk never queue behind a slow source
+_pool = C.SharedPool(max_workers=4, thread_name_prefix="gov-listed")
+_quick = C.SharedPool(max_workers=4, thread_name_prefix="gov-listed-known")       # owners already on disk never queue behind a slow source
 _running: dict = {}
 _lock = threading.Lock()
 
@@ -155,11 +155,11 @@ def behind_many(ids, seconds=20):
     with _lock:
         for rid in dict.fromkeys(ids):
             if rid:
-                job = _running.get(rid)
+                job = _running.get(C.lane(rid))
                 if job is None or job.done():
-                    job = _running[rid] = (_quick if (C.CACHE_DIR / f"{_owner_file(rid)}.json").exists() else _pool).submit(behind, rid)
+                    job = _running[C.lane(rid)] = (_quick if (C.CACHE_DIR / f"{_owner_file(rid)}.json").exists() else _pool).submit(behind, rid)
                 jobs[rid] = job
-        for rid in [r for r, j in _running.items() if j.done() and r not in jobs]:
+        for rid in [r for r, j in _running.items() if j.done() and j not in jobs.values()]:
             _running.pop(rid)
     end, out, late, failed = time.monotonic() + seconds, {}, 0, 0
     for rid, job in jobs.items():

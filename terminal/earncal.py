@@ -32,7 +32,6 @@ projections that often differ from Nasdaq's.
 from __future__ import annotations
 
 import concurrent.futures as _cf
-import contextvars
 import datetime as dt
 import re
 import urllib.parse
@@ -414,7 +413,7 @@ CONFIRM_DAYS = 7
 CONFIRM_MAX = 40
 CONFIRM_ASKS = 12                   # pages at most: half of the companies each, halves again of an answer longer than a page
 CONFIRM_WAIT_S = 6.0                # the calendar never waits longer for it; the answer is kept for the next request
-_confirm_pool = _cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="earnings-8k")
+_confirm_pool = C.SharedPool(max_workers=2, thread_name_prefix="earnings-8k")
 
 
 def results_filings(symbols, start, end):
@@ -460,7 +459,7 @@ def confirm(rows, base):
         return False
     names = tuple(sorted({r["symbol"] for r in recent}))
     start, end = dt.date.fromisoformat(min(r["report_date"] for r in recent)) - dt.timedelta(days=1), base + dt.timedelta(days=1)
-    task = _confirm_pool.submit(contextvars.copy_context().run, C.cached, ("earnings_calendar_8k", names, start, end), TTL, lambda: results_filings(names, start, end))
+    task = _confirm_pool.submit(C.cached, ("earnings_calendar_8k", names, start, end), TTL, lambda: results_filings(names, start, end))
     try:
         found = task.result(timeout=max(0.05, C.time_left(CONFIRM_WAIT_S)))
     except (C.CompositeError, _cf.TimeoutError):

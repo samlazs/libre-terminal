@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import os
+import re
 import sys
 
 from _common import ROOT, check, done
@@ -642,6 +643,64 @@ try:
     sec_utils = types.ModuleType("openbb_sec.utils")
     sec_utils.cache = fake_cache
     sys.modules.update({"openbb_sec": types.ModuleType("openbb_sec"), "openbb_sec.utils": sec_utils, "openbb_sec.utils.cache": fake_cache})
+
+    # hidden words of a filing go before openbb_sec turns it into markdown, which knows no styles any more
+    def as_text(html):                                  # stand-in for its converter
+        return re.sub(r"<[^>]*>", "", html if isinstance(html, str) else html.decode())
+
+    class Row:
+        def __init__(self, content):
+            self.content = content
+
+    class Fetcher:
+        @staticmethod
+        def transform_data(query, data, **kwargs):
+            return Row(data["content"] if query.raw_html else as_text(data["content"]) + as_text(data.get("exhibit_content", "")))
+
+    class Statements:
+        loads = 0
+
+        def __init__(self, url):
+            self._url = url
+
+        def get_main_document_content(self):
+            Statements.loads += 1
+            return PAGE if self._url else None
+
+        def _clean_html_to_text(self, html, keep_tables=False):
+            return as_text(html)
+
+    PAGE = '<style>.h{display:none}</style><p>Item 1</p><p class="h">HID</p><p style="color:#fff">HID</p><p>Risks</p>'
+    models, mda_mod, sf_mod = (types.ModuleType(f"openbb_sec.models{x}") for x in ("", ".management_discussion_analysis", ".sec_financials"))
+    mda_mod.SecManagementDiscussionAnalysisFetcher, sf_mod.FinancialStatements = Fetcher, Statements
+    models.management_discussion_analysis, models.sec_financials = mda_mod, sf_mod
+    sys.modules.update({"openbb_sec.models": models, mda_mod.__name__: mda_mod, sf_mod.__name__: sf_mod})
+    text_applied = []
+    rb.install_filing_hidden_text(text_applied)
+    rb.install_filing_hidden_text(text_applied)
+    row = Fetcher.transform_data(types.SimpleNamespace(raw_html=False), {"content": PAGE, "exhibit_content": b"<p hidden>HID</p>x"})
+    check(len(text_applied) == 1 and "HID" not in row.content and "Item 1" in row.content and "Risks" in row.content and row.hidden_parts == 2,
+          f"MD&A: hidden words are gone before the conversion, and counted ({row.__dict__})")
+    check(Fetcher.transform_data(types.SimpleNamespace(raw_html=True), {"content": PAGE}).content == PAGE, "the raw filing stays as filed")
+    filing = Statements("a")
+    page = filing.get_main_document_content()
+    cut = filing._clean_html_to_text(page) + filing._clean_html_to_text('<p class="h">Item 2</p><i hidden>HID</i>')
+    check("HID" not in cut and "Item 2" in cut and "Risks" in cut and filing._terminal_hidden.parts == 1, f"a section: the same, with the styles of the whole page ({cut!r})")
+    check(filing.get_main_document_content() is page and Statements.loads == 1, "a page is cleaned once for all its sections")
+    block = Statements("b")
+    check(block._clean_html_to_text(b"<p>Note</p><i hidden>HID</i>") == "Note" and block._terminal_hidden.parts == 1, "a text block of the XBRL file: the same")
+    blocks = Statements("b2")
+    blocks._clean_html_to_text("<div style='opacity:0'>" + "Filler of a first block " * 25 + "</div>")
+    later = blocks._clean_html_to_text("<p>" + "Seen by all. " * 90 + "</p><span style='opacity:0'>HID</span>")
+    check("HID" not in later and "Seen by all" in later and blocks._terminal_hidden.kept > 200 and blocks._terminal_hidden.parts == 1,
+          f"text kept in one block of the XBRL file leaves the next ones filtered and counted ({blocks._terminal_hidden})")
+    check(Statements("").get_main_document_content() is None, "no page stays no page")
+    PAGE = '<img src="p1.jpg" alt=""><div style="color:#fff;font-size:1pt">' + "<p>Item 1 Sales rose. </p>" * 60 + "</div>"
+    picture = Statements("c")
+    whole, one = picture.get_main_document_content(), picture._clean_html_to_text('<p style="color:#fff;font-size:1pt">Item 1 Sales rose. </p>')
+    row = Fetcher.transform_data(types.SimpleNamespace(raw_html=False), {"content": PAGE})
+    check(whole == PAGE and one == "Item 1 Sales rose. " and picture._terminal_hidden.kept > 1000 and row.content.count("Sales rose") == 60
+          and row.hidden_parts == 0 and row.hidden_kept == picture._terminal_hidden.kept, f"a page shown as a picture keeps the text behind it, also in its sections, and says so ({row.hidden_kept})")
 
     sec_applied = []
     rb.install_sec_filings_cache_ttl(sec_applied)

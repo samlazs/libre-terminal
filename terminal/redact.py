@@ -35,7 +35,7 @@ _PAIR = re.compile(
     (?<![a-z0-9])
     (                                                   # 1: the name and its separator
       ["']?
-      (?:[a-z0-9]+[_-])*
+      (?:[a-z0-9]+[_-]){0,8}                            # bounded: "a-a-a-..." would take the square of its length
       (?:api[_-]?key|apikey|api[_-]?token|access[_-]?token|auth[_-]?token|app[_-]?token|app[_-]?key|registration[_-]?key|subscription[_-]?key|token|key|secret|client[_-]?secret|password|passwd|pwd)
       ["']?
       \s*(?:=|:)\s*
@@ -54,6 +54,7 @@ _NOSTR = re.compile(r"(?i)ncryptsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{100,}|nse
                     r"|ltroom1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58,}")
 
 _known: list = []
+_short: list = []                   # configured values of 4 to 7 characters: too short to mask in any text (short_values())
 _known_at = [0.0]
 _seen_files = [None]                # what the two key files looked like (time, size, file number) when they were read
 _lock = threading.Lock()
@@ -101,7 +102,13 @@ def _key_values() -> tuple:
     now, sig = time.time(), _files_sig()
     if now - _known_at[0] < 300 and sig == _seen_files[0]:
         return tuple(_known)                # a copy: another thread may refresh the list meanwhile
-    vals = set()
+    vals, short = set(), set()
+
+    def take(v):
+        if len(v) >= 8:
+            vals.add(v)
+        elif len(v) >= 4 and re.search(r"\d", v) and re.search(r"[A-Za-z]", v):
+            short.add(v)
     try:
         import local_paths  # noqa: PLC0415  (terminal/ is on sys.path for every caller)
         env_file = local_paths.KEYS_FILE
@@ -112,17 +119,15 @@ def _key_values() -> tuple:
             for line in Path(env_file).read_text(encoding="utf-8-sig", errors="replace").split("\n"):
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
-                    v = line.split("=", 1)[1].strip().strip('"').strip("'")
-                    if len(v) >= 8:
-                        vals.add(v)
+                    take(line.split("=", 1)[1].strip().strip('"').strip("'"))
     except OSError:
         sig = None                          # being replaced right now: look again next time
     try:
         p = Path.home() / ".openbb_platform" / "user_settings.json"
         creds = json.loads(p.read_text(encoding="utf-8-sig")).get("credentials", {}) or {} if p.exists() else {}
         for v in creds.values():
-            if isinstance(v, str) and len(v) >= 8:
-                vals.add(v)
+            if isinstance(v, str):
+                take(v)
     except OSError:
         sig = None
     except (ValueError, AttributeError):
@@ -140,8 +145,16 @@ def _key_values() -> tuple:
             _registered.update(gone)
             _registered_snap[0] = tuple(sorted(_registered, key=len, reverse=True))
         _known[:] = sorted(vals, key=len, reverse=True)
+        _short[:] = sorted(set(_short) | short, key=len, reverse=True)
         _known_at[0], _seen_files[0] = now, sig
         return tuple(_known)
+
+
+def short_values() -> tuple:
+    """Configured values of 4 to 7 characters with a letter and a digit. redact() leaves them alone (they can be part of a
+    word); a caller that sends text to another program masks them as whole words (terminal/mcp_outside.py)."""
+    _key_values()
+    return tuple(_short)
 
 
 _PERCENT = re.compile(r"%[0-9A-Fa-f]{2}")

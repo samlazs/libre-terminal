@@ -43,8 +43,8 @@ NEW_ROWS, TOP_ROWS, LISTED_UNITS = 40, 100, 60
 LOOKUP_S = 8                                         # seconds a list waits for its listed companies and ceilings; the rest follows with the next answer
 OWNER_UNITS = 10
 OWNER_YEARS = "A record keeps the owner it named at the time. What a unit received under an earlier owner, or under another record of the same owner, is not counted here."
-_ceilings_pool = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-ceilings")
-_listed_pool = C.cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="gov-listed-prev")
+_ceilings_pool = C.SharedPool(max_workers=4, thread_name_prefix="gov-ceilings")
+_listed_pool = C.SharedPool(max_workers=4, thread_name_prefix="gov-listed-prev")
 _RECIPIENT = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[RCP]$")
 _AWARD = re.compile(r"^(?:CONT|ASST)_[A-Z]+_[A-Za-z0-9 ._()/&+,:#-]{1,200}$")
 

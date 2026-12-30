@@ -221,8 +221,21 @@ def _bypass(key):
     return since is not None and _refreshed.get(key, -1) < since
 
 
+def _second_best(val):
+    return isinstance(val, Partial) and bool(val.short or val.fallbacks or val.stale)
+
+
+def _seen(key):
+    """The keys an answer or a failure may be found under. Another AI app also has its own (C.lane): what stayed incomplete or failed
+    there is never shown to the page, while a complete answer serves everyone."""
+    own = C.lane(key)
+    return (key,) if own is key else (key, own)
+
+
 def _store(key, stamp, val):
     """Called with _guard held. A normal disk read cannot satisfy a manual refresh."""
+    if _second_best(val):
+        key = C.lane(key)
     C._cache[key] = (stamp, val)
     if REFRESH_SINCE.get() is not None:
         _refreshed[key] = time.monotonic_ns()
@@ -233,18 +246,20 @@ def _store(key, stamp, val):
 def _wanted():
     """Raise where a view that nobody waits for any more would start another fetch (contract.stopping)."""
     from .contract import stopping
+    C.check_caller()
     if stopping():
         raise C.CompositeError("Stopped: the page that asked has gone.", kind="timeout")
 
 
 def _neg_check(key):
     """Raise the remembered failure of `key` while it is fresh (no upstream call)."""
-    with C._guard:
-        neg = C._neg.get(key)
-    if neg and time.monotonic() < neg[0] and (neg[4] is None or not pressed_since(neg[4])):
-        from .http import note_failure
-        left = neg[0] - time.monotonic()
-        raise note_failure(C.CompositeError(neg[2], kind=neg[1], retry_after=neg[3] if neg[3] is not None else left), neg[5])
+    for k in _seen(key):
+        with C._guard:
+            neg = C._neg.get(k)
+        if neg and time.monotonic() < neg[0] and (neg[4] is None or not pressed_since(neg[4])):
+            from .http import note_failure
+            left = neg[0] - time.monotonic()
+            raise note_failure(C.CompositeError(neg[2], kind=neg[1], retry_after=neg[3] if neg[3] is not None else left), neg[5])
 
 
 def _neg_store(key, e, for_all=False):
@@ -257,7 +272,7 @@ def _neg_store(key, e, for_all=False):
     ra = getattr(e, "retry_after", None)
     hold = float(ra) if kind == "rate_limited" and ra else REFUSED_FOR_S if cause_of(e) == "refused" else C.NEG_TTL
     with C._guard:
-        C._neg[key] = (time.monotonic() + max(0.0, min(hold, 600.0)), kind, str(e), ra, None if for_all or kind == "rate_limited" else stamp(), failed_in(e))
+        C._neg[C.lane(key)] = (time.monotonic() + max(0.0, min(hold, 600.0)), kind, str(e), ra, None if for_all or kind == "rate_limited" else stamp(), failed_in(e))
 
 
 def cache(key, ttl, fn, *, disk=False, partial_ttl=None):
@@ -280,21 +295,25 @@ def cached(key, ttl, fn, partial_ttl=None):
     partial_ttl seconds (PARTIAL_HOLD by default) and reported on every request it serves."""
     hold = C.PARTIAL_HOLD if partial_ttl is None else partial_ttl
 
-    def fresh(hit):                              # a short Partial is good for at most `hold` seconds after it was fetched
-        return hit and not _bypass(key) and time.monotonic() - hit[0] < (min(ttl, hold) if isinstance(hit[1], Partial) and hit[1].short else ttl)
+    def held():                                  # a short Partial is good for at most `hold` seconds after it was fetched
+        for k in _seen(key):
+            hit = C._cache.get(k)
+            if hit and not _bypass(k) and time.monotonic() - hit[0] < (min(ttl, hold) if isinstance(hit[1], Partial) and hit[1].short else ttl):
+                return hit
+        return None
 
     with C._guard:
-        hit = C._cache.get(key)
-        if fresh(hit):
+        hit = held()
+        if hit:
             return _serve(hit[1])
-        lock = C._locks.setdefault(key, threading.Lock())
+        lock = C._locks.setdefault(C.lane(key), threading.Lock())
     _wanted()
     _neg_check(key)
     with lock:                                   # one fetch per key at a time
         with C._guard:
-            hit = C._cache.get(key)
-            if fresh(hit):
-                return _serve(hit[1])
+            hit = held()
+        if hit:
+            return _serve(hit[1])
         _neg_check(key)
         try:
             val = _collect(fn)
@@ -311,6 +330,8 @@ def cached(key, ttl, fn, partial_ttl=None):
                         continue                 # someone is refreshing it: dropping its lock would allow a second fetch
                     C._cache.pop(k, None)
                     C._locks.pop(k, None)
+                    if not getattr(C._locks.get(("outside", k)), "locked", lambda: False)():
+                        C._locks.pop(("outside", k), None)
         return _serve(val)
 
 
@@ -351,8 +372,20 @@ class _CfShim:
 cf = _CfShim()
 
 
-def _note_stale(name):
-    t = C._STALE_SINCE.get(name)
+class SharedPool:
+    """Worker threads that all requests share (they carry the request context). Other AI apps have `outside` threads of their own, so
+    their slow questions never fill the page's."""
+
+    def __init__(self, max_workers, thread_name_prefix="", outside=1):
+        self._page = _CtxPool(max_workers=max_workers, thread_name_prefix=thread_name_prefix)
+        self._outside = _CtxPool(max_workers=outside, thread_name_prefix=f"{thread_name_prefix}-outside")
+
+    def submit(self, fn, /, *args, **kwargs):
+        return (self._page if C.OUTSIDE.get() is None else self._outside).submit(fn, *args, **kwargs)
+
+
+def _note_stale(key):
+    t = C._STALE_SINCE.get(key)
     notes = C._STALE_NOTES.get()
     if t and notes is not None:
         notes.append(t)
@@ -406,9 +439,18 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
     from .http import REFUSED_FOR_S, cause_of, failed_in, note_failure
     ttl_of = ttl if callable(ttl) else (lambda _v: ttl)
     mem_ttl = 1800.0 if callable(ttl) else min(ttl, 1800)
-    key = ("disk", name)
+    key, own = ("disk", name), C.lane(name)
+
+    def held():
+        """(answer, the name its age is noted under) from memory. C._guard is held."""
+        for k, n in zip(_seen(key), _seen(name)):
+            hit = C._cache.get(k)
+            if hit and not _bypass(k) and time.monotonic() - hit[0] < mem_ttl:
+                return hit[1], n
+        return None
 
     def run():
+        """(answer, seconds it is good, is it the old copy after a failure?)"""
         path = C.CACHE_DIR / f"{name}.json"
         saved = None
         now = time.time()
@@ -418,18 +460,19 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
             if REFRESH_SINCE.get() is None and now - saved["t"] < good:
                 with C._guard:
                     C._STALE_SINCE.pop(name, None)
+                    C._STALE_SINCE.pop(own, None)
                 v = _from_saved(saved)        # a substitute's answer (or one with blanked figures) says so
-                return v, min(mem_ttl, max(1.0, good - (now - saved["t"])))
+                return v, min(mem_ttl, max(1.0, good - (now - saved["t"]))), False
         except (OSError, ValueError, KeyError, TypeError):
             saved = None
         with C._guard:
-            blocked = C._backoff.get(name)
+            blocked = max((b for b in map(C._backoff.get, _seen(name)) if b), key=lambda b: b[0], default=None)
         mnow = time.monotonic()
         if blocked and mnow < blocked[0] and (blocked[3] is None or not pressed_since(blocked[3])):
             if saved is not None:
                 with C._guard:
-                    C._STALE_SINCE[name] = saved["t"]
-                return _from_saved(saved), min(mem_ttl, max(0.0, blocked[0] - mnow))
+                    C._STALE_SINCE[own] = saved["t"]
+                return _from_saved(saved), min(mem_ttl, max(0.0, blocked[0] - mnow)), True
             raise note_failure(C.CompositeError(blocked[1], kind=blocked[2]), blocked[4])
         try:
             val = _collect(fn)
@@ -456,54 +499,46 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
                 wait = 120 if saved is not None else 30
             until = time.monotonic() + wait
             with C._guard:
-                C._backoff[name] = (until, msg, kind_of(e), None if asked_to_wait else stamp(), failed_in(e))
+                C._backoff[own] = (until, msg, kind_of(e), None if asked_to_wait else stamp(), failed_in(e))
                 if saved is not None:
-                    C._STALE_SINCE[name] = saved["t"]
+                    C._STALE_SINCE[own] = saved["t"]
             if saved is not None:
-                return _from_saved(saved), min(mem_ttl, float(wait))
+                return _from_saved(saved), min(mem_ttl, float(wait)), True
             raise
         with C._guard:
-            C._backoff.pop(name, None)
-            C._STALE_SINCE.pop(name, None)
+            for n in _seen(name):
+                C._backoff.pop(n, None)
+                C._STALE_SINCE.pop(n, None)
         if isinstance(val, Partial) and val.short:   # never saved as complete; asked again after partial_ttl
             hold = C.PARTIAL_HOLD if partial_ttl is None else partial_ttl
-            return val, min(mem_ttl, max(1.0, float(hold)))
+            return val, min(mem_ttl, max(1.0, float(hold))), False
+        if own != name and _second_best(val):         # another AI app's substitute: not saved, the page asks for itself
+            return val, min(mem_ttl, C.PARTIAL_HOLD), False
         if isinstance(val, Partial):                  # a complete answer with notes: saved with what it substituted or blanked
             C._write_json(path, {"t": time.time(), "v": val.value, "fb": val.fallbacks, "bn": val.blanked})
-            return val, min(mem_ttl, float(ttl_of(val.value)))
+            return val, min(mem_ttl, float(ttl_of(val.value))), False
         C._write_json(path, {"t": time.time(), "v": val})
-        return val, min(mem_ttl, float(ttl_of(val)))
+        return val, min(mem_ttl, float(ttl_of(val))), False
 
-    now = time.monotonic()
     with C._guard:
-        hit = C._cache.get(key)
-        if hit and not _bypass(key) and now - hit[0] < mem_ttl:
-            val = hit[1]
-            hit_ok = True
-        else:
-            hit_ok = False
-            lock = C._locks.setdefault(key, threading.Lock())
-    if hit_ok:
-        C._note_stale(name)
-        return _serve(val)
+        hit = held()
+        if not hit:
+            lock = C._locks.setdefault(C.lane(key), threading.Lock())
+    if hit:
+        C._note_stale(hit[1])
+        return _serve(hit[0])
 
     _wanted()
     with lock:
-        now = time.monotonic()
         with C._guard:
-            hit = C._cache.get(key)
-            if hit and not _bypass(key) and now - hit[0] < mem_ttl:
-                val = hit[1]
-                hit_ok = True
-            else:
-                hit_ok = False
-        if hit_ok:
-            C._note_stale(name)
-            return _serve(val)
-        val, eff_ttl = run()
+            hit = held()
+        if hit:
+            C._note_stale(hit[1])
+            return _serve(hit[0])
+        val, eff_ttl, old = run()
         stored_at = time.monotonic() - max(0.0, float(mem_ttl) - float(eff_ttl))
         with C._guard:
-            _store(key, stored_at, val)
+            _store(C.lane(key) if old else key, stored_at, val)
             if len(C._cache) > 1200:
                 for k in sorted(C._cache, key=lambda k: C._cache[k][0])[:200]:
                     held = C._locks.get(k)
@@ -511,7 +546,9 @@ def cached_disk(name, ttl, fn, partial_ttl=None):
                         continue                 # someone is refreshing it: dropping its lock would allow a second fetch
                     C._cache.pop(k, None)
                     C._locks.pop(k, None)
-        C._note_stale(name)
+                    if not getattr(C._locks.get(("outside", k)), "locked", lambda: False)():
+                        C._locks.pop(("outside", k), None)
+        C._note_stale(own if old else name)
         return _serve(val)
 
 
@@ -549,10 +586,15 @@ def _clean_json(v):
     return v
 
 
+NO_FILES = contextvars.ContextVar("no_cache_files", default=False)    # set for a question of another AI app: it leaves no file behind
+
+
 def _write_json(path, obj):
     """Write a cache file atomically: a temporary name of this process and thread, then a rename, so a reader never
     sees half a file and two writers (a second process on the same local/) never share a temporary file. Best effort:
     a cache that cannot be written is fetched again next time."""
+    if NO_FILES.get():
+        return
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -585,13 +627,20 @@ def cached_complete(key, ttl, fn, short=60):
     return C.cached(key, ttl, run, partial_ttl=short)
 
 
+_curve_lock = threading.Lock()
+
+
 def _curve_store(name, fresh):
     """Merge freshly fetched curves into a file that keeps growing, so history builds up even where a source only
     publishes recent data (Bank of England's daily file covers the current month). Per maturity: the fresh answer is
     the newer vintage, so its value wins for every maturity it has (a corrected value replaces the saved one even when
     the answer is partial: Bank of England days older than the month file come back with 5/10/20 years only); a
-    maturity it lacks keeps its saved value. Callers run under cached_disk's per-source lock: one writer per file."""
-    path = C.CACHE_DIR / f"curvestore_{name}.json"
+    maturity it lacks keeps its saved value. One writer at a time: the page and another AI app may fetch the same source at once."""
+    with _curve_lock:
+        return _merge_curves(C.CACHE_DIR / f"curvestore_{name}.json", fresh)
+
+
+def _merge_curves(path, fresh):
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

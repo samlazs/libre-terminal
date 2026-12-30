@@ -6,6 +6,9 @@ request to the SEC goes through one Pace (OURS), whatever provider policy, view 
   turn()    before a connection is looked for: a queue, whoever has least time left first.
   sent()    right before the request is written to its connection, inside the library. Here the requests are kept further
             apart than a second divided by the share, so no second of the clock holds more of them than the share.
+Another AI app comes after everything the terminal asks for itself (behind). What it asks through the page server or a data service
+counts there. Its own program (terminal/mcp_server.py), of which any number may run, has no share: it borrows each turn from the page
+server right before it writes (Borrowed, lend), out of the page server's share.
 A redirect that a library follows by itself, and a request it repeats, come through both like any other: cover() hooks each
 library where one request is written, not where a caller asks for a page."""
 
@@ -16,12 +19,16 @@ import bisect
 import contextlib
 import contextvars
 import functools
+import http.client
 import importlib.util
 import itertools
+import json
 import os
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 import local_paths
 
@@ -57,6 +64,13 @@ class TooLate(Exception):
     """The turn of a request comes after the moment it was given (no OSError: urllib would wrap it into one of its own)."""
 
 
+class NoTurns(Exception):
+    """The page server that lends the turns does not answer (Borrowed)."""
+
+
+behind = lambda: False                          # is the request under way here one of another AI app? It waits while any other does.  # noqa: E731
+still_wanted = lambda: None                     # raises when nobody waits for that request any more  # noqa: E731
+
 _held = contextvars.ContextVar("sec_turn", default=(False, None))       # of the request under way here: has it had its turn, and until when may it wait
 
 
@@ -65,12 +79,12 @@ class Pace:
 
     def __init__(self, rate):
         self.rate, self.lock = rate, threading.Lock()
-        self.queue, self.count = [], itertools.count()  # those waiting for their turn: (until, order of asking)
+        self.queue, self.count = [], itertools.count()  # those waiting for their turn: (behind the others?, until, order of asking)
         self.next = 0.0                                 # when the next turn is due
         self.last = float("-inf")                       # when a request was last written
 
     def _enter(self, until):
-        me = (time.monotonic() + PATIENCE_S if until is None else until, next(self.count))
+        me = (bool(behind()), time.monotonic() + PATIENCE_S if until is None else until, next(self.count))
         with self.lock:
             bisect.insort(self.queue, me)
         return me
@@ -100,6 +114,7 @@ class Pace:
         try:
             while left := self._step(me, until):
                 time.sleep(left)
+                still_wanted()
         finally:
             self._leave(me)
         return left is not None
@@ -109,6 +124,7 @@ class Pace:
         try:
             while left := self._step(me, until):
                 await asyncio.sleep(left)
+                still_wanted()
         finally:
             self._leave(me)
         return left is not None
@@ -152,6 +168,56 @@ class Pace:
         while left := self._write():
             await asyncio.sleep(left)
         _held.set((False, _held.get()[1]))
+
+
+FRESH_S = 0.1                                   # a borrowed turn that took longer to arrive is given up: the seconds counted here would not be the SEC's
+LEND_PATH = "/api/sec-turn"
+_local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def lend(seconds: float) -> dict:
+    """The page server's side: one turn of OURS for a program that writes its request as soon as it hears of it. `waited` lets that
+    program tell how long the word took. TooLate when none comes free within `seconds`."""
+    came = time.monotonic()
+    with asking():
+        OURS.turn(until=came + max(0.0, min(float(seconds), PATIENCE_S)))
+        OURS.sent()
+    return {"waited": time.monotonic() - came}
+
+
+class Borrowed:
+    """In place of a Pace in a program beside the terminal: each request takes its turn from the page server at port().
+    still_wanted: raises when nobody waits for the request any more."""
+
+    def __init__(self, port, still_wanted=lambda: None):
+        self.port, self.still_wanted = port, still_wanted
+
+    def turn(self, until=None) -> None:
+        """Nothing is taken yet: a turn is only good at the moment it is given. Notes how long the request may wait."""
+        _held.set((True, _held.get()[1] if until is None else until))
+
+    def sent(self) -> None:
+        until = _held.get()[1] or time.monotonic() + PATIENCE_S
+        while True:
+            self.still_wanted()
+            asked = time.monotonic()
+            if asked >= until or (waited := self._ask(until - asked)) is None:
+                raise TooLate("too many requests waiting for the SEC")
+            if time.monotonic() - asked - waited <= FRESH_S:
+                return
+
+    def _ask(self, seconds):
+        """How long the page server waited for the turn it gives, None when it has none in time."""
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port()}{LEND_PATH}", data=json.dumps({"seconds": seconds}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with _local.open(req, timeout=seconds + 5) as r:
+                return float(json.loads(r.read(1000))["waited"])
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as e:
+            self.still_wanted()
+            if getattr(e, "code", None) == 504:
+                return None
+            raise NoTurns("Libre Terminal did not answer, and only it may ask the SEC. Is it still running?") from None
 
 
 @contextlib.contextmanager

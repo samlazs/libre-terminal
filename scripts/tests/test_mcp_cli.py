@@ -76,7 +76,7 @@ def fake_boom(**_):
 
 
 composite.ROUTES.update({"snapshot": fake_snapshot, "consensus": fake_consensus, "valuation_bands": fake_bands,
-                         "policy_path_table": fake_policy, "boom_view": fake_boom, "financials": fake_financials,
+                         "policy_path_table": fake_policy, "boom_view": fake_boom, "style_box": fake_boom, "financials": fake_financials,
                          "news": fake_news})
 
 
@@ -109,7 +109,8 @@ r = rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "cli
 check(r["jsonrpc"] == "2.0" and r["id"] == 1, "initialize answers with the same id")
 check(r["result"]["protocolVersion"] == "2025-03-26", "known protocol version echoed")
 check(r["result"]["capabilities"] == {"tools": {}} and r["result"]["serverInfo"]["name"] == "libre-terminal", "capabilities and server info")
-check(rpc("initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"] == "2024-11-05", "unknown protocol version falls back")
+check(rpc("initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"] == "2025-11-25",
+      "initialize with an unknown version is answered with the newest handshake version")
 check(rpc("notifications/initialized", mid=None) is None, "notification gets no answer")
 check(rpc("ping")["result"] == {}, "ping")
 check(rpc("no/such")["error"]["code"] == -32601, "unknown method -32601")
@@ -118,10 +119,10 @@ check(rpc("tools/call", {"name": "company_snapshot", "arguments": "AAPL"})["erro
 
 tools = rpc("tools/list")["result"]["tools"]
 names = [t["name"] for t in tools]
-check(len(tools) == 18 and len(set(names)) == 18, f"18 tools listed ({names})")
-check(set(names) == {"list_views", "query_view", "company_snapshot", "company_comps", "company_consensus", "company_earnings",
+check(len(tools) == 19 and len(set(names)) == 19, f"19 tools listed ({names})")
+check(set(names) == {"company_brief", "discover_data", "sec_search", "query_view", "company_snapshot", "company_comps", "company_consensus", "company_earnings",
                      "company_valuation", "market_board", "global_yields", "policy_path", "bond_lookup", "market_news",
-                     "find_widgets", "company_financials", "sec_8k", "sec_filing_text", "calc", "data_read"},
+                     "company_financials", "sec_8k", "sec_filing_text", "calc", "data_read"},
       "tool names (read-only: no workspace tools without a turn token)")
 by_tool = {t["name"]: t for t in tools}
 check(by_tool["calc"]["inputSchema"].get("required") is None and by_tool["calc"]["inputSchema"]["properties"]["items"]["maxItems"] == 25,
@@ -153,7 +154,8 @@ check(any(p.get("options") for p in by["policy_path_table"]["params"]), "params 
 check(all(v["category"] and v["name"] for v in views["views"]), "every view has a name and category")
 res, few = call("list_views", {"category": "rates"})
 check(0 < len(few["views"]) < len(views["views"]) and all("rates" in v["category"].lower() for v in few["views"]), "category filter")
-n_all = len(M.catalog())
+open_views = [v["view"] for v in M.catalog() if v["view"] not in ("watchlist", "data_status")]      # personal: not offered to other apps
+n_all = len(open_views)
 check(views["total"] == n_all and views["count"] == len(views["views"]) == min(n_all, 60) and views["offset"] == 0
       and views["has_more"] is (n_all > 60), f"list_views page: count, total, offset, has_more ({views['count']}/{views['total']})")
 full_size = len(json.dumps(M.list_views({"compact": False}), separators=(",", ":")))
@@ -173,7 +175,7 @@ check(M._compact_view({"view": "v", "name": "V", "category": "c", "coverage": "g
 res, full = call("list_views", {"compact": False, "limit": 2})
 check(full["count"] == 2 and full["has_more"] and any("description" in p for v in M.catalog() for p in v["params"]), "compact=False: full entries")
 res, pg2 = call("list_views", {"offset": 2, "limit": 3})
-check([v["view"] for v in pg2["views"]] == [v["view"] for v in M.catalog()[2:5]] and pg2["offset"] == 2, "offset pages through")
+check([v["view"] for v in pg2["views"]] == open_views[2:5] and pg2["offset"] == 2, "offset pages through")
 res, kq = call("list_views", {"query": "policy path"})
 check(kq["views"] and all("policy" in (v["view"] + v["name"] + v["description"]).lower() for v in kq["views"])
       and any(v["view"] == "policy_path_table" for v in kq["views"]), f"keyword query ({[v['view'] for v in kq['views']]})")
@@ -357,7 +359,7 @@ res, mn = call("market_news", {"limit": None})
 check(not res["isError"] and mn["view"] == "news", "market_news with limit=None uses default")
 
 # ---- errors: redacted, typed
-res, err = call("query_view", {"view": "boom_view"})
+res, err = call("query_view", {"view": "style_box"})
 text = res["content"][0]["text"]
 check(res["isError"] and "SECRETSECRET123" not in text and err["error"]["kind"] == "upstream" and err["error"]["status"] == 502, "server error redacted")
 qe = M.error_from_body(502, json.dumps({"error": {"kind": "upstream", "message": "bad apikey=SECRETSECRET123 here"},
@@ -444,13 +446,15 @@ for argv in ([LAUNCHER, "mcp", "--ui-port", str(port)], [str(ROOT / "terminal" /
     p = subprocess.run([sys.executable, *argv], input=feed.encode("utf-8"), capture_output=True, env=env, timeout=120)
     got = [json.loads(x) for x in p.stdout.decode("utf-8").splitlines()]
     check(p.returncode == 0 and [g["id"] for g in got] == [1, 2, 3], f"{argv[0].rsplit(chr(92), 1)[-1]} mcp over stdio ({p.stderr[-300:]!r})")
-    check(len(got[1]["result"]["tools"]) == 18 and not got[2]["result"]["isError"], "tools listed and called over stdio")
+    check(len(got[1]["result"]["tools"]) == 19 and not got[2]["result"]["isError"], "tools listed and called over stdio")
 
 # ---- MCP config example
 cfg = json.loads((ROOT / "config" / "mcp.example.json").read_text(encoding="utf-8"))
-check(list(cfg["mcpServers"])[0] == "libre-terminal" and "openbb" in cfg["mcpServers"], "config lists libre-terminal first and openbb")
+check(list(cfg["mcpServers"]) == ["libre-terminal"], "the example connects this terminal's own server and no other: the raw one can write files")
 lt = cfg["mcpServers"]["libre-terminal"]
 check(lt["type"] == "stdio" and any("mcp_server.py" in a for a in lt["args"]), "libre-terminal entry runs terminal/mcp_server.py")
+check(lt["command"].endswith("/.venv-v5/Scripts/python.exe") and "macOS and Linux" in cfg["_comment"] and ".venv-v5/bin/python" in cfg["_comment"]
+      and "full path of this folder" in cfg["_comment"], "and the example says what to put there on each system")
 
 httpd.shutdown()
 done("test_mcp_cli")

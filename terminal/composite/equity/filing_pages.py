@@ -6,7 +6,10 @@ minutes: the reader then finds them, and a page that serves two statements is as
 
 A page fetched ahead that fails is no failure of the view: the reader asks for it and says what is missing. Only when the SEC
 goes silent (SILENT pages in a row that were waited for in vain) are further pages refused for SILENT_S, so that a stalled source
-costs a view one or two waits and not fifty."""
+costs a view one or two waits and not fifty.
+
+Another AI app (C.OUTSIDE) finds the pages the terminal has, and no card waits for a page such an app is fetching: it takes one of
+the places at the most, and what it waited for in vain, last in the line at the SEC, says nothing about the SEC."""
 
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import composite as C
 
 from ..core.cache import ON_RESET, REFRESH_SINCE, pressed_since
 from ..core.contract import kind_of, stopping, time_left
+from .sec_events import PROVIDER
 
 KEEP_S = 300.0                      # a filing does not change; its pages are only kept for the views asked for together
 KEEP = 300                          # pages, read into rows (some 20 KB each)
@@ -48,17 +52,19 @@ def once(url, fetch):
     while True:
         since = REFRESH_SINCE.get()
         with _guard:
-            at = _kept.get(url)
+            at, name = _kept.get(url), C.lane(url)
+            if name is not url and not (at and at[0].done()):
+                at = _kept.get(name)                # of the other apps' own, also while it is under way
             if at and (time.monotonic() - at[1] > KEEP_S or (since is not None and at[0].done() and at[2] < since)):
                 at = None
             mine = at is None
             if mine:
-                at = _kept[url] = [C.cf.Future(), time.monotonic(), time.monotonic_ns(), False, time.monotonic()]
+                at = _kept[name] = [C.cf.Future(), time.monotonic(), time.monotonic_ns(), False, time.monotonic()]
         if mine:
             break
         left = time_left()
         try:
-            return at[0].result(timeout=left)
+            return _wait(at[0], left)
         except C.cf.TimeoutError:
             raise C.CompositeError("SEC EDGAR did not answer in time.", kind="timeout") from None
         except C.CompositeError:
@@ -70,9 +76,9 @@ def once(url, fetch):
         left = time_left()
         at[3] = stopping() or (left is not None and left <= 0.5) or not isinstance(e, C.CompositeError)
         with _guard:
-            if _kept.get(url) is at:
-                _kept.pop(url)
-            if not at[3] and kind_of(e) == "timeout" and time.monotonic() - at[4] >= WAITED_S:
+            if _kept.get(name) is at:
+                _kept.pop(name)
+            if name is url and not at[3] and kind_of(e) == "timeout" and time.monotonic() - at[4] >= WAITED_S:
                 _silent[1:] = [str(e), _silent[2] + 1, time.monotonic(), time.monotonic_ns()]
                 if _silent[2] >= SILENT:
                     _silent[0], _silent[2] = time.monotonic() + SILENT_S, 0
@@ -80,12 +86,30 @@ def once(url, fetch):
         raise
     with _guard:
         _silent[2] = 0
+        if name is not url and _kept.get(name) is at:       # whole: from now on for everyone
+            _kept.pop(name)
+            if url not in _kept:
+                _kept[url] = at
     at[0].set_result(got)
     return got
 
 
+def _wait(future, left):
+    """future.result(left), given up when the app that asked is gone."""
+    end = None if left is None else time.monotonic() + left
+    while C.OUTSIDE.get() is not None and not future.done() and (end is None or time.monotonic() < end):
+        C.check_caller()
+        C.cf.wait([future], timeout=0.1)
+    return future.result(timeout=None if end is None else max(0.0, end - time.monotonic()))
+
+
 def _ask(at, fetch):
     """fetch() when a place is free, and not while the SEC is silent, unless a person has pressed refresh since it went silent."""
+    with C.outside_lane(PROVIDER):
+        return _in_place(at, fetch)
+
+
+def _in_place(at, fetch):
     left = time_left()
     if not _slots.acquire(timeout=600 if left is None else max(0.0, left)):
         raise C.CompositeError("SEC EDGAR did not answer in time (too many requests waiting).", kind="timeout")

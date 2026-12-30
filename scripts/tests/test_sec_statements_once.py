@@ -154,4 +154,23 @@ async def broken():
     return bad, await get()
 bad, good = asyncio.run(broken())
 check(all(isinstance(e, RuntimeError) for e in bad) and good.income_statement, f"a failure is told to both and the next request asks again ({bad})")
+
+# ---- another AI app has its own: the page never waits for a set such an app is still working on, and takes a finished one
+store.clear(), worked.clear(), asked.clear()
+
+
+async def with_others():
+    def asks(pool):
+        token = rb.CALLER_POOL.set(pool)
+        task = asyncio.ensure_future(get())
+        rb.CALLER_POOL.reset(token)
+        return task
+    theirs = asks("outside")
+    await asyncio.sleep(0.02)
+    page = await asks("x")
+    await theirs
+    await asks("outside"), await asks("x")
+    return page
+page = asyncio.run(with_others())
+check(page.income_statement and len(worked) == 2, f"asked for apart while under way, shared when done ({worked})")
 done("test_sec_statements_once")

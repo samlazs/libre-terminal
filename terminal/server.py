@@ -42,6 +42,7 @@ from composite.core.http import FAILURES, cause_of  # noqa: E402
 import extra_origins  # noqa: E402
 import local_paths  # noqa: E402
 import admission  # noqa: E402
+import sec_pace  # noqa: E402
 import start_state  # noqa: E402
 import state_store  # noqa: E402
 import xwidgets  # noqa: E402
@@ -61,6 +62,12 @@ X_WAIT = 5.0
 X_RETRY_AFTER = 5
 _x_slots = threading.BoundedSemaphore(X_SLOTS)
 _x_watch = admission.Watch(_x_slots)     # gives the place of a view back when its browser leaves
+# Another AI app (terminal/mcp_outside.py says so in a header) has places of its own, for all such apps together: it never holds
+# one of the page's, and a card of the page never waits behind it. The same watch gives them back; a question nobody waits for ends.
+OUTSIDE_SLOTS = 4
+OUTSIDE_WAIT = 20.0
+_outside_slots = threading.BoundedSemaphore(OUTSIDE_SLOTS)
+_outside_watch = admission.Watch(_outside_slots, left_max=OUTSIDE_SLOTS)
 _nonfinite_logged: set = set()      # views whose answer had a NaN/Inf scrubbed at serialization (logged once each)
 
 # The product name shown in the browser title and the sidebar. Renaming the product is this one line
@@ -72,6 +79,7 @@ V4_PORT = os.environ.get("TERMINAL_V4_PORT") or "6901"
 CONFIG = {
     "product": PRODUCT_NAME,
     "version": VERSION,
+    "folder": local_paths.folder_id(),      # which copy of the program answers (a hash, never the path): terminal/mcp_outside.py
     "backends": [
         {"id": "v5", "name": "Main data service", "url": f"http://127.0.0.1:{V5_PORT}"},
         {"id": "v4", "name": "Legacy data service", "url": f"http://127.0.0.1:{V4_PORT}"},
@@ -402,6 +410,7 @@ def service_status() -> dict:
     out["dashboards"] = start_state.dashboards_status(_dashboards)
     out["ui_threads"] = threading.active_count()
     out["x_slots"] = {"max": X_SLOTS, "free": getattr(_x_slots, "_value", None), "left": _x_watch.left()}
+    out["outside_slots"] = {"max": OUTSIDE_SLOTS, "free": getattr(_outside_slots, "_value", None), "left": _outside_watch.left()}
     return out
 
 
@@ -928,7 +937,7 @@ _chat_lock = threading.Lock()
 def _chat_disabled_status() -> dict:
     return {"enabled": False, "identity": None, "rooms": [], "dms_open": False, "dms_notify_closed": "none",
             "relays": [], "relay_urls": [], "unread": {"room": 0, "dm": 0}, "unread_mentions": 0, "cursor": 0, "pow_min": 0,
-            "dm_relays": [], "dm_decrypt_failed": 0, "dm_strangers": "requests", "requests": 0}
+            "dm_relays": [], "dm_decrypt_failed": 0, "dm_strangers": "requests", "requests": 0, "foreign_identity": ""}
 
 
 def _load_chat_api():
@@ -968,9 +977,8 @@ def _load_ai_api():
     global _ai_api
     with _ai_lock:
         if _ai_api is None:
-            import sec_pace  # noqa: PLC0415
             from ai import http_api  # noqa: PLC0415
-            sec_pace.cover("httpx")                         # the assistant reads filings with a client of its own
+            sec_pace.cover("httpx")                         # a client of its own, for the providers of the assistant
             _ai_api = http_api
         return _ai_api
 
@@ -1108,32 +1116,60 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, ctype, cache, h)
 
     def _admit_view(self, name, params, *, private=False):
-        """Run a view in a user place. The wait for one is part of the view's time budget (contract.set_deadline keeps the
-        earlier deadline), and a browser that leaves gives the place back (admission.py)."""
+        """Run a view in a user place, or for another AI app in one of the places such apps have. The wait for one is part of the
+        view's time budget (contract.set_deadline keeps the earlier deadline), and a client that leaves gives the place back
+        (admission.py)."""
+        outside = self.headers.get("X-LT-Caller", "").strip().lower() == "outside"
+        caller = composite.OutsideCaller() if outside else None
         own_time = private and name in ("filings", "exhibit")          # these bound their own calls and have no budget
         budget = None if own_time else contract.set_deadline(contract.budget_for(name))
+        token = composite.OUTSIDE.set(caller)
         try:
-            return self._run_admitted(name, params, private)
+            return self._run_admitted(name, params, private, caller)
+        except composite.CallerGone:                                    # nobody is left to answer
+            self.close_connection = True
         finally:
+            composite.OUTSIDE.reset(token)
             if budget is not None:
                 contract._DEADLINE.reset(budget)
 
-    def _run_admitted(self, name, params, private):
-        got = _x_watch.wait(self.connection, X_WAIT)
+    def _run_admitted(self, name, params, private, caller):
+        outside = caller is not None
+        watch, wait = (_outside_watch, OUTSIDE_WAIT) if outside else (_x_watch, X_WAIT)
+        got = watch.wait(self.connection, wait)
         if got is None:                                                 # nobody is there to read an answer
             self.close_connection = True
             return None
         if not got:
             return self._json(503, contract.error_body(
-                "unavailable", "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,
+                "unavailable", "The terminal is busy with other questions from AI apps. Ask again shortly." if outside
+                else "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,
                 sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
-        place = _x_watch.enter(self.connection)
+        place = watch.enter(self.connection, caller)
         token = contract.PLACE.set(place)
         try:
             return self._run_view(name, params, private=private)
         finally:
             contract.PLACE.reset(token)
-            _x_watch.leave(place)
+            watch.leave(place)
+
+    def _sec_turn(self):
+        """One turn at the SEC for the program of another AI app (sec_pace.Borrowed), after everything the terminal asks for itself."""
+        if not self._same_origin():
+            return self._json(403, {"detail": "cross-origin request refused"})
+        try:
+            seconds = float(json.loads((self._body(1000) or b"").decode("utf-8"))["seconds"])
+        except (ValueError, KeyError, TypeError):
+            return self._json(400, {"detail": "expected the seconds it may take"})
+        token = composite.OUTSIDE.set(composite.OutsideCaller(self.connection))
+        try:
+            return self._json(200, sec_pace.lend(seconds))
+        except sec_pace.TooLate:
+            return self._json(504, {"detail": "no turn came free in that time"})
+        except composite.CallerGone:
+            self.close_connection = True
+        finally:
+            composite.OUTSIDE.reset(token)
 
     def _list_view(self, name):
         """Only the symbols needed for quotes or comparisons, never list metadata or saved state."""
@@ -1282,8 +1318,12 @@ class Handler(BaseHTTPRequestHandler):
         if _chat_api is None:
             if (self.command, path) == ("GET", "/api/chat/status"):
                 return self._chat_reply(200, _chat_disabled_status())
-            if (self.command, path) != ("POST", "/api/chat/enable"):
+            if (self.command, path) == ("GET", "/api/chat/preflight"):      # reads the chat's files; the chat stays off
+                from chat.join import preflight  # noqa: PLC0415
+                return self._chat_reply(200, {"enabled": False, **preflight()})
+            if (self.command, path) not in (("POST", "/api/chat/enable"), ("POST", "/api/chat/join"), ("POST", "/api/chat/backup")):
                 return self._chat_reply(409, {"detail": "Chat is disabled.", "code": "disabled"})
+        if _chat_api is None and path == "/api/chat/enable":
             try:
                 wanted = json.loads(body.decode("utf-8")).get("enabled")
             except (ValueError, UnicodeDecodeError, AttributeError):
@@ -1501,6 +1541,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/list-view/"):
             return self._list_view(path.removeprefix("/api/list-view/"))
+        if path == sec_pace.LEND_PATH:
+            return self._sec_turn()
         if path.startswith("/api/chat/"):
             return self._chat(path)
         if path == "/api/keys":

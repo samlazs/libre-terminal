@@ -886,6 +886,8 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
     results = [{"date": d, "multiple": None if v is None else round(v, 3), "close": round(kept[d], 2)} for d, v in reversed(series)]
     out = {"data": traces, "layout": lay, "sources": sources, "results": results, "summary": summary,
            "convention": f"{yrs}Y window · {basis}{tail}"}
+    if prof.get("currency"):
+        out["currency"] = prof["currency"]              # of the closes, as quoted: GBp in London
     if warning:
         out["warning"] = warning
     if whys:

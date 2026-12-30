@@ -87,7 +87,7 @@ def _yahoo_fetch(url, parse="json"):
 
 def _crumb(refused=None):
     """The crumb every request carries; a new session when Yahoo refused the one given."""
-    with _renewing:
+    with C.outside_lane(YAHOO), _renewing:                # its turn first: another AI app never holds the lock while it waits for one
         if refused is not None and _yahoo.get("crumb") == refused:
             _yahoo.clear()
         if not _yahoo.get("crumb"):
