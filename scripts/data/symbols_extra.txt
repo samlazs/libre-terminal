@@ -1,5 +1,7 @@
 # Hand-kept part of the search list: symbol | kind | name | other names people type (comma-separated).
 # Kinds: q share, e ETF, m mutual fund, i index, x currency pair, f future, c crypto. An empty name keeps the name filed with the SEC.
+# An optional fifth part is the symbol it ranks after, for a large company in the unsorted last part of the SEC list.
+# A note or a fund that shares its issuer's SEC number is only in the list when it has a line here, under its own name.
 # scripts/build_symbols.py joins this file with the SEC's list of listed companies into terminal/static/symbols.tsv.
 AAPL|q|Apple Inc.|
 MSFT|q|Microsoft Corp|
@@ -11,13 +13,14 @@ AMZN|q|Amazon.com Inc|aws
 BRK-B|q|Berkshire Hathaway Inc. Class B|berkshire
 BRK-A|q|Berkshire Hathaway Inc. Class A|berkshire
 BF-B|q|Brown-Forman Corp Class B|jack daniels
+BF-A|q|Brown-Forman Corp Class A|
 JPM|q||jp morgan,j p morgan,chase,jpmorgan
 T|q||att,at t,american telephone
 XOM|q|Exxon Mobil Corp|exxonmobil,exxon mobil
 KO|q|Coca-Cola Co|coke
 PEP|q||pepsi
 LOW|q|Lowe's Companies, Inc.|lowes
-MCD|q||mcdonalds
+MCD|q||mcdonalds,mickey d,mickey ds,mcd
 HD|q|The Home Depot, Inc.|home depot
 GE|q|GE Aerospace|general electric
 GEV|q||ge vernova
@@ -50,7 +53,7 @@ CRM|q|Salesforce, Inc.|salesforce
 XYZ|q||square,cash app
 SNAP|q||snapchat
 ASML|q|ASML Holding N.V.|
-TSM|q|Taiwan Semiconductor Manufacturing Co|tsmc
+TSM|q|Taiwan Semiconductor Manufacturing Co (ADR)|tsmc|AVGO
 BABA|q||alibaba
 BIDU|q||baidu
 TM|q|Toyota Motor Corp (ADR)|
@@ -477,3 +480,107 @@ AMXB.MX|q|América Móvil S.A.B. de C.V.|
 2222.SR|q|Saudi Arabian Oil Co (Aramco)|aramco,saudi aramco
 NPN.JO|q|Naspers Ltd|
 TEVA.TA|q|Teva Pharmaceutical Industries Ltd|
+
+# Large companies in the unsorted part of the SEC list: where they rank
+SPCX|q|Space Exploration Technologies Corp.|spacex|AVGO
+ANT|q|||AVGO
+TRP|q||tc energy|RCL
+WDS|q||woodside|EOG
+KOF|q|Coca-Cola FEMSA SAB de CV (ADR)||TPR
+TX|q|||DTM
+ICL|q|||SNAP
+TEO|q|||NIO
+MCY|q|||NIO
+
+# Older and everyday names
+ELV|q||anthem,wellpoint
+BKNG|q||priceline,booking com
+CVX|q||chevron texaco
+GEN|q||symantec,norton
+KDP|q||dr pepper
+VTRS|q||mylan
+MDLZ|q||kraft foods,mondelez
+LUMN|q||centurylink
+BALL|q||ball corp
+CCI|q||crown castle
+MO|q||altria,philip morris usa
+ADBE|q||photoshop
+BMY|q||bristol myers,celgene
+CL|q||colgate
+TMUS|q||t mobile,tmobile,sprint
+VZ|q||verizon
+CMCSA|q||comcast,nbc
+SWK|q||black and decker
+NSC|q||norfolk southern
+F|q||ford motor
+GM|q||general motors,chevy
+ACN|q||andersen consulting
+STLA|q||chrysler,fiat
+EL|q||estee lauder
+TPR|q||coach
+NEE|q||florida power and light
+INTU|q||turbotax,quickbooks
+PCG|q||pacific gas and electric,pg and e
+
+# Exchange-traded notes and pooled funds: the SEC list has them under their issuer
+VXX|e|iPath Series B S&P 500 VIX Short-Term Futures ETN|vix etn
+VXZ|e|iPath Series B S&P 500 VIX Mid-Term Futures ETN|
+DJP|e|iPath Bloomberg Commodity Index Total Return ETN|
+GRN|e|iPath Series B Carbon ETN|carbon etn
+ATMP|e|iPath Select MLP ETN|
+TAPR|e|Innovator Equity Defined Protection ETF - 2 Yr|
+GBUG|e|Sprott Active Gold & Silver Miners ETF|
+UVXY|e|ProShares Ultra VIX Short-Term Futures ETF|
+SVXY|e|ProShares Short VIX Short-Term Futures ETF|
+VIXY|e|ProShares VIX Short-Term Futures ETF|
+VIXM|e|ProShares VIX Mid-Term Futures ETF|
+UCO|e|ProShares Ultra Bloomberg Crude Oil|
+SCO|e|ProShares UltraShort Bloomberg Crude Oil|
+BOIL|e|ProShares Ultra Bloomberg Natural Gas|
+KOLD|e|ProShares UltraShort Bloomberg Natural Gas|
+AGQ|e|ProShares Ultra Silver|
+ZSL|e|ProShares UltraShort Silver|
+UGL|e|ProShares Ultra Gold|
+GLL|e|ProShares UltraShort Gold|
+YCL|e|ProShares Ultra Yen|
+YCS|e|ProShares UltraShort Yen|
+ULE|e|ProShares Ultra Euro|
+EUO|e|ProShares UltraShort Euro|
+UVIX|e|Volatility Shares 2x Long VIX Futures ETF|
+SVIX|e|Volatility Shares -1x Short VIX Futures ETF|
+BDRY|e|Breakwave Dry Bulk Shipping ETF|
+BWET|e|Breakwave Tanker Shipping ETF|
+USCI|e|United States Commodity Index Fund|
+CPER|e|United States Copper Index Fund|copper etf
+CANE|e|Teucrium Sugar Fund|sugar etf
+WEAT|e|Teucrium Wheat Fund|wheat etf
+SOYB|e|Teucrium Soybean Fund|soybean etf
+TAGS|e|Teucrium Agricultural Fund|
+FNGU|e|MicroSectors FANG+ 3X Leveraged ETN|
+FNGD|e|MicroSectors FANG+ -3X Inverse Leveraged ETN|
+FNGO|e|MicroSectors FANG+ 2X Leveraged ETN|
+FNGS|e|MicroSectors FANG+ ETN|
+BULZ|e|MicroSectors FANG & Innovation 3X Leveraged ETN|
+BERZ|e|MicroSectors FANG & Innovation -3X Inverse Leveraged ETN|
+GDXU|e|MicroSectors Gold Miners 3X Leveraged ETN|
+GDXD|e|MicroSectors Gold Miners -3X Inverse Leveraged ETN|
+OILU|e|MicroSectors Oil & Gas Exploration & Production 3X Leveraged ETN|
+OILD|e|MicroSectors Oil & Gas Exploration & Production -3X Inverse Leveraged ETN|
+NRGU|e|MicroSectors U.S. Big Oil 3X Leveraged ETN|
+NRGD|e|MicroSectors U.S. Big Oil -3X Inverse Leveraged ETN|
+BNKU|e|MicroSectors U.S. Big Banks 3X Leveraged ETN|
+BNKD|e|MicroSectors U.S. Big Banks -3X Inverse Leveraged ETN|
+FLYU|e|MicroSectors Travel 3X Leveraged ETN|
+FLYD|e|MicroSectors Travel -3X Inverse Leveraged ETN|
+WTIU|e|MicroSectors Energy 3X Leveraged ETN|
+WTID|e|MicroSectors Energy -3X Inverse Leveraged ETN|
+SPYU|e|MAX S&P 500 4X Leveraged ETN|
+JETU|e|MAX Airlines 3X Leveraged ETN|
+JETD|e|MAX Airlines -3X Inverse Leveraged ETN|
+CARU|e|MAX Auto Industry 3X Leveraged ETN|
+CARD|e|MAX Auto Industry -3X Inverse Leveraged ETN|
+GLDI|e|ETRACS Gold Shares Covered Call ETN|
+SLVO|e|ETRACS Silver Shares Covered Call ETN|
+USOI|e|ETRACS Crude Oil Shares Covered Call ETN|
+AMJB|e|J.P. Morgan Alerian MLP Index ETN|
+VYLD|e|J.P. Morgan Inverse VIX Short-Term Futures ETN|

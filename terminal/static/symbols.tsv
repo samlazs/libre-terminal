@@ -1,18 +1,26 @@
+#	2026-12-29
 AAPL	Apple Inc.	6v29	q
 GOOGL	Alphabet Inc. Class A	zeq4	q	google,youtube
+GOOG	Alphabet Inc. Class C	zeq4	q	google
 MSFT	Microsoft Corp	gwt7	q
 NVDA	NVIDIA Corp	meya	q
 AMZN	Amazon.com Inc	lu1w	q	aws
 AVGO	Broadcom Inc.	11308	q
+TSM	Taiwan Semiconductor Manufacturing Co (ADR)	mf8j	q	tsmc
+SPCX	Space Exploration Technologies Corp.	pbl0	q	spacex
+ANT	Anthropic, PBC	19nsl	q
 META	Meta Platforms, Inc.	sfrl	q	facebook,instagram,whatsapp
 TSLA	Tesla, Inc.	s9fx	q
 BRK-B	Berkshire Hathaway Inc. Class B	mw27	q	berkshire
+BRK-A	Berkshire Hathaway Inc. Class A	mw27	q	berkshire
 LLY	Eli Lilly and Co	19w6	q	lilly
 WMT	Walmart Inc.	28dl	q
 SKHY	SK hynix Inc.	19ghe	q
 MU	Micron Technology Inc	fhyt	q
 V	Visa Inc.	u2op	q
 JPM	JPMorgan Chase & Co	f4x	q	jp morgan,j p morgan,chase,jpmorgan
+VYLD	J.P. Morgan Inverse VIX Short-Term Futures ETN	f4x	e
+AMJB	J.P. Morgan Alerian MLP Index ETN	f4x	e
 AMD	Advanced Micro Devices Inc	1x4	q
 XOM	Exxon Mobil Corp	19ca4	q	exxonmobil,exxon mobil
 JNJ	Johnson & Johnson	4amu	q	j and j
@@ -22,7 +30,7 @@ CSCO	Cisco Systems, Inc.	iepp	q
 ABBV	AbbVie Inc.	x8vk	q
 PLTR	Palantir Technologies Inc.	sbsn	q
 COST	Costco Wholesale Corp	ji14	q
-CVX	Chevron Corp	202q	q
+CVX	Chevron Corp	202q	q	chevron texaco
 PANW	Palo Alto Networks Inc	sgcv	q
 KO	Coca-Cola Co	ggw	q	coke
 PG	The Procter & Gamble Co	1q20	q	p and g,procter gamble
@@ -61,11 +69,11 @@ SHOP	Shopify Inc.	y6k5	q
 DELL	Dell Technologies Inc.	xoyk	q
 GEV	GE Vernova Inc.	16sqy	q	ge vernova
 MUFG	Mitsubishi UFJ Financial Group Inc	1frk	q
-VZ	Verizon Communications Inc	fpd4	q
+VZ	Verizon Communications Inc	fpd4	q	verizon
 BABA	Alibaba Group Holding Ltd	xt8w	q	alibaba
 AXP	American Express Co	3tu	q	amex,american express
 GILD	Gilead Sciences, Inc.	iwmn	q
-MCD	McDonalds Corp	1db8	q	mcdonalds
+MCD	McDonalds Corp	1db8	q	mcdonalds,mickey d,mickey ds,mcd
 ARM	ARM Holdings PLC	16ak7	q
 WELL	Welltower Inc.	gflc	q
 APH	Amphenol Corp	hkyh	q
@@ -75,10 +83,10 @@ ABT	Abbott Laboratories	1e0	q
 TTE	TotalEnergies SE	iutw	q
 C	Citigroup Inc	ht7d	q	citi,citibank
 KLAC	KLA Corp	6uap	q
-TMUS	T-Mobile US, Inc.	riib	q
+TMUS	T-Mobile US, Inc.	riib	q	t mobile,tmobile,sprint
 NVO	Novo Nordisk A/S (ADR)	7kla	q	ozempic
 TD	Toronto Dominion Bank	kawv	q	td bank
-NEE	Nextera Energy Inc	g598	q
+NEE	Nextera Energy Inc	g598	q	florida power and light
 BLK	BlackRock, Inc.	174rj	q	blackrock
 CYATY	Contemporary Amperex Technology Co., Limited	18dv1	q
 QCOM	Qualcomm Inc	h8mg	q
@@ -111,7 +119,7 @@ IBKR	Interactive Brokers Group, Inc.	tlql	q
 SMFG	Sumitomo Mitsui Financial Group, Inc.	lx85	q
 STX	Seagate Technology Holdings plc	odx9	q
 SPGI	S&P Global Inc.	1dew	q
-ACN	Accenture plc	vg8d	q
+ACN	Accenture plc	vg8d	q	andersen consulting
 UBS	UBS Group AG	yioo	q
 PGR	Progressive Corp	1q8l	q
 WDC	Western Digital Corp	29tk	q
@@ -119,7 +127,7 @@ IBN	Icici Bank Ltd	nnq6	q
 VRTX	Vertex Pharmaceuticals Inc	ireg	q
 ETN	Eaton Corp plc	x8we	q
 PLD	Prologis, Inc.	mesp	q
-MO	Altria Group, Inc.	gdn8	q
+MO	Altria Group, Inc.	gdn8	q	altria,philip morris usa
 SNY	Sanofi	o1a4	q
 BA	Boeing Co	9z3	q
 SPOT	Spotify Technology S.A.	z5dc	q
@@ -137,11 +145,11 @@ SBUX	Starbucks Corp	hru0	q	starbucks
 SCCO	Southern Copper Corp	lh0u	q
 PH	Parker-Hannifin Corp	1mwe	q
 ATEYY	Advantest Corp	ou5y	q
-BMY	Bristol Myers Squibb Co	b0g	q
+BMY	Bristol Myers Squibb Co	b0g	q	bristol myers,celgene
 CME	CME Group Inc.	os9j	q
 MDT	Medtronic plc	ykof	q
 SYK	Stryker Corp	6nsc	q
-BKNG	Booking Holdings Inc.	n1vv	q
+BKNG	Booking Holdings Inc.	n1vv	q	priceline,booking com
 BP	BP plc (ADR)	6q4v	q	british petroleum
 MFG	Mizuho Financial Group Inc	smnm	q
 NEM	Newmont Corp	oypj	q
@@ -152,11 +160,35 @@ REGN	Regeneron Pharmaceuticals, Inc.	ipal	q
 HCA	HCA Healthcare, Inc.	ig56	q
 SNOW	Snowflake Inc.	z5jn	q
 PBR	Petrobras (ADR)	nzx3	q	petrobras,petroleo brasileiro
+PBR-A	Petrobras - Petroleo Brasileiro SA	nzx3	q
 EQIX	Equinix Inc	nlpz	q
 MAR	Marriott International Inc	mgv2	q
 GD	General Dynamics Corp	v9x	q
 COF	Capital One Financial Corp	jvrg	q
 BMO	Bank of Montreal	jw0z	q
+FNGD	MicroSectors FANG+ -3X Inverse Leveraged ETN	jw0z	e
+CARU	MAX Auto Industry 3X Leveraged ETN	jw0z	e
+SPYU	MAX S&P 500 4X Leveraged ETN	jw0z	e
+CARD	MAX Auto Industry -3X Inverse Leveraged ETN	jw0z	e
+JETD	MAX Airlines -3X Inverse Leveraged ETN	jw0z	e
+JETU	MAX Airlines 3X Leveraged ETN	jw0z	e
+WTIU	MicroSectors Energy 3X Leveraged ETN	jw0z	e
+WTID	MicroSectors Energy -3X Inverse Leveraged ETN	jw0z	e
+NRGU	MicroSectors U.S. Big Oil 3X Leveraged ETN	jw0z	e
+OILD	MicroSectors Oil & Gas Exploration & Production -3X Inverse Leveraged ETN	jw0z	e
+OILU	MicroSectors Oil & Gas Exploration & Production 3X Leveraged ETN	jw0z	e
+GDXD	MicroSectors Gold Miners -3X Inverse Leveraged ETN	jw0z	e
+GDXU	MicroSectors Gold Miners 3X Leveraged ETN	jw0z	e
+NRGD	MicroSectors U.S. Big Oil -3X Inverse Leveraged ETN	jw0z	e
+FLYD	MicroSectors Travel -3X Inverse Leveraged ETN	jw0z	e
+FLYU	MicroSectors Travel 3X Leveraged ETN	jw0z	e
+BERZ	MicroSectors FANG & Innovation -3X Inverse Leveraged ETN	jw0z	e
+FNGO	MicroSectors FANG+ 2X Leveraged ETN	jw0z	e
+FNGS	MicroSectors FANG+ ETN	jw0z	e
+FNGU	MicroSectors FANG+ 3X Leveraged ETN	jw0z	e
+BULZ	MicroSectors FANG & Innovation 3X Leveraged ETN	jw0z	e
+BNKD	MicroSectors U.S. Big Banks -3X Inverse Leveraged ETN	jw0z	e
+BNKU	MicroSectors U.S. Big Banks 3X Leveraged ETN	jw0z	e
 CVS	CVS Health Corp	1e03	q
 MRSH	Marsh & McLennan Companies, Inc.	1cdx	q
 VLO	Valero Energy Corp	m6m2	q
@@ -171,7 +203,8 @@ MGCLY	Midea Group Co., Ltd.	17pwo	q
 HWM	Howmet Aerospace Inc.	3ax	q
 PSX	Phillips 66	ww6l	q
 UPS	United Parcel Service Inc	ndlz	q	ups
-CMCSA	Comcast Corp	p083	q
+CMCSA	Comcast Corp Class A	p083	q	comcast,nbc
+CCZ	Comcast Corp	p083	q
 MMM	3M Co	1fhw	q
 BNS	Bank of Nova Scotia	7fj	q
 CEG	Constellation Energy Corp	141kj	q
@@ -197,9 +230,10 @@ ECL	Ecolab Inc.	o9y	q
 AEM	Agnico Eagle Mines Ltd	261	q
 JCI	Johnson Controls International plc	hv38	q
 SPG	Simon Property Group Inc.	mssx	q
-ELV	Elevance Health, Inc.	os07	q
+ELV	Elevance Health, Inc.	os07	q	anthem,wellpoint
 MCO	Moodys Corp	mpk4	q
 KXHCF	Kioxia Holdings Corporation	180ef	q
+KXIAY	Kioxia Holdings Corporation (ADR)	180ef	q
 BAM	Brookfield Asset Management Ltd.	15jba	q
 SHW	Sherwin Williams Co	1xag	q
 USB	US Bancorp \De	ruw	q
@@ -208,11 +242,12 @@ NOW	ServiceNow, Inc.	tfyr	q
 NOC	Northrop Grumman Corp	oajx	q
 EPD	Enterprise Products Partners L.P.	mqub	q
 NGG	National Grid PLC	lixn	q
-MDLZ	Mondelez International, Inc.	nnu6	q
+MDLZ	Mondelez International, Inc.	nnu6	q	kraft foods,mondelez
 CP	Canadian Pacific Kansas City Ltd	d0r	q
 BAESY	BAE Systems PLC	j70s	q
 RCL	Royal Caribbean Cruises Ltd	iys7	q
-ADBE	Adobe Inc.	h2gn	q
+TRP	TC Energy Corp	qeww	q	tc energy
+ADBE	Adobe Inc.	h2gn	q	photoshop
 PNC	PNC Financial Services Group, Inc.	faoc	q
 ITW	Illinois Tool Works Inc	12g2	q
 SNPS	Synopsys Inc	ixih	q
@@ -221,20 +256,21 @@ TRV	Travelers Companies, Inc.	1ulk	q
 SU	Suncor Energy Inc	6o89	q
 MELI	Mercadolibre Inc	nkg6	q
 EOG	EOG Resources Inc	hlmt	q
-GM	General Motors Co	vglu	q
-CL	Colgate Palmolive Co	gpt	q
+WDS	Woodside Energy Group Ltd	i3nr	q	woodside
+GM	General Motors Co	vglu	q	general motors,chevy
+CL	Colgate Palmolive Co	gpt	q	colgate
 RSG	Republic Services, Inc.	mq7b	q
 DASH	DoorDash, Inc.	12fbp	q
 ITUB	Itau Unibanco Holding S.A.	o9x1	q
 CDNS	Cadence Design Systems Inc	hfu0	q
 AMX	America Movil SAB de CV	o78x	q
 KMI	Kinder Morgan, Inc.	wa9v	q
-NSC	Norfolk Southern Corp	f1sl	q
+NSC	Norfolk Southern Corp	f1sl	q	norfolk southern
 HON	Honeywell International Inc	gl3k	q
 E	ENI SPA	lhc2	q
 CNI	Canadian National Railway Co	d0k	q
 RELX	Relx PLC	jxhp	q
-INTU	Intuit Inc.	j81a	q
+INTU	Intuit Inc.	j81a	q	turbotax,quickbooks
 AJG	Arthur J. Gallagher & Co.	7lam	q
 FDX	Fedex Corp	mhcf	q	fedex
 FCX	Freeport-McMoran Inc	htej	q
@@ -328,7 +364,7 @@ UI	Ubiquiti Inc.	wegp	q
 ETR	Entergy Corp	1eww	q
 LHX	L3HARRIS Technologies, Inc.	4bwq	q
 LXSPY	Luxshare Precision Industry Co., Ltd.	19yvw	q
-F	Ford Motor Co	tbg	q
+F	Ford Motor Co	tbg	q	ford motor
 VST	Vistra Corp.	10a6r	q
 NKE	Nike, Inc.	6v23	q
 COHR	Coherent Corp.	hkym	q
@@ -340,10 +376,11 @@ VTR	Ventas, Inc.	fv6s	q
 AZO	Autozone Inc	iktf	q
 WAB	Westinghouse AIR Brake Technologies Corp	k7z0	q
 HEI	Heico Corp	zyz	q
+HEI-A	Heico Corp Class A	zyz	q
 CVE	Cenovus Energy Inc.	vmbg	q
 BKR	Baker Hughes Co	10gyt	q
 INFY	Infosys Ltd	mvoj	q
-KDP	Keurig Dr Pepper Inc.	ue8n	q
+KDP	Keurig Dr Pepper Inc.	ue8n	q	dr pepper
 WAT	Waters Corp	lg55	q
 ZS	Zscaler, Inc.	10qab	q
 PYPL	PayPal Holdings, Inc.	z0ql	q
@@ -386,7 +423,8 @@ VIK	Viking Holdings Ltd	11elt	q
 TKO	TKO Group Holdings, Inc.	16aky	q
 AMP	Ameriprise Financial Inc	hkqj	q
 RBGLY	Reckitt Benckiser Group PLC	ugam	q
-FOXA	Fox Corp	11lml	q
+FOXA	Fox Corp Class A	11lml	q
+FOX	Fox Corp Class B	11lml	q
 CARR	Carrier Global Corp	127ws	q
 FIX	Comfort Systems USA Inc	m7db	q
 FMX	Mexican Economic Development Inc	mr8o	q
@@ -410,7 +448,7 @@ RVMD	Revolution Medicines, Inc.	ywaz	q
 CBOE	Cboe Global Markets, Inc.	tgfa	q
 ESLT	Elbit Systems Ltd	m0y8	q
 SYY	Sysco Holdings Corp	19r4w	q
-CCI	Crown Castle Inc.	mjbi	q
+CCI	Crown Castle Inc.	mjbi	q	crown castle
 RPRX	Royalty Pharma plc	12n0w	q
 WEC	WEC Energy Group, Inc.	gsf1	q
 PRU	Prudential Financial Inc	odwu	q
@@ -424,7 +462,7 @@ INSM	Insmed Inc	no8q	q
 KB	KB Financial Group Inc.	uzoq	q
 JD	JD.com, Inc.	x7u2	q
 VMC	Vulcan Materials Co	tx61	q
-EL	Estee Lauder Companies Inc	lgki	q
+EL	Estee Lauder Companies Inc	lgki	q	estee lauder
 CODGF	Compagnie de Saint Gobain	low5	q
 MCHP	Microchip Technology Inc	hq5q	q
 QSR	Restaurant Brands International Inc.	yp1g	q
@@ -456,7 +494,7 @@ SUNB	Sunbelt Rentals Holdings, Inc.	18nux	q
 PINXF	People's Insurance Co (Group) of China Limited	xne4	q
 MTD	Mettler Toledo International Inc	m8ni	q
 CHTR	Charter Communications, Inc.	nec3	q
-PCG	PG&E Corp	ljg4	q
+PCG	PG&E Corp	ljg4	q	pacific gas and electric,pg and e
 WTW	Willis Towers Watson PLC	og1k	q
 GMAB	Genmab A	uqop	q
 IR	Ingersoll Rand Inc.	10f2m	q
@@ -517,9 +555,11 @@ DRI	Darden Restaurants Inc	k61c	q
 CINF	Cincinnati Financial Corp	fni	q
 WRB	Berkley W R Corp	8wo	q
 BBD	Bank Bradesco	ovbe	q
+BBDO	Bank Bradesco	ovbe	q
 VRSK	Verisk Analytics, Inc.	uwrl	q
 MSTR	Strategy Inc	mij2	q
-FWONA	Liberty Media Corp	xg01	q
+FWONA	Liberty Media Corp Class A	xg01	q
+FWONK	Liberty Media Corp Class C	xg01	q
 EXPE	Expedia Group, Inc.	sdxk	q
 MTB	M&T Bank Corp	rzi	q
 CTSH	Cognizant Technology Solutions Corp	moky	q
@@ -545,7 +585,8 @@ PPG	PPG Industries Inc	1pmv	q
 COIN	Coinbase Global, Inc.	1004s	q
 HAL	Halliburton Co	yqc	q
 CHD	Church & Dwight Co Inc	6q87	q
-TPR	Tapestry, Inc.	nx7o	q
+TPR	Tapestry, Inc.	nx7o	q	coach
+KOF	Coca-Cola FEMSA SAB de CV (ADR)	jinb	q
 EC	Ecopetrol S.A.	uyie	q
 FFIV	F5, Inc.	mh6f	q
 ZM	Zoom Communications, Inc.	xze9	q
@@ -563,6 +604,7 @@ STE	Steris plc	11oei	q
 AMRZ	Amrize Ltd	17mz9	q
 TECK	Teck Resources Ltd	j0ei	q
 HRNNF	Hydro One Ltd	10p9g	q
+HYNLY	Hydro One Ltd (ADR)	10p9g	q
 FTI	TechnipFMC plc	101f7	q
 ARXS	Arxis, Inc.	18vds	q
 UTHR	United Therapeutics Corp	n7ay	q
@@ -592,9 +634,10 @@ BR	Broadridge Financial Solutions, Inc.	tndc	q
 ENTG	Entegris Inc	nlrq	q
 CMS	CMS Energy Corp	hdw4	q
 EDPFY	EDP Energias de Portugal SA	ma62	q
-VTRS	Viatris Inc	12er0	q
+VTRS	Viatris Inc	12er0	q	mylan
 FCNCA	First Citizens Bancshares Inc	h4gt	q
 KYOCF	Kyocera Corp	181n	q
+KYOAY	Kyocera Corp (ADR)	181n	q
 TSN	Tyson Foods, Inc.	25jh	q
 STZ	Constellation Brands, Inc.	d1y	q
 LVS	Las Vegas Sands Corp	rvhe	q
@@ -632,6 +675,7 @@ VIV	Telefonica Brasil S.A.	mumf	q
 ZBH	Zimmer Biomet Holdings, Inc.	od7p	q
 SYM	Symbotic Inc.	13dmg	q
 BKZHF	Santander Bank Polska SA	va12	q
+BKZHY	Santander Bank Polska SA (ADR)	va12	q
 SBAC	SBA Communications Corp	m5vq	q
 NGKSF	NGK Spark Plug Co., Ltd.	ux5r	q
 IBIDF	Ibiden Co., Ltd.	zgmk	q
@@ -650,7 +694,7 @@ TSCO	Tractor Supply Co	jn2l	q
 TPL	Texas Pacific Land Corp	12tfm	q
 GELHY	Geely Automobile Holdings Limited	vm3c	q
 FTV	Fortive Corp	zk7y	q
-GEN	Gen Digital Inc.	i7ef	q
+GEN	Gen Digital Inc.	i7ef	q	symantec,norton
 DOW	DOW Inc.	11jos	q
 TLN	Talen Energy Corp	yryg	q
 KEY	Keycorp	1yns	q
@@ -678,6 +722,7 @@ NDSN	Nordson Corp	1jt7	q
 OBICY	Obic Co., Ltd.	18iqi	q
 ARNNY	ASR Nederland N.V.	10uh9	q
 MZTFF	Mizrahi Tefahot Bank Ltd	1adom	q
+MZRHY	Mizrahi Tefahot Bank Ltd (ADR)	1adom	q
 PFGC	Performance Food Group Co	yoz5	q
 YUMC	Yum China Holdings, Inc.	zv66	q
 GFL	GFL Environmental Inc.	125mw	q
@@ -697,7 +742,7 @@ J	Jacobs Solutions Inc.	14vw	q
 SOFI	SoFi Technologies, Inc.	12zga	q
 SBS	Companhia de Saneamento Basico DO Estado de SAO Paulo-Sabesp	p3fu	q
 BG	Bunge Global SA	16sse	q
-BALL	Ball Corp	78t	q
+BALL	Ball Corp	78t	q	ball corp
 H	Hyatt Hotels Corp	vgum	q
 LDOS	Leidos Holdings, Inc.	snko	q
 KSPI	Joint Stock Co Kaspi.kz	16k0f	q
@@ -723,6 +768,7 @@ GPC	Genuine Parts Co	vmj	q
 RGA	Reinsurance Group of America Inc	j91a	q
 CF	CF Industries Holdings, Inc.	sdx0	q
 GRBMF	Grupo Bimbo SAB de CV	uruj	q
+BMBOY	Grupo Bimbo SAB de CV (ADR)	uruj	q
 INVH	Invitation Homes Inc.	105vh	q
 RPGRF	REA Group Limited	ym3j	q
 CRS	Carpenter Technology Corp	drn	q
@@ -733,6 +779,7 @@ FSLR	First Solar, Inc.	rbem	q
 MAIR	Madison Air Solutions Corp	18z5q	q
 IP	International Paper Co	13oq	q
 EDRVF	EDP Renewables S.A.	wi5y	q
+EDRVY	EDP Renewables S.A. (ADR)	wi5y	q
 EMA	Emera Inc	o5sg	q
 TU	Telus Corp	im9v	q
 SAIL	SailPoint, Inc.	17iyl	q
@@ -757,13 +804,14 @@ MSLOY	Mitsui OSK Lines Ltd	v0lk	q
 ALLE	Allegion plc	xujt	q
 LYB	LyondellBasell Industries N.V.	vx81	q
 SOLV	Solventum Corp	16402	q
-LEN	Lennar Corp	jqgo	q
+LEN	Lennar Corp Class A	jqgo	q
+LEN-B	Lennar Corp Class B	jqgo	q
 JAZZ	Jazz Pharmaceuticals plc	qf0s	q
 WPC	W. P. Carey Inc.	lz6q	q
 AHR	American Healthcare REIT, Inc.	z00a	q
 DT	Dynatrace, Inc.	120cn	q
 DOC	Healthpeak Properties, Inc.	geyg	q
-SWK	Stanley Black & Decker, Inc.	206s	q
+SWK	Stanley Black & Decker, Inc.	206s	q	black and decker
 HAS	Hasbro, Inc.	zk0	q
 OWL	Blue OWL Capital Inc.	133d5	q
 KYMR	Kymera Therapeutics, Inc.	12wsy	q
@@ -785,7 +833,8 @@ BSAC	Banco Santander Chile	m0v4	q
 CRBG	Corebridge Financial, Inc.	14hz7	q
 JBS	JBS N.V.	12eo6	q
 FROG	JFrog Ltd	12lej	q
-NWSA	News Corp	xjc4	q
+NWSA	News Corp Class A	xjc4	q
+NWS	News Corp Class B	xjc4	q
 JHX	James Hardie Industries plc	oueo	q
 LECO	Lincoln Electric Holdings Inc	19xj	q
 EMBJ	Embraer S.A.	t1v8	q
@@ -834,9 +883,11 @@ CG	Carlyle Group Inc.	wqda	q
 W	Wayfair Inc.	yngj	q
 RPM	RPM International Inc	2dct	q
 MKC	McCormick & Co Inc	1d6y	q
+MKC-V	McCormick & Co Inc	1d6y	q
 FIS	Fidelity National Information Services, Inc.	od8d	q
 TEM	Tempus AI, Inc.	10sxn	q
 DTM	DT Midstream, Inc.	13hba	q
+TX	Ternium S.A.	ss62	q
 KEP	Korea Electric Power Corp	j0l5	q
 BWXT	BWX Technologies, Inc.	vvcd	q
 ELS	Equity Lifestyle Properties Inc	j6wp	q
@@ -851,6 +902,7 @@ NYT	New York Times Co	1jbf	q
 CNA	CNA Financial Corp	gc7	q
 AEG	Aegon Ltd.	ghj6	q
 BF-B	Brown-Forman Corp Class B	bc5	q	jack daniels
+BF-A	Brown-Forman Corp Class A	bc5	q
 HII	Huntington Ingalls Industries, Inc.	w6mp	q
 SUN	Sunoco LP	x9qr	q
 CLX	Clorox Co	g9g	q
@@ -887,6 +939,7 @@ WSE	Wise Group plc	18zmn	q
 GDDY	GoDaddy Inc.	yi27	q
 CRCL	Circle Internet Group, Inc.	147ka	q
 WSO	Watsco Inc	2914	q
+WSO-B	Watsco Inc Class B	2914	q
 LI	Li Auto Inc.	12ehm	q
 ENSG	Ensign Group, Inc	o4cg	q
 NXT	Nextpower Inc.	13p43	q
@@ -897,6 +950,7 @@ BXP	BXP, Inc.	m8kk	q
 SKM	SK Telecom Co Ltd	lroi	q
 RGEN	Repligen Corp	fnhc	q
 CKHGF	Capitec Limited	vhj7	q
+CKHGY	Capitec Limited (ADR)	vhj7	q
 FRO	Frontline plc	jkp6	q
 UHS	Universal Health Services Inc	7kb7	q
 ALLY	Ally Financial Inc.	vfd	q
@@ -908,7 +962,8 @@ NCLTY	Nitori Holdings Co., Ltd.	12m81	q
 GGG	Graco Inc	x3c	q
 GSAT	Globalstar, Inc.	taok	q
 GLPI	Gaming & Leisure Properties, Inc.	xs0t	q
-MOG-A	Moog Inc.	1gdr	q
+MOG-A	Moog Inc. Class A	1gdr	q
+MOG-B	Moog Inc. Class B	1gdr	q
 FMS	Fresenius Medical Care AG	sknp	q
 SIRI	Sirius XM Holdings Inc.	jhc9	q
 VIRT	Virtu Financial, Inc.	y4oy	q
@@ -943,6 +998,7 @@ RYKKF	Ryohin Keikaku Co	y4fl	q
 R	Ryder System Inc	1ubt	q
 EVR	Evercore Inc.	t62t	q
 YAMHF	Yamaha Motor Co., Ltd.	v0l8	q
+YMHAY	Yamaha Motor Co., Ltd. (ADR)	v0l8	q
 RIG	Transocean Ltd.	v3zl	q
 HNGE	Hinge Health, Inc.	zvgv	q
 LULU	lululemon athletica inc.	ty2r	q
@@ -958,7 +1014,8 @@ CHWY	Chewy, Inc.	11v1i	q
 KRYS	Krystal Biotech, Inc.	10ofj	q
 YARIY	Yara International ASA	rfmc	q
 ACM	Aecom	imex	q
-LLYVA	Liberty Live Holdings, Inc.	18jps	q
+LLYVA	Liberty Live Holdings, Inc. Class A	18jps	q
+LLYVK	Liberty Live Holdings, Inc. Class C	18jps	q
 ALSN	Allison Transmission Holdings Inc	u8w7	q
 AGNC	AGNC Investment Corp.	uiix	q
 LTH	Life Time Group Holdings, Inc.	142a6	q
@@ -973,6 +1030,7 @@ KNTK	Kinetik Holdings Inc.	10a5v	q
 DCI	Donaldson Co Inc	mvg	q
 AM	Antero Midstream Corp	yt11	q
 UHAL	U-Haul Holding Co	3ft	q
+UHAL-B	U-Haul Holding Co Class B	3ft	q
 LNTCY	Lens Technology Co., Ltd.	18z4d	q
 RMBS	Rambus Inc	jnrt	q
 OC	Owens Corning	tdtu	q
@@ -999,13 +1057,15 @@ MINBY	Minebea Mitsumi Inc.	m6lj	q
 FHN	First Horizon Corp	siu	q
 IAG	Iamgold Corp	pslk	q
 SNAP	Snap Inc	xj3s	q	snapchat
+ICL	ICL Group Ltd.	k691	q
 FRT	Federal Realty Investment Trust	qxj	q
 AVTR	Avantor, Inc.	10x2q	q
 ZETA	Zeta Global Holdings Corp.	13o8r	q
 SCRNY	SCREEN Holdings Co., Ltd.	x3nf	q
 DOCN	DigitalOcean Holdings, Inc.	xxf5	q
 ONON	On Holding AG	13ueh	q
-BIO	BIO-RAD Laboratories, Inc.	9f4	q
+BIO	BIO-RAD Laboratories, Inc. Class A	9f4	q
+BIO-B	BIO-RAD Laboratories, Inc. Class B	9f4	q
 SARO	StandardAero, Inc.	17ete	q
 HSIC	Henry Schein Inc	lfs4	q
 JEF	Jefferies Financial Group Inc.	228v	q
@@ -1031,7 +1091,7 @@ EAT	Brinker International, Inc	f2pj	q
 HMY	Harmony Gold Mining Co Ltd	lxqy	q
 AZBLY	Azbil Corporation	196op	q
 RHP	Ryman Hospitality Properties, Inc.	mb3x	q
-STLA	Stellantis N.V.	yess	q
+STLA	Stellantis N.V.	yess	q	chrysler,fiat
 HLI	Houlihan Lokey, Inc.	rwsn	q
 RAL	Ralliant Corp	17r55	q
 RYTM	Rhythm Pharmaceuticals, Inc.	zd2o	q
@@ -1138,6 +1198,7 @@ MBGL	Mobility Global Inc.	18sw8	q
 JXN	Jackson Financial Inc.	132mp	q
 PB	Prosperity Bancshares Inc	mwqb	q
 JCYCF	Jardine Matheson Southeast Asia Limited	rn4o	q
+JCYGY	Jardine Matheson Southeast Asia Limited (ADR)	rn4o	q
 LOAR	Loar Holdings Inc.	16vci	q
 AWI	Armstrong World Industries Inc	5qf	q
 DAR	Darling Ingredients Inc.	jn7g	q
@@ -1198,11 +1259,13 @@ AGCO	Agco Corp	iv7u	q
 IDCC	InterDigital, Inc.	u4hj	q
 VCTR	Victory Capital Holdings, Inc.	xo23	q
 VBREY	Vibra Energia S.A.	lfw9	q
-TAP	Molson Coors Beverage Co	ixt	q
+TAP	Molson Coors Beverage Co Class B	ixt	q
+TAP-A	Molson Coors Beverage Co Class A	ixt	q
 TEX	Terex Corp	230g	q
 MAC	Macerich Co	jjw2	q
 VLY	Valley National Bancorp	fb5y	q
 OTGLF	CD Projekt S.A.	12bt7	q
+OTGLY	CD Projekt S.A. (ADR)	12bt7	q
 GAP	GAP Inc	usn	q
 NE	Noble Corp plc	14me6	q
 CHRD	Chord Energy Corp	vuq7	q
@@ -1213,6 +1276,7 @@ CGON	CG Oncology, Inc.	16ovk	q
 LNTH	Lantheus Holdings, Inc.	wln0	q
 NFG	National Fuel GAS Co	1i4h	q
 DCCPF	DCC plc	utcg	q
+DCCPY	DCC plc (ADR)	utcg	q
 CMC	Commercial Metals Co	hbg	q
 NXST	Nexstar Media Group, Inc.	ohht	q
 KEX	Kirby Corp	178v	q
@@ -1222,6 +1286,7 @@ GXO	GXO Logistics, Inc.	13p78	q
 RIOT	Riot Platforms, Inc.	p0sb	q
 TTAN	ServiceTitan, Inc.	z4iy	q
 CUUCF	Computacenter plc	xt7c	q
+CTRCY	Computacenter plc (ADR)	xt7c	q
 CAG	Conagra Brands Inc.	hwx	q
 CHE	Chemed Corp	f40	q
 CHDN	Churchill Downs Inc	flg	q
@@ -1248,16 +1313,21 @@ CAVA	Cava Group, Inc.	z4zy	q
 GLBE	Global-E Online Ltd.	13cmz	q
 GWKSY	Games Workshop Group PLC	187ga	q
 ISFFF	ISS A	yh1t	q
+ISADY	ISS A (ADR)	yh1t	q
 NIO	NIO Inc.	117x9	q
+TEO	Telecom Argentina SA	jzhy	q
+MCY	Mercury General Corp	1e5g	q
 GATX	Gatx Corp	v0z	q
 TYOYF	Taiyo Yuden Co Ltd	7ljo	q
+TYOYY	Taiyo Yuden Co Ltd (ADR)	7ljo	q
 TFPM	Triple Flag Precious Metals Corp.	137tq	q
 OMF	OneMain Holdings, Inc.	xydr	q
 AVT	Avnet Inc	6u2	q
 CWST	Casella Waste Systems Inc	jj2h	q
 SAIC	Science Applications International Corp	xoab	q
 MANE	Veradermics, Inc	1367n	q
-ZG	Zillow Group, Inc.	yo6g	q
+ZG	Zillow Group, Inc. Class A	yo6g	q
+Z	Zillow Group, Inc. Class C	yo6g	q
 BOX	BOX Inc	tf44	q
 LGN	Legence Corp.	17zrs	q
 SFGYY	Sony Financial Group Inc.	18o1i	q
@@ -1362,7 +1432,9 @@ DPC	DPC Holdings PLC	195sa	q
 GGAL	Grupo Financiero Galicia SA	nw3w	q
 STEP	StepStone Group Inc.	12hti	q
 AUTSF	Autostore Holdings Limited	1ahdy	q
+ATOHY	Autostore Holdings Limited (ADR)	1ahdy	q
 BAFBF	Balfour Beatty plc	wald	q
+BLFBY	Balfour Beatty plc (ADR)	wald	q
 OGS	One Gas, Inc.	y13o	q
 WULF	Terawulf Inc.	n7vp	q
 WAY	Waystar Holding Corp.	16nrm	q
@@ -1371,6 +1443,7 @@ KVYO	Klaviyo, Inc.	13cja	q
 BRZE	Braze, Inc.	zxe6	q
 POR	Portland General Electric Co	gtox	q
 CIG	Energy Co of Minas Gerais	ot6d	q
+CIG-C	Energy Co of Minas Gerais Class C	ot6d	q
 FNB	FNB Corp	t68	q
 DOCS	Doximity, Inc.	wi5d	q
 BILL	BILL Holdings, Inc.	12acw	q
@@ -1388,11 +1461,12 @@ DY	Dycom Industries Inc	1fv3	q
 OBDC	Blue Owl Capital Corp	zhow	q
 EXP	Eagle Materials Inc	joty	q
 CHH	Choice Hotels International Inc	mfc7	q
-LUMN	Lumen Technologies, Inc.	elq	q
+LUMN	Lumen Technologies, Inc.	elq	q	centurylink
 MRCY	Mercury Systems Inc	mhtd	q
 WBHC	Wilson Bank Holding Co	iz2z	q
 ATAT	Atour Lifestyle Holdings Ltd	13qc5	q
 UBTRF	Ubtech Robotics Corp Ltd.	1aee2	q
+UBTRY	Ubtech Robotics Corp Ltd. (ADR)	1aee2	q
 GBCI	Glacier Bancorp, Inc.	im9r	q
 MDA	MDA Space Ltd.	13swn	q
 BXSL	Blackstone Secured Lending Fund	117j7	q
@@ -1410,7 +1484,8 @@ SHC	Sotera Health Co	1328f	q
 PLXS	Plexus Corp	gube	q
 OTEX	Open Text Corp	lhn2	q
 CHEF	Chefs' Warehouse, Inc.	winr	q
-RUSHA	Rush Enterprises Inc TX	lovn	q
+RUSHA	Rush Enterprises Inc TX Class A	lovn	q
+RUSHB	Rush Enterprises Inc TX Class B	lovn	q
 ADPT	Adaptive Biotechnologies Corp	voog	q
 BCPC	Balchem Corp	772	q
 PTCT	PTC Therapeutics, Inc.	mxoh	q
@@ -1568,6 +1643,7 @@ PTEN	Patterson UTI Energy Inc	j2ng	q
 XZJCF	Mitsui Kinzoku Co Ltd.	xhv9	q
 MXL	Maxlinear, Inc	rm6t	q
 SOHGF	Alsok Co Ltd.	wxsj	q
+SOHGY	Alsok Co Ltd. (ADR)	wxsj	q
 STNG	Scorpio Tankers Inc.	vt0e	q
 MBLY	Mobileye Global Inc.	14xvf	q
 ARQT	Arcutis Biotherapeutics, Inc.	12b3e	q
@@ -1579,9 +1655,12 @@ ALK	Alaska AIR Group, Inc.	gfdh	q
 IFHLY	Inficon Holding AG	17m9d	q
 AMLX	Amylyx Pharmaceuticals, Inc.	zjqv	q
 BDC	Belden Inc.	jkl2	q
-BATRA	Atlanta Braves Holdings, Inc.	15yws	q
+BATRA	Atlanta Braves Holdings, Inc. Class A	15yws	q
+BATRK	Atlanta Braves Holdings, Inc. Class C	15yws	q
 GTX	Garrett Motion Inc.	117a3	q
-LBTYA	Liberty Global Ltd.	xnvd	q
+LBTYA	Liberty Global Ltd. Class A	xnvd	q
+LBTYB	Liberty Global Ltd. Class B	xnvd	q
+LBTYK	Liberty Global Ltd. Class C	xnvd	q
 MAT	Mattel Inc	1cto	q
 NP	Neptune Insurance Holdings Inc.	18b09	q
 HWC	Hancock Whitney Corp	g35d	q
@@ -1659,7 +1738,8 @@ BRC	Brady Corp	g02u	q
 ABG	Asbury Automotive Group Inc	ojh0	q
 CDP	Copt Defense Properties	ig02	q
 PTRN	Pattern Group Inc.	12u3j	q
-AKO-A	Andina Bottling Co Inc	jtxp	q
+AKO-A	Andina Bottling Co Inc Class A	jtxp	q
+AKO-B	Andina Bottling Co Inc Class B	jtxp	q
 CORZ	Core Scientific, Inc./tx	13f8t	q
 NATL	NCR Atleos Corp	16b96	q
 RKGRY	RENK Group AG	18vo3	q
@@ -1736,7 +1816,8 @@ SBLK	Star Bulk Carriers Corp.	tpzw	q
 OII	Oceaneering International Inc	1kws	q
 ACCV	Accelevation Holdings Corp.	19wbi	q
 TNK	Teekay Tankers Ltd.	ufmx	q
-GEF	Greif, Inc	xw0	q
+GEF	Greif, Inc Class A	xw0	q
+GEF-B	Greif, Inc Class B	xw0	q
 BFH	Bread Financial Holdings, Inc.	nlpb	q
 QBTS	D-Wave Quantum Inc.	14w7i	q
 FLY	Firefly Aerospace Inc.	13vb4	q
@@ -1912,6 +1993,7 @@ WT	WisdomTree, Inc.	ivhz	q
 CLBK	Columbia Financial, Inc.	19c1b	q
 STGW	Stagwell Inc	islv	q
 THYCF	Taiheiyo Cement Corp	v09t	q
+THYCY	Taiheiyo Cement Corp (ADR)	v09t	q
 ATHM	Autohome Inc.	wqqc	q
 NGXXF	NGEx Minerals Ltd.	17ta1	q
 SBCF	Seacoast Banking Corp of Florida	fntg	q
@@ -1932,6 +2014,7 @@ LYCA	Lycia Therapeutics, Inc.	12pxo	q
 DX	Dynex Capital Inc	hpv7	q
 BKU	BankUnited, Inc.	w8i0	q
 USAR	USA Rare Earth, Inc.	168ji	q
+IPXX	USA Rare Earth, Inc. Class A	168ji	q
 FHB	First Hawaiian, Inc.	s2h	q
 EEFT	Euronet Worldwide, Inc.	m24v	q
 PTON	Peloton Interactive, Inc.	z5ap	q
@@ -1966,6 +2049,7 @@ FUL	Fuller H B Co	udk	q
 DXPE	DXP Enterprises Inc	lvl2	q
 WIX	Wix.com Ltd.	xsnp	q
 HACBF	Hachijuni Bank Ltd	h0ge	q
+HACBY	Hachijuni Bank Ltd (ADR)	h0ge	q
 EXK	Endeavour Silver Corp	re0a	q
 MH	McGraw Hill, Inc.	15tge	q
 CLDX	Celldex Therapeutics, Inc.	fy8q	q
@@ -1991,7 +2075,8 @@ CUBI	Customers Bancorp, Inc.	vwrx	q
 SONO	Sonos Inc	s6g7	q
 PVLA	Palvella Therapeutics, Inc.	xxy8	q
 HCM	Hutchmed (China) Ltd	zbsx	q
-BELFA	BEL Fuse Inc	fmy4	q
+BELFA	BEL Fuse Inc Class A	fmy4	q
+BELFB	BEL Fuse Inc Class B	fmy4	q
 LCII	LCI Industries	gdb4	q
 MFP	Midera Food Processing, Inc.	18rbt	q
 EBOSY	EBOS Group Limited	wuxm	q
@@ -2003,6 +2088,7 @@ PENN	PENN Entertainment, Inc.	jr7u	q
 YETI	YETI Holdings, Inc.	zt1c	q
 PENG	Penguin Solutions, Inc.	ynbp	q
 WLY	John Wiley & Sons, Inc.	2ao4	q
+WLYB	John Wiley & Sons, Inc.	2ao4	q
 NEO	Neogenomics Inc	n35r	q
 NEOG	Neogen Corp	f8wh	q
 NBTB	NBT Bancorp Inc	gxuf	q
@@ -2040,6 +2126,7 @@ MGRT	Mega Fortune Co Ltd	17kyp	q
 SGBAF	SES S.A.	svo0	q
 RCUS	Arcus Biosciences, Inc.	10ynd	q
 CENT	Central Garden & PET Co	j0z9	q
+CENTA	Central Garden & PET Co Class A	j0z9	q
 CSANY	Cosan S.A.	uniq	q
 ADUS	Addus HomeCare Corp	vgyw	q
 SHOO	Steven Madden, Ltd.	jknt	q
@@ -2066,11 +2153,13 @@ DAN	Dana Inc	knw	q
 BGSI	Boyd Group Services Inc.	18tsb	q
 DAO	Youdao, Inc.	126t5	q
 SOCNF	Socionext Inc.	1agua	q
+SNXTY	Socionext Inc. (ADR)	1agua	q
 HAWK	HawkEye 360, Inc.	11iuo	q
 SAM	Boston Beer Co Inc	kcxa	q
 TSCFY	Tisco Financial Group Public Co Limited	xch3	q
 SHO	Sunstone Hotel Investors, Inc.	rruq	q
 PBATF	PT Bukit Asam Tbk	vwzk	q
+TBNGY	PT Bukit Asam Tbk (ADR)	vwzk	q
 CTOS	Custom Truck One Source, Inc.	10n76	q
 BHE	Benchmark Electronics Inc	ii8c	q
 CRCT	Cricut, Inc.	1378i	q
@@ -2110,6 +2199,7 @@ ECPG	Encore Capital Group Inc	n95t	q
 NTB	Bank of N.T. Butterfield & Son Ltd	zfne	q
 DHC	Diversified Healthcare Trust	n1sn	q
 CHRHF	Chervon Holdings Ltd	1adk8	q
+CRVNY	Chervon Holdings Ltd (ADR)	1adk8	q
 ATEX	Anterix Inc.	ryjw	q
 SYBT	Stock Yards Bancorp, Inc.	hwjg	q
 MAN	ManpowerGroup Inc.	ionn	q
@@ -2136,10 +2226,12 @@ IDT	IDT Corp	lk0z	q
 UWMC	UWM Holdings Corp	1282u	q
 ESTA	Establishment Labs Holdings Inc.	1071x	q
 LYNX	Lyntris Inc.	19pie	q
-LILA	Liberty Latin America Ltd.	10p4o	q
+LILA	Liberty Latin America Ltd. Class A	10p4o	q
+LILAK	Liberty Latin America Ltd. Class C	10p4o	q
 DRD	Drdgold Ltd	lxqw	q
 NCNO	nCino, Inc.	14s5p	q
 DUSCF	Deutsche EuroShop AG	zw7f	q
+DHRPY	Deutsche EuroShop AG (ADR)	zw7f	q
 WWW	Wolverine World Wide Inc	2d8n	q
 NGVT	Ingevity Corp	zftx	q
 FORTY	Formula Systems (1985) Ltd	mf36	q
@@ -2173,16 +2265,19 @@ GRC	Gorman Rupp Co	wxm	q
 MCRI	Monarch Casino & Resort Inc	jg16	q
 BHVN	Biohaven Ltd.	15ht7	q
 AGM	Federal Agricultural Mortgage Corp	i4ol	q
+AGM-A	Federal Agricultural Mortgage Corp Class A	i4ol	q
 WEN	Wendy's Co	nop	q
 GFR	Greenfire Resources Ltd.	16573	q
 NUVB	Nuvation Bio Inc.	12tfb	q
 WEBJF	WebBeds Group Limited	124is	q
+WEJTY	WebBeds Group Limited (ADR)	124is	q
 NEXT	NextDecade Corp	ykds	q
 SRCE	1St Source Corp	qu6	q
 TBBK	Bancorp, Inc.	rrjd	q
 KARO	Karooooo Ltd.	136km	q
 GOF	Guggenheim Strategic Opportunities Fund	tljc	q
-UAA	Under Armour, Inc.	snkl	q
+UAA	Under Armour, Inc. Class A	snkl	q
+UA	Under Armour, Inc. Class C	snkl	q
 KLRA	Kailera Therapeutics, Inc.	18y1x	q
 UPBD	Upbound Group, Inc.	jzxo	q
 HLF	Herbalife Ltd.	pap2	q
@@ -2238,6 +2333,7 @@ DBD	Diebold Nixdorf, Inc	m8n	q
 MTX	Minerals Technologies Inc	j3ie	q
 PRDO	Perdoceo Education Corp	mfjc	q
 THFRF	Thai Union Group Public Co Limited	xhh4	q
+TUFBY	Thai Union Group Public Co Limited (ADR)	xhh4	q
 JJSF	J&J Snack Foods Corp	gug4	q
 TRUP	Trupanion, Inc.	te39	q
 ASAN	Asana, Inc.	vo7s	q
@@ -2350,6 +2446,8 @@ RYZ	Ryerson Holding Corp	vr72	q
 PAHC	Phibro Animal Health Corp	mxjf	q
 AADX	Applied Aerospace & Defense, Inc.	19eer	q
 ESBA	Empire State Realty OP, L.P.	xad3	q
+FISK	Empire State Realty OP, L.P.	xad3	q
+OGCP	Empire State Realty OP, L.P.	xad3	q
 WHR	Whirlpool Corp	2aa8	q
 BFC	Bank First Corp	11fb1	q
 ALHC	Alignment Healthcare, Inc.	139xu	q
@@ -2365,7 +2463,8 @@ URGN	UroGen Pharma Ltd.	zr83	q
 ETOR	eToro Group Ltd.	w092	q
 AMBA	Ambarella Inc	rfuv	q
 PBT	PBT Land & Minerals, Inc.	19xfr	q
-BH-A	Biglari Holdings Inc.	10zx9	q
+BH-A	Biglari Holdings Inc. Class A	10zx9	q
+BH	Biglari Holdings Inc. Class B	10zx9	q
 ASTH	Astrana Health, Inc.	n7zq	q
 HUN	Huntsman Corp	s182	q
 FRMI	Fermi Inc.	18ele	q
@@ -2505,7 +2604,8 @@ TMP	Tompkins Financial Corp	lk3d	q
 WABC	Westamerica Bancorporation	6o1i	q
 ECAT	BlackRock ESG Capital Allocation Term Trust	13yx7	q
 MNR	Mach Natural Resources LP	16fug	q
-SENEA	Seneca Foods Corp	1wms	q
+SENEA	Seneca Foods Corp Class A	1wms	q
+SENEB	Seneca Foods Corp Class B	1wms	q
 VOR	Vor Biopharma Inc.	12y6l	q
 MPT	Medical Properties Trust Inc	rlq1	q
 AMSC	American Superconductor Corp	ivmv	q
@@ -2648,7 +2748,6 @@ FMCB	Farmers & Merchants Bancorp	n9w9	q
 SWIM	Latham Group, Inc.	13ai5	q
 AMTB	Amerant Bancorp Inc.	11686	q
 VSTM	Verastem, Inc.	wpk7	q
-IRS	Irsa Investments & Representations Inc	k043	q
 CPPKF	Faraday Copper Corp.	109by	q
 CURLF	Curaleaf Holdings, Inc.	11nj6	q
 ETW	Eaton Vance Tax-Managed Global Buy-Write Opportunities Fund	sceb	q
@@ -2699,7 +2798,8 @@ BVENY	Brava Energia S.A.	18wqk	q
 MLKN	Millerknoll, Inc.	1f7y	q
 SCSC	Scansource, Inc.	jp2t	q
 SVRA	Savara Inc	ovas	q
-GLIBA	Liberty Capital Corp	183jr	q
+GLIBA	Liberty Capital Corp Class A	183jr	q
+GLIBK	Liberty Capital Corp Class C	183jr	q
 SMP	Standard Motor Products, Inc.	2025	q
 TCGLF	TechCreate Group Ltd.	17vme	q
 ORC	Orchid Island Capital, Inc.	wjrx	q
@@ -2806,6 +2906,7 @@ GPRK	GeoPark Ltd	ve33	q
 MFIC	MidCap Financial Investment Corp	reow	q
 NXP	Nuveen Select TAX Free Income Portfolio	ixsy	q
 GTN	Gray Media, Inc	xbw	q
+GTN-A	Gray Media, Inc Class A	xbw	q
 HAFC	Hanmi Financial Corp	nrwa	q
 LTGO	Latigo Biotherapeutics, Inc.	182w3	q
 CHI	Calamos Convertible Opportunities & Income Fund	p3wv	q
@@ -2986,7 +3087,8 @@ MUX	McEwen Inc.	6qfv	q
 BTO	John Hancock Financial Opportunities Fund	ju9f	q
 LMB	Limbach Holdings, Inc.	yfbn	q
 TBLD	Thornburg Income Builder Opportunities Trust	130m2	q
-DGICA	Donegal Group Inc	h5mx	q
+DGICA	Donegal Group Inc Class A	h5mx	q
+DGICB	Donegal Group Inc Class B	h5mx	q
 VCX	Fundrise Innovation Fund, LLC	140nm	q
 SHBI	Shore Bancshares Inc	m6ok	q
 LEGH	Legacy Housing Corp	us6o	q
@@ -3092,7 +3194,8 @@ AHRT	AH Realty Trust, Inc.	xmsj	q
 ASTL	Algoma Steel Group Inc.	13vt1	q
 VNET	VNET Group, Inc.	wby3	q
 SHEN	Shenandoah Telecommunications Co	7lw3	q
-CRD-A	Crawford & Co	jnn	q
+CRD-A	Crawford & Co Class A	jnn	q
+CRD-B	Crawford & Co Class B	jnn	q
 CCD	Calamos Dynamic Convertible & Income Fund	yck8	q
 BOT	RoboStrategy, Inc.	18lsv	q
 PROK	Prokidney Corp.	13noe	q
@@ -3301,7 +3404,8 @@ FAC	Factorial Energy Inc.	17xj2	q
 GOTU	Gaotu Techedu Inc.	11web	q
 GHXI	Gores Holdings XI, Inc.	18pwm	q
 MBVI	M3-Brigade Acquisition VI Corp.	18g94	q
-METC	Ramaco Resources, Inc.	105ub	q
+METC	Ramaco Resources, Inc. Class A	105ub	q
+METCB	Ramaco Resources, Inc. Class B	105ub	q
 IPX	Iperionx Ltd	14oyx	q
 MFI	mF International Ltd	15ln1	q
 ESEA	Euroseas Ltd.	squq	q
@@ -3383,7 +3487,8 @@ NBB	Nuveen Taxable Municipal Income Fund	vp48	q
 AUXX	Gold X2 Mining Inc.	161ko	q
 BRUN	Boost Run Inc.	18t5i	q
 NPAC	New Providence Acquisition Corp. III/Cayman	17wz8	q
-KELYA	Kelly Services Inc	16jj	q
+KELYA	Kelly Services Inc Class A	16jj	q
+KELYB	Kelly Services Inc Class B	16jj	q
 NGS	Natural GAS Services Group Inc	n96n	q
 DDL	Dingdong (Cayman) Ltd	13qz5	q
 WOOF	Petco Health & Wellness Company, Inc.	135ba	q
@@ -3580,6 +3685,7 @@ CGCF	Cartesian Growth Corp IV	19kgr	q
 HY	Hyster-Yale, Inc.	p5hm	q
 CBNA	Chain Bridge Bancorp Inc	tua8	q
 HVT	Haverty Furniture Companies Inc	4mqd	q
+HVT-A	Haverty Furniture Companies Inc Class A	4mqd	q
 BLUW	Blue Water Acquisition Corp. III	17y6d	q
 LSAK	Lesaka Technologies Inc	mbmy	q
 PPHC	Public Policy Holding Company, Inc.	14sr8	q
@@ -4076,7 +4182,7 @@ OPBK	OP Bancorp	10wpm	q
 SABA	Saba Capital Income & Opportunities Fund II	hrib	q
 ONIT	Onity Group Inc.	iq9w	q
 WLII	Willow Lane Acquisition Corp. II	18nze	q
-SVAQ	EigenQ Holdings, Inc	18paz	q
+EIGQ	EigenQ Holdings, Inc	18paz	q
 ELMD	Electromed, Inc.	vwut	q
 BTBT	Bit Digital, Inc	10npq	q
 MDWD	MediWound Ltd.	y5xc	q
@@ -4662,7 +4768,7 @@ SBI	Western Asset Intermediate Muni Fund Inc.	iwsc	q
 STFS	Star Fashion Culture Holdings Ltd	16xkl	q
 TLSA	Tiziana Life Sciences Ltd	10xj1	q
 TVGN	Tevogen Inc.	13vuv	q
-RACC	Oak Hill Bio Inc.	19ea8	q
+OAKH	Oak Hill Bio Inc.	19ea8	q
 AURFF	Tincorp Metals Inc.	13yqd	q
 NERV	Minerva Neurosciences, Inc.	y9iu	q
 TONX	TON Strategy Co	xksy	q
@@ -4739,7 +4845,6 @@ MGF	Aberdeen Government Markets Income Fund	hehe	q
 DAVA	Endava plc	zhu9	q
 LOVE	Lovesac Co	10h32	q
 KSBI	KS Bancorp Inc	jkak	q
-GHI	Greystone Housing Impact Investors LP	mp8m	q
 EVF	Eaton Vance Senior Income Trust	my6k	q
 ATOM	Atomera Inc	ug2w	q
 PARK	Park Dental Partners, Inc.	18cx0	q
@@ -4772,6 +4877,7 @@ CHRS	Coherus Oncology, Inc.	wf96	q
 EAC	Energia Acquisition Corp	196r7	q
 HWAIF	Healwell AI Inc.	16uj8	q
 GBCMF	Global Bio-chem Technology Group Co. Ltd	v6a3	q
+GBCMY	Global Bio-chem Technology Group Co. Ltd (ADR)	v6a3	q
 APAC	StoneBridge Acquisition II Corp	17svi	q
 PZG	Paramount Gold Nevada Corp.	yx3u	q
 QXL	Quantum X Labs Inc.	h3dy	q
@@ -5095,6 +5201,7 @@ TACT	Transact Technologies Inc	lsyf	q
 CANG	Cango Inc.	10z43	q
 SORA	AsiaStrategy	17l2j	q
 MEAOF	MetaOptics Ltd	1904h	q
+MOTLY	MetaOptics Ltd (ADR)	1904h	q
 LITB	LightInTheBox Holding Co., Ltd.	wnss	q
 SPRO	Spero Therapeutics, Inc.	10gl0	q
 NAKA	Nakamoto Inc.	15pzh	q
@@ -5143,7 +5250,7 @@ NEXM	NexMetals Mining Corp.	h21k	q
 FBDT	First Breach, Inc.	14kf4	q
 GLXZ	Galaxy Gaming, Inc.	a5g	q
 CNVS	Cineverse Corp.	p590	q
-HOWL	Werewolf Therapeutics, Inc.	129q2	q
+AMBX	Werewolf Therapeutics, Inc.	129q2	q
 PRTS	CarParts.com, Inc.	tk06	q
 LFVN	Lifevantage Corp	i77e	q
 HOUR	Hour Loop, Inc	146nv	q
@@ -5218,7 +5325,8 @@ TOUR	Tuniu Corp	y8br	q
 LCCC	Lakeshore Acquisition III Corp.	17x7k	q
 INCR	Intercure Ltd.	13sw6	q
 PDCC	Pearl Diver Credit Co Inc.	16tp7	q
-RDI	Reading International Inc	fcyi	q
+RDI	Reading International Inc Class A	fcyi	q
+RDIB	Reading International Inc Class B	fcyi	q
 HRTX	Heron Therapeutics, Inc.	hj75	q
 CUAUF	C3 Metals Inc.	118iv	q
 LEEEF	Leef Brands Inc.	10obp	q
@@ -5464,6 +5572,7 @@ GAME	GameSquare Holdings, Inc.	10qyq	q
 DGCOF	Daura Gold Corp.	12s1f	q
 SLMT	Solmate Infrastructure PLC	15kvx	q
 CREAF	Creative Technology Ltd	j1ev	q
+CREAY	Creative Technology Ltd (ADR)	j1ev	q
 BOSC	BOS Better Online Solutions Ltd	ljv0	q
 JAYGF	Blue Jay Gold Corp.	18udv	q
 ANKM	Ankam, Inc.	126pp	q
@@ -6116,7 +6225,8 @@ TDIC	Dreamland Ltd	17r3u	q
 ENSC	Ensysce Biosciences, Inc.	10ssz	q
 MGMVF	Mogul Mountain Ventures Corp	19wdx	q
 TOPS	Top Ships Inc.	rsdg	q
-UONE	Urban One, Inc.	mbqx	q
+UONE	Urban One, Inc. Class A	mbqx	q
+UONEK	Urban One, Inc.	mbqx	q
 CMHSF	Comprehensive Healthcare Systems Inc. (Canada)	14hu0	q
 OCG	Oriental Culture Holding Ltd	122f7	q
 APCX	AppTech Payments Corp.	mxnm	q
@@ -6246,7 +6356,7 @@ MTTAF	Meta Critical Minerals Inc.	16uiv	q
 BIOT	Instinct BIO Technical Co Holdings Inc.	18ews	q
 KIQSF	Kelso Technologies Inc	owgm	q
 CURX	Curanex Pharmaceuticals Inc	17f86	q
-PULM	Pulmatrix, Inc.	xqor	q
+MTXL	Pulmatrix, Inc.	xqor	q
 WOK	WORK Medical Technology Group Ltd	15d13	q
 SCLX	Scilex Holding Co	130gu	q
 LHSW	Lianhe Sowell International Group Ltd	16ybc	q
@@ -7035,13 +7145,11 @@ LDP	Cohen & Steers Ltd Duration Preferred & Income Fund, Inc.	x6zx	q
 PRBRY	Premium Brands Holdings Corp	w8ck	q
 BHTGY	Beijing Haizhi Technology Group Co., Ltd.	19ke7	q
 SCOP	Sprott Physical Copper Trust	196u7	e
-GJT	STRATS(SM) Trust for Allstate Corp Securities, Series 2006-3	t3ks	q
 PTMSY	PT MDS Retailing Tbk	xrjw	q
 EYUBY	Electricity Generating Public Co Limited	xhh2	q
 OURA	Oura Inc.	19pum	q
 CPLX	Certiplex Corp	11mfn	q
 TRXS	Canary Staked TRX ETF	1896o	e
-GJO	Strats SM Trust for WAL-Mart Stores, Inc. Securities, Series 2005-4	sqnh	q
 KRITF	Krait Critical Minerals Corp.	19t57	q
 SKBBY	Sichuan Kelun-Biotech Biopharmaceutical Co., Ltd.	19kcw	q
 SGMIY	SG Micro Corp	1a7ct	q
@@ -7079,10 +7187,9 @@ XRP	Bitwise XRP ETF	17pph	e
 BAVA	Bitwise Avalanche ETF	18pkx	e
 MSSE	Morgan Stanley Ethereum Trust	193fs	e
 NCIQ	Hashdex Nasdaq CME Crypto Index ETF	17j6l	e
-KOF	Coca Cola Femsa SAB de CV	jinb	q
 SEQC	SeeQC, Inc.	125ft	q
-PLTM	GraniteShares Platinum Trust	108nu	q
-DBE	Invesco DB Energy Fund	tn6e	q
+PLTM	GraniteShares Platinum Trust	108nu	e
+DBE	Invesco DB Energy Fund	tn6e	e
 MTGLY	Mininglamp Technology Group Limited	19mbk	q
 BST	BlackRock Science & Technology Trust	ynfq	q
 OUNZ	VanEck Merk Gold ETF	x5ek	e
@@ -7111,7 +7218,6 @@ DTRSY	Dateline Resources Ltd	19lv8	q
 LSHGY	Louis Hachette Group	188cb	q
 FTRA	FutureCorp Space Acquisition 1	19oy5	q
 FGO	FG Holdings Ltd	16yld	q
-ETI-P	Entergy Texas, Inc.	ulf1	q
 GLTR	abrdn Precious Metals Basket ETF Trust	vsl6	e
 SWA	Simwon America Corp.	10ekq	q
 DSS	DSS, Inc.	gjof	q
@@ -7127,6 +7233,7 @@ EOT	Eaton Vance National Municipal Opportunities Trust	v6hh	q
 BDL	Flanigans Enterprises Inc	9ag	q
 FTF	Franklin Ltd Duration Income Trust	qfgf	q
 TPROF	Technoprobe SpA	168ys	q
+THNBY	Technoprobe SpA (ADR)	168ys	q
 TCRG	Cannaisseur Group Inc.	14a1y	q
 SPC	SpaceCorp	1aae5	q
 BTCO	Invesco Galaxy Bitcoin ETF	13rxh	e
@@ -7135,25 +7242,25 @@ TOXR	21Shares XRP ETF	17hgj	e
 IAUM	iShares Gold Trust Micro	11pck	e
 UCSB	UCSB Acquisition Corp.	1a19z	q
 EUEV	EUROEV Holdings Ltd	17wtg	q
-BDRY	Amplify Commodity Trust	yj0c	e
+BDRY	Breakwave Dry Bulk Shipping ETF	yj0c	e
+BWET	Breakwave Tanker Shipping ETF	yj0c	e
 BRBM	BirchBioMed Inc.	zt5n	q
 LTCN	Grayscale Litecoin Trust (LTC)	114qe	e
 ETH	Grayscale Ethereum Staking Mini ETF	17azr	e
 HZEN	Grayscale Horizen Trust (ZEN)	11hht	q
 GOTV	FullPAC, Inc.	18hys	q
 IVHI	Invech Holdings, Inc.	ln9b	q
-NRUC	National Rural Utilities Cooperative Finance Corp	1iee	q
 ORIB	Orion Bliss Corp.	13qp3	q
 TSUI	21Shares Sui Staking ETF	186re	e
-EZBC	Franklin Templeton Digital Holdings Trust	16ppi	q
-FXB	Invesco CurrencyShares British Pound Sterling Trust	t0gb	q
-FXY	Invesco CurrencyShares Japanese Yen Trust	t0gd	q
+EZBC	Franklin Templeton Digital Holdings Trust	16ppi	e
+FXB	Invesco CurrencyShares British Pound Sterling Trust	t0gb	e
+FXY	Invesco CurrencyShares Japanese Yen Trust	t0gd	e
 FFRY	FrenchFry Holdings, Inc.	1afo0	q
 BEJRY	Beijer Ref AB	19cxg	q
 JFR	Nuveen Floating Rate Income Fund	rcz9	q
 JQC	Nuveen Credit Strategies Income Fund	qb4k	q
 NYO	NeoCryo Inc	19r9r	q
-FXC	Invesco CurrencyShares Canadian Dollar Trust	t0gc	q
+FXC	Invesco CurrencyShares Canadian Dollar Trust	t0gc	e
 BCHG	Grayscale Bitcoin Cash Trust (BCH)	114qh	q
 BGFR	BestGofer Inc.	10x4s	q
 CSBA	CSB Financial Inc.	19bkp	q
@@ -7173,7 +7280,7 @@ MSBT	Morgan Stanley Bitcoin Trust	1935o	e
 SXTEY	Shenzhen Xunce Technology Co., Ltd.	19mfp	q
 NHKSY	NHK Spring Co. Ltd	18qq4	q
 ODKUY	Odakyu Electric Railway Co., Ltd.	196n0	q
-ICR-PA	InPoint Commercial Real Estate Income, Inc.	1080s	q
+ICRL	InPoint Commercial Real Estate Income, Inc.	1080s	q
 NGCOY	Nagase & Co., Ltd.	18ue0	q
 SSHBY	SBI Shinsei Bank, Limited	19627	q
 ABGC	American Barrick Gold Corp	1acmk	q
@@ -7198,9 +7305,7 @@ RHDTY	Ruihe Data Technology Holdings Limited	19puk	q
 MMXGY	Minimax Group Inc.	197qs	q
 WDSP	World Scan Project, Inc.	12vhs	q
 BWG	BrandywineGLOBAL-Global Income Opportunities Fund Inc	w8wx	q
-SPCX	Space Exploration Technologies Corp	pbl0	q
 AARTX	Stone Ridge Trust VIII	15k6k	q
-MCY	Mercury General Corp	1e5g	q
 AHJK	Aimei Health Technology II Co., Ltd.	17unf	q
 BITA	iShares Bitcoin Premium Income ETF	18smp	e
 ETHV	VanEck Ethereum ETF	13vsk	e
@@ -7259,7 +7364,6 @@ PGBCY	PegBio Co., Ltd	1a64h	q
 SIAMY	Siam Global House Public Co Limited	19tz5	q
 SEIKY	Seiko Group Corporation	1afrb	q
 CDPS	CloudDepots Holdings Inc.	1972m	q
-ICL	ICL Group Ltd.	k691	q
 MCFN	McCarthy Finney, Inc.	19oyy	q
 TFP	TFP Group Ltd	19m49	q
 TYOEY	Toyo Engineering Corporation	19mgb	q
@@ -7289,7 +7393,6 @@ VLT	Invesco High Income Trust II	i5an	q
 WIW	Western Asset Inflation-Linked Opportunities & Income Fund	r6bi	q
 PCPGY	PC Partner Group Ltd	180f7	q
 APTT	Apex Treasury Corp II	1aaf2	q
-TX	Ternium S.A.	ss62	q
 MGSD	Maitong Sunshine Cultural Development Co., Ltd	16y3q	q
 GLEI	Galaxy Enterprises Inc.	144cy	q
 APLR	Amplara Corp	18v1k	q
@@ -7298,7 +7401,7 @@ HFE	Hao Feng Group Ltd.	19fyk	q
 LLPS	Limitless Projects Inc.	13hfb	q
 RGNA	Regenlab USA Inc.	18o1r	q
 SDSYA	South Dakota Soybean Processors LLC	oxuh	q
-CTWO	Cotwo Advisors Physical European Carbon Allowance Trust	15zio	q
+CTWO	Cotwo Advisors Physical European Carbon Allowance Trust	15zio	e
 TRCX	Tracx Logis Ltd.	19ba9	q
 HUAQY	Huaqin Co. Ltd	19s8k	q
 THARY	Tharisa plc	19qgi	q
@@ -7313,10 +7416,7 @@ PRSKY	PrairieSky Royalty Ltd	18ep4	q
 JSTYY	JOST Werke SE	1a70a	q
 HYPG	Grayscale Hyperliquid Staking ETF	196c2	e
 GXRP	Grayscale XRP Trust ETF	17o37	e
-GJS	STRATS(SM) Trust for Goldman Sachs Group Securities, Series 2006-2	t2ik	q
 OTAI	Starlink AI Acquisition Corp	18vss	q
-GJR	STRATS(SM) Trust for Procter & Gamble Securities, Series 2006-1	t05m	q
-GJP	STRATS(SM) Trust for Dominion Resources, Inc. Securities, Series 2005-6	ssn7	q
 ZACA	ZA Acquisition Corp. I	19lr6	q
 LNFGY	Lion Finance Group PLC	19vys	q
 JTGEY	Citibank,N.A.	vjtt	q
@@ -7327,6 +7427,7 @@ VGTHY	Victory Giant Technology (HuiZhou) Co., Ltd.	19oje	q
 ELFTY	Element Fleet Management Corp.	18g0f	q
 NKTP	Nok Therapeutics, Inc.	17onq	q
 RCWBY	Rockwool A	167up	q
+RCWLY	Rockwool A (ADR)	167up	q
 STJNY	Stella-Jones Inc.	18it6	q
 MDXR	Medical Exercise Inc.	16w69	q
 RGKUY	Rigaku Holdings Corporation	19w2z	q
@@ -7369,7 +7470,6 @@ QSP	Restaurant Brands International Limited Partnership	yp1f	q
 MSB	Mesabi Trust	1eac	q
 CGL	CGL Logistics Holdings Ltd	15gkz	q
 THYP	21Shares Hyperliquid Staking ETF	18snv	e
-ANT	Anthropic, PBC	19nsl	q
 JNGDY	Jingdong Industrials, Inc.	197qv	q
 MROSY	Melrose Industries Plc	wi5z	q
 TPTI	Transit Pro Tech Inc.	177on	q
@@ -7386,7 +7486,7 @@ CHW	Calamos Global Dynamic Income Fund	txdh	q
 ASTI	Ascent Solar Technologies, Inc.	sxqu	q
 UUP	Invesco DB US Dollar Index Bullish Fund	tn8v	e	dollar etf
 MADL	Man AHL Diversified I LP	mk02	q
-DBO	Invesco DB Oil Fund	tn6a	q
+DBO	Invesco DB Oil Fund	tn6a	e
 DBB	Invesco DB Base Metals Fund	tn70	e
 DBA	Invesco DB Agriculture Fund	tn6y	e	agriculture etf
 PALL	abrdn Palladium ETF Trust	vafq	e
@@ -7399,12 +7499,10 @@ GLQ	Clough Global Equity Fund	s7sf	q
 FT	Franklin Universal Trust	hus0	q
 HODL	VanEck Bitcoin ETF	13e8c	e
 SLV	iShares Silver Trust	sio8	e	silver etf
-UDN	Invesco DB US Dollar Index Bearish Fund	tn8t	q
-KTH	Structured Products Corp Corts TR for Peco Energy CAP TR III	ribs	q
+UDN	Invesco DB US Dollar Index Bearish Fund	tn8t	e
 SGST	Strategic Storage Trust VI, Inc.	13pgf	q
 CPPBY	Central Pattana Public Co Limited	x94c	q
 DBC	Invesco DB Commodity Index Tracking Fund	sgvh	e	commodity etf
-TSM	Taiwan Semiconductor Manufacturing Co	mf8j	q	tsmc
 SJT	San Juan Basin Royalty Trust	6unb	q
 TBIT	21Shares Bitcoin ETF	142o3	e
 GSG	iShares S&P GSCI Commodity-Indexed Trust	sjwu	e
@@ -7418,7 +7516,8 @@ YGSHY	Yangzijiang Shipbuilding Holdings Ltd	180r7	q
 BSOL	Bitwise Solana Staking ETF	17uls	e
 IBIT	iShares Bitcoin Trust ETF	16gjm	e	bitcoin etf
 OBTC	Osprey Bitcoin Trust	11vgx	e
-UVIX	VS Trust	12fvd	e
+UVIX	Volatility Shares 2x Long VIX Futures ETF	12fvd	e
+SVIX	Volatility Shares -1x Short VIX Futures ETF	12fvd	e
 CET	Central Securities Corp	egs	q
 EMD	Western Asset Emerging Markets Debt Fund Inc.	qbfa	q
 BITB	Bitwise Bitcoin ETF	11snr	e
@@ -7428,7 +7527,6 @@ NL	NLI Holdings, Inc.	1joi	q
 VSOL	VanEck Solana ETF	17h8d	e
 GLDM	World Gold Trust	yolh	e
 JRS	Nuveen Real Estate Income Fund	otqp	q
-GJH	Strats SM Trust for U S Cell Corp SEC Series 2004 6	rklh	q
 AZTGY	Aztech Global Ltd.	156ic	q
 VRMK	ERP Operating Ltd Partnership	jyi6	q
 AAAU	Goldman Sachs Physical Gold ETF	10mee	e
@@ -7439,7 +7537,7 @@ RCG	RENN Fund, Inc.	jpjj	q
 MSOL	Morgan Stanley Solana Trust	1933v	e
 XRPC	Canary XRP ETF	17pox	e
 BITW	Bitwise 10 Crypto Index ETF	10y30	e
-FGDL	Franklin Templeton Holdings Trust	13tua	q
+FGDL	Franklin Templeton Holdings Trust	13tua	e
 BHYP	Bitwise Hyperliquid ETF	18r7v	e
 HCAX	Hall Chadwick Acquisition Corp II	19nor	q
 NEOA	Neo Aeronautics, Inc.	17nbw	q
@@ -7484,26 +7582,24 @@ MANA	Grayscale Decentraland Trust (MANA)	13p13	q
 CBAGY	Carabao Group Public Co Limited	19tz9	q
 KOEI	Koei Group Co., Ltd.	18daf	q
 MMTZF	MindMaze Therapeutics Holding SA	13qm6	q
+RLFTY	MindMaze Therapeutics Holding SA (ADR)	13qm6	q
 KHXS	Kalohexis, Inc.	19rho	q
 UNG	United States Natural Gas Fund	thwj	e	natural gas etf
 BAR	GraniteShares Gold Trust	108cl	e
 DSRNY	DiaSorin SpA	x3fc	q
 SRRIX	Stone Ridge Trust II	xvwt	q
-USCI	United States Commodity Index Funds Trust	vpe7	e
+USCI	United States Commodity Index Fund	vpe7	e
+CPER	United States Copper Index Fund	vpe7	e	copper etf
 INVVQ	Innventure, Inc.	16wet	q
 IGA	Voya Global Advantage & Premium Opportunity Fund	ski7	q
 HNAMY	Hana Microelectronics Public Co Ltd	joua	q
-JBK	Lehman ABS Corp Goldman Sachs CAP 1 SEC Backed SER 2004-6	riun	q
-EZPZ	Franklin Crypto Trust	17lan	q
+EZPZ	Franklin Crypto Trust	17lan	e
 DBP	Invesco DB Precious Metals Fund	tn69	e
 NRP	Natural Resource Partners LP	p3xa	q
 BLX	Bladex, Inc.	j359	q
-WDS	Woodside Energy Group Ltd	i3nr	q
 SOR	Source Capital	1yvb	q
-KTN	Structured Products Corp Cred Enhance Corts TR for AON CAP A	ri89	q
-IPB	Merrill Lynch Depositor Inc Indexplus Trust Series 2003-1	r5vo	q
-PYT	PPLUS Trust Series GSC-2	rr2w	q
 AEBMY	Anadolu Efes Biracilik VE Malt Sanayi A S	p69b	q
+AEBZY	Anadolu Efes Biracilik VE Malt Sanayi A S (ADR)	p69b	q
 GSAC	Gelstat Corp	j3ad	q
 EMO	ClearBridge Energy Midstream Opportunity Fund Inc.	wixa	q
 PFO	Flaherty & Crumrine Preferred & Income Opportunity Fund Inc	iwlz	q
@@ -7535,7 +7631,6 @@ PPLT	abrdn Platinum ETF Trust	vaq3	e
 TETH	21Shares Ethereum Staking ETF	16pfg	e
 UGA	United States Gasoline Fund, LP	txu6	e
 SVA	Sinovac Biotech Ltd	n8kp	q
-TEO	Telecom Argentina SA	jzhy	q
 BIAI	Bitari Inc	18ty8	q
 WYTC	Wytec International Inc	xftb	q
 THTG	Tech Tonic Group Corp.	17htj	q
@@ -7552,8 +7647,8 @@ PVOZ	Park View OZ REIT Inc	133kc	q
 PMO	Franklin Municipal Opportunities Trust	jarq	q
 NIFCF	Nifco Inc/Japan	v071	q
 BGH	Barings Global Short Duration High Yield Fund	wlx8	q
-FXE	Invesco CurrencyShares Euro Trust	sh5i	q
-FXF	Invesco CurrencyShares Swiss Franc Trust	t0gf	q
+FXE	Invesco CurrencyShares Euro Trust	sh5i	e
+FXF	Invesco CurrencyShares Swiss Franc Trust	t0gf	e
 CLRLY	Central Retail Corp Public Co Limited	187zz	q
 CALD	Sonic Holdco, Inc.	1a2lb	q
 FNIGY	Finning International Inc.	18g12	q
@@ -7571,13 +7666,13 @@ BIREY	Birchcliff Energy Ltd.	18fqs	q
 DLTYY	Delton Technology Guangzhou Inc.	19vzl	q
 CVCPY	CVC Capital Partners plc	19fu6	q
 MXUGF	Mixue Bingcheng Co Ltd	186zb	q
+MXUBY	Mixue Bingcheng Co Ltd (ADR)	186zb	q
 NPIXY	Northland Power Inc.	18f2d	q
 NTCS	Natics Corp.	15fsf	q
 ZGJLY	Zhejiang Leapmotor Technology Co., Ltd.	18qzk	q
 JXIRY	Jiaxin International Resources Investment Limited	19mbu	q
 CTNKY	Capital Tankers Corp.	19ywf	q
 ALXMF	Alex Metals Corp.	19ymp	q
-EIIA	Eagle Point Institutional Income Fund	14mzo	q
 GDLC	Grayscale CoinDesk Crypto 5 ETF	112vh	e
 GSUI	Grayscale Sui Staking ETF	17lgc	e
 PVIT	Palisades Venture Inc.	173om	q
@@ -7610,196 +7705,106 @@ NTCMY	Natura Cosmeticos S.A.	19kws	q
 NGL	NGL Energy Partners LP	w8ul	q
 SMIO	Somitos Corp.	18gsz	q
 ETCG	Grayscale Ethereum Classic Trust (ETC)	10jq5	q
-FXA	Invesco CurrencyShares Australian Dollar Trust	t0ge	q
-GOOG	Alphabet Inc. Class C	zeq4	q	google
-BRK-A	Berkshire Hathaway Inc. Class A	mw27	q	berkshire
+FXA	Invesco CurrencyShares Australian Dollar Trust	t0ge	e
 PCCYF	Petrochina Co Ltd	nr6x	q
+PTCCY	Petrochina Co Ltd (ADR)	nr6x	q
 HESAF	Hermes International S.C.A.	usr9	q
-TBB	AT&T Inc.	fpd9	q
 ABBNY	ABB Ltd	ne9v	q
 IDEXF	Industria de Diseno Textil Inditex SA	uu2o	q
 BYDDF	BYD Co Ltd	uz3e	q
 NTTYY	Nippon Telegraph & Telephone Corp	ghtm	q
-KXIAY	Kioxia Holdings Corporation	180ef	q
 KATJF	Knowledge Atlas Technology Joint Stock Co Limited	197qh	q
-CTA-PB	Eidp, Inc.	nkq	q
+KNWAY	Knowledge Atlas Technology Joint Stock Co Limited (ADR)	197qh	q
 WEBNF	Westpac Banking Corp	fez1	q
-TRP	TC Energy Corp	qeww	q
+WBKCY	Westpac Banking Corp (ADR)	fez1	q
 GLCNF	Glencore plc	wogc	q
-PBR-A	Petrobras - Petroleo Brasileiro SA	nzx3	q
 KDDIF	Kddi Corp	npk7	q
 VCISF	Vinci	mtwu	q
 SFTBF	Softbank Group Corp.	mu5t	q
 HKXCF	Hong Kong Exchanges & Clearing Ltd	uzc4	q
-CCZ	Comcast Corp	p083	q
 DKILF	Daikin Industries Ltd	v053	q
 ITOCF	Itochu Corp	7m77	q
 FNCTF	Orange	m91b	q
+ORANY	Orange (ADR)	m91b	q
 BMDPF	Banca Monte DEI Paschi DI Siena SPA	lhr8	q
 SVNDF	Seven & I Holdings Co Ltd	t50f	q
 MRAAF	Murata Manufacturing Co., Ltd.	v36s	q
-HEI-A	Heico Corp	zyz	q
 NMPGY	Navios Maritime Holdings Inc.	skok	q
+NMPRY	Navios Maritime Holdings Inc. (ADR)	skok	q
 CRARF	Credit Agricole SA	rfmn	q
-SATS	Strive, Inc.	155sm	q
-LEN-B	Lennar Corp	jqgo	q
 CIXPF	CaixaBank	wwwc	q
-FWONK	Liberty Media Corp	xg01	q
-FOX	Fox Corp	11lml	q
 VWSYF	Vestas Wind Systems A	sigy	q
 CAJPY	Canon Inc	d3w	q
-BBDO	Bank Bradesco	ovbe	q
 ANNSF	Aena S.A.	10fuz	q
 SAXPF	Sampo OYJ	usmi	q
 MARUF	Marubeni Corp	h6jx	q
-SOJC	Southern Co	1z2y	q
 SOAGY	Sartorius AG	10rx5	q
 TEFOF	Telefonica SA	hg4k	q
+TELFY	Telefonica SA (ADR)	hg4k	q
 HMRZF	H&M Hennes & Mauritz AB	txdm	q
 AXIAY	AXIA Energia S.A.	uufo	q
-FCNCB	First Citizens Bancshares Inc	h4gt	q
-Z	Zillow Group, Inc.	yo6g	q
-BKZHY	Santander Bank Polska SA	va12	q
-FWONB	Liberty Media Corp	xg01	q
-NWS	News Corp	xjc4	q
+AXICY	AXIA Energia S.A. (ADR)	uufo	q
 SURDF	Sumitomo Realty & Development Co., Ltd.	v2y7	q
 SHMDF	Shimano Inc.	z5it	q
-BIO-B	BIO-RAD Laboratories, Inc.	9f4	q
-EDRVY	EDP Renewables S.A.	wi5y	q
 ALMMF	Aluminum Corp of China Ltd	owaz	q
-BF-A	Brown Forman Corp	bc5	q
-BMBOY	Grupo Bimbo SAB de CV	uruj	q
-FNGD	Bank of Montreal	jw0z	q
 SVYSF	Solvay SA	jy8a	q
 VARRY	Var Energi ASA	154x7	q
-WSO-B	Watsco Inc	2914	q
 SHECF	Shin-Etsu Chemical Co., Ltd.	ux5n	q
 PIRBF	Piraeus Bank S.A.	ut4x	q
-UHAL-B	U-Haul Holding Co	3ft	q
 DQJCF	Don Quijote Holdings Co Ltd	v079	q
 PRYMF	Prysmian S.p.A.	utbc	q
-BRZL	Bank of Montreal	jw0z	q
-YMHAY	Yamaha Motor Co., Ltd.	v0l8	q
 AOMFF	Alstom	mrhu	q
-GLIBB	Liberty Capital Corp	183jr	q
 SBMFF	Sino Biopharmaceutical Limited	yeeu	q
-LBTYB	Liberty Global Ltd.	xnvd	q
-CIG-C	Energy Co of Minas Gerais	ot6d	q
 UNBLF	Unibail-Rodamco SE	v5v0	q
-JCYGY	Jardine Matheson Southeast Asia Limited	rn4o	q
-TAP-A	Molson Coors Beverage Co	ixt	q
-OTGLY	CD Projekt S.A.	12bt7	q
-TYOYY	Taiyo Yuden Co Ltd	7ljo	q
 CHKIF	China Southern Airlines Co Ltd	mbr8	q
 MSUXF	Misumi Group Inc.	10o40	q
 ATDRF	Auto Trader Group plc	zb63	q
-CMSA	CMS Energy Corp	hdw4	q
 BEPC	Brookfield Renewable Corp	12elz	q
 FANUF	Fanuc Ltd	v078	q
 BCUCF	Brunello Cucinelli S.p.A.	xw4l	q
-LIFX	Life360, Inc.	xwhs	q
-GIKLY	Grifols SA	uu09	q
-RUSHB	Rush Enterprises Inc TX	lovn	q
 MKTX	Marketaxess Holdings Inc	re4l	q
-BLFBY	Balfour Beatty plc	wald	q
-RCWLY	Rockwool A	167up	q
-HACBY	Hachijuni Bank Ltd	h0ge	q
-UNMA	Unum Group	495	q
 MITUF	Mitsui Chemicals Inc	v02c	q
 ZLDPF	Zealand Pharma A	18c0b	q
-PCG-PE	Pacific GAS & Electric Co	1m8w	q
-AKO-B	Andina Bottling Co Inc	jtxp	q
-DTW	DTE Energy Co	k2hg	q
-LBTYK	Liberty Global Ltd.	xnvd	q
 DISPF	Disco Corporation	ztxi	q
 GRTUF	Granite Real Estate Investment Trust	xj7e	q
-BATRK	Atlanta Braves Holdings, Inc.	15yws	q
-DCCPY	DCC plc	utcg	q
 RMTHF	Magic Software Enterprises Ltd	isiz	q
-GEF-B	Greif, Inc	xw0	q
 TYTMF	Tokyo Tatemono Co Ltd	v0l9	q
-MOG-B	Moog Inc.	1gdr	q
-ATROB	Astronics Corp	67z	q
 SPTJF	Sinopec Shanghai Petrochemical Co Ltd	jh6k	q
 MAURF	Marui Co Ltd	1cjr	q
-SOHGY	Alsok Co Ltd.	wxsj	q
-BELFB	BEL Fuse Inc	fmy4	q
-TRTN-PA	Triton International Ltd	zlfi	q
-BATRB	Atlanta Braves Holdings, Inc.	15yws	q
 WELPP	Wisconsin Electric Power Co	2b6v	q
 ASAIY	Sendas Distributor S.A.	13b5s	q
 CDGLF	ComfortDelGro Corp Ltd	v1r7	q
-MXUBY	Mixue Bingcheng Co Ltd	186zb	q
-TROLB	Tootsie Roll Industries Inc	2451	q
-TBNGY	PT Bukit Asam Tbk	vwzk	q
-FNMAK	Federal National Mortgage Association Fannie MAE	6nlm	q
-CENTA	Central Garden & PET Co	j0z9	q
 CODQL	Coronado Global Resources Inc.	11y69	q
-LILAK	Liberty Latin America Ltd.	10p4o	q
-WLYB	John Wiley & Sons, Inc.	2ao4	q
-TUFBY	Thai Union Group Public Co Limited	xhh4	q
-UA	Under Armour, Inc.	snkl	q
-FISK	Empire State Realty OP, L.P.	xad3	q
-DHRPY	Deutsche EuroShop AG	zw7f	q
-OGCP	Empire State Realty OP, L.P.	xad3	q
-AGM-A	Federal Agricultural Mortgage Corp	i4ol	q
-AEBZY	Anadolu Efes Biracilik VE Malt Sanayi A S	p69b	q
-BH	Biglari Holdings Inc.	10zx9	q
-DGICB	Donegal Group Inc	h5mx	q
 SBOEF	SBO AG	xubv	q
-LILAB	Liberty Latin America Ltd.	10p4o	q
-MHLA	Maiden Holdings, Ltd.	u9l0	q
 CMGMF	Chemring Group PLC	w7ua	q
-GLOP-PA	GasLog Partners LP	y9j3	q
-FMCCK	Federal Home Loan Mortgage Corp	lzty	q
-SENEB	Seneca Foods Corp	1wms	q
-KELYB	Kelly Services Inc	16jj	q
 ACAT	NP Life Sciences Health Industry Group Inc.	126se	q
-GTN-A	Gray Media, Inc	xbw	q
-HOVVB	Hovnanian Enterprises Inc	7nou	q
 ACGP	Associated Capital Group, Inc.	z72i	q
-HVT-A	Haverty Furniture Companies Inc	4mqd	q
 QVCG	QVC Group, Inc.	qw4r	q
 MTGRF	MGX Resources Limited	wydj	q
-WEJTY	WebBeds Group Limited	124is	q
 PTCHF	PureTech Health plc	127rr	q
-CRD-B	Crawford & Co	jnn	q
-PRTCY	PureTech Health plc	127rr	q
-ARTNB	Artesian Resources Corp	ihza	q
+PRTCY	PureTech Health plc (ADR)	127rr	q
 CNTHP	Connecticut Light & Power Co	i2q	q
-IHRTB	iHeartMedia, Inc.	u0xn	q
 WILCF	G Willi Food International Ltd	m3it	q
-DFPH	Starling Oncology, Inc.	12k9j	q
 ERLFF	Entree Resources Ltd.	r94y	q
-RLFTY	MindMaze Therapeutics Holding SA	13qm6	q
-RDIB	Reading International Inc	fcyi	q
 QTRHF	Quarterhill Inc.	wjmb	q
-CHMI-PB	Cherry Hill Mortgage Investment Corp	xosg	q
-ENO	Entergy New Orleans, LLC	1j6c	q
-CHAD	DeFi Development Corp.	12p5i	q
+CHMI	Cherry Hill Mortgage Investment Corp	xosg	q
 TRLC	TriLinc Global Impact Fund LLC	x8c5	q
 STRS	Stratus Properties Inc	iz9g	q
 BBXIB	BBX Capital, Inc.	12wfy	q
 BCTF	Bancorp 34, Inc.	zras	q
-BTA	BlackRock Long-Term Municipal Advantage Trust	ssvl	q
+BTA	BlackRock Long-Term Municipal Advantage Trust	ssvl	e
 UBOH	United Bancshares Inc	nb34	q
 AMEGF	American Eagle Gold Corp.	19mys	q
 CULL	Cullman Bancorp, Inc.	13k87	q
 CPTP	Capital Properties Inc	4clf	q
 EBRCZ	EBR Systems, Inc.	svg3	q
-IPXX	USA Rare Earth, Inc.	168ji	q
 ENDI	Endi Corp.	14wzc	q
 TTSH	Tile Shop Holdings, Inc.	xa5c	q
-CHMI	Cherry Hill Mortgage Investment Corp	xosg	q
 MLKMF	Waldencast plc	13fwn	q
 ARRKF	Arras Minerals Corp.	13rwf	q
-STRC	Strategy Inc	mij2	q
 OCGSF	Outcrop Silver & Gold Corp	k6yt	q
-AASP	Agassi Sports Entertainment Corp.	jxs5	q
 CIZN	Citizens Holding Co	n20q	q
 RNLXY	Renalytix plc	12tgr	q
-BBXIA	BBX Capital, Inc.	12wfy	q
-UONEK	Urban One, Inc.	mbqx	q
 DMXCF	District Metals Corp.	13ffm	q
 AATC	Autoscope Technologies Corp	k7ne	q
 VWFB	VWF Bancorp, Inc.	150q6	q
@@ -7811,9 +7816,7 @@ ZIVO	Zivo Bioscience, Inc.	nlk2	q
 WNFT	Worldwide NFT Inc.	wr5o	q
 VICP	Vicapsys Life Sciences, Inc.	vh7j	q
 SCYYF	Scandium International Mining Corp.	u6j6	q
-TVE	Tennessee Valley Authority	tihm	q
 CLCS	Cell Source, Inc.	xmws	q
-TVC	Tennessee Valley Authority	tihm	q
 DAZSF	ZKGC New Energy Ltd	14ncv	q
 TAIT	Taitron Components Inc	k6y6	q
 AVLNF	Avalon Advanced Materials Inc.	t7ma	q
@@ -7824,7 +7827,6 @@ CBAI	Coolbit Technologies Ltd	18n1l	q
 CARV	Carver Bancorp Inc	ls36	q
 APHD	Verde BIO Holdings, Inc.	vxqe	q
 FGCO	Financial Gravity Companies, Inc.	timn	q
-SONN	Southern Co	1z2y	q
 LRE	Lead Real Estate Co., Ltd	14hjo	q
 FVTI	Fortune Valley Treasures, Inc.	yv7d	q
 SGRP	SPAR Group, Inc.	ljgd	q
@@ -7840,6 +7842,7 @@ GIGGF	Giga Metals Corp	sn58	q
 EGLXF	Enthusiast Gaming Holdings Inc. / Canada	13qqh	q
 VCNX	Vaccinex, Inc.	puhu	q
 GFASY	Gafisa S.A.	trx3	q
+GFSAY	Gafisa S.A. (ADR)	trx3	q
 DTGI	Digerati Technologies, Inc.	lqg4	q
 XONI	Xtreme One Entertainment, Inc.	17qnl	q
 GPLL	GPL Holdings, Inc.	14czv	q
@@ -7849,17 +7852,16 @@ RTON	Right On Brands, Inc.	xvc6	q
 WDLF	Decentral Life, Inc.	rh6o	q
 RAKR	Rainmaker Worldwide Inc.	144o4	q
 CKDXF	Opthea Ltd	12wxw	q
+CYVNY	Opthea Ltd (ADR)	12wxw	q
 DWAY	Driveitaway Holdings, Inc.	tw3y	q
 SSHT	SSHT S&T Group Ltd.	16c3a	q
 JFTH	Japan Food Tech Holdings, Inc.	13tkm	q
 KTEL	KonaTel, Inc.	i4mz	q
-XPON	Expion Energy, Inc.	14m5m	q
 TPHS	Trinity Place Holdings Inc.	fj7q	q
 UCASU	UC Asset LP	10xvh	q
 CANN	TREES Corp (Colorado)	vno1	q
 GOGR	Go Green Global Technologies Corp.	tjxu	q
 JRSS	Jrsis Health Care Corp	y8xw	q
-TRIB	Trinity Biotech PLC	j1qp	q
 AXIM	Axim Biotechnologies, Inc.	wgxu	q
 XSUN	Exxsun Corp	o05p	q
 COSG	Cosmos Group Holdings Inc.	10kr1	q
@@ -7874,7 +7876,6 @@ EBZT	Everything Blockchain, Inc.	113jp	q
 TGCB	Tego Cyber, Inc.	12wy8	q
 ECIA	Encision Inc	jy6v	q
 NIHK	Video River Networks, Inc.	n8sb	q
-BOLD	Serapha Bio, Inc.	1278f	q
 BLPG	Blue Line Protection Group, Inc.	ud4p	q
 NBND	NetBrands Corp.	10zpz	q
 NTRR	Neutra Corp.	wfcm	q
@@ -7897,351 +7898,121 @@ FRQN	Frequency Holdings, Inc	ythh	q
 BHATF	Blue Hat Interactive Entertainment Technology	11pcw	q
 CMBMF	Cambium Networks Corp	1196p	q
 CREG	Smart Powerr Corp.	fgv1	q
-OILY	VS Trust	12fvd	e
-CICC	CION Investment Corp	wvu6	q
-CICB	CION Investment Corp	wvu6	q
-UZD	Array Digital Infrastructure, Inc.	hll6	q
-UZE	Array Digital Infrastructure, Inc.	hll6	q
-UZF	Array Digital Infrastructure, Inc.	hll6	q
-VYLD	JPMorgan Chase & Co	f4x	q
-AMJB	JPMorgan Chase & Co	f4x	q
-MITN	TPG Mortgage Investment Trust, Inc.	wgfd	q
-MITP	TPG Mortgage Investment Trust, Inc.	wgfd	q
-ORANY	Orange	m91b	q
-DCBG	Dime Commercial Bancshares, Inc.	i595	q
-PRIF-PD	Priority Income Fund, Inc.	xbk1	q
 AIBRF	AIB Group plc	1121i	q
-ISADY	ISS A	yh1t	q
-ECOC	Abvc Biopharma, Inc.	p5c1	q
 NICHX	Variant Alternative Income Fund	117we	q
-DWTS	Citigroup Inc	ht7d	q
-UWTU	Citigroup Inc	ht7d	q
-CCID	Carlyle Credit Income Fund	wj47	q
 KLRGF	Keller Group plc	x751	q
 GGBY	Alpha Investment Inc.	ynhc	q
-KKRT	KKR & Co. Inc.	u41c	q
-KKRS	KKR & Co. Inc.	u41c	q
 AKPPS	Ark7 Properties Plus LLC	158d2	q
 JPSTF	Japan Post Bank Co., Ltd.	zkjc	q
-APOS	Apollo Global Management, Inc.	13u61	q
 CEHCF	Cosmo Energy Holdings Co., Ltd.	zrc9	q
-PHXE-P	Phoenix Energy One, LLC	12z9v	q
 DNOPF	Dino Polska S.A.	12htm	q
 RWDMU	Redwood Mortgage Investors IX	v1ba	q
-FNFPA	First Niles Financial Inc	mue7	q
 BCKIF	Babcock International Group PLC	wi03	q
 VALWF	Valaris Ltd	6qwo	q
-CANE	Teucrium Commodity Trust	vjo0	e
+CANE	Teucrium Sugar Fund	vjo0	e	sugar etf
 CORN	Teucrium Corn Fund	vjo0	e	corn etf
-WEAT	Teucrium Commodity Trust	vjo0	e
-BTCK	Teucrium Commodity Trust	vjo0	e
-SOYB	Teucrium Commodity Trust	vjo0	e
-TAGS	Teucrium Commodity Trust	vjo0	e
+WEAT	Teucrium Wheat Fund	vjo0	e	wheat etf
+SOYB	Teucrium Soybean Fund	vjo0	e	soybean etf
+TAGS	Teucrium Agricultural Fund	vjo0	e
 HCTPF	Hutchison Port Holdings Trust	xvb6	q
 NASC	Can B Corp	wd39	q
-AQNB	Algonquin Power & Utilities Corp.	p5zt	q
-TELFY	Telefonica SA	hg4k	q
 BAMGF	Brookfield Corp	lgfx	q
-BNH	Brookfield Corp	lgfx	q
-BNJ	Brookfield Corp	lgfx	q
 FKURF	Fujikura Ltd	17sps	q
-AEFC	Aegon Ltd.	ghj6	q
 BYDIF	BYD Electronic (International) Co Ltd	v190	q
-KMPB	Kemper Corp	ig5o	q
-ADIS	Aedis Energy Inc.	14dow	q
-CTGG	Qwest Corp	1gy6	q
-CTHH	Qwest Corp	1gy6	q
 NCHEF	Nichirei Corporation	xnnf	q
 VSRPF	Verisure plc	18w9w	q
 XIACF	Xiaomi Corporation	11hem	q
-TPTS	Terra Property Trust, Inc.	zvxw	q
-ADAMK	Adamas Trust, Inc.	ras5	q
 LTAFX	Alternative Strategies Income Fund	w2im	q
-AFGB	American Financial Group Inc	mc1q	q
-AFGC	American Financial Group Inc	mc1q	q
-AFGD	American Financial Group Inc	mc1q	q
-AFGE	American Financial Group Inc	mc1q	q
 ADYYF	Adyen N.V.	12c6b	q
 PSKRF	Protector Forsikring	12cqs	q
 IQEPF	IQE PLC	x8at	q
 TOMYF	Tomy Co Ltd	135jv	q
-HCXY	Hercules Capital, Inc.	rg9c	q
 PREJF	Partnerre Ltd	jj99	q
-METCB	Ramaco Resources, Inc.	105ub	q
 IVBXF	Innovent Biologics Inc	120yb	q
-PDPA	Pearl Diver Credit Co Inc.	16tp7	q
-FEAV	5E Advanced Materials, Inc.	14ham	q
-CFTR-PA	Cantor Fitzgerald Income Trust, Inc.	zpok	q
 MPNGF	Meituan Dianping	11lgo	q
-CIMP	Chimera Investment Corp	u7kl	q
-CIMN	Chimera Investment Corp	u7kl	q
-CIMO	Chimera Investment Corp	u7kl	q
-SREA	Sempra	m4gg	q
 CWLXF	C21 Investments Inc.	hto9	q
-NATX	VS Trust	12fvd	e
-SLVK	VS Trust	12fvd	e
-BITH	VS Trust	12fvd	e
-GLDU	VS Trust	12fvd	e
-ETHK	VS Trust	12fvd	e
-SVIX	VS Trust	12fvd	e
-PPLC	PPL Corp	jrlc	q
 IHICF	IHI Corporation	xlie	q
 ASCIX	Angel Oak Strategic Credit Fund	10sr9	q
 ZNKUF	Zenkoku Hosho Co., Ltd.	10jxr	q
-DGP	Deutsche Bank Aktiengesellschaft	ouok	q
-DGZ	Deutsche Bank Aktiengesellschaft	ouok	q
-DZZ	Deutsche Bank Aktiengesellschaft	ouok	q
-TCPA	Transcanada Pipelines Ltd	24fy	q
-AIZN	Assurant, Inc.	r5t2	q
-MHNC	Maiden Holdings, Ltd.	u9l0	q
-ABXL	Abacus Global Management, Inc.	12vwv	q
-HYNLY	Hydro One Ltd	10p9g	q
 FIGIF	Fuyao Glass Industry Group Co., Ltd.	10fv1	q
-ATH-PA	Athene Holding Ltd.	wqlp	q
-ATHS	Athene Holding Ltd.	wqlp	q
 JELLF	Jeol Ltd	18s9x	q
 SBBTF	Vend Marketplaces ASA	v415	q
 CHWRF	China Tower Corp Limited	11j7e	q
-FCELB	Fuelcell Energy Inc	izqo	q
-CMS-PB	Consumers Energy Co	4bi5	q
-SFB	Stifel Financial Corp	fg2o	q
 TGOPF	3i Group PLC	n4cc	q
 SRGBF	Suruga Bank Ltd	21te	q
-SAY	Saratoga Investment Corp.	tj80	q
-SAV	Saratoga Investment Corp.	tj80	q
-SAX	Saratoga Investment Corp.	tj80	q
-SAZ	Saratoga Investment Corp.	tj80	q
-SAJ	Saratoga Investment Corp.	tj80	q
 LOIMF	Loomis AB	v60z	q
-SOMN	Southern Co	1z2y	q
-SOJF	Southern Co	1z2y	q
-SOJD	Southern Co	1z2y	q
-SOJE	Southern Co	1z2y	q
-RWTN	Redwood Trust Inc	jxrw	q
-RWTS	Redwood Trust Inc	jxrw	q
-RWTO	Redwood Trust Inc	jxrw	q
-RWTP	Redwood Trust Inc	jxrw	q
-RWTQ	Redwood Trust Inc	jxrw	q
-KYOAY	Kyocera Corp	181n	q
-PFLA	PennantPark Floating Rate Capital Ltd.	w8yz	q
-GBCMY	Global Bio-chem Technology Group Co. Ltd	v6a3	q
-CPER	United States Commodity Index Funds Trust	vpe7	e
 VTTGF	VAT Group AG	112i2	q
-ANG-PD	American National Group Inc.	mac4	q
 PNMXO	Public Service Co of New Mexico	1qin	q
 SNNRF	Sunrise Communications AG	17c4y	q
-GSCE	Goldman Sachs Group Inc	j0ee	q
-CMSC	CMS Energy Corp	hdw4	q
-CMSD	CMS Energy Corp	hdw4	q
-BEPH	Brookfield Renewable Partners L.P.	wv1s	q
-BEPI	Brookfield Renewable Partners L.P.	wv1s	q
-BEPJ	Brookfield Renewable Partners L.P.	wv1s	q
-MFAN	MFA Financial, Inc.	mm60	q
-MFAO	MFA Financial, Inc.	mm60	q
-PMTU	PennyMac Mortgage Investment Trust	vdyf	q
-PMTW	PennyMac Mortgage Investment Trust	vdyf	q
-PMTV	PennyMac Mortgage Investment Trust	vdyf	q
-RHEPB	Regional Health Properties, Inc	lj90	q
-RHEPA	Regional Health Properties, Inc	lj90	q
 HNSDF	Hensoldt AG	13sh4	q
-EPDU	Enterprise Products Partners L.P.	mqub	q
 STNDF	Santander UK plc	nba7	q
-ATMP	Barclays Bank PLC	6osm	q
-DJP	Barclays Bank PLC	6osm	q
-VXX	Barclays Bank PLC	6osm	q
-VXZ	Barclays Bank PLC	6osm	q
-TAPR	Barclays Bank PLC	6osm	q
-GBUG	Barclays Bank PLC	6osm	q
-GRN	Barclays Bank PLC	6osm	q
+ATMP	iPath Select MLP ETN	6osm	e
+DJP	iPath Bloomberg Commodity Index Total Return ETN	6osm	e
+VXX	iPath Series B S&P 500 VIX Short-Term Futures ETN	6osm	e	vix etn
+VXZ	iPath Series B S&P 500 VIX Mid-Term Futures ETN	6osm	e
+TAPR	Innovator Equity Defined Protection ETF - 2 Yr	6osm	e
+GBUG	Sprott Active Gold & Silver Miners ETF	6osm	e
+GRN	iPath Series B Carbon ETN	6osm	e	carbon etn
 CYJBF	Cargotec Corp OYJ	uslh	q
-CKHGY	Capitec Limited	vhj7	q
-MGRE	Affiliated Managers Group, Inc.	lj0y	q
-MGRD	Affiliated Managers Group, Inc.	lj0y	q
-MGR	Affiliated Managers Group, Inc.	lj0y	q
-MGRB	Affiliated Managers Group, Inc.	lj0y	q
-OAK-PB	Brookfield Oaktree Holdings, LLC	u2yw	q
-SCE-PM	Southern California Edison Co	1z2f	q
-ASBA	Associated Banc-Corp	60d	q
-AHL-PD	Aspen Insurance Holdings Ltd	r5xf	q
-CHSCL	CHS Inc	hn8t	q
 AEHGS	Arrived Homes 5, LLC	17kgs	q
 FNLPF	Fresnillo Plc	1a3mu	q
 DPLMF	Diploma plc	wshe	q
-THYCY	Taiheiyo Cement Corp	v09t	q
-GLDI	Credit Suisse AG	mkkk	q
-USOI	Credit Suisse AG	mkkk	q
-SLVO	Credit Suisse AG	mkkk	q
-SWDS	Starwood Real Estate Income Trust, Inc.	10oxl	q
+GLDI	ETRACS Gold Shares Covered Call ETN	mkkk	e
+USOI	ETRACS Crude Oil Shares Covered Call ETN	mkkk	e
+SLVO	ETRACS Silver Shares Covered Call ETN	mkkk	e
 GAFC	Guru App Factory Corp	16nbw	q
 EXOSF	Exosens SAS	197tu	q
 SDMHF	Sartorius Stedim Biotech S.A.	12gjf	q
-FVGPY	FinVolution Group	1094l	q
-ZKPU	Lafayette Digital Acquisition Corp. I	18qon	q
-ZKPW	Lafayette Digital Acquisition Corp. I	18qon	q
 NNFSF	Nongfu Spring Co. Ltd.	13bbv	q
-PTCCY	Petrochina Co Ltd	nr6x	q
-CTRCY	Computacenter plc	xt7c	q
-FGSN	F&G Annuities & Life, Inc.	15gxu	q
-FGN	F&G Annuities & Life, Inc.	15gxu	q
-TRNI	Trinity Capital Inc.	12a64	q
-TRNZ	Trinity Capital Inc.	12a64	q
-CYVNY	Opthea Ltd	12wxw	q
-WBKCY	Westpac Banking Corp	fez1	q
-MTXL	Pulmatrix, Inc.	xqor	q
 CITAF	China Shipping Container Lines Co Ltd	s8fj	q
 JBHIF	JB Hi-Fi Limited	z7we	q
-THNBY	Technoprobe SpA	168ys	q
 XAEIU	AEI Income & Growth Fund Xxii Ltd Partnership	lxpe	q
 JPHLF	Japan Post Holdings Co., Ltd.	zoxn	q
 SHLAF	Schindler Holding AG	zh5i	q
 MIMTF	Mitsubishi Materials Corp	vavz	q
 CAHPF	Evolution Mining Limited	104xl	q
-BIPH	Brookfield Infrastructure Partners L.P.	u522	q
-BIPJ	Brookfield Infrastructure Partners L.P.	u522	q
-BIPI	Brookfield Infrastructure Partners L.P.	u522	q
+BILPF	Brookfield Infrastructure Partners L.P.	u522	q
 MEIUF	Meitu Inc.	10fpb	q
-AGQ	ProShares Trust II	uc27	e
-BOIL	ProShares Trust II	uc27	e
-EUO	ProShares Trust II	uc27	e
-GLL	ProShares Trust II	uc27	e
-YCL	ProShares Trust II	uc27	e
-YCS	ProShares Trust II	uc27	e
-ZSL	ProShares Trust II	uc27	e
-UGL	ProShares Trust II	uc27	e
-ULE	ProShares Trust II	uc27	e
-UVXY	ProShares Trust II	uc27	e
-VIXM	ProShares Trust II	uc27	e
-VIXY	ProShares Trust II	uc27	e
-SCO	ProShares Trust II	uc27	e
-SVXY	ProShares Trust II	uc27	e
-UCO	ProShares Trust II	uc27	e
-KOLD	ProShares Trust II	uc27	e
-CRBD	Corebridge Financial, Inc.	14hz7	q
-LLYVB	Liberty Live Holdings, Inc.	18jps	q
-LLYVK	Liberty Live Holdings, Inc.	18jps	q
-CREAY	Creative Technology Ltd	j1ev	q
-GPJA	Georgia Power Co	vpf	q
-DUKB	Duke Energy Corp	sf9s	q
-DUKU	Duke Energy Corp	sf9s	q
-CARU	Bank of Montreal	jw0z	q
-SPYU	Bank of Montreal	jw0z	q
-HYGU	Bank of Montreal	jw0z	q
-JPND	Bank of Montreal	jw0z	q
-CARD	Bank of Montreal	jw0z	q
-HYGD	Bank of Montreal	jw0z	q
-TPEI	Bank of Montreal	jw0z	q
-LQDU	Bank of Montreal	jw0z	q
-BRZD	Bank of Montreal	jw0z	q
-XLCU	Bank of Montreal	jw0z	q
-JETD	Bank of Montreal	jw0z	q
-MNGU	Bank of Montreal	jw0z	q
-JPNU	Bank of Montreal	jw0z	q
-TAWN	Bank of Montreal	jw0z	q
-AIQD	Bank of Montreal	jw0z	q
-XLPD	Bank of Montreal	jw0z	q
-JETU	Bank of Montreal	jw0z	q
-XLCD	Bank of Montreal	jw0z	q
-XLPU	Bank of Montreal	jw0z	q
-WTIU	Bank of Montreal	jw0z	q
-LQDD	Bank of Montreal	jw0z	q
-SMHU	Bank of Montreal	jw0z	q
-AIQU	Bank of Montreal	jw0z	q
-GLLD	Bank of Montreal	jw0z	q
-WTID	Bank of Montreal	jw0z	q
-NRGU	Bank of Montreal	jw0z	q
-OILD	Bank of Montreal	jw0z	q
-OILU	Bank of Montreal	jw0z	q
-SMHD	Bank of Montreal	jw0z	q
-GDXD	Bank of Montreal	jw0z	q
-GDXU	Bank of Montreal	jw0z	q
-NRGD	Bank of Montreal	jw0z	q
-FLYD	Bank of Montreal	jw0z	q
-FLYU	Bank of Montreal	jw0z	q
+AGQ	ProShares Ultra Silver	uc27	e
+BOIL	ProShares Ultra Bloomberg Natural Gas	uc27	e
+EUO	ProShares UltraShort Euro	uc27	e
+GLL	ProShares UltraShort Gold	uc27	e
+YCL	ProShares Ultra Yen	uc27	e
+YCS	ProShares UltraShort Yen	uc27	e
+ZSL	ProShares UltraShort Silver	uc27	e
+UGL	ProShares Ultra Gold	uc27	e
+ULE	ProShares Ultra Euro	uc27	e
+UVXY	ProShares Ultra VIX Short-Term Futures ETF	uc27	e
+VIXM	ProShares VIX Mid-Term Futures ETF	uc27	e
+VIXY	ProShares VIX Short-Term Futures ETF	uc27	e
+SCO	ProShares UltraShort Bloomberg Crude Oil	uc27	e
+SVXY	ProShares Short VIX Short-Term Futures ETF	uc27	e
+UCO	ProShares Ultra Bloomberg Crude Oil	uc27	e
+KOLD	ProShares UltraShort Bloomberg Natural Gas	uc27	e
 MBUMF	Mabuchi Motor Co., Ltd.	wvux	q
-BERZ	Bank of Montreal	jw0z	q
-FNGO	Bank of Montreal	jw0z	q
-FNGS	Bank of Montreal	jw0z	q
-FNGU	Bank of Montreal	jw0z	q
-BULZ	Bank of Montreal	jw0z	q
-DULL	Bank of Montreal	jw0z	q
-BNKD	Bank of Montreal	jw0z	q
-BNKU	Bank of Montreal	jw0z	q
-RCD	Ready Capital Corp	wqp2	q
-ICRL	InPoint Commercial Real Estate Income, Inc.	1080s	q
-ICRP	InPoint Commercial Real Estate Income, Inc.	1080s	q
 SWCPF	SWCC Corp	196ig	q
 ELSSF	Elis S.A.	19lv9	q
-RZC	Reinsurance Group of America Inc	j91a	q
-BMNP	Bitmine Immersion Technologies, Inc.	137i7	q
-MZRHY	Mizrahi Tefahot Bank Ltd	1adom	q
-BPYPM	Brookfield Property Partners L.P.	x4q4	q
 DVHGF	Devonian Health Group Inc.	16vqk	q
-FGRS	Figure Technology Solutions, Inc.	188os	q
-MOTLY	MetaOptics Ltd	1904h	q
-EMP	Entergy Mississippi, LLC	1fmd	q
 ZCSH	Zcash ETF	10vd5	e
-ENJ	Entergy New Orleans, LLC	1j6c	q
-CDR-PB	Cedar Realty Trust, Inc.	gbow	q
-BWET	Amplify Commodity Trust	yj0c	e
 HEMNF	Hemnet Group AB	1527k	q
-ECCC	Eagle Point Credit Co	ydse	q
-ECCU	Eagle Point Credit Co	ydse	q
-ECCV	Eagle Point Credit Co	ydse	q
-SCCF	Sachem Capital Corp.	1020c	q
-SCCG	Sachem Capital Corp.	1020c	q
-SCCD	Sachem Capital Corp.	1020c	q
-SCCE	Sachem Capital Corp.	1020c	q
-EAI	Entergy Arkansas, LLC	5nf	q
 DBRHP	DigitalBridge Group, Inc.	10020	q
-AOMD	Angel Oak Mortgage REIT, Inc.	11v0u	q
-AOMN	Angel Oak Mortgage REIT, Inc.	11v0u	q
-FMCKK	Federal Home Loan Mortgage Corp	lzty	q
 PERFF	Perfect Corp.	14px2	q
 LARAX	Lord Abbett Credit Opportunities Fund	11l68	q
 NOFCF	NOF Corporation	196ok	q
-AMUB	UBS AG	nvwu	q
-MLPB	UBS AG	nvwu	q
-UBTRY	Ubtech Robotics Corp Ltd.	1aee2	q
 MONRF	Moncler S.p.A.	yf0b	q
 OWSCX	1WS Credit Income Fund	11hag	q
-SPMA	Sound Point Meridian Capital, Inc.	15db7	q
-SPME	Sound Point Meridian Capital, Inc.	15db7	q
 TWOD	Two Harbors Investment Corp.	vez0	q
-SNXTY	Socionext Inc.	1agua	q
-BBAAY	Alibaba Group Holding Ltd	xt8w	q
 ADDTF	Addtech AB	11vbo	q
 CMCLF	China Molybdenum Co., Ltd.	v194	q
 SKPJF	Sky Perfect JSAT Holdings Inc	v0lg	q
-SATA	Strive, Inc.	155sm	q
-KNWAY	Knowledge Atlas Technology Joint Stock Co Limited	197qh	q
-CUBB	Customers Bancorp, Inc.	vwrx	q
-SRJN	Spire Inc	o5kc	q
-PLSAY	Polestar Automotive Holding UK PLC	14drm	q
-EIGQ	EigenQ Holdings, Inc	18paz	q
 WIPKF	Winpak Ltd.	18gcr	q
 WCPRF	Whitecap Resources Inc.	vkhb	q
 SCAFF	Schaeffler AG	10qa3	q
 EURBF	Eurobank SA	1953i	q
-STRF	Strategy Inc	mij2	q
-STRK	Strategy Inc	mij2	q
-STRD	Strategy Inc	mij2	q
-NMPRY	Navios Maritime Holdings Inc.	skok	q
 AREHY	ARE Holdings, Inc.	1aggc	q
-JSM	Navient Holdings, Inc.	1a4z3	q
-GLIBK	Liberty Capital Corp	183jr	q
-ELC	Entergy Louisiana, LLC	swuw	q
-MOVAA	Movado Group Inc	1jzx	q
-CRVNY	Chervon Holdings Ltd	1adk8	q
 TKMSF	TKMS AG & Co. Kgaa	19j1z	q
 OSOPF	Osotspa Public Co Limited	19t72	q
-ATOHY	Autostore Holdings Limited	1ahdy	q
-HTFC	Horizon Technology Finance Corp	vvpg	q
-DDT	Dillard's, Inc.	mb9	q
-OAKH	Oak Hill Bio Inc.	19ea8	q
 MRCIF	Mercari, Inc.	11kac	q
-DTB	DTE Energy Co	k2hg	q
-DTK	DTE Energy Co	k2hg	q
-DTG	DTE Energy Co	k2hg	q
 TNXXF	Talanx AG	z92n	q
 LSRCF	Lasertec Corporation	132ml	q
 DRRKF	dormakaba Holding AG	10kc1	q
@@ -8251,24 +8022,13 @@ PMFAX	PIMCO Flexible Municipal Income Fund	10y0l	q
 AGXIW	Ace Green Recycling, Inc.	189py	q
 EVKIF	Evonik Industries AG	z0x9	q
 DCFBS	DCFC Holdings, LLC	yyah	q
-ELLA	Ellington Credit Co	xg80	q
 CYTOD	Altamira Therapeutics Ltd.	yc28	q
 SATLF	Start Today Co., Ltd.	1008g	q
-GFSAY	Gafisa S.A.	trx3	q
-AXICY	AXIA Energia S.A.	uufo	q
-YSAG	Texas Precious Metals Trust	18r3p	e
-YSAU	Texas Precious Metals Trust	18r3p	e
 CPPTL	Copper Property CTL Pass Through Trust	13dyf	q
-AMBX	Werewolf Therapeutics, Inc.	129q2	q
 MIBE	Miami Breeze CAR Care Inc	144hu	q
 NBNTS	Neptune REM, LLC	16p1d	q
 NRSAX	Nexpoint Real Estate Strategies Fund	znq8	q
 GGROU	Golden Growers Cooperative	vxle	q
-AZUXY	Azul SA	up7w	q
-PFH	Prudential Financial Inc	odwu	q
-PRH	Prudential Financial Inc	odwu	q
-PRS	Prudential Financial Inc	odwu	q
-SEAL-PA	Seapeak LLC	s1ca	q
 RHHBY	Roche Holding AG (ADR)		q
 NSRGY	Nestlé S.A. (ADR)		q
 TCEHY	Tencent Holdings Ltd (ADR)		q
