@@ -1943,30 +1943,15 @@
       node.classList.toggle("narrow", n);
       drawTools();
     }
-    var needPlotResize = false;
     function check() {
       if (!alive) return;
       checkNarrow();
       measure();
       if (far && inFlight) giveUp();
-      if (visible && needPlotResize && plotNode && window.Plotly && plotNode.data) {
-        try { window.Plotly.Plots.resize(plotNode); needPlotResize = false; } catch (e) { /* ignore */ }
-      }
       if ((visible || item.needsKey || item.manual) && pending) { var f = pendingForce, q = pendingQuiet; pendingForce = pendingQuiet = false; load(f, q); }
       else if (every && !inFlight && !slowTimer && askedAt !== null && Date.now() - askedAt >= every && seen()) { caughtUp = Date.now(); load(true, true); }      // due while nobody looked
     }
-    var ro = new ResizeObserver(T.debounce(function () {
-      if (!alive) return;
-      checkNarrow();
-      if (plotNode && window.Plotly && plotNode.data) {
-        var br = body.getBoundingClientRect();
-        if (br.width > 0 && br.height > 0) {
-          try { window.Plotly.Plots.resize(plotNode); needPlotResize = false; } catch (e) { /* ignore */ }
-        } else {
-          needPlotResize = true;
-        }
-      }
-    }, 120));
+    var ro = new ResizeObserver(T.debounce(function () { if (alive) checkNarrow(); }, 120));       // a chart follows its own box (T.followBox)
     ro.observe(body);
     var every = typeof def.refetchInterval === "number" && def.refetchInterval >= 30000 ? def.refetchInterval : 0, ticked = Date.now(), caughtUp = 0;      // caughtUp: when check() last asked for a card that was due
     function nextTick() { return ticked + Math.max(1, Math.ceil((Math.max(Date.now() + 1000, caughtUp && caughtUp + every / 2) - ticked) / every)) * every; }
