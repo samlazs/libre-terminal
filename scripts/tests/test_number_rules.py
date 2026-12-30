@@ -9,6 +9,7 @@ import composite as C
 import valuation as V
 import run_backend as backend
 from composite.equity import ownership, statement_fx
+from composite.equity.earnings import _earn_model
 
 
 # Lloyds FY25 20-F and Dec 17 RNS. HSBC FY25 20-F and Dec 29 buyback.
@@ -198,5 +199,28 @@ payload = {"chart": {"result": [{"timestamp": [stamp], "meta": dict(regularMarke
 check(C.futures_prev_from_chart(payload, 3.444, "2024-06-10") is None, "next contract rejected")
 for a, b, pct in [(2.99, 2.70, -9.70), (84.47, 86.64, 2.57)]:
     check(round(C.day_return([("2026-12-21", a), ("2026-12-22", b)])*100, 2) == pct, "EIA Henry Hub / WTI")
+
+
+
+cache = C.CACHE_DIR / "earnings_consensus.json"
+report = "2024-08-28"
+entry = dict(eps=[5.98, 5.9, 6, 12], rev=[23e9, 21e9, 24e9, 12], seen="2024-05-29")
+cache.write_text(json.dumps({"NVDA": {report: entry}}), encoding="utf8")
+check(not C._consensus_store("NVDA"), "no legacy earnings cache")
+entry.update(v=2, currency="USD", rev_currency="USD", basis="gaap", end_date="2024-07-28")
+for delta, splits in [({}, [("2024-06-10", 10)]), (dict(basis="nongaap", eps=[1.87]*4), []),
+                      (dict(currency="TWD"), []), (dict(end_date="2024-04-28"), [])]:
+    cache.write_text(json.dumps({"NVDA": {report: dict(entry, **delta)}}), encoding="utf8")
+    with patch.object(V, "_splits", return_value=splits):
+        check(not C._consensus_store("NVDA", report, currency="USD", basis="gaap", period="2024-07-28"),
+              "reject pre-split, mixed currency, GAAP or period")
+check(round(C._surprise(.67, .598)*100, 1) == 12 and C._surprise(1.87, 1.87) == 0, "10-Q and matched non-GAAP release")
+raw = dict(hist=[dict(date=report, eps_estimated=1.87, eps_actual=2.39, estimate_basis="nongaap", basis="gaap")],
+           eps=[dict(period="0q", currency="USD", methodology="gaap")], rev=[dict(period="0q", currency="USD")],
+           cal={}, inc=[dict(period_ending="2024-07-28", total_revenue=750e9, currency="TWD")])
+cache.write_text(json.dumps({"TSM": {report: dict(entry, seen=report)}}), encoding="utf8")
+with patch.object(C, "_est_raw", return_value=raw), patch.object(C, "_report_info", return_value={"period": "2024-07"}),      patch.object(C, "_earnings_release", return_value=None), patch.object(C, "history", return_value={}):
+    result = _earn_model("TSM", today=day, need_implied=False)["latest"]
+    check(result["eps"]["surprise"] is None and result["rev"]["surprise"] is None, "no phantom 27.8% or 3161%")
 
 done("number_rules")

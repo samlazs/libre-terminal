@@ -157,21 +157,81 @@ def _last_price(sym):
     return C.cached(("last_price", sym), 60, run)
 
 
-def _consensus_store(sym, date=None, entry=None):
-    """Consensus seen before each report, {report date: {"eps": [mean, low, high, n], "rev": [...], "seen": iso}}, saved in the
-    local cache so the reported quarter can be set against it after Yahoo has moved on. With date and entry: save it."""
+def _consensus_store(sym, date=None, entry=None, *, currency=None, basis=None, period=None):
+    """Keep only dated, comparable estimates. Split checks run outside the shared file lock."""
     path = C.CACHE_DIR / "earnings_consensus.json"
+
+    def valid(r):
+        return (isinstance(r, dict) and r.get("v") == 2 and _iso_date(r.get("seen")) and _iso_date(r.get("end_date"))
+                and r.get("basis") in ("gaap", "nongaap") and r.get("currency") and r.get("rev_currency")
+                and all(isinstance(r.get(k), list) and len(r[k]) == 4 for k in ("eps", "rev")))
+
     with C._STORE_LOCK:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
-        mine = data.get(sym, {})
-        if date and entry and {k: mine.get(date, {}).get(k) for k in entry} != entry:
-            mine[date] = dict(entry, seen=dt.date.today().isoformat())
-            data[sym] = dict(sorted(mine.items())[-8:])
-            C._write_json(path, data)
-        return dict(data.get(sym, {}))
+        if not isinstance(data, dict):
+            data = {}
+        old = data.get(sym)
+        mine = {d: r for d, r in old.items() if valid(r) and r["seen"] <= d and r["end_date"] <= d} if isinstance(old, dict) else {}
+        if date and isinstance(old, dict) and date in old and date not in mine:
+            C.note_blank("Saved estimates ignored: missing or obsolete period, currency or accounting basis")
+        if date and entry:
+            new = dict(entry, v=2, seen=entry.get("seen") or C._today().isoformat())
+            if valid(new) and new["seen"] <= date and new["end_date"] <= date and new != mine.get(date):
+                mine[date] = new
+                data[sym] = dict(sorted(mine.items())[-8:])
+                C._write_json(path, data)
+    if date and not entry and (saved := mine.get(date)):
+        reason = None
+        if not currency or saved["currency"] != currency or saved["rev_currency"] != currency:
+            reason = "currency"
+        elif not basis or saved["basis"] != basis:
+            reason = "accounting basis"
+        elif not period or saved["end_date"][:len(period)] != period:
+            reason = "fiscal quarter"
+        elif saved["seen"] < date:
+            import valuation
+            try:
+                if any(saved["seen"] < when <= date and factor != 1 for when, factor in valuation._splits(sym, ttl=0)):
+                    reason = "stock split"
+            except C.CompositeError:
+                reason = "split history unavailable"
+        if reason:
+            C.note_blank(f"{sym} {date}: saved estimates ignored ({reason} not comparable)")
+            mine.pop(date)
+    return mine
+
+
+def _basis_key(value):
+    return str(value or "").lower().replace("-", "").replace("normalized", "nongaap")
+
+
+def _major_estimates(raw):
+    """Scale monetary estimates only. Counts, growth and revisions keep their units."""
+    def amounts(row, keys):
+        unit = row.get("currency")
+        if unit not in C.MINOR_UNITS:
+            return row
+        major, scale = C.MINOR_UNITS[unit]
+        return dict(row, currency=major, **{k: C.num(row[k]) * scale for k in keys if C.num(row.get(k)) is not None})
+
+    fields = ("mean", "low", "high", "year_ago_eps", "year_ago_revenue")
+    return dict(raw, **{k: [amounts(r, keys) for r in raw.get(k) or []]
+                        for k, keys in (("eps", fields), ("rev", fields), ("inc", ("total_revenue", "operating_revenue")),
+                                        ("hist", ("eps_estimated", "eps_actual")))})
+
+
+def _history_estimate(row):
+    # Yahoo's historical EPS pair is one observation. Reject explicit conflicts even there.
+    for field in ("basis", "currency", "end_date"):
+        actual = row.get("actual_" + field) or row.get(field)
+        estimate = row.get("estimate_" + field)
+        if estimate and (not actual or estimate != actual):
+            C.note_blank(f"EPS surprise left blank: {field} mismatch for {row.get('date')}")
+            return None
+    return C._f(row.get("eps_estimated"))
 
 
 def _f(v):
@@ -526,8 +586,8 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
     picks an earlier report; empty or unknown means the latest."""
     today = today or C._today()
     t_iso = today.isoformat()
-    raw = C._est_raw(sym)
-    reported = sorted(({"date": str(r.get("date"))[:10], "est": C._f(r.get("eps_estimated")), "actual": C._f(r.get("eps_actual"))}
+    raw = _major_estimates(C._est_raw(sym))
+    reported = sorted(({"date": str(r.get("date"))[:10], "est": _history_estimate(r), "actual": C._f(r.get("eps_actual"))}
                        for r in raw["hist"] if C._f(r.get("eps_actual")) is not None and str(r.get("date") or "")[:10] <= t_iso),
                       key=lambda r: r["date"], reverse=True)
     eps, rev = ({str(r.get("period")): r for r in raw[k]} for k in ("eps", "rev"))
@@ -536,7 +596,6 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
     last_d = reported[0]["date"] if reported else None
     # results due (today or in the last week) but not yet in Yahoo's history
     pending = bool(cal_d) and cal_d <= t_iso and (last_d is None or cal_d > last_d) and (today - dt.date.fromisoformat(cal_d)).days <= 7
-    store = C._consensus_store(sym)
     want = str(report or "")[:10] or None
     missing = {"cal": "earnings calendar", "hist": "EPS history", "eps": "EPS estimates", "rev": "revenue estimates", "inc": "quarterly revenue"}
     gone = [missing[k] for k in raw.get("_failed", []) if k in missing]
@@ -545,6 +604,26 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
     if want and want not in {r["date"] for r in reported} and not (pending and want == cal_d):
         note, want = " ".join(x for x in (note, f"No report on {want} in Yahoo's data for {sym}: showing the latest.") if x), None
     is_latest = want is None or want == (cal_d if pending else last_d)
+    d = cal_d if pending and is_latest else want or last_d
+    if not d:
+        raise C.CompositeError(f"Yahoo Finance has no reported earnings for '{sym}' yet.")
+    info = C._report_info(sym, d)
+    ccy = _named_ccy(raw["eps"])
+    history_row = next((r for r in raw["hist"] if str(r.get("date"))[:10] == d), {})
+    basis = _basis_key(history_row.get("basis") or _yahoo_history_basis(raw["eps"]))
+    period = _iso_date(history_row.get("end_date")) or info.get("period")
+    store = C._consensus_store(sym, d, currency=ccy, basis=basis, period=period)
+
+    def save_consensus(report_date, key, earnings, revenue):
+        er, rr = eps.get(key) or {}, rev.get(key) or {}
+        end = _iso_date(er.get("end_date"))
+        if not end or end > report_date or (rr.get("end_date") and _iso_date(rr["end_date"]) != end):
+            return
+        fields = ("est", "low", "high", "n")
+        C._consensus_store(sym, report_date, dict(eps=[earnings[k] for k in fields], rev=[revenue[k] for k in fields],
+                           currency=er.get("currency"), rev_currency=rr.get("currency"), basis=_basis_key(er.get("methodology")),
+                           seen=t_iso, end_date=end))
+
     from_q0 = False
     if pending and is_latest:
         d = cal_d
@@ -553,7 +632,7 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
             e_c = C._cons(eps.get("0q")) if eps.get("0q") else {"est": C._f(cal.get("earnings_average")), "low": C._f(cal.get("earnings_low")), "high": C._f(cal.get("earnings_high")), "n": None}
             r_c = C._cons(rev.get("0q")) if rev.get("0q") else {"est": C._f(cal.get("revenue_average")), "low": C._f(cal.get("revenue_low")), "high": C._f(cal.get("revenue_high")), "n": None}
             nq_key = "+1q"
-            C._consensus_store(sym, d, {"eps": [e_c[k] for k in ("est", "low", "high", "n")], "rev": [r_c[k] for k in ("est", "low", "high", "n")]})
+            save_consensus(d, "0q", e_c, r_c)
         else:                                     # Yahoo has moved on: the consensus going in is the one saved before the roll
             e_c, r_c = C._saved_cons(store.get(d))
             nq_key = "0q"
@@ -581,15 +660,24 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
     # an announced report ahead: save its consensus as it stands, unless Yahoo's quarter ends after that report (Yahoo
     # skipped the quarter being reported: TTWO +1q ends 2027-03-31, the report of 2027-02-09 is for December)
     if nxt_date and (not nq_end or nq_end <= nxt_date):
-        C._consensus_store(sym, nxt_date, {"eps": [next_q["eps"][k] for k in ("est", "low", "high", "n")], "rev": [next_q["rev"][k] for k in ("est", "low", "high", "n")]})
-    info = C._report_info(sym, d)
+        save_consensus(nxt_date, nq_key, next_q["eps"], next_q["rev"])
     # reported revenue: Yahoo's quarterly statement for the quarter Nasdaq names, else a quarter ending up to 80 days before
     lo = (dt.date.fromisoformat(d) - dt.timedelta(days=80)).isoformat()
     quarters = sorted(((str(r.get("period_ending") or "")[:10], C._f(r.get("total_revenue") if r.get("total_revenue") is not None else r.get("operating_revenue"))) for r in raw["inc"]), reverse=True)
-    r_act = next((v for p, v in quarters if v is not None and (p[:7] == info["period"] if info.get("period") else lo <= p <= d)), None)
-    ccy = next((r.get("currency") for r in raw["eps"] if r.get("currency")), None) or ""
+    end, r_act = next(((p, v) for p, v in quarters if v is not None and (p[:7] == info["period"] if info.get("period") else lo <= p <= d)), (None, None))
+    if end:
+        actual_ccy = next((r.get("currency") for r in raw["inc"] if str(r.get("period_ending"))[:10] == end), None)
+        if store.get(d) and store[d]["end_date"] != end:
+            C.note_blank("Revenue surprise left blank: estimate and statement fiscal quarters differ")
+            r_c = C._cons(None)
+        if not actual_ccy or actual_ccy != ccy:
+            C.note_blank("Reported revenue left blank: statement currency or fiscal quarter is unverified or mismatched")
+            r_act = None
+    if _named_ccy(raw["rev"]) != ccy:
+        C.note_blank("Revenue estimates left blank: currency differs from EPS")
+        r_c = next_q["rev"] = C._cons(None)
     rev_from = None if r_act is None else "statement"
-    if r_act is None and not pending and d == last_d and (today - dt.date.fromisoformat(d)).days <= 45:
+    if not end and r_act is None and not pending and d == last_d and (today - dt.date.fromisoformat(d)).days <= 45:
         r_act = C._summary_revenue(C._yahoo_quarter_chart(sym), e_act, quarters, ccy)   # the statement lags the release
         rev_from = "summary" if r_act is not None else None
     release = C._earnings_release(sym, d)
@@ -1127,6 +1215,15 @@ def consensus(symbol="AAPL", source="yahoo", basis=None, **_):
         parts_by = [[None] for _ in rows]
     # amounts in the currency Yahoo names: EPS from its EPS estimates, revenue from its revenue estimates. When the two
     # differ (or one names none), the side not in the answer's currency is left blank with a note, never shown unlabelled
+    for key, cols in (("eps", ("eps", "eps_low", "eps_high")), ("rev", ("rev", "rev_low", "rev_high"))):
+        unit = _named_ccy(raw[key])
+        if unit in C.MINOR_UNITS:
+            scale = C.MINOR_UNITS[unit][1]
+            for row in rows:
+                for col in cols:
+                    if row.get(col) is not None:
+                        row[col] *= scale
+    raw = _major_estimates(raw)
     e_ccy, r_ccy = _named_ccy(raw["eps"]), _named_ccy(raw["rev"])
     ccy = e_ccy or r_ccy
     extra = {"controls": {"basis": pick}} if pick else {}

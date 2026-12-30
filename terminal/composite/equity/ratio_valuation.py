@@ -644,6 +644,10 @@ def forward(sym, est, worth, currency, hidden=()):
     import valuation
     now, est_rows, notes = worth["days"][0], est["rows"], []
     major, unit = C.MINOR_UNITS.get(worth["price_currency"]) or (worth["price_currency"], 1.0)
+    if est["eps_currency"] in C.MINOR_UNITS:
+        eps_major, scale = C.MINOR_UNITS[est["eps_currency"]]
+        est = dict(est, eps_currency=eps_major)
+        est_rows = [dict(r, eps=r["eps"] * scale if r["eps"] is not None else None) for r in est_rows]
     price = None
     if now["close"] is None or not est["eps_currency"]:
         pass
