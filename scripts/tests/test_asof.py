@@ -3,6 +3,7 @@
 non-US for a symbol route) somewhere in scripts/tests; an undated one answers its declared reason, never the generic one."""
 
 import re
+from unittest.mock import patch
 
 from _common import ROOT, check, done
 
@@ -46,5 +47,16 @@ check(K.derive_as_of({"data": [{"x": [far], "y": [1]}]}) is None, "a chart dated
 check(any("in the future" in v for v in K.violations({"sources": src1, "as_of": far})), "a future as_of is a violation")
 tomorrow = (dt.date.today() + dt.timedelta(days=1)).isoformat()
 check(K.violations({"sources": src1, "as_of": tomorrow}) == [], "tomorrow is allowed (a market a day ahead)")
+# ... but the footer shows the reader's own calendar: a session date a day ahead is today's data, never tomorrow's
+today = dt.date.today().isoformat()
+for how, out in (("its own as_of", {"as_of": tomorrow}), ("a row's date", {"results": [{"date": tomorrow}]}), ("a chart's last point", {"data": [{"x": ["2026-01-05", tomorrow], "y": [1, 2]}]})):
+    got = K.finish({"sources": src1, **out}, "board")
+    check(got["as_of"] == today, f"a date a day ahead, from {how}, is shown as today: {got['as_of']}")
+stamp = tomorrow + "T00:30:00+14:00"
+check(K.finish({"sources": src1, "as_of": stamp}, "board")["as_of"] == stamp, "an instant with its zone is kept: the page shows it in UTC")
+check(K.finish({"sources": src1, "as_of": tomorrow + "T08:52:00"}, "board")["as_of"] == today, "a time without a zone cannot reach past today")
+with patch.object(K, "strict", lambda: False):
+    got = K.finish({"sources": src1, "as_of": far}, "board")
+check("as_of" not in got and got["as_of_na"] == K.FUTURE_DATE and K.violations(got) == [], f"a maturity never dates an answer, also outside the tests: {got}")
 
 done("test_asof")

@@ -212,7 +212,7 @@ try:
     check(all(tr["line"]["shape"] == "hv" for tr in ch["data"][:3]), "chart: step lines")
 
     multi = pp.chart(currency="USD,EUR,XXX", today=TODAY)
-    check([tr["name"] for tr in multi["data"]] == ["USD (policy 3.625%)", "EUR (policy 2.000%)"], "overlay: one trace per known currency")
+    check([tr["name"] for tr in multi["data"]] == ["USD (policy 3.625%)", "EUR (policy 2.00%)"], "overlay: one trace per known currency")
     check("EFFR, ESTR" in multi["sources"][0]["detail"], "overlay: indices named in the source")
 
     # ---- meeting-day (orig_start == today) keeps step/priced/cum_bp in both table and chart when fixing is prior day

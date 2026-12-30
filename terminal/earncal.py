@@ -116,11 +116,22 @@ def amount(text):
         return None
 
 
+NM = 10         # a surprise above this many times the consensus (1,000%) is not a percentage anyone can use
+NM_WHY = "n.m. (not meaningful): the estimate is zero, or so close to it that the difference is more than ten times the estimate."
+
+
 def surprise(actual, est):
-    """(actual - consensus) / |consensus|, a fraction; None without both figures or with a zero consensus."""
-    if actual is None or est is None or est == 0:
+    """(actual - consensus) / |consensus|, a fraction; None without both figures, with a zero consensus or one so close to
+    zero that the difference is over NM times it (7.95 against 0.006 would be "132,400%")."""
+    if actual is None or est is None or est == 0 or abs(actual - est) > NM * abs(est):
         return None
     return round((actual - est) / abs(est), 6)
+
+
+def _not_meaningful(row):
+    """The row, with "n.m." and the reason in a surprise cell that has both figures but no usable percentage."""
+    bad = [f"{k}_surprise" for k in ("eps", "revenue") if row[f"{k}_surprise"] is None and row[f"{k}_actual"] is not None and row[f"{k}_consensus"] is not None]
+    return {**row, "_text": dict.fromkeys(bad, "n.m."), "_why": dict.fromkeys(bad, NM_WHY)} if bad else row
 
 
 def _day_of(text):
@@ -522,7 +533,7 @@ def calendar(country=None, window=None, day=None, start_date=None, end_date=None
         notes.append(NOTE_EARLY.format(n=f"{len(early)} report" + ("s" if len(early) > 1 else ""),
                                        names=", ".join(early[:3]) + (", ..." if len(early) > 3 else "")))
     out_ = [r["report_date"] for r in reported if r["report_date"] <= (cut_us if r["country"] == DEFAULT_COUNTRY else cut_world)]
-    answer = {"results": rows, "sources": sources,
+    answer = {"results": [_not_meaningful(r) for r in rows], "sources": sources,
               "as_of": max(out_) if out_ else now.strftime("%Y-%m-%dT%H:%M"),
               # the Days chip lit is the one this answer used ("day" / "range": none of the chips)
               "controls": {"window": shown, "day": start.isoformat() if shown == "day" else ""}}

@@ -12,11 +12,11 @@ test_ai_eval 171 171 171
 test_ai_security 248 248 248
 test_ai_tools 225 199 199
 test_ai_workspaces_data 43 43 43
-test_asof 30 30 30
+test_asof 37 37 37
 test_asof_equity 57 57 57
 test_asof_markets 71 71 71
 test_asof_other 20 20 20
-test_asof_rates 47 47 47
+test_asof_rates 53 53 53
 test_backend_wrapper 223 221 221
 test_banks 78 78 78
 test_bdc_soi 49 49 49
@@ -51,12 +51,12 @@ test_chat_service 274 271 271
 test_chat_sync 170 170 170
 test_chinabond_mas 454 454 454
 test_cnbc 142 142 142
-test_columns 1011 1011 1011
+test_columns 1014 1014 1014
 test_comparison 50 50 50
 test_comps_stats 31 31 31
 test_congress_store 30 30 30
-test_congress_views 152 152 152
-test_contract 1441 1441 1441
+test_congress_views 153 153 153
+test_contract 1453 1453 1453
 test_cot_engine 131 131 131
 test_cot_semiweekly 86 86 86
 test_country_monitor 75 75 75
@@ -75,7 +75,7 @@ test_deals_activism 29 29 29
 test_degraded 31 31 31
 test_demo 129 129 129 browser static desktop mobile
 test_earnings 183 183 183
-test_earnings_calendar 91 91 91
+test_earnings_calendar 93 93 93
 test_ecb_series 24 24 24
 test_econcal 53 53 53
 test_energy_desk 83 83 83
@@ -88,7 +88,7 @@ test_expr 107 107 107
 test_filed_lines 149 149 149
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1635 1635 1635 browser page migration
+test_frontend 1762 1762 1762 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15
@@ -113,7 +113,7 @@ test_launcher_server 194 191 191
 test_legend_change 9 9 9 browser browser
 test_links 32 32 32
 test_logs 14 12 12
-test_low 38 38 38
+test_low 39 39 39
 test_manual_refresh 21 21 21
 test_market_scatter 50 50 50
 test_mcp_cli 146 146 146
@@ -141,7 +141,7 @@ test_patch_registry 31 31 31
 test_peer_ratios 19 19 19
 test_peer_selection 123 123 123
 test_plumbing 59 59 59
-test_policy_overlay 58 58 58
+test_policy_overlay 71 71 71
 test_policy_path 95 95 95
 test_policy_path_calendar 270 270 270
 test_rates 100 100 100
@@ -157,11 +157,12 @@ test_sec_events 137 137 137
 test_sec_growth 16 16 16
 test_sec_quarters 20 20 20
 test_segments 87 87 87
+test_series_search 5 5 5
 test_shipping 25 25 25
 test_short_volume 55 55 55
 test_shorts 43 43 43
-test_snapshot 14 14 14
-test_sources 595 595 595
+test_snapshot 19 19 19
+test_sources 596 596 596
 test_spending_views 115 115 115
 test_state 45 45 45
 test_statement_filings 26 26 26
@@ -176,7 +177,7 @@ test_treasury 31 31 31
 test_treasury_supply 91 91 91
 test_trust 53 53 53
 test_uid_moves 208 208 208 core layout legacy
-test_units 60 60 60
+test_units 236 236 236
 test_updater 194 190 190
 test_usda_ers 36 36 36
 test_valuation 115 115 115

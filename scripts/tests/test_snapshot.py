@@ -31,6 +31,10 @@ cross = run("EUR", "USD")
 check("120.00 USD (target in USD, price in EUR: no upside computed)" in cross and "+20%" not in cross, "currencies differ: no upside")
 none = run("JPY", "")
 check("| Price target (mean, low – high) | 120.00 (target currency not stated: no upside computed) (90.00 – 150.00) |" in none, "currency not stated: no upside (never inferred)")
+for code, words in (("strong_buy", "Strong buy"), ("hold", "Hold"), ("none", "No rating"), ("odd_code", "odd code"), (None, "–")):
+    run("USD", "USD")
+    DATA["equity/estimates/consensus"]["recommendation"] = code
+    check(f"consensus **{words}**" in c.snapshot(symbol="TST")["content"], f"recommendation {code} reads {words}")
 # Stage 3 T1-4: a bank's EV, EBITDA multiples, gross margin and debt/equity carry no meaning: blank with a note
 bank = run("USD", "USD", industry="Banks - Diversified")
 check(all(f"| {k} | n/m for banks |" in bank for k in ("Gross margin", "Enterprise value", "EV / EBITDA", "EV / Sales", "Debt / equity")), "bank: meaningless rows say n/m")
