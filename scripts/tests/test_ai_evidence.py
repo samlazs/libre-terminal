@@ -29,4 +29,53 @@ for scope, value, verdict in [
 
 check(claim("INTC FY2024 revenue $53.1 million")["why"] == ["scale"], "millions vs billions")
 check(claim("MSFT FY2024 margin 24.97%", tools.calc("61.2 / 245.1 * 100"))["state"] == "Unclear", "typed input")
+
+
+# Failure controls outside the named traps. A positive requires the entire claim.
+BAD = [
+    "INTC FY2024 revenue $53.1B per share", "INTC FY2024 revenue $53.100B",
+    "INTC FY2024 revenue $53.1B in Canada", "INTC FY2024 revenue ($53.1B)",
+    "INTC FY2024 revenue $-53.1B", "INTC FY2024 revenue -$-53.1B",
+    "INTC FY2024 revenue $53.1B%", "INTC FY2024 revenue $53.1B EUR",
+    "INTC FY2024 revenue $53.1B adjusted", "INTC FY2024 revenue $53.1B/sh",
+    "INTC FY2024 revenue $53.1B excluding tax", "INTC FY2024 revenue $53.1B projected",
+    "INTC FY2024 net loss attributable to AMD $18.756B", "INTC FY2024 net loss attributable to Intel +$18.756B",
+    "INTC FY2024 net income including noncontrolling interests $19.233B",
+    "INTC FY2024 net loss attributable to Intel $19.233B", "INTC FY2024 net loss $18.756B",
+    "INTC FY2024 revenue $53.1B to $60B", "INTC FY2024 revenue $53.1B (estimate)",
+    "INTC FY2024 revenue $53.1B instead of $53.101B",
+]
+for text in BAD:
+    r = verify.verify_numbers(text, [DATA])
+    check(r["checked"] and not r["verified"], text)
+for key in ("basic_eps", "diluted_eps", "eps"):
+    data = dict(DATA, results=[dict(ROW, **{key: 1.639})])
+    for basis in ("basic", "diluted"):
+        x = claim(f"INTC FY2024 {basis} EPS $1.64", data)
+        check(x["state"] == ("Unclear" if key == "eps" else "Matched to source" if key.startswith(basis) else "Conflict"),
+              f"{key} {basis} {x}")
+for data in [dict(DATA, results=[dict(ROW, basis="ytd")]), dict(DATA, results=[ROW, ROW])]:
+    check(claim("INTC FY2024 revenue $53.1B", data)["state"] not in ("Matched to source", "Calculated"), "no silent choice")
+check(claim("INTC FY2024 net loss attributable to Intel ($18.756B)")["state"] == "Matched to source", "never negate twice")
+check(claim("INTC FY2024 revenue $53.101B", dict(DATA, results=[dict(ROW, cik="123")]))["fact"]["filing_url"] is None,
+      "different CIK cannot acquire the link")
+check(claim("INTC FY2024 revenue $53.101B", dict(DATA, results=[ROW, dict(ROW, period="FY2023", revenue=42000000000)]))["fact"]["row"] == 0,
+      "period selected")
+
+from ai import datasets  # noqa: E402
+ctx = tools.TurnContext("evidence", None)
+rows = [dict(ROW, period=f"FY{year}", date=f"{year}-12-31", revenue=year*1000) for year in range(2000, 2025)]
+ds = datasets.build("t1", rows, DATA, {"tool": "company_financials", "args": {"symbol": "INTC"}})
+ctx.store.put(ds)
+preview = dict(datasets.digest(ds), tool_call_id="t1")
+ctx.record("t1", "company_financials", {}, preview, False, shown=False)
+ctx.note_shown("company_financials", preview, 1000, False)
+hidden = "INTC FY2011 revenue $2,011,000"
+check(not verify.verify_numbers(hidden, ctx.payloads())["verified"], "not in the sample")
+ctx.id_base = 1
+_, page, error = tools.execute("data_read", {"dataset": "t1", "match": {"period": "FY2011"}, "columns": ["revenue"]}, ctx)
+check(not error, str(page))
+found = verify.verify_numbers(hidden, ctx.payloads())["figures"][0]
+check(found["state"] == "Matched to source" and found["fact"]["id"] == "t1:11:revenue" and found["fact"]["filing_url"] == INTEL,
+      f"narrow read keeps source row {found}")
 done("ai evidence")

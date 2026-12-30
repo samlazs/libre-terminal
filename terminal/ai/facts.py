@@ -115,19 +115,33 @@ _DIFFS = {("operating_cash_flow", "capex"): "free_cash_flow", ("yield_10y", "yie
 def formula(expression, inputs):
     import expr
     node = expr._parse(expression).body
+    # Compare expression structure after replacing variable names with source fields.
+    for name in ast.walk(node):
+        if isinstance(name, ast.Name):
+            name.id = inputs[name.id]["field"]
+    first = next(iter(inputs.values()))
+    fields = ast.dump(node)
+    for pattern, label, unit, scale in (
+            ("market_cap + total_debt - cash", "enterprise_value", first["unit"], first["scale"]),
+            ("annual_revenue + ytd_revenue - prior_ytd", "ltm_revenue", first["unit"], first["scale"]),
+            ("crude / seasonal - 1", "deviation", "%", 100),
+            ("-cumulative / 25", "cuts", "cuts", 1)):
+        if fields == ast.dump(ast.parse(pattern, mode="eval").body):
+            if label == "cuts" and first["unit"] != "bp":
+                return None
+            return label, unit, scale
     percent = isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult) and isinstance(node.right, ast.Constant) and node.right.value == 100
     if percent:
         node = node.left
     if not isinstance(node, ast.BinOp) or not all(isinstance(n, ast.Name) for n in (node.left, node.right)):
         return None
-    a, b = (inputs[n.id] for n in (node.left, node.right))
-    pair = a["field"], b["field"]
+    pair = node.left.id, node.right.id
     if isinstance(node.op, ast.Div) and pair in _RATIOS:
         return _RATIOS[pair], "%", 1 if percent else 100
     if isinstance(node.op, ast.Sub) and pair in _DIFFS:
         if percent:
-            return (_DIFFS[pair], "bp", 1) if a["unit"] == "%" else None
-        return _DIFFS[pair], a["unit"], a["scale"]
+            return (_DIFFS[pair], "bp", 1) if first["unit"] == "%" and first["scale"] == 1 else None
+        return _DIFFS[pair], first["unit"], first["scale"]
     return None
 
 
@@ -148,10 +162,12 @@ def _calculation(cell, spec, key, lookup):
     if not inputs:
         return
     first = next(iter(inputs.values()))
-    for dim in ("period", "entity", "unit", "scale"):
+    for dim in ("period", "entity", "unit", "scale", "basis", "scope"):
         if len({f[dim] for f in inputs.values()}) != 1:
             cell["issue"] = dim
             return
+    if not first["entity"] or not first["period"]:
+        return
     result = formula(expression, inputs)
     if not result:
         return
@@ -197,7 +213,7 @@ class Ledger:
                 src = store.get(origin)
                 if not src or pos >= len(src.rows):
                     continue
-                row, data = src.rows[pos], src.meta
+                row, data = src.rows[pos], (answer if src is ds and "units" in answer else src.meta)
                 args = src.origin.get("args") or {}
                 if isinstance(args.get("params"), dict):
                     args = {**args["params"], **args}

@@ -136,7 +136,7 @@ _NUM_RE = re.compile(
     r"(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?P<dec>\.\d+)?(?![\d,]\d)"
     r"(?P<unit>%|[ \t]?(?i:percent|pct|bps?|billion|bln|bn|million|mln|mn|mm|thousand|trillion|tn|[x×bmkt])(?!\w))?"
     r"(?P<suffix>[ \t]+(?:GBp|GBP|EUR|USD|JPY|INR|IDR|BRL|shares|points|barrels|vessels|cuts|banks)\b)?")
-_LABELS = re.compile(r"(?i)\b(?:\d+(?:st|nd|rd|th|[ymds])|(?:Form|H\.R\.)\s*\d+|(?:public law|pub\. l\.)\s*\d+-\d+"
+_LABELS = re.compile(r"(?i)\b(?:(?<!\.)\d+(?:st|nd|rd|th|[yds])|(?:Form|H\.R\.)\s*\d+|(?:public law|pub\. l\.)\s*\d+-\d+"
                      r"|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\s+\d{4}|2s10s|13F(-HR)?)\b")
 _NEG = re.compile(r"\b(loss|decline|fell|down|decreased|dropped|negative|cut|cuts)\b", re.I)
 _POS = re.compile(r"\b(profit|positive|gain|rose|up|earned)\b", re.I)
@@ -186,7 +186,8 @@ def _claims(text, figures):
             parens = before.endswith("(") and after.startswith(")")
             if parens:
                 before, after = before[:-1].rstrip(), after[1:].strip()
-            neg, pos = bool(_NEG.search(before)), bool(_POS.search(before))
+            neg, pos = item["unit"] != "cuts" and bool(_NEG.search(before)), bool(_POS.search(before))
+            item["per_share"] = after == "per share"
             item["negative"] = parens or neg or item["sign"] in ("-", "−")
             if (item["negative"] and (pos or item["sign"] == "+")) or i - first > 1:
                 item["invalid"] = True
@@ -247,6 +248,8 @@ def _identity(item, f):
         label = label.replace("earnings per share", "eps")
     if body in ("net loss", "loss"):
         body = "net income"
+    if item["per_share"] and not (f["unit"].endswith("/share") or label == "price"):
+        return "unit"
     if body != label:
         return "metric"
     if f["stale"] and period in ("today", "current"):
