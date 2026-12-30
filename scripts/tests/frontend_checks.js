@@ -268,6 +268,8 @@ window.__fcPromise = (async function (T) {
   ok(by.change.decimalPlaces === 2 && by.change.byPrice === "price" && by.funding_to_date.scaleUnit === "B" && !by.fund, "a change is written like its price, funding to date is an amount, a column of N/A is left out");
   var report = T.buildColumns([{ label: "Net income", "2026-09-30": 26.88e9 }, { label: "Return", "2026-09-30": 2.59 }, { label: "Margin", "2026-09-30": 1.77 }], null)[1].def;
   ok(T.fmtNum(26.88e9, report) === "26.88B" && T.fmtNum(2.59, report) === "2.59", "amounts and ratios in one report column: 26.88B above 2.59");
+  var twin = { yaxis: {}, yaxis2: { overlaying: "y", showgrid: false }, yaxis3: { overlaying: "y", tickmode: "sync" } }; T.ownTicks(twin);
+  ok(twin.yaxis2.tickmode === "auto" && twin.yaxis2.nticks === 5 && !twin.yaxis.tickmode && twin.yaxis3.tickmode === "sync", "a second scale has round figures of its own");
   ok(periods.length === 2 && periods.every(function (c) { return c.def.scaleUnit === "B"; }), "the periods of one statement share one unit");
   ok(T.prettyField("percent_change") === "Change %" && T.prettyField("ma_200") === "200-day MA" && T.prettyField("year_10") === "10Y", "readable headers");
   var rows = []; for (var i = 0; i < 12; i++) rows.push({ date: "2026-01-" + (10 + i), symbol: "X", a: i, b: i * 2, c: i, d: i, e: i, f: i, g: i, h: i, k: i, l: i, url: "https://x.com/" + i });

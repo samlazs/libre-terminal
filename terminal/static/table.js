@@ -1476,8 +1476,17 @@
   }
   T.followBox = function (node) { drawnAt.set(node, sizeOf(node)); boxes.observe(node); };
 
+  /** A second scale over the first gets round figures of its own (0, 1, 2), not those that happen to meet the lines of the first (0.771, 1.542). */
+  function ownTicks(layout) {
+    Object.keys(layout || {}).forEach(function (k) {
+      var ax = layout[k];
+      if (/^yaxis\d+$/.test(k) && ax && ax.overlaying && !ax.showgrid && !ax.tickmode && !ax.tickvals && ax.dtick == null) { ax.tickmode = "auto"; if (!ax.nticks) ax.nticks = 5; }
+    });
+  }
+  T.ownTicks = ownTicks;
   T.plot = function (node, data, layout) {
     if (!window.Plotly) { node.textContent = "Chart library failed to load."; return; }
+    ownTicks(layout);
     T.followBox(node);
     spareTicks(layout, node);
     return window.Plotly.react(node, data, layout, { displaylogo: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] });

@@ -102,7 +102,7 @@ test_filed_lines 149 149 149
 test_filing_pages 42 42 42
 test_financials_ltm 59 59 59
 test_fred 36 36 36
-test_frontend 1825 1825 1825 browser page migration
+test_frontend 1826 1826 1826 browser page migration
 test_fundamental_chart 71 71 71
 test_funds 53 53 53
 test_futures 15 15 15
