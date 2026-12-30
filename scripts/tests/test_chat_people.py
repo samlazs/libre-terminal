@@ -110,10 +110,13 @@ def test_unicode_twins():
     for a, b in (("Alice", "A\u2223ice"), ("Alice", "A\u2758ice"), ("Max", "Ma\u00d7"), ("Eve", "E\u2228e"), ("Umar", "\u222amar"), ("Oslo", "\u25cbslo"),
                  ("Alice", "A\u2223ice \u25cb"), ("Alice", "A\u2758ice\u00d7"), ("Max", "Ma\u00d7 \u2223"),
                  ("Alice", "A\u2502ice"), ("Alice", "A\u23d0ice"), ("Max", "Ma\u2716"), ("Bob", "B\u25efb"), ("Bob", "B\u2218b"), ("Bob", "B\U0001f534b"), ("Samuel", "Sa\u2605uel"),
+                 ("Alice", "A\u0964ice"), ("Alice", "Al\u00a1ce"), ("Bob", "B\uff61b"), ("Pete", "Pe\u2021e"), ("Alice", "Ali\u2768e"), ("Ivan", "\u0964van"), ("Olivia", "\u3002livia"),
+                 ("Bob", "B()b"), ("Pete", "Pe+e"), ("Alice", "Alice!"), ("Alice", "A|ice |"),
                  ("O'Brien", "O\u02bcBrien"), ("O'Brien", "O\u02b9Brien"), ("Nosa", "\u039do\u017fa"), ("Anna", "Anna \u25cb"), ("Anna", "\u00d7 Anna \u00d7")):
         check(people.alike(a, b) and people.alike(b, a), f"{a!r} reads like {b!r}: signs that draw letters, and signs beside a name")
     for a, b in (("Alice", "Bob \u00d7"), ("\u00d7", "\u25cb"), ("\u30b5\u30fc", "\u30b5"), ("\u4f50\u3005\u6728", "\u4f50\u6728"), ("Tom", "T\u2605"), ("Tomi", "Tom\u2605"),
-                 ("Anna", "An\u2013a"), ("\u2605", "\u2606")):
+                 ("Anna", "An\u2013a"), ("\u2605", "\u2606"), ("*****", "Alice \u2713"), ("*", "A \u25cb"), ("JP Morgan", "J.D. Morgan"), ("Oscar", "O'car"),
+                 ("\ufdfa" * 63 + "\u25cb", "\ufdfa" * 62 + "\u00d7a")):
         check(not people.alike(a, b), f"{a!r} does not read like {b!r}")
     for a, b in (("Bob", "B\u0585b"), ("Paypal", "\u0420\u0430ypa\u04cf"), ("ΑΝΝΑ", "αννα"), ("Anna", "ΑΝΝΑ"), ("\u2764\ufe0f", "\u2764")):
         check(people.alike(a, b) and people.alike(b, a), f"{a!r} reads like {b!r}")

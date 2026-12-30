@@ -49,7 +49,7 @@ class BackfillMixin:
     saw in it (got: {id: bytes} of what counts, oldest, at_oldest: got of that second, forged, cut, newer, older), fetched, paging (older pages are due),
     stalled (a page got no answer: nothing more until the next connection), partial (something was given up, now or earlier),
     lost (now), hold (a message could not be stored), second ({id: bytes} known of the second being asked for), answers
-    ((messages, bytes) of each answer so far), largest (bytes of a message), one_second (the first answer held nothing but one second), asked_again (the last second asked for
+    ((messages, bytes) of each answer so far), before (the relay showed a message from before the start), one_second (the first answer held nothing but one second), asked_again (the last second asked for
     with the higher limit), unproven (how many messages were known when its proof failed). A page has parent (the subscription it
     belongs to), until and step (see above; "" for an ordinary page)."""
 
@@ -64,7 +64,7 @@ class BackfillMixin:
         filt = filt or {}
         return {"eose": False, "closed": "", "max_seen": 0, "since": filt.get("since"), "filter": filt, "frames": 0, "got": {}, "oldest": None,
                 "at_oldest": {}, "forged": False, "cut": False, "newer": False, "older": False, "fetched": 0, "paging": False,
-                "stalled": False, "partial": False, "lost": False, "hold": False, "second": {}, "answers": set(), "largest": 0, "one_second": False,
+                "stalled": False, "partial": False, "lost": False, "hold": False, "second": {}, "answers": set(), "before": False, "one_second": False,
                 "asked_again": None, "unproven": 0, **more}
 
     def _reset_subs(self, relay_url: str, sub_ids: list, filters: dict, gaps: set) -> None:
@@ -184,7 +184,7 @@ class BackfillMixin:
         oldest, since, until, step, ids = st["oldest"], main["since"], st.get("until"), st.get("step", ""), st["at_oldest"]
         main["fetched"] += st["frames"]
         main["answers"].add((len(st["got"]), sum(st["got"].values())))
-        main["largest"] = max(main["largest"], *st["got"].values(), 0)
+        main["before"] = main["before"] or st["older"]
         if until is None:
             main["one_second"] = len(ids) == st["frames"]
         if oldest is None:
@@ -195,7 +195,7 @@ class BackfillMixin:
             elif st["newer"]:
                 main["lost"] = main["partial"] = True       # it does not do what a page asks
             elif step == "behind":
-                if st["older"] or not self._looks_whole(main):
+                if main["before"] or not self._looks_whole(main):
                     main["lost"] = main["partial"] = True
             elif step:
                 return self._give_up_second(st, main), ""   # it gave messages of this second before
@@ -218,7 +218,7 @@ class BackfillMixin:
             return None                                     # whole, and the one before it lies before the start
         n = len(main["second"])
         if step == "proof":
-            main["unproven"] = n
+            main["unproven"] = len(known)                   # asked with room for one more than these; new ones need another
         if step and (new or main["asked_again"] != until):
             main["asked_again"] = until
             return until, "again"
@@ -229,7 +229,7 @@ class BackfillMixin:
         """The relay has nothing before the second it was asked for, so nothing can prove that all of it is here. It is taken as
         whole when this relay gave a longer answer, in which one message more would have had its place, or when the second is
         all there is and too small for the page of any relay."""
-        n, room = len(main["second"]), sum(main["second"].values()) + main["largest"]
+        n, room = len(main["second"]), sum(main["second"].values()) + constants.ROOM_MAX_OUTER_BYTES
         return any(n < many and room <= max(size, SMALLEST_ANSWER_BYTES) for many, size in main["answers"]) or (
             n < SMALLEST_PAGE and main["one_second"] and room <= SMALLEST_ANSWER_BYTES)
 

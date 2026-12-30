@@ -8,7 +8,8 @@ spaces, signs, and the usual swaps (1, l, I; 0, O; 5, S; rn, m; vv, w). Letters 
 vowel signs included, so different names of one alphabet stay different.
 
 A sign may be meant as a letter or as a sign, each one for itself. One that draws a letter (the multiplication sign, an x) is that
-letter or nothing. Any other one between two letters, with no space, is any letter, two (an m is read as r and n), or nothing.
+letter or nothing. Any other one between two letters, with no space, is any letter, two (an m is read as r and n), or nothing;
+but for what usually stands inside a name (dashes, dots, apostrophes and the like), which is nothing.
 """
 
 import functools
@@ -19,7 +20,9 @@ from . import blocklist
 
 DATA = Path(__file__).with_name("confusables.txt")
 _SAME = str.maketrans({"1": "l", "i": "l", "|": "l", "!": "l", "0": "o", "5": "s", "$": "s"})
-_ANY, _MAYBE = "*", "\n"          # marks in a reading: neither is ever a letter of one
+_ANY, _MAYBE = "\0", "\n"         # marks in a reading: neither is ever a part of a name
+_IN_NAMES = frozenset("._,:;&@'\"\u2018\u2019\u201b\u02bc\u00b7\u30fb\u2027\u2022\u05f3\u05f4\u060c\u0640")
+_LONGEST = 8                    # letters one character may stand for (some ligatures spell out a sentence)
 
 
 def _points(words: list[str]):
@@ -58,7 +61,7 @@ def _letters(ch: str) -> str:
     letters = _tables()[1]
     text = unicodedata.normalize("NFKD", shown(ch).translate(letters))
     text = shown("".join(c for c in text if not _is_accent(c))).translate(letters).casefold().translate(letters).translate(_SAME)
-    return "".join(c for c in text if c.isalnum() or unicodedata.category(c)[0] == "M").replace("m", "rn").replace("w", "vv")
+    return "".join(c for c in text if c.isalnum() or unicodedata.category(c)[0] == "M").replace("m", "rn").replace("w", "vv")[:_LONGEST]
 
 
 def _reading(name: str) -> str:
@@ -67,10 +70,10 @@ def _reading(name: str) -> str:
     for word in words:
         inside = [i for i, ch in enumerate(word) if ch.isalnum()]
         for i, ch in enumerate(word):
-            read, sign = _letters(ch), not ch.isascii() and unicodedata.category(ch)[0] in "SP"
+            read, sign = _letters(ch), unicodedata.category(ch)[0] in "SP"
             if sign and read:
                 out += [c + _MAYBE for c in read]
-            elif sign and unicodedata.category(ch)[0] == "S" and inside and inside[0] < i < inside[-1]:
+            elif sign and ch not in _IN_NAMES and unicodedata.category(ch) != "Pd" and inside and inside[0] < i < inside[-1]:
                 out += [_ANY + _MAYBE] * 2
             else:
                 out.append(read)
@@ -88,6 +91,8 @@ def _same(a: str, b: str) -> bool:
     if _MAYBE not in a + b:
         return a == b != ""
     one, two = ([(ch, text[i + 1:i + 2] == _MAYBE) for i, ch in enumerate(text) if ch != _MAYBE] for text in (a, b))
+    if any(sum(not maybe for _, maybe in x) > len(y) for x, y in ((one, two), (two, one))):
+        return False                                    # more letters than the other can have
     # row[j]: how the letters of `one` so far and the first j of `two` can be read as one text: 0 not, 1 only as nothing, 2 yes
     row = [1]
     for ch, maybe in two:

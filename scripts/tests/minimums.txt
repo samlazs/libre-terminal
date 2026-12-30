@@ -53,7 +53,7 @@ test_chat_missed 98 98 98
 test_chat_moderation 99 99 99
 test_chat_outbox 92 92 92
 test_chat_outbox_kill 127 127 127
-test_chat_people 407 407 407
+test_chat_people 423 423 423
 test_chat_room 197 197 197
 test_chat_rooms 214 214 214
 test_chat_rotate 92 92 92

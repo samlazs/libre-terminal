@@ -256,6 +256,24 @@ def test_one_message_per_answer():
         end(relay, svc)
 
 
+def test_the_last_one_comes_with_the_proof():
+    """The proof brings one more of the second and nothing older: with one more asked for, the second is whole."""
+    relay, svc = scripted(lambda r, n, f: None if n != 1 else r.newest(f, 2), [5000] * 3)
+    try:
+        check(wait_until(lambda: history(svc) == "complete"), f"an ordinary relay: complete (got {history(svc)})")
+        check(texts(svc) == everything(3), f"all are here (got {len(texts(svc))})")
+    finally:
+        end(relay, svc)
+    keep, K.REQ_LIMIT = K.REQ_LIMIT, 20
+    relay, svc = scripted(lambda r, n, f: None, [5000] * 21)
+    try:
+        check(wait_until(lambda: history(svc) == "complete"), f"one more in a second than is asked for: complete (got {history(svc)})")
+        check(texts(svc) == everything(21) and not svc.store.gaps(relay.url, [ROOM_SUB]), f"all are here, and no gap (got {len(texts(svc))})")
+    finally:
+        K.REQ_LIMIT = keep
+        end(relay, svc)
+
+
 def ends_partial(what, script, times, n, cap=500, before=()):
     relay, svc = scripted(script, times, cap, list(before))
     try:
@@ -288,16 +306,23 @@ def test_cut_by_size_in_the_oldest_second():
                 break
             out.append(ev)
         return out
-    relay = Script(by_size).start()
-    path = been_there(relay, START)
-    relay.events[:] = [message(f"large {i} " + "x" * 1900, START + 5000) for i in range(40)] + [message(f"small {i}", START + 5100 + i) for i in range(30)]
-    relay.on = True
-    svc = visitor(relay, path)
-    try:
-        check(wait_until(lambda: history(svc) == "partial"), f"cut by size, nothing before it: not complete (got {history(svc)}, {len(texts(svc))} of 71)")
-        check(31 < len(texts(svc)) < 71, "what it gave is here")
-    finally:
-        end(relay, svc)
+    size = len(json.dumps(message("short 10", START + 5000)))
+    full = 69_000 // size                                       # so many short ones, and a long one has no room behind them
+    for what, second, newer in (("large ones", ["large " + "x" * 1900] * 40, 30), ("one large one behind many short ones", ["short"] * full + ["x" * 1900], full + 2)):
+        relay = Script(by_size).start()
+        path = been_there(relay, START)
+        relay.events[:] = [message(f"{text} {i}", START + 5000) for i, text in enumerate(second)] + [message(f"newer {i}", START + 5100 + i) for i in range(newer)]
+        if len(second) > 40:
+            last = max(relay.events[:len(second)], key=lambda e: e["id"])
+            while relay.events[len(second) - 1]["id"] < last["id"]:         # the long one comes last in its second
+                relay.events[len(second) - 1] = message("x" * 1900 + f" {time.monotonic_ns()}", START + 5000)
+        relay.on = True
+        svc = visitor(relay, path)
+        try:
+            check(wait_until(lambda: history(svc) == "partial"), f"{what}, cut by size, nothing before it: not complete (got {history(svc)}, {len(texts(svc))})")
+            check(newer + 1 < len(texts(svc)) < len(second) + newer + 1, f"{what}: what it gave is here")
+        finally:
+            end(relay, svc)
 
 
 def test_a_proof_must_hold_what_is_known():
@@ -306,6 +331,9 @@ def test_a_proof_must_hold_what_is_known():
     for what, first, n in (("only one of the five known", 0, 5), ("a sixth", 5, 6)):
         ends_partial(what, lambda r, n, f, first=first: [r.newest(f, 9)[first], old] if "since" not in f and f["limit"] > 1 else [old] if "since" not in f else r.newest(f, 5),
                      [5000] * 10, n, 5, [old])
+    # it showed an older one and then says that there is none
+    ends_partial("an older one shown and denied", lambda r, n, f: r.newest(f, 6 if n == 0 else 5) if "since" in f else [r.newest(f, 9)[0], old] if f["limit"] > 1 else [],
+                 [*[5000] * 10, 5200], 6, 5, [old])
 
 
 # ---------------------------------------------------------------------------------------------------------------
