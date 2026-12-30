@@ -95,7 +95,7 @@ def merge(sec: list[dict], extra: list[tuple[str, str, str, str, str]], listed: 
             continue
         seen.add(sym)
         companies.setdefault(cik, []).append((sym, re.sub(r"\s+", " ", re.sub(r"\s*[/\\][A-Z]*\s*$", "", firm(str(v.get("title") or "")))).strip()))
-    unsorted, unsized, groups = False, [], []
+    unsorted, unsized, groups, apart = False, [], [], []
     for cik, lines in companies.items():
         unsorted = unsorted or lines[0][0] == "SPY"                         # the first line of the SEC's unsorted part, by its size
         own_line = {x[0] for x in lines}
@@ -117,10 +117,13 @@ def merge(sec: list[dict], extra: list[tuple[str, str, str, str, str]], listed: 
             cls = listed.get(sym, ("", ""))[1] or (sym[-1] if re.search(r"-[A-C]$", sym) else "")
             same = [x for x in shares if x[1] == name and not (x[0] in more and more[x[0]][2])]
             rows.append((sym, own or (f"{name} Class {cls}" if cls and len(same) > 1 else name), b36(cik), kind, aka))
+        own = [r for r in rows if r[3] == rows[0][3]]                        # a bank's notes do not take the bank's rank
+        apart.extend([r] for r in rows if r not in own)
         if rows:
-            groups.append(rows)
+            groups.append(own)
             if unsorted and rows[0][3] == "q" and listed.get(rows[0][0], ("", ""))[0] == "share" and not any(more.get(r[0], ("",) * 5)[4] for r in rows):
                 unsized.append(rows[0][0])
+    groups += apart
     place = {r[0]: g for g, rows in enumerate(groups) for r in rows}
     order = {}
     for n, r in enumerate(extra):

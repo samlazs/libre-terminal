@@ -43,7 +43,8 @@
   var PLAIN = set(W.plain.map(stem)), FILLER = set(W.filler.map(stem)), WORD_CODES = set(W.wordCodes), MARKET_WORDS = set(W.market), TERMS = set(W.terms.map(stem)), AHEAD = set(W.ahead.map(stem)), WORDS = set(W.common.map(stem)), VAGUE = set(W.vague.map(stem));
   function split(list) { return list.split("|").map(function (w) { return words(w).join(" "); }); }
   /* Every word that is a topic of its own or names a card here: inside a longer phrase it is never read as a ticker. */
-  var SUBJECT = new Set();
+  var SUBJECT = new Set(), TOPIC = new Set();
+  W.topics.forEach(function (t) { t[1].split("|").forEach(function (w) { TOPIC.add(w); }); });
   W.topics.map(function (t) { return t[1]; }).concat(Object.keys(W.means).map(function (k) { return W.means[k]; })).forEach(function (l) { split(l).forEach(function (w) { if (w.indexOf(" ") < 0) SUBJECT.add(w); }); });
 
   // ---------- companies ----------
@@ -86,7 +87,8 @@
   /** Order between two companies that match equally well: the SEC list is by size; the hand-kept ones rank with the large ones. */
   function rank(C, i) { return C.cik[i] ? i : 300 + (i - C.us) / 10; }
   /** One company under two listings (Shell in New York and in London): the same name once the legal form is dropped. */
-  function bare(C, i) { return C.text[i].split(" ").filter(function (w) { return w && !/^(adr|inc|corp|co|plc|ltd|sa|ag|se|nv|group|holding|class|[a-c]|preferred|common|pn|on)$/.test(w); }).join(" "); }
+  function bare(C, i) { return formless(C.text[i]); }
+  function formless(name) { return name.split(" ").filter(function (w) { return w && !/^(adr|inc|corp|co|plc|ltd|sa|ag|se|nv|group|holding|class|[a-c]|preferred|common|pn|on)$/.test(w); }).join(" "); }
 
   var VENUE = { NYSE: "", NASDAQ: "", AMEX: "", NYSEARCA: "", US: "", LSE: ".L", LON: ".L", ETR: ".DE", XETRA: ".DE", EPA: ".PA", AMS: ".AS", BIT: ".MI", BME: ".MC", SWX: ".SW", TYO: ".T", HKG: ".HK", NSE: ".NS", ASX: ".AX", KRX: ".KS", TPE: ".TW", SGX: ".SI", BVMF: ".SA", JSE: ".JO" };
   var COUNTRY_CODE = { US: "", LN: ".L", GR: ".DE", GY: ".DE", FP: ".PA", NA: ".AS", IM: ".MI", SM: ".MC", SW: ".SW", JP: ".T", JT: ".T", HK: ".HK", IN: ".NS", AU: ".AX", KS: ".KS", TT: ".TW", SP: ".SI", BZ: ".SA", CN: ".TO", SS: ".ST", DC: ".CO", FH: ".HE" };
@@ -296,7 +298,7 @@
           if (at === 0 || (at > 0 && !short)) {
             good = d.n.charAt(at + start.length) === " ";
             s = (at ? 430 : 450) + (good ? 5 : 0);
-            if (one) good = false;                                                       // one word of a longer title is not its name ("supply" of "Supply & Demand")
+            if (one || (at && common)) good = false;                                                       // one word of a longer title is not its name ("supply" of "Supply & Demand")
           } else if (!short) {
             var inLabel = 0, inPath = 0, inText = 0;
             for (k = 0; k < needles.length; k++) {
@@ -347,7 +349,8 @@
         if (at === 0) {
           n++;
           if (C.text[i] === needle + " " || bare(C, i) === phrase) out.push([i, 555, ((big && !TERMS.has(phrase)) || !usual) && spelt(i)]);
-          else out.push([i, common ? 392 : 500 + (word ? 5 : 0), word && big && (!usual || toks.length > 1) && spelt(i)]);
+          else if (toks.length > 1 && word && formless(phrase) === bare(C, i)) out.push([i, 555, true]);       // "match group"
+          else out.push([i, common ? 392 : 500 + (word ? 5 : 0), word && big && !common && (!usual || toks.length > 1) && spelt(i)]);
         } else if (phrase.length > 2) { m++; out.push([i, common ? 382 : 480 + (word ? 2 : 0), false]); }
       }
     }
@@ -367,15 +370,16 @@
       if (c) out.push({ country: c, rest: rest, rawRest: raw.slice(restFrom, restTo), used: part, sure: true });
       if (!c && SUBJECT.has(part.join(" ")) && !(rest.length === 1 && rawPart === rawPart.toUpperCase() && /^[A-Z0-9]+$/.test(raw[restFrom]) && !WORD_CODES.has(raw[restFrom]) && command(rawPart, raw[restFrom]))) return;       // "PMI FA" is a command, "ism pmi" is not Picard Medical
       var known = to - from <= 2 && !/^\$/.test(rawPart) ? S.symbol(ix.companies, rawPart) : null;
+      if (known && known.i >= 0 && part.length === 1 && everyday(part[0]) && rank(ix.companies, known.i) >= LARGE && rawPart !== rawPart.toUpperCase()) known = null;       // "bank run" is not about Sunrun
       if (known && !c) {
         out.push({ sym: known.sym, i: known.i, rest: rest, rawRest: raw.slice(restFrom, restTo), used: part, exact: true, sure: !part.every(function (t) { return PLAIN.has(t); }) && !(ix.places.words.get(part[0]) > 3) });
       }
       if (part.join("").length > 2 && !FILLER.has(part[0])) {
         var hits = byName(ix, part, 6, rawPart).filter(function (h) { return h[1] >= 500 && h[1] !== 560 ? / $/.test(ix.companies.text[h[0]].slice(0, part.join(" ").length + 2)) : h[1] === 560; });
-        if (hits.length && !known) {
+        if (hits.length && !known && (hits[0][2] || !part.every(function (t) { return ordinary(ix, t); }))) {
           var C = ix.companies, top = hits[0][0], twin = hits.filter(function (h) { return h[0] !== top && bare(C, h[0]) === bare(C, top) && (!C.cik[top] || C.cik[h[0]] !== C.cik[top]) && rank(C, h[0]) < BIG; });
           if (!twin.length) twin = twins(ix, top);
-          out.push({ sym: C.sym[top], i: top, rest: rest, rawRest: raw.slice(restFrom, restTo), used: part, named: true, sure: (hits[0][1] >= 555 || rank(C, top) < BIG) && !part.every(function (t) { return PLAIN.has(t) || ix.places.words.get(t) > 0; }), twins: twin.map(function (h) { return h[0]; }) });
+          out.push({ sym: C.sym[top], i: top, rest: rest, rawRest: raw.slice(restFrom, restTo), used: part, named: true, sure: hits[0][2] && (hits[0][1] >= 555 || rank(C, top) < BIG) && !part.every(function (t) { return PLAIN.has(t) || ix.places.words.get(t) > 0; }), twins: twin.map(function (h) { return h[0]; }) });
         }
       }
     }
@@ -680,7 +684,7 @@
         other.score = 802; t.score = 801;
         other.choose = t.choose = "“" + q + "” is " + other.name.replace(/\.$/, "") + " (" + other.label + ") and the ticker of " + t.name.replace(/\.$/, "") + ". Pick one.";
       } else if (large) {
-        if (rows.some(function (r) { return r.topic && r.score < 800; })) rows.forEach(function (r) { if (r.topic || r === t) { r.score = r === t ? 608.5 : r.score; r.choose = "“" + q + "” is a topic and the ticker of " + t.name.replace(/\.$/, "") + ". Pick one."; } });
+        if (TOPIC.has(q.toLowerCase()) && rows.some(function (r) { return r.topic && r.score < 800; })) rows.forEach(function (r) { if (r.topic || r === t) { r.score = r === t ? 608.5 : r.score; r.choose = "“" + q + "” is a topic and the ticker of " + t.name.replace(/\.$/, "") + ". Pick one."; } });
       } else if (said.length) t.score = Math.min(t.score, best(said) - 0.5);
       else if (!named && ordinary(ix, stem(phrase))) {
         var good = rows.filter(function (r) { return !r.weak && !r.open.symbol; });

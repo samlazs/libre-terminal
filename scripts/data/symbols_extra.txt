@@ -1,6 +1,6 @@
 # Hand-kept part of the search list: symbol | kind | name | other names people type (comma-separated).
 # Kinds: q share, e ETF, m mutual fund, i index, x currency pair, f future, c crypto. An empty name keeps the name filed with the SEC.
-# An optional fifth part is the symbol it ranks after, for a large company in the unsorted last part of the SEC list.
+# An optional fifth part is the symbol it ranks after, for a large company or fund in the unsorted last part of the SEC list.
 # A note or a fund that shares its issuer's SEC number is only in the list when it has a line here, under its own name.
 # scripts/build_symbols.py joins this file with the SEC's list of listed companies into terminal/static/symbols.tsv.
 AAPL|q|Apple Inc.|
@@ -76,7 +76,7 @@ NSRGY|q|Nestlé S.A. (ADR)|
 TCEHY|q|Tencent Holdings Ltd (ADR)|
 SIEGY|q|Siemens AG (ADR)|
 BYDDY|q|BYD Co Ltd (ADR)|
-SPY|e|SPDR S&P 500 ETF Trust|s and p 500 etf,sp500 etf,sp 500 etf
+SPY|e|SPDR S&P 500 ETF Trust|s and p 500 etf,sp500 etf,sp 500 etf|V
 VOO|e|Vanguard S&P 500 ETF|
 IVV|e|iShares Core S&P 500 ETF|
 VTI|e|Vanguard Total Stock Market ETF|
@@ -84,9 +84,9 @@ QQQ|e|Invesco QQQ Trust|nasdaq etf,nasdaq 100 etf
 QQQM|e|Invesco Nasdaq 100 ETF|
 TQQQ|e|ProShares UltraPro QQQ|
 SQQQ|e|ProShares UltraPro Short QQQ|
-DIA|e|SPDR Dow Jones Industrial Average ETF Trust|dow etf
+DIA|e|SPDR Dow Jones Industrial Average ETF Trust|dow etf|SPGI
 IWM|e|iShares Russell 2000 ETF|small cap etf
-MDY|e|SPDR S&P MidCap 400 ETF Trust|
+MDY|e|SPDR S&P MidCap 400 ETF Trust||SPGI
 RSP|e|Invesco S&P 500 Equal Weight ETF|equal weight etf
 SCHD|e|Schwab U.S. Dividend Equity ETF|dividend etf
 JEPI|e|JPMorgan Equity Premium Income ETF|
@@ -168,20 +168,20 @@ EMB|e|iShares J.P. Morgan USD Emerging Markets Bond ETF|
 MUB|e|iShares National Muni Bond ETF|muni etf
 BKLN|e|Invesco Senior Loan ETF|loan etf
 BIZD|e|VanEck BDC Income ETF|bdc etf
-GLD|e|SPDR Gold Shares|gold etf,gold shares
-IAU|e|iShares Gold Trust|
-SLV|e|iShares Silver Trust|silver etf
-USO|e|United States Oil Fund|oil etf
-UNG|e|United States Natural Gas Fund|natural gas etf
+GLD|e|SPDR Gold Shares|gold etf,gold shares|MA
+IAU|e|iShares Gold Trust||SPGI
+SLV|e|iShares Silver Trust|silver etf|UBER
+USO|e|United States Oil Fund|oil etf|RCL
+UNG|e|United States Natural Gas Fund|natural gas etf|SNAP
 CORN|e|Teucrium Corn Fund|corn etf
 DBA|e|Invesco DB Agriculture Fund|agriculture etf
-DBC|e|Invesco DB Commodity Index Tracking Fund|commodity etf
+DBC|e|Invesco DB Commodity Index Tracking Fund|commodity etf|SNAP
 UUP|e|Invesco DB US Dollar Index Bullish Fund|dollar etf
-IBIT|e|iShares Bitcoin Trust ETF|bitcoin etf
-FBTC|e|Fidelity Wise Origin Bitcoin Fund|
+IBIT|e|iShares Bitcoin Trust ETF|bitcoin etf|SPGI
+FBTC|e|Fidelity Wise Origin Bitcoin Fund||RCL
 GBTC|e|Grayscale Bitcoin Trust ETF|
 BTC|e|Grayscale Bitcoin Mini Trust ETF|
-ETHA|e|iShares Ethereum Trust ETF|ethereum etf
+ETHA|e|iShares Ethereum Trust ETF|ethereum etf|RCL
 VFIAX|m|Vanguard 500 Index Fund Admiral Shares|
 VTSAX|m|Vanguard Total Stock Market Index Fund Admiral|
 FXAIX|m|Fidelity 500 Index Fund|

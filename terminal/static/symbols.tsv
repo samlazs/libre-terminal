@@ -18,13 +18,13 @@ WMT	Walmart Inc.	28dl	q
 SKHY	SK hynix Inc.	19ghe	q
 MU	Micron Technology Inc	fhyt	q
 V	Visa Inc.	u2op	q
+SPY	SPDR S&P 500 ETF Trust	iyei	e	s and p 500 etf,sp500 etf,sp 500 etf
 JPM	JPMorgan Chase & Co	f4x	q	jp morgan,j p morgan,chase,jpmorgan
-VYLD	J.P. Morgan Inverse VIX Short-Term Futures ETN	f4x	e
-AMJB	J.P. Morgan Alerian MLP Index ETN	f4x	e
 AMD	Advanced Micro Devices Inc	1x4	q
 XOM	Exxon Mobil Corp	19ca4	q	exxonmobil,exxon mobil
 JNJ	Johnson & Johnson	4amu	q	j and j
 MA	Mastercard Inc	ogpb	q
+GLD	SPDR Gold Shares	q75p	e	gold etf,gold shares
 ASML	ASML Holding N.V.	k3qm	q
 CSCO	Cisco Systems, Inc.	iepp	q
 ABBV	AbbVie Inc.	x8vk	q
@@ -119,6 +119,10 @@ IBKR	Interactive Brokers Group, Inc.	tlql	q
 SMFG	Sumitomo Mitsui Financial Group, Inc.	lx85	q
 STX	Seagate Technology Holdings plc	odx9	q
 SPGI	S&P Global Inc.	1dew	q
+DIA	SPDR Dow Jones Industrial Average ETF Trust	mbca	e	dow etf
+MDY	SPDR S&P MidCap 400 ETF Trust	k2ym	e
+IAU	iShares Gold Trust	remw	e
+IBIT	iShares Bitcoin Trust ETF	16gjm	e	bitcoin etf
 ACN	Accenture plc	vg8d	q	andersen consulting
 UBS	UBS Group AG	yioo	q
 PGR	Progressive Corp	1q8l	q
@@ -138,6 +142,7 @@ BBVA	Banco Bilbao Vizcaya Argentaria, S.A.	i1tw	q
 MCK	McKesson Corp	jvs5	q
 ADP	Automatic Data Processing Inc	6ou	q
 UBER	Uber Technologies, Inc	x2pb	q
+SLV	iShares Silver Trust	sio8	e	silver etf
 SMERY	Siemens Energy AG	1382w	q
 CRM	Salesforce, Inc.	nrcc	q	salesforce
 LOW	Lowe's Companies, Inc.	1at7	q	lowes
@@ -166,29 +171,6 @@ MAR	Marriott International Inc	mgv2	q
 GD	General Dynamics Corp	v9x	q
 COF	Capital One Financial Corp	jvrg	q
 BMO	Bank of Montreal	jw0z	q
-FNGD	MicroSectors FANG+ -3X Inverse Leveraged ETN	jw0z	e
-CARU	MAX Auto Industry 3X Leveraged ETN	jw0z	e
-SPYU	MAX S&P 500 4X Leveraged ETN	jw0z	e
-CARD	MAX Auto Industry -3X Inverse Leveraged ETN	jw0z	e
-JETD	MAX Airlines -3X Inverse Leveraged ETN	jw0z	e
-JETU	MAX Airlines 3X Leveraged ETN	jw0z	e
-WTIU	MicroSectors Energy 3X Leveraged ETN	jw0z	e
-WTID	MicroSectors Energy -3X Inverse Leveraged ETN	jw0z	e
-NRGU	MicroSectors U.S. Big Oil 3X Leveraged ETN	jw0z	e
-OILD	MicroSectors Oil & Gas Exploration & Production -3X Inverse Leveraged ETN	jw0z	e
-OILU	MicroSectors Oil & Gas Exploration & Production 3X Leveraged ETN	jw0z	e
-GDXD	MicroSectors Gold Miners -3X Inverse Leveraged ETN	jw0z	e
-GDXU	MicroSectors Gold Miners 3X Leveraged ETN	jw0z	e
-NRGD	MicroSectors U.S. Big Oil -3X Inverse Leveraged ETN	jw0z	e
-FLYD	MicroSectors Travel -3X Inverse Leveraged ETN	jw0z	e
-FLYU	MicroSectors Travel 3X Leveraged ETN	jw0z	e
-BERZ	MicroSectors FANG & Innovation -3X Inverse Leveraged ETN	jw0z	e
-FNGO	MicroSectors FANG+ 2X Leveraged ETN	jw0z	e
-FNGS	MicroSectors FANG+ ETN	jw0z	e
-FNGU	MicroSectors FANG+ 3X Leveraged ETN	jw0z	e
-BULZ	MicroSectors FANG & Innovation 3X Leveraged ETN	jw0z	e
-BNKD	MicroSectors U.S. Big Banks -3X Inverse Leveraged ETN	jw0z	e
-BNKU	MicroSectors U.S. Big Banks 3X Leveraged ETN	jw0z	e
 CVS	CVS Health Corp	1e03	q
 MRSH	Marsh & McLennan Companies, Inc.	1cdx	q
 VLO	Valero Energy Corp	m6m2	q
@@ -246,6 +228,9 @@ MDLZ	Mondelez International, Inc.	nnu6	q	kraft foods,mondelez
 CP	Canadian Pacific Kansas City Ltd	d0r	q
 BAESY	BAE Systems PLC	j70s	q
 RCL	Royal Caribbean Cruises Ltd	iys7	q
+USO	United States Oil Fund	sfz0	e	oil etf
+FBTC	Fidelity Wise Origin Bitcoin Fund	13p99	e
+ETHA	iShares Ethereum Trust ETF	16vpa	e	ethereum etf
 TRP	TC Energy Corp	qeww	q	tc energy
 ADBE	Adobe Inc.	h2gn	q	photoshop
 PNC	PNC Financial Services Group, Inc.	faoc	q
@@ -1057,6 +1042,8 @@ MINBY	Minebea Mitsumi Inc.	m6lj	q
 FHN	First Horizon Corp	siu	q
 IAG	Iamgold Corp	pslk	q
 SNAP	Snap Inc	xj3s	q	snapchat
+UNG	United States Natural Gas Fund	thwj	e	natural gas etf
+DBC	Invesco DB Commodity Index Tracking Fund	sgvh	e	commodity etf
 ICL	ICL Group Ltd.	k691	q
 FRT	Federal Realty Investment Trust	qxj	q
 AVTR	Avantor, Inc.	10x2q	q
@@ -7136,7 +7123,6 @@ GGDFF	G3 Goldfields Inc.	19uu2	q
 RNAB	Rainier Acquisition Corp II	1adhj	q
 METRY	Metro Inc.	18g17	q
 FTPK	FuturePeak Acquisition Corp	19xbf	q
-SPY	SPDR S&P 500 ETF Trust	iyei	e	s and p 500 etf,sp500 etf,sp 500 etf
 UNCJY	Unicaja Banco S.A	1a5in	q
 TGHLF	GrowHub Ltd	17dte	q
 YSGL	Yellowstone Group Ltd.	18edd	q
@@ -7158,7 +7144,6 @@ SWDR	Starwood Real Estate Income Trust, Inc.	10oxl	q
 RDSC	Radiant Strategies Corp	182fk	q
 FFLY	FireFly Robotics, Inc.	zlir	q
 PRXA	Procaccianti Hotel Reit, Inc.	109tl	q
-FBTC	Fidelity Wise Origin Bitcoin Fund	13p99	e
 LTCC	Canary Litecoin ETF	17pnp	e
 SOLC	Canary Marinade Solana ETF	17ril	e
 FBLL	Football Manager SPAC Inc.	19qk3	q
@@ -7201,8 +7186,6 @@ BLTG	Boundless Group	17ult	q
 MWG	Multi Ways Holdings Ltd	15m2k	q
 BSL	Blackstone Senior Floating Rate 2027 Term Fund	vuu2	q
 BGB	Blackstone Strategic Credit 2027 Term Fund	x58d	q
-MDY	SPDR S&P MidCap 400 ETF Trust	k2ym	e
-IAU	iShares Gold Trust	remw	e
 PDSRX	Principal Real Asset Fund	11n90	q
 HZRBY	Horizon Robotics, Inc.	185o9	q
 MTMTY	Metlen Energy & Metals PLC	18stz	q
@@ -7447,7 +7430,6 @@ OP	OpenPayd Global Holdings Ltd	19fco	q
 PALX	Palomino Laboratories Inc.	15jt5	q
 BRVUY	Bravura Solutions Ltd	v4r0	q
 GCGJ	Guochun International Inc.	11tx4	q
-DIA	SPDR Dow Jones Industrial Average ETF Trust	mbca	e	dow etf
 EDD	Morgan Stanley Emerging Markets Domestic Debt Fund, Inc.	tr3h	q
 SOUD	Hacker Interstellar Inc.	18del	q
 BSTT	Blackstone Real Estate Income Trust, Inc.	zn5o	q
@@ -7498,11 +7480,9 @@ GDO	Western Asset Global Corporate Opportunity Fund Inc.	vk2d	q
 GLQ	Clough Global Equity Fund	s7sf	q
 FT	Franklin Universal Trust	hus0	q
 HODL	VanEck Bitcoin ETF	13e8c	e
-SLV	iShares Silver Trust	sio8	e	silver etf
 UDN	Invesco DB US Dollar Index Bearish Fund	tn8t	e
 SGST	Strategic Storage Trust VI, Inc.	13pgf	q
 CPPBY	Central Pattana Public Co Limited	x94c	q
-DBC	Invesco DB Commodity Index Tracking Fund	sgvh	e	commodity etf
 SJT	San Juan Basin Royalty Trust	6unb	q
 TBIT	21Shares Bitcoin ETF	142o3	e
 GSG	iShares S&P GSCI Commodity-Indexed Trust	sjwu	e
@@ -7514,15 +7494,12 @@ AGD	abrdn Global Dynamic Dividend Fund	t7ap	q
 MUJ	BlackRock Muniholdings New Jersey Quality Fund, Inc.	ml9g	q
 YGSHY	Yangzijiang Shipbuilding Holdings Ltd	180r7	q
 BSOL	Bitwise Solana Staking ETF	17uls	e
-IBIT	iShares Bitcoin Trust ETF	16gjm	e	bitcoin etf
 OBTC	Osprey Bitcoin Trust	11vgx	e
 UVIX	Volatility Shares 2x Long VIX Futures ETF	12fvd	e
 SVIX	Volatility Shares -1x Short VIX Futures ETF	12fvd	e
 CET	Central Securities Corp	egs	q
 EMD	Western Asset Emerging Markets Debt Fund Inc.	qbfa	q
 BITB	Bitwise Bitcoin ETF	11snr	e
-GLD	SPDR Gold Shares	q75p	e	gold etf,gold shares
-USO	United States Oil Fund	sfz0	e	oil etf
 NL	NLI Holdings, Inc.	1joi	q
 VSOL	VanEck Solana ETF	17h8d	e
 GLDM	World Gold Trust	yolh	e
@@ -7584,7 +7561,6 @@ KOEI	Koei Group Co., Ltd.	18daf	q
 MMTZF	MindMaze Therapeutics Holding SA	13qm6	q
 RLFTY	MindMaze Therapeutics Holding SA (ADR)	13qm6	q
 KHXS	Kalohexis, Inc.	19rho	q
-UNG	United States Natural Gas Fund	thwj	e	natural gas etf
 BAR	GraniteShares Gold Trust	108cl	e
 DSRNY	DiaSorin SpA	x3fc	q
 SRRIX	Stone Ridge Trust II	xvwt	q
@@ -7638,7 +7614,6 @@ SLTC	Siltrium Tech Corp	18ra5	q
 LSTM	Libertystream Infrastructure Partners Inc.	196gw	q
 HNIT	Huineng Technology Corp	16qv9	q
 RDEV	Rothe Development, Inc.	19727	q
-ETHA	iShares Ethereum Trust ETF	16vpa	e	ethereum etf
 AMPM	AM PM Group Ltd	17x9n	q
 MXC	Mexco Energy Corp	1f8y	q
 HBR	Canary HBAR ETF	17pnm	e
@@ -8029,6 +8004,31 @@ MIBE	Miami Breeze CAR Care Inc	144hu	q
 NBNTS	Neptune REM, LLC	16p1d	q
 NRSAX	Nexpoint Real Estate Strategies Fund	znq8	q
 GGROU	Golden Growers Cooperative	vxle	q
+VYLD	J.P. Morgan Inverse VIX Short-Term Futures ETN	f4x	e
+AMJB	J.P. Morgan Alerian MLP Index ETN	f4x	e
+FNGD	MicroSectors FANG+ -3X Inverse Leveraged ETN	jw0z	e
+CARU	MAX Auto Industry 3X Leveraged ETN	jw0z	e
+SPYU	MAX S&P 500 4X Leveraged ETN	jw0z	e
+CARD	MAX Auto Industry -3X Inverse Leveraged ETN	jw0z	e
+JETD	MAX Airlines -3X Inverse Leveraged ETN	jw0z	e
+JETU	MAX Airlines 3X Leveraged ETN	jw0z	e
+WTIU	MicroSectors Energy 3X Leveraged ETN	jw0z	e
+WTID	MicroSectors Energy -3X Inverse Leveraged ETN	jw0z	e
+NRGU	MicroSectors U.S. Big Oil 3X Leveraged ETN	jw0z	e
+OILD	MicroSectors Oil & Gas Exploration & Production -3X Inverse Leveraged ETN	jw0z	e
+OILU	MicroSectors Oil & Gas Exploration & Production 3X Leveraged ETN	jw0z	e
+GDXD	MicroSectors Gold Miners -3X Inverse Leveraged ETN	jw0z	e
+GDXU	MicroSectors Gold Miners 3X Leveraged ETN	jw0z	e
+NRGD	MicroSectors U.S. Big Oil -3X Inverse Leveraged ETN	jw0z	e
+FLYD	MicroSectors Travel -3X Inverse Leveraged ETN	jw0z	e
+FLYU	MicroSectors Travel 3X Leveraged ETN	jw0z	e
+BERZ	MicroSectors FANG & Innovation -3X Inverse Leveraged ETN	jw0z	e
+FNGO	MicroSectors FANG+ 2X Leveraged ETN	jw0z	e
+FNGS	MicroSectors FANG+ ETN	jw0z	e
+FNGU	MicroSectors FANG+ 3X Leveraged ETN	jw0z	e
+BULZ	MicroSectors FANG & Innovation 3X Leveraged ETN	jw0z	e
+BNKD	MicroSectors U.S. Big Banks -3X Inverse Leveraged ETN	jw0z	e
+BNKU	MicroSectors U.S. Big Banks 3X Leveraged ETN	jw0z	e
 RHHBY	Roche Holding AG (ADR)		q
 NSRGY	Nestlé S.A. (ADR)		q
 TCEHY	Tencent Holdings Ltd (ADR)		q

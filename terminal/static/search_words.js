@@ -323,7 +323,7 @@
   W.common = ("act ago aim air amp ant apt arm ash atom aura ball band bar bark beam beat beep bird bit bolt boot bot box brag cake calm camp cane caps care cars cask cast cent chef chow cold con cook cop cub cube cue cull curb dare dash deck "
     + "deft dole dorm drug earn ears echo eco egg ego elf ever eye fact fate feed fit five fix flex fly foil form four fox frog fury fuse game gel gift glad glue golf grow gut guts hawk help here hit hive holo hood host hum hut icon inn "
     + "jack jets keel kids lad lake lark lens less lime link lode loop luck lung mama mane maps mars mask mass mat math max maze med mesh miss mist mob morn moss nano neon newt nine odd opal oust owl pack pal park path pen pets pew pine "
-    + "plow plug plus poet pole pony prim prop pump purr quad race rail rain rare rave reed ref rely rig rime riot rite road rock root rum sail seat seed self shoe shoo shop shot shy silo skin sky slab snap snow soar son song soul spy "
+    + "plow plug plus poet pole pony prim prop pump purr quad race rail rain rare rave reed ref rely rig rime riot rite road rock root rum sail seat seed self shoe shoo shop shot shy silo skin sky slab snap snow soar son song soul "
     + "stag stem step stew stub swag swim tags tap task ten tile tip tops tour trip tusk twin vet watt wave way wing wink wolf wrap zip zone").split(" ");
 
   /* Words that begin or stand in many titles and name none of them. */
