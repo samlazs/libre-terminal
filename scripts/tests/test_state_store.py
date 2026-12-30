@@ -16,7 +16,7 @@ server.log = lambda *_: None
 srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 file = server.STATE_FILE
-assert file.is_relative_to(TMP_LOCAL)
+assert file.resolve().is_relative_to(TMP_LOCAL.resolve())
 
 
 def request(data=None, base="", operation="a", action="save", path="/api/state", delta=False):
