@@ -115,7 +115,10 @@ test_logs 14 12 12
 test_low 38 38 38
 test_manual_refresh 21 21 21
 test_market_scatter 50 50 50
-test_mcp_cli 146 146 146
+test_mcp_cli 147 147 147
+test_mcp_cli_life 33 33 33
+test_mcp_cli_outside 305 305 305
+test_mcp_cli_protocol 66 66 66
 test_mct 82 82 82
 test_medium 37 37 37
 test_multpl 114 114 114

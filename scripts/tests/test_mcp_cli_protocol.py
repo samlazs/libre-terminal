@@ -71,7 +71,7 @@ try:
     from mcp import Client as SdkClient
     from mcp import StdioServerParameters, stdio_client
 except ImportError:
-    print("the MCP client library is not installed here: skipped")
+    print("test_mcp_cli_protocol: official client part skipped (the mcp library is not installed)")
 else:
     async def sdk(mode):
         params = StdioServerParameters(command=sys.executable, args=[str(SERVER), "--ui-port", str(ui.port)], env=dict(os.environ))
