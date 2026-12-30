@@ -244,7 +244,7 @@
     var isV5 = String(url || "").indexOf(VIRTUAL_V5) === 0;
 
     if (path === "/api/config") return loadStatic("config.json").then(function (d) { return jsonResp(d, 200); });
-    if (path === "/api/dashboards") return loadStatic("dashboards.json").then(function (d) { return jsonResp(d, 200); });
+    if (path === "/api/dashboards") return loadStatic("dashboards.json").then(function (d) { return jsonResp(d, 200, { "X-Dashboards": "built" }); });
     if (path === "/widgets.json" && !isV5) return loadStatic("widgets-x.json").then(function (d) { return jsonResp(d, 200); });
     if (path === "/widgets.json" && isV5) return loadStatic("widgets-v5.json").then(function (d) { return jsonResp(d, 200); });
     if (path === "/apps.json" && isV5) return Promise.resolve(jsonResp([], 200));

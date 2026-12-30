@@ -1125,7 +1125,7 @@ class Handler(BaseHTTPRequestHandler):
                 log(f"local/dashboards.json unreadable: {type(e).__name__}: {e}")
                 return self._json(503, {"detail": "The built-in dashboards (local/dashboards.json) could not be read. Restart the terminal "
                                         "to rebuild them (Start.cmd or start.sh).", "sections": [], "dashboards": []})
-            return self._cached_json(raw, etag)
+            return self._cached_json(raw, etag, {"X-Dashboards": "built"})
         if path.startswith("/x/"):
             if not self._may_read():
                 return self._json(403, {"detail": "cross-origin request refused"})

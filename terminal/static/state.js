@@ -64,7 +64,7 @@
   T.stateWriter = function (api) {
     var base, token, timer, active, dirty = false, attempt = 0, serial = 0, special, uncertain, paused, channel;
     var S = api.S, signal = api.status, owner;
-    function adopt(st) { api.adopt(st); owner = S.state; }
+    function adopt(st, sync) { api.adopt(st, sync); owner = S.state; }
     function stopTimer() { clearTimeout(timer); timer = null; }
     function status(key) {
       signal.textContent = words[key];
@@ -123,7 +123,7 @@
       }
       base = copy(other); token = tag;
       result.state._rev = other._rev;
-      adopt(copy(result.state));
+      adopt(copy(result.state), true);
       schedule(0);
     }
     async function send(job, exit) {
@@ -199,7 +199,7 @@
         if (!r.ok || expected === tag || scope(expected) !== scope(tag)) return;
         var st = unpack(await r.json());
         if (dirty || active || token !== expected || document.querySelector(".modal")) return;
-        token = tag; base = copy(st); adopt(st);
+        token = tag; base = copy(st); adopt(st, true);
       } catch (e) { /* writes still require the original token */ }
     }
     function start(st, tag) {

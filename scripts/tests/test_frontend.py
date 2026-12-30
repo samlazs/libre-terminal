@@ -91,7 +91,7 @@ class Handler(server.Handler):
         if path == "/api/services":
             return self._json(200, {"dashboards": {"shown": "built"}})
         if path == "/api/dashboards":
-            return self._json(200, {"dashboards": []})
+            return self._json(200, {"dashboards": []}, {"X-Dashboards": "built"})
         if path == "/api/config":            # no data backends in this test: only the terminal's own views
             return self._json(200, {"product": "Test", "backends": [{"id": "x", "name": "Terminal views", "url": ""}],
                                     "budgets": server.contract.client_budgets()})       # the route timeouts, as the real server serves them

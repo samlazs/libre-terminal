@@ -1,0 +1,141 @@
+"""Two independent page contexts share a real state service and disposable storage."""
+import json
+import re
+import subprocess
+import threading
+
+from _common import TMP_LOCAL, browser_server, check, done
+from _browser import find_browser
+import server
+
+PAGE = b"""<!doctype html><title>starting</title><body><script>
+(async () => {
+  function assert(value, label) { if (!value) throw Error(label); }
+  async function page() {
+    const f = document.createElement("iframe");
+    await new Promise(resolve => { f.onload = resolve; f.src = "/"; document.body.append(f); });
+    const t = f.contentWindow.T;
+    await t.bootReady;
+    assert(t.S.booted && !t.S.stateBroken, "boot");
+    return t;
+  }
+  async function save(t) {
+    for (let i = 0; i < 4 && t.writer.pending(); ++i) await t.writer.flush();
+    assert(!t.writer.pending(), "save");
+  }
+  const read = async () => (await fetch("/api/state")).json();
+  const early = await page();
+  early.setPngAttribution(false);
+  assert(early.S.dashboardsShown === "earlier" && !await early.writer.flush() && (await read())._rev === 2,
+         "earlier page saved after service reported built");
+  early.writer.close();
+  document.querySelector("iframe").remove();
+  const a = await page(), b = await page();
+  a.openDashboard("d:markets", "overview", false, {Symbol:"AAA", Country:"CA"});
+  await save(a);
+  await b.writer.refresh();
+  b.openDashboard("d:markets", "other", false, {Symbol:"BBB", Country:"US"});
+  await save(b);
+  await a.writer.refresh();
+  function places() {
+    assert(a.S.cur.groups[0].value === "AAA" && a.S.tabId === "overview", "lost first company or tab");
+    assert(b.S.cur.groups[0].value === "BBB" && b.S.tabId === "other", "lost second company or tab");
+    assert(a.S.cur.groups[1].value === "CA" && b.S.cur.groups[1].value === "US", "lost country");
+  }
+  places();
+  const wrap = document.querySelector("iframe").contentDocument.getElementById("canvas-wrap");
+  wrap.style.cssText = "display:block;height:60px;overflow:auto;flex:none";
+  wrap.appendChild(document.createElement("div")).style.height = "900px";
+  wrap.scrollTop = 140;
+  assert(wrap.scrollTop === 140, "scroll fixture");
+  a.setPngAttribution(false);
+  b.S.cur.tabs[1].name = "Second tab";
+  b.touch();
+  b.research.shortlist("XYZ", "watch");
+  await Promise.all([save(a), save(b)]);
+  await Promise.all([a.writer.refresh(), b.writer.refresh()]);
+  places();
+  assert(a.S.cur.tabs[1].name === "Second tab", "missing layout change");
+  assert(wrap.scrollTop === 140, "lost scroll");
+  function verify(t) {
+    const l = t.portableLayouts(), p = t.privateBackup().private;
+    assert(l.ui.pngAttribution === false && l.groups["d:markets"].Symbol === "BBB", "exports");
+    assert(p.watchlists[0].id === "watch" && p.watchlists[0].symbols.includes("XYZ"), "list");
+    assert(!("addr" in l.ui) && t.S.state.ui.addr === false, "privacy");
+  }
+  verify(a); verify(b);
+  const doc = a.writer.accepted();
+  doc.ui.collapsed.rejected = true;
+  assert(!await a.writer.commit(doc, a.writer.version(), "import"), "failed import accepted");
+  a.S.state.ui.collapsed.sources = true;
+  a.saveState();
+  await save(a);
+  assert(await a.deleteOwned("user:one", false), "delete");
+  const saved = await read();
+  assert(!saved.dashboards["user:one"] && saved.ui.collapsed.sources && !saved.ui.collapsed.rejected, "saved copy");
+  Array.from(document.querySelectorAll("iframe")).forEach(f => f.remove());
+  for (let i = 0; i < 2; i++) {
+    const t = await page();
+    verify(t);
+    const l = t.portableLayouts();
+    assert(!l.dashboards["user:one"] && !l.ui.collapsed.rejected && l.ui.collapsed.sources, "reopen " + i);
+    assert(t.writer.accepted()._rev === saved._rev, "unexpected write");
+  }
+  document.title = "passed";
+})().catch(e => { document.title = "failure " + e.message + " " + e.stack; });
+</script>"""
+
+desk = {"id": "d:markets", "name": "Markets",
+        "groups": [{"name": "Symbol", "paramName": "symbol", "value": "AAA"},
+                   {"name": "Country", "paramName": "country", "value": "CA"}],
+        "tabs": [{"id": name, "name": name, "items": []} for name in ("overview", "other")]}
+
+
+class Handler(server.Handler):
+    def do_GET(self):
+        if self.path == "/probe":
+            return self._send(200, PAGE, "text/html; charset=utf-8")
+        if self.path == "/api/config":
+            return self._json(200, {"backends": [], "budgets": server.contract.client_budgets()})
+        if self.path == "/api/services":
+            return self._json(200, {"dashboards": {"shown": "built"}})
+        if self.path == "/api/dashboards":
+            phase = self.server.phase
+            self.server.phase = "built"
+            return self._json(200, {"dashboards": [desk], "layoutRev": "1.9.2"}, {"X-Dashboards": phase})
+        return super().do_GET()
+
+    def do_PUT(self):
+        if self.headers.get("X-State-Action") == "import":
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.server.rejected += 1
+            return self._json(503, {"detail": "Test rejection"})
+        return super().do_PUT()
+
+
+server.log = lambda *_: None
+assert server.STATE_FILE.is_relative_to(TMP_LOCAL)
+server.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+server.STATE_FILE.write_text(json.dumps({
+    "v": 4, "uidrev": "1.9.2", "_rev": 2, "ui": {"addr": False},
+    "dashboards": {"user:one": {**desk, "id": "user:one", "name": "Mine", "source": "user"}},
+    "private": {"v": 1, "watchlists": [{"id": "watch", "name": "Mine", "symbols": ["ABC"]}], "watchlist": "watch"}
+}), encoding="utf-8")
+srv = browser_server(server.ThreadingHTTPServer, Handler)
+srv.phase = "earlier"
+srv.rejected = 0
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+try:
+    result = subprocess.run([find_browser(), "--headless=new", "--disable-gpu", "--disable-extensions",
+                             "--no-first-run", "--disable-background-networking", "--disable-background-timer-throttling",
+                             "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
+                             f"--user-data-dir={TMP_LOCAL / 'profile'}", "--virtual-time-budget=30000", "--dump-dom",
+                             f"http://127.0.0.1:{srv.server_port}/probe"], timeout=90, capture_output=True, check=True)
+finally:
+    srv.shutdown()
+    srv.server_close()
+title = re.search(r"<title>(.*?)</title>", result.stdout.decode(errors="replace"), re.S)
+check(title and title[1] == "passed", title[1] if title else "missing browser report")
+check(srv.rejected == 1, "one rejected import, never retried")
+print("CASE windows")
+done("test_state_windows")
