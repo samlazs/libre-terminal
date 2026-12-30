@@ -181,7 +181,13 @@
       replaceCard(item, old && old.def && old.def.widgetId === item.widgetId ? live : null, place);
     }
   });
+  var sets = T.dashboardSet({
+    S: S, writer: function () { return writer; }, serialize: function () { return T.serializeState(); }, notice: notice, paint: function () { paintStatus(); paintSidebar(); },
+    migrate: migrateSaved, cardPrefs: function (st) { return hasUidPrefs(st); }, takeIn: function (st) { desk.takeIn(st, true); },
+    reopen: function () { var f = S.cur && currentFrame(); if (!f || !openDashboard(f.dash, f.tab, true, f.groups, f, f.refs)) openDefault(); }
+  });
   function adoptState(st, how) {
+    sets.prepare(st);
     if (how) return desk.takeIn(st, how === "own");
     S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
     T.migratePrivateState(S.state);
@@ -197,6 +203,7 @@
   var writer = T.writer = T.stateWriter({
     S: S, status: $("save-status"), serialize: function () { return T.serializeState(); }, adopt: adoptState,
     project: function (doc) { return pickSections(doc, LAYOUT_KEYS.concat(["v", "_rev", "last", "private"])); },
+    waits: sets.waits, why: sets.why, look: sets.look, store: sets.store, notNow: function (text) { T.toast(text, true, 6000); },
     problem: function (detail) {
       if (S.saveProblem !== detail) { S.saveProblem = detail; paintStatus(); }
     },
@@ -2603,7 +2610,7 @@
   };
   function changedSince(tag) { return tag === writer.version() ? "" : T.stateWords.stale + " "; }
   T.deleteOwned = async function (id, list) {
-    if (S.stateBroken || !await writer.settled()) return T.toast(T.stateWords.finish);
+    if (S.stateBroken || !await writer.settled()) return T.toast(writer.refusal(), true, 6000);
     var old = writer.accepted(), doc = cloneVal(old), p = doc.private;
     if (list) {
       if (!p.watchlists || !p.watchlists.some(function (l) { return l.id === id; })) return;
@@ -3544,6 +3551,25 @@
       if (S.state.last && S.state.last.id === k) S.state.last = null;
     });
   }
+  /** Bring saved work to today's form, against the dashboards of this page. True when that is to be saved. */
+  function migrateSaved(st) {
+    var live = S.state;
+    S.state = st;
+    try {
+      migrate();
+      var converted = {};
+      if ((st.v || 0) < 4) Object.keys(st.dashboards || {}).forEach(function (id) {
+        var d = st.dashboards[id];
+        if (id.indexOf("d:") === 0 && d && d.mode !== "overrides") converted[id] = 1;   // full copies migrateOverrides rebuilds
+      });
+      var m = migrateViewPrefs();
+      var m2 = migrateOverrides();
+      var m3 = applyUidMoves(converted);
+      sanitizeChartPrefs(st);
+      T.lastMigration = { viewPrefs: m, overrides: m2, uids: m3 };
+      return !!(m.released.length || m2.migrated.length || m2.released.length || m3.save);
+    } finally { S.state = live; }
+  }
   /** Short in-app guide (top bar "?", or the ? key). */
   function openHelp() {
     var el = T.el;
@@ -3695,7 +3721,7 @@
     var btn = $("btn-stop");
     if (btn) { btn.disabled = true; btn.textContent = "Stopping…"; }
     T.toast("Stopping Libre Terminal…");                     // the button is in the ... menu on a narrow bar
-    if (!await writer.flush() || writer.pending()) {
+    if ((!await writer.flush() || writer.pending()) && !await T.confirm("Your last changes are not saved yet. The bar at the top says why. Stop anyway?", "Stop anyway")) {
       S.stopping = false;
       if (btn) { btn.disabled = false; btn.textContent = "Stop"; }
       return;
@@ -3853,31 +3879,27 @@
           || S.cur.groups.filter(function (x) { return x.paramName === "symbol"; })[0];
         if (sym && g && g.value !== sym) setGroup(g, sym, event.source);
       });
+      var baseToken = null, draft = null;
       if (!sr.ok) { stateUnusable(st && st.detail, st && st.repair && restore.lost(st, sr.headers.get("X-State-Base"))); }                                  // 503: unreadable, nothing restored
       else if (plainObj(st)) S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
-      T.migratePrivateState(S.state);
       if (sr.ok && plainObj(st)) {
-        var baseToken = sr.headers.get("X-State-Base");
+        baseToken = sr.headers.get("X-State-Base");
+        draft = sets.kept(baseToken, gen, gr.headers.get("X-Dashboards"));                              // changes from before a reload that are not saved yet
+        if (draft) S.state = draft.doc;
         if (baseToken) LAST_KEY += "." + baseToken.split(".")[0];
       }
+      T.migratePrivateState(S.state);
       var restored = sr.headers.get("X-State-Notice");
       if (restored) { try { notice(decodeURIComponent(restored)); } catch (e) { /* malformed header */ } }
       S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
       if (T.appearance) T.appearance.restore();
-      if (!gr.ok) notice((gen && gen.detail) || "The built-in dashboards could not be loaded.");
-      S.generated = gen.dashboards || [];
-      S.dashboardsShown = gr.ok && gr.headers.get("X-Dashboards") || "missing";
-      S.layoutRev = S.dashboardsShown === "built" ? gen.layoutRev || "" : "";            // the release whose card ids these dashboards use (see applyUidMoves)
-      S.concepts = gen.concepts || {};
-      S.columns = gen.columns || {};
+      if (!gr.ok) notice(S.noSet = (gen && gen.detail) || "The built-in dashboards could not be loaded.");
+      sets.show(gen, gr.ok && gr.headers.get("X-Dashboards") || "missing");
       T.colSpec = function (wid) { return S.columns[wid] || null; };
-      S.titles = gen.titles || {};
       T.titleOf = function (wid) { return S.titles[wid] || null; };     // plain-language card names (build_dashboards TITLES)
-      S.sections = (gen.sections || []).concat([{ id: "sources", name: "By data source" }]);
       if (!S.stateBroken) {
         S.state = cloneVal(S.state);
-        writer.start(S.state, baseToken);
-        if (S.dashboardsShown === "built") migrate();
+        writer.start(draft ? draft.base : S.state, draft ? draft.token : baseToken);
       }
     } catch (e) {
       $("banner").classList.remove("hidden");
@@ -3897,18 +3919,9 @@
       }
     }
     safely(function () {
-      if (S.dashboardsShown !== "built" || S.stateBroken) return;
-      var v0 = S.state.v || 0, converted = {};
-      if (v0 < 4) Object.keys(S.state.dashboards || {}).forEach(function (id) {
-        var d = S.state.dashboards[id];
-        if (id.indexOf("d:") === 0 && d && d.mode !== "overrides") converted[id] = 1;   // full copies migrateOverrides rebuilds
-      });
-      var m = migrateViewPrefs();
-      var m2 = migrateOverrides();
-      var m3 = applyUidMoves(converted);
-      sanitizeChartPrefs(S.state);
-      T.lastMigration = { viewPrefs: m, overrides: m2, uids: m3 };
-      if (m.released.length || m2.migrated.length || m2.released.length || m3.save) T.saveState();
+      if (S.stateBroken) return;
+      if (S.dashboardsShown === "built") { if (migrateSaved(S.state)) T.saveState(); } else sets.prepare(S.state);
+      if (draft) T.saveState();
     });
     // The page is drawn at once from the dashboards; the terminal's own views (this server) come first, and each data
     // backend fills its cards as soon as it answers (status per backend in the sidebar). Remote backends start loading
@@ -3926,6 +3939,7 @@
     }
     S.booted = true;
     safely(function () { paintSidebar(); T.previewInitial(window.location.search); pollWarmStatus(); });
+    sets.look();
   }
   T.bootReady = boot();
 })(window.T);

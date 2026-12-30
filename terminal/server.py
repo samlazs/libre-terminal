@@ -711,6 +711,8 @@ def _save_state(obj, headers):
             result["_savedRev"], result["_app"] = rev + 1, VERSION  # an older program keeps both and only moves _rev
             history = old.get("_ops")
             result["_ops"] = (history[-63:] if isinstance(history, list) else []) + [[op, rev + 1]]
+        if headers.get("X-Dashboards", "built") != "built" and start_state.cards_changed(previous, result):
+            return 400, {"detail": "Changes to cards wait until the dashboards of this version are ready."}, base
         cleaned = bool(expected) and _drop_deleted_refs(result)
         if expected and action != "save":
             touched = old.get("_touched")
@@ -719,8 +721,6 @@ def _save_state(obj, headers):
             result["_touched"] = touched
         if validate_state(result, stored=True):
             return 400, {"detail": "Invalid combined state."}, base
-        if headers.get("X-Dashboards", "built") != "built" and start_state.cards_changed(previous, result):
-            return 400, {"detail": "Changes to cards wait until the dashboards of this version are ready."}, base
         text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         encoded = text.encode()
         if len(encoded) > MAX_STATE_BYTES:
