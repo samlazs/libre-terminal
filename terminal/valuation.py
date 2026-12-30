@@ -236,6 +236,8 @@ def multiple(measure, mcap, known):
         return over(None if fcf is None else 100.0 * fcf, mcap)
     debt, cash = known("debt"), known("cash")
     ev = None if None in (mcap, debt, cash) else mcap + debt - cash
+    if ev is not None and ev <= 0:
+        return NM
     if measure == "ev_sales":
         return over(ev, known("revenue"))
     oi, da = known("operating_income"), known("da")
@@ -709,9 +711,6 @@ def _by_lines(sym, prof, measure, yrs, today, start, closes):
             pass
     if measure == "ev_ebitda" and figs.get("ebitda") and not (figs.get("operating_income") and figs.get("da")):
         need = ["ebitda", "debt", "cash"]
-    no_debt = measure in ("ev_ebitda", "ev_sales") and not figs.get("debt") and not from_sec
-    if no_debt:                               # Yahoo only: no debt line -> EV = market cap - cash
-        figs = dict(figs, debt=[("0001-01-01", 0.0, dt.date.min)])
     missing = [k for k in need + ["shares"] if not figs.get(k)]
     if missing:
         raise C.CompositeError(f"{MEASURES[measure]} for {sym}: no {', '.join(m.replace('_', ' ') for m in missing)} figures in {basis.split(' (')[0]}.")
@@ -747,7 +746,7 @@ def _by_lines(sym, prof, measure, yrs, today, start, closes):
         key = {"pe": "net_income", "pb": "equity", "ps": "revenue", "ev_sales": "revenue", "ev_ebitda": "ebitda"}[measure]
         return bool(as_of_map[key].at(d))
 
-    tail = (" · no debt in filings (taken as 0)" if no_debt else "") + (" · net income incl. noncontrolling interests (ProfitLoss)" if figs.get("_pl") else "")
+    tail = (" · net income incl. noncontrolling interests (ProfitLoss)" if figs.get("_pl") else "")
     return {"rows": [(d, NM if v is None and d not in missing_fx and _has_inputs(d) else v) for d, v in raw_series], "basis": basis, "sources": sources, "tail": tail,
             "warn": lambda cur_day, last_d, raw: _nm_warning(measure, cur_day, last_d, as_of_map, sh_as_of, raw)}
 
@@ -836,7 +835,7 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
     cap = MAX_MULT[measure]
     clipped, neg_days, miss_days = (sum(1 for _, v in rows if on(v)) for on in (lambda v: isinstance(v, float) and v > cap, lambda v: v == NM, lambda v: v is None))
     raw_last = rows[-1][1]
-    series = [(d, v if isinstance(v, float) and v <= cap else None) for d, v in rows]
+    series = [(d, v if isinstance(v, float) and 0 < v <= cap else None) for d, v in rows]
     pts = [(d, v) for d, v in series if v is not None]
     if not pts:
         raise C.CompositeError(f"{MEASURES[measure]} for {sym}: no positive denominator in the last {yrs} years (negative earnings or book value give no multiple).", kind="not_covered")
@@ -846,12 +845,14 @@ def bands(symbol="AAPL", measure="pe", years="5", today=None, **_):
     pct = percentile_of(vals, cur)
     xs = [d for d, _ in series]
     label = MEASURES[measure]
-    stale_now = (_d(series[-1][0]) - _d(cur_day)).days > 14
+    stale_now = raw_last == NM or (_d(series[-1][0]) - _d(cur_day)).days > 14
     if stale_now:
         cur_name = f"{label}  n/m now (last {cur:.1f}x on {cur_day})"
         summary = {"current": None, "median": round(med, 3), "p10": round(p10, 3), "p90": round(p90, 3),
                    "percentile": None, "last_valid": round(cur, 3), "last_valid_date": cur_day}
-        if warn:
+        if raw_last == NM and measure.startswith("ev_"):
+            warning = f"{NM_TEXT[measure]} is zero or negative. Last meaningful multiple on {cur_day}."
+        elif warn:
             warning = warn(cur_day, _d(series[-1][0]), raw_last if isinstance(raw_last, float) else None)
         elif raw_last is None:
             warning = f"No {label} since {cur_day}. {whys.get(series[-1][0], '')}".strip()

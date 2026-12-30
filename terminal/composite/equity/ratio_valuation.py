@@ -555,8 +555,7 @@ class Reader:
     @staticmethod
     def multiple(measure, x):
         import valuation
-        v = None if x["cap"] is None else valuation.multiple(measure, x["cap"], x["figures"].get)
-        return valuation.NM if measure.startswith("ev_") and isinstance(v, float) and v < 0 else v          # more net cash than market value
+        return None if x["cap"] is None else valuation.multiple(measure, x["cap"], x["figures"].get)
 
     @staticmethod
     def why_blank(on, last, x):

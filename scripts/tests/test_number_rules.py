@@ -138,4 +138,16 @@ for code in [1, 10]:
             tile = ownership._canada("BNS.TO")[0]
             check(tile["tone"] == "down" and "-C$50 k (1 buyer, 1 seller)" in tile["lines"][0], "signed CAD sales")
 
+
+
+# 10-K cash, marketable securities, debt, revenue (USD millions).
+for cap, debt, cash, sales in [(115.4, 9.536, 307.28, 21.045), (87, 0, 112.381, 1), (87, 0, 87, 1)]:
+    ev = cap+debt-cash
+    observed = dict(debt=debt, cash=cash, revenue=sales, ebitda=-156)
+    check(all(V.multiple(field, cap, observed.get) == V.NM for field in ("ev_sales", "ev_ebitda")), "ALEC / SAVA / zero EV")
+    amounts = C._ev_parts(dict(currency="USD", market_cap=cap*1e6, enterprise_value=ev*1e6,
+                               enterprise_to_ebitda=2, enterprise_to_revenue=1), "USD", {"USD": 1})
+    check(amounts["ev_usd"] == ev*1e6/1e9 and amounts["ev_sales"] is None and amounts["ev_ebitda"] is None, "signed EV, NM ratios")
+check(V.multiple("ev_sales", 1e6, dict(debt=40294, cash=20935, revenue=331839).get) > 0, "MSFT control")
+
 done("number_rules")

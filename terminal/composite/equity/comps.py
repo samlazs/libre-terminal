@@ -492,7 +492,7 @@ def _ev_figures(m, ccy, fx):
     if f == q:
         if mc and ev and ev > 0 and eve:
             out["nd_ebitda"] = (ev - mc) / (ev / eve)
-        if mc and ev and not 0.2 < ev / mc < 5:
+        if mc and ev and ev > 0 and not 0.2 < ev / mc < 5:
             out["nd_ebitda"] = None
             out["note"] = "EV and P/B left out: Yahoo reports them in the home currency"
             return out
@@ -503,7 +503,10 @@ def _ev_figures(m, ccy, fx):
             pb = price * C.MINOR_UNITS[ccy][1] / book if price and book else None
             if pb is None:
                 out["note"] = f"P/B left blank: minor-unit quote ({ccy}) could not be verified against major-unit book equity"
-        out.update(ev_usd=ev * rq / 1e9 if ev and rq else None, ev_ebitda=eve, ev_sales=evs, pb=pb, ev_q=ev)
+        if ev is not None and ev <= 0:
+            eve = evs = None
+            out["note"] = ". ".join(filter(None, (out["note"], "EV multiples not meaningful: enterprise value zero or negative")))
+        out.update(ev_usd=ev * rq / 1e9 if ev is not None and rq else None, ev_ebitda=eve, ev_sales=evs, pb=pb, ev_q=ev)
         return out
     rf = pos(fx.get(f))
     if not (mc and pos(rq) and rf):
@@ -520,6 +523,8 @@ def _ev_figures(m, ccy, fx):
                ev_ebitda=ev_usd / rf / ebitda if ev_usd > 0 and ebitda else None,
                ev_sales=ev_usd / rf / revenue if ev_usd > 0 and revenue else None,
                note=f"P/B left out: book value is reported in {f}")
+    if ev_usd <= 0:
+        out["note"] += ". EV multiples not meaningful: enterprise value zero or negative"
     if not ebitda or not revenue:
         out["note"] += ". Multiples require positive reported EBITDA or sales"
     return out
