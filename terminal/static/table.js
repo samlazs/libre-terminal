@@ -30,6 +30,7 @@
       var a = Math.abs(v);
       // a price under 1 that two decimals would round away (a penny stock at 0.0134) keeps the digits it trades in
       if (def.coarse && a >= 100) out = nf(2, 2, true).format(v);                // 49,672.29 in a column that is mostly prices like 0.0319
+      else if (def.big && a >= 1e6) out = a >= 1e9 ? nf(2, 2, true).format(v / 1e9) + "B" : nf(2, 2, true).format(v / 1e6) + "M";
       else if (def.finer && a < 1 && a > 0 && Math.abs(a * 100 - Math.round(a * 100)) > 1e-6) { var fine = a >= 0.01 || Math.abs(a * 1e4 - Math.round(a * 1e4)) < 1e-6 ? 4 : 6; out = nf(fine, fine, true).format(v); }
       else if (dp != null) out = nf(dp, def.maxDecimals || dp, true).format(v);       // maxDecimals: more where the figure has them (a policy rate of 4.125%)
       else if (abbrevMin && a >= abbrevMin) {
@@ -98,7 +99,7 @@
   var WORDS = { pe: "P/E", eps: "EPS", ytd: "YTD", mtd: "MTD", qtd: "QTD", usd: "USD", id: "ID", cik: "CIK", cusip: "CUSIP", isin: "ISIN", lei: "LEI", figi: "FIGI",
     sic: "SIC", etf: "ETF", nav: "NAV", aum: "AUM", ebitda: "EBITDA", ebit: "EBIT", roe: "ROE", roa: "ROA", roic: "ROIC", gdp: "GDP", cpi: "CPI", pce: "PCE",
     iv: "IV", oi: "OI", fx: "FX", ttm: "TTM", yoy: "y/y", qoq: "q/q", url: "URL", sec: "SEC", otc: "OTC", pct: "%", percent: "%", num: "No.", avg: "Avg",
-    fcf: "FCF", sga: "SG&A", rd: "R&D", ceo: "CEO", ois: "OIS", us: "US", uk: "UK", aaa: "AAA", aa: "AA", bbb: "BBB", bb: "BB", ccc: "CCC", ma: "MA", nsa: "NSA", sa: "SA", rfq: "RFQ", tips: "TIPS" };
+    fcf: "FCF", sga: "SG&A", rd: "R&D", ceo: "CEO", ois: "OIS", us: "US", uk: "UK", aaa: "AAA", aa: "AA", bbb: "BBB", bb: "BB", ccc: "CCC", ma: "MA", nsa: "NSA", sa: "SA", rfq: "RFQ", crd: "CRD", rssd: "RSSD", npi: "NPI", tips: "TIPS" };
   function pretty(field) {
     var f = String(field), m;
     if ((m = /^sven(y|py|f)(\d\d)$/i.exec(f))) return +m[2] + "Y " + { y: "zero-coupon", py: "par", f: "inst. forward" }[m[1].toLowerCase()];
@@ -190,6 +191,7 @@
     }
     if (allInt && PRICE.test(c.field)) allInt = false;           // a price target of 360 beside a price of 339.98 is 360.00
     c.def = Object.assign({}, d, { decimalPlaces: allInt ? 0 : p90 >= 1 || p90 === 0 ? 2 : p90 >= 0.01 ? 4 : 6 });
+    if (PERIOD.test(c.field) && p90 >= 1e6) c.def.big = true;     // a report with amounts and ratios under one another: 26.88B, 2.59
     if (/^(change|chg|net_change)$/i.test(c.field) && !allInt && priced) { c.def.decimalPlaces = 2; c.def.finer = true; c.def.byPrice = priced; }
     else if (PRICE.test(c.field)) c.def[c.def.decimalPlaces === 2 ? "finer" : "coarse"] = true;
   }
@@ -1135,6 +1137,9 @@
         } else {
           var isDate = type === "date" || DATE_RE.test(s);
           s = isDate ? T.fmtDate(s, c.clock) : s;
+          // a source that writes the level of a row as ">  >  gold": the level as an indent
+          var level = /^((?:>\s+)+)(?=\S)/.exec(s);
+          if (level) { s = s.slice(level[1].length); td.style.paddingLeft = 8 + 14 * level[1].match(/>/g).length + "px"; }
           if (s.length > 160) { td.title = s.slice(0, 3000); s = s.slice(0, 160) + "…"; }
           td.textContent = said || coded || s;
           if (said) td.title = "Filed as " + s; else if (coded) td.title = s;

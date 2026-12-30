@@ -173,12 +173,16 @@ CASES = r"""
     t.$("#btn-ai").click(); await wait(50); t.$("#btn-ai").click(); await wait(250);
     assert(field().value === "half a question", "still there after closing: " + field().value);
   });
+  await scenario("the dataset picker of a library card is one line of its bar", async () => {
+    const t = await page(); pages.push(t); const bar = t.doc.createElement("div"); bar.className = "w-params"; bar.innerHTML = '<div class="p lib"><label>Dataset (7)</label><button class="dd-btn lib-dd" type="button">Prices</button></div>';
+    t.doc.body.append(bar); const h = bar.firstChild.offsetHeight; bar.remove(); assert(h > 10 && h < 60, "height " + h);
+  });
   await scenario("a sign in a sentence is drawn, and copied as it was", async () => {
     const t = await page(); pages.push(t); const p = t.doc.createElement("p"); p.append(...t.signs("⚠ Refresh failed, or press ↻.")); t.doc.body.append(p);
     assert(p.textContent === "⚠ Refresh failed, or press ↻." && t.all("svg", p).length === 2 && t.all('[role="img"]', p).map(x => x.getAttribute("aria-label")).join() === "Warning,Reload", p.innerHTML); p.remove();
   });
 """
 report = run(CASES)
-check(report == "passed 6", "the running page in both looks: " + report[:900])
+check(report == "passed 7", "the running page in both looks: " + report[:900])
 print("CASE browser")
 done("test_controls")

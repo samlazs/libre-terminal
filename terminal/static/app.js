@@ -112,8 +112,8 @@
   function fixDefs(defs) {
     Object.keys(defs).forEach(function (id) {
       var d = defs[id], cols = d && d.data && d.data.table && d.data.table.columnsDefs;
-      (cols || []).forEach(function (c) { var rx = PCT_ALREADY[c.field]; if (rx && rx.test(id) && c.formatterFn === "normalizedPercent") c.formatterFn = "percent"; });
-      if (d && Array.isArray(d.params)) d.params.forEach(T.sayOptions);
+      (cols || []).forEach(function (c) { if (/^(Crd|Rfq|Rssd|Dte)\b/.test(c.headerName || "")) c.headerName = c.headerName.replace(/^\w+/, function (w) { return w.toUpperCase(); }); var rx = PCT_ALREADY[c.field]; if (rx && rx.test(id) && c.formatterFn === "normalizedPercent") c.formatterFn = "percent"; });
+      if (d && Array.isArray(d.params)) d.params.forEach(function (p) { T.sayOptions(p); if (/^(Crd|Rfq|Rssd|Dte)\b/.test(p.label || "")) p.label = p.label.replace(/^\w+/, function (w) { return w.toUpperCase(); }); });
       var req = REQ_PARAMS[id];
       if (req && d && Array.isArray(d.params)) d.params.forEach(function (p) { if (req.indexOf(p.paramName) >= 0) p.optional = false; });
       if (id === "equity_fundamental_filings_tmx_obb" && d && Array.isArray(d.params) && !d.params.some(function (p) { return p.paramName === "symbol"; })) {
