@@ -439,6 +439,7 @@ import contextvars as _contextvars  # noqa: E402
 STALE_NOTES = _contextvars.ContextVar("terminal_stale_notes", default=None)     # set per HTTP request by the guard
 CALLER_POOL = _contextvars.ContextVar("terminal_caller_pool", default="ui")     # "x" from composite views, "ui" from direct card calls, "outside" from other AI apps
 FORCE_REFRESH = _contextvars.ContextVar("terminal_force_refresh", default=False)
+HIDDEN_PARTS = _contextvars.ContextVar("terminal_hidden_parts", default=None)   # a list of this request: parts of a filing left out as hidden
 
 
 def caller_lane() -> str:
@@ -1092,6 +1093,64 @@ def install_sec_filings_cache_ttl(applied: list):
     cached_request._lt_submissions_ttl = True
     sec_cache.cached_request = cached_request
     applied.append("SEC company filings list refreshes every 15 minutes")
+
+
+def install_filing_hidden_text(applied: list):
+    """Words a filing hides from its readers (0 pt, white on white, off the page, a class that hides) go before openbb_sec makes markdown
+    of it: the converter drops the styles, so nobody could tell them from the text afterwards. MD&A rows say how many (hidden_parts),
+    sections in a header (X-Terminal-Hidden-Parts)."""
+    import functools
+
+    from ai.html_text import without_hidden
+    from openbb_sec.models import management_discussion_analysis as mda, sec_financials as sf
+
+    fetcher, statements = mda.SecManagementDiscussionAnalysisFetcher, sf.FinancialStatements
+    if getattr(fetcher.transform_data, "_terminal_hidden", False):
+        return
+    pages: collections.OrderedDict = collections.OrderedDict()     # address -> (page without its hidden words, how many): the last two, they are large
+    transform, page_of, to_text = fetcher.transform_data, statements.get_main_document_content, statements._clean_html_to_text
+
+    @functools.wraps(transform)
+    def transform_data(query, data, **kwargs):
+        if getattr(query, "raw_html", False) is True:
+            return transform(query, data, **kwargs)
+        data, count = dict(data), 0
+        for name in ("content", "exhibit_content"):
+            if isinstance(data.get(name), (str, bytes)):
+                raw = data[name].decode("utf-8", "ignore") if isinstance(data[name], bytes) else data[name]
+                data[name], n = without_hidden(raw)
+                count += n
+        out = transform(query, data, **kwargs)
+        out.hidden_parts = count
+        return out
+
+    @functools.wraps(page_of)
+    def get_main_document_content(self):
+        kept = pages.get(self._url)
+        if kept is None:
+            raw = page_of(self)
+            if not raw:
+                return raw
+            kept = pages[self._url] = without_hidden(raw)
+            while len(pages) > 2:
+                pages.popitem(last=False)
+        self.__dict__.update(_terminal_hidden=kept[1], _terminal_counted=True)
+        return kept[0]
+
+    @functools.wraps(to_text)
+    def _clean_html_to_text(self, html, keep_tables=False):
+        if html and html is not pages.get(self._url, ("",))[0]:
+            if isinstance(html, bytes):
+                html = html.decode("utf-8", "ignore")
+            html, n = without_hidden(html)              # a part of the page, or a text block of the XBRL file
+            if not self.__dict__.get("_terminal_counted"):
+                self.__dict__["_terminal_hidden"] = self.__dict__.get("_terminal_hidden", 0) + n
+        return to_text(self, html, keep_tables=keep_tables)
+
+    transform_data._terminal_hidden = True
+    fetcher.transform_data = staticmethod(transform_data)
+    statements.get_main_document_content, statements._clean_html_to_text = get_main_document_content, _clean_html_to_text
+    applied.append("hidden text of SEC filings left out and counted")
 
 
 FRED_KEY_MESSAGE = ("Missing credential 'fred_api_key'. This FRED dataset needs the free FRED key (series search, release tables and "
@@ -5773,7 +5832,11 @@ def install_blocking_route_offload(applied: list):
                             return sm._join(pairs)
                     return ""
 
-                return await asyncio.to_thread(_extract)
+                text = await asyncio.to_thread(_extract)
+                notes, hidden = HIDDEN_PARTS.get(), FinancialStatements.from_url(url, use_cache).__dict__.get("_terminal_hidden", 0)
+                if notes is not None and hidden:
+                    notes.append(hidden)
+                return text
 
             get_section_markdown._terminal_offloaded = True
             sm.get_section_markdown = get_section_markdown
@@ -7594,6 +7657,8 @@ def install_guard(port: str):
             cache_status: list = []
             substitute: dict = {}
             sub_tok = SUBSTITUTE.set(substitute)
+            hidden_parts: list = []
+            hidden_tok = HIDDEN_PARTS.set(hidden_parts)
             stale_tok = STALE_NOTES.set(stale_notes)        # this request's context (each ASGI request runs in its own)
             pool_tok = CALLER_POOL.set(headers.get("x-terminal-pool") if headers.get("x-terminal-pool") in ("x", "outside") else "ui")
             refresh_tok = FORCE_REFRESH.set(headers.get("x-terminal-refresh", "").strip().lower() in ("1", "true", "yes"))
@@ -7613,6 +7678,8 @@ def install_guard(port: str):
                     if stale_notes:
                         hs.append((b"x-terminal-stale", stale_header(stale_notes)))
                         expose.append(b"X-Terminal-Stale")
+                    if hidden_parts:
+                        hs.append((b"x-terminal-hidden-parts", str(sum(hidden_parts)).encode("ascii")))
                     if cache_status:
                         hs.append((b"x-terminal-cache", cache_status[0].encode("ascii")))
                         expose.append(b"X-Terminal-Cache")
@@ -7704,6 +7771,7 @@ def install_guard(port: str):
             finally:
                 SUBSTITUTE.reset(sub_tok)
                 STALE_NOTES.reset(stale_tok)
+                HIDDEN_PARTS.reset(hidden_tok)
                 CALLER_POOL.reset(pool_tok)
                 FORCE_REFRESH.reset(refresh_tok)
                 CACHE_STATUS.reset(cache_tok)
@@ -7767,6 +7835,7 @@ PATCHES = [
     Patch("usda_farm_households", "USDA farm household survey years", install_usda_farm_households, targets=_targets("openbb-government-us")),
     Patch("imf_table_scale_label", "IMF presentation table scale label", install_imf_table_scale_label, targets=_targets("openbb-imf")),
     Patch("oecd_dataflow_list", "OECD dataflow list", install_oecd_dataflow_list, targets=_targets("openbb-oecd")),
+    Patch("filing_hidden_text", "hidden text of SEC filings", install_filing_hidden_text, targets=_targets("openbb-sec")),
     Patch("cot_search_aliases", "COT search aliases", install_cot_search_aliases, targets=_targets("openbb-cftc")),
     Patch("sec_fact_any_tag", "SEC company facts tags", install_sec_fact_any_tag, targets=_targets("openbb-sec")),
     Patch("sec_pit_facts", "SEC company facts point-in-time filing versions", install_sec_pit_facts, targets=_targets("openbb-sec")),

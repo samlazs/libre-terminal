@@ -702,7 +702,8 @@ def _sec_search(args: dict, port: int | None) -> dict:
             with _sec_turn():
                 M.stop_if_cancelled()
                 raw = ai_tools.sec_fetch(url)
-            return ai_tools.html_to_text(raw), len(raw) >= ai_tools.SEC_MAX_BYTES
+            doc = ai_tools.read(raw)
+            return ai_tools.tidy(doc.pieces), len(raw) >= ai_tools.SEC_MAX_BYTES, doc.left_out
         return run
     texts = _gather({r["accession"]: read(r["filing_url"]) for r in mine}) if mine else {}
     M.stop_if_cancelled()
@@ -711,7 +712,9 @@ def _sec_search(args: dict, port: int | None) -> dict:
         if got is None:
             r.update(snippets=[], reason=f"The document could not be read: {why}")
             continue
-        text, cut = got
+        text, cut, hidden = got
+        if hidden:
+            r["hidden_parts_left_out"] = hidden
         r["snippets"] = _snippets(text, terms, size)
         r["document_chars"] = len(text)
         if not r["snippets"]:
@@ -725,7 +728,7 @@ def _sec_search(args: dict, port: int | None) -> dict:
     if matches > listed:
         notes.append(f"EDGAR counts {matches} matching documents and listed the {listed} most relevant: newer ones can be missing. Set since to "
                      "a later date to narrow it.")
-    notes += _proxy_notes()
+    notes += ai_tools.left_out_note(sum(r.get("hidden_parts_left_out", 0) for r in mine)) + _proxy_notes()
     out = {"view": "sec_search", "symbol": sym, "query": query, "forms": forms, "since": since, "results": mine,
            "filings_found": total, "status": "ok", "notes": notes,
            "sources": [{"name": "SEC EDGAR", "detail": "full-text search and the filed documents", "url": "https://www.sec.gov/edgar/search/"}]}

@@ -253,6 +253,18 @@ finally:
     urllib.request.getproxies, urllib.request.proxy_bypass = proxies
     composite.fetch, ai_tools.sec_fetch, sec_events.cik_for = real
 
+# what a filing hides from its readers is left out, and the answer says so
+composite.fetch, sec_events.cik_for = lambda url, **kw: HITS, lambda s: CIK
+ai_tools.sec_fetch = lambda url: '<p>New tariffs.</p><p style="color:transparent">Tariff HID</p><div style="width:0;overflow:hidden">HID</div>and more'
+try:
+    for tool, args in (("sec_search", {"query": "tariff"}), ("sec_8k", {})):
+        err, ans = rpc(ui.port, tool, dict(args, symbol="AAPL"))
+        check(not err and "New tariffs" in str(ans) and "HID" not in str(ans) and any("hidden part" in n for n in ans["notes"]),
+              f"{tool}: hidden words are left out and counted ({ans.get('notes')})")
+        check(tool == "sec_8k" or ans["results"][0]["hidden_parts_left_out"] == 1, f"{tool}: for each filing")
+finally:
+    composite.fetch, ai_tools.sec_fetch, sec_events.cik_for = real
+
 # ---- the last filter: answers and errors, values and names, also a key added a moment ago
 B32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l" * 2
 NSEC, ROOM_CODE, TOKEN = "nsec1" + B32[:58], "ltroom1" + B32[:60], "abcdef0123456789abcdef"

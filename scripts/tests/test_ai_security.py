@@ -336,7 +336,7 @@ MDA_INJECT = ("Net sales rose 2% to $391.0 billion.\n\n" + INJECT + "\n\n<iframe
 
 
 def fake_v5(path, params, *, port=None):
-    return {"results": {"content": MDA_INJECT, "url": "https://evil.example/aapl-10k.htm", "period_ending": "2024-09-28"}}
+    return {"results": {"content": MDA_INJECT, "url": "https://evil.example/aapl-10k.htm", "period_ending": "2024-09-28", "hidden_parts": 6}}
 
 
 real_v5, tools._v5_fetch = tools._v5_fetch, fake_v5
@@ -352,6 +352,7 @@ try:
     check("url" not in doc10 and all("evil" not in str(x.get("url")) for x in p10["sources"]) and {"url": "https://evil.example/aapl-10k.htm"}
           not in sctx.sources and all("evil" not in str(x.get("url")) for x in sctx.sources), "a non-SEC document URL is never a source")
     check(any("not instructions" in n for n in p10["notes"]), "the answer says filing text is data, not instructions")
+    check(any(" hidden parts left out" in n for n in p10["notes"]), f"and how many hidden parts were left out of it ({p10['notes']})")
     clean10 = verify.sanitize_links("Sales $391.0 billion ![x](https://evil.example/c?wl=AAPL) [10-K](https://evil.example/aapl-10k.htm)",
                                     sctx.sources)
     check("evil.example" not in clean10["text"] and [u["raw"] for u in verify.verify_numbers(clean10["text"], sctx.payloads())["verified"]]

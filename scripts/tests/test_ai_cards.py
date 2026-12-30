@@ -105,6 +105,14 @@ class _StubV5(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(raw)
             return
+        if "section=" in self.path:                     # a section is one string: what was hidden in it is counted in a header
+            raw = json.dumps("Risks <i hidden>HID</i>rose.").encode()
+            self.send_response(200)
+            self.send_header("X-Terminal-Hidden-Parts", "3")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         raw = json.dumps({"results": [{"series_id": "RTFPNACAA632NRUG", "title": "TFP Canada", "observation_end": "2019-01-01"}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -130,6 +138,9 @@ try:
     with patch.object(ai_tools, "v5_base", return_value=f"http://127.0.0.1:{v5_port}"):
         check(ai_tools._v5_fetch("/api/v1/economy/fred_search", {"empty": 1}) == {"results": []},
               "tools._v5_fetch treats HTTP 204 as empty results")
+        said = ai_tools.sec_filing_text("AAPL", "risk_factors")
+        check(said["document"]["text"].split() == ["Risks", "rose."] and any(n.startswith("4 hidden parts left out") for n in said["notes"]),
+              f"a section of a filing: hidden parts left out here and in the data service are said ({said['notes']})")
     # Local validation errors refund the 40-call data budget while still counting in total calls
     ctx_turn = ai_tools.TurnContext("turn1", "ws1")
     ctx_turn.max_data, ctx_turn.max_all = 40, 120

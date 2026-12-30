@@ -1,286 +1,412 @@
 """The text a reader of an HTML page sees: tags gone, and what the page hides gone with everything inside it.
 
-A filing or a press release is text from outside. Words it hides from people (display:none, the machine-readable part of an
-inline XBRL filing, a comment) must not reach a model as if they were in the document. Elements are followed the way a browser
-follows them: a hidden element ends where its own end tag, or the end of what holds it, really closes it.
+A filing or a press release is text from outside. Words it hides from people (display:none, white on white, the machine-readable part of
+an inline XBRL filing, a comment) must not reach a model as if they were in the document. The page is read by Python's own HTML parser and
+its elements are followed as a browser follows them; page_style.py says what their styles do. What was left out is counted, so that an
+omission by mistake can be seen.
 
-One pass from left to right, whatever the page looks like: an open quote, comment or script without an end runs to the end of
-the page, as in a browser, so nothing is read twice. Standard library only.
+One pass from left to right (two when the page has a <style>), whatever the page looks like. Standard library only.
 """
 
 from __future__ import annotations
 
-import html
 import re
+from bisect import bisect_left
+from html.parser import HTMLParser
+from typing import NamedTuple
 
-_VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
-_RAW = frozenset("script style title textarea xmp iframe noembed noframes noscript".split())     # their content is text up to their own end tag
-_DROP = frozenset("script style title noscript template svg ix:header ix:hidden iframe noembed noframes object dialog datalist canvas audio video".split())
-_SCOPE = frozenset("table td th caption html template object marquee applet svg".split())   # an end tag inside closes nothing outside
+from .page_style import BLACK, LINK, Look, Sheet, State, legacy_colour, marks_of
+
+_VOID = frozenset("area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr".split())
+_RAW = ("script", "style", "xmp", "iframe", "noembed", "noframes", "noscript")      # their content is text up to their own end tag
+_SILENT = frozenset("script style title".split())                                   # never a part of the document: not counted either
+_DROP = _SILENT | frozenset("textarea noscript template svg ix:header ix:hidden iframe noembed noframes object dialog datalist canvas audio video "
+                            "annotation annotation-xml rp".split())
+_MARKER = frozenset("td th caption template object marquee applet".split())         # nothing that is open inside goes on after it
+_SCOPE = _MARKER | frozenset(("html", "table", "svg"))                              # an end tag inside closes nothing outside
 _TABLE = frozenset("table thead tbody tfoot tr td th caption colgroup".split())
-_BLOCK = frozenset("address article aside blockquote body center dd details dialog dir div dl dt fieldset figcaption figure footer form h1 h2 h3 "
-                   "h4 h5 h6 header hgroup html li main menu nav ol p pre search section summary ul".split()) | _SCOPE | _TABLE
-_AGAIN = frozenset("a b big code em font i nobr s small strike strong tt u".split())    # open again after a block that ended around them
+_HEADS = tuple(f"h{n}" for n in range(1, 7))
+_BLOCK = frozenset("address article aside blockquote body center dd details dialog dir div dl dt fieldset figcaption figure footer form "
+                   "header hgroup li listing main menu nav ol p plaintext pre search section select summary ul xmp".split()) | set(_HEADS) | _SCOPE | _TABLE
+_STOPS = (_BLOCK | {"button"}) - {"address", "div", "p"}           # a new <li> ends the last one, but not from inside one of these
+_ROWS = frozenset("table thead tbody tfoot tr".split())            # what stands in these and not in a cell is shown before the table
+_FORMAT = frozenset("a b big code em font i nobr s small strike strong tt u".split())    # open again after a block that ended around them
 _BREAK = frozenset("br p div tr li h1 h2 h3 h4 h5 h6 table".split())
-_ENDS = {"li": ("li",), "dt": ("dt", "dd"), "dd": ("dt", "dd"), "td": ("td", "th"), "th": ("td", "th"), "tr": ("td", "th", "tr"),
-         "option": ("option",), **{t: ("td", "th", "tr", "tbody", "thead", "tfoot") for t in ("tbody", "thead", "tfoot")}}  # a new one ends the last
-
-_NAME = re.compile(r"</?([A-Za-z][^\s/>]*)")
-_PLAIN = re.compile(r"\s*/?>")                                      # a tag without attributes
-_ATTR = re.compile(r"[\s/]*(?:(>)|([^\s/>][^\s/>=]*)(\s*=\s*)?)")
-_BARE = re.compile(r"[^\s>]*")
-_COMMENT_END = re.compile(r"--!?>")
-_SHORT = re.compile(r"</?[A-Za-z][^<>]{0,2000}>")
-_CSS_COMMENT, _CSS_ESCAPE = re.compile(r"/\*.*?(?:\*/|\Z)", re.S), re.compile(r"\\(?:([0-9a-fA-F]{1,6})\s?|(.))", re.S)
-_FAR = re.compile(r"-\s*\d{4,}")
-_GIVEN = re.compile(r"[\d.]+(?:px|pt|pc|cm|mm|in|q|rem|vw|vh)|(?:x{1,3}-)?(?:small|large)|medium")     # a font size of its own, not a share of the one around
-_SELECTOR = re.compile(r"([a-z][a-z0-9:-]*)?([.#][\w-]+)?", re.I)
-
-
-def _css(text: str) -> str:
-    def char(m):
-        n = int(m.group(1), 16) if m.group(1) else 0
-        return m.group(2) or (chr(n) if 0 < n < 0x110000 else " ")
-    return _CSS_ESCAPE.sub(char, _CSS_COMMENT.sub("", text))
+_CELLS = {"td": ("table", "tbody", "thead", "tfoot", "tr"), "th": ("table", "tbody", "thead", "tfoot", "tr"), "tr": ("table", "tbody", "thead", "tfoot"),
+          **{t: ("table",) for t in ("tbody", "thead", "tfoot", "caption", "colgroup")}}       # what each of them stands in, whatever was left open there
+_ENDS = {"li": ("li",), "dt": ("dt", "dd"), "dd": ("dt", "dd"), "option": ("option",)}         # a new one ends the last
+_FONT = {"1": 10.0, "2": 13.0, "3": 16.0, "4": 18.0, "5": 24.0, "6": 32.0, "7": 48.0}
+_SMALLER = Look(size=(None, 0.83))
+_GONE = Look(gone=True)
+_PLAIN: tuple = (Look(), [])
+_NAMES = _VOID | set(_RAW) | _DROP | _BLOCK | _FORMAT | _SCOPE | frozenset(
+    "abbr acronym b bdi bdo blink button cite data del dfn head ins kbd label legend map mark meter optgroup output picture progress q rb rt rtc ruby samp "
+    "slot span sub sup tbody time var".split())
+_ALONE = frozenset("hidden nowrap noshade compact checked disabled selected open reversed ismap async defer".split())
+_BARE_TAG, _END_TAG = re.compile(r"[A-Za-z][\w:-]*\s*/?>"), re.compile(r"[A-Za-z][\w:-]*\s*>")
+_TELLS = re.compile(r"\s(?:style|class|id|hidden)\s*(?:[=/>]|\Z)")
+_TODAY = re.compile(r"doctype\s+html\s*(?:\Z|system|public\s*(?:\"-//w3c//dtd (?:xhtml 1|html 4\.01?//)|[^>]*html 4\.01 (?:trans|frame)[^>]*http))", re.I)
+_AGAIN_MAX, _WORK_MAX = 30, 3_000_000
 
 
-_NOTHING = (False, None, None)
+class Page(NamedTuple):
+    pieces: list                # visible text, with a line break or a space where a tag stood
+    left_out: int               # parts with words in them that a reader of the page does not see
 
 
-def _zero(value: str) -> bool:
-    number = value.rstrip("abcdefghijklmnopqrstuvwxyz%")
-    return "0" in number and not number.strip("+-0.")
+class _Entry:
+    __slots__ = ("name", "kinds", "spec", "before", "after", "marks")
+
+    def __init__(self, name, kinds, spec, before):
+        self.name, self.kinds, self.spec, self.before, self.after, self.marks = name, kinds, spec, before, [], frozenset()
 
 
-def _effect(style: str) -> tuple:
-    """What these declarations do to the element: (hidden with all it holds, text of no size, text not visible). The last two are
-    handed down until an element inside sets its own: True, False, or None when nothing is said."""
-    if ":" not in style:
-        return _NOTHING
-    said: dict = {}
-    for line in _css(style).lower().split(";"):
-        name, _colon, value = line.partition(":")
-        name, value, must = name.strip(), value.split("!", 1)[0].strip(), "!" in value and "important" in value
-        if must or not said.get(name, ("", False))[1]:              # the last word counts, an !important one before the others
-            said[name] = value, must
-    get = lambda name: said[name][0] if name in said else ""  # noqa: E731
-    gone = (get("display") == "none" or get("mso-hide") == "all" or get("content-visibility") == "hidden" or _zero(get("opacity"))
-            or any(_FAR.match(get(k)) for k in ("text-indent", "left", "top")))
-    tiny = None
-    for name, value in ((k, v[0]) for k, v in said.items() if k in ("font", "font-size")):
-        for word in value.replace("/", " / ").split()[:12]:
-            if _zero(word) or _GIVEN.fullmatch(word):
-                tiny = _zero(word)
-                break
-    seen = get("visibility")
-    return gone, tiny, None if seen not in ("hidden", "collapse", "visible") else seen != "visible"
+def _inside(state: State, spec: tuple) -> State:
+    """The state within an element: what is sure, and gone when a rule that cannot be judged would hide the text."""
+    does, unsure = spec
+    new = state.inside(does)
+    if unsure and new.readable and not all(state.inside(maybe).readable for maybe in unsure):
+        return new._replace(gone=True)
+    return new
 
 
-def _merge(first: tuple, then: tuple) -> tuple:
-    return first[0] or then[0], first[1] if then[1] is None else then[1], first[2] if then[2] is None else then[2]
-
-
-def _sheet(css: str, rules: dict) -> None:
-    """What the rules of one <style> do, by the last part of a plain selector: tag, .class, #id or tag.class. Rules inside
-    @media and the like say what another device shows: left out."""
-    css, i, depth, rule = _css(css), 0, 0, []
-    for m in re.finditer(r"[{}]", css):
-        head, i = css[i:m.start()], m.end()
-        if m.group() == "}":
-            does = _effect(head) if depth == 1 and rule else _NOTHING
-            if does != _NOTHING:
-                for name in rule:
-                    rules[name] = _merge(rules.get(name, _NOTHING), does)
-            depth = max(0, depth - 1)
-        else:
-            depth += 1
-            if depth == 1:
-                head = head.rpartition(";")[2]
-                parts = [] if head.lstrip().startswith("@") else [x.split() for x in head.lower().split(",") if ":" not in x]
-                rule = [x[-1] for x in parts if x and _SELECTOR.fullmatch(x[-1])]
-
-
-def _tag(s: str, i: int):
-    """(name, is an end tag, {attribute: value}, position after it) of the tag at i, or None when it never ends."""
-    m = _NAME.match(s, i)
-    name, end = m.group(1).lower(), s[i + 1] == "/"
-    done = _PLAIN.match(s, m.end())
-    if done:
-        return name, end, {}, done.end()
-    at, attrs = m.end(), {}
-    while True:
-        m = _ATTR.match(s, at)
-        if not m:
-            return None
-        at = m.end()
-        if m.group(1):
-            return name, end, attrs, at
-        value = ""
-        if m.group(3):
-            quote = s[at:at + 1]
-            if quote in ('"', "'") and quote:
-                stop = s.find(quote, at + 1)
-                if stop < 0:
-                    return None
-                value, at = s[at + 1:stop], stop + 1
-            else:
-                bare = _BARE.match(s, at)
-                value, at = bare.group(), bare.end()
-        key = m.group(2).lower()
-        if key in ("style", "hidden", "class", "id", "size"):              # the first one counts, as in a browser
-            attrs.setdefault(key, html.unescape(value))
-
-
-class _Open:
+class _Tree:
     """The open elements, and for each name (and each kind) where it is open: every question is answered without a search."""
 
     def __init__(self):
-        self.stack, self.where, self.hidden = [], {}, 0
-        self.tiny = self.unseen = False     # handed down from the elements around: text of no size, text not visible
-        self.again: dict = {}               # a hidden <b> cut off by the end of its block goes on after it, until </b>: {name: [depth]}
+        self.stack, self.where, self.state, self.work = [], {}, State(), 0
+        self.waiting: list = []                         # <b>, <font> that a block's end cut off: open again when text comes, innermost first
+        self.old, self.form = True, False
 
-    def last(self, name: str) -> int:
-        at = self.where.get(name)
-        return at[-1] if at else -1
+    def last(self, *names: str) -> int:
+        return max((at[-1] for n in names if (at := self.where.get(n))), default=-1)
 
-    @property
-    def shows(self) -> bool:
-        return not (self.hidden or self.tiny or self.unseen)
+    def in_table(self) -> bool:
+        return self.last("table") > self.last("td", "th", "caption")
 
-    def push(self, name: str, does: tuple) -> None:
-        hides, tiny, unseen = does
-        kinds = (name,) + (("*scope",) if name in _SCOPE else ()) + (("*block",) if name in _BLOCK else ())
+    def _around(self, at: int, state: State, name: str = "") -> State:
+        """The state of what comes at `at`. Loose in a table (not in a cell), a browser moves it out in front of the table."""
+        if at and name not in _CELLS and self.stack[at - 1].name in _ROWS and self.stack[at - 1].kinds:
+            tables = self.where["table"]
+            return self.stack[tables[bisect_left(tables, at) - 1]].before
+        return state
+
+    def push(self, name: str, spec: tuple) -> None:
+        kinds = ((name,) + (("*scope",) if name in _SCOPE else ()) + (("*block",) if name in _BLOCK else ())
+                 + (("*stop",) if name in _STOPS else ()))
+        entry, around = _Entry(name, kinds, spec, self.state), self._around(len(self.stack), self.state, name)
         for k in kinds:
             self.where.setdefault(k, []).append(len(self.stack))
-        self.stack.append((kinds, hides, bool(hides or tiny or unseen), self.tiny, self.unseen))
-        self.hidden += hides
-        self.tiny = self.tiny if tiny is None else tiny
-        self.unseen = self.unseen if unseen is None else unseen
+        if name in _MARKER:
+            entry.after, self.waiting = self.waiting, []
+        self.stack.append(entry)
+        self.state = _inside(around, spec)
+
+    def text(self) -> State:
+        """The state of text that comes now."""
+        waiting, self.waiting = self.waiting, []
+        for e in reversed(waiting):
+            self.push(e.name, e.spec)
+        return self._around(len(self.stack), self.state)
 
     def cut(self, at: int, own: bool = False) -> None:
         """Close everything from `at` on. own: the element at `at` by its own end tag."""
+        again = self.waiting
         while len(self.stack) > at:
-            kinds, hides, any_way, self.tiny, self.unseen = self.stack.pop()
-            depth = len(self.stack)
-            for k in kinds:
+            e = self.stack.pop()
+            self.state = e.before
+            for k in e.kinds:
                 self.where[k].pop()
-            self.hidden -= hides
-            if any_way and kinds[0] in _AGAIN and not (own and depth == at):
-                self.again.setdefault(kinds[0], []).append(depth)
-                self.hidden += 1
-            elif kinds[0] in _SCOPE:                    # nothing goes on out of a table cell
-                for depths in self.again.values():
-                    while depths and depths[-1] > depth:
-                        depths.pop()
-                        self.hidden -= 1
+            if e.name in _MARKER:
+                again = e.after
+            elif e.name in _FORMAT and e.kinds and not (own and len(self.stack) == at):
+                again.append(e)
+        kept, seen = [], {}
+        for e in again:                                 # a browser opens at most three equal ones again
+            n = seen[e.name, e.spec[0]] = seen.get((e.name, e.spec[0]), 0) + 1
+            if n <= 3:
+                kept.append(e)
+        if len(kept) > _AGAIN_MAX:
+            kept = kept[:_AGAIN_MAX]
+            kept[-1].spec = (_GONE, [])                 # cannot be judged any more
+        self.waiting = kept
+
+    def lift(self, at: int) -> None:
+        """End the element at `at` and leave open what stands inside it: </b> below a block that began in the <b>."""
+        self.work += len(self.stack) - at
+        if self.work > _WORK_MAX:
+            return
+        e = self.stack[at]
+        for k in e.kinds:
+            self.where[k].remove(at)
+        e.kinds, e.spec, state = (), (Look(), []), e.before
+        for n in range(at, len(self.stack)):
+            e = self.stack[n]
+            e.before = state
+            state = _inside(self._around(n, state, e.name), e.spec)
+        self.state = state
 
     def close(self, name: str) -> None:
-        at = self.last(name)
-        wall = self.last("table") if name in _TABLE else self.last("*scope") if name in _BLOCK else self.last("*block")
-        if name in ("html", "body") or (name == "form" and at != len(self.stack) - 1):
+        if name in ("html", "body"):
             return                                      # these close nothing that is open inside them
-        if at >= 0 and at >= wall:
+        if name == "form":
+            self.form = False
+        if name in _FORMAT and (e := next((e for e in self.waiting if e.name == name), None)):
+            self.waiting.remove(e)
+            return
+        at = self.last(*_HEADS) if name in _HEADS else self.last(name)
+        if at < 0:
+            return
+        if name in _TABLE:
+            wall = self.last("table")
+        elif name == "li":
+            wall = self.last("*scope", "ul", "ol")
+        elif name in _BLOCK or name in _FORMAT or name.startswith("ix:"):
+            wall = self.last("*scope")
+        else:
+            wall = self.last("*block")
+        if at < wall:
+            return
+        if name == "form" and at < len(self.stack) - 1:         # what is open in it stays in it, what comes after that does not
+            e = self.stack[at]
+            for k in e.kinds:
+                self.where[k].remove(at)
+            e.kinds, self.stack[at + 1].before = (), e.before
+            return
+        if name not in _BLOCK and (block := self.last("*block")) > at:
+            blocks = self.where["*block"]
+            if len(blocks) - bisect_left(blocks, at) < 8:       # as often as a browser tries; what stands in the block and is no block ends too
+                self.cut(block + 1)
+            self.lift(at)
+        else:
             self.cut(at, own=True)
-        elif self.again.get(name):
-            self.again[name].pop()
-            self.hidden -= 1
 
-    def begin(self, name: str) -> None:
-        """A start tag that ends an element left open: <p>one<div>, <li>one<li>, <td>one<td>."""
-        if name in _BLOCK and self.last("p") > self.last("*scope"):
+    def begin(self, name: str) -> bool:
+        """A start tag that ends an element left open: <p>one<div>, <li>one<li>, <td>one<td>. False: nothing stands in this element,
+        because a browser ignores the tag there or ends it at once."""
+        if name in _CELLS:
+            table = self.last("table")
+            if table < 0:
+                return False
+            at = self.last(*_CELLS[name])
+            if at >= table and at + 1 < len(self.stack):
+                self.cut(at + 1)
+            if name in ("td", "th", "tr") and self.last("tbody", "thead", "tfoot") < table:
+                self.push("tbody", _PLAIN)              # a browser puts in what the page left out
+            if name in ("td", "th") and self.last("tr") < table:
+                self.push("tr", _PLAIN)
+            return name != "colgroup"
+        if name == "form":
+            if self.form:
+                return False
+            self.form = True
+            if self.in_table():
+                return False
+        if name == "table" and self.in_table():
+            self.cut(self.last("table"))
+        if name in _BLOCK and name not in ("select", "caption") and self.last("p") > self.last("*scope") and not (name == "table" and self.old):
             self.cut(self.last("p"))
-        wall = self.last("table")
-        ends = [self.last(n) for n in _ENDS.get(name, ())]
-        if name in ("li", "dt", "dd", "option"):
-            wall = max(self.last("*scope"), *(self.last(n) for n in ("ul", "ol", "dl", "menu", "select")))
-        ends = [at for at in ends if at > wall]
-        if ends:
-            self.cut(min(ends))
+        if name in _HEADS and self.stack and self.stack[-1].name in _HEADS:
+            self.cut(len(self.stack) - 1)
+        if name == "a" and (self.last("a") > self.last("*scope") or any(e.name == "a" for e in self.waiting)):
+            self.close("a")
+        ends = self.last(*_ENDS.get(name, ()))
+        if ends >= 0 and ends >= self.last("*stop"):
+            self.cut(ends)
+        if name not in _BLOCK:
+            self.text()
+        return True
 
 
-def _raw_end(s: str, name: str, i: int, ends: dict) -> int:
-    """Where the text of a <script> or its like ends."""
-    rx = ends.get(name) or ends.setdefault(name, re.compile(rf"</{re.escape(name)}(?=[\s/>])", re.I))
-    m = rx.search(s, i)
-    return m.start() if m else len(s)
+class _Parser(HTMLParser):
+    CDATA_CONTENT_ELEMENTS = _RAW
+    RCDATA_CONTENT_ELEMENTS = ("textarea", "title")
+
+    def updatepos(self, i, j):              # called after every piece of the page; nobody asks for line numbers
+        return j
+
+    def parse_comment(self, i, report=True):
+        if self.rawdata.startswith((">", "->"), i + 4):         # <!--> is a whole comment
+            self.handle_comment("")
+            return self.rawdata.index(">", i) + 1
+        return super().parse_comment(i, report)
+
+    def read(self, page: str) -> None:
+        self.feed(page)
+        self.parsed = len(page) - len(self.rawdata)
+        self.close()
 
 
-def _styles(s: str) -> dict:
-    rules: dict = {}
-    i, ends = 0, {}
-    start = re.compile(r"<style(?=[\s/>])", re.I)
-    while m := start.search(s, i):
-        i = s.find(">", m.end())
-        if i < 0:
-            break
-        stop = _raw_end(s, "style", i, ends)
-        _sheet(s[i + 1:stop], rules)
-        i = stop
-    return rules
+class _Styles(_Parser):
+    """The rules of the page's <style> elements, wherever they stand (not in a comment, a script or a template)."""
+
+    def __init__(self):
+        super().__init__()
+        self.sheet, self.media, self.quiet = Sheet(), None, 0
+
+    def handle_starttag(self, tag, attrs):
+        self.quiet += tag == "template"
+        if tag == "style":
+            a = dict(reversed(attrs))
+            media = (a.get("media") or "all").strip().lower()
+            self.media = None if self.quiet or (a.get("type") or "text/css").strip().lower() != "text/css" or media in ("print", "speech") else media
+
+    handle_startendtag = handle_starttag
+
+    def handle_endtag(self, tag):
+        self.quiet = max(0, self.quiet - (tag == "template"))
+
+    def handle_data(self, data):
+        if self.cdata_elem == "style" and self.media:
+            self.sheet.add(data, sure=self.media in ("all", "screen"))
 
 
-def visible(raw: str, markdown: bool = False):
-    """Pieces of the page's visible text, a line break or a space where a tag stood. markdown: text that only holds some tags; a
-    "<" that starts none ("below <NAV") is text there, and lines stay as they are."""
-    s, i, size, ends, tree = raw, 0, len(raw), {}, _Open()
-    sheet = _styles(s)
-    old = not re.search(r"(?i)<!doctype\s+html", s[:4000])              # without a doctype a table starts with a font size of its own
-    while i < size:
-        j = s.find("<", i)
-        if j < 0:
-            j = size
-        if j > i and tree.shows:
-            yield s[i:j]
-        if j >= size:
+class _Reader(_Parser):
+    def __init__(self, sheet: Sheet, markdown: bool):
+        super().__init__()
+        self.sheet, self.markdown, self.pieces, self.left_out = sheet, markdown, [], 0
+        self.cuts, self.cutting, self.parsed = [], False, 0         # where the hidden words stand in the source
+        self.tree, self.in_hidden, self.body, self.link, self.words_until, self.spent = _Tree(), False, BLACK, LINK, 0, 0
+
+    # ---- text that only holds some tags: a "<" that starts none ("below <NAV") is text there
+    def _is_tag(self, i: int) -> bool:
+        s = self.rawdata
+        if _BARE_TAG.match(s, i + 1):
+            return True
+        if i < self.words_until:                        # inside a "tag" that was none: nothing in it had a value
+            return False
+        end = self.check_for_whole_start_tag(i)
+        stop = end if end > 0 else len(s)
+        inside, self.spent = s[i + 1:stop].lower(), self.spent + stop - i
+        words = inside.rstrip("/>").split()
+        if "=" not in inside and _ALONE.isdisjoint(words):
+            self.words_until = stop
+            return False
+        name = words[0].split("/")[0]
+        return name in _NAMES or name.startswith("ix:") or self.spent > 20 * len(s) or bool(_TELLS.search(inside))
+
+    def _as_text(self, i: int) -> int:
+        self.handle_data("<")
+        return i + 1
+
+    def parse_starttag(self, i):
+        return super().parse_starttag(i) if not self.markdown or self._is_tag(i) else self._as_text(i)
+
+    def parse_endtag(self, i):
+        if self.markdown and not self.cdata_elem and not _END_TAG.match(self.rawdata, i + 2):
+            return self._as_text(i)
+        return super().parse_endtag(i)
+
+    def parse_html_declaration(self, i):
+        return self._as_text(i) if self.markdown else super().parse_html_declaration(i)
+
+    def parse_pi(self, i):
+        return self._as_text(i) if self.markdown else super().parse_pi(i)
+
+    def updatepos(self, i, j):
+        if self.cutting:                                # handle_data was just given the text from i to j
+            self.cuts.append((self.parsed + i, self.parsed + j))
+            self.cutting = False
+        return j
+
+    # ---- the page
+    def handle_decl(self, decl):
+        if self.tree.old and not self.tree.stack:
+            self.tree.old = not _TODAY.match(decl)
+
+    def handle_comment(self, data):
+        self.pieces.append(" ")
+
+    def handle_data(self, data):
+        if self.cdata_elem in _SILENT or not data:
             return
-        if not (_SHORT if markdown else _NAME).match(s, j):
-            after = s[j + 1:j + 2] if not markdown or s.startswith("<!--", j) else ""
-            if after not in ("!", "?", "/"):                                    # "< 5%"
-                if tree.shows:
-                    yield "<"
-                i = j + 1
-                continue
-            if s.startswith("<!--", j) and not s.startswith((">", "->"), j + 4):        # (<!--> is a whole comment)
-                m = _COMMENT_END.search(s, j + 4)
-                stop = m.end() if m else 0
-            else:
-                stop = s.find(">", j) + 1
-            if not stop:
-                return
-            i = stop
-            yield " "
-            continue
-        tag = _tag(s, j)
-        if tag is None:
+        if self.tree.text().readable:
+            self.pieces.append(data)
+            self.in_hidden = self.in_hidden and data.isspace()
+        elif not data.isspace():
+            self.cutting = True
+            if not self.in_hidden:
+                self.left_out, self.in_hidden = self.left_out + 1, True
+
+    def _own(self, tag: str, attrs: dict) -> Look:
+        """What the tag itself does, and the attributes that said it before there were styles."""
+        ink = ground = size = None
+        if tag == "font":
+            ink, size = legacy_colour(attrs.get("color") or ""), (attrs.get("size") or "").strip()
+            size = (_FONT[size], None) if size in _FONT else (None, 0.83) if size.startswith("-") else (16.0, None) if size else None
+        elif tag in ("small", "sub", "sup"):
+            size = _SMALLER.size
+        elif tag == "a" and "href" in attrs:
+            ink = self.link
+        elif tag == "table" and self.tree.old:               # without a doctype a table starts with a font of its own
+            ink, size = self.body, (16.0, None)
+        elif tag == "body":
+            ink = legacy_colour(attrs.get("text") or "")
+            self.link = legacy_colour(attrs.get("link") or "") or self.link
+        elif tag == "mark":
+            ink, ground = BLACK, (255, 255, 0, 1.0)
+        if attrs.get("bgcolor") and tag in ("body", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "marquee"):
+            ground = legacy_colour(attrs["bgcolor"])
+        return Look(tag in _DROP or "hidden" in attrs, size, None, ink, ground)
+
+    def handle_starttag(self, tag, attrs, closed=False):
+        if tag == "image":
+            tag = "img"
+        self.pieces.append("\n" if tag in _BREAK and not self.markdown else " ")
+        if not self.tree.begin(tag) or tag in _VOID or closed and (tag == "svg" or tag.startswith("ix:")):
             return
-        name, end, attrs, i = tag
-        yield "\n" if name in _BREAK and not markdown else " "
-        if end:
-            tree.close(name)
-            continue
-        tree.begin(name)
-        does = (name in _DROP or "hidden" in attrs, False if (name == "table" and old) or attrs.get("size") and name == "font" else None, None)
-        if sheet:
-            words = ["." + c for c in attrs.get("class", "").lower().split()] + (["#" + attrs["id"].strip().lower()] if attrs.get("id") else [])
-            for w in (name, *words, *(name + w for w in words)):
-                if w in sheet:
-                    does = _merge(does, sheet[w])
-        if "style" in attrs:
-            does = _merge(does, _effect(attrs["style"]))
-        if name in _RAW:
-            stop = _raw_end(s, name, i, ends)
-            if not does[0] and tree.shows:
-                yield s[i:stop]
-            i = stop
-            continue
-        if name not in _VOID and not (s[i - 2:i] == "/>" and (name == "svg" or name.startswith("ix:"))):
-            tree.push(name, does)
+        a = dict(reversed(attrs))                       # the first one counts, as in a browser
+        around = tuple((e.name, e.marks) for e in self.tree.stack[-60:] if e.kinds) if self.sheet.inner else ()
+        self.tree.push(tag, self.sheet.looks(tag, a, self._own(tag, a), around))
+        if self.sheet.inner:
+            self.tree.stack[-1].marks = marks_of(a)
+        if tag == "body":
+            self.body = self.tree.state.ink
+
+    def handle_startendtag(self, tag, attrs):           # <div/> is a <div> for a browser
+        self.handle_starttag(tag, attrs, closed=True)
+        if tag in self.CDATA_CONTENT_ELEMENTS or tag in self.RCDATA_CONTENT_ELEMENTS:
+            self.set_cdata_mode(tag)
+
+    def handle_endtag(self, tag):
+        self.pieces.append("\n" if tag in _BREAK and not self.markdown else " ")
+        self.tree.close(tag)
 
 
-def html_to_text(raw: str) -> str:
-    s = html.unescape("".join(visible(raw or ""))).replace("\xa0", " ")
+def _read(raw: str, markdown: bool) -> _Reader:
+    sheet = Sheet()
+    if re.search(r"<style", raw, re.I):
+        styles = _Styles()
+        styles.read(raw)
+        sheet = styles.sheet
+    reader = _Reader(sheet, markdown)
+    reader.read(raw)
+    return reader
+
+
+def read(raw: str, markdown: bool = False) -> Page:
+    """The page's visible text. markdown: text that only holds some tags; a "<" that starts none is text there, and lines stay as they are."""
+    reader = _read(raw or "", markdown)
+    return Page(reader.pieces, reader.left_out)
+
+
+def without_hidden(raw: str) -> tuple:
+    """(the page's own HTML without its hidden words, how many parts that were): for a converter that would lose the styles."""
+    reader, out, at = _read(raw, False), [], 0
+    for start, end in reader.cuts:
+        out.append(raw[at:start])
+        at = end
+    return "".join([*out, raw[at:]]) if out else raw, reader.left_out
+
+
+def visible(raw: str, markdown: bool = False) -> list:
+    return read(raw, markdown).pieces
+
+
+def tidy(pieces: list) -> str:
+    """The text with single spaces, and at most one empty line in a row."""
     out, blank = [], False
-    for line in (" ".join(x.split()) for x in s.splitlines()):
+    for line in (" ".join(x.split()) for x in "".join(pieces).replace("\xa0", " ").splitlines()):
         if line:
             out.append(line)
             blank = False
@@ -288,3 +414,15 @@ def html_to_text(raw: str) -> str:
             out.append("")
             blank = True
     return "\n".join(out).strip()
+
+
+def html_to_text(raw: str) -> str:
+    return tidy(visible(raw))
+
+
+def left_out_note(count: int) -> list:
+    """What the answer says of the parts that were left out, [] when there were none."""
+    if not count:
+        return []
+    return [f"{count} hidden part{'' if count == 1 else 's'} left out: text that a reader of the page does not see (machine-readable data, the text behind a "
+            "page shown as a picture, or words styled so that they cannot be read)."]
