@@ -11,6 +11,12 @@ from contextlib import contextmanager, suppress
 WAIT = 1.5
 
 
+def profile(identity):
+    if len(identity) != 16:
+        raise OSError("invalid saved work identity")
+    return hashlib.sha256(identity + b"/default").hexdigest()[:24]
+
+
 @contextmanager
 def locked(directory, mutex):
     # The lock survives replacement of state.json and is shared by different UI ports.
@@ -40,10 +46,7 @@ def locked(directory, mutex):
                 handle.flush()
                 os.fsync(handle.fileno())
             handle.seek(0)
-            identity = handle.read(16)
-            if len(identity) != 16:
-                raise OSError("invalid saved work identity")
-            yield hashlib.sha256(identity + b"/default").hexdigest()[:24]
+            yield profile(handle.read(16))
     finally:
         mutex.release()
 

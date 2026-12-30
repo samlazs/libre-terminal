@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import threading
+from unittest.mock import DEFAULT
 from unittest.mock import patch
 
 from _common import TMP_LOCAL, check, done
@@ -18,9 +19,11 @@ file = server.STATE_FILE
 assert file.is_relative_to(TMP_LOCAL)
 
 
-def request(data=None, base="", operation="a", action="save", path="/api/state"):
+def request(data=None, base="", operation="a", action="save", path="/api/state", delta=False):
     c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=6)
     headers = {"Content-Type": "application/json", "X-State-Base": base, "X-State-Op": operation, "X-State-Action": action}
+    if delta:
+        headers["X-State-Delta"] = "1"
     c.request("PUT" if data is not None else "GET", path, json.dumps(data) if data is not None else None, headers)
     response = c.getresponse()
     body = json.loads(response.read())
@@ -47,6 +50,23 @@ with patch.object(server, "atomic_write", interrupt):
     check(request(draft, base)[0] == 503 and request() == (200, {}, base), "failed first save stays fresh")
 code, receipt, first = request(draft, base)
 check(code == 200 and receipt["rev"] == 1 and first != base, "bound save returns next token")
+path_open = server.Path.open
+
+
+def read_only(path, mode="r", *args, **kwargs):
+    if path.name == ".state-lock" and mode == "a+b":
+        raise PermissionError(13, "Access is denied.")
+    return path_open(path, mode, *args, **kwargs)
+
+
+with patch.object(server.Path, "open", read_only):
+    check(request()[2] == first and request()[1]["groups"] == draft["groups"], "read-only lock still allows viewing")
+    denied = request({**draft, "_rev": 1}, first)
+    check(denied[0] == 503 and "read-only" in denied[1]["detail"] and ".." not in denied[1]["detail"],
+          "read-only writes explain how to retry")
+for path in (["_generation"], ["private", "__proto__"], ["dashboards", "bad"]):
+    patch_doc = {"_rev": 1, "changes": [[path, "bad"]]}
+    check(request(patch_doc, first, delta=True)[0] == 400 and request()[2] == first, "delta validates paths and shape")
 check(request(draft, base)[0] == 409 and request()[1]["_op"] == "a", "lost reply identified on readback")
 second = {**draft, "_rev": 1, "ui": {"addr": False}}
 check(request(second, base, "b")[0] == 409, "reject token mismatch even at same revision")
@@ -183,12 +203,10 @@ check(request({}, request()[2], "daily", "recover")[0] == 200 and request()[1]["
       "missing file recovered from non-finite daily backup")
 mapped = OSError("mapped")
 mapped.winerror = 1224
-with patch.object(state_store, "replace", side_effect=[mapped, OSError("stop")]) as move:
-    try:
-        server.atomic_write(file, "{}")
-    except OSError:
-        pass
-    check(move.call_count == 2, "retry a mapped file on Windows")
+with patch.object(state_store, "replace", wraps=state_store.replace, side_effect=[mapped, DEFAULT]) as move:
+    target = file.parent / "mapping-test"
+    server.atomic_write(target, "{}")
+    check(move.call_count == 2 and target.read_bytes() == b"{}", "retry a mapped file on Windows")
 
 root = file.parent.parent
 original_token = request()[2]
@@ -238,7 +256,10 @@ with patch.object(state_store.os, "fsync", side_effect=OSError(28, "no space")):
     try:
         server.snapshot_before_update()
     except OSError:
-        check(set(copies.iterdir()) == before, "failed snapshot leaves no partial files")
+        failed = True
+    else:
+        failed = False
+    check(failed and set(copies.iterdir()) == before, "failed snapshot leaves no partial files")
 
 srv.shutdown()
 srv.server_close()

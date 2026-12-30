@@ -188,6 +188,40 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   stale.sec.remember("BETA"); await save(stale);
   assert((await read()).private.recent.slice(0,2).map(x => x.s).join() === "BETA,ALPHA" &&
     prompts.length === savedPrompts, "recent companies merge without asking");
+  await t.writer.refresh();
+  const status = frame.contentDocument.getElementById("save-status");
+  const banner = frame.contentDocument.getElementById("banner");
+  let fault, puts = 0, lastPut;
+  t.request = (url, opts) => {
+    if (opts && opts.method === "PUT") {
+      puts++; lastPut = opts;
+      if (fault) { opts = {...opts, headers:{...opts.headers, "X-Test-Fault":fault}}; fault = ""; }
+    }
+    return request(url, opts);
+  };
+  t.S.state.private.watchlists.push({id:"busy",name:"Busy",symbols:[]});
+  t.saveState(); await save(t);
+  puts = 0; fault = "busy";
+  assert(await t.deleteOwned("busy", true) && puts === 2 && !(await read()).private.watchlists.some(l => l.id === "busy"),
+    "busy special action waits and retries");
+  for (const [cause, phrase] of [["denied",/read.only/i],["full",/space/i],["large",/5 MB/i]]) {
+    fault = cause;
+    t.S.state.private.notes.problem = cause; t.saveState();
+    assert(!await t.writer.flush() && phrase.test(status.textContent + banner.textContent) &&
+      /Retry/.test(status.textContent) && !status.textContent.includes(".."), "reason and retry " + cause);
+    await save(t);
+  }
+  t.S.state.private.notes.big = "x".repeat(90000); t.saveState(); await save(t);
+  t.S.state.private.notes.small = "last edit"; t.saveState();
+  frame.contentWindow.dispatchEvent(new Event("pagehide"));
+  await t.writer.flush();
+  state = await read();
+  assert(lastPut.keepalive && lastPut.body.length < 60000 && state.private.notes.small === "last edit" &&
+    state.private.notes.big.length === 90000, "large workspace close saves changed part");
+  fault = "missing";
+  t.S.state.private.notes.problem = "missing"; t.saveState();
+  assert(!await t.writer.flush() && t.S.stateBroken && /missing/i.test(banner.textContent) &&
+    /reopen/i.test(banner.textContent) && /Download draft/.test(status.textContent), "missing during save explains recovery");
   document.title = "passed";
 })().catch(e => { document.title = "failure " + e.message + " " + e.stack; });
 </script>"""
@@ -220,6 +254,25 @@ class Handler(server.Handler):
         return super().do_PUT()
 
 
+save_state = server._save_state
+
+
+def faulted_save(obj, headers):
+    fault = headers.get("X-Test-Fault")
+    if fault == "busy":
+        raise TimeoutError("another window is saving")
+    if fault == "denied":
+        raise PermissionError(13, "Access is denied.")
+    if fault == "full":
+        raise OSError(28, "full")
+    if fault == "large":
+        return 413, {"detail": "state too large"}, None
+    if fault == "missing":
+        server.STATE_FILE.unlink()
+    return save_state(obj, headers)
+
+
+server._save_state = faulted_save
 server.log = lambda *_: None
 assert server.STATE_FILE.is_relative_to(TMP_LOCAL)
 server.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)

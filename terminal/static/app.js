@@ -173,6 +173,10 @@
   }
   var writer = T.writer = T.stateWriter({
     S: S, status: $("save-status"), serialize: function () { return T.serializeState(); }, adopt: adoptState,
+    project: function (doc) { return pickSections(doc, LAYOUT_KEYS.concat(["v", "_rev", "last", "private"])); },
+    problem: function (detail) {
+      if (S.saveProblem !== detail) { S.saveProblem = detail; paintStatus(); }
+    },
     notice: notice, download: function (doc) { T.download("private-draft.json", JSON.stringify(doc), "application/json"); }
   });
   T.saveState = writer.mark;
@@ -1162,6 +1166,7 @@
       if (b.up === false) (b.service === "restarting" ? restarting : b.service === "stopped" ? stopped : b.service === "not started" ? absent : down).push(b.name);
     });
     var ban = $("banner"), parts = (S.notices || []).map(function (t) { return el("div", null, t); });
+    if (S.saveProblem) parts.push(el("div", null, S.saveProblem));
     function are(list) { return list.join(" and ") + (list.length > 1 ? " are" : " is"); }
     if (restarting.length) parts.push(el("div", null, "Restarting data services… Cards reload automatically when ready."));
     if (down.length) parts.push(el("div", null, [are(down) + " not answering (starting or restarting). Its cards load by themselves when it is back; if it stays down for minutes, double-click ", el("code", null, "Start.cmd"), " (or start.sh). Logs: local/logs."]));
@@ -2922,10 +2927,10 @@
         if (!await confirmBox(w[kind] + "? " + w.kept, w[kind])) return;
         var op = T.newStateId();
         try {
-          var r = await T.request("/api/state", { method: "PUT", body: "{}", headers: {
-            "Content-Type": "application/json", "X-State-Action": kind, "X-State-Op": op, "X-State-Base": tag } });
-          var answer = await r.json();
-          if (r.ok && answer.ok && answer.op === op) { window.location.reload(); return; }
+          var sent = await T.putState({ method: "PUT", body: "{}", headers: {
+            "Content-Type": "application/json", "X-State-Action": kind, "X-State-Op": op, "X-State-Base": tag } }, T.toast);
+          var answer = sent.answer;
+          if (sent.response.ok && answer.ok && answer.op === op) { window.location.reload(); return; }
           T.toast(answer.detail || w.failed, true);
         } catch (e) { T.toast(w.failed, true); }
       } }, w[kind]));

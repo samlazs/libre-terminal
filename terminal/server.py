@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import errno
 import gzip
 import hashlib
 import importlib.util
@@ -112,6 +113,17 @@ _state_lock = threading.Lock()
 # ---------------------------------------------------------------- saved state on disk
 class StateUnreadable(Exception):
     """state.json exists but cannot be used, and no daily backup could replace it (the file is left untouched)."""
+
+
+def _storage_error(exc):
+    if isinstance(exc, TimeoutError):
+        return {"detail": "Another window is saving. Wait a moment and try again.", "busy": True}
+    if isinstance(exc, PermissionError) or exc.errno == errno.EROFS:
+        return {"detail": "Saved work is read-only. Allow writing to the local folder and try again."}
+    if exc.errno == errno.ENOSPC or getattr(exc, "winerror", None) in (39, 112):
+        return {"detail": "No space left on disk. Free some space and try again."}
+    reason = str(exc.strerror or exc).rstrip(". ")
+    return {"detail": f"Not saved. {reason}. Check the local folder and try again.", "temporary": True}
 
 
 def atomic_write(path: Path, text: str, *, durable=False):
@@ -532,6 +544,35 @@ def _changed_paths(a, b, path=""):
         yield path
 
 
+def _apply_changes(previous, changes):
+    """Expand a close-time delta only after matching both revision and base token."""
+    doc = {k: v for k, v in previous.items() if k in STATE_SHAPE}
+    if not isinstance(changes, list):
+        raise ValueError("invalid changes")
+    for item in changes:
+        if not isinstance(item, list) or len(item) not in (1, 2):
+            raise ValueError("invalid edit")
+        keys = item[0]
+        if (not isinstance(keys, list) or not 1 <= len(keys) <= 64 or
+                not all(isinstance(k, str) and k not in FORBIDDEN_KEYS for k in keys) or
+                keys[0] not in STATE_SHAPE or keys[0] == "_rev"):
+            raise ValueError("invalid path")
+        target = doc
+        for k in keys[:-1]:
+            child = target.setdefault(k, {})
+            if not isinstance(child, dict):
+                raise ValueError("invalid target")
+            target[k] = dict(child)
+            target = target[k]
+        if len(item) == 1:
+            target.pop(keys[-1], None)
+        else:
+            target[keys[-1]] = item[1]
+    if validate_state(doc):
+        raise ValueError("invalid changes")
+    return doc
+
+
 def _save_state(obj, headers):
     action = headers.get("X-State-Action", "save")
     if action in ("recover", "fresh"):
@@ -561,7 +602,12 @@ def _save_state(obj, headers):
             return 409, {"detail": "The saved layout changed in another window.", "state": old}, base
         if expected and not re.fullmatch("[a-zA-Z0-9-]{1,64}", op):
             return 400, {"detail": "Invalid save identifier."}, base
-        previous, incoming = migrate_state(old), migrate_state(obj)
+        previous = migrate_state(old)
+        if headers.get("X-State-Delta"):
+            if not expected or action != "save" or set(obj) - {"_rev", "changes"}:
+                raise ValueError("invalid delta")
+            obj = _apply_changes(previous, obj.get("changes"))
+        incoming = migrate_state(obj)
         # Bound pages send a complete document. Legacy unbound clients sent partial updates.
         if expected:
             result = {k: v for k, v in previous.items() if k not in STATE_SHAPE}
@@ -1269,8 +1315,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(503, {"detail": str(e), "state_unreadable": True,
                                         "missing": state_store.missing(STATE_FILE)},
                                   headers={"X-State-Base": scope + ".empty"})
-            except OSError:
-                return self._json(503, {"detail": "Saved work is busy or unavailable.", "state_unreadable": True})
+            except OSError as e:
+                problem = _storage_error(e)
+                # Read a single atomic image without attempting a repair when the lock is read-only.
+                if isinstance(e, PermissionError):
+                    try:
+                        scope = state_store.profile((STATE_DIR.parent / ".state-lock").read_bytes())
+                        data = STATE_FILE.read_bytes()
+                        obj, _ = _parse_state(STATE_FILE, data)
+                        if obj is not None:
+                            return self._json(200, obj, headers={"X-State-Base": state_store.revision(scope, data, obj),
+                                                                 "X-State-Notice": urllib.parse.quote(problem["detail"])})
+                    except (OSError, StateUnreadable):
+                        problem["state_unreadable"] = True
+                return self._json(503, {**problem, "state_unreadable": True})
             raw = self._dumps_strict(obj)
             headers = {"X-State-Base": base}
             if notice:
@@ -1457,7 +1515,10 @@ class Handler(BaseHTTPRequestHandler):
                              parse_float=lambda v: composite.finite(float(v)))
         except (ValueError, RecursionError):
             return self._json(400, {"detail": "invalid state JSON"})
-        problem = validate_state(obj)
+        if self.headers.get("X-State-Delta") and isinstance(obj, dict):
+            problem = validate_state({"_rev": obj.get("_rev", 0)})
+        else:
+            problem = validate_state(obj)
         if problem:
             log("refused a malformed state save")
             return self._json(400, {"detail": f"Layout not saved: {problem}."})
@@ -1468,7 +1529,7 @@ class Handler(BaseHTTPRequestHandler):
         except (UnicodeError, ValueError):
             return self._json(400, {"detail": "Invalid saved data."})
         except OSError as e:
-            return self._json(503, {"detail": f"Not saved: {e.strerror or e}."})
+            return self._json(503, _storage_error(e))
         return self._json(code, answer, headers={"X-State-Base": base} if base else None)
 
 

@@ -16,6 +16,10 @@
     changed: "Changed in another window: ", review: ". Use your edits here? Cancel keeps the saved version.",
     root: "The saved workspace changed. Download your draft, then reopen.",
     draft: "Download draft", unreadable: "Saved work is unavailable. Reopen to recover it.",
+    damagedFile: "The saved file is damaged or unreadable.", missingFile: "The saved file is missing.",
+    reopen: " Download your draft, then reopen to recover your work.",
+    large: "Saved work exceeds 5 MB. Download your draft, reduce its size and try again.",
+    busy: "Another window is saving. Waiting to try again.",
     stale: "Saved work changed. Review again.", finish: "Finish saving first.", cancel: "Cancel",
     unmatched: "The layout version, card or list could not be matched safely. Keep the original file.",
     both: " Keep both copies of matching lists and personal dashboards. Clear to replace.",
@@ -82,19 +86,41 @@
     return { state: join(base, mine, saved, ""), conflicts: conflicts };
   };
 
+  function changesSince(base, current) {
+    var edits = [];
+    function walk(a, b, path) {
+      if (same(a, b)) return;
+      if (record(a) && record(b)) {
+        new Set(Object.keys(a).concat(Object.keys(b))).forEach(function (k) {
+          if (path.length || k[0] !== "_") walk(a[k], b[k], path.concat(k));
+        });
+      } else edits.push(b === undefined ? [path] : [path, b]);
+    }
+    walk(base, current, []);
+    return JSON.stringify({ _rev: current._rev, changes: edits });
+  }
+  T.putState = async function (options, waiting) {
+    for (var i = 0; ; i++) {
+      var r = await T.request("/api/state", options), answer = await r.json();
+      if (!answer.busy || i === 3) return { response: r, answer: answer };
+      waiting(words.busy);
+      await new Promise(function (resolve) { setTimeout(resolve, 250 * (i + 1)); });
+    }
+  };
   T.stateWriter = function (api) {
     var base, token, timer, active, dirty = false, attempt = 0, serial = 0, special, uncertain, paused, channel;
     var S = api.S, signal = api.status, owner;
     function adopt(st, sync) { api.adopt(st, sync); owner = S.state; }
     function stopTimer() { clearTimeout(timer); timer = null; }
     var retryAction;
-    function status(key) {
+    function status(key, detail) {
       signal.textContent = words[key];
+      if (api.problem) api.problem(detail);
       signal.setAttribute("role", "status");
       if (key === "retry" || key === "failed") {
         var button = document.createElement("button");
         button.className = "btn"; button.textContent = words.again; button.onclick = retryAction || flush;
-        signal.append(" ", button);
+        if (!paused && !S.stateBroken) signal.append(" ", button);
         var download = button.cloneNode();
         download.textContent = words.draft;
         download.onclick = function () { api.download(JSON.parse(api.serialize())); };
@@ -117,10 +143,10 @@
       serial++; dirty = true; retryAction = null;
       if (provisional()) return;
       status("saving");
-      if (!active && !paused) schedule(60);
+      if (!active && !paused) schedule(large ? 0 : 60);
     }
-    function retry() {
-      status("retry");
+    function retry(detail) {
+      status("retry", detail);
       schedule([2000, 5000, 15000, 60000][Math.min(attempt++, 3)]);
     }
     function scope(tag) { return (tag || "").split(".")[0]; }
@@ -128,6 +154,7 @@
       var x = Object.assign({ v: 4, dashboards: {}, last: null }, st);
       Object.keys(x).forEach(function (k) { if (k[0] === "_" && k !== "_rev") delete x[k]; });
       T.migratePrivateState(x);
+      if (api.project) x = api.project(x);
       x.ui = x.ui || {}; x.ui.collapsed = x.ui.collapsed || {};
       if (x.ui.addr === undefined) x.ui.addr = true;
       return x;
@@ -154,19 +181,32 @@
       return scope(tag) === scope(token) && ((st._op === job.id && st._rev === rev) ||
         (Array.isArray(st._ops) && st._ops.some(function (row) { return row && row[0] === job.id && row[1] === rev; })));
     }
-    async function send(job, exit) {
+    function broken(answer) {
+      S.stateBroken = true;
+      var detail = answer.missing || /missing/i.test(answer.detail) ? words.missingFile : words.damagedFile;
+      status("failed"); api.notice(detail + words.reopen);
+    }
+    var large = false;
+    async function send(job, exit, documentSent) {
       var headers = { "Content-Type": "application/json", "X-State-Op": job.id, "X-State-Action": job.kind };
       if (token) headers["X-State-Base"] = token;
-      var r = await T.request("/api/state", { method: "PUT", headers: headers, body: job.body,
-        keepalive: !!exit && job.body.length < 60000 });
-      var answer = await r.json(), next = r.headers.get("X-State-Base");
+      var body = job.body;
+      large = new Blob([body]).size >= 60000;
+      if (large && token && job.kind === "save") {
+        var delta = changesSince(base, documentSent);
+        if (delta.length < body.length) { body = delta; headers["X-State-Delta"] = "1"; }
+      }
+      var sent = await T.putState({ method: "PUT", headers: headers, body: body,
+        keepalive: (exit || large) && new Blob([body]).size < 60000 }, function (detail) { status("retry", detail); });
+      var r = sent.response, answer = sent.answer, next = r.headers.get("X-State-Base");
       if (r.status === 409 && answer.state) {
         if (received(answer.state, job, next)) return { token: next, rev: answer.state._rev, state: answer.state };
         return { changed: answer.state, token: next };
       }
       if (r.ok && answer.ok === true && answer.rev === (base._rev || 0) + 1 &&
           (!token || (answer.op === job.id && next && scope(next) === scope(token)))) return { token: next, rev: answer.rev, state: answer.state };
-      return { failed: true, retry: r.status >= 500 && !answer.state_unreadable };
+      return { failed: true, retry: answer.busy || answer.temporary, broken: answer.state_unreadable,
+        detail: r.status === 413 ? words.large : answer.detail };
     }
     async function run(exit) {
       var job, result;
@@ -174,7 +214,7 @@
         job = special || uncertain || { id: T.newStateId(), body: api.serialize(), seq: serial, kind: "save" };
         var documentSent = JSON.parse(job.body);
         if (!special) uncertain = job;
-        result = await send(job, exit);
+        result = await send(job, exit, documentSent);
         uncertain = null;
         if (result.changed) {
           if (special) {
@@ -188,8 +228,9 @@
           return false;
         }
         if (result.failed) {
-          if (special) { special = null; retryAction = job.review; status("failed"); }
-          else if (result.retry) retry(); else status("failed");
+          if (result.broken) { special = null; broken(result); }
+          else if (special) { special = null; retryAction = job.review; status("failed", result.detail); }
+          else if (result.retry) retry(result.detail); else status("failed", result.detail);
           return false;
         }
         documentSent._rev = result.rev;
@@ -237,7 +278,13 @@
       try {
         var r = await T.request("/api/state", { cache: "no-store" });
         var tag = r.headers.get("X-State-Base");
-        if (!r.ok || scope(expected) !== scope(tag)) return false;
+        if (!r.ok) {
+          var error = await r.json();
+          if (error.state_unreadable && error.missing !== undefined) broken(error);
+          else if (api.problem) api.problem(error.detail);
+          return false;
+        }
+        if (scope(expected) !== scope(tag)) { api.notice(words.root); return false; }
         if (expected === tag) return true;
         var st = unpack(await r.json());
         if (dirty || active || token !== expected || (force !== true && document.querySelector(".modal"))) return;
@@ -258,15 +305,18 @@
       window.addEventListener("focus", refresh);
       window.addEventListener("beforeunload", unload);
       window.addEventListener("pagehide", hide);
+      document.addEventListener("visibilitychange", hidden);
     }
     function unload(e) {
         if (dirty || special) { e.preventDefault(); e.returnValue = ""; }
     }
     function hide() { if (dirty) flush(true); }
+    function hidden() { if (document.hidden) hide(); }
     function close() {
       stopTimer();
       window.removeEventListener("focus", refresh);
       window.removeEventListener("pagehide", hide);
+      document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("beforeunload", unload);
       if (channel) channel.close();
     }
