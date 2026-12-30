@@ -293,4 +293,18 @@ with patch.object(V, "_splits", return_value=[("2024-07-12", 10)]):
     adjusted = F._combine([(r, 1) for r in avgo], avgo, fields, symbol="AVGO")
     check(round(adjusted["diluted_eps"], 3) == 1.362 and adjusted[fields[1]] == 4625, "AVGO split once")
 
+
+gs = dict(currency="USD", enterprise_value=46.1e9, market_cap=234.7e9, price_to_book=2.22, book_value=366.93)
+for ev in (46.1e9, -13.9e9):
+    r = C._ev_parts(dict(gs, enterprise_value=ev), "USD", {"USD": 1}, "GS", bank=True)
+    check(r["pb"] == 2.22 and r["ev_q"] is None and not r["note"], "broker EV is inapplicable, book is USD")
+check(V._adr_scale({"shares": [("2025", 100, None)]}, {"market_cap": 1300}, "USD", 10, domestic=True) == 1,
+      "domestic share issuance is not an ADR")
+
+
+with patch("composite.equity.comps._financial_data", return_value=dict(currency="USD", total_debt=17e9,
+                                                                      total_cash=4e9, ebitda=4.4e9, total_revenue=17e9)):
+    r = C._ev_parts(dict(symbol="TEVA.TA", currency="USD", market_cap=154e9), "ILA", {"ILA": .003, "USD": 1}, "TEVA.TA")
+    check(abs(r["ev_usd"] - 59.2) < .001, "missing OpenBB operands filled from Yahoo financialData")
+
 done("number_rules")

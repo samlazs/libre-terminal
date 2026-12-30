@@ -286,13 +286,15 @@ def snapshot(symbol="AAPL", **_):
             cut = desc[:560].rfind(". ")
             desc = desc[:cut + 1] if cut > 200 else desc[:560] + "…"
         dy = C.num(m.get("dividend_yield"))
+        from .comps import bank_or_broker
+        bank = bank_or_broker(p.get("industry_category"))
+        fund = str(q.get("asset_type") or p.get("issue_type") or "").lower() in ("etf", "mutualfund", "fund")
         m = dict(m, current_price=last)
         try:                                               # EV rebuilt in the trading currency (see _ev_parts)
-            e_ = C._ev_parts(m, ccy, C._usd_rates({ccy, m.get("currency")} - {None}), sym)
+            e_ = C._ev_parts(m, ccy, C._usd_rates({ccy, m.get("currency")} - {None}), sym, bank=bank)
         except C.CompositeError:
-            e_ = C._ev_parts(dict(m, currency=None), ccy, {})
+            e_ = C._ev_parts(m, ccy, {}, sym, bank=bank)
         m = dict(m, forward_pe=e_["fwd_pe"], enterprise_value=e_["ev_q"], enterprise_to_ebitda=e_["ev_ebitda"], enterprise_to_revenue=e_["ev_sales"], price_to_book=e_["pb"], return_on_equity=e_["roe"])
-        bank = C.is_bank(p.get("industry_category"))
         lo, hi = q.get("year_low"), q.get("year_high")
         e_date, e_end = C._date_span(cal.get("earnings_date"))
         past = bool(e_date) and (e_end or e_date) < dt.date.today().isoformat()
@@ -323,8 +325,9 @@ def snapshot(symbol="AAPL", **_):
         fdic, fdic_missing = None, False
         if bank:                                           # a bank: EV, EBITDA, gross margin and debt/equity carry no meaning
             na = {"Gross margin", "Enterprise value", "EV / EBITDA", "EV / Sales", "Debt / equity"}
-            rows = [(a, C.BANK_NA if a in na else b, c, C.BANK_NA if c in na else d) for a, b, c, d in rows]
-            if str(p.get("hq_country") or "") == "United States" and "." not in sym:   # U.S. bank holding companies only (Stage 3 8a-ext)
+            label = C.BANK_NA if C.is_bank(p.get("industry_category")) else "n/m for brokers"
+            rows = [(a, label if a in na else b, c, label if c in na else d) for a, b, c, d in rows]
+            if C.is_bank(p.get("industry_category")) and str(p.get("hq_country") or "") == "United States" and "." not in sym:   # U.S. bank holding companies only (Stage 3 8a-ext)
                 fdic, fdic_missing = _fdic_rows(sym)
         md = [head, " · ".join(bits), "", desc, "",
               "| Price & valuation | | Profitability & growth | |", "|---|---:|---|---:|"]
@@ -339,7 +342,7 @@ def snapshot(symbol="AAPL", **_):
                f"| Analysts | {st.get('number_of_analysts') or '–'} · consensus **{rec or '–'}** ({C._num(st.get('recommendation_mean'), '{:.1f}')} on 1 = strong buy … 5 = sell) |",
                f"| Price target (mean, low – high) | {C._num(tgt)}{(' ' + t_ccy) if t_ccy and tgt is not None else ''}{upside} ({C._num(st.get('target_low'))} – {C._num(st.get('target_high'))}) |",
                f"| Ex-dividend date | {str(cal.get('ex_dividend_date') or '–')[:10]} |"]
-        if e_["note"]:
+        if e_["note"] and not fund:
             md.extend(["", e_["note"]])
         out = {"content": "\n".join(md)}
         out.update(snapshot_row(sym, p, m, q, st, ccy, bank))

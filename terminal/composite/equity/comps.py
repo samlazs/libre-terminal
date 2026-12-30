@@ -443,6 +443,26 @@ def multiple(field, raw, what=None):
     return C.banded(field, v, what) if field in C.BANDS else v
 
 
+def _financial_data(sym):
+    """OpenBB key metrics omit the separate operands of Yahoo's mixed-currency EV."""
+    def run():
+        try:
+            import yfinance as yf
+            raw = yf.Ticker(sym)._data.get_raw_json(
+                f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{urllib.parse.quote(sym, safe='')}",
+                params={"modules": "financialData"}, timeout=6)
+            data = raw["quoteSummary"]["result"][0]["financialData"]
+            fields = {"total_debt": "totalDebt", "total_cash": "totalCash", "ebitda": "ebitda", "total_revenue": "totalRevenue"}
+            return dict(currency=data["financialCurrency"], **{k: C.num((data.get(v) or {}).get("raw")) for k, v in fields.items()})
+        except Exception:  # optional Yahoo module, including unavailable session or throttling
+            return C.Partial({})
+    return C.cached(("ev_inputs", sym), 900, run, partial_ttl=60)
+
+
+def bank_or_broker(industry):
+    return is_bank(industry) or str(industry or "").strip().lower() == "capital markets"
+
+
 def _forward_pe(m, ccy, sym):
     raw = C.num(m.get("forward_pe"))
     if raw is None:
@@ -469,7 +489,15 @@ def _forward_pe(m, ccy, sym):
 def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     """_ev_figures with every multiple through the one rule (multiple()): a figure Yahoo sent as zero, negative,
     non-finite or outside its band is blank with a note naming `what` (the symbol)."""
-    out = C._ev_figures(m, ccy, fx)
+    major = C.MINOR_UNITS.get(ccy, (ccy,))[0]
+    if bank:
+        m = dict(m, enterprise_value=None, enterprise_to_ebitda=None, enterprise_to_revenue=None)
+    elif (what and m.get("symbol") == what and major and m.get("currency") and major != m["currency"]
+          and (m.get("total_debt") is None or m.get("total_cash") is None)):
+        extra = _financial_data(what)
+        if extra.get("currency") == m["currency"]:
+            m = dict(m, **extra)
+    out = C._ev_figures(m, ccy, fx, bank=bank)
     out["fwd_pe"], why = _forward_pe(m, ccy, what)
     if why:
         out["note"] = ". ".join(filter(None, (out["note"], why)))
@@ -502,7 +530,7 @@ def _ev_parts(m, ccy, fx, what=None, *, bank=False):
     return out
 
 
-def _ev_figures(m, ccy, fx):
+def _ev_figures(m, ccy, fx, *, bank=False):
     """Enterprise-value figures for one company, currency-consistent.
 
     Yahoo can supply a mixed or a reporting-currency EV. Both can look plausible.
@@ -529,10 +557,6 @@ def _ev_figures(m, ccy, fx):
     if f == q:
         if mc and ev and ev > 0 and eve:
             out["nd_ebitda"] = (ev - mc) / (ev / eve)
-        if mc and ev and ev > 0 and not 0.2 < ev / mc < 5:
-            out["nd_ebitda"] = None
-            out["note"] = "EV and P/B left out: Yahoo reports them in the home currency"
-            return out
         if ccy in C.MINOR_UNITS:
             # bookValue is per ordinary share in major units. Never scale a vendor ratio:
             # it may already have been corrected. Require a price from this same observation.
@@ -544,6 +568,9 @@ def _ev_figures(m, ccy, fx):
             eve = evs = None
             out["note"] = ". ".join(filter(None, (out["note"], "EV multiples not meaningful: enterprise value zero or negative")))
         out.update(ev_usd=ev * rq / 1e9 if ev is not None and rq else None, ev_ebitda=eve, ev_sales=evs, pb=pb, ev_q=ev)
+        return out
+    if bank:
+        out["note"] = f"P/B left out: book value is reported in {f}"
         return out
     rf = pos(fx.get(f))
     if not (mc and pos(rq) and rf):
@@ -630,7 +657,7 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         if not m:
             rows.append({"name": name, "symbol": s, "note": "no data on Yahoo Finance", "_hl": s == sym})
             continue
-        bank = is_bank((prof.get(s) or {}).get("industry"))
+        bank = bank_or_broker((prof.get(s) or {}).get("industry"))
         ccy = q.get("currency")
         if ccy and (ccy in C.MINOR_UNITS or ccy != m.get("currency")) and not m.get("current_price"):
             quote = C._first("equity/price/quote", s, provider="yfinance")
@@ -657,7 +684,7 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
         })
         if bank:
             rows[-1].update({f: None for f in BANK_BLANK})
-            rows[-1]["note"] = "; ".join(x for x in (e["note"], "bank: EV, EBITDA and gross margin " + BANK_NA) if x)
+            rows[-1]["note"] = "; ".join(x for x in (e["note"], "bank: EV, EBITDA and gross margin " + BANK_NA if is_bank((prof.get(s) or {}).get("industry")) else "broker: EV and EBITDA not meaningful") if x)
     out = {"convention": "Trailing 12-month P/E, EV/sales and EV/EBITDA. Forward P/E is consensus. Amounts in USD billions.",
            "results": rows + peer_stats(rows[1:]), "peers": plist, "auto": not custom,
            "peer_sectors": {s: {"sector": p.get("sector") or "", "industry": p.get("industry") or ""}

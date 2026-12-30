@@ -437,7 +437,7 @@ def _shares(sym, st, splits, prof, price_ccy, last):
     if st.provider == "sec" and any(str(r.get("form", "")).startswith(("20-F", "40-F")) for r in rows):
         adjusted, scale = valuation.quoted_shares(got, prof, price_ccy, last)
         return adjusted["shares"], rows, filed, sources, scale
-    scale = valuation._adr_scale({"shares": sorted(pts)}, prof, price_ccy, last)
+    scale = valuation._adr_scale({"shares": sorted(pts)}, prof, price_ccy, last, domestic=st.provider == "sec")
     if scale != 1.0:
         if st.provider == "sec":
             raise C.CompositeError(f"the share count in the filings of {sym}, which the figures per share here are on, is not that of the share quoted", kind="not_covered")

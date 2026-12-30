@@ -532,7 +532,7 @@ def _subject(symbol):
     return sym, prof, ratio_rules.kind_of(prof.get("industry"))
 
 
-def _adr_scale(yfigs, prof, px_ccy, last_px):
+def _adr_scale(yfigs, prof, px_ccy, last_px, *, domestic=False):
     """Detect ADR / share-class mismatches (market cap vs Yahoo ordinary shares) and return scale factor."""
     mc = (prof or {}).get("market_cap")
     sh = yfigs.get("shares") or []
@@ -543,7 +543,9 @@ def _adr_scale(yfigs, prof, px_ccy, last_px):
     if px_major <= 0:
         return 1.0
     ratio = (mc / px_major) / sh[-1][1]
-    return ratio if ratio < .8 or ratio > 1.2 else 1.0
+    # A domestic annual filing can predate a sizeable offering or buyback.
+    low, high = (.55, 1.8) if domestic else (.8, 1.2)
+    return ratio if ratio < low or ratio > high else 1.0
 
 
 def quoted_shares(figs, prof, ccy, last):
@@ -554,7 +556,7 @@ def quoted_shares(figs, prof, ccy, last):
         raise C.CompositeError("ADR share ratio could not be verified", kind="not_covered")
     if not foreign and not figs.get("shares"):
         return figs, 1
-    scale = _adr_scale(figs, prof, ccy, last)
+    scale = _adr_scale(figs, prof, ccy, last, domestic=not foreign)
     if scale != 1:
         figs = dict(figs, shares=[(e, n * scale, a) for e, n, a in figs["shares"]])
     return figs, scale
