@@ -168,6 +168,7 @@ test_sources 596 596 596
 test_spending_views 115 115 115
 test_state 45 45 45
 test_state_installs 4 4 4 browser installs
+test_state_share 2 2 2 browser share
 test_state_store 71 71 71
 test_state_windows 2 2 2 browser windows
 test_statement_filings 26 26 26

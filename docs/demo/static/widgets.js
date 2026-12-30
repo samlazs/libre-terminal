@@ -2377,6 +2377,7 @@
       node: node, head: head, resize: rz, item: item, def: def, isFrame: isFrame,
       refresh: refresh,
       listsChanged: listsChanged,
+      usesLists: function () { return !!(def.symbolList || scatterList || wlFilter || news); },
       rerender: function () { if (alive && lastJson !== null && !isFrame) renderData(); else if (alive) refresh(false); },
       ownsFrame: function (win, origin) {
         var fr = body.querySelector("iframe");

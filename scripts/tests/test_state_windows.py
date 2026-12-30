@@ -131,9 +131,14 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   t.saveState(); await save(t);
   const stale = await page(), prompts = [];
   const staleDoc = Array.from(document.querySelectorAll("iframe")).at(-1).contentDocument;
-  const held = staleDoc.body.appendChild(staleDoc.createElement("div"));
-  held.className = "modal";
-  stale.confirm = async msg => { prompts.push(msg); return false; };
+  // A window that does not hear about the other one until it saves.
+  function deaf(t) {
+    const ask = t.request;
+    t.request = (url, o) => url === "/api/state" && !(o && o.method) ? Promise.reject(Error("not heard")) : ask(url, o);
+    return () => { t.request = ask; };
+  }
+  let hear = deaf(stale);
+  stale.choose = async msg => { prompts.push(msg); return "other"; };
   const restore = t.writer.accepted();
   t.S.state.groups["d:markets"].Symbol = "CCC";
   t.saveState(); await save(t);
@@ -156,11 +161,11 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   await t.writer.refresh();
   t.S.state.private.watchlists.push({id:"w3",name:"Third",symbols:["ABC"]});
   t.saveState(); await save(t);
-  const modal = await page(), modalDoc = Array.from(document.querySelectorAll("iframe")).at(-1).contentDocument;
-  modalDoc.body.appendChild(modalDoc.createElement("div")).className = "modal";
+  const modal = await page(), listens = deaf(modal);
   modal.confirm = async msg => { prompts.push(msg); return true; };
   t.S.state.private.watchlists.find(x => x.id === "w3").name = "Renamed list";
   t.saveState(); await save(t);
+  listens();
   assert(await modal.deleteOwned("w3", true) && prompts.at(-1).includes("Renamed list") &&
     !(await read()).private.watchlists.some(l => l.id === "w3"), "stale modal fresh preview and retry");
   await t.writer.refresh();
@@ -186,11 +191,12 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   async function undo() {
     const menu = t.menu;
     let item;
-    t.menu = (anchor, items) => { item = items.find(x => x.label === t.stateWords.undo); };
+    t.menu = (anchor, items) => { item = items.find(x => (x.label || "").startsWith(t.stateWords.undo)); };
     frame.contentDocument.getElementById("btn-more").click();
     t.menu = menu;
     assert(item, "undo offered");
-    await item.onClick();
+    item.onClick();
+    await save(t);
   }
   await undo();
   state = await read();
@@ -204,7 +210,7 @@ PAGE = b"""<!doctype html><title>starting</title><body><script>
   await undo();
   assert((await read()).dashboards["d:markets"].overrides.overview.name === "Edited", "undo reset");
   const savedPrompts = prompts.length;
-  held.remove(); await stale.writer.refresh(); staleDoc.body.appendChild(held);
+  hear(); await stale.writer.refresh(); hear = deaf(stale);
   t.sec.remember("ALPHA"); await save(t);
   stale.sec.remember("BETA"); await save(stale);
   assert((await read()).private.recent.slice(0,2).map(x => x.s).join() === "BETA,ALPHA" &&

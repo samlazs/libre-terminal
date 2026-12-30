@@ -275,20 +275,37 @@ def prune(directory, protect):
                         _discard(folder, doc["files"])
 
 
-def snapshot_before_update(directory, scope, old, write, *, kind="update"):
+def _holds(doc):
+    """What is inside, for the list of copies: dashboards with their tabs, and lists. Cards count by the start of their id."""
+    def tabs(board):
+        extra = [{"id": key, "items": tab.get("added")} for key, tab in (board.get("overrides") or {}).items()
+                 if isinstance(tab, dict) and tab.get("added")]
+        for tab in [*(board.get("tabs") or []), *extra]:
+            yield [str(tab.get("id"))[:80], str(tab.get("name") or "")[:80],
+                   " ".join(str(card.get("uid"))[:9] for card in tab.get("items") or [])]
+    with suppress(*BAD_COPY, AttributeError):  # an unusual old document still gets its copy, without this summary
+        private = doc.get("private") or doc
+        return {"dashboards": [[key, str(board.get("name") or "")[:80], list(tabs(board))]
+                               for key, board in (doc.get("dashboards") or {}).items()],
+                "lists": [[str(row["id"])[:80], str(row["name"])[:80], len(row["symbols"])] for row in private.get("watchlists") or []],
+                "notes": len(private.get("notes") or {})}
+    return None
+
+
+def snapshot_before_update(directory, scope, old, write, *, kind="update", what="", session=""):
     """One new directory per operation. Only a verified manifest makes it selectable."""
     key = f"{time.time_ns()}-{secrets.token_hex(8)}"
     folder = recovery(directory) / key
     folder.mkdir(mode=0o700, parents=True)
     try:
-        return _copy(directory, scope, old, write, kind, folder)
+        return _copy(directory, scope, old, write, kind, folder, what, session)
     except BaseException:
         with suppress(*BAD_COPY):
             _discard(folder)
         raise
 
 
-def _copy(directory, scope, old, write, kind, folder):
+def _copy(directory, scope, old, write, kind, folder, what, session):
     key, target = folder.name, folder / "state"
     seq = 1 + max((doc.get("seq", 0) for _, doc in _manifests(directory) if doc), default=0)
     target.mkdir(mode=0o700)
@@ -300,6 +317,7 @@ def _copy(directory, scope, old, write, kind, folder):
         raise OSError("saved work changed during snapshot")
     data = {"id": key, "scope": scope, "kind": kind, "files": files, "rev": old.get("_rev", 0),
             "uidrev": old.get("uidrev"), "app": old.get("_app") if old.get("_savedRev") == old.get("_rev", 0) else None,
+            "what": what, "session": session, "holds": _holds(old),
             "seq": seq, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
     write(folder / "manifest.json", json.dumps(data), durable=True)
     if verified(directory, scope, key) != data:

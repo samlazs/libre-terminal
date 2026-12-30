@@ -399,6 +399,7 @@ iframe.dark-doc { filter: invert(0.9) hue-rotate(180deg); }
 .tag.be-v4 { background: #3d2a12; color: #f0c38a; }
 .modal-foot { padding: 6px 14px; border-top: 1px solid var(--hair); color: var(--muted); font-size: 11px; }
 .toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--surface-3); border: 1px solid var(--axis); padding: 8px 14px; border-radius: var(--radius); z-index: 2000; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.toast.offer { bottom: 60px; max-width: min(640px, 92vw); }
 
 /* ---------- v2: sections, boards, source switcher ---------- */
 .dash-sec.click { cursor: pointer; gap: 5px; user-select: none; }

@@ -217,6 +217,8 @@
         }
         place();
       },
+      /** Take a card out without moving the others or reporting an edit: another window already did both. */
+      drop: function (item) { items = items.filter(function (e) { if (e.item === item) e.node.remove(); return e.item !== item; }); },
       remove: function (item) {
         items = items.filter(function (e) { if (e.item === item) { e.node.remove(); return false; } return true; });
         commit(null);

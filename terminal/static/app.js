@@ -109,8 +109,12 @@
       if (d.hiddenTabs && d.hiddenTabs.length) out.hiddenTabs = d.hiddenTabs;
       return out;
     }
-    if (id.indexOf("d:") === 0 && Array.isArray(d.groups)) {
-      d = Object.assign({}, d, { groups: d.groups.map(function (g) { var c = Object.assign({}, g); delete c.value; return c; }) });
+    if (Array.isArray(d.groups)) {
+      d = Object.assign({}, d, { groups: d.groups.map(function (g) {
+        var c = Object.assign({}, g);
+        if (id.indexOf("d:") === 0) delete c.value; else if ("value" in g) c.value = desk.groupValue(id, g);
+        return c;
+      }) });
     }
     // a card's source (routed by ticker or picked on the card) lives in state.srcsel, not in the saved layout:
     // write each card as the layout had it, without the page's own working fields
@@ -159,8 +163,18 @@
     notice((detail || "Your saved layout could not be read.") + " The default layout is shown and nothing is saved in this window.");
     $("save-status").textContent = "Not saved (saved layout unreadable)";
   }
-  function adoptState(st, sync) {
-    var frame = sync && currentFrame();
+  var desk = T.workspace({
+    S: S, keys: function () { return LAYOUT_KEYS; }, serialize: function () { return T.serializeState(); }, find: findDashboard, tab: curTab, clean: sanitizeChartPrefs,
+    open: openDashboard, openTab: openTab, openDefault: openDefault, paintTitle: paintTitle, paintTabs: paintTabs, paintGroups: paintGroups,
+    paintSidebar: paintSidebar, paintCards: function () { paintFold(); paintEmpty(); checkAll(); },
+    show: function (item) { showItem(item); }, redraw: function (item) {
+      var old = S.cards.find(function (c) { return c.item === item; }), live = old && old.liveParams && old.liveParams(), place = old && old.place && old.place();
+      routeItem(item); applyPrefs(item);
+      replaceCard(item, old && old.def && old.def.widgetId === item.widgetId ? live : null, place);
+    }
+  });
+  function adoptState(st, how) {
+    if (how) return desk.takeIn(st, how === "own");
     S.state = Object.assign({ v: 4, dashboards: {}, last: null }, st);
     T.migratePrivateState(S.state);
     S.state.ui = S.state.ui || {}; S.state.ui.collapsed = S.state.ui.collapsed || {};
@@ -168,7 +182,6 @@
     S.editEpoch = (S.editEpoch || 0) + 1;
     var at = S.cur ? [S.cur.id, S.tabId] : null;
     S.cur = null;
-    if (frame && openDashboard(frame.dash, frame.tab, true, null, frame, frame.refs, true)) return;
     if (at && openDashboard(at[0], at[1])) return;
     openDefault();
   }
@@ -1491,11 +1504,11 @@
     });
   }
   T.assignGroups = assignGroups;
-  function replaceCard(item) {
+  function replaceCard(item, live, place) {
     for (var i = 0; i < S.cards.length; i++) {
       if (S.cards[i].item !== item) continue;
       S.cards[i].destroy();
-      var card = makeCard(item);
+      var card = makeCard(item, live, place);
       S.cards[i] = card;
       S.grid.replace(item, card.node, card.head, card.resize);
       card.check();
@@ -1680,46 +1693,41 @@
       paintBack();
     };
   }
-  function openDashboard(id, tabId, preserveLast, picks, returning, refs, sync) {
+  function openDashboard(id, tabId, preserveLast, picks, returning, refs) {
     var d = findDashboard(id);
     if (!d) return false;
     if (!d.tabs.length) d.tabs.push({ id: "main", name: "Main", items: [] });
     if (d.renamed && hasOwn(d.renamed, tabId)) tabId = d.renamed[tabId];
     var target = d.tabs.find(function (t) { return t.id === tabId; });
-    if (returning && !target && !sync) return false;
+    if (returning && !target) return false;
     tabId = (target || d.tabs[0]).id;
     var changes = T.selection.changes(d.groups, picks || {});
     if (!returning && S.cur && (S.cur.id !== id || S.tabId !== tabId ||
         Array.from(changes.keys()).some(function (g) { return T.selection.entity(g.paramName); }))) pushOrigin();
     syncing.forEach(function (ctl) { ctl.abort(); });
     syncing.clear();
-    // A refresh carries the view across, without replaying another pick or changing the saved groups.
-    if (sync) {
-      d = Object.assign({}, d, { groups: d.groups.map(function (g) {
-        return hasOwn(returning.groups, g.name) ? Object.assign({}, g, { value: returning.groups[g.name] }) : g;
-      }) });
-    }
     S.cur = d;
     changes.forEach(function (value, g) { g.value = value; started.delete(g); if (!returning || returning.starts.indexOf(g.name) < 0) rememberGroup(g); });
-    if (returning) d.groups.forEach(function (g) { if (returning.starts.indexOf(g.name) >= 0) { started.set(g, g.value); if (!sync) forgetGroup(g); } });
+    if (returning) d.groups.forEach(function (g) { if (returning.starts.indexOf(g.name) >= 0) { started.set(g, g.value); forgetGroup(g); } });
     d.groups.forEach(function (g) {
       if (refs && Object.prototype.hasOwnProperty.call(refs, g.name)) groupRefs.set(g, refs[g.name]);
       else if (changes.has(g)) groupRefs.delete(g);
     });
-    var sec = S.sections.filter(function (s) { return s.id === d.section; })[0];
-    var title = $("dash-title");
-    title.textContent = "";
-    if (sec && d.source !== "user") title.appendChild(el("span", { class: "crumb" }, sec.name + " › "));
-    title.appendChild(document.createTextNode(d.name));
-    title.title = d.description || d.name;
+    paintTitle();
     paintSidebar();
     openTab(tabId, preserveLast, true, returning && returning.live, returning && returning.scroll);
-    if (sync) return true;
     d.groups.forEach(function (g) {
       if (changes.has(g) || d.groups.some(function (o) { return o.syncFrom === g.name && !o.value; })) syncDependentGroups(g, picks);
     });
     startGroups();
     return true;
+  }
+  function paintTitle() {
+    var d = S.cur, sec = S.sections.filter(function (s) { return s.id === d.section; })[0], title = $("dash-title");
+    title.textContent = "";
+    if (sec && d.source !== "user") title.appendChild(el("span", { class: "crumb" }, sec.name + " › "));
+    title.appendChild(document.createTextNode(d.name));
+    title.title = d.description || d.name;
   }
   function openDefault(preserveLast) {
     var last = lastSeen();
@@ -1737,20 +1745,28 @@
       var x = el("span", { class: "x", title: "Delete tab" }, "✕");
       var tab = el("div", { class: "tab" + (t.id === S.tabId ? " active" : ""), title: "Double-click to rename" }, [t.name, S.cur.tabs.length > 1 ? x : null]);
       tab.addEventListener("click", function (e) { if (e.target !== x) openTab(t.id); });
-      tab.addEventListener("dblclick", function () { ask("Rename tab", t.name, "Rename").then(function (v) { if (v) { t.name = v; touch(); paintTabs(); } }); });
+      tab.addEventListener("dblclick", function () { ask("Rename tab", t.name, "Rename").then(function (v) {
+        if (!v) return;
+        if (!S.cur || S.cur.tabs.indexOf(t) < 0) return T.toast(T.stateWords.away);
+        t.name = v; touch(); paintTabs();
+      }); });
       x.addEventListener("click", function () {
         (t.items.length ? confirmBox('Delete tab "' + t.name + '" and its ' + t.items.length + " widgets?") : Promise.resolve(true)).then(function (ok) {
           if (!ok) return;
+          if (!S.cur || S.cur.tabs.indexOf(t) < 0) return T.toast(T.stateWords.away);
+          desk.remove("the tab " + T.quote(t.name), null, function () { removeTab(t); });
+        });
+      });
+      nav.appendChild(tab);
+    });
+    function removeTab(t) {
           S.cur.tabs = S.cur.tabs.filter(function (o) { return o !== t; });
           var tpl = S.cur.id.indexOf("d:") === 0 && S.generated.filter(function (g) { return g.id === S.cur.id; })[0];
           var builtIn = tpl ? (tpl.tabs || []).some(function (bt) { return bt.id === t.id; }) : !userTab(t, null);
           if (builtIn) (S.cur.hiddenTabs = S.cur.hiddenTabs || []).push(t.id);      // a removed built-in tab stays removed
           touch();
-          openTab(S.cur.tabs[0].id);
-        });
-      });
-      nav.appendChild(tab);
-    });
+          openTab(S.cur.tabs.some(function (o) { return o.id === S.tabId; }) ? S.tabId : S.cur.tabs[0].id);
+    }
     nav.appendChild(el("div", { class: "tab add", title: "Add tab", onclick: addTab }, "+"));
     // tabs wider than the window (Company at 1440 px clipped "Sho…"; review G2): arrows at both ends, the wheel scrolls
     // sideways; the arrows show only while there is more to see on their side
@@ -1775,8 +1791,10 @@
     nav.classList.toggle("more-r", nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 2);
   }
   function addTab() {
+    var d = S.cur;
     ask("New tab name", "New tab", "Add").then(function (v) {
-      if (!v || !S.cur) return;
+      if (!v) return;
+      if (!S.cur || S.cur !== d) return T.toast(T.stateWords.away);
       var id = "u-" + T.newStateId();
       S.cur.tabs.push({ id: id, name: v, items: [], edited: true });
       touch();
@@ -2421,11 +2439,13 @@
   function makeCard(item, initialLive, initialPlace) {
     var b = S.byId[item.backend], def = resolveDef(item.backend, item.widgetId);
     function remove() {
-      var tab = curTab();
-      tab.items = tab.items.filter(function (x) { return x !== item; });
-      S.cards = S.cards.filter(function (c) { if (c.item === item) { c.destroy(); return false; } return true; });
-      S.grid.remove(item);
-      touch(); paintGroups(); paintEmpty();
+      desk.remove("the card " + T.quote(T.names.item(item)), item, function () {
+        var tab = curTab();
+        tab.items = tab.items.filter(function (x) { return x !== item; });
+        S.cards = S.cards.filter(function (c) { if (c.item === item) { c.destroy(); return false; } return true; });
+        S.grid.remove(item);
+        touch(); paintGroups(); paintEmpty();
+      });
     }
     if (!def || !b) return T.missingWidget(item, remove, b);
     return T.widget({
@@ -2438,6 +2458,15 @@
       relayout: function () { S.grid.layout(false); }
     });
   }
+  function showItem(item, saved) {
+    routeItem(item);
+    applyPrefs(item);
+    if (saved && saved.widgetId !== item.widgetId) saved = null;
+    var card = makeCard(item, saved && saved.params, saved && saved.place);
+    S.cards.push(card);
+    S.grid.add(item, card.node, card.head, card.resize);
+    return card;
+  }
   function openTab(tabId, preserveLast, viaDashboard, live, scroll) {
     if (!viaDashboard && tabId !== S.tabId) pushOrigin();
     S.tabId = tabId;
@@ -2448,15 +2477,7 @@
     var tab = curTab();
     paintTabs(); paintGroups();
     if (!tab) { paintAIBlocks(); paintEmpty(); if (T.ai && T.ai.onScreenChange) T.ai.onScreenChange(); return; }
-    tab.items.forEach(function (item) {
-      routeItem(item);
-      applyPrefs(item);
-      var saved = live && live.get(item.uid);
-      if (saved && saved.widgetId !== item.widgetId) saved = null;
-      var card = makeCard(item, saved && saved.params, saved && saved.place);
-      S.cards.push(card);
-      S.grid.add(item, card.node, card.head, card.resize);
-    });
+    tab.items.forEach(function (item) { showItem(item, live && live.get(item.uid)); });
     S.grid.layout(true);
     paintFold();
     if (scroll) $("canvas-wrap").scrollTop = scroll;           // back where the reader left the page, below the line about folded cards
@@ -2547,7 +2568,6 @@
     T.saveState();
     openDashboard(d.id);
   }
-  var undo;
   T.pruneDesk = function (doc, id) {
     ["dashboards", "groups"].concat(UID_PREFS).forEach(function (k) { if (doc[k]) delete doc[k][id]; });
     if (doc.order) doc.order = doc.order.filter(function (v) { return v !== id; });
@@ -2559,7 +2579,7 @@
   };
   function changedSince(tag) { return tag === writer.version() ? "" : T.stateWords.stale + " "; }
   T.deleteOwned = async function (id, list) {
-    if (writer.pending() || S.stateBroken) return T.toast(T.stateWords.finish);
+    if (S.stateBroken || !await writer.settled()) return T.toast(T.stateWords.finish);
     var old = writer.accepted(), doc = cloneVal(old), p = doc.private;
     if (list) {
       if (!p.watchlists || !p.watchlists.some(function (l) { return l.id === id; })) return;
@@ -2570,7 +2590,9 @@
       Object.keys(p.wlsel || {}).forEach(function (k) { if (p.wlsel[k] === id) delete p.wlsel[k]; });
     } else if (id.startsWith("user:")) T.pruneDesk(doc, id);
     else delete doc.dashboards[id];
-    var tag = writer.version();
+    var tag = writer.version(), reset = !list && !id.startsWith("user:"), before = T.serializeState();
+    var called = T.quote(list ? old.private.watchlists.find(function (l) { return l.id === id; }).name : T.names.desk(id, [old]));
+    var what = reset ? "your changes to " + called : (list ? "the list " : "the dashboard ") + called;
     async function review() {
       var why = await writer.current();
       if (why) { T.toast(why, true); return false; }
@@ -2580,33 +2602,20 @@
         writer.settle(); T.toast(target ? T.stateWords.last : T.stateWords.removed);
         return !target;
       }
-      var name = (target.name || id) + (list ? " · " + target.symbols.length : "");
-      if (!await T.confirm(changedSince(tag) + T.stateWords.remove + name + "?", T.stateWords.again)) { writer.settle(); return false; }
+      var name = list ? T.quote(target.name) + " and its " + target.symbols.length + " symbols" : T.quote(T.names.desk(id, [fresh]));
+      if (!await T.confirm(changedSince(tag) + (reset ? T.stateWords.discard : T.stateWords.remove) + name + "?", reset ? T.stateWords.reset : T.stateWords.del)) { writer.settle(); return false; }
       return T.deleteOwned(id, list);
     }
-    if (!await writer.commit(doc, tag, "delete", review)) {
+    if (!await writer.commit(doc, tag, "delete", review, what)) {
       return tag !== writer.version() ? review() : false;
     }
     if (!list) { returns = returns.filter(function (x) { return x.dash !== id; }); paintBack(); }
-    undo = { old: old, after: doc, version: writer.version(), id: id };
+    desk.offer(what, before, JSON.stringify(doc), list ? null : [id]);
     return true;
   };
-  async function undoOwned() {
-    if (!undo) return;
-    var tag = writer.version(), current = writer.accepted(), plan = T.mergeEdits(undo.after, undo.old, current);
-    plan.state._rev = current._rev;
-    async function review() {
-      var why = await writer.current();
-      if (why) { T.toast(why, true); return; }
-      if (await T.confirm(changedSince(tag) + T.stateWords.undo + " (" + undo.id + ")?", T.stateWords.again)) return undoOwned();
-      writer.settle();
-    }
-    if (await writer.commit(plan.state, tag, "undo", review)) undo = null;
-    else if (tag !== writer.version()) return review();
-  }
   function moreMenu() {
     var d = S.cur, items = [{ label: "New dashboard…", onClick: newDashboard }];
-    if (undo && undo.version === writer.version()) items.push({ label: T.stateWords.undo, onClick: undoOwned });
+    if (desk.last()) items.push({ label: T.stateWords.undo + desk.last(), onClick: desk.undo });
     var destination = T.research.active().id;
     var company = d && d.id === "d:eq-company" && d.groups.find(function (g) { return g.paramName === "symbol"; });
     if (company && company.value) items.push({ label: "★ Watchlist · " + company.value, onClick: function () {
@@ -3141,8 +3150,9 @@
     inp.click();
   }
   function renameDashboard() {
-    if (!S.cur || S.cur.source !== "user") return;
-    ask("Rename dashboard", S.cur.name, "Rename").then(function (v) { if (v) { S.cur.name = v; $("dash-title").textContent = v; touch(); } });
+    var d = S.cur;
+    if (!d || d.source !== "user") return;
+    ask("Rename dashboard", d.name, "Rename").then(function (v) { if (v && S.cur !== d) return T.toast(T.stateWords.away); if (v) { S.cur.name = v; $("dash-title").textContent = v; touch(); } });
   }
 
   // ---------- widget library ----------
@@ -3177,7 +3187,7 @@
     touch(); paintGroups(); paintEmpty();
     card.node.scrollIntoView({ block: "center" });
     checkAll();
-    T.toast("Added “" + d.name + "”");
+    T.whenSaved("Added “" + d.name + "”");
   }
   function openLibrary(sectionId) {
     if (!S.cur) return;

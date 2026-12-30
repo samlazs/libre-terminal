@@ -11,7 +11,7 @@ window.__fcPromise = (async function (T) {
   function ok(cond, what) { if (!cond) throw new Error("FAILED: " + what); n++; }
   // A real queue against a deterministic server. Each client owns a different live document.
   await (async function () {
-    var oldReq = T.request, confirm = T.confirm, prompts = [], clients = [], writes = 0, lose = false, reject = false;
+    var oldReq = T.request, choose = T.choose, prompts = [], clients = [], writes = 0, lose = false, reject = false;
     var clone = function (v) { return JSON.parse(JSON.stringify(v)); };
     var disk = { v: 4, _rev: 1, ui: { addr: true }, groups: { D: { Symbol: "A" } },
       dashboards: { D: { id: "D", tabs: [{ id: "a", name: "One" }, { id: "b", name: "Two" }] } },
@@ -29,7 +29,7 @@ window.__fcPromise = (async function (T) {
       return { S: S, q: q, status: status };
     }
     try {
-      T.confirm = async function (msg) { prompts.push(msg); return true; };
+      T.choose = async function (msg) { prompts.push(msg); return "mine"; };
       T.request = async function (url, options) {
         if (url !== "/api/state") return oldReq(url, options);
         if (options.method !== "PUT") return response(200, disk);
@@ -61,7 +61,12 @@ window.__fcPromise = (async function (T) {
       a = client(); b = client();
       a.S.state.private.watchlists[1].symbols.push("A"); b.S.state.private.watchlists[1].symbols.push("B");
       a.q.mark(); b.q.mark(); await a.q.flush(); await b.q.flush(); await b.q.flush();
-      ok(prompts.length === 1 && prompts[0].includes("Beta") && writes === 4, "same list asks once by name");
+      ok(!prompts.length && writes === 4 && disk.private.watchlists[1].symbols.join() === "TWO,A,B", "both symbols stay, without a question");
+      a = client(); b = client();
+      a.S.state.private.watchlists[1].name = "Beta A"; b.S.state.private.watchlists[1].name = "Beta B";
+      a.q.mark(); b.q.mark(); await a.q.flush(); await b.q.flush(); writes -= 2;
+      ok(prompts.length === 1 && prompts[0].includes("“Beta B” here, “Beta A” in the other window") && disk.private.watchlists[1].name === "Beta B",
+        "one list renamed twice asks once, with both names");
       b.S.fail = true; b.q.mark(); await b.q.flush();
       ok(b.q.pending() && writes === 4 && /retrying/.test(b.status.textContent), "throw cannot latch saving");
       b.S.fail = false; lose = true; await b.q.flush(); await b.q.flush();
@@ -79,7 +84,7 @@ window.__fcPromise = (async function (T) {
       ok(disk.ui.more && b.status.textContent === "Saved", "latest receipt releases pending state");
     } finally {
       clients.forEach(function (q) { q.close(); });
-      T.request = oldReq; T.confirm = confirm;
+      T.request = oldReq; T.choose = choose;
     }
   })();
 
@@ -4881,7 +4886,7 @@ window.__fcPromise = (async function (T) {
     function enter(input) { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }
     try {
       S.state = { private: p }; T.saveState = function () {};
-      T.writer = { pending: function () { return false; }, flush: function () { return new Promise(function (r) { allow = r; }); } };
+      T.writer = { pending: function () { return false; }, settled: function () { return new Promise(function (r) { allow = r; }); } };
       T.lists.editWatchlist("b");
       var add = document.querySelector(".le-add");
       add.value = "X,Y"; button("New list").click(); enter(add);

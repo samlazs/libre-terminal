@@ -2,17 +2,17 @@
 (function (T) {
   "use strict";
   var words = T.stateWords = {
-    undo: "Undo last deletion",
+    undo: "Undo: deleted ", away: "This was deleted in another window meanwhile.", discard: "Discard your changes to ", reset: "Reset", del: "Delete",
     replace: "Replace ", add: "Add ",
     recover: "Restore the latest good copy", fresh: "Start fresh", kept: "Existing copies will be kept.",
-    snapshots: "Restore saved work", none: "No saved copies yet.", preview: "Preview", remove: "Remove ",
+    snapshots: "Restore saved work", none: "No saved copies yet.", preview: "Preview", remove: "Delete ",
     unavailable: "Could not list saved copies. Check the folder and try again.",
     earlier: "from an earlier folder", damaged: "Damaged copies", copy: " (restored copy)",
     layouts: " Layouts", personal: " Notes, lists, pins and reviews", missing: "Add what is missing",
     choose: "Choose what to restore", replaceAll: "Replace", replaceHint: "Current layout changes will be replaced.",
     waiting: "Not saved. Reopen when dashboards are ready.",
     saving: "Saving", saved: "Saved", retry: "Not saved, retrying", failed: "Not saved", again: "Retry",
-    changed: "Changed in another window: ", review: ". Use your edits here? Cancel keeps the saved version.",
+    undecided: "Both windows changed the same thing. Your edit is still here: choose which one to keep.",
     other: "This is another copy of the app. Reload.",
     root: "The saved workspace changed. Download your draft, then reopen.",
     draft: "Download draft", unreadable: "Saved work is unavailable. Reopen to recover it.",
@@ -35,59 +35,6 @@
   var same = function (a, b) { return a === b || JSON.stringify(a) === JSON.stringify(b); };
   T.newStateId = function () {
     return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (b) { return b.toString(16).padStart(2, "0"); }).join("");
-  };
-
-  // Assign one owner to each change. Arrays of identified objects merge by id, never by position.
-  T.mergeEdits = function (base, mine, saved, keepRemote, touched) {
-    var conflicts = [], paths = Object.keys(touched || {}).filter(function (k) { return touched[k] > (base._rev || 0); });
-    function join(a, b, c, path) {
-      if (same(a, b)) return c;
-      if (same(b, c)) return b;
-      if (b === undefined && record(c) && !Object.keys(c).length) return b;
-      if (c === undefined && record(b) && !Object.keys(b).length) return c;
-      if (path === "private.recent" || path === "ui.history") {
-        if (!Array.isArray(b) || !Array.isArray(c)) return b;
-        var keyOf = function (r) { return path === "private.recent" ? r.s : JSON.stringify(r); };
-        var prior = new Set((Array.isArray(a) ? a : []).map(keyOf)), seen = new Set();
-        var newest = b.filter(function (r, i) { return !i || !prior.has(keyOf(r)); });
-        return newest.concat(c, b).filter(function (r) {
-          var k = keyOf(r);
-          if (seen.has(k)) return false;
-          seen.add(k); return true;
-        }).slice(0, path === "private.recent" ? 12 : undefined);
-      }
-      if (same(a, c) && !paths.some(function (k) {
-        return !path || k === path || k.startsWith(path + ".") || path.startsWith(k + ".");
-      })) return b;
-      if (path === "last") return b;
-      if (path === "_rev" || path === "_op") return c;
-      var list = path === "private.watchlists", tabs = /^dashboards\.[^.]+\.tabs$/.test(path);
-      if ((list || tabs) && Array.isArray(b) && Array.isArray(c) && (a === undefined || Array.isArray(a))) {
-        function index(rows) { return Object.fromEntries((rows || []).map(function (r) { return [r.id, r]; })); }
-        var old = index(a), local = index(b), remote = index(c);
-        var shared = function (row) { return old[row.id] && local[row.id] && remote[row.id]; };
-        var order = join((a || []).filter(shared).map(id), b.filter(shared).map(id), c.filter(shared).map(id), path + ".order");
-        function id(row) { return row.id; }
-        if (Object.keys(old).length === (a || []).length && Object.keys(local).length === b.length &&
-            Object.keys(remote).length === c.length) {
-          return Array.from(new Set(order.concat(Object.keys(remote), Object.keys(local)))).map(function (key) {
-            return join(old[key], local[key], remote[key], path + "." + key);
-          }).filter(Boolean);
-        }
-      }
-      var unit = /^private\.(watchlists|checkpoints|peers)\.[^.]+$|^dashboards\.[^.]+\.(tabs|overrides)\.[^.]+$/.test(path);
-      if (!unit && record(b) && record(c) && (a === undefined || record(a))) {
-        var out = Object.create(null);
-        new Set(Object.keys(b).concat(Object.keys(c))).forEach(function (k) {
-          var v = join(a && a[k], b[k], c[k], path ? path + "." + k : k);
-          if (v !== undefined) out[k] = v;
-        });
-        return out;
-      }
-      conflicts.push((b || c || a || {}).name || path);
-      return keepRemote ? c : b;
-    }
-    return { state: join(base, mine, saved, ""), conflicts: conflicts };
   };
 
   function changesSince(base, current) {
@@ -114,11 +61,12 @@
   };
   T.putState = function (options, waiting) { return T.patient("/api/state", options, waiting); };
   T.stateWriter = function (api) {
-    var base, token, timer, active, dirty = false, attempt = 0, serial = 0, special, uncertain, paused, channel, why = "";
+    var base, token, timer, active, keeping = null, dirty = false, attempt = 0, serial = 0, special, uncertain, paused, channel, why = "";
     var S = api.S, signal = api.status, owner;
-    function adopt(st, sync) { api.adopt(st, sync); owner = S.state; }
+    /** how: "sync" (another window's work), "own" (a deletion here) or nothing: open the restored work afresh. */
+    function adopt(st, how) { api.adopt(st, how); owner = S.state; }
     function stopTimer() { clearTimeout(timer); timer = null; }
-    var retryAction;
+    var retryAction, session = T.newStateId();
     function status(key, detail) {
       why = detail || "";
       signal.textContent = words[key];
@@ -179,20 +127,16 @@
       if (x.ui.addr === undefined) x.ui.addr = true;
       return x;
     }
+    /** Merge the edits made here into what the file holds now. False when a question stayed open: nothing changes then. */
     async function reconcile(st, tag) {
-      if (apart(tag)) return;
-      var other = unpack(st), current = JSON.parse(api.serialize());
-      var result = T.mergeEdits(base, current, other, false, st._touched);
-      if (result.conflicts.length) {
-        var before = serial;
-        var local = await T.confirm(words.changed + result.conflicts.join(", ") + words.review, "Use mine");
-        if (serial !== before) { schedule(0); return; }
-        if (!local) result = T.mergeEdits(base, current, other, true, st._touched);
-      }
+      if (apart(tag)) return false;
+      var other = unpack(st);
+      var decided = await T.decideEdits(base, function () { return JSON.parse(api.serialize()); }, other, st._touched);
+      if (!decided) { status("failed", words.undecided); return false; }
       base = copy(other); token = tag;
-      result.state._rev = other._rev;
-      adopt(copy(result.state), true);
-      schedule(0);
+      decided.state._rev = other._rev;
+      adopt(copy(decided.state), decided.answers["dashboards." + (S.cur && S.cur.id)] ? "own" : "sync");
+      return true;
     }
     function received(st, job, tag) {
       var rev = (base._rev || 0) + 1;
@@ -207,6 +151,10 @@
     async function send(job, exit, documentSent) {
       var headers = { "Content-Type": "application/json", "X-State-Op": job.id, "X-State-Action": job.kind };
       if (token) headers["X-State-Base"] = token;
+      if (S.dashboardsShown) headers["X-Dashboards"] = S.dashboardsShown;      // the card set this page was built from
+      if (job.what) headers["X-State-What"] = encodeURIComponent(job.what);
+      if (job.keep) headers["X-State-Keep"] = "1";
+      headers["X-State-Session"] = session;
       var body = job.body;
       var bytes = new Blob([body]).size;
       if (bytes > 5 * 1024 * 1024) return { failed: true, detail: words.large };
@@ -227,10 +175,11 @@
       return { failed: true, retry: answer.busy || answer.temporary, broken: answer.state_unreadable,
         detail: r.status === 413 ? words.large : answer.detail };
     }
-    async function run(exit) {
+    /** One attempt. Undefined: the work was merged with what another window saved, so send it again. */
+    async function attemptOnce(exit) {
       var job, result;
       try {
-        job = special || uncertain || { id: T.newStateId(), body: api.serialize(), seq: serial, kind: "save" };
+        job = special || uncertain || { id: T.newStateId(), body: api.serialize(), seq: serial, kind: "save", what: keeping, keep: !!keeping };
         var documentSent = JSON.parse(job.body);
         if (!special) uncertain = job;
         result = await send(job, exit, documentSent);
@@ -239,13 +188,12 @@
           if (special) {
             special = null;
             if (apart(result.token)) return false;
-            if (dirty) { await reconcile(result.changed, result.token); return false; }
-            token = result.token; base = copy(unpack(result.changed)); adopt(copy(base), true);
+            if (dirty) { if (await reconcile(result.changed, result.token)) schedule(0); return false; }
+            token = result.token; base = copy(unpack(result.changed)); adopt(copy(base), "sync");
             retryAction = job.review;
             status("failed"); return false;
           }
-          await reconcile(result.changed, result.token);
-          return false;
+          return await reconcile(result.changed, result.token) ? undefined : false;
         }
         if (result.failed) {
           if (result.broken) { special = null; broken(result); }
@@ -253,18 +201,16 @@
           else if (result.retry) retry(result.detail); else status("failed", result.detail);
           return false;
         }
+        if (job.keep && job.what === keeping) keeping = null;
         documentSent._rev = result.rev;
         dirty = serial !== job.seq;
         if (dirty && (special || result.state)) {
           if (!special) base = documentSent;
           special = null;
-          await reconcile(result.state || documentSent, result.token);
-          if (paused) return false;
-          stopTimer();
-          return await run(exit);
+          return await reconcile(result.state || documentSent, result.token) ? undefined : false;
         }
         accepted(result.state ? unpack(result.state) : documentSent, result.token);
-        if (special || result.state) { adopt(copy(base), !special); special = null; }
+        if (special || result.state) { adopt(copy(base), !special ? "sync" : /^(delete|undo)$/.test(special.kind) ? "own" : ""); special = null; }
         if (dirty) schedule(0); else status("saved");
         return true;
       } catch (err) {
@@ -277,7 +223,7 @@
             // The history may no longer hold the operation. Showing what is saved now settles it either way.
             if (landed || (check.response.ok && now !== token)) {
               special = null;
-              if (dirty) await reconcile(latest, now);
+              if (dirty) { if (await reconcile(latest, now)) schedule(0); }
               else { accepted(unpack(latest), now); adopt(copy(base)); status("saved"); }
               return landed;
             }
@@ -285,9 +231,23 @@
           special = null; retryAction = job.review; status("failed");
         } else retry();
         return false;
-      } finally {
-        active = null;
       }
+    }
+    async function run(exit) {
+      try {
+        for (;;) {
+          stopTimer();
+          var ended = await attemptOnce(exit);
+          if (ended !== undefined) return ended;
+        }
+      } finally { active = null; }
+    }
+    /** True once everything done here is in the file. False when it is not and the save line says why. */
+    async function settled() {
+      while (dirty || special || active) {
+        if (paused || S.stateBroken || !await flush()) return false;
+      }
+      return true;
     }
     function flush(exit) {
       if (active) return active;
@@ -297,7 +257,7 @@
       active = Promise.resolve().then(function () { return run(exit === true); });
       return active;
     }
-    async function refresh(force) {
+    async function refresh() {
       if (S.dashboardsShown !== "built" || !base || !token || S.stateBroken || paused || special || active) return;
       if (dirty) { flush(); return; }
       var expected = token;
@@ -316,18 +276,18 @@
         if (apart(tag)) return false;
         if (expected === tag) return true;
         var st = unpack(got.answer);
-        if (dirty || active || token !== expected || (force !== true && document.querySelector(".modal"))) return;
-        token = tag; base = copy(st); adopt(st, true);
+        if (dirty || active || token !== expected) return;
+        token = tag; base = copy(st); adopt(st, "sync");
         return true;
       } catch (e) { why = words.unreachable; return false; }
     }
     /** Bring this window up to date. Resolves to "" or to the sentence that says why it is not. */
     async function current() {
       if (active) await active;
-      if (dirty) await flush();
+      if (dirty) await settled();
       if (paused || S.stateBroken) return paused || words.unreadable;
       if (dirty || active || provisional()) return why || words.finish;
-      return !token || await refresh(true) === true ? "" : paused || why || words.finish;
+      return !token || await refresh() === true ? "" : paused || why || words.finish;
     }
     /** A refused action was cancelled or is moot, and nothing is waiting to be saved. */
     function settle() {
@@ -362,12 +322,15 @@
       window.removeEventListener("beforeunload", unload);
       if (channel) channel.close();
     }
-    return { close: close, start: start, current: current, settle: settle, mark: mark, flush: flush, refresh: refresh, pending: function () { return !!(dirty || special); },
+    return { close: close, start: start, current: current, settle: settle, settled: settled,
+      /** The next save leaves a recovery copy of the work before it, named by what happened. */
+      keep: function (what) { keeping = keeping || what; }, serial: function () { return serial; },
+      mark: mark, flush: flush, refresh: refresh, pending: function () { return !!(dirty || special); },
       version: function () { return token; }, accepted: function () { return copy(base); },
-      commit: function (candidate, expected, kind, review) {
+      commit: function (candidate, expected, kind, review, what) {
         if (provisional() || active || dirty || special || S.stateBroken || token !== expected) return Promise.resolve(false);
         retryAction = null;
-        special = { id: T.newStateId(), body: JSON.stringify(candidate), seq: serial, kind: kind, review: review };
+        special = { id: T.newStateId(), body: JSON.stringify(candidate), seq: serial, kind: kind, review: review, what: what };
         status("saving"); return flush();
       } };
   };

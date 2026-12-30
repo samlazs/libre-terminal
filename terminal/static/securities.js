@@ -184,10 +184,9 @@
       var id = target || st().watchlist || T.research.active().id;
       if (!T.lists.all().some(function (l) { return l.id === id; })) return T.toast(T.stateWords.stale);
       var list = own().find(function (l) { return l.id === id; });
-      if (list.symbols.indexOf(symbol) < 0) {
-        list.symbols.push(symbol); save(); T.lists.changed();
-      }
-      T.toast(symbol + " · " + list.name);
+      if (list.symbols.indexOf(symbol) >= 0) return T.toast(symbol + " · " + list.name);
+      list.symbols.push(symbol); save(); T.lists.changed();
+      T.whenSaved(symbol + " · " + list.name);
     },
     active: function () { return T.lists.get(st().watchlist); },
     activate: function (id) {
@@ -269,6 +268,8 @@
       });
     }
     paint();
+    function again() { if (rows.isConnected) paint(); else document.removeEventListener("saved-work", again); }
+    document.addEventListener("saved-work", again);          // another window changed the list while this one is open
     return { input: input, rows: rows, paint: paint, pause: function (on) {
       suggestions.close(); input.disabled = rows.inert = on;
     } };
@@ -434,8 +435,7 @@
           var id = "l" + T.newStateId();
           own().push({ id: id, name: n, symbols: [] });
           commit();
-          var saved = await T.writer.flush();
-          while (saved && T.writer.pending()) saved = await T.writer.flush();
+          var saved = await T.writer.settled();
           if (saved && valid() && m.el.isConnected) select(id);
           else if (m.el.isConnected) { m.close(); T.toast(T.stateWords.finish); }
         }
@@ -458,17 +458,26 @@
       if (T.lists.all().length > 1) pickBox.appendChild(el("button", { class: "btn danger", type: "button", onclick: function () {
         confirmBox('Delete the watchlist "' + list().name + '" and its ' + list().symbols.length + " symbols?").then(function (ok) {
           if (ok && valid()) T.deleteOwned(cur, true).then(function (done) {
-            if (done) { dirty = true; m.close(); }
+            if (!done) return;
+            dirty = true;
+            if (m.el.isConnected) { cur = T.research.active().id; ed.pause(false); ed.input.value = drafts.get(cur) || ""; paintBar(); ed.paint(); }
           });
         });
       } }, "Delete"));
     }
+    /** Another window renamed, added or deleted a list. A name being typed for a new list stays as it is. */
+    function again() {
+      if (T.lists.all().some(function (l) { return l.id === cur; })) { if (!ed.input.disabled) paintBar(); return; }
+      T.toast(T.stateWords.away);
+      cur = T.research.active().id; if (!ed.input.disabled) { paintBar(); ed.paint(); }
+    }
+    document.addEventListener("saved-work", again);
     paintBar();
     m = dialog(el("b", null, "Watchlists"), { head: [pickBox, ed.input], body: ed.rows },
       [el("span", { class: "muted small" }, "Click a name to chart it, a ticker to open it."), el("button", { class: "btn primary", type: "button", onclick: async function () {
-        if (!ed.input.disabled && await T.writer.flush() && !T.writer.pending()) m.close();
+        if (!ed.input.disabled && await T.writer.settled()) m.close();
       } }, "Done")],
-      function () { ed.pause(true); if (dirty) T.lists.changed(); if (onDone && owner === st() && valid()) onDone(cur); });
+      function () { document.removeEventListener("saved-work", again); ed.pause(true); if (dirty) T.lists.changed(); if (onDone && owner === st() && valid()) onDone(cur); });
     ed.input.focus();
   };
 

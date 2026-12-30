@@ -478,7 +478,7 @@ def _snapshot_list(key):
     # Manifests are published last and immutable. Listing must also work on read-only media.
     identity = state_store.identity(STATE_DIR)
     if not key:
-        return [{k: doc[k] for k in ("id", "created", "rev", "kind", "earlier", "damaged") if k in doc}
+        return [{k: doc[k] for k in ("id", "created", "rev", "kind", "earlier", "damaged", "what", "session", "holds", "app") if k in doc}
                 for doc in state_store.snapshots(STATE_DIR, identity)]
     combined = key.endswith("/work")
     obj = _open_copy(identity, key.removesuffix("/work"))
@@ -581,6 +581,16 @@ def _apply_changes(previous, changes):
     return doc
 
 
+def _heading(headers):
+    """What the person did, in the page's words, for the name of the recovery copy."""
+    return " ".join(urllib.parse.unquote(headers.get("X-State-What", ""))[:200].split())
+
+
+def _session(headers):
+    value = headers.get("X-State-Session", "")
+    return value if re.fullmatch("[0-9a-f]{32}", value) else ""
+
+
 def _save_state(obj, headers):
     action = headers.get("X-State-Action", "save")
     if action in ("recover", "fresh"):
@@ -661,9 +671,11 @@ def _save_state(obj, headers):
             return 413, {"detail": "Combined saved work exceeds 5 MB."}, base
         created = set()
         if expected and old and (old.get("_savedRev") != rev or old.get("uidrev") != result.get("uidrev")):
-            created.add(state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write))
-        if action != "save":
-            created.add(state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, kind=action))
+            created.add(state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, session=_session(headers)))
+        kept = action if action != "save" else "delete" if headers.get("X-State-Keep") else None  # a tab or a card
+        if kept:
+            created.add(state_store.snapshot_before_update(STATE_DIR, scope, old, atomic_write, kind=kept,
+                                                           what=_heading(headers), session=_session(headers)))
         if STATE_FILE.exists():
             bak = STATE_DIR / f"state.{time.strftime('%Y%m%d')}.bak.json"
             if not bak.exists():
