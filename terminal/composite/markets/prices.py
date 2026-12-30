@@ -13,6 +13,7 @@ import urllib.parse
 import composite as C
 import day_close
 from ..core.cache import REFRESH_SINCE
+from ..core.series import UnitCloses, daily_move, unit_factor
 
 # ---------------------------------------------------------------- price history
 class PriceHistory(dict):
@@ -125,7 +126,7 @@ def day_base(ser, prev_close=None):
 def day_return(ser, prev_close=None):
     """The last bar's one-day price change as a fraction, or None (day_base)."""
     base, last = day_base(ser, prev_close), C.num(ser[-1][1]) if ser else None
-    return C.banded("daily_return", last / base - 1) if base and last is not None else None
+    return daily_move(ser, last, base) if base and last is not None else None
 
 
 def _gaps_named(out, interval):
@@ -163,17 +164,48 @@ def _fetch_history(symbols, start, interval, _retry=True):
         return _gaps_named(out, interval)
     out = C.PriceHistory({s: [] for s in symbols})
     single = symbols[0] if len(symbols) == 1 else None
+    grouped = {s: [] for s in symbols}
     for r in rows or []:
         sym = r.get("symbol") or single
         c = C.num(r.get("close"))
         d = str(r.get("date") or "")[:10]
-        if sym in out and c is not None and len(d) == 10:
-            out[sym].append((d, c))
+        if sym in grouped and c is not None and len(d) == 10:
+            grouped[sym].append((d, c, r.get("quote_ccy") or r.get("currency"), r))
+    for sym, bars in grouped.items():
+        if not bars:
+            continue
+        bars.sort(key=lambda b: b[0])
+        target = bars[-1][2]
+        if target:
+            out[sym] = UnitCloses()
+        for d, c, unit, r in bars:
+            scale = unit_factor(unit, target) if unit or target else 1
+            if scale is None:
+                C.note_blank(f"{sym}: unit unknown, price change cannot be computed")
+                out[sym] = []
+                out.divs.pop(sym, None)
+                break
+            out[sym].append((d, c * scale))
             div = C.num(r.get("dividend"))
-            if div is not None and div > 0:
-                out.divs.setdefault(sym, {})[d] = div
-    for s in out:
-        out[s].sort()
+            if div and div > 0:
+                cash = r.get("div_ccy") or r.get("dividend_currency")
+                # OpenBB normally strips both labels. Never assume cash is in pennies
+                # on an exchange quoting both major and minor units.
+                risky = unit in C.MINOR_UNITS or sym.endswith((".L", ".JO", ".TA"))
+                factor = unit_factor(cash, target) if cash or risky else scale
+                if factor is None or (not cash and div > c * .25):
+                    C.note_blank(f"{sym} {d}: cash distribution unit unknown or mismatched, excluded")
+                else:
+                    out.divs.setdefault(sym, {})[d] = div * factor
+        prices = out[sym]
+        # A single crash is not evidence of a unit change. Two reciprocal jumps
+        # around the same close invalidate the unlabelled series, never rescale it.
+        if not target and any(a > 0 and b > 0 and .8 < c/a < 1.2 and
+                              (.008 < b/a < .012 or 80 < b/a < 120)
+                              for (_, a), (_, b), (_, c) in zip(prices, prices[1:], prices[2:])):
+            C.note_blank(f"{sym}: alternating 100-fold price jumps, unit unknown")
+            out[sym] = []
+            out.divs.pop(sym, None)
     missing = [s for s, v in out.items() if not v]
     if _retry and len(symbols) > 1 and missing and len(missing) < len(symbols):
         # a multi-symbol answer without some symbols: ask for those alone (otherwise they show "no data" for 5 minutes)
@@ -265,7 +297,7 @@ def _sym_hist_save(sym, interval, start_iso, rows, divs, now=None, prev_close=No
             pc_entry = had                      # a future's settlement read during the session outlives it
         elif isinstance(prev_close, (list, tuple)) and len(prev_close) == 2:
             pc_entry = [str(prev_close[0])[:10], C.num(prev_close[1])]
-        entry = {"v": 2, "t": ts, "start": merged_start, "rows": merged_rows, "divs": merged_divs}
+        entry = {"v": 2, "units_checked": isinstance(rows, UnitCloses), "t": ts, "start": merged_start, "rows": merged_rows, "divs": merged_divs}
         if pc_entry is not None:
             entry["pc"] = pc_entry
         with C._guard:
@@ -282,6 +314,8 @@ def _sym_hist_get(sym, start_iso, interval, now=None):
     rows = [(p[0], float(p[1])) for p in entry["rows"] if p[0] >= start_iso]
     if not rows:
         return "miss", None, None, None, None
+    if entry.get("units_checked"):
+        rows = UnitCloses(rows)
     divs = {d: float(v) for d, v in (entry.get("divs") or {}).items() if d >= start_iso}
     ts = float(entry["t"])
     age = (time.time() if now is None else float(now)) - ts

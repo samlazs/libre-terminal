@@ -34,7 +34,7 @@ def _ret(series, key):
     if not (_is_finite_num(last) and _is_finite_num(base)) or base == 0:
         return None
     r = last / base - 1
-    return banded("daily_return", r) if key == "1D" else r     # a one-day move past -90%/+900% is a bad print
+    return daily_move(series, last, base) if key == "1D" else r     # a one-day move past -90%/+900% is a bad print
 
 
 def _diff_bp(series, key):
@@ -50,7 +50,24 @@ def _diff_bp(series, key):
     return round((last - base) * 100, 1)
 
 
-def total_return(series, divs):
+class UnitCloses(list):
+    """Closes reconciled to one explicitly reported quote unit."""
+
+
+def unit_factor(source, target):
+    a, x = C.MINOR_UNITS.get(source, (source, 1))
+    b, y = C.MINOR_UNITS.get(target, (target, 1))
+    return x / y if a and a == b else None
+
+
+def daily_move(series, last, base):
+    change = last / base - 1
+    if isinstance(series, UnitCloses) and -1 <= change < 0:
+        return change
+    return banded("daily_return", change)
+
+
+def total_return(series, divs, *, quote_ccy=None, div_ccy=None):
     """Total-return index from closes and cash distributions on their ex-dates: each distribution is reinvested at the
     ex-date close, so the ex-date return is (close + d) / previous close - 1 (factor *= 1 + d / ex-date close; value =
     close x factor). A distribution on the first close kept is ignored (it went to the holder before). Same dates as the
@@ -58,13 +75,17 @@ def total_return(series, divs):
     2026-11-02 ex-date of 0.401), so a price return understates a bond fund by its yield."""
     if not divs:
         return series
-    out, factor, prev = [], 1.0, None
+    scale = unit_factor(div_ccy, quote_ccy) if quote_ccy or div_ccy else 1
+    if not scale:
+        C.note_blank(f"Cash distribution unit mismatch ({div_ccy} vs {quote_ccy})")
+        return []
+    out, factor, prev = UnitCloses() if isinstance(series, UnitCloses) else [], 1.0, None
     for d, c in series:
         if not _is_finite_num(c):
             continue
         x = divs.get(d)
         if _is_finite_num(x) and _is_finite_num(prev) and prev > 0 and c > 0 and x >= 0:
-            factor *= 1 + x / c
+            factor *= 1 + x * scale / c
         out.append((d, c * factor))
         prev = c
     return out
