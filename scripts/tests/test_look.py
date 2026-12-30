@@ -77,7 +77,7 @@ for i, ch in enumerate(kit):
     depth += (ch == "{") - (ch == "}")
     if ch == "}" and not depth:
         start = i + 1
-check(depth == 0 and len(outer) == 2 and all("[data-style" in rule for rule in outer), f"kit.css acts only while a look is on: {outer}")
+check(depth == 0 and len(outer) == 3 and all("[data-style" in rule for rule in outer), f"kit.css acts only while a look is on: {outer}")
 
 # ---- colour-blind distance: Machado et al. 2009 at full strength, then distance in OKLab x 100
 VISION = {

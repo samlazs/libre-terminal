@@ -5,6 +5,7 @@
    Heights go by place, never by class: 24 px in a card, 28 px in bars, dialogs and drawers (--c-h).
    The values are in tokens.css. The first line gives every rule in here the last word over app.css, so no padding or corner set there comes through. */
 :where([data-style]) button { display: inline-flex; }     /* weak on purpose: app.css hides some by width */
+:where([data-style] button) { border: 0 solid; background: none; }     /* nothing of the browser's own button, whatever a sheet forgets */
 
 :root[data-style]:not(#k#k) {
   :is(#topbar, .ai-ws-bar, .tabs, .modal, .pop, #sidebar, .ai-sb, #chat-drawer, #ai-drawer, .ai-chat, .empty, .toast) { --c-h: 28px; --c-f: 13px; }
@@ -18,10 +19,10 @@
     color: var(--text-2); font: 500 var(--c-f)/1 var(--font); letter-spacing: 0; text-transform: none; white-space: nowrap; cursor: pointer;
     &:has(> .ic) { padding-left: 6px; }
     &.sq { width: var(--c-h); padding: 0; flex: none; }
-    &.icon-btn:not(.wl-filter-btn) { color: var(--muted); }
+    &.icon-btn:where(.sq, .x) { color: var(--muted); }
     &:is(.btn, .metric-apply, .ai-jump) { flex-shrink: 0; background: var(--c-fill); border-color: var(--c-line); color: var(--text); }
     /* in a bar a button stands without an edge: the row itself holds it together */
-    :is(#topbar, .ai-ws-bar, .side-power, .ai-preview, .ai-sb-head, .chat-toolbar, .chat-contact-btns) &.btn:not(.primary) { background: none; border-color: transparent; color: var(--text-2); }
+    :where(#topbar, .ai-ws-bar, .side-power, .ai-preview, .ai-sb-head, .chat-toolbar, .chat-contact-btns) &:is(.btn):where(:not(.primary)) { background: none; border-color: transparent; color: var(--text-2); }
     &:hover { background: var(--c-hover); color: var(--text); }
     &:active { background: var(--c-press); }
     &[aria-expanded=true] { background: var(--c-hover); color: var(--text); }
@@ -72,6 +73,7 @@
   /* ----- where the keyboard is ----- */
   :is(a, button, summary, [tabindex], input, select, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
   .btn.primary:focus-visible { outline-offset: 2px; }
+  .tab-go:focus-visible { outline-offset: -3px; }
   :is(.modal, .ai-ws, .tr-list):focus-visible { outline: 0; }
 
   /* ----- top bar ----- */
@@ -122,7 +124,7 @@
   .side-power { display: flex; gap: 2px; .btn { flex: 1; --c-h: 26px; --c-f: 12px; } }
 
   /* ----- cards ----- */
-  .w-tools { gap: 1px; .icon-btn:not(.sq, .on) { color: var(--text-2); } }
+  .w-tools { gap: 1px; }
   .w-src { display: block; height: 24px; padding: 0 5px; border-radius: var(--c-r); line-height: 24px; color: var(--text-2); &:hover { background: var(--c-press); color: var(--text); } .ic { width: 14px; height: 14px; margin-left: 1px; vertical-align: -3px; } }
   .w-tools .w-filter { width: 104px; background: var(--field); }
   /* an empty row filter folds to a magnifier; it opens on focus and stays open while it filters */
@@ -142,7 +144,7 @@
   .news-rest { min-height: 26px; }
 
   /* ----- what a menu or a list offers ----- */
-  .opt { min-height: 28px; padding: 0 10px; border-radius: var(--c-r); color: var(--text-2); font-size: var(--t-body); line-height: 1.3;
+  .opt { min-height: 28px; padding: 0 10px; border: 0; border-radius: var(--c-r); background: none; text-align: left; color: var(--text-2); font-size: var(--t-body); line-height: 1.3;
     &:is(:hover, .hl, :focus-visible) { background: var(--c-hover); color: var(--text); }
     &.sel { color: var(--text); font-weight: 600; }
     .ck { display: inline-flex; width: 16px; flex: none; color: var(--accent); } }

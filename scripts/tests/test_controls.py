@@ -58,23 +58,30 @@ PLACES = {"card head": '<div class="w"><div class="w-head"><div class="w-tools">
           "sidebar": '<div id="sidebar">%s</div>', "dialog": '<div class="modal">%s</div>', "menu": '<div class="pop">%s</div>',
           "AI drawer": '<div id="ai-drawer">%s</div>', "chat": '<div id="chat-drawer">%s</div>', "agent bar": '<div class="ai-ws"><div class="ai-ws-bar">%s</div></div>'}
 FIELDS = '<input type="text" value="Word"><input type="search" value="Word"><input type="number" value="1"><input type="date"><select><option>Word</option></select>'
+STATES = {"pointer": " hov", "pressed": " act", "on": " on", "greyed": ""}
+REACT = ("btn", "btn sq", "btn danger", "btn primary", "icon-btn", "icon-btn sq", "chip", "")
+react = "".join(f'<button class="{kind}" data-react="{kind}|rest">Word</button>' + "".join(f'<button class="{kind}{cls}" data-react="{kind}|{state}"{" disabled" if state == "greyed" else ""}>Word</button>' for state, cls in STATES.items()) for kind in REACT)
 buttons = "".join(f'<button class="{kind}" data-kind="{kind}">Word</button><button class="{kind}" data-kind="{kind}" disabled>Word</button>' for kind in sorted(kinds))
-page = "".join(f'<section data-place="{name}">{place % (buttons + FIELDS)}</section>' for name, place in PLACES.items())
+page = "".join(f'<section data-place="{name}">{place % (buttons + react + FIELDS)}</section>' for name, place in PLACES.items())
 script = """
-var out = [];
+var out = [], states = [];
 ["pro", "glass"].forEach(function (look) {
   document.documentElement.dataset.style = look;
   document.querySelectorAll("section").forEach(function (s) {
-    s.querySelectorAll("button, input, select").forEach(function (b) {
-      var c = getComputedStyle(b), r = b.getBoundingClientRect(), more = parseFloat(getComputedStyle(b, "::after").top) || 0;
+    s.querySelectorAll("button[data-react]").forEach(function (b) {
+      var c = getComputedStyle(b); states.push([look, s.dataset.place].concat(b.dataset.react.split("|"), [c.backgroundColor + c.color + c.borderTopColor]));
+    });
+    s.querySelectorAll("button:not([data-react]), input, select").forEach(function (b) {
+      var c = getComputedStyle(b), r = b.getBoundingClientRect(), more = parseFloat(getComputedStyle(b, "::after").top) || 0, m = c.backgroundColor.match(/[\\d.]+/g).map(Number);
       if (c.display === "none") return;
-      out.push([look, s.dataset.place, b.dataset.kind == null ? "field " + b.type : b.dataset.kind, r.height, r.width, more < 0 ? -2 * more : 0, c.fontSize, c.borderTopLeftRadius, c.fontWeight, c.opacity, c.fontFamily.slice(0, 12), b.disabled]);
+      out.push([look, s.dataset.place, b.dataset.kind == null ? "field " + b.type : b.dataset.kind, r.height, r.width, more < 0 ? -2 * more : 0, c.fontSize, c.borderTopLeftRadius, c.fontWeight, c.opacity, c.borderTopStyle, b.disabled, (m.length < 4 || m[3] > .5) && m[0] > 100 && m[0] === m[1] && m[1] === m[2]]);
     });
   });
 });
-document.getElementById("out").textContent = JSON.stringify(out);
+document.getElementById("out").textContent = JSON.stringify([out, states]);
 """
-css = "\n".join((STATIC / name).read_text(encoding="utf-8") for name in SHEETS)
+# the pointer cannot be moved in a dumped page: the rules for it act on a class instead
+css = "\n".join((STATIC / name).read_text(encoding="utf-8") for name in SHEETS).replace(":hover", ".hov").replace(":active", ".act") + "\n* { transition: none !important; }"
 loose = "section * { visibility: visible !important; } .w, #sidebar, .modal, .pop, #ai-drawer, #chat-drawer, .ai-ws { position: static !important; width: 4000px !important; height: auto !important; max-height: none !important; }"
 tmp = make_tmp_dir("controls-")
 (tmp / "page.html").write_text(f"<!doctype html><html><head><meta charset='utf-8'><style>{css}\n{loose}</style></head><body>{page}<pre id='out'>none</pre><script>{script}</script></body></html>", encoding="utf-8")
@@ -86,7 +93,7 @@ finally:
     shutil.rmtree(profile, ignore_errors=True)
 m = re.search(r"<pre id=\"out\">([^<]*)</pre>", r.stdout or "")
 check(m is not None and m.group(1) != "none", "the browser read the buttons: " + (m.group(1)[:80] if m else browser_error(r.stderr)))
-seen = json.loads(m.group(1))
+seen, states = json.loads(m.group(1).replace("&amp;", "&"))
 CORNERS = {"pro": {"0px", "4px", "5px", "6px", "999px"}, "glass": {"0px", "4px", "7px", "12px", "999px"}}
 for look in ("pro", "glass"):
     for place in PLACES:
@@ -98,8 +105,15 @@ for look in ("pro", "glass"):
                 ("corner is one of the five", [s for s in here if s[7] not in CORNERS[look]]),
                 ("height is 24, 26 or 28", [s for s in here if not set(s[2].split()) & set(content) and round(s[3], 2) not in (24, 26, 28)]),
                 ("24 px to press at least", [s for s in here if s[3] + s[5] < 24 and s[2] not in ("link-btn", "rg-btn", "comp-excl-btn", "chat-ticker", "news-n") and not s[2].startswith(("chat-inline-link", "chat-author"))]),
+                ("nothing of the browser's own button left", [s for s in here if s[12] or s[10] in ("outset", "inset")]),
                 ("greyed by ink, not see-through", [s for s in here if s[11] and s[9] != "1"])):
             check(not wrong, f"{look}, {place}: {what}: {[s[2:9] for s in wrong[:3]]}")
+
+for look in ("pro", "glass"):
+    for place in PLACES:
+        looks = {tuple(s[2:4]): s[4] for s in states if s[:2] == [look, place]}
+        dead = [(kind, state) for kind in REACT for state in STATES if looks[(kind, state)] == looks[(kind, "rest")] and (kind, state) not in (("btn primary", "pressed"), ("btn primary", "on"))]      # one main action: done, not switched on
+        check(len(looks) == len(REACT) * 5 and not dead, f"{look}, {place}: a button answers to the pointer, a press, being on and being greyed: {dead[:6]}")
 
 # ---- the running page: everything that can be pressed has a name and room for a hand
 from _windows import run  # noqa: E402  (starts nothing by itself)

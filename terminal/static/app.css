@@ -621,7 +621,8 @@ kbd { display: inline-block; min-width: 20px; padding: 0 5px; border: 1px solid 
 .btn.jump-menu, .tb-l .jumps .btn.jump { display: none; }
 .tb-l .jumps .btn.jump-menu { display: inline-flex; }
 .side-power { display: flex; gap: 6px; }
-#session-back { max-width: 220px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#session-back { justify-content: flex-start; max-width: 240px; overflow: hidden; white-space: nowrap; }
+#session-back > :not(.nm) { flex: none; } #session-back > .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .stmt-views { display: inline-flex; gap: 4px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--hair); }
 .stmt-bar .chip[disabled] { opacity: .45; cursor: not-allowed; }
 
