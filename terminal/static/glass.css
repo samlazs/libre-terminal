@@ -41,6 +41,7 @@
 [data-style] :is(.group label, .tab, .tab.add, .crumb, .tab .x) { color: var(--text-2); }
 [data-style] .group input[type=text] { color: var(--accent); background: none; border: 0; }
 [data-style] .tab { position: relative; padding-inline: 13px; }
+[data-style] .tab-arrow { padding: 0 11px; } [data-style] .tab-arrow.l { left: -12px; margin-left: -12px; } [data-style] .tab-arrow.r { right: -12px; margin-right: -12px; }     /* to the edge, so no tab shows beyond it */
 [data-style] .tab .x { position: absolute; right: 2px; font-size: var(--t-cap); }
 [data-style] .tab.active { color: var(--text); font-weight: 600; }
 [data-style] input::placeholder, [data-style] textarea::placeholder { color: var(--muted); opacity: 1; }
@@ -139,7 +140,8 @@
 [data-style=glass] .tab { border: 0; border-radius: var(--r-pill); padding-block: 4px; }
 [data-style=glass] #command-stack .tab:hover:not(.active) { background: var(--tint-2); }
 [data-style=glass] .tab.active .x { color: #fff; }
-[data-style=glass] .tab-arrow { background: #2a4e78; border-radius: var(--r-pill); box-shadow: none; }
+[data-style=glass] .tab-arrow { background: #2b4866; box-shadow: none; }
+[data-style=glass] .tab-arrow.l { border-radius: 0 30px 30px 0; } [data-style=glass] .tab-arrow.r { border-radius: 30px 0 0 30px; }
 [data-style=glass] :is(.btn, .chip, .icon-btn) { border-radius: var(--r-pill); }
 [data-style=glass] .btn.primary { background: var(--lit); border-color: transparent; color: var(--accent-ink); box-shadow: inset 0 1px #fff, 0 2px 5px #00132e45; }
 [data-style=glass] :is(#goto, .group, .ws-switch, .style-switch, .side-search input) { border-color: #d2eaff30; box-shadow: inset 0 1px 3px #0003, 0 1px #ffffff14; }
