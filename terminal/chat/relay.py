@@ -31,7 +31,7 @@ CLOSE_TIMEOUT = 3
 MAX_FRAME = 65536
 IO_POLL_SEC = 0.05
 OUTBOX_SIZE = 1000
-SENT_MEMORY = 256
+SENT_MEMORY = 2 * OUTBOX_SIZE     # an answer may come late: more than can wait to be sent
 AUTH_REQUIRED = "auth-required:"
 
 

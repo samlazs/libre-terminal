@@ -81,7 +81,7 @@ from redact import redact, register_secret
 from . import cards, constants, crypto
 from .events import is_hex64
 from .folder_lock import FolderBusy
-from .service import ChatService, IdentityChanged, IdentityExists, RoomFileBusy
+from .service import ChatService, IdentityChanged, IdentityExists, RoomFileBusy, RoomSecretsUnreadable
 
 MAX_POLLERS = 4
 MAX_WAIT_SEC = 25.0
@@ -442,6 +442,15 @@ def _enable(body: dict) -> tuple:
 _REFUSED = (IdentityExists, IdentityChanged, FolderBusy, RoomFileBusy)     # each carries its code and a full sentence
 
 
+def _open_unasked(svc: ChatService) -> None:
+    """An identity that this Windows account opens without a passphrase is opened, so that nobody is asked for one."""
+    if svc.store.identity_format() == "dpapi" and not _unlocked(svc):
+        try:
+            svc.unlock_identity(None)
+        except (OSError, ValueError):
+            pass  # lt-allow: it stays locked, and the answer already says why nothing was made
+
+
 def _exists_text(svc: ChatService) -> str:
     if svc.store.foreign_identity() == "mac_linux":
         return "This folder holds an identity made on a Mac or Linux computer. Unlock it with its passphrase."
@@ -457,6 +466,7 @@ def _identity_route(body: dict) -> tuple:
         _err(400, "bad_request", "replace must be true or false.")
     if action in ("generate", "import"):
         if not replace and svc.store.identity_format() is not None:
+            _open_unasked(svc)
             _err(409, "identity_exists", _exists_text(svc))
         try:
             if action == "generate":
@@ -466,7 +476,7 @@ def _identity_route(body: dict) -> tuple:
                 encrypted = secret.strip().lower().startswith("ncryptsec1")
                 try:
                     info = svc.import_identity(secret, passphrase or None, replace=replace)
-                except _REFUSED:
+                except (*_REFUSED, RoomSecretsUnreadable):
                     raise
                 except ValueError as e:
                     if str(e).startswith("unlock the identity"):
@@ -475,6 +485,7 @@ def _identity_route(body: dict) -> tuple:
                         _err(401, "bad_passphrase", "Wrong passphrase for this encrypted key.")
                     _err(400, "invalid_secret", "Not a valid secret key (nsec, 64 hex characters or ncryptsec).")
         except _REFUSED as e:                   # identity_exists here: another window created one meanwhile
+            _open_unasked(svc)
             _err(409, e.code, _exists_text(svc) if e.code == "identity_exists" else str(e))
         except OSError:
             _err(500, "save_failed", "The identity could not be saved (disk full, or the file is in use). Nothing was changed.")

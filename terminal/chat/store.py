@@ -1161,12 +1161,15 @@ class ChatStore:
                 return int(db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()[0])
 
     def delete_room_history(self, room_id: str, sub_name: str, read_key: str) -> int:
-        """Forget one room: its rows, its relay cursors and its read mark. -> rows deleted."""
+        """Forget one room: its rows, the relays' answers to them, its relay cursors and its read mark. -> rows deleted."""
         with self._lock:
             if not self._db_exists():
                 return 0
             db = self._db()
             with db:
+                for col in ("id", "outer_id"):
+                    db.execute(f"DELETE FROM relay_acks WHERE event_id IN (SELECT {col} FROM events WHERE scope='room' "
+                               "AND peer=?)", (room_id,))
                 n = db.execute("DELETE FROM events WHERE scope='room' AND peer=?", (room_id,)).rowcount
                 db.execute("DELETE FROM relay_cursors WHERE sub_name=?", (sub_name,))
                 db.execute("DELETE FROM meta WHERE key=?", (read_key,))

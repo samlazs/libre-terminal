@@ -502,6 +502,68 @@ def test_foreign_identity():
     check(reopened(d) == (PK_B, rooms, NAMES), "its rooms come along")
 
 
+def test_one_lock_order():
+    """The folder is always taken before the state lock, so no two windows wait for each other."""
+    for platform in ("linux", "win32"):
+        d = make_tmp_dir("chat-keys-order-")
+        prepare(d, platform)
+        on(platform)
+        svc = ChatService(d)
+        svc.update_settings(relays=[])
+        real, wrong, taken = svc.store.lock, [], [0]
+
+        def lock(wait=5.0, real=real, svc=svc, wrong=wrong, taken=taken):
+            taken[0] += 1
+            if svc._state_lock._is_owned() and not svc.store._folder._mutex._is_owned():
+                wrong.append(sys._getframe(1).f_code.co_name)
+            return real(wait)
+        svc.store.lock = lock
+        svc.enable(PASS)
+        rid = svc.create_private_room("One more")["id"]
+        svc.leave_room(rid)
+        svc._late_security = 1
+        svc._tidy_identity()
+        svc.import_identity(SK_B.hex(), PASS, replace=True)
+        svc.shutdown()
+        check(taken[0] > 5 and not wrong, f"{platform}: the folder is never taken while the state lock is held (got {wrong})")
+
+
+def test_rooms_damaged_in_use():
+    on("linux")
+    d = make_tmp_dir("chat-keys-damaged-")
+    prepare(d, "linux")
+    svc = ChatService(d)
+    svc.unlock_identity(PASS)
+    keep, http_api._svc = http_api._svc, svc
+    try:
+        (d / ST.ROOMS_SEALED).write_bytes(b"damaged")
+        before = files(d)
+        for body in ({"action": "import", "secret": SK_B.hex()}, {"action": "generate"}):
+            st, j, _ = post("/api/chat/identity", {**body, "passphrase": PASS, "replace": True})
+            check((st, j["code"]) == (409, "room_secrets_unreadable") and files(d) == before,
+                  f"{body['action']}: an unreadable room file is named as the reason (got {st} {j})")
+    finally:
+        http_api._svc = keep
+        svc.shutdown()
+
+
+def test_second_program_needs_no_passphrase():
+    on("win32")
+    d = make_tmp_dir("chat-keys-second-")
+    first, second = ChatService(d), ChatService(d)      # both show the start page
+    made = first.generate_identity()["pubkey"]
+    keep, http_api._svc = http_api._svc, second
+    try:
+        st, j, _ = post("/api/chat/identity", {"action": "generate"})
+        ident = http_api.status()["identity"]
+        check((st, j["code"]) == (409, "identity_exists") and ident["pubkey"] == made and not ident["locked"],
+              f"the identity of the other window is open at once, no passphrase asked (got {st} {ident})")
+    finally:
+        http_api._svc = keep
+        first.shutdown()
+        second.shutdown()
+
+
 def test_leftovers_go():
     d = make_tmp_dir("chat-keys-left-")
     rooms = prepare(d, "linux")
@@ -570,6 +632,9 @@ if __name__ == "__main__":
     test_other_program()
     test_folder_lock()
     test_foreign_identity()
+    test_one_lock_order()
+    test_rooms_damaged_in_use()
+    test_second_program_needs_no_passphrase()
     test_leftovers_go()
     test_version_19()
     test_two_windows_create()

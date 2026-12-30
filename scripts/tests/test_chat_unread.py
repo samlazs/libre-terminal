@@ -225,12 +225,15 @@ def test_no_list_of_identities():
     rid = svc.join_named_room("rates")["id"]
     add(svc, "room", rid, PK_B, "sent from here")       # as send_room_message leaves it: a row and a relay's answer
     svc.store.record_ack(f"{_n[0]:064x}", "wss://relay.example", True)
+    svc.store.record_ack("ef" * 32, "wss://relay.example", True)              # an answer to a message elsewhere
     svc.import_identity(key("carol")[0].hex(), PASS, replace=True)
     svc.shutdown()
     check([ln for ln in dump(d).splitlines() if PK_B in ln and 'INTO "events"' not in ln] == [], "its messages alone name it")
     svc = service(d)
     check(svc.unread_counts() == {"room": 1, "dm": 0}, "its room message is still the owner's after a restart")
     svc.leave_room(rid, delete_history=True)
+    left = [r[0] for r in svc._sql("SELECT event_id FROM relay_acks")]
+    check(left == ["ef" * 32], f"the relays' answers to its messages go with them, no others (got {left})")
     svc.shutdown()
     check(PK_B not in dump(d), "leave and delete forgets it")
 

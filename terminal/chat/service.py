@@ -11,7 +11,8 @@ message). Reopening resubscribes from the stored cursor. With no chat subscribed
 One dispatcher thread reads the pool's inbox, validates every event (NIP-01 id, BIP-340 signature, limits), drops
 duplicates with an LRU of recent ids, stores what belongs to an open chat and wakes long-polls through a Condition.
 Security invariant: an id enters the LRU only after its event validated, so a forged copy carrying a real id cannot
-shadow the genuine event. The store lock is never held across network I/O or a Condition wait.
+shadow the genuine event. The store lock is never held across network I/O or a Condition wait. Locks are taken in one
+order: _write_lock, then the folder (store.lock()), then _state_lock, then the store's own lock.
 
 Rooms (room.py): only outer kind-42 wraps tagged with an open room's id are read, one subscription per room (`room` for
 the global room, `room-<id prefix>` for the others). Each wrap is size-checked, rate-capped before decryption while
@@ -56,6 +57,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -472,13 +474,13 @@ class ChatService(UnreadMixin):
         """Turn the chat on for this session (never saved): unlock the identity when possible (read-only without one)
         and connect to the relays of the open chats."""
         self._check_open()
+        fmt = self.store.identity_format()
+        if self._unlocked_sk() is None and (fmt == "dpapi" or (fmt is not None and passphrase)):
+            sk = self.store.load_identity(passphrase)
+            if sk is not None:
+                self._emit_secret(sk)
+                self._set_identity(sk)
         with self._state_lock:
-            if self._sk is None and self.store.identity_format() is not None:
-                if self.store.identity_format() == "dpapi" or passphrase:
-                    sk = self.store.load_identity(passphrase)
-                    if sk is not None:
-                        self._emit_secret(sk)
-                        self._set_identity(sk)
             self._start_pool()
         return self.status()
 
@@ -2003,7 +2005,7 @@ class ChatService(UnreadMixin):
     def _keep_secret(self, rk: room.RoomKey, secret: bytes, owner: str | None = None) -> None:
         """Seal a private room secret with the others (DPAPI, else under the unlocked identity). Holds the write lock,
         so an identity change that re-seals the secrets cannot drop this one."""
-        with self._write_lock, self._state_lock, self.store.lock():
+        with self._write_lock, self.store.lock(), self._state_lock:
             sk = self._sk
             if self._secrets_state == "unreadable":
                 raise RoomSecretsUnreadable()
@@ -2136,18 +2138,19 @@ class ChatService(UnreadMixin):
         deleted = 0
         with self._write_lock:                  # no row or cursor of the room is written while it is being left
             with self._state_lock:
+                sealed = room_id in self._room_secrets
+            with self.store.lock() if sealed else nullcontext(), self._state_lock:
                 entry = self._room_entry(room_id)
                 if entry is None:
                     raise ValueError("unknown room")
                 if entry["kind"] == "private" and room_id not in self._room_secrets and self._secrets_state == "locked":
                     raise ValueError("unlock the identity to change private rooms")
                 if room_id in self._room_secrets:
-                    with self.store.lock():
-                        rest = {k: v for k, v in self._saved_secrets().items() if k != room_id}
-                        if not self.store.seal_with_dpapi and rest and self._sk is None:
-                            raise ValueError("unlock the identity to change private rooms")
-                        self.store.save_room_secrets(rest, self._sk)
-                        self._room_secrets = rest
+                    rest = {k: v for k, v in self._saved_secrets().items() if k != room_id}
+                    if not self.store.seal_with_dpapi and rest and self._sk is None:
+                        raise ValueError("unlock the identity to change private rooms")
+                    self.store.save_room_secrets(rest, self._sk)
+                    self._room_secrets = rest
                 rooms = [dict(r) for r in self._settings["rooms"] if r["id"] != room_id]
                 self._save_settings({**self._settings, "rooms": rooms})
             if delete_history:

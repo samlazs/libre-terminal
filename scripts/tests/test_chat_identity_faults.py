@@ -1,10 +1,12 @@
 """Every file step of an identity change, taken through a kill, a full disk, a locked file and a bad passphrase, offline.
 
-Covers four folders (Mac or Linux with a passphrase; the same with the room file of an earlier change still waiting;
-Windows; Windows with a room file sealed by a passphrase identity). A trial run lists the steps of the change: each file
+Covers six folders (Mac or Linux with a passphrase; the same with the room file of an earlier change still waiting;
+Windows; Windows with a room file sealed by a passphrase identity; a Mac or Linux folder replaced on Windows and a Windows
+folder replaced on Mac or Linux, where the other system's identity file is set aside as *.kept). A trial run lists the steps of the change: each file
 opened, written, renamed or removed, and each write to chat.db. Then the change runs again once per step and fault. After
 each: the identity in memory is the one on disk, that identity opens every private room, the app goes on (a new room, one
-more change of identity) and all of it opens after a restart. Each folder runs in its own process, side by side.
+more change of identity) and all of it opens after a restart; a file set aside is the old one, byte for byte. The Windows
+folder has rooms that open on Windows only: there every file of the old identity must still be in the folder. Each folder runs in its own process, side by side.
 
   test_chat_identity_faults.py --table    also prints the table, one line per folder, fault and step
 """
@@ -27,7 +29,10 @@ from chat import store as ST  # noqa: E402
 from chat.service import ChatService  # noqa: E402
 
 PASS, NAMES = base.PASS, base.NAMES
-FOLDERS = {"passphrase": "linux", "passphrase, room file waiting": "linux", "DPAPI": "win32", "DPAPI, sealed rooms": "win32"}
+FOLDERS = {"passphrase": "linux", "passphrase, room file waiting": "linux", "DPAPI": "win32", "DPAPI, sealed rooms": "win32",
+           "Mac folder on Windows": "win32", "Windows folder on a Mac": "linux"}
+MADE_ON = {"Mac folder on Windows": "linux", "Windows folder on a Mac": "win32"}
+FOREIGN = "Windows folder on a Mac"
 KEYS = [base.key(n) for n in ("alice", "bob", "carol", "dave")]
 OWNER = {pk: n for (_, pk), n in zip(KEYS, "ABCD")}
 real_fsync, real_sleep = os.fsync, time.sleep
@@ -99,7 +104,8 @@ class Watch:
 def make(folder):
     """-> (template folder, its rooms, the identity before, the one after)."""
     d = make_tmp_dir("chat-fault-")
-    rooms = base.prepare(d, FOLDERS[folder], sealed_on_windows=folder.endswith("sealed rooms"))
+    rooms = base.prepare(d, MADE_ON.get(folder, FOLDERS[folder]), sealed_on_windows=folder.endswith("sealed rooms"))
+    base.on(FOLDERS[folder])
     if folder.endswith("waiting"):
         s = ST.ChatStore(d)
         s.stage_room_secrets(rooms, KEYS[1][0])
@@ -132,6 +138,9 @@ def unlock(svc, folder):
         if str(path).endswith(ST.ROOMS_SEALED):
             raise PermissionError(errno.EACCES, "in use by another program")
         return real(tmp, path, *a, **kw)
+    if folder == FOREIGN:
+        assert svc.store.foreign_identity() == "windows", "the folder is as described"
+        return
     if folder.endswith("waiting"):
         ST.local_paths.replace_file = replace
     try:
@@ -140,6 +149,31 @@ def unlock(svc, folder):
         ST.local_paths.replace_file = real
     waits = any(n.endswith(".next") for n in base.files(svc.store.dir))
     assert waits == folder.endswith("waiting"), "the folder is as described"
+
+
+def kept(d, template):
+    """"" when the files of the old identity are all there, byte for byte, under their name or set aside."""
+    now = base.files(d)
+    for name in (ST.IDENTITY_DPAPI, ST.IDENTITY_NIP49, ST.ROOMS_DPAPI):
+        old = template / name
+        if old.exists() and old.read_bytes() not in [b for n, b in now.items() if n == name or n.startswith(name + ".kept")]:
+            return f"{name} of the old identity is gone"
+    return ""
+
+
+def after_foreign(d, svc, template):
+    """-> (who the folder belongs to, "" or what is wrong): the Windows files are whole, and a saved identity opens."""
+    held = svc.status()["identity"]["pubkey"]
+    svc.shutdown()
+    lost = kept(d, template)
+    again = ChatService(d)
+    try:
+        if again.store.identity_format() is None:
+            return KEYS[0][1], lost or ("memory holds an identity the disk does not" if held else "")
+        pub = again.unlock_identity(PASS)["pubkey"]
+        return pub, lost or ("" if pub == held else "memory and disk hold different identities")
+    finally:
+        again.shutdown()
 
 
 def after(d, svc, rooms):
@@ -180,6 +214,13 @@ def run(folder):
     def change(svc, passphrase=PASS, secret=None):
         svc.import_identity(secret or KEYS[new][0].hex(), passphrase, replace=True)
 
+    def result(d, svc):
+        if folder == FOREIGN:
+            return after_foreign(d, svc, template)
+        lost = kept(d, template) if folder in MADE_ON else ""
+        pub, wrong = after(d, svc, rooms)
+        return pub, wrong or lost
+
     def note(fault, step, pub, wrong, want=None):
         if not wrong and pub not in (want or allowed):
             wrong = f"unexpected identity {pub[:8]}"
@@ -190,8 +231,16 @@ def run(folder):
     with Watch(d, copies=copies) as w:
         change(svc)
     steps = w.steps
-    note("none", "-", *after(d, svc, rooms), {KEYS[new][1]})
+    note("none", "-", *result(d, svc), {KEYS[new][1]})
+    if folder in MADE_ON:
+        assert any(".kept" in s for s in steps), "the old identity file is set aside in this change"
     for step, copy in copies:
+        if folder == FOREIGN:
+            one = ChatService(copy)
+            if one.store.identity_format() is not None:
+                one.unlock_identity(PASS)
+            note("killed before", step, *after_foreign(copy, one, template))
+            continue
         pub, got, usable = base.reopened(copy)
         wrong = "" if got == rooms and usable == NAMES else f"{len(got)} of 3 rooms open"
         note("killed before", step, pub, wrong)
@@ -207,7 +256,7 @@ def run(folder):
                     change(svc)
                 except (OSError, ValueError, sqlite3.Error) as e:
                     failed = type(e).__name__
-            pub, wrong = after(d, svc, rooms)
+            pub, wrong = result(d, svc)
             if not wrong and failed and pub != KEYS[old][1]:
                 wrong = f"the change reports {failed} although it is done"
             if not wrong and not failed and pub != KEYS[new][1]:
@@ -219,7 +268,7 @@ def run(folder):
         unlock(svc, folder)
         refused = base.refusal(lambda svc=svc, p=passphrase, s=secret: change(svc, p, s))
         want_refused = secret is not None or FOLDERS[folder] == "linux"
-        pub, wrong = after(d, svc, rooms)
+        pub, wrong = result(d, svc)
         if not wrong and bool(refused) != want_refused:
             wrong = f"refused: {refused or 'no'}"
         note(label, "before the first step", pub, wrong, {KEYS[old if want_refused else new][1]})
