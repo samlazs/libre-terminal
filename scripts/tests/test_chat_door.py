@@ -8,6 +8,7 @@ without a way to the rest, and whole ones from ordinary relays; an end or a stub
 restart, and forgotten with the room; far more than was asked for, without an end.
 """
 
+import concurrent.futures
 import json
 import time
 
@@ -216,23 +217,33 @@ def test_single_message_left_behind():
         end(relay, svc)
 
 
+def whole_second(what, times, cap, older):
+    """-> what was seen, [(as it should be, text)]: checked by the caller, because these run side by side."""
+    relay, svc = scripted(lambda r, n, f: None, times, cap or 500, None if older else [])
+    # more in the second than in any other answer, and nothing before it: nothing shows that these are all
+    want, name = "partial" if cap is None and not older else "complete", f"{what}, {'older ones too' if older else 'nothing else'}"
+    try:
+        seen = [(wait_until(lambda: history(svc) == want, 30), f"{name}: {want} (got {history(svc)})"),
+                (texts(svc) == everything(len(times)), f"{name}: all are here (got {len(texts(svc))})")]
+        relay.drop_clients()
+        return [*seen, (wait_until(lambda: relay.connection_count() == 3 and history(svc) == want, 30), f"{name}: and after a reconnect")]
+    finally:
+        end(relay, svc)
+
+
 def test_whole_seconds_of_an_ordinary_relay():
     """Several messages in the oldest second, with and without anything older on the relay: complete, now and after a reconnect."""
-    for what, times, cap in (("two and a newer one", [5000, 5000, 5100], 500), ("only two", [5000] * 2, 500), ("only one", [5000], 500),
-                             ("5 of 30, 20 per answer", [*[5000] * 5, *range(5100, 5125)], 20), ("more in it than are asked for at first", [*[5000] * 25, 5100], None)):
-        for older in (True, False):
-            keep, K.REQ_LIMIT = K.REQ_LIMIT, K.REQ_LIMIT if cap else 10
-            relay, svc = scripted(lambda r, n, f: None, times, cap or 500, None if older else [])
-            try:
-                # more in the second than in any other answer, and nothing before it: nothing shows that these are all
-                want = "partial" if cap is None and not older else "complete"
-                check(wait_until(lambda want=want: history(svc) == want), f"{what}, {'older ones too' if older else 'nothing else'}: {want} (got {history(svc)})")
-                check(texts(svc) == everything(len(times)), f"{what}: all are here (got {len(texts(svc))})")
-                relay.drop_clients()
-                check(wait_until(lambda want=want: relay.connection_count() == 3 and history(svc) == want), f"{what}: and after a reconnect")
-            finally:
-                K.REQ_LIMIT = keep
-                end(relay, svc)
+    kinds = (("two and a newer one", [5000, 5000, 5100], 500), ("only two", [5000] * 2, 500), ("only one", [5000], 500),
+             ("5 of 30, 20 per answer", [*[5000] * 5, *range(5100, 5125)], 20), ("more in it than are asked for at first", [*[5000] * 25, 5100], None))
+    for limit, some in ((K.REQ_LIMIT, kinds[:4]), (10, kinds[4:])):
+        keep, K.REQ_LIMIT = K.REQ_LIMIT, limit
+        try:
+            with concurrent.futures.ThreadPoolExecutor(4) as pool:
+                for seen in pool.map(lambda job: whole_second(*job), [(*kind, older) for kind in some for older in (True, False)]):
+                    for good, text in seen:
+                        check(good, text)
+        finally:
+            K.REQ_LIMIT = keep
 
 
 def test_one_message_per_answer():
