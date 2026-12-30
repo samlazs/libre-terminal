@@ -10,6 +10,7 @@ import composite as C
 from composite.core import contract as K
 
 from . import cnbc
+from .curve_sources import monthly_name
 from .sovereign import COUNTRY_KEYS, TENORS as FEED_TENORS, YieldKey
 
 
@@ -516,7 +517,7 @@ def global_yields(countries="", source="official", **_):
                 age = (today - dt.date.fromisoformat(month + "-01")).days if len(month) == 7 else 9999
             except ValueError:
                 age = 9999
-            new = {"country": C.COUNTRIES[key][0] if key in C.COUNTRIES else name, "key": key, "as_of": month, "m3": o.get("m3"), "y10": o.get("y10"),
+            new = {"country": monthly_name(key) if key in C.COUNTRIES else name, "key": key, "as_of": month, "m3": o.get("m3"), "y10": o.get("y10"),
                    "y10_chg_1m": o.get("y10_chg_1m"), "y10_chg_1y": o.get("y10_chg_1y"), "freq": "monthly", "age": age, "source": C.curve_label("oecd"),
                    "policy": have.get("policy") if have else None, "policy_as_of": have.get("policy_as_of") if have else None, "_bank": have.get("_bank") if have else None, "_m3_kind": "interbank"}
             if have:

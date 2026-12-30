@@ -96,6 +96,11 @@ o = run("global_yields", {},
         rates_by_country=lambda **_: {"results": [{"country": "France", "m3": 2.4, "y10": 3.1, "as_of": "2026-10", "y10_chg_1m": 3, "y10_chg_1y": -20}],
                                       "sources": [{"name": "OECD", "detail": "3-month interbank and 10-year interest rates, monthly", "url": ""}]})
 check_as_of("global_yields", o, "2026-11-23", "Germany's curve is the newest point, the monthly row is older")
+# the ECB's daily curve is of AAA governments; the OECD's monthly rate, which stands in for it, is of all of them
+for name in ("Euro area (20 countries)", "Euro area"):       # the OECD's name and the one FRED's copy goes under
+    o = run("global_yields", {}, curves=fake_curves({"germany": {"2026-11-23": DE_CURVE}}), _policy_series=dict,
+            rates_by_country=lambda name=name, **_: {"results": [{"country": name, "m3": 2.8, "y10": 4.0, "as_of": "2026-10"}], "sources": []})
+    check([r["country"] for r in o["results"]] == ["Euro area", "Germany"], f"the monthly euro-area rate is not called AAA: {[r['country'] for r in o['results']]}")
 
 # A quote from Tokyo or Sydney carries that market's date, which is already the reader's tomorrow. The footer of every card
 # that takes such a quote said "data as of" that day (29 December: 2026-12-30), a day nothing on the card had reached.
