@@ -129,4 +129,5 @@ CASES = r"""
 """
 report = run(CASES)
 check(report == "passed 2", "the running page in both looks: " + report[:900])
+print("CASE browser")
 done("test_controls")
