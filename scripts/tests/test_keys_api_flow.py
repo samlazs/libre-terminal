@@ -528,6 +528,7 @@ def waiting():
     return rows
 
 
+check(ak.PENDING.suffix != ".json", "`launcher.py stop` deletes local/run/*.json: the list of waiting changes outlives it")
 ak.write_pending({})
 live = socket.create_server(("127.0.0.1", 0))
 PORT = live.getsockname()[1]

@@ -16,11 +16,12 @@ Both the V5 and V4 environments read this same file.
 `launcher.py start` runs this by itself when api_keys.env changed since the last run.
 
 terminal/keys_api.py (the Keys page) uses the same writer, the same lock and the same
-list of changes a running data service does not use yet (local/run/keys-pending.json:
+list of changes a running data service does not use yet (local/run/keys.pending:
 key names, services and times, never a value).
 """
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -38,7 +39,9 @@ import local_paths  # noqa: E402
 ENV_FILE = local_paths.KEYS_FILE
 SETTINGS = Path.home() / ".openbb_platform" / "user_settings.json"
 STAMP = local_paths.RUN_DIR / "keys-applied.json"      # which version of api_keys.env was applied last
-PENDING = local_paths.RUN_DIR / "keys-pending.json"    # changes a running service does not use yet (names only)
+PENDING = local_paths.RUN_DIR / "keys.pending"         # changes a running service does not use yet, as JSON (names only).
+                                                       # Not *.json: `launcher.py stop` deletes those here, and a service
+                                                       # that could not be stopped still runs with the old keys
 LOCK = local_paths.RUN_DIR / "keys.lock"
 # settings that only mean something next to a key: written with it, removed with it
 COMPANIONS = {"tradier_api_key": ["tradier_account_type"]}
@@ -231,11 +234,10 @@ def _answers(port) -> bool:
         return False
 
 
-def _uses_change(service: str, entry: dict) -> bool:
+def _uses_change(entry: dict, started: int, answers) -> bool:
     """True once the service runs in a process created after the change was on disk (it reads the keys when it starts, so
     it has the new value) and answers. A request to restart, or a restart that failed, proves nothing."""
-    started, port = _started(service)
-    return bool(started and started != entry.get("was") and started > float(entry.get("at") or 0) * 1e9 and _answers(port))
+    return bool(started and started != entry.get("was") and started > float(entry.get("at") or 0) * 1e9 and answers())
 
 
 def read_pending() -> dict:
@@ -263,8 +265,11 @@ def pending() -> dict:
     to use is forgotten for good."""
     saved = read_pending()
     left = {}
+    now = {s: _started(s) for s in ("v5", "v4")} if saved else {}
+    up = functools.cache(lambda s: _answers(now[s][1]))    # each service is asked at most once
     for key, services in saved.items():
-        rest = {s: e for s, e in services.items() if not (s == "v4" and not v4_active()) and not _uses_change(s, e)}
+        rest = {s: e for s, e in services.items()
+                if not (s == "v4" and not v4_active()) and not _uses_change(e, now[s][0], functools.partial(up, s))}
         if rest:
             left[key] = rest
     if left != saved:
