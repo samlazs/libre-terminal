@@ -25,6 +25,7 @@ import json
 import os
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlencode, urljoin, urlsplit
@@ -38,6 +39,7 @@ from redact import redact, redact_obj
 from version import VERSION
 
 from . import datasets, verify, workspaces
+from .html_text import html_to_text, visible
 
 MAX_FIND = 12
 SEC_HOSTS = frozenset({"www.sec.gov", "data.sec.gov"})
@@ -581,52 +583,67 @@ def _sec_ok(url) -> bool:
     return p.scheme == "https" and (p.hostname or "").lower() in SEC_HOSTS and not p.username and p.port in (None, 443)
 
 
+class _StayHere(urllib.request.HTTPRedirectHandler):
+    """A redirect of a SEC page is an answer like any other: sec_fetch looks where it leads before it follows."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        return fp
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+class _FirstBytes:
+    """An open answer whose read() ends after SEC_MAX_BYTES: a longer document is read in part, never refused."""
+
+    def __init__(self, r):
+        self.r, self.headers, self.status = r, r.headers, r.status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.r.close()
+
+    def read(self):
+        return self.r.read(SEC_MAX_BYTES)
+
+
+def _sec_open(req, timeout, context):
+    r = urllib.request.build_opener(_StayHere(), urllib.request.HTTPSHandler(context=context)).open(req, timeout=timeout)
+    return _FirstBytes(r)
+
+
 def sec_fetch(url: str) -> str:
-    """The text of one www.sec.gov / data.sec.gov page (https, at most SEC_MAX_BYTES, redirects only inside SEC)."""
-    import httpx  # noqa: PLC0415
+    """The text of one www.sec.gov / data.sec.gov page (https, at most SEC_MAX_BYTES, redirects only inside SEC). It goes through
+    composite.fetch under the policy of SEC's search, so documents and searches share one pace, and after SEC refused one (HTTP 429)
+    none is asked for until the pause is over. A page that cannot be read is a QueryError; a cancelled call is Cancelled."""
+    end = time.monotonic() + SEC_TIMEOUT
     for _hop in range(3):
         if not _sec_ok(url):
             raise M.QueryError(400, "input", "Only www.sec.gov and data.sec.gov documents are read.")
-        with httpx.Client(timeout=SEC_TIMEOUT, follow_redirects=False) as c, \
-                c.stream("GET", url, headers={"User-Agent": SEC_UA, "Accept": "text/html,text/plain,*/*"}) as r:
-            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
-                url = urljoin(url, r.headers["location"])
-                continue
-            if r.status_code == 429:
-                raise M.QueryError(429, "rate_limited", "SEC EDGAR is rate limiting; try again in a minute.")
-            if r.status_code >= 400:
-                raise M.QueryError(502, "upstream", f"SEC EDGAR answered HTTP {r.status_code}.")
-            buf = bytearray()
-            for chunk in r.iter_bytes():
-                buf += chunk
-                if len(buf) > SEC_MAX_BYTES:
-                    break
-            return bytes(buf[:SEC_MAX_BYTES]).decode(r.encoding or "utf-8", "replace")
+        M.stop_if_cancelled()
+        head: dict = {}
+        try:
+            raw = composite.fetch(url, provider="sec_efts", ua=SEC_UA, timeout=max(1.0, end - time.monotonic()), opener=_sec_open,
+                                  headers={"Accept": "text/html,text/plain,*/*"}, headers_out=head)
+        except composite.CompositeError as e:
+            M.stop_if_cancelled()                       # a connection cut by the cancel is not an outage
+            status = getattr(e, "http_status", None)
+            if status == 429 or e.kind == "rate_limited":
+                raise M.QueryError(429, "rate_limited", "SEC EDGAR is rate limiting; try again in a few minutes.") from None
+            if status:
+                raise M.QueryError(502, "upstream", f"SEC EDGAR answered HTTP {status}.") from None
+            late = e.kind == "timeout"
+            raise M.QueryError(504 if late else 502, "timeout" if late else "upstream",
+                               "SEC EDGAR did not answer in time." if late else "SEC EDGAR could not be reached.") from None
+        if head.get("location"):
+            url = urljoin(url, head["location"])
+            continue
+        m = re.search(r"charset=[\"']?([\w-]+)", head.get("content-type", ""), re.I)
+        try:
+            return raw.decode(m.group(1) if m else "utf-8", "replace")
+        except LookupError:
+            return raw.decode("utf-8", "replace")
     raise M.QueryError(502, "upstream", "SEC EDGAR redirected too often.")
-
-
-_DROP = re.compile(r"(?is)<(script|style|head|noscript|template|svg)\b.*?</\1\s*>|<!--.*?-->")
-_BREAK = re.compile(r"(?i)<\s*(?:br|/p|/div|/tr|/li|/h[1-6]|/table|p|div|tr|li)\b[^>]*>")
-_TAGS = re.compile(r"(?s)<[^>]*>")
-_HIDDEN = re.compile(r"(?is)<ix:header\b.*?</ix:header\s*>|<div[^>]*display:\s*none[^>]*>.*?</div>")
-
-
-def html_to_text(raw: str) -> str:
-    s = _HIDDEN.sub(" ", raw or "")
-    s = _DROP.sub(" ", s)
-    s = _BREAK.sub("\n", s)
-    s = _TAGS.sub(" ", s)
-    s = html.unescape(s).replace("\xa0", " ")
-    lines = [" ".join(line.split()) for line in s.splitlines()]
-    out, blank = [], False
-    for line in lines:
-        if line:
-            out.append(line)
-            blank = False
-        elif not blank and out:
-            out.append("")
-            blank = True
-    return "\n".join(out).strip()
 
 
 def accession_of(url: str) -> str | None:
@@ -634,17 +651,23 @@ def accession_of(url: str) -> str | None:
     return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else None
 
 
+def _between(page: str, tag: str) -> list:
+    """Each <tag> of a table up to its end tag, or to the next one when it has none."""
+    parts = re.split(rf"(?i)(?=<{tag}[\s>])", page or "")[1:]
+    return [re.split(rf"(?i)</{tag}\s*>", x, maxsplit=1)[0] for x in parts]
+
+
 def _filing_links(index_html: str, base: str) -> tuple:
     """(primary 8-K document URL, press-release exhibit {"type", "url"} or None) from a filing index page."""
     primary, exhibits = None, []
-    for row in re.findall(r"(?is)<tr\b.*?</tr>", index_html or ""):
+    for row in _between(index_html, "tr"):
         m = re.search(r'(?i)href="([^"]+)"', row)
         if not m:
             continue
         href = m.group(1).replace("/ix?doc=", "")
         if not re.search(r"(?i)\.(?:htm|html|txt)$", href) or href.lower().endswith("-index.htm"):
             continue
-        cells = [html_to_text(c) for c in re.findall(r"(?is)<td\b[^>]*>(.*?)</td>", row)]
+        cells = [html_to_text(c) for c in _between(row, "td")]
         # EDGAR's columns: Seq, Description (free text, may name another exhibit), Document, Type, Size
         typed = cells[3:4] if len(cells) >= 5 else reversed(cells)
         kind = next((c for c in typed if re.fullmatch(r"(?i)(?:8-K(?:/A)?|EX-\d+(?:\.\d+)?)", c)), "").upper()
@@ -775,7 +798,6 @@ _MDA_PATH = "/api/v1/equity/fundamental/management_discussion_analysis"
 _SECTION_PATH = "/api/v1/sec/section_markdown"
 _V5_PATH_RE = re.compile(r"\A/api/v1/[a-z0-9_/]{1,120}\Z")
 _LOOPBACK = ("127.0.0.1", "localhost")
-_MD_TAGS = re.compile(r"</?[A-Za-z][^<>]{0,500}>")      # HTML tags inside markdown ("< 5%" is not a tag)
 _PARA_SPLIT = re.compile(r"\n\s*\n")
 
 
@@ -860,9 +882,7 @@ def _filing_payload(data) -> dict:
 
 
 def _clean_filing_text(text: str) -> str:
-    s = _DROP.sub(" ", text or "")
-    s = _MD_TAGS.sub(" ", s)
-    s = html.unescape(s).replace("\xa0", " ").replace("\r\n", "\n")
+    s = html.unescape("".join(visible(text or "", markdown=True))).replace("\xa0", " ").replace("\r\n", "\n")
     return s.strip()
 
 
