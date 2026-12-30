@@ -285,7 +285,7 @@
     var phrase = toks.join(" "), whole = " " + phrase + " ", start = " " + phrase, short = phrase.length < 3, docs = only || ix.places.docs;
     var needles = toks.map(function (t, i) { return t.length < 4 && !(open && i === toks.length - 1) ? " " + t + " " : " " + t; });
     var strict = toks.map(function (t) { return t.length < 4 ? " " + t + " " : " " + t; }), full = toks.map(function (t) { return " " + t + " "; });
-    var one = toks.length === 1, empty = toks.every(function (t) { return FILLER.has(t) || VAGUE.has(t) || t.length < 2; }), common = toks.every(function (t) { return PLAIN.has(t); }), ahead = toks.some(function (t) { return AHEAD.has(t); });
+    var one = toks.length === 1, empty = toks.every(function (t) { return FILLER.has(t) || VAGUE.has(t) || t.length < 2; }), common = toks.every(everyday), ahead = toks.some(function (t) { return AHEAD.has(t); });
     for (var x = 0; x < docs.length; x++) {
       var d = docs[x], s = 0, good = false, k, at;
       if (d.n === whole) { s = 600 + d.type + (d.own ? 3 : 0); good = d.type > 0 || d.own || !(common && one); }
@@ -296,7 +296,7 @@
           if (at === 0 || (at > 0 && !short)) {
             good = d.n.charAt(at + start.length) === " ";
             s = (at ? 430 : 450) + (good ? 5 : 0);
-            if (one && (at || common)) good = false;                                     // one word somewhere in a title, or an everyday word, names no page
+            if (one) good = false;                                                       // one word of a longer title is not its name ("supply" of "Supply & Demand")
           } else if (!short) {
             var inLabel = 0, inPath = 0, inText = 0;
             for (k = 0; k < needles.length; k++) {
@@ -324,8 +324,10 @@
     }
   }
 
-  /** A word that says something in ordinary speech, in finance, or in many company names. */
-  function ordinary(ix, w) { return PLAIN.has(w) || WORDS.has(w) || TERMS.has(w) || FILLER.has(w) || SUBJECT.has(w) || ix.places.titles.has(w) || ix.companies.used.get(w) > 3; }
+  /** A word of ordinary speech or of finance: alone it names no company and no single page. */
+  function everyday(w) { return PLAIN.has(w) || WORDS.has(w) || TERMS.has(w); }
+  /** The same, and any word that stands in titles here or in many company names. */
+  function ordinary(ix, w) { return everyday(w) || FILLER.has(w) || SUBJECT.has(w) || ix.places.titles.has(w) || ix.companies.used.get(w) > 3; }
 
   /** Companies by name, best first: [index, score, good]. 560 a name people use for it, 555 its name, 500 the start of its name, 480 inside it. */
   function byName(ix, toks, limit, typed) {
@@ -344,7 +346,7 @@
         var word = C.text[i].charAt(at + needle.length) === " ", big = rank(C, i) < BIG;
         if (at === 0) {
           n++;
-          if (C.text[i] === needle + " " || bare(C, i) === phrase) out.push([i, 555, (big || !usual) && spelt(i)]);
+          if (C.text[i] === needle + " " || bare(C, i) === phrase) out.push([i, 555, ((big && !TERMS.has(phrase)) || !usual) && spelt(i)]);
           else out.push([i, common ? 392 : 500 + (word ? 5 : 0), word && big && (!usual || toks.length > 1) && spelt(i)]);
         } else if (phrase.length > 2) { m++; out.push([i, common ? 382 : 480 + (word ? 2 : 0), false]); }
       }
@@ -529,7 +531,7 @@
 
     // what a company page shows, asked without a company: the card opens for the company the page is on
     var bareAsk = COMPANY_ASK.map.get(phrase), bd = bareAsk && bareAsk[1] && ix.places.at.get(bareAsk[1]);
-    if (bd) out(placeRow(ix, bd, one ? 545 : 588, ctx, { said: true }));
+    if (bd) out(placeRow(ix, bd, one ? 545 : 588, ctx, { said: !one || !everyday(phrase), weak: one && everyday(phrase) }));
     var up2 = one && q.toUpperCase(), now = up2 && /^[A-Z0-9]{2,5}$/.test(up2) && ctx.value && ctx.value("d:eq-company", "Symbol"), cmd = now && command(now, up2);
     if (cmd) out(Object.assign(cmd, { score: WORD_CODES.has(up2) ? 340 : known ? 790 : 690, about: C.at.has(now) ? C.name[C.at.get(now)] : "", order: 0 }));
 
@@ -671,7 +673,7 @@
     if (t && /^[A-Za-z]{2,}$/.test(q)) {
       var phrase = toks.join(" "), i = C.at.get(t.open.symbol), size = rank(C, i), mine = [].concat(ctx.lists || [], ctx.recent || []).indexOf(t.open.symbol) >= 0;
       var other = rows.filter(function (r) { return r.open.symbol && r !== t && !r.weak && r.score >= 500 && r.order < size && bare(C, C.at.get(r.open.symbol)) !== bare(C, i); }).sort(function (a, b) { return b.score - a.score || a.order - b.order; })[0];
-      var said = rows.filter(function (r) { return r.said; }), large = size < LARGE, named = bare(C, i) === phrase;
+      var said = rows.filter(function (r) { return r.said; }), exact = C.sym[i] === q.toUpperCase(), large = size < LARGE && exact && !(C.kind[i] === "e" && everyday(phrase)), named = size < BIG && bare(C, i) === phrase;
       function best(list) { return list.reduce(function (s, r) { return Math.max(s, r.score); }, 0); }
       if (mine) { /* the reader's own */ }
       else if (other && !(said.length && !large)) {
@@ -793,7 +795,7 @@
     function respell(toks, kept) {
       var voc = vocabulary(ix), options = [];
       toks.forEach(function (t, i) {
-        if (t.length < 4 || S.symbol(C, kept[i])) return;
+        if (t.length < 4 || S.symbol(C, kept[i]) || everyday(t) || ix.places.words.has(t) || C.used.get(t) > 1) return;      // a word that is spelt right is no slip
         var list = voc[t.charAt(0)] || [];
         if (list.some(function (w) { return w[0].indexOf(t) === 0; })) return;
         var near = list.filter(function (w) { return oneOff(t, w[0]); }).sort(function (a, b) { return a[1] - b[1]; }).slice(0, 3);
@@ -808,7 +810,7 @@
           if (old.has(r.key) || r.score < 400 || r.guess) return;
           // a company is only taken for another when the slip is in a longer word, the company is a large one and nothing else is asked
           var company = !!r.open.symbol || (r.used && r.used.indexOf(w[0]) >= 0);
-          var safe = !company || (r.open.symbol && toks.length === 1 && w[0].length > 4 && r.order < BIG);
+          var safe = company ? (r.open.symbol && toks.length === 1 && w[0].length > 4 && r.order < BIG) : w[0].length > 5;
           out(Object.assign(r, { score: 200 + r.score / 8 - n * 10, fixed: w[0], weak: false, said: false, topic: false, choose: safe && !r.weak ? r.choose || "" : "Did you mean this? Nothing was found for “" + q + "”.", note: "Nothing for “" + q + "”. Showing “" + toks2.join(" ") + "”." }));
         });
       });
