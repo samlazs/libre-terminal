@@ -101,4 +101,15 @@ for quote, rep, rq, rf, cap, ev, debt, cash, ebitda in [
     check(abs(r["ev_usd"]-cap*rq-(debt-cash)*rf) < 1e-8 and
           abs(r["nd_ebitda"]-(debt-cash)/ebitda) < 1e-8, "EV and leverage recomputed")
 
+
+
+# ECB 29 Dec and H.10 24 Dec.
+with patch.object(C, "_today", return_value=day), patch.object(C, "history", return_value={
+    "IDR=X": [("2026-12-29", 19694.42/1.0662)], "JPY=X": [("2026-12-24", 161.83)],
+    "EURUSD=X": [("2026-12-24", 1.0711)], "GBPUSD=X": [("2026-12-29", 1.2782)],
+    "CAD=X": [("2025-12-25", 1.3)], "DKK=X": [("2026-12-29", 0)]}):
+    fx = C._usd_rates(["IDR", "JPY", "EUR", "GBx", "CAD", "DKK"])
+    check(abs(fx["IDR"] - 1.0662/19694.42) < 1e-12 and fx["JPY"] == 1/161.83, "precise inverse")
+    check(fx["EUR"] == 1.0711 and abs(fx["GBx"]-.012782)<1e-9 and "CAD" not in fx and "DKK" not in fx, "direct and stale")
+
 done("number_rules")

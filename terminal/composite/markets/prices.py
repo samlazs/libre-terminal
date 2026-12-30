@@ -542,12 +542,19 @@ def _usd_rates(currencies):
         else:
             need[c] = (major, mult)
     if need:
-        pairs = sorted({m + "USD=X" for m, _ in need.values()})
-        hist = C._safe(C.history, pairs, dt.date.today() - dt.timedelta(days=14), missing="FX rates (Yahoo Finance)") or {}
+        from risk import QUOTED_IN_USD
+        pairs = {m: m + ("USD=X" if m in QUOTED_IN_USD else "=X") for m, _ in need.values()}
+        today = C._today()
+        start = today - dt.timedelta(days=14)
+        hist = C._safe(C.history, sorted(pairs.values()), start, missing="FX rates (Yahoo Finance)") or {}
         for c, (major, mult) in need.items():
-            ser = hist.get(major + "USD=X") or []
-            if ser:
-                out[c] = ser[-1][1] * mult
+            valid = [(d, v) for d, raw in hist.get(pairs[major]) or []
+                     if start.isoformat() <= d <= today.isoformat() and (v := C.num(raw)) and v > 0]
+            if valid:
+                quote = max(valid)[1]
+                out[c] = mult * (quote if major in QUOTED_IN_USD else 1 / quote)
+            else:
+                C.note_blank(f"No exchange rate for {c} in the last 14 days")
     return out
 
 
