@@ -11,11 +11,14 @@ Two layers:
     ~/.openbb_platform/user_settings.json), wherever they appear;
   * Nostr secret keys (nsec1..., ncryptsec1...) and chat room invite codes (ltroom1...) anywhere, and secrets
     registered at run time with register_secret() (e.g. the chat identity and room secrets), masked from the
-    moment they are registered. invalidate_key_cache() makes the next call re-read the configured keys at once.
+    moment they are registered. invalidate_key_cache() makes the next call re-read the configured keys at once; a key
+    that was configured stays masked after it is replaced or cleared.
 """
 
 from __future__ import annotations
 
+import functools
+import html
 import json
 import os
 import re
@@ -38,7 +41,7 @@ _PAIR = re.compile(
       \s*(?:=|:)\s*
       ["']?
     )
-    (?!REDACTED)
+    (?!REDACTED(?:[\s&"',;}\]<>)]|$))                    # masked already (not: a longer value that starts so)
     ([^\s&"',;}\]<>)]{3,})                               # 2: the value
     """
 )
@@ -52,18 +55,25 @@ _NOSTR = re.compile(r"(?i)ncryptsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{100,}|nse
 
 _known: list = []
 _known_at = [0.0]
+_seen_files = [None]                # what the two key files looked like (time, size, file number) when they were read
 _lock = threading.Lock()
 _registered: set = set()            # register_secret(): checked on every call, outside the 5-minute cache
 _registered_snap = [()]             # the same, longest first (a tuple replaced whole: read without the lock)
 
 
+def _forms(value: str) -> set:
+    """The value as it can reach a message: as is, URL-encoded, and inside JSON, HTML or a Python repr."""
+    from urllib.parse import quote, quote_plus  # noqa: PLC0415
+    return {value, quote(value, safe=""), quote_plus(value), json.dumps(value)[1:-1], repr(value)[1:-1],
+            html.escape(value), html.escape(value, quote=False)}
+
+
 def register_secret(value: str) -> None:
-    """Mask this literal value (and its URL-encoded forms) from now on. Values under 8 characters are ignored."""
+    """Mask this literal value (and its encoded forms) from now on. Values under 8 characters are ignored."""
     if not isinstance(value, str) or len(value) < 8:
         return
-    from urllib.parse import quote, quote_plus  # noqa: PLC0415
     with _lock:
-        _registered.update((value, quote(value, safe=""), quote_plus(value)))
+        _registered.update(_forms(value))
         _registered_snap[0] = tuple(sorted(_registered, key=len, reverse=True))
 
 
@@ -74,11 +84,23 @@ def invalidate_key_cache() -> None:
         _known_at[0] = 0.0
 
 
-def _key_values() -> list:
-    """Literal key values configured on this computer (refreshed every 5 minutes; never returned to callers)."""
-    now = time.time()
-    if now - _known_at[0] < 300:
-        return _known
+def _files_sig() -> tuple:
+    out = []
+    for find in (lambda: __import__("local_paths").KEYS_FILE, lambda: Path.home() / ".openbb_platform" / "user_settings.json"):
+        try:
+            st = os.stat(find())
+            out.append((st.st_mtime_ns, st.st_size, st.st_ino))
+        except Exception:  # noqa: BLE001  (no such file, no home folder)
+            out.append(None)
+    return tuple(out)
+
+
+def _key_values() -> tuple:
+    """Literal key values configured on this computer (never returned to callers). Read again every 5 minutes, and at once
+    when a key file changed: a running service uses a replaced key on its next request."""
+    now, sig = time.time(), _files_sig()
+    if now - _known_at[0] < 300 and sig == _seen_files[0]:
+        return tuple(_known)                # a copy: another thread may refresh the list meanwhile
     vals = set()
     try:
         import local_paths  # noqa: PLC0415  (terminal/ is on sys.path for every caller)
@@ -87,62 +109,88 @@ def _key_values() -> list:
         env_file = None
     try:
         if env_file and Path(env_file).exists():
-            for line in Path(env_file).read_text(encoding="utf-8-sig", errors="replace").splitlines():
+            for line in Path(env_file).read_text(encoding="utf-8-sig", errors="replace").split("\n"):
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     v = line.split("=", 1)[1].strip().strip('"').strip("'")
                     if len(v) >= 8:
                         vals.add(v)
     except OSError:
-        pass
+        sig = None                          # being replaced right now: look again next time
     try:
         p = Path.home() / ".openbb_platform" / "user_settings.json"
-        creds = json.loads(p.read_text(encoding="utf-8")).get("credentials", {}) or {}
+        creds = json.loads(p.read_text(encoding="utf-8-sig")).get("credentials", {}) or {} if p.exists() else {}
         for v in creds.values():
             if isinstance(v, str) and len(v) >= 8:
                 vals.add(v)
-    except (OSError, ValueError, AttributeError):
+    except OSError:
+        sig = None
+    except (ValueError, AttributeError):
         pass
     for k, v in os.environ.items():
         if v and len(v) >= 12 and re.search(r"(?i)(api_?key|token|secret|password)", k):
             vals.add(v)
+    # the encoded forms too (a key with + / = reaches a logged URL as %2B %2F %3D; audit C8)
+    vals = set().union(*(_forms(v) for v in vals))
     with _lock:
-        # the URL-encoded forms too (a key with + / = reaches a logged URL as %2B %2F %3D; audit C8)
-        from urllib.parse import quote, quote_plus  # noqa: PLC0415
-        vals |= {quote(v, safe="") for v in vals} | {quote_plus(v) for v in vals}
+        # a key that was replaced or cleared still works at its provider, and a running service keeps using it until it
+        # restarts: it stays masked for the life of this process
+        gone = set(_known) - vals
+        if gone:
+            _registered.update(gone)
+            _registered_snap[0] = tuple(sorted(_registered, key=len, reverse=True))
         _known[:] = sorted(vals, key=len, reverse=True)
-        _known_at[0] = now
-    return _known
+        _known_at[0], _seen_files[0] = now, sig
+        return tuple(_known)
+
+
+_PERCENT = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+@functools.lru_cache(maxsize=4096)
+def _encoded(value: str):
+    """Finds the value with any of its characters written as %XX, in either case, once or twice encoded."""
+    return re.compile("".join(f"(?:{re.escape(c)}|(?i:{''.join(f'%(?:25)?{b:02x}' for b in c.encode('utf-8', 'surrogatepass'))}))" for c in value))
 
 
 def redact(text) -> str:
     """The text with every secret replaced by REDACTED. Accepts any object (str() is applied)."""
-    if text is None:
-        return text
+    return _redact(text, _key_values() + _registered_snap[0]) if text is not None else None
+
+
+def _redact(text, secrets: tuple) -> str:
     s = text if isinstance(text, str) else str(text)
     if not s:
         return s
+    # whole values first: the pair pattern stops at the first , ; or } and would leave the rest of a key that has one
+    for v in secrets:
+        if v in s:
+            s = s.replace(v, MASK)
+    if _PERCENT.search(s):
+        def decoded(m):
+            word = m.group()
+            for v in secrets if _PERCENT.search(word) else ():
+                word = _encoded(v).sub(MASK, word)
+            return word
+        s = re.sub(r"\S+", decoded, s)
     s = _PAIR.sub(lambda m: m.group(1) + MASK, s)
     s = _BEARER.sub(lambda m: m.group(1) + " " + MASK, s)
-    s = _NOSTR.sub(MASK, s)
-    for v in _registered_snap[0]:
-        if v in s:
-            s = s.replace(v, MASK)
-    for v in _key_values():
-        if v in s:
-            s = s.replace(v, MASK)
-    return s
+    return _NOSTR.sub(MASK, s)
 
 
 def redact_obj(obj):
     """Redact every string inside a JSON-like structure (dicts, lists, tuples)."""
-    if isinstance(obj, str):
-        return redact(obj)
-    if isinstance(obj, dict):
-        return {k: redact_obj(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [redact_obj(v) for v in obj]
-    return obj
+    secrets = _key_values() + _registered_snap[0]          # the key files are looked at once, not for every string
+
+    def walk(o):
+        if isinstance(o, str):
+            return _redact(o, secrets)
+        if isinstance(o, dict):
+            return {k: walk(v) for k, v in o.items()}
+        if isinstance(o, (list, tuple)):
+            return [walk(v) for v in o]
+        return o
+    return walk(obj)
 
 
 def contains_secret(text) -> bool:

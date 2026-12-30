@@ -157,11 +157,12 @@ check(not ENV.exists() and not SETTINGS.exists() and not AI.exists(), "rejected 
 
 # ---------------------------------------------------------------- save round trip
 template = local_paths.KEYS_TEMPLATE.read_text(encoding="utf-8")
-FRED = "fredSECRETvalue0001"
-EIA = "eiaSECRETvalue0002"
-TRAD = "tradierSECRETvalue0003"
+FRED = "fredSECRETvalue0001".ljust(32, "x")
+EIA = "eiaSECRETvalue0002".ljust(32, "x")
+TRAD = "tradierSECRETvalue0003".ljust(32, "x")
 SHORT = "ab12"
 SEEN_SECRETS += [FRED, EIA, TRAD]
+(local_paths.RUN_DIR / "v5.json").write_text(json.dumps({"child": os.getpid(), "port": 1, "start": "a"}), encoding="utf-8")   # a service that runs
 check(not redact.contains_secret(FRED), "the FRED value is not masked before it is saved")
 code, _, obj = call("POST", JSONH, {"updates": {"FRED_API_KEY": FRED, "EIA_API_KEY": "  " + EIA + "  ",
                                                 "TRADIER_API_KEY": TRAD, "BLS_API_KEY": ""}})
@@ -207,6 +208,9 @@ check(isinstance(obj.get("ai_keys"), list) and {a["provider"] for a in obj["ai_k
 
 # a short secret: never even a last4
 code, _, obj = call("POST", JSONH, {"updates": {"CONGRESS_GOV_API_KEY": SHORT}})
+check(code == 400 and "at least 40 characters" in obj["detail"], "too short to be a key: refused, and how long one is")
+ENV.write_text(ENV.read_text(encoding="utf-8").replace("CONGRESS_GOV_API_KEY=", "CONGRESS_GOV_API_KEY=" + SHORT), encoding="utf-8")   # typed into the file
+code, _, obj = call("GET")
 by = {k["env_name"]: k for k in obj["keys"]}
 check(code == 200 and by["CONGRESS_GOV_API_KEY"]["configured"] and by["CONGRESS_GOV_API_KEY"]["last4"] == "",
       "a key under 8 characters: configured, no last4")
@@ -245,13 +249,21 @@ check(code == 409 and bad_settings.read_text(encoding="utf-8") == "{oops" and no
 FILEVAL = "fileONLYvalue0004xyz"
 redact.redact("prime the cache")
 local_paths.KEYS_FILE.write_text(f"FRED_API_KEY={FILEVAL}\n", encoding="utf-8")
-check(not redact.contains_secret(FILEVAL), "a value written behind the cache's back stays unseen until invalidated")
+check(redact.contains_secret(FILEVAL), "a value another program wrote is masked at once")
+seen_files = redact._files_sig
+redact._files_sig = lambda: redact._seen_files[0]                    # a change that cannot be seen from outside
+local_paths.KEYS_FILE.write_text(f"FRED_API_KEY={FILEVAL}2\nEIA_API_KEY=onlyAFTERinvalidate05\n", encoding="utf-8")
+check(not redact.contains_secret("onlyAFTERinvalidate05"), "the cache is used while nothing changed")
 redact.invalidate_key_cache()
-check(redact.contains_secret(FILEVAL), "invalidate_key_cache(): re-read at once")
+check(redact.contains_secret("onlyAFTERinvalidate05"), "invalidate_key_cache(): re-read at once")
+redact._files_sig = seen_files
+local_paths.KEYS_FILE.write_text(f"FRED_API_KEY={FILEVAL}\n", encoding="utf-8")
+redact.redact("read again")
 code, _, obj = keys_api.handle_request("POST", "/api/keys", JSONH, HOST, json.dumps({"updates": {"FRED_API_KEY": ""}}).encode(),
                                        settings_path=SETTINGS, ai_dir=AI)
 check(code == 200 and "FRED_API_KEY=\n" in local_paths.KEYS_FILE.read_text(encoding="utf-8"), "default env file: removed")
-check(not redact.contains_secret(FILEVAL) and FILEVAL not in redact._known, "removal refreshes the key cache at once")
+check(redact.contains_secret(FILEVAL), "a removed key stays masked: it still works, and a running service still uses it")
+check(FILEVAL not in redact._known, "removal refreshes the key cache at once")
 
 # ---------------------------------------------------------------- AI key vault
 env_snapshot = ENV.read_bytes()

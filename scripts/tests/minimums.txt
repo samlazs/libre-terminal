@@ -9,7 +9,7 @@ test_ai_cards 22 22 22
 test_ai_datasets 173 173 173
 test_ai_engine 354 354 354
 test_ai_eval 171 171 171
-test_ai_security 248 248 248
+test_ai_security 249 249 249
 test_ai_tools 225 199 199
 test_ai_workspaces_data 43 43 43
 test_asof 37 37 37
@@ -108,7 +108,9 @@ test_insiders 137 137 137
 test_install_guard 5 3 3
 test_installer 220 - -
 test_keydev 58 58 58
-test_keys_api 267 263 263
+test_keys_api 272 268 268
+test_keys_api_flow 341 341 341
+test_keys_rules 235 235 235
 test_launcher_server 194 191 191
 test_legend_change 9 9 9 browser browser
 test_links 32 32 32
