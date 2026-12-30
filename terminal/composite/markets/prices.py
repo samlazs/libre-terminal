@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import concurrent.futures as _cf
 import datetime as dt
 import json
 import re
@@ -300,7 +299,7 @@ def _bg_refresh_history(syms, start_iso, interval):
     def worker():
         try:
             chunks = [todo[i:i + 20] for i in range(0, len(todo), 20)]
-            with _cf.ThreadPoolExecutor(max_workers=2) as ex:
+            with C.cf.ThreadPoolExecutor(max_workers=2) as ex:
                 for part in ex.map(lambda ch: C._fetch_history(ch, start_iso, interval), chunks):
                     divs = getattr(part, "divs", {})
                     fpc = getattr(part, "prev_close", {})
@@ -320,7 +319,7 @@ def _bg_refresh_history(syms, start_iso, interval):
                 for s in todo:
                     C._HIST_REVALIDATING.discard((s, interval))
 
-    threading.Thread(target=worker, daemon=True).start()
+    C.background(worker)
 
 
 def history(symbols, start: dt.date, interval="1d"):

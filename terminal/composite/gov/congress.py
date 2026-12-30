@@ -322,7 +322,7 @@ def _row_of(rec, key):
     return {"bill_id": bill_id(key), "bill": number(key), "title": rec["title"], **placed(key, rec)}
 
 
-_settle = C.cf.ThreadPoolExecutor(max_workers=6, thread_name_prefix="congress-stage")
+_settle = C.SharedPool(max_workers=6, thread_name_prefix="congress-stage")
 SETTLE_S = 6
 
 

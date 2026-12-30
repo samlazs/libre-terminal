@@ -24,6 +24,7 @@ Standard library only; works with any Python 3.9 or newer.
   python scripts/launcher.py run {v5,v4,ui}                     one service in the foreground (restarts after any abnormal exit)
   python scripts/launcher.py query VIEW [key=value ...] [--json|--csv|--text]  one audited /x/ view from the running UI (--list: views)
   python scripts/launcher.py mcp                                 local MCP server (stdio) over the audited views, for MCP clients
+                                                                 (--self-test: is it installed and answering on this PC?)
   python scripts/launcher.py shortcut [--desktop] [--remove]     Windows: Start Menu (and Desktop) shortcuts to Start.cmd
 
 Ports: --ui-port / --v5-port / --v4-port, or the environment variables TERMINAL_UI_PORT /
@@ -1732,11 +1733,13 @@ def cmd_query(a):
 
 
 def cmd_mcp(a):
-    """Serve MCP over stdin/stdout for MCP clients (nothing else is written to stdout)."""
-    import mcp_server  # noqa: PLC0415  (terminal/mcp_server.py)
+    """Serve MCP over stdin/stdout for MCP clients (nothing else is written to stdout), or test that it would work."""
     with contextlib.redirect_stdout(sys.stderr):
-        port = resolve_ports(a)["ui"]
-    return mcp_server.serve_stdio(port=port)
+        import mcp_server  # noqa: PLC0415  (terminal/mcp_server.py)
+        resolve_ports(a)                                 # a bad port ends here, with its message
+    if a.self_test:
+        return mcp_server.run_self_test(a.ui_port, a.json)
+    return mcp_server.serve_stdio(port=a.ui_port)        # no port given: looked up for every call, so a restart is followed
 
 
 def cmd_test(a):
@@ -2116,7 +2119,9 @@ def main():
     fmt.add_argument("--text", action="store_true", help="aligned text with an audit footer (default)")
     s.add_argument("--limit", type=int, default=None, help="most rows (default 50 text, 100 JSON, all CSV)")
     s.add_argument("--include-figure", action="store_true", help="with --json: include the full chart figure")
-    sub.add_parser("mcp", parents=[ports], help="local MCP server (stdio) over the audited views, for MCP clients")
+    s = sub.add_parser("mcp", parents=[ports], help="local MCP server (stdio) over the audited views, for MCP clients")
+    s.add_argument("--self-test", action="store_true", help="check that it is installed and answers on this PC (no data provider is asked)")
+    s.add_argument("--json", action="store_true", help="with --self-test: the result as JSON")
     s = sub.add_parser("shortcut", help="Windows: add (or --remove) Start Menu shortcuts for this folder; --desktop adds one on the Desktop")
     s.add_argument("--desktop", action="store_true", help="also put a Libre Terminal shortcut on the Desktop")
     s.add_argument("--remove", action="store_true", help="remove the Start Menu and Desktop shortcuts instead")

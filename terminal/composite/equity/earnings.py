@@ -495,16 +495,19 @@ def _options_chain(sym):
     def _fresh(hit):
         return hit and time.monotonic() - hit[0] < (900 if hit[1][0] is not None else 60)
 
+    def _held():
+        return next((hit for hit in map(C._cache.get, (key, C.lane(key))) if _fresh(hit)), None)
+
     with C._guard:
-        hit = C._cache.get(key)
-        if _fresh(hit):
+        hit = _held()
+        if hit:
             return hit[1]
-        lock = C._locks.setdefault(key, threading.Lock())
+        lock = C._locks.setdefault(C.lane(key), threading.Lock())
     with lock:
         with C._guard:
-            hit = C._cache.get(key)
-            if _fresh(hit):
-                return hit[1]
+            hit = _held()
+        if hit:
+            return hit[1]
         for prov in ("nasdaq", "yfinance", "cboe"):
             try:
                 res = C.api(C.V5, "derivatives/options/chains", _timeout=15, symbol=sym, provider=prov)
@@ -517,7 +520,7 @@ def _options_chain(sym):
                     C._cache[key] = (time.monotonic(), val)
                 return val
         with C._guard:
-            C._cache[key] = (time.monotonic(), (None, None))
+            C._cache[C.lane(key)] = (time.monotonic(), (None, None))
         return None, None
 
 

@@ -83,7 +83,7 @@ class YieldStore:
     """Keep the previous year refreshable through January 21 for publication lags.
 
     A former tail remains a fallback until a full fetch seals that year on its next read.
-    Locks are striped to bound memory even when many different year ranges are requested.
+    Locks are striped to bound memory even when many different year ranges are requested; other AI apps have half of them for themselves.
     """
 
     def __init__(self, tail_ttl=3600):
@@ -102,7 +102,7 @@ class YieldStore:
         saved_at = None
         for year in range(first.year, min(last, horizon).year + 1):
             try:
-                with self._locks[hash((folder, year)) % len(self._locks)]:
+                with self._locks[hash(C.lane((folder, year))) % 32 + (0 if C.OUTSIDE.get() is None else 32)]:
                     part = self._year(folder, key, year, now, horizon, fetch)
             except C.CompositeError:
                 # Until its first session is saved, a failing new year must not hide the saved ones.

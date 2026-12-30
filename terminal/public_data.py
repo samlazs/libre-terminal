@@ -1,0 +1,271 @@
+"""What another AI app may ask for: the allowed list, one for every way in (terminal/mcp_outside.py; meant for terminal/ai too).
+
+Everything is private until it is written down here as public market data. A view added to composite.ROUTES tomorrow, or a data
+path a new OpenBB version brings, is refused until somebody has looked at what it answers and listed it; scripts/tests/
+test_public_data.py fails for a view that is on neither list. Public means: the same answer for every user of the terminal, given
+the same question. Lists, holdings, notes, layouts, which keys are set and how this computer is set up are not.
+
+  view(name)       a page view, /x/<name>
+  path(endpoint)   a route of the data service, /api/v1/...
+  card(entry)      an entry of ai/workspaces.widget_catalog()
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+# Views that stay closed, and why. Only a record: a name on no list is closed all the same.
+PRIVATE_VIEWS = {
+    "watchlist": "the owner's list",
+    "data_status": "which keys are set, and how the services on this computer run",
+}
+
+# Page views (composite.ROUTES) with public market data only.
+VIEWS = frozenset("""
+abs_pipeline auction_stress bank_failures bank_ndfi_leaders bank_ndfi_mix bank_quality bank_rssd bank_securitizations bank_stress bank_stress_board
+bdc_soi bis_credit_cycle bis_eer bis_global_liquidity board bond_curve bond_lookup bond_pricer capital_alloc cds_history cds_indices chart
+chokepoint_monitor company_links compare comps congress_bill congress_bill_actions congress_bill_choices congress_bill_committees congress_bill_people
+congress_bill_texts congress_bill_votes congress_bills congress_committee_choices congress_committee_members congress_committee_papers congress_laws
+congress_member_choices congress_member_committees congress_schedule congress_start congress_vote congress_vote_choices congress_vote_members
+congress_votes consensus consensus_revisions correlation cot_history country_monitor cpi_history credit_cycle credit_holders crop_balances
+crop_stocks_use crypto_perps crypto_vol curve_butterflies curve_carry curve_rv_history customs_duties dealer_securitized dealer_transactions
+deals_activism debt_maturity_wall disagg_positions earnings earnings_calendar earnings_history earnings_release earnings_reports earnings_transcript
+econ_calendar etf_overlap factor_exposures factor_history fed_operations filer_13f financials food_price_index form_144 fundamental_chart
+futures_term_structure fx_carry fx_matrix fx_moves fx_rate_diff fx_trend gex_strike global_yields gpr_table heatmap holder_moves holders_13f
+imf_fiscal insider_buys insider_flow insider_names insider_people insider_trades key_developments late_filings macro_chart market_scatter mbs_pricer
+mct_inflation ndfi_loans news news_days news_price offerings ofr_fsi ofr_repo oil_scorecard ois_curves onchain_history onchain_metrics ownership
+perf_bars performance policy_path policy_path_table policy_rate_history policy_rates rate_history rates_by_country ratios risk_stats roic_dupont
+schedule_13d search sec_ftd segment_chart segments series_search short_interest_chart short_volume snapshot sofr_spreads sp500_multiples
+spending_agency_choices spending_award spending_award_actions spending_award_choices spending_by spending_industry_choices spending_listed
+spending_new spending_recipient spending_recipient_awards spending_recipient_choices spending_recipient_company spending_recipient_history
+spending_recipients spending_start stablecoin_supply style_box tff_positions tic_foreign_holders tips_curve top_holders treasury_maturity_wall
+ust_leveraged_funds valuation_bands vol_cone vol_regime yield_curve_table yield_curves
+""".split())
+
+# Routes of the data service behind the table cards, as "router: routes".
+_PATHS = """
+bls/cpi: average_prices by_category by_category_line by_metro by_region relative_importance seasonal_factors supplemental_tables
+  t1_expenditure_category t2_detailed_expenditure t3_special_aggregates t4_selected_areas t5_chained_vs_cpiu t6_1m_analysis t7_12m_analysis
+bls/employment_situation: average_weekly_hours_production civilian_employment civilian_unemployment civilian_unemployment_rate confidence_intervals
+  duration_of_unemployment employment_and_hourly_earnings_by_industry employment_and_weekly_earnings_by_industry
+  employment_by_industry_monthly_changes employment_change_by_industry_ci employment_levels_by_industry employment_population_ratio
+  labor_force_participation_rate labor_underutilization long_term_unemployed_share not_in_labor_force_indicators not_in_labor_force_want_a_job
+  reasons_for_unemployment summary_establishment summary_household t1_employment_changes t2_ranked_industries t3a_employment_changes_sa
+  t3b_changes_vs_averages t4_over_the_year_changes t5_hours_earnings t6_aggregate_hours_payrolls t7_peak_trough unemployment_by_education
+  unemployment_by_veteran_status
+bls/import_export: air_passenger_fares exports_by_category exports_by_grains imports_by_category imports_by_origin price_indexes
+bls/jolts: beveridge_curve change_analysis hires_seps_rates openings_by_industry openings_hires_seps_by_region openings_hires_seps_levels
+  openings_hires_seps_rates revisions unemp_per_opening
+bls/ppi: detailed_report final_demand_12m final_demand_1m final_demand_components_12m final_demand_components_1m intermediate_processed_12m
+  intermediate_processed_1m intermediate_services_12m intermediate_services_1m intermediate_unprocessed_12m intermediate_unprocessed_1m
+  relative_importance seasonal_factors
+bls/productivity: by_sector manufacturing_indexes manufacturing_labor_costs manufacturing_productivity mm_1yr_change mm_indexes_by_industry
+  mm_labor_cost_by_industry mm_longterm_change mm_productivity_by_period mm_productivity_change nonfarm_business_indexes nonfarm_business_labor_costs
+  nonfarm_business_productivity nonfinancial_corporations_indexes tables tfp_combined_inputs_output tfp_contributions tfp_fire_trends tfp_ict_trends
+  tfp_output_and_inputs tfp_percent_change wr_1yr_change wr_indexes_by_sector wr_labor_cost_by_sector wr_longterm_change wr_lp_by_industry
+  wr_productivity_by_period wr_productivity_change
+cboe/futures: settlement_prices
+cboe/options: spreads straddle strangle trade_optimizer
+cftc: cds_index_trades cot cot_index cot_movers cot_positioning cot_search fx_forward_curve fx_forward_points fx_forward_trades fx_implied_vol
+  fx_option_trades historical_fixings ois_curve ois_curve_history ois_forward_curve ois_policy_path swap_summary swap_trades swap_valuation
+commodity: petroleum_status_report psd_data short_term_energy_outlook
+commodity/price: spot
+currency: reference_rates
+deribit/index: delivery_prices historical price
+deribit/market: block_rfq_trades book_summary order_book settlements ticker trade_volumes trades
+deribit/options: optimizer spreads straddle strangle
+deribit/rates: apr_history funding_history
+deribit/reference: announcements combos currencies expirations instruments
+deribit/volatility: index realized
+derivatives/futures: curve historical info instruments
+derivatives/options: chains
+ecb: eligible_assets get_dataflow_dimensions key_interest_rates list_concepts list_dataflows list_tables mfi_interest_rates presentation_table
+  search_dataflows topic_dataflows
+economy: available_indicators balance_of_payments calendar central_bank_holdings composite_leading_indicator cpi direction_of_trade fred_regional
+  fred_release_table fred_search fred_series house_price_index indicators interest_rates money_measures pce primary_dealer_fails
+  primary_dealer_positioning retail_prices share_price_index unemployment
+economy/gdp: forecast nominal real
+economy/shipping: chokepoint_info chokepoint_volume port_info port_volume
+economy/survey: bls_search bls_series economic_conditions_chicago inflation_expectations manufacturing_outlook_ny manufacturing_outlook_texas
+  nonfarm_payrolls sloos university_of_michigan
+eia: aeo crude_oil_imports data_browser datasets facet_options ieo international seds total_energy
+eia/coal: aggregate_production by_mine_by_plant consumption_and_quality exports_imports_quantity_price market_sales_price mine_aggregates
+  mine_production mine_state_aggregates plant_aggregates plant_state_aggregates price_by_rank receipts reserves_capacity
+eia/densified_biomass: capacity_by_region characteristics_by_region export_sales_and_price feedstocks_and_costs inventories_by_region
+  production_by_region sales_and_price_by_region wood_pellet_plant_capacity
+eia/electricity: electric_power_operations electric_power_operations_for_individual_power_plants electricity_sales_to_ultimate_customers
+  inventory_of_operable_generators
+eia/electricity_grid: demand demand_by_subregion generation_by_fuel interchange
+eia/natural_gas/consumption_end_use: heat_content_of_natural_gas_consumed natural_gas_consumption_by_end_use
+  natural_gas_delivered_for_the_account_of_others number_of_natural_gas_consumers share_of_total_us_natural_gas_delivered_to_consumers
+eia/natural_gas/exploration_and_reserves: associated_dissolved_proved_reserves average_depth_of_crude_oil_and_natural_gas_wells coalbed_methane
+  costs_of_crude_oil_and_natural_gas_wells_drilled crude_oil_and_natural_gas_drilling_activity
+  crude_oil_and_natural_gas_exploratory_and_development_wells crude_oil_plus_lease_condensate dry_natural_gas_proved_reserves
+  federal_offshore_gulf_of_america_proved_reserves footage_drilled_for_crude_oil_and_natural_gas_wells lease_condensate
+  maximum_us_active_seismic_crew_counts natural_gas_liquids_proved_reserves natural_gas_proved_reserves_wet_after_lease_separation
+  natural_gas_reserves_summary_as_of_dec_31 nonassociated_proved_reserves plant_liquids_in_proved_reserves proved_nonproducing_reserves shale_gas
+eia/natural_gas/imports_and_exports_pipelines: international_interstate_movements_of_natural_gas_by_state
+  us_natural_gas_exports_and_re_exports_by_country us_natural_gas_exports_and_re_exports_by_point_of_exit us_natural_gas_imports_by_country
+  us_natural_gas_imports_by_point_of_entry us_natural_gas_imports_exports_by_state
+eia/natural_gas/prices: natural_gas_prices natural_gas_spot_and_futures_prices residential_and_commercial_prices_selected_states
+eia/natural_gas/production: coalbed_methane_production gulf_of_america_federal_offshore_production lease_condensate_production
+  natural_gas_gross_withdrawals_and_production natural_gas_plant_liquids_production natural_gas_plant_processing
+  natural_gas_wellhead_value_and_marketed_production number_of_gas_producing_oil_wells number_of_producing_gas_wells
+  offshore_gross_withdrawals_of_natural_gas shale_gas_production supplemental_gas_supplies
+eia/natural_gas/storage: lng_storage_additions_and_withdrawals underground_natural_gas_storage_by_all_operators
+  underground_natural_gas_storage_capacity us_underground_natural_gas_storage_by_storage_type weekly_working_gas_in_underground_storage
+eia/natural_gas/summary: natural_gas_annual_supply_disposition_by_state natural_gas_summary us_natural_gas_monthly_supply_and_disposition_balance
+eia/nuclear_outages: facility_level_nuclear_outages generator_level_nuclear_outages us_nuclear_outages
+eia/petroleum/consumption_sales: adjusted_distillate_fuel_oil_and_kerosene_sales_by_end_use adjusted_sales_of_distillate_fuel_oil_by_end_use
+  adjusted_sales_of_kerosene_by_end_use adjusted_sales_of_residual_fuel_oil_by_end_use distillate_fuel_oil_and_kerosene_sales_by_end_use
+  prime_supplier_sales_volumes product_supplied refiner_motor_gasoline_sales_volumes refiner_residual_fuel_oil_and_no4_fuel_sales_volumes
+  refiner_sales_volumes_of_other_petroleum_products sales_of_distillate_fuel_oil_by_end_use sales_of_kerosene_by_end_use
+  sales_of_residual_fuel_oil_by_end_use us_weekly_product_supplied
+eia/petroleum/crude_reserves_and_production: average_depth_of_crude_oil_and_natural_gas_wells costs_of_crude_oil_and_natural_gas_wells_drilled
+  crude_oil_and_lease_condensate_production_by_api_gravity crude_oil_and_natural_gas_drilling_activity
+  crude_oil_and_natural_gas_exploratory_and_development_wells crude_oil_production crude_oil_proved_reserves_reserves_changes_and_production
+  crude_plus_lease_condensate_proved_reserves footage_drilled_for_crude_oil_and_natural_gas_wells gulf_of_america_federal_offshore_production
+  maximum_us_active_seismic_crew_counts proved_nonproducing_reserves
+eia/petroleum/imports_exports_and_movements: exports exports_by_destination imports_by_area_of_entry imports_by_processing_area
+  imports_of_residual_fuel movements_between_pad_districts movements_by_pipeline_between_pad_districts movements_by_rail_between_pad_districts
+  movements_by_tanker_and_barge_between_pad_districts movements_of_crude_oil_and_selected_products_by_rail net_receipts_between_pad_districts
+  pad_district_exports_by_destination pad_district_imports_by_country_of_origin us_imports_by_country_of_origin us_net_imports_by_country
+  weekly_crude_imports_by_top_10_origins weekly_imports_exports
+eia/petroleum/prices: crude_first_purchase_prices_selected_streams domestic_crude_oil_first_purchase_prices_by_api_gravity
+  domestic_crude_oil_first_purchase_prices_by_area fob_costs_of_imported_crude_oil_by_api_gravity fob_costs_of_imported_crude_oil_by_area
+  fob_costs_of_imported_crude_oil_for_selected_crude_streams gasoline_prices_by_formulation_grade_sales_type
+  landed_costs_of_imported_crude_by_api_gravity landed_costs_of_imported_crude_by_area landed_costs_of_imported_crude_for_selected_crude_streams
+  no2_distillate_prices_by_sales_type nymex_futures_prices percentages_of_total_imported_crude_oil_by_api_gravity propane_prices_by_sales_type
+  refiner_acquisition_cost_of_crude_oil refiner_gasoline_prices_by_grade_and_sales_type refiner_petroleum_product_prices_by_sales_type
+  residual_fuel_oil_prices_by_sales_type spot_prices us_refiner_gasoline_prices_by_formulation_grade_sales_type weekly_heating_oil_and_propane_prices
+  weekly_retail_gasoline_and_diesel_prices
+eia/petroleum/refining_and_processing: biofuels_operable_production_capacity blender_net_input blender_net_production crude_oil_input_qualities
+  downstream_charge_capacity_of_operable_petroleum_refineries downstream_processing_of_fresh_feed_input feedstocks_consumed_for_production_of_biofuels
+  fuel_consumed_at_biofuels_plants fuel_consumed_at_refineries natural_gas_feedstock_for_hydrogen natural_gas_plant_field_production
+  number_and_capacity_of_petroleum_refineries oxygenate_production production_capacity_of_operable_petroleum_refineries refinery_blender_net_input
+  refinery_blender_net_production refinery_net_input refinery_net_production refinery_receipts_of_crude_oil_by_method_of_transportation
+  refinery_utilization_and_capacity refinery_yield shell_storage_capacity_at_operable_refineries weekly_blender_net_production
+  weekly_ethanol_plant_production weekly_inputs_utilization weekly_refiner_blender_net_production weekly_refiner_net_production
+  working_storage_capacity_at_operable_refineries
+eia/petroleum/stocks: crude_oil_stocks_at_tank_farms_pipelines natural_gas_plant_stocks refinery_bulk_terminal_and_natural_gas_plant_stocks_by_state
+  refinery_stocks stocks_by_type stocks_of_selected_products weekly_stocks
+eia/petroleum/summary: prices_sales_volumes_stocks_by_state supply_and_disposition us_biodiesel_production_capacity_sales_and_stocks
+  us_crude_oil_supply_disposition weekly_supply_estimates
+eia/state_electricity_profiles: advanced_metering_infrastructure costs_and_savings_from_energy_efficiency_programs
+  electricity_net_metering_customers_and_capacity emissions_by_state_by_fuel generating_capacity state_rankings_for_key_statistics
+  supply_and_disposition_of_electricity
+equity: historical_market_cap profile screener search
+equity/calendar: dividend earnings ipo splits
+equity/compare: company_facts
+equity/darkpool: otc
+equity/discovery: gainers latest_financial_reports
+equity/estimates: consensus price_target
+equity/fundamental: balance balance_growth cash cash_growth dividends filings historical_eps historical_splits income income_growth management metrics
+  ratios
+equity/ownership: form_13f insider_trading institutional share_statistics
+equity/price: historical quote
+equity/shorts: fails_to_deliver short_interest
+etf: countries equity_exposure historical holdings info nport_disclosure search sectors
+famafrench: breakpoints country_portfolio_returns factors international_index_returns regional_portfolio_returns us_portfolio_returns
+federal_reserve: fed_data international_portfolio_investment list_datasets list_releases money_market_funds release_calendar
+federal_reserve/atlanta: business_inflation_expectations business_uncertainty gdpnow market_probability sticky_cpi taylor_rule taylor_rule_heatmap
+  taylor_rule_measures wage_growth
+federal_reserve/boston: economic_indicators
+federal_reserve/chicago: ag_credit_conditions brave_butters_kelley economic_conditions farm_loan_rates farmland_values financial_conditions
+  labor_market midwest_economy national_activity retail_trade
+federal_reserve/cleveland: inflation_expectations inflation_nowcast median_cpi median_cpi_components systemic_risk
+federal_reserve/dallas: agricultural_survey banking_conditions breakeven_prices energy_survey gigafactory_map global_economic_indicators
+  global_real_economic_activity government_debt leading_index lithium_map manufacturing retail service_sector trimmed_mean_pce weekly_economic_index
+federal_reserve/ffiec: bhcpr call_report call_report_sectioned country_exposure custom_peer_group executive_summary financial_report
+  institution_structure institutions large_holding_companies list_of_banks_peer_group peer_group_average peer_group_bank peer_group_distribution
+  state_average ubpr
+federal_reserve/kc: ag_credit_survey ag_databook_archived ag_district_surveys ag_finance_databook ag_interest_rates ag_terms_of_lending
+  divisional_lmci financial_stress_index natural_rate policy_rate_uncertainty risk_index
+federal_reserve/minneapolis: business_conditions job_openings_hiring labor_force_participation quits_rate regional_cpi regional_employment
+  regional_gdp regional_unemployment unemployment_claims
+federal_reserve/ny: business_leaders consumer_credit_access consumer_expectations consumer_housing consumer_labor_market core_trend_inflation
+  corporate_bond_distress empire_state_manufacturing household_debt market_expectations nowcast supply_chain_pressure
+federal_reserve/philadelphia: anxious_index business_conditions gdpplus livingston_survey manufacturing_outlook nonmanufacturing_outlook
+  partisan_conflict state_coincident_index survey_professional_forecasters term_structure_inflation
+federal_reserve/richmond: cfo_survey manufacturing_survey non_employment_index recession_indicator service_sector_survey state_survey
+federal_reserve/sf: cyclical_pce news_sentiment proxy_funds_rate short_rate_path supply_demand_pce term_premium total_factor_productivity
+federal_reserve/stl: fred_md fred_qd national_index
+finra/equity: securities
+finra/fixedincome: bond_historical bonds
+fixedincome: bond_indices mortgage_indices
+fixedincome/corporate: bond_prices commercial_paper hqm spot_rates
+fixedincome/government: tips_yields treasury_auctions treasury_prices treasury_rates
+fixedincome/rate: ameribor dpcredit ecb effr effr_forecast estr iorb overnight_bank_funding sofr sonia
+fixedincome/spreads: tcm tcm_effr treasury_effr
+fred/economy: release_table
+imf: list_tables presentation_table
+imf/portwatch: container_metrics country_activity disruption_events disruption_sankey monthly_trade
+index: available constituents search sectors snapshots
+index/price: historical
+jodi/gas: balance demand exports imports production stocks
+jodi/oil: balance demand demand_by_product exports imports production stocks
+nasdaq/markets: movers quotes status upcoming
+nasdaq/nordic: bond_yields derivatives_volume dividends fundamentals historical historical_trades holidays index_factors info knocked_out
+  mortgage_rates movers news screener trading_hours
+news: company
+oecd: list_dataflows list_tables list_topics presentation_table
+sec: adviser_documents adviser_firms adviser_individuals adviser_universe cik_map company_filings filing_headers full_text_search institutions_search
+  latest_financial_reports nport_fund_metrics pay_versus_performance schema_files sic_search symbol_map
+tmx/derivatives/options: covered_calls spreads straddle strangle
+tmx/equity: rankings
+tmx/equity/fundamental: balance_view cash_view income_view
+tmx/equity/ownership: insider_transactions
+tmx/markets: movers short_interest trades
+uscongress: amendments bills calendars laws mandated_reports member_legislation member_votes members search
+usda: adoption_of_genetically_engineered_crops agricultural_and_food_rd_expenditures agricultural_exchange_rates agricultural_productivity
+  agricultural_trade agricultural_trade_multipliers area_and_road_ruggedness_scales commodity_costs_and_returns commuting_zones_and_labor_market_areas
+  cost_estimates_of_foodborne_illnesses cotton_wool_and_textile_data county_typology_codes dairy_data eating_and_health_module_atus
+  farm_household_income_and_characteristics farm_income_and_wealth_statistics feed_grains_database fertilizer_use_and_price
+  food_at_home_monthly_area_prices food_availability_per_capita food_consumption_nutrient_intakes_and_diet_quality food_dollar_series
+  food_expenditure_series food_price_outlook food_security_in_the_united_states frontier_and_remote_area_codes fruit_and_tree_nuts_data
+  fruit_and_vegetable_prices global_food_assessment international_agricultural_productivity international_baseline_data
+  international_macroeconomic_data_set livestock_and_meat_domestic_data livestock_and_meat_international_trade_data major_land_uses meat_price_spreads
+  milk_cost_of_production natural_amenities_scale normalized_prices oil_crops_yearbook poverty_area_measures price_spreads purchase_to_plate
+  report_calendar resource_requirements_of_food_demand rice_yearbook rural_urban_commuting_area_codes rural_urban_continuum_codes
+  season_average_price_forecasts snap_policy_data_sets state_agricultural_trade sugar_sweeteners_yearbook urban_influence_codes
+  us_bioenergy_statistics us_food_imports vegetables_and_pulses wheat_data
+ustreasury: auction_results award award_search bulletin daily_statement debt_to_penny recipient_awards recipient_search spending_explorer
+  upcoming_auctions weekly_bill_offerings
+yfinance: company_calendar private_companies search
+yfinance/estimates: earnings eps_revisions eps_trend growth recommendations revenue
+yfinance/funds: allocation historical holdings info performance ratings risk
+yfinance/industry: overview top_growth top_performing
+yfinance/ownership: insider_purchases insider_roster institutional major mutual_fund
+yfinance/sectors: industries overview top_companies top_funds
+"""
+
+
+def _paths() -> frozenset:
+    out, router = set(), ""
+    for word in _PATHS.split():
+        if word.endswith(":"):
+            router = word[:-1]
+        else:
+            out.add(f"/api/v1/{router}/{word}")
+    return frozenset(out)
+
+
+PATHS = _paths()
+
+
+def view(name) -> bool:
+    return isinstance(name, str) and name in VIEWS
+
+
+def path(endpoint) -> bool:
+    return isinstance(endpoint, str) and endpoint in PATHS
+
+
+def card(entry) -> bool:
+    """A card is public when what it reads is: a page view, or a listed route of the data service."""
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("backend") == "x":
+        return view(entry.get("view"))
+    read = entry.get("read")
+    return entry.get("backend") == "v5" and isinstance(read, dict) and path(read.get("endpoint"))

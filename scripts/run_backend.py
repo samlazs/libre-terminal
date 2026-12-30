@@ -23,6 +23,7 @@ import atexit
 import collections
 import contextlib
 import faulthandler
+import functools
 import itertools
 import json
 import math
@@ -439,8 +440,47 @@ def _stale_chokepoint_fallback(cls, params, read, path_for):
 import contextvars as _contextvars  # noqa: E402
 
 STALE_NOTES = _contextvars.ContextVar("terminal_stale_notes", default=None)     # set per HTTP request by the guard
-CALLER_POOL = _contextvars.ContextVar("terminal_caller_pool", default="ui")     # "x" from composite views, "ui" from direct card calls
+CALLER_POOL = _contextvars.ContextVar("terminal_caller_pool", default="ui")     # "x" from composite views, "ui" from direct card calls, "outside" from other AI apps
 FORCE_REFRESH = _contextvars.ContextVar("terminal_force_refresh", default=False)
+HIDDEN_PARTS = _contextvars.ContextVar("terminal_hidden_parts", default=None)   # a list of this request: what was left out of a filing as hidden (LeftOut)
+
+
+def caller_lane() -> str:
+    """"outside" for a request of another AI app, "" for the page: part of the key of every fetch that several requests share, so a card
+    never waits for one that stands in the other apps' queue."""
+    return "outside" if CALLER_POOL.get() == "outside" else ""
+
+
+class OutsideTurn:
+    """In front of a limit that all callers share (a gate, a quota): other AI apps together take one of its places at a time, so the
+    page always has the rest. The page itself passes at once."""
+
+    def __init__(self):
+        self._one = threading.BoundedSemaphore(1)
+
+    @contextlib.contextmanager
+    def held(self):
+        if not caller_lane():
+            yield
+            return
+        with self._one:
+            yield
+
+    @contextlib.asynccontextmanager
+    async def aheld(self):                      # polled: the same turn holds across event loops and threads
+        import asyncio
+
+        if not caller_lane():
+            yield
+            return
+        while not self._one.acquire(blocking=False):
+            await asyncio.sleep(0.02)
+        try:
+            yield
+        finally:
+            self._one.release()
+
+
 CACHE_STATUS = _contextvars.ContextVar("terminal_cache_status", default=None)
 SUBSTITUTE = _contextvars.ContextVar("terminal_substitute", default=None)     # what really answered, when not the source asked
 
@@ -549,6 +589,7 @@ def install_fetch_cache(applied: list):
 
     orig = Fetcher.fetch_data.__func__
     inflight: dict = {}
+    waiting: dict = {}          # a fetch -> how many requests wait for it
     retry_at: dict = {}         # OECD only (hourly quota): query -> when it may be asked again after a failed or partial answer
 
     def path_for(key, prov):
@@ -590,6 +631,7 @@ def install_fetch_cache(applied: list):
         rev = getattr(cls, "_terminal_cache_rev", "")
         key = hashlib.sha1(f"{cls.__module__}.{cls.__qualname__}{'@' + rev if rev else ''}|{ident}".encode()).hexdigest()[:24]
         p = path_for(key, prov)
+        shared = (key, caller_lane())
         t, saved = await asyncio.to_thread(read, p)
         if saved is not None and _short_oecd_answer(prov, params, saved):
             ttl = min(ttl, SHORT_ANSWER_TTL)
@@ -647,23 +689,30 @@ def install_fetch_cache(applied: list):
                 raise OpenBBError(f"{label} is not answering right now (the connection was dropped or timed out). Try again later.") from None
             raise last
 
-        task = inflight.get(key)
+        task = inflight.get(shared)
         if task is None or task.done():
             task = asyncio.ensure_future(run())          # keeps running if the browser gives up, so the next view is instant
-            inflight[key] = task
-            task.add_done_callback(lambda _t, k=key: inflight.pop(k, None) if inflight.get(k) is _t else None)
+            inflight[shared] = task
+            task.add_done_callback(lambda _t, k=shared: inflight.pop(k, None) if inflight.get(k) is _t else None)
             task.add_done_callback(lambda _t: _t.exception() if not _t.cancelled() else None)    # never "exception was never retrieved"
-        if bound is None:
-            res, stale_msg = await asyncio.shield(task)
-        else:
-            try:
-                res, stale_msg = await asyncio.wait_for(asyncio.shield(task), timeout=bound)
-            except asyncio.TimeoutError:
-                if oecd_copy:               # the fetch goes on; its answer is there for the next view
-                    apply_stale(stale_message(label, t))
-                    return saved
-                raise OpenBBError(f"{label} is slow to answer the first request for this dataset. It keeps loading in the background and is "
-                                  f"kept for later: reload this card in a minute.") from None
+        waiting[task] = waiting.get(task, 0) + 1
+        try:
+            res, stale_msg = await asyncio.wait_for(asyncio.shield(task), timeout=bound)
+        except asyncio.CancelledError:
+            if shared[1] and waiting[task] == 1 and not task.done():         # another AI app has gone, and nobody else waits for this
+                inflight.pop(shared, None)
+                task.cancel()
+            raise
+        except asyncio.TimeoutError:
+            if oecd_copy:                   # the fetch goes on; its answer is there for the next view
+                apply_stale(stale_message(label, t))
+                return saved
+            raise OpenBBError(f"{label} is slow to answer the first request for this dataset. It keeps loading in the background and is "
+                              f"kept for later: reload this card in a minute.") from None
+        finally:
+            waiting[task] -= 1
+            if not waiting[task]:
+                del waiting[task]
         if stale_msg is not None:
             apply_stale(stale_msg)
         elif cache_status is not None and not cache_status:
@@ -680,11 +729,47 @@ DEFAULT_SLOTS = 10
 WORKERS = 48
 
 
+async def until_gone(app, scope, receive, send):
+    """Answer a request of another AI app, and stop when the app hangs up first: what waited for a place gives up its turn, and a thread
+    already at work gives its place back when it is done."""
+    import asyncio
+
+    inbox: asyncio.Queue = asyncio.Queue()
+    state = {"answered": False, "gone": False}
+
+    async def note_end(msg):
+        if msg["type"] == "http.response.body" and not msg.get("more_body"):
+            state["answered"] = True
+        await send(msg)
+
+    async def listen():
+        while True:
+            msg = await receive()
+            inbox.put_nowait(msg)
+            if msg["type"] == "http.disconnect":
+                if not state["answered"]:
+                    state["gone"] = True
+                    work.cancel()
+                return
+
+    work = asyncio.ensure_future(app(scope, inbox.get, note_end))
+    ear = asyncio.ensure_future(listen())
+    try:
+        await work
+    except asyncio.CancelledError:
+        if not state["gone"]:                      # the service itself is being stopped
+            raise
+    finally:
+        ear.cancel()
+
+
 def pool_slot_spec(prov: str, pool: str) -> tuple[tuple[str, str], int]:
     """Isolate direct UI card requests ('ui') from /x/ composite view requests ('x') per provider, except OECD which
     keeps a single shared 2-slot cap to avoid upstream 429 rate limits (P4 / review C4)."""
     if prov == "openbb_oecd":
         return (prov, "shared"), PROVIDER_SLOTS[prov]
+    if pool == "outside":                       # another AI app (terminal/mcp_outside.py): a small share of its own, never the page's
+        return (prov, "outside"), 1 if prov in PROVIDER_SLOTS else 2
     p = "x" if pool == "x" else "ui"
     if prov == "openbb_yfinance":
         return (prov, p), 5 if p == "ui" else 4
@@ -704,6 +789,7 @@ def install_thread_offload(applied: list):
     from openbb_core.provider.abstract import fetcher as _fetcher
 
     loops: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+    quota_turn = OutsideTurn()
 
     def _provider(func):
         mod = getattr(func, "__module__", None) or getattr(getattr(func, "__func__", None), "__module__", "") or ""
@@ -720,11 +806,17 @@ def install_thread_offload(applied: list):
             loop.set_default_executor(ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="fetch"))
         prov = _provider(func)
         skey, lim = pool_slot_spec(prov, CALLER_POOL.get())
+        turn = quota_turn.aheld() if skey[1] == "shared" else contextlib.nullcontext()       # OECD: both places may not go to other apps
         sem = loop_sems.get(skey)
         if sem is None:
             sem = loop_sems[skey] = asyncio.Semaphore(lim)
-        async with sem:                               # one slow provider or caller pool cannot take every worker thread
-            return await asyncio.to_thread(func, *args, **kwargs)
+        async with turn, sem:                         # one slow provider or caller pool cannot take every worker thread
+            thread = asyncio.ensure_future(asyncio.to_thread(func, *args, **kwargs))
+            try:
+                return await asyncio.shield(thread)
+            except asyncio.CancelledError:            # the request is gone, its thread is not: the place is free when the thread is
+                await asyncio.wait([thread])
+                raise
 
     _fetcher.maybe_coroutine = maybe_coroutine
     try:
@@ -756,7 +848,7 @@ def install_futures_curve_fix(applied: list):
 
     from openbb_yfinance.utils import helpers as yfh
 
-    gate = threading.BoundedSemaphore(2)
+    gate, turn = threading.BoundedSemaphore(2), OutsideTurn()
     orig = yfh.get_futures_curve
     kept = collections.OrderedDict()
     locks = [threading.Lock() for _ in range(64)]
@@ -767,7 +859,7 @@ def install_futures_curve_fix(applied: list):
         # within CURVE_TTL (a second card, a tab switch) is served from memory; concurrent asks wait for one fetch.
         key = repr((a, sorted(k.items())))
         lk = locks[zlib.crc32(key.encode("utf-8")) & 63]
-        with lk:
+        with turn.held(), lk:                       # its turn first, so another AI app never waits for one with the lock in hand
             with meta:
                 hit = kept.get(key)
                 if hit and time.time() - hit[0] < CURVE_TTL:
@@ -973,7 +1065,8 @@ def install_rss_feed_errors(applied: list):
 def install_sec_pace(applied: list):
     """The SEC allows 10 requests a second from one address in all. openbb_sec keeps this process under 9, beside the page server's own requests, and its
     full-text searches and ZIP downloads are not counted at all. Every request to sec.gov takes a turn at this process's share
-    (terminal/sec_pace.py), in each HTTP library openbb uses, and openbb_sec's own limiter gets the same rate."""
+    (terminal/sec_pace.py), in each HTTP library openbb uses. openbb_sec's own limiter hands out its places in the order of asking,
+    also to another AI app in front of the page: it lets everything through to that one queue, where such an app comes last."""
     rate = sec_pace.share("v4" if sys.argv[1:2] == ["v4"] else "v5")
     own = os.environ.get("OPENBB_SEC_REQUESTS_PER_SECOND", "")
     with contextlib.suppress(ValueError):                   # somebody who asked for less keeps it
@@ -981,6 +1074,10 @@ def install_sec_pace(applied: list):
     os.environ["OPENBB_SEC_REQUESTS_PER_SECOND"] = str(rate)
     sec_pace.OURS.rate = lambda: rate
     sec_pace.cover("http", "requests", "aiohttp", "httpx")         # the legacy service has no httpx
+    sec_pace.behind = lambda: bool(caller_lane())
+    with contextlib.suppress(ImportError):                         # the legacy service has an openbb_sec without it
+        from openbb_sec.utils import ratelimit
+        ratelimit._reserve_slot = lambda: 0.0
     applied.append(f"SEC asked at most {rate:g} times a second")
 
 
@@ -1018,6 +1115,67 @@ def install_sec_filings_cache_ttl(applied: list):
     cached_request._lt_submissions_ttl = True
     sec_cache.cached_request = cached_request
     applied.append("SEC company filings list refreshes every 15 minutes")
+
+
+def install_filing_hidden_text(applied: list):
+    """Words a filing hides from its readers (0 pt, white on white, off the page, a class that hides) go before openbb_sec makes markdown
+    of it: the converter drops the styles, so nobody could tell them from the text afterwards. MD&A rows say how many (hidden_parts, and
+    hidden_kept, hidden_partly when text was kept), sections the same in a header (X-Terminal-Hidden-Parts)."""
+    import functools
+
+    from ai.html_text import LeftOut, without_hidden
+    from openbb_sec.models import management_discussion_analysis as mda, sec_financials as sf
+
+    fetcher, statements = mda.SecManagementDiscussionAnalysisFetcher, sf.FinancialStatements
+    if getattr(fetcher.transform_data, "_terminal_hidden", False):
+        return
+    pages: collections.OrderedDict = collections.OrderedDict()     # address -> (page without its hidden words, how many): the last two, they are large
+    transform, page_of, to_text = fetcher.transform_data, statements.get_main_document_content, statements._clean_html_to_text
+
+    @functools.wraps(transform)
+    def transform_data(query, data, **kwargs):
+        if getattr(query, "raw_html", False) is True:
+            return transform(query, data, **kwargs)
+        data, left = dict(data), LeftOut()
+        for name in ("content", "exhibit_content"):
+            if isinstance(data.get(name), (str, bytes)):
+                raw = data[name].decode("utf-8", "ignore") if isinstance(data[name], bytes) else data[name]
+                data[name], more = without_hidden(raw)
+                left = left.plus(more)
+        out = transform(query, data, **kwargs)
+        for name, value in {"hidden_parts": 0, **left.fields()}.items():
+            setattr(out, name, value)
+        return out
+
+    @functools.wraps(page_of)
+    def get_main_document_content(self):
+        kept = pages.get(self._url)
+        if kept is None:
+            raw = page_of(self)
+            if not raw:
+                return raw
+            kept = pages[self._url] = without_hidden(raw)
+            while len(pages) > 2:
+                pages.popitem(last=False)
+        self.__dict__.update(_terminal_hidden=kept[1], _terminal_counted=True)
+        return kept[0]
+
+    @functools.wraps(to_text)
+    def _clean_html_to_text(self, html, keep_tables=False):
+        if html and html is not pages.get(self._url, ("",))[0]:
+            if isinstance(html, bytes):
+                html = html.decode("utf-8", "ignore")
+            left, whole = self.__dict__.get("_terminal_hidden") or LeftOut(), self.__dict__.get("_terminal_counted")
+            if not (whole and left.kept):               # a page whose text was kept is kept in its parts too; blocks of the XBRL file each stand alone
+                html, more = without_hidden(html)
+                if not whole:
+                    self.__dict__["_terminal_hidden"] = left.plus(more)
+        return to_text(self, html, keep_tables=keep_tables)
+
+    transform_data._terminal_hidden = True
+    fetcher.transform_data = staticmethod(transform_data)
+    statements.get_main_document_content, statements._clean_html_to_text = get_main_document_content, _clean_html_to_text
+    applied.append("hidden text of SEC filings left out and counted")
 
 
 FRED_KEY_MESSAGE = ("Missing credential 'fred_api_key'. This FRED dataset needs the free FRED key (series search, release tables and "
@@ -1894,14 +2052,14 @@ def install_cboe_options_fallback(applied: list, fetch=yahoo_chain, get_rate=bil
     loaded: dict = {}           # symbol -> (time, chain, note or None, raw AnnotatedResult)
     flights: dict = {}
     refused_until = [0.0]
-    yahoo_slots = threading.BoundedSemaphore(3)
+    yahoo_slots, yahoo_turn = threading.BoundedSemaphore(3), OutsideTurn()
     orig_fetch = CboeOptionsChainsFetcher.fetch_data
 
     def substitute(symbol: str, yahoo: str):
         from datetime import datetime
         from zoneinfo import ZoneInfo
 
-        with yahoo_slots:
+        with yahoo_turn.held(), yahoo_slots:
             got = fetch(yahoo)
         return got and build_substitute_chain(symbol, got, get_rate(), datetime.now(ZoneInfo("America/New_York")).date())
 
@@ -1946,7 +2104,7 @@ def install_cboe_options_fallback(applied: list, fetch=yahoo_chain, get_rate=bil
         hit = loaded.get(symbol)
         if update or FORCE_REFRESH.get() or not hit or time.time() - hit[0] > CHAIN_TTL:
             # the cards of a tab ask for the same chain at once: one download serves them all
-            key = (id(asyncio.get_running_loop()), symbol)
+            key = (id(asyncio.get_running_loop()), symbol, caller_lane())
             task = flights.get(key)
             if task is None:
                 task = flights[key] = asyncio.ensure_future(build(symbol))
@@ -5281,13 +5439,14 @@ def install_sec_statements_once(applied: list):
         return
     later = _contextvars.ContextVar("sec_resolve_later", default=False)
     kept, running, one = collections.OrderedDict(), {}, threading.Lock()
-    asking = weakref.WeakValueDictionary()            # (event loop, company) -> lock: its facts are downloaded once
+    turn = OutsideTurn()
+    asking = weakref.WeakValueDictionary()            # (event loop, company, caller_lane) -> lock: its facts are downloaded once
 
     def resolve_company_facts(*a, **k):
         return (a, k) if later.get() else resolve(*a, **k)        # get_standardized_financials returns it as it is
 
     async def work(a):
-        who = (asyncio.get_running_loop(), str(a[0]).upper(), str(a[1]))
+        who = (asyncio.get_running_loop(), str(a[0]).upper(), str(a[1]), caller_lane())
         lock = asking.get(who)
         if lock is None:
             lock = asking[who] = asyncio.Lock()
@@ -5299,7 +5458,7 @@ def install_sec_statements_once(applied: list):
             later.reset(token)
 
         def run():
-            with one:                                 # computing only: two at once would each take twice as long
+            with turn.held(), one:                    # computing only: two at once would each take twice as long
                 return resolve(*job[0], **job[1])
         return await asyncio.to_thread(run)
 
@@ -5326,12 +5485,13 @@ def install_sec_statements_once(applied: list):
             del kept[k]
         if key in kept:
             return own(kept[key][1])
-        task = running.get(key)
+        shared = (key, caller_lane())
+        task = running.get(shared)
         if task is None:
-            task = running[key] = asyncio.ensure_future(work(args))         # goes on when the first who asked has gone
+            task = running[shared] = asyncio.ensure_future(work(args))         # goes on when the first who asked has gone
 
             def over(t):
-                running.pop(key, None)
+                running.pop(shared, None)
                 if not t.cancelled() and t.exception() is None:
                     keep(t.result())
             task.add_done_callback(over)
@@ -5481,7 +5641,7 @@ def install_eia_row_cap(applied: list):
     auto_rows = int(os.environ.get("OPENBB_EIA_AUTO_ROWS", "5000"))      # one page = one EIA request per card
     page_size = aq.PAGE_SIZE
 
-    gate_box = []
+    gate_box, turn = [], OutsideTurn()
 
     async def paginate(build_url, request, limit, amake_request, amake_requests, response_callback):
         import asyncio
@@ -5496,7 +5656,7 @@ def install_eia_row_cap(applied: list):
             last = None
             for attempt in range(3):
                 try:
-                    async with gate_box[0]:
+                    async with turn.aheld(), gate_box[0]:
                         return await amake_request(url, response_callback=response_callback, timeout=25)
                 except (OpenBBError, EmptyDataError):
                     raise                       # a real API answer (bad filter, bad key): do not retry
@@ -5814,7 +5974,11 @@ def install_blocking_route_offload(applied: list):
                             return sm._join(pairs)
                     return ""
 
-                return await asyncio.to_thread(_extract)
+                text = await asyncio.to_thread(_extract)
+                notes, hidden = HIDDEN_PARTS.get(), FinancialStatements.from_url(url, use_cache).__dict__.get("_terminal_hidden")
+                if notes is not None and hidden and hidden.fields():
+                    notes.append(hidden)
+                return text
 
             get_section_markdown._terminal_offloaded = True
             sm.get_section_markdown = get_section_markdown
@@ -6577,8 +6741,18 @@ def _get_nasdaq_loop_gate() -> dict:
     return gate
 
 
+_nasdaq_outside = OutsideTurn()
+
+
 @contextlib.asynccontextmanager
 async def _nasdaq_network_slot(wait_s: float | None = None):
+    """A slot of Nasdaq's gate (_nasdaq_gate_slot). Other AI apps together queue for one at a time."""
+    async with _nasdaq_outside.aheld(), _nasdaq_gate_slot(wait_s):
+        yield
+
+
+@contextlib.asynccontextmanager
+async def _nasdaq_gate_slot(wait_s: float | None = None):
     """Hold one of NASDAQ_MAX_CONCURRENCY process-wide slots, spaced NASDAQ_MIN_GAP_SEC apart, across all event loops.
 
     Slots are given in arrival order (a ticket queue: a later request never overtakes a waiting one), and the wait is
@@ -7335,6 +7509,7 @@ def install_imf_arcgis_fix(applied: list):
     from openbb_imf.utils import port_watch_helpers as pwh
 
     gates: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+    turn = OutsideTurn()
 
     def _gate():
         loop = asyncio.get_running_loop()
@@ -7369,7 +7544,7 @@ def install_imf_arcgis_fix(applied: list):
         return data
 
     async def _get_json(session, url: str) -> dict:
-        async with _gate():
+        async with turn.aheld(), _gate():
             async with await session.get(url) as response:
                 if response.status != 200:
                     raise OpenBBError(f"Failed to fetch data: HTTP {response.status}")
@@ -7629,8 +7804,10 @@ def install_guard(port: str, name: str = "v5"):
             cache_status: list = []
             substitute: dict = {}
             sub_tok = SUBSTITUTE.set(substitute)
+            hidden_parts: list = []
+            hidden_tok = HIDDEN_PARTS.set(hidden_parts)
             stale_tok = STALE_NOTES.set(stale_notes)        # this request's context (each ASGI request runs in its own)
-            pool_tok = CALLER_POOL.set("x" if headers.get("x-terminal-pool") == "x" else "ui")
+            pool_tok = CALLER_POOL.set(headers.get("x-terminal-pool") if headers.get("x-terminal-pool") in ("x", "outside") else "ui")
             refresh_tok = FORCE_REFRESH.set(headers.get("x-terminal-refresh", "").strip().lower() in ("1", "true", "yes"))
             cache_tok = CACHE_STATUS.set(cache_status)
 
@@ -7648,6 +7825,8 @@ def install_guard(port: str, name: str = "v5"):
                     if stale_notes:
                         hs.append((b"x-terminal-stale", stale_header(stale_notes)))
                         expose.append(b"X-Terminal-Stale")
+                    if hidden_parts:
+                        hs.append((b"x-terminal-hidden-parts", json.dumps(functools.reduce(lambda a, b: a.plus(b), hidden_parts).fields()).encode("ascii")))
                     if cache_status:
                         hs.append((b"x-terminal-cache", cache_status[0].encode("ascii")))
                         expose.append(b"X-Terminal-Cache")
@@ -7712,6 +7891,8 @@ def install_guard(port: str, name: str = "v5"):
                 return await send(msg)
 
             try:
+                if caller_lane():
+                    return await until_gone(self.app, scope, receive, send2)
                 return await self.app(scope, receive, send2)
             except Exception as e:  # noqa: BLE001
                 import asyncio as _asyncio
@@ -7737,6 +7918,7 @@ def install_guard(port: str, name: str = "v5"):
             finally:
                 SUBSTITUTE.reset(sub_tok)
                 STALE_NOTES.reset(stale_tok)
+                HIDDEN_PARTS.reset(hidden_tok)
                 CALLER_POOL.reset(pool_tok)
                 FORCE_REFRESH.reset(refresh_tok)
                 CACHE_STATUS.reset(cache_tok)
@@ -7802,6 +7984,7 @@ PATCHES = [
     Patch("usda_farm_households", "USDA farm household survey years", install_usda_farm_households, targets=_targets("openbb-government-us")),
     Patch("imf_table_scale_label", "IMF presentation table scale label", install_imf_table_scale_label, targets=_targets("openbb-imf")),
     Patch("oecd_dataflow_list", "OECD dataflow list", install_oecd_dataflow_list, targets=_targets("openbb-oecd")),
+    Patch("filing_hidden_text", "hidden text of SEC filings", install_filing_hidden_text, targets=_targets("openbb-sec")),
     Patch("cot_search_aliases", "COT search aliases", install_cot_search_aliases, targets=_targets("openbb-cftc")),
     Patch("sec_fact_any_tag", "SEC company facts tags", install_sec_fact_any_tag, targets=_targets("openbb-sec")),
     Patch("sec_pit_facts", "SEC company facts point-in-time filing versions", install_sec_pit_facts, targets=_targets("openbb-sec")),

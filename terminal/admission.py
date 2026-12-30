@@ -6,7 +6,9 @@ A view holds one of the user places while its browser is there. When the browser
                         their end, so the answer fills the cache and a card waiting for the same answer gets it. Any more
                         finish the fetch they are in, which others may be waiting for, and start no new one
                         (contract.stopping); past LEFT_MAX of them a view keeps its user place meanwhile.
-One thread looks at the open connections while any view runs."""
+Other AI apps have places and a Watch of their own, by the same rules, except that their view is ended where it stands
+(composite.OutsideCaller): no card of the page waits for a fetch of theirs.
+One thread looks at the open connections of a Watch while any of its views runs."""
 
 from __future__ import annotations
 
@@ -37,19 +39,21 @@ def gone(conn) -> bool:
 
 
 class Place:
-    """One running view: its connection, whether its browser left, and whether it should wind down."""
+    """One running view: its connection, whether its browser left, and whether it should wind down. caller: the other AI app it
+    runs for, told when it has left."""
 
-    __slots__ = ("conn", "left", "stop", "held", "full")
+    __slots__ = ("conn", "left", "stop", "held", "full", "caller")
 
-    def __init__(self, conn):
-        self.conn, self.left, self.stop, self.held, self.full = conn, False, False, True, False
+    def __init__(self, conn, caller=None):
+        self.conn, self.left, self.stop, self.held, self.full, self.caller = conn, False, False, True, False, caller
 
 
 class Watch:
-    """The running views of one semaphore of user places. enter() after a place was taken, leave() when the view is over."""
+    """The running views of one semaphore of user places. enter() after a place was taken, leave() when the view is over.
+    left_max: instead of LEFT_MAX."""
 
-    def __init__(self, slots):
-        self.slots, self.lock = slots, threading.Condition()
+    def __init__(self, slots, left_max=None):
+        self.slots, self.left_max, self.lock = slots, left_max, threading.Condition()
         self.places: set = set()
         self.thread = None
 
@@ -68,8 +72,8 @@ class Watch:
             if left <= 0:
                 return False
 
-    def enter(self, conn) -> Place:
-        place = Place(conn)
+    def enter(self, conn, caller=None) -> Place:
+        place = Place(conn, caller)
         with self.lock:
             self.places.add(place)
             if self.thread is None or not self.thread.is_alive():
@@ -102,11 +106,13 @@ class Watch:
                     if p not in self.places:        # over since: leave() gave its place back
                         continue
                     p.left = True
+                    if p.caller is not None:
+                        p.caller.hang_up()
                     free = [q for q in self.places if not q.held]
-                    if len(free) >= LEFT_MAX:       # it holds its place until there is room, but starts nothing new
-                        p.stop = True
+                    if len(free) >= (LEFT_MAX if self.left_max is None else self.left_max):     # it holds its place until there is room, but starts nothing new
+                        p.stop = p.caller is None
                         continue
-                    p.full = not p.stop and sum(1 for q in free if q.full) < FINISH
-                    p.stop, p.held = not p.full, False
+                    p.full = p.caller is None and not p.stop and sum(1 for q in free if q.full) < FINISH
+                    p.stop, p.held = p.caller is None and not p.full, False
                     self.slots.release()
             time.sleep(LOOK_S)

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import http.client
 import json
 import os
 import re
+import selectors
+import socket
 import ssl
 import sys
 import threading
@@ -16,6 +19,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 
+import admission
 import composite as C
 import local_paths
 import sec_pace
@@ -44,6 +48,107 @@ class CompositeError(Exception):
         self.retry_after = retry_after
         self.status = status
 
+
+# ---------------------------------------------------------------- who asks: the terminal's own page, or another AI app
+# server.py sets OUTSIDE for a request of another AI app (terminal/mcp_outside.py). The mark travels with the request's context, into
+# worker threads too, and on to the data service (X-Terminal-Pool), so such a request only ever takes the places kept for it.
+OUTSIDE: contextvars.ContextVar = contextvars.ContextVar("outside_caller", default=None)
+_HELD: contextvars.ContextVar = contextvars.ContextVar("outside_lanes_held", default=frozenset())
+
+
+class CallerGone(BaseException):
+    """The app that asked has hung up. Not an Exception: no view may take it for a source that failed and go on or remember it."""
+
+
+class OutsideCaller:
+    """One request of another AI app: whether it still waits for the answer, and the connections opened for it. conn: its own
+    connection, looked at by check() itself, for a request that no admission.Watch looks after."""
+
+    def __init__(self, conn=None):
+        self.gone, self.conn = False, conn
+        self._lock = threading.Lock()
+        self._socks: list = []
+
+    def check(self):
+        if self.gone or (self.conn is not None and admission.gone(self.conn)):
+            raise CallerGone
+
+    def track(self, sock):
+        with self._lock:
+            self._socks.append(sock)
+        if self.gone:
+            self.hang_up()
+
+    def hang_up(self):
+        """End the request: what it reads right now stops, and it asks nothing more."""
+        self.gone = True
+        with self._lock:
+            socks, self._socks = self._socks, []
+        for s in socks:
+            with contextlib.suppress(OSError):
+                s.shutdown(socket.SHUT_RDWR)
+
+
+def lane(key):
+    """`key` for the page, a key of its own for other AI apps: they never hold a lock, a queue or a failure the page would meet."""
+    return key if OUTSIDE.get() is None else ("outside", key)
+
+
+def check_caller():
+    caller = OUTSIDE.get()
+    if caller is not None:
+        caller.check()
+
+
+def take(sem, timeout: float) -> bool:
+    """sem.acquire(timeout), given up when the app that asked is gone."""
+    caller = OUTSIDE.get()
+    if caller is None:
+        return sem.acquire(timeout=timeout)
+    end = time.monotonic() + timeout
+    while True:
+        caller.check()
+        left = end - time.monotonic()
+        if sem.acquire(timeout=max(0.0, min(0.1, left))):
+            return True
+        if left <= 0:
+            return False
+
+
+@contextlib.contextmanager
+def outside_lane(provider: str, timeout: float | None = None):
+    """Before one of the places a provider's policy allows: other AI apps together take at most a quarter of them (at least one), so the
+    page waits for one of their requests at the most. Held through a longer step, it is not taken twice. The page passes at once."""
+    held = _HELD.get()
+    cap = (PROVIDERS.get(provider) or PROVIDERS["default"])["max_concurrency"]
+    if OUTSIDE.get() is None or not cap or provider in held:
+        yield
+        return
+    left = _contract.time_left(timeout or 60.0)
+    sem = _sem("outside:" + provider, max(1, cap // 4))
+    if not take(sem, max(0.1, left)):
+        raise _fail("This source is still busy with other questions from AI apps. Ask again shortly.", kind="timeout")
+    token = _HELD.set(held | {provider})
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+        sem.release()
+
+
+def background(fn, *args, name=None):
+    """Run fn beside the request, in a thread of its own that outlives it. Only the mark of who asked goes along: work started by another
+    AI app takes that app's places, whether or not the app still waits."""
+    caller = OutsideCaller() if OUTSIDE.get() is not None else None
+
+    def run():
+        OUTSIDE.set(caller)
+        fn(*args)
+    threading.Thread(target=run, daemon=True, name=name).start()
+
+
+sec_pace.behind = lambda: OUTSIDE.get() is not None         # at the SEC they come after everything the terminal asks for itself
+sec_pace.still_wanted = check_caller
 
 _ORIG_URLOPEN = urllib.request.urlopen
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -409,6 +514,44 @@ def _parse_json(body: bytes, url: str):
         raise C.CompositeError(f"{C._which(url)} answered with {what} instead of data.", kind="upstream") from None
 
 
+def _tracked(base, caller):
+    """An http.client connection that ends when the app it is opened for has gone (OutsideCaller.hang_up)."""
+    class Connection(base):
+        def connect(self):
+            caller.check()
+            super().connect()
+            caller.track(self.sock)
+
+        def getresponse(self):              # looked at now and then: Windows does not wake a read when its own side is shut down
+            end = time.monotonic() + (self.sock.gettimeout() or 60.0)
+            with selectors.DefaultSelector() as sel:
+                sel.register(self.sock, selectors.EVENT_READ)
+                while not sel.select(0.2):
+                    caller.check()
+                    if time.monotonic() > end:
+                        raise TimeoutError("timed out")
+            return super().getresponse()
+    return Connection
+
+
+class _TrackedHTTP(urllib.request.HTTPHandler):
+    def __init__(self, caller):
+        super().__init__()
+        self.connection = _tracked(http.client.HTTPConnection, caller)
+
+    def http_open(self, req):
+        return self.do_open(self.connection, req)
+
+
+class _TrackedHTTPS(urllib.request.HTTPSHandler):
+    def __init__(self, caller, context):
+        super().__init__(context=context)
+        self.context, self.connection = context, _tracked(http.client.HTTPSConnection, caller)
+
+    def https_open(self, req):
+        return self.do_open(self.connection, req, context=self.context)
+
+
 class _ShortConnect(urllib.request.HTTPSHandler):
     """HTTPS whose server must accept the connection within `limit` seconds; the TLS handshake and the answer keep the
     request's own timeout (a server that is only slow is not a server that is down)."""
@@ -468,7 +611,10 @@ def cause_of(e):
 def _transport(req, timeout, context=None):
     """The single outbound seam: every request is opened here (through fetch).
     Offline tests inject faults by replacing composite._transport (scripts/tests/_fixtures.py)."""
-    url = req.full_url
+    url, caller = req.full_url, OUTSIDE.get()
+    if caller is not None and urllib.request.urlopen is _ORIG_URLOPEN and not getattr(req, "connect_timeout", None):
+        direct = [urllib.request.ProxyHandler({})] if url.startswith((C.V5, C.V4)) else []
+        return urllib.request.build_opener(*direct, _TrackedHTTP(caller), _TrackedHTTPS(caller, context)).open(req, timeout=timeout)
     if url.startswith((C.V5, C.V4)) and urllib.request.urlopen is _ORIG_URLOPEN:
         return _LOCAL_OPENER.open(req, timeout=timeout)     # bypass corporate/system proxies on loopback requests
     if context is not None and getattr(req, "connect_timeout", None):
@@ -518,6 +664,13 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
     (a client of its own, e.g. curl_cffi), under the same policy.
     Raises CompositeError with a kind (and .http_status when the source answered with an error status)."""
     pname = provider or provider_of(url)
+    check_caller()
+    with outside_lane(pname, timeout):
+        return _ask(url, pname, parse, timeout, data, ua, headers, headers_out, max_bytes, status, opener)
+
+
+def _ask(url, pname, parse, timeout, data, ua, headers, headers_out, max_bytes, status, opener):
+    """_fetch, once a request of another AI app has its turn at this provider."""
     pol = PROVIDERS.get(pname) or PROVIDERS["default"]
     per = pol["timeout"] if isinstance(pol["timeout"], (tuple, list)) else (pol["timeout"],) * pol["attempts"]
     attempts = max(1, min(pol["attempts"], len(per)))
@@ -561,7 +714,7 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
         # api.nasdaq.com (Akamai) silently tarpits direct urllib requests that omit Accept-Language (probed 2026-12-20).
         h["Accept-Language"] = "en-US,en;q=0.9"
     if is_local:
-        h["X-Terminal-Pool"] = "x"
+        h["X-Terminal-Pool"] = "outside" if OUTSIDE.get() is not None else "x"
         if REFRESH_SINCE.get() is not None and url.startswith(C.V5 + "/"):
             h["X-Terminal-Refresh"] = "1"
     h.update(headers or {})
@@ -579,6 +732,7 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
             delay = _RETRY_DELAYS[min(attempt - 1, len(_RETRY_DELAYS) - 1)] if _RETRY_DELAYS else 0.0
             if delay > 0:
                 time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+        check_caller()
         if to_sec:                      # every policy, host and kind of file of the SEC takes its turn at one pace (sec_pace.py), and
             try:                        # before a place of its policy: whoever has least time left goes first
                 sec_pace.OURS.turn(until=deadline)
@@ -593,7 +747,7 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
         full = per[min(attempt, len(per) - 1)]
         this_timeout = max(1.0, min(full, rem) if not timeout else rem)
         limited = outer is not None and outer - now < full - 1e-6     # an outside limit left this attempt less than its own
-        if sem is not None and not sem.acquire(timeout=max(0.1, rem)):
+        if sem is not None and not take(sem, max(0.1, rem)):
             raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout")
         try:
             if pname == "riksbank":
@@ -633,7 +787,10 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
             raise
         except sec_pace.TooLate:        # a redirect whose turn comes too late
             raise _fail(f"{label} did not answer in time (too many requests waiting).", kind="timeout") from None
+        except sec_pace.NoTurns as e:   # a program beside the terminal, which has gone: nothing was asked
+            raise _fail(str(e), kind="unavailable") from None
         except urllib.error.HTTPError as e:
+            check_caller()
             raw = b""
             try:
                 raw = e.read() or b""
@@ -665,6 +822,7 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
         except (urllib.error.URLError, TimeoutError, OSError, *_READ_FAILURES) as e:
             # read timeouts are not URLErrors; a body the source cut off (IncompleteRead) is an HTTPException. Any other
             # HTTPException (InvalidURL: a URL the client refuses to send) is our own error: 'internal' below
+            check_caller()                # broken off because the app that asked has gone: says nothing about the source
             kind = _net_kind(e)
             reason = getattr(e, "reason", e)
             cut_short = kind == "timeout" and limited
@@ -686,6 +844,7 @@ def _fetch(url, *, provider=None, parse="bytes", timeout=None, data=None, ua=Non
                 continue
             break
         except Exception as e:  # noqa: BLE001
+            check_caller()
             raise _fail(f"{urllib.parse.urlsplit(url).hostname} could not be read ({type(e).__name__}).", kind="internal") from None
         else:
             if parse == "json":

@@ -11,8 +11,6 @@ SEC and TMX directly, not through the data service, whose log and response cache
 MCP read /x/ views only, so they cannot ask for it.
 """
 
-import concurrent.futures as _cf
-import contextvars
 import dataclasses
 import datetime as dt
 import json
@@ -40,7 +38,7 @@ RETRY_S = 60                         # a source that failed for an issuer is ask
 _ISSUERS = C.LRUDict(600)               # (symbol, "yahoo" or "filings") -> Turn
 _SEARCHED = C.LRUDict(300)              # symbol -> Turn: its last Google News search
 # Its own workers: a filing source that hangs must not hold the ones every news card shares.
-_filing_pool = _cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="list-filings")
+_filing_pool = C.SharedPool(max_workers=4, thread_name_prefix="list-filings")
 _lock = threading.Lock()
 _SYMBOL = re.compile(r"\^?[A-Z0-9][A-Z0-9&.=\-]{0,19}")
 _KIND = {Confidence.VERIFIED: "exact", Confidence.STRONG: "name", Confidence.CONTEXTUAL: "context"}
@@ -170,7 +168,7 @@ def _enrich(issuers, official):
     def last(sym):
         return min(held[sym, p].asked if held[sym, p] else -math.inf for p in parts[sym])
     turns = sorted((i for i in issuers if any(due((i[0], p)) for p in parts[i[0]])), key=lambda i: last(i[0]))[:ENRICH_MAX]   # never asked first, then the oldest
-    futures = [((s, p), news._submit(_ask, p, subj) if p == "yahoo" else _filing_pool.submit(contextvars.copy_context().run, _ask, p, subj))
+    futures = [((s, p), news._submit(_ask, p, subj) if p == "yahoo" else _filing_pool.submit(_ask, p, subj))
                for p in ("yahoo", "filings") for s, subj in turns if p in parts[s] and due((s, p))]
 
     def finish():

@@ -353,7 +353,7 @@ def snapshot(symbol="AAPL", **_):
                     _EST_STARTED.popitem(last=False)
                 should_prefetch = True
         if should_prefetch:
-            threading.Thread(target=C._safe, args=(C._est_raw, sym), daemon=True).start()
+            C.background(C._safe, C._est_raw, sym)
     return {k: v for k, v in out.items() if k != "_partial"}
 
 
