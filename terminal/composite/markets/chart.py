@@ -212,7 +212,7 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
         bounds[s] = {"requested_start": iso, "requested_end": today.isoformat(), "count": len(pts),
                      "base": pts[0][0] if pts else None, "end": pts[-1][0] if pts else None}
         if not pts and bars:
-            msg = f"{s}: Last seen {bars[-1][0]} ? outside range"
+            msg = f"{s}: Last seen {bars[-1][0]} · outside range"
             if s == main:
                 raise C.CompositeError(msg, kind="not_covered")
             notes.append(msg)
@@ -282,13 +282,14 @@ def chart(symbol="^GSPC", compare=None, view="price", period="1Y", studies="cand
             if len(pts) == 1:
                 d, value = pts[0][0], pts[0][4]
                 traces.append({"type": "scatter", "mode": "markers", "name": s, "x": [d], "y": [100 if log else 0],
-                               "hovertemplate": f"{value:,.4f} ? Need two prices<extra>{s}</extra>"})
+                               "hovertemplate": f"{value:,.4f} · Need two prices<extra>{s}</extra>"})
                 table.setdefault(d, {"date": d})[col(s, "close")] = value
                 continue
             if common:
                 pts = [r for r in pts if common[0] <= r[0] <= common[-1]]
-            elif C.is_yield(s) and pts[0][0] > iso:
-                # One yield's bp move uses the previous business day's official fixing.
+            elif pts[0][0] > iso and (C.is_yield(s) or (not others and period != "1Y")):
+                # Keep the prior close for a non-trading start. One-year price
+                # returns use the first close inside the year across Company.
                 pts = [r for r in series[s] if r[0] < iso][-1:] + pts
             bounds[s].update(base=pts[0][0], end=pts[-1][0])
             base = pts[0][4]

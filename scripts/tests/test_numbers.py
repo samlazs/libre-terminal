@@ -177,7 +177,7 @@ held.release()
 
 # ---- L8: weekends hidden only when nothing trades on them
 def fake_ohlc(symbol, start, interval):
-    days = [dt.date(2026, 10, 1) + dt.timedelta(days=i) for i in range(60)]
+    days = [c._today() - dt.timedelta(days=i) for i in reversed(range(60))]
     if symbol == "^TASI.SR":                                        # trades Sunday to Thursday
         days = [x for x in days if x.weekday() not in (4, 5)]
     else:
@@ -218,6 +218,7 @@ try:
     note = " ".join(a.get("text", "") for a in wk["layout"].get("annotations") or [])
     check(not any("avg" in str(t.get("name")) for t in wk["data"]) and "not a weekly series" in note,
           "daily FRED series on the weekly MAX chart: no mislabelled n-week average")
+    c._fred_points = monthly
     plain = c.chart("FRED:LRUNTTTTCAM156S", period="1Y", studies="candles")
     check("No moving averages" not in " ".join(a.get("text", "") for a in plain["layout"].get("annotations") or []),
           "no averages asked: no note")

@@ -132,7 +132,7 @@ def _share_basis(rows, symbol):
     counts = {}
     for r in rows:
         end = r.get("period_ending")
-        count = next((v for k, v in r.items() if line_kind(k) == "shares" and "average" in k
+        count = next((v for k, v in r.items() if line_kind(k) == "shares" and ("average" in k or "weighted_ave_" in k)
                       and (C.num(v) or 0) > 0), None)
         if count is None or not end or (end in counts and not .8 < count / counts[end] < 1.25):
             return {}
@@ -145,7 +145,8 @@ def _share_basis(rows, symbol):
         import valuation
         try:
             splits = valuation._splits(symbol)
-        except C.CompositeError:
+        except C.CompositeError as exc:
+            C.partial_from(exc, "Stock splits")
             return {}
         if splits and any(periods[-1][0] < d <= periods[0][0] for d, _ in splits):
             return share_factors(periods, [(d, r) for d, r in splits if d <= periods[0][0]])

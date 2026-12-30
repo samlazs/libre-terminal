@@ -233,9 +233,9 @@ def snapshot_row(sym, p, m, q, st, ccy, bank):
            "market_cap": pos(m.get("market_cap") or p.get("market_cap")), "enterprise_value": C.num(m.get("enterprise_value")),
            "target_mean": pos(st.get("target_consensus")), "target_low": pos(st.get("target_low")), "target_high": pos(st.get("target_high")),
            "analysts": int(n) if (n := pos(st.get("number_of_analysts"))) is not None else None, "target_upside": None}
-    if bank and row["enterprise_value"] is not None:
+    if bank:
         row["enterprise_value"] = None
-        notes.append("Enterprise value left blank: it carries no meaning for a bank.")
+        notes.append("Enterprise value left blank: it carries no meaning for a bank or broker.")
     if not major and (row["market_cap"] is not None or row["enterprise_value"] is not None):
         row["market_cap"] = row["enterprise_value"] = None
         notes.append("Market cap and enterprise value left blank: Yahoo did not name the trading currency.")

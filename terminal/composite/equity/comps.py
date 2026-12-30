@@ -695,7 +695,10 @@ def comps(symbol="AAPL", peers=None, exclude=None, **_):
             continue
         bank = bank_or_broker((prof.get(s) or {}).get("industry"))
         ccy = q.get("currency")
-        if ccy and (ccy in C.MINOR_UNITS or ccy != m.get("currency")) and not m.get("current_price"):
+        major = C.MINOR_UNITS.get(ccy, (ccy,))[0]
+        need_book = ccy in C.MINOR_UNITS and (C.num(m.get("book_value")) or 0) > 0
+        need_eps = major != m.get("currency") and (C.num(m.get("forward_pe")) or 0) > 0
+        if ccy and (need_book or need_eps) and not m.get("current_price"):
             quote = C._first("equity/price/quote", s, provider="yfinance")
             if quote.get("currency") == ccy:
                 m = dict(m, current_price=quote.get("last_price"))

@@ -887,7 +887,13 @@ def form_144(symbol="AAPL", **_):
     if not sym:
         raise _bad("Enter a ticker (U.S. SEC filer).")
     C.us_only(sym, "SEC EDGAR Form 144")
-    return C.cache(("form_144", sym), VIEW_TTL, lambda: _proposed(sym))
+    answer = C.cache(("form_144", sym), VIEW_TTL, lambda: _proposed(sym))
+    # Use one SEC lookup for both class spellings, but echo the requested
+    # ticker in an empty result without changing the cached answer.
+    requested = str(symbol).strip().upper()
+    if requested != sym and requested.replace(".", "-") == sym and answer.get("as_of_na"):
+        return dict(answer, as_of_na=answer["as_of_na"].replace(f"about {sym} ", f"about {requested} "))
+    return answer
 
 
 def _proposed(sym):
