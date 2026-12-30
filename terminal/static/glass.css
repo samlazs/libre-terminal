@@ -102,6 +102,8 @@
 [data-style] .tv polyline[stroke="#0ca30c"] { stroke: var(--up); }
 [data-style] .tv polyline[stroke="#e66767"] { stroke: var(--down); }
 [data-style] .tv polyline[stroke="#c3c2b7"] { stroke: var(--text-2); }
+/* Plotly backs the pointer's hairlines with a 3 px white line when the ground is clear: only the dotted line stays */
+[data-style] .js-plotly-plot .spikeline[stroke-width="3"] { stroke: transparent; }
 /* greyed means quieter ink, never a see-through one */
 [data-style] :is(button, .btn, .opt, .chip, .ai-desk-act, .metric-apply):is(:disabled, [disabled], .dim) { opacity: 1; color: var(--empty); border-style: dashed; }
 [data-style] :is(.btn.primary, .chip.on):is(:disabled, [disabled], .dim) { color: var(--empty); background: var(--solid); border-color: var(--border-ctl); box-shadow: none; filter: none; }
@@ -155,7 +157,7 @@
 [data-style=glass] :is(#command-stack, .ai-ws-bar) { --accent: #d6edfd; --muted: #d6dfe6; --empty: #ccd6de; --surface-3: #dcefff1a; }     /* lighter ink where the sky is brightest */
 [data-style=glass] .w:not(.max) :is(.w-head, .w-strip, .w-params) { --accent: #d6edfd; --muted: #c6d1d9; --empty: #c2cdd5; }
 [data-style=glass] :is(.w.max, .w.dragging) {
-  --page: #13171a; --surface-1: #191f24; --head: #21292f; --surface-2: #262e34; --surface-3: #353f47; --selected: #34414b; }
+  --page: #13202b; --surface-1: #1a2733; --head: #20303e; --surface-2: #26394a; --surface-3: #34495b; --selected: #30465a; }
 /* one pane: regions and card columns are parted by space and light, never by a rule from top to bottom */
 [data-style=glass] :is(#sidebar, .ai-sb) { background: none; border-right: 0; }
 [data-style=glass] :is(#topbar, .ai-ws-bar) { background: none; }
@@ -207,6 +209,7 @@
 /* news: the two columns stand apart by space; moves sit in a dark well, so red and green keep 4.5 on any strip of the sky */
 [data-style=glass] .news-sections { column-rule: 0; column-gap: 12px; }
 [data-style=glass] .news-co { background: var(--well); }
+[data-style=glass] .tv tr:is(.hl, .tot, .pinrow) :is(td.click, td a) { color: var(--accent); }     /* these rows are lighter, so the name is too */
 [data-style=glass] .own { gap: 0; }
 [data-style=glass] .own-t { background: none; border-width: 0 0 0 2px; border-radius: 0; }
 [data-style=glass] :is(.fold-note, .ai-blocks) { background: var(--tint-0); margin: 0; border: 0; border-bottom: 1px solid var(--divider); border-radius: 0; }
@@ -214,13 +217,13 @@
 [data-style=glass] #ai-ws { --sb: 0px; }
 [data-style=glass] .ai-ws-canvas { padding: 0; }
 [data-style=glass] .ai-grid .ai-block { border: solid var(--divider); border-width: 0 1px 1px 0; border-radius: 0; background: none; }
-[data-style=glass] .ai-chat.rail { background: none; border-left-color: var(--divider); }
+[data-style=glass] .ai-chat.rail { background: none; border-left-color: transparent; }
 [data-style=glass] .ai-ws-main:is(.mode-empty, .mode-chat) .ai-chat.rail { background: none; }
 [data-style=glass] .ai-ws-main:is(.mode-empty, .mode-chat) .ai-compose { border-top: 0; }
 [data-style=glass] .ai-starter-btn { background: var(--tint-2); border-color: var(--divider); }
 [data-style=glass] .ai-msg.bot { background: none; border: 0; border-left: 2px solid var(--divider); border-radius: 0; }
 /* the docked AI drawer is one more region of the pane, a shade deeper */
-[data-style=glass] #ai-drawer { background: #0c11154d; border-left-color: var(--divider); }
+[data-style=glass] #ai-drawer { background: linear-gradient(90deg, transparent, #0c11154d 28px) border-box; border-left-color: transparent; }
 /* overlays: thicker glass */
 [data-style=glass] :is(.modal, .pop, #chat-drawer) { background: var(--shine), var(--sheet-fill); border: 1px solid #d2e8ff42; border-top-color: #e3f4ff80; box-shadow: var(--rim), var(--sheet); }
 [data-style=glass] :is(.modal, .pop, #chat-drawer) { -webkit-backdrop-filter: blur(14px); backdrop-filter: var(--lens, blur(8px)) blur(6px); }

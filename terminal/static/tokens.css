@@ -46,7 +46,7 @@
     radial-gradient(ellipse 80vw 80vh at 76vw 80vh, #28547c57, #22486933 50%, transparent 100%),
     linear-gradient(176deg, #1f2d39, #1a2935 46%, #1c344b);
   /* overlays: sheets of thicker glass */
-  --sheet-fill: #171e23eb;
+  --sheet-fill: #17222ceb;
   --shine: radial-gradient(ellipse at 12% -25%, #f0f9ff26, transparent 43%), linear-gradient(114deg, #ffffff14, #ffffff04 27%, transparent 58%, #b8dfff10);
   --rim: inset 0 1px 0 #ffffff6e, inset 1px 0 #ffffff29, inset 0 -1px #d4eeff36, inset 0 -5px 12px #08112040, 0 1px 2px #02060d6b;
 }
