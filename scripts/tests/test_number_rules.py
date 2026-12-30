@@ -3,6 +3,7 @@
 from datetime import date
 from unittest.mock import patch
 from _common import check, done
+from dashboards.overrides import CONCEPTS
 import composite as C
 import valuation as V
 import run_backend as backend
@@ -158,5 +159,14 @@ for income, equity in [(-11817, -3908), (8563, -1791), (-1, -10), (133749, 44238
     check(r["pb"] == (2 if equity > 0 else None) and r["roe"] == (income/equity if equity > 0 else None),
           "book sign checked before bands")
 check(C._ev_parts(dict(currency="USD", return_on_equity=.25), "USD", {})["roe"] is None, "unknown equity")
+
+
+
+for kind in ("shorts.interest", "company.filings"):
+    members = CONCEPTS[kind]["members"]
+    ca = next(x for x in members if x[1] == "tmx")
+    check(ca[3].get("alt") and ca[3]["mk"] == ["ca"] and ca[3]["sym"] == "tmx", f"{kind}: RY stays on TMX, RY.TO routes there")
+    check(members[0][3]["mk"] == ["us"], f"{kind}: AAPL stays US")
+check("CIRO" in CONCEPTS["shorts.interest"]["hint"], "Canadian position report named")
 
 done("number_rules")

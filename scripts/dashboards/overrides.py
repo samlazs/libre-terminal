@@ -219,12 +219,13 @@ CONCEPTS.update({
     "etf.countries": dict(label="ETF country weights", none="No keyless source has country weights for {sym}.",
                           hint="FMP has them for U.S. ETFs on a paid plan", members=[
         ("etf/countries", "tmx", "TMX", {"mk": ["ca"], "sym": "tmx"}), ("etf/countries", "fmp", "FMP (paid plan)", {"mk": ["us", "other"], "paid": True})]),
-    "shorts.interest": dict(label="Short interest", none="No short-interest source covers {sym}.", members=[
+    "shorts.interest": dict(label="Short interest", none="No short-interest source covers {sym}.",
+                            hint="For Canadian listings see the CIRO Consolidated Short Position Report", members=[
         # FINRA first: it covers every U.S. listing (BWET on NYSE Arca from 2023); Nasdaq answers only for Nasdaq-listed
         # symbols (AAPL, QQQ yes; KO, SPY, BWET empty; probed 2026-11-18)
         ("equity/shorts/short_interest", "finra", "FINRA", {"mk": ["us"]}),
         ("equity/shorts/short_interest", "nasdaq", "Nasdaq (Nasdaq-listed only)", {"mk": ["us"]}),
-        ("tmx/markets/short_interest", "tmx", "TMX", {"mk": ["ca"], "sym": "tmx"})]),
+        ("tmx/markets/short_interest", "tmx", "TMX", {"mk": ["ca"], "sym": "tmx", "alt": True})]),
     "own.institutional": dict(label="Institutional holders", members=[
         ("x:top_holders", None, "SEC Form 13F (quarterly changes)", {"mk": ["us"]}),
         ("equity/ownership/institutional", "nasdaq", "Nasdaq (U.S. 13F filers)", {"mk": ["us"]}),
@@ -242,7 +243,7 @@ CONCEPTS.update({
         hint="Use a U.S.-listed ADR ticker (e.g., SAP, ASML, NVO) for SEC EDGAR filings",
         members=[
             ("sec/company_filings", "sec", "SEC (EDGAR)", {"mk": ["us"]}),
-            ("equity/fundamental/filings", "tmx", "TMX (SEDAR+ Canada)", {"mk": ["ca"], "sym": "tmx"}),
+            ("equity/fundamental/filings", "tmx", "TMX (SEDAR+ Canada)", {"mk": ["ca"], "sym": "tmx", "alt": True}),
             ("equity/fundamental/filings", "nasdaq", "Nasdaq (U.S. PDFs)", {"mk": ["us"]}),
             ("equity/fundamental/filings", "yfinance", "Yahoo Finance (SEC/ADR)", {"mk": ["us"]})]),
     "company.filing_viewer": dict(label="Filing viewer",
