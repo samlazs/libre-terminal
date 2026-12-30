@@ -53,6 +53,11 @@ X_SLOTS = int(os.environ.get("TERMINAL_X_SLOTS", "24") or 24)
 X_WAIT = 5.0
 X_RETRY_AFTER = 5
 _x_slots = threading.BoundedSemaphore(X_SLOTS)
+# Another AI app (terminal/mcp_outside.py says so in a header) has places of its own, for all such apps together: it never holds
+# one of the page's, and a card of the page never waits behind it.
+OUTSIDE_SLOTS = 4
+OUTSIDE_WAIT = 20.0
+_outside_slots = threading.BoundedSemaphore(OUTSIDE_SLOTS)
 _nonfinite_logged: set = set()      # views whose answer had a NaN/Inf scrubbed at serialization (logged once each)
 
 # The product name shown in the browser title and the sidebar. Renaming the product is this one line
@@ -344,6 +349,7 @@ def service_status() -> dict:
     out["restart"] = restart_snap
     out["ui_threads"] = threading.active_count()
     out["x_slots"] = {"max": X_SLOTS, "free": getattr(_x_slots, "_value", None)}
+    out["outside_slots"] = {"max": OUTSIDE_SLOTS, "free": getattr(_outside_slots, "_value", None)}
     return out
 
 
@@ -710,14 +716,17 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, data, ctype, cache, h)
 
     def _admit_view(self, name, params, *, private=False):
-        if not _x_slots.acquire(timeout=X_WAIT):
+        outside = self.headers.get("X-LT-Caller", "").strip().lower() == "outside"
+        slots, wait = (_outside_slots, OUTSIDE_WAIT) if outside else (_x_slots, X_WAIT)
+        if not slots.acquire(timeout=wait):
             return self._json(503, contract.error_body(
-                "unavailable", "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,
+                "unavailable", "The terminal is busy with other questions from AI apps. Ask again shortly." if outside
+                else "The terminal is busy with other cards; this one retries shortly.", retry_after=X_RETRY_AFTER,
                 sources=_safe_sources(name, params), user_message=True), headers={"Retry-After": str(X_RETRY_AFTER)})
         try:
             return self._run_view(name, params, private=private)
         finally:
-            _x_slots.release()
+            slots.release()
 
     def _list_view(self, name):
         """Only the symbols needed for quotes or comparisons, never list metadata or saved state."""

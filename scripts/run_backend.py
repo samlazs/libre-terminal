@@ -437,7 +437,7 @@ def _stale_chokepoint_fallback(cls, params, read, path_for):
 import contextvars as _contextvars  # noqa: E402
 
 STALE_NOTES = _contextvars.ContextVar("terminal_stale_notes", default=None)     # set per HTTP request by the guard
-CALLER_POOL = _contextvars.ContextVar("terminal_caller_pool", default="ui")     # "x" from composite views, "ui" from direct card calls
+CALLER_POOL = _contextvars.ContextVar("terminal_caller_pool", default="ui")     # "x" from composite views, "ui" from direct card calls, "outside" from other AI apps
 FORCE_REFRESH = _contextvars.ContextVar("terminal_force_refresh", default=False)
 CACHE_STATUS = _contextvars.ContextVar("terminal_cache_status", default=None)
 SUBSTITUTE = _contextvars.ContextVar("terminal_substitute", default=None)     # what really answered, when not the source asked
@@ -683,6 +683,8 @@ def pool_slot_spec(prov: str, pool: str) -> tuple[tuple[str, str], int]:
     keeps a single shared 2-slot cap to avoid upstream 429 rate limits (P4 / review C4)."""
     if prov == "openbb_oecd":
         return (prov, "shared"), PROVIDER_SLOTS[prov]
+    if pool == "outside":                       # another AI app (terminal/mcp_outside.py): a small share of its own, never the page's
+        return (prov, "outside"), 1 if prov in PROVIDER_SLOTS else 2
     p = "x" if pool == "x" else "ui"
     if prov == "openbb_yfinance":
         return (prov, p), 5 if p == "ui" else 4
@@ -7494,7 +7496,7 @@ def install_guard(port: str):
             substitute: dict = {}
             sub_tok = SUBSTITUTE.set(substitute)
             stale_tok = STALE_NOTES.set(stale_notes)        # this request's context (each ASGI request runs in its own)
-            pool_tok = CALLER_POOL.set("x" if headers.get("x-terminal-pool") == "x" else "ui")
+            pool_tok = CALLER_POOL.set(headers.get("x-terminal-pool") if headers.get("x-terminal-pool") in ("x", "outside") else "ui")
             refresh_tok = FORCE_REFRESH.set(headers.get("x-terminal-refresh", "").strip().lower() in ("1", "true", "yes"))
             cache_tok = CACHE_STATUS.set(cache_status)
 
