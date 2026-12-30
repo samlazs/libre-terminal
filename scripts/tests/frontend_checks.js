@@ -6,8 +6,91 @@
  */
 window.__fcPromise = (async function (T) {
   "use strict";
+  await T.bootReady;
   var n = 0;
   function ok(cond, what) { if (!cond) throw new Error("FAILED: " + what); n++; }
+  // A real queue against a deterministic server. Each client owns a different live document.
+  await (async function () {
+    var oldReq = T.request, choose = T.choose, prompts = [], clients = [], writes = 0, lose = false, reject = false;
+    var clone = function (v) { return JSON.parse(JSON.stringify(v)); };
+    var disk = { v: 4, _rev: 1, ui: { addr: true }, groups: { D: { Symbol: "A" } },
+      dashboards: { D: { id: "D", tabs: [{ id: "a", name: "One" }, { id: "b", name: "Two" }] } },
+      private: { v: 1, watchlists: [{ id: "a", name: "Alpha", symbols: [] }, { id: "b", name: "Beta", symbols: [] }] } };
+    var scope = T.newStateId();
+    function tag() { return scope + "." + disk._rev; }
+    function response(code, body) { return new Response(JSON.stringify(body), { status: code, headers: { "X-State-Base": tag() } }); }
+    function client() {
+      var S = { state: clone(disk), dashboardsShown: "built" }, status = document.createElement("div");
+      var q = T.stateWriter({ S: S, status: status, serialize: function () {
+        if (S.fail) throw Error("serialization");
+        return JSON.stringify(S.state);
+      }, adopt: function (st) { S.state = st; }, notice: function () {} });
+      q.start(S.state, tag()); clients.push(q);
+      return { S: S, q: q, status: status };
+    }
+    try {
+      T.choose = async function (msg) { prompts.push(msg); return "mine"; };
+      T.request = async function (url, options) {
+        if (url !== "/api/state") return oldReq(url, options);
+        if (options.method !== "PUT") return response(200, disk);
+        if (reject) return response(500, {});
+        var obj = JSON.parse(options.body);
+        if (options.headers["X-State-Base"] !== tag()) return response(409, { state: disk });
+        obj._op = options.headers["X-State-Op"]; obj._rev++; disk = obj; writes++;
+        if (lose) { lose = false; throw Error("lost response"); }
+        return response(200, { ok: true, rev: disk._rev, op: obj._op });
+      };
+      for (var phase of ["missing", "bundled", "earlier"]) {
+        var preview = client(); preview.S.dashboardsShown = phase; preview.q.mark();
+        ok(!await preview.q.flush() && !await preview.q.commit(clone(disk), tag(), "import") && !writes,
+          "provisional dashboards refuse saves and imports: " + phase);
+        preview.q.close();
+      }
+      var a = client(), b = client();
+      a.S.state.ui.addr = false; b.S.state.ui.density = "compact";
+      a.S.state.private.watchlists[0].symbols.push("ONE"); b.S.state.private.watchlists[1].symbols.push("TWO");
+      a.S.state.dashboards.D.tabs[0].name = "First"; b.S.state.dashboards.D.tabs[1].name = "Second";
+      a.S.state.groups.D.Symbol = "B"; b.S.state.groups.D.Country = "CA";
+      a.S.state.dashboards.A = { id: "A" }; b.S.state.dashboards.B = { id: "B" };
+      a.q.mark(); b.q.mark(); await a.q.flush(); await b.q.flush(); await b.q.flush();
+      ok(!prompts.length && writes === 2 && !disk.ui.addr && disk.ui.density === "compact" &&
+        disk.private.watchlists.map(function (l) { return l.symbols[0]; }).join() === "ONE,TWO" &&
+        disk.dashboards.D.tabs.map(function (t) { return t.name; }).join() === "First,Second" &&
+        disk.dashboards.A && disk.dashboards.B && disk.groups.D.Symbol === "B" && disk.groups.D.Country === "CA",
+        "two stale windows retain independent settings, groups, tabs, lists and dashboards");
+      a = client(); b = client();
+      a.S.state.private.watchlists[1].symbols.push("A"); b.S.state.private.watchlists[1].symbols.push("B");
+      a.q.mark(); b.q.mark(); await a.q.flush(); await b.q.flush(); await b.q.flush();
+      ok(!prompts.length && writes === 4 && disk.private.watchlists[1].symbols.join() === "TWO,A,B", "both symbols stay, without a question");
+      a = client(); b = client();
+      a.S.state.private.watchlists[1].name = "Beta A"; b.S.state.private.watchlists[1].name = "Beta B";
+      a.q.mark(); b.q.mark(); await a.q.flush(); await b.q.flush(); writes -= 2;
+      ok(prompts.length === 1 && prompts[0].includes("“Beta B” here, “Beta A” in the other window") && disk.private.watchlists[1].name === "Beta B",
+        "one list renamed twice asks once, with both names");
+      b.S.fail = true; b.q.mark(); await b.q.flush();
+      ok(b.q.pending() && writes === 4 && /retrying/.test(b.status.textContent), "throw cannot latch saving");
+      b.S.fail = false; lose = true; await b.q.flush(); await b.q.flush();
+      ok(!b.q.pending() && writes === 5, "lost receipt does not apply twice");
+      var change = clone(disk); change.ui.badImport = true;
+      reject = true;
+      ok(!await b.q.commit(change, tag(), "import"), "failed import never acknowledged");
+      reject = false; b.S.state.ui.preference = true; b.q.mark(); await b.q.flush();
+      ok(!disk.ui.badImport && disk.ui.preference && !client().S.state.ui.badImport && !client().S.state.ui.badImport,
+        "preference and two reopens exclude rejected import");
+      b.q.mark(); var early = b.q.flush(); await Promise.resolve();
+      b.S.state.ui.more = true; b.q.mark(); await early;
+      ok(b.q.pending() && b.status.textContent === "Saving", "old acknowledgement cannot claim latest edit");
+      await b.q.flush();
+      ok(disk.ui.more && b.status.textContent === "Saved", "latest receipt releases pending state");
+    } finally {
+      clients.forEach(function (q) { q.close(); });
+      T.request = oldReq; T.choose = choose;
+    }
+  })();
+
+  var slot = T.screenId("desk-a", "screen-a");
+  ok(slot === T.screenId("desk-a", "screen-a") && slot !== T.screenId("desk-b", "screen-a") &&
+    slot !== T.screenId("desk-a", "screen-b"), "screen slots are independent across desks and stable per card");
   ok(T.discoveryFrame("yfinance_rrg_obb") && T.discoveryFrame("tmx_equity_screener_builder_obb") &&
     !T.discoveryFrame("unknown_obb"), "only discovery frames offer shortlist actions");
   ok(T.payoffExpiry("2027-01-15") && !T.payoffExpiry("2027-02-29") && !T.payoffExpiry("monthly"), "payoff uses real expiry dates");
@@ -238,6 +321,13 @@ window.__fcPromise = (async function (T) {
   ok(mp.units.join() === "%" && mp.series.every(function (s) { return s.yaxis === "y"; }) && mp.series[1].name === "Change %", "one axis for one unit; '%' already in the name");
   var mp2 = T.chartPlan(mt.cols, mt.baseRows, { x: "d", ys: ["ret", "px", "sp"], split: "", type: "line" });
   ok(mp2.units.join() === "%," && mp2.series.length === 2 && mp2.series[1].yaxis === "y2" && /Spread/.test(mp2.msg), "a second unit takes the right axis, a third is left out with a note");
+  ["overrides", "legacy"].forEach(function (mode) {
+    var old = { mode: mode, hiddenTabs: ["news-calendar", "old"], tabs: [] };
+    var template = { id: "d:markets", renamed: { "news-calendar": "overview", old: "new" },
+      tabs: ["overview", "new"].map(function (id) { return { id: id, items: [] }; }) };
+    var visible = T.mergeDashboard(template, old).tabs;
+    ok(visible.length === 1 && visible[0].id === "overview", "merge never hides target but rename follows source " + mode);
+  });
   var tplM = { id: "d:y", tabs: [{ id: "big", name: "Big", items: [{ uid: "big-0", widgetId: "w1", params: {}, x: 0, y: 0, w: 20, h: 4 }, { uid: "big-1", widgetId: "w2", params: {}, x: 0, y: 4, w: 20, h: 4 }] }], groups: [], renamed: { small: "big" } };
   var savedM = { id: "d:y", tabs: [{ id: "big", name: "Big", edited: true, items: [{ uid: "big-0", widgetId: "w1", params: {}, x: 0, y: 0, w: 20, h: 6 }] }], groups: [] };
   var dm = T.mergeDashboard(tplM, savedM);
@@ -1141,6 +1231,22 @@ window.__fcPromise = (async function (T) {
       { uid: "g1", x: 0, y: 10, w: 20, h: 4 },
       { uid: "g2", x: 35, y: 2, w: 20, h: 5 }
     ];
+    var canvas = document.createElement("div"), node = document.createElement("div"), grip = document.createElement("div");
+    var title = document.createElement("div"), changed = 0, rect = { x: 0, y: 0, w: 10, h: 12 };
+    canvas.style.width = "1600px"; document.body.appendChild(canvas);
+    node.append(title, grip);
+    var testGrid = T.grid(canvas, canvas, { onChange: function () { changed++; } });
+    testGrid.add(rect, node, title, grip); testGrid.layout(false);
+    function gesture(start, end) {
+      start.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 5, clientX: 10, clientY: 10 }));
+      document.dispatchEvent(new PointerEvent("pointermove", { pointerId: 5, clientX: 160, clientY: 110 }));
+      document.dispatchEvent(new PointerEvent(end, { pointerId: 5 }));
+    }
+    gesture(title, "pointercancel"); gesture(grip, "pointercancel");
+    ok(!changed && rect.x === 0 && rect.h === 12 && rect.w === 10, "cancel drag and resize without committing");
+    gesture(title, "pointerup"); gesture(grip, "pointerup");
+    ok(changed === 2 && rect.x > 0 && rect.h > 12, "release commits drag and resize once each");
+    testGrid.clear(); canvas.remove();
     T.grid.compact(gItems, gItems[1]);
     ok(gItems[1].y === 0 && gItems[0].y === 4 && gItems[2].x === 20 && gItems[2].y === 0, "grid.compact packs gaps, lets first win ties, clamps x to 40 cols");
 
@@ -2695,9 +2801,36 @@ window.__fcPromise = (async function (T) {
           if (hid.sort().join() !== Object.keys(want).sort().join()) bad.push(did + " hidden");
           if (Object.keys(want).some(function (t) { return titles[t] !== "title of " + want[t]; })) bad.push(did + " own titles");
         });
-        ok(total > 500 && moved > 20 && !bad.length && now.uidrev === real.rev,
+        ok(total > 500 && (from.unchanged ? moved === 0 : moved > 20) && !bad.length && now.uidrev === real.rev,
           "uid moves: every pick, hidden mark and own title of a state from " + from.rev + " is on the right card (" + total + " cards, " + moved + " moved or gone; " + bad.slice(0, 6).join(", ") + ")");
       });
+      var g = real.golden, desk = "d:eq-company";
+      ["state_1.8.2", "state_1.9.0"].forEach(function (name, index) {
+        T.S.state = JSON.parse(JSON.stringify(g[name]));
+        T.applyUidMoves({});
+        var st = T.S.state, uid = index ? "segments-0" : "price-peers-3";
+        ok(st.cardview[desk][uid].compact && st.colsel[desk][uid][0] === "Revenue" &&
+          st.srcsel[desk][uid] === "source" && st.private.wlsel[desk + ":" + uid] === "list-a" &&
+          st.dashboards[desk].overrides[uid.replace(/-\d+$/, "")].hidden[0] === uid &&
+          !T.applyUidMoves({}).applied.length, "golden picks follow the card exactly once " + name);
+      });
+      var unversioned = T.validateLayoutImport(JSON.stringify(g["export_1.9.0_no_uidrev"]));
+      var previous = T.S.state, prepared = T.migrateCandidate(unversioned.data);
+      ok(prepared.uidrev === real.rev && prepared.cardview[desk]["segments-0"].compact && previous === T.S.state &&
+        !unversioned.data.uidrev, "segments exports migrate independently from the shipped 1.9.2 generation");
+      var unknown = { dashboards: { "d:test": { id: "d:test", mode: "overrides", overrides: {
+        old: { cards: { "old-0": { sig: "exact|", title: "Kept" } } } } } }, srcsel: { "d:test": { "old-0": "old" } } };
+      var targets = [{ uid: "next-1", widgetId: "exact" }];
+      T.S.generated = [{ id: "d:test", tabs: [{ id: "next", items: targets }] }];
+      ok(T.migrateCandidate(unknown).srcsel["d:test"]["next-1"] === "old", "unversioned exact unique signature");
+      targets.push({ uid: "next-2", widgetId: "exact" });
+      var rejected = false;
+      try { T.migrateCandidate(unknown); } catch (_) { rejected = true; }
+      ok(rejected && T.S.state === previous, "ambiguous unversioned pick cannot attach to a different card");
+      T.S.generated = real.dashboards;
+      T.S.state = JSON.parse(JSON.stringify(g["state_2.0_ai_blocks"]));
+      T.applyUidMoves({});
+      ok(T.portableLayouts().dashboards["user:brief"].aiBlocks[0].text === "Synthetic brief", "golden captured brief survives");
       if (real.states.length) window.__fcNotes = (window.__fcNotes || []).concat(["migration ran " + real.states.map(function (s) { return s.rev; }).join(",")]);
     } finally { T.S.state = keepSt; T.S.generated = keepGen; T.S.layoutRev = keepRev; }
   })();
@@ -2923,6 +3056,8 @@ window.__fcPromise = (async function (T) {
     }
   })();
 
+  await T.writer.flush();
+  ok(!T.writer.pending(), "earlier layout edits settled before chat opens");
   // ---- Libre Chat drawer: off until enabled, lands on the chat list, open/closed chats, rooms and invite codes, never
   // edits the layout, renders untrusted text inertly, failure states read clean.
   // T.request is stubbed for the whole block (no relay or chat call leaves the page) and restored in finally.
@@ -4467,6 +4602,7 @@ window.__fcPromise = (async function (T) {
       if (jump) T.jumpTo = jump;
       T.closePop(); if (JSON.parse(picks)) T.S.state.private.wlsel = JSON.parse(picks); else delete T.S.state.private.wlsel;
       stage.remove(); T.S.cards = saved.cards; T.lists.all = saved.all; window.fetch = saved.fetch;
+      await T.writer.flush();
       T.menu = saved.menu; T.copyText = saved.copy; T.download = saved.download;
     }
   })();
@@ -4506,6 +4642,11 @@ window.__fcPromise = (async function (T) {
       T.sec.remember = function (s) { recent.push(s); };
       T.toast = function (s) { message = s; };
       T.saveState = function () { saves++; };
+      var priorPreview = snapshot();
+      T.previewInitial("?goto=NVDA%20FG");
+      ok(S.cur.id === company && S.cur.groups[0].value === "NVDA" && snapshot() === priorPreview &&
+        JSON.parse(T.serializeState()).groups[company].Symbol === "AAPL", "link preview is absent from later serialization and Recents");
+      S.cur = null;
       route("?goto=NVDA%20FG", company, "financials", fg, "NVDA");
       ok(S.state.groups[company].Report === null, "FG resets dependent groups when changing ticker");
       route("?goto=SAP.DE%20FG", company, "financials", fg, "SAP.DE");
@@ -4761,6 +4902,47 @@ window.__fcPromise = (async function (T) {
     ok(T.calendarToICS([{ symbol: "A", value: 1 }]) === "", "ics: nothing to export gives empty text");
   })();
 
+  await (async function () {
+    var S = T.S, saved = S.state, save = T.saveState, liveWriter = T.writer, allow;
+    var first = { id: "a", name: "Twin", symbols: ["A", "B"] };
+    var p = { v: 1, watchlists: [first, { id: "b", name: "Twin", symbols: ["B"] }] };
+    function button(text) { return Array.from(document.querySelectorAll(".le button")).find(function (b) { return b.textContent === text; }); }
+    function enter(input) { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); }
+    try {
+      S.state = { private: p }; T.saveState = function () {};
+      T.writer = { pending: function () { return false; }, settled: function () { return new Promise(function (r) { allow = r; }); } };
+      T.lists.editWatchlist("b");
+      var add = document.querySelector(".le-add");
+      add.value = "X,Y"; button("New list").click(); enter(add);
+      ok(add.disabled && p.watchlists[1].symbols.join() === "B", "naming blocks previous list membership changes");
+      button("Cancel").click();
+      ok(add.value === "X,Y" && !add.disabled, "cancel keeps earlier draft on original ID");
+      button("New list").click();
+      var name = document.querySelector(".le-new"); name.value = "Pending"; enter(name); enter(add);
+      ok(add.disabled && !p.watchlists[2].symbols.length, "create waits for matching receipt");
+      allow(true); await Promise.resolve();
+      ok(!add.disabled && !add.value && document.activeElement === add, "fresh membership input after create");
+      add.value = "Z,Y"; enter(add);
+      ok(p.watchlists[2].symbols.join() === "Z,Y" && first.symbols.join() === "A,B", "new symbols go only to the new list");
+      var remove = document.querySelector('.le button[title="Remove Y"]');
+      S.state = { private: { v: 1, watchlists: [first] } };
+      remove.click();
+      ok(first.symbols.join() === "A,B", "old editor cannot mutate a fallback list");
+    } finally {
+      T.writer = liveWriter; T.saveState = save;
+      var bg = document.querySelector(".modal-bg"); if (bg) bg.dispatchEvent(new MouseEvent("mousedown"));
+      S.state = saved;
+    }
+  })();
+  (function () {
+    var doc = { dashboards: { "user:a": {}, "user:b": {} }, groups: { "user:a": { Symbol: "ME" }, "user:b": {} },
+      order: ["user:a", "user:b"], private: { wlsel: { "user:a:u": "z", "user:b:u": "z" } },
+      cardview: { "user:a": { u: {} }, "d:x": {} }, last: { id: "user:a" } };
+    T.pruneDesk(doc, "user:a");
+    ok(!JSON.stringify(doc).includes("user:a") && doc.groups["user:b"] && doc.cardview["d:x"] &&
+      doc.private.wlsel["user:b:u"] === "z", "delete only exact desk associations");
+  })();
+
   // ---- layout import: validated before it touches the saved state
   (function () {
     var good = { _rev: 7, v: 4, last: "d:x", dashboards: { "user:a": { id: "user:a", source: "user", name: "Mine", tabs: [] }, "d:markets": { id: "d:markets", mode: "overrides", tabs: [] } },
@@ -4779,6 +4961,13 @@ window.__fcPromise = (async function (T) {
     ok(!T.validateLayoutImport('{"watchlists":[{"id":"w","name":"W","symbols":[1]}]}').ok, "import: watchlist symbols must be text");
     ok(!T.validateLayoutImport("{" + new Array(5 * 1024 * 1024).join(" ") + "}").ok, "import: more than 5 MB is refused");
     var st = { _rev: 42, dashboards: { "user:z": { id: "user:z" } }, watchlists: [{ id: "w1", name: "Old", symbols: [] }, { id: "w2", name: "Keep", symbols: [] }], ui: { collapsed: {} } };
+    var imported = { private: { v: 1, watchlist: "w1", watchlists: r.data.private.watchlists, wlsel: { card: "w1" } } };
+    var both = T.importPlan(st, imported, true).state.private;
+    ok(both.watchlists.length === 3 && both.watchlist !== "w1" && both.watchlist === both.wlsel.card &&
+      both.watchlists[0].name === "Old" && st.watchlists.length === 2, "keep both remaps only incoming list references");
+    ok(!T.validateLayoutImport('{"groups":{"a":{"holdings":[1]}}}').ok &&
+      !T.validateLayoutImport('{"groups":{"a":{"apiKey":"SECRET"}}}').ok &&
+      !("addr" in T.validateLayoutImport('{"ui":{"addr":true}}').data.ui), "import cannot change history or carry holdings or keys");
     T.mergeLayoutImport(st, r.data);
     ok(st._rev === 42 && st.dashboards["user:z"] && st.dashboards["user:a"] && !st.watchlists && st.private.watchlists.length === 2 && st.private.watchlists[0].name === "Tech" && st.ui.collapsed.a === true,
       "import: merge keeps _rev and other entries, replaces same-id watchlists");
@@ -6510,6 +6699,9 @@ window.__fcPromise = (async function (T) {
       var answer = { ok: true, status: 200, json: function () { return Promise.resolve({ results: rows }); }, text: function () { return Promise.resolve(JSON.stringify({ results: rows })); } };
       return hold ? hold.then(function () { return answer; }) : Promise.resolve(answer);
     };
+    // This dashboard exists only here. A save would rightly drop what refers to it and draw the page again.
+    var keepSave = T.saveState;
+    await T.writer.flush(); T.saveState = function () {};
     var open = function (g, ids) { T.S.cur = { id: "user:box", name: "Box", source: "user", groups: [g], tabs: [{ id: "t", name: "T", items: ids.map(function (w, i) { return { uid: "b" + i, widgetId: w, backend: "v5", params: {}, groups: [g.name] }; }) }] }; T.S.tabId = "t"; T.paintGroups(); };
     var box = function () { return document.querySelector('#groups input[data-group-param="symbol"]'); };
     var type = async function (v, ms) { box().focus(); box().value = v; box().dispatchEvent(new Event("input", { bubbles: true })); await tick(ms || 180); };
@@ -6551,7 +6743,7 @@ window.__fcPromise = (async function (T) {
         b.focus(); b.value = x[2]; b.dispatchEvent(new Event("input", { bubbles: true })); b.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); b.dispatchEvent(new Event("change"));
         ok(x[0].value === x[2] && !asked.length, x[0].name + " box: keeps what was typed, nothing searched (" + x[0].value + ")");
       });
-    } finally { T.closePop(); T.request = keepReq; T.S.cur = keepCur; T.S.tabId = keepTab; T.paintGroups(); delete (T.S.state.groups || {})["user:box"]; }
+    } finally { T.closePop(); T.request = keepReq; T.S.cur = keepCur; T.S.tabId = keepTab; T.paintGroups(); delete (T.S.state.groups || {})["user:box"]; T.saveState = keepSave; }
 
     // trades: the currency from the listing, time and price in view
     var trade = function (s, x) { return { date: "2026-12-29T16:00:00-05:00", symbol: s, price: 264.31, volume: 46, exchange: x || "TSX", buyer_name: "Citadel Securities Canada ULC", seller_name: "Morgan Stanley Canada Limited" }; };

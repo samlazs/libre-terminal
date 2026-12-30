@@ -69,7 +69,7 @@
       });
       dash.tabs.sort(function (a, b) { return Number(!!b.demo) - Number(!!a.demo); });
     });
-    return jsonResp(data, 200);
+    return jsonResp(data, 200, { "X-Dashboards": "built" });
   }
 
   function loadPack(packFile) {
@@ -156,11 +156,12 @@
     try {
       var obj = JSON.parse(bodyTxt);
       if (obj && typeof obj === "object") {
-        obj._rev = ++stateRev;
+        obj._rev = (obj._rev || 0) + 1;
+        window.sessionStorage.setItem("lt_demo_state_v1", JSON.stringify(obj));
+        stateRev = obj._rev;
         memState = obj;
-        if (window.sessionStorage) window.sessionStorage.setItem("lt_demo_state_v1", JSON.stringify(obj));
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) { return jsonResp({ ok: false }, 503); }
     return jsonResp({ ok: true, rev: stateRev }, 200);
   }
 
@@ -263,6 +264,7 @@
     if (path === "/" && isV5) return Promise.resolve(jsonResp({ ok: true }, 200));
     if (path === "/api/services") {
       return Promise.resolve(jsonResp({
+        dashboards: { shown: "built" },
         v5: { state: "running", reachable: true },
         v4: { state: "not started" },
         restart: { restarting: false, seq: 0 }

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -207,6 +208,9 @@ def prune_local(now: float | None = None, max_cache_mb: float = 250.0) -> int:
     for stale_dir in (CACHE_DIR, STATE_DIR, RUN_DIR):
         if stale_dir.exists():
             for f in stale_dir.rglob("*.tmp*"):
+                if stale_dir == STATE_DIR and (f.parent != STATE_DIR or f.is_symlink() or not re.fullmatch(
+                        r"(?:(?:state(?:\.\d{8}\.bak)?|chart-drawings)\.json\.\d+\.\d+|update-prefs\.json\.\d+)\.tmp", f.name)):
+                    continue
                 try:
                     if f.is_file() and now - f.stat().st_mtime > 86400:
                         f.unlink()

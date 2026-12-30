@@ -129,6 +129,7 @@
     }
     function pick(r) { close(); wantPick = false; opts.onPick(r); }
     function run() {
+      if (input.disabled || !input.isConnected) return;
       var q = input.value.trim(), my = ++seq;
       var direct = rowsFor(q);
       if (direct) {
@@ -138,7 +139,7 @@
       }
       if (typedId(q) && document.activeElement === input) { shownFor = q; hl = 0; draw(withTyped(q, [])); }
       (opts.search || T.sec.search)(q).then(function (rows) {
-        if (my !== seq) return;
+        if (my !== seq || input.disabled || !input.isConnected) return;
         rows = withTyped(q, rows);
         shownFor = q; hl = 0;
         if (wantPick) { wantPick = false; if (rows[0]) pick(rows[0]); else { close(); if (opts.onRaw) opts.onRaw(q); } return; }
@@ -162,7 +163,7 @@
         else { wantPick = true; run(); }
       }
     });
-    return { close: close };
+    return { close: function () { seq++; wantPick = false; close(); } };
   };
 
   // ---------- watchlists and peer lists ----------
@@ -179,13 +180,13 @@
   // Which list a card shows is remembered per card without turning the tab into a private copy (like library picks).
   function selKey(item) { return (T.S.cur ? T.S.cur.id : "") + ":" + item.uid; }
   T.research = {
-    shortlist: function (symbol) {
-      own();
-      var list = T.research.active();
-      if (list.symbols.indexOf(symbol) < 0) {
-        list.symbols.push(symbol); save(); T.lists.changed();
-      }
-      T.toast(symbol + " · " + list.name);
+    shortlist: function (symbol, target) {
+      var id = target || st().watchlist || T.research.active().id;
+      if (!T.lists.all().some(function (l) { return l.id === id; })) return T.toast(T.stateWords.stale);
+      var list = own().find(function (l) { return l.id === id; });
+      if (list.symbols.indexOf(symbol) >= 0) return T.toast(symbol + " · " + list.name);
+      list.symbols.push(symbol); save(); T.lists.changed();
+      T.whenSaved(symbol + " · " + list.name);
     },
     active: function () { return T.lists.get(st().watchlist); },
     activate: function (id) {
@@ -222,6 +223,7 @@
     var input = el("input", { type: "text", placeholder: "Add: type a ticker or a company name, Enter (several: AAPL, MSFT, 7203.T)", spellcheck: "false", autocomplete: "off", class: "le-add", "aria-label": "Add symbols" });
     var rows = el("div", { class: "le-rows" });
     function add(list) {
+      if (input.disabled || !input.isConnected) return;
       var cur = get().slice(), n = 0;
       list.forEach(function (s) { if (s && cur.indexOf(s) < 0) { cur.push(s); n++; } });
       if (n) set(cur);
@@ -229,7 +231,7 @@
       paint();
       input.focus();
     }
-    T.sec.suggest(input, {
+    var suggestions = T.sec.suggest(input, {
       width: 520,
       onPick: function (r) { T.sec.learn(r.symbol, r.name); add([r.symbol]); },
       onRaw: function (q) { add(parseSymbols(q)); }
@@ -266,7 +268,11 @@
       });
     }
     paint();
-    return { input: input, rows: rows, paint: paint };
+    function again() { if (rows.isConnected) paint(); else document.removeEventListener("saved-work", again); }
+    document.addEventListener("saved-work", again);          // another window changed the list while this one is open
+    return { input: input, rows: rows, paint: paint, pause: function (on) {
+      suggestions.close(); input.disabled = rows.inert = on;
+    } };
   }
   function dialog(title, parts, foot, onClose) {
     var box = el("div", { class: "modal le", style: { width: "min(560px, 94vw)" } }, [el("div", { class: "modal-head" }, [title].concat(parts.head)), parts.body, el("div", { class: "le-foot" }, foot)]);
@@ -309,7 +315,7 @@
   T.research.review = async function (item) {
     function current() { return item ? T.lists.current(item) : T.research.active(); }
     var list = current(), id = list.id, symbols = list.symbols.slice(), state = st();
-    var previous = (state.checkpoints || {})[id], started = new Date().toISOString();
+    var checked = new Set(), previous = (state.checkpoints || {})[id], started = new Date().toISOString();
     var controller = new AbortController(), next = 0, done = 0, issues = [], skipped = [], rows = [];
     var sinceDay = previous && typeof previous.reviewed_at_utc === "string" ? previous.reviewed_at_utc.slice(0, 10) : null;
     var status = el("span", { class: "muted small", role: "status" }, "Reading SEC filings…");
@@ -321,7 +327,7 @@
         mark.disabled = true; status.textContent = "List or saved state changed. Reopen the review."; return;
       }
       state.checkpoints = state.checkpoints || {};
-      state.checkpoints[id] = { reviewed_at_utc: started, reviewed_symbols: symbols };
+      state.checkpoints[id] = { reviewed_at_utc: started, reviewed_symbols: symbols.filter(function (s) { return checked.has(s); }) };
       save(); modal.close();
     } }, "Mark reviewed");
     var modal = dialog(el("b", null, "SEC 8-K review · " + list.name), {
@@ -352,6 +358,7 @@
           if (data.complete !== true || data.truncated || data.capped || data.error || data.total !== data.results.length) {
             issues.push(symbol + " · incomplete or capped");
           }
+          checked.add(symbol);
           data.results.forEach(function (row) {
             if (!row || !row.filing_date || !row.event) throw Error();
             var label = T.research.filingStatus(row, symbol, previous);
@@ -382,20 +389,31 @@
     mark.disabled = !symbols.length || skipped.length === symbols.length || !!issues.length || !unchanged();
     status.textContent = (!symbols.length || skipped.length === symbols.length) ? "Add U.S. SEC tickers to this list first." : issues.length ?
       "Incomplete SEC coverage. Review unchanged." : mark.disabled ? "List or saved state changed. Review unchanged." :
-      rows.length ? rows.length + " filings to review" : "No filings since review.";
+      "Checked " + checked.size + " of " + symbols.length + " · " + rows.length + " filings";
   };
 
   /** Watchlist editor: pick, create, rename, delete lists; add and remove symbols. onDone(listId) when closed. */
   T.lists.editWatchlist = function (listId, onDone) {
-    var cur = T.lists.get(listId).id, m, dirty = false;
+    var cur = listId || T.research.active().id, m, dirty = false, owner = st(), drafts = new Map();
+    function valid() {
+      if (owner === st() && T.lists.all().some(function (l) { return l.id === cur; })) return true;
+      T.toast(T.stateWords.stale); return false;
+    }
+    if (!valid()) return;
     var pickBox = el("div", { class: "le-bar" });
-    function list() { return T.lists.get(cur); }
+    function list() { return T.lists.all().find(function (l) { return l.id === cur; }) || { symbols: [] }; }
     function commit() { save(); dirty = true; }
-    var ed = listEditor(function () { return list().symbols; }, function (syms) { own(); var l = own().filter(function (x) { return x.id === cur; })[0] || own()[0]; l.symbols = syms; commit(); paintBar(); });
+    var ed = listEditor(function () { return list().symbols; }, function (syms) {
+      if (!ed.input.disabled && valid()) { own(); list().symbols = syms; commit(); paintBar(); }
+    });
+    function select(id) {
+      drafts.set(cur, ed.input.value); cur = id; ed.pause(false); ed.input.value = drafts.get(id) || "";
+      paintBar(); ed.paint(); ed.input.focus();
+    }
     function paintBar() { T.keepFocus(pickBox, drawBar); }
     function drawBar() {
       pickBox.textContent = "";
-      var dd = T.dropdown({ value: cur, options: T.lists.options(), width: 300, onChange: function (v) { if (v) { cur = v; paintBar(); ed.paint(); } } });
+      var dd = T.dropdown({ value: cur, options: T.lists.options(), width: 300, onChange: function (v) { if (v && valid()) select(v); } });
       dd.classList.add("le-dd");
       pickBox.appendChild(el("label", { class: "muted small" }, "List"));
       pickBox.appendChild(dd);
@@ -405,63 +423,88 @@
       } }, "Make active"));
       // a new list is named in place, in this window (no second dialog on top of it)
       pickBox.appendChild(el("button", { class: "btn", type: "button", onclick: function () {
-        pickBox.textContent = "";
+        if (!valid()) return;
+        ed.pause(true); pickBox.textContent = "";
         var nameIn = el("input", { type: "text", class: "le-new", "data-own-esc": "1", value: "Watchlist " + (T.lists.all().length + 1), "aria-label": "Name of the new watchlist" });
-        function create() {
+        function cancel() { if (!nameIn.disabled) { ed.pause(false); paintBar(); ed.input.focus(); } }
+        async function create() {
+          if (nameIn.disabled || !valid()) return;
           var n = nameIn.value.trim();
           if (!n) return nameIn.focus();
-          var id = "l" + Date.now().toString(36);
+          nameIn.disabled = true; // lt-allow: prevent duplicate Enter until the save receipt replaces or closes this form
+          var id = "l" + T.newStateId();
           own().push({ id: id, name: n, symbols: [] });
-          cur = id; commit(); paintBar(); ed.paint(); ed.input.focus();
+          commit();
+          var saved = await T.writer.settled();
+          if (saved && valid() && m.el.isConnected) select(id);
+          else if (m.el.isConnected) { m.close(); T.toast(T.stateWords.finish); }
         }
         nameIn.addEventListener("keydown", function (e) {
           if (e.key === "Enter") { e.preventDefault(); create(); }
-          else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); paintBar(); }      // cancels the name, not the window
+          else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); }      // cancels the name, not the window
         });
         pickBox.appendChild(el("label", { class: "muted small" }, "New list"));
         pickBox.appendChild(nameIn);
         pickBox.appendChild(el("button", { class: "btn primary", type: "button", onclick: create }, "Create"));
-        pickBox.appendChild(el("button", { class: "btn", type: "button", onclick: function () { paintBar(); } }, "Cancel"));
+        pickBox.appendChild(el("button", { class: "btn", type: "button", onclick: cancel }, "Cancel"));
         nameIn.focus(); nameIn.select();
       } }, "New list"));
       pickBox.appendChild(el("button", { class: "btn", type: "button", onclick: function () {
         ask("Rename watchlist", list().name, "Rename").then(function (n) {
-          if (!n) return;
-          own(); own().filter(function (x) { return x.id === cur; })[0].name = n; commit(); paintBar();
+          if (!n || !valid()) return;
+          own(); list().name = n; commit(); paintBar();
         });
       } }, "Rename"));
       if (T.lists.all().length > 1) pickBox.appendChild(el("button", { class: "btn danger", type: "button", onclick: function () {
         confirmBox('Delete the watchlist "' + list().name + '" and its ' + list().symbols.length + " symbols?").then(function (ok) {
-          if (!ok) return;
-          own(); st().watchlists = own().filter(function (x) { return x.id !== cur; });
-          if (st().checkpoints) delete st().checkpoints[cur];
-          if (st().watchlist === cur) st().watchlist = st().watchlists[0].id;
-          Object.keys(st().wlsel || {}).forEach(function (k) { if (st().wlsel[k] === cur) st().wlsel[k] = ""; });
-          cur = T.research.active().id; commit(); paintBar(); ed.paint();
+          if (ok && valid()) { going = cur; T.deleteOwned(cur, true).then(function (done) {
+            going = null;
+            if (!done) return;
+            dirty = true;
+            if (m.el.isConnected) { cur = T.research.active().id; ed.pause(false); ed.input.value = drafts.get(cur) || ""; paintBar(); ed.paint(); }
+          }); }
         });
       } }, "Delete"));
     }
+    var going = null;                                        // the list being deleted in this window
+    /** Another window renamed, added or deleted a list. A name being typed for a new list stays as it is. */
+    function again() {
+      if (T.lists.all().some(function (l) { return l.id === cur; })) { if (!ed.input.disabled) paintBar(); return; }
+      if (going !== cur) T.toast(T.stateWords.away);                       // not for the list deleted right here
+      cur = T.research.active().id; if (!ed.input.disabled) { paintBar(); ed.paint(); }
+    }
+    document.addEventListener("saved-work", again);
     paintBar();
     m = dialog(el("b", null, "Watchlists"), { head: [pickBox, ed.input], body: ed.rows },
-      [el("span", { class: "muted small" }, "Saved automatically. Click a name on the board to chart it, a ticker to open it."), el("button", { class: "btn primary", type: "button", onclick: function () { m.close(); } }, "Done")],
-      function () { if (dirty) T.lists.changed(); if (onDone) onDone(cur); });
+      [el("span", { class: "muted small" }, "Click a name to chart it, a ticker to open it."), el("button", { class: "btn primary", type: "button", onclick: async function () {
+        if (!ed.input.disabled && await T.writer.settled()) m.close();
+      } }, "Done")],
+      function () { document.removeEventListener("saved-work", again); ed.pause(true); if (dirty) T.lists.changed(); if (onDone && owner === st() && valid()) onDone(cur); });
     ed.input.focus();
   };
 
   /** Peer-list editor for one company. auto: the peers found automatically (shown until the user changes them). */
   T.lists.editPeers = function (sym, auto, onDone) {
     sym = String(sym || "").toUpperCase();
-    var m, dirty = false, mine = function () { return (st().peers || {})[sym]; };
+    var owner = st(), m, dirty = false, mine = function () { return (st().peers || {})[sym]; };
     var note = el("div", { class: "muted small" });
-    function paintNote() { note.textContent = mine() ? "Your own peer list for " + sym + "." : "Found automatically: same industry, similar size, stocks investors also watch. Any change makes it your list for " + sym + "."; }
+    function paintNote() { note.textContent = mine() && !mine().length ? "Empty list. Automatic peers are used." : mine() ? "Your own peer list for " + sym + "." : "Found automatically: same industry, similar size, stocks investors also watch. Any change makes it your list for " + sym + "."; }
     var ed = listEditor(function () { return mine() || auto || []; }, function (syms) {
+      if (st() !== owner) return T.toast(T.stateWords.stale);
+      syms = syms.filter(function (s) { return s !== sym; });
+      if (!syms.length) {
+        T.confirm("Use automatic peers?", "Use automatic").then(function (yes) {
+          if (yes && st() === owner && st().peers) { delete st().peers[sym]; save(); dirty = true; paintNote(); ed.paint(); }
+        });
+        return;
+      }
       st().peers = st().peers || {};
-      st().peers[sym] = syms.filter(function (s) { return s !== sym; });
+      st().peers[sym] = syms;
       save(); dirty = true; paintNote();
     }, "No peers. Add some above.");
     paintNote();
     m = dialog(el("b", null, "Peers of " + sym), { head: [note, ed.input], body: ed.rows },
-      [el("button", { class: "btn", type: "button", onclick: function () { if (st().peers) delete st().peers[sym]; save(); dirty = true; paintNote(); ed.paint(); } }, "Reset to automatic"),
+      [el("button", { class: "btn", type: "button", onclick: function () { if (st() !== owner) return T.toast(T.stateWords.stale); if (st().peers) delete st().peers[sym]; save(); dirty = true; paintNote(); ed.paint(); } }, "Reset to automatic"),
        el("button", { class: "btn primary", type: "button", onclick: function () { m.close(); } }, "Done")],
       function () { if (dirty) T.lists.changed(); if (onDone) onDone(); });
     ed.input.focus();

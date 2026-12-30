@@ -1,0 +1,35 @@
+{
+  "format": "libre-terminal-layouts-v1",
+  "dashboards": {
+    "d:eq-company": {
+      "id": "d:eq-company",
+      "mode": "overrides",
+      "overrides": {
+        "segments": {
+          "hidden": [
+            "segments-0"
+          ]
+        }
+      }
+    }
+  },
+  "srcsel": {
+    "d:eq-company": {
+      "segments-0": "source"
+    }
+  },
+  "colsel": {
+    "d:eq-company": {
+      "segments-0": [
+        "Revenue"
+      ]
+    }
+  },
+  "cardview": {
+    "d:eq-company": {
+      "segments-0": {
+        "compact": true
+      }
+    }
+  }
+}
