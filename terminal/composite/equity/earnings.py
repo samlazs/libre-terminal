@@ -157,7 +157,7 @@ def _last_price(sym):
     return C.cached(("last_price", sym), 60, run)
 
 
-def _consensus_store(sym, date=None, entry=None, *, currency=None, basis=None, period=None):
+def _consensus_store(sym, date=None, entry=None, *, currency=None, basis=None, period=None, revenue_currency=None):
     """Keep only dated, comparable estimates. Split checks run outside the shared file lock."""
     path = C.CACHE_DIR / "earnings_consensus.json"
 
@@ -185,7 +185,7 @@ def _consensus_store(sym, date=None, entry=None, *, currency=None, basis=None, p
                 C._write_json(path, data)
     if date and not entry and (saved := mine.get(date)):
         reason = None
-        if not currency or saved["currency"] != currency or saved["rev_currency"] != currency:
+        if not currency or saved["currency"] != currency or saved["rev_currency"] != (revenue_currency or currency):
             reason = "currency"
         elif not basis or saved["basis"] != basis:
             reason = "accounting basis"
@@ -612,7 +612,8 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
     history_row = next((r for r in raw["hist"] if str(r.get("date"))[:10] == d), {})
     basis = _basis_key(history_row.get("basis") or _yahoo_history_basis(raw["eps"]))
     period = _iso_date(history_row.get("end_date")) or info.get("period")
-    store = C._consensus_store(sym, d, currency=ccy, basis=basis, period=period)
+    rev_ccy = _named_ccy(raw["rev"])
+    store = C._consensus_store(sym, d, currency=ccy, basis=basis, period=period, revenue_currency=rev_ccy)
 
     def save_consensus(report_date, key, earnings, revenue):
         er, rr = eps.get(key) or {}, rev.get(key) or {}
@@ -667,7 +668,7 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
     end, r_act = next(((p, v) for p, v in quarters if v is not None and (p[:7] == info["period"] if info.get("period") else lo <= p <= d)), (None, None))
     if end:
         actual_ccy = next((r.get("currency") for r in raw["inc"] if str(r.get("period_ending"))[:10] == end), None)
-        if not actual_ccy and ccy:
+        if not actual_ccy and (rev_ccy or ccy):
             from .financials import yahoo_currencies
             from ..core.series import verified_unit
             # OpenBB drops currencyCode. Match the same dated Yahoo statement,
@@ -683,15 +684,15 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
         if store.get(d) and store[d]["end_date"] != end:
             C.note_blank("Revenue surprise left blank: estimate and statement fiscal quarters differ")
             r_c = C._cons(None)
-        if not actual_ccy or actual_ccy != ccy:
+        if not actual_ccy or actual_ccy != (rev_ccy or ccy):
             C.note_blank("Reported revenue left blank: statement currency or fiscal quarter is unverified or mismatched")
             r_act = None
-    if _named_ccy(raw["rev"]) != ccy:
-        C.note_blank("Revenue estimates left blank: currency differs from EPS")
+    if not rev_ccy:
+        C.note_blank("Revenue estimates left blank: currency unverified")
         r_c = next_q["rev"] = C._cons(None)
     rev_from = None if r_act is None else "statement"
     if not end and r_act is None and not pending and d == last_d and (today - dt.date.fromisoformat(d)).days <= 45:
-        r_act = C._summary_revenue(C._yahoo_quarter_chart(sym), e_act, quarters, ccy)   # the statement lags the release
+        r_act = C._summary_revenue(C._yahoo_quarter_chart(sym), e_act, quarters, rev_ccy or ccy)   # the statement lags the release
         rev_from = "summary" if r_act is not None else None
     release = C._earnings_release(sym, d)
     # reaction: live (extended hours) for three days after the report, from the right close; afterwards the 2-day move
@@ -742,7 +743,7 @@ def _earn_model(sym, today=None, report=None, need_implied=True):
                     implied["hist_n"] = len(moves)
     # the newest data point used: the last close or live price, and the newest report already made
     as_of = C.newest_date(([closes[-1][0]] if closes else []) + ([lp[0]] if lp else []) + [r["date"] for r in reported])
-    return {"symbol": sym, "currency": ccy, "track": track, "history": hist_rows, "raw": raw, "is_latest": is_latest, "note": note,
+    return {"symbol": sym, "currency": ccy, "rev_currency": rev_ccy or ccy, "track": track, "history": hist_rows, "raw": raw, "is_latest": is_latest, "note": note,
             "implied": implied, "as_of": as_of,
             "latest": {"date": d, "pending": pending, "timing": timing, "quarter": info.get("period"), "release": release, "reaction": reaction,
                        "eps": dict(e_c, actual=e_act, surprise=C._eps_surprise(e_act, e_c["est"], f"the {d} report")),
@@ -809,6 +810,7 @@ def earnings(symbol="AAPL", report=None, **_):
     rel += " · " + C.earnings_call_link(sym)
     big = lambda v: "–" if v is None else C._big(v)                    # noqa: E731
     e, r = lt["eps"], lt["rev"]
+    revenue_unit = " " + m["rev_currency"] if m.get("rev_currency") and m["rev_currency"] != m["currency"] else ""
     waiting = "see release" if lt["release"] else "pending"        # Yahoo posts the actual hours after the release
     e_rep = waiting if lt["pending"] and e["actual"] is None else C._eps_txt(e["actual"])
     r_rep = waiting if r["actual"] is None and (lt["pending"] or d >= today) else "not yet in Yahoo's data" if r["actual"] is None else big(r["actual"])
@@ -817,7 +819,7 @@ def earnings(symbol="AAPL", report=None, **_):
     md = ([f"*{m['note']}*", ""] if m["note"] else []) + [f"#### {sym}: {head}{quarter}{rel}", "",
           "| | Consensus | Range | Analysts | Reported | Surprise |", "|---|--:|--:|--:|--:|--:|",
           f"| EPS | {e_cons} | {C._range_txt(e, C._eps_txt)} | {e['n'] or '–'} | {e_rep} | {C._pct_txt(e['surprise'])} |",
-          f"| Revenue | {r_cons} | {C._range_txt(r, big)} | {r['n'] or '–'} | {r_rep} | {C._pct_txt(r['surprise'])} |", ""]
+          f"| Revenue{revenue_unit} | {r_cons} | {C._range_txt(r, big)} | {r['n'] or '–'} | {r_rep} | {C._pct_txt(r['surprise'])} |", ""]
     rc = lt["reaction"]
     if rc["move"] is not None and rc["price"] is not None:
         md.append(f"**Market reaction:** {rc['price']:,.2f} {rc['when']} vs {rc['base']:,.2f} close {rc['base_date']}: **{C._pct_txt(rc['move'])}**")
@@ -834,7 +836,7 @@ def earnings(symbol="AAPL", report=None, **_):
                     f"quarter, Q {C._fmt_month_year(nq_end)}")
         else:
             lead = f"**Next report: {nxt or 'date not announced'}** · consensus{per}"
-        md += ["", f"{lead}: revenue {big(nq['rev']['est'])} ({C._range_txt(nq['rev'], big)}, {nq['rev']['n'] or '–'} analysts) · "
+        md += ["", f"{lead}: revenue{revenue_unit} {big(nq['rev']['est'])} ({C._range_txt(nq['rev'], big)}, {nq['rev']['n'] or '–'} analysts) · "
                    f"EPS {C._eps_txt(nq['eps']['est'])} ({C._range_txt(nq['eps'], C._eps_txt)}, {nq['eps']['n'] or '–'})"]
     t = m["track"]
     if t["n"]:
@@ -854,7 +856,7 @@ def earnings(symbol="AAPL", report=None, **_):
         md += ["", "*Reported revenue: from Yahoo's earnings summary, as its quarterly statement does not have this quarter yet; "
                    "used because the summary shows this report's EPS and the previous quarter's revenue as in the statement.*"]
     basis = C._yahoo_history_basis((m.get("raw") or {}).get("eps"))
-    md += ["", f"*{m['currency'] or 'Local currency'}. Consensus and reported EPS from Yahoo Finance on the same "
+    md += ["", f"*{m['currency'] or 'Local currency'}{' per share, revenue in' + revenue_unit if revenue_unit else ''}. Consensus and reported EPS from Yahoo Finance on the same "
                f"({basis + ', Yahoo headline' if basis else 'Yahoo headline'}) basis; reported revenue from Yahoo's "
                "quarterly statement once posted (hours to a day after the release: until then, the release beside this card). Yahoo moves its consensus to the next quarter around a report, so the consensus of a report "
                "once it is due is the one this terminal saw before the move. Pick an earlier report above or click a date in EPS surprise "

@@ -350,4 +350,17 @@ with patch.object(C, "_ohlc", side_effect=chart_rows), patch.object(C, "_today",
     check("outside range" in str(comparison["layout"]) and "Need two prices" in str(comparison["layout"]), "sparse reasons")
     check(comparison["bounds"]["OLD"]["count"] == 0 and comparison["data"][-1]["mode"] == "markers", "no stale fallback")
 
+
+# Same fiscal quarter under two tags, only the second covers the full year (GOOGL FY19).
+with patch.object(C, "api", side_effect=[[fiscal[1]], fiscal[:3] + [dict(fiscal[3], value=57.006e9)]]):
+    q = filings._fetch_sec_fact_series(["NVDA"], ["A", "B"], False)["NVDA"]["quarter"]
+    check(q[-1] == ["2026-01-25", 68.127e9], "use a complete tag even when an earlier tag also covers Q1")
+
+dual = dict(raw, rev=[dict(period="0q", currency="GBP", mean=8847e6)],
+            inc=[dict(period_ending="2024-07-28", currency="GBP", total_revenue=8900e6)])
+with patch.object(C, "_est_raw", return_value=dual), patch.object(C, "_report_info", return_value={"period": "2024-07"}), \
+        patch.object(C, "_earnings_release", return_value=None), patch.object(C, "history", return_value={}):
+    model = _earn_model("GSK", today=day, need_implied=False)
+    check(model["latest"]["rev"]["actual"] == 8900e6 and model["rev_currency"] == "GBP", "revenue separate from USD EPS")
+
 done("number_rules")

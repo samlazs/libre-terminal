@@ -56,6 +56,7 @@ def _fetch_sec_fact_series(symbols, tags, instant, optional=False):
     # reported under several tags keeps the value of the tag listed first.
     merged = {}
     excluded = {}
+    quarter_tags = {}
     for tag in tags:
         try:
             rows = C.api(C.V5, "equity/compare/company_facts", provider="sec", symbol=",".join(symbols), fact=tag, instantaneous="true" if instant else None)
@@ -84,17 +85,22 @@ def _fetch_sec_fact_series(symbols, tags, instant, optional=False):
             d = merged.setdefault(r["symbol"], {"quarter": {}, "annual": {}, "instant": {}})[span]
             end = str(r["period_ending"])[:10]
             filed = r.get("reported_date") or ""
-            old = d.get(end)
-            # Keep tag priority and the earliest available filing of that quarter.
-            # A comparative may be the only copy SEC supplies, dated after the 10-K.
-            if not old or (span == "quarter" and old[2] == tag and filed and (not old[4] or filed < old[4])):
-                d[end] = (str(r.get("period_beginning") or "")[:10], float(val), tag, r.get("basis"), filed)
+            point = (str(r.get("period_beginning") or "")[:10], float(val), tag, r.get("basis"), filed)
+            # Q4 needs a complete single tag even when an earlier tag also covers one quarter.
+            if span == "quarter":
+                by_tag = quarter_tags.setdefault((r["symbol"], tag), {})
+                old = by_tag.get(end)
+                if old and (not filed or (old[4] and old[4] <= filed)):
+                    continue
+                by_tag[end] = point
+            if end not in d or d[end][2] == tag and span == "quarter":
+                d[end] = point
     out = {}
     for sym, spans in merged.items():
         # fiscal Q4 is only reported inside the annual figure: annual minus the three reported quarters
         for end, (begin, total, tag, basis, filed) in spans["annual"].items():
-            inside = sorted((qe, qb, v) for qe, (qb, v, qt, qb_type, qf) in spans["quarter"].items()
-                            if begin and qb >= begin and qe < end and qt == tag and qb_type == basis)
+            inside = sorted((qe, qb, v) for qe, (qb, v, _, qb_type, _) in quarter_tags.get((sym, tag), {}).items()
+                            if begin and qb >= begin and qe < end and qb_type == basis and spans["quarter"][qe][1] == v)
             if len(inside) == 3 and end not in spans["quarter"]:
                 date = dt.date.fromisoformat
                 starts = [date(q[1]) for q in inside] + [date(inside[-1][0]) + dt.timedelta(days=1)]
@@ -133,7 +139,7 @@ def _facts(symbols, fact):
         if not out:
             raise C.CompositeError(f"SEC filings have no '{label}' figures for: {', '.join(symbols)}")
         return out
-    return C.cached_disk(C.disk_name("facts10_usd_" + fact + "_", "_".join(sorted(symbols))), 12 * 3600, run)
+    return C.cached_disk(C.disk_name("facts11_usd_" + fact + "_", "_".join(sorted(symbols))), 12 * 3600, run)
 
 
 # HANDOFF P3-5: peer ratios. Derived figures combine two reported ones matched on the period end; a ratio is None when
