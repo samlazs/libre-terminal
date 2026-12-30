@@ -245,11 +245,12 @@ def test_page_never_answered():
 def test_many_in_one_second_and_short_answers():
     for name, kw in (("seven in each second", {"on_page": None, "burst": 7}),
                      ("answers cut short", {"on_page": lambda i, _: (3, 7, 2, 9)[i % 4]}),
-                     ("exactly one second per answer", {"on_page": None, "burst": 10, "n": 40})):
+                     ("exactly one second per answer: nobody can tell that it is all", {"on_page": None, "burst": 10, "n": 40, "state": "partial"})):
+        state = kw.pop("state", "complete")
         relay, svc, _, last = missed(**kw)
         want = everything(kw.get("n", 45))
         try:
-            check(wait_until(lambda: history(svc) == "complete"), f"{name}: complete")
+            check(wait_until(lambda: history(svc) == state), f"{name}: {state} (got {history(svc)})")
             check(texts(svc) == want, f"{name}: none lost (missing {len(want - texts(svc))})")
             check(wait_until(lambda: svc.store.get_cursor(relay.url, ROOM_SUB) == last), f"{name}: the place moves on")
         finally:

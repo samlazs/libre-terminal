@@ -259,13 +259,15 @@ def wrap_room_event(room: RoomKey, author_sk: bytes, inner: dict, *, created_at:
     return outer
 
 
-def unwrap_room_event(room: RoomKey, outer: dict, *, now: int | None = None, raw_bytes_len: int | None = None) -> dict:
-    """Open an outer kind 42 of this room. -> {"inner", "room_id", "outer_id", "outer_pubkey", "reply_to"}."""
+def unwrap_room_event(room: RoomKey, outer: dict, *, now: int | None = None, raw_bytes_len: int | None = None,
+                      genuine: bool = False) -> dict:
+    """Open an outer kind 42 of this room. -> {"inner", "room_id", "outer_id", "outer_pubkey", "reply_to"}. genuine: its
+    signature was checked already (door.py)."""
     # 1. the outer event: kind, size, id, signature, room root
     if not isinstance(outer, dict) or outer.get("kind") != constants.KIND_CHANNEL_MESSAGE:
         raise RoomInvalidError("not a room wrap")
     ok, _why = events.validate_event(outer, now=now, raw_bytes_len=raw_bytes_len, check_content_limit=False,
-                                     max_event_bytes=constants.ROOM_MAX_OUTER_BYTES)
+                                     max_event_bytes=constants.ROOM_MAX_OUTER_BYTES, verify_sig=not genuine)
     if not ok:
         raise RoomInvalidError("invalid room wrap")
     if _explicit_root(outer) != room.room_id:

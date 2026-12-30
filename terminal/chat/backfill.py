@@ -9,12 +9,17 @@ The cursor moves only once nothing older is left. Whatever happens before (the c
 a message cannot be stored), it stays, and the next connection starts from the same place. A chat read from a relay for the
 first time has no cursor: it starts with the newest messages.
 
-When a page is the last one: it is empty, it reaches back to the cursor, or it holds only the second it was asked up to
-although the relay has given longer answers (a merely short page proves nothing: some relays cut by size).
+Only what came through the door (door.py) says how far an answer reaches. The end is shown by an empty page, or by one that
+holds nothing but genuine messages from before the asked start. A short page is not the end: some relays cut by size. A page
+with other content only, and nothing that can be believed, counts as no answer.
 
-Limits: more messages within one second than the relay answers at once cannot be told apart by time, the rest of that
-second is not seen. After BACKFILL_MAX_EVENTS messages, or when a relay does not do what a page asks, the rest is given up,
-the cursor moves on and history_state() says "partial".
+Many messages in one second: a page is known to hold all of a second once it also shows something older. One that holds only
+the second it was asked up to may have been cut inside it, so that second is asked for again, with a higher limit, as long as
+that brings anything new. After that nothing can be proven: the pages go on with the second before, and history_state() says
+"partial". A second with a single message is asked for again only when older messages turn up behind it.
+
+After BACKFILL_MAX_EVENTS messages, or when a relay does not do what a page asks, the rest is given up. Then the cursor moves
+on too (asking again would not help), and the chat stays "partial" for that relay, also after a restart (store: gaps).
 """
 
 import secrets
@@ -26,30 +31,35 @@ from . import constants
 PAGE_PREFIX = "pg-"
 PAGE_WAIT_SEC = 30.0                    # a page without an end is given up when the next one is due
 BACKFILL_MAX_EVENTS = 20000             # far more than any chat keeps (constants.RETENTION_*)
+SECOND_LIMIT = 10 * constants.REQ_LIMIT  # asked for when one second did not fit into a page
 
 
 class BackfillMixin:
     """Needs of the service: store, _sub_lock, _sub_state, _pool, _write_lock, _hook(), _sub_live(), _notify().
 
     _sub_state: {(relay_url, sub_id): state}. State of a subscription: eose, closed, max_seen (newest message so far),
-    backfill (frames before the end of the answer), since (where it started; None the first time), filter, oldest,
-    biggest (longest answer), fetched, paging (older pages are due), stalled (a page got no answer: nothing more until
-    the next connection), partial, hold (a message could not be stored). A page has parent (the subscription it belongs to) and until."""
+    filter, since (where it started; None the first time), frames (all that came before the end of the answer), what the door
+    saw in it (oldest, at_oldest: the ids of that second, forged, cut, newer, older), fetched, paging (older pages are due),
+    stalled (a page got no answer: nothing more until the next connection), partial (something was given up, now or earlier),
+    lost (now), hold (a message could not be stored), second (ids known of the second being asked for), alone (a second
+    left behind that showed a single message). A page has parent (the subscription it belongs to), until and again (it asks
+    for a second once more)."""
 
     def _init_backfill(self) -> None:
         self._sub_lock = threading.Lock()
         self._sub_state: dict = {}
-        self._page_due: dict = {}               # relay_url -> [(sub_id, until)]
+        self._page_due: dict = {}               # relay_url -> [(sub_id, until, again)]
         self._page_now: dict = {}               # relay_url -> (page id, monotonic start)
 
     @staticmethod
     def _new_state(filt: dict | None = None, **more) -> dict:
         filt = filt or {}
-        return {"eose": False, "closed": "", "max_seen": 0, "backfill": 0, "since": filt.get("since"), "filter": filt, "oldest": None,
-                "biggest": 0, "fetched": 0, "paging": False, "stalled": False, "partial": False, "hold": False, **more}
+        return {"eose": False, "closed": "", "max_seen": 0, "since": filt.get("since"), "filter": filt, "frames": 0, "oldest": None,
+                "at_oldest": set(), "forged": False, "cut": False, "newer": False, "older": False, "fetched": 0, "paging": False,
+                "stalled": False, "partial": False, "lost": False, "hold": False, "second": set(), "alone": None, **more}
 
-    def _reset_subs(self, relay_url: str, sub_ids: list, filters: dict) -> None:
-        """A relay (re)starts these subscriptions; caller holds _sub_lock."""
+    def _reset_subs(self, relay_url: str, sub_ids: list, filters: dict, gaps: set) -> None:
+        """A relay (re)starts these subscriptions; gaps: those with something given up earlier. Caller holds _sub_lock."""
         for key in [k for k in self._sub_state if k[0] == relay_url]:
             del self._sub_state[key]
         self._page_due.pop(relay_url, None)
@@ -58,7 +68,7 @@ class BackfillMixin:
             self._pool.send(relay_url, ["CLOSE", page[0]])
         for sub_id in sub_ids:
             filt = next((f for f in filters.get(sub_id) or [] if isinstance(f, dict)), None)
-            self._sub_state[(relay_url, sub_id)] = self._new_state(filt)
+            self._sub_state[(relay_url, sub_id)] = self._new_state(filt, partial=sub_id in gaps)
 
     def _clear_subs(self) -> None:
         """Caller holds _sub_lock."""
@@ -66,32 +76,7 @@ class BackfillMixin:
         self._page_due.clear()
         self._page_now.clear()
 
-    def _parent_sub(self, relay_url: str, sub_id: str) -> str:
-        """The subscription a frame belongs to: a page's messages are those of its chat."""
-        with self._sub_lock:
-            st = self._sub_state.get((relay_url, sub_id))
-            return st["parent"] if st is not None and "parent" in st else sub_id
-
     # ------------------------------------------------------------------ messages of an answer
-    def _live(self, relay_url: str, sub_id: str) -> bool:
-        """True once the subscription reached EOSE (or is unknown): backfill before EOSE is bounded by the REQ limit
-        instead, so a reconnect that replays a busy history is not mistaken for a flood. A relay that sends more than
-        the REQ limit (plus a margin) without EOSE is treated as live from then on."""
-        with self._sub_lock:
-            st = self._sub_state.get((relay_url, sub_id))
-            return st is None or st["eose"] or st["backfill"] > constants.REQ_LIMIT + constants.BACKFILL_MARGIN
-
-    def _note_frame(self, relay_url: str, sub_id: str, ev) -> None:
-        """Count one message of an answer, valid or not: its time shows how far back the relay has answered."""
-        at = ev.get("created_at") if isinstance(ev, dict) else None
-        with self._sub_lock:
-            st = self._sub_state.get((relay_url, sub_id))
-            if st is None or st["eose"]:
-                return
-            st["backfill"] += 1
-            if isinstance(at, int) and not isinstance(at, bool):
-                st["oldest"] = at if st["oldest"] is None else min(st["oldest"], at)
-
     def _hold_cursor(self, relay_url: str, sub_id) -> None:
         """A message could not be taken in: the cursor stays until the next connection reads it again."""
         with self._sub_lock:
@@ -111,22 +96,28 @@ class BackfillMixin:
                 return
         self._write_cursor(relay_url, sub_id, created_at)
 
-    def _write_cursor(self, relay_url: str, sub_id: str, created_at: int) -> None:
-        """Save a cursor unless its chat was closed or left meanwhile (under the write lock, like leave_room)."""
+    def _write_cursor(self, relay_url: str, sub_id: str, created_at: int, lost: bool = False) -> None:
+        """Save a cursor unless its chat was closed or left meanwhile (under the write lock, like leave_room). lost: something
+        before it was given up; that is written down first."""
         self._hook("cursor", sub_id)
         with self._write_lock:
             if self._sub_live(sub_id):
-                self.store.update_cursor(relay_url, sub_id, created_at)
+                if lost:
+                    self.store.add_gap(relay_url, sub_id)
+                if created_at:
+                    self.store.update_cursor(relay_url, sub_id, created_at)
 
     # ------------------------------------------------------------------ the end of an answer
     def _answer_ended(self, relay_url: str, sub_id: str, closed: str | None = None) -> bool:
         """EOSE, or CLOSED with its reason. -> False when the subscription is not one of these."""
-        done, page = None, False
+        done, lost, page = 0, False, False
         with self._sub_lock:
             st = self._sub_state.get((relay_url, sub_id))
             if st is None:
                 return False
             page = "parent" in st
+            if closed is None and st["eose"]:
+                return True                                 # said twice: the answer ended before
             main_id = st["parent"] if page else sub_id
             main = self._sub_state.get((relay_url, main_id))
             if page:
@@ -135,40 +126,68 @@ class BackfillMixin:
                     del self._page_now[relay_url]
             if closed is None:
                 st["eose"], st["closed"] = True, ""         # refused before AUTH, answered after it
-                until = self._older(st, main) if main is not None else None
-                if until is not None:
+                step = self._older(st, main) if main is not None else None
+                if step is not None:
                     main["paging"] = True
-                    self._page_due.setdefault(relay_url, []).append((main_id, until))
-                elif main is not None:
+                    self._page_due.setdefault(relay_url, []).append((main_id, *step))
+                elif main is not None and not main["stalled"]:
                     main["paging"] = False
-                    done = 0 if main["hold"] else main["max_seen"]
+                    done, lost = 0 if main["hold"] else main["max_seen"], main["lost"]
             elif page:
-                if main is not None:
+                if main is not None and st["again"]:    # it does not take the higher limit: on without that second
+                    self._page_due.setdefault(relay_url, []).append((main_id, self._give_up_second(st, main), False))
+                elif main is not None:
                     main["stalled"] = True              # a refused page: "paging" stays, and with it the cursor
             else:
                 st["closed"] = closed[:200]
         if page and closed is None and self._pool is not None:
             self._pool.send(relay_url, ["CLOSE", sub_id])
-        if done:
-            self._write_cursor(relay_url, main_id, done)
+        if done or lost:
+            self._write_cursor(relay_url, main_id, done, lost)
         self._next_page(relay_url)
         self._notify()
         return True
 
+    def _older(self, st: dict, main: dict) -> tuple[int, bool] | None:
+        """(the time up to which the next page is asked for, that second is asked for once more), or None: nothing older is due.
+        Then main says whether the end was shown (neither lost nor stalled)."""
+        oldest, since, until, ids = st["oldest"], main["since"], st.get("until"), st["at_oldest"]
+        main["fetched"] += st["frames"]
+        if oldest is None:
+            if st["forged"] or st["cut"]:
+                main["paging"] = main["stalled"] = True     # nothing to go by: the cursor stays, as after a refusal
+            elif st["newer"] and until is None and since is not None:
+                return int(time.time()) + constants.MAX_FUTURE_SKEW_SEC, False      # an answer full of messages from the future
+            elif st["newer"]:
+                main["lost"] = main["partial"] = True       # it does not do what a page asks
+            elif st.get("again"):
+                return self._give_up_second(st, main), False
+            return None                                     # empty, or only from before the start: the end
+        if since is None or oldest <= since:
+            return None
+        if main["fetched"] >= BACKFILL_MAX_EVENTS:
+            main["lost"] = main["partial"] = True
+            return None
+        alone, main["alone"] = main["alone"], None
+        if alone is not None:                               # there is more behind it, so that page had been cut
+            return alone, True
+        if until is None or oldest < until:                 # the second asked up to is here as a whole
+            main["second"] = set(ids)
+            return oldest, False
+        new, main["second"] = ids - main["second"], main["second"] | ids
+        if len(main["second"]) == 1 and not st["again"]:
+            main["alone"] = until
+        elif new or not st["again"]:
+            return until, True
+        else:
+            self._give_up_second(st, main)
+        return until - 1, False
+
     @staticmethod
-    def _older(st: dict, main: dict) -> int | None:
-        """The time up to which the next page is asked for, or None when nothing older is due."""
-        n, oldest, since, until = st["backfill"], st["oldest"], main["since"], st.get("until")
-        main["fetched"] += n
-        longest, main["biggest"] = main["biggest"], max(main["biggest"], n)
-        if since is None or not n or oldest is None or oldest <= since:
-            return None
-        if main["fetched"] >= BACKFILL_MAX_EVENTS or (until is not None and oldest > until):
-            main["partial"] = True
-            return None
-        if until is not None and oldest == until:       # a page of one second only
-            return until - 1 if n >= longest else None  # cut off by the relay's limit: on to the second before
-        return oldest
+    def _give_up_second(st: dict, main: dict) -> int:
+        """Nobody can tell whether all messages of this second are here. -> where the pages go on."""
+        main["lost"] = main["partial"] = True
+        return st["until"] - 1
 
     def _next_page(self, relay_url: str) -> None:
         with self._sub_lock:
@@ -184,13 +203,13 @@ class BackfillMixin:
             due = self._page_due.get(relay_url)
             if not due:
                 return
-            main_id, until = due.pop(0)
+            main_id, until, again = due.pop(0)
             main = self._sub_state.get((relay_url, main_id))
             if main is None:
                 return
             page_id = PAGE_PREFIX + secrets.token_hex(6)
-            filt = {**main["filter"], "until": until}
-            self._sub_state[(relay_url, page_id)] = self._new_state(filt, parent=main_id, until=until)
+            filt = {**main["filter"], "until": until, **({"limit": SECOND_LIMIT} if again else {})}
+            self._sub_state[(relay_url, page_id)] = self._new_state(filt, parent=main_id, until=until, again=again)
             self._page_now[relay_url] = (page_id, time.monotonic())
             pool = self._pool
         if pool is not None:
@@ -213,5 +232,5 @@ class BackfillMixin:
             return "offline"
         if any((not st["eose"] and not st["closed"]) or (st["paging"] and not st["stalled"]) for st in mine):
             return "loading"
-        whole = all(st["closed"] or not (st["partial"] or st["hold"] or st["stalled"]) for st in mine)
+        whole = not any(st["partial"] or st["hold"] or st["stalled"] for st in mine)
         return "complete" if whole and any(st["eose"] for st in mine) else "partial"

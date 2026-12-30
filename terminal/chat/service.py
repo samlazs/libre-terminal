@@ -8,7 +8,7 @@ unread count; closed DMs publish no kind 10050); with "mentions" or "all" it sta
 stores what arrives and counts unread messages (every one, or only those tagging the owner; for DMs both count every
 message). Reopening resubscribes from the stored cursor. With no chat subscribed the pool holds no relay connection.
 
-One dispatcher thread reads the pool's inbox, validates every event (NIP-01 id, BIP-340 signature, limits), drops
+One dispatcher thread reads the pool's inbox, lets in only genuine events that were asked for (door.py), drops
 duplicates with an LRU of recent ids, stores what belongs to an open chat and wakes long-polls through a Condition.
 Security invariant: an id enters the LRU only after its event validated, so a forged copy carrying a real id cannot
 shadow the genuine event. The store lock is never held across network I/O or a Condition wait. Locks are taken in one
@@ -66,6 +66,7 @@ from websockets.sync.client import connect
 from . import blocklist, card, cards, constants, crypto, dm, events, moderation, qr, room, sync
 from .backfill import BackfillMixin
 from .backup import BackupMixin
+from .door import Admitted, DoorMixin
 from .drafts import DraftMixin
 from .events import is_hex64
 from .join import JoinMixin
@@ -164,7 +165,7 @@ class RoomFileBusy(ValueError):
                          "moment.")
 
 
-class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin, PeopleMixin, DraftMixin):
+class ChatService(UnreadMixin, SendMixin, DoorMixin, BackfillMixin, JoinMixin, BackupMixin, PeopleMixin, DraftMixin):
     def __init__(self, chat_dir: Path | None = None, *, backoff_base: float = 2.0, backoff_max: float = 60.0,
                  on_secret=None):
         self.store = ChatStore(chat_dir)
@@ -234,16 +235,18 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
         if hook is not None:
             hook(stage, key)
 
-    def _seen(self, eid: str):
+    def _seen(self, eid: str) -> bool:
         with self._dedupe_lock:
             if eid in self._dedupe:
                 self._dedupe.move_to_end(eid)
-                return True, self._dedupe[eid]
-            return False, None
+                return True
+            return False
 
-    def _remember(self, eid: str, created_at) -> None:
+    def _remember(self, eid: str, created_at, sig: str = "") -> None:
+        """created_at: None for one that was refused, or that has no cursor of its own. sig: of a wrap, so that a copy of it is
+        recognised without checking its signature again (door.py)."""
         with self._dedupe_lock:
-            self._dedupe[eid] = created_at
+            self._dedupe[eid] = (created_at, sig)
             self._dedupe.move_to_end(eid)
             while len(self._dedupe) > constants.DEDUPE_CACHE_SIZE:
                 self._dedupe.popitem(last=False)
@@ -635,10 +638,11 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
         typ = msg[0]
         if typ == "_CONNECTED":
             sub_ids = msg[1] if len(msg) > 1 and isinstance(msg[1], list) else []
+            gaps = self.store.gaps(relay_url, sub_ids)
             with self._sub_lock:
                 if epoch is not None and epoch != self._epoch:
                     return
-                self._reset_subs(relay_url, sub_ids, msg[2] if len(msg) > 2 and isinstance(msg[2], dict) else {})
+                self._reset_subs(relay_url, sub_ids, msg[2] if len(msg) > 2 and isinstance(msg[2], dict) else {}, gaps)
         elif typ == "EVENT":
             if len(msg) >= 3 and isinstance(msg[1], str):
                 self._ingest(relay_url, msg[1], msg[2], size)
@@ -678,91 +682,91 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
             return self._dms_active()
         return False
 
+    def _worth_checking(self, sub_id: str, ev: dict, size: int) -> bool:
+        """The cheap checks of a live message, before its signature is looked at (door.py): how many a second, and for a room
+        size and proof of work. Refused ones are not remembered: the genuine event may come again later."""
+        if sub_id == DM_SUB:
+            if not self._dm_pre_decrypt.allow("dm", DM_SUB):
+                self.pre_decrypt_dropped += 1
+                return False
+            return True
+        rk = self._room_for_sub(sub_id)
+        if rk is None:
+            return True
+        if size > constants.ROOM_MAX_OUTER_BYTES:
+            return False
+        if not self._room_pre_decrypt.allow("room", rk.room_id):
+            self.pre_decrypt_dropped += 1
+            return False
+        return self._has_pow(rk, ev)
+
+    def _has_pow(self, rk: room.RoomKey, ev: dict) -> bool:
+        with self._state_lock:
+            pow_min = self._settings["pow_min"]
+        if rk.room_id == constants.GLOBAL_CHANNEL_ID:
+            pow_min = max(pow_min, constants.GLOBAL_POW_BITS)
+        return pow_min <= 0 or moderation.check_pow(ev, pow_min)
+
     def _ingest(self, relay_url: str, sub_id: str, ev, size: int) -> None:
-        eid = ev.get("id") if isinstance(ev, dict) else None
-        self._note_frame(relay_url, sub_id, ev)
-        live = self._live(relay_url, sub_id)
-        sub_id = self._parent_sub(relay_url, sub_id)
-        if isinstance(eid, str):
-            hit, ts = self._seen(eid)
-            if hit:                     # already validated once; the copy itself is not trusted
-                self._came_back(relay_url, eid)         # only a relay that has it knows its id
-                if ts is not None:
-                    self._track(relay_url, sub_id, ts)
-                return
+        adm = self._admit(relay_url, sub_id, ev, size)
+        if adm is None:
+            return
+        sub_id = adm.sub
+        if adm.copy:
+            self._came_back(relay_url, ev["id"])
+            if adm.taken_at is not None:
+                self._track(relay_url, sub_id, adm.taken_at)
+            return
         if sub_id == ROOM_SUB or sub_id.startswith(ROOM_SUB_PREFIX):
             rk = self._room_for_sub(sub_id)
             if rk is None:              # a room closed or left since the REQ: nothing of it is read
                 self.dropped += 1
                 return
-            self._ingest_room(relay_url, sub_id, ev, size, rk, live)
+            self._ingest_room(relay_url, ev, size, rk, adm)
             return
         if sub_id in (DM_SUB, DM_RELAYS_SUB) and not self._dms_active():
             self.dropped += 1           # direct messages closed (without notifications) since the REQ
             return
-        if sub_id == DM_SUB and live and not self._dm_pre_decrypt.allow("dm", DM_SUB):
-            self.pre_decrypt_dropped += 1   # live gift-wrap cap, before any signature check or decryption
-            self.dropped += 1
-            return
-        ok, _why = events.validate_event(ev, raw_bytes_len=size or None)
+        ok, _why = events.validate_event(ev, raw_bytes_len=size or None, verify_sig=False)
         if not ok:
             self.dropped += 1
             return
-        accepted = self._handle_event(sub_id, ev, live)
+        accepted = self._handle_event(sub_id, ev, adm)
         if accepted is None:            # not final (locked key, chat closed meanwhile, wrong subscription): forgotten
             self.dropped += 1
             return
-        self._remember(eid, ev["created_at"] if accepted else None)   # only after validation
+        self._remember(ev["id"], ev["created_at"] if accepted else None, ev["sig"])
         if accepted:
             self._track(relay_url, sub_id, ev["created_at"])
         else:
             self.dropped += 1
 
-    def _ingest_room(self, relay_url: str, sub_id: str, ev, size: int, rk: room.RoomKey, live: bool) -> None:
-        """One outer room wrap: kind and size, live pre-decrypt cap, proof of work, unwrap (outer signature, decrypt,
-        inner validation, same room, close in time), inner de-duplication, per-author flood cap, dispatch."""
-        if not isinstance(ev, dict) or ev.get("kind") != constants.KIND_CHANNEL_MESSAGE:
-            self.dropped += 1
-            return
-        if not size:
-            try:
-                size = len(json.dumps(ev, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-            except (TypeError, ValueError, RecursionError):
-                self.dropped += 1
-                return
-        if size > constants.ROOM_MAX_OUTER_BYTES:
-            self.dropped += 1
-            return
-        if live and not self._room_pre_decrypt.allow("room", rk.room_id):
-            self.pre_decrypt_dropped += 1   # not remembered: the genuine event may come again later
-            self.dropped += 1
-            return
-        with self._state_lock:
-            pow_min = self._settings["pow_min"]
-        if rk.room_id == constants.GLOBAL_CHANNEL_ID:
-            pow_min = max(pow_min, constants.GLOBAL_POW_BITS)
-        if pow_min > 0 and not moderation.check_pow(ev, pow_min):
+    def _ingest_room(self, relay_url: str, ev: dict, size: int, rk: room.RoomKey, adm: Admitted) -> None:
+        """One outer room wrap that came through the door: size, proof of work, unwrap (decrypt, inner validation, same room,
+        close in time), inner de-duplication, per-author flood cap, dispatch."""
+        sub_id = adm.sub
+        if size > constants.ROOM_MAX_OUTER_BYTES or not self._has_pow(rk, ev):
             self.dropped += 1
             return
         try:
-            res = room.unwrap_room_event(rk, ev, raw_bytes_len=size)
+            res = room.unwrap_room_event(rk, ev, raw_bytes_len=size or None, genuine=True)
         except room.RoomDecryptError:
-            self._remember(ev["id"], None)  # its outer signature verified: a replay is skipped cheaply
+            self._remember(ev["id"], None, ev["sig"])   # a replay is skipped cheaply
             self.dropped += 1
             return
         except room.RoomInvalidError:
             self.dropped += 1
             return
         inner = res["inner"]
-        hit, _ = self._seen(inner["id"])
-        if hit or self.store.get_event(inner["id"]) is not None:
+        if self._seen(inner["id"]) or self.store.get_event(inner["id"]) is not None:
             self._came_back(relay_url, ev["id"], inner["id"])
-            self._remember(ev["id"], ev["created_at"])      # a re-wrapped copy: no flood charge, nothing new
+            self._remember(ev["id"], ev["created_at"], ev["sig"])   # a re-wrapped copy: no flood charge, nothing new
             self._track(relay_url, sub_id, ev["created_at"])
             return
         kind = inner["kind"]
-        if live and not self._flood.allow("room", inner["pubkey"]):
-            self._remember(ev["id"], None)
+        if adm.live and not self._flood.allow("room", inner["pubkey"]):
+            if not self._look_again(adm):
+                self._remember(ev["id"], None, ev["sig"])
             self.dropped += 1
             return
         if kind == constants.KIND_CHANNEL_MESSAGE:
@@ -774,20 +778,20 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
         if accepted is None:            # the room was closed or left meanwhile: nothing stored, nothing remembered
             self.dropped += 1
             return
-        self._remember(ev["id"], ev["created_at"] if accepted else None)
+        self._remember(ev["id"], ev["created_at"] if accepted else None, ev["sig"])
         if accepted:
             self._remember(inner["id"], None)
             self._track(relay_url, sub_id, ev["created_at"])
         else:
             self.dropped += 1
 
-    def _handle_event(self, sub_id: str, ev: dict, live: bool) -> bool | None:
+    def _handle_event(self, sub_id: str, ev: dict, adm: Admitted) -> bool | None:
         """A validated event not seen before. -> True when it belongs to the subscription (stored or applied), False
         when refused for good, None when not final (not remembered: the genuine copy may come on its subscription)."""
         if ev["kind"] == constants.KIND_DM_RELAYS:
             return self._on_dm_relays(ev) if self._dm_relays_wanted(sub_id, ev["pubkey"]) else None
         if sub_id == DM_SUB and ev["kind"] == constants.KIND_GIFT_WRAP:
-            return self._on_gift_wrap(ev, live)
+            return self._on_gift_wrap(ev, adm.live, adm)
         return None                          # cleartext room and deletion kinds, profiles and lists are never honoured
 
     def _dm_relays_wanted(self, sub_id: str, author: str) -> bool:
@@ -878,7 +882,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
         if self.store.upsert_profile(pubkey, name, "", created_at):
             self._notify()
 
-    def _on_gift_wrap(self, ev: dict, live: bool = True) -> bool:
+    def _on_gift_wrap(self, ev: dict, live: bool = True, adm: Admitted | None = None) -> bool | None:
         """Open a gift wrap. Undecryptable: counted in memory only (no row, no log); True, so its id is remembered and a
         replay is not counted twice. Invalid or spoofed: dropped. A rumor already seen is not charged to the flood
         limiter, which is keyed on the seal author (the one-time wrap key says nothing about the sender)."""
@@ -895,13 +899,12 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
         except dm.DMInvalidError:
             return False
         rumor = res["rumor"]
-        hit, _ = self._seen(rumor["id"])
-        if hit or self.store.get_event(rumor["id"]) is not None:
+        if self._seen(rumor["id"]) or self.store.get_event(rumor["id"]) is not None:
             return True
         if rumor["kind"] == constants.KIND_SYNC:
             return self._on_sync_rumor(sk, res)
         if live and not self._flood.allow("dm", res["seal_pubkey"]):
-            return False
+            return None if adm is not None and self._look_again(adm) else False
         self._hook("dm")
         with self._write_lock:
             if not self._dms_active():          # direct messages closed meanwhile
@@ -1362,7 +1365,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
                 self._post_pending_meta(rk)
             ev, outer = self._build_room_message(sk, rk, content, reply_to, extra_tags, pow_bits, mentions)
             self._remember(ev["id"], ev["created_at"])
-            self._remember(outer["id"], outer["created_at"])
+            self._remember(outer["id"], outer["created_at"], outer["sig"])
             try:
                 seq = self._file_send(client_id, ev, outer, content_digest, [outer], scope="room", peer=rk.room_id,
                                       reply_to=reply_to, outer_id=outer["id"], outer_pubkey=outer["pubkey"])
@@ -1465,7 +1468,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
         affected = self.store.mark_deleted(event_id, me)
         in_room = any(scope == "room" for scope, _ in affected)
         self._remember(ev["id"], None)
-        self._remember(outer["id"], None)
+        self._remember(outer["id"], None, outer["sig"])
         self.store.insert_event(ev, scope="room" if in_room else "deletion", peer=rk.room_id if in_room else "",
                                 outer_id=outer["id"], outer_pubkey=outer["pubkey"])
         self._notify()
@@ -1473,7 +1476,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
         self._record_acks(ev["id"], acks)
         outer_acks: dict = {}
         if outer_del is not None:
-            self._remember(outer_del["id"], None)
+            self._remember(outer_del["id"], None, outer_del["sig"])
             outer_acks = self._publish(outer_del)
         return {"event": ev, "outer": outer, "outer_delete": outer_del, "relays": acks, "outer_relays": outer_acks}
 
@@ -1492,7 +1495,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
             raise ValueError("relays must be a list")
         urls = list(dict.fromkeys(events.validate_relay_url(u) for u in relays))
         ev = events.build_dm_relays(sk, urls)
-        self._remember(ev["id"], None)
+        self._remember(ev["id"], None, ev["sig"])
         self._on_dm_relays(ev)
         return {"event": ev, "relays": self._publish(ev)}
 
@@ -1696,8 +1699,8 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
                     raise ValueError(f"message not sendable: {why}")
             targets, own, has_inbox = self._dm_targets(peer_pubkey)
             self._remember(rumor["id"], None)
-            self._remember(to_peer["id"], None)
-            self._remember(to_self["id"], None)
+            self._remember(to_peer["id"], None, to_peer["sig"])
+            self._remember(to_self["id"], None, to_self["sig"])
             try:
                 with self._write_lock:
                     if ctl is None:
@@ -2260,7 +2263,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
             meta = room.build_room_meta(sk, rk.room_id)
             outer = room.wrap_room_event(rk, sk, meta)
             self._remember(meta["id"], None)
-            self._remember(outer["id"], outer["created_at"])
+            self._remember(outer["id"], outer["created_at"], outer["sig"])
             acks = self._publish(outer)
             if not any(st["status"] == "ok" for st in acks.values()):
                 raise ConnectionError
@@ -2568,7 +2571,7 @@ class ChatService(UnreadMixin, SendMixin, BackfillMixin, JoinMixin, BackupMixin,
         for chunk in sync.encode_chunks(entries, sync.self_conversation_key(sk)):
             rumor, wrap = sync.wrap_sync(sk, chunk, now=now)
             self._remember(rumor["id"], None)
-            self._remember(wrap["id"], None)
+            self._remember(wrap["id"], None, wrap["sig"])
             acks = self._publish_to(wrap, targets)
             self._sync_last["wraps"] += 1
             ok_all = ok_all and any(st["status"] == "ok" for st in acks.values())

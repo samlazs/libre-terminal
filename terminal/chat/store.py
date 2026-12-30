@@ -78,6 +78,7 @@ DEFAULT_SETTINGS = {
 MAX_POW = 32
 MAX_NICKNAME = 64
 MAX_NOTE = 256
+_GAP = "history_gap:"                   # meta: history_gap:<subscription>:<relay> (add_gap)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 _DPAPI_ENTROPY = b"libre-terminal/chat-identity/v1"
@@ -1170,6 +1171,13 @@ class ChatStore:
                            "ON CONFLICT(relay_url, sub_name) DO UPDATE SET last_ts=MAX(last_ts, excluded.last_ts)",
                            (relay_url, sub_name, ts))
 
+    def add_gap(self, relay_url: str, sub_name: str) -> None:
+        """Something of this chat was given up while reading it from this relay (backfill.py)."""
+        self.set_meta(f"{_GAP}{sub_name}:{relay_url}", 1)
+
+    def gaps(self, relay_url: str, sub_names) -> set:
+        return {s for s in sub_names if self.get_meta(f"{_GAP}{s}:{relay_url}")}
+
     def record_ack(self, event_id: str, relay_url: str, ok: bool | None, message: str = "") -> None:
         with self._lock:
             db = self._db()
@@ -1243,7 +1251,7 @@ class ChatStore:
                 return int(db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()[0])
 
     def delete_room_history(self, room_id: str, sub_name: str, read_key: str) -> int:
-        """Forget one room: its rows, the relays' answers to them, its relay cursors and its read mark. -> rows deleted."""
+        """Forget one room: its rows, the relays' answers to them, its relay cursors, its gaps and its read mark. -> rows deleted."""
         with self._lock:
             if not self._db_exists():
                 return 0
@@ -1254,7 +1262,8 @@ class ChatStore:
                                "AND peer=?)", (room_id,))
                 n = db.execute("DELETE FROM events WHERE scope='room' AND peer=?", (room_id,)).rowcount
                 db.execute("DELETE FROM relay_cursors WHERE sub_name=?", (sub_name,))
-                db.execute("DELETE FROM meta WHERE key=?", (read_key,))
+                gap = f"{_GAP}{sub_name}:"
+                db.execute("DELETE FROM meta WHERE key=? OR substr(key, 1, ?)=?", (read_key, len(gap), gap))
                 for sql in outbox.PURGE:
                     db.execute(sql)
             return n
