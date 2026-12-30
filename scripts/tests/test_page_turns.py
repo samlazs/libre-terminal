@@ -6,7 +6,7 @@ import threading
 import time
 
 import _page
-from _browser import find_browser
+from _browser import headless
 from _common import TMP_LOCAL, browser_server, check, done
 import _windows
 import admission
@@ -124,10 +124,8 @@ server.log = lambda *_: None
 _windows.begin()
 srv = browser_server(server.ThreadingHTTPServer, Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-proc = subprocess.Popen([find_browser(), "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-background-timer-throttling",
-                         "--inprivate", "--incognito",      # else Edge signs the new profile in, and its own page about that takes the front
-                         "--window-size=1400,1000", "--remote-debugging-port=0", f"--user-data-dir={TMP_LOCAL / 'profile'}",
-                         f"http://127.0.0.1:{srv.server_port}/probe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+proc = subprocess.Popen(headless(TMP_LOCAL / 'profile', "--disable-background-timer-throttling", "--window-size=1400,1000", "--remote-debugging-port=0",
+                                 f"http://127.0.0.1:{srv.server_port}/probe"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     check(got.wait(90), "the page reported")
 finally:

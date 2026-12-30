@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from _browser import browser_error, find_browser
+from _browser import browser_error, find_browser, headless
 from _common import check, done, make_tmp_dir
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -75,8 +75,7 @@ check(n == 3, "the harness carries pywry's three sites and all three are rewritt
 tmp = make_tmp_dir("legend-")
 (tmp / "legend.html").write_text(page, encoding="utf-8")
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-cmd = [browser, "--headless=new", "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-       f"--user-data-dir={profile}", "--dump-dom", (tmp / "legend.html").as_uri()]
+cmd = headless(profile, "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--dump-dom", (tmp / "legend.html").as_uri())
 try:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
 finally:

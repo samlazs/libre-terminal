@@ -14,7 +14,7 @@ import threading
 
 from _catalogs import catalog
 from _common import ROOT, browser_server, check, done
-from _browser import CAPTURE, REPORT, browser_error, find_browser
+from _browser import CAPTURE, REPORT, browser_error, find_browser, headless
 
 
 browser = find_browser()
@@ -78,8 +78,8 @@ def view(case):
     port = httpd.server_address[1]
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     profile = tempfile.mkdtemp(prefix="terminal-edge-")
-    cmd = [browser, "--headless=new", "--disable-gpu", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-           f"--user-data-dir={profile}", "--virtual-time-budget=240000", "--dump-dom", f"http://127.0.0.1:{port}/__checks.html"]
+    cmd = headless(profile, "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--virtual-time-budget=240000", "--dump-dom",
+                   f"http://127.0.0.1:{port}/__checks.html")
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
         dom = r.stdout or ""

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from _browser import browser_error, find_browser
+from _browser import browser_error, find_browser, headless
 from _common import ROOT, check, done, make_tmp_dir
 
 browser = find_browser()
@@ -44,7 +44,7 @@ tmp = make_tmp_dir("look-")
 (tmp / "tables.html").write_text(f"<!doctype html><html><head><meta charset='utf-8'><style>{css}</style></head><body><div id='app'><div id='canvas-wrap'><div id='canvas'>{tables}</div></div></div>"
                                  f"<pre id='out'>none</pre><script>{script}</script></body></html>", encoding="utf-8")
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", f"--user-data-dir={profile}", "--dump-dom", (tmp / "tables.html").as_uri()]
+cmd = headless(profile, "--dump-dom", (tmp / "tables.html").as_uri())
 try:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240)
 finally:

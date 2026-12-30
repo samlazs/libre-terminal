@@ -18,7 +18,7 @@ import tempfile
 import threading
 from collections import Counter
 
-from _browser import CAPTURE, find_browser
+from _browser import CAPTURE, find_browser, headless
 from _common import ROOT, browser_server, check, done
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -106,8 +106,8 @@ httpd = browser_server(Srv, Handler)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
 # no virtual clock here: the time a keystroke takes is one of the checks
-proc = subprocess.Popen([browser, "--headless=new", "--disable-gpu", "--disable-renderer-backgrounding", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-                         "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", f"--user-data-dir={profile}", f"http://127.0.0.1:{httpd.server_address[1]}/__checks.html"],
+proc = subprocess.Popen(headless(profile, "--disable-renderer-backgrounding", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
+                                 f"http://127.0.0.1:{httpd.server_address[1]}/__checks.html"),
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     arrived.wait(120)

@@ -24,6 +24,12 @@ def find_browser():
     return next((c for c in cands if c and Path(c).is_file()), None)
 
 
+def headless(profile, *more):
+    """The command that every browser test starts: a window of its own without an account. A normal new profile of Edge signs itself in with
+    the Windows account of whoever runs the tests, syncs their browsing data into it, and puts its own page about that in front."""
+    return [find_browser(), "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
+            "--inprivate", "--incognito", "--disable-sync", f"--user-data-dir={profile}", *more]
+
 
 def browser_version(browser):
     # Windows GUI executables can open a normal window instead of printing --version.

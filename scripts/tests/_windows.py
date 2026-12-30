@@ -7,7 +7,7 @@ import threading
 import time
 
 from _common import TMP_LOCAL, browser_server
-from _browser import find_browser
+from _browser import headless
 import server
 
 HEAD = r"""<!doctype html><title>starting</title><body><script>
@@ -175,11 +175,9 @@ def run(cases):
     dump = TMP_LOCAL / "dump.html"
     try:
         with open(dump, "wb") as out:
-            browser = subprocess.Popen([find_browser(), "--headless=new", "--disable-gpu", "--disable-extensions", "--no-first-run",
-                                        "--disable-background-networking", "--disable-background-timer-throttling", "--window-size=1400,900",
-                                        "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1",
-                                        f"--user-data-dir={TMP_LOCAL / 'profile'}", "--virtual-time-budget=150000", "--dump-dom",
-                                        f"http://127.0.0.1:{srv.server_port}/probe"], stdout=out, stderr=subprocess.DEVNULL)
+            browser = subprocess.Popen(headless(TMP_LOCAL / 'profile', "--disable-background-networking", "--disable-background-timer-throttling",
+                                                "--window-size=1400,900", "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1", "--virtual-time-budget=150000",
+                                                "--dump-dom", f"http://127.0.0.1:{srv.server_port}/probe"), stdout=out, stderr=subprocess.DEVNULL)
             end = time.monotonic() + 150
             while not REPORT and browser.poll() is None and time.monotonic() < end:
                 time.sleep(0.1)

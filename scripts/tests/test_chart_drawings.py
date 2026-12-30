@@ -15,7 +15,7 @@ import threading
 import types
 from http import server
 
-from _browser import browser_error, find_browser
+from _browser import browser_error, find_browser, headless
 from _common import ROOT, check, done, make_tmp_dir
 
 import chart_drawings as cd
@@ -329,8 +329,7 @@ httpd = Srv(("127.0.0.1", 0), Handler)          # port 0: the OS picks a free on
 port = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 profile = tempfile.mkdtemp(prefix="terminal-edge-")
-cmd = [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-       f"--user-data-dir={profile}", "--virtual-time-budget=60000", "--dump-dom", f"http://127.0.0.1:{port}/page.html"]
+cmd = headless(profile, "--virtual-time-budget=60000", "--dump-dom", f"http://127.0.0.1:{port}/page.html")
 try:
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 finally:

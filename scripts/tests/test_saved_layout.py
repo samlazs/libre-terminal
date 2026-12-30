@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from unittest.mock import patch
 
-from _browser import find_browser
+from _browser import find_browser, headless
 from _common import browser_server, check, done
 
 browser = find_browser()
@@ -81,8 +81,7 @@ def opened(state, own=None, job="failed", v4=False, keys=(), do=""):
     try:
         with patch.object(start_state, "keys_set", lambda: set(keys), create=True), patch.dict(os.environ, {"TERMINAL_WITH_V4": "1" if v4 else "0"}):
             server._dashboards.__init__(*args)               # as after a new start
-            r = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", f"--user-data-dir={profile}",
-                                "--virtual-time-budget=9000", "--dump-dom", f"http://127.0.0.1:{httpd.server_address[1]}/"],
+            r = subprocess.run(headless(profile, "--virtual-time-budget=9000", "--dump-dom", f"http://127.0.0.1:{httpd.server_address[1]}/"),
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
             shown = start_state.dashboards_status(server._dashboards, *([local_paths.RUN_DIR] if OLD else []))["shown"]
     finally:
