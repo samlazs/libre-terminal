@@ -444,6 +444,8 @@ real_urls = dict(keys_api.TEST_URLS)
 check(set(real_urls) == {"EIA_API_KEY", "BLS_API_KEY", "FRED_API_KEY", "CONGRESS_GOV_API_KEY"} and all(
     u.startswith("https://" + h + "/") for u, h in zip(real_urls.values(), ("api.eia.gov", "api.bls.gov", "api.stlouisfed.org", "api.congress.gov"), strict=True)),
     "each key is only sent to its own provider, encrypted")
+check([n for n, u in real_urls.items() if keys_api._agent(u).startswith("Python-urllib/")] == ["EIA_API_KEY"],
+      "EIA is asked under the name it lets in, the others under the terminal's own")
 for n, u in real_urls.items():
     keys_api.TEST_URLS[n] = re.sub(r"^https://[^/]+", BASE, u)
 TESTED = [""]

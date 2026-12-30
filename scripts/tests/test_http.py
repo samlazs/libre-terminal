@@ -41,7 +41,8 @@ for url, want in ((C.V5 + "/equity/price/quote?symbol=AAPL&provider=yfinance", "
                   ("https://search.cnbc.com/rs/search/combinedcms/view.xml?id=1", "default"),
                   ("https://quote.cnbc.com/news", "default"), ("https://ts-api.cnbc.com/other", "default"),
                   ("https://quote.cnbc.com.evil.example/quote-html-webservice/x", "default"),
-                  ("https://news.google.com/rss/search?q=x", "google_news"), ("https://www.eia.gov/dnav/pet/hist_xls/WCESTUS1w.xls", "eia"), ("https://www.ecb.europa.eu/rss/press.html", "default"),
+                  ("https://news.google.com/rss/search?q=x", "google_news"), ("https://www.eia.gov/dnav/pet/hist_xls/WCESTUS1w.xls", "eia"), ("https://api.eia.gov/v2/seriesid/PET.WCESTUS1.W?api_key=x", "eia"),
+                  ("https://api.eia.gov.evil.example/v2/", "default"), ("https://www.ecb.europa.eu/rss/press.html", "default"),
                   ("https://apps.fas.usda.gov/psdonline/downloads/psd_grains_pulses_csv.zip", "usda_fas")):
     check(H.provider_of(url) == want, f"provider_of {url[:60]} -> {want}")
 FIELDS = {"timeout", "attempts", "retry_on", "max_concurrency", "min_interval", "cooldown_on_429", "down_for", "ua"}
