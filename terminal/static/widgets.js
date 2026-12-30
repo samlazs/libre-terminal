@@ -543,6 +543,21 @@
     return out;
   };
 
+  // The pointer is down on this element: nothing under it is drawn anew before it is up.
+  var pressed = null;
+  document.addEventListener("pointerdown", function (e) { pressed = e.target; }, true);
+  ["pointerup", "pointercancel", "dragend"].forEach(function (n) { document.addEventListener(n, function () { pressed = null; }, true); });
+  window.addEventListener("blur", function () { pressed = null; });
+
+  /** What an answer says, apart from when and from where it came: two answers with the same mark draw the same card. */
+  var ASIDE = ["as_of", "as_of_na", "cached", "stale", "delayed", "sources", "status", "fallback", "fetched_at"];
+  function contentOf(json) {
+    var c = json, h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    if (c && typeof c === "object" && !Array.isArray(c)) { c = Object.assign({}, c); ASIDE.forEach(function (k) { delete c[k]; }); }
+    var s = JSON.stringify(c) || "";
+    for (var i = 0; i < s.length; i++) { var k = s.charCodeAt(i); h1 = Math.imul(h1 ^ k, 2654435761); h2 = Math.imul(h2 ^ k, 1597334677); }
+    return s.length + ":" + (h1 >>> 0) + ":" + (h2 >>> 0);
+  }
   T.widget = function (ctx) {
     var item = ctx.item, def = ctx.def, base = ctx.backend.url;
     item.params = item.params || {};
@@ -569,7 +584,7 @@
       rz } = cardFrame;
 
     var abort = null, visible = false, pending = true, alive = true, failed = false, lastJson = null, lastEnvelope = null, tv = null, reader = null, reading = {}, gridMemo = {}, plotNode = null, blobUrls = [], timer = null, frameTimer = null, frameHardTimer = null, chartMsgHandler = null, loadTimer = null, slowTimer = null, slowRetries = 0, showAllParams = false, seq = 0, filterVal = "", wlFilter = false;
-    var shown = null;                // the choice whose answer is on screen, else null: only that answer outlives a refresh that fails
+    var shown = null, content = null, heldTimer = null;   // the choice whose answer is on screen, else null: only that answer outlives a refresh that fails
     var fileParam = def.params.filter(function (p) { return (p.roles || []).indexOf("fileSelector") >= 0; })[0] || null;
     var lastFileSig = null;          // the other parameters the current document pick was made for
     var isFrame = def.type === "iframe" || def.type === "html";
@@ -1331,18 +1346,57 @@
     }
 
     var drawFailed = false;
-    function renderData() {
-      var was = shown;
+    /** Is the reader doing something on this card that a new drawing would take from their hands? */
+    function inUse() {
+      if (pressed && node.contains(pressed) || T.popFrom(node)) return true;
+      var sel = window.getSelection && window.getSelection();
+      return !!(sel && !sel.isCollapsed && sel.anchorNode && body.contains(sel.anchorNode));
+    }
+    /** An answer nobody asked for just now waits until the card is not in use. */
+    function untilFree() {
+      return new Promise(function (go) {
+        (function look() {
+          heldTimer = null;
+          if (alive && inUse()) heldTimer = setTimeout(look, 300); else go();
+        })();
+      });
+    }
+    /** Where the reader is in the card: scrolled how far, on which element, sorted and zoomed how. Call the result after drawing. */
+    function readerPlace() {
+      function path(n) { var p = []; for (; n !== body; n = n.parentNode) p.unshift([].indexOf.call(n.parentNode.children, n)); return p; }
+      function follow(p) { return p.reduce(function (n, i) { return n && n.children[i]; }, body); }
+      var spots = [], at = document.activeElement, table = tv && tv.view && tv.view(), chart = T.chartView(plotNode);
+      if (body.scrollTop) spots.push([[], body.scrollTop, 0]);
+      [].forEach.call(body.querySelectorAll("div,pre,section"), function (n) { if (n.scrollTop || n.scrollLeft) spots.push([path(n), n.scrollTop, n.scrollLeft]); });
+      var focus = at && at !== body && body.contains(at) ? { path: path(at), tag: at.tagName } : null;
+      return function () {
+        if (table && tv && tv.setView) tv.setView(table);
+        if (chart && plotNode) T.setChartView(plotNode, chart);
+        spots.forEach(function (s) { var n = follow(s[0]); if (n) { n.scrollTop = s[1]; n.scrollLeft = s[2]; } });
+        var f = focus && follow(focus.path);
+        if (f && f.tagName === focus.tag && !body.contains(document.activeElement)) f.focus({ preventScroll: true });
+      };
+    }
+    function figureOf(d) {
+      var fig = def.type === "chart" && item.view !== "table" ? pick(d, pick(def, "data.dataKey") || "") : null;
+      return fig && fig.content && !fig.data ? fig.content : fig;
+    }
+    /** stay: newer figures for the choice on screen; the reader keeps their place, and a chart its zoom. */
+    function renderData(stay) {
+      var was = shown, back = null, next = stay === true && figureOf(lastJson);
       drawFailed = false;
-      clearBody();
+      if (next && plotNode && plotNode.data && Array.isArray(next.data) && next.data.length) {       // the same chart, moved on
+        if (plotNode.removeAllListeners) plotNode.removeAllListeners("plotly_click");
+      } else {
+        if (stay === true) back = readerPlace();
+        clearBody();
+      }
       var d = lastJson;
       try {
         if (def.type === "chart" && item.view !== "table") {
-          var fig = pick(d, pick(def, "data.dataKey") || "");
-          if (fig && fig.content && !fig.data) fig = fig.content;
-          plotNode = el("div", { class: "plot" });
-          body.appendChild(plotNode);
-          T.plotFigure(plotNode, fig);
+          var fig = figureOf(d);
+          if (!plotNode) { plotNode = el("div", { class: "plot" }); body.appendChild(plotNode); }
+          T.plotFigure(plotNode, fig, def.endpoint + JSON.stringify(eff(true)));
           // a figure whose points carry an id (layout.meta.clickParam, ids in customdata): a click sets that group,
           // as a table cell does (Issuer Yield Curve: a point loads the bond's trade history)
           var clickParam = fig && fig.layout && fig.layout.meta && fig.layout.meta.clickParam;
@@ -1373,6 +1427,7 @@
         message("err", rc.text, rc.hint);
         drawFailed = true;
       }
+      if (back && !drawFailed) back();
       shown = drawFailed ? null : was;
       drawTools();
     }
@@ -1457,6 +1512,7 @@
       repeating = false;
       retryAt = 0;
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
+      if (heldTimer) { clearTimeout(heldTimer); heldTimer = null; }
       var my = ++seq, choice = null, keep = false, quiet = false;
       /** What this request is for. The answer on screen stays while it is asked again for the same choice (keep). */
       function chosen(more) {
@@ -1711,6 +1767,20 @@
           : await getJSON(endpoint + qs(p), force, abort.signal, silent);
         if (my !== seq || !alive) return;
         if (keep && !body.querySelector(":scope > .msg") && cameEmpty(json)) throw nothingCame();
+        if (quiet && !reader) {
+          await untilFree();
+          if (my !== seq || !alive) return;
+        }
+        var now0 = contentOf(json);
+        if (quiet && !reader && now0 === content) {                              // nothing new: only the footer has another time
+          var had = T.sourceLabel(sources());
+          lastJson = json; lastEnvelope = json && typeof json === "object" && !Array.isArray(json) ? json : null;
+          if (lastEnvelope && Array.isArray(json.sources)) cardFrame.answerSources = json.sources;
+          if (T.sourceLabel(sources()) !== had) paintSource();
+          failed = false; slowRetries = 0; cardFrame.hourly = "";
+          return stamp(cardFrame.stampInfo);
+        }
+        content = now0;
         cardFrame.hourly = "";
         // The hourly refresh never touches a page with words on it: the list of calls, the notes and the footer say what is new.
         // A page without words has none to lose, and is drawn again when there is something else to show.
@@ -1745,7 +1815,7 @@
         if (unchanged) { reader.setNotes(json); return stamp(cardFrame.stampInfo); }
         if (def.reader === "transcript" && !quiet) known = json.quarters || [];
         if (def.reader === "transcript" && !quiet && pickOver(json)) return refresh(force);
-        renderData();
+        renderData(keep);
         shown = drawFailed ? null : choice;
       } catch (e) {
         if (e && e.name === "AbortError") return;
@@ -1934,7 +2004,7 @@
         drawParams(); paintTitle(); paintSource();
         if ((isFrame || isFiles) && node.isConnected) load(false); else refresh(false);
       },
-      destroy: function () { alive = false; ++seq; if (abort) abort.abort(); ro.disconnect(); if (timer) clearInterval(timer); clearBody(); }
+      destroy: function () { alive = false; ++seq; if (heldTimer) clearTimeout(heldTimer); if (abort) abort.abort(); ro.disconnect(); if (timer) clearInterval(timer); clearBody(); }
     };
   };
 })(window.T);

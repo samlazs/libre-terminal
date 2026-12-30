@@ -239,7 +239,7 @@ CASES = r"""
     t.request = (url, ...x) => /x\/one/.test(url) ? new Promise(() => {}) : ask(url, ...x);
     for (const [src, says] of [[null, "Test"], [["SEC", "Yahoo Finance"], "SEC · Yahoo Finance"]]) {
       if (src) card.item.src = src;
-      card.refresh(true); assert(words() === "Loading…", "at first: " + words());
+      card.setParamValue("period", says); assert(words() === "Loading…", "at first: " + words());
       await wait(700); assert(words() === "Waiting for " + says + "…", "after five seconds: " + words());
       await wait(1100); assert(words() === "Still waiting for " + says + ". The card fills by itself when the answer is there.", "after fifteen: " + words());
     }
