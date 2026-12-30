@@ -2052,6 +2052,7 @@
   }
   function openWorkspace(wsId) {
     if (!A.view) A.view = buildWorkspace();
+    if (T.uncovered) T.uncovered();
     syncWsSwitch(true);
     A.view.paint();
     var p = Promise.all([loadStatus(), loadList()]);
@@ -2068,6 +2069,7 @@
     var v = A.view;
     A.view = null;
     v.destroy();
+    if (T.uncovered) T.uncovered();
   }
 
   // ---------- settings ----------

@@ -22,8 +22,8 @@
     }).slice(0, 60);
     var waits = symbols.map(function (s) { return asking.get(s); }).filter(Boolean);
     if (want.length) {
-      var p = T.request("/api/list-view/moves", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbols: want.join(",") }), timeout: 45000 })
-        .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (d) {
+      var p = T.inTurn("/api/list-view/moves", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbols: want.join(",") }), timeout: 45000 }, function () { return 1; })
+        .then(function (a) { return a.response.ok ? JSON.parse(a.text) : null; }).catch(function () { return null; }).then(function (d) {
           var got = new Map(((d && d.results) || []).map(function (m) { return [m.symbol, m]; }));
           want.forEach(function (s) { asking.delete(s); moves.set(s, { at: d ? Date.now() : Date.now() - MOVES_MS + 60000, move: got.get(s) || null }); });
         });

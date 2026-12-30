@@ -2923,7 +2923,12 @@ window.__fcPromise = (async function (T) {
       cCard.refresh(true);
       await new Promise(function (r) { setTimeout(r, 40); });
       var allBtns = [].map.call(cCard.node.querySelectorAll(".w-strip button"), function (b) { return b.textContent; });
-      ok(allBtns.indexOf("GAAP") < 0 && allBtns.indexOf("Non-GAAP") < 0, "failed fetch clears stale controls-driven strip pills");
+      ok(allBtns.indexOf("GAAP") >= 0 && /Refresh failed/.test(cCard.node.textContent), "a refresh that fails keeps the answer and the pills it drives");
+      cCard.item.params.symbol = "8306.T"; failNext = true;
+      cCard.refresh(true);
+      await new Promise(function (r) { setTimeout(r, 40); });
+      allBtns = [].map.call(cCard.node.querySelectorAll(".w-strip button"), function (b) { return b.textContent; });
+      ok(allBtns.indexOf("GAAP") < 0 && allBtns.indexOf("Non-GAAP") < 0, "a failed fetch for another choice clears stale controls-driven strip pills");
     } finally {
       cCard.destroy(); cardStage.remove(); window.fetch = origFetch;
     }
@@ -5361,7 +5366,7 @@ window.__fcPromise = (async function (T) {
       ok(await until(function () { return it.call === null; }) && card.node.querySelectorAll(".tr").length === 1, "one reader in the card");
       ctx.setPref = plain; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q4 2026-11-02" };
       card.refresh(true);
-      ok(await until(function () { return /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");
+      ok(await until(function () { return it.call === null && /Bye/.test(card.node.textContent); }) && asked[asked.length - 1] === "2026-04-30", "the report picked for the tab");   // the words stay while they are asked again
       ok(it.call === null, "which ends the pick");
       report.value = ""; it.call = { symbol: "TST", report: "", call: "2026Q2 2026-04-30", newest: "2026Q2 2026-04-30" }; asked.length = 0; answer = yahoo;
       card.refresh(true);
@@ -5426,9 +5431,11 @@ window.__fcPromise = (async function (T) {
       ok(opened() === 4, "and an open list of calls stays open, with the new call in it"); T.closePop();
       status = 404; answer = { error: { kind: "not_covered", message: "No earnings call transcript for TST." }, sources: [] };
       card.refresh(true);
+      ok(await until(function () { return /Refresh failed/.test(card.node.textContent); }) && card.node.querySelector(".tr-turn"), "a refusal by hand leaves the call that is being read");
+      report.value = "2026-04-30"; card.refresh(true);              // another report: there is no answer to keep
       ok(await until(function () { return card.node.querySelector(".msg .tr-listen a"); }) && card.node.querySelectorAll(".msg .tr-listen a").length === 2 && /No earnings call transcript/.test(card.node.textContent), "without an answer, the links to listen stay");
       ok(!card.node.querySelector(".msg .btn"), "nothing to go back to without a pick");
-      it.call = { symbol: "TST", report: "", call: "abc" }; card.refresh(true);
+      report.value = ""; it.call = { symbol: "TST", report: "", call: "abc" }; card.refresh(true);
       ok(await until(function () { return card.node.querySelector(".msg .btn"); }), "a pick that fails offers the way back");
       status = 200; answer = yahoo; T.clearAllCaches();
       card.node.querySelector(".msg .btn").click();

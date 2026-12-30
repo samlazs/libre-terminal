@@ -22,6 +22,9 @@
     closeFrom(0);
   };
 
+  /** Is a menu or a list open that belongs to something in `node`? */
+  T.popFrom = function (node) { return popStack.some(function (p) { return !!p.anchor && node.contains(p.anchor); }); };
+
   document.addEventListener("mousedown", function (e) {
     if (!popStack.length) return;
     var keep = -1;

@@ -132,28 +132,7 @@
 
 
 
-  // At most a few requests at a time per backend: bursts make upstream sources (Yahoo especially) return nothing.
-  var slots = {}, MAX_PARALLEL = 5;
-  function acquire(host, signal) {
-    if (signal && signal.aborted) { var ab = new Error("aborted"); ab.name = "AbortError"; return Promise.reject(ab); }
-    var s = slots[host] = slots[host] || { n: 0, q: [] };
-    if (s.n < MAX_PARALLEL) { s.n++; return Promise.resolve(); }
-    return new Promise(function (res, rej) {
-      var entry = { run: function () { if (signal) signal.removeEventListener("abort", onAbort); res(); } };
-      function onAbort() {
-        var i = s.q.indexOf(entry);
-        if (i >= 0) s.q.splice(i, 1);
-        var ab2 = new Error("aborted"); ab2.name = "AbortError"; rej(ab2);
-      }
-      if (signal) signal.addEventListener("abort", onAbort, { once: true });
-      s.q.push(entry);
-    });
-  }
-  function release(host) {
-    var s = slots[host];
-    var next = s.q.shift();
-    if (next) next.run(); else s.n--;
-  }
+  var acquire = T.places.acquire, release = T.places.release;       // one queue for every request of a card (request.js)
   function wait(ms, signal) {
     return new Promise(function (res, rej) {
       if (signal && signal.aborted) { var ab = new Error("aborted"); ab.name = "AbortError"; return rej(ab); }
@@ -204,7 +183,7 @@
     // timeout 0: getJSON and postText bound the wait themselves (T.requestTimeout per route)
     return force && !scheduled ? { signal: signal, headers: { "X-Terminal-Refresh": "1" }, timeout: 0 } : { signal: signal, timeout: 0 };
   }
-  T._reqSlots = { acquire: acquire, release: release, slots: slots, rateLimitKey: rateLimitKey, isRateLimited: isRateLimited, fetchOptions: fetchOptions, max: MAX_PARALLEL };
+  T._reqSlots = { acquire: acquire, release: release, slots: T.places.slots, rateLimitKey: rateLimitKey, isRateLimited: isRateLimited, fetchOptions: fetchOptions, max: T.places.max };
   // Server CACHE_POLICY is now the sole authoritative persistent cache; remove any legacy browser Cache API store once on boot.
   try {
     if (typeof caches !== "undefined" && caches && typeof caches.delete === "function") {
@@ -222,9 +201,8 @@
    * POST (document viewers ask for files this way) under the same rules as getJSON: a few requests per backend at a
    * time and a 90 s limit. Returns the response text; throws with the readable error otherwise.
    */
-  async function postText(url, bodyObj, outerSignal) {
-    var host = /^https?:\/\/[^/]+/.exec(url); host = host ? host[0] : "self";
-    await acquire(host, outerSignal);
+  async function postText(url, bodyObj, outerSignal, rank) {
+    var host = T.places.hostOf(url), lease = await acquire(host, outerSignal, rank);
     try {
       var r = await T.request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(bodyObj),
         signal: outerSignal, timeout: T.requestTimeout(url, true) });
@@ -232,20 +210,19 @@
       if (!r.ok) throw T.httpError(r.status, txt, errText(r.status, txt));
       return txt;
     } finally {
-      release(host);
+      release(host, lease);
     }
   }
   T._postText = postText;
 
-  async function getJSON(url, force, outerSignal, scheduled, listBody) {
+  async function getJSON(url, force, outerSignal, scheduled, listBody, rank) {
     var c = !listBody && dataCache.get(url);
     if (!force && c && Date.now() - c.t < TTL) return c.json;
     var rlKey = rateLimitKey(url), slow = !!rlKey;
     var limKey = rlKey === "nasdaq" ? "nasdaq|" + url : rlKey;
     var lim = rlKey && limitedBy[limKey];
     if (lim && Date.now() < lim.until) throw new Error(lim.msg);
-    var host = /^https?:\/\/[^/]+/.exec(url); host = host ? host[0] : "self";
-    await acquire(host, outerSignal);
+    var host = T.places.hostOf(url), lease = await acquire(host, outerSignal, rank);
     var timeoutMs = T.requestTimeout(url, false);
     var json;
     // Never wait forever: give up after the route's bounded timeout so the card shows a message and a retry instead of a spinner.
@@ -285,8 +262,8 @@
       }
       if (!r.ok) {
         var etxt = await r.text();
-        var isUserMsg = false;
-        try { isUserMsg = JSON.parse(etxt).user_message === true; } catch (e0) { /* not JSON */ }
+        var isUserMsg = false;                   // its own words, or it says when to come back: the card does
+        try { var said = JSON.parse(etxt); isUserMsg = said.user_message === true || !!(said.error && said.error.retry_after > 0); } catch (e0) { /* not JSON */ }
         // Yahoo's client library trips over itself when two requests land at once, or a transient gateway/upstream error occurred: one retry clears it.
         // Rate limits, OECD URLs, and explicit user messages are not retried (that only prolongs them).
         var shouldRetry = !slow && (/database is locked|RemoteDisconnected|Invalid Crumb|ConnectionReset|TimeoutError/i.test(etxt)
@@ -349,7 +326,7 @@
     } finally {
       clearTimeout(timer);
       if (outerSignal) outerSignal.removeEventListener("abort", relay);
-      release(host);
+      release(host, lease);
     }
     if (json && typeof json === "object") receivedAt.set(json, new Date());
     if (!listBody && json != null) dataCache.set(url, { t: Date.now(), json: json });
@@ -856,12 +833,14 @@
       return function () {
         var q = T.optionsQuery(p.optionsParams, eff());
         var url = (/^https?:/.test(p.optionsEndpoint) ? "" : base) + p.optionsEndpoint + qs(q);
-        if (!optCache.has(url)) {
-          optCache.set(url, getJSON(url, false).then(function (j) { return Array.isArray(j) ? j : (j && j.results) || []; }).catch(function (e) {
+        var kept = optCache.get(url);
+        if (!kept || Date.now() - kept.at > 600000) {                 // a list opened in the morning is asked again later
+          kept = { at: Date.now(), list: getJSON(url, false).then(function (j) { return Array.isArray(j) ? j : (j && j.results) || []; }).catch(function (e) {
             optCache.delete(url); throw e;
-          }));
+          }) };
+          optCache.set(url, kept);
         }
-        return optCache.get(url);
+        return kept.list;
       };
     }
     function control(p, v) {
@@ -1470,6 +1449,7 @@
       slowTimer = setTimeout(function () {
         slowTimer = null;
         if (!alive || my !== seq) return;
+        if (!seen() && !visible) { pending = true; if (quietly) pendingForce = true; return; }      // asked again when it is seen
         repeating = quietly;
         load(quietly, quietly);
       }, seconds * 1000);
@@ -1501,10 +1481,24 @@
     }
     var repeating = false, retryAt = 0; // the card asks again by itself: that does not start its count over; when it will
     var loading = 0;                    // loads the user is waiting for: the hourly refresh does not cut into one
+    var inFlight = null, askedAt = 0;    // the request under way, for a card that has to give it up; when it was last asked
     async function load(force, silent) {
-      if (silent) return loading ? undefined : fetchNow(force, true);
-      loading++;
-      try { return await fetchNow(force, false); } finally { loading--; }
+      if (silent && loading) return;
+      var mine = inFlight = { force: !!force, silent: !!silent };
+      if (!silent) loading++;
+      askedAt = Date.now();
+      try { return await fetchNow(force, !!silent); }
+      finally { if (!silent) loading--; if (inFlight === mine) inFlight = null; }
+    }
+    /** Nobody sees the card any more: the request ends here and in the server, and the card asks again when it is seen. */
+    function giveUp() {
+      var was = inFlight;
+      inFlight = null; ++seq;
+      if (abort) { abort.abort(); abort = null; }
+      if (was.silent) { askedAt = 0; return; }
+      pending = true;
+      if (was.force) pendingForce = true;
+      if (shown === null) message("load", "Loads when scrolled into view…");
     }
     async function fetchNow(force, silent) {
       pending = false;
@@ -1513,11 +1507,11 @@
       retryAt = 0;
       if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
       if (heldTimer) { clearTimeout(heldTimer); heldTimer = null; }
-      var my = ++seq, choice = null, keep = false, quiet = false;
+      var my = ++seq, choice = null, keep = false, quiet = false, rank = function () { return silent ? 2 : onScreen ? 0 : 1; };
       /** What this request is for. The answer on screen stays while it is asked again for the same choice (keep). */
       function chosen(more) {
         choice = JSON.stringify([def.endpoint, eff(true), more || null]);
-        keep = shown !== null && shown === choice;
+        keep = shown !== null && (shown === choice || !!(silent && reader));       // a call being read is compared by its own key below
         quiet = !!(silent && keep && lastJson !== null && !isFrame);
         if (!keep && !isFrame) lastJson = lastEnvelope = null;                  // nothing draws it, exports it or keeps it under another choice
       }
@@ -1567,9 +1561,9 @@
           // award summary once and isolate its formatting script in an opaque origin.
           if (!T.DEMO && def.widgetId === "ustreasury_award_info_us_treasury_obb") {
             if (!keep) message("load", "Loading award summary…");
-            var summary = await T.request(frameSrc, Object.assign(fetchOptions(force, abort.signal, silent),
-              { timeout: T.requestTimeout(frameSrc, false) }));
-            var html = await summary.text();
+            var asked1 = await T.inTurn(frameSrc, Object.assign(fetchOptions(force, abort.signal, silent),
+              { timeout: T.requestTimeout(frameSrc, false) }), rank);
+            var summary = asked1.response, html = asked1.text;
             if (my !== seq || !alive) return;
             if (!summary.ok) throw T.httpError(summary.status, html);
             clearBody();
@@ -1585,8 +1579,8 @@
             // since Firefox calls a redirected frame load cross-site and the backend's request guard refuses it
             if (!keep) message("load", "Loading…");
             var frameHeaders = Object.assign({ Accept: "application/json" }, fetchOptions(force, abort.signal, silent).headers);
-            var fr = await T.request(frameSrc, { headers: frameHeaders, signal: abort.signal, timeout: T.requestTimeout(frameSrc, false) });
-            var ftxt = await fr.text().catch(function () { return ""; }), fj = null;
+            var asked2 = await T.inTurn(frameSrc, { headers: frameHeaders, signal: abort.signal, timeout: T.requestTimeout(frameSrc, false) }, rank);
+            var fr = asked2.response, ftxt = asked2.text, fj = null;
             try { fj = JSON.parse(ftxt); } catch (fe) { /* not JSON */ }
             if (my !== seq || !alive) return;
             if (!fr.ok || !fj) throw T.httpError(fr.status, ftxt, fj ? null : "The terminal could not pick a document (HTTP " + fr.status + ").");
@@ -1737,11 +1731,11 @@
                 !selList.every(function (url) { return T.billDocument(p.bill_id, url); }))
               return message("info", "No verified PDF for this bill ID.");
             var bodyObj = {}; bodyObj[fileParam.paramName] = selList;
-            var ft = await postText(endpoint, bodyObj, abort.signal);
+            var ft = await postText(endpoint, bodyObj, abort.signal, rank);
             if (!ft) throw new Error("The source returned nothing for this document. It may have moved; try another one from the list.");
             files = JSON.parse(ft);
           } else {
-            files = await getJSON(endpoint + qs(p), force, abort.signal, silent);
+            files = await getJSON(endpoint + qs(p), force, abort.signal, silent, null, rank);
           }
           if (my !== seq) return;
           if (keep && ![].concat(files || []).some(function (f) { return f && f.content != null; })) throw nothingCame();
@@ -1763,8 +1757,8 @@
           if (!list) { drawTools(); clearFoot(); return message("info", "This watchlist has no symbols yet.", "Add some in the watchlist editor, or choose another list above."); }
         } else if (news) p = news.params(p);
         chosen([list || null, news ? p : null]); begin();
-        var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body)
-          : await getJSON(endpoint + qs(p), force, abort.signal, silent);
+        var json = list ? await getJSON(list.url, force, abort.signal, silent, list.body, rank)
+          : await getJSON(endpoint + qs(p), force, abort.signal, silent, null, rank);
         if (my !== seq || !alive) return;
         if (keep && !body.querySelector(":scope > .msg") && cameEmpty(json)) throw nothingCame();
         if (quiet && !reader) {
@@ -1867,11 +1861,20 @@
         }
       }
     }
+    var onScreen = false, far = false;
+    /** Is something else over the whole page: the Agent Workspace, or another card that is maximized? */
+    function covered() {
+      var over = document.querySelector(".ai-ws") || document.querySelector(".w.max");
+      return !!over && over !== node && !over.contains(node);
+    }
+    /** Would the user see a change on this card now? */
+    function seen() { measure(); return onScreen && !document.hidden; }
     function measure() {
-      var r = node.getBoundingClientRect(), s = ctx.scroller.getBoundingClientRect();
+      var r = node.getBoundingClientRect(), s = ctx.scroller.getBoundingClientRect(), hid = covered();
       // terminal views (/x/) answer from the server's warmed cache, so they load a screen ahead; data services, 300 px ahead
       var ahead = ctx.backend && ctx.backend.id === "x" ? 900 : 300;
-      visible = node.classList.contains("max") || (r.width > 0 && r.bottom > s.top - ahead && r.top < s.bottom + ahead);
+      function within(px) { return !hid && (node.classList.contains("max") || (r.width > 0 && r.bottom > s.top - px && r.top < s.bottom + px)); }
+      visible = within(ahead); onScreen = within(0); far = !within(ahead + 600);
     }
     // A forced reload of a card that is off screen waits until it is near the viewport, and then still bypasses the
     // memory and browser caches for this card only (other cards keep their cached answers).
@@ -1911,10 +1914,12 @@
       if (!alive) return;
       checkNarrow();
       measure();
+      if (far && inFlight) giveUp();
       if (visible && needPlotResize && plotNode && window.Plotly && plotNode.data) {
         try { window.Plotly.Plots.resize(plotNode); needPlotResize = false; } catch (e) { /* ignore */ }
       }
       if ((visible || item.needsKey || item.manual) && pending) { var f = pendingForce; pendingForce = false; load(f); }
+      else if (every && !inFlight && !slowTimer && askedAt !== null && Date.now() - askedAt >= every && seen()) load(true, true);      // due while nobody looked
     }
     var ro = new ResizeObserver(T.debounce(function () {
       if (!alive) return;
@@ -1931,7 +1936,11 @@
     ro.observe(body);
     var every = typeof def.refetchInterval === "number" && def.refetchInterval >= 30000 ? def.refetchInterval : 0, started = Date.now();
     function nextTick() { return started + Math.ceil((Date.now() + 1000 - started) / every) * every; }
-    if (every) timer = setInterval(function () { if (visible && !document.hidden) load(true, true); }, def.refetchInterval);
+    if (every) timer = setInterval(function () {
+      if (!seen()) return;                                             // due: check() asks when the card is seen again
+      if (inFlight && inFlight.silent) return;
+      load(true, true);
+    }, every);
 
     // A hidden card may defer load() indefinitely. Retire the old request and
     // response immediately so a late completion cannot repaint the new entity.

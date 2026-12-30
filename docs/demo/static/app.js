@@ -1350,7 +1350,7 @@
       hasFreeOnTab: function (it) { var tab = curTab(); return !!(tab && (tab.items || []).some(function (o) { return o !== it && !o.needsKey && !o._nocover && !o._keyBlocked; })); },
       conceptTitle: function (it) { var m = memberOf(it); return m ? S.concepts[m.id].title || null : null; },
       onChange: touch, onRemove: remove,
-      relayout: function () { S.grid.layout(false); }
+      relayout: function () { S.grid.layout(false); checkAll(); }
     });
   }
   function showItem(item, saved) {
@@ -1438,6 +1438,7 @@
     return true;
   };
   /** Let each card decide whether it is close enough to the viewport to load. */
+  T.uncovered = checkAll;                      // the Agent Workspace opened over the page, or closed
   function checkAll() { S.cards.forEach(function (c) { c.check(); }); }
   function paintEmpty() {
     var e = $("empty"), tab = curTab();
@@ -2014,7 +2015,7 @@
         if (!document.querySelector(".modal-bg")) { e.preventDefault(); withAI(function (ai) { ai.toggleDrawer(); }); }
       }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); if (!document.querySelector(".modal-bg")) openLibrary(); }
-      else if (e.key === "Escape") { var mx = document.querySelector(".w.max"); if (mx && !document.querySelector(".modal-bg")) { mx.classList.remove("max"); S.grid.layout(false); } }
+      else if (e.key === "Escape") { var mx = document.querySelector(".w.max"); if (mx && !document.querySelector(".modal-bg")) { mx.classList.remove("max"); S.grid.layout(false); checkAll(); } }
       else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector(".modal-bg")) {
         if (e.key === "?") { e.preventDefault(); openHelp(); }
         else if (e.key === "/") { e.preventDefault(); var g = $("goto"); if (g) { g.focus(); g.select(); } }
