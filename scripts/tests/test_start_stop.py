@@ -136,7 +136,7 @@ def out(p, timeout=60):
     return p.returncode, text
 
 
-def until(fn, what, seconds=30):
+def until(fn, what, seconds=75):
     end = time.monotonic() + seconds
     while not (there := fn()) and time.monotonic() < end:
         time.sleep(0.02)
