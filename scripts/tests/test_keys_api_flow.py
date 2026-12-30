@@ -651,10 +651,15 @@ sys.stdout, sys.stderr = _out, _err
 found = [(w, k[:4]) for w, s in SEEN for k in KEYS if k in s or json.dumps(k)[1:-1] in s or k.replace("+", "%2B").replace("/", "%2F").replace("=", "%3D") in s]
 check(len(SEEN) > 150 and len(KEYS) >= 90 and not found, f"no key in {len(SEEN)} answers, log lines, errors and crashes, {len(KEYS)} keys ({found[:3]})")
 allowed = {ENV, SETTINGS}
+leaks, looked = [], 0
 for p in TMP_LOCAL.rglob("*"):
-    check(not any(k in p.name for k in KEYS), "no key in a file or folder name")
+    looked += 1
+    if any(k in p.name for k in KEYS):
+        leaks.append("a key in a file or folder name")
     if p.is_file() and p not in allowed and p.name not in ("api_keys.env", "user_settings.json") and ".bak" not in p.name and not p.name.endswith(".tmp"):
         raw = p.read_bytes()
-        check(not any(k.encode() in raw for k in KEYS), f"no key in {p.name}")
+        if any(k.encode() in raw for k in KEYS):
+            leaks.append(p.name)
+check(looked > 200 and not leaks, f"no key in the names and texts of {looked} files and folders ({leaks[:3]})")
 print(f"  {len(SEEN)} outputs searched for {len(KEYS)} made-up keys")
 done("test_keys_api_flow")

@@ -339,7 +339,8 @@ def mark_pending(changes: dict) -> list:
         earlier, services = keys.pop(key, {}), {}
         for s in services_for(key):
             was = runs[s] or earlier.get(s, {}).get("was")
-            if runs[s] or _alive(int(str(was).split("-")[0]) if was else None):
+            old = str(was).partition("-")[0]
+            if runs[s] or old.isdecimal() and _alive(int(old)):
                 services[s] = {"was": was, "what": what}
         if services:
             keys[key] = services
